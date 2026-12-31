@@ -1,0 +1,76 @@
+// A deleted and recreated property goes to the end of its own
+// chronological group. There is no chronological group for indices.
+import self::key_edit;
+
+namespace KeyHistory {
+    fn reinsert(xs: List<PropertyKey>, k: PropertyKey) → List<PropertyKey> { xs.filter(except(k)) ++ [k] }
+
+    fn Last(xs: List<PropertyKey>, k: PropertyKey) → Sort { ∃ earlier: List<PropertyKey>, xs = earlier ++ [k] }
+
+    theorem absent(xs: List<PropertyKey>, k: PropertyKey, missing: Mem(k, xs) → Empty): xs.filter(except(k)) = xs {
+        filter_all(xs, except(k), λ x m => {
+            have diff: x ≠ k := λ eq => missing({ rw(-eq); m });
+            Bool::not_true_iff(_).mpr(Reflects::eq_false(_, PropertyKey.eq_reflects(x, k), diff))
+        })
+    }
+
+    theorem self_drop(k: PropertyKey): except(k, k) = false {
+        Bool::not_false_iff(_).mpr(Reflects::eq_true(_, PropertyKey.eq_reflects(k, k), Refl()))
+    }
+
+    theorem move(k: PropertyKey, xs: List<PropertyKey>): Perm(PropertyKey, [k, ..xs], xs ++ [k]) {
+        have p := Perm::middle(k, xs, []);
+        rw(append_nil(xs)) in p;
+        p
+    }
+
+    theorem reinsert_perm(xs: List<PropertyKey>, k: PropertyKey):
+        NoDup(xs) → Mem(k, xs) → Perm(PropertyKey, xs, reinsert(xs, k))
+    {
+        match xs {
+            [] => λ _ m => false_elim(m),
+            [x, ..tail] with (ih) => λ d m => if same: x = k {
+                have away: Mem(k, tail) → Empty := λ n => d.fst({ rw(same); n });
+                rw(same, reinsert, skip(k, tail, except(k), self_drop(k)), absent(tail, k, away));
+                move(k, tail)
+            } else {
+                have yes: except(k, x) = true :=
+                    Bool::not_true_iff(_).mpr(Reflects::eq_false(_, PropertyKey.eq_reflects(x, k), same));
+                rw(reinsert, keep(x, tail, except(k), yes));
+                match m {
+                    Inl(eq) => false_elim(same(eq.symm)),
+                    Inr(rest) => Perm::cons(x, tail, reinsert(tail, k), ih(d.snd, rest)),
+                }
+            },
+        }
+    }
+
+    theorem reinsert_last(
+        xs: List<PropertyKey>, k: PropertyKey,
+        d: NoDup(xs),
+        last: Last(xs, k),
+    ): reinsert(xs, k) = xs {
+        have ⟨earlier, eq⟩ := last;
+        rw(eq) in d;
+        have front := Perm::nodup(_, _, Perm::sym(move(k, earlier)), d);
+        rw(eq, reinsert, filter_append, absent(earlier, k, front.fst), skip(k, [], except(k), self_drop(k)));
+        have just: earlier ++ ([]: List<PropertyKey>).filter(except(k)) = earlier := append_nil(earlier);
+        rw(just);
+        Refl()
+    }
+
+    theorem commute<A>(xs: List<A>, p, q: A → Bool): xs.filter(p).filter(q) = xs.filter(q).filter(p) {
+        match xs {
+            [] => Refl(),
+            [x, ..tail] with (ih) => match a: p(x) {
+                true => match b: q(x) {
+                    true => cong_cons(Refl(), ih),
+                    false => ih,
+                },
+                false => match b: q(x) {
+                    _ => ih,
+                },
+            },
+        }
+    }
+}

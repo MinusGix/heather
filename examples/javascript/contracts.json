@@ -120,6 +120,8 @@
     "sec-ordinaryset": 12934,
     "sec-ordinarysetwithowndescriptor": 12952,
     "sec-ordinarydelete": 13004,
+    "sec-ordinary-object-internal-methods-and-internal-slots-ownpropertykeys": 13024,
+    "sec-ordinaryownpropertykeys": 13034,
     "sec-ordinaryobjectcreate": 13056,
     "sec-ordinarycreatefromconstructor": 13080,
     "sec-getprototypefromconstructor": 13101,

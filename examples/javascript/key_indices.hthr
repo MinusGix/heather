@@ -1,0 +1,50 @@
+// Relate the inexpensive test used for enumeration to the definition
+// in the Object type. A canonical numeric index must be integral, have
+// the right sign (including on zero), and lie in the indicated interval.
+import self::key_spelling;
+import self::canonical_unique;
+
+namespace PropertyKey {
+    fn Numeric(k: PropertyKey, i: ℕ, policy: NumericText::Policy, d: DecimalFormat) → Sort {
+        match k {
+            SymbolKey(_) => Empty,
+            StringKey(s) => ∃ n: JSNumber, s.numeric_index(policy, DecimalKey::extend(d)) = Some(n)
+                ∧ n.element_index() = Some(i),
+        }
+    }
+
+    theorem numeric_iff(
+        k: PropertyKey, s: JSSize, policy: NumericText::Policy, d: DecimalFormat,
+    ): k.Numeric(s.value, policy, d) ↔ k.Spelled(s.value) {
+        match k {
+            SymbolKey(_) => ⟨λ h => h, λ h => h⟩,
+            StringKey(key) => {
+                have canonical := DecimalKey::key_iff(s, key, policy, d);
+                ⟨λ h => cong_fn(λ (x: JSString) => x.value, canonical.mp(h)), λ h =>
+                    canonical.mpr(project_inj(_, _, _, h))⟩
+            },
+        }
+    }
+
+    theorem max_iff(i, limit: ℕ, pos: 0 < limit): i < limit ↔ i <= limit - 1 {
+        ⟨λ h => by omega, λ h => by omega⟩
+    }
+
+    theorem integer_iff(k: PropertyKey, i: ℕ, policy: NumericText::Policy, d: DecimalFormat):
+        k.integer_index() = Some(i) ↔ i <= JSSize::maximum(53).value ∧ k.Numeric(i, policy, d)
+    {
+        have upper := max_iff(i, 2 ^ 53, pow_two_pos(53));
+        ⟨
+            λ h => {
+                have known := k.below_spelled(2 ^ 53, i, h);
+                let s: JSSize := Restricted::mk(i, known.left);
+                ⟨upper.mp(known.left), k.numeric_iff(s, policy, d).mpr(known.right)⟩
+            },
+            λ h => {
+                have safe := upper.mpr(h.left);
+                let s: JSSize := Restricted::mk(i, safe);
+                k.spelled_below(2 ^ 53, i, safe, safe, k.numeric_iff(s, policy, d).mp(h.right))
+            },
+        ⟩
+    }
+}

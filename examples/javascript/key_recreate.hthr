@@ -1,0 +1,70 @@
+// Execute the actual ordinary methods with arbitrary property attributes.
+// A redescription never moves the key. A recreation needs both
+// configurability of the old property and room on an extensible object.
+import self::key_return;
+import self::key_snapshot;
+
+namespace KeyLog {
+    theorem redefine<X>(
+        s: KeyLog<X>, id: ℕ, k: PropertyKey, d: PropertyDescriptor, p: OwnProperty,
+        found: s.heap.own(id, k) = Some(p),
+    ): define(id, k, d).run(s).snd.created(id) = s.created(id) {
+        rw(s.definition(id, k, d));
+        match d.validate(s.heap.extensible(id), s.heap.own(id, k)) {
+            Install(q) => {
+                have eq := s.here(s.heap.install(id, k, q), id, k, true);
+                rw(found) in eq;
+                eq
+            },
+            _ => Refl(),
+        }
+    }
+
+    fn recreate<X>(call: Hook<X>, id: ℕ, k: PropertyKey, d: PropertyDescriptor) → Eval<KeyLog<X>, Bool> {
+        let ok <- delete(call, id, k);
+        if ok { define(id, k, d) } else { Eval::pure(false) }
+    }
+
+    theorem fresh<X>(
+        s: KeyLog<X>, id: ℕ, k: PropertyKey, d: PropertyDescriptor,
+        room: s.heap.extensible(id) = true,
+        free: s.heap.own(id, k) = None,
+    ): define(id, k, d).run(s) = (Ok(true), s.put(id, k, d.create())) {
+        rw(s.definition(id, k, d), free, room);
+        Refl()
+    }
+
+    theorem recreated<X>(
+        s: KeyLog<X>, call: Hook<X>, id: ℕ, k: PropertyKey, d: PropertyDescriptor, p: OwnProperty,
+        found: s.heap.own(id, k) = Some(p),
+        can_delete: p.configurable() = true,
+        room: s.heap.extensible(id) = true,
+    ): recreate(call, id, k, d).run(s) = (Ok(true), s.remove(id, k).put(id, k, d.create())) {
+        rw(recreate, Eval::bind, s.deletion(call, id, k), found, can_delete);
+        s.remove(id, k).fresh(id, k, d, room, s.heap.removed(id, k))
+    }
+
+    theorem recreated_order<X>(s: KeyLog<X>, id: ℕ, k: PropertyKey, p: OwnProperty):
+        s.remove(id, k).put(id, k, p).created(id) = KeyHistory::reinsert(s.created(id), k)
+    {
+        let t := s.remove(id, k);
+        have free: t.heap.own(id, k) = None := s.heap.removed(id, k);
+        have removed: t.created(id) = s.created(id).filter(KeyHistory::except(k)) :=
+            s.here(s.heap.remove(id, k), id, k, false);
+        have eq := t.here(t.heap.install(id, k, p), id, k, true);
+        rw(free, removed) in eq;
+        eq
+    }
+
+    theorem recreate_iff<X>(
+        s: KeyLog<X>, call: Hook<X>, id: ℕ, k: PropertyKey, d: PropertyDescriptor, p: OwnProperty,
+        good: s.valid(),
+        found: s.heap.own(id, k) = Some(p),
+        can_delete: p.configurable() = true,
+        room: s.heap.extensible(id) = true,
+    ): recreate(call, id, k, d).run(s).snd.keys(id) = s.keys(id) ↔ KeyHistory::AtEnd(s.created(id), k) {
+        have member := good.right(id, k).mpr({ rw(found); Refl() });
+        rw(s.recreated(call, id, k, d, p, found, can_delete, room), keys, s.recreated_order(id, k, d.create()));
+        KeyHistory::reinsert_iff(s.created(id), k, good.left(id), member)
+    }
+}

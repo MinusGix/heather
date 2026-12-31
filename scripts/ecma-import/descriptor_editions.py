@@ -9,7 +9,9 @@ import descriptor_schema
 import write_model
 import display_model
 import batch_model
-from source import LOOKUP_ENTRY, BATCH_ENTRY, CHILDREN
+import key_order_model
+import key_schema
+from source import LOOKUP_ENTRY, BATCH_ENTRY, CHILDREN, KEY_HEADERS
 from source import (DEFINE_RULES, PROPERTY_RULES, DESCRIPTOR_CLASS, DESC_COMPLETE, DIRECTORY, VALIDATE_DESC, WRITE_ENTRY,
                     clauses, pinned_snapshot, read_algorithms, table)
 from structured import require
@@ -17,16 +19,17 @@ from tc39_proposal import pins, read_pin, regenerate
 
 
 PINS = pins("descriptor",
-            "a33acebe842d89d2698ffc7f755e41ca6445b146a54b07c5e037af5876c8056f",
-            "b02a90fdf01d34b252b29ee2ea8fb2069bf846f4c337462d497dcd05530e9f72",
-            "1c61f01141aacedf913ecc06887c0492e1b4e92f9205c55a62d6a9d1e6716930")
+            "808690d293e20c44a45724a3446a8d5038ca20285ba27ab3a2ff7ec5b09fa6ce",
+            "a85632658094709a40fc530939f776fa75b26d443a3148580122cf651e4494b6",
+            "0b55f920982681ca8a70298c025e12fdfd72040b9636e074b5e6558af8cbbf80")
 VERSIONS = DIRECTORY / "descriptor_versions.hthr"
 
 
 def excerpt(text, revision):
     notice = f"<!-- Excerpts from tc39/ecma262@{revision}, spec.html. © Ecma International. See LICENSE-ECMA. -->"
     parts = clauses(text, PROPERTY_RULES)
-    return "\n\n".join([notice, descriptor_schema.classification(text), table(text, descriptor_schema.TABLE),
+    return "\n\n".join([notice, key_schema.definitions(text), descriptor_schema.classification(text),
+                         table(text, descriptor_schema.TABLE),
                          *(parts[k] for k in PROPERTY_RULES if not any(k in cs for cs in CHILDREN.values()))]) + "\n"
 
 
@@ -41,6 +44,7 @@ def plans(text, earlier=False):
                          else write_model.read(r).plan if r.clause in WRITE_ENTRY
                          else display_model.read(r).plan if r.clause in LOOKUP_ENTRY
                          else batch_model.read(r).plan if r.clause in BATCH_ENTRY
+                         else key_order_model.read(r) if r.clause in KEY_HEADERS
                          else descriptor_model.read(r, earlier)) for r in rules}
     require(result[VALIDATE_DESC].defaults == result[DESC_COMPLETE].defaults,
             "the default record and attribute table disagree")
@@ -76,7 +80,7 @@ def verify():
 if __name__ == "__main__":
     try:
         regenerate(__doc__, PINS, snapshot, checked)
-        print("Compared descriptor classification, defaults, definition and lookup in ES2025, ES2026 and the draft.")
+        print("Compared descriptor classification, defaults, definition, lookup and key order in ES2025, ES2026 and the draft.")
         print("Only the ES2025 classifiers also accept undefined. All three return false for that input.")
     except (OSError, ValueError) as error:
         sys.exit(str(error))

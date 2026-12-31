@@ -1,0 +1,105 @@
+// A live creation history for every ordinary object. Stored separately
+// from the property map so forgetting order recovers the earlier heap.
+import self::key_edit;
+import self::define_cells;
+
+struct KeyLog<X> {
+    heap: ObjectHeap<X>,
+    created: ℕ → List<PropertyKey>,
+}
+
+namespace KeyLog {
+    fn history<X> → KeyHistory<KeyLog<X>> { KeyHistory::mk(λ i s => s.created(i)) }
+
+    fn valid<X>(s: KeyLog<X>) → Sort {
+        ((i: ℕ) → NoDup(s.created(i)))
+            ∧ ∀ i: ℕ, ∀ k: PropertyKey, Mem(k, s.created(i)) ↔ s.heap.own(i, k).is_some() = true
+    }
+
+    fn empty<X>(extra: X) → KeyLog<X> { KeyLog::mk(ObjectHeap::empty(extra), λ _ => []) }
+
+    theorem initial<X>(extra: X): empty(extra).valid() {
+        ⟨λ _ => Triv, λ _ _ => ⟨λ m => false_elim(m), λ eq => impossible_ft(eq)⟩⟩
+    }
+
+    fn record<X>(s: KeyLog<X>, t: ObjectHeap<X>, id: ℕ, key: PropertyKey, now: Bool) → KeyLog<X> {
+        let was := s.heap.own(id, key).is_some();
+        KeyLog::mk(t, λ i => if i == id { KeyHistory::edit(s.created(id), key, was, now) } else { s.created(i) })
+    }
+
+    fn put<X>(s: KeyLog<X>, id: ℕ, key: PropertyKey, p: OwnProperty) → KeyLog<X> {
+        s.record(s.heap.install(id, key, p), id, key, true)
+    }
+
+    fn remove<X>(s: KeyLog<X>, id: ℕ, key: PropertyKey) → KeyLog<X> {
+        s.record(s.heap.remove(id, key), id, key, false)
+    }
+
+    theorem here<X>(s: KeyLog<X>, t: ObjectHeap<X>, id: ℕ, key: PropertyKey, now: Bool):
+        s.record(t, id, key, now).created(id) =
+        KeyHistory::edit(s.created(id), key, s.heap.own(id, key).is_some(), now)
+    {
+        have yes := Reflects::eq_true(_, same_reflects(id, id), Refl());
+        rw(record, yes);
+        Refl()
+    }
+
+    theorem there<X>(
+        s: KeyLog<X>, t: ObjectHeap<X>, id: ℕ, key: PropertyKey, now: Bool, i: ℕ,
+        other: i ≠ id,
+    ): s.record(t, id, key, now).created(i) = s.created(i) {
+        have no := Reflects::eq_false(_, same_reflects(i, id), other);
+        rw(record, no);
+        Refl()
+    }
+
+    theorem recorded<X>(
+        s: KeyLog<X>, t: ObjectHeap<X>, id: ℕ, key: PropertyKey, now: Bool,
+        good: s.valid(),
+        cell: t.own(id, key).is_some() = now,
+        frame: ∀ i: ℕ, ∀ k: PropertyKey, (i == id && k == key) = false → t.own(i, k) = s.heap.own(i, k),
+    ): s.record(t, id, key, now).valid() {
+        let was := s.heap.own(id, key).is_some();
+        have at := s.here(t, id, key, now);
+        ⟨
+            λ i => if obj: i = id {
+                rw(obj, at);
+                KeyHistory::unique_edit(s.created(id), key, was, now, good.left(id), good.right(id, key))
+            } else {
+                rw(s.there(t, id, key, now, i, obj));
+                good.left(i)
+            },
+            λ i k => {
+                have goal: Mem(k, s.record(t, id, key, now).created(i)) ↔ t.own(i, k).is_some() = true := if obj: i = id {
+                    rw(obj, at);
+                    if same: k = key {
+                        rw(same, cell);
+                        KeyHistory::at_key(s.created(id), key, was, now, good.right(id, key))
+                    } else {
+                        have diff := Reflects::eq_false(_, PropertyKey.eq_reflects(k, key), same);
+                        rw(frame(id, k, by ground(diff)));
+                        KeyHistory::away(s.created(id), key, was, now, k, same).trans(good.right(id, k))
+                    }
+                } else {
+                    have diff := Reflects::eq_false(_, same_reflects(i, id), obj);
+                    rw(s.there(t, id, key, now, i, obj), frame(i, k, by ground(diff)));
+                    good.right(i, k)
+                };
+                goal
+            },
+        ⟩
+    }
+
+    theorem put_valid<X>(
+        s: KeyLog<X>, id: ℕ, k: PropertyKey, p: OwnProperty,
+        good: s.valid(),
+    ): s.put(id, k, p).valid() {
+        s.recorded(s.heap.install(id, k, p), id, k, true, good, { rw(s.heap.installed(id, k, p)); Refl() },
+            s.heap.frame(id, k, p))
+    }
+
+    theorem remove_valid<X>(s: KeyLog<X>, id: ℕ, k: PropertyKey, good: s.valid()): s.remove(id, k).valid() {
+        s.recorded(s.heap.remove(id, k), id, k, false, good, { rw(s.heap.removed(id, k)); Refl() },
+            s.heap.remove_frame(id, k))
+    }
+}

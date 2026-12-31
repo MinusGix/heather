@@ -1,0 +1,76 @@
+// What can be repeated is the second pass. Re-reading getters or
+// allocating a new exception can still change the state.
+import self::key_batch;
+
+namespace KeyLog {
+    fn finish<X>(
+        vm: Calls<KeyLog<X>>,
+        id: ℕ,
+        answer: Option<PropertyKey> × KeyLog<X>,
+    ) → Result<Value, Value> × KeyLog<X> {
+        match answer.fst {
+            None => (Ok(Object(id)), answer.snd),
+            Some(_) => vm.ops.error(TypeError).run(answer.snd),
+        }
+    }
+
+    theorem applied<X>(vm: Calls<KeyLog<X>>, id: ℕ, updates: List<PropertyUpdate>): ∀ s: KeyLog<X>,
+        vm.apply_all(id, define, updates).run(s) = finish(vm, id, writes(id, updates, s))
+    {
+        match updates {
+            [] => λ s => Refl(),
+            [p, ..tail] with (ih) => λ s => {
+                let t := s.next(id, p);
+                have defined := s.step(id, p).left;
+                rw(writes);
+                match b: Batch::check(s.heap, id, p).fst {
+                    false => vm.write_false(id, define, p, tail, s, t, defined),
+                    true => vm.write_one(id, define, p, tail, s, t, defined).trans(ih(t)),
+                }
+            },
+        }
+    }
+
+    theorem public_result<X>(
+        vm: Calls<KeyLog<X>>, host: Host, id: ℕ, input: Value, s, t: KeyLog<X>, updates: List<PropertyUpdate>,
+        ready: methods.prepare(vm, host, input).run(s) = (Ok(updates), t),
+    ): vm.object_define_properties(host, Object(id), input, methods, define).run(s) =
+        finish(vm, id, writes(id, updates, t))
+    {
+        vm.prepared(host, id, input, methods, define, s, t, updates, ready).trans(applied(vm, id, updates, t))
+    }
+
+    fn Fixed<X>(id: ℕ, updates: List<PropertyUpdate>, s: KeyLog<X>) → Sort {
+        let once := writes(id, updates, s);
+        let twice := writes(id, updates, once.snd);
+        twice.fst = once.fst
+            ∧ twice.snd.heap.same_state(once.snd.heap)
+            ∧ ∀ i: ℕ, twice.snd.created(i) = once.snd.created(i)
+    }
+
+    theorem twice<X>(
+        s: KeyLog<X>, id: ℕ, updates: List<PropertyUpdate>,
+        good: s.valid(), separate: Batch::Separate(updates),
+    ): Fixed(id, updates, s) {
+        let once := writes(id, updates, s);
+        let again := writes(id, updates, once.snd);
+        have first := grows(id, updates, s, good);
+        have second := grows(id, updates, once.snd, first.right);
+        have same: again.fst = once.fst ∧ again.snd.heap.same_state(once.snd.heap) := {
+            have fact := Batch::twice(s.heap, id, updates, separate);
+            rw(-projects(id, updates, s)) in fact;
+            rw(-projects(id, updates, once.snd)) in fact;
+            fact
+        };
+        ⟨same.left, same.right,
+            unchanged(once.snd, again.snd, first.right, second.right, second.left, same.right)⟩
+    }
+
+    theorem frozen<X>(
+        vm: Calls<KeyLog<X>>, host: Host, id, props: ℕ, s, t: KeyLog<X>, updates: List<PropertyUpdate>,
+        before: s.valid(), after: t.valid(),
+        ready: methods.prepare(vm, host, Object(props)).run(s) = (Ok(updates), t),
+    ): Fixed(id, updates, t) {
+        t.twice(id, updates, after, separate(vm, host, props, s, t, updates, before, ready))
+    }
+}

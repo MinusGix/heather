@@ -1,0 +1,81 @@
+// Exactly which information about creation order can Reflect.ownKeys
+// recover? Even with repeats this forgets only the interleaving of the
+// three groups and the insertion order of array indices.
+import self::key_groups;
+
+namespace KeyHistory {
+    priv theorem same_front(
+        x, y: PropertyKey, xs, ys: List<PropertyKey>,
+        p: Perm(PropertyKey, [x, ..xs], [y, ..ys]),
+        a: InOrder(PropertyKey::rank, [x, ..xs]),
+        b: InOrder(PropertyKey::rank, [y, ..ys]),
+        i: x.indexed() = true, j: y.indexed() = true,
+    ): x = y {
+        have left := InOrder::first(a, Perm::mem(Perm::sym(p), mem_head(y, ys)));
+        have right := InOrder::first(b, Perm::mem(p, mem_head(x, xs)));
+        x.index_inj(y, i, j, le_antisym(left, right))
+    }
+
+    fn OnlyIndices(keys: List<PropertyKey>) → Sort {
+        (k: PropertyKey) → Mem(k, keys) → k.indexed() = true
+    }
+
+    theorem unique(xs: List<PropertyKey>): ∀ ys: List<PropertyKey>, Perm(PropertyKey, xs, ys)
+        → InOrder(PropertyKey::rank, xs)
+        → InOrder(PropertyKey::rank, ys)
+        → OnlyIndices(xs)
+        → xs = ys
+    {
+        match xs {
+            [] => λ ys => match ys {
+                [] => λ _ _ _ _ => Refl(),
+                [y, ..v] => λ p _ _ _ => false_elim(Perm::mem(Perm::sym(p), mem_head(y, v))),
+            },
+            [x, ..u] with (ih) => λ ys => match ys {
+                [] => λ p _ _ _ => false_elim(Perm::mem(p, mem_head(x, u))),
+                [y, ..v] => λ p a b all => {
+                    have eq := same_front(x, y, u, v, p, a, b, all(x, mem_head(x, u)),
+                        all(y, Perm::mem(Perm::sym(p), mem_head(y, v))));
+                    have moved: Perm(PropertyKey, [x, ..u], [x, ..v]) := {
+                        have shift := Perm::of_eq(cong_fn(λ (z: PropertyKey) => [z, ..v], eq.symm));
+                        Perm::trans(_, _, _, p, shift)
+                    };
+                    cong_cons(eq, ih(v, Perm::cons_inv(x, u, v, moved), a.snd, b.snd,
+                        λ k m => all(k, mem_cons(k, x, u, m))))
+                },
+            },
+        }
+    }
+
+    theorem same_indices(xs, ys: List<PropertyKey>, p: Perm(PropertyKey, xs, ys)): indices(xs) = indices(ys) {
+        let a := xs.filter(PropertyKey::indexed);
+        let b := ys.filter(PropertyKey::indexed);
+        have start := Perm::sym(perm_merge_sort(PropertyKey::rank, a));
+        have next := Perm::filter(xs, PropertyKey::indexed, ys, p);
+        have finish := perm_merge_sort(PropertyKey::rank, b);
+        unique(indices(xs), indices(ys), Perm::trans(_, _, _, start, Perm::trans(_, _, _, next, finish)),
+            sorted_merge_sort(PropertyKey::rank, a), sorted_merge_sort(PropertyKey::rank, b), λ k m => first(xs, k, m).left)
+    }
+
+    theorem indistinguishable(xs, ys: List<PropertyKey>):
+        arrange(xs) = arrange(ys) ↔ Perm(PropertyKey, xs, ys) ∧ names(xs) = names(ys) ∧ symbols(xs) = symbols(ys)
+    {
+        ⟨
+            λ eq => {
+                have bridge := Perm::trans(_, _, _, perm(xs), Perm::of_eq(eq));
+                ⟨Perm::trans(_, _, _, bridge, Perm::sym(perm(ys))),
+                    by_name(xs).symm.trans(cong_fn(names, eq)).trans(by_name(ys)),
+                    by_symbol(xs).symm.trans(cong_fn(symbols, eq)).trans(by_symbol(ys))⟩
+            },
+            λ h => {
+                have same: indices(xs) ++ names(xs) ++ symbols(xs) = indices(ys) ++ names(ys) ++ symbols(ys) :=
+                    by rw(same_indices(xs, ys, h.left), h.right.left, h.right.right);
+                same
+            },
+        ⟩
+    }
+
+    theorem twice(keys: List<PropertyKey>): arrange(arrange(keys)) = arrange(keys) {
+        indistinguishable(arrange(keys), keys).mpr(⟨Perm::sym(perm(keys)), by_name(keys), by_symbol(keys)⟩)
+    }
+}

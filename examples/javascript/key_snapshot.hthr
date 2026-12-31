@@ -1,0 +1,40 @@
+// No separate admissibility hypothesis on [[OwnPropertyKeys]]. Its
+// snapshot is drawn from the same store as the subsequent lookups.
+import self::key_store;
+import self::batch_keys;
+
+namespace KeyLog {
+    fn methods<X> → OwnMethods<KeyLog<X>> { OwnMethods::mk(history.own_keys, lookup) }
+
+    fn keys<X>(s: KeyLog<X>, id: ℕ) → List<PropertyKey> { KeyHistory::arrange(s.created(id)) }
+
+    theorem listed<X>(s: KeyLog<X>, id: ℕ): methods.keys(id).run(s) = (Ok(s.keys(id)), s) { Refl() }
+
+    theorem unique<X>(s: KeyLog<X>, id: ℕ, good: s.valid()): NoDup(s.keys(id)) {
+        KeyHistory::distinct(s.created(id), good.left(id))
+    }
+
+    theorem exactly<X>(s: KeyLog<X>, id: ℕ, k: PropertyKey, good: s.valid()):
+        Mem(k, s.keys(id)) ↔ s.heap.own(id, k).is_some() = true
+    {
+        KeyHistory::mem(k, s.created(id)).trans(good.right(id, k))
+    }
+
+    theorem collected<X>(
+        vm: Calls<KeyLog<X>>, host: Host, input: Value, props: ℕ, s, boxed, t: KeyLog<X>, updates: List<PropertyUpdate>,
+        converted: vm.ops.to_object(input).run(s) = (Ok(props), boxed),
+        good: boxed.valid(),
+        ready: methods.prepare(vm, host, input).run(s) = (Ok(updates), t),
+    ): Batch::Separate(updates) {
+        OwnMethods::separate(methods, vm, host, input, props, boxed.keys(props), s, boxed, boxed, t, updates,
+            converted, boxed.listed(props), boxed.unique(props, good), ready)
+    }
+
+    theorem separate<X>(
+        vm: Calls<KeyLog<X>>, host: Host, props: ℕ, s, t: KeyLog<X>, updates: List<PropertyUpdate>,
+        good: s.valid(),
+        ready: methods.prepare(vm, host, Object(props)).run(s) = (Ok(updates), t),
+    ): Batch::Separate(updates) {
+        collected(vm, host, Object(props), props, s, s, t, updates, Refl(), good, ready)
+    }
+}

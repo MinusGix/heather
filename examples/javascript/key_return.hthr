@@ -1,0 +1,72 @@
+// Criterion for a deletion and recreation to be invisible to
+// [[OwnPropertyKeys]]. A newly created name is last among names only.
+import self::key_reinsert;
+
+namespace KeyHistory {
+    theorem included(
+        xs: List<PropertyKey>, k: PropertyKey, p: PropertyKey → Bool,
+        yes: p(k) = true,
+    ): reinsert(xs, k).filter(p) = reinsert(xs.filter(p), k) {
+        rw(reinsert, filter_append, commute(xs, except(k), p), keep(k, [], p, yes));
+        Refl()
+    }
+
+    theorem excluded(
+        xs: List<PropertyKey>, k: PropertyKey, p: PropertyKey → Bool,
+        no: p(k) = false,
+    ): reinsert(xs, k).filter(p) = xs.filter(p) {
+        have missing: Mem(k, xs.filter(p)) → Empty := λ m =>
+            impossible_ft(no.symm.trans(mem_filter_holds(xs, k, p, m)));
+        rw(reinsert, filter_append, commute(xs, except(k), p), skip(k, [], p, no),
+            absent(xs.filter(p), k, missing));
+        append_nil(xs.filter(p))
+    }
+
+    theorem last_iff(xs: List<PropertyKey>, k: PropertyKey, p: PropertyKey → Bool, d: NoDup(xs)):
+        reinsert(xs, k).filter(p) = xs.filter(p) ↔ (p(k) = true → Last(xs.filter(p), k))
+    {
+        ⟨
+            λ same yes => {
+                have eq := same.symm.trans(included(xs, k, p, yes));
+                ⟨xs.filter(p).filter(except(k)), eq⟩
+            },
+            λ last => match bit: p(k) {
+                true =>
+                    included(xs, k, p, bit).trans(reinsert_last(xs.filter(p), k, nodup_filter(xs, p, d), last(Refl()))),
+                false => excluded(xs, k, p, bit),
+            },
+        ⟩
+    }
+
+    fn AtEnd(xs: List<PropertyKey>, k: PropertyKey) → Sort {
+        (k.other_name() = true → Last(names(xs), k)) ∧ (k.symbol() = true → Last(symbols(xs), k))
+    }
+
+    theorem reinsert_iff(
+        xs: List<PropertyKey>, k: PropertyKey,
+        d: NoDup(xs),
+        present: Mem(k, xs),
+    ): arrange(reinsert(xs, k)) = arrange(xs) ↔ AtEnd(xs, k) {
+        have same := indistinguishable(reinsert(xs, k), xs);
+        have ns := last_iff(xs, k, PropertyKey::other_name, d);
+        have ss := last_iff(xs, k, PropertyKey::symbol, d);
+        ⟨
+            λ h => {
+                have ordered := same.mp(h).right;
+                ⟨ns.mp(ordered.left), ss.mp(ordered.right)⟩
+            },
+            λ h => same.mpr(⟨Perm::sym(reinsert_perm(xs, k, d, present)), ns.mpr(h.left), ss.mpr(h.right)⟩),
+        ⟩
+    }
+
+    theorem index_returns(
+        xs: List<PropertyKey>, k: PropertyKey,
+        d: NoDup(xs),
+        present: Mem(k, xs),
+        indexed: k.indexed() = true,
+    ): arrange(reinsert(xs, k)) = arrange(xs) {
+        have flags := k.index_flags(indexed).right;
+        reinsert_iff(xs, k, d, present).mpr(⟨λ h => impossible_ft(flags.left.symm.trans(h)),
+            λ h => impossible_ft(flags.right.symm.trans(h))⟩)
+    }
+}

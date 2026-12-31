@@ -1,0 +1,88 @@
+// Comparing the two exclusive upper bounds with the intervals in
+// the Object type. No conversion or decimal policy is needed to sort.
+import self::property_keys;
+
+namespace PropertyKey {
+    fn Spelled(k: PropertyKey, i: ℕ) → Sort {
+        match k {
+            StringKey(s) => s.value = i.decimal().map(DecimalKey::code),
+            SymbolKey(_) => Empty,
+        }
+    }
+
+    theorem spelled_unique(k, l: PropertyKey, i: ℕ, a: k.Spelled(i), b: l.Spelled(i)): k = l {
+        match k {
+            SymbolKey(_) => false_elim(a),
+            StringKey(s) => match l {
+                SymbolKey(_) => false_elim(b),
+                StringKey(t) => {
+                    have same: s = t := {
+                        apply project_inj;
+                        have left: s.value = i.decimal().map(DecimalKey::code) := a;
+                        have right: t.value = i.decimal().map(DecimalKey::code) := b;
+                        left.trans(right.symm)
+                    };
+                    cong_fn(StringKey, same)
+                },
+            },
+        }
+    }
+
+    theorem below_spelled(k: PropertyKey, limit, i: ℕ): k.below(limit) = Some(i) → i < limit ∧ k.Spelled(i) {
+        match k {
+            SymbolKey(_) => λ h => false_elim(Option::none_ne_some(h)),
+            StringKey(key) => DecimalKey::accepts(key, limit, i),
+        }
+    }
+
+    theorem spelled_below(
+        k: PropertyKey, limit, i: ℕ,
+        safe: i < 2 ^ 53,
+        small: i < limit,
+        given: k.Spelled(i),
+    ): k.below(limit) = Some(i) {
+        let s: JSSize := Restricted::mk(i, safe);
+        have named: StringKey(DecimalKey::text(s)).Spelled(i) := Refl();
+        have same := spelled_unique(k, StringKey(DecimalKey::text(s)), i, given, named);
+        rw(same);
+        DecimalKey::below_iff(DecimalKey::text(s), limit, s).mpr(⟨small, Refl()⟩)
+    }
+
+    theorem unique_index(
+        k, l: PropertyKey, limit, i: ℕ,
+        a: k.below(limit) = Some(i),
+        b: l.below(limit) = Some(i),
+    ): k = l {
+        spelled_unique(k, l, i, below_spelled(k, limit, i, a).right, below_spelled(l, limit, i, b).right)
+    }
+
+    theorem smaller_limit(k: PropertyKey, limit, i: ℕ, big: 2 <= limit, fits: limit <= 2 ^ 53):
+        k.below(limit - 1) = Some(i) ↔ k.below(2 ^ 53) = Some(i) ∧ i <= limit - 2
+    {
+        ⟨
+            λ h => {
+                have known := k.below_spelled(limit - 1, i, h);
+                have bound := known.left;
+                have safe: i < 2 ^ 53 := lt_of_lt_of_le((by omega: i < limit), fits);
+                ⟨k.spelled_below(2 ^ 53, i, safe, safe, known.right), by omega⟩
+            },
+            λ h => {
+                have bound := h.right;
+                have known := k.below_spelled(2 ^ 53, i, h.left);
+                k.spelled_below(limit - 1, i, known.left, by omega, known.right)
+            },
+        ⟩
+    }
+
+    theorem array_big: 2 <= 2 ^ 32 {
+        pow_le_pow_r(2, 1, 32, two_positive, by omega)
+    }
+
+    theorem array_fits: 2 ^ 32 <= 2 ^ 53 {
+        pow_le_pow_r(2, 32, 53, two_positive, by omega)
+    }
+
+    theorem array_iff(k: PropertyKey, i: ℕ): k.array_index() = Some(i) ↔ k.integer_index() = Some(i) ∧ i <= 2 ^ 32 - 2 {
+        k.smaller_limit(2 ^ 32, i, array_big, array_fits)
+    }
+}

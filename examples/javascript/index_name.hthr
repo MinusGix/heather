@@ -1,0 +1,68 @@
+// Exact decimal names without invoking a floating-point parser or
+// a general number printer. Sixteen bytes suffice even at the integer
+// index limit. Checking the original UTF-16 spelling rejects aliases.
+import self::decimal_keys;
+import std::data::list::facts;
+
+namespace DecimalKey {
+    fn low(u: CodeUnit) → u8 { BitVec::of_nat(u.value) }
+
+    fn guess(key: JSString) → ℕ { decimal::value(key.value.take(16).map(low)) }
+
+    fn below(key: JSString, limit: ℕ) → Option<ℕ> {
+        let n := guess(key);
+        if n < limit && key.value == n.decimal().map(code) { Some(n) } else { None }
+    }
+
+    theorem on_name(s: JSSize): guess(text(s)) = s.value {
+        let ds := s.value.decimal();
+        have small: ds.map(code).len() <= 16 := { rw(len_map); width(s) };
+        have back: ds.map(code).map(low) = ds := {
+            rw(map_map);
+            map_ext(ds, λ b => low(code(b)), λ b => b, λ b => BitVec::of_nat_to_nat(b)).trans(map_id(ds))
+        };
+        rw(guess, text, take_whole(ds.map(code), 16, small), back);
+        decimal::roundtrip(s.value)
+    }
+
+    theorem accepts(key: JSString, limit, i: ℕ):
+        below(key, limit) = Some(i) → i < limit ∧ key.value = i.decimal().map(code)
+    {
+        rw(below);
+        let n := guess(key);
+        if small: n < limit {
+            if exact: key.value == n.decimal().map(code) {
+                λ h => {
+                    have eq: n = i := Option::some_inj(h);
+                    rw(-eq);
+                    ⟨small, exact⟩
+                }
+            } else {
+                λ h => false_elim(Option::none_ne_some(h))
+            }
+        } else {
+            λ h => false_elim(Option::none_ne_some(h))
+        }
+    }
+
+    theorem below_iff(key: JSString, limit: ℕ, s: JSSize):
+        below(key, limit) = Some(s.value) ↔ s.value < limit ∧ key = text(s)
+    {
+        ⟨
+            λ h => {
+                have yes := accepts(key, limit, s.value, h);
+                ⟨yes.left, { apply project_inj; yes.right }⟩
+            },
+            λ ok => {
+                rw(ok.right, below, on_name);
+                have small := ok.left;
+                have same: text(s).value = s.value.decimal().map(code) := Refl();
+                if a: s.value < limit {
+                    if b: text(s).value == s.value.decimal().map(code) { Refl() } else { false_elim(b(same)) }
+                } else {
+                    false_elim(a(small))
+                }
+            },
+        ⟩
+    }
+}

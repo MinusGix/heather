@@ -1,0 +1,69 @@
+// Repeat a frozen list of property updates on the ordered heap.
+// Stop at the same rejected key as the unordered second pass, leaving
+// the prefix intact. TypeError allocation is a separate effect.
+import self::key_extension;
+
+namespace KeyLog {
+    fn next<X>(s: KeyLog<X>, id: ℕ, p: PropertyUpdate) → KeyLog<X> {
+        define(id, p.key, p.desc).run(s).snd
+    }
+
+    fn writes<X>(id: ℕ, updates: List<PropertyUpdate>) → KeyLog<X> → (Option<PropertyKey> × KeyLog<X>) {
+        match updates {
+            [] => λ s => (None, s),
+            [p, .._] with (rest) => λ s => {
+                let t := s.next(id, p);
+                if Batch::check(s.heap, id, p).fst { rest(t) } else { (Some(p.key), t) }
+            },
+        }
+    }
+
+    theorem step<X>(s: KeyLog<X>, id: ℕ, p: PropertyUpdate):
+        define(id, p.key, p.desc).run(s) = (Ok(Batch::check(s.heap, id, p).fst), s.next(id, p))
+            ∧ s.next(id, p).heap = Batch::advance(s.heap, id, p)
+    {
+        let r := define(id, p.key, p.desc).run(s);
+        have projected := s.define_heap(id, p.key, p.desc).trans(Batch::step(s.heap, id, p));
+        have answer := cong_fn(λ (pair: Result<Bool, Value> × ObjectHeap<X>) => pair.fst, projected);
+        ⟨cong_fn(λ (b: Result<Bool, Value>) => (b, r.snd), answer),
+            cong_fn(λ (pair: Result<Bool, Value> × ObjectHeap<X>) => pair.snd, projected)⟩
+    }
+
+    theorem projects<X>(id: ℕ, updates: List<PropertyUpdate>): ∀ s: KeyLog<X>, {
+        let result := writes(id, updates, s);
+        (result.fst, result.snd.heap) = Batch::run(id, updates, s.heap)
+    } {
+        match updates {
+            [] => λ _ => Refl(),
+            [p, ..tail] with (ih) => λ s => {
+                have same := s.step(id, p).right;
+                rw(writes, Batch::run, -same);
+                match Batch::check(s.heap, id, p).fst {
+                    true => ih(s.next(id, p)),
+                    false => Refl(),
+                }
+            },
+        }
+    }
+
+    theorem grows<X>(id: ℕ, updates: List<PropertyUpdate>): ∀ s: KeyLog<X>, s.valid()
+        → s.extends(writes(id, updates, s).snd) ∧ writes(id, updates, s).snd.valid()
+    {
+        match updates {
+            [] => λ s good => ⟨s.refl, good⟩,
+            [p, ..tail] with (ih) => λ s good => {
+                let t := s.next(id, p);
+                have prefix := s.define_extends(id, p.key, p.desc);
+                have ok := s.define_valid(id, p.key, p.desc, good);
+                rw(writes);
+                match Batch::check(s.heap, id, p).fst {
+                    false => ⟨prefix, ok⟩,
+                    true => {
+                        have rest := ih(t, ok);
+                        ⟨s.trans(t, _, prefix, rest.left), rest.right⟩
+                    },
+                }
+            },
+        }
+    }
+}

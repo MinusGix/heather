@@ -1,0 +1,102 @@
+// Chronology of one object through an installation or removal.
+// Redefining an existing property keeps its position, even if its
+// descriptor changes kind. A later creation after removal appends.
+import self::key_equivalence;
+import self::object_cells;
+
+namespace KeyHistory {
+    fn except(k, other: PropertyKey) → Bool { ! (other == k) }
+
+    fn edit(keys: List<PropertyKey>, k: PropertyKey, was, present: Bool) → List<PropertyKey> {
+        if present {
+            if was { keys } else { keys ++ [k] }
+        } else {
+            keys.filter(except(k))
+        }
+    }
+
+    theorem nodup_filter<A>(xs: List<A>, test: A → Bool): NoDup(xs) → NoDup(xs.filter(test)) {
+        match xs {
+            [] => λ _ => Triv,
+            [x, ..tail] with (ih) => λ d => match h: test(x) {
+                true => {
+                    (λ m => d.fst(mem_filter(tail, x, test, m)), ih(d.snd))
+                },
+                false => ih(d.snd),
+            },
+        }
+    }
+
+    theorem fresh(
+        keys: List<PropertyKey>, k: PropertyKey,
+        d: NoDup(keys),
+        new: Mem(k, keys) → Empty,
+    ): NoDup(keys ++ [k]) {
+        nodup_append(
+            keys,
+            [k],
+            λ x m here => match here {
+                Inl(same) => new({ rw(-same); m }),
+                Inr(absurd) => absurd,
+            },
+            d,
+            (λ m => m, Triv),
+        )
+    }
+
+    theorem unique_edit(
+        keys: List<PropertyKey>, k: PropertyKey, was, now: Bool,
+        d: NoDup(keys),
+    ): (Mem(k, keys) ↔ was = true) → NoDup(edit(keys, k, was, now)) {
+        match now {
+            false => λ _ => nodup_filter(keys, except(k), d),
+            true => match was {
+                true => λ _ => d,
+                false => λ h => fresh(keys, k, d, λ m => impossible_ft(h.mp(m))),
+            },
+        }
+    }
+
+    theorem at_key(keys: List<PropertyKey>, k: PropertyKey, was, now: Bool):
+        (Mem(k, keys) ↔ was = true) → (Mem(k, edit(keys, k, was, now)) ↔ now = true)
+    {
+        match now {
+            true => match was {
+                true => λ h => h,
+                false => λ _ => ⟨λ _ => Refl(), λ _ => mem_append_r(mem_head(k, []))⟩,
+            },
+            false => λ _ => ⟨
+                λ m => {
+                    have no := Bool::not_true_split(mem_filter_holds(keys, k, except(k), m));
+                    have yes := Reflects::eq_true(_, PropertyKey.eq_reflects(k, k), Refl());
+                    no.symm.trans(yes)
+                },
+                λ eq => impossible_ft(eq),
+            ⟩,
+        }
+    }
+
+    theorem away(
+        keys: List<PropertyKey>, k: PropertyKey, was, now: Bool, other: PropertyKey,
+        diff: other ≠ k,
+    ): Mem(other, edit(keys, k, was, now)) ↔ Mem(other, keys) {
+        match now {
+            true => match was {
+                true => ⟨λ x => x, λ x => x⟩,
+                false => ⟨
+                    λ m => match mem_append(keys, [k], other, m) {
+                        Inl(ok) => ok,
+                        Inr(Inl(eq)) => false_elim(diff(eq)),
+                        Inr(Inr(no)) => false_elim(no),
+                    },
+                    λ m => mem_append_l(m),
+                ⟩,
+            },
+            false => {
+                have no := Reflects::eq_false(_, PropertyKey.eq_reflects(other, k), diff);
+                have yes: except(k, other) = true := Bool::not_true_iff(_).mpr(no);
+                ⟨λ m => mem_filter(keys, other, except(k), m), λ m => mem_filter_of(keys, other, except(k), m, yes)⟩
+            },
+        }
+    }
+}

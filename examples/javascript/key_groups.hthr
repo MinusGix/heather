@@ -1,0 +1,88 @@
+// The three projections of the returned list. In particular, chronology
+// for each later group is inherited with no assumption on the other two.
+import self::key_rank;
+
+namespace PropertyKey {
+    theorem index_flags(k: PropertyKey): k.indexed() = true → k.Flags(true, false, false) {
+        match k.classify {
+            Inl(a) => λ _ => a,
+            Inr(Inl(b)) => λ h => impossible_ft(b.left.symm.trans(h)),
+            Inr(Inr(c)) => λ h => impossible_ft(c.left.symm.trans(h)),
+        }
+    }
+
+    theorem name_flags(k: PropertyKey): k.other_name() = true → k.Flags(false, true, false) {
+        match k.classify {
+            Inl(a) => λ h => impossible_ft(a.right.left.symm.trans(h)),
+            Inr(Inl(b)) => λ _ => b,
+            Inr(Inr(c)) => λ h => impossible_ft(c.right.left.symm.trans(h)),
+        }
+    }
+
+    theorem symbol_flags(k: PropertyKey): k.symbol() = true → k.Flags(false, false, true) {
+        match k.classify {
+            Inl(a) => λ h => impossible_ft(a.right.right.symm.trans(h)),
+            Inr(Inl(b)) => λ h => impossible_ft(b.right.right.symm.trans(h)),
+            Inr(Inr(c)) => λ _ => c,
+        }
+    }
+}
+
+namespace KeyHistory {
+    fn indices(keys: List<PropertyKey>) → List<PropertyKey> {
+        merge_sort(PropertyKey::rank, keys.filter(PropertyKey::indexed))
+    }
+
+    fn names(keys: List<PropertyKey>) → List<PropertyKey> { keys.filter(PropertyKey::other_name) }
+
+    fn symbols(keys: List<PropertyKey>) → List<PropertyKey> { keys.filter(PropertyKey::symbol) }
+
+    theorem first(keys: List<PropertyKey>, k: PropertyKey, m: Mem(k, indices(keys))): k.Flags(true, false, false) {
+        have perm := perm_merge_sort(PropertyKey::rank, keys.filter(PropertyKey::indexed));
+        k.index_flags(mem_filter_holds(keys, k, PropertyKey::indexed, Perm::mem(Perm::sym(perm), m)))
+    }
+
+    theorem middle(keys: List<PropertyKey>, k: PropertyKey, m: Mem(k, names(keys))): k.Flags(false, true, false) {
+        k.name_flags(mem_filter_holds(keys, k, PropertyKey::other_name, m))
+    }
+
+    theorem last(keys: List<PropertyKey>, k: PropertyKey, m: Mem(k, symbols(keys))): k.Flags(false, false, true) {
+        k.symbol_flags(mem_filter_holds(keys, k, PropertyKey::symbol, m))
+    }
+
+    theorem by_index(keys: List<PropertyKey>): arrange(keys).filter(PropertyKey::indexed) = indices(keys) {
+        let p := PropertyKey::indexed;
+        have eq: (indices(keys) ++ names(keys) ++ symbols(keys)).filter(p) = indices(keys) := {
+            rw(filter_append, filter_append,
+                filter_all(indices(keys), p, λ k m => first(keys, k, m).left),
+                filter_none(names(keys), p, λ k m => middle(keys, k, m).left),
+                filter_none(symbols(keys), p, λ k m => last(keys, k, m).left));
+            append_nil(indices(keys))
+        };
+        eq
+    }
+
+    theorem by_name(keys: List<PropertyKey>): names(arrange(keys)) = names(keys) {
+        let p := PropertyKey::other_name;
+        have eq: (indices(keys) ++ names(keys) ++ symbols(keys)).filter(p) = names(keys) := {
+            rw(filter_append, filter_append,
+                filter_none(indices(keys), p, λ k m => first(keys, k, m).right.left),
+                filter_all(names(keys), p, λ k m => middle(keys, k, m).right.left),
+                filter_none(symbols(keys), p, λ k m => last(keys, k, m).right.left));
+            append_nil(names(keys))
+        };
+        eq
+    }
+
+    theorem by_symbol(keys: List<PropertyKey>): symbols(arrange(keys)) = symbols(keys) {
+        let p := PropertyKey::symbol;
+        have eq: (indices(keys) ++ names(keys) ++ symbols(keys)).filter(p) = symbols(keys) := {
+            rw(filter_append, filter_append,
+                filter_none(indices(keys), p, λ k m => first(keys, k, m).right.right),
+                filter_none(names(keys), p, λ k m => middle(keys, k, m).right.right),
+                filter_all(symbols(keys), p, λ k m => last(keys, k, m).right.right));
+            Refl()
+        };
+        eq
+    }
+}

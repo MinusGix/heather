@@ -2771,6 +2771,38 @@
         </emu-alg>
       </emu-clause>
 
+    <emu-clause id="sec-ordinary-object-internal-methods-and-internal-slots-ownpropertykeys" type="internal method">
+      <h1>[[OwnPropertyKeys]] ( ): a normal completion containing a List of property keys</h1>
+      <dl class="header">
+        <dt>for</dt>
+        <dd>an ordinary object _O_</dd>
+      </dl>
+      <emu-alg>
+        1. Return OrdinaryOwnPropertyKeys(_O_).
+      </emu-alg>
+
+      <emu-clause id="sec-ordinaryownpropertykeys" type="abstract operation">
+        <h1>
+          OrdinaryOwnPropertyKeys (
+            _O_: an Object,
+          ): a List of property keys
+        </h1>
+        <dl class="header">
+        </dl>
+
+        <emu-alg>
+          1. Let _keys_ be a new empty List.
+          1. For each own property key _P_ of _O_ such that _P_ is an array index, in ascending numeric index order, do
+            1. Append _P_ to _keys_.
+          1. For each own property key _P_ of _O_ such that _P_ is a String and _P_ is not an array index, in ascending chronological order of property creation, do
+            1. Append _P_ to _keys_.
+          1. For each own property key _P_ of _O_ such that _P_ is a Symbol, in ascending chronological order of property creation, do
+            1. Append _P_ to _keys_.
+          1. Return _keys_.
+        </emu-alg>
+      </emu-clause>
+    </emu-clause>
+
     <emu-clause id="sec-ordinaryobjectcreate" type="abstract operation" oldids="sec-objectcreate">
       <h1>
         OrdinaryObjectCreate (
@@ -6243,6 +6275,9 @@
             </tr>
           </table>
         </emu-table>
+
+<p>The properties of an object are uniquely identified using property keys. A <dfn id="property-key" variants="property keys" oldids="sec-ispropertykey">property key</dfn> is either a String or a Symbol. All Strings and Symbols, including the empty String, are valid as property keys. A <dfn id="property-name" variants="property names">property name</dfn> is a property key that is a String.</p>
+<p>An <dfn id="integer-index" variants="integer indices,integer-indexed">integer index</dfn> is a property name _n_ such that CanonicalNumericIndexString(_n_) returns an integral Number in the inclusive interval from *+0*<sub>𝔽</sub> to 𝔽(2<sup>53</sup> - 1). An <dfn id="array-index" variants="array indices">array index</dfn> is an integer index _n_ such that CanonicalNumericIndexString(_n_) returns an integral Number in the inclusive interval from *+0*<sub>𝔽</sub> to 𝔽(2<sup>32</sup> - 2).</p>
 
       <p>The phrase "the result of <dfn id="clamping">clamping</dfn> _x_ between _lower_ and _upper_" (where _x_ is an extended mathematical value and _lower_ and _upper_ are mathematical values such that _lower_ ≤ _upper_) produces _lower_ if _x_ &lt; _lower_, produces _upper_ if _x_ > _upper_, and otherwise produces _x_.</p>
       <p>The mathematical function <emu-eqn id="eqn-floor" aoid="floor">floor(_x_)</emu-eqn> produces the largest integer (closest to +∞) that is not larger than _x_.</p>

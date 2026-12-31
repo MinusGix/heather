@@ -348,6 +348,77 @@ shells each passed 646 runs over [310 Object files](https://github.com/tc39/test
 and [13 Reflect files](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins/Reflect/getOwnPropertyDescriptor)
 at the pinned Test262 revision.
 
+## Which keys move?
+
+An ordinary object can have two consecutive decimal names that
+follow different ordering rules. Try deleting and recreating them.
+
+```js
+const s = Symbol("s")
+const obj = { [s]: true, "4294967295": 0, later: 1, "4294967294": 2, "2": 3 }
+Reflect.ownKeys(obj) // ["2", "4294967294", "4294967295", "later", s]
+
+delete obj["4294967294"]
+obj["4294967294"] = 4
+Reflect.ownKeys(obj) // ["2", "4294967294", "4294967295", "later", s]
+
+delete obj["4294967295"]
+obj["4294967295"] = 5
+Reflect.ownKeys(obj) // ["2", "4294967294", "later", "4294967295", s]
+```
+
+The first move is invisible. The second key crosses `later` but
+stays before `s`, even though the symbol was created first.
+
+The [source reader](../../scripts/ecma-import/key_schema.py)
+checks the definitions of property name, integer index and array
+index in the [Object type](https://tc39.es/ecma262/2026/#sec-object-type).
+An integer index is a canonical numeric string for an integer
+from positive zero through 2⁵³ − 1. An array index stops at 2³² − 2.
+So `"4294967295"` is an integer index but belongs with the ordinary
+names in this traversal. `"-0"`, `"00"` and `"1.0"` also stay there.
+
+[The executable test](../../examples/javascript/index_name.hthr)
+uses at most 16 UTF-16 code units to guess a natural number. It
+checks the bound and compares the complete original string with
+the printed decimal digits. This last comparison rules out aliases,
+trailing units and collisions in the low bytes.
+[`PropertyKey::integer_iff`](../../examples/javascript/key_indices.hthr)
+proves agreement with `CanonicalNumericIndexString` for any numeric
+parsing policy and the exact [index printing
+specialization](../../examples/javascript/decimal_keys.hthr).
+[`PropertyKey::array_iff`](../../examples/javascript/key_spelling.hthr)
+then imposes the second bound.
+
+The [generated traversal](../../examples/javascript/property_keys.hthr)
+sorts only the array indices. It appends the other strings in creation
+order and then the symbols in creation order. Enumerability plays no
+role. The proof works even for a proposed history with repetitions.
+
+* [`KeyHistory::perm`](../../examples/javascript/key_partition.hthr)
+  accounts for every key with its multiplicity. [`sorted`](../../examples/javascript/key_rank.hthr)
+  establishes numeric order and [the projection laws](../../examples/javascript/key_groups.hthr)
+  preserve each chronological subsequence.
+* [`indistinguishable`](../../examples/javascript/key_equivalence.hthr)
+  proves that two histories have identical enumerations exactly when
+  they are permutations with the same non-index string subsequence and
+  the same symbol subsequence. Enumerating the output again fixes it.
+* [`KeyLog`](../../examples/javascript/key_history.hthr) pairs a heap
+  with the live keys of each object. It starts empty. The [ordinary
+  methods](../../examples/javascript/key_store.hthr) preserve uniqueness
+  and agreement with the heap. Erasing the history recovers the earlier
+  definition and deletion results, including refusals.
+* [`KeyLog::redefine` and `recreate_iff`](../../examples/javascript/key_recreate.hthr)
+  distinguish redefining a present key from removing and recreating it.
+  Redefinition always preserves its position. Given a configurable
+  property and an extensible object, recreation preserves the enumeration
+  exactly when the property is an array index or is already last in its
+  own chronological group.
+
+These laws concern ordinary internal methods. Proxies can supply a
+different order, and integer-indexed exotic objects use their own
+enumeration algorithm.
+
 ## Which writes survive?
 
 An exception during `Object.defineProperties` can leave the target
@@ -427,6 +498,16 @@ property, the extensibility map, the prototype information and
 the remaining state. Both runs succeed or both stop at the same
 key. This covers partial success. It says nothing yet about
 running getters again or rebuilding the list from a changed object.
+
+[`KeyLog::separate`](../../examples/javascript/key_snapshot.hthr)
+derives distinct updates for an ordinary source directly from a valid
+starting state. Even a getter that changes the next lookup cannot
+duplicate a key in this snapshot. If the post-read state also has a
+valid history, [`KeyLog::frozen`](../../examples/javascript/key_frozen.hthr)
+proves that repeating the second pass preserves every object's
+creation order as well. Definitions can only append keys. Once the
+live cells are fixed, uniqueness rules out a longer history. The
+comparison ends before any TypeError allocation.
 
 The `define-properties` group in [the shell runner](../../scripts/ecma-import/shell_tests.py)
 covers [632 definition files](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins/Object/defineProperties)

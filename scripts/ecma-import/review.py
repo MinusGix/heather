@@ -34,7 +34,9 @@ import write_emit
 from source import WRITE_ENTRY, LOOKUP_ENTRY
 import display_model
 import display_emit
-from source import BATCH_ENTRY
+from source import BATCH_ENTRY, KEY_HEADERS
+import key_order_emit
+import key_order_model
 import batch_emit
 import batch_model
 import typed_key
@@ -267,6 +269,7 @@ import define_property;
 import public_define;
 import public_lookup;
 import define_properties;
+import property_keys;
 import reflect;
 import bigint_text;
 import bigint_arithmetic;
@@ -445,6 +448,9 @@ import references;"""]
             continue
         if rule.clause in REFLECT_METHODS:
             parts.append(reflect_emit.compare(rule, reflect_model.read(rule)))
+            continue
+        if rule.clause in KEY_HEADERS:
+            parts.append(key_order_emit.compare(rule, key_order_model.read(rule)))
             continue
         if rule.clause in BATCH_ENTRY:
             parts.append(batch_emit.compare(rule, batch_model.read(rule).plan))

@@ -1,0 +1,23 @@
+// The ordinary object supplies its live keys in creation order.
+// key_history.hthr derives this list from actual heap transitions.
+import self::index_name;
+import self::descriptors;
+import std::cost::merge_sort;
+
+struct KeyHistory<S> {
+    created: ℕ → S → List<PropertyKey>,
+}
+
+fn PropertyKey::below(key: PropertyKey, limit: ℕ) → Option<ℕ> {
+    match key {
+        StringKey(s) => DecimalKey::below(s, limit),
+        SymbolKey(_) => None,
+    }
+}
+
+fn PropertyKey::symbol(key: PropertyKey) → Bool {
+    match key {
+        StringKey(_) => false,
+        SymbolKey(_) => true,
+    }
+}

@@ -1,0 +1,102 @@
+// The same natural-valued rank orders both kinds of string keys and
+// symbols. Each non-index kind occupies exactly one rank.
+import self::key_partition;
+
+namespace PropertyKey {
+    theorem index_at(k: PropertyKey): k.indexed() = true → k.array_index() = Some(k.rank()) {
+        rw(indexed, rank);
+        match h: k.array_index() {
+            Some(i) => λ _ => Refl(),
+            None => λ yes => impossible_ft(yes),
+        }
+    }
+
+    theorem index_rank(k: PropertyKey, h: k.indexed() = true): k.rank() < JSSize::maximum(32).value {
+        k.below_spelled(JSSize::maximum(32).value, k.rank(), k.index_at(h)).left
+    }
+
+    theorem index_inj(
+        k, l: PropertyKey,
+        x: k.indexed() = true, y: l.indexed() = true,
+        same: k.rank() = l.rank(),
+    ): k = l {
+        unique_index(k, l, JSSize::maximum(32).value, k.rank(), k.index_at(x), { rw(same); l.index_at(y) })
+    }
+
+    priv theorem rank_if_symbol(sym: Bool, n, m: ℕ): sym = true → Bool::select(sym, m, n) = m {
+        match sym {
+            true => λ _ => Refl(),
+            false => λ yes => impossible_ft(yes),
+        }
+    }
+
+    theorem symbol_rank(k: PropertyKey): k.symbol() = true → k.rank() = 2 ^ 32 {
+        match k {
+            SymbolKey(i) => rank_if_symbol(SymbolKey(i).symbol(), JSSize::maximum(32).value, 2 ^ 32),
+            StringKey(_) => λ yes => impossible_ft(yes),
+        }
+    }
+
+    priv theorem rank_if_name(i: Option<ℕ>, sym: Bool, n, m: ℕ):
+        (! sym && ! i.is_some()) = true
+            → (match i {
+                Some(j) => j,
+                None => Bool::select(sym, m, n),
+            }) = n
+    {
+        match sym {
+            true => λ yes => impossible_ft(yes),
+            false => match i {
+                Some(_) => λ yes => impossible_ft(yes),
+                None => λ _ => Refl(),
+            },
+        }
+    }
+
+    theorem other_rank(k: PropertyKey): k.other_name() = true → k.rank() = JSSize::maximum(32).value {
+        rank_if_name(k.array_index(), k.symbol(), JSSize::maximum(32).value, 2 ^ 32)
+    }
+
+    priv theorem smaller(n: ℕ, pos: 0 < n): n - 1 < n { by omega }
+
+    theorem name_before_symbol: JSSize::maximum(32).value < 2 ^ 32 { smaller(2 ^ 32, pow_two_pos(32)) }
+}
+
+namespace KeyHistory {
+    theorem by_rank<A>(key: A → ℕ, xs: List<A>, r: ℕ): ((x: A) → Mem(x, xs) → key(x) = r) → InOrder(key, xs) {
+        match xs {
+            [] => λ _ => Triv,
+            [x, ..tail] with (ih) => λ all => {
+                have rest: (y: A) → Mem(y, tail) → key(y) = r := λ y m => all(y, mem_cons(y, x, tail, m));
+                pairwise_cons(λ a b => key(a) <= key(b), x, tail,
+                    λ y m => { rw(all(x, mem_head(x, tail)), rest(y, m)); le_refl(r) }, ih(rest))
+            },
+        }
+    }
+
+    theorem sorted(keys: List<PropertyKey>): InOrder(PropertyKey::rank, arrange(keys)) {
+        let first := keys.filter(PropertyKey::indexed);
+        let indices := merge_sort(PropertyKey::rank, first);
+        let names := keys.filter(PropertyKey::other_name);
+        let symbols := keys.filter(PropertyKey::symbol);
+        let before := λ (x, y: PropertyKey) => x.rank() <= y.rank();
+        let limit := JSSize::maximum(32).value;
+        have mid: (k: PropertyKey) → Mem(k, names) → k.rank() = limit :=
+            λ k m => k.other_rank(mem_filter_holds(keys, k, PropertyKey::other_name, m));
+        have last: (k: PropertyKey) → Mem(k, symbols) → k.rank() = 2 ^ 32 :=
+            λ k m => k.symbol_rank(mem_filter_holds(keys, k, PropertyKey::symbol, m));
+        have lower := le_of_lt(PropertyKey::name_before_symbol);
+        have tail := pairwise_append(names, symbols, before, by_rank(PropertyKey::rank, symbols, 2 ^ 32, last),
+            by_rank(PropertyKey::rank, names, limit, mid),
+            λ x y a b => { rw(mid(x, a), last(y, b)); lower });
+        pairwise_append(indices, names ++ symbols, before, tail, sorted_merge_sort(PropertyKey::rank, first),
+            λ x y a b => {
+                have src := Perm::mem(Perm::sym(perm_merge_sort(PropertyKey::rank, first)), a);
+                have low := le_of_lt(x.index_rank(mem_filter_holds(keys, x, PropertyKey::indexed, src)));
+                match mem_append(names, symbols, y, b) {
+                    Inl(m) => { rw(mid(y, m)); low },
+                    Inr(m) => { rw(last(y, m)); le_trans(low, lower) },
+                }
+            })
+    }
+}

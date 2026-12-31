@@ -1,0 +1,87 @@
+// The sequence of traversals is a partition, including when the
+// input contains equal names, symbols or several spellings of zero.
+import self::key_spelling;
+
+namespace PropertyKey {
+    fn Flags(k: PropertyKey, i, n, s: Bool) → Sort {
+        k.indexed() = i ∧ k.other_name() = n ∧ k.symbol() = s
+    }
+
+    theorem classify(k: PropertyKey):
+        k.Flags(true, false, false) ∨ k.Flags(false, true, false) ∨ k.Flags(false, false, true)
+    {
+        match k {
+            SymbolKey(id) => Inr(Inr(⟨Refl(), Refl(), Refl()⟩)),
+            StringKey(t) => match h: StringKey(t).indexed() {
+                true => Inl(⟨h, { rw(other_name, h); Refl() }, Refl()⟩),
+                false => Inr(Inl(⟨h, { rw(other_name, h); Refl() }, Refl()⟩)),
+            },
+        }
+    }
+}
+
+namespace KeyHistory {
+    theorem keep<A>(
+        x: A, xs: List<A>, test: A → Bool,
+        yes: test(x) = true,
+    ): [x, ..xs].filter(test) = [x, ..xs.filter(test)] {
+        have eq: Bool::select(test(x), [x, ..xs.filter(test)], xs.filter(test)) =
+            [x, ..xs.filter(test)] := by rw(yes);
+        eq
+    }
+
+    theorem skip<A>(x: A, xs: List<A>, test: A → Bool, no: test(x) = false): [x, ..xs].filter(test) = xs.filter(test) {
+        have eq: Bool::select(test(x), [x, ..xs.filter(test)], xs.filter(test)) =
+            xs.filter(test) := by rw(no);
+        eq
+    }
+
+    theorem partition(keys: List<PropertyKey>):
+        Perm(PropertyKey, keys, keys.filter(PropertyKey::indexed) ++ keys.filter(PropertyKey::other_name)
+            ++ keys.filter(PropertyKey::symbol))
+    {
+        match keys {
+            [] => Perm::refl([]),
+            [x, ..xs] with (ih) => {
+                let a := xs.filter(PropertyKey::indexed);
+                let b := xs.filter(PropertyKey::other_name);
+                let c := xs.filter(PropertyKey::symbol);
+                have first := Perm::cons(x, xs, a ++ b ++ c, ih);
+                match x.classify {
+                    Inl(h) => {
+                        rw(keep(x, xs, PropertyKey::indexed, h.left), skip(x, xs, PropertyKey::other_name, h.right.left),
+                            skip(x, xs, PropertyKey::symbol, h.right.right));
+                        first
+                    },
+                    Inr(Inl(h)) => {
+                        rw(skip(x, xs, PropertyKey::indexed, h.left), keep(x, xs, PropertyKey::other_name, h.right.left),
+                            skip(x, xs, PropertyKey::symbol, h.right.right));
+                        Perm::trans(_, _, _, first, Perm::middle(x, a, b ++ c))
+                    },
+                    Inr(Inr(h)) => {
+                        rw(skip(x, xs, PropertyKey::indexed, h.left), skip(x, xs, PropertyKey::other_name, h.right.left),
+                            keep(x, xs, PropertyKey::symbol, h.right.right));
+                        have move := Perm::trans(_, _, _, Perm::middle(x, a, b ++ c),
+                            Perm::append_r(a, _, _, Perm::middle(x, b, c)));
+                        Perm::trans(_, _, _, first, move)
+                    },
+                }
+            },
+        }
+    }
+
+    theorem perm(keys: List<PropertyKey>): Perm(PropertyKey, keys, arrange(keys)) {
+        let indexed := keys.filter(PropertyKey::indexed);
+        Perm::trans(_, _, _, partition(keys), Perm::append_l(indexed, _,
+            keys.filter(PropertyKey::other_name) ++ keys.filter(PropertyKey::symbol),
+            perm_merge_sort(PropertyKey::rank, indexed)))
+    }
+
+    theorem distinct(keys: List<PropertyKey>, unique: NoDup(keys)): NoDup(arrange(keys)) {
+        Perm::nodup(keys, arrange(keys), perm(keys), unique)
+    }
+
+    theorem mem(k: PropertyKey, keys: List<PropertyKey>): Mem(k, arrange(keys)) ↔ Mem(k, keys) {
+        ⟨Perm::mem(Perm::sym(perm(keys))), Perm::mem(perm(keys))⟩
+    }
+}

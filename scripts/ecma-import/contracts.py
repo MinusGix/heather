@@ -13,7 +13,7 @@ from call_sites import calls
 from source import DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "a14ba79962c880e385cdf99960466d0f357c2729c4d82da0e864130126688879"
+PIN = "b4bf5d1d4b730cade18a9df5c7c2ab5e73fb96a97ca2416d60a43a50b7d78702"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -110,6 +110,7 @@ TYPES = {
     "an Object or *null*": "Object|Null", "an Object or *undefined*": "Object|Undefined",
     "a List of names of internal slots": "List<SlotName>",
     "a List of internal slot names": "List<SlotName>",
+    "a List of property keys": "List<Key>",
     "a List of either ECMAScript language values or ~empty~": "List<SetCell>",
     "a code unit": "CodeUnit", "a code point": "CodePoint", "a Unicode code point": "CodePoint",
     "a sequence of Unicode code points": "List<CodePoint>", "a List of code points": "List<CodePoint>",

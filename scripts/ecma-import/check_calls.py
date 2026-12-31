@@ -24,6 +24,8 @@ import define_model
 import write_model
 import display_model
 import batch_model
+import key_order_model
+from source import KEY_HEADERS
 from source import BATCH_ENTRY, DEFINE_PROPERTIES, OBJECT_CREATE
 from source import LOOKUP_ENTRY, LOOKUP_OBJECT, LOOKUP_REFLECT, FROM_DESCRIPTOR
 import typed_key
@@ -817,6 +819,9 @@ def check_rule(rule, catalog):
     """Visit both branches, including the effects of early return and throw."""
     if rule.clause in REFLECT_METHODS:
         reflect_model.read(rule)
+    if rule.clause in KEY_HEADERS:
+        key_order_model.read(rule)
+        return check_typed(rule, catalog, {})
     if rule.clause in BATCH_ENTRY:
         return check_typed(rule, catalog, {}, batch_model.read(rule).after)
     if rule.clause in WRITE_ENTRY or rule.clause in LOOKUP_ENTRY:

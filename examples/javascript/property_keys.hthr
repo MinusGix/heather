@@ -1,0 +1,35 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::key_order_inputs;
+
+// ECMA-262 #sec-ordinaryownpropertykeys
+// Object type, definitions of integer index and array index.
+fn PropertyKey::integer_index(k: PropertyKey) → Option<ℕ> { k.below(2 ^ 53) }
+
+fn PropertyKey::array_index(k: PropertyKey) → Option<ℕ> { k.below(JSSize::maximum(32).value) }
+
+fn PropertyKey::indexed(k: PropertyKey) → Bool { k.array_index().is_some() }
+
+fn PropertyKey::other_name(k: PropertyKey) → Bool { ! k.symbol() && ! k.indexed() }
+
+fn PropertyKey::rank(k: PropertyKey) → ℕ {
+    match k.array_index() {
+        Some(i) => i,
+        None => Bool::select(k.symbol(), 2 ^ 32, JSSize::maximum(32).value),
+    }
+}
+
+fn KeyHistory::arrange(keys: List<PropertyKey>) → List<PropertyKey> {
+    merge_sort(PropertyKey::rank, keys.filter(PropertyKey::indexed))
+        ++ keys.filter(PropertyKey::other_name)
+        ++ keys.filter(PropertyKey::symbol)
+}
+
+fn KeyHistory::ordinary<S>(history: KeyHistory<S>, obj: ℕ, state: S) → List<PropertyKey> {
+    KeyHistory::arrange(history.created(obj, state))
+}
+
+// ECMA-262 #sec-ordinary-object-internal-methods-and-internal-slots-ownpropertykeys
+fn KeyHistory::own_keys<S>(history: KeyHistory<S>, obj: ℕ) → Eval<S, List<PropertyKey>> {
+    Eval::mk(λ s => (Ok(history.ordinary(obj, s)), s))
+}

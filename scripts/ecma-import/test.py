@@ -53,6 +53,9 @@ import typed_key_tree
 import descriptor_editions
 import descriptor_tree
 import display_tree
+import key_schema
+import key_order_tree
+from source import KEY_HEADERS, KEY_ORDER, LIST_KEYS, SORT_KEYS
 from source import BATCH, BATCH_ENTRY, COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, OBJECT_CREATE
 from source import LOOKUP_ENTRY, FROM_DESCRIPTOR, LOOKUP_OBJECT, LOOKUP_REFLECT, PUBLIC_LOOKUP
 import define_tree
@@ -448,11 +451,11 @@ class Import(unittest.TestCase):
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
                                         TYPED_WITNESS, TYPED_GETTERS, TYPED_CREATION, TYPED_ELEMENTS,
                                         CANONICAL_SOURCE, TYPED_METHODS, REFLECT, OWN_LOOKUP, TYPED_OWN,
-                                        DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BATCH, BIGINT_TEXT, UNBOX})
+                                        DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BATCH, KEY_ORDER, BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 301)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 303)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -504,8 +507,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (314, 1862))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (302, 1806, 83))
+        self.assertEqual((full["blocks"], full["steps"]), (316, 1871))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (304, 1815, 83))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1188,6 +1191,65 @@ class SourceMap(unittest.TestCase):
             with self.subTest(key=k, before=before):
                 self.assertNotIn(needle, emit(rule)[0])
                 self.assertIn(needle, emit(changed)[0])
+
+    def test_property_key_loops_are_bound_in_order(self):
+        rules = {r.clause: r for r in self.rules if r.clause in KEY_HEADERS}
+        self.assertEqual(set(rules), KEY_HEADERS.keys())
+        for clause, old, new in (
+            (LIST_KEYS, "(_O_)", "(_keys_)"),
+            (LIST_KEYS, "Return Ordinary", "Return ? Ordinary"),
+            (SORT_KEYS, "_keys_ be", "_O_ be"),
+            (SORT_KEYS, "of _O_", "of _P_"),
+            (SORT_KEYS, "own property key _P_", "own property key _keys_"),
+            (SORT_KEYS, "is an array index", "is an integer index"),
+            (SORT_KEYS, "is not an array index", "is an array index"),
+            (SORT_KEYS, "and _P_ is not", "or _P_ is not"),
+            (SORT_KEYS, "is a Symbol", "is a String"),
+            (SORT_KEYS, "ascending numeric", "descending numeric"),
+            (SORT_KEYS, "chronological order of property creation", "numeric index order"),
+            (SORT_KEYS, "Append _P_", "Append _keys_"),
+            (SORT_KEYS, "to _keys_", "to _O_"),
+            (SORT_KEYS, "Return _keys_", "Return _P_"),
+        ):
+            r = rules[clause]
+            edit = replace(r, steps=tuple(step.replace(old, new) for step in r.steps))
+            with self.subTest(clause=clause, old=old):
+                self.assertNotEqual(r.steps, edit.steps)
+                with self.assertRaises(ValueError):
+                    emit(edit)
+                with self.assertRaises(ValueError):
+                    check_rule(edit, self.interfaces)
+        rule = rules[SORT_KEYS]
+        steps = rule.steps
+        renamed = replace(rule, steps=tuple(s.replace("_P_", "_name_") for s in steps))
+        self.assertEqual(emit(renamed), emit(rule))
+        duplicate = replace(rule, steps=steps[:3] + steps[1:3] + steps[5:])
+        with self.assertRaises(ValueError):
+            emit(duplicate)
+        swapped = replace(rule, steps=steps[:3] + steps[5:7] + steps[3:5] + steps[7:])
+        code = emit(swapped)[0]
+        self.assertLess(code.index("keys.filter(PropertyKey::symbol)"), code.index("keys.filter(PropertyKey::other_name)"))
+
+    def test_index_boundaries_come_from_the_object_type_paragraphs(self):
+        text = key_schema.definitions(SNAPSHOT)
+        self.assertEqual(key_schema.read(text), key_schema.Bounds(53, 32))
+        for old, new in (
+            ("either a String or a Symbol", "a String"),
+            ("String.</p>", "Symbol.</p>"),
+            ("*+0*", "*-0*"),
+            ("CanonicalNumericIndexString", "ToNumber"),
+            ("inclusive", "exclusive"),
+            ("53</sup>", "54</sup>"),
+            ("32</sup>", "31</sup>"),
+            ("</sup> - 2", "</sup> - 1"),
+            ("index _n_", "index _m_"),
+        ):
+            with self.subTest(change=new):
+                self.assertIn(old, text)
+                with self.assertRaises(ValueError):
+                    key_schema.read(text.replace(old, new))
+        with self.assertRaises(ValueError):
+            key_schema.read(text + "\n" + text)
 
     def test_define_properties_finishes_the_key_pass_before_writing(self):
         rules = {r.clause: r for r in self.rules if r.clause in BATCH_ENTRY}
@@ -2779,7 +2841,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 301, "steps": 1806, "tests": 634, "assertions": 83, "calls": 694,
+            "rules": 303, "steps": 1815, "tests": 634, "assertions": 83, "calls": 695,
             "propagate": 385, "normal": 24, "refinements": 117, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
@@ -4001,6 +4063,45 @@ class SharedAllocationTests(unittest.TestCase):
 
 
 class DescriptorTests(unittest.TestCase):
+    def test_esmeta_key_traversal_rejects_changed_targets_and_order(self):
+        def var(name):
+            return {"Variable": {"name": name, "nt": None}}
+
+        def ref(name):
+            return {"ReferenceExpression": {"ref": var(name)}}
+
+        def pred(neg=False, name="P"):
+            return {"PredicateCondition": {"expr": ref(name), "negation": neg, "op": {"ArrayIndex": {}}}}
+
+        def kind(tag):
+            return {"TypeCheckCondition": {"expr": ref("P"), "negation": False, "ty": ["a " + tag]}}
+
+        def other(left=kind("String"), op="And", right=pred(True)):
+            return {"CompoundCondition": {"left": left, "op": {op: {}}, "right": right}}
+
+        def loop(cond, order="ChronologicalOrder", elem="P", target="keys", **extras):
+            push = {"AppendStep": {"elem": ref(elem), "ref": var(target)}}
+            steps = [{"SubStep": {"directive": None, "step": push}}]
+            body = {"BlockStep": {"block": {"StepBlock": {"steps": steps}}}}
+            step = {"obj": var("O"), "key": var("P"), "ascending": True, "order": {order: {}},
+                    "body": body, "cond": cond}
+            return key_order_tree.segment({"ForEachOwnPropertyKeyStep": step | extras}, "O", "keys")
+
+        numeric = "NumericIndexOrder"
+        self.assertIn("merge_sort", loop(pred(), numeric))
+        self.assertIn("! k.array_index()", loop(other()))
+        self.assertIn("PropertyKey::symbol", loop(kind("Symbol")))
+        for cond, kwargs in (
+            (pred(), {}), (pred(True), {"order": numeric}), (pred(name="keys"), {"order": numeric}),
+            (other(), {"order": numeric}), (other(op="Or"), {}), (other(right=pred()), {}),
+            (other(left=kind("Symbol")), {}), (kind("String"), {}),
+            (kind("Symbol"), {"order": "Other"}), (other(), {"ascending": False}),
+            (other(), {"elem": "O"}), (other(), {"target": "P"}), (other(), {"key": var("keys")}),
+            (other(), {"obj": var("other")}),
+        ):
+            with self.subTest(test=cond, changes=kwargs), self.assertRaises(ValueError):
+                loop(cond, **kwargs)
+
     def test_esmeta_definition_requires_checked_access_and_real_operands(self):
         def var(name):
             return {"Variable": {"name": name, "nt": None}}
@@ -6714,6 +6815,24 @@ class Check(unittest.TestCase):
         self.reject_mutation(VIEW_GETTERS, "Object(view.buffer)", "Object(view.offset)", "view_dispatch.hthr")
         self.reject_mutation(DIRECTORY / "view_state.hthr", "events = pair.snd", "events = state.events",
                              "view_changes.hthr")
+
+    def test_ordinary_keys_require_bounds_order_and_membership(self):
+        for old, new, law in (
+            ("k.below(2 ^ 53)", "k.below(2 ^ 52)", "key_spelling"),
+            ("k.below(JSSize::maximum(32).value)", "k.below(2 ^ 32)", "key_spelling"),
+            ("! k.symbol() && ! k.indexed()", "! k.symbol()", "key_partition"),
+            ("Some(i) => i", "Some(i) => i + 1", "key_rank"),
+            ("merge_sort(PropertyKey::rank, keys.filter(PropertyKey::indexed))",
+             "keys.filter(PropertyKey::indexed)", "key_partition"),
+            ("keys.filter(PropertyKey::other_name)\n        ++ keys.filter(PropertyKey::symbol)",
+             "keys.filter(PropertyKey::symbol)\n        ++ keys.filter(PropertyKey::other_name)", "key_partition"),
+        ):
+            with self.subTest(change=new):
+                self.reject_mutation(KEY_ORDER, old, new, law + ".hthr")
+        self.reject_mutation(KEY_ORDER, "history.ordinary(obj, s)", "history.ordinary(obj + 1, s)",
+                             "key_snapshot.hthr")
+        self.reject_mutation(KEY_ORDER.with_name("key_order_inputs.hthr"), "SymbolKey(_) => true",
+                             "SymbolKey(_) => false", "key_partition.hthr")
 
     def test_batch_requires_snapshot_order_and_both_passes(self):
         for old, new in (("own.lookup(props, key)", "own.lookup(props + 1, key)"),

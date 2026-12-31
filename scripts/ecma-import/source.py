@@ -9,11 +9,12 @@ import re
 from textwrap import dedent
 
 import descriptor_schema
+import key_schema
 import element_table
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "889dd855e3752e023085817c676d207d1b6d3717b7bf3a00570decb79dcfc15c"
+SNAPSHOT_SHA256 = "883bee7ee8b7e5cdb876b124aaa0fb72e1084ee97098972d723d9928513e4e69"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -172,7 +173,14 @@ BATCH_ENTRY = {
     DEFINE_PROPERTIES: "Object.defineProperties ( _O_, _Properties_ )",
     OBJECT_CREATE: "Object.create ( _O_, _Properties_ )",
 }
-PROPERTY_RULES = DESCRIPTORS | WRITE_ENTRY | LOOKUP_ENTRY | BATCH_ENTRY
+KEY_ORDER = DIRECTORY / "property_keys.hthr"
+LIST_KEYS = "sec-ordinary-object-internal-methods-and-internal-slots-ownpropertykeys"
+SORT_KEYS = "sec-ordinaryownpropertykeys"
+KEY_HEADERS = {
+    SORT_KEYS: "OrdinaryOwnPropertyKeys ( _O_: an Object, ): a List of property keys",
+    LIST_KEYS: "[[OwnPropertyKeys]] ( ): a normal completion containing a List of property keys",
+}
+PROPERTY_RULES = DESCRIPTORS | WRITE_ENTRY | LOOKUP_ENTRY | BATCH_ENTRY | KEY_HEADERS
 ORDINARY_OWN = "sec-ordinarygetownproperty"
 OWN_LOOKUP = DIRECTORY / "own_lookup.hthr"
 TYPED_OWN = DIRECTORY / "typed_own.hthr"
@@ -197,7 +205,7 @@ INDEX_KEYS = {
     **INDEX_METHODS,
 }
 INTERNAL_RECEIVERS = {ORDINARY_EXT: "an ordinary object", PROXY_EXT: "a Proxy exotic object",
-                      **dict.fromkeys(INDEX_METHODS, "a TypedArray")}
+                      LIST_KEYS: "an ordinary object", **dict.fromkeys(INDEX_METHODS, "a TypedArray")}
 EXT_HEADERS = {
     "sec-isextensible-o": f"IsExtensible ( _O_: an Object, {MAY_THROW}",
     "sec-ordinaryisextensible": "OrdinaryIsExtensible ( _O_: an Object, ): a Boolean",
@@ -569,6 +577,7 @@ ORDER_HEADERS = {
 STRING_GRAMMAR = "sec-tonumber-applied-to-the-string-type"
 INTEGER_MV = "sec-runtime-semantics-mv-for-stringintegerliteral"
 CHILDREN = {
+    LIST_KEYS: (SORT_KEYS,),
     DEFINE_PROPERTIES: (COLLECT_DESCRIPTORS,),
     BIGINT: (NUMBER_BIGINT,),
     **{f"sec-{kind.lower()}.prototype.valueof": (f"sec-this{kind.lower()}value",) for kind in PRIMITIVES},
@@ -818,6 +827,7 @@ class Algorithm:
     conversion: ConversionTable | None = None
     elements: tuple[element_table.Row, ...] = ()
     attributes: descriptor_schema.Attributes | None = None
+    indices: key_schema.Bounds | None = None
 
     def line(self, index):
         if self.conversion and index >= self.conversion.steps_before:
@@ -1151,6 +1161,7 @@ def extract(full_source: bytes):
     excerpt.append(table(text, FUNCTION_TABLE))
     excerpt.append(table(text, element_table.TABLE))
     excerpt.extend((descriptor_schema.classification(text), table(text, descriptor_schema.TABLE)))
+    excerpt.append(key_schema.definitions(text))
     excerpt.append(rounding_definitions(text))
     excerpt.append(format_types(text))
     excerpt.append(truncation(text))
@@ -1195,6 +1206,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
         truncation(snapshot)
     wanted = headers | productions
     parts = clauses(snapshot, {c: None for root in wanted for c in subtree(root)})
+    indices = key_schema.read(snapshot) if headers.keys() & KEY_HEADERS.keys() else None
     attributes = None
     if headers.keys() & PROPERTY_RULES.keys():
         attributes = descriptor_schema.read(descriptor_schema.classification(snapshot),
@@ -1259,7 +1271,8 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS):
             seen[production] = Algorithm(clause, production, steps + nested, 1 + snapshot.count("\n", 0, first),
                                          production or actual, params, receiver, conversion=conversion,
                                          elements=elements if clause in ELEMENT_TABLE_USERS else (),
-                                         attributes=attributes if clause in PROPERTY_RULES else None)
+                                         attributes=attributes if clause in PROPERTY_RULES else None,
+                                         indices=indices if clause in KEY_HEADERS else None)
             production = ""
         if production or seen.keys() != expected.keys():
             raise ValueError(f"{clause}: missing algorithm for {production or expected.keys() - seen.keys()}")

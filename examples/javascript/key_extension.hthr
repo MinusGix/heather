@@ -1,0 +1,76 @@
+// Definitions can only append. If the same live cells are seen
+// before and after a sequence of definitions, even the order is fixed.
+import self::key_snapshot;
+
+namespace KeyLog {
+    fn extends<X>(s, t: KeyLog<X>) → Sort {
+        ∀ i: ℕ, ∃ more: List<PropertyKey>, t.created(i) = s.created(i) ++ more
+    }
+
+    theorem refl<X>(s: KeyLog<X>): s.extends(s) { λ i => ⟨[], append_nil(s.created(i)).symm⟩ }
+
+    theorem trans<X>(s, t, u: KeyLog<X>, a: s.extends(t), b: t.extends(u)): s.extends(u) {
+        λ i => {
+            have ⟨xs, first⟩ := a(i);
+            have ⟨ys, second⟩ := b(i);
+            ⟨xs ++ ys, { rw(second, first); append_assoc(s.created(i), xs, ys) }⟩
+        }
+    }
+
+    theorem put_extends<X>(s: KeyLog<X>, id: ℕ, k: PropertyKey, p: OwnProperty): s.extends(s.put(id, k, p)) {
+        let t := s.heap.install(id, k, p);
+        rw(put);
+        λ i => if same: i = id {
+            rw(same, s.here(t, id, k, true));
+            match s.heap.own(id, k).is_some() {
+                true => ⟨[], append_nil(s.created(id)).symm⟩,
+                false => ⟨[k], Refl()⟩,
+            }
+        } else {
+            ⟨[], s.there(t, id, k, true, i, same).trans(append_nil(s.created(i)).symm)⟩
+        }
+    }
+
+    theorem define_extends<X>(
+        s: KeyLog<X>, id: ℕ, k: PropertyKey, d: PropertyDescriptor,
+    ): s.extends(define(id, k, d).run(s).snd) {
+        rw(s.definition(id, k, d));
+        match d.validate(s.heap.extensible(id), s.heap.own(id, k)) {
+            Install(p) => s.put_extends(id, k, p),
+            _ => s.refl,
+        }
+    }
+
+    priv theorem no_room<A>(xs, more: List<A>): xs.len() = (xs ++ more).len() → xs ++ more = xs {
+        rw(len_append);
+        match more {
+            [] => λ _ => append_nil(xs),
+            [_, ..tail] => λ h => {
+                rw(len_cons) in h;
+                have no: Empty := by omega;
+                false_elim(no)
+            },
+        }
+    }
+
+    theorem unchanged<X>(
+        s, t: KeyLog<X>,
+        a: s.valid(), b: t.valid(),
+        added: s.extends(t),
+        same: t.heap.same_state(s.heap),
+    ): ∀ i: ℕ, t.created(i) = s.created(i) {
+        λ i => {
+            have both: ∀ k: PropertyKey, Mem(k, s.created(i)) ↔ Mem(k, t.created(i)) := λ k => {
+                have later := b.right(i, k);
+                rw(same.right.right.right(i, k)) in later;
+                a.right(i, k).trans(later.symm)
+            };
+            have perm := nodup_perm(s.created(i), t.created(i), a.left(i), b.left(i),
+                λ k => both(k).mp, λ k => both(k).mpr);
+            have count := Perm::len(s.created(i), t.created(i), perm);
+            have ⟨more, suffix⟩ := added(i);
+            rw(suffix) in count;
+            suffix.trans(no_room(s.created(i), more, count))
+        }
+    }
+}

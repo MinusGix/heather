@@ -1,0 +1,117 @@
+// Instantiate the generated ordinary lookup, definition and deletion
+// algorithms with order-tracking cells. The accessor hook is arbitrary.
+import self::key_history;
+import self::ordinary_delete_laws;
+
+namespace KeyLog {
+    fn slots<X> → OrdinarySlots<KeyLog<X>> {
+        OrdinarySlots::mk(λ id k s => s.heap.own(id, k), λ id k s => s.remove(id, k))
+    }
+
+    fn storage<X> → PropertyStore<KeyLog<X>> {
+        PropertyStore::mk(slots, λ id s => s.heap.extensible(id), λ id k p s => s.put(id, k, p))
+    }
+
+    fn define<X>(id: ℕ, key: PropertyKey, d: PropertyDescriptor) → Eval<KeyLog<X>, Bool> {
+        storage.ops().define_own(id, key, d)
+    }
+
+    fn lookup<X>(id: ℕ, key: PropertyKey) → Eval<KeyLog<X>, Option<OwnProperty>> {
+        Eval::mk(λ s => (Ok(slots.get_own(id, key, s)), s))
+    }
+
+    fn Hook<X> → Sort { ℕ → Value → List<Value> → Eval<KeyLog<X>, Value> }
+
+    fn ordinary<X>(call: Hook<X>) → Ordinary<KeyLog<X>> {
+        Ordinary::mk(lookup, λ id key change => define(id, key, change.describe()), call)
+    }
+
+    fn delete<X>(call: Hook<X>, id: ℕ, key: PropertyKey) → Eval<KeyLog<X>, Bool> {
+        ordinary(call).delete(id, key, slots.remove)
+    }
+
+    fn forget<X, A>(out: Result<A, Value> × KeyLog<X>) → Result<A, Value> × ObjectHeap<X> {
+        (out.fst, out.snd.heap)
+    }
+
+    theorem read<X>(s: KeyLog<X>, id: ℕ, k: PropertyKey): lookup(id, k).run(s) = (Ok(s.heap.own(id, k)), s) {
+        rw(lookup, OrdinarySlots::exact);
+        Refl()
+    }
+
+    theorem definition<X>(s: KeyLog<X>, id: ℕ, k: PropertyKey, d: PropertyDescriptor):
+        define(id, k, d).run(s) =
+        match d.validate(s.heap.extensible(id), s.heap.own(id, k)) {
+            Refuse => (Ok(false), s),
+            Unchanged => (Ok(true), s),
+            Install(p) => (Ok(true), s.put(id, k, p)),
+        }
+    {
+        rw(define, PropertyStore::normal(storage, id, k, d, s), PropertyStore::define, storage, slots);
+        match d.validate(s.heap.extensible(id), s.heap.own(id, k)) {
+            _ => Refl(),
+        }
+    }
+
+    theorem deletion<X>(s: KeyLog<X>, call: Hook<X>, id: ℕ, k: PropertyKey):
+        delete(call, id, k).run(s) =
+        match s.heap.own(id, k) {
+            None => (Ok(true), s),
+            Some(p) => if p.configurable() { (Ok(true), s.remove(id, k)) } else { (Ok(false), s) },
+        }
+    {
+        rw(delete, Ordinary::delete, ordinary, Eval::bind, read);
+        match s.heap.own(id, k) {
+            None => Refl(),
+            Some(p) => match p.configurable() {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem define_heap<X>(s: KeyLog<X>, id: ℕ, k: PropertyKey, d: PropertyDescriptor):
+        forget(define(id, k, d).run(s)) = ObjectHeap::define_own(id, k, d).run(s.heap)
+    {
+        rw(definition(s, id, k, d), ObjectHeap::apply_definition(s.heap, id, k, d));
+        match d.validate(s.heap.extensible(id), s.heap.own(id, k)) {
+            _ => Refl(),
+        }
+    }
+
+    theorem delete_heap<X>(s: KeyLog<X>, call: Hook<X>, other: Accessor<X>, id: ℕ, k: PropertyKey):
+        forget(delete(call, id, k).run(s)) = ObjectHeap::delete(other, id, k).run(s.heap)
+    {
+        rw(deletion(s, call, id, k), ObjectHeap::delete_own(s.heap, other, id, k));
+        match s.heap.own(id, k) {
+            None => Refl(),
+            Some(p) => match p.configurable() {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem define_valid<X>(
+        s: KeyLog<X>, id: ℕ, k: PropertyKey, d: PropertyDescriptor,
+        good: s.valid(),
+    ): define(id, k, d).run(s).snd.valid() {
+        rw(definition(s, id, k, d));
+        match d.validate(s.heap.extensible(id), s.heap.own(id, k)) {
+            Install(p) => s.put_valid(id, k, p, good),
+            _ => good,
+        }
+    }
+
+    theorem delete_valid<X>(
+        s: KeyLog<X>, call: Hook<X>, id: ℕ, k: PropertyKey,
+        good: s.valid(),
+    ): delete(call, id, k).run(s).snd.valid() {
+        rw(deletion(s, call, id, k));
+        match s.heap.own(id, k) {
+            None => good,
+            Some(p) => match p.configurable() {
+                true => s.remove_valid(id, k, good),
+                false => good,
+            },
+        }
+    }
+}

@@ -242,6 +242,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         result = "a non-negative integer" + suffix
     if name == "PrivateElementFind" and result == "a Private Element or ~empty~":
         result = "a PrivateElement or ~empty~"
+    if name in ("OrdinaryOwnPropertyKeys", "[[OwnPropertyKeys]]"):
+        result = result.replace("a List of either Symbols or Strings", "a List of property keys")
     if name == "ToPropertyKey":
         result = result.replace("either a Symbol or a String, or a throw", "a property key or a throw")
     if name == "GetSuperBase" and result == "an Object, *undefined*, or *null*":
