@@ -220,9 +220,10 @@ two caller compilers, two provider compilers and two versions all
 2,171,216 calls matched. This includes decimal formatting in the
 initial C locale. Windows here means MinGW and Wine.
 
-The arena kernel replayed 6,877 entries for the source file and
-36,427 through `printer.hthr`. The first mapped run at `2736cbf15`
-replayed 38,671 entries with all eight object proofs and zero axioms.
+With the generalized section and relocation readers, the arena kernel
+replayed 6,877 entries for the source file, 36,429 through
+`printer.hthr` and 38,736 through `installed.hthr` with all eight
+object proofs and zero axioms.
 Both kernels replayed a 1,316-entry closure of the general selection,
 replacement and answer theorems. They also checked the 434 entries
 needed for `Miss::find`. An earlier version of the latter used
@@ -231,7 +232,8 @@ needed for `Miss::find`. An earlier version of the latter used
 `Bool::or_false_iff` and `BitVec::add_sub_cancel` express the same
 facts directly. Reference replay then took about 96 ms here.
 
-On each target the checker rejected ten changes to the expanded
+The controls run on each target's GCC caller, 35 per target and 70
+in all. On each target the checker rejected ten changes to the expanded
 caller, eight to named arms and fourteen to dispatch or formatting.
 The mapped checks also reject a change to a call displacement,
 a correct call at the wrong offset and a consistent change to
