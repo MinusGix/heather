@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 import struct
 
-from audit import symbols
 import coff_ranges as coff
 from compile_commands import Unsupported
 from k1 import require
@@ -17,14 +16,25 @@ import object_tables
 from read import invoke, sha256
 
 
-def ordinary(data, path, name, target):
+def ordinary(data, name, target):
     if target == "linux":
-        item = symbols(path).get(name)
-        if not item or not item["size"]:
-            raise Unsupported("expected a defined, sized text symbol")
         directory = object_tables.elf(data)
-        start, limit = item["offset"], item["size"]
-        local = item["binding"] == "t"
+        # nm also reports T/t in .text.unlikely, .text.exit, etc.
+        # Do not apply .text's relocations to an offset in another section.
+        _, _, _, _, table, count, pool, size, _, _ = directory
+        names = data[pool:pool + size]
+        key = name.encode() + b"\0"
+        rows = (struct.unpack_from("<IBBHQQ", data, table + i * 24) for i in range(count))
+        matches = [(flags, section, value, n) for pos, flags, _, section, value, n in rows
+                   if names.startswith(key, pos)]
+        if len(matches) != 1:
+            raise Unsupported(f"expected one ELF symbol, found {len(matches)}")
+        (flags, section, start, limit), = matches
+        if section != directory[0]:
+            raise Unsupported(f"ELF symbol outside .text in section {section}")
+        if flags not in (2, 18) or not limit:
+            raise Unsupported("expected a sized local or global ELF function")
+        local = flags == 2
     else:
         # Auxiliary rows contain data, not new symbol starts. Bound the
         # interval by every primary symbol in .text, not just functions.
@@ -85,7 +95,7 @@ def site(path, data, name, skip, length):
             raise Unsupported(f"packaged section {part.section} has {row[7]} relocation(s)")
         return dict(**place, binding="external", start=0, length=part.length, offset=part.offset,
                     bound=part.length, section=part.section, extent="NODUPLICATES contribution")
-    directory, start, limit, local = ordinary(data, path, name, target)
+    directory, start, limit, local = ordinary(data, name, target)
     n = limit - skip if length is None else length
     if n <= 0 or skip + n > limit:
         raise Unsupported(f"requested interval does not fit the symbol bound of {limit} bytes")

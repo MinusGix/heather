@@ -36,6 +36,12 @@ in six builds. It can bound writes by the field lent to a setter
 without a proof written for that function. It leaves the return
 value open.
 
+The [decoder inventory](../docs/surveys/c-libuv-decoded.md) reads
+objects from an existing build. For twelve shared files it gives
+`Program` proofs for 204 of 571 symbols, including 94 without a
+previous proof of their frame or result. Relocations are the main
+obstacle to using that path on a whole object.
+
 [The scalar checker](../docs/surveys/c-scalar.md) reads an expression,
 checks the chosen integer semantics and follows a linked call back
 to its caller. A compiler can evaluate a machine negation that would

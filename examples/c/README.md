@@ -518,6 +518,13 @@ function, including a wrong instruction, symbol and target. No command
 here executes the object. These theorems leave the behavior open.
 For a proof of what the loop returns, continue below.
 
+To use the same checker on **all translation units in one source
+directory** of an existing [audit](#audit-an-existing-build-with-gcc-and-clang),
+run `python3 examples/c/lift_build.py target/my-audit/inventory.json /path/to/src --out target/decoded-build`.
+The [libuv results](../../docs/surveys/c-libuv-decoded.md) show how to
+pair the rows with proofs of behavior. Keep the inputs unchanged
+and use a trusted inventory with one build per file.
+
 ### Check an object you already have
 
 Use the output of `--load` with an existing x86-64 ELF or COFF object.
