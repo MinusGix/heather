@@ -487,9 +487,11 @@ impl Elab<'_, '_> {
         let others = matches!(self.ast[matrix.arms[first.arm].kind.pat].kind, Pattern::Wild) && !matrix.case.is_empty() && matrix.arms[first.arm].kind.pat != s::PatId::WILD;
         let value = if others {
             matrix.others += 1;
-            match self.arm_body(body, target, d) {
+            // An error inside a nested match can leave splits for fields
+            // that won't exist in the next case covered by this wildcard.
+            match self.tried(|el| el.arm_body(body, target, d))? {
                 // Go on, to report all cases that fail. The hole is never used.
-                Err(e) if !e.is_resource_error() && !e.wants_more() => {
+                Err(e) if !e.wants_more() => {
                     matrix.failed.push((matrix.case.join(", "), e));
                     self.a.fresh(self.ctx, target)
                 }

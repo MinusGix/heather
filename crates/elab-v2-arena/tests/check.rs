@@ -612,6 +612,30 @@ fn ordered_fallthrough_and_nested_coverage() {
 }
 
 #[test]
+fn a_failed_wildcard_arm_leaves_no_splits_for_the_next_case() {
+    let src = "inductive W { A, B, C }
+        theorem law(x: W, f: W → Nat): f(x) == f(x) {
+            match x {
+                A => Refl(),
+                _ => match h: f(x) {
+                    Zero => Refl(),
+                    Succ(Zero) => Refl(),
+                    Succ(Succ(y)) => missing,
+                },
+            }
+        }";
+    let ast = parse_file(src);
+    assert!(ast.errors.is_empty());
+    let err = Module::default().extend_with(&ast, drop).unwrap_err();
+    let message = err.to_string();
+    assert!(message.contains("`_` fails in 2 of 2 cases"), "{message}");
+    for case in ["B", "C"] {
+        assert!(message.contains(&format!("\n  {case}\n    unknown name `missing`")), "{message}");
+    }
+    run(&src.replace("missing", "Refl()")).unwrap();
+}
+
+#[test]
 fn indexed_wildcards_track_use_across_all_splits() {
     let src = "inductive V: Nat -> Sort { Nil: V(0), One: V(Succ(0)) }
         inductive Box { Wrap(v: V(0)) }

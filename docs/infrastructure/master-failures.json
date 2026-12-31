@@ -142,5 +142,11 @@
     "date": "2026-12-30T23:23:02Z",
     "failed": 1,
     "summary": "One reference replay failed on a clean master build. Checking conversions.hthr from 0aac8bac5 succeeded, then two declarations of Calls::date_to_primitive exhausted the default 100 million fuel each. The compiler on 0aac8bac5 replayed all 4,325 entries. Binding the three ASCII literals before testing the hint keeps their default proofs out of the branch assumptions."
+  },
+  {
+    "commit": "99090f71e715fc7d8db78a3b6ccf29738470d160",
+    "date": "2026-12-30T23:47:43Z",
+    "failed": 1,
+    "summary": "One reduced check on clean master panicked in Elab::standing after a failed nested match in a wildcard arm. The example with std::core used a missing name under a pair and an Option split. See issues/a-failed-wildcard-arm-leaves-splits-in-the-next-case.md for an import-free version."
   }
 ]
