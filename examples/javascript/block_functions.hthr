@@ -1,0 +1,83 @@
+// Instantiate the translator's BlockDeclarationInstantiation parameter
+// with its five function-declaration operations. The source cursor counts
+// function occurrences, while the allocator counts individual objects.
+import self::block_captures;
+import self::instantiation_public;
+
+namespace BlockInit::Functions {
+    struct Occurrence {
+        source: List<JSCodePoint>,
+        parameters: ℕ,
+        body: ℕ,
+        statements: List<Strict::Item>,
+    }
+
+    struct Source {
+        realm: Instantiate::Realm,
+        code: Strict::Code,
+        occurrences: ℕ → Occurrence,
+    }
+
+    // All declarations in a block share the code used in its static
+    // checks. Their individual bodies can add a strict directive.
+    fn Source::site(src: Source, i: ℕ) → Instantiate::Site {
+        let a := src.occurrences(i);
+        Instantiate::Site::mk(a.source, a.parameters, a.body, a.statements, src.code)
+    }
+
+    inductive Cell {
+        FunctionObject(f: Closure::Product),
+        PrototypeObject(p: NewOrdinary),
+    }
+
+    struct Store<X> {
+        next: ℕ,
+        index: ℕ,
+        read: ℕ → Option<Cell>,
+        public: KeyLog<X>,
+    }
+
+    fn empty<X>(first: ℕ, x: X) → Store<X> {
+        Store::mk(first, 0, λ _ => None, KeyLog::empty(x))
+    }
+
+    fn inputs<X>(src: Source, handle: ℕ, private_env: Option<ℕ>, h: Store<X>) → Instantiate::Inputs {
+        Instantiate::Inputs::mk(src.realm, src.site(h.index), h.next, handle, private_env)
+    }
+
+    fn put<X>(h: Store<X>, obj: Instantiate::Instance) → Store<X> {
+        let table := λ (id: ℕ) => if id == h.next { Some(Cell::FunctionObject(obj.function)) } else { h.read(id) };
+        let public := Instantiate::commit(h.public, h.next, obj);
+        match obj.prototype {
+            None => Store::mk(h.next + 1, h.index + 1, table, public),
+            Some(p) => {
+                let more := λ (id: ℕ) => if id == p.id { Some(Cell::PrototypeObject(p.allocation)) } else { table(id) };
+                Store::mk(h.next + 2, h.index + 1, more, public)
+            },
+        }
+    }
+
+    fn create<X>(
+        src: Source,
+        d: Names::HoistableDeclaration,
+        handle: ℕ,
+        private_env: Option<ℕ>,
+        h: Store<X>,
+    ) → ℕ × Store<X> {
+        let q := inputs(src, handle, private_env, h);
+        (h.next, put(h, Instantiate::declare(q, d)))
+    }
+
+    fn context<X>(src: Source, web: Bool, handle: ℕ, private_env: Option<ℕ>) → Context<Store<X>> {
+        Context::mk(web, handle, private_env, create(src))
+    }
+
+    fn cost(kind: Early::Flavor) → ℕ { if Instantiate::has_prototype(kind) { 2 } else { 1 } }
+
+    fn amount(fs: List<Names::HoistableDeclaration>) → ℕ {
+        match fs {
+            [] => 0,
+            [f, .._] with (rest) => cost(Instantiate::view(f).kind) + rest,
+        }
+    }
+}

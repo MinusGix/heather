@@ -1,0 +1,95 @@
+// From a selected binding to the value of a MemberExpression. Neither
+// lookup may change state or invoke an effectful hook along this path.
+import self::block_winner;
+import self::block_lookup;
+
+namespace BlockInit::Functions {
+    theorem loaded<S>(
+        ops: PropertyOps<S>, base: Eval<S, Value>, key: JSString, code: Strict::Code, x: S, id: ℕ, v: Value,
+        resolved: base.run(x) = (Ok(Object(id)), x),
+        hit: ops.get_object(id, StringKey(key)).run(x) = (Ok(v), x),
+    ): member(ops, base, key, code).run(x) = (Ok(v), x) {
+        have lookup: RefRecord::member_named(base.as_operand(), key, code).run(x) =
+            (Ok(RefRecord::named(Object(id), key, Strict::is_strict(code))), x) := {
+                rw(RefRecord::member_named, Eval::as_operand, Eval::bind, resolved);
+                Refl()
+            };
+        have read: ops.get_value(Located(RefRecord::named(Object(id), key, Strict::is_strict(code)))).run(x) =
+            (Ok(ReadBack::mk(v, Located(Public(Property::mk(Object(id), StringKey(key), Strict::is_strict(code), None))))), x) := {
+                let target: Target<S, PropertyKey> :=
+                    Located(Public(Property::mk(Object(id), StringKey(key), Strict::is_strict(code), None)));
+                have get: ops.get_object(id, StringKey(key)).bind(λ a => Eval::pure(ReadBack::mk(a, target))).run(x) =
+                    (Ok(ReadBack::mk(v, target)), x) := by rw(Eval::bind, hit);
+                get
+            };
+        let ref := RefRecord::named(Object(id), key, Strict::is_strict(code));
+        have finish: ops.get_value(Located(ref)).bind(λ y => Eval::pure(y.value)).run(x) = (Ok(v), x) := {
+            rw(Eval::bind, read);
+            Refl()
+        };
+        rw(member, Eval::bind, lookup);
+        finish
+    }
+
+    theorem data<X>(
+        hooks: Hooks<X>, t: State<Store<X>>, name, key: JSString, code: Strict::Code, id: ℕ, v: Value, w, e, c: Bool,
+        hit: t.env.entries(name) = ready(id),
+        own: t.objects.public.heap.own(id, StringKey(key)) = Some(DataProperty(v, w, e, c)),
+    ): access(hooks, name, key, code).run(scope(t)) = (Ok(v), scope(t)) {
+        let ops := KeyLog::properties(hooks.call, hooks.allocate);
+        let strict := Strict::is_strict(code);
+        let base := local.lookup(ops, hooks.outside, hooks.outer, name, strict, hooks.global);
+        have resolved := LocalRecord::local_value(local, ops, hooks.outside, hooks.outer, name, strict,
+            hooks.global, scope(t), Mutable(false), Object(id), hit);
+        have found := KeyLog::data(scope(t), hooks.call, hooks.allocate, id, StringKey(key), v, w, e, c, own);
+        loaded(ops, base, key, code, scope(t), id, v, resolved, found)
+    }
+
+    theorem length<X>(
+        hooks: Hooks<X>, t: State<Store<X>>, code: Strict::Code, q: Instantiate::Inputs, f: Names::HoistableDeclaration,
+        selected: Winner(t, q, f),
+    ):
+        access(hooks, Names::function_name(f), JSString::ascii("length"), code).run(scope(t)) =
+        (Ok(Number(Parameters::number(Parameters::leading(Parameters::items(Parsed::group(Instantiate::view(f).params)))))), scope(t))
+    {
+        let ⟨_, visible, _⟩ := selected.right;
+        let ps := Instantiate::view(f).params;
+        rw(Instantiate::arity_before_defaults(ps).symm);
+        data(hooks, t, Names::function_name(f), JSString::ascii("length"), code, q.id, Number(Parameters::number(Instantiate::arity(ps))),
+            false, false, true, selected.left, visible.left.left)
+    }
+
+    theorem name<X>(
+        hooks: Hooks<X>, t: State<Store<X>>, code: Strict::Code, q: Instantiate::Inputs, f: Names::HoistableDeclaration,
+        selected: Winner(t, q, f),
+    ):
+        access(hooks, Names::function_name(f), JSString::ascii("name"), code).run(scope(t)) =
+        (Ok(Str(Instantiate::label(Instantiate::view(f)))), scope(t))
+    {
+        let ⟨_, visible, _⟩ := selected.right;
+        data(hooks, t, Names::function_name(f), JSString::ascii("name"), code, q.id,
+            Str(Instantiate::label(Instantiate::view(f))), false, false, true, selected.left, visible.left.right)
+    }
+
+    theorem prototype<X>(
+        hooks: Hooks<X>, t: State<Store<X>>, code: Strict::Code, q: Instantiate::Inputs, f: Names::HoistableDeclaration,
+        selected: Winner(t, q, f),
+        present: Instantiate::has_prototype(Instantiate::view(f).kind),
+    ):
+        access(hooks, Names::function_name(f), JSString::ascii("prototype"), code).run(scope(t)) =
+        (Ok(Object(q.id + 1)), scope(t))
+    {
+        let ⟨_, visible, _⟩ := selected.right;
+        have own := visible.right;
+        rw(present) in own;
+        data(hooks, t, Names::function_name(f), JSString::ascii("prototype"), code, q.id,
+            Object(q.id + 1), true, false, false, selected.left, own)
+    }
+
+    theorem own_keys<X>(
+        t: State<Store<X>>, q: Instantiate::Inputs, f: Names::HoistableDeclaration,
+        selected: Winner(t, q, f),
+    ): KeyLog::history.own_keys(q.id).run(scope(t)) = (Ok(order(Instantiate::view(f).kind)), scope(t)) {
+        keys(scope(t), q.id, Instantiate::view(f).kind, selected.right.right.right)
+    }
+}

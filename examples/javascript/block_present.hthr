@@ -1,0 +1,158 @@
+// Capture the function used by a lexical binding. Publication proves
+// facts about both the function's internal state and its live properties.
+import self::block_order;
+
+namespace BlockInit::Functions {
+    fn Present<X>(h: Store<X>, q: Instantiate::Inputs, s: Instantiate::Shape) → Sort {
+        h.read(q.id) = Some(FunctionObject(Instantiate::result(q, s).function))
+            ∧ Instantiate::Visible(h.public, q.id, s)
+            ∧ h.public.created(q.id) = order(s.kind)
+    }
+
+    theorem retained<X>(
+        h, t: Store<X>, q: Instantiate::Inputs, s: Instantiate::Shape,
+        there: Present(h, q, s),
+        same: Same(h, t, q.id),
+    ): Present(t, q, s) {
+        let ⟨cell, public, keys⟩ := there;
+        let ⟨details, prototype⟩ := public;
+        let ⟨read, history, ext, own⟩ := same;
+        have len := own(FunctionInfo::length_key).trans(details.left);
+        have name := own(FunctionInfo::name_key).trans(details.right);
+        ⟨read.trans(cell), ⟨⟨len, name⟩, own(Promotion::prototype).trans(prototype)⟩, history.trans(keys)⟩
+    }
+
+    theorem cell<X>(
+        h: Store<X>, obj: Instantiate::Instance,
+        apart: Outside(h.next, obj),
+    ): put(h, obj).read(h.next) = Some(FunctionObject(obj.function)) {
+        rw(Outside) in apart;
+        rw(put);
+        match obj.prototype {
+            None => by rw(same_self),
+            Some(p) => {
+                have miss := Reflects::eq_false(_, same_reflects(h.next, p.id), apart);
+                by rw(miss, same_self)
+            },
+        }
+    }
+
+    theorem publication<X>(h: Store<X>, obj: Instantiate::Instance):
+        put(h, obj).public = Instantiate::commit(h.public, h.next, obj)
+    {
+        rw(put);
+        match obj.prototype {
+            _ => Refl(),
+        }
+    }
+
+    theorem present<X>(
+        h: Store<X>, q: Instantiate::Inputs, s: Instantiate::Shape,
+        number: q.id = h.next,
+        free: Free(h),
+    ): Present(put(h, Instantiate::result(q, s)), q, s) {
+        let obj := Instantiate::result(q, s);
+        let ⟨_, blank, room⟩ := free(q.id, by omega);
+        have apart: Outside(h.next, obj) := {
+            rw(Outside, Instantiate::result, number);
+            match s.kind {
+                Asynchronous => (),
+                _ => by omega,
+            }
+        };
+        have read: put(h, obj).read(q.id) = Some(FunctionObject(obj.function)) := { rw(number); cell(h, obj, apart) };
+        have store: put(h, obj).public = Instantiate::commit(h.public, q.id, obj) := {
+            rw(number);
+            publication(h, obj)
+        };
+        have seen := Instantiate::visible(h.public, q, s, room);
+        have keys := history(h.public, q, s, room, blank);
+        apply And::mk(read);
+        rw(store);
+        ⟨seen, keys⟩
+    }
+
+    theorem installed<X>(
+        src: Source, f: Names::HoistableDeclaration, handle: ℕ, private_env: Option<ℕ>, h: Store<X>,
+        free: Free(h),
+    ): Present(create(src, f, handle, private_env, h).snd, inputs(src, handle, private_env, h), Instantiate::view(f)) {
+        rw(create, Instantiate::exact);
+        present(h, inputs(src, handle, private_env, h), Instantiate::view(f), Refl(), free)
+    }
+
+    // In a well-reserved store each creation has a real execution of
+    // the public setters. The translations agree for either choice in
+    // SetFunctionName, on every possible symbol-description service.
+    theorem executed<X>(
+        src: Source, f: Names::HoistableDeclaration, handle: ℕ, private_env: Option<ℕ>, h: Store<X>,
+        free: Free(h),
+        ops: PropertyOps<KeyLog<X>>, d: FunctionInfo::Descriptions, choice: Bool,
+    ):
+        ∃ action: Eval<KeyLog<X>, Unit>,
+        Instantiate::publish(ops, inputs(src, handle, private_env, h), f, d, choice) = Some(action)
+            ∧ action.run(h.public) = (Ok(()), create(src, f, handle, private_env, h).snd.public)
+    {
+        let q := inputs(src, handle, private_env, h);
+        have room := free(h.next, by omega).right.right;
+        have next := free(h.next + 1, by omega).right.right(Promotion::constructor);
+        let ⟨action, found, run⟩ := Instantiate::published(ops, h.public, q, f, d, choice, ⟨room, λ _ => next⟩);
+        have public := publication(h, Instantiate::declare(q, f));
+        ⟨action, found, { rw(public.symm) in run; run }⟩
+    }
+
+    fn position<X>(
+        src: Source,
+        handle: ℕ,
+        private_env: Option<ℕ>,
+        h: Store<X>,
+        pre: List<Scope::Item>,
+    ) → Instantiate::Inputs {
+        let fs := functions(pre);
+        Instantiate::Inputs::mk(src.realm, src.site(h.index + fs.len()), h.next + amount(fs), handle, private_env)
+    }
+
+    theorem cursor<X>(src: Source, web: Bool, handle: ℕ, private_env: Option<ℕ>, h: Store<X>, pre: List<Scope::Item>):
+        inputs(src, handle, private_env, through(context(src, web, handle, private_env), pre, h)) =
+        position(src, handle, private_env, h, pre)
+    {
+        let ⟨next, index, _⟩ := traverse(src, web, handle, private_env, pre, h);
+        rw(inputs, next, index);
+        Refl()
+    }
+
+    theorem after<X>(
+        src: Source, web: Bool, handle: ℕ, private_env: Option<ℕ>, h: Store<X>, f: Names::HoistableDeclaration,
+        post: List<Scope::Item>,
+        free: Free(h),
+    ):
+        Present(through(context(src, web, handle, private_env), [Inner(Part::hoistable(f)), ..post], h),
+            inputs(src, handle, private_env, h), Instantiate::view(f))
+    {
+        let g := create(src, f, handle, private_env, h).snd;
+        let ctx: Context<Store<X>> := context(src, web, handle, private_env);
+        have first := installed(src, f, handle, private_env, h, free);
+        have size := step(src, f, handle, private_env, h).left;
+        have inc := positive(Instantiate::view(f).kind);
+        have lower: h.next < g.next := by omega;
+        have keep := traverse(src, web, handle, private_env, post, g).right.right(h.next, Inl(lower));
+        rw(through, placement, hoisted(f).left);
+        retained(g, through(ctx, post, g), inputs(src, handle, private_env, h), Instantiate::view(f), first, keep)
+    }
+
+    // The property read survives *any* suffix. The binding can still
+    // be changed by a later declaration of the same name.
+    theorem included<X>(
+        src: Source, web: Bool, handle: ℕ, private_env: Option<ℕ>, h: Store<X>, pre, post: List<Scope::Item>,
+        f: Names::HoistableDeclaration,
+        free: Free(h),
+    ):
+        Present(through(context(src, web, handle, private_env), pre ++ [Inner(Part::hoistable(f)), ..post], h),
+            position(src, handle, private_env, h, pre), Instantiate::view(f))
+    {
+        let g := through(context(src, web, handle, private_env), pre, h);
+        let fs := functions(pre);
+        have next := reserve(h, g, amount(fs), fs.len(), traverse(src, web, handle, private_env, pre, h), free);
+        rw(through_append, cursor(src, web, handle, private_env, h, pre).symm);
+        after(src, web, handle, private_env, g, f, post, next)
+    }
+}

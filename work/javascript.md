@@ -220,7 +220,9 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [Ordinary function creation](../docs/library/javascript-functions.md#what-does-a-new-function-capture) takes the nearest non-null script or module from the context stack. `Closure::reaches` characterizes how strictness and this mode respond to changing the surrounding code. `allocated` and `published` relate the resulting allocation and property list to `OrdinaryObjectCreate` and `SetFunctionLength`. The draft widens the listed HomeObject type to include the initial value.
 
-[Block entry](../docs/library/javascript-functions.md#which-function-is-visible-before-the-first-statement) connects the declaration checks to the two generated loops. `BlockInit::total` proves that every accepted block or switch with vacant lexical names completes instantiation. `opened` gives the exact domain. `winner` identifies the last function by its allocation number and both captured environments. Class, let and const bindings throw on early reads and writes. Function creation is a parameter, with a concrete recording allocator for these observations.
+[Block entry](../docs/library/javascript-functions.md#which-function-is-visible-before-the-first-statement) connects the declaration checks to the two generated loops. `BlockInit::total` proves that every accepted block or switch with vacant lexical names completes instantiation. `opened` gives the exact domain. `winner` identifies the last function by its allocation number and both captured environments. Class, let and const bindings throw on early reads and writes. The recording allocator isolates those observations.
+
+[Block function objects](../docs/library/javascript-functions.md#deriving-the-observed-length) instantiate the general block proof with the declaration operations. `Functions::selected` locates the winner even when earlier calls also allocate prototypes. `included` preserves earlier objects. `entry` evaluates the winning function’s name, length and prototype for arbitrary parameter lists. `switch_length` proves the Number 2 in the switch example.
 
 [The conflict comparison](../docs/library/javascript-functions.md#can-declaration-order-change-the-verdict) checks exact source and parsing goals for 1,140 function bodies and 258 modules. `ScopeCheck::module_swap` proves order independence for the two module checks. `ScopeProbe::shared` relates a catch pattern to eleven function forms. Both QuickJS versions accepted 40 module conflicts in only one order.
 
@@ -308,6 +310,7 @@ The caller supplies decimal formatting outside the index specialization, functio
 The memory model covers finite histories of one agent with an empty host order. Extend the validity proof to read-modify-write operations and several agents. Keep the separate membership tests visible until the block condition in the specification is clear.
 
 ## Resume
+Check `examples/javascript/block_twins.hthr`. Follow `Functions::selected` in `block_winner.hthr` and `Functions::length` in `block_access.hthr`.
 Run `scripts/ecma-import/translate.py --show InstantiateFunctionObject`. Check `examples/javascript/instantiation_public.hthr`.
 Run `scripts/ecma-import/translate.py --show MakeConstructor`. Check `examples/javascript/promotion_laws.hthr`.
 Run `scripts/ecma-import/translate.py --show OrdinaryFunctionCreate`. Check `examples/javascript/closure_laws.hthr`.

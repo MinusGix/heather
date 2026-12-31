@@ -904,6 +904,7 @@ an early error.
 scripts/ecma-import/translate.py --show BlockDeclarationInstantiation
 scripts/ecma-import/translate.py --uses InstantiateFunctionObject
 scripts/capped target/release/heather check examples/javascript/block_examples.hthr
+scripts/capped target/release/heather check examples/javascript/block_twins.hthr
 ```
 
 The [reader](../../scripts/ecma-import/block_model.py) checks the
@@ -942,11 +943,56 @@ Three results explain what the caller gets.
 The [examples](../../examples/javascript/block_examples.hthr) cover
 two arbitrary parameter lists in a block or on opposite sides of
 `default`, and early reads and writes of `let`, `const` and class names.
-The proof identifies the selected declaration. The `length` in the
-JavaScript example also uses function creation and parameter counting.
 The general proof takes function creation as an action on a separate
-object state. Neither statement execution nor the later Annex B copy
-into a surrounding variable environment is part of block entry.
+object state. [`Functions::create`](../../examples/javascript/block_functions.hthr)
+instantiates that action with the five declaration operations above,
+including their actual property definitions.
+
+### Deriving the observed length
+
+[`switch_length`](../../examples/javascript/block_twins.hthr) proves
+that the expression `f.length` in the example produces the Number 2
+after block instantiation. It works for every starting object number,
+every non-strict outer code and every choice of the lookup hooks.
+`entry` generalizes the example to two arbitrary parameter lists. Only
+the second list affects the observed arity, and only up to the first
+top-level default. Rest parameters never add to it.
+
+The [allocator](../../examples/javascript/block_functions.hthr) uses
+separate counters for function occurrences and object identities. For
+example, with a first object number of 10, the switch creates the
+following objects before looking up `f`.
+
+| Occurrence | Function | Prototype | Public length | Binding after definition |
+|---|---:|---:|---:|---|
+| `function f() {}` | 10 | 11 | 0 | `f` points to 10 |
+| `function f(a, b) {}` | 12 | 13 | 2 | `f` points to 12 |
+
+- [`traverse`](../../examples/javascript/block_frame.hthr) counts
+  every function once for source selection. It counts the second
+  allocation only for declarations with a public prototype.
+- [`included`](../../examples/javascript/block_present.hthr) proves
+  that the earlier function, its captured environments, its properties
+  and their creation order survive the rest of the block.
+  `executed` verifies each public update using the setter semantics.
+- [`selected`](../../examples/javascript/block_winner.hthr) connects
+  the last declaration of any name to its object, even with other
+  declarations before and after it. The proof assumes a successful
+  scope check and a free supply of object numbers. The empty store
+  provides that supply.
+- The [expression](../../examples/javascript/block_lookup.hthr)
+  resolves the identifier, evaluates the named member and calls
+  `GetValue`. Its [laws](../../examples/javascript/block_access.hthr)
+  give the reads of `length`, `name` and any own `prototype`, and the
+  list returned by `[[OwnPropertyKeys]]`. These reads cannot trigger a
+  getter or consult an outer binding.
+
+The input supplies the occurrence metadata in declaration order.
+[`twins`](../../examples/javascript/block_twins.hthr) starts from the
+block or case tree. `switch_length` evaluates the expression in that
+entry state. It leaves execution of the switch selector, `console.log`
+and the subsequent Annex B copy into an outer environment to other
+semantics.
 
 ## Where does the write go if the variable disappears?
 

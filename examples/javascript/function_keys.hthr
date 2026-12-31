@@ -1,0 +1,24 @@
+// Ordinary string keys retain their creation order. Share the literal
+// checks between declaration entry and later property edits.
+import self::key_literals;
+
+namespace FunctionOrder {
+    theorem chronological(
+        u, v, w: PropertyKey,
+        a: u.other_name() = true, b: v.other_name() = true, c: w.other_name() = true,
+    ): KeyHistory::arrange([u, v, w]) = [u, v, w] {
+        have ⟨ui, _, us⟩ := u.name_flags(a);
+        have ⟨vi, _, vs⟩ := v.name_flags(b);
+        have ⟨wi, _, ws⟩ := w.name_flags(c);
+        rw(KeyHistory::arrange, List::filter, ui, vi, wi, a, b, c, us, vs, ws);
+        Refl()
+    }
+
+    theorem l_name: StringKey(JSString::ascii("length")).other_name() = true {
+        KeyProof::too_high(JSString::ascii("length"), CodeUnit::literal(108), Inl(Refl()), by decide)
+    }
+
+    theorem n_name: StringKey(JSString::ascii("name")).other_name() = true {
+        KeyProof::too_high(JSString::ascii("name"), CodeUnit::literal(110), Inl(Refl()), by decide)
+    }
+}

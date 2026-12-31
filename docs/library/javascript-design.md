@@ -229,6 +229,9 @@ individual explanation of normal completion.
   initially vacant, [`BlockInit::total`](../../examples/javascript/block_total.hthr)
   proves that both loops finish. On a repeated name the earlier binding
   already contains an ordinary function and permits reassignment.
+  The [function allocator](../../examples/javascript/block_functions.hthr)
+  executes the translated declaration rules. [`switch_length`](../../examples/javascript/block_twins.hthr)
+  then evaluates `f.length` using the resulting binding and property store.
 - `DeclarativeEnvironmentRecord.SetMutableBinding` makes two calls on
   a missing name in sloppy code. The first requires a proof of absence.
   The second requires the exact uninitialized mutable binding created
@@ -427,7 +430,7 @@ and produce a perfectly well-typed definition.
 | `InstantiateFunctionObject` and the four specific operations | [Which declarations get a prototype, and which allow `new`?](javascript-functions.md#which-functions-can-you-call-with-new) |
 | `IsConstructor` and `MakeConstructor` | [Prove which prototype links exist and how their flags differ](javascript-functions.md#when-does-a-prototype-point-back-to-its-constructor) |
 | `GetActiveScriptOrModule` and `OrdinaryFunctionCreate` | [Identify which caller supplies the script, which code sets strictness and how the parameter list determines the length](javascript-functions.md#what-does-a-new-function-capture) |
-| `BlockDeclarationInstantiation` | [Predict the last function visible on entry to a block or switch](javascript-functions.md#which-function-is-visible-before-the-first-statement) and the cells that still throw |
+| `BlockDeclarationInstantiation` | [Prove which function is visible on entry and evaluate its public properties](javascript-functions.md#which-function-is-visible-before-the-first-statement) and the cells that still throw |
 | `NewDeclarativeEnvironment` and ten concrete methods on Declarative Environment Records | [Resolve a name before initialization, handle strict writes and delete a local](javascript-functions.md#when-can-a-successful-assignment-leave-the-old-value) |
 | `HasBinding`, `GetBindingValue`, `SetMutableBinding`, `DeleteBinding` on Object Environment Records | Resolve names in `with`, including `Symbol.unscopables`, and access the selected binding |
 

@@ -1,0 +1,121 @@
+// Key creation order for the public definitions. The prototype object's
+// own "constructor" is a write to a separate history.
+import self::block_frame;
+import self::function_keys;
+
+namespace BlockInit::Functions {
+    fn pair → List<PropertyKey> { [FunctionInfo::length_key, FunctionInfo::name_key] }
+
+    fn selection(a, b, c: PropertyKey, include: Bool) → List<PropertyKey> {
+        if include { [a, b, c] } else { [a, b] }
+    }
+
+    fn order(kind: Early::Flavor) → List<PropertyKey> {
+        selection(FunctionInfo::length_key, FunctionInfo::name_key, Promotion::prototype, Instantiate::has_prototype(kind))
+    }
+
+    theorem two(
+        a, b: PropertyKey,
+        first: a.other_name() = true, second: b.other_name() = true,
+    ): KeyHistory::arrange([a, b]) = [a, b] {
+        let ⟨ai, _, sa⟩ := a.name_flags(first);
+        let ⟨bi, _, sb⟩ := b.name_flags(second);
+        rw(KeyHistory::arrange, List::filter, ai, bi, first, second, sa, sb);
+        Refl()
+    }
+
+    theorem ordinary(
+        a, b, c: PropertyKey, include: Bool,
+        ha: a.other_name() = true, hb: b.other_name() = true, hc: c.other_name() = true,
+    ): KeyHistory::arrange(selection(a, b, c, include)) = selection(a, b, c, include) {
+        match include {
+            true => FunctionOrder::chronological(a, b, c, ha, hb, hc),
+            false => two(a, b, ha, hb),
+        }
+    }
+
+    theorem standard(k: Early::Flavor): KeyHistory::arrange(order(k)) = order(k) {
+        have p: Promotion::prototype.other_name() = true :=
+            KeyProof::too_high(JSString::ascii("prototype"), CodeUnit::literal(112), Inl(Refl()), by decide);
+        ordinary(FunctionInfo::length_key, FunctionInfo::name_key, Promotion::prototype, Instantiate::has_prototype(k),
+            FunctionOrder::l_name, FunctionOrder::n_name, p)
+    }
+
+    theorem extends<X>(
+        x: KeyLog<X>, id: ℕ, p: Closure::Property, previous: List<PropertyKey>,
+        old: x.created(id) = previous,
+        available: x.heap.own(id, p.key) = None,
+    ): x.put(id, p.key, p.cell).created(id) = previous ++ [p.key] {
+        let y := x.heap.install(id, p.key, p.cell);
+        have cell := x.here(y, id, p.key, true);
+        rw(KeyHistory::edit, available, old) in cell;
+        cell
+    }
+
+    theorem start<X>(
+        x: KeyLog<X>, id: ℕ, s: Instantiate::Shape,
+        room: Instantiate::Room(x, id),
+        blank: x.created(id) = [],
+    ): Instantiate::both(x, id, s).created(id) = pair {
+        let length := Closure::length(Instantiate::arity(s.params));
+        let name := Instantiate::name(Instantiate::label(s));
+        have a := extends(x, id, length, [], blank, room(length.key).right);
+        have b := Instantiate::still(x, id, length, name.key, Refl(), room(name.key));
+        extends(Instantiate::first(x, id, s.params), id, name, [length.key], a, b.right)
+    }
+
+    theorem last_key<X>(
+        x: KeyLog<X>, id: ℕ, s: Instantiate::Shape,
+        room: Instantiate::Room(x, id),
+        blank: x.created(id) = [],
+    ):
+        Instantiate::both(x, id, s).put(id, Promotion::prototype, Promotion::forward(id + 1, true).cell).created(id) =
+        pair ++ [Promotion::prototype]
+    {
+        extends(Instantiate::both(x, id, s), id, Promotion::forward(id + 1, true), pair, start(x, id, s, room, blank),
+            Instantiate::prepared(x, id, s, room).right)
+    }
+
+    theorem linked<X>(
+        x: KeyLog<X>, id: ℕ, s: Instantiate::Shape,
+        room: Instantiate::Room(x, id),
+        blank: x.created(id) = [],
+    ):
+        Instantiate::both(x, id, s).put(id + 1, Promotion::constructor, Promotion::back(id, true).cell)
+        .put(id, Promotion::prototype, Promotion::forward(id + 1, true).cell).created(id) =
+        pair ++ [Promotion::prototype]
+    {
+        let y := Instantiate::both(x, id, s);
+        let b := Promotion::back(id, true);
+        let z := y.put(id + 1, b.key, b.cell);
+        have saved := saved([b], id + 1, id, by omega, y);
+        have inc := saved.left.trans(start(x, id, s, room, blank));
+        have available := saved.right.right(Promotion::prototype).trans(Instantiate::prepared(x, id, s, room).right);
+        extends(z, id, Promotion::forward(id + 1, true), pair, inc, available)
+    }
+
+    theorem history<X>(
+        x: KeyLog<X>, q: Instantiate::Inputs, s: Instantiate::Shape,
+        room: Instantiate::Room(x, q.id),
+        blank: x.created(q.id) = [],
+    ): Instantiate::commit(x, q.id, Instantiate::result(q, s)).created(q.id) = order(s.kind) {
+        match s {
+            Instantiate::Shape::mk(Ordinary, id, ps) =>
+                linked(x, q.id, Instantiate::Shape::mk(Early::Flavor::Ordinary, id, ps), room, blank),
+            Instantiate::Shape::mk(Generator, id, ps) =>
+                last_key(x, q.id, Instantiate::Shape::mk(Generator, id, ps), room, blank),
+            Instantiate::Shape::mk(Asynchronous, id, ps) =>
+                start(x, q.id, Instantiate::Shape::mk(Asynchronous, id, ps), room, blank),
+            Instantiate::Shape::mk(AsyncGenerator, id, ps) =>
+                last_key(x, q.id, Instantiate::Shape::mk(AsyncGenerator, id, ps), room, blank),
+        }
+    }
+
+    theorem keys<X>(
+        x: KeyLog<X>, id: ℕ, k: Early::Flavor,
+        ordered: x.created(id) = order(k),
+    ): KeyLog::history.own_keys(id).run(x) = (Ok(order(k)), x) {
+        have same := cong_fn(KeyHistory::arrange, ordered).trans(standard(k));
+        cong_fn(λ (ks: List<PropertyKey>) => ((Ok(ks): Result<List<PropertyKey>, Value>), x), same)
+    }
+}

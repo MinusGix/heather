@@ -10736,6 +10736,20 @@ class Check(unittest.TestCase):
             with self.subTest(change=old):
                 self.reject_mutation(CLOSURES, old, wrong, law + ".hthr")
 
+    def test_block_creation_rejects_wrong_addresses_and_observations(self):
+        creator = DIRECTORY / "block_functions.hthr"
+        lookup = DIRECTORY / "block_lookup.hthr"
+        for file, old, wrong, law in (
+            (creator, "h.next + 2, h.index + 1", "h.next + 1, h.index + 1", "block_frame"),
+            (creator, "src.site(h.index)", "src.site(h.next)", "block_present"),
+            (creator, "h.next, handle, private_env)", "h.next, handle, None)", "block_present"),
+            (creator, "(h.next, put(h,", "(h.next + 1, put(h,", "block_winner"),
+            (lookup, "hooks.outer, name,", "hooks.outer, key,", "block_access"),
+            (lookup, "member(ops, base, key, code)", "member(ops, base, name, code)", "block_access"),
+        ):
+            with self.subTest(change=old):
+                self.reject_mutation(file, old, wrong, law + ".hthr")
+
     def test_block_initialization_rejects_wrong_flags_and_captures(self):
         for old, new in (
             ("create_immutable_binding(name, true", "create_immutable_binding(name, false"),

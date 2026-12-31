@@ -1,0 +1,102 @@
+// Two ordinary declarations in one block or on opposite sides of a
+// switch default. A declaration in an unvisited clause can determine
+// which function an expression reads before the first statement.
+import self::block_access;
+import self::block_examples;
+
+namespace BlockInit::Functions {
+    fn second<X>(src: Source, handle: ℕ, private_env: Option<ℕ>, h: Store<X>) → Instantiate::Inputs {
+        Instantiate::Inputs::mk(src.realm, src.site(h.index + 1), h.next + 2, handle, private_env)
+    }
+
+    theorem twins(
+        { X: Sort }, src: Source, x: JSString, a, b: Names::FormalParameters, across_cases: Bool, handle: ℕ,
+        private_env, outer: Option<ℕ>, h: Store<X>,
+        free: Free(h), sloppy: Strict::is_strict(src.code) = false,
+    ):
+        ∃ t: State<Store<X>>, instantiate(context(src, true, handle, private_env), Example::twins(x, a, b, across_cases),
+            State::mk(DeclarativeEnvironment::new(outer), h)) = Some(t)
+            ∧ t.objects.next = h.next + 4
+            ∧ t.objects.index = h.index + 2
+            ∧ Present(t.objects, inputs(src, handle, private_env, h), Instantiate::view(Example::named(x, a)))
+            ∧ Winner(t, second(src, handle, private_env, h), Example::named(x, b))
+    {
+        let ctx: Context<Store<X>> := context(src, true, handle, private_env);
+        let body := Example::twins(x, a, b, across_cases);
+        let s := State::mk(DeclarativeEnvironment::new(outer), h);
+        let f := Example::named(x, a);
+        let g := Example::named(x, b);
+        let p := Scope::Item::Inner(Part::hoistable(f));
+        let r := Scope::Item::Inner(Part::hoistable(g));
+        have accepted := Example::accepts(x, a, b, across_cases, true, src.code).mpr(⟨Refl(), sloppy⟩);
+        let ⟨t, run, path, objects, _⟩ := opened(ctx, src.code, body, outer, h, accepted);
+        have split: region(body).lexical.declarations = [p, r] := match across_cases {
+            _ => Refl(),
+        };
+        rw(split) in path;
+        rw(split) in objects;
+        have selected := winner(src, true, handle, private_env, s, t, [p], [], g, path, λ m => m, free);
+        have earlier := after(src, true, handle, private_env, h, f, [r], free);
+        have advanced := traverse(src, true, handle, private_env, [p, r], h);
+        have first: Present(t.objects, inputs(src, handle, private_env, h), Instantiate::view(f)) := {
+            rw(objects);
+            earlier
+        };
+        ⟨t, run, cong_fn(λ (t: Store<X>) => t.next, objects).trans(advanced.left),
+            cong_fn(λ (t: Store<X>) => t.index, objects).trans(advanced.right.left), first, selected⟩
+    }
+
+    theorem entry(
+        { X: Sort }, src: Source, x: JSString, a, b: Names::FormalParameters, across_cases: Bool, handle: ℕ,
+        private_env, outer: Option<ℕ>, h: Store<X>,
+        free: Free(h), sloppy: Strict::is_strict(src.code) = false,
+    ):
+        ∃ t: State<Store<X>>, instantiate(context(src, true, handle, private_env), Example::twins(x, a, b, across_cases),
+            State::mk(DeclarativeEnvironment::new(outer), h)) = Some(t)
+            ∧ t.env.entries(x) = ready(h.next + 2)
+            ∧ t.objects.public.created(h.next) = [FunctionInfo::length_key, FunctionInfo::name_key, Promotion::prototype]
+            ∧ KeyLog::history.own_keys(h.next + 2).run(scope(t)) =
+        (Ok([FunctionInfo::length_key, FunctionInfo::name_key, Promotion::prototype]), scope(t))
+            ∧ ∀ hooks: Hooks<X>,
+        access(hooks, x, JSString::ascii("name"), src.code).run(scope(t)) = (Ok(Str(x)), scope(t))
+            ∧ access(hooks, x, JSString::ascii("length"), src.code).run(scope(t)) =
+        (Ok(Number(Parameters::number(Parameters::leading(Parameters::items(Parsed::group(b)))))), scope(t))
+            ∧ access(hooks, x, JSString::ascii("prototype"), src.code).run(scope(t)) =
+        (Ok(Object(h.next + 3)), scope(t))
+    {
+        let ⟨t, run, _, _, first, final⟩ := twins(src, x, a, b, across_cases, handle, private_env, outer, h, free, sloppy);
+        let q := second(src, handle, private_env, h);
+        let f := Example::named(x, b);
+        have id: q.id + 1 = h.next + 3 := { rw(second); by omega };
+        ⟨t, run, final.left, first.right.right, own_keys(t, q, f, final), λ hooks =>
+            ⟨name(hooks, t, src.code, q, f, final), length(hooks, t, src.code, q, f, final), {
+                have link := prototype(hooks, t, src.code, q, f, final, Refl());
+                rw(id) in link;
+                link
+            }⟩⟩
+    }
+
+    fn two_args(a, b: JSString) → Names::FormalParameters {
+        let left: Names::FormalParameter := Formal(NameElement(PlainBinding(Id(a))));
+        let right: Names::FormalParameter := Formal(NameElement(PlainBinding(Id(b))));
+        Formals(AddFormal(OneFormal(left), right))
+    }
+
+    theorem switch_length(
+        src: Source, handle, first: ℕ, private_env, outer: Option<ℕ>,
+        sloppy: Strict::is_strict(src.code) = false,
+    ):
+        ∃ t: State<Store<Unit>>,
+        instantiate(context(src, true, handle, private_env),
+            Example::twins(JSString::ascii("f"), NoFormals, two_args(JSString::ascii("a"), JSString::ascii("b")), true),
+            State::mk(DeclarativeEnvironment::new(outer), empty(first, ()))) = Some(t)
+            ∧ ∀ hooks: Hooks<Unit>,
+        access(hooks, JSString::ascii("f"), JSString::ascii("length"), src.code).run(scope(t)) =
+        (Ok(Number(Parameters::number(2))), scope(t))
+    {
+        let args := two_args(JSString::ascii("a"), JSString::ascii("b"));
+        let ⟨t, run, _, _, _, read⟩ := entry(src, JSString::ascii("f"), NoFormals, args, true, handle,
+            private_env, outer, empty(first, ()), clear(first, ()), sloppy);
+        ⟨t, run, λ hooks => read(hooks).right.left⟩
+    }
+}

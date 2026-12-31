@@ -1,0 +1,199 @@
+// No new definition can overwrite a function created earlier in the
+// block. Keep the internal object, properties and key history together.
+import self::block_functions;
+
+namespace BlockInit::Functions {
+    theorem positive(k: Early::Flavor): 1 ≤ cost(k) {
+        match k {
+            _ => by omega,
+        }
+    }
+
+    theorem count<X>(h: Store<X>, q: Instantiate::Inputs, s: Instantiate::Shape):
+        put(h, Instantiate::result(q, s)).next = h.next + cost(s.kind)
+            ∧ put(h, Instantiate::result(q, s)).index = h.index + 1
+    {
+        match s {
+            Instantiate::Shape::mk(Ordinary, _, _) => ⟨Refl(), Refl()⟩,
+            Instantiate::Shape::mk(Generator, _, _) => ⟨Refl(), Refl()⟩,
+            Instantiate::Shape::mk(Asynchronous, _, _) => ⟨Refl(), Refl()⟩,
+            Instantiate::Shape::mk(AsyncGenerator, _, _) => ⟨Refl(), Refl()⟩,
+        }
+    }
+
+    fn EqualAt<X>(x, y: KeyLog<X>, i: ℕ) → Sort {
+        y.created(i) = x.created(i)
+            ∧ y.heap.extensible(i) = x.heap.extensible(i)
+            ∧ ∀ k: PropertyKey, y.heap.own(i, k) = x.heap.own(i, k)
+    }
+
+    theorem self<X>(x: KeyLog<X>, i: ℕ): EqualAt(x, x, i) { ⟨Refl(), Refl(), λ _ => Refl()⟩ }
+
+    theorem chain<X>(x, y, z: KeyLog<X>, i: ℕ, a: EqualAt(x, y, i), b: EqualAt(y, z, i)): EqualAt(x, z, i) {
+        ⟨b.left.trans(a.left), b.right.left.trans(a.right.left), λ k => b.right.right(k).trans(a.right.right(k))⟩
+    }
+
+    theorem saved<X>(props: List<Closure::Property>, id, i: ℕ, away: i ≠ id):
+        ∀ x: KeyLog<X>, EqualAt(x, Closure::commit(props, id, x), i)
+    {
+        match props {
+            [] => λ x => self(x, i),
+            [p, ..ps] with (rest) => λ x => {
+                let y := x.put(id, p.key, p.cell);
+                have keeps: EqualAt(x, y, i) :=
+                    ⟨x.there(y.heap, id, p.key, true, i, away), Refl(), λ k => Promotion::away(x, i, id, p, k, away)⟩;
+                chain(x, y, _, i, keeps, rest(y))
+            },
+        }
+    }
+
+    fn Same<X>(h, t: Store<X>, i: ℕ) → Sort { t.read(i) = h.read(i) ∧ EqualAt(h.public, t.public, i) }
+
+    fn Outside(i: ℕ, out: Instantiate::Instance) → Sort {
+        match out.prototype {
+            None => Unit,
+            Some(p) => i ≠ p.id,
+        }
+    }
+
+    theorem frame<X>(
+        h: Store<X>, out: Instantiate::Instance, i: ℕ,
+        not_fn: i ≠ h.next,
+        not_proto: Outside(i, out),
+    ): Same(h, put(h, out), i) {
+        let props := out.function.own;
+        let x := h.public;
+        let y := Closure::commit(props.take(2), h.next, x);
+        have initial := saved(props.take(2), h.next, i, not_fn, x);
+        have last := saved(props.drop(2), h.next, i, not_fn);
+        have no := Reflects::eq_false(_, same_reflects(i, h.next), not_fn);
+        rw(Outside) in not_proto;
+        rw(put, Instantiate::commit);
+        match out.prototype {
+            None => ⟨by rw(no), chain(x, y, _, i, initial, last(y))⟩,
+            Some(p) => {
+                let z := Closure::commit(p.own, p.id, y);
+                have miss := Reflects::eq_false(_, same_reflects(i, p.id), not_proto);
+                have middle := saved(p.own, p.id, i, not_proto, y);
+                ⟨by rw(miss, no), chain(x, z, _, i, chain(x, y, z, i, initial, middle), last(z))⟩
+            },
+        }
+    }
+
+    fn Advances<X>(h, t: Store<X>, n, m: ℕ) → Sort {
+        t.next = h.next + n
+            ∧ t.index = h.index + m
+            ∧ ∀ i: ℕ, i < h.next ∨ t.next ≤ i → Same(h, t, i)
+    }
+
+    theorem idle<X>(h: Store<X>): Advances(h, h, 0, 0) {
+        ⟨by omega, by omega, λ i _ => ⟨Refl(), self(h.public, i)⟩⟩
+    }
+
+    theorem follow<X>(
+        h, t, u: Store<X>, n, m, a, b: ℕ,
+        first: Advances(h, t, n, m),
+        last: Advances(t, u, a, b),
+    ): Advances(h, u, n + a, m + b) {
+        let ⟨x, y, earlier⟩ := first;
+        let ⟨z, w, later⟩ := last;
+        ⟨by omega, by omega, λ i outside => {
+            have old: i < h.next ∨ t.next ≤ i := match outside {
+                Inl(lo) => Inl(lo),
+                Inr(hi) => Inr(by omega),
+            };
+            have new: i < t.next ∨ u.next ≤ i := match outside {
+                Inl(lo) => Inl(by omega),
+                Inr(hi) => Inr(hi),
+            };
+            let ⟨read1, row1⟩ := earlier(i, old);
+            let ⟨read2, row2⟩ := later(i, new);
+            ⟨read2.trans(read1), chain(h.public, t.public, u.public, i, row1, row2)⟩
+        }⟩
+    }
+
+    theorem apart(q: Instantiate::Inputs, k: Early::Flavor, i: ℕ, out: i < q.id ∨ q.id + cost(k) ≤ i):
+        match Instantiate::extra(q, k) {
+            None => Unit,
+            Some(p) => i ≠ p.id,
+        }
+    {
+        match k {
+            Asynchronous => (),
+            _ => match out {
+                Inl(lo) => by omega,
+                Inr(hi) => by omega,
+            },
+        }
+    }
+
+    theorem allocation<X>(
+        h: Store<X>, q: Instantiate::Inputs, s: Instantiate::Shape,
+        eq: q.id = h.next,
+    ): Advances(h, put(h, Instantiate::result(q, s)), cost(s.kind), 1) {
+        let ⟨next, index⟩ := count(h, q, s);
+        ⟨next, index, λ i outside => {
+            rw(next) in outside;
+            have lo: i < q.id ∨ q.id + cost(s.kind) ≤ i := { rw(eq); outside };
+            have away: i ≠ h.next := match outside {
+                Inl(low) => by omega,
+                Inr(hi) => {
+                    have more := positive(s.kind);
+                    by omega
+                },
+            };
+            frame(h, Instantiate::result(q, s), i, away, apart(q, s.kind, i, lo))
+        }⟩
+    }
+
+    theorem step<X>(
+        src: Source, d: Names::HoistableDeclaration, handle: ℕ, private_env: Option<ℕ>, h: Store<X>,
+    ): Advances(h, create(src, d, handle, private_env, h).snd, cost(Instantiate::view(d).kind), 1) {
+        rw(create, Instantiate::exact);
+        allocation(h, inputs(src, handle, private_env, h), Instantiate::view(d), Refl())
+    }
+
+    theorem traverse<X>(
+        src: Source, web: Bool, handle: ℕ, private_env: Option<ℕ>, ds: List<Scope::Item>,
+    ): ∀ h: Store<X>, Advances(h, through(context(src, web, handle, private_env), ds, h),
+        amount(functions(ds)), functions(ds).len())
+    {
+        let ctx: Context<Store<X>> := context(src, web, handle, private_env);
+        match ds {
+            [] => idle,
+            [Inner(p), ..ds] with (rest) => λ h => {
+                rw(through, functions, placement);
+                match Part::wrap(p) {
+                    DeclareHoistable(f) => {
+                        let g := create(src, f, handle, private_env, h).snd;
+                        let fs := functions(ds);
+                        have size: [f, ..fs].len() = 1 + fs.len() := by omega;
+                        rw(size);
+                        follow(h, g, through(ctx, ds, g), cost(Instantiate::view(f).kind), 1,
+                            amount(fs), fs.len(), step(src, f, handle, private_env, h), rest(g))
+                    },
+                    _ => rest(h),
+                }
+            },
+            [_, .._] with (rest) => rest,
+        }
+    }
+
+    fn Free<X>(h: Store<X>) → Sort {
+        ∀ i: ℕ, h.next ≤ i → h.read(i) = None ∧ h.public.created(i) = [] ∧ Instantiate::Room(h.public, i)
+    }
+
+    theorem clear<X>(first: ℕ, x: X): Free(empty(first, x)) {
+        λ _ _ => ⟨Refl(), Refl(), λ _ => ⟨Refl(), Refl()⟩⟩
+    }
+
+    theorem reserve<X>(h, t: Store<X>, n, m: ℕ, step: Advances(h, t, n, m), free: Free(h)): Free(t) {
+        let ⟨next, index, kept⟩ := step;
+        λ i later => {
+            let ⟨gone, blank, room⟩ := free(i, by omega);
+            let ⟨read, keys, ext, own⟩ := kept(i, Inr(later));
+            ⟨read.trans(gone), keys.trans(blank), λ k =>
+                ⟨ext.trans(room(k).left), own(k).trans(room(k).right)⟩⟩
+        }
+    }
+}

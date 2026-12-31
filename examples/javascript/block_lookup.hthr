@@ -1,0 +1,54 @@
+// Resolve an identifier and read a named property in the same state.
+// Keep every hook arbitrary. An own data property needs neither a
+// prototype lookup nor an accessor call.
+import self::block_functions;
+import self::declarative_scope;
+import self::property_access;
+import self::key_properties;
+
+namespace BlockInit::Functions {
+    struct Active<X> {
+        env: DeclarativeEnvironment,
+        next: ℕ,
+        index: ℕ,
+        read: ℕ → Option<Cell>,
+        extra: X,
+    }
+
+    fn scope<X>(t: State<Store<X>>) → KeyLog<Active<X>> {
+        let s := t.objects;
+        let heap := s.public.heap;
+        let state := Active::mk(t.env, s.next, s.index, s.read, heap.extra);
+        KeyLog::mk(ObjectHeap::mk(heap.own, heap.extensible, heap.prototypes, state), s.public.created)
+    }
+
+    fn save<X>(env: DeclarativeEnvironment, x: KeyLog<Active<X>>) → KeyLog<Active<X>> {
+        let heap := x.heap;
+        let state := heap.extra;
+        x with { heap = heap with { extra = state with { env = env } } }
+    }
+
+    fn local<X> → LocalRecord<KeyLog<Active<X>>> {
+        LocalRecord::mk(λ s => s.heap.extra.env, save, λ _ _ => Refl(), λ _ => Refl(), λ _ _ _ => Refl())
+    }
+
+    struct Hooks<X> {
+        call: KeyLog::Hook<Active<X>>,
+        allocate: Allocation → KeyLog<Active<X>> → (ℕ × KeyLog<Active<X>>),
+        outside: OutsideBindingDomain<KeyLog<Active<X>>>,
+        outer: List<EnvironmentMethods<KeyLog<Active<X>>>>,
+        global: KeyLog<Active<X>> → ℕ,
+    }
+
+    fn member<S>(ops: PropertyOps<S>, base: Eval<S, Value>, key: JSString, code: Strict::Code) → Eval<S, Value> {
+        let ref <- RefRecord::member_named(base.as_operand(), key, code);
+        let read <- ops.get_value(Located(ref));
+        Eval::pure(read.value)
+    }
+
+    fn access<X>(hooks: Hooks<X>, name, key: JSString, code: Strict::Code) → Eval<KeyLog<Active<X>>, Value> {
+        let ops := KeyLog::properties(hooks.call, hooks.allocate);
+        let base := local.lookup(ops, hooks.outside, hooks.outer, name, Strict::is_strict(code), hooks.global);
+        member(ops, base, key, code)
+    }
+}

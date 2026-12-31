@@ -1,0 +1,60 @@
+// For an arbitrary block-entry trace, the object bound to the last
+// declaration of a name has the public and internal data of that very
+// occurrence. The source and object ordinals can diverge.
+import self::block_present;
+
+namespace BlockInit::Functions {
+    fn Winner<X>(t: State<Store<X>>, q: Instantiate::Inputs, f: Names::HoistableDeclaration) → Sort {
+        t.env.entries(Names::function_name(f)) = ready(q.id)
+            ∧ Present(t.objects, q, Instantiate::view(f))
+    }
+
+    theorem winner<X>(
+        src: Source, web: Bool, handle: ℕ, private_env: Option<ℕ>, s, t: State<Store<X>>, pre, post: List<Scope::Item>,
+        f: Names::HoistableDeclaration,
+        path: Trace(context(src, web, handle, private_env), pre ++ [Inner(Part::hoistable(f)), ..post], s, t),
+        final: ¬Mem(Names::function_name(f), bound(post)),
+        free: Free(s.objects),
+    ): Winner(t, position(src, handle, private_env, s.objects, pre), f) {
+        let ctx: Context<Store<X>> := context(src, web, handle, private_env);
+        let x := Names::function_name(f);
+        let p := Part::hoistable(f);
+        let ds := pre ++ [Scope::Item::Inner(p), ..post];
+        have here: Mem(x, Part::bindings(p)) := { rw(hoisted(f).right.right.left); Inl(Refl()) };
+        have hit := last(ctx, x, p, post, here, final, pre, s, t, path);
+        have advance := traverse(src, web, handle, private_env, pre, s.objects);
+        rw(placement, hoisted(f).left) in hit;
+        have finish := endpoints(ctx, ds, s, t, path).left;
+        apply And::mk(hit.trans(cong_fn(ready, advance.left)));
+        rw(finish);
+        included(src, web, handle, private_env, s.objects, pre, post, f, free)
+    }
+
+    theorem selected(
+        { X: Sort }, src: Source, web: Bool, handle: ℕ, private_env: Option<ℕ>, h: Store<X>, body: Code,
+        outer: Option<ℕ>, pre, post: List<Scope::Item>, f: Names::HoistableDeclaration,
+        accepted: errors(web, src.code, body).any() = false,
+        split: region(body).lexical.declarations = pre ++ [Inner(Part::hoistable(f)), ..post],
+        final: ¬Mem(Names::function_name(f), bound(post)),
+        free: Free(h),
+    ):
+        ∃ t: State<Store<X>>, instantiate(context(src, web, handle, private_env), body,
+            State::mk(DeclarativeEnvironment::new(outer), h)) = Some(t)
+            ∧ Winner(t, position(src, handle, private_env, h, pre), f)
+            ∧ Advances(h, t.objects, amount(functions(region(body).lexical.declarations)),
+                functions(region(body).lexical.declarations).len())
+            ∧ Free(t.objects)
+    {
+        let ctx: Context<Store<X>> := context(src, web, handle, private_env);
+        let ds := region(body).lexical.declarations;
+        let s := State::mk(DeclarativeEnvironment::new(outer), h);
+        let ⟨t, run, path, objects, _⟩ := opened(ctx, src.code, body, outer, h, accepted);
+        have next: Advances(h, t.objects, amount(functions(ds)), functions(ds).len()) := {
+            rw(objects);
+            traverse(src, web, handle, private_env, ds, h)
+        };
+        rw(split) in path;
+        ⟨t, run, winner(src, web, handle, private_env, s, t, pre, post, f, path, final, free),
+            next, reserve(h, t.objects, _, _, next, free)⟩
+    }
+}
