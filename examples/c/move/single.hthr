@@ -1,0 +1,46 @@
+// GCC subtracts one from both pointers before the two stores. The
+// stores each have displacement one and so address the old bytes.
+export import self::turn;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Shift::Single {
+    theorem writes(m: Bytewise, src, dst: Linear):
+        moved(m, src, dst - bv(1, 64) + bv(1, 64), src - bv(1, 64) + bv(1, 64)) = one(m, src, dst)
+    {
+        rw(back(dst), back(src));
+        copied(m, src, dst)
+    }
+
+    theorem turn(
+        { own: Rights }, { pc: Linear }, t: Target,
+        program: Program(own, pc, gcc(t)),
+        v: View,
+        here: v.rip = pc,
+        access: Access(own, v.gpr.rax, v.gpr.rdx),
+    ): Eventually(own, Turn(Body::single, t, pc, v), v) {
+        let place := here.trans(Linear::plus_zero(pc).symm);
+        have read := Rights::reading(own := own, v.gpr.rax, 1, access.read);
+        have write := Rights::writing(own := own, v.gpr.rdx - bv(1, 64) + bv(1, 64), 1, { rw(back); access.write });
+        have clear := Rights::writing(own := own, v.gpr.rax - bv(1, 64) + bv(1, 64), 1, { rw(back); access.clear });
+        have bytes := writes(v.mem, v.gpr.rax, v.gpr.rdx);
+        match t {
+            sysv => Program::run(own := own, base := pc, lines := gcc(Target::sysv), program,
+                [0, 23], Turn(Body::single, Target::sysv, pc, v), 0, v, place, λ us =>
+                (read, (write, (clear, (
+                    λ taken => Turn::mk(Refl(), Refl(), Refl(), bytes, ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩,
+                        Inl(⟨Refl(), minus(v.gpr.rax - bv(1, 64), v.gpr.rsi, taken)⟩)),
+                    λ done => Turn::mk(Refl(), Refl(), Refl(), bytes, ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩,
+                        Inr(⟨Refl(), equal(v.gpr.rax - bv(1, 64), v.gpr.rsi, done)⟩)),
+                ))))),
+            windows => Program::run(own := own, base := pc, lines := gcc(Target::windows), program,
+                [0, 23], Turn(Body::single, Target::windows, pc, v), 0, v, place, λ us =>
+                (read, (write, (clear, (
+                    λ taken => Turn::mk(Refl(), Refl(), Refl(), bytes, ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩,
+                        Inl(⟨Refl(), minus(v.gpr.rax - bv(1, 64), v.gpr.r8, taken)⟩)),
+                    λ done => Turn::mk(Refl(), Refl(), Refl(), bytes, ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩,
+                        Inr(⟨Refl(), equal(v.gpr.rax - bv(1, 64), v.gpr.r8, done)⟩)),
+                ))))),
+        }
+    }
+}

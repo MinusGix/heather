@@ -1,0 +1,86 @@
+// Inner loops of inet_pton6, from the first load to the backward
+// conditional branch. The jump takes 23, 35 or 41 bytes back.
+export import examples::c::object::program;
+import examples::c::spill::asm;
+import x86::Base::Address;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+import x86::Thread::Asm;
+import x86::Thread::Decoded;
+
+namespace C::Object::Shift {
+    fn clear(a: Address) → Instr {
+        Instr::move(Move::mov(Size::b8, TwoOperands::mem(a, RegImm::imm(bv(0, 8)))))
+    }
+
+    fn gcc(t: Target) → Code {
+        let cmp := match t {
+            sysv => asm([0x48, 0x39, 0xf0], Asm::cmp(Size::b64, Gpr::rax, Gpr::rsi)),
+            windows => asm([0x4c, 0x39, 0xc0], Asm::cmp(Size::b64, Gpr::rax, Gpr::r8)),
+        };
+        [
+            asm([0x0f, 0xb6, 0x08], Spill::read_byte(Gpr::rcx, Asm::at(Gpr::rax))),
+            asm([0x48, 0x83, 0xe8, 0x01], Asm::aluImm(AluOp::sub, Size::b64, Gpr::rax, 1)),
+            asm([0x48, 0x83, 0xea, 0x01], Asm::aluImm(AluOp::sub, Size::b64, Gpr::rdx, 1)),
+            asm([0x88, 0x4a, 0x01], Asm::store(Size::b8, Asm::after(Gpr::rdx, 1), Gpr::rcx)),
+            asm([0xc6, 0x40, 0x01, 0x00], clear(Asm::after(Gpr::rax, 1))),
+            cmp,
+            asm([0x75, 0xe9], Asm::jcc(Cond::notEqual, Asm::back(23))),
+        ]
+    }
+
+    fn slot(index: Gpr, d: ℕ) → Address {
+        Asm::index(Gpr::rsp, index, Scale::x1) with { seg = Seg::ss, disp = bv(d, 64) }
+    }
+
+    fn clang(t: Target) → Code {
+        match t {
+            sysv => {
+                let a := Asm::index(Gpr::rdx, Gpr::rsi, Scale::x1);
+                let b := a with { disp = Asm::back(1) };
+                [
+                    asm([0x0f, 0xb6, 0x0c, 0x32], Spill::read_byte(Gpr::rcx, a)),
+                    asm([0x88, 0x4c, 0x34, 0x20], Asm::store(Size::b8, slot(Gpr::rsi, 32), Gpr::rcx)),
+                    asm([0xc6, 0x04, 0x32, 0x00], clear(a)),
+                    asm([0x0f, 0xb6, 0x4c, 0x32, 0xff], Spill::read_byte(Gpr::rcx, b)),
+                    asm([0x88, 0x4c, 0x34, 0x1f], Asm::store(Size::b8, slot(Gpr::rsi, 31), Gpr::rcx)),
+                    asm([0xc6, 0x44, 0x32, 0xff, 0x00], clear(b)),
+                    asm([0x48, 0x83, 0xc6, 0xfe], Asm::aluImm(AluOp::add, Size::b64, Gpr::rsi, 0xfffffffffffffffe)),
+                    asm([0x48, 0x39, 0xf0], Asm::cmp(Size::b64, Gpr::rax, Gpr::rsi)),
+                    asm([0x75, 0xdd], Asm::jcc(Cond::notEqual, Asm::back(35))),
+                ]
+            },
+            windows => {
+                let a := Asm::index(Gpr::rdi, Gpr::r8, Scale::x1);
+                let b := a with { disp = Asm::back(1) };
+                [
+                    asm([0x42, 0x0f, 0xb6, 0x0c, 0x07], Spill::read_byte(Gpr::rcx, a)),
+                    asm([0x42, 0x88, 0x4c, 0x04, 0x30], Asm::store(Size::b8, slot(Gpr::r8, 48), Gpr::rcx)),
+                    asm([0x42, 0xc6, 0x04, 0x07, 0x00], clear(a)),
+                    asm([0x42, 0x0f, 0xb6, 0x4c, 0x07, 0xff], Spill::read_byte(Gpr::rcx, b)),
+                    asm([0x42, 0x88, 0x4c, 0x04, 0x2f], Asm::store(Size::b8, slot(Gpr::r8, 47), Gpr::rcx)),
+                    asm([0x42, 0xc6, 0x44, 0x07, 0xff, 0x00], clear(b)),
+                    asm([0x49, 0x83, 0xc0, 0xfe], Asm::aluImm(AluOp::add, Size::b64, Gpr::r8, 0xfffffffffffffffe)),
+                    asm([0x4c, 0x39, 0xc0], Asm::cmp(Size::b64, Gpr::rax, Gpr::r8)),
+                    asm([0x75, 0xd7], Asm::jcc(Cond::notEqual, Asm::back(41))),
+                ]
+            },
+        }
+    }
+
+    theorem gcc_decoded(t: Target): Code::AllRight(gcc(t)) {
+        match t {
+            sysv => Code::decoded(gcc(Target::sysv), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            windows => Code::decoded(gcc(Target::windows), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+        }
+    }
+
+    theorem clang_decoded(t: Target): Code::AllRight(clang(t)) {
+        match t {
+            sysv => Code::decoded(clang(Target::sysv), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+            windows => Code::decoded(clang(Target::windows), Refl(), λ _ _ => Refl(), λ _ _ => Refl()),
+        }
+    }
+}

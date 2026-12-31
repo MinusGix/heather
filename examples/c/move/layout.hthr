@@ -1,0 +1,84 @@
+// Bridge the live cells used in C and the linear bytes used by x86.
+// One move is a read followed by two writes. The next move reads the
+// resulting memory, even when the two ranges overlap.
+export import examples::c::transfer::layout;
+export import self::compare;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Object::Shift {
+    fn one(m: Bytewise, src, dst: Linear) → Bytewise { m.write(1, dst, m(src)).write(1, src, bv(0, 8)) }
+
+    fn slide(p: Linear, g, n: ℕ) → Bytewise → Bytewise {
+        match n {
+            0 => λ m => m,
+            k + 1 with (next) => λ m => next(one(m, p + bv(k, 64), p + bv(g + k, 64))),
+        }
+    }
+
+    namespace Map({ space: Store::Space }, layout: Transfer::Layout(space)) {
+        theorem put(
+            { mem: Store::Cells }, { m: Bytewise }, p: Store::Address, x: u8,
+            live: Transfer::Live(space, p),
+            old: layout.Represents(mem, m),
+        ): layout.Represents(Store::put(mem, p, x), m.write(1, layout.at(p), x)) {
+            λ a has y at => if here: a = p {
+                rw(here) in at;
+                have same := Option::some_inj(Store::put_here(mem, p, x).symm.trans(at));
+                rw(here);
+                Bytewise::write_here(m, layout.at(p), x).trans(same)
+            } else {
+                have other: layout.at(a) = layout.at(p) → Empty :=
+                    λ same => here(layout.distinct(a, p, has, live, same));
+                Bytewise::write_there(m, layout.at(p), x, layout.at(a), other).trans(
+                    old(a, has, y, Store::put_elsewhere(mem, p, x, a, here).symm.trans(at))
+                )
+            }
+        }
+
+        theorem pair(
+            { mem: Store::Cells }, { m: Bytewise }, { p: Store::Address }, { g, k: ℕ }, x: u8,
+            room: Store::Shift::Room(space, p, g, Succ(k)),
+            old: layout.Represents(mem, m),
+            found: mem(Store::offset(p, k)) = Some(x),
+        ): layout.Represents(Store::Shift::step(mem, p, g, k, x),
+            one(m, layout.at(p) + bv(k, 64), layout.at(p) + bv(g + k, 64)))
+        {
+            have src := Transfer::live_at(room.input, k, by omega);
+            have dst := Transfer::live_at(room.buffer, g + k, by omega);
+            have read := old(Store::offset(p, k), src, x, found);
+            have wrote := put(layout, Store::offset(p, g + k), x, dst, old);
+            have both := put(layout, Store::offset(p, k), 0, src, wrote);
+            rw(layout.index(p, k), layout.index(p, g + k)) in both;
+            rw(layout.index(p, k)) in read;
+            rw(one, read);
+            both
+        }
+
+        theorem all(
+            p: Store::Address, g, n: ℕ, mem, out: Store::Cells, m: Bytewise,
+            room: Store::Shift::Room(space, p, g, n),
+            init: Store::Shift::Initialized(mem, p, n),
+            old: layout.Represents(mem, m),
+            ran: Store::Shift::backward(space, p, g, n, mem) = Ok(out),
+        ): layout.Represents(out, slide(layout.at(p), g, n, m)) {
+            match n generalizing (mem, m, room, init, old, ran) {
+                0 => {
+                    have same: mem = out := by ground(ran);
+                    rw(same) in old;
+                    old
+                },
+                k + 1 with (ih) => {
+                    have ⟨x, at⟩ := init(k, by omega);
+                    have rest: Store::Shift::Initialized(Store::Shift::step(mem, p, g, k, x), p, k) := λ i low => {
+                        have ⟨y, known⟩ := init(i, by omega);
+                        ⟨y, Store::Shift::earlier(mem, p, g, k, x, i, low).trans(known)⟩
+                    };
+                    ih(Store::Shift::step(mem, p, g, k, x),
+                        one(m, layout.at(p) + bv(k, 64), layout.at(p) + bv(g + k, 64)),
+                        room.previous, rest, pair(layout, x, room, old, at), room.run(mem, x, at).symm.trans(ran))
+                },
+            }
+        }
+    }
+}

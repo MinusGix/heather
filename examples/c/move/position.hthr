@@ -1,0 +1,93 @@
+// The last byte yet to be moved is one before the current end.
+// Machine sentinels may wrap. Only a positive count grants access.
+export import self::pair;
+export import self::single;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Shift {
+    fn Body::bytes(b: Body, turns: ℕ) → ℕ {
+        match b {
+            single => turns,
+            pair => turns + turns,
+        }
+    }
+
+    theorem more(b: Body, k: ℕ): b.bytes(Succ(k)) = b.bytes(k) + b.width() {
+        match b {
+            single => { rw(Body::bytes, Body::width); by omega },
+            pair => { rw(Body::bytes, Body::width); by omega },
+        }
+    }
+
+    theorem grew(b: Body, k: ℕ): b.bytes(k) < b.bytes(Succ(k)) {
+        match b {
+            single => { rw(Body::bytes); by omega },
+            pair => { rw(Body::bytes); by omega },
+        }
+    }
+
+    theorem none(b: Body, k: ℕ): b.bytes(k) = 0 ↔ k = 0 {
+        match b {
+            single => ⟨λ e => e, λ e => e⟩,
+            pair => { rw(Body::bytes); ⟨λ h => by omega, λ h => by omega⟩ },
+        }
+    }
+
+    fn top(p: Linear, n: ℕ) → Linear { p - bv(1, 64) + bv(n, 64) }
+
+    theorem top_more(p: Linear, n: ℕ): top(p, Succ(n)) = p + bv(n, 64) {
+        Linear::step(p - bv(1, 64), n).symm.trans(cong_fn(λ x => x + bv(n, 64), back(p)))
+    }
+
+    theorem top_dst(p: Linear, g, n: ℕ): top(p + bv(g, 64), Succ(n)) = p + bv(g + n, 64) {
+        top_more(p + bv(g, 64), n).trans(Linear::plus_plus(p, g, n))
+    }
+
+    theorem top_sub(p: Linear, n, d: ℕ): top(p, n + d) - bv(d, 64) = top(p, n) {
+        have up := Linear::plus_plus(p - bv(1, 64), n, d);
+        cong_fn(λ v => v - bv(d, 64), up.symm).trans(BitVec::add_sub_cancel(top(p, n), bv(d, 64)))
+    }
+
+    theorem down(p: Linear, n: ℕ): top(p, Succ(n)) - bv(1, 64) = top(p, n) {
+        have next: Succ(n) = n + 1 := by omega;
+        rw(next);
+        top_sub(p, n, 1)
+    }
+
+    theorem at_end(p: Linear, n: ℕ, low: n < 2 ^ 64): top(p, n) = p - bv(1, 64) ↔ n = 0 {
+        ⟨
+            λ eq => {
+                let last := p - bv(1, 64);
+                have zero := cancel(last, bv(n, 64), bv(0, 64), eq.trans(Linear::plus_zero(last).symm));
+                BitVec::to_nat_of_nat(64, n, low).symm.trans(cong_fn(λ (v: Linear) => v.to_nat(), zero))
+            },
+            λ h => { rw(h); Linear::plus_zero(_) },
+        ⟩
+    }
+
+    // Express a single step in terms of the two effective addresses.
+    theorem once(p: Linear, g, n: ℕ, m: Bytewise):
+        slide(p, g, n, one(m, top(p, Succ(n)), top(p + bv(g, 64), Succ(n)))) = slide(p, g, Succ(n), m)
+    {
+        rw(top_dst(p, g, n), top_more(p, n));
+        Refl()
+    }
+
+    theorem combine(b: Body, p: Linear, g, k: ℕ, m: Bytewise): slide(p, g, b.bytes(k),
+        b.update(m, top(p, b.bytes(Succ(k))), top(p + bv(g, 64), b.bytes(Succ(k))))) =
+        slide(p, g, b.bytes(Succ(k)), m)
+    {
+        match b {
+            single => once(p, g, k, m),
+            pair => {
+                let n := k + k;
+                have count: Body::pair.bytes(Succ(k)) = Succ(Succ(n)) := { rw(Body::bytes); by omega };
+                let dst := p + bv(g, 64);
+                let first := one(m, top(p, Succ(Succ(n))), top(dst, Succ(Succ(n))));
+                rw(count, Body::update, down(p, Succ(n)), down(dst, Succ(n)));
+                once(p, g, n, first).trans(once(p, g, Succ(n), m))
+            },
+        }
+    }
+}

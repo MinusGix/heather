@@ -1,0 +1,80 @@
+// k counts turns after the current one. The invariant describes
+// the final memory as the remainder of a decreasing reverse shift.
+export import self::access;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Shift {
+    struct Head(b: Body, t: Target, pc, p: Linear, g, n: ℕ, start: View, k: ℕ, v: View) {
+        here: v.rip = pc,
+        left: b.bytes(Succ(k)) <= n,
+        position: Cursors(b, t, p, g, b.bytes(Succ(k)), v),
+        memory: slide(p, g, b.bytes(Succ(k)), v.mem) = slide(p, g, n, start.mem),
+        kept: SavedState(start, v),
+    }
+
+    struct Done(b: Body, t: Target, pc, p: Linear, g, n: ℕ, start, w: View) {
+        exit: w.rip = pc + bv(b.size(t), 64),
+        position: Cursors(b, t, p, g, 0, w),
+        memory: w.mem = slide(p, g, n, start.mem),
+        kept: SavedState(start, w),
+    }
+
+    theorem after(
+        { b: Body }, { t: Target }, { pc, p: Linear }, { g, n: ℕ }, { start, v, w: View }, { k: ℕ },
+        fits: n < 2 ^ 64,
+        head: Head(b, t, pc, p, g, n, start, k, v),
+        ran: Turn(b, t, pc, v, w),
+    ): Eventually::Around(Head(b, t, pc, p, g, n, start), Done(b, t, pc, p, g, n, start), k, w) {
+        have less := grew(b, k);
+        have bound := head.left;
+        have pos := ran.next(k, head.position);
+        have mem := ran.bytes(k, head.position).trans(head.memory);
+        have kept := head.kept.trans(ran.preserved);
+        have test := at_end(p, b.bytes(k), by omega);
+        match ran.branch {
+            Inl(again) => {
+                have ⟨back, different⟩ := again;
+                have nz: 0 < k := {
+                    have positive: k ≠ 0 :=
+                        λ zero => different(pos.src.trans(test.mpr(none(b, k).mpr(zero))).trans(pos.limit.symm));
+                    by omega
+                };
+                have more: k = Succ(k - 1) := by omega;
+                rw(more) in pos;
+                rw(more) in mem;
+                have small: b.bytes(Succ(k - 1)) <= n := { rw(-more); by omega };
+                Eventually::Around::turned(k - 1, by omega, Head::mk(back.trans(Linear::plus_zero(pc)), small,
+                    pos, mem, kept))
+            },
+            Inr(exit) => {
+                have ⟨end, same⟩ := exit;
+                have zero := test.mp(pos.src.symm.trans(same).trans(pos.limit));
+                rw(zero) in pos;
+                rw(zero) in mem;
+                Eventually::Around::left(Done::mk(end, pos, mem, kept))
+            },
+        }
+    }
+
+    theorem works(
+        { own: Rights }, { pc: Linear }, b: Body, t: Target,
+        program: Program(own, pc, b.code(t)),
+        { p: Linear }, { g, n: ℕ },
+        buffer: Buffer(own, p, g, n),
+        k: ℕ,
+        count: b.bytes(Succ(k)) = n,
+        v: View,
+        here: v.rip = pc,
+        cursors: Cursors(b, t, p, g, n, v),
+    ): Eventually(own, Done(b, t, pc, p, g, n, v), v) {
+        let inv := Head(b, t, pc, p, g, n, v);
+        let done := Done(b, t, pc, p, g, n, v);
+        Eventually::loop(own := own, inv, Q := done, λ j u head =>
+            Eventually::weaken(own := own, P := Turn(b, t, pc, u), Q := Eventually::Around(inv, done, j), v := u,
+                buffer.turn(b, t, program, j, u, head.here, head.position, head.left),
+                λ w ran => after(buffer.fits, head, ran)),
+            k, v, Head::mk(here, { rw(count); le_refl(n) }, { rw(count); cursors }, { rw(count); Refl() },
+                ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩))
+    }
+}

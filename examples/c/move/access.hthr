@@ -1,0 +1,75 @@
+// Machine premises at a loop head. Destination and source are
+// permitted to alias. At most n reads and g + n writable bytes
+// are required, independently of the number of iterations.
+export import self::position;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Shift {
+    struct Buffer(own: Rights, p: Linear, g, n: ℕ) {
+        reads: own.Reads(Range::mk(p, n)),
+        writes: own.Writes(Range::mk(p, g + n)),
+        fits: n < 2 ^ 64,
+    }
+
+    struct Cursors(b: Body, t: Target, p: Linear, g, n: ℕ, v: View) {
+        src: b.src(t, v) = top(p, n),
+        dst: b.dst(t, v) = top(p + bv(g, 64), n),
+        limit: b.limit(t, v) = p - bv(1, 64),
+    }
+
+    namespace Buffer({ own: Rights }, { p: Linear }, { g, n: ℕ }, h: Buffer(own, p, g, n)) {
+        theorem at(k: ℕ, low: k < n): Access(own, top(p, Succ(k)), top(p + bv(g, 64), Succ(k))) {
+            rw(top_dst(p, g, k), top_more(p, k));
+            ⟨λ a hit => h.reads(a, Range::byte(p, n, k, low, a, hit)),
+                λ a hit => h.writes(a, Range::byte(p, g + n, g + k, by omega, a, hit)),
+                λ a hit => h.writes(a, Range::byte(p, g + n, k, by omega, a, hit))⟩
+        }
+
+        theorem turn(
+            { pc: Linear }, b: Body, t: Target,
+            program: Program(own, pc, b.code(t)),
+            k: ℕ, v: View,
+            here: v.rip = pc,
+            cursors: Cursors(b, t, p, g, b.bytes(Succ(k)), v),
+            left: b.bytes(Succ(k)) <= n,
+        ): Eventually(own, Turn(b, t, pc, v), v) {
+            match b {
+                single => Single::turn(t, program, v, here, {
+                    have valid: Access(own, Body::single.src(t, v), Body::single.dst(t, v)) := {
+                        rw(cursors.src, cursors.dst);
+                        h.at(k, left)
+                    };
+                    valid
+                }),
+                pair => {
+                    have size: Body::pair.bytes(Succ(k)) = Succ(Succ(k + k)) := { rw(Body::bytes); by omega };
+                    have low: Succ(k + k) < n := { rw(size) in left; left };
+                    Pair::turn(t, program, v, here, { rw(cursors.src, cursors.dst, size); h.at(Succ(k + k), low) }, {
+                        rw(cursors.src, cursors.dst, size, down, down);
+                        h.at(k + k, by omega)
+                    })
+                },
+            }
+        }
+    }
+
+    namespace Turn({ b: Body }, { t: Target }, { pc: Linear }, { v, w: View }, h: Turn(b, t, pc, v, w)) {
+        theorem next(
+            { p: Linear }, { g: ℕ }, k: ℕ,
+            c: Cursors(b, t, p, g, b.bytes(Succ(k)), v),
+        ): Cursors(b, t, p, g, b.bytes(k), w) {
+            ⟨{ rw(h.src, c.src, more); top_sub(p, b.bytes(k), b.width()) },
+                { rw(h.dst, c.dst, more); top_sub(p + bv(g, 64), b.bytes(k), b.width()) },
+                h.limit.trans(c.limit)⟩
+        }
+
+        theorem bytes(
+            { p: Linear }, { g: ℕ }, k: ℕ,
+            c: Cursors(b, t, p, g, b.bytes(Succ(k)), v),
+        ): slide(p, g, b.bytes(k), w.mem) = slide(p, g, b.bytes(Succ(k)), v.mem) {
+            rw(h.memory, c.src, c.dst);
+            combine(b, p, g, k, v.mem)
+        }
+    }
+}

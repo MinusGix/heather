@@ -1,0 +1,61 @@
+// The Clang loops address the second pair with displacement -1.
+// Offset d is the location of the byte just below the first store,
+// measured from rsp plus the index.
+export import self::turn;
+import std::tactic;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Shift {
+    theorem cancel(a, x, y: Linear, same: a + x = a + y): x = y {
+        have eq := BitVec::add_comm(x, a).trans(same).trans(BitVec::add_comm(a, y));
+        BitVec::add_sub_cancel(x, a).symm.trans(cong_fn(λ v => v - a, eq)).trans(BitVec::add_sub_cancel(y, a))
+    }
+
+    namespace Pair {
+        fn delta → Linear { bv(0xfffffffffffffffe, 64) }
+
+        theorem previous(x: Linear): x + bv(1, 64).neg() = x - bv(1, 64) {
+            BitVec::sub_eq_add_neg(x, bv(1, 64)).symm
+        }
+
+        theorem lower(x: Linear, d: ℕ): x + bv(d, 64) = x + bv(Succ(d), 64) - bv(1, 64) {
+            have more := BitVec::add_assoc(x, bv(d, 64), bv(1, 64)).trans(cong_fn(λ y => x + y, Bits::count_up(d)));
+            BitVec::add_sub_cancel(x + bv(d, 64), bv(1, 64)).symm.trans(cong_fn(λ v => v - bv(1, 64), more))
+        }
+
+        theorem next(x, i: Linear): x + (i + delta) = x + i - bv(2, 64) {
+            BitVec::add_assoc(x, i, delta).symm.trans(BitVec::sub_eq_add_neg(x + i, bv(2, 64)).symm)
+        }
+
+        theorem shifted(x, i, d: Linear): x + (i + delta) + d = x + i + d - bv(2, 64) {
+            rw(-BitVec::add_assoc(x, i, delta), BitVec::add_assoc(x + i, delta, d), BitVec::add_comm(delta, d),
+                -BitVec::add_assoc(x + i, d, delta));
+            BitVec::sub_eq_add_neg(x + i + d, bv(2, 64)).symm
+        }
+
+        theorem different(x, i, a: Linear, h: beq(a - i, bv(0, 64)).not() = true): x + i ≠ x + a {
+            λ bad => minus(a, i, h, cancel(x, a, i, bad.symm))
+        }
+
+        theorem same(x, i, a: Linear, h: beq(a - i, bv(0, 64)).not() = false): x + i = x + a {
+            cong_fn(λ v => x + v, equal(a, i, h).symm)
+        }
+
+        theorem access(
+            { own: Rights }, src, dst: Linear, d: ℕ,
+            h: Access(own, src - bv(1, 64), dst + bv(Succ(d), 64) - bv(1, 64)),
+        ): Access(own, src + bv(1, 64).neg(), dst + bv(d, 64)) {
+            rw(previous, lower(dst, d));
+            h
+        }
+
+        theorem writes(m: Bytewise, src, dst: Linear, d: ℕ):
+            moved(moved(m, src, dst + bv(Succ(d), 64), src),
+                src + bv(1, 64).neg(), dst + bv(d, 64), src + bv(1, 64).neg()) =
+            Body::pair.update(m, src, dst + bv(Succ(d), 64))
+        {
+            rw(copied(m), copied, previous, lower(dst, d));
+            Refl()
+        }
+    }
+}

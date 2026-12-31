@@ -1,0 +1,68 @@
+// Clang subtracts two from a shared index after two complete moves.
+// In particular the second source load sees the first two stores.
+export import self::pair_math;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Shift::Pair {
+    theorem turn(
+        { own: Rights }, { pc: Linear }, t: Target,
+        program: Program(own, pc, clang(t)),
+        v: View,
+        here: v.rip = pc,
+        first: Access(own, Body::pair.src(t, v), Body::pair.dst(t, v)),
+        second: Access(own, Body::pair.src(t, v) - bv(1, 64), Body::pair.dst(t, v) - bv(1, 64)),
+    ): Eventually(own, Turn(Body::pair, t, pc, v), v) {
+        let place := here.trans(Linear::plus_zero(pc).symm);
+        match t {
+            sysv => {
+                let i := v.gpr.rsi;
+                let x := v.gpr.rdx;
+                let sp := v.gpr.rsp;
+                let src := x + i;
+                let dst := sp + i;
+                have more := access(own := own, src, dst, 31, second);
+                have bytes := writes(v.mem, src, dst, 31);
+                Program::run(own := own, base := pc, lines := clang(Target::sysv), program,
+                    [0, 35], Turn(Body::pair, Target::sysv, pc, v), 0, v, place, λ us =>
+                    (Rights::reading(src, 1, first.read),
+                        (Rights::writing(dst + bv(32, 64), 1, first.write),
+                            (Rights::writing(src, 1, first.clear),
+                                (Rights::reading(src + bv(1, 64).neg(), 1, more.read),
+                                    (Rights::writing(dst + bv(31, 64), 1, more.write),
+                                        (Rights::writing(src + bv(1, 64).neg(), 1, more.clear), (
+                                            λ taken => Turn::mk(next(x, i), shifted(sp, i, bv(32, 64)), Refl(), bytes,
+                                                ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩,
+                                                Inl(⟨Refl(), different(x, i + delta, v.gpr.rax, taken)⟩)),
+                                            λ done => Turn::mk(next(x, i), shifted(sp, i, bv(32, 64)), Refl(), bytes,
+                                                ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩,
+                                                Inr(⟨Refl(), same(x, i + delta, v.gpr.rax, done)⟩)),
+                                        ))))))))
+            },
+            windows => {
+                let i := v.gpr.r8;
+                let x := v.gpr.rdi;
+                let sp := v.gpr.rsp;
+                let src := x + i;
+                let dst := sp + i;
+                have more := access(own := own, src, dst, 47, second);
+                have bytes := writes(v.mem, src, dst, 47);
+                Program::run(own := own, base := pc, lines := clang(Target::windows), program,
+                    [0, 41], Turn(Body::pair, Target::windows, pc, v), 0, v, place, λ us =>
+                    (Rights::reading(src, 1, first.read),
+                        (Rights::writing(dst + bv(48, 64), 1, first.write),
+                            (Rights::writing(src, 1, first.clear),
+                                (Rights::reading(src + bv(1, 64).neg(), 1, more.read),
+                                    (Rights::writing(dst + bv(47, 64), 1, more.write),
+                                        (Rights::writing(src + bv(1, 64).neg(), 1, more.clear), (
+                                            λ taken => Turn::mk(next(x, i), shifted(sp, i, bv(48, 64)), Refl(), bytes,
+                                                ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩,
+                                                Inl(⟨Refl(), different(x, i + delta, v.gpr.rax, taken)⟩)),
+                                            λ done => Turn::mk(next(x, i), shifted(sp, i, bv(48, 64)), Refl(), bytes,
+                                                ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩,
+                                                Inr(⟨Refl(), same(x, i + delta, v.gpr.rax, done)⟩)),
+                                        ))))))))
+            },
+        }
+    }
+}

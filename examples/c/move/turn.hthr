@@ -1,0 +1,131 @@
+// A turn of either scalar loop decrements the two effective addresses,
+// preserves the sentinel, and exits exactly when it reaches the sentinel.
+// Addresses here are machine words. No pointer before a C array is formed.
+export import self::code;
+export import self::layout;
+import std::tactic;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Shift {
+    inductive Body {
+        single,
+        pair,
+    }
+
+    namespace Body(b: Body) {
+        fn width → ℕ {
+            match b {
+                single => 1,
+                pair => 2,
+            }
+        }
+
+        fn code(t: Target) → Code {
+            match b {
+                single => gcc(t),
+                pair => clang(t),
+            }
+        }
+
+        fn size(t: Target) → ℕ {
+            match b {
+                single => 23,
+                pair => match t {
+                    sysv => 35,
+                    windows => 41,
+                },
+            }
+        }
+
+        fn src(t: Target, v: View) → Linear {
+            match b {
+                single => v.gpr.rax,
+                pair => match t {
+                    sysv => v.gpr.rdx + v.gpr.rsi,
+                    windows => v.gpr.rdi + v.gpr.r8,
+                },
+            }
+        }
+
+        fn dst(t: Target, v: View) → Linear {
+            match b {
+                single => v.gpr.rdx,
+                pair => match t {
+                    sysv => v.gpr.rsp + v.gpr.rsi + bv(32, 64),
+                    windows => v.gpr.rsp + v.gpr.r8 + bv(48, 64),
+                },
+            }
+        }
+
+        fn limit(t: Target, v: View) → Linear {
+            match b {
+                single => match t {
+                    sysv => v.gpr.rsi,
+                    windows => v.gpr.r8,
+                },
+                pair => match t {
+                    sysv => v.gpr.rdx + v.gpr.rax,
+                    windows => v.gpr.rdi + v.gpr.rax,
+                },
+            }
+        }
+
+        fn update(m: Bytewise, src, dst: Linear) → Bytewise {
+            let first := one(m, src, dst);
+            match b {
+                single => first,
+                pair => one(first, src - bv(1, 64), dst - bv(1, 64)),
+            }
+        }
+    }
+
+    struct Access(own: Rights, src, dst: Linear) {
+        read: own.Reads(Range::mk(src, 1)),
+        write: own.Writes(Range::mk(dst, 1)),
+        clear: own.Writes(Range::mk(src, 1)),
+    }
+
+    struct SavedState(v, w: View) {
+        sp: w.gpr.rsp = v.gpr.rsp,
+        saved: w.saved() = v.saved(),
+        vectors: w.vec = v.vec,
+        kept: w.kept = v.kept,
+        df: w.flags.df = v.flags.df,
+    }
+
+    theorem SavedState::trans({ u, v, w: View }, h: SavedState(u, v), k: SavedState(v, w)): SavedState(u, w) {
+        ⟨k.sp.trans(h.sp), k.saved.trans(h.saved), k.vectors.trans(h.vectors), k.kept.trans(h.kept), k.df.trans(h.df)⟩
+    }
+
+    struct Turn(b: Body, t: Target, pc: Linear, v, w: View) {
+        src: b.src(t, w) = b.src(t, v) - bv(b.width(), 64),
+        dst: b.dst(t, w) = b.dst(t, v) - bv(b.width(), 64),
+        limit: b.limit(t, w) = b.limit(t, v),
+        memory: w.mem = b.update(v.mem, b.src(t, v), b.dst(t, v)),
+        preserved: SavedState(v, w),
+        branch: (w.rip = pc + bv(0, 64) ∧ b.src(t, w) ≠ b.limit(t, w))
+            ∨ (w.rip = pc + bv(b.size(t), 64) ∧ b.src(t, w) = b.limit(t, w)),
+    }
+
+    fn moved(m: Bytewise, src, dst, clear: Linear) → Bytewise {
+        let value := Bits::zext(8, Bits::zext(64, Bits::zext(32, m.word(8, 1, src))));
+        m.write(1, dst, value).write(1, clear, bv(0, 8))
+    }
+
+    theorem byte(x: Bits(8)): Bits::zext(8, Bits::zext(64, Bits::zext(32, x))) = x { by bv_decide }
+
+    theorem copied(m: Bytewise, src, dst: Linear): moved(m, src, dst, src) = one(m, src, dst) {
+        rw(moved, byte, Bytewise::one_byte);
+        Refl()
+    }
+
+    theorem back(a: Linear): a - bv(1, 64) + bv(1, 64) = a { BitVec::sub_add_cancel(a, bv(1, 64)) }
+
+    theorem minus(a, b: Linear, h: beq(a - b, bv(0, 64)).not() = true): a ≠ b {
+        λ bad => Compare::unequal(a, b, Compare::negated(_, true, h), bad)
+    }
+
+    theorem equal(a, b: Linear, h: beq(a - b, bv(0, 64)).not() = false): a = b {
+        Compare::equal(a, b, Compare::negated(_, false, h))
+    }
+}

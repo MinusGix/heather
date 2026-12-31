@@ -1,0 +1,32 @@
+// Before the expansion of ::101:101:101:101:101:101:101 the parser
+// has written fourteen bytes of value one. The final two are untouched.
+export import self::compare;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Store::Shift::Witness {
+    fn space → Space { λ b => if b = 1 { Some(Block::mk(16, true)) } else { None } }
+
+    fn base → Address { (1, 0) }
+
+    fn blank → Cells { λ _ => None }
+
+    fn state → Cells { Bulk::write(initial(blank, base), base, 14, λ _ => Some(1)) }
+
+    theorem entry: Entry(space, base, 0, 2, 14, state) {
+        Entry::mk(Region::mk(Block::mk(16, true), Refl(), by ground, Refl()), Refl(), by omega,
+            λ i low => ⟨1, Bulk::placed(initial(blank, base), base, 14, λ _ => Some(1), i, low)⟩,
+            blank,
+            λ j after inside => Bulk::frame(initial(blank, base), base, 14, λ _ => Some(1), offset(base, j),
+                λ i low same => { have bad := offset_inj(base, j, i, same); by omega }))
+    }
+
+    theorem erased({ x: Fragments }, h: Read(x)): ¬Same(compare(h, entry).out, compare(h, entry).count) {
+        have one: state(base) = Some(1) := Bulk::placed(initial(blank, base), base, 14, λ _ => Some(1), 0, by omega);
+        changed(compare(h, entry), 0, by omega, λ hit => {
+            have bad: (1: u8) = 0 := Option::some_inj(one.symm.trans(hit));
+            have no: (1: ℕ) = 0 := cong_fn(λ (b: u8) => b.to_nat(), bad);
+            by omega
+        })
+    }
+}
