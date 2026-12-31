@@ -1,0 +1,71 @@
+// The two String keys are in creation order. Getter 2 on object 1
+// deletes b, defines c with value 3 and returns 1. The ambient Array
+// prototype and numeric conversion policy may be supplied by the caller.
+import self::enum_changed;
+import self::key_words;
+import self::clone_start;
+
+namespace ChangingKeys {
+    fn a → JSString { JSString::ascii("a") }
+
+    fn b → JSString { JSString::ascii("b") }
+
+    fn c → JSString { JSString::ascii("c") }
+
+    fn number(n: ℕ) → Value { Number(JSArray::num(n)) }
+
+    fn edit → Edit { Edit::mk(1, b, c, number(3), number(1)) }
+
+    fn data → OwnProperty { JSArray::element(number(2)) }
+
+    fn base → JSArray::Heap<Unit> {
+        KeyLog::empty(CreationHeap::start(3, JSArray::Kinds::mk(λ _ => false, ())))
+    }
+
+    fn first → JSArray::Heap<Unit> { base.put(1, StringKey(a), getter(2)) }
+
+    fn sample → JSArray::Heap<Unit> { first.put(1, StringKey(b), data) }
+
+    theorem pair_order(
+        x, y: PropertyKey,
+        p: x.other_name() = true, q: y.other_name() = true,
+    ): KeyHistory::arrange([x, y]) = [x, y] {
+        have ⟨xi, _, xs⟩ := x.name_flags(p);
+        have ⟨yi, _, ys⟩ := y.name_flags(q);
+        rw(KeyHistory::arrange, List::filter, xi, yi, p, q, xs, ys);
+        Refl()
+    }
+
+    theorem order: sample.keys(1) = [StringKey(a), StringKey(b)] {
+        have names: sample.created(1) = [StringKey(a), StringKey(b)] := Refl();
+        have letter: StringKey(b).other_name() = true :=
+            KeyProof::too_high(b, CodeUnit::literal(98), Inl(Refl()), by decide);
+        rw(KeyLog::keys, names);
+        pair_order(StringKey(a), StringKey(b), KeyProof::word_ok, letter)
+    }
+
+    theorem ready: Input(edit, sample, a, 2, data) {
+        have init := Dictionary::available(3, JSArray::Kinds::mk(λ _ => false, ()));
+        have old: 1 < 3 := by decide;
+        have start := Dictionary::step(base, 1, StringKey(a), getter(2), init, old);
+        have free := Dictionary::step(first, 1, StringKey(b), data, start, old);
+        have present: sample.heap.own(1, StringKey(a)) = Some(getter(2)) :=
+            first.heap.frame(1, StringKey(b), data, 1, StringKey(a), Refl()).trans(base.heap.installed(1, StringKey(a), getter(2)));
+        have later := first.heap.installed(1, StringKey(b), data);
+        have apart: StringKey(c) ≠ StringKey(b) := λ eq => {
+            have no: (StringKey(c) == StringKey(b): Bool) = false := Refl();
+            have yes: (StringKey(c) == StringKey(b): Bool) = true :=
+                Reflects::eq_true(_, PropertyKey.eq_reflects(StringKey(c), StringKey(b)), eq);
+            impossible_ft(no.symm.trans(yes))
+        };
+        Input::mk(old, free, order, present, later, Refl(), Refl(), apart, Refl(), Refl())
+    }
+
+    theorem replaced:
+        after(edit, sample).heap.own(1, StringKey(b)) = None
+            ∧ after(edit, sample).heap.own(1, StringKey(c)) = Some(JSArray::element(number(3)))
+    {
+        ⟨absent(edit, sample, ready.distinct),
+            sample.remove(1, StringKey(b)).heap.installed(1, StringKey(c), JSArray::element(number(3)))⟩
+    }
+}

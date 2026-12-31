@@ -1,0 +1,88 @@
+// Read the results, not just the temporary lists. Each public call
+// starts with the original object, as in three invocations of make().
+import self::enum_sample;
+import self::list_roundtrip;
+
+namespace ChangingKeys {
+    fn Shows<X: Sort>(f: JSArray::Factory<X>, out: JSArray::Reply<X>, vs: List<Value>) → Sort {
+        ∃ id: ℕ, out.fst = Ok(Some(id)) ∧ JSArray::load(f, id).run(out.snd) = (Ok(vs), out.snd)
+    }
+
+    theorem shown<X: Sort>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, out: JSArray::Reply<X>, vs: List<Value>,
+        short: vs.len() <= 10,
+        done: JSArray::Returns(f, s, vs, out),
+    ): Shows(f, out, vs) {
+        have post := JSArray::contents(f, s, vs, out, done);
+        have count := le_of_lt(KeyProof::small(vs.len(), short));
+        rw(JSArray::visible, take_whole(vs, _, count)) in post;
+        ⟨s.heap.extra.next, done.done, JSArray::loaded(f, s.heap.extra.next, out.snd, vs, post)⟩
+    }
+
+    priv theorem identity(i, j: ℕ, eq: Ok<Option<ℕ>, Value>(Some(i)) = Ok(Some(j))): i = j {
+        by ground
+    }
+
+    theorem unique<X: Sort>(
+        f: JSArray::Factory<X>, out: JSArray::Reply<X>, xs, ys: List<Value>,
+        left: Shows(f, out, xs),
+        right: Shows(f, out, ys),
+    ): xs = ys {
+        have ⟨id, first, a⟩ := left;
+        have ⟨other, second, b⟩ := right;
+        have same := identity(other, id, second.symm.trans(first));
+        rw(same) in b;
+        Eval::ok_unique(JSArray::load(f, id), out.snd, out.snd, out.snd, xs, ys, a, b).left
+    }
+
+    struct Difference<X: Sort>(
+        f: JSArray::Factory<X>, e: Edit, s: JSArray::Heap<X>, k: JSString,
+    ) {
+        names: Shows(f, JSArray::keys(f, KeyLog::methods, Object(e.obj)).run(s), [Str(k), Str(e.drop)]),
+        values: Shows(f, JSArray::values(f, KeyLog::methods, Object(e.obj)).run(s), [e.result]),
+        entries: Shows(f, JSArray::entries(f, KeyLog::methods, Object(e.obj)).run(s), [Object(s.heap.extra.next)]),
+        packed: Enumeration::Packed(JSArray::entries(f, KeyLog::methods, Object(e.obj)).run(s).snd,
+            s.heap.extra.next, f.prototype, Enumeration::Row::mk(k, e.result)),
+    }
+
+    theorem observe<X: Sort>(
+        f: JSArray::Factory<X>, e: Edit, s: JSArray::Heap<X>, k: JSString, g: ℕ, p: OwnProperty,
+        setup: Input(e, s, k, g, p),
+        read: f.vm.ops.get_object(e.obj, StringKey(k)).run(s) = (Ok(e.result), after(e, s)),
+    ): Difference(f, e, s, k) {
+        let obj := Object(e.obj);
+        let item := Enumeration::Row::mk(k, e.result);
+        let t := after(e, s);
+        let u := Enumeration::store(f, t, k, e.result);
+        let out := JSArray::entries(f, KeyLog::methods, obj).run(s);
+        have names := shown(f, s, JSArray::keys(f, KeyLog::methods, obj).run(s), [Str(k), Str(e.drop)],
+            by decide, keys(f, e, s, k, g, p, setup));
+        have vals := shown(f, t, JSArray::values(f, KeyLog::methods, obj).run(s), [e.result],
+            by decide, values(f, e, s, k, g, p, setup, read));
+        have both := entries(f, e, s, k, g, p, setup, read);
+        have ids := shown(f, u, out, [Object(s.heap.extra.next)], by decide, both.outer);
+        have pair := both.row(0, item, Refl());
+        have eq: t.heap.extra.next + 0 = t.heap.extra.next := by omega;
+        rw(eq) in pair;
+        Difference::mk(names, vals, ids, pair)
+    }
+
+    theorem example(f: JSArray::Factory<Unit>): Difference(install(f, edit, 2), edit, sample, a) {
+        observe(install(f, edit, 2), edit, sample, a, 2, data, ready, fetched(f, edit, sample, a, 2, data, ready))
+    }
+
+    theorem different_lengths<X: Sort>(
+        f: JSArray::Factory<X>, e: Edit, s: JSArray::Heap<X>, k: JSString,
+        out: Difference(f, e, s, k),
+        xs, ys: List<Value>,
+        left: Shows(f, JSArray::keys(f, KeyLog::methods, Object(e.obj)).run(s), xs),
+        right: Shows(f, JSArray::values(f, KeyLog::methods, Object(e.obj)).run(s), ys),
+    ): xs.len() ≠ ys.len() {
+        let obj := Object(e.obj);
+        have x := unique(f, JSArray::keys(f, KeyLog::methods, obj).run(s), xs, [Str(k), Str(e.drop)], left, out.names);
+        have y := unique(f, JSArray::values(f, KeyLog::methods, obj).run(s), ys, [e.result], right, out.values);
+        rw(x, y);
+        have ne: 2 ≠ 1 := by decide;
+        ne
+    }
+}

@@ -1,0 +1,82 @@
+// Only the first String property has a getter. Its result is the
+// value to append, while its final heap determines the next descriptor.
+import self::enum_edit;
+import self::enum_arrays;
+
+namespace ChangingKeys {
+    fn getter(id: ℕ) → OwnProperty { AccessorProperty(Some(id), None, true, true) }
+
+    struct Input<X>(e: Edit, s: JSArray::Heap<X>, a: JSString, g: ℕ, second: OwnProperty) {
+        live: e.obj < s.heap.extra.next,
+        room: Dictionary::Space(s),
+        keys: s.keys(e.obj) = [StringKey(a), StringKey(e.drop)],
+        access: s.heap.own(e.obj, StringKey(a)) = Some(getter(g)),
+        later: s.heap.own(e.obj, StringKey(e.drop)) = Some(second),
+        enumerable: second.enumerable() = true,
+        configurable: second.configurable() = true,
+        distinct: StringKey(e.add) ≠ StringKey(e.drop),
+        free: s.heap.own(e.obj, StringKey(e.add)) = None,
+        open: s.heap.extensible(e.obj) = true,
+    }
+
+    fn run_getter<X>(f: JSArray::Factory<X>, e: Edit, g: ℕ) → KeyLog::Hook<CreationHeap<JSArray::Kinds<X>>> {
+        let other := JSArray::hook(f.vm);
+        λ id receiver args => match receiver {
+            Object(obj) => if id == g { change(e with { obj = obj }, other) } else { other(id, receiver, args) },
+            _ => other(id, receiver, args),
+        }
+    }
+
+    fn install<X>(f: JSArray::Factory<X>, e: Edit, g: ℕ) → JSArray::Factory<X> {
+        let ops := KeyLog::properties(run_getter(f, e, g), f.vm.ops.allocate);
+        f with { vm = f.vm with { ops = ops } }
+    }
+
+    theorem entered<X>(f: JSArray::Factory<X>, e: Edit, g: ℕ):
+        run_getter(f, e, g, g, Object(e.obj), []) = change(e, JSArray::hook(f.vm))
+    {
+        have same := Reflects::eq_true(_, same_reflects(g, g), Refl());
+        rw(run_getter, same);
+        Refl()
+    }
+
+    theorem invoked<X>(
+        s: KeyLog<X>, obj: ℕ, a: JSString, g: ℕ, call: KeyLog::Hook<X>,
+        allocate: Allocation → KeyLog<X> → (ℕ × KeyLog<X>),
+        read: s.heap.own(obj, StringKey(a)) = Some(getter(g)),
+    ): KeyLog::properties(call, allocate).get_object(obj, StringKey(a)).run(s)
+        = call(g, Object(obj), []).run(s)
+    {
+        have eq := s.get_find(call, allocate, obj, StringKey(a), Object(obj));
+        rw(ObjectHeap::find, ObjectHeap::first, read) in eq;
+        eq
+    }
+
+    theorem fetched<X>(
+        f: JSArray::Factory<X>, e: Edit, s: JSArray::Heap<X>, a: JSString, g: ℕ, second: OwnProperty,
+        setup: Input(e, s, a, g, second),
+    ): install(f, e, g).vm.ops.get_object(e.obj, StringKey(a)).run(s) = (Ok(e.result), after(e, s)) {
+        have step := invoked(s, e.obj, a, g, run_getter(f, e, g), f.vm.ops.allocate, setup.access);
+        rw(entered(f, e, g)) in step;
+        step.trans(change_ok(e, JSArray::hook(f.vm), s, second, setup.later, setup.configurable, setup.distinct,
+            setup.free, setup.open))
+    }
+
+    theorem keys<X>(
+        f: JSArray::Factory<X>, e: Edit, s: JSArray::Heap<X>, a: JSString, g: ℕ, second: OwnProperty,
+        setup: Input(e, s, a, g, second),
+    ): JSArray::Returns(f, s, [Str(a), Str(e.drop)], JSArray::keys(f, KeyLog::methods, Object(e.obj)).run(s)) {
+        have short: s.keys(e.obj).len() = 2 := { rw(setup.keys); Refl() };
+        have prints: JSArray::Prints(f.digits, f.policy, s.keys(e.obj).len()) := {
+            rw(short);
+            Enumeration::pair_names(f)
+        };
+        have out := Enumeration::ordinary_keys(f, s, e.obj, setup.room, prints).right;
+        have first: Enumeration::shown(s, e.obj, StringKey(a)) = true :=
+            { rw(Enumeration::shown, setup.access); Refl() };
+        have last: Enumeration::shown(s, e.obj, StringKey(e.drop)) = true :=
+            { rw(Enumeration::shown, setup.later); setup.enumerable };
+        rw(Enumeration::names, setup.keys, List::filter, first, last) in out;
+        out
+    }
+}

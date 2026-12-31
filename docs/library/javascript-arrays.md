@@ -782,6 +782,31 @@ allocation hooks. The row bound keeps generated decimal names within
 the exact range. The more general `columns` theorem takes the evidence
 for printing those names directly.
 
+### A getter that changes the answer
+
+[`ChangingKeys::example`](../../examples/javascript/enum_difference.hthr)
+checks the three different results in the [example above](#which-keys-get-a-value).
+Each call starts with the same [two-property object](../../examples/javascript/enum_sample.hthr).
+The first property has getter 2. The second is a configurable data
+property. The proof establishes the original order from the creation
+log, including the fact that neither String is an array index.
+
+The getter body is a [Heather callback](../../examples/javascript/enum_getter.hthr).
+It acts on its actual receiver. It uses the translated ordinary
+[deletion and data creation](../../examples/javascript/enum_edit.hthr)
+operations for `b` and `c`. This models the effects on this particular
+object. It does not parse the JavaScript body or implement general
+function creation.
+
+[`replaced`](../../examples/javascript/enum_sample.hthr)
+shows the new cell really exists and the old one is gone. The
+[remaining lookup](../../examples/javascript/enum_changed.hthr)
+still asks for `b`. Even the allocation of `["a", 1]` before that
+lookup cannot change the missing result. Reading the three output
+arrays with `CreateListFromArrayLike` gives two names, one value and
+one entry. `different_lengths` rules out *any* equal-length reading
+of the first two arrays by that operation.
+
 ## Repeat the translation and comparison
 
 ```sh

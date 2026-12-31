@@ -1,0 +1,79 @@
+// The replacement is not in the snapshot and the old key is no
+// longer present. Pair allocation cannot restore that deleted cell.
+import self::enum_getter;
+
+namespace ChangingKeys {
+    theorem single<X>(
+        f: JSArray::Factory<X>, obj: ℕ, mode: EnumerationKind, s, t: JSArray::Heap<X>, a, b: JSString, v: Value,
+        seen: s.keys(obj) = [StringKey(a), StringKey(b)],
+        first: Enumeration::visit(f, KeyLog::methods, obj, mode, StringKey(a)).run(s) = (Ok(Enumeration::EmitValue(v)), t),
+        gone: t.heap.own(obj, StringKey(b)) = None,
+    ): JSArray::enumerable(f, KeyLog::methods, obj, mode).run(s) = (Ok(Some([v])), t) {
+        let step := Enumeration::visit(f, KeyLog::methods, obj, mode);
+        have miss := Enumeration::missing(f, KeyLog::methods, obj, mode, b, t, t,
+            Enumeration::descriptor(t, obj, b, None, gone));
+        have empty := Enumeration::skip([], step, StringKey(b), t, t, miss);
+        have run := Enumeration::include([StringKey(b)], step, StringKey(a), s, t, t, v, [], first, empty);
+        have listed := s.listed(obj);
+        rw(seen) in listed;
+        Enumeration::snapshot(f, KeyLog::methods, obj, mode, [StringKey(a), StringKey(b)], s, s, listed).trans(run)
+    }
+
+    theorem one<X>(
+        f: JSArray::Factory<X>, obj: ℕ, mode: EnumerationKind, s, t: JSArray::Heap<X>, v: Value,
+        room: Dictionary::Space(t),
+        run: JSArray::enumerable(f, KeyLog::methods, obj, mode).run(s) = (Ok(Some([v])), t),
+    ): JSArray::Returns(f, t, [v], Enumeration::call(f, KeyLog::methods, Object(obj), mode).run(s)) {
+        have count: JSArray::Prints(f.digits, f.policy, 1) := λ n lt =>
+            Enumeration::pair_names(f, n, lt_of_lt_of_le(lt, by omega));
+        Enumeration::returns(f, KeyLog::methods, mode, Object(obj), obj, s, s, t, [v], Refl(), run, room, count)
+    }
+
+    theorem values<X>(
+        f: JSArray::Factory<X>, e: Edit, s: JSArray::Heap<X>, a: JSString, g: ℕ, second: OwnProperty,
+        h: Input(e, s, a, g, second),
+        read: f.vm.ops.get_object(e.obj, StringKey(a)).run(s) = (Ok(e.result), after(e, s)),
+    ): JSArray::Returns(f, after(e, s), [e.result], JSArray::values(f, KeyLog::methods, Object(e.obj)).run(s)) {
+        let t := after(e, s);
+        have lookup := Enumeration::descriptor(s, e.obj, a, Some(getter(g)), h.access);
+        have vis := Enumeration::visible(f, KeyLog::methods, e.obj, EnumValues, a, getter(g), s, s, lookup, Refl());
+        have first := vis.trans(Enumeration::got(f, e.obj, a, e.result, s, t, read).left);
+        have run := single(f, e.obj, EnumValues, s, t, a, e.drop, e.result, h.keys, first, absent(e, s, h.distinct));
+        one(f, e.obj, EnumValues, s, t, e.result, space(e, s, h.room, h.live), run)
+    }
+
+    theorem entries<X>(
+        f: JSArray::Factory<X>, e: Edit, s: JSArray::Heap<X>, a: JSString, g: ℕ, second: OwnProperty,
+        h: Input(e, s, a, g, second),
+        read: f.vm.ops.get_object(e.obj, StringKey(a)).run(s) = (Ok(e.result), after(e, s)),
+    ): Enumeration::Pairs(f, after(e, s), [Enumeration::Row::mk(a, e.result)],
+        JSArray::entries(f, KeyLog::methods, Object(e.obj)).run(s))
+    {
+        let t := after(e, s);
+        let u := Enumeration::store(f, t, a, e.result);
+        let item := Object(t.heap.extra.next);
+        let rs := [Enumeration::Row::mk(a, e.result)];
+        let out := JSArray::entries(f, KeyLog::methods, Object(e.obj)).run(s);
+        have room := space(e, s, h.room, h.live);
+        have lookup := Enumeration::descriptor(s, e.obj, a, Some(getter(g)), h.access);
+        have first := Enumeration::made(f, KeyLog::methods, e.obj, a, getter(g), e.result, s, s, t,
+            lookup, Refl(), read, room);
+        have same := Enumeration::store_same(f, t, a, e.result, room, e.obj, h.live);
+        have gone := same.cells(StringKey(e.drop)).trans(absent(e, s, h.distinct));
+        have run := single(f, e.obj, EnumEntries, s, u, a, e.drop, item, h.keys, first, gone);
+        have free := Enumeration::store_room(f, t, a, e.result, room);
+        have built := one(f, e.obj, EnumEntries, s, u, item, free, run);
+        have ⟨_, next, _⟩ := Enumeration::advancing(f, rs, t, room);
+        have count: u.heap.extra.next = t.heap.extra.next + rs.len() := next;
+        have id := built.done;
+        rw(count) in id;
+        have kept := Enumeration::preserves(f, u, [item], out, built);
+        apply Enumeration::Pairs::mk(built, id);
+        λ i r found => {
+            have low := nth_some_below(found);
+            have old: t.heap.extra.next + i < u.heap.extra.next := { rw(count); by omega };
+            Enumeration::keep(u, out.snd, t.heap.extra.next + i, f.prototype, r, old, kept,
+                Enumeration::pairs(f, rs, t, room, i, r, found))
+        }
+    }
+}

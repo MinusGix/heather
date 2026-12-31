@@ -1,0 +1,103 @@
+// A getter deletes a later key and installs a new one. Use the
+// ordinary deletion and definition algorithms for the two effects.
+import self::enum_pair;
+import self::key_snapshot;
+
+namespace Dictionary {
+    theorem erase<X>(
+        s: Heap<X>, obj: ℕ, k: PropertyKey,
+        room: Space(s),
+        old: obj < s.heap.extra.next,
+    ): Space(s.remove(obj, k)) {
+        have ne: ∀ i: ℕ, s.heap.extra.next <= i → i ≠ obj := λ i h => ne_of_lt(lt_of_lt_of_le(old, h)).symm;
+        Space::mk(
+            s.remove_valid(obj, k, room.valid),
+            room.fresh,
+            room.open,
+            λ i h key => {
+                have apart := Reflects::eq_false(_, same_reflects(i, obj), ne(i, h));
+                s.heap.remove_frame(obj, k, i, key, by ground(apart)).trans(room.empty(i, h, key))
+            },
+            λ i h => s.there(s.heap.remove(obj, k), obj, k, false, i, ne(i, h)).trans(room.unused(i, h)),
+        )
+    }
+}
+
+namespace ChangingKeys {
+    struct Edit {
+        obj: ℕ,
+        drop: JSString,
+        add: JSString,
+        new: Value,
+        result: Value,
+    }
+
+    fn change<X>(e: Edit, call: KeyLog::Hook<X>) → Eval<KeyLog<X>, Value> {
+        <- KeyLog::delete(call, e.obj, StringKey(e.drop));
+        <- KeyLog::ordinary(call).create_data_property(e.obj, StringKey(e.add), e.new);
+        Eval::pure(e.result)
+    }
+
+    fn after<X>(e: Edit, s: KeyLog<X>) → KeyLog<X> {
+        s.remove(e.obj, StringKey(e.drop)).put(e.obj, StringKey(e.add), JSArray::element(e.new))
+    }
+
+    priv theorem two<S>(
+        a, b: Eval<S, Bool>, v: Value, s, t, u: S,
+        first: a.run(s) = (Ok(true), t),
+        second: b.run(t) = (Ok(true), u),
+    ): a.bind(λ _ => b.bind(λ _ => Eval::pure(v))).run(s) = (Ok(v), u) {
+        have one := Eval::bind_ok(e = a, s = s, first, λ _ => b.bind(λ _ => Eval::pure(v)));
+        one.trans(Eval::bind_ok(e = b, s = t, second, λ _ => Eval::pure(v)))
+    }
+
+    priv theorem apart_cells(obj: ℕ, k, q: PropertyKey, ne: q ≠ k): (obj == obj && q == k) = false {
+        have other := Reflects::eq_false(_, PropertyKey.eq_reflects(q, k), ne);
+        have close: ∀ b: Bool, (b && q == k) = false := λ b => match b {
+            true => other,
+            false => Refl(),
+        };
+        close(obj == obj)
+    }
+
+    theorem change_ok<X>(
+        e: Edit, call: KeyLog::Hook<X>, s: KeyLog<X>, p: OwnProperty,
+        found: s.heap.own(e.obj, StringKey(e.drop)) = Some(p),
+        can: p.configurable() = true, apart: StringKey(e.add) ≠ StringKey(e.drop),
+        free: s.heap.own(e.obj, StringKey(e.add)) = None,
+        open: s.heap.extensible(e.obj) = true,
+    ): change(e, call).run(s) = (Ok(e.result), after(e, s)) {
+        let b := StringKey(e.drop);
+        let c := StringKey(e.add);
+        let t := s.remove(e.obj, b);
+        have erased: KeyLog::delete(call, e.obj, b).run(s) = (Ok(true), t) := {
+            rw(s.deletion(call, e.obj, b), found, can);
+            Refl()
+        };
+        have missing: t.heap.own(e.obj, c) = None :=
+            s.heap.remove_frame(e.obj, b, e.obj, c, apart_cells(e.obj, b, c, apart)).trans(free);
+        have added: KeyLog::ordinary(call).create_data_property(e.obj, c, e.new).run(t) = (Ok(true), after(e, s)) :=
+            t.fresh(e.obj, c, JSArray::element(e.new).describe(), open, missing);
+        two(KeyLog::delete(call, e.obj, b), KeyLog::ordinary(call).create_data_property(e.obj, c, e.new),
+            e.result, s, t, after(e, s), erased, added)
+    }
+
+    theorem absent<X>(
+        e: Edit, s: KeyLog<X>,
+        apart: StringKey(e.add) ≠ StringKey(e.drop),
+    ): after(e, s).heap.own(e.obj, StringKey(e.drop)) = None {
+        let b := StringKey(e.drop);
+        let c := StringKey(e.add);
+        let old := s.heap.remove(e.obj, b);
+        old.frame(e.obj, c, JSArray::element(e.new), e.obj, b, apart_cells(e.obj, c, b, λ h => apart(h.symm))).trans(s.heap.removed(e.obj, b))
+    }
+
+    theorem space<X>(
+        e: Edit, s: Dictionary::Heap<X>,
+        room: Dictionary::Space(s),
+        live: e.obj < s.heap.extra.next,
+    ): Dictionary::Space(after(e, s)) {
+        have first := Dictionary::erase(s, e.obj, StringKey(e.drop), room, live);
+        Dictionary::step(s.remove(e.obj, StringKey(e.drop)), e.obj, StringKey(e.add), JSArray::element(e.new), first, live)
+    }
+}
