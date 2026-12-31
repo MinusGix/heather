@@ -1,0 +1,82 @@
+// Identify the loaded code for a specific link. Check the original
+// callback's memory references, the static call and both providers.
+export import self::both;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::Ranges;
+import x86::Thread::Operands;
+import std::data::bitvec::ring;
+
+namespace C::Banks::Grow {
+    struct Provider {
+        routine: Copy,
+        address: ℕ,
+        body: List<Byte>,
+    }
+
+    namespace Provider(c: Provider) {
+        fn entry(bias: Linear) → Linear { bias + bv(c.address, 64) }
+    }
+
+    struct Resolved(f: External, q: Image, c: Provider) {
+        bytes: f.clang().bytes() = q.body,
+        decoded: Code::RightWith([Feature::cmov], f.clang()),
+        load_size: f.first(bv(q.callback, 64)) = bv(q.storage, 64),
+        load_out: f.next(bv(q.callback, 64)) = bv(q.storage, 64) + bv(16, 64),
+        spare: f.spare(bv(q.callback, 64)) = bv(q.storage, 64) + bv(16, 64),
+        front: f.front(bv(q.callback, 64)) = bv(q.storage, 64) + bv(8, 64),
+        used: f.used(bv(q.callback, 64)) = bv(q.storage, 64),
+        occupancy: relative(bv(q.callback, 64), 103, 8, f.test_used) = bv(q.storage, 64),
+        allocation: relative(bv(q.callback, 64), 113, 7, f.allocate) = bv(q.storage, 64),
+        address: relative(bv(q.callback, 64), 120, 7, f.address) = bv(q.storage, 64) + bv(8, 64),
+        free: relative(bv(q.callback, 64), 129, 11, f.free) = bv(q.storage, 64),
+        target: f.target(bv(q.callback, 64)) = bv(c.address, 64),
+        callee: c.routine.code().bytes() = c.body,
+    }
+
+    namespace Resolved({ f: External }, { q: Image }, { c: Provider }, ok: Resolved(f, q, c)) {
+        theorem locations(
+            bias: Linear, p: Store::Dynamic::Bank::Machine::Location,
+            at: p.used = q.used(bias),
+        ): Store::Dynamic::Bank::Machine::Grow::Nested::Addresses(f, q.handler(bias), p) {
+            let more := λ (x: Linear) => bias + x;
+            have first: p.front() = bias + (bv(q.storage, 64) + bv(8, 64)) := {
+                rw(Store::Dynamic::Bank::Machine::Location::front, at, Image::used, BitVec::add_assoc(bias));
+                Refl()
+            };
+            have last: p.spare() = bias + (bv(q.storage, 64) + bv(16, 64)) := {
+                rw(Store::Dynamic::Bank::Machine::Location::spare, at, Image::used, BitVec::add_assoc(bias));
+                Refl()
+            };
+            ⟨{ rw(External::first, Image::handler, shifted, at); cong_fn(more, ok.load_size) },
+                { rw(External::next, Image::handler, shifted, last); cong_fn(more, ok.load_out) },
+                { rw(External::spare, Image::handler, shifted, last); cong_fn(more, ok.spare) },
+                { rw(External::front, Image::handler, shifted, first); cong_fn(more, ok.front) },
+                { rw(External::used, Image::handler, shifted, at); cong_fn(more, ok.used) }⟩
+        }
+
+        theorem call(bias: Linear): f.target(q.handler(bias)) = c.entry(bias) {
+            rw(External::target, Image::handler, BitVec::add_assoc(bias), BitVec::add_assoc(bias));
+            cong_fn(λ x => bias + x, ok.target)
+        }
+
+        theorem allocator(
+            bias: Linear, own: Rights,
+            sound: Rights::Sound(own), cmov: CPU::Supports([Feature::cmov], own),
+            held: own.Holds(q.handler(bias), q.body),
+        ): Program(own, q.handler(bias), f.clang()) {
+            have right := CPU::also_right([Feature::cmov], own, cmov, f.clang(), ok.decoded);
+            have placed: own.Holds(q.handler(bias), f.clang().bytes() ++ []) := { rw(append_nil, ok.bytes); held };
+            Program::mk(sound, right, Code::placed_in(own, q.handler(bias), f.clang(), [], placed))
+        }
+
+        theorem provider(
+            bias: Linear, own: Rights,
+            sound: Rights::Sound(own),
+            held: own.Holds(c.entry(bias), c.body),
+        ): Program(own, f.target(q.handler(bias)), c.routine.code()) {
+            rw(ok.call);
+            c.routine.placed(own, sound, c.entry(bias), { rw(ok.callee); held })
+        }
+    }
+}

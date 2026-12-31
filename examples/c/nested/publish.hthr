@@ -1,0 +1,80 @@
+// Both paths reach byte 143. The failure path clears R14. The
+// success path publishes the new pointer, spare pointer and length.
+export import self::invoke;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::Compare;
+import x86::Thread::Act;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow::Nested {
+    fn result(h: Storage, n: u64) → u64 { if fits(n) { h.spare.address } else { 0 } }
+
+    struct Restoring(v: View, p: Location, h: Storage, w: View) {
+        common: Awaiting(v, w),
+        at: w.rip = v.rip + bv(143, 64),
+        words: Words(v, w.mem),
+        value: w.gpr.r14 = result(h, v.gpr.rsi),
+        effect: Outside(scratch(v.gpr.rsp), w.mem, physical(p, h, v.gpr.rsi, v.mem)),
+    }
+
+    theorem failed(
+        f: Banks::Grow::External, own: Rights, v: View, p: Location, h: Storage, w: View,
+        bad: Skip(v, w),
+    ): Program::Leads(own, v.rip, f.clang(), [143], Restoring(v, p, h), 140, w) {
+        let c := bad.common;
+        have words: Words(v, w.mem) := { rw(bad.memory); saved_words(v) };
+        have ret: bv(0, 64) = result(h, v.gpr.rsi) := { rw(result, bad.large); Refl() };
+        have effect: Outside(scratch(v.gpr.rsp), w.mem, physical(p, h, v.gpr.rsi, v.mem)) := {
+            rw(bad.memory, physical, bad.large);
+            hidden(v)
+        };
+        λ _ => Restoring::mk(Awaiting::mk(c.stack, c.bp, c.r12, c.r13, c.kept, c.up),
+            Refl(), words, Bits::cleared(w.gpr.r14).trans(ret), effect)
+    }
+
+    fn store_at(f: Banks::Grow::External, z: View) → Linear {
+        Act::moved(z.rip + bv(7, 64), bv(f.operands.save_spare, 64))
+    }
+
+    fn published(f: Banks::Grow::External, pc: Linear, z: View) → Bytewise {
+        stores(z.mem, f.used(pc), f.front(pc), store_at(f, z), z.gpr.r15, z.gpr.r14, z.gpr.rbx)
+    }
+
+    theorem success(
+        f: Banks::Grow::External, own: Rights, v: View, p: Location, h: Storage, e: u32,
+        g: Input(own, p, h, e, v),
+        s: Space(own, p, h, v.gpr.rsp),
+        loc: Addresses(f, v.rip, p),
+        z: View,
+        a: After(v, h, z),
+    ): Program::Leads(own, v.rip, f.clang(), [143], Restoring(v, p, h), 62, z) {
+        let c := a.common;
+        let pc := v.rip;
+        let n := v.gpr.rsi;
+        let m := published(f, pc, z);
+        have at: store_at(f, z) = p.spare() := { rw(store_at, a.at); loc.spare };
+        have spare: own.Writes(slot(store_at(f, z))) := { rw(at); g.ready.room.spare };
+        have front: own.Writes(slot(f.front(pc))) := { rw(loc.front); g.ready.room.front };
+        have used: own.Writes(slot(f.used(pc))) := { rw(loc.used); g.ready.data.writes };
+        have eq: m = publish(p, h, n, z.mem) := {
+            rw(published, loc.used, loc.front, at, a.source, a.dest, a.size);
+            Refl()
+        };
+        have words: Words(v, m) := {
+            rw(eq);
+            a.words(s, g.pos).retain(_, away(p, h, n, z.mem, Errno::frame(v.gpr.rsp), s.preserved.slots))
+        };
+        have ret: z.gpr.r14 = result(h, n) := { rw(result, a.small); a.dest };
+        have effect: Outside(scratch(v.gpr.rsp), m, physical(p, h, n, v.mem)) := {
+            rw(eq, physical, a.small);
+            a.matches(s, g.pos).stores(p, h, n)
+        };
+        λ _ => (Rights::writing(store_at(f, z), 8, spare),
+            (Rights::writing(f.front(pc), 8, front),
+                (Rights::writing(f.used(pc), 8, used),
+                    Restoring::mk(Awaiting::mk(c.stack, c.bp, c.r12, c.r13, c.kept, c.up),
+                        Refl(), words, ret, effect))))
+    }
+}

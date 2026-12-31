@@ -1,0 +1,75 @@
+// The fourth push belongs to CALL. It is the only difference
+// between the saved-register state and the copy routine's initial memory.
+export import self::frame;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import examples::c::caller::stack;
+import std::tactic::bv_decide;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow::Nested {
+    fn first(v: View) → Bytewise { after(v.mem, Object::Caller::first(v.gpr.rsp), v.gpr.r15) }
+
+    fn second(v: View) → Bytewise { after(first(v), Object::Caller::second(v.gpr.rsp), v.gpr.r14) }
+
+    fn saved(v: View) → Bytewise { after(second(v), Object::Caller::third(v.gpr.rsp), v.gpr.rbx) }
+
+    fn pushed(v: View) → Bytewise {
+        after(saved(v), Object::Caller::fourth(v.gpr.rsp), v.rip + bv(62, 64))
+    }
+
+    theorem hidden(v: View): Outside(scratch(v.gpr.rsp), saved(v), v.mem) {
+        let sp := v.gpr.rsp;
+        have start: Outside(scratch(sp), v.mem, v.mem) := ⟨λ _ _ => Refl()⟩;
+        start.push(Object::Caller::first(sp), v.gpr.r15, Object::Caller::Stack::one_in(sp))
+            .push(Object::Caller::second(sp), v.gpr.r14, Object::Caller::Stack::two_in(sp))
+            .push(Object::Caller::third(sp), v.gpr.rbx, Object::Caller::Stack::three_in(sp))
+    }
+
+    theorem private_link(v: View): Outside(scratch(v.gpr.rsp), pushed(v), v.mem) {
+        hidden(v).push(Object::Caller::fourth(v.gpr.rsp), v.rip + bv(62, 64),
+            Object::Caller::Stack::four_in(v.gpr.rsp))
+    }
+
+    struct Words(v: View, m: Bytewise) {
+        r15: word(m, Object::Caller::first(v.gpr.rsp)) = v.gpr.r15,
+        r14: word(m, Object::Caller::second(v.gpr.rsp)) = v.gpr.r14,
+        rbx: word(m, Object::Caller::third(v.gpr.rsp)) = v.gpr.rbx,
+        link: word(m, v.gpr.rsp) = v.returnTo(),
+    }
+
+    theorem saved_words(v: View): Words(v, saved(v)) {
+        let sp := v.gpr.rsp;
+        let x := Object::Caller::first(sp);
+        let y := Object::Caller::second(sp);
+        let z := Object::Caller::third(sp);
+        have one := kept(first(v), y, v.gpr.r14, x, Object::Caller::Stack::next(x));
+        have two := kept(second(v), z, v.gpr.rbx);
+        have same := hidden(v).agree(v.top(), Range::swap(_, _, Object::Caller::Stack::apart(sp)));
+        ⟨two(x, Object::Caller::Stack::two(x)).trans(one).trans(word_after(v.mem, x, v.gpr.r15)),
+            two(y, Object::Caller::Stack::next(y)).trans(word_after(first(v), y, v.gpr.r14)),
+            word_after(second(v), z, v.gpr.rbx),
+            Bytewise::same_word(_, _, 64, 8, sp, same)⟩
+    }
+
+    namespace Words({ v: View }, { m: Bytewise }, w: Words(v, m)) {
+        theorem retain(n: Bytewise, same: n.Agree(m, Errno::frame(v.gpr.rsp))): Words(v, n) {
+            let sp := v.gpr.rsp;
+            have word_at: (a: Linear) → slot(a).Inside(Errno::frame(sp)) → word(n, a) = word(m, a) :=
+                λ a sub => Bytewise::same_word(n, m, 64, 8, a, λ i at => same(i, sub(i, at)));
+            ⟨word_at(_, Errno::Frame::z(sp)).trans(w.r15),
+                word_at(_, Errno::Frame::y(sp)).trans(w.r14),
+                word_at(_, Errno::Frame::x(sp)).trans(w.rbx),
+                word_at(_, Errno::Frame::link(sp)).trans(w.link)⟩
+        }
+    }
+
+    theorem called_words(v: View): Words(v, pushed(v)) {
+        let sp := v.gpr.rsp;
+        let a := Object::Caller::fourth(sp);
+        let r := Errno::frame(sp);
+        have apart: slot(a).Apart(r) := Range::apart(_, _, by bv_decide, by bv_decide);
+        saved_words(v).retain(pushed(v), saved(v).write_elsewhere(8, a, v.rip + bv(62, 64), r, apart))
+    }
+}

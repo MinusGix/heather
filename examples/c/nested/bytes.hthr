@@ -1,0 +1,71 @@
+// The caller sees the old prefix at the new location, or a null
+// result and unchanged memory outside the four private stack words.
+export import self::verified;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import examples::c::caller::stack;
+import x86::Thread::Compare;
+import std::core::bool;
+import std::num::nat;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow::Nested::Done({ own: Rights }, { p: Location }, { h: Storage }, { s: Thread }, { id: ℕ },
+    { v, w: View }, done: Done(own, p, h, s, id, v, w)) {
+    theorem prefix(
+        { q: Banks::Grow::Image }, { c: Banks::Grow::Provider }, { bias: Linear }, { old: u64 },
+        start: Loaded(q, c, bias, own, v, p, h, s, id, old),
+        ok: v.gpr.rsi.to_nat() <= 256,
+        i: ℕ,
+        before: i < old.to_nat(),
+        after: i < v.gpr.rsi.to_nat(),
+    ): w.mem(h.spare.address + bv(i, 64)) = v.mem(h.front.address + bv(i, 64)) {
+        let g := start.input;
+        have was: i < h.used.to_nat() := { rw(-g.pool.recent(id, old, g.live).right); before };
+        have yes: fits(v.gpr.rsi) = true :=
+            Compare::up_to64(v.gpr.rsi, bv(256, 64)).trans(leb_true(ok));
+        have room := lt_of_lt_of_le(after, ok);
+        have point := Range::at(h.spare.address, 256, i, room);
+        have effect := done.returned.effect.agree(bytes(h.spare), start.space.free.spare);
+        rw(physical, yes) in effect;
+        effect(_, point).trans(copied_byte(p, h, v.gpr.rsi, v.mem, i, g.ready.room.last,
+            below(h, v.gpr.rsi, i, was, after), room))
+    }
+
+    theorem refused(high: 256 < v.gpr.rsi.to_nat()): Outside(scratch(v.gpr.rsp), w.mem, v.mem) ∧ w.gpr.rax = 0 {
+        have bad: (256: u64).unsigned_lt_bit(v.gpr.rsi) = true := leb_true(high);
+        have no: fits(v.gpr.rsi) = false := { rw(guard, bad); Refl() };
+        have same := done.returned.effect;
+        have value := done.returned.value;
+        rw(physical, no) in same;
+        rw(result, no) in value;
+        ⟨same, value⟩
+    }
+
+    theorem outside(
+        r: Range,
+        clear: Clear(p, h, r), away: r.Apart(scratch(v.gpr.rsp)), pos: positive(v.gpr.rsi) = true,
+    ): w.mem.Agree(v.mem, r) {
+        have step := done.returned.effect.agree(r, away);
+        rw(physical) in step;
+        match ok: fits(v.gpr.rsi) {
+            true => {
+                have same := unchanged(p, h, v.gpr.rsi, v.mem, r, clear.fit(v.gpr.rsi, accepted(v.gpr.rsi, pos, ok)));
+                λ i at => step(i, at).trans(same(i, at))
+            },
+            false => step,
+        }
+    }
+
+    theorem installed(
+        { q: Banks::Grow::Image }, { c: Banks::Grow::Provider }, { bias: Linear }, { old: u64 },
+        start: Loaded(q, c, bias, own, v, p, h, s, id, old),
+    ): word(w.mem, q.slot(bias)) = q.handler(bias) ∧ word(w.mem, v.gpr.rsp) = v.returnTo() {
+        let g := start.input;
+        have kept := done.outside(slot(q.slot(bias)), g.slot, start.separate, g.size);
+        have stack :=
+            done.outside(v.top(), g.stack, Range::swap(_, _, Object::Caller::Stack::apart(v.gpr.rsp)), g.size);
+        ⟨Bytewise::same_word(_, _, 64, 8, q.slot(bias), kept).trans(g.installed),
+            Bytewise::same_word(_, _, 64, 8, v.gpr.rsp, stack)⟩
+    }
+}

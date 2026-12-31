@@ -1,0 +1,65 @@
+// Construct the extra stack permissions and a third executable
+// part at the measured static copy address.
+export import self::machine;
+import x86::Thread::Image;
+import x86::Thread::Arith;
+import x86::Thread::Start::{ Stack::has };
+import x86::Thread::Pieces;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+import examples::c::caller::stack;
+import std::data::bitvec::ring;
+
+namespace C::Store::Dynamic::Bank::Machine::Example::ResizeCall {
+    fn extra(c: Banks::Grow::Provider) → List<Part> { [Part::mk(c.address, Use::run, c.body)] }
+
+    struct Linked(lib: Resize::Library::Texts, src: Source::Text, f: Banks::Grow::External,
+        r: Banks::Grow::Route, q: Banks::Grow::Image, c: Banks::Grow::Provider) {
+        verified: Grow::Nested::Verified(lib, src, f, r, q, c),
+        layout: Layout(q, extra(c)),
+        scratch: away(bv(q.storage, 64), Object::Caller::fourth(sp), 32) = true,
+        frame: away(bv(q.storage, 64), Errno::third(sp), 32) = true,
+        table: disjoint(base_slot(q), Object::Caller::fourth(sp), 32) = true,
+    }
+
+    theorem writable(q: Banks::Grow::Image, more: List<Part>): own(q, more).Writes(Grow::Nested::scratch(sp)) {
+        λ a h => map(q, more).stack_writes(stack, [Feature::cmov], a,
+            stack.has(Resize::Machine::Example::low_stack, stack.top() - 32, 32, le_of_leb(Refl()), le_of_leb(Refl()), a, h))
+    }
+
+    namespace Linked({ lib: Resize::Library::Texts }, { src: Source::Text }, { f: Banks::Grow::External },
+        { r: Banks::Grow::Route }, { q: Banks::Grow::Image }, { c: Banks::Grow::Provider },
+        l: Linked(lib, src, f, r, q, c)) {
+        theorem copy: own(q, extra(c)).Holds(c.entry(0), c.body) {
+            rw(Banks::Grow::Provider::entry, BitVec::zero_add);
+            map(q, extra(c)).runs(stack, [Feature::cmov], l.layout.order, map(q, extra(c)).apart(stack, l.layout.below),
+                Part::mk(c.address, Use::run, c.body), Inr(Inl(Refl())), Refl())
+        }
+
+        theorem room(seed: View, encode: Pointer → u64, old: u64):
+            Grow::Nested::Space(own(q, extra(c)), at(q, encode), banks(seed.mem, old), sp)
+        {
+            let p := at(q, encode);
+            ⟨writable(q, extra(c)),
+                ⟨aside(p, _, _, l.scratch), Range::apart(_, _, le_of_leb(Refl()), le_of_leb(Refl())),
+                    Range::apart(_, _, le_of_leb(Refl()), le_of_leb(Refl()))⟩,
+                Range::apart(_, _, le_of_leb(Refl()), le_of_leb(Refl())),
+                ⟨aside(p, _, _, l.frame), Range::apart(_, _, le_of_leb(Refl()), le_of_leb(Refl())),
+                    Range::apart(_, _, le_of_leb(Refl()), le_of_leb(Refl()))⟩⟩
+        }
+
+        theorem loaded(
+            seed: View, encode: Pointer → u64, old, n: u64,
+            active: invalid(old) = false, pos: positive(n) = true,
+        ): Grow::Nested::Loaded(q, c, 0, own(q, extra(c)), begin(q, extra(c), seed, old, n), at(q, encode),
+            banks(load(q, extra(c), seed.mem, old), old), thread(load(q, extra(c), seed.mem, old), old), 0, old)
+        {
+            let v := begin(q, extra(c), seed, old, n);
+            have address: q.slot(0) = base_slot(q) := { rw(Banks::Grow::Image::slot, BitVec::zero_add); Refl() };
+            ⟨l.layout.entry(seed, encode, old, n, active, pos), l.copy, l.room(v, encode, old),
+                { rw(address); apart(_, _, _, l.table) }⟩
+        }
+    }
+}

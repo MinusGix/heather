@@ -1,0 +1,52 @@
+// The call instruction comes from byte 57 of the same callback.
+// The copy routine must return to the first store at byte 62.
+export import self::resume;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::Image;
+import x86::Thread::Programs::Memcpy;
+import x86::Thread::Follow;
+import x86::Thread::Fetch;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Shows;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow::Nested {
+    theorem here(
+        { own: Rights }, f: Banks::Grow::External, base: Linear,
+        prog: Program(own, base, f.clang()),
+        w: View,
+        site: w.rip = base + bv(57, 64),
+    ): AsmLine::HereWith(own, w, Relay::call(f.call)) {
+        have right := Code::right_from(own.features, f.clang(), 57, prog.right);
+        have at := Code::placed_from(own, base, f.clang(), 57, prog.placed);
+        AsmLine::HereWith::mk(right.fst, { rw(site); at.fst })
+    }
+
+    theorem invoke(
+        f: Banks::Grow::External, copy: Banks::Grow::Copy, own: Rights, v, w: View, p: Location, h: Storage, e: u32,
+        g: Input(own, p, h, e, v),
+        s: Space(own, p, h, v.gpr.rsp),
+        b: Before(v, h, w),
+        prog: Program(own, v.rip, f.clang()),
+        provider: Program(own, f.target(v.rip), copy.code()),
+    ): Eventually(own, After(v, h), w) {
+        let pc := f.target(v.rip);
+        let back := v.rip + bv(62, 64);
+        let call := w.called(back, pc);
+        have low := Program::lands(own := own, base := v.rip, lines := f.clang(), prog, 62, ());
+        have lands := copy.lands(provider);
+        have args := b.given(g, s, pc, low);
+        have ran := copy.works(provider, call, args, Refl());
+        have after_call := Eventually::weaken(own := own, P := Memcpy::Done(call), Q := After(v, h),
+            v := call, ran, λ z done => b.resume(pc, z, done));
+        have writes: own.Writes(slot(w.down())) := { rw(b.next); s.link };
+        have to: w.rip + bv(5, 64) + bv(f.call, 64) = pc := { rw(b.link); Refl() };
+        have ok: (w.rip + bv(5, 64) + bv(f.call, 64)).to_nat() < 2 ^ 47 := { rw(to); lands };
+        have step: Eventually(own, After(v, h), w.called(w.rip + bv(5, 64), w.rip + bv(5, 64) + bv(f.call, 64))) :=
+            { rw(to, b.link); after_call };
+        AsmLine::step_with(own := own, prog.sound, Q := After(v, h), w, Relay::call(f.call),
+            here(f, v.rip, prog, w, b.at), λ _ => ((Rights::writing(w.down(), 8, writes), (ok, ())), step))
+    }
+}

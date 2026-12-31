@@ -145,6 +145,80 @@ and replayed 30,428 entries with zero axioms or unfinished proofs.
 [Controls](../../examples/c/grow_checks.py) select the wrong callback,
 load `front` in place of `spare` or claim that `2³² + 1` fits.
 
+## Replacing a second callee
+
+Clang's allocator creates a different obligation. It calls `memcpy`
+from inside `bank_realloc`. We left the original images linked to the
+system library in the execution tests. For a machine proof we built
+four more Linux images, two per wrapper.
+
+| Allocator | Copy routine | Bytes quoted for the callback | Private stack required below the return word |
+| --- | --- | ---: | ---: |
+| GCC | Inlined `rep movsb` | 93 | 0 |
+| Clang | [24-byte loop](../../lib/x86/Thread/Programs/Memcpy.hthr) | 152 | 32 |
+| Clang | [9-byte repeated move](../../lib/x86/Thread/Programs/RepMovs.hthr) | 152 | 32 |
+
+The [builder](../../examples/c/nested_build.py) renames one undefined
+symbol in a copy of Clang's allocator object. It compares the complete
+`.text` section and relocation records before and after. All other
+references, including other uses of `memcpy` in the archive, keep their
+usual meaning. It compares the linked callback instructions to the
+original modulo measured displacements. The new symbol is hidden.
+There is no global interposition or runtime selection of this copy.
+
+Heather checks the [addresses and bytes](../../examples/c/nested/link.hthr)
+of all three pieces in each new image. On success `CALL` at byte 57
+must land exactly at the start of the copy routine. The return must
+reach byte 62. The [proof of this step](../../examples/c/nested/invoke.hthr)
+uses the existing x86 theorems with a separate proof of the
+[copy preconditions](../../examples/c/nested/arguments.hthr). The
+allocator cannot assume that the routine kept its argument registers.
+It uses the new pointer saved in `r14`, the old pointer in `r15`
+and the new size in `rbx`. Before it returns to the caller it restores
+the old values of all three registers from the stack.
+
+The proof of the [completed call](../../examples/c/nested/machine.hthr)
+accounts for three pushed registers and a second return word.
+Clang pushes the registers **before** testing the upper size bound.
+An oversize request may therefore leave changed bytes below the
+caller's stack pointer. [The memory equation](../../examples/c/nested/bytes.hthr)
+holds at every address outside those 32 bytes. It recovers the
+installed slot, live array, metadata, return address and error word.
+The original system `memcpy` remains outside this proof.
+
+### What a caller can replace
+
+Each of the six images has a constructive call with the measured
+addresses. The [loader proof](../../examples/c/nested/seed.hthr)
+establishes that installing each distinct image preserves the chosen
+input bytes and `errno`. This matters when comparing different links.
+
+[`Equivalent::replace`](../../examples/c/nested/replace.hthr) takes
+any observed return from one image, runs the second and guarantees the
+same return value, `errno`, preserved registers, stack pointer, direction
+flag and return address. For every index below both lengths, it gives
+the same byte in the live allocation. On failure that means **the old
+buffer**, even though the return value is null. On success, a caller
+must use the returned pointer. The proof makes no claim that newly
+obtained bytes above the old length are initialized.
+
+The two directions use separate loaders, the same caller seed and
+enough stack for both. Substituting a larger frame into a caller with
+only the smaller grant would need a new proof. The comparison covers
+all 15 pairs, every positive request and each live old length from
+1 to 256. The combined check processed 22,934 declarations. Arena
+replay checked 31,371 entries with zero axioms, unfinished proofs
+or dependent entries. It concerns the same restricted single-client pool and the
+`uv__realloc` entry. Null and zero still have source proofs and
+execution tests. The machine theorem for a live resize excludes them.
+
+Each of the four new executables passed the same trials as its
+original. [Three controls](../../examples/c/nested_checks.py) redirected
+the call one byte into the provider, claimed the wrong provider, and
+asked for 17 bytes from a nine-byte input. The redirected call decoded
+and matched the edited instruction proposal. The address equation
+rejected it.
+
 ## Independent runs and limits
 
 In each of eight [executables](../../examples/c/pool/client.c) we

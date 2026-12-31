@@ -1,0 +1,82 @@
+// Compare independently loaded images with the same caller input.
+// The data remain in the first block on failure. The return pointer
+// and the address from which the caller may read then differ.
+export import self::seed;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::Image;
+import std::core::bool;
+import std::core::option;
+import std::num::nat;
+
+namespace C::Store::Dynamic::Bank::Machine::Example::ResizeCall {
+    fn errno(m: Bytewise) → u32 { m.word(32, 4, bv(error, 64)) }
+
+    fn pointer(n: u64) → u64 { if Grow::fits(n) { bv(right, 64) } else { 0 } }
+
+    fn buffer(n: u64) → u64 { if Grow::fits(n) { bv(right, 64) } else { bv(left, 64) } }
+
+    struct Observation(seed: View, old, n: u64, w: View) {
+        result: w.gpr.rax = pointer(n),
+        error: errno(w.mem) = errno(seed.mem),
+        bytes: (i: ℕ) → i < old.to_nat()
+            → i < n.to_nat()
+            → w.mem(buffer(n) + bv(i, 64)) = seed.mem(bv(left, 64) + bv(i, 64)),
+        registers: w.saved() = seed.saved(),
+        restored: w.gpr.rsp = sp + bv(8, 64),
+        resume: w.rip = back,
+        direction: w.flags.df = false,
+    }
+
+    theorem observe(
+        { q: Banks::Grow::Image }, { more: List<Part> },
+        l: Layout(q, more),
+        free: disjoint(base_slot(q), bv(error, 64), 4) = true,
+        seed: View, encode: Pointer → u64, old, n: u64,
+        active: invalid(old) = false, pos: positive(n) = true,
+        { w: View },
+        returned: HasReturned(begin(q, more, seed, old, n), w),
+        r: Grow::Result(own(q, more), at(q, encode), banks(load(q, more, seed.mem, old), old),
+            thread(load(q, more, seed.mem, old), old), 0, n, w),
+        copied: n.to_nat() <= 256 → (i: ℕ) → i < old.to_nat()
+            → i < n.to_nat()
+            → w.mem(bv(right, 64) + bv(i, 64)) = load(q, more, seed.mem, old)(bv(left, 64) + bv(i, 64)),
+        kept: 256 < n.to_nat() → w.mem.Agree(load(q, more, seed.mem, old), bytes(storage.front)),
+    ): Observation(seed, old, n, w) {
+        let m := load(q, more, seed.mem, old);
+        let h := banks(m, old);
+        have formal := Option::some_inj(r.body.symm.trans(Grow::concrete(h, 0, n, pos)));
+        have result := r.result;
+        rw(formal) in result;
+        have answer: w.gpr.rax = pointer(n) := {
+            rw(pointer);
+            match Grow::fits(n) {
+                true => result,
+                false => result,
+            }
+        };
+        have err: errno(w.mem) = errno(m) := r.ready.data.error.trans(r.state.error);
+        have link: word(m, sp) = back := l.seen(seed.mem, old).right.right.right.right.left;
+        have initial := l.input(seed.mem, old);
+        have high := valid(old, active).right;
+        have prefix: (i: ℕ) → i < old.to_nat()
+            → i < n.to_nat()
+            → w.mem(buffer(n) + bv(i, 64)) = seed.mem(bv(left, 64) + bv(i, 64)) := λ i before after => {
+                have j := Range::at(bv(left, 64), 256, i, lt_of_lt_of_le(before, high));
+                have byte := initial(_, j);
+                rw(buffer);
+                match yes: Grow::fits(n) {
+                    true => copied(valid(n, Grow::accepted(n, pos, yes)).right, i, before, after).trans(byte),
+                    false => {
+                        rw(Grow::guard) in yes;
+                        have too_big: 256 < n.to_nat() := le_of_leb(Bool::not_false_split(yes));
+                        kept(too_big, _, j).trans(byte)
+                    },
+                }
+            };
+        ⟨answer, err.trans(l.error_word(seed.mem, old, free)), prefix, returned.saved, returned.rsp,
+            returned.rip.trans(link), returned.up⟩
+    }
+}

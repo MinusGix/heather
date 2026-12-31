@@ -1,0 +1,102 @@
+// A caller with room for the larger frame can use the same
+// observations for both designs. Compare only the bytes the source
+// contract promises. The unused tail of a larger block can differ.
+export import self::observe;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::Image;
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Store::Dynamic::Bank::Machine::Example::ResizeCall {
+    struct Contract(q: Banks::Grow::Image, more: List<Part>) {
+        works: (seed: View) → (encode: Pointer → u64) → (old: u64) → (n: u64) → invalid(old) = false
+            → positive(n) = true
+            → Eventually(own(q, more), Observation(seed, old, n), begin(q, more, seed, old, n)),
+    }
+
+    theorem inlined(
+        { lib: Resize::Library::Texts }, { src: Source::Text }, { f: Banks::Grow::Plan }, { r: Banks::Grow::Route },
+        { q: Banks::Grow::Image },
+        c: Tested(lib, src, f, r, q),
+        free: disjoint(base_slot(q), bv(error, 64), 4) = true,
+    ): Contract(q, []) {
+        apply Contract::mk;
+        ?works := λ seed enc old n active pos => {
+            let v := begin(q, [], seed, old, n);
+            have ran := c.exercise(seed, enc, old, n, active, pos);
+            Eventually::weaken(own := own(q, []), P := Observed(q, enc, old, v),
+                Q := Observation(seed, old, n), v := v, ran, λ _ d => observe(c.placement, free,
+                    seed, enc, old, n, active, pos, d.result.back.returned, d.result.result, d.live,
+                    λ high => { rw(d.failure(high).left); λ _ _ => Refl() }))
+        };
+    }
+
+    theorem separate(
+        { lib: Resize::Library::Texts }, { src: Source::Text }, { f: Banks::Grow::External }, { r: Banks::Grow::Route },
+        { q: Banks::Grow::Image }, { c: Banks::Grow::Provider },
+        l: Linked(lib, src, f, r, q, c),
+        free: disjoint(base_slot(q), bv(error, 64), 4) = true,
+    ): Contract(q, extra(c)) {
+        apply Contract::mk;
+        ?works := λ seed enc old n active pos => {
+            let v := begin(q, extra(c), seed, old, n);
+            have ran := l.exercise(seed, enc, old, n, active, pos);
+            have far: bytes(storage.front).Apart(Grow::Nested::scratch(sp)) :=
+                Range::apart(_, _, le_of_leb(Refl()), le_of_leb(Refl()));
+            Eventually::weaken(own := own(q, extra(c)), P := Seen(q, c, enc, old, v),
+                Q := Observation(seed, old, n), v := v, ran, λ _ d => observe(l.layout, free,
+                    seed, enc, old, n, active, pos, d.done.returned.back, d.done.source, d.live,
+                    λ high => d.failure(high).left.agree(_, far)))
+        };
+    }
+
+    struct Same(old, n: u64, a, b: View) {
+        value: a.gpr.rax = b.gpr.rax,
+        error: errno(a.mem) = errno(b.mem),
+        live: (i: ℕ) → i < old.to_nat()
+            → i < n.to_nat()
+            → a.mem(buffer(n) + bv(i, 64)) = b.mem(buffer(n) + bv(i, 64)),
+        saved: a.saved() = b.saved(),
+        sp: a.gpr.rsp = b.gpr.rsp,
+        pc: a.rip = b.rip,
+        df: a.flags.df = b.flags.df,
+    }
+
+    theorem agree(
+        { seed: View }, { old, n: u64 }, { a, b: View },
+        x: Observation(seed, old, n, a),
+        y: Observation(seed, old, n, b),
+    ): Same(old, n, a, b) {
+        ⟨x.result.trans(y.result.symm), x.error.trans(y.error.symm),
+            λ i j k => x.bytes(i, j, k).trans(y.bytes(i, j, k).symm),
+            x.registers.trans(y.registers.symm), x.restored.trans(y.restored.symm),
+            x.resume.trans(y.resume.symm), x.direction.trans(y.direction.symm)⟩
+    }
+
+    // The two programs live in separate loaded images. Given any
+    // observed return from the first, run the second and compare.
+    struct Equivalent(q: Banks::Grow::Image, m: List<Part>, t: Banks::Grow::Image, k: List<Part>) {
+        left: Contract(q, m),
+        right: Contract(t, k),
+    }
+
+    namespace Equivalent({ q: Banks::Grow::Image }, { m: List<Part> },
+        { t: Banks::Grow::Image }, { k: List<Part> }, pair: Equivalent(q, m, t, k)) {
+        theorem swap: Equivalent(t, k, q, m) { ⟨pair.right, pair.left⟩ }
+
+        theorem replace(
+            seed: View,
+            encode: Pointer → u64,
+            old, n: u64,
+            active: invalid(old) = false, pos: positive(n) = true,
+            a: View,
+            first: Observation(seed, old, n, a),
+        ): Eventually(own(t, k), Same(old, n, a), begin(t, k, seed, old, n)) {
+            Eventually::weaken(own := own(t, k), P := Observation(seed, old, n), Q := Same(old, n, a),
+                v := begin(t, k, seed, old, n), pair.right.works(seed, encode, old, n, active, pos),
+                λ _ second => agree(first, second))
+        }
+    }
+}

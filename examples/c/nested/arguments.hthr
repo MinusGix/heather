@@ -1,0 +1,61 @@
+// Supply the copy contract at the state immediately after CALL.
+// The old pointer and both sizes may depend on the caller's memory.
+export import self::entrance;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+export import self::provider;
+import x86::Thread::Programs::Memcpy;
+import examples::c::caller::stack;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow::Nested::Before({ v: View }, { h: Storage }, { w: View }, b: Before(v, h, w)) {
+    theorem next: w.down() = Object::Caller::fourth(v.gpr.rsp) { rw(View::down, b.common.stack); Refl() }
+
+    theorem link: w.rip + bv(5, 64) = v.rip + bv(62, 64) { rw(b.at, Linear::plus_plus); Refl() }
+
+    theorem memory_at(pc: Linear): w.called(v.rip + bv(62, 64), pc).mem = pushed(v) {
+        rw(View::called, View::pushed, b.memory, b.next);
+        Refl()
+    }
+
+    theorem given(
+        { own: Rights }, { p: Location }, { e: u32 },
+        g: Input(own, p, h, e, v),
+        s: Space(own, p, h, v.gpr.rsp),
+        pc: Linear,
+        low: (v.rip + bv(62, 64)).to_nat() < 2 ^ 47,
+    ): Memcpy::Given(own, w.called(v.rip + bv(62, 64), pc)) {
+        let back := v.rip + bv(62, 64);
+        let a := w.called(back, pc);
+        let k := length(h, v.gpr.rsi);
+        have room: own.Writes(slot(w.down())) := { rw(b.next); s.link };
+        have call := View::calls(own := own, w, back, pc, room, low, b.common.up);
+        have ok := accepted(v.gpr.rsi, g.pos, b.small);
+        have le := Body::limit(h, v.gpr.rsi, ok);
+        have out := prefix(h.spare.address, k, le);
+        have from := prefix(h.front.address, k, le);
+        have i: Memcpy::source(a) = Range::mk(h.front.address, k) :=
+            {
+                have st: Memcpy::source(a) = Range::mk(w.gpr.rsi, w.gpr.rdx.to_nat()) := Refl();
+                rw(st, b.from, b.count);
+                Refl()
+            };
+        have j: Memcpy::target(a) = Range::mk(h.spare.address, k) :=
+            {
+                have st: Memcpy::target(a) = Range::mk(w.gpr.rdi, w.gpr.rdx.to_nat()) := Refl();
+                rw(st, b.to, b.count);
+                Refl()
+            };
+        have sub: a.top().Inside(scratch(v.gpr.rsp)) := {
+            have eq: a.top() = slot(w.down()) := Refl();
+            rw(eq, b.next);
+            Object::Caller::Stack::four_in(v.gpr.rsp)
+        };
+        ⟨call,
+            { rw(i); λ x at => Inr(g.ready.data.one.writes(x, from(x, at))) },
+            { rw(j); λ x at => g.ready.data.two.writes(x, out(x, at)) },
+            { rw(i, j); λ x l r => g.ready.room.apart(x, from(x, l), out(x, r)) },
+            { rw(j); λ x l r => s.free.spare(x, out(x, r), sub(x, l)) }⟩
+    }
+}

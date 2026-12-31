@@ -1,0 +1,51 @@
+// Require the additional copy bytes and the extra stack space.
+// There is no assumed contract for a call outside the image.
+export import self::finish;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Store::Dynamic::Bank::Machine::Grow::Nested {
+    struct Loaded(q: Banks::Grow::Image, c: Banks::Grow::Provider, bias: Linear, own: Rights, v: View,
+        p: Location, h: Storage, s: Thread, id: ℕ, old: u64) {
+        input: Entry(q, bias, own, v, p, h, s, id, old),
+        copy: own.Holds(c.entry(bias), c.body),
+        space: Space(own, p, h, v.gpr.rsp),
+        separate: slot(q.slot(bias)).Apart(scratch(v.gpr.rsp)),
+    }
+
+    struct Verified(lib: Resize::Library::Texts, src: Source::Text, f: Banks::Grow::External,
+        r: Banks::Grow::Route, q: Banks::Grow::Image, c: Banks::Grow::Provider) {
+        source: Certified(lib, src),
+        wrapper: Banks::Grow::Wrapper(r, q),
+        binary: Banks::Grow::Resolved(f, q, c),
+    }
+
+    namespace Verified({ lib: Resize::Library::Texts }, { src: Source::Text }, { f: Banks::Grow::External },
+        { r: Banks::Grow::Route }, { q: Banks::Grow::Image }, { c: Banks::Grow::Provider },
+        proof: Verified(lib, src, f, r, q, c)) {
+        theorem completed(
+            { bias: Linear }, { own: Rights }, { v: View }, { p: Location }, { h: Storage }, { s: Thread }, { id: ℕ },
+            { old: u64 },
+            start: Loaded(q, c, bias, own, v, p, h, s, id, old),
+            sound: Rights::Sound(own),
+        ): Eventually(own, Done(own, p, h, s, id, v), v) {
+            let g := start.input;
+            have pc := g.through(proof.wrapper);
+            have route: Program(own, v.rip, r.prefix()) := { rw(g.pc); proof.wrapper.code(bias, own, sound, g.first) };
+            have read: own.Reads(slot(r.slot(v.rip))) := { rw(g.pc, proof.wrapper.address); g.reads };
+            have code: Program(own, r.target(v), f.clang()) :=
+                { rw(pc); proof.binary.allocator(bias, own, sound, g.cpu, g.second) };
+            have at: Addresses(f, r.target(v), p) := { rw(pc); proof.binary.locations(bias, p, g.at) };
+            have copy: Program(own, f.target(r.target(v)), c.routine.code()) :=
+                { rw(pc); proof.binary.provider(bias, own, sound, start.copy) };
+            have ran := run(r, f, c.routine, own, v, p, h, s.error, g.input, start.space, route, read, code, at, copy);
+            Eventually::weaken(own := own, P := Returned(v, p, h), Q := Done(own, p, h, s, id, v), v := v,
+                ran, λ _ returned => finish(proof.source, g.input, start.space, g.pool, g.live, returned))
+        }
+    }
+}

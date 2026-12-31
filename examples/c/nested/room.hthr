@@ -1,0 +1,57 @@
+// A 32-byte writable area below the caller's return address.
+// The copy and the three stores must preserve the three saves
+// and the caller's original return word.
+export import self::saves;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import examples::c::caller::stack;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow::Nested {
+    struct Space(own: Rights, p: Location, h: Storage, sp: Linear) {
+        stack: own.Writes(scratch(sp)),
+        free: Clear(p, h, scratch(sp)),
+        error: p.errno().Apart(scratch(sp)),
+        preserved: Clear(p, h, Errno::frame(sp)),
+    }
+
+    namespace Space({ own: Rights }, { p: Location }, { h: Storage }, { sp: Linear },
+        s: Space(own, p, h, sp)) {
+        theorem x: own.Writes(slot(Object::Caller::first(sp))) {
+            λ a i => s.stack(a, Object::Caller::Stack::one_in(sp, a, i))
+        }
+
+        theorem y: own.Writes(slot(Object::Caller::second(sp))) {
+            λ a i => s.stack(a, Object::Caller::Stack::two_in(sp, a, i))
+        }
+
+        theorem z: own.Writes(slot(Object::Caller::third(sp))) {
+            λ a i => s.stack(a, Object::Caller::Stack::three_in(sp, a, i))
+        }
+
+        theorem link: own.Writes(slot(Object::Caller::fourth(sp))) {
+            λ a i => s.stack(a, Object::Caller::Stack::four_in(sp, a, i))
+        }
+    }
+
+    namespace Outside({ r: Range }, { m, n: Bytewise }, ok: Outside(r, m, n)) {
+        theorem ready(
+            { own: Rights }, { p: Location }, { h: Storage }, { e: u32 },
+            clear: Clear(p, h, r),
+            err: p.errno().Apart(r),
+            present: Ready(own, p, h, e, n),
+        ): Ready(own, p, h, e, m) {
+            let a := present.data;
+            have word_at: (x: Linear) → slot(x).Apart(r) → word(m, x) = word(n, x) :=
+                λ x sep => Bytewise::same_word(m, n, 64, 8, x, ok.agree(_, sep));
+            ⟨present.room, ⟨a.writes, a.read,
+                word_at(_, clear.slots.first).trans(a.used),
+                word_at(_, clear.slots.next).trans(a.front),
+                word_at(_, clear.slots.last).trans(a.spare),
+                ⟨a.one.writes, a.one.apart, holds(p.encode, h.front, n, m, ok.agree(_, clear.front), a.one.present)⟩,
+                ⟨a.two.writes, a.two.apart, holds(p.encode, h.spare, n, m, ok.agree(_, clear.spare), a.two.present)⟩,
+                a.separate, Bytewise::same_word(m, n, 32, 4, p.error, ok.agree(_, err)).trans(a.error)⟩⟩
+        }
+    }
+}

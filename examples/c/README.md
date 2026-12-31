@@ -1215,7 +1215,7 @@ for the entry conditions and scope of the execution tests.
 
 To check the returned bytes of a live, positive resize, reuse the
 two Linux clients linked to the GCC allocator. This verifies the
-original inputs and replays their proofs before reading the linked
+original inputs and replay file hashes before reading the linked
 `uv__realloc` and `bank_realloc` instructions.
 
 ```sh
@@ -1225,6 +1225,20 @@ python3 examples/c/grow.py target/pool-linux --out target/grow --controls
 The new `grow.hthr` contains a `checked` theorem and a constructive
 `client` per wrapper. [The result](grow/exercise.hthr) covers
 every positive request, including failure above capacity.
+
+To include Clang's separate copy call and compare all six Linux
+implementations, run the following from a trusted build. This repeats
+the original link commands with one changed symbol reference, uses
+GNU `objcopy` and runs the new executables.
+
+```sh
+python3 examples/c/nested.py target/pool-linux --out target/nested --controls
+```
+
+`nested.json` contains the bindings, relative addresses, old and
+new callback bytes, test results and replay counts. The end of
+`nested.hthr` lists the six contracts and 15 pairwise results. See
+[what the caller can observe](../../docs/surveys/c-libuv-pool.md#what-a-caller-can-replace).
 
 ### Compare enum clients
 

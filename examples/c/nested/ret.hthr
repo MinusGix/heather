@@ -1,0 +1,62 @@
+// Three pops and a ret. Recover all six callee-saved registers and
+// return to the caller of the wrapper, independent of the provider.
+export import self::publish;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import examples::c::caller::stack;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow::Nested {
+    struct Returned(v: View, p: Location, h: Storage, t: View) {
+        back: HasReturned(v, t),
+        value: t.gpr.rax = result(h, v.gpr.rsi),
+        effect: Outside(scratch(v.gpr.rsp), t.mem, physical(p, h, v.gpr.rsi, v.mem)),
+    }
+
+    fn registers(w: View) → Saved {
+        let x := w.gpr.rsp;
+        let y := Errno::up(x);
+        let z := Errno::up(y);
+        Saved(rbx = word(w.mem, x), rbp = w.gpr.rbp, r12 = w.gpr.r12, r13 = w.gpr.r13,
+            r14 = word(w.mem, y), r15 = word(w.mem, z))
+    }
+
+    namespace Restoring({ v: View }, { p: Location }, { h: Storage }, { w: View }, a: Restoring(v, p, h, w)) {
+        theorem x: w.gpr.rsp = Object::Caller::third(v.gpr.rsp) { a.common.stack }
+
+        theorem y: Errno::up(w.gpr.rsp) = Object::Caller::second(v.gpr.rsp) { rw(a.x); Bits::down_up(_) }
+
+        theorem z: Errno::up(Errno::up(w.gpr.rsp)) = Object::Caller::first(v.gpr.rsp) { rw(a.y); Bits::down_up(_) }
+
+        theorem sp: Errno::up(Errno::up(Errno::up(w.gpr.rsp))) = v.gpr.rsp { rw(a.z); Bits::down_up(_) }
+
+        theorem regs: registers(w) = v.saved() {
+            rw(registers, a.z, a.y, a.x, a.words.rbx, a.words.r14, a.words.r15, a.common.bp, a.common.r12, a.common.r13);
+            Refl()
+        }
+
+        theorem epilogue(
+            f: Banks::Grow::External, { own: Rights },
+            call: Called(own, v), s: Space(own, p, h, v.gpr.rsp),
+        ): Program::Leads(own, v.rip, f.clang(), [], Returned(v, p, h), 143, w) {
+            let x := w.gpr.rsp;
+            let y := Errno::up(x);
+            let z := Errno::up(y);
+            let t := Errno::up(z);
+            have first: own.Reads(slot(x)) := { rw(a.x); λ b i => Inr(s.z(b, i)) };
+            have second: own.Reads(slot(y)) := { rw(a.y); λ b i => Inr(s.y(b, i)) };
+            have third: own.Reads(slot(z)) := { rw(a.z); λ b i => Inr(s.x(b, i)) };
+            have fourth: own.Reads(slot(t)) := { rw(a.sp); call.readable };
+            have to: word(w.mem, t) = v.returnTo() := { rw(a.sp); a.words.link };
+            have low: word(w.mem, t).to_nat() < 2 ^ 47 := { rw(to); call.lands };
+            have up: Errno::up(t) = v.gpr.rsp + bv(8, 64) := { rw(a.sp); Refl() };
+            λ _ => (Rights::reading(x, 8, first),
+                (Rights::reading(y, 8, second),
+                    (Rights::reading(z, 8, third),
+                        (Rights::reading(t, 8, fourth), (low,
+                            Returned::mk(HasReturned::mk(to, up, a.regs, a.common.kept, a.common.up),
+                                a.value, a.effect))))))
+        }
+    }
+}

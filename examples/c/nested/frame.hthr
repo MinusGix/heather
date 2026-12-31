@@ -1,0 +1,75 @@
+// Relate the observable memory to a version without the pushes.
+// Writing both memories in the same way preserves this relation
+// provided no copy reads one of the four private stack words.
+export import self::clang;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::Copy;
+import examples::c::caller::stack;
+import std::data::bitvec::ring;
+import std::num::nat;
+import std::core::bool;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow::Nested {
+    fn scratch(sp: Linear) → Range { Object::Caller::frame(sp) }
+
+    struct Outside(r: Range, m, n: Bytewise) {
+        byte: (a: Linear) → (r.Has(a) → Empty) → m(a) = n(a),
+    }
+
+    namespace Outside({ r: Range }, { m, n: Bytewise }, ok: Outside(r, m, n)) {
+        theorem agree(s: Range, sep: s.Apart(r)): m.Agree(n, s) {
+            λ a here => ok.byte(a, sep(a, here))
+        }
+
+        theorem push(a, x: u64, sub: slot(a).Inside(r)): Outside(r, after(m, a, x), n) {
+            apply Outside::mk;
+            ?byte := λ b far => {
+                have no: blt(Bits::toNat(b - a), 8) = false := Bool::eq_false_of_not_true(λ e =>
+                    far(sub(b, le_of_leb(e))));
+                rw(after, Bytewise::write, no);
+                ok.byte(b, far)
+            };
+        }
+
+        theorem store(a, x: u64): Outside(r, after(m, a, x), after(n, a, x)) {
+            apply Outside::mk;
+            ?byte := λ b far => {
+                rw(after, Bytewise::write);
+                match blt(Bits::toNat(b - a), 8) {
+                    true => Refl(),
+                    false => ok.byte(b, far),
+                }
+            };
+        }
+
+        theorem stores(p: Location, h: Storage, size: u64): Outside(r, publish(p, h, size, m), publish(p, h, size, n)) {
+            ok.store(p.spare(), h.front.address).store(p.front(), h.spare.address).store(p.used, size)
+        }
+
+        theorem copy(
+            to, from: Linear, count: ℕ,
+            safe: Range::mk(from, count).Apart(r),
+        ): Outside(r, m.copy(to, from, count), n.copy(to, from, count)) {
+            apply Outside::mk;
+            ?byte := λ a far => {
+                if at: Bits::toNat(a - to) < count {
+                    let d := a - to;
+                    have i: Range::mk(from, count).Has(from + d) := {
+                        rw(Range::Has, BitVec::add_comm(from), BitVec::add_sub_cancel);
+                        at
+                    };
+                    m.copy_inside(to, from, count, a, at).trans(ok.byte(_, safe(_, i))).trans(
+                        n.copy_inside(to, from, count, a, at).symm
+                    )
+                } else {
+                    m.copy_outside(to, from, count, a, at).trans(ok.byte(a, far)).trans(
+                        n.copy_outside(to, from, count, a, at).symm
+                    )
+                }
+            };
+        }
+    }
+}

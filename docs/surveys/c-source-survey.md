@@ -2603,7 +2603,11 @@ shared input block. Factor out a general rule that carries the
 untouched part of memory through any sequence of such substitutions.
 The [allocator example](c-libuv-resize.md) adds one mutable function
 table. Its proof reaches a new provider and leaves an obligation about
-what the provider does. Threads and arbitrary open contexts need
+what the provider does. The [bounded allocator](c-libuv-pool.md#replacing-a-second-callee)
+discharges this obligation for selected calls. The comparison includes
+an inlined copy and two linked providers. A change of provider can
+require more stack even if every returned byte agrees.
+Threads and arbitrary open contexts need
 further generalization.
 
 ## Where Heather needs work

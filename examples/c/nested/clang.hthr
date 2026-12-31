@@ -1,0 +1,83 @@
+// Clang 22, -Os, System V. Keep the whole function, including the
+// branches for null and zero that a live positive call cannot take.
+export import examples::c::grow::exercise;
+export import examples::c::errno::saves;
+import x86::Thread::Asm;
+import x86::Thread::Image;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::State::Regs;
+
+namespace C::Banks::Grow {
+    struct External {
+        operands: Plan,
+        call: ℕ,
+        test_used: ℕ,
+        allocate: ℕ,
+        address: ℕ,
+        free: ℕ,
+    }
+
+    namespace External(f: External) {
+        fn first(pc: Linear) → Linear { relative(pc, 30, 7, f.operands.load_used) }
+
+        fn next(pc: Linear) → Linear { relative(pc, 44, 7, f.operands.load_spare) }
+
+        fn target(pc: Linear) → Linear { pc + bv(62, 64) + bv(f.call, 64) }
+
+        fn spare(pc: Linear) → Linear { relative(pc, 62, 7, f.operands.save_spare) }
+
+        fn front(pc: Linear) → Linear { relative(pc, 69, 7, f.operands.save_front) }
+
+        fn used(pc: Linear) → Linear { relative(pc, 76, 7, f.operands.save_used) }
+
+        fn clang → Code {
+            let d := f.operands;
+            let zero := asm([0x45, 0x31, 0xf6], Asm::alu(AluOp::xor, Size::b32, Gpr::r14, Gpr::r14));
+            [
+                asm([0x41, 0x57], EnumTest::push(Gpr::r15)),
+                asm([0x41, 0x56], EnumTest::push(Gpr::r14)),
+                asm([0x53], EnumTest::push(Gpr::rbx)),
+                asm([0x48, 0x89, 0xf3], Asm::mov(Size::b64, Gpr::rbx, Gpr::rsi)),
+                asm([0x48, 0x85, 0xff], test(Gpr::rdi)),
+                asm([0x74, 72], Asm::jcc(Cond::equal, bv(72, 64))),
+                asm([0x48, 0x85, 0xdb], test(Gpr::rbx)),
+                asm([0x74, 111], Asm::jcc(Cond::equal, bv(111, 64))),
+                asm([0x48, 0x81, 0xfb, 0, 1, 0, 0], Asm::cmpImm(Size::b64, Gpr::rbx, 256)),
+                asm([0x77, 113], Asm::jcc(Cond::above, bv(113, 64))),
+                asm([0x49, 0x89, 0xff], Asm::mov(Size::b64, Gpr::r15, Gpr::rdi)),
+                asm([0x48, 0x8b, 0x15, ..digits(d.load_used)], Asm::load(Size::b64, Gpr::rdx, rip(d.load_used))),
+                asm([0x48, 0x39, 0xd3], Asm::cmp(Size::b64, Gpr::rbx, Gpr::rdx)),
+                asm([0x48, 0x0f, 0x42, 0xd3], minimum(Gpr::rbx, Gpr::rdx, Cond::below)),
+                asm([0x4c, 0x8b, 0x35, ..digits(d.load_spare)], Asm::load(Size::b64, Gpr::r14, rip(d.load_spare))),
+                asm([0x4c, 0x89, 0xf7], Asm::mov(Size::b64, Gpr::rdi, Gpr::r14)),
+                asm([0x4c, 0x89, 0xfe], Asm::mov(Size::b64, Gpr::rsi, Gpr::r15)),
+                Relay::call(f.call),
+                asm([0x4c, 0x89, 0x3d, ..digits(d.save_spare)], Asm::store(Size::b64, rip(d.save_spare), Gpr::r15)),
+                asm([0x4c, 0x89, 0x35, ..digits(d.save_front)], Asm::store(Size::b64, rip(d.save_front), Gpr::r14)),
+                asm([0x48, 0x89, 0x1d, ..digits(d.save_used)], Asm::store(Size::b64, rip(d.save_used), Gpr::rbx)),
+                asm([0xeb, 58], Asm::jmp(bv(58, 64))),
+                asm([0x48, 0x8d, 0x83, 0xff, 0xfe, 0xff, 0xff],
+                    Instr::move(Move::lea(Size16Up::b64, Gpr::rax, Asm::after(Gpr::rbx, 18446744073709551359)))),
+                zero,
+                asm([0x48, 0x3d, 0, 0xff, 0xff, 0xff], Asm::cmpImm(Size::b64, Gpr::rax, 18446744073709551360)),
+                asm([0x72, 40], Asm::jcc(Cond::below, bv(40, 64))),
+                asm([0x48, 0x83, 0x3d, ..digits(f.test_used)] ++ [0],
+                    Instr::arithmetic(Arithmetic::cmp(Size::b64, TwoOperands::mem(rip(f.test_used), RegImm::imm(bv(0, 64)))))),
+                asm([0x75, 30], Asm::jcc(Cond::notEqual, bv(30, 64))),
+                asm([0x48, 0x89, 0x1d, ..digits(f.allocate)], Asm::store(Size::b64, rip(f.allocate), Gpr::rbx)),
+                asm([0x4c, 0x8b, 0x35, ..digits(f.address)], Asm::load(Size::b64, Gpr::r14, rip(f.address))),
+                asm([0xeb, 14], Asm::jmp(bv(14, 64))),
+                asm([0x48, 0xc7, 5, ..digits(f.free)] ++ [0, 0, 0, 0],
+                    Instr::move(Move::mov(Size::b64, TwoOperands::mem(rip(f.free), RegImm::imm(bv(0, 64)))))),
+                zero,
+                asm([0x4c, 0x89, 0xf0], Asm::mov(Size::b64, Gpr::rax, Gpr::r14)),
+                asm([0x5b], EnumTest::pop(Gpr::rbx)),
+                asm([0x41, 0x5e], EnumTest::pop(Gpr::r14)),
+                asm([0x41, 0x5f], EnumTest::pop(Gpr::r15)),
+                back,
+            ]
+        }
+    }
+}

@@ -1,0 +1,104 @@
+// Stop just before CALL or at the rejection path. Extract exactly
+// the arguments that Clang passes to its copy provider.
+export import self::room;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import examples::c::caller::stack;
+import x86::Thread::Compare;
+import std::core::bool;
+import std::num::nat;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow::Nested {
+    struct Addresses(f: Banks::Grow::External, pc: Linear, p: Location) {
+        size: f.first(pc) = p.used,
+        out: f.next(pc) = p.spare(),
+        spare: f.spare(pc) = p.spare(),
+        front: f.front(pc) = p.front(),
+        used: f.used(pc) = p.used,
+    }
+
+    struct Awaiting(v, w: View) {
+        stack: w.gpr.rsp = Object::Caller::third(v.gpr.rsp),
+        bp: w.gpr.rbp = v.gpr.rbp,
+        r12: w.gpr.r12 = v.gpr.r12,
+        r13: w.gpr.r13 = v.gpr.r13,
+        kept: w.kept = v.kept,
+        up: w.flags.df = false,
+    }
+
+    struct Skip(v, w: View) {
+        common: Awaiting(v, w),
+        large: fits(v.gpr.rsi) = false,
+        memory: w.mem = saved(v),
+        at: w.rip = v.rip + bv(140, 64),
+    }
+
+    struct Before(v: View, h: Storage, w: View) {
+        common: Awaiting(v, w),
+        small: fits(v.gpr.rsi) = true,
+        memory: w.mem = saved(v),
+        at: w.rip = v.rip + bv(57, 64),
+        count: w.gpr.rdx.to_nat() = length(h, v.gpr.rsi),
+        from: w.gpr.rsi = h.front.address,
+        to: w.gpr.rdi = h.spare.address,
+        source: w.gpr.r15 = h.front.address,
+        dest: w.gpr.r14 = h.spare.address,
+        size: w.gpr.rbx = v.gpr.rsi,
+    }
+
+    fn split(v: View, h: Storage, w: View) → Sort { Skip(v, w) ∨ Before(v, h, w) }
+
+    fn amount(n, old: u64) → u64 { if Compare::borrow(n, old) { n } else { old } }
+
+    theorem exact(n: u64, h: Storage): amount(n, h.used).to_nat() = length(h, n) {
+        rw(amount, Compare::below64, length, Body::transfer_size);
+        if lt: n.to_nat() < h.used.to_nat() {
+            have bit: blt(n.to_nat(), h.used.to_nat()) = true := leb_true(lt);
+            rw(bit);
+            Refl()
+        } else {
+            have bit: blt(n.to_nat(), h.used.to_nat()) = false := Bool::eq_false_of_not_true(λ e => lt(le_of_leb(e)));
+            rw(bit);
+            Refl()
+        }
+    }
+
+    theorem prologue(
+        f: Banks::Grow::External, own: Rights, v: View, p: Location, h: Storage, e: u32,
+        g: Input(own, p, h, e, v),
+        s: Space(own, p, h, v.gpr.rsp),
+        loc: Addresses(f, v.rip, p),
+    ): Program::Leads(own, v.rip, f.clang(), [57, 140], split(v, h), 0, v) {
+        let sp := v.gpr.rsp;
+        let x := Rights::writing(own := own, Object::Caller::first(sp), 8, s.x);
+        let y := Rights::writing(own := own, Object::Caller::second(sp), 8, s.y);
+        let z := Rights::writing(own := own, Object::Caller::third(sp), 8, s.z);
+        have size: own.Reads(slot(f.first(v.rip))) := { rw(loc.size); λ a i => Inr(g.ready.data.writes(a, i)) };
+        have load: own.Reads(slot(f.next(v.rip))) := { rw(loc.out); λ a i => Inr(g.ready.room.spare(a, i)) };
+        have same := hidden(v);
+        have old: word(saved(v), f.first(v.rip)) = h.used := {
+            rw(loc.size);
+            Bytewise::same_word(_, _, 64, 8, p.used, same.agree(_, s.free.slots.first)).trans(g.ready.data.used)
+        };
+        have dst: word(saved(v), f.next(v.rip)) = h.spare.address := {
+            rw(loc.out);
+            Bytewise::same_word(_, _, 64, 8, p.spare(), same.agree(_, s.free.slots.last)).trans(g.ready.data.spare)
+        };
+        have k: amount(v.gpr.rsi, word(saved(v), f.first(v.rip))).to_nat() = length(h, v.gpr.rsi) :=
+            { rw(old); exact(_, _) };
+        have ptr: Resize::Machine::tested(v.gpr.rdi) = false :=
+            { rw(g.from); Bool::not_true_split(yes(_, g.live)) };
+        have pos: Resize::Machine::tested(v.gpr.rsi) = false :=
+            Bool::not_true_split(Resize::Machine::meaning(v.gpr.rsi).symm.trans(g.pos));
+        λ _ => (x, (y, (z,
+            (λ bad => impossible_ft(ptr.symm.trans(bad)), λ _ =>
+                (λ bad => impossible_ft(pos.symm.trans(bad)), λ _ =>
+                    (λ bad => Inl(Skip::mk(Awaiting::mk(Refl(), Refl(), Refl(), Refl(), Refl(), g.call.up),
+                        Bool::not_true_split(bad), Refl(), Refl())),
+                        λ ok => (Rights::reading(f.first(v.rip), 8, size), (Rights::reading(f.next(v.rip), 8, load),
+                            Inr(Before::mk(Awaiting::mk(Refl(), Refl(), Refl(), Refl(), Refl(), g.call.up),
+                                Bool::not_false_split(ok), Refl(), Refl(), k, g.from, dst, g.from, dst, Refl()))))))))))
+    }
+}

@@ -1,0 +1,51 @@
+// Return the source-level result of the parsed bodies. Both copy
+// providers preserve the pool invariant across the stack writes.
+export import self::link;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import std::core::option;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow::Nested {
+    struct Done(own: Rights, p: Location, h: Storage, s: Thread, id: ℕ, v, w: View) {
+        returned: Returned(v, p, h, w),
+        source: Result(own, p, h, s, id, v.gpr.rsi, w),
+    }
+
+    theorem finish(
+        { q: Resize::Library::Texts }, { text: Source::Text },
+        c: Certified(q, text),
+        { own: Rights }, { p: Location }, { h: Storage }, { s: Thread }, { id: ℕ }, { old: u64 }, { v, w: View },
+        g: Input(own, p, h, s.error, v),
+        space: Space(own, p, h, v.gpr.rsp),
+        r: Represents(s.pool, h),
+        live: s.pool.Owns(id, old),
+        done: Returned(v, p, h, w),
+    ): Done(own, p, h, s, id, v, w) {
+        let n := v.gpr.rsi;
+        let t := c.both(s, h, n, r, base(id), ⟨Refl(), old, live⟩);
+        have ran: Body::code.realloc(h, base(id), n) = Some(t.first) := {
+            have called := t.primary;
+            rw(First, g.pos) in called;
+            called
+        };
+        have picked := Option::some_inj(ran.symm.trans(concrete(h, id, n, g.pos)));
+        have value := done.value;
+        have same := done.effect;
+        rw(result) in value;
+        rw(physical) in same;
+        have ok: w.gpr.rax = t.first.value ∧ Ready(own, p, t.first.storage, t.plain.state.error, w.mem) := {
+            rw(picked, t.returned.error);
+            match yes: fits(n) {
+                true => {
+                    ⟨value, same.ready(space.free.swap(n), space.error, g.ready.rotate(n, accepted(n, g.pos, yes)))⟩
+                },
+                false => {
+                    ⟨value, same.ready(space.free, space.error, g.ready)⟩
+                },
+            }
+        };
+        ⟨done, ⟨t.plain, t.first, t.wrappers.change, ran, t.returned, ok.left, ok.right⟩⟩
+    }
+}

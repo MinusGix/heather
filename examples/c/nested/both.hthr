@@ -1,0 +1,75 @@
+// At the entry to the callback, the wrapper's tail transfer is
+// already finished. A successful copy resumes inside the allocator.
+// Both paths must finish at the original caller's return address.
+export import self::ret;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Store::Dynamic::Bank::Machine::Grow::Nested {
+    theorem allocator(
+        f: Banks::Grow::External, copy: Banks::Grow::Copy, own: Rights, v: View, p: Location, h: Storage, e: u32,
+        g: Input(own, p, h, e, v),
+        s: Space(own, p, h, v.gpr.rsp),
+        prog: Program(own, v.rip, f.clang()),
+        loc: Addresses(f, v.rip, p),
+        provider: Program(own, f.target(v.rip), copy.code()),
+    ): Eventually(own, Returned(v, p, h), v) {
+        let stage := Restoring(v, p, h);
+        have choose := Program::run(prog, [57, 140], split(v, h), 0, v,
+            Linear::plus_zero(v.rip).symm, prologue(f, own, v, p, h, e, g, s, loc));
+        have restore := Eventually::then(own := own, P := split(v, h), Q := stage, v := v,
+            choose, λ w r => match r {
+                Inl(bad) => Program::run(prog, [143], stage, 140, w, bad.at, failed(f, own, v, p, h, w, bad)),
+                Inr(ok) => {
+                    have step := invoke(f, copy, own, v, w, p, h, e, g, s, ok, prog, provider);
+                    Eventually::then(own := own, P := After(v, h), Q := stage, v := w, step, λ z a =>
+                        Program::run(prog, [143], stage, 62, z, a.at, success(f, own, v, p, h, e, g, s, loc, z, a)))
+                },
+            });
+        Eventually::then(own := own, P := stage, Q := Returned(v, p, h), v := v, restore, λ w a =>
+            Program::run(prog, [], Returned(v, p, h), 143, w, a.at, a.epilogue(f, g.call, s)))
+    }
+
+    theorem original(
+        { r: Banks::Grow::Route }, { v, w, t: View }, { p: Location }, { h: Storage },
+        sent: Sent(r, v, w),
+        done: Returned(w, p, h, t),
+    ): Returned(v, p, h, t) {
+        have rsp := done.back.rsp;
+        have regs := done.back.saved;
+        have val := done.value;
+        have effect := done.effect;
+        rw(sent.regs) in rsp;
+        rw(View::saved, sent.regs) in regs;
+        rw(sent.regs) in val;
+        rw(sent.regs, sent.memory) in effect;
+        ⟨⟨done.back.rip.trans(sent.ret), rsp, regs, done.back.kept.trans(sent.kept), done.back.up⟩, val, effect⟩
+    }
+
+    theorem run(
+        route: Banks::Grow::Route, f: Banks::Grow::External, copy: Banks::Grow::Copy, own: Rights, v: View, p: Location,
+        h: Storage, e: u32,
+        g: Input(own, p, h, e, v),
+        s: Space(own, p, h, v.gpr.rsp),
+        wrapper: Program(own, v.rip, route.prefix()),
+        cell: own.Reads(slot(route.slot(v.rip))),
+        prog: Program(own, route.target(v), f.clang()),
+        loc: Addresses(f, route.target(v), p),
+        provider: Program(own, f.target(route.target(v)), copy.code()),
+    ): Eventually(own, Returned(v, p, h), v) {
+        have lands := Program::begins(prog, ());
+        have ran := tail(route, own, v, wrapper, g.pos, cell, lands);
+        Eventually::then(own := own, P := Sent(route, v), Q := Returned(v, p, h), v := v, ran, λ w sent => {
+            have room: Space(own, p, h, w.gpr.rsp) := { rw(sent.regs); s };
+            have step := allocator(f, copy, own, w, p, h, e, sent.pass(g), room,
+                { rw(sent.entry); prog }, { rw(sent.entry); loc }, { rw(sent.entry); provider });
+            Eventually::weaken(own := own, P := Returned(w, p, h), Q := Returned(v, p, h), v := w,
+                step, λ _ done => original(sent, done))
+        })
+    }
+}

@@ -1,0 +1,69 @@
+// Only use the registers that a System V callee has to preserve.
+// Nothing depends on the value in RAX after the copy.
+export import self::arguments;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::Copy;
+import x86::Thread::Programs::Memcpy;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow::Nested {
+    struct After(v: View, h: Storage, z: View) {
+        common: Awaiting(v, z),
+        small: fits(v.gpr.rsi) = true,
+        at: z.rip = v.rip + bv(62, 64),
+        source: z.gpr.r15 = h.front.address,
+        dest: z.gpr.r14 = h.spare.address,
+        size: z.gpr.rbx = v.gpr.rsi,
+        memory: (a: Linear) → z.mem(a) = moved(h, v.gpr.rsi, pushed(v))(a),
+    }
+
+    namespace Before({ v: View }, { h: Storage }, { w: View }, b: Before(v, h, w)) {
+        theorem resume(pc: Linear, z: View, done: Memcpy::Done(w.called(v.rip + bv(62, 64), pc), z)): After(v, h, z) {
+            let back := v.rip + bv(62, 64);
+            have r := w.resumes(back, pc, z, done.returned);
+            have state: Awaiting(v, z) :=
+                ⟨r.rsp.trans(b.common.stack),
+                    cong_fn(λ (s: Saved) => s.rbp, r.saved).trans(b.common.bp),
+                    cong_fn(λ (s: Saved) => s.r12, r.saved).trans(b.common.r12),
+                    cong_fn(λ (s: Saved) => s.r13, r.saved).trans(b.common.r13),
+                    r.kept.trans(b.common.kept), r.up⟩;
+            have mem: (a: Linear) → z.mem(a) =
+                w.called(back, pc).mem.copy(w.gpr.rdi, w.gpr.rsi, w.gpr.rdx.to_nat())(a) := done.memory;
+            rw(b.memory_at(pc), b.to, b.from, b.count) in mem;
+            ⟨state, b.small, r.rip,
+                cong_fn(λ (s: Saved) => s.r15, r.saved).trans(b.source),
+                cong_fn(λ (s: Saved) => s.r14, r.saved).trans(b.dest),
+                cong_fn(λ (s: Saved) => s.rbx, r.saved).trans(b.size), mem⟩
+        }
+    }
+
+    namespace After({ v: View }, { h: Storage }, { z: View }, a: After(v, h, z)) {
+        theorem matches(
+            { own: Rights }, { p: Location },
+            s: Space(own, p, h, v.gpr.rsp),
+            pos: positive(v.gpr.rsi) = true,
+        ): Outside(scratch(v.gpr.rsp), z.mem, moved(h, v.gpr.rsi, v.mem)) {
+            let n := v.gpr.rsi;
+            have le := Body::limit(h, n, accepted(n, pos, a.small));
+            have from := prefix(h.front.address, length(h, n), le);
+            have same := private_link(v).copy(h.spare.address, h.front.address, length(h, n),
+                λ x i => s.free.front(x, from(x, i)));
+            ⟨λ x far => a.memory(x).trans(same.byte(x, far))⟩
+        }
+
+        theorem words(
+            { own: Rights }, { p: Location },
+            s: Space(own, p, h, v.gpr.rsp),
+            pos: positive(v.gpr.rsi) = true,
+        ): Words(v, z.mem) {
+            have ok := accepted(v.gpr.rsi, pos, a.small);
+            have clear := s.preserved.fit(v.gpr.rsi, ok);
+            called_words(v).retain(z.mem, λ x here => a.memory(x).trans(
+                pushed(v).copy_outside(h.spare.address, h.front.address, length(h, v.gpr.rsi), x,
+                    λ inside => clear.data(x, inside, here))
+            ))
+        }
+    }
+}

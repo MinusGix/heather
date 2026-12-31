@@ -1,0 +1,38 @@
+// Lift the checked sequence to the machine under the same
+// undisturbed-thread assumptions as the inline copy.
+export import self::bytes;
+import x86::Base::Lts;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Isa;
+import x86::Machine::Machine;
+import x86::Machine::Processor;
+import x86::Thread::Assumptions;
+import x86::Thread::Inside;
+import x86::Thread::Shows;
+import x86::Thread::Theorem;
+import x86::Thread::Theorem::{ Arrives };
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Store::Dynamic::Bank::Machine::Grow::Nested::Verified({ lib: Resize::Library::Texts }, { src: Source::Text }, { f: Banks::Grow::External },
+    { r: Banks::Grow::Route }, { q: Banks::Grow::Image }, { c: Banks::Grow::Provider },
+    proof: Verified(lib, src, f, r, q, c)) {
+    theorem on_machine(
+        { n: ℕ }, { cfg: Config(n) }, { all: Rights }, { trace: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) },
+        { calm: Undisturbed(_, Isa::x86Isa, cfg, all, trace) }, { t: ℕ }, { v: View },
+        start: Stands(n, cfg, all, trace, calm, t, v),
+        { bias: Linear }, { own: Rights }, { p: Location }, { h: Storage }, { s: Thread }, { id: ℕ }, { old: u64 },
+        g: Loaded(q, c, bias, own, v, p, h, s, id, old),
+        sub: Rights::Within(own, all),
+        sound: Rights::Sound(own),
+    ): Arrives(n, cfg, all, trace, calm, Eventually::Keeping(own, v.mem, Done(own, p, h, s, id, v)), t) {
+        let post := Done(own, p, h, s, id, v);
+        one_thread(cfg, all, trace, calm, Eventually::Keeping(own, v.mem, post), t, start.home, v, start.runs,
+            start.ready, start.shows, Eventually::inside(own := own, all := all, sub, Q := post, v := v,
+                proof.completed(g, sound)))
+    }
+}

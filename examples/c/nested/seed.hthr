@@ -1,0 +1,75 @@
+// Installing code, the table, the three storage words and the return
+// address preserves the caller's chosen byte array and error value.
+export import self::exercise;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::Image;
+import x86::Thread::Arith;
+import std::data::list::list;
+import std::core::option;
+
+namespace C::Store::Dynamic::Bank::Machine::Example::ResizeCall {
+    fn initial(q: Banks::Grow::Image, more: List<Part>, m: Bytewise) → Bytewise {
+        λ a => match map(q, more).at(a) {
+            Some((Use::run, b)) => b,
+            _ => m(a),
+        }
+    }
+
+    namespace Layout({ q: Banks::Grow::Image }, { more: List<Part> }, l: Layout(q, more)) {
+        theorem plain(
+            m: Bytewise, base, n: ℕ,
+            mem: Mem(raw(base, n), parts(q)),
+            size: raw(base, n).bytes.length() = n,
+        ): initial(q, more, m).Agree(m, Range::mk(bv(base, 64), n)) {
+            have here: Mem(raw(base, n), map(q, more).parts) := Inr(mem_append_r(xs := more, ys := parts(q), mem));
+            λ a h => {
+                let i := Bits::toNat(a - bv(base, 64));
+                have below: i < raw(base, n).bytes.length() := { rw(size); h };
+                have ⟨b, hit⟩ := Resize::Machine::Example::cell(raw(base, n).bytes, i, below);
+                have value := map(q, more).byte_at(l.order, raw(base, n), here, i, b, hit);
+                have actual: map(q, more).at(a) = Some((Use::write, b)) :=
+                    { rw(-Linear::reach(bv(base, 64), a)); value };
+                rw(initial, actual);
+                Refl()
+            }
+        }
+
+        theorem untouched(
+            m: Bytewise, old: u64, r: Range,
+            slots: Grow::Aside(at(q, λ _ => 0), r), table: slot(base_slot(q)).Apart(r), ret: slot(sp).Apart(r),
+            same: initial(q, more, m).Agree(m, r),
+        ): load(q, more, m, old).Agree(m, r) {
+            let u := bv(q.storage, 64);
+            let a := initial(q, more, m);
+            let b := after(a, sp, back);
+            let c := after(b, base_slot(q), bv(q.callback, 64));
+            let d := after(c, u + 16, bv(right, 64));
+            let e := after(d, u + 8, bv(left, 64));
+            λ x i => e.write_elsewhere(8, u, old, r, slots.first, x, i)
+                .trans(d.write_elsewhere(8, u + 8, bv(left, 64), r, slots.next, x, i))
+                .trans(c.write_elsewhere(8, u + 16, bv(right, 64), r, slots.last, x, i))
+                .trans(b.write_elsewhere(8, base_slot(q), bv(q.callback, 64), r, table, x, i))
+                .trans(a.write_elsewhere(8, sp, back, r, ret, x, i))
+                .trans(same(x, i))
+        }
+
+        theorem input(m: Bytewise, old: u64): load(q, more, m, old).Agree(m, bytes(storage.front)) {
+            l.untouched(m, old, bytes(storage.front), aside(_, _, _, l.front), apart(_, _, _, l.table_left),
+                Range::apart(_, _, le_of_leb(Refl()), le_of_leb(Refl())),
+                l.plain(m, left, 256, Inr(Inr(Inr(Inr(Inr(Inl(Refl())))))), Refl()))
+        }
+
+        theorem error_word(m: Bytewise, old: u64, table: disjoint(base_slot(q), bv(error, 64), 4) = true):
+            load(q, more, m, old).word(32, 4, bv(error, 64)) = m.word(32, 4, bv(error, 64))
+        {
+            let r := Range::mk(bv(error, 64), 4);
+            have same := l.untouched(m, old, r, aside(_, _, _, l.errno), apart(_, _, _, table),
+                Range::apart(_, _, le_of_leb(Refl()), le_of_leb(Refl())),
+                l.plain(m, error, 4, Inr(Inr(Inr(Inr(Inr(Inr(Inr(Inl(Refl())))))))), Refl()));
+            Bytewise::same_word(_, _, 32, 4, bv(error, 64), same)
+        }
+    }
+}

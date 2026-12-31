@@ -1,0 +1,39 @@
+// The generated client supplies the layout. Arbitrary input bytes,
+// initial register values and caller memory may vary with the seed.
+export import self::layout;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+
+namespace C::Store::Dynamic::Bank::Machine::Example::ResizeCall {
+    struct Seen(q: Banks::Grow::Image, c: Banks::Grow::Provider, f: Pointer → u64, old: u64, v, w: View) {
+        done: Grow::Nested::Done(own(q, extra(c)), at(q, f), banks(v.mem, old), thread(v.mem, old), 0, v, w),
+        live: v.gpr.rsi.to_nat() <= 256 → (i: ℕ) → i < old.to_nat()
+            → i < v.gpr.rsi.to_nat()
+            → w.mem(bv(right, 64) + bv(i, 64)) = v.mem(bv(left, 64) + bv(i, 64)),
+        failure: 256 < v.gpr.rsi.to_nat() → Grow::Nested::Outside(Grow::Nested::scratch(sp), w.mem, v.mem)
+            ∧ w.gpr.rax = 0,
+        installed: word(w.mem, q.slot(0)) = q.handler(0) ∧ word(w.mem, v.gpr.rsp) = v.returnTo(),
+    }
+
+    namespace Linked({ lib: Resize::Library::Texts }, { src: Source::Text }, { f: Banks::Grow::External },
+        { r: Banks::Grow::Route }, { q: Banks::Grow::Image }, { c: Banks::Grow::Provider },
+        l: Linked(lib, src, f, r, q, c)) {
+        theorem exercise(
+            seed: View, encode: Pointer → u64, old, n: u64,
+            active: invalid(old) = false, pos: positive(n) = true,
+        ): Eventually(own(q, extra(c)), Seen(q, c, encode, old, begin(q, extra(c), seed, old, n)),
+            begin(q, extra(c), seed, old, n))
+        {
+            let v := begin(q, extra(c), seed, old, n);
+            let a := own(q, extra(c));
+            have start := l.loaded(seed, encode, old, n, active, pos);
+            have ran := l.verified.completed(start, l.layout.sound);
+            Eventually::weaken(own := a,
+                P := Grow::Nested::Done(a, at(q, encode), banks(v.mem, old), thread(v.mem, old), 0, v),
+                Q := Seen(q, c, encode, old, v), v := v, ran, λ _ done =>
+                Seen::mk(done, done.prefix(start), done.refused, done.installed(start)))
+        }
+    }
+}

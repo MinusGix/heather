@@ -1,0 +1,65 @@
+// A closed choice between two independently checked providers.
+// Both prove the same pointwise memory and return contract.
+export import self::clang;
+import x86::Thread::Calls;
+import x86::Thread::Image;
+import x86::Thread::Shows;
+import x86::Thread::Decoded;
+import x86::Thread::Programs::Memcpy;
+import x86::Thread::Programs::RepMovs;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Banks::Grow {
+    inductive Copy {
+        loop,
+        repeated,
+    }
+
+    namespace Copy(c: Copy) {
+        fn code → Code {
+            match c {
+                loop => Memcpy::code,
+                repeated => RepMovs::code,
+            }
+        }
+
+        theorem placed(
+            own: Rights,
+            sound: Rights::Sound(own),
+            at: Linear,
+            held: own.Holds(at, c.code().bytes()),
+        ): Program(own, at, c.code()) {
+            have right: Code::AllRight(c.code()) := match c {
+                loop => Memcpy::right,
+                repeated => RepMovs::right,
+            };
+            CPU::basic(own, sound, at, c.code(), Code::right_with([], c.code(), right), held)
+        }
+
+        theorem lands({ own: Rights }, { pc: Linear }, code: Program(own, pc, c.code())): pc.to_nat() < 2 ^ 47 {
+            match c generalizing (code) {
+                loop => Program::begins(code, ()),
+                repeated => Program::begins(code, ()),
+            }
+        }
+
+        theorem works(
+            { own: Rights }, { pc: Linear },
+            p: Program(own, pc, c.code()),
+            v: View,
+            g: Memcpy::Given(own, v),
+            start: v.rip = pc,
+        ): Eventually(own, Memcpy::Done(v), v) {
+            match c generalizing (p) {
+                loop => Memcpy::works(p, v, g, start),
+                repeated => {
+                    have ran := RepMovs::works(p, v,
+                        ⟨g.call, g.reads, g.writes, g.apart, g.below⟩, start);
+                    Eventually::weaken(own := own, P := RepMovs::Done(v), Q := Memcpy::Done(v), v := v,
+                        ran, λ _ done => Memcpy::Done::mk(done.returned, done.result, done.memory))
+                },
+            }
+        }
+    }
+}
