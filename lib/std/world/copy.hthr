@@ -158,6 +158,33 @@ namespace EachPiece {
         ))(to)
     }
 
+    // What reading a piece never changes survives every exit from
+    // the loop, including an error while writing that piece.
+    theorem keeps_reader<R: Read, W: Write, B>(
+        loop: EachPiece<R, W>, seen: R → B,
+        same: ∀ from: R, seen(R.next(from).snd) = seen(from),
+        from: R, to: W,
+    ): seen(loop.run(from, to).snd.fst) = seen(from) {
+        (Read::induct(
+            λ (from: R) => ∀ to: W, seen(loop.run(from, to).snd.fst) = seen(from),
+            λ from later to => {
+                rw(loop.round(from, to));
+                have kept := same(from);
+                match R.next(from) {
+                    (None, _) => kept,
+                    (Some(piece), _) => match piece {
+                        Err(_) => kept,
+                        Ok(t) => match loop.print(to, t) {
+                            (Err(_), _) => kept,
+                            (Ok(_), to) => later(to).trans(kept),
+                        },
+                    },
+                }
+            },
+            from,
+        ))(to)
+    }
+
     // What `print` never changes, the loop doesn't change either.
     theorem keeps<R: Read, W: Write, B>(
         loop: EachPiece<R, W>, seen: W → B,
@@ -231,4 +258,12 @@ theorem copy_keeps<R: Read, W: Write, B>(
     from: R, to: W,
 ): seen(copy(from, to).snd.snd) = seen(to) {
     copying.keeps(seen, same, from, to)
+}
+
+theorem copy_keeps_reader<R: Read, W: Write, B>(
+    seen: R → B,
+    same: ∀ from: R, seen(R.next(from).snd) = seen(from),
+    from: R, to: W,
+): seen(copy(from, to).snd.fst) = seen(from) {
+    copying.keeps_reader(seen, same, from, to)
 }
