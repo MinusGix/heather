@@ -1,0 +1,95 @@
+// Follow both edges after the provider returns. On the error path
+// stop at the actual linked handler entry. There is no assumption
+// about what the handler then does.
+export import self::after;
+import std::core::option;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Program;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Forward {
+    struct Handle(g: Check, own: Rights, bias: Linear) {
+        loaded: g.error.body.Loaded(own, bias),
+        lands: g.error.e.target(bias).to_nat() < 2^47,
+    }
+
+    struct Failed(g: Check, bias: Linear, v, w, z: View) {
+        target: z.rip = g.error.e.target(bias),
+        call: Returning::Enter(g.error.e, g.error.pc(bias), local(v), w.mem, z),
+    }
+
+    fn Outcome(g: Check, bias: Linear, v, w, z: View) → Sort {
+        (value(w) = 0 ∧ Clean(v, w, z)) ∨ (value(w) ≠ 0 ∧ Failed(g, bias, v, w, z))
+    }
+
+    theorem stable({ v, w, z: View }, { pc: Linear }, u: Unwind(v, w), r: Relay::Reached(w.at(pc), z)): Unwind(v, z) {
+        Unwind::mk({ rw(r.registers); u.sp }, { rw(View::saved, r.registers); u.saved },
+            r.kept.trans(u.kept), r.up.trans(u.up), { rw(r.memory); u.slot })
+    }
+
+    namespace Guard({ g: Check }, { src: Source::Text }, { d: Source::Relay::Definition }, { handler: Source::Text },
+        h: Guard(g, src, d, handler)) {
+        theorem failure_site({ bias: Linear }, { v: View }, here: v.rip = g.main.pc(bias)):
+            v.rip + bv(g.branch.fail(), 64) = g.error.pc(bias) + bv(g.error.e.origin(), 64)
+        {
+            rw(here, Site::pc, Fragment::at, Linear::plus_plus, Linear::plus_plus, h.cold)
+        }
+
+        theorem finish(
+            { own: Rights }, { bias: Linear }, { v, u, w: View },
+            a: Start(g, own, bias, v),
+            call: Called(own, v),
+            err: Handle(g, own, bias),
+            entered: Entered(g, bias, v, u),
+            reply: HasReturned(u, w),
+            safe: w.mem.Agree(u.mem, v.top()),
+        ): Eventually(own, Outcome(g, bias, v, w), w) {
+            let b := g.error.pc(bias);
+            let e := g.error.e;
+            let q := Outcome(g, bias, v, w);
+            have main: Program(own, v.rip, g.main.p.code) := {
+                rw(a.here);
+                h.program.basic(own := own, bias := bias, h.basic, a.sound, a.main)
+            };
+            have error: Program(own, b, g.error.p.code) :=
+                h.code.basic(own := own, bias := bias, h.base, a.sound, err.loaded);
+            have to := h.failure_site(bias := bias, v := v, a.here);
+            have land: (v.rip + bv(g.branch.fail(), 64)).to_nat() < 2^47 := {
+                rw(to);
+                Program::lands(error, g.error.e.origin(), { rw(h.failure.site.at); () })
+            };
+            have resumed: w.rip = v.rip + bv(g.branch.at, 64) := { rw(h.resume); reply.rip.trans(entered.resume) };
+            have frame := entered.unwind(reply, safe);
+            Eventually::then(own := own, P := g.branch.Choice(v.rip, w), Q := q, v := w,
+                g.branch.run(own := own, base := v.rip, lines := g.main.p.code, main, h.compare, w, resumed, land),
+                λ z path => match path {
+                    Inl(ok) => {
+                        let r := ok.right;
+                        have stack := stable(frame, r);
+                        have ret := g.reserve.return_to(own := own, v := v, lines := g.main.p.code, main, h.exit, call,
+                            a.room, z, r.rip, stack);
+                        Eventually::weaken(own := own, P := Clean(v, z), Q := q, v := z, ret, λ t done =>
+                            Inl(⟨ok.left, Clean::mk(done.returned, done.memory.trans(r.memory))⟩))
+                    },
+                    Inr(bad) => {
+                        let r := bad.right;
+                        have stack := stable(frame, r);
+                        have position: z.rip = b + bv(e.origin(), 64) := r.rip.trans(to);
+                        have permission: own.Writes(Range::mk(z.down(), 8)) := { rw(View::down, stack.sp); a.slot };
+                        have here: b = g.error.p.fragment.at(bias) := Refl();
+                        have address: e.relative(b) = e.target(bias) := h.failure.address(bias, here);
+                        have ordinary: e.relative(b).to_nat() < 2^47 := { rw(address); err.lands };
+                        h.failure.site.step(own := own, base := b, error, z, position, permission, ordinary, Q := q,
+                            Inr(⟨bad.left, Failed::mk(address,
+                                Returning::Enter::mk(Refl(), { rw(Reloc::Edge::arrive, View::called, View::pushed, View::down, stack.sp); Refl() },
+                                    { rw(Reloc::Edge::arrive, View::called, View::pushed, View::down, stack.sp, r.memory); Refl() }, stack.up))⟩))
+                    },
+                })
+        }
+    }
+}

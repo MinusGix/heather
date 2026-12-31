@@ -1,0 +1,107 @@
+// Body of a pointer wrapper which checks a provider's status. Each
+// edge has a relocation in the same object. The error call may be
+// in a compiler-generated cold symbol or in the main body.
+export import self::space;
+import std::core::option;
+import std::data::list::list;
+import x86::State::Regs;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Forward {
+    struct Site {
+        body: Reloc::Body,
+        p: Reloc::Piece,
+        e: Reloc::Edge,
+    }
+
+    fn Site::pc(s: Site, bias: Linear) → Linear { s.p.fragment.at(bias) }
+
+    struct Check {
+        main: Site,
+        error: Site,
+        reserve: Reserve,
+        branch: Test,
+        separate: Bool,
+    }
+
+    namespace Check(g: Check) {
+        fn section(name: Source::Text) → Source::Text {
+            if g.separate { name ++ b".cold" } else { name }
+        }
+
+        fn entry(v: View) → View { g.main.e.arrive(v.rip, g.reserve.prepared(v)) }
+    }
+
+    struct Guard(g: Check, src: Source::Text, d: Source::Relay::Definition, handler: Source::Text) {
+        parsed: Source::Relay::read(src) = Some(d),
+        guarded: d.failure = Some(handler),
+        program: Reloc::Whole(g.main.body, d.id, g.main.p),
+        code: Reloc::Whole(g.error.body, g.section(d.id), g.error.p),
+        object: g.error.body.file = g.main.body.file,
+        abi: g.main.body.abi = Target::sysv,
+        other: g.error.body.abi = Target::sysv,
+        basic: g.main.body.features = [],
+        base: g.error.body.features = [],
+        provider: Reloc::Named(g.main.body, g.main.p, g.main.e, d.call),
+        failure: Reloc::Named(g.error.body, g.error.p, g.error.e, handler),
+        first: g.main.p.code.from(0) = [g.reserve.start(), ..g.main.p.code.drop(1)],
+        origin: g.main.e.origin() = g.reserve.start().size(),
+        resume: g.branch.at = g.main.e.next,
+        compare: g.main.p.code.from(g.branch.at) = g.branch.sequence(g.main.p.code.from(g.branch.at).drop(2)),
+        exit: g.main.p.code.from(g.branch.next()) = g.reserve.finish(g.main.p.code.from(g.branch.next()).drop(2)),
+        cold: bv(g.main.p.fragment.pc + g.branch.fail(), 64) = bv(g.error.p.fragment.pc + g.error.e.origin(), 64),
+    }
+
+    struct Start(g: Check, own: Rights, bias: Linear, v: View) {
+        sound: Rights::Sound(own),
+        main: g.main.body.Loaded(own, bias),
+        here: v.rip = g.main.pc(bias),
+        room: g.reserve.Space(own, v),
+        slot: own.Writes(Range::mk(Returning::down(local(v)), 8)),
+        lands: g.main.e.target(bias).to_nat() < 2^47,
+    }
+
+    struct Entered(g: Check, bias: Linear, v, u: View) {
+        pc: u.rip = g.main.e.target(bias),
+        argument: u.gpr.rdi = v.gpr.rdi,
+        resume: u.returnTo() = g.main.e.resume(v.rip),
+        same: Relay::Reached(g.entry(v), u),
+    }
+
+    namespace Guard({ g: Check }, { src: Source::Text }, { d: Source::Relay::Definition }, { handler: Source::Text },
+        h: Guard(g, src, d, handler)) {
+        theorem enter(
+            { own: Rights }, { bias: Linear }, { v: View },
+            a: Start(g, own, bias, v),
+        ): Eventually(own, Entered(g, bias, v), v) {
+            let e := g.main.e;
+            have pg: Program(own, v.rip, g.main.p.code) := {
+                rw(a.here);
+                h.program.basic(own := own, bias := bias, h.basic, a.sound, a.main)
+            };
+            have dest: e.relative(v.rip) = e.target(bias) := h.provider.address(bias, a.here);
+            have land: e.relative(v.rip).to_nat() < 2^47 := { rw(dest); a.lands };
+            let staged := g.reserve.prepared(v);
+            Eventually::then(own := own, P := Relay::Reached(staged), Q := Entered(g, bias, v), v := v,
+                g.reserve.begin(own := own, v := v, pg, h.first, a.room), λ w r => {
+                    have site: w.rip = v.rip + bv(e.origin(), 64) := { rw(h.origin); r.rip };
+                    have mem: w.mem = staged.mem := r.memory;
+                    have regs: w.gpr = staged.gpr := r.registers;
+                    have slot: own.Writes(Range::mk(w.down(), 8)) := { rw(View::down, regs); a.slot };
+                    have same: Relay::Reached(g.entry(v), e.arrive(v.rip, w)) := {
+                        rw(Check::entry, Reloc::Edge::arrive, View::called, View::pushed, View::down);
+                        Relay::Reached::mk(Refl(), { rw(regs); Refl() }, { rw(mem, regs); Refl() }, r.up, r.kept, r.vectors)
+                    };
+                    h.provider.site.step(own := own, base := v.rip, pg, w, site, slot, land, Q := Entered(g, bias, v),
+                        Entered::mk(dest, cong_fn(λ (x: Gprs) => x.rdi, regs),
+                            w.called_returns(e.resume(v.rip), e.relative(v.rip)), same))
+                })
+        }
+    }
+}

@@ -1,0 +1,64 @@
+// Separate the provider's return convention from the one extra
+// memory fact needed here. A returning callee must leave the outer
+// return address intact. Both wrapper writes miss it by construction.
+export import self::guard;
+import examples::c::tactic::frame;
+import std::data::bitvec::ring;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Forward {
+    theorem Reserve::protects(k: Reserve, v: View, back: Linear):
+        k.memory(v).write(8, Returning::down(local(v)), back).Agree(v.mem, v.top())
+    {
+        rw(View::top, local, Returning::down);
+        match k {
+            adjust => by c_frame,
+            push => { rw(Reserve::memory, local, Returning::down); by c_frame },
+        }
+    }
+
+    namespace Entered({ g: Check }, { bias: Linear }, { v, u: View }, r: Entered(g, bias, v, u)) {
+        theorem sp: u.gpr.rsp = Returning::down(local(v)) { rw(r.same.registers); Refl() }
+
+        theorem protects: u.mem.Agree(v.mem, v.top()) {
+            rw(r.same.memory);
+            g.reserve.protects(v, g.main.e.resume(v.rip))
+        }
+
+        theorem unwind({ w: View }, reply: HasReturned(u, w), safe: w.mem.Agree(u.mem, v.top())): Unwind(v, w) {
+            have back: Returning::down(local(v)) + bv(8, 64) = local(v) := {
+                rw(Returning::down, BitVec::add_assoc, BitVec::neg_add, BitVec::add_zero);
+                Refl()
+            };
+            have frame: w.mem.Agree(v.mem, v.top()) := λ a at => safe(a, at).trans(r.protects(a, at));
+            Unwind::mk({ rw(reply.rsp, r.sp); back },
+                { rw(reply.saved, View::saved, r.same.registers); Refl() }, reply.kept.trans(r.same.kept),
+                reply.up, Bytewise::same_word(w.mem, v.mem, 64, 8, v.gpr.rsp, frame))
+        }
+    }
+
+    theorem Guard::called(
+        { g: Check }, { src: Source::Text }, { d: Source::Relay::Definition }, { handler: Source::Text },
+        h: Guard(g, src, d, handler),
+        { own: Rights }, { bias: Linear }, { v, u: View },
+        a: Start(g, own, bias, v),
+        r: Entered(g, bias, v, u),
+        up: v.flags.df = false,
+    ): Called(own, u) {
+        have pg: Program(own, v.rip, g.main.p.code) := {
+            rw(a.here);
+            h.program.basic(own := own, bias := bias, h.basic, a.sound, a.main)
+        };
+        have back: g.main.e.resume(v.rip).to_nat() < 2^47 := {
+            rw(Reloc::Edge::resume, -h.resume);
+            Program::lands(pg, g.branch.at, { rw(h.compare); () })
+        };
+        Called::mk({ rw(View::top, r.sp); λ x at => Inr(a.slot(x, at)) },
+            { rw(r.resume); back }, r.same.up.trans(up))
+    }
+}

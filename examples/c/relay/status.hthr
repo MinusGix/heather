@@ -1,0 +1,93 @@
+// The status of the provider, the source transition and the machine
+// endpoint refer to the same execution. The unconditional entry result
+// is still usable when the service might block forever.
+export import self::exit;
+import std::core::option;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Forward {
+    struct Status<A, S>(q: Source::Relay::Context<A, S>, c: Contract(q), d: Source::Relay::Definition, v, u, w: View) {
+        observation: Reports(q, c, d, Kind::status, w),
+        protects: w.mem.Agree(u.mem, v.top()),
+    }
+
+    struct Trace<A, S>(q: Source::Relay::Context<A, S>, c: Contract(q), src: Source::Text, d: Source::Relay::Definition,
+        handler: Source::Text, g: Check, bias: Linear, v, z: View) {
+        sent: View,
+        received: View,
+        entered: Entered(g, bias, v, sent),
+        returned: HasReturned(sent, received),
+        result: Status(q, c, d, v, sent, received),
+        out: Source::Relay::Exit,
+        source: Source::Relay::Run(q, src, d, result.observation.state, out),
+        status: source.reply = Some(value(received)),
+        outcome: (value(received) = 0 ∧ out = Source::Relay::Exit::normal ∧ Clean(v, received, z))
+            ∨ (value(received) ≠ 0 ∧ out = Source::Relay::Exit::invoke(handler) ∧ Failed(g, bias, v, received, z)),
+    }
+
+    namespace Guard({ g: Check }, { src: Source::Text }, { d: Source::Relay::Definition }, { handler: Source::Text },
+        h: Guard(g, src, d, handler)) {
+        theorem observe<A, S>(
+            { own: Rights }, { bias: Linear }, { v, u, w: View },
+            a: Start(g, own, bias, v),
+            call: Called(own, v),
+            err: Handle(g, own, bias),
+            entered: Entered(g, bias, v, u),
+            reply: HasReturned(u, w),
+            { q: Source::Relay::Context<A, S> }, { c: Contract(q) },
+            state: Status(q, c, d, v, u, w),
+        ): Eventually(own, λ z => Trace(q, c, src, d, handler, g, bias, v, z), w) {
+            let k := value(w);
+            have packet := state.observation.service;
+            Eventually::weaken(own := own, P := Outcome(g, bias, v, w), Q := λ z => Trace(q, c, src, d, handler, g, bias, v, z),
+                v := w, h.finish(a, call, err, entered, reply, state.protects), λ z decision => match decision {
+                    Inl(ok) => {
+                        let out := Source::Relay::Exit::normal;
+                        have next: Source::Relay::Follows(d.failure, Some(k), out) :=
+                            { rw(h.guarded); Inl(⟨ok.left, Refl()⟩) };
+                        Trace::mk(u, w, entered, reply, state, out, Source::Relay::Run::mk(h.parsed, Some(k), packet, next),
+                            Refl(), Inl(⟨ok.left, Refl(), ok.right⟩))
+                    },
+                    Inr(err) => {
+                        let out := Source::Relay::Exit::invoke(handler);
+                        have next: Source::Relay::Follows(d.failure, Some(k), out) :=
+                            { rw(h.guarded); Inr(⟨err.left, Refl()⟩) };
+                        Trace::mk(u, w, entered, reply, state, out, Source::Relay::Run::mk(h.parsed, Some(k), packet, next),
+                            Refl(), Inr(⟨err.left, Refl(), err.right⟩))
+                    },
+                })
+        }
+
+        theorem run<A, S>(
+            { own: Rights }, { bias: Linear }, { v: View },
+            a: Start(g, own, bias, v),
+            call: Called(own, v),
+            err: Handle(g, own, bias),
+            { q: Source::Relay::Context<A, S> }, c: Contract(q),
+            arg: g.main.body.abi.pointer(v) = c.locate(q.arg),
+            accept: (u: View) → Entered(g, bias, v, u) → c.accept(u),
+            provider: Returning::Implements(own, g.main.e.target(bias),
+                λ u => Requires(c, g.main.body.abi, u), λ u w => Status(q, c, d, v, u, w)),
+        ): Eventually(own, λ z => Trace(q, c, src, d, handler, g, bias, v, z), v) {
+            let done := λ (z: View) => Trace(q, c, src, d, handler, g, bias, v, z);
+            let post := λ (u: View) (w: View) => Status(q, c, d, v, u, w);
+            Eventually::then(own := own, P := Entered(g, bias, v), Q := done, v := v, h.enter(a), λ u r => {
+                have pass: g.main.body.abi.pointer(u) = c.locate(q.arg) := {
+                    rw(h.abi);
+                    rw(h.abi) in arg;
+                    r.argument.trans(arg)
+                };
+                have ready: Requires(c, g.main.body.abi, u) := ⟨pass, accept(u, r)⟩;
+                Eventually::then(own := own, P := Returning::Reply(post, u), Q := done, v := u,
+                    provider(u, r.pc, h.called(a, r, call.up), ready), λ w response =>
+                    h.observe(a, call, err, r, response.back, response.outcome))
+            })
+        }
+    }
+}
