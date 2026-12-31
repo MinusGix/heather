@@ -1,0 +1,78 @@
+// Both the call and its target are measured from the executable.
+// Prove their relationship for any common load bias. The image map,
+// the two file offsets and the choice of the call site are external.
+export import self::client;
+export import examples::c::relay::program;
+import std::core::result;
+import std::data::list::list;
+import std::data::list::window;
+import x86::Thread::Calls;
+import x86::Thread::Fetch;
+import x86::Thread::Follow;
+import x86::Thread::Image;
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Strings {
+    struct Site {
+        pc: ℕ,
+        dest: ℕ,
+        rel: ℕ,
+        instruction: List<Byte>,
+        bytes: List<Byte>,
+    }
+
+    fn Site::to(s: Site, v: View) → Linear { back(v) + bv(s.rel, 64) }
+
+    struct Linked(t: Target, f: Form, x: Source::Strings::Input, file: List<Byte>, features: List<Feature>, s: Site) {
+        callee: Member(t, f, x, file, features),
+        decoded: AsmLine::Right(Relay::call(s.rel)),
+        branch: bv(s.pc + (5 + s.rel), 64) = bv(s.dest, 64),
+        site: s.instruction = Relay::call(s.rel).bytes,
+        body: s.bytes = f.code(t).bytes(),
+    }
+
+    struct Loaded(t: Target, k: Client(t), s: Site, bias: Linear) {
+        at: k.v.rip = bias + bv(s.pc, 64),
+        instruction: k.own.Holds(k.v.rip, s.instruction),
+        body: k.own.Holds(bias + bv(s.dest, 64), s.bytes),
+        low: (bias + bv(s.dest, 64)).to_nat() < 2 ^ 47,
+    }
+
+    namespace Linked(
+        { t: Target }, { f: Form }, { x: Source::Strings::Input }, { file: List<Byte> },
+        { features: List<Feature> }, { s: Site }, link: Linked(t, f, x, file, features, s),
+    ) {
+        theorem call(
+            k: Client(t), bias: Linear,
+            sound: Rights::Sound(k.own), cpu: CPU::Supports(features, k.own),
+            ready: Loaded(t, k, s, bias),
+            value: u64, out: Store::Cells,
+            source: k.c.From(x, Ok((value, out))),
+            rights: k.entry(s.to(k.v)).Permitted(),
+        ): Eventually(k.own, k.Post(x, s.to(k.v), value, out), k.v) {
+            let q := k.entry(s.to(k.v));
+            have dest: s.to(k.v) = bias + bv(s.dest, 64) := {
+                rw(Site::to, back, ready.at, Linear::plus_plus, Linear::plus_plus, link.branch);
+                Refl()
+            };
+            have here: AsmLine::Here(k.own, k.v, Relay::call(s.rel)) :=
+                AsmLine::Here::mk(link.decoded, { rw(-link.site); ready.instruction });
+            have code: k.own.Holds(s.to(k.v), f.code(t).bytes()) := { rw(dest, -link.body); ready.body };
+            have held: link.callee.Loaded(k.own, s.to(k.v)) := {
+                rw(Member::Loaded, -link.callee.function.contents.right);
+                code
+            };
+            have run := link.callee.follows(q, sound, cpu, held, value, out, source, rights);
+            let post := k.Post(x, s.to(k.v), value, out);
+            have finish := Eventually::weaken(own := k.own, P := q.Agrees(x, value, out), Q := post, v := q.v, run,
+                k.resume(x, s.to(k.v), value, out, rights));
+            have low: s.to(k.v).to_nat() < 2 ^ 47 := { rw(dest); ready.low };
+            have push := Rights::writing(own := k.own, k.v.down(), 8, k.stack);
+            AsmLine::step(own := k.own, sound, Q := post, k.v, Relay::call(s.rel), here,
+                λ _ => ((push, (low, ())), finish))
+        }
+    }
+}

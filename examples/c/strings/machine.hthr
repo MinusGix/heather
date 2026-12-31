@@ -1,0 +1,42 @@
+// The checked call can also be used inside a whole-system run.
+// Undisturbed supplies the environment, progress and isolation premises.
+export import self::link;
+import std::core::result;
+import x86::Base::Lts;
+import x86::Base::Table;
+import x86::Config::Config;
+import x86::Isa;
+import x86::Machine::Machine;
+import x86::Machine::Processor;
+import x86::Thread::Assumptions;
+import x86::Thread::Inside;
+import x86::Thread::Shows;
+import x86::Thread::Theorem;
+import x86::Thread::Theorem::{ Arrives };
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Strings::Linked(
+    { t: Target }, { f: Form }, { x: Source::Strings::Input }, { file: List<Byte> },
+    { features: List<Feature> }, { s: Site }, link: Linked(t, f, x, file, features, s),
+) {
+    theorem on_machine(
+        { n: ℕ }, { cfg: Config(n) }, { all: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) },
+        { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { time: ℕ }, k: Client(t), bias: Linear,
+        sub: Rights::Within(k.own, all),
+        at: Stands(n, cfg, all, run, calm, time, k.v),
+        sound: Rights::Sound(k.own), cpu: CPU::Supports(features, k.own),
+        ready: Loaded(t, k, s, bias),
+        value: u64, out: Store::Cells,
+        source: k.c.From(x, Ok((value, out))),
+        rights: k.entry(s.to(k.v)).Permitted(),
+    ): Arrives(n, cfg, all, run, calm,
+        Eventually::Keeping(k.own, k.v.mem, k.Post(x, s.to(k.v), value, out)), time)
+    {
+        let post := k.Post(x, s.to(k.v), value, out);
+        have proof := link.call(k, bias, sound, cpu, ready, value, out, source, rights);
+        one_thread(cfg, all, run, calm, Eventually::Keeping(k.own, k.v.mem, post), time,
+            at.home, k.v, at.runs, at.ready, at.shows,
+            Eventually::inside(own := k.own, all := all, sub, Q := post, v := k.v, proof))
+    }
+}

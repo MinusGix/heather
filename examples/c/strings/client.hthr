@@ -1,0 +1,76 @@
+// Begin immediately before the near call. Its push may overwrite
+// unowned stack data, but no live C cell supplied to the function.
+export import self::member;
+import std::core::result;
+import x86::Thread::Calls;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Strings {
+    fn back(v: View) → Linear { v.rip + bv(5, 64) }
+
+    fn slot(v: View) → Range { Range::mk(v.down(), 8) }
+
+    struct Client(t: Target) {
+        own: Rights,
+        v: View,
+        c: Store::StringCopy::Call,
+        layout: Transfer::Layout(c.space),
+        dst: layout.address(c.dst, Transfer::job(t, v).to),
+        src: layout.address(c.src, Transfer::job(t, v).from),
+        count: Transfer::job(t, v).n = c.n,
+        init: layout.Represents(c.before, v.mem),
+        free: (a: Store::Address) → Transfer::Live(c.space, a) → ¬slot(v).Has(layout.at(a)),
+        stack: own.Writes(slot(v)),
+        lands: back(v).to_nat() < 2 ^ 47,
+        up: v.flags.df = false,
+    }
+
+    theorem arguments(t: Target, v: View, pc: Linear): Transfer::job(t, v.called(back(v), pc)) = Transfer::job(t, v) {
+        match t {
+            sysv => Refl(),
+            windows => Refl(),
+        }
+    }
+
+    theorem pushed(v: View, a: Linear, untouched: ¬slot(v).Has(a)): v.mem.write(8, v.down(), back(v))(a) = v.mem(a) {
+        Bytewise::write_out(v.mem, 8, v.down(), back(v), a, Decide::bit_of_not(Nat::le_decide, untouched))
+    }
+
+    namespace Client({ t: Target }, k: Client(t)) {
+        fn entry(pc: Linear) → Input(t) {
+            Input::mk(k.own, k.v.called(back(k.v), pc), k.c, k.layout,
+                k.v.calls(own := k.own, back(k.v), pc, k.stack, k.lands, k.up),
+                { rw(arguments); k.dst }, { rw(arguments); k.src }, { rw(arguments); k.count },
+                λ a live x at => pushed(k.v, k.layout.at(a), k.free(a, live)).trans(k.init(a, live, x, at)))
+        }
+
+        fn Post(x: Source::Strings::Input, pc: Linear, value: u64, out: Store::Cells, w: View) → Sort {
+            let q := k.entry(pc);
+            Resumed(k.v, back(k.v), w)
+                ∧ w.mem.word(64, 8, k.v.down()) = back(k.v)
+                ∧ ∃ why: Store::StringCopy::Stop, Store::StringCopy::Trace(k.c, why, out)
+                    ∧ value = why.value(error(t))
+                    ∧ Output(t, q, why.extent(k.c.n), value, out, w)
+                    ∧ k.c.From(x, Ok((w.gpr.rax, out)))
+                    ∧ (a: Linear) → ¬slot(k.v).Has(a)
+                        → ¬q.written(why.extent(k.c.n)).Has(a)
+                        → w.mem(a) = k.v.mem(a)
+        }
+
+        theorem resume(
+            x: Source::Strings::Input, pc: Linear, value: u64, out: Store::Cells,
+            rights: k.entry(pc).Permitted(),
+            w: View,
+            agreed: k.entry(pc).Agrees(x, value, out, w),
+        ): k.Post(x, pc, value, out, w) {
+            have ⟨why, trace, reason, done, read⟩ := agreed;
+            have resumed := k.v.resumes(back(k.v), pc, w, done.returned);
+            have b := rights(why, out, trace);
+            have stack: w.mem.word(64, 8, k.v.down()) = back(k.v) :=
+                Bytewise::same_word(w.mem, k.entry(pc).v.mem, 64, 8, k.v.down(),
+                    λ a at => done.frame(a, b.apart(a, at))).trans(k.v.called_returns(back(k.v), pc));
+            ⟨resumed, stack, why, trace, reason, done, read,
+                λ a free outside => done.frame(a, outside).trans(pushed(k.v, a, free))⟩
+        }
+    }
+}

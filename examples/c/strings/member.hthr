@@ -1,0 +1,42 @@
+// The parsed name is also the name selected in this archive member.
+// A proof of behavior can be reused for a different file only after
+// checking the new symbol, byte interval and processor decodes.
+export import self::refine;
+export import examples::c::object::lift;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+import std::data::list::window;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Strings {
+    struct Member(t: Target, f: Form, x: Source::Strings::Input, file: List<Byte>, features: List<Feature>) {
+        site: Lift::Site,
+        offset: ℕ,
+        parsed: x.read() = Some(Source::Strings::program(error(t))),
+        function: Lift::Checked(t, file, x.name, site, offset, features, f.code(t)),
+    }
+
+    namespace Member(
+        { t: Target }, { f: Form }, { x: Source::Strings::Input }, { file: List<Byte> }, { features: List<Feature> },
+        cert: Member(t, f, x, file, features),
+    ) {
+        fn Loaded(own: Rights, pc: Linear) → Sort {
+            own.Holds(pc, file.drop(cert.offset).take(f.code(t).bytes().len()))
+        }
+
+        theorem follows(
+            q: Input(t),
+            sound: Rights::Sound(q.own), cpu: CPU::Supports(features, q.own), loaded: cert.Loaded(q.own, q.v.rip),
+            value: u64, out: Store::Cells,
+            source: q.c.From(x, Ok((value, out))),
+            rights: q.Permitted(),
+        ): Eventually(q.own, q.Agrees(x, value, out), q.v) {
+            have program := cert.function.program(own := q.own, base := q.v.rip, sound, cpu, loaded);
+            q.refines(f, program, x, cert.parsed, value, out, source, rights)
+        }
+    }
+}
