@@ -1,0 +1,81 @@
+// A narrow AMD64 COFF link certificate. An input text section has
+// two named functions. REL32 can refer to the read-only section, the
+// first function or the start of the text section. Reject auxiliary
+// symbol records, COMDAT selection and extended relocation counts.
+export import examples::c::object::directory;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::window;
+import std::data::list::equal;
+import std::word;
+
+namespace C::Object::Rel32 {
+    struct Data {
+        index: ℕ,
+        start: ℕ,
+        size: ℕ,
+        rel: ℕ,
+        count: ℕ,
+    }
+
+    fn read_data(file: List<u8>, t: Tables, i: ℕ) → Option<Data> {
+        let header <- Bytes::read_row(Coff::header)(file);
+        let (_, count, _, _, _, _, _, _) := header.fst;
+        <- Option::guard((0 < i) && (i <= count) && ! (i == t.index));
+        let rows <- Bytes::read_rows(Coff::section, count)(header.snd);
+        let (name, _, address, size, pos, rel, _, n, _, flags, _) <- rows.get(i - 1);
+        <- Option::guard((name == 0x61746164722e) && (address == 0) && (flags / 0x20000000 == 2)
+            && (flags % 0x10000 == 0x40) && ((flags / 0x1000000) % 2 == 0));
+        <- Option::guard((t.text + t.size <= pos) && (pos + size <= rel) && (rel + 10 * n <= t.syms));
+        <- Option::guard((t.changes == 0) || ((t.rel + 10 * t.changes <= rel)
+            && ((t.rel + 10 * t.changes <= pos) || (pos + size <= t.rel))));
+        Some(Data::mk(i, pos, size, rel, n))
+    }
+
+    fn primary(rows: List<Bytes::Row(Coff::symbol)>, i, skip: ℕ) → Option<Bytes::Row(Coff::symbol)> {
+        match rows generalizing (i, skip) {
+            [] => None,
+            [row, .._] with (rest) => match i {
+                0 => if skip == 0 { Some(row) } else { None },
+                n + 1 => match skip {
+                    0 => {
+                        let (_, _, _, _, _, _, aux, _) := row;
+                        rest(n, aux)
+                    },
+                    m + 1 => rest(n, m),
+                },
+            },
+        }
+    }
+
+    // These are proposed link addresses and symbol numbers. Matching
+    // the file verifies the references that can affect the two bodies.
+    struct Placement {
+        text: ℕ,
+        data: ℕ,
+        main: ℕ,
+        writer: ℕ,
+        code_symbol: ℕ,
+        data_symbol: ℕ,
+        export_symbol: ℕ,
+        prefix: ℕ,
+    }
+
+    fn labels(file, name: List<u8>, t: Tables, d: Data, p: Placement) → Option<Bool> {
+        let rows <- Bytes::read_rows(Coff::symbol, t.count)(file.drop(t.syms));
+        let text <- primary(rows, p.code_symbol, 0);
+        let data <- primary(rows, p.data_symbol, 0);
+        let (a, b, c, ic, kc, sc, ac, _) := text;
+        let (e, f, g, id, kd, sd, ad, _) := data;
+        <- Option::guard((a == 0x7865742e) && (b == 0x74) && (c == 0)
+            && (ic == t.index) && (kc == 0) && (sc == 3) && (ac == 1));
+        <- Option::guard((e == 0x6164722e) && (f == 0x6174) && (g == 0)
+            && (id == d.index) && (kd == 0) && (sd == 3) && (ad == 1));
+        let (x, y, offset, index, kind, storage, _, _) <- primary(rows, p.export_symbol, 0);
+        let strings <- file.slice(t.names, t.limit);
+        let label <- Coff::symbol_name(x, y, strings);
+        Some((label == name) && (offset == p.main) && (index == t.index)
+            && (kind == 0x20) && (storage == 2))
+    }
+}

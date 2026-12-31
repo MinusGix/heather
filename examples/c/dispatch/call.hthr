@@ -1,0 +1,69 @@
+// A near call at a measured site in the client. Both functions have
+// an int → int interface. The table loads use the state after the
+// return address is pushed, including its exact memory contents.
+export import self::split;
+export import examples::c::scalar::site;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Fetch;
+import x86::Thread::Follow;
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Dispatch {
+    struct Linked(file: List<u8>, s: Source::Dispatch::SourceFile, p: Source::Dispatch::Program,
+        i: Pair, f: Function, q: Scalar::Site) {
+        certified: Rel32::Checked(file, s, p, i),
+        decoded: AsmLine::Right(Relay::call(q.rel)),
+        branch: bv(q.pc + (5 + q.rel), 64) = bv(q.dest, 64),
+        site: q.instruction = Relay::call(q.rel).bytes,
+        target: q.dest = i.body(f).pc,
+        body: q.bytes = i.body(f).bytes,
+    }
+
+    struct Back(s: Source::Dispatch::SourceFile, f: Function, v, w: View) {
+        control: Resumed(v, Scalar::back(v), w),
+        memory: w.mem = v.mem.write(8, v.down(), Scalar::back(v)),
+        vectors: w.vec = v.vec,
+        extra: Frame::additional(Target::windows, v, w),
+        result: read_result(s, f, argument(v)) = Some(accumulator(w)),
+    }
+
+    fn pushed(v: View) → Bytewise { v.mem.write(8, v.down(), Scalar::back(v)) }
+
+    namespace Linked({ file: List<u8> }, { s: Source::Dispatch::SourceFile }, { p: Source::Dispatch::Program },
+        { i: Pair }, { f: Function }, { q: Scalar::Site }, site: Linked(file, s, p, i, f, q)) {
+        theorem call(
+            own: Rights, bias: Linear, v: View,
+            sound: Rights::Sound(own),
+            ready: Scalar::Ready(own, bias, v, q),
+            code: PresentCode(i, own, bias),
+            data: Loaded(own, pushed(v), i.main.at(bias), i.regions),
+        ): Eventually(own, Back(s, f, v), v) {
+            let to := Scalar::to(v, q);
+            let back := Scalar::back(v);
+            let enter := v.called(back, to);
+            have dest: Scalar::to(v, q) = bias + bv(q.dest, 64) := {
+                rw(Scalar::to, Scalar::back, ready.at, Linear::plus_plus, Linear::plus_plus, site.branch);
+                Refl()
+            };
+            have at: enter.rip = i.body(f).at(bias) := { rw(Body::at, -site.target); dest };
+            have here: AsmLine::Here(own, v, Relay::call(q.rel)) :=
+                AsmLine::Here::mk(site.decoded, { rw(-site.site); ready.instruction });
+            have room := View::calls(own := own, v, back, to, ready.stack, ready.lands, ready.up);
+            have ran := site.certified.proof.implements(own, enter, bias, f, sound, code, data, room, at);
+            have done := Eventually::weaken(own := own, P := Answer(s, f, enter),
+                Q := Back(s, f, v), v := enter, ran, λ w answer => {
+                    have resumed := v.resumes(back, to, w, answer.frame.back);
+                    Back::mk(resumed, answer.frame.memory, answer.frame.vectors, answer.frame.extra, answer.result)
+                });
+            have low: Scalar::to(v, q).to_nat() < 2 ^ 47 := { rw(dest); ready.low };
+            have push := Rights::writing(own := own, v.down(), 8, ready.stack);
+            AsmLine::step(own := own, sound, Q := Back(s, f, v), v, Relay::call(q.rel), here, λ _ =>
+                ((push, (low, ())), done))
+        }
+    }
+}

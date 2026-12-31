@@ -1,0 +1,104 @@
+// Non-vacuity at the actual link addresses. For every input, exhibit
+// a starting view with that RCX and prove the return from the CALL.
+// No table, permission or separation premise is left to a user.
+export import self::mapping;
+import std::core::option;
+import std::data::list::hlist;
+import std::data::list::list;
+import std::data::bitvec::ring;
+import std::tactic::bv_decide;
+import x86::Thread::Image;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Fetch;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Dispatch::Map {
+    namespace Layout({ image: Image }, { i: Pair }, l: Layout(image, i)) {
+        theorem stored(
+            q: Scalar::Site, seed: View, x: u32, r: Region,
+            mem: PartOf(image, i.main.pc, r),
+        ): Stored(own(image, i), pushed(start(image, q, seed, x)), i.main.at(0), r) {
+            match r {
+                mask(_) => (),
+                array(g) => {
+                    have here := l.present(q, seed, x, data(i.main.pc, g), mem);
+                    have ok := resident(own(image, i), pushed(start(image, q, seed, x)),
+                        g.words, bv(i.main.pc + g.table, 64), here);
+                    have sum: bv(i.main.pc + g.table, 64) = i.main.at(0) + bv(g.table, 64) := {
+                        rw(Body::at, BitVec::zero_add);
+                        BitVec::of_nat_add(64, i.main.pc, g.table)
+                    };
+                    rw(sum) in ok;
+                    ok
+                },
+            }
+        }
+
+        theorem all(q: Scalar::Site, seed: View, x: u32, rs: List<Region>):
+            HList(PartOf(image, i.main.pc), rs)
+                → Loaded(own(image, i), pushed(start(image, q, seed, x)), i.main.at(0), rs)
+        {
+            match rs {
+                [] => λ _ => (),
+                [r, .._] with (ih) => λ parts => (l.stored(q, seed, x, r, parts.fst), ih(parts.snd)),
+            }
+        }
+    }
+
+    struct Placed(image: Image, q: Scalar::Site) {
+        client: Mem(site(q), image.parts),
+        dest: bv(q.dest, 64).to_nat() < 2 ^ 47,
+        next: (bv(q.pc, 64) + bv(5, 64)).to_nat() < 2 ^ 47,
+    }
+
+    theorem for_body(
+        i: Pair, f: Function, own: Rights,
+        placed: PresentCode(i, own, 0),
+    ): own.Holds(i.body(f).at(0), i.body(f).bytes) {
+        match f {
+            general => placed.main.held,
+            write => placed.caller.held,
+        }
+    }
+
+    theorem prepared(
+        { image: Image }, { i: Pair }, { q: Scalar::Site },
+        l: Layout(image, i),
+        p: Placed(image, q),
+        f: Function,
+        at: q.dest = i.body(f).pc,
+        body: q.bytes = i.body(f).bytes,
+        seed: View, x: u32,
+    ): Scalar::Ready(own(image, i), 0, start(image, q, seed, x), q) {
+        have instruction := image.runs(stack, i.main.features, l.order, l.apart, site(q), p.client, Refl());
+        have stack_room: own(image, i).Writes(Range::mk(bv(below, 64), 8)) :=
+            λ a h => image.stack_writes(stack, i.main.features, a, push(a, h));
+        Scalar::Ready::mk(BitVec::zero_add(bv(q.pc, 64)).symm, instruction,
+            { rw(at, body); for_body(i, f, _, l.code) }, stack_room, { rw(BitVec::zero_add); p.dest },
+            p.next, Refl())
+    }
+
+    fn Test(s: Source::Dispatch::SourceFile, image: Image, i: Pair, f: Function, q: Scalar::Site) → Sort(1) {
+        (seed: View) → (x: u32) → argument(start(image, q, seed, x)) = x
+            ∧ Eventually(own(image, i), Back(s, f, start(image, q, seed, x)), start(image, q, seed, x))
+    }
+
+    theorem input(image: Image, q: Scalar::Site, seed: View, x: u32): argument(start(image, q, seed, x)) = x {
+        by bv_decide
+    }
+
+    theorem exercise(
+        { file: List<u8> }, { s: Source::Dispatch::SourceFile }, { p: Source::Dispatch::Program }, { i: Pair },
+        { f: Function }, { q: Scalar::Site }, { image: Image },
+        link: Linked(file, s, p, i, f, q),
+        l: Layout(image, i),
+        site: Placed(image, q),
+    ): Test(s, image, i, f, q) {
+        λ seed x =>
+            ⟨input(image, q, seed, x), link.call(own(image, i), 0, start(image, q, seed, x), l.sound,
+                prepared(l, site, f, link.target, link.body, seed, x), l.code, l.all(q, seed, x, i.regions, l.tables))⟩
+    }
+}

@@ -1,0 +1,74 @@
+// Clients of separately built implementations use one parsed program.
+// The observed high register bits and the link addresses can differ.
+export import self::exercise;
+import std::core::option;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Rules;
+
+namespace C::Object::Dispatch {
+    fn SameSource(s, u: Source::Dispatch::SourceFile) → Sort {
+        (f: Function) → (x: u32) → read_result(s, f, x) = read_result(u, f, x)
+    }
+
+    theorem same_source(
+        { s, u: Source::Dispatch::SourceFile }, { p: Source::Dispatch::Program }, { i, j: Pair },
+        a: Proof(s, p, i),
+        b: Proof(u, p, j),
+    ): SameSource(s, u) {
+        λ f x => { rw(read_result, a.parsed, b.parsed); Refl() }
+    }
+
+    theorem same_integer(
+        { s, u: Source::Dispatch::SourceFile }, { f: Function }, { v, w, v2, w2: View },
+        shared: SameSource(s, u),
+        same: argument(v) = argument(v2),
+        first: Back(s, f, v, w),
+        second: Back(u, f, v2, w2),
+    ): accumulator(w) = accumulator(w2) {
+        have a := first.result;
+        rw(shared(f, argument(v)), same) in a;
+        Option::some_inj(a.symm.trans(second.result))
+    }
+
+    struct ResultOf(s: Source::Dispatch::SourceFile, f: Function, x: u32, v, w: View) {
+        call: Back(s, f, v, w),
+        input: argument(v) = x,
+    }
+
+    namespace Map {
+        fn Reaches(
+            s: Source::Dispatch::SourceFile,
+            image: Image,
+            i: Pair,
+            f: Function,
+            q: Scalar::Site,
+            seed: View,
+            x: u32,
+        ) → Sort(1) {
+            let v := start(image, q, seed, x);
+            Eventually(own(image, i), ResultOf(s, f, x, v), v)
+        }
+
+        theorem reaches(
+            { s: Source::Dispatch::SourceFile }, { image: Image }, { i: Pair }, { f: Function }, { q: Scalar::Site },
+            test: Test(s, image, i, f, q),
+            seed: View, x: u32,
+        ): Reaches(s, image, i, f, q, seed, x) {
+            let v := start(image, q, seed, x);
+            have stage := test(seed, x);
+            Eventually::weaken(own := own(image, i), P := Back(s, f, v), Q := ResultOf(s, f, x, v), v := v,
+                stage.right, λ _ result => ResultOf::mk(result, stage.left))
+        }
+    }
+
+    theorem equal(
+        { s, u: Source::Dispatch::SourceFile }, { f: Function }, { x: u32 }, { v, w, v2, w2: View },
+        shared: SameSource(s, u),
+        a: ResultOf(s, f, x, v, w),
+        b: ResultOf(u, f, x, v2, w2),
+    ): accumulator(w) = accumulator(w2) {
+        same_integer(shared, a.input.trans(b.input.symm), a.call, b.call)
+    }
+}

@@ -1,0 +1,75 @@
+// Recover an unresolved CALL rel32 in a separate caller object.
+// Follow the section that defines main. GCC puts it in a long-named
+// startup section while Clang also places other code in that section.
+export import self::call;
+import std::word;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::window;
+import std::data::list::equal;
+
+namespace C::Object::Rel32 {
+    // Require exactly one relocation that touches this instruction.
+    fn field(changes: List<Bytes::Row(Coff::relocation)>, size, pos: ℕ) → Option<ℕ> {
+        <- Option::guard(changes.all(λ row => {
+            let (at, _, kind, _) := row;
+            (kind == 4) && (at + 4 <= size)
+        }));
+        let hits := changes.fold_filter(λ row => (pos < row.fst + 4) && (row.fst < pos + 5));
+        let (at, sym, _, _) <- Symbol::single(hits);
+        <- Option::guard(at == pos + 1);
+        Some(sym)
+    }
+
+    fn request(file: List<u8>, pos: ℕ) → Option<List<u8>> {
+        let header <- Bytes::read_row(Coff::header)(file);
+        let (machine, count, _, tab, n, optional, _, _) := header.fst;
+        let end := 20 + count * 40;
+        <- Option::guard((machine == 0x8664) && (optional == 0) && (count < 0x8000) && (end <= tab));
+        let sections <- Bytes::read_rows(Coff::section, count)(header.snd);
+        let pool := tab + n * 18;
+        let len <- Bytes::read_le(4)(file.drop(pool));
+        <- Option::guard(4 <= len.fst);
+        let strings <- file.slice(pool, len.fst);
+        let symbols <- Bytes::read_rows(Coff::symbol, n)(file.drop(tab));
+        let found <- Coff::external(symbols, strings, b"main", 0);
+        let entry <- Coff::unique(found);
+        <- Option::guard((0 < entry.index) && (entry.start == 0));
+        let section <- sections.get(entry.index - 1);
+        let (_, _, addr, size, offset, rel, _, records, _, flags, _) := section;
+        <- Option::guard((addr == 0) && (pos + 5 <= size)
+                && (end <= offset) && (offset + size <= rel) && (rel + 10 * records <= tab)
+            && (flags / 0x20000000 == 3) && (flags % 0x10000 == 32) && ((flags / 0x1000000) % 2 == 0));
+        let code <- file.slice(offset + pos, 5);
+        <- Option::guard(code == [232, 0, 0, 0, 0]);
+        let changes <- Bytes::read_rows(Coff::relocation, records)(file.drop(rel));
+        let i <- field(changes, size, pos);
+        let (a, b, value, sec, kind, storage, aux, _) <- primary(symbols, i, 0);
+        // For undefined externals Clang uses IMAGE_SYM_TYPE_NULL,
+        // GCC IMAGE_SYM_DTYPE_FUNCTION. Neither encodes the C type.
+        // The lookup is at an E8, never an arbitrary reference.
+        <- Option::guard((sec == 0) && (value == 0) && ((kind == 0) || (kind == 0x20))
+            && (storage == 2) && (aux == 0));
+        Coff::symbol_name(a, b, strings)
+    }
+
+    fn callee(p: Source::Dispatch::Program, f: Dispatch::Function) → List<u8> {
+        match f {
+            general => p.main.id,
+            write => p.caller.id,
+        }
+    }
+
+    fn relocated(pc, dest: ℕ) → Option<List<u8>> {
+        let field <- patch(pc + 1, dest, 0);
+        Some([232, ..field])
+    }
+
+    struct Bound(file: List<u8>, main, pos: ℕ, p: Source::Dispatch::Program,
+        f: Dispatch::Function, q: Scalar::Site) {
+        address: q.pc = main + pos,
+        symbol: request(file, pos) = Some(callee(p, f)),
+        bytes: relocated(q.pc, q.dest) = Some(q.instruction),
+    }
+}

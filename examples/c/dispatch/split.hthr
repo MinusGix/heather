@@ -1,0 +1,43 @@
+// Check long runs of consecutive REL32 records in smaller pieces.
+// Each step advances the relocation site by exactly four bytes.
+export import self::relocations;
+import std::core::option;
+import std::core::bool;
+import std::num::nat;
+import std::data::list::list;
+import std::data::bytes;
+
+namespace C::Object::Rel32 {
+    theorem append(
+        text: ℕ, head, tail: List<u32>, left, right: List<Bytes::Row([4])>, at: ℕ,
+        a: inline(text, head, at, left) = true,
+        b: inline(text, tail, at + 4 * head.len(), right) = true,
+    ): inline(text, head ++ tail, at, left ++ right) = true {
+        match head generalizing (left, at, a, b) {
+            [] => match left generalizing (a) {
+                [] => {
+                    have same: at + 4 * ([]: List<u32>).len() = at := by omega;
+                    rw(same) in b;
+                    b
+                },
+                [_, .._] => false_elim(impossible_ft(a)),
+            },
+            [word, ..rest] with (ih) => match left generalizing (a) {
+                [] => false_elim(impossible_ft(a)),
+                [old, ..more] => {
+                    have flags := Bool::and_true_parts(reaches(at, text, bv(old.fst, 32), word),
+                        inline(text, rest, at + 4, more), a);
+                    have advance: at + 4 * [word, ..rest].len() = at + 4 + 4 * rest.len() := { rw(len_cons); by omega };
+                    rw(advance) in b;
+                    have next := ih(more, at + 4, flags.right, b);
+                    have both: (reaches(at, text, bv(old.fst, 32), word)
+                        && inline(text, rest ++ tail, at + 4, more ++ right)) = true := {
+                        rw(flags.left, next);
+                        Refl()
+                    };
+                    both
+                },
+            },
+        }
+    }
+}

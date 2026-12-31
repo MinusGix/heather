@@ -1,0 +1,66 @@
+// COFF REL32 has an inline addend. The patched value is relative
+// to the end of its four-byte field. Check signed 32-bit reach in
+// the common linked address space, even when a field is negative.
+export import self::coff;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::window;
+import std::word;
+import x86::Base::Bits;
+
+namespace C::Object::Rel32 {
+    fn reaches(src, dest: ℕ, addend, word: u32) → Bool {
+        beq(bv(src + 4, 64) + Bits::sext(64, word), bv(dest, 64) + Bits::sext(64, addend))
+    }
+
+    fn target(p: Placement, sym: ℕ) → Option<ℕ> {
+        if sym == p.code_symbol { Some(p.text) } else { if sym == p.data_symbol { Some(p.data) } else { if sym == p.export_symbol { Some(p.text + p.main) } else { None } } }
+    }
+
+    fn patch(src, dest, addend: ℕ) → Option<List<u8>> {
+        let s := bv(addend, 32);
+        let word := (bv(dest, 32) + s) - bv(src + 4, 32);
+        <- Option::guard(reaches(src, dest, s, word));
+        Some(Bits::toBytes(word))
+    }
+
+    // Skip only full fields outside the selected span. Inside it,
+    // require monotonically increasing, disjoint patches.
+    fn apply(
+        p: Placement,
+        start: ℕ,
+        raw: List<u8>,
+        changes: List<Bytes::Row(Coff::relocation)>,
+    ) → ℕ → Option<List<u8>> {
+        match changes {
+            [] => λ cursor => Some(raw.drop(cursor)),
+            [h, .._] with (rest) => λ cursor => {
+                let (at, sym, _, _) := h;
+                if at + 4 <= start || start + raw.len() <= at {
+                    rest(cursor)
+                } else {
+                    <- Option::guard((start + cursor <= at) && (at + 4 <= start + raw.len()));
+                    let pos := at - start;
+                    let unchanged <- raw.slice(cursor, pos - cursor);
+                    let old <- Bytes::read_le(4)(raw.drop(pos));
+                    let dest <- target(p, sym);
+                    let bytes <- patch(p.text + at, dest, old.fst);
+                    let tail <- rest(pos + 4);
+                    Some(unchanged ++ bytes ++ tail)
+                }
+            },
+        }
+    }
+
+    fn patched(file: List<u8>, t: Tables, p: Placement, start, size: ℕ) → Option<List<u8>> {
+        let changes <- Bytes::read_rows(Coff::relocation, t.changes)(file.drop(t.rel));
+        <- Option::guard(changes.all(λ row => {
+            let (at, index, kind, _) := row;
+            (kind == 4) && (index < t.count) && (at + 4 <= t.size)
+        }));
+        <- Option::guard((0 < size) && (start + size <= t.size));
+        let raw <- file.slice(t.text + start, size);
+        apply(p, start, raw, changes, 0)
+    }
+}

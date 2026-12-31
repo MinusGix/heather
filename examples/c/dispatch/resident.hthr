@@ -1,0 +1,94 @@
+// Recover the word-by-word load condition from a single contiguous
+// byte range at its actual virtual address.
+export import self::words;
+import std::core::option;
+import std::num::nat;
+import std::tactic::bv_decide;
+import std::data::list::list;
+import x86::Std::List;
+import x86::Base::Bits;
+import x86::Thread::Words;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Fetch;
+
+namespace C::Object::Dispatch::Map {
+    fn bytes(ws: List<u32>) → List<Byte> {
+        match ws {
+            [] => [],
+            [x, .._] with (rest) =>
+                [Bits::lane(x, 8, 0), Bits::lane(x, 8, 1), Bits::lane(x, 8, 2), Bits::lane(x, 8, 3), ..rest],
+        }
+    }
+
+    fn Contains(own: Rights, m: Bytewise, base: Linear, xs: List<Byte>) → Sort {
+        (i: ℕ) → (b: Byte) → xs.get_opt(i) = Some(b)
+            → own.Readable(base + bv(i, 64)) ∧ m(base + bv(i, 64)) = b
+    }
+
+    theorem at(x: u32, ws: List<u32>, i: ℕ, small: i < 4): bytes([x, ..ws]).get_opt(i) = Some(Bits::lane(x, 8, i)) {
+        match i {
+            0 => Refl(),
+            j + 1 => match j {
+                0 => Refl(),
+                k + 1 => match k {
+                    0 => Refl(),
+                    l + 1 => match l {
+                        0 => Refl(),
+                        n + 1 => {
+                            have no: Empty := by omega;
+                            false_elim(no)
+                        },
+                    },
+                },
+            },
+        }
+    }
+
+    theorem full(
+        x, y: u32,
+        zero: Bits::lane(x, 8, 0) = Bits::lane(y, 8, 0),
+        one: Bits::lane(x, 8, 1) = Bits::lane(y, 8, 1),
+        two: Bits::lane(x, 8, 2) = Bits::lane(y, 8, 2),
+        three: Bits::lane(x, 8, 3) = Bits::lane(y, 8, 3),
+    ): x = y {
+        by bv_decide
+    }
+
+    theorem read(
+        own: Rights, m: Bytewise, base: Linear, x: u32, ws: List<u32>,
+        present: Contains(own, m, base, bytes([x, ..ws])),
+    ): Load(own, m, base, x) {
+        have get := λ (i: ℕ, h: i < 4) => present(i, Bits::lane(x, 8, i), at(x, ws, i, h));
+        have access: own.Reads(Range::mk(base, 4)) := λ a inside => {
+            let i := Bits::toNat(a - base);
+            have may := get(i, inside).left;
+            rw(Linear::reach(base, a)) in may;
+            may
+        };
+        have lane := λ (i: ℕ, h: i < 4) => Bytewise::word_lane(m, 32, 4, base, Refl(), i, h).trans(get(i, h).right);
+        Load::mk(access, full(m.word(32, 4, base), x, lane(0, by omega), lane(1, by omega),
+            lane(2, by omega), lane(3, by omega)))
+    }
+
+    theorem resident(own: Rights, m: Bytewise, ws: List<u32>):
+        (base: Linear) → Contains(own, m, base, bytes(ws)) → Present(own, m, ws, base)
+    {
+        match ws {
+            [] => λ _ _ => (),
+            [x, ..tail] with (ih) => λ base present => {
+                have rest: Contains(own, m, base + 4, bytes(tail)) := λ i b lookup => {
+                    have more := present(Succ(Succ(Succ(Succ(i)))), b, lookup);
+                    have step: base + 4 + bv(i, 64) = base + bv(Succ(Succ(Succ(Succ(i)))), 64) := {
+                        have plus: 4 + i = Succ(Succ(Succ(Succ(i)))) := by omega;
+                        rw(-plus);
+                        Linear::plus_plus(base, 4, i)
+                    };
+                    rw(step);
+                    more
+                };
+                (read(own, m, base, x, tail, present), ih(base + 4, rest))
+            },
+        }
+    }
+}

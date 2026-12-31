@@ -1,0 +1,17 @@
+// The same five-byte site in an unchanged client object. Its PC
+// and destination may both move when the archive changes.
+export import self::request;
+export import self::exchange;
+import std::word;
+import std::data::list::list;
+
+namespace C::Object::Dispatch {
+    struct Relink(file, original, revision: List<u8>, pos, old_main, new_main: ℕ, p: Source::Dispatch::Program,
+        f: Function, a, b: Invocation) {
+        before: Rel32::Bound(file, old_main, pos, p, f, a.at),
+        after: Rel32::Bound(file, new_main, pos, p, f, b.at),
+        old_site: Linked(original, a.source, p, a.pair, f, a.at),
+        new_site: Linked(revision, b.source, p, b.pair, f, b.at),
+        same: Exchange(a, b, f),
+    }
+}

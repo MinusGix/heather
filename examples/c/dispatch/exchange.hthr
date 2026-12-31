@@ -1,0 +1,43 @@
+// Pair the same call in two executables. The image, entry, stack
+// contents and unused registers may differ. Each result is a statement
+// about the corresponding run from before CALL to after RET.
+export import self::compare;
+import x86::Thread::Image;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Dispatch {
+    struct Invocation {
+        source: Source::Dispatch::SourceFile,
+        image: Image,
+        pair: Pair,
+        at: Scalar::Site,
+    }
+
+    namespace Invocation(a: Invocation) {
+        fn runs(f: Function, seed: View, x: u32) → Sort(1) {
+            Map::Reaches(a.source, a.image, a.pair, f, a.at, seed, x)
+        }
+
+        fn outcome(f: Function, seed: View, x: u32, w: View) → Sort {
+            ResultOf(a.source, f, x, Map::start(a.image, a.at, seed, x), w)
+        }
+    }
+
+    struct Exchange(a, b: Invocation, f: Function) {
+        left: (seed: View) → (x: u32) → a.runs(f, seed, x),
+        right: (seed: View) → (x: u32) → b.runs(f, seed, x),
+        same: (seed, other: View) → (x: u32) → (v, w: View) → a.outcome(f, seed, x, v)
+            → b.outcome(f, other, x, w)
+            → accumulator(v) = accumulator(w),
+    }
+
+    theorem exchange(
+        a, b: Invocation, f: Function,
+        common: SameSource(a.source, b.source),
+        h: Map::Test(a.source, a.image, a.pair, f, a.at),
+        k: Map::Test(b.source, b.image, b.pair, f, b.at),
+    ): Exchange(a, b, f) {
+        Exchange::mk(λ seed x => Map::reaches(h, seed, x), λ seed x => Map::reaches(k, seed, x),
+            λ _ _ _ _ _ left right => equal(common, left, right))
+    }
+}

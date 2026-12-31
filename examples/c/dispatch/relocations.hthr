@@ -1,0 +1,85 @@
+// This form of .rdata has one contiguous array of REL32 fields,
+// with one relocation per word in address order. The three tables
+// may appear in a different order than the dispatch instructions.
+export import self::patch;
+export import self::program;
+import std::core::option;
+import std::core::bool;
+import std::num::nat;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::window;
+import std::data::list::hlist;
+import std::word;
+
+namespace C::Object::Rel32 {
+    fn canonical(sym: ℕ, rows: List<Bytes::Row(Coff::relocation)>) → ℕ → Bool {
+        match rows {
+            [] => λ _ => true,
+            [row, .._] with (rest) => λ at => {
+                let (address, symbol, kind, _) := row;
+                (at == address) && (symbol == sym) && (kind == 4) && rest(at + 4)
+            },
+        }
+    }
+
+    fn table_relocations(file: List<u8>, d: Data, p: Placement) → Option<Bool> {
+        <- Option::guard(p.prefix + 4 * d.count <= d.size);
+        let rows <- Bytes::read_rows(Coff::relocation, d.count)(file.drop(d.rel));
+        Some(canonical(p.code_symbol, rows, p.prefix))
+    }
+
+    fn inline(text: ℕ, words: List<u32>) → ℕ → List<Bytes::Row([4])> → Bool {
+        match words {
+            [] => λ _ xs => xs.len() == 0,
+            [word, .._] with (rest) => λ at xs => match xs {
+                [] => false,
+                [h, ..tail] => reaches(at, text, bv(h.fst, 32), word) && rest(at + 4, tail),
+            },
+        }
+    }
+
+    fn addends(file: List<u8>, d: Data, p: Placement, g: Dispatch::Grid) → Option<List<Bytes::Row([4])>> {
+        let absolute := p.text + p.main + g.table;
+        let base := p.data + p.prefix;
+        let length := g.words.len();
+        <- Option::guard((base <= absolute) && ((absolute - base) % 4 == 0)
+            && (absolute + 4 * length <= base + 4 * d.count));
+        Bytes::read_rows([4], length)(file.drop(d.start + (absolute - p.data)))
+    }
+
+    fn table(file: List<u8>, d: Data, p: Placement, g: Dispatch::Grid) → Option<Bool> {
+        let rows <- addends(file, d, p, g);
+        Some(inline(p.text, g.words, p.text + p.main + g.table, rows))
+    }
+
+    fn Verified(file: List<u8>, d: Data, p: Placement, r: Dispatch::Region) → Sort {
+        match r {
+            array(g) => table(file, d, p, g) = Some(true),
+            mask(_) => Unit,
+        }
+    }
+
+    struct Link(file: List<u8>, ast: Source::Dispatch::Program, image: Dispatch::Pair) {
+        text: Tables,
+        data: Data,
+        place: Placement,
+        code: Tables::read(Target::windows, file, text.index) = Some(text),
+        constants: read_data(file, text, data.index) = Some(data),
+        refs: labels(file, ast.main.id, text, data, place) = Some(true),
+        main: text.find(Target::windows, file, ast.main.id, image.main.bytes.len()) = Some(place.main),
+        writer: text.find(Target::windows, file, ast.caller.id, image.caller.bytes.len()) = Some(place.writer),
+        sites: (image.main.pc = place.text + place.main) ∧ (image.caller.pc = place.text + place.writer),
+        apart: (place.main + image.main.bytes.len() <= place.writer
+            && place.text + text.size <= place.data && place.data + data.size <= 2 ^ 47) = true,
+        first: patched(file, text, place, place.main, image.main.bytes.len()) = Some(image.main.bytes),
+        second: patched(file, text, place, place.writer, image.caller.bytes.len()) = Some(image.caller.bytes),
+        changes: table_relocations(file, data, place) = Some(true),
+        tables: HList(Verified(file, data, place), image.regions),
+    }
+
+    struct Checked(file: List<u8>, s: Source::Dispatch::SourceFile, p: Source::Dispatch::Program, i: Dispatch::Pair) {
+        object: Link(file, p, i),
+        proof: Dispatch::Proof(s, p, i),
+    }
+}
