@@ -101,13 +101,17 @@ impl LspClient {
     }
 
     fn diagnostics(&mut self, uri: &str) -> Vec<Value> {
+        self.diagnostic_params(uri)["diagnostics"].as_array().unwrap().clone()
+    }
+
+    fn diagnostic_params(&mut self, uri: &str) -> Value {
         loop {
-            let msg = match self.notifications.pop_front() {
+            let mut msg = match self.notifications.pop_front() {
                 Some(m) => m,
                 None => self.receive(),
             };
             if msg["method"] == "textDocument/publishDiagnostics" && msg["params"]["uri"] == uri {
-                return msg["params"]["diagnostics"].as_array().unwrap().clone();
+                return msg["params"].take();
             }
         }
     }
@@ -1579,7 +1583,14 @@ fn lsp_exact_references_prepare_rename_and_namespace_move() {
     client.open(&core_uri, &new_core);
     assert_eq!(client.diagnostics(&core_uri), Vec::<Value>::new());
     client.change(&user_uri, 2, &new_user);
-    assert_eq!(client.diagnostics(&user_uri), Vec::<Value>::new());
+    // Opening the renamed definition also rechecks the old caller.
+    // It can report an unknown `bump` before the second edit arrives.
+    let edited = loop {
+        let params = client.diagnostic_params(&user_uri);
+        if params["version"] != json!(1) { break params }
+    };
+    assert_eq!(edited["version"], json!(2));
+    assert_eq!(edited["diagnostics"], json!([]));
 
     client.shutdown();
     let _ = fs::remove_dir_all(&dir);

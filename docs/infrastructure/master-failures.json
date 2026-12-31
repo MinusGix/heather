@@ -178,5 +178,11 @@
     "date": "2026-12-31T07:00:43Z",
     "failed": 1,
     "summary": "One lint suite failed on clean master with scripts/test --lints and Rust 1.100.1. Four distinct warnings were denied, a collapsible match in crates/k1-arena/src/calls.rs (fixed on this branch in e675fb835) and three manual is_multiple_of checks at lines 512, 525 and 551 of crates/k1-cli/src/inspect/elf.rs."
+  },
+  {
+    "commit": "9ced6fcdb429040c8194d68d66f61900b469055c",
+    "date": "2026-12-31T14:42:17Z",
+    "failed": 1,
+    "summary": "On clean master, taskset -c 0,1 scripts/test -p heather-k1-cli --test lsp passed three times, then had 25 passes and one failure. lsp_exact_references_prepare_rename_and_namespace_move read unknown name `bump` at lsp.rs line 1582. The old caller can publish diagnostics between the two edits. The same test passed in 80 focused runs and six other LSP runs."
   }
 ]
