@@ -1,0 +1,98 @@
+// Calculate exactly when the bytes of an indexed element are usable.
+// The two paths for length tracking and fixed views are different at
+// the boundary where only part of the fixed view still fits.
+import self::typed_indices;
+import self::typed_resize;
+import self::element_laws;
+
+namespace TypedWitness {
+    theorem test_length(w: TypedWitness, i: ℕ): w.allows(i) = w.get_length().map(λ k => i < k) {
+        rw(allows, get_length);
+        match bad: w.out_of_bounds() {
+            None => Refl(),
+            Some(true) => Refl(),
+            Some(false) => match length: w.length() {
+                None => Refl(),
+                Some(k) => Refl(),
+            },
+        }
+    }
+
+    theorem window(w: TypedWitness, n, i: ℕ, tracks: w.Tracks(n)):
+        w.allows(i) = Some(true) ↔ w.view.offset + i * w.view.name.element_size() + w.view.name.element_size() <= n
+    {
+        let a := w.view.offset;
+        let d := w.view.name.element_size();
+        have pos := w.view.name.positive;
+        have eq: w.allows(i) = Some(i < (n - a) / d) := by rw(w.test_length(i), w.count(n, tracks));
+        rw(eq);
+        ⟨
+            λ yes => {
+                have inside: Succ(i) <= (n - a) / d := le_of_leb(Option::some_inj(yes));
+                have bound := mul_le_mono_r(d, Succ(i), (n - a) / d, inside);
+                have parts := div_mul_add_mod(n - a, d);
+                rw(mul_succ_left) in bound;
+                by omega
+            },
+            λ fits => {
+                have room: d * Succ(i) <= n - a := { rw(mul_comm(d, Succ(i)), mul_succ_left); by omega };
+                have done: Nat::le_bool(Succ(i), (n - a) / d) = true :=
+                    leb_true(le_div_of_mul_le(n - a, d, Succ(i), pos, room));
+                by rw(done)
+            },
+        ⟩
+    }
+
+    theorem block(
+        w: TypedWitness, n, k, i: ℕ,
+        live: w.buffer.is_detached() = false,
+        size: w.cached = Some(n),
+        slots: w.view.length = Some(k),
+    ): w.allows(i) = Some(true) ↔ w.view.offset + k * w.view.name.element_size() <= n ∧ i < k {
+        have bound: w.out_of_bounds() = Some(false) ↔ w.view.offset + k * w.view.name.element_size() <= n := {
+            have check := w.boundary(n, live, size);
+            rw(DataView::required, TypedView::span, slots, Option::map) in check;
+            check
+        };
+        rw(allows);
+        match bad: w.out_of_bounds() {
+            None => by ground,
+            Some(true) => by ground,
+            Some(false) => {
+                rw(w.fixed(k, bad, slots));
+                ⟨λ h => ⟨bound.mp(Refl()), le_of_leb(Option::some_inj(h))⟩, λ both => {
+                    have yes: Nat::le_bool(Succ(i), k) = true := by omega;
+                    cong_fn(Some, yes)
+                }⟩
+            },
+        }
+    }
+
+    // Even an inconsistent byte-length slot cannot make an indexed
+    // read run beyond the length seen by its witness.
+    theorem bytes_fit(
+        w: TypedWitness, n, i: ℕ,
+        live: w.buffer.is_detached() = false,
+        size: w.cached = Some(n),
+        allowed: w.allows(i) = Some(true),
+    ): i * w.view.name.element_size() + w.view.offset + w.view.name.element_type().row().size <= n {
+        let d := w.view.name.element_size();
+        rw(-w.view.name.bytes);
+        match slot: w.view.length {
+            Some(k) => {
+                have both := w.block(n, k, i, live, size, slot).mp(allowed);
+                have total := both.left;
+                have room := mul_le_mono_r(d, Succ(i), k, both.right);
+                rw(mul_succ_left) in room;
+                by omega
+            },
+            None => match kind: w.buffer.is_fixed() {
+                false => {
+                    have room := w.window(n, i, ⟨live, size, slot, kind⟩).mp(allowed);
+                    by omega
+                },
+                true => by ground(allowed, allows, length, w.out_of_bounds(), kind, slot),
+            },
+        }
+    }
+}

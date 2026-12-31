@@ -53,7 +53,10 @@ def expression(node):
         op, = data["op"]
         require(data["op"][op] == {} and op in ("Add", "Sub", "Mul", "Mod", "Div"), "unknown arithmetic operator")
         token = {"Add": "+", "Sub": "-", "Mul": "×", "Mod": "modulo", "Div": "/"}[op]
-        return f"{expression(data['left'])} {token} {expression(data['right'])}"
+        left = expression(data["left"])
+        if op == "Add" and data["left"].get("BinaryExpression", {}).get("op") == {"Mul": {}}:
+            left = "(" + left + ")"
+        return f"{left} {token} {expression(data['right'])}"
     if kind == "ConversionExpression" and data["op"] == {"ToNumber": {}}:
         require(data["form"] == {"SyntaxLiteral": {}}, "expected a Number conversion")
         return "𝔽(" + expression(data["expr"]) + ")"
@@ -150,6 +153,8 @@ def condition(node):
         if "CompoundCondition" in left and "CompoundCondition" in right:
             require(all(c["CompoundCondition"]["op"] == {"And": {}} for c in (left, right)), "expected two pairs")
             return condition(left) + ", or if " + condition(right)
+        if "IsAreCondition" in left and "BinaryCondition" in right:
+            return condition(left) + " or " + condition(right)
         require(any(all(k in c for c in (left, right)) for k in ("PredicateCondition", "IsAreCondition", "BinaryCondition")),
                 "unexpected disjunction")
         return condition(left) + " or " + condition(right)
@@ -166,7 +171,8 @@ def condition(node):
     if kind == "BinaryCondition":
         op, = data["op"]
         require(data["op"][op] == {}, "unexpected binary operator")
-        token = {"Eq": "=", "NEq": "≠", "LessThan": "&lt;", "GreaterThan": ">", "LessThanEqual": "≤"}[op]
+        token = {"Eq": "=", "NEq": "≠", "LessThan": "&lt;", "GreaterThan": ">",
+                 "LessThanEqual": "≤", "GreaterThanEqual": "≥"}[op]
         return f"{expression(data['left'])} {token} {expression(data['right'])}"
     if kind == "ContainsCondition":
         if "Expr" in data["target"]:

@@ -1,0 +1,51 @@
+// A conversion may revive either view, or change the bytes under both.
+// Only the state after conversion needs to support the two accesses.
+import self::typed_local;
+
+namespace ViewObjects {
+    theorem read_after_set<S>(
+        m: ViewObjects<S>, symbol: ℕ, policy: NumericText::Policy, v, u: TypedView, x, y: JSNumber, i, j: ℕ,
+        value: Value, nan: Interchange::Choices, before, s: ViewHeap<S>, data: List<u8>, limit: Option<ℕ>,
+        t: ArrayElement, n: JSNumber, z: ℤ,
+        writer: v.name.element_type() = t,
+        reader: u.name.element_type() = t,
+        first: x.element_index() = Some(i),
+        second: y.element_index() = Some(j),
+        converted: m.convert_element(symbol, policy, v.name, value).run(before) = (Ok(t.numeric(n, z)), s),
+        backing: s.buffers(v.buffer) = LocalBuffer(data, limit),
+        room: v.local(data, limit).allows(i) = Some(true),
+        other: u.local(data, limit).allows(j) = Some(true),
+        same: u.buffer = v.buffer,
+        address: u.address(j) = v.address(i),
+    ): ∃ payload, out: List<u8>,
+        payload.len() = t.row().size
+            ∧ ArrayBuffer::Frame(data, out, payload, v.address(i))
+            ∧ m.set_element(symbol, policy, v, x, value, nan).run(before) =
+        (Ok(Some(())), s.replace(v.buffer, LocalBuffer(out, limit)))
+            ∧ m.get_element(u, y).run(s.replace(v.buffer, LocalBuffer(out, limit))) =
+        (Ok(Some(t.project(n, z))), s.replace(v.buffer, LocalBuffer(out, limit)))
+    {
+        let index := v.address(i);
+        have fit: index + t.row().size <= data.len() := {
+            rw(-writer);
+            v.local(data, limit).bytes_fit(data.len(), i, Refl(), Refl(), room)
+        };
+        have ⟨bytes, out, width, frame, store, result, decoded, load⟩ :=
+            ArrayBuffer::roundtrip(data, limit, index, t, n, z, true, OrderUnordered, None, m.agent, s.events, nan, fit);
+        let fresh := LocalBuffer(out, limit);
+        let after := s.replace(v.buffer, fresh);
+        have installed: after.buffers(u.buffer) = fresh := { rw(same); s.here(v.buffer, fresh) };
+        have fetched: fresh.get_value(u.address(j), u.name.element_type(), true, UnorderedRead,
+            None, m.agent, after.events, m.pick) = Some((result, after.events)) := {
+            rw(address, reader);
+            load(true, UnorderedRead, None, m.agent, m.pick, Refl())
+        };
+        have enough := u.moved(j, data, out, limit, frame.left).trans(other);
+        have got := m.local_read(after, u, y, j, out, limit, result, second, installed, enough, fetched);
+        rw(decoded) in got;
+        have first_step := m.after_value(symbol, policy, v, x, value, nan, before, s, t.numeric(n, z), converted);
+        have put := m.local_write(s, v, x, i, data, out, limit, t.numeric(n, z), nan,
+            first, backing, room, { rw(writer); store });
+        ⟨bytes, out, width, frame, first_step.trans(put), got⟩
+    }
+}

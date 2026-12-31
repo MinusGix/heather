@@ -44,6 +44,8 @@ import shell_tests
 import typed_view_probes
 import typed_create_probes
 import typed_create_tree
+import typed_index_tree
+from source import TYPED_ELEMENT_OPS, TYPED_ELEMENTS, TYPED_GET, TYPED_SET, VALID_INDEX
 from source import TYPED_CONSTRUCTION, TYPED_CREATION, TYPED_INIT, TYPED_VALIDATE, TYPED_BOUNDS
 import view_editions
 import view_model
@@ -422,11 +424,12 @@ class Import(unittest.TestCase):
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
-                                        TYPED_WITNESS, TYPED_GETTERS, TYPED_CREATION, BIGINT_TEXT, UNBOX})
+                                        TYPED_WITNESS, TYPED_GETTERS, TYPED_CREATION, TYPED_ELEMENTS,
+                                        BIGINT_TEXT, UNBOX})
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 269)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 272)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -478,8 +481,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (282, 1621))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (270, 1565, 79))
+        self.assertEqual((full["blocks"], full["steps"]), (285, 1645))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (273, 1589, 79))
 
     def test_proxy_validation_trap_and_consistency(self):
         rules = {a.name: a for a in read_algorithms(SNAPSHOT)}
@@ -1088,6 +1091,65 @@ class SourceMap(unittest.TestCase):
         cls.interfaces = contracts.catalog(cls.declarations, cls.rules)
         cls.generated = generate(cls.rules)
         cls.index = source_map.build(SNAPSHOT, cls.declarations, cls.rules, CORRECTIONS, cls.generated, snippets)
+
+    def test_element_access_keeps_both_units_negative_zero_and_the_call_order(self):
+        verify({TYPED_ELEMENTS: self.generated[TYPED_ELEMENTS]})
+        rules = {r.clause: r for r in self.rules if r.clause in TYPED_ELEMENT_OPS}
+        for key, before, after in (
+            (VALID_INDEX, "_O_.[[ViewedArrayBuffer]]", "_O_"),
+            (VALID_INDEX, "not an integral Number", "not a Number"),
+            (VALID_INDEX, "is *-0*", "is *+0*"),
+            (VALID_INDEX, "&lt; *-0*", "&lt; *+0*"),
+            (VALID_INDEX, "TypedArrayLength(_taRecord_)", "TypedArrayByteLength(_taRecord_)"),
+            (VALID_INDEX, "ℝ(_index_)", "_index_"),
+            (TYPED_GET, "IsValidIntegerIndex(_O_, _index_)", "IsValidIntegerIndex(_index_, _O_)"),
+            (TYPED_GET, "return *undefined*", "return *false*"),
+            (TYPED_GET, "× _elementSize_", "+ _elementSize_"),
+            (TYPED_GET, " + _offset_", " + _elementSize_"),
+            (TYPED_GET, "_byteIndexInBuffer_, _elementType_", "_index_, _elementType_"),
+            (TYPED_SET, "? ToBigInt", "! ToBigInt"),
+            (TYPED_SET, "Else, let _numValue_", "Else, let _other_"),
+            (TYPED_SET, "? ToNumber(_value_)", "? ToNumber(_index_)"),
+            (TYPED_SET, "× _elementSize_", "× _offset_"),
+            (TYPED_SET, "_numValue_, *true*", "_value_, *true*"),
+            (TYPED_SET, "~unordered~)", "~unordered~, *true*)"),
+            (TYPED_SET, "Return ~unused~", "Return *undefined*"),
+        ):
+            original = rules[key]
+            bad = replace(original, steps=tuple(s.replace(before, after) for s in original.steps))
+            with self.subTest(key=key, changed=before):
+                self.assertNotEqual(original.steps, bad.steps)
+                with self.assertRaises(ValueError):
+                    emit(bad)
+                with self.assertRaises(ValueError):
+                    check_rule(bad, self.interfaces)
+        for key, order in ((VALID_INDEX, (0, 1)), (VALID_INDEX, (2, 3)), (TYPED_SET, (0, 2))):
+            steps = list(rules[key].steps)
+            i, j = order
+            steps[i], steps[j] = steps[j], steps[i]
+            with self.subTest(key=key, swap=order), self.assertRaises(ValueError):
+                emit(replace(rules[key], steps=tuple(steps)))
+
+    def test_element_access_plans_follow_the_selected_comparison_and_memory_order(self):
+        rules = {r.clause: r for r in self.rules if r.clause in TYPED_ELEMENT_OPS}
+        for key, before, after, expected in (
+            (VALID_INDEX, " ≥ ", " > ", "i <= length"),
+            (VALID_INDEX, "~unordered~", "~seq-cst~", "observe(view, SequentialRead"),
+            (TYPED_GET, "*true*, ~unordered~", "*false*, ~unordered~", "false, UnorderedRead"),
+            (TYPED_GET, "~unordered~", "~seq-cst~", "true, SequentialRead"),
+            (TYPED_SET, "*true*, ~unordered~", "*false*, ~unordered~", "false, OrderUnordered"),
+            (TYPED_SET, "~unordered~", "~seq-cst~", "true, SeqCst"),
+        ):
+            rule = rules[key]
+            changed = replace(rule, steps=tuple(s.replace(before, after) for s in rule.steps))
+            with self.subTest(key=key, after=after):
+                self.assertNotIn(expected, emit(rule)[0])
+                self.assertIn(expected, emit(changed)[0])
+        for rule in rules.values():
+            renamed = replace(rule, steps=tuple(s.replace("_elementSize_", "_width_").replace("_offset_", "_a_")
+                                               .replace("_numValue_", "_converted_").replace("_length_", "_limit_")
+                                               for s in rule.steps))
+            self.assertEqual(emit(renamed)[0], emit(rule)[0])
 
     def test_constructor_effects_units_and_reaching_definitions(self):
         verify({TYPED_CREATION: self.generated[TYPED_CREATION]})
@@ -2296,8 +2358,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 269, "steps": 1565, "tests": 529, "assertions": 79, "calls": 581,
-            "propagate": 336, "normal": 14, "refinements": 113, "from_assertions": 8, "suppressed": 4,
+            "rules": 272, "steps": 1589, "tests": 537, "assertions": 79, "calls": 595,
+            "propagate": 338, "normal": 14, "refinements": 113, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -3509,6 +3571,46 @@ class SharedAllocationTests(unittest.TestCase):
 
 
 class TypedViewTests(unittest.TestCase):
+    def test_index_tree_rejects_positive_zero_and_a_reassociated_address(self):
+        def ref(name):
+            return {"ReferenceExpression": {"ref": {"Variable": {"name": name, "nt": None}}}}
+
+        minus = {"NumberLiteral": {"double": -0.0}}
+        same = {"IsAreCondition": {"left": [ref("index")], "negation": False, "right": [minus]}}
+        less = {"BinaryCondition": {"left": ref("index"), "op": {"LessThan": {}}, "right": minus}}
+        test = {"CompoundCondition": {"left": same, "op": {"Or": {}}, "right": less}}
+        guard = {"IfStep": {"cond": test}}
+        typed_index_tree.negative_test(guard)
+        less["BinaryCondition"]["right"] = {"NumberLiteral": {"double": 0.0}}
+        with self.assertRaises(ValueError):
+            typed_index_tree.negative_test(guard)
+        index = {"ConversionExpression": {"op": {"ToMath": {}}, "expr": ref("index")}}
+        product = {"BinaryExpression": {"left": index, "op": {"Mul": {}}, "right": ref("width")}}
+        address = {"BinaryExpression": {"left": product, "op": {"Add": {}}, "right": ref("start")}}
+        self.assertEqual(typed_index_tree.address(address, "width", "start"),
+                         "i * view.name.element_size() + view.offset")
+        with self.assertRaises(ValueError):
+            typed_index_tree.address(address, "start", "width")
+        product["BinaryExpression"]["op"] = {"Add": {}}
+        with self.assertRaises(ValueError):
+            typed_index_tree.address(address, "width", "start")
+
+    def test_element_editions_check_the_2025_conversion_branch(self):
+        old, release, latest = (view_editions.snapshot(p) for p in view_editions.PINS)
+        self.assertEqual(view_editions.elements(old, earlier=True), view_editions.elements(release))
+        self.assertEqual(view_editions.elements(release), view_editions.elements(latest))
+        with self.assertRaises(ValueError):
+            view_editions.elements(old)
+        with self.assertRaises(ValueError):
+            view_editions.elements(release, earlier=True)
+
+    def test_test262_indexes_have_detachment_and_realms(self):
+        folders = shell_tests.GROUPS["typed-index"]
+        self.assertEqual({p.rsplit("/internals/", 1)[1] for p in folders},
+                         {op + suffix for op in ("Get", "Set", "HasProperty") for suffix in ("", "/BigInt")})
+        self.assertTrue(set(folders) <= shell_tests.PINS.keys())
+        self.assertTrue(all("detachArrayBuffer.js" in shell_tests.HELPERS[p] for p in folders))
+
     def test_constructor_editions_check_both_halves_of_validation(self):
         old, release, latest = (view_editions.snapshot(p) for p in view_editions.PINS)
         plans = view_editions.construction(release)
@@ -5807,6 +5909,19 @@ class Check(unittest.TestCase):
         self.reject_mutation(VIEW_GETTERS, "Object(view.buffer)", "Object(view.offset)", "view_dispatch.hthr")
         self.reject_mutation(DIRECTORY / "view_state.hthr", "events = pair.snd", "events = state.events",
                              "view_changes.hthr")
+
+    def test_element_proofs_need_signed_zero_bound_width_and_call_order(self):
+        self.reject_mutation(TYPED_ELEMENTS, "index == JSNumber::zero(true)", "index == JSNumber::zero(false)",
+                             "typed_indices.hthr")
+        self.reject_mutation(TYPED_ELEMENTS, "Some(i < length)", "Some(i <= length)", "typed_positions.hthr")
+        self.reject_mutation(TYPED_ELEMENTS, "m.observe(view, UnorderedRead", "m.observe(view, SequentialRead",
+                             "typed_actions.hthr")
+        self.reject_mutation(TYPED_ELEMENTS, "m.read_bytes(view.buffer, address,", "m.read_bytes(view.buffer, i,",
+                             "typed_actions.hthr")
+        self.reject_mutation(TYPED_ELEMENTS, "number, true, OrderUnordered, nan)",
+                             "number, false, OrderUnordered, nan)", "typed_actions.hthr")
+        self.reject_mutation(TYPED_ELEMENTS, "m.convert_element(symbol, policy, view.name, value)",
+                             "m.convert_element(symbol, policy, view.name, Undefined)", "typed_actions.hthr")
 
     def test_construction_proofs_require_the_generated_slot_writes_and_guard_order(self):
         self.reject_mutation(TYPED_CREATION, "let bytes := k * width;", "let bytes := k + width;",

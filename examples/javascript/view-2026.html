@@ -637,6 +637,73 @@
         </emu-alg>
       </emu-clause>
 
+      <emu-clause id="sec-isvalidintegerindex" type="abstract operation">
+        <h1>
+          IsValidIntegerIndex (
+            _O_: a TypedArray,
+            _index_: a Number,
+          ): a Boolean
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. If IsDetachedBuffer(_O_.[[ViewedArrayBuffer]]) is *true*, return *false*.
+          1. If _index_ is not an integral Number, return *false*.
+          1. If _index_ is *-0*<sub>𝔽</sub> or _index_ &lt; *-0*<sub>𝔽</sub>, return *false*.
+          1. Let _taRecord_ be MakeTypedArrayWithBufferWitnessRecord(_O_, ~unordered~).
+          1. NOTE: Bounds checking is not a synchronizing operation when _O_'s backing buffer is a growable SharedArrayBuffer.
+          1. If IsTypedArrayOutOfBounds(_taRecord_) is *true*, return *false*.
+          1. Let _length_ be TypedArrayLength(_taRecord_).
+          1. If ℝ(_index_) ≥ _length_, return *false*.
+          1. Return *true*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-typedarraygetelement" oldids="sec-integerindexedelementget" type="abstract operation">
+        <h1>
+          TypedArrayGetElement (
+            _O_: a TypedArray,
+            _index_: a Number,
+          ): a Number, a BigInt, or *undefined*
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. If IsValidIntegerIndex(_O_, _index_) is *false*, return *undefined*.
+          1. Let _offset_ be _O_.[[ByteOffset]].
+          1. Let _elementSize_ be TypedArrayElementSize(_O_).
+          1. Let _byteIndexInBuffer_ be (ℝ(_index_) × _elementSize_) + _offset_.
+          1. Let _elementType_ be TypedArrayElementType(_O_).
+          1. Return GetValueFromBuffer(_O_.[[ViewedArrayBuffer]], _byteIndexInBuffer_, _elementType_, *true*, ~unordered~).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-typedarraysetelement" oldids="sec-integerindexedelementset" type="abstract operation">
+        <h1>
+          TypedArraySetElement (
+            _O_: a TypedArray,
+            _index_: a Number,
+            _value_: an ECMAScript language value,
+          ): either a normal completion containing ~unused~ or a throw completion
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. If _O_.[[ContentType]] is ~bigint~, let _numValue_ be ? ToBigInt(_value_).
+          1. Else, let _numValue_ be ? ToNumber(_value_).
+          1. If IsValidIntegerIndex(_O_, _index_) is *true*, then
+            1. Let _offset_ be _O_.[[ByteOffset]].
+            1. Let _elementSize_ be TypedArrayElementSize(_O_).
+            1. Let _byteIndexInBuffer_ be (ℝ(_index_) × _elementSize_) + _offset_.
+            1. Let _elementType_ be TypedArrayElementType(_O_).
+            1. Perform SetValueInBuffer(_O_.[[ViewedArrayBuffer]], _byteIndexInBuffer_, _elementType_, _numValue_, *true*, ~unordered~).
+          1. Return ~unused~.
+        </emu-alg>
+        <emu-note>
+          <p>This operation always appears to succeed, but it has no effect when attempting to write past the end of a TypedArray or to a TypedArray which is backed by a detached ArrayBuffer.</p>
+        </emu-note>
+      </emu-clause>
+
     <emu-table id="table-the-typedarray-constructors" caption="The TypedArray Constructors" oldids="table-49">
       <table>
         <thead>

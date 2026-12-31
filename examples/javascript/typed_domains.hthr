@@ -1,0 +1,128 @@
+// How many element probes distinguish a fixed and an automatic view?
+// Probe k at the maximum, then zero just before the end if reachable.
+// These tests compare index validity, independently of the stored bytes.
+import self::typed_positions;
+
+namespace TypedArrayName {
+    fn SameIndex(name: TypedArrayName, a, k, hi, n, i: ℕ) → Sort {
+        name.watch(a, hi, n, Some(k)).allows(i) = name.watch(a, hi, n, None).allows(i)
+    }
+
+    fn AllIndices(name: TypedArrayName, a, k, lo, hi: ℕ) → Sort {
+        ∀ n: ℕ, lo <= n → n <= hi → ∀ i: ℕ, name.SameIndex(a, k, hi, n, i)
+    }
+
+    fn TwoIndices(name: TypedArrayName, a, k, lo, hi: ℕ) → Sort {
+        let end := a + k * name.element_size();
+        name.SameIndex(a, k, hi, hi, k)
+            ∧ (lo < end → name.SameIndex(a, k, hi, end - 1, 0))
+    }
+
+    fn SameDomain(name: TypedArrayName, a, k, lo, hi: ℕ) → Sort {
+        let end := a + k * name.element_size();
+        hi < end + name.element_size() ∧ (end <= lo ∨ k <= 1)
+    }
+
+    theorem index_sample(
+        name: TypedArrayName, a, k, lo, hi: ℕ,
+        nonempty: lo <= hi,
+        possible: a + k * name.element_size() <= hi,
+        all: name.AllIndices(a, k, lo, hi),
+    ): name.TwoIndices(a, k, lo, hi) {
+        ⟨all(hi, nonempty, by omega, k), λ reaches => all(a + k * name.element_size() - 1, by omega, by omega, 0)⟩
+    }
+
+    theorem index_limit(
+        name: TypedArrayName, a, k, lo, hi: ℕ,
+        both: name.TwoIndices(a, k, lo, hi),
+    ): name.SameDomain(a, k, lo, hi) {
+        let d := name.element_size();
+        have top: hi < a + k * d + d := {
+            let f := name.watch(a, hi, hi, Some(k));
+            let t := name.watch(a, hi, hi, None);
+            if extra: a + k * d + d <= hi {
+                have valid := t.window(hi, k, name.follows(a, hi, hi)).mpr(extra);
+                have same: f.allows(k) = t.allows(k) := both.left;
+                have impossible := f.block(hi, k, k, Refl(), Refl(), Refl()).mp(same.trans(valid)).right;
+                by omega
+            } else {
+                by omega
+            }
+        };
+        if short: lo < a + k * d {
+            let n := a + k * d - 1;
+            let f := name.watch(a, hi, n, Some(k));
+            let t := name.watch(a, hi, n, None);
+            have one: k <= 1 := {
+                if more: 1 < k {
+                    have big := strict_product(1, k, d, more, name.positive);
+                    rw(mul_left_one) in big;
+                    have room: a + 0 * d + d <= n := { rw(mul_left_zero); by omega };
+                    have valid := t.window(n, 0, name.follows(a, hi, n)).mpr(room);
+                    have same: f.allows(0) = t.allows(0) := both.right(short);
+                    have total: a + k * d <= n :=
+                        f.block(n, k, 0, Refl(), Refl(), Refl()).mp(same.trans(valid)).left;
+                    by omega
+                } else {
+                    by omega
+                }
+            };
+            ⟨top, Inr(one)⟩
+        } else {
+            ⟨top, Inl(by omega)⟩
+        }
+    }
+
+    theorem index_cover(
+        name: TypedArrayName, a, k, lo, hi: ℕ,
+        domain: name.SameDomain(a, k, lo, hi),
+    ): name.AllIndices(a, k, lo, hi) {
+        let d := name.element_size();
+        have limit := domain.left;
+        λ n lower upper i => {
+            let fixed := name.watch(a, hi, n, Some(k));
+            let auto := name.watch(a, hi, n, None);
+            have equal: fixed.get_length() = auto.get_length() := {
+                if short: n < a + k * d {
+                    have bound: k <= 1 := match domain.right {
+                        Inl(fits) => by omega,
+                        Inr(one) => one,
+                    };
+                    have edge := mul_le_mono_r(d, k, 1, bound);
+                    rw(mul_left_one) in edge;
+                    have empty := name.interval(a, hi, n, 0);
+                    rw(mul_left_zero, plus_zero_right) in empty;
+                    have zero := empty.mpr(⟨by omega, Inl(Refl())⟩);
+                    have bad := name.misses(a, hi, n, k, short);
+                    by rw(zero, TypedWitness::get_length, bad)
+                } else {
+                    have fits: a + k * d <= n := by omega;
+                    have live := name.fits(a, hi, n, k, fits);
+                    have read: fixed.get_length() = Some(k) :=
+                        by rw(TypedWitness::get_length, live, fixed.fixed(k, live, Refl()));
+                    read.trans(name.interval(a, hi, n, k).mpr(⟨by omega, Inr(fits)⟩).symm)
+                }
+            };
+            fixed.test_length(i).trans(cong_fn(λ count => Option::map(count, λ j => Nat::le_bool(Succ(i), j)), equal)
+                .trans(auto.test_length(i).symm))
+        }
+    }
+
+    theorem two_indices(
+        name: TypedArrayName, a, k, lo, hi: ℕ,
+        nonempty: lo <= hi,
+        possible: a + k * name.element_size() <= hi,
+    ): name.AllIndices(a, k, lo, hi) ↔ name.TwoIndices(a, k, lo, hi) {
+        ⟨name.index_sample(a, k, lo, hi, nonempty, possible),
+            λ both => name.index_cover(a, k, lo, hi, name.index_limit(a, k, lo, hi, both))⟩
+    }
+
+    theorem domain_iff(
+        name: TypedArrayName, a, k, lo, hi: ℕ,
+        nonempty: lo <= hi,
+        possible: a + k * name.element_size() <= hi,
+    ): name.AllIndices(a, k, lo, hi) ↔ name.SameDomain(a, k, lo, hi) {
+        ⟨λ all => name.index_limit(a, k, lo, hi, name.index_sample(a, k, lo, hi, nonempty, possible, all)),
+            name.index_cover(a, k, lo, hi)⟩
+    }
+}

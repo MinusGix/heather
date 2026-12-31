@@ -27,6 +27,9 @@ import typed_emit
 import typed_views
 import typed_create
 import typed_create_emit
+import typed_index
+import typed_index_emit
+from source import TYPED_ELEMENTS, TYPED_ELEMENT_OPS
 from source import TYPED_CONSTRUCTION, TYPED_CREATION
 from source import TYPED_GETTERS, TYPED_RECORDS, TYPED_VIEWS, TYPED_WITNESS
 import width_notes
@@ -420,6 +423,8 @@ def emit(algorithm):
             return arithmetic_model.operation(algorithm), None
         if algorithm.clause in FORMAT_HEADERS:
             return radix_model.operation(algorithm), None
+        if algorithm.clause in TYPED_ELEMENT_OPS:
+            return typed_index_emit.definition(algorithm.clause, typed_index.read(algorithm).plan), None
         if algorithm.clause in TYPED_CONSTRUCTION:
             return typed_create_emit.definition(algorithm.clause, typed_create.read(algorithm).plan), None
         if algorithm.clause in TYPED_VIEWS:
@@ -507,6 +512,8 @@ def destination(algorithm):
         return BIGINT_ARITHMETIC
     if algorithm.clause in FORMAT_HEADERS:
         return BIGINT_TEXT
+    if algorithm.clause in TYPED_ELEMENT_OPS:
+        return TYPED_ELEMENTS
     if algorithm.clause in TYPED_CONSTRUCTION:
         return TYPED_CREATION
     if algorithm.clause in TYPED_VIEWS:
@@ -600,6 +607,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (TYPED_ARRAY, "element_data"), (RAW_BYTES, "raw_float"), (BUFFER, "buffer_data"),
               (VIEW_WITNESS, "view_data"), (VIEW_GETTERS, "view_state"),
               (TYPED_WITNESS, "typed_view"), (TYPED_GETTERS, "view_objects"), (TYPED_CREATION, "typed_creator"),
+              (TYPED_ELEMENTS, "typed_storage"),
               (VIEW_IO, "view_store"), (VIEW_BUILTINS, "view_access"),
               (MATH_ROUND, "rounding_data"),
               (NUMBER_WIDTH, "number_bits"), (BIGINT_WIDTH, "bigint_bits"),

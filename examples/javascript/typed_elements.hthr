@@ -1,0 +1,104 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::typed_storage;
+
+// ECMA-262 #sec-isvalidintegerindex
+fn JSNumber::element_index(index: JSNumber) → Option<ℕ> {
+    match Number(index).integral_number() {
+        Some(OfNat(n)) => if index == JSNumber::zero(true) { None } else { Some(n) },
+        _ => None,
+    }
+}
+
+fn TypedWitness::allows(w: TypedWitness, i: ℕ) → Option<Bool> {
+    let outside <- w.out_of_bounds();
+    if outside {
+        Some(false)
+    } else {
+        let length <- w.length();
+        Some(i < length)
+    }
+}
+
+fn ViewObjects::valid_index<S>(m: ViewObjects<S>, view: TypedView, index: JSNumber) → Eval<ViewHeap<S>, Option<Bool>> {
+    apply Eval::mk;
+    λ s => {
+        if s.buffers(view.buffer).is_detached() {
+            (Ok(Some(false)), s)
+        } else {
+            match index.element_index() {
+                None => (Ok(Some(false)), s),
+                Some(i) => m.observe(view, UnorderedRead, λ w => w.allows(i)).run(s),
+            }
+        }
+    }
+}
+
+// ECMA-262 #sec-typedarraygetelement
+fn ViewObjects::get_element<S>(
+    m: ViewObjects<S>,
+    view: TypedView,
+    index: JSNumber,
+) → Eval<ViewHeap<S>, Option<Value>> {
+    let valid <- m.valid_index(view, index);
+    match valid {
+        None => Eval::pure(None),
+        Some(false) => Eval::pure(Some(Undefined)),
+        Some(true) => match index.element_index() {
+            None => Eval::pure(None),
+            Some(i) => {
+                let address := i * view.name.element_size() + view.offset;
+                m.read_bytes(view.buffer, address, view.name.element_type(), true, UnorderedRead)
+            },
+        },
+    }
+}
+
+// ECMA-262 #sec-typedarraysetelement
+fn ViewObjects::convert_element<S>(
+    m: ViewObjects<S>,
+    symbol: ℕ,
+    policy: NumericText::Policy,
+    name: TypedArrayName,
+    value: Value,
+) → Eval<ViewHeap<S>, Numeric> {
+    if name.element_type().is_bigint() {
+        m.vm.to_bigint(symbol, value).map(λ n => AsBigInt(n))
+    } else {
+        m.vm.to_number(symbol, policy, value).map(λ n => AsNumber(n))
+    }
+}
+
+fn ViewObjects::put_element<S>(
+    m: ViewObjects<S>,
+    view: TypedView,
+    index: JSNumber,
+    number: Numeric,
+    nan: Interchange::Choices,
+) → Eval<ViewHeap<S>, Option<Unit>> {
+    let valid <- m.valid_index(view, index);
+    match valid {
+        None => Eval::pure(None),
+        Some(true) => match index.element_index() {
+            None => Eval::pure(None),
+            Some(i) => {
+                let address := i * view.name.element_size() + view.offset;
+                m.write_bytes(view.buffer, address, view.name.element_type(), number, true, OrderUnordered, nan)
+            },
+        },
+        Some(false) => Eval::pure(Some(())),
+    }
+}
+
+fn ViewObjects::set_element<S>(
+    m: ViewObjects<S>,
+    symbol: ℕ,
+    policy: NumericText::Policy,
+    view: TypedView,
+    index: JSNumber,
+    value: Value,
+    nan: Interchange::Choices,
+) → Eval<ViewHeap<S>, Option<Unit>> {
+    let number <- m.convert_element(symbol, policy, view.name, value);
+    m.put_element(view, index, number, nan)
+}

@@ -414,6 +414,94 @@ The [Test262 group](../../scripts/ecma-import/shell_tests.py) covers
 Both Node versions and SpiderMonkey passed 212 runs each. QuickJS
 passed 188 and skipped 24. These runs test the engines directly.
 
+## Which indices survive a resize?
+
+A pair of views can agree on every indexed read and write, yet
+`byteOffset` and `values()` can tell them apart.
+
+```js
+const b = new ArrayBuffer(4, { maxByteLength: 5 })
+const f = new Uint16Array(b, 2, 1)
+const t = new Uint16Array(b, 2)
+b.resize(2)
+console.log(0 in f, 0 in t)           // false false
+console.log(f.byteOffset, t.byteOffset) // 0 2
+t.values()                            // an empty iterator
+f.values()                            // throws TypeError
+```
+
+At sizes 0 and 1 both views are out of bounds. At 2 and 3 the
+tracking view is valid but empty. At 4 and 5 both accept just index 0.
+Even at maximum size the last byte cannot hold a second element.
+
+Take the same element type, byte offset `a` and variable buffer. Let
+`d` be the element width, `k` the fixed count and `end = a + k*d`.
+For an inclusive interval `[lo, hi]` of byte lengths where `end ≤ hi`,
+[`TypedArrayName::two_indices`](../../examples/javascript/typed_domains.hthr)
+reduces agreement at every natural index and size to two comparisons.
+
+1. At `hi`, try index `k`. Can the tracking view gain a whole element?
+2. If `lo < end`, try index 0 at `end - 1`. Can the tracking view retain
+   an element after the fixed view goes out of bounds?
+
+The exact condition from `domain_iff` is
+**`hi < end + d` and (`end ≤ lo` or `k ≤ 1`)**.
+The second test is why the example works even at a nonzero offset.
+These are mathematical indices. [`JSSize::usable`](../../examples/javascript/typed_indices.hthr)
+connects them to Number inputs in the safe range. At this boundary
+[`IsValidIntegerIndex`](../../examples/javascript/typed_elements.hthr)
+already takes a Number. It rejects negative zero. In JavaScript `f[-0]`
+uses the property key `"0"`, whereas `f["-0"]` supplies a different string.
+
+[`same_get` and `same_set`](../../examples/javascript/typed_agreement.hthr)
+lift the result to complete executions on the same machine and starting
+heap. This includes shared memory events, the value or exception and the
+resulting heap. For an attached buffer, every
+[observed byte length](../../examples/javascript/typed_transfer.hthr)
+must be in range and the buffer must have variable length. On a write
+this premise applies **after** normal value conversion. Conversion can
+resize the buffer, detach it or throw, even for an invalid index.
+[`read_after_set`](../../examples/javascript/typed_alias.hthr) also
+connects a successful write to a read through another in-bounds view
+of the same local bytes and element type. It accounts for rounding and
+preserves the bytes outside the write.
+
+### An engine difference with a second receiver
+
+The [Test262 runner](../../scripts/ecma-import/shell_tests.py) exercises
+the public path to the three element operations, including the extra
+rules for a distinct receiver in the [TypedArray Set internal
+method](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L14780).
+
+```sh
+python3 scripts/ecma-import/shell_tests.py /path/to/test262 --engine node --group typed-index
+```
+
+The 117 [Get, HasProperty and Set tests](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins/TypedArrayConstructors/internals)
+give 228 runs per shell including strict variants. All 24 failures
+in this sample involve Set with a different receiver. A minimal example
+needs neither a resize nor the harness.
+
+```js
+const a = new Uint8Array(0)
+const receiver = {}
+let calls = 0
+const value = { valueOf() { calls++; return 1 } }
+const result = Reflect.set(a, "0", value, receiver)
+console.log(result, calls, Object.hasOwn(receiver, "0"))
+```
+
+| Shell | Passed | Failed | Unsupported | Example |
+|---|---:|---:|---:|---|
+| Node 26.15.1 | 224 | 0 | 4 | `true 0 false` |
+| Node 24.22.3 | 212 | 12 | 4 | `true 1 false` |
+| SpiderMonkey 128.14 | 212 | 12 | 4 | `true 0 true` |
+| QuickJS 2025-04-26 | 160 | 0 | 68 | `true 0 false` |
+
+The pinned Set method returns true here before converting the value
+or creating a property on the receiver. With the array itself as
+receiver, Set calls `TypedArraySetElement` and conversion runs.
+
 ## Writing through a second view
 
 A setter can finish successfully even when its index callback has just

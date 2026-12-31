@@ -58,7 +58,15 @@ TYPED_CONSTRUCTORS = {
     "test/built-ins/TypedArrayConstructors/ctors/buffer-arg": "08ef33b77385f86a61db6430d6424a221837de184f9436818a6fece959c79860",
     "test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg": "c7389198adc2c134bb1abf813fb2f7130ac8040a176a6ae12126078173cf3f3e",
 }
-VIEWS = (*VIEW_GETTERS, *VIEW_METHODS, *TYPED_GETTERS, *TYPED_CONSTRUCTORS)
+TYPED_INDEX = {
+    "test/built-ins/TypedArrayConstructors/internals/Get": "a7eab723c091d63699812e0c37e8ef0fabf9680a7ebcb15f27fd332f34f69f92",
+    "test/built-ins/TypedArrayConstructors/internals/Get/BigInt": "97a345e475c3a27f0b9c1ce2909cc292b8c8f810cc2cbe0d0136cec5494bb026",
+    "test/built-ins/TypedArrayConstructors/internals/Set": "00933ba1973f3ce1610dba4861db9eef20008ebdadb61f6b43ce1a6f3251bc28",
+    "test/built-ins/TypedArrayConstructors/internals/Set/BigInt": "7d258a9e1a7b0af25fd0b411a8bed1d1fa090f9c0e9823bb8ed5025ce15c16e5",
+    "test/built-ins/TypedArrayConstructors/internals/HasProperty": "150ed14ab5504f55bb9f9a8ad0de4a1eb5b35b0f32661013fe103b5d92e0146b",
+    "test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt": "318c125bd10b713522c41d0caf8a8df6ffccac25cd8df6ae49197cf89803c5bd",
+}
+VIEWS = (*VIEW_GETTERS, *VIEW_METHODS, *TYPED_GETTERS, *TYPED_CONSTRUCTORS, *TYPED_INDEX)
 STRING_IS_WELL_FORMED = "test/built-ins/String/prototype/isWellFormed"
 STRING_TO_WELL_FORMED = "test/built-ins/String/prototype/toWellFormed"
 NUMBER_FINITE = "test/built-ins/Number/isFinite"
@@ -182,6 +190,9 @@ SELECT = {
 DONE = "doneprintHandle.js"
 TYPED_HELPERS = ("detachArrayBuffer.js", "propertyHelper.js", "testTypedArray.js")
 HELPERS = {
+    **{p: ("detachArrayBuffer.js", "testTypedArray.js") for p in TYPED_INDEX if not p.endswith("/Set")},
+    "test/built-ins/TypedArrayConstructors/internals/Set":
+        ("byteConversionValues.js", "compareArray.js", "detachArrayBuffer.js", "nans.js", "testTypedArray.js"),
     "test/built-ins/TypedArrayConstructors/ctors/buffer-arg": ("detachArrayBuffer.js", "resizableArrayBufferUtils.js", "testTypedArray.js"),
     "test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg": ("detachArrayBuffer.js", "testTypedArray.js"),
     **{p: ("detachArrayBuffer.js", "testTypedArray.js") for p in TYPED_GETTERS if p.endswith("/BigInt")},
@@ -250,6 +261,7 @@ HELPERS = {
 PINS = {
     **TYPED_GETTERS,
     **TYPED_CONSTRUCTORS,
+    **TYPED_INDEX,
     **VIEW_METHODS,
     VIEW_GETTERS[0]: "7e36346bbfd609296c545168ce6c2688683263a275c6fe0a08b6c55397fdcce2",
     VIEW_GETTERS[1]: "bd926eb1728c5e64d26469dd22c7afd384e013d2256c855a70183c7b83dd61ad",
@@ -347,7 +359,7 @@ LABELS.update({folder: "Math." + folder.rsplit("/", 1)[1] for folder in MATH_ROU
 LABELS.update({NUMBER_CALL: "Number", BOOLEAN_CALL: "Boolean", BIGINT_CALL: "BigInt"})
 LABELS.update({folder: "BigInt " + folder.rsplit("/", 1)[1] for folder in BIGINT_OPERATORS})
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
-GROUPS = {"typed-create": tuple(TYPED_CONSTRUCTORS), "typed-views": tuple(TYPED_GETTERS),
+GROUPS = {"typed-index": tuple(TYPED_INDEX), "typed-create": tuple(TYPED_CONSTRUCTORS), "typed-views": tuple(TYPED_GETTERS),
           "views": VIEW_GETTERS, "view-access": tuple(VIEW_METHODS),
           "collections": (MAP_GET, MAP_HAS, MAP_SET, MAP_DELETE, MAP_CLEAR, MAP_SIZE,
                           SET_HAS, SET_ADD, SET_DELETE, SET_CLEAR, SET_SIZE),
@@ -381,7 +393,9 @@ WEB = """var $262 = {IsHTMLDDA: createIsHTMLDDA()};"""
 
 # The Test262 host hook must really detach the same buffer. Never
 # substitute a fresh buffer or skip the postcondition.
+# A cross-realm detachment needs both host hooks in the same script.
 DETACH = """globalThis.$262 = {
+    ...globalThis.$262,
     detachArrayBuffer(buffer) {
         if (typeof globalThis.detachArrayBuffer === "function") globalThis.detachArrayBuffer(buffer);
         else if (typeof buffer.transfer === "function") buffer.transfer();
@@ -583,7 +597,7 @@ def run_group(engine, folder, scripts, tests):
                 unsupported[name] = len(modes(source)), f"buffer or view capability {missing}"
                 continue
             if "detachArrayBuffer.js" in source:
-                if folder not in VIEWS or "$262.createRealm()" in source:
+                if folder not in VIEWS:
                     raise ValueError("review the Test262 host hooks for this test")
                 extra = DETACH + extra
             if "$262.createRealm()" in source:

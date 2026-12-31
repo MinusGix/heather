@@ -1,0 +1,78 @@
+// A miss can preserve a read of the shared length. An early rejection
+// (including -0) makes no such read. In both cases a store has already
+// performed the entire conversion of its right operand.
+import self::typed_positions;
+import self::view_order;
+
+namespace ViewObjects {
+    theorem detached_index<S>(
+        m: ViewObjects<S>, view: TypedView, index: JSNumber, s: ViewHeap<S>,
+        gone: s.buffers(view.buffer).is_detached() = true,
+    ): m.valid_index(view, index).run(s) = (Ok(Some(false)), s) {
+        by rw(valid_index, gone)
+    }
+
+    theorem bad_index<S>(
+        m: ViewObjects<S>, view: TypedView, index: JSNumber, s: ViewHeap<S>,
+        bad: index.element_index() = None,
+    ): m.valid_index(view, index).run(s) = (Ok(Some(false)), s) {
+        rw(valid_index, bad);
+        match s.buffers(view.buffer).is_detached() {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    theorem checked_index<S>(
+        m: ViewObjects<S>, v: TypedView, index: JSNumber, s: ViewHeap<S>, i: ℕ, w: TypedWitness,
+        after: CandidateExecution,
+        live: s.buffers(v.buffer).is_detached() = false,
+        number: index.element_index() = Some(i),
+        taken: v.witness(s.buffers(v.buffer), UnorderedRead, m.agent, s.events, m.pick) = Some((w, after)),
+    ): m.valid_index(v, index).run(s) = (Ok(w.allows(i)), s with { events = after }) {
+        have read: m.valid_index(v, index).run(s) =
+            m.observe(v, UnorderedRead, λ w => w.allows(i)).run(s) := by rw(valid_index, live, number);
+        by rw(read, observe, taken)
+    }
+
+    theorem miss_index<S>(
+        m: ViewObjects<S>, view: TypedView, index: JSNumber, num: Numeric, nan: Interchange::Choices, s, t: ViewHeap<S>,
+        miss: m.valid_index(view, index).run(s) = (Ok(Some(false)), t),
+    ):
+        m.get_element(view, index).run(s) = (Ok(Some(Undefined)), t)
+            ∧ m.put_element(view, index, num, nan).run(s) = (Ok(Some(())), t)
+    {
+        ⟨by rw(get_element, Eval::bind, miss), by rw(put_element, Eval::bind, miss)⟩
+    }
+
+    theorem hit_index<S>(
+        m: ViewObjects<S>, view: TypedView, index: JSNumber, num: Numeric, nan: Interchange::Choices, s, t: ViewHeap<S>,
+        i: ℕ,
+        number: index.element_index() = Some(i),
+        hit: m.valid_index(view, index).run(s) = (Ok(Some(true)), t),
+    ): m.get_element(view, index).run(s) =
+        m.read_bytes(view.buffer, i * view.name.element_size() + view.offset, view.name.element_type(),
+            true, UnorderedRead).run(t)
+        ∧ m.put_element(view, index, num, nan).run(s) =
+        m.write_bytes(view.buffer, i * view.name.element_size() + view.offset, view.name.element_type(),
+            num, true, OrderUnordered, nan).run(t)
+    {
+        ⟨by rw(get_element, Eval::bind, hit, number), by rw(put_element, Eval::bind, hit, number)⟩
+    }
+
+    theorem value_abrupt<S>(
+        m: ViewObjects<S>, symbol: ℕ, policy: NumericText::Policy, view: TypedView, index: JSNumber, value, ex: Value,
+        nan: Interchange::Choices, s, t: ViewHeap<S>,
+        thrown: m.convert_element(symbol, policy, view.name, value).run(s) = (Err(ex), t),
+    ): m.set_element(symbol, policy, view, index, value, nan).run(s) = (Err(ex), t) {
+        by rw(set_element, Eval::bind, thrown)
+    }
+
+    theorem after_value<S>(
+        m: ViewObjects<S>, symbol: ℕ, policy: NumericText::Policy, view: TypedView, index: JSNumber, value: Value,
+        nan: Interchange::Choices, s, t: ViewHeap<S>, num: Numeric,
+        converted: m.convert_element(symbol, policy, view.name, value).run(s) = (Ok(num), t),
+    ): m.set_element(symbol, policy, view, index, value, nan).run(s) = m.put_element(view, index, num, nan).run(t) {
+        by rw(set_element, Eval::bind, converted)
+    }
+}

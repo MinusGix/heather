@@ -6,7 +6,7 @@ reviewed: 2026-12-31
 A reader can take a real ECMA-262 rule through regeneration, correct a bad step without editing generated code, and prove a law that accounts for both results and side effects.
 
 ## Evidence
-The [design and feature list](../docs/library/javascript-design.md) follow 269 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The two corrections for loose equality below apply to the 2026 release.
+The [design and feature list](../docs/library/javascript-design.md) follow 272 algorithms. A generated interpreter and congruence proofs support certified simplification of the nine read-only operators. `Host::or_coalesce_iff` characterizes `x || y` versus `x ?? y`. Mutating a rule broke a client proof and a local correction restored it. The two corrections for loose equality below apply to the 2026 release.
 
 `ShortCircuit::write_back_iff` characterizes an unconditional store. `PropertyOps::one_key` and `simple_key` distinguish when a computed key is converted. The [assignment comparison](../docs/library/javascript-assignments.md) found 28 distinct disagreements across 220 inputs per engine. Both Rust kernels replayed the 220 matching equations. The fixture uses the generated key conversion and records the method receiver and arguments. See [[literal-pattern-replay-cost]] for a cost measured during replay.
 
@@ -38,7 +38,7 @@ The [moving super comparison](../docs/library/javascript-assignments.md#which-pr
 
 `PropertyOps::expand_iff` characterizes expanding a logical assignment into a short circuit and simple assignment, including all right-hand effects. In the [scope experiment](../docs/library/javascript-assignments.md#which-binding-receives-the-write), `same_answer_wrong_object` shows the expressions can return the same symbol while updating different objects. The four shells returned 812 distinct traces for 360 inputs. Both Rust kernels and the checker proved in Lean accepted all 5,401 entries, including the intermediate heaps, 360 final equations and 452 disagreements, at the default per-proof limit.
 
-The [typed call index](../docs/library/javascript-design.md#which-rule-made-this-call) joins 1,565 steps to 529 tests, 581 calls and their generated definitions. It follows 113 narrowed arguments or receivers and marks eight that use explicit assertions. ESMeta agrees on ordered calls outside the BigInt table, which it omits. `MethodScope::base_cases` and the three null-base laws complete the successful-index cases for `super`.
+The [typed call index](../docs/library/javascript-design.md#which-rule-made-this-call) joins 1,589 steps to 537 tests, 595 calls and their generated definitions. It follows 113 narrowed arguments or receivers and marks eight that use explicit assertions. ESMeta agrees on ordered calls outside the BigInt table, which it omits. `MethodScope::base_cases` and the three null-base laws complete the successful-index cases for `super`.
 
 [Private elements](../docs/library/javascript-private.md) have per-object storage and the HTML host check. `Calls::install_during_assignment` proves that the right operand of `=` can install the very field it writes. `missing_before_rhs` rules this out for logical assignment. Both Rust kernels and the checker in Lean replayed 4,497 entries, including accessor, independence, duplicate and host stability laws.
 
@@ -186,6 +186,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [DataView getters](../docs/library/javascript-views.md) cover three getters and three witness operations. `ViewWitness::boundary` gives the least required buffer size. `Views::length_change` and `Views::offset_change` characterize the effects of merged #3972, including shared length reads. Five engine runs match the release on all 205 fixtures. QuickJS supports 31 and agrees on all of them.
 
+[Indexed access](../docs/library/javascript-views.md#which-indices-survive-a-resize) needs at most two index checks to decide agreement over a resize interval. `ViewObjects::same_set` tolerates resizing and detachment inside value conversion. `read_after_set` gives readback and the frame for another view of the same element type at the same address. Four shells ran the typed-index Test262 group with 808 passes, 80 unsupported runs and 24 failures involving a distinct receiver.
+
 [Buffer-backed construction](../docs/library/javascript-views.md#can-a-fixed-view-look-like-a-tracking-view-forever) establishes the slot invariant used by the getter proof. `TypedArrayName::two_sizes` decides agreement of all three size getters over an entire resize interval from at most two observations. `with_validation` removes the one-element exception. Both Rust kernels replayed 522 constructor equations from 2,719 supported engine runs. Lean accepted 8,939 declarations in the combined constructor, ESMeta and engine file. Four shells passed 824 Test262 runs with 24 unsupported.
 
 [TypedArray getters](../docs/library/javascript-views.md#how-many-whole-elements-fit) use the two length slots independently. `TypedWitness::range` characterizes the entire interval of buffer lengths for a reported element count. `ViewObjects::editions` proves 2025 and 2026 byte-length getter agreement under slot coherence. `TypedWitness::incoherent` separates the formulas without it. The engine fixtures also check the two buffer brands and `ArrayBuffer.isView`.
@@ -198,7 +200,7 @@ The caller supplies decimal formatting outside the index specialization, functio
 The memory model covers finite histories of one agent with an empty host order. Extend the validity proof to read-modify-write operations and several agents. Keep the separate membership tests visible until the block condition in the specification is clear.
 
 ## Resume
-Check `examples/javascript/typed_built.hthr` and `examples/javascript/typed_verdict.hthr`. Run `scripts/ecma-import/compare-typedcreate.py --engine node --replay` and the `typed-create` group in `shell_tests.py`. Connect integer-indexed element access to the same witness and underlying bytes. Check whether value conversion runs before rejecting an index.
+Check `examples/javascript/typed_elements.hthr` and `examples/javascript/typed_agreement.hthr`. Run the `typed-index` group in `shell_tests.py`. Follow canonical numeric index strings into the TypedArray Set internal method. Prove when a distinct receiver suppresses value conversion and when ordinary assignment takes over.
 
 Check `examples/javascript/view_refusal.hthr` and `examples/javascript/view_setters.hthr`. Run `scripts/ecma-import/compare-viewcopy.py --engine node --replay`. The `view-access` group in `shell_tests.py` covers all 22 methods. Move the callback resize and detach assumptions into separate translations. Compare Web IDL buffer-source operations on the same witnesses.
 

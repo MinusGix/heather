@@ -18,7 +18,8 @@ import buffer_model
 import view_model
 import typed_views
 import typed_create
-from source import TYPED_CONSTRUCTION, IS_VIEW, TYPED_ACCESSORS, TYPED_VIEWS
+import typed_index
+from source import TYPED_CONSTRUCTION, TYPED_ELEMENT_OPS, IS_VIEW, TYPED_ACCESSORS, TYPED_VIEWS
 import element_table
 from source import VIEW_METHODS
 import predicate_model
@@ -690,7 +691,9 @@ def width_step(rule, flow, text, path, catalog):
 def check_view(rule, catalog):
     # A getter can use the slots only after its brand check. The view
     # union also narrows on the two arms of the DataView slot test.
-    if rule.clause in TYPED_CONSTRUCTION:
+    if rule.clause in TYPED_ELEMENT_OPS:
+        reader = typed_index.read(rule)
+    elif rule.clause in TYPED_CONSTRUCTION:
         reader = typed_create.read(rule)
     else:
         reader = (typed_views if rule.clause in TYPED_VIEWS else view_model).read(rule)
@@ -776,7 +779,8 @@ def check_bytes(rule, catalog):
 
 def check_rule(rule, catalog):
     """Visit both branches, including the effects of early return and throw."""
-    if rule.clause in VIEW_HEADERS or rule.clause in TYPED_VIEWS or rule.clause in TYPED_CONSTRUCTION:
+    if (rule.clause in VIEW_HEADERS or rule.clause in TYPED_VIEWS or rule.clause in TYPED_CONSTRUCTION
+            or rule.clause in TYPED_ELEMENT_OPS):
         return check_view(rule, catalog)
     if rule.clause in BUFFER_HEADERS:
         return check_buffer(rule, catalog)

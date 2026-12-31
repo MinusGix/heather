@@ -68,6 +68,10 @@ def calls(line):
     if "(" in line and (math_only(line) or mathematical_return(line) or mathematical_guard(line)
                         or mathematical_step(line) or mathematical_shift(line) or math_step(line) or rounding_step(line)):
         return []
+    # TypedArray byte addresses parenthesize the product of the
+    # mathematical index and the element width. No call is nested here.
+    if re.fullmatch(rf"1\. Let {VAR} be \(ℝ\({VAR}\) × {VAR}\) \+ {VAR}\.", line.lstrip()):
+        return []
     # The two parenthesized range bounds in GetValueFromBuffer
     # are annotations, not calls. Check the complete shape, including
     # the repeated lower bound, before skipping them.

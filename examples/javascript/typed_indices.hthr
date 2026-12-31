@@ -1,0 +1,54 @@
+// The access operations take a Number, not an offset passed through
+// ToIndex. In particular the sign of zero survives to this test.
+import self::typed_elements;
+import self::size_laws;
+
+namespace JSNumber {
+    theorem index_iff(x: JSNumber, i: ℕ):
+        x.element_index() = Some(i) ↔ Number(x).integral_number() = Some(OfNat(i)) ∧ x ≠ zero(true)
+    {
+        rw(element_index);
+        match z: Number(x).integral_number() {
+            None => by ground,
+            Some(NegSucc(_)) => by ground,
+            Some(OfNat(n)) => {
+                if neg: x == zero(true) {
+                    ⟨λ h => by ground(h), λ h => false_elim(h.right(neg))⟩
+                } else {
+                    ⟨λ h => ⟨by ground(h), neg⟩, λ h => by ground(h.left)⟩
+                }
+            },
+        }
+    }
+
+    theorem finite_index(f: Finite(binary64), i: ℕ):
+        element_index(FFin(f)) = Some(i) ↔ fval(binary64, f) ≈ Rat::of_int(OfNat(i)) ∧ FFin(f) ≠ zero(true)
+    {
+        have rule := index_iff(FFin(f), i);
+        have real := integral_iff(f, OfNat(i));
+        ⟨
+            λ h => {
+                have good := rule.mp(h);
+                ⟨real.mp(good.left), good.right⟩
+            },
+            λ h => rule.mpr(⟨real.mpr(h.left), h.right⟩),
+        ⟩
+    }
+
+    theorem minus_zero_rejected: zero(true).element_index() = None { Refl() }
+
+    theorem not_negative(n: ℕ, small: n < 2 ^ 53): of_index(n, small) ≠ zero(true) {
+        have pos: whole(n, small).sign = false := { rw(whole); if nonzero: 0 < n { Refl() } else { Refl() } };
+        λ eq => {
+            have clash := cong_fn(fields, eq);
+            rw(of_index, zero, fields, pos) in clash;
+            by ground(clash)
+        }
+    }
+}
+
+theorem JSSize::usable(i: JSSize): i.number().element_index() = Some(i.value) {
+    JSNumber::finite_index(JSNumber::whole(i.value, i.valid), i.value).mpr(
+        ⟨i.exact, JSNumber::not_negative(i.value, i.valid)⟩
+    )
+}

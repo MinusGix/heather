@@ -13,7 +13,7 @@ from call_sites import calls
 from source import DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "866145178e160914a3bc17da8fc4a1837b16af8112131b301b52fb6d174fe453"
+PIN = "b8459505999fbc2ada9c6984ffbfdd4234562f36c3a058cbe574b42a0f55740a"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -141,6 +141,7 @@ TYPES = {
     "a Boolean or *undefined*": "Boolean|Undefined",
     "either a Boolean or *undefined*": "Boolean|Undefined",
     "either a Number or a BigInt": "Number|BigInt",
+    "a Number, a BigInt, or *undefined*": "Number|BigInt|Undefined",
     "a Parse Node": "Node", "an |Expression| Parse Node": "Expression",
     "an |IdentifierName| Parse Node": "IdentifierName",
     "an |AssignmentExpression| Parse Node, an |Initializer| Parse Node, or an |Expression| Parse Node":

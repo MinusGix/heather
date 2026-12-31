@@ -1,0 +1,73 @@
+// Indexed access only observes the backing buffer and index domain.
+// The other slots can differ. The conversion in a store may throw or
+// change the heap before either shape is tested.
+import self::typed_transfer;
+
+namespace ViewObjects {
+    theorem same_get<S>(
+        m: ViewObjects<S>, s: ViewHeap<S>, name: TypedArrayName, id, a, k, lo, hi: ℕ, index: JSNumber,
+        same: name.AllIndices(a, k, lo, hi),
+        sizes: m.InRange(s, id, lo, hi),
+    ): m.get_element(name.shape(id, a, Some(k)), index).run(s) =
+        m.get_element(name.shape(id, a, None), index).run(s)
+    {
+        have agree := m.same_validity(s, name, id, a, k, lo, hi, index, same, sizes);
+        rw(get_element, Eval::bind, agree);
+        match m.valid_index(name.shape(id, a, None), index).run(s) {
+            (Err(_), _) => Refl(),
+            (Ok(None), _) => Refl(),
+            (Ok(Some(false)), _) => Refl(),
+            (Ok(Some(true)), _) => match index.element_index() {
+                None => Refl(),
+                Some(_) => Refl(),
+            },
+        }
+    }
+
+    theorem same_put<S>(
+        m: ViewObjects<S>, s: ViewHeap<S>, name: TypedArrayName, id, a, k, lo, hi: ℕ, index: JSNumber, num: Numeric,
+        nan: Interchange::Choices,
+        same: name.AllIndices(a, k, lo, hi),
+        sizes: m.InRange(s, id, lo, hi),
+    ): m.put_element(name.shape(id, a, Some(k)), index, num, nan).run(s) =
+        m.put_element(name.shape(id, a, None), index, num, nan).run(s)
+    {
+        have agree := m.same_validity(s, name, id, a, k, lo, hi, index, same, sizes);
+        rw(put_element, Eval::bind, agree);
+        match m.valid_index(name.shape(id, a, None), index).run(s) {
+            (Err(_), _) => Refl(),
+            (Ok(None), _) => Refl(),
+            (Ok(Some(false)), _) => Refl(),
+            (Ok(Some(true)), _) => match index.element_index() {
+                None => Refl(),
+                Some(_) => Refl(),
+            },
+        }
+    }
+
+    theorem same_set<S>(
+        m: ViewObjects<S>, s: ViewHeap<S>, symbol: ℕ, policy: NumericText::Policy, name: TypedArrayName,
+        id, a, k, lo, hi: ℕ, index: JSNumber, value: Value, nan: Interchange::Choices,
+        same: name.AllIndices(a, k, lo, hi),
+        sizes: ∀ num: Numeric, ∀ t: ViewHeap<S>,
+        m.convert_element(symbol, policy, name, value).run(s) = (Ok(num), t) → m.InRange(t, id, lo, hi),
+    ): m.set_element(symbol, policy, name.shape(id, a, Some(k)), index, value, nan).run(s) =
+        m.set_element(symbol, policy, name.shape(id, a, None), index, value, nan).run(s)
+    {
+        let fixed := name.shape(id, a, Some(k));
+        let auto := name.shape(id, a, None);
+        match done: m.convert_element(symbol, policy, name, value).run(s) {
+            (Err(ex), t) => {
+                have left := m.value_abrupt(symbol, policy, fixed, index, value, ex, nan, s, t, done);
+                have right := m.value_abrupt(symbol, policy, auto, index, value, ex, nan, s, t, done);
+                left.trans(right.symm)
+            },
+            (Ok(num), t) => {
+                have left := m.after_value(symbol, policy, fixed, index, value, nan, s, t, num, done);
+                have right := m.after_value(symbol, policy, auto, index, value, nan, s, t, num, done);
+                have agree := m.same_put(t, name, id, a, k, lo, hi, index, num, nan, same, sizes(num, t, done));
+                left.trans(agree.trans(right.symm))
+            },
+        }
+    }
+}

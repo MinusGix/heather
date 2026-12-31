@@ -7,7 +7,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 from references import COMPUTED, NAMED
-from source import TYPED_ACCESSORS, TYPED_INIT, TYPED_VALIDATE
+from source import TYPED_ACCESSORS, TYPED_GET, TYPED_INIT, TYPED_SET, TYPED_VALIDATE
 from source import (ASSIGNMENT, BINDING_HEADERS, COLLECTION_BUILTINS, VIEW_ACCESSORS, VIEW_METHODS, VIEW_VALUES, VIEW_WRITE, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
                     INDEX_BUILTINS, INTEGER_RANGE, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, POINT_HEADERS, STRING_BUILTINS, TO_INTEGER, SUPER, THIS_HEADERS, UTF16_HEADERS,
                     ARRAY_AT, ARRAY_LENGTH, SIZE_NUMBER, DIGIT_HEADERS, TO_INDEX, TO_LENGTH, UNBOX_BUILTINS)
@@ -169,6 +169,7 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
             if p["ty"] in ("a Data View", "a Data View With Buffer Witness Record"):
                 return p["ty"].replace("Data View", "DataView")
         if name in ("InitializeTypedArrayFromArrayBuffer", "TypedArrayElementType", "TypedArrayElementSize",
+                    "IsValidIntegerIndex", "TypedArrayGetElement", "TypedArraySetElement",
                     "MakeTypedArrayWithBufferWitnessRecord",
                     "IsTypedArrayOutOfBounds", "TypedArrayLength", "TypedArrayByteLength"):
             if p["ty"] in ("a Typed Array", "a Typed Array With Buffer Witness Record"):
@@ -331,6 +332,13 @@ def audit(algorithm, calls, arities):
         extra["ToIndex"] = ("?", 1)
     if algorithm.clause == TYPED_VALIDATE:
         extra["RequireInternalSlot"] = ("?", 2)
+    # Indexed operations omit the optional byte order. The two
+    # DataView helpers pass a Boolean in that position.
+    if algorithm.clause == TYPED_GET:
+        extra["GetValueFromBuffer"] = ("", 5)
+    if algorithm.clause == TYPED_SET:
+        extra["SetValueInBuffer"] = ("", 6)
+        extra.update({"ToBigInt": ("?", 1), "ToNumber": ("?", 1)})
     if algorithm.clause in VIEW_VALUES:
         extra.update({"RequireInternalSlot": ("?", 2), "ToIndex": ("?", 1)})
         if algorithm.clause == VIEW_WRITE:

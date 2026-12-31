@@ -1,0 +1,47 @@
+// Indexed operations receive the TypedArray itself. The caller has
+// selected the view. Its backing bytes come from the heap at the time
+// of access, including changes made by the value conversion.
+import self::typed_creation;
+import self::view_store;
+import self::integral_number;
+
+namespace ViewObjects {
+    fn read_bytes<S>(
+        m: ViewObjects<S>,
+        buffer, address: ℕ,
+        t: ArrayElement,
+        typed: Bool,
+        order: ReadOrder,
+    ) → Eval<ViewHeap<S>, Option<Value>> {
+        apply Eval::mk;
+        λ s => {
+            let b := s.buffers(buffer);
+            match b.get_value(address, t, typed, order, None, m.agent, s.events, m.pick) {
+                None => (Ok(None), s),
+                Some(pair) => (Ok(Some(pair.fst.as_value())), s with { events = pair.snd }),
+            }
+        }
+    }
+
+    fn write_bytes<S>(
+        m: ViewObjects<S>,
+        buffer, address: ℕ,
+        t: ArrayElement,
+        value: Numeric,
+        typed: Bool,
+        order: MemoryOrder,
+        nan: Interchange::Choices,
+    ) → Eval<ViewHeap<S>, Option<Unit>> {
+        apply Eval::mk;
+        λ s => {
+            let b := s.buffers(buffer);
+            match b.set_value(address, t, value, typed, order, None, m.agent, s.events, nan) {
+                None => (Ok(None), s),
+                Some(pair) => {
+                    let next := s.replace(buffer, pair.fst);
+                    (Ok(Some(())), next with { events = pair.snd })
+                },
+            }
+        }
+    }
+}

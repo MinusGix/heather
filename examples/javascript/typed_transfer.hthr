@@ -1,0 +1,94 @@
+// Transfer the two element probes to an arbitrary view table and
+// byte contents. A shared buffer can yield a new history at each read.
+import self::typed_actions;
+import self::typed_domains;
+import self::typed_comparison;
+
+namespace TypedArrayName {
+    theorem compare_index(
+        name: TypedArrayName, id, a, k, hi, n, i: ℕ, b: ArrayBuffer,
+        live: b.is_detached() = false, variable: b.is_fixed() = false,
+        same: name.SameIndex(a, k, hi, n, i),
+    ): name.snapshot(id, a, n, Some(k), b).allows(i) = name.snapshot(id, a, n, None, b).allows(i) {
+        let fixed := name.snapshot(id, a, n, Some(k), b);
+        let auto := name.snapshot(id, a, n, None, b);
+        have left := name.same_size(id, a, n, hi, Some(k), b, live, variable).left;
+        have right := name.same_size(id, a, n, hi, None, b, live, variable).left;
+        have test: name.watch(a, hi, n, Some(k)).allows(i) = name.watch(a, hi, n, None).allows(i) := same;
+        rw(TypedWitness::test_length, TypedWitness::test_length) in test;
+        rw(fixed.test_length(i), auto.test_length(i), left, right);
+        test
+    }
+}
+
+namespace ViewObjects {
+    // This condition belongs at the validity check. For a setter it is
+    // a constraint on the state returned by ToNumber or ToBigInt.
+    fn InRange<S>(m: ViewObjects<S>, s: ViewHeap<S>, id, lo, hi: ℕ) → Sort {
+        let b := s.buffers(id);
+        b.is_detached() = false → b.is_fixed() = false
+            ∧ (∀ n: ℕ, ∀ after: CandidateExecution,
+                b.byte_length(UnorderedRead, m.agent, s.events, m.pick) = Some((n, after)) → lo <= n ∧ n <= hi)
+    }
+
+    priv theorem at_size<S>(
+        m: ViewObjects<S>, s: ViewHeap<S>, name: TypedArrayName, id, a: ℕ, k: Option<ℕ>, index: JSNumber, i, n: ℕ,
+        after: CandidateExecution,
+        live: s.buffers(id).is_detached() = false,
+        number: index.element_index() = Some(i),
+        read: s.buffers(id).byte_length(UnorderedRead, m.agent, s.events, m.pick) = Some((n, after)),
+    ): m.valid_index(name.shape(id, a, k), index).run(s) =
+        (Ok(name.snapshot(id, a, n, k, s.buffers(id)).allows(i)), s with { events = after })
+    {
+        let view := name.shape(id, a, k);
+        let w := name.snapshot(id, a, n, k, s.buffers(id));
+        have taken: view.witness(s.buffers(id), UnorderedRead, m.agent, s.events, m.pick) = Some((w, after)) :=
+            by rw(TypedView::witness, live, read);
+        m.checked_index(view, index, s, i, w, after, live, number, taken)
+    }
+
+    priv theorem no_size<S>(
+        m: ViewObjects<S>, s: ViewHeap<S>, v: TypedView, index: JSNumber, i: ℕ,
+        live: s.buffers(v.buffer).is_detached() = false,
+        number: index.element_index() = Some(i),
+        read: s.buffers(v.buffer).byte_length(UnorderedRead, m.agent, s.events, m.pick) = None,
+    ): m.valid_index(v, index).run(s) = (Ok(None), s) {
+        have check: m.valid_index(v, index).run(s) =
+            m.observe(v, UnorderedRead, λ w => w.allows(i)).run(s) := by rw(valid_index, live, number);
+        have none: v.witness(s.buffers(v.buffer), UnorderedRead, m.agent, s.events, m.pick) = None :=
+            by rw(TypedView::witness, live, read);
+        by rw(check, observe, none)
+    }
+
+    theorem same_validity<S>(
+        m: ViewObjects<S>, s: ViewHeap<S>, name: TypedArrayName, id, a, k, lo, hi: ℕ, index: JSNumber,
+        same: name.AllIndices(a, k, lo, hi),
+        sizes: m.InRange(s, id, lo, hi),
+    ): m.valid_index(name.shape(id, a, Some(k)), index).run(s) =
+        m.valid_index(name.shape(id, a, None), index).run(s)
+    {
+        let fixed := name.shape(id, a, Some(k));
+        let auto := name.shape(id, a, None);
+        let b := s.buffers(id);
+        match live: b.is_detached() {
+            true => m.detached_index(fixed, index, s, live).trans(m.detached_index(auto, index, s, live).symm),
+            false => match number: index.element_index() {
+                None => m.bad_index(fixed, index, s, number).trans(m.bad_index(auto, index, s, number).symm),
+                Some(i) => match read: b.byte_length(UnorderedRead, m.agent, s.events, m.pick) {
+                    None => m.no_size(s, fixed, index, i, live, number, read).trans(
+                        m.no_size(s, auto, index, i, live, number, read).symm
+                    ),
+                    Some((n, after)) => {
+                        have actual := sizes(live);
+                        have here := actual.right(n, after, read);
+                        have ok := name.compare_index(id, a, k, hi, n, i, b, live, actual.left,
+                            same(n, here.left, here.right, i));
+                        have left := m.at_size(s, name, id, a, Some(k), index, i, n, after, live, number, read);
+                        have right := m.at_size(s, name, id, a, None, index, i, n, after, live, number, read);
+                        by rw(left, right, ok)
+                    },
+                },
+            },
+        }
+    }
+}

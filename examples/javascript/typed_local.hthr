@@ -1,0 +1,76 @@
+// Relate the index witness to the ordinary bytes it protects.
+import self::typed_actions;
+import self::typed_validation;
+
+namespace TypedView {
+    fn local(v: TypedView, data: List<u8>, limit: Option<ℕ>) → TypedWitness {
+        TypedWitness::mk(v, LocalBuffer(data, limit), Some(data.len()))
+    }
+
+    fn address(v: TypedView, i: ℕ) → ℕ { i * v.name.element_size() + v.offset }
+
+    theorem moved(
+        v: TypedView, i: ℕ, data, out: List<u8>, limit: Option<ℕ>,
+        same: out.len() = data.len(),
+    ): v.local(out, limit).allows(i) = v.local(data, limit).allows(i) {
+        let a := v.local(out, limit);
+        let b := v.local(data, limit);
+        have cached: a.cached = b.cached := cong_fn(Some, same);
+        have bounds: a.out_of_bounds() = b.out_of_bounds() := { rw(TypedWitness::out_of_bounds, cached); Refl() };
+        have length: a.length() = b.length() := by rw(TypedWitness::length, bounds, cached);
+        by rw(TypedWitness::allows, bounds, length)
+    }
+}
+
+namespace ViewObjects {
+    theorem local_test<S>(
+        m: ViewObjects<S>, s: ViewHeap<S>, v: TypedView, index: JSNumber, i: ℕ, data: List<u8>, limit: Option<ℕ>,
+        number: index.element_index() = Some(i),
+        backing: s.buffers(v.buffer) = LocalBuffer(data, limit),
+    ): m.valid_index(v, index).run(s) = (Ok(v.local(data, limit).allows(i)), s) {
+        have live: s.buffers(v.buffer).is_detached() = false := by rw(backing);
+        have read := v.sampled(s, data, limit, UnorderedRead, m.agent, m.pick, backing);
+        have done := m.checked_index(v, index, s, i, v.local(data, limit), s.events, live, number, read);
+        rw(s.keep_events) in done;
+        done
+    }
+
+    theorem local_read<S>(
+        m: ViewObjects<S>, s: ViewHeap<S>, v: TypedView, index: JSNumber, i: ℕ, data: List<u8>, limit: Option<ℕ>,
+        result: Numeric,
+        number: index.element_index() = Some(i),
+        backing: s.buffers(v.buffer) = LocalBuffer(data, limit),
+        inside: v.local(data, limit).allows(i) = Some(true),
+        fetched: LocalBuffer(data, limit).get_value(v.address(i), v.name.element_type(), true, UnorderedRead,
+            None, m.agent, s.events, m.pick) = Some((result, s.events)),
+    ): m.get_element(v, index).run(s) = (Ok(Some(result.as_value())), s) {
+        have hit := m.local_test(s, v, index, i, data, limit, number, backing);
+        rw(inside) in hit;
+        have load: m.get_element(v, index).run(s) =
+            m.read_bytes(v.buffer, v.address(i), v.name.element_type(), true, UnorderedRead).run(s) :=
+            by rw(get_element, Eval::bind, hit, number);
+        have got: m.get_element(v, index).run(s) =
+            (Ok(Some(result.as_value())), s with { events = s.events }) := by rw(load, read_bytes, backing, fetched);
+        rw(s.keep_events) in got;
+        got
+    }
+
+    theorem local_write<S>(
+        m: ViewObjects<S>, s: ViewHeap<S>, v: TypedView, index: JSNumber, i: ℕ, data, out: List<u8>, limit: Option<ℕ>,
+        num: Numeric, nan: Interchange::Choices,
+        number: index.element_index() = Some(i),
+        backing: s.buffers(v.buffer) = LocalBuffer(data, limit),
+        inside: v.local(data, limit).allows(i) = Some(true),
+        stored: LocalBuffer(data, limit).set_value(v.address(i), v.name.element_type(), num, true, OrderUnordered,
+            None, m.agent, s.events, nan) = Some((LocalBuffer(out, limit), s.events)),
+    ): m.put_element(v, index, num, nan).run(s) = (Ok(Some(())), s.replace(v.buffer, LocalBuffer(out, limit))) {
+        let after := s.replace(v.buffer, LocalBuffer(out, limit));
+        have hit := m.local_test(s, v, index, i, data, limit, number, backing);
+        rw(inside) in hit;
+        have put := m.hit_index(v, index, num, nan, s, s, i, number, hit).right;
+        have done: m.put_element(v, index, num, nan).run(s) =
+            (Ok(Some(())), after with { events = after.events }) := by rw(put, write_bytes, backing, stored);
+        rw(after.keep_events) in done;
+        done
+    }
+}
