@@ -1,0 +1,97 @@
+// Observe the fields on every path, even when no instruction
+// touches the internal block. This extra property requires known
+// waiting bytes. The main execution theorem still does not.
+export import self::snapshot;
+export import self::caller;
+import examples::c::store::view;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Metrics {
+    prop struct Reading(mem: Bytewise, cell: Linear, t: Source::Metrics::Sample) {
+        events: count(mem, cell, 16) = t.events,
+        waiting: count(mem, cell, 24) = t.waiting,
+        timeout: mem.word(32, 4, mem.word(64, 8, cell) + bv(192, 64)) = t.timeout,
+    }
+
+    theorem reading(
+        { s: Store::Space }, { map: Transfer::Layout(s) }, { owner: Store::Address }, { t: Source::Metrics::Sample },
+        { m: Store::Pointers::Heap }, { mem: Bytewise },
+        h: Source::Metrics::Snapshot(s, m, owner, t),
+        rep: map.RepresentsPointers(m, mem),
+    ): Reading(mem, map.at(Source::Metrics::slot(owner)), t) {
+        have address: mem.word(64, 8, map.at(Source::Metrics::slot(owner))) = map.at(t.base) :=
+            map.read_pointer(m, mem, _, Some(t.base), h.ready.access.live, rep, h.ready.root);
+        Reading::mk(
+            observe(map := map, h.ready, rep).events,
+            {
+                rw(count, address, -map.index);
+                map.read_scalar(rep, h.ready.access.object.part(24, 8, by omega).readable, h.waiting)
+            },
+            {
+                rw(address, -map.index);
+                map.read_scalar(rep, h.ready.access.object.part(192, 4, by omega).readable, h.ready.time)
+            },
+        )
+    }
+
+    prop struct Known(r: Dequeue::Run, j: Detach::Site, t: Source::Metrics::Sample) {
+        owner: r.task.owner.fst ≠ r.task.local.fst,
+        internal: t.base.fst ≠ r.task.local.fst,
+        source: (locked, m: Source::Links::Queue::State) → Source::Links::Queue::Callback::Continue(
+            r.source.api, r.source.site, r.source.layout, r.source.profile, r.task.owner, j.at(r.source, r.task),
+            r.protocol.api(r.source, r.task), locked, m, r.task.jobs.map(r.event),
+        ) → Source::Metrics::Snapshot(m.world.space, m.heap, r.task.owner, t),
+    }
+
+    theorem Known::final(
+        { r: Dequeue::Run }, { j: Detach::Site }, { t: Source::Metrics::Sample },
+        h: Known(r, j, t),
+        { last: Source::Metrics::Input },
+        read: r.source.Parsed(),
+        entry: j.Entry(r.source, r.task),
+        parsed: Parsed(r.source, last),
+        fits: r.task.jobs.len() <= 2147483647,
+        { locked: Source::Links::Queue::State }, { out: Source::Metrics::Exit },
+        done: Follows(r, j, last, locked, out),
+    ): Source::Metrics::Snapshot(out.space, out.heap, r.task.owner, t.next(r.task.jobs.len().pred())) {
+        let s := r.source;
+        let c := program(s, last);
+        let env := r.protocol.api(s, r.task);
+        let events := r.task.jobs.map(r.event);
+        have ⟨m, mid, heap, update, closed⟩ := c.resolve(v := j.at(s, r.task), read.first, parsed.first,
+            read.owner.first, entry.enclosing, env, locked, events, out).mp(done.left);
+        have length: events.len() = r.task.jobs.len() := len_map(r.task.jobs, r.event);
+        rw(length) in update;
+        have ready := h.source(locked, m, mid).result(r.task.jobs.len(), fits, update);
+        rw(closed);
+        ready.close(r.task.local.fst, h.owner, h.internal)
+    }
+
+    fn Readback(
+        r: Dequeue::Run,
+        j: Detach::Site,
+        last: Source::Metrics::Input,
+        t: Source::Metrics::Sample,
+        u: View,
+    ) → Sort {
+        ∃ a: Account(r, j, last, u), Reading(u.mem, a.map.at(Source::Metrics::slot(r.task.owner)), t)
+    }
+
+    theorem Returned::readback(
+        { r: Dequeue::Run }, { inv: Dequeue::Invariant }, { j: Detach::Site }, { last: Source::Metrics::Input },
+        { u: View },
+        back: Returned(r, inv, j, last, u),
+        read: r.source.Parsed(),
+        entry: j.Entry(r.source, r.task),
+        parsed: Parsed(r.source, last),
+        fits: r.task.jobs.len() <= 2147483647,
+        { t: Source::Metrics::Sample },
+        h: Known(r, j, t),
+    ): Readback(r, j, last, t.next(r.task.jobs.len().pred()), u) {
+        have result := h.final(last := last, read, entry, parsed, fits, out := back.result(), back.both);
+        ⟨back.account(), reading(map := back.layout(), result, back.bytes)⟩
+    }
+}

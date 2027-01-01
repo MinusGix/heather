@@ -1,0 +1,68 @@
+// There is a difference between having enough data to *run* the
+// callback and having enough to *read both results*. In particular
+// a nonzero timeout leaves even unknown waiting bytes untouched.
+// A caller who knows their value can predict the second word too.
+export import self::post;
+import examples::c::store::lifetime;
+import std::core::option;
+import std::core::condition;
+import std::data::bitvec::ring;
+
+namespace C::Source::Metrics {
+    prop struct Snapshot(s: Store::Space, m: Store::Pointers::Heap, owner: Store::Address, t: Sample) {
+        ready: Ready(s, m, owner, t),
+        waiting: Store::Pointers::Scalar(m, Store::offset(t.base, 24), 8, t.waiting),
+    }
+
+    theorem Sample::idle(t: Sample): t.next(0) = t {
+        match t {
+            mk(base, events, waiting, time) => {
+                have zero: BitVec::of_nat(0, n := 64) = 0 := Refl();
+                rw(Sample::next, zero, BitVec::add_zero, BitVec::add_zero);
+                if yes: time = 0 { Refl() } else { Refl() }
+            },
+        }
+    }
+
+    namespace Snapshot({ s: Store::Space }, { m: Store::Pointers::Heap }, { owner: Store::Address },
+        { t: Sample }, h: Snapshot(s, m, owner, t)) {
+        theorem after(k: ℕ): Snapshot(s, t.finish(m, k), owner, t.next(k)) {
+            have ready := h.ready.after(k);
+            Snapshot::mk(ready, {
+                if zero: t.timeout = 0 {
+                    ready.second(zero)
+                } else {
+                    rw(Sample::next, Condition::skipped(zero));
+                    by c_reload(h.waiting)
+                }
+            })
+        }
+
+        theorem close(
+            id: ℕ,
+            own: owner.fst ≠ id, meta: t.base.fst ≠ id,
+        ): Snapshot(Store::end_lifetime(s, id), m, owner, t) {
+            Snapshot::mk(h.ready.close(id, own, meta), h.waiting)
+        }
+
+        theorem result(
+            n: ℕ,
+            fits: n <= 2147483647,
+            { out: Store::Pointers::Heap },
+            run: ordinary.run(s, m, owner, n) = Some(out),
+        ): Snapshot(s, out, owner, t.next(n.pred())) {
+            if small: n <= 1 {
+                have zero: n.pred() = 0 := by omega;
+                have same := Option::some_inj(run.symm.trans(skip(s, m, owner, n, small)));
+                rw(same, zero, t.idle);
+                h
+            } else {
+                have size: n = n.pred() + 1 := by omega;
+                rw(size) in run;
+                have same := Option::some_inj(run.symm.trans(h.ready.run(n.pred(), by omega, by omega)));
+                rw(same);
+                h.after(n.pred())
+            }
+        }
+    }
+}

@@ -76,6 +76,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Protect a caller during nested calls | `by c_stack` | [All spills](stack.hthr) and the caller’s return slot must be disjoint from the new call. |
 | Restore from the actual frame | `by c_pop(home)`, `by c_return(home)` | [Positions](restore.hthr) are computed from the push history and current stack address. |
 | Request an ABI postcondition | `by c_abi(back.reply, back.extra)` | [Caller](../queue_metrics_clients.py) projects PC, stack, flags and nonvolatile registers. No rule for a volatile result. |
+| Check a reading against a concrete batch | `by c_readback(done, read, entry, parsed, fits, known, length)` | [Readback](readback.hthr) checks both 64-bit values and the timeout, including wrapping, singleton and empty cases. The old values must be known. |
 
 Try [the five examples](link_tests.hthr). The two names may stand for
 one object. Two stores to **different fields** still commute. A read

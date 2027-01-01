@@ -1,0 +1,27 @@
+// From the source state after all user callbacks, predict both
+// counters and the timeout in the final machine image. The equality
+// last checks a concrete prediction by reduction, including wrap.
+export import examples::c::metrics::readback;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Steps::{ Eventually };
+
+theorem c_readback(
+    { r: C::Object::Dequeue::Run }, { inv: C::Object::Dequeue::Invariant }, { j: C::Object::Detach::Site },
+    { last: C::Source::Metrics::Input }, { t, v: C::Source::Metrics::Sample }, { n: ℕ },
+    done: C::Object::Metrics::Runs(r, inv, j, last),
+    read: r.source.Parsed(),
+    entry: j.Entry(r.source, r.task),
+    parsed: C::Object::Metrics::Parsed(r.source, last),
+    fits: r.task.jobs.len() <= 2147483647,
+    known: C::Object::Metrics::Known(r, j, t),
+    jobs: r.task.jobs.len() = n,
+    prediction: OrSay(t.next(n.pred()) = v, "incorrect reading after the completion loop") := by compute,
+): Eventually(r.own(), C::Object::Metrics::Readback(r, j, last, v), r.scene.v) {
+    have right: t.next(r.task.jobs.len().pred()) = v := { rw(jobs); prediction };
+    rw(-right);
+    Eventually::weaken(own := r.own(), P := C::Object::Metrics::Returned(r, inv, j, last),
+        Q := C::Object::Metrics::Readback(r, j, last, t.next(r.task.jobs.len().pred())), v := r.scene.v,
+        done, λ u back => back.readback(read, entry, parsed, fits, known))
+}

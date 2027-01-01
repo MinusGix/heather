@@ -87,6 +87,15 @@ hypothesis for predicting concrete readings. The relevant source
 state is the one left by the handlers. [The ABI client](../../examples/c/metrics/caller.hthr)
 connects these predictions to actual words in the returned image.
 
+The [stronger observation](../../examples/c/metrics/readback.hthr)
+uses an [initialized pair of counters](../../examples/c/metrics/snapshot.hthr)
+at loop exit. It predicts **both** words and the timeout for every
+permitted batch length. A zero or one element batch leaves the pair
+unchanged. A nonzero timeout leaves the second word unchanged even for a
+larger batch. The extra initialization assumption belongs to this
+observation alone. The [tactic](../../examples/c/tactic/readback.hthr)
+computes the prediction and checks the requested numbers.
+
 The [native client](../../examples/c/queue/completions.c) uses two
 loops and one worker. After the [ordinary event-loop experiment](c-libuv-queue.md#work-arriving-during-a-callback)
 it runs a separate process that calls the installed function directly.
