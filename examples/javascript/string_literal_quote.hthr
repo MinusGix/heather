@@ -1,0 +1,74 @@
+// One braced escape per point, retaining unpaired surrogates. This
+// covers every String, including those illegal as module export names.
+import self::string_literal_laws;
+import self::escape_printer;
+
+namespace StringLiteral {
+    theorem fit(c: JSCodePoint): DigitValue::value(Hex, DigitValue::six(c)) < 0x110000 {
+        rw(DigitValue::six_value);
+        c.valid
+    }
+
+    fn escape(c: JSCodePoint) → Part {
+        Braces(DigitValue::six(c), DigitValue::spelling(5, c.value), fit(c))
+    }
+
+    theorem one(q: Quote, c: JSCodePoint): part(q, escape(c)) = UTF16::encode(c) {
+        apply cong_fn(UTF16::encode);
+        project_inj(_, _, _, DigitValue::six_value(c))
+    }
+
+    theorem many(q: Quote, cs: List<JSCodePoint>): value(q, cs.map(escape)) = UTF16::encode_all(cs) {
+        match cs {
+            [] => Refl(),
+            [c, ..tail] with (ih) => { rw(List::map, cons, one, ih, UTF16::encode_all); Refl() },
+        }
+    }
+
+    theorem allowed(code: Strict::Code, cs: List<JSCodePoint>): cs.map(escape).any(early(code)) = false {
+        match cs {
+            [] => Refl(),
+            [_, .._] with (ih) => ih,
+        }
+    }
+
+    fn quote(q: Quote, s: JSString) → Literal { ⟨q, UTF16::points(s.value).map(escape)⟩ }
+
+    theorem recover(q: Quote, s: JSString): sv(quote(q, s)) = s.value {
+        many(q, UTF16::points(s.value)).trans(UTF16::round_trip(s.value))
+    }
+
+    theorem legal(q: Quote, code: Strict::Code, s: JSString): rejected(code, quote(q, s)) = false {
+        allowed(code, UTF16::points(s.value))
+    }
+
+    theorem faithful(q, r: Quote, s, t: JSString): sv(quote(q, s)) = sv(quote(r, t)) ↔ s = t {
+        rw(recover, recover(r, t));
+        ⟨λ h => project_inj(_, s, t, h), λ h => by rw(h)⟩
+    }
+
+    // A line continuation emits no units. The neighbouring escapes
+    // can supply the two halves of one astral code point.
+    fn across(x, y: CodeUnit, t: Line) → List<Part> {
+        [escape(UTF16::point(x)), Continuation(t), escape(UTF16::point(y))]
+    }
+
+    theorem two(q: Quote, x, y: CodeUnit, t: Line): value(q, across(x, y, t)) = [x, y] {
+        have parts: value(q, across(x, y, t))
+            = part(q, escape(UTF16::point(x))) ++ part(q, escape(UTF16::point(y))) := {
+                rw(across, cons);
+                match q {
+                    _ => Refl(),
+                }
+            };
+        rw(parts, one, one, UTF16::encode_point, UTF16::encode_point);
+        Refl()
+    }
+
+    theorem joined(q: Quote, x, y: CodeUnit, t: Line, a: UTF16::lead(x), b: UTF16::trail(y)):
+        value(q, across(x, y, t)) = part(q, escape(UTF16::pair(x, y, a, b))) ∧ UTF16::well(value(q, across(x, y, t)))
+    {
+        rw(two, one, UTF16::encode_pair, UTF16::well, UTF16::double(x, y, [], a, b));
+        ⟨Refl(), Refl()⟩
+    }
+}

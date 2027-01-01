@@ -1,0 +1,78 @@
+// Checked conversion from the mathematical values in the SV rules.
+// No truncation in either the legacy or hexadecimal cases.
+import self::string_tables;
+
+namespace StringLiteral {
+    theorem low_head(a: Low): low(a) = octit(Small(a)) {
+        match a {
+            _ => Refl(),
+        }
+    }
+
+    theorem high_head(a: High): high(a) = octit(Large(a)) {
+        match a {
+            _ => Refl(),
+        }
+    }
+
+    theorem small(a: Low): low(a) < 4 {
+        match a {
+            _ => by decide,
+        }
+    }
+
+    theorem large(a: High): high(a) < 8 {
+        match a {
+            _ => by decide,
+        }
+    }
+
+    theorem limited(d: Octit): octit(d) < 8 {
+        match d {
+            Small(a) => {
+                rw(-low_head);
+                have bound := small(a);
+                by omega
+            },
+            Large(a) => { rw(-high_head); large(a) },
+        }
+    }
+
+    theorem legacy_bound(x: Old): octal(x) < 2 ^ 8 {
+        match x {
+            LegacyZero => by decide,
+            OneOctal(d, _) => {
+                rw(octal);
+                have h := limited(d);
+                by omega
+            },
+            TwoLow(a, b) => {
+                rw(octal);
+                have f := small(a);
+                have s := limited(b);
+                by omega
+            },
+            TwoHigh(a, b) => {
+                rw(octal);
+                have f := large(a);
+                have s := limited(b);
+                by omega
+            },
+            Three(a, b, c) => {
+                rw(octal);
+                have f := small(a);
+                have s := limited(b);
+                have t := limited(c);
+                by omega
+            },
+        }
+    }
+
+    priv theorem widen(n: ℕ, h: n < 2 ^ 8): n < 2 ^ 16 { by omega }
+
+    fn octal_unit(x: Old) → CodeUnit { CodeUnit::literal(octal(x), widen(_, legacy_bound(x))) }
+
+    fn byte_unit(a, b: DigitValue::Glyph) → CodeUnit {
+        CodeUnit::literal(DigitValue::byte(a, b), widen(_, DigitValue::byte_bound(a, b)))
+    }
+}

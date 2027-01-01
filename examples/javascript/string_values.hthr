@@ -1,0 +1,66 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::string_bounds;
+
+namespace StringLiteral {
+    fn zero(which: Zero) → CodeUnit {
+        match which {
+            StringZero => CodeUnit::literal(0),
+            TemplateZero => CodeUnit::literal(0),
+        }
+    }
+
+    fn part(q: Quote, p: Part) → List<CodeUnit> {
+        match p {
+            Raw(c) => UTF16::encode(c),
+            LineSeparator => match q {
+                Double => [CodeUnit::literal(8232)],
+                Single => [CodeUnit::literal(8232)],
+            },
+            ParagraphSeparator => match q {
+                Double => [CodeUnit::literal(8233)],
+                Single => [CodeUnit::literal(8233)],
+            },
+            Continuation(_) => [],
+            SimpleEscape(x) => [simple(x)],
+            Identity(c) => UTF16::encode(c),
+            NullEscape => [zero(StringZero)],
+            Legacy(x) => [octal_unit(x)],
+            Eight => [CodeUnit::literal(56)],
+            Nine => [CodeUnit::literal(57)],
+            HexByte(a, b) => [byte_unit(a, b)],
+            Fixed(a, b, c, d) => [DigitValue::unit(a, b, c, d)],
+            Braces(ds, _, fits) => UTF16::encode(Restricted::mk(DigitValue::value(Hex, ds), fits)),
+        }
+    }
+
+    fn value(q: Quote, xs: List<Part>) → List<CodeUnit> {
+        match xs {
+            [] => [],
+            [t, ..tail] with (more) => match tail {
+                [] => part(q, t),
+                [_, .._] => match q {
+                    Double => part(q, t) ++ more,
+                    Single => part(q, t) ++ more,
+                },
+            },
+        }
+    }
+
+    fn sv(t: Literal) → List<CodeUnit> {
+        value(t.quote, t.body)
+    }
+
+    fn early(code: Strict::Code, p: Part) → Bool {
+        match p {
+            Legacy(_) => Strict::is_strict(code),
+            Eight => Strict::is_strict(code),
+            Nine => Strict::is_strict(code),
+            _ => false,
+        }
+    }
+
+    fn rejected(code: Strict::Code, t: Literal) → Bool {
+        t.body.any(λ p => early(code, p))
+    }
+}

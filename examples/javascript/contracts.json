@@ -243,6 +243,8 @@
     "sec-comments": 16627,
     "sec-identifiercodepoints": 16768,
     "sec-identifiercodepoint": 16785,
+    "sec-string-literals-early-errors": 17308,
+    "sec-static-semantics-sv": 17327,
     "sec-rules-of-automatic-semicolon-insertion": 17905,
     "sec-static-semantics-stringvalue": 18250,
     "sec-identifiers-runtime-semantics-evaluation": 18302,
@@ -1595,6 +1597,213 @@
     },
     "HexEscapeSequence": 17590,
     "Hex4Digits": 17593
+  },
+  "string_values": {
+    "grammar": {
+      "LineTerminator": [
+        16612,
+        16613,
+        16614,
+        16615,
+        16616
+      ],
+      "LineTerminatorSequence": [
+        16618,
+        16619,
+        16620,
+        16621,
+        16622,
+        16623
+      ],
+      "StringLiteral": [
+        17223,
+        17224,
+        17225
+      ],
+      "DoubleStringCharacters": [
+        17227,
+        17228
+      ],
+      "SingleStringCharacters": [
+        17230,
+        17231
+      ],
+      "DoubleStringCharacter": [
+        17233,
+        17234,
+        17235,
+        17236,
+        17237,
+        17238
+      ],
+      "SingleStringCharacter": [
+        17240,
+        17241,
+        17242,
+        17243,
+        17244,
+        17245
+      ],
+      "LineContinuation": [
+        17247,
+        17248
+      ],
+      "EscapeSequence": [
+        17250,
+        17251,
+        17252,
+        17253,
+        17254,
+        17255,
+        17256
+      ],
+      "CharacterEscapeSequence": [
+        17258,
+        17259,
+        17260
+      ],
+      "SingleEscapeCharacter": [
+        17262,
+        17263
+      ],
+      "NonEscapeCharacter": [
+        17265,
+        17266
+      ],
+      "EscapeCharacter": [
+        17268,
+        17269,
+        17270,
+        17271,
+        17272
+      ],
+      "LegacyOctalEscapeSequence": [
+        17274,
+        17275,
+        17276,
+        17277,
+        17278,
+        17279
+      ],
+      "NonZeroOctalDigit": [
+        17281,
+        17282
+      ],
+      "ZeroToThree": [
+        17284,
+        17285
+      ],
+      "FourToSeven": [
+        17287,
+        17288
+      ],
+      "NonOctalDecimalEscapeSequence": [
+        17290,
+        17291
+      ],
+      "HexEscapeSequence": [
+        17293,
+        17294
+      ],
+      "UnicodeEscapeSequence": [
+        17296,
+        17297,
+        17298
+      ],
+      "Hex4Digits": [
+        17300,
+        17301
+      ],
+      "TemplateEscapeSequence": [
+        17709,
+        17710,
+        17711,
+        17712,
+        17713
+      ]
+    },
+    "error": [
+      17311,
+      17316
+    ],
+    "values": {
+      "DoubleEmpty": 17337,
+      "SingleEmpty": 17340,
+      "DoubleJoin": 17343,
+      "SingleJoin": 17346,
+      "DoubleRaw": 17349,
+      "DoubleLS": 17352,
+      "DoublePS": 17355,
+      "DoubleContinuation": 17358,
+      "SingleRaw": 17361,
+      "SingleLS": 17364,
+      "SinglePS": 17367,
+      "SingleContinuation": 17370,
+      "zero": 17373,
+      "simple": 17376,
+      "identity": 17527,
+      "legacy": 17530,
+      "eight": 17533,
+      "nine": 17536,
+      "HexEscapeSequence": 17539,
+      "Hex4Digits": 17542,
+      "braced": 17545,
+      "template": 17548
+    },
+    "escapes": {
+      "b": [
+        17397,
+        17410
+      ],
+      "t": [
+        17411,
+        17424
+      ],
+      "n": [
+        17425,
+        17438
+      ],
+      "v": [
+        17439,
+        17452
+      ],
+      "f": [
+        17453,
+        17466
+      ],
+      "r": [
+        17467,
+        17480
+      ],
+      "\"": [
+        17481,
+        17494
+      ],
+      "'": [
+        17495,
+        17508
+      ],
+      "\\": [
+        17509,
+        17522
+      ]
+    },
+    "zero": 17095,
+    "weights": [
+      17557,
+      17560,
+      17563
+    ],
+    "digits": {
+      "`0`": 17566,
+      "`1`": 17569,
+      "`2`": 17572,
+      "`3`": 17575,
+      "`4`": 17578,
+      "`5`": 17581,
+      "`6`": 17584,
+      "`7`": 17587
+    }
   },
   "identifier_characters": {
     "IdentifierStart": {
@@ -3389,6 +3598,12 @@
       "line": 16786,
       "header": "IdentifierCodePoint ( ): a code point"
     },
+    "MV[OctalDigit]": {
+      "clause": "sec-static-semantics-mv",
+      "kind": "syntax",
+      "line": 17055,
+      "header": "Static Semantics: MV"
+    },
     "MV[CodePoint]": {
       "clause": "sec-static-semantics-mv",
       "kind": "syntax",
@@ -3407,7 +3622,31 @@
       "line": 17328,
       "header": "SV ( ): a String"
     },
+    "MV[LegacyOctalEscapeSequence]": {
+      "clause": "sec-string-literals-static-semantics-mv",
+      "kind": "syntax",
+      "line": 17554,
+      "header": "Static Semantics: MV"
+    },
+    "MV[HexEscapeSequence]": {
+      "clause": "sec-string-literals-static-semantics-mv",
+      "kind": "syntax",
+      "line": 17554,
+      "header": "Static Semantics: MV"
+    },
     "MV[Hex4Digits]": {
+      "clause": "sec-string-literals-static-semantics-mv",
+      "kind": "syntax",
+      "line": 17554,
+      "header": "Static Semantics: MV"
+    },
+    "MV[ZeroToThree]": {
+      "clause": "sec-string-literals-static-semantics-mv",
+      "kind": "syntax",
+      "line": 17554,
+      "header": "Static Semantics: MV"
+    },
+    "MV[FourToSeven]": {
       "clause": "sec-string-literals-static-semantics-mv",
       "kind": "syntax",
       "line": 17554,

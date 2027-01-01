@@ -1,0 +1,105 @@
+// The optional tail of StringCharacters uses the chain production
+// rule for a singleton. Derive a uniform fold for both quote styles.
+import self::string_values;
+import self::code_point_laws;
+import std::data::list::flatten;
+
+namespace StringLiteral {
+    theorem cons(q: Quote, x: Part, xs: List<Part>): value(q, [x, ..xs]) = part(q, x) ++ value(q, xs) {
+        match xs {
+            [] => append_nil(part(q, x)).symm,
+            [_, .._] => match q {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem fold(q: Quote, xs: List<Part>): value(q, xs) = xs.flat_map(part(q)) {
+        match xs {
+            [] => Refl(),
+            [x, ..tail] with (ih) => { rw(cons, ih); Refl() },
+        }
+    }
+
+    theorem append(q: Quote, xs, ys: List<Part>): value(q, xs ++ ys) = value(q, xs) ++ value(q, ys) {
+        match xs {
+            [] => Refl(),
+            [x, ..tail] with (ih) => { rw(List::append, cons, ih, cons(q, x, tail), append_assoc); Refl() },
+        }
+    }
+
+    theorem either(x: Part): part(Single, x) = part(Double, x) {
+        match x {
+            _ => Refl(),
+        }
+    }
+
+    theorem quotes(xs: List<Part>): value(Single, xs) = value(Double, xs) {
+        match xs {
+            [] => Refl(),
+            [x, ..tail] with (ih) => { rw(cons, either, ih, cons); Refl() },
+        }
+    }
+
+    theorem skip(q: Quote, xs, ys: List<Part>, t: Line): value(q, xs ++ [Continuation(t), ..ys]) = value(q, xs ++ ys) {
+        rw(append, append(q, xs, ys), cons);
+        Refl()
+    }
+
+    fn restricted(p: Part) → Bool {
+        match p {
+            Legacy(_) => true,
+            Eight => true,
+            Nine => true,
+            _ => false,
+        }
+    }
+
+    theorem local_error(code: Strict::Code, p: Part): early(code, p) = (Strict::mode(code) && restricted(p)) {
+        match p {
+            _ => by ground(early, restricted, Strict::is_strict),
+        }
+    }
+
+    theorem strict(code: Strict::Code, xs: List<Part>):
+        xs.any(early(code)) = (Strict::mode(code) && xs.any(restricted))
+    {
+        match xs {
+            [] => by ground(List::any),
+            [p, ..tail] with (ih) => { rw(List::any, local_error, ih, List::any); by ground },
+        }
+    }
+
+    theorem module_error(t: Literal): rejected(ModuleCode, t) = t.body.any(restricted) {
+        strict(ModuleCode, t.body)
+    }
+
+    theorem sloppy(t: Literal): rejected(GlobalCode([]), t) = false {
+        strict(GlobalCode([]), t.body)
+    }
+
+    theorem fixed_modern(q: Quote, a, b, c, d: DigitValue::Glyph):
+        part(q, Fixed(a, b, c, d)) =
+        part(q, Braces(DigitValue::four(a, b, c, d), by decide, DigitValue::under(a, b, c, d)))
+    {
+        let u := DigitValue::unit(a, b, c, d);
+        have eq: UTF16::point(u) =
+            Restricted::mk(DigitValue::value(Hex, DigitValue::four(a, b, c, d)), DigitValue::under(a, b, c, d))
+            := project_inj(_, _, _, DigitValue::as_quad(a, b, c, d));
+        rw(part, -eq);
+        UTF16::encode_point(u).symm
+    }
+
+    theorem byte_fixed(q: Quote, a, b: DigitValue::Glyph): part(q, HexByte(a, b)) = part(q, Fixed(D0, D0, a, b)) {
+        have eq: byte_unit(a, b) = DigitValue::unit(D0, D0, a, b) := {
+            apply project_inj;
+            have same: DigitValue::byte(a, b) = DigitValue::quad(D0, D0, a, b) := {
+                rw(DigitValue::byte, DigitValue::quad, DigitValue::digit);
+                by omega
+            };
+            same
+        };
+        rw(part, eq);
+        Refl()
+    }
+}

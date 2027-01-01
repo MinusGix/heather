@@ -32,6 +32,7 @@ error checks and a runtime that connects all the operations.
 | Follow one rule from ECMA-262 into Heather | [Show `??`](#try-it), then [find its calls](#which-rule-made-this-call) |
 | Prove a rewrite that preserves getter effects and exceptions | [Simplifier](#a-simplifier-that-returns-its-proof) and [proofs for arbitrary operands](#proving-a-law-once) |
 | Inspect a disputed step and test a correction | [Edit a rule](#correcting-a-rule-without-forking-the-model), [loose equality](javascript-loose.md) and [edition review](#reviewing-another-edition) |
+| Decode strings and check escape spellings | [String literal values](#what-does-a-quoted-string-mean) |
 | Check module names before linking | [Early errors and diagnostics](#which-module-name-errors-can-heather-catch) |
 | Compare a direct re-export with exporting an import | [Check a source rewrite](#can-i-remove-an-intermediate-import) |
 | Trace imports and re-exports through a module graph | [From syntax to requests](#which-requests-does-a-module-make) and [the two-path example](#when-do-two-paths-export-the-same-namespace) |
@@ -1847,6 +1848,49 @@ scripts/ecma-import/translate.py --show ExportEntriesForModule
 scripts/capped target/release/heather check examples/javascript/module_text_graph.hthr
 ```
 
+### What does a quoted string mean?
+
+`"\377"` and `"\xff"` both denote one code unit with value 255 in
+non-strict script code. A module rejects the first spelling. In
+`"\400"` the octal escape stops after two digits. The result is a
+space followed by the digit `0`. The [checked examples](../../examples/javascript/string_literal_examples.hthr)
+illustrate the value and the separate strict-mode check.
+
+The [reader](../../scripts/ecma-import/sv_schema.py) follows 22 grammar
+definitions, all 22 list items for `SV`, nine rows of the escape table
+and the early error on legacy octal and non-octal decimal escapes.
+The octal calculation uses 12 mathematical value rules. One of them,
+the zero before `8` or `9`, comes from the numeric literal clause.
+The [index](../../examples/javascript/README.md#string-literal-values)
+links each row to the original standard and the generated definitions.
+These rules sit outside the numbered algorithm blocks. The template
+entry here covers only the zero escape.
+
+| Question | Checked result |
+|---|---|
+| Can the octal conversion overflow? | [`legacy_bound`](../../examples/javascript/string_bounds.hthr) proves the value is below 256. [`aliases`](../../examples/javascript/string_literal_octal.hthr) characterizes equality by removing leading zeroes. |
+| Can I change the quotes? | [`quotes`](../../examples/javascript/string_literal_laws.hthr) preserves the value for the same sequence of parts. A delimiter in the body may need escaping. |
+| Does `\uHHHH` always agree with `\u{HHHH}`? | [`fixed_modern`](../../examples/javascript/string_literal_laws.hthr) proves this for all four hexadecimal digits, including surrogate values. |
+| Is any String too awkward to quote? | [`recover` and `legal`](../../examples/javascript/string_literal_quote.hthr) construct a braced escape per code point for **every** bounded JavaScript string. The result preserves lone surrogates and passes the literal early error in every strictness context. |
+
+`joined` covers a surprise for module names. A line continuation
+between a leading and trailing surrogate contributes no code units.
+The two escapes together give a well-formed UTF-16 name even when
+each surrogate would fail the name check on its own.
+
+These results start with [literal parts](../../examples/javascript/string_literal_inputs.hthr).
+`SV` returns a list of units. Constructing a `JSString` requires its
+length bound. The literal check depends on the strictness of the
+**whole** enclosing code. In a directive prologue a later `"use strict"`
+can make an earlier octal escape a syntax error.
+
+```sh
+scripts/ecma-import/translate.py --show StringValues
+scripts/ecma-import/translate.py --uses 'MV[OctalDigit]'
+scripts/ecma-import/translate.py --uses SV
+scripts/capped target/release/heather check examples/javascript/string_literal_examples.hthr
+```
+
 ### Can I remove an intermediate import?
 
 Consider these two **complete** modules.
@@ -2892,7 +2936,7 @@ same dependency. Changing the test for a non-configurable proxy key
 breaks the comparison at `classify`.
 
 Comparing the selected clauses caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Of 465 shared clauses, 330 changed. Several variables were renamed,
+Of 467 shared clauses, 330 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. In `CreateListFromArrayLike`,
 `~all~` became `~any~`. The heading determines the accepted spelling
 in the body. The comparison checks the default and the mode that
@@ -3060,7 +3104,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 213 of the 464 clauses present in both editions. The two Map
+changed 213 of the 466 clauses present in both editions. The two Map
 insertion methods, `IteratorCloseAll` and `IsGrowableSharedArrayBuffer`
 have no earlier body. The review tool reports their
 absence only for this exact digest. The following changes deserve particular care.
@@ -3941,6 +3985,11 @@ and do not contribute to the count of numbered algorithm steps.
 edition must account for both occurrences of every multiplier, with
 and without a separator. The draft writes the two factors in the
 opposite order in the byte escape rule.
+The [string literal reader](#what-does-a-quoted-string-mean) adds
+16 named references outside numbered steps. Four invoke `SV`, 11
+invoke receiver-specific `MV` operations and one invokes `IsStrict`.
+The four prose instructions to perform `UTF16EncodeCodePoint` are
+checked separately when reading the `SV` expressions.
 
 Use `--show IdentifierCharacters` for the literal grammar and the two
 [escape early errors](../../examples/javascript/README.md#identifier-characters).

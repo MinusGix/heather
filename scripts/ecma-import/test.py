@@ -189,6 +189,8 @@ import identifier_model
 import identifier_tree
 import digit_schema
 import digit_model
+import sv_schema
+import sv_model
 import bound_draft
 import parameter_tree
 import strict_schema
@@ -641,7 +643,7 @@ class Import(unittest.TestCase):
                                         scope_model.RULES, scope_model.OUTPUT, conflict_model.OUTPUT, syntax_forms.OUTPUT,
                                         module_forms.OUTPUT, module_forms.LAWS,
                                         identifier_model.RULES, identifier_model.OUTPUT, digit_model.OUTPUT,
-                                        identifier_checks.OUTPUT, reserved_model.OUTPUT,
+                                        identifier_checks.OUTPUT, reserved_model.OUTPUT, sv_model.TABLES, sv_model.OUTPUT,
                                         strict_model.MODE, strict_model.RULES, strict_model.OUTPUT, asi_model.OUTPUT, early_model.OUTPUT,
                                         BIGINT_TEXT, UNBOX})
         verify(model)
@@ -1734,6 +1736,96 @@ class SourceMap(unittest.TestCase):
             m.at(replace(statement.alt, rhs="ExportFromClause"))
         with self.assertRaisesRegex(ValueError, "mismatched syntax"):
             m.law(replace(statement, parts=statement.parts[:-1]))
+
+    def test_string_value_lists_maps_and_equations(self):
+        g, m = sv_schema, sv_model
+        data = self.index["string_values"]
+        _, origins, info = g.source(SNAPSHOT)
+        self.assertEqual(data["local"], origins)
+        self.assertEqual(info, m.shared(self.rules))
+        self.assertEqual(len(origins["grammar"]), 22)
+        self.assertEqual(len(origins["values"]), 22)
+        self.assertEqual(len(origins["escapes"]), 9)
+        self.assertEqual(info.simple, (39, 34, 92, 8, 12, 10, 13, 9, 11))
+        self.assertEqual(info.weights, ((8, 1), (8, 1), (64, 8, 1)))
+        self.assertEqual((*info.low, *info.high), tuple(range(8)))
+        self.assertEqual((info.backwards, info.strict, info.zero), ((), True, 0))
+        show = explain("StringValues", self.rules, CORRECTIONS, self.generated)
+        comparison = m.comparison(self.rules)
+        for file, name, body in m.blocks(info):
+            with self.subTest(name=name):
+                pos = data["definitions"][name]
+                self.assertEqual(pos["file"], file.name)
+                text = self.generated[file].splitlines()
+                self.assertEqual(text[pos["start"] - 1:pos["end"] - 1], body.splitlines())
+                self.assertIn(body, show)
+                self.assertIn(f"theorem compare_{name}:", comparison)
+        page = catalogue.render(self.index)
+        for name, line in data["origins"]["values"].items():
+            self.assertIn(f"[SV {name}]({catalogue.source_link(self.index, line, line)})", page)
+        owner = next(r for r in self.rules if r.strings)
+        with self.assertRaisesRegex(ValueError, "conflicting"):
+            m.shared([owner, replace(owner, strings=replace(info, strict=False))])
+
+    def test_string_references_keep_distinct_receivers(self):
+        data = self.index["string_values"]
+        self.assertEqual(len(data["calls"]), 16)
+        refs = [dict(c, upstream=c["line"]) for c in data["calls"]]
+        index = {"rules": [], "string_values": dict(data, origins=data["local"], calls=refs)}
+        source_map.verify_upstream(index, SNAPSHOT)
+        for name, count in (("SV", 4), ("IsStrict", 1), ("MV", 0), ("MV[OctalDigit]", 4),
+                            ("MV[HexEscapeSequence]", 1), ("MV[LegacyOctalEscapeSequence]", 1)):
+            self.assertEqual(source_map.uses(self.index, name).count("StringValues."), count)
+        self.assertIn("Implementation for StringLiteral: string_values.hthr:", source_map.uses(self.index, "SV"))
+        for call in refs:
+            lo, hi = call["columns"]
+            self.assertEqual(SNAPSHOT.splitlines()[call["line"] - 1][lo - 1:hi - 1], call["text"])
+        for key, wrong in (("name", "MV"), ("columns", [1, 3]), ("upstream", 0)):
+            changed = json.loads(json.dumps(index))
+            changed["string_values"]["calls"][1][key] = wrong
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "upstream"):
+                source_map.verify_upstream(changed, SNAPSHOT)
+        owner = next(r for r in self.rules if r.strings)
+        for name in ("IsStrict", "MV[Hex4Digits]", "MV[OctalDigit]", "SV"):
+            bad = {**self.interfaces, name: replace(self.interfaces[name], result="Index")}
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                source_map.string_calls(owner, SNAPSHOT, data["local"], data["origins"], bad)
+
+    def test_string_rules_follow_changed_values_and_operand_order(self):
+        g, m = sv_schema, sv_model
+        strict = "IsStrict(this production) is *true*."
+        for old, new, effect in (
+            ("`0x0008`", "`0x000A`", "Backspace => CodeUnit::literal(10)"),
+            ("0x2028 (LINE SEPARATOR)", "0x202A (LINE SEPARATOR)", "Double => [CodeUnit::literal(8234)]"),
+            ("8 times the MV of |FourToSeven|", "7 times the MV of |FourToSeven|", "7 * high(a)"),
+            ("0x0038 (DIGIT EIGHT)", "0x0037 (DIGIT EIGHT)", "Eight => [CodeUnit::literal(55)]"),
+            ("|DoubleStringCharacter| and the SV of |DoubleStringCharacters|",
+             "|DoubleStringCharacters| and the SV of |DoubleStringCharacter|", "Double => more ++ part(q, t)"),
+            (strict, strict.replace("*true*", "*false*"), "Nine => ! Strict::is_strict(code)"),
+        ):
+            with self.subTest(effect=effect):
+                changed = SNAPSHOT.replace(old, new)
+                _, _, info = g.source(changed)
+                self.assertIn(effect, m.functions(info))
+                self.assertNotIn(effect, m.functions(m.shared(self.rules)))
+
+    def test_string_schema_rejects_missing_rules_and_weakened_lookahead(self):
+        for old, new in (
+            ("ZeroToThree OctalDigit [lookahead &notin; OctalDigit]", "ZeroToThree OctalDigit"),
+            ("|DoubleStringCharacter| and the SV of |DoubleStringCharacters|",
+             "|DoubleStringCharacters| and the SV of |DoubleStringCharacters|"),
+            ("0x2028 (LINE SEPARATOR)", "0x2028 (SPACE)"),
+            ("The SV of <emu-grammar>NonEscapeCharacter", "The SV of <emu-grammar>EscapeCharacter"),
+            ("whose numeric value is the MV of |Hex4Digits|", "whose numeric value is the MV of |CodePoint|"),
+            ("(8 times the MV of the first |OctalDigit|)", "(8 times the MV of the second |OctalDigit|)"),
+            ("<emu-grammar>LegacyOctalEscapeSequence :: `0`", "<emu-grammar>NonZeroOctalDigit :: `0`"),
+            ("<emu-grammar>TemplateEscapeSequence :: `0`", "<emu-grammar>EscapeSequence :: `0`"),
+            ("IsStrict(this production) is *true*.", "IsStrict(the enclosing function) is *true*."),
+            ("`0x0008`", "`0x10000`"), (r"`\\b`", r"`\\v`"),
+        ):
+            self.assertIn(old, SNAPSHOT)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                sv_schema.source(SNAPSHOT.replace(old, new))
 
     def test_instantiation_receivers_parameters_and_chains(self):
         g = instantiation_grammar
@@ -9003,7 +9095,7 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 82)
+        self.assertEqual(len(data["interfaces"]), 87)
         self.assertIn("BindingClassDeclarationEvaluation", data["interfaces"])
         cls = self.interfaces["BindingClassDeclarationEvaluation"]
         self.assertEqual((cls.kind, cls.receiver, cls.inputs, cls.result, cls.completion),
@@ -15691,6 +15783,25 @@ class Check(unittest.TestCase):
             with self.subTest(change=wrong):
                 self.reject_mutation(module_forms.OUTPUT, old, wrong, law + ".hthr")
         result = self.check("module_concrete_examples.hthr")
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_string_values_require_order_strictness_and_lossless_escapes(self):
+        table, values = sv_model.TABLES, sv_model.OUTPUT
+        for file, old, wrong, law in (
+            (table, "Backspace => CodeUnit::literal(8)", "Backspace => CodeUnit::literal(9)", "examples"),
+            (table, "8 * high(a)", "7 * high(a)", "octal"),
+            (table, "8 * octit(b) + octit(c)", "8 * octit(c) + octit(b)", "octal"),
+            (values, "Continuation(_) => []", "Continuation(_) => [CodeUnit::literal(10)]", "laws"),
+            (values, "Double => part(q, t) ++ more", "Double => more ++ part(q, t)", "laws"),
+            (values, "Nine => Strict::is_strict(code)", "Nine => false", "laws"),
+            (values, "Fixed(a, b, c, d) => [DigitValue::unit(a, b, c, d)]",
+             "Fixed(a, b, c, d) => [DigitValue::unit(a, b, d, c)]", "laws"),
+            (values, "Eight => [CodeUnit::literal(56)]", "Eight => [CodeUnit::literal(57)]", "examples"),
+            (values, "SimpleEscape(x) => [simple(x)]", "SimpleEscape(x) => []", "examples"),
+        ):
+            with self.subTest(wrong=wrong):
+                self.reject_mutation(file, old, wrong, "string_literal_" + law + ".hthr")
+        result = self.check("string_literal_examples.hthr")
         self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_date_hint_proofs_replay_in_the_reference_kernel(self):

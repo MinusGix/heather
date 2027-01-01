@@ -1,0 +1,92 @@
+// StringLiteral after lexical analysis. Keep the distinctions needed
+// for SV, the strict early error and source spelling. The lexical
+// restrictions on raw characters and the next digit belong to the reader.
+import self::hex_escapes;
+import self::encoding;
+import self::directive_rules;
+
+namespace StringLiteral {
+    inductive Quote {
+        Double,
+        Single,
+    }
+
+    inductive Zero {
+        StringZero,
+        TemplateZero,
+    }
+
+    inductive Line {
+        LF,
+        CR,
+        LS,
+        PS,
+        CRLF,
+    }
+
+    inductive Simple {
+        SingleQuote,
+        DoubleQuote,
+        Backslash,
+        Backspace,
+        FormFeed,
+        Newline,
+        CarriageReturn,
+        Tab,
+        VerticalTab,
+    }
+
+    inductive Low {
+        L0,
+        L1,
+        L2,
+        L3,
+    }
+
+    inductive High {
+        H4,
+        H5,
+        H6,
+        H7,
+    }
+
+    inductive Octit {
+        Small(d: Low),
+        Large(d: High),
+    }
+
+    generate decidable_eq(Low);
+
+    generate decidable_eq(High);
+
+    generate decidable_eq(Octit);
+
+    inductive Old {
+        LegacyZero,
+        OneOctal(d: Octit, nz: ∥d != Small(L0)∥),
+        TwoLow(a: Low, b: Octit),
+        TwoHigh(a: High, b: Octit),
+        Three(a: Low, b, c: Octit),
+    }
+
+    inductive Part {
+        Raw(c: JSCodePoint),
+        LineSeparator,
+        ParagraphSeparator,
+        Continuation(t: Line),
+        SimpleEscape(x: Simple),
+        Identity(c: JSCodePoint),
+        NullEscape,
+        Legacy(x: Old),
+        Eight,
+        Nine,
+        HexByte(a, b: DigitValue::Glyph),
+        Fixed(a, b, c, d: DigitValue::Glyph),
+        Braces(ds: DigitValue::Digits, ok: ∥DigitValue::plain(ds)∥, fits: ∥DigitValue::value(Hex, ds) < 0x110000∥),
+    }
+
+    struct Literal {
+        quote: Quote,
+        body: List<Part>,
+    }
+}

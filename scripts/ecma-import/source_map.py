@@ -8,6 +8,8 @@ import element_model
 import syntax_families
 import digit_schema
 import digit_model
+import sv_schema
+import sv_model
 import identifier_characters
 import identifier_checks
 import reserved_schema
@@ -152,6 +154,47 @@ def error_references(source, locations, expressions):
                                  "columns": [1 + site.start, 1 + site.end]}
             if expected != seen:
                 raise ValueError(f"wrong calls for {key}.{label}: {seen}")
+
+
+def string_references(text, locations, origins):
+    """Use the normal call reader on each named operand. Only the string
+    schema parses the surrounding arithmetic and its grouping parentheses."""
+    from call_sites import SYNTAX, calls
+
+    lines = text.splitlines()
+
+    def operands(group, line, upstream, count):
+        row = lines[line - 1]
+        matches = list(SYNTAX.finditer(row))
+        if len(matches) != count:
+            raise ValueError(f"wrong number of {group} operands")
+        for match in matches:
+            site, = calls(match[0])
+            yield site, {"group": group, "line": line, "upstream": upstream, "text": match[0],
+                         "columns": [1 + pos for pos in match.span()]}
+
+    for key in ("DoubleJoin", "SingleJoin", "legacy", "HexEscapeSequence", "Hex4Digits", "braced"):
+        yield from operands(key, locations["values"][key], origins["values"][key], 2 if key.endswith("Join") else 1)
+    for i, (line, upstream) in enumerate(zip(locations["weights"], origins["weights"], strict=True)):
+        yield from operands(f"octal[{i}]", line, upstream, (2, 2, 3)[i])
+    lo, hi = locations["error"]
+    row = {"EscapeSequence": {"items": [(lo, hi, "strict")]}}
+    for site, ref in error_references(text, row, {("EscapeSequence", "strict"): ["IsStrict(this production)"]}):
+        yield site, {**ref, "upstream": ref["line"] + origins["error"][0] - lo}
+
+
+def string_calls(owner, snapshot, locations, origins, interfaces):
+    result = {"IsStrict": "Boolean", "SV": "String", "MV": "MathematicalValue"}
+    refs = []
+    for site, ref in string_references(snapshot, locations, origins):
+        decl = interfaces[site.interface]
+        data = check_site(owner, site, {"this production": "EscapeSequence"}, interfaces)
+        inputs = ("Node",) if site.name == "IsStrict" else ()
+        if (data["result"] != result[site.name] or decl.inputs != inputs or decl.required != len(inputs)
+                or any(a["refine"] for a in arguments(data))):
+            raise ValueError(f"wrong value rule contract for {site.interface}")
+        refs.append({**data, **ref})
+    return refs
 
 
 def scope_references(source, locations, groups):
@@ -374,6 +417,14 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
                   "predicates": character_tests(checks),
                   "definitions": {n: coordinates(identifier_checks.OUTPUT, block, generated)
                                   for n, block in identifier_checks.definitions(checks).items()}}
+    _, locations, sv = sv_schema.source(snapshot)
+    if sv != sv_model.shared(updated):
+        raise ValueError("changed string literal values")
+    owner = next(r for r in updated if r.strings)
+    upstream = interface_index["string_values"]
+    strings = {"origins": upstream, "local": locations, "formulas": word_tests(sv),
+               "calls": string_calls(owner, snapshot, locations, upstream, interfaces),
+               "definitions": {n: coordinates(path, block, generated) for path, n, block in sv_model.blocks(sv)}}
     _, digit_lines, info = digit_schema.source(snapshot)
     if info != digit_model.shared(updated):
         raise ValueError("changed mathematical values in identifier projections")
@@ -412,7 +463,7 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
         })
     return {"revision": REVISION, "source": SNAPSHOT.name, "stats": stats(rules), "elements": elements,
             "module_requests": request_records(snapshot, updated, interface_index["tables"], generated),
-            **grammars, "digits": digits, "identifier_characters": characters,
+            **grammars, "digits": digits, "string_values": strings, "identifier_characters": characters,
             "identifier_restrictions": restrictions, "lexical_errors": lexical, "scope_errors": scope,
             "module_errors": modules, "strictness": strictness, "semicolons": semicolons, "early_errors": early,
             "interfaces": {k: asdict(v) for k, v in sorted(interfaces.items())}, "rules": rules}
@@ -459,6 +510,17 @@ def verify_upstream(index, source):
         chars = index["identifier_characters"]
         if chars["origins"] != origins or chars["predicates"] != character_tests(checks):
             raise ValueError("wrong identifier character locations or predicates")
+    if "string_values" in index:
+        _, origins, rules = sv_schema.source(source)
+        info = index["string_values"]
+        if info["origins"] != origins or info["formulas"] != word_tests(rules):
+            raise ValueError("wrong StringLiteral origins or value rules")
+        sites = string_references(source, origins, origins)
+        for (site, ref), call in zip(sites, info["calls"], strict=True):
+            if (any(call[k] != v for k, v in ref.items() if k != "line") or call["name"] != site.interface
+                    or call.get("receiver", {}).get("text", "") != site.base
+                    or [a["text"] for a in call["arguments"]] != list(site.args)):
+                raise ValueError("wrong upstream StringLiteral value call")
     if "digits" in index:
         _, upstream, info = digit_schema.source(source)
         if (index["digits"]["origins"] != upstream or index["digits"]["formulas"] != digit_formulas(info)):
@@ -583,6 +645,10 @@ def uses(index, name):
             if site and "delegate" in site:
                 result.append(f"  {site['target']}  {index['source']}:{row['line']}  "
                               f"implicit {name} of |{site['delegate']}|")
+    for call in index.get("string_values", {}).get("calls", ()):
+        if name == call["name"]:
+            where = f"{index['source']}:{call['line']}:{call['columns'][0]}"
+            result.append(f"  StringValues.{call['group']}  {where}  {call['text']}")
     for key, call in index.get("lexical_errors", {}).get("calls", {}).items():
         if name == call["name"]:
             first = index["lexical_errors"]["local"][key]["test"][0]
@@ -598,6 +664,9 @@ def uses(index, name):
                           f"implicit {name} of |{row['delegate']}|")
     if len(result) == 1:
         result.append("  No calls in the selected rules.")
+    if name == "SV" and "string_values" in index:
+        body = index["string_values"]["definitions"]["sv"]
+        result.append(f"  Implementation for StringLiteral: {body['file']}:{body['start']}")
     for rule in index["rules"]:
         if rule.get("implements") == name:
             body = rule["generated"][0]

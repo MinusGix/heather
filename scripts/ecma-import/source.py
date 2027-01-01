@@ -18,6 +18,7 @@ import constant_grammar
 import expression_grammar
 import identifier_grammar
 import digit_schema
+import sv_schema
 import identifier_characters
 import reserved_schema
 import lexical_schema
@@ -40,7 +41,7 @@ import namespace_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "0c0aca468aade2a30dcdc5fd3409cc3d863584aaea9748e7945ca0eeea9251e2"
+SNAPSHOT_SHA256 = "efb64ba93d76e705942269e116e3304892df0eb1f41b92798afafd5c4b4b8b6c"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -1043,6 +1044,7 @@ class Algorithm:
     indices: key_schema.Bounds | None = None
     strictness: strict_schema.Rules | None = None
     digits: digit_schema.Rules | None = None
+    strings: sv_schema.Rules | None = None
     characters: tuple[identifier_characters.Rule, ...] = ()
     restrictions: reserved_schema.Rules | None = None
     lexical: lexical_schema.Rules | None = None
@@ -1270,7 +1272,7 @@ def subtree(clause):
 
 
 def clauses(text, wanted=HEADERS | PRODUCTIONS | strict_schema.PROSE | asi_schema.PROSE
-            | early_schema.PROSE | lexical_schema.PROSE | conflict_schema.PROSE | module_error_schema.PROSE
+            | early_schema.PROSE | lexical_schema.PROSE | conflict_schema.PROSE | module_error_schema.PROSE | sv_schema.PROSE
             | {PRIVATE_TABLE: None, CLASS_TABLE: None}):
     # A lookahead finds both parent and child without consuming the
     # child. Require the closing tag at the opening indentation.
@@ -1417,7 +1419,7 @@ def extract(full_source: bytes):
     # Some of the grammar lives in the blocks already selected for
     # IsSimpleParameterList and the body SDOs. Keep one copy only.
     groups = [f.grammar for f in syntax_families.FAMILIES if f.grammar is not parameter_grammar]
-    for grammar in (*groups, digit_schema, identifier_characters, reserved_schema):
+    for grammar in (*groups, digit_schema, identifier_characters, reserved_schema, sv_schema):
         selected = "\n\n".join(excerpt)
         excerpt.extend(block for block in grammar.source(text)[0] if block not in selected)
     return notice + "\n" + "\n\n".join(excerpt) + "\n"
@@ -1464,13 +1466,14 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
         truncation(snapshot)
     if productions.keys() & parameter_grammar.METHOD.keys():
         parameter_grammar.excerpt(snapshot)
-    digits = None
+    digits = strings = None
     characters = ()
     restrictions = None
     if productions.keys() & identifier_grammar.METHOD.keys():
         restrictions = reserved_schema.source(snapshot)[2]
         characters = identifier_characters.source(snapshot)[2]
         digits = digit_schema.source(snapshot)[2]
+        strings = sv_schema.source(snapshot)[2]
     extended = {g for g in (bound_grammar, constant_grammar) if bound_draft.USING in productions.get(g.CLAUSE, {})}
     if extended:
         bound_draft.check(snapshot)
@@ -1610,7 +1613,8 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
                                          lexical=lexical if clause == constant_grammar.CLAUSE
                                          and production == lexical_schema.LEXICAL else None,
                                          characters=characters if clause == "sec-identifiercodepoint" else (),
-                                         digits=digits if production.startswith("UnicodeEscapeSequence ::") else None)
+                                         digits=digits if production.startswith("UnicodeEscapeSequence ::") else None,
+                                         strings=strings if production.startswith("UnicodeEscapeSequence ::") else None)
             production = ""
         if production or seen.keys() != expected.keys():
             raise ValueError(f"{clause}: missing algorithm for {production or expected.keys() - seen.keys()}")

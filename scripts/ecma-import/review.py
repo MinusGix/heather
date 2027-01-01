@@ -68,6 +68,7 @@ import instantiation_grammar
 import bound_grammar
 import constant_grammar
 import digit_model
+import sv_model
 import identifier_checks
 import reserved_model
 import lexical_model
@@ -542,7 +543,7 @@ import references;"""]
     if any(r.production == statement_schema.NONEMPTY and len(r.steps) == 8 for r in rules):
         parts.append("import resource_exit;")
     strict, = (r for r in rules if r.clause == strict_schema.IS_STRICT)
-    parts.append("import early_rules;\nimport semicolon_rules;\nimport digit_values;\nimport identifier_checks;\nimport identifier_restrictions;\nimport lexical_rules;\nimport scope_errors;\nimport module_errors;")
+    parts.append("import early_rules;\nimport semicolon_rules;\nimport digit_values;\nimport string_values;\nimport identifier_checks;\nimport identifier_restrictions;\nimport lexical_rules;\nimport scope_errors;\nimport module_errors;")
     if extended:
         parts.append("import declaration_versions;")
         parts.append(bound_draft.PROOF)
@@ -550,6 +551,7 @@ import references;"""]
         if restrictions is not None:
             restrictions.extend(resource_declaration.LIMITS)
     parts.append(digit_model.comparison(rules))
+    parts.append(sv_model.comparison(rules))
     parts.append(identifier_checks.comparison(rules))
     parts.append(reserved_model.comparison(rules))
     parts.append(lexical_model.comparison(rules))

@@ -43,6 +43,7 @@ import function_emit
 import function_model
 import syntax_families
 import digit_model
+import sv_model
 import identifier_checks
 import reserved_model
 import lexical_model
@@ -950,6 +951,10 @@ def generate(algorithms, corrections=CORRECTIONS):
         generated[identifier_checks.OUTPUT] = (notice + "import self::identifiers;\nimport self::identifier_unicode;\n\n"
                                               + identifier_checks.types() + "\n\n"
                                               + identifier_checks.functions(chars) + "\n")
+    if any(a.strings for a in updated):
+        strings = sv_model.shared(updated)
+        for file, dep in ((sv_model.TABLES, "string_literal_inputs"), (sv_model.OUTPUT, "string_bounds")):
+            generated[file] = notice + f"import self::{dep};\n\n" + sv_model.functions(strings, file) + "\n"
     if any(a.digits for a in updated):
         digits = digit_model.shared(updated)
         generated[digit_model.OUTPUT] = (notice + "import self::values;\n\n" + digit_model.types() + "\n\n"
@@ -1006,6 +1011,14 @@ def explain(name, algorithms, corrections, generated):
         sources = [f"#{k}  " + ", ".join(f"[[{field}]] {ty}" for field, ty in fields)
                    for k, (_, fields) in module_schema.TABLES.items()]
         return "\n".join(sources) + f"\n\n{MODULE_REQUESTS.name}:{line}\n{body}"
+    if name == "StringValues":
+        rules = sv_model.shared(algorithms)
+        parts = ["SV, escape values and StringLiteral early errors"]
+        for file in (sv_model.TABLES, sv_model.OUTPUT):
+            body = sv_model.functions(rules, file)
+            line = 1 + generated[file].count("\n", 0, generated[file].index(body))
+            parts.append(f"{file.name}:{line}\n{body}")
+        return "\n\n".join(parts)
     if name in ("IdentifierRestrictions", "IdentifierCharacters", "DigitValues", "ParameterEarlyErrors",
                 "AutomaticSemicolonInsertion", "LexicalEarlyErrors", "ScopeEarlyErrors", "ModuleEarlyErrors"):
         if name == "LexicalEarlyErrors":

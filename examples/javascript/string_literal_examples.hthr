@@ -1,0 +1,59 @@
+import self::string_literal_octal;
+import self::string_literal_quote;
+
+namespace StringLiteral {
+    fn singles → List<Simple> {
+        [Backspace, Tab, Newline, VerticalTab, FormFeed, CarriageReturn, DoubleQuote, SingleQuote, Backslash]
+    }
+
+    theorem escape_table:
+        singles.map(simple_char) = [98, 116, 110, 118, 102, 114, 34, 39, 92]
+            ∧ singles.map(λ x => simple(x).value) = [8, 9, 10, 11, 12, 13, 34, 39, 92]
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem separators(q: Quote): value(q, [LineSeparator, ParagraphSeparator])
+        = [CodeUnit::literal(0x2028), CodeUnit::literal(0x2029)]
+    {
+        match q {
+            _ => Refl(),
+        }
+    }
+
+    theorem nulls: zero(TemplateZero) = zero(StringZero) ∧ zero(StringZero).value = 0 {
+        ⟨Refl(), Refl()⟩
+    }
+
+    // "\377" and "\xff" give the same value. Only the latter is
+    // permitted in a module. "\400" consumes just two octal digits.
+    fn maximum → Part { Legacy(Three(L3, Large(H7), Large(H7))) }
+
+    theorem upper:
+        part(Double, maximum) = part(Single, HexByte(LowerF, LowerF))
+            ∧ early(ModuleCode, maximum)
+            ∧ ¬early(ModuleCode, HexByte(LowerF, LowerF))
+    {
+        ⟨Refl(), Refl(), by decide⟩
+    }
+
+    theorem followed: value(Double, [Legacy(TwoHigh(H4, Small(L0))), Raw(Identifiers::code(48))])
+        = JSString::ascii(" 0").value
+    {
+        Refl()
+    }
+
+    theorem decimal:
+        value(Double, [Eight, Nine]) = JSString::ascii("89").value ∧ early(ModuleCode, Eight) ∧ early(ModuleCode, Nine)
+    {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    theorem single_escape(q: Quote, x: Simple): value(q, [SimpleEscape(x)]) = [simple(x)] {
+        Refl()
+    }
+
+    theorem identity(q: Quote, c: JSCodePoint): part(q, Identity(c)) = part(q, Raw(c)) {
+        Refl()
+    }
+}

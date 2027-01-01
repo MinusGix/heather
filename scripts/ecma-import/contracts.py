@@ -14,6 +14,7 @@ import namespace_schema
 import generator_schema
 import syntax_families
 import digit_schema
+import sv_schema
 import identifier_characters
 import reserved_schema
 import lexical_schema
@@ -27,7 +28,7 @@ from call_sites import calls
 from source import MODULE_METHODS, DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "38da16eba11418f78072e9916e04369d15668e9a0a5be4675f2d12c190d0e053"
+PIN = "2abacf3d9cfa121890709ceea994303ab8bd706bb7e74bf413f45df10e963660"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -36,8 +37,7 @@ MODULES = "table-abstract-methods-of-module-records"
 
 # CodePoint delegates to HexDigits by the chain production rule.
 LEXICAL_MV = {
-    "MV[Hex4Digits]": ("sec-string-literals-static-semantics-mv", "Hex4Digits"),
-    "MV[CodePoint]": ("sec-static-semantics-mv", "CodePoint"),
+    f"MV[{node}]": (section, node) for node, section in sv_schema.MV.items()
 }
 
 
@@ -57,6 +57,10 @@ def needed(algorithms):
               if (f := syntax_families.BY_CLAUSE.get(r.clause))}
     if any(r.clause == generator_schema.BODY for r in algorithms):
         syntax.add(generator_schema.METHOD)
+    if any(r.strings is not None for r in algorithms):
+        # Includes the named operands of the unnumbered SV and octal rules.
+        syntax.update(LEXICAL_MV)
+        syntax.update(("SV", "IsStrict"))
     # Even uncalled concrete methods must refine their abstract contracts.
     methods = {r.header.partition(" (")[0] for r in algorithms if r.clause in DECLARATIVE_METHODS or r.clause in MODULE_METHODS}
     methods.update(r.header.partition(" (")[0] for r in algorithms if r.clause in module_schema.METHODS or r.clause in INTERNAL_RECEIVERS)
@@ -121,6 +125,7 @@ def capture(raw, algorithms):
               **{f.table: f.grammar.source(text)[1] for f in syntax_families.FAMILIES},
               "lexical_errors": lexical_schema.source(text)[1],
               "digits": digit_schema.source(text)[1],
+              "string_values": sv_schema.source(text)[1],
               "identifier_characters": identifier_characters.source(text)[1],
               "identifier_restrictions": reserved_schema.source(text)[1],
               "strictness": strict_schema.source(text)[1],

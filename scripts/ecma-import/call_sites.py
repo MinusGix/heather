@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import re
 
 from source import PARAMETER
+import sv_schema
 from size_steps import mathematical_return
 from partial_arithmetic import mathematical_step
 from bitwise_model import math_step
@@ -43,8 +44,10 @@ class Site:
     def interface(self):
         # Several independent sections define mathematical values with
         # different domains. Preserve the unqualified name for ESMeta.
-        if self.name == "MV" and self.base in ("|Hex4Digits|", "|CodePoint|"):
-            return f"MV[{self.base[1:-1]}]"
+        if self.name == "MV":
+            node = re.fullmatch(r"(?:the (?:first|second) )?\|(\w+)\|", self.base)
+            if node and node[1] in sv_schema.MV:
+                return f"MV[{node[1]}]"
         return self.name
 
     @property

@@ -64,6 +64,7 @@ import function_tree
 import syntax_families
 from syntax_trees import Evidence, structured_part
 import digit_schema
+import sv_schema
 import reserved_schema
 import reserved_model
 import strict_schema
@@ -172,6 +173,7 @@ def compare(directory, roots, *, strict=False, replay=False):
     for family in syntax.values():
         family.validate(grammar)
     digit_schema.validate(grammar)
+    sv_schema.validate(grammar)
     reserved_schema.validate(grammar, reserved_model.shared(algorithms))
     strict_schema.validate(grammar)
     asi_schema.validate(grammar)

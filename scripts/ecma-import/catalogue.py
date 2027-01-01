@@ -147,6 +147,39 @@ def digit_rows(index):
     yield ""
 
 
+def string_rows(index):
+    data = index["string_values"]
+    lines = data["origins"]
+
+    def row(label, span, *names):
+        url = source_link(index, min(span), max(span))
+        output = definitions({"generated": [data["definitions"][n] for n in names]})
+        return f"| [{label}]({url}) | {', '.join(output)} |"
+
+    yield "## String literal values"
+    yield ""
+    yield "These list items, table entries and early errors are outside the numbered algorithms."
+    yield "The octal zero rule is in the numeric literal clause. Template coverage here is limited to the zero escape."
+    yield ""
+    yield "| Source | Definition |"
+    yield "|---|---|"
+    yield row("StringLiteral", lines["grammar"]["StringLiteral"], "sv")
+    yield row("Strict mode", lines["error"], "early", "rejected")
+    for name, line in lines["values"].items():
+        refs = {"simple": ("simple", "part"), "template": ("zero",), "zero": ("zero", "part"),
+                "legacy": ("octal", "part")}
+        target = "value" if name.endswith(("Join", "Empty")) else "part"
+        yield row("SV " + name, [line], *refs.get(name, (target,)))
+    for char, span in lines["escapes"].items():
+        yield row("Escape for " + literal(char if char != "\\" else "\\\\"), span, "simple_char", "simple")
+    yield row("Legacy zero", [lines["zero"]], "octal")
+    for label, line in zip(("two low", "two high", "three"), lines["weights"], strict=True):
+        yield row("Octal positions, " + label, [line], "octal")
+    for digit, line in lines["digits"].items():
+        yield row("Octal head " + digit, [line], "low" if digit[1] < "4" else "high", "glyph", "octit")
+    yield ""
+
+
 def lexical_rows(index):
     data = index["lexical_errors"]
     yield "## Lexical declaration early errors"
@@ -412,6 +445,7 @@ def render(index):
         *character_rows(index),
         *restriction_rows(index),
         *digit_rows(index),
+        *string_rows(index),
         *early_rows(index),
         "",
         *scope_rows(index),

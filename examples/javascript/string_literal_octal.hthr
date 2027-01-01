@@ -1,0 +1,56 @@
+// The lexical bound on a three-digit escape matters. Its first
+// digit is in 0..3, so its value fits a byte even without truncation.
+import self::string_values;
+
+namespace StringLiteral {
+    fn digits(x: Old) → DigitValue::Digits {
+        match x {
+            LegacyZero => DigitValue::Digits::One(DigitValue::Glyph::D0),
+            OneOctal(d, _) => DigitValue::Digits::One(glyph(d)),
+            TwoLow(a, b) => Next(DigitValue::Digits::One(glyph(Small(a))), glyph(b)),
+            TwoHigh(a, b) => Next(DigitValue::Digits::One(glyph(Large(a))), glyph(b)),
+            Three(a, b, c) => Next(Next(DigitValue::Digits::One(glyph(Small(a))), glyph(b)), glyph(c)),
+        }
+    }
+
+    theorem alphabet(d: Octit): DigitValue::allowed(Octal, glyph(d)) {
+        have exact := DigitValue::valid(Octal, glyph(d));
+        rw(exact);
+        leb_true(limited(d))
+    }
+
+    theorem octal_digits(x: Old): DigitValue::accepts(Octal, false, digits(x)) {
+        match x {
+            LegacyZero => Refl(),
+            OneOctal(d, _) => alphabet(d),
+            TwoLow(a, b) => { rw(digits, DigitValue::accepts, alphabet(Small(a)), alphabet(b)); Refl() },
+            TwoHigh(a, b) => { rw(digits, DigitValue::accepts, alphabet(Large(a)), alphabet(b)); Refl() },
+            Three(a, b, c) => { rw(digits, DigitValue::accepts, alphabet(Small(a)), alphabet(b), alphabet(c)); Refl() },
+        }
+    }
+
+    theorem magnitude(x: Old): octal(x) = DigitValue::value(Octal, digits(x)) {
+        match x {
+            LegacyZero => Refl(),
+            OneOctal(_, _) => Refl(),
+            TwoLow(a, b) => { rw(octal, low_head, octit, digits, DigitValue::value, DigitValue::base); by omega },
+            TwoHigh(a, b) => { rw(octal, high_head, octit, digits, DigitValue::value, DigitValue::base); by omega },
+            Three(a, b, c) => { rw(octal, low_head, octit, digits, DigitValue::value, DigitValue::base); by omega },
+        }
+    }
+
+    theorem aliases(q, r: Quote, x, y: Old):
+        part(q, Legacy(x)) = part(r, Legacy(y))
+            ↔ DigitValue::significant(digits(x)) = DigitValue::significant(digits(y))
+    {
+        have criterion :=
+            DigitValue::same_iff(Octal, digits(x), digits(y), false, false, octal_digits(x), octal_digits(y));
+        rw(-magnitude(x), -magnitude(y)) in criterion;
+        ⟨λ eq => criterion.mp(cong_fn(λ (u: CodeUnit) => u.value, cons_inj(eq).fst)),
+            λ same => {
+                have units: octal_unit(x) = octal_unit(y) := project_inj(_, _, _, criterion.mpr(same));
+                rw(part, units);
+                Refl()
+            }⟩
+    }
+}

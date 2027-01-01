@@ -1,0 +1,78 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::string_literal_inputs;
+
+namespace StringLiteral {
+    fn simple_char(x: Simple) → ℕ {
+        match x {
+            SingleQuote => 39,
+            DoubleQuote => 34,
+            Backslash => 92,
+            Backspace => 98,
+            FormFeed => 102,
+            Newline => 110,
+            CarriageReturn => 114,
+            Tab => 116,
+            VerticalTab => 118,
+        }
+    }
+
+    fn simple(x: Simple) → CodeUnit {
+        match x {
+            SingleQuote => CodeUnit::literal(39),
+            DoubleQuote => CodeUnit::literal(34),
+            Backslash => CodeUnit::literal(92),
+            Backspace => CodeUnit::literal(8),
+            FormFeed => CodeUnit::literal(12),
+            Newline => CodeUnit::literal(10),
+            CarriageReturn => CodeUnit::literal(13),
+            Tab => CodeUnit::literal(9),
+            VerticalTab => CodeUnit::literal(11),
+        }
+    }
+
+    fn low(x: Low) → ℕ {
+        match x {
+            L0 => 0,
+            L1 => 1,
+            L2 => 2,
+            L3 => 3,
+        }
+    }
+
+    fn high(x: High) → ℕ {
+        match x {
+            H4 => 4,
+            H5 => 5,
+            H6 => 6,
+            H7 => 7,
+        }
+    }
+
+    fn glyph(x: Octit) → DigitValue::Glyph {
+        match x {
+            Small(L0) => DigitValue::Glyph::D0,
+            Small(L1) => DigitValue::Glyph::D1,
+            Small(L2) => DigitValue::Glyph::D2,
+            Small(L3) => DigitValue::Glyph::D3,
+            Large(H4) => DigitValue::Glyph::D4,
+            Large(H5) => DigitValue::Glyph::D5,
+            Large(H6) => DigitValue::Glyph::D6,
+            Large(H7) => DigitValue::Glyph::D7,
+        }
+    }
+
+    fn octit(d: Octit) → ℕ {
+        DigitValue::digit(glyph(d))
+    }
+
+    fn octal(x: Old) → ℕ {
+        match x {
+            LegacyZero => 0,
+            OneOctal(d, _) => octit(d),
+            TwoLow(a, b) => 8 * low(a) + octit(b),
+            TwoHigh(a, b) => 8 * high(a) + octit(b),
+            Three(a, b, c) => 64 * low(a) + 8 * octit(b) + octit(c),
+        }
+    }
+}

@@ -62,6 +62,7 @@ import instantiation_grammar
 import instantiation_model
 import identifier_model
 import strict_schema
+import sv_schema
 import strict_model
 import proxy_model
 import proxy_get_model
@@ -96,6 +97,7 @@ from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_
 OBJECTS = {"NamespaceObject", "ImmutableObject", "PlainObject", "IteratorResult", "Generator", "Arguments", "Array", "DataView", "TypedArray", "ArrayBuffer", "PlainFunction", "BuiltinFunction", "NonCallableProxy", "CallableProxy"}
 LANGUAGE = {"Undefined", "Null", "Boolean", "String", "Symbol", "Number", "BigInt"} | OBJECTS
 NODES = {node_type(n) for n in strict_schema.SHAPES}
+NODES |= {node_type(n) for n in sv_schema.SHAPES.keys() | sv_schema.MV.keys()}
 NODES |= {node_type(n) for f in syntax_families.FAMILIES for n in f.grammar.SHAPES}
 NODES |= set(entry_grammar.SV) | {node_type(n) for n in identifier_model.LEAVES} | {
     "AssignmentExpression", "Initializer", "Expression", "BitwiseORExpression",
