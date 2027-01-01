@@ -345,6 +345,109 @@ also lets a caller pause at any request. This is a model of the loop.
 provides initializer values, the behavior of user code and promise settlement. The [ordinary heap](#how-the-wrappers-are-built)
 provides a concrete implementation of suppression.
 
+## When does a block restore its caller?
+
+```js
+async function caught(log) {
+  try {
+    await using x = null
+    throw log
+  } catch (e) {
+    log.push(e === log ? "caught" : "other")
+  }
+}
+const log = []
+const done = caught(log)
+log.push("outside")
+done.then(() => console.log(log.join(", ")))
+```
+
+Node 24.22.3, Node 26.15.1 and QuickJS 2026-06-04 print `outside, caught`.
+Replacing `await using` with `using` gives `caught, outside`. There is
+no method to call in either case. The asynchronous declaration still
+records a wait, even when the body throws.
+
+Compare the two rules at their respective pins.
+
+```sh
+scripts/ecma-import/translate.py --show block
+scripts/ecma-import/disposal.py --show block
+scripts/capped target/release/heather check --root examples/javascript examples/javascript/resource_null.hthr
+```
+
+The [2026 translation](../../examples/javascript/statement_blocks.hthr)
+saves the running lexical environment, creates a declarative record
+and instantiates the declarations before entering the body.
+[`opened`](../../examples/javascript/statement_frame.hthr) identifies the
+outer link, the exact set of local names and the state after creating
+the functions. The proof of `BlockInit::start` uses the block's early
+error checks to rule out a failed instantiation. With a fresh supply,
+the new handle was previously unused and is distinct from the caller's.
+All other records are retained.
+
+On exit the original handle becomes current again. This does not undo
+a write or replace a throw with a normal result. For bodies whose
+continuations respect the relation `After`,
+[`restored`](../../examples/javascript/statement_restore.hthr) gives
+the complete trace for **every finite sequence of resumptions**. A
+suspended state is unchanged. Only the lexical handle of the terminal
+state changes. `run_respects` covers arbitrary ordinary transitions and
+`pause_after` extends the proof through another suspension.
+
+The [draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L21640-L21650)
+inserts a call to `DisposeResources` between body evaluation and restoration.
+[The generated block](../../examples/javascript/resource_blocks.hthr)
+reads the stack belonging to the environment it entered. A method may
+throw, its result may later reject, or an `Await(undefined)` may delay
+restoration. The [continuation interpreter](../../examples/javascript/disposal_driver.hthr)
+exposes both kinds of wait. [`agrees`](../../examples/javascript/disposal_direct.hthr)
+recovers the final completion and state from `execute` when the driver
+provides answers immediately.
+
+* [`release_agrees`](../../examples/javascript/resource_exit.hthr)
+  compares the two rules on a shared body. The body must leave this
+  block's stack empty whenever it exits. A driver may suspend and the
+  observation may be equality of finite traces.
+* [`pause_visible`](../../examples/javascript/resource_null.hthr)
+  shows why the condition matters. Registering `null` or `undefined`
+  asynchronously adds exactly one pause. The block is still current at
+  the pause. Its continuation restores the caller on the **resumed**
+  state, with the original completion. The theorem also runs the same
+  computation with disposal omitted and gets an immediate finish.
+
+The block takes an accepted statement list and its evaluation as inputs.
+The nullish example applies `AddDisposableResource` to an already evaluated
+initializer. The proof covers the pause and resume boundary. The example's
+surrounding async function, catch binding and job queue are external.
+
+### What remains reachable after exit?
+
+```js
+function leave(toss) {
+  "use strict"
+  {
+    function f() { return f }
+    if (toss) throw f
+    return f
+  }
+}
+const returned = leave(false)
+try {
+  leave(true)
+} catch (thrown) {
+  console.log(returned() === returned, thrown() === thrown, returned !== thrown)
+}
+```
+
+All three shells print `true true true`. The
+[escape theorem](../../examples/javascript/statement_escape.hthr)
+stops just before the calls in this example. It reads a function binding
+and returns or throws its value. After restoration the object still holds
+the block's lexical handle and the original private environment. Reading
+the name through that saved record gets the very same object. The proof
+allows preceding declarations to allocate their own prototypes and
+uses the last declaration of the name when the web rules permit duplicates.
+
 ## Following and correcting a draft step
 
 ```sh
@@ -352,7 +455,7 @@ scripts/ecma-import/disposal.py --show GetDisposeMethod
 scripts/ecma-import/disposal.py --source-map
 ```
 
-Each of the 67 source steps has a numbered path, a line and column span
+Each of the 79 source steps has a numbered path, a line and column span
 in the excerpt, a line in the original `spec.html` and a link to the
 implementing function in Heather. Use `--draft` with the full document
 to verify all upstream lines. For instance, step 6 of `GetDisposeMethod`
@@ -391,7 +494,8 @@ JSON trees. It projects both property names and each flag independently.
 The [registration projection](../../scripts/ecma-import/registration_tree.py)
 checks the two symbol lookups, the closure capture, its arity and each
 argument to the resolve and reject functions. Together the readers track
-67 steps across the loop, both registration operations and the shorthand.
+79 steps across the loop, both registration operations, the shorthand,
+environment creation and nonempty block evaluation.
 Heather checks its equations for entry, iteration, completion, method
 calls, awaiting, and replacement or suppression of a throw. Both
 readers share the resource and interaction types. The second reader

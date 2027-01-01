@@ -74,6 +74,73 @@ def sequence(rule):
     return plan
 
 
+BLOCK = """namespace Statement {
+    fn enter<S, A>(chunk: Chunk<S>, initial: A, s: Running<S, A>) → Running<S, A> {
+        let outer := Some(s.lexical);
+        let env := DeclarativeEnvironment::new(outer);
+        let ctx := BlockInit::Context::mk(chunk.web, s.next, s.private_env, chunk.instantiate);
+        let code := BlockInit::Code::Statements(chunk.items);
+        let made := BlockInit::instantiate(ctx, code, BlockInit::State::mk(env, s.objects));
+        have ok := BlockInit::start(ctx, chunk.code, code, outer, s.objects, chunk.accepted);
+        install(s, extract(made, ok), initial)
+    }
+
+    fn block<S, A, R>(chunk: Chunk<S>, initial: A, body: Items → Run<Running<S, A>, R>) → Run<Running<S, A>, R> {
+        λ k s => {
+            let old := s.lexical;
+            let t := enter(chunk, initial, s);
+            body(chunk.items, λ c u => k(c, u with { lexical = old }), t)
+        }
+    }
+}"""
+
+
+RESOURCES = """namespace Statement {
+    fn resource_level<S>(q: Chunk<S>, s: Running<S, Registration::Stack>) → Running<S, Registration::Stack> {
+        enter(q, [], s)
+    }
+
+    fn resource_block<S, R>(
+        q: Chunk<S>,
+        d: Disposal::Driver<Registration::Method, Running<S, Registration::Stack>, R>,
+        body: Items → Run<Running<S, Registration::Stack>, R>,
+    ) → Run<Running<S, Registration::Stack>, R> {
+        λ k s => {
+            let old := s.lexical;
+            let t := resource_level(q, s);
+            let finish := λ (c: Record<Value>) (u: Running<S, Registration::Stack>) =>
+                Disposal::interpret(d, Disposal::dispose(u.slots(t.lexical), c), λ r v => k(r, v with { lexical = old }), u);
+            body(q.items, finish, t)
+        }
+    }
+}"""
+
+
+def block(rule, *, resources=False):
+    if rule.key != (schema.BLOCK, schema.NONEMPTY):
+        raise ValueError("expected a nonempty block")
+    r = Reader(rule)
+    current = "the running execution context's LexicalEnvironment"
+    old = r.bind(current)
+    after = {r.index: {old: "Environment"}}
+    env = r.bind(f"NewDeclarativeEnvironment({old})")
+    after[r.index] = {env: "DeclarativeEnvironment"}
+    r.expect(f"Perform BlockDeclarationInstantiation(|StatementList|, {env}).")
+    r.expect(f"Set {current} to {env}.")
+    value = r.bind("Completion(Evaluation of |StatementList|)")
+    after[r.index] = {value: "Completion"}
+    if resources:
+        r.expect(f"Set {value} to Completion(DisposeResources({env}.[[DisposableResourceStack]], {value})).")
+        after[r.index] = {value: "Completion"}
+    result = r.index
+    r.expect(f"Set {current} to {old}.")
+    r.expect(f"Return ? {value}.")
+    r.finish()
+    plan = Plan(rule.name, RESOURCES if resources else BLOCK, after, unwrap={r.index: Saved(value, (result,))})
+    check_links(rule, plan)
+    return plan
+
+
 def read(rule):
     if rule.key == (schema.UPDATE, ""):
         return update(rule)
@@ -81,6 +148,8 @@ def read(rule):
         raise ValueError("expected a statement or UpdateEmpty")
     if rule.name in ("empty_block", "empty_statement"):
         return empty(rule)
+    if rule.production == schema.NONEMPTY:
+        return block(rule)
     if rule.name == "sequence":
         return sequence(rule)
     if rule.clause != schema.TRY:
@@ -149,12 +218,34 @@ def lower(name, handler, cleanup):
     return "\n".join(parts)
 
 
+def compare_resources(rule):
+    # The draft also runs DisposeResources on a failed body. The release
+    # agrees when no entries remain, for any observation of continuations
+    # admitted by release_agrees, including finite suspension traces.
+    code = block(rule, resources=True).code
+    return code.replace("resource_level", "candidate_level").replace("resource_block", "candidate_block") + """
+
+namespace Statement {
+    theorem candidate_block_agrees<S, R>(
+        rel: R → R → Sort, refl: ∀ r: R, rel(r, r),
+        q: Chunk<S>, d: Disposal::Driver<Registration::Method, Level<S>, R>,
+        body: Items → Run<Level<S>, R>, k: Next<Level<S>, R>, s: Level<S>,
+        empty: LeavesEmpty(rel, body(q.items), s.next, enter(q, [], s)),
+    ): rel(candidate_block(q, d, body, k, s), block(q, [], body, k, s)) {
+        release_agrees(rel, refl, q, d, body, k, s, empty)
+    }
+}"""
+
+
 def compare(rule):
     plan = read(rule)
     prefix, _, fn = plan.name.rpartition("::")
     candidate = (prefix + "::" if prefix else "") + "candidate_" + fn
     params = "<A>" if rule.clause == schema.UPDATE else "<S, R>"
     code = plan.code.replace("fn " + plan.name + "<", "fn " + candidate + "<")
+    if rule.production == schema.NONEMPTY:
+        params = "<S, A, R>"
+        code = code.replace("fn enter<", "fn candidate_enter<").replace(":= enter(", ":= candidate_enter(")
     return code.replace("c.update_empty(", "c.candidate_update_empty(") + f"""
 
 namespace Statement {{

@@ -311,6 +311,7 @@ import generators;
 import generator_methods;
 import generator_body;
 import statements;
+import statement_blocks;
 import string_iterator;
 import promotion;
 import super_access;
@@ -479,6 +480,8 @@ import references;"""]
         parts.append("import draft_radix_laws;")
         rules.extend(read_algorithms(text, headers=radix_draft.HELPER, productions={}))
     rules = correct(rules, corrections)
+    if any(r.production == statement_schema.NONEMPTY and len(r.steps) == 8 for r in rules):
+        parts.append("import resource_exit;")
     strict, = (r for r in rules if r.clause == strict_schema.IS_STRICT)
     parts.append("import early_rules;\nimport semicolon_rules;\nimport digit_values;\nimport identifier_checks;\nimport identifier_restrictions;\nimport lexical_rules;\nimport scope_errors;")
     if extended:
@@ -574,6 +577,12 @@ import references;"""]
             if restrictions is not None:
                 restrictions.append("String iteration agrees on coercion and capture, then per offset at the same "
                                     "activation and heap. On strings, all observed results agree through completion.")
+            continue
+        if rule.production == statement_schema.NONEMPTY and len(rule.steps) == 8:
+            parts.append(statement_model.compare_resources(rule))
+            if restrictions is not None:
+                restrictions.append("Nonempty blocks agree on shared declarations when the body leaves its "
+                                    "disposable resource stack empty at exit.")
             continue
         if rule.clause in statement_schema.HEADERS:
             parts.append(statement_model.compare(rule))

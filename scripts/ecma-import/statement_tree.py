@@ -56,6 +56,52 @@ def matches(rule, candidates, grammar):
     return found
 
 
+def block(*, resources=False):
+    lexical = node("Access", base=node("RunningExecutionContext"), name="LexicalEnvironment",
+                   kind=node("Component", hasPostfix=False), form=node("Apo", desc=None))
+    items = node("NonterminalLiteral", ordinal=None, name="StatementList", flags=[], hasArticle=False)
+    env, saved = read("blockEnv"), read("oldEnv")
+    close = ()
+    if resources:
+        stack = read("blockEnv", "DisposableResourceStack")
+        call = op("DisposeResources", stack, read("blockValue"))
+        close = (assign("blockValue", op("Completion", call)),)
+    return steps(
+        let("oldEnv", node("ReferenceExpression", ref=lexical)),
+        let("blockEnv", op("NewDeclarativeEnvironment", saved)),
+        node("PerformStep", expr=op("BlockDeclarationInstantiation", items, env)),
+        node("SetStep", ref=lexical, expr=env),
+        let("blockValue", child("StatementList")),
+        *close,
+        node("SetStep", ref=lexical, expr=saved),
+        returns(abrupt("?", read("blockValue"))),
+    )
+
+
+BLOCK = """namespace Statement {
+    theorem tree_block<S, A, R>(
+        q: Chunk<S>, z: A, body: Items → Run<Running<S, A>, R>, k: Next<Running<S, A>, R>, s: Running<S, A>,
+        t: BlockInit::State<S>,
+        ready: BlockInit::instantiate(
+            BlockInit::Context::mk(q.web, s.next, s.private_env, q.instantiate),
+            Statements(q.items), BlockInit::State::mk(DeclarativeEnvironment::new(Some(s.lexical)), s.objects)) = Some(t),
+    ): block(q, z, body, k, s) =
+        body(q.items, λ c u => k(c, u with { lexical = s.lexical }),
+            Running::mk(s.next, s.private_env, Succ(s.next),
+                λ i => if i == s.next { Some(t.env) } else { s.records(i) },
+                λ i => if i == s.next { z } else { s.slots(i) }, t.objects))
+    {
+        let ctx := BlockInit::Context::mk(q.web, s.next, s.private_env, q.instantiate);
+        let ok := BlockInit::start(ctx, q.code, Statements(q.items), Some(s.lexical), s.objects, q.accepted);
+        have eq := Option::some_inj(extracted(_, ok).symm.trans(ready));
+        cong_fn(λ (x: BlockInit::State<S>) => body(q.items, λ c u => k(c, u with { lexical = s.lexical }),
+            Running::mk(s.next, s.private_env, Succ(s.next),
+                λ i => if i == s.next { Some(x.env) } else { s.records(i) },
+                λ i => if i == s.next { z } else { s.slots(i) }, x.objects)), eq)
+    }
+}"""
+
+
 def sequence():
     return steps(
         let("sl", abrupt("?", evaluate("StatementList"))),
@@ -88,6 +134,9 @@ def witness(rule, parsed, grammar, prose):
         {rule.name}<S, R>(k, s) = k(Record::mk(Normal(None), None), s)
     {{ Refl() }}
 }}"""
+    if production == schema.NONEMPTY:
+        project(parsed["body"], block())
+        return BLOCK
     if production == "StatementList : StatementList StatementListItem":
         project(parsed["body"], sequence())
         return SEQUENCE

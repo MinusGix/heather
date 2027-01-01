@@ -76,7 +76,7 @@ import unicode_steps as utf
 from call_sites import VAR, calls, local_marker
 from contracts import Contract, TYPES, node_type
 from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, RAW_HEADERS, BUFFER_HEADERS, VIEW_HEADERS, VIEW_ACCESSORS, MATH_BUILTINS, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
-                    FORMAT, FORMAT_METHOD, INTERNAL_RECEIVERS, numbered)
+                    FORMAT, FORMAT_METHOD, INTERNAL_RECEIVERS, NEW_DECLARATIVE, BLOCK_INIT, numbered)
 
 # Proxy and callable are overlapping classes. Keep their intersection
 # when reasoning about the successful edge of either test.
@@ -1101,6 +1101,13 @@ def check_statement(rule, catalog):
     evaluation = catalog["Evaluation"]
     if evaluation != Contract("syntax", "Node", (), 0, "Reference|Value", True, "sec-evaluation"):
         raise ValueError("unexpected Evaluation signature")
+    if rule.production == statement_schema.NONEMPTY:
+        new = Contract("operation", "", ("Environment|Null",), 1, "DeclarativeEnvironment", False, NEW_DECLARATIVE)
+        start = Contract("operation", "", ("Node", "DeclarativeEnvironment"), 2, "Unused", False, BLOCK_INIT)
+        if catalog["NewDeclarativeEnvironment"] != new or catalog["BlockDeclarationInstantiation"] != start:
+            raise ValueError("unexpected block initialization signature")
+        body = Contract("syntax", "StatementList", (), 0, "Completion", True, evaluation.clause)
+        return check_typed(rule, {**catalog, "Evaluation": body}, {}, plan.after)
     if rule.clause in (statement_schema.BLOCK, statement_schema.EMPTY):
         # ? extracts the normal value (possibly ~empty~) of the left
         # child. Completion captures the full result of the right child.

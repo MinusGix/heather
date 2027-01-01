@@ -104,7 +104,7 @@ import generator_schema
 import generator_model
 import statement_model
 import statement_schema
-from source import STATEMENTS
+from source import STATEMENTS, STATEMENT_BLOCKS
 from source import GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, GENERATORS, ITERATORS, STRING_ITERATOR
 import builtin_model
 import builtin_schema
@@ -753,7 +753,7 @@ def destination(algorithm):
     if algorithm.clause in (IS_CTOR, PROMOTE):
         return PROMOTION
     if algorithm.clause in statement_schema.HEADERS:
-        return STATEMENTS
+        return STATEMENT_BLOCKS if algorithm.production == statement_schema.NONEMPTY else STATEMENTS
     if algorithm.clause in generator_schema.HEADERS:
         if algorithm.clause == generator_schema.BODY:
             return GENERATOR_BODY
@@ -795,6 +795,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (PROMOTION, "promotion_inputs"), (BUILTINS, "builtin_inputs"), (ARGUMENT_OBJECTS, "arguments_inputs"),
               (ARGUMENT_METHODS, "arguments_runtime"), (ITERATORS, "iterator_inputs"), (GENERATORS, "generator_start"),
               (GENERATOR_BODY, "generator_call"), (STATEMENTS, "statement_inputs"),
+              (STATEMENT_BLOCKS, "statement_scope"),
               (GENERATOR_START, "generator_activation"), (GENERATOR_YIELD, "generator_list"), (GENERATOR_METHODS, "generator_execute"),
               (STRING_ITERATOR, "generator_substring"),
               (CLOSURES, "closure_inputs"), (REALMS, "realm_data"), (CREATION, "creation_data"), (CONSTRUCTORS, "constructor_data"), (BIGINT_CONVERSIONS, "order"),

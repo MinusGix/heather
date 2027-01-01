@@ -11,7 +11,7 @@ OPERATIONS = {
 PRODUCTIONS = {
     BLOCK: {
         "Block : `{` `}`": "empty_block",
-        NONEMPTY: None,  # Declaration instantiation and lexical environment restoration.
+        NONEMPTY: "block",
         "StatementList : StatementList StatementListItem": "sequence",
     },
     EMPTY: {"EmptyStatement : `;`": "empty_statement"},

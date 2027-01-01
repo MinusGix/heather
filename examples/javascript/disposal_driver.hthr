@@ -1,0 +1,29 @@
+// A block may pause in DisposeResources. The continuation for a
+// method-result wait takes either a value or a throw. Await(undefined)
+// with a ! marker has only a normal continuation.
+import self::disposal_inputs;
+
+namespace Disposal {
+    struct Driver<M, S, R> {
+        call: M → Value → Eval<S, Value>,
+        wait: Value → (Result<Value, Value> → S → R) → S → R,
+        pause: (S → R) → S → R,
+        suppress: Fields → S → (ℕ × S),
+    }
+
+    fn interpret<M, S, R>(d: Driver<M, S, R>, p: Program<M>) → Statement::Run<S, R> {
+        match p {
+            ExitDisposal(c) => λ k => k(c),
+            InvokeDispose(m, v, _) with (rest) => λ k s => {
+                let a := d.call(m, v).run(s);
+                rest(a.fst, k, a.snd)
+            },
+            AwaitDispose(v, _) with (rest) => λ k => d.wait(v, λ r => rest(r, k)),
+            AwaitUndefined(_) with (rest) => λ k => d.pause(rest(k)),
+            Suppress(fields, _) with (rest) => λ k s => {
+                let a := d.suppress(fields, s);
+                rest(a.fst, k, a.snd)
+            },
+        }
+    }
+}

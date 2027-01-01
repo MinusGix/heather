@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The [generated index](../../examples/javascript/README.md) links all 680 algorithms to
+The [generated index](../../examples/javascript/README.md) links all 681 algorithms to
 source lines in the pinned standard and to the definitions and proofs
 they generate. The experiment uses the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
@@ -222,13 +222,13 @@ invalidates both uses. The guard in the array definition method
 supplies the same fact independently.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 2,966 numbered steps and indexes 732 conditions and 129 assertions.
+the 2,973 numbered steps and indexes 732 conditions and 129 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 1,205 sites. Of these calls 466
+input types and completion markers at 1,209 sites. Of these calls 466
 propagate an abrupt completion with `?`. The 89 `!` sites each require an
-individual explanation of normal completion. Seventeen calls are saved by
+individual explanation of normal completion. Eighteen calls are saved by
 `Completion`. The [iterator index](javascript-iterators.md#follow-one-saved-result)
-tracks fifteen reads of saved results, including two `!` reads
+tracks sixteen reads of saved results, including two `!` reads
 justified by an earlier throw test and return. Three `?` reads in the
 generator operations use either the incoming parameter or the result
 sent back by a resumed context. A fourth takes the throw from either
@@ -237,6 +237,8 @@ An expression can evaluate to a reference. A `FunctionBody` at this
 site produces a completion, including a possible return.
 [`UpdateEmpty`](javascript-iterators.md#what-survives-finally) reads
 its incoming completion on the branch where it already has a value.
+The [block rule](javascript-disposal.md#when-does-a-block-restore-its-caller)
+reads the result of `StatementList` after restoring the lexical environment.
 
 - `CreateIteratorResultObject` makes two normal writes. Both target
   the same freshly allocated object. [`result_built`](../../examples/javascript/iterator_result.hthr)
@@ -499,6 +501,7 @@ and produce a perfectly well-typed definition.
 | `CreateBuiltinFunction`, `MakeArgGetter`, `MakeArgSetter` and `NormalCompletion` | [Follow a write into the captured parameter and prove which other bindings survive](javascript-functions.md#what-do-the-hidden-argument-accessors-capture) |
 | `IsConstructor` and `MakeConstructor` | [Prove which prototype links exist and how their flags differ](javascript-functions.md#when-does-a-prototype-point-back-to-its-constructor) |
 | `GetActiveScriptOrModule` and `OrdinaryFunctionCreate` | [Identify which caller supplies the script, which code sets strictness and how the parameter list determines the length](javascript-functions.md#what-does-a-new-function-capture) |
+| Nonempty `Block` | [Follow a function out of a block and locate the exact moment disposal can suspend](javascript-disposal.md#when-does-a-block-restore-its-caller) |
 | `BlockDeclarationInstantiation` | [Prove which function is visible on entry and evaluate its public properties](javascript-functions.md#which-function-is-visible-before-the-first-statement) and the cells that still throw |
 | `NewDeclarativeEnvironment` and ten concrete methods on Declarative Environment Records | [Resolve a name before initialization, handle strict writes and delete a local](javascript-functions.md#when-can-a-successful-assignment-leave-the-old-value) |
 | `HasBinding`, `GetBindingValue`, `SetMutableBinding`, `DeleteBinding` on Object Environment Records | Resolve names in `with`, including `Symbol.unscopables`, and access the selected binding |
@@ -1755,7 +1758,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-680-rule count covers the released algorithms only.
+681-rule count covers the released algorithms only.
 
 ### Reviewing another edition
 
@@ -1797,7 +1800,7 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. Of the 677 surviving rules, 670 agreed directly, including the additional
+numeric guard. Of the 678 surviving rules, 670 agreed directly, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1821,7 +1824,10 @@ The unmapped algorithm still agrees directly.
 The draft inserts a step in `NewDeclarativeEnvironment`. The
 [comparison](../../scripts/ecma-import/declarative.py) requires the same
 empty binding map and outer handle, plus an empty `[[DisposableResourceStack]]`.
-The proof works for every element type. The separate [disposal loop](javascript-disposal.md)
+The proof works for every element type. The draft's
+[block comparison](javascript-disposal.md#when-does-a-block-restore-its-caller)
+agrees for shared bodies leaving this stack empty at exit. An asynchronous
+registration of `null` suffices to observe a pause. The separate [disposal loop](javascript-disposal.md)
 checks the draft's record table and all 33 steps of `DisposeResources`.
 It proves reverse call order and [when an await is required](javascript-disposal.md#a-throw-before-await).
 [Registration](javascript-disposal.md#how-does-a-method-get-onto-the-stack)
@@ -2033,7 +2039,7 @@ absence only for this exact digest. The following changes deserve particular car
   completion. Conversion agrees for arbitrary receivers before storage
   of the different closures.
 
-The review reports 664 direct comparisons after corrections and twelve
+The review reports 665 direct comparisons after corrections and twelve
 qualified ones.
 
 The result compares **translations**. It cannot validate the translator
@@ -2085,21 +2091,21 @@ by merged [#3806](https://github.com/tc39/ecma262/pull/3806).
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-681 blocks and 2,966 lines. The extra block is inside the String row
+682 blocks and 2,973 lines. The extra block is inside the String row
 of `ToBigInt`. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 865 | 4,836 | Type inference for records, closures and more result kinds |
+| Let | 868 | 4,836 | Type inference for records, closures and more result kinds |
 | If | 705 | 2,935 | Generalize the refinements and branch joins |
-| Return | 765 | 2,599 | Completion Records, including empty values |
-| Set | 158 | 947 | Generalize local updates and Reference Record edits to internal slots |
+| Return | 766 | 2,599 | Completion Records, including empty values |
+| Set | 160 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 24 | 146 | Model list identity across aliased references |
 | Remove | 7 | 32 | Extend own-property removal to list and record operations |
 | Store | 1 | 3 | Generalize the checked byte-window update |
-| Perform | 126 | 822 | Operations that can call back into user code |
+| Perform | 127 | 822 | Operations that can call back into user code |
 | Assert | 129 | 595 | Derive preconditions and show the undischarged ones at their call sites |
 | Else | 77 | 533 | Generalize the branch join from named evaluation |
 | Suspend | 2 | 12 | Generalize the generator context stack to nested calls |
@@ -2114,9 +2120,9 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) matched
-the primary source body for each of our 680 rules. ESMeta 0.7.3
-covers 1,193 source calls with structured nodes. Expanding the grammar
-alternatives adds 113 comparisons, giving 1,306 across all targets.
+the primary source body for each of our 681 rules. ESMeta 0.7.3
+covers 1,197 source calls with structured nodes. Expanding the grammar
+alternatives adds 113 comparisons, giving 1,310 across all targets.
 The [call reader](../../scripts/ecma-import/call_sites.py) computes these counts
 before inserting any recovered calls. It lists the twelve calls absent
 from the invocation trees and checks that grammar alternatives sharing
@@ -2465,7 +2471,7 @@ the reference just bound. It takes the branch tests, calls and operand
 positions from the tree. The original source lines identify which rule
 to compare. They do not supply this second translation's control flow.
 
-The comparison writes `target/ecma/esmeta.hthr` and checks 37 Evaluation
+The comparison writes `target/ecma/esmeta.hthr` and checks 38 Evaluation
 theorems alongside the proofs for operations and methods. Three compare
 the continuations for [`try` statements](javascript-iterators.md#when-is-nesting-equivalent).
 [Four](../../scripts/ecma-import/order_tree.py) check the relational operators,
@@ -2548,7 +2554,7 @@ scripts/ecma-import/compare-esmeta.py "$EXTRACT" --plan DeclarationPart --plan I
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 1,205 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 1,209 call
 sites in the selected algorithms, including the conversion table. Each `forEach` rule adds a brand check,
 a callability check and a callback invocation. The earlier selection included 21 calls to
 modeled value algorithms.
@@ -2573,6 +2579,8 @@ successful public deletion and two after a successful definition.
 The [statement list](javascript-iterators.md#why-does-an-empty-block-keep-a-value)
 adds four calls. It propagates abrupt evaluation of the prefix and
 captures evaluation of the item before applying `UpdateEmpty`.
+The nonempty block adds four calls, including `BlockDeclarationInstantiation`
+and a single captured evaluation of its statement list.
 The three `try` forms add 17 calls. Each of seven child evaluations is
 wrapped in `Completion` and each path ends in `? UpdateEmpty`.
 The [iterator operations](javascript-iterators.md) add 66 calls. They
@@ -2743,7 +2751,7 @@ Use `--show IdentifierCharacters` for the literal grammar and the two
 [escape early errors](../../examples/javascript/README.md#identifier-characters).
 Each predicate applies `IdentifierCodePoint` before checking a Unicode
 property or a literal character. These two references are separate
-from the 1,205 calls inside algorithm blocks. Source comparisons check
+from the 1,209 calls inside algorithm blocks. Source comparisons check
 the predicates with the Unicode version held fixed. Run
 `scripts/ecma-import/unicode_id.py --point U+2118` to see the
 property interval containing a code point and a Heather proof term.
@@ -2952,8 +2960,8 @@ its split environments and the arguments object. Connect the
 outer `[[Call]]` to the saved context. The [generator compiler](javascript-iterators.md#compiling-a-yielding-finally)
 connects the translated `try` rule to a yielding cleanup. Translate the
 child statements and implement catch binding and restoration. Connect
-the [registration and disposal rules](javascript-disposal.md) to block
-and module evaluation. Extend this to a
+the [block rule](javascript-disposal.md#when-does-a-block-restore-its-caller)
+to the evaluation of lexical bindings and modules. Extend this to a
 callback that can itself diverge and relate the result to a small-step
 semantics for nested JavaScript calls.
 

@@ -391,7 +391,13 @@ def audit(algorithm, calls, arities):
         syntax.update(family.grammar.OPS)
         syntax.update(family.other_calls)
     elif algorithm.clause in (statement_schema.BLOCK, statement_schema.EMPTY):
-        if algorithm.name == "sequence":
+        if algorithm.production == statement_schema.NONEMPTY:
+            syntax.add("Evaluation")
+            expected = [Call("NewDeclarativeEnvironment", 1, ""), Call("BlockDeclarationInstantiation", 2, ""),
+                        Call("Completion", 1, "")]
+            require(calls.other == {"Evaluation": 1} and calls.named == expected,
+                    "expected a fresh environment, declaration instantiation and a captured evaluation")
+        elif algorithm.name == "sequence":
             syntax.update({"Evaluation", "?Evaluation"})
             expected = [Call("Completion", 1, ""), Call("UpdateEmpty", 2, "?")]
             require(calls.other == {"?Evaluation": 1, "Evaluation": 1} and calls.named == expected,

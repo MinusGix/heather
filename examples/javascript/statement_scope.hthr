@@ -1,0 +1,56 @@
+// Running contexts carry handles. A closure can keep a block record
+// alive after its handle stops being the current lexical environment.
+// Each fresh record also gets an auxiliary slot A. Unit suffices for
+// the release. The resource management draft uses a stack per record.
+import self::block_total;
+import self::statement_inputs;
+
+namespace Statement {
+    fn Items → Sort { Scope::Tree(Scope::Kind::StatementList) }
+
+    struct Chunk<S> {
+        items: Items,
+        web: Bool,
+        code: Strict::Code,
+        accepted: BlockInit::errors(web, code, Statements(items)).any() = false,
+        instantiate: Names::HoistableDeclaration → ℕ → Option<ℕ> → S → ℕ × S,
+    }
+
+    struct Running<S, A> {
+        lexical: ℕ,
+        private_env: Option<ℕ>,
+        next: ℕ,
+        records: ℕ → Option<DeclarativeEnvironment>,
+        slots: ℕ → A,
+        objects: S,
+    }
+
+    fn install<S, A>(s: Running<S, A>, t: BlockInit::State<S>, initial: A) → Running<S, A> {
+        Running::mk(s.next, s.private_env, Succ(s.next),
+            λ i => if i == s.next { Some(t.env) } else { s.records(i) },
+            λ i => if i == s.next { initial } else { s.slots(i) },
+            t.objects)
+    }
+
+    // A failed assertion during BlockDeclarationInstantiation is impossible
+    // for an early-error-free body in a fresh declarative environment.
+    fn extract<A>(m: Option<A>) → (∃ x: A, m = Some(x)) → A {
+        match m {
+            None => λ h => {
+                let ⟨_, impossible⟩ := h;
+                false_elim(Option::none_ne_some(impossible))
+            },
+            Some(x) => λ _ => x,
+        }
+    }
+
+    theorem extracted<A>(m: Option<A>, ok: ∃ x: A, m = Some(x)): m = Some(extract(m, ok)) {
+        match m generalizing (ok) {
+            None => {
+                let ⟨_, impossible⟩ := ok;
+                false_elim(Option::none_ne_some(impossible))
+            },
+            Some(_) => Refl(),
+        }
+    }
+}

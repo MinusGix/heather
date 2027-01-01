@@ -1,0 +1,86 @@
+// Read one local and immediately return or throw its value. None means
+// the probe did not find an initialized binding in this block. For the
+// last function declaration of a name the probe always succeeds.
+import self::statement_frame;
+import self::block_winner;
+
+namespace Statement {
+    fn Exit<S, A> → Sort { Option<Record<Value> × Running<S, A>> }
+
+    fn send(abrupt: Bool, v: Value) → Record<Value> {
+        Record::mk(if abrupt { Throwing(v) } else { Returning(v) }, None)
+    }
+
+    fn local_read<S, A>(s: Running<S, A>, name: JSString, strict: Bool) → Option<Result<Value, Allocation>> {
+        match s.records(s.lexical) {
+            None => None,
+            Some(env) => env.inspect(name, strict),
+        }
+    }
+
+    fn escape<S, A>(q: Chunk<S>, z: A, s: Running<S, A>, name: JSString, strict, abrupt: Bool) → Exit<S, A> {
+        block(
+            q,
+            z,
+            λ _ k t => match local_read(t, name, strict) {
+                Some(Ok(v)) => k(send(abrupt, v), t),
+                _ => None,
+            },
+            λ c u => Some((c, u)),
+            s,
+        )
+    }
+}
+
+namespace BlockInit::Functions {
+    // The source cursor selects the right declaration even when
+    // several functions share a name. Its object number also counts
+    // the prototype allocations before it.
+    theorem escaped<X, A>(
+        src: Source, items: Statement::Items, web: Bool, z: A, s: Statement::Running<Store<X>, A>,
+        pre, post: List<Scope::Item>, f: Names::HoistableDeclaration,
+        accepted: errors(web, src.code, Statements(items)).any() = false,
+        split: region(Statements(items)).lexical.declarations =
+            pre ++ [Inner(Part::hoistable(f)), ..post],
+        final: ¬Mem(Names::function_name(f), bound(post)),
+        free: Free(s.objects),
+        abrupt: Bool,
+    ):
+        let q := Statement::Chunk::mk(items, web, src.code, accepted, create<X>(src));
+        let name := Names::function_name(f);
+        let inputs := position(src, s.next, s.private_env, s.objects, pre);
+        let id := inputs.id;
+        let strict := Strict::is_strict(q.code);
+        ∃ t: Statement::Running<Store<X>, A>,
+        Statement::escape(q, z, s, name, strict, abrupt) = Some((Statement::send(abrupt, Object(id)), t))
+            ∧ t.lexical = s.lexical
+            ∧ ∃ fn_obj: Closure::Product,
+        t.objects.read(id) = Some(FunctionObject(fn_obj))
+            ∧ fn_obj.slots.environment = s.next
+            ∧ fn_obj.slots.private_env = s.private_env
+            ∧ ∃ env: DeclarativeEnvironment,
+        t.records(fn_obj.slots.environment) = Some(env)
+            ∧ env.outer = Some(s.lexical)
+            ∧ env.inspect(name, strict) = Some(Ok(Object(id)))
+            ∧ Winner(State::mk(env, t.objects), inputs, f)
+    {
+        let q := Statement::Chunk::mk(items, web, src.code, accepted, create<X>(src));
+        let name := Names::function_name(f);
+        let inputs := position(src, s.next, s.private_env, s.objects, pre);
+        let id := inputs.id;
+        let strict := Strict::is_strict(q.code);
+        let t := Statement::enter(q, z, s);
+        let ⟨env, entry, outer, path, _, _⟩ := Statement::opened(q, z, s);
+        rw(split) in path;
+        have selected := winner(src, q.web, s.next, s.private_env, Statement::blank(s),
+            State::mk(env, t.objects), pre, post, f, path, final, free);
+        have value := env.read(name, Mutable(false), strict, Object(id), selected.left);
+        have hit: Statement::local_read(t, name, strict) = Some(Ok(Object(id))) :=
+            { rw(Statement::local_read, entry); value };
+        apply Exists::mk(t with { lexical = s.lexical });
+        apply And::mk({ rw(Statement::escape, Statement::block, hit); Refl() });
+        apply And::mk(Refl());
+        apply Exists::mk(Instantiate::result(inputs, Instantiate::view(f)).function);
+        ⟨selected.right.left, Refl(), Refl(), ⟨env, entry, outer, value, selected⟩⟩
+    }
+}

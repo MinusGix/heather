@@ -1,0 +1,78 @@
+// Identify exactly what the body sees when it begins evaluating.
+// This also connects the environment that receives declarations to
+// the environment stored under the fresh handle.
+import self::statement_blocks;
+import self::block_results;
+
+namespace Statement {
+    fn context<S, A>(q: Chunk<S>, s: Running<S, A>) → BlockInit::Context<S> {
+        BlockInit::Context::mk(q.web, s.next, s.private_env, q.instantiate)
+    }
+
+    fn blank<S, A>(s: Running<S, A>) → BlockInit::State<S> {
+        BlockInit::State::mk(DeclarativeEnvironment::new(Some(s.lexical)), s.objects)
+    }
+
+    theorem installed<S, A>(
+        q: Chunk<S>, z: A, s: Running<S, A>, t: BlockInit::State<S>,
+        made: BlockInit::instantiate(context(q, s), Statements(q.items), blank(s)) = Some(t),
+    ): enter(q, z, s) = install(s, t, z) {
+        let ok := BlockInit::start(context(q, s), q.code, Statements(q.items), Some(s.lexical), s.objects, q.accepted);
+        have eq := Option::some_inj(extracted(_, ok).symm.trans(made));
+        cong_fn(λ x => install(s, x, z), eq)
+    }
+
+    theorem current<S, A>(q: Chunk<S>, z: A, s: Running<S, A>):
+        let t := enter(q, z, s);
+        t.lexical = s.next ∧ t.private_env = s.private_env ∧ t.next = Succ(s.next) ∧ t.slots(t.lexical) = z
+    {
+        ⟨Refl(), Refl(), Refl(), { rw(enter, install, same_self); Refl() }⟩
+    }
+
+    theorem opened<S, A>(q: Chunk<S>, z: A, s: Running<S, A>):
+        let t := enter(q, z, s);
+        let body := BlockInit::Code::Statements(q.items);
+        let lexical := BlockInit::region(body).lexical;
+        ∃ env: DeclarativeEnvironment,
+        t.records(t.lexical) = Some(env)
+            ∧ env.outer = Some(s.lexical)
+            ∧ BlockInit::Trace(context(q, s), lexical.declarations, blank(s), BlockInit::State::mk(env, t.objects))
+            ∧ t.objects = BlockInit::through(context(q, s), lexical.declarations, s.objects)
+            ∧ ∀ x: JSString, env.has_binding(x) = true ↔ Mem(x, lexical.names)
+    {
+        let ⟨t, made, path, heap, outer, names⟩ := BlockInit::opened(context(q, s), q.code, Statements(q.items),
+            Some(s.lexical), s.objects, q.accepted);
+        rw(installed(q, z, s, t, made));
+        apply Exists::mk(t.env);
+        apply And::mk({ rw(install, same_self); Refl() });
+        ⟨outer, path, heap, names⟩
+    }
+
+    theorem outside<S, A>(q: Chunk<S>, z: A, s: Running<S, A>, id: ℕ, other: id ≠ s.next):
+        let t := enter(q, z, s);
+        t.records(id) = s.records(id) ∧ t.slots(id) = s.slots(id)
+    {
+        have no := Reflects::eq_false(_, same_reflects(id, s.next), other);
+        rw(enter, install, no);
+        ⟨Refl(), Refl()⟩
+    }
+
+    // Outer handles can also designate another kind of Environment Record.
+    // The allocator owns only the unused suffix.
+    fn Fresh<S, A>(s: Running<S, A>) → Sort {
+        s.lexical < s.next ∧ ∀ id: ℕ, s.next ≤ id → s.records(id) = None
+    }
+
+    theorem fresh<S, A>(q: Chunk<S>, z: A, s: Running<S, A>, ok: Fresh(s)):
+        let t := enter(q, z, s);
+        s.records(t.lexical) = None ∧ t.lexical ≠ s.lexical ∧ Fresh(t)
+    {
+        have before := ok.left;
+        have absent := ok.right(s.next, by omega);
+        have more: ∀ id: ℕ, Succ(s.next) ≤ id → enter(q, z, s).records(id) = None := λ id bound =>
+            outside(q, z, s, id, by omega).left.trans(ok.right(id, by omega));
+        have apart: s.next ≠ s.lexical := by omega;
+        have ahead: s.next < Succ(s.next) := by omega;
+        ⟨absent, apart, ahead, more⟩
+    }
+}

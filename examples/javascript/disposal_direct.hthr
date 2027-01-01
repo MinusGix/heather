@@ -1,0 +1,43 @@
+// Project a terminating interaction into the continuation semantics.
+import self::disposal_driver;
+import self::disposal_run;
+
+namespace Disposal {
+    fn immediate_driver<M, S, R>(h: Handler<M, S>) → Driver<M, S, R> {
+        Driver::mk(
+            h.call,
+            λ v k s => {
+                let a := h.settle(v).run(s);
+                k(a.fst, a.snd)
+            },
+            λ k s => k(h.barrier(s)),
+            h.suppress,
+        )
+    }
+
+    // When an await supplies its answer directly, the earlier
+    // terminating interpreter computes exactly the same result.
+    theorem agrees<M, S, R>(h: Handler<M, S>, k: Statement::Next<S, R>, p: Program<M>):
+        ∀ s: S, {
+            let out := execute(h, p, s);
+            interpret(immediate_driver(h), p, k, s) = k(out.output, out.state)
+        }
+    {
+        match p {
+            ExitDisposal(_) => λ _ => Refl(),
+            InvokeDispose(m, v, _) with (ih) => λ s => {
+                let a := h.call(m, v).run(s);
+                ih(a.fst, a.snd)
+            },
+            AwaitDispose(v, _) with (ih) => λ s => {
+                let a := h.settle(v).run(s);
+                ih(a.fst, a.snd)
+            },
+            AwaitUndefined(_) with (ih) => λ s => ih(h.barrier(s)),
+            Suppress(f, _) with (ih) => λ s => {
+                let a := h.suppress(f, s);
+                ih(a.fst, a.snd)
+            },
+        }
+    }
+}

@@ -1,0 +1,25 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::statement_scope;
+
+// ECMA-262 #sec-block-runtime-semantics-evaluation
+// Block : `{` StatementList `}`
+namespace Statement {
+    fn enter<S, A>(chunk: Chunk<S>, initial: A, s: Running<S, A>) → Running<S, A> {
+        let outer := Some(s.lexical);
+        let env := DeclarativeEnvironment::new(outer);
+        let ctx := BlockInit::Context::mk(chunk.web, s.next, s.private_env, chunk.instantiate);
+        let code := BlockInit::Code::Statements(chunk.items);
+        let made := BlockInit::instantiate(ctx, code, BlockInit::State::mk(env, s.objects));
+        have ok := BlockInit::start(ctx, chunk.code, code, outer, s.objects, chunk.accepted);
+        install(s, extract(made, ok), initial)
+    }
+
+    fn block<S, A, R>(chunk: Chunk<S>, initial: A, body: Items → Run<Running<S, A>, R>) → Run<Running<S, A>, R> {
+        λ k s => {
+            let old := s.lexical;
+            let t := enter(chunk, initial, s);
+            body(chunk.items, λ c u => k(c, u with { lexical = old }), t)
+        }
+    }
+}

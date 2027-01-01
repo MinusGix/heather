@@ -1,0 +1,42 @@
+// Lift registration to the stack owned by a particular environment.
+// A property read may change the visible store even on failure. The
+// chosen stack is private to this execution of the block.
+import self::registration_add;
+import self::resource_exit;
+
+namespace Statement {
+    fn save_stack<S>(s: Level<S>, id: ℕ, stack: Registration::Stack) → Level<S> {
+        s with { slots = λ i => if i == id { stack } else { s.slots(i) } }
+    }
+
+    fn acquire<S>(g: Registration::Context<Level<S>>, id: ℕ, kind: Disposal::Kind, v: Value) → Eval<Level<S>, Unit> {
+        Eval::mk(λ s => {
+            let active := Registration::Active::mk(s.slots(id), s);
+            let (r, t) := Registration::add(g, kind, Initializer(v)).run(active);
+            (r, save_stack(t.state, id, t.stack))
+        })
+    }
+
+    theorem saved<S>(s: Level<S>, id: ℕ, stack: Registration::Stack): save_stack(s, id, stack).slots(id) = stack {
+        by rw(save_stack, same_self)
+    }
+
+    theorem different_level<S>(
+        s: Level<S>, id, other: ℕ, stack: Registration::Stack,
+        apart: other ≠ id,
+    ): save_stack(s, id, stack).slots(other) = s.slots(other) {
+        by rw(save_stack, Reflects::eq_false(_, same_reflects(other, id), apart))
+    }
+
+    theorem acquire_at<S>(g: Registration::Context<Level<S>>, id: ℕ, kind: Disposal::Kind, v: Value, s: Level<S>):
+        let a := Registration::Active::mk(s.slots(id), s);
+        let out := Registration::add(g, kind, Initializer(v)).run(a);
+        let result := acquire(g, id, kind, v).run(s);
+        result.fst = out.fst
+            ∧ result.snd.slots(id) = out.snd.stack
+            ∧ result.snd.objects = out.snd.state.objects
+            ∧ result.snd.records = out.snd.state.records
+    {
+        ⟨Refl(), saved(_, _, _), Refl(), Refl()⟩
+    }
+}

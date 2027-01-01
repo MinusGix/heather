@@ -1,0 +1,64 @@
+// Relate the release and draft, including the state on every exit.
+// A body can register and remove resources internally. Only the stack
+// at the handle allocated for this block matters at its exit.
+import self::resource_blocks;
+import self::statement_restore;
+import self::disposal_direct;
+
+namespace Statement {
+    fn Level<S> → Sort { Running<S, Registration::Stack> }
+
+    fn LeavesEmpty<S, R>(rel: R → R → Sort, body: Run<Level<S>, R>, id: ℕ, s: Level<S>) → Sort {
+        ∀ k, l: Next<Level<S>, R>,
+            (∀ c: Record<Value>, ∀ t: Level<S>, t.slots(id) = [] → rel(k(c, t), l(c, t)))
+                → rel(body(k, s), body(l, s))
+    }
+
+    theorem empty_step<S, R>(
+        rel: R → R → Sort, a: Step<Level<S>>, id: ℕ, s: Level<S>,
+        empty: a(s).snd.slots(id) = [],
+    ): LeavesEmpty(rel, run<Level<S>, R>(a), id, s) {
+        λ _ _ done => done(a(s).fst, a(s).snd, empty)
+    }
+
+    theorem empty_pause<S, M>(
+        v: Value, respond: M → Run<Level<S>, Trace<Level<S>, M>>, id: ℕ, s: Level<S>,
+        each: ∀ m: M, LeavesEmpty(equivalent, respond(m), id, s),
+    ): LeavesEmpty(equivalent, pause(v, respond), id, s) {
+        λ k l done ms => match ms {
+            [] => Refl(),
+            [m, ..tail] => cong_fn(λ t => Sent(v, s, t), each(m, k, l, done, tail)),
+        }
+    }
+
+    theorem release_agrees<S, R>(
+        rel: R → R → Sort,
+        refl: ∀ r: R, rel(r, r),
+        q: Chunk<S>, d: Disposal::Driver<Registration::Method, Level<S>, R>, body: Items → Run<Level<S>, R>,
+        k: Next<Level<S>, R>, s: Level<S>,
+        empty: LeavesEmpty(rel, body(q.items), s.next, enter(q, [], s)),
+    ): rel(resource_block(q, d, body, k, s), block(q, [], body, k, s)) {
+        let done := λ (c: Record<Value>) (u: Level<S>) => k(c, u with { lexical = s.lexical });
+        let cleanup := λ (c: Record<Value>) (u: Level<S>) =>
+            Disposal::interpret(d, Disposal::dispose(u.slots(s.next), c), done, u);
+        empty(cleanup, done, λ c u hit => {
+            have eq: cleanup(c, u) = done(c, u) := { rw(hit); Refl() };
+            rw(eq);
+            refl(_)
+        })
+    }
+
+    theorem exit_state<S, R>(
+        q: Chunk<S>, h: Disposal::Handler<Registration::Method, Level<S>>, body: Items → Step<Level<S>>,
+        k: Next<Level<S>, R>, s: Level<S>,
+    ):
+        let a := body(q.items, enter(q, [], s));
+        let out := Disposal::execute(h, Disposal::dispose(a.snd.slots(s.next), a.fst), a.snd);
+        resource_block(q, Disposal::immediate_driver(h), λ xs => run(body(xs)), k, s)
+        = k(out.output, out.state with { lexical = s.lexical })
+    {
+        let a := body(q.items, enter(q, [], s));
+        let done := λ (c: Record<Value>) (u: Level<S>) => k(c, u with { lexical = s.lexical });
+        Disposal::agrees(h, done, Disposal::dispose(a.snd.slots(s.next), a.fst), a.snd)
+    }
+}

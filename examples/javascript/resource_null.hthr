@@ -1,0 +1,88 @@
+// The simplest observable difference between the editions. With a
+// nullish initializer an asynchronous declaration adds a pause even
+// when the body throws. Restoring the lexical handle must wait for it.
+import self::resource_acquire;
+import self::statement_frame;
+
+namespace Statement {
+    fn once<S>(
+        g: Registration::Context<Level<S>>,
+        kind: Disposal::Kind,
+        value: Value,
+        c: Record<Value>,
+    ) → Step<Level<S>> {
+        λ s => {
+            let a := acquire(g, s.lexical, kind, value).run(s);
+            match a.fst {
+                Ok(_) => (c, a.snd),
+                Err(e) => (Disposal::raised(e), a.snd),
+            }
+        }
+    }
+
+    fn empty_entry<S>(q: Chunk<S>, s: Level<S>, stack: Registration::Stack) → Level<S> {
+        save_stack(enter(q, [], s), s.next, stack)
+    }
+
+    theorem null_body<S>(
+        q: Chunk<S>, g: Registration::Context<Level<S>>, v: Value, s: Level<S>, c: Record<Value>,
+        nullish: v = Null ∨ v = Undefined,
+    ):
+        let t := enter(q, [], s);
+        once(g, SyncDispose, v, c, t) = (c, empty_entry(q, s, []))
+            ∧ once(g, AsyncDispose, v, c, t) = (c, empty_entry(q, s, [EmptyAsync]))
+    {
+        let t := enter(q, [], s);
+        have blank: t.slots(t.lexical) = [] := current(q, [], s).right.right.right;
+        let a := Registration::Active::mk(t.slots(t.lexical), t);
+        have both := Registration::nullish(g, v, nullish, a);
+        ⟨{ rw(once, acquire, both.left, blank); Refl() }, { rw(once, acquire, both.right, blank); Refl() }⟩
+    }
+
+    theorem null_sync<S, R>(
+        q: Chunk<S>, g: Registration::Context<Level<S>>, v: Value, s: Level<S>, c: Record<Value>,
+        d: Disposal::Driver<Registration::Method, Level<S>, R>, k: Next<Level<S>, R>,
+        nullish: v = Null ∨ v = Undefined,
+    ):
+        resource_block(q, d, λ _ => run(once(g, SyncDispose, v, c)), k, s) =
+        k(c, empty_entry(q, s, []) with { lexical = s.lexical })
+    {
+        have step := null_body(q, g, v, s, c, nullish).left;
+        rw(resource_block, run, step, empty_entry, saved(enter(q, [], s), s.next, []));
+        Refl()
+    }
+
+    theorem null_async<S, R>(
+        q: Chunk<S>, g: Registration::Context<Level<S>>, v: Value, s: Level<S>, c: Record<Value>,
+        d: Disposal::Driver<Registration::Method, Level<S>, R>, k: Next<Level<S>, R>,
+        nullish: v = Null ∨ v = Undefined,
+    ):
+        resource_block(q, d, λ _ => run(once(g, AsyncDispose, v, c)), k, s) =
+        d.pause(λ u => k(c, u with { lexical = s.lexical }), empty_entry(q, s, [EmptyAsync]))
+    {
+        have step := null_body(q, g, v, s, c, nullish).right;
+        rw(resource_block, run, step, empty_entry, saved(enter(q, [], s), s.next, [EmptyAsync]));
+        Refl()
+    }
+
+    // Give the barrier an observable suspension. Its resumer supplies
+    // the state at the next turn. Compare with running the very same
+    // body under the release block rule, which omits disposal.
+    theorem pause_visible<S>(
+        q: Chunk<S>, g: Registration::Context<Level<S>>, v: Value, s: Level<S>, c: Record<Value>,
+        d: Disposal::Driver<Registration::Method, Level<S>, Trace<Level<S>, Level<S>>>,
+        nullish: v = Null ∨ v = Undefined,
+    ):
+        let wait := d with { pause = λ rest t => Paused(Undefined, t, rest) };
+        let body := λ (_: Items) => run<Level<S>, Trace<Level<S>, Level<S>>>(once(g, AsyncDispose, v, c));
+        let t := empty_entry(q, s, [EmptyAsync]);
+        t.lexical = s.next
+            ∧ resource_block(q, wait, body, Finished, s) =
+        Paused(Undefined, t, λ u => Finished(c, u with { lexical = s.lexical }))
+            ∧ block(q, [], body, Finished, s) = Finished(c, t with { lexical = s.lexical })
+    {
+        let wait := d with { pause = λ rest t => Paused(Undefined, t, rest) };
+        have step := null_body(q, g, v, s, c, nullish).right;
+        ⟨Refl(), null_async(q, g, v, s, c, wait, Finished, nullish), { rw(block, run, step); Refl() }⟩
+    }
+}

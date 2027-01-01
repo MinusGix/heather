@@ -1,0 +1,65 @@
+// Only the terminal state loses the block's current handle. A generator
+// may yield several times and resume with arbitrary messages first.
+import self::statement_blocks;
+import self::statement_trace;
+
+namespace Statement {
+    fn restore<S, A>(old: ℕ, v: View<Running<S, A>>) → View<Running<S, A>> {
+        match v {
+            Final(c, t) => Final(c, t with { lexical = old }),
+            Waiting(x, t) => Waiting(x, t),
+            Sent(x, t, _) with (tail) => Sent(x, t, tail),
+        }
+    }
+
+    fn After<S, A, M>(old: ℕ, a, b: Trace<Running<S, A>, M>) → Sort {
+        ∀ ms: List<M>, observe(ms, a) = restore(old, observe(ms, b))
+    }
+
+    theorem block_respects<S, A, R>(
+        rel: R → R → Sort, q: Chunk<S>, z: A, body: Items → Run<Running<S, A>, R>,
+        ok: Respects(rel, body(q.items)),
+    ): Respects(rel, block(q, z, body)) {
+        λ k l done s =>
+            ok(λ c t => k(c, t with { lexical = s.lexical }), λ c t => l(c, t with { lexical = s.lexical }),
+                λ c t => done(c, t with { lexical = s.lexical }), enter(q, z, s))
+    }
+
+    theorem pause_after<S, A, M>(
+        old: ℕ, v: Value, respond: M → Run<Running<S, A>, Trace<Running<S, A>, M>>,
+        ok: ∀ m: M, Respects(After(old), respond(m)),
+    ): Respects(After(old), pause(v, respond)) {
+        λ k l done s ms => match ms {
+            [] => Refl(),
+            [m, ..tail] => cong_fn(λ t => Sent(v, s, t), ok(m, k, l, done, s, tail)),
+        }
+    }
+
+    theorem restored<S, A, M>(
+        q: Chunk<S>, z: A, s: Running<S, A>, body: Items → Run<Running<S, A>, Trace<Running<S, A>, M>>,
+        ok: Respects(After(s.lexical), body(q.items)),
+        ms: List<M>,
+    ):
+        observe(ms, block(q, z, body, Finished, s)) =
+        restore(s.lexical, observe(ms, body(q.items, Finished, enter(q, z, s))))
+    {
+        ok(
+            λ c t => Finished(c, t with { lexical = s.lexical }),
+            Finished,
+            λ _ _ xs => match xs {
+                _ => Refl(),
+            },
+            enter(q, z, s),
+            ms,
+        )
+    }
+
+    theorem completed<S, A, R>(
+        q: Chunk<S>, z: A, s: Running<S, A>, body: Items → Step<Running<S, A>>, k: Next<Running<S, A>, R>,
+    ):
+        let out := body(q.items, enter(q, z, s));
+        block(q, z, λ xs => run(body(xs)), k, s) = k(out.fst, out.snd with { lexical = s.lexical })
+    {
+        Refl()
+    }
+}

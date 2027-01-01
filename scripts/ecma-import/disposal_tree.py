@@ -12,9 +12,11 @@ import disposal
 import draft
 import registration
 import registration_tree
+import statement_schema as schema
+import statement_tree
 from probe_results import OUT, check_bundle
 from source import read_algorithms
-from structured import require, unwrap
+from structured import evaluation_production, require, unwrap
 import tree_patterns as t
 
 
@@ -169,18 +171,63 @@ namespace Disposal {{
 """
 
 
+def environment():
+    record = t.node("RecordExpression", tname="Declarative Environment Record", fields=[],
+                    form=t.node("TextWithNoElement", prefix="a new", postfix="containing no bindings"))
+    empty = t.node("ListExpression", form=t.node("EmptyList", isNewUsed=True, typeDesc=None))
+    return t.steps(t.let("envRecord", record), t.assign("envRecord", t.read("outerEnv"), "OuterEnv"),
+                   t.assign("envRecord", empty, "DisposableResourceStack"), t.returns(t.read("envRecord")))
+
+
+def block_equations(env, body, grammar):
+    arg = ("outerEnv", "an Environment Record or *null*", "Normal")
+    t.project(env["head"], registration_tree.header("NewDeclarativeEnvironment", [arg],
+                                                  "a Declarative Environment Record"))
+    t.project(env["body"], environment())
+    require(evaluation_production(body["head"], grammar) == schema.NONEMPTY, "wrong draft block target")
+    t.project(body["body"], statement_tree.block(resources=True))
+    return """
+namespace Statement {
+    theorem draft_tree_entry<S>(q: Chunk<S>, s: Running<S, Registration::Stack>):
+        let t := resource_level(q, s);
+        t = enter(q, [], s) ∧ t.slots(s.next) = []
+    {
+        ⟨Refl(), { rw(resource_level, enter, install, same_self); Refl() }⟩
+    }
+
+    theorem draft_tree_block<S, R>(
+        q: Chunk<S>, d: Disposal::Driver<Registration::Method, Running<S, Registration::Stack>, R>,
+        body: Items → Run<Running<S, Registration::Stack>, R>,
+        k: Next<Running<S, Registration::Stack>, R>, s: Running<S, Registration::Stack>,
+    ):
+        resource_block(q, d, body, k, s) =
+            body(q.items, λ c t => Disposal::interpret(d, Disposal::dispose(t.slots(s.next), c),
+                λ result u => k(result, u with { lexical = s.lexical }), t), enter(q, [], s))
+    {
+        Refl()
+    }
+}
+"""
+
+
 def definitions(text, corrections):
-    # ESMeta read the unedited source. If this edition needs a correction,
-    # replay its equations against the original definitions in isolation.
+    # ESMeta read the unedited source. When an edit is active, include the
+    # three original definitions in one module, importing only their inputs.
     if not corrections:
-        return "import registration;\nimport disposal;\n"
+        return "import registration;\nimport disposal;\nimport resource_blocks;\n"
     raw, _ = disposal.translate(text, ())
+    modules = {path.stem for path in raw}
+    imports = {}
     blocks = []
-    for path in (disposal.OUTPUT, registration.OUTPUT):
-        marker = f"import self::{path.stem}_inputs;"
-        require(raw[path].count(marker) == 1, f"unexpected imports in {path.name}")
-        blocks.append(raw[path].replace(marker, ""))
-    return "import registration_inputs;\nimport disposal_inputs;\n\n" + "\n".join(blocks)
+    for code in raw.values():
+        def dependency(match):
+            name = match[1]
+            if name not in modules:
+                imports[name] = f"import {name};\n"
+            return ""
+
+        blocks.append(re.sub(r"^import self::(\w+);\n", dependency, code, flags=re.M))
+    return "".join(imports.values()) + "\n" + "\n".join(blocks)
 
 
 def compare(directory, replay):
@@ -192,8 +239,8 @@ def compare(directory, replay):
         require(code == path.read_text(), f"regenerate {path.name}")
     rule, = read_algorithms(text, headers=disposal.HEADERS, productions={})
 
-    def algorithm(source):
-        data = (directory / "algos-json" / (source.name + ".json")).read_text()
+    def algorithm(source, file=None):
+        data = (directory / "algos-json" / ((file or source.name) + ".json")).read_text()
         obj = unwrap(json.loads(data), "Algorithm")
         require(tuple(dedent(obj["code"]).strip().splitlines()) == source.steps,
                 f"ESMeta read a different {source.name}")
@@ -203,13 +250,16 @@ def compare(directory, replay):
     sources = registration.rules(text)
     proof = definitions(text, disposal.CORRECTIONS) + equations(obj["head"], obj["body"])
     proof += registration_tree.equations(*map(algorithm, sources))
+    env, body = disposal.block_rules(text)
+    tree = algorithm(body, "Block[0,1].Evaluation")
+    proof += block_equations(algorithm(env), tree, (directory / "grammar").read_text())
     OUT.mkdir(exist_ok=True, parents=True)
     path = OUT / "disposal_tree.hthr"
     path.write_text(proof, encoding="utf-8")
     check_bundle(path, replay)
     if disposal.CORRECTIONS:
         print("Compared the unedited draft only. See disposal.py --show for the separate corrections.")
-    for operation in (rule, *sources):
+    for operation in (rule, *sources, env, body):
         print(f"{operation.name}: header, {len(operation.steps)} steps and interaction equations agree.")
 
 

@@ -7,9 +7,13 @@ from pathlib import Path
 import re
 import sys
 
+import declarative
 import draft
 import registration
+import statement_model
+import statement_schema as schema
 from references import Reader
+from source import HEADERS as OPERATIONS, NEW_DECLARATIVE
 from source import DIRECTORY, PARAMETER, clauses, correct, locate_edits, numbered, read_algorithms, rows
 from structured import require
 from tc39_proposal import read_pin
@@ -24,17 +28,19 @@ HEADERS = {
 }
 SNAPSHOT = DIRECTORY / "disposal-draft.html"
 PINS = {SNAPSHOT: (draft.REVISION, draft.SPEC_SHA256,
-                   "69d7a46b3545ea04254ac733e9325b755ac5287495a962647503994d45502aaa")}
+                   "fa9034fbef6252dd89028aba291262c2a993f763b8c03a39385fcd3cc7bedc36")}
 OUTPUT = DIRECTORY / "disposal.hthr"
+BLOCKS = DIRECTORY / "resource_blocks.hthr"
 # First lines of the original clauses in spec.html, checked by --draft.
-ORIGINS = {DISPOSE: 7318, registration.ADD: 7261, registration.GET: 7289, registration.REJECT: 50484}
+ORIGINS = {DISPOSE: 7318, registration.ADD: 7261, registration.GET: 7289, registration.REJECT: 50484,
+           NEW_DECLARATIVE: 11610, schema.BLOCK: 21634}
 # Reviewed source.Correction entries at this pin, independent of release errata.
 CORRECTIONS = ()
 
 
 def excerpt(text, revision):
     notice = f"<!-- Excerpts from tc39/ecma262@{revision}, spec.html. © Ecma International. See LICENSE-ECMA. -->"
-    ids = (RECORD, *HEADERS, INSTANCE, *registration.IDS)
+    ids = (RECORD, *HEADERS, INSTANCE, *registration.IDS, NEW_DECLARATIVE, schema.BLOCK)
     parts = clauses(text, ids)
     return "\n\n".join([notice, *(parts[k] for k in ids)]) + "\n"
 
@@ -195,6 +201,31 @@ namespace Disposal {{
 """
 
 
+def block_rules(text):
+    headers = {NEW_DECLARATIVE: OPERATIONS[NEW_DECLARATIVE]}
+    productions = {schema.BLOCK: schema.PRODUCTIONS[schema.BLOCK]}
+    rules = read_algorithms(text, headers=headers, productions=productions)
+    env, = [r for r in rules if r.clause == NEW_DECLARATIVE]
+    body, = [r for r in rules if r.production == schema.NONEMPTY]
+    return env, body
+
+
+def render_block(env, body):
+    declarative.read(env, stack=True)
+    code = statement_model.block(body, resources=True).code
+    return f"""// Translated from tc39/ecma262@{draft.REVISION}, spec.html.
+// © Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/disposal.py --write.
+import self::disposal_driver;
+import self::disposal;
+import self::registration_inputs;
+import self::statement_blocks;
+
+// ECMA-262 draft #{env.clause} and #{body.clause}
+// {body.production}
+{code}
+"""
+
+
 # Map an ecmarkup path to its most specific implementing function.
 # A prefix covers the whole subtree unless a longer prefix takes over.
 TARGETS = {
@@ -205,6 +236,8 @@ TARGETS = {
     }),
     registration.ADD: (registration.OUTPUT, "Registration", {(): "prepare", (4,): "add", (5,): "add"}),
     registration.GET: (registration.OUTPUT, "Registration", {(): "get", (8,): "wrap", (9,): "wrap", (10,): "adapter"}),
+    NEW_DECLARATIVE: (BLOCKS, "Statement", {(): "resource_level"}),
+    schema.BLOCK: (BLOCKS, "Statement", {(): "resource_block", (2,): "resource_level", (3,): "resource_level"}),
     registration.REJECT: (registration.OUTPUT, "Registration", {(): "if_abrupt"}),
 }
 
@@ -216,12 +249,13 @@ def address(path):
 def translate(text, corrections=CORRECTIONS):
     check_records(text)
     loop, = read_algorithms(text, headers=HEADERS, productions={})
-    original = (loop, *registration.rules(text))
+    original = (loop, *registration.rules(text), *block_rules(text))
     edits = locate_edits(original, corrections)
-    cleanup, *addition = correct(original, corrections)
+    cleanup, *addition, env, body = correct(original, corrections)
     generated = {
         OUTPUT: render(ResourceReader(cleanup).loop()),
         registration.OUTPUT: registration.render(registration.selection(*addition)),
+        BLOCKS: render_block(env, body),
     }
     # Keep the provenance in source order even if the edits were reordered.
     notes = {file: [] for file in generated}
@@ -254,7 +288,8 @@ def translate(text, corrections=CORRECTIONS):
             if fix := edits.get((rule.key, i)):
                 step.update(corrected=fix.after, reason=fix.reason)
             steps.append(step)
-        rules.append({"name": rule.name, "clause": rule.clause, "header": rule.header, "steps": steps})
+        rules.append({"name": rule.name, "clause": rule.clause, "production": rule.production,
+                      "header": rule.header, "steps": steps})
     return generated, {"revision": draft.REVISION, "source": SNAPSHOT.name, "rules": rules}
 
 
@@ -303,7 +338,7 @@ def main():
     elif args.source_map:
         print(json.dumps(index, ensure_ascii=False, indent=2))
     else:
-        print(f"Checked registration, the promise shorthand, DisposeResources and the record shapes at {draft.REVISION}.")
+        print(f"Checked registration, block exit, the promise shorthand, DisposeResources and the record shapes at {draft.REVISION}.")
 
 
 if __name__ == "__main__":

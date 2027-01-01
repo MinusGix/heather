@@ -1,0 +1,28 @@
+// Translated from tc39/ecma262@db75a09a00ea648ad4e66657162e7b43f21922f8, spec.html.
+// © Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/disposal.py --write.
+import self::disposal_driver;
+import self::disposal;
+import self::registration_inputs;
+import self::statement_blocks;
+
+// ECMA-262 draft #sec-newdeclarativeenvironment and #sec-block-runtime-semantics-evaluation
+// Block : `{` StatementList `}`
+namespace Statement {
+    fn resource_level<S>(q: Chunk<S>, s: Running<S, Registration::Stack>) → Running<S, Registration::Stack> {
+        enter(q, [], s)
+    }
+
+    fn resource_block<S, R>(
+        q: Chunk<S>,
+        d: Disposal::Driver<Registration::Method, Running<S, Registration::Stack>, R>,
+        body: Items → Run<Running<S, Registration::Stack>, R>,
+    ) → Run<Running<S, Registration::Stack>, R> {
+        λ k s => {
+            let old := s.lexical;
+            let t := resource_level(q, s);
+            let finish := λ (c: Record<Value>) (u: Running<S, Registration::Stack>) =>
+                Disposal::interpret(d, Disposal::dispose(u.slots(t.lexical), c), λ r v => k(r, v with { lexical = old }), u);
+            body(q.items, finish, t)
+        }
+    }
+}

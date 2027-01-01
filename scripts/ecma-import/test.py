@@ -47,7 +47,7 @@ import generator_schema
 import statement_schema
 import statement_model
 import statement_tree
-from source import STATEMENTS
+from source import STATEMENTS, STATEMENT_BLOCKS
 import generator_start
 import generator_model
 import generator_tree
@@ -583,7 +583,7 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, STATEMENTS, GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, STATEMENTS, STATEMENT_BLOCKS, GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
@@ -604,7 +604,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 680)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 681)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -634,7 +634,7 @@ class Import(unittest.TestCase):
                 elif algorithm.name == "delete":
                     self.assertIn("fn PropertyOps::delete", view)
                     self.assertNotIn("traversal.hthr:", view)
-                elif output == STATEMENTS:
+                elif output in (STATEMENTS, STATEMENT_BLOCKS):
                     self.assertIn(f"fn {statement_model.read(algorithm).name}<", view)
                     self.assertNotIn("traversal.hthr:", view)
                 elif output == GENERATOR_BODY:
@@ -675,7 +675,7 @@ class Import(unittest.TestCase):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
         self.assertEqual((full["blocks"], full["steps"]), (695, 3032))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (681, 2966, 129))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (682, 2973, 129))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1580,6 +1580,41 @@ class SourceMap(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 emit(replace(self.named[name], steps=("1. Return *undefined*.",)))
 
+    def test_nonempty_block_preserves_the_original_and_publishes_the_child(self):
+        r = self.named["block"]
+        self.assertEqual(r.production, statement_schema.NONEMPTY)
+        self.assertEqual(destination(r), STATEMENT_BLOCKS)
+        checked = check_rule(r, self.interfaces)
+        sites = [(p, s.name, s.captured, data["result"]) for p, (_, row) in checked.items() for s, data in row]
+        self.assertEqual(sites, [
+            ((2,), "NewDeclarativeEnvironment", False, "DeclarativeEnvironment"),
+            ((3,), "BlockDeclarationInstantiation", False, "Unused"),
+            ((5,), "Completion", False, "Completion"), ((5,), "Evaluation", True, "Completion"),
+        ])
+        self.assertEqual(source_map.saved_uses(r)[6]["origins"], [(5,)])
+        self.assertIn("StatementList", source_map.uses(self.index, "BlockDeclarationInstantiation"))
+        renamed = tuple(s.replace("_oldEnv_", "_out_").replace("_blockEnv_", "_new_")
+                        .replace("_blockValue_", "_res_") for s in r.steps)
+        copy = replace(r, steps=renamed)
+        self.assertEqual(emit(r), emit(copy))
+        self.assertEqual(statement_model.compare(r), statement_model.compare(copy))
+        check_rule(copy, self.interfaces)
+        for i, old, wrong in ((0, "LexicalEnvironment", "VariableEnvironment"), (1, "_oldEnv_", "_blockEnv_"),
+                              (2, "_blockEnv_", "_oldEnv_"), (2, "StatementList", "StatementListItem"),
+                              (3, "_blockEnv_", "_oldEnv_"), (4, "Completion(", "? "),
+                              (4, "StatementList", "Block"), (5, "_oldEnv_", "_blockEnv_"),
+                              (6, "?", "!"), (6, "_blockValue_", "_blockEnv_")):
+            lines = list(r.steps)
+            self.assertIn(old, lines[i])
+            lines[i] = lines[i].replace(old, wrong)
+            with self.subTest(step=i), self.assertRaises(ValueError):
+                emit(replace(r, steps=tuple(lines)))
+        for name in ("NewDeclarativeEnvironment", "BlockDeclarationInstantiation", "Evaluation"):
+            catalog = dict(self.interfaces)
+            catalog[name] = replace(catalog[name], result="Boolean")
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                check_rule(r, catalog)
+
     def test_empty_block_is_the_absent_optional_statement_list(self):
         tree, t = statement_tree, tree_patterns
         grammar = ("Block[Yield, Await] :\n  `{` StatementList[?Yield, ?Await]? `}`\n\n"
@@ -1604,6 +1639,17 @@ class SourceMap(unittest.TestCase):
                       grammar.replace("StatementList[?Yield, ?Await]?", "First? Second?")):
             with self.assertRaises(ValueError):
                 tree.witness(r, block, wrong, [])
+        full = self.named["block"]
+        obj = parsed("Block", 0, 1, tree.block())
+        self.assertEqual(tree.matches(full, [("a", obj), ("b", block)], grammar), [("a", obj)])
+        self.assertIn("tree_block", tree.witness(full, obj, grammar, []))
+        raw = json.dumps(obj)
+        for old, wrong in (("LexicalEnvironment", "VariableEnvironment"), ("oldEnv", "blockEnv"),
+                           ("NewDeclarativeEnvironment", "NewObjectEnvironment"), ("StatementList", "Block"),
+                           ("Completion", "NormalCompletion"), ('"check": true', '"check": false')):
+            self.assertIn(old, raw)
+            with self.subTest(before=old), self.assertRaises(ValueError):
+                tree.witness(full, json.loads(raw.replace(old, wrong, 1)), grammar, [])
         seq = self.named["sequence"]
         obj = parsed("StatementList", 1, 0, tree.sequence())
         self.assertIn("tree_sequence", tree.witness(seq, obj, grammar, []))
@@ -1617,10 +1663,10 @@ class SourceMap(unittest.TestCase):
     def test_handlers_capture_only_their_own_completions(self):
         rules = [r for r in self.rules if r.clause in statement_schema.HEADERS]
         self.assertEqual({r.name for r in rules}, {
-            "UpdateEmpty", "empty_block", "sequence", "empty_statement", "try_catch", "try_finally", "try_catch_finally",
+            "UpdateEmpty", "empty_block", "block", "sequence", "empty_statement", "try_catch", "try_finally", "try_catch_finally",
         })
-        self.assertEqual({destination(r) for r in rules}, {STATEMENTS})
-        verify({STATEMENTS: self.generated[STATEMENTS]})
+        self.assertEqual({destination(r) for r in rules}, {STATEMENTS, STATEMENT_BLOCKS})
+        verify({p: self.generated[p] for p in (STATEMENTS, STATEMENT_BLOCKS)})
         saved = source_map.saved_uses(self.named["UpdateEmpty"])
         self.assertEqual(saved[1]["text"], "? _completionRecord_")
         self.assertTrue(saved[1]["parameter"])
@@ -7154,8 +7200,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 680, "steps": 2966, "tests": 861, "assertions": 129, "calls": 1205,
-            "propagate": 466, "normal": 89, "captured": 17, "saved": 15, "refinements": 125, "from_assertions": 8, "suppressed": 7,
+            "rules": 681, "steps": 2973, "tests": 861, "assertions": 129, "calls": 1209,
+            "propagate": 466, "normal": 89, "captured": 18, "saved": 16, "refinements": 125, "from_assertions": 8, "suppressed": 7,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -9859,15 +9905,62 @@ class RegistrationTests(unittest.TestCase):
 
 
 class DisposalSourceTests(unittest.TestCase):
+    def test_disposal_must_run_on_the_local_stack_before_restoring_the_outer_handle(self):
+        text = disposal.snapshot()
+        env, block = disposal.block_rules(text)
+        self.assertEqual(disposal.render_block(env, block), disposal.BLOCKS.read_text())
+        self.assertIn("release_agrees", statement_model.compare_resources(block))
+        self.assertEqual(statement_model.block(block, resources=True).unwrap[8].origins, (6,))
+        for i, old, wrong in ((5, "_blockEnv_", "_oldEnv_"), (5, "DisposableResourceStack", "OuterEnv"),
+                              (5, "Completion(", "? "), (5, ", _blockValue_", ", _blockEnv_"),
+                              (6, "_oldEnv_", "_blockEnv_"), (7, "?", "!")):
+            lines = list(block.steps)
+            self.assertIn(old, lines[i])
+            lines[i] = lines[i].replace(old, wrong)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                statement_model.compare_resources(replace(block, steps=tuple(lines)))
+        lines = list(block.steps)
+        lines[5], lines[6] = lines[6], lines[5]
+        with self.assertRaises(ValueError):
+            statement_model.compare_resources(replace(block, steps=tuple(lines)))
+        with self.assertRaises(ValueError):
+            disposal.render_block(replace(env, steps=env.steps[:2] + env.steps[3:]), block)
+
+    def test_draft_block_tree_requires_the_capture_slot_and_nonempty_production(self):
+        t = tree_patterns
+        arg = ("outerEnv", "an Environment Record or *null*", "Normal")
+        env = {"head": registration_tree.header("NewDeclarativeEnvironment", [arg],
+                                                 "a Declarative Environment Record"),
+               "body": disposal_tree.environment()}
+        target = t.node("Target", lhsName="Block", idx=0, subIdx=1)
+        block = {"head": t.node("SyntaxDirectedOperationHead", target=target, methodName="Evaluation",
+                                isStatic=False, withParams=[], retTy="unknown"),
+                 "body": statement_tree.block(resources=True)}
+        grammar = "Block[Yield, Await] :\n  `{` StatementList[?Yield, ?Await]? `}`\n\n"
+        self.assertIn("draft_tree_block", disposal_tree.block_equations(env, block, grammar))
+        for tree, old, wrong in ((env, "OuterEnv", "Environment"), (env, "EmptyList", "LiteralSyntax"),
+                                 (block, "DisposableResourceStack", "OuterEnv"),
+                                 (block, "DisposeResources", "Call"), (block, '"subIdx": 1', '"subIdx": 0'),
+                                 (block, "Completion", "NormalCompletion")):
+            data = json.dumps(tree)
+            self.assertIn(old, data)
+            changed = json.loads(data.replace(old, wrong, 1))
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                if tree is env:
+                    disposal_tree.block_equations(changed, block, grammar)
+                else:
+                    disposal_tree.block_equations(env, changed, grammar)
+
     def test_draft_locations_reach_the_source_and_generated_definitions(self):
         text = disposal.snapshot()
         files, index = disposal.translate(text)
-        self.assertEqual(files, {p: p.read_text() for p in (disposal.OUTPUT, registration.OUTPUT)})
+        self.assertEqual(files, {p: p.read_text() for p in (disposal.OUTPUT, registration.OUTPUT, disposal.BLOCKS)})
         self.assertEqual(index["revision"], draft.REVISION)
         rules = {rule["name"]: rule for rule in index["rules"]}
         self.assertEqual({key: len(v["steps"]) for key, v in rules.items()},
                          {"DisposeResources": 33, "AddDisposableResource": 13,
-                          "GetDisposeMethod": 16, "IfAbruptRejectPromise": 5})
+                          "GetDisposeMethod": 16, "IfAbruptRejectPromise": 5,
+                          "NewDeclarativeEnvironment": 4, "block": 8})
         lines = text.splitlines()
         for rule in rules.values():
             seen = set()
@@ -13239,6 +13332,25 @@ class Check(unittest.TestCase):
         ):
             with self.subTest(file=file, change=old):
                 self.reject_mutation(DIRECTORY / f"generator_{file}.hthr", old, wrong, f"generator_{proof}.hthr")
+
+    def test_block_proofs_require_the_right_capture_and_restoration_order(self):
+        for old, wrong, proof in (
+            ("Some(s.lexical)", "Some(s.next)", "frame"),
+            ("chunk.web, s.next, s.private_env", "chunk.web, s.next, None", "frame"),
+            ("lexical = old", "lexical = u.lexical", "restore"),
+            ("k(c, u with", "k(c, s with", "restore"),
+        ):
+            with self.subTest(old=old):
+                self.reject_mutation(STATEMENT_BLOCKS, old, wrong, f"statement_{proof}.hthr")
+        for old, wrong, proof in (
+            ("u.slots(t.lexical)", "u.slots(s.lexical)", "exit"),
+            ("u.slots(t.lexical)", "t.slots(t.lexical)", "exit"),
+            ("lexical = old", "lexical = v.lexical", "exit"),
+            ("k(r, v with", "k(c, v with", "exit"),
+            ("k(r, v with", "k(r, u with", "exit"),
+        ):
+            with self.subTest(old=old):
+                self.reject_mutation(disposal.BLOCKS, old, wrong, f"resource_{proof}.hthr")
 
     def test_statement_list_proofs_need_both_states_and_the_original_payload(self):
         for old, wrong, law in (
