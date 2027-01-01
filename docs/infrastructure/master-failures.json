@@ -4,5 +4,11 @@
     "date": "2027-01-01T04:10:25Z",
     "failed": 4,
     "summary": "scripts/test --lints with Rust 1.100.1 in a clean checkout. One collapsible_match in k1-arena and three manual_is_multiple_of warnings in the ELF inspector (issues/lint-arena-and-elf.md)."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T04:49:16Z",
+    "failed": 2,
+    "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/blocks.rs. The compiler returned Overflow in a_block_lies_in_the_room_that_c_gives and small_items_lie_packed_as_in_c (issues/native-blocks-compiler-overflow.md)."
   }
 ]
