@@ -67,7 +67,8 @@ impl Ground<'_, '_, '_> {
         let mut needs = vec![];
         let (mut todo, mut seen) = (vec![x], self.walks.start());
         while let Some(x) = todo.pop() {
-            if !seen.insert(x) { continue }
+            // A branch assumption is always a metavariable.
+            if !self.el.a.about[x.index()].holes || !seen.insert(x) { continue }
             self.el.a.tick(0)?;
             let node = self.el.a.get(x);
             if let N::Meta(_) = node && !self.context.contains(&x) && !self.holes.contains(&x) {

@@ -1349,11 +1349,15 @@ impl Ground<'_, '_, '_> {
 
     pub(super) fn type_of(&mut self, x: Local) -> Result<Option<Local>> {
         if !self.el.a.is_closed(x) { return Ok(None) }
-        let ctx = std::mem::take(self.el.ctx);
-        let ty = self.el.neutral_type(x, self.d);
-        *self.el.ctx = ctx;
-        let Ok(ty) = ty else { return Ok(None) };
-        let ty = self.copy(ty)?;
+        let ty = if let Some(&ty) = self.neutral_types.get(&x) { ty } else {
+            let ctx = std::mem::take(self.el.ctx);
+            let ty = self.el.neutral_type(x, self.d);
+            *self.el.ctx = ctx;
+            let Ok(ty) = ty else { return Ok(None) };
+            let ty = self.copy(ty)?;
+            self.neutral_types.insert(x, ty);
+            ty
+        };
         let ty = self.value(ty)?;
         let ty = self.exposed(ty)?;
         self.value(ty).map(Some)

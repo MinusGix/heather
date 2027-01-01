@@ -583,6 +583,25 @@ pub const SCALE_CASES: &[ScaleCase] = &[
         },
     },
     ScaleCase {
+        name: "ground/reversed equalities",
+        bucket: "tactics",
+        unit: "eq",
+        imports: &["std::tactic::ground"],
+        sizes: &[8, 16, 32, 64, 96],
+        expected_max_slope: 1.45,
+        budget_us_per_unit: 400.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            // Each link would rewrite the right side of the one before.
+            let vars = join(n + 1, ", ", |i| format!("a{i}"));
+            let links = join(n, ", ", |i| format!("e{i}: a{} = a{}", n - i, n - i - 1));
+            let given = join(n, ", ", |i| format!("e{i}"));
+            format!(
+                "theorem t<A>(f: A → A, {vars}: A, {links}): f(a0) = f(a{n}) {{ by ground({given}) }}\n"
+            )
+        },
+    },
+    ScaleCase {
         name: "tactics/positivity quotients",
         bucket: "tactics",
         unit: "div",

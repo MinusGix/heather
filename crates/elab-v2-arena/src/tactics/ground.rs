@@ -17,6 +17,7 @@ use std::collections::VecDeque;
 mod evaluate;
 mod learn;
 mod lemmas;
+mod links;
 mod model;
 mod numbers;
 mod rules;
@@ -122,6 +123,8 @@ struct Ground<'e, 'a, 'b> {
     inside: usize,
     /// The variables of the context, then those of branches.
     context: Vec<Local>,
+    /// Which context variables are types, in the bits of `open`.
+    type_variables: u128,
     variables: Vec<Local>,
     /// Holes in the facts, which stand for anything.
     holes: Vec<Local>,
@@ -129,6 +132,8 @@ struct Ground<'e, 'a, 'b> {
     places: Table<Local>,
     /// The parts of a claim that computation is stuck on.
     atoms: Table<std::rc::Rc<[Local]>>,
+    /// Numbers mentioned by a claim, independent of branch assumptions.
+    numbers: Table<std::rc::Rc<[Local]>>,
     /// What the goal and the given facts mention.
     focus: Vec<Local>,
     listed: HashSet<u32>,
@@ -159,6 +164,8 @@ struct Ground<'e, 'a, 'b> {
     /// Whether the shallow-first concrete rewrite pass is active (kept heads stay folded).
     shallow: bool,
     copies: Table<Local>,
+    /// Types before evaluating them with what a branch knows.
+    neutral_types: Table<Local>,
     universes: HashMap<k::LevelExpr, u32>,
     lists: HashMap<Vec<u32>, u32>,
     known_lists: HashMap<u32, u32>,
@@ -534,7 +541,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let boolean = el.a.put(N::Global(boolean, 0))?;
         Ok(Self {
             by_head: rules::ByHead::default(),
-            expanded: HashMap::default(),
+            expanded: HashMap::default(), type_variables: 0, neutral_types: Table::default(), numbers: Table::default(),
             el, d, inside: 0, context: vec![], variables: vec![], holes: vec![], places: Table::default(), fixed: HashMap::default(), typed: HashMap::default(), occurring: (Local::NAT, HashMap::default()), guarded: HashMap::default(), typed_by: HashMap::default(), in_result: HashMap::default(), atoms: Table::default(), focus: vec![], listed, names: known.iter().map(|(id, k)| (*k, *id)).collect(), known, theorems: Default::default(), walks: Walks::default(), rules: vec![], offers: vec![], sides: vec![], loose: false, loose_levels: vec![], unequal: vec![], kept: HashSet::default(), trying: vec![], unused: vec![], whole: false, shallow: false, copies: Table::default(),
             universes: HashMap::default(), lists: HashMap::default(), known_lists: HashMap::default(), bodies: HashMap::default(), starts: HashMap::default(), masks: Table::default(), mask_generation: 0, rooted: Table::default(), became: HashMap::default(), became_log: vec![],
             values: Table::default(), first: HashMap::default(), passing: vec![], carrying: Table::default(), left: false, inner_places: Table::default(), small: HashMap::default(), folds: HashMap::default(), sizes: Table::default(),
@@ -611,6 +618,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     /// hide that behind many cases. A failure costs next to nothing.
     fn unopened(&mut self, mut facts: Vec<Fact>, goal: Local) -> Result<Option<Local>> {
         if let Some(f) = facts.iter().find(|f| f.prop == goal) { return Ok(Some(f.proof)) }
+        if let Some(proof) = self.linked(&facts, goal)? { return Ok(Some(proof)) }
         facts.retain(|f| self.is_number_claim(f.prop));
         if facts.is_empty() { return Ok(None) }
         let state = State { facts, equations: vec![], index: HashMap::default(), queue: VecDeque::new(), goal, depth: 0, said: vec![] };
@@ -915,6 +923,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         for i in 0..self.el.ctx.len() {
             let ty = self.enter(self.el.ctx[i].1)?;
             let x = self.variable(ty)?;
+            if matches!(self.el.a.get(ty), N::Sort(_)) { self.type_variables |= self.variable_bit(x) }
             self.context.push(x);
             types.push(ty);
         }
@@ -1035,6 +1044,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     /// A bit for each variable in a term. Some share one, but few variables
     /// are in use at once, so this says much more than `mask` for a large term.
     fn open(&mut self, x: Local) -> Result<u128> {
+        if !self.el.a.about[x.index()].holes { return Ok(0) }
         if let Some(&m) = self.open.get(&x) { return Ok(m) }
         self.el.a.tick(0)?;
         let mut m = self.variable_bit(x);
@@ -1103,7 +1113,9 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     fn abstract_at(&mut self, x: Local, cut: u32, vars: &[Local], bits: (u128, u128), memo: &mut HashMap<(Local, u32), Local>) -> Result<Local> {
         let open = self.open(x)?;
         if open == 0 || open & bits.0 == 0 && (bits.1 == 0 || self.mask(x)? & bits.1 == 0) { return Ok(x) }
-        if let Some(i) = vars.iter().rev().position(|&v| v == x) { return self.el.a.put(N::Var(cut + i as u32)) }
+        if (bits.1 != 0 || matches!(self.el.a.get(x), N::Meta(_)))
+            && let Some(i) = vars.iter().rev().position(|&v| v == x)
+        { return self.el.a.put(N::Var(cut + i as u32)) }
         if let Some(&y) = memo.get(&(x, cut)) { return Ok(y) }
         self.el.a.tick(0)?;
         let node = self.el.a.get(x).map(|y, n| self.abstract_at(y, cut + n, vars, bits, memo))?;
@@ -1287,6 +1299,8 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     /// in another argument, as the types in a projection from that variable.
     fn is_typed_by(&mut self, x: Local, part: Local) -> Result<bool> {
         if self.rooted.get(&x) == Some(&false) { return Ok(false) }
+        if let Some(&b) = self.typed_by.get(&(x, part)) { return Ok(b) }
+        if !self.may_have(x, part)? { return Ok(false) }
         let mut args = vec![];
         let mut call = x;
         while let N::App(f, a) = self.el.a.get(call) {
@@ -1299,8 +1313,6 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
             self.rooted.insert(x, rooted);
             if !rooted { return Ok(false) }
         }
-        if !self.may_have(x, part)? { return Ok(false) }
-        if let Some(&b) = self.typed_by.get(&(x, part)) { return Ok(b) }
         let mut found = false;
         for &a in &args {
             if found { break }
@@ -1338,12 +1350,6 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         // What is applied to more arguments than its type has says little.
         for (i, &arg) in args.iter().enumerate().take(count) { if i >= 64 || used >> i & 1 == 1 { bits |= self.open(arg)?; } }
         Ok(bits)
-    }
-
-    /// The bits of the variables that are types.
-    fn type_variables(&self) -> u128 {
-        self.context.iter().filter(|&&v| matches!(self.el.a.get(v), N::Meta(m) if matches!(self.el.a.get(self.el.a.meta_type(m)), N::Sort(_))))
-            .fold(0, |bits, &v| bits | self.variable_bit(v))
     }
 
     /// Whether the type of a call has a term about its arguments that the
@@ -1442,7 +1448,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
             if about == 0 { continue }
             if whole { return Ok(true) }
             // Only what another argument mentions too is replaced there. That is never a type.
-            let about = about & !self.type_variables();
+            let about = about & !self.type_variables;
             for (j, &b) in args.iter().enumerate() { if i != j && self.open(b)? & about != 0 { return Ok(true) } }
         }
         Ok(false)
@@ -1859,7 +1865,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     fn small_in(&mut self, s: &State, claims: &[Local]) -> Result<Option<Wait>> {
         let mut among = vec![];
-        for &x in claims { among.extend(self.numbers(x)?); }
+        for &x in claims { among.extend(self.numbers(x)?.iter().copied()); }
         self.small_number(s, among)
     }
 

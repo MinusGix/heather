@@ -38,7 +38,10 @@ the value of usually means that its name isn't listed.
 
 1. **Close the terms.** Local variables become constants that nothing solves. A term
    then means the same in every branch, so equal terms have equal IDs and what was
-   computed for one is kept.
+   computed for one is kept. This includes the type of a neutral term before
+   evaluation and the numbers a claim mentions. Evaluating the type can still
+   depend on the branch. A term without metavariables cannot mention an
+   assumption of a branch.
 2. **Evaluate** (`evaluate.rs`). A call stays as written until its function is listed or
    can take a step on its argument. Every step is a conversion, so it needs no proof.
    For a projection, try to find the constructor and take the field before evaluating
@@ -62,6 +65,15 @@ the value of usually means that its name isn't listed.
    candidates in insertion order. Each candidate still has to mention the left
    side or wait for it. A new dependency can invalidate the index, and no
    index survives a pass through the queue or a case split.
+   There is also a shortcut when trying the facts as written.
+   [The equality graph](../../crates/elab-v2-arena/src/tactics/ground/links.rs)
+   connects the two sides of each equation at its exact type. It finds a
+   shortest path in the order of the facts and joins its proofs in a balanced
+   tree. If most links point back, it proves the chain in the other direction
+   and turns the whole proof once. For `f(a) = f(b)` with `f` a local function
+   of fixed result type, one `J` lifts a path from `a` to `b`. Dependent
+   applications go through the usual rewriting. The graph belongs only to
+   that set of facts.
 4. **Rewrite** (`rules.rs`). Equations replace their left side everywhere. Listed rules
    are matched up to evaluation. The head of a call rules out unrelated functions.
    Rules with a variable in that position keep their place in the order of the search.

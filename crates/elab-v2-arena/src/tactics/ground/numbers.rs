@@ -98,7 +98,7 @@ impl Ground<'_, '_, '_> {
         // First what is near the goal, and then what is about other numbers: `i < n` and
         // `n < i + 1` can't both be, whatever the goal says.
         let mut own_now = own;
-        if own { near.extend(self.numbers(goal)?) }
+        if own { near.extend(self.numbers(goal)?.iter().copied()) }
         loop {
             if !own_now {
                 while taken.get(seed) == Some(&true) { seed += 1; }
@@ -262,7 +262,7 @@ impl Ground<'_, '_, '_> {
         for &a in &small {
             // If its parts are small as well, their values tell this one.
             let mut parts = vec![];
-            for x in self.numbers(a.2)? { if x != a.2 && self.is_leaf(x) { parts.push(x) } }
+            for &x in self.numbers(a.2)?.iter() { if x != a.2 && self.is_leaf(x) { parts.push(x) } }
             if !parts.is_empty() && parts.iter().all(|x| small.iter().any(|a| a.2 == *x)) { continue }
             best = Some(a);
             break;
@@ -287,7 +287,8 @@ impl Ground<'_, '_, '_> {
     }
 
     /// The numbers that a claim is about, also those inside quotients and such.
-    pub(super) fn numbers(&mut self, x: Local) -> Result<Vec<Local>> {
+    pub(super) fn numbers(&mut self, x: Local) -> Result<std::rc::Rc<[Local]>> {
+        if let Some(found) = self.numbers.get(&x) { return Ok(found.clone()) }
         let mut out = vec![];
         self.atoms(x, &mut out)?;
         let mut next = 0;
@@ -298,6 +299,8 @@ impl Ground<'_, '_, '_> {
                 for a in args { self.atoms(a, &mut out)?; }
             }
         }
+        let out: std::rc::Rc<[Local]> = out.into();
+        self.numbers.insert(x, out.clone());
         Ok(out)
     }
 

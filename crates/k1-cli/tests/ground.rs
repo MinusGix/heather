@@ -53,6 +53,19 @@ fn a_recursive_arm_uses_its_own_arguments() {
 }
 
 #[test]
+fn equality_paths_use_only_connected_endpoints() {
+    // A cycle, edges in both directions and two common applications.
+    // Dropping the bridge leaves the endpoints in different components.
+    let sources = [", cd: c = d", ""].map(|bridge| format!(
+        "{HEAD}theorem t<A>(f, g: A → A, a, b, c, d, e: A, ab: a = b, cb: c = b, ac: a = c, ed: e = d{bridge}):
+            g(f(a)) = g(f(e)) {{ by ground }}\n"
+    ));
+    let results = check("path", &sources);
+    assert!(results[0].0, "{}", results[0].1);
+    assert!(!results[1].0 && results[1].1.contains("ground: can't prove"), "{}", results[1].1);
+}
+
+#[test]
 fn a_late_equation_wakes_earlier_facts_across_blocks() {
     // Learn all the calls first. Removing and requeuing one of them
     // changes the positions of the rest, including the one we need.
