@@ -1,0 +1,98 @@
+// Public reflection overlays the current parameter on the stored value.
+// Looking up a missing public property does not even inspect the map.
+import self::arguments_map;
+
+namespace Arguments {
+    fn Backed<S>(rt: Runtime<S>, k: PropertyKey, s: S, value: Option<Value>) → Sort {
+        match value {
+            None => rt.store.slots.lookup(rt.table, k, s) = None,
+            Some(v) => rt.store.slots.lookup(rt.table, k, s).is_some() = true
+                ∧ rt.access().get_object(rt.table, k).run(s) = (Ok(v), s),
+        }
+    }
+
+    theorem backing<S>(
+        rt: Runtime<S>, k: PropertyKey, s: S, g, p: ℕ, v: Value,
+        here: rt.store.slots.lookup(rt.table, k, s) = Some(AccessorProperty(Some(g), Some(p), false, true)),
+        read: rt.other.call(g, Object(rt.table), []).run(s) = (Ok(v), s),
+    ): Backed(rt, k, s, Some(v)) {
+        ⟨{ rw(here); Refl() }, read_map(rt, k, s, g, p, v, here, read)⟩
+    }
+
+    theorem status<S>(
+        rt: Runtime<S>, k: PropertyKey, s: S, v: Option<Value>,
+        live: Backed(rt, k, s, v),
+    ): rt.linked(k).run(s) = (Ok(v.is_some()), s) {
+        rw(membership);
+        match v {
+            None => {
+                rw(Backed) in live;
+                rw(live);
+                Refl()
+            },
+            Some(_) => { rw(live.left); Refl() },
+        }
+    }
+
+    fn overlay(old: Option<OwnProperty>, parameter: Option<Value>) → Option<OwnProperty> {
+        match old {
+            None => None,
+            Some(p) => match parameter {
+                None => Some(p),
+                Some(v) => Some(ValueOnly(v).describe().amend(p)),
+            },
+        }
+    }
+
+    theorem own<S>(
+        rt: Runtime<S>, k: PropertyKey, s: S, v: Option<Value>,
+        live: Backed(rt, k, s, v),
+    ): rt.own(k).run(s) = (Ok(overlay(rt.store.slots.lookup(rt.id, k, s), v)), s) {
+        rw(Runtime::own, Eval::bind, raw);
+        match rt.store.slots.lookup(rt.id, k, s) {
+            None => Refl(),
+            Some(p) => {
+                let read := rt.access().get_object(rt.table, k).bind(λ x =>
+                    Eval::pure(Some(ValueOnly(x).describe().amend(p))));
+                have hit: rt.linked(k).bind(λ yes => if yes { read } else { Eval::pure(Some(p)) }).run(s)
+                    = (Ok(overlay(Some(p), v)), s) := {
+                        rw(Eval::bind, status(rt, k, s, v, live));
+                        match v {
+                            None => Refl(),
+                            Some(x) => {
+                                have apply_read: read.run(s) = (Ok(overlay(Some(p), Some(x))), s) :=
+                                    Eval::bind_ok(e = rt.access().get_object(rt.table, k), s = s, live.right,
+                                        λ a => Eval::pure(Some(ValueOnly(a).describe().amend(p))));
+                                apply_read
+                            },
+                        }
+                    };
+                hit
+            },
+        }
+    }
+
+    theorem value_descriptor<S>(
+        rt: Runtime<S>, k: PropertyKey, s: S, stale, v: Value, w, e, c: Bool,
+        slot: rt.store.slots.lookup(rt.id, k, s) = Some(DataProperty(stale, w, e, c)),
+        live: Backed(rt, k, s, Some(v)),
+    ): rt.own(k).run(s) = (Ok(Some(DataProperty(v, w, e, c))), s) {
+        rw(own(rt, k, s, Some(v), live), slot);
+        Refl()
+    }
+
+    theorem mapped_read<S>(
+        rt: Runtime<S>, k: PropertyKey, s: S, receiver, v: Value,
+        live: Backed(rt, k, s, Some(v)),
+    ): rt.get(k, receiver).run(s) = (Ok(v), s) {
+        rw(Runtime::get, Eval::bind, status(rt, k, s, Some(v), live));
+        live.right
+    }
+
+    theorem ordinary_read<S>(rt: Runtime<S>, k: PropertyKey, s: S, receiver: Value, absent: Backed(rt, k, s, None)):
+        rt.get(k, receiver).run(s) = rt.dispatch(rt.own, rt.define).get(rt.id, k, receiver, rt.parent).run(s)
+    {
+        rw(Runtime::get, Eval::bind, status(rt, k, s, None, absent));
+        Refl()
+    }
+}

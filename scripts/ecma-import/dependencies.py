@@ -200,7 +200,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         return name + " ( " + ", ".join(f"_{p['name']}_" for p in params) + " )"
     if kind == "InternalMethodHead":
         spelling = {"a Proxy exotic object": "a Proxy Exotic Object", "an ordinary object": "an Ordinary Object",
-                    "a TypedArray": "a Typed Array", "an Array exotic object": "an Array"}
+                    "a TypedArray": "a Typed Array", "an Array exotic object": "an Array",
+                    "an arguments exotic object": "an Arguments Exotic Object"}
         require(receiver and receiver_type in spelling, "unexpected internal method receiver or arguments")
         require(unwrap(op["receiver"], "Param") == {"name": receiver[1:-1], "kind": {"Normal": {}},
                                                     "ty": spelling[receiver_type]}, "unexpected internal receiver")
@@ -579,6 +580,16 @@ def audit(algorithm, calls, arities):
                       "OrdinaryObjectCreate": ("", 1), "DefinePropertyOrThrow": ("!", 3)})
     if algorithm.name == "MakeConstructor":
         extra.update({"IsConstructor": ("", 1), "OrdinaryObjectCreate": ("", 1), "DefinePropertyOrThrow": ("!", 3)})
+    if algorithm.clause in arguments_schema.INTERNAL:
+        extra.update({"HasOwnProperty": ("!", 2), "Get": ("!", 2), "Set": ("!", 4), "SameValue": ("", 2),
+                      "IsDataDescriptor": ("", 1), "IsAccessorDescriptor": ("", 1),
+                      "OrdinaryGetOwnProperty": ("", 2), "OrdinaryDefineOwnProperty": ("!", 3),
+                      "OrdinaryGet": ("?", 3), "OrdinarySet": ("?", 4), "OrdinaryDelete": ("?", 2)})
+        deletions = {arguments_schema.DEFINE: 2, arguments_schema.DELETE: 1}.get(algorithm.clause)
+        if deletions:
+            syntax.add("InvokeMethodExpression")
+            require(calls.other == {"InvokeMethodExpression": deletions} and calls.methods == {"![[Delete]]": deletions},
+                    "wrong number or marker of private deletions")
     if algorithm.clause in arguments_schema.HEADERS:
         mapped = algorithm.clause == arguments_schema.MAPPED
         extra.update({"OrdinaryObjectCreate": ("", 1 if mapped else 2), "DefinePropertyOrThrow": ("!", 3),
@@ -708,6 +719,9 @@ def audit(algorithm, calls, arities):
                 "SetFunctionLength": 1, "SetFunctionName": 1, "DeclarativeEnvironmentRecord.SetMutableBinding": 2,
                 "BlockDeclarationInstantiation": 7, "MakeConstructor": 2, "MakeArgGetter": 1, "MakeArgSetter": 1,
                 "CreateUnmappedArgumentsObject": 5, "CreateMappedArgumentsObject": 7}
+    if algorithm.clause in arguments_schema.INTERNAL:
+        expected[algorithm.name] = {arguments_schema.OWN: 2, arguments_schema.DEFINE: 6, arguments_schema.READ: 2,
+                                    arguments_schema.WRITE: 2, arguments_schema.DELETE: 2}[algorithm.clause]
     if instantiation_grammar.METHOD.get(algorithm.clause) in (
             "InstantiateGeneratorFunctionObject", "InstantiateAsyncGeneratorFunctionObject"):
         expected[algorithm.name] = 1

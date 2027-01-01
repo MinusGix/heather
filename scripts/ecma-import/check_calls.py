@@ -28,6 +28,7 @@ import enumeration_model
 import function_model
 import declarative
 import block_model
+import arguments_methods
 import arguments_model
 import arguments_schema
 import builtin_model
@@ -398,6 +399,10 @@ def check_site(rule, site, variables, catalog):
         if site.name != "DefinePropertyOrThrow" or site.marker != "!":
             raise ValueError("expected a normal definition on an extensible ordinary function")
         data["normal"] = "function_store.hthr / FunctionInfo::install on a fresh key of an extensible ordinary function"
+    elif rule.clause in arguments_schema.INTERNAL and site.marker == "!":
+        if site.name not in arguments_methods.NORMAL:
+            raise ValueError(f"unexpected arguments method assertion for {site.name}")
+        data["normal"] = arguments_methods.NORMAL[site.name]
     elif rule.clause in arguments_schema.HEADERS and site.marker == "!":
         if site.name == "ToString" and size.NUMBER.fullmatch(site.args[0]):
             data["normal"] = "arguments_store.hthr / Arguments::name_call on a Number"
@@ -959,6 +964,12 @@ def check_typed(rule, catalog, local_types, after=None, before=None):
             if rule.clause == PROMOTE and site.name == "DefinePropertyOrThrow":
                 if site.args[0] == rule.parameters[2][0]:
                     data["normal_from"] = [origins[site.args[0]]]
+            if rule.clause in arguments_schema.INTERNAL and "normal" in data:
+                key = site.args[2] if site.name == "OrdinaryDefineOwnProperty" else site.base or site.args[0]
+                data["normal_from"] = [origins[key]]
+                if site.name == "Set":
+                    # The reader checked the immediately preceding assertion.
+                    data["normal_from"].append((*path[:-1], path[-1] - 1))
             if rule.clause in arguments_schema.HEADERS and "normal" in data:
                 key = site.base or site.args[0]
                 if site.name == "ToString":
@@ -1033,13 +1044,14 @@ def check_rule(rule, catalog):
                 if data["result"] != promotion_model.EXPECTED[site.name]:
                     raise ValueError(f"wrong constructor result for {site.name}")
         return checked
-    if rule.clause in arguments_schema.HEADERS:
-        plan = arguments_model.read(rule)
+    if rule.clause in arguments_schema.HEADERS or rule.clause in arguments_schema.INTERNAL:
+        reader = arguments_methods if rule.clause in arguments_schema.INTERNAL else arguments_model
+        plan = reader.read(rule)
         checked = check_typed(rule, catalog, {}, plan.after)
         for _, sites in checked.values():
             for site, data in sites:
-                if data["result"] != arguments_model.RESULTS[site.name] or data.get("receiver", {}).get("refine"):
-                    raise ValueError(f"wrong arguments creation contract for {site.name}")
+                if data["result"] != reader.RESULTS[site.name] or data.get("receiver", {}).get("refine"):
+                    raise ValueError(f"wrong arguments object contract for {site.name}")
         return checked
     if rule.clause in builtin_schema.HEADERS:
         plan = builtin_model.read(rule)

@@ -1,0 +1,92 @@
+// A public observation at a supplied parameter position. This is the
+// step between a name-based theorem on the scan and a read by JS code.
+import self::arguments_reach;
+
+namespace Arguments {
+    fn Build::read(b: Build, j: ℕ, receiver: Value, t: Heap) → Option<(Result<Value, Value> × Heap)> {
+        run(b.runtime().get(b.index(j), receiver), t)
+    }
+
+    theorem hidden(
+        b: Build, s: Heap, env: Arg::Store, j: ℕ, receiver, original: Value,
+        room: Room(b, s),
+        low: j < b.xs.len(),
+        old: b.xs.get(j) = Some(original),
+        none: find(b.rows(), b.index(j)) = None,
+    ): b.read(j, receiver, b.initialized(s, env)) = Some((Ok(original), b.initialized(s, env))) {
+        let t := b.initialized(s, env);
+        have clear := installed_row(b, s, b.index(j), room);
+        rw(none) in clear;
+        have ⟨v, input, slot⟩ := supplied(b, s, j, low, room.right.right.right);
+        have same := Option::some_inj(input.symm.trans(old));
+        rw(same) in slot;
+        have read := data_read(b.runtime(), b.index(j), t, receiver, original, true, true, true, clear, slot);
+        observed(b.runtime().get(b.index(j), receiver), t, t, env, env, Ok(original), Refl(), Refl(), read)
+    }
+
+    theorem read_at(
+        b: Build, s: Heap, env: Arg::Store, front, tail: List<JSString>, x: JSString,
+        original, current, receiver: Value,
+        names: Names::formals(b.ps) = front ++ [x, ..tail],
+        low: front.len() < b.xs.len(),
+        old: b.xs.get(front.len()) = Some(original),
+        room: Room(b, s),
+        ready: Arg::Holds(env, b.env, x, false, current),
+    ): b.read(front.len(), receiver, b.initialized(s, env)) =
+        Some((Ok(if Lexical::includes(tail, x) { original } else { current }), b.initialized(s, env)))
+    {
+        let j := front.len();
+        let t := b.initialized(s, env);
+        match seen: Lexical::includes(tail, x) {
+            true => {
+                have found := located(b, front, tail, x, names, low, room.right.right.right);
+                rw(seen) in found;
+                hidden(b, s, env, j, receiver, original, room, low, old, found)
+            },
+            false => {
+                have last: ¬Mem(x, tail) := λ m => impossible_ft(seen.symm.trans(Lexical::membership(tail, x).mpr(m)));
+                have ⟨ok, live, _⟩ := connected(b, s, env, front, tail, x, current, names, low, last, room, ready);
+                have active := readable(b.target(j, x, tail), t, env, current, ok, live);
+                have read := mapped_read(b.runtime(), b.index(j), t, receiver, current, active);
+                observed(b.runtime().get(b.index(j), receiver), t, t, env, env, Ok(current), Refl(), Refl(), read)
+            },
+        }
+    }
+
+    // Even if the second parameter is unsupplied or not yet initialized,
+    // inspecting the first indexed property never calls into the store.
+    theorem first_of_two(
+        b: Build, s: Heap, env: Arg::Store, x: JSString, first, receiver: Value,
+        ps: b.ps = twice(x),
+        low: 0 < b.xs.len(),
+        old: b.xs.get(0) = Some(first),
+        room: Room(b, s),
+    ): b.read(0, receiver, b.initialized(s, env)) = Some((Ok(first), b.initialized(s, env))) {
+        have shape: Names::formals(b.ps) = [x, x] := { rw(ps); two_simple(x).right };
+        have found := located(b, [], [x], x, shape, low, room.right.right.right);
+        rw(Lexical::membership([x], x).mpr(Inl(Refl()))) in found;
+        hidden(b, s, env, 0, receiver, first, room, low, old, found)
+    }
+
+    // Execute one edit, then change the parameter arbitrarily. A later
+    // read of the same property still observes the snapshot.
+    theorem lock_at(
+        b: Build, s: Heap, env: Arg::Store, front, tail: List<JSString>, x: JSString, current: Value,
+        names: Names::formals(b.ps) = front ++ [x, ..tail],
+        low: front.len() < b.xs.len(),
+        last: ¬Mem(x, tail),
+        room: Room(b, s),
+        ready: Arg::Holds(env, b.env, x, false, current),
+    ): ∃ t: Heap, run(b.runtime().define(b.index(front.len()), freeze), b.initialized(s, env)) = Some((Ok(true), t))
+        ∧ t.heap.extra = Some(env)
+        ∧ ∀ next: Arg::Store, ∀ r: Value, b.read(front.len(), r, replace(t, Some(next)))
+        = Some((Ok(current), replace(t, Some(next))))
+    {
+        let a := b.target(front.len(), x, tail);
+        have ⟨ok, live, stale, _, slot⟩ :=
+            connected(b, s, env, front, tail, x, current, names, low, last, room, ready);
+        have ⟨t, done, old, fixed⟩ :=
+            latest(a, b.initialized(s, env), env, stale, current, true, true, ok, live, slot);
+        ⟨t, done, old, λ next r => permanent(a, t, current, true, true, fixed, next, r)⟩
+    }
+}

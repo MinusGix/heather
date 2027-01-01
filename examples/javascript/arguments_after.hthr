@@ -1,0 +1,70 @@
+// The public definition succeeded. Accessors and explicit writable
+// changes can remove the private cell. An explicit value is passed to
+// the live setter *before* any removal.
+import self::arguments_live;
+
+namespace Arguments {
+    fn freeze → PropertyDescriptor { PropertyDescriptor::mk(WritableField(false), None, None) }
+
+    fn edit(v: Value, w: Option<Bool>) → PropertyDescriptor {
+        PropertyDescriptor::mk(ValueField(v, w), None, None)
+    }
+
+    fn Alias::forget(a: Alias, s: Heap) → Heap { s.remove(a.table, a.key) }
+
+    fn Alias::cut(a: Alias) → Eval<Heap, Unit> { a.runtime().unlink(a.key).map(λ _ => ()) }
+
+    theorem cut_map(
+        a: Alias, s: Heap, env: Arg::Store, x: Value,
+        live: Live(a, s, env, x),
+    ): a.cut().run(s) = (Ok(()), a.forget(s)) {
+        rw(Alias::cut, Eval::map, Eval::bind, unlinked(a, s, env, x, live));
+        Refl()
+    }
+
+    theorem finishing(
+        a: Alias, s, t: Heap, d: PropertyDescriptor,
+        done: a.runtime().after(a.key, d).run(s) = (Ok(()), t),
+    ): conclusion(a.runtime(), a.key, d, true).run(s) = (Ok(true), t) {
+        Eval::bind_ok(e = a.runtime().after(a.key, d), s = s, done, λ _ => Eval::pure(true))
+    }
+
+    theorem cut_only(a: Alias, s: Heap, env: Arg::Store, x: Value, live: Live(a, s, env, x)):
+        conclusion(a.runtime(), a.key, freeze, true).run(s) = (Ok(true), a.forget(s))
+    {
+        finishing(a, s, a.forget(s), freeze, cut_map(a, s, env, x, live))
+    }
+
+    fn Alias::release(a: Alias, w: Option<Bool>, s: Heap) → Heap {
+        if w == Some(false) { a.forget(s) } else { s }
+    }
+
+    fn Alias::decide(a: Alias, w: Option<Bool>) → Eval<Heap, Unit> {
+        if w == Some(false) { a.cut() } else { Eval::pure(()) }
+    }
+
+    theorem released(
+        a: Alias, s: Heap, env: Arg::Store, x: Value, w: Option<Bool>,
+        live: Live(a, s, env, x),
+    ): a.decide(w).run(s) = (Ok(()), a.release(w, s)) {
+        rw(Alias::decide, Alias::release);
+        match (w == Some(false): Bool) {
+            true => cut_map(a, s, env, x, live),
+            false => Refl(),
+        }
+    }
+
+    theorem write_then_release(
+        a: Alias, s: Heap, env: Arg::Store, x, v: Value, w: Option<Bool>,
+        ok: Original(a),
+        live: Live(a, s, env, x),
+    ): conclusion(a.runtime(), a.key, edit(v, w), true).run(s)
+        = (Ok(true), a.release(w, a.write(s, env, v)))
+    {
+        have applied := writable(a, s, env, x, v, ok, live);
+        have continued: a.runtime().access().set_object(a.table, a.key, v, false).bind(λ _ => a.decide(w)).run(s) =
+            a.decide(w).run(a.write(s, env, v)) := { rw(Eval::bind, applied); Refl() };
+        have result := released(a, a.write(s, env, v), a.changed(env, v), v, w, updated(a, s, env, x, v, live));
+        finishing(a, s, a.release(w, a.write(s, env, v)), edit(v, w), continued.trans(result))
+    }
+}

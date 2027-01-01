@@ -1,0 +1,55 @@
+// Discharge the private calls through the ordinary methods of the
+// table. A present accessor is configurable. Only its call can run code.
+import self::arguments_methods;
+
+namespace Arguments {
+    theorem raw<S>(store: PropertyStore<S>, id: ℕ, k: PropertyKey, s: S):
+        store.ops().own(id, k).run(s) = (Ok(store.slots.lookup(id, k, s)), s)
+    {
+        rw(PropertyStore::ops, OrdinarySlots::exact);
+        Refl()
+    }
+
+    theorem membership<S>(rt: Runtime<S>, k: PropertyKey, s: S):
+        rt.linked(k).run(s) = (Ok(rt.store.slots.lookup(rt.table, k, s).is_some()), s)
+    {
+        rw(Runtime::linked, OwnLookup::has_own_property, Eval::bind, raw);
+        match rt.store.slots.lookup(rt.table, k, s) {
+            _ => Refl(),
+        }
+    }
+
+    theorem read_map<S>(
+        rt: Runtime<S>, k: PropertyKey, s: S, g, p: ℕ, v: Value,
+        here: rt.store.slots.lookup(rt.table, k, s) = Some(AccessorProperty(Some(g), Some(p), false, true)),
+        read: rt.other.call(g, Object(rt.table), []).run(s) = (Ok(v), s),
+    ): rt.access().get_object(rt.table, k).run(s) = (Ok(v), s) {
+        have found: rt.private_methods().get(rt.table, k, Object(rt.table), Eval::pure(None)).run(s) = (Ok(v), s) := {
+            rw(Ordinary::get, Runtime::private_methods, Eval::bind, raw, here);
+            read
+        };
+        found
+    }
+
+    theorem write_map<S>(
+        rt: Runtime<S>, k: PropertyKey, s, t: S, g, p: ℕ, v, out: Value,
+        here: rt.store.slots.lookup(rt.table, k, s) = Some(AccessorProperty(Some(g), Some(p), false, true)),
+        write: rt.other.call(p, Object(rt.table), [v]).run(s) = (Ok(out), t),
+    ): rt.access().set_object(rt.table, k, v, false).run(s) = (Ok(()), t) {
+        have call: rt.other.call(p, Object(rt.table), [v]).bind(λ _ => Eval::pure(true)).run(s) = (Ok(true), t) :=
+            { rw(Eval::bind, write); Refl() };
+        have yes: rt.private_methods().set(rt.table, k, v, Object(rt.table), Eval::pure(None)).run(s) = (Ok(true), t) :=
+            { rw(Ordinary::set, Runtime::private_methods, Eval::bind, raw, here); call };
+        have success: rt.access().set(rt.table, k, v, Object(rt.table)).run(s) = (Ok(true), t) := yes;
+        rw(PropertyOps::set_object, Eval::bind, success);
+        Refl()
+    }
+
+    theorem discard<S>(
+        rt: Runtime<S>, k: PropertyKey, s: S, g, p: ℕ,
+        here: rt.store.slots.lookup(rt.table, k, s) = Some(AccessorProperty(Some(g), Some(p), false, true)),
+    ): rt.unlink(k).run(s) = (Ok(true), rt.store.slots.remove(rt.table, k, s)) {
+        rw(Runtime::unlink, Ordinary::delete, Runtime::private_methods, Eval::bind, raw, here);
+        Refl()
+    }
+}

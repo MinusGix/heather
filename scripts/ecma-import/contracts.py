@@ -23,7 +23,7 @@ from call_sites import calls
 from source import DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "3fd85202ceaa16675d6ce04bcc89b0fb6a08f6a9f2234f1f2ecb99d10a90913b"
+PIN = "8c774d853299262c6d33abc5d2959b2241a6b58b62f72b31b2ac3eb551dee7c1"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"

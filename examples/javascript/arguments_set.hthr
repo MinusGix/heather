@@ -1,0 +1,86 @@
+// OrdinarySet reads through the exotic method and writes through
+// [[DefineOwnProperty]] on the receiver. For a direct indexed assignment
+// the setter runs once before OrdinarySet and again on that definition.
+import self::arguments_detach;
+
+namespace Arguments {
+    theorem self_define<S>(rt: Runtime<S>, k: PropertyKey, v: Value):
+        rt.dispatch(rt.own, rt.define).define(rt.id, k, ValueOnly(v)) = rt.define(k, edit(v, None))
+    {
+        have same := Reflects::eq_true(_, same_reflects(rt.id, rt.id), Refl());
+        rw(Runtime::dispatch, same);
+        Refl()
+    }
+
+    theorem same_receiver<S>(
+        vm: Ordinary<S>, id: ℕ, k: PropertyKey, v: Value, parent: Eval<S, Option<InternalMethods<S>>>, s: S, x: Value,
+        e, c: Bool,
+        here: vm.own(id, k).run(s) = (Ok(Some(DataProperty(x, true, e, c))), s),
+    ): vm.set(id, k, v, Object(id), parent).run(s) = vm.define(id, k, ValueOnly(v)).run(s) {
+        have again: vm.set_with_own_descriptor(k, v, Object(id), Some(DataProperty(x, true, e, c)), parent).run(s) =
+            vm.define(id, k, ValueOnly(v)).run(s) := {
+                by ground(Ordinary::set_with_own_descriptor, Eval::bind, here)
+            };
+        rw(Ordinary::set, Eval::bind, here);
+        again
+    }
+
+    theorem different_receiver<S>(rt: Runtime<S>, k: PropertyKey, v, r: Value, other: Object(rt.id) ≠ r):
+        rt.set(k, v, r) = rt.dispatch(rt.own, rt.define).set(rt.id, k, v, r, rt.parent)
+    {
+        have no: Object(rt.id).same_value(r) = false :=
+            Bool::eq_false_of_not_true(λ yes => other(Value::object_is_iff(Object(rt.id), r).mp(yes)));
+        rw(Runtime::set, no);
+        Refl()
+    }
+
+    theorem preliminary(
+        a: Alias, s: Heap, env: Arg::Store, x, v: Value,
+        ok: Original(a),
+        live: Live(a, s, env, x),
+    ): a.runtime().set(a.key, v, Object(a.id)).run(s) =
+        a.runtime().dispatch(a.runtime().own, a.runtime().define).set(a.id, a.key, v, Object(a.id), a.runtime().parent)
+        .run(a.write(s, env, v))
+    {
+        let rt := a.runtime();
+        let ordinary := rt.dispatch(rt.own, rt.define).set(a.id, a.key, v, Object(a.id), rt.parent);
+        have same: Object(rt.id).same_value(Object(a.id)) = true :=
+            Value::object_is_iff(Object(a.id), Object(a.id)).mpr(Refl());
+        have on := status(rt, a.key, s, Some(x), readable(a, s, env, x, ok, live));
+        have put := writable(a, s, env, x, v, ok, live);
+        have run: rt.access().set_object(a.table, a.key, v, false).bind(λ _ => ordinary).run(s) =
+            ordinary.run(a.write(s, env, v)) := { rw(Eval::bind, put); Refl() };
+        rw(Runtime::set, same, Eval::bind, on);
+        run
+    }
+
+    theorem assigned(
+        a: Alias, s: Heap, env: Arg::Store, stale, x, v: Value, e, c: Bool,
+        ok: Original(a),
+        live: Live(a, s, env, x),
+        slot: Holds(a, s, stale, e, c),
+    ): ∃ t: Heap, run(a.runtime().set(a.key, v, Object(a.id)), s) = Some((Ok(true), t))
+        ∧ Holds(a, t, v, e, c)
+        ∧ Live(a, t, a.changed(a.changed(env, v), v), v)
+        ∧ ∀ r: Value, run(a.runtime().get(a.key, r), t) = Some((Ok(v), t))
+    {
+        let rt := a.runtime();
+        let vm := rt.dispatch(rt.own, rt.define);
+        let u := a.write(s, env, v);
+        let next := a.changed(env, v);
+        have active := updated(a, s, env, x, v, live);
+        have hit := value_descriptor(rt, a.key, u, stale, v, true, e, c, slot, readable(a, u, next, v, ok, active));
+        have here: vm.own(a.id, a.key).run(u) = (Ok(Some(DataProperty(v, true, e, c))), u) :=
+            { rw(self_lookup(rt, a.key)); hit };
+        have after := same_receiver(vm, a.id, a.key, v, rt.parent, u, v, e, c, here);
+        have defined := cong_fn(λ (m: Eval<Heap, Bool>) => m.run(u), self_define(rt, a.key, v));
+        have ⟨t, done, linked, item⟩ := retained(a, u, next, stale, v, v, e, c, ok, active, slot);
+        have end := preliminary(a, s, env, x, v, ok, live).trans(after).trans(defined).trans(done);
+        let final_env := a.changed(next, v);
+        have ready := linked.right.left;
+        have read := readable(a, t, final_env, v, ok, linked);
+        ⟨t, observed(rt.set(a.key, v, Object(a.id)), s, t, env, final_env, Ok(true), live.right.left, ready, end),
+            item, linked, λ r => observed(rt.get(a.key, r), t, t, final_env, final_env, Ok(v), ready, ready,
+                mapped_read(rt, a.key, t, r, v, read))⟩
+    }
+}

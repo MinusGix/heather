@@ -1,0 +1,66 @@
+// The index loop and length definition preserve the empty private
+// table. Installing its accessors leaves the public object extensible.
+import self::arguments_fill;
+
+namespace Arguments {
+    fn prefix(b: Build) → List<Closure::Property> { elements(b.c.digits, b.xs, 0) ++ [size(b.xs)] }
+
+    theorem before(b: Build, s: Heap, open: Open(s, b.id), clear: Clear(s, b.table())):
+        b.start().run(s) = (Ok(()), b.initial(s)) ∧ Open(b.initial(s), b.id)
+    {
+        let xs := elements(b.c.digits, b.xs, 0);
+        let t := Closure::commit(xs, b.id, s);
+        let p := size(b.xs);
+        have ⟨all, more⟩ := filled(b, b.xs, 0, s, open, clear);
+        have blank := other(xs, b.id, b.table(), isolated(b).left, p.key, s).trans(clear(p.key));
+        rw(Build::start, Eval::bind, all, Build::initial, last_write(b.id, xs, p, s));
+        ⟨ordinary_item(b, t, p, more, blank), still_open(t, b.id, p.key, p.cell, more, Refl())⟩
+    }
+
+    theorem prepared_map(
+        b: Build, s: Heap,
+        extensible: s.heap.extensible(b.table()) = true,
+        clear: Clear(s, b.table()),
+    ): Open(b.initial(s), b.table()) ∧ Clear(b.initial(s), b.table()) {
+        have same := unaffected(prefix(b), b.id, s);
+        have left: b.initial(s).heap.extensible = s.heap.extensible := same.left;
+        have space: b.initial(s).heap.extensible(b.table()) = true := { rw(left); extensible };
+        have blank: Clear(b.initial(s), b.table()) :=
+            λ k => other(prefix(b), b.id, b.table(), isolated(b).left, k, s).trans(clear(k));
+        ⟨empty(b.initial(s), b.table(), space, blank), blank⟩
+    }
+
+    theorem populated(b: Build, s: Heap, open: Open(b.initial(s), b.table())):
+        install(b.table(), b.rows().rev()).run(b.initial(s)) = (Ok(()), b.pairs(s))
+    {
+        map_writes(b.c, b.env, b.xs.len(), Succ(b.table()), 0, b.table(), Names::formals(b.ps), b.initial(s), open)
+    }
+
+    theorem public_preserved(b: Build, s: Heap, k: PropertyKey):
+        b.pairs(s).heap.own(b.id, k) = b.initial(s).heap.own(b.id, k)
+    {
+        other(b.rows().rev().map(seal), b.table(), b.id, isolated(b).right, k, b.initial(s))
+    }
+
+    theorem still_extensible(b: Build, s: Heap, ready: Open(b.initial(s), b.id)): Open(b.pairs(s), b.id) {
+        have same: b.pairs(s).heap.extensible = b.initial(s).heap.extensible :=
+            unaffected(b.rows().rev().map(seal), b.table(), b.initial(s)).left;
+        ⟨{ rw(same); ready.left }, λ k => { rw(public_preserved); ready.right(k) }⟩
+    }
+
+    theorem current_link(
+        b: Build, s: Heap, k: PropertyKey,
+        clear: Clear(b.initial(s), b.table()),
+    ): b.pairs(s).heap.own(b.table(), k) = find(b.rows(), k).map(Link::cell) {
+        lookup(b.table(), b.initial(s), b.rows(), k, clear(k))
+    }
+
+    theorem preserved_link(
+        b: Build, s: Heap, k: PropertyKey,
+        clear: Clear(b.initial(s), b.table()),
+    ): b.result(s).heap.own(b.table(), k) = find(b.rows(), k).map(Link::cell) {
+        other([iterator(b.c), visible(b.func)], b.id, b.table(), isolated(b).left, k, b.pairs(s)).trans(
+            current_link(b, s, k, clear)
+        )
+    }
+}

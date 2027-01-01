@@ -1,0 +1,85 @@
+// A non-writable property keeps the live parameter at the moment
+// the link ends. An explicit value overrides it on both sides.
+import self::arguments_after;
+
+namespace Arguments {
+    fn Holds(a: Alias, s: Heap, stale: Value, e, c: Bool) → Sort {
+        s.heap.own(a.id, a.key) = Some(DataProperty(stale, true, e, c))
+    }
+
+    fn Alias::record(a: Alias, s: Heap, v: Value, w: Option<Bool>, e, c: Bool) → Heap {
+        s.put(a.id, a.key, DataProperty(v, w.unwrap_or(true), e, c))
+    }
+
+    theorem requested(
+        a: Alias, s: Heap, stale, x, v: Value, w: Option<Bool>, e, c: Bool,
+        slot: Holds(a, s, stale, e, c),
+    ): proposed(a.runtime(), a.key, edit(v, w), s, Some(x)) = Install(DataProperty(v, w.unwrap_or(true), e, c)) {
+        have raw: a.runtime().store.slots.lookup(a.runtime().id, a.key, s) = Some(DataProperty(stale, true, e, c)) :=
+            slot;
+        rw(proposed, raw);
+        match c {
+            _ => Refl(),
+        }
+    }
+
+    theorem success(
+        a: Alias, s: Heap, env: Arg::Store, x: Value, d: PropertyDescriptor, p: OwnProperty,
+        ok: Original(a),
+        live: Live(a, s, env, x),
+        yes: proposed(a.runtime(), a.key, prepared(d, Some(x)), s, Some(x)) = Install(p),
+    ): a.runtime().define(a.key, d).run(s) = conclusion(a.runtime(), a.key, d, true).run(s.put(a.id, a.key, p)) {
+        rw(definition(a.runtime(), a.key, d, s, Some(x), readable(a, s, env, x, ok, live)), yes);
+        Refl()
+    }
+
+    theorem snapshot(
+        a: Alias, s: Heap, env: Arg::Store, stale, x: Value, e, c: Bool,
+        ok: Original(a),
+        live: Live(a, s, env, x),
+        slot: Holds(a, s, stale, e, c),
+    ): a.runtime().define(a.key, freeze).run(s) = (Ok(true), a.forget(a.record(s, x, Some(false), e, c))) {
+        let p := DataProperty(x, false, e, c);
+        have ready := requested(a, s, stale, x, x, Some(false), e, c, slot);
+        have accepted := success(a, s, env, x, freeze, p, ok, live, ready);
+        accepted.trans(cut_only(a, s.put(a.id, a.key, p), env, x, public_edit(a, s, env, x, p, ok, live)))
+    }
+
+    theorem supplied_value(
+        a: Alias, s: Heap, env: Arg::Store, stale, x, v: Value, w: Option<Bool>, e, c: Bool,
+        ok: Original(a),
+        live: Live(a, s, env, x),
+        slot: Holds(a, s, stale, e, c),
+    ): a.runtime().define(a.key, edit(v, w)).run(s) =
+        (Ok(true), a.release(w, a.write(a.record(s, v, w, e, c), env, v)))
+    {
+        let p := DataProperty(v, w.unwrap_or(true), e, c);
+        have ready := requested(a, s, stale, x, v, w, e, c, slot);
+        have accepted := success(a, s, env, x, edit(v, w), p, ok, live, ready);
+        accepted.trans(write_then_release(a, s.put(a.id, a.key, p), env, x, v, w, ok,
+            public_edit(a, s, env, x, p, ok, live)))
+    }
+
+    theorem retained(
+        a: Alias, s: Heap, env: Arg::Store, stale, x, v: Value, e, c: Bool,
+        ok: Original(a),
+        live: Live(a, s, env, x),
+        slot: Holds(a, s, stale, e, c),
+    ): ∃ t: Heap, a.runtime().define(a.key, edit(v, None)).run(s) = (Ok(true), t)
+        ∧ Live(a, t, a.changed(env, v), v)
+        ∧ Holds(a, t, v, e, c)
+    {
+        let p := DataProperty(v, true, e, c);
+        let t := s.put(a.id, a.key, p);
+        ⟨a.write(t, env, v), supplied_value(a, s, env, stale, x, v, None, e, c, ok, live, slot),
+            updated(a, t, env, x, v, public_edit(a, s, env, x, p, ok, live)), s.heap.installed(a.id, a.key, p)⟩
+    }
+
+    theorem severed(a: Alias, s: Heap, ok: Original(a)):
+        Backed(a.runtime(), a.key, a.forget(s), None) ∧ a.forget(s).heap.own(a.id, a.key) = s.heap.own(a.id, a.key)
+    {
+        have diff: a.id ≠ a.table := λ eq => ok.left(eq.symm);
+        have other := Reflects::eq_false(_, same_reflects(a.id, a.table), diff);
+        ⟨s.heap.removed(a.table, a.key), s.heap.remove_frame(a.table, a.key, a.id, a.key, by rw(other))⟩
+    }
+}

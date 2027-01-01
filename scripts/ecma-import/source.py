@@ -33,7 +33,7 @@ import closure_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "12cef16bc91e28a6e406bc302473d813eafea60722c9f54dc75d53e82b1876d5"
+SNAPSHOT_SHA256 = "8a56bd7073d688118c0f748516791a8d27c3eb8d719edafb1fa425c1de143155"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -295,7 +295,8 @@ INDEX_KEYS = {
 INTERNAL_RECEIVERS = {ORDINARY_EXT: "an ordinary object", PROXY_EXT: "a Proxy exotic object",
                       PROXY_KEYS: "a Proxy exotic object", PROXY_GET: "a Proxy exotic object",
                       LIST_KEYS: "an ordinary object", ARRAY_DEFINE: "an Array exotic object",
-                      **dict.fromkeys(INDEX_METHODS, "a TypedArray")}
+                      **dict.fromkeys(INDEX_METHODS, "a TypedArray"),
+                      **dict.fromkeys(arguments_schema.INTERNAL, "an arguments exotic object")}
 EXT_HEADERS = {
     "sec-isextensible-o": f"IsExtensible ( _O_: an Object, {MAY_THROW}",
     "sec-ordinaryisextensible": "OrdinaryIsExtensible ( _O_: an Object, ): a Boolean",
@@ -615,6 +616,7 @@ IS_CTOR = "sec-isconstructor"
 PROMOTE = "sec-makeconstructor"
 BUILTINS = DIRECTORY / "builtin_creation.hthr"
 ARGUMENT_OBJECTS = DIRECTORY / "arguments_creation.hthr"
+ARGUMENT_METHODS = DIRECTORY / "arguments_methods.hthr"
 CLOSURES = DIRECTORY / "function_creation.hthr"
 CREATION = DIRECTORY / "creation.hthr"
 REALMS = DIRECTORY / "realms.hthr"
@@ -805,6 +807,7 @@ HEADERS = {
     **closure_schema.HEADERS,
     **builtin_schema.HEADERS,
     **arguments_schema.HEADERS,
+    **arguments_schema.INTERNAL,
     IS_CTOR: "IsConstructor ( _argument_: an ECMAScript language value, ): a Boolean",
     PROMOTE: ("MakeConstructor ( _F_: an ECMAScript function object or a built-in function object, "
               "optional _writablePrototype_: a Boolean, optional _prototype_: an Object, ): ~unused~"),

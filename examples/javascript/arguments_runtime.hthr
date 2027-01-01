@@ -1,0 +1,57 @@
+// Dynamic methods of one mapped arguments object. The private table
+// is ordinary and has null prototype. A receiver outside the object can
+// itself be exotic. Leave its methods and public callbacks to the caller.
+import self::arguments_objects;
+import self::public_lookup;
+import self::references;
+
+namespace Arguments {
+    struct Runtime<S> {
+        id: ℕ,
+        table: ℕ,
+        store: PropertyStore<S>,
+        other: Ordinary<S>,
+        parent: Eval<S, Option<InternalMethods<S>>>,
+        allocate: Allocation → S → (ℕ × S),
+    }
+
+    fn Runtime::private_methods<S>(rt: Runtime<S>) → Ordinary<S> {
+        let cell := rt.store.ops();
+        Ordinary::mk(cell.own, λ id k change => cell.define_own(id, k, change.describe()), rt.other.call)
+    }
+
+    fn Runtime::access<S>(rt: Runtime<S>) → PropertyOps<S> {
+        let vm := rt.private_methods();
+        PropertyOps::mk(
+            λ id k => vm.has(id, k, Eval::pure(None)),
+            λ id k r => vm.get(id, k, r, Eval::pure(None)),
+            λ id k v r => vm.set(id, k, v, r, Eval::pure(None)),
+            rt.allocate,
+        )
+    }
+
+    fn Runtime::linked<S>(rt: Runtime<S>, k: PropertyKey) → Eval<S, Bool> {
+        OwnLookup::has_own_property(rt.store.ops().own, rt.table, k)
+    }
+
+    fn Runtime::unlink<S>(rt: Runtime<S>, k: PropertyKey) → Eval<S, Bool> {
+        rt.private_methods().delete(rt.table, k, rt.store.slots.remove)
+    }
+
+    fn Runtime::check<S>(rt: Runtime<S>, current: PropertyKey → Eval<S, Option<OwnProperty>>) → DefineOps<S> {
+        // OrdinaryDefineOwnProperty reads the object's *dynamic* descriptor.
+        DefineOps::mk(λ _ => current, rt.store.ops().extensible, rt.store.put)
+    }
+
+    fn Runtime::dispatch<S>(
+        rt: Runtime<S>,
+        current: PropertyKey → Eval<S, Option<OwnProperty>>,
+        update: PropertyKey → PropertyDescriptor → Eval<S, Bool>,
+    ) → Ordinary<S> {
+        Ordinary::mk(
+            λ id k => if id == rt.id { current(k) } else { rt.other.own(id, k) },
+            λ id k d => if id == rt.id { update(k, d.describe()) } else { rt.other.define(id, k, d) },
+            rt.other.call,
+        )
+    }
+}

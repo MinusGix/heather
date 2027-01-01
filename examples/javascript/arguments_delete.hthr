@@ -1,0 +1,81 @@
+// Two distinct deletions. Refusing the public one must leave the
+// private mapping intact, even though that mapping is configurable.
+import self::arguments_set;
+
+namespace Arguments {
+    theorem public_delete<S>(
+        rt: Runtime<S>, k: PropertyKey, s: S, stale, x: Value, e, c: Bool,
+        live: Backed(rt, k, s, Some(x)),
+        slot: rt.store.slots.lookup(rt.id, k, s) = Some(DataProperty(stale, true, e, c)),
+    ): rt.dispatch(rt.own, rt.define).delete(rt.id, k, rt.store.slots.remove).run(s)
+        = (Ok(c), if c { rt.store.slots.remove(rt.id, k, s) } else { s })
+    {
+        have current := value_descriptor(rt, k, s, stale, x, true, e, c, slot, live);
+        rw(Ordinary::delete, self_lookup(rt, k), Eval::bind, current);
+        match c {
+            _ => Refl(),
+        }
+    }
+
+    theorem drop_pair(
+        a: Alias, s: Heap, env: Arg::Store, stale, x: Value, e, c: Bool,
+        ok: Original(a),
+        live: Live(a, s, env, x),
+        slot: Holds(a, s, stale, e, c),
+    ): a.runtime().delete(a.key).run(s) = (Ok(c), if c { a.forget(s.remove(a.id, a.key)) } else { s }) {
+        let rt := a.runtime();
+        let erase := rt.dispatch(rt.own, rt.define).delete(rt.id, a.key, rt.store.slots.remove);
+        let finish := λ (done: Bool) =>
+            (if done && true { a.cut() } else { Eval::pure(()) }).map(λ _ => done);
+        have hit := readable(a, s, env, x, ok, live);
+        have begin: rt.delete(a.key).run(s) = erase.bind(finish).run(s) :=
+            { rw(Runtime::delete, Eval::bind, status(rt, a.key, s, Some(x), hit)); Refl() };
+        have public: erase.run(s) = (Ok(c), if c { s.remove(a.id, a.key) } else { s }) :=
+            public_delete(rt, a.key, s, stale, x, e, c, hit, slot);
+        rw(begin, Eval::bind, public);
+        match c {
+            false => Refl(),
+            true => {
+                let t := s.remove(a.id, a.key);
+                have cut := cut_map(a, t, env, x, public_erase(a, s, env, x, ok, live));
+                have last: a.cut().map(λ _ => true).run(t) = (Ok(true), a.forget(t)) :=
+                    { rw(Eval::map, Eval::bind, cut); Refl() };
+                last
+            },
+        }
+    }
+
+    theorem deleted(
+        a: Alias, s: Heap, env: Arg::Store, stale, x: Value, e: Bool,
+        ok: Original(a),
+        live: Live(a, s, env, x),
+        slot: Holds(a, s, stale, e, true),
+    ): ∃ t: Heap, run(a.runtime().delete(a.key), s) = Some((Ok(true), t))
+        ∧ t.heap.extra = Some(env)
+        ∧ Backed(a.runtime(), a.key, t, None)
+        ∧ a.runtime().own(a.key).run(t) = (Ok(None), t)
+        ∧ ∀ d: PropertyDescriptor,
+        a.runtime().define(a.key, d).run(t) = KeyLog::define(a.id, a.key, d).run(t)
+    {
+        let u := s.remove(a.id, a.key);
+        let t := a.forget(u);
+        have scope := live.right.left;
+        have done := observed(a.runtime().delete(a.key), s, t, env, env, Ok(true), scope, scope,
+            drop_pair(a, s, env, stale, x, e, true, ok, live, slot));
+        have ⟨gone, keep⟩ := severed(a, u, ok);
+        have missing: a.runtime().store.slots.lookup(a.runtime().id, a.key, t) = None :=
+            keep.trans(s.heap.removed(a.id, a.key));
+        ⟨t, done, scope, gone, { rw(own(a.runtime(), a.key, t, None, gone), missing); Refl() },
+            λ d => unmapped_definition(a.runtime(), a.key, d, t, gone)⟩
+    }
+
+    theorem kept(
+        a: Alias, s: Heap, env: Arg::Store, stale, x: Value, e: Bool,
+        ok: Original(a),
+        live: Live(a, s, env, x),
+        slot: Holds(a, s, stale, e, false),
+    ): run(a.runtime().delete(a.key), s) = Some((Ok(false), s)) {
+        observed(a.runtime().delete(a.key), s, s, env, env, Ok(false), live.right.left, live.right.left,
+            drop_pair(a, s, env, stale, x, e, false, ok, live, slot))
+    }
+}

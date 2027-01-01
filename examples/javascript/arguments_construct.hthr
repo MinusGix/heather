@@ -1,0 +1,89 @@
+// Execute the writes of CreateMappedArgumentsObject on the same
+// methods used later by JavaScript. The private map is populated between
+// the length property and the final iterator and callee definitions.
+import self::arguments_convert;
+
+namespace Arguments {
+    struct Build {
+        client: Client,
+        c: Intrinsics,
+        id: ℕ,
+        func: ℕ,
+        env: ℕ,
+        ps: Names::FormalParameters,
+        xs: List<Value>,
+        simple: Simple(ps),
+    }
+
+    fn Build::product(b: Build) → Product {
+        mapped(b.c, b.id, b.func, b.env, b.ps, b.xs, b.simple)
+    }
+
+    fn Build::table(b: Build) → ℕ { Succ(b.id) }
+
+    fn Build::rows(b: Build) → List<Link> {
+        scan(b.c, b.env, b.xs.len(), Succ(b.table()), Names::formals(b.ps), 0).links
+    }
+
+    fn Build::runtime(b: Build) → Runtime<Heap> { b.client.mount(b.id, b.table(), b.rows()) }
+
+    fn Build::alias(b: Build, k: PropertyKey, p: Link, name: JSString) → Alias {
+        Alias::mk(b.client, b.id, b.table(), b.rows(), k, p, b.env, name)
+    }
+
+    theorem layout(b: Build):
+        b.product().id = b.id
+            ∧ b.product().mapping = Some(ParameterMap::mk(b.table(), CreationHeap::ready(None, []), b.rows()))
+            ∧ b.product().own = elements(b.c.digits, b.xs, 0) ++ [size(b.xs), iterator(b.c), visible(b.func)]
+    {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    fn Build::element(b: Build, i: ℕ, v: Value) → Eval<Heap, Unit> {
+        let rt := b.runtime();
+        rt.dispatch(rt.own, rt.define).create_or_throw(rt.access(), b.id, JSArray::key_at(b.c.digits, i), v)
+    }
+
+    fn Build::fill(b: Build, xs: List<Value>) → ℕ → Eval<Heap, Unit> {
+        match xs {
+            [] => λ _ => Eval::pure(()),
+            [v, .._] with (rest) => λ i => b.element(i, v).bind(λ _ => rest(Succ(i))),
+        }
+    }
+
+    fn Build::public(b: Build, p: Closure::Property) → Eval<Heap, Unit> {
+        b.runtime().access().define_property_or_throw(b.id, p.key, p.cell.describe(), λ _ => b.runtime().define)
+    }
+
+    fn Build::start(b: Build) → Eval<Heap, Unit> {
+        <- b.fill(b.xs, 0);
+        b.public(size(b.xs))
+    }
+
+    fn Build::finish(b: Build) → Eval<Heap, Unit> {
+        <- b.public(iterator(b.c));
+        b.public(visible(b.func))
+    }
+
+    fn Build::construct(b: Build) → Eval<Heap, Unit> {
+        <- b.start();
+        <- install(b.table(), b.rows().rev());
+        b.finish()
+    }
+
+    fn Build::initial(b: Build, s: Heap) → Heap {
+        Closure::commit(elements(b.c.digits, b.xs, 0) ++ [size(b.xs)], b.id, s)
+    }
+
+    fn Build::pairs(b: Build, s: Heap) → Heap {
+        Closure::commit(b.rows().rev().map(seal), b.table(), b.initial(s))
+    }
+
+    fn Build::result(b: Build, s: Heap) → Heap {
+        Closure::commit([iterator(b.c), visible(b.func)], b.id, b.pairs(s))
+    }
+
+    fn Clear(s: Heap, id: ℕ) → Sort { ∀ k: PropertyKey, s.heap.own(id, k) = None }
+
+    theorem isolated(b: Build): b.table() ≠ b.id ∧ b.id ≠ b.table() { rw(Build::table); ⟨by omega, by omega⟩ }
+}

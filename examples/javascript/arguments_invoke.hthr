@@ -1,0 +1,134 @@
+// A concrete dispatch table for every private function allocated by
+// the reverse scan. The same live binding store survives public edits.
+// Other receiver methods, prototypes and user code remain parameters.
+import self::arguments_route;
+
+namespace Arguments {
+    fn Heap → Sort { KeyLog<Option<Arg::Store>> }
+
+    struct Client {
+        other: Ordinary<Heap>,
+        parent: Eval<Heap, Option<InternalMethods<Heap>>>,
+        allocate: Allocation → Heap → (ℕ × Heap),
+    }
+
+    fn replace(s: Heap, bindings: Option<Arg::Store>) → Heap {
+        s with { heap = s.heap with { extra = bindings } }
+    }
+
+    // None in the store marks a broken ! precondition. Abort the
+    // remaining binds and erase the internal exit at the run boundary.
+    // An actual throw, including throw undefined, keeps a live store.
+    fn blocked(s: Heap) → (Result<Value, Value> × Heap) { (Err(Undefined), replace(s, None)) }
+
+    fn run<A>(e: Eval<Heap, A>, s: Heap) → Option<(Result<A, Value> × Heap)> {
+        match s.heap.extra {
+            None => None,
+            Some(_) => {
+                let r := e.run(s);
+                if r.snd.heap.extra.is_some() { Some(r) } else { None }
+            },
+        }
+    }
+
+    fn received(xs: List<Value>) → Value {
+        match xs {
+            [] => Undefined,
+            [v, .._] => v,
+        }
+    }
+
+    fn execute(code: Code, args: List<Value>) → Eval<Heap, Value> {
+        apply Eval::mk;
+        λ s => match s.heap.extra {
+            None => blocked(s),
+            Some(env) => match code {
+                ReadArg(g) => match Arg::get(g, env) {
+                    Some(Ok(v)) => (Ok(v), s),
+                    _ => blocked(s),
+                },
+                WriteArg(p) => match Arg::put(p, env, received(args)) {
+                    Some((Ok(()), next)) => (Ok(Undefined), replace(s, Some(next))),
+                    _ => blocked(s),
+                },
+            },
+        }
+    }
+
+    fn Client::mount(client: Client, id, table: ℕ, rows: List<Link>) → Runtime<Heap> {
+        let other := client.other with {
+            call = λ f receiver args => match route(rows, f) {
+                None => client.other.call(f, receiver, args),
+                Some(code) => execute(code, args),
+            },
+        };
+        Runtime::mk(id, table, KeyLog::storage, other, client.parent, client.allocate)
+    }
+
+    theorem called_getter(
+        client: Client, id, table: ℕ, rows: List<Link>, p: Link,
+        routed: Routes(rows),
+        mem: Mem(p, rows),
+        s: Heap, env: Arg::Store,
+        scope: s.heap.extra = Some(env),
+        x: Value,
+        ready: Arg::get(p.getter.code, env) = Some(Ok(x)),
+    ): client.mount(id, table, rows).other.call(p.getter_id, Object(table), []).run(s) = (Ok(x), s) {
+        have body: execute(ReadArg(p.getter.code), []).run(s) = (Ok(x), s) := { rw(execute, scope, ready); Refl() };
+        rw(Client::mount, routed(p, mem).left);
+        body
+    }
+
+    theorem called_setter(
+        client: Client, id, table: ℕ, rows: List<Link>, p: Link,
+        routed: Routes(rows),
+        mem: Mem(p, rows),
+        s: Heap, env, next: Arg::Store,
+        scope: s.heap.extra = Some(env),
+        v: Value,
+        ready: Arg::put(p.setter.code, env, v) = Some((Ok(()), next)),
+    ): client.mount(id, table, rows).other.call(Succ(p.getter_id), Object(table), [v]).run(s)
+        = (Ok(Undefined), replace(s, Some(next)))
+    {
+        have body: execute(WriteArg(p.setter.code), [v]).run(s) = (Ok(Undefined), replace(s, Some(next))) := {
+            rw(execute, scope, received, ready);
+            Refl()
+        };
+        rw(Client::mount, routed(p, mem).right);
+        body
+    }
+
+    theorem observed<A>(
+        e: Eval<Heap, A>, s, t: Heap, env, next: Arg::Store, answer: Result<A, Value>,
+        start: s.heap.extra = Some(env),
+        stop: t.heap.extra = Some(next),
+        done: e.run(s) = (answer, t),
+    ): run(e, s) = Some((answer, t)) {
+        rw(run, start, done, stop);
+        Refl()
+    }
+
+    theorem not_ready(
+        s: Heap, bindings: Arg::Store, env: ℕ, x: JSString, mode: BindingMode, v: Value,
+        scope: s.heap.extra = Some(bindings),
+        pending: bindings(env).entries(x) = Some(LocalBinding::mk(mode, None)),
+    ):
+        run(execute(ReadArg(Arg::Getter::mk(x, env)), []), s) = None
+            ∧ run(execute(WriteArg(Arg::Setter::mk(x, env)), [v]), s) = None
+    {
+        have ⟨get, set⟩ := Arg::waiting(bindings, env, x, mode, v, pending);
+        have read: execute(ReadArg(Arg::Getter::mk(x, env)), []).run(s) = blocked(s) :=
+            { rw(execute, scope, get); Refl() };
+        have write: execute(WriteArg(Arg::Setter::mk(x, env)), [v]).run(s) = blocked(s) :=
+            { rw(execute, scope, received, set); Refl() };
+        rw(run, scope, read, write);
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem real_throw(s: Heap, env: Arg::Store, start: s.heap.extra = Some(env)):
+        run(Eval::mk(λ _ => (Err<Value, Value>(Undefined), s)), s) = Some((Err(Undefined), s))
+    {
+        rw(run, start);
+        Refl()
+    }
+}

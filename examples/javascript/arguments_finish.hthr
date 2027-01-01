@@ -1,0 +1,82 @@
+// Length precedes map creation. Only iterator and callee are defined
+// afterwards. Neither can name one of the private decimal keys.
+import self::arguments_start;
+
+namespace Arguments {
+    theorem distinct_callee(d: DecimalFormat, i: ℕ, small: i < 2 ^ 53): JSArray::key_at(d, i) ≠ callee {
+        let policy: NumericText::Policy := λ _ => Truncate;
+        have good := JSArray::safe_names(d, policy, 2 ^ 53, le_refl(2 ^ 53))(i, small);
+        λ h => {
+            have same := JSArray::string_inj(JSArray::spelling(d, i), JSString::ascii("callee"), h);
+            have nan: JSString::ascii("callee").to_number(policy) = JSNumber::nan := Refl();
+            rw(JSArray::Printed, same, nan) in good;
+            JSArray::not_nan(i, good)
+        }
+    }
+
+    theorem reserved(c: Intrinsics, rows: List<Link>):
+        Printed(c, rows) → find(rows, SymbolKey(c.iterator)) = None ∧ find(rows, callee) = None
+    {
+        match rows {
+            [] => λ _ => ⟨Refl(), Refl()⟩,
+            [p, .._] with (ih) => λ info => {
+                have ⟨small, numeric⟩ := info(p, Inl(Refl()));
+                have no: callee ≠ p.key :=
+                    λ eq => distinct_callee(c.digits, p.index, small)(numeric.symm.trans(eq.symm));
+                have diff := Reflects::eq_false(_, PropertyKey.eq_reflects(callee, p.key), no);
+                have ⟨iter, name⟩ := ih(λ t m => info(t, Inr(m)));
+                have symbol: accepts(SymbolKey(c.iterator), p) = false := { rw(accepts, numeric); Refl() };
+                have key: accepts(callee, p) = false := diff;
+                rw(find, symbol, key, iter, name);
+                ⟨Refl(), Refl()⟩
+            },
+        }
+    }
+
+    theorem printed_rows(b: Build, bound: b.xs.len() <= 2 ^ 53): Printed(b.c, b.rows()) {
+        printed(b.c, b.env, b.xs.len(), Succ(b.table()), 0, Names::formals(b.ps), bound)
+    }
+
+    theorem last_two(
+        b: Build, s: Heap,
+        clear: Clear(b.initial(s), b.table()),
+        ready: Open(b.pairs(s), b.id),
+        bound: b.xs.len() <= 2 ^ 53,
+    ): b.finish().run(b.pairs(s)) = (Ok(()), b.result(s)) {
+        let p := iterator(b.c);
+        let t := b.pairs(s).put(b.id, p.key, p.cell);
+        have ⟨symbol, name⟩ := reserved(b.c, b.rows(), printed_rows(b, bound));
+        have no_iter := current_link(b, s, SymbolKey(b.c.iterator), clear);
+        have no_callee := current_link(b, s, callee, clear);
+        rw(symbol) in no_iter;
+        rw(name) in no_callee;
+        have vacant: t.heap.own(b.table(), callee) = None :=
+            elsewhere(b.pairs(s), b.id, b.table(), p, isolated(b).left, callee).trans(no_callee);
+        have more := still_open(b.pairs(s), b.id, p.key, p.cell, ready, Refl());
+        rw(Build::finish, Eval::bind, ordinary_item(b, b.pairs(s), p, ready, no_iter));
+        ordinary_item(b, t, visible(b.func), more, vacant)
+    }
+
+    theorem constructed(
+        b: Build, s: Heap,
+        ready: Open(s, b.id),
+        extensible: s.heap.extensible(b.table()) = true,
+        clear: Clear(s, b.table()),
+        bound: b.xs.len() <= 2 ^ 53,
+    ): b.construct().run(s) = (Ok(()), b.result(s)) {
+        have ⟨start, more⟩ := before(b, s, ready, clear);
+        have ⟨room, blank⟩ := prepared_map(b, s, extensible, clear);
+        have close := last_two(b, s, blank, still_extensible(b, s, more), bound);
+        have finish: install(b.table(), b.rows().rev()).bind(λ _ => b.finish()).run(b.initial(s)) =
+            (Ok(()), b.result(s)) := { rw(Eval::bind, populated(b, s, room)); close };
+        rw(Build::construct, Eval::bind, start);
+        finish
+    }
+
+    theorem bindings_unchanged(b: Build, s: Heap): b.result(s).heap.extra = s.heap.extra {
+        have a := unaffected(prefix(b), b.id, s);
+        have m := unaffected(b.rows().rev().map(seal), b.table(), b.initial(s));
+        have z := unaffected([iterator(b.c), visible(b.func)], b.id, b.pairs(s));
+        z.right.trans(m.right).trans(a.right)
+    }
+}

@@ -1,0 +1,92 @@
+// Private accessor identities are allocated in pairs. The formula for
+// a saved binding must use the pair actually installed for that key.
+import self::arguments_define;
+
+namespace Arguments {
+    inductive Code {
+        ReadArg(code: Arg::Getter),
+        WriteArg(code: Arg::Setter),
+    }
+
+    fn route(rows: List<Link>, id: ℕ) → Option<Code> {
+        match rows {
+            [] => None,
+            [row, .._] with (rest) => if id == row.getter_id {
+                Some(ReadArg(row.getter.code))
+            } else if id == Succ(row.getter_id) {
+                Some(WriteArg(row.setter.code))
+            } else {
+                rest
+            },
+        }
+    }
+
+    fn Routes(rows: List<Link>) → Sort {
+        ∀ p ∈ rows, route(rows, p.getter_id) = Some(ReadArg(p.getter.code))
+            ∧ route(rows, Succ(p.getter_id)) = Some(WriteArg(p.setter.code))
+    }
+
+    theorem older(rows: List<Link>, p: Link, n: ℕ, low: n < p.getter_id): route([p, ..rows], n) = route(rows, n) {
+        have first := Reflects::eq_false(_, same_reflects(n, p.getter_id), by omega);
+        have second := Reflects::eq_false(_, same_reflects(n, Succ(p.getter_id)), by omega);
+        rw(route, first, second);
+        Refl()
+    }
+
+    theorem add_pair(
+        rows: List<Link>, p: Link,
+        ok: Routes(rows),
+        reserved: ∀ t ∈ rows, Succ(t.getter_id) < p.getter_id,
+    ): Routes([p, ..rows]) {
+        λ t m => match m {
+            Inl(eq) => {
+                have a := Reflects::eq_true(_, same_reflects(p.getter_id, p.getter_id), Refl());
+                have b := Reflects::eq_false(_, same_reflects(Succ(p.getter_id), p.getter_id), by omega);
+                have c := Reflects::eq_true(_, same_reflects(Succ(p.getter_id), Succ(p.getter_id)), Refl());
+                rw(eq, route, a, b, c);
+                ⟨Refl(), Refl()⟩
+            },
+            Inr(old) => {
+                have hi := reserved(t, old);
+                rw(older(rows, p, t.getter_id, by omega), older(rows, p, Succ(t.getter_id), hi));
+                ok(t, old)
+            },
+        }
+    }
+
+    theorem routed(
+        c: Intrinsics, env, len, first: ℕ, names: List<JSString>,
+    ): ∀ i: ℕ, Routes(scan(c, env, len, first, names, i).links) {
+        match names {
+            [] => λ _ _ mem => false_elim(mem),
+            [x, ..tail] with (ih) => λ i => {
+                let later := scan(c, env, len, first, tail, Succ(i));
+                have ok := ih(Succ(i));
+                have range := fits(c, env, len, first, tail, Succ(i));
+                rw(scan, visit);
+                match Lexical::includes(later.seen, x) {
+                    true => ok,
+                    false => if h: i < len {
+                        apply add_pair(later.links, pair(c, env, later.next, i, x), ok);
+                        λ p m => range.right(p, m).right.right.right.left
+                    } else {
+                        ok
+                    },
+                }
+            },
+        }
+    }
+
+    theorem selected(rows: List<Link>, k: PropertyKey, p: Link): find(rows, k) = Some(p) → Mem(p, rows) {
+        match rows {
+            [] => λ no => false_elim(Option::none_ne_some(no)),
+            [head, .._] with (ih) => {
+                rw(find);
+                match accepts(k, head) {
+                    true => λ eq => Inl(Option::some_inj(eq).symm),
+                    false => λ eq => Inr(ih(eq)),
+                }
+            },
+        }
+    }
+}

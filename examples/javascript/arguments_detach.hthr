@@ -1,0 +1,74 @@
+// Once the link is gone, replacing the entire environment store
+// cannot change which value a subsequent data read will observe.
+import self::arguments_lock;
+
+namespace Arguments {
+    theorem self_lookup<S>(rt: Runtime<S>, k: PropertyKey): rt.dispatch(rt.own, rt.define).own(rt.id, k) = rt.own(k) {
+        have same := Reflects::eq_true(_, same_reflects(rt.id, rt.id), Refl());
+        rw(Runtime::dispatch, same);
+        Refl()
+    }
+
+    theorem data_read<S>(
+        rt: Runtime<S>, k: PropertyKey, s: S, receiver, x: Value, w, e, c: Bool,
+        plain: Backed(rt, k, s, None),
+        stored: rt.store.slots.lookup(rt.id, k, s) = Some(DataProperty(x, w, e, c)),
+    ): rt.get(k, receiver).run(s) = (Ok(x), s) {
+        rw(ordinary_read(rt, k, s, receiver, plain), Ordinary::get, self_lookup(rt, k), Eval::bind,
+            own(rt, k, s, None, plain), stored);
+        Refl()
+    }
+
+    fn Fixed(a: Alias, t: Heap, v: Value, e, c: Bool) → Sort {
+        t.heap.own(a.table, a.key) = None ∧ t.heap.own(a.id, a.key) = Some(DataProperty(v, false, e, c))
+    }
+
+    theorem permanent(
+        a: Alias, t: Heap, v: Value, e, c: Bool,
+        fixed: Fixed(a, t, v, e, c),
+        env: Arg::Store, receiver: Value,
+    ): run(a.runtime().get(a.key, receiver), replace(t, Some(env))) = Some((Ok(v), replace(t, Some(env)))) {
+        let s := replace(t, Some(env));
+        have ready: s.heap.extra = Some(env) := Refl();
+        apply observed(_, s, s, env, env, Ok(v), ready, ready);
+        data_read(a.runtime(), a.key, s, receiver, v, false, e, c, fixed.left, fixed.right)
+    }
+
+    theorem latest(
+        a: Alias, s: Heap, env: Arg::Store, stale, x: Value, e, c: Bool,
+        ok: Original(a),
+        live: Live(a, s, env, x),
+        slot: Holds(a, s, stale, e, c),
+    ): ∃ t: Heap, run(a.runtime().define(a.key, freeze), s) = Some((Ok(true), t))
+        ∧ t.heap.extra = Some(env)
+        ∧ Fixed(a, t, x, e, c)
+    {
+        let u := a.record(s, x, Some(false), e, c);
+        let t := a.forget(u);
+        have ⟨cut, keep⟩ := severed(a, u, ok);
+        have now := snapshot(a, s, env, stale, x, e, c, ok, live, slot);
+        have scope := live.right.left;
+        have finish := observed(a.runtime().define(a.key, freeze), s, t, env, env, Ok(true), scope, scope, now);
+        ⟨t, finish, scope, cut, keep.trans(s.heap.installed(a.id, a.key, DataProperty(x, false, e, c)))⟩
+    }
+
+    theorem override_value(
+        a: Alias, s: Heap, env: Arg::Store, stale, x, v: Value, e, c: Bool,
+        ok: Original(a),
+        live: Live(a, s, env, x),
+        slot: Holds(a, s, stale, e, c),
+    ): ∃ t: Heap, run(a.runtime().define(a.key, edit(v, Some(false))), s) = Some((Ok(true), t))
+        ∧ t.heap.extra = Some(a.changed(env, v))
+        ∧ Arg::Holds(a.changed(env, v), a.env, a.name, false, v)
+        ∧ Fixed(a, t, v, e, c)
+    {
+        let u := a.write(a.record(s, v, Some(false), e, c), env, v);
+        let t := a.forget(u);
+        have ⟨cut, keep⟩ := severed(a, u, ok);
+        have now := supplied_value(a, s, env, stale, x, v, Some(false), e, c, ok, live, slot);
+        have finish := observed(a.runtime().define(a.key, edit(v, Some(false))), s, t, env, a.changed(env, v), Ok(true),
+            live.right.left, Refl(), now);
+        ⟨t, finish, Refl(), Arg::stored(env, a.env, a.name, false, v), cut,
+            keep.trans(s.heap.installed(a.id, a.key, DataProperty(v, false, e, c)))⟩
+    }
+}

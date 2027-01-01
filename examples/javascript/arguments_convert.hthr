@@ -1,0 +1,68 @@
+// Replacing an index with public accessors severs the private pair.
+// It must not invoke the public getter or setter during definition.
+import self::arguments_delete;
+
+namespace Arguments {
+    fn methods(g, p: Option<ℕ>) → PropertyDescriptor {
+        PropertyDescriptor::mk(GetterField(g, Some(p)), None, None)
+    }
+
+    theorem conversion(
+        a: Alias, s: Heap, stale, x: Value, e, c: Bool, g, p: Option<ℕ>,
+        slot: Holds(a, s, stale, e, c),
+    ): proposed(a.runtime(), a.key, prepared(methods(g, p), Some(x)), s, Some(x))
+        = if c { Install(AccessorProperty(g, p, e, true)) } else { Refuse }
+    {
+        have raw: a.runtime().store.slots.lookup(a.runtime().id, a.key, s) = Some(DataProperty(stale, true, e, c)) :=
+            slot;
+        rw(proposed, raw);
+        match c {
+            _ => Refl(),
+        }
+    }
+
+    theorem replace_pair(
+        a: Alias, s: Heap, env: Arg::Store, stale, x: Value, e: Bool, g, p: Option<ℕ>,
+        ok: Original(a),
+        live: Live(a, s, env, x),
+        slot: Holds(a, s, stale, e, true),
+    ): ∃ t: Heap, run(a.runtime().define(a.key, methods(g, p)), s) = Some((Ok(true), t))
+        ∧ t.heap.extra = Some(env)
+        ∧ Backed(a.runtime(), a.key, t, None)
+        ∧ t.heap.own(a.id, a.key) = Some(AccessorProperty(g, p, e, true))
+    {
+        let item := AccessorProperty(g, p, e, true);
+        let u := s.put(a.id, a.key, item);
+        let t := a.forget(u);
+        have start :=
+            success(a, s, env, x, methods(g, p), item, ok, live, conversion(a, s, stale, x, e, true, g, p, slot));
+        have cut := cut_map(a, u, env, x, public_edit(a, s, env, x, item, ok, live));
+        have end := start.trans(finishing(a, u, t, methods(g, p), cut));
+        have scope := live.right.left;
+        have ⟨gone, keep⟩ := severed(a, u, ok);
+        ⟨t, observed(a.runtime().define(a.key, methods(g, p)), s, t, env, env, Ok(true), scope, scope, end),
+            scope, gone, keep.trans(s.heap.installed(a.id, a.key, item))⟩
+    }
+
+    theorem locked_pair(
+        a: Alias, s: Heap, env: Arg::Store, stale, x: Value, e: Bool, g, p: Option<ℕ>,
+        ok: Original(a),
+        live: Live(a, s, env, x),
+        slot: Holds(a, s, stale, e, false),
+    ): run(a.runtime().define(a.key, methods(g, p)), s) = Some((Ok(false), s)) {
+        have failed := refused(a.runtime(), a.key, methods(g, p), s, Some(x),
+            readable(a, s, env, x, ok, live), conversion(a, s, stale, x, e, false, g, p, slot));
+        have scope := live.right.left;
+        observed(a.runtime().define(a.key, methods(g, p)), s, s, env, env, Ok(false), scope, scope, failed)
+    }
+
+    theorem public_getter<S>(
+        rt: Runtime<S>, k: PropertyKey, s: S, r: Value, g: ℕ, p: Option<ℕ>, e, c: Bool,
+        gone: Backed(rt, k, s, None),
+        stored: rt.store.slots.lookup(rt.id, k, s) = Some(AccessorProperty(Some(g), p, e, c)),
+    ): rt.get(k, r).run(s) = rt.other.call(g, r, []).run(s) {
+        rw(ordinary_read(rt, k, s, r, gone), Ordinary::get, self_lookup(rt, k), Eval::bind,
+            own(rt, k, s, None, gone), stored);
+        Refl()
+    }
+}

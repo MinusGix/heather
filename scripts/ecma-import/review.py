@@ -43,6 +43,7 @@ import function_emit
 import function_model
 import declarative
 import block_model
+import arguments_methods
 import arguments_model
 import arguments_schema
 import builtin_model
@@ -296,6 +297,7 @@ import block_instantiation;
 import function_creation;
 import builtin_creation;
 import arguments_creation;
+import arguments_methods;
 import promotion;
 import super_access;
 import conversions;
@@ -548,6 +550,9 @@ import references;"""]
             rule = resolved
         if rule.clause == PROMOTE:
             parts.append(promotion_model.compare(rule))
+            continue
+        if rule.clause in arguments_schema.INTERNAL:
+            parts.append(arguments_methods.compare(rule, earlier=digest == ES2025))
             continue
         if rule.clause in arguments_schema.HEADERS:
             parts.append(arguments_model.compare(rule))

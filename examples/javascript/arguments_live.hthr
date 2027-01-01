@@ -1,0 +1,104 @@
+// A position reached through its installed public property key.
+// Static facts concern the original allocation. A deletion invalidates
+// the cell premise even though the captured functions still exist.
+import self::arguments_invoke;
+
+namespace Arguments {
+    struct Alias {
+        client: Client,
+        id: ℕ,
+        table: ℕ,
+        rows: List<Link>,
+        key: PropertyKey,
+        link: Link,
+        env: ℕ,
+        name: JSString,
+    }
+
+    fn Alias::runtime(a: Alias) → Runtime<Heap> { a.client.mount(a.id, a.table, a.rows) }
+
+    fn Original(a: Alias) → Sort {
+        a.table ≠ a.id
+            ∧ Routes(a.rows)
+            ∧ Mem(a.link, a.rows)
+            ∧ a.link.getter.code = Arg::Getter::mk(a.name, a.env)
+            ∧ a.link.setter.code = Arg::Setter::mk(a.name, a.env)
+    }
+
+    fn cell(a: Alias) → OwnProperty {
+        AccessorProperty(Some(a.link.getter_id), Some(Succ(a.link.getter_id)), false, true)
+    }
+
+    fn Live(a: Alias, s: Heap, env: Arg::Store, x: Value) → Sort {
+        s.heap.own(a.table, a.key) = Some(cell(a))
+            ∧ s.heap.extra = Some(env)
+            ∧ Arg::Holds(env, a.env, a.name, false, x)
+    }
+
+    fn Alias::changed(a: Alias, env: Arg::Store, v: Value) → Arg::Store {
+        Arg::changed(env, a.env, a.name, false, v)
+    }
+
+    fn Alias::write(a: Alias, s: Heap, env: Arg::Store, v: Value) → Heap {
+        replace(s, Some(a.changed(env, v)))
+    }
+
+    theorem readable(
+        a: Alias, s: Heap, env: Arg::Store, x: Value,
+        ok: Original(a),
+        live: Live(a, s, env, x),
+    ): Backed(a.runtime(), a.key, s, Some(x)) {
+        have ⟨_, routes, used, getter, _⟩ := ok;
+        have ⟨here, scope, holds⟩ := live;
+        apply backing(a.runtime(), a.key, s, a.link.getter_id, Succ(a.link.getter_id), x, here);
+        apply called_getter(a.client, a.id, a.table, a.rows, a.link, routes, used, s, env, scope, x);
+        rw(getter);
+        Arg::read(env, a.env, a.name, false, x, holds)
+    }
+
+    theorem writable(a: Alias, s: Heap, env: Arg::Store, x, v: Value, ok: Original(a), live: Live(a, s, env, x)):
+        a.runtime().access().set_object(a.table, a.key, v, false).run(s) = (Ok(()), a.write(s, env, v))
+    {
+        have ⟨_, routes, used, _, setter⟩ := ok;
+        have ⟨here, scope, holds⟩ := live;
+        apply write_map(a.runtime(), a.key, s, a.write(s, env, v), a.link.getter_id, Succ(a.link.getter_id),
+            v, Undefined, here);
+        apply called_setter(a.client, a.id, a.table, a.rows, a.link, routes, used, s, env, a.changed(env, v), scope, v);
+        rw(setter);
+        Arg::write(env, a.env, a.name, false, x, v, holds)
+    }
+
+    theorem updated(
+        a: Alias, s: Heap, env: Arg::Store, x, v: Value,
+        live: Live(a, s, env, x),
+    ): Live(a, a.write(s, env, v), a.changed(env, v), v) {
+        ⟨live.left, Refl(), Arg::stored(env, a.env, a.name, false, v)⟩
+    }
+
+    theorem public_edit(
+        a: Alias, s: Heap, env: Arg::Store, x: Value, p: OwnProperty,
+        ok: Original(a),
+        live: Live(a, s, env, x),
+    ): Live(a, s.put(a.id, a.key, p), env, x) {
+        have different := Reflects::eq_false(_, same_reflects(a.table, a.id), ok.left);
+        have unchanged := s.heap.frame(a.id, a.key, p, a.table, a.key, by rw(different));
+        ⟨unchanged.trans(live.left), live.right⟩
+    }
+
+    theorem public_erase(
+        a: Alias, s: Heap, env: Arg::Store, x: Value,
+        ok: Original(a),
+        live: Live(a, s, env, x),
+    ): Live(a, s.remove(a.id, a.key), env, x) {
+        have different := Reflects::eq_false(_, same_reflects(a.table, a.id), ok.left);
+        have unchanged := s.heap.remove_frame(a.id, a.key, a.table, a.key, by rw(different));
+        ⟨unchanged.trans(live.left), live.right⟩
+    }
+
+    theorem unlinked(
+        a: Alias, s: Heap, env: Arg::Store, x: Value,
+        live: Live(a, s, env, x),
+    ): a.runtime().unlink(a.key).run(s) = (Ok(true), s.remove(a.table, a.key)) {
+        discard(a.runtime(), a.key, s, a.link.getter_id, Succ(a.link.getter_id), live.left)
+    }
+}

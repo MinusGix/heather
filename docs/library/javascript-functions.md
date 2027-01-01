@@ -956,14 +956,83 @@ object identities per link.
 
 The [ordinary storage proof](../../examples/javascript/arguments_store.hthr)
 allows a repeated key while the previous property remains configurable.
-The creation proofs explain the initial links and their behaviour at the
-private map. To derive a whole JavaScript call one still needs function
-declaration instantiation, the public exotic methods and evaluation of
-the body.
+[`Arguments::constructed`](../../examples/javascript/arguments_finish.hthr)
+executes the index and header writes through the arguments exotic
+methods, installs the private pairs, then defines the iterator and callee.
+The table is empty during the first loop. Neither final key can be an
+installed decimal name. The action succeeds with the bindings untouched,
+even before parameter initialization.
 
 ```sh
 scripts/ecma-import/translate.py --show CreateMappedArgumentsObject
 scripts/ecma-import/translate.py --uses MakeArgSetter
+```
+
+### When does an index stop following the parameter?
+
+```js
+function cut(x, edit) {
+    x = 11
+    Object.defineProperty(arguments, "0", edit)
+    const during = x
+    x = 12
+    return [during, x, arguments[0]]
+}
+cut(7, {writable: false})             // [11, 12, 11]
+cut(7, {value: 23, writable: false})  // [23, 12, 23]
+```
+
+The stored public cell can still contain `7`. The live binding already
+contains `11`. Reading the public descriptor uses the live value. With
+only `writable: false`, the [definition method](../../examples/javascript/arguments_methods.hthr)
+copies the request and supplies `11` **in the copy**. It sends that
+copy to `OrdinaryDefineOwnProperty`. After success it inspects the
+original request, which has no value to pass to the setter. With
+`value: 23`, the setter updates the parameter before the private link
+is removed. No further assignment to `x` changes this property.
+
+[`Arguments::read_at` and `lock_at`](../../examples/javascript/arguments_behavior.hthr)
+start from the simple parameter syntax, the supplied values and a
+fresh extensible private map. The public object must be extensible
+with only configurable existing properties. The proofs use the same
+2⁵³ bound as the decimal lookup lemma. Supply an environment with
+the parameter initialized and mutable at the time of use.
+
+- `read_at` selects between the original argument and the current
+  binding according to later occurrences of that name. It covers any
+  receiver. `first_of_two` needs no assumption on the binding.
+- `lock_at` follows a supplied last occurrence through definition
+  and proves that later reads keep returning the snapshot under
+  **any** change to the binding store, with the property heap held fixed.
+  [`override_value`](../../examples/javascript/arguments_detach.hthr)
+  covers an explicit value and proves both the final property and the
+  changed parameter binding.
+- [`assigned`](../../examples/javascript/arguments_set.hthr) follows a
+  direct assignment through `OrdinarySet`, which calls the receiver's
+  own definition method. Both writes of the parameter agree. With a
+  different receiver `different_receiver` delegates to `OrdinarySet`
+  immediately. That receiver can itself run code.
+- [`deleted` and `kept`](../../examples/javascript/arguments_delete.hthr)
+  show why the public deletion must succeed first. An unsuccessful
+  deletion leaves both cells intact. After success a new definition
+  at the same key uses ordinary storage. [`replace_pair`](../../examples/javascript/arguments_convert.hthr)
+  removes the link on conversion to a public accessor. The new getter
+  first runs on a later read.
+
+The [dispatch proof](../../examples/javascript/arguments_route.hthr)
+identifies the private functions by their allocated IDs. The [interpreter](../../examples/javascript/arguments_invoke.hthr)
+runs them on the binding store. `Arguments::run` distinguishes an
+unmet assertion (`None`) from a JavaScript exception, including
+`throw undefined`. Theorems about successful methods discharge these
+assertions. Allocation takes a fresh range of IDs. Prototype actions,
+public callbacks and foreign receiver methods are parameters. These
+results do not yet execute the entire source function. Selecting the
+arguments object, initializing the bindings and running the body belong
+to function instantiation and evaluation.
+
+```sh
+scripts/ecma-import/translate.py --show 'ArgumentsExoticObject.[[DefineOwnProperty]]'
+scripts/ecma-import/translate.py --uses HasOwnProperty
 ```
 
 ### What does the built-in factory promise?

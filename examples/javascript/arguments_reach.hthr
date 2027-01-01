@@ -1,0 +1,90 @@
+// The allocation and live-access proofs meet at a concrete argument
+// position. Parameters can be initialized after the object is created.
+import self::arguments_indices;
+
+namespace Arguments {
+    fn Room(b: Build, s: Heap) → Sort {
+        Open(s, b.id) ∧ s.heap.extensible(b.table()) = true ∧ Clear(s, b.table()) ∧ b.xs.len() <= 2 ^ 53
+    }
+
+    fn Build::index(b: Build, j: ℕ) → PropertyKey { JSArray::key_at(b.c.digits, j) }
+
+    fn Build::entry(b: Build, j: ℕ, x: JSString, tail: List<JSString>) → Link {
+        let later := scan(b.c, b.env, b.xs.len(), Succ(b.table()), tail, Succ(j));
+        pair(b.c, b.env, later.next, j, x)
+    }
+
+    fn Build::target(b: Build, j: ℕ, x: JSString, tail: List<JSString>) → Alias {
+        b.alias(b.index(j), b.entry(j, x, tail), x)
+    }
+
+    fn Build::initialized(b: Build, s: Heap, env: Arg::Store) → Heap { replace(b.result(s), Some(env)) }
+
+    theorem built(
+        b: Build, s: Heap, before: Arg::Store,
+        room: Room(b, s),
+        ready: s.heap.extra = Some(before),
+    ): run(b.construct(), s) = Some((Ok(()), b.result(s))) {
+        have ⟨open, extensible, clear, bound⟩ := room;
+        observed(b.construct(), s, b.result(s), before, before, Ok(()), ready, bindings_unchanged(b, s).trans(ready),
+            constructed(b, s, open, extensible, clear, bound))
+    }
+
+    theorem located(
+        b: Build, front, tail: List<JSString>, x: JSString,
+        names: Names::formals(b.ps) = front ++ [x, ..tail],
+        low: front.len() < b.xs.len(),
+        bound: b.xs.len() <= 2 ^ 53,
+    ): find(b.rows(), b.index(front.len())) =
+        if Lexical::includes(tail, x) { None } else { Some(b.entry(front.len(), x, tail)) }
+    {
+        let j := front.len();
+        have through: find(b.rows(), b.index(j)) = row(b.product(), j) :=
+            indexed(b.c, b.rows(), j, lt_of_lt_of_le(low, bound), printed_rows(b, bound));
+        have choice := exact(b.c, b.id, b.func, b.env, b.ps, b.xs, b.simple, front, tail, x, names);
+        have form: row(b.product(), j) = if Lexical::includes(tail, x) {
+            None
+        } else {
+            if j < b.xs.len() { Some(b.entry(j, x, tail)) } else { None }
+        } := choice;
+        rw(through, form);
+        match Lexical::includes(tail, x) {
+            true => Refl(),
+            false => if h: j < b.xs.len() { Refl() } else { false_elim(h(low)) },
+        }
+    }
+
+    theorem installed_row(b: Build, s: Heap, k: PropertyKey, room: Room(b, s)):
+        b.result(s).heap.own(b.table(), k) = find(b.rows(), k).map(Link::cell)
+    {
+        have ⟨_, ext, clear, _⟩ := room;
+        preserved_link(b, s, k, prepared_map(b, s, ext, clear).right)
+    }
+
+    theorem connected(
+        b: Build, s: Heap, env: Arg::Store, front, tail: List<JSString>, x: JSString, current: Value,
+        names: Names::formals(b.ps) = front ++ [x, ..tail],
+        low: front.len() < b.xs.len(),
+        last: ¬Mem(x, tail),
+        room: Room(b, s),
+        ready: Arg::Holds(env, b.env, x, false, current),
+    ): Original(b.target(front.len(), x, tail))
+        ∧ Live(b.target(front.len(), x, tail), b.initialized(s, env), env, current)
+        ∧ ∃ v: Value, b.xs.get(front.len()) = Some(v)
+            ∧ Holds(b.target(front.len(), x, tail), b.initialized(s, env), v, true, true)
+    {
+        let j := front.len();
+        let k := b.index(j);
+        let p := b.entry(j, x, tail);
+        have bound := room.right.right.right;
+        have no := Bool::eq_false_of_not_true(λ yes => last(Lexical::membership(tail, x).mp(yes)));
+        have found: find(b.rows(), k) = Some(p) :=
+            { rw(located(b, front, tail, x, names, low, bound), no); Refl() };
+        have actual := installed_row(b, s, k, room);
+        rw(found) in actual;
+        have routes := routed(b.c, b.env, b.xs.len(), Succ(b.table()), Names::formals(b.ps), 0);
+        have ⟨v, given, here⟩ := supplied(b, s, j, low, bound);
+        ⟨⟨isolated(b).left, routes, selected(b.rows(), k, p, found), Refl(), Refl()⟩,
+            ⟨actual, Refl(), ready⟩, v, given, here⟩
+    }
+}

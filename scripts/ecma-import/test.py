@@ -35,6 +35,8 @@ import promotion_tree
 from source import PROMOTION, IS_CTOR, PROMOTE
 import closure_model
 import builtin_model
+import arguments_method_tree
+import arguments_methods
 import arguments_model
 import arguments_schema
 import arguments_tree
@@ -42,7 +44,7 @@ import builtin_schema
 import builtin_tree
 import closure_schema
 import closure_tree
-from source import ARGUMENT_OBJECTS, BUILTINS, CLOSURES, FUNCTION_TABLE, rows
+from source import ARGUMENT_METHODS, ARGUMENT_OBJECTS, BUILTINS, CLOSURES, FUNCTION_TABLE, rows
 import block_model
 import block_tree
 import declarative_tree
@@ -551,7 +553,7 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
@@ -572,7 +574,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 637)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 642)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -636,8 +638,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (651, 2759))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (638, 2700, 110))
+        self.assertEqual((full["blocks"], full["steps"]), (656, 2805))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (643, 2746, 113))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1468,6 +1470,119 @@ class SourceMap(unittest.TestCase):
             changed = json.loads(raw.replace(old, wrong, 1))
             with self.assertRaises(ValueError):
                 promotion_tree.witness(r, changed, [assertion])
+
+    def test_arguments_internal_calls_and_assertions(self):
+        rules = [r for r in self.rules if r.clause in arguments_schema.INTERNAL]
+        self.assertEqual([len(r.steps) for r in rules], [7, 19, 5, 9, 6])
+        self.assertEqual({destination(r) for r in rules}, {ARGUMENT_METHODS})
+        self.assertEqual([r.name for r in rules],
+                         [f"ArgumentsExoticObject.[[{name}]]" for name in arguments_schema.METHODS])
+        verify({ARGUMENT_METHODS: self.generated[ARGUMENT_METHODS]})
+        for rule, count in zip(rules, (2, 6, 2, 2, 2)):
+            self.assertEqual(self.interfaces[rule.name].receiver, "Arguments")
+            sites = [c for _, calls in check_rule(rule, self.interfaces).values() for _, c in calls]
+            normal = [c for c in sites if c["marker"] == "!"]
+            self.assertEqual(len(normal), count)
+            for c in normal:
+                self.assertTrue(c["normal_from"])
+                self.assertEqual(c["normal"], arguments_methods.NORMAL[c["name"]])
+                if c["name"] == "Set":
+                    expected = (7, 2, 1, 1) if rule.clause == arguments_schema.DEFINE else (3, 1)
+                    self.assertEqual(c["normal_from"][-1], expected)
+                if c["name"] == "[[Delete]]":
+                    self.assertEqual(c["receiver"]["text"], "_map_")
+            for i in range(len(rule.steps)):
+                with self.subTest(method=rule.name, missing=i + 1), self.assertRaises(ValueError):
+                    emit(replace(rule, steps=rule.steps[:i] + rule.steps[i + 1:]))
+        for before, after in (("an arguments exotic object _args_", "an ordinary object _args_"),
+                              ("an arguments exotic object _args_", "an arguments exotic object _P_")):
+            with self.assertRaises(ValueError):
+                read_algorithms(SNAPSHOT.replace(before, after), headers=arguments_schema.INTERNAL, productions={})
+
+    def test_arguments_method_dispatch_and_copy(self):
+        own, define, get, put, delete = [r for r in self.rules if r.clause in arguments_schema.INTERNAL]
+
+        def change(rule, i, old, new):
+            steps = list(rule.steps)
+            self.assertIn(old, steps[i - 1])
+            steps[i - 1] = steps[i - 1].replace(old, new)
+            return replace(rule, steps=tuple(steps))
+
+        for r, i, old, bad in (
+            (own, 1, "_args_", "_map_"), (own, 2, "*undefined*", "*null*"), (own, 3, "ParameterMap", "Prototype"),
+            (own, 4, "! HasOwnProperty", "? HasOwnProperty"), (own, 6, "[[Value]]", "[[Get]]"),
+            (own, 6, "_map_", "_args_"), (own, 7, "_desc_", "_isMapped_"),
+            (define, 2, "_map_", "_args_"), (define, 3, "_Desc_", "_args_"),
+            (define, 4, " and ", " or "), (define, 5, "does not have", "has"),
+            (define, 6, "a copy of ", ""), (define, 7, "_newArgDesc_", "_Desc_"),
+            (define, 8, "_newArgDesc_", "_Desc_"), (define, 9, "_allowed_", "_isMapped_"),
+            (define, 11, "_Desc_", "_newArgDesc_"), (define, 12, "_map_", "_args_"),
+            (define, 14, "_Desc_", "_newArgDesc_"), (define, 15, "writable", "configurable"),
+            (define, 16, "_Desc_", "_newArgDesc_"), (define, 17, " and ", " or "),
+            (define, 18, "! ", "? "), (get, 1, "_args_", "_Receiver_"),
+            (get, 3, "_Receiver_", "_args_"), (get, 4, "_map_", "_args_"), (get, 5, "! ", "? "),
+            (put, 1, "_Receiver_", "_V_"), (put, 2, "*false*", "*true*"), (put, 4, "_args_", "_Receiver_"),
+            (put, 5, "_isMapped_", "_other_"), (put, 8, "_V_", "_Receiver_"), (put, 9, "? ", "! "),
+            (delete, 3, "_args_", "_map_"), (delete, 4, " and ", " or "), (delete, 5, "_map_", "_args_"),
+            (delete, 6, "_result_", "_isMapped_"),
+        ):
+            with self.subTest(method=r.name, step=i):
+                wrong = change(r, i, old, bad)
+                with self.assertRaises(ValueError):
+                    emit(wrong)
+                with self.assertRaises(ValueError):
+                    check_rule(wrong, self.interfaces)
+        for r, i, before, after, text in (
+            (define, 5, "*false*", "*true*", "d.writable() == Some(true)"),
+            (define, 16, "*false*", "*true*", "v, true)"),
+            (define, 17, "*false*", "*true*", "if d.writable() == Some(true)"),
+            (put, 8, "*false*", "*true*", "v, true)"),
+        ):
+            self.assertIn(text, arguments_methods.read(change(r, i, before, after)).code)
+        renamed = SNAPSHOT
+        for name in ("P", "args", "Receiver", "isMapped", "newArgDesc", "map", "Desc", "desc", "V"):
+            renamed = renamed.replace(f"_{name}_", f"_new{name}_")
+        for rule in read_algorithms(renamed, headers=arguments_schema.INTERNAL, productions={}):
+            self.assertEqual(emit(rule), emit(self.named[rule.name]))
+            check_rule(rule, self.interfaces)
+
+        old = replace(get, steps=(*get.steps[:2], "1. If _isMapped_ is *false*, then",
+                                  "  1. Return ? OrdinaryGet(_args_, _P_, _Receiver_).", "1. Else,",
+                                  "  " + get.steps[3], "  " + get.steps[4]))
+        self.assertEqual(arguments_methods.compare(get), arguments_methods.compare(old, earlier=True))
+        with self.assertRaises(ValueError):
+            emit(old)
+        with self.assertRaises(ValueError):
+            arguments_methods.read(get, earlier=True)
+
+    def test_arguments_method_tree_distinguishes_the_map_receiver(self):
+        tree = arguments_method_tree
+        rule = self.named["ArgumentsExoticObject.[[Get]]"]
+        table, obj, k, r, hit = [declarative_tree.var(x) for x in ("t", "args", "P", "Receiver", "present")]
+        ref, field, op = declarative_tree.ref, declarative_tree.field, closure_tree.op
+        text = "_t_ contains a formal parameter mapping for _P_"
+        steps = [
+            {"LetStep": {"variable": table, "expr": ref(field(obj, "ParameterMap"))}},
+            {"LetStep": {"variable": hit, "expr": tree.normal(op("HasOwnProperty", ref(table), ref(k)))}},
+            {"IfStep": {"cond": tree.test(ref(hit), tree.NO), "elseStep": None, "thenStep": {"ReturnStep": {
+                "expr": tree.thrown("OrdinaryGet", ref(obj), ref(k), ref(r))}}}},
+            {"AssertStep": {"cond": {"ExpressionCondition": {"expr": {"YetExpression": {"str": text, "block": None}}}}}},
+            {"ReturnStep": {"expr": tree.normal(op("Get", ref(table), ref(k)))}},
+        ]
+        body = {"BlockStep": {"block": {"StepBlock": {"steps": [
+            {"SubStep": {"step": step, "directive": None}} for step in steps]}}}}
+        self.assertIn("esmeta_arguments_get", tree.witness(rule, body, [text]))
+        parsed = scan(body)
+        audit(rule, parsed, {})
+        parsed.assertions -= 1
+        with self.assertRaises(ValueError):
+            audit(rule, parsed, {})
+        for before, after in (("ParameterMap", "Prototype"), ("Receiver", "args"), ("FalseLiteral", "TrueLiteral"),
+                              ('"t"', '"args"'), ('"check": false', '"check": true'), ("_P_", "_Receiver_")):
+            raw = json.dumps(body)
+            self.assertIn(before, raw)
+            with self.assertRaises(ValueError):
+                tree.witness(rule, json.loads(raw.replace(before, after)), [text])
 
     def test_arguments_allocations_and_definition_origins(self):
         rules = [r for r in self.rules if r.clause in arguments_schema.HEADERS]
@@ -6034,8 +6149,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 637, "steps": 2700, "tests": 796, "assertions": 110, "calls": 1096,
-            "propagate": 434, "normal": 72, "refinements": 125, "from_assertions": 8, "suppressed": 4,
+            "rules": 642, "steps": 2746, "tests": 812, "assertions": 113, "calls": 1117,
+            "propagate": 437, "normal": 86, "refinements": 125, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -11378,6 +11493,24 @@ class Check(unittest.TestCase):
         ):
             with self.subTest(change=old):
                 self.reject_mutation(PROMOTION, old, wrong, "promotion_laws.hthr")
+
+    def test_arguments_proofs_require_live_lookups_and_successful_cuts(self):
+        for old, wrong, law in (
+            ("own(rt.id, k);", "own(rt.table, k);", "arguments_visible"),
+            ("ValueOnly(v).describe().amend(p)", "p", "arguments_visible"),
+            ("! d.value().is_some()", "d.value().is_some()", "arguments_define"),
+            ("rt.check(rt.own)", "rt.store.ops()", "arguments_define"),
+            ("if ! allowed", "if allowed", "arguments_define"),
+            ("rt.after(k, d)", "rt.after(k, request)", "arguments_define"),
+            ("if d.is_accessor()", "if d.is_data()", "arguments_after"),
+            ("if d.writable() == Some(false)", "if d.writable() == Some(true)", "arguments_after"),
+            (".get(rt.id, k, receiver,", ".get(rt.id, k, Object(rt.id),", "arguments_visible"),
+            ("! Object(rt.id).same_value(receiver)", "Object(rt.id).same_value(receiver)", "arguments_set"),
+            (".set(rt.id, k, v, receiver,", ".set(rt.id, k, v, Object(rt.id),", "arguments_set"),
+            ("if ok && hit", "if ok || hit", "arguments_delete"),
+        ):
+            with self.subTest(change=old):
+                self.reject_mutation(ARGUMENT_METHODS, old, wrong, law + ".hthr")
 
     def test_arguments_proofs_require_last_occurrence_and_correct_slots(self):
         for old, wrong, law in (

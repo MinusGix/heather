@@ -1,0 +1,98 @@
+// Public indexed data survive the rest of both loops. The public
+// value stored here can later differ from the current parameter.
+import self::arguments_finish;
+
+namespace Arguments {
+    theorem past(d: DecimalFormat, id: ℕ, xs: List<Value>):
+        ∀ i, j: ℕ, ∀ s: Heap, j < i
+            → i + xs.len() <= 2 ^ 53
+            → Closure::commit(elements(d, xs, i), id, s).heap.own(id, JSArray::key_at(d, j)) =
+        s.heap.own(id, JSArray::key_at(d, j))
+    {
+        match xs {
+            [] => λ _ _ _ _ _ => Refl(),
+            [v, ..tail] with (ih) => λ i j s before room => {
+                rw(List::len) in room;
+                let k := JSArray::key_at(d, i);
+                let p := DataProperty(v, true, true, true);
+                have diff: (JSArray::key_at(d, j) == k: Bool) = false :=
+                    separate(d, j, i, by omega, by omega).trans(Reflects::eq_false(_, same_reflects(j, i), by omega));
+                have same := s.heap.frame(id, k, p, id, JSArray::key_at(d, j), by ground(diff));
+                ih(Succ(i), j, s.put(id, k, p), by omega, by omega).trans(same)
+            },
+        }
+    }
+
+    theorem within(d: DecimalFormat, id: ℕ, xs: List<Value>):
+        ∀ i, j: ℕ, ∀ s: Heap, j < xs.len()
+            → i + xs.len() <= 2 ^ 53
+            → ∃ v: Value, xs.get(j) = Some(v)
+                ∧ Closure::commit(elements(d, xs, i), id, s).heap.own(id, JSArray::key_at(d, i + j))
+        = Some(DataProperty(v, true, true, true))
+    {
+        match xs {
+            [] => λ _ j _ small _ => { rw(List::len) in small; false_elim(by omega) },
+            [v, ..tail] with (ih) => λ i j s small room => {
+                rw(List::len) in room;
+                rw(List::len) in small;
+                let k := JSArray::key_at(d, i);
+                let p := DataProperty(v, true, true, true);
+                let t := s.put(id, k, p);
+                match j {
+                    0 => {
+                        have keep := past(d, id, tail, Succ(i), i, t, by omega, by omega);
+                        rw(plus_zero_right);
+                        ⟨v, Refl(), keep.trans(s.heap.installed(id, k, p))⟩
+                    },
+                    Succ(n) => {
+                        have move: i + Succ(n) = Succ(i) + n := by omega;
+                        rw(move);
+                        ih(Succ(i), n, t, by omega, by omega)
+                    },
+                }
+            },
+        }
+    }
+
+    theorem different_key(
+        s: Heap, id: ℕ, k: PropertyKey, p: Closure::Property,
+        diff: k ≠ p.key,
+    ): s.put(id, p.key, p.cell).heap.own(id, k) = s.heap.own(id, k) {
+        have no := Reflects::eq_false(_, PropertyKey.eq_reflects(k, p.key), diff);
+        s.heap.frame(id, p.key, p.cell, id, k, by ground(no))
+    }
+
+    theorem no_symbol(d: DecimalFormat, i, id: ℕ): JSArray::key_at(d, i) ≠ SymbolKey(id) {
+        λ eq => impossible_ft(Reflects::eq_true(_, PropertyKey.eq_reflects(JSArray::key_at(d, i), SymbolKey(id)), eq))
+    }
+
+    theorem survives(b: Build, s: Heap, j: ℕ, small: j < 2 ^ 53):
+        b.result(s).heap.own(b.id, JSArray::key_at(b.c.digits, j)) =
+        Closure::commit(elements(b.c.digits, b.xs, 0), b.id, s).heap.own(b.id, JSArray::key_at(b.c.digits, j))
+    {
+        let k := JSArray::key_at(b.c.digits, j);
+        let d := b.c.digits;
+        let values := elements(d, b.xs, 0);
+        let store := Closure::commit(values, b.id, s);
+        let policy: NumericText::Policy := λ _ => Truncate;
+        have length := JSArray::not_header(d, policy, j, JSArray::safe_names(d, policy, 2 ^ 53, le_refl(_))(j, small));
+        have first: b.initial(s).heap.own(b.id, k) = store.heap.own(b.id, k) := {
+            rw(Build::initial, last_write(b.id, values, size(b.xs), s));
+            different_key(store, b.id, k, size(b.xs), length)
+        };
+        let it := iterator(b.c);
+        let last := b.pairs(s).put(b.id, it.key, it.cell);
+        have penultimate := different_key(b.pairs(s), b.id, k, it, no_symbol(d, j, b.c.iterator));
+        have final := different_key(last, b.id, k, visible(b.func), distinct_callee(d, j, small));
+        final.trans(penultimate).trans(public_preserved(b, s, k)).trans(first)
+    }
+
+    theorem supplied(b: Build, s: Heap, j: ℕ, small: j < b.xs.len(), bound: b.xs.len() <= 2 ^ 53):
+        ∃ v: Value, b.xs.get(j) = Some(v)
+            ∧ b.result(s).heap.own(b.id, JSArray::key_at(b.c.digits, j)) = Some(DataProperty(v, true, true, true))
+    {
+        have ⟨v, at_j, installed⟩ := within(b.c.digits, b.id, b.xs, 0, j, s, small, by omega);
+        rw(add_left_zero) in installed;
+        ⟨v, at_j, survives(b, s, j, by omega).trans(installed)⟩
+    }
+}

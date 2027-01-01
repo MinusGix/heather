@@ -1,0 +1,112 @@
+// The copy inserted before OrdinaryDefineOwnProperty fills in exactly
+// one missing field. The post-write action still sees the original request.
+import self::arguments_visible;
+
+namespace Arguments {
+    fn prepared(d: PropertyDescriptor, parameter: Option<Value>) → PropertyDescriptor {
+        match parameter {
+            None => d,
+            Some(x) => match d.fields {
+                WritableField(false) => d with { fields = ValueField(x, Some(false)) },
+                _ => d,
+            },
+        }
+    }
+
+    theorem prepare<S>(
+        rt: Runtime<S>, k: PropertyKey, d: PropertyDescriptor, s: S, value: Option<Value>,
+        live: Backed(rt, k, s, value),
+    ): rt.request(k, d, value.is_some()).run(s) = (Ok(prepared(d, value)), s) {
+        match value {
+            None => Refl(),
+            Some(x) => match d {
+                PropertyDescriptor::mk(f, e, c) => match f {
+                    WritableField(w) => match w {
+                        false => Eval::bind_ok(e = rt.access().get_object(rt.table, k), s = s, live.right,
+                            λ v => Eval::pure(PropertyDescriptor::mk(ValueField(v, Some(false)), e, c))),
+                        true => Refl(),
+                    },
+                    _ => Refl(),
+                },
+            },
+        }
+    }
+
+    fn proposed<S>(rt: Runtime<S>, k: PropertyKey, d: PropertyDescriptor, s: S, value: Option<Value>) → Definition {
+        d.validate(rt.store.extensible(rt.id, s), overlay(rt.store.slots.lookup(rt.id, k, s), value))
+    }
+
+    theorem normal<S>(
+        rt: Runtime<S>, k: PropertyKey, d: PropertyDescriptor, s: S, value: Option<Value>,
+        live: Backed(rt, k, s, value),
+    ): rt.check(rt.own).define_own(rt.id, k, d).run(s)
+        = match proposed(rt, k, d, s, value) {
+            Refuse => (Ok(false), s),
+            Unchanged => (Ok(true), s),
+            Install(p) => (Ok(true), rt.store.put(rt.id, k, p, s)),
+        }
+    {
+        have seen: rt.check(rt.own).own(rt.id, k).run(s) =
+            (Ok(overlay(rt.store.slots.lookup(rt.id, k, s), value)), s) := own(rt, k, s, value, live);
+        have result: rt.check(rt.own).define_own(rt.id, k, d).run(s) =
+            (Ok(proposed(rt, k, d, s, value).apply_at(Some(rt.store.put(rt.id)), k, s).fst),
+                proposed(rt, k, d, s, value).apply_at(Some(rt.store.put(rt.id)), k, s).snd) :=
+            { rw(DefineOps::define_own, Eval::bind, seen); Refl() };
+        rw(result);
+        match proposed(rt, k, d, s, value) {
+            _ => Refl(),
+        }
+    }
+
+    fn conclusion<S>(rt: Runtime<S>, k: PropertyKey, d: PropertyDescriptor, hit: Bool) → Eval<S, Bool> {
+        <- if hit { rt.after(k, d) } else { Eval::pure(()) };
+        Eval::pure(true)
+    }
+
+    // The edit sent to the public object can carry a snapshot, but
+    // the edit inspected by the setter is always the original.
+    theorem definition<S>(
+        rt: Runtime<S>, k: PropertyKey, d: PropertyDescriptor, s: S, value: Option<Value>,
+        live: Backed(rt, k, s, value),
+    ): rt.define(k, d).run(s) = match proposed(rt, k, prepared(d, value), s, value) {
+        Refuse => (Ok(false), s),
+        Unchanged => conclusion(rt, k, d, value.is_some()).run(s),
+        Install(p) => conclusion(rt, k, d, value.is_some()).run(rt.store.put(rt.id, k, p, s)),
+    } {
+        let done := λ (ok: Bool) => if ! ok { Eval::pure(false) } else { conclusion(rt, k, d, value.is_some()) };
+        let run := λ (request: PropertyDescriptor) => rt.check(rt.own).define_own(rt.id, k, request).bind(done);
+        have first: rt.define(k, d).run(s) = rt.request(k, d, value.is_some()).bind(run).run(s) :=
+            { rw(Runtime::define, Eval::bind, status(rt, k, s, value, live)); Refl() };
+        have second: rt.request(k, d, value.is_some()).bind(run).run(s) =
+            rt.check(rt.own).define_own(rt.id, k, prepared(d, value)).bind(done).run(s) :=
+            { rw(Eval::bind, prepare(rt, k, d, s, value, live)); Refl() };
+        rw(first, second, Eval::bind, normal(rt, k, prepared(d, value), s, value, live));
+        match proposed(rt, k, prepared(d, value), s, value) {
+            _ => Refl(),
+        }
+    }
+
+    theorem refused<S>(
+        rt: Runtime<S>, k: PropertyKey, d: PropertyDescriptor, s: S, value: Option<Value>,
+        live: Backed(rt, k, s, value),
+        no: proposed(rt, k, prepared(d, value), s, value) = Refuse,
+    ): rt.define(k, d).run(s) = (Ok(false), s) {
+        rw(definition(rt, k, d, s, value, live), no);
+        Refl()
+    }
+
+    theorem unmapped_definition<S>(
+        rt: Runtime<S>, k: PropertyKey, d: PropertyDescriptor, s: S,
+        absent: Backed(rt, k, s, None),
+    ): rt.define(k, d).run(s) = rt.store.ops().define_own(rt.id, k, d).run(s) {
+        have plain: overlay(rt.store.slots.lookup(rt.id, k, s), None) = rt.store.slots.lookup(rt.id, k, s) :=
+            match rt.store.slots.lookup(rt.id, k, s) {
+                _ => Refl(),
+            };
+        rw(definition(rt, k, d, s, None, absent), PropertyStore::normal(rt.store, rt.id, k, d, s),
+            PropertyStore::define, proposed, prepared, plain);
+        match d.validate(rt.store.extensible(rt.id, s), rt.store.slots.lookup(rt.id, k, s)) {
+            _ => Refl(),
+        }
+    }
+}

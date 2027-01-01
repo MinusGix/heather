@@ -1,0 +1,100 @@
+// Only the public object is written by the first loop. In particular
+// the hidden getter is never called before the binding is initialized.
+import self::arguments_construct;
+
+namespace Arguments {
+    theorem elsewhere(
+        s: Heap, id, i: ℕ, p: Closure::Property,
+        different: i ≠ id,
+        k: PropertyKey,
+    ): s.put(id, p.key, p.cell).heap.own(i, k) = s.heap.own(i, k) {
+        have diff := Reflects::eq_false(_, same_reflects(i, id), different);
+        s.heap.frame(id, p.key, p.cell, i, k, by rw(diff))
+    }
+
+    theorem other<X>(ps: List<Closure::Property>, id, i: ℕ, different: i ≠ id, k: PropertyKey):
+        ∀ s: KeyLog<X>, Closure::commit(ps, id, s).heap.own(i, k) = s.heap.own(i, k)
+    {
+        match ps {
+            [] => λ _ => Refl(),
+            [p, .._] with (ih) => λ s => {
+                have diff := Reflects::eq_false(_, same_reflects(i, id), different);
+                ih(s.put(id, p.key, p.cell)).trans(s.heap.frame(id, p.key, p.cell, i, k, by rw(diff)))
+            },
+        }
+    }
+
+    theorem unaffected<X>(ps: List<Closure::Property>, id: ℕ): ∀ s: KeyLog<X>,
+        Closure::commit(ps, id, s).heap.extensible = s.heap.extensible
+            ∧ Closure::commit(ps, id, s).heap.extra = s.heap.extra
+    {
+        match ps {
+            [] => λ _ => ⟨Refl(), Refl()⟩,
+            [p, .._] with (ih) => λ s => ih(s.put(id, p.key, p.cell)),
+        }
+    }
+
+    theorem opens(
+        b: Build, s: Heap, p: Closure::Property,
+        ready: Open(s, b.id),
+        absent: s.heap.own(b.table(), p.key) = None,
+    ): b.runtime().define(p.key, p.cell.describe()).run(s) = (Ok(true), s.put(b.id, p.key, p.cell)) {
+        have direct := unmapped_definition(b.runtime(), p.key, p.cell.describe(), s, absent);
+        direct.trans(written(s, b.id, p.key, p.cell, ready))
+    }
+
+    theorem ordinary_item(
+        b: Build, s: Heap, p: Closure::Property,
+        ready: Open(s, b.id),
+        absent: s.heap.own(b.table(), p.key) = None,
+    ): b.public(p).run(s) = (Ok(()), s.put(b.id, p.key, p.cell)) {
+        rw(Build::public, PropertyOps::define_property_or_throw, Eval::bind, opens(b, s, p, ready, absent));
+        Refl()
+    }
+
+    theorem self_new<S>(rt: Runtime<S>, k: PropertyKey, v: Value):
+        rt.dispatch(rt.own, rt.define).create_data_property(rt.id, k, v)
+        = rt.define(k, DataProperty(v, true, true, true).describe())
+    {
+        have same := Reflects::eq_true(_, same_reflects(rt.id, rt.id), Refl());
+        rw(Ordinary::create_data_property, Runtime::dispatch, same);
+        Refl()
+    }
+
+    theorem ordinary_element(
+        b: Build, s: Heap, i: ℕ, v: Value,
+        ready: Open(s, b.id),
+        clear: Clear(s, b.table()),
+    ): b.element(i, v).run(s) =
+        (Ok(()), s.put(b.id, JSArray::key_at(b.c.digits, i), DataProperty(v, true, true, true)))
+    {
+        let rt := b.runtime();
+        let k := JSArray::key_at(b.c.digits, i);
+        let p := Closure::Property::mk(k, DataProperty(v, true, true, true));
+        have create: rt.dispatch(rt.own, rt.define).create_data_property(b.id, k, v).run(s) =
+            (Ok(true), s.put(b.id, k, p.cell)) :=
+            cong_fn(λ (e: Eval<Heap, Bool>) => e.run(s), self_new(rt, k, v)).trans(opens(b, s, p, ready, clear(k)));
+        rw(Build::element, Ordinary::create_or_throw, Eval::bind, create);
+        Refl()
+    }
+
+    theorem filled(b: Build, xs: List<Value>):
+        ∀ i: ℕ, ∀ s: Heap, Open(s, b.id)
+            → Clear(s, b.table())
+            → b.fill(xs, i).run(s) = (Ok(()), Closure::commit(elements(b.c.digits, xs, i), b.id, s))
+                ∧ Open(Closure::commit(elements(b.c.digits, xs, i), b.id, s), b.id)
+    {
+        match xs {
+            [] => λ _ _ ready _ => ⟨Refl(), ready⟩,
+            [v, .._] with (ih) => λ i s ready clear => {
+                let p := Closure::Property::mk(JSArray::key_at(b.c.digits, i), DataProperty(v, true, true, true));
+                let t := s.put(b.id, p.key, p.cell);
+                have more := still_open(s, b.id, p.key, p.cell, ready, Refl());
+                have rest := ih(Succ(i), t, more, λ k =>
+                    elsewhere(s, b.id, b.table(), p, isolated(b).left, k).trans(clear(k)));
+                rw(Build::fill, Eval::bind, ordinary_element(b, s, i, v, ready, clear));
+                rest
+            },
+        }
+    }
+}
