@@ -79,6 +79,43 @@ In [front_door.rs](../crates/k1-cli/tests/front_door.rs),
 one hit the kernel step limit on two [search table proofs](let-table-kernel-steps.md).
 The other 13 passed.
 
+## Wave B integration check
+
+The three new file programs built on `wave-b-pattern-b-files` at
+`b1846f74ce5b0ee7582f7966daf2214cdfe0cfe2`. Combining that revision
+with the master commit above in an isolated checkout gave tree
+`0f2bf04f28e5e1fc09b992601be0c35c3898c6d4`. All three builds on that
+tree failed at `main` with the same `Overflow` diagnostic. These programs
+are absent from master, so the three results are separate from its test
+count.
+
+I built the debug CLI on both trees and used the same flags with separate
+caches. On Wave B the profiles reach `compile the program` and `check the
+proof`. All three executables, contracts and proof files match the release
+build byte for byte. On the combined tree the last compiler question is
+`compile a routine` in all three profiles. Each has already checked linear
+resources and lowered file channels. Both `reverse_files` and `paste_files`
+also reached the end of memory planning. The error does not identify the
+kernel operation that overflowed.
+
+From either tree, run this in Bash. Run it again with `name=reverse_files`
+and `name=paste_files`, setting `flags=()` for both.
+
+```bash
+CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p heather-k1-cli --bin heather
+export HEATHER_LIB_DIR="$PWD/lib"
+name=file_copy
+flags=(--pie --stack segment)
+work=$(mktemp -d target/files.XXXXXXXX)
+cp "examples/world/$name.hthr" "$work"
+(
+    cd "$work" || exit
+    MEMORY_GIB=7 CPU_SECONDS=4700 ../../scripts/capped ../debug/heather build \
+        "$name.hthr" --timings --profile "$name.json" --proof "${name}_proof.hthr" \
+        --contract "$name.contract" --note "${flags[@]}" --root . --cache ../k1-cache
+)
+```
+
 ## Done when
 
 `scripts/test -p heather-k1-cli --test blocks` builds and runs all three
