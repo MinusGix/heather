@@ -822,7 +822,7 @@ def generate(algorithms, corrections=CORRECTIONS):
             generated[model.OUTPUT] = (notice + f"import self::{model.RULES.stem};\n\n"
                                        + model.dispatch(rules) + "\n")
     if all(f.model.OUTPUT in generated for f in syntax_families.FAMILIES
-           if f.key in ("bindings", "scopes", "constants")):
+           if f.key in ("bindings", "scopes", "constants", "expressions")):
         generated[syntax_forms.OUTPUT] = (notice + "import self::phrase;\n\n"
                                           + syntax_forms.functions() + "\n")
     if any(a.lexical is not None for a in updated):

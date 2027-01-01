@@ -154,12 +154,14 @@ def grammar_rows(family, updated, snapshot, upstream, generated):
         if form:
             loc = coordinates(syntax_forms.OUTPUT, form.emit(), generated)
             source = {"spelling": {**syntax_forms.fields(form), "generated": [loc]}}
+        # A spelling-only production has no semantic dispatcher.
+        dispatch = [] if form and not sites and name not in functions else [coordinates(model.OUTPUT, functions[name], generated)]
         table["rows"].append({
             **source,
             **({"lhs": alt.lhs} if hasattr(alt, "lhs") else {}),
             "node": name, "index": alt.index, "sub": alt.sub, "rhs": alt.rhs, "methods": sites,
             "line": here[name][position], "upstream": upstream[name][position],
-            "generated": [coordinates(model.OUTPUT, functions[name], generated)],
+            "generated": dispatch,
         })
     return table
 

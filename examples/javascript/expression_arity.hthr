@@ -1,0 +1,174 @@
+// IsSimpleParameterList, ContainsExpression and HasInitializer ask
+// three different questions. Only a default on the outer binding
+// stops ExpectedArgumentCount before the end of the non-rest list.
+import self::expression_lists;
+import self::bound_arity;
+
+namespace Parsed {
+    // Normalize only the wrappers. A covered call supplies the
+    // AsyncArrowHead obtained by a successful refinement.
+    fn expressions(h: Head) → Bool {
+        match h {
+            FnHead(_, ps, _) => Expressions::formals(ps),
+            MethodHead(_, ps, _) => Expressions::unique(ps),
+            SetterHead(ps, _) => Expressions::setter(ps),
+            ArrowHead(ps, _) => Expressions::arrow(ps),
+            BareAsyncHead(id, _) => Expressions::async_id(id),
+            CallHead(RefinedCall(head), _) => Expressions::async_head(head),
+        }
+    }
+
+    theorem expression_head(h: Head): expressions(h) = Expressions::formals(normal(h)) {
+        match h {
+            MethodHead(_, Unique(_), _) => Refl(),
+            SetterHead(SetParameter(_), _) => Refl(),
+            ArrowHead(ShortArrow(_), _) => Refl(),
+            ArrowHead(ArrowGroup(Parens(Unique(_))), _) => Refl(),
+            BareAsyncHead(AsyncId(_), _) => Refl(),
+            CallHead(RefinedCall(AsyncHead(Parens(Unique(_)))), _) => Refl(),
+            _ => Refl(),
+        }
+    }
+
+    fn Compatible(simple, contains, initialized: Bool) → Sort {
+        (simple → contains = false) ∧ (contains = false → initialized = false)
+    }
+
+    priv theorem combine(
+        { s, c, i, t, d, j: Bool },
+        a: Compatible(s, c, i),
+        b: Compatible(t, d, j),
+    ): Compatible(s && t, c || d, i || j) {
+        ⟨
+            λ h => {
+                have both := Bool::and_true_iff.mp(h);
+                Bool::or_false_of(c, d, a.left(both.left), b.left(both.right))
+            },
+            λ h => {
+                have both := Bool::or_false_split(h);
+                Bool::or_false_of(i, j, a.right(both.left), b.right(both.right))
+            },
+        ⟩
+    }
+
+    priv theorem item_tests(p: Names::FormalParameter):
+        Compatible(Parameters::plain(item(p)), Expressions::formal(p), Parameters::defaulted(item(p)))
+    {
+        match p {
+            Formal(NameElement(PlainBinding(_))) => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+            Formal(PatternElement(_)) => ⟨λ h => false_elim(impossible_ft(h)), λ _ => Refl()⟩,
+            Formal(DefaultElement(_)) => ⟨λ h => false_elim(impossible_ft(h)), λ h => false_elim(impossible_tf(h))⟩,
+            Formal(NameElement(DefaultBinding(_))) =>
+                ⟨λ h => false_elim(impossible_ft(h)), λ h => false_elim(impossible_tf(h))⟩,
+        }
+    }
+
+    priv theorem series_tests(ps: Names::FormalParameterList):
+        Compatible(Parameters::in_order(series(ps)).all(Parameters::plain), Expressions::series(ps),
+            Parameters::in_order(series(ps)).any(Parameters::defaulted))
+    {
+        match ps {
+            OneFormal(p) => {
+                rw(series, Parameters::in_order, List::all_one, List::any, Bool::or_false_r);
+                item_tests(p)
+            },
+            AddFormal(prefix, p) with (ih) => {
+                rw(series, Parameters::in_order, List::all_append, List::all_one, List::any_append);
+                have eq: [item(p)].any(Parameters::defaulted) = Parameters::defaulted(item(p)) :=
+                    Bool::or_false_r(Parameters::defaulted(item(p)));
+                rw(eq);
+                combine(ih, item_tests(p))
+            },
+        }
+    }
+
+    theorem list_tests(ps: Names::FormalParameterList):
+        Compatible(Parameters::series(series(ps)).simple, Expressions::series(ps),
+            Parameters::series(series(ps)).initialized)
+    {
+        rw(Parameters::fold);
+        series_tests(ps)
+    }
+
+    priv theorem group_tests(ps: Names::FormalParameters):
+        Compatible((! Parameters::rest(group(ps)) && Parameters::items(group(ps)).all(Parameters::plain)),
+            Expressions::formals(ps), Parameters::items(group(ps)).any(Parameters::defaulted))
+    {
+        match ps {
+            NoFormals => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+            JustRest(_) => ⟨λ h => false_elim(impossible_ft(h)), λ _ => Refl()⟩,
+            Formals(xs) => series_tests(xs),
+            CommaFormals(xs) => series_tests(xs),
+            FormalsRest(xs, _) => ⟨λ h => false_elim(impossible_ft(h)), λ h =>
+                series_tests(xs).right(Bool::or_false_split(h).left)⟩,
+        }
+    }
+
+    fn items(h: Head) → List<Parameters::Parameter> { Parameters::items(group(normal(h))) }
+
+    theorem compatible(h: Head): Compatible(profile(h).simple, expressions(h), items(h).any(Parameters::defaulted)) {
+        rw(profile, Parameters::simple, normalizes(h).left, expression_head);
+        group_tests(normal(h))
+    }
+
+    theorem simple_quiet(h: Head, s: profile(h).simple): expressions(h) = false { compatible(h).left(s) }
+
+    theorem counts_non_rest(h: Head, quiet: expressions(h) = false): profile(h).count = items(h).len() {
+        rw(profile, Parameters::count, normalizes(h).left);
+        Parameters::full(items(h), compatible(h).right(quiet))
+    }
+
+    theorem shorter(h: Head, cut: profile(h).count < items(h).len()): expressions(h) {
+        match eq: expressions(h) {
+            true => Refl(),
+            false => {
+                have full := counts_non_rest(h, eq);
+                false_elim(by omega)
+            },
+        }
+    }
+
+    // All four consistent answers already occur with one non-rest
+    // parameter, one and the same bound name, and an empty body.
+    fn realizes(h: Head, x: JSString, simple, contains, initialized: Bool) → Sort {
+        names(h) = [x]
+            ∧ items(h).len() = 1
+            ∧ profile(h).simple = simple
+            ∧ expressions(h) = contains
+            ∧ items(h).any(Parameters::defaulted) = initialized
+            ∧ profile(h).count = (if initialized { 0 } else { 1 })
+    }
+
+    priv fn test_case(p: Names::BindingElement) → Head {
+        FnHead(Ordinary, Formals(OneFormal(Formal(p))), [])
+    }
+
+    priv fn keyed(k: Names::PropertyName, x: JSString) → Head {
+        test_case(PatternElement(ObjectPattern(Properties(OneProperty(Keyed(k, NameElement(PlainBinding(Id(x)))))))))
+    }
+
+    theorem possibilities(x: JSString, s, c, i: Bool): Compatible(s, c, i) ↔ ∃ h: Head, realizes(h, x, s, c, i) {
+        ⟨λ ok => ?build, λ observed => match observed {
+            ⟨h, _, _, simple, contains, initialized, _⟩ => { rw(-simple, -contains, -initialized); compatible(h) },
+        }⟩;
+        ?build := match s generalizing (c, i, ok) {
+            true => {
+                have no := ok.left(Refl());
+                have plain := ok.right(no);
+                rw(no, plain);
+                ⟨test_case(NameElement(PlainBinding(Id(x)))), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩
+            },
+            false => match c generalizing (i, ok) {
+                false => {
+                    rw(ok.right(Refl()));
+                    ⟨keyed(StaticName(IdentifierKey), x), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩
+                },
+                true => match i {
+                    false => ⟨keyed(DynamicName(ExpressionKey), x), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩,
+                    true =>
+                        ⟨test_case(NameElement(DefaultBinding(Id(x)))), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩,
+                },
+            },
+        };
+    }
+}

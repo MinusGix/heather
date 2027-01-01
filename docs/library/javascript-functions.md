@@ -135,6 +135,57 @@ the proof. The [regression test](../../scripts/ecma-import/test.py)
 repairs the changed step at its production and path. The same correction
 is stale against the original release.
 
+## Which parameters contain an expression?
+
+All four functions bind `x` once. Read across the table before trying
+to infer the parameter syntax from a function's length.
+
+| Parameter text | Simple | Contains an expression | Has an outer initializer | `length` |
+| --- | --- | --- | --- | ---: |
+| `x` | yes | no | no | 1 |
+| `{k: x}` | no | no | no | 1 |
+| `{[k]: x}` | no | yes | no | 1 |
+| `x = 0` | no | yes | yes | 0 |
+
+[`Parsed::possibilities`](../../examples/javascript/expression_arity.hthr)
+proves that these are **all four possible combinations of the three
+flags**. It constructs a one-parameter witness for every compatible
+triple and every given name in the model. The restrictions hold for
+arbitrary parameter lists. A simple list contains no expression, and
+an expression-free list has no outer initializer. [`list_tests`](../../examples/javascript/expression_arity.hthr)
+applies this statement directly to the generated `HasInitializer` and
+`IsSimpleParameterList` on a nonempty list. The head theorem also covers
+setters, unique parameters, plain and async arrows, including a successfully
+refined cover. It assumes the syntax tree, before checking early errors.
+
+`counts_non_rest` shows that without an expression the length counts all
+non-rest parameters. The reverse implication fails. `{[k]: x}` and
+`{k: x = 0}` both contribute one to length. The rest parameter
+`...{[k]: x}` contributes zero, even though it contains an expression.
+An outer initializer can stop the count before a later expression.
+
+The [two imported operations](../../examples/javascript/README.md#parameter-expressions)
+share the grammar with `BoundNames`. The 23 source blocks cover 29
+explicit targets. Another 20 targets delegate to their only child.
+`BindingElement` with a pattern delegates when the initializer is
+absent. With an initializer it returns true immediately. The key
+expression in `{[0]: x}` counts even though the expression is a literal.
+
+[`BindingOrder::sites`](../../examples/javascript/binding_order.hthr)
+gives an independent characterization. Its traversal visits arbitrary
+nested patterns, including elisions and rest, and records each computed
+key, default site and binding identifier. Dropping the expression sites
+gives exactly `BoundNames`. `ContainsExpression` is true precisely when
+the list has a key or a default site. A default site marks a potential
+evaluation. A supplied value can skip it.
+
+```sh
+scripts/ecma-import/translate.py --show 'BindingProperty[1,0].ContainsExpression'
+scripts/ecma-import/translate.py --show 'BindingElement[1,0].ContainsExpression'
+scripts/ecma-import/translate.py --uses IsComputedPropertyKey
+scripts/capped target/release/heather check examples/javascript/expression_arity.hthr
+```
+
 ## An arbitrary gap between arity and bindings
 
 [`Parsed::simple`](../../examples/javascript/bound_arity.hthr) proves
@@ -359,7 +410,8 @@ source tokens with a value of type `A`. A generated constructor
 assembles both fields from the same inputs. The [binding](../../examples/javascript/README.md#binding-grammar)
 and [scope](../../examples/javascript/README.md#scope-queries) tables
 link to these functions in the **Spelling** column. Look up the
-keyword constructors under [constant declarations](../../examples/javascript/README.md#constant-declarations).
+keyword constructors under [constant declarations](../../examples/javascript/README.md#constant-declarations)
+and property names under [parameter expressions](../../examples/javascript/README.md#parameter-expressions).
 
 | Example input | What contributes tokens | What survives the projection |
 |---|---|---|
@@ -372,7 +424,8 @@ keyword constructors under [constant declarations](../../examples/javascript/REA
 The [generator](../../scripts/ecma-import/syntax_forms.py) uses the
 same expanded alternatives as the folds. Of the 114 scope alternatives,
 11 already have binding constructors. This gives 113 binding forms,
-103 further scope forms and two keywords. The printer puts one space
+103 further scope forms, two keywords and six property-name forms.
+The printer puts one space
 between tokens. An empty expansion adds no space. It preserves raw
 identifier escapes and the contents of supplied tokens. It does not
 reconstruct discarded whitespace or comments.
@@ -385,7 +438,7 @@ overlap diagnostic is true exactly when unescaping `s` and `t` gives
 equal sequences of code points. Neither strict mode nor web support
 affects this diagnostic. Binding admissibility is a separate check.
 
-The printer leaves 22 categories open, including `Expression` and
+The printer leaves 24 categories open, including `Expression` and
 `ClassTail`. A caller supplies the tokens in a `Fragment` indexed by
 the expected category. A class tail cannot fill an initializer slot.
 The type does not prove that the supplied tokens parse in that category.
@@ -1928,26 +1981,31 @@ and reused. Each of the seven distinct spelling leaves has a
 [certificate](../../examples/javascript/source_binding.hthr) that the
 parser returns the proposed tree on that exact spelling. Changing
 the string or just the proposed tree breaks the certificate.
+All 83 parameter trees now have an additional certificate. The generated
+grammar constructors must print exactly the parameter text handed to
+the engine, project to the same binding tree used for the observation,
+and agree with the proposed result of `ContainsExpression`.
 Python suggests results. Heather checks the equations
 against both sets of early errors and proves each distinct difference
-from the observations. The source printer, engine harness and choice
-of which early errors apply remain part of the experiment.
+from the observations. The surrounding wrapper, open token fragments, engine
+harness and choice of which early errors apply remain part of the experiment.
 
 | Engine builds | Published | Proposed |
 | --- | ---: | ---: |
-| Node 24 and 26, SpiderMonkey 128, Chromium 156, Firefox 153, QuickJS 2026-06-04 | 1,712/1,942 | 1,942/1,942 |
-| QuickJS 2025-04-26 | 1,439/1,942 | 1,669/1,942 |
+| Node 24 and 26, SpiderMonkey 128, Chromium 156, Firefox 153, QuickJS 2026-06-04 | 1,830/2,060 | 2,060/2,060 |
+| QuickJS 2025-04-26 | 1,536/2,060 | 1,766/2,060 |
 
-All seven rejected exactly the 897 cases rejected by the proposed
-checks. The published checks reject 667. QuickJS 2025 also reported
-a length one too large on 273 accepted scripts spanning 13 parameter
-lists. For instance `(function (...[x]) {}).length` returned one.
+All seven rejected exactly the 902 cases rejected by the proposed
+checks. The published checks reject 672. QuickJS 2025 also reported
+a length one too large on 294 accepted scripts spanning 14 parameter
+lists. For instance `(function (...[x]) {}).length` and
+`(function (...[...{[0]: x}]) {}).length` both returned one.
 The same build returned zero for `(function (...x) {})` and for
 `(function (a = 0, ...[x]) {})`.
 
-Both Rust kernels and the Lean checker accepted 14,111 globals with
-no unfinished proofs. The bundle includes 3,884 predictions and
-776 distinct disagreements, counting the 230 extra syntax errors
-once and the 273 length differences under each rule. The five shells
+Both Rust kernels accepted 15,566 globals with zero axioms and
+no unfinished proofs. The bundle includes 4,120 predictions and
+818 distinct disagreements, counting the 230 extra syntax errors
+once and the 294 length differences under each rule. The five shells
 each passed all 657 runs over 337 Test262 files in the parameter
 group, including the QuickJS build that differed on rest patterns.

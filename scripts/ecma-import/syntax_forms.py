@@ -21,7 +21,7 @@ OUTPUT = DIRECTORY / "syntax_forms.hthr"
 
 
 def semantic(node):
-    if node in names.LAYOUT or node in bound_grammar.KEYWORDS:
+    if node in names.LAYOUT or node in names.KEY_LAYOUT or node in bound_grammar.KEYWORDS:
         return f"Names::{node}"
     if node in scope.TAGS:
         return f"Scope::Tree(Scope::Kind::{node})"
@@ -75,7 +75,7 @@ class Form:
             kind = f"Phrase<{ty}>" if ty else f"Fragment(Leaf::{part})"
             args.append(f"{arg}: {kind}")
             chunks.append(arg + ".tokens")
-        ctor = "Names::" if self.alt.node in names.LAYOUT else "Scope::Tree::"
+        ctor = "Names::" if self.alt.node in names.LAYOUT or self.alt.node in names.KEY_LAYOUT else "Scope::Tree::"
         term = names.apply(ctor + self.tag, [inputs[i] + ".tree" for i in self.keep])
         tokens = " ++ ".join(chunks) or "[]"
         result = "⟨" + term + ", " + tokens + "⟩"
@@ -112,7 +112,7 @@ def read(alt, tag, fields):
 
 
 def forms():
-    for node in names.LAYOUT:
+    for node in (*names.KEY_LAYOUT, *names.LAYOUT):
         for alt, tag, fields in names.constructors(node):
             yield read(alt, tag, tuple(fields.values()))
     for node in scope.TAGS:
@@ -162,7 +162,7 @@ def lookup():
 def at(family, alt):
     # Only these grammar tables provide the actual inputs to the
     # printer. Other SDOs can project the same node differently.
-    if family.key not in ("bindings", "scopes", "constants"):
+    if family.key not in ("bindings", "scopes", "constants", "expressions"):
         return None
     form = lookup().get(target(alt, "Source"))
     require(form and form.alt.rhs == alt.rhs, f"inconsistent syntax projection of {alt}")

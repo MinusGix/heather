@@ -7,7 +7,9 @@ distinct disagreement must be checked before reporting scores.
 from dataclasses import dataclass
 import json
 
-from parameter_cases import Identifier, Tree, elements, examples, formals, item
+import source_terms as terms
+import syntax_forms
+from parameter_cases import LEAVES, Identifier, Tree, elements, examples, formals, item
 from probe_results import Probe, bit, prove
 
 
@@ -231,8 +233,26 @@ class Reading:
         return f"{self.edition} {self.case}"
 
 
+def phrase(tree):
+    """Supply the discarded leaves as tokens for the generated printer."""
+    if isinstance(tree, Identifier):
+        return tree
+    form = syntax_forms.index()[tree.tag]
+    fields = iter(tree.children)
+    args = [phrase(next(fields)) if i in form.keep else terms.Fragment(node, tuple(LEAVES[node].split()))
+            for i, node in enumerate(form.children)]
+    return terms.make(tree.tag, *args)
+
+
+def contains(tree):
+    return isinstance(tree, Tree) and (tree.tag in ("DefaultBinding", "DefaultElement", "DynamicName")
+                                       or any(contains(c) for c in tree.children))
+
+
 def prelude(readings):
-    params = dict.fromkeys(r.case.params for r in readings)
+    params = {r.case.params: phrase(r.case.params) for r in readings}
+    definitions, labels = terms.definitions(params.values())
+    yield from definitions
     for word in dict.fromkeys(w for ps in params for w in ps.bindings()):
         yield f"    fn {word.label()} → Names::BindingIdentifier {{ {word.term()} }}"
     for ps in params:
@@ -241,6 +261,10 @@ def prelude(readings):
         summary = f"Info::mk(Parameters::Profile::mk({bit(simple)}, {count}), {bit(omitted)}, {bit(dup)})"
         label = name(ps)
         yield f"    fn {label} → Names::FormalParameters {{ {ps.term(Identifier.label)} }}"
+        source = json.dumps(ps.source())
+        node = labels[params[ps]]
+        yield f"    theorem syntax_{label}: {node}.source() = {source} ∧ {node}.tree = {label}"
+        yield f"        ∧ Expressions::formals({label}) = {bit(contains(ps))} {{ ⟨Refl(), Refl(), Refl()⟩ }}"
         yield f"    theorem facts_{label}: info({label}) = {summary} {{ Refl() }}"
     for c in dict.fromkeys(r.case.context for r in readings):
         param = "p: " + c.argument_type()

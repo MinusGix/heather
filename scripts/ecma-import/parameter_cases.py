@@ -1,19 +1,21 @@
 """Render the same checked binding derivation as source text and Heather.
 
 Terminals, field types and optional children come from the importer.
-Identifier spelling, Elision, Initializer and PropertyName are the
-leaves chosen here. The initializer is always a single literal.
+Identifiers, elisions and the expressions inside default and property
+names are leaves. Both computed and literal property names have syntax.
 """
 from dataclasses import dataclass
 import json
 import re
 
-from bound_model import LAYOUT, apply, constructors
+from bound_model import KEY_LAYOUT, LAYOUT, apply, constructors
 from digit_model import glyph
 
 
-CASES = {tag: (alt, tuple(fields.values())) for node in LAYOUT for alt, tag, fields in constructors(node)}
-LEAVES = {"Elision": ",", "Initializer": "= 0", "PropertyName": "key"}
+CASES = {tag: (alt, tuple(fields.values())) for node in (*KEY_LAYOUT, *LAYOUT)
+         for alt, tag, fields in constructors(node)}
+LEAVES = {"Elision": ",", "Initializer": "= 0", "IdentifierName": "key", "StringLiteral": '"key"',
+          "NumericLiteral": "0", "AssignmentExpression": "0"}
 # This suite uses only single lower-case ASCII names. Preserve the
 # lexical alternative, letter case and every digit, including zeroes.
 SPELLING = re.compile(r"([a-z])|\\u([a-fA-F0-9]{4})|\\u\{([a-fA-F0-9]+)\}")
@@ -175,8 +177,9 @@ def short(name, default=False):
     return make("Shorthand", item(name, default).children[0])
 
 
-def key(binding, default=False):
-    return make("Keyed", item(binding, default))
+def key(binding, default=False, *, kind="IdentifierKey"):
+    name = make("DynamicName" if kind == "ExpressionKey" else "StaticName", make(kind))
+    return make("Keyed", name, item(binding, default))
 
 
 def formals(*items, end=None, comma=False):
@@ -240,6 +243,11 @@ def examples():
     yield formals(item(obj(key(obj(short("a"))), key(array(escaped)))))
     yield formals(item(obj(key("x"))), a, item(r"\u{61}"), comma=True)
     yield formals(item(r"\u0061"), end=r"\u{61}")
+    # All four PropertyName spellings bind the same name. Only the
+    # computed one contributes an expression, even for a literal 0.
+    for kind in ("IdentifierKey", "StringKeyName", "NumberKeyName", "ExpressionKey"):
+        yield formals(item(obj(key("a", kind=kind))))
+    yield formals(end=array(end=obj(key("a", kind="ExpressionKey"))))
     # The construction in Parsed::independent, with distinct and repeated leaves.
     for n in (0, 1, 2, 5):
         for last in (a, b):

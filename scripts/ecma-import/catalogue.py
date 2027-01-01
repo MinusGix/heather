@@ -285,7 +285,7 @@ def grammar_table(index, parameters, ops):
     nodes = {r["node"] for r in parameters["rows"] if r["methods"].keys() & set(ops)}
     for row in parameters["rows"]:
         node = row["node"]
-        if node not in nodes:
+        if node not in nodes and not (source and not row["generated"]):
             continue
         start = parameters["origins"][node][0]
         line = row["upstream"]
@@ -302,7 +302,7 @@ def grammar_table(index, parameters, ops):
                 rule = rules[site["rule"]]
                 n = rule["steps"][0]["upstream"]
                 cells.append(f"[L{n}]({source_link(index, n, rule['steps'][-1]['upstream'])})")
-        cells.extend(definitions(row))
+        cells.extend(definitions(row) if row["generated"] else ["—"])
         if source:
             cells.extend(definitions(row["spelling"]))
         yield "| " + " | ".join(cells) + " |"

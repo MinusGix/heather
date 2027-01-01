@@ -100,11 +100,18 @@ SHAPES = {
 }
 
 
+# Retain property-key syntax for ContainsExpression. These three
+# productions contribute no BoundNames of their own.
+PROPERTY = {
+    "LiteralPropertyName": ("IdentifierName", "StringLiteral", "NumericLiteral"),
+    "ComputedPropertyName": ("`[` AssignmentExpression[+In, ?Yield, ?Await] `]`",),
+    "PropertyName": ("LiteralPropertyName", "ComputedPropertyName" + YA),
+}
 KEYWORDS = {"LetOrConst": ("`let`", "`const`")}
 
 
 def definition(node):
-    if node in KEYWORDS:
+    if node in KEYWORDS or node == "LiteralPropertyName":
         return node + " :"
     if node in params.SHAPES:
         return params.definition(node)

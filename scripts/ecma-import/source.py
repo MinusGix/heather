@@ -15,6 +15,7 @@ import syntax_families
 import parameter_grammar
 import bound_grammar
 import constant_grammar
+import expression_grammar
 import identifier_grammar
 import digit_schema
 import identifier_characters
@@ -30,7 +31,7 @@ import closure_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "cc3228ec57c5ae139e66fc2f891ad39fc9c6236fa8e1c70ff6e4b88747a2fd72"
+SNAPSHOT_SHA256 = "dfce55a205fc31516f81a071312d7bf58e02df82d3ad370e65ccc1b58dd26f08"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -1373,6 +1374,9 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
     extended = {g for g in (bound_grammar, constant_grammar) if bound_draft.USING in productions.get(g.CLAUSE, {})}
     if extended:
         bound_draft.check(snapshot)
+        if productions.keys() & expression_grammar.METHOD.keys():
+            expression_grammar.source(snapshot, extended=True)
+            extended.add(expression_grammar)
         if productions.keys() & scope_grammar.METHOD.keys():
             scope_grammar.source(snapshot, extended=True)
             extended.add(scope_grammar)

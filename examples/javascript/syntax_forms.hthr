@@ -16,20 +16,46 @@ namespace Syntax {
         ExpressionBody,
         ExpressionStatement,
         FromClause,
+        IdentifierName,
         Initializer,
         LabelIdentifier,
         LeftHandSideExpression,
         ModuleExportName,
         ModuleSpecifier,
         NamedExports,
-        PropertyName,
+        NumericLiteral,
         ReturnStatement,
+        StringLiteral,
         ThrowStatement,
         WithClause,
     }
 
     struct Fragment(k: Leaf) {
         tokens: List<String>,
+    }
+
+    fn make_identifier_key(x0: Fragment(Leaf::IdentifierName)) → Phrase<Names::LiteralPropertyName> {
+        ⟨Names::IdentifierKey, x0.tokens⟩
+    }
+
+    fn make_string_key_name(x0: Fragment(Leaf::StringLiteral)) → Phrase<Names::LiteralPropertyName> {
+        ⟨Names::StringKeyName, x0.tokens⟩
+    }
+
+    fn make_number_key_name(x0: Fragment(Leaf::NumericLiteral)) → Phrase<Names::LiteralPropertyName> {
+        ⟨Names::NumberKeyName, x0.tokens⟩
+    }
+
+    fn make_expression_key(x0: Fragment(Leaf::AssignmentExpression)) → Phrase<Names::ComputedPropertyName> {
+        ⟨Names::ExpressionKey, ["["] ++ x0.tokens ++ ["]"]⟩
+    }
+
+    fn make_static_name(x0: Phrase<Names::LiteralPropertyName>) → Phrase<Names::PropertyName> {
+        ⟨Names::StaticName(x0.tree), x0.tokens⟩
+    }
+
+    fn make_dynamic_name(x0: Phrase<Names::ComputedPropertyName>) → Phrase<Names::PropertyName> {
+        ⟨Names::DynamicName(x0.tree), x0.tokens⟩
     }
 
     fn make_id({ s: String }, x: IdentifierText::Name(s)) → Phrase<Names::BindingIdentifier> { identifier(x) }
@@ -167,11 +193,8 @@ namespace Syntax {
         ⟨Names::Shorthand(x0.tree), x0.tokens⟩
     }
 
-    fn make_keyed(
-        x0: Fragment(Leaf::PropertyName),
-        x1: Phrase<Names::BindingElement>,
-    ) → Phrase<Names::BindingProperty> {
-        ⟨Names::Keyed(x1.tree), x0.tokens ++ [":"] ++ x1.tokens⟩
+    fn make_keyed(x0: Phrase<Names::PropertyName>, x1: Phrase<Names::BindingElement>) → Phrase<Names::BindingProperty> {
+        ⟨Names::Keyed(x0.tree, x1.tree), x0.tokens ++ [":"] ++ x1.tokens⟩
     }
 
     fn make_one_element(x0: Phrase<Names::BindingElisionElement>) → Phrase<Names::BindingElementList> {

@@ -1,0 +1,159 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::expression_rules;
+
+namespace Expressions {
+    fn computed(tree: Names::PropertyName) → Bool {
+        match tree {
+            StaticName(_) => computed_0_0,
+            DynamicName(_) => computed_1_0,
+        }
+    }
+
+    fn single(tree: Names::SingleNameBinding) → Bool {
+        match tree {
+            PlainBinding(_) => single_0_0,
+            DefaultBinding(_) => single_0_1,
+        }
+    }
+
+    fn async_id(tree: Names::AsyncArrowBindingIdentifier) → Bool {
+        match tree {
+            AsyncId(_) => async_id_0_0,
+        }
+    }
+
+    fn element(tree: Names::BindingElement) → Bool {
+        match tree {
+            NameElement(x) => single(x),
+            PatternElement(x) => pattern(x),
+            DefaultElement(_) => element_1_1,
+        }
+    }
+
+    fn pattern(tree: Names::BindingPattern) → Bool {
+        match tree {
+            ObjectPattern(x) => object_pattern(x),
+            ArrayPattern(x) => array_pattern(x),
+        }
+    }
+
+    fn object_pattern(tree: Names::ObjectBindingPattern) → Bool {
+        match tree {
+            EmptyObject => object_pattern_0_0,
+            ObjectRest(_) => object_pattern_0_0,
+            Properties(x) => properties(x),
+            CommaProperties(x) => properties(x),
+            PropertiesRest(x, _) => object_pattern_3_1(properties(x)),
+        }
+    }
+
+    fn array_pattern(tree: Names::ArrayBindingPattern) → Bool {
+        match tree {
+            EmptyArray => array_pattern_0_0,
+            ArrayRest(x) => array_pattern_0_1(rest(x)),
+            Holes => array_pattern_0_0,
+            HolesRest(x) => array_pattern_0_1(rest(x)),
+            Elements(x) => elements(x),
+            CommaElements(x) => array_pattern_2_0(elements(x)),
+            ElementsRest(x, y) => array_pattern_2_1(elements(x), rest(y)),
+            ElementsHoles(x) => array_pattern_2_0(elements(x)),
+            ElementsHolesRest(x, y) => array_pattern_2_1(elements(x), rest(y)),
+        }
+    }
+
+    fn rest(tree: Names::BindingRestElement) → Bool {
+        match tree {
+            RestName(_) => rest_0_0,
+            RestPattern(x) => rest_1_0(pattern(x)),
+        }
+    }
+
+    fn properties(tree: Names::BindingPropertyList) → Bool {
+        match tree {
+            OneProperty(x) => binding_property(x),
+            AddProperty(x, y) => properties_1_0(properties(x), binding_property(y)),
+        }
+    }
+
+    fn binding_property(tree: Names::BindingProperty) → Bool {
+        match tree {
+            Shorthand(x) => single(x),
+            Keyed(x, y) => binding_property_1_0(computed(x), element(y)),
+        }
+    }
+
+    fn elements(tree: Names::BindingElementList) → Bool {
+        match tree {
+            OneElement(x) => elided(x),
+            AddElement(x, y) => elements_1_0(elements(x), elided(y)),
+        }
+    }
+
+    fn elided(tree: Names::BindingElisionElement) → Bool {
+        match tree {
+            AtIndex(x) => elided_0_0(element(x)),
+            AfterHoles(x) => elided_0_0(element(x)),
+        }
+    }
+
+    fn end(tree: Names::FunctionRestParameter) → Bool {
+        match tree {
+            FinalParameter(x) => rest(x),
+        }
+    }
+
+    fn formal(tree: Names::FormalParameter) → Bool {
+        match tree {
+            Formal(x) => element(x),
+        }
+    }
+
+    fn series(tree: Names::FormalParameterList) → Bool {
+        match tree {
+            OneFormal(x) => formal(x),
+            AddFormal(x, y) => series_1_0(series(x), formal(y)),
+        }
+    }
+
+    fn setter(tree: Names::PropertySetParameterList) → Bool {
+        match tree {
+            SetParameter(x) => formal(x),
+        }
+    }
+
+    fn formals(tree: Names::FormalParameters) → Bool {
+        match tree {
+            NoFormals => formals_0_0,
+            JustRest(x) => end(x),
+            Formals(x) => series(x),
+            CommaFormals(x) => series(x),
+            FormalsRest(x, y) => formals_4_0(series(x), end(y)),
+        }
+    }
+
+    fn unique(tree: Names::UniqueFormalParameters) → Bool {
+        match tree {
+            Unique(x) => formals(x),
+        }
+    }
+
+    fn head(tree: Names::ArrowFormalParameters) → Bool {
+        match tree {
+            Parens(x) => unique(x),
+        }
+    }
+
+    fn arrow(tree: Names::ArrowParameters) → Bool {
+        match tree {
+            ShortArrow(_) => arrow_0_0,
+            ArrowGroup(x) => arrow_1_0(head(x)),
+        }
+    }
+
+    fn async_head(tree: Names::AsyncArrowHead) → Bool {
+        match tree {
+            AsyncHead(x) => head(x),
+        }
+    }
+}

@@ -82,6 +82,9 @@ import parameter_model
 import bound_grammar
 import bound_model
 import constant_grammar
+import expression_grammar
+import expression_model
+import expression_tree
 import constant_model
 import constant_tree
 import part_grammar
@@ -551,6 +554,7 @@ class Import(unittest.TestCase):
                                         DESCRIPTOR_SOURCE, DEFINE_SOURCE, PUBLIC_DEFINE, PUBLIC_LOOKUP, BATCH, ALL_DESCRIPTORS, KEY_ORDER,
                                         ARRAY_OPERATIONS, KEY_ARRAYS, ARRAY_LIKE, PROXY_OWN, PROXY_LOOKUP, ENUMERATION, FUNCTION_PROPERTIES,
                                         parameter_model.RULES, parameter_model.OUTPUT, bound_model.RULES, bound_model.OUTPUT,
+                                        expression_model.RULES, expression_model.OUTPUT,
                                         constant_model.RULES, constant_model.OUTPUT, lexical_model.OUTPUT,
                                         instantiation_model.RULES, instantiation_model.OUTPUT,
                                         part_model.RULES, part_model.OUTPUT,
@@ -562,7 +566,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 608)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 631)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -603,7 +607,7 @@ class Import(unittest.TestCase):
                 elif family := syntax_families.BY_CLAUSE.get(algorithm.clause):
                     namespaces = {"identifiers": "Identifiers", "scopes": "Scope", "parts": "Part",
                                   "constants": "Constant", "bindings": "Names", "parameters": "Parameters",
-                                  "instantiations": "Instantiate"}
+                                  "instantiations": "Instantiate", "expressions": "Expressions"}
                     self.assertEqual(output, family.model.RULES)
                     self.assertIn(f"fn {namespaces[family.key]}::", view)
                     self.assertNotIn("traversal.hthr:", view)
@@ -626,8 +630,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (622, 2652))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (609, 2593, 109))
+        self.assertEqual((full["blocks"], full["steps"]), (645, 2686))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (632, 2627, 109))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -2865,12 +2869,12 @@ class SourceMap(unittest.TestCase):
 
     def test_spelling_links_to_grammar_and_evaluates_children_in_order(self):
         forms = syntax_forms.lookup()
-        self.assertEqual(len(forms), 218)
-        self.assertEqual(len(syntax_forms.leaves()), 22)
+        self.assertEqual(len(forms), 224)
+        self.assertEqual(len(syntax_forms.leaves()), 24)
         seen = set()
         code = self.generated[syntax_forms.OUTPUT].splitlines()
         page = catalogue.render(self.index)
-        for key in ("bindings", "constants", "scopes"):
+        for key in ("bindings", "constants", "scopes", "expressions"):
             for row in self.index[key]["rows"]:
                 info = row["spelling"]
                 target = f"{row['node']}[{row['index']},{row['sub']}].Source"
@@ -3352,6 +3356,89 @@ class SourceMap(unittest.TestCase):
         next(row for row in local["rows"] if not row["methods"])["methods"] = rows[0]["methods"]
         with self.assertRaisesRegex(ValueError, "wrong upstream constants alternative"):
             source_map.verify_upstream(example, SNAPSHOT)
+
+    def test_expression_target_groups_and_child_types(self):
+        g, m = expression_grammar, expression_model
+        family = syntax_families.BY_METHOD[g.HAS]
+        rules = [r for r in self.rules if r.clause in g.METHOD]
+        self.assertEqual((len(rules), sum(len(r.steps) for r in rules), len(g.EXPLICIT)), (23, 34, 29))
+        self.assertEqual(self.generated[m.OUTPUT].split("import self::expression_rules;\n\n")[1],
+                         m.dispatch(rules[::-1]) + "\n")
+        rows = family.routes()
+        self.assertEqual(sum(not sites for _, sites in rows), 4)
+        self.assertEqual(sum("delegate" in s for _, sites in rows for s in sites.values()), 20)
+        for alt, sites in rows:
+            if not sites:
+                self.assertIn(alt.node, ("LiteralPropertyName", "ComputedPropertyName"))
+                continue
+            self.assertEqual(set(sites), {g.KEY if alt.node == "PropertyName" else g.HAS})
+            edge = sites[alt.method]
+            if alt.node == "BindingElement" and alt.index == 1:
+                self.assertEqual("rule" in edge, bool(alt.sub))
+            if alt.node == "ArrayBindingPattern" and alt.index == 2:
+                self.assertEqual(edge["rule"], f"ArrayBindingPattern[2,{alt.sub % 2}].ContainsExpression")
+            if "delegate" in edge:
+                self.assertEqual(alt.children, (edge["delegate"],))
+        self.assertEqual(syntax_forms.index()["Keyed"].keep, (0, 1))
+        key = syntax_forms.index()["ExpressionKey"]
+        self.assertEqual((key.children, key.keep), (("AssignmentExpression",), ()))
+        self.assertEqual(key.render((("f", "(", ")"),)), ("[", "f", "(", ")", "]"))
+        for node in ("PropertyName", "LiteralPropertyName", "ComputedPropertyName"):
+            for rhs in g.SHAPES[node]:
+                with self.subTest(node=node, rhs=rhs), self.assertRaises(ValueError):
+                    g.source(SNAPSHOT.replace(rhs, "MissingNode"))
+
+    def test_expression_reads_require_the_actual_key_and_refined_parameters(self):
+        key = self.named["BindingProperty[1,0].ContainsExpression"]
+        arrow = self.named["ArrowParameters[1,0].ContainsExpression"]
+        self.assertEqual(expression_model.read(key)[0].deps, ("PropertyName", "BindingElement"))
+        self.assertEqual(expression_model.read(arrow)[0].deps, ("ArrowFormalParameters",))
+        for rule, old, wrong in (
+            (key, "IsComputedPropertyKey", "ContainsExpression"),
+            (key, "|PropertyName|", "|BindingElement|"),
+            (key, "|BindingElement|", "|BindingPattern|"),
+            (key, "If _has_", "If _unknown_"),
+            (arrow, "|ArrowFormalParameters|", "|FormalParameters|"),
+            (arrow, "of _formals_", "of |ArrowFormalParameters|"),
+            (arrow, "of _formals_", "of |CoverParenthesizedExpressionAndArrowParameterList|"),
+        ):
+            bad = replace(rule, steps=tuple(line.replace(old, wrong) for line in rule.steps))
+            with self.subTest(old=old, wrong=wrong), self.assertRaises(ValueError):
+                check_rule(bad, self.interfaces)
+        renamed = replace(key, steps=tuple(step.replace("_has_", "_other_") for step in key.steps))
+        self.assertEqual(emit(key), emit(renamed))
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            expression_model.dispatch([r for r in self.rules if r.clause in expression_grammar.METHOD and r != key])
+
+    def test_expression_tree_checks_calls_and_guard_independently(self):
+        g, t = expression_grammar, expression_tree
+        rule = self.named["BindingProperty[1,0].ContainsExpression"]
+        alt = g.EXPLICIT[rule.name]
+
+        def invoke(method, node):
+            base = {"NonterminalLiteral": {"name": node, "ordinal": None, "flags": [], "hasArticle": False}}
+            return {"InvokeSyntaxDirectedOperationExpression": {
+                "base": base, "name": method, "args": [], "prefix": None, "tag": {"None": {}}}}
+
+        def witness(method=g.KEY, child="BindingElement", var="has", test="TrueLiteral", early="TrueLiteral"):
+            def variable(name):
+                return {"Variable": {"name": name, "nt": None}}
+
+            cond = {"IsAreCondition": {"negation": False, "right": [{test: {}}],
+                                       "left": [{"ReferenceExpression": {"ref": variable(var)}}]}}
+            steps = [
+                {"LetStep": {"variable": variable("has"), "expr": invoke(method, "PropertyName")}},
+                {"IfStep": {"cond": cond, "thenStep": {"ReturnStep": {"expr": {early: {}}}}, "elseStep": None}},
+                {"ReturnStep": {"expr": invoke(g.HAS, child)}},
+            ]
+            subs = [{"SubStep": {"directive": None, "step": s}} for s in steps]
+            return t.witness(rule, alt, {"body": {"BlockStep": {"block": {"StepBlock": {"steps": subs}}}}})
+
+        self.assertIn("Expressions::binding_property_1_0(computed_test, element_test)", witness())
+        for bad in (dict(method=g.HAS), dict(child="PropertyName"), dict(var="missing"),
+                    dict(test="FalseLiteral"), dict(early="FalseLiteral")):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                witness(**bad)
 
     def test_constant_declaration_bodies_and_keyword(self):
         rule = self.named["LexicalDeclaration[0,0].IsConstantDeclaration"]
@@ -5754,7 +5841,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 608, "steps": 2593, "tests": 780, "assertions": 109, "calls": 1051,
+            "rules": 631, "steps": 2627, "tests": 786, "assertions": 109, "calls": 1069,
             "propagate": 434, "normal": 58, "refinements": 125, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
@@ -5822,7 +5909,7 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 59)
+        self.assertEqual(len(data["interfaces"]), 61)
         for op in scope_grammar.OPS:
             contract = self.interfaces[op]
             result = "List<String>" if op.endswith("Names") else "List<Node>"
@@ -5837,7 +5924,7 @@ class SourceMap(unittest.TestCase):
         names = self.interfaces["BoundNames"]
         self.assertEqual((names.kind, names.receiver, names.inputs, names.result, names.completion),
                          ("syntax", "Node", (), "List<String>", False))
-        for name in parameter_grammar.OPS:
+        for name in (*parameter_grammar.OPS, *expression_grammar.OPS):
             entry = self.interfaces[name]
             self.assertEqual((entry.kind, entry.receiver, entry.inputs, entry.completion),
                              ("syntax", "Node", (), False))
@@ -7569,13 +7656,13 @@ class ParameterTests(unittest.TestCase):
     def test_parameter_cases_follow_the_grammar_in_source_and_proof(self):
         p, t = parameter_probes, parameter_cases
         rows = p.cases()
-        self.assertEqual(len(p.VARIANTS), 78)
-        self.assertEqual(len({ps.source() for ps in p.VARIANTS}), 78)
-        self.assertEqual(len(rows), 1942)
+        self.assertEqual(len(p.VARIANTS), 83)
+        self.assertEqual(len({ps.source() for ps in p.VARIANTS}), 83)
+        self.assertEqual(len(rows), 2060)
         self.assertEqual(len({r.input() for r in rows}), len(rows))
         self.assertEqual(len({p.Reading(c, e).term() for e in p.EDITIONS for c in rows}), 2 * len(rows))
         self.assertEqual(sum(p.proposal(c, "Published") != p.proposal(c, "Proposed") for c in rows), 230)
-        self.assertEqual(sum(p.proposal(c, "Proposed") == ["syntax"] for c in rows), 897)
+        self.assertEqual(sum(p.proposal(c, "Proposed") == ["syntax"] for c in rows), 902)
         self.assertEqual({c.context.kind for c in rows}, {"expression", "declaration", "object", "class", "setter",
                                                           "class-setter", "bare", "arrow", "async-bare", "async-arrow"})
         # Parameter binding alternatives apart from yield and await,
@@ -7585,7 +7672,15 @@ class ParameterTests(unittest.TestCase):
                 return set()
             return {tree.tag}.union(*(tags(child) for child in tree.children))
         seen = set().union(*(tags(ps) for ps in p.VARIANTS))
-        self.assertEqual(len(seen), 42)
+        self.assertEqual(len(seen), 48)
+        self.assertEqual(sum(p.contains(ps) for ps in p.VARIANTS), 20)
+        for ps in p.VARIANTS:
+            self.assertEqual(ps.source(), " ".join(p.phrase(ps).tokens))
+        for kind in ("IdentifierKey", "StringKeyName", "NumberKeyName", "ExpressionKey"):
+            ps = t.formals(t.item(t.obj(t.key("a", kind=kind))))
+            self.assertIn(ps, p.VARIANTS)
+            self.assertEqual((list(ps.names()), p.profile(ps), p.contains(ps)),
+                             (["a"], (False, 1, False), kind == "ExpressionKey"))
         nodes = {t.CASES[tag][0].node for tag in seen}
         self.assertEqual({tag for tag, (alt, _) in t.CASES.items() if alt.node in nodes} - seen, {"AwaitId", "YieldId"})
         ps = t.formals(t.item(t.obj(t.key(t.array(t.item("a"), t.make("AfterHoles", t.item("b", True)))),
@@ -7643,6 +7738,7 @@ class ParameterTests(unittest.TestCase):
         a = t.item("a")
         sloppy = p.Context("expression")
         strict = p.Context("expression", strict=True)
+        computed = t.formals(t.item(t.obj(t.key("a", kind="ExpressionKey"))))
         cases = [
             p.Case(sloppy, t.formals(a, end="a")),
             p.Case(strict, t.formals(a, a)),
@@ -7650,6 +7746,7 @@ class ParameterTests(unittest.TestCase):
             p.Case(p.Context("class-setter"), t.formals(t.item("a", True))),
             p.Case(p.Context("bare", body="escaped"), t.formals(a)),
             p.Case(p.Context("async-arrow"), t.formals(a, end=t.array(end="b"))),
+            p.Case(sloppy, computed),
             p.Case(p.Context("object", "AsyncGenerator"), t.formals(a, t.item("b", True), t.item("z"))),
         ]
         rows = [(p.Reading(c, e), p.decode(p.proposal(c, e))) for c in cases for e in p.EDITIONS]
@@ -7661,7 +7758,10 @@ class ParameterTests(unittest.TestCase):
             run = probe_results.check(path)
             self.assertEqual(run.returncode, 0, run.stdout)
             source = path.read_text()
+            test = f"Expressions::formals({p.name(computed)})"
             for old, new in (("Context::mk(false, true, true)", "Context::mk(false, false, true)"),
+                             ('source() = "{ [ 0 ] : a }"', 'source() = "{ 0 : a }"'),
+                             (f"{test} = true", f"{test} = false"),
                              ('IdentifierText::checked("a",', 'IdentifierText::checked("z",'),
                              (r'checked("\\u0061",', r'checked("\\u0062",'),
                              ("Initial(Identifiers::code(97))", "Initial(Identifiers::code(98))"),
@@ -11339,6 +11439,21 @@ class Check(unittest.TestCase):
                              "identifier_binding.hthr")
         self.reject_mutation(identifier_model.OUTPUT, "InitialEscape(a0) => escape(a0)",
                              "InitialEscape(_) => UTF16::replacement", "identifier_laws.hthr")
+
+    def test_expression_proofs_need_computed_keys_defaults_and_rest(self):
+        rules, output = expression_model.RULES, expression_model.OUTPUT
+        for path, original, wrong in (
+            (rules, "computed_1_0 → Bool { true }", "computed_1_0 → Bool { false }"),
+            (rules, "element_1_1 → Bool { true }", "element_1_1 → Bool { false }"),
+            (rules, "if computed_test { true } else { element_test }", "computed_test"),
+            (output, "ElementsHolesRest(x, y) => array_pattern_2_1(elements(x), rest(y))",
+             "ElementsHolesRest(x, _) => elements(x)"),
+            (output, "FormalsRest(x, y) => formals_4_0(series(x), end(y))", "FormalsRest(x, _) => series(x)"),
+        ):
+            with self.subTest(change=original):
+                self.reject_mutation(path, original, wrong, "binding_order.hthr")
+        self.reject_mutation(rules, "arrow_1_0(head_test: Bool) → Bool { head_test }",
+                             "arrow_1_0(head_test: Bool) → Bool { false }", "expression_arity.hthr")
 
     def test_bound_names_need_binding_order_and_exactly_one_default(self):
         for left, right in (("properties", "binding_property"), ("elements", "elided"),

@@ -1,0 +1,107 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::bound_names;
+
+// ECMA-262 #sec-static-semantics-iscomputedpropertykey
+// PropertyName : LiteralPropertyName
+fn Expressions::computed_0_0 → Bool { false }
+
+// ECMA-262 #sec-static-semantics-iscomputedpropertykey
+// PropertyName : ComputedPropertyName
+fn Expressions::computed_1_0 → Bool { true }
+
+// ECMA-262 #sec-static-semantics-containsexpression
+// ObjectBindingPattern : `{` `}` / `{` BindingRestProperty `}`
+fn Expressions::object_pattern_0_0 → Bool { false }
+
+// ECMA-262 #sec-static-semantics-containsexpression
+// ObjectBindingPattern : `{` BindingPropertyList `,` BindingRestProperty `}`
+fn Expressions::object_pattern_3_1(properties_test: Bool) → Bool { properties_test }
+
+// ECMA-262 #sec-static-semantics-containsexpression
+// ArrayBindingPattern : `[` Elision? `]`
+fn Expressions::array_pattern_0_0 → Bool { false }
+
+// ECMA-262 #sec-static-semantics-containsexpression
+// ArrayBindingPattern : `[` Elision? BindingRestElement `]`
+fn Expressions::array_pattern_0_1(rest_test: Bool) → Bool { rest_test }
+
+// ECMA-262 #sec-static-semantics-containsexpression
+// ArrayBindingPattern : `[` BindingElementList `,` Elision? `]`
+fn Expressions::array_pattern_2_0(elements_test: Bool) → Bool { elements_test }
+
+// ECMA-262 #sec-static-semantics-containsexpression
+// ArrayBindingPattern : `[` BindingElementList `,` Elision? BindingRestElement `]`
+fn Expressions::array_pattern_2_1(elements_test: Bool, rest_test: Bool) → Bool {
+    if elements_test { true } else { rest_test }
+}
+
+// ECMA-262 #sec-static-semantics-containsexpression
+// BindingRestElement : `...` BindingIdentifier
+fn Expressions::rest_0_0 → Bool { false }
+
+// ECMA-262 #sec-static-semantics-containsexpression
+// BindingRestElement : `...` BindingPattern
+fn Expressions::rest_1_0(pattern_test: Bool) → Bool { pattern_test }
+
+// ECMA-262 #sec-static-semantics-containsexpression
+// BindingPropertyList : BindingPropertyList `,` BindingProperty
+fn Expressions::properties_1_0(properties_test: Bool, binding_property_test: Bool) → Bool {
+    if properties_test { true } else { binding_property_test }
+}
+
+// ECMA-262 #sec-static-semantics-containsexpression
+// BindingElementList : BindingElementList `,` BindingElisionElement
+fn Expressions::elements_1_0(elements_test: Bool, elided_test: Bool) → Bool {
+    if elements_test { true } else { elided_test }
+}
+
+// ECMA-262 #sec-static-semantics-containsexpression
+// BindingElisionElement : Elision? BindingElement
+fn Expressions::elided_0_0(element_test: Bool) → Bool { element_test }
+
+// ECMA-262 #sec-static-semantics-containsexpression
+// BindingProperty : PropertyName `:` BindingElement
+fn Expressions::binding_property_1_0(computed_test: Bool, element_test: Bool) → Bool {
+    if computed_test { true } else { element_test }
+}
+
+// ECMA-262 #sec-static-semantics-containsexpression
+// SingleNameBinding : BindingIdentifier
+fn Expressions::single_0_0 → Bool { false }
+
+// ECMA-262 #sec-static-semantics-containsexpression
+// SingleNameBinding : BindingIdentifier Initializer
+fn Expressions::single_0_1 → Bool { true }
+
+// ECMA-262 #sec-static-semantics-containsexpression
+// BindingElement : BindingPattern Initializer
+fn Expressions::element_1_1 → Bool { true }
+
+// ECMA-262 #sec-static-semantics-containsexpression
+// FormalParameterList : FormalParameterList `,` FormalParameter
+fn Expressions::series_1_0(series_test: Bool, formal_test: Bool) → Bool {
+    if series_test { true } else { formal_test }
+}
+
+// ECMA-262 #sec-static-semantics-containsexpression
+// FormalParameters : [empty]
+fn Expressions::formals_0_0 → Bool { false }
+
+// ECMA-262 #sec-static-semantics-containsexpression
+// FormalParameters : FormalParameterList `,` FunctionRestParameter
+fn Expressions::formals_4_0(series_test: Bool, end_test: Bool) → Bool {
+    if series_test { true } else { end_test }
+}
+
+// ECMA-262 #sec-static-semantics-containsexpression
+// ArrowParameters : BindingIdentifier
+fn Expressions::arrow_0_0 → Bool { false }
+
+// ECMA-262 #sec-static-semantics-containsexpression
+// ArrowParameters : CoverParenthesizedExpressionAndArrowParameterList
+fn Expressions::arrow_1_0(head_test: Bool) → Bool { head_test }
+
+// ECMA-262 #sec-static-semantics-containsexpression
+// AsyncArrowBindingIdentifier : BindingIdentifier
+fn Expressions::async_id_0_0 → Bool { false }

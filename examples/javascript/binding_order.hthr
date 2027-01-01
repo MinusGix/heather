@@ -1,37 +1,62 @@
-// A second traversal. Visit right siblings first and cons each
-// binding identifier once. The suffix never needs to be copied.
+// A single right-to-left traversal records each expression site
+// and binder in binding order. A default is conditional at run time.
+// The list records where an expression occurs, not whether it runs.
 import self::bound_default;
+import self::expression_lists;
+import std::data::list::mem;
 
 namespace BindingOrder {
-    fn single(tree: Names::SingleNameBinding, acc: List<JSString>) → List<JSString> {
-        match tree {
-            PlainBinding(id) => [Names::spelling(id), ..acc],
-            DefaultBinding(id) => [Names::spelling(id), ..acc],
+    inductive Event {
+        Key,
+        Initializer,
+        Bind(id: Names::BindingIdentifier),
+    }
+
+    fn names(events: List<Event>) → List<JSString> {
+        match events {
+            [] => [],
+            [Bind(id), .._] with (tail) => [Names::spelling(id), ..tail],
+            [_, .._] with (tail) => tail,
         }
     }
 
-    fn field(tree: Names::BindingRestProperty, acc: List<JSString>) → List<JSString> {
-        match tree {
-            RestProperty(id) => [Names::spelling(id), ..acc],
+    fn expression(e: Event) → Bool {
+        match e {
+            Bind(_) => false,
+            Key => true,
+            Initializer => true,
         }
     }
 
-    fn element(tree: Names::BindingElement, acc: List<JSString>) → List<JSString> {
+    fn single(tree: Names::SingleNameBinding, acc: List<Event>) → List<Event> {
+        match tree {
+            PlainBinding(id) => [Bind(id), ..acc],
+            DefaultBinding(id) => [Initializer, Bind(id), ..acc],
+        }
+    }
+
+    fn field(tree: Names::BindingRestProperty, acc: List<Event>) → List<Event> {
+        match tree {
+            RestProperty(id) => [Bind(id), ..acc],
+        }
+    }
+
+    fn element(tree: Names::BindingElement, acc: List<Event>) → List<Event> {
         match tree {
             NameElement(p) => single(p, acc),
             PatternElement(p) => pattern(p, acc),
-            DefaultElement(p) => pattern(p, acc),
+            DefaultElement(p) => [Initializer, ..pattern(p, acc)],
         }
     }
 
-    fn pattern(tree: Names::BindingPattern, acc: List<JSString>) → List<JSString> {
+    fn pattern(tree: Names::BindingPattern, acc: List<Event>) → List<Event> {
         match tree {
             ObjectPattern(p) => object_pattern(p, acc),
             ArrayPattern(p) => array_pattern(p, acc),
         }
     }
 
-    fn object_pattern(tree: Names::ObjectBindingPattern, acc: List<JSString>) → List<JSString> {
+    fn object_pattern(tree: Names::ObjectBindingPattern, acc: List<Event>) → List<Event> {
         match tree {
             EmptyObject => acc,
             ObjectRest(r) => field(r, acc),
@@ -41,7 +66,7 @@ namespace BindingOrder {
         }
     }
 
-    fn array_pattern(tree: Names::ArrayBindingPattern, acc: List<JSString>) → List<JSString> {
+    fn array_pattern(tree: Names::ArrayBindingPattern, acc: List<Event>) → List<Event> {
         match tree {
             EmptyArray => acc,
             Holes => acc,
@@ -55,185 +80,56 @@ namespace BindingOrder {
         }
     }
 
-    fn rest(tree: Names::BindingRestElement, acc: List<JSString>) → List<JSString> {
+    fn rest(tree: Names::BindingRestElement, acc: List<Event>) → List<Event> {
         match tree {
-            RestName(id) => [Names::spelling(id), ..acc],
+            RestName(id) => [Bind(id), ..acc],
             RestPattern(p) => pattern(p, acc),
         }
     }
 
-    fn properties(tree: Names::BindingPropertyList, acc: List<JSString>) → List<JSString> {
+    fn properties(tree: Names::BindingPropertyList, acc: List<Event>) → List<Event> {
         match tree {
             OneProperty(p) => binding_property(p, acc),
             AddProperty(ps, p) => properties(ps, binding_property(p, acc)),
         }
     }
 
-    fn binding_property(tree: Names::BindingProperty, acc: List<JSString>) → List<JSString> {
+    fn binding_property(tree: Names::BindingProperty, acc: List<Event>) → List<Event> {
         match tree {
             Shorthand(p) => single(p, acc),
-            Keyed(p) => element(p, acc),
+            Keyed(StaticName(_), p) => element(p, acc),
+            Keyed(DynamicName(_), p) => [Key, ..element(p, acc)],
         }
     }
 
-    fn elements(tree: Names::BindingElementList, acc: List<JSString>) → List<JSString> {
+    fn elements(tree: Names::BindingElementList, acc: List<Event>) → List<Event> {
         match tree {
             OneElement(p) => elided(p, acc),
             AddElement(ps, p) => elements(ps, elided(p, acc)),
         }
     }
 
-    fn elided(tree: Names::BindingElisionElement, acc: List<JSString>) → List<JSString> {
+    fn elided(tree: Names::BindingElisionElement, acc: List<Event>) → List<Event> {
         match tree {
             AtIndex(p) => element(p, acc),
             AfterHoles(p) => element(p, acc),
         }
     }
 
-    priv theorem push(id: Names::BindingIdentifier, acc: List<JSString>):
-        [Names::spelling(id), ..acc] = Names::identifier(id) ++ acc
-    {
-        rw(Names::one_name(id));
-        Refl()
-    }
-
-    priv theorem join(
-        { result, suffix: List<JSString> }, a, b, acc: List<JSString>,
-        left: result = a ++ suffix,
-        right: suffix = b ++ acc,
-    ): result = (a ++ b) ++ acc {
-        rw(left, right, append_assoc);
-        Refl()
-    }
-
-    theorem single_order(
-        tree: Names::SingleNameBinding, acc: List<JSString>,
-    ): single(tree, acc) = Names::single(tree) ++ acc {
-        match tree {
-            PlainBinding(id) => push(id, acc),
-            DefaultBinding(id) => push(id, acc),
-        }
-    }
-
-    theorem field_order(
-        tree: Names::BindingRestProperty, acc: List<JSString>,
-    ): field(tree, acc) = Names::rest_property(tree) ++ acc {
-        match tree {
-            RestProperty(id) => push(id, acc),
-        }
-    }
-
-    theorem element_order(
-        tree: Names::BindingElement, acc: List<JSString>,
-    ): element(tree, acc) = Names::element(tree) ++ acc {
-        match tree {
-            NameElement(p) => single_order(p, acc),
-            PatternElement(p) => pattern_order(p, acc),
-            DefaultElement(p) => pattern_order(p, acc),
-        }
-    }
-
-    theorem pattern_order(
-        tree: Names::BindingPattern, acc: List<JSString>,
-    ): pattern(tree, acc) = Names::pattern(tree) ++ acc {
-        match tree {
-            ObjectPattern(p) => object_order(p, acc),
-            ArrayPattern(p) => array_order(p, acc),
-        }
-    }
-
-    theorem object_order(tree: Names::ObjectBindingPattern, acc: List<JSString>):
-        object_pattern(tree, acc) = Names::object_pattern(tree) ++ acc
-    {
-        match tree {
-            EmptyObject => Refl(),
-            ObjectRest(r) => field_order(r, acc),
-            Properties(ps) => properties_order(ps, acc),
-            CommaProperties(ps) => properties_order(ps, acc),
-            PropertiesRest(ps, r) => join(Names::properties(ps), Names::rest_property(r), acc,
-                properties_order(ps, field(r, acc)), field_order(r, acc)),
-        }
-    }
-
-    theorem array_order(tree: Names::ArrayBindingPattern, acc: List<JSString>):
-        array_pattern(tree, acc) = Names::array_pattern(tree) ++ acc
-    {
-        match tree {
-            EmptyArray => Refl(),
-            Holes => Refl(),
-            ArrayRest(r) => rest_order(r, acc),
-            HolesRest(r) => rest_order(r, acc),
-            Elements(ps) => elements_order(ps, acc),
-            CommaElements(ps) => elements_order(ps, acc),
-            ElementsHoles(ps) => elements_order(ps, acc),
-            ElementsRest(ps, r) => join(Names::elements(ps), Names::rest(r), acc,
-                elements_order(ps, rest(r, acc)), rest_order(r, acc)),
-            ElementsHolesRest(ps, r) => join(Names::elements(ps), Names::rest(r), acc,
-                elements_order(ps, rest(r, acc)), rest_order(r, acc)),
-        }
-    }
-
-    theorem rest_order(
-        tree: Names::BindingRestElement, acc: List<JSString>,
-    ): rest(tree, acc) = Names::rest(tree) ++ acc {
-        match tree {
-            RestName(id) => push(id, acc),
-            RestPattern(p) => pattern_order(p, acc),
-        }
-    }
-
-    theorem properties_order(tree: Names::BindingPropertyList, acc: List<JSString>):
-        properties(tree, acc) = Names::properties(tree) ++ acc
-    {
-        match tree {
-            OneProperty(p) => property_order(p, acc),
-            AddProperty(ps, p) => join(Names::properties(ps), Names::binding_property(p), acc,
-                properties_order(ps, binding_property(p, acc)), property_order(p, acc)),
-        }
-    }
-
-    theorem property_order(tree: Names::BindingProperty, acc: List<JSString>):
-        binding_property(tree, acc) = Names::binding_property(tree) ++ acc
-    {
-        match tree {
-            Shorthand(p) => single_order(p, acc),
-            Keyed(p) => element_order(p, acc),
-        }
-    }
-
-    theorem elements_order(
-        tree: Names::BindingElementList, acc: List<JSString>,
-    ): elements(tree, acc) = Names::elements(tree) ++ acc {
-        match tree {
-            OneElement(p) => elided_order(p, acc),
-            AddElement(ps, p) => join(Names::elements(ps), Names::elided(p), acc,
-                elements_order(ps, elided(p, acc)), elided_order(p, acc)),
-        }
-    }
-
-    theorem elided_order(
-        tree: Names::BindingElisionElement, acc: List<JSString>,
-    ): elided(tree, acc) = Names::elided(tree) ++ acc {
-        match tree {
-            AtIndex(p) => element_order(p, acc),
-            AfterHoles(p) => element_order(p, acc),
-        }
-    }
-
-    fn formal(p: Names::FormalParameter, acc: List<JSString>) → List<JSString> {
+    fn formal(p: Names::FormalParameter, acc: List<Event>) → List<Event> {
         match p {
             Formal(node) => element(node, acc),
         }
     }
 
-    fn series(ps: Names::FormalParameterList, acc: List<JSString>) → List<JSString> {
+    fn series(ps: Names::FormalParameterList, acc: List<Event>) → List<Event> {
         match ps {
             OneFormal(p) => formal(p, acc),
             AddFormal(prefix, p) => series(prefix, formal(p, acc)),
         }
     }
 
-    fn collect(ps: Names::FormalParameters) → List<JSString> {
+    fn plan(ps: Names::FormalParameters) → List<Event> {
         match ps {
             NoFormals => [],
             JustRest(FinalParameter(p)) => rest(p, []),
@@ -243,29 +139,210 @@ namespace BindingOrder {
         }
     }
 
-    theorem formal_order(p: Names::FormalParameter, acc: List<JSString>): formal(p, acc) = Names::formal(p) ++ acc {
+    fn collect(ps: Names::FormalParameters) → List<JSString> { names(plan(ps)) }
+
+    fn Correct(out, acc: List<Event>, ids: List<JSString>, has: Bool) → Sort {
+        names(out) = ids ++ names(acc) ∧ out.any(expression) = (has || acc.any(expression))
+    }
+
+    priv theorem push(id: Names::BindingIdentifier, acc: List<Event>):
+        Correct([Bind(id), ..acc], acc, Names::identifier(id), false)
+    {
+        rw(Names::one_name(id));
+        ⟨Refl(), Refl()⟩
+    }
+
+    priv theorem join(
+        { out, mid, acc: List<Event> }, { xs, ys: List<JSString> }, { p, q: Bool },
+        left: Correct(out, mid, xs, p),
+        right: Correct(mid, acc, ys, q),
+    ): Correct(out, acc, xs ++ ys, p || q) {
+        ⟨?ids, ?ok⟩;
+        ?ids := { rw(left.left, right.left, append_assoc); Refl() };
+        ?ok := {
+            rw(left.right, right.right);
+            match p {
+                _ => Refl(),
+            }
+        };
+    }
+
+    priv theorem initialized(
+        { out, acc: List<Event> }, { xs: List<JSString> }, { p: Bool },
+        h: Correct(out, acc, xs, p),
+    ): Correct([Initializer, ..out], acc, xs, true) {
+        ⟨h.left, Refl()⟩
+    }
+
+    priv theorem drop_false(p, q: Bool): ((p || false) || q) = (p || q) { by ground }
+
+    theorem single_order(tree: Names::SingleNameBinding, acc: List<Event>):
+        Correct(single(tree, acc), acc, Names::single(tree), Expressions::single(tree))
+    {
+        match tree {
+            PlainBinding(id) => push(id, acc),
+            DefaultBinding(id) => initialized(push(id, acc)),
+        }
+    }
+
+    theorem field_order(tree: Names::BindingRestProperty, acc: List<Event>):
+        Correct(field(tree, acc), acc, Names::rest_property(tree), false)
+    {
+        match tree {
+            RestProperty(id) => push(id, acc),
+        }
+    }
+
+    theorem element_order(tree: Names::BindingElement, acc: List<Event>):
+        Correct(element(tree, acc), acc, Names::element(tree), Expressions::element(tree))
+    {
+        match tree {
+            NameElement(p) => single_order(p, acc),
+            PatternElement(p) => pattern_order(p, acc),
+            DefaultElement(p) => initialized(pattern_order(p, acc)),
+        }
+    }
+
+    theorem pattern_order(tree: Names::BindingPattern, acc: List<Event>):
+        Correct(pattern(tree, acc), acc, Names::pattern(tree), Expressions::pattern(tree))
+    {
+        match tree {
+            ObjectPattern(p) => object_order(p, acc),
+            ArrayPattern(p) => array_order(p, acc),
+        }
+    }
+
+    theorem object_order(tree: Names::ObjectBindingPattern, acc: List<Event>):
+        Correct(object_pattern(tree, acc), acc, Names::object_pattern(tree), Expressions::object_pattern(tree))
+    {
+        match tree {
+            EmptyObject => ⟨Refl(), Refl()⟩,
+            ObjectRest(r) => field_order(r, acc),
+            Properties(ps) => properties_order(ps, acc),
+            CommaProperties(ps) => properties_order(ps, acc),
+            PropertiesRest(ps, r) => {
+                have h := join(properties_order(ps, field(r, acc)), field_order(r, acc));
+                ⟨h.left, h.right.trans(drop_false(Expressions::properties(ps), acc.any(expression)))⟩
+            },
+        }
+    }
+
+    theorem array_order(tree: Names::ArrayBindingPattern, acc: List<Event>):
+        Correct(array_pattern(tree, acc), acc, Names::array_pattern(tree), Expressions::array_pattern(tree))
+    {
+        match tree {
+            EmptyArray => ⟨Refl(), Refl()⟩,
+            Holes => ⟨Refl(), Refl()⟩,
+            ArrayRest(r) => rest_order(r, acc),
+            HolesRest(r) => rest_order(r, acc),
+            Elements(ps) => elements_order(ps, acc),
+            CommaElements(ps) => elements_order(ps, acc),
+            ElementsHoles(ps) => elements_order(ps, acc),
+            ElementsRest(ps, r) => join(elements_order(ps, rest(r, acc)), rest_order(r, acc)),
+            ElementsHolesRest(ps, r) => join(elements_order(ps, rest(r, acc)), rest_order(r, acc)),
+        }
+    }
+
+    theorem rest_order(tree: Names::BindingRestElement, acc: List<Event>):
+        Correct(rest(tree, acc), acc, Names::rest(tree), Expressions::rest(tree))
+    {
+        match tree {
+            RestName(id) => push(id, acc),
+            RestPattern(p) => pattern_order(p, acc),
+        }
+    }
+
+    theorem properties_order(tree: Names::BindingPropertyList, acc: List<Event>):
+        Correct(properties(tree, acc), acc, Names::properties(tree), Expressions::properties(tree))
+    {
+        match tree {
+            OneProperty(p) => property_order(p, acc),
+            AddProperty(ps, p) => join(properties_order(ps, binding_property(p, acc)), property_order(p, acc)),
+        }
+    }
+
+    theorem property_order(tree: Names::BindingProperty, acc: List<Event>):
+        Correct(binding_property(tree, acc), acc, Names::binding_property(tree), Expressions::binding_property(tree))
+    {
+        match tree {
+            Shorthand(p) => single_order(p, acc),
+            Keyed(StaticName(_), p) => element_order(p, acc),
+            Keyed(DynamicName(_), p) => { have h := element_order(p, acc); ⟨h.left, Refl()⟩ },
+        }
+    }
+
+    theorem elements_order(tree: Names::BindingElementList, acc: List<Event>):
+        Correct(elements(tree, acc), acc, Names::elements(tree), Expressions::elements(tree))
+    {
+        match tree {
+            OneElement(p) => elided_order(p, acc),
+            AddElement(ps, p) => join(elements_order(ps, elided(p, acc)), elided_order(p, acc)),
+        }
+    }
+
+    theorem elided_order(tree: Names::BindingElisionElement, acc: List<Event>):
+        Correct(elided(tree, acc), acc, Names::elided(tree), Expressions::elided(tree))
+    {
+        match tree {
+            AtIndex(p) => element_order(p, acc),
+            AfterHoles(p) => element_order(p, acc),
+        }
+    }
+
+    theorem formal_order(p: Names::FormalParameter, acc: List<Event>):
+        Correct(formal(p, acc), acc, Names::formal(p), Expressions::formal(p))
+    {
         match p {
             Formal(node) => element_order(node, acc),
         }
     }
 
-    theorem series_order(
-        ps: Names::FormalParameterList, acc: List<JSString>,
-    ): series(ps, acc) = Names::series(ps) ++ acc {
+    theorem series_order(ps: Names::FormalParameterList, acc: List<Event>):
+        Correct(series(ps, acc), acc, Names::series(ps), Expressions::series(ps))
+    {
         match ps {
             OneFormal(p) => formal_order(p, acc),
-            AddFormal(prefix, p) => join(Names::series(prefix), Names::formal(p), acc,
-                series_order(prefix, formal(p, acc)), formal_order(p, acc)),
+            AddFormal(prefix, p) => join(series_order(prefix, formal(p, acc)), formal_order(p, acc)),
+        }
+    }
+
+    theorem correct(ps: Names::FormalParameters): Correct(plan(ps), [], Names::formals(ps), Expressions::formals(ps)) {
+        match ps {
+            NoFormals => ⟨Refl(), Refl()⟩,
+            JustRest(FinalParameter(p)) => rest_order(p, []),
+            Formals(xs) => series_order(xs, []),
+            CommaFormals(xs) => series_order(xs, []),
+            FormalsRest(xs, FinalParameter(p)) => join(series_order(xs, rest(p, [])), rest_order(p, [])),
         }
     }
 
     theorem ordered(ps: Names::FormalParameters): collect(ps) = Names::formals(ps) {
-        match ps {
-            NoFormals => Refl(),
-            JustRest(FinalParameter(p)) => rest_order(p, []).trans(append_nil(Names::rest(p))),
-            Formals(xs) => series_order(xs, []).trans(append_nil(Names::series(xs))),
-            CommaFormals(xs) => series_order(xs, []).trans(append_nil(Names::series(xs))),
-            FormalsRest(xs, FinalParameter(p)) => { rw(collect, series_order, rest_order, append_nil); Refl() },
+        correct(ps).left.trans(append_nil(Names::formals(ps)))
+    }
+
+    theorem contains(ps: Names::FormalParameters): Expressions::formals(ps) = plan(ps).any(expression) {
+        rw(correct(ps).right);
+        match Expressions::formals(ps) {
+            _ => Refl(),
         }
+    }
+
+    theorem sites(ps: Names::FormalParameters):
+        Expressions::formals(ps) ↔ Mem(Key, plan(ps)) ∨ Mem(Initializer, plan(ps))
+    {
+        rw(contains);
+        ⟨
+            λ h => match List::any_iff.mp(h) {
+                ⟨x, mem, ok⟩ => match x generalizing (mem, ok) {
+                    Key => Inl(mem),
+                    Initializer => Inr(mem),
+                    Bind(_) => false_elim(impossible_ft(ok)),
+                },
+            },
+            λ h => List::any_iff.mpr(match h {
+                Inl(key) => ⟨Key, key, Refl()⟩,
+                Inr(init) => ⟨Initializer, init, Refl()⟩,
+            }),
+        ⟩
     }
 }

@@ -8,6 +8,21 @@ namespace Names {
         Const,
     }
 
+    inductive LiteralPropertyName {
+        IdentifierKey,
+        StringKeyName,
+        NumberKeyName,
+    }
+
+    inductive ComputedPropertyName {
+        ExpressionKey,
+    }
+
+    inductive PropertyName {
+        StaticName(x: LiteralPropertyName),
+        DynamicName(x: ComputedPropertyName),
+    }
+
     inductive BindingIdentifier {
         Id(x: JSString),
         YieldId,
@@ -212,7 +227,7 @@ namespace Names {
 
         inductive BindingProperty {
             Shorthand(x: SingleNameBinding),
-            Keyed(x: BindingElement),
+            Keyed(x: PropertyName, y: BindingElement),
         }
 
         inductive BindingElementList {
@@ -282,7 +297,7 @@ namespace Names {
     fn binding_property(tree: BindingProperty) → List<JSString> {
         match tree {
             Shorthand(x) => single(x),
-            Keyed(x) => binding_property_1_0(element(x)),
+            Keyed(_, y) => binding_property_1_0(element(y)),
         }
     }
 

@@ -44,7 +44,7 @@ namespace Lexical {
     }
 
     fn keyed(y: Names::BindingIdentifier) → Names::LexicalBinding {
-        LexPattern(ObjectPattern(Properties(OneProperty(Keyed(NameElement(PlainBinding(y)))))))
+        LexPattern(ObjectPattern(Properties(OneProperty(Keyed(StaticName(IdentifierKey), NameElement(PlainBinding(y)))))))
     }
 
     fn pair(x, y: Names::BindingIdentifier, present: Bool) → Names::BindingList {

@@ -194,6 +194,7 @@
     "sec-identifiercodepoint": 16785,
     "sec-rules-of-automatic-semicolon-insertion": 17905,
     "sec-static-semantics-stringvalue": 18250,
+    "sec-static-semantics-iscomputedpropertykey": 18619,
     "sec-property-accessors-runtime-semantics-evaluation": 19287,
     "sec-evaluate-property-access-with-expression-key": 19334,
     "sec-evaluate-property-access-with-identifier-key": 19352,
@@ -217,6 +218,7 @@
     "sec-switch-statement-static-semantics-early-errors": 22859,
     "sec-try-statement-static-semantics-early-errors": 23160,
     "sec-parameter-lists-static-semantics-early-errors": 23291,
+    "sec-static-semantics-containsexpression": 23310,
     "sec-static-semantics-issimpleparameterlist": 23417,
     "sec-static-semantics-hasinitializer": 23482,
     "sec-static-semantics-expectedargumentcount": 23509,
@@ -680,6 +682,120 @@
       29289,
       29290,
       29291
+    ]
+  },
+  "expression_grammar": {
+    "PropertyName": [
+      18558,
+      18559,
+      18560
+    ],
+    "LiteralPropertyName": [
+      18562,
+      18563,
+      18564,
+      18565
+    ],
+    "ComputedPropertyName": [
+      18567,
+      18568
+    ],
+    "BindingPattern": [
+      21640,
+      21641,
+      21642
+    ],
+    "ObjectBindingPattern": [
+      21644,
+      21645,
+      21646,
+      21647,
+      21648
+    ],
+    "ArrayBindingPattern": [
+      21650,
+      21651,
+      21652,
+      21653
+    ],
+    "BindingPropertyList": [
+      21658,
+      21659,
+      21660
+    ],
+    "BindingElementList": [
+      21662,
+      21663,
+      21664
+    ],
+    "BindingElisionElement": [
+      21666,
+      21667
+    ],
+    "BindingProperty": [
+      21669,
+      21670,
+      21671
+    ],
+    "BindingElement": [
+      21673,
+      21674,
+      21675
+    ],
+    "SingleNameBinding": [
+      21677,
+      21678
+    ],
+    "BindingRestElement": [
+      21680,
+      21681,
+      21682
+    ],
+    "UniqueFormalParameters": [
+      23270,
+      23271
+    ],
+    "FormalParameters": [
+      23273,
+      23274,
+      23275,
+      23276,
+      23277,
+      23278
+    ],
+    "FormalParameterList": [
+      23280,
+      23281,
+      23282
+    ],
+    "FunctionRestParameter": [
+      23284,
+      23285
+    ],
+    "FormalParameter": [
+      23287,
+      23288
+    ],
+    "ArrowParameters": [
+      23774,
+      23775,
+      23776
+    ],
+    "ArrowFormalParameters": [
+      23792,
+      23793
+    ],
+    "PropertySetParameterList": [
+      23901,
+      23902
+    ],
+    "AsyncArrowBindingIdentifier": [
+      25488,
+      25489
+    ],
+    "AsyncArrowHead": [
+      25502,
+      25503
     ]
   },
   "constant_grammar": {
@@ -2867,11 +2983,23 @@
       "line": 18251,
       "header": "StringValue ( ): a String"
     },
+    "IsComputedPropertyKey": {
+      "clause": "sec-static-semantics-iscomputedpropertykey",
+      "kind": "syntax",
+      "line": 18620,
+      "header": "IsComputedPropertyKey ( ): a Boolean"
+    },
     "DestructuringAssignmentEvaluation": {
       "clause": "sec-runtime-semantics-destructuringassignmentevaluation",
       "kind": "syntax",
       "line": 21024,
       "header": "DestructuringAssignmentEvaluation ( _value_: an ECMAScript language value, ): either a normal completion containing ~unused~ or an abrupt completion"
+    },
+    "ContainsExpression": {
+      "clause": "sec-static-semantics-containsexpression",
+      "kind": "syntax",
+      "line": 23311,
+      "header": "ContainsExpression ( ): a Boolean"
     },
     "IsSimpleParameterList": {
       "clause": "sec-static-semantics-issimpleparameterlist",

@@ -12,6 +12,7 @@ from types import ModuleType
 import parameter_grammar
 import bound_grammar
 import constant_grammar
+import expression_grammar
 import part_grammar
 import scope_grammar
 import identifier_grammar
@@ -49,6 +50,7 @@ class Family:
 FAMILIES = (
     Family("parameters", "Parameter grammar", parameter_grammar, "parameter_inputs"),
     Family("bindings", "Binding grammar", bound_grammar, "bound_inputs", ("StringValue",)),
+    Family("expressions", "Parameter expressions", expression_grammar, "bound_names"),
     Family("constants", "Constant declarations", constant_grammar, "bound_names"),
     Family("parts", "Declaration parts", part_grammar, "part_inputs"),
     Family("scopes", "Scope queries", scope_grammar, "scope_inputs", ("BoundNames", "DeclarationPart")),

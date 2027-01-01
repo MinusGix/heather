@@ -1,7 +1,8 @@
 // Factor the experiment along the two independent inputs. Each
 // binding tree and each surrounding context needs checking only once.
 import self::parameter_probe;
-import self::source_binding;
+import self::syntax_forms;
+import self::expression_lists;
 
 namespace ParameterProbe {
     struct Info {

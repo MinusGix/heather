@@ -63,6 +63,13 @@ LAYOUT = {
     "ExportDeclaration": ("export_decl ExportFrom ExportWith ExportNamed ExportVar ExportDecl "
                           "DefaultHoistable DefaultClass DefaultExpression"),
 }
+# Only the syntax of the property name is kept. Nothing here
+# evaluates the key, an initializer or the input value.
+KEY_LAYOUT = {
+    "LiteralPropertyName": "IdentifierKey StringKeyName NumberKeyName",
+    "ComputedPropertyName": "ExpressionKey",
+    "PropertyName": "StaticName DynamicName",
+}
 IDENT = "Identifier"
 NAMES = "List<JSString>"
 
@@ -78,7 +85,8 @@ def children(alt):
     """
     if alt.node in REFINED:
         return (REFINED[alt.node],)
-    return tuple(REFINED.get(c, c) for c in alt.children if c in LAYOUT or c in REFINED or c in g.KEYWORDS or c == IDENT)
+    return tuple(REFINED.get(c, c) for c in alt.children if c in LAYOUT or c in REFINED
+                 or c in g.KEYWORDS or c in g.PROPERTY or c == IDENT)
 
 
 def apply(name, args):
@@ -192,8 +200,13 @@ def read(rule):
 
 
 def constructors(node):
-    _, *cases = LAYOUT[node].split()
-    for (_, alt), tag in zip(g.variants(node), cases, strict=True):
+    if node in KEY_LAYOUT:
+        cases = KEY_LAYOUT[node].split()
+        variants = g.variants(node, g.PROPERTY[node])
+    else:
+        cases = LAYOUT[node].split()[1:]
+        variants = g.variants(node)
+    for (_, alt), tag in zip(variants, cases, strict=True):
         children_ = children(alt)
         fields = dict(zip(("x", "y")[:len(children_)], children_, strict=True))
         yield alt, tag, fields
@@ -264,6 +277,7 @@ def functions(rules):
 def dispatch(rules):
     fns = functions(rules)
     parts = [indent("inductive LetOrConst {\n    Let,\n    Const,\n}")]
+    parts.extend(indent(datatype(n)) for n in KEY_LAYOUT)
     for group in components():
         types = "\n\n".join(datatype(n) for n in group)
         if len(group) > 1:
