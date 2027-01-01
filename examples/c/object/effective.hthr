@@ -1,0 +1,17 @@
+// Record the exact effective address that the instruction produces.
+// Keeping the machine's zero-displacement test here avoids comparing
+// eight loaded bytes while converting between address expressions.
+export import self::relative;
+import x86::Thread::Act;
+import x86::Thread::Operands;
+import x86::Thread::Pieces;
+
+namespace C::Object::Reloc::Relative(r: Relative) {
+    fn effective(pc: Linear) → Linear {
+        Act::moved(pc + bv(r.start, 64) + bv(r.size, 64), r.disp)
+    }
+
+    theorem effective_at(pc: Linear): r.effective(pc) = r.at(pc) {
+        Follows::moved_sum(_, r.disp).symm
+    }
+}

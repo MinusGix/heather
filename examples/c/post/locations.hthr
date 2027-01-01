@@ -11,10 +11,10 @@ import x86::Thread::View::{ View };
 
 namespace C::Object::Submit {
     struct Locations(b: Prefix, d: Middle, k: Edit, pc: Linear, z: View, a: Posting::Places) {
-        pool: k.pool.at(pc) = a.pool,
-        get: k.get.at(pc) = a.pool + bv(8, 64),
-        set: k.set.at(pc) = a.pool + bv(8, 64),
-        idle: k.idle.at(pc) = a.idle,
+        pool: k.pool.effective(pc) = a.pool,
+        get: k.get.effective(pc) = a.pool + bv(8, 64),
+        set: k.set.effective(pc) = a.pool + bv(8, 64),
+        idle: k.idle.effective(pc) = a.idle,
         node: d.held(b.frame.abi, pc, z).node = a.node,
         next: d.held(b.frame.abi, pc, z).next(b.win()) = a.node,
         prev: d.held(b.frame.abi, pc, z).prev(b.win()) = a.node + bv(8, 64),
@@ -31,8 +31,13 @@ namespace C::Object::Submit {
             loads.previous
         }
 
+        theorem link({ n: u32 }, loads: Posting::Loads(a, z.mem, n)): k.link(b, d, pc, z) = a.last {
+            rw(Edit::link, at.tail(loads));
+            Refl()
+        }
+
         theorem three({ n: u32 }, loads: Posting::Loads(a, z.mem, n)): k.three(b, d, pc, z) = a.three(z.mem) {
-            rw(Edit::three, at.tail(loads), at.first, at.prev, at.node);
+            rw(Edit::three, at.link(loads), at.tail(loads), at.first, at.prev, at.node);
             Refl()
         }
 

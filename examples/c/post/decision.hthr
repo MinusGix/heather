@@ -4,6 +4,8 @@
 // The link and layout proofs must justify both coincidences.
 export import examples::c::submit::middle;
 export import examples::c::metrics::raw;
+export import examples::c::object::effective;
+import x86::Thread::Act;
 import std::data::list::list;
 import x86::Thread::Calls;
 import x86::Thread::Compare;
@@ -25,31 +27,35 @@ namespace C::Object::Submit {
     }
 
     namespace Ticket(t: Ticket) {
-        fn next(win: Bool) → Linear { t.request + bv(if win { 160 } else { 112 }, 64) }
+        fn next(win: Bool) → Linear { Act::moved(t.request, bv(if win { 160 } else { 112 }, 64)) }
 
-        fn prev(win: Bool) → Linear { t.request + bv(if win { 168 } else { 120 }, 64) }
+        fn prev(win: Bool) → Linear { Act::moved(t.request, bv(if win { 168 } else { 120 }, 64)) }
     }
 
     namespace Edit(k: Edit, b: Prefix, d: Middle, pc: Linear, z: View) {
         fn first → Bytewise {
-            z.mem.write(8, d.held(b.frame.abi, pc, z).next(b.win()), k.pool.at(pc))
+            z.mem.write(8, d.held(b.frame.abi, pc, z).next(b.win()), k.pool.effective(pc))
         }
 
-        fn tail → Linear { k.first(b, d, pc, z).word(64, 8, k.get.at(pc)) }
+        fn tail → Linear { k.first(b, d, pc, z).word(64, 8, k.get.effective(pc)) }
+
+        // The tail value is used twice. Its second use is the base
+        // of a store with displacement zero, as in mov %rbx,(%rax).
+        fn link → Linear { Act::moved(k.tail(b, d, pc, z), bv(0, 64)) }
 
         fn three → Bytewise {
             let t := d.held(b.frame.abi, pc, z);
             let last := k.tail(b, d, pc, z);
-            k.first(b, d, pc, z).write(8, t.prev(b.win()), last).write(8, last, t.node)
+            k.first(b, d, pc, z).write(8, t.prev(b.win()), last).write(8, k.link(b, d, pc, z), t.node)
         }
 
         fn final → Bytewise {
-            k.three(b, d, pc, z).write(8, k.set.at(pc), d.held(b.frame.abi, pc, z).node)
+            k.three(b, d, pc, z).write(8, k.set.effective(pc), d.held(b.frame.abi, pc, z).node)
         }
 
         fn count → u32 {
             let m := if k.early { k.three(b, d, pc, z) } else { k.final(b, d, pc, z) };
-            m.word(32, 4, k.idle.at(pc))
+            m.word(32, 4, k.idle.effective(pc))
         }
     }
 
@@ -57,11 +63,11 @@ namespace C::Object::Submit {
         here: z.rip = d.lock.resume(pc),
         up: z.flags.df = false,
         next: Need::Met(own, Need::writes(d.held(b.frame.abi, pc, z).next(b.win()), 8)),
-        read: Need::Met(own, Need::reads(k.get.at(pc), 8)),
+        read: Need::Met(own, Need::reads(k.get.effective(pc), 8)),
         prev: Need::Met(own, Need::writes(d.held(b.frame.abi, pc, z).prev(b.win()), 8)),
-        last: Need::Met(own, Need::writes(k.tail(b, d, pc, z), 8)),
-        set: Need::Met(own, Need::writes(k.set.at(pc), 8)),
-        idle: Need::Met(own, Need::reads(k.idle.at(pc), 4)),
+        last: Need::Met(own, Need::writes(k.link(b, d, pc, z), 8)),
+        set: Need::Met(own, Need::writes(k.set.effective(pc), 8)),
+        idle: Need::Met(own, Need::reads(k.idle.effective(pc), 4)),
     }
 
     struct Chosen(b: Prefix, d: Middle, k: Edit, pc: Linear, z, v: View) {

@@ -407,6 +407,27 @@ the same continuation lowered that to 3.55 s in a 324-entry slice
 (58 ms arena). Both variants use the same evaluator and support
 arbitrary finite schedules.
 
+## Store through a loaded pointer
+
+One linked `uv_queue_work` (Linux GCC host, Clang pool,
+`order_210`) stores the request node through the old tail of a
+list. The operand is `(%rax)` and the register holds an eight-byte
+load from memory which already contains another store.
+
+Two diagnostic slices asked for the path through the insertion,
+four shorter prefixes and its access rights alone. Both had 3,771
+entries. Describing the destination as the pointer itself left five
+of the six local proofs unfinished. The shortest prefix, ending
+before the indirect store, finished. Preserving `Act::moved(last,
+bv(0, 64))` for the store and its permission made all six replay in
+the same reference budget (2.13 s). No addresses or bytes changed.
+
+The [machine proof](../examples/c/post/decision.hthr) now keeps
+this operation. [Locations::link](../examples/c/post/locations.hthr)
+first rewrites the load to the corresponding abstract address and
+then proves that moving by zero leaves it unchanged. The abstract
+list and the rights granted by the caller stay the same.
+
 ## Done when
 
 Compare the conversion costs on the first unfinished goals. Determine how

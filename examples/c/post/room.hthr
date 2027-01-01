@@ -38,7 +38,7 @@ namespace C::Object::Submit {
         };
         Inserting::mk(here, up, next,
             { rw(at.get); Rights::reading(_, _, λ x hx => Inr(room.end(x, hx))) }, prev,
-            { rw(at.tail(loads)); Rights::writing(_, _, room.tail) },
+            { rw(at.link(loads)); Rights::writing(_, _, room.tail) },
             { rw(at.set); Rights::writing(_, _, room.end) },
             { rw(at.idle); Rights::reading(_, _, room.count) })
     }

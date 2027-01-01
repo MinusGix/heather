@@ -4,22 +4,21 @@
 export import self::unary;
 import std::tactic::say;
 import std::text::string;
-import x86::Thread::Act;
-import x86::Thread::Operands;
+export import examples::c::object::effective;
 import x86::Thread::Pieces;
 
 namespace C::Object::Work::Argument(a: Argument) {
     fn effective(pc, held: Linear) → Linear {
         match a {
             retained => held,
-            address(ref) => Act::moved(pc + bv(ref.start, 64) + bv(ref.size, 64), ref.disp),
+            address(ref) => ref.effective(pc),
         }
     }
 
     theorem computed(pc, held: Linear): a.effective(pc, held) = a.value(pc, held) {
         match a {
             retained => Refl(),
-            address(ref) => Follows::moved_sum(_, ref.disp).symm,
+            address(ref) => ref.effective_at(pc),
         }
     }
 }
@@ -30,4 +29,12 @@ theorem c_argument(
 ): actual = a.value(pc, held) {
     have eq: actual = a.effective(pc, held) := proof;
     eq.trans(a.computed(pc, held))
+}
+
+theorem c_relative(
+    { r: C::Object::Reloc::Relative }, { pc, x: Linear },
+    at: OrSay((x = r.effective(pc)), "wrong PC-relative operand") := by compute,
+): x = r.at(pc) {
+    have eq: x = r.effective(pc) := at;
+    eq.trans(r.effective_at(pc))
 }

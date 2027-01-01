@@ -4,6 +4,7 @@
 export import self::reply;
 import std::data::bitvec::ring;
 import x86::Thread::Pieces;
+import x86::Thread::Operands;
 import x86::Thread::Ranges;
 import x86::Thread::View::{ View };
 
@@ -36,17 +37,17 @@ namespace C::Object::Submit {
                 rw(a.pool);
                 Refl()
             };
-            Locations::mk({ rw(at); j.checked.address(j.job.bias).trans(a.pool) },
-                { rw(at); j.checked.load.at(j.job.bias).trans(slot) },
-                { rw(at); j.checked.store.at(j.job.bias).trans(slot) },
-                { rw(at); j.checked.counter(j.job.bias).trans(a.idle) },
+            Locations::mk({ rw(Reloc::Relative::effective_at, at); j.checked.address(j.job.bias).trans(a.pool) },
+                { rw(Reloc::Relative::effective_at, at); j.checked.load.at(j.job.bias).trans(slot) },
+                { rw(Reloc::Relative::effective_at, at); j.checked.store.at(j.job.bias).trans(slot) },
+                { rw(Reloc::Relative::effective_at, at); j.checked.counter(j.job.bias).trans(a.idle) },
                 { rw(a.ticket); Refl() },
-                { rw(a.ticket); mapped_node(a.map, j.job.task, r.entry.prefix.win()).symm },
+                { rw(a.ticket, Ticket::next, -Follows::moved_sum); mapped_node(a.map, j.job.task, r.entry.prefix.win()).symm },
                 {
                     have node: a.places().node = a.map.at(j.job.task.request)
                         + bv(if r.entry.prefix.win() { 160 } else { 112 }, 64) :=
                         mapped_node(a.map, j.job.task, r.entry.prefix.win());
-                    rw(a.ticket, Ticket::prev, node, Linear::plus_plus);
+                    rw(a.ticket, Ticket::prev, -Follows::moved_sum, node, Linear::plus_plus);
                     match r.entry.prefix.win() {
                         true => Refl(),
                         false => Refl(),
