@@ -1,0 +1,111 @@
+// The source continuation starts with the state made visible by a
+// successful lock. An unlock may publish the cleared shared queue.
+// From there the protected state is just the detached work and jobs.
+export import self::dispose;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback {
+    struct Place {
+        shared: Store::Address,
+        local: Store::Address,
+        mutex: Store::Address,
+    }
+
+    fn Profile::at(p: Profile, l: Owner::Layout, a, n: Store::Address) → Place {
+        Place::mk(Store::offset(a, p.head), n, Store::offset(a, l.path.target))
+    }
+
+    fn Unlock → Sort(1) { Store::Address → State → State → Sort }
+
+    // The execution relation takes no input list or expected result.
+    fn Run(
+        api: Routines,
+        code: u32,
+        loc: Place,
+        k: Context,
+        unlock: Unlock,
+        invoke: Action,
+        s, out: State,
+        trace: List<Event>,
+    ) → Sort {
+        ∃ m: Store::Pointers::Heap, ∃ t: State,
+            api.move.run(s.world.memory(), [Some(loc.shared), Some(loc.local)], s.heap) = Ok(m)
+                ∧ unlock(loc.mutex, State::mk(s.world, m), t)
+                ∧ Loop(api, k.dispatch(code, invoke), loc.local, t, out, 0, trace)
+    }
+
+    struct Locked(loc: Place, b: Batch, s: State, xs: Nodes) {
+        layout: Layout(s.world),
+        source: Ring(s.world, s.heap, loc.shared, xs),
+        fresh: Fresh(s.world, loc.shared, loc.local, xs),
+        pending: b.pending(s, xs),
+    }
+
+    struct Detached(loc: Place, b: Batch, s: State, xs: Nodes) {
+        cleared: Ring(s.world, s.heap, loc.shared, []),
+        batch: Ready(loc.local, b.pending, s, xs),
+    }
+
+    // The service is free to change unrelated objects and even the
+    // shared queue. Only the local list and its pending jobs are needed.
+    struct Publish(loc: Place, b: Batch, unlock: Unlock) {
+        keeps: (s: State) → (xs: Nodes) → Detached(loc, b, s, xs)
+            → (t: State) → unlock(loc.mutex, s, t) → Ready(loc.local, b.pending, t, xs),
+    }
+
+    struct Unlocks(loc: Place, b: Batch, unlock: Unlock) {
+        publish: Publish(loc, b, unlock),
+        returns: (s: State) → (xs: Nodes) → Detached(loc, b, s, xs)
+            → ∃ t: State, unlock(loc.mutex, s, t),
+    }
+
+    namespace Locked(
+        { loc: Place }, { b: Batch }, { s: State }, { xs: Nodes },
+        input: Locked(loc, b, s, xs),
+    ) {
+        theorem detach(
+            { c: Code }, moved: Moved(s.world, s.heap, loc.shared, loc.local, xs, c),
+        ): Detached(loc, b, State::mk(s.world, moved.out), xs) {
+            Detached::mk(moved.cleared, Ready::mk(input.layout, moved.result, b.transfer(input.pending, moved.effect)))
+        }
+
+        theorem order(
+            { api: Routines },
+            proof: Verified(api),
+            { unlock: Unlock }, { invoke: Action }, { code: u32 },
+            published: Publish(loc, b, unlock),
+            valid: Preserves(b, loc.local, code, invoke),
+            { out: State }, { trace: List<Event> },
+            run: Run(api, code, loc, b.context, unlock, invoke, s, out, trace),
+        ): trace = xs.map(b.expect(code)) ∧ xs.len() <= 2147483647 ∧ Ready(loc.local, b.pending, out, []) {
+            have ⟨m, t, moved, release, loop⟩ := run;
+            let r := proof.move.run(input.layout, input.source, input.fresh);
+            have eq := Result::ok_inj(moved.symm.trans(r.run));
+            rw(eq) in release;
+            have ready := published.keeps(_, xs, input.detach(r), t, release);
+            have seen := valid.stable(api).order(proof, ready, by omega, loop);
+            have bound := seen.right.left;
+            ⟨seen.left, by omega, seen.right.right⟩
+        }
+
+        theorem completes(
+            { api: Routines },
+            proof: Verified(api),
+            { unlock: Unlock }, { invoke: Action }, { code: u32 },
+            open: Unlocks(loc, b, unlock),
+            service: Returns(b, loc.local, code, invoke),
+            fits: xs.len() <= 2147483647,
+        ): ∃ out: State, Run(api, code, loc, b.context, unlock, invoke, s, out, xs.map(b.expect(code)))
+            ∧ Ready(loc.local, b.pending, out, [])
+        {
+            let r := proof.move.run(input.layout, input.source, input.fresh);
+            let waiting := input.detach(r);
+            have ⟨t, unlocked⟩ := open.returns(_, xs, waiting);
+            have ready := open.publish.keeps(_, xs, waiting, t, unlocked);
+            have ⟨out, loop, done⟩ := service.service(api).completes(proof, t, xs, 0, ready, by omega);
+            ⟨out, ⟨r.out, t, r.run, unlocked, loop⟩, done⟩
+        }
+    }
+}

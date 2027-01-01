@@ -1,0 +1,89 @@
+// Tie the execution to the input bytes through the loop. The entry
+// state, successful lock observation and state after synchronization
+// can vary independently subject to the supplied service relation.
+export import self::resume;
+export import examples::c::owner::entry;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback {
+    struct Start {
+        objects: Store::Subobject::Objects,
+        range: Store::Subobject::Range,
+        handle: Store::Address,
+        heap: Store::Pointers::Heap,
+        local: Store::Address,
+    }
+
+    struct Services {
+        acquire: Start → Text → Store::Address → State → Sort,
+        unlock: Unlock,
+        context: Context,
+        invoke: Action,
+    }
+
+    fn Section::execute(
+        f: Section,
+        lib: Library,
+        x: Owner::Input,
+        site: Owner::Site,
+        l: Owner::Layout,
+        p: Profile,
+        v: Start,
+        env: Services,
+        locked, out: State,
+        trace: List<Event>,
+    ) → Sort {
+        ∃ plan: Plan, f.read(lib, site, x) = Some(plan)
+            ∧ ∃ arg: Store::Address, ∃ pass: Store::Subobject::Pass(l.path, v.objects, plan.stop.method,
+                v.range, v.handle, v.heap, arg),
+            env.acquire(v, plan.stop.lock, arg, locked)
+                ∧ locked.world.space(pass.owner.fst) = v.objects.space(pass.owner.fst)
+                ∧ Run(plan.api, plan.code, p.at(l, pass.owner, v.local), env.context, env.unlock, env.invoke, locked, out, trace)
+    }
+
+    // The observed lock argument and the base used to locate the queue
+    // have to come from the very same owner evaluation.
+    fn Continue(
+        api: Routines,
+        site: Owner::Site,
+        l: Owner::Layout,
+        p: Profile,
+        a: Store::Address,
+        v: Start,
+        env: Services,
+        locked, out: State,
+        trace: List<Event>,
+    ) → Sort {
+        env.acquire(v, site.lock, Store::offset(a, l.path.target), locked)
+            ∧ locked.world.space(a.fst) = v.objects.space(a.fst)
+            ∧ Run(api, p.cancelled, p.at(l, a, v.local), env.context, env.unlock, env.invoke, locked, out, trace)
+    }
+
+    theorem selected(
+        { f: Section }, { lib: Library }, { x: Owner::Input }, { s: Owner::Site }, { l: Owner::Layout }, { p: Profile },
+        { api: Routines }, { m: Store::Subobject::Method },
+        parsed: f.read(lib, s, x) = Some(p.plan(s, api, m)),
+        prefix: x.read() = Some(s.program(m)),
+        { v: Start }, { a: Store::Address },
+        call: Owner::Calls(x, s, l, v.objects, v.range, v.handle, v.heap, Store::offset(a, l.path.target)),
+        env: Services, locked, out: State, trace: List<Event>,
+    ): f.execute(lib, x, s, l, p, v, env, locked, out, trace) ↔ Continue(api, s, l, p, a, v, env, locked, out, trace) {
+        let pass :=
+            Owner::as_read(prefix, l, v.objects, v.range, v.handle, v.heap, Store::offset(a, l.path.target)).mp(call);
+        have base := Store::Subobject::cancel(pass.owner, a, l.path.target, pass.argument);
+        ⟨
+            λ run => {
+                have ⟨plan, read, body⟩ := run;
+                have same := Option::some_inj(read.symm.trans(parsed));
+                rw(same) in body;
+                have ⟨arg, got, after⟩ := body;
+                have eq := got.unique(pass);
+                have root := Store::Subobject::cancel(got.owner, a, l.path.target, got.argument.trans(eq));
+                rw(root, eq) in after;
+                after
+            },
+            λ run => ⟨p.plan(s, api, m), parsed, Store::offset(a, l.path.target), pass, { rw(base); run }⟩,
+        ⟩
+    }
+}

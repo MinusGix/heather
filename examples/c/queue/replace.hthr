@@ -1,0 +1,50 @@
+// The source substitution preserves the entire relation of possible
+// post-lock states, emitted calls and final states. The service
+// relations may be nondeterministic, including the first acquisition.
+export import self::execute;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback {
+    fn start(
+        t: Store::Subobject::Runtime,
+        l: Owner::Layout,
+        a, h: Store::Address,
+        mem: Store::Pointers::Heap,
+        local: Store::Address,
+    ) → Start {
+        Start::mk(t.objects, Store::Subobject::Range::mk(a, l.path.size), h, mem, local)
+    }
+
+    namespace Study(
+        { x: Owner::Slices }, { s: Owner::Site }, { old: List<ℕ> }, { l: Owner::Layout },
+        { f: Section }, { lib: Library }, { api: Routines }, { p: Profile }, { values: List<ℕ> },
+        study: Study(x, s, old, l, f, lib, api, p, values),
+        { t: Store::Subobject::Runtime }, { a, h: Store::Address }, { mem: Store::Pointers::Heap },
+        entry: Store::Subobject::Entry(x, s, l, t, a, h, mem),
+        local: Store::Address, env: Services, locked, out: State, trace: List<Event>,
+    ) {
+        theorem before:
+            f.execute(lib, x.input(x.original), s, l, p, start(t, l, a, h, mem, local), env, locked, out, trace)
+                ↔ Continue(api, s, l, p, a, start(t, l, a, h, mem, local), env, locked, out, trace)
+        {
+            selected(v := start(t, l, a, h, mem, local), study.first, study.owner.first, entry.enclosing, env, locked, out, trace)
+        }
+
+        theorem after:
+            f.execute(lib, x.input(x.replacement), s, l, p, start(t, l, a, h, mem, local), env, locked, out, trace)
+                ↔ Continue(api, s, l, p, a, start(t, l, a, h, mem, local), env, locked, out, trace)
+        {
+            selected(v := start(t, l, a, h, mem, local), study.last, study.owner.last,
+                entry.new(Store::Subobject::Range::mk(a, l.path.size)), env, locked, out, trace)
+        }
+
+        theorem replace:
+            f.execute(lib, x.input(x.original), s, l, p, start(t, l, a, h, mem, local), env, locked, out, trace)
+                ↔ f.execute(lib, x.input(x.replacement), s, l, p, start(t, l, a, h, mem, local), env, locked, out, trace)
+        {
+            let left := study.before(entry, local, env, locked, out, trace);
+            let right := study.after(entry, local, env, locked, out, trace);
+            ⟨λ run => right.mpr(left.mp(run)), λ run => left.mpr(right.mp(run))⟩
+        }
+    }
+}
