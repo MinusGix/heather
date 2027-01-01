@@ -1,0 +1,122 @@
+// Complete a memory instruction from the operation, the checked
+// address and the exact bytes remaining for the immediate.
+export import self::suffix;
+import std::core::option;
+import std::data::list::list;
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Config::Config;
+import x86::Decode::DecodeM;
+import x86::Decode::Encodable;
+import x86::Decode::Field;
+import x86::Decode::Head;
+import x86::Proofs::Encode::Address;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Fetch;
+import x86::Thread::Placed;
+
+namespace C::Decode::Group {
+    theorem positive(op: ℕ, w: Bool, bs: List<Byte>): 0 < encoded(op, w, bs).length() {
+        match w {
+            _ => by omega,
+        }
+    }
+
+    namespace Operand {
+        theorem line(
+            a: Operand, op, n: ℕ, r: DecodeM(Instr), i: Instr,
+            p: Prefix(op),
+            route: slot(n, 0, members(op), r),
+            digit: Head::regOf(a.m) = n,
+            bound: a.raw(op).length() <= Head::maxLength,
+            done: (cpu: CpuModel, apx: Bool) → Address::run(r, a.start(cpu, apx, op), a.bytes) = Some(((i, a.end(cpu, apx, op)), [])),
+        ): AsmLine::Right(AsmLine::mk(a.raw(op), i)) {
+            AsmLine::Right::mk(positive(op, a.wide, [a.m, ..a.bytes]), λ cpu apx =>
+                accepts(op, a.wide, cpu, apx, a.m, a.bytes, i, n, r, a.end(cpu, apx, op), p, route, digit, bound, done(cpu, apx), Refl(), Refl()))
+        }
+
+        fn move(a: Operand) → Instr {
+            Instr::move(Move::mov(a.sz(), TwoOperands::mem(a.dst(), RegImm::imm(literal(a.sz(), a.rest)))))
+        }
+
+        theorem word(
+            a: Operand,
+            ok: Valid(a), digit: Head::regOf(a.m) = 0, tail: a.rest.length() = 4,
+            bound: a.raw(0xC7).length() <= Head::maxLength,
+        ): AsmLine::Right(AsmLine::mk(a.raw(0xC7), a.move())) {
+            line(a, 0xC7, 0, store, a.move(), prefix_c7, mov, digit, bound, λ cpu apx => {
+                have enough: Nat::min(a.sz().bits(), 32) = 32 := {
+                    rw(sz);
+                    match a.wide {
+                        _ => Refl(),
+                    }
+                };
+                have value := four(a.end(cpu, apx, 0xC7), a.sz(), a.rest, enough, tail);
+                have xy := pair(a, cpu, apx, 0xC7, ok, Field::fullImm, _, value);
+                rw(store, step(size_or_byte(cpu, apx, 0xC7, a.wide, a.m, a.bytes, prefix_c7)), step(xy));
+                Refl()
+            })
+        }
+
+        fn change(a: Operand, op: UnaryOp) → Instr {
+            Instr::arithmetic(Arithmetic::unary(op, a.sz(), Ndd::inPlace(RmwDest::mem(Lock::unlocked, a.dst())), FlagEffect::set))
+        }
+
+        theorem one(
+            a: Operand,
+            ok: Valid(a),
+            n: ℕ, op: UnaryOp,
+            route: slot(n, 0, members(0xFF), unary(op)),
+            digit: Head::regOf(a.m) = n,
+            tail: a.rest = [], bound: a.raw(0xFF).length() <= Head::maxLength,
+        ): AsmLine::Right(AsmLine::mk(a.raw(0xFF), a.change(op))) {
+            line(a, 0xFF, n, unary(op), a.change(op), prefix_ff, route, digit, bound, λ cpu apx => {
+                let s := a.start(cpu, apx, 0xFF);
+                let t := a.end(cpu, apx, 0xFF);
+                have dst: Address::run(Field::rmwDest(sz = a.sz()), s, a.bytes) = Some(((RmwDest::mem(Lock::unlocked, a.dst()), t), [])) := {
+                    rw(Field::rmwDest, step(cached(s, a.m, a.bytes, Refl())), ok.mem, step(unlocked(s, a.bytes, Refl(), Refl())), step(ok.read(cpu, apx, 0xFF)), tail);
+                    Refl()
+                };
+                rw(unary, step(size_or_byte(cpu, apx, 0xFF, a.wide, a.m, a.bytes, prefix_ff)), step(dst));
+                Refl()
+            })
+        }
+
+        fn adjust(a: Operand, op: AluOp, b: Byte) → Instr {
+            Instr::arithmetic(Arithmetic::alu(op, a.sz(), Ndd::inPlace(RmwOperands::mem(Lock::unlocked, a.dst(), RegImm::imm(small(a.sz(), b)))), FlagEffect::set))
+        }
+
+        theorem by_byte(
+            a: Operand,
+            ok: Valid(a),
+            n: ℕ, op: AluOp,
+            route: slot(n, 0, members(0x83), alu(op)),
+            digit: Head::regOf(a.m) = n,
+            b: Byte,
+            tail: a.rest = [b],
+            bound: a.raw(0x83).length() <= Head::maxLength,
+        ): AsmLine::Right(AsmLine::mk(a.raw(0x83), a.adjust(op, b))) {
+            line(a, 0x83, n, alu(op), a.adjust(op, b), prefix_83, route, digit, bound, λ cpu apx => {
+                let s := a.start(cpu, apx, 0x83);
+                let t := a.end(cpu, apx, 0x83);
+                let v := RegImm::imm(sz = a.sz(), small(a.sz(), b));
+                have imm: Address::run(Field::byteImm(sz = a.sz()), t, a.rest) = Some(((v, t), [])) := {
+                    rw(tail);
+                    byte(t, a.sz(), b)
+                };
+                have xy := pair(a, cpu, apx, 0x83, ok, Field::byteImm, v, imm);
+                have both: Address::run(Field::rmwOperands(sz = a.sz(), Field::byteImm), s, a.bytes) = Some(((RmwOperands::mem(Lock::unlocked, a.dst(), v), t), [])) := {
+                    rw(Field::rmwOperands, step(xy), Field::inPlace, step(unlocked(t, [], Refl(), Refl())));
+                    Refl()
+                };
+                rw(alu, step(size(cpu, apx, 0x83, a.wide, a.m, a.bytes)), step(both));
+                Refl()
+            })
+        }
+    }
+}

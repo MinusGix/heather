@@ -1,0 +1,99 @@
+// The ModRM guard has already fetched the byte. Keep the displacement
+// reader separate from the literal, which starts at exactly `rest`.
+export import self::literal;
+export import self::rules;
+import std::core::bool;
+import std::core::option;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import std::num::nat;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Config::Config;
+import x86::Decode::DecodeM;
+import x86::Decode::Field;
+import x86::Decode::Head;
+import x86::Proofs::Encode::Address;
+import x86::State::Regs;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+
+namespace C::Decode::Group {
+    record Operand {
+        wide: Bool,
+        m: Byte,
+        bytes: List<Byte>,
+        disp: Bits(64),
+        rest: List<Byte>,
+    }
+
+    namespace Operand {
+        fn sz(a: Operand) → Size { width(a.wide).size() }
+
+        fn dst(a: Operand) → Address { addr(Store::base(a.m), a.disp) }
+
+        fn raw(a: Operand, op: ℕ) → List<Byte> { encoded(op, a.wide, [a.m, ..a.bytes]) }
+
+        fn start(a: Operand, cpu: CpuModel, apx: Bool, op: ℕ) → DecodeState { begin(cpu, apx, op, a.wide, a.m) }
+
+        fn end(a: Operand, cpu: CpuModel, apx: Bool, op: ℕ) → DecodeState {
+            end_mem(plain(platform(cpu, apx), header(op, a.wide)), a.m, a.disp)
+        }
+
+        fn Delta(a: Operand) → Sort {
+            (cpu: CpuModel, apx: Bool, op: ℕ) → Address::run(DecodeM::displacement(false, 32), a.start(cpu, apx, op), a.bytes)
+                = Some(((a.disp, a.start(cpu, apx, op)), a.rest))
+        }
+
+        fn bare(wide: Bool, m: Byte, tail: List<Byte>) → Operand {
+            Operand(wide = wide, m = m, bytes = tail, disp = bv(0, 64), rest = tail)
+        }
+
+        fn short(wide: Bool, m, d: Byte, tail: List<Byte>) → Operand {
+            Operand(wide = wide, m = m, bytes = [d, ..tail], disp = Bits::sext(64, d), rest = tail)
+        }
+
+        theorem no_byte(wide: Bool, m: Byte, tail: List<Byte>, mode: m.field(6, 2) = 0): Delta(bare(wide, m, tail)) {
+            λ cpu apx op => no_disp(begin(cpu, apx, op, wide, m), m, tail, Refl(), mode)
+        }
+
+        theorem one_byte(
+            wide: Bool, m, d: Byte, tail: List<Byte>,
+            mode: m.field(6, 2) = 1,
+        ): Delta(short(wide, m, d, tail)) {
+            λ cpu apx op => short_disp(begin(cpu, apx, op, wide, m), m, d, tail, _, Refl(), mode, BitVec::mul_one(Bits::sext(64, d)))
+        }
+
+        struct Valid(a: Operand) {
+            mem: direct(a.m) = false,
+            read: (cpu: CpuModel, apx: Bool, op: ℕ) → Address::run(DecodeM::mem, a.start(cpu, apx, op), a.bytes) =
+                Some(((a.dst(), a.end(cpu, apx, op)), a.rest)),
+        }
+
+        theorem valid(a: Operand, ok: Store::valid(a.m) = true, delta: a.Delta()): Valid(a) {
+            have ⟨mem, p⟩ := Bool::and_true_split(ok);
+            have ⟨ds, q⟩ := Bool::and_true_split(p);
+            have ⟨simple, r⟩ := Bool::and_true_split(q);
+            have ⟨present, _⟩ := Bool::and_true_split(r);
+            Valid::mk(Bool::not_true_split(mem), λ cpu apx op =>
+                by_base(plain(platform(cpu, apx), header(op, a.wide)), a.m, a.bytes, a.rest, Store::base(a.m), a.disp,
+                    Bool::not_true_split(mem), Refl(), Store::data(Store::base(a.m), ds), Refl(), Refl(), Refl(),
+                    Bool::not_true_split(simple), Refl(), Bool::not_true_split(present), delta(cpu, apx, op)))
+        }
+
+        theorem pair(
+            a: Operand, cpu: CpuModel, apx: Bool, op: ℕ,
+            valid: Valid(a),
+            right: DecodeM(RegImm(a.sz())), v: RegImm(a.sz()),
+            value: Address::run(right, a.end(cpu, apx, op), a.rest) = Some(((v, a.end(cpu, apx, op)), [])),
+        ): Address::run(Field::rmOperands(right), a.start(cpu, apx, op), a.bytes) =
+            Some(((TwoOperands::mem(a.dst(), v), a.end(cpu, apx, op)), []))
+        {
+            rw(Field::rmOperands, step(cached(a.start(cpu, apx, op), a.m, a.bytes, Refl())), valid.mem,
+                step(valid.read(cpu, apx, op)), step(value));
+            Refl()
+        }
+    }
+}
