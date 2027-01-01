@@ -65,11 +65,10 @@ impl Checker<'_> {
                     }
                 }
                 (Some(Head::ElimNat(el, xl)), Some(Head::ElimNat(er, xr)))
-                    if self.open.is_none() && xl.len() == xr.len() =>
+                    if self.open.is_none() && xl.len() == xr.len()
+                        && self.try_congruence(l, r, |k| k.same_elim_nat(*el, xl, *er, xr))? =>
                 {
-                    if self.try_congruence(l, r, |k| k.same_elim_nat(*el, xl, *er, xr))? {
-                        return Ok(None);
-                    }
+                    return Ok(None);
                 }
                 _ => {}
             }
