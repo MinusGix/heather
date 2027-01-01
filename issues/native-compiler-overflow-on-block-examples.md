@@ -1,6 +1,6 @@
 ---
 title: The kernel reports Overflow when compiling the native block examples
-status: open
+status: closed
 labels: [k1,kernel,testing]
 area: kernel
 milestone: [none]
@@ -52,3 +52,11 @@ The test for membership inspects `now`. On a miss the whole arm is `now`, yet th
 ## Done when
 
 Both tests build their objects and pass with the existing limits. Identify which operation overflowed and add coverage for that operation.
+
+## Resolution
+
+The VM ran out of heap space during one reduction. On the squares example the heap reached 33,554,431 of 33,554,432 words before another allocation failed. Reclaiming unreachable values between instructions (`97962d55b`) brought one collection down from 25,165,827 words to 137,196. That change alone still ran out of fuel.
+
+A call shared by a test and a whole nullary arm now occupies one slot (`6c203acce`). The example at length 16 went from 4,325,904 kernel steps to 1,634. Length 18 now checks in 1,816. [The VM tests](../crates/k1-arena/tests/vm.rs) cover this pattern, and [the collector tests](../crates/k1-arena/src/vm/collect.rs) exercise relocation during a reduction.
+
+All three tests in `scripts/test --release -p heather-k1-cli --test blocks` built and ran the C harnesses on 2027-01-01. The examples and resource limits are unchanged.
