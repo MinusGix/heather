@@ -110,6 +110,23 @@ priv struct MoveState<A, room: ℕ, more: ℕ>(orig: Slots<A, room>, n: u64) {
     rest: ∀ j: ℕ, i.to_nat() <= j → j < n.to_nat() → src.look(j) = orig.look(j),
 }
 
+// Taking slot i leaves the rest of the source intact.
+priv theorem after_take<A, room: ℕ, more: ℕ>(
+    { old: Slots<A, room> }, { n: u64 }, st: MoveState<A, room, more>(old, n),
+    low: st.i < n,
+    written: st.src.Written(st.i.to_nat()),
+): ∀ j: ℕ, (st.i + 1).to_nat() <= j
+    → j < n.to_nat()
+    → Slots::take(st.src, st.i.to_nat(), written).snd.look(j) = old.look(j)
+{
+    λ j ge lt => {
+        have ne: ¬(j = st.i.to_nat()) := λ e => by omega;
+        Slots::look_take(st.src, st.i.to_nat(), written, j)
+            .trans(Condition::skipped(ne))
+            .trans(st.rest(j, by omega, lt))
+    }
+}
+
 priv fn move_loop<A>(
     room: u64,
     old: Slots<A, room.to_nat()>,
@@ -122,23 +139,18 @@ priv fn move_loop<A>(
         step = λ st => if low: st.i < n {
             let mut src := st.src;
             let mut dst := st.dst;
-            have here_eq: src.look(st.i.to_nat()) = old.look(st.i.to_nat()) := st.rest(st.i.to_nat(), by omega, low);
+            have here_eq: src.look(st.i.to_nat()) = old.look(st.i.to_nat()) :=
+                st.rest(st.i.to_nat(), le_refl(st.i.to_nat()), low);
             have wr: src.Written(st.i.to_nat()) := still_written(here_eq, filled(st.i.to_nat(), low));
-            let prev := src;
             let x := src.take(st.i.to_nat(), wr);
-            dst.set(st.i.to_nat(), x, by omega);
+            dst.set(st.i.to_nat(), x, Squash::mk(lt_of_lt_of_le(low, fits)));
             have dec: n.to_nat() - (st.i + 1).to_nat() < n.to_nat() - st.i.to_nat() := by omega;
             Again(Lower::mk(
                 MoveState::mk(
                     st.i + 1,
                     src,
                     dst,
-                    λ j ge lt => {
-                        have ne: ¬(j = st.i.to_nat()) := λ e => by omega;
-                        Slots::look_take(prev, st.i.to_nat(), wr, j)
-                            .trans(Condition::skipped(ne))
-                            .trans(st.rest(j, by omega, lt))
-                    },
+                    after_take(st, low, wr),
                 ),
                 dec,
             ))
@@ -174,9 +186,9 @@ theorem moved_look<A>(
             rw(move_loop);
             if low: st.i < n {
                 have here_eq: st.src.look(st.i.to_nat()) = old.look(st.i.to_nat()) :=
-                    st.rest(st.i.to_nat(), by omega, low);
-                ⟨by omega, λ k lt => {
-                    rw(Slots::look_set(st.dst, st.i.to_nat(), _, by omega, k));
+                    st.rest(st.i.to_nat(), le_refl(st.i.to_nat()), low);
+                ⟨round_low(st.i, n, low), λ k lt => {
+                    rw(Slots::look_set(st.dst, st.i.to_nat(), _, lt_of_lt_of_le(low, fits), k));
                     if last: k = st.i.to_nat() {
                         rw(last);
                         Slots::look_get(st.src, st.i.to_nat(), _).symm.trans(here_eq)
@@ -189,7 +201,7 @@ theorem moved_look<A>(
             }
         },
         MoveState::mk(0, old, Slots::new<A, more.to_nat()>(), λ _ _ _ => Refl()),
-        ⟨by omega, λ k none => false_elim(by omega)⟩,
+        ⟨round_first(n), λ k none => false_elim(below_zero(k, none))⟩,
     );
     all(j, low)
 }
