@@ -1,0 +1,14 @@
+// Check a proposed natural-number quotient by multiplication and a
+// small remainder bound. In a concrete layout this avoids reducing a
+// long division inside the reference kernel.
+import std::num;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_quotient(
+    { n, d, q: ℕ }, remainder: ℕ,
+    split: OrSay(q * d + remainder = n, "the proposed sizes do not add up") := by compute,
+    bound: OrSay(Nat::le_bool(Succ(remainder), d) = true, "the remainder must be less than the divisor") := by compute,
+): n / d = q {
+    div_mod_unique(d, q, remainder, split, le_of_leb(bound)).left
+}

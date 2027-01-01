@@ -37,6 +37,8 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Preserve an untouched region | `by c_preserve` | [Frame](objects.hthr) accounts for the entire width. |
 | Keep a job field through any number of link updates | `by c_keep_field(c.prefix, eff, c.done)` | [Callback](../queue/job.hthr) needs a prefix disjoint from all admitted link records. |
 | Realize a link effect with reordered machine-word stores | `by c_link_schedule(proof.effect, rep, compiled)` | [Two or six stores](../detach/schedule.hthr), newest first. Checks both inclusions of final field assignments. The machine loads and access rights need separate proofs. |
+| Split a 128-bit store | `c_store_pair(m, loc, lo, hi, a)` | [Empty queue](../detach/packed.hthr) proves the values of the two 64-bit lanes. The output at any byte `a` is the same as for two scalar stores. |
+| Check a concrete size quotient | `by c_quotient(0)` | [Vector lanes](../detach/packed.hthr). Supply the remainder as the argument. For `131 / 64 = 2` use `by c_quotient(3)`. These are natural number sizes. |
 | Alignment and no wrap | `by c_aligned(h)`, `by c_extent(h)` | [Linux and Windows offsets](fields.hthr). The alignment must divide the word modulus. The extent needs a bound on the containing object. |
 | Transfer disjointness in **both** directions | `l.separated(r, w)` | [Live layout](layout.hthr) requires both regions, and the map is injective only on live bytes. |
 | Two machine ranges are apart | `by c_apart` | [Offsets and stack](tests.hthr) use modular 64-bit addresses. |
@@ -158,3 +160,21 @@ For a sequence of different source edits, see the [queue study](../../../docs/su
 Saving the library as checked data moved the median for a complete edit
 from 1,167 to 104 ms. All 120 edits still went through the C reader.
 The [reproduction commands](../queue/README.md) include both variants.
+
+## When the small kernel spends its budget on a size
+
+Splitting a 128-bit vector into two pointers made a useful test case.
+The interpreter needs `128 / 128 = 1` for the vector block and
+`128 / 64 = 2` for its lanes. The reference kernel exhausted 200
+million steps on **each** when checking them directly by reduction.
+To check the second claim, [c_quotient](quotient.hthr) proves that
+`2 * 64 + 0 = 128` and `0 < 64`. Quotient uniqueness supplies the
+answer. The same trick works with a nonzero remainder.
+
+With the [width kept general](../detach/packed.hthr) during the
+vector argument and these two size proofs, the reference kernel
+replayed all 738 selected entries in 224 ms. The arena took 35 ms.
+The selection includes `Input::packed` and `Input::full`. These
+numbers exclude loading and executing the actual programs. The
+comparison isolates a checking cost, with no change in the machine
+instruction or the C representation.

@@ -1,0 +1,102 @@
+// GCC initializes the empty ring with MOVQ, PUNPCKLQDQ and a
+// single 16-byte store. Reuse the same lanes as the allocator proof.
+export import self::block;
+export import examples::c::tactic::store_pair;
+import examples::c::tactic::quotient;
+export import examples::c::install::pairs;
+import x86::Thread::Made;
+import x86::Thread::Quads;
+import x86::Thread::VecRecipe;
+import x86::Arith::Lanes;
+import x86::Arith::Shuffle;
+import x86::Syntax::Simd;
+import x86::Thread::Pieces;
+import std::data::bitvec::resize;
+import std::num;
+import x86::Thread::LaneBits;
+
+namespace C::Install::Machine::Lanes32 {
+    theorem lifted(x: u64): lift(x).lane(64, 0) = x {
+        have moved: lift(x) = Bits::zext(128, x) := Made::one(λ (a: u64) => Bits::zext(128, a), x);
+        rw(moved);
+        BitVec::resize_round_trip(64, 128, le_of_leb(Refl()), x)
+    }
+
+    // Keep the word width abstract while eliminating the single-block
+    // case, so the reference checker need not expand concrete 128-bit vectors.
+    theorem single(
+        { n: ℕ }, f: Bits(n) → Bits(n) → Bits(n), a, b: Bits(n),
+        one: 0 < n / n,
+    ): Lanes::zipLanes(n, f, a, b) = f(a, b) {
+        let z := Lanes::zipLanes(n, f, a, b);
+        Lanes::only(z).symm.trans(Lanes::zip(n, f, a, b, 0, one)).trans(
+            cong_args(f, Lanes::only(a), Lanes::only(b))
+        )
+    }
+
+    theorem lane(
+        { n: ℕ }, f: VecFn, part: Half, w: ℕ, old, x, y: Bits(n), i: ℕ,
+        one: 0 < n / n,
+        h: i < n / w,
+        op: f(n, old, x, y) = Lanes::zipLanes(n, Shuffle::unpackBlock(part, w), x, y),
+    ):
+        Made::by (Operands::applied(f, n, n), (old, (x, (y, ())))).lane(w, i) =
+        Bits::lane(if beq(i % 2, 0) { x } else { y }, w, ((part.index() * (n / w)) + i) / 2)
+    {
+        have same := single(Shuffle::unpackBlock(part, w), x, y, one);
+        have applied := Operands::applied_is(f, old, x, y);
+        cong_fn(λ (z: Bits(n)) => z.lane(w, i), applied.trans(op).trans(same))
+            .trans(Shuffle::unpacked(part, w, x, y, i, h))
+    }
+
+    theorem width(n: ℕ, size: Lanes::blockBits(n) = n, old, x, y: Bits(n)):
+        Quad::unpacked(Half::low, n, old, x, y) = Lanes::zipLanes(n, Shuffle::unpackBlock(Half::low, 64), x, y)
+    {
+        rw(Quad::unpacked, size);
+        Refl()
+    }
+
+    theorem one_lane: 0 < 128 / 128 {
+        have h: 128 / 128 = 1 := by c_quotient(0);
+        rw(h);
+        le_of_leb(Refl())
+    }
+
+    theorem halves: 128 / 64 = 2 { by c_quotient(0) }
+
+    theorem size: Lanes::blockBits(128) = 128 { Refl() }
+
+    theorem half({ old, x, y: Bits(128) }, i: ℕ, h: i < 2):
+        Made::by (Operands::applied(Quad::unpacked(Half::low), 128, 128), (old, (x, (y, ())))).lane(64, i)
+        = Bits::lane(if beq(i % 2, 0) { x } else { y }, 64, ((Half::low.index() * 2) + i) / 2)
+    {
+        have bounded: i < 128 / 64 := { rw(halves); h };
+        have p := lane(Quad::unpacked(Half::low), Half::low, 64, old, x, y, i, one_lane, bounded,
+            width(128, size, old, x, y));
+        rw(halves) in p;
+        p
+    }
+
+    theorem stores(m: Bytewise, loc, x, y, a: Linear):
+        m.write(16, loc, pair(x, y))(a) = m.write(8, loc, x).write(8, loc + bv(8, 64), y)(a)
+    {
+        have lo: pair(x, y).lane(64, 0) = x :=
+            half(old := lift(x), x := lift(x), y := lift(y), 0, le_of_leb(Refl())).trans(lifted(x));
+        have hi: pair(x, y).lane(64, 1) = y :=
+            half(old := lift(x), x := lift(x), y := lift(y), 1, le_of_leb(Refl())).trans(lifted(y));
+        c_store_pair(m, loc, lo, hi, a)
+    }
+}
+
+namespace C::Object::Detach {
+    theorem Input::packed(
+        { own: Rights }, { s: Slots }, { m: Bytewise },
+        p: Input(own, s, m),
+        yes: beq(s.head - s.inspect(m).first, bv(0, 64)),
+        a: Linear,
+    ): m.write(16, s.local, Install::Machine::Lanes32::pair(s.local, s.local))(a) = s.inspect(m).result(m)(a) {
+        have init := p.empty(yes);
+        rw(Slots::init, p.spacing.local) in init;
+        Install::Machine::Lanes32::stores(m, s.local, s.local, s.local, a).trans(word(init, a))
+    }
+}

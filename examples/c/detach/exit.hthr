@@ -1,0 +1,74 @@
+// Bind the last instruction to both the enclosing callback and the
+// externally named unlock. The return address must still be in the body.
+export import self::transfer;
+export import examples::c::object::direct;
+import std::data::list::list;
+import std::num;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Detach {
+    struct Exit(c: Work::Callback, name: List<Byte>, b: Block, r: Reloc::Route, delta: ℕ) {
+        checked: Verified(b, c),
+        edge: Reloc::Direct(r, name, b"uv_mutex_unlock", delta),
+        body: r.body = c.route.body,
+        entry: r.part.entry = c.route.part.fragment.pc,
+        at: r.part.offset = b.stop,
+    }
+
+    namespace Exit(
+        { c: Work::Callback }, { name: List<Byte> }, { b: Block }, { r: Reloc::Route }, { delta: ℕ },
+        f: Exit(c, name, b, r, delta),
+    ) {
+        theorem site(bias: Linear): c.route.pc(bias) + bv(b.stop, 64) = r.pc(bias) {
+            rw(Reloc::Route::pc, Fragment::at,
+                -f.entry, -f.at, Linear::plus_plus, f.edge.to.segment.at);
+            Refl()
+        }
+
+        theorem next(bias: Linear): r.resume(bias, 5) = c.route.pc(bias) + bv(b.stop + 5, 64) {
+            rw(-r.returns(bias, 5), -f.site(bias), Linear::plus_plus);
+            Refl()
+        }
+    }
+
+    theorem enter(
+        { c: Work::Callback }, { name: List<Byte> }, { b: Block }, { r: Reloc::Route }, { delta: ℕ },
+        f: Exit(c, name, b, r, delta),
+        { own: Rights }, { bias, arg: Linear }, { v, y, z: View }, { space: Store::Space },
+        { map: Transfer::Layout(space) }, { local: Store::Address }, { out: Store::Pointers::Heap },
+        reached: Done(b, c, bias, arg, v, y, space, map, local, out, z),
+        sound: Rights::Sound(own),
+        installed: c.route.body.Loaded(own, bias),
+        slot: own.Writes(c.frame.before(v).slot()),
+        up: y.flags.df = false,
+        low: r.target(bias).to_nat() < 2^47,
+    ): Eventually(own, Reloc::Entered(r, own, bias, z), z) {
+        f.edge.enter(own := own, bias := bias, v := z, sound, { rw(f.body); installed },
+            reached.pc.trans(f.site(bias)), reached.up.trans(up), { rw(reached.sp); slot }, low)
+    }
+}
+
+namespace C::Object::Reloc::Entered({ r: Route }, { own: Rights }, { bias: Linear }, { v, w: View }, p: Entered(r, own, bias, v, w)) {
+    theorem arg(t: Target): Work::first(t, w) = Work::first(t, v) {
+        match t {
+            sysv => { rw(Work::first, p.regs); Refl() },
+            windows => { rw(Work::first, p.regs); Refl() },
+        }
+    }
+
+    theorem kept_extra(t: Target): Work::extra(t, w) = Work::extra(t, v) {
+        match t {
+            sysv => Refl(),
+            windows => { rw(Work::extra, p.regs); Refl() },
+        }
+    }
+
+    theorem saved: w.saved() = v.saved() { rw(View::saved, p.regs); Refl() }
+
+    theorem sp: w.gpr.rsp = Returning::down(v.gpr.rsp) { rw(p.regs); Refl() }
+}

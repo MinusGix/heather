@@ -1,0 +1,71 @@
+// A single relative CALL starting at a certified instruction boundary.
+// Keep the full register file across the push, so clients can specialize
+// this to their own arguments and live values.
+export import self::returning;
+export import self::continuation;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Reloc {
+    namespace Route(r: Route) {
+        fn edge(delta: ℕ) → Edge { Edge::mk(5, delta, r.dest, r.sym, r.index) }
+    }
+
+    struct Pushed(e: Edge, v, w: View) {
+        enter: Returning::Enter(e, v.rip, v.gpr.rsp, v.mem, w),
+        regs: w.gpr = v.gpr with { rsp = Returning::down(v.gpr.rsp) },
+        kept: w.kept = v.kept,
+    }
+
+    fn Pushes(e: Edge, code: Code) → Sort(1) {
+        (own: Rights) → (v: View) → Program(own, v.rip, code)
+            → Returning::At(own, e, v.rip, v.gpr.rsp)
+            → v.flags.df = false
+            → Eventually(own, Pushed(e, v), v)
+    }
+
+    struct Direct(r: Route, caller, callee: List<Byte>, delta: ℕ) {
+        to: To(r, caller, callee, 5, delta),
+        back: r.continues(5) = true,
+        step: Pushes(r.edge(delta), r.part.code),
+    }
+
+    struct Entered(r: Route, own: Rights, bias: Linear, v, w: View) {
+        pc: w.rip = r.target(bias),
+        regs: w.gpr = v.gpr with { rsp = Returning::down(v.gpr.rsp) },
+        kept: w.kept = v.kept,
+        ret: w.returnTo() = r.resume(bias, 5),
+        mem: w.mem = v.mem.write(8, Returning::down(v.gpr.rsp), r.resume(bias, 5)),
+        called: Called(own, w),
+    }
+
+    theorem Direct::enter(
+        { r: Route }, { caller, callee: List<Byte> }, { delta: ℕ },
+        f: Direct(r, caller, callee, delta),
+        { own: Rights }, { bias: Linear }, { v: View },
+        sound: Rights::Sound(own),
+        loaded: r.body.Loaded(own, bias),
+        pc: v.rip = r.pc(bias),
+        up: v.flags.df = false,
+        slot: own.Writes(Range::mk(Returning::down(v.gpr.rsp), 8)),
+        low: r.target(bias).to_nat() < 2^47,
+    ): Eventually(own, Entered(r, own, bias, v), v) {
+        let edge := r.edge(delta);
+        have program: Program(own, v.rip, r.part.code) := {
+            rw(pc);
+            f.to.segment.program(own := own, bias := bias, sound, loaded)
+        };
+        have dest: edge.relative(v.rip) = r.target(bias) := { rw(pc); f.to.target(bias) };
+        have back: edge.resume(v.rip) = r.resume(bias, 5) := { rw(pc); r.returns(bias, 5) };
+        let room := Returning::At::mk(own := own, e := edge, base := v.rip, sp := v.gpr.rsp, slot,
+            { rw(dest); low }, { rw(back); f.to.back(own := own, bias := bias, sound, loaded, f.back) });
+        Eventually::weaken(own := own, P := Pushed(edge, v), Q := Entered(r, own, bias, v), v := v,
+            f.step(own, v, program, room, up), λ w p => Entered::mk(p.enter.pc.trans(dest), p.regs, p.kept,
+                p.enter.address.trans(back), { rw(-back); p.enter.bytes }, p.enter.called(room)))
+    }
+}
