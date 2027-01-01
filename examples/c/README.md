@@ -896,6 +896,10 @@ the same executable](job/README.md). Use the actual stores to prove
 registration at the compiled completion call. The [field assignment
 guide](writes/README.md) shows the underlying proof in isolation.
 
+Inside the pool, [check the worker's lock protocol](threadpool/README.md)
+on the complete nested loops. Follow a counterexample up to the
+first bad call and compare the linked function across compiler pairs.
+
 ### Continue from a lock reply
 
 Import `examples::c::owner::finished` alongside the checked pair.

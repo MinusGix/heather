@@ -1,0 +1,149 @@
+# Which locks does libuv's worker hold?
+
+The [worker](https://github.com/libuv/libuv/blob/1cfa32ff59c076ffb6ed735bbc8c18361558661f/src/threadpool.c)
+runs a `for (;;)` around a waiting `while`, two paths back to the top
+with `continue`, a shutdown `break` and a callback. The comment above
+the function says a worker never holds the pool and loop mutexes
+simultaneously. We checked that claim in a model which can actually
+reach the state with both locks held.
+
+## Prove a protocol
+
+The proof of the worker's control flow is [one tactic application](locks.hthr).
+
+```heather
+by c_protocol(law, free, [global, global])
+```
+
+`law` says how each primitive acts on the tracked state. `free` says
+the worker enters without either mutex. Each `global` says the pool
+mutex alone is held at a loop header, first the outer loop, then the
+wait loop. [The tactic](../tactic/protocol.hthr) checks both answers
+to every test, including paths C might rule out for other reasons.
+It handles normal exits, early returns, `break` and `continue`
+separately. [The soundness proof](../control/certify.hthr) turns a
+successful calculation into a safety proof for every finite
+observation of the recursive interaction tree under the contract.
+
+[The monitor](monitor.hthr) implements `law` with two independent
+bits. A lock sets its own bit, an unlock clears it. A wait exposes a
+separate sleeping event between release and reacquisition. The
+monitor admits *all* replies, so an environment cannot suppress the
+obligation at a bad call by declining to answer.
+
+| Where | Pool | Job's loop | What the proof covers |
+| --- | --- | --- | --- |
+| Thread name, semaphore post, argument reset | Free | Free | Before the initial lock |
+| Both loop headers, guard operands and pool queue operations | Held | Free | Includes slow work, rescheduling and both `continue` paths |
+| Inside a wait | Free | Free | Acquired again on return |
+| Recovering the job and invoking `w->work(w)` | Free | Free | The point of entry to the callback |
+| Clearing `work`, appending to the loop and notifying it | Free | Held | Through entry to `uv_async_send` |
+| Shutdown signal, then pool unlock | Held | Free | Unlock leaves both free |
+| Any observed procedure exit | Free | Free | No fallthrough with a held mutex |
+
+[Examples of actual monitor traces](paths.hthr) include a sleep
+before shutdown and an induction over any finite number of
+ordinary jobs followed by shutdown. `c_prepend` checks that the
+prefix reaches the already proved continuation with the right
+state and remaining trace. [Guard tests](guards.hthr) cover short
+circuiting, including the case where the slow marker is alone.
+
+The argument is per worker. It assumes the usual successful effects
+of the mutex and condition primitives, including reacquisition on
+return from a wait. The body of a callback and synchronization
+between workers need separate contracts. The theorem does not
+establish global freedom from deadlock, fairness, race freedom,
+termination or the correctness of a queue mutation. The
+[publication](../post/README.md) and [handler](../job/README.md)
+proofs address different parts of the job's life.
+
+## Check the source
+
+Keep the [owner build and its compiler environment](../README.md#replace-the-enclosing-loop-calculation-in-a-callback).
+Use a fresh output directory for each command.
+
+```sh
+python3 examples/c/threadpool_source.py target/uv-owner \
+  --out target/uv-worker --controls
+```
+
+In `target/uv-worker/thread.hthr` look for `safe`, `allow_inverted`
+and `violates_both` in `C::Source::Worker::Observed::linux_clang`.
+The other three inputs have their own proofs. The [reader](read.hthr)
+binds local names by role and consumes the whole preprocessed
+definition, including the nested loops. It recognizes the operations
+and tests of this worker using the [shared statement language](../control/README.md).
+It is a specialized reader. The extraction of ranges from an
+expanded unit, compiler configuration, typedefs and layout probes
+remain external inputs.
+
+[The package](checked.hthr) also requires the counters, sentinel,
+threshold expression, queue layout and ten inline queue routines
+from that unit. It includes separate proofs of the routines'
+contracts. The loop uses the following measured byte offsets.
+
+| Build | `wq` | `wq_mutex` | `wq_async` | Mutex size | Async size |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Linux x86-64, GCC and Clang | 120 | 136 | 176 | 40 | 128 |
+| Windows x64, MinGW-w64 GCC and Clang | 192 | 208 | 248 | 40 | 224 |
+
+### What changes the result?
+
+[Fourteen edits](../threadpool_edits.py) per profile all compiled.
+All 56 also parsed successfully. Each classification is a positive
+equality in the proof file. [A successful check](judge.hthr) gives
+the trace guarantee even when the parsed program differs from the
+original. A failed check by itself could reflect an unreachable path
+or unsuitable loop invariants.
+
+| Change in each profile | Check | Additional evidence |
+| --- | --- | --- |
+| Rename local `q` | Pass | Same parsed term |
+| Initialize the detached queue node after clearing the slow flag | Pass | Different term, same lock rule |
+| Invert the idle-thread test | Pass | Changes wakeup behavior. The rule cannot distinguish it. |
+| Move loop lock before the work call | Fail | A trace reaches the callback with the loop locked |
+| Take the pool mutex before releasing the loop mutex | Fail | A trace reaches the unlock holding both |
+| Signal after pool unlock on shutdown | Fail | A trace reaches the signal holding neither |
+| Move send, change wait, continue at shutdown, leak, drop initial or back-edge lock, release on the slow path, clear before acquiring | Fail | Eight additional protocol rejections per profile |
+
+For the three rows with traces, [the proofs](broken.hthr) show that
+the edited source parses to precisely the rewritten program and that
+a finite execution contradicts its claimed safety. A pending call is
+enough. There is no assumption of a successful reply to an illegal
+call. These are counterexamples to this protocol in the monitor.
+
+The four-profile run checked 7,013 declarations and replayed 9,194
+entries in the arena kernel with no axioms or unfinished entries.
+The separate slice for the three symbolic counterexamples replayed
+606 entries in both kernels (89 ms arena, 1.45 s reference on one
+run, excluding elaboration and selection). The 172 deliberate
+rejections comprise 44 protocol claims, 52 claims of unchanged
+syntax, 44 other source changes, 12 configuration changes and 20
+bad layout values. Each failure must occur at its own theorem.
+
+## Compare the linked worker
+
+```sh
+python3 examples/c/threadpool_relink.py "$LIBUV" target/uv-owner \
+  target/uv-worker target/uv-linux --windows target/uv-win \
+  --sysroot /usr/x86_64-w64-mingw32 --out target/uv-worker-links
+```
+
+The driver relinks only the three counterexamples above. It never runs
+the altered binaries. Each of the four workers is paired with each
+host compiler on its own platform. The eight original links come from
+the owner run. Each of the 24 new links changed bytes in `worker`.
+
+| Worker compiler | Original instructions | Original bytes | Unlinked bytes identical after swapping shutdown signal and unlock? |
+| --- | ---: | ---: | --- |
+| Linux GCC | 148 | 657 | No |
+| Linux Clang | 134 | 630 | Yes |
+| Windows GCC | 152 | 640 | No |
+| Windows Clang | 139 | 644 | Yes |
+
+For the Clang rows, exactly six bytes differed after linking in
+each host. In the object, zero displacement fields looked identical
+while the symbol references changed. A comparison that hashes only
+the unrelocated range cannot detect this edit. Counts and byte
+comparisons here come from the build receipts. The disassembler's
+list of transfer sites alone cannot establish execution order.

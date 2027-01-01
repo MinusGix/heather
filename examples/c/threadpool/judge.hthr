@@ -1,0 +1,41 @@
+// Check a body that might differ from worker. A successful
+// calculation yields the very same trace guarantee as the tactic.
+// Failure alone is inconclusive. See broken for actual executions.
+export import self::monitor;
+import std::core::bool;
+import std::core::logic;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Worker::Monitor {
+    fn passes(c: Code, inst d: DecEq<Held>) → Bool {
+        Control::Flow::check(d, policy, c)([global, global],
+            Control::Accepts::procedure(d, Held::neither), Held::neither)
+    }
+
+    theorem accepts(c: Code, inst d: DecEq<Held>, h: passes(c) = true): Checked(c) {
+        let initial := flags(Held::neither);
+        let post := Control::Post::procedure(holds(Held::neither));
+        have safe := Control::Certify::check(d, transitions, c, [global, global],
+            Control::Accepts::procedure(d, Held::neither), post,
+            Control::Sound::procedure(d, holds, Held::neither), Held::neither, h, initial, Refl());
+        λ tr run => c.safe_trace(operations.logical(), contract, initial, post, safe, tr, run,
+            Trace::valid_all(events, contract, λ _ _ => Triv, tr))
+    }
+
+    fn Accepted(parsed: Option<Code>) → Sort {
+        match parsed {
+            None => Empty,
+            Some(c) => Checked(c),
+        }
+    }
+
+    theorem certified(
+        src: Text, c: Code,
+        h: read(src) = Some(c),
+        inst d: DecEq<Held>, ok: passes(c) = true,
+    ): Accepted(read(src)) {
+        rw(h);
+        accepts(c, ok)
+    }
+}

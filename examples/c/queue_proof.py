@@ -23,6 +23,23 @@ import std::core::result;
 namespace C::Source::Links::Queue::Observed {
 """
 
+
+def verification(prefix=""):
+    """Discharge all ten inline helper contracts in their caller's namespace."""
+    return f"""        {prefix}Verified::mk(
+            λ w env m h => by c_links_post(h),
+            λ w env m h => by c_links_test(h,[0]),
+            λ w env m h => by c_links_test(h,[0]),
+            λ w env m h => by c_links_value(h,[0]),
+            λ w env m h => by c_links_value(h,[0]),
+            λ w env m h => by c_links_post(h),
+            λ w env m h => by c_links_post(h),
+            {prefix}Movement::mk(λ w env m h => by c_links_post(h), λ w env m h => by c_links_post(h)),
+            λ w env m h => by c_links_post(h),
+            λ w env m h => by c_links_post(h),
+            λ w env m h => by c_links_post(h))"""
+
+
 PROOFS = """
     fn lib → Library { checked(input) }
     fn api → Routines { checked(routines(lib)) }
@@ -31,18 +48,7 @@ PROOFS = """
     theorem shape:lib.layout = Shape::mk(b"uv__queue",[b"next",b"prev"]) { by compute }
 
     theorem established:Verified(api) {
-        Verified::mk(
-            λ w env m h => by c_links_post(h),
-            λ w env m h => by c_links_test(h,[0]),
-            λ w env m h => by c_links_test(h,[0]),
-            λ w env m h => by c_links_value(h,[0]),
-            λ w env m h => by c_links_value(h,[0]),
-            λ w env m h => by c_links_post(h),
-            λ w env m h => by c_links_post(h),
-            Movement::mk(λ w env m h => by c_links_post(h), λ w env m h => by c_links_post(h)),
-            λ w env m h => by c_links_post(h),
-            λ w env m h => by c_links_post(h),
-            λ w env m h => by c_links_post(h))
+""" + verification() + """
     }
 
     theorem via:Same(api.move,variants.via_library) {

@@ -1,0 +1,124 @@
+// Keep the worker, queue methods, pool globals and submission
+// tied to a single set of ranges and target measurements.
+export import self::monitor;
+export import examples::c::post::program;
+export import examples::c::queue::interface;
+import examples::c::strings::header;
+import std::core::bool;
+import std::core::option;
+import std::data::list::equal;
+import std::data::list::list;
+
+namespace C::Source::Worker {
+    struct Methods {
+        init: Text,
+        head: Text,
+        next: Text,
+        add: Text,
+        split: Text,
+        move: Text,
+        front: Text,
+        remove: Text,
+    }
+
+    struct Input {
+        shared: Posting::Input,
+        methods: Methods,
+        counters: Text,
+        sentinel: Text,
+        threshold: Text,
+        thread: Text,
+        values: List<ℕ>,
+    }
+
+    struct Loaded {
+        api: Links::Queue::Routines,
+        code: Code,
+    }
+
+    fn queue_offset(win: Bool) → ℕ { if win { 192 } else { 120 } }
+
+    fn mutex_offset(win: Bool) → ℕ { queue_offset(win) + 16 }
+
+    fn async_offset(win: Bool) → ℕ { mutex_offset(win) + 40 }
+
+    fn table(win: Bool) → List<ℕ> {
+        [mutex_offset(win), queue_offset(win), async_offset(win), 40, if win { 224 } else { 128 }]
+    }
+
+    fn counters → Parser<Text, Unit> {
+        Strings::match_words([b"static", b"unsigned", b"int", b"slow_io_work_running", b";",
+            b"static", b"unsigned", b"int", b"nthreads", b";"])
+    }
+
+    fn sentinel → Parser<Text, Unit> {
+        Strings::match_words([b"static", b"struct", b"uv__queue", b"exit_message", b";"])
+    }
+
+    fn threshold → Parser<Text, Unit> {
+        Strings::match_words([b"static", b"unsigned", b"int", b"slow_work_thread_threshold", b"(", b"void",
+            b")", b"{", b"return", b"(", b"nthreads", b"+", b"1", b")", b"/", b"2", b";", b"}"])
+    }
+
+    fn Input::routines(x: Input) → Option<Links::Queue::Routines> {
+        let m := x.methods;
+        let lib <- Links::library(x.shared.node, [m.init, x.shared.empty, m.head, m.next, m.add, m.split,
+            m.move, m.front, x.shared.tail, m.remove]);
+        <- Option::guard(lib.layout.tag == b"uv__queue" && lib.layout.fields == [b"next", b"prev"]);
+        <- Option::guard(x.shared.values == [16, 8, 0, 8, 4, 4]);
+        let api <- Links::Queue::routines(lib);
+        Some(api)
+    }
+
+    fn Input::configuration(x: Input, win: Bool) → Option<Unit> {
+        <- Option::guard(x.values == table(win));
+        let _ <- whole_text(Posting::globals, x.shared.global);
+        let _ <- whole_text(Posting::heads, x.shared.queues);
+        let _ <- whole_text(counters, x.counters);
+        let _ <- whole_text(sentinel, x.sentinel);
+        let _ <- whole_text(threshold, x.threshold);
+        Some(())
+    }
+
+    fn combine(config: Option<Unit>, routines: Option<Links::Queue::Routines>, body: Option<Code>) → Option<Loaded> {
+        let _ <- config;
+        let api <- routines;
+        let code <- body;
+        Some(Loaded::mk(api, code))
+    }
+
+    fn Input::load(x: Input, win: Bool) → Option<Loaded> {
+        combine(x.configuration(win), x.routines(), read(x.thread))
+    }
+
+    theorem Input::loaded(
+        x: Input, win: Bool, api: Links::Queue::Routines,
+        cfg: x.configuration(win) = Some(()),
+        methods: x.routines() = Some(api),
+        body: read(x.thread) = Some(worker),
+    ): x.load(win) = Some(Loaded::mk(api, worker)) {
+        have same: combine(x.configuration(win), x.routines(), read(x.thread)) = Some(Loaded::mk(api, worker))
+            := by rw(cfg, methods, body);
+        same
+    }
+
+    struct Verified(x: Input, win: Bool, api: Links::Queue::Routines) {
+        parsed: x.load(win) = Some(Loaded::mk(api, worker)),
+        helpers: Links::Queue::Verified(api),
+    }
+
+    fn ordered(pkg: Option<Loaded>) → Sort {
+        match pkg {
+            None => Empty,
+            Some(pkg) => Monitor::Checked(pkg.code),
+        }
+    }
+
+    theorem Verified::ordered(
+        { x: Input }, { win: Bool }, { api: Links::Queue::Routines },
+        v: Verified(x, win, api),
+    ): Worker::ordered(x.load(win)) {
+        rw(v.parsed);
+        Monitor::checked
+    }
+}
