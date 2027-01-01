@@ -1,0 +1,84 @@
+// A rejected static check can be conservative. Exhibit actual
+// finite runs of the two edited bodies that make the lock
+// violation observable at the last, still unanswered event.
+export import self::paths;
+import examples::c::control::rewrite;
+import std::core::logic;
+import std::core::option;
+import std::core::bool;
+
+namespace C::Source::Worker::Monitor {
+    fn early → Path {
+        start(job(perform(Action::lock(Mutex::loop), Held::neither, TCall(Event::perform(Action::work, flags(local))))))
+    }
+
+    fn both → Path {
+        start(sent(perform(Action::lock(Mutex::pool), local,
+            TCall(Event::perform(Action::unlock(Mutex::loop), Flags::mk(true, true))))))
+    }
+
+    theorem invalid(
+        c: Code, tr: Path, last: Event,
+        pending: Trace::Awaits(events, tr, last),
+        bad: legal(last) → Empty,
+        run: Run(c, tr),
+    ): Checked(c) → Empty {
+        λ h => bad(Trace::owes_at(events, contract, tr, last, h(tr, run).left,
+            Trace::sees_pending(events, tr, last, pending)))
+    }
+
+    theorem early_bad(c: Code, run: Run(c, early)): Checked(c) → Empty {
+        let event := Event::perform(Action::work, flags(local));
+        invalid(c, early, event, Refl(), λ h => impossible_tf(tree_cong(λ (s: Flags) => s.loop, h.right)), run)
+    }
+
+    theorem both_bad(c: Code, run: Run(c, both)): Checked(c) → Empty {
+        let event := Event::perform(Action::unlock(Mutex::loop), Flags::mk(true, true));
+        invalid(c, both, event, Refl(), λ h => impossible_tf(h.left), run)
+    }
+
+    fn swapped(a, b: Action, rest: Code) → Code {
+        Control::Stmt::seq(act(b), Control::Stmt::seq(act(a), rest))
+    }
+
+    fn move_lock(c: Code) → Code {
+        match c {
+            seq(act(work), seq(act(lock(Mutex::loop)), rest)) =>
+                swapped(Action::work, Action::lock(Mutex::loop), rest),
+            _ => c,
+        }
+    }
+
+    fn move_unlock(c: Code) → Code {
+        match c {
+            seq(act(unlock(Mutex::loop)), seq(act(lock(Mutex::pool)), rest)) =>
+                swapped(Action::unlock(Mutex::loop), Action::lock(Mutex::pool), rest),
+            _ => c,
+        }
+    }
+
+    fn edit_early → Code { worker.rewrite(move_lock) }
+
+    fn edit_both → Code { worker.rewrite(move_unlock) }
+
+    theorem path_early: Run(edit_early, early) { by c_iterate(1) }
+
+    theorem path_both: Run(edit_both, both) { by c_iterate(1) }
+
+    fn Bad(parsed: Option<Code>) → Sort {
+        match parsed {
+            None => Empty,
+            Some(c) => Checked(c) → Empty,
+        }
+    }
+
+    theorem wrong_early(src: Text, parsed: read(src) = Some(edit_early)): Bad(read(src)) {
+        rw(parsed);
+        early_bad(edit_early, path_early)
+    }
+
+    theorem wrong_both(src: Text, parsed: read(src) = Some(edit_both)): Bad(read(src)) {
+        rw(parsed);
+        both_bad(edit_both, path_both)
+    }
+}

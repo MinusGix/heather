@@ -41,3 +41,23 @@ theorem Trace::valid_all<R>(
         TAns(c, a, _) with (ih) => ⟨free(c, a), ih⟩,
     }
 }
+
+// A pending command is particularly easy to locate even in a long
+// trace. Earlier answered calls may use the very same command.
+fn Trace::Awaits<R>(E: Events, tr: Trace<R>(E), c: E.Cmd) → Sort {
+    match tr {
+        TEnd => Empty,
+        TRet(_) => Empty,
+        TCall(d) => d = c,
+        TAns(_, _, rest) => Awaits(E, rest, c),
+    }
+}
+
+theorem Trace::sees_pending<R>(E: Events, tr: Trace<R>(E), c: E.Cmd): Awaits(E, tr, c) → Sees(E, tr, c) {
+    match tr {
+        TEnd => λ h => h,
+        TRet(_) => λ h => h,
+        TCall(_) => λ h => h,
+        TAns(_, _, _) with (ih) => λ h => Inr(ih(h)),
+    }
+}

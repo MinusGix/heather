@@ -1,0 +1,19 @@
+// Apply one local edit after transforming the children of each
+// statement. The transformed tree can be checked against another
+// complete source reading without assuming the edit preserves meaning.
+export import self::repeat;
+
+namespace C::Source::Control {
+    fn Stmt::rewrite<A, Q>(c: Stmt<A, Q>, edit: Stmt<A, Q> → Stmt<A, Q>) → Stmt<A, Q> {
+        match c {
+            seq(_, _) with (a, b) => edit(seq(a, b)),
+            branch(q, _, _) with (yes, no) => edit(branch(q, yes, no)),
+            loop(spec, _) with (body) => edit(loop(spec, body)),
+            act(a) => edit(act(a)),
+            skip => edit(skip),
+            stop => edit(stop),
+            next => edit(next),
+            leave => edit(leave),
+        }
+    }
+}
