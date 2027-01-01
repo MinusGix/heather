@@ -251,6 +251,11 @@ pub struct BodyRef {
 }
 
 impl BodyRef {
+    pub const fn offset(&self) -> u32 { self.offset }
+    pub const fn len(&self) -> u32 { self.len }
+    pub const fn is_empty(&self) -> bool { self.len == 0 }
+    pub const fn checksum(&self) -> u64 { self.checksum }
+
     pub fn read(
         &self,
         file: &mut (impl std::io::Read + std::io::Seek),

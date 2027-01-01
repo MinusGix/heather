@@ -5,15 +5,15 @@
 use heather_k1_modules::{build_files, files};
 use std::{fs, path::{Path, PathBuf}, sync::{Condvar, Mutex}, thread};
 
-/// Cap concurrent doubting suites so `scripts/test`'s 12 GiB `ulimit -v` has
-/// ample headroom even when multiple suites run in parallel with worker threads.
+/// Run one doubting suite at a time (each already fans out across worker threads)
+/// so `scripts/test`'s 12 GiB `ulimit -v` has ample headroom.
 static GATE: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
 
 struct Slot;
 impl Slot {
     fn acquire() -> Self {
         let mut active = GATE.0.lock().unwrap_or_else(|e| e.into_inner());
-        while *active >= 2 { active = GATE.1.wait(active).unwrap_or_else(|e| e.into_inner()); }
+        while *active >= 1 { active = GATE.1.wait(active).unwrap_or_else(|e| e.into_inner()); }
         *active += 1;
         Slot
     }
@@ -34,6 +34,7 @@ fn modules(path: PathBuf, found: &mut Vec<PathBuf>) {
 
 fn doubt(parts: &[&str]) {
     heather_k1::nesting::deep(|| {
+        let _slot = Slot::acquire();
         let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
         let mut paths = vec![];
         for part in parts { modules(root.join("lib").join(part), &mut paths) }
@@ -44,10 +45,7 @@ fn doubt(parts: &[&str]) {
             build.doubting().unwrap()
         };
         let threads = thread::available_parallelism().map_or(2, usize::from).clamp(2, 6);
-        let compared = {
-            let _slot = Slot::acquire();
-            doubting.finish(threads).unwrap()
-        };
+        let compared = doubting.finish(threads).unwrap();
         println!("{parts:?}: {compared:?} in {count} declarations");
         assert!(compared.types > 500_000 && compared.computed > 100_000 && compared.unfinished == 0, "{compared:?}");
     })

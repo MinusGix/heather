@@ -33,6 +33,7 @@ pub(super) struct Folder {
     pub segments: PathBuf,
     pub receipts: PathBuf,
     pub answers: PathBuf,
+    pack: OnceLock<Arc<pack::PackStore>>,
     _lock: Option<File>,
 }
 
@@ -50,6 +51,16 @@ impl Folders {
     pub fn answers(&self) -> &Path { &self.library.as_ref().unwrap_or(&self.own).answers }
 
     pub fn of(&self, file: &super::File<'_>) -> &Folder { self.library.as_ref().filter(|_| file.library).unwrap_or(&self.own) }
+
+    pub fn own_receipts(&self) -> &Path { &self.own.receipts }
+
+    pub fn library_receipts(&self) -> Option<&Path> { self.library.as_ref().map(|f| f.receipts.as_path()) }
+
+    pub fn flush_packs(&self) -> Result<()> {
+        self.own.flush_pack()?;
+        if let Some(lib) = &self.library { lib.flush_pack()?; }
+        Ok(())
+    }
 }
 
 impl Folder {
@@ -61,7 +72,16 @@ impl Folder {
         for dir in [&segments, &receipts, &answers] { fs::create_dir_all(dir)? }
         // Failing to delete something is no reason to fail a check.
         if lock.is_some() { let _ = sweep(cache, &dir); }
-        Ok(Self { segments, receipts, answers, _lock: lock })
+        Ok(Self { segments, receipts, answers, pack: OnceLock::new(), _lock: lock })
+    }
+
+    pub fn pack(&self) -> &Arc<pack::PackStore> {
+        self.pack.get_or_init(|| pack::PackStore::open(&self.segments))
+    }
+
+    pub fn flush_pack(&self) -> Result<()> {
+        if let Some(pack) = self.pack.get() { pack.flush_index()?; }
+        Ok(())
     }
 }
 
@@ -174,10 +194,13 @@ fn delete(dir: &Path, used: SystemTime) -> Result<()> {
 /// hash or the numbers of a file being written between them.
 #[cfg(unix)]
 fn is_ours(name: &str) -> bool {
+    if pack::parse_pack_filename(name).is_some() { return true }
     let parts: Vec<_> = name.split('.').collect();
     let hash = |s: &str| matches!(s.len(), 32 | 64) && is_hex(s);
     let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     match parts[..] {
+        ["receipts", "idx" | "tail" | "lock"] | ["segments", "idx" | "lock"] => true,
+        ["receipts" | "segments", process, count, "tmp"] => number(process) && number(count),
         [key, "k1s" | "k1r" | "k1t" | "k1a" | "k1b"] | [key, "old", "k1s"] => hash(key),
         [key, delta, "k1r"] => hash(key) && hash(delta),
         [key, process, count, "tmp"] => hash(key) && number(process) && number(count),
@@ -204,10 +227,17 @@ mod tests {
             let dir = self.0.join(format!("{PREFIX}{}", id.to_string().repeat(32)));
             for part in PARTS { fs::create_dir_all(dir.join(part)).unwrap() }
             let (a, b) = ("a".repeat(64), "b".repeat(64));
-            for name in [format!("{a}.k1s"), format!("{a}.old.k1s"), format!("{a}.k1r"), format!("{a}.{b}.k1r"), format!("{a}.7.0.tmp"), format!("{a}.{b}.7.1.tmp")] {
+            for name in [
+                format!("{a}.k1s"), format!("{a}.old.k1s"), format!("{a}.k1r"), format!("{a}.{b}.k1r"),
+                format!("{a}.7.0.tmp"), format!("{a}.{b}.7.1.tmp"),
+                "segments.idx".into(), "segments.lock".into(), "segments.7.0.tmp".into(),
+                format!("seg-{}.k1p", "1".repeat(16)), format!("proof-{}.k1p", "2".repeat(16)),
+            ] {
                 fs::write(dir.join("segments").join(name), "old").unwrap();
             }
-            fs::write(dir.join("receipts").join(format!("{}.k1t", "c".repeat(32))), "old").unwrap();
+            for name in [format!("{}.k1t", "c".repeat(32)), "receipts.idx".into(), "receipts.tail".into(), "receipts.lock".into(), "receipts.7.0.tmp".into()] {
+                fs::write(dir.join("receipts").join(name), "old").unwrap();
+            }
             fs::write(dir.join("answers").join(format!("{a}.k1a")), "old").unwrap();
             let lock = File::create(dir.join(LOCK)).unwrap();
             lock.set_modified(SystemTime::now() - Duration::from_secs(60 * age)).unwrap();

@@ -10,7 +10,7 @@ use k1::{LevelExpr, wire::Limits};
 pub fn replay(bytes: &[u8], limits: Limits) -> Result<(usize, usize)> {
     // Wire indices already share syntax. The private checker only needs
     // exact operand keys when it starts sharing generated syntax too.
-    let mut db = Arena { skip_hashes: true, no_fact_cache: true, ..Arena::default() };
+    let mut db = Arena { no_fact_cache: true, ..Arena::default() };
     let axioms = check_wire(bytes, limits, &mut db, true)?;
     Ok((db.prefix.len(), axioms))
 }
@@ -18,7 +18,6 @@ pub fn replay(bytes: &[u8], limits: Limits) -> Result<(usize, usize)> {
 /// Select expression interning explicitly for a complete wire replay.
 pub fn replay_with_interning(bytes: &[u8], limits: Limits, intern: bool) -> Result<(usize, usize)> {
     let mut db = Arena::new(intern);
-    db.skip_hashes = !intern;
     db.no_fact_cache = true;
     let axioms = check_wire(bytes, limits, &mut db, false)?;
     Ok((db.prefix.len(), axioms))
@@ -29,7 +28,6 @@ pub fn replay_with_interning(bytes: &[u8], limits: Limits, intern: bool) -> Resu
 /// Returns how many it compared.
 pub fn replay_doubting(bytes: &[u8], limits: Limits) -> Result<Doubts> {
     let mut db = Arena::new(true);
-    db.skip_hashes = true;
     db.no_fact_cache = true;
     db.doubts = Some(Doubts::default());
     check_wire(bytes, limits, &mut db, false)?;
@@ -67,7 +65,6 @@ impl Default for Doubting {
 impl Doubting {
     pub fn new() -> Self {
         let mut base = Arena::new(true);
-        base.skip_hashes = true;
         base.no_fact_cache = true;
         base.doubts = Some(Doubts::default());
         Self { base, fuel: Fuel::new(u64::MAX), theorems: Vec::new() }
@@ -190,6 +187,8 @@ impl Doubting {
             return Ok(total);
         }
         let workers = threads.max(1).min(theorems.len());
+        base.vm_open_code.clear();
+        base.vm_open_max = 0;
         let mut arenas: Vec<Arena> = (1..workers).map(|_| {
             let mut db = base.copy();
             db.doubts = Some(Doubts::default());
@@ -207,6 +206,9 @@ impl Doubting {
                     // allowing O(1) prefix truncation to match the exact prior-slot view.
                     for thm in theorems.iter().skip(w).step_by(workers).rev() {
                         db.prefix.truncate(thm.slot as usize);
+                        db.vm_code.retain(|&id, _| (id as usize) < thm.slot as usize);
+                        db.vm_open_code.clear();
+                        db.vm_open_max = 0;
                         let cp = db.checkpoint();
                         let res = match &thm.body {
                             DeferredBody::Expr(expr) => db.import(expr).and_then(|body_id| {
@@ -239,6 +241,7 @@ impl Doubting {
             total.calls += d.calls;
             total.computed += d.computed;
             total.unfinished += d.unfinished;
+            total.vm_checks += d.vm_checks;
         }
         Ok(total)
     }
@@ -342,7 +345,7 @@ impl<'a> Reader<'a> {
             // Earlier nodes remain valid: a missed duplicate only loses a
             // cache hit. This partial index never escapes private replay.
             if adaptive && matches!(tag, Sort | ElimNat | J) {
-                db.intern = Some(HashMap::default());
+                db.intern = Some(Box::new(InternTable::new()));
                 adaptive = false;
             }
             let mut depth = 1;
@@ -538,13 +541,11 @@ fn adaptive_index_is_private_and_preserves_rejection() {
         }
         let bytes = k1::wire::encode(&ds).unwrap();
         let limits = Limits::default();
-        let mut db = Arena { skip_hashes: true, ..Arena::default() };
+        let mut db = Arena::default();
         assert_eq!(check_wire(&bytes, limits, &mut db, true), Ok(0));
         assert_eq!(db.intern.is_some(), indexed);
-        assert!(db.hashes.is_empty());
         let retained = Arena::from_wire(&bytes, limits, false).unwrap();
         assert!(retained.intern.is_none());
-        assert_eq!(retained.nodes.len(), retained.hashes.len());
         assert_eq!(replay(&bytes, limits), Ok((ds.len(), 0)));
     }
     ds.push(k1::Decl::Def {

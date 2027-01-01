@@ -37,13 +37,13 @@ pub fn run(cache: &str, dry: bool) -> Result<(), String> {
             }
             let path = folder(target).join("segments").join(entry.file_name());
             match path.extension().and_then(|s| s.to_str()) {
-                Some("k1r") => {
+                Some("k1r" | "k1p") => {
                     if dry {
                         fs::File::create_new(&path)?;
                     }
                     sizes.push((path, entry.metadata()?.len()));
                 }
-                Some("k1s") if dry => {
+                Some("k1s" | "idx") if dry => {
                     fs::copy(entry.path(), path)?;
                 }
                 _ => {}

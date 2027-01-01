@@ -16,7 +16,7 @@ impl Module {
     /// Which parameter the value before the dot fills: the first one that is
     /// about `owner`, counting only those that are written at a call.
     pub(super) fn receiver_slot(&self, id: u32, owner: u32) -> Option<usize> {
-        let modes = self.modes.get(&id).map_or(&[][..], Vec::as_slice);
+        let modes = self.modes_of(id);
         let db = self.db.borrow();
         let mut ty = db.decl_type(id).ok()?;
         let mut written = 0;

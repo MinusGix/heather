@@ -158,21 +158,36 @@ impl Elab<'_, '_> {
         let from = self.a.whnf(self.module, from, d)?;
         let from = self.a.zonk(from)?;
         if !matches!(self.a.get(from), Id(..)) { return Ok(None) }
-        let found = self.tried(|el| {
+        const TURN_TRIAL: usize = 400_000;
+        let try_turn = |el: &mut Self| {
             let step = el.a_step((x, from), d)?.ok_or("an equation")?;
             let step = el.turned(&mut Laws::default(), &step, d)?.ok_or("an equation")?;
             el.equate(step.claim, to)?;
             Ok(step.proof)
-        })?;
+        };
+        let capped = (self.cap_fit.is_some() || self.capped_arg) && self.a.levels.fuel > TURN_TRIAL * 2;
+        let found = if capped {
+            self.tried_bounded(TURN_TRIAL, try_turn)?
+        } else {
+            self.tried(try_turn)?
+        };
+        if capped && found.as_ref().is_err_and(|e| e.message == "fuel" && !self.a.levels.stop.as_ref().is_some_and(crate::Stop::asked)) {
+            self.fit_starved = true;
+        }
         Ok(found.ok())
     }
 
-    /// Whether an equation is the other one turned round, as far as their text
-    /// tells. Comparing the two as they are can take long before it fails.
+    /// Whether an equation looks like the other one turned round: either both
+    /// opposite sides match syntactically, or (when both equations are closed)
+    /// one opposite side matches while neither straight side does (e.g.
+    /// `TwoWords::joined(...).lane(64, 0) = x` where `x = both_at(...).lane(64, 0)`
+    /// is expected).
     pub(in super::super) fn crossed(&mut self, from: E, to: E) -> Result<bool> {
         let (from, to) = (self.a.solved(from), self.a.solved(to));
         let (Id(_, a, b), Id(_, x, y)) = (self.a.get(from), self.a.get(to)) else { return Ok(false) };
-        Ok(self.a.alike(a, y)? && self.a.alike(b, x)? && !self.a.alike(a, b)?)
+        if self.a.alike(a, b)? { return Ok(false) }
+        let (ay, bx) = (self.a.alike(a, y)?, self.a.alike(b, x)?);
+        Ok((ay && bx) || ((ay || bx) && self.a.unsolved(from)? == 0 && self.a.unsolved(to)? == 0 && !self.a.alike(a, x)? && !self.a.alike(b, y)?))
     }
 
     /// Whether `from` looks like an open equation `to` turned round (e.g.

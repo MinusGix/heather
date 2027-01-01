@@ -47,7 +47,7 @@ impl Ground<'_, '_, '_> {
         if matches!(self.el.a.get(ty), N::Nat) { return Some(Shape { family: u32::MAX, levels: 0, params: vec![], constructors: 2 }) }
         let (N::Global(family, levels), params) = self.el.a.head_args(ty) else { return None };
         let f = self.el.module.families.get(&family)?;
-        if !f.is_plain() || params.len() != f.params.len().max(self.el.module.modes.get(&family).map_or(0, Vec::len)) { return None }
+        if !f.is_plain() || params.len() != f.params.len().max(self.el.module.modes_of(family).len()) { return None }
         Some(Shape { family, levels, params, constructors: f.count() })
     }
 
@@ -818,7 +818,7 @@ impl Ground<'_, '_, '_> {
     fn misfit(&mut self, prop: Local, proof: Local) -> Result<Option<Local>> {
         let (N::Global(family, levels), args) = self.el.a.head_args(prop) else { return Ok(None) };
         let Some(f) = self.el.module.families.get(&family) else { return Ok(None) };
-        let params = self.el.module.modes.get(&family).map_or(0, Vec::len);
+        let params = self.el.module.modes_of(family).len();
         if !f.has_index() || f.count() == 0 || args.len() != params + 1 { return Ok(None) }
         let ctors: Vec<_> = (0..f.count()).map(|i| (f.nth(i), f.contents(i))).collect();
         let rec = f.rec;

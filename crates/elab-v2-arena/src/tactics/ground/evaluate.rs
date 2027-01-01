@@ -214,7 +214,7 @@ impl Ground<'_, '_, '_> {
         let f = &self.el.module.families[&family];
         if !f.has_constructor(ctor) || !f.simple_children(ctor).is_empty() { return Ok(Entered::Unknown) }
         // The branches come before the indices and the value.
-        let (params, branch) = (self.el.module.modes.get(&family).map_or(0, Vec::len), f.branch(ctor, frame.at));
+        let (params, branch) = (self.el.module.modes_of(family).len(), f.branch(ctor, frame.at));
         let branch = self.part(&frame, frame.parts[branch], args)?;
         let mut x = self.el.a.apply(branch, &fields[params..])?;
         for &a in &frame.parts[frame.at + 1..] {

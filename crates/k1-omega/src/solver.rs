@@ -32,8 +32,8 @@ struct Rounded {
 }
 /// Most cuts turn out not to matter, so only the ones that a contradiction
 /// uses are proved.
-struct Inputs {
-    given: Vec<Bound>,
+struct Inputs<Id: Copy> {
+    given: Vec<Bound<Id>>,
     cuts: Vec<Rounded>,
 }
 const MAX_CUTS: usize = 4096;
@@ -82,17 +82,20 @@ fn gcd(mut a: i128, mut b: i128) -> i128 {
     a
 }
 
-impl Work<'_> {
+impl<A: TermArena> Work<'_, A> {
     fn extract(
         &mut self,
-        e: &Expr,
+        e: A::Id,
         vars: &mut BTreeSet<u32>,
         depth: usize,
-        memo: &mut HashMap<usize, (Linear, Vec<u32>)>,
+        memo: &mut HashMap<A::Id, (Linear, Vec<u32>)>,
     ) -> Result<Linear> {
-        let leaf = matches!(&**e, Var(_) | Zero | NatLit(_) | NatBig(_));
-        let key = dag::ptr(e);
-        if !leaf && let Some((lin, cached_vars)) = memo.get(&key) {
+        let view = self.a.view(e);
+        let leaf = matches!(
+            view,
+            TermView::Var(_) | TermView::Zero | TermView::NatLit(_) | TermView::NatBig128(_)
+        );
+        if !leaf && let Some((lin, cached_vars)) = memo.get(&e) {
             vars.extend(cached_vars.iter().copied());
             return Ok(lin.clone());
         }
@@ -103,19 +106,21 @@ impl Work<'_> {
         let mut out = Linear::default();
         let mut local_vars = BTreeSet::new();
         let target_vars = if leaf { &mut *vars } else { &mut local_vars };
-        match &**e {
-            Var(i) => {
-                target_vars.insert(*i);
-                out.coeff = Map::one(*i, 1);
+        match view {
+            TermView::Var(i) => {
+                target_vars.insert(i);
+                out.coeff = Map::one(i, 1);
             }
-            Zero => {}
-            NatLit(_) | NatBig(_) => out.constant = number(e).ok_or(Overflow)?,
-            Succ(t) => {
+            TermView::Zero => {}
+            TermView::NatLit(_) | TermView::NatBig128(_) => {
+                out.constant = number_in(self.a, e).ok_or(Overflow)?;
+            }
+            TermView::Succ(t) => {
                 out = self.extract(t, target_vars, depth + 1, memo)?;
                 out.constant = plus(out.constant, 1)?;
             }
             _ => {
-                let (id, a, b) = split(e).ok_or(Unsupported)?;
+                let (id, a, b) = split_in(self.a, e).ok_or(Unsupported)?;
                 let x = self.extract(a, target_vars, depth + 1, memo)?;
                 let y = self.extract(b, target_vars, depth + 1, memo)?;
                 self.f.charge(x.coeff.len() + y.coeff.len())?;
@@ -135,25 +140,34 @@ impl Work<'_> {
         if !leaf {
             let collected: Vec<u32> = local_vars.into_iter().collect();
             vars.extend(collected.iter().copied());
-            memo.insert(key, (out.clone(), collected));
+            memo.insert(e, (out.clone(), collected));
         }
         Ok(out)
     }
-    pub(super) fn solve(&mut self, bs: &[Bound], depth: u32) -> Result<Expr> {
+
+    pub(super) fn solve(&mut self, bs: &[Bound<A::Id>], depth: u32) -> Result<A::Id> {
         // Keep the inexpensive Farkas path for rational contradictions.
         match self.eliminate(bs, depth, false, false, None) {
             Err(Unproved(None)) => self.eliminate(bs, depth, true, true, None),
             result => result,
         }
     }
-    fn eliminate(&mut self, bs: &[Bound], depth: u32, cuts: bool, split: bool, mut first: Option<u32>) -> Result<Expr> {
+
+    fn eliminate(
+        &mut self,
+        bs: &[Bound<A::Id>],
+        depth: u32,
+        cuts: bool,
+        split: bool,
+        mut first: Option<u32>,
+    ) -> Result<A::Id> {
         let mut vars = BTreeSet::new();
         let mut inputs = bs.to_vec();
         let mut rows = Vec::new();
         let mut extract_memo = HashMap::default();
         for b in bs {
-            let low = self.extract(&b.a, &mut vars, 0, &mut extract_memo)?;
-            let high = self.extract(&b.b, &mut vars, 0, &mut extract_memo)?;
+            let low = self.extract(b.a, &mut vars, 0, &mut extract_memo)?;
+            let high = self.extract(b.b, &mut vars, 0, &mut extract_memo)?;
             let lin = Linear::combine(&low, 1, &high, -1)?;
             rows.push(Row {
                 lin,
@@ -161,15 +175,21 @@ impl Work<'_> {
             });
         }
         // Only explicitly introduced difference witnesses are local Nats.
+        let z_id = self.a.zero()?;
+        let nonneg_c = self.a.const0(self.l.nonneg)?;
         for &i in &vars {
             if i < depth && !self.local_nats.contains(&(depth - i)) {
                 return Err(Unsupported);
             }
             let index = i.saturating_sub(depth);
-            if i >= depth && !matches!(
-                self.ctx.iter().rev().nth(index as usize).map(|e| &**e),
-                Some(Nat)
-            ) {
+            if i >= depth
+                && !self
+                    .ctx
+                    .iter()
+                    .rev()
+                    .nth(index as usize)
+                    .is_some_and(|&e| matches!(self.a.view(e), TermView::Nat))
+            {
                 return Err(Unsupported);
             }
             rows.push(Row {
@@ -179,11 +199,9 @@ impl Work<'_> {
                 },
                 weights: Map::one(inputs.len() as u32, 1),
             });
-            inputs.push(Bound {
-                a: z(),
-                b: v(i),
-                p: c(self.l.nonneg).app(v(i)),
-            });
+            let vi = self.a.var(i)?;
+            let p = self.a.app(nonneg_c, vi)?;
+            inputs.push(Bound { a: z_id, b: vi, p });
         }
         let mut inputs = Inputs { given: inputs, cuts: vec![] };
         let mut start = Vec::new();
@@ -200,7 +218,15 @@ impl Work<'_> {
             {
                 return self.contradiction(&inputs, &r.weights, r.lin.constant);
             }
-            let Some(i) = (if let Some(i) = first.take() { Some(i) } else if cuts { self.exact(&rows, &vars)? } else { vars.first().copied() }) else { break };
+            let Some(i) = (if let Some(i) = first.take() {
+                Some(i)
+            } else if cuts {
+                self.exact(&rows, &vars)?
+            } else {
+                vars.first().copied()
+            }) else {
+                break;
+            };
             vars.remove(&i);
             let (mut pos, mut neg, mut keep) = (vec![], vec![], vec![]);
             for r in rows {
@@ -291,17 +317,24 @@ impl Work<'_> {
                 // In particular 2*x+3*y=1 needs x<=0 or 1<=x.
                 if split && upper >= 0 {
                     let k = self.literal(upper)?;
+                    let sk = self.a.succ(k)?;
                     let mut next = self.under(bs)?;
-                    let x = v(i.checked_add(1).ok_or(Overflow)?);
-                    next.push(Bound { a: s(k.clone()), b: x.clone(), p: v(0) });
+                    let x = self.a.var(i.checked_add(1).ok_or(Overflow)?)?;
+                    let v0 = self.a.var(0)?;
+                    next.push(Bound { a: sk, b: x, p: v0 });
                     let high = self.eliminate(&next, depth + 1, true, false, Some(i + 1))?;
                     next.pop();
-                    next.push(Bound { a: x, b: k.clone(), p: v(0) });
+                    next.push(Bound { a: x, b: k, p: v0 });
                     let low = self.eliminate(&next, depth + 1, true, false, Some(i + 1))?;
-                    let lt = c(self.l.le).apps([s(k.clone()), v(i)]);
-                    let le = c(self.l.le).apps([v(i), k.clone()]);
-                    let bound = c(self.l.total).apps([k, v(i), lam(lt, high)]);
-                    return Ok(lam(le, low).app(bound));
+                    let vi = self.a.var(i)?;
+                    let le_c = self.a.const0(self.l.le)?;
+                    let lt = self.a.apps(le_c, [sk, vi])?;
+                    let le = self.a.apps(le_c, [vi, k])?;
+                    let lam_high = self.a.lam(lt, high)?;
+                    let total = self.a.const0(self.l.total)?;
+                    let bound = self.a.apps(total, [k, vi, lam_high])?;
+                    let lam_low = self.a.lam(le, low)?;
+                    return self.a.app(lam_low, bound);
                 }
                 return Err(Unproved(None));
             }
@@ -338,7 +371,7 @@ impl Work<'_> {
     }
 
     /// Add a row unless a row with the same variables says at least as much.
-    fn keep(&mut self, mut row: Row, rows: &mut Vec<Row>, inputs: &mut Inputs, cuts: bool) -> Result<()> {
+    fn keep(&mut self, mut row: Row, rows: &mut Vec<Row>, inputs: &mut Inputs<A::Id>, cuts: bool) -> Result<()> {
         let rounded = if cuts { round(&mut row)? } else { None };
         self.f.charge(rows.len())?;
         if let Some(old) = rows.iter().position(|r| r.lin.coeff == row.lin.coeff) {
@@ -357,7 +390,7 @@ impl Work<'_> {
     }
 
     /// Prove the cuts behind a contradictory sum, and then the sum.
-    fn contradiction(&mut self, inputs: &Inputs, weights: &Map, gap: i128) -> Result<Expr> {
+    fn contradiction(&mut self, inputs: &Inputs<A::Id>, weights: &Map, gap: i128) -> Result<A::Id> {
         let given = inputs.given.len() as u32;
         // A cut only builds on earlier ones.
         let mut used: BTreeSet<u32> = weights.iter().map(|x| x.0).filter(|&i| i >= given).collect();
@@ -382,37 +415,52 @@ impl Work<'_> {
     // If g divides all variable coefficients, replace g*L+c <= 0 by
     // L+ceil(c/g) <= 0. Its strict opposite, scaled by g and added to
     // the source, leaves c mod g > 0. Exact rows need no rounding.
-    fn cut(&mut self, cut: &Rounded, inputs: &Inputs, proved: &BTreeMap<u32, Bound>) -> Result<Bound> {
-        let mut a = z();
-        let mut b = z();
-        let mut append = |k: i128, x: Option<u32>| -> Result<()> {
-            let dst = if k > 0 { &mut a } else { &mut b };
+    fn cut(
+        &mut self,
+        cut: &Rounded,
+        inputs: &Inputs<A::Id>,
+        proved: &BTreeMap<u32, Bound<A::Id>>,
+    ) -> Result<Bound<A::Id>> {
+        let z = self.a.zero()?;
+        let mut a = z;
+        let mut b = z;
+        let mut append = |w: &mut Self, k: i128, x: Option<u32>| -> Result<()> {
             let mag = k.checked_abs().ok_or(Overflow)?;
             let t = match x {
-                None => self.literal(mag)?,
-                Some(i) if mag == 1 => v(i),
-                Some(i) => c(self.l.mul).apps([self.literal(mag)?, v(i)]),
+                None => w.literal(mag)?,
+                Some(i) if mag == 1 => w.a.var(i)?,
+                Some(i) => {
+                    let f = w.literal(mag)?;
+                    let vi = w.a.var(i)?;
+                    w.mul(f, vi)?
+                }
             };
-            *dst = if matches!(**dst, Zero) { t } else { c(self.l.add).apps([t, dst.clone()]) };
+            let cur = if k > 0 { a } else { b };
+            let next = if matches!(w.a.view(cur), TermView::Zero) { t } else { w.add(t, cur)? };
+            if k > 0 { a = next } else { b = next };
             Ok(())
         };
         if cut.lin.constant != 0 {
-            append(cut.lin.constant, None)?;
+            append(self, cut.lin.constant, None)?;
         }
         for (i, k) in cut.lin.coeff.iter() {
-            append(k, Some(i))?;
+            append(self, k, Some(i))?;
         }
         let (bounds, mut weights) = select(inputs, proved, &cut.weights);
         let mut shifted = self.under(&bounds)?;
         weights.0.push((shifted.len() as u32, cut.factor));
-        shifted.push(Bound {
-            a: s(dag::shift(&mut self.f, &b, 1, 0)?),
-            b: dag::shift(&mut self.f, &a, 1, 0)?,
-            p: v(0),
-        });
+        let b_up = self.a.shift(b, 1, 0, &mut self.f)?;
+        let sb_up = self.a.succ(b_up)?;
+        let a_up = self.a.shift(a, 1, 0, &mut self.f)?;
+        let v0 = self.a.var(0)?;
+        shifted.push(Bound { a: sb_up, b: a_up, p: v0 });
         let contradiction = self.replay(&shifted, &weights, cut.gap)?;
-        let p = c(self.l.total).apps([b.clone(), a.clone(),
-            lam(c(self.l.le).apps([s(b.clone()), a.clone()]), contradiction)]);
+        let sb = self.a.succ(b)?;
+        let le_c = self.a.const0(self.l.le)?;
+        let dom = self.a.apps(le_c, [sb, a])?;
+        let lam_c = self.a.lam(dom, contradiction)?;
+        let total = self.a.const0(self.l.total)?;
+        let p = self.a.apps(total, [b, a, lam_c])?;
         Ok(Bound { a, b, p })
     }
 }
@@ -432,7 +480,7 @@ fn round(row: &mut Row) -> Result<Option<Rounded>> {
 }
 
 /// The bounds that `weights` use, and the weights counted from the first.
-fn select(inputs: &Inputs, proved: &BTreeMap<u32, Bound>, weights: &Map) -> (Vec<Bound>, Map) {
-    let given = |i: u32| inputs.given.get(i as usize).unwrap_or_else(|| &proved[&i]).clone();
+fn select<Id: Copy>(inputs: &Inputs<Id>, proved: &BTreeMap<u32, Bound<Id>>, weights: &Map) -> (Vec<Bound<Id>>, Map) {
+    let given = |i: u32| *inputs.given.get(i as usize).unwrap_or_else(|| &proved[&i]);
     (weights.iter().map(|x| given(x.0)).collect(), Map(weights.iter().enumerate().map(|(i, x)| (i as u32, x.1)).collect()))
 }

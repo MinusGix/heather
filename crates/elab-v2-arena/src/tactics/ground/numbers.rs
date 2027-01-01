@@ -133,6 +133,116 @@ impl Ground<'_, '_, '_> {
         Ok(None)
     }
 
+    /// Check in O(N) whether constant bounds on any single Nat term (e.g.
+    /// `e < 48` and `65 <= e`, or `x = 3` and `x != 3`) already contradict each
+    /// other, and if so close the branch immediately via `omega` on just those
+    /// two facts before further case splits multiply the impossible branch.
+    pub(super) fn contradicted_bounds(&mut self, s: &State) -> Result<Option<Local>> {
+        let nat = self.el.a.put(N::Nat)?;
+        let empty = self.el.a.put(N::Empty(0))?;
+        let lit_of = |g: &Self, x: Local| -> Option<u64> {
+            match g.el.a.get(x) {
+                N::Zero => Some(0),
+                N::Lit(n) => Some(n),
+                _ => None,
+            }
+        };
+        type Bounds = (Option<(u64, Fact)>, Option<(u64, Fact)>);
+        let mut bounds: HashMap<Local, Bounds> = HashMap::default();
+        let mut neqs: Vec<(Local, u64, Fact)> = vec![];
+        let mut check_pair = |x: Local, lo: Option<(u64, Fact)>, hi: Option<(u64, Fact)>| -> Option<[Fact; 2]> {
+            let entry = bounds.entry(x).or_insert((None, None));
+            if let Some((c, f)) = lo && entry.0.is_none_or(|(old, _)| c > old) { entry.0 = Some((c, f)); }
+            if let Some((c, f)) = hi && entry.1.is_none_or(|(old, _)| c < old) { entry.1 = Some((c, f)); }
+            if let (Some((l, lf)), Some((h, hf))) = (entry.0, entry.1) && l > h {
+                return Some([lf, hf]);
+            }
+            None
+        };
+        for &f in &s.facts {
+            match self.el.a.get(f.prop) {
+                N::App(..) => {
+                    let (N::Global(id, _), args) = self.el.a.head_args(f.prop) else { continue };
+                    let (Some(&k @ (Known::Le | Known::Lt)), &[a, b]) = (self.known.get(&id), &args[..]) else { continue };
+                    match (lit_of(self, a), lit_of(self, b)) {
+                        (Some(ca), Some(cb)) => {
+                            if (ca > cb || (k == Known::Lt && ca == cb))
+                                && let Some(proof) = self.linear(s, empty, vec![f], false)?
+                            {
+                                return self.absurd(s.goal, proof).map(Some);
+                            }
+                        }
+                        (Some(c), None) => {
+                            let lo = if k == Known::Le { Some(c) } else { c.checked_add(1) };
+                            if let Some(lo) = lo && let Some(pair) = check_pair(b, Some((lo, f)), None)
+                                && let Some(proof) = self.linear(s, empty, pair.to_vec(), false)?
+                            {
+                                return self.absurd(s.goal, proof).map(Some);
+                            }
+                        }
+                        (None, Some(c)) => {
+                            if k == Known::Lt && c == 0 {
+                                if let Some(proof) = self.linear(s, empty, vec![f], false)? {
+                                    return self.absurd(s.goal, proof).map(Some);
+                                }
+                            } else {
+                                let hi = if k == Known::Le { c } else { c - 1 };
+                                if let Some(pair) = check_pair(a, None, Some((hi, f)))
+                                    && let Some(proof) = self.linear(s, empty, pair.to_vec(), false)?
+                                {
+                                    return self.absurd(s.goal, proof).map(Some);
+                                }
+                            }
+                        }
+                        (None, None) => {}
+                    }
+                }
+                N::Id(ty, a, b) if ty == nat => {
+                    let hit = match (lit_of(self, a), lit_of(self, b)) {
+                        (Some(c), None) => check_pair(b, Some((c, f)), Some((c, f))),
+                        (None, Some(c)) => check_pair(a, Some((c, f)), Some((c, f))),
+                        _ => None,
+                    };
+                    if let Some(pair) = hit && let Some(proof) = self.linear(s, empty, pair.to_vec(), false)? {
+                        return self.absurd(s.goal, proof).map(Some);
+                    }
+                }
+                N::Pi(p, q) if matches!(self.el.a.get(q), N::Empty(_)) => {
+                    if let N::Id(ty, a, b) = self.el.a.get(p) && ty == nat {
+                        match (lit_of(self, a), lit_of(self, b)) {
+                            (Some(c), None) => neqs.push((b, c, f)),
+                            (None, Some(c)) => neqs.push((a, c, f)),
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for e in &s.equations {
+            if e.ty != nat { continue }
+            let f = Fact { prop: self.equal(nat, e.left, e.right)?, proof: e.proof };
+            let hit = match (lit_of(self, e.left), lit_of(self, e.right)) {
+                (Some(c), None) => check_pair(e.right, Some((c, f)), Some((c, f))),
+                (None, Some(c)) => check_pair(e.left, Some((c, f)), Some((c, f))),
+                _ => None,
+            };
+            if let Some(pair) = hit && let Some(proof) = self.linear(s, empty, pair.to_vec(), false)? {
+                return self.absurd(s.goal, proof).map(Some);
+            }
+        }
+        for (x, c, nf) in neqs {
+            if let Some(&(Some((l, lf)), Some((h, hf)))) = bounds.get(&x) && l == c && h == c {
+                let mut pair = vec![lf, nf];
+                if hf.prop != lf.prop { pair.push(hf); }
+                if let Some(proof) = self.linear(s, empty, pair, false)? {
+                    return self.absurd(s.goal, proof).map(Some);
+                }
+            }
+        }
+        Ok(None)
+    }
+
     /// A small number whose value to try, for a claim that is out of reach of
     /// `omega`, as sums of fields of a word often are.
     pub(super) fn small_number(&mut self, s: &State, among: Vec<Local>) -> Result<Option<Wait>> {
@@ -213,20 +323,51 @@ impl Ground<'_, '_, '_> {
             if self.less.is_empty() { self.hopeless.insert(key); }
             return Ok(None)
         }
-        let mut ctx = vec![(None, nat); atoms.len()];
+        let mut ctx_tys = vec![nat; atoms.len()];
         for (i, f) in facts.iter().enumerate() {
             let t = self.abstracted(f.prop, &atoms)?;
-            ctx.push((None, self.el.a.shift(t, i as u32)?));
+            ctx_tys.push(self.el.a.shift(t, i as u32)?);
         }
         let target = self.abstracted(goal, &atoms)?;
         let target = self.el.a.shift(target, facts.len() as u32)?;
         // Another variable inside an atom's neighbour would be out of scope.
-        for &(_, t) in &ctx { if self.is_open(t)? { return Ok(None) } }
+        for &t in &ctx_tys { if self.is_open(t)? { return Ok(None) } }
         if self.is_open(target)? { return Ok(None) }
-        let old = std::mem::replace(self.el.ctx, ctx);
-        let proof = self.el.kernel_term(target).and_then(|t| self.el.omega_unchecked(&t))
-            .and_then(|p| self.el.a.proof(self.el.module, &p, &mut Default::default(), self.d));
-        *self.el.ctx = old;
+        let proof = {
+            let module = self.el.module;
+            let Some(laws) = module.tactics.as_ref().and_then(|s| s.omega.as_ref()) else {
+                module.asked.set(true);
+                return Err(err("omega needs Nat arithmetic"));
+            };
+            let mark = self.el.a.mark();
+            match heather_k1_omega::prove_large_in(self.el.a, laws, &ctx_tys, target, GAS) {
+                Ok(proof) => Ok(proof),
+                Err(OmegaError::Unsupported) => {
+                    self.el.a.rollback(mark);
+                    let ctx = ctx_tys.into_iter().map(|t| (None, t)).collect();
+                    let old = std::mem::replace(self.el.ctx, ctx);
+                    let res = self.el.kernel_term(target).and_then(|t| self.el.omega_unchecked(&t));
+                    *self.el.ctx = old;
+                    res
+                }
+                Err(OmegaError::Fuel) => {
+                    self.el.a.rollback(mark);
+                    Err(Error::kernel(k::Error::Fuel, "omega: exhausted fuel or structural limit"))
+                }
+                Err(OmegaError::Overflow) => {
+                    self.el.a.rollback(mark);
+                    Err(Error::kernel(k::Error::Overflow, "omega: arithmetic overflow"))
+                }
+                Err(OmegaError::Kernel(e)) => {
+                    self.el.a.rollback(mark);
+                    Err(e.into())
+                }
+                Err(OmegaError::Unproved(_) | OmegaError::Nonlinear) => {
+                    self.el.a.rollback(mark);
+                    Err(err("omega: unproved"))
+                }
+            }
+        };
         let proof = match proof {
             Ok(proof) => proof,
             Err(e) if e.is_resource_error() || e.wants_more() => return Err(e),
