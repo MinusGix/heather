@@ -124,6 +124,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Check a whole frame and recover all its saved words | `by c_stack_layout(v)` then `layout.restore(h, sp)` | [One induction](unwind.hthr) supplies the loads in reverse push order, the final stack pointer and the original return address. [Eight-register example](frames.hthr). Requires a frame at most as large as the address space and a proof that its protected words are intact. |
 | Identify a direct call or tail jump inside a function | `by c_external(inside)` | [Check](transfers.hthr) the unlinked instruction, its symbol and relocation, the decoded linked instruction and destination for any load bias. |
 | Prove a PC-relative argument with a large displacement | `by c_unary(up, room, arg := by c_argument)` | [Address calculation](address_arg.hthr) uses the x86 addition theorem. The same `arg` works in `c_tail_call`. |
+| Check the result of `mov $imm32, %eax` | `by c_eax(x)`, `by c_negative_int(22)` | [Immediate](immediate.hthr) proves the low 32 bits of the zero-extended register. [Tests](immediate_tests.hthr) include -22 on Linux, -4071 on Windows and the minimum signed 32-bit value. |
 | Preserve a second value across a call | `by c_keep_call(by c_unary(up, room))` | [Prepare a tail call](sibling.hthr) using a different nonvolatile register from the first argument. The returning callee must satisfy its ABI contract. |
 | Stop at a direct call | `by c_offer(by c_keep_call(by c_unary(up, room)))` | Check the argument setup up to the exact call site. The [transfer proof](handover.hthr) then uses the relocation to execute the call. |
 | Compose two calls and return to the original caller | `paired.run(setup, first, last)` then `result.back` | [Two services](paired.hthr) can change memory and have different preconditions. A [static argument](static_arg.hthr) loaded earlier needs a live register premise. The proof checks any fresh address calculation against its own relocation. |
@@ -240,6 +241,23 @@ reference replay the direct reduction of `Path::target(161, bv(88223, 64))`
 ran out at 220 million steps. All seven examples replayed together in
 both kernels at 20 million steps per declaration, 321 entries and zero
 axioms.
+
+### Read a negative integer in EAX
+
+The five bytes `b8 ea ff ff ff` set EAX to `0xffffffea`. When
+the C caller reads a 32-bit result, use the following goal.
+
+```heather
+theorem linux: Act::low(Size::b32, Bits::zext(64, bv(2^32 - 22, 32))) = bv(0, 32) - bv(22, 32) {
+    by c_negative_int(22)
+}
+```
+
+This uses the same 32 bits as the immediate 4294967274. Keeping
+the subtraction visible lets [the proof](immediate.hthr) add back
+the magnitude and cancel it in the word ring. The bound is for
+natural subtraction. The rule proves a bit pattern and makes no
+claim that negating an arbitrary C `int` is defined.
 
 ### Combine the rules
 

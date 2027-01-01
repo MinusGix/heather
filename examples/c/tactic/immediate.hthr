@@ -1,0 +1,27 @@
+// MOV into EAX clears the high half of RAX. Reading the result
+// as a C int takes the low 32 bits again. For a negative constant
+// use its magnitude, keeping the subtraction symbolic.
+import std::data::bitvec::ring;
+import std::num;
+import x86::Thread::Act;
+
+theorem c_eax(x: Bits(32)): Act::low(Size::b32, Bits::zext(64, x)) = x {
+    have small: x.to_nat() < 2^64 :=
+        lt_of_lt_of_le(BitVec::to_nat_lt_pow(x), pow_le_pow_r(2, 32, 64, by decide, by decide));
+    cong_fn(λ (n: ℕ) => bv(n, 32), BitVec::to_nat_of_nat(64, x.to_nat(), small)).trans(BitVec::of_nat_to_nat(x))
+}
+
+theorem c_negative_int(m: ℕ, bound: m <= 2^32 := by decide):
+    Act::low(Size::b32, Bits::zext(64, bv(2^32 - m, 32))) = bv(0, 32) - bv(m, 32)
+{
+    let code := 2^32 - m;
+    have zero: bv(2^32, 32) = bv(0, 32) :=
+        BitVec::of_nat_pow_two(32).trans(BitVec::of_nat_zero(32).symm);
+    have sum: bv(code, 32) + bv(m, 32) = bv(0, 32) :=
+        BitVec::of_nat_add(32, code, m).symm.trans(
+            cong_fn(λ (n: ℕ) => bv(n, 32), sub_add_cancel(m, 2^32, bound)).trans(zero)
+        );
+    c_eax(bv(code, 32)).trans(BitVec::add_sub_cancel(bv(code, 32), bv(m, 32)).symm.trans(
+        cong_fn(λ (x: Bits(32)) => x - bv(m, 32), sum)
+    ))
+}

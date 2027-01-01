@@ -1,0 +1,19 @@
+import self::immediate;
+import std::num;
+import x86::Thread::Act;
+
+namespace C::Object::IntResult {
+    theorem linux: Act::low(Size::b32, Bits::zext(64, bv(2^32 - 22, 32))) = bv(0, 32) - bv(22, 32) {
+        by c_negative_int(22)
+    }
+
+    theorem windows: Act::low(Size::b32, Bits::zext(64, bv(2^32 - 4071, 32))) = bv(0, 32) - bv(4071, 32) {
+        by c_negative_int(4071)
+    }
+
+    theorem minimum: Act::low(Size::b32, Bits::zext(64, bv(2^32 - 2^31, 32))) = bv(0, 32) - bv(2^31, 32) {
+        by c_negative_int(2^31, bound := pow_le_pow_r(2, 31, 32, by decide, by decide))
+    }
+
+    theorem any(x: Bits(32)): Act::low(Size::b32, Bits::zext(64, x)) = x { by c_eax(x) }
+}

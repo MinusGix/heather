@@ -1472,6 +1472,7 @@ def exercise(tmp):
                       "import examples::c::tactic::reorder_tests;\n"
                       "import examples::c::tactic::store_tests;\n"
                       "import examples::c::tactic::displacement_tests;\n"
+                      "import examples::c::tactic::immediate_tests;\n"
                       "import examples::c::tactic::stack_word_tests;\n"
                       "import examples::c::writes::alias;\n"
                       "import examples::c::writes::change;\n"
