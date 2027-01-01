@@ -264,15 +264,31 @@ pub(super) fn emit_program(
     let pie = options.pie;
     let mut extra = String::new();
     let receipt = options.note.then(|| questions.source_receipt(exports, &format!("executable {:?} {pie}", options.stack)));
+    let res_doc = questions.resource_doc.borrow();
+    if let Some(doc) = res_doc.as_ref()
+        && (options.want_contract || options.note)
+    {
+        extra += &format!("    fn resource_doc → Native::Contract::ResourceDoc {{ {} }}\n", doc.written());
+    }
     if options.want_contract {
-        extra += &format!("    fn contract_outcome → Nat {{ Native::Contract::standalone_contract_outcome(whole, {pie}, {stack}) }}\n");
+        if res_doc.is_some() {
+            extra += &format!("    fn contract_outcome → Nat {{ Native::Contract::standalone_contract_with_resources_outcome(whole, {pie}, {stack}, resource_doc) }}\n");
+        } else {
+            extra += &format!("    fn contract_outcome → Nat {{ Native::Contract::standalone_contract_outcome(whole, {pie}, {stack}) }}\n");
+        }
     }
     if let Some(receipt) = &receipt {
+        let note_expr = if res_doc.is_some() {
+            format!("Native::Contract::standalone_note_payload_with_resources(whole, {pie}, {stack}, resource_doc)")
+        } else {
+            format!("Native::Contract::standalone_note_payload(whole, {pie}, {stack})")
+        };
         extra += &format!(
-            "    fn note_payload_val → List<u8> {{ Native::Contract::standalone_note_payload(whole, {pie}, {stack}) }}\n    fn note_payload_outcome → Nat {{ Native::answer(note_payload_val) }}\n    fn notes_val → List<Elf::Note> {{ Native::Contract::heather_notes(note_payload_val, Some({})) }}\n",
+            "    fn note_payload_val → List<u8> {{ {note_expr} }}\n    fn note_payload_outcome → Nat {{ Native::answer(note_payload_val) }}\n    fn notes_val → List<Elf::Note> {{ Native::Contract::heather_notes(note_payload_val, Some({})) }}\n",
             text_literal(receipt),
         );
     }
+    drop(res_doc);
     let outcome = match (options.pie, options.note) {
         (false, false) => "whole.outcome()",
         (true, false) => "whole.pie_outcome()",
@@ -299,22 +315,46 @@ pub(super) fn emit_program(
 /// Render the pinned `contract`, `note_payload`, `notes`, `file`, `passes`, and `made` section
 /// of a standalone executable's `proof.hthr`. When `--contract` and `--note` are both omitted,
 /// this matches the pre-existing proof text byte-for-byte.
-pub(super) fn proof_tail(emitted: &Emitted, options: Options, promised: bool) -> String {
+pub(super) fn proof_tail(questions: &Questions, emitted: &Emitted, options: Options, promised: bool) -> String {
     let pie = options.pie;
     let stack = options.stack.written();
+    let res_doc = questions.resource_doc.borrow();
     let mut out = String::new();
-    if let Some(contract) = &emitted.contract {
+    if let Some(doc) = res_doc.as_ref()
+        && (emitted.contract.is_some() || emitted.note_payload.is_some())
+    {
         out += &format!(
-            "    // The system contract, rendered from `whole`.\n    fn contract → List<u8> {{ {} }}\n\n    theorem contract_right: Native::Contract::is_standalone_contract(whole, {pie}, {stack}, contract) = true {{ chain(Refl(), Refl()) }}\n\n    theorem contract_is: Native::Contract::render_standalone_contract(whole, {pie}, {stack}) = contract {{ Native::Contract::standalone_contract_is(whole, {pie}, {stack}, contract, contract_right) }}\n\n",
-            literal(contract),
+            "    // Summary of whole-program resource verification and trusted `register resource_primitive` leaves.\n    fn resource_doc → Native::Contract::ResourceDoc {{ {} }}\n\n",
+            doc.written(),
         );
+    }
+    if let Some(contract) = &emitted.contract {
+        if res_doc.is_some() {
+            out += &format!(
+                "    // The system contract, rendered from `whole` and `resource_doc`.\n    fn contract → List<u8> {{ {} }}\n\n    theorem contract_right: Native::Contract::is_standalone_contract_with_resources(whole, {pie}, {stack}, resource_doc, contract) = true {{ chain(Refl(), Refl()) }}\n\n    theorem contract_is: Native::Contract::render_standalone_contract_with_resources(whole, {pie}, {stack}, resource_doc) = contract {{ Native::Contract::standalone_contract_with_resources_is(whole, {pie}, {stack}, resource_doc, contract, contract_right) }}\n\n",
+                literal(contract),
+            );
+        } else {
+            out += &format!(
+                "    // The system contract, rendered from `whole`.\n    fn contract → List<u8> {{ {} }}\n\n    theorem contract_right: Native::Contract::is_standalone_contract(whole, {pie}, {stack}, contract) = true {{ chain(Refl(), Refl()) }}\n\n    theorem contract_is: Native::Contract::render_standalone_contract(whole, {pie}, {stack}) = contract {{ Native::Contract::standalone_contract_is(whole, {pie}, {stack}, contract, contract_right) }}\n\n",
+                literal(contract),
+            );
+        }
     }
     if let (Some(note_payload), Some(receipt)) = (&emitted.note_payload, &emitted.receipt) {
-        out += &format!(
-            "    // The compact ELF note contract payload and pre-emission source receipt embedded in page 0.\n    fn note_payload → List<u8> {{ {} }}\n\n    theorem note_payload_right: Native::Contract::is_standalone_note(whole, {pie}, {stack}, note_payload) = true {{ chain(Refl(), Refl()) }}\n\n    theorem note_payload_is: Native::Contract::standalone_note_payload(whole, {pie}, {stack}) = note_payload {{ Native::Contract::standalone_note_is(whole, {pie}, {stack}, note_payload, note_payload_right) }}\n\n    fn notes → List<Elf::Note> {{ Native::Contract::heather_notes(note_payload, Some({})) }}\n\n",
-            literal(note_payload), text_literal(receipt),
-        );
+        if res_doc.is_some() {
+            out += &format!(
+                "    // The compact ELF note contract payload and pre-emission source receipt embedded in page 0.\n    fn note_payload → List<u8> {{ {} }}\n\n    theorem note_payload_right: Native::Contract::is_standalone_note_with_resources(whole, {pie}, {stack}, resource_doc, note_payload) = true {{ chain(Refl(), Refl()) }}\n\n    theorem note_payload_is: Native::Contract::standalone_note_payload_with_resources(whole, {pie}, {stack}, resource_doc) = note_payload {{ Native::Contract::standalone_note_with_resources_is(whole, {pie}, {stack}, resource_doc, note_payload, note_payload_right) }}\n\n    fn notes → List<Elf::Note> {{ Native::Contract::heather_notes(note_payload, Some({})) }}\n\n",
+                literal(note_payload), text_literal(receipt),
+            );
+        } else {
+            out += &format!(
+                "    // The compact ELF note contract payload and pre-emission source receipt embedded in page 0.\n    fn note_payload → List<u8> {{ {} }}\n\n    theorem note_payload_right: Native::Contract::is_standalone_note(whole, {pie}, {stack}, note_payload) = true {{ chain(Refl(), Refl()) }}\n\n    theorem note_payload_is: Native::Contract::standalone_note_payload(whole, {pie}, {stack}) = note_payload {{ Native::Contract::standalone_note_is(whole, {pie}, {stack}, note_payload, note_payload_right) }}\n\n    fn notes → List<Elf::Note> {{ Native::Contract::heather_notes(note_payload, Some({})) }}\n\n",
+                literal(note_payload), text_literal(receipt),
+            );
+        }
     }
+    drop(res_doc);
     let (spec_arg, spec_call, comment) = if promised {
         ("promise", "promise, keeps", "Whoever starts the file gets something that keeps the promise.")
     } else {
@@ -367,7 +407,7 @@ fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) ->
         } else {
             None
         };
-        if !questions.resource_info.is_empty() {
+        if questions.has_resources {
             let mut owned;
             let trial = match begin_trial.as_mut() {
                 Some(t) => t,
@@ -575,7 +615,7 @@ pub(super) fn said_of(main: &Compiled<'_>, shape: &Shape, whole: &str, name: &st
 /// The module that says what the file is.
 fn proof(questions: &Questions, definitions: &str, main: &Compiled<'_>, shape: &Shape, code: &Code, emitted: &Emitted, options: Options) -> String {
     let (each, made) = made(code, true);
-    let tail = proof_tail(emitted, options, false);
+    let tail = proof_tail(questions, emitted, options, false);
     let res_proof = questions.resource_proof.borrow();
     format!("// `heather build` wrote this together with a program. It says what that file is, and
 // `heather check` proves it again.

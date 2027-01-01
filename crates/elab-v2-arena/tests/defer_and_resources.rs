@@ -100,6 +100,7 @@ fn defer_block_and_explicit_discard_and_unit_destructor() {
         }
 
         fn drop_handle(h: Handle) -> Unit { () }
+        register resource_primitive drop_handle;
 
         fn use_all(n: &mut Nat) -> Nat {
             let h = Handle::mk(7);
@@ -155,18 +156,18 @@ fn linear_structural_propagation_and_prop_exemption() {
         struct WithProp { n: Nat, prop proof: Fact }
         fn FileAlias -> Sort { File }
 
-        fn probe_file(x: File) -> Nat { 0 }
-        fn probe_token(x: Token) -> Nat { 0 }
+        fn probe_file(x: File) -> File { x }
+        fn probe_token(x: Token) -> Token { x }
         fn probe_plain(x: Plain) -> Nat { 0 }
-        fn probe_holds(x: HoldsFile) -> Nat { 0 }
-        fn probe_maybe_file(x: Maybe<File>) -> Nat { 0 }
+        fn probe_holds(x: HoldsFile) -> HoldsFile { x }
+        fn probe_maybe_file(x: Maybe<File>) -> Maybe<File> { x }
         fn probe_maybe_nat(x: Maybe<Nat>) -> Nat { 0 }
-        fn probe_either_file(x: Either<Nat, File>) -> Nat { 0 }
-        fn probe_chain_file(x: Chain<File>) -> Nat { 0 }
+        fn probe_either_file(x: Either<Nat, File>) -> Either<Nat, File> { x }
+        fn probe_chain_file(x: Chain<File>) -> Chain<File> { x }
         fn probe_chain_nat(x: Chain<Nat>) -> Nat { 0 }
         fn probe_fact(x: Fact) -> Nat { 0 }
         fn probe_with_prop(x: WithProp) -> Nat { 0 }
-        fn probe_alias(x: FileAlias) -> Nat { 0 }
+        fn probe_alias(x: FileAlias) -> FileAlias { x }
     "#);
 
     assert!(m.is_linear_family(m.decl_id("File").unwrap()));
@@ -208,11 +209,16 @@ fn option_b_resource_signatures_validate_and_record_metadata() {
         linear struct PinGuard { addr: Nat }
 
         fn open(d: &mut steady Disk) -> split(d) File { File::mk(d.tag) }
+        register resource_primitive open;
         fn close(d: &mut Disk, f: merge(d) File) -> Unit { d = Disk::mk(f.fd); }
+        register resource_primitive close;
         fn pin_disk(d: &mut Disk) -> pin(d) PinGuard { PinGuard::mk(d.tag) }
+        register resource_primitive pin_disk;
         fn unpin_disk(d: &mut Disk, g: unpin PinGuard) -> Unit { d = Disk::mk(g.addr); }
+        register resource_primitive unpin_disk;
         fn id_file(f: forward File) -> forward(f) File { f }
         fn generic_close<F>(d: &mut Disk, f: merge(d) F) -> Unit { }
+        register resource_primitive generic_close;
         extern C fn c_open(d: Disk) -> split(d) File;
     "#);
 

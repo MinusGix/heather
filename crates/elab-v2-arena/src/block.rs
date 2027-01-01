@@ -229,6 +229,7 @@ impl Elab<'_, '_> {
         self.lets.push((None, self.ctx.len(), x, ty));
         for (name, x, ty) in parts {
             let let_id = self.define(name.kind, x, ty);
+            self.record_binder_ty(name.span, ty);
             if self.module.record_info {
                 self.bind_let_span(let_id, name.kind, name.span, true);
                 self.note_inferred(name.span, ty);
@@ -407,6 +408,7 @@ impl Elab<'_, '_> {
         let Stmt::Bind { binding, name, .. } = stmt.kind else { unreachable!() };
         self.note_guess(id, name.kind, typed, value);
         let id = self.define(name.kind, v, t);
+        self.record_binder_ty(name.span, t);
         if binding == s::Binding::Var { slots.push(id); self.vars.push(name.kind); }
         if self.module.record_info {
             self.bind_let_span(id, name.kind, name.span, true);

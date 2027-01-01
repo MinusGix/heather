@@ -502,7 +502,7 @@ impl Module {
                 ctx.extend(m.params.iter().copied());
                 let mut el = Elab::new(ast, module, arena, ctx, children);
                 el.locals.extend((0..m.header.params.len()).filter(|&j| m.header.params[j].kind.mode == Mode::Inst));
-                el.measured_body(Measured { header: m.header, measure: m.measure, by: group.by, group: Some(&group) }, callback, group.theorem, m.ret, m.body, m.lends.as_ref())
+                el.measured_body(m.root, Measured { header: m.header, measure: m.measure, by: group.by, group: Some(&group) }, callback, group.theorem, m.ret, m.body, m.lends.as_ref())
             })?;
             bodies.push(body);
             let arm = arena.put(S::Lam(callback, body))?;

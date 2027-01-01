@@ -588,7 +588,9 @@ impl Module {
         let (head, _) = unfolded.spine();
         matches!(&**head, Node::Const(hid, _) if {
             let n = self.global_name(*hid);
-            matches!(n.as_str(), "Loop" | "Loop::Loop" | "std::core::loop::Loop")
+            let short = n.rsplit("::").next().unwrap_or(&n);
+            matches!(short, "Loop" | "RoomVec" | "Slots")
+                || self.families.get(hid).is_some_and(|f| f.linear)
         })
     }
 
@@ -783,13 +785,19 @@ impl Module {
                     "BitVec" => {
                         return args.first().is_some_and(|w| matches!(nat_value(&self.unfold_type(w, 4)), Some(8 | 16 | 32 | 64)));
                     }
-                    "List" | "Slots" => {
+                    "List" => {
                         return args.first().is_some_and(|elem| {
                             let elem = self.unfold_type(elem, 8);
+                            if self.is_machine_word(&elem) {
+                                return true;
+                            }
                             let (eh, eargs) = elem.spine();
-                            matches!(&**eh, Node::Const(eid, _) if self.global_name(*eid).rsplit("::").next() == Some("BitVec"))
-                                && eargs.first().is_some_and(|w| matches!(nat_value(&self.unfold_type(w, 4)), Some(8 | 16 | 32 | 64)))
+                            matches!(&**eh, Node::Const(eid, _) if self.global_name(*eid).rsplit("::").next() == Some("Option"))
+                                && eargs.first().is_some_and(|inner| self.is_word_or_word_struct(inner, depth))
                         });
+                    }
+                    "Slots" => {
+                        return args.first().is_some_and(|elem| self.is_word_or_word_struct(elem, depth));
                     }
                     _ => {}
                 }
@@ -826,6 +834,54 @@ impl Module {
                 true
             }
         }
+    }
+
+    fn is_machine_word(&self, ty: &Expr) -> bool {
+        let (eh, eargs) = ty.spine();
+        matches!(&**eh, Node::Const(eid, _) if self.global_name(*eid).rsplit("::").next() == Some("BitVec"))
+            && eargs.first().is_some_and(|w| matches!(nat_value(&self.unfold_type(w, 4)), Some(8 | 16 | 32 | 64)))
+    }
+
+    fn is_word_or_word_struct(&self, ty: &Expr, depth: usize) -> bool {
+        let ty = self.unfold_type(ty, 8);
+        if self.is_machine_word(&ty) {
+            return true;
+        }
+        if depth == 0 {
+            return false;
+        }
+        let (head, args) = ty.spine();
+        let Node::Const(cid, levels) = &**head else { return false };
+        let Some(fam) = self.families.get(cid) else { return false };
+        if !fam.eta || fam.class || fam.indices != 0 {
+            return false;
+        }
+        let Some(ctors) = fam.plain_constructors() else { return false };
+        let [ctor] = ctors.as_slice() else { return false };
+        let Ok(cty_id) = self.db.borrow().decl_type(*ctor) else { return false };
+        let Ok(raw_cty) = self.db.borrow().export(cty_id) else { return false };
+        let mut fuel = Fuel::new(200_000);
+        let Ok(mut cty) = fuel.levels(&raw_cty, levels) else { return false };
+        for arg in args.iter().take(fam.params.len()) {
+            let Node::Pi(_, b) = &*cty.clone() else { return false };
+            let Ok(next) = fuel.sub(b, arg) else { return false };
+            cty = next;
+        }
+        let mut runtime_fields = 0usize;
+        while let Node::Pi(field_ty, rest) = &*cty.clone() {
+            if !self.is_prop_type(field_ty) {
+                let unfolded = self.unfold_type(field_ty, 8);
+                if matches!(&*unfolded, Node::Unit(_)) {
+                    // erased unit field
+                } else if self.is_word_or_word_struct(&unfolded, depth - 1) {
+                    runtime_fields += 1;
+                } else {
+                    return false;
+                }
+            }
+            cty = rest.clone();
+        }
+        runtime_fields == 1
     }
 
     fn type_modules(&self, args: &[Expr], kinds: &[bool], own_module: &str) -> Vec<String> {
@@ -871,7 +927,7 @@ impl Module {
         out
     }
 
-    fn in_full(&self, id: u32) -> String { format!("{}::{}", self.origin(id).unwrap_or_default(), self.global_name(id)) }
+    pub(super) fn in_full(&self, id: u32) -> String { format!("{}::{}", self.origin(id).unwrap_or_default(), self.global_name(id)) }
 
     /// A closed type, or a function with its types, as one could write it anywhere, if it is made of names and numbers.
     /// Instances are left out, since they are found.

@@ -408,7 +408,7 @@ impl<'env, W: Write> Worker<'_, 'env, W> {
                 Err(message) => {
                     let text = doc.text.clone();
                     self.documents.get_mut(&uri).unwrap().dirty = false;
-                    self.publish_diagnostics(&uri, &text, &[Diagnostic { span: Span { start: 0, end: 0 }, severity: Severity::Error, message }], &[])?;
+                    self.publish_diagnostics(&uri, &text, &[Diagnostic { span: Span { start: 0, end: 0 }, severity: Severity::Error, message, notes: Vec::new() }], &[])?;
                 }
             }
         }
@@ -542,7 +542,17 @@ impl<'env, W: Write> Worker<'_, 'env, W> {
                 Severity::Error => 1,
                 Severity::Hint => 4,
             };
-            json!({ "range": range(text, d.span), "severity": severity, "source": "heather", "message": d.message })
+            let mut item = json!({ "range": range(text, d.span), "severity": severity, "source": "heather", "message": d.message });
+            if !d.notes.is_empty() {
+                let related: Vec<Value> = d.notes.iter().map(|(nspan, nmsg)| {
+                    json!({
+                        "location": { "uri": uri, "range": range(text, *nspan) },
+                        "message": nmsg,
+                    })
+                }).collect();
+                item["relatedInformation"] = Value::Array(related);
+            }
+            item
         }).collect();
         for (name, span) in unused_imports {
             items.push(json!({

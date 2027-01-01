@@ -713,7 +713,7 @@ impl Elab<'_, '_> {
     /// What is true because a loop kept it, about each state in scope and each
     /// one that the goal or a fact mentions, as `f::loop(n).run(start).i`.
     pub(super) fn kept_facts(&mut self, goal: E) -> Result<Vec<(E, E)>> {
-        let (mut out, n) = (vec![], self.ctx.len());
+        let (mut out, n) = (self.while_end_facts(self.ctx.len())?, self.ctx.len());
         if self.module.library(LOOP, KEPT).is_none() { return Ok(out) }
         let (mut todo, mut seen) = (vec![self.a.zonk(goal)?], heather_k1::hash::HashSet::default());
         for i in 0..n {
@@ -734,6 +734,24 @@ impl Elab<'_, '_> {
                 continue
             }
             todo.extend(self.a.get(x).children());
+        }
+        Ok(out)
+    }
+
+    fn while_end_facts(&mut self, outer: usize) -> Result<Vec<(E, E)>> {
+        let mut out = vec![];
+        for i in 0..self.while_facts.len() {
+            let len = self.while_facts[i].0.len();
+            let mut same = len <= outer;
+            for at in 0..len.min(outer) {
+                let (a, b) = (self.while_facts[i].0[at], self.ctx[at].1);
+                same = same && (a == b || self.a.alike(a, b)?);
+            }
+            if same {
+                let up = (outer - len) as u32;
+                let (pr, ty) = (self.while_facts[i].1, self.while_facts[i].2);
+                out.push((self.a.shift(pr, up)?, self.a.shift(ty, up)?));
+            }
         }
         Ok(out)
     }
@@ -762,6 +780,7 @@ impl Elab<'_, '_> {
         }
         if loops.is_empty() { return Ok(None) }
         let mut facts = self.claims_in_scope(d)?;
+        facts.extend(self.while_end_facts(outer)?);
         let before = self.ctx.clone();
         // Each state as a term over those before it.
         let mut states: Vec<E> = vec![];

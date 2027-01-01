@@ -165,6 +165,32 @@ pub(super) fn defer_exit(ast: &s::Ast<'_>, mut id: s::StmtId) -> Option<(&'stati
     }
 }
 
+/// Whether a deferred statement should be hoisted to a single join point when
+/// the remainder of its block can exit early (any loop, multi-statement block,
+/// or conditional/match cleanup).
+fn should_hoist_defer(ast: &s::Ast<'_>, mut id: s::StmtId) -> bool {
+    while let Stmt::Defer(inner) = ast[id].kind { id = inner; }
+    match ast[id].kind {
+        Stmt::While(..) | Stmt::For { .. } => true,
+        Stmt::Eval(i) => expr_hoist_defer(ast, i),
+        _ => false,
+    }
+}
+
+fn expr_hoist_defer(ast: &s::Ast<'_>, i: Index) -> bool {
+    match &ast[i].kind {
+        &X::Group(x) => expr_hoist_defer(ast, x),
+        X::Block(ss, tail) => {
+            ss.len() > 1
+                || (ss.len() == 1 && tail.is_some())
+                || ss.iter().any(|&s| should_hoist_defer(ast, s))
+                || tail.is_some_and(|t| expr_hoist_defer(ast, t))
+        }
+        X::If { .. } | X::Match(..) => true,
+        _ => false,
+    }
+}
+
 /// Whether this can leave the function that it is the body of.
 pub(super) fn returns(ast: &s::Ast<'_>, i: Index) -> bool { leaves(ast, i)[0] }
 
@@ -503,9 +529,58 @@ impl<'a> Elab<'a, '_> {
         let mut slots = end.slots.clone();
         let within = |slots: &[usize]| Ending { slots: slots.to_vec(), ..end.clone() };
         let at = ss.iter().position(|&id| self.statement_leaves(id));
+        let limit = at.unwrap_or(ss.len());
+        let suffix_leaves = at.is_some() || tail.is_some_and(|i| self.can_leave(i));
+        let hoist_at = if suffix_leaves {
+            ss[..limit].iter().position(|&id| matches!(self.ast[id].kind, Stmt::Defer(inner) if should_hoist_defer(self.ast, inner)))
+        } else {
+            None
+        };
         let ran = (|| -> Result<E> {
+            if let Some(di) = hoist_at {
+                self.statements(&ss[..di], &mut slots, None, d)?;
+                let Stmt::Defer(mut inner) = self.ast[ss[di]].kind else { unreachable!() };
+                if let Some((word, span)) = defer_exit(self.ast, inner) {
+                    return Err(tactics::err(format!("`{word}` is not allowed inside `defer`")).at(span))
+                }
+                while let Stmt::Defer(next) = self.ast[inner].kind { inner = next; }
+                if let Some(hoisted) = self.try_hoist_defer(inner, &ss[di + 1..], tail, then, goal, end, &slots, d)? {
+                    return Ok(hoisted)
+                }
+                // Fallback when hoisting is not applicable (e.g. multi-target loop or unknown block result type).
+                self.defers.push(inner);
+                let rest_ss = &ss[di + 1..];
+                let rest_at = rest_ss.iter().position(|&id| self.statement_leaves(id));
+                let known = if rest_at.is_none() && then.is_none() && end.answers {
+                    if let Some(i) = tail { Some((i, self.answer_type(goal, end, d)?)) } else { None }
+                } else {
+                    None
+                };
+                self.statements(&rest_ss[..rest_at.unwrap_or(rest_ss.len())], &mut slots, known, d)?;
+                return match (rest_at, then, tail) {
+                    (Some(j), ..) => {
+                        let id = rest_ss[j];
+                        let rest = Rest { stmt: id, expected: None, after: &rest_ss[j + 1..], tail, then: then.cloned(), lets: self.lets.len(), ctx: self.ctx.len(), slots: slots.len(), defers: self.defers.len() };
+                        self.leaving_statement(id, rest, goal, &within(&slots), d).map_err(|e| e.at(self.ast[id].span))
+                    }
+                    (None, None, Some(i)) => self.ending(i, goal, &within(&slots), d),
+                    (None, None, None) => {
+                        if end.answers {
+                            let (ty, unit) = (self.answer_type(goal, end, d)?, self.a.put(Unit(0))?);
+                            self.a.attempt(self.module, unit, ty, true).map_err(|e| self.mismatch(e, ty, unit))?;
+                        }
+                        let unit = self.a.put(Triv(0))?;
+                        self.gathered(unit, goal, &within(&slots), d)
+                    }
+                    (None, Some(rest), Some(i)) => self.value_to(i, rest, goal, &within(&slots), d),
+                    (None, Some(rest), None) => {
+                        let unit = (self.a.put(Triv(0))?, self.a.put(Unit(0))?);
+                        self.go_on(rest, Some(unit), goal, &within(&slots), d)
+                    }
+                };
+            }
             let known = if at.is_none() && then.is_none() && end.answers { if let Some(i) = tail { Some((i, self.answer_type(goal, end, d)?)) } else { None } } else { None };
-            self.statements(&ss[..at.unwrap_or(ss.len())], &mut slots, known, d)?;
+            self.statements(&ss[..limit], &mut slots, known, d)?;
             match (at, then, tail) {
                 (Some(j), ..) => {
                     let id = ss[j];
@@ -534,6 +609,352 @@ impl<'a> Elab<'a, '_> {
         self.lets.truncate(start);
         self.guessed.truncate(guesses);
         x
+    }
+
+    /// Run a single hoisted deferred statement `inner` once on `active`, exposing
+    /// all currently visible `let mut` locals, and propagate slot updates to active targets.
+    fn run_hoisted_defer(&mut self, inner: s::StmtId, slots: &mut [usize], d: usize) -> Result<()> {
+        let orig = slots.to_vec();
+        let mut active = slots.to_vec();
+        for id in (0..self.lets.len()).rev() {
+            if let Some(name) = self.lets[id].0
+                && self.vars.contains(&name)
+                && self.shown(id)
+                && !active.contains(&id)
+            {
+                active.push(id);
+            }
+        }
+        self.outside(|el| el.statements(&[inner], &mut active, None, d + 1))?;
+        slots.copy_from_slice(&active[..orig.len()]);
+        for (&old, &new) in orig.iter().zip(slots.iter()) {
+            if old != new { self.now(old, new) }
+        }
+        Ok(())
+    }
+
+    /// Hoist a non-trivial `defer inner` across a leaving suffix `(after, tail)` so `inner`
+    /// is elaborated and executed strictly once at a single join point.
+    #[allow(clippy::too_many_arguments)]
+    fn try_hoist_defer(
+        &mut self,
+        inner: s::StmtId,
+        after: &'a [s::StmtId],
+        tail: Option<Index>,
+        then: Option<&Rc<Rest<'a>>>,
+        goal: E,
+        end: &Ending,
+        slots: &[usize],
+        d: usize,
+    ) -> Result<Option<E>> {
+        if self.targets.len() != 1 || self.targets[0].result.is_some() {
+            return Ok(None);
+        }
+        let same_target = then.is_none()
+            && end.stays.is_none()
+            && self.targets[0].around.is_empty()
+            && end.answers == self.targets[0].end.answers
+            && end.count == self.targets[0].end.count
+            && slots[..end.count] == self.targets[0].end.slots[..end.count];
+
+        if same_target {
+            let mut carried = self.assigned_stmts(after, tail, &slots[end.count..])?;
+            carried.retain(|&s| self.shown(s));
+            let mut join_slots = slots[..end.count].to_vec();
+            join_slots.extend(carried.iter().copied());
+            let join_count = join_slots.len();
+            for &s in &slots[end.count..] {
+                if !join_slots.contains(&s) {
+                    join_slots.push(s);
+                }
+            }
+            let join_goal = if join_count == 0 {
+                if end.answers { self.answer_type(goal, end, d)? } else { self.a.put(Unit(0))? }
+            } else {
+                let state_ty = self.pack(&join_slots[..join_count])?.1;
+                if end.answers {
+                    let ans_ty = self.answer_type(goal, end, d)?;
+                    let shifted = self.a.shift(state_ty, 1)?;
+                    self.a.put(Sigma(ans_ty, shifted))?
+                } else {
+                    state_ty
+                }
+            };
+            let inner_end = Ending {
+                slots: join_slots.clone(),
+                count: join_count,
+                answers: end.answers,
+                inside: true,
+                stays: None,
+                defer_base: self.defers.len(),
+            };
+            let saved_target = self.targets[0].clone();
+            self.targets[0] = Target {
+                end: inner_end.clone(),
+                goal: (join_goal, self.ctx.len()),
+                around: vec![],
+                result: None,
+                last: vec![],
+            };
+            let suffix_res = self.sequence_of(after, tail, None, join_goal, &inner_end, d + 1);
+            self.targets[0] = saved_target;
+            let suffix_val = suffix_res?;
+
+            let (c_start, c_before) = (self.lets.len(), self.left_slots());
+            self.ctx.push((None, join_goal));
+            let body_res = (|| -> Result<E> {
+                let mut now = (self.a.put(Var(0))?, self.a.shift(join_goal, 1)?);
+                let ans = if end.answers {
+                    if join_count == 0 {
+                        now.0
+                    } else {
+                        let [a, rest] = self.first_and_rest(now.0, now.1)?;
+                        now = rest;
+                        a.0
+                    }
+                } else {
+                    self.a.put(Triv(0))?
+                };
+                let mut post_slots = join_slots.clone();
+                if join_count > 0 {
+                    self.unpack(now, &join_slots[..join_count], &mut post_slots)?;
+                }
+                self.run_hoisted_defer(inner, &mut post_slots, d)?;
+                let shifted_goal = self.a.shift(goal, 1)?;
+                let post_end = Ending { slots: post_slots, ..end.clone() };
+                self.gathered(ans, shifted_goal, &post_end, d)
+            })();
+            self.put_back(c_before);
+            let shifted_goal = self.a.shift(goal, 1)?;
+            let body = body_res.and_then(|y| self.closed_block(c_start, y, shifted_goal));
+            self.lets.truncate(c_start);
+            self.ctx.pop();
+            let lam = self.a.put(Lam(join_goal, body?))?;
+            return self.a.put(App(lam, suffix_val)).map(Some);
+        }
+
+        // Mode B: nested block or branch inside a function (`targets.len() == 1`).
+        let (blk_answers, blk_ty) = match then {
+            None => {
+                let ty = if end.answers { self.answer_type(goal, end, d)? } else { self.a.put(Unit(0))? };
+                (end.answers, ty)
+            }
+            Some(rest) => match self.ast[rest.stmt].kind {
+                Stmt::Eval(_) => (false, self.a.put(Unit(0))?),
+                _ => match rest.expected {
+                    Some(exp) => (true, self.at(exp)?),
+                    None => return Ok(None),
+                },
+            },
+        };
+        let t0 = self.targets[0].clone();
+        let t0_goal = self.at(t0.goal)?;
+        let fn_ans_ty = if t0.end.answers {
+            self.answer_type(t0_goal, &t0.end, d)?
+        } else {
+            self.a.put(Unit(0))?
+        };
+        let mut carried = self.assigned_stmts(after, tail, slots)?;
+        carried.retain(|&s| self.shown(s));
+        let mut state_slots: Vec<usize> = Vec::new();
+        for &s in slots[..end.count].iter().chain(&t0.end.slots[..t0.end.count]).chain(&carried) {
+            if !state_slots.contains(&s) {
+                state_slots.push(s);
+            }
+        }
+        let mut all_slots = state_slots.clone();
+        for &s in slots {
+            if !all_slots.contains(&s) {
+                all_slots.push(s);
+            }
+        }
+        let [exit_ty, stay_ctor, leave_ctor] = self.leaving(blk_ty, fn_ans_ty, d)?;
+        let (join_goal, state_ty_opt) = if state_slots.is_empty() {
+            (exit_ty, None)
+        } else {
+            let state_ty = self.pack(&state_slots)?.1;
+            let shifted = self.a.shift(state_ty, 1)?;
+            (self.a.put(Sigma(exit_ty, shifted))?, Some(state_ty))
+        };
+        let depth = self.ctx.len();
+
+        // Wrap early exit (`targets[0]`) into `join_goal`.
+        let (early_raw_goal, wrap_early) = if let Some(state_ty) = state_ty_opt {
+            if t0.end.answers {
+                let shifted_s = self.a.shift(state_ty, 1)?;
+                let raw = self.a.put(Sigma(fn_ans_ty, shifted_s))?;
+                let p = self.a.put(Var(0))?;
+                let fst = self.a.put(Fst(p))?;
+                let snd = self.a.put(Snd(p))?;
+                let lc = self.a.shift(leave_ctor, 1)?;
+                let left = self.a.put(App(lc, fst))?;
+                let jg = self.a.shift(join_goal, 1)?;
+                let pair = self.a.put(Pair(jg, left, snd))?;
+                (raw, self.a.put(Lam(raw, pair))?)
+            } else {
+                let s = self.a.put(Var(0))?;
+                let lc = self.a.shift(leave_ctor, 1)?;
+                let unit = self.a.put(Triv(0))?;
+                let left = self.a.put(App(lc, unit))?;
+                let jg = self.a.shift(join_goal, 1)?;
+                let pair = self.a.put(Pair(jg, left, s))?;
+                (state_ty, self.a.put(Lam(state_ty, pair))?)
+            }
+        } else if t0.end.answers {
+            (fn_ans_ty, leave_ctor)
+        } else {
+            let lc = self.a.shift(leave_ctor, 1)?;
+            let unit = self.a.put(Triv(0))?;
+            let left = self.a.put(App(lc, unit))?;
+            (fn_ans_ty, self.a.put(Lam(fn_ans_ty, left))?)
+        };
+
+        // Wrap normal exit into `join_goal`.
+        let (normal_state_ty, wrap_normal) = if let Some(state_ty) = state_ty_opt {
+            if blk_answers {
+                let shifted_s = self.a.shift(state_ty, 1)?;
+                let raw = self.a.put(Sigma(blk_ty, shifted_s))?;
+                let p = self.a.put(Var(0))?;
+                let fst = self.a.put(Fst(p))?;
+                let snd = self.a.put(Snd(p))?;
+                let sc = self.a.shift(stay_ctor, 1)?;
+                let stayed = self.a.put(App(sc, fst))?;
+                let jg = self.a.shift(join_goal, 1)?;
+                let pair = self.a.put(Pair(jg, stayed, snd))?;
+                (raw, self.a.put(Lam(raw, pair))?)
+            } else {
+                let s = self.a.put(Var(0))?;
+                let sc = self.a.shift(stay_ctor, 1)?;
+                let unit = self.a.put(Triv(0))?;
+                let stayed = self.a.put(App(sc, unit))?;
+                let jg = self.a.shift(join_goal, 1)?;
+                let pair = self.a.put(Pair(jg, stayed, s))?;
+                (state_ty, self.a.put(Lam(state_ty, pair))?)
+            }
+        } else if blk_answers {
+            (blk_ty, stay_ctor)
+        } else {
+            let sc = self.a.shift(stay_ctor, 1)?;
+            let unit = self.a.put(Triv(0))?;
+            let stayed = self.a.put(App(sc, unit))?;
+            (blk_ty, self.a.put(Lam(blk_ty, stayed))?)
+        };
+
+        let early_end = Ending {
+            slots: all_slots.clone(),
+            count: state_slots.len(),
+            answers: t0.end.answers,
+            inside: true,
+            stays: None,
+            defer_base: self.defers.len(),
+        };
+        let inner_end = Ending {
+            slots: all_slots,
+            count: state_slots.len(),
+            answers: blk_answers,
+            inside: true,
+            stays: Some(Stays { make: (wrap_normal, depth), state: (normal_state_ty, depth), less: None, kept: None }),
+            defer_base: self.defers.len(),
+        };
+        self.targets[0] = Target {
+            end: early_end,
+            goal: (early_raw_goal, depth),
+            around: vec![(wrap_early, depth)],
+            result: None,
+            last: vec![],
+        };
+        let suffix_res = self.sequence_of(after, tail, None, join_goal, &inner_end, d + 1);
+        self.targets[0] = t0;
+        let suffix_val = suffix_res?;
+
+        let (c_start, c_before) = (self.lets.len(), self.left_slots());
+        self.ctx.push((None, join_goal));
+        let body_res = (|| -> Result<E> {
+            let now = (self.a.put(Var(0))?, self.a.shift(join_goal, 1)?);
+            let exit_val = if state_slots.is_empty() {
+                now.0
+            } else {
+                let [e, st] = self.first_and_rest(now.0, now.1)?;
+                let mut post_state = state_slots.clone();
+                self.unpack(st, &state_slots, &mut post_state)?;
+                self.run_hoisted_defer(inner, &mut post_state, d)?;
+                // Update `post_end_slots` below using `post_state`.
+                // Store into local map via closure captured below:
+                let mut post_end_slots = slots.to_vec();
+                for s in &mut post_end_slots {
+                    if let Some(k) = state_slots.iter().position(|&orig| orig == *s) {
+                        *s = post_state[k];
+                    }
+                }
+                return self.dispatch_hoisted_leaving(e.0, exit_ty, blk_ty, fn_ans_ty, blk_answers, then, goal, end, post_end_slots, d);
+            };
+            let mut post_end_slots = slots.to_vec();
+            self.run_hoisted_defer(inner, &mut post_end_slots, d)?;
+            self.dispatch_hoisted_leaving(exit_val, exit_ty, blk_ty, fn_ans_ty, blk_answers, then, goal, end, post_end_slots, d)
+        })();
+        self.put_back(c_before);
+        let shifted_goal = self.a.shift(goal, 1)?;
+        let body = body_res.and_then(|y| self.closed_block(c_start, y, shifted_goal));
+        self.lets.truncate(c_start);
+        self.ctx.pop();
+        let lam = self.a.put(Lam(join_goal, body?))?;
+        self.a.put(App(lam, suffix_val)).map(Some)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn dispatch_hoisted_leaving(
+        &mut self,
+        exit_val: E,
+        exit_ty: E,
+        blk_ty: E,
+        fn_ans_ty: E,
+        blk_answers: bool,
+        then: Option<&Rc<Rest<'a>>>,
+        goal: E,
+        end: &Ending,
+        post_end_slots: Vec<usize>,
+        d: usize,
+    ) -> Result<E> {
+        let shifted_exit_ty = self.a.shift(exit_ty, 1)?;
+        let shifted_blk_ty = self.a.shift(blk_ty, 1)?;
+        let shifted_fn_ans_ty = self.a.shift(fn_ans_ty, 1)?;
+        let shifted_goal = self.a.shift(goal, 1)?;
+
+        // Stay(v) arm.
+        let (s_start, s_before) = (self.lets.len(), self.left_slots());
+        self.ctx.push((None, shifted_blk_ty));
+        let stay_res = (|| -> Result<E> {
+            let v = self.a.put(Var(0))?;
+            let v_ty = self.a.shift(shifted_blk_ty, 1)?;
+            let goal2 = self.a.shift(shifted_goal, 1)?;
+            let post_end = Ending { slots: post_end_slots, ..end.clone() };
+            match then {
+                Some(rest) => self.go_on(rest, blk_answers.then_some((v, v_ty)), goal2, &post_end, d + 1),
+                None => self.gathered(v, goal2, &post_end, d),
+            }
+        })();
+        self.put_back(s_before);
+        let goal2 = self.a.shift(shifted_goal, 1)?;
+        let stay_body = stay_res.and_then(|y| self.closed_block(s_start, y, goal2));
+        self.lets.truncate(s_start);
+        self.ctx.pop();
+        let stayed = self.a.put(Lam(shifted_blk_ty, stay_body?))?;
+
+        // Leave(ans) arm.
+        let (l_start, l_before) = (self.lets.len(), self.left_slots());
+        self.ctx.push((None, shifted_fn_ans_ty));
+        let leave_res = (|| -> Result<E> {
+            let ans = self.a.put(Var(0))?;
+            self.left_with(ans, d)
+        })();
+        self.put_back(l_before);
+        let leave_body = leave_res.and_then(|y| self.closed_block(l_start, y, goal2));
+        self.lets.truncate(l_start);
+        self.ctx.pop();
+        let left = self.a.put(Lam(shifted_fn_ans_ty, leave_body?))?;
+
+        let elim = self.state_elim(shifted_exit_ty, shifted_goal, d)?;
+        self.a.apply(elim, &[stayed, left, exit_val])
     }
 
     fn leaving_statement(&mut self, id: s::StmtId, mut rest: Rest<'a>, goal: E, end: &Ending, d: usize) -> Result<E> {

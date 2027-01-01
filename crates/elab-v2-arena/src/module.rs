@@ -858,6 +858,14 @@ impl Module {
             if let Some((_, what)) = &mut el.naming { *what = if function { "function" } else { "theorem" }; }
             if el.module.record_info { el.note_header(h, ty); }
             el.proving = matches!(item, Item::Theorem(..));
+            if !el.proving
+                && !anonymous
+                && matches!(item, Item::Fn(..))
+                && b.is_some()
+                && (el.module.has_any_resources() || resource_sig.is_some())
+            {
+                el.resource_facts = Some(resource_check::ResourceFacts::default());
+            }
             // Only a direct match body can use its minors as the
             // function's recursive results. Nested computations cannot.
             let plan = el.module.plan;
@@ -898,6 +906,22 @@ impl Module {
             el.settle_kept(holes)?;
             el.all_filled()?;
             el.link_universes()?;
+            if let (Some(body_expr), Some(facts)) = (b, el.resource_facts.take()) {
+                let param_tys: Vec<E> = el.ctx.iter().take(h.params.len()).map(|c| c.1).collect();
+                resource_check::check_fn(
+                    ast,
+                    el.module,
+                    el.a,
+                    root,
+                    h,
+                    body_expr,
+                    &param_tys,
+                    ty,
+                    lends.as_ref(),
+                    resource_sig.as_ref(),
+                    &facts,
+                )?;
+            }
             if let (Some(parent), Some(term)) = (el.recursive_parent, body) {
                 let term = el.a.zonk(term)?;
                 body = Some(el.a.close_recursive_fold(el.module, term, parent)?);

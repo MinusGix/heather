@@ -140,3 +140,15 @@ namespace OpenFdList {
         }
     }
 }
+
+register resource_primitive OpenFdList::new;
+
+register resource_primitive OpenFdList::push;
+
+register resource_primitive OpenFdList::pop;
+
+register resource_primitive OpenFdList::read_line_at;
+
+register resource_primitive OpenFdList::paste_round;
+
+register resource_primitive OpenFdList::close_all;

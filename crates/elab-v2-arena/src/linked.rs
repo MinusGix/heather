@@ -112,15 +112,23 @@ impl Module {
                     return Err(tactics::err(format!("the reader could never use `{target}`: nothing says what its parameter {} is. It is a proof, and its left side wants it in bars. Write the type of the parameter as `∥…∥`", i + 1)).at(table.span))
                 }
             }
-            "rule" => {}
+            "rule" | "resource_primitive" => {}
             "grind" => return Err(tactics::err(format!("`grind` can't use `{target}`. It takes an equation whose left side is a call of a definition")).at(table.span)),
             _ => {
                 let laws: String = registry::LAWS.iter().map(|l| format!("`{l}`, ")).collect();
-                return Err(tactics::err(format!("`register {name}` is not supported: nothing reads it. There are {laws}`omega`, `grind`, `native` and `tactic`")).at(table.span))
+                return Err(tactics::err(format!("`register {name}` is not supported: nothing reads it. There are {laws}`omega`, `grind`, `native`, `resource_primitive` and `tactic`")).at(table.span))
             }
         }
         self.settled()?;
-        if name == "rule" { self.registrations.optimizer.push(id) } else { self.registrations.native.push(id) }
+        match name {
+            "rule" => self.registrations.optimizer.push(id),
+            "resource_primitive" => {
+                if !self.registrations.resource_primitive.contains(&id) {
+                    self.registrations.resource_primitive.push(id);
+                }
+            }
+            _ => self.registrations.native.push(id),
+        }
         self.delta.entries.push(RegistryRow { table: name.to_owned(), payload_hash: sha::digest(head.as_bytes()), head, decl_id: id, priority: 0 });
         Ok(())
     }

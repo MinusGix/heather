@@ -16,6 +16,8 @@ pub(super) struct Entries {
     pub spec: Vec<u32>,
     /// External C functions (`extern C fn`), mapping decl_id to C link symbol name.
     pub extern_c: HashMap<u32, String>,
+    /// Explicitly trusted linear-resource leaf primitives (`register resource_primitive <fn>;`).
+    pub resource_primitive: Vec<u32>,
     /// Theorems about terms that `omega` can use.
     pub facts: Vec<u32>,
     /// The rules of `rw` and `positivity`, each a theorem or a law of a class.
@@ -53,6 +55,8 @@ impl Entries {
             if !self.optimizer.contains(&row.decl_id) { self.optimizer.push(row.decl_id); }
         } else if row.table == "spec" {
             if !self.spec.contains(&row.decl_id) { self.spec.push(row.decl_id); }
+        } else if row.table == "resource_primitive" {
+            if !self.resource_primitive.contains(&row.decl_id) { self.resource_primitive.push(row.decl_id); }
         } else if let Some((_, symbol)) = row.extern_c() {
             self.extern_c.insert(row.decl_id, symbol.to_owned());
         } else if let Some((_, field)) = row.law() {
@@ -72,10 +76,10 @@ impl Module {
     pub fn import_registrations(&mut self, view: &RegistryView) -> std::result::Result<(), Error> {
         let mut entries = Entries::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
-            .chain(view.table("grind").iter().filter(|row| row.grind_rule().is_some())).chain(view.table("native")).chain(view.table("rule")).chain(view.table("spec")).chain(view.table("extern_c")).chain(view.table("omega"))
+            .chain(view.table("grind").iter().filter(|row| row.grind_rule().is_some())).chain(view.table("native")).chain(view.table("rule")).chain(view.table("spec")).chain(view.table("resource_primitive")).chain(view.table("extern_c")).chain(view.table("omega"))
             .chain(LAWS.iter().flat_map(|t| view.table(t))) {
             let target = row.tactic().map(|t| t.1).or_else(|| row.grind_rule().map(|r| r.lemma)).or_else(|| row.fact().map(|f| f.1))
-                .or_else(|| row.law().map(|l| l.0)).or_else(|| row.extern_c().map(|e| e.0)).or_else(|| matches!(&*row.table, "native" | "rule" | "spec").then_some(&*row.head));
+                .or_else(|| row.law().map(|l| l.0)).or_else(|| row.extern_c().map(|e| e.0)).or_else(|| matches!(&*row.table, "native" | "rule" | "spec" | "resource_primitive").then_some(&*row.head));
             if !target.is_some_and(|s| self.has_name(s, row.decl_id)) {
                 return Err("invalid registered target".into());
             }

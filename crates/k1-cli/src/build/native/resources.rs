@@ -6,290 +6,270 @@
 //! Builds with no linear types or Option B signatures skip this pass completely
 //! (zero extra modules loaded, byte-for-byte identical outputs and proofs).
 use super::*;
-use heather_elab_v2_arena::{ResourceParamMode, ResourceReturnMode, ResourceSig};
+use heather_elab_v2_arena::{ResourceParamMode, ResourceReturnMode};
 use heather_k1::hash::HashMap;
-use heather_syntax_v2::{Ast, DeclId, Item, Surface};
+use heather_k1_modules::{ReachableCall, ResourceFnSummary, ResourceSummary};
+use heather_syntax_v2::Mode;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// AST-level metadata discovered for one `fn` or `extern fn` across non-compiler modules.
+/// Resource-verification summary passed to `Native::Contract::ResourceDoc` for `--contract` and `--note`.
 #[derive(Clone, Debug)]
-pub(super) struct AstFnMeta {
-    pub(super) module: String,
-    pub(super) resource_sig: Option<ResourceSig>,
-    pub(super) params: Vec<AstParamMeta>,
-    pub(super) ret_is_unit: bool,
-    pub(super) mentions_linear: bool,
-    pub(super) mut_owner_param: bool,
+pub(super) struct ResourceContractDoc {
+    pub(super) checked_count: usize,
+    pub(super) primitives: Vec<String>,
 }
 
-#[derive(Clone, Debug)]
-pub(super) struct AstParamMeta {
-    pub(super) name: String,
-    pub(super) is_mut: bool,
-    pub(super) is_generic: bool,
-}
-
-/// All `linear` types and Option B / linear-boundary functions discovered in a build.
-#[derive(Clone, Debug, Default)]
-pub(super) struct Discovery {
-    /// Full canonical paths (`module::scope::Name`) of every `linear struct`/`linear inductive`.
-    pub(super) linear_types: BTreeSet<String>,
-    /// Short names of `linear` types (for fast AST boundary detection).
-    linear_short_names: HashSet<String>,
-    /// Full path -> defining module for every `linear` type.
-    linear_modules: BTreeMap<String, String>,
-    /// Full function path -> AST metadata.
-    pub(super) fns: BTreeMap<String, AstFnMeta>,
-}
-
-impl Discovery {
-    pub(super) fn is_empty(&self) -> bool {
-        self.linear_types.is_empty() && !self.fns.values().any(|m| m.resource_sig.is_some())
+impl ResourceContractDoc {
+    pub(super) fn written(&self) -> String {
+        let prims: Vec<String> = self.primitives.iter().map(|p| short_literal(p)).collect();
+        format!("Native::Contract::ResourceDoc::mk({}, [{}])", self.checked_count, prims.join(", "))
     }
+}
 
-    /// Whether a reachable callee path should be pinned as a separate `Native::Code::call`
-    /// boundary so `by read` does not inline linear primitives or non-steady owner mutations away.
-    pub(super) fn is_boundary_fn(&self, path: &str) -> bool {
-        if self.is_empty() {
-            return false;
-        }
-        let base = base_fn_path(path);
-        // Never pin low-level stdlib list/word primitives that `by read` lowers directly to IR ops.
-        if let Some(meta) = self.fns.get(base) {
-            if meta.module.starts_with("std::data::list::") {
-                return false;
-            }
-            meta.resource_sig.is_some() || meta.mentions_linear || meta.mut_owner_param
-        } else {
-            false
-        }
-    }
+/// Fast lexical hint for `Questions::new` to decide whether to load `native::resource::asked`.
+/// Never decides resource semantics: all actual metadata comes from elaborated `Client::resource_summary()`.
+pub(super) fn has_resources_hint(files: &[files::Source]) -> bool {
+    files.iter().filter(|f| routines::splittable_module(&f.name)).any(|file| {
+        ["linear", "steady", "merge(", "unpin", "forward", "split(", "pin(", "resource_primitive"]
+            .iter()
+            .any(|kw| file.text.contains(kw))
+    })
 }
 
 /// Strip generic arguments / lambda wrappers from a `ReachableCall` or `Called::of` path.
-fn base_fn_path(path: &str) -> &str {
+pub(super) fn base_fn_path(path: &str) -> &str {
     let p = path.split_once(" => ").map_or(path, |(_, rhs)| rhs);
     p.split_once(['<', '(']).map_or(p, |(f, _)| f)
 }
 
-fn is_ref_mut(ast: &Ast<'_>, ty: heather_syntax_v2::ExprId) -> bool {
-    ast.syntax.iter().any(|s| matches!(s, Surface::BorrowMut(e) if *e == ty))
+/// Non-generic parameter info aligned 1-to-1 with `PassingInfo::params`, derived from `Form`.
+struct NonGenParam<'a> {
+    orig_idx: usize,
+    name: &'a str,
+    is_mut: bool,
 }
 
-fn is_unit_ret_text(s: &str) -> bool {
-    matches!(s.trim(), "" | "Unit" | "()" | "std::core::Unit")
-}
-
-/// Discover all `linear` types, Option B resource signatures, and owner-borrowing functions
-/// across non-compiler source modules.
-pub(super) fn discover(files: &[files::Source]) -> Discovery {
-    let mut out = Discovery::default();
-    let mut owner_type_tokens: HashSet<String> = HashSet::default();
-
-    fn collect_linear(
-        file: &files::Source,
-        ast: &Ast<'_>,
-        ids: &[DeclId],
-        scope: &str,
-        out: &mut Discovery,
-    ) {
-        for &id in ids {
-            match &ast[id].kind.item {
-                Item::Namespace(n, inner) => {
-                    collect_linear(file, ast, inner, &format!("{scope}{}::", ast[n.kind]), out);
-                }
-                Item::Mutual(inner) => collect_linear(file, ast, inner, scope, out),
-                Item::Struct(h, ..) | Item::Inductive(h, ..) if ast.is_linear(id) => {
-                    let short = ast[h.name.kind];
-                    let qual: String = heather_elab_v2_arena::Module::qualifier(ast, id)
-                        .iter()
-                        .map(|n| format!("{}::", ast[n.kind]))
-                        .collect();
-                    let full = format!("{}::{scope}{qual}{short}", file.name);
-                    out.linear_types.insert(full.clone());
-                    out.linear_short_names.insert(short.to_owned());
-                    out.linear_modules.insert(full, file.name.clone());
-                }
-                _ => {}
-            }
-        }
-    }
-
-    // Pass 1: find all `linear` nominal types and all Option B owner parameter type tokens.
-    let mut parsed: Vec<(&files::Source, Ast<'_>)> = Vec::new();
-    for file in files.iter().filter(|f| routines::splittable_module(&f.name)) {
-        if !["linear", "steady", "merge(", "unpin", "forward", "split(", "pin("]
-            .iter()
-            .any(|kw| file.text.contains(kw))
-        {
-            continue;
-        }
-        let ast = parse_file(&file.text);
-        collect_linear(file, &ast, &ast.roots, "", &mut out);
-        parsed.push((file, ast));
-    }
-
-    // Also inspect Option B annotations to find owner parameter type tokens (e.g. `StandardDisk`, `List<u8>`).
-    fn collect_owners(
-        file: &files::Source,
-        ast: &Ast<'_>,
-        ids: &[DeclId],
-        owner_tokens: &mut HashSet<String>,
-    ) {
-        let norm = |sp: heather_syntax_v2::Span| -> String {
-            file.text
-                .get(sp.start as usize..sp.end as usize)
-                .unwrap_or("")
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
+fn non_generic_params(meta: &ResourceFnSummary) -> Vec<NonGenParam<'_>> {
+    let mut explicit_idx = 0usize;
+    let mut out = Vec::with_capacity(meta.params.len().saturating_sub(meta.generic));
+    for (orig_idx, (mode, name)) in meta.params.iter().enumerate() {
+        let is_mut = if matches!(mode, Mode::Explicit | Mode::Mut) {
+            let m = meta
+                .lends
+                .as_ref()
+                .is_some_and(|l| l.params().get(explicit_idx).is_some_and(|p| p.1));
+            explicit_idx += 1;
+            m
+        } else {
+            false
         };
-        for &id in ids {
-            match &ast[id].kind.item {
-                Item::Namespace(_, inner) | Item::Mutual(inner) => collect_owners(file, ast, inner, owner_tokens),
-                Item::Fn(h, ..) | Item::Axiom(h, _) => {
-                    let Some(sig) = ResourceSig::of(ast, id, &h.params) else { continue };
-                    let mut owner_param_names: HashSet<&str> = HashSet::default();
-                    for (p, mode) in h.params.iter().zip(&sig.params) {
-                        match mode {
-                            Some(ResourceParamMode::Steady) => {
-                                owner_param_names.insert(ast[p.kind.name.kind]);
-                            }
-                            Some(ResourceParamMode::Merge(parent)) => {
-                                owner_param_names.insert(parent.as_str());
-                            }
-                            _ => {}
-                        }
-                    }
-                    match &sig.ret {
-                        Some(ResourceReturnMode::Split(p)) | Some(ResourceReturnMode::Pin(p)) => {
-                            owner_param_names.insert(p.as_str());
-                        }
-                        _ => {}
-                    }
-                    for p in &h.params {
-                        if !p.kind.generic && owner_param_names.contains(ast[p.kind.name.kind]) {
-                            let raw = norm(ast[p.kind.ty].span);
-                            let stripped = strip_borrow_prefix(&raw);
-                            if !stripped.is_empty() {
-                                owner_tokens.insert(stripped.to_owned());
-                            }
-                        }
-                    }
-                }
-                _ => {}
-            }
+        if orig_idx >= meta.generic {
+            out.push(NonGenParam { orig_idx, name: name.as_str(), is_mut });
         }
-    }
-
-    for (file, ast) in &parsed {
-        collect_owners(file, ast, &ast.roots, &mut owner_type_tokens);
-    }
-
-    if out.linear_types.is_empty() && owner_type_tokens.is_empty() && parsed.is_empty() {
-        return out;
-    }
-
-    // Pass 2: collect AST metadata for all functions across splittable files when resources exist.
-    fn collect_fns(
-        file: &files::Source,
-        ast: &Ast<'_>,
-        ids: &[DeclId],
-        scope: &str,
-        owner_tokens: &HashSet<String>,
-        out: &mut Discovery,
-    ) {
-        let norm = |sp: heather_syntax_v2::Span| -> String {
-            file.text
-                .get(sp.start as usize..sp.end as usize)
-                .unwrap_or("")
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
-        let has_linear_ident = |text: &str, shorts: &HashSet<String>| -> bool {
-            text.split(|c: char| !c.is_alphanumeric() && c != '_')
-                .any(|tok| shorts.contains(tok))
-        };
-        for &id in ids {
-            match &ast[id].kind.item {
-                Item::Namespace(n, inner) => {
-                    collect_fns(file, ast, inner, &format!("{scope}{}::", ast[n.kind]), owner_tokens, out);
-                }
-                Item::Mutual(inner) => collect_fns(file, ast, inner, scope, owner_tokens, out),
-                Item::Fn(h, ret, _) => {
-                    let qual: String = heather_elab_v2_arena::Module::qualifier(ast, id)
-                        .iter()
-                        .map(|n| format!("{}::", ast[n.kind]))
-                        .collect();
-                    let full = format!("{}::{scope}{qual}{}", file.name, ast[h.name.kind]);
-                    let resource_sig = ResourceSig::of(ast, id, &h.params);
-                    let ret_text = norm(ast[*ret].span);
-                    let ret_is_unit = matches!(ast[*ret].kind, heather_syntax_v2::Expr::Hole(_))
-                        || is_unit_ret_text(&ret_text);
-                    let mut mentions_linear = has_linear_ident(&ret_text, &out.linear_short_names);
-                    let mut mut_owner_param = false;
-                    let mut params = Vec::with_capacity(h.params.len());
-                    for p in &h.params {
-                        let is_mut = is_ref_mut(ast, p.kind.ty);
-                        let ty_text = norm(ast[p.kind.ty].span);
-                        if has_linear_ident(&ty_text, &out.linear_short_names) {
-                            mentions_linear = true;
-                        }
-                        if is_mut {
-                            let stripped = strip_borrow_prefix(&ty_text);
-                            if owner_tokens.contains(stripped) {
-                                mut_owner_param = true;
-                            }
-                        }
-                        params.push(AstParamMeta {
-                            name: ast[p.kind.name.kind].to_owned(),
-                            is_mut,
-                            is_generic: p.kind.generic,
-                        });
-                    }
-                    out.fns.insert(
-                        full,
-                        AstFnMeta {
-                            module: file.name.clone(),
-                            resource_sig,
-                            params,
-                            ret_is_unit,
-                            mentions_linear,
-                            mut_owner_param,
-                        },
-                    );
-                }
-                _ => {}
-            }
-        }
-    }
-
-    // Only parse all splittable files when at least one linear type or Option B signature exists.
-    let mut any_sig = !out.linear_types.is_empty();
-    if !any_sig {
-        for (file, ast) in &parsed {
-            collect_fns(file, ast, &ast.roots, "", &owner_type_tokens, &mut out);
-        }
-        any_sig = out.fns.values().any(|m| m.resource_sig.is_some());
-        if !any_sig {
-            out.fns.clear();
-            return out;
-        }
-    }
-
-    for file in files.iter().filter(|f| routines::splittable_module(&f.name)) {
-        let ast = parse_file(&file.text);
-        collect_fns(file, &ast, &ast.roots, "", &owner_type_tokens, &mut out);
     }
     out
 }
 
-fn strip_borrow_prefix(s: &str) -> &str {
-    let s = s.trim();
-    let s = s.strip_prefix("&mut").map_or(s, str::trim_start);
-    let s = s.strip_prefix("steady").map_or(s, str::trim_start);
-    s.trim()
+/// Extract an imported declaration's elaborated K1 type if it is loaded in `trial`'s arena.
+fn loaded_decl_type(trial: &Elaborated<'_>, slot_id: u32) -> Option<Expr> {
+    let arena = trial.module().arena();
+    if arena.is_vacant(slot_id) {
+        return None;
+    }
+    let id = arena.decl_type(slot_id).ok()?;
+    arena.export(id).ok()
+}
+
+/// Peel up to `count` leading `Pi` binder domains from an elaborated K1 function type.
+fn pi_domains(mut ty: Expr, count: usize) -> Vec<Expr> {
+    let mut out = Vec::with_capacity(count);
+    for _ in 0..count {
+        match &*ty {
+            Node::Pi(dom, body) => {
+                out.push(dom.clone());
+                ty = body.clone();
+            }
+            _ => break,
+        }
+    }
+    out
+}
+
+/// Whether an elaborated K1 type expression mentions any `linear` nominal family.
+fn expr_mentions_linear(trial: &Elaborated<'_>, linear_types: &BTreeSet<String>, root: &Expr) -> bool {
+    let mut stack = vec![root.clone()];
+    let mut seen: HashSet<Expr> = HashSet::default();
+    while let Some(e) = stack.pop() {
+        if !seen.insert(e.clone()) {
+            continue;
+        }
+        if let Node::Const(id, _) = &*e {
+            if trial.module().is_linear_family(*id) {
+                return true;
+            }
+            if let Some(sym) = trial.import(*id)
+                && linear_types.contains(&format!("{}::{}", sym.module, sym.name))
+            {
+                return true;
+            }
+        }
+        let _ = e.map(&mut stack, |st, child, _| {
+            st.push(child.clone());
+            Ok(child.clone())
+        }, |_, l| Ok(l.clone()));
+    }
+    false
+}
+
+/// Classify a closed K1 type expression into a `TypeKey` using a cloned `Arena` (no `&mut Elaborated` needed).
+fn type_key_in_arena(trial: &Elaborated<'_>, arena: &mut k1_arena::Arena, ty: &Expr) -> Option<TypeKey> {
+    let mut cur = ty.clone();
+    for _ in 0..8 {
+        if let Node::Const(id, _) = &*cur
+            && trial.module().is_linear_family(*id)
+        {
+            break;
+        }
+        if cur.loose_bvars() == 0
+            && let Some(next) = eval_whnf(arena, &cur)
+            && next != cur
+        {
+            cur = next;
+            continue;
+        }
+        break;
+    }
+    let (_, module, name, args) = expr_head(trial, &cur)?;
+    let is_list = name == "List" && args.len() == 1;
+    let nominal = format!("{module}::{name}");
+    if is_list {
+        let mut elem = args[0].clone();
+        if elem.loose_bvars() == 0
+            && let Some(next) = eval_whnf(arena, &elem)
+        {
+            elem = next;
+        }
+        let (_, _, ename, eargs) = expr_head(trial, &elem)?;
+        if ename == "BitVec" && eargs.len() == 1 && let Some(bits) = nat_lit(&eargs[0]) {
+            return Some(TypeKey::Buffer(bits as u32));
+        }
+        let bits = match ename {
+            "u8" => Some(8),
+            "u16" => Some(16),
+            "u32" => Some(32),
+            "u64" => Some(64),
+            _ => None,
+        };
+        if let Some(b) = bits {
+            return Some(TypeKey::Buffer(b));
+        }
+    }
+    Some(TypeKey::Nominal(nominal))
+}
+
+/// Discover reachable base function paths that must remain separate `Native::Code::call` boundaries
+/// for `Native::Resource::Bridge`, read purely from `Client::resource_summary()` and elaborated K1 types.
+pub(super) fn discover_boundaries(
+    client: &Client<'_>,
+    trial: &Elaborated<'_>,
+    discovered: &[ReachableCall],
+) -> HashSet<String> {
+    let summary: ResourceSummary = client.resource_summary();
+    if summary.is_empty() {
+        return HashSet::default();
+    }
+
+    let mut arena = trial.module().arena().copy();
+    let mut owner_keys: BTreeSet<TypeKey> = BTreeSet::new();
+
+    // Pass 1: collect canonical owner `TypeKey`s referenced by Option B annotations on reachable fns.
+    for c in discovered {
+        let base = base_fn_path(&c.path);
+        let Some(meta) = summary.fns.get(base) else { continue };
+        let Some(rsig) = &meta.resources else { continue };
+        let Some(fn_ty) = loaded_decl_type(trial, meta.slot_id) else { continue };
+        let doms = pi_domains(fn_ty, meta.params.len());
+        let mut owner_names: HashSet<&str> = HashSet::default();
+        for (i, (_, name)) in meta.params.iter().enumerate() {
+            match rsig.params.get(i).and_then(|x| x.as_ref()) {
+                Some(ResourceParamMode::Steady) => {
+                    owner_names.insert(name.as_str());
+                }
+                Some(ResourceParamMode::Merge(parent)) => {
+                    owner_names.insert(parent.as_str());
+                }
+                _ => {}
+            }
+        }
+        match &rsig.ret {
+            Some(ResourceReturnMode::Split(p)) | Some(ResourceReturnMode::Pin(p)) => {
+                owner_names.insert(p.as_str());
+            }
+            _ => {}
+        }
+        for p in non_generic_params(meta) {
+            if owner_names.contains(p.name)
+                && let Some(dom) = doms.get(p.orig_idx)
+                && let Some(key) = type_key_in_arena(trial, &mut arena, dom)
+            {
+                owner_keys.insert(canonical_owner_key(key));
+            }
+        }
+    }
+
+    // Pass 2: pin every reachable primitive, annotated fn, linear-mentioning fn, or `&mut Owner` fn.
+    let mut boundaries: HashSet<String> = HashSet::default();
+    for c in discovered {
+        if c.module.starts_with("std::data::list::") {
+            continue;
+        }
+        let base = base_fn_path(&c.path);
+        if is_room_vec_container_op(base)
+            && summary.linear_types.iter().any(|lt| c.path.contains(lt.as_str()))
+        {
+            boundaries.insert(c.path.clone());
+            continue;
+        }
+        if summary.primitives.contains(base) {
+            boundaries.insert(base.to_owned());
+            continue;
+        }
+        let Some(meta) = summary.fns.get(base) else { continue };
+        if meta.resources.is_some() {
+            boundaries.insert(base.to_owned());
+            continue;
+        }
+        let Some(fn_ty) = loaded_decl_type(trial, meta.slot_id) else { continue };
+        if expr_mentions_linear(trial, &summary.linear_types, &fn_ty) {
+            boundaries.insert(base.to_owned());
+            continue;
+        }
+        if !owner_keys.is_empty() && meta.lends.is_some() {
+            let doms = pi_domains(fn_ty, meta.params.len());
+            let mut_owner = non_generic_params(meta).into_iter().any(|p| {
+                p.is_mut
+                    && doms
+                        .get(p.orig_idx)
+                        .and_then(|d| type_key_in_arena(trial, &mut arena, d))
+                        .is_some_and(|k| owner_keys.contains(&canonical_owner_key(k)))
+            });
+            if mut_owner {
+                boundaries.insert(base.to_owned());
+            }
+        }
+    }
+    boundaries
+}
+
+fn is_room_vec_container_op(base: &str) -> bool {
+    matches!(
+        base,
+        "std::memory::vec::room::RoomVec::with_room"
+            | "std::memory::vec::room::RoomVec::push"
+            | "std::memory::vec::room::RoomVec::pop_back"
+            | "std::memory::vec::room::RoomVec::pop"
+            | "std::memory::vec::room::RoomVec::drop_empty"
+    )
 }
 
 // ## Type & signature analysis on elaborated `NativeCode` terms
@@ -301,12 +281,14 @@ enum TypeKey {
     Nominal(String),
     /// Buffer type (`List<u8>`, `List<u16>`, `List<u32>`, `List<u64>`).
     Buffer(u32),
+    /// Generic linear container instantiated with a linear element type (e.g. `RoomVec<OpenFd>`).
+    Container(String, Box<TypeKey>),
 }
 
 /// Kind of a linear return wrapper (`T`, `Option<T>`, `Result<T, E>`).
 #[derive(Clone, Debug)]
 enum LinearShape {
-    /// Directly a linear nominal type `T`.
+    /// Directly a linear nominal type `T` (or `RoomVec<LinearT>`).
     Direct(TypeKey),
     /// `Option<T>` (`None = false`, `Some(T) = true`).
     Option(TypeKey),
@@ -320,6 +302,27 @@ impl LinearShape {
             Self::Direct(k) | Self::Option(k) | Self::Result(k) => k,
         }
     }
+}
+
+/// Built-in ghost PCM container operation for polymorphic `RoomVec<LinearT>` methods.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ContainerOp {
+    /// `RoomVec::with_room<LinearT>(n)` -> `call_post_at(0)`: `Op::pack(dst_bag, [], bag_tag, deps, pins)`.
+    New { bag_tag: usize },
+    /// `RoomVec::push<LinearT>(&mut self, elem)` -> `call_pre_at`: `Op::absorb(bag_reg, elem_reg)`.
+    Push { bag_param: usize, elem_param: usize },
+    /// `RoomVec::pop_back<LinearT>(&mut self, h)` -> `call_post_at(0)`: `Op::extract(bag_out, elem_out, elem_ob)`.
+    PopBack { bag_param: usize, elem_tag: usize, bag_out_slot: usize, elem_out_slot: usize },
+    /// `RoomVec::pop<LinearT>(&mut self)` -> `branch_at` on `Option` tag: `Op::extract` on `Some` arm.
+    PopOption {
+        elem_tag: usize,
+        bag_out_slot: usize,
+        tag_slot: usize,
+        payload_offset: usize,
+        payload_on_true: bool,
+    },
+    /// `RoomVec::drop_empty<LinearT>(self, empty)` -> `call_pre_at`: `Op::unpack(bag_reg, [])`.
+    DropEmpty { bag_param: usize },
 }
 
 /// Extracted `Native::Passing` layout for one compiled routine.
@@ -384,11 +387,11 @@ enum ReturnSlotMeta {
 
 #[derive(Clone, Debug)]
 struct RoutineSigInfo {
-    routine_num: u64,
     param_modes: Vec<RParamMode>,
     ways: Vec<Vec<RReturnMode>>,
     way_meta: Vec<Vec<ReturnSlotMeta>>,
-    /// Whether this signature is non-trivial (at least one non-plain param or return mode).
+    container_op: Option<ContainerOp>,
+    /// Whether this signature is non-trivial (at least one non-plain param or return mode, or container op).
     non_trivial: bool,
 }
 
@@ -410,14 +413,27 @@ impl OriginKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Eq)]
 struct ObVal {
     tag: usize,
     deps: Vec<OriginKind>,
     pins: Vec<OriginKind>,
+    /// Creation call node ID for a `RoomVec<LinearT>` bag so the 2-pass walker can propagate
+    /// element parent/pin origins back to the initial `Op::pack` site (erased from K1 output).
+    birth_call: Option<usize>,
+}
+
+impl PartialEq for ObVal {
+    fn eq(&self, other: &Self) -> bool {
+        self.tag == other.tag && self.deps == other.deps && self.pins == other.pins
+    }
 }
 
 impl ObVal {
+    fn mk(tag: usize, deps: Vec<OriginKind>, pins: Vec<OriginKind>) -> Self {
+        Self { tag, deps, pins, birth_call: None }
+    }
+
     fn written(&self) -> String {
         let deps = self.deps.iter().map(|o| o.written()).collect::<Vec<_>>().join(", ");
         let pins = self.pins.iter().map(|o| o.written()).collect::<Vec<_>>().join(", ");
@@ -427,6 +443,7 @@ impl ObVal {
 
 #[derive(Clone, Debug)]
 enum OpVal {
+    Plain(usize),
     Pack {
         dst: usize,
         srcs: Vec<usize>,
@@ -438,11 +455,21 @@ enum OpVal {
         src: usize,
         dsts: Vec<(usize, ObVal)>,
     },
+    Absorb {
+        bag: usize,
+        elem: usize,
+    },
+    Extract {
+        bag: usize,
+        dst: usize,
+        elem_ob: ObVal,
+    },
 }
 
 impl OpVal {
     fn written(&self) -> String {
         match self {
+            Self::Plain(dst) => format!("Native::Resource::Op::plain({dst})"),
             Self::Pack { dst, srcs, tag, extra_deps, extra_pins } => {
                 let srcs_s = srcs.iter().map(usize::to_string).collect::<Vec<_>>().join(", ");
                 let deps_s = extra_deps.iter().map(|o| o.written()).collect::<Vec<_>>().join(", ");
@@ -456,6 +483,10 @@ impl OpVal {
                     .collect::<Vec<_>>()
                     .join(", ");
                 format!("Native::Resource::Op::unpack({src}, [{dsts_s}])")
+            }
+            Self::Absorb { bag, elem } => format!("Native::Resource::Op::absorb({bag}, {elem})"),
+            Self::Extract { bag, dst, elem_ob } => {
+                format!("Native::Resource::Op::extract({bag}, {dst}, {})", elem_ob.written())
             }
         }
     }
@@ -472,6 +503,8 @@ struct BuiltSpec {
     ops_at: BTreeMap<usize, OpVal>,
     branches_at: BTreeMap<usize, (OpVal, OpVal)>,
     jumps_at: BTreeMap<usize, OpVal>,
+    call_pre_at: BTreeMap<usize, OpVal>,
+    call_post_at: BTreeMap<(usize, usize), OpVal>,
 }
 
 /// Inspect a `heather_k1::Expr` head constant and arguments.
@@ -673,7 +706,7 @@ fn type_key_of(trial: &mut Elaborated<'_>, ty: &Expr) -> Option<TypeKey> {
     Some(TypeKey::Nominal(nominal))
 }
 
-/// Check whether `ty` is a `linear` nominal type, `Option<Linear>`, or `Result<Linear, E>`.
+/// Check whether `ty` is a `linear` nominal type, `RoomVec<Linear>`, `Option<Linear>`, or `Result<Linear, E>`.
 fn linear_shape_of(
     trial: &mut Elaborated<'_>,
     linear_types: &BTreeSet<String>,
@@ -686,6 +719,12 @@ fn linear_shape_of(
     let is_result = name == "Result" && args.len() == 2;
     if trial.module().is_linear_family(id) || linear_types.contains(&nominal) {
         return Some(LinearShape::Direct(TypeKey::Nominal(nominal)));
+    }
+    if nominal == "std::memory::vec::room::RoomVec"
+        && args.len() == 1
+        && let Some(LinearShape::Direct(elem_key)) = linear_shape_of(trial, linear_types, &args[0])
+    {
+        return Some(LinearShape::Direct(TypeKey::Container(nominal, Box::new(elem_key))));
     }
     if is_option && let Some(LinearShape::Direct(k)) = linear_shape_of(trial, linear_types, &args[0]) {
         return Some(LinearShape::Option(k));
@@ -833,7 +872,12 @@ pub(super) fn check(
     trial: &mut Elaborated<'_>,
 ) -> io::Result<()> {
     questions.resource_proof.borrow_mut().clear();
-    if questions.resource_info.is_empty() {
+    *questions.resource_doc.borrow_mut() = None;
+    if !questions.has_resources {
+        return Ok(());
+    }
+    let summary = client.resource_summary();
+    if summary.is_empty() {
         return Ok(());
     }
 
@@ -909,11 +953,11 @@ pub(super) fn check(
         return Ok(());
     }
 
-    // 2. Discover owner types and linear types from all loaded routines' `Passing` + `AstFnMeta`.
-    let linear_types = &questions.resource_info.linear_types;
+    // 2. Discover owner types and linear types from all loaded routines' `Passing` + elaborated `ResourceSummary`.
+    let linear_types = &summary.linear_types;
     let mut tags = TagTable::new();
     for r in &loaded {
-        let meta = questions.resource_info.fns.get(&r.fn_path);
+        let meta = summary.fns.get(&r.fn_path);
         // Register all linear types appearing in params or returns.
         for p in &r.passing.params {
             if !p.erased
@@ -926,8 +970,8 @@ pub(super) fn check(
                 }
             }
         }
-        let has_mut = meta.is_some_and(|m| m.params.iter().any(|p| p.is_mut));
-        let ret_unit = meta.is_some_and(|m| m.ret_is_unit);
+        let has_mut = meta.is_some_and(|m| m.lends.is_some());
+        let ret_unit = meta.and_then(|m| m.lends.as_ref()).is_some_and(|l| !l.answers());
         if let Some(ans_ty) = extract_answer_type(trial, &r.passing.ret_ty, has_mut, ret_unit)
             && let Some(shape) = linear_shape_of(trial, linear_types, &ans_ty)
         {
@@ -939,19 +983,14 @@ pub(super) fn check(
         }
         // Register owner types referenced by Option B `steady`, `merge(p)`, `split(p)`, `pin(t)`.
         if let Some(m) = meta
-            && let Some(rsig) = &m.resource_sig
+            && let Some(rsig) = &m.resources
         {
-            let non_gen: Vec<(usize, &AstParamMeta)> = m
-                .params
-                .iter()
-                .enumerate()
-                .filter(|(_, p)| !p.is_generic)
-                .collect();
+            let non_gen = non_generic_params(m);
             let mut owner_names: HashSet<&str> = HashSet::default();
-            for (orig_i, p) in &non_gen {
-                match rsig.params.get(*orig_i).and_then(|x| x.as_ref()) {
+            for p in &non_gen {
+                match rsig.params.get(p.orig_idx).and_then(|x| x.as_ref()) {
                     Some(ResourceParamMode::Steady) => {
-                        owner_names.insert(p.name.as_str());
+                        owner_names.insert(p.name);
                     }
                     Some(ResourceParamMode::Merge(parent)) => {
                         owner_names.insert(parent.as_str());
@@ -965,8 +1004,8 @@ pub(super) fn check(
                 }
                 _ => {}
             }
-            for (pi, (_, p)) in non_gen.iter().enumerate() {
-                if owner_names.contains(p.name.as_str())
+            for (pi, p) in non_gen.iter().enumerate() {
+                if owner_names.contains(p.name)
                     && let Some(pp) = r.passing.params.get(pi)
                     && !pp.erased
                     && let Some(key) = type_key_of(trial, &pp.ty)
@@ -984,26 +1023,19 @@ pub(super) fn check(
 
     // 3. Build `RoutineSigInfo` for every loaded routine.
     let mut sigs: HashMap<u64, RoutineSigInfo> = HashMap::default();
-    let mut routine_linear_types: HashMap<u64, BTreeSet<String>> = HashMap::default();
     for r in &loaded {
-        let meta = questions.resource_info.fns.get(&r.fn_path);
-        let (sig, touched_linears) = build_routine_sig(trial, &mut parse_arena, linear_types, r, meta, &mut tags);
-        routine_linear_types.insert(r.routine_num, touched_linears);
+        let meta = summary.fns.get(&r.fn_path);
+        let sig = build_routine_sig(trial, &mut parse_arena, linear_types, r, meta, &mut tags);
         sigs.insert(r.routine_num, sig);
     }
 
-    // 4. Determine which routines are trusted resource primitives vs checked callers.
-    // A non-export routine `r` is a trusted leaf primitive iff:
+    // 4. Determine which routines are trusted leaf primitives vs checked callers.
+    // A non-export routine `r` is a trusted leaf primitive ONLY when:
     //   - it is a registered compiler/syscall primitive (`Native::part(native::...)`), OR
-    //   - it is defined in the SAME module as at least one `linear` type in its signature and
-    //     does NOT call any other routine with a linear type.
-    let linear_routine_nums: HashSet<u64> = loaded
-        .iter()
-        .filter(|r| !routine_linear_types[&r.routine_num].is_empty())
-        .map(|r| r.routine_num)
-        .collect();
-
+    //   - it is explicitly registered via `register resource_primitive <path>;`.
+    // Every other routine — even in the same module as a `linear` type — is checked.
     let mut is_primitive: HashSet<u64> = HashSet::default();
+    let mut registered_primitive_names: HashMap<u64, String> = HashMap::default();
     for r in &loaded {
         if r.is_export {
             continue;
@@ -1012,40 +1044,25 @@ pub(super) fn check(
             is_primitive.insert(r.routine_num);
             continue;
         }
-        let Some(meta) = questions.resource_info.fns.get(&r.fn_path) else {
-            continue;
-        };
-        let touched = &routine_linear_types[&r.routine_num];
-        if touched.is_empty() {
-            continue;
-        }
-        let same_module = touched.iter().any(|lpath| {
-            questions
-                .resource_info
-                .linear_modules
-                .get(lpath)
-                .is_some_and(|m| m == &meta.module)
-        });
-        let calls_other_linear = r
-            .direct_callees
-            .iter()
-            .any(|callee| *callee != r.routine_num && linear_routine_nums.contains(callee));
-        if same_module && !calls_other_linear {
+        if summary.primitives.contains(&r.fn_path)
+            || sigs.get(&r.routine_num).is_some_and(|s| s.container_op.is_some())
+        {
             is_primitive.insert(r.routine_num);
+            registered_primitive_names.insert(r.routine_num, r.fn_path.clone());
         }
     }
 
     // 5. Select which non-primitive routines need checking:
     //    walk the call graph starting at export roots, stopping at trusted resource primitives
-    //    (so private syscall helpers behind `open_fd` or `native::files::*` are not checked
-    //    as linear callers), and check every reachable non-primitive routine whose own signature
-    //    is non-trivial or that calls a non-trivial resource routine.
+    //    (recording which explicit `register resource_primitive` leaves are actually reachable
+    //    so `--contract` / `--note` disclose the exact trust surface).
     let by_num: HashMap<u64, usize> = loaded
         .iter()
         .enumerate()
         .map(|(i, r)| (r.routine_num, i))
         .collect();
     let mut reachable: HashSet<u64> = HashSet::default();
+    let mut used_primitives: BTreeSet<String> = BTreeSet::new();
     let mut work: Vec<u64> = loaded
         .iter()
         .filter(|r| r.is_export)
@@ -1056,11 +1073,18 @@ pub(super) fn check(
             continue;
         }
         if is_primitive.contains(&num) {
+            if let Some(name) = registered_primitive_names.get(&num) {
+                used_primitives.insert(name.clone());
+            }
             continue;
         }
         if let Some(&idx) = by_num.get(&num) {
             for &callee in &loaded[idx].direct_callees {
-                if !is_primitive.contains(&callee) && !reachable.contains(&callee) {
+                if is_primitive.contains(&callee) {
+                    if let Some(name) = registered_primitive_names.get(&callee) {
+                        used_primitives.insert(name.clone());
+                    }
+                } else if !reachable.contains(&callee) {
                     work.push(callee);
                 }
             }
@@ -1094,8 +1118,10 @@ pub(super) fn check(
         specs.push(built);
     }
 
-    // 7. Build the Heather `resource_parts`, `resource_env`, and `resource_spec_k` definitions
-    //    and ask the kernel to evaluate `Native::Resource::Bridge::check_many_outcome`.
+    // 7. Build the Heather `resource_parts`, `resource_env`, `resource_spec_k`, `resource_checked`,
+    //    and `resource_prog` definitions, ask the kernel to evaluate `check_many_outcome`, and emit
+    //    per-routine `check_part`, whole-program `Compose::ProgChecked`, and `PartProgramSound`
+    //    certificates into `proof.hthr`.
     let mut all_parts: Vec<String> = Vec::new();
     let mut seen_parts: HashSet<String> = HashSet::default();
     for c in &code.called {
@@ -1113,19 +1139,21 @@ pub(super) fn check(
             all_parts.push(p);
         }
     }
-    let mut overrides: Vec<(u64, &RoutineSigInfo)> = sigs
-        .values()
-        .filter(|s| s.non_trivial)
-        .map(|s| (s.routine_num, s))
+    let mut overrides: Vec<(&LoadedRoutine, &RoutineSigInfo)> = loaded
+        .iter()
+        .filter_map(|r| {
+            let s = sigs.get(&r.routine_num)?;
+            s.non_trivial.then_some((r, s))
+        })
         .collect();
-    overrides.sort_by_key(|(num, _)| *num);
+    overrides.sort_by_key(|(r, _)| r.routine_num);
 
     let mut defs = String::new();
     defs += "    // Linear resource and Option B ownership proofs (`Native::Resource::Bridge`).\n";
     defs += &format!("    fn resource_parts → List<Native::Part> {{ [{}] }}\n\n", all_parts.join(", "));
     let override_items: Vec<String> = overrides
         .iter()
-        .map(|(num, s)| format!("({num}, {})", write_signature(s)))
+        .map(|(r, s)| format!("({}.f.name, {})", r.part_expr, write_signature(s)))
         .collect();
     defs += &format!(
         "    fn resource_env → ℕ → Native::Resource::Signature {{ Native::Resource::Bridge::env_from_parts([{}], resource_parts) }}\n\n",
@@ -1146,10 +1174,23 @@ pub(super) fn check(
             spec.part_expr,
         );
     }
+    defs += &format!(
+        "    fn resource_checked → List<Native::Resource::Bridge::ResourceSpec × Native::Part> {{ [{}] }}\n\n",
+        check_items.join(", "),
+    );
+    defs += "    fn resource_prog → Native::Resource::Compose::Prog { Native::Resource::Bridge::prog_from_checked(resource_env, resource_checked) }\n\n";
+    theorems += "    theorem resource_prog_ok: Native::Resource::Bridge::check_prog_items(resource_env, resource_checked) = true { Refl() }\n\n";
+    theorems += "    theorem resource_prog_checked: Native::Resource::Compose::ProgChecked(resource_prog) { Native::Resource::Bridge::prog_checked_of_items(resource_env, resource_checked, resource_prog_ok) }\n\n";
+    for (k, spec) in specs.iter().enumerate() {
+        theorems += &format!(
+            "    theorem resource_sound_{k}: Native::Resource::Bridge::PartProgramSound(resource_prog, resource_prog_checked, resource_spec_{k}, {}) {{ Native::Resource::Bridge::part_program_sound(resource_prog, resource_prog_checked, resource_spec_{k}, {}, resource_{k}) }}\n\n",
+            spec.part_expr,
+            spec.part_expr,
+        );
+    }
 
     let query = format!(
-        "{defs}    fn resource_check_outcome → Nat {{ Native::Resource::Bridge::check_many_outcome(resource_env, [{}]) }}\n",
-        check_items.join(", "),
+        "{defs}    fn resource_check_outcome → Nat {{ Native::Resource::Bridge::check_many_outcome(resource_env, resource_checked) }}\n",
     );
     let mut check_trial = ask(client, "check linear resources", &questions.question(&query))?;
     let idx = check_trial
@@ -1160,6 +1201,11 @@ pub(super) fn check(
     match bytes.as_slice() {
         [1] => {
             *questions.resource_proof.borrow_mut() = format!("{defs}{theorems}");
+            let primitives: Vec<String> = used_primitives.into_iter().map(|p| questions.known(&p)).collect();
+            *questions.resource_doc.borrow_mut() = Some(ResourceContractDoc {
+                checked_count: specs.len(),
+                primitives,
+            });
             Ok(())
         }
         [0, rest @ ..] => {
@@ -1171,28 +1217,190 @@ pub(super) fn check(
     }
 }
 
-/// Build the `RoutineSigInfo` for one loaded routine from its `PassingInfo` and optional `AstFnMeta`.
+/// Build the `RoutineSigInfo` for built-in polymorphic `RoomVec<LinearT>` container operations.
+fn build_container_sig(
+    trial: &mut Elaborated<'_>,
+    linear_types: &BTreeSet<String>,
+    r: &LoadedRoutine,
+    tags: &mut TagTable,
+) -> Option<RoutineSigInfo> {
+    if !is_room_vec_container_op(&r.fn_path) {
+        return None;
+    }
+    let mut param_modes = vec![RParamMode::Plain; r.passing.total_param_regs];
+    let mut ways: Vec<Vec<RReturnMode>> = r
+        .passing
+        .way_lens
+        .iter()
+        .map(|&n| vec![RReturnMode::Plain; n])
+        .collect();
+    let mut way_meta: Vec<Vec<ReturnSlotMeta>> = r
+        .passing
+        .way_lens
+        .iter()
+        .map(|&n| vec![ReturnSlotMeta::Plain; n])
+        .collect();
+
+    match r.fn_path.as_str() {
+        "std::memory::vec::room::RoomVec::with_room" => {
+            let Some(LinearShape::Direct(bag_key @ TypeKey::Container(..))) =
+                linear_shape_of(trial, linear_types, &r.passing.ret_ty)
+            else {
+                return None;
+            };
+            let bag_tag = tags.register_linear(bag_key);
+            Some(RoutineSigInfo {
+                param_modes,
+                ways,
+                way_meta,
+                container_op: Some(ContainerOp::New { bag_tag }),
+                non_trivial: true,
+            })
+        }
+        "std::memory::vec::room::RoomVec::push" => {
+            let p0 = r.passing.params.first()?;
+            let p1 = r.passing.params.get(1)?;
+            if p0.erased || p0.reg_count == 0 || p1.erased || p1.reg_count == 0 {
+                return None;
+            }
+            let Some(LinearShape::Direct(bag_key @ TypeKey::Container(..))) =
+                linear_shape_of(trial, linear_types, &p0.ty)
+            else {
+                return None;
+            };
+            let bag_tag = tags.register_linear(bag_key);
+            param_modes[p0.reg_start] = RParamMode::Forward { tag: bag_tag };
+            if let Some(w0) = ways.first_mut() && !w0.is_empty() {
+                w0[0] = RReturnMode::Forwarded { param_reg: p0.reg_start };
+                way_meta[0][0] = ReturnSlotMeta::Linear {
+                    tag: bag_tag,
+                    parent_arg: None,
+                    pin_arg: None,
+                    forwarded_arg: Some(p0.reg_start),
+                };
+            }
+            Some(RoutineSigInfo {
+                param_modes,
+                ways,
+                way_meta,
+                container_op: Some(ContainerOp::Push {
+                    bag_param: p0.reg_start,
+                    elem_param: p1.reg_start,
+                }),
+                non_trivial: true,
+            })
+        }
+        "std::memory::vec::room::RoomVec::pop_back" => {
+            let p0 = r.passing.params.first()?;
+            if p0.erased || p0.reg_count == 0 {
+                return None;
+            }
+            let Some(LinearShape::Direct(TypeKey::Container(cname, elem_key))) =
+                linear_shape_of(trial, linear_types, &p0.ty)
+            else {
+                return None;
+            };
+            let bag_key = TypeKey::Container(cname, elem_key.clone());
+            let bag_tag = tags.register_linear(bag_key);
+            let elem_tag = tags.register_linear(*elem_key);
+            let way_len = *r.passing.way_lens.first()?;
+            let bag_out_slot = way_len.checked_sub(p0.reg_count)?;
+            param_modes[p0.reg_start] = RParamMode::Forward { tag: bag_tag };
+            ways[0][bag_out_slot] = RReturnMode::Forwarded { param_reg: p0.reg_start };
+            way_meta[0][bag_out_slot] = ReturnSlotMeta::Linear {
+                tag: bag_tag,
+                parent_arg: None,
+                pin_arg: None,
+                forwarded_arg: Some(p0.reg_start),
+            };
+            Some(RoutineSigInfo {
+                param_modes,
+                ways,
+                way_meta,
+                container_op: Some(ContainerOp::PopBack {
+                    bag_param: p0.reg_start,
+                    elem_tag,
+                    bag_out_slot,
+                    elem_out_slot: 0,
+                }),
+                non_trivial: true,
+            })
+        }
+        "std::memory::vec::room::RoomVec::pop" => {
+            let p0 = r.passing.params.first()?;
+            if p0.erased || p0.reg_count == 0 {
+                return None;
+            }
+            let Some(LinearShape::Direct(TypeKey::Container(cname, elem_key))) =
+                linear_shape_of(trial, linear_types, &p0.ty)
+            else {
+                return None;
+            };
+            let bag_key = TypeKey::Container(cname, elem_key.clone());
+            let bag_tag = tags.register_linear(bag_key);
+            let elem_tag = tags.register_linear(*elem_key);
+            let way_len = *r.passing.way_lens.first()?;
+            let bag_out_slot = way_len.checked_sub(p0.reg_count)?;
+            param_modes[p0.reg_start] = RParamMode::Forward { tag: bag_tag };
+            ways[0][bag_out_slot] = RReturnMode::Forwarded { param_reg: p0.reg_start };
+            way_meta[0][bag_out_slot] = ReturnSlotMeta::Linear {
+                tag: bag_tag,
+                parent_arg: None,
+                pin_arg: None,
+                forwarded_arg: Some(p0.reg_start),
+            };
+            Some(RoutineSigInfo {
+                param_modes,
+                ways,
+                way_meta,
+                container_op: Some(ContainerOp::PopOption {
+                    elem_tag,
+                    bag_out_slot,
+                    tag_slot: 0,
+                    payload_offset: 1,
+                    payload_on_true: true,
+                }),
+                non_trivial: true,
+            })
+        }
+        "std::memory::vec::room::RoomVec::drop_empty" => {
+            let p0 = r.passing.params.first()?;
+            if p0.erased || p0.reg_count == 0 {
+                return None;
+            }
+            let Some(LinearShape::Direct(TypeKey::Container(..))) =
+                linear_shape_of(trial, linear_types, &p0.ty)
+            else {
+                return None;
+            };
+            Some(RoutineSigInfo {
+                param_modes,
+                ways,
+                way_meta,
+                container_op: Some(ContainerOp::DropEmpty { bag_param: p0.reg_start }),
+                non_trivial: true,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Build the `RoutineSigInfo` for one loaded routine from its `PassingInfo` and optional elaborated `ResourceFnSummary`.
 fn build_routine_sig(
     trial: &mut Elaborated<'_>,
     arena: &mut k1_arena::Arena,
     linear_types: &BTreeSet<String>,
     r: &LoadedRoutine,
-    meta: Option<&AstFnMeta>,
+    meta: Option<&ResourceFnSummary>,
     tags: &mut TagTable,
-) -> (RoutineSigInfo, BTreeSet<String>) {
+) -> RoutineSigInfo {
+    if let Some(csig) = build_container_sig(trial, linear_types, r, tags) {
+        return csig;
+    }
     let mut param_modes = vec![RParamMode::Plain; r.passing.total_param_regs];
-    let mut touched_linears = BTreeSet::new();
 
-    // Map non-generic AST parameters to `PassingParam`s (1-to-1).
-    let non_gen: Vec<(usize, &AstParamMeta)> = meta
-        .map(|m| {
-            m.params
-                .iter()
-                .enumerate()
-                .filter(|(_, p)| !p.is_generic)
-                .collect()
-        })
-        .unwrap_or_default();
+    // Map non-generic elaborated `Form` parameters to `PassingParam`s (1-to-1).
+    let non_gen: Vec<NonGenParam<'_>> = meta.map(non_generic_params).unwrap_or_default();
     let aligned = meta.is_some() && non_gen.len() == r.passing.params.len();
 
     // Helper: find the SSA anchor register index for a named parameter.
@@ -1200,7 +1408,7 @@ fn build_routine_sig(
         if !aligned {
             return None;
         }
-        let pos = non_gen.iter().position(|(_, p)| p.name == name)?;
+        let pos = non_gen.iter().position(|p| p.name == name)?;
         let pp = r.passing.params.get(pos)?;
         (!pp.erased && pp.reg_count > 0).then_some(pp.reg_start)
     };
@@ -1215,21 +1423,18 @@ fn build_routine_sig(
             continue;
         }
         let anchor = pp.reg_start;
-        let ast_p = aligned.then(|| non_gen[pi].1);
+        let param_p = aligned.then(|| &non_gen[pi]);
         let rsig_mode = if aligned {
-            meta.and_then(|m| m.resource_sig.as_ref())
-                .and_then(|rs| rs.params.get(non_gen[pi].0))
+            meta.and_then(|m| m.resources.as_ref())
+                .and_then(|rs| rs.params.get(non_gen[pi].orig_idx))
                 .and_then(|x| x.as_ref())
         } else {
             None
         };
-        let is_mut = ast_p.is_some_and(|p| p.is_mut);
+        let is_mut = param_p.is_some_and(|p| p.is_mut);
 
         // Check linear parameter first.
         if let Some(shape) = linear_shape_of(trial, linear_types, &pp.ty) {
-            if let TypeKey::Nominal(s) = shape.inner_key() {
-                touched_linears.insert(s.clone());
-            }
             let tag = match &shape {
                 LinearShape::Direct(k) => tags.register_linear(k.clone()),
                 LinearShape::Option(k) => tags.register_option(k.clone()),
@@ -1296,8 +1501,8 @@ fn build_routine_sig(
         .collect();
 
     let has_mut = !mut_params.is_empty();
-    let ret_is_unit = meta.is_some_and(|m| m.ret_is_unit);
-    let rsig_ret = meta.and_then(|m| m.resource_sig.as_ref()).and_then(|rs| rs.ret.as_ref());
+    let ret_is_unit = meta.and_then(|m| m.lends.as_ref()).is_some_and(|l| !l.answers());
+    let rsig_ret = meta.and_then(|m| m.resources.as_ref()).and_then(|rs| rs.ret.as_ref());
     let lent_total: usize = mut_params.iter().map(|(_, pp, ..)| pp.reg_count).sum();
 
     // 1. Place `&mut` return slots at the suffix of Way 0 (exact match with `Lends::returned`).
@@ -1341,9 +1546,6 @@ fn build_routine_sig(
     if let Some(ans_ty) = extract_answer_type(trial, &r.passing.ret_ty, has_mut, no_answer)
         && let Some(shape) = linear_shape_of(trial, linear_types, &ans_ty)
     {
-        if let TypeKey::Nominal(s) = shape.inner_key() {
-            touched_linears.insert(s.clone());
-        }
         let inner_key = shape.inner_key().clone();
         let inner_tag = tags.register_linear(inner_key.clone());
 
@@ -1443,19 +1645,16 @@ fn build_routine_sig(
     let non_trivial = param_modes.iter().any(|m| !matches!(m, RParamMode::Plain))
         || ways.iter().any(|w| w.iter().any(|m| !matches!(m, RReturnMode::Plain)));
 
-    (
-        RoutineSigInfo {
-            routine_num: r.routine_num,
-            param_modes,
-            ways,
-            way_meta,
-            non_trivial,
-        },
-        touched_linears,
-    )
+    RoutineSigInfo {
+        param_modes,
+        ways,
+        way_meta,
+        container_op: None,
+        non_trivial,
+    }
 }
 
-// ## `Native::Code` walker computing `ResourceSpec` (`reg_bound`, `arg_origin`, `linear_join`, `op_at`, `branch_at`, `jump_at`)
+// ## `Native::Code` walker computing `ResourceSpec` (`reg_bound`, `arg_origin`, `linear_join`, `op_at`, `branch_at`, `jump_at`, `call_pre_at`, `call_post_at`)
 
 #[derive(Clone, Debug)]
 enum BranchUnpack {
@@ -1472,12 +1671,22 @@ struct KeptSumVal {
     on_false: BranchUnpack,
 }
 
+/// Tag bit returned by `RoomVec::pop<LinearT>`, triggering `Op::extract` on the `Some` branch arm.
+#[derive(Clone, Debug)]
+struct PendingExtract {
+    bag_reg: usize,
+    payload_reg: usize,
+    elem_tag: usize,
+    payload_on_true: bool,
+}
+
 #[derive(Clone, Debug)]
 enum RegState {
     Plain,
     Owner(OriginKind),
     Linear(ObVal),
     KeptSum(KeptSumVal),
+    PendingExtract(PendingExtract),
 }
 
 impl RegState {
@@ -1489,7 +1698,7 @@ impl RegState {
         match self {
             Self::Linear(ob) => Some(ob),
             Self::KeptSum(ks) => Some(&ks.sum_ob),
-            Self::Plain | Self::Owner(_) => None,
+            Self::Plain | Self::Owner(_) | Self::PendingExtract(_) => None,
         }
     }
 }
@@ -1684,6 +1893,12 @@ struct Walker<'a, 'b> {
     ops_at: BTreeMap<usize, OpVal>,
     branches_at: BTreeMap<usize, (OpVal, OpVal)>,
     jumps_at: BTreeMap<usize, OpVal>,
+    call_pre_at: BTreeMap<usize, OpVal>,
+    call_post_at: BTreeMap<(usize, usize), OpVal>,
+    /// Pre-seeded `(deps, pins)` for each `RoomVec::with_room<LinearT>` birth call ID (Pass 2).
+    bag_deps_hint: BTreeMap<usize, (Vec<OriginKind>, Vec<OriginKind>)>,
+    /// Discovered `(deps, pins)` accumulated from `RoomVec::push` sites during this walk.
+    discovered_bag_deps: BTreeMap<usize, (Vec<OriginKind>, Vec<OriginKind>)>,
 }
 
 impl<'a, 'b> Walker<'a, 'b> {
@@ -1770,11 +1985,7 @@ impl<'a, 'b> Walker<'a, 'b> {
                 .map(|(_, p)| p.iter().map(|(si, ob)| (*si, ob.tag)).collect())
                 .unwrap_or_default();
             let tag = self.tags.register_multi_sum(shape, false);
-            let sum_ob = ObVal {
-                tag,
-                deps: union_deps.to_vec(),
-                pins: union_pins.to_vec(),
-            };
+            let sum_ob = ObVal::mk(tag, union_deps.to_vec(), union_pins.to_vec());
             return Some(BranchUnpack::Nested(Box::new((
                 base + t,
                 KeptSumVal { sum_ob, on_true, on_false },
@@ -2057,10 +2268,34 @@ impl<'a, 'b> Walker<'a, 'b> {
                 let mut yes_bools = const_bools.clone();
                 let mut no_bools = const_bools.clone();
 
-                if let Some(RegState::KeptSum(ks)) = state.get(cond_reg).cloned() {
-                    let yes_op = unpack_branch_arm(cond_reg, ks.on_true, &mut yes_state);
-                    let no_op = unpack_branch_arm(cond_reg, ks.on_false, &mut no_state);
-                    self.branches_at.entry(id).or_insert((yes_op, no_op));
+                match state.get(cond_reg).cloned() {
+                    Some(RegState::KeptSum(ks)) => {
+                        let yes_op = unpack_branch_arm(cond_reg, ks.on_true, &mut yes_state);
+                        let no_op = unpack_branch_arm(cond_reg, ks.on_false, &mut no_state);
+                        self.branches_at.entry(id).or_insert((yes_op, no_op));
+                    }
+                    Some(RegState::PendingExtract(pe)) => {
+                        if cond_reg < yes_state.len() { yes_state[cond_reg] = RegState::Plain; }
+                        if cond_reg < no_state.len() { no_state[cond_reg] = RegState::Plain; }
+                        if let Some(RegState::Linear(bag_ob)) = state.get(pe.bag_reg) {
+                            let elem_ob = ObVal::mk(pe.elem_tag, bag_ob.deps.clone(), bag_ob.pins.clone());
+                            let extract_op = OpVal::Extract {
+                                bag: pe.bag_reg,
+                                dst: pe.payload_reg,
+                                elem_ob: elem_ob.clone(),
+                            };
+                            if pe.payload_on_true {
+                                ensure_len(&mut yes_state, pe.payload_reg + 1);
+                                yes_state[pe.payload_reg] = RegState::Linear(elem_ob);
+                                self.branches_at.entry(id).or_insert((extract_op, OpVal::Plain(cond_reg)));
+                            } else {
+                                ensure_len(&mut no_state, pe.payload_reg + 1);
+                                no_state[pe.payload_reg] = RegState::Linear(elem_ob);
+                                self.branches_at.entry(id).or_insert((OpVal::Plain(cond_reg), extract_op));
+                            }
+                        }
+                    }
+                    _ => {}
                 }
 
                 // Mirror `outline_code_at`'s constant-bit dead-branch elimination 1-to-1 so preorder
@@ -2197,6 +2432,7 @@ impl<'a, 'b> Walker<'a, 'b> {
                     .ok_or_else(|| io::Error::other("resource checker: invalid call routes"))?;
 
                 let callee_sig = self.sigs.get(&callee_num);
+                let container_op = callee_sig.and_then(|cs| cs.container_op);
 
                 // Record exact per-call owner origins `(call_id, reg) -> origin` so distinct calls
                 // reusing the same register across branches never collide.
@@ -2212,10 +2448,111 @@ impl<'a, 'b> Walker<'a, 'b> {
                     }
                 }
 
+                // Emit pre-call ghost container ops (`Op::absorb` on `RoomVec::push`, `Op::unpack` on `RoomVec::drop_empty`).
+                let mut pre_consumed_reg: Option<usize> = None;
+                match container_op {
+                    Some(ContainerOp::Push { bag_param, elem_param }) => {
+                        if let (Some(&bag_reg), Some(&elem_reg)) = (arg_regs.get(bag_param), arg_regs.get(elem_param)) {
+                            if let (Some(RegState::Linear(bag_ob)), Some(RegState::Linear(elem_ob))) =
+                                (state.get(bag_reg), state.get(elem_reg))
+                                && let Some(birth_id) = bag_ob.birth_call
+                            {
+                                let entry = self.discovered_bag_deps.entry(birth_id).or_default();
+                                for &d in &elem_ob.deps {
+                                    push_unique_origin(&mut entry.0, d);
+                                }
+                                for &p in &elem_ob.pins {
+                                    push_unique_origin(&mut entry.1, p);
+                                }
+                            }
+                            self.call_pre_at.entry(id).or_insert(OpVal::Absorb { bag: bag_reg, elem: elem_reg });
+                            pre_consumed_reg = Some(elem_reg);
+                        }
+                    }
+                    Some(ContainerOp::DropEmpty { bag_param }) => {
+                        if let Some(&bag_reg) = arg_regs.get(bag_param) {
+                            self.call_pre_at.entry(id).or_insert(OpVal::Unpack { src: bag_reg, dsts: vec![] });
+                            pre_consumed_reg = Some(bag_reg);
+                        }
+                    }
+                    _ => {}
+                }
+
                 // Compute forwarded states from current `state` before writing return slots.
                 for (w, (&lbl_idx, &way_arity)) in route_idxs.iter().zip(&callee_way_lens).enumerate() {
                     let label_pos = labels.len().checked_sub(1 + lbl_idx)
                         .ok_or_else(|| io::Error::other("resource checker: call route out of range"))?;
+                    let dst_base = match &labels[label_pos] {
+                        LabelEntry::Exit(_) => scope_size,
+                        LabelEntry::Block { base, .. } | LabelEntry::Loop { base, .. } => *base,
+                    };
+
+                    // Emit post-call ghost container ops (`Op::pack` on `with_room`, `Op::extract` on `pop_back`).
+                    let mut post_override: Option<(usize, RegState)> = None;
+                    if w == 0 {
+                        match container_op {
+                            Some(ContainerOp::New { bag_tag }) => {
+                                let (extra_deps, extra_pins) = self
+                                    .bag_deps_hint
+                                    .get(&id)
+                                    .cloned()
+                                    .unwrap_or_default();
+                                self.call_post_at.entry((id, 0)).or_insert(OpVal::Pack {
+                                    dst: dst_base,
+                                    srcs: vec![],
+                                    tag: bag_tag,
+                                    extra_deps: extra_deps.clone(),
+                                    extra_pins: extra_pins.clone(),
+                                });
+                                post_override = Some((
+                                    0,
+                                    RegState::Linear(ObVal {
+                                        tag: bag_tag,
+                                        deps: extra_deps,
+                                        pins: extra_pins,
+                                        birth_call: Some(id),
+                                    }),
+                                ));
+                            }
+                            Some(ContainerOp::PopBack {
+                                bag_param,
+                                elem_tag,
+                                bag_out_slot,
+                                elem_out_slot,
+                            }) => {
+                                if let Some(&bag_reg) = arg_regs.get(bag_param)
+                                    && let Some(RegState::Linear(bag_ob)) = state.get(bag_reg)
+                                {
+                                    let elem_ob = ObVal::mk(elem_tag, bag_ob.deps.clone(), bag_ob.pins.clone());
+                                    self.call_post_at.entry((id, 0)).or_insert(OpVal::Extract {
+                                        bag: dst_base + bag_out_slot,
+                                        dst: dst_base + elem_out_slot,
+                                        elem_ob: elem_ob.clone(),
+                                    });
+                                    post_override = Some((elem_out_slot, RegState::Linear(elem_ob)));
+                                }
+                            }
+                            Some(ContainerOp::PopOption {
+                                elem_tag,
+                                bag_out_slot,
+                                tag_slot,
+                                payload_offset,
+                                payload_on_true,
+                            }) => {
+                                post_override = Some((
+                                    tag_slot,
+                                    RegState::PendingExtract(PendingExtract {
+                                        bag_reg: dst_base + bag_out_slot,
+                                        payload_reg: dst_base + tag_slot + payload_offset,
+                                        elem_tag,
+                                        payload_on_true,
+                                    }),
+                                ));
+                            }
+                            _ => {}
+                        }
+                    }
+
                     match labels[label_pos].clone() {
                         LabelEntry::Exit(_) => {
                             self.max_reg = self.max_reg.max(scope_size + way_arity);
@@ -2224,6 +2561,9 @@ impl<'a, 'b> Walker<'a, 'b> {
                             self.max_reg = self.max_reg.max(base + way_arity);
                             let mut post = state.clone();
                             post.truncate(base);
+                            if let Some(r) = pre_consumed_reg && r < post.len() {
+                                post[r] = RegState::Plain;
+                            }
                             if let Some(csig) = callee_sig {
                                 for (ai, mode) in csig.param_modes.iter().enumerate() {
                                     if matches!(
@@ -2242,12 +2582,16 @@ impl<'a, 'b> Walker<'a, 'b> {
                             if let LabelEntry::Block { joined, has_call_entry, exit_state, .. } = &mut labels[label_pos] {
                                 *has_call_entry = true;
                                 for (i, slot) in joined.iter_mut().enumerate().take(arity.min(way_arity)) {
-                                    let slot_st = callee_sig
-                                        .and_then(|cs| cs.way_meta.get(w))
-                                        .and_then(|wm| wm.get(i))
-                                        .map_or(RegState::Plain, |rm| {
-                                            eval_return_slot(rm, &arg_regs, state, base + i)
-                                        });
+                                    let slot_st = if let Some((oi, ref ost)) = post_override && i == oi {
+                                        ost.clone()
+                                    } else {
+                                        callee_sig
+                                            .and_then(|cs| cs.way_meta.get(w))
+                                            .and_then(|wm| wm.get(i))
+                                            .map_or(RegState::Plain, |rm| {
+                                                eval_return_slot(rm, &arg_regs, state, base + i)
+                                            })
+                                    };
                                     merge_joined_slot(slot, slot_st);
                                 }
                                 if exit_state.is_none() {
@@ -2312,11 +2656,7 @@ fn eval_return_slot(
             } else {
                 instantiate_ob(*sum_tag, *parent_arg, *pin_arg, arg_regs, state)
             };
-            let inner_ob = ObVal {
-                tag: *inner_tag,
-                deps: sum_ob.deps.clone(),
-                pins: sum_ob.pins.clone(),
-            };
+            let inner_ob = ObVal::mk(*inner_tag, sum_ob.deps.clone(), sum_ob.pins.clone());
             let pays = BranchUnpack::Payloads(vec![(dst_reg + payload_offset, inner_ob)]);
             let empty = BranchUnpack::Payloads(vec![]);
             let (on_true, on_false) = if *payload_on_true { (pays, empty) } else { (empty, pays) };
@@ -2334,12 +2674,12 @@ fn instantiate_ob(
 ) -> ObVal {
     if let Some(p) = parent_arg {
         let orig = arg_regs.get(p).map_or(OriginKind::Reg(p), |&r| Walker::resolve_origin(state, r));
-        ObVal { tag, deps: vec![orig], pins: vec![] }
+        ObVal::mk(tag, vec![orig], vec![])
     } else if let Some(t) = pin_arg {
         let orig = arg_regs.get(t).map_or(OriginKind::Reg(t), |&r| Walker::resolve_origin(state, r));
-        ObVal { tag, deps: vec![orig], pins: vec![orig] }
+        ObVal::mk(tag, vec![orig], vec![orig])
     } else {
-        ObVal { tag, deps: vec![], pins: vec![] }
+        ObVal::mk(tag, vec![], vec![])
     }
 }
 
@@ -2354,10 +2694,16 @@ fn expected_deps_pins(parent_arg: Option<usize>, pin_arg: Option<usize>) -> (Vec
 }
 
 fn merge_joined_slot(slot: &mut Option<RegState>, incoming: RegState) {
-    match (&slot, &incoming) {
+    match (slot.as_mut(), &incoming) {
         (None, _) => *slot = Some(incoming),
-        (Some(RegState::Plain), RegState::Owner(_) | RegState::Linear(_) | RegState::KeptSum(_)) => {
+        (
+            Some(RegState::Plain),
+            RegState::Owner(_) | RegState::Linear(_) | RegState::KeptSum(_) | RegState::PendingExtract(_),
+        ) => {
             *slot = Some(incoming);
+        }
+        (Some(RegState::Linear(existing)), RegState::Linear(inc)) if existing.birth_call.is_none() => {
+            existing.birth_call = inc.birth_call;
         }
         _ => {}
     }
@@ -2378,61 +2724,84 @@ fn build_resource_spec(
     code_expr: &Expr,
 ) -> io::Result<BuiltSpec> {
     let nparams = sig.param_modes.len();
-    let mut init_state = vec![RegState::Plain; nparams];
+    let mut base_init_state = vec![RegState::Plain; nparams];
     for (i, mode) in sig.param_modes.iter().enumerate() {
-        init_state[i] = match mode {
+        base_init_state[i] = match mode {
             RParamMode::Plain => RegState::Plain,
             RParamMode::Borrow { .. } => RegState::Owner(OriginKind::Reg(i)),
-            RParamMode::Consume { tag } => RegState::Linear(ObVal { tag: *tag, deps: vec![], pins: vec![] }),
+            RParamMode::Consume { tag } => RegState::Linear(ObVal::mk(*tag, vec![], vec![])),
             RParamMode::MergeInto { parent_reg, tag } => {
-                RegState::Linear(ObVal { tag: *tag, deps: vec![OriginKind::Reg(*parent_reg)], pins: vec![] })
+                RegState::Linear(ObVal::mk(*tag, vec![OriginKind::Reg(*parent_reg)], vec![]))
             }
             RParamMode::Unpin { tag } => {
-                RegState::Linear(ObVal {
-                    tag: *tag,
-                    deps: vec![OriginKind::Forwarded(i)],
-                    pins: vec![OriginKind::Forwarded(i)],
-                })
+                RegState::Linear(ObVal::mk(*tag, vec![OriginKind::Forwarded(i)], vec![OriginKind::Forwarded(i)]))
             }
             RParamMode::Forward { tag } => {
-                RegState::Linear(ObVal { tag: *tag, deps: vec![OriginKind::Forwarded(i)], pins: vec![] })
+                RegState::Linear(ObVal::mk(*tag, vec![OriginKind::Forwarded(i)], vec![]))
             }
         };
     }
 
-    // Labels stack has exit ways at bottom: way `outs.len() - 1` at index 0, ..., way `0` at index `outs.len() - 1`,
-    // so `in_index = 0` corresponds to `labels.last()` (way 0)!
-    let mut labels: Vec<LabelEntry> = (0..sig.ways.len()).rev().map(LabelEntry::Exit).collect();
-    let mut direct_bits = HashMap::default();
-    let mut const_bools = HashMap::default();
-    let mut walker = Walker {
-        trial,
-        arena: trial.module().arena().copy(),
-        sig: &sig,
-        sigs,
-        tags,
-        next_id: 0,
-        max_reg: nparams,
-        arg_origins: BTreeMap::new(),
-        linear_joins: BTreeMap::new(),
-        ops_at: BTreeMap::new(),
-        branches_at: BTreeMap::new(),
-        jumps_at: BTreeMap::new(),
-    };
-    walker.walk(code_expr, nparams, &mut init_state, &mut direct_bits, &mut const_bools, &mut labels)?;
-    let Walker { max_reg, arg_origins, linear_joins, ops_at, branches_at, jumps_at, .. } = walker;
+    // Run up to 2 passes so any `RoomVec::new<LinearT>` (`with_room`) learns its element
+    // parent/pin origins from downstream `RoomVec::push` sites and seeds `Op::pack` cleanly.
+    let mut bag_deps_hint: BTreeMap<usize, (Vec<OriginKind>, Vec<OriginKind>)> = BTreeMap::new();
+    for pass in 0..2 {
+        let mut init_state = base_init_state.clone();
+        // Labels stack has exit ways at bottom: way `outs.len() - 1` at index 0, ..., way `0` at index `outs.len() - 1`,
+        // so `in_index = 0` corresponds to `labels.last()` (way 0)!
+        let mut labels: Vec<LabelEntry> = (0..sig.ways.len()).rev().map(LabelEntry::Exit).collect();
+        let mut direct_bits = HashMap::default();
+        let mut const_bools = HashMap::default();
+        let mut walker = Walker {
+            trial,
+            arena: trial.module().arena().copy(),
+            sig: &sig,
+            sigs,
+            tags,
+            next_id: 0,
+            max_reg: nparams,
+            arg_origins: BTreeMap::new(),
+            linear_joins: BTreeMap::new(),
+            ops_at: BTreeMap::new(),
+            branches_at: BTreeMap::new(),
+            jumps_at: BTreeMap::new(),
+            call_pre_at: BTreeMap::new(),
+            call_post_at: BTreeMap::new(),
+            bag_deps_hint: bag_deps_hint.clone(),
+            discovered_bag_deps: BTreeMap::new(),
+        };
+        walker.walk(code_expr, nparams, &mut init_state, &mut direct_bits, &mut const_bools, &mut labels)?;
+        if pass == 0 && !walker.discovered_bag_deps.is_empty() && walker.discovered_bag_deps != bag_deps_hint {
+            bag_deps_hint = walker.discovered_bag_deps;
+            continue;
+        }
+        let Walker {
+            max_reg,
+            arg_origins,
+            linear_joins,
+            ops_at,
+            branches_at,
+            jumps_at,
+            call_pre_at,
+            call_post_at,
+            ..
+        } = walker;
 
-    Ok(BuiltSpec {
-        display_name: r.display_name.clone(),
-        part_expr: r.part_expr.clone(),
-        sig,
-        reg_bound: max_reg,
-        arg_origins,
-        linear_joins,
-        ops_at,
-        branches_at,
-        jumps_at,
-    })
+        return Ok(BuiltSpec {
+            display_name: r.display_name.clone(),
+            part_expr: r.part_expr.clone(),
+            sig,
+            reg_bound: max_reg,
+            arg_origins,
+            linear_joins,
+            ops_at,
+            branches_at,
+            jumps_at,
+            call_pre_at,
+            call_post_at,
+        });
+    }
+    unreachable!("2-pass loop always returns on pass 1")
 }
 
 // ## Heather syntax rendering for `Signature` and `ResourceSpec`
@@ -2539,8 +2908,28 @@ fn write_resource_spec(spec: &BuiltSpec) -> String {
             .collect();
         format!("Native::Resource::Bridge::op_of([{}])", items.join(", "))
     };
+    let call_pre_s = if spec.call_pre_at.is_empty() {
+        "λ _ => None".to_owned()
+    } else {
+        let items: Vec<String> = spec
+            .call_pre_at
+            .iter()
+            .map(|(id, op)| format!("({id}, {})", op.written()))
+            .collect();
+        format!("Native::Resource::Bridge::op_of([{}])", items.join(", "))
+    };
+    let call_post_s = if spec.call_post_at.is_empty() {
+        "λ _ _ => None".to_owned()
+    } else {
+        let items: Vec<String> = spec
+            .call_post_at
+            .iter()
+            .map(|((id, w), op)| format!("(({id}, {w}), {})", op.written()))
+            .collect();
+        format!("Native::Resource::Bridge::call_post_of([{}])", items.join(", "))
+    };
     format!(
-        "Native::Resource::Bridge::ResourceSpec::mk({sig_s}, 0, {}, {op_s}, {origin_s}, {join_s}, {branch_s}, {jump_s})",
+        "Native::Resource::Bridge::ResourceSpec::mk({sig_s}, 0, {}, {op_s}, {origin_s}, {join_s}, {branch_s}, {jump_s}, {call_pre_s}, {call_post_s})",
         spec.reg_bound,
     )
 }

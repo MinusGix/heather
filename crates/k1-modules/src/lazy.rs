@@ -229,7 +229,8 @@ impl Needs {
         let operators = tokens.iter().copied().filter(known).map(str::to_owned).collect();
         let declared = tokens.iter().flat_map(|token| Module::declared_rows(token)).filter(known).collect();
         // `read` takes whatever is registered for native code, `extern C fn`s, and no `spec fn`.
-        if reads { tables.extend(["native", "rule", "spec", "extern_c"]); }
+        if reads { tables.extend(["native", "rule", "spec", "extern_c", "resource_primitive"]); }
+        if !view.table("resource_primitive").is_empty() { tables.insert("resource_primitive"); }
         if signs { tables.insert("positivity"); }
         if ["rw", ":rw", ":rw_in"].iter().any(|name| uses(name)) {
             tables.insert("rw");
@@ -395,7 +396,7 @@ impl<'a> Index<'a> {
         let mut tactics = HashMap::<_, Vec<_>>::default();
         let mut rules = HashMap::<_, Vec<_>>::default();
         for row in view.table("tactic").iter().chain(view.table("GrindRule"))
-            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("rule")).chain(view.table("spec")).chain(view.table("extern_c")).chain(view.table("omega"))
+            .chain(view.table("grind").iter().filter(|r| r.grind_rule().is_some())).chain(view.table("native")).chain(view.table("rule")).chain(view.table("spec")).chain(view.table("resource_primitive")).chain(view.table("extern_c")).chain(view.table("omega"))
             .chain(LAWS.iter().flat_map(|t| view.table(t))) {
             let target = if let Some((_, name)) = row.tactic() {
                 tactics.entry(name.rsplit("::").next().unwrap()).or_default().push(row);
@@ -407,7 +408,7 @@ impl<'a> Index<'a> {
                 name
             } else if let Some((name, _)) = row.extern_c() {
                 name
-            } else if matches!(&*row.table, "native" | "rule" | "spec") {
+            } else if matches!(&*row.table, "native" | "rule" | "spec" | "resource_primitive") {
                 row.head.as_str()
             } else if let Some((_, name)) = row.fact() {
                 name
@@ -1082,7 +1083,115 @@ impl Statements<'_> {
     }
 }
 
+/// Elaborated linear-resource and Option B metadata across all modules visible to a [`Client`].
+/// Read directly from checked `Unit.forms` and `RegistryView` without re-parsing source ASTs.
+#[derive(Clone, Debug, Default)]
+pub struct ResourceSummary {
+    /// Canonical paths (`module::path::Name`) of every `linear` nominal family.
+    pub linear_types: BTreeSet<String>,
+    /// Canonical paths of every function explicitly registered via `register resource_primitive`.
+    pub primitives: BTreeSet<String>,
+    /// Canonical path -> elaborated function metadata (`module`, `params`, `generic`, `lends`, `resources`).
+    pub fns: BTreeMap<String, ResourceFnSummary>,
+}
+
+/// Elaborated parameter/lending/resource metadata for one function in [`ResourceSummary`].
+#[derive(Clone, Debug)]
+pub struct ResourceFnSummary {
+    pub slot_id: u32,
+    pub module: String,
+    pub params: Vec<(s::Mode, String)>,
+    pub generic: usize,
+    pub lends: Option<Lends>,
+    pub resources: Option<ResourceSig>,
+}
+
+impl ResourceSummary {
+    pub fn is_empty(&self) -> bool {
+        self.linear_types.is_empty()
+            && self.primitives.is_empty()
+            && !self.fns.values().any(|f| f.resources.is_some())
+    }
+}
+
 impl Client<'_> {
+    /// Collect all `linear` nominal types, `register resource_primitive` entries, and elaborated
+    /// function `Form` metadata (`params`, `generic`, `lends`, `resources`) across all dependencies.
+    pub fn resource_summary(&self) -> ResourceSummary {
+        let mut out = ResourceSummary::default();
+        for row in self.index.view.table("resource_primitive") {
+            if let Some(sym) = self.index.slots.get(row.decl_id as usize) {
+                out.primitives.insert(format!("{}::{}", sym.module, sym.name));
+            }
+        }
+        let mut i = 0usize;
+        while i < self.index.rows.len() {
+            let r = self.index.rows[i];
+            let next_i = (r.first + r.width).max(i + 1);
+            let dep = &self.index.deps[r.part];
+            let module = self.index.slots[r.first].module.to_owned();
+            match dep.unit.forms.get(&r.root) {
+                Some(Shape::Block(bf)) => {
+                    for mname in bf.linear_members() {
+                        out.linear_types.insert(format!("{module}::{mname}"));
+                    }
+                }
+                Some(Shape::Terms(form, kind)) => {
+                    let non_lifted: Vec<usize> = (r.first..r.first + r.width)
+                        .filter(|&slot_idx| !self.index.slots[slot_idx].is_lifted())
+                        .collect();
+                    let main_idx = match kind {
+                        TermsKind::Plain => non_lifted.last().copied(),
+                        TermsKind::Opaque | TermsKind::ExternLen => {
+                            non_lifted.len().checked_sub(2).map(|k| non_lifted[k])
+                        }
+                        TermsKind::Measured => {
+                            non_lifted.len().checked_sub(3).map(|k| non_lifted[k])
+                        }
+                    };
+                    if let Some(slot_idx) = main_idx {
+                        let sym = &self.index.slots[slot_idx];
+                        let full = format!("{}::{}", sym.module, sym.name);
+                        out.fns.insert(
+                            full,
+                            ResourceFnSummary {
+                                slot_id: slot_idx as u32,
+                                module,
+                                params: form.params.clone(),
+                                generic: form.generic,
+                                lends: form.lends.clone(),
+                                resources: form.resources.clone(),
+                            },
+                        );
+                    }
+                }
+                Some(Shape::Together(forms)) => {
+                    let non_lifted: Vec<usize> = (r.first..r.first + r.width)
+                        .filter(|&slot_idx| !self.index.slots[slot_idx].is_lifted())
+                        .collect();
+                    for (&slot_idx, form) in non_lifted.iter().zip(forms) {
+                        let sym = &self.index.slots[slot_idx];
+                        let full = format!("{}::{}", sym.module, sym.name);
+                        out.fns.insert(
+                            full,
+                            ResourceFnSummary {
+                                slot_id: slot_idx as u32,
+                                module: sym.module.to_owned(),
+                                params: form.params.clone(),
+                                generic: form.generic,
+                                lends: form.lends.clone(),
+                                resources: form.resources.clone(),
+                            },
+                        );
+                    }
+                }
+                None => {}
+            }
+            i = next_i;
+        }
+        out
+    }
+
     /// Elaborate an edit against the pinned imports. Returns the number of
     /// imported slots in the checking arena. No segment is published.
     pub fn check(&self, source: &str) -> Result<usize> {
@@ -1101,7 +1210,7 @@ impl Client<'_> {
     /// and `extern C fn` declarations even when `source` does not invoke `by read`.
     pub fn elaborate_native(&self, source: &str) -> Result<Elaborated<'_>> {
         let unit = self.unit(source)?;
-        let (out, module) = self.compile_with(&unit, &["native", "spec", "extern_c"])?;
+        let (out, module) = self.compile_with(&unit, &["native", "spec", "extern_c", "resource_primitive"])?;
         self.elaborated(&unit, out, module)
     }
 

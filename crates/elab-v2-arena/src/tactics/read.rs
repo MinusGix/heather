@@ -380,6 +380,39 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         Ok(Some(ty))
     }
 
+    /// Whether `item` is a 1-computational-field `eta` struct (not itself a primitive machine or
+    /// lent type) whose sole runtime part is a single `Ty::Word(w)`, returning `(w, λ v: item => proj(v))`.
+    pub(super) fn word_struct(&mut self, item: Local) -> Result<Option<(Width, Local)>> {
+        if !self.blocks { return Ok(None) }
+        let item = self.t.whnf(item)?;
+        if self.machine(item)?.is_some() || self.lent(item)?.is_some() || self.choices(item)?.is_some() {
+            return Ok(None)
+        }
+        let dummy = self.t.put(N::Triv(0))?;
+        if self.fields(item, dummy)?.is_none() || self.lost(item)?.is_some() {
+            return Ok(None)
+        }
+        self.t.ctx.push(item);
+        let v = self.t.var(0)?;
+        let item_s = self.t.shift(item, 1)?;
+        let parts = self.parts(item_s, v)?;
+        if let [(proj_body, Ty::Word(w))] = parts.as_slice() {
+            let proj = self.t.leave(*proj_body)?;
+            Ok(Some((*w, proj)))
+        } else {
+            self.t.ctx.pop();
+            Ok(None)
+        }
+    }
+
+    /// Whether `ty` is `List<Option<item>>` where `item` is a 1-word `eta` struct.
+    pub(super) fn word_block_item(&mut self, ty: Local) -> Result<Option<(Local, Width, Local)>> {
+        if !self.blocks || self.t.optional("unwrap_block").is_none() { return Ok(None) }
+        let Some(item) = self.places(ty)? else { return Ok(None) };
+        let Some((w, proj)) = self.word_struct(item)? else { return Ok(None) };
+        Ok(Some((item, w, proj)))
+    }
+
     fn width(&mut self, n: Local) -> Result<Option<Width>> {
         let n = self.t.whnf(n)?;
         let n = self.literal(n)?;
@@ -464,6 +497,11 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     /// The parts of a value that are there at run time.
     fn parts(&mut self, ty: Local, x: Local) -> Result<Vec<(Local, Ty)>> {
         if let Some(t) = self.machine(ty)? { return Ok(vec![(x, t)]) }
+        if let Some((item, w, proj)) = self.word_block_item(ty)? {
+            let width = self.t.width(w)?;
+            let unwrapped = self.t.call("unwrap_block", &[item, width, proj, x])?;
+            return Ok(vec![(unwrapped, Ty::Block(w))])
+        }
         if let Some(kept) = self.kept(ty)? { return self.kept_parts(&kept, x) }
         let mut out = vec![];
         // The thing comes first, and its type doesn't say which one it is.
@@ -487,7 +525,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     /// The first part of a type that may say something at run time. With `held`,
     /// parts that a register or buffer holds don't count.
     fn speaks(&mut self, ty: Local, held: bool) -> Result<Option<Local>> {
-        if self.machine(ty)?.is_some() || self.lent(ty)?.is_some() { return Ok(if held { None } else { Some(ty) }) }
+        if self.machine(ty)?.is_some() || self.lent(ty)?.is_some() || self.word_block_item(ty)?.is_some() {
+            return Ok(if held { None } else { Some(ty) })
+        }
         // An order between words or other numbers comes down to one of `Nat`.
         let orders: Vec<u32> = self.t.el.orders();
         let ty = self.t.el.a.expose(self.t.el.module, ty, &|id| orders.contains(&id), self.t.d)?;
@@ -595,15 +635,20 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
 
     /// Whether `x` is a variable or a field of a field … of one.
     fn is_path(&self, mut x: Local) -> bool {
+        let unwrap_id = self.t.el.module.known("native::slots::Native::unwrap_block");
         loop {
             x = match self.t.el.a.get(x) {
                 N::Var(_) => return true,
                 N::Fst(y) | N::Snd(y) => y,
                 N::App(_, y) => {
                     let (N::Global(id, _), args) = self.t.el.a.head_args(x) else { return false };
-                    let Some(&(of, _)) = self.t.el.module.observations.get(&id) else { return false };
-                    if args.len() != self.t.el.module.modes.get(&of).map_or(0, Vec::len) + 1 { return false }
-                    y
+                    if Some(id) == unwrap_id && args.len() == 4 {
+                        args[3]
+                    } else {
+                        let Some(&(of, _)) = self.t.el.module.observations.get(&id) else { return false };
+                        if args.len() != self.t.el.module.modes.get(&of).map_or(0, Vec::len) + 1 { return false }
+                        y
+                    }
                 }
                 _ => return false,
             };
@@ -615,6 +660,14 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let key = self.key(x)?;
         let held = Held { term: key, at: at.to_vec() };
         self.note(key, held.clone());
+        if let Some((item, w, proj)) = self.word_block_item(ty)? {
+            let x_held = self.held(key)?;
+            let width = self.t.width(w)?;
+            let unwrapped = self.t.call("unwrap_block", &[item, width, proj, x_held])?;
+            let ukey = self.key(unwrapped)?;
+            self.note(ukey, Held { term: ukey, at: at.to_vec() });
+            return Ok(held);
+        }
         if self.machine(ty)?.is_none() {
             // Its fields are looked up as fields of what it is held as.
             let x = self.held(key)?;
@@ -671,6 +724,15 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let x = self.t.whole(e)?;
         let key = self.key(x)?;
         if let Some(held) = self.at_hand(&key) { return Ok(held) }
+        if let Some((item, w, proj)) = self.word_block_item(ty)? {
+            let width = self.t.width(w)?;
+            let unwrapped = self.t.call("unwrap_block", &[item, width, proj, x])?;
+            let block_ty = self.t.val(Ty::Block(w))?;
+            let held = self.value(&self.t.exp(unwrapped), block_ty, line)?;
+            let out = self.hold(x, ty, &held.at)?;
+            self.note(key, out.clone());
+            return Ok(out);
+        }
         let held = self.in_order(key, ty, line, |me, line| {
             let view = me.view(e.clone(), line)?;
             me.value_of(view, ty, line)
@@ -822,6 +884,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                     if self.t.el.module.resource_sigs.contains_key(&id) {
                         return true;
                     }
+                    if self.natives[&id].iter().any(|e| e.given.iter().any(|&g| self.local_mentions_linear(g))) {
+                        return true;
+                    }
                     let mut cur_ty = self.t.el.module.db.borrow().decl_type(id).ok();
                     while let Some(t) = cur_ty {
                         let pi_parts = {
@@ -838,6 +903,21 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                         cur_ty = Some(body);
                     }
                 }
+            }
+            let _ = self.t.el.a.get(cur).map(|y, _| { stack.push(y); Ok(y) });
+        }
+        false
+    }
+
+    fn local_mentions_linear(&self, root: Local) -> bool {
+        let mut stack = vec![root];
+        let mut seen = HashSet::default();
+        while let Some(cur) = stack.pop() {
+            if !seen.insert(cur) { continue }
+            if let N::Global(id, _) = self.t.el.a.get(cur)
+                && self.t.el.module.families.get(&id).is_some_and(|f| f.linear)
+            {
+                return true;
             }
             let _ = self.t.el.a.get(cur).map(|y, _| { stack.push(y); Ok(y) });
         }
@@ -912,7 +992,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     /// such as the functions of an instance, or a block of memory.
     fn known_parts(&mut self, ty: Local, x: Local) -> Result<Option<Vec<(Local, Ty)>>> {
         if let Some(t) = self.machine(ty)? { return Ok(matches!(t, Ty::Bit | Ty::Word(_) | Ty::Buffer(_)).then(|| vec![(x, t)])) }
-        if self.kept(ty)?.is_some() || self.lent(ty)?.is_some() { return Ok(None) }
+        if self.word_block_item(ty)?.is_some() || self.kept(ty)?.is_some() || self.lent(ty)?.is_some() { return Ok(None) }
         let ty = self.t.whnf(ty)?;
         if matches!(self.t.el.a.get(ty), N::Pi(..)) && self.speaks(ty, false)?.is_some() { return Ok(None) }
         let mut out = vec![];
@@ -1049,6 +1129,14 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             View::Opaque(x) => {
                 if !self.runs(ty)? {
                     return Ok(Held { term: self.key(x)?, at: vec![] })
+                }
+                if self.blocks
+                    && let Some((w, proj)) = self.word_struct(ty)?
+                    && let Some(rewritten) = self.try_unwrap_slot_get_value(x, w, proj)?
+                {
+                    let word_ty = self.t.val(Ty::Word(w))?;
+                    let held = self.value(&self.t.exp(rewritten), word_ty, line)?;
+                    return self.hold(x, ty, &held.at);
                 }
                 let key = self.key(x)?;
                 let bare = self.bare(key);

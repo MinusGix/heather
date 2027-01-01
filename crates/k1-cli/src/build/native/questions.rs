@@ -44,10 +44,14 @@ pub(super) struct Questions {
     pub(super) has_memory: Cell<bool>,
     /// Whether `main` can be a routine that the start of the program calls. A list of arguments can't be passed.
     pub(super) main_fits: Cell<bool>,
-    /// Linear nominal types and Option B resource signatures discovered in user/library sources.
-    pub(super) resource_info: resources::Discovery,
+    /// Whether any splittable module may contain linear types or Option B annotations (hint to load `native::resource::asked`).
+    pub(super) has_resources: bool,
+    /// Reachable base function paths pinned as linear-resource / Option B call boundaries (from `Client::resource_summary`).
+    pub(super) resource_boundaries: RefCell<HashSet<String>>,
     /// Kernel-checked `Native::Resource::Bridge` proof declarations spliced into `proof.hthr`.
     pub(super) resource_proof: RefCell<String>,
+    /// Resource-verification summary for `--contract` and `--note` when resources were checked.
+    pub(super) resource_doc: RefCell<Option<resources::ResourceContractDoc>>,
 }
 
 /// Whether a module can be named in an `import`. A file called `by` or `a b` can't.
@@ -324,7 +328,7 @@ impl Questions {
             let refs: Vec<&Path> = all_entries.iter().map(PathBuf::as_path).collect();
             files = files::discover_all(&refs, roots.clone())?;
         }
-        let has_resources = !resources::discover(&files).is_empty();
+        let has_resources = resources::has_resources_hint(&files);
         if has_resources && !more_list.contains(&RESOURCE) {
             let resource_path = locate_mod(RESOURCE)?;
             more_list.push(RESOURCE);
@@ -356,7 +360,6 @@ impl Questions {
         let exports_full: Vec<String> = modules.iter().zip(exports).map(|(module, e)| format!("{module}::{}", e.name)).collect();
         let externs = resolve_externs(&files, &exports_full, extern_specs)?;
         let extern_c_decls = discover_extern_cs(&files);
-        let resource_info = if has_resources { resources::discover(&files) } else { resources::Discovery::default() };
         let compiler: Vec<_> = LIBRARY.iter().chain(&more_list).map(|m| m.join("::")).collect();
         let mut base_imports = compiler.clone();
         for (_, name) in own_names { if !base_imports.contains(&name) { base_imports.push(name) } }
@@ -375,7 +378,13 @@ impl Questions {
         let guards = more_list.contains(&OBJECT[0]);
         let has_extern_c = allow_extern_c && !extern_c_decls.is_empty();
         let head = attach_choice(&mut files, &base_imports, guards, has_extern_c, choice);
-        Ok(Self { files, base_count, base_imports, guards, allow_extern_c, extern_c_decls, extern_c_callers: RefCell::default(), modules, unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports: exports_full, externs, choice: choice.clone(), has_memory: Cell::new(false), main_fits: Cell::new(false), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default(), resource_info, resource_proof: RefCell::default() })
+        Ok(Self { files, base_count, base_imports, guards, allow_extern_c, extern_c_decls, extern_c_callers: RefCell::default(), modules, unnamed, head, natives: RefCell::default(), rules: rules(without), compiler, exports: exports_full, externs, choice: choice.clone(), has_memory: Cell::new(false), main_fits: Cell::new(false), opened: Cell::new(false), stuck: RefCell::new(None), given: RefCell::default(), has_resources, resource_boundaries: RefCell::default(), resource_proof: RefCell::default(), resource_doc: RefCell::default() })
+    }
+
+    /// Whether `path` was discovered as a linear-resource / Option B call boundary.
+    pub(super) fn is_resource_boundary(&self, path: &str) -> bool {
+        let boundaries = self.resource_boundaries.borrow();
+        !boundaries.is_empty() && (boundaries.contains(path) || boundaries.contains(resources::base_fn_path(path)))
     }
 
     /// Build a copy with a different routine choice without re-reading base files from disk.
@@ -405,8 +414,10 @@ impl Questions {
             opened: Cell::new(false),
             stuck: RefCell::new(None),
             given: RefCell::default(),
-            resource_info: self.resource_info.clone(),
+            has_resources: self.has_resources,
+            resource_boundaries: RefCell::new(self.resource_boundaries.borrow().clone()),
             resource_proof: RefCell::default(),
+            resource_doc: RefCell::default(),
         }
     }
 

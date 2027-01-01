@@ -39,6 +39,11 @@ const PLACES: Listed = &[
     ("native::lanes_forms", &["Form::lanes::made", "Form::answers::made", "Form::answers::all"]),
 ];
 
+/// Optional `native::slots` helpers for 1-word-struct `Slots<A, n>` lowering.
+const SLOTS_UNWRAP: Listed = &[
+    ("native::slots", &["unwrap_block", "unwrap_slot_get"]),
+];
+
 /// The names for a goal `Guard(…)` or `GuardOn(…)`. Without them there is no such goal.
 const GUARD: Listed = &[
     ("native::guard", &["GuardCode", "GuardCode::mk", "GuardCodeOn", "GuardCodeOn::mk", "all_yes", "first_yes", "later_yes", "not_yes"]),
@@ -58,7 +63,7 @@ fn full(module: &str, name: &str) -> String {
 
 impl crate::Module {
     /// The names that `read` looks up in any use, to load them from the start.
-    pub fn read_names() -> impl Iterator<Item = String> { names(PLACES).chain(names(GUARD)).chain(BASICS.iter().map(|&name| name.to_owned())) }
+    pub fn read_names() -> impl Iterator<Item = String> { names(PLACES).chain(names(SLOTS_UNWRAP)).chain(names(GUARD)).chain(BASICS.iter().map(|&name| name.to_owned())) }
 }
 
 /// Library names by the module that declares them.
@@ -165,8 +170,9 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
     pub fn new(el: &'e mut Elab<'a, 'b>, d: usize) -> Result<Self> {
         let mut t = Self { el, d, ctx: vec![], parameters: (0, 0), names: vec![], nodes: HashMap::default(), copies: HashMap::default(), shifts: HashMap::default(), weights: HashMap::default(),
             innermost: HashMap::default(), bares: HashMap::default(), lowered: HashMap::default(), terms: HashMap::default(), kept: vec![], dropped: HashMap::default(), globals: HashMap::default(), lists: HashMap::default(), rows: HashMap::default() };
-        // A file may do without the module of `Guard`, and then has no such goal.
+        // A file may do without the module of `Guard` or `native::slots`.
         t.also(&GUARD[..1]);
+        t.also(SLOTS_UNWRAP);
         let missing = [PLACES, &GUARD[1..]].map(|places| t.also(places));
         if let Some(name) = missing.into_iter().flatten().next() { return Err(err(format!("`read` needs `import native::forms;` (there is no `{name}`)"))) }
         Ok(t)

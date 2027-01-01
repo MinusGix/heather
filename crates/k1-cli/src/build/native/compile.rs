@@ -413,12 +413,24 @@ pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishe
             }
         });
         definitions += &header_entries(&functions);
+        let res_doc = questions.resource_doc.borrow();
+        let has_res_doc = res_doc.is_some();
+        if let Some(doc) = res_doc.as_ref()
+            && (wishes.want_contract || wishes.want_note)
+        {
+            definitions += &format!(
+                "    // Summary of whole-program resource verification and trusted `register resource_primitive` leaves.\n    fn resource_doc → Native::Contract::ResourceDoc {{ {} }}\n\n",
+                doc.written(),
+            );
+        }
+        drop(res_doc);
         if has_externs {
             let (wrap_bytes_expr, wrap_plt32_expr) = if has_wraps {
                 ("Native::wraps_text_bytes(all, exports, externs, wraps)", "Native::wraps_plt32_count(all, exports, externs, wraps)")
             } else {
                 ("0", "0")
             };
+            let foreigns_expr = if has_c { "foreign_docs" } else { "[]" };
             if let Some(receipt) = &receipt {
                 let file_call = if has_wraps {
                     format!(
@@ -431,7 +443,11 @@ pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishe
                         text_literal(receipt),
                     )
                 };
-                let note_call = if has_c {
+                let note_call = if has_res_doc {
+                    format!(
+                        "Native::Contract::object_note_payload_ext_with_resources(all, Native::Header::resolve_entries_ext(all, header_entries), {wrap_bytes_expr}, {wrap_plt32_expr}, {foreigns_expr}, resource_doc)"
+                    )
+                } else if has_c {
                     format!(
                         "Native::Contract::object_note_payload_ext(all, Native::Header::resolve_entries_ext(all, header_entries), {wrap_bytes_expr}, {wrap_plt32_expr}, foreign_docs)"
                     )
@@ -452,9 +468,15 @@ pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishe
                     outcomes += "    fn rust_outcome → Nat { Native::rust_outcome_ext_foreigns(all, header_entries, foreign_docs) }\n";
                 }
                 if wishes.want_contract {
-                    outcomes += &format!(
-                        "    fn contract_outcome → Nat {{ Native::answer(Native::Contract::render_object_contract_ext(all, Native::Header::resolve_entries_ext(all, header_entries), {wrap_bytes_expr}, {wrap_plt32_expr}, foreign_docs)) }}\n"
-                    );
+                    if has_res_doc {
+                        outcomes += &format!(
+                            "    fn contract_outcome → Nat {{ Native::answer(Native::Contract::render_object_contract_ext_with_resources(all, Native::Header::resolve_entries_ext(all, header_entries), {wrap_bytes_expr}, {wrap_plt32_expr}, foreign_docs, resource_doc)) }}\n"
+                        );
+                    } else {
+                        outcomes += &format!(
+                            "    fn contract_outcome → Nat {{ Native::answer(Native::Contract::render_object_contract_ext(all, Native::Header::resolve_entries_ext(all, header_entries), {wrap_bytes_expr}, {wrap_plt32_expr}, foreign_docs)) }}\n"
+                        );
+                    }
                 }
             } else {
                 outcomes += "    fn header_outcome → Nat { Native::header_outcome_ext(all, header_entries) }\n";
@@ -462,13 +484,22 @@ pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishe
                     outcomes += "    fn rust_outcome → Nat { Native::rust_outcome_ext(all, header_entries) }\n";
                 }
                 if wishes.want_contract {
-                    outcomes += "    fn contract_outcome → Nat { Native::answer(Native::Contract::render_object_contract(all, Native::Header::resolve_entries_ext(all, header_entries))) }\n";
+                    if has_res_doc {
+                        outcomes += "    fn contract_outcome → Nat { Native::answer(Native::Contract::render_object_contract_ext_with_resources(all, Native::Header::resolve_entries_ext(all, header_entries), 0, 0, [], resource_doc)) }\n";
+                    } else {
+                        outcomes += "    fn contract_outcome → Nat { Native::answer(Native::Contract::render_object_contract(all, Native::Header::resolve_entries_ext(all, header_entries))) }\n";
+                    }
                 }
             }
         } else {
             if let Some(receipt) = &receipt {
+                let note_expr = if has_res_doc {
+                    "Native::Contract::object_note_payload_ext_with_resources(all, Native::Header::resolve_entries(all, header_entries), 0, 0, [], resource_doc)"
+                } else {
+                    "Native::Contract::object_contents_note_payload(all, header_entries)"
+                };
                 outcomes += &format!(
-                    "    fn note_payload_val → List<u8> {{ Native::Contract::object_contents_note_payload(all, header_entries) }}\n    fn note_payload_outcome → Nat {{ Native::answer(note_payload_val) }}\n    fn file_outcome → Nat {{ Native::file_outcome_with_extras(all, exports, Native::note_extras(Native::Contract::heather_notes(note_payload_val, Some({})))) }}\n",
+                    "    fn note_payload_val → List<u8> {{ {note_expr} }}\n    fn note_payload_outcome → Nat {{ Native::answer(note_payload_val) }}\n    fn file_outcome → Nat {{ Native::file_outcome_with_extras(all, exports, Native::note_extras(Native::Contract::heather_notes(note_payload_val, Some({})))) }}\n",
                     text_literal(receipt),
                 );
             } else {
@@ -479,7 +510,11 @@ pub(super) fn make_with<'a>(workspace: &Workspace, exports: &[Export<'a>], wishe
                 outcomes += "    fn rust_outcome → Nat { Native::rust_outcome(all, header_entries) }\n";
             }
             if wishes.want_contract {
-                outcomes += "    fn contract_outcome → Nat { Native::Contract::object_contract_outcome(all, header_entries) }\n";
+                if has_res_doc {
+                    outcomes += "    fn contract_outcome → Nat { Native::Contract::object_contract_ext_with_resources_outcome(all, header_entries, 0, 0, [], resource_doc) }\n";
+                } else {
+                    outcomes += "    fn contract_outcome → Nat { Native::Contract::object_contract_outcome(all, header_entries) }\n";
+                }
             }
         }
         let mut trial = ask(client, "put the file together", &questions.question(&format!("{definitions}{outcomes}")))?;
@@ -1144,12 +1179,18 @@ pub(super) fn proof(questions: &Questions, definitions: &str, functions: &[Compi
         return proof_with_externs(questions, definitions, functions, code, artifacts);
     }
     let res_proof = questions.resource_proof.borrow();
+    let has_res_doc = questions.resource_doc.borrow().is_some();
     let mut out = format!("// `heather build` wrote this together with an object file. It says what that file is, and\n// `heather check` proves it again.\n{}\nnamespace Proof {{\n{}{}\n{definitions}{res_proof}    // The compiler makes this code.\n", questions.head, questions.natives.borrow(), questions.rules);
     let (each, made) = made(code, false);
     out += &each;
     if let Some((note_payload, receipt)) = artifacts.note {
+        let note_proof = if has_res_doc {
+            "    theorem note_payload_right: Native::Contract::is_object_note_ext_with_resources(all, header_entries, 0, 0, [], resource_doc, note_payload) = true { chain(Refl(), Refl()) }\n\n    theorem note_payload_is: Native::Contract::object_note_payload_ext_with_resources(all, Native::Header::resolve_entries(all, header_entries), 0, 0, [], resource_doc) = note_payload { Native::Contract::object_note_ext_with_resources_is(all, header_entries, 0, 0, [], resource_doc, note_payload, note_payload_right) }\n\n"
+        } else {
+            "    theorem note_payload_right: Native::Contract::is_object_note(all, header_entries, note_payload) = true { chain(Refl(), Refl()) }\n\n    theorem note_payload_is: Native::Contract::object_contents_note_payload(all, header_entries) = note_payload { Native::Contract::object_note_is(all, header_entries, note_payload, note_payload_right) }\n\n"
+        };
         out += &format!(
-            "    // The compact ELF note contract payload and pre-emission source receipt embedded in `.note.heather`.\n    fn note_payload → List<u8> {{ {} }}\n\n    theorem note_payload_right: Native::Contract::is_object_note(all, header_entries, note_payload) = true {{ chain(Refl(), Refl()) }}\n\n    theorem note_payload_is: Native::Contract::object_contents_note_payload(all, header_entries) = note_payload {{ Native::Contract::object_note_is(all, header_entries, note_payload, note_payload_right) }}\n\n    fn notes → List<Elf::Note> {{ Native::Contract::heather_notes(note_payload, Some({})) }}\n\n    // The object file (carrying `.note.heather`).\n    fn file → List<u8> {{ {} }}\n\n    theorem file_right: Native::file_ok_with_extras(all, exports, Native::note_extras(notes), file) = true {{ chain(Refl(), Refl()) }}\n\n    theorem written: Native::FileMadeWithExtras(all, exports, Native::note_extras(notes), file) {{ Native::file_made_with_extras(rules, all, exports, Native::note_extras(notes), file, {made}, file_right) }}\n\n    theorem notes_read: Native::FileNotesRead(notes, file) {{ Native::file_notes_read(written, chain(Refl(), Refl())) }}\n\n",
+            "    // The compact ELF note contract payload and pre-emission source receipt embedded in `.note.heather`.\n    fn note_payload → List<u8> {{ {} }}\n\n{note_proof}    fn notes → List<Elf::Note> {{ Native::Contract::heather_notes(note_payload, Some({})) }}\n\n    // The object file (carrying `.note.heather`).\n    fn file → List<u8> {{ {} }}\n\n    theorem file_right: Native::file_ok_with_extras(all, exports, Native::note_extras(notes), file) = true {{ chain(Refl(), Refl()) }}\n\n    theorem written: Native::FileMadeWithExtras(all, exports, Native::note_extras(notes), file) {{ Native::file_made_with_extras(rules, all, exports, Native::note_extras(notes), file, {made}, file_right) }}\n\n    theorem notes_read: Native::FileNotesRead(notes, file) {{ Native::file_notes_read(written, chain(Refl(), Refl())) }}\n\n",
             literal(note_payload), text_literal(receipt), literal(artifacts.object),
         );
     } else {
@@ -1160,7 +1201,11 @@ pub(super) fn proof(questions: &Questions, definitions: &str, functions: &[Compi
         out += &format!("    // The Rust Edition 2024 bindings, emitted and proved against Heather's Rust #[repr(C)] / SysV ABI model.\n    fn rust_bindings → List<u8> {{ {} }}\n\n    theorem rust_right: Native::Rust::is_rust(all, header_entries, rust_bindings) = true {{ chain(Refl(), Refl()) }}\n\n    theorem rust_abi_sound: Native::Rust::RustAbiSound(Native::Header::resolve_entries(all, header_entries)) {{ Native::Rust::contents_rust_abi_sound(all, header_entries, rust_bindings, Native::Rust::rust_is(all, header_entries, rust_bindings, rust_right)) }}\n\n", literal(rust));
     }
     if let Some(contract) = artifacts.contract {
-        out += &format!("    // The system contract, rendered from `all` and `header_entries`.\n    fn contract → List<u8> {{ {} }}\n\n    theorem contract_right: Native::Contract::is_object_contract(all, header_entries, contract) = true {{ chain(Refl(), Refl()) }}\n\n    theorem contract_is: Native::Contract::render_object_contents_contract(all, header_entries) = contract {{ Native::Contract::object_contract_is(all, header_entries, contract, contract_right) }}\n\n", literal(contract));
+        if has_res_doc {
+            out += &format!("    // The system contract, rendered from `all`, `header_entries`, and `resource_doc`.\n    fn contract → List<u8> {{ {} }}\n\n    theorem contract_right: Native::Contract::is_object_contract_ext_with_resources(all, header_entries, 0, 0, [], resource_doc, contract) = true {{ chain(Refl(), Refl()) }}\n\n    theorem contract_is: Native::Contract::render_object_contract_ext_with_resources(all, Native::Header::resolve_entries(all, header_entries), 0, 0, [], resource_doc) = contract {{ Native::Contract::object_contract_ext_with_resources_is(all, header_entries, 0, 0, [], resource_doc, contract, contract_right) }}\n\n", literal(contract));
+        } else {
+            out += &format!("    // The system contract, rendered from `all` and `header_entries`.\n    fn contract → List<u8> {{ {} }}\n\n    theorem contract_right: Native::Contract::is_object_contract(all, header_entries, contract) = true {{ chain(Refl(), Refl()) }}\n\n    theorem contract_is: Native::Contract::render_object_contents_contract(all, header_entries) = contract {{ Native::Contract::object_contract_is(all, header_entries, contract, contract_right) }}\n\n", literal(contract));
+        }
     }
     if let Some((member, archive)) = artifacts.archive {
         let member_lit = short_literal(member);
@@ -1215,6 +1260,7 @@ fn proof_with_externs(questions: &Questions, definitions: &str, functions: &[Com
     };
     let _ = &mut header_comment;
     let res_proof = questions.resource_proof.borrow();
+    let has_res_doc = questions.resource_doc.borrow().is_some();
     let mut out = format!("{header_comment}{}\nnamespace Proof {{\n{}{}\n{definitions}{res_proof}    // The compiler makes this code (with `R_X86_64_PLT32` relocations for `externs`).\n", questions.head, questions.natives.borrow(), questions.rules);
     let (each, made) = if has_wraps { made_ext_w(code) } else { made_ext(code) };
     out += &each;
@@ -1224,8 +1270,11 @@ fn proof_with_externs(questions: &Questions, definitions: &str, functions: &[Com
     } else {
         ("0", "0")
     };
+    let foreigns_expr = if has_c { "foreign_docs" } else { "[]" };
     if let Some((note_payload, receipt)) = artifacts.note {
-        let note_expr = if has_c {
+        let note_expr = if has_res_doc {
+            format!("Native::Contract::object_note_payload_ext_with_resources(all, resolved_entries, {wrap_bytes_expr}, {wrap_plt32_expr}, {foreigns_expr}, resource_doc)")
+        } else if has_c {
             format!("Native::Contract::object_note_payload_ext(all, resolved_entries, {wrap_bytes_expr}, {wrap_plt32_expr}, foreign_docs)")
         } else {
             "Native::Contract::object_note_payload(all, resolved_entries)".into()
@@ -1252,7 +1301,11 @@ fn proof_with_externs(questions: &Questions, definitions: &str, functions: &[Com
             out += &format!("    // The Rust Edition 2024 bindings (`unsafe` wrappers with `# Safety` foreign C docs), proved against Heather's Rust #[repr(C)] / SysV ABI model.\n    fn rust_bindings → List<u8> {{ {} }}\n\n    theorem rust_right: Native::Header::ok_bytes(Native::Rust::emit_rust_with_foreigns(resolved_entries, foreign_docs), rust_bindings) = true {{ chain(Refl(), Refl()) }}\n\n    theorem rust_abi_sound: Native::Rust::RustAbiSound(resolved_entries) {{ Native::Rust::emit_rust_with_foreigns_abi_sound(resolved_entries, foreign_docs, rust_bindings, Native::Header::ok_bytes_eq(Native::Rust::emit_rust_with_foreigns(resolved_entries, foreign_docs), rust_bindings, rust_right)) }}\n\n", literal(rust));
         }
         if let Some(contract) = artifacts.contract {
-            let c_expr = format!("Native::Contract::render_object_contract_ext(all, resolved_entries, {wrap_bytes_expr}, {wrap_plt32_expr}, foreign_docs)");
+            let c_expr = if has_res_doc {
+                format!("Native::Contract::render_object_contract_ext_with_resources(all, resolved_entries, {wrap_bytes_expr}, {wrap_plt32_expr}, foreign_docs, resource_doc)")
+            } else {
+                format!("Native::Contract::render_object_contract_ext(all, resolved_entries, {wrap_bytes_expr}, {wrap_plt32_expr}, foreign_docs)")
+            };
             out += &format!("    // The system contract, rendered from `all`, `resolved_entries`, and `foreign_docs`.\n    fn contract → List<u8> {{ {} }}\n\n    theorem contract_right: Native::Header::bytes_eq({c_expr}, contract) = true {{ chain(Refl(), Refl()) }}\n\n    theorem contract_is: {c_expr} = contract {{ Native::Header::bytes_dec_eq.yes({c_expr}, contract, contract_right) }}\n\n", literal(contract));
         }
     } else {
@@ -1261,7 +1314,12 @@ fn proof_with_externs(questions: &Questions, definitions: &str, functions: &[Com
             out += &format!("    // The Rust Edition 2024 bindings, emitted and proved against Heather's Rust #[repr(C)] / SysV ABI model.\n    fn rust_bindings → List<u8> {{ {} }}\n\n    theorem rust_right: Native::Header::ok_bytes(Native::Rust::emit_rust(resolved_entries), rust_bindings) = true {{ chain(Refl(), Refl()) }}\n\n    theorem rust_abi_sound: Native::Rust::RustAbiSound(resolved_entries) {{ Native::Rust::emit_rust_abi_sound(resolved_entries, rust_bindings, Native::Header::ok_bytes_eq(Native::Rust::emit_rust(resolved_entries), rust_bindings, rust_right)) }}\n\n", literal(rust));
         }
         if let Some(contract) = artifacts.contract {
-            out += &format!("    // The system contract, rendered from `all` and `resolved_entries`.\n    fn contract → List<u8> {{ {} }}\n\n    theorem contract_right: Native::Header::bytes_eq(Native::Contract::render_object_contract(all, resolved_entries), contract) = true {{ chain(Refl(), Refl()) }}\n\n    theorem contract_is: Native::Contract::render_object_contract(all, resolved_entries) = contract {{ Native::Header::bytes_dec_eq.yes(Native::Contract::render_object_contract(all, resolved_entries), contract, contract_right) }}\n\n", literal(contract));
+            let c_expr = if has_res_doc {
+                "Native::Contract::render_object_contract_ext_with_resources(all, resolved_entries, 0, 0, [], resource_doc)"
+            } else {
+                "Native::Contract::render_object_contract(all, resolved_entries)"
+            };
+            out += &format!("    // The system contract, rendered from `all` and `resolved_entries`.\n    fn contract → List<u8> {{ {} }}\n\n    theorem contract_right: Native::Header::bytes_eq({c_expr}, contract) = true {{ chain(Refl(), Refl()) }}\n\n    theorem contract_is: {c_expr} = contract {{ Native::Header::bytes_dec_eq.yes({c_expr}, contract, contract_right) }}\n\n", literal(contract));
         }
     }
     if let Some((member, archive)) = artifacts.archive {

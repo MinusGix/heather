@@ -31,6 +31,7 @@ pub struct ProofVerification {
     pub contract_proved: bool,
     pub header_abi_proved: bool,
     pub rust_abi_proved: bool,
+    pub resources_proved: bool,
     pub axioms: Vec<String>,
     pub kernel_axioms: usize,
     pub replayed: bool,
@@ -229,6 +230,7 @@ pub fn verify_certificate(
     let mut contract_proved = false;
     let mut header_abi_proved = false;
     let mut rust_abi_proved = false;
+    let mut resources_proved = false;
 
     for (idx, sig) in seg.declarations().iter().enumerate() {
         let name = sig.name.as_str();
@@ -268,6 +270,8 @@ pub fn verify_certificate(
             header_abi_proved = true;
         } else if name == "Proof::rust_abi_sound" {
             rust_abi_proved = true;
+        } else if name == "Proof::resource_prog_checked" && head_str.ends_with("ProgChecked") {
+            resources_proved = true;
         } else if name.starts_with("Proof::") && name.ends_with("::exported") && head_str.contains("Elf::Exported") {
             exported_theorems.push(format!("{name} : {head_str}"));
         } else if let Some((ns, member)) = split_foreign_audit_name(name) {
@@ -423,6 +427,7 @@ pub fn verify_certificate(
         contract_proved,
         header_abi_proved,
         rust_abi_proved,
+        resources_proved,
         axioms,
         kernel_axioms,
         replayed,
