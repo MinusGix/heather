@@ -1,0 +1,103 @@
+// A client may admit any set of disjoint queue subobjects. Field
+// separation follows from the two-member layout.
+export import self::edits;
+import std::core::option;
+import std::core::bool;
+import std::tactic::ground;
+
+namespace C::Source::Links::Queue {
+    fn member(i: ℕ) → Bool { if i = 0 ∨ i = 8 { true } else { false } }
+
+    theorem members(i, j: ℕ, fi: member(i) = true, fj: member(j) = true, diff: i ≠ j): i + 8 <= j ∨ j + 8 <= i {
+        have a: i = 0 ∨ i = 8 := by ground(member, fi);
+        have b: j = 0 ∨ j = 8 := by ground(member, fj);
+        match a {
+            Inl(x) => Inl(by omega),
+            Inr(x) => Inr(by omega),
+        }
+    }
+
+    struct Objects {
+        space: Store::Space,
+        typed: Store::Address → Bool,
+        apart: (p, q: Store::Address) → typed(p) = true → typed(q) = true → p ≠ q → Store::Apart(p, q, 16),
+    }
+
+    fn Objects::world(s: Objects) → World {
+        World::mk(s.space, 16, s.typed, member, s.apart, members)
+    }
+
+    theorem Objects::layout(s: Objects): Layout(s.world()) {
+        Layout::mk(Refl(), Field::mk(Refl(), by omega), Field::mk(Refl(), by omega))
+    }
+
+    // One queue per live allocation, not necessarily at offset zero.
+    fn separate_blocks(space: Store::Space, off: ℕ → ℕ) → Objects {
+        Objects::mk(space, λ a => if a.snd = off(a.fst) { true } else { false },
+            λ p q a b ne => Store::disjoint(p, q, 16, Inl(λ same => {
+                have l: p.snd = off(p.fst) := by ground(a);
+                have r: q.snd = off(q.fst) := by ground(b);
+                ne(match p {
+                    (_, _) => match q {
+                        (_, _) => by ground(l, r, same),
+                    },
+                })
+            })))
+    }
+
+    namespace Example {
+        fn space → Store::Space {
+            λ i => if i < 3 { Some(Store::Block::mk(16, true)) } else { None }
+        }
+
+        fn objects → Objects { separate_blocks(space, λ _ => 0) }
+
+        fn head → Store::Address { (0, 0) }
+
+        fn dest → Store::Address { (1, 0) }
+
+        fn node → Store::Address { (2, 0) }
+
+        fn env → Names { roles(head, dest, node, node) }
+
+        fn blank → Store::Pointers::Heap { λ _ => Store::Pointers::Cell::unknown }
+
+        fn partial → Store::Pointers::Heap { install(env, blank, [next(0, 0)]) }
+
+        fn heap → Store::Pointers::Heap {
+            install(env, blank, [next(0, 2), prev(2, 0), next(2, 0), prev(0, 2)])
+        }
+
+        theorem live(i: ℕ, low: i < 3): Record(objects.world(), (i, 0), true) {
+            have block: space(i) = Some(Store::Block::mk(16, true)) := by ground(space, low);
+            Record::mk(Refl(), Store::Region::mk(Store::Block::mk(16, true), block, le_of_leb(Refl()), Refl()))
+        }
+
+        theorem has(
+            p, q: Store::Address, i: ℕ,
+            ok: Store::Pointers::fetch(heap, Store::offset(p, i)) = Some(Some(q)),
+        ): Store::Pointers::Holds(heap, Store::offset(p, i), Some(q)) {
+            Store::Pointers::fetch_iff(_, _, _).mp(ok)
+        }
+
+        theorem minimal: Facts(empty, objects.world(), env, partial) {
+            have apart: head ≠ dest := by ground(head, dest);
+            have present: Has(env, partial, next(0, 0)) := Store::Pointers::placed(blank, head, Some(head));
+            Facts::mk(⟨live(0, by omega), live(1, by omega), Triv⟩, Triv,
+                ⟨objects.layout.next, objects.layout.prev, Triv⟩, ⟨apart, Triv⟩, ⟨present, Triv⟩)
+        }
+
+        theorem ring: Ring(objects.world(), heap, head, [node]) {
+            have first: Edge(heap, head, node) :=
+                Edge::mk(has(head, node, 0, by compute), has(node, head, 8, by compute));
+            have last: Edge(heap, node, head) :=
+                Edge::mk(has(node, head, 0, by compute), has(head, node, 8, by compute));
+            have unique: NoDup([head, node]) := (λ bad => by ground(head, node, bad), (λ bad => bad, Triv));
+            Ring::mk(live(0, by omega), ⟨live(2, by omega), Triv⟩, unique, first, last, Triv)
+        }
+
+        theorem free: Fresh(objects.world(), head, dest, [node]) {
+            Fresh::mk(live(1, by omega), by ground(head, dest), λ bad => by ground(node, dest, bad))
+        }
+    }
+}
