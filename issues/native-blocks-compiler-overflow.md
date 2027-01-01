@@ -61,6 +61,12 @@ with different options, segment stack and static PIE. The remaining two
 failures in `keeps.hthr` and `runs.hthr` identified a function called by
 `main` without machine code.
 
+In [executables_with_resources.rs](../crates/k1-cli/tests/executables_with_resources.rs),
+four of six tests reported `Overflow`. Two built `copy_two.hthr`, one
+with a note and contract. The others built `paste.hthr` and
+`cat_rev_roomvec.hthr`. These are the earlier `OpenFd` examples on master.
+The deferred cat and the resource diagnostics tests passed.
+
 ## Done when
 
 `scripts/test -p heather-k1-cli --test blocks` builds and runs all three
@@ -68,4 +74,4 @@ examples and their C callers with the normal kernel limits.
 `scripts/test -p heather-k1-cli --test contracts` also builds the memory
 program with a contract and a note. The `cross_arch` test runs the
 validator on the AArch64 and RISC-V samples. The `elf_corpus` validator
-and the programs in all three executable test files compile with their proofs.
+and the programs in all four executable test files compile with their proofs.

@@ -64,5 +64,11 @@
     "date": "2027-01-01T08:08:36Z",
     "failed": 1,
     "summary": "Focused scripts/test -p heather-k1-cli --test library the_rest_of_std_in_the_small_kernel -- --exact --nocapture. Thirteen unlisted declarations exceeded five million steps, nine in multi_disk and four in open_fd and open_fd_list (issues/small-kernel-repeats-shared-terms.md)."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T08:17:21Z",
+    "failed": 4,
+    "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/executables_with_resources.rs. Four of six tests reported Overflow in the OpenFd examples, both copy_two.hthr builds, paste.hthr and cat_rev_roomvec.hthr (issues/native-blocks-compiler-overflow.md)."
   }
 ]
