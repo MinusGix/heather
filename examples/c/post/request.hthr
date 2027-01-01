@@ -1,0 +1,58 @@
+// Compose actual execution up to a call with execution of a
+// provider on that very input. The resulting witness retains both
+// machine views and the provider's corresponding C state.
+export import self::offer;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit::Offering(
+    { r: Pool }, { j: Client(r) }, { s: Source::Posting::State }, { z: View }, a: Offering(r, j, s, z),
+    { k: Work::Unary }, { start: ℕ },
+    run: k.Runs(r.entry.prefix.frame, r.handlers.middle.keep(), start, r.entry.body.features, r.entry.body.lines),
+    here: z.rip = j.job.v.rip + bv(start, 64),
+) {
+    theorem steps(room: Returning::At(j.job.own, k.edge, j.job.v.rip, r.entry.prefix.frame.sp(j.job.v))):
+        Eventually(j.job.own, Work::Passing(r.entry.prefix.frame, r.handlers.middle.keep(), k, j.job.v.rip, z), z)
+    {
+        have g := j.admitted.entry;
+        have stack: z.gpr.rsp = r.entry.prefix.frame.sp(j.job.v) := a.paused.sp;
+        have at: Returning::At(j.job.own.using(r.entry.body.features), k.edge, j.job.v.rip, z.gpr.rsp) := {
+            rw(stack);
+            Returning::At::mk(room.slot, room.destination, room.back)
+        };
+        Reloc::Body::run(b := r.entry.body, name := b"uv_queue_work", j.checked.start.entry.whole.decoded,
+            own := j.job.own, bias := j.job.bias, g.sound, g.code, g.cpu, λ program =>
+            run(j.job.own, j.job.v.rip, z, { rw(g.pc); program }, here, a.paused.up, at))
+    }
+
+    theorem send(
+        { function, name: List<Byte> }, { symbol: Reloc::Bss }, { reuse: Bool },
+        site: Site(r.entry, k, function, name, symbol, reuse),
+        low: k.edge.target(j.job.bias).to_nat() < 2^47,
+        cached: reuse = true → r.handlers.guard(j.job.bias) = j.job.bias + symbol.address(),
+        op: Source::Posting::Service,
+        loc: j.job.bias + symbol.address() = a.map.at(j.globals.arg(op)),
+        provider: Provider(j, k, op),
+    ): Eventually(j.job.own, Issued(r, j, k, j.event(op, s)), z) {
+        have p := j.checked.start.entry;
+        have g := j.admitted.entry;
+        have room := site.room(p, g, j.admitted.slot, low);
+        have addr: k.arg.value(j.job.v.rip, j.caller().value) = a.map.at(j.globals.arg(op)) :=
+            Work::Argument::resolve(site.arg, pc := j.job.v.rip, bias := j.job.bias,
+                held := j.caller().value, g.pc, cached).trans(loc);
+        Eventually::then(own := j.job.own,
+            P := Work::Passing(r.entry.prefix.frame, r.handlers.middle.keep(), k, j.job.v.rip, z),
+            Q := Issued(r, j, k, j.event(op, s)), v := z,
+            a.steps(run, here, room), λ u actual => {
+                have hit: j.reaches(k, j.event(op, s), u) :=
+                    a.paused.enter(p.frame(j.job.v), a.frames, a.free, room, site.target(p, g), addr, actual);
+                Eventually::weaken(own := j.job.own, v := u, P := Reply(r, j, j.event(op, s), u),
+                    Q := Issued(r, j, k, j.event(op, s)), provider(s, u, hit),
+                    λ _ out => Issued::mk(u, hit, out))
+            })
+    }
+}

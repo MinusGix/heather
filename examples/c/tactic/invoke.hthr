@@ -1,0 +1,87 @@
+// Package a caller that keeps one pointer live through a sequence
+// of calls. Each call can name a different heap and address map.
+export import self::unary;
+import std::data::bitvec::resize;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    struct Caller {
+        own: Rights,
+        frame: Activation,
+        entry: View,
+        keep: Carry,
+        value: Linear,
+    }
+
+    namespace Caller(j: Caller) {
+        fn held(z: View) → Linear { j.frame.held(j.keep, j.entry.rip, z) }
+
+        fn raw({ s: Store::Space }, map: Transfer::Layout(s), m: Store::Pointers::Heap, u: View) → Sort {
+            Frames(j.own, j.entry, j.frame.spills(j.entry), s, map, m, u.mem)
+        }
+    }
+
+    struct Paused(j: Caller, z: View) {
+        sp: z.gpr.rsp = j.frame.sp(j.entry),
+        up: z.flags.df = false,
+        stable: j.frame.stable(j.entry, z),
+        kept: j.held(z) = j.value,
+    }
+
+    struct Entered(j: Caller, k: Unary, target: Linear, s: Store::Space, m: Store::Pointers::Heap, arg: Store::Address,
+        u: View) {
+        from: Bytewise,
+        enter: Returning::Enter(k.edge, j.entry.rip, j.frame.sp(j.entry), from, u),
+        pc: u.rip = target,
+        call: Called(j.own, u),
+        aligned: u.gpr.rsp.resize(4) = j.entry.gpr.rsp.resize(4),
+        map: Transfer::Layout(s),
+        first: Work::first(j.frame.abi, u) = map.at(arg),
+        frames: j.raw(map, m, u),
+        stable: j.frame.stable(j.entry, u),
+        kept: j.held(u) = j.value,
+    }
+
+    theorem Paused::enter(
+        { j: Caller }, { z: View }, at: Paused(j, z),
+        ok: Fits(j.frame, j.entry),
+        { s: Store::Space }, { m: Store::Pointers::Heap }, { map: Transfer::Layout(s) },
+        have_frame: j.raw(map, m, z),
+        free: map.Excludes(j.frame.slot(j.entry)),
+        { k: Unary },
+        room: Returning::At(j.own, k.edge, j.entry.rip, j.frame.sp(j.entry)),
+        { target: Linear },
+        dest: k.edge.relative(j.entry.rip) = target,
+        { arg: Store::Address },
+        addr: k.arg.value(j.entry.rip, j.value) = map.at(arg),
+        { u: View },
+        p: Passing(j.frame, j.keep, k, j.entry.rip, z, u),
+    ): Entered(j, k, target, s, m, arg, u) {
+        have call := p.call;
+        rw(at.sp) in call;
+        have stable := p.stable;
+        have before := at.stable;
+        rw(Activation::stable) in stable;
+        rw(Activation::stable) in before;
+        have kept: j.frame.held(j.keep, j.entry.rip, z) = j.value := at.kept;
+        Entered::mk(z.mem, call, call.pc.trans(dest), call.called(room), { rw(call.stack); ok.alignment }, map,
+            { rw(p.first, kept); addr }, ok.nested(have_frame, free, call), stable.trans(before), p.held.trans(kept))
+    }
+
+    theorem Entered::resume(
+        { j: Caller }, { k: Unary }, { target: Linear }, { s: Store::Space }, { m: Store::Pointers::Heap },
+        { arg: Store::Address }, { u: View },
+        hit: Entered(j, k, target, s, m, arg, u),
+        { w: View },
+        back: HasReturned(u, w),
+        more: extra(j.frame.abi, w) = extra(j.frame.abi, u),
+    ): w.rip = k.edge.resume(j.entry.rip) ∧ Paused(j, w) {
+        have held: j.keep(j.entry.rip, u.saved(), extra(j.frame.abi, u)) = j.value := hit.kept;
+        have reg: Resumption(j.frame, k.edge, j.entry, w, j.keep(j.entry.rip), j.value) :=
+            by c_callee(hit.enter, hit.stable, held, back, more);
+        ⟨reg.pc, Paused::mk(reg.stack, reg.up, reg.stable, reg.held)⟩
+    }
+}

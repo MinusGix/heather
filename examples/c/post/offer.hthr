@@ -1,0 +1,70 @@
+// The provider can see the actual view, calling convention, target,
+// argument and projection of the caller's heap. The signal may change
+// that heap. Only a further call requires a free return slot.
+export import self::resolve;
+export import self::outcome;
+export import examples::c::tactic::invoke;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    namespace Client({ r: Pool }, j: Client(r)) {
+        fn caller → Work::Caller {
+            Work::Caller::mk(j.job.own, r.entry.prefix.frame, j.job.v, r.handlers.middle.keep(),
+                r.handlers.guard(j.job.bias))
+        }
+
+        fn event(op: Source::Posting::Service, before: Source::Posting::State) → Source::Posting::Call {
+            Source::Posting::Call::mk(op, j.globals.arg(op), before)
+        }
+
+        fn reaches(k: Work::Unary, ev: Source::Posting::Call, u: View) → Sort {
+            Work::Entered(j.caller(), k, k.edge.target(j.job.bias), ev.before.world.space, ev.before.heap, ev.arg, u)
+        }
+    }
+
+    struct Offering(r: Pool, j: Client(r), s: Source::Posting::State, z: View) {
+        paused: Work::Paused(j.caller(), z),
+        map: Transfer::Layout(s.world.space),
+        frames: j.caller().raw(map, s.heap, z),
+        free: map.Excludes(r.entry.prefix.frame.slot(j.job.v)),
+    }
+
+    struct Reply(r: Pool, j: Client(r), ev: Source::Posting::Call, u, w: View) {
+        back: HasReturned(u, w),
+        more: Work::extra(r.entry.prefix.frame.abi, w) = Work::extra(r.entry.prefix.frame.abi, u),
+        out: Source::Posting::State,
+        map: Transfer::Layout(out.world.space),
+        frames: j.caller().raw(map, out.heap, w),
+        free: ev.op = Source::Posting::Service::signal → map.Excludes(r.entry.prefix.frame.slot(j.job.v)),
+        mutex: ev.op = Source::Posting::Service::signal → r.handlers.guard(j.job.bias) = map.at(j.globals.mutex),
+    }
+
+    struct Issued(r: Pool, j: Client(r), k: Work::Unary, ev: Source::Posting::Call, w: View) {
+        u: View,
+        at: j.reaches(k, ev, u),
+        reply: Reply(r, j, ev, u, w),
+    }
+
+    namespace Issued(
+        { r: Pool }, { j: Client(r) }, { k: Work::Unary }, { ev: Source::Posting::Call }, { w: View },
+        a: Issued(r, j, k, ev, w),
+    ) {
+        theorem resumed: w.rip = k.edge.resume(j.job.v.rip) ∧ Work::Paused(j.caller(), w) {
+            Work::Entered::resume(a.at, a.reply.back, a.reply.more)
+        }
+
+        fn again(sig: ev.op = Source::Posting::Service::signal) → Offering(r, j, a.reply.out, w) {
+            Offering::mk(a.resumed.right, a.reply.map, a.reply.frames, a.reply.free(sig))
+        }
+    }
+
+    fn Provider({ r: Pool }, j: Client(r), k: Work::Unary, op: Source::Posting::Service) → Sort(1) {
+        (s: Source::Posting::State) → (u: View) → j.reaches(k, j.event(op, s), u)
+            → Eventually(j.job.own, Reply(r, j, j.event(op, s), u), u)
+    }
+}

@@ -1,0 +1,67 @@
+// Execute the last call and the complete epilogue. No access to
+// the original request, handler words or queue follows the unlock.
+export import self::request;
+import std::data::list::list;
+import x86::Thread::Act;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct Released(r: Pool, j: Client(r), k: Work::Unary, s: Source::Posting::State, u: View) {
+        w: View,
+        last: Issued(r, j, k, j.event(Source::Posting::Service::unlock, s), w),
+        status: Work::Status(r.entry.prefix.frame.abi, 0, j.job.v, w, u),
+    }
+
+    namespace Released(
+        { r: Pool }, { j: Client(r) }, { k: Work::Unary }, { s: Source::Posting::State }, { u: View },
+        h: Released(r, j, k, s, u),
+    ) {
+        fn out → Source::Posting::State { h.last.reply.out }
+
+        theorem result: Act::low(Size::b32, u.gpr.rax) = Source::Submit::returned(h.out().heap).result {
+            h.status.code
+        }
+
+        theorem memory: j.caller().raw(h.last.reply.map, Source::Submit::returned(h.out().heap).heap, u) {
+            rw(Work::Caller::raw, h.status.final.memory);
+            h.last.reply.frames
+        }
+    }
+
+    theorem Issued::restore(
+        { r: Pool }, { j: Client(r) }, { k: Work::Unary }, { s: Source::Posting::State }, { w: View },
+        a: Issued(r, j, k, j.event(Source::Posting::Service::unlock, s), w),
+        tail: r.entry.prefix.frame.Returns(k.edge.next, 0, r.entry.body.features, r.entry.body.lines),
+    ): Eventually(j.job.own, Released(r, j, k, s), w) {
+        have g := j.admitted.entry;
+        have reg := a.resumed;
+        have home: Work::Home(j.job.own, j.job.v, r.entry.prefix.frame.spills(j.job.v), w.mem) :=
+            a.reply.frames.home;
+        have done: Eventually(j.job.own, Work::Status(r.entry.prefix.frame.abi, 0, j.job.v, w), w) :=
+            Reloc::Body::run(b := r.entry.body, name := b"uv_queue_work", j.checked.start.entry.whole.decoded,
+                own := j.job.own, bias := j.job.bias, g.sound, g.code, g.cpu, λ program =>
+                tail(j.job.own, j.job.v.rip, j.job.v, w, { rw(g.pc); program }, reg.left,
+                    reg.right.sp, reg.right.up, home, reg.right.stable));
+        Eventually::weaken(own := j.job.own, v := w, P := Work::Status(r.entry.prefix.frame.abi, 0, j.job.v, w),
+            Q := Released(r, j, k, s), done, λ _ h => Released::mk(w, a, h))
+    }
+
+    theorem Offering::release(
+        { r: Pool }, { j: Client(r) }, { s: Source::Posting::State }, { z: View }, a: Offering(r, j, s, z),
+        { k: Work::Unary }, { start: ℕ },
+        run: k.Runs(r.entry.prefix.frame, r.handlers.middle.keep(), start, r.entry.body.features, r.entry.body.lines),
+        here: z.rip = j.job.v.rip + bv(start, 64),
+        site: Site(r.entry, k, b"uv_mutex_unlock", b"mutex", r.handlers.mutex, true),
+        low: k.edge.target(j.job.bias).to_nat() < 2^47,
+        loc: r.handlers.guard(j.job.bias) = a.map.at(j.globals.mutex),
+        provider: Provider(j, k, Source::Posting::Service::unlock),
+        tail: r.entry.prefix.frame.Returns(k.edge.next, 0, r.entry.body.features, r.entry.body.lines),
+    ): Eventually(j.job.own, Released(r, j, k, s), z) {
+        Eventually::then(own := j.job.own, P := Issued(r, j, k, j.event(Source::Posting::Service::unlock, s)),
+            Q := Released(r, j, k, s), v := z, a.send(run, here, site, low, λ _ => Refl(),
+                Source::Posting::Service::unlock, loc, provider), λ _ issued => issued.restore(tail))
+    }
+}

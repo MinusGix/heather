@@ -1,0 +1,71 @@
+// Join the two branches by the source predicate. When no one is
+// waiting, the unlock gets exactly the heap produced by the stores.
+// Otherwise it gets exactly the heap returned by the signal.
+export import self::unlock;
+import std::core::bool;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct Services(r: Pool, j: Client(r), e: Exit) {
+        cond: Reloc::Bss,
+        code: CheckedExit(r, e, cond),
+        wake: e.signal.edge.target(j.job.bias).to_nat() < 2^47,
+        skip: e.quiet.edge.target(j.job.bias).to_nat() < 2^47,
+        after: e.sent.edge.target(j.job.bias).to_nat() < 2^47,
+        signal: Provider(j, e.signal, Source::Posting::Service::signal),
+        quiet: Provider(j, e.quiet, Source::Posting::Service::unlock),
+        sent: Provider(j, e.sent, Source::Posting::Service::unlock),
+    }
+
+    fn Exit::unlock(e: Exit, flag: Bool) → Work::Unary { if flag { e.sent } else { e.quiet } }
+
+    fn Contact({ r: Pool }, j: Client(r), e: Exit, flag: Bool, s, next: Source::Posting::State) → Sort {
+        if flag {
+            ∃ w: View, ∃ a: Issued(r, j, e.signal, j.event(Source::Posting::Service::signal, s), w),
+                next = a.reply.out
+        } else {
+            next = s
+        }
+    }
+
+    struct Finished(r: Pool, j: Client(r), e: Exit, flag: Bool, s: Source::Posting::State, u: View) {
+        next: Source::Posting::State,
+        called: Contact(j, e, flag, s, next),
+        released: Released(r, j, e.unlock(flag), next, u),
+    }
+
+    namespace Services(
+        { r: Pool }, { j: Client(r) }, { e: Exit }, b: Services(r, j, e),
+        { s: Source::Posting::State }, { z: View }, a: Offering(r, j, s, z),
+    ) {
+        theorem direct(
+            here: z.rip = j.job.v.rip + bv(r.edit.skip, 64),
+            arg: r.handlers.guard(j.job.bias) = a.map.at(j.globals.mutex),
+        ): Eventually(j.job.own, Finished(r, j, e, false, s), z) {
+            have path := a.release(b.code.machine.quiet, here, b.code.quiet, b.skip, arg, b.quiet, b.code.machine.fast);
+            Eventually::weaken(own := j.job.own, v := z, P := Released(r, j, e.quiet, s),
+                Q := Finished(r, j, e, false, s), path, λ _ last => Finished::mk(s, Refl(), last))
+        }
+
+        theorem wake_up(
+            here: z.rip = j.job.v.rip + bv(r.edit.wake, 64),
+            arg: j.job.bias + b.cond.address() = a.map.at(j.globals.cond),
+        ): Eventually(j.job.own, Finished(r, j, e, true, s), z) {
+            have first := a.send(b.code.machine.signal, here, b.code.signal, b.wake,
+                λ h => false_elim(impossible_ft(h)), Source::Posting::Service::signal, arg, b.signal);
+            Eventually::then(own := j.job.own, v := z,
+                P := Issued(r, j, e.signal, j.event(Source::Posting::Service::signal, s)),
+                Q := Finished(r, j, e, true, s), first, λ w hit => {
+                    have path := hit.again(Refl()).release(b.code.machine.sent, hit.resumed.left,
+                        b.code.sent, b.after, hit.reply.mutex(Refl()), b.sent, b.code.machine.slow);
+                    Eventually::weaken(own := j.job.own, v := w, P := Released(r, j, e.sent, hit.reply.out),
+                        Q := Finished(r, j, e, true, s), path,
+                        λ _ last => Finished::mk(hit.reply.out, ⟨w, hit, Refl()⟩, last))
+                })
+        }
+    }
+}
