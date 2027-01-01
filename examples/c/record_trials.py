@@ -108,17 +108,21 @@ def named_edits():
         yield f"root_{w}", named_proposal(w, fields, "done"), "there is no instance"
 
 
-def object_edits(client):
+CALLS = ("before", "after")
+INSPECTIONS = ("inspect_before", "inspect_after")
+
+
+def object_edits(client, labels=CALLS):
     scopes = client.read_text().split("\nnamespace ")[1:]
     require(scopes, "no objects")
     for k, scope in enumerate(scopes):
-        prologue, before, after = scope.split("\n    theorem ")
+        require(scope.rstrip().endswith("}"), "incomplete object module")
+        prologue, *proofs = scope.rstrip()[:-1].split("\n    theorem ")
         key = prologue.partition(" {")[0]
         require(key.endswith(f"::Object{k}"), key)
-        for proof in [before.rstrip() + "\n}", after.rstrip()]:
-            label = proof.partition(":")[0]
-            require(label in ("before", "after"), label)
-            body = f"namespace {prologue}\n    theorem {proof}"
+        for label, proof in zip(labels, proofs, strict=True):
+            require(re.split(r"[:(]", proof, 1)[0] == label, label)
+            body = f"namespace {prologue}\n    theorem {proof.rstrip()}\n}}"
             yield f"object{k}_{label}", body, None
     for k, scope in enumerate(scopes):
         def change(name, pattern, repl, marker):
@@ -130,6 +134,14 @@ def object_edits(client):
         yield change("old", "old_file", "new_file", "type mismatch")
         yield change("arg", r"Option::some_inj\(done\)", "p", "type mismatch")
         yield change("uninit", "⟨init, Triv⟩", "⟨Triv, Triv⟩", "type mismatch")
+        if "inspect_before" in labels:
+            model = scope.partition(" {")[0].split("::")[-2]
+            offset = {"LP64": 8, "LLP64": 4}[model]
+            yield change("moved", r"target\.first\(v\)", "target.first(v) + bv(1, 64)",
+                         f"`c_inspect` refuses this: machine reads outside the named counters at offset {offset}\n")
+            yield change("no_events", r"observed\.events\(v\)", "[]", "type mismatch")
+            yield change("wrong_input", r"activate_before\(a, x\), observed", "activate_after(a, x), observed",
+                         "type mismatch")
 
 
 def verify(folder):
@@ -142,10 +154,14 @@ def verify(folder):
     inputs = report["client"]["inputs"]
     objects = report["objects"]
     named = inputs["client"]["sha256"] == sha256((HERE / "record/activate.inc").read_bytes())
+    labels = CALLS
     if named:
         files = {"client": "activate.inc"}
         if objects:
             files.update(client_2="activate_imports.inc", each_object="activate_call.inc")
+            if "each_object_2" in inputs:
+                files.update(client_2="inspect_imports.inc", each_object_2="activate_inspect.inc")
+                labels += INSPECTIONS
     else:
         files = {"client": "client.inc", "each_object": "request.inc"} if objects else {"client": "contract.inc"}
     require(set(inputs) == set(files), "wrong client")
@@ -155,7 +171,7 @@ def verify(folder):
     for i, obj in enumerate(objects):
         require(obj["label"] == f"Object{i}"
                 and sha256(Path(obj["path"]).read_bytes()) == obj["symbol"]["object_sha256"], obj["label"])
-        roots.extend(f'{PREFIX}{obj["model"].upper()}::Object{i}::{p}' for p in ("before", "after"))
+        roots.extend(f'{PREFIX}{obj["model"].upper()}::Object{i}::{p}' for p in labels)
     if not objects:
         roots = ([PREFIX + m + "::activate_" + part for m in ("LP64", "LLP64") for part in ("before", "after")]
                  if named else [PREFIX + n for n in ("linux", "windows")])
@@ -178,7 +194,7 @@ def verify(folder):
         r = replay[mode]
         require(r["mode"] == mode and r["entries"] == replay["arena"]["entries"] > 0
                 and not (r["axioms"] or r["unfinished"] or r["dependent"]), f"incomplete {mode} replay")
-    return client, report, entries, named
+    return client, report, entries, named, labels
 
 
 def edit(out, client, entries, cases, slots):
@@ -257,13 +273,19 @@ def main():
         out = args.out
         require(Path.cwd() == ROOT and out.resolve().is_relative_to(ROOT) and not out.exists(),
                 "run at the checkout root with a fresh output directory")
-        client, report, entries, named = verify(args.folder)
+        client, report, entries, named, labels = verify(args.folder)
         objects = bool(report["objects"])
         source = named_edits if named else source_edits
-        cases = list(object_edits(client) if objects else source())
+        cases = list(object_edits(client, labels) if objects else source())
         out.mkdir()
         result = edit(out, client, entries, cases, 3 if objects else 4)
         result["named"] = named
+        if objects:
+            for label in labels:
+                times = [r["microseconds"] for r in result["edits"]
+                         if re.fullmatch(r"object\d+_" + label, r["name"])]
+                require(len(times) == len(report["objects"]), label)
+                result.setdefault("by_theorem", {})[label] = median(times)
         if not objects:
             result["orders"] = replay_orders(out, client, cases)
         require(verify(args.folder)[1] == report, "inputs changed")

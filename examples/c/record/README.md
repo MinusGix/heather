@@ -481,9 +481,9 @@ python3 examples/c/record_edits.py examples/c/record/before.c \
   --each-object examples/c/record/activate_inspect.inc --prove-each inspect_before --prove-each inspect_after
 ```
 
-This run selected 198 roots with 15,269 dependencies including the roots.
+This run selected 198 roots and their dependencies, 15,283 entries in all.
 Both kernels checked them without axioms or gaps. The full arena replay
-checked 29,975 entries. The [libuv command](#check-libuvs-queue-initializer)
+checked 30,001 entries. The [libuv command](#check-libuvs-queue-initializer)
 also runs both checks by default.
 
 ## State a caller's contract once
@@ -684,6 +684,37 @@ The machine controls are the same five per object as above. The final
 repair exported the same bytes as a standalone build in each session.
 These times include other activity on the machine and vary across runs.
 
+### Time the access proofs
+
+Start from [the four claims per object](#match-the-machine-requests-to-the-c-fields).
+
+```sh
+python3 examples/c/record_trials.py target/inspected --out target/try-inspected
+```
+
+In one run, the editor loaded 29,941 shared entries in 21.23 seconds.
+After a warm-up it checked 40 separate buffers, each containing the
+target, selected program and one theorem. The median was 139.7 ms.
+The table separates the two operations in this run.
+
+| Check one source against one object | Original, median of 10 | Edit, median of 10 | All 20, median |
+|---|---:|---:|---:|
+| Return and read back the fields | 148.5 ms | 153.2 ms | 150.4 ms |
+| Compare the read and write sets | 103.9 ms | 98.3 ms | 102.6 ms |
+
+These measure warm elaboration and arena checking. The loaded source,
+objects and machine proofs stayed fixed. [The inclusion checks](../tactic/README.md#find-the-missing-byte)
+share the calculation of each address relative to a common origin. On a one-byte shift of the claimed record,
+the four Linux cases identified a read at byte 8 from the argument
+register. The six Windows cases identified byte 4.
+
+The trial verified the error for all 80 bad edits. In addition to the
+five changes per object above it shifted the base, removed all events,
+and supplied the other source's contract to the inspection. The repair
+with all 40 theorems took 1.08 seconds to check. Its export matched
+the standalone proof byte for byte. Export and reference replay are
+outside these timings.
+
 ## Check libuv's queue initializer
 
 Run at the repository root with a fresh output directory. Set `LIBUV` to
@@ -802,9 +833,9 @@ discharge that premise.
 The rule converts a placed, decoded program and a proof of all its
 path obligations into `Eventually`. It works for every placement,
 start state and postcondition. It knows nothing about queues or C.
-Including the field contracts, the arena replayed 32,491 entries
+Including the field contracts, the arena replayed 32,517 entries
 in `proof/client.k1`. The 257 named results in `proof/report.json`
-select 15,452 entries in `proof/client/proof.k1`. Both kernels replayed
+select 15,468 entries in `proof/client/proof.k1`. Both kernels replayed
 that file with zero axioms, unfinished declarations or dependent gaps.
 Inspect `proof/client/slots.tsv` to see which declarations support the
 proof. The [cost breakdown](../../../issues/small-kernel-c-loops.md#the-machine-rule-for-a-complete-call)
