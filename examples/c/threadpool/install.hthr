@@ -1,0 +1,63 @@
+// Share the actual library between the worker and a second client.
+// Use the two successful lookups to identify the parsed routines.
+export import self::receipt;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Worker {
+    theorem select_ok(
+        l: Links::Library,
+        shape: l.layout = Links::Shape::mk(b"uv__queue", [b"next", b"prev"]),
+    ): select_library(Some(l), [16, 8, 0, 8, 4, 4]) = Links::Queue::routines(l) {
+        match l generalizing (shape) {
+            Links::Library::mk(layout, defs) => {
+                have same: layout = Links::Shape::mk(b"uv__queue", [b"next", b"prev"]) := shape;
+                rw(same);
+                Refl()
+            },
+        }
+    }
+
+    theorem Input::shared_api(
+        x: Input, { l: Links::Library }, { api: Links::Queue::Routines },
+        read: x.library() = Some(l),
+        shape: l.layout = Links::Shape::mk(b"uv__queue", [b"next", b"prev"]),
+        abi: x.shared.values = [16, 8, 0, 8, 4, 4],
+        methods: Links::Queue::routines(l) = Some(api),
+    ): x.routines() = Some(api) {
+        have done: select_library(x.library(), x.shared.values) = Some(api) :=
+            by rw(read, abi, select_ok(l, shape), methods);
+        done
+    }
+}
+
+namespace C::Source::Links::Queue::Callback::Demo {
+    // Combine the two proof families while the library is still
+    // abstract. No parsed term is reduced at this boundary.
+    fn assemble(
+        win: Bool,
+        entry: Submit::Input,
+        thread: Worker::Input,
+        api: Routines,
+        posting: Posting::Helpers,
+        submit: Submit::Verified(entry, win),
+        worker: Worker::Verified(thread, win, api),
+        post: Posting::Verified(thread.shared, posting),
+        bodies: Owner::Slices,
+        site: Owner::Site,
+        old: List<ℕ>,
+        l: Owner::Layout,
+        f: Section,
+        lib: Library,
+        p: Profile,
+        values: List<ℕ>,
+        study: Study(bodies, site, old, l, f, lib, api, p, values),
+        layout: l = path(win),
+        queue: p.head = Worker::queue_offset(win),
+    ) → Checked(win) {
+        have measured: Study(bodies, site, old, path(win), f, lib, api, p, values) := { rw(layout) in study; study };
+        Checked::mk(Sources::mk(entry, thread, api, posting, submit, worker, post),
+            bodies, site, old, f, lib, p, values, measured, queue)
+    }
+}

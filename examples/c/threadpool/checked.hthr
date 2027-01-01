@@ -60,14 +60,21 @@ namespace C::Source::Worker {
             b")", b"{", b"return", b"(", b"nthreads", b"+", b"1", b")", b"/", b"2", b";", b"}"])
     }
 
-    fn Input::routines(x: Input) → Option<Links::Queue::Routines> {
+    fn Input::library(x: Input) → Option<Links::Library> {
         let m := x.methods;
-        let lib <- Links::library(x.shared.node, [m.init, x.shared.empty, m.head, m.next, m.add, m.split,
-            m.move, m.front, x.shared.tail, m.remove]);
+        Links::library(x.shared.node, [m.init, x.shared.empty, m.head, m.next, m.add, m.split,
+            m.move, m.front, x.shared.tail, m.remove])
+    }
+
+    fn select_library(l: Option<Links::Library>, values: List<ℕ>) → Option<Links::Queue::Routines> {
+        let lib <- l;
         <- Option::guard(lib.layout.tag == b"uv__queue" && lib.layout.fields == [b"next", b"prev"]);
-        <- Option::guard(x.shared.values == [16, 8, 0, 8, 4, 4]);
-        let api <- Links::Queue::routines(lib);
-        Some(api)
+        <- Option::guard(values == [16, 8, 0, 8, 4, 4]);
+        Links::Queue::routines(lib)
+    }
+
+    fn Input::routines(x: Input) → Option<Links::Queue::Routines> {
+        select_library(x.library(), x.shared.values)
     }
 
     fn Input::configuration(x: Input, win: Bool) → Option<Unit> {

@@ -508,6 +508,43 @@ target/release/examples/proof_slice "$src" target/history.k1 target/history-proo
   C::Source::Links::Queue::Callback::Demo::Checked::run
 ```
 
+### Replay both compiler inputs
+
+Use the [owner and queue records](../queue/README.md) from the
+same build. To generate a proof including the caller and worker,
+run the following command from the repository root.
+
+```sh
+python3 examples/c/threadpool_demo.py target/uv-queues target/uv-owner \
+  --out target/uv-demo --controls --replay
+```
+
+Each pool build supplies the public entry, posting code, ten queue
+routines, worker and both completion handlers. The two host builds
+supply registration and enclosing-loop inputs. The driver checks
+both versions of the pool object and compares the queue definitions
+with the separate queue client. In Heather, [`shared_api`](install.hthr)
+uses success of the worker's library parse and method lookup to
+show both clients use the same programs. [`assemble`](install.hthr)
+combines the proofs before substituting any concrete syntax trees.
+
+| Pool | Two host compilers | Receipts | Full arena entries | Rejections |
+| --- | --- | ---: | ---: | ---: |
+| Linux GCC | GCC, Clang | 4 | 9,786 | 8 |
+| Linux Clang | GCC, Clang | 4 | 9,786 | 8 |
+| Windows MinGW-w64 GCC | GCC, Clang | 4 | 9,786 | 8 |
+| Windows Clang with MinGW-w64 | GCC, Clang | 4 | 9,786 | 8 |
+
+Each row checks 7,239 declarations including imports. Each
+`demo.hthr` instantiates `clear` and `keep` for each host. Each
+receipt covers both source versions. The failed claims swap the
+layout, queue head, edit, link positions or helper. `--replay`
+also extracts the three **shared** proofs once and checks those
+3,003 entries in both kernels. One run took 180 ms arena and
+13.72 s reference. The concrete instantiations and their parser
+dependencies went through the arena kernel. Compiler attribution,
+byte extraction and ABI measurements remain external.
+
 ## Check the source
 
 Keep the [owner build and its compiler environment](../README.md#replace-the-enclosing-loop-calculation-in-a-callback).
@@ -563,7 +600,7 @@ a finite execution contradicts its claimed safety. A pending call is
 enough. There is no assumption of a successful reply to an illegal
 call. These are counterexamples to this protocol in the monitor.
 
-The four-profile run checked 7,013 declarations and replayed 9,194
+The four-profile run checked 7,019 declarations and replayed 9,201
 entries in the arena kernel with no axioms or unfinished entries.
 The separate slice for the three symbolic counterexamples replayed
 606 entries in both kernels (89 ms arena, 1.45 s reference on one
