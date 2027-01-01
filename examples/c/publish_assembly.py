@@ -39,6 +39,29 @@ def normalize(z):
     return front.normalize(z)
 
 
+SCALAR = ("owner", "first", "last")
+
+
+def stores(body, win):
+    """Infer the order and address producers from destinations. Check both in the path proof."""
+    base = 136 if win else 88
+    role = {base + 16: "owner", base: "first", base + 8: "last"}
+    order, refs = [], {}
+    for i, instr in enumerate(body):
+        match = re.fullmatch(r"mov\s+(%\w+),(0x[0-9a-f]+)\(%\w+\)", instr["hint"])
+        if not match:
+            continue
+        key = role[int(match[2], 16)]
+        order.append(key)
+        if key != "owner":
+            require(i > 0 and body[i - 1]["hint"].startswith("lea")
+                    and body[i - 1]["hint"].split()[1].endswith("(%rip)," + match[1]),
+                    "expected a PC-relative function address before the store")
+            refs[key] = body[i - 1]
+    require(len(order) == 3 and set(order) == set(SCALAR), "expected three different job stores")
+    return tuple(order), refs["first"], refs["last"]
+
+
 def parts(row):
     first = front.parts(row)
     lines = row["lines"]
@@ -49,16 +72,36 @@ def parts(row):
     refs = [z for z in body if "(%rip)" in z["hint"]]
     require(len(refs) == 3, "expected two local functions and the lock")
     direct = not any(z["hint"].startswith("movq") for z in body)
+    order = None
     if direct:
-        work, done, mutex = refs
+        order, work, done = stores(body, first["win"])
+        mutex = refs[-1]
         method = "immediate"
     else:
         done, work, mutex = refs
         require(work["hint"].startswith("movq"), "missing function pointer load")
         owner = next(z for z in body if z["hint"].startswith("mov "))
         method = "before" if work["offset"] < owner["offset"] else "after"
-    return dict(first=first, work=work, done=done, mutex=mutex, method=method,
+    return dict(first=first, work=work, done=done, mutex=mutex, method=method, order=order,
                 offsets={z["offset"] for z in body}, call=body[-1])
+
+
+def schedule(p):
+    order = p["order"]
+    if not order or order == SCALAR:
+        return "", "Method::" + p["method"]
+    put = dict(owner="q.link(win)", first="q.work(win, x)", last="q.done(win, y)")
+    writes = ", ".join(put[name] for name in order)
+    return f"""
+    fn writes(q: Held, win: Bool, x, y: Linear) → List<Effect::Put> {{ [{writes}] }}
+
+    theorem reordered(q: Held, win: Bool, x, y: Linear): Effect::Same(writes(q, win, x, y), q.order(win, x, y)) {{
+        match win {{
+            false => by c_stores,
+            true => by c_stores,
+        }}
+    }}
+""", "Method::direct(Schedule::mk(writes, reordered))"
 
 
 def descriptor(row, p):
@@ -67,9 +110,10 @@ def descriptor(row, p):
         node, mutex = ("extra.rsi" if win else "saved.rbx"), "addr"
     else:
         node, mutex = ("extra.rdi", "extra.rsi") if win else ("saved.r12", "saved.rbp")
-    return front.descriptor(row, p["first"]) + f"""
+    proof, method = schedule(p)
+    return front.descriptor(row, p["first"]) + proof + f"""
     fn middle → Middle {{
-        Middle::mk(Method::{p['method']}, {front.relative(p['work'])}, {front.relative(p['done'])},
+        Middle::mk({method}, {front.relative(p['work'])}, {front.relative(p['done'])},
             {front.relative(p['mutex'])}, {front.edge(row, p['call'], 'uv_mutex_lock')},
             λ addr saved extra => Ticket::mk(prefix.saved(saved, extra).request, {node}, {mutex}))
     }}
@@ -78,7 +122,7 @@ def descriptor(row, p):
 
 def path(p):
     steps = {
-        "immediate": ["h.room.owner", "h.room.first", "h.room.last"],
+        "immediate": ["h.room." + x for x in p["order"] or ()],
         "before": ["h.read", "h.room.owner", "h.room.both"],
         "after": ["h.room.owner", "h.read", "h.room.both"],
     }[p["method"]]
@@ -150,6 +194,8 @@ def binding(row, p, build):
 
 def machine(name, build, rows):
     sections = [IMPORTS, "import self::submit;\nimport self::objects;\n"]
+    if any(parts(row)["order"] not in (None, SCALAR) for row in rows.values()):
+        sections.append("import examples::c::tactic::stores;\n")
     for side, row in rows.items():
         label = "Submission" + name + side
         p = parts(row)
