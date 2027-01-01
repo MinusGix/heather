@@ -11,6 +11,7 @@ import subprocess
 
 from k1 import ROOT, require, verify_replay
 from lift_libuv import digest, save
+from link_proposal import propose
 from owner import prove
 import queue_evidence
 import queue_orders as orders
@@ -18,37 +19,88 @@ import queue_proof
 from read import sha256, source_text
 
 
-IMPORTS = """import self::source;
+IMPORTS = """import self::{module};
 import examples::c::queue::orders;
 """
 
 
-def case(name, text, kind):
+def case(name, text, kind, context):
     """Only the expanded C goes in. The caller cannot supply an AST for this edit."""
     if kind == "same":
-        proof = """theorem edit:Same(Observed::api.move,program) {
+        proof = f"""theorem edit:Same({context}::api.move,program) {{
         Same::mk(λ w env m h => by c_links_same(h,[0,1]), λ w env m h => by c_links_same(h,[0,1]))
-    }
+    }}
 
-    theorem correct:Example::Correct(Observed::api.move,program) { Example::all(edit) }"""
+    theorem correct:Example::Correct({context}::api.move,program) {{ Example::all(edit) }}"""
     else:
         tag = "uninitialized" if kind == "early" else "changed"
         proof = f"""theorem result:Example::observe(program) = Example::Outcome::{tag} {{ by compute }}
 
-    theorem incorrect:¬Example::Correct(Observed::api.move,program) {{
-        Example::{kind}(Observed::established.move,result)
+    theorem incorrect:¬Example::Correct({context}::api.move,program) {{
+        Example::{kind}({context}::established.move,result)
     }}"""
     return f"""
 namespace C::Source::Links::Queue::{name} {{
 {source_text("input", text)}
-    fn program → Code {{ checked(candidate(Observed::lib,b"{name}",Expanded::input)) }}
+    fn program → Code {{ checked(candidate({context}::lib,b"{name}",Expanded::input)) }}
     {proof}
 }}
 """
 
 
-def gates(edits):
-    return IMPORTS + "".join(case(k, v, t) for k, (v, t) in edits.items())
+def gates(edits, saved=False):
+    module, context = ("saved", "Saved") if saved else ("source", "Observed")
+    return IMPORTS.format(module=module) + "".join(case(k, v, t, context) for k, (v, t) in edits.items())
+
+
+def snapshot(text):
+    bodies = [text[k] for k in queue_proof.NAMES]
+    literal = propose(text["node"], bodies)
+    require(literal == propose(text["node"], bodies, target="windows"), "target-specific Clang tree")
+    return """import self::source;
+import examples::c::queue::orders;
+import std::core::option;
+import std::core::bool;
+
+namespace C::Source::Links::Queue::Saved {
+""" + literal + """
+    fn api → Routines { checked(routines(lib)) }
+
+    theorem parse: Observed::input = Some(lib) { by compute }
+    theorem same: Observed::lib = lib { by compute }
+    theorem routines_match: Observed::api = api { by compute }
+
+    theorem established:Verified(api) {
+        rw(-routines_match);
+        Observed::established
+    }
+}
+"""
+
+
+def stale(dest, text):
+    """Change the proposal, keeping the original bytes in the proof obligation."""
+    from field_checks import refuses
+
+    cases = [
+        ("bad_path", "head", b"q->next", b"q->prev"),
+        ("bad_call", "move", b"h->next", b"h->prev"),
+        ("bad_qualifier", "empty", b"const ", b""),
+        ("bad_slot", "node", b"next;", b"other;"),
+    ]
+    blocks = ["import self::source;\nimport std::core::option;\nnamespace C::Source::Links::Queue {\n"]
+    for name, key, old, new in cases:
+        require(text[key].count(old) == 1, f"ambiguous edit {name}")
+        changed = {**text, key: text[key].replace(old, new)}
+        if key == "node":
+            # A valid declaration with members in the opposite order.
+            changed[key] = changed[key].replace(b"prev;", b"next;").replace(b"other;", b"prev;")
+        tree = propose(changed["node"], [changed[k] for k in queue_proof.NAMES])
+        blocks.append(f"namespace Stale_{name} {{\n{tree}\ntheorem {name}:Observed::input = Some(lib) "
+                      "{ by compute }\n}\n")
+    refuses(dest / "negative.hthr", "".join(blocks) + "}\n", [case[0] for case in cases], marker="error:")
+    print("Refused", len(cases), "stale library proposals", flush=True)
+    return [case[0] for case in cases]
 
 
 def load(path):
@@ -93,12 +145,12 @@ def collect(args):
             "different order set")
     for k, row in record["builds"].items():
         verify_orders(args.orders, k, selected, edits, row)
-    return edits, dict(experiment=stamp, orders=digest(args.orders / "orders.json"),
+    return selected, edits, dict(experiment=stamp, orders=digest(args.orders / "orders.json"),
                        source=base["source"]["sha256"], variants=record["variants"],
                        builds={k: {a: b for a, b in row.items() if a != "commands"}
                                for k, row in record["builds"].items()})
 
-def interactive(dest, edits):
+def interactive(dest, edits, saved):
     """Each edit changes the expanded C. One import check serves all 120 edits."""
     from rapid import session
 
@@ -106,7 +158,7 @@ def interactive(dest, edits):
     paths = []
     for name in names:
         path = dest / (name + ".hthr")
-        path.write_text(gates({name: edits[name]}))
+        path.write_text(gates({name: edits[name]}, saved))
         paths.append(path)
     results = session(paths[0], paths)
     rows = dict(zip(names, results.pop("buffers"), strict=True))
@@ -120,21 +172,28 @@ def interactive(dest, edits):
 
 
 def run(args):
-    edits, data = collect(args)
+    text, edits, data = collect(args)
     data["status"] = "checking"
     args.out.mkdir()
     path = args.out / "receipt.json"
     save(path, data)
     shutil.copyfile(args.proof / "source.hthr", args.out / "source.hthr")
-    body = gates(edits)
+    if args.saved:
+        data["saved"] = prove(args.out, "saved", snapshot(text))
+        data["stale"] = stale(args.out, text)
+        save(path, data)
+    body = gates(edits, args.saved)
     data["checked"] = prove(args.out, "schedules", body)
     data["counts"] = dict(Counter(kind for _, kind in edits.values()))
     print("Classified", data["counts"], flush=True)
     save(path, data)
     if args.time:
-        data["session"] = interactive(args.out, edits)
+        data["session"] = interactive(args.out, edits, args.saved)
         save(path, data)
-    again, current = collect(args)
+    latest, again, current = collect(args)
+    require(latest == text, "function bodies changed during replay")
+    if args.saved:
+        verify_replay(args.out, "saved", data["saved"])
     require(edits == again and all(data[k] == v for k, v in current.items()), "inputs changed during replay")
     require(digest(args.out / "source.hthr") == current["source"], "changed imported proof")
     verify_replay(args.out, "schedules", data["checked"])
@@ -150,6 +209,7 @@ def main():
     cli.add_argument("proof", type=Path, help="queue_proof.py output")
     cli.add_argument("orders", type=Path, help="queue_orders.py output")
     cli.add_argument("--out", type=Path, required=True)
+    cli.add_argument("--saved", action="store_true", help="check and reuse a Clang proposal for the library")
     cli.add_argument("--time", action="store_true", help="also use proof_edit on the 120 separate proposals")
     args = cli.parse_args()
     for field in ("inputs", "clients", "proof", "orders", "out"):
