@@ -120,6 +120,9 @@ import resolve_model
 import parse_module_model
 import parse_module_tree
 import module_probes
+import literal_cases
+import literal_probes
+import literal_test262
 import namespace_probes
 import resolve_tree
 import module_exit_tree
@@ -11494,6 +11497,116 @@ class OwnershipTests(unittest.TestCase):
                 self.assertIn("ownership_check.hthr:", rejected.stdout)
 
 
+class LiteralProbeTests(unittest.TestCase):
+    def test_literal_boundaries_and_result_shapes(self):
+        answers = literal_test262.cases()
+        self.assertEqual(len(answers), 340)
+        self.assertEqual(len(answers), len(list(literal_cases.controls())))
+        self.assertEqual(len({json.dumps(case.input()) for case in answers}), len(answers))
+        self.assertEqual(len({case.term() for case in answers}), len(answers))
+        for case, result in answers.items():
+            if case.kind == "raw":
+                self.assertEqual(result, case.proposal(["units", list(case.left)]))
+            elif case.kind == "prologue":
+                self.assertIn(result, ("Compiled", "SyntaxError"))
+            with self.assertRaises(ValueError):
+                case.proposal(["equal"])
+        for bad in ([True], [-1], [0x10000], [1.0], None, "a"):
+            with self.assertRaises(ValueError):
+                literal_cases.Case(False, "observe", '"a"').proposal(["units", bad])
+        self.assertEqual(answers[literal_cases.Case(False, "observe", r"'\400'")], "Units([32, 48])")
+        self.assertEqual(answers[literal_cases.Case(True, "observe", r"'\400'")], "SyntaxError")
+
+    def test_literal_projections_keep_modes_newlines_and_all_comparisons(self):
+        from unittest.mock import patch
+        p = literal_test262
+        header = "/*---\n---*/\n"
+        source = header + (
+            "assert.sameValue('A', '\\x41');\n"
+            "assert.sameValue('A', '\\x41');\n"
+            "assert.sameValue('a\\\r\nb', 'ab');\n"
+            "assert.sameValue(eval(\"'\\u2028'\"), \"\\u2028\");\n"
+            "if ('b' === '\\b') {\n  throw new Test262Error('b');\n}\n"
+            "if ('\\x01F' !== String.fromCharCode('1') + 'F') {\n  throw new Test262Error('x');\n}")
+        clauses = list(p.project(source))
+        self.assertEqual(len(clauses), 12)
+        for n, strict in ((0, False), (6, True)):
+            self.assertEqual(clauses[n], (literal_cases.Case(strict, "compare", "'A'", r"'\x41'"), "Equal"))
+            self.assertEqual(clauses[n + 2][0].left, "'a\\\r\nb'")
+            self.assertIsInstance(clauses[n + 3][0].left, literal_cases.Nested)
+            self.assertEqual(clauses[n + 4][1], "Different")
+            self.assertEqual(clauses[n + 5][0].right, (1, 70))
+        with patch("literal_test262.inputs", return_value=({}, {"two.js": source})):
+            origins = next(c.origins for c in p.cases(Path(".")) if c == clauses[0][0])
+            self.assertEqual(origins, ("two.js/sloppy/1", "two.js/sloppy/2"))
+        guard = ("/*---\nnegative:\n  phase: parse\n  type: SyntaxError\nflags: [noStrict]\n---*/\n"
+                 "$DONOTEVALUATE();\n")
+        first, directive = r'"\8"', '"use strict"'
+        script = guard + "function invalid() { " + first + "; " + directive + "; }"
+        self.assertEqual(list(p.project(script)), [(literal_cases.Case(False, "prologue", first, directive),
+                                                     "SyntaxError")])
+        for bad in (source + "\ntrailing();", source.replace("eval(", "other("),
+                    source.replace("+ 'F'", "+ 'FF'"), source.replace("throw new", "return new"),
+                    script.replace("parse", "runtime"), script.replace("$DONOTEVALUATE();", ""),
+                    script.replace("use strict", "use foo"), script + "\ntrailing();"):
+            with self.assertRaises(ValueError):
+                list(p.project(bad))
+
+    def test_literal_array_alignment_and_pin(self):
+        p = literal_test262
+        script = ("/*---\nflags: [onlyStrict]\n---*/\n"
+                  "var CharacterCode = [0x0041, 0x0410];\nvar NonEscapeCharacter = [\"\\A\", \"\\А\"];\n"
+                  "for (var index = 0; index <= 1; index++) {\n"
+                  "  if (String.fromCharCode(CharacterCode[index]) !== NonEscapeCharacter[index]) {\n"
+                  "    throw new Test262Error('#' + NonEscapeCharacter[index] + ' ');\n  }\n}")
+        self.assertEqual(list(p.project(script)), [
+            (literal_cases.Case(True, "compare", (65,), '"\\A"'), "Equal"),
+            (literal_cases.Case(True, "compare", (1040,), '"\\А"'), "Equal")])
+        for old, wrong in (("<= 1", "<= 0"), ("0x0041, ", ""), ("CharacterCode[index]", "CharacterCode[0]"),
+                           (" !== ", " === "), ("0x0410", "0x10000")):
+            with self.assertRaises(ValueError):
+                list(p.project(script.replace(old, wrong)))
+        folder, = shell_tests.GROUPS["literals"]
+        self.assertEqual(folder, shell_tests.STRING_LITERALS)
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            root = Path(tmp)
+            for name in ("harness/sta.js", "harness/assert.js", folder + "/changed.js"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(script)
+            with self.assertRaisesRegex(ValueError, "unmodified"):
+                p.cases(root)
+
+    def test_literal_equations_require_units_mode_and_order(self):
+        case = literal_cases.Case
+        answers = literal_test262.cases()
+        nested = case(False, "compare", literal_cases.Nested("\"'\\u2029'\""), '"\\u2029"')
+        samples = [
+            (case(False, "observe", r"'\u{10ffff}'"), "Units([56319, 57342])"),
+            (case(False, "observe", r"'\u{D800}'"), "SyntaxError"),
+            (case(True, "observe", r"'\u{110000}'"), "Units([0])"),
+            (case(False, "observe", "'a\\\r\nb'"), "Units([97, 10, 98])"),
+            (case(False, "observe", "'\\uD800\\\n\\uDC00'"), "Units([56320, 55296])"),
+            (case(False, "raw", (0xd800,)), "Units([65533])"),
+            (case(True, "raw", (0xdbff, 0xdfff)), "Units([65533, 65533])"),
+            (case(True, "observe", r"'\08'"), "Units([0, 56])"),
+            (case(False, "prologue", r"'\7'", "'use strict'"), "Compiled"),
+            (case(False, "prologue", r"'\7'", r"'use\x20strict'"), "SyntaxError"),
+            (nested, "Different"),
+        ]
+        answers[nested] = "Equal"
+        good = [(c, answers[c]) for c, _ in samples]
+        probe = literal_probes.PROBE
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "literals.hthr"
+            probe_results.equations(probe, path, good, samples)
+            result = probe_results.check(path)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            probe_results.equations(probe, path, samples)
+            result = probe_results.check(path)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(f"{len(samples)} errors in 1 file", result.stdout)
+
+
 class NamespaceProbeTests(unittest.TestCase):
     def test_namespace_inputs_cover_each_stage_and_write_direction(self):
         p = namespace_probes
@@ -15842,6 +15955,15 @@ class Check(unittest.TestCase):
         for law in ("string_reader_examples", "module_literal_examples", "module_concrete_examples"):
             result = self.check(law + ".hthr")
             self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_literal_certificates_require_actual_readings(self):
+        for old, wrong in (
+            ("Nested(outer) => nested(strict, outer)", "Nested(outer) => read(strict, outer)"),
+            ("if xs == ys { Equal }", "if xs == ys { Different }"),
+            ("result(data(strict, Token(text)))", "result(data(false, Token(text)))"),
+        ):
+            with self.subTest(change=old):
+                self.reject_mutation(DIRECTORY / "literal_probe.hthr", old, wrong, "literal_certificates.hthr")
 
     def test_date_hint_proofs_replay_in_the_reference_kernel(self):
         wire = self.directory / "date.k1"

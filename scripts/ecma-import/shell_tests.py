@@ -477,7 +477,9 @@ NAMESPACES = {
     "test/language/module-code/namespace": "c115df1b4867785d8647000a8c76afbc6a2e5a55539fcf3e979c0b1748db2a64",
     "test/language/module-code/namespace/internals": "a40aacd5590194c53e5d47a5cf8dc23c6a70cd28358897b79a7c3e32bc83cb66",
 }
+STRING_LITERALS = "test/language/literals/string"
 PINS = {
+    STRING_LITERALS: "76a6de12a4f0e11c91f86968e8d6dc4fe8bb78306c6c212d0162ef9faf60632b",
     **NAMESPACES,
     **{p: pin for p, (pin, _) in resource_tests.RESOURCES.items()},
     GENERATOR_ENTRY: "36240ab2026f98734bbcd5027b8ad0d6716a11d75e02ab358f48ffa32a0b6846",
@@ -614,7 +616,8 @@ LABELS[GENERATOR_ENTRY] = "generator default parameters and prototype"
 LABELS[ITERATOR_LOOPS] = "for-of iterator protocol"
 LABELS["test/language/statements"] = "declaration properties"
 LABELS.update({folder: folder.removeprefix("test/language/module-code/") for folder in NAMESPACES})
-GROUPS = {"namespaces": tuple(NAMESPACES), "ownership": tuple(OWNERSHIP),
+LABELS[STRING_LITERALS] = "string literals"
+GROUPS = {"literals": (STRING_LITERALS,), "namespaces": tuple(NAMESPACES), "ownership": tuple(OWNERSHIP),
           "arguments": tuple(ARGUMENT_GROUPS), "iterators": (ITERATOR_LOOPS,),
           "disposal": tuple(resource_tests.RESOURCES),
           "disposal-builtins": tuple(p for p in resource_tests.RESOURCES if p.startswith("test/built-ins/")),

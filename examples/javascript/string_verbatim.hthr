@@ -1,0 +1,181 @@
+// Quoting source units directly is safe when they contain no CR,
+// LF, backslash or matching quote. LS and PS are permitted (ES2019).
+// No Unicode-scalar or well-formedness assumption is needed.
+import self::string_codec;
+
+namespace StringLiteral {
+    fn safe(q: Quote, n: ℕ) → Bool {
+        ! (n == delimiter(q)) && ! (n == 92) && ! (n == 10) && ! (n == 13)
+    }
+
+    fn direct_part(c: JSCodePoint) → Part {
+        if is(c, ls) { LineSeparator } else if is(c, ps) { ParagraphSeparator } else { Raw(c) }
+    }
+
+    theorem direct_value(q: Quote, c: JSCodePoint): part(q, direct_part(c)) = UTF16::encode(c) {
+        if l: is(c, ls) {
+            have encoded: UTF16::encode(ls) = [CodeUnit::literal(8232)] :=
+                UTF16::encode_point(CodeUnit::literal(8232));
+            rw(same(c, ls, l), encoded);
+            match q {
+                _ => Refl(),
+            }
+        } else if p: is(c, ps) {
+            have encoded: UTF16::encode(ps) = [CodeUnit::literal(8233)] :=
+                UTF16::encode_point(CodeUnit::literal(8233));
+            rw(same(c, ps, p), encoded);
+            match q {
+                _ => Refl(),
+            }
+        } else {
+            Refl()
+        }
+    }
+
+    theorem direct_text(c: JSCodePoint): print_one(direct_part(c)) = [c] {
+        if l: is(c, ls) {
+            cong_fn(λ x => [x], same(c, ls, l).symm)
+        } else if p: is(c, ps) {
+            cong_fn(λ x => [x], same(c, ps, p).symm)
+        } else {
+            Refl()
+        }
+    }
+
+    theorem direct_legal(q: Quote, c: JSCodePoint, cs: Text, ok: safe(q, c.value)): permitted(q, direct_part(c), cs) {
+        if l: is(c, ls) {
+            Refl()
+        } else if p: is(c, ps) {
+            Refl()
+        } else {
+            have yes: (! is(c, fence(q)) && ! is(c, slash) && ! is(c, lf) && ! is(c, cr)) = true := ok;
+            have raw: ordinary(q, c) := by ground(ordinary, line_iff(c));
+            raw
+        }
+    }
+
+    theorem direct_allowed(code: Strict::Code, c: JSCodePoint): early(code, direct_part(c)) = false {
+        if is(c, ls) { Refl() } else if is(c, ps) { Refl() } else { Refl() }
+    }
+
+    theorem high_safe(q: Quote, n: ℕ, above: 92 < n): safe(q, n) {
+        have small: delimiter(q) <= 92 := match q {
+            _ => by decide,
+        };
+        have a: n ≠ delimiter(q) := by omega;
+        have b: n ≠ 92 := by omega;
+        have c: n ≠ 10 := by omega;
+        have d: n ≠ 13 := by omega;
+        by ground(safe)
+    }
+
+    priv theorem from_single(a: Bool, h: (a && true) = true): a { by ground }
+
+    priv theorem both(a, b, c, d: Bool, head: a → b, rest: c → d): (a && c) = true → (b && d) = true {
+        λ h => {
+            have x := head(by ground);
+            have y := rest(by ground);
+            by ground
+        }
+    }
+
+    priv theorem narrow_safe(q: Quote, u: CodeUnit):
+        UTF16::encode(UTF16::point(u)).all(λ x => safe(q, x.value)) → safe(q, UTF16::point(u).value)
+    {
+        rw(UTF16::encode_point, List::all);
+        from_single(safe(q, u.value))
+    }
+
+    priv theorem small_unit(n: ℕ, small: ¬(92 < n)): n < 65536 { by omega }
+
+    // Expose the numeric bound so replay need only evaluate 2^16 once.
+    fn unit(n: ℕ, small: ∥n < 65536∥ := by omega) → CodeUnit { CodeUnit::literal(n, small) }
+
+    priv theorem same_safe(q: Quote, c: JSCodePoint, u: CodeUnit, eq: c.value = u.value):
+        UTF16::encode(c).all(λ x => safe(q, x.value)) → safe(q, c.value)
+    {
+        have same: c = UTF16::point(u) := project_inj(_, _, _, eq);
+        rw(same);
+        narrow_safe(q, u)
+    }
+
+    theorem safe_encoded(q: Quote, c: JSCodePoint): UTF16::encode(c).all(λ u => safe(q, u.value)) → safe(q, c.value) {
+        if above: 92 < c.value {
+            λ _ => high_safe(q, c.value, above)
+        } else {
+            same_safe(q, c, unit(c.value, small_unit(c.value, above)), Refl())
+        }
+    }
+
+    theorem safe_sequence(q: Quote, cs: Text):
+        UTF16::encode_all(cs).all(λ u => safe(q, u.value)) → cs.all(λ c => safe(q, c.value))
+    {
+        match cs {
+            [] => λ _ => Refl(),
+            [c, ..tail] with (ih) => {
+                rw(UTF16::encode_all, List::all_append, List::all);
+                both(_, _, _, _, safe_encoded(q, c), ih)
+            },
+        }
+    }
+
+    theorem preserve(q: Quote, xs: List<CodeUnit>):
+        xs.all(λ u => safe(q, u.value)) → UTF16::points(xs).all(λ c => safe(q, c.value))
+    {
+        have claim := safe_sequence(q, UTF16::points(xs));
+        rw(UTF16::round_trip) in claim;
+        claim
+    }
+
+    theorem direct_many(q: Quote, cs: Text): value(q, cs.map(direct_part)) = UTF16::encode_all(cs) {
+        match cs {
+            [] => Refl(),
+            [c, ..tail] with (ih) => { rw(List::map, cons, direct_value, ih, UTF16::encode_all); Refl() },
+        }
+    }
+
+    theorem direct_spelling(q: Quote, cs: Text): ending(q, cs.map(direct_part)) = cs ++ [fence(q)] {
+        match cs {
+            [] => Refl(),
+            [c, ..tail] with (ih) => { rw(List::map, ending, direct_text, ih); Refl() },
+        }
+    }
+
+    theorem direct_all(q: Quote, cs: Text): cs.all(λ c => safe(q, c.value)) → legal_parts(q, cs.map(direct_part)) {
+        match cs {
+            [] => λ _ => Refl(),
+            [c, ..tail] with (ih) => λ h => {
+                rw(List::all) in h;
+                rw(List::map, legal_parts, direct_legal(q, c, _, by ground), ih(by ground));
+                Refl()
+            },
+        }
+    }
+
+    theorem direct_ok(code: Strict::Code, cs: Text): cs.map(direct_part).any(early(code)) = false {
+        match cs {
+            [] => Refl(),
+            [c, ..tail] with (ih) => { rw(List::map, List::any, direct_allowed, ih); Refl() },
+        }
+    }
+
+    fn surround(q: Quote, xs: List<CodeUnit>) → Text {
+        [fence(q), ..UTF16::points(xs) ++ [fence(q)]]
+    }
+
+    theorem verbatim(
+        code: Strict::Code, q: Quote, xs: List<CodeUnit>,
+        ok: xs.all(λ u => safe(q, u.value)),
+    ): check(code, surround(q, xs)).map(sv) = Some(xs) {
+        let cs := UTF16::points(xs);
+        let t := Literal::mk(q, cs.map(direct_part));
+        have read: check(code, surround(q, xs)) = Some(t) := checked(code, _, t).mpr(⟨
+            direct_all(q, cs, preserve(q, xs)(ok)),
+            cong_fn(λ rest => [fence(q), ..rest], direct_spelling(q, cs)),
+            direct_ok(code, cs),
+        ⟩);
+        have eq: sv(t) = xs := direct_many(q, cs).trans(UTF16::round_trip(xs));
+        rw(read, Option::map, eq);
+        Refl()
+    }
+}

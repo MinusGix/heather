@@ -1,0 +1,152 @@
+// Certify the parse before computing UTF-16. A large braced escape
+// should not require counting up to a million or dividing by reduction.
+import self::literal_probe;
+import self::identifier_certificates;
+
+namespace LiteralProbe {
+    fn Represents(c: JSCodePoint, ns: List<ℕ>) → Sort { codes(UTF16::encode(c)) = ns }
+
+    theorem bmp(c: JSCodePoint, n: ℕ, under: n < 65536, eq: c.value = n): Represents(c, [n]) {
+        let u := StringLiteral::unit(n, under);
+        have same: c = UTF16::point(u) := project_inj(_, _, _, eq);
+        rw(Represents, same, UTF16::encode_point);
+        Refl()
+    }
+
+    theorem pair(
+        c: JSCodePoint, a, b, high, low: ℕ,
+        small: b < 0x400,
+        first: a + 0xd800 = high,
+        second: b + 0xdc00 = low,
+        eq: c.value = a * 0x400 + b + 0x10000,
+    ): Represents(c, [high, low]) {
+        have result := IdentifierProbe::supplementary(c, a, b, high, low, small, first, second, eq);
+        rw(IdentifierProbe::units, UTF16::encode_all, append_nil) in result;
+        result
+    }
+
+    theorem single(
+        strict: Bool, text: String, q: StringLiteral::Quote, p: StringLiteral::Part, ys: List<ℕ>,
+        parsed: StringLiteral::check(context(strict), IdentifierText::input(text)) = Some(⟨q, [p]⟩),
+        answer: codes(StringLiteral::part(q, p)) = ys,
+    ): observe(strict, text) = Units(ys) {
+        have eq: observe(strict, text) = Units(codes(StringLiteral::part(q, p))) := {
+            rw(observe, data, read, parsed);
+            Refl()
+        };
+        rw(eq, answer);
+        Refl()
+    }
+
+    fn braced(ds: DigitValue::Digits, ok: ∥DigitValue::plain(ds)∥, fits: ∥DigitValue::fits(ds)∥) → StringLiteral::Part {
+        Braces(ds, ok, StringLiteral::under(ds, fits))
+    }
+
+    theorem small_brace(
+        strict: Bool, text: String, q: StringLiteral::Quote, ds: DigitValue::Digits, ok: ∥DigitValue::plain(ds)∥,
+        fits: ∥DigitValue::fits(ds)∥, n: ℕ,
+        under: n < 65536,
+        eq: DigitValue::value(Hex, ds) = n,
+        parsed: StringLiteral::check(context(strict), IdentifierText::input(text))
+            = Some(⟨q, [braced(ds, ok, fits)]⟩),
+    ): observe(strict, text) = Units([n]) {
+        let c: JSCodePoint := Restricted::mk(DigitValue::value(Hex, ds), StringLiteral::under(ds, fits));
+        single(strict, text, q, braced(ds, ok, fits), _, parsed, bmp(c, n, under, eq))
+    }
+
+    // Keep the top hexadecimal digits symbolic. The first equation
+    // fits in 13 bits and the second in 10, even at U+10FFFF.
+    theorem split(
+        ds: DigitValue::Digits, x, y: DigitValue::Glyph, a, b, r: ℕ,
+        first: DigitValue::value(Hex, ds) = a * 4 + r + 256,
+        second: b = (r * 16 + DigitValue::digit(x)) * 16 + DigitValue::digit(y),
+    ): DigitValue::value(Hex, Next(Next(ds, x), y)) = a * 0x400 + b + 0x10000 {
+        rw(DigitValue::value, DigitValue::base, first, second);
+        by omega
+    }
+
+    theorem wide_brace(
+        strict: Bool, text: String, q: StringLiteral::Quote, ds: DigitValue::Digits, x, y: DigitValue::Glyph,
+        ok: ∥DigitValue::plain(Next(Next(ds, x), y))∥, fits: ∥DigitValue::fits(Next(Next(ds, x), y))∥,
+        a, b, r, high, low: ℕ,
+        prefix: DigitValue::value(Hex, ds) = a * 4 + r + 256,
+        tail: b = (r * 16 + DigitValue::digit(x)) * 16 + DigitValue::digit(y),
+        small: b < 0x400,
+        left: a + 0xd800 = high,
+        right: b + 0xdc00 = low,
+        parsed: StringLiteral::check(context(strict), IdentifierText::input(text))
+            = Some(⟨q, [braced(Next(Next(ds, x), y), ok, fits)]⟩),
+    ): observe(strict, text) = Units([high, low]) {
+        let all := DigitValue::Digits::Next(Next(ds, x), y);
+        let c: JSCodePoint := Restricted::mk(DigitValue::value(Hex, all), StringLiteral::under(all, fits));
+        single(strict, text, q, braced(all, ok, fits), _, parsed,
+            pair(c, a, b, high, low, small, left, right, split(ds, x, y, a, b, r, prefix, tail)))
+    }
+
+    fn apostrophe → CodeUnit { StringLiteral::unit(39, by decide) }
+
+    theorem inner(x: CodeUnit): UTF16::points([apostrophe, x, apostrophe]) = StringLiteral::surround(Single, [x]) {
+        have a: ¬UTF16::lead(apostrophe) := by decide;
+        have b: UTF16::continues(Some(apostrophe)) = false := Refl();
+        have c: ¬UTF16::joins(x, Some(apostrophe)) := by ground(UTF16::joins);
+        have d: ¬UTF16::joins(x, None) := by ground(UTF16::joins, UTF16::continues);
+        rw(StringLiteral::surround, UTF16::points, UTF16::single(apostrophe, [x, apostrophe], by ground(UTF16::joins)),
+            UTF16::single(x, [apostrophe], c), UTF16::single(apostrophe, [], by ground(UTF16::joins)), UTF16::single(x, [], d));
+        Refl()
+    }
+
+    priv theorem self_equal<A: DecEq>(x: A): (x == x: Bool) {
+        reflects_true_iff(_, A.eq_reflects(x, x)).mpr(Refl())
+    }
+
+    theorem nested_single(
+        strict: Bool, outer, other: String, x: CodeUnit,
+        source: read(strict, outer) = Some([apostrophe, x, apostrophe]),
+        direct: read(strict, other) = Some([x]),
+        allowed: StringLiteral::safe(Single, x.value),
+    ): compare(strict, Nested(outer), Token(other)) = Equal {
+        have pass: [x].all(λ u => StringLiteral::safe(Single, u.value)) := { rw(List::all, allowed); Refl() };
+        have eq: nested(strict, outer) = Some([x]) := {
+            rw(nested, source, Option::bind, inner, StringLiteral::verbatim(context(strict), Single, [x], pass));
+            Refl()
+        };
+        rw(compare, data, eq, direct, Option::map, self_equal);
+        Refl()
+    }
+
+    theorem two(
+        strict: Bool, text: String, x, y: CodeUnit, a, b: ℕ,
+        good: read(strict, text) = Some([x, y]),
+        left: x.value = a,
+        right: y.value = b,
+    ): observe(strict, text) = Units([a, b]) {
+        rw(observe, data, good, Option::map, codes, List::map, left, right);
+        Refl()
+    }
+
+    fn plain(x: CodeUnit) → StringLiteral::Part { Raw(UTF16::point(x)) }
+
+    theorem continuation(
+        strict: Bool, text: String, q: StringLiteral::Quote, t: StringLiteral::Line, x, y: CodeUnit,
+        parsed: StringLiteral::check(context(strict), IdentifierText::input(text))
+            = Some(⟨q, [plain(x), Continuation(t), plain(y)]⟩),
+    ): observe(strict, text) = Units([x.value, y.value]) {
+        have good: read(strict, text) = Some([x, y]) := {
+            rw(read, parsed, Option::map, StringLiteral::sv, StringLiteral::cons, StringLiteral::cons,
+                StringLiteral::cons, plain, StringLiteral::part, UTF16::encode_point, UTF16::encode_point);
+            Refl()
+        };
+        two(strict, text, x, y, _, _, good, Refl(), Refl())
+    }
+
+    theorem quoted(
+        strict: Bool, text: String, p: StringLiteral::Part, x: CodeUnit,
+        parsed: StringLiteral::check(context(strict), IdentifierText::input(text))
+            = Some(⟨Double, [plain(apostrophe), p, plain(apostrophe)]⟩),
+        middle: StringLiteral::part(Double, p) = [x],
+    ): read(strict, text) = Some([apostrophe, x, apostrophe]) {
+        rw(read, parsed, Option::map, StringLiteral::sv, StringLiteral::cons, StringLiteral::cons, StringLiteral::cons,
+            middle, plain, StringLiteral::part, UTF16::encode_point);
+        Refl()
+    }
+}

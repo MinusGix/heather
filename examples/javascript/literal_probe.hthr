@@ -1,0 +1,102 @@
+// The script fixtures evaluate a single literal or compare two
+// strings. "Nested" reads the value of an outer literal as another
+// literal, as in the three eval tests for line and space characters.
+import self::string_verbatim;
+
+namespace LiteralProbe {
+    inductive Operand {
+        Token(text: String),
+        Nested(outer: String),
+        Expected(units: List<ℕ>),
+    }
+
+    inductive Observation {
+        SyntaxError,
+        Compiled,
+        Units(xs: List<ℕ>),
+        Equal,
+        Different,
+    }
+
+    generate decidable_eq(Observation);
+
+    fn context(strict: Bool) → Strict::Code {
+        if strict { GlobalCode([Strict::literal("\"use strict\"")]) } else { GlobalCode([]) }
+    }
+
+    fn codes(xs: List<CodeUnit>) → List<ℕ> { xs.map(λ u => u.value) }
+
+    fn read(strict: Bool, text: String) → Option<List<CodeUnit>> {
+        StringLiteral::check(context(strict), IdentifierText::input(text)).map(StringLiteral::sv)
+    }
+
+    fn nested(strict: Bool, s: String) → Option<List<CodeUnit>> {
+        read(strict, s).bind(λ units =>
+            StringLiteral::check(context(strict), UTF16::points(units)).map(StringLiteral::sv))
+    }
+
+    fn data(strict: Bool, term: Operand) → Option<List<ℕ>> {
+        match term {
+            Token(text) => read(strict, text).map(codes),
+            Nested(outer) => nested(strict, outer).map(codes),
+            Expected(units) => Some(units),
+        }
+    }
+
+    fn result(row: Option<List<ℕ>>) → Observation {
+        match row {
+            None => SyntaxError,
+            Some(xs) => Units(xs),
+        }
+    }
+
+    fn observe(strict: Bool, text: String) → Observation { result(data(strict, Token(text))) }
+
+    // A JS source string can have a lone surrogate. Pass these cases
+    // as units, with literal double quotes added by the harness.
+    fn raw(strict: Bool, xs: List<CodeUnit>) → Observation {
+        result(StringLiteral::check(context(strict), StringLiteral::surround(Double, xs))
+            .map(StringLiteral::sv).map(codes))
+    }
+
+    theorem verbatim(
+        strict: Bool, xs: List<CodeUnit>,
+        ok: xs.all(λ u => StringLiteral::safe(Double, u.value)),
+    ): raw(strict, xs) = Units(codes(xs)) {
+        rw(raw, StringLiteral::verbatim(context(strict), Double, xs, ok));
+        Refl()
+    }
+
+    fn compare(strict: Bool, a, b: Operand) → Observation {
+        match (data(strict, a), data(strict, b)) {
+            (Some(xs), Some(ys)) => if xs == ys { Equal } else { Different },
+            _ => SyntaxError,
+        }
+    }
+
+    // A later use-strict directive affects the earlier escape. Compile
+    // only, so every error belongs to the original directive prologue.
+    fn prologue(strict: Bool, text, second: String) → Observation {
+        let body := [Strict::literal(text), Strict::literal(second)];
+        let code := Strict::Code::FunctionCode(body, context(strict));
+        if StringLiteral::check(code, IdentifierText::input(text)).is_some()
+            && StringLiteral::check(code, IdentifierText::input(second)).is_some() {
+                Compiled
+            } else {
+                SyntaxError
+            }
+    }
+
+    theorem reading(strict: Bool, text: String, s: JSString):
+        StringLiteral::decode(context(strict), text) = Some(s) ↔ read(strict, text) = Some(s.value)
+    {
+        rw(StringLiteral::decode, read);
+        match StringLiteral::check(context(strict), IdentifierText::input(text)) {
+            None => ⟨λ h => Option::none_ne_some(h), λ h => Option::none_ne_some(h)⟩,
+            Some(t) => {
+                have iff := StringLiteral::bounded_iff(StringLiteral::sv(t), s);
+                ⟨λ h => cong_fn(Some, iff.mp(h)), λ h => iff.mpr(Option::some_inj(h))⟩
+            },
+        }
+    }
+}

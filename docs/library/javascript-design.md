@@ -32,7 +32,7 @@ error checks and a runtime that connects all the operations.
 | Follow one rule from ECMA-262 into Heather | [Show `??`](#try-it), then [find its calls](#which-rule-made-this-call) |
 | Prove a rewrite that preserves getter effects and exceptions | [Simplifier](#a-simplifier-that-returns-its-proof) and [proofs for arbitrary operands](#proving-a-law-once) |
 | Inspect a disputed step and test a correction | [Edit a rule](#correcting-a-rule-without-forking-the-model), [loose equality](javascript-loose.md) and [edition review](#reviewing-another-edition) |
-| Decode strings and check escape spellings | [String literal values](#what-does-a-quoted-string-mean) and the [checked reader](#can-the-reader-check-an-actual-string-token) |
+| Decode strings and check escape spellings | [String literal values](#what-does-a-quoted-string-mean), the [checked reader](#can-the-reader-check-an-actual-string-token) and [Test262 projections](#can-we-check-test262-expectations-in-heather) |
 | Check module names before linking | [Early errors and diagnostics](#which-module-name-errors-can-heather-catch) |
 | Compare a direct re-export with exporting an import | [Check a source rewrite](#can-i-remove-an-intermediate-import) |
 | Trace imports and re-exports through a module graph | [From syntax to requests](#which-requests-does-a-module-make) and [the two-path example](#when-do-two-paths-export-the-same-namespace) |
@@ -1941,6 +1941,54 @@ quoted export name.
 scripts/capped target/release/heather check examples/javascript/string_reader_examples.hthr
 scripts/capped target/release/heather check examples/javascript/module_literal_examples.hthr
 ```
+
+### Can we check Test262 expectations in Heather?
+
+```js
+'\377' === '\xff'       // true in non-strict code
+'\400' === ' 0'         // true in non-strict code
+'\u{10ffff}'.length     // 2
+```
+
+The first digit decides how many octal digits the reader can consume.
+The last example has a single escape and two UTF-16 units. All three
+results follow from reading the tokens. The [certificates](../../examples/javascript/literal_certificates.hthr)
+prove large braced escapes by splitting the digits and checking the two
+surrogate values. This keeps even the last code point within the usual
+replay budget.
+
+For raw source, [`verbatim`](../../examples/javascript/string_verbatim.hthr)
+proves a general law. Take **any sequence of UTF-16 units** containing
+no CR, LF, backslash or matching quote. Put the chosen quotes around it.
+The reader accepts the result in any strictness context and returns
+the original sequence. This includes lone surrogates and both line
+and paragraph separators. The [fixture](../../scripts/ecma-import/literal-cases.js)
+constructs raw source from units so those distinctions survive transport.
+
+```sh
+scripts/ecma-import/compare-literals.py --engine node --replay
+scripts/ecma-import/compare-literals.py --engine node --test262 target/ecma/test262 --replay
+```
+
+The first command checks 340 boundary cases. The second also verifies
+the [pin](../../scripts/ecma-import/shell_tests.py) and reads **all 73**
+files under `test/language/literals/string` at Test262 `3bdf15a6`.
+The [projection](../../scripts/ecma-import/literal_test262.py) extracts
+1,270 expectations in 128 runs. It preserves strictness, expands the
+fixed array loops, distinguishes CR, LF and CRLF and keeps both levels
+of source in the three `eval` tests. The [reader](../../examples/javascript/literal_probe.hthr)
+checks a token comparison, a particular sequence of units or an early
+error including a later strict directive. Each distinct input gets one
+theorem. Search `target/ecma/literal_observations.hthr` for the file,
+mode and assertion number, including every duplicate.
+
+The projection supplies the loop indices and expected units of the
+fixed `String.fromCharCode` expressions. It recognizes only these
+statement shapes. The proofs cover the projected literal operations.
+Each shell also runs the original programs with their loops, conversions,
+function bodies and assertions. Five shells and two browsers agreed on
+all 1,485 distinct inputs. The shells also passed all 640 original runs.
+Both Rust checkers and Lean replayed the engine equations.
 
 ### Can I remove an intermediate import?
 
