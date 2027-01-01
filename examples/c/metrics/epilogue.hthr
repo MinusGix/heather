@@ -1,0 +1,53 @@
+// Helpers for decoded ADD / POP ... / RET paths. The code has
+// to prove all six common GPR equations. A Windows path owes
+// the two additional GPRs and ten low vector halves as well.
+export import examples::c::tactic::restore;
+export import self::bind;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work::Restored {
+    theorem saved(
+        { v, w: View },
+        bx: w.gpr.rbx = v.gpr.rbx,
+        bp: w.gpr.rbp = v.gpr.rbp,
+        r12: w.gpr.r12 = v.gpr.r12,
+        r13: w.gpr.r13 = v.gpr.r13,
+        r14: w.gpr.r14 = v.gpr.r14,
+        r15: w.gpr.r15 = v.gpr.r15,
+    ): w.saved() = v.saved() {
+        rw(View::saved, bx, bp, r12, r13, r14, r15);
+        Refl()
+    }
+
+    theorem windows(
+        { v, w: View },
+        di: w.gpr.rdi = v.gpr.rdi,
+        si: w.gpr.rsi = v.gpr.rsi,
+        xmm: vectors(Target::windows, w) = vectors(Target::windows, v),
+    ): extra(Target::windows, w) = extra(Target::windows, v) {
+        rw(extra, di, si, xmm);
+        Refl()
+    }
+
+    theorem plus({ a, b: Linear }, e: a = b): a + bv(8, 64) = b + bv(8, 64) { rw(e); Refl() }
+}
+
+namespace C::Object::Metrics {
+    fn Returns(a: Detach::Version, f: Dequeue::Plan) → Sort(1) {
+        let c := a.path.work;
+        Work::Restores(c.route.body.abi, c.frame.spills, c.frame.reserve, c.frame.stay, f.empty,
+            c.route.body.features, c.route.body.lines)
+    }
+
+    theorem returns(
+        a: Detach::Version, f: Dequeue::Plan, lines: Code,
+        proof: Work::Restores(a.path.work.route.body.abi, a.path.work.frame.spills, a.path.work.frame.reserve,
+            a.path.work.frame.stay, f.empty, a.path.work.route.body.features, lines),
+        exact: lines = a.path.work.route.body.lines,
+    ): Returns(a, f) {
+        rw(exact) in proof;
+        proof
+    }
+}

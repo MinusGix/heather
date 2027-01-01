@@ -1,0 +1,70 @@
+// Discharge the return from the ordinary loop invariant. Only a
+// nonempty excess count calls for a metrics grant. Restore the
+// caller's registers, then revoke all offsets of the local queue.
+export import self::settle;
+export import self::epilogue;
+export import self::body;
+export import examples::c::dequeue::client;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Metrics {
+    fn spills(r: Dequeue::Run) → List<Linear> { r.code().frame.spills(r.scene.v) }
+
+    fn guard(r: Dequeue::Run) → Guard { Work::protects(r.scene.v, spills(r)) }
+
+    fn Needed(r: Dequeue::Run, inv: Dequeue::Invariant) → Sort {
+        (m: Source::Links::Queue::State) → (map: Transfer::Layout(m.world.space)) → (n: ℕ) → (mem: Bytewise)
+            → inv(m, map, [], n, mem)
+                → Work::Home(r.own(), r.scene.v, spills(r), mem) ∧ NeedUpdates(r, guard(r), m, map, n)
+    }
+
+    struct Checked(s: Detach::SourceCode, a: Detach::Version, f: Dequeue::Plan) {
+        path: Path,
+        verified: Verified(s, a, f, path),
+        back: Returns(a, f),
+    }
+
+    struct Leaves(r: Dequeue::Run, m: Source::Links::Queue::State, n: ℕ, v: View, at: At(r, guard(r), m, n, v), u: View) {
+        z: View,
+        step: at.goal(z),
+        final: Work::Final(r.abi(), r.scene.v, z, u),
+        rep: at.done.point.image.map.retire(r.task.local.fst).RepresentsPointers(step.heap, u.mem),
+    }
+
+    namespace At({ r: Dequeue::Run }, { m: Source::Links::Queue::State }, { n: ℕ }, { v: View },
+        at: At(r, guard(r), m, n, v), live: Dequeue::Live(r), checked: Checked(r.source, r.version, r.plan),
+        home: Work::Home(r.own(), r.scene.v, spills(r), v.mem)) {
+        theorem restore({ z: View }, passed: at.goal(z)): Eventually(r.own(), Work::Final(r.abi(), r.scene.v, z), z) {
+            let start := at.done.point;
+            let frame := r.code().frame;
+            have held: Work::resident(frame.stay, r.abi(), v) = Work::resident(frame.stay, r.abi(), r.scene.v) := {
+                have h := start.stable;
+                rw(live.verified.stay) in h;
+                h
+            };
+            have still := Work::keep(frame.stay, passed.same.saved, passed.same.other, passed.same.kept);
+            have run := checked.back(r.own(), r.pc(), r.scene.v, z, live.program, passed.pc,
+                passed.same.sp.trans(start.sp), passed.same.up.trans(start.up),
+                home.after(passed.safe), still.trans(held));
+            live.full(run)
+        }
+
+        theorem finish: Eventually(r.own(), Leaves(r, m, n, v, at), v) {
+            let post := Leaves(r, m, n, v, at);
+            Eventually::then(own := r.own(), P := at.goal, Q := post, v := v,
+                at.settle(live, checked.verified),
+                λ z passed => Eventually::weaken(own := r.own(), P := Work::Final(r.abi(), r.scene.v, z),
+                    Q := post, v := z, at.restore(live, checked, home, passed),
+                    λ u end => Leaves::mk(z, passed, end, {
+                        rw(end.memory);
+                        at.done.point.image.map.retired(r.task.local.fst, passed.rep)
+                    })))
+        }
+    }
+}

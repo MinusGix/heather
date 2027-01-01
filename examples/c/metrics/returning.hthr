@@ -1,0 +1,89 @@
+// Compose the complete callback. At return the control-flow postcondition,
+// surviving bytes and two source derivations refer to ONE execution,
+// including its actual choices of lock and completion replies.
+export import self::finish;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Metrics {
+    fn program(s: Detach::SourceCode, last: Source::Metrics::Input) → Source::Metrics::Code {
+        Source::Metrics::Code::mk(s.site, s.layout, s.part, s.library, s.profile, last)
+    }
+
+    fn Parsed(s: Detach::SourceCode, last: Source::Metrics::Input) → Sort {
+        Source::Metrics::Verified(s.x, s.site, s.layout, s.part, last)
+    }
+
+    fn Follows(
+        r: Dequeue::Run,
+        j: Detach::Site,
+        last: Source::Metrics::Input,
+        locked: Source::Links::Queue::State,
+        out: Source::Metrics::Exit,
+    ) → Sort {
+        let s := r.source;
+        let v := j.at(s, r.task);
+        let env := r.protocol.api(s, r.task);
+        let events := r.task.jobs.map(r.event);
+        let c := program(s, last);
+        c.returns(s.x.input(s.x.original), v, env, locked, events, out)
+            ∧ c.returns(s.x.input(s.x.replacement), v, env, locked, events, out)
+    }
+
+    struct Returned(r: Dequeue::Run, inv: Dequeue::Invariant, j: Detach::Site,
+        last: Source::Metrics::Input, u: View) {
+        v: View,
+        ran: Dequeue::Result(r, inv, j, v),
+        heap: Store::Pointers::Heap,
+        both: Follows(r, j, last, ran.prefix.m, Source::Metrics::close(ran.loop.out, r.task.local, heap)),
+        reply: HasReturned(r.scene.v, u),
+        extra: Work::extra(r.abi(), u) = Work::extra(r.abi(), r.scene.v),
+        bytes: ran.loop.finish.last.point.image.map.retire(r.task.local.fst).RepresentsPointers(heap, u.mem),
+        gone: Source::Metrics::close(ran.loop.out, r.task.local, heap).space(r.task.local.fst) = None,
+    }
+
+    namespace Continue({ r: Dequeue::Run }, { inv: Dequeue::Invariant }, { j: Detach::Site },
+        { v: View }, ran: Dequeue::Result(r, inv, j, v),
+        live: Dequeue::Live(r), entry: j.Entry(r.source, r.task),
+        { last: Source::Metrics::Input }, parsed: Parsed(r.source, last)) {
+        theorem source(
+            { heap: Store::Pointers::Heap },
+            updated: Source::Metrics::ordinary.run(ran.loop.out.world.space, ran.loop.out.heap, r.task.owner,
+                0 + r.task.jobs.len()) = Some(heap),
+        ): Follows(r, j, last, ran.prefix.m, Source::Metrics::close(ran.loop.out, r.task.local, heap)) {
+            let s := r.source;
+            let t := r.task;
+            let c := program(s, last);
+            let env := r.protocol.api(s, t);
+            let events := t.jobs.map(r.event);
+            let end := Source::Metrics::close(ran.loop.out, t.local, heap);
+            let locked := ran.prefix.m;
+            have mid := live.read.before(entry, t.local, env, locked, ran.loop.out, events).mp(ran.both.left);
+            have count: events.len() = 0 + t.jobs.len() := { rw(add_left_zero); len_map(t.jobs, r.event) };
+            have old := c.resolve(v := j.at(s, t), live.read.first, parsed.first, live.read.owner.first,
+                entry.enclosing, env, locked, events, end).mpr(⟨ran.loop.out, mid, heap,
+                { rw(count); updated }, Refl()⟩);
+            ⟨old, parsed.replace(live.read, entry, t.local, env, locked, events, end).mp(old)⟩
+        }
+
+        theorem resume(
+            checked: Checked(r.source, r.version, r.plan), needed: Needed(r, inv),
+            fits: r.task.jobs.len() <= 2147483647,
+        ): Eventually(r.own(), Returned(r, inv, j, last), v) {
+            let end := ran.loop.finish;
+            have ⟨home, access⟩ := needed(ran.loop.out, end.last.point.image.map, _, v.mem, end.known);
+            let n := 0 + r.task.jobs.len();
+            let at := At::mk(r := r, g := guard(r), m := ran.loop.out, n := n, v := v,
+                end.last, { rw(add_left_zero); fits }, access);
+            Eventually::weaken(own := r.own(), P := Leaves(r, ran.loop.out, n, v, at),
+                Q := Returned(r, inv, j, last), v := v, at.finish(live, checked, home),
+                λ u back => Returned::mk(v, ran, back.step.heap,
+                    source(ran, live, entry, parsed, back.step.updated), back.final.returned, back.final.extra,
+                    back.rep, Source::Metrics::expired(ran.loop.out, r.task.local, back.step.heap)))
+        }
+    }
+}

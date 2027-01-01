@@ -1,0 +1,57 @@
+// Two independently loaded bodies, one description of the environment.
+// A service may be nondeterministic. Each machine outcome must be an
+// outcome of both expanded definitions, with the same ordered events.
+export import self::returning;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Metrics {
+    struct Linked(s: Detach::SourceCode, a, b: Detach::Version, f, g: Dequeue::Plan, last: Source::Metrics::Input) {
+        loops: Dequeue::Linked(s, a, b, f, g),
+        parsed: Parsed(s, last),
+        before: Checked(s, a, f),
+        after: Checked(s, b, g),
+    }
+
+    fn Runs(r: Dequeue::Run, inv: Dequeue::Invariant, j: Detach::Site, last: Source::Metrics::Input) → Sort(1) {
+        Eventually(r.own(), Returned(r, inv, j, last), r.scene.v)
+    }
+
+    theorem complete(
+        { r: Dequeue::Run }, { inv: Dequeue::Invariant }, { j: Detach::Site }, { last: Source::Metrics::Input },
+        entry: j.Entry(r.source, r.task),
+        run: Dequeue::Execution(r, inv, j),
+        parsed: Parsed(r.source, last),
+        checked: Checked(r.source, r.version, r.plan),
+        needed: Needed(r, inv),
+        fits: r.task.jobs.len() <= 2147483647,
+    ): Runs(r, inv, j, last) {
+        Eventually::then(own := r.own(), P := Dequeue::Result(r, inv, j), Q := Returned(r, inv, j, last),
+            v := r.scene.v, run.reaches, λ _ result =>
+            Continue::resume(result, run.live, entry, parsed, checked, needed, fits))
+    }
+
+    fn Agreement(
+        s: Detach::SourceCode,
+        a, b: Detach::Version,
+        f, g: Dequeue::Plan,
+        last: Source::Metrics::Input,
+    ) → Sort(1) {
+        (j: Detach::Site) → (t: Detach::Task) → (p: Detach::Protocol) → Dequeue::Batch(s, j, t, p)
+            → (first: Dequeue::Client(s, a, f, j, t, p)) → (second: Dequeue::Client(s, b, g, j, t, p))
+            → Needed(first.run(), first.inv)
+                → Needed(second.run(), second.inv)
+                → j.Entry(s, t) ∧ Runs(first.run(), first.inv, j, last) ∧ Runs(second.run(), second.inv, j, last)
+    }
+
+    theorem Linked::agreement(
+        { s: Detach::SourceCode }, { a, b: Detach::Version }, { f, g: Dequeue::Plan }, { last: Source::Metrics::Input },
+        l: Linked(s, a, b, f, g, last),
+    ): Agreement(s, a, b, f, g, last) {
+        λ j t p batch first second left right => {
+            have ⟨entry, a, b⟩ := l.loops.agreement(j, t, p, batch, first, second);
+            ⟨entry, complete(entry, a, l.parsed, l.before, left, batch.fits),
+                complete(entry, b, l.parsed, l.after, right, batch.fits)⟩
+        }
+    }
+}
