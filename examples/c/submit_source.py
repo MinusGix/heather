@@ -15,7 +15,7 @@ from owner_evidence import collect
 from read import source_text
 import submit_inputs as inputs
 
-INTRO = """import examples::c::submit::program;
+INTRO = """import examples::c::submit::history;
 import std::data::list::list;
 import std::core::option;
 
@@ -52,6 +52,38 @@ def definitions(name, item):
         }}
 
         theorem program_read: source.read() = Some(program(win)) {{ parsed.read }}
+
+        theorem null_worker(
+            syms: Symbols, s: Store::Space, m: Store::Pointers::Heap, l, r, cb: Store::Pointer,
+        ): source.enter(syms, s, m, Args::mk(l, r, None, cb))
+            = Some(Stage::exit(Return::mk({values[inputs.KEYS.index("invalid")]}, m)))
+        {{
+            parsed.invalid(syms, s, m, l, r, cb)
+        }}
+
+        theorem start(
+            syms: Symbols, s: Store::Space, m: Store::Pointers::Heap, t: Task, n: u32, r: Ready(win, s, m, t, n),
+        ): source.enter(syms, s, m, t.args()) = Some(Stage::once(t.setup(win, syms, m, n)))
+            ∧ Store::Pointers::Scalar(t.setup(win, syms, m, n).heap, Store::offset(t.loop, 32), 4, n + 1)
+        {{
+            ⟨r.enter(parsed, syms), r.count(syms)⟩
+        }}
+
+        theorem publish_job(
+            syms: Symbols, s: Store::Space, m: Store::Pointers::Heap, t: Task, n: u32, r: Ready(win, s, m, t, n),
+            u: Store::Space, out: Store::Pointers::Heap,
+            live: Store::Region(u, t.request, {values[0]}, true),
+            kept: Store::Pointers::Preserves(t.setup(win, syms, m, n).heap, out, t.prefix(win), 24),
+            service: Service,
+            reply: service(syms.guard, syms.init, s, t.setup(win, syms, m, n).heap, u, out),
+        ): Runs(source, win, syms, t, service, History::mk(parsed, s, m, n, r, u, out, live, kept)) {{
+            History::run(History::mk(parsed, s, m, n, r, u, out, live, kept), service := service, reply)
+        }}
+
+        theorem application(
+            s: Store::Space, m: Store::Pointers::Heap, bytes: Store::Subobject::Range, w: Store::Address,
+            call: Call, ok: Callable(win, s, m, bytes, w, call),
+        ): source.dispatch(s, m, bytes, w) = Some(call) {{ ok.invoke(parsed) }}
     }}
 """
 
