@@ -1,0 +1,112 @@
+export import self::declaration;
+import std::core::bool;
+import std::core::option;
+import std::data::list::pointwise;
+
+namespace C::Source::Links {
+    // An unqualified pointer member of a const struct can be read.
+    // It points to a mutable struct. Only that first store is blocked.
+    struct Path {
+        value: Value,
+        readonly: Bool,
+        destination: Option<Value × ℕ>,
+    }
+
+    fn Path::step(p: Path, offset: ℕ) → Path {
+        let dst := if p.readonly { None } else { Some((p.value, offset)) };
+        Path::mk(Value::follow(p.value, offset), false, dst)
+    }
+
+    fn compatible(formals: List<Formal>, supplied: List<Path>) → Bool {
+        match formals generalizing (supplied) {
+            [] => match supplied {
+                [] => true,
+                _ => false,
+            },
+            [f, .._] with (rest) => match supplied {
+                [] => false,
+                [p, ..xs] => (f.readonly || ! p.readonly) && rest(xs),
+            },
+        }
+    }
+
+    struct Scope {
+        layout: Shape,
+        params: List<Formal>,
+        known: List<Definition>,
+    }
+
+    struct Invocation {
+        body: Body,
+        args: List<Value>,
+    }
+
+    namespace Scope(s: Scope) {
+        fn variable(id: Text) → Option<Path> {
+            let index <- position(s.params.map(λ p => p.id), id);
+            let f <- s.params.get(index);
+            Some(Path::mk(Value::arg(index), f.readonly, None))
+        }
+
+        fn path → Parser<Text, Path> {
+            let p <- Parser::recognize(s.variable, "a parameter");
+            let fields <- symbol(b"->").then(Parser::recognize(s.layout.offset, "a declared field")).many();
+            Parser::pure(fields.foldl(Path::step, p))
+        }
+
+        fn callee(id: Text) → Option<Definition> {
+            if s.variable(id).is_some() { None } else { s.known.find(λ d => d.id == id) }
+        }
+
+        fn invoke → Parser<Text, Invocation> {
+            let d <- Parser::recognize(s.callee, "an earlier function").before(symbol(b"("));
+            let xs <- s.path().separated(symbol(b",")).before(symbol(b")"));
+            if compatible(d.params, xs) {
+                Parser::pure(Invocation::mk(d.body, xs.map(λ p => p.value)))
+            } else {
+                Parser::fail("matching arity and pointer qualifiers")
+            }
+        }
+
+        fn comparison → Parser<Text, Test> {
+            let a <- s.path().before(symbol(b"=="));
+            let b <- s.path();
+            Parser::pure(Test::equal(a.value, b.value))
+        }
+
+        fn condition → Parser<Text, Test> {
+            let test: Parser<Text, Test> := {
+                let f <- s.invoke();
+                match f.body {
+                    predicate(t) => Parser::pure(Test::call(f.args, t)),
+                    _ => Parser::fail("an int predicate"),
+                }
+            };
+            test.or(s.comparison())
+        }
+
+        fn assignment → Parser<Text, Code> {
+            let a <- s.path().before(symbol(b"="));
+            let b <- s.path();
+            match a.destination {
+                None => Parser::fail("a modifiable pointer member"),
+                Some(pair) => if b.readonly {
+                    Parser::fail("assignment must preserve const")
+                } else {
+                    Parser::pure(Code::put(pair.fst, pair.snd, b.value))
+                },
+            }
+        }
+
+        fn simple → Parser<Text, Code> {
+            let call: Parser<Text, Code> := {
+                let f <- s.invoke();
+                match f.body {
+                    change(code) => Parser::pure(Code::call(f.args, code)),
+                    _ => Parser::fail("a void function"),
+                }
+            };
+            call.or(s.assignment()).before(symbol(b";"))
+        }
+    }
+}

@@ -1,0 +1,78 @@
+// Concrete grammar for self-referential structs on the two x64 ABIs.
+// Each field is an ordinary pointer to the same unqualified struct.
+// The importer separately checks size, alignment, and member offsets
+// against the selected compilation.
+export import self::program;
+export import examples::c::source::expressions;
+import std::core::bool;
+import std::core::option;
+import std::data::list::mem;
+
+namespace C::Source::Links {
+    struct Shape {
+        tag: Text,
+        fields: List<Text>,
+    }
+
+    struct Formal {
+        id: Text,
+        readonly: Bool,
+    }
+
+    inductive Body {
+        change(program: Code),
+        predicate(test: Test),
+        pointer(path: Value),
+    }
+
+    struct Definition {
+        id: Text,
+        local: Bool,
+        params: List<Formal>,
+        body: Body,
+    }
+
+    fn distinct(ids: List<Text>) → Bool {
+        match ids {
+            [] => true,
+            [x, ..xs] with (rest) => if x ∈ xs { false } else { rest },
+        }
+    }
+
+    fn ptr(tag: Text) → Parser<Text, Text> {
+        symbol(b"struct").then(symbol(tag)).then(symbol(b"*"))
+    }
+
+    fn declaration → Parser<Text, Shape> {
+        let tag <- symbol(b"struct").then(name(standard)).before(symbol(b"{"));
+        let fields <- ptr(tag).then(name(standard)).before(symbol(b";")).some();
+        let _ <- symbol(b"}").then(symbol(b";"));
+        if distinct(fields) {
+            Parser::pure(Shape::mk(tag, fields))
+        } else {
+            Parser::fail("distinct field names")
+        }
+    }
+
+    fn position(ids: List<Text>, id: Text) → Option<ℕ> {
+        match ids {
+            [] => None,
+            [x, .._] with (rest) => if id == x { Some(0) } else { rest.map(λ i => i + 1) },
+        }
+    }
+
+    fn Shape::offset(layout: Shape, id: Text) → Option<ℕ> {
+        position(layout.fields, id).map(λ i => i * 8)
+    }
+
+    fn Shape::formal(layout: Shape) → Parser<Text, Formal> {
+        let qualifier <- symbol(b"const").optional();
+        let id <- ptr(layout.tag).then(name(standard));
+        Parser::pure(Formal::mk(id, qualifier.is_some()))
+    }
+
+    fn Shape::params(layout: Shape) → Parser<Text, List<Formal>> {
+        let xs <- symbol(b"(").then(layout.formal().separated(symbol(b","))).before(symbol(b")"));
+        if xs.len() > 0 && distinct(xs.map(λ p => p.id)) { Parser::pure(xs) } else { Parser::fail("one or more named pointer parameters with distinct names") }
+    }
+}

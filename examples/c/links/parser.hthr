@@ -1,0 +1,114 @@
+// A call resolves against complete earlier definitions for this
+// struct. Recursive or forward calls need a different rule. The two
+// arms of an if are parsed as statements, including compound ones.
+export import self::scope;
+import std::core::bool;
+import std::core::result;
+import std::core::option;
+
+namespace C::Source::Links {
+    fn sequence(cmds: List<Code>) → Code {
+        match cmds {
+            [] => Code::skip,
+            [c, ..tail] with (rest) => match tail {
+                [] => c,
+                _ => Code::seq(c, rest),
+            },
+        }
+    }
+
+    fn compound(p: Parser<Text, Code>) → Parser<Text, Code> {
+        symbol(b"{").then(p.many()).before(symbol(b"}")).map(sequence)
+    }
+
+    fn Scope::statement(s: Scope, depth: ℕ) → Parser<Text, Code> {
+        match depth {
+            0 => s.simple(),
+            _ + 1 with (inside) => {
+                let branch: Parser<Text, Code> := {
+                    let t <- symbol(b"if").then(symbol(b"(")).then(s.condition()).before(symbol(b")"));
+                    let yes <- inside;
+                    let no <- symbol(b"else").then(inside).optional();
+                    Parser::pure(Code::branch(t, yes, no.unwrap_or(Code::skip)))
+                };
+                branch.or(compound(inside)).or(s.simple())
+            },
+        }
+    }
+
+    inductive Kind {
+        change,
+        predicate,
+        pointer,
+    }
+
+    fn result(layout: Shape) → Parser<Text, Kind> {
+        symbol(b"void").map(λ _ => Kind::change)
+            .or(symbol(b"int").map(λ _ => Kind::predicate))
+            .or(ptr(layout.tag).map(λ _ => Kind::pointer))
+    }
+
+    fn returning<A>(p: Parser<Text, A>) → Parser<Text, A> {
+        symbol(b"{").then(symbol(b"return")).then(p).before(symbol(b";")).before(symbol(b"}"))
+    }
+
+    fn Scope::parse_body(s: Scope, k: Kind, depth: ℕ) → Parser<Text, Body> {
+        match k {
+            change => compound(s.statement(depth)).map(Body::change),
+            predicate => returning(s.condition()).map(Body::predicate),
+            pointer => {
+                let path <- returning(s.path());
+                if path.readonly { Parser::fail("return must preserve const") } else { Parser::pure(Body::pointer(path.value)) }
+            },
+        }
+    }
+
+    fn definition(layout: Shape, known: List<Definition>, depth: ℕ) → Parser<Text, Definition> {
+        let local <- symbol(b"static").then(symbol(b"inline")).optional();
+        let k <- result(layout);
+        let id <- name(standard);
+        let params <- layout.params();
+        if known.any(λ d => d.id == id) {
+            Parser::fail("a new definition")
+        } else {
+            let body <- Scope::mk(layout, params, known).parse_body(k, depth);
+            Parser::pure(Definition::mk(id, local.is_some(), params, body))
+        }
+    }
+
+    fn read(layout: Shape, known: List<Definition>, src: Text) → Option<Definition> {
+        match tokens.whole(src) {
+            Err(_) => None,
+            Ok(words) => {
+                // Each level of statement nesting consumes an if or an
+                // opening brace. No fixed maximum is imposed on callers.
+                let depth := words.filter(λ t => t == b"if" || t == b"{").len();
+                match definition(layout, known, depth).whole(words) {
+                    Err(_) => None,
+                    Ok(d) => Some(d),
+                }
+            },
+        }
+    }
+
+    fn extend(layout: Shape, known: List<Definition>, texts: List<Text>) → Option<List<Definition>> {
+        match texts generalizing (known) {
+            [] => Some(known),
+            [text, .._] with (rest) => {
+                let d <- read(layout, known, text);
+                rest([d, ..known])
+            },
+        }
+    }
+
+    struct Library {
+        layout: Shape,
+        definitions: List<Definition>,
+    }
+
+    fn library(decl: Text, texts: List<Text>) → Option<Library> {
+        let layout <- whole_text(declaration, decl);
+        let ds <- extend(layout, [], texts);
+        Some(Library::mk(layout, ds))
+    }
+}

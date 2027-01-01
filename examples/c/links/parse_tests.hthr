@@ -1,0 +1,58 @@
+import self::parser;
+import std::core::option;
+
+namespace C::Source::Links::ParseTest {
+    fn node → Shape { Shape::mk(b"node", [b"a", b"b"]) }
+
+    fn pred → Text { b"static inline int self(const struct node *x){return x == x->a;}" }
+
+    fn check → Test { Test::equal(Value::arg(0), Value::follow(Value::arg(0), 0)) }
+
+    fn earlier → Definition { Definition::mk(b"self", true, [Formal::mk(b"x", true)], Body::predicate(check)) }
+
+    theorem declared: whole_text(declaration, b"struct node { struct node *a; struct node *b; };") = Some(node) {
+        by compute
+    }
+
+    theorem reads: read(node, [], pred) = Some(earlier) { by compute }
+
+    theorem nesting:
+        read(node, [earlier], b"void f(const struct node*x){if(self(x)) { x->a->b=x->a; } }")
+        = Some(Definition::mk(b"f", false, [Formal::mk(b"x", true)], Body::change(
+            Code::branch(Test::call([Value::arg(0)], check),
+                Code::put(Value::follow(Value::arg(0), 0), 8, Value::follow(Value::arg(0), 0)), Code::skip)
+        )))
+    {
+        by compute
+    }
+
+    theorem duplicate: whole_text(declaration, b"struct node { struct node*a;struct node*a; };") = None { by compute }
+
+    theorem other: whole_text(declaration, b"struct node { struct ref*a; };") = None { by compute }
+
+    theorem bad_member: read(node, [], b"void f(struct node*x){x->c=x;}") = None { by compute }
+
+    theorem missing: read(node, [], b"void f(struct node*x){x->a=y;}") = None { by compute }
+
+    theorem duplicate_param: read(node, [], b"void f(struct node*x,struct node*x){}") = None { by compute }
+
+    theorem const_store: read(node, [], b"void f(const struct node*x){x->a=x->b;}") = None { by compute }
+
+    theorem const_value: read(node, [], b"void f(const struct node*x){x->a->b=x;}") = None { by compute }
+
+    theorem const_return: read(node, [], b"struct node*f(const struct node*x){return x;}") = None { by compute }
+
+    theorem not_member: read(node, [], b"void f(struct node*x){x=x->b;}") = None { by compute }
+
+    theorem extra: read(node, [], b"void f(struct node*x){} x->a=x;") = None { by compute }
+
+    theorem recursive: read(node, [], b"void f(struct node*x){f(x);}") = None { by compute }
+
+    theorem redefined: read(node, [earlier], pred) = None { by compute }
+
+    theorem arity: read(node, [earlier], b"int f(struct node*x){return self(x,x);}") = None { by compute }
+
+    theorem shadow: read(node, [earlier], b"int f(struct node*self){return self(self);}") = None { by compute }
+
+    theorem not_void: read(node, [earlier], b"void f(struct node*x){self(x);}") = None { by compute }
+}
