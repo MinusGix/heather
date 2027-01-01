@@ -63,9 +63,24 @@ Checking the full library (`lib/`, ~1,860–1,866 files / ~28.3 MB) runs in seco
   - The updated checker accepted 59,831 declarations and 70 tests in 1,877 files, with 83 cache hits and no module restarts or rejected cache entries. Builds ran concurrently and the baseline had no hits. Repeat the cold timing comparison on an idle machine before claiming a change to the 27.94 s baseline.
   - The release tests passed for `heather-elab-v2-arena --lib --test tactics` (114/114) and `heather-k1-cli --test ground` (11/11). Fast-kernel replay of `lib/std/tactic/ground/tests.hthr` finished all 1,548 entries with zero axioms. The two existing `omega` benchmark limits were unchanged at 64 bounds in the linear chain and 32 terms in division and remainder.
 
+### Wave A follow-up, 2027-01-01
+
+The cold comparison point in this four-core workspace is `f51f8db12`. With a new cache the checker accepted 59,831 declarations and 70 tests in 1,877 files. `scripts/perf audit` reported 1,161.54 seconds of CPU time and 295.55 seconds elapsed. Of that work, `ground` took 42.41 worker seconds across 5,231 calls. Compare runs on the same machine.
+
+The VM in `d8838141e` keeps the rows of a partially applied function across calls. `fibonacci` now takes 68,365 kernel steps. Both `a_let_is_computed_once` and `working_examples_check` passed in release mode. The fast-kernel tests passed (224 passed, 2 ignored), including small-kernel and NbE comparisons on partial applications.
+
+The next cold check covered the same files and declarations. Other builds ran alongside it, so compare step counts only. The 127 focused elaborator tests and 67 CLI tests passed, including all 35 diagnostics.
+
+- A1 (`0cd9ee796`) indexes long queues of facts and equations. It tries a shared input to repeated equality tests and checks the context first when comparing two records might force all their fields. `Reads::one_lost` went from 139,872 to 38,204 elaborator steps, `Head::withSeg` from 2,110,040 to 526,729 and `Reads::maskField` from 3,457,615 to 987,030. The 80-equation test checks a true and a false conclusion.
+- A2 (`c1bb5685d`) shares repeated intermediate clauses in the solver. The proof still goes through the library checker. The [damage test](../crates/k1-corpus/tests/bv_certificates.rs) passed.
+- A3 (`de5a724c1`) tries just the first guard before collecting the remaining hypotheses for a recursive call. The [32-arm example](../issues/repeated-decrease-below-guards.md) now checks and `a011e6471` includes it in the scale benchmark. The CLI test also needs a later guard, and rejects a call that doesn't decrease.
+- A4 keeps the environment of open bytecode calls (`01a5e2146`), shares a recursive call with the branch returning it (`6c203acce`), collects dead thunks and values in long reductions (`97962d55b`) and reads wide operands in place (`cc3b31ac1`). The [trust table](../docs/trust-base.md) describes the checks. The full fast-kernel test run passed 234 tests with two ignored.
+
 ### 🔴 ALSO FAILING ON MASTER
 
-The branch passed 34 of 35 CLI diagnostics. In a clean checkout of `master` at `1ab363b1e600`, the focused rerun failed 1 of 1 tests. [The Fibonacci example](../issues/kernel-remembers-values-by-their-variables.md) in `a_let_is_computed_once` exhausted the kernel budget on both. Separately, reference-kernel replay hit its default limit on the same two [listed exceptions](../crates/k1-cli/tests/unfinished/std.txt), `large_constants` and `numbers_multiply` (2 of 1,532 entries on that master and 2 of 1,548 on the branch).
+The full workspace run at `f51f8db12` had 1,599 passes, 44 failures and 11 ignored tests. Of those 44, 43 failed by name in [CI on master at `1ab363b1e600`](https://github.com/MinusGix/heather/actions/runs/53068742953). A clean rerun at that commit reproduced the remaining failure (1 of 1 selected tests). [The same 13 world proofs](../issues/small-kernel-world-budget.md) were absent from the recorded list of unfinished declarations. Four Clippy warnings were also reproduced on master with Rust 1.100.1.
+
+Before `d8838141e`, the branch passed 34 of 35 CLI diagnostics. In a clean checkout of `master` at `1ab363b1e600`, the focused rerun failed 1 of 1 tests. [The Fibonacci example](../issues/kernel-remembers-values-by-their-variables.md) in `a_let_is_computed_once` exhausted the kernel budget on both. Separately, reference-kernel replay hit its default limit on the same two [listed exceptions](../crates/k1-cli/tests/unfinished/std.txt), `large_constants` and `numbers_multiply` (2 of 1,532 entries on that master and 2 of 1,548 on the branch).
 
 ## Remaining
 - **Wave A — Algorithmic Cliffs (`372 s → ~220 s`)**:
@@ -93,12 +108,14 @@ The branch passed 34 of 35 CLI diagnostics. In a clean checkout of `master` at `
 - [ ] Phase 6: Self-hosted verified VM/evaluator in Heather (`lib/k1/vm/`) compiled via `lib/native`
 
 ## Resume
-Continue A1 on `perf/100x-wave-a` from the [ground design](../docs/tactics/ground-design.md) and [A1 blueprint](../docs/perf/wave-a1-ground-blueprint.md). The [original traces and remaining blueprints](../docs/perf/README.md) refer to `master` at `1ab363b1`. Use `scripts/perf audit target/library-profile.json` after a cold library check. Compare `scripts/perf why Sound::spent lib/x86/Proofs/Encode/Sound.hthr` with `scripts/perf why Native::Owning::Outline::step_right lib/native/owning/proofs/operations_drawn.hthr`.
+Continue Wave A on `perf/100x-wave-a` from the [ground design](../docs/tactics/ground-design.md) and [A1 blueprint](../docs/perf/wave-a1-ground-blueprint.md). The [original traces and remaining blueprints](../docs/perf/README.md) refer to `master` at `1ab363b1`. Use `scripts/perf audit target/library-profile.json` after a cold library check. Compare `scripts/perf why Sound::spent lib/x86/Proofs/Encode/Sound.hthr` with `scripts/perf why Native::Owning::Outline::step_right lib/native/owning/proofs/operations_drawn.hthr`.
 
 Build with `cargo build --release -p heather-k1-bench`. Run `MEMORY_GIB=16 CPU_SECONDS=180 scripts/capped target/release/heather-k1-bench --suite scale --only ground/ --table --limit 8000` to reach the largest inputs on both versions. For the 66-case scoreboard use `--suite micro,scale,projects --table --limit 250` instead.
 
 ## Handoff
-- A1 has deferred bare calls and lazy diagnostics (`b4ce615ec`), a bounded first evaluation, selective fields and projections, and rule indexing (`28d95c74c`). Equation insertion still scans facts and equations. In `scripts/perf why Reads::one_lost lib/x86/Proofs/Encode/Reads.hthr --all`, most arms spend about 4,000 steps before a 120-step search. Check whether `lost(s)` rules out the arm before computing the two `Slots::one` records. Compare with `Rows::featured`, where the first evaluation can use its entire 50k allowance. A2–A4 remain open.
+- A1 still spends about 4.8 million elaborator steps on `Sound::spent`. Look at the two searches with four and 67 splits. Also watch `Address::vsib_sound` for changes in proof size.
+- For A2 and A4 compare `Native::Spread::down64` in `lib/native/machine/lanes/together.hthr` and `upper_half` in `single.hthr`. Entering the VM on every open result can duplicate the arguments of a stuck call. The first open-term version takes about 79 million kernel steps on each, up from 14.5 million. Keep the [compiler examples](../issues/native-compiler-overflow-on-block-examples.md) in the comparison.
+- For A3 run the `decreases` and `while` scale cases and check for wasted attempts under `scripts/perf why` on `Native::Spread::halves_right` and `Sees::copied`.
 - Phase 5 merged cleanly to `master` (`1ab363b1`, pushed to `origin/master`), verified with `defer_and_resources` (10/10) and clean cold `scripts/test --library` (`1,877` files / `59,821` decls, 0 errors).
 - Active workstream: executing the 4-pillar 100×–1000× roadmap (Waves A → D) on `perf/100x-wave-a`. Detailed line-numbered blueprints for A1, A3, A4/Wave B, A2 starting pointers, and live `scripts/perf why` traces are committed in [docs/perf/README.md](../docs/perf/README.md).
 - Keep `crates/k1` untouched as the small offline auditor (`heather replay`), and update [trust-base.md](../docs/trust-base.md) alongside any kernel shortcut or cache-format change.
