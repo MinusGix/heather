@@ -1,0 +1,89 @@
+// Mention each field once. Setting it takes no previous value.
+// Updating a counter requires the original, initialized word.
+export import self::stored;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Store::Writes {
+    inductive FieldChange {
+        store(x: Put),
+        counter(a: Address, n: ℕ, up: Bool, old: BitVec(8 * n)),
+    }
+
+    namespace FieldChange(c: FieldChange) {
+        fn action → Action {
+            match c {
+                store(x) => set(x),
+                counter(a, n, up, _) => bump(a, n, up),
+            }
+        }
+
+        fn result → Put {
+            match c {
+                store(x) => x,
+                counter(a, n, up, old) => word(a, n, change(old, up)),
+            }
+        }
+    }
+
+    fn Inputs(m: Pointers::Heap, xs: List<FieldChange>) → Sort {
+        match xs {
+            [] => Unit,
+            [c, .._] with (more) => match c {
+                store(_) => more,
+                counter(a, n, _, old) => Pointers::Scalar(m, a, n, old) ∧ more,
+            },
+        }
+    }
+
+    theorem Inputs::keep(
+        { xs: List<FieldChange> }, { m: Pointers::Heap },
+        h: Inputs(m, xs),
+        x: Put,
+        clear: Misses(x.dst, x.value.width(), xs.map(FieldChange::result)),
+    ): Inputs(x.value.put(m, x.dst), xs) {
+        match xs generalizing (h, clear) {
+            [] => Triv,
+            [c, ..tail] with (ih) => match c generalizing (h, clear) {
+                store(_) => ih(h, clear.right),
+                counter(a, n, _, old) => {
+                    have gap: Separate(x.dst, x.value.width(), a, n) := clear.left;
+                    have same := x.value.elsewhere(m, gap.swap);
+                    ⟨λ i hi => same(i, hi).trans(h.left(i, hi)), ih(h.right, clear.right)⟩
+                },
+            },
+        }
+    }
+
+    theorem fields(
+        { s: Space }, { m: Pointers::Heap }, { xs: List<FieldChange> },
+        apart: Independent(xs.map(FieldChange::result)),
+        live: Grants(s, xs.map(FieldChange::result)),
+        known: Inputs(m, xs),
+    ): trace(s, m, xs.map(FieldChange::action)) = Some(xs.map(FieldChange::result)) {
+        match xs generalizing (m, apart, live, known) {
+            [] => Refl(),
+            [c, ..tail] with (ih) => {
+                match c generalizing (apart, live, known) {
+                    store(p) => {
+                        have more := ih(p.value.put(m, p.dst), apart.right, live.right,
+                            Inputs::keep(xs := tail, known, p, apart.left));
+                        prepend(s, m, p.dst, Op::set(p.value), tail.map(FieldChange::action), p.value,
+                            tail.map(FieldChange::result), Pointers::granted(live.left), Refl(), more)
+                    },
+                    counter(a, n, up, old) => {
+                        let v := change(old, up);
+                        have more := ih(Pointers::scalar(m, a, n, v), apart.right, live.right,
+                            Inputs::keep(xs := tail, known.right, word(a, n, v), apart.left));
+                        have step: Op::adjust(n, up).eval(m, a) = Some(Value::scalar(n, v)) := {
+                            rw(Op::eval, Pointers::Scalar::plain_integer(known.left));
+                            Refl()
+                        };
+                        prepend(s, m, a, Op::adjust(n, up), tail.map(FieldChange::action), Value::scalar(n, v),
+                            tail.map(FieldChange::result), Pointers::granted(live.left), step, more)
+                    },
+                }
+            },
+        }
+    }
+}

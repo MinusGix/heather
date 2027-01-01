@@ -1,0 +1,74 @@
+// Match an unordered list of expected field changes against a
+// parsed function. Check each field against all later destinations.
+export import self::effect;
+export import self::span;
+export import examples::c::record::contract;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Store::Writes {
+    class ClearOf(p: Address, n: ℕ, xs: List<Put>) {
+        ok: Bool,
+        proof: ok = true → Misses(p, n, xs),
+    }
+
+    inst fn no_changes({ p: Address }, { n: ℕ }) → ClearOf(p, n, []) {
+        ClearOf::mk(true, λ _ => Triv)
+    }
+
+    inst fn another(
+        { p: Address },
+        { n: ℕ },
+        { x: Put },
+        { xs: List<Put> },
+        inst here: Path::Check(p, n, x.dst, x.value.width()),
+        inst later: ClearOf(p, n, xs),
+    ) → ClearOf(p, n, [x, ..xs]) {
+        ClearOf::mk(here.ok && later.ok, λ h => {
+            have ⟨a, b⟩ := Bool::and_true_split(h);
+            ⟨here.proof(a), later.proof(b)⟩
+        })
+    }
+
+    class Disjoint(xs: List<Put>) {
+        ok: Bool,
+        proof: ok = true → Independent(xs),
+    }
+
+    inst fn empty → Disjoint([]) { Disjoint::mk(true, λ _ => Triv) }
+
+    inst fn distinct(
+        { x: Put },
+        { xs: List<Put> },
+        inst here: ClearOf(x.dst, x.value.width(), xs),
+        inst later: Disjoint(xs),
+    ) → Disjoint([x, ..xs]) {
+        Disjoint::mk(here.ok && later.ok, λ h => {
+            have ⟨a, b⟩ := Bool::and_true_split(h);
+            ⟨here.proof(a), later.proof(b)⟩
+        })
+    }
+}
+
+theorem c_misses(
+    { p: C::Store::Address }, { n: ℕ }, { xs: List<C::Store::Writes::Put> },
+    inst apart: C::Store::Writes::ClearOf(p, n, xs),
+    ok: OrSay(apart.ok = true, "this range may intersect a changed field") := by compute,
+): C::Store::Writes::Misses(p, n, xs) {
+    apart.proof(ok)
+}
+
+theorem c_contract(
+    { model: C::DataModel }, { src: C::Source::Text }, { a: C::Source::Records::Args },
+    { xs: C::Source::Records::Changes }, { body: C::Source::Records::Actions },
+    loaded: C::Source::Records::load(model, src, a) = Some(body),
+    inst fields: C::Store::Writes::Disjoint(C::Source::Records::outputs(xs)),
+    inst order: C::Tactic::Permutation::Solution(C::Store::Writes::laws, C::Source::Records::steps(xs), body),
+    clear: OrSay(fields.ok = true, "the contract names overlapping fields") := by compute,
+    ok: OrSay(order.ok = true, "cannot reorder the claimed effects") := by compute,
+): C::Source::Records::Contract(model, src, a, xs) {
+    C::Source::Records::Contract::mk(c_implements(loaded, order := order, ok := ok), fields.proof(clear))
+}

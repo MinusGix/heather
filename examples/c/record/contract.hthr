@@ -1,0 +1,48 @@
+// A field contract describes a caller's expectations independently
+// of source order. The postcondition includes successful evaluation,
+// all final typed reads, and a frame down to individual cells.
+export import self::effect;
+export import examples::c::writes::fields;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Records {
+    fn Changes → Sort { List<Store::Writes::FieldChange> }
+
+    fn outputs(xs: Changes) → List<Store::Writes::Put> { xs.map(Store::Writes::FieldChange::result) }
+
+    fn steps(xs: Changes) → Actions { xs.map(Store::Writes::FieldChange::action) }
+
+    struct Contract(model: DataModel, src: Text, a: Args, xs: Changes) {
+        parsed: Implements(model, src, a, steps(xs)),
+        apart: Store::Writes::Independent(outputs(xs)),
+    }
+
+    struct Established(model: DataModel, src: Text, a: Args, xs: Changes,
+        s: Store::Space, m: Store::Pointers::Heap) {
+        out: Store::Pointers::Heap,
+        success: run(model, src, a, [], [], s, m) = Some(out),
+        exact: Store::Pointers::Equal(Store::Writes::apply(m, outputs(xs)), out),
+        values: Store::Writes::Stored(out, outputs(xs)),
+    }
+
+    theorem Contract::establish(
+        { model: DataModel }, { src: Text }, { a: Args }, { xs: Changes },
+        h: Contract(model, src, a, xs),
+        { s: Store::Space }, { m: Store::Pointers::Heap },
+        live: Store::Writes::Grants(s, outputs(xs)),
+        known: Store::Writes::Inputs(m, xs),
+    ): Established(model, src, a, xs, s, m) {
+        have trace := Store::Writes::fields(h.apart, live, known);
+        have ⟨out, success, same⟩ := h.parsed.effect(trace);
+        Established::mk(out, success, same, h.apart.stores(m).transfer(same))
+    }
+
+    theorem Established::keeps(
+        { model: DataModel }, { src: Text }, { a: Args }, { xs: Changes }, { s: Store::Space },
+        { m: Store::Pointers::Heap }, h: Established(model, src, a, xs, s, m), { p: Store::Address }, { n: ℕ },
+        miss: Store::Writes::Misses(p, n, outputs(xs)),
+    ): Store::Pointers::Preserves(m, h.out, p, n) {
+        λ i hi => h.exact.region(p, n, i, hi).trans(Store::Writes::frame(m, p, n, outputs(xs), miss, i, hi))
+    }
+}

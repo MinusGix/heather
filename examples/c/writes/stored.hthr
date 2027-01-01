@@ -1,0 +1,90 @@
+// Read fields in the final heap. Region preservation applies even
+// to padding and to cells whose initial value was unknown.
+export import self::commute;
+export import self::reads;
+import std::data::list::list;
+
+namespace C::Store::Writes {
+    fn Put::Stored(x: Put, m: Pointers::Heap) → Sort {
+        match x.value {
+            scalar(n, v) => Pointers::Scalar(m, x.dst, n, v),
+            pointer(p) => Pointers::Holds(m, x.dst, p),
+        }
+    }
+
+    theorem Put::written(x: Put, m: Pointers::Heap): x.Stored(x.value.put(m, x.dst)) {
+        rw(Stored);
+        match x.value {
+            scalar(n, v) => Pointers::wrote(m, x.dst, n, v),
+            pointer(p) => Pointers::placed(m, x.dst, p),
+        }
+    }
+
+    theorem Put::kept(
+        x: Put, { m, u: Pointers::Heap },
+        h: x.Stored(m),
+        same: Pointers::Preserves(m, u, x.dst, x.value.width()),
+    ): x.Stored(u) {
+        rw(Stored) in h;
+        rw(Stored);
+        match x.value generalizing (same, h) {
+            scalar(_, _) => λ i hi => same(i, hi).trans(h(i, hi)),
+            pointer(_) => λ i hi => same(i, hi).trans(h(i, hi)),
+        }
+    }
+
+    fn Stored(m: Pointers::Heap, xs: List<Put>) → Sort {
+        match xs {
+            [] => Unit,
+            [x, .._] with (more) => x.Stored(m) ∧ more,
+        }
+    }
+
+    fn Misses(a: Address, n: ℕ, xs: List<Put>) → Sort {
+        match xs {
+            [] => Unit,
+            [x, .._] with (more) => Separate(a, n, x.dst, x.value.width()) ∧ more,
+        }
+    }
+
+    fn Independent(xs: List<Put>) → Sort {
+        match xs {
+            [] => Unit,
+            [x, ..tail] with (more) => Misses(x.dst, x.value.width(), tail) ∧ more,
+        }
+    }
+
+    theorem frame(
+        m: Pointers::Heap, a: Address, n: ℕ, xs: List<Put>,
+        clear: Misses(a, n, xs),
+    ): Pointers::Preserves(m, apply(m, xs), a, n) {
+        match xs generalizing (m, clear) {
+            [] => λ _ _ => Refl(),
+            [x, .._] with (ih) => λ i hi => ih(x.value.put(m, x.dst), clear.right, i, hi).trans(
+                x.value.elsewhere(m, clear.left, i, hi)
+            ),
+        }
+    }
+
+    theorem Independent::stores({ xs: List<Put> }, h: Independent(xs), m: Pointers::Heap): Stored(apply(m, xs), xs) {
+        match xs generalizing (h, m) {
+            [] => Triv,
+            [x, ..tail] with (ih) => {
+                let u := x.value.put(m, x.dst);
+                have rest := frame(u, x.dst, x.value.width(), tail, h.left);
+                ⟨x.kept(x.written(m), rest), ih(h.right, u)⟩
+            },
+        }
+    }
+
+    theorem Stored::transfer(
+        { m, u: Pointers::Heap }, { xs: List<Put> },
+        h: Stored(m, xs),
+        same: Pointers::Equal(m, u),
+    ): Stored(u, xs) {
+        match xs generalizing (h) {
+            [] => Triv,
+            [x, .._] with (ih) => ⟨x.kept(h.left, same.region(x.dst, x.value.width())), ih(h.right)⟩,
+        }
+    }
+}
