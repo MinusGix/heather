@@ -175,6 +175,43 @@ impl Arena {
             c.same_closed(a, b)
         })
     }
+    /// Checked weak-head reduction directly on arena IDs constructed by `build`
+    /// and read back by `read` before the transaction rewinds scratch state.
+    pub fn evaluate_with<S, R>(
+        &mut self,
+        params: u16,
+        fuel: &mut Fuel,
+        state: &mut S,
+        build: impl FnOnce(&mut S, &mut Arena) -> Result<(Vec<E>, E)>,
+        read: impl FnOnce(&mut S, &Arena, E) -> Result<R>,
+    ) -> Result<R> {
+        self.transaction_metered(params, fuel, |c| {
+            let (ctx, e) = build(state, c.db)?;
+            c.db.validate_ids(&[e])?;
+            c.enter_ids(&ctx)?;
+            c.sync()?;
+            c.infer_value(e)?;
+            let e = c.delay(e, c.vm.env())?;
+            let head = c.force(e)?;
+            let head = c.quote(head)?;
+            read(state, c.db, head)
+        })
+    }
+    /// Whether two terms built directly as arena IDs have the same type and are equal.
+    pub fn agree_with<S>(
+        &mut self,
+        params: u16,
+        fuel: &mut Fuel,
+        state: &mut S,
+        build: impl FnOnce(&mut S, &mut Arena) -> Result<(Vec<E>, E, E)>,
+    ) -> Result<bool> {
+        self.transaction_metered(params, fuel, |c| {
+            let (ctx, a, b) = build(state, c.db)?;
+            c.db.validate_ids(&[a, b])?;
+            c.enter_ids(&ctx)?;
+            c.same_closed(a, b)
+        })
+    }
 
     /// Infer the type of `e` without unfolding head aliases, leaving no scratch behind.
     pub fn infer_expr(&mut self, params: u16, e: &k1::Expr, fuel: u64) -> Result<k1::Expr> {
@@ -360,6 +397,14 @@ impl Checker<'_> {
     fn enter(&mut self, ctx: &[k1::Expr]) -> Result<()> {
         for dom in ctx {
             let dom = self.db.import(dom)?;
+            self.sort_id(dom)?;
+            self.ctx.push(dom);
+        }
+        self.sync()
+    }
+    fn enter_ids(&mut self, ctx: &[E]) -> Result<()> {
+        self.db.validate_ids(ctx)?;
+        for &dom in ctx {
             self.sort_id(dom)?;
             self.ctx.push(dom);
         }
