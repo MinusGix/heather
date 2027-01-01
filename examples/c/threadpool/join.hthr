@@ -49,7 +49,7 @@ namespace C::Source::Worker::Heap {
         fn selected → Frame { start.acquired().regular(t.node(g.win), front.take(v).out) }
 
         theorem during: Submit::Waiting(g.win, t, start.locked.heap, front.take(v).out) {
-            front.private.take(front.take(v))
+            front.private.isolate(front.take(v)).worker
         }
     }
 

@@ -1,0 +1,73 @@
+// Describe the provider replies to unlock, application work and
+// loop lock. The client does not supply a work pointer, a loop
+// pointer, a done pointer or a choice of completion status.
+export import self::travel;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Worker::Heap {
+    struct AccessAtLock(win: Bool, t: Submit::Task, s: Posting::State, prior: Links::Queue::Nodes) {
+        rights: Home(win, t, s),
+        work: Store::Region(s.world.space, Store::offset(t.job(win), 0), 8, true),
+        private: Posting::Private(win, t, s.world),
+        layout: Links::Queue::Layout(s.world),
+        ring: Links::Queue::Ring(s.world, s.heap, ready(win, t), prior),
+        fresh: Links::Queue::Fresh(s.world, ready(win, t), t.node(win), prior),
+    }
+
+    struct Visit(g: Config, t: Submit::Task, syms: Submit::Symbols, x: Input, y: Submit::Input,
+        api: Links::Queue::Routines, prior: Links::Queue::Nodes) {
+        world: Links::World,
+        publication: Store::Pointers::Heap,
+        earlier: Links::Queue::Nodes,
+        job: Arrival(g, t, syms, x, api, world, publication, earlier),
+        handler: Submit::Verified(y, g.win),
+        start: Startup,
+        released: Posting::State,
+        free: Posting::Held(g.win, t, job.selected(start).state.heap, released.heap),
+        access: Access(g, released, t),
+        ran: Posting::State,
+        work: Returning(g.win, t, released.heap, ran.heap),
+        home: Home(g.win, t, ran),
+        locked: Posting::State,
+        lock: Returning(g.win, t, ran.heap, locked.heap),
+        grants: AccessAtLock(g.win, t, locked, prior),
+    }
+
+    namespace Visit(
+        { g: Config }, { t: Submit::Task }, { syms: Submit::Symbols }, { x: Input }, { y: Submit::Input },
+        { api: Links::Queue::Routines }, { prior: Links::Queue::Nodes }, v: Visit(g, t, syms, x, y, api, prior),
+    ) {
+        theorem installed: Submit::Installed(g.win, syms, v.released.heap, t) {
+            v.job.released(v.start, v.free)
+        }
+
+        theorem slot: Slot(g, v.released, t.node(g.win), t.job(g.win), syms.work) {
+            Slot::mk(v.access.node, work_slot(g.win, t := t, v.access.live), v.installed.work)
+        }
+
+        theorem invoke:
+            Invoked(g, v.job.entry(v.start), t, syms, x, y, v.publication, v.released, v.job.selected(v.start))
+        {
+            v.job.invoke(v.start, v.handler, v.free.worker, v.access)
+        }
+
+        theorem room: Locked(g.win, t, v.locked, prior) {
+            have p := v.grants;
+            have owner := p.rights.owner(v.installed, v.work.then(v.lock));
+            Locked::mk(owner, p.work, p.private, p.layout, p.ring, p.fresh)
+        }
+
+        theorem pending: Submit::Pending(g.win, syms.done, v.locked.heap, t) {
+            v.installed.pending.later(v.work.pending).later(v.lock.pending)
+        }
+
+        fn result → Deposit(api, g.win, t, v.locked, prior) { v.room.deposit(v.job.good.helpers) }
+
+        fn round(r: Replies(g.win, t)) → Round(g, v.job.entry(v.start).acquired(), t) {
+            let first := v.job.front(v.start);
+            Round::mk(first.rest, first.layout, first.ring, first.active, first.ordinary,
+                v.released, syms.work, v.slot, v.ran, v.home.owner(v.installed, v.work), v.locked, prior, v.room, r)
+        }
+    }
+}

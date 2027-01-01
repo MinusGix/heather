@@ -1,0 +1,78 @@
+// Track all six published pointers until the application starts.
+// Once the worker has been called, retain only the two loop fields,
+// the done pointer and the optional application callback.
+export import self::arrival;
+export import self::history;
+import examples::c::tactic::subrange;
+import examples::c::tactic::region;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Worker::Heap {
+    namespace Arrival(
+        { g: Config }, { t: Submit::Task }, { syms: Submit::Symbols }, { x: Input }, { api: Links::Queue::Routines },
+        { w: Links::World }, { m: Store::Pointers::Heap }, { xs: Links::Queue::Nodes },
+        d: Arrival(g, t, syms, x, api, w, m, xs), start: Startup,
+    ) {
+        theorem protected: Posting::Held(g.win, t, m, d.selected(start).state.heap) {
+            d.through_queue.then(d.private.isolate(d.front(start).take(d.good.helpers)))
+        }
+
+        theorem released(
+            { u: Store::Pointers::Heap },
+            free: Posting::Held(g.win, t, d.selected(start).state.heap, u),
+        ): Submit::Installed(g.win, syms, u, t) {
+            d.protected(start).then(free).kept(d.fields)
+        }
+    }
+
+    struct Returning(win: Bool, t: Submit::Task, before, after: Store::Pointers::Heap) {
+        pending: Submit::Keeps(win, t, before, after),
+        owner: Store::Pointers::Preserves(before, after, Store::offset(t.job(win), 16), 8),
+    }
+
+    struct Home(win: Bool, t: Submit::Task, s: Posting::State) {
+        record: Store::Region(s.world.space, t.request, Notify::request_size(win), false),
+        loop: Store::Region(s.world.space, t.loop, Notify::loop_size(win), false),
+    }
+
+    theorem Returning::same(win: Bool, t: Submit::Task, m: Store::Pointers::Heap): Returning(win, t, m, m) {
+        Returning::mk(Submit::Keeps::mk(λ _ _ => Refl(), λ _ _ => Refl(), λ _ _ => Refl()), λ _ _ => Refl())
+    }
+
+    namespace Returning(
+        { win: Bool }, { t: Submit::Task }, { m, u: Store::Pointers::Heap },
+    ) {
+        theorem then(
+            { after: Store::Pointers::Heap },
+            one: Returning(win, t, m, u), two: Returning(win, t, u, after),
+        ): Returning(win, t, m, after) {
+            Returning::mk(one.pending.then(two.pending), Store::Pointers::Preserves::chain(one.owner, two.owner))
+        }
+
+        theorem held(k: Posting::Held(win, t, m, u)): Returning(win, t, m, u) {
+            match win generalizing (k) {
+                false => Returning::mk(Submit::Keeps::mk(by c_subrange(k.application), by c_subrange(k.application),
+                    by c_subrange(k.handlers)), by c_subrange(k.handlers)),
+                true => Returning::mk(Submit::Keeps::mk(by c_subrange(k.application), by c_subrange(k.application),
+                    by c_subrange(k.handlers)), by c_subrange(k.handlers)),
+            }
+        }
+    }
+
+    theorem Home::owner(
+        { win: Bool }, { t: Submit::Task }, { s: Posting::State },
+        h: Home(win, t, s),
+        { m: Store::Pointers::Heap }, { syms: Submit::Symbols },
+        p: Submit::Installed(win, syms, m, t),
+        done: Returning(win, t, m, s.heap),
+    ): Owned(win, s, t) {
+        have slot: Store::Region(s.world.space, Store::offset(t.job(win), 16), 8, false) :=
+            match win generalizing (h) {
+                false => by c_region(h.record),
+                true => by c_region(h.record),
+            };
+        Owned::mk(slot, by c_carry(done.owner, p.owner), h.loop)
+    }
+}

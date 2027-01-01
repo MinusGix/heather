@@ -1,0 +1,64 @@
+// One range policy for all three enclosing-object reads. Bind the
+// two parsed local handlers to the symbols from the same submission.
+export import self::release;
+export import self::site;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback {
+    struct Policy {
+        marker: Store::Address,
+        worker: Store::Address → Sort,
+        done: Store::Address → Sort,
+        job: Store::Space → Store::Address → Sort,
+        request: Store::Space → Store::Address → Store::Address → Store::Pointer → Sort,
+        app: Application,
+    }
+
+    namespace Policy(p: Policy, g: Worker::Heap::Config) {
+        fn context → Context { Context::mk(p.marker, p.worker, p.done, p.job, g.chars) }
+
+        fn action(y: Submit::Input, syms: Submit::Symbols) → Handler {
+            Handler::mk(y.completion(), g.win, syms.done, g.chars, p.request, p.app)
+        }
+    }
+
+    struct Relay(
+        g: Worker::Heap::Config, t: Submit::Task, syms: Submit::Symbols,
+        x: Worker::Input, y: Submit::Input, api: Routines,
+    ) {
+        visit: Worker::Heap::Visit(g, t, syms, x, y, api, []),
+        policy: Policy,
+        sent: State,
+        owner: Worker::Heap::Owned(g.win, sent, t),
+        heap: Store::Pointers::Heap,
+        n: u32,
+        local: Store::Address,
+        kept: InFlight(g.win, t, visit.result().posted().heap, heap),
+        access: Consumer(policy.action(g, y, syms), policy.context(g), t, State::mk(visit.locked.world, heap), n),
+        count: Protected(visit.locked.world, t.cell(g.win), 4),
+        fresh: Fresh(visit.locked.world, Worker::Heap::ready(g.win, t), local, [t.node(g.win)]),
+    }
+
+    namespace Relay(
+        { g: Worker::Heap::Config }, { t: Submit::Task }, { syms: Submit::Symbols },
+        { x: Worker::Input }, { y: Submit::Input }, { api: Routines }, r: Relay(g, t, syms, x, y, api),
+    ) {
+        fn action → Handler { r.policy.action(g, y, syms) }
+
+        fn locked → State { State::mk(r.visit.locked.world, r.heap) }
+
+        fn loc → Place { place(g.win, t, r.local) }
+
+        fn pickup → Pickup(r.action(), r.policy.context(g), t, r.n, r.locked(), r.loc()) {
+            r.access.receive(r.visit.result(), r.visit.grants.layout, r.visit.pending, r.kept, r.count, r.fresh)
+        }
+
+        fn event → Event { Event::mk(syms.done, t.job(g.win), 0) }
+
+        fn services(s: Scheduler) → Services { s.services(r.action(), r.policy.context(g)) }
+
+        fn start(rt: Store::Subobject::Runtime, l: Owner::Layout, m: Store::Pointers::Heap) → Start {
+            begin(rt, l, g.win, t, m, r.local)
+        }
+    }
+}

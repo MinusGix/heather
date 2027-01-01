@@ -1,0 +1,56 @@
+// The message may be visible before the loop mutex is released.
+// Wait for the reply to unlock before passing the heap to the
+// acquiring thread. The worker is then asking for the pool lock.
+export import self::report;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Worker::Heap {
+    fn publication(g: Config, t: Submit::Task, before, sent, out: Posting::State) → Path {
+        TAns(notification(g.win, t, before), sent,
+            TAns(Call::mk(Service::unlock(Store::offset(t.loop, mutex_offset(g.win))), sent), out,
+                TCall(Call::mk(Service::lock(g.base.mutex), out))))
+    }
+
+    theorem release_loop(
+        g: Config, api: Links::Queue::Routines, { t: Submit::Task }, f: Frame,
+        job: f.job = Some(t.job(g.win)),
+        owner: Owned(g.win, f.state, t),
+        { sent: Posting::State },
+        after: Owned(g.win, sent, t),
+        out: Posting::State,
+    ): Here(g, api, 0, signal_loop, f, publication(g, t, f.state, sent, out)) {
+        let replied := f.reply(sent);
+        let unlocked := replied.reply(out);
+        have call := g.notify(f, job, owner, api);
+        have free := g.unlock_loop(replied, job, after, api);
+        have pool: g.act(api, Action::lock(Mutex::pool), unlocked) =
+            Vis(Call::mk(Service::lock(g.base.mutex), out), λ u => Ret(Ok(unlocked.reply(u)))) := Refl();
+        Control::At::answer(k := f.reply, call, Control::At::answer(k := replied.reply, free, Control::At::offer(pool)))
+    }
+
+    namespace Visit(
+        { g: Config }, { t: Submit::Task }, { syms: Submit::Symbols }, { x: Input }, { y: Submit::Input },
+        { api: Links::Queue::Routines }, { prior: Links::Queue::Nodes }, v: Visit(g, t, syms, x, y, api, prior),
+    ) {
+        fn passed(sent, out: Posting::State) → Path {
+            events(g, v.job.selected(v.start), t, syms.work, v.released, v.ran, v.locked,
+                publication(g, t, v.result().posted(), sent, out))
+        }
+
+        theorem handoff({ sent: Posting::State }, after: Owned(g.win, sent, t), out: Posting::State):
+            Observed(g, x.load(g.win), v.initial().before, v.initial().arg, v.initial().trace(g, v.passed(sent, out)))
+        {
+            let good := v.job.good;
+            let first := v.job.front(v.start);
+            let selected := v.job.selected(v.start);
+            let at := on_loop(selected, t.job(g.win), v.result().posted());
+            have tail := release_loop(g, api, at, Refl(), v.result().owner, after, out);
+            have body := v.result().through(selected, Refl(), v.slot, v.home.owner(v.installed, v.work), v.room, tail);
+            have seen := Regular::follow(g, v.initial().acquired(), good.helpers, first.layout, first.ring,
+                first.active, first.ordinary, first.take(good.helpers), body);
+            loaded(good, v.initial().boot(seen))
+        }
+    }
+}

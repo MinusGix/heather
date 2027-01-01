@@ -2,7 +2,6 @@
 // of workers that take those jobs in order. Each observation ends
 // at the unlock call. The release and later effects are external.
 export import self::starting;
-export import examples::c::queue::advance;
 import std::core::logic;
 import std::core::option;
 import std::data::list::list;
@@ -14,18 +13,8 @@ namespace C::Source::Posting {
         { api: Links::Queue::Routines }, { h: Store::Address }, { xs, tail: Links::Queue::Nodes },
         { m, out: Store::Pointers::Heap },
         steps: Links::Queue::Selected(api, w, h, xs, tail, m, out),
-    ): Submit::Waiting(win, t, m, out) {
-        match xs generalizing (m, steps) {
-            [] => {
-                have eq: m = out := steps;
-                rw(eq);
-                Submit::Waiting::same(win, t, out)
-            },
-            [_, .._] with (ih) => {
-                have ⟨d, later⟩ := steps;
-                private.take(d).then(ih(d.out, later))
-            },
-        }
+    ): Held(win, t, m, out) {
+        Held::mk(private.application.selected(steps), private.handlers.selected(steps))
     }
 }
 

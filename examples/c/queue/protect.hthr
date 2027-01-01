@@ -1,0 +1,34 @@
+// A protected byte range survives selection of one or any finite
+// number of jobs. Each selection includes both unlink and reset.
+export import self::advance;
+export import examples::c::links::protected;
+import examples::c::tactic::carry;
+import std::data::list::list;
+
+namespace C::Source::Links::Protected(
+    { w: World }, { p: Store::Address }, { n: ℕ }, safe: Protected(w, p, n),
+    { api: Queue::Routines }, { h: Store::Address }, { xs: Queue::Nodes }, { m: Store::Pointers::Heap },
+) {
+    theorem isolate(
+        { a: Store::Address }, d: Queue::Isolated(api, w, m, h, a, xs),
+    ): Store::Pointers::Preserves(m, d.out, p, n) {
+        λ i hi => safe.bytes(d.effect, i, hi).trans(safe.bytes(d.take.effect, i, hi))
+    }
+
+    theorem selected(
+        { out: Store::Pointers::Heap }, { after: Queue::Nodes },
+        steps: Queue::Selected(api, w, h, xs, after, m, out),
+    ): Store::Pointers::Preserves(m, out, p, n) {
+        match xs generalizing (m, steps) {
+            [] => {
+                have eq: m = out := steps;
+                rw(eq);
+                λ _ _ => Refl()
+            },
+            [_, .._] with (ih) => {
+                have ⟨d, later⟩ := steps;
+                Store::Pointers::Preserves::chain(safe.isolate(d), ih(d.out, later))
+            },
+        }
+    }
+}

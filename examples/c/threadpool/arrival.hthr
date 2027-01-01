@@ -17,7 +17,6 @@ namespace C::Source::Worker::Heap {
         fields: Submit::Installed(g.win, syms, m, t),
         taken: Links::Queue::Advanced(api, w, g.base.pool, xs, [t.node(g.win)], m),
         offers: Offers(g, x, api, w, xs, [t.node(g.win)], m, taken.out),
-        waiting: Submit::Waiting(g.win, t, m, taken.out),
     }
 
     theorem arrive(
@@ -33,7 +32,7 @@ namespace C::Source::Worker::Heap {
     ): Arrival(g, t, syms, x, api, w, m, xs) {
         have d := good.helpers.advance(xs, layout, order);
         have seen := ahead(good, layout, order, earlier, d.steps);
-        Arrival::mk(good, layout, private, ordinary, fields, d, seen, private.ahead(d.steps))
+        Arrival::mk(good, layout, private, ordinary, fields, d, seen)
     }
 
     theorem published(
@@ -48,6 +47,18 @@ namespace C::Source::Worker::Heap {
         ordinary: Ordinary(g, t.node(g.win)),
     ): Arrival(g, t, syms, x, api, s.world, p.added.after().heap, xs) {
         arrive(good, layout, private, earlier, ordinary, p.order, p.fields)
+    }
+
+    namespace Arrival(
+        { g: Config }, { t: Submit::Task }, { syms: Submit::Symbols }, { x: Input }, { api: Links::Queue::Routines },
+        { w: Links::World }, { m: Store::Pointers::Heap }, { xs: Links::Queue::Nodes },
+        d: Arrival(g, t, syms, x, api, w, m, xs),
+    ) {
+        theorem through_queue: Posting::Held(g.win, t, m, d.taken.out) {
+            d.private.ahead(d.taken.steps)
+        }
+
+        theorem waiting: Submit::Waiting(g.win, t, m, d.taken.out) { d.through_queue.worker }
     }
 
     namespace Arrival(

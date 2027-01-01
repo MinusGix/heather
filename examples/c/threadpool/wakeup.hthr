@@ -1,0 +1,85 @@
+// The lock services receive the same addresses the worker used.
+// A local result describes an observation for one pair of function
+// bodies. It does not establish that a scheduler delivers a wakeup.
+export import self::relay;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback {
+    namespace Relay(
+        { g: Worker::Heap::Config }, { t: Submit::Task }, { syms: Submit::Symbols },
+        { x: Worker::Input }, { y: Submit::Input }, { api: Routines }, r: Relay(g, t, syms, x, y, api),
+    ) {
+        fn Released → Sort {
+            Worker::Heap::Observed(g, x.load(g.win), r.visit.initial().before, r.visit.initial().arg,
+                r.visit.initial().trace(g, r.visit.passed(r.sent, r.locked())))
+        }
+
+        fn Worked → Sort {
+            y.dispatch(r.visit.released.world.space, r.visit.released.heap,
+                g.chars(r.visit.released.world.space, t.job(g.win)), t.job(g.win))
+                = Some(Submit::Call::mk(t.worker, t.request))
+        }
+
+        theorem released: r.Released() { r.visit.handoff(r.owner, r.locked()) }
+    }
+
+    struct Wake(
+        { g: Worker::Heap::Config }, { t: Submit::Task }, { syms: Submit::Symbols },
+        { x: Worker::Input }, { y: Submit::Input }, { api: Routines }, r: Relay(g, t, syms, x, y, api),
+        bodies: Owner::Slices, site: Owner::Site, l: Owner::Layout, f: Section, lib: Library, p: Profile,
+    ) {
+        old: List<ℕ>,
+        values: List<ℕ>,
+        study: Study(bodies, site, old, l, f, lib, api, p, values),
+        agree: Agreement(g.win, p, l),
+        runtime: Store::Subobject::Runtime,
+        entry: Store::Pointers::Heap,
+        installed: Store::Subobject::Registration(runtime, site, l, t.loop, Store::offset(t.loop, l.path.member), entry),
+        scheduler: Scheduler,
+        held: scheduler.acquire(r.start(runtime, l, entry), site.lock, r.loc().mutex, r.locked()),
+        live: r.locked().world.space(t.loop.fst) = runtime.objects.space(t.loop.fst),
+    }
+
+    namespace Wake(
+        { g: Worker::Heap::Config }, { t: Submit::Task }, { syms: Submit::Symbols },
+        { x: Worker::Input }, { y: Submit::Input }, { api: Routines }, { r: Relay(g, t, syms, x, y, api) },
+        { bodies: Owner::Slices }, { site: Owner::Site }, { l: Owner::Layout },
+        { f: Section }, { lib: Library }, { p: Profile }, w: Wake(g, t, syms, x, y, api, r, bodies, site, l, f, lib, p),
+    ) {
+        fn Both(out: State, trace: List<Event>, claim: Sort) → Sort {
+            Versions(bodies, site, l, f, lib, p, r.start(w.runtime, l, w.entry), r.services(w.scheduler),
+                r.locked(), out, trace, claim)
+        }
+
+        fn Pure → Sort {
+            (u: State) → (w.scheduler.unlock(r.loc().mutex, r.pickup().split(w.study.verified), u)
+                ↔ u = r.pickup().split(w.study.verified))
+        }
+
+        fn charged → State { r.pickup().charged(w.study.verified) }
+
+        theorem active: Store::Pointers::Scalar(w.charged().heap, t.cell(g.win), 4, r.n - 1) {
+            r.pickup().count(w.study.verified)
+        }
+
+        theorem absent(pure: w.Pure(), none: t.after = None, out: State, trace: List<Event>):
+            r.Released() ∧ r.Worked() ∧ w.Both(out, trace, (trace = [r.event()] ∧ out = w.charged()))
+        {
+            ⟨r.released, r.visit.work_call, w.study.silent(w.agree, r.visit.handler.completion, w.installed,
+                r.pickup(), w.scheduler, w.held, w.live, pure, none, out, trace)⟩
+        }
+
+        theorem present(
+            pure: w.Pure(),
+            { ptr: Store::Address },
+            some: t.after = Some(ptr), kept: r.pickup().local(w.study.verified).LeavesLocal(w.study.verified),
+            out: State, trace: List<Event>,
+        ): r.Released() ∧ r.Worked() ∧ w.Both(out, trace,
+            (trace = [r.event()] ∧ r.policy.app(w.charged(), Notify::Call::mk(ptr, t.request, 0), out)))
+        {
+            ⟨r.released, r.visit.work_call, w.study.callback(w.agree, r.visit.handler.completion, w.installed,
+                r.pickup(), w.scheduler, w.held, w.live, pure, some, kept, out, trace)⟩
+        }
+    }
+}

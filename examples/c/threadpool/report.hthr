@@ -1,0 +1,52 @@
+// Observe the same worker all the way from thread startup to the
+// async send. Alternatively, resume the pool with the result of the
+// next acquisition and continue for an arbitrary finite history.
+export import self::participant;
+export import self::finished;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Worker::Heap::Visit(
+    { g: Config }, { t: Submit::Task }, { syms: Submit::Symbols }, { x: Input }, { y: Submit::Input },
+    { api: Links::Queue::Routines }, { prior: Links::Queue::Nodes }, v: Visit(g, t, syms, x, y, api, prior),
+) {
+    fn initial → Startup { v.job.entry(v.start) }
+
+    fn offered → Path {
+        events(g, v.job.selected(v.start), t, syms.work, v.released, v.ran, v.locked,
+            TCall(notification(g.win, t, v.result().posted())))
+    }
+
+    theorem send: Observed(g, x.load(g.win), v.initial().before, v.initial().arg, v.initial().trace(g, v.offered())) {
+        let good := v.job.good;
+        let first := v.job.front(v.start);
+        have body :=
+            v.result().send(v.job.selected(v.start), Refl(), v.slot, v.home.owner(v.installed, v.work), v.room);
+        have seen := Regular::follow(g, v.initial().acquired(), good.helpers, first.layout, first.ring,
+            first.active, first.ordinary, first.take(good.helpers), body);
+        loaded(good, v.initial().boot(seen))
+    }
+
+    theorem work_call: y.dispatch(v.released.world.space, v.released.heap,
+        g.chars(v.released.world.space, t.job(g.win)), t.job(g.win)) = Some(Submit::Call::mk(t.worker, t.request))
+    {
+        v.invoke.user
+    }
+
+    theorem done: Submit::Finished(g.win, t, syms.done, v.result().posted().heap) {
+        v.result().finished(v.pending)
+    }
+
+    theorem completes(
+        r: Replies(g.win, t), tasks: List<Submit::Task>,
+        steps: History::Steps(g, v.job.good.helpers, tasks, v.round(r).resumed(v.job.good.helpers)),
+    ): Observed(g, x.load(g.win), v.initial().before, v.initial().arg, v.initial().trace(g,
+        v.round(r).path(v.job.good.helpers, History::path(g, v.job.good.helpers, tasks,
+            v.round(r).resumed(v.job.good.helpers), steps))))
+    {
+        let good := v.job.good;
+        let first := v.round(r);
+        have tail := History::run(g, good.helpers, tasks, first.resumed(good.helpers), steps);
+        loaded(good, v.initial().boot(first.then(good.helpers, tail)))
+    }
+}

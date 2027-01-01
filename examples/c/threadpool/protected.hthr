@@ -2,7 +2,7 @@
 // slot from each is needed up to the call of the user's worker.
 export import examples::c::post::handlers;
 export import examples::c::submit::visit;
-export import examples::c::queue::isolate;
+export import examples::c::queue::protect;
 import examples::c::tactic::subrange;
 
 namespace C::Source::Submit {
@@ -21,6 +21,15 @@ namespace C::Source::Submit {
 }
 
 namespace C::Source::Posting {
+    theorem Held::then(
+        { win: Bool }, { t: Submit::Task }, { m, u, out: Store::Pointers::Heap },
+        a: Held(win, t, m, u),
+        b: Held(win, t, u, out),
+    ): Held(win, t, m, out) {
+        Held::mk(Store::Pointers::Preserves::chain(a.application, b.application),
+            Store::Pointers::Preserves::chain(a.handlers, b.handlers))
+    }
+
     theorem Held::worker(
         { win: Bool }, { t: Submit::Task }, { m, out: Store::Pointers::Heap },
         h: Held(win, t, m, out),
@@ -31,12 +40,12 @@ namespace C::Source::Posting {
         }
     }
 
-    theorem Private::take(
+    theorem Private::isolate(
         { win: Bool }, { t: Submit::Task }, { w: Links::World }, { m: Store::Pointers::Heap },
         { api: Links::Queue::Routines }, { a, h: Store::Address }, { xs: Links::Queue::Nodes },
         keep: Private(win, t, w),
         d: Links::Queue::Isolated(api, w, m, h, a, xs),
-    ): Submit::Waiting(win, t, m, d.out) {
-        keep.keep(d.take.effect).worker.then(keep.keep(d.effect).worker)
+    ): Held(win, t, m, d.out) {
+        Held::mk(keep.application.isolate(d), keep.handlers.isolate(d))
     }
 }

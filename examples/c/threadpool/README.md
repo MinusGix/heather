@@ -386,6 +386,42 @@ target/release/examples/proof_slice "$src" target/history.k1 target/history-proo
   "$c"::Study::silent "$c"::Study::callback
 ```
 
+### Go from publication to the application
+
+[`Wake::absent` and `Wake::present`](wakeup.hthr) put the two
+threads together for a specific schedule. Take an ordinary job
+after any number of earlier ordinary selections, with an empty
+completion queue when the worker acquires the loop lock.
+
+| Boundary | Proof obligation discharged | External condition |
+| --- | --- | --- |
+| Publication to pool unlock | [Any number of unlinks and resets](../queue/protect.hthr) preserve both three-pointer regions. | Protect the fields through the reply to pool unlock. |
+| Pool unlock to application worker | Read the inner slot from this heap, then evaluate the submitted `uv__queue_work` on the same heap. The user function receives its original request. | Live request and two valid enclosing ranges. |
+| Application worker to completion queue | [Narrow the protected set](travel.hthr) to the two loop pointers, done and after. Infer both loop reads and the pending completion at the next lock. | Current rights and those four fields preserved through work and acquisition. |
+| Clear to notification | [Run the worker](report.hthr) with its actual work call, loop lock, clear, append and async send. | A fresh node and a separate count and job area. |
+| Notification to release | [Follow the return of send and unlock](release.hthr). The worker is about to lock the pool again. | The send reply still identifies the loop. |
+| Worker to loop thread | [The state returned by unlock](relay.hthr) is exactly the one acquired by the loop. Both sides use the same queue routines, handler symbols and enclosing-range policy. | Synchronization, registration and preservation through the handoff, with a fresh count. |
+| Event loop to application | Derive the trace and full reply relation through either version of the C loop. The application receives the same request and status zero, or no external call occurs. | This loop unlock leaves memory unchanged. A returning application preserves the final test. |
+
+This joins two observations on a shared heap. The proof doesn't
+derive thread scheduling, a C11 happens-before graph, or a native
+lock implementation. The two applications have separate roles.
+The worker call is read from the heap. Its reply is an input.
+The completion callback can determine the final heap or block.
+
+Use `src=examples/c/threadpool/wakeup.hthr` with the
+[replay commands](#run-ordinary-jobs-from-startup-to-shutdown)
+and the following selection (2,459 entries, 1.70 seconds reference
+and 203 ms arena).
+
+```sh
+v=C::Source::Worker::Heap
+c=C::Source::Links::Queue::Callback
+target/release/examples/proof_slice "$src" target/history.k1 target/history-proof \
+  "$v"::Returning::same "$v"::Returning::held "$v"::Visit::send "$v"::Visit::work_call \
+  "$v"::Visit::done "$v"::Visit::completes "$c"::Wake::absent "$c"::Wake::present "$c"::Wake::active
+```
+
 ## Check the source
 
 Keep the [owner build and its compiler environment](../README.md#replace-the-enclosing-loop-calculation-in-a-callback).
