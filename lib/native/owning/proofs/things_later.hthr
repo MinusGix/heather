@@ -265,8 +265,12 @@ namespace Native::Owning::InHeap {
                 λ v h => (No(_, Refl()), (asked_more(k, a, Lent::input, v.fst, _, ask_more(v.fst, _), h.fst), (No(_, Refl()), ()))),
             open =>
                 λ v h => either_since(k, a, LinuxCall::open.ways(), Nat::le_bool(4096, v.snd.fst.len()), LinuxCall::open.answered()(v), LinuxCall::open.refused()(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), ())), (No(_, Refl()), (h.fst, ()))),
+            open_write =>
+                λ v h => either_since(k, a, LinuxCall::open_write.ways(), Nat::le_bool(4096, v.snd.fst.len()), LinuxCall::open_write.answered()(v), LinuxCall::open_write.refused()(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), ())), (No(_, Refl()), (h.fst, ()))),
             fetch =>
                 λ v h => either_since(k, a, LinuxCall::fetch.ways(), Nat::le_bool(3, v.snd.fst.to_nat()), LinuxCall::fetch.answered()(v), LinuxCall::fetch.refused()(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), (No(_, Refl()), ()))), (No(_, Refl()), (h.fst, (No(_, Refl()), ())))),
+            write_file =>
+                λ v h => either_since(k, a, LinuxCall::write_file.ways(), Nat::le_bool(3, v.snd.fst.to_nat()), LinuxCall::write_file.answered()(v), LinuxCall::write_file.refused()(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), ())), (No(_, Refl()), (h.fst, ()))),
             close =>
                 λ v h => either_since(k, a, LinuxCall::close.ways(), Nat::le_bool(3, v.snd.fst.to_nat()), LinuxCall::close.answered()(v), LinuxCall::close.refused()(v), (No(_, Refl()), (asked_more(k, a, Lent::disk, v.fst, _, ask_more(v.fst, _), h.fst), ())), (No(_, Refl()), (h.fst, ()))),
             more =>

@@ -80,6 +80,7 @@ namespace Native {
     ): n.Free(r, a) {
         match r {
             open(_) => match no_disk(Refl()) {},
+            open_write(_) => match no_disk(Refl()) {},
             other(num, args, texts) => {
                 let r0 := Linux::Request::other(num, args, texts);
                 rw(Numbers::Free);

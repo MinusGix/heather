@@ -81,9 +81,41 @@ namespace Native {
         NativeCode::forward_given(22, Given::asks(LinuxCall::close), passes_number, λ disk _ number _ => LinuxCall::does_of(LinuxCall::close, _, Refl(), close_is(disk, number)))
     }
 
+    // # Opening for writing
+
+    theorem open_write_is(disk: LinuxDisk, page: Text):
+        LinuxCall::open_write.done()((disk.thing, (page, ()))) = Inl((LinuxDisk::open_write(disk, page).fst, (LinuxDisk::open_write(disk, page).snd.thing, ())))
+    {
+        LinuxCall::done_cases(LinuxCall::open_write, _, λ yes => by ground(LinuxDisk::open_write, yes), λ no => by ground(LinuxDisk::open_write, no))
+    }
+
+    fn open_write::native → Native(LinuxDisk::open_write) {
+        NativeCode::forward_given(23, Given::asks(LinuxCall::open_write), passes_name, λ disk _ page _ => LinuxCall::does_of(LinuxCall::open_write, _, Refl(), open_write_is(disk, page)))
+    }
+
+    // # Writing to an opened file
+
+    fn passes_file_text → Passing(LinuxDisk → u64 → List<BitVec(8)> → u64 × LinuxDisk, LinuxCall::write_file.params(), LinuxCall::write_file.ways()) {
+        Passing::takes(LinuxDisk, [Ty::thing(Lent::disk)], λ disk => (disk.thing, ()), _, _, _, λ _ => Passing::takes(u64, [Ty::word(Width::w64)], λ n => (n, ()), _, _, _, λ _ => Passing::takes(List<BitVec(8)>, [Ty::buffer(Width::w8)], λ t => (t, ()), _, _, _, λ _ => Passing::gives(u64 × LinuxDisk, _, λ r => Inl((r.fst, (r.snd.thing, ())))))))
+    }
+
+    theorem write_file_is(disk: LinuxDisk, number: u64, text: Text):
+        LinuxCall::write_file.done()((disk.thing, (number, (text, ())))) = Inl((LinuxDisk::write(disk, number, text).fst, (LinuxDisk::write(disk, number, text).snd.thing, ())))
+    {
+        LinuxCall::done_cases(LinuxCall::write_file, _, λ yes => by ground(LinuxDisk::write, yes), λ no => by ground(LinuxDisk::write, no))
+    }
+
+    fn write_file::native → Native(LinuxDisk::write) {
+        NativeCode::forward_given(24, Given::asks(LinuxCall::write_file), passes_file_text, λ disk _ number _ text _ => LinuxCall::does_of(LinuxCall::write_file, _, Refl(), write_file_is(disk, number, text)))
+    }
+
     register native open::native;
 
     register native read_into::native;
 
     register native close::native;
+
+    register native open_write::native;
+
+    register native write_file::native;
 }

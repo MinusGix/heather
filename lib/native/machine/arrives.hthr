@@ -199,6 +199,15 @@ namespace Native {
             Standing::same(Refl(), answers(x, Answer::of(x), stand, free))
         }
 
+        theorem opens_write(
+            { o: World }, name: List<Byte>, i: About,
+            stand: Standing(o),
+            free: o.numbers.Free(Linux::Request::open_write(name), Thing::ask(o.thing(i), Linux::Request::open_write(name)).fst),
+        ): Standing(o.ask(i, Linux::Request::open_write(name))) {
+            let x := Thing::ask(o.thing(i), Linux::Request::open_write(name)).fst.word;
+            Standing::same(Refl(), answers(x, Answer::of(x), stand, free))
+        }
+
         theorem closes(
             { o: World }, x: Bits(64),
             large: 3 <= x.to_nat(),

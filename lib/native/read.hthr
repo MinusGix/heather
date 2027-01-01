@@ -375,7 +375,11 @@ namespace Native {
                         LinuxCall::receive => λ v => small_received(v),
                         LinuxCall::open =>
                             λ v _ => small_word(LinuxCall::open, LinuxCall::open.allowed()(v), _, _, ((), ((), ())), ((), ((), ()))),
+                        LinuxCall::open_write =>
+                            λ v _ => small_word(LinuxCall::open_write, LinuxCall::open_write.allowed()(v), _, _, ((), ((), ())), ((), ((), ()))),
                         LinuxCall::fetch => λ v => small_fetched(v),
+                        LinuxCall::write_file =>
+                            λ v _ => small_word(LinuxCall::write_file, LinuxCall::write_file.allowed()(v), _, _, ((), ((), ())), ((), ((), ()))),
                         LinuxCall::close =>
                             λ v _ => small_word(LinuxCall::close, LinuxCall::close.allowed()(v), _, _, ((), ((), ())), ((), ((), ()))),
                         LinuxCall::more => λ v _ => small_grown(v.fst, v.snd.fst, v.snd.snd.fst, _, _),

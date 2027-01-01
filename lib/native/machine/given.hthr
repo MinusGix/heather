@@ -45,7 +45,9 @@ namespace Native::LinuxCall {
             write(_) => Convention::mk([3, 2], [0], [2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
             receive => Convention::mk([3, 2], [0, 3, 2], [5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
             open => Convention::mk([3, 2], [0], [3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
+            open_write => Convention::mk([3, 2], [0], [3, 5, 6, 9, 10, 11, 12, 13, 14], 0),
             fetch => Convention::mk([4, 5, 2, 6, 7], [0, 6, 7], [9, 10, 11, 12, 13, 14], 0),
+            write_file => Convention::mk([4, 3, 2], [0], [2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
             close => Convention::mk([4], [0], [2, 3, 5, 6, 7, 9, 10, 11, 12, 13, 14], 0),
             more => Convention::mk([4, 3], [0], [3, 9, 10, 11, 12, 13, 14], 0),
         }
@@ -65,7 +67,9 @@ namespace Native::LinuxCall {
             write(to) => Summary::mk([to.lent().area()], plain),
             receive => Summary::mk([Lent::input.area(), first_own], filled),
             open => Summary::mk([Lent::disk.area()], plain),
+            open_write => Summary::mk([Lent::disk.area()], plain),
             fetch => Summary::mk([Lent::disk.area(), first_own], filled),
+            write_file => Summary::mk([Lent::disk.area()], plain),
             close => Summary::mk([Lent::disk.area()], plain),
             more => Summary::mk([Lent::memory.area()], plain),
         }
@@ -82,7 +86,10 @@ namespace Native::LinuxCall {
             receive => [(Size::b32, (Gpr::rdi, 0)), (Size::b32, (Gpr::rax, 0))],
             open =>
                 [(Size::b64, (Gpr::rdi, 0xFFFF_FFFF_FFFF_FF9C)), (Size::b32, (Gpr::rdx, 0x80000)), (Size::b32, (Gpr::rax, 257))],
+            open_write =>
+                [(Size::b64, (Gpr::rdi, 0xFFFF_FFFF_FFFF_FF9C)), (Size::b32, (Gpr::rdx, 0x80241)), (Size::b32, (Gpr::r10, 0x1B6)), (Size::b32, (Gpr::rax, 257))],
             fetch => [(Size::b32, (Gpr::rax, 0))],
+            write_file => [(Size::b32, (Gpr::rax, 1))],
             close => [(Size::b32, (Gpr::rax, 3))],
             more =>
                 [(Size::b32, (Gpr::rdx, 3)), (Size::b32, (Gpr::r10, 0x10_0022)), (Size::b64, (Gpr::r8, 0xFFFF_FFFF_FFFF_FFFF)), (Size::b32, (Gpr::r9, 0)), (Size::b32, (Gpr::rax, 9))],
@@ -116,7 +123,9 @@ namespace Native::LinuxCall {
             write(_) => None,
             receive => None,
             open => Some((Gpr::rdx, 4096)),
+            open_write => Some((Gpr::rdx, 4096)),
             fetch => Some((Gpr::rdi, 3)),
+            write_file => Some((Gpr::rdi, 3)),
             close => Some((Gpr::rdi, 3)),
             more => None,
         }
@@ -168,7 +177,7 @@ namespace Native::Given {
     }
 
     theorem named_self(c: Given): named(c.name()) = Some(c) {
-        each(λ c => named(c.name()) = Some(c), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c)
+        each(λ c => named(c.name()) = Some(c), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c)
     }
 }
 
@@ -187,6 +196,6 @@ namespace Native {
     }
 
     theorem given_of_self(c: Given): given_of(c.routine()) = Some(c) {
-        Given::each(λ c => given_of(c.routine()) = Some(c), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c)
+        Given::each(λ c => given_of(c.routine()) = Some(c), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), c)
     }
 }

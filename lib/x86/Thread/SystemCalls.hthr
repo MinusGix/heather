@@ -478,6 +478,50 @@ namespace Linux {
         opened(_, _, _, _, _)
     }
 
+    // The name is at the beginning of a page, opened for writing (O_WRONLY|O_CREAT|O_TRUNC|O_CLOEXEC, 0o666).
+    record OpeningWritePage(own: Rights, v: View, page: List<Byte>) {
+        here: SysCall::Here(own, v),
+        number: v.gpr.rax = bv(257, 64),
+        folder: v.gpr.rdi = Linux::here,
+        how: v.gpr.rdx = to_write,
+        mode: v.gpr.r10 = mode_0666,
+        there: Text(own, v.mem, v.gpr.rsi, page),
+        long: longest <= page.length(),
+    }
+
+    fn OpeningWritePage::asks(
+        { own: Rights },
+        { v: View },
+        { page: List<Byte> },
+        h: OpeningWritePage(own, v, page),
+    ) → Asks(own, v) {
+        have listed: service(v.gpr.rax) = Some(Service::open) :=
+            eq_subst_l(λ (x: Bits(64)) => service(x) = Some(Service::open), h.number, Refl());
+        have may: own.Reads(Range(start = v.gpr.rsi, size = few(longest, Linux::name(v.mem, v.gpr.rsi, longest).length()))) :=
+            λ a at => text_reads(_, _, h.there, a, lt_of_lt_of_le(few_within(longest, _, _, at).right, h.long));
+        Asks(here = h.here, known = Known(call = Service::open, listed = listed, room = λ _ none => impossible_ft(none), meant = ()), texts = (may, ()))
+    }
+
+    theorem opened_write(b, e, f: Bits(64), name: List<Byte>):
+        said(bv(257, 64), Linux::here, b, to_write, mode_0666, e, f, [name]) = Request::open_write(name)
+    {
+        Refl()
+    }
+
+    theorem OpeningWritePage::is(
+        { own: Rights }, { v: View }, { page: List<Byte> },
+        h: OpeningWritePage(own, v, page),
+    ): request(v) = Request::open_write(name_in(page)) {
+        have number: Fills::word(v.gpr, Gpr::rax) = bv(257, 64) := h.number;
+        have folder: Fills::word(v.gpr, Gpr::rdi) = Linux::here := h.folder;
+        have how: Fills::word(v.gpr, Gpr::rdx) = to_write := h.how;
+        have mode: Fills::word(v.gpr, Gpr::r10) = mode_0666 := h.mode;
+        have shows: Linux::name(v.mem, Fills::word(v.gpr, Gpr::rsi), longest) = name_in(page) :=
+            page_name(page, v.gpr.rsi, longest, h.there, h.long);
+        rw(request, asked, number, one_look, folder, how, mode, Look::text, shows);
+        opened_write(_, _, _, _)
+    }
+
     // One that closes the file `file`.
     record Closing(own: Rights, v: View, file: Bits(64)) {
         here: SysCall::Here(own, v),

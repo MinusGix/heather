@@ -220,6 +220,12 @@ namespace Linux {
     // O_RDONLY and O_CLOEXEC: to read it, and not for programs that this one starts.
     fn to_read → Bits(64) { bv(0x80000, 64) }
 
+    // O_WRONLY (0x1) | O_CREAT (0x40) | O_TRUNC (0x200) | O_CLOEXEC (0x80000): create or truncate for writing.
+    fn to_write → Bits(64) { bv(0x80241, 64) }
+
+    // Default creation mode 0o666 (rw-rw-rw-, masked by process umask).
+    fn mode_0666 → Bits(64) { bv(0x1B6, 64) }
+
     // O_PATH and O_CLOEXEC: occupy a closed standard descriptor without enabling read/write
     // (preserving `-EBADF` on reads/writes to a closed standard descriptor).
     fn to_reserve → Bits(64) { bv(0x280000, 64) }
@@ -243,6 +249,8 @@ namespace Linux {
             Request::read(rdi, rdx.to_nat())
         } else if beq(number, bv(257, 64)) && beq(rdi, here) && beq(rdx, to_read) {
             Request::open(first_text(texts))
+        } else if beq(number, bv(257, 64)) && beq(rdi, here) && beq(rdx, to_write) && beq(r10, mode_0666) {
+            Request::open_write(first_text(texts))
         } else if beq(number, bv(257, 64)) && beq(rdi, here) && beq(rdx, to_reserve) {
             Request::reserve_fd(first_text(texts))
         } else if beq(number, bv(3, 64)) {

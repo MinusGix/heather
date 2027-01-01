@@ -49,6 +49,16 @@ namespace LinuxDisk {
         }
     }
 
+    // Open a file for writing (create/truncate, mode 0o666). The name stands in the page, and a zero ends it.
+    fn open_write(self: &mut LinuxDisk, page: Text) → u64 {
+        if 4096 <= page.len() {
+            let answer := self.thing.ask(Linux::Request::open_write(Linux::name_in(page)));
+            answer.word
+        } else {
+            wrong
+        }
+    }
+
     // Up to `most` bytes of a file, into the page from `at` on. The rest of the page stays as it is. The numbers
     // below 3 are the files that a program has from the start.
     fn read_into(
@@ -69,6 +79,16 @@ namespace LinuxDisk {
     // As much as the whole page can hold.
     fn read(self: &mut LinuxDisk, number: u64, page: &mut Text) → u64 {
         self.read_into(number, 0, BitVec::of_nat(page.len()), &mut page, whole_page(page))
+    }
+
+    // Write `text` to an opened file descriptor (`3 <= number`).
+    fn write(self: &mut LinuxDisk, number: u64, text: Text) → u64 {
+        if 3 <= number.to_nat() {
+            let answer := self.thing.ask(Linux::Request::write(number, text));
+            answer.word
+        } else {
+            wrong
+        }
     }
 
     fn close(self: &mut LinuxDisk, number: u64) → u64 {
