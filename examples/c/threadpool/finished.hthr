@@ -1,0 +1,45 @@
+// A normal worker clears work before publishing the completion.
+// Track that fact together with the three live pointers needed by
+// uv__queue_done. A different thread may still update the count.
+export import self::deposit;
+export import examples::c::submit::register;
+import examples::c::tactic::carry;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Submit {
+    struct Finished(win: Bool, t: Task, done: Store::Address, m: Store::Pointers::Heap) {
+        work: Store::Pointers::Holds(m, Store::offset(t.job(win), 0), None),
+        pending: Pending(win, done, m, t),
+    }
+
+    namespace Finished(
+        { win: Bool }, { t: Task }, { done: Store::Address }, { m, out: Store::Pointers::Heap },
+        h: Finished(win, t, done, m),
+    ) {
+        theorem later(
+            work: Store::Pointers::Preserves(m, out, Store::offset(t.job(win), 0), 8), held: Keeps(win, t, m, out),
+        ): Finished(win, t, done, out) {
+            Finished::mk(by c_carry(work, h.work), h.pending.later(held))
+        }
+
+        theorem links(
+            { w: Links::World },
+            private: Posting::Private(win, t, w),
+            { env: Links::Names }, { changes: Links::Trace },
+            writes: Links::Effect(w, env, m, out, changes),
+        ): Finished(win, t, done, out) {
+            Finished::mk(private.handlers.field(writes, h.work, by omega), h.pending.later(private.completion.links(writes)))
+        }
+    }
+}
+
+namespace C::Source::Worker::Heap {
+    theorem Deposit::finished(
+        { api: Links::Queue::Routines }, { win: Bool }, { t: Submit::Task }, { s: Posting::State },
+        { xs: Links::Queue::Nodes }, d: Deposit(api, win, t, s, xs), { done: Store::Address },
+        p: Submit::Pending(win, done, s.heap, t),
+    ): Submit::Finished(win, t, done, d.posted().heap) {
+        Submit::Finished::mk(d.null, d.pending(p))
+    }
+}

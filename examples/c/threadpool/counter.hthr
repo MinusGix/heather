@@ -1,0 +1,58 @@
+// Preserve the count observed under the loop lock, not the count
+// from submission. Queue edits can move the node but must not
+// change that scalar, work or the other three completion fields.
+export import self::collect;
+import examples::c::tactic::carry;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback {
+    struct Waiting(a: Handler, k: Context, t: Submit::Task, s: State, n: u32) {
+        read: Consumer(a, k, t, s, n),
+        fields: Submit::Finished(a.win, t, a.address, s.heap),
+        count: Protected(s.world, t.cell(a.win), 4),
+    }
+
+    namespace Consumer(
+        { a: Handler }, { k: Context }, { t: Submit::Task }, { s: State }, { n: u32 }, c: Consumer(a, k, t, s, n),
+    ) {
+        theorem same_count(
+            { out: Store::Pointers::Heap },
+            count: Store::Pointers::Preserves(s.heap, out, t.cell(a.win), 4),
+        ): Consumer(a, k, t, State::mk(s.world, out), n) {
+            have e := c.eligible;
+            Consumer::mk(Submit::Eligible::mk(e.types, e.bytes, e.request, e.loop, by c_retain(count, e.count),
+                e.separate), c.typed, c.marker, c.callable, c.range, c.private)
+        }
+
+        theorem enqueue(
+            { api: Routines }, { xs: Nodes }, d: Worker::Heap::Deposit(api, a.win, t, s, xs),
+            pending: Submit::Pending(a.win, a.address, s.heap, t), count: Protected(s.world, t.cell(a.win), 4),
+            apart: Store::Separate(t.cell(a.win), 4, Store::offset(t.job(a.win), 0), 8),
+        ): Waiting(a, k, t, d.posted(), n) {
+            have keep: Store::Pointers::Preserves(s.heap, d.posted().heap, t.cell(a.win), 4) :=
+                λ i hi => count.bytes(d.step.effect, i, hi).trans(Store::Pointers::frame(s.heap, _, None, _, apart(i, hi)));
+            Waiting::mk(c.same_count(keep), d.finished(pending), count)
+        }
+    }
+
+    namespace Waiting(
+        { a: Handler }, { k: Context }, { t: Submit::Task }, { s: State }, { n: u32 }, q: Waiting(a, k, t, s, n),
+    ) {
+        theorem links(
+            { out: Store::Pointers::Heap }, { env: Names }, { changes: Trace },
+            e: Effect(s.world, env, s.heap, out, changes),
+        ): Waiting(a, k, t, State::mk(s.world, out), n) {
+            Waiting::mk(q.read.same_count(q.count.bytes(e)), q.fields.links(q.read.private, e), q.count)
+        }
+
+        theorem held(
+            { out: Store::Pointers::Heap },
+            work: Store::Pointers::Preserves(s.heap, out, Store::offset(t.job(a.win), 0), 8),
+            kept: Submit::Keeps(a.win, t, s.heap, out),
+            count: Store::Pointers::Preserves(s.heap, out, t.cell(a.win), 4),
+        ): Waiting(a, k, t, State::mk(s.world, out), n) {
+            Waiting::mk(q.read.same_count(count), q.fields.later(work, kept), q.count)
+        }
+    }
+}

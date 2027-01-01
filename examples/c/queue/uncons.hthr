@@ -1,0 +1,41 @@
+// A one-step rule for a nonempty queue. It works in both directions,
+// including for nondeterministic dispatch, arbitrary tails and traces
+// that were unknown when we established the memory facts.
+export import self::drain;
+import std::core::option_result;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace C::Source::Links::Queue {
+    theorem Taken::unroll<A>(
+        { api: Routines }, { w: World }, { m: Store::Pointers::Heap }, { h, a: Store::Address }, { xs: Nodes },
+        r: Taken(api, w, m, h, a, xs), call: Dispatch(A), out: State, count: ℕ, trace: List<A>,
+    ): Loop(api, call, h, State::mk(w, m), out, count, trace)
+        ↔ ∃ e: A, ∃ t: State, ∃ rest: List<A>, trace = [e, ..rest]
+            ∧ call(a, State::mk(w, r.out), e, t)
+            ∧ count < 2147483647
+            ∧ Loop(api, call, h, t, out, count + 1, rest)
+    {
+        ⟨
+            λ run => match trace generalizing (run) {
+                [] => {
+                    have bad := r.more.symm.trans(run.left);
+                    by ground(bad)
+                },
+                [e, ..rest] => {
+                    have ⟨b, first, heap, t, removed, dispatch, room, more⟩ := run.right;
+                    have id := Option::some_inj(Result::ok_inj(first.symm.trans(r.first)));
+                    rw(id) in removed;
+                    have eq := Result::ok_inj(removed.symm.trans(r.removed_ok));
+                    rw(id, eq) in dispatch;
+                    ⟨e, t, rest, Refl(), dispatch, room, more⟩
+                },
+            },
+            λ step => {
+                have ⟨e, t, rest, eq, done, room, more⟩ := step;
+                rw(eq);
+                ⟨r.more, a, r.first, r.out, t, r.removed_ok, done, room, more⟩
+            },
+        ⟩
+    }
+}

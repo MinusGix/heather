@@ -1,0 +1,56 @@
+// Eliminate empty, head, remove and the local notification body
+// together. Leave the application free to change state, block, or
+// return a different heap, then resume on exactly its result.
+export import self::harvest;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback {
+    fn delivered(t: Submit::Task) → Option<Notify::Call> {
+        t.after.map(Notify::deliver(t.request, 0))
+    }
+
+    namespace AtFront(
+        { a: Handler }, { k: Context }, { t: Submit::Task }, { n: u32 }, { s: State }, { h: Store::Address },
+        { xs: Nodes }, q: AtFront(a, k, t, n, s, h, xs), { api: Routines }, v: Verified(api),
+    ) {
+        fn after_remove → State { State::mk(s.world, q.take(v).out) }
+
+        fn before_app → State { a.next(q.after_remove(v), t.record(n)) }
+
+        theorem remaining: Store::Pointers::Scalar(q.before_app(v).heap, t.cell(a.win), 4, n - 1) {
+            t.record(n).remaining(Notify::fields(a.win), q.take(v).out)
+        }
+
+        theorem rest: Ring(s.world, q.before_app(v).heap, h, xs) {
+            q.take(v).rest.framed(q.layout, q.job.count,
+                Store::Pointers::keeps(q.take(v).out, t.cell(a.win), 4, n - 1))
+        }
+
+        theorem step(
+            verified: Notify::Verified(a.source, a.win),
+            code: u32, out: State, count: ℕ, trace: List<Event>,
+        ): Loop(api, k.dispatch(code, a.invoke), h, s, out, count, trace)
+            ↔ ∃ u: State, ∃ tail: List<Event>, trace = [success(a, t), ..tail]
+                ∧ a.reply(q.before_app(v), delivered(t), u)
+                ∧ count < 2147483647
+                ∧ Loop(api, k.dispatch(code, a.invoke), h, u, out, count + 1, tail)
+        {
+            let r := q.take(v);
+            have jobs := q.removed(r);
+            have unroll := r.unroll(k.dispatch(code, a.invoke), out, count, trace);
+            ⟨
+                λ run => {
+                    have ⟨e, u, tail, eq, dispatch, room, more⟩ := unroll.mp(run);
+                    have ⟨event, reply⟩ := jobs.read.actual(jobs.fields, code, verified, dispatch);
+                    rw(event) in eq;
+                    ⟨u, tail, eq, reply, room, more⟩
+                },
+                λ done => {
+                    have ⟨u, tail, eq, reply, room, more⟩ := done;
+                    unroll.mpr(⟨success(a, t), u, tail, eq, jobs.read.invoke(jobs.fields, code, verified, reply), room, more⟩)
+                },
+            ⟩
+        }
+    }
+}

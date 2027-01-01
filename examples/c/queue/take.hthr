@@ -3,6 +3,20 @@ import std::core::option;
 import std::core::result;
 
 namespace C::Source::Links::Queue {
+    // The final test reads only the first field of the sentinel.
+    theorem Verified::empty_next(
+        { api: Routines },
+        proof: Verified(api),
+        { w: World }, { m: Store::Pointers::Heap }, { h: Store::Address },
+        read: Record(w, h, false),
+        first: Field(w, 0),
+        self: Store::Pointers::Holds(m, Store::offset(h, 0), Some(h)),
+    ): api.empty.eval(w.memory(), [Some(h)], m) = Ok(true) {
+        have known: Facts(is_empty, w, roles(h, h, h, h), m) :=
+            Facts::mk(Triv, ⟨read, Triv⟩, ⟨first, Triv⟩, Triv, ⟨self, Triv⟩);
+        proof.yes(w, _, m, known)
+    }
+
     theorem Verified::stop(
         { api: Routines },
         proof: Verified(api),
@@ -10,9 +24,7 @@ namespace C::Source::Links::Queue {
         layout: Layout(w),
         r: Ring(w, m, h, []),
     ): api.empty.eval(w.memory(), [Some(h)], m) = Ok(true) {
-        have known: Facts(is_empty, w, roles(h, h, h, h), m) :=
-            Facts::mk(Triv, ⟨r.head.read, Triv⟩, ⟨layout.next, Triv⟩, Triv, ⟨r.front.next, Triv⟩);
-        proof.yes(w, _, m, known)
+        proof.empty_next(r.head.read, layout.next, r.front.next)
     }
 
     // The fields of the removed element are still present on return.

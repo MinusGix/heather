@@ -1,0 +1,77 @@
+// A finished request at the front of a completion queue. Keep the
+// tail arbitrary and carry the scalar along with the four pointers.
+// The shared queue may be reused as soon as the list moves.
+export import self::counter;
+export import examples::c::queue::uncons;
+export import examples::c::queue::result;
+import examples::c::queue::intact;
+import std::data::list::mem;
+
+namespace C::Source::Links::Queue::Callback {
+    struct AtFront(a: Handler, k: Context, t: Submit::Task, n: u32, s: State, h: Store::Address, xs: Nodes) {
+        layout: Layout(s.world),
+        list: Ring(s.world, s.heap, h, [t.node(a.win), ..xs]),
+        job: Waiting(a, k, t, s, n),
+    }
+
+    theorem Consumer::single(
+        { a: Handler }, { k: Context }, { t: Submit::Task }, { s: State }, { n: u32 },
+        c: Consumer(a, k, t, s, n),
+        { api: Routines }, d: Worker::Heap::Deposit(api, a.win, t, s, []),
+        layout: Layout(s.world),
+        pending: Submit::Pending(a.win, a.address, s.heap, t),
+        count: Protected(s.world, t.cell(a.win), 4),
+        apart: Store::Separate(t.cell(a.win), 4, Store::offset(t.job(a.win), 0), 8),
+    ): AtFront(a, k, t, n, d.posted(), Worker::Heap::ready(a.win, t), []) {
+        AtFront::mk(layout, d.order, c.enqueue(d, pending, count, apart))
+    }
+
+    struct Retained(win: Bool, t: Submit::Task, h: Store::Address, xs: Nodes, m, out: Store::Pointers::Heap) {
+        links: (p: Store::Address) → p ∈ [h, t.node(win), ..xs] → Store::Pointers::Preserves(m, out, p, 16),
+        work: Store::Pointers::Preserves(m, out, Store::offset(t.job(win), 0), 8),
+        fields: Submit::Keeps(win, t, m, out),
+        count: Store::Pointers::Preserves(m, out, t.cell(win), 4),
+    }
+
+    namespace AtFront(
+        { a: Handler }, { k: Context }, { t: Submit::Task }, { n: u32 }, { s: State }, { h: Store::Address },
+        { xs: Nodes }, q: AtFront(a, k, t, n, s, h, xs),
+    ) {
+        theorem held(
+            { out: Store::Pointers::Heap },
+            r: Retained(a.win, t, h, xs, s.heap, out),
+        ): AtFront(a, k, t, n, State::mk(s.world, out), h, xs) {
+            have keep := r.links;
+            have list: Ring(s.world, out, h, [t.node(a.win), ..xs]) := q.list.retains(λ p b hp hb e => Edge::mk(
+                Store::Pointers::Preserves::field(i := 0, keep(p, hp), le_of_leb(Refl()), e.next),
+                Store::Pointers::Preserves::field(i := 8, keep(b, hb), le_of_leb(Refl()), e.prev),
+            ));
+            AtFront::mk(q.layout, list, q.job.held(r.work, r.fields, r.count))
+        }
+
+        fn move(
+            { api: Routines },
+            v: Verified(api),
+            { local: Store::Address },
+            fresh: Fresh(s.world, h, local, [t.node(a.win), ..xs]),
+        ) → Moved(s.world, s.heap, h, local, [t.node(a.win), ..xs], api.move) {
+            v.move.run(q.layout, q.list, fresh)
+        }
+
+        theorem moved(
+            { local: Store::Address }, { c: Code }, r: Moved(s.world, s.heap, h, local, [t.node(a.win), ..xs], c),
+        ): AtFront(a, k, t, n, State::mk(s.world, r.out), local, xs) {
+            AtFront::mk(q.layout, r.result, q.job.links(r.effect))
+        }
+
+        fn take({ api: Routines }, v: Verified(api)) → Taken(api, s.world, s.heap, h, t.node(a.win), xs) {
+            v.take(q.layout, q.list)
+        }
+
+        theorem removed(
+            { api: Routines }, r: Taken(api, s.world, s.heap, h, t.node(a.win), xs),
+        ): Waiting(a, k, t, State::mk(s.world, r.out), n) {
+            q.job.links(r.effect)
+        }
+    }
+}

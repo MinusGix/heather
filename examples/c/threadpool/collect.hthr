@@ -1,0 +1,75 @@
+// Provide the live objects and current count, then derive the
+// actual event from the four fields left by the returning worker.
+export import self::finished;
+import examples::c::tactic::region;
+import std::core::bool;
+import std::core::option;
+
+namespace C::Source::Links::Queue::Callback {
+    fn completed(a: Handler, t: Submit::Task) → Job { Job::mk(t.job(a.win), None, a.address) }
+
+    fn success(a: Handler, t: Submit::Task) → Event { Event::mk(a.address, t.job(a.win), 0) }
+
+    struct Consumer(a: Handler, k: Context, t: Submit::Task, s: State, n: u32) {
+        eligible: Submit::Eligible(a, s, t, n),
+        typed: k.typed(s.world.space, t.job(a.win)),
+        marker: k.worker(k.marker),
+        callable: k.function(a.address),
+        range: Store::Subobject::Source(k.chars(s.world.space, t.node(a.win)), t.node(a.win), 24, t.job(a.win)),
+        private: Posting::Private(a.win, t, s.world),
+    }
+
+    theorem job_bytes(
+        { t: Submit::Task }, { s: Store::Space }, win: Bool,
+        live: Store::Region(s, t.request, Notify::request_size(win), false),
+    ): Store::Region(s, t.job(win), 40, false) {
+        match win generalizing (live) {
+            false => by c_region(live),
+            true => by c_region(live),
+        }
+    }
+
+    namespace Consumer(
+        { a: Handler }, { k: Context }, { t: Submit::Task }, { s: State }, { n: u32 }, c: Consumer(a, k, t, s, n),
+        fields: Submit::Finished(a.win, t, a.address, s.heap),
+    ) {
+        theorem contents: Contents(k, s.world, s.heap, t.node(a.win), completed(a, t)) {
+            have live := job_bytes(t := t, a.win, c.eligible.request);
+            have ok: Valid(k, s.world, t.node(a.win), completed(a, t)) :=
+                Valid::mk(Refl(), c.typed, live, λ _ eq => false_elim(Option::none_ne_some(eq)), c.marker, c.callable);
+            Contents::mk(ok, c.range, c.private.handlers, fields.work, fields.pending.done)
+        }
+
+        theorem registered(code: u32): Registered(a, s, success(a, t), t.record(n)) {
+            fields.pending.registered(c.eligible, Refl(), Refl(), c.contents(fields), code)
+        }
+
+        theorem read: k.read(s, t.node(a.win)) = Some(completed(a, t)) {
+            c.contents(fields).read
+        }
+
+        theorem invoke(
+            code: u32,
+            verified: Notify::Verified(a.source, a.win),
+            { out: State },
+            reply: a.reply(a.next(s, t.record(n)), t.after.map(Notify::deliver(t.request, 0)), out),
+        ): k.dispatch(code, a.invoke)(t.node(a.win), s, success(a, t), out) {
+            have seen := c.registered(fields, code);
+            ⟨completed(a, t), c.read(fields), c.contents(fields).valid, Refl(), seen.finish(seen.eval(verified), reply)⟩
+        }
+
+        theorem actual(
+            code: u32,
+            verified: Notify::Verified(a.source, a.win),
+            { out: State }, { e: Event },
+            run: k.dispatch(code, a.invoke)(t.node(a.win), s, e, out),
+        ): e = success(a, t) ∧ a.reply(a.next(s, t.record(n)), t.after.map(Notify::deliver(t.request, 0)), out) {
+            have ⟨j, got, _, event, called⟩ := run;
+            have id := Option::some_inj(got.symm.trans(c.read(fields)));
+            rw(id) in event;
+            have exact: e = success(a, t) := event;
+            rw(exact) in called;
+            ⟨exact, c.registered(fields, code).actual(verified, called)⟩
+        }
+    }
+}

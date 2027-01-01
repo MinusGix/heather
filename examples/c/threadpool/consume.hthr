@@ -1,0 +1,86 @@
+// The final loop test does not inspect the request again.
+// The application may free it or resubmit it during the callback.
+export import self::channel;
+import examples::c::tactic::carry;
+import std::core::option_result;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace C::Source::Links::Queue {
+    theorem Loop::end_iff<A>(
+        { api: Routines }, { h: Store::Address }, { s: State },
+        stop: api.empty.eval(s.world.memory(), [Some(h)], s.heap) = Ok(true),
+        call: Dispatch(A), out: State, n: ℕ, tail: List<A>,
+    ): Loop(api, call, h, s, out, n, tail) ↔ tail = [] ∧ out = s {
+        ⟨
+            λ run => match tail generalizing (run) {
+                [] => ⟨Refl(), run.right⟩,
+                [_, .._] => {
+                    have bad := stop.symm.trans(run.left);
+                    by ground(bad)
+                },
+            },
+            λ pair => { rw(pair.left); ⟨stop, pair.right⟩ },
+        ⟩
+    }
+
+    namespace Callback {
+        fn LocalEmpty(api: Routines, h: Store::Address, s: State) → Sort {
+            api.empty.eval(s.world.memory(), [Some(h)], s.heap) = Ok(true)
+        }
+
+        namespace AtFront(
+            { a: Handler }, { k: Context }, { t: Submit::Task }, { n: u32 }, { s: State }, { h: Store::Address },
+            q: AtFront(a, k, t, n, s, h, []), { api: Routines }, v: Verified(api),
+        ) {
+            fn LeavesLocal → Sort {
+                (u: State) → a.reply(q.before_app(v), delivered(t), u) → LocalEmpty(api, h, u)
+            }
+
+            theorem absent(no: t.after = None): q.LeavesLocal(v) {
+                have eq: t.after.map(Notify::deliver(t.request, 0)) = None := { rw(no); Refl() };
+                λ u reply => {
+                    have gone: delivered(t) = None := eq;
+                    rw(gone) in reply;
+                    have same: u = q.before_app(v) := reply;
+                    rw(same);
+                    v.stop(q.layout, q.rest(v))
+                }
+            }
+
+            theorem preserved(
+                keep: (u: State) → a.reply(q.before_app(v), delivered(t), u)
+                    → Record(u.world, h, false)
+                        ∧ Field(u.world, 0)
+                        ∧ Store::Pointers::Preserves(q.before_app(v).heap, u.heap, Store::offset(h, 0), 8),
+            ): q.LeavesLocal(v) {
+                λ u reply => {
+                    have ⟨live, next, bytes⟩ := keep(u, reply);
+                    have old := q.rest(v).front.next;
+                    v.empty_next(live, next, by c_carry(bytes, old))
+                }
+            }
+
+            theorem one(
+                verified: Notify::Verified(a.source, a.win), kept: q.LeavesLocal(v),
+                code: u32, out: State, trace: List<Event>,
+            ):
+                Loop(api, k.dispatch(code, a.invoke), h, s, out, 0, trace)
+                    ↔ trace = [success(a, t)] ∧ a.reply(q.before_app(v), delivered(t), out)
+            {
+                have step := q.step(v, verified, code, out, 0, trace);
+                ⟨
+                    λ run => {
+                        have ⟨u, tail, eq, reply, _, more⟩ := step.mp(run);
+                        have last := Loop::end_iff(api := api, h := h, s := u,
+                            kept(u, reply), k.dispatch(code, a.invoke), out, 1, tail).mp(more);
+                        rw(last.left) in eq;
+                        rw(last.right);
+                        ⟨eq, reply⟩
+                    },
+                    λ pair => step.mpr(⟨out, [], pair.left, pair.right, by omega, kept(out, pair.right), Refl()⟩),
+                ⟩
+            }
+        }
+    }
+}

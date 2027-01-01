@@ -300,6 +300,50 @@ target/release/examples/proof_slice "$src" target/history.k1 target/history-proo
 "$h" replay --json --fuel 5000000 target/history-proof/proof.k1
 ```
 
+## Deliver a completed request
+
+The worker clears `work` and appends the node. The event loop
+uses `work` to choose between success and cancellation. The
+[bridge](finished.hthr) keeps the null pointer, the done handler,
+the outer request's loop and the optional application callback
+until the handler reads them. An unrelated operation is free
+to change the active count before delivery. Use the count from
+the [current heap](counter.hthr).
+
+* [`AtFront`](harvest.hthr) starts with the actual result of an
+  append to an empty completion queue. It also works given any
+  ring headed by this job. Moving to the local list and removing
+  the head preserve the count and all four fields. Across a service
+  call, `Retained` specifies which bytes must stay fixed.
+* [`AtFront::step`](channel.hthr) rewrites the execution of the
+  loop in **either direction**. For a nonempty queue headed by an
+  ordinary completed request, the internal event has the done
+  address, embedded job and status zero. Heather checks the
+  decrement modulo 2³², including when the input count is zero.
+  The optional application call gets the enclosing request and
+  zero. The remaining loop starts on the application's actual
+  return state. [`Taken::unroll`](../queue/uncons.hthr) works for
+  any type of event.
+* [`AtFront::one`](consume.hthr) gives an exact result for one
+  job. If there is no application callback, the last empty test
+  follows outright. With a callback it suffices to retain the
+  readable local sentinel and **eight bytes** of its next link.
+  The request can have been freed by this point.
+
+To replay the local proofs from `consume.hthr`, use the
+[history commands](#run-ordinary-jobs-from-startup-to-shutdown)
+with that input and the following names in the extraction step.
+The 1,131 entries replayed in 483 ms reference and 65 ms arena.
+
+```sh
+c=C::Source::Links::Queue::Callback
+target/release/examples/proof_slice "$src" target/history.k1 target/history-proof \
+  "$c"::Consumer::invoke "$c"::Consumer::actual "$c"::Consumer::enqueue "$c"::Waiting::links \
+  "$c"::Consumer::single "$c"::AtFront::held "$c"::AtFront::move "$c"::AtFront::moved \
+  "$c"::AtFront::remaining "$c"::AtFront::rest "$c"::AtFront::absent \
+  "$c"::AtFront::preserved "$c"::AtFront::one
+```
+
 ## Check the source
 
 Keep the [owner build and its compiler environment](../README.md#replace-the-enclosing-loop-calculation-in-a-callback).
