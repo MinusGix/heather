@@ -1,0 +1,40 @@
+// The globals in this critical section have fixed linked
+// addresses. Some compilers reuse the mutex register from the lock.
+// Others materialize another address after deciding whether to wake.
+export import self::binding;
+export import examples::c::tactic::unary;
+export import examples::c::tactic::status;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    fn Middle::keep(m: Middle) → Work::Carry {
+        λ pc saved other => m.saved(m.mutex.at(pc), saved, other).mutex
+    }
+
+    struct Exit {
+        signal: Work::Unary,
+        quiet: Work::Unary,
+        sent: Work::Unary,
+    }
+
+    struct Paths(b: Prefix, m: Middle, k: Edit, e: Exit, features: List<Feature>, lines: Code) {
+        signal: e.signal.Runs(b.frame, m.keep(), k.wake, features, lines),
+        quiet: e.quiet.Runs(b.frame, m.keep(), k.skip, features, lines),
+        sent: e.sent.Runs(b.frame, m.keep(), e.signal.edge.next, features, lines),
+        fast: b.frame.Returns(e.quiet.edge.next, 0, features, lines),
+        slow: b.frame.Returns(e.sent.edge.next, 0, features, lines),
+    }
+
+    theorem Paths::exact(
+        { b: Prefix }, { m: Middle }, { k: Edit }, { e: Exit }, { features: List<Feature> }, { code: Code },
+        proof: Paths(b, m, k, e, features, code),
+        { lines: Code },
+        eq: code = lines,
+    ): Paths(b, m, k, e, features, lines) {
+        rw(-eq);
+        proof
+    }
+}

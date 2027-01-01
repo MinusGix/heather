@@ -1,0 +1,36 @@
+// A fresh RIP-relative address must have a relocation for this
+// exact object. Reuse of a saved pointer needs a separate equality
+// at the point of the call and can be disabled for a different object.
+export import self::unary;
+export import self::static;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import x86::Thread::Pieces;
+
+namespace C::Object::Work::Argument {
+    fn Names(a: Argument, b: Reloc::Body, name: List<Byte>, g: Reloc::Bss, reuse: Bool) → Sort {
+        match a {
+            retained => reuse = true,
+            address(ref) => ∃ field: Reloc::Access, Reloc::InBss(b, ref, name, g, 0, field),
+        }
+    }
+
+    theorem resolve(
+        { a: Argument }, { b: Reloc::Body }, { name: List<Byte> }, { g: Reloc::Bss }, { reuse: Bool },
+        ok: a.Names(b, name, g, reuse),
+        { pc, bias, held: Linear },
+        here: pc = bias + b.r.pc,
+        cached: reuse = true → held = bias + g.address(),
+    ): a.value(pc, held) = bias + g.address() {
+        match a generalizing (ok) {
+            retained => cached(ok),
+            address(ref) => {
+                have ⟨field, hit⟩ := ok;
+                have at := hit.at(bias);
+                rw(Linear::plus_zero) in at;
+                rw(here);
+                at
+            },
+        }
+    }
+}

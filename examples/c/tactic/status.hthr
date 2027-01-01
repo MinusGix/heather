@@ -1,0 +1,46 @@
+// A C int result can be written before, between or after pops.
+// Demand its final low word alongside the complete ABI obligation.
+export import self::activation;
+export import self::restore;
+export import examples::c::object::features;
+import std::data::bitvec::resize;
+import std::data::bitvec::bits;
+import std::data::list::list;
+import x86::Thread::Act;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    struct Status(t: Target, value: u32, v, z, u: View) {
+        final: Final(t, v, z, u),
+        code: Act::low(Size::b32, u.gpr.rax) = value,
+    }
+
+    fn Activation::Returns(f: Activation, start: ℕ, value: u32, features: List<Feature>, code: Code) → Sort(1) {
+        (own: Rights) → (pc: Linear) → (v, z: View) → Program(own.using(features), pc, code)
+            → z.rip = pc + bv(start, 64)
+            → z.gpr.rsp = f.sp(v)
+            → z.flags.df = false
+            → Home(own, v, f.spills(v), z.mem)
+            → f.stable(v, z)
+            → Eventually(own.using(features), Status(f.abi, value, v, z), z)
+    }
+
+    theorem Activation::exact(
+        { f: Activation }, { start: ℕ }, { value: u32 }, { features: List<Feature> }, { code: Code },
+        proof: f.Returns(start, value, features, code),
+        { lines: Code },
+        eq: code = lines,
+    ): f.Returns(start, value, features, lines) {
+        rw(-eq);
+        proof
+    }
+}
+
+theorem c_xor_int(x: Linear): x.resize(32).bxor(x.resize(32)).resize(64).resize(32) = 0 {
+    rw(BitVec::xor_self);
+    Refl()
+}

@@ -1,0 +1,45 @@
+// Check the return boundary, the callee and the source of its
+// pointer separately at every site. Two source paths may share a
+// call instruction, a return sequence, both, or neither.
+export import self::calls;
+export import examples::c::tactic::argument;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct Site(c: Front, k: Work::Unary, function, name: List<Byte>, symbol: Reloc::Bss, reuse: Bool) {
+        named: Reloc::Named(c.body, c.part(), k.edge, function),
+        returns: Lift::boundary(c.body.lines, k.edge.next) = true,
+        arg: k.arg.Names(c.body, name, symbol, reuse),
+    }
+
+    struct CheckedExit(r: Pool, e: Exit, cond: Reloc::Bss) {
+        signal: Site(r.entry, e.signal, b"uv_cond_signal", b"cond", cond, false),
+        quiet: Site(r.entry, e.quiet, b"uv_mutex_unlock", b"mutex", r.handlers.mutex, true),
+        sent: Site(r.entry, e.sent, b"uv_mutex_unlock", b"mutex", r.handlers.mutex, true),
+        machine: Paths(r.entry.prefix, r.handlers.middle, r.edit, e, r.entry.body.features, r.entry.body.lines),
+    }
+
+    namespace Site(
+        { c: Front }, { k: Work::Unary }, { function, name: List<Byte> }, { symbol: Reloc::Bss }, { reuse: Bool },
+        s: Site(c, k, function, name, symbol, reuse),
+        { x: Source::Submit::Input }, p: Public(x, c), { own: Rights }, { bias: Linear }, { v: View },
+        g: Loaded(own, c, bias, v),
+    ) {
+        theorem target: k.edge.relative(v.rip) = k.edge.target(bias) {
+            s.named.address(bias, { rw(g.pc, Front::pc, p.whole.address); Refl() })
+        }
+
+        theorem room(
+            slot: own.Writes(c.prefix.frame.slot(v)), low: k.edge.target(bias).to_nat() < 2^47,
+        ): Returning::At(own, k.edge, v.rip, c.prefix.frame.sp(v)) {
+            have program := p.program(g);
+            Returning::At::mk(slot, { rw(s.target(p, g)); low },
+                program.lands(k.edge.next, Lift::clear(own, k.edge.resume(v.rip),
+                    c.body.lines.from(k.edge.next), s.returns)))
+        }
+    }
+}

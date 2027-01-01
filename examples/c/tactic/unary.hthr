@@ -1,0 +1,92 @@
+// One nested call with one pointer argument. The caller can retain
+// a pointer across several calls and can use that pointer, or form
+// an independent PC-relative address, at each call site.
+export import self::callee;
+export import self::resume;
+export import examples::c::object::features;
+export import examples::c::object::relative;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    fn Carry → Sort { Linear → Saved → Other → Linear }
+
+    fn Activation::held(f: Activation, keep: Carry, pc: Linear, u: View) → Linear {
+        keep(pc, u.saved(), extra(f.abi, u))
+    }
+
+    inductive Argument {
+        retained,
+        address(ref: Reloc::Relative),
+    }
+
+    fn Argument::value(a: Argument, pc, held: Linear) → Linear {
+        match a {
+            retained => held,
+            address(ref) => ref.at(pc),
+        }
+    }
+
+    struct Unary {
+        edge: Reloc::Edge,
+        arg: Argument,
+    }
+
+    struct Passing(f: Activation, keep: Carry, k: Unary, pc: Linear, z, u: View) {
+        call: Returning::Enter(k.edge, pc, z.gpr.rsp, z.mem, u),
+        first: Work::first(f.abi, u) = k.arg.value(pc, f.held(keep, pc, z)),
+        held: f.held(keep, pc, u) = f.held(keep, pc, z),
+        stable: f.stable(z, u),
+    }
+
+    fn Unary::Runs(k: Unary, f: Activation, keep: Carry, start: ℕ, features: List<Feature>, code: Code) → Sort(1) {
+        (own: Rights) → (pc: Linear) → (z: View) → Program(own.using(features), pc, code)
+            → z.rip = pc + bv(start, 64)
+            → z.flags.df = false
+            → Returning::At(own.using(features), k.edge, pc, z.gpr.rsp)
+            → Eventually(own.using(features), Passing(f, keep, k, pc, z), z)
+    }
+
+    theorem Unary::exact(
+        { k: Unary }, { f: Activation }, { keep: Carry }, { start: ℕ }, { features: List<Feature> }, { code: Code },
+        proof: k.Runs(f, keep, start, features, code),
+        { lines: Code },
+        eq: code = lines,
+    ): k.Runs(f, keep, start, features, lines) {
+        rw(-eq);
+        proof
+    }
+}
+
+// Discharge a decoded call path with no memory effects except
+// pushing the continuation. A spill or a load changes the goal.
+theorem c_unary(
+    { own: Rights }, { f: C::Object::Work::Activation }, { keep: C::Object::Work::Carry },
+    { k: C::Object::Work::Unary }, { pc: Linear }, { z: View },
+    up: z.flags.df = false,
+    room: C::Object::Returning::At(own, k.edge, pc, z.gpr.rsp),
+    { u: View },
+    dest: OrSay(u.rip = k.edge.relative(pc), "wrong direct call target") := by compute,
+    stack: OrSay(u.gpr.rsp = C::Object::Returning::down(z.gpr.rsp), "wrong stack depth") := by compute,
+    mem: OrSay(u.mem = z.mem.write(8, C::Object::Returning::down(z.gpr.rsp), k.edge.resume(pc)),
+        "expected just the return address on the stack") := by compute,
+    df: OrSay(u.flags.df = z.flags.df, "direction flag changed") := by compute,
+    arg: OrSay(C::Object::Work::first(f.abi, u) = k.arg.value(pc, f.held(keep, pc, z)),
+        "wrong pointer argument") := by compute,
+    held: OrSay(f.held(keep, pc, u) = f.held(keep, pc, z), "live pointer changed") := by compute,
+    stable: OrSay(f.stable(z, u), "caller state changed") := by compute,
+): Needing(own, [Need::writes(C::Object::Returning::down(z.gpr.rsp), 8), Need::lands(k.edge.relative(pc))],
+    C::Object::Work::Passing(f, keep, k, pc, z, u))
+{
+    have unchanged: u.flags.df = z.flags.df := df;
+    (Rights::writing(_, 8, room.slot), (room.destination,
+        C::Object::Work::Passing::mk(C::Object::Returning::Enter::mk(dest, stack, mem, unchanged.trans(up)), arg, held, stable)))
+}
