@@ -1,0 +1,38 @@
+---
+title: Native command line tests dominate the full check on four cloud CPUs
+status: open
+labels: [testing,performance,tooling]
+area: infrastructure
+milestone: [none]
+created: 2027-01-01
+updated: 2027-01-01
+---
+
+## What takes time
+
+Run `HEATHER_TEST_JOBS=3 RUST_TEST_THREADS=4 scripts/test` and sum the CPU seconds on the lines starting with `[done`. They include each test binary's children. Count compilation and the library check separately.
+
+On this cloud host (4 CPU quota, 5 visible CPUs, 16 GiB), the full run at `881705b8dac1` took 11,397 s elapsed. Of 27,005 CPU seconds in the tests, 23,316 (86%) were in the CLI crate. The largest three were `race.rs` (3,248), `executables.rs` (3,060) and `objects.rs` (2,952). The fast kernel and elaborator test binaries together took 138. An idle cold library check at the Wave A starting point took 321 s elapsed. Repeatedly compiling small programs is a different workload.
+
+For the 177 binaries in common with the [GitHub run at 1ab363b1e600](https://github.com/MinusGix/heather/actions/runs/53068742953), the sums were 25,346 CPU seconds here and 5,979 there. The checker, library and CLI tests had the same sources. GitHub ran parts on different machines, two binaries at a time on each. Rust versions, load, cache state and parallelism can differ. The ratio cannot isolate CPU speed. An earlier [breakdown of structural costs](../docs/infrastructure/structural-costs.md) also points to opening the library for each program.
+
+## Small reproduction
+
+From a fresh directory outside the checkout, with `root` set to the absolute path to the checkout that ran the tests, write
+
+```heather
+import std::word;
+fn main() → u8 { 7 }
+```
+
+to `by.hthr`. Run this twice and then with `--timings` appended. Check that `"$root/scripts/capped" ./by` exits with 7.
+
+```sh
+HEATHER_LIB_DIR="$root/lib" "$root/scripts/capped" "$root/target/debug/heather" build by.hthr --root . --cache "$root/target/k1-cache"
+```
+
+At the code used for the Wave A run through `fedc95fe3`, a hit took 4.95 CPU seconds (3.86 user and 1.09 system). A build with `--timings` took 42 CPU seconds and 903 MiB peak RSS. That option bypasses the finished build in `compile::once` but still uses the module cache. Its largest entries involved reading the cache and planning imports. Phases on different threads overlap. The box was busy, so compare again when idle before estimating savings. In particular, even a hit constructs the first set of questions, discovers its files and computes an identity from their contents.
+
+## Next check
+
+Compare one and two test binaries with one and four test threads on the same machine, separating hits from builds after a change. Measure file discovery, import planning and reading cached modules. Preserve the existing proof, execution, replay, error and resource checks, and test edits that invalidate an answer. Account for nested workers in `scripts/race` and the compiler. The suite monitor also spent a quarter of a CPU scanning unrelated processes on this host. That part was addressed in `b52b7c6eb`.
