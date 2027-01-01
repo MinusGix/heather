@@ -40,15 +40,26 @@ namespace C::Source::Records {
         body: List<Init::Statement>,
     }
 
-    fn spec → Parser<Text, Spec> {
-        let named := name([]).bind(λ id => symbol(b"*").optional().map(λ p => Spec::named(id, p.is_some())));
-        let record := symbol(b"struct").then(name([])).bind(λ tag =>
-            symbol(b"*").optional().map(λ p => Spec::structure(tag, p.is_some())));
-        let integer := Parser::one_of(Typedef::specifier, "an integer specifier").some().map(Spec::words);
-        let enumeration := symbol(b"enum").then(name([])).map(Spec::enumeration);
-        let opaque := symbol(b"void").then(symbol(b"*")).map(λ _ => Spec::opaque);
-        record.or(enumeration).or(opaque).or(integer).or(named)
+    fn named → Parser<Text, Spec> {
+        name([]).bind(λ id => symbol(b"*").optional().map(λ p => Spec::named(id, p.is_some())))
     }
+
+    fn record → Parser<Text, Spec> {
+        symbol(b"struct").then(name([])).bind(λ tag =>
+            symbol(b"*").optional().map(λ p => Spec::structure(tag, p.is_some())))
+    }
+
+    fn integer → Parser<Text, Spec> {
+        Parser::one_of(Typedef::specifier, "an integer specifier").some().map(Spec::words)
+    }
+
+    fn enumeration_type → Parser<Text, Spec> { symbol(b"enum").then(name([])).map(Spec::enumeration) }
+
+    fn opaque → Parser<Text, Spec> { symbol(b"void").then(symbol(b"*")).map(λ _ => Spec::opaque) }
+
+    fn tagged → Parser<Text, Spec> { record.or(enumeration_type).or(opaque) }
+
+    fn spec → Parser<Text, Spec> { tagged.or(integer).or(named) }
 
     fn binding → Parser<Text, Binding> {
         let ty <- spec;

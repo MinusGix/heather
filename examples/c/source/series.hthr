@@ -1,0 +1,117 @@
+// A repeated phrase can be checked once, in front of any suffix.
+// Retain the proof of where the surrounding parser stops. In a
+// separated list it is the separator that must refuse that suffix.
+export import self::recognize;
+import std::core::bool;
+import std::data::list::list;
+
+namespace Parser {
+    struct Series<T, A, B> {
+        spell: A → List<T>,
+        value: A → B,
+        valid: A → Bool,
+    }
+
+    namespace Series<T, A, B>(s: Series<T, A, B>) {
+        fn words(xs: List<A>) → List<T> {
+            match xs {
+                [] => [],
+                [x, .._] with (rest) => s.spell(x) ++ rest,
+            }
+        }
+
+        fn values(xs: List<A>) → List<B> { xs.map(s.value) }
+
+        fn ready(xs: List<A>) → Bool { xs.all(s.valid) }
+
+        fn begins(xs: List<A>) → Bool {
+            match xs {
+                [] => false,
+                [x, ..xs] => s.ready([x, ..xs]),
+            }
+        }
+
+        fn Reads(p: Parser<T, B>) → Sort {
+            (x: A) → (more: List<T>) → s.valid(x) → p.Reads(s.spell(x), s.value(x), more)
+        }
+
+        fn Advances → Sort { (x: A) → s.valid(x) → ¬(s.spell(x) = []) }
+
+        theorem many(
+            { p: Parser<T, B> },
+            read: s.Reads(p), moves: s.Advances(),
+            xs: List<A>, { more: List<T> },
+            ok: s.ready(xs),
+            stop: p.Refuses(more),
+        ): p.many().Reads(s.words(xs), s.values(xs), more) {
+            match xs {
+                [] => Parser::many_none(stop),
+                [x, ..xs] with (ih) => {
+                    have ⟨yes, tail⟩ := Bool::and_true_split(ok);
+                    have start := read(x, s.words(xs) ++ more, yes);
+                    match h: s.spell(x) {
+                        [] => false_elim(moves(x, yes, h)),
+                        [w, ..ws] => {
+                            have step := Parser::many_one(x := w, u := ws, v := s.words(xs), a := s.value(x),
+                                others := s.values(xs), start, ih(tail));
+                            rw(-h) in step;
+                            step
+                        },
+                    }
+                },
+            }
+        }
+
+        theorem some(
+            { p: Parser<T, B> },
+            read: s.Reads(p), moves: s.Advances(),
+            xs: List<A>, { more: List<T> },
+            ok: s.begins(xs),
+            stop: p.Refuses(more),
+        ): p.some().Reads(s.words(xs), s.values(xs), more) {
+            match xs {
+                [] => impossible_ft(ok),
+                [x, ..xs] => {
+                    have ⟨yes, tail⟩ := Bool::and_true_split(ok);
+                    Parser::some_reads(u := s.spell(x), v := s.words(xs), a := s.value(x), others := s.values(xs),
+                        read(x, _, yes), s.many(read, moves, xs, tail, stop))
+                },
+            }
+        }
+
+        fn prefixed(c: T) → Series<T, A, B> {
+            mk(λ x => [c, ..s.spell(x)], s.value, s.valid)
+        }
+
+        fn joined(c: T, xs: List<A>) → List<T> {
+            match xs {
+                [] => [],
+                [x, ..rest] => s.spell(x) ++ s.prefixed(c).words(rest),
+            }
+        }
+
+        theorem separated(
+            { p: Parser<T, B> }, { sep: Parser<T, T> },
+            read: s.Reads(p),
+            c: T,
+            one: (tail: List<T>) → sep.Reads([c], c, tail),
+            xs: List<A>, { more: List<T> },
+            ok: s.begins(xs),
+            stop: sep.Refuses(more),
+        ): p.separated(sep).Reads(s.joined(c, xs), s.values(xs), more) {
+            let t := s.prefixed(c);
+            have step: t.Reads(sep.then(p)) := λ x tail yes =>
+                Parser::then_reads(u := [c], v := s.spell(x), one(_), read(x, tail, yes));
+            have moves: t.Advances() := λ _ _ h => cons_ne_nil(h);
+            match xs {
+                [] => impossible_ft(ok),
+                [x, ..xs] => {
+                    have ⟨yes, tail⟩ := Bool::and_true_split(ok);
+                    Parser::or_first(Parser::bind_reads(u := s.spell(x), v := t.words(xs), a := s.value(x),
+                        read(x, _, yes), Parser::last_reads(a := t.values(xs),
+                            t.many(step, moves, xs, tail, Parser::bind_refuses(stop)))))
+                },
+            }
+        }
+    }
+}

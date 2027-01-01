@@ -1,0 +1,148 @@
+// Spell a declaration without normalizing its type specifiers.
+// The name following a type is a boundary. It must neither extend
+// the list of integers nor introduce another pointer.
+export import self::syntax;
+export import examples::c::source::series;
+import std::core::bool;
+import std::core::option;
+import std::data::list::mem;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace C::Source::Records::Phrase {
+    fn id(x: Text) → Bool {
+        identifier(x) && width([], x).is_none() && ! reserved.any(λ t => x == t)
+    }
+
+    fn binder(x: Text) → Bool { id(x) && ! Typedef::specifier(x) && ! (x == b"*") }
+
+    fn ordinary(x: Text) → Bool { ! (x == b"struct") && ! (x == b"enum") && ! (x == b"void") }
+
+    theorem untagged({ x: Text }, { more: List<Text> }, ok: ordinary(x)): tagged.Refuses([x, ..more]) {
+        have a: record.Refuses([x, ..more]) :=
+            Parser::bind_refuses(Parser::bind_refuses(Parser::exact_refuses(by ground(ordinary, ok, List::starts))));
+        have b: enumeration_type.Refuses([x, ..more]) :=
+            Parser::bind_refuses(Parser::bind_refuses(Parser::exact_refuses(by ground(ordinary, ok, List::starts))));
+        have c: opaque.Refuses([x, ..more]) :=
+            Parser::bind_refuses(Parser::bind_refuses(Parser::exact_refuses(by ground(ordinary, ok, List::starts))));
+        Parser::or_refuses(Parser::or_refuses(a, b), c)
+    }
+
+    theorem not_integer({ x: Text }, { more: List<Text> }, ok: binder(x)): integer.Refuses([x, ..more]) {
+        Parser::bind_refuses(Parser::bind_refuses(Parser::one_refuses(by ground(binder, ok, List::starts))))
+    }
+
+    theorem identifier_read({ x: Text }, { more: List<Text> }, ok: id(x)): name([]).Reads([x], x, more) {
+        Parser::one_reads(ok)
+    }
+
+    fn star(pointer: Bool) → List<Text> { if pointer { [b"*"] } else { [] } }
+
+    fn symbol_of(pointer: Bool) → Option<Text> { if pointer { Some(b"*") } else { None } }
+
+    theorem pointer(p: Bool, { x: Text }, { more: List<Text> }, ok: binder(x)):
+        symbol(b"*").optional().Reads(star(p), symbol_of(p), [x, ..more])
+    {
+        match p {
+            true => Parser::or_first(Parser::last_reads(Parser::exact_reads)),
+            false => Parser::or_second(Parser::bind_refuses(Parser::exact_refuses(by ground(binder, ok, List::starts))),
+                Parser::pure_reads),
+        }
+    }
+
+    fn spelling(t: Spec) → List<Text> {
+        match t {
+            words(ws) => ws,
+            structure(tag, p) => [b"struct", tag, ..star(p)],
+            named(x, p) => [x, ..star(p)],
+            enumeration(tag) => [b"enum", tag],
+            opaque => [b"void", b"*"],
+        }
+    }
+
+    fn valid(t: Spec) → Bool {
+        match t {
+            words(ws) => match ws {
+                [] => false,
+                [w, ..rest] => ordinary(w) && [w, ..rest].all(Typedef::specifier),
+            },
+            structure(tag, _) => id(tag),
+            named(x, _) => ordinary(x) && binder(x),
+            enumeration(tag) => id(tag),
+            opaque => true,
+        }
+    }
+
+    theorem star_present(p: Bool): symbol_of(p).is_some() = p {
+        match p {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    theorem by_name(
+        x: Text, p: Bool, { y: Text }, { more: List<Text> },
+        ok: binder(x), end: binder(y),
+    ): named.Reads([x, ..star(p)], Spec::named(x, p), [y, ..more]) {
+        have first: id(x) := by ground(binder, ok);
+        have read: named.Reads([x, ..star(p)], Spec::named(x, symbol_of(p).is_some()), [y, ..more]) :=
+            Parser::bind_reads(u := [x], v := star(p), a := x, identifier_read(first),
+                Parser::last_reads(a := symbol_of(p), pointer(p, end)));
+        rw(star_present) in read;
+        read
+    }
+
+    theorem by_tag(
+        x: Text, p: Bool, { y: Text }, { more: List<Text> },
+        ok: id(x), end: binder(y),
+    ): record.Reads([b"struct", x, ..star(p)], Spec::structure(x, p), [y, ..more]) {
+        have read: record.Reads([b"struct", x, ..star(p)], Spec::structure(x, symbol_of(p).is_some()), [y, ..more]) :=
+            Parser::bind_reads(u := [b"struct", x], v := star(p), a := x,
+                Parser::then_reads(u := [b"struct"], v := [x], Parser::exact_reads, identifier_read(ok)),
+                Parser::last_reads(a := symbol_of(p), pointer(p, end)));
+        rw(star_present) in read;
+        read
+    }
+
+    theorem read(
+        t: Spec, { x: Text }, { more: List<Text> },
+        ok: valid(t), end: binder(x),
+    ): spec.Reads(spelling(t), t, [x, ..more]) {
+        match t {
+            words(ws) => match ws {
+                [] => impossible_ft(ok),
+                [w, ..rest] => {
+                    have ⟨start, all⟩ := Bool::and_true_split(ok);
+                    have term: integer.Reads([w, ..rest], Spec::words([w, ..rest]), [x, ..more]) :=
+                        Parser::last_reads(Parser::some_items(cons_ne_nil, all, by ground(binder, end, List::starts)));
+                    Parser::or_first(Parser::or_second(untagged(start), term))
+                },
+            },
+            structure(tag, p) =>
+                Parser::or_first(Parser::or_first(Parser::or_first(Parser::or_first(by_tag(tag, p, ok, end))))),
+            named(y, p) => {
+                have ⟨start, arg⟩ := Bool::and_true_split(ok);
+                Parser::or_second(Parser::or_refuses(untagged(start), not_integer(arg)), by_name(y, p, arg, end))
+            },
+            enumeration(tag) => {
+                have no: record.Refuses([b"enum", tag, x, ..more]) :=
+                    Parser::bind_refuses(Parser::bind_refuses(Parser::exact_refuses(λ h => impossible_ft(h))));
+                have token: enumeration_type.Reads([b"enum", tag], Spec::enumeration(tag), [x, ..more]) :=
+                    Parser::last_reads(Parser::then_reads(u := [b"enum"], v := [tag],
+                        Parser::exact_reads, identifier_read(ok)));
+                Parser::or_first(Parser::or_first(Parser::or_first(Parser::or_second(no, token))))
+            },
+            opaque => {
+                have no: record.or(enumeration_type).Refuses([b"void", b"*", x, ..more]) :=
+                    Parser::or_refuses(
+                        Parser::bind_refuses(Parser::bind_refuses(Parser::exact_refuses(λ h => impossible_ft(h)))),
+                        Parser::bind_refuses(Parser::bind_refuses(Parser::exact_refuses(λ h => impossible_ft(h)))),
+                    );
+                have token: opaque.Reads([b"void", b"*"], Spec::opaque, [x, ..more]) :=
+                    Parser::last_reads(Parser::then_reads(u := [b"void"], v := [b"*"],
+                        Parser::exact_reads, Parser::exact_reads));
+                Parser::or_first(Parser::or_first(Parser::or_second(no, token)))
+            },
+        }
+    }
+}
