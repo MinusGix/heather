@@ -35,6 +35,9 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Prove the effects of already resolved assignments | `by c_trace(by c_both(g, h), reads)` | [Mixed writes](../writes/sequence.hthr) on two bases. Supply just the scalar reads in order. |
 | Infer how far a block writes | `by c_span`, `by c_writes(g)` | [Exact prefix](../writes/tests.hthr) for one base or a sufficient writable region. |
 | Check destinations across several objects | `by c_both(g, h)`, `by c_grants(rooms)` | [Access checks](grants.hthr) allow aliasing. Disjointness is a separate obligation. |
+| Restrict a separation fact to two fields | `by c_within(apart)` | [Two subranges](../writes/touch.hthr) must each stay within their own side of the original fact. |
+| Keep a range or scalar across an object's writes | `by c_beyond(apart)`, `by c_across(old, apart)` | [Write footprint](across.hthr) computes the furthest byte affected, including nested offsets. Distinct allocation identities are optional. |
+| Carry values through a call | `by c_carry(frame, pointer)`, `by c_retain(frame, scalar)` | [Preservation](carry.hthr) uses the range protected by the call's contract. Check the new allocation map separately. |
 | Two object ranges are separate | `by c_disjoint` | [Both orders](objects.hthr) from offsets or a supplied `Clear` witness for independent bases. |
 | Follow the last store to a typed slot | `by c_pointer`, `by c_value` | [Mixed stores](objects.hthr) distinguish pointer fragments and integer bytes. |
 | Recover an older pointer through intervening writes and snapshot copies | `by c_follow(prior)` | [Owner example](objects.hthr) starts from a proof of the old slot. |

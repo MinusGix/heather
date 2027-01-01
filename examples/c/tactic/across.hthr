@@ -1,0 +1,94 @@
+// A short proof that a whole chain of writes into one object
+// preserves some other field. The objects can be disjoint subranges
+// of a common allocation. No distinct-allocation hypothesis is needed.
+export import self::cells;
+import std::data::list::list;
+import std::num::nat;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Store {
+    theorem Separate::right(
+        { x, p: Address }, { n, m: ℕ },
+        clear: Separate(x, n, p, m),
+        i, k: ℕ,
+        fits: i + k <= m,
+    ): Separate(x, n, offset(p, i), k) {
+        λ a ha b hb eq => {
+            have inside: i + b < m := by omega;
+            clear(a, ha, i + b, inside, eq.trans(offset_add(p, i, b)))
+        }
+    }
+
+    theorem Separate::sub(
+        { x, p, a, b: Address }, { n, m, u, v: ℕ },
+        clear: Separate(x, n, p, m),
+        l: Path::At(x, a), r: Path::At(p, b),
+        left: l.index + u <= n,
+        right: r.index + v <= m,
+    ): Separate(a, u, b, v) {
+        rw(l.at, r.at);
+        Separate::swap(Separate::right(Separate::swap(Separate::right(clear, r.index, v, right)), l.index, u, left))
+    }
+
+    namespace Pointers {
+        class Footprint(m, out: Heap, p: Address) {
+            size: ℕ,
+            proof: (x: Address) → (n, k: ℕ) → size <= k → Separate(x, n, p, k) → Preserves(m, out, x, n),
+        }
+
+        inst fn initial({ m: Heap }, { p: Address }) → Footprint(m, m, p) {
+            Footprint::mk(0, λ _ _ _ _ _ _ _ => Refl())
+        }
+
+        inst fn written(
+            { m, s: Heap },
+            { p, q: Address },
+            { width: ℕ },
+            { bytes: ℕ → Cell },
+            inst earlier: Footprint(m, s, p),
+            inst a: Path::At(p, q),
+        ) → Footprint(m, Bulk::write(s, q, width, bytes), p) {
+            let end := a.index + width;
+            Footprint::mk(Nat::max(earlier.size, end), λ x n k fits clear i h => {
+                have here: Separate(x, n, q, width) := {
+                    rw(a.at);
+                    Separate::right(clear, a.index, width, le_trans(le_max_r(earlier.size, end), fits))
+                };
+                Bulk::frame(s, q, width, bytes, offset(x, i), here(i, h)).trans(
+                    earlier.proof(x, n, k, le_trans(le_max_l(earlier.size, end), fits), clear, i, h)
+                )
+            })
+        }
+    }
+}
+
+theorem c_within(
+    { x, y: C::Store::Address }, { n, m: ℕ },
+    clear: C::Store::Separate(x, n, y, m),
+    { a, b: C::Store::Address }, { u, v: ℕ }, inst l: C::Store::Path::At(x, a), inst r: C::Store::Path::At(y, b),
+    left: OrSay(Nat::le_bool(l.index + u, n) = true, "first field exceeds the separate range") := by compute,
+    right: OrSay(Nat::le_bool(r.index + v, m) = true, "second field exceeds the separate range") := by compute,
+): C::Store::Separate(a, u, b, v) {
+    C::Store::Separate::sub(clear, l, r, le_of_leb(left), le_of_leb(right))
+}
+
+theorem c_beyond(
+    { x, p: C::Store::Address }, { n, k: ℕ },
+    clear: C::Store::Separate(x, n, p, k),
+    { m, out: C::Store::Pointers::Heap }, inst f: C::Store::Pointers::Footprint(m, out, p),
+    ok: OrSay(Nat::le_bool(f.size, k) = true, ("separation must cover writes through offset ", f.size)) := by compute,
+): C::Store::Pointers::Preserves(m, out, x, n) {
+    f.proof(x, n, k, le_of_leb(ok), clear)
+}
+
+theorem c_across(
+    { m: C::Store::Pointers::Heap }, { x: C::Store::Address }, { n: ℕ }, { v: BitVec(8 * n) },
+    old: C::Store::Pointers::Scalar(m, x, n, v),
+    { p: C::Store::Address }, { k: ℕ },
+    clear: C::Store::Separate(x, n, p, k),
+    { out: C::Store::Pointers::Heap }, inst f: C::Store::Pointers::Footprint(m, out, p),
+    ok: OrSay(Nat::le_bool(f.size, k) = true, ("separation must cover writes through offset ", f.size)) := by compute,
+): C::Store::Pointers::Scalar(out, x, n, v) {
+    λ i h => f.proof(x, n, k, le_of_leb(ok), clear, i, h).trans(old(i, h))
+}

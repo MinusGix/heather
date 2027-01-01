@@ -1,0 +1,61 @@
+// Transport values across a call whose contract preserves a byte
+// range. The caller names only the range, not the writes inside the
+// callee. The same rule applies if the allocation map has changed.
+// Prove permission in the new map before dereferencing a pointer.
+export import self::cells;
+import std::core::option;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Store::Pointers {
+    theorem Preserves::chain(
+        { m, u, v: Heap }, { p: Address }, { k: ℕ },
+        one: Preserves(m, u, p, k),
+        two: Preserves(u, v, p, k),
+    ): Preserves(m, v, p, k) {
+        λ i h => two(i, h).trans(one(i, h))
+    }
+
+    theorem Preserves::field(
+        { m, u: Heap }, { p, q: Address }, { k, n: ℕ },
+        kept: Preserves(m, u, p, k),
+        a: Path::Pair(p, q),
+        lo: a.a <= a.b,
+        hi: a.b + n <= a.a + k,
+    ): Preserves(m, u, q, n) {
+        rw(a.left) in kept;
+        rw(a.right);
+        λ i h => {
+            have enough: a.b + i - a.a < k := by omega;
+            have point := kept(a.b + i - a.a, enough);
+            have at: a.a + (a.b + i - a.a) = a.b + i := by omega;
+            rw(offset_add, at) in point;
+            rw(offset_add);
+            point
+        }
+    }
+}
+
+theorem c_carry(
+    { m, u: C::Store::Pointers::Heap }, { p: C::Store::Address }, { k: ℕ },
+    kept: C::Store::Pointers::Preserves(m, u, p, k),
+    { q: C::Store::Address }, { value: C::Store::Pointer },
+    old: C::Store::Pointers::Holds(m, q, value),
+    inst a: C::Store::Path::Pair(p, q),
+    lo: OrSay(a.a <= a.b, "field precedes the preserved range") := by omega,
+    hi: OrSay(a.b + 8 <= a.a + k, ("unprotected pointer at offset ", a.b)) := by omega,
+): C::Store::Pointers::Holds(u, q, value) {
+    λ i h => C::Store::Pointers::Preserves::field(kept, a, lo, hi, i, h).trans(old(i, h))
+}
+
+theorem c_retain(
+    { m, u: C::Store::Pointers::Heap }, { p: C::Store::Address }, { k: ℕ },
+    kept: C::Store::Pointers::Preserves(m, u, p, k),
+    { q: C::Store::Address }, { n: ℕ }, { value: BitVec(8 * n) },
+    old: C::Store::Pointers::Scalar(m, q, n, value),
+    inst a: C::Store::Path::Pair(p, q),
+    lo: OrSay(a.a <= a.b, "field precedes the preserved range") := by omega,
+    hi: OrSay(a.b + n <= a.a + k, ("unprotected scalar at offset ", a.b)) := by omega,
+): C::Store::Pointers::Scalar(u, q, n, value) {
+    λ i h => C::Store::Pointers::Preserves::field(kept, a, lo, hi, i, h).trans(old(i, h))
+}

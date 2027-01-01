@@ -246,6 +246,45 @@ namespace C::Store::Pointers::Refuse {
 """
 
 
+ACROSS = """import examples::c::writes::touch;
+import examples::c::tactic::across;
+import examples::c::tactic::carry;
+import examples::c::writes::block;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Store::Writes::Across {
+    theorem left(p, q: Address, h: Separate(p, 176, q, 472)):
+        Separate(offset(offset(p, 136), 33), 8, offset(q, 32), 4) { by c_within(h) }
+
+    theorem right(p, q: Address, h: Separate(p, 176, q, 35)):
+        Separate(offset(offset(p, 136), 16), 8, offset(q, 32), 4) { by c_within(h) }
+
+    theorem partial(m: Pointers::Heap, p, q: Address, h: Separate(q, 4, p, 119)):
+        Pointers::Preserves(m, apply(m, prep(p)), q, 4) { by c_beyond(h) }
+
+    theorem missing(m: Pointers::Heap, p, q, r: Address, h: Separate(q, 4, p, 120)):
+        Pointers::Preserves(m, Pointers::assign(apply(m, prep(p)), r, None), q, 4) { by c_beyond(h) }
+
+    theorem overlap(m: Pointers::Heap, p, q: Address, h: Separate(q, 4, p, 72),
+        n: u32, start: Pointers::Scalar(m, q, 4, n)):
+        Pointers::Scalar(apply(m, prep(p)), q, 4, n) { by c_across(start, h) }
+
+    theorem before(m, u: Pointers::Heap, p: Address, a: Pointer,
+        k: Pointers::Preserves(m, u, offset(p, 113), 24), h: Pointers::Holds(m, offset(p, 112), a)):
+        Pointers::Holds(u, offset(p, 112), a) { by c_carry(k, h) }
+
+    theorem after(m, u: Pointers::Heap, p: Address, a: Pointer,
+        k: Pointers::Preserves(m, u, offset(p, 112), 23), h: Pointers::Holds(m, offset(p, 128), a)):
+        Pointers::Holds(u, offset(p, 128), a) { by c_carry(k, h) }
+
+    theorem lost(m, u: Pointers::Heap, p: Address, x: u32,
+        k: Pointers::Preserves(m, u, offset(p, 16), 19), h: Pointers::Scalar(m, offset(p, 32), 4, x)):
+        Pointers::Scalar(u, offset(p, 32), 4, x) { by c_retain(k, h) }
+}
+"""
+
+
 INIT = """import examples::c::writes::client;
 import examples::c::tactic::init;
 import std::core::option;
@@ -431,7 +470,7 @@ namespace C::Source::Scalar::Refuse {
 
 def exercise(tmp):
     source = tmp / "tactics.hthr"
-    source.write_text("".join(f"import examples::c::writes::{name};\n" for name in ("client", "tests", "sequence"))
+    source.write_text("".join(f"import examples::c::writes::{name};\n" for name in ("client", "tests", "sequence", "touch"))
                       + "".join(f"import examples::c::tactic::{name};\n"
                               for name in ("compound", "callbacks", "tests", "batches", "objects", "fields",
                                            "bytes", "containers", "widen", "returns")))
@@ -476,7 +515,12 @@ def exercise(tmp):
     assignments = re.findall(r"theorem (\w+)\(", INIT)
     refuses(tmp / "bad_init.hthr", INIT, assignments, "unsupported or ill-typed assignments",
             "there is no instance", marker="c_init")
-    count = sum(map(len, (assignments, traces, spans, restored, updates, names, more, answers, fields)))
+    across = re.findall(r"theorem (\w+)\(", ACROSS)
+    refuses(tmp / "bad_across.hthr", ACROSS, across, "first field exceeds the separate range",
+            "second field exceeds the separate range", "separation must cover writes through offset 120",
+            "there is no instance", "field precedes the preserved range", "unprotected pointer at offset 128",
+            "unprotected scalar at offset 32", marker="c_within")
+    count = sum(map(len, (across, assignments, traces, spans, restored, updates, names, more, answers, fields)))
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 
 

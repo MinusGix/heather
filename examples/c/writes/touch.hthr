@@ -1,0 +1,49 @@
+import examples::c::tactic::across;
+import examples::c::tactic::carry;
+import self::block;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Store::Writes::Across {
+    fn prep(p: Address) → List<Put> {
+        [word(offset(p, 8), 4, 7), word(offset(p, 64), 8, 0), ptr(offset(p, 112), None)]
+    }
+
+    theorem separate(p, q: Address, h: Separate(p, 176, q, 472)):
+        Separate(offset(offset(p, 136), 16), 8, offset(q, 32), 4)
+    {
+        by c_within(h)
+    }
+
+    theorem unchanged(
+        m: Pointers::Heap, p, q: Address,
+        h: Separate(q, 4, p, 120),
+    ): Pointers::Preserves(m, apply(m, prep(p)), q, 4) {
+        by c_beyond(h)
+    }
+
+    theorem initialized(
+        m: Pointers::Heap, p, q: Address,
+        h: Separate(q, 4, p, 120),
+        n: u32,
+        start: Pointers::Scalar(m, q, 4, n),
+    ): Pointers::Scalar(apply(m, prep(p)), q, 4, n) {
+        by c_across(start, h)
+    }
+
+    theorem first(
+        m, u: Pointers::Heap, p: Address, a: Pointer,
+        k: Pointers::Preserves(m, u, offset(p, 112), 24),
+        h: Pointers::Holds(m, offset(p, 112), a),
+    ): Pointers::Holds(u, offset(p, 112), a) {
+        by c_carry(k, h)
+    }
+
+    theorem last(
+        m, u: Pointers::Heap, p: Address, x: u32,
+        k: Pointers::Preserves(m, u, offset(p, 16), 20),
+        h: Pointers::Scalar(m, offset(p, 32), 4, x),
+    ): Pointers::Scalar(u, offset(p, 32), 4, x) {
+        by c_retain(k, h)
+    }
+}
