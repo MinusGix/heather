@@ -1,0 +1,196 @@
+// Two independent bits let the monitor represent owning both
+// mutexes. Lock and unlock only update their own bit. Tests may
+// answer either way. A wait exposes the interval with no locks held.
+export import self::locks;
+export import std::codata::itree::observation;
+import std::core::bool;
+import std::core::logic;
+import std::core::result;
+
+namespace C::Source::Worker::Monitor {
+    struct Flags {
+        pool: Bool,
+        loop: Bool,
+    }
+
+    fn flags(h: Held) → Flags {
+        match h {
+            neither => Flags::mk(false, false),
+            one(Mutex::pool) => Flags::mk(true, false),
+            one(Mutex::loop) => Flags::mk(false, true),
+        }
+    }
+
+    fn holds(h: Held, s: Flags) → Sort { s = flags(h) }
+
+    fn Flags::set(s: Flags, m: Mutex, b: Bool) → Flags {
+        match m {
+            pool => s with { pool = b },
+            loop => s with { loop = b },
+        }
+    }
+
+    fn Flags::change(s: Flags, a: Action) → Flags {
+        match a {
+            lock(m) => s.set(m, true),
+            unlock(m) => s.set(m, false),
+            _ => s,
+        }
+    }
+
+    inductive Event {
+        perform(a: Action, s: Flags),
+        inspect(q: Test, s: Flags),
+        sleeping(s: Flags),
+    }
+
+    fn events → Events {
+        Events::mk(Event, λ c => match c {
+            inspect(_, _) => Bool,
+            _ => Unit,
+        })
+    }
+
+    fn Event::snapshot(c: Event) → Flags {
+        match c {
+            perform(_, s) => s,
+            inspect(_, s) => s,
+            sleeping(s) => s,
+        }
+    }
+
+    fn Event::expected(c: Event) → Held {
+        match c {
+            perform(a, _) => requires(a),
+            inspect(_, _) => global,
+            sleeping(_) => Held::neither,
+        }
+    }
+
+    fn legal(c: Event) → Sort {
+        let s := c.snapshot();
+        (s.pool && s.loop) = false ∧ holds(c.expected(), s)
+    }
+
+    fn contract → Contract(events) { Contract::mk(λ _ _ => Unit, legal) }
+
+    fn reply(a: Action, s: Flags) → ITree<Result<Flags, Empty>>(events) {
+        match a {
+            wait => {
+                let unlocked := s.set(Mutex::pool, false);
+                Vis(Event::sleeping(unlocked), λ _ => Ret(Ok(unlocked.set(Mutex::pool, true))))
+            },
+            _ => Ret(Ok(s.change(a))),
+        }
+    }
+
+    fn operations → Control::Machine<Action, Test, Flags, Empty>(events) {
+        Control::Machine::mk(
+            λ a s => Vis(Event::perform(a, s), λ _ => reply(a, s)),
+            λ q s => Vis(Event::inspect(q, s), λ b => Ret(Ok((b, s)))),
+        )
+    }
+
+    theorem separate(h: Held): (flags(h).pool && flags(h).loop) = false {
+        match h {
+            neither => Refl(),
+            one(Mutex::pool) => Refl(),
+            one(Mutex::loop) => Refl(),
+        }
+    }
+
+    theorem step(a: Action): ITree::Wlp(events, contract, reply(a, flags(requires(a))),
+        λ r => Control::succeeds(holds(leaves(a)), r))
+    {
+        match a {
+            lock(Mutex::pool) => Refl(),
+            lock(Mutex::loop) => Refl(),
+            unlock(Mutex::pool) => Refl(),
+            unlock(Mutex::loop) => Refl(),
+            wait => ⟨⟨Refl(), Refl()⟩, λ _ _ => Refl()⟩,
+            _ => Refl(),
+        }
+    }
+
+    theorem transitions: Control::Follows(events, operations, contract, policy, holds) {
+        Control::Follows::mk(λ a _ h => { rw(h); ⟨⟨separate(requires(a)), Refl()⟩, λ _ _ => step(a)⟩ }, λ _ _ h => {
+            rw(h);
+            ⟨⟨Refl(), Refl()⟩, λ _ _ => Refl()⟩
+        })
+    }
+
+    fn Run(c: Code, tr: Trace<Control::ResultOf<Flags, Empty>>(events)) → Sort {
+        Program::Produces(events, c.program(operations.logical(), flags(Held::neither)), tr)
+    }
+
+    fn Checked(c: Code) → Sort {
+        (tr: Trace<Control::ResultOf<Flags, Empty>>(events)) → Run(c, tr) → Trace::Owes(events, contract, tr)
+            ∧ ((r: Control::ResultOf<Flags, Empty>) → Trace::ReturnsWith(events, tr, r)
+                → Control::Post::procedure(holds(Held::neither)).holds(r))
+    }
+
+    theorem checked: Checked(worker) {
+        let initial := flags(Held::neither);
+        let post := Control::Post::procedure(holds(Held::neither));
+        have safe := order(transitions, initial, Refl());
+        λ tr run => worker.safe_trace(operations.logical(), contract, initial, post, safe, tr, run,
+            Trace::valid_all(events, contract, λ _ _ => Triv, tr))
+    }
+
+    theorem allowed(
+        tr: Trace<Control::ResultOf<Flags, Empty>>(events),
+        run: Run(worker, tr),
+        c: Event,
+        seen: Trace::Sees(events, tr, c),
+    ): legal(c) {
+        Trace::owes_at(events, contract, tr, c, checked(tr, run).left, seen)
+    }
+
+    theorem exclusive(
+        tr: Trace<Control::ResultOf<Flags, Empty>>(events),
+        run: Run(worker, tr),
+        c: Event,
+        seen: Trace::Sees(events, tr, c),
+    ): (c.snapshot().pool && c.snapshot().loop) = false {
+        allowed(tr, run, c, seen).left
+    }
+
+    theorem callback(
+        tr: Trace<Control::ResultOf<Flags, Empty>>(events),
+        run: Run(worker, tr),
+        s: Flags,
+        seen: Trace::Sees(events, tr, Event::perform(Action::work, s)),
+    ): s = Flags::mk(false, false) {
+        allowed(tr, run, Event::perform(Action::work, s), seen).right
+    }
+
+    theorem locked(
+        tr: Trace<Control::ResultOf<Flags, Empty>>(events),
+        run: Run(worker, tr),
+        s: Flags,
+        seen: Trace::Sees(events, tr, Event::perform(Action::clear_work, s)),
+    ): s = Flags::mk(false, true) {
+        allowed(tr, run, Event::perform(Action::clear_work, s), seen).right
+    }
+
+    theorem after(a: Action): flags(requires(a)).change(a) = flags(leaves(a)) {
+        match a {
+            lock(Mutex::pool) => Refl(),
+            lock(Mutex::loop) => Refl(),
+            unlock(Mutex::pool) => Refl(),
+            unlock(Mutex::loop) => Refl(),
+            _ => Refl(),
+        }
+    }
+
+    theorem still_exclusive(
+        tr: Trace<Control::ResultOf<Flags, Empty>>(events),
+        run: Run(worker, tr),
+        a: Action, s: Flags,
+        seen: Trace::Sees(events, tr, Event::perform(a, s)),
+    ): (s.change(a).pool && s.change(a).loop) = false {
+        have state: s = flags(requires(a)) := allowed(tr, run, Event::perform(a, s), seen).right;
+        rw(state, after(a));
+        separate(leaves(a))
+    }
+}

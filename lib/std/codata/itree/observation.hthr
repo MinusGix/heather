@@ -1,0 +1,43 @@
+// An occurrence includes a call still pending at the end of a
+// prefix. The contract is already owed when the call is issued.
+export import self::sim;
+export import self::trace;
+export import self::core;
+import std::core::logic;
+
+fn Trace::Sees<R>(E: Events, tr: Trace<R>(E), c: E.Cmd) → Sort {
+    match tr {
+        TEnd => Empty,
+        TRet(_) => Empty,
+        TCall(d) => d = c,
+        TAns(d, _, rest) => d = c ∨ Sees(E, rest, c),
+    }
+}
+
+theorem Trace::owes_at<R>(
+    E: Events, ct: Contract(E), tr: Trace<R>(E), c: E.Cmd,
+): Owes(E, ct, tr) → Sees(E, tr, c) → ct.owes(c) {
+    match tr {
+        TEnd => λ _ bad => false_elim(bad),
+        TRet(_) => λ _ bad => false_elim(bad),
+        TCall(_) => λ paid at => tree_subst(at, λ d _ => ct.owes(d), paid),
+        TAns(_, _, _) with (ih) => λ paid seen => match seen {
+            Inl(at) => tree_subst(at, λ d _ => ct.owes(d), paid.left),
+            Inr(later) => ih(paid.right, later),
+        },
+    }
+}
+
+// Protocols that constrain calls but accept every possible reply.
+theorem Trace::valid_all<R>(
+    E: Events, ct: Contract(E),
+    free: (c: E.Cmd) → (a: E.Resp(c)) → ct.valid(c, a),
+    tr: Trace<R>(E),
+): Valid(E, ct, tr) {
+    match tr {
+        TEnd => Triv,
+        TRet(_) => Triv,
+        TCall(_) => Triv,
+        TAns(c, a, _) with (ih) => ⟨free(c, a), ih⟩,
+    }
+}

@@ -1,0 +1,43 @@
+// Prepend a checked interaction to a previously established suffix.
+// The tree and trace must both meet at that suffix.
+export import self::interact;
+
+namespace C::Tactic::Interaction {
+    class Extends<R>(e: Events, t: ITree<R>(e), tr: Trace<R>(e), u: ITree<R>(e), rest: Trace<R>(e)) {
+        fill: IsTrace(e, u, rest) → IsTrace(e, t, tr),
+    }
+
+    inst fn here<R>({ e: Events }, { t: ITree<R>(e) }, { tr: Trace<R>(e) }) → Extends<R>(e, t, tr, t, tr) {
+        Extends::mk(λ h => h)
+    }
+
+    inst fn skip<R>(
+        { e: Events },
+        { t, u: ITree<R>(e) },
+        { tr, rest: Trace<R>(e) },
+        inst p: Extends<R>(e, t, tr, u, rest),
+    ) → Extends<R>(e, Tau(t), tr, u, rest) {
+        Extends::mk(p.fill)
+    }
+
+    inst fn prepend<R>(
+        { e: Events },
+        { c: e.Cmd },
+        { k: e.Resp(c) → ITree<R>(e) },
+        { a: e.Resp(c) },
+        { tr: Trace<R>(e) },
+        { u: ITree<R>(e) },
+        { rest: Trace<R>(e) },
+        inst p: Extends<R>(e, k(a), tr, u, rest),
+    ) → Extends<R>(e, Vis(c, k), TAns(c, a, tr), u, rest) {
+        Extends::mk(λ h => Answered(a, tr, Refl(), p.fill(h)))
+    }
+}
+
+theorem c_prepend<R>(
+    { e: Events }, { t: ITree<R>(e) }, { tr: Trace<R>(e) }, { u: ITree<R>(e) }, { rest: Trace<R>(e) },
+    h: IsTrace(e, u, rest),
+    inst p: C::Tactic::Interaction::Extends(e, t, tr, u, rest),
+): IsTrace(e, t, tr) {
+    p.fill(h)
+}

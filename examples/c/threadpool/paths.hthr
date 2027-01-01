@@ -1,0 +1,106 @@
+// Use the same traces on the real worker and on two parsed edits.
+// Only the replies are chosen here. The interpreter checks all
+// prior calls and both lock bits at every recorded event.
+export import self::monitor;
+export import examples::c::tactic::iterate;
+import examples::c::tactic::prepend;
+import std::codata::itree::recursive;
+import std::core::logic;
+import std::core::bool;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Worker::Monitor {
+    fn Path → Sort { Trace<Control::ResultOf<Flags, Empty>>(events) }
+
+    fn perform(a: Action, h: Held, tail: Path) → Path { TAns(Event::perform(a, flags(h)), Triv, tail) }
+
+    fn ask(q: Test, b: Bool, tail: Path) → Path { TAns(Event::inspect(q, flags(global)), b, tail) }
+
+    fn start(tail: Path) → Path {
+        let free := Held::neither;
+        perform(Action::name_thread, free, perform(Action::post, free, perform(Action::clear_argument, free,
+            perform(Action::lock(Mutex::pool), free, tail))))
+    }
+
+    fn ready(exit: Bool, tail: Path) → Path {
+        ask(Test::empty(ListId::ready), false, ask(Test::first_marker, false,
+            perform(Action::head(ListId::ready), global, ask(Test::exit, exit, tail))))
+    }
+
+    fn job(tail: Path) → Path {
+        let free := Held::neither;
+        ready(false, perform(Action::remove, global, perform(Action::init, global, perform(Action::mark(false), global,
+            ask(Test::slow, false, perform(Action::unlock(Mutex::pool), global, perform(Action::recover, free, tail)))))))
+    }
+
+    fn sent(tail: Path) → Path {
+        job(perform(Action::work, Held::neither, perform(Action::lock(Mutex::loop), Held::neither,
+            perform(Action::clear_work, local, perform(Action::append(Item::completed), local,
+                perform(Action::send, local, tail))))))
+    }
+
+    fn sleep(tail: Path) → Path {
+        ask(Test::empty(ListId::ready), true, perform(Action::change(Counter::idle, true), global,
+            perform(Action::wait, global, TAns(Event::sleeping(flags(Held::neither)), Triv,
+                perform(Action::change(Counter::idle, false), global, tail)))))
+    }
+
+    fn exit → Path {
+        ready(true, perform(Action::signal, global, perform(Action::unlock(Mutex::pool), global,
+            TRet(Ok(Control::Exit::normal(flags(Held::neither)))))))
+    }
+
+    theorem waited: Run(worker, start(sleep(exit))) { by c_iterate(2) }
+
+    theorem started: Run(worker, start(job(TCall(Event::perform(Action::work, flags(Held::neither)))))) {
+        by c_iterate(1)
+    }
+
+    fn again(tail: Path) → Path {
+        sent(perform(Action::unlock(Mutex::loop), local,
+            perform(Action::lock(Mutex::pool), Held::neither, ask(Test::was_slow, false, tail))))
+    }
+
+    fn Serving(tr: Path) → Sort {
+        Program::Produces(events, serve.program(operations.logical(), flags(global)), tr)
+    }
+
+    fn edge → Events { Control::back<Action, Guard, Flags, Empty> }
+
+    fn layer(x: edge.Cmd) → ITree<edge.Resp(x)>(edge.sum(events)) { x.fst.layer(operations.logical())(x.snd) }
+
+    theorem next(tr: Path, h: Serving(tr)): Serving(again(tr)) {
+        let entry := (serve, flags(global));
+        have tail := IsTrace::recur(edge, events, layer, h.n, entry, tr, h.h);
+        Converges::mk(Succ(h.n), by c_prepend(tail))
+    }
+
+    theorem boot(tr: Path, h: Serving(tr)): Run(worker, start(tr)) {
+        let p := serve.program(operations.logical(), flags(global));
+        have more := IsTrace::of_below(events, p.at(h.n), p.at(Succ(h.n)), tr, p.grows(h.n), h.h);
+        Converges::mk(Succ(h.n), by c_prepend(more))
+    }
+
+    theorem finish: Serving(exit) { by c_iterate(1) }
+
+    theorem complete: Run(worker, start(again(exit))) { boot(again(exit), next(exit, finish)) }
+
+    fn repeat(n: ℕ, tr: Path) → Path {
+        match n {
+            0 => tr,
+            _ + 1 with (ih) => again(ih),
+        }
+    }
+
+    theorem repeatable(n: ℕ, tr: Path, h: Serving(tr)): Serving(repeat(n, tr)) {
+        match n {
+            0 => h,
+            k + 1 with (ih) => next(repeat(k, tr), ih),
+        }
+    }
+
+    theorem jobs(n: ℕ): Run(worker, start(repeat(n, exit))) {
+        boot(repeat(n, exit), repeatable(n, exit, finish))
+    }
+}
