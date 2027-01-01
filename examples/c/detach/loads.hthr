@@ -1,0 +1,96 @@
+// The actual load of first->prev can happen before or after storing
+// local->next. Both orders give the same value for a valid ring.
+export import self::schedule;
+export import examples::c::tactic::layout;
+export import examples::c::tactic::frame;
+import std::core::option;
+import std::data::list::mem;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Object::Detach {
+    struct Loads(d: Ends, m: Bytewise) {
+        first: m.word(64, 8, d.head) = d.first,
+        last: m.word(64, 8, d.head + bv(8, 64)) = d.last,
+        early: d.prior(m).word(64, 8, d.first + bv(8, 64)) = d.head,
+        late: d.save(m).word(64, 8, d.first + bv(8, 64)) = d.head,
+    }
+
+    theorem loads(
+        d: Ends, m: Bytewise, first: m.word(64, 8, d.head) = d.first, last: m.word(64, 8, d.head + bv(8, 64)) = d.last,
+        owner: m.word(64, 8, d.first + bv(8, 64)) = d.head,
+        inst a: Tactic::Apart(d.local + bv(8, 64), 8, d.first + bv(8, 64), 8),
+        inst b: Tactic::Apart(d.last, 8, d.first + bv(8, 64), 8),
+        inst c: Tactic::Apart(d.local, 8, d.first + bv(8, 64), 8),
+    ): Loads(d, m) {
+        let cell := d.first + bv(8, 64);
+        have before: d.prior(m).Agree(m, Range::mk(cell, 8)) := by c_frame;
+        have after: d.save(m).Agree(m, Range::mk(cell, 8)) := by c_frame;
+        Loads::mk(first, last,
+            Bytewise::same_word(_, _, 64, 8, cell, before).trans(owner),
+            Bytewise::same_word(_, _, 64, 8, cell, after).trans(owner))
+    }
+}
+
+namespace C::Source::Links {
+    theorem Record::word(
+        { w: World }, { a: Store::Address }, { write: Bool },
+        r: Record(w, a, write),
+        { i: ℕ },
+        f: Field(w, i),
+        { m: Store::Pointers::Heap }, { b: Store::Address },
+        h: Store::Pointers::Holds(m, Store::offset(a, i), Some(b)),
+        { map: Object::Transfer::Layout(w.space) }, { bytes: Bytewise },
+        rep: map.RepresentsPointers(m, bytes),
+    ): bytes.word(64, 8, Object::Transfer::position(map.at(a), i)) = map.at(b) {
+        rw(-map.at_field);
+        map.read_pointer(m, bytes, _, _, r.read.live.part(i, 8, f.bound), rep, h)
+    }
+
+    theorem Record::apart(
+        { w: World }, { x, y: Store::Address }, { left, right: Bool },
+        r: Record(w, x, left),
+        s: Record(w, y, right),
+        { i, j: ℕ },
+        f: Field(w, i),
+        g: Field(w, j),
+        no: i ≠ j ∨ x ≠ y,
+        map: Object::Transfer::Layout(w.space),
+    ): Tactic::Apart(Object::Transfer::position(map.at(x), i), 8, Object::Transfer::position(map.at(y), j), 8) {
+        rw(-map.at_field, -map.at_field);
+        Tactic::Apart::mk(map.separated(r.live.part(i, 8, f.bound), s.live.part(j, 8, g.bound)).mp(
+            separate(r, s, f, g, no)
+        ))
+    }
+
+    namespace Queue {
+        theorem Ring::loads(
+            { w: World }, { m: Store::Pointers::Heap }, { h, n: Store::Address }, { xs: Nodes },
+            r: Ring(w, m, h, xs),
+            layout: Layout(w),
+            free: Fresh(w, h, n, xs),
+            { map: Object::Transfer::Layout(w.space) }, { bytes: Bytewise },
+            rep: map.RepresentsPointers(m, bytes),
+        ): Object::Detach::Loads(ends(map, h, n, xs), bytes) {
+            have front: Record(w, xs.head_or(h), true) := match xs {
+                [] => r.head,
+                [_, .._] => r.nodes.left,
+            };
+            have back: Record(w, tail(h, xs), true) := match xs {
+                [] => r.head,
+                [x, ..rest] => r.nodes.at(tail_node(x, rest)),
+            };
+            have other: n ≠ xs.head_or(h) := match xs {
+                [] => λ e => free.other(e.symm),
+                [_, .._] => away(free.outside, Inl(Refl())),
+            };
+            Object::Detach::loads(ends(map, h, n, xs), bytes,
+                r.head.word(layout.next, r.front.next, rep),
+                r.head.word(layout.prev, r.back.prev, rep),
+                front.word(layout.prev, r.front.prev, rep),
+                a := free.node.apart(front, layout.prev, layout.prev, Inr(other), map),
+                b := back.apart(front, layout.next, layout.prev, Inl(by omega), map),
+                c := free.node.apart(front, layout.next, layout.prev, Inl(by omega), map))
+        }
+    }
+}

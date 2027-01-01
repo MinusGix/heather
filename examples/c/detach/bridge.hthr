@@ -1,0 +1,54 @@
+// The empty branch is selected by address equality after layout. A
+// nonempty ring cannot take it, including a ring of just one item.
+export import self::loads;
+import std::core::option;
+import std::data::list::mem;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Source::Links::Queue {
+    theorem live(
+        { w: World },
+        layout: Layout(w),
+        { p: Store::Address }, { write: Bool },
+        r: Record(w, p, write),
+    ): Object::Transfer::Live(w.space, p) {
+        have size := layout.size;
+        have fit := r.live.fits;
+        ⟨r.live.block, r.live.live, by omega⟩
+    }
+
+    theorem Ring::different(
+        { w: World }, { m: Store::Pointers::Heap }, { h, a: Store::Address }, { xs: Nodes },
+        r: Ring(w, m, h, [a, ..xs]),
+        layout: Layout(w),
+        map: Object::Transfer::Layout(w.space),
+    ): map.at(a) ≠ map.at(h) {
+        λ same => away(r.unique.fst, Inl(Refl()))(
+            map.distinct(h, a, live(layout, r.head), live(layout, r.nodes.left), same.symm)
+        )
+    }
+
+    theorem Moved::compiled(
+        { w: World }, { m: Store::Pointers::Heap }, { h, n: Store::Address }, { xs: Nodes }, { c: Code },
+        proof: Moved(w, m, h, n, xs, c),
+        layout: Layout(w),
+        r: Ring(w, m, h, xs),
+        { map: Object::Transfer::Layout(w.space) }, { bytes: Bytewise },
+        rep: map.RepresentsPointers(m, bytes),
+    ): map.RepresentsPointers(proof.out, ends(map, h, n, xs).result(bytes)) {
+        match xs {
+            [] => {
+                have eq: ends(map, h, n, []).first = ends(map, h, n, []).head := Refl();
+                rw(Object::Detach::Ends::result, Condition::taken(eq));
+                proof.two(rep)
+            },
+            [a, ..rest] => {
+                have ne: ends(map, h, n, [a, ..rest]).first ≠ ends(map, h, n, [a, ..rest]).head :=
+                    r.different(layout, map);
+                rw(Object::Detach::Ends::result, Condition::skipped(ne));
+                proof.six(rep)
+            },
+        }
+    }
+}

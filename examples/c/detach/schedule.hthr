@@ -1,0 +1,74 @@
+// GCC and Clang agree on these stores, but can read the old previous
+// link on different sides of a store. The reader proof is separate.
+export import examples::c::queue::movement;
+export import examples::c::tactic::link_schedule;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Object::Detach {
+    struct Ends {
+        head: Linear,
+        local: Linear,
+        first: Linear,
+        last: Linear,
+    }
+
+    // The target sequence, in chronological order. The source summary
+    // fixes the final values in an order convenient for the ring proof.
+    namespace Ends(d: Ends) {
+        fn prior(m: Bytewise) → Bytewise {
+            m.write(8, d.local + bv(8, 64), d.last).write(8, d.last, d.local)
+        }
+
+        fn save(m: Bytewise) → Bytewise { d.prior(m).write(8, d.local, d.first) }
+
+        fn move(m: Bytewise) → Bytewise {
+            d.save(m).write(8, d.head + bv(8, 64), d.head).write(8, d.head, d.head)
+                .write(8, d.first + bv(8, 64), d.local)
+        }
+
+        fn empty(m: Bytewise) → Bytewise {
+            m.write(8, d.local, d.local).write(8, d.local + bv(8, 64), d.local)
+        }
+
+        fn result(m: Bytewise) → Bytewise {
+            if d.first = d.head { d.empty(m) } else { d.move(m) }
+        }
+    }
+}
+
+namespace C::Source::Links::Queue {
+    // Both lists are newest first.
+    fn compiled → Trace { [prev(2, 1), next(0, 0), prev(0, 0), next(1, 2), next(3, 1), prev(1, 3)] }
+
+    fn initialize → Trace { [prev(1, 1), next(1, 1)] }
+
+    fn ends(
+        { space: Store::Space },
+        map: Object::Transfer::Layout(space),
+        h, n: Store::Address,
+        xs: Nodes,
+    ) → Object::Detach::Ends {
+        Object::Detach::Ends::mk(map.at(h), map.at(n), map.at(xs.head_or(h)), map.at(tail(h, xs)))
+    }
+
+    namespace Moved(
+        { w: World }, { m: Store::Pointers::Heap }, { h, n: Store::Address }, { c: Code },
+        { map: Object::Transfer::Layout(w.space) }, { bytes: Bytewise },
+    ) {
+        theorem two(
+            proof: Moved(w, m, h, n, [], c),
+            rep: map.RepresentsPointers(m, bytes),
+        ): map.RepresentsPointers(proof.out, ends(map, h, n, []).empty(bytes)) {
+            by c_link_schedule(proof.effect, rep, initialize)
+        }
+
+        theorem six(
+            { a: Store::Address }, { rest: Nodes }, proof: Moved(w, m, h, n, [a, ..rest], c),
+            rep: map.RepresentsPointers(m, bytes),
+        ): map.RepresentsPointers(proof.out, ends(map, h, n, [a, ..rest]).move(bytes)) {
+            by c_link_schedule(proof.effect, rep, compiled)
+        }
+    }
+}

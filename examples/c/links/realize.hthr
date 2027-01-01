@@ -1,0 +1,100 @@
+// A postcondition describes the final values and the frame. Its
+// order does not prescribe a store schedule. A proposed schedule
+// containing the same facts may repeat writes of the same value.
+export import self::post;
+import std::core::bool;
+import std::tactic::ground;
+
+namespace C::Source::Links {
+    fn listed(e: Link, ys: Trace) → Bool {
+        match ys {
+            [] => false,
+            [a, .._] with (rest) =>
+                if e.base = a.base ∧ e.field = a.field ∧ e.target = a.target { true } else { rest },
+        }
+    }
+
+    fn covers(ys, xs: Trace) → Bool {
+        match xs {
+            [] => true,
+            [e, .._] with (rest) => listed(e, ys) && rest,
+        }
+    }
+
+    theorem get_listed(
+        { ys: Trace }, { p: Link → Sort },
+        have_all: Each(ys, p),
+        e: Link,
+        hit: listed(e, ys) = true,
+    ): p(e) {
+        match ys {
+            [] => by ground(hit),
+            [a, ..rest] with (ih) => if eq: e.base = a.base ∧ e.field = a.field ∧ e.target = a.target {
+                have same: e = a := match e {
+                    mk(_, _, _) => match a {
+                        mk(_, _, _) => by ground(eq),
+                    },
+                };
+                rw(same);
+                have_all.left
+            } else {
+                rw(listed, Condition::skipped(eq)) in hit;
+                ih(have_all.right, hit)
+            },
+        }
+    }
+
+    theorem reindex({ xs, ys: Trace }, { p: Link → Sort }, old: Each(ys, p), ok: covers(ys, xs) = true): Each(xs, p) {
+        match xs {
+            [] => Triv,
+            [e, .._] with (ih) => { rw(covers) in ok; ⟨get_listed(old, e, by ground(ok)), ih(by ground(ok))⟩ },
+        }
+    }
+
+    theorem Effect::reorder(
+        { w: World }, { env: Names }, { m, out: Store::Pointers::Heap }, { xs, ys: Trace },
+        eff: Effect(w, env, m, out, xs),
+        valid: covers(xs, ys) = true,
+        full: covers(ys, xs) = true,
+    ): Effect(w, env, m, out, ys) {
+        Effect::mk(reindex(eff.located, valid), reindex(eff.values, valid),
+            λ b off => eff.frame(b, reindex(off, full)))
+    }
+
+    theorem exact(
+        { m, out: Store::Pointers::Heap }, { env: Names }, { xs: Trace },
+        post: Each(xs, λ e => Has(env, out, e)),
+        b: Store::Address,
+        frame: Off(env, xs, b) → out(b) = m(b),
+    ): install(env, m, xs)(b) = out(b) {
+        match xs {
+            [] => frame(Triv).symm,
+            [e, ..rest] with (ih) => {
+                let a := slot(env, e.base, e.field);
+                let i := b.snd - a.snd;
+                if hit: i < 8 ∧ b = Store::offset(a, i) {
+                    let val := Store::Pointers::placed(install(env, m, rest), a, address(env, e.target));
+                    rw(hit.right);
+                    val(i, hit.left).trans(post.left(i, hit.left).symm)
+                } else {
+                    have other: Store::Outside(a, 8, b) := λ j range same => {
+                        have d: i = j := {
+                            have eq: b.snd = a.snd + j := cong_fn(λ (p: Store::Address) => p.snd, same);
+                            by omega
+                        };
+                        hit({ rw(d); ⟨range, same⟩ })
+                    };
+                    Store::Pointers::frame(install(env, m, rest), a, address(env, e.target), b, other)
+                        .trans(ih(post.right, λ remains => frame(⟨other, remains⟩)))
+                }
+            },
+        }
+    }
+
+    theorem Effect::realize(
+        { w: World }, { env: Names }, { m, out: Store::Pointers::Heap }, { xs: Trace },
+        eff: Effect(w, env, m, out, xs),
+    ): Agree(install(env, m, xs), out) {
+        λ b => exact(eff.values, b, eff.frame(b))
+    }
+}

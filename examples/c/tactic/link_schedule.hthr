@@ -1,0 +1,91 @@
+// Lower a pointer-field summary to a list of word stores. The schedule
+// is a proposal. Prove all values, permit repetitions, and account for
+// every changed byte. Reordering intermediate reads is a separate claim.
+export import examples::c::links::realize;
+export import examples::c::pointer::layout;
+import std::core::option;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Object::Transfer {
+    fn position(a: Linear, i: ℕ) → Linear {
+        match i {
+            0 => a,
+            _ => a + bv(i, 64),
+        }
+    }
+
+    fn patch(m: Bytewise, addr: ℕ → Linear, xs: Source::Links::Trace) → Bytewise {
+        match xs {
+            [] => m,
+            [e, .._] with (rest) => rest.write(8, position(addr(e.base), e.field), addr(e.target)),
+        }
+    }
+
+    namespace Layout({ space: Store::Space }, map: Layout(space)) {
+        theorem at_field(a: Store::Address, i: ℕ): map.at(Store::offset(a, i)) = position(map.at(a), i) {
+            rw(map.index);
+            match i {
+                0 => Linear::plus_zero(map.at(a)),
+                _ => Refl(),
+            }
+        }
+
+        theorem patch(
+            { w: Source::Links::World },
+            same: space = w.space,
+            { env: Source::Links::Names }, { cells: Store::Pointers::Heap }, { m: Bytewise },
+            r: map.RepresentsPointers(cells, m),
+            { xs: Source::Links::Trace },
+            valid: Source::Links::Each(xs, λ e => Source::Links::Located(w, env, e)),
+        ): map.RepresentsPointers(Source::Links::install(env, cells, xs),
+            Transfer::patch(m, λ i => map.at(env(i)), xs))
+        {
+            match xs {
+                [] => r,
+                [e, ..rest] with (ih) => {
+                    have live: Store::Region(space, Source::Links::slot(env, e.base, e.field), 8, true) := {
+                        rw(same);
+                        valid.left.left.live.part(e.field, 8, valid.left.right.bound)
+                    };
+                    let raw := Source::Links::install(env, cells, rest);
+                    let bytes := Transfer::patch(m, λ i => map.at(env(i)), rest);
+                    have write := map.write_pointer(raw, bytes, Store::offset(env(e.base), e.field),
+                        Some(env(e.target)), live, ih(valid.right));
+                    rw(map.at_field) in write;
+                    write
+                },
+            }
+        }
+
+        theorem transport(
+            { old, new: Store::Pointers::Heap }, { m, n: Bytewise },
+            r: map.RepresentsPointers(old, m),
+            cells: Source::Links::Agree(old, new),
+            bytes: (i: Linear) → n(i) = m(i),
+        ): map.RepresentsPointers(new, n) {
+            λ b live v has => {
+                have same: Store::Pointers::project(map.encode, old, b) = Some(v) := {
+                    rw(Store::Pointers::project, cells(b));
+                    has
+                };
+                bytes(_).trans(r(b, live, v, same))
+            }
+        }
+    }
+}
+
+theorem c_link_schedule(
+    { w: C::Source::Links::World }, { env: C::Source::Links::Names }, { before, after: C::Store::Pointers::Heap },
+    { xs: C::Source::Links::Trace }, { m: Bytewise }, { layout: C::Object::Transfer::Layout(w.space) },
+    effect: C::Source::Links::Effect(w, env, before, after, xs),
+    rep: layout.RepresentsPointers(before, m),
+    writes: C::Source::Links::Trace,
+    valid: OrSay(C::Source::Links::covers(xs, writes) = true, "store outside the proven postcondition") := by compute,
+    full: OrSay(C::Source::Links::covers(writes, xs) = true, "one of the required link stores is missing") := by compute,
+): layout.RepresentsPointers(after, C::Object::Transfer::patch(m, λ i => layout.at(env(i)), writes)) {
+    let scheduled := effect.reorder(valid, full);
+    layout.transport(layout.patch(w := w, env := env, Refl(), rep, scheduled.located), scheduled.realize, λ a => Refl())
+}
