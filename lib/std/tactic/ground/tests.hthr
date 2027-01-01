@@ -301,6 +301,17 @@ theorem only_color(c: Color): expensive_dot(c).color = c { by ground(expensive_d
 
 theorem only_first(x: ℕ): (x, up(1000000)).fst = x { by ground }
 
+fn alternating(n: ℕ) → ℕ → ℕ → ℕ {
+    match n {
+        0 => λ a _ => a,
+        _ + 1 with (ih) => λ a b => ih(b, a),
+    }
+}
+
+theorem only_even(x: ℕ): alternating(2, x, up(1000000)) = x { by ground(alternating, up) }
+
+theorem only_odd(x: ℕ): alternating(3, up(1000000), x) = x { by ground(alternating, up) }
+
 theorem only_left: (false && is_small(up(1000000))) = false { by ground }
 
 // A record absent from the goal can still supply the proof on the full pass.

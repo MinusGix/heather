@@ -42,8 +42,11 @@ the value of usually means that its name isn't listed.
 2. **Evaluate** (`evaluate.rs`). A call stays as written until its function is listed or
    can take a step on its argument. Every step is a conversion, so it needs no proof.
    For a projection, try to find the constructor and take the field before evaluating
-   its siblings. For a match on a parameter, try that parameter first. If the call
-   stays, evaluate the other arguments too, so the whole call can match a rule.
+   its siblings. For a match on a parameter, try that parameter first. Put the
+   parameters and fields into the selected arm together. If the arm returns a
+   function, apply the arguments after the match in order, leaving them unevaluated
+   until needed. If the call stays, evaluate the other arguments too, so the
+   whole call can match a rule.
 3. **Learn** (`learn.rs`). Each fact is evaluated, rewritten and taken apart. An
    equation between constructors gives one for each field, or a contradiction. `(a && b)
    == true` gives both halves. A test `beq(a, b) == true` gives `a == b` if its type
@@ -68,6 +71,8 @@ the value of usually means that its name isn't listed.
    the one closest to the goal, with the fewest cases, that most depends on, and
    proves each case. If several tests compare a match with different constants,
    the first search can split on the input to the match to decide them together.
+   It also considers a negation derived from the given facts. Splitting on
+   its test can rule out a branch before a more expensive search begins.
    What one branch showed is kept with the assumptions that it used
    (`lemmas.rs`), so the others don't have to find it again.
 

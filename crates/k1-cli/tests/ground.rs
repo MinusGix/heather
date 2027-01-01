@@ -31,6 +31,19 @@ fn refused(name: &str, goals: &[(&str, &[&str])]) {
 }
 
 #[test]
+fn a_recursive_arm_uses_its_own_arguments() {
+    let prefix = "fn pick(n: ℕ) → ℕ → ℕ → ℕ {
+        match n { 0 => λ a _ => a, _ + 1 with (ih) => λ a b => ih(b, a) }
+    }";
+    let sources = ["y", "x"].map(|result| format!(
+        "{HEAD}{prefix}\ntheorem t(x, y: ℕ): pick(3, x, y) = {result} {{ by ground(pick) }}\n"
+    ));
+    let results = check("pick", &sources);
+    assert!(results[0].0, "{}", results[0].1);
+    assert!(!results[1].0 && results[1].1.contains("ground: can't prove"), "{}", results[1].1);
+}
+
+#[test]
 fn a_late_equation_wakes_earlier_facts_across_blocks() {
     // Learn all the calls first. Removing and requeuing one of them
     // changes the positions of the rest, including the one we need.
@@ -49,6 +62,17 @@ fn a_late_equation_wakes_earlier_facts_across_blocks() {
         "{HEAD}theorem t(f, x, y: Nat → Nat{binders}): f(79) = y({n}) {{ by ground({names}) }}\n"
     ));
     let results = check("wake", &sources);
+    assert!(results[0].0, "{}", results[0].1);
+    assert!(!results[1].0 && results[1].1.contains("ground:"), "{}", results[1].1);
+}
+
+#[test]
+fn a_derived_negation_needs_its_guard() {
+    let sources = ["true", "false"].map(|guard| format!(
+        "{HEAD}theorem t(a, b, c: Bool, h: c = true → ((if b {{ a }} else {{ false }}) = true → Empty),
+            p: c = {guard}, q: a = true): b = false {{ by ground(h, p, q) }}\n"
+    ));
+    let results = check("negation", &sources);
     assert!(results[0].0, "{}", results[0].1);
     assert!(!results[1].0 && results[1].1.contains("ground:"), "{}", results[1].1);
 }

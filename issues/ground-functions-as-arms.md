@@ -5,7 +5,7 @@ labels: [ground,tactics]
 area: tactics
 milestone: [none]
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2027-01-01
 ---
 
 A recursive function whose arms are functions is unfolded wrongly by `by ground` when its first argument is a number:
@@ -57,3 +57,11 @@ With `match xs generalizing (x) { Nil => x, Cons(_, _) with (c) => c(x) }` and `
 ## Done when
 
 `by_ground` above holds, the second example and `t` hold, and all three are tests. A proof by `ground` that the kernel refuses should also say that `ground` made it.
+
+## Log
+
+- 2027-01-01: The number, list and slot examples check on Wave A. Another case is an arm that returns a function of two arguments.
+  In [ground/tests.hthr](../lib/std/tactic/ground/tests.hthr), `alternating(2, x, up(1000000))` and
+  `alternating(3, up(1000000), x)` both return `x`. Both proofs exhausted the depth limit at `1ab363b1e600`.
+  They check when the evaluator first steps the match and then applies the arguments to the result. The CLI test
+  `a_recursive_arm_uses_its_own_arguments` also asks for the other argument and expects a refusal.

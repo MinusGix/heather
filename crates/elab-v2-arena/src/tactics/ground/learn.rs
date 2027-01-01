@@ -1090,7 +1090,13 @@ impl Ground<'_, '_, '_> {
         let mut offer = |w: Wait| if best.is_none_or(|b| w.rank < b.rank) { best = Some(w) };
         let near = self.near.is_some();
         for (f, &far) in s.facts.iter().zip(&facts) {
-            if near && !self.given.contains(&f.proof) { continue }
+            // A negative guard can rule out a branch immediately. Keep
+            // it in the first search even if rewriting changed its proof.
+            if near && !self.given.contains(&f.proof)
+                && !matches!(self.el.a.get(f.prop), N::Pi(_, q) if matches!(self.el.a.get(q), N::Empty(_)))
+            {
+                continue
+            }
             // A short clause is close to being decided.
             let size = self.size(f.prop)? as usize;
             let cases = self.alternatives(f.prop)?.len();
@@ -1116,8 +1122,8 @@ impl Ground<'_, '_, '_> {
         }
         // An implication from a test waits for that test.
         for (f, &far) in s.facts.iter().zip(&facts) {
-            if near && !self.given.contains(&f.proof) { continue }
-            let N::Pi(p, _) = self.el.a.get(f.prop) else { continue };
+            let N::Pi(p, q) = self.el.a.get(f.prop) else { continue };
+            if near && !self.given.contains(&f.proof) && !matches!(self.el.a.get(q), N::Empty(_)) { continue }
             let N::Id(ty, x, y) = self.el.a.get(p) else { continue };
             if ty != self.boolean { continue }
             let Some(&term) = [x, y].iter().find(|t| !self.truth.contains(t)) else { continue };

@@ -23,7 +23,7 @@ pub(super) enum Start {
 /// The body of a function that is a match, in parts. Most calls are stuck on
 /// what is matched, and the rest of the body can be large.
 pub(super) struct Frame {
-    domains: Vec<Local>,
+    params: usize,
     head: N,
     /// The arguments of the recursor, and which one is matched.
     parts: Vec<Local>,
@@ -169,15 +169,19 @@ impl Ground<'_, '_, '_> {
     fn start(&mut self, id: u32, levels: u32) -> Result<Start> {
         if let Some(f) = self.starts.get(&(id, levels)) { return Ok(f.clone()) }
         let Some(mut body) = self.body(id, levels)? else { return Ok(Start::Inert) };
-        let mut domains = vec![];
-        while let N::Lam(a, b) = self.el.a.get(body) { domains.push(a); body = b }
-        let (head, parts) = self.el.a.head_args(body);
+        let mut params = 0;
+        while let N::Lam(_, b) = self.el.a.get(body) { params += 1; body = b }
+        let (head, mut parts) = self.el.a.head_args(body);
         let start = match head {
             N::Rec(rec, _) => match self.recursion(rec) {
-                Some((at, _)) if at < parts.len() => Start::Match(Rc::new(Frame { domains, head, parts, at })),
+                Some((at, _)) if at < parts.len() => Start::Match(Rc::new(Frame { params, head, parts, at })),
                 _ => Start::Other,
             },
-            N::ElimNat(_, _, _, n) => Start::Match(Rc::new(Frame { domains, head, at: 0, parts: vec![n] })),
+            N::ElimNat(_, _, _, n) => {
+                // Keep the arguments applied to the result of the match.
+                parts.insert(0, n);
+                Start::Match(Rc::new(Frame { params, head, at: 0, parts }))
+            }
             N::Global(next, _) => {
                 let m = &self.el.module;
                 if matches!(m.definitions.get(next as usize), Some(Some(_))) || m.observations.contains_key(&next) { Start::Other } else { Start::Inert }
@@ -191,23 +195,59 @@ impl Ground<'_, '_, '_> {
     }
 
     /// A part of a body, for a call with these arguments.
-    fn part(&mut self, frame: &Frame, part: Local, args: &[Local]) -> Result<Local> { self.el.a.instantiate(part, &args[..frame.domains.len()]) }
+    fn part(&mut self, frame: &Frame, part: Local, args: &[Local]) -> Result<Local> {
+        if let N::Var(i) = self.el.a.get(part) && (i as usize) < frame.params {
+            return Ok(args[frame.params - 1 - i as usize])
+        }
+        self.el.a.instantiate(part, &args[..frame.params])
+    }
+
+    /// Put the call's arguments and the constructor fields into the chosen
+    /// arm together. The arguments after the match are outside the arm.
+    fn arm_value(&mut self, frame: &Frame, args: &[Local], mut body: Local, fields: &[Local]) -> Result<Entered> {
+        let mut n = 0;
+        while n < fields.len() && let N::Lam(_, b) = self.el.a.get(body) {
+            body = b;
+            n += 1;
+        }
+        let mut x = if n == 0 { self.part(frame, body, args)? } else {
+            let mut actual = Vec::with_capacity(frame.params + n);
+            actual.extend_from_slice(&args[..frame.params]);
+            actual.extend_from_slice(&fields[..n]);
+            self.el.a.instantiate(body, &actual)?
+        };
+        x = self.el.a.apply(x, &fields[n..])?;
+        for &a in &frame.parts[frame.at + 1..] {
+            let a = self.part(frame, a, args)?;
+            x = self.el.a.put(N::App(x, a))?;
+        }
+        self.el.a.apply(x, &args[frame.params..]).map(Entered::Stepped)
+    }
 
     /// One step of a call, or what it waits for, looking at no more of the body
     /// than that takes.
     fn entered(&mut self, id: u32, levels: u32, args: &[Local]) -> Result<Entered> {
         let frame = match self.start(id, levels)? {
-            Start::Match(f) if f.domains.len() <= args.len() => f,
+            Start::Match(f) if f.params <= args.len() => f,
             Start::Inert => return Ok(Entered::Never),
             _ => return Ok(Entered::Unknown),
         };
-        let N::Rec(rec, _) = frame.head else {
-            let on = self.part(&frame, frame.parts[0], args)?;
-            let on = self.value(on)?;
-            return Ok(if matches!(self.el.a.get(on), N::Zero | N::Succ(_) | N::Lit(_) | N::Big(_)) { Entered::Unknown } else { Entered::Stuck(on) });
-        };
         let on = self.part(&frame, frame.parts[frame.at], args)?;
         let on = self.value(on)?;
+        if let N::ElimNat(_, base, step, _) = frame.head {
+            let less = match self.el.a.get(on) {
+                N::Zero | N::Lit(0) => return self.arm_value(&frame, args, base, &[]),
+                N::Succ(p) => p,
+                node @ (N::Lit(_) | N::Big(_)) => self.el.a.pred(node)?,
+                _ => return Ok(Entered::Stuck(on)),
+            };
+            // When the induction hypothesis can be written as the named
+            // call, neither the motive nor the base case has to be copied.
+            let Some(fold) = self.fold(id, levels, args.len())? else { return Ok(Entered::Unknown) };
+            let Some(ih) = self.recalled(id, levels, &fold, args, less)? else { return Ok(Entered::Unknown) };
+            return self.arm_value(&frame, args, step, &[less, ih])
+        }
+        let N::Rec(rec, _) = frame.head else { unreachable!() };
         let family = self.el.module.recursors[&rec];
         let Some(value) = self.made(family, on)? else { return Ok(Entered::Stuck(on)) };
         let (N::Global(ctor, _), fields) = self.el.a.head_args(value) else { return Ok(Entered::Unknown) };
@@ -215,13 +255,7 @@ impl Ground<'_, '_, '_> {
         if !f.has_constructor(ctor) || !f.simple_children(ctor).is_empty() { return Ok(Entered::Unknown) }
         // The branches come before the indices and the value.
         let (params, branch) = (self.el.module.modes_of(family).len(), f.branch(ctor, frame.at));
-        let branch = self.part(&frame, frame.parts[branch], args)?;
-        let mut x = self.el.a.apply(branch, &fields[params..])?;
-        for &a in &frame.parts[frame.at + 1..] {
-            let a = self.part(&frame, a, args)?;
-            x = self.el.a.put(N::App(x, a))?;
-        }
-        self.el.a.apply(x, &args[frame.domains.len()..]).map(Entered::Stepped)
+        self.arm_value(&frame, args, frame.parts[branch], &fields[params..])
     }
 
     /// Whether a closed value isn't written with constructors. It can name one
@@ -344,7 +378,7 @@ impl Ground<'_, '_, '_> {
         } else if matches!(self.el.module.definitions.get(id as usize), Some(Some(_)))
             && self.known.get(&id).is_none_or(|k| matches!(k, Known::And | Known::Or | Known::Not))
             && let Start::Match(frame) = self.start(id, levels)?
-            && frame.domains.len() <= args.len()
+            && frame.params <= args.len()
             && matches!(self.el.a.get(frame.parts[frame.at]), N::Var(_))
             && let Entered::Stepped(y) = self.entered(id, levels, args)?
         {
