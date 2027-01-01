@@ -136,6 +136,10 @@ destination and decoded bytes alone. The last one fails at `c_unary`.
 
 ## What a caller can rely on
 
+To track a particular job after publication, [follow the installed
+addresses into both handlers](../job/README.md). Use the decision
+before unlock even if the worker and the submitter run concurrently.
+
 [`Client::execute`](result.hthr) gives an exit view of the machine
 and a complete trace of [one source program](interface.hthr). Use
 `Rejection::realizes` for the null worker path. Both use `Realizes`

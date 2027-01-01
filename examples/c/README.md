@@ -891,8 +891,9 @@ optional counter updates and the return to the caller, see
 [the combined checks](notify/README.md).
 
 For the other end of this path, [start at `uv_queue_work`](submit/README.md).
-Follow the parameters into the embedded job and use its actual stores to
-prove registration at the compiled completion call. The [field assignment
+Follow the parameters into the embedded job and [resolve both handlers in
+the same executable](job/README.md). Use the actual stores to prove
+registration at the compiled completion call. The [field assignment
 guide](writes/README.md) shows the underlying proof in isolation.
 
 ### Continue from a lock reply

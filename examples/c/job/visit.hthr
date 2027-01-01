@@ -1,0 +1,41 @@
+// The pool calls the internal worker. That worker loads the
+// application's worker from a different place. Preserve just
+// these two pointers between enqueue and dispatch.
+export import self::publish;
+import examples::c::tactic::carry;
+import std::core::option;
+
+namespace C::Source::Submit {
+    struct Waiting(win: Bool, t: Task, m, out: Store::Pointers::Heap) {
+        internal: Store::Pointers::Preserves(m, out, Store::offset(t.job(win), 0), 8),
+        application: Store::Pointers::Preserves(m, out, Store::offset(t.request, worker(win).callback), 8),
+    }
+
+    struct Dispatch(win: Bool, t: Task, syms: Symbols, m: Store::Pointers::Heap) {
+        internal: Store::Pointers::Holds(m, Store::offset(t.job(win), 0), Some(syms.work)),
+        application: Store::Pointers::Holds(m, Store::offset(t.request, worker(win).callback), Some(t.worker)),
+    }
+
+    theorem Installed::visit(
+        { win: Bool }, { t: Task }, { syms: Symbols }, { m, out: Store::Pointers::Heap },
+        p: Installed(win, syms, m, t),
+        held: Waiting(win, t, m, out),
+    ): Dispatch(win, t, syms, out) {
+        Dispatch::mk(by c_carry(held.internal, p.work), by c_carry(held.application, p.bound.worker))
+    }
+
+    theorem Dispatch::callable(
+        { win: Bool }, { t: Task }, { syms: Symbols }, { m: Store::Pointers::Heap },
+        d: Dispatch(win, t, syms, m),
+        { s: Store::Space }, { bytes: Store::Subobject::Range },
+        room: Store::Region(s, t.request, Notify::request_size(win), false),
+        allowed: Store::Subobject::Source(bytes, t.job(win), worker(win).embedded, t.request),
+    ): Callable(win, s, m, bytes, t.job(win), Call::mk(t.worker, t.request)) {
+        have slot: Store::Region(s, Store::offset(t.request, worker(win).callback), 8, false) :=
+            match win generalizing (room) {
+                false => by c_region(room),
+                true => by c_region(room),
+            };
+        Callable::mk(allowed, slot, d.application)
+    }
+}

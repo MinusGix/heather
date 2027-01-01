@@ -1,0 +1,44 @@
+// Delivery to the loop can occur much later. It needs three
+// different slots and the count at that time. In particular, it
+// does not require either worker pointer to still be installed.
+export import self::launch;
+export import examples::c::submit::register;
+import std::core::option;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Job::Publication(
+    { r: Submit::Pool }, { worker, done: Reloc::Body }, p: Publication(r, worker, done),
+    { own: Rights }, { v: View }, d: Delivery(r.entry.prefix.frame.abi, p.task, 8, own, v),
+    held: Source::Submit::Keeps(r.entry.prefix.win(), p.task, p.state.heap, d.heap),
+    same: d.map.at(p.syms.done) = p.map.at(p.syms.done),
+) {
+    theorem completion_entry: v.rip = p.bias + done.r.pc {
+        have stored := p.fields.pending.later(held);
+        have at := same.trans(p.completion);
+        have live := job_live(r.entry.prefix.win(), p.task, d.live);
+        rw(d.rip);
+        by c_target(d.image, stored.done, live, at)
+    }
+
+    theorem deliver(
+        sound: Rights::Sound(own), loaded: done.Loaded(own, p.bias), clear: Dequeue::Unused(d.map, v.top()),
+        n: u32,
+        grants: Notify::Grants(own, r.entry.prefix.frame.abi, d.space, d.map, p.task.record(n)),
+        loop: Store::Region(d.space, p.task.loop, Source::Notify::loop_size(r.entry.prefix.win()), true),
+        count: Store::Pointers::Scalar(d.heap, p.task.cell(r.entry.prefix.win()), 4, n),
+        separate: Store::Separate(Store::offset(p.task.request, Notify::fields(r.entry.prefix.frame.abi).callback), 8,
+            p.task.cell(r.entry.prefix.win()), 4),
+        code: u32,
+        status: Dequeue::second(r.entry.prefix.frame.abi, v) = code,
+    ): Eventually(own, Notify::Result(r.outer.completion(), own, r.entry.prefix.frame.abi, d.space, d.map, d.heap,
+        d.bytes, p.task.job(r.entry.prefix.win()), p.task.record(n), code, v), v)
+    {
+        have ready := Source::Submit::completion(r.entry.prefix.win(), d.space, d.heap, p.task, n, p.syms.done,
+            d.bytes, p.fields.pending.later(held), d.member, d.live, loop, count, separate);
+        p.handlers.notify.run(own := own, bias := p.bias, sound, loaded, completion_entry(p, d, held, same),
+            d.call, clear, grants, Notify::Image::mk(ready, d.image, d.arg), status)
+    }
+}

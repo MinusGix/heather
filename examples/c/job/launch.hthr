@@ -1,0 +1,62 @@
+// The indirect call has pushed a return address. Its target is
+// the word from the dispatched job. Identify that word with a
+// symbol in the original image before entering its body.
+export import self::visit;
+import std::core::option;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Job {
+    struct Delivery(abi: Target, task: Source::Submit::Task, offset: ℕ, own: Rights, v: View) {
+        space: Store::Space,
+        map: Transfer::Layout(space),
+        heap: Store::Pointers::Heap,
+        bytes: Store::Subobject::Range,
+        member: Store::Subobject::Source(bytes, task.job(Notify::win(abi)), Notify::fields(abi).embedded, task.request),
+        live: Store::Region(space, task.request, Source::Notify::request_size(Notify::win(abi)), false),
+        image: map.RepresentsPointers(heap, v.mem),
+        arg: Work::first(abi, v) = map.at(task.job(Notify::win(abi))),
+        call: Called(own, v),
+        rip: v.rip = v.mem.word(64, 8, map.at(Store::offset(task.job(Notify::win(abi)), offset))),
+    }
+
+    theorem job_live(
+        win: Bool, t: Source::Submit::Task, { s: Store::Space },
+        live: Store::Region(s, t.request, Source::Notify::request_size(win), false),
+    ): Store::Region(s, t.job(win), 16, false) {
+        match win generalizing (live) {
+            false => by c_region(live),
+            true => by c_region(live),
+        }
+    }
+
+    namespace Publication(
+        { r: Submit::Pool }, { worker, done: Reloc::Body }, p: Publication(r, worker, done),
+        { own: Rights }, { v: View }, d: Delivery(r.entry.prefix.frame.abi, p.task, 0, own, v),
+        held: Source::Submit::Waiting(r.entry.prefix.win(), p.task, p.state.heap, d.heap),
+        same: d.map.at(p.syms.work) = p.map.at(p.syms.work),
+    ) {
+        theorem worker_entry: v.rip = p.bias + worker.r.pc {
+            have stored := p.fields.visit(held);
+            have at := same.trans(p.work);
+            have live := job_live(r.entry.prefix.win(), p.task, d.live);
+            rw(d.rip);
+            by c_target(d.image, stored.internal, live, at)
+        }
+
+        theorem launch(
+            sound: Rights::Sound(own), loaded: worker.Loaded(own, p.bias),
+            read: own.Reads(Range::mk(d.map.at(Store::offset(p.task.request, Source::Submit::worker(r.entry.prefix.win()).callback)), 8)),
+            valid: d.map.Callable(Some(p.task.worker)),
+        ): Eventually(own, Submit::Entered(r.outer, own, r.entry.prefix.frame.abi, d.space, d.map, d.heap, d.bytes,
+            p.task.job(r.entry.prefix.win()), Source::Submit::Call::mk(p.task.worker, p.task.request), v), v)
+        {
+            have ready := p.fields.visit(held).callable(d.live, d.member);
+            p.handlers.work.run(own := own, bias := p.bias, sound, loaded, worker_entry(p, d, held, same),
+                Submit::Image::mk(ready, d.call, read, valid, d.image, d.arg))
+        }
+    }
+}

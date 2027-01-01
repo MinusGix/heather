@@ -1,0 +1,51 @@
+// Snapshot while still holding the pool mutex. Another thread
+// can start the job before uv_queue_work returns to its caller.
+// Keep the symbol placement from initialization separately from
+// the post-insertion heap and the layout at any later delivery.
+export import self::words;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Job {
+    struct Publication(r: Submit::Pool, worker, done: Reloc::Body) {
+        handlers: Handlers(r, worker, done),
+        task: Source::Submit::Task,
+        syms: Source::Submit::Symbols,
+        bias: Linear,
+        space: Store::Space,
+        map: Transfer::Layout(space),
+        work: map.at(syms.work) = bias + worker.r.pc,
+        completion: map.at(syms.done) = bias + done.r.pc,
+        pool: Store::Address,
+        earlier: Source::Links::Queue::Nodes,
+        state: Source::Posting::State,
+        ring: Source::Links::Queue::Ring(state.world, state.heap, pool, earlier ++ [task.node(r.entry.prefix.win())]),
+        fields: Source::Submit::Installed(r.entry.prefix.win(), syms, state.heap, task),
+    }
+
+    namespace Handlers(
+        { r: Submit::Pool }, { worker, done: Reloc::Body },
+        link: Handlers(r, worker, done),
+        { j: Submit::Client(r) }, { init: Source::Submit::Service }, { v: View },
+        d: Submit::Decided(r, j, init, v),
+    ) {
+        fn publish → Publication(r, worker, done) {
+            let at := d.hit.restart;
+            Publication::mk(link, j.job.task, j.job.syms, j.job.bias, at.init.space, at.init.map,
+                at.work.symm.trans(link.worker_address(j.job.bias)),
+                at.done.symm.trans(link.completion_address(j.job.bias)),
+                j.globals.pool, d.locked.xs, d.after(), d.locked.source.order, d.locked.source.fields)
+        }
+
+        theorem stored: Slots(r.entry.prefix.win(), j.job.task, d.hit.restart.init.space,
+            d.hit.restart.init.map, d.w.mem, j.job.bias + worker.r.pc, j.job.bias + done.r.pc)
+        {
+            let at := d.hit;
+            read(r.entry.prefix.win(), map := at.restart.init.map, at.frames.rep, at.source.fields, at.restart.init.live,
+                ⟨at.restart.work.symm.trans(link.worker_address(j.job.bias)),
+                    at.restart.done.symm.trans(link.completion_address(j.job.bias))⟩)
+        }
+    }
+}
