@@ -1,0 +1,130 @@
+// A memory operand with a base register and no SIB byte. The
+// displacement reader must justify exactly how many bytes it takes.
+export import self::reads;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::ground;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Decode::DecodeM;
+import x86::Decode::Head::{ Head, Dialect, Head::modOf, Head::regOf, Head::rmOf, Dialect::is64Bit };
+import x86::Decode::Parser;
+import x86::Proofs::Encode::Address;
+import x86::Proofs::Encode::Feed;
+import x86::State::Mode;
+import x86::Std::Nat;
+import x86::State::Regs;
+import x86::Syntax::Operand;
+
+namespace C::Decode {
+    fn parts(m: Byte, h: Head, disp: Bits(64)) → ModrmAddress {
+        ModrmAddress(ripRelative = false, base = Some(Gpr::ofNumber(m.field(0, 3) + h.b)),
+            index = None, scale = DecodeM::byTwoBits(m, 6, Scale::x1, Scale::x2, Scale::x4, Scale::x8),
+            disp = disp)
+    }
+
+    theorem based(
+        s: DecodeState, m: Byte, bs, rest: List<Byte>, disp: Bits(64),
+        full: s.head.modrm = Some(m),
+        simple: beq(Head::rmOf(m), 4) = false, base: (beq(Head::modOf(m), 0) && beq(m.field(0, 3), 5)) = false,
+        delta: Address::run(DecodeM::displacement(false, 32), s, bs) = Some(((disp, s), rest)),
+    ): Address::run(DecodeM::modrmAddress32, s, bs) = Some(((parts(m, s.head, disp), s), rest)) {
+        have again := Address::run_modrm(s, bs, m, full);
+        rw(DecodeM::modrmAddress32, step(Address::run_head(s, bs)), step(again), simple,
+            step(again), step(again), base, step(Address::run_long(s, bs)), step(delta));
+        Refl()
+    }
+
+    theorem consumed(
+        s: DecodeState, bs: List<Byte>, f: PrefixField,
+        clear: s.unused = [],
+    ): Address::run(DecodeM::consume(f), s, bs) = Some((((), s), bs)) {
+        have same: s.unused.filter(λ x => bne(x, f)) = s.unused := { rw(clear); Refl() };
+        rw(DecodeM::consume, Address::run_change, same);
+        Refl()
+    }
+
+    fn saved(s: DecodeState, a: ModrmAddress) → DecodeState { s with { address = Some(a) } }
+
+    theorem remember(
+        s: DecodeState, m: Byte, bs, rest: List<Byte>, a: ModrmAddress,
+        full: s.head.modrm = Some(m),
+        memory: direct(m) = false, fresh: s.address = None, clear: s.unused = [],
+        wide: Address::addressSizeOf(s.dialect, s.head.prefix67) = Size16Up::b64,
+        done: Address::run(DecodeM::modrmAddress32, s, bs) = Some(((a, s), rest)),
+    ): Address::run(DecodeM::modrmAddress, s, bs) = Some(((a, saved(s, a)), rest)) {
+        rw(DecodeM::modrmAddress, step(Address::run_state(s, bs)), fresh,
+            step(cached(s, m, bs, full)), memory, step(Address::run_pure(s, bs, ())),
+            step(consumed(s, bs, PrefixField::x4, clear)), step(Address::run_addressSize(s, bs)), wide,
+            step(done), step(Address::run_change(s, rest, λ x => x with { address = Some(a) })));
+        Refl()
+    }
+
+    theorem segment(
+        s: DecodeState, bs: List<Byte>, r: Gpr,
+        plain: s.head.seg = None, data: DecodeM::usualSeg(Some(r)) = Seg::ds,
+    ): Address::run(DecodeM::segFor(Some(r)), s, bs) = Some(((Seg::ds, s), bs)) {
+        rw(DecodeM::segFor, step(Address::run_head(s, bs)), plain, data);
+        Refl()
+    }
+
+    fn addr(r: Gpr, disp: Bits(64)) → Address {
+        Address(seg = Seg::ds, origin = AddrOrigin::regs(Some(r), None), disp = disp,
+            addressSize = Size16Up::b64)
+    }
+
+    theorem memory(
+        s, t: DecodeState, bs, rest: List<Byte>, a: ModrmAddress, r: Gpr,
+        done: Address::run(DecodeM::modrmAddress, s, bs) = Some(((a, t), rest)),
+        base: a.base = Some(r),
+        plain: t.head.seg = None, data: DecodeM::usualSeg(Some(r)) = Seg::ds,
+        wide: Address::addressSizeOf(t.dialect, t.head.prefix67) = Size16Up::b64, simple: a.index = None,
+        local: a.ripRelative = false,
+    ): Address::run(DecodeM::mem, s, bs) = Some(((addr(r, a.disp), t), rest)) {
+        rw(DecodeM::mem, step(done), step(Address::run_head(t, rest)), base,
+            step(segment(t, rest, r, plain, data)), step(Address::run_addressSize(t, rest)), wide, simple, local);
+        Refl()
+    }
+
+    theorem no_disp(
+        s: DecodeState, m: Byte, bs: List<Byte>,
+        full: s.head.modrm = Some(m),
+        mode: m.field(6, 2) = 0,
+    ): Address::run(DecodeM::displacement(false, 32), s, bs) = Some(((bv(0, 64), s), bs)) {
+        rw(Address::run_displacement(s, bs, m, full, false, 32), mode);
+        Refl()
+    }
+
+    theorem short_disp(
+        s: DecodeState, m, d: Byte, bs: List<Byte>, disp: Bits(64),
+        full: s.head.modrm = Some(m),
+        mode: m.field(6, 2) = 1,
+        value: Bits::sext(64, d) * Bits::ofNat(64, DecodeM::dispScale(s.head, s.tuple)) = disp,
+    ): Address::run(DecodeM::displacement(false, 32), s, [d, ..bs]) = Some(((disp, s), bs)) {
+        rw(Address::run_displacement(s, [d, ..bs], m, full, false, 32), mode, Address::signed8, Option::map, value);
+        Refl()
+    }
+
+    fn end_mem(s: DecodeState, m: Byte, disp: Bits(64)) → DecodeState {
+        let t := loaded(s, m);
+        saved(t, parts(m, t.head, disp))
+    }
+
+    theorem by_base(
+        s: DecodeState, m: Byte, bs, rest: List<Byte>, r: Gpr, disp: Bits(64), mem: direct(m) = false,
+        plain: s.head.seg = None, data: DecodeM::usualSeg(Some(r)) = Seg::ds, fresh: s.address = None,
+        clear: s.unused = [], wide: Address::addressSizeOf(s.dialect, s.head.prefix67) = Size16Up::b64,
+        simple: beq(Head::rmOf(m), 4) = false,
+        reg: Gpr::ofNumber(m.field(0, 3) + s.head.b) = r,
+        base: (beq(Head::modOf(m), 0) && beq(m.field(0, 3), 5)) = false,
+        delta: Address::run(DecodeM::displacement(false, 32), loaded(s, m), bs) =
+            Some(((disp, loaded(s, m)), rest)),
+    ): Address::run(DecodeM::mem, loaded(s, m), bs) = Some(((addr(r, disp), end_mem(s, m, disp)), rest)) {
+        let t := loaded(s, m);
+        let a := parts(m, t.head, disp);
+        have found := based(t, m, bs, rest, disp, Refl(), simple, base, delta);
+        have next := remember(t, m, bs, rest, a, Refl(), mem, fresh, clear, wide, found);
+        memory(t, saved(t, a), bs, rest, a, r, next, cong_fn(Some, reg), plain, data, wide, Refl(), Refl())
+    }
+}

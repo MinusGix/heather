@@ -1,0 +1,54 @@
+// A cut after a successful action. The continuation sees the actual
+// value, state and unread bytes left by the preceding action.
+import std::core::option;
+import std::data::list::list;
+import std::tactic::ground;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Decode::DecodeM;
+import x86::Decode::Head::{ Head, Dialect, Head::modOf, Head::regOf, Head::rmOf, Dialect::is64Bit };
+import x86::Decode::Parser;
+import x86::Proofs::Encode::Address;
+import x86::Proofs::Encode::Feed;
+import x86::State::Mode;
+import x86::Std::Nat;
+
+namespace C::Decode {
+    theorem step<A, B>(
+        { m: DecodeM(A) }, { s, u: DecodeState }, { bs, rest: List<Byte> }, { x: A },
+        done: Address::run(m, s, bs) = Some(((x, u), rest)),
+        next: A → DecodeM(B),
+    ): Address::run(m.bind(next), s, bs) = Address::run(next(x), u, rest) {
+        rw(Address::run_bind, done, Option::bind_ret_l);
+        Refl()
+    }
+
+    fn loaded(s: DecodeState, m: Byte) → DecodeState {
+        s with { head = s.head with { modrm = Some(m) } }
+    }
+
+    theorem load(s: DecodeState, m: Byte, bs: List<Byte>, free: s.head.modrm = None):
+        Address::run(DecodeM::modrm, s, [m, ..bs]) = Some(((m, loaded(s, m)), bs))
+    {
+        by ground(free, loaded, Address::run, Parser::feed, DecodeM::pure, Parser::bind, Parser::byte,
+            DecodeM::state, DecodeM::change, DecodeM::parse, DecodeM::head, DecodeM::changeHead, DecodeM::modrm)
+    }
+
+    fn direct(m: Byte) → Bool { beq(Head::modOf(m), 3) }
+
+    theorem initial(s: DecodeState, m: Byte, bs: List<Byte>, free: s.head.modrm = None):
+        Address::run(DecodeM::isRegister, s, [m, ..bs]) = Some(((direct(m), loaded(s, m)), bs))
+    {
+        rw(DecodeM::isRegister, step(load(s, m, bs, free)));
+        Refl()
+    }
+
+    theorem cached(
+        s: DecodeState, m: Byte, bs: List<Byte>,
+        full: s.head.modrm = Some(m),
+    ): Address::run(DecodeM::isRegister, s, bs) = Some(((direct(m), s), bs)) {
+        rw(DecodeM::isRegister, step(Address::run_modrm(s, bs, m, full)));
+        Refl()
+    }
+}
