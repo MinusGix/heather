@@ -556,7 +556,7 @@ impl Ground<'_, '_, '_> {
 
     /// Whether a match or a stuck call is what is left of `x`.
     fn is_stuck(&mut self, x: Local) -> Result<bool> {
-        if self.blocked.contains_key(&x) { return Ok(true) }
+        if self.blocked.get(&x).is_some() { return Ok(true) }
         Ok(matches!(self.el.a.head_of(x), N::Rec(..) | N::ElimNat(..) | N::J(..)))
     }
 
@@ -882,7 +882,12 @@ impl Ground<'_, '_, '_> {
 
     /// Look at a proposition: unfold names until a connective shows.
     pub(super) fn exposed(&mut self, x: Local) -> Result<Local> {
+        // Only definitions and the fixed stop set matter here. Branch
+        // equations and the values computed from them play no part.
+        if let Some(&y) = self.exposed.get(&x) { return Ok(y) }
         let y = self.el.a.expose(self.el.module, x, &|id| matches!(self.known.get(&id), Some(Known::Le | Known::Lt)), self.d)?;
-        self.copy(y)
+        let y = self.copy(y)?;
+        self.exposed.insert(x, y);
+        Ok(y)
     }
 }

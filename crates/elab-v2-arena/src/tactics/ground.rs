@@ -14,6 +14,7 @@ use crate::side::{Seen, Table, Walks};
 use heather_k1::hash::{HashMap, HashSet};
 use std::collections::VecDeque;
 
+mod blocked;
 mod evaluate;
 mod learn;
 mod lemmas;
@@ -197,8 +198,9 @@ struct Ground<'e, 'a, 'b> {
     open: Table<u128>,
     claims: Table<bool>,
     lawful: HashMap<(Local, Local), Option<Local>>,
-    /// What a stuck call waits for.
-    blocked: Table<Local>,
+    blocked: blocked::Blocked,
+    /// Propositions unfolded up to their first connective.
+    exposed: Table<Local>,
     blocker: Option<Local>,
     /// Show the match that a call waits for, instead of the call.
     opening: bool,
@@ -547,7 +549,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
             universes: HashMap::default(), lists: HashMap::default(), known_lists: HashMap::default(), bodies: HashMap::default(), starts: HashMap::default(), masks: Table::default(), mask_generation: 0, rooted: Table::default(), became: HashMap::default(), became_log: vec![],
             values: Table::default(), first: HashMap::default(), passing: vec![], carrying: Table::default(), left: false, inner_places: Table::default(), small: HashMap::default(), folds: HashMap::default(), sizes: Table::default(),
             open: Table::default(), claims: Table::default(), lawful: HashMap::default(),
-            blocked: Table::default(), blocker: None, opening: false, less: vec![], hopeless: HashSet::default(), gaps: HashSet::default(), gap: false, doubts: vec![], models: VecDeque::new(), given: HashSet::default(), plain: HashSet::default(), near: None, lemmas: vec![], sums: HashMap::default(), scope: vec![], assumed: HashMap::default(), cases: Table::default(), truth, boolean, number_test: None, splits: 0, path: vec![], steps: 0, stuck: None,
+            blocked: blocked::Blocked::default(), exposed: Table::default(), blocker: None, opening: false, less: vec![], hopeless: HashSet::default(), gaps: HashSet::default(), gap: false, doubts: vec![], models: VecDeque::new(), given: HashSet::default(), plain: HashSet::default(), near: None, lemmas: vec![], sums: HashMap::default(), scope: vec![], assumed: HashMap::default(), cases: Table::default(), truth, boolean, number_test: None, splits: 0, path: vec![], steps: 0, stuck: None,
         })
     }
 
@@ -1103,9 +1105,8 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     /// Remember what a stuck call waits for.
     fn block(&mut self, x: Local, on: Local) -> Result<()> {
-        let news = self.blocked.get(&x) != Some(&on);
-        self.blocked.insert(x, on);
-        if news && let Some(&m) = self.masks.get(&x) && self.mask(on)? & !m != 0 { self.forget_masks(); }
+        if self.blocked.insert(x, on) && let Some(&m) = self.masks.get(&x)
+            && self.mask(on)? & !m != 0 { self.forget_masks(); }
         Ok(())
     }
 

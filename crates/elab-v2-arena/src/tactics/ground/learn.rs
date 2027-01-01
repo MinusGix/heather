@@ -640,7 +640,7 @@ impl Ground<'_, '_, '_> {
         let mut todo = vec![x];
         let mut seen = self.walks.start();
         while let Some(x) = todo.pop() {
-            if !seen.insert(x) { continue }
+            if !seen.insert(x) || !self.blocked.waits_below(self.el.a, x)? { continue }
             self.el.a.tick(0)?;
             todo.extend(self.el.a.get(x).children());
             let Some(&on) = self.blocked.get(&x) else { continue };

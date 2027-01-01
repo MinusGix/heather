@@ -65,6 +65,12 @@ the value of usually means that its name isn't listed.
    candidates in insertion order. Each candidate still has to mention the left
    side or wait for it. A new dependency can invalidate the index, and no
    index survives a pass through the queue or a case split.
+   When looking for a call to reopen, [blocked.rs](../../crates/elab-v2-arena/src/tactics/ground/blocked.rs)
+   remembers which terms contain a stuck call. A negative answer covers
+   every descendant, so recording a stuck call under such a term must
+   invalidate that answer. Returning from a branch clears these answers
+   whenever it clears the calls. Unfolding a proposition up to its first
+   connective uses only definitions, so branches can share that result.
    There is also a shortcut when trying the facts as written.
    [The equality graph](../../crates/elab-v2-arena/src/tactics/ground/links.rs)
    connects the two sides of each equation at its exact type. It finds a
