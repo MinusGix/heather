@@ -48,6 +48,17 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Pass the original argument by a tail jump | `by c_tail(program, disp)` | [Transfer](routes.hthr) checks a direct jump or an indirect jump via a Windows import slot, including the C definition. |
 | Call a provider and check its status | `by c_guard(program, Cold::program, by c_call(definition.call), by c_call(b"abort"))` | [Guard](guard.hthr) checks both exits. Use `program` twice when the handler is in the same symbol. |
 | Connect a work callback to its actual lock wrapper | `by c_mutex(transfer)` | [Binding](mutex.hthr) checks the provider, type name, calling convention, linked address and presence of a return site. |
+| Follow a chain such as `x->next->prev` | `by c_links_value(fact, [0, 1])` | [Read](links.hthr) uses a table of live objects, fields and initial links. The list assigns the two arguments. |
+| Decide a pointer comparison | `by c_links_test(fact, [0, 1])` | [Test](links.hthr) needs equality or separation for the names it compares. |
+| Compute a sequence of link updates | `by c_links(fact, [0, 1])` | [Execute](links.hthr) returns the exact heap with the latest write first. |
+| Remove redundant writes or exchange stores | `by c_links_same(fact, [0, 1])` | [Compare](links.hthr) checks both runs and every location either run changes. |
+| Describe the effects independently of store order | `by c_links_post(fact)` | [Postcondition](link_post.hthr) proves the final fields and preserves every other byte. |
+
+Try [the five examples](link_tests.hthr). The two names may stand for
+one object. Two stores to **different fields** still commute. A read
+through a possibly different name at the same offset can stop the proof.
+In particular, a known old value does not justify ignoring an intervening
+write through an unknown alias.
 
 An equality of bits does not settle whether a pointer assembled from
 those bits is usable. The [pointer representation example](../representation/eval.hthr)
@@ -140,3 +151,8 @@ distinct pair. Opening 28,960 imports took 42.66 s once. All 245 edits
 checked in a total of 33.58 s, with a 105 ms median and a 93–135 ms
 interquartile range. The [aggregate proof](../byte_proof.py) is the
 separate, exportable check of those pairs.
+
+For a sequence of different source edits, see the [queue study](../../../docs/surveys/c-libuv-queue.md#reuse-the-parsed-library).
+Saving the library as checked data moved the median for a complete edit
+from 1,167 to 104 ms. All 120 edits still went through the C reader.
+The [reproduction commands](../queue/README.md) include both variants.

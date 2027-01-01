@@ -10,6 +10,7 @@ from real builds, with one example and a limitation for each feature.
 
 | If you want to… | Start here |
 | --- | --- |
+| Try a change to an intrusive list | [Universal proof, singleton counterexample and all 120 orders](c-libuv-queue.md), [runnable commands](../../examples/c/queue/README.md) |
 | Pick a language version | [Profiles](#which-c-to-target) and [compiler acceptance](#what-worked-on-unchanged-sources) |
 | Prove a recurring obligation quickly | [Tactic guide](../../examples/c/tactic/README.md), [proof edit sessions](../../examples/c/tactic/README.md#edit-a-proof) and [checks on identical goals](../../examples/c/tactic/README.md#measure-the-same-statement-two-ways) |
 | Follow registration through a later callback | [Caller and initializer](../../examples/c/README.md#start-at-the-call-that-registers-the-callback), [the lock body](../../examples/c/README.md#prove-the-wrapper-called-by-the-callback) and [the linked provider](../../examples/c/README.md#continue-from-registration-to-the-lock-provider) |

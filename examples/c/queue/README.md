@@ -1,0 +1,53 @@
+# Prove and change an inline C queue
+
+See the [experiment and results](../../../docs/surveys/c-libuv-queue.md).
+To try the five proof rules without installing libuv, check
+[these small examples](../tactic/link_tests.hthr).
+
+```sh
+scripts/capped target/release/heather check --root . --cache target/k1-cache examples/c/tactic/link_tests.hthr
+```
+
+For the real inputs, start from [the work callback build](../README.md#replace-the-enclosing-loop-calculation-in-a-callback)
+and set `LIBUV` to that same checkout. Use trusted build products and fresh
+output directories. These commands compile and execute native C.
+
+```sh
+python3 examples/c/queue_inputs.py "$LIBUV" target/uv-owner \
+  --sysroot /usr/x86_64-w64-mingw32 --out target/uv-queues
+python3 examples/c/queue_proof.py target/uv-queues target/uv-owner \
+  --out target/uv-queue-proof --controls
+```
+
+Omit `--sysroot` on Linux-only inputs. Read the generated `source.hthr`.
+In `C::Source::Links::Queue::Observed`, `original` and `replacement` prove
+the ring postconditions. `identical` compares all final cells. `exact`
+characterizes the changed test. `difference`, `minimal` and `missing`
+specialize the claims to actual finite heaps.
+
+## Try all five-statement orders
+
+Build [the edit client](../tactic/README.md#edit-a-proof) for `--time`.
+The saved mode uses Clang for a proposal, then checks the proposal with
+the same independent reader. Both modes parse every new function from C.
+
+```sh
+python3 examples/c/queue_orders.py "$LIBUV" target/uv-queues target/uv-owner \
+  --sysroot /usr/x86_64-w64-mingw32 --out target/uv-orders
+python3 examples/c/queue_schedules.py target/uv-queues target/uv-owner \
+  target/uv-queue-proof target/uv-orders --out target/uv-direct --time
+python3 examples/c/queue_schedules.py target/uv-queues target/uv-owner \
+  target/uv-queue-proof target/uv-orders --out target/uv-saved --time --saved
+```
+
+Each directory has a receipt. `source.hthr` contains the imported
+functions. `saved.hthr`, when present, proves the proposed library is
+exactly the reader output. `schedules.hthr` contains the 120 separate
+claims in a single replayable proof. `negative.hthr` is expected to fail
+and is never imported. The timed checks have one buffer per C edit.
+Compare [the measured rows](../../../docs/surveys/c-queue-edits.csv).
+
+The differences between [a symbolic refusal](../links/symbols.hthr),
+[a concrete read failure](orders.hthr) and [a completed call that changes
+the result](edits.hthr) matter. Only the last two refute a universal
+claim about defined, equivalent execution on all valid inputs.

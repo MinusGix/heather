@@ -889,6 +889,17 @@ using other Windows nonvolatile registers needs those facts too.
 The [source comparison rules](relay/answers.hthr) can be used
 independently of the two executables or any termination claim.
 
+### Prove the queue operations inside the callback
+
+After a successful lock, `uv__work_done` moves the shared queue to a
+fresh local head. [Import ten real inline helpers](queue/README.md)
+and compare the move with a shorter sequence of pointer updates.
+The [ring proof and measurements](../../docs/surveys/c-libuv-queue.md)
+cover arbitrary lengths, a singleton counterexample, all 120 statement
+orders and the cost of checking one edit against a saved library.
+The traversal rule allows client callbacks to change object lifetimes
+provided they preserve the remaining queue and the client invariant.
+
 ### Check an object you already have
 
 Use the output of `--load` with an existing x86-64 ELF or COFF object.
