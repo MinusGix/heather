@@ -10,7 +10,6 @@ import return_assembly
 import submit_assembly as front
 
 IMPORTS = insert.IMPORTS + """import examples::c::post::resolve;
-import examples::c::tactic::stack_word;
 """
 
 
@@ -68,14 +67,19 @@ def end_block(row, p):
 """
 
 
-def call(name, start):
+def call(p, name, start):
     k = "leave." + name
+    term = front.via(k + ".edge.delta", "by c_unary(h.fst, h.snd, arg := by c_argument)")
     return f"""
+    theorem {name}_path: Routine::Segment(lines, features, {start}, [{k}.edge.delta],
+        λ own pc z => (z.flags.df = false) × Returning::At(own, {k}.edge, pc, z.gpr.rsp),
+        Work::Passing(frame, middle.keep(), {k}))
+    {{
+        λ own pc z h us => {front.redirects(p[name], term)}
+    }}
+
     theorem {name}: {k}.Runs(frame, middle.keep(), {start}, features, lines) {{
-        λ own pc z program here up room =>
-            c_resume(own := own.using(features), base := pc, lines := lines, program, [{k}.edge.delta],
-                Work::Passing(frame, middle.keep(), {k}, pc, z), {start}, z, here,
-                λ us => by c_unary(up, room))
+        λ own pc z program here up room => Routine::continue_at({name}_path, own, pc, z, program, here, (up, room))
     }}
 """
 
@@ -86,19 +90,27 @@ def restore(p, name, start):
         p["row"], first["pushes"], p[name][:-1], "frame")
     steps.append(f"Work::Status::mk({done}, c_xor_int(z.gpr.rax))")
     return f"""
+    theorem {name}_path(
+        own: Rights, pc: Linear, v, z: View,
+        sp: z.gpr.rsp = frame.sp(v), up: z.flags.df = false,
+        h: Work::Home(own, v, frame.spills(v), z.mem), stay: frame.stable(v, z),
+    ): Program::Paths(own.using(features), pc, lines, [], Work::Status(frame.abi, 0, v, z), {start}, z) {{
+        {proof}
+        λ us => {front.redirects(p[name], pair(steps))}
+    }}
+
     theorem {name}: frame.Returns({start}, 0, features, lines) {{
-        λ own pc v z program here sp up h stay => {{
-            {proof}
-            Program::run(own := own.using(features), base := pc, lines := lines, program, [],
-                Work::Status(frame.abi, 0, v, z), {start}, z, here, λ us => {pair(steps)})
-        }}
+        λ own pc v z program here sp up h stay =>
+            Program::follow(Path::Targets::supply, own := own.using(features), base := pc, lines := lines,
+                program, [], Work::Status(frame.abi, 0, v, z), {start}, z, here,
+                {name}_path(own, pc, v, z, sp, up, h, stay))
     }}
 """
 
 
 def path(p):
     slow = restore(p, "slow", "leave.sent.edge.next") if p["fast"] != p["slow"] else ""
-    return "".join([call("signal", "edit.wake"), call("quiet", "edit.skip"), call("sent", "leave.signal.edge.next"),
+    return "".join([call(p, "signal", "edit.wake"), call(p, "quiet", "edit.skip"), call(p, "sent", "leave.signal.edge.next"),
                     restore(p, "fast", "leave.quiet.edge.next"), slow, f"""
     theorem paths: Paths(prefix, middle, edit, leave, features, lines) {{
         Paths::mk(signal, quiet, sent, fast, {"slow" if slow else "fast"})

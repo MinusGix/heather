@@ -81,8 +81,19 @@ def controls(folder, name, build, rows):
     return list(tests)
 
 
+def path_roots(name, rows):
+    roots = post_links.path_roots(name, rows)
+    for side, row in rows.items():
+        p = asm.parts(row)
+        steps = ["signal", "quiet", "sent", "fast"]
+        if p["fast"] != p["slow"]:
+            steps.append("slow")
+        roots.extend(f"C::Object::Submit::Observed::{name}::{side}::{step}_path" for step in steps)
+    return roots
+
+
 finish = PoolFunction("uv_queue_work", "post", post_inputs.collect, post_source.propose,
-                      asm, controls, binding="external", sites=sites)
+                      asm, controls, binding="external", sites=sites, path_roots=path_roots)
 
 
 if __name__ == "__main__":

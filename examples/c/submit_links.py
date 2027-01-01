@@ -32,7 +32,8 @@ def controls(folder, name, build, rows):
         parts.append(f"namespace C::Object::Submit::Observed::{name}::{side} {{")
         instructions = [(z, asm.normalize(z)) for z in row["lines"] if z["offset"] in p["offsets"]]
         tag = "bv(7, 32)"
-        error = str(2**32 - (4071 if p["win"] else 22))
+        magnitude = 4071 if p["win"] else 22
+        error = f"2^32 - {magnitude}"
         changes = [
             ("null", "Asm::test(Size::b64, ", "Gpr::r8" if p["win"] else "Gpr::rdx", "Gpr::rax"),
             ("branch", "Asm::jcc(", "Cond::equal", "Cond::notEqual"),
@@ -40,7 +41,7 @@ def controls(folder, name, build, rows):
             ("count", "Lock::unlocked, Asm::after(", ", 32)", ", 36)"),
             ("worker", f", {120 if p['win'] else 72}), ", "Asm::store(Size::b64", "Asm::store(Size::b32"),
             ("after", f", {128 if p['win'] else 80}), ", "Asm::store(Size::b64", "Asm::store(Size::b32"),
-            ("invalid", error, error, str(int(error) + 1)),
+            ("invalid", error, error, f"2^32 - {magnitude - 1}"),
         ]
         if p["win"]:
             changes.append(("clear", "bv(0, 64)", "bv(0, 64)", "bv(1, 64)"))
@@ -99,8 +100,18 @@ def controls(folder, name, build, rows):
     return names
 
 
+def path_roots(name, rows):
+    roots = []
+    for side, row in rows.items():
+        steps = ["once_call", "start_path"]
+        if asm.parts(row)["win"]:
+            steps.append("reject_path")
+        roots.extend(f"C::Object::Submit::Observed::{name}::{side}::{step}" for step in steps)
+    return roots
+
+
 submission = PoolFunction("uv_queue_work", "submit", submit_inputs.collect, submit_source.propose,
-                          asm, controls, binding="external", sites=sites)
+                          asm, controls, binding="external", sites=sites, path_roots=path_roots)
 
 
 if __name__ == "__main__":

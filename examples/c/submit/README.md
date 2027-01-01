@@ -215,10 +215,10 @@ a provider.
 
 | Pool build | Linked entries | Instructions on checked paths | Padding NOPs | Entries in each arena replay |
 | --- | ---: | ---: | ---: | ---: |
-| Linux GCC | 12 | 624 | 12 | 35,658 |
-| Linux Clang | 12 | 528 | 0 | 35,500 |
-| Windows GCC | 12 | 588 | 24 | 35,676 |
-| Windows Clang | 12 | 576 | 12 | 35,524 |
+| Linux GCC | 12 | 624 | 12 | 35,887 |
+| Linux Clang | 12 | 528 | 0 | 35,717 |
+| Windows GCC | 12 | 588 | 24 | 35,905 |
+| Windows Clang | 12 | 576 | 12 | 35,747 |
 
 Each row includes both hosts and all six orders. The counts include
 the original once per host. They count each instruction offset once
@@ -232,14 +232,47 @@ relocations and call targets. It also substitutes the next valid
 source certificate cyclically while keeping the claimed text and
 lowered program fixed. This is a type error even when the six binaries
 agree byte for byte. The rerun rejected all **600** changes, 552 to the
-machine checks and 48 to the source certificates. The eight positive
-proofs reproduced the same wire bytes as the first run.
+machine checks and 48 to the source certificates. The split proofs checked
+the same linked sites and rejected the same changes as the earlier
+unsplit proofs.
 
 The [driver](../order_links.py) rechecks the translation unit, object,
 map and image against the saved inputs. This association is external
 evidence. Heather checks the program against the specification. The
 same binary can correctly implement several source programs. Neither
 check proves which compiler invocation produced a file.
+
+### Replay the local paths of each replacement
+
+Build [proof_slice](../README.md#replay-one-named-theorem). Include
+`--replay-paths` in the command above, with a fresh `--out` directory.
+The same option works on `submit_links.py`, `publish_links.py`,
+`post_links.py` and `finish_links.py`. Each adds the local proofs for
+the part of the entry it covers. `receipt.json` lists the exact theorem
+names in `pairs.<build>.paths.roots`. The adjacent `linked/proof.k1`
+contains those declarations and their dependencies.
+
+| Pool | Selected theorems per host | Entries checked per host in both kernels |
+| --- | ---: | ---: |
+| Linux GCC | 66 | 4,279 |
+| Linux Clang | 54 | 4,293 |
+| Windows GCC | 66 | 4,293 |
+| Windows Clang | 60 | 4,309 |
+
+Across both hosts that gives **492 local theorems** for the same 48
+entries. Both kernels checked every selected declaration, with no
+axioms or unfinished entries. The selection includes the conditional
+paths through the final return. Each path starts with its own state
+and hypotheses. The full proofs that compose them with the source,
+the shared data and the call contracts were replayed in the arena.
+
+The split points carry [the state at the boundary](../object/checkpoint.hthr).
+For instance, [the idle-thread test](../post/gate.hthr) produces
+the zero flag needed by either branch. [A packed write](packed.hthr)
+retains the vector before its store. [The rejection path](refusal.hthr)
+retains the return value while the shared epilogue restores registers.
+A proof of an instruction path can now survive an edit to another
+path. The final composition still checks that the states agree.
 
 ## What survives each boundary?
 

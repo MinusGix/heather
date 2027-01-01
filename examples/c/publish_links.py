@@ -94,8 +94,17 @@ def controls(folder, name, build, rows):
     return list(tests)
 
 
+def path_roots(name, rows):
+    roots = submit_links.path_roots(name, rows)
+    for side, row in rows.items():
+        if asm.parts(row)["vector"] is not None:
+            roots.append(f"C::Object::Submit::Observed::{name}::{side}::vector_path")
+        roots.append(f"C::Object::Submit::Observed::{name}::{side}::publish_path")
+    return roots
+
+
 publish = PoolFunction("uv_queue_work", "submit", submit_inputs.collect, submit_source.propose,
-                       asm, controls, binding="external", sites=sites)
+                       asm, controls, binding="external", sites=sites, path_roots=path_roots)
 
 
 if __name__ == "__main__":

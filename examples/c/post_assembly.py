@@ -13,6 +13,7 @@ import publish_assembly as publish
 import submit_assembly as front
 
 IMPORTS = publish.IMPORTS + """import examples::c::post::binding;
+import examples::c::post::gate;
 import x86::Thread::Compare;
 """
 
@@ -78,25 +79,43 @@ def descriptor(row, p):
 
 
 def path(p):
+    at = p["branch"]["offset"]
     steps = ["h.next", "h.read", "h.prev", "h.last"]
-    ready = "Chosen::mk(Refl(), Refl(), h.up, Refl(), Refl(), "
     if p["early"]:
         steps.extend(["h.idle", "h.set"])
-        yes = "Inr(⟨Metrics::gcc_no(n, branch), Refl()⟩)"
-        no = "Inl(⟨Metrics::gcc_yes(n, branch), Refl()⟩)"
+        test = "c_test_eax(n)"
+        target = "edit.wake"
+        taken = "Inr(⟨r.flag.taken(branch), Refl()⟩)"
+        other = "Inl(⟨r.flag.skipped(branch), Refl()⟩)"
     else:
         steps.extend(["h.set", "h.idle"])
-        yes = "Inl(⟨Compare::equal(n, bv(0, 32), branch), Refl()⟩)"
-        no = "Inr(⟨Compare::unequal(n, bv(0, 32), branch), Refl()⟩)"
-    steps += [f"λ branch => {ready}{choice})" for choice in (yes, no)]
+        test = "c_compare_zero(n)"
+        target = "edit.skip"
+        taken = "Inl(⟨r.flag.zero(branch), Refl()⟩)"
+        other = "Inr(⟨r.flag.nonzero(branch), Refl()⟩)"
+    steps.append(f"Routine::Checkpoint::mk(Refl(), Tested::mk(Refl(), Refl(), h.up, Refl(), Refl(), {test}))")
+    arms = [f"λ branch => Chosen::mk(r.memory, r.sp, r.up, r.ticket, r.stable, {case})"
+            for case in (taken, other)]
     return f"""
-    theorem insert: edit.Runs(prefix, middle, features, lines) {{
-        λ own pc z program h => {{
+    theorem insert_path: Routine::Segment(lines, features, middle.lock.next, [{at}],
+        λ own pc z => Inserting(own, prefix, middle, edit, pc, z),
+        Routine::Checkpoint({at}, Tested(prefix, middle, edit)))
+    {{
+        λ own pc z h => {{
             let n := edit.count(prefix, middle, pc, z);
-            c_resume(own := own.using(features), base := pc, lines := lines, program, [edit.skip, edit.wake],
-                Chosen(prefix, middle, edit, pc, z), middle.lock.next, z, h.here,
-                λ us => {pair(steps)})
+            λ us => {pair(steps)}
         }}
+    }}
+
+    theorem branch_path: Routine::Next(lines, features, {at}, [edit.skip, edit.wake],
+        λ own pc z => Inserting(own, prefix, middle, edit, pc, z),
+        Tested(prefix, middle, edit), Chosen(prefix, middle, edit))
+    {{
+        λ own pc z w h r us => {front.via(target, pair(arms))}
+    }}
+
+    theorem insert: edit.Runs(prefix, middle, features, lines) {{
+        λ own pc z program h => Routine::across(insert_path, branch_path, own, pc, z, program, h.here, h)
     }}
 """
 

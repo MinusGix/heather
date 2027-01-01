@@ -74,8 +74,14 @@ def controls(folder, name, build, rows):
     return list(tests)
 
 
+def path_roots(name, rows):
+    roots = publish_links.path_roots(name, rows)
+    return roots + [f"C::Object::Submit::Observed::{name}::{side}::{step}_path"
+                    for side in rows for step in ("insert", "branch")]
+
+
 insert = PoolFunction("uv_queue_work", "post", post_inputs.collect, post_source.propose,
-                      asm, controls, binding="external", sites=sites)
+                      asm, controls, binding="external", sites=sites, path_roots=path_roots)
 
 
 if __name__ == "__main__":

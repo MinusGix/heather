@@ -14,10 +14,19 @@ import metrics_assembly
 from metrics_assembly import displacement
 import notify_assembly
 import owner_linked
+import return_assembly
 from owner_linked import pair, projection
 import queue_assembly as asm
 
 IMPORTS = """import examples::c::submit::front;
+import examples::c::submit::refusal;
+import examples::c::tactic::address_arg;
+import examples::c::tactic::immediate;
+import examples::c::tactic::site;
+import examples::c::tactic::stack_word;
+import examples::c::tactic::via;
+import x86::Thread::Asks;
+import x86::Thread::Program;
 import examples::c::metrics::epilogue;
 import examples::c::tactic::container;
 import examples::c::tactic::test;
@@ -65,9 +74,11 @@ def normalize(z):
                 f"RegMemImm::reg(Reg::low(Size::b64, {asm.operand(args)}))))")
     if op in {"pop", "ret"} or (op == "add" and args.endswith(",%rsp")):
         return metrics_assembly.normalize(z)
-    if op == "call":
-        d = int.from_bytes(bytes.fromhex(z["bytes"])[1:], "little", signed=True)
-        return f"Asm::call({displacement(d)})"
+    if op in {"call", "jmp"}:
+        raw = bytes.fromhex(z["bytes"])
+        require(raw[0] in ((0xeb, 0xe9) if op == "jmp" else (0xe8,)), "expected a direct branch")
+        d = int.from_bytes(raw[1:], "little", signed=True)
+        return f"Asm::{op}({displacement(d)})"
     if op == "lea" and "(%rip)" in args:
         return dequeue_assembly.normalize(z)
     if op == "incl":
@@ -76,7 +87,10 @@ def normalize(z):
     if args.count(",") == 1:
         src, dst = args.split(",")
         if op == "mov" and dst == "%eax" and src.startswith("$"):
-            return f"Asm::movImm(Size::b32, Gpr::rax, {int(src[1:], 0)})"
+            x = int(src[1:], 0)
+            require(0 <= x < 2**32, "expected a 32-bit immediate")
+            value = f"2^32 - {2**32 - x}" if x >= 2**31 else str(x)
+            return f"Asm::movImm(Size::b32, Gpr::rax, {value})"
         if op == "sub" and dst == "%rsp":
             return f"Asm::aluImm(AluOp::sub, Size::b64, Gpr::rsp, {int(src[1:], 0)})"
         if op in {"movl", "movq"} and src.startswith("$") and asm.operand(dst):
@@ -104,6 +118,7 @@ def parts(row):
     # Follow the rejection branch including any jump to a shared epilogue.
     here = row["targets"][0]
     tail = []
+    reject = here
     while True:
         require(here not in offsets, "unexpected loop in the error path")
         offsets.add(here)
@@ -116,7 +131,7 @@ def parts(row):
             raw = bytes.fromhex(instr["bytes"])
             here += int.from_bytes(raw[1:], "little", signed=True)
     require(all(normalize(z) for z in prefix + tail), "unsupported setup instruction")
-    return dict(call=prefix[-1], offsets=offsets, tail=tail, pushes=pushes, reserve=sum(amounts),
+    return dict(abi=row['abi'], call=prefix[-1], offsets=offsets, reject=reject, tail=tail, pushes=pushes, reserve=sum(amounts),
                 guard=patch[0], init=patch[1], win=win,
                 refs=[z for z in prefix if "(%rip)" in z["hint"]])
 
@@ -148,34 +163,42 @@ def descriptor(row, p):
 """
 
 
+def via(to, proof, back=False):
+    """Keep the target proof outside both arms and their accumulated permissions."""
+    check = "c_backward" if back else "c_forward"
+    return f"by c_via({to}, by {check}, {proof})"
+
+
+def redirects(body, proof):
+    """A branch into a shared epilogue or unlock block."""
+    for i in reversed(range(len(body) - 1)):
+        z = body[i]
+        if z["hint"].startswith("jmp"):
+            target = body[i + 1]["offset"]
+            proof = via(target, proof, target < end(z))
+    return proof
+
+
 def rejection(p):
-    """Read exactly the words that the actual epilogue pops."""
-    reg = {k: "Refl()" for k in owner_linked.nonvolatile("windows")}
-    proof, steps = [], []
-    if p["win"]:
-        proof.append("have h := a.home;")
-        at = "frame.sp(v)"
-        for z in p["tail"]:
-            if z["hint"].startswith("add"):
-                at += f" + bv({p['reserve']}, 64)"
-            if z["hint"].startswith("pop"):
-                r = z["hint"].split("%")[1]
-                proof.append(f"have pop_{r}: Work::Pop(own, prefix.early(v), {at}, v.gpr.{r}) := by c_pop(h);")
-                steps.append(f"pop_{r}.read")
-                reg[r] = f"pop_{r}.word"
-                at += " + bv(8, 64)"
-        proof.append(f"have target: Work::Pop(own, prefix.early(v), {at}, v.returnTo()) := by c_return(h);")
-        proof.append(f"have top: {at} = v.gpr.rsp := by c_address;")
-        saved = "Work::Restored::saved(" + ", ".join(reg[r] for r in owner_linked.nonvolatile("sysv")) + ")"
-        extra = f"Work::Restored::windows({reg['rdi']}, {reg['rsi']}, Refl())"
-        ret = f"HasReturned::mk(target.word, Work::Restored::plus(top), {saved}, Refl(), a.call.up)"
-        steps.extend(["target.read", "target.lands(a.call.lands)"])
-    else:
-        extra = "Refl()"
-        ret = "HasReturned::mk(Refl(), Refl(), Refl(), Refl(), a.call.up)"
-        steps.extend(["Rights::reading(_, 8, a.call.readable)", "a.call.lands"])
-    steps.append(f"Inl(Invalid::mk(c_zero(z), {ret}, {extra}, Refl(), Refl()))")
-    return proof, "λ z => " + pair(steps)
+    """Reuse the checked POP rule once there is a stack frame."""
+    if not p["win"]:
+        error = ("HasReturned::mk(Refl(), Refl(), Refl(), Refl(), a.call.up)")
+        invalid = f"Inl(Invalid::mk(c_zero(z), {error}, Refl(), by c_negative_int(22), Refl()))"
+        return "", "λ z => " + pair(["Rights::reading(_, 8, a.call.readable)", "a.call.lands", invalid])
+
+    tail = p["tail"]
+    require(tail[0]["hint"].startswith("mov"), "missing error code")
+    body = [z for z in tail[1:-1] if not z["hint"].startswith("jmp")]
+    proof, steps, done = return_assembly.pops(p, p["pushes"], body, "frame")
+    steps.append(f"Work::Status::mk({done}, by c_negative_int(4071))")
+    return f"""
+    theorem reject_path: prefix.error(lines, {p['reject']}) {{
+        λ own pc v z sp up h stay => {{
+            {proof}
+            λ us => {redirects(tail, pair(steps))}
+        }}
+    }}
+""", "λ z => Inl(Refused::mk(c_zero(z), Refl(), Refl(), Refl(), a.call.up, Refl()))"
 
 
 def path(p):
@@ -189,18 +212,34 @@ def path(p):
         if i == k:
             normal.append("w.read")
         normal.append("w.data." + "right." * i + "left")
-    normal.extend(["w.push", "w.lands", "Inr(Initializing::mk(nz, Returning::Enter::mk("
-                   "Refl(), Refl(), Refl(), a.call.up), Refl(), Refl(), Refl(), Refl()))"])
+    normal.append("Inr(Prepared::mk(nz, w, Refl(), Refl(), Refl(), a.call.up, "
+                  "by c_relative, by c_relative, Refl(), Refl()))")
     go = "λ nonzero => { have nz := c_nonzero(nonzero); have w := a.normal(nz); " + pair(normal) + " }"
-    lines = "\n            ".join(proof)
+    stops = "prefix.once.origin()"
+    ready = "Ready(own, prefix, v)"
+    run = "Prefix::through(b := prefix, code := lines, once_call, start_path)"
+    if p["win"]:
+        stops += f", {p['reject']}"
+        ready = f"CheckedGuard(own, prefix, {p['reject']}, v)"
+        run = (f"Prefix::split(b := prefix, code := lines, {p['reject']}, λ _ => Refl(), "
+               "once_call, start_path, reject_path)")
+    d = int.from_bytes(bytes.fromhex(p["call"]["bytes"])[1:], "little", signed=True)
+    branch = via(p["reject"], pair(before + [zero, go]))
+    check = "c_backward" if d < 0 else "c_forward"
     return f"""
+    theorem once_call: Reloc::Site(lines, prefix.once) {{
+        by c_site({displacement(d)}, by {check})
+    }}
+
+{proof}
+    theorem start_path: Routine::Entry(lines, [{stops}],
+        λ own v => Entry(own, prefix, v), λ own v => {ready})
+    {{
+        λ own v a us => {branch}
+    }}
+
     theorem run: prefix.Runs(lines) {{
-        λ own v program a => {{
-            {lines}
-            Program::run(own := own, base := v.rip, lines := lines, program, [prefix.once.delta],
-                Stop(prefix, v), 0, v, Linear::plus_zero(v.rip).symm,
-                λ us => {pair(before + [zero, go])})
-        }}
+        {run}
     }}
 """
 

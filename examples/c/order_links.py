@@ -110,7 +110,7 @@ def inputs(args):
             and report["pairs"].keys() == originals.keys(), "mismatched build receipts")
     return Revisions(submit_relink.ENTRY, "post", post_inputs.collect, asm.propose, asm,
                      controls, binding="external", sites=sites,
-                     links=args.links, groups=report["pairs"], objects=objects,
+                     path_roots=finish_links.path_roots, links=args.links, groups=report["pairs"], objects=objects,
                      clients=args.clients, source=args.source, stamp=stamp, before=before)
 
 
@@ -121,7 +121,8 @@ def main():
     cli.add_argument("links", type=Path, help="trusted submit_relink.py results")
     cli.add_argument("--out", type=Path, required=True)
     cli.add_argument("--controls", action="store_true")
-    cli.set_defaults(replay_paths=False)
+    cli.add_argument("--replay-paths", action="store_true",
+                     help="also replay each order's local machine paths in both kernels (needs proof_slice)")
     args = cli.parse_args()
     args.out = args.out.resolve()
     args.clients = args.clients.resolve()

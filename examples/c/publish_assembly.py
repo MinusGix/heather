@@ -10,7 +10,7 @@ from owner_linked import pair
 import queue_assembly as asm
 import submit_assembly as front
 
-IMPORTS = front.IMPORTS + """import examples::c::submit::publish;
+IMPORTS = front.IMPORTS + """import examples::c::submit::packed;
 import examples::c::tactic::resume;
 import x86::Syntax::Simd;
 import x86::Syntax::LaneSize;
@@ -73,16 +73,19 @@ def parts(row):
     require(len(refs) == 3, "expected two local functions and the lock")
     direct = not any(z["hint"].startswith("movq") for z in body)
     order = None
+    vector = None
     if direct:
         order, work, done = stores(body, first["win"])
         mutex = refs[-1]
         method = "immediate"
     else:
         done, work, mutex = refs
+        vector = body[-2]["offset"]
+        require(body[-2]["hint"].startswith("movups"), "expected a packed store before the lock")
         require(work["hint"].startswith("movq"), "missing function pointer load")
         owner = next(z for z in body if z["hint"].startswith("mov "))
         method = "before" if work["offset"] < owner["offset"] else "after"
-    return dict(first=first, work=work, done=done, mutex=mutex, method=method, order=order,
+    return dict(first=first, vector=vector, work=work, done=done, mutex=mutex, method=method, order=order,
                 offsets={z["offset"] for z in body}, call=body[-1])
 
 
@@ -120,20 +123,49 @@ def descriptor(row, p):
 """
 
 
-def path(p):
-    steps = {
-        "immediate": ["h.room." + x for x in p["order"] or ()],
-        "before": ["h.read", "h.room.owner", "h.room.both"],
-        "after": ["h.room.owner", "h.read", "h.room.both"],
-    }[p["method"]]
-    steps += ["Rights::writing(_, 8, h.next.slot)", "h.next.destination",
-              "Locking::mk(Returning::Enter::mk(Refl(), Refl(), Refl(), h.up), Refl(), Refl(), Refl())"]
+def packed(p):
+    at = p["vector"]
+    first = ["h.read", "h.room.owner"]
+    if p["method"] == "after":
+        first.reverse()
+    first.append("Routine::Checkpoint::mk(Refl(), Staged::mk(Refl(), Refl(), Refl(), Refl(), Refl(), "
+                 "Refl(), h.up, Refl(), Refl()))")
+    last = ["r.store(h)", "r.push(h)", "h.next.destination",
+            "Locking::mk(Returning::Enter::mk(Refl(), r.stack, r.bytes, r.up), r.first, r.ticket, r.stable)"]
     return f"""
+    theorem vector_path: Routine::Segment(lines, features, prefix.once.next, [{at}],
+        λ own pc z => Continue(own, prefix, middle, pc, z), Routine::Checkpoint({at}, Staged(prefix, middle)))
+    {{
+        λ own pc z h us => {pair(first)}
+    }}
+
+    theorem publish_path: Routine::Next(lines, features, {at}, [middle.lock.delta],
+        λ own pc z => Continue(own, prefix, middle, pc, z), Staged(prefix, middle), Locking(prefix, middle))
+    {{
+        λ own pc z w h r us => {front.via("middle.lock.delta", pair(last))}
+    }}
+
     theorem publish: middle.Runs(prefix, features, lines) {{
-        λ own pc z program h =>
-            c_resume(own := own.using(features), base := pc, lines := lines, program, [middle.lock.delta],
-                Locking(prefix, middle, pc, z), prefix.once.next, z, h.here,
-                λ us => {pair(steps)})
+        λ own pc z program h => Routine::across(vector_path, publish_path, own, pc, z, program, h.here, h)
+    }}
+"""
+
+
+def path(p):
+    if p["vector"] is not None:
+        return packed(p)
+    steps = ["h.room." + x for x in p["order"]]
+    steps += ["Rights::writing(_, 8, h.next.slot)", "h.next.destination",
+              "Locking::mk(Returning::Enter::mk(Refl(), Refl(), Refl(), h.up), by c_relative, Refl(), Refl())"]
+    return f"""
+    theorem publish_path: Routine::Segment(lines, features, prefix.once.next, [middle.lock.delta],
+        λ own pc z => Continue(own, prefix, middle, pc, z), Locking(prefix, middle))
+    {{
+        λ own pc z h us => {front.via("middle.lock.delta", pair(steps))}
+    }}
+
+    theorem publish: middle.Runs(prefix, features, lines) {{
+        λ own pc z program h => Routine::continue_at(publish_path, own, pc, z, program, h.here, h)
     }}
 """
 
