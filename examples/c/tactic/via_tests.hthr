@@ -1,0 +1,56 @@
+// A short branch can either go to the return or fall through
+// to a backward jump. Stop at both instruction boundaries.
+import self::via;
+import self::site;
+import std::data::list::list;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Program;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Routes {
+    fn lines → Code {
+        [AsmLine::mk(b"\x74\x02", Asm::jcc(Cond::equal, bv(2, 64))),
+            AsmLine::mk(b"\xeb\xfc", Asm::jmp(Asm::back(4))),
+            AsmLine::mk(b"\xc3", Asm::ret)]
+    }
+
+    fn Either(pc: Linear, w: View) → Sort {
+        (w.rip = pc + bv(4, 64)) ∨ (w.rip = pc + bv(0, 64))
+    }
+
+    theorem branches(own: Rights, v: View): Program::Paths(own, v.rip, lines, [4, 0], Either(v.rip), 0, v) {
+        λ _ => by c_via(4, by c_forward,
+            (λ _ => Inl(Refl()), λ _ => by c_via(0, by c_backward, Inr(Refl()))))
+    }
+
+    theorem run(own: Rights, v: View, p: Program(own, v.rip, lines)): Eventually(own, Either(v.rip), v) {
+        Program::follow(Path::Targets::supply, own := own, base := v.rip, lines := lines, p, [4, 0],
+            Either(v.rip), 0, v, Linear::plus_zero(v.rip).symm, branches(own, v))
+    }
+
+    fn code → Code {
+        [AsmLine::mk(b"\xe8\x04\x00\x00\x00", Asm::call(bv(4, 64)))]
+    }
+
+    theorem site(e: Reloc::Edge, at: e.next = 5, target: e.delta = 9): Reloc::Site(code, e) {
+        Reloc::at_call(code, e, code, bv(4, 64), { rw(Reloc::Edge::origin, at); Refl() },
+            { rw(code, Reloc::start_at, Reloc::Edge::origin, at); Refl() }, { rw(at, target); by c_forward })
+    }
+
+    theorem calling(
+        own: Rights, v: View, write: Need::Met(own, Need::writes(v.down(), 8)),
+        land: Need::Met(own, Need::lands(v.rip + bv(9, 64))),
+    ): Program::Paths(own, v.rip, code, [9],
+        λ w => (w.rip = v.rip + bv(9, 64)) ∧ (w.mem = v.mem.write(8, v.down(), v.rip + bv(5, 64))), 0, v)
+    {
+        λ _ => by c_via(9, by c_forward, (write, (land, ⟨Refl(), Refl()⟩)))
+    }
+
+    theorem known: Reloc::Site(code, Reloc::Edge::mk(5, 9, 9, 0, 0)) {
+        by c_site(bv(4, 64), by c_forward)
+    }
+}

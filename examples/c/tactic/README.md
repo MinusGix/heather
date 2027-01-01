@@ -242,6 +242,32 @@ ran out at 220 million steps. All seven examples replayed together in
 both kernels at 20 million steps per declaration, 321 entries and zero
 axioms.
 
+### Supply a branch destination once
+
+For `Program::Paths`, give [c_via](via.hthr) the byte offset, its
+proof and the rest of the path. This [branch](via_tests.hthr)
+jumps to byte four or continues to a jump back to byte zero.
+The postcondition distinguishes the two program counters.
+
+```heather
+λ _ => by c_via(4, by c_forward,
+    (λ _ => Inl(Refl()), λ _ => by c_via(0, by c_backward, Inr(Refl()))))
+```
+
+[Path::checked_step](../../../lib/x86/Thread/Asks.hthr) substitutes
+the proved destination into the ordinary instruction rule. Both
+branches still need proofs. Calls still need a writable return slot,
+the actual return PC and a right to land when the target is outside
+the code. `Program::follow(Path::Targets::supply, …)` runs this
+form with the same placement, feature and decoding requirements
+as [Program::run](../../../lib/x86/Thread/Program.hthr).
+
+When a block stops immediately **before** a direct call, use
+`by c_site(bv(4, 64), by c_forward)` for a displacement of four.
+[The rule](site.hthr) checks the instruction at the claimed offset,
+its length and its destination. Linking the call to a named symbol
+and proving a response are separate obligations.
+
 ### Read a negative integer in EAX
 
 The five bytes `b8 ea ff ff ff` set EAX to `0xffffffea`. When

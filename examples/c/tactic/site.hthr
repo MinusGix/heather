@@ -1,0 +1,46 @@
+// Identify a direct near CALL at a particular byte offset. The
+// instruction and successor come from the loaded code. Its target
+// is checked separately, so a large signed displacement does not
+// force reduction of the machine adder.
+export import examples::c::object::call_step;
+export import self::displacement;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+
+namespace C::Object::Reloc {
+    fn start_at(e: Edge, code: Code) → Option<(Flow × ℕ)> {
+        match code {
+            [] => None,
+            [l, .._] => Some((l.instr.flow(), e.origin() + l.size())),
+        }
+    }
+
+    theorem at_call(
+        lines: Code, e: Edge, code: Code, d: Bits(64),
+        tail: lines.from(e.origin()) = code,
+        h: start_at(e, code) = Some((Flow::call(d), e.next)),
+        target: Path::target(e.next, d) = e.delta,
+    ): Site(lines, e) {
+        match code {
+            [] => Option::none_ne_some(h),
+            [l, ..rest] => {
+                have eq := Option::some_inj(h);
+                Site::mk(l, rest, d, tail, cong_fn(λ (p: Flow × ℕ) => p.fst, eq),
+                    cong_fn(λ (p: Flow × ℕ) => p.snd, eq), target)
+            },
+        }
+    }
+}
+
+theorem c_site(
+    { lines: Code }, { e: C::Object::Reloc::Edge }, d: Bits(64),
+    target: Path::target(e.next, d) = e.delta,
+    at: OrSay(C::Object::Reloc::start_at(e, lines.from(e.origin())) = Some((Flow::call(d), e.next)),
+        "wrong call site or displacement") := by compute,
+): C::Object::Reloc::Site(lines, e) {
+    C::Object::Reloc::at_call(lines, e, _, d, Refl(), at, target)
+}

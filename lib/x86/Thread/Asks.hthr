@@ -73,7 +73,19 @@ namespace Path {
         AskOn(own, stops, Q, More, rev_acc(landing(base + bv(to, 64), code.from(to)), due), to, code.from(to), s.at(base + bv(to, 64)))
     }
 
-    fn AskStep(
+    // A program author can let reduction compute the target, or
+    // supply it with a proof. The latter keeps the word addition
+    // out of the state used to check the rest of the path.
+    inductive Targets {
+        evaluate,
+        supply,
+    }
+
+    fn Via(end: ℕ, by': Bits(64), K: ℕ → Sort) → Sort {
+        Sigma(λ (to: ℕ) => (target(end, by') = to) × K(to))
+    }
+
+    fn StepAt(
         own: Rights,
         code: Code,
         stops: List<ℕ>,
@@ -86,25 +98,75 @@ namespace Path {
         end: ℕ,
         rest: Code,
         s: State,
+        to': ℕ,
     ) → Sort {
         match f {
             on => match r {
                 Result::mk(_, s, ns) =>
                     AskOn(own, stops, Q, More, rev_acc(ns, due), end, rest, s.at(base + bv(end, 64))),
             },
-            to(by') => AskJump(own, code, stops, base, Q, More, due, target(end, by'), s),
-            when(cond, by') => match s {
+            to(_) => AskJump(own, code, stops, base, Q, More, due, to', s),
+            when(cond, _) => match s {
                 State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept) =>
-                    Due(own, due, Sigma(λ (taken: Cond::holds(flags, cond) → AskJump(own, code, stops, base, Q, More, [], target(end, by'), State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept))) => Cond::holds(flags, cond) = false → AskOn(own, stops, Q, More, [], end, rest, State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, base + bv(end, 64), mem, vec, kept)))),
+                    Due(own, due, Sigma(λ (taken: Cond::holds(flags, cond) → AskJump(own, code, stops, base, Q, More, [], to', State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept))) => Cond::holds(flags, cond) = false → AskOn(own, stops, Q, More, [], end, rest, State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, base + bv(end, 64), mem, vec, kept)))),
             },
-            call(by') => match Eager::push(Size::b64, base + bv(end, 64))(s) {
+            call(_) => match Eager::push(Size::b64, base + bv(end, 64))(s) {
                 Result::mk(_, s, ns) =>
-                    AskJump(own, code, stops, base, Q, More, rev_acc(ns, due), target(end, by'), s),
+                    AskJump(own, code, stops, base, Q, More, rev_acc(ns, due), to', s),
             },
             away => match r {
                 Result::mk(_, s, ns) => Due(own, rev_acc(ns, due), Q(s.view())),
             },
         }
+    }
+
+    fn Destination(how: Targets, end: ℕ, by': Bits(64), K: ℕ → Sort) → Sort {
+        match how {
+            evaluate => K(target(end, by')),
+            supply => Via(end, by', K),
+        }
+    }
+
+    fn StepBy(
+        how: Targets,
+        own: Rights,
+        code: Code,
+        stops: List<ℕ>,
+        base: Linear,
+        Q: Views,
+        M: More,
+        f: Flow,
+        r: Result<Unit>,
+        due: List<Need>,
+        end: ℕ,
+        rest: Code,
+        s: State,
+    ) → Sort {
+        let K := λ (to': ℕ) => StepAt(own, code, stops, base, Q, M, f, r, due, end, rest, s, to');
+        match f {
+            to(d) => Destination(how, end, d, K),
+            when(_, d) => Destination(how, end, d, K),
+            call(d) => Destination(how, end, d, K),
+            // Neither straight-line nor indirect control uses an offset.
+            _ => K(0),
+        }
+    }
+
+    fn AskStep(
+        own: Rights,
+        code: Code,
+        stops: List<ℕ>,
+        base: Linear,
+        Q: Views,
+        M: More,
+        f: Flow,
+        r: Result<Unit>,
+        due: List<Need>,
+        end: ℕ,
+        rest: Code,
+        s: State,
+    ) → Sort {
+        StepBy(Targets::evaluate, own, code, stops, base, Q, M, f, r, due, end, rest, s)
     }
 
     // What to show from the place `at` bytes in, at state `s`. `due` is what the instructions before that
@@ -115,7 +177,8 @@ namespace Path {
     // again for every need, because a proof of a pair has the type of its second part in it.
     //
     // The instruction with `k` more to come takes what it leaves undefined from `us(k)`.
-    fn Asks(
+    fn AsksBy(
+        how: Targets,
         own: Rights,
         code: Code,
         stops: List<ℕ>,
@@ -133,9 +196,25 @@ namespace Path {
             fuel + 1 => match rest {
                 [] => Due(own, due, Q(s.view())),
                 [l, ..rest] =>
-                    AskStep(own, code, stops, base, Q, λ due at rest s => Asks(own, code, stops, base, Q, fuel, us, due, at, rest, s), l.instr.flow(), Eager::next(us(fuel), l.instr, l.size())(s), due, at + l.size(), rest, s),
+                    StepBy(how, own, code, stops, base, Q, λ due at rest s => AsksBy(how, own, code, stops, base, Q, fuel, us, due, at, rest, s), l.instr.flow(), Eager::next(us(fuel), l.instr, l.size())(s), due, at + l.size(), rest, s),
             },
         }
+    }
+
+    fn Asks(
+        own: Rights,
+        code: Code,
+        stops: List<ℕ>,
+        base: Linear,
+        Q: Views,
+        fuel: ℕ,
+        us: ℕ → Undefined,
+        due: List<Need>,
+        at: ℕ,
+        rest: Code,
+        s: State,
+    ) → Sort {
+        AsksBy(Targets::evaluate, own, code, stops, base, Q, fuel, us, due, at, rest, s)
     }
 
     theorem needing(
@@ -264,12 +343,36 @@ namespace Path {
         }
     }
 
+    theorem destination(
+        how: Targets, end: ℕ, by': Bits(64), K: ℕ → Sort,
+        h: Destination(how, end, by', K),
+    ): K(target(end, by')) {
+        match how {
+            evaluate => h,
+            supply => eq_subst_r(K, h.snd.fst, h.snd.snd),
+        }
+    }
+
+    theorem checked_step(
+        how: Targets, own: Rights, code: Code, stops: List<ℕ>, base: Linear, Q: Views, M: More, f: Flow,
+        r: Result<Unit>, due: List<Need>, end: ℕ, rest: Code, s: State,
+        h: StepBy(how, own, code, stops, base, Q, M, f, r, due, end, rest, s),
+    ): AskStep(own, code, stops, base, Q, M, f, r, due, end, rest, s) {
+        let K := λ (f: Flow, to': ℕ) => StepAt(own, code, stops, base, Q, M, f, r, due, end, rest, s, to');
+        match f {
+            to(d) => destination(how, end, d, K(Flow::to(d)), h),
+            when(c, d) => destination(how, end, d, K(Flow::when(c, d)), h),
+            call(d) => destination(how, end, d, K(Flow::call(d)), h),
+            _ => h,
+        }
+    }
+
     // What the author shows is what the path needs. The path counts its instructions from the front.
-    theorem asks'(
-        own: Rights, code: Code, stops: List<ℕ>, base: Linear, Q: Views, fuel: ℕ, us, vs: ℕ → Undefined,
+    theorem asks_by'(
+        how: Targets, own: Rights, code: Code, stops: List<ℕ>, base: Linear, Q: Views, fuel: ℕ, us, vs: ℕ → Undefined,
         alike: (j, k: ℕ) → Succ(j + k) = fuel → us(j) = vs(k),
         due: List<Need>, at: ℕ, rest: Code, s: State,
-        h: Asks(own, code, stops, base, Q, fuel, vs, due, at, rest, s),
+        h: AsksBy(how, own, code, stops, base, Q, fuel, vs, due, at, rest, s),
     ): Due(own, due, Leads(own, code, stops, base, Q, fuel, us, at, rest, s.view())) {
         match fuel {
             0 => h,
@@ -278,18 +381,38 @@ namespace Path {
                 [l, ..rest] => {
                     let us': ℕ → Undefined := λ k => us(Succ(k));
                     let M :=
-                        λ (due: List<Need>, at: ℕ, rest: Code, s: State) => Asks(own, code, stops, base, Q, fuel, vs, due, at, rest, s);
+                        λ (due: List<Need>, at: ℕ, rest: Code, s: State) => AsksBy(how, own, code, stops, base, Q, fuel, vs, due, at, rest, s);
                     let M' :=
                         λ (at: ℕ, rest: Code, v: View) => Leads(own, code, stops, base, Q, fuel, us', at, rest, v);
                     have more: (due: List<Need>, at: ℕ, rest: Code, s: State) → M(due, at, rest, s) → Due(own, due, M'(at, rest, s.view())) :=
-                        λ due at rest s h => asks'(own, code, stops, base, Q, fuel, us', vs, λ j k e => alike(Succ(j), k, cong_fn(λ (x: ℕ) => Succ(x), e)), due, at, rest, s, h);
+                        λ due at rest s h => asks_by'(how, own, code, stops, base, Q, fuel, us', vs, λ j k e => alike(Succ(j), k, cong_fn(λ (x: ℕ) => Succ(x), e)), due, at, rest, s, h);
                     let n := l.size();
+                    have one :=
+                        checked_step(how, own, code, stops, base, Q, M, l.instr.flow(), Eager::next(vs(fuel), l.instr, n)(s), due, at + n, rest, s, h);
                     have step: Due(own, due, Step(own, code, stops, base, Q, M', l.instr.flow(), Act::next(vs(fuel), l.instr, n)(s.view()), at + n, rest, s.view())) :=
-                        eq_subst_r(λ (o: Outcome<Unit>) => Due(own, due, Step(own, code, stops, base, Q, M', l.instr.flow(), o, at + n, rest, s.view())), Mirrors::next(vs(fuel), l.instr, n).at(s), ask_step(own, code, stops, base, Q, M, M', more, l.instr.flow(), Eager::next(vs(fuel), l.instr, n)(s), due, at + n, rest, s, h));
+                        eq_subst_r(λ (o: Outcome<Unit>) => Due(own, due, Step(own, code, stops, base, Q, M', l.instr.flow(), o, at + n, rest, s.view())), Mirrors::next(vs(fuel), l.instr, n).at(s), ask_step(own, code, stops, base, Q, M, M', more, l.instr.flow(), Eager::next(vs(fuel), l.instr, n)(s), due, at + n, rest, s, one));
                     eq_subst_r(λ (u: Undefined) => Due(own, due, Step(own, code, stops, base, Q, M', l.instr.flow(), Act::next(u, l.instr, n)(s.view()), at + n, rest, s.view())), alike(0, fuel, Refl()), step)
                 },
             },
         }
+    }
+
+    theorem asks_by(
+        how: Targets, own: Rights, code: Code, stops: List<ℕ>, base: Linear, Q: Views, fuel: ℕ, at: ℕ, rest: Code,
+        s: State,
+        h: (us: ℕ → Undefined) → AsksBy(how, own, code, stops, base, Q, fuel, us, [], at, rest, s),
+        us: ℕ → Undefined,
+    ): Leads(own, code, stops, base, Q, fuel, us, at, rest, s.view()) {
+        asks_by'(how, own, code, stops, base, Q, fuel, us, λ k => us(fuel - Succ(k)), λ j k e => cong_fn(us, from_the_end(j, k, fuel, e)), [], at, rest, s, h(λ k => us(fuel - Succ(k))))
+    }
+
+    theorem asks'(
+        own: Rights, code: Code, stops: List<ℕ>, base: Linear, Q: Views, fuel: ℕ, us, vs: ℕ → Undefined,
+        alike: (j, k: ℕ) → Succ(j + k) = fuel → us(j) = vs(k),
+        due: List<Need>, at: ℕ, rest: Code, s: State,
+        h: Asks(own, code, stops, base, Q, fuel, vs, due, at, rest, s),
+    ): Due(own, due, Leads(own, code, stops, base, Q, fuel, us, at, rest, s.view())) {
+        asks_by'(Targets::evaluate, own, code, stops, base, Q, fuel, us, vs, alike, due, at, rest, s, h)
     }
 
     theorem asks(
@@ -297,6 +420,6 @@ namespace Path {
         h: (us: ℕ → Undefined) → Asks(own, code, stops, base, Q, fuel, us, [], at, rest, s),
         us: ℕ → Undefined,
     ): Leads(own, code, stops, base, Q, fuel, us, at, rest, s.view()) {
-        asks'(own, code, stops, base, Q, fuel, us, λ k => us(fuel - Succ(k)), λ j k e => cong_fn(us, from_the_end(j, k, fuel, e)), [], at, rest, s, h(λ k => us(fuel - Succ(k))))
+        asks_by(Targets::evaluate, own, code, stops, base, Q, fuel, at, rest, s, h, us)
     }
 }

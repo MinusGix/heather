@@ -1,0 +1,13 @@
+// Supply a byte offset at a direct jump, branch or call. Only
+// proving its machine value lets the rest of the path use it.
+export import self::displacement;
+import x86::Thread::Asks;
+import x86::Thread::Path;
+
+theorem c_via(
+    { end: ℕ }, { by': Bits(64) }, { K: ℕ → Sort }, to: ℕ,
+    checked: Path::target(end, by') = to,
+    rest: K(to),
+): Path::Via(end, by', K) {
+    (to, (checked, rest))
+}

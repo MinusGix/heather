@@ -120,9 +120,42 @@ record Program(own: Rights, base: Linear, lines: Code) {
 }
 
 namespace Program {
+    // Proof obligations from byte offset `k`. Both choices of target
+    // proof use the same execution theorem below.
+    fn LeadsBy(
+        how: Path::Targets,
+        own: Rights,
+        base: Linear,
+        lines: Code,
+        stops: List<ℕ>,
+        Q: Views,
+        k: ℕ,
+        v: View,
+    ) → Sort {
+        (us: ℕ → Undefined) → Path::AsksBy(how, own, lines, stops, base, Q, lines.length(), us, [], k, lines.from(k), State::of(v))
+    }
+
     // What to show to get from the place `k` bytes in to `Q`, stopping at each place in `stops`.
     fn Leads(own: Rights, base: Linear, lines: Code, stops: List<ℕ>, Q: Views, k: ℕ, v: View) → Sort {
-        (us: ℕ → Undefined) → Path::Asks(own, lines, stops, base, Q, lines.length(), us, [], k, lines.from(k), State::of(v))
+        LeadsBy(Path::Targets::evaluate, own, base, lines, stops, Q, k, v)
+    }
+
+    // Each direct jump, conditional branch and call also asks for
+    // a destination and a proof of its value, before the path splits.
+    fn Paths(own: Rights, base: Linear, lines: Code, stops: List<ℕ>, Q: Views, k: ℕ, v: View) → Sort {
+        LeadsBy(Path::Targets::supply, own, base, lines, stops, Q, k, v)
+    }
+
+    theorem follow(
+        how: Path::Targets, { own: Rights }, { base: Linear }, { lines: Code },
+        p: Program(own, base, lines),
+        stops: List<ℕ>, Q: Views, k: ℕ, v: View,
+        here: v.rip = base + bv(k, 64),
+        h: LeadsBy(how, own, base, lines, stops, Q, k, v),
+    ): Eventually(own, Q, v) {
+        let whole: Code::Set(own, base, 0, lines) :=
+            Code::Set::mk(p.right, eq_subst_r(λ (a: Linear) => Code::Placed(own, a, lines), Linear::plus_zero(base), p.placed));
+        Path::leads(own, p.sound, base, lines, whole, stops, Q, lines.length(), k, lines.from(k), v, here, Code::Set::mk(Code::right_from(own.features, lines, k, p.right), Code::placed_from(own, base, lines, k, p.placed)), λ us => eq_subst_r(λ (v: View) => Path::Leads(own, lines, stops, base, Q, lines.length(), us, k, lines.from(k), v), State::view_of(v), Path::asks_by(how, own, lines, stops, base, Q, lines.length(), k, lines.from(k), State::of(v), h, us)))
     }
 
     theorem run(
@@ -132,9 +165,7 @@ namespace Program {
         here: v.rip = base + bv(k, 64),
         h: Leads(own, base, lines, stops, Q, k, v),
     ): Eventually(own, Q, v) {
-        let whole: Code::Set(own, base, 0, lines) :=
-            Code::Set::mk(p.right, eq_subst_r(λ (a: Linear) => Code::Placed(own, a, lines), Linear::plus_zero(base), p.placed));
-        Path::leads(own, p.sound, base, lines, whole, stops, Q, lines.length(), k, lines.from(k), v, here, Code::Set::mk(Code::right_from(own.features, lines, k, p.right), Code::placed_from(own, base, lines, k, p.placed)), λ us => eq_subst_r(λ (v: View) => Path::Leads(own, lines, stops, base, Q, lines.length(), us, k, lines.from(k), v), State::view_of(v), Path::asks(own, lines, stops, base, Q, lines.length(), k, lines.from(k), State::of(v), h, us)))
+        follow(Path::Targets::evaluate, own := own, base := base, lines := lines, p, stops, Q, k, v, here, h)
     }
 }
 

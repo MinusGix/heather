@@ -1432,6 +1432,44 @@ namespace C::Tactic::Refuse {
 """
 
 
+ROUTES = """import examples::c::tactic::via_tests;
+import examples::c::tactic::via;
+import examples::c::tactic::site;
+import std::data::list::list;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Path;
+import x86::Thread::Program;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Routes {
+    theorem wrong_jump(own: Rights, v: View):
+        Program::Paths(own, v.rip, lines, [2, 0], λ _ => Unit, 0, v)
+    {
+        λ _ => by c_via(2, by c_forward, (λ _ => Triv, λ _ => Triv))
+    }
+    theorem missing_right(own: Rights, v: View, write: Need::Met(own, Need::writes(v.down(), 8))):
+        Program::Paths(own, v.rip, code, [9], λ _ => Unit, 0, v)
+    {
+        λ _ => by c_via(9, by c_forward, (write, Triv))
+    }
+    theorem wrong_op: Reloc::Site(lines, Reloc::Edge::mk(5, 9, 9, 0, 0)) {
+        by c_site(bv(4, 64), by c_forward)
+    }
+    theorem shifted: Reloc::Site(code, Reloc::Edge::mk(6, 10, 10, 0, 0)) {
+        by c_site(bv(4, 64), by c_forward)
+    }
+    theorem changed: Reloc::Site(code, Reloc::Edge::mk(5, 10, 10, 0, 0)) {
+        by c_site(bv(5, 64), by c_forward)
+    }
+    theorem destination: Reloc::Site(code, Reloc::Edge::mk(5, 10, 10, 0, 0)) {
+        by c_site(bv(4, 64), by c_forward)
+    }
+}
+"""
+
+
 def shifted_pops(tmp):
     # One new error per declaration. All goals refer to the real frame
     # examples, each at the wrong offset or for the wrong register.
@@ -1473,6 +1511,7 @@ def exercise(tmp):
                       "import examples::c::tactic::store_tests;\n"
                       "import examples::c::tactic::displacement_tests;\n"
                       "import examples::c::tactic::immediate_tests;\n"
+                      "import examples::c::tactic::via_tests;\n"
                       "import examples::c::tactic::stack_word_tests;\n"
                       "import examples::c::writes::alias;\n"
                       "import examples::c::writes::change;\n"
@@ -1698,6 +1737,14 @@ def exercise(tmp):
         if hint not in msg:
             raise ValueError(msg)
     count += len(branches)
+    routes = re.findall(r"theorem (\w+)[(:]", ROUTES)
+    errors = refuses(tmp / "bad_routes.hthr", ROUTES, routes, "lands(v.rip + bv(9, 64))", marker="c_site")
+    hints = (["wrong forward destination", "type mismatch"] + ["wrong call site or displacement"] * 3
+             + ["wrong forward destination"])
+    for msg, hint in zip(errors, hints, strict=True):
+        if hint not in msg:
+            raise ValueError(msg)
+    count += len(routes)
     count += shifted_pops(tmp)
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 
