@@ -859,10 +859,72 @@ namespace C::Store::RefuseTarget(
 }"""
 
 
+PROTOCOL = """import examples::c::threadpool::broken;
+import examples::c::tactic::prepend;
+import std::data::list::list;
+import std::core::bool;
+import std::core::result;
+import std::core::logic;
+
+namespace C::Source::Worker::Monitor {
+    theorem short: worker.Safe(operations.logical(), contract, flags(Held::neither),
+        Control::Post::procedure(holds(Held::neither)))
+    {
+        by c_protocol(transitions, Refl(), [global])
+    }
+
+    theorem long: worker.Safe(operations.logical(), contract, flags(Held::neither),
+        Control::Post::procedure(holds(Held::neither)))
+    {
+        by c_protocol(transitions, Refl(), [global, global, global])
+    }
+
+    theorem inner: worker.Safe(operations.logical(), contract, flags(Held::neither),
+        Control::Post::procedure(holds(Held::neither)))
+    {
+        by c_protocol(transitions, Refl(), [global, local])
+    }
+
+    theorem outer: worker.Safe(operations.logical(), contract, flags(Held::neither),
+        Control::Post::procedure(holds(Held::neither)))
+    {
+        by c_protocol(transitions, Refl(), [Held::neither, global])
+    }
+
+    theorem wrong_return: worker.Safe(operations.logical(), contract, flags(Held::neither),
+        Control::Post::procedure(holds(local)))
+    {
+        by c_protocol(transitions, Refl(), [global, global])
+    }
+
+    theorem wrong_lock: act(Action::unlock(Mutex::loop)).Safe(operations.logical(), contract,
+        flags(global), Control::Post::procedure(holds(Held::neither)))
+    {
+        by c_protocol(transitions, Refl(), [])
+    }
+
+    theorem omit(tr: Path, h: IsTrace(events, Ret(Ok(Control::Exit::normal(flags(global)))), tr)):
+        IsTrace(events, Vis(Event::perform(Action::work, flags(global)),
+            λ _ => Ret(Ok(Control::Exit::normal(flags(global))))), tr)
+    {
+        by c_prepend(h)
+    }
+
+    theorem change(tr: Path, h: IsTrace(events, Ret(Ok(Control::Exit::normal(flags(global)))), tr)):
+        IsTrace(events, Vis(Event::perform(Action::lock(Mutex::pool), flags(Held::neither)),
+            λ _ => Ret(Ok(Control::Exit::normal(flags(global))))), perform(Action::lock(Mutex::loop), Held::neither, tr))
+    {
+        by c_prepend(h)
+    }
+}"""
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("import examples::c::queue::insert;\n"
                       "import examples::c::post::loads;\n"
+                      "import examples::c::threadpool::broken;\n"
+                      "import examples::c::threadpool::guards;\n"
                       "import examples::c::control::sequels;\n"
                       "import examples::c::control::universal;\n"
                       + "".join(f"import examples::c::writes::{name};\n"
@@ -949,6 +1011,13 @@ def exercise(tmp):
     errors = refuses(tmp / "bad_safe.hthr", SAFE, safe, "supply one invariant per loop", marker="c_safe")
     if not all("supply one invariant" in error for error in errors[:2]) or errors[2:] != ["type mismatch"] * 4:
         raise ValueError(errors)
+    protocol = re.findall(r"theorem (\w+)[(:]", PROTOCOL)
+    errors = refuses(tmp / "bad_protocol.hthr", PROTOCOL, protocol, "supply one state per loop",
+                     "a path violates the protocol", marker="there is no instance")
+    wanted = ["supply one state per loop"] * 2 + ["a path violates the protocol"] * 4 + ["there is no instance"] * 2
+    for msg, hint in zip(errors, wanted, strict=True):
+        if hint not in msg:
+            raise ValueError(msg)
     schedule = re.findall(r"theorem (\w+):", LINK_FRAMES)
     errors = refuses(tmp / "bad_frames.hthr", LINK_FRAMES, schedule, marker="required link stores")
     for msg, hint in zip(errors, ("required link stores", "required link stores", "outside the proven"), strict=True):
@@ -962,7 +1031,8 @@ def exercise(tmp):
     for msg, hint in zip(errors, hints, strict=True):
         if hint not in msg:
             raise ValueError(msg)
-    count = sum(map(len, (entries, schedule, interact, iterate, then, safe, keep, outputs, activation, projection, across,
+    count = sum(map(len, (entries, schedule, interact, iterate, then, safe, protocol, keep, outputs,
+                          activation, projection, across,
                           assignments, traces, spans,
                           restored, updates, names, more, answers, fields)))
     print(f"Rejected {count} false or unsupported proofs", flush=True)
