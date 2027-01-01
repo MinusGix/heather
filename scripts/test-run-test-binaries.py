@@ -8,6 +8,7 @@ import io
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -57,6 +58,26 @@ class Runner(unittest.TestCase):
         for script in ("kill -9 $$", "exit 0", PASS + "; exit 101"):
             states, code, _ = run(dict(a=script, b=FAIL))
             self.assertEqual((states["a"], code), ("INCOMPLETE", 102), script)
+
+    def test_interrupted_runner_after_a_failure_leaves_the_suite_incomplete(self):
+        # Exercise the real summary and sentinel with a stand-in for the
+        # runner. The first binary completed, but the next one may not have.
+        with tempfile.TemporaryDirectory() as d:
+            scripts = Path(d, "scripts")
+            scripts.mkdir()
+            (scripts / "test").symlink_to(HERE / "test")
+            report = scripts / "master-status"
+            report.write_text("#!/bin/sh\nexit 0\n")
+            report.chmod(0o755)
+            stand_in = scripts / "run-test-binaries"
+            for status, state in ((101, "red"), (102, "incomplete"), (137, "incomplete"), (143, "incomplete")):
+                with self.subTest(status=status):
+                    stand_in.write_text("#!/bin/sh\ncase $* in *--build) exit 0;; esac\n"
+                                        f"({FAIL})\nexit {status}\n")
+                    stand_in.chmod(0o755)
+                    result = subprocess.run([scripts / "test", "--part", "rest"], capture_output=True, text=True)
+                    self.assertEqual(result.returncode, status, result.stderr)
+                    self.assertEqual(sentinel.read_suite(status, result.stdout)["state"], state, result.stdout)
 
     def test_output_stays_together(self):
         text = run(dict(a="echo a1; sleep 0.3; echo a2;" + PASS, b="echo b1; sleep 0.3; echo b2;" + PASS))[2]
