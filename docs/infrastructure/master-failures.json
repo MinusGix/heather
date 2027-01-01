@@ -64,5 +64,11 @@
     "date": "2027-01-01T12:08:58Z",
     "failed": 1,
     "summary": "scripts/capped target/release/heather check --root lib on the 64-arm extension of elab/decreases wf recursion failed in a clean checkout (1 of 1). The last call reached the omega limit. See repeated-decrease-below-guards."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T12:48:56Z",
+    "failed": 1,
+    "summary": "scripts/capped target/release/heather check --root lib on the three cases in nested-guard-proof-in-decrease failed for 1 of 3 in a clean checkout. Only the inner test that needed the outer proof failed."
   }
 ]
