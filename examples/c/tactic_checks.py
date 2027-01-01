@@ -4,6 +4,7 @@ import re
 import tempfile
 from pathlib import Path
 
+import assignment_checks
 from field_checks import refuses
 from k1 import ROOT, check
 import spelling
@@ -1602,6 +1603,7 @@ def exercise(tmp):
                           start, bounds, enclosing, adjacent, blocks, keep, outputs, activation, depth, projection, across,
                           assignments, traces, spans, regions,
                           restored, updates, names, more, answers, fields)))
+    count += assignment_checks.exercise(tmp)
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 
 

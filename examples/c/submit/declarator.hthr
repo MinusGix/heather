@@ -1,0 +1,63 @@
+// A named function pointer and its own parameter scope. The two
+// callback types differ by the presence of an int status argument.
+export import self::program;
+export import examples::c::writes::call_next;
+import examples::c::strings::header;
+import std::core::bool;
+import std::data::list::list;
+
+namespace C::Source::Submit::Enqueue {
+    theorem after(
+        xs: List<Text>, { x: Text }, { more: List<Text> },
+        ok: Init::Phrase::allowed(x),
+    ): Strings::match_words(xs).then(name(standard)).Reads(xs ++ [x], x, more) {
+        Parser::then_reads(u := xs, v := [x], Init::Phrase::words(_, _), Init::Phrase::named(ok))
+    }
+
+    fn head(id, arg: Text) → List<Text> {
+        [b",", b"void", b"(", b"*", id, b")", b"(", b"struct", b"uv__work", b"*", arg]
+    }
+
+    fn work(id, arg: Text) → List<Text> { head(id, arg) ++ [b")"] }
+
+    fn done(id, arg, status: Text) → List<Text> { head(id, arg) ++ [b",", b"int", status, b")"] }
+
+    theorem working(
+        { id, arg: Text }, { more: List<Text> },
+        first: Init::Phrase::allowed(id), second: Init::Phrase::allowed(arg),
+    ): callback(false).Reads(work(id, arg), id, more) {
+        Parser::bind_reads(u := [b",", b"void", b"(", b"*", id],
+            v := [b")", b"(", b"struct", b"uv__work", b"*", arg, b")"], a := id,
+            after([b",", b"void", b"(", b"*"], first),
+            Parser::bind_reads(u := [b")", b"(", b"struct", b"uv__work", b"*", arg], v := [b")"], a := arg,
+                after([b")", b"(", b"struct", b"uv__work", b"*"], second),
+                Parser::bind_reads(u := [], v := [b")"], a := Triv, Parser::pure_reads,
+                    Parser::then_reads(u := [b")"], v := [], Parser::exact_reads, Parser::pure_reads))))
+    }
+
+    theorem when_false<A>(
+        { b: Bool }, { yes, no: Parser<Text, A> }, { word, more: List<Text> }, { value: A },
+        test: b = false,
+        reads: no.Reads(word, value, more),
+    ): (if b { yes } else { no }).Reads(word, value, more) {
+        rw(test);
+        reads
+    }
+
+    theorem completed(
+        { id, arg, status: Text }, { more: List<Text> },
+        first: Init::Phrase::allowed(id), second: Init::Phrase::allowed(arg), last: Init::Phrase::allowed(status),
+        unique: (arg == status: Bool) = false,
+    ): callback(true).Reads(done(id, arg, status), id, more) {
+        Parser::bind_reads(u := [b",", b"void", b"(", b"*", id],
+            v := [b")", b"(", b"struct", b"uv__work", b"*", arg, b",", b"int", status, b")"], a := id,
+            after([b",", b"void", b"(", b"*"], first),
+            Parser::bind_reads(u := [b")", b"(", b"struct", b"uv__work", b"*", arg],
+                v := [b",", b"int", status, b")"], a := arg,
+                after([b")", b"(", b"struct", b"uv__work", b"*"], second),
+                Parser::bind_reads(u := [b",", b"int", status], v := [b")"], a := Triv,
+                    Parser::bind_reads(u := [b",", b"int", status], v := [], a := status,
+                        after([b",", b"int"], last), when_false(unique, Parser::pure_reads)),
+                    Parser::then_reads(u := [b")"], v := [], Parser::exact_reads, Parser::pure_reads))))
+    }
+}

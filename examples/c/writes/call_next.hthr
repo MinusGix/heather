@@ -1,0 +1,30 @@
+// A function call begins with the same name as a possible
+// assignment. Show where the original parser has to backtrack.
+export import self::program;
+import std::core::bool;
+import std::data::list::list;
+import std::data::list::mem;
+
+namespace C::Source::Init::Phrase {
+    theorem call_next(
+        { id: Text }, { more: List<Text> },
+        yes: allowed(id),
+    ): statement.attempt().Refuses([id, b"(", ..more]) {
+        let take := grouped(name(standard)).or(name(standard));
+        have first: take.Reads([id], id, [b"(", ..more]) := Parser::or_second(plain(yes), named(yes));
+        have no: symbol(b"->").Refuses([b"(", ..more]) := Parser::exact_refuses(λ h => impossible_ft(h));
+        have miss: take.before(symbol(b"->")).Misses([id, b"(", ..more]) :=
+            Parser::miss_after(u := [id], a := id, first, Parser::bind_misses(Parser::misses(no)));
+        Parser::retry(Parser::bind_misses(Parser::bind_misses(miss)))
+    }
+
+    theorem until(
+        xs: List<Line>, { id: Text }, { more: List<Text> },
+        good: valid(xs), yes: allowed(id),
+    ): block.Reads(text(xs), statements(xs), [id, b"(", ..more]) {
+        match xs {
+            [] => impossible_ft(good),
+            [l, ..ls] => lines(l, ls, good, call_next(yes)),
+        }
+    }
+}

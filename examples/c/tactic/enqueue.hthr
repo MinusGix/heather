@@ -1,0 +1,23 @@
+// A whole-function check. Require the supplied source split to
+// match both function-pointer declarators, both calls and the stores.
+export import self::scan;
+export import examples::c::submit::enqueue_proof;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_enqueue(
+    { src: C::Source::Text }, { tokens: List<C::Source::Text> }, { code: C::Source::Submit::Code },
+    p: C::Source::Submit::Enqueue::Parameters, xs: List<C::Source::Init::Phrase::Line>,
+    scan: C::Source::ByteText::stream.whole(src) = Ok(tokens),
+    same: OrSay(p.tokens(xs) = tokens, "check the complete uv__work_submit function") := by compute,
+    good: OrSay(p.valid() = true, "invalid or shadowed submit parameters") := by compute,
+    body: OrSay(C::Source::Init::Phrase::valid(xs) = true, "expected valid assignments before post") := by compute,
+    plan: OrSay(p.scope().compile(C::Source::Init::Phrase::statements(xs)) = Some(code),
+        "check the job offsets and callback types") := by compute,
+): C::Source::ByteText::read(C::Source::Submit::enqueue, src) = Some(code) {
+    rw(-same) in scan;
+    C::Source::ByteText::parsed(scan, p.read(xs, good, body, plan))
+}

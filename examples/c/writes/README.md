@@ -35,6 +35,47 @@ Read this inside out.
    [resolve the statements](resolve.hthr) and use `c_trace` on the
    resulting actions. This keeps parsing out of subsequent proof edits.
 
+## Load your own block
+
+Put the exact preprocessed statements in a file. Start with the four
+above, or use this minimal example. Run from the repository root
+with the checker and [proof tools](../tactic/README.md#edit-a-proof)
+built. Choose a new directory for the result.
+
+```sh
+printf '%s\n' 'p->count++; p->data=0;' > target/example.c
+python3 examples/c/assignments.py target/example.c --name Example --out target/c-example
+```
+
+Open `target/c-example/client.hthr`. The [driver](../assignments.py)
+supplies the original bytes, the proposed tokens and the grouping of
+the statements. Its `parsed` theorem proves the whole block was read.
+`resolve` proves, **for any field table**, that reading the text gives
+the same result as resolving those statements in that table. Either
+side can still fail on a missing field or incompatible type. To check
+success for your own `scope`, import `examples::c::tactic::resolve`
+alongside the other imports and prove the following in `C::Source::Example`.
+
+```hthr
+theorem checked: scope.read(Expanded::body) = Some(scope.lower(statements)) {
+    by c_resolve(scanned)
+}
+```
+
+The next section on [reusing the result](#check-the-four-writes-many-times)
+shows how to get the heap effect. The generated proof accepts one or
+more `p->field` assignments or postfix updates, nested `.field` paths,
+a name or `0` on the right and single parentheses around a base or
+right side. It omits declarations, expressions with calls, comments
+and line directives. [A complete function](../submit/README.md#check-the-whole-uv__work_submit-definition)
+uses the same block rule between two calls.
+
+The driver checks the complete generated file, then replays the
+selected proofs and dependencies in **both kernels**. `report.json`
+records the input, generated file and wire digests and the replay
+results. When importing more than one generated file, give each a
+different `--name`.
+
 ## Reuse a parse when editing a proof
 
 [The reset example](../tactic/handler_tests.hthr) reads a whole function

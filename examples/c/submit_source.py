@@ -3,12 +3,16 @@
 
 from field_checks import refuses
 from k1 import require
+import assignments
 import notify_inputs
+import spelling
 import submit_inputs as inputs
 import pool_source
 from read import source_text
 
 INTRO = """import examples::c::submit::history;
+import examples::c::tactic::enqueue;
+import std::core::result;
 import std::data::list::list;
 import std::core::option;
 
@@ -34,7 +38,11 @@ def definitions(name, item):
         theorem measured: header.read() = Some((win, constants(win))) {{ Refl() }}
         theorem outer: ByteText::read(submit(win, constants(win)), source.submit) =
             Some(setup(win, constants(win))) {{ Refl() }}
-        theorem inner: ByteText::read(enqueue, source.enqueue) = Some(publish) {{ Refl() }}
+        {assignments.enqueue(spelling.propose(chunks["enqueue"]))}
+
+        theorem inner: ByteText::read(enqueue, source.enqueue) = Some(publish) {{
+            by c_enqueue(parameters, statements, scanned)
+        }}
         theorem handler: ByteText::read(work(win), source.work) = Some(worker(win)) {{ Refl() }}
         theorem completion: Notify::Verified(source.completion(), win) {{
             Notify::Verified::mk(Refl(), Refl(), Refl())
@@ -170,5 +178,9 @@ def controls(out, key, item):
     return names
 
 
+def roots(items):
+    return [f"C::Source::Submit::Observed::{key}::inner" for key in items]
+
+
 if __name__ == "__main__":
-    pool_source.main(__doc__, "submit", inputs.collect, propose, controls)
+    pool_source.main(__doc__, "submit", inputs.collect, propose, controls, roots=roots)

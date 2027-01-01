@@ -1,0 +1,56 @@
+// Prove the original whole-function parse. The block must leave
+// the entire call of post for the enclosing parser.
+export import self::enqueued;
+import examples::c::strings::header;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::Submit::Enqueue {
+    theorem finish(
+        { c: Init::Scope<Base, Arg> }, { xs: List<Init::Statement> }, { code: Code },
+        plan: c.compile(xs) = Some(code),
+    ): checked(c, xs).Reads([], code, []) {
+        rw(checked, plan);
+        Parser::pure_reads
+    }
+
+    namespace Parameters(p: Parameters) {
+        theorem read(
+            xs: List<Init::Phrase::Line>, { code: Code },
+            good: p.valid(), body: Init::Phrase::valid(xs),
+            plan: p.scope().compile(Init::Phrase::statements(xs)) = Some(code),
+        ): enqueue.whole(p.tokens(xs)) = Ok(code) {
+            let lines := Init::Phrase::text(xs);
+            let fields := Init::Phrase::statements(xs);
+            let last := lines ++ p.post();
+            let callbacks := work(p.worker, p.work_arg) ++ done(p.finish, p.done_arg, p.status) ++ once ++ last;
+            have part: Init::block.Reads(lines, fields, p.post()) := Init::Phrase::until(xs, body, Refl());
+            have loop: Init::Phrase::allowed(p.owner) := by ground(good, valid, names, List::all);
+            have job_name: Init::Phrase::allowed(p.task) := by ground(good, valid, names, List::all);
+            have key: Init::Phrase::allowed(p.kind) := by ground(good, valid, names, List::all);
+            have yes: p.unique() := by ground(good, valid);
+            Parser::whole_reads(p := enqueue, word := p.tokens(xs), a := code,
+                Parser::bind_reads(u := [b"void", b"uv__work_submit", b"(", b"uv_loop_t", b"*", p.owner],
+                    v := [b",", b"struct", b"uv__work", b"*", p.task, b",", b"enum", b"uv__work_kind", p.kind, ..callbacks],
+                    a := p.owner, after([b"void", b"uv__work_submit", b"(", b"uv_loop_t", b"*"], loop),
+                    Parser::bind_reads(u := [b",", b"struct", b"uv__work", b"*", p.task],
+                        v := [b",", b"enum", b"uv__work_kind", p.kind, ..callbacks],
+                        a := p.task, after([b",", b"struct", b"uv__work", b"*"], job_name),
+                        Parser::bind_reads(u := [b",", b"enum", b"uv__work_kind", p.kind], v := callbacks,
+                            a := p.kind, after([b",", b"enum", b"uv__work_kind"], key),
+                            Parser::bind_reads(u := work(p.worker, p.work_arg), v := done(p.finish, p.done_arg, p.status) ++ once ++ last,
+                                a := p.worker, p.work_param(good),
+                                Parser::bind_reads(u := done(p.finish, p.done_arg, p.status), v := once ++ last,
+                                    a := p.finish, p.done_param(good), Parser::when_true(yes,
+                                        Parser::bind_reads(u := once, v := last, a := Triv, Init::Phrase::words(_, _),
+                                            Parser::bind_reads(u := lines, v := p.post(), a := fields,
+                                                { rw(append_nil); part },
+                                                Parser::bind_reads(u := p.post(), v := [], a := Triv,
+                                                    Init::Phrase::words(_, _), finish(plan)))))))))))
+        }
+    }
+}

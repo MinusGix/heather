@@ -50,6 +50,47 @@ ranges, compiler measurements and consistency of the wider translation
 unit remain outside the theorem. Windows here uses MinGW-w64, with both
 GCC and Clang targeting the GNU environment.
 
+## Check the whole uv__work_submit definition
+
+Add `--replay` to the source command above. This selects `inner` for
+each of the four expanded compiler inputs. Each theorem gives the
+result of `ByteText::read(enqueue, source.enqueue)`, including both
+callback declarators, the `uv_once` call, every intervening assignment,
+the `post` call and the final brace. The ordinary [parser](read.hthr)
+checks the argument order. The resolved program sets the loop pointer
+at byte 16, the work callback at byte 0 and the completion callback
+at byte 8 in that order.
+
+The [proposal](../assignments.py) suggests names and the statement
+boundaries. [The declarator rules](declarator.hthr) allow the same
+parameter name in different callback scopes. [The block rule](../writes/call_next.hthr)
+proves why parsing assignments stops just before `post`. Its name is
+a valid start for a selector, but the next token is `(`. The parser
+must rewind that name before consuming the full call. The [whole
+function proof](enqueue_proof.hthr) then checks the same program
+used by the submission proof.
+
+| Check | Inputs | Entries | Arena | Reference |
+| --- | --- | ---: | ---: | ---: |
+| Expanded `uv__work_submit` | One Linux GCC definition | 577 | 63 ms | 7.82 s |
+| Same goal with different parameter names and grouping | [Independent input](../assignment_checks.py) | 577 | 67 ms | 10.24 s |
+| Four `inner` theorems together | Linux and Windows, GCC and Clang | 685 | 103 ms | 20.84 s |
+
+For a single extracted **definition**, use a file containing just that
+function, after preprocessing.
+
+```sh
+python3 examples/c/assignments.py enqueue.c --libuv-submit --out target/c-enqueue
+```
+
+These measurements include lexing, grammar and field resolution.
+They do not execute either external call. The full source check above
+replayed 7,846 entries in arena and rejected 212 altered claims. The
+separate generated-input tests also rejected eight changed definitions,
+including an altered queue address, a duplicate callback parameter
+and an interchange of two stores. Even disjoint writes in the reverse
+order would need a proof of equivalence to this ordered plan.
+
 ## What survives each boundary?
 
 | Point | Derived | Required from the caller or environment |

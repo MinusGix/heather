@@ -1,0 +1,74 @@
+// The input to the declaration and the input to the assignments
+// share the same names. Shadowing a call target changes the parse.
+export import self::declarator;
+import examples::c::links::declaration;
+import std::core::bool;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::Submit::Enqueue {
+    struct Parameters {
+        owner: Text,
+        task: Text,
+        kind: Text,
+        worker: Text,
+        work_arg: Text,
+        finish: Text,
+        done_arg: Text,
+        status: Text,
+    }
+
+    fn once → List<Text> {
+        [b")", b"{", b"uv_once", b"(", b"&", b"once", b",", b"init_once", b")", b";"]
+    }
+
+    namespace Parameters(p: Parameters) {
+        fn names → List<Text> {
+            [p.owner, p.task, p.kind, p.worker, p.work_arg, p.finish, p.done_arg, p.status]
+        }
+
+        fn unique → Bool {
+            Links::distinct([p.owner, p.task, p.kind, p.worker, p.finish, b"uv_once", b"once", b"init_once", b"post"])
+        }
+
+        fn valid → Bool {
+            p.names().all(Init::Phrase::allowed) && ! (p.done_arg == p.status) && p.unique()
+        }
+
+        fn prefix → List<Text> {
+            [b"void", b"uv__work_submit", b"(", b"uv_loop_t", b"*", p.owner,
+                b",", b"struct", b"uv__work", b"*", p.task, b",", b"enum", b"uv__work_kind", p.kind,
+                ..work(p.worker, p.work_arg) ++ done(p.finish, p.done_arg, p.status) ++ once]
+        }
+
+        fn post → List<Text> {
+            [b"post", b"(", b"&", p.task, b"->", b"wq", b",", p.kind, b")", b";", b"}"]
+        }
+
+        fn tokens(xs: List<Init::Phrase::Line>) → List<Text> {
+            p.prefix() ++ Init::Phrase::text(xs) ++ p.post()
+        }
+
+        fn scope → Init::Scope<Base, Arg> {
+            Init::Scope::mk([job(p.task)], [
+                (p.owner, Init::Input::pointer(b"uv_loop_t", Arg::owner)),
+                (p.worker, Init::Input::pointer(b"work", Arg::work)),
+                (p.finish, Init::Input::pointer(b"done", Arg::done)),
+            ])
+        }
+
+        theorem work_param({ more: List<Text> }, good: p.valid()):
+            callback(false).Reads(work(p.worker, p.work_arg), p.worker, more)
+        {
+            working(by ground(good, valid, names, List::all), by ground(good, valid, names, List::all))
+        }
+
+        theorem done_param({ more: List<Text> }, good: p.valid()):
+            callback(true).Reads(done(p.finish, p.done_arg, p.status), p.finish, more)
+        {
+            completed(by ground(good, valid, names, List::all), by ground(good, valid, names, List::all),
+                by ground(good, valid, names, List::all), by ground(good, valid))
+        }
+    }
+}

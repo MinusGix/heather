@@ -1,0 +1,19 @@
+// The entire block parsed to these statements. This theorem does
+// not depend on a particular record layout or field environment.
+export import self::scan;
+export import examples::c::writes::program;
+import std::core::result;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_read_block(
+    { src: C::Source::Text }, { tokens: List<C::Source::Text> }, { lines: List<C::Source::Init::Phrase::Line> },
+    scan: C::Source::ByteText::stream.whole(src) = Ok(tokens),
+    same: OrSay(C::Source::Init::Phrase::text(lines) = tokens, "the statements do not match the token list") := by compute,
+    yes: OrSay(C::Source::Init::Phrase::valid(lines) = true, "expected a nonempty block with valid names") := by compute,
+): C::Source::ByteText::read(C::Source::Init::block, src) = Some(C::Source::Init::Phrase::statements(lines)) {
+    rw(-same) in scan;
+    C::Source::ByteText::parsed(scan, C::Source::Init::Phrase::program(lines, yes))
+}
