@@ -1,0 +1,72 @@
+// Concrete reads, including the branches where a field is *not*
+// initialized. The final counters are read back from ordinary bytes.
+export import self::eval;
+import std::core::option;
+
+namespace C::Source::Metrics::Test {
+    fn owner → Store::Address { (0, 0) }
+
+    fn inner → Store::Address { (1, 0) }
+
+    fn space(bytes: u64, can_write: Bool) → Store::Space {
+        λ i => if i = 0 {
+            Some(Store::Block::mk(848, true))
+        } else if i = 1 {
+            Some(Store::Block::mk(bytes, can_write))
+        } else {
+            None
+        }
+    }
+
+    fn live → Store::Space { space(448, true) }
+
+    fn blank → Store::Pointers::Heap { λ _ => Store::Pointers::Cell::unknown }
+
+    fn root(p: Store::Pointer) → Store::Pointers::Heap {
+        Store::Pointers::assign(blank, slot(owner), p)
+    }
+
+    fn counters(timeout: u32) → Store::Pointers::Heap {
+        let a := Store::Pointers::scalar(root(Some(inner)), Store::offset(inner, 16), 8, 0xffffffffffffffff);
+        Store::Pointers::scalar(a, Store::offset(inner, 192), 4, timeout)
+    }
+
+    fn all → Store::Pointers::Heap {
+        Store::Pointers::scalar(counters(0), Store::offset(inner, 24), 8, 7)
+    }
+
+    fn read_back(m: Store::Pointers::Heap, n, i: ℕ) → Option<u64> {
+        let out <- ordinary.run(live, m, owner, n);
+        Store::Pointers::load_field(live, out, slot(owner), i, 8)
+    }
+
+    theorem wraps: read_back(all, 3, 16) = Some(1) { by compute }
+
+    theorem waits: read_back(all, 3, 24) = Some(9) { by compute }
+
+    theorem negative: read_back(counters(0xffffffff), 2, 16) = Some(0) { by compute }
+
+    theorem uninitialized: ordinary.run(live, counters(0), owner, 2) = None { by compute }
+
+    theorem empty: ordinary.run(live, blank, owner, 0) = Some(blank) { Refl() }
+
+    theorem one: ordinary.run(live, blank, owner, 1) = Some(blank) { Refl() }
+
+    theorem overflow: ordinary.run(live, all, owner, 2147483648) = None { by compute }
+
+    theorem expired: ordinary.run(live, root(Some((2, 0))), owner, 2) = None { by compute }
+
+    theorem null: ordinary.run(live, root(None), owner, 2) = None { by compute }
+
+    theorem read_only: ordinary.run(space(448, false), all, owner, 2) = None { by compute }
+
+    theorem short: ordinary.run(space(195, true), all, owner, 2) = None { by compute }
+
+    // Overwrite the last pointer fragment with a zero byte. Its
+    // allocation identity is gone, even if the replacement has equal bits.
+    theorem split: ordinary.run(live,
+        Store::Pointers::scalar(all, Store::offset(slot(owner), 7), 1, 0), owner, 2) = None
+    {
+        by compute
+    }
+}

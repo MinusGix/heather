@@ -1,0 +1,89 @@
+// Loads and compound assignments through a pointer field. Both are
+// partial. Check the slot, recover its allocation identity and check
+// the selected range before touching the initialized integer bytes.
+export import examples::c::field::heap;
+export import examples::c::store::memmove;
+export import examples::c::pointer::fetch;
+export import examples::c::pointer::update;
+import std::core::option;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Store::Pointers {
+    fn grant(s: Space, a: Address, n: ℕ, write: Bool) → Option<Address> {
+        match Bulk::range(s, Some(a), 0, n, write) {
+            Ok(p) => Some(p),
+            Err(_) => None,
+        }
+    }
+
+    fn select(s: Space, m: Heap, slot: Address, off, n: ℕ, write: Bool) → Option<Address> {
+        let cell <- grant(s, slot, 8, false);
+        let ptr <- fetch(m, cell);
+        let base <- ptr;
+        grant(s, offset(base, off), n, write)
+    }
+
+    fn load_field(s: Space, m: Heap, slot: Address, off, n: ℕ) → Option<BitVec(8 * n)> {
+        let p <- select(s, m, slot, off, n, false);
+        integer(Field::plain(m), p, n)
+    }
+
+    // The left operand is evaluated once. The operation acts at the
+    // destination width and is meant for unsigned modular arithmetic.
+    fn modify(s: Space, m: Heap, slot: Address, off, n: ℕ, op: BitVec(8 * n) → BitVec(8 * n)) → Option<Heap> {
+        let p <- select(s, m, slot, off, n, true);
+        let old <- integer(Field::plain(m), p, n);
+        Some(scalar(m, p, n, op(old)))
+    }
+
+    theorem granted(
+        { s: Space }, { a: Address }, { n: ℕ }, { w: Bool },
+        r: Region(s, a, n, w),
+    ): grant(s, a, n, w) = Some(a) {
+        rw(grant, Bulk::valid(s, Some(a), 0, n, w, a).mpr(⟨Refl(), r⟩));
+        Refl()
+    }
+
+    theorem selected(
+        { s: Space }, { m: Heap }, { slot, p: Address }, { n: ℕ }, { w: Bool }, off: ℕ,
+        live: Region(s, slot, 8, false),
+        root: Holds(m, slot, Some(p)),
+        field: Region(s, offset(p, off), n, w),
+    ): select(s, m, slot, off, n, w) = Some(offset(p, off)) {
+        by ground(select, granted(live), fetch_iff(m, slot, Some(p)).mpr(root), granted(field))
+    }
+
+    theorem Scalar::plain_integer(
+        { m: Heap }, { p: Address }, { n: ℕ }, { x: BitVec(8 * n) },
+        stored: Scalar(m, p, n, x),
+    ): integer(Field::plain(m), p, n) = Some(x) {
+        have bytes: Digits(Field::plain(m), p, n, x.to_nat()) := λ i inside => {
+            rw(Field::plain, stored(i, inside));
+            Refl()
+        };
+        rw(integer, read_digits(_, p, n, x.to_nat(), BitVec::to_nat_lt_pow(x), bytes));
+        cong_fn(Some, BitVec::of_nat_to_nat(x))
+    }
+
+    theorem loaded(
+        { s: Space }, { m: Heap }, { slot, p: Address }, { off, n: ℕ }, { x: BitVec(8 * n) },
+        live: Region(s, slot, 8, false),
+        root: Holds(m, slot, Some(p)),
+        field: Region(s, offset(p, off), n, false),
+        data: Scalar(m, offset(p, off), n, x),
+    ): load_field(s, m, slot, off, n) = Some(x) {
+        by ground(load_field, selected(off, live, root, field), Scalar::plain_integer(data))
+    }
+
+    theorem modified(
+        { s: Space }, { m: Heap }, { slot, p: Address }, { off, n: ℕ }, { x: BitVec(8 * n) },
+        op: BitVec(8 * n) → BitVec(8 * n),
+        live: Region(s, slot, 8, false),
+        root: Holds(m, slot, Some(p)),
+        field: Region(s, offset(p, off), n, true),
+        data: Scalar(m, offset(p, off), n, x),
+    ): modify(s, m, slot, off, n, op) = Some(scalar(m, offset(p, off), n, op(x))) {
+        by ground(modify, selected(off, live, root, field), Scalar::plain_integer(data))
+    }
+}

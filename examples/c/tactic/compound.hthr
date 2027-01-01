@@ -1,0 +1,52 @@
+// Load or modify a scalar through a stored pointer. Reuse existing
+// proofs of the field values across copies and disjoint writes.
+// Every dereference still needs its grant in the current allocation map.
+export import self::cells;
+export import examples::c::pointer::compound;
+import std::core::option;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_reload(
+    { m: C::Store::Pointers::Heap }, { a: C::Store::Address }, { n: ℕ }, { v: BitVec(8 * n) },
+    old: C::Store::Pointers::Scalar(m, a, n, v),
+    { k: C::Store::Pointers::Heap }, { b: C::Store::Address },
+    inst t: C::Store::Pointers::Known(k, b, n, C::Store::Pointers::read(m, a)),
+    ok: OrSay(t.safe = true, "a write may change the scalar copy") := by compute,
+): C::Store::Pointers::Scalar(k, b, n, v) {
+    λ i h => t.proof(ok, i, h).trans(old(i, h))
+}
+
+namespace C::Store::Pointers {
+    // Pass the containing object's range once. Derive the access at
+    // the concrete field on demand, including weakening for reads.
+    struct Through(s: Space, slot, p: Address, size: ℕ, w: Bool) {
+        live: Region(s, slot, 8, false),
+        object: Region(s, p, size, w),
+    }
+}
+
+theorem c_field_load(
+    { s: C::Store::Space }, { m: C::Store::Pointers::Heap }, { slot, p: C::Store::Address }, { size: ℕ }, { w: Bool },
+    { off, n: ℕ }, { x: BitVec(8 * n) },
+    access: C::Store::Pointers::Through(s, slot, p, size, w),
+    root: C::Store::Pointers::Holds(m, slot, Some(p)),
+    data: C::Store::Pointers::Scalar(m, C::Store::offset(p, off), n, x),
+    fits: OrSay(off + n <= size, "loaded field exceeds the object") := by omega,
+): C::Store::Pointers::load_field(s, m, slot, off, n) = Some(x) {
+    C::Store::Pointers::loaded(access.live, root,
+        C::Store::Path::permission(access.object.part(off, n, fits), false, Refl()), data)
+}
+
+theorem c_rmw(
+    { s: C::Store::Space }, { m: C::Store::Pointers::Heap }, { slot, p: C::Store::Address }, { size, off, n: ℕ },
+    { x: BitVec(8 * n) }, { op: BitVec(8 * n) → BitVec(8 * n) },
+    access: C::Store::Pointers::Through(s, slot, p, size, true),
+    root: C::Store::Pointers::Holds(m, slot, Some(p)),
+    data: C::Store::Pointers::Scalar(m, C::Store::offset(p, off), n, x),
+    fits: OrSay(off + n <= size, "updated field exceeds the object") := by omega,
+): C::Store::Pointers::modify(s, m, slot, off, n, op)
+    = Some(C::Store::Pointers::scalar(m, C::Store::offset(p, off), n, op(x)))
+{
+    C::Store::Pointers::modified(op, access.live, root, access.object.part(off, n, fits), data)
+}

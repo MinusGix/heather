@@ -175,6 +175,47 @@ namespace C::Store::Subobject::Refuse {
 """
 
 
+COMPOUND = """import examples::c::tactic::compound;
+import std::core::option;
+
+namespace C::Store::Pointers::Refuse {
+    theorem partial(m: Heap, p: Address, x: u64, y: u8, old: Scalar(m, p, 8, x)):
+        Scalar(scalar(m, offset(p, 7), 1, y), p, 8, x)
+    {
+        by c_reload(old)
+    }
+
+    theorem last_byte(s: Space, m: Heap, a, p: Address, x: u64,
+        live: Through(s, a, p, 23, true), ptr: Holds(m, a, Some(p)), data: Scalar(m, offset(p, 16), 8, x)):
+        modify(s, m, a, 16, 8, λ y => y + 1) = Some(scalar(m, offset(p, 16), 8, x + 1))
+    {
+        by c_rmw(live, ptr, data)
+    }
+
+    theorem too_short(s: Space, m: Heap, a, p: Address, x: u32,
+        live: Through(s, a, p, 195, true), ptr: Holds(m, a, Some(p)), data: Scalar(m, offset(p, 192), 4, x)):
+        load_field(s, m, a, 192, 4) = Some(x)
+    {
+        by c_field_load(live, ptr, data)
+    }
+
+    theorem readonly(s: Space, m: Heap, a, p: Address, x: u64,
+        live: Through(s, a, p, 24, false), ptr: Holds(m, a, Some(p)), data: Scalar(m, offset(p, 16), 8, x)):
+        modify(s, m, a, 16, 8, λ y => y + 1) = Some(scalar(m, offset(p, 16), 8, x + 1))
+    {
+        by c_rmw(live, ptr, data)
+    }
+
+    theorem wrong_amount(s: Space, m: Heap, a, p: Address, x: u64,
+        live: Through(s, a, p, 24, true), ptr: Holds(m, a, Some(p)), data: Scalar(m, offset(p, 16), 8, x)):
+        modify(s, m, a, 16, 8, λ y => y + 1) = Some(scalar(m, offset(p, 16), 8, x + 2))
+    {
+        by c_rmw(live, ptr, data)
+    }
+}
+"""
+
+
 WORDS = """import examples::c::tactic::normalize;
 import std::tactic::bv_decide;
 
@@ -197,7 +238,7 @@ namespace C::Source::Scalar::Refuse {
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("".join(f"import examples::c::tactic::{name};\n"
-                              for name in ("tests", "batches", "objects", "fields", "bytes", "containers", "widen")))
+                              for name in ("compound", "tests", "batches", "objects", "fields", "bytes", "containers", "widen")))
     check(source, wire=source.with_suffix(".k1"), seconds=600, arena_fuel=3_000_000_000)
     names = re.findall(r"theorem (\w+)\(", NEGATIVE)
     refuses(tmp / "tactic_failures.hthr", NEGATIVE, names, "cannot separate byte ranges",
@@ -219,7 +260,10 @@ def exercise(tmp):
             "unequal offsets from the common base",
             "there is no instance", "displacement misses the enclosing object",
             "displacement misses the selected field", marker="c_sibling")
-    count = len(names) + len(more) + len(answers) + len(fields)
+    updates = re.findall(r"theorem (\w+)\(", COMPOUND)
+    refuses(tmp / "bad_compound.hthr", COMPOUND, updates, "a write may change the scalar copy",
+            "loaded field exceeds the object", "updated field exceeds the object", marker="c_rmw")
+    count = len(updates) + len(names) + len(more) + len(answers) + len(fields)
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 
 

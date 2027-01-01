@@ -34,6 +34,9 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Two object ranges are separate | `by c_disjoint` | [Both orders](objects.hthr) from offsets or a supplied `Clear` witness for independent bases. |
 | Follow the last store to a typed slot | `by c_pointer`, `by c_value` | [Mixed stores](objects.hthr) distinguish pointer fragments and integer bytes. |
 | Recover an older pointer through intervening writes and snapshot copies | `by c_follow(prior)` | [Owner example](objects.hthr) starts from a proof of the old slot. |
+| Retain an integer across disjoint writes or copies | `by c_reload(old)` | [Metrics](../metrics/eval.hthr) reads the timeout after incrementing a nearby 64-bit field. Any overlap needs a new proof of the value. |
+| Load a field through a pointer slot | `by c_field_load(access, root, data)` | [Compound operations](compound.hthr) needs current permissions for both objects, the pointer fragments, and initialized field bytes. |
+| Perform an unsigned read-modify-write | `by c_rmw(access, root, data)` | [Counter update](../metrics/eval.hthr) evaluates the destination once. The operator comes from the goal. Prove the C promotions and any signed bounds separately. |
 | Preserve an untouched region | `by c_preserve` | [Frame](objects.hthr) accounts for the entire width. |
 | Keep a job field through any number of link updates | `by c_keep_field(c.prefix, eff, c.done)` | [Callback](../queue/job.hthr) needs a prefix disjoint from all admitted link records. |
 | Realize a link effect with reordered machine-word stores | `by c_link_schedule(proof.effect, rep, compiled)` | [Two or six stores](../detach/schedule.hthr), newest first. Checks both inclusions of final field assignments. The machine loads and access rights need separate proofs. |

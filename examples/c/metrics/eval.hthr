@@ -1,0 +1,141 @@
+// Execute the plan extracted from the two expanded do-while macros.
+// Counts and constants in the reader are nonnegative signed ints.
+// Their difference fits int in either direction. Conversion to the
+// unsigned 64-bit destination commutes with subtraction modulo 2^64.
+export import self::layout;
+export import examples::c::tactic::compound;
+import std::core::option;
+import std::data::bitvec::resize;
+import std::data::bitvec::ring;
+import std::core::condition;
+
+namespace C::Source::Metrics {
+    fn slot(owner: Store::Address) → Store::Address { Store::offset(owner, 40) }
+
+    fn Counter::at(c: Counter) → ℕ {
+        match c {
+            events => 16,
+            waiting => 24,
+        }
+    }
+
+    fn Update::run(
+        u: Update,
+        s: Store::Space,
+        m: Store::Pointers::Heap,
+        owner: Store::Address,
+        n: ℕ,
+    ) → Option<Store::Pointers::Heap> {
+        Store::Pointers::modify(s, m, slot(owner), u.field.at(), 8, λ x => x + (BitVec::of_nat(n, n := 64) - u.subtract))
+    }
+
+    fn Plan::run(
+        p: Plan,
+        s: Store::Space,
+        m: Store::Pointers::Heap,
+        owner: Store::Address,
+        n: ℕ,
+    ) → Option<Store::Pointers::Heap> {
+        if Nat::le_bool(n, 2147483647) {
+            if Nat::le_bool(n, p.threshold.to_nat()) {
+                Some(m)
+            } else {
+                let mid <- p.first.run(s, m, owner, n);
+                let observed <- Store::Pointers::load_field(s, mid, slot(owner), 192, 4);
+                if observed = p.timeout.resize(32) { p.second.run(s, mid, owner, n) } else { Some(mid) }
+            }
+        } else {
+            None
+        }
+    }
+
+    // A loop with at most one completion does not even need a
+    // readable pointer slot. For a longer loop, n = k + 1.
+    theorem skip(
+        s: Store::Space, m: Store::Pointers::Heap, owner: Store::Address, n: ℕ,
+        small: n <= 1,
+    ): ordinary.run(s, m, owner, n) = Some(m) {
+        have fits: n <= 2147483647 := le_trans(small, le_of_leb(Refl()));
+        have keep: Nat::le_bool(n, ordinary.threshold.to_nat()) = true := leb_true(small);
+        rw(Plan::run, leb_true(fits), keep);
+        Refl()
+    }
+
+    theorem amount(k: ℕ): BitVec::of_nat(k + 1, n := 64) - BitVec::of_nat(1, n := 64) = BitVec::of_nat(k, n := 64) {
+        rw(BitVec::of_nat_add(64, k, 1));
+        BitVec::add_sub_cancel(_, _)
+    }
+
+    struct Sample {
+        base: Store::Address,
+        events: u64,
+        waiting: u64,
+        timeout: u32,
+    }
+
+    namespace Sample(t: Sample) {
+        fn first(m: Store::Pointers::Heap, k: ℕ) → Store::Pointers::Heap {
+            Store::Pointers::scalar(m, Store::offset(t.base, 16), 8, t.events + BitVec::of_nat(k, n := 64))
+        }
+
+        fn both(m: Store::Pointers::Heap, k: ℕ) → Store::Pointers::Heap {
+            Store::Pointers::scalar(t.first(m, k), Store::offset(t.base, 24), 8, t.waiting + BitVec::of_nat(k, n := 64))
+        }
+
+        fn finish(m: Store::Pointers::Heap, k: ℕ) → Store::Pointers::Heap {
+            if t.timeout = 0 { t.both(m, k) } else { t.first(m, k) }
+        }
+    }
+
+    // The slot and the private block are in distinct allocations.
+    // A nonzero timeout makes the old waiting count irrelevant.
+    struct Ready(s: Store::Space, m: Store::Pointers::Heap, owner: Store::Address, t: Sample) {
+        access: Store::Pointers::Through(s, slot(owner), t.base, 196, true),
+        separate: owner.fst ≠ t.base.fst,
+        root: Store::Pointers::Holds(m, slot(owner), Some(t.base)),
+        count: Store::Pointers::Scalar(m, Store::offset(t.base, 16), 8, t.events),
+        time: Store::Pointers::Scalar(m, Store::offset(t.base, 192), 4, t.timeout),
+        second: t.timeout = 0 → Store::Pointers::Scalar(m, Store::offset(t.base, 24), 8, t.waiting),
+    }
+
+    namespace Ready({ s: Store::Space }, { m: Store::Pointers::Heap }, { owner: Store::Address },
+        { t: Sample }, r: Ready(s, m, owner, t)) {
+        theorem update(k: ℕ): ordinary.first.run(s, m, owner, k + 1) = Some(t.first(m, k)) {
+            rw(Update::run, amount(k));
+            by c_rmw(r.access, r.root, r.count)
+        }
+
+        theorem again(k: ℕ): Store::Pointers::Holds(t.first(m, k), slot(owner), Some(t.base)) {
+            λ i hi => Store::Pointers::keeps(m, Store::offset(t.base, 16), 8, t.events + BitVec::of_nat(k, n := 64),
+                Store::offset(slot(owner), i), Store::Separate::distinct(r.separate, i, hi)).trans(r.root(i, hi))
+        }
+
+        theorem observe(k: ℕ): Store::Pointers::load_field(s, t.first(m, k), slot(owner), 192, 4) = Some(t.timeout) {
+            by c_field_load(r.access, r.again(k), by c_reload(r.time))
+        }
+
+        theorem increment(k: ℕ, zero: t.timeout = 0):
+            ordinary.second.run(s, t.first(m, k), owner, k + 1) = Some(t.both(m, k))
+        {
+            rw(Update::run, amount(k));
+            by c_rmw(r.access, r.again(k), by c_reload(r.second(zero)))
+        }
+
+        theorem run(k: ℕ, more: 0 < k, fits: k + 1 <= 2147483647):
+            ordinary.run(s, m, owner, k + 1) = Some(t.finish(m, k))
+        {
+            have take: Nat::le_bool(k + 1, ordinary.threshold.to_nat()) = false :=
+                { have high: 1 < k + 1 := by omega; leb_false(high) };
+            have test: ordinary.timeout.resize(32) = 0 := Refl();
+            rw(Plan::run, leb_true(fits), take, r.update(k), Option::bind_ret_l, r.observe(k),
+                Option::bind_ret_l, test, Sample::finish);
+            if zero: t.timeout = 0 {
+                rw(Condition::taken(zero));
+                r.increment(k, zero)
+            } else {
+                rw(Condition::skipped(zero));
+                Refl()
+            }
+        }
+    }
+}
