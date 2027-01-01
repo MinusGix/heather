@@ -101,13 +101,29 @@ impl LspClient {
     }
 
     fn diagnostics(&mut self, uri: &str) -> Vec<Value> {
+        self.diagnostics_for(uri, None)
+    }
+
+    fn diagnostics_for(&mut self, uri: &str, version: Option<i64>) -> Vec<Value> {
         loop {
             let msg = match self.notifications.pop_front() {
                 Some(m) => m,
                 None => self.receive(),
             };
             if msg["method"] == "textDocument/publishDiagnostics" && msg["params"]["uri"] == uri {
-                return msg["params"]["diagnostics"].as_array().unwrap().clone();
+                let params = &msg["params"];
+                let diags = params["diagnostics"].as_array().unwrap();
+                if let Some(version) = version {
+                    // A supervisor timeout reports just the interrupted declaration.
+                    // The replacement worker checks the rest and names the version.
+                    if params.get("version").is_none() {
+                        assert_eq!(diags.len(), 1, "{msg}");
+                        assert!(diags[0]["message"].as_str().unwrap().contains("time limit"), "{msg}");
+                        continue
+                    }
+                    assert_eq!(params["version"], json!(version), "{msg}");
+                }
+                return diags.clone();
             }
         }
     }
@@ -543,12 +559,7 @@ theorem after_slow: 1 == 2 { Refl() }
 
     let mut client = LspClient::start(&["--timeout-secs", "0.15"]);
     client.open(&uri, src);
-    let mut diags = client.diagnostics(&uri);
-    // The kernel can't be interrupted. On a busy machine it takes so long that the
-    // server starts its worker again, and first reports the slow one alone. A
-    // question is answered when the rest is checked too.
-    client.request(2, "textDocument/hover", at(&uri, 0, 4));
-    if client.notifications.iter().any(|m| m["method"] == "textDocument/publishDiagnostics") { diags = client.diagnostics(&uri); }
+    let diags = client.diagnostics_for(&uri, Some(1));
     assert_eq!(diags.len(), 2, "{diags:#?}");
     assert!(diags[0]["message"].as_str().unwrap().contains("time limit"), "{diags:#?}");
     assert!(diags[1]["message"].as_str().unwrap().contains("Refl()"), "{diags:#?}");
@@ -1371,7 +1382,7 @@ fn an_edit_elsewhere_goes_first_and_the_slow_file_is_finished_after_it() {
     assert_eq!(msg["params"]["uri"], json!(other_uri), "the slow file came first: {msg}");
     assert_eq!(msg["params"]["version"], json!(2));
     assert!(waited < Duration::from_secs(1), "{waited:?}");
-    let diags = client.diagnostics(&slow_uri);
+    let diags = client.diagnostics_for(&slow_uri, Some(1));
     let lines: Vec<_> = diags.iter().map(|d| d["range"]["start"]["line"].as_u64().unwrap()).collect();
     assert_eq!(lines.last(), Some(&5), "{diags:#?}");
     client.shutdown();

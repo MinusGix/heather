@@ -4,7 +4,7 @@ status: open
 labels: [testing,lsp]
 area: infrastructure
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2027-01-01
 ---
 
 The test in `crates/k1-cli/tests/lsp.rs` failed in two of two full `scripts/test` runs at `5876983a1`, and passes alone:
@@ -23,5 +23,17 @@ rest. The test only reads that first message.
 With 20 busy loops on 4 cores it failed 6 of 6 times at `5876983a1`, and 6 of 6 at `147967193` (`claude/next` without
 the kernel fix that I was testing). With 6 loops it always passed.
 
-Two things to look at: why the worker doesn't notice its own limit within 5 s, which a user on a busy machine would
-see too, and that the test should wait for the message that has both errors.
+## Update on 2027-01-01
+
+The same sequence affected `an_edit_elsewhere_goes_first_and_the_slow_file_is_finished_after_it`
+in the full run on master at `1ab363b1e600`. The first message gave the timeout on line 2.
+The test expected the error on line 5. Running that test with
+`HEATHER_LSP_TIMEOUT_SECS=0.15` reproduced it on Wave B.
+
+The [two tests](../crates/k1-cli/tests/lsp.rs) now distinguish the supervisor's
+unversioned timeout from the replacement worker's report for the open version.
+They check the timeout message when it arrives and still require the error at
+the end of the file. Both passed with the short timeout. The other edit still
+has to be answered first and within a second.
+
+It remains worth finding why a worker can exceed its own limit by five seconds.
