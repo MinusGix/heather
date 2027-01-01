@@ -16,5 +16,11 @@
     "date": "2027-01-01T05:32:50Z",
     "failed": 1,
     "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/contracts.rs. The compiler returned Overflow in with_memory_program_contract_and_note (issues/native-blocks-compiler-overflow.md)."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T05:40:48Z",
+    "failed": 1,
+    "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/cross_arch.rs. The compiler returned Overflow for Elf::Raw::validate_elf64_deep_u64 (issues/native-blocks-compiler-overflow.md)."
   }
 ]

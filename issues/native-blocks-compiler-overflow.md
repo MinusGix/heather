@@ -1,5 +1,5 @@
 ---
-title: The native compiler returns Overflow on block and memory examples
+title: The native compiler returns Overflow on block, memory and ELF examples
 status: open
 labels: [k1,native,testing]
 area: heather-in-heather
@@ -23,7 +23,11 @@ The third test, `a_run_of_bytes_in_a_room_of_words`, passed.
 The same checkout also failed one of the four tests in
 [`contracts.rs`](../crates/k1-cli/tests/contracts.rs). In
 `with_memory_program_contract_and_note`, compiling `main` in `mem.hthr`
-returned `Overflow` before writing the ELF or contract. The diagnostic
+returned `Overflow` before writing the ELF or contract.
+
+The single test in [`cross_arch.rs`](../crates/k1-cli/tests/cross_arch.rs)
+failed at the export of `Elf::Raw::validate_elf64_deep_u64` in
+`lib/native/elf/parse.hthr`, with the same compiler message. The diagnostic
 does not identify which operation overflowed. The independent file-channel
 pass is absent on this commit.
 
@@ -32,4 +36,5 @@ pass is absent on this commit.
 `scripts/test -p heather-k1-cli --test blocks` builds and runs all three
 examples and their C callers with the normal kernel limits.
 `scripts/test -p heather-k1-cli --test contracts` also builds the memory
-program with a contract and a note.
+program with a contract and a note. The `cross_arch` test runs the
+validator on the AArch64 and RISC-V samples.
