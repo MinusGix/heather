@@ -63,8 +63,12 @@ def controls(folder, name, build, rows):
     return list(tests)
 
 
+def path_roots(name, rows):
+    return [f"C::Object::Submit::Working::{name}::{side}::steps" for side in rows]
+
+
 job = PoolFunction("uv_queue_work", "post", post_inputs.collect, post_source.propose,
-                   asm, controls, binding="external", sites=sites)
+                   asm, controls, binding="external", sites=sites, path_roots=path_roots)
 
 
 if __name__ == "__main__":

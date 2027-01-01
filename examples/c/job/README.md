@@ -48,6 +48,16 @@ axioms. Across both slots in 16 images, all 96 altered claims failed
 at their intended proof. For each slot we tried a different object,
 a one-byte change of the section origin and the other handler's offset.
 
+To check just the two worker instruction paths in each full certificate
+with **both** kernels, build `proof_slice` as below and add `--replay-paths`
+to that command in a fresh directory. All eight slices passed here
+(52–76 ms arena, 1.85–2.75 s reference). Changing the host compiler
+alone preserved the proof bytes in all four comparisons, as in the
+[standalone worker checks](../submit/README.md#replay-the-actual-worker-paths-in-both-kernels).
+These times exclude elaboration, extraction and the
+general machine execution theorem. The full arena run still checks
+the mapping, submission, handler entries and completion in each image.
+
 ## Use the publication in a proof
 
 Import `examples::c::job::deliver` and the generated `linked` module.
