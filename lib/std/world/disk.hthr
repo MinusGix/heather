@@ -124,10 +124,11 @@ theorem Thing::asked_less(thing: Thing, r: Linux::Request):
 // # The disk
 
 struct StandardDisk {
+    // This bit stays with the owner while the open file holds the
+    // current state of the disk and its page.
+    busy: Bool,
     raw: LinuxDisk,
     page: Text,
-    // Whether a file is open, so that the page is with it.
-    busy: Bool,
 }
 
 linear struct OpenedFile {
@@ -193,20 +194,30 @@ namespace StandardDisk {
     // The file takes with it what Linux will answer, and the page.
     fn open(self: &mut StandardDisk, name: Text) → split(self) Result<Input<File<OpenedFile>>, Error> {
         let number := self.number_of(name)?;
+        let page := self.page;
+        self.page := b"";
         self.busy := true;
-        Ok(Input::new(File { raw: OpenedFile { raw: self.raw, number: number, page: self.page } }))
+        Ok(Input::new(File { raw: OpenedFile { raw: self.raw, number: number, page: page } }))
     }
 
-    fn close(self: &mut StandardDisk, file: merge(self) Input<File<OpenedFile>>) {
+    fn release(self: &mut StandardDisk, file: merge(self) Input<File<OpenedFile>>) {
         let opened := file.inner.raw;
         self := StandardDisk::new(opened.raw, opened.page);
         let _ := self.raw.close(opened.number);
+    }
+
+    // Reunite the current stream and its page with the busy owner
+    // before crossing the routine boundary that consumes the handle.
+    fn close(self: &mut StandardDisk, file: merge(self) Input<File<OpenedFile>>) {
+        self.raw := file.inner.raw.raw;
+        self.page := file.inner.raw.page;
+        self.release(file);
     }
 }
 
 register resource_primitive StandardDisk::open;
 
-register resource_primitive StandardDisk::close;
+register resource_primitive StandardDisk::release;
 
 namespace OpenedFile {
     fn receive(self: &mut OpenedFile) → Answer<Text> {

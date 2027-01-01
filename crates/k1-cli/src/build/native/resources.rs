@@ -281,7 +281,7 @@ enum TypeKey {
     Nominal(String),
     /// Buffer type (`List<u8>`, `List<u16>`, `List<u32>`, `List<u64>`).
     Buffer(u32),
-    /// Generic linear container instantiated with a linear element type (e.g. `RoomVec<OpenFd>`).
+    /// Generic linear container instantiated with a linear element type (e.g. `RoomVec<ReadFile>`).
     Container(String, Box<TypeKey>),
 }
 
@@ -312,7 +312,7 @@ enum ContainerOp {
     /// `RoomVec::push<LinearT>(&mut self, elem)` -> `call_pre_at`: `Op::absorb(bag_reg, elem_reg)`.
     Push { bag_param: usize, elem_param: usize },
     /// `RoomVec::pop_back<LinearT>(&mut self, h)` -> `call_post_at(0)`: `Op::extract(bag_out, elem_out, elem_ob)`.
-    PopBack { bag_param: usize, elem_tag: usize, bag_out_slot: usize, elem_out_slot: usize },
+    PopBack { way: usize, bag_param: usize, elem_tag: usize, bag_out_slot: usize, elem_out_slot: usize },
     /// `RoomVec::pop<LinearT>(&mut self)` -> `branch_at` on `Option` tag: `Op::extract` on `Some` arm.
     PopOption {
         elem_tag: usize,
@@ -717,8 +717,22 @@ fn linear_shape_of(
     let nominal = format!("{module}::{name}");
     let is_option = name == "Option" && args.len() == 1;
     let is_result = name == "Result" && args.len() == 2;
+    // A buffered reader and a caller-supplied page both carry the same
+    // read descriptor through the generic File/Input routines. The page
+    // has its own buffer lifetime, independent of the close obligation.
+    if matches!(nominal.as_str(), "std::world::split_disk::BufferedReadFile" | "std::world::split_disk::FilePage") {
+        return Some(LinearShape::Direct(TypeKey::Nominal(READ_FILE.into())));
+    }
     if trial.module().is_linear_family(id) || linear_types.contains(&nominal) {
         return Some(LinearShape::Direct(TypeKey::Nominal(nominal)));
+    }
+    // File and Input each forward their first field in place. Keep its
+    // obligation visible through Input<File<OpenedFile>> and its methods.
+    if matches!(nominal.as_str(), "std::world::linux::File" | "std::world::read::Input")
+        && args.len() == 1
+        && let Some(shape @ LinearShape::Direct(_)) = linear_shape_of(trial, linear_types, &args[0])
+    {
+        return Some(shape);
     }
     if nominal == "std::memory::vec::room::RoomVec"
         && args.len() == 1
@@ -776,8 +790,8 @@ impl TagTable {
     }
 
     fn register_owner(&mut self, key: TypeKey) -> usize {
-        // Unify `StandardDisk`, `LineDisk`, and `LinuxDisk` under the same disk owner tag
-        // so `program.rs`'s `start` wrapper (`LinuxDisk`) matches `StandardDisk::open_fd`/`close_fd`.
+        // A standalone wrapper receives the raw disk before it is
+        // paired with its pages. Both views have the same owner.
         let canon = canonical_owner_key(key);
         if let Some(&t) = self.owner_tags.get(&canon) {
             return t;
@@ -843,6 +857,9 @@ fn canonical_owner_key(key: TypeKey) -> TypeKey {
             ) =>
         {
             TypeKey::Nominal("std::world::disk::StandardDisk".to_owned())
+        }
+        TypeKey::Nominal(s) if s == "std::world::channel::FilePool" => {
+            TypeKey::Nominal("std::world::split_disk::SplitDisk".to_owned())
         }
         _ => key,
     }
@@ -1217,6 +1234,23 @@ pub(super) fn check(
     }
 }
 
+const READ_FILE: &str = "std::world::split_disk::ReadFile";
+const WRITE_FILE: &str = "std::world::split_disk::WriteFile";
+const OPENED_FILE: &str = "std::world::disk::OpenedFile";
+
+/// A syscall reads the number of a live file. It does not take the
+/// handle from its caller. The raw I/O stream itself is threaded through
+/// the native code and is distinct from the parent disk in the caller.
+fn descriptor_borrow(r: &LoadedRoutine, tags: &TagTable) -> Option<usize> {
+    let file = match r.fn_path.as_str() {
+        "std::world::channel::FileChannel::write" => WRITE_FILE,
+        "std::world::channel::FileChannel::read_into" => READ_FILE,
+        "std::world::disk::LinuxDisk::read" | "std::world::disk::LinuxDisk::read_into" => OPENED_FILE,
+        _ => return None,
+    };
+    tags.linear_tags.get(&TypeKey::Nominal(file.to_owned())).copied()
+}
+
 /// Build the `RoutineSigInfo` for built-in polymorphic `RoomVec<LinearT>` container operations.
 fn build_container_sig(
     trial: &mut Elaborated<'_>,
@@ -1318,6 +1352,7 @@ fn build_container_sig(
                 ways,
                 way_meta,
                 container_op: Some(ContainerOp::PopBack {
+                    way: 0,
                     bag_param: p0.reg_start,
                     elem_tag,
                     bag_out_slot,
@@ -1339,29 +1374,37 @@ fn build_container_sig(
             let bag_key = TypeKey::Container(cname, elem_key.clone());
             let bag_tag = tags.register_linear(bag_key);
             let elem_tag = tags.register_linear(*elem_key);
-            let way_len = *r.passing.way_lens.first()?;
-            let bag_out_slot = way_len.checked_sub(p0.reg_count)?;
             param_modes[p0.reg_start] = RParamMode::Forward { tag: bag_tag };
-            ways[0][bag_out_slot] = RReturnMode::Forwarded { param_reg: p0.reg_start };
-            way_meta[0][bag_out_slot] = ReturnSlotMeta::Linear {
-                tag: bag_tag,
-                parent_arg: None,
-                pin_arg: None,
-                forwarded_arg: Some(p0.reg_start),
-            };
-            Some(RoutineSigInfo {
-                param_modes,
-                ways,
-                way_meta,
-                container_op: Some(ContainerOp::PopOption {
+            for (way, meta) in ways.iter_mut().zip(&mut way_meta) {
+                let slot = way.len().checked_sub(p0.reg_count)?;
+                way[slot] = RReturnMode::Forwarded { param_reg: p0.reg_start };
+                meta[slot] = ReturnSlotMeta::Linear {
+                    tag: bag_tag,
+                    parent_arg: None,
+                    pin_arg: None,
+                    forwarded_arg: Some(p0.reg_start),
+                };
+            }
+            let op = if ways.len() == 2 {
+                // An untagged Option returns the vector on both ways.
+                // Only the Some way hands out an element.
+                ContainerOp::PopBack {
+                    way: 1,
+                    bag_param: p0.reg_start,
                     elem_tag,
-                    bag_out_slot,
+                    bag_out_slot: ways[1].len().checked_sub(p0.reg_count)?,
+                    elem_out_slot: 0,
+                }
+            } else {
+                ContainerOp::PopOption {
+                    elem_tag,
+                    bag_out_slot: ways.first()?.len().checked_sub(p0.reg_count)?,
                     tag_slot: 0,
                     payload_offset: 1,
                     payload_on_true: true,
-                }),
-                non_trivial: true,
-            })
+                }
+            };
+            Some(RoutineSigInfo { param_modes, ways, way_meta, container_op: Some(op), non_trivial: true })
         }
         "std::memory::vec::room::RoomVec::drop_empty" => {
             let p0 = r.passing.params.first()?;
@@ -1413,9 +1456,10 @@ fn build_routine_sig(
         (!pp.erased && pp.reg_count > 0).then_some(pp.reg_start)
     };
 
-    // Track `&mut` parameter indices for aligning return slots, plus any by-value `LinuxDisk` anchor.
+    // Track `&mut` parameter indices for aligning return slots, plus a raw disk passed by value.
     let mut mut_params: Vec<(usize, &PassingParam, Option<usize>, Option<usize>)> = Vec::new();
-    let mut linux_disk_anchor: Option<usize> = None;
+    let mut disk_anchor = None;
+    let descriptor = descriptor_borrow(r, tags);
     // tuple: (passing_idx, pp, owner_tag_opt, linear_tag_opt)
 
     for (pi, pp) in r.passing.params.iter().enumerate() {
@@ -1432,6 +1476,11 @@ fn build_routine_sig(
             None
         };
         let is_mut = param_p.is_some_and(|p| p.is_mut);
+
+        if pi == 1 && let Some(tag) = descriptor {
+            param_modes[anchor] = RParamMode::Borrow { tag, reads: true, steady: true };
+            continue;
+        }
 
         // Check linear parameter first.
         if let Some(shape) = linear_shape_of(trial, linear_types, &pp.ty) {
@@ -1461,18 +1510,19 @@ fn build_routine_sig(
             continue;
         }
 
-        // Check owner parameter (`&mut Owner`, `&mut steady Owner`, or `LinuxDisk` in `start` / `native::files`).
+        // Check owner parameter (`&mut Owner`, `&mut steady Owner`, or a raw disk in `start`).
         if let Some(key) = type_key_of(trial, &pp.ty) {
-            let is_linux_disk = matches!(&key, TypeKey::Nominal(s) if s == "std::world::disk::LinuxDisk");
-            if let Some(otag) = tags.owner_tag(&key) {
+            let is_raw_disk = matches!(&key, TypeKey::Nominal(s) if matches!(s.as_str(),
+                "std::world::disk::LinuxDisk" | "std::world::channel::FilePool"));
+            if !(is_raw_disk && descriptor.is_some()) && let Some(otag) = tags.owner_tag(&key) {
                 let is_owner_ref = is_mut
-                    || is_linux_disk
+                    || is_raw_disk
                     || matches!(rsig_mode, Some(ResourceParamMode::Steady));
                 if is_owner_ref {
                     let steady = matches!(rsig_mode, Some(ResourceParamMode::Steady));
                     param_modes[anchor] = RParamMode::Borrow { tag: otag, reads: false, steady };
-                    if is_linux_disk && linux_disk_anchor.is_none() {
-                        linux_disk_anchor = Some(anchor);
+                    if is_raw_disk && disk_anchor.is_none() {
+                        disk_anchor = Some((anchor, otag));
                     }
                 }
                 if is_mut {
@@ -1505,35 +1555,36 @@ fn build_routine_sig(
     let rsig_ret = meta.and_then(|m| m.resources.as_ref()).and_then(|rs| rs.ret.as_ref());
     let lent_total: usize = mut_params.iter().map(|(_, pp, ..)| pp.reg_count).sum();
 
-    // 1. Place `&mut` return slots at the suffix of Way 0 (exact match with `Lends::returned`).
-    if has_mut && !ways.is_empty() {
-        let way0_len = ways[0].len();
-        if lent_total <= way0_len {
-            let mut cursor = way0_len - lent_total;
+    // 1. Every return way ends with the same updated arguments.
+    if has_mut {
+        for (way, meta) in ways.iter_mut().zip(&mut way_meta) {
+            let Some(mut cursor) = way.len().checked_sub(lent_total) else { continue };
             for &(_, pp, otag_opt, ltag_opt) in &mut_params {
                 if pp.reg_count > 0 {
                     if let Some(ltag) = ltag_opt {
                         let mode = RReturnMode::Forwarded { param_reg: pp.reg_start };
-                        ways[0][cursor] = mode;
-                        way_meta[0][cursor] = ReturnSlotMeta::Linear {
+                        way[cursor] = mode;
+                        meta[cursor] = ReturnSlotMeta::Linear {
                             tag: ltag,
                             parent_arg: None,
                             pin_arg: None,
                             forwarded_arg: Some(pp.reg_start),
                         };
                     } else if otag_opt.is_some() {
-                        way_meta[0][cursor] = ReturnSlotMeta::OwnerBack { arg_reg: pp.reg_start };
+                        meta[cursor] = ReturnSlotMeta::OwnerBack { arg_reg: pp.reg_start };
                     }
                 }
                 cursor += pp.reg_count;
             }
         }
-    } else if let Some(disk_reg) = linux_disk_anchor {
-        // For by-value `LinuxDisk` syscalls (`open`, `read_into`, `close`), propagate `OwnerBack`
-        // on every return slot typed `Native::Ty::thing(Native::Lent::disk)`.
+    } else if let Some((disk_reg, tag)) = disk_anchor {
+        // A constructor returns the owner in the first field of the
+        // wrapper. The generated entry point returns just the raw disk.
+        let returns_owner = type_key_of(trial, &r.passing.ret_ty)
+            .and_then(|key| tags.owner_tag(&key)) == Some(tag);
         for (w, wtys) in r.passing.way_tys.iter().enumerate() {
             for (slot, ty_expr) in wtys.iter().enumerate() {
-                if is_disk_thing_ty(trial, arena, ty_expr) {
+                if (slot == 0 && returns_owner) || is_raw_disk_ty(trial, arena, ty_expr) {
                     way_meta[w][slot] = ReturnSlotMeta::OwnerBack { arg_reg: disk_reg };
                 }
             }
@@ -1541,7 +1592,7 @@ fn build_routine_sig(
     }
 
     // 2. Place linear Answer slots (either direct `L`, `Kept` `Option<L>`/`Result<L, E>` in Way 0,
-    //    or multi-way `Result<L, E>` / `Option<L>` when there are no `&mut` params).
+    //    or a separate way for each constructor).
     let no_answer = ret_is_unit || (has_mut && ways.len() == 1 && ways[0].len() == lent_total);
     if let Some(ans_ty) = extract_answer_type(trial, &r.passing.ret_ty, has_mut, no_answer)
         && let Some(shape) = linear_shape_of(trial, linear_types, &ans_ty)
@@ -1581,7 +1632,7 @@ fn build_routine_sig(
                 }
             }
             LinearShape::Result(_) => {
-                if ways.len() == 2 && !has_mut {
+                if ways.len() == 2 {
                     // Multi-way `Result<L, E>`: Way 0 is `Ok(L)`, Way 1 is `Err(E)`.
                     if !ways[0].is_empty() {
                         let mode = mk_mode(inner_tag);
@@ -1611,7 +1662,7 @@ fn build_routine_sig(
                 }
             }
             LinearShape::Option(_) => {
-                if ways.len() == 2 && !has_mut {
+                if ways.len() == 2 {
                     // Multi-way `Option<L>`: Way 0 is `None`, Way 1 is `Some(L)`.
                     if !ways[1].is_empty() {
                         let mode = mk_mode(inner_tag);
@@ -1764,17 +1815,15 @@ fn eval_list_exprs(trial: &Elaborated<'_>, arena: &mut k1_arena::Arena, e: Expr)
     eval_list_exprs_in(trial, arena, &[], e)
 }
 
-/// Check whether a `Native::Ty` expression reduces to `Native::Ty::thing(Native::Lent::disk)`.
-fn is_disk_thing_ty(trial: &Elaborated<'_>, arena: &mut k1_arena::Arena, e: &Expr) -> bool {
+/// A raw disk is either an ordinary disk token or a pool of file channels.
+fn is_raw_disk_ty(trial: &Elaborated<'_>, arena: &mut k1_arena::Arena, e: &Expr) -> bool {
     let Some(whnf) = eval_whnf(arena, e) else { return false };
     let Some((_, _, name, args)) = expr_head(trial, &whnf) else { return false };
-    if name.rsplit("::").next() != Some("thing") {
-        return false;
-    }
     let Some(arg0) = args.first() else { return false };
     let Some(arg0_whnf) = eval_whnf(arena, arg0) else { return false };
-    let Some((_, _, lent_name, _)) = expr_head(trial, &arg0_whnf) else { return false };
-    lent_name.rsplit("::").next() == Some("disk")
+    let Some((_, _, kind, _)) = expr_head(trial, &arg0_whnf) else { return false };
+    matches!((name.rsplit("::").next(), kind.rsplit("::").next()),
+        (Some("thing"), Some("disk")) | (Some("owning"), Some("disk_pool")))
 }
 
 /// Resolve any `Native::Routine` expression in `Native::Code::call` (direct `Routine::mk`,
@@ -2489,7 +2538,7 @@ impl<'a, 'b> Walker<'a, 'b> {
 
                     // Emit post-call ghost container ops (`Op::pack` on `with_room`, `Op::extract` on `pop_back`).
                     let mut post_override: Option<(usize, RegState)> = None;
-                    if w == 0 {
+                    if w == match container_op { Some(ContainerOp::PopBack { way, .. }) => way, _ => 0 } {
                         match container_op {
                             Some(ContainerOp::New { bag_tag }) => {
                                 let (extra_deps, extra_pins) = self
@@ -2497,24 +2546,31 @@ impl<'a, 'b> Walker<'a, 'b> {
                                     .get(&id)
                                     .cloned()
                                     .unwrap_or_default();
-                                self.call_post_at.entry((id, 0)).or_insert(OpVal::Pack {
-                                    dst: dst_base,
-                                    srcs: vec![],
-                                    tag: bag_tag,
-                                    extra_deps: extra_deps.clone(),
-                                    extra_pins: extra_pins.clone(),
-                                });
-                                post_override = Some((
-                                    0,
-                                    RegState::Linear(ObVal {
+                                let mut ob = ObVal::mk(bag_tag, extra_deps, extra_pins);
+                                ob.birth_call = Some(id);
+                                // A forwarded parameter is an abstract obligation, not a
+                                // register that can be named as an extra parent in pack.
+                                // For a temporary vector with the very same obligation,
+                                // split off the PCM unit from the live input vector.
+                                let peer = state.iter().take(dst_base).position(|slot|
+                                    matches!(slot, RegState::Linear(other) if other == &ob)
+                                );
+                                let op = match (ob.deps.as_slice(), peer) {
+                                    ([OriginKind::Forwarded(_)], Some(bag)) if ob.pins.is_empty() =>
+                                        OpVal::Extract { bag, dst: dst_base, elem_ob: ob.clone() },
+                                    _ => OpVal::Pack {
+                                        dst: dst_base,
+                                        srcs: vec![],
                                         tag: bag_tag,
-                                        deps: extra_deps,
-                                        pins: extra_pins,
-                                        birth_call: Some(id),
-                                    }),
-                                ));
+                                        extra_deps: ob.deps.clone(),
+                                        extra_pins: ob.pins.clone(),
+                                    },
+                                };
+                                self.call_post_at.entry((id, 0)).or_insert(op);
+                                post_override = Some((0, RegState::Linear(ob)));
                             }
                             Some(ContainerOp::PopBack {
+                                way,
                                 bag_param,
                                 elem_tag,
                                 bag_out_slot,
@@ -2524,7 +2580,7 @@ impl<'a, 'b> Walker<'a, 'b> {
                                     && let Some(RegState::Linear(bag_ob)) = state.get(bag_reg)
                                 {
                                     let elem_ob = ObVal::mk(elem_tag, bag_ob.deps.clone(), bag_ob.pins.clone());
-                                    self.call_post_at.entry((id, 0)).or_insert(OpVal::Extract {
+                                    self.call_post_at.entry((id, way)).or_insert(OpVal::Extract {
                                         bag: dst_base + bag_out_slot,
                                         dst: dst_base + elem_out_slot,
                                         elem_ob: elem_ob.clone(),

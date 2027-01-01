@@ -809,6 +809,36 @@ namespace Native::Resource::Examples {
 
     fn TAG_LIST → ℕ { 10 }
 
+    // In paste_files, the input vector is borrowed and its disk is
+    // abstract. A temporary with the very same dependency can start
+    // empty. Splitting off the unit leaves every file with the input.
+    theorem temporary_vector<A: Setoid>(
+        { op: A → A → A }, { valid: A → Sort }, d: Pcm<A>(op, valid), bound, locals, src, dst: ℕ, ob: Obligation,
+        e: Env<A>,
+    ):
+        OpStep(op, valid, d, bound, locals,
+            Op::extract(src, dst, ob), e,
+            Env::mk(set_fn(set_fn(e.regs, src, e.regs(src)), dst, d.unit), e.locals, e.frame))
+    {
+        OpStep::extract(src, dst, ob, e.regs(src), d.unit, e, d.unit_r(e.regs(src)))
+    }
+
+    fn lent_vector(p: ℕ) → Obligation { Obligation::split_of(TAG_LIST, Origin::forwarded(p)) }
+
+    theorem same_vector_owner:
+        step_op(0, 2, [Slot::linear(lent_vector(0)), Slot::plain], Op::extract(0, 1, lent_vector(0))) =
+        StepOut::ok([Slot::linear(lent_vector(0)), Slot::linear(lent_vector(0))])
+    {
+        Refl()
+    }
+
+    theorem other_vector_owner:
+        step_op(0, 2, [Slot::linear(lent_vector(0)), Slot::plain], Op::extract(0, 1, lent_vector(1))) =
+        StepOut::refused(Why::signature_mismatch)
+    {
+        Refl()
+    }
+
     // Drain loop helper for `defer for f in files { disk.close(f); }`:
     // extracts each `SplitFile` from `bag_reg` into `elem_reg`, closes it into `disk_reg`,
     // and finishes by unpacking the empty list (`Op::unpack(bag_reg, [])`).

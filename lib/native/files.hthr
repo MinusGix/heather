@@ -14,6 +14,8 @@ import std::world::thing;
 import self::value;
 import self::given;
 import self::native;
+import self::read;
+import self::forms;
 import self::forward;
 
 namespace Native {
@@ -119,3 +121,9 @@ namespace Native {
 
     register native write_file::native;
 }
+
+// Give the owner a distinct return site. Its busy bit stays with the
+// caller even while the file holds the stream and the page.
+fn StandardDisk::new::native → Native(StandardDisk::new) { by read }
+
+register native StandardDisk::new::native;
