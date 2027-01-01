@@ -1,0 +1,144 @@
+// What the file pass must establish about a linked program.
+import self::file_control;
+import self::file_rules;
+import self::step_right;
+import native::move;
+
+namespace Native::Owning::InFiles {
+    fn NewCode(
+        q: Program,
+        G: FilePlans,
+        f: Native::Routine,
+        c: Code(f.ways, Table::of_list(f.params)),
+        plan: Bool,
+    ) → Sort {
+        match plan {
+            false => (q(f) = Some(c)) × (code_touches_files(G, f.ways, Table::of_list(f.params), c) = false),
+            true => ∃ body: Code(routine_with_files(f).ways, Table::of_list(routine_with_files(f).params)),
+                (in_files(G, f, c) = Some(body)) × (q(routine_with_files(f)) = Some(body)),
+        }
+    }
+
+    struct StepOf(p, q: Program, G: FilePlans) {
+        code_: (f: Native::Routine) → (c: Code(f.ways, Table::of_list(f.params))) →
+            p(f) = Some(c) → NewCode(q, G, f, c, G(f.name)),
+        outside_: (f: Native::Routine) → given(f).IsSome() → (G(f.name) = false) × (q(f) = None),
+        names_: (n: ℕ) → G(n) = true → Nat::le_bool(2 ^ 64, n) = false,
+        reserved: Reserved(p),
+        free: Free(q),
+    }
+
+    fn AreChannels(specs: List<ForeignSpec>) → Sort {
+        match specs {
+            [] => Unit,
+            [spec, .._] with (rest) => (is_channel_call(spec.routine.name) = true) × rest,
+        }
+    }
+
+    theorem channels_only(
+        f: Native::Routine,
+        no: is_channel_call(f.name) = false,
+        specs: List<ForeignSpec>,
+    ): AreChannels(specs) → Foreign::of_list(specs)(f) = None {
+        match specs {
+            [] => λ _ => Refl(),
+            [spec, ..t] with (ih) => λ all => {
+                rw(Foreign::of_list, Foreign::with);
+                match eq: Nat::eq_bool(spec.routine.name, f.name) {
+                    false => ih(all.snd),
+                    true => impossible_tf(all.fst.symm.trans(cong_fn(is_channel_call, same_sound(eq))).trans(no)),
+                }
+            },
+        }
+    }
+
+    theorem not_channel(f: Native::Routine, no: is_channel_call(f.name) = false): channel_foreign(f) = None {
+        channels_only(f, no, ChannelCall::all,
+            (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), ())))))))))
+    }
+
+    theorem foreign_given(
+        p: Program, f: Native::Routine,
+        no: is_channel_call(f.name) = false, closed: is_door(f) = false,
+        missing: p(f) = None,
+        k: ℕ, v: Vals(f.params), x: Left(f.ways),
+    ): source(p, k)(f, v, x) → Gives(f, given(f), v, x) {
+        match k {
+            0 => λ no => false_elim(no),
+            k + 1 => {
+                rw(source, RunsToOn, missing, RunsOnceOn, not_channel(f, no), RunsForeign);
+                λ h => match h {
+                    Inl(g) => g,
+                    Inr(o) => impossible_tf(opens_door(source(p, k), f, v, x, o.snd).symm.trans(closed)),
+                }
+            },
+        }
+    }
+
+    fn Same(p, q: Program, G: FilePlans, k: ℕ) → Sort {
+        (f: Native::Routine) → G(f.name) = false
+            → is_channel_call(f.name) = false
+            → is_door(f) = false
+            → (v: Vals(f.params)) → (r: Left(f.ways)) → source(p, k)(f, v, r) → Returns(q)(f, v, r)
+    }
+
+    theorem untouched(
+        p, q: Program, G: FilePlans, k: ℕ,
+        same_: Same(p, q, G, k),
+        outs: Ways, ts: Scope, c: Code(outs, ts),
+    ):
+        code_touches_files(G, outs, ts, c) = false
+            → (e: Env(ts))
+            → (r: Left(outs))
+            → Native::Goes(source(p, k), outs, ts, c)(e, r)
+            → Native::Goes(Returns(q), outs, ts, c)(e, r)
+    {
+        match c {
+            jump(_, _, _, _, _) => λ _ e r h => h,
+            set(_, _, _, _, _) with (rest) =>
+                λ no e r h => (h.fst, rest(InHeap::both_false(_, _, no).snd, _, r, h.snd)),
+            branch(_, _, _, _, _) with (yes, no) => λ none e r => {
+                let b := InHeap::both_false(_, _, none);
+                taken_maps(_, _, _, _, _, _, Refl(), yes(b.fst, e, r), no(b.snd, e, r))
+            },
+            block(_, ts, us, _, _) with (first, then) => λ none e r h => {
+                let b := InHeap::both_false(_, _, none);
+                ⟨h.witness, (first(InHeap::both_false(_, _, b.fst).snd, e, h.witness, h.proof.fst),
+                    after_same(h.witness, _, _, r, λ v => then(b.snd, push_vals(us)(ts, e, v), r))(h.proof.snd))⟩
+            },
+            repeat(_, ts, us, _, _) with (body) => λ none e r h => {
+                let b := InHeap::both_false(_, _, none);
+                rounds_same(_, _, λ s x => body(b.snd, push_vals(us)(ts, e, s), x), _, r, h)
+            },
+            call(_, _, f, _, _) => λ none e r h => {
+                let b := InHeap::both_false(_, _, none);
+                let safe := InHeap::both_false(_, _, b.fst);
+                let plan := InHeap::both_false(_, _, b.snd);
+                ⟨h.witness, (same_(f, plan.fst, safe.fst, safe.snd, _, h.witness, h.proof.fst), h.proof.snd)⟩
+            },
+        }
+    }
+
+    theorem plain_step({ p, q: Program }, { G: FilePlans }, step: StepOf(p, q, G), k: ℕ): Same(p, q, G, k) {
+        match k {
+            0 => λ _ _ _ _ _ _ no => false_elim(no),
+            k + 1 with (ih) => λ f plan no closed v x h => match is: p(f) {
+                None => {
+                    let g := foreign_given(p, f, no, closed, is, Succ(k), v, x, h);
+                    InHeap::given_runs(p, q, f, step.outside_(f, InHeap::gives_some(f, given(f), v, x, g)).snd, v, x, g)
+                },
+                Some(c) => {
+                    have made := step.code_(f, c, is);
+                    rw(plan) in made;
+                    rw(source, RunsToOn, is, RunsOnceOn) in h;
+                    returns_right(q, f, c, made.fst, v, x,
+                        untouched(p, q, G, k, ih, f.ways, Table::of_list(f.params), c, made.snd, start(f.params, v), x, h))
+                },
+            },
+        }
+    }
+
+    theorem plain_right(K: Translation, step: StepOf(K.p, K.q, K.plans)): Unplanned(K) {
+        λ f plan no closed k => plain_step(step, k, f, plan, no, closed)
+    }
+}

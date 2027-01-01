@@ -1,0 +1,125 @@
+// A routine starts with the disk and the words of its arguments. No
+// stream counts toward the callee except those in the arguments.
+import self::file_step;
+
+namespace Native::Owning::InFiles {
+    theorem flat_type(a: Atom): InHeap::types(flat(a)) = flat_file_ty(kind(a)) {
+        match a {
+            plain(v, no) => {
+                let h := InHeap::both_false(is_erased_ty(v.ty), is_ch_block(v.ty), no);
+                rw(kind, flat_file_ty, h.fst, h.snd);
+                Refl()
+            },
+            pool(_, _) => Refl(),
+            channel(_) => Refl(),
+            block(_) => Refl(),
+        }
+    }
+
+    theorem flat_types(xs: List<Atom>): InHeap::types(flats(xs)) = flat_files(kinds(xs)) {
+        match xs {
+            [] => Refl(),
+            [a, ..xs] with (ih) => { rw(flats, InHeap::types_append, flat_type, ih); Refl() },
+        }
+    }
+
+    theorem with_disk_types(
+        d: Disk, xs: List<Atom>, us: List<Ty>,
+        eq: kinds(xs) = us,
+    ): InHeap::types(WithDisk(d, xs)) = with_disk(us) {
+        rw(eq.symm);
+        cong_fn(λ (ts: List<Ty>) => [disk_ty, ..ts], flat_types(xs))
+    }
+
+    fn initial → FileNow { FileNow::mk(1, 0, [], λ _ => FileWhere::erased) }
+
+    fn blank → Shapes { λ _ => word(0) }
+
+    fn start_shapes(xs: List<Atom>) → Shapes { put_shapes(xs)(0, blank) }
+
+    theorem empty_below(n: ℕ): Below([], n) { λ _ no => false_elim(no) }
+
+    theorem start_labels(n, k: ℕ): Labels(List::replicate(k, []), n) {
+        match k {
+            0 => λ _ _ no => Option::none_ne_some(no),
+            k + 1 with (ih) => λ j => match j {
+                0 => λ xs eq => {
+                    have h: [] = xs := Option::some_inj(eq);
+                    rw(h.symm);
+                    empty_below(n)
+                },
+                j + 1 => ih(j),
+            },
+        }
+    }
+
+    theorem start_weight(xs: List<Atom>, us: List<Ty>, eq: kinds(xs) = us, i: ℕ):
+        weight(start_shapes(xs), init_now(us).ours, i) = count(xs, i)
+    {
+        rw(eq.symm);
+        have h: weight(start_shapes(xs), init_now(kinds(xs)).ours, i) = count(xs, i) + 0 :=
+            come_weight(i, xs, blank, 0, initial, empty_below(0));
+        by omega
+    }
+
+    theorem ready_empty(d: Disk, s: Streams):
+        Ready(d, s, blank, initial, 0, Table::empty, InHeap::nothing.push(disk(d)))
+    {
+        Ready::mk(Refl(), Refl(), Refl(), empty_below(0), λ x v is _ =>
+            Option::none_ne_some(Table::get_empty(x).symm.trans(is)))
+    }
+
+    fn begin(
+        K: Translation,
+        f: Native::Routine,
+        d: Disk,
+        depth: Depth,
+        small: Smaller(K.replies_, K.depth, d, depth),
+        xs: List<Atom>,
+        apart: Apart(xs),
+        v: Streams → Vals(f.params),
+        held: (s: Streams) → Hold(d, s, xs)(InHeap::listed(f.params)(v(s))),
+    ) → Before(K, Table::of_list(f.params), init_labels(f.ways), init_now(f.params)) {
+        let eq := held_types(f.params, v(quiet), held(quiet));
+        Before::mk(d, start_shapes(xs), λ s => start(f.params, v(s)), Table::push_all(WithDisk(d, xs))(InHeap::nothing),
+            depth, small, λ i => { rw(start_weight(xs, f.params, eq, i)); apart(i) },
+            start_labels(_, f.ways.len()), λ s => push_ready(no_values, f.params, v(s), ready_empty(d, s), held(s)))
+    }
+
+    theorem start_change(
+        { d, e: Disk }, { pre: Streams → Streams }, { xs, ys: List<Atom> }, { ls: List<List<ℕ>> }, { j: ℕ },
+        us: List<Ty>,
+        eq: kinds(xs) = us,
+        exit_: Exit(d, e, pre, start_shapes(xs), init_now(us).ours, ls, j, ys),
+    ): Change(d, e, pre, xs, ys) {
+        Change::mk(
+            exit_.flow.path,
+            λ i => {
+                have h := exit_.flow.budget(i);
+                rw(start_weight(xs, us, eq, i)) in h;
+                by omega
+            },
+            λ i zero => exit_.flow.frame(i, Inl(start_weight(xs, us, eq, i).trans(zero))),
+        )
+    }
+
+    // The same bridge is used again to install the public entry wrapper.
+    theorem from_raw(
+        q: Program, g: Native::Routine, raw: Raw, body: Code(g.ways, Table::of_list(g.params)),
+        made: typed(raw)(g.ways, Table::of_list(g.params)) = Some(body),
+        found: q(g) = Some(body),
+        vs: List<Value>,
+        types_: InHeap::types(vs) = g.params,
+        k: ℕ, ys: List<Value>,
+        goes: InHeap::RawGoes(Returns(q), raw)(Table::push_all(vs)(InHeap::nothing), k, ys),
+    ): InHeap::DoesSo(Returns(q), g, vs, k, ys) {
+        let v := InHeap::vals_of(g.params, vs, types_);
+        have env: Table::push_all(vs)(InHeap::nothing) = start(g.params, v.witness).vals :=
+            Eq::trans(cong_fn(λ (xs: List<Value>) => Table::push_all(xs)(InHeap::nothing), v.proof.symm),
+                InHeap::pushed_vals(g.params, Table::empty, no_values, v.witness).symm);
+        rw(env) in goes;
+        let r := InHeap::typed_goes(Returns(q), raw)(g.ways, Table::of_list(g.params), body, made,
+            start(g.params, v.witness), k, ys, goes);
+        ⟨v.witness, ⟨r.witness, ((v.proof, r.proof.fst), returns_right(q, g, body, found, v.witness, r.witness, r.proof.snd))⟩⟩
+    }
+}

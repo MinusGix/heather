@@ -1,0 +1,93 @@
+// Soundness of the file pass. The source runs for every assignment of
+// future replies, possibly at different depths. We construct one run on
+// Linux and a compatible assignment of replies to the original channels.
+// This is induction on the remaining replies and then the call depth at
+// the empty continuation. See file_trace for the composition law.
+import self::file_start;
+
+namespace Native::Owning::InFiles {
+    fn shallower(k: ℕ) → ℕ {
+        match k {
+            0 => 0,
+            k + 1 => k,
+        }
+    }
+
+    theorem body_runs(
+        p: Program, f: Native::Routine, c: Code(f.ways, Table::of_list(f.params)),
+        is: p(f) = Some(c),
+        k: ℕ, v: Vals(f.params), x: Left(f.ways),
+    ): source(p, k)(f, v, x) → (shallower(k) < k) ×
+        Native::Goes(source(p, shallower(k)), f.ways, Table::of_list(f.params), c)(start(f.params, v), x)
+    {
+        match k {
+            0 => λ no => false_elim(no),
+            k + 1 => λ h => { rw(source, RunsToOn, is, RunsOnceOn) in h; (by omega, h) },
+        }
+    }
+
+    fn AtDepth(p, q: Program, G: FilePlans, n, k: ℕ) → Sort {
+        (f: Native::Routine) → G(f.name) = true
+            → is_channel_call(f.name) = false
+            → (d: Disk) → (depth: Depth) → d.answers.len() = n
+                → depth(quiet) = k
+                → (xs: List<Atom>) → Apart(xs) → (v: Streams → Vals(f.params)) → (r: Streams → Left(f.ways)) →
+            ((s: Streams) → Hold(d, s, xs)(InHeap::listed(f.params)(v(s))))
+                → ((s: Streams) → source(p, depth(s))(f, v(s), r(s)))
+                → Back(q, f, d, xs, r)
+    }
+
+    theorem routine_right(
+        { p, q: Program }, { G: FilePlans },
+        step: StepOf(p, q, G),
+        n, k: ℕ,
+        ih: (m, j: ℕ) → Earlier(m, j, n, k) → AtDepth(p, q, G, m, j),
+    ): AtDepth(p, q, G, n, k) {
+        let K := Translation::mk(p, q, G, n, k);
+        have planned: Planned(K) := λ f plan no d depth low =>
+            ih(d.answers.len(), depth(quiet), low, f, plan, no, d, depth, Refl(), Refl());
+        let rules := handlers_right(p, q, step.reserved, step.free);
+        λ f plan no d depth length bound xs apart v r held runs => match is: p(f) {
+            None => {
+                let given_ := foreign_given(p, f, no, step.names_(f.name, plan), is,
+                    depth(quiet), v(quiet), r(quiet), runs(quiet));
+                let some := InHeap::gives_some(f, given(f), v(quiet), r(quiet), given_);
+                impossible_tf(plan.symm.trans(step.outside_(f, some).fst))
+            },
+            Some(c) => {
+                have made := step.code_(f, c, is);
+                rw(plan) in made;
+                let raw := Option::bind_split(_, _, _, made.proof.fst);
+                let old := λ (s: Streams) => body_runs(p, f, c, is, depth(s), v(s), r(s), runs(s));
+                let ds := λ (s: Streams) => shallower(depth(s));
+                have low: Smaller(n, k, d, ds) := Inr((length, { rw(bound.symm); old(quiet).fst }));
+                let b := begin(K, f, d, ds, low, xs, apart, v, held);
+                let ok := code_right(K, rules, planned, plain_right(K, step), f.ways, Table::of_list(f.params), c);
+                let run := ok(init_labels(f.ways), init_now(f.params), raw.witness, raw.proof.left,
+                    b, r, λ s => old(s).snd);
+                have eq := held_types(f.params, v(quiet), held(quiet));
+                let did := from_raw(q, routine_with_files(f), raw.witness, made.witness, raw.proof.right, made.proof.snd,
+                    WithDisk(d, xs), with_disk_types(d, xs, f.params, eq), run.j, WithDisk(run.d, run.xs), run.goes);
+                Back::mk(run.d, run.pre, run.j, run.xs, did, start_change(f.params, eq, run.exit_), run.same_)
+            },
+        }
+    }
+
+    theorem files_right(
+        { p, q: Program }, { G: FilePlans },
+        step: StepOf(p, q, G),
+        f: Native::Routine,
+        plan: G(f.name) = true,
+        no: is_channel_call(f.name) = false,
+        d: Disk, xs: List<Atom>,
+        apart: Apart(xs),
+        v: Streams → Vals(f.params), r: Streams → Left(f.ways),
+        held: (s: Streams) → Hold(d, s, xs)(InHeap::listed(f.params)(v(s))),
+        runs: (s: Streams) → ReturnsOn(channel_foreign, p)(f, v(s), r(s)),
+    ): Back(q, f, d, xs, r) {
+        let depth := λ (s: Streams) => runs(s).witness;
+        let all := by_two(AtDepth(p, q, G), routine_right(step));
+        all(d.answers.len(), depth(quiet), f, plan, no, d, depth, Refl(), Refl(), xs, apart, v, r, held,
+            λ s => runs(s).proof)
+    }
+}
