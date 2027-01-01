@@ -115,6 +115,13 @@ def calls(line):
                 markers.add(match.start("marker"))
             start = match.start("base" if base and pattern == DIRECT else "name")
             if pattern == SYNTAX:
+                # A context component on the left of a Set is a field.
+                # Still scan the right side for calls and their markers.
+                if (not marker and name in ("Function", "Realm", "ScriptOrModule")
+                        and line[:match.start()].lstrip().removeprefix("1. ") == "Set the "
+                        and match[0] == f"{name} of {base}" and base.startswith("_")
+                        and line[match.end():].startswith(" to ")):
+                    continue
                 # The Directive Prologue is an initial subsequence, not an SDO.
                 if (name == "Prologue" and base in ("|ScriptBody|", "|FunctionBody|")
                         and line[:match.start()].endswith("the Directive ")

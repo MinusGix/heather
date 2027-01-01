@@ -1,0 +1,43 @@
+// Predict the whole final heap by allocating one result per element
+// and one for exhaustion. In particular an empty input still allocates
+// the generator and a final result with an own undefined value.
+import self::generator_step;
+import self::iterator_program;
+
+namespace Generator {
+    fn drain<X>(c: ListClient<X>, id: ℕ, xs: List<Value>) → ListHeap<X> → ListSlots → ListHeap<X> {
+        match xs {
+            [] => λ s g => c.done(s, id, g),
+            [v, ..tail] with (rest) => λ s g => rest(c.more(s, id, g, v, tail), ListSlots::later(g, tail)),
+        }
+    }
+
+    theorem reads<X>(c: ListClient<X>, h: Host, id: ℕ, xs: List<Value>):
+        ∀ s: ListHeap<X>, ∀ g: ListSlots, Cursor(s, id, g, xs)
+            → ∃ u: Iteration::Session<ListHeap<X>>,
+        Iteration::Yields(Iteration::step_value(c.vm(), h), xs, c.session(id, s), u)
+            ∧ Iteration::step_value(c.vm(), h).run(u) = (Ok(None), c.closed(id, drain(c, id, xs, s, g)))
+    {
+        match xs {
+            [] => λ s g cur => ⟨c.session(id, s), Refl(), take_end(c, h, s, id, g, cur)⟩,
+            [v, ..tail] with (ih) => λ s g cur => {
+                let t := c.more(s, id, g, v, tail);
+                let next := Cursor::advance(s, id, g, v, tail, cur, c);
+                let ⟨u, trace, done⟩ := ih(t, ListSlots::later(g, tail), next);
+                ⟨u, ⟨c.session(id, t), take_one(c, h, s, id, g, v, tail, cur), trace⟩, done⟩
+            },
+        }
+    }
+
+    fn Client::end_state<X>(c: ListClient<X>, s: ListHeap<X>, xs: List<Value>) → Iteration::Session<ListHeap<X>> {
+        let id := s.heap.extra.next;
+        c.closed(id, drain(c, id, xs, open_list(s, c.realm, xs), initial(s, xs)))
+    }
+
+    theorem full_trace<X>(c: ListClient<X>, h: Host, s: ListHeap<X>, xs: List<Value>, ok: Ready(s)):
+        let start := c.session(s.heap.extra.next, open_list(s, c.realm, xs));
+        Iteration::Ends(Iteration::step_value(c.vm(), h), start, (Ok(xs), c.end_state(s, xs)))
+    {
+        reads(c, h, s.heap.extra.next, xs, open_list(s, c.realm, xs), initial(s, xs), begin(s, c.realm, xs, ok))
+    }
+}

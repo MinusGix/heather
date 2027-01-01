@@ -1,0 +1,79 @@
+// Each result remains individually inspectable after the entire loop.
+// The list of old object identities is implicit in the consecutive
+// allocation counter. The very last identity holds the done result.
+import self::generator_effects;
+
+namespace Generator {
+    theorem retained<X>(c: ListClient<X>, id: ℕ, xs: List<Value>):
+        ∀ s: ListHeap<X>, ∀ g: ListSlots, ∀ j: ℕ, j < s.heap.extra.next
+            → KeyLog::Same(s, drain(c, id, xs, s, g), j)
+                ∧ drain(c, id, xs, s, g).heap.extra.created(j) = s.heap.extra.created(j)
+    {
+        match xs {
+            [] => λ s g j before => c.kept(s, id, g, Completed, Undefined, true, j, before),
+            [v, ..tail] with (ih) => λ s g j before => {
+                let t := c.more(s, id, g, v, tail);
+                let q := ListSlots::later(g, tail);
+                have first := c.kept(s, id, g, SuspendedYield(continue_list(tail)), v, false, j, before);
+                have prior: j < Succ(s.heap.extra.next) := by omega;
+                have later := ih(t, q, j, prior);
+                ⟨KeyLog::Same::chain(s, t, drain(c, id, tail, t, q), j, first.left, later.left),
+                    later.right.trans(first.right)⟩
+            },
+        }
+    }
+
+    struct ResultAt<X>(s: ListHeap<X>, i: ℕ, proto: ℕ, v: Value, d: Bool) {
+        base: s.heap.extra.created(i) = Some(CreationHeap::ready(Some(proto), [])),
+        order: s.created(i) = [Iteration::value_key, Iteration::done_key],
+        item: s.heap.own(i, Iteration::value_key) = Some(Iteration::entry(v)),
+        flag: s.heap.own(i, Iteration::done_key) = Some(Iteration::entry(Boolean(d))),
+    }
+
+    fn Results<X>(s: ListHeap<X>, proto: ℕ, xs: List<Value>) → ℕ → Sort {
+        match xs {
+            [] => λ i => ResultAt(s, i, proto, Undefined, true),
+            [v, .._] with (later) => λ i => ResultAt(s, i, proto, v, false) ∧ later(Succ(i)),
+        }
+    }
+
+    theorem fresh_result<X>(
+        c: ListClient<X>, s: ListHeap<X>, id: ℕ, g: ListSlots, p: Phase<List<Value>>, v: Value, d: Bool,
+        ok: Ready(s),
+        before: id < s.heap.extra.next,
+    ): ResultAt(c.publish(s, id, g, p, v, d), s.heap.extra.next, c.realm.object_proto, v, d) {
+        let t := moved(s, id, g, p);
+        have ready := moved_ready(s, id, g, p, ok, before);
+        have both := Iteration::cells(t, c.realm.object_proto, v, d);
+        ResultAt::mk(Iteration::identity(t, c.realm.object_proto, v, d).right,
+            Iteration::order(t, c.realm.object_proto, v, d, ready.room), both.left, both.right)
+    }
+
+    theorem history<X>(c: ListClient<X>, id: ℕ, xs: List<Value>):
+        ∀ s: ListHeap<X>, ∀ g: ListSlots, Cursor(s, id, g, xs)
+            → Results(drain(c, id, xs, s, g), c.realm.object_proto, xs, s.heap.extra.next)
+    {
+        match xs {
+            [] => λ s g cur => fresh_result(c, s, id, g, Completed, Undefined, true, cur.ok, cur.prior),
+            [v, ..tail] with (ih) => λ s g cur => {
+                let j := s.heap.extra.next;
+                let t := c.more(s, id, g, v, tail);
+                let q := ListSlots::later(g, tail);
+                have new := fresh_result(c, s, id, g, SuspendedYield(continue_list(tail)), v, false, cur.ok, cur.prior);
+                have before: j < Succ(j) := by omega;
+                have same := retained(c, id, tail, t, q, j, before);
+                have old: ResultAt(drain(c, id, tail, t, q), j, c.realm.object_proto, v, false) :=
+                    ResultAt::mk(same.right.trans(new.base), same.left.order.trans(new.order),
+                        same.left.cells(Iteration::value_key).trans(new.item),
+                        same.left.cells(Iteration::done_key).trans(new.flag));
+                ⟨old, ih(t, q, Cursor::advance(s, id, g, v, tail, cur, c))⟩
+            },
+        }
+    }
+
+    theorem all_results<X>(c: ListClient<X>, s: ListHeap<X>, xs: List<Value>, ok: Ready(s)):
+        Results(c.end_state(s, xs).store, c.realm.object_proto, xs, Succ(s.heap.extra.next))
+    {
+        history(c, s.heap.extra.next, xs, open_list(s, c.realm, xs), initial(s, xs), begin(s, c.realm, xs, ok))
+    }
+}

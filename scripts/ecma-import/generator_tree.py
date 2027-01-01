@@ -1,0 +1,106 @@
+"""Independent constructor and resumption equations from ESMeta."""
+import generator_schema as schema
+from arguments_tree import intrinsic
+from structured import require
+from tree_patterns import assign, bit, field, guard, let, node, op, predicate, project, read, returns, steps, variable
+
+
+SUSPEND = "If _callerContext_ is not already suspended, suspend _callerContext_."
+
+
+def component(var, name, *, possessive=False):
+    form = node("Apo", desc=None) if possessive else node("Of")
+    return node("Access", base=variable(var), name=name, kind=node("Component", hasPostfix=False), form=form)
+
+
+def create():
+    extra = read("extraSlots")
+    empty = node("ListExpression", form=node("EmptyList", isNewUsed=True, typeDesc=None))
+    slots = [field(k) for k in ("GeneratorState", "GeneratorContext", "GeneratorBrand")]
+    required = node("ListExpression", form=node("LiteralSyntax", entries=slots))
+    blank = node("RecordExpression", tname="ExecutionContext", fields=[],
+                 form=node("TextWithNoElement", prefix="a new", postfix=None))
+
+    def put(key, value):
+        return node("SetStep", ref=component("calleeContext", key), expr=value)
+
+    return steps(
+        node("NoteStep", note="_closure_ can contain uses of the Yield operation to yield an IteratorResult object."),
+        guard(predicate(extra, "Present", True), assign("extraSlots", empty)),
+        let("internalSlotsList", node("ListConcatExpression", exprs=[extra, required])),
+        let("generator", op("OrdinaryObjectCreate", read("generatorPrototype"), read("internalSlotsList"))),
+        assign("generator", read("generatorBrand"), "GeneratorBrand"),
+        assign("generator", node("EnumLiteral", name="suspended-start"), "GeneratorState"),
+        let("callerContext", node("ReferenceExpression", ref=node("RunningExecutionContext"))),
+        let("calleeContext", blank),
+        put("Function", node("NullLiteral")),
+        put("Realm", node("ReferenceExpression", ref=node("CurrentRealmRecord"))),
+        put("ScriptOrModule", node("ReferenceExpression", ref=component("callerContext", "ScriptOrModule",
+                                                                       possessive=True))),
+        node("YetStep", expr=node("YetExpression", str=SUSPEND, block=None)),
+        node("PushContextStep", ref=variable("calleeContext")),
+        node("PerformStep", expr=op("GeneratorStart", read("generator"), read("closure"))),
+        node("RemoveContextStep", context=variable("calleeContext"),
+             restoreTarget=node("Context", ref=variable("callerContext"))),
+        returns(read("generator")),
+    )
+
+
+def list_record():
+    create_result = op("CreateIteratorResultObject", read("E"), bit("flag"))
+    suspend = node("PerformStep", expr=op("? GeneratorYield", create_result))
+    loop = node("ForEachStep", ty=None, variable=variable("E"), expr=read("list"), forward=True, body=steps(suspend))
+    body = steps(loop, returns(op("NormalCompletion", node("UndefinedLiteral"))))
+    fn = node("AbstractClosureExpression", params=[], captured=[variable("list")], body=body)
+    cells = [[field("Iterator"), read("iterator")], [field("NextMethod"), intrinsic("GeneratorPrototype", "next")],
+             [field("Done"), bit("done")]]
+    record = node("RecordExpression", tname="Iterator Record", fields=cells, form=node("SyntaxLiteral", prefix="the"))
+    return steps(let("closure", fn),
+                 let("iterator", op("CreateIteratorFromClosure", read("closure"), node("EnumLiteral", name="empty"),
+                                    intrinsic("Iterator", "prototype"))), returns(record))
+
+
+def witness(rule, body, prose):
+    if rule.clause == schema.CREATE:
+        require(prose == [SUSPEND], "unexpected context suspension prose")
+        project(body, create())
+        return """namespace Generator {
+    theorem esmeta_create<Q, X>(body: Code<Q>, brand: Option<JSString>, proto: ℕ, extra: Option<List<SlotName>>):
+        create<Q, X>(body, brand, proto, extra) =
+        Dictionary::allocate(Some(proto), Some((match extra {
+            None => [],
+            Some(xs) => xs,
+        }) ++ [GeneratorStateName, GeneratorContextName, GeneratorBrandName])).bind(λ i =>
+            Eval::mk(λ s => {
+                let w := world(s);
+                let saved := Context::mk(None, w.stack.top.realm, w.stack.top.source, None);
+                let entered := w.stack.pause().push(saved, Stack::paused(w.stack));
+                (Ok(i), update(s, w.save(i, start(i, brand, entered.top, body), entered.restore())))
+            }))
+    {
+        Refl()
+    }
+}"""
+    require(rule.clause == schema.LIST and not prose, "unexpected list iterator clause or prose")
+    x = project(body, list_record())
+    return f"""namespace Generator {{
+    theorem esmeta_capture_list(xs: List<Value>): list_body(xs).capture = xs {{ Refl() }}
+
+    theorem esmeta_end_list(xs: List<Value>): list_body(xs).step([]) = End(Completion::normal(Undefined)) {{ Refl() }}
+
+    theorem esmeta_yield_list(xs, rest: List<Value>, item: Value):
+        list_body(xs).step([item, ..rest]) = YieldValue(item, {x['flag']}, λ reply => match reply {{
+            Ok(_) => Ok(rest),
+            Err(e) => Err(e),
+        }})
+    {{
+        Refl()
+    }}
+
+    theorem esmeta_list<X>(rt: Intrinsics, xs: List<Value>):
+        list_record<X>(rt, xs) = create<List<Value>, X>(list_body(xs), None, rt.iterator_proto, None).bind(λ i =>
+            Eval::pure(Iteration::Record::mk(i, Object(rt.next_method), {x['done']})))
+    {{
+        Refl()
+    }}
+}}"""

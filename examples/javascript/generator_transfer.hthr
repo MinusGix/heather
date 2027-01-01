@@ -1,0 +1,47 @@
+// One activation updates only its own generator state. Restoring the
+// caller also restores the owner's realm and ScriptOrModule.
+import self::generator_dispatch;
+
+namespace Generator {
+    fn moved<Q, X>(s: Heap<Q, X>, id: ℕ, g: Slots<Q>, p: Phase<Q>) → Heap<Q, X> {
+        let a := activate(s, id, g);
+        a.leave(a.enter(s), p)
+    }
+
+    theorem resumed<Q, X>(s: Heap<Q, X>, id: ℕ, g: Slots<Q>, p: Phase<Q>):
+        world(moved(s, id, g, p)).generators(id) = Some(g with { phase = p })
+    {
+        let a := activate(s, id, g);
+        world(a.enter(s)).here(id, g with { phase = p }, a.frame.restore())
+    }
+
+    theorem caller_back<Q, X>(s: Heap<Q, X>, id: ℕ, g: Slots<Q>, p: Phase<Q>):
+        world(moved(s, id, g, p)).stack = (world(s).stack with { suspended = false })
+    {
+        Refl()
+    }
+
+    theorem other_generator<Q, X>(
+        s: Heap<Q, X>, id: ℕ, g: Slots<Q>, p: Phase<Q>, j: ℕ,
+        diff: j ≠ id,
+    ): world(moved(s, id, g, p)).generators(j) = world(s).generators(j) {
+        let a := activate(s, id, g);
+        have before := world(s).away(id, g with { phase = Executing }, a.frame.running(), j, diff);
+        world(a.enter(s)).away(id, g with { phase = p }, a.frame.restore(), j, diff).trans(before)
+    }
+
+    theorem moved_ready<Q, X>(
+        s: Heap<Q, X>, id: ℕ, g: Slots<Q>, p: Phase<Q>,
+        ok: Ready(s),
+        prior: id < s.heap.extra.next,
+    ): Ready(moved(s, id, g, p)) {
+        let m := moved(s, id, g, p);
+        have room: Dictionary::Space(m) :=
+            Dictionary::Space::mk(ok.room.valid, ok.room.fresh, ok.room.open, ok.room.empty, ok.room.unused);
+        apply Ready::mk(room);
+        λ j h => {
+            have later: s.heap.extra.next <= j := h;
+            other_generator(s, id, g, p, j, by omega).trans(ok.vacant(j, later))
+        }
+    }
+}

@@ -114,6 +114,7 @@
     "sec-iteratorclose": 7182,
     "sec-iteratorcloseall": 7208,
     "sec-createiterresultobject": 7281,
+    "sec-createlistiteratorRecord": 7300,
     "sec-iteratortolist": 7323,
     "sec-static-semantics-boundnames": 7361,
     "sec-static-semantics-declarationpart": 7612,
@@ -392,6 +393,7 @@
     "sec-dataview.prototype.setuint8": 46375,
     "sec-dataview.prototype.setuint16": 46384,
     "sec-dataview.prototype.setuint32": 46394,
+    "sec-createiteratorfromclosure": 50730,
     "sec-reflect.defineproperty": 51404,
     "sec-reflect.deleteproperty": 51415,
     "sec-reflect.get": 51425,
@@ -3071,6 +3073,18 @@
       "kind": "syntax",
       "line": 25363,
       "header": "InstantiateAsyncFunctionObject ( _env_: an Environment Record, _privateEnv_: a PrivateEnvironment Record or *null*, ): an ECMAScript function object"
+    },
+    "GeneratorStart": {
+      "clause": "sec-generatorstart",
+      "kind": "operation",
+      "line": 50563,
+      "header": "GeneratorStart ( _generator_: a Generator, _generatorBody_: a |FunctionBody| Parse Node or an Abstract Closure with no parameters, ): ~unused~"
+    },
+    "GeneratorYield": {
+      "clause": "sec-generatoryield",
+      "kind": "operation",
+      "line": 50692,
+      "header": "GeneratorYield ( _iteratorResult_: an Object that conforms to the IteratorResult interface, ): either a normal completion containing an ECMAScript language value or an abrupt completion"
     },
     "[[GetPrototypeOf]]": {
       "clause": "table-essential-internal-methods",

@@ -2634,6 +2634,29 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-createlistiteratorRecord" type="abstract operation" oldids="sec-createlistiterator,sec-listiteratornext-functions,sec-listiterator-next">
+      <h1>
+        CreateListIteratorRecord (
+          _list_: a List of ECMAScript language values,
+        ): an Iterator Record
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It creates an Iterator Record whose [[NextMethod]] returns the successive elements of _list_.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _closure_ be a new Abstract Closure with no parameters that captures _list_ and performs the following steps when called:
+          1. For each element _E_ of _list_, do
+            1. Perform ? GeneratorYield(CreateIteratorResultObject(_E_, *false*)).
+          1. Return NormalCompletion(*undefined*).
+        1. Let _iterator_ be CreateIteratorFromClosure(_closure_, ~empty~, %Iterator.prototype%).
+        1. Return the Iterator Record { [[Iterator]]: _iterator_, [[NextMethod]]: %GeneratorPrototype.next%, [[Done]]: *false* }.
+      </emu-alg>
+      <emu-note>
+        <p>The list iterator object is never directly accessible to ECMAScript code.</p>
+      </emu-note>
+    </emu-clause>
+
     <emu-clause id="sec-iteratortolist" oldids="sec-iterabletolist" type="abstract operation">
       <h1>
         IteratorToList (
@@ -9662,6 +9685,37 @@
           1. Let _view_ be the *this* value.
           1. If _littleEndian_ is not present, set _littleEndian_ to *false*.
           1. Return ? SetViewValue(_view_, _byteOffset_, _littleEndian_, ~uint32~, _value_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-createiteratorfromclosure" type="abstract operation">
+        <h1>
+          CreateIteratorFromClosure (
+            _closure_: an Abstract Closure with no parameters,
+            _generatorBrand_: a String or ~empty~,
+            _generatorPrototype_: an Object,
+            optional _extraSlots_: a List of names of internal slots,
+          ): a Generator
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. NOTE: _closure_ can contain uses of the Yield operation to yield an IteratorResult object.
+          1. If _extraSlots_ is not present, set _extraSlots_ to a new empty List.
+          1. Let _internalSlotsList_ be the list-concatenation of _extraSlots_ and « [[GeneratorState]], [[GeneratorContext]], [[GeneratorBrand]] ».
+          1. Let _generator_ be OrdinaryObjectCreate(_generatorPrototype_, _internalSlotsList_).
+          1. Set _generator_.[[GeneratorBrand]] to _generatorBrand_.
+          1. Set _generator_.[[GeneratorState]] to ~suspended-start~.
+          1. Let _callerContext_ be the running execution context.
+          1. Let _calleeContext_ be a new execution context.
+          1. Set the Function of _calleeContext_ to *null*.
+          1. Set the Realm of _calleeContext_ to the current Realm Record.
+          1. Set the ScriptOrModule of _calleeContext_ to _callerContext_'s ScriptOrModule.
+          1. If _callerContext_ is not already suspended, suspend _callerContext_.
+          1. Push _calleeContext_ onto the execution context stack; _calleeContext_ is now the running execution context.
+          1. Perform GeneratorStart(_generator_, _closure_).
+          1. Remove _calleeContext_ from the execution context stack and restore _callerContext_ as the running execution context.
+          1. Return _generator_.
         </emu-alg>
       </emu-clause>
 

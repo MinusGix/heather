@@ -43,7 +43,10 @@ import arguments_tree
 import iterator_schema
 import iterator_model
 import iterator_tree
-from source import ITERATORS
+import generator_schema
+import generator_model
+import generator_tree
+from source import GENERATORS, ITERATORS
 import builtin_schema
 import builtin_tree
 import closure_schema
@@ -561,7 +564,7 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
@@ -582,7 +585,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 654)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 656)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -646,8 +649,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (668, 2868))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (655, 2809, 115))
+        self.assertEqual((full["blocks"], full["steps"]), (670, 2890))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (657, 2831, 115))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1478,6 +1481,97 @@ class SourceMap(unittest.TestCase):
             changed = json.loads(raw.replace(old, wrong, 1))
             with self.assertRaises(ValueError):
                 promotion_tree.witness(r, changed, [assertion])
+
+    def test_generator_closure_scope_and_calls(self):
+        create, record = (self.named[n] for n in ("CreateIteratorFromClosure", "CreateListIteratorRecord"))
+        verify({GENERATORS: self.generated[GENERATORS]})
+        for rule in (create, record):
+            self.assertEqual(destination(rule), GENERATORS)
+            check_rule(rule, self.interfaces)
+            for i in range(len(rule.steps)):
+                with self.subTest(op=rule.name, missing=i + 1), self.assertRaises(ValueError):
+                    emit(replace(rule, steps=rule.steps[:i] + rule.steps[i + 1:]))
+        for name in ("Function", "Realm", "ScriptOrModule"):
+            expr = f"Set the {name} of _ctx_ to ? Get(_o_, _key_)."
+            self.assertEqual([(c.name, c.marker) for c in calls(expr)], [("Get", "?")])
+            self.assertEqual([c.name for c in calls(f"Let _v_ be the {name} of _ctx_.")], [name])
+        broad = create.header.replace(" with no parameters", "").replace("a String or ~empty~", "~empty~ or a String")
+        self.assertIn("nullary", check_header(create, broad))
+        with self.assertRaises(ValueError):
+            check_header(create, broad, strict=True)
+        with self.assertRaises(ValueError):
+            check_header(create, broad.replace("an Abstract Closure", "an Object"))
+        for rule, i, old, new in (
+            (record, 1, "captures _list_", "captures _iterator_"),
+            (record, 1, "_closure_", "_list_"),
+            (record, 2, "_E_", "_closure_"),
+            (record, 3, "_E_", "_list_"),
+            (record, 3, "? GeneratorYield", "! GeneratorYield"),
+            (record, 4, "*undefined*", "*null*"),
+            (record, 5, "~empty~", "*undefined*"),
+            (record, 5, "Iterator.prototype", "Object.prototype"),
+            (record, 6, "GeneratorPrototype.next", "Iterator.prototype.next"),
+            (create, 3, "[[GeneratorContext]]", "[[GeneratorBrand]]"),
+            (create, 4, "_internalSlotsList_", "_extraSlots_"),
+            (create, 6, "~suspended-start~", "~completed~"),
+            (create, 11, "_callerContext_", "_calleeContext_"),
+            (create, 14, "_closure_", "_generator_"),
+            (create, 15, "restore _callerContext_", "restore _calleeContext_"),
+        ):
+            steps = list(rule.steps)
+            self.assertIn(old, steps[i - 1])
+            steps[i - 1] = steps[i - 1].replace(old, new)
+            with self.subTest(rule=rule.name, step=i, change=old), self.assertRaises(ValueError):
+                emit(replace(rule, steps=tuple(steps)))
+        renamed = replace(record, steps=tuple(s.replace("_E_", "_value_") for s in record.steps))
+        self.assertEqual(generator_model.read(renamed).code, generator_model.read(record).code)
+        for i, line in ((3, "YieldValue(v, true"), (6, "Object(rt.next_method), true")):
+            steps = list(record.steps)
+            steps[i - 1] = steps[i - 1].replace("*false*", "*true*")
+            self.assertIn(line, generator_model.read(replace(record, steps=tuple(steps))).code)
+
+    def test_generator_tree_tracks_suspension_and_capture(self):
+        t, tree = tree_patterns, generator_tree
+        rule = self.named["CreateIteratorFromClosure"]
+        body = tree.create()
+        self.assertIn("esmeta_create", tree.witness(rule, body, [tree.SUSPEND]))
+        audit(rule, scan(body), {})
+        for prose in ([], [tree.SUSPEND + " Resume."]):
+            with self.assertRaises(ValueError):
+                tree.witness(rule, body, prose)
+        raw = json.dumps(body)
+        for old, new in (("GeneratorStart", "GeneratorResume"), ("GeneratorContext", "GeneratorBrand"),
+                         ("callerContext", "calleeContext"), ("suspended-start", "executing")):
+            self.assertIn(old, raw)
+            with self.assertRaises(ValueError):
+                tree.witness(rule, json.loads(raw.replace(old, new)), [tree.SUSPEND])
+
+        rule = self.named["CreateListIteratorRecord"]
+        result = t.op("CreateIteratorResultObject", t.read("E"), t.FALSE)
+        call = t.node("PerformStep", expr=t.op("? GeneratorYield", result))
+        loop = t.node("ForEachStep", ty=None, variable=t.variable("E"), expr=t.read("list"), forward=True,
+                      body=t.steps(call))
+        closure = t.node("AbstractClosureExpression", params=[], captured=[t.variable("list")],
+                         body=t.steps(loop, t.returns(t.op("NormalCompletion", t.node("UndefinedLiteral")))))
+        create = t.op("CreateIteratorFromClosure", t.read("closure"), t.node("EnumLiteral", name="empty"),
+                      tree.intrinsic("Iterator", "prototype"))
+        fields = [[t.field("Iterator"), t.read("iterator")],
+                  [t.field("NextMethod"), tree.intrinsic("GeneratorPrototype", "next")], [t.field("Done"), t.FALSE]]
+        record = t.node("RecordExpression", tname="Iterator Record", fields=fields,
+                        form=t.node("SyntaxLiteral", prefix="the"))
+        body = t.steps(t.let("closure", closure), t.let("iterator", create), t.returns(record))
+        audit(rule, scan(body), {})
+        self.assertIn("YieldValue(item, false", tree.witness(rule, body, []))
+        raw = json.dumps(body)
+        for old, new in (('"forward": true', '"forward": false'), ('"check": true', '"check": false'),
+                         ('"params": []', '"params": [1]'), ('"captured": [', '"captured": [1, '),
+                         ("UndefinedLiteral", "NullLiteral"), ("NextMethod", "Done")):
+            self.assertIn(old, raw)
+            with self.assertRaises(ValueError):
+                tree.witness(rule, json.loads(raw.replace(old, new)), [])
+        both = tree.witness(rule, json.loads(raw.replace("FalseLiteral", "TrueLiteral")), [])
+        self.assertIn("YieldValue(item, true", both)
+        self.assertIn("Object(rt.next_method), true", both)
 
     def test_iterator_captured_calls_and_saved_locals(self):
         rules = [r for r in self.rules if r.clause in iterator_schema.HEADERS]
@@ -6356,8 +6450,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 654, "steps": 2809, "tests": 828, "assertions": 115, "calls": 1143,
-            "propagate": 445, "normal": 88, "captured": 7, "saved": 10, "refinements": 125, "from_assertions": 8, "suppressed": 4,
+            "rules": 656, "steps": 2831, "tests": 830, "assertions": 115, "calls": 1149,
+            "propagate": 446, "normal": 88, "captured": 7, "saved": 10, "refinements": 125, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -11850,6 +11944,19 @@ class Check(unittest.TestCase):
         ):
             with self.subTest(change=old):
                 self.reject_mutation(PROMOTION, old, wrong, "promotion_laws.hthr")
+
+    def test_generator_laws_reject_dropped_items_and_corrupted_context(self):
+        for before, after, law in (
+            ("caller.top.source", "None", "generator_create"),
+            ("caller.top.realm", "proto", "generator_create"),
+            ("YieldValue(v, false", "YieldValue(v, true", "generator_list"),
+            ("Ok(_) => Ok(tail)", "Ok(_) => Ok([])", "generator_list"),
+            ("Err(exit) => Err(exit)", "Err(_) => Ok(tail)", "generator_list"),
+            ("rt.iterator_proto", "rt.object_proto", "generator_list"),
+            ("rt.next_method", "rt.iterator_proto", "generator_list"),
+        ):
+            with self.subTest(before=before):
+                self.reject_mutation(GENERATORS, before, after, law + ".hthr")
 
     def test_iterator_proofs_require_done_and_original_throw(self):
         for before, after, law in (

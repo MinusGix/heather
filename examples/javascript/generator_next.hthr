@@ -1,0 +1,83 @@
+// The private record uses an empty brand. Each next call goes through
+// the ordinary Call operation with the record's iterator as receiver.
+// A completed generator still creates a new object on every next.
+import self::generator_execute;
+import self::call_laws;
+
+namespace Generator {
+    inductive Step<Q> {
+        Reentrant,
+        AlreadyDone,
+        RunStep(op: Instruction<Q>),
+    }
+
+    fn Slots::request<Q>(g: Slots<Q>, sent: Value) → Step<Q> {
+        match g.phase {
+            Executing => Reentrant,
+            Completed => AlreadyDone,
+            SuspendedStart => RunStep(g.body.step(g.body.capture)),
+            SuspendedYield(k) => match k(Ok(sent)) {
+                Err(e) => RunStep(End(Err(e))),
+                Ok(q) => RunStep(g.body.step(q)),
+            },
+        }
+    }
+
+    fn Client::resume<Q, X>(
+        c: Client<Q, X>,
+        id: ℕ,
+        g: Slots<Q>,
+        sent: Value,
+        s: Heap<Q, X>,
+    ) → (Result<Value, Value> × Heap<Q, X>) {
+        match g.request(sent) {
+            Reentrant => c.properties().error(TypeError).run(s),
+            AlreadyDone => c.result(Undefined, true).map(Object).run(s),
+            RunStep(op) => c.run(activate(s, id, g), op, s),
+        }
+    }
+
+    fn Client::next<Q, X>(c: Client<Q, X>, receiver: Value, args: List<Value>) → Eval<Heap<Q, X>, Value> {
+        let sent := match args {
+            [] => Undefined,
+            [v, .._] => v,
+        };
+        apply Eval::mk;
+        λ s => {
+            let invalid := c.properties().error(TypeError);
+            match receiver {
+                Object(id) => match world(s).generators(id) {
+                    None => invalid.run(s),
+                    Some(g) => match g.brand {
+                        Some(_) => invalid.run(s),
+                        None => c.resume(id, g, sent, s),
+                    },
+                },
+                _ => invalid.run(s),
+            }
+        }
+    }
+
+    fn Client::invoke<Q, X>(c: Client<Q, X>, fnc: ℕ, receiver: Value, args: List<Value>) → Eval<Heap<Q, X>, Value> {
+        if fnc == c.realm.next_method {
+            c.next(receiver, args)
+        } else {
+            c.other.call(Object(fnc), receiver, Some(args))
+        }
+    }
+
+    fn Client::vm<Q, X>(c: Client<Q, X>) → Calls<Heap<Q, X>> {
+        Calls::mk(c.properties(), λ i => i == c.realm.next_method || c.other.has_call(i), λ i _ => c.invoke(i))
+    }
+
+    theorem Client::dispatch<Q, X>(c: Client<Q, X>, receiver: Value, args: List<Value>):
+        c.vm().call(Object(c.realm.next_method), receiver, Some(args)) = c.next(receiver, args)
+    {
+        let m := c.realm.next_method;
+        have yes := Reflects::eq_true(_, same_reflects(m, m), Refl());
+        have accepts: ∥c.vm().has_call(m)∥ := by ground(vm, yes);
+        have ok := c.vm().dispatch(m, receiver, args, accepts);
+        have equal: c.invoke(m, receiver, args) = c.next(receiver, args) := { rw(invoke, yes); Refl() };
+        ok.trans(equal)
+    }
+}

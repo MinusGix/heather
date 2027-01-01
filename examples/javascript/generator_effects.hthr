@@ -1,0 +1,78 @@
+// Count the allocations and locate the completed generator. Completion
+// is permanent even though another next call can allocate a fresh result.
+import self::generator_pause;
+
+namespace Generator {
+    struct Post<X>(s, t: ListHeap<X>, id: ℕ, g: ListSlots, xs: List<Value>) {
+        ok: Ready(t),
+        count: t.heap.extra.next = s.heap.extra.next + xs.len() + 1,
+        done: world(t).generators(id) = Some(g with { phase = Completed }),
+        stack: world(t).stack = (world(s).stack with { suspended = false }),
+        others: ∀ i: ℕ, i ≠ id → world(t).generators(i) = world(s).generators(i),
+    }
+
+    theorem effects<X>(c: ListClient<X>, id: ℕ, xs: List<Value>):
+        ∀ s: ListHeap<X>, ∀ g: ListSlots, Cursor(s, id, g, xs) → Post(s, drain(c, id, xs, s, g), id, g, xs)
+    {
+        match xs {
+            [] => λ s g cur => {
+                have ok := c.still_ready(s, id, g, Completed, Undefined, true, cur.ok, cur.prior);
+                have count: Succ(s.heap.extra.next) = s.heap.extra.next + 0 + 1 := by omega;
+                Post::mk(ok, count, c.current(s, id, g, Completed, Undefined, true), Refl(),
+                    λ i diff => other_generator(s, id, g, Completed, i, diff))
+            },
+            [v, ..tail] with (ih) => λ s g cur => {
+                let t := c.more(s, id, g, v, tail);
+                let next := ListSlots::later(g, tail);
+                let u := drain(c, id, tail, t, next);
+                have done := ih(t, next, Cursor::advance(s, id, g, v, tail, cur, c));
+                have size: u.heap.extra.next = Succ(s.heap.extra.next) + tail.len() + 1 := done.count;
+                have count: u.heap.extra.next = s.heap.extra.next + Succ(tail.len()) + 1 := by omega;
+                Post::mk(done.ok, count, done.done, done.stack,
+                    λ i diff => done.others(i, diff).trans(
+                        other_generator(s, id, g, SuspendedYield(continue_list(tail)), i, diff)
+                    ))
+            },
+        }
+    }
+
+    theorem allocation_count<X>(c: ListClient<X>, s: ListHeap<X>, xs: List<Value>, ok: Ready(s)):
+        c.end_state(s, xs).store.heap.extra.next = s.heap.extra.next + xs.len() + 2
+    {
+        let id := s.heap.extra.next;
+        have post := effects(c, id, xs, open_list(s, c.realm, xs), initial(s, xs), begin(s, c.realm, xs, ok));
+        have size: c.end_state(s, xs).store.heap.extra.next = Succ(id) + xs.len() + 1 := post.count;
+        by omega
+    }
+
+    fn empty<X>(first: ℕ, top: Context, x: X) → ListHeap<X> {
+        let w := World::mk<List<Value>, X>(Stack::mk(top, [], false), λ _ => None, x);
+        KeyLog::empty(CreationHeap::start(first, w))
+    }
+
+    theorem empty_ready<X>(first: ℕ, top: Context, x: X): Ready(empty(first, top, x)) {
+        let w := world(empty(first, top, x));
+        have room: Dictionary::Space(empty(first, top, x)) :=
+            Dictionary::Space::mk(KeyLog::initial(CreationHeap::start(first, w)), CreationHeap::initial(first, w),
+                λ _ _ => Refl(), λ _ _ _ => Refl(), λ _ _ => Refl());
+        Ready::mk(room, λ _ _ => Refl())
+    }
+
+    theorem again<X>(c: ListClient<X>, s: ListHeap<X>, xs: List<Value>, ok: Ready(s)):
+        let t := c.end_state(s, xs).store;
+        c.vm().call(Object(c.realm.next_method), Object(s.heap.extra.next), None).run(t) =
+        (Ok(Object(t.heap.extra.next)), Iteration::placed(t, c.realm.object_proto, Undefined, true))
+    {
+        let id := s.heap.extra.next;
+        let t := c.end_state(s, xs).store;
+        let g := initial(s, xs) with { phase = Completed };
+        have post := effects(c, id, xs, open_list(s, c.realm, xs), initial(s, xs), begin(s, c.realm, xs, ok));
+        have called := c.at_generator(t, id, g, post.done, Refl());
+        have end: c.result(Undefined, true).map(Object).run(t) =
+            (Ok(Object(t.heap.extra.next)), Iteration::placed(t, c.realm.object_proto, Undefined, true)) := {
+                rw(Eval::map, Eval::bind, c.object(t, Undefined, true, post.ok.room));
+                Refl()
+            };
+        called.trans(end)
+    }
+}

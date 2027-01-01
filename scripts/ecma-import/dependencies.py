@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 import syntax_families
 import arguments_schema
+import generator_schema
 import iterator_schema
 import builtin_schema
 import instantiation_grammar
@@ -324,6 +325,10 @@ def check_header(algorithm, header, *, strict=False):
     """Keep even reviewed discrepancies out of the matched signature count."""
     if header == algorithm.header:
         return None
+    if (not strict and algorithm.clause == generator_schema.CREATE
+            and header == algorithm.header.replace("an Abstract Closure with no parameters", "an Abstract Closure")
+                                          .replace("a String or ~empty~", "~empty~ or a String")):
+        return "ESMeta omits the number of parameters. Keeping a nullary closure and checking its empty parameter list."
     if (not strict and algorithm.name in ("ArrayCreate", "ArrayBufferByteLength", "GetRawBytesFromSharedBlock",
                                           "GetValueFromBuffer", "SetValueInBuffer", "GetViewByteLength",
                                           "TypedArrayLength", "TypedArrayByteLength")
@@ -697,6 +702,14 @@ def audit(algorithm, calls, arities):
             iterator_schema.CLOSE_ALL: [capture, Call("IteratorClose", 2, "")],
         }[algorithm.clause]
         require(calls.named == sites, "unexpected iterator calls, arities or completion markers")
+        checks = {site.name for site in sites}
+    elif algorithm.clause in generator_schema.HEADERS:
+        sites = {
+            generator_schema.CREATE: [Call("OrdinaryObjectCreate", 2, ""), Call("GeneratorStart", 2, "")],
+            generator_schema.LIST: [Call("GeneratorYield", 1, "?"), Call("CreateIteratorResultObject", 2, ""),
+                                    Call("NormalCompletion", 1, ""), Call("CreateIteratorFromClosure", 3, "")],
+        }[algorithm.clause]
+        require(calls.named == sites, "unexpected generator calls, arities or completion markers")
         checks = {site.name for site in sites}
     elif algorithm.clause == builtin_schema.CREATE:
         require(calls.named == [Call("SetFunctionLength", 2, ""), Call("SetFunctionName", 2, ""),

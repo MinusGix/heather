@@ -1,0 +1,64 @@
+// Cursor is an invariant on the actual generator slots. It states
+// which continuation to run and which values remain in the closure.
+import self::generator_publish;
+
+namespace Generator {
+    fn ListClient<X> → Sort { Client<List<Value>, X> }
+
+    fn ListSlots → Sort { Slots<List<Value>> }
+
+    struct Cursor<X>(s: ListHeap<X>, id: ℕ, g: ListSlots, remaining: List<Value>) {
+        ok: Ready(s),
+        prior: id < s.heap.extra.next,
+        found: world(s).generators(id) = Some(g),
+        brand: g.brand = None,
+        code: g.body.step = list_body([]).step,
+        action: g.request(Undefined) = RunStep(list_body([]).step(remaining)),
+    }
+
+    fn initial<X>(s: ListHeap<X>, items: List<Value>) → ListSlots {
+        saved(world(s).stack.top, s.heap.extra.next, list_body(items), None)
+    }
+
+    theorem begin<X>(s: ListHeap<X>, rt: Intrinsics, xs: List<Value>, ok: Ready(s)):
+        Cursor(open_list(s, rt, xs), s.heap.extra.next, initial(s, xs), xs)
+    {
+        let i := s.heap.extra.next;
+        have room := creation_ready(s, list_body(xs), None, rt.iterator_proto, None, ok);
+        have allocated := new_slots(s, list_body(xs), None, rt.iterator_proto, None);
+        have prior: i < Succ(i) := by omega;
+        Cursor::mk(room, prior, allocated.right.right.left, Refl(), Refl(), Refl())
+    }
+
+    fn ListSlots::later(g: ListSlots, tail: List<Value>) → ListSlots {
+        g with { phase = SuspendedYield(continue_list(tail)) }
+    }
+
+    fn Client::more<X>(
+        c: ListClient<X>,
+        s: ListHeap<X>,
+        id: ℕ,
+        g: ListSlots,
+        v: Value,
+        tail: List<Value>,
+    ) → ListHeap<X> {
+        c.publish(s, id, g, SuspendedYield(continue_list(tail)), v, false)
+    }
+
+    fn Client::done<X>(c: ListClient<X>, s: ListHeap<X>, id: ℕ, g: ListSlots) → ListHeap<X> {
+        c.publish(s, id, g, Completed, Undefined, true)
+    }
+
+    theorem Cursor::advance<X>(
+        s: ListHeap<X>, id: ℕ, g: ListSlots, v: Value, tail: List<Value>,
+        cur: Cursor(s, id, g, [v, ..tail]),
+        c: ListClient<X>,
+    ): Cursor(c.more(s, id, g, v, tail), id, ListSlots::later(g, tail), tail) {
+        let p := SuspendedYield(continue_list(tail));
+        have room := c.still_ready(s, id, g, p, v, false, cur.ok, cur.prior);
+        have before := cur.prior;
+        have prior: id < Succ(s.heap.extra.next) := by omega;
+        have act: RunStep(g.body.step(tail)) = RunStep(list_body([]).step(tail)) := { rw(cur.code); Refl() };
+        Cursor::mk(room, prior, c.current(s, id, g, p, v, false), cur.brand, cur.code, act)
+    }
+}

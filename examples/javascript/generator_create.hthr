@@ -1,0 +1,139 @@
+// Account for all three slots and the real allocation, even when
+// the caller was already suspended. Creating a generator never forces
+// the first step of its body.
+import self::generators;
+
+namespace Generator {
+    fn names(extra: Option<List<SlotName>>) → List<SlotName> {
+        let prefix := match extra {
+            Some(xs) => xs,
+            None => [],
+        };
+        prefix ++ [GeneratorStateName, GeneratorContextName, GeneratorBrandName]
+    }
+
+    fn fresh<Q, X>(s: Heap<Q, X>, proto: ℕ, extra: Option<List<SlotName>>) → Heap<Q, X> {
+        let h := s.heap;
+        let obj := CreationHeap::ready(Some(proto), names(extra));
+        KeyLog::mk(h with { extra = h.extra.insert(obj) }, s.created)
+    }
+
+    fn saved<Q>(caller: Context, id: ℕ, body: Code<Q>, brand: Option<JSString>) → Slots<Q> {
+        let c := Context::mk(None, caller.realm, caller.source, Some(id));
+        Slots::mk(brand, SuspendedStart, c, body)
+    }
+
+    fn prepared<Q, X>(
+        s: Heap<Q, X>,
+        body: Code<Q>,
+        brand: Option<JSString>,
+        proto: ℕ,
+        extra: Option<List<SlotName>>,
+    ) → Heap<Q, X> {
+        let w := world(s);
+        let id := s.heap.extra.next;
+        let g := saved(w.stack.top, id, body, brand);
+        update(fresh(s, proto, extra), w.save(id, g, w.stack with { suspended = false }))
+    }
+
+    theorem restored(stack: Stack, c: Context):
+        stack.pause().push(c, Stack::paused(stack)).restore() = (stack with { suspended = false })
+    {
+        rw(Stack::push, Pushed::restore, Stack::pause);
+        match stack.suspended {
+            true => Refl(),
+            false => Refl(),
+        }
+    }
+
+    theorem created<Q, X>(
+        s: Heap<Q, X>, body: Code<Q>, brand: Option<JSString>, proto: ℕ, extra: Option<List<SlotName>>,
+    ): create<Q, X>(body, brand, proto, extra).run(s) =
+        (Ok(s.heap.extra.next), prepared(s, body, brand, proto, extra))
+    {
+        let w := world(s);
+        let c := Context::mk(None, w.stack.top.realm, w.stack.top.source, None);
+        rw(prepared, restored(w.stack, c).symm);
+        Refl()
+    }
+
+    struct Ready<Q, X>(s: Heap<Q, X>) {
+        room: Dictionary::Space(s),
+        vacant: ∀ i: ℕ, s.heap.extra.next <= i → world(s).generators(i) = None,
+    }
+
+    theorem World::here<Q, X>(
+        w: World<Q, X>, i: ℕ, g: Slots<Q>, stack: Stack,
+    ): w.save(i, g, stack).generators(i) = Some(g) {
+        have hit := Reflects::eq_true(_, same_reflects(i, i), Refl());
+        rw(save, hit);
+        Refl()
+    }
+
+    theorem World::away<Q, X>(
+        w: World<Q, X>, i: ℕ, g: Slots<Q>, stack: Stack, j: ℕ,
+        other: j ≠ i,
+    ): w.save(i, g, stack).generators(j) = w.generators(j) {
+        have miss := Reflects::eq_false(_, same_reflects(j, i), other);
+        rw(save, miss);
+        Refl()
+    }
+
+    theorem creation_ready<Q, X>(
+        s: Heap<Q, X>, body: Code<Q>, brand: Option<JSString>, proto: ℕ, extra: Option<List<SlotName>>,
+        ok: Ready(s),
+    ): Ready(prepared(s, body, brand, proto, extra)) {
+        let w := world(s);
+        let id := s.heap.extra.next;
+        let g := saved(w.stack.top, id, body, brand);
+        let t := prepared(s, body, brand, proto, extra);
+        let obj := CreationHeap::ready(Some(proto), names(extra));
+        have earlier: ∀ i: ℕ, t.heap.extra.next <= i → id <= i := λ i h => {
+            have le: Succ(id) <= i := h;
+            by omega
+        };
+        have room: Dictionary::Space(t) :=
+            Dictionary::Space::mk(ok.room.valid, s.heap.extra.advance(obj, ok.room.fresh),
+                λ i h => ok.room.open(i, earlier(i, h)), λ i h => ok.room.empty(i, earlier(i, h)),
+                λ i h => ok.room.unused(i, earlier(i, h)));
+        apply Ready::mk(room);
+        λ i h => {
+            have le: Succ(id) <= i := h;
+            have sep: i ≠ id := by omega;
+            w.away(id, g, w.stack with { suspended = false }, i, sep).trans(ok.vacant(i, earlier(i, h)))
+        }
+    }
+
+    theorem new_slots<Q, X>(
+        s: Heap<Q, X>, body: Code<Q>, brand: Option<JSString>, proto: ℕ, extra: Option<List<SlotName>>,
+    ): let t := prepared(s, body, brand, proto, extra);
+        let id := s.heap.extra.next;
+        t.heap.extra.next = Succ(id)
+            ∧ t.heap.extra.created(id) = Some(CreationHeap::ready(Some(proto), names(extra)))
+            ∧ world(t).generators(id) = Some(saved(world(s).stack.top, id, body, brand))
+            ∧ world(t).stack = (world(s).stack with { suspended = false })
+    {
+        let w := world(s);
+        let id := s.heap.extra.next;
+        let g := saved(w.stack.top, id, body, brand);
+        ⟨Refl(), s.heap.extra.current(CreationHeap::ready(Some(proto), names(extra))),
+            w.here(id, g, w.stack with { suspended = false }), Refl()⟩
+    }
+
+    theorem old_slots<Q, X>(
+        s: Heap<Q, X>, body: Code<Q>, brand: Option<JSString>, proto: ℕ, extra: Option<List<SlotName>>, i: ℕ,
+        prior: i < s.heap.extra.next,
+    ): let t := prepared(s, body, brand, proto, extra);
+        KeyLog::Same(s, t, i)
+            ∧ t.heap.extra.created(i) = s.heap.extra.created(i)
+            ∧ world(t).generators(i) = world(s).generators(i)
+    {
+        let w := world(s);
+        let id := s.heap.extra.next;
+        let g := saved(w.stack.top, id, body, brand);
+        have sep: i ≠ id := by omega;
+        ⟨KeyLog::Same::mk(λ _ => Refl(), Refl(), Refl(), Refl()),
+            s.heap.extra.previous(CreationHeap::ready(Some(proto), names(extra)), i, prior),
+            w.away(id, g, w.stack with { suspended = false }, i, sep)⟩
+    }
+}

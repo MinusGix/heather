@@ -1,0 +1,54 @@
+// Every budget up to and including the input length stops at a
+// suspension point. Its saved continuation expects the exact suffix.
+import self::generator_round_trip;
+
+namespace Generator {
+    theorem segment<X>(c: ListClient<X>, h: Host, id: ℕ, xs: List<Value>):
+        ∀ n: ℕ, ∀ s: ListHeap<X>, ∀ g: ListSlots, Cursor(s, id, g, xs)
+            → n <= xs.len()
+            → ∃ t: ListHeap<X>, ∃ q: ListSlots,
+        Iteration::Yields(Iteration::step_value(c.vm(), h), xs.take(n), c.session(id, s), c.session(id, t))
+            ∧ Cursor(t, id, q, xs.drop(n))
+            ∧ t.heap.extra.next = s.heap.extra.next + n
+    {
+        match xs {
+            [] => λ n s g cur le => {
+                have empty: n <= 0 := le;
+                have zero: n = 0 := by omega;
+                rw(zero);
+                ⟨s, g, Refl(), cur, by omega⟩
+            },
+            [v, ..tail] with (ih) => λ n s g cur le => match n {
+                0 => ⟨s, g, Refl(), cur, by omega⟩,
+                Succ(i) => {
+                    let next := c.more(s, id, g, v, tail);
+                    let later := ListSlots::later(g, tail);
+                    have ready := Cursor::advance(s, id, g, v, tail, cur, c);
+                    have bound: Succ(i) <= Succ(tail.len()) := le;
+                    let ⟨t, q, trace, ok, size⟩ := ih(i, next, later, ready, by omega);
+                    have count: t.heap.extra.next = Succ(s.heap.extra.next) + i := size;
+                    ⟨t, q, ⟨c.session(id, next), take_one(c, h, s, id, g, v, tail, cur), trace⟩, ok, by omega⟩
+                },
+            },
+        }
+    }
+
+    theorem paused_at<X>(
+        c: ListClient<X>, h: Host, s: ListHeap<X>, xs: List<Value>, n: ℕ,
+        ok: Ready(s),
+        limit: n <= xs.len(),
+    ): ∃ t: ListHeap<X>, ∃ q: ListSlots,
+        c.collect(h, s, xs, n) = Ok(Iteration::Waiting(xs.take(n), c.session(s.heap.extra.next, t)))
+            ∧ Cursor(t, s.heap.extra.next, q, xs.drop(n))
+            ∧ t.heap.extra.next = s.heap.extra.next + 1 + n
+    {
+        let id := s.heap.extra.next;
+        let fresh := open_list(s, c.realm, xs);
+        let ⟨t, q, trace, cur, count⟩ :=
+            segment(c, h, id, xs, n, fresh, initial(s, xs), begin(s, c.realm, xs, ok), limit);
+        have got := Iteration::replay(c.vm(), h, n, c.session(id, fresh),
+            Iteration::Waiting(xs.take(n), c.session(id, t)), ⟨len_take(xs, n, limit), trace⟩);
+        have size: t.heap.extra.next = Succ(id) + n := count;
+        ⟨t, q, { rw(Client::collect, opened, got); Refl() }, cur, by omega⟩
+    }
+}

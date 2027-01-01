@@ -19,6 +19,9 @@ inductive SlotName {
     BufferLengthName,
     BufferLengthDataName,
     BufferMaxLengthName,
+    GeneratorStateName,
+    GeneratorContextName,
+    GeneratorBrandName,
     ExtraName(name: ℕ),
 }
 

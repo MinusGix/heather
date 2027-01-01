@@ -31,6 +31,8 @@ import block_model
 import arguments_methods
 import arguments_model
 import arguments_schema
+import generator_schema
+import generator_model
 import iterator_schema
 import iterator_model
 import builtin_model
@@ -76,7 +78,7 @@ from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_
 
 # Proxy and callable are overlapping classes. Keep their intersection
 # when reasoning about the successful edge of either test.
-OBJECTS = {"PlainObject", "IteratorResult", "Arguments", "Array", "DataView", "TypedArray", "ArrayBuffer", "PlainFunction", "BuiltinFunction", "NonCallableProxy", "CallableProxy"}
+OBJECTS = {"PlainObject", "IteratorResult", "Generator", "Arguments", "Array", "DataView", "TypedArray", "ArrayBuffer", "PlainFunction", "BuiltinFunction", "NonCallableProxy", "CallableProxy"}
 LANGUAGE = {"Undefined", "Null", "Boolean", "String", "Symbol", "Number", "BigInt"} | OBJECTS
 NODES = set(strict_schema.SHAPES) | {n for f in syntax_families.FAMILIES for n in f.grammar.SHAPES}
 NODES |= {node_type(n) for n in identifier_model.LEAVES} | {
@@ -153,6 +155,7 @@ CONSTANTS = {
     "~string~": "StringTag", "~number~": "NumberTag", "~symbol~": "SymbolTag",
     "%Symbol.toPrimitive%": "Symbol", "%Symbol.unscopables%": "Symbol",
     "%Symbol.iterator%": "Symbol", "%Array.prototype.values%": "Function", "%ThrowTypeError%": "Function",
+    "%Iterator.prototype%": "Object",
     "%Object.prototype%": "Object", **dict.fromkeys(instantiation_model.INTRINSICS, "Object"),
     "~non-lexical-this~": "ThisKind",
     "*this* value": "Value", "the *this* value": "Value", "the running execution context's LexicalEnvironment": "Environment",
@@ -499,7 +502,7 @@ def check_site(rule, site, variables, catalog):
 
 def guard(text):
     if text.startswith(("If ", "Else if ")):
-        match = re.match(r"(?:If |Else if )(.+?), (?:then$|(?:return|throw|set|let|reverse|perform|append) )", text)
+        match = re.match(r"(?:If |Else if )(.+?), (?:then$|(?:return|throw|set|let|reverse|perform|append|suspend) )", text)
         if not match:
             raise ValueError(f"unsupported test {text!r}")
         return "condition", match[1]
@@ -1062,12 +1065,13 @@ def check_rule(rule, catalog):
                 if data["result"] != promotion_model.EXPECTED[site.name]:
                     raise ValueError(f"wrong constructor result for {site.name}")
         return checked
-    if rule.clause in iterator_schema.HEADERS:
-        plan = iterator_model.read(rule)
+    if rule.clause in iterator_schema.HEADERS or rule.clause in generator_schema.HEADERS:
+        reader = generator_model if rule.clause in generator_schema.HEADERS else iterator_model
+        plan = reader.read(rule)
         checked = check_typed(rule, catalog, {}, plan.after)
         for _, sites in checked.values():
             for site, data in sites:
-                if data["result"] != iterator_model.RESULTS[site.name]:
+                if data["result"] != reader.RESULTS[site.name]:
                     raise ValueError(f"unexpected iterator contract for {site.name}")
         return checked
     if rule.clause in arguments_schema.HEADERS or rule.clause in arguments_schema.INTERNAL:

@@ -1,0 +1,40 @@
+// Connect one pull of the generated iterator algorithms to one
+// generator activation, including allocation and both ordinary reads.
+import self::generator_cursor;
+
+namespace Generator {
+    fn Client::session<X>(c: ListClient<X>, id: ℕ, s: ListHeap<X>) → Iteration::Session<ListHeap<X>> {
+        Iteration::Session::mk(record(c.realm, id), s)
+    }
+
+    fn Client::closed<X>(c: ListClient<X>, id: ℕ, s: ListHeap<X>) → Iteration::Session<ListHeap<X>> {
+        Iteration::Session::mk(record(c.realm, id).finish(), s)
+    }
+
+    theorem take_one<X>(
+        c: ListClient<X>, h: Host, s: ListHeap<X>, id: ℕ, g: ListSlots, v: Value, xs: List<Value>,
+        cur: Cursor(s, id, g, [v, ..xs]),
+    ): Iteration::step_value(c.vm(), h).run(c.session(id, s)) =
+        (Ok(Some(v)), c.session(id, c.more(s, id, g, v, xs)))
+    {
+        let k := continue_list(xs);
+        have active := c.run_step(s, id, g, YieldValue(v, false, k), cur.found, cur.brand, cur.action);
+        have built := c.yielded(s, id, g, v, false, k, cur.ok.room);
+        have fields := c.published(s, id, g, SuspendedYield(k), v, false);
+        Iteration::read_result(c.vm(), h, record(c.realm, id), s, c.more(s, id, g, v, xs),
+            s.heap.extra.next, v, false, active.trans(built), fields)
+    }
+
+    theorem take_end<X>(
+        c: ListClient<X>, h: Host, s: ListHeap<X>, id: ℕ, g: ListSlots,
+        cur: Cursor(s, id, g, []),
+    ): Iteration::step_value(c.vm(), h).run(c.session(id, s)) =
+        (Ok(None), c.closed(id, c.done(s, id, g)))
+    {
+        have active := c.run_step(s, id, g, End(Ok(Undefined)), cur.found, cur.brand, cur.action);
+        have built := c.finished(s, id, g, Undefined, cur.ok.room);
+        have fields := c.published(s, id, g, Completed, Undefined, true);
+        Iteration::read_result(c.vm(), h, record(c.realm, id), s, c.done(s, id, g),
+            s.heap.extra.next, Undefined, true, active.trans(built), fields)
+    }
+}

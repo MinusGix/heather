@@ -1,0 +1,32 @@
+// Run the body only at a genuine suspension point. No global lookup
+// of next, property access or new allocation precedes this dispatch.
+import self::generator_next;
+
+namespace Generator {
+    theorem Client::at_generator<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>,
+        found: world(s).generators(id) = Some(g),
+        brand: g.brand = None,
+    ): c.vm().call(Object(c.realm.next_method), Object(id), None).run(s) = c.resume(id, g, Undefined, s) {
+        have use: c.vm().call(Object(c.realm.next_method), Object(id), None) = c.next(Object(id), []) :=
+            c.dispatch(Object(id), []);
+        rw(use, next, found, brand);
+        Refl()
+    }
+
+    theorem Client::run_step<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, op: Instruction<Q>,
+        found: world(s).generators(id) = Some(g),
+        brand: g.brand = None,
+        ready: g.request(Undefined) = RunStep(op),
+    ): c.vm().call(Object(c.realm.next_method), Object(id), None).run(s) = c.run(activate(s, id, g), op, s) {
+        rw(c.at_generator(s, id, g, found, brand), resume, ready);
+        Refl()
+    }
+
+    theorem Client::object<Q, X>(c: Client<Q, X>, s: Heap<Q, X>, v: Value, d: Bool, room: Dictionary::Space(s)):
+        c.result(v, d).run(s) = (Ok(s.heap.extra.next), Iteration::placed(s, c.realm.object_proto, v, d))
+    {
+        Iteration::result_built(s, c.realm.object_proto, c.access(), c.properties(), v, d, room)
+    }
+}

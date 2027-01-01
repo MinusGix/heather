@@ -1,0 +1,41 @@
+// Connect the generated CreateListIteratorRecord to IteratorToList.
+// Both operations use the same store. An exceptional creation would
+// retain its own post-state, but opened rules this case out.
+import self::generator_drain;
+
+namespace Generator {
+    fn Client::collect<X>(
+        c: ListClient<X>,
+        h: Host,
+        s: ListHeap<X>,
+        xs: List<Value>,
+        n: ℕ,
+    ) → Result<Iteration::Progress<ListHeap<X>>, Value × ListHeap<X>> {
+        let (answer, after) := list_record<X>(c.realm, xs).run(s);
+        match answer {
+            Err(e) => Err((e, after)),
+            Ok(r) => Ok(Iteration::to_list(c.vm(), h).run(n, Iteration::Session::mk(r, after))),
+        }
+    }
+
+    theorem round_trip<X>(
+        c: ListClient<X>, h: Host, s: ListHeap<X>, xs: List<Value>, n: ℕ,
+        ok: Ready(s),
+        enough: xs.len() < n,
+    ): c.collect(h, s, xs, n) = Ok(Iteration::ReturnedList((Ok(xs), c.end_state(s, xs)))) {
+        let start := c.session(s.heap.extra.next, open_list(s, c.realm, xs));
+        let out := Iteration::ReturnedList((Ok(xs), c.end_state(s, xs)));
+        have proof := Iteration::replay(c.vm(), h, n, start, out, ⟨enough, full_trace(c, h, s, xs, ok)⟩);
+        rw(Client::collect, opened);
+        rw(proof);
+        Refl()
+    }
+
+    theorem unbounded<X>(c: ListClient<X>, h: Host, s: ListHeap<X>, xs: List<Value>, ok: Ready(s)):
+        let start := c.session(s.heap.extra.next, open_list(s, c.realm, xs));
+        Program::Produces(Events::none(), Iteration::to_list(c.vm(), h).program(start), TRet((Ok(xs), c.end_state(s, xs))))
+    {
+        let start := c.session(s.heap.extra.next, open_list(s, c.realm, xs));
+        Iteration::produces_iff(c.vm(), h, start, (Ok(xs), c.end_state(s, xs))).mpr(full_trace(c, h, s, xs, ok))
+    }
+}

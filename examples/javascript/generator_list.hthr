@@ -1,0 +1,39 @@
+// The private list iterator has a direct reference to the intrinsic
+// next method. No property lookup is needed to obtain it.
+import self::generator_create;
+
+namespace Generator {
+    fn ListHeap<X> → Sort { Heap<List<Value>, X> }
+
+    fn open_list<X>(s: ListHeap<X>, rt: Intrinsics, xs: List<Value>) → ListHeap<X> {
+        prepared(s, list_body(xs), None, rt.iterator_proto, None)
+    }
+
+    fn record(rt: Intrinsics, id: ℕ) → Iteration::Record {
+        Iteration::Record::mk(id, Object(rt.next_method), false)
+    }
+
+    theorem opened<X>(s: ListHeap<X>, rt: Intrinsics, xs: List<Value>):
+        list_record<X>(rt, xs).run(s) = (Ok(record(rt, s.heap.extra.next)), open_list(s, rt, xs))
+    {
+        rw(list_record, Eval::bind, created);
+        Refl()
+    }
+
+    fn continue_list(xs: List<Value>, sent: Reply) → Result<List<Value>, Exit> {
+        match sent {
+            Ok(_) => Ok(xs),
+            Err(e) => Err(e),
+        }
+    }
+
+    theorem captured(xs: List<Value>): list_body(xs).capture = xs { Refl() }
+
+    theorem finished(xs: List<Value>): list_body(xs).step([]) = End(Ok(Undefined)) { Refl() }
+
+    theorem suspended(xs, tail: List<Value>, v: Value):
+        list_body(xs).step([v, ..tail]) = YieldValue(v, false, continue_list(tail))
+    {
+        Refl()
+    }
+}

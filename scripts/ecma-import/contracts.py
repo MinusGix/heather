@@ -23,7 +23,7 @@ from call_sites import calls
 from source import DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "06e770a944e7f124f0e549ae66c195411c346c0d2856ab6d822d02e0c9895548"
+PIN = "c07332d742aaa618d9e45842ac7d2bebd172b9cfa8ab12bda4c5f74d644d89fd"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -136,6 +136,9 @@ TYPES = {
     builtin_schema.BEHAVIOUR: "BuiltinBehaviour", "a built-in function object": "BuiltinFunction",
     "a Completion Record": "Completion", "an Iterator Record": "Iterator",
     "an Object that conforms to the IteratorResult interface": "IteratorResult",
+    "a Generator": "Generator", "a String or ~empty~": "String|Empty",
+    "an Abstract Closure with no parameters": "Closure0",
+    "a |FunctionBody| Parse Node or an Abstract Closure with no parameters": "FunctionBody|Closure0",
     "a List of Iterator Records": "List<Iterator>",
     "either an Object or ~done~": "Object|Done",
     "either an ECMAScript language value or ~done~": "Value|Done",

@@ -45,6 +45,8 @@ import declarative
 import block_model
 import arguments_methods
 import arguments_model
+import generator_model
+import generator_schema
 import iterator_model
 import iterator_schema
 import arguments_schema
@@ -301,6 +303,7 @@ import builtin_creation;
 import arguments_creation;
 import arguments_methods;
 import iterators;
+import generators;
 import promotion;
 import super_access;
 import conversions;
@@ -553,6 +556,9 @@ import references;"""]
             rule = resolved
         if rule.clause == PROMOTE:
             parts.append(promotion_model.compare(rule))
+            continue
+        if rule.clause in generator_schema.HEADERS:
+            parts.append(generator_model.compare(rule))
             continue
         if rule.clause in iterator_schema.HEADERS:
             parts.append(iterator_model.compare(rule))

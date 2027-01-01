@@ -277,3 +277,75 @@ with the existing [dictionary heap](../../examples/javascript/dictionary_publish
 The allocation proof records the prototype slot. The reads concern own
 properties and work with any inherited methods. The array iterator in
 the console example is one way to observe the result format.
+
+## From a list and back
+
+How many times must you call `next` to collect `[undefined, 7, 7]`?
+After three calls the collector has all three values. It still needs
+a fourth call to discover that the iterator is done. The first and
+last result objects both contain `undefined`. Only the last is done.
+
+The specification uses a private [list iterator](https://tc39.es/ecma262/2026/#sec-createlistiteratorRecord).
+It holds the intrinsic next method directly in an Iterator Record.
+There is no lookup of a `"next"` property on the new object. The
+[generated definitions](../../examples/javascript/generators.hthr)
+tie the captured list to a closure, create its generator and build
+the record. [`opened`](../../examples/javascript/generator_list.hthr)
+describes the resulting heap and record.
+
+For **any finite list of ECMAScript values**, start in a heap with
+space for fresh objects and no generator entries at or above the
+next free identity. [`empty_ready`](../../examples/javascript/generator_effects.hthr)
+constructs such a heap. Write `m` for the list length and `n` for
+the number of available polls.
+
+| Polls | What the collector returns | Fresh objects so far |
+| --- | --- | --- |
+| `n ≤ m` | The first `n` items and a session pointing at the remaining suffix | `1 + n` |
+| `n > m` | Success with the original list, in order | `2 + m` |
+
+[`paused_at`](../../examples/javascript/generator_pause.hthr) proves
+the first row, including the empty prefix. [`round_trip`](../../examples/javascript/generator_round_trip.hthr)
+proves the second. The same trace proves `unbounded` for the interaction
+tree without a poll limit. No hypothesis about calls to unrelated objects
+is needed. Each step [dispatches](../../examples/javascript/generator_dispatch.hthr)
+to the saved intrinsic, [publishes](../../examples/javascript/generator_publish.hthr)
+a real result object and [reads it](../../examples/javascript/generator_step.hthr)
+through `IteratorStepValue`.
+
+Where did the allocations go? The generator takes the first identity.
+[`all_results`](../../examples/javascript/generator_results.hthr) locates
+all `m + 1` results consecutively in the **final** heap, including the
+last one. Every result retains its prototype slot, key order, item and
+flag. [`effects` and `again`](../../examples/javascript/generator_effects.hthr)
+show that the generator is completed, other generator entries are
+unchanged and the caller is running again. Calling `next` once more
+allocates another fresh object with `value: undefined` and `done: true`.
+
+Run the reader and check the combined proofs from the repository root.
+
+```sh
+scripts/ecma-import/translate.py --show CreateListIteratorRecord
+scripts/ecma-import/translate.py --show CreateIteratorFromClosure
+scripts/capped target/release/heather check --root examples/javascript examples/javascript/generator_results.hthr
+```
+
+The [source reader](../../scripts/ecma-import/generator_model.py)
+binds the loop variable, capture and closure explicitly. Changing either
+Boolean changes the generated program. An [independent reader](../../scripts/ecma-import/generator_tree.py)
+checks the ESMeta trees, including the direction of the loop and the
+restore target. Tests also compile intentionally wrong programs and
+check that the proofs reject them.
+
+### Scope of the generator model
+
+The [synchronous interpreter](../../examples/javascript/generator_execute.hthr)
+runs a zero-argument closure whose next instruction yields a value,
+finishes or throws. The stack and typed generator slots share the
+[store](../../examples/javascript/generator_inputs.hthr) with ordinary
+objects. Allocation records the slot names. A separate map at the same
+identity holds the live phase, context, brand and continuation.
+The client provides the intrinsic identities and the behavior of other
+calls. This proof concerns the private list closure. General generator
+function bodies, `yield*`, asynchronous generators and public array
+iterators need further semantics.

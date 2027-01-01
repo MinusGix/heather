@@ -1,0 +1,85 @@
+// Allocation occurs in the generator for a yield, but in the caller
+// after normal completion. In both cases the returned object belongs
+// to the same shared heap and the caller can read it immediately.
+import self::generator_transfer;
+
+namespace Generator {
+    fn Client::publish<Q, X>(
+        c: Client<Q, X>,
+        s: Heap<Q, X>,
+        id: ℕ,
+        g: Slots<Q>,
+        p: Phase<Q>,
+        v: Value,
+        d: Bool,
+    ) → Heap<Q, X> {
+        Iteration::placed(moved(s, id, g, p), c.realm.object_proto, v, d)
+    }
+
+    theorem Client::published<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, p: Phase<Q>, v: Value, d: Bool,
+    ): Iteration::Readable(c.vm().ops, s.heap.extra.next, c.publish(s, id, g, p, v, d), v, d) {
+        Iteration::readable(moved(s, id, g, p), c.realm.object_proto, v, d, c.access(), c.other.ops.allocate)
+    }
+
+    theorem Client::yielded<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, v: Value, d: Bool, k: Resume<Q>,
+        room: Dictionary::Space(s),
+    ): c.run(activate(s, id, g), YieldValue(v, d, k), s) =
+        (Ok(Object(s.heap.extra.next)), c.publish(s, id, g, SuspendedYield(k), v, d))
+    {
+        let a := activate(s, id, g);
+        have ready: Dictionary::Space(a.enter(s)) :=
+            Dictionary::Space::mk(room.valid, room.fresh, room.open, room.empty, room.unused);
+        rw(run, c.object(a.enter(s), v, d, ready));
+        Refl()
+    }
+
+    theorem Client::finished<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, v: Value,
+        room: Dictionary::Space(s),
+    ): c.run(activate(s, id, g), End(Ok(v)), s) =
+        (Ok(Object(s.heap.extra.next)), c.publish(s, id, g, Completed, Undefined, true))
+    {
+        let t := moved(s, id, g, Completed);
+        have ready: Dictionary::Space(t) :=
+            Dictionary::Space::mk(room.valid, room.fresh, room.open, room.empty, room.unused);
+        have done: c.result(Undefined, true).map(Object).run(t) =
+            (Ok(Object(s.heap.extra.next)), c.publish(s, id, g, Completed, Undefined, true)) := {
+                rw(Eval::map, Eval::bind, c.object(t, Undefined, true, ready));
+                Refl()
+            };
+        done
+    }
+
+    theorem Client::still_ready<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, p: Phase<Q>, v: Value, d: Bool,
+        ok: Ready(s),
+        prior: id < s.heap.extra.next,
+    ): Ready(c.publish(s, id, g, p, v, d)) {
+        let t := moved(s, id, g, p);
+        have now := moved_ready(s, id, g, p, ok, prior);
+        apply Ready::mk(Iteration::available(t, c.realm.object_proto, v, d, now.room));
+        λ j h => {
+            have le: Succ(t.heap.extra.next) <= j := h;
+            now.vacant(j, by omega)
+        }
+    }
+
+    theorem Client::kept<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, p: Phase<Q>, v: Value, d: Bool, j: ℕ,
+        prior: j < s.heap.extra.next,
+    ): let t := c.publish(s, id, g, p, v, d);
+        KeyLog::Same(s, t, j) ∧ t.heap.extra.created(j) = s.heap.extra.created(j)
+    {
+        let u := moved(s, id, g, p);
+        have ok := Iteration::untouched(u, c.realm.object_proto, v, d, j, prior);
+        ⟨KeyLog::Same::mk(ok.left.cells, ok.left.order, ok.left.open, ok.left.path), ok.right⟩
+    }
+
+    theorem Client::current<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, p: Phase<Q>, v: Value, d: Bool,
+    ): world(c.publish(s, id, g, p, v, d)).generators(id) = Some(g with { phase = p }) {
+        resumed(s, id, g, p)
+    }
+}

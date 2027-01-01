@@ -1,0 +1,118 @@
+// A no-parameter closure carries an environment and a program counter.
+// At a yield the resumed completion can depend on the caller. The
+// continuation decides whether to continue the loop or unwind it.
+import self::iterators;
+import self::builtin_creation;
+import self::dictionary_publish;
+
+namespace Generator {
+    inductive Exit {
+        Returned(v: Value),
+        Raised(e: Value),
+    }
+
+    fn Reply → Sort { Result<Value, Exit> }
+
+    fn Resume<Q> → Sort { Reply → Result<Q, Exit> }
+
+    // The instruction requests creation of a real result object before
+    // suspension. End includes an implicit return and both abrupt cases.
+    inductive Instruction<Q> {
+        YieldValue(item: Value, done: Bool, resume: Resume<Q>),
+        End(answer: Reply),
+    }
+
+    struct Code<Q> {
+        capture: Q,
+        step: Q → Instruction<Q>,
+    }
+
+    inductive Phase<Q> {
+        SuspendedStart,
+        SuspendedYield(resume: Resume<Q>),
+        Executing,
+        Completed,
+    }
+
+    struct Context {
+        function: Option<ℕ>,
+        realm: ℕ,
+        source: Option<Closure::Owner>,
+        generator: Option<ℕ>,
+    }
+
+    // Older contexts are suspended. Only the top can run.
+    struct Stack {
+        top: Context,
+        older: List<Context>,
+        suspended: Bool,
+    }
+
+    // A new top can be entered only after suspending its caller.
+    // Keep the caller separate so restoration never needs a default.
+    struct Pushed {
+        top: Context,
+        caller: Context,
+        older: List<Context>,
+    }
+
+    fn Stack::suspend(stack: Stack) → Stack { stack with { suspended = true } }
+
+    fn Stack::pause(stack: Stack) → Stack {
+        if stack.suspended { stack } else { stack.suspend() }
+    }
+
+    theorem Stack::paused(stack: Stack): stack.pause().suspended = true {
+        rw(pause);
+        match flag: stack.suspended {
+            true => flag,
+            false => Refl(),
+        }
+    }
+
+    fn Stack::push(stack: Stack, c: Context, ready: stack.suspended = true) → Pushed {
+        Pushed::mk(c, stack.top, stack.older)
+    }
+
+    fn Pushed::running(p: Pushed) → Stack { Stack::mk(p.top, [p.caller, ..p.older], false) }
+
+    fn Pushed::restore(p: Pushed) → Stack { Stack::mk(p.caller, p.older, false) }
+
+    struct Slots<Q> {
+        brand: Option<JSString>,
+        phase: Phase<Q>,
+        context: Context,
+        body: Code<Q>,
+    }
+
+    struct World<Q, X> {
+        stack: Stack,
+        generators: ℕ → Option<Slots<Q>>,
+        extra: X,
+    }
+
+    fn Heap<Q, X> → Sort { Dictionary::Heap<World<Q, X>> }
+
+    fn world<Q, X>(s: Heap<Q, X>) → World<Q, X> { s.heap.extra.ambient }
+
+    fn update<Q, X>(s: Heap<Q, X>, w: World<Q, X>) → Heap<Q, X> {
+        let h := s.heap;
+        s with { heap = h with { extra = h.extra with { ambient = w } } }
+    }
+
+    fn World::save<Q, X>(w: World<Q, X>, id: ℕ, g: Slots<Q>, stack: Stack) → World<Q, X> {
+        World::mk(stack, λ i => if i == id { Some(g) } else { w.generators(i) }, w.extra)
+    }
+
+    // GeneratorStart for a closure. Save the context with its Generator
+    // component and install the code. No instruction runs until resume.
+    fn start<Q>(id: ℕ, brand: Option<JSString>, c: Context, body: Code<Q>) → Slots<Q> {
+        Slots::mk(brand, SuspendedStart, c with { generator = Some(id) }, body)
+    }
+
+    struct Intrinsics {
+        object_proto: ℕ,
+        iterator_proto: ℕ,
+        next_method: ℕ,
+    }
+}

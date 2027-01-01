@@ -1,0 +1,49 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::generator_inputs;
+
+// ECMA-262 #sec-createiteratorfromclosure
+namespace Generator {
+    fn create<Q, X>(
+        body: Code<Q>,
+        brand: Option<JSString>,
+        proto: ℕ,
+        extra: Option<List<SlotName>>,
+    ) → Eval<Heap<Q, X>, ℕ> {
+        let prefix := match extra {
+            None => [],
+            Some(names) => names,
+        };
+        let names := prefix ++ [GeneratorStateName, GeneratorContextName, GeneratorBrandName];
+        let id <- Dictionary::allocate(Some(proto), Some(names));
+        apply Eval::mk;
+        λ s => {
+            let w := world(s);
+            let caller := w.stack;
+            let callee := Context::mk(None, caller.top.realm, caller.top.source, None);
+            let active := caller.pause().push(callee, Stack::paused(caller));
+            let saved := start(id, brand, active.top, body);
+            (Ok(id), update(s, w.save(id, saved, active.restore())))
+        }
+    }
+}
+
+// ECMA-262 #sec-createlistiteratorRecord
+namespace Generator {
+    fn list_body(items: List<Value>) → Code<List<Value>> {
+        apply Code::mk(items);
+        λ rest => match rest {
+            [] => End(Completion::normal(Undefined)),
+            [v, ..tail] => YieldValue(v, false, λ reply => match reply {
+                Err(exit) => Err(exit),
+                Ok(_) => Ok(tail),
+            }),
+        }
+    }
+
+    fn list_record<X>(rt: Intrinsics, items: List<Value>) → Eval<Heap<List<Value>, X>, Iteration::Record> {
+        let closure := list_body(items);
+        let id <- create<List<Value>, X>(closure, None, rt.iterator_proto, None);
+        Eval::pure(Iteration::Record::mk(id, Object(rt.next_method), false))
+    }
+}
