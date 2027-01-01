@@ -1,0 +1,79 @@
+// End-to-end instance of the work loop with the two actual local
+// completion bodies. Both callers share the C action, including the
+// parsed unregister and null test. They may choose different maps,
+// permissions, invariants and implementations of the application.
+export import self::service;
+export import examples::c::metrics::caller;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Notify {
+    struct Client(s: Detach::SourceCode, a: Detach::Version, f: Dequeue::Plan, j: Detach::Site,
+        t: Detach::Task, p: Detach::Protocol, h: Source::Links::Queue::Callback::Handler, b: Reloc::Body) {
+        prefix: Detach::Client(s, a, j, t, p),
+        called: Called(prefix.own, prefix.v),
+        at_unlock: Metrics::open_frame(Dequeue::Run::mk(s, a, f, prefix.scene(), t, p)),
+        inv: Dequeue::Invariant,
+        allow: Dequeue::Run::mk(s, a, f, prefix.scene(), t, p).admits(inv),
+        loaded: b.Loaded(prefix.own, prefix.bias),
+        jobs: Jobs(Dequeue::Run::mk(s, a, f, prefix.scene(), t, p), inv, h, b),
+        counters: Metrics::Enough(Dequeue::Run::mk(s, a, f, prefix.scene(), t, p), inv),
+    }
+
+    namespace Client({ s: Detach::SourceCode }, { a: Detach::Version }, { f: Dequeue::Plan }, { j: Detach::Site },
+        { t: Detach::Task }, { p: Detach::Protocol }, { h: Source::Links::Queue::Callback::Handler },
+        { b: Reloc::Body }, c: Client(s, a, f, j, t, p, h, b)) {
+        fn run → Dequeue::Run { Dequeue::Run::mk(s, a, f, c.prefix.scene(), t, p) }
+
+        fn assemble(
+            link: Linked(h.source, a.path.work.route.body, b),
+            abi: h.win = win(a.path.work.route.body.abi),
+            invoke: p.invoke = h.invoke,
+        ) → Metrics::Client(s, a, f, j, t, p) {
+            let installed := Installed::mk(r := c.run(), a := h, b := b, link, abi, invoke,
+                c.prefix.calls.notified.sound, c.loaded);
+            Metrics::Client::mk(c.prefix, c.called, c.at_unlock, c.inv, c.allow, installed.handlers(c.jobs), c.counters)
+        }
+
+        fn reaches(last: Source::Metrics::Input) → Sort(1) {
+            Metrics::Runs(c.run(), Metrics::track(c.run(), c.inv), j, last)
+        }
+    }
+
+    struct Pair(s: Detach::SourceCode, a, b: Detach::Version, f, g: Dequeue::Plan, last: Source::Metrics::Input,
+        x: Source::Notify::Input, l, r: Reloc::Body) {
+        work: Metrics::Framed(s, a, b, f, g, last),
+        before: Linked(x, a.path.work.route.body, l),
+        after: Linked(x, b.path.work.route.body, r),
+        same: a.path.work.route.body.abi = b.path.work.route.body.abi,
+    }
+
+    fn Agreement(
+        s: Detach::SourceCode,
+        a, b: Detach::Version,
+        f, g: Dequeue::Plan,
+        last: Source::Metrics::Input,
+        x: Source::Notify::Input,
+        l, r: Reloc::Body,
+    ) → Sort(1) {
+        (j: Detach::Site) → (t: Detach::Task) → (p: Detach::Protocol) → Dequeue::Batch(s, j, t, p)
+            → (h: Source::Links::Queue::Callback::Handler) → h.source = x
+                → h.win = win(a.path.work.route.body.abi)
+                → p.invoke = h.invoke
+                → (first: Client(s, a, f, j, t, p, h, l)) → (second: Client(s, b, g, j, t, p, h, r))
+            → j.Entry(s, t) ∧ first.reaches(last) ∧ second.reaches(last)
+    }
+
+    theorem Pair::agreement(
+        { s: Detach::SourceCode }, { a, b: Detach::Version }, { f, g: Dequeue::Plan }, { last: Source::Metrics::Input },
+        { x: Source::Notify::Input }, { l, r: Reloc::Body },
+        pair: Pair(s, a, b, f, g, last, x, l, r),
+    ): Agreement(s, a, b, f, g, last, x, l, r) {
+        λ j t p batch h source abi action first second =>
+            pair.work(j, t, p, batch,
+                first.assemble({ rw(source); pair.before }, abi, action),
+                second.assemble({ rw(source); pair.after }, { rw(-pair.same); abi }, action))
+    }
+}

@@ -1,0 +1,14 @@
+// Resolve a same-section reference even when the callee is local.
+export import examples::c::object::same_section;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_same_section(
+    { a, b: C::Object::Reloc::Body },
+    abi: OrSay(b.abi = a.abi, "symbols use different ABIs") := by compute,
+    file: OrSay(b.file = a.file, "symbols are from different objects") := by compute,
+    section: OrSay(b.r.section = a.r.section, "symbols belong to different sections") := by compute,
+    text: OrSay(b.r.text = a.r.text, "inconsistent placement of this section") := by compute,
+): C::Object::Reloc::SameSection(a, b) {
+    C::Object::Reloc::SameSection::mk(abi, file, section, text)
+}

@@ -4,6 +4,7 @@
 export import self::checked;
 export import self::rest;
 export import examples::c::metrics::invariant;
+export import examples::c::object::same_section;
 import std::core::option;
 import x86::Thread::Calls;
 import x86::Thread::Pieces;
@@ -13,9 +14,14 @@ import x86::Thread::View::{ View };
 namespace C::Object::Notify {
     struct Linked(x: Source::Notify::Input, outer, inner: Reloc::Body) {
         checked: Checked(x, outer.abi, inner),
-        file: inner.file = outer.file,
-        section: inner.r.section = outer.r.section,
-        text: inner.r.text = outer.r.text,
+        together: Reloc::SameSection(outer, inner),
+    }
+
+    theorem Linked::entry(
+        { x: Source::Notify::Input }, { outer, inner: Reloc::Body },
+        link: Linked(x, outer, inner),
+    ): inner.r.pc = outer.r.text + bv(inner.r.start, 64) {
+        link.together.entry(link.checked.decoded, link.checked.start)
     }
 
     struct Installed(r: Dequeue::Run, a: Source::Links::Queue::Callback::Handler, b: Reloc::Body) {

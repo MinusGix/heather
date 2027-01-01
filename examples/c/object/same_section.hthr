@@ -1,0 +1,34 @@
+// Match two symbols through the original object and link placement.
+// Same-section reasoning needs no assumed distance between entry PCs.
+export import self::reference;
+import std::data::list::list;
+
+namespace C::Object::Reloc {
+    struct SameSection(outer, inner: Body) {
+        abi: inner.abi = outer.abi,
+        file: inner.file = outer.file,
+        section: inner.r.section = outer.r.section,
+        text: inner.r.text = outer.r.text,
+    }
+
+    namespace SameSection({ a, b: Body }, together: SameSection(a, b)) {
+        theorem entry(
+            { name: List<Byte> },
+            code: b.Of(name),
+            start: b.r.skip = 0,
+        ): b.r.pc = a.r.text + bv(b.r.start, 64) {
+            have at: b.r.index() = b.r.start := { rw(Interval::index, start); by omega };
+            rw(code.rebuilt.address, together.text, at);
+            Refl()
+        }
+
+        theorem symm: SameSection(b, a) {
+            SameSection::mk(together.abi.symm, together.file.symm, together.section.symm, together.text.symm)
+        }
+
+        theorem trans({ c: Body }, other: SameSection(b, c)): SameSection(a, c) {
+            SameSection::mk(other.abi.trans(together.abi), other.file.trans(together.file),
+                other.section.trans(together.section), other.text.trans(together.text))
+        }
+    }
+}
