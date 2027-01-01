@@ -1820,6 +1820,9 @@ The proof works for every element type. The separate [disposal loop](javascript-
 checks the draft's record table and all 33 steps of `DisposeResources`.
 It proves reverse call order and [when an await is required](javascript-disposal.md#a-throw-before-await).
 This translation starts with a stack of registered resources.
+[Reading the final heap](javascript-disposal.md#which-order-do-the-errors-come-back-in)
+recovers the errors of a sequence of throwing callbacks in registration
+order, even though the callbacks ran in reverse.
 
 The `[[HomeObject]]` row in the draft's function slot table permits
 `undefined`. Both editions of `OrdinaryFunctionCreate` set it to that

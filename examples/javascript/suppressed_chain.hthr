@@ -1,0 +1,70 @@
+// Walk the final heap from the most recent failure to the original
+// thrown value. Keep the birth identity of every wrapper below next.
+import self::suppressed_store;
+
+namespace Suppressed {
+    fn Chain<X>(proto: ℕ, original: Value, errors: List<Value>) → Store<X> → Value → Sort {
+        match errors {
+            [] => λ _ head => head = original,
+            [x, .._] with (rest) => λ s head => ∃ i: ℕ, ∃ prev: Value,
+                head = Object(i) ∧ i < s.next() ∧ Instance(s.heap, i, proto, x, prev) ∧ rest(s, prev),
+        }
+    }
+
+    theorem later<X>(proto: ℕ, s: Store<X>, f: Disposal::Fields, y: Value, xs: List<Value>):
+        ∀ head: Value, Chain(proto, y, xs, s, head) → Chain(proto, y, xs, wrap(proto, f, s), head)
+    {
+        match xs {
+            [] => λ _ same => same,
+            [x, .._] with (ih) => λ _ old => {
+                have ⟨i, prev, hit, before, now, tail⟩ := old;
+                have older: i < Succ(s.next()) := by omega;
+                ⟨i, prev, hit, older, stays(proto, f, s.heap, i, proto, x, prev, now, before), ih(prev, tail)⟩
+            },
+        }
+    }
+
+    fn push<X>(proto: ℕ, x, y: Value, s: Store<X>) → (Value × Store<X>) {
+        (Object(s.next()), wrap(proto, Disposal::fields(x, y), s))
+    }
+
+    // The innermost wrapper is allocated first.
+    fn nested<X>(proto: ℕ, s: Store<X>, y: Value, xs: List<Value>) → (Value × Store<X>) {
+        match xs {
+            [] => (y, s),
+            [x, .._] with (prior) => push(proto, x, prior.fst, prior.snd),
+        }
+    }
+
+    theorem chain<X>(proto: ℕ, s: Store<X>, y: Value, xs: List<Value>):
+        let pair := nested(proto, s, y, xs);
+        Chain(proto, y, xs, pair.snd, pair.fst)
+    {
+        match xs {
+            [] => Refl(),
+            [x, ..tail] with (ih) => {
+                let prior := nested(proto, s, y, tail);
+                let u := prior.snd;
+                let id := u.next();
+                have before: id < Succ(id) := by omega;
+                have now := installed(u.heap, proto, x, prior.fst, u.space);
+                have rest := later(proto, u, Disposal::fields(x, prior.fst), y, tail, prior.fst, ih);
+                ⟨id, prior.fst, Refl(), before, now, rest⟩
+            },
+        }
+    }
+
+    theorem count<X>(proto: ℕ, s: Store<X>, y: Value, xs: List<Value>):
+        nested(proto, s, y, xs).snd.next() = s.next() + xs.len()
+    {
+        match xs {
+            [] => plus_zero_right(s.next()).symm,
+            [x, ..tail] with (ih) => {
+                have size: [x, ..tail].len() = Succ(tail.len()) := Refl();
+                have step: nested(proto, s, y, [x, ..tail]).snd.next() =
+                    Succ(nested(proto, s, y, tail).snd.next()) := Refl();
+                by omega
+            },
+        }
+    }
+}

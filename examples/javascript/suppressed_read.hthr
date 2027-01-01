@@ -1,0 +1,43 @@
+// A caller knows how many wrappers to inspect. It stops at the
+// original exception even if that value is itself a SuppressedError.
+import self::suppressed_chain;
+
+namespace Suppressed {
+    theorem read_step<S>(
+        ops: PropertyOps<S>, depth, i: ℕ, s: S, x, prev: Value, tail: List<Value>,
+        first: ops.get_object(i, Disposal::error_key).run(s) = (Ok(x), s),
+        second: ops.get_object(i, Disposal::suppressed_key).run(s) = (Ok(prev), s),
+        rest: collect(ops, depth, prev).run(s) = (Ok(Some(tail)), s),
+    ): collect(ops, Succ(depth), Object(i)).run(s) = (Ok(Some([x, ..tail])), s) {
+        let next := λ (a, b: Value) => collect(ops, depth, b).map(λ xs => xs.map(λ vs => [a, ..vs]));
+        let older := ops.get_object(i, Disposal::suppressed_key);
+        have one := Eval::bind_ok(e = ops.get_object(i, Disposal::error_key), s = s, first,
+            λ v => older.bind(next(v)));
+        have two := Eval::bind_ok(e = older, s = s, second, next(x));
+        have three := Eval::bind_ok(e = collect(ops, depth, prev), s = s, rest,
+            λ xs => Eval::pure(xs.map(λ vs => [x, ..vs])));
+        one.trans(two.trans(three))
+    }
+
+    theorem collected<X>(
+        proto: ℕ, s: Store<X>, y: Value, xs: List<Value>, call: KeyLog::Hook<CreationHeap<X>>,
+        alloc: Allocation → Dictionary::Heap<X> → (ℕ × Dictionary::Heap<X>),
+    ): ∀ head: Value, Chain(proto, y, xs, s, head)
+        → collect(KeyLog::properties(call, alloc), xs.len(), head).run(s.heap) = (Ok(Some(xs ++ [y])), s.heap)
+    {
+        match xs {
+            [] => λ head same => {
+                have eq: head = y := same;
+                rw(eq);
+                Refl()
+            },
+            [x, ..tail] with (ih) => λ head path => {
+                have ⟨i, prev, hit, _, now, rest⟩ := path;
+                have both := read(s.heap, i, proto, x, prev, now, call, alloc);
+                rw(hit);
+                read_step(KeyLog::properties(call, alloc), tail.len(), i, s.heap, x, prev, tail ++ [y],
+                    both.left, both.right, ih(prev, rest))
+            },
+        }
+    }
+}

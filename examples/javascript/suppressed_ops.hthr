@@ -1,0 +1,34 @@
+// The draft asks for a fresh SuppressedError instance. It does not
+// call a replaceable global constructor. Use the intrinsic prototype
+// supplied by the realm and the [[ErrorData]] slot from the instance clause.
+import self::hidden_fields;
+import self::dictionary_publish;
+import self::disposal_timing;
+
+namespace Suppressed {
+    fn construct<X>(
+        ops: PropertyOps<Dictionary::Heap<X>>,
+        proto: ℕ,
+        f: Disposal::Fields,
+    ) → Eval<Dictionary::Heap<X>, ℕ> {
+        let id <- Dictionary::allocate(Some(proto), Some([ErrorDataName]));
+        let _ <- Hidden::fields(ops, id, f.first, f.x, f.second, f.y);
+        Eval::pure(id)
+    }
+
+    // The client stops at the supplied depth even if the original error
+    // is itself a SuppressedError. A premature primitive is a mismatch.
+    fn collect<S>(ops: PropertyOps<S>, depth: ℕ) → Value → Eval<S, Option<List<Value>>> {
+        match depth {
+            0 => λ v => Eval::pure(Some([v])),
+            Succ(_) with (rest) => λ head => match head {
+                Object(i) => {
+                    let x <- ops.get_object(i, Disposal::error_key);
+                    let prev <- ops.get_object(i, Disposal::suppressed_key);
+                    rest(prev).map(λ xs => xs.map(λ vs => [x, ..vs]))
+                },
+                _ => Eval::pure(None),
+            },
+        }
+    }
+}

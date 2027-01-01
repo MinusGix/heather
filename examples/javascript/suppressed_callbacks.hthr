@@ -1,0 +1,139 @@
+// A finite sequence of callbacks of the form () => { throw x }.
+// Value represents the captured payload of the callback. As in a
+// deferred method, the call supplies undefined as this and no arguments.
+import self::suppressed_read;
+import self::disposal_counts;
+
+namespace Suppressed {
+    fn defer(x: Value) → Disposal::Resource<Value> { Registered(SyncDispose, None, x) }
+
+    fn fail<X>(x, receiver: Value) → Eval<Store<X>, Value> {
+        Eval::mk(λ s => (Err(x), s))
+    }
+
+    // Either wait would go through these hooks. The proof works for
+    // every choice of hooks, including ones that change the store.
+    struct Settings<X> {
+        proto: ℕ,
+        settle: Value → Eval<Store<X>, Value>,
+        barrier: Store<X> → Store<X>,
+    }
+
+    fn Settings::run<X>(cfg: Settings<X>) → Disposal::Handler<Value, Store<X>> {
+        handler(cfg.proto, fail, cfg.settle, cfg.barrier)
+    }
+
+    fn result<X>(o: Disposal::Outcome<Store<X>>) → (Disposal::Completion × Store<X>) {
+        (o.output, o.state)
+    }
+
+    fn drain<X>(
+        cfg: Settings<X>,
+        items: List<Disposal::Resource<Value>>,
+        y: Value,
+        s: Store<X>,
+    ) → (Disposal::Completion × Store<X>) {
+        let pending := Disposal::Progress::mk(false, false, Disposal::raised(y));
+        result(Disposal::execute(cfg.run(), Disposal::walk(items, pending), s))
+    }
+
+    theorem one<X>(cfg: Settings<X>, items: List<Disposal::Resource<Value>>, x, y: Value, s: Store<X>):
+        let made := push(cfg.proto, x, y, s);
+        drain(cfg, [defer(x), ..items], y, s) = drain(cfg, items, made.fst, made.snd)
+    {
+        let h := cfg.run();
+        let f := Disposal::fields(x, y);
+        let u := wrap(cfg.proto, f, s);
+        rw(drain, Disposal::walk, defer, Disposal::step, Disposal::invoke);
+        have failed: h.call(x, Undefined).run(s) = (Err(x), s) := Refl();
+        rw(Disposal::call_step(h, s, s, x, Undefined, _, Err(x), failed), Disposal::save);
+        rw(Disposal::pack_step(h, s, u, f, _, s.next(), Refl()));
+        Refl()
+    }
+
+    // Drain an arbitrary registration suffix first. The remaining
+    // entries receive the newly allocated wrapper and the updated heap.
+    theorem group<X>(cfg: Settings<X>, xs: List<Value>, y: Value, s: Store<X>):
+        ∀ rest: List<Disposal::Resource<Value>>,
+        drain(cfg, xs.map(defer).rev() ++ rest, y, s) =
+        drain(cfg, rest, nested(cfg.proto, s, y, xs).fst, nested(cfg.proto, s, y, xs).snd)
+    {
+        match xs {
+            [] => λ _ => Refl(),
+            [x, ..tail] with (ih) => λ rest => {
+                let prior := nested(cfg.proto, s, y, tail);
+                rw(List::map, List::rev, append_assoc);
+                ih([defer(x), ..rest]).trans(one(cfg, rest, x, prior.fst, prior.snd))
+            },
+        }
+    }
+
+    theorem outcome<X>(cfg: Settings<X>, s: Store<X>, y: Value, xs: List<Value>):
+        let p := Disposal::dispose(xs.map(defer), Disposal::raised(y));
+        let pair := nested(cfg.proto, s, y, xs);
+        result(Disposal::execute(cfg.run(), p, s)) = (Disposal::raised(pair.fst), pair.snd)
+    {
+        have done := group(cfg, xs, y, s, []);
+        rw(append_nil) in done;
+        done
+    }
+
+    // One incoming exception and any number of failing callbacks.
+    // DisposeResources calls them in reverse. Ordinary property reads
+    // in the final heap recover their payloads in registration order.
+    theorem recover<X>(
+        cfg: Settings<X>, s: Store<X>, y: Value, xs: List<Value>, call: KeyLog::Hook<CreationHeap<X>>,
+        alloc: Allocation → Dictionary::Heap<X> → (ℕ × Dictionary::Heap<X>),
+    ):
+        let p := Disposal::dispose(xs.map(defer), Disposal::raised(y));
+        let out := result(Disposal::execute(cfg.run(), p, s));
+        ∃ head: Value, out.fst = Disposal::raised(head)
+            ∧ out.snd.next() = s.next() + xs.len()
+            ∧ collect(KeyLog::properties(call, alloc), xs.len(), head).run(out.snd.heap)
+        = (Ok(Some(xs ++ [y])), out.snd.heap)
+    {
+        rw(outcome);
+        let pair := nested(cfg.proto, s, y, xs);
+        have valid := chain(cfg.proto, s, y, xs);
+        ⟨pair.fst, Refl(), count(cfg.proto, s, y, xs),
+            collected(cfg.proto, pair.snd, y, xs, call, alloc, pair.fst, valid)⟩
+    }
+
+    theorem replacing<X>(
+        cfg: Settings<X>, s: Store<X>, c: Disposal::Completion, xs: List<Value>, z: Value,
+        clear: Disposal::thrown(c) = 0,
+    ):
+        let p := Disposal::dispose((xs ++ [z]).map(defer), c);
+        result(Disposal::execute(cfg.run(), p, s)) = result(Disposal::execute(cfg.run(),
+            Disposal::dispose(xs.map(defer), Disposal::raised(z)), s))
+    {
+        rw(map_append, Disposal::dispose, rev_append);
+        have go: [z].map(defer).rev() ++ xs.map(defer).rev() = [defer(z), ..xs.map(defer).rev()] := Refl();
+        rw(go, Disposal::walk, defer, Disposal::step, Disposal::invoke);
+        have fail: cfg.run().call(z, Undefined).run(s) = (Err(z), s) := Refl();
+        rw(Disposal::call_step(cfg.run(), s, s, z, Undefined, _, Err(z), fail), Disposal::save);
+        rw(Disposal::thrown) in clear;
+        match c.effect {
+            Throwing(_) => false_elim(succ_ne_zero(0, clear)),
+            _ => Refl(),
+        }
+    }
+
+    // Without a pending throw, the last registered callback supplies
+    // the innermost error itself. Exactly one fewer wrapper is needed.
+    theorem recover_last<X>(
+        cfg: Settings<X>, s: Store<X>, c: Disposal::Completion, xs: List<Value>, z: Value,
+        clear: Disposal::thrown(c) = 0,
+        call: KeyLog::Hook<CreationHeap<X>>, alloc: Allocation → Dictionary::Heap<X> → (ℕ × Dictionary::Heap<X>),
+    ):
+        let p := Disposal::dispose((xs ++ [z]).map(defer), c);
+        let out := result(Disposal::execute(cfg.run(), p, s));
+        ∃ head: Value, out.fst = Disposal::raised(head)
+            ∧ out.snd.next() = s.next() + xs.len()
+            ∧ collect(KeyLog::properties(call, alloc), xs.len(), head).run(out.snd.heap)
+        = (Ok(Some(xs ++ [z])), out.snd.heap)
+    {
+        rw(replacing(cfg, s, c, xs, z, clear));
+        recover(cfg, s, z, xs, call, alloc)
+    }
+}

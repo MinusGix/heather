@@ -62,4 +62,28 @@ namespace KeyProof {
     ): StringKey(t).other_name() = true {
         non_digit(t, u, here, λ h => lt_irrefl(57, lt_of_lt_of_le(high, h.right)))
     }
+
+    theorem ordered_names(
+        a, b: PropertyKey,
+        first: a.other_name() = true, second: b.other_name() = true,
+    ): KeyHistory::arrange([a, b]) = [a, b] {
+        have parts := name(a, first, name(b, second, empty));
+        done([a, b], [], [a, b], [], parts, Triv)
+    }
+
+    // Check a literal on character codes. The code-unit conversion and
+    // its bounds proofs are shared by all uses of this theorem.
+    theorem ascii_high(
+        s: String, n: ℕ,
+        here: Mem(n, s.chars.map(λ c => c.code)),
+        high: 57 < n,
+        valid: ∥s.chars.all(λ c => c.code < 128)∥ := by decide, short: ∥s.len() < 2 ^ 53∥ := by omega,
+    ): StringKey(JSString::ascii(s, valid, short)).other_name() = true {
+        let text := JSString::ascii(s, valid, short);
+        rw(-JSString::ascii_codes(s, valid, short)) in here;
+        have ⟨unit, found⟩ := mem_map_inv(text.value, λ u => u.value, n, here);
+        have eq: unit.value = n := found.snd;
+        rw(-eq) in high;
+        too_high(text, unit, found.fst, high)
+    }
 }

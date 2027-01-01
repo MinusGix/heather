@@ -56,20 +56,12 @@ namespace Iteration {
         second
     }
 
-    theorem ordered_names(
-        a, b: PropertyKey,
-        first: a.other_name() = true, second: b.other_name() = true,
-    ): KeyHistory::arrange([a, b]) = [a, b] {
-        have parts := KeyProof::name(a, first, KeyProof::name(b, second, KeyProof::empty));
-        KeyProof::done([a, b], [], [a, b], [], parts, Triv)
-    }
-
     theorem result_order: KeyHistory::arrange([value_key, done_key]) = [value_key, done_key] {
         have value_name: value_key.other_name() = true :=
-            KeyProof::too_high(JSString::ascii("value"), CodeUnit::literal(118), Inl(Refl()), by decide);
+            KeyProof::ascii_high("value", 118, Inl(Refl()), by decide);
         have done_name: done_key.other_name() = true :=
-            KeyProof::too_high(JSString::ascii("done"), CodeUnit::literal(100), Inl(Refl()), by decide);
-        ordered_names(value_key, done_key, value_name, done_name)
+            KeyProof::ascii_high("done", 100, Inl(Refl()), by decide);
+        KeyProof::ordered_names(value_key, done_key, value_name, done_name)
     }
 
     theorem keys<X>(s: Dictionary::Heap<X>, proto: ℕ, v: Value, d: Bool, room: Dictionary::Space(s)):

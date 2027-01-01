@@ -1,0 +1,115 @@
+// Describe the instance immediately after creation. User code can
+// later write, reconfigure or delete either own data property.
+import self::suppressed_error;
+import self::key_literals;
+import self::key_properties;
+
+namespace Suppressed {
+    struct Instance<X>(s: Dictionary::Heap<X>, id, proto: ℕ, newer, older: Value) {
+        object: s.heap.extra.created(id) = Some(shape(proto)),
+        error: s.heap.own(id, Disposal::error_key) = Some(Hidden::cell(newer)),
+        suppressed: s.heap.own(id, Disposal::suppressed_key) = Some(Hidden::cell(older)),
+        history: s.created(id) = [Disposal::error_key, Disposal::suppressed_key],
+    }
+
+    theorem installed<X>(s: Dictionary::Heap<X>, proto: ℕ, x, y: Value, room: Dictionary::Space(s)):
+        Instance(place(proto, Disposal::fields(x, y), s), s.heap.extra.next, proto, x, y)
+    {
+        let id := s.heap.extra.next;
+        let t := empty(proto, s);
+        have fields := Hidden::separate(t, id, Disposal::error_key, x, Disposal::suppressed_key, y, Refl());
+        have order := Hidden::appended(t, id, Disposal::error_key, x, Disposal::suppressed_key, y, Refl(),
+            room.empty(id, by omega, Disposal::error_key), room.empty(id, by omega, Disposal::suppressed_key));
+        have none: t.created(id) = [] := room.unused(id, by omega);
+        rw(none) in order;
+        rw(Disposal::layout);
+        Instance::mk(s.heap.extra.current(shape(proto)), fields.left, fields.right, order)
+    }
+
+    theorem stays<X>(
+        proto: ℕ, f: Disposal::Fields, s: Dictionary::Heap<X>, i, earlier: ℕ, x, y: Value,
+        old: Instance(s, i, earlier, x, y),
+        before: i < s.heap.extra.next,
+    ): Instance(place(proto, f, s), i, earlier, x, y) {
+        have ⟨same, obj⟩ := preserved(proto, f, s, i, before);
+        Instance::mk(obj.trans(old.object), same.cells(Disposal::error_key).trans(old.error),
+            same.cells(Disposal::suppressed_key).trans(old.suppressed), same.order.trans(old.history))
+    }
+
+    theorem slots(proto: ℕ):
+        shape(proto).read(PrototypeName) = Some(Data(Object(proto)))
+            ∧ shape(proto).read(ErrorDataName) = Some(Data(Undefined))
+            ∧ shape(proto).read(ExtensibleName) = Some(Data(Boolean(true)))
+    {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    theorem error_name: Disposal::error_key.other_name() = true {
+        KeyProof::ascii_high("error", 101, Inl(Refl()), by decide)
+    }
+
+    theorem suppressed_name: Disposal::suppressed_key.other_name() = true {
+        KeyProof::ascii_high("suppressed", 115, Inl(Refl()), by decide)
+    }
+
+    theorem key_order:
+        KeyHistory::arrange([Disposal::error_key, Disposal::suppressed_key]) = [Disposal::error_key, Disposal::suppressed_key]
+    {
+        KeyProof::ordered_names(Disposal::error_key, Disposal::suppressed_key, error_name, suppressed_name)
+    }
+
+    theorem keys<X>(s: Dictionary::Heap<X>, id, proto: ℕ, x, y: Value, now: Instance(s, id, proto, x, y)):
+        KeyLog::methods.keys(id).run(s) = (Ok([Disposal::error_key, Disposal::suppressed_key]), s)
+    {
+        rw(KeyLog::listed, KeyLog::keys, now.history, key_order);
+        Refl()
+    }
+
+    theorem read<X>(
+        s: Dictionary::Heap<X>, id, proto: ℕ, x, y: Value,
+        now: Instance(s, id, proto, x, y),
+        call: KeyLog::Hook<CreationHeap<X>>, alloc: Allocation → Dictionary::Heap<X> → (ℕ × Dictionary::Heap<X>),
+    ):
+        let ops := KeyLog::properties(call, alloc);
+        ops.get_object(id, Disposal::error_key).run(s) = (Ok(x), s)
+            ∧ ops.get_object(id, Disposal::suppressed_key).run(s) = (Ok(y), s)
+    {
+        ⟨s.data(call, alloc, id, Disposal::error_key, x, true, false, true, now.error),
+            s.data(call, alloc, id, Disposal::suppressed_key, y, true, false, true, now.suppressed)⟩
+    }
+
+    theorem other<X>(
+        s: Dictionary::Heap<X>, id, proto: ℕ, x, y: Value,
+        now: Instance(s, id, proto, x, y),
+        valid: s.valid(),
+        k: PropertyKey,
+        a: (k == Disposal::error_key: Bool) = false, b: (k == Disposal::suppressed_key: Bool) = false,
+    ): s.heap.own(id, k) = None {
+        match hit: s.heap.own(id, k) {
+            None => Refl(),
+            Some(_) => {
+                have member := valid.right(id, k).mpr(by rw(hit));
+                rw(now.history) in member;
+                have first: k ≠ Disposal::error_key := λ eq =>
+                    impossible_ft(a.symm.trans(Reflects::eq_true(_, PropertyKey.eq_reflects(k, Disposal::error_key), eq)));
+                have second: k ≠ Disposal::suppressed_key := λ eq =>
+                    impossible_ft(b.symm.trans(Reflects::eq_true(_, PropertyKey.eq_reflects(k, Disposal::suppressed_key), eq)));
+                false_elim(match member {
+                    Inl(eq) => first(eq),
+                    Inr(m) => match m {
+                        Inl(eq) => second(eq),
+                        Inr(no) => no,
+                    },
+                })
+            },
+        }
+    }
+
+    theorem no_message<X>(
+        s: Dictionary::Heap<X>, id, proto: ℕ, x, y: Value,
+        now: Instance(s, id, proto, x, y),
+        valid: s.valid(),
+    ): s.heap.own(id, StringKey(JSString::ascii("message"))) = None {
+        other(s, id, proto, x, y, now, valid, StringKey(JSString::ascii("message")), Refl(), Refl())
+    }
+}

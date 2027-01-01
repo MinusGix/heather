@@ -1,0 +1,61 @@
+// A store that can always allocate the next ordinary error. A caller
+// can change the heap, provided it also returns evidence of fresh space.
+import self::suppressed_fields;
+
+namespace Suppressed {
+    struct Store<X> {
+        heap: Dictionary::Heap<X>,
+        space: Dictionary::Space(heap),
+    }
+
+    fn new<X>(first: ℕ, x: X) → Store<X> {
+        let h := CreationHeap::start(first, x);
+        Store::mk(KeyLog::empty(h), Dictionary::Space::mk(KeyLog::initial(h), CreationHeap::initial(first, x),
+            λ _ _ => Refl(), λ _ _ _ => Refl(), λ _ _ => Refl()))
+    }
+
+    fn Store::next<X>(s: Store<X>) → ℕ { s.heap.heap.extra.next }
+
+    fn wrap<X>(proto: ℕ, f: Disposal::Fields, s: Store<X>) → Store<X> {
+        Store::mk(place(proto, f, s.heap), available(proto, f, s.heap, s.space))
+    }
+
+    fn allocate<X>(proto: ℕ, f: Disposal::Fields, s: Store<X>) → (ℕ × Store<X>) {
+        (s.next(), wrap(proto, f, s))
+    }
+
+    theorem allocation<X>(ops: PropertyOps<Dictionary::Heap<X>>, proto: ℕ, f: Disposal::Fields, s: Store<X>):
+        let made := allocate(proto, f, s);
+        construct(ops, proto, f).run(s.heap) = (Ok(made.fst), made.snd.heap)
+    {
+        built(ops, proto, f, s.heap, s.space)
+    }
+
+    fn handler<M, X>(
+        proto: ℕ,
+        call: M → Value → Eval<Store<X>, Value>,
+        settle: Value → Eval<Store<X>, Value>,
+        barrier: Store<X> → Store<X>,
+    ) → Disposal::Handler<M, Store<X>> {
+        Disposal::Handler::mk(call, settle, barrier, allocate(proto))
+    }
+
+    theorem single<M, X>(
+        proto: ℕ, call: M → Value → Eval<Store<X>, Value>, settle: Value → Eval<Store<X>, Value>,
+        barrier: Store<X> → Store<X>, m: M, obj: Option<ℕ>, x, y: Value, s, t: Store<X>,
+        fail: call(m, Disposal::receiver(obj)).run(s) = (Err(x), t),
+    ):
+        let h := handler(proto, call, settle, barrier);
+        let p := Disposal::dispose([Registered(SyncDispose, obj, m)], Disposal::raised(y));
+        let o := Disposal::execute(h, p, s);
+        o.output = Disposal::raised(Object(t.next()))
+            ∧ o.state.next() = Succ(t.next())
+            ∧ Instance(o.state.heap, t.next(), proto, x, y)
+    {
+        let h := handler(proto, call, settle, barrier);
+        let u := wrap(proto, Disposal::fields(x, y), t);
+        have result := Disposal::two_errors(h, s, t, u, m, obj, x, y, t.next(), fail, Refl());
+        rw(result);
+        ⟨Refl(), Refl(), installed(t.heap, proto, x, y, t.space)⟩
+    }
+}

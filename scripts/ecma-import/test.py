@@ -13781,6 +13781,20 @@ class Check(unittest.TestCase):
             with self.subTest(change=new):
                 self.reject_mutation(PUBLIC_LOOKUP, old, new, "display_order.hthr")
 
+    def test_disposal_recovery_requires_the_right_allocation_writes_and_reads(self):
+        for old, changed, law in (
+            ("allocate(Some(proto),", "allocate(None,", "error"),
+            ("Some([ErrorDataName])", "Some([NumberDataName])", "error"),
+            ("f.first, f.x, f.second, f.y", "f.second, f.y, f.first, f.x", "error"),
+            ("f.first, f.x, f.second, f.y", "f.first, f.y, f.second, f.x", "error"),
+            ("Eval::pure(id)", "Eval::pure(proto)", "error"),
+            ("get_object(i, Disposal::error_key)", "get_object(i, Disposal::suppressed_key)", "read"),
+            ("rest(prev).map", "rest(x).map", "read"),
+            ("Some([v])", "Some([])", "read"),
+        ):
+            with self.subTest(old=old, changed=changed):
+                self.reject_mutation(DIRECTORY / "suppressed_ops.hthr", old, changed, f"suppressed_{law}.hthr")
+
     def test_disposal_laws_reject_changed_calls_flags_and_errors(self):
         for old, wrong, proof in (
             ("stack.rev()", "stack", "order"),

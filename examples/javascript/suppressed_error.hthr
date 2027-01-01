@@ -1,0 +1,59 @@
+// Factor the two writes into a pure heap transformation. The proof
+// connects it to OrdinaryObjectCreate and the two generated definitions.
+import self::suppressed_ops;
+
+namespace Suppressed {
+    fn shape(proto: ℕ) → NewOrdinary { CreationHeap::ready(Some(proto), [ErrorDataName]) }
+
+    fn empty<X>(proto: ℕ, s: Dictionary::Heap<X>) → Dictionary::Heap<X> {
+        Dictionary::publish(s, Some(proto), [ErrorDataName])
+    }
+
+    fn place<X>(proto: ℕ, f: Disposal::Fields, s: Dictionary::Heap<X>) → Dictionary::Heap<X> {
+        Hidden::pair(empty(proto, s), s.heap.extra.next, f.first, f.x, f.second, f.y)
+    }
+
+    theorem built<X>(
+        ops: PropertyOps<Dictionary::Heap<X>>, proto: ℕ, f: Disposal::Fields, s: Dictionary::Heap<X>,
+        room: Dictionary::Space(s),
+    ): construct(ops, proto, f).run(s) = (Ok(s.heap.extra.next), place(proto, f, s)) {
+        let id := s.heap.extra.next;
+        let t := empty(proto, s);
+        let write := λ (i: ℕ) => Hidden::fields(ops, i, f.first, f.x, f.second, f.y);
+        have ready := Hidden::fresh(t, id, room.open(id, by omega), room.empty(id, by omega));
+        have done := Hidden::both(ops, t, id, f.first, f.x, f.second, f.y, ready);
+        have made := Dictionary::allocated_with(s, Some(proto), [ErrorDataName]);
+        have begin := Eval::bind_ok(e = Dictionary::allocate(Some(proto), Some([ErrorDataName])), s = s,
+            made, λ i => write(i).bind(λ _ => Eval::pure(i)));
+        begin.trans(Eval::bind_ok(e = write(id), s = t, done, λ _ => Eval::pure(id)))
+    }
+
+    theorem available<X>(
+        proto: ℕ, f: Disposal::Fields, s: Dictionary::Heap<X>,
+        room: Dictionary::Space(s),
+    ): Dictionary::Space(place(proto, f, s)) {
+        let id := s.heap.extra.next;
+        let t := empty(proto, s);
+        have before: id < Succ(id) := by omega;
+        have start := Dictionary::advanced(s, Some(proto), room, [ErrorDataName]);
+        have mid := Dictionary::step(t, id, f.first, Hidden::cell(f.x), start, before);
+        Dictionary::step(t.put(id, f.first, Hidden::cell(f.x)), id, f.second, Hidden::cell(f.y), mid, before)
+    }
+
+    // Every request takes one fresh identity. Neither definition
+    // changes any previously allocated object, including a prior error.
+    theorem preserved<X>(proto: ℕ, f: Disposal::Fields, s: Dictionary::Heap<X>, i: ℕ, prior: i < s.heap.extra.next):
+        let t := place(proto, f, s);
+        KeyLog::Same(s, t, i) ∧ t.heap.extra.created(i) = s.heap.extra.created(i)
+    {
+        let id := s.heap.extra.next;
+        let t := empty(proto, s);
+        let u := t.put(id, f.first, Hidden::cell(f.x));
+        have different: i ≠ id := by omega;
+        have a: KeyLog::Same(s, t, i) := KeyLog::Same::mk(λ _ => Refl(), Refl(), Refl(), Refl());
+        have b := t.elsewhere(id, f.first, Hidden::cell(f.x), i, different);
+        have c := u.elsewhere(id, f.second, Hidden::cell(f.y), i, different);
+        have d := KeyLog::Same::chain(s, t, u, i, a, b);
+        ⟨KeyLog::Same::chain(s, u, place(proto, f, s), i, d, c), s.heap.extra.previous(shape(proto), i, prior)⟩
+    }
+}

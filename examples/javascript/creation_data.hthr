@@ -10,6 +10,7 @@ inductive SlotName {
     PrototypeName,
     ExtensibleName,
     PrivateElementsName,
+    ErrorDataName,
     BooleanDataName,
     NumberDataName,
     StringDataName,

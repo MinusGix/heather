@@ -1,0 +1,37 @@
+// Enumeration skips these properties in all three modes. In particular
+// Object.entries has no reason to read their values or allocate pairs.
+import self::suppressed_fields;
+import self::enum_loop;
+
+namespace Suppressed {
+    theorem skip<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, id: ℕ, mode: EnumerationKind, key: PropertyKey, v: Value,
+        tail: List<PropertyKey>,
+        cell: s.heap.own(id, key) = Some(Hidden::cell(v)),
+    ): Enumeration::scan(f, KeyLog::methods, id, mode, [key, ..tail]).run(s) =
+        Enumeration::scan(f, KeyLog::methods, id, mode, tail).run(s)
+    {
+        match key {
+            SymbolKey(_) => Refl(),
+            StringKey(name) => {
+                have found := s.read(id, StringKey(name));
+                rw(cell) in found;
+                have hidden :=
+                    Enumeration::hidden(f, KeyLog::methods, id, mode, name, Hidden::cell(v), s, s, found, Refl());
+                Enumeration::skip(tail, Enumeration::visit(f, KeyLog::methods, id, mode), StringKey(name), s, s, hidden)
+            },
+        }
+    }
+
+    theorem invisible<X>(
+        f: JSArray::Factory<X>, s: JSArray::Heap<X>, id, proto: ℕ, x, y: Value, mode: EnumerationKind,
+        now: Instance(s, id, proto, x, y),
+    ): JSArray::enumerable(f, KeyLog::methods, id, mode).run(s) = (Ok(Some([])), s) {
+        have listed := keys(s, id, proto, x, y, now);
+        have start := Enumeration::snapshot(f, KeyLog::methods, id, mode,
+            [Disposal::error_key, Disposal::suppressed_key], s, s, listed);
+        have a := skip(f, s, id, mode, Disposal::error_key, x, [Disposal::suppressed_key], now.error);
+        have b := skip(f, s, id, mode, Disposal::suppressed_key, y, [], now.suppressed);
+        start.trans(a.trans(b))
+    }
+}

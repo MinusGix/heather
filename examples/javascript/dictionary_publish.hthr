@@ -15,9 +15,16 @@ namespace Dictionary {
         DescriptorFactory::mk(proto, allocate, KeyLog::ordinary(call))
     }
 
-    fn publish<X>(s: Heap<X>, parent: Option<ℕ>) → Heap<X> {
+    fn publish<X>(s: Heap<X>, parent: Option<ℕ>, extra: List<SlotName> := []) → Heap<X> {
         let h := s.heap;
-        KeyLog::mk(h with { extra = h.extra.insert(CreationHeap::ready(parent, [])) }, s.created)
+        KeyLog::mk(h with { extra = h.extra.insert(CreationHeap::ready(parent, extra)) }, s.created)
+    }
+
+    theorem allocated_with<X>(s: Heap<X>, parent: Option<ℕ>, extra: List<SlotName>):
+        allocate(parent, Some(extra)).run(s) = (Ok(s.heap.extra.next), publish(s, parent, extra))
+    {
+        rw(allocate, Display::allocate, CreationHeap::create);
+        Refl()
     }
 
     theorem allocated<X>(s: Heap<X>, parent: Option<ℕ>):
@@ -27,9 +34,13 @@ namespace Dictionary {
         Refl()
     }
 
-    theorem advanced<X>(s: Heap<X>, parent: Option<ℕ>, room: Space(s)): Space(publish(s, parent)) {
-        let obj := CreationHeap::ready(parent, []);
-        have inc: ∀ i: ℕ, publish(s, parent).heap.extra.next <= i → s.heap.extra.next <= i := λ i h => {
+    theorem advanced<X>(
+        s: Heap<X>, parent: Option<ℕ>,
+        room: Space(s),
+        extra: List<SlotName> := [],
+    ): Space(publish(s, parent, extra)) {
+        let obj := CreationHeap::ready(parent, extra);
+        have inc: ∀ i: ℕ, publish(s, parent, extra).heap.extra.next <= i → s.heap.extra.next <= i := λ i h => {
             have le: Succ(s.heap.extra.next) <= i := h;
             by omega
         };
