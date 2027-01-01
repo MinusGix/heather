@@ -333,14 +333,24 @@ pub(crate) struct Awaited {
     pub found: ExprId,
     pub ctx: Vec<(Option<heather_syntax_v2::SymId>, ExprId)>,
 }
+/// Which assignment should make us try an equation again. Instances
+/// also watch both sides, but can remain pending when trying a guess.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WaitFor {
+    Any,
+    Instance,
+    Heads([Option<MetaId>; 2]),
+}
+
 pub(crate) struct Equation {
     /// What it is a part of, for the message if it fails.
     pub(crate) about: Option<std::sync::Arc<Awaited>>,
     /// The kernel compares these sides anyway, so they only matter while they
     /// have holes.
     pub(crate) proof: bool,
-    /// Whether this waits for an instance that hasn't been found yet.
-    pub(crate) instance: bool,
+    /// The assignments in force when the watches were installed.
+    assigned: usize,
+    waiting_for: WaitFor,
     pub(crate) scope: Vec<ExprId>,
     pub(crate) lhs: ExprId,
     pub(crate) rhs: ExprId,
@@ -737,7 +747,7 @@ impl Arena {
     /// How many equations wait for a hole.
     pub(crate) fn open_count(&self) -> usize { self.waiting.len() - self.retired.len() }
     /// How many equations wait for something other than an unresolved instance.
-    pub(crate) fn open_other(&self) -> usize { self.waiting.iter().filter(|eq| eq.active && !eq.instance).count() }
+    pub(crate) fn open_other(&self) -> usize { self.waiting.iter().filter(|eq| eq.active && eq.waiting_for != WaitFor::Instance).count() }
     /// Whether every universe in a term is known.
     pub(crate) fn knows_levels(&mut self, x: ExprId) -> Result<bool> {
         if self.levels.finish().is_ok() { return Ok(true) }
