@@ -3,13 +3,14 @@
  * timing assumptions or sleeps determine the cancellation outcome. */
 #include <stdio.h>
 #include <stdlib.h>
-#include "uv.h"
+#include "uv-common.h"
 
 #define CHECK(test) do { if (!(test)) failed(#test, __LINE__); } while (0)
 
 enum { count = 6 };
 static uv_loop_t client, control;
 static uv_sem_t waiting, release;
+static int measuring, no_wait, wrap;
 static int order[count + 1], emitted, normal, cancelled, batches;
 
 struct job {
@@ -49,6 +50,17 @@ static void shared(int pending) {
     uv_mutex_unlock(&client.wq_mutex);
 }
 
+/* The last handler deliberately changes the metrics that the callback
+ * must use. A stale copy from before dispatch gives a different result
+ * for both timeout branches. The blocked worker cannot touch this loop. */
+static void set_metrics(uint64_t events, uint64_t pending, int timeout) {
+    uv_loop_t *loop = &client;
+    uv_metrics_t *m = &uv__get_loop_metrics(loop)->metrics;
+    m->events = events;
+    m->events_waiting = pending;
+    uv__get_internal_fields(loop)->current_timeout = timeout;
+}
+
 static void done(uv_work_t *r, int status) {
     struct job *j = r->data;
     CHECK(r->loop == &client && r == &j->req);
@@ -66,6 +78,8 @@ static void done(uv_work_t *r, int status) {
         CHECK(uv_cancel((uv_req_t *) &jobs[count]->req) == 0);
         shared(1);
     }
+    if (measuring && emitted == count - 1)
+        set_metrics(wrap ? UINT64_MAX - 2 : 41, wrap ? UINT64_MAX - 1 : 9, no_wait ? 0 : -1);
     emitted++;
     jobs[j->id] = NULL;
     free(j);
@@ -79,6 +93,32 @@ static void submit(int id, int cancel) {
     j->cancel = cancel;
     j->req.data = j;
     CHECK(uv_queue_work(&client, &j->req, work, done) == 0);
+}
+
+/* Invoke the installed callback directly to isolate its own adjustment
+ * from the poller's separate event count. Read the result through the
+ * public API on return, including the singleton and empty fast paths. */
+static void measure(unsigned mask) {
+    uv_async_cb volatile cb = client.wq_async.async_cb;
+    uv_metrics_t many, one, empty;
+    CHECK(cb == uv__work_done);
+    set_metrics(12, 33, no_wait ? -1 : 0);
+    cb(&client.wq_async);
+    CHECK(emitted == count);
+    shared(1);
+    CHECK(uv_metrics_info(&client, &many) == 0);
+    cb(&client.wq_async);
+    CHECK(emitted == count + 1);
+    shared(0);
+    CHECK(uv_metrics_info(&client, &one) == 0);
+    set_metrics(0, 0, 0);
+    cb(&client.wq_async);
+    CHECK(emitted == count + 1);
+    CHECK(uv_metrics_info(&client, &empty) == 0);
+    printf("%u %d %d %llu %llu %llu %llu %llu %llu\n", mask, wrap, no_wait,
+           (unsigned long long) many.events, (unsigned long long) many.events_waiting,
+           (unsigned long long) one.events, (unsigned long long) one.events_waiting,
+           (unsigned long long) empty.events, (unsigned long long) empty.events_waiting);
 }
 
 static void batch(unsigned mask) {
@@ -116,7 +156,10 @@ static void batch(unsigned mask) {
     CHECK(last->next == h && h->prev == last);
     uv_mutex_unlock(&client.wq_mutex);
 
-    CHECK(uv_run(&client, UV_RUN_DEFAULT) == 0);
+    if (measuring)
+        measure(mask);
+    else
+        CHECK(uv_run(&client, UV_RUN_DEFAULT) == 0);
     CHECK(emitted == count + 1);
     for (int i = 0; i <= count; i++)
         CHECK(!jobs[i]);
@@ -126,11 +169,15 @@ static void batch(unsigned mask) {
     batches++;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    CHECK(argc == 1 || (argc == 2 && strcmp(argv[1], "--metrics") == 0));
+    measuring = argc == 2;
     CHECK(uv_loop_init(&client) == 0 && uv_loop_init(&control) == 0);
     CHECK(uv_sem_init(&waiting, 0) == 0 && uv_sem_init(&release, 0) == 0);
-    for (unsigned mask = 0; mask < (1u << count); mask++)
-        batch(mask);
+    for (wrap = 0; wrap <= measuring; wrap++)
+        for (no_wait = 0; no_wait <= measuring; no_wait++)
+            for (unsigned mask = 0; mask < (1u << count); mask++)
+                batch(mask);
     uv_sem_destroy(&release);
     uv_sem_destroy(&waiting);
     CHECK(uv_loop_close(&control) == 0 && uv_loop_close(&client) == 0);

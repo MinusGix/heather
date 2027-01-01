@@ -18,6 +18,30 @@ from owner_evidence import collect
 CLIENT = HERE / "queue/completions.c"
 
 
+def readback(cc, image, error):
+    """Compare all three observed returns to a modulo-2^64 prediction in Python."""
+    run = subprocess.run([*cc.runner, image, "--metrics"], capture_output=True, text=True,
+                         timeout=120, env=dict(os.environ, UV_THREADPOOL_SIZE="1"))
+    lines = run.stdout.splitlines()
+    require(run.returncode == 0 and len(lines) == 257
+            and lines[-1] == f"batches 256 normal 768 cancelled 1024 status {error}",
+            f"unexpected measurement trace {run.returncode} {lines[-1:]} {run.stderr}")
+    examples = []
+    for i, line in enumerate(lines[:-1]):
+        wrap, zero, mask = i // 128, (i // 64) % 2, i % 64
+        initial = (2**64 - 3, 2**64 - 2) if wrap else (41, 9)
+        events = (initial[0] + 5) % 2**64
+        waiting = (initial[1] + (5 if zero else 0)) % 2**64
+        expected = [mask, wrap, zero, events, waiting, events, waiting, 0, 0]
+        require([int(x) for x in line.split()] == expected, f"{image} got {line}, expected {expected}")
+        if not mask:
+            examples.append(dict(start=initial, timeout=0 if zero else -1, six=[events, waiting],
+                                 one=[events, waiting], empty=[0, 0]))
+    path = image.with_suffix(".metrics")
+    path.write_text(run.stdout)
+    return dict(batches=len(lines) - 1, returns=3 * (len(lines) - 1), sha256=digest(path), examples=examples)
+
+
 def trial(cc, objects, unit, name, platform):
     """Relink the observed host objects and the selected threadpool with a new main."""
     pool = Path(unit["object"])
@@ -35,10 +59,11 @@ def trial(cc, objects, unit, name, platform):
     error = -125 if platform == "linux" else -4081
     require(response.returncode == 0 and observed == f"batches 64 normal 192 cancelled 256 status {error}",
             f"unexpected completion trace {response.returncode} {observed} {response.stderr}")
+    measurements = readback(cc, image, error)
     require(digest(image) == row["linked"]["sha256"] and digest(mapping) == row["linked"]["map_sha256"],
             "changed completion image")
-    print(platform, cc.name, name, observed, flush=True)
-    return dict(observed=observed, image=digest(image), mapping=digest(mapping), pool=digest(pool),
+    print(platform, cc.name, name, observed, "direct returns", measurements["returns"], flush=True)
+    return dict(observed=observed, measurements=measurements, image=digest(image), mapping=digest(mapping), pool=digest(pool),
                 callback=row["bytes_sha256"], address=row["linked"]["address"])
 
 
@@ -62,7 +87,7 @@ def run(args):
         cc.dest.mkdir(parents=True)
         caller = cc.dest / ("jobs" + cc.object)
         cc.run(cc.cc, *cc.flags, "-std=gnu11", "-O2", "-fno-strict-aliasing", "-Wall", "-Wextra", "-Werror",
-               "-I", cc.source / "include", "-c", CLIENT, "-o", caller)
+               "-I", cc.source / "include", "-I", cc.source / "src", "-c", CLIENT, "-o", caller)
         group = dict(caller=digest(caller), links={}, commands=cc.commands)
         report["hosts"][target + "_" + compiler] = group
         for other in ("gcc", "clang"):
