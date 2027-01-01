@@ -148,5 +148,11 @@
     "date": "2027-01-01T20:06:03Z",
     "failed": 7,
     "summary": "All 7 repeated-doubling proofs in bv-shared-sum reached the small kernel's 5,000,000-step per-proof budget used for std. All passed ordinary checking. The isolated replay used Env::check_metered after checking imported definitions and supplying imported theorem statements."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T21:06:25Z",
+    "failed": 1,
+    "summary": "The unsaved_typing_and_unsaved_imported_overlay sequence against scripts/capped target/release/heather lsp kept the type error after closing the helper. Reproduced in 1 of 2 runs with a newly created file and 1 of 1 with the helper file one minute old. See editor-overlay-stamp."
   }
 ]
