@@ -102,6 +102,14 @@ Steps fell by 8.9% in elaboration and 27.4% in the kernel. The run took 5.2% lon
 - A3 reuses a checked decrease only after comparing the goal and the part of the context on which its proof depends. The [64-arm case](../issues/repeated-decrease-below-guards.md) took 383,260 elaboration steps and 132,258 kernel steps at `e2877f891`. The 96-arm case checked. A [nested test](../issues/nested-guard-proof-in-decrease.md) can use an earlier branch proof. Both incorrect calls on the unchanged argument still fail at `n = 1`.
 - A4 caught all 29 chosen arena mutations at `cc3b31ac1`. The first 100,000 attempts with `scripts/kernel-damage --fast` compared the arena kernel through `39d92ea0a` with `1ab363b1e600` on the same wire input. After retries up to 200 million steps, both accepted 9,934 mutations and both refused 80,122. Seven of the 90,063 mutations still hit limits in both versions. The small kernel reached its depth limit on five of those and ran out of fuel on two even at 300 million steps. Those seven give no verdict.
 
+### Direct propagation and a VM loop
+
+In `d78460f5f`, short lists of hints use the propagation theorem directly. The [width sweep](../issues/bv-decide-literal-cost.md) shows 10,490,609 kernel steps on the 192-bit carry and 55,641,038 at 256 bits. Longer paths still use the tree. The two corpus tests and all 66 elaborator unit tests passed.
+
+The VM in `8a55ad4df` recognizes a tail call by its bytecode and keeps the delayed arguments. With the machine otherwise idle, six alternating pairs of release builds measured 50.54 ms before and 40.16 ms after for the kernel phase of `kernel/closed bitvec loop` at 16,384 iterations. Both used 472,916 kernel steps. Eight pairs with the switch in the same experimental binary gave 54.38 ms and 36.75 ms. These are medians. The arena suite passed 240 tests with two ignored. The [trust table](../docs/trust-base.md) describes the exact guard.
+
+A repeat of the cold `f51f8db12` check on 2027-01-01 took 321.37 seconds. An experiment reducing all speculative argument comparisons to 20,000 steps left one unfilled field in `Sha256Blocks::turn` and sent `OneByte::encodes_row8x` to 47.9 million steps. Both check with the earlier 250,000 steps for a comparison. Discard that experiment when comparing full runs.
+
 ### 🔴 ALSO FAILING ON MASTER
 
 The full workspace run at `f51f8db12` had 1,599 passes, 44 failures and 11 ignored tests. Of those 44, 43 failed by name in [CI on master at `1ab363b1e600`](https://github.com/MinusGix/heather/actions/runs/53068742953). A clean rerun at that commit reproduced the remaining failure (1 of 1 selected tests). [The same 13 world proofs](../issues/small-kernel-world-budget.md) were absent from the recorded list of unfinished declarations. Four Clippy warnings were also reproduced on master with Rust 1.100.1.
@@ -109,6 +117,8 @@ The full workspace run at `f51f8db12` had 1,599 passes, 44 failures and 11 ignor
 Before `d8838141e`, the branch passed 34 of 35 CLI diagnostics. In a clean checkout of `master` at `1ab363b1e600`, the focused rerun failed 1 of 1 tests. [The Fibonacci example](../issues/kernel-remembers-values-by-their-variables.md) in `a_let_is_computed_once` exhausted the kernel budget on both. Separately, reference-kernel replay hit its default limit on the same two [listed exceptions](../crates/k1-cli/tests/unfinished/std.txt), `large_constants` and `numbers_multiply` (2 of 1,532 entries on that master and 2 of 1,565 on the branch).
 
 The same master at `1ab363b1e600165c73351bb27f336e1a42542938` failed the focused native paste test (1 of 1, overflow), the chosen mutant inventory (1 of 1, stale source match), the extended carry at 256 bits (1 of 1), the 32- and 64-arm recursion checks (1 of 1 at each size), an absent list element (1 of 5 sizes) four alternating function examples (4 of 4), the nested decrease (1 of 3) and the 96- and 128-arm cases (2 of 2). The 128-arm input still reaches the parser nesting limit on both versions before elaboration. The [failure log](../docs/infrastructure/master-failures.json) and [CI run](https://github.com/MinusGix/heather/actions/runs/53068742953) record the cases. The native paste test is one of the 44 above.
+
+Two of three [pair fields defined by elimination](../issues/pair-field-by-elimination.md) failed on master `1ab363b1e600165c73351bb27f336e1a42542938`, as did both cases using an empty type (2 of 2). The first [reversed equation benchmark](../issues/ground-equalities-in-reverse.md) reached the existing 256-parameter limit at 128 links (1 of 2 sizes). Its largest size is now 96.
 
 ## Remaining
 - **Wave A — Algorithmic Cliffs (`372 s → ~220 s`)**:
