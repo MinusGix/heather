@@ -1,0 +1,18 @@
+import self::displacement;
+import x86::Thread::Asm;
+
+namespace C::Object::Displacement::Tests {
+    theorem signal: Path::target(161, bv(89679, 64)) = 89840 { by c_forward }
+
+    theorem nearby: Path::target(161, bv(88223, 64)) = 88384 { by c_forward }
+
+    theorem same: Path::target(147, bv(0, 64)) = 147 { by c_forward }
+
+    theorem loop: Path::target(147, Asm::back(39)) = 108 { by c_backward }
+
+    theorem entry: Path::target(147, Asm::back(147)) = 0 { by c_backward }
+
+    theorem outside: Path::target(12, Asm::back(2068)) = 2^64 - 2056 { by c_earlier(2056) }
+
+    theorem prior: Path::target(12, Asm::back(13)) = before(1) { by c_earlier(1) }
+}

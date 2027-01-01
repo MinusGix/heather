@@ -1419,6 +1419,19 @@ def spellings():
     return "".join(pieces)
 
 
+DISPLACEMENTS = """import examples::c::tactic::displacement;
+import x86::Thread::Asm;
+
+namespace C::Tactic::Refuse {
+    theorem off: Path::target(161, bv(89679, 64)) = 89839 { by c_forward }
+    theorem reversed: Path::target(161, bv(12, 64)) = 149 { by c_forward }
+    theorem middle: Path::target(147, Asm::back(39)) = 109 { by c_backward }
+    theorem before: Path::target(12, Asm::back(2068)) = 2^64 - 2055 { by c_earlier(2055) }
+    theorem wrapped: Path::target(12, Asm::back(2068)) = 2^64 - 2055 { by c_earlier(2056) }
+}
+"""
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("import examples::c::queue::insert;\n"
@@ -1428,6 +1441,7 @@ def exercise(tmp):
                       "import examples::c::source::scan_tests;\n"
                       "import examples::c::tactic::reorder_tests;\n"
                       "import examples::c::tactic::store_tests;\n"
+                      "import examples::c::tactic::displacement_tests;\n"
                       "import examples::c::writes::alias;\n"
                       "import examples::c::writes::change;\n"
                       "import examples::c::tactic::handler_tests;\n"
@@ -1644,6 +1658,14 @@ def exercise(tmp):
         if hint not in msg:
             raise ValueError(msg)
     count += len(stores) + assignment_checks.exercise(tmp)
+    branches = re.findall(r"theorem (\w+):", DISPLACEMENTS)
+    errors = refuses(tmp / "bad_displacements.hthr", DISPLACEMENTS, branches, marker="c_forward")
+    hints = ["wrong forward destination"] * 2 + ["wrong backward destination", "wrong distance before this symbol",
+                                               "wrong wrapped destination"]
+    for msg, hint in zip(errors, hints, strict=True):
+        if hint not in msg:
+            raise ValueError(msg)
+    count += len(branches)
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 
 

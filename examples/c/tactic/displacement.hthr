@@ -1,0 +1,78 @@
+// Compute the destination relative to the start of a symbol. The
+// machine adds at word width. A call to an earlier symbol can have
+// a very large unsigned offset even with a small displacement.
+import std::data::bitvec::ring;
+import std::num;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Path;
+
+namespace C::Object::Displacement {
+    // A target before byte zero of the symbol, relative to the same base.
+    fn before(gap: ℕ) → ℕ { 2^64 - gap }
+
+    theorem forward(end, dist: ℕ, low: end + dist < 2^64): Path::target(end, bv(dist, 64)) = end + dist {
+        cong_fn(λ (v: Bits(64)) => v.to_nat(), BitVec::of_nat_add(64, end, dist).symm).trans(
+            BitVec::to_nat_of_nat(64, end + dist, low)
+        )
+    }
+
+    theorem backward(
+        end, dist, to: ℕ,
+        sum: bv(end, 64) = bv(to + dist, 64),
+        low: to < 2^64,
+    ): Path::target(end, bv(dist, 64).neg()) = to {
+        have split := sum.trans(BitVec::of_nat_add(64, to, dist));
+        have diff := BitVec::sub_eq_add_neg(bv(end, 64), bv(dist, 64)).symm.trans(
+            cong_fn(λ (x: Bits(64)) => x.sub(bv(dist, 64)), split).trans(
+                BitVec::add_sub_cancel(bv(to, 64), bv(dist, 64))
+            )
+        );
+        cong_fn(λ (v: Bits(64)) => v.to_nat(), diff).trans(BitVec::to_nat_of_nat(64, to, low))
+    }
+
+    theorem earlier(end, gap: ℕ, small: gap <= 2^64, positive: 0 < gap):
+        Path::target(end, bv(gap + end, 64).neg()) = 2^64 - gap
+    {
+        have zero: bv(2^64, 64) = bv(0, 64) :=
+            BitVec::of_nat_pow_two(64).trans(BitVec::of_nat_zero(64).symm);
+        have cycle: bv(2^64 + end, 64) = bv(end, 64) :=
+            BitVec::of_nat_add(64, 2^64, end).trans(cong_fn(λ (x: Bits(64)) => x + bv(end, 64), zero).trans(
+                BitVec::zero_add(bv(end, 64))
+            ));
+        have closed: (2^64 - gap) + (gap + end) = 2^64 + end := {
+            rw(-add_assoc, sub_add_cancel(gap, 2^64, small));
+            Refl()
+        };
+        backward(end, gap + end, 2^64 - gap, { rw(closed); cycle.symm }, sub_lt_of_pos(2^64, gap, positive, small))
+    }
+}
+
+theorem c_forward(
+    { end, dist, to: ℕ },
+    eq: OrSay(end + dist = to, "wrong forward destination") := by compute,
+    low: to < 2^64 := by decide,
+): Path::target(end, bv(dist, 64)) = to {
+    have e: end + dist = to := eq;
+    C::Object::Displacement::forward(end, dist, { rw(e); low }).trans(e)
+}
+
+theorem c_backward(
+    { end, dist, to: ℕ },
+    eq: OrSay(to + dist = end, "wrong backward destination") := by compute,
+    low: to < 2^64 := by decide,
+): Path::target(end, bv(dist, 64).neg()) = to {
+    have e: to + dist = end := eq;
+    C::Object::Displacement::backward(end, dist, to, cong_fn(λ (n: ℕ) => bv(n, 64), e.symm), low)
+}
+
+theorem c_earlier(
+    { end, dist, to: ℕ }, gap: ℕ,
+    eq: OrSay(gap + end = dist, "wrong distance before this symbol") := by compute,
+    dest: OrSay(2^64 - gap = to, "wrong wrapped destination") := by compute,
+    positive: 0 < gap := by decide, small: gap <= 2^64 := by decide,
+): Path::target(end, bv(dist, 64).neg()) = to {
+    have e: gap + end = dist := eq;
+    rw(-e);
+    C::Object::Displacement::earlier(end, gap, small, positive).trans(dest)
+}

@@ -177,6 +177,35 @@ Reverse the order and the final byte changes from `0` to `1`. This is a
 counterexample in the total machine memory model. It requires no
 assumption that the processor would grant access to that interval.
 
+### Check relative jumps without evaluating the adder
+
+The [displacement rules](displacement.hthr) start from the byte
+offset immediately **after** the decoded instruction. The result is
+a 64-bit offset from the start of the symbol, written as a natural
+number. It can point outside the body.
+
+| From | Displacement | Proposed target | Proof |
+| ---: | ---: | ---: | --- |
+| 161 | +89,679 | 89,840 | `by c_forward` |
+| 147 | −39 | 108 | `by c_backward` |
+| 12 | −2,068 | `2^64 - 2056` | `by c_earlier(2056)` |
+
+For a destination before byte zero, the argument to `c_earlier` is
+the distance **before the symbol**. In the last row 2,056 + 12
+must be 2,068. [Tests](displacement_tests.hthr) include a jump to
+byte zero and a call one byte before it. `Displacement::before(1)`
+names the latter offset. Keeping the subtraction under that definition
+made the reference check much cheaper than spelling out the largest
+64-bit integer.
+
+The three rules use word addition and subtraction lemmas. They check
+only the target computation. The caller still needs the instruction,
+the right to land there and any claim about a named function. In a
+reference replay the direct reduction of `Path::target(161, bv(88223, 64))`
+ran out at 220 million steps. All seven examples replayed together in
+both kernels at 20 million steps per declaration, 321 entries and zero
+axioms.
+
 ### Combine the rules
 
 In [dequeue/links.hthr](../dequeue/links.hthr), `c_frame` proves a
