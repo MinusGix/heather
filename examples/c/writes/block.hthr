@@ -1,0 +1,103 @@
+// Straight-line blocks of field assignments after resolving their
+// destinations and right-hand sides. Keep the assignment kind until
+// the final projection. A pointer and an integer can encode the same
+// bits yet have different effects on subsequent typed reads.
+export import examples::c::pointer::update;
+export import examples::c::store::memmove;
+import std::core::option_result;
+import std::data::list::list;
+
+namespace C::Store::Writes {
+    inductive Value {
+        scalar(n: ℕ, x: BitVec(8 * n)),
+        pointer(x: Pointer),
+    }
+
+    namespace Value(v: Value) {
+        fn width → ℕ {
+            match v {
+                scalar(n, _) => n,
+                pointer(_) => 8,
+            }
+        }
+
+        fn put(m: Pointers::Heap, dst: Address) → Pointers::Heap {
+            match v {
+                scalar(n, x) => Pointers::scalar(m, dst, n, x),
+                pointer(x) => Pointers::assign(m, dst, x),
+            }
+        }
+    }
+
+    struct Put {
+        dst: Address,
+        value: Value,
+    }
+
+    fn word(dst: Address, n: ℕ, x: BitVec(8 * n)) → Put { Put::mk(dst, Value::scalar(n, x)) }
+
+    fn ptr(dst: Address, x: Pointer) → Put { Put::mk(dst, Value::pointer(x)) }
+
+    fn apply(m: Pointers::Heap, xs: List<Put>) → Pointers::Heap {
+        match xs generalizing (m) {
+            [] => m,
+            [x, .._] with (rest) => rest(x.value.put(m, x.dst)),
+        }
+    }
+
+    fn Grants(s: Space, xs: List<Put>) → Sort {
+        match xs {
+            [] => Unit,
+            [x, .._] with (later) => Region(s, x.dst, x.value.width(), true) ∧ later,
+        }
+    }
+
+    // The range check is part of execution. Failure aborts this
+    // block at the first bad access. No output heap is then returned.
+    fn run(s: Space, m: Pointers::Heap, xs: List<Put>) → Result<Pointers::Heap, Fault> {
+        match xs generalizing (m) {
+            [] => Ok(m),
+            [x, .._] with (rest) => {
+                let dst <- Bulk::range(s, Some(x.dst), 0, x.value.width(), true);
+                rest(x.value.put(m, dst))
+            },
+        }
+    }
+
+    theorem complete(
+        { s: Space }, { xs: List<Put> },
+        live: Grants(s, xs),
+        m: Pointers::Heap,
+    ): run(s, m, xs) = Ok(apply(m, xs)) {
+        match xs generalizing (m, live) {
+            [] => Refl(),
+            [x, ..rest] with (ih) => {
+                have access := Bulk::valid(s, Some(x.dst), 0, x.value.width(), true, x.dst).mpr(⟨Refl(), live.left⟩);
+                rw(run, access);
+                ih(live.right, x.value.put(m, x.dst))
+            },
+        }
+    }
+
+    theorem sound(
+        s: Space, m: Pointers::Heap, xs: List<Put>, out: Pointers::Heap,
+        done: run(s, m, xs) = Ok(out),
+    ): Grants(s, xs) ∧ apply(m, xs) = out {
+        match xs generalizing (m, done) {
+            [] => ⟨Triv, Result::ok_inj(done)⟩,
+            [x, ..rest] with (ih) => {
+                rw(run) in done;
+                match access: Bulk::range(s, Some(x.dst), 0, x.value.width(), true) {
+                    Err(f) => false_elim(Result::ok_ne_err(done.symm)),
+                    Ok(dst) => {
+                        have ⟨same, granted⟩ := Bulk::valid(s, Some(x.dst), 0, x.value.width(), true, dst).mp(access);
+                        have eq := Option::some_inj(same);
+                        rw(-eq) in done;
+                        have next := ih(x.value.put(m, x.dst), done);
+                        ⟨⟨{ rw(eq); granted }, next.left⟩, next.right⟩
+                    },
+                }
+            },
+        }
+    }
+}

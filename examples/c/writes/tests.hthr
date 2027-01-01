@@ -1,0 +1,63 @@
+// Shapes exercised by uv_queue_work and the inlined uv__work_submit.
+// Here only the object shape matters. The code reader separately has
+// to establish the assignments and the values of their operands.
+import self::lower;
+import examples::c::tactic::span;
+import examples::c::tactic::cells;
+import std::core::option_result;
+import std::data::list::list;
+import x86::Thread::Pieces;
+
+namespace C::Store::Writes::Test {
+    fn job(w, loop, work, done: Address) → List<Put> {
+        [ptr(offset(w, 16), Some(loop)), ptr(w, Some(work)), ptr(offset(w, 8), Some(done))]
+    }
+
+    fn request(p, loop, worker: Address, cb: Pointer) → List<Put> {
+        [word(offset(p, 8), 4, 7), word(offset(offset(p, 64), 0), 8, 0),
+            ptr(offset(p, 112), Some(loop)), ptr(offset(p, 120), Some(worker)), ptr(offset(p, 128), cb)]
+    }
+
+    theorem spans(s: Space, p, loop, worker: Address, cb: Pointer):
+        Region(s, p, 136, true) ↔ Grants(s, request(p, loop, worker, cb))
+    {
+        by c_span
+    }
+
+    theorem three(s: Space, p, loop, work, done: Address):
+        Region(s, p, 112, true) ↔ Grants(s, job(offset(p, 88), loop, work, done))
+    {
+        by c_span
+    }
+
+    theorem run_job(s: Space, m: Pointers::Heap, p, loop, work, done: Address, g: Region(s, p, 176, true)):
+        run(s, m, job(offset(p, 136), loop, work, done)) = Ok(apply(m, job(offset(p, 136), loop, work, done)))
+    {
+        complete(by c_writes(g), m)
+    }
+
+    theorem fields(m: Pointers::Heap, p, loop, worker: Address, cb: Pointer):
+        Pointers::Scalar(apply(m, request(p, loop, worker, cb)), offset(p, 8), 4, 7)
+            ∧ Pointers::Holds(apply(m, request(p, loop, worker, cb)), offset(p, 112), Some(loop))
+            ∧ Pointers::Preserves(m, apply(m, request(p, loop, worker, cb)), p, 8)
+    {
+        ⟨by c_value, by c_pointer, by c_preserve⟩
+    }
+
+    theorem lower(
+        { s: Space }, map: Object::Transfer::Layout(s), m: Pointers::Heap, raw: Bytewise, p, loop, worker: Address,
+        cb: Pointer,
+        g: Region(s, p, 176, true),
+        rep: map.RepresentsPointers(m, raw),
+    ): map.RepresentsPointers(apply(m, request(p, loop, worker, cb)),
+        Object::Effect::apply(raw, map.lower(request(p, loop, worker, cb))))
+    {
+        map.block(rep, by c_writes(g))
+    }
+
+    theorem last_wins(s: Space, m: Pointers::Heap, p: Address, v: Pointer, g: Region(s, p, 8, true)):
+        Grants(s, [word(p, 8, 0), ptr(p, v)]) ∧ Pointers::Holds(apply(m, [word(p, 8, 0), ptr(p, v)]), p, v)
+    {
+        ⟨by c_writes(g), by c_pointer⟩
+    }
+}

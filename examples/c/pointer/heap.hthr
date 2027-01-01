@@ -2,6 +2,7 @@
 // null. Store eight indexed fragments, as distinct from ordinary
 // bytes. Representation in the machine depends on the chosen layout.
 export import examples::c::store::assign;
+import examples::c::store::bulk;
 import std::core::option;
 import std::tactic::ground;
 
@@ -27,22 +28,11 @@ namespace C::Store::Pointers {
     }
 
     fn assign(mem: Heap, a: Address, p: Pointer) → Heap {
-        λ b => {
-            let i := b.snd - a.snd;
-            if i < 8 {
-                if b = offset(a, i) { Cell::part(p, i) } else { mem(b) }
-            } else {
-                mem(b)
-            }
-        }
+        Bulk::write(mem, a, 8, λ i => Cell::part(p, i))
     }
 
     theorem placed(mem: Heap, a: Address, p: Pointer): Holds(assign(mem, a, p), a, p) {
-        λ i inside => {
-            have eq: offset(a, i).snd - a.snd = i := { rw(offset); by omega };
-            rw(assign, eq);
-            by ground(inside)
-        }
+        Bulk::placed(mem, a, 8, λ i => Cell::part(p, i))
     }
 
     theorem unique(
@@ -58,16 +48,7 @@ namespace C::Store::Pointers {
         mem: Heap, a: Address, p: Pointer, b: Address,
         outside: Outside(a, 8, b),
     ): assign(mem, a, p)(b) = mem(b) {
-        let i := b.snd - a.snd;
-        rw(assign);
-        if h: i < 8 {
-            have other: (if b = offset(a, i) { Cell::part(p, i) } else { mem(b) }) = mem(b) :=
-                Condition::skipped(outside(i, h));
-            rw(other);
-            by ground(h)
-        } else {
-            by ground(h)
-        }
+        Bulk::frame(mem, a, 8, λ i => Cell::part(p, i), b, outside)
     }
 
     theorem preserves(

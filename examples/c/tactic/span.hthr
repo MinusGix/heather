@@ -1,0 +1,94 @@
+// Given one base and an ordered list of typed writes, compute the
+// shortest writable prefix covering the destinations. This is exact
+// in Store::Space, whose permission applies to a whole allocation.
+// It does not license reads or change a subobject's source bounds.
+export import examples::c::writes::block;
+export import self::region;
+import std::core::option_result;
+import std::data::list::list;
+import std::num::nat;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Store::Writes {
+    theorem prefix(
+        { s: Space }, { p: Address }, { n: ℕ },
+        g: Region(s, p, n, true),
+        k: ℕ,
+        small: k <= n,
+    ): Region(s, p, k, true) {
+        have size := g.fits;
+        Region::mk(g.block, g.live, by omega, g.permitted)
+    }
+
+    theorem enclosing(
+        { s: Space }, { p, q: Address }, { n: ℕ }, here: Path::At(p, q),
+        g: Region(s, q, n, true),
+    ): Region(s, p, here.index + n, true) {
+        rw(here.at) in g;
+        have size: p.snd + here.index + n <= g.block.size.to_nat() := g.fits;
+        Region::mk(g.block, g.live, by omega, g.permitted)
+    }
+
+    class Span(p: Address, xs: List<Put>) {
+        size: ℕ,
+        covers: (s: Space) → Region(s, p, size, true) → Grants(s, xs),
+        needs: (s: Space) → Grants(s, xs) → (xs = [] ∧ size = 0) ∨ Region(s, p, size, true),
+    }
+
+    inst fn none({ p: Address }) → Span(p, []) {
+        Span::mk(0, λ _ _ => Triv, λ _ _ => Inl(⟨Refl(), Refl()⟩))
+    }
+
+    inst fn include(
+        { p: Address },
+        { x: Put },
+        { xs: List<Put> },
+        inst a: Path::At(p, x.dst),
+        inst tail: Span(p, xs),
+    ) → Span(p, [x, ..xs]) {
+        let end := a.index + x.value.width();
+        Span::mk(Nat::max(end, tail.size),
+            λ s g => ⟨{ rw(a.at); g.part(a.index, x.value.width(), le_max_l(end, tail.size)) },
+                tail.covers(s, prefix(g, tail.size, le_max_r(end, tail.size)))⟩,
+            λ s live => Inr({
+                if fits: tail.size <= end {
+                    rw(max_eq_l(end, tail.size, fits));
+                    enclosing(a, live.left)
+                } else {
+                    rw(max_eq_r(end, tail.size, by omega));
+                    match tail.needs(s, live.right) {
+                        Inl(nil) => false_elim(fits({ have zero := nil.right; by omega })),
+                        Inr(rest) => rest,
+                    }
+                }
+            }))
+    }
+
+    theorem exact(
+        { s: Space }, { p: Address }, { x: Put }, { xs: List<Put> }, r: Span(p, [x, ..xs]),
+    ): Region(s, p, r.size, true) ↔ Grants(s, [x, ..xs]) {
+        ⟨r.covers(s), λ grants => match r.needs(s, grants) {
+            Inl(nil) => false_elim(cons_ne_nil(nil.left)),
+            Inr(needed) => needed,
+        }⟩
+    }
+}
+
+theorem c_span(
+    { s: C::Store::Space }, { p: C::Store::Address }, { n: ℕ }, { x: C::Store::Writes::Put },
+    { xs: List<C::Store::Writes::Put> }, inst r: C::Store::Writes::Span(p, [x, ..xs]),
+    equal: OrSay(r.size = n, ("the fields end at byte offset ", r.size)) := by compute,
+): C::Store::Region(s, p, n, true) ↔ C::Store::Writes::Grants(s, [x, ..xs]) {
+    rw(-equal);
+    C::Store::Writes::exact(r)
+}
+
+theorem c_writes(
+    { s: C::Store::Space }, { p: C::Store::Address }, { n: ℕ },
+    grant: C::Store::Region(s, p, n, true),
+    { xs: List<C::Store::Writes::Put> }, inst r: C::Store::Writes::Span(p, xs),
+    enough: OrSay(Nat::le_bool(r.size, n) = true, ("the writes require ", r.size, " bytes")) := by compute,
+): C::Store::Writes::Grants(s, xs) {
+    r.covers(s, C::Store::Writes::prefix(grant, r.size, le_of_leb(enough)))
+}

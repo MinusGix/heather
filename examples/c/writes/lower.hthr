@@ -1,0 +1,59 @@
+// Lower the very same ordered updates onto a particular machine
+// layout. The representation theorem is about every live location.
+// The list can overlap and a later store can tear a pointer.
+export import self::block;
+export import examples::c::transfer::writes;
+export import examples::c::update::heap;
+import std::core::option_result;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Object::Transfer::Layout({ s: Store::Space }, map: Layout(s)) {
+    fn field(dst: Store::Address, v: Store::Writes::Value) → Effect::Put {
+        match v {
+            scalar(n, x) => Effect::Put::mk(map.at(dst), n, x),
+            pointer(p) => Effect::Put::mk(map.at(dst), 8, map.encode(p)),
+        }
+    }
+
+    fn lower(xs: List<Store::Writes::Put>) → List<Effect::Put> {
+        xs.map(λ x => map.field(x.dst, x.value))
+    }
+
+    theorem field_effect(
+        { m: Store::Pointers::Heap }, { raw: Bytewise },
+        rep: map.RepresentsPointers(m, raw),
+        dst: Store::Address, v: Store::Writes::Value,
+        g: Store::Region(s, dst, v.width(), true),
+    ): map.RepresentsPointers(v.put(m, dst), map.field(dst, v).in_mem(raw)) {
+        match v generalizing (g) {
+            scalar(n, x) => map.write_scalar(m, raw, dst, n, x, g, rep),
+            pointer(p) => map.write_pointer(m, raw, dst, p, g, rep),
+        }
+    }
+
+    theorem block(
+        { m: Store::Pointers::Heap }, { raw: Bytewise },
+        rep: map.RepresentsPointers(m, raw),
+        { xs: List<Store::Writes::Put> },
+        live: Store::Writes::Grants(s, xs),
+    ): map.RepresentsPointers(Store::Writes::apply(m, xs), Effect::apply(raw, map.lower(xs))) {
+        match xs generalizing (m, raw, rep, live) {
+            [] => rep,
+            [x, .._] with (later) => later(x.value.put(m, x.dst), map.field(x.dst, x.value).in_mem(raw),
+                map.field_effect(rep, x.dst, x.value, live.left), live.right),
+        }
+    }
+
+    theorem writes(
+        { m, out: Store::Pointers::Heap }, { raw: Bytewise },
+        rep: map.RepresentsPointers(m, raw),
+        { xs: List<Store::Writes::Put> },
+        done: Store::Writes::run(s, m, xs) = Ok(out),
+    ): map.RepresentsPointers(out, Effect::apply(raw, map.lower(xs))) {
+        have ⟨grants, exact⟩ := Store::Writes::sound(s, m, xs, out, done);
+        rw(-exact);
+        map.block(rep, grants)
+    }
+}

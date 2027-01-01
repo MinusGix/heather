@@ -246,6 +246,39 @@ namespace C::Store::Pointers::Refuse {
 """
 
 
+SPANS = """import examples::c::tactic::span;
+import examples::c::tactic::cells;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Store::Writes::Wrong {
+    fn mixed(p: Address, q: Pointer) → List<Put> {
+        [ptr(offset(offset(p, 88), 16), q), word(offset(p, 8), 4, 7)]
+    }
+
+    theorem past(s: Space, p: Address, v: Pointer, g: Region(s, p, 111, true)):
+        Grants(s, mixed(p, v)) { by c_writes(g) }
+
+    theorem extra(s: Space, p: Address, v: Pointer):
+        Region(s, p, 128, true) ↔ Grants(s, mixed(p, v)) { by c_span }
+
+    theorem unmapped(s: Space, p, q: Address, g: Region(s, p, 128, true)):
+        Grants(s, [ptr(p, Some(q)), ptr(q, None)]) { by c_writes(g) }
+
+    theorem readonly(s: Space, p: Address, g: Region(s, p, 128, false)):
+        Grants(s, mixed(p, None)) { by c_writes(g) }
+
+    theorem torn(m: Pointers::Heap, p: Address, v: Pointer):
+        Pointers::Holds(apply(m, [ptr(p, v), word(offset(p, 7), 1, 0)]), p, v) { by c_pointer }
+
+    theorem changed(m: Pointers::Heap, p: Address):
+        Pointers::Scalar(apply(m, [word(p, 8, 0), ptr(p, None)]), p, 8, 0) { by c_value }
+
+    theorem overlap(m: Pointers::Heap, p: Address):
+        Pointers::Preserves(m, apply(m, mixed(p, None)), offset(p, 111), 8) { by c_preserve }
+}
+"""
+
 RESTORE = """import examples::c::tactic::stack;
 import examples::c::tactic::abi;
 import x86::Thread::Ranges;
@@ -309,7 +342,7 @@ namespace C::Source::Scalar::Refuse {
 
 def exercise(tmp):
     source = tmp / "tactics.hthr"
-    source.write_text("".join(f"import examples::c::tactic::{name};\n"
+    source.write_text("import examples::c::writes::tests;\n" + "".join(f"import examples::c::tactic::{name};\n"
                               for name in ("compound", "callbacks", "tests", "batches", "objects", "fields",
                                            "bytes", "containers", "widen", "returns")))
     check(source, wire=source.with_suffix(".k1"), seconds=600, arena_fuel=3_000_000_000)
@@ -342,7 +375,12 @@ def exercise(tmp):
     refuses(tmp / "bad_returns.hthr", RESTORE, restored, "pop is at the wrong stack offset",
             "stack pointer misses caller's return address", "there is no instance",
             "may overlap a saved register", "may overlap caller's return address", marker="c_pop")
-    count = len(restored) + len(updates) + len(names) + len(more) + len(answers) + len(fields)
+    spans = re.findall(r"theorem (\w+)\(", SPANS)
+    refuses(tmp / "bad_spans.hthr", SPANS, spans, "the writes require 112 bytes",
+            "the fields end at byte offset 112", "there is no instance", "type mismatch",
+            "a later write may break the pointer", "a later write may change the scalar",
+            "source fragments may have changed", marker="c_writes")
+    count = len(spans) + len(restored) + len(updates) + len(names) + len(more) + len(answers) + len(fields)
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 
 
