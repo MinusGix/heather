@@ -64,8 +64,9 @@ import closure_tree
 from source import ARGUMENT_METHODS, ARGUMENT_OBJECTS, BUILTINS, CLOSURES, FUNCTION_TABLE, rows
 import block_model
 import block_tree
+import binding_access_tree
 import declarative_tree
-from source import BLOCK_CODE, BLOCK_INIT, DECLARATIVE, DECLARATIVE_HEADERS, DECLARATIVE_METHODS, NEW_DECLARATIVE
+from source import BINDING_ACCESS, BLOCK_CODE, BLOCK_INIT, DECLARATIVE, DECLARATIVE_HEADERS, DECLARATIVE_METHODS, NEW_DECLARATIVE
 import visit_model
 import unicode_probes
 import access_probes
@@ -583,7 +584,7 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, STATEMENTS, STATEMENT_BLOCKS, GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BINDING_ACCESS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, STATEMENTS, STATEMENT_BLOCKS, GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
@@ -604,7 +605,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 681)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 684)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -674,8 +675,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (695, 3032))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (682, 2973, 129))
+        self.assertEqual((full["blocks"], full["steps"]), (698, 3043))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (685, 2984, 132))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -3021,6 +3022,112 @@ class SourceMap(unittest.TestCase):
                 block_tree.unparsed(host(children), guard)
         with self.assertRaisesRegex(ValueError, "five unparsed"):
             block_tree.witness(r, {}, [guard])
+
+    def test_binding_access_esmeta_checks_defaulting_and_dispatch(self):
+        t, n = tree_patterns, tree_patterns.node
+        resolve = self.named["ResolveBinding"]
+        init = self.named["InitializeReferencedBinding"]
+        raw = resolve.steps[3].removeprefix("1. ")
+        env = t.read("env")
+        test = t.compound(t.predicate(env, "Present", negative=True), "Or", t.pair(env, n("UndefinedLiteral")))
+        context = n("Access", base=n("RunningExecutionContext"), name="LexicalEnvironment",
+                    kind=n("Component", hasPostfix=False), form=n("Apo", desc=None))
+        tree = t.steps(
+            t.guard(test, t.steps(t.assign("env", n("ReferenceExpression", ref=context)))),
+            binding_access_tree.environment("env"),
+            n("YetStep", expr=n("YetExpression", str=raw, block=None)),
+            t.returns(t.op("? GetIdentifierReference", env, t.read("name"), t.read("strict"))))
+        sites = []
+        seen = scan(tree, sites=sites)
+        self.assertEqual(seen.prose, [raw])
+        self.assertIn("Strict::is_strict(node)", binding_access_tree.witness(resolve, tree, seen.prose))
+        self.assertEqual(sites, [("operation", "GetIdentifierReference", "?", 3)])
+        with self.assertRaisesRegex(ValueError, "call 1"):
+            compare_calls(resolve, sites)
+        compare_calls(resolve, [calls(raw)[0].identity, *sites])
+        with self.assertRaisesRegex(ValueError, "strictness"):
+            binding_access_tree.witness(resolve, tree, [])
+        for old, new in (("Or", "And"), ("UndefinedLiteral", "NullLiteral"), ("LexicalEnvironment", "VariableEnvironment"),
+                         ("IsStrict", "ScriptIsStrict"), ("strict", "env")):
+            wrong = json.loads(json.dumps(tree).replace(old, new))
+            with self.subTest(change=new), self.assertRaises(ValueError):
+                binding_access_tree.witness(resolve, wrong, seen.prose)
+
+        access = n("Access", base=t.variable("base"), name="InitializeBinding",
+                   kind=n("Component", hasPostfix=False), form=n("Dot"))
+        call = n("InvokeMethodExpression", access=access, args=[t.read("V", "ReferencedName"), t.read("W")], tag=n("None"))
+        tree = t.steps(
+            n("AssertStep", cond=t.pair(t.op("IsUnresolvableReference", t.read("V")), t.FALSE)),
+            t.let("base", t.read("V", "Base")), binding_access_tree.environment("base"), t.returns(t.abrupt("?", call)))
+        self.assertIn("base.initialize_binding", binding_access_tree.witness(init, tree, []))
+        for old, new in (("FalseLiteral", "TrueLiteral"), ("ReferencedName", "Base"),
+                         ("InitializeBinding", "GetBindingValue"), ('"check": true', '"check": false')):
+            wrong = json.loads(json.dumps(tree).replace(old, new))
+            with self.subTest(change=new), self.assertRaises(ValueError):
+                binding_access_tree.witness(init, wrong, [])
+
+    def test_binding_access_uses_the_same_reference(self):
+        r = self.named["ResolveBinding"]
+        init = self.named["InitializeReferencedBinding"]
+        obj = self.named["InitializeBinding"]
+        self.assertEqual([destination(a) for a in (r, init, obj)], [BINDING_ACCESS, BINDING_ACCESS, BINDINGS])
+        self.assertEqual(self.interfaces[r.name].required, 1)
+        self.assertEqual(self.interfaces[r.name].inputs, ("String", "Environment|Undefined"))
+        flag, = check_rule(r, self.interfaces)[3,][1]
+        self.assertEqual((flag[0].name, flag[1]["arguments"][0]["inferred"]), ("IsStrict", "Node"))
+        lookup, = check_rule(r, self.interfaces)[4,][1]
+        self.assertEqual(lookup[1]["arguments"][0]["refined"], "Environment")
+        (method, detail), = check_rule(init, self.interfaces)[4,][1]
+        self.assertEqual(method.identity, ("method", "InitializeBinding", "?", 2))
+        for arg, ty in ((detail["receiver"], "Environment"), (detail["arguments"][0], "String")):
+            self.assertEqual((arg["refined"], arg["evidence"]), (ty, [(1,), (2,), (3,)]))
+        self.assertIn("InitializeReferencedBinding step 4 ", source_map.uses(self.index, "InitializeBinding"))
+        self.assertIn("InitializeBinding step 1 ", source_map.uses(self.index, "SetMutableBinding"))
+        # Other editions change the parameter names and the extent of the effect annotation.
+        for rule, a, b in ((r, "_strict_", "_flag_"), (init, "_base_", "_record_"), (obj, "_envRec_", "_record_")):
+            renamed = replace(rule, steps=tuple(x.replace(a, b) for x in rule.steps),
+                              receiver=rule.receiver.replace(a, b) if rule.receiver else rule.receiver)
+            self.assertEqual(emit(renamed), emit(rule))
+            check_rule(renamed, self.interfaces)
+        first = obj.steps[0].replace("SetMutableBinding(", "SetMutableBinding</emu-meta>(").replace(")</emu-meta>", ")")
+        self.assertEqual(emit(replace(obj, steps=(first, obj.steps[1]))), emit(obj))
+        for rule, i, before, after in (
+            (r, 1, " or ", " and "), (r, 1, "undefined", "null"), (r, 2, "LexicalEnvironment", "VariableEnvironment"),
+            (r, 3, "_env_", "_name_"), (r, 4, "being evaluated", "being parsed"), (r, 5, "_strict_", "*true*"),
+            (r, 5, "?", "!"), (init, 1, "*false*", "*true*"), (init, 2, "Base", "ThisValue"),
+            (init, 3, "_base_", "_V_"), (init, 4, "ReferencedName", "Base"), (init, 4, "_W_", "_V_"),
+            (obj, 1, "?", "!"), (obj, 1, "user-code", "other"), (obj, 1, "*false*", "*true*"),
+            (obj, 2, "~unused~", "*undefined*"),
+        ):
+            lines = list(rule.steps)
+            self.assertIn(before, lines[i - 1])
+            lines[i - 1] = lines[i - 1].replace(before, after)
+            wrong = replace(rule, steps=tuple(lines))
+            with self.subTest(name=rule.name, step=i, change=after):
+                with self.assertRaises(ValueError):
+                    emit(wrong)
+                with self.assertRaises(ValueError):
+                    check_rule(wrong, self.interfaces)
+
+    def test_reference_name_evidence_stays_with_its_base(self):
+        from check_calls import Flow, join
+
+        initial = Flow({"_a_": "Reference", "_b_": "Reference"})
+        a, b = initial.copy(), initial.copy()
+        for flow, record in ((a, "_a_"), (b, "_b_")):
+            flow.assign("_base_", record + ".[[Base]]", self.interfaces, (1,), new=True)
+        both = join([a, b])
+        for flow in (both, a, b):
+            flow.assume("_base_ is an Environment Record", True, (2,), self.interfaces)
+        for flow, record in ((a, "_a_"), (b, "_b_")):
+            name = record + ".[[ReferencedName]]"
+            self.assertEqual(flow.fact(name, self.interfaces), ("String", {(1,), (2,)}))
+            self.assertEqual(initial.fact(name, self.interfaces), ("Value|PrivateName", set()))
+            self.assertEqual(both.fact(name, self.interfaces), initial.fact(name, self.interfaces))
+        self.assertEqual(a.fact("_b_.[[ReferencedName]]", self.interfaces), ("Value|PrivateName", set()))
+        for target, expression in (("_a_", "_b_"), ("_a_.[[Base]]", "_b_.[[Base]]"), ("_base_", "_b_.[[Base]]")):
+            with self.assertRaisesRegex(ValueError, "related bindings"):
+                a.copy().assign(target, expression, self.interfaces, (3,), new=False)
 
     def test_local_binding_contracts_and_call_sites(self):
         rules = [r for r in self.rules if r.clause in DECLARATIVE_HEADERS]
@@ -7200,8 +7307,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 681, "steps": 2973, "tests": 861, "assertions": 129, "calls": 1209,
-            "propagate": 466, "normal": 89, "captured": 18, "saved": 16, "refinements": 125, "from_assertions": 8, "suppressed": 7,
+            "rules": 684, "steps": 2984, "tests": 865, "assertions": 132, "calls": 1214,
+            "propagate": 469, "normal": 89, "captured": 18, "saved": 16, "refinements": 128, "from_assertions": 11, "suppressed": 7,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -13611,6 +13718,18 @@ class Check(unittest.TestCase):
             with self.subTest(change=new):
                 self.reject_mutation(BLOCK_CODE, old, new, "block_steps.hthr")
         self.reject_mutation(BLOCK_CODE, "Some(t) => rest(t)", "Some(t) => rest(s)", "block_total.hthr")
+
+    def test_binding_access_proofs_reject_otherwise_well_typed_changes(self):
+        for file, old, new, client in (
+            (BINDING_ACCESS, "From(chain) => chain", "From(chain) => running", "binding_selection.hthr"),
+            (BINDING_ACCESS, "Strict::is_strict(node)", "false", "binding_selection.hthr"),
+            (BINDINGS, "if found { Eval::pure(Binding", "if ! found { Eval::pure(Binding", "binding_laws.hthr"),
+            (BINDING_ACCESS, "base.initialize_binding(name, value)", "base.initialize_binding(name, Undefined)",
+             "binding_tdz.hthr"),
+            (BINDINGS, "ops, name, value, false", "ops, name, value, true", "binding_tdz.hthr"),
+        ):
+            with self.subTest(change=new):
+                self.reject_mutation(file, old, new, client)
 
     def test_local_binding_laws_reject_reordered_effects_and_wrong_flags(self):
         # The initialization call itself requires evidence of the precise

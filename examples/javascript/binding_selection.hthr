@@ -1,0 +1,134 @@
+// A search can run user code in object environments. Record the state
+// after *each* miss, including the final one in an exhausted chain.
+import self::binding_access;
+import self::binding_laws;
+
+namespace Binding {
+    fn Response<S> → Sort { Result<RefRecord<S, PropertyName<S>>, Value> × S }
+
+    fn Misses<S>(name: JSString, prefix: List<EnvironmentMethods<S>>) → S → S → Sort {
+        match prefix {
+            [] => λ s t => s = t,
+            [env, .._] with (rest) => λ s t =>
+                ∃ u: S, env.has_binding(name).run(s) = (Ok(false), u) ∧ rest(u, t),
+        }
+    }
+
+    theorem skip<S>(name: JSString, strict: Bool, global: S → ℕ, prefix, suffix: List<EnvironmentMethods<S>>):
+        ∀ s: S, ∀ t: S, Misses(name, prefix, s, t)
+            → RefRecord::identifier(prefix ++ suffix, name, strict, global).run(s)
+        = RefRecord::identifier(suffix, name, strict, global).run(t)
+    {
+        match prefix {
+            [] => λ s t h => cong_fn(RefRecord::identifier(suffix, name, strict, global).run, h),
+            [env, ..xs] with (ih) => λ s t h => {
+                have ⟨u, miss, tail⟩ := h;
+                trans(RefRecord::outside(env, xs ++ suffix, name, strict, global, s, u, miss), ih(u, t, tail))
+            },
+        }
+    }
+
+    fn Search<S>(
+        name: JSString,
+        strict: Bool,
+        global: S → ℕ,
+        xs: List<EnvironmentMethods<S>>,
+        s: S,
+        out: Response<S>,
+    ) → Sort {
+        (∃ t: S, Misses(name, xs, s, t) ∧ out = (Ok(Unresolvable(global, name, strict)), t))
+            ∨ ∃ prefix: List<EnvironmentMethods<S>>, ∃ env: EnvironmentMethods<S>, ∃ rest: List<EnvironmentMethods<S>>,
+            ∃ u: S, ∃ t: S,
+            xs = prefix ++ [env, ..rest]
+                ∧ Misses(name, prefix, s, u)
+                ∧ ((env.has_binding(name).run(u) = (Ok(true), t) ∧ out = (Ok(Binding(env, name, strict)), t))
+                    ∨ ∃ e: Value, env.has_binding(name).run(u) = (Err(e), t) ∧ out = (Err(e), t))
+    }
+
+    theorem stopped<S>(
+        env: EnvironmentMethods<S>, outer: List<EnvironmentMethods<S>>, name: JSString, strict: Bool, global: S → ℕ,
+        s, t: S, e: Value,
+        failed: env.has_binding(name).run(s) = (Err(e), t),
+    ): RefRecord::identifier([env, ..outer], name, strict, global).run(s) = (Err(e), t) {
+        rw(RefRecord::identifier, Eval::bind, failed);
+        Refl()
+    }
+
+    theorem sound<S>(
+        name: JSString, strict: Bool, global: S → ℕ, xs: List<EnvironmentMethods<S>>, s: S, out: Response<S>,
+        h: Search(name, strict, global, xs, s, out),
+    ): RefRecord::identifier(xs, name, strict, global).run(s) = out {
+        match h {
+            Inl(exhausted) => {
+                have ⟨t, misses, answer⟩ := exhausted;
+                have eq := skip(name, strict, global, xs, [], s, t, misses);
+                rw(append_nil) in eq;
+                trans(eq, answer.symm)
+            },
+            Inr(found) => {
+                have ⟨prefix, env, rest, u, t, split, misses, last⟩ := found;
+                rw(split, skip(name, strict, global, prefix, [env, ..rest], s, u, misses));
+                match last {
+                    Inl(hit) => trans(RefRecord::here(env, rest, name, strict, global, u, t, hit.left), hit.right.symm),
+                    Inr(failed) => {
+                        have ⟨e, thrown, answer⟩ := failed;
+                        trans(stopped(env, rest, name, strict, global, u, t, e, thrown), answer.symm)
+                    },
+                }
+            },
+        }
+    }
+
+    theorem complete<S>(name: JSString, strict: Bool, global: S → ℕ, xs: List<EnvironmentMethods<S>>):
+        ∀ s: S, Search(name, strict, global, xs, s, RefRecord::identifier(xs, name, strict, global).run(s))
+    {
+        match xs {
+            [] => λ s => Inl(⟨s, Refl(), Refl()⟩),
+            [env, ..rest] with (ih) => λ s => match step: env.has_binding(name).run(s) {
+                (Ok(true), t) => {
+                    rw(RefRecord::here(env, rest, name, strict, global, s, t, step));
+                    Inr(⟨[], env, rest, s, t, Refl(), Refl(), Inl(⟨step, Refl()⟩)⟩)
+                },
+                (Err(e), t) => {
+                    rw(stopped(env, rest, name, strict, global, s, t, e, step));
+                    Inr(⟨[], env, rest, s, t, Refl(), Refl(), Inr(⟨e, step, Refl()⟩)⟩)
+                },
+                (Ok(false), v) => {
+                    rw(RefRecord::outside(env, rest, name, strict, global, s, v, step));
+                    match ih(v) {
+                        Inl(end) => {
+                            have ⟨t, rest_miss, answer⟩ := end;
+                            Inl(⟨t, ⟨v, step, rest_miss⟩, answer⟩)
+                        },
+                        Inr(found) => {
+                            have ⟨prefix, chosen, tail, u, t, split, misses, last⟩ := found;
+                            Inr(⟨[env, ..prefix], chosen, tail, u, t, by rw(split), ⟨v, step, misses⟩, last⟩)
+                        },
+                    }
+                },
+            },
+        }
+    }
+
+    theorem identifier_iff<S>(
+        name: JSString, strict: Bool, global: S → ℕ, xs: List<EnvironmentMethods<S>>, s: S, out: Response<S>,
+    ): RefRecord::identifier(xs, name, strict, global).run(s) = out ↔ Search(name, strict, global, xs, s, out) {
+        ⟨λ h => { rw(h.symm); complete(name, strict, global, xs, s) }, sound(name, strict, global, xs, s, out)⟩
+    }
+
+    theorem resolve_iff<S>(
+        current: Chain<S>, name: JSString, start: Start<S>, node: Strict::Code, global: S → ℕ, s: S, out: Response<S>,
+    ):
+        let first := match start {
+            From(env) => env,
+            _ => current,
+        };
+        resolve(current, name, start, node, global).run(s) = out
+            ↔ Search(name, Strict::is_strict(node), global, [first.head, ..first.outer], s, out)
+    {
+        match start {
+            From(env) => identifier_iff(name, Strict::is_strict(node), global, environments(env), s, out),
+            _ => identifier_iff(name, Strict::is_strict(node), global, environments(current), s, out),
+        }
+    }
+}

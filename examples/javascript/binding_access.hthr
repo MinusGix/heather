@@ -1,0 +1,33 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::binding_access_inputs;
+
+// ECMA-262 #sec-resolvebinding
+fn Binding::resolve<S>(
+    running: Binding::Chain<S>,
+    name: JSString,
+    start: Binding::Start<S>,
+    node: Strict::Code,
+    global: S → ℕ,
+) → Eval<S, RefRecord<S, PropertyName<S>>> {
+    let env := match start {
+        Omitted => running,
+        ExplicitUndefined => running,
+        From(chain) => chain,
+    };
+    let strict := Strict::is_strict(node);
+    RefRecord::identifier(Binding::environments(env), name, strict, global)
+}
+
+// ECMA-262 #sec-initializereferencedbinding
+fn RefRecord::initialize<S, N>(
+    ref: RefRecord<S, N>,
+    value: Value,
+) → ref.is_unresolvable() = false → ref.is_property() = false → Eval<S, Unit> {
+    match ref {
+        Unresolvable(_, _, _) => λ h _ => false_elim(impossible_tf(h)),
+        Binding(base, name, _) => λ _ _ => base.initialize_binding(name, value),
+        Public(_) => λ _ h => false_elim(impossible_tf(h)),
+        Private(_) => λ _ h => false_elim(impossible_tf(h)),
+    }
+}

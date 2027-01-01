@@ -1,0 +1,20 @@
+// ResolveBinding always starts at an Environment Record. Its outer
+// chain can be empty. Supplying undefined and omitting the argument
+// are separate inputs to the same defaulting rule.
+import self::bindings;
+import self::directive_rules;
+
+namespace Binding {
+    struct Chain<S> {
+        head: EnvironmentMethods<S>,
+        outer: List<EnvironmentMethods<S>>,
+    }
+
+    inductive Start<S> {
+        Omitted,
+        ExplicitUndefined,
+        From(chain: Chain<S>),
+    }
+
+    fn environments<S>(chain: Chain<S>) → List<EnvironmentMethods<S>> { [chain.head, ..chain.outer] }
+}

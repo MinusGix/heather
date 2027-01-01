@@ -73,6 +73,17 @@ fn ObjectEnvironment::set_mutable_binding<S>(
     }
 }
 
+// ECMA-262 #sec-object-environment-records-initializebinding-n-v
+fn ObjectEnvironment::initialize_binding<S>(
+    env: ObjectEnvironment,
+    ops: PropertyOps<S>,
+    name: JSString,
+    value: Value,
+) → Eval<S, Unit> {
+    <- env.set_mutable_binding(ops, name, value, false);
+    Eval::pure(())
+}
+
 // ECMA-262 #sec-getidentifierreference
 fn RefRecord::identifier<S>(
     chain: List<EnvironmentMethods<S>>,

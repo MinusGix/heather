@@ -92,7 +92,7 @@ import visit_model
 import contracts
 import source_map
 from assignment import RIGHT, assignment
-from bindings import binding
+from bindings import access, binding
 import declarative
 import block_model
 import arguments_model
@@ -125,7 +125,8 @@ from private_ops import private_operation
 from property_access import property_access
 from references import delete, reference
 from read_rules import Bind, Branch, Evaluate, Form, GetValue, Pure, Return, direct, traversal
-from source import (ASSIGNMENT, BINDING_HEADERS, BINDINGS, CLASS_HEADERS, CONVERSION_HEADERS, CONVERSIONS, CORRECTIONS,
+from source import (ACCESS_HEADERS, ASSIGNMENT, BINDING_ACCESS, BINDING_HEADERS, BINDINGS,
+                    CLASS_HEADERS, CONVERSION_HEADERS, CONVERSIONS, CORRECTIONS,
                     DELETE, EXT_HEADERS, EXTENSIBILITY, INSTANCES, MAKE_PRIVATE, MAKE_SUPER, MEMBER, NUMBER_HEADERS, NUMBER_OPERATIONS,
                     LOOSE, LOOSE_OPERATIONS, LOOSE_UNFOLD, OBJECT_HEADERS, ORDINARY, OUTPUT,
                     INDEX_HEADERS, POSITION, STRING_ACCESS, TO_INTEGER, SIZE_HEADERS, LENGTHS, PREDICATE_HEADERS, PREDICATES,
@@ -615,6 +616,8 @@ def emit(algorithm):
             return block_model.emit(algorithm), None
         if algorithm.clause in DECLARATIVE_HEADERS:
             return declarative.emit(algorithm), None
+        if algorithm.clause in ACCESS_HEADERS:
+            return access(algorithm), None
         if algorithm.clause in BINDING_HEADERS:
             return binding(algorithm), None
         steps = parse(algorithm.bind_parameters())
@@ -778,6 +781,8 @@ def destination(algorithm):
         return BLOCK_CODE
     if algorithm.clause in DECLARATIVE_HEADERS:
         return DECLARATIVE
+    if algorithm.clause in ACCESS_HEADERS:
+        return BINDING_ACCESS
     if algorithm.clause in BINDING_HEADERS:
         return BINDINGS
     return OUTPUT
@@ -790,7 +795,8 @@ def generate(algorithms, corrections=CORRECTIONS):
     files = {path: [notice + "import self::" + module + ";"] for path, module in
              ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"),
               (DECLARATIVE, "declarative_inputs"), (BLOCK_CODE, "block_inputs"),
-              (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"), (NUMBER_OPERATIONS, "number_data"),
+              (BINDINGS, "algorithms"), (BINDING_ACCESS, "binding_access_inputs"),
+              (CONVERSIONS, "coercion"), (NUMBER_OPERATIONS, "number_data"),
               (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),
               (PROMOTION, "promotion_inputs"), (BUILTINS, "builtin_inputs"), (ARGUMENT_OBJECTS, "arguments_inputs"),
               (ARGUMENT_METHODS, "arguments_runtime"), (ITERATORS, "iterator_inputs"), (GENERATORS, "generator_start"),

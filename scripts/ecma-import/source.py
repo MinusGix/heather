@@ -36,7 +36,7 @@ import closure_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "9359ac45645d5122227c6fa97afb3717d56dd31997f506aa5fe411faff817a42"
+SNAPSHOT_SHA256 = "fc622d8b60d0b36a7054158623de280653e96a3df5fc7c7f1fa7d31c96179e42"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -46,6 +46,7 @@ TRAVERSAL = DIRECTORY / "traversal.hthr"
 ORDINARY = DIRECTORY / "ordinary.hthr"
 REFERENCES = DIRECTORY / "references.hthr"
 BINDINGS = DIRECTORY / "bindings.hthr"
+BINDING_ACCESS = DIRECTORY / "binding_access.hthr"
 DECLARATIVE = DIRECTORY / "declarative.hthr"
 BLOCK_CODE = DIRECTORY / "block_instantiation.hthr"
 BLOCK_INIT = "sec-blockdeclarationinstantiation"
@@ -733,6 +734,18 @@ METHOD_HEADERS = {
                                          "an ECMAScript language value or a throw completion"),
     OBJECT_RECORD + "setmutablebinding-n-v-s": (f"SetMutableBinding ( _N_: a String, {ASSIGNED}_S_: a Boolean, "
                                               f"{OP_RESULT}~unused~ or a throw completion"),
+    OBJECT_RECORD + "initializebinding-n-v": (f"InitializeBinding ( _N_: a String, {ASSIGNED}"
+                                              f"{OP_RESULT}~unused~ or a throw completion"),
+}
+RESOLVE_BINDING = "sec-resolvebinding"
+INITIALIZE_REFERENCE = "sec-initializereferencedbinding"
+ACCESS_HEADERS = {
+    RESOLVE_BINDING: (
+        "ResolveBinding ( _name_: a String, optional _env_: an Environment Record or *undefined*, "
+        f"{OP_RESULT}a Reference Record or a throw completion"),
+    INITIALIZE_REFERENCE: (
+        "InitializeReferencedBinding ( _V_: a Reference Record, _W_: an ECMAScript language value, "
+        f"{OP_RESULT}~unused~ or an abrupt completion"),
 }
 BINDING_HEADERS = {
     **METHOD_HEADERS,
@@ -852,6 +865,7 @@ HEADERS = {
     **BITWISE_HEADERS,
     **REFERENCE_HEADERS,
     **BINDING_HEADERS,
+    **ACCESS_HEADERS,
     **DECLARATIVE_HEADERS,
     BLOCK_INIT: "BlockDeclarationInstantiation ( _code_: a Parse Node, _env_: a Declarative Environment Record, ): ~unused~",
     **THIS_HEADERS,

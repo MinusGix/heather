@@ -632,6 +632,23 @@
         </emu-alg>
       </emu-clause>
 
+      <emu-clause id="sec-initializereferencedbinding" type="abstract operation">
+        <h1>
+          InitializeReferencedBinding (
+            _V_: a Reference Record,
+            _W_: an ECMAScript language value,
+          ): either a normal completion containing ~unused~ or an abrupt completion
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Assert: IsUnresolvableReference(_V_) is *false*.
+          1. Let _base_ be _V_.[[Base]].
+          1. Assert: _base_ is an Environment Record.
+          1. Return ? _base_.InitializeBinding(_V_.[[ReferencedName]], _W_).
+        </emu-alg>
+      </emu-clause>
+
       <emu-clause id="sec-makeprivatereference" type="abstract operation">
         <h1>
           MakePrivateReference (
@@ -4168,6 +4185,29 @@
           </emu-alg>
         </emu-clause>
 
+        <emu-clause id="sec-object-environment-records-initializebinding-n-v" type="concrete method">
+          <h1>
+            InitializeBinding (
+              _N_: a String,
+              _V_: an ECMAScript language value,
+            ): either a normal completion containing ~unused~ or a throw completion
+          </h1>
+          <dl class="header">
+            <dt>for</dt>
+            <dd>an Object Environment Record _envRec_</dd>
+
+            <dt>description</dt>
+            <dd>It is used to set the bound value of the current binding of the identifier whose name is _N_ to the value _V_.</dd>
+          </dl>
+          <emu-alg>
+            1. Perform ? <emu-meta effects="user-code">_envRec_.SetMutableBinding(_N_, _V_, *false*)</emu-meta>.
+            1. Return ~unused~.
+          </emu-alg>
+          <emu-note>
+            <p>In this specification, all uses of CreateMutableBinding for Object Environment Records are immediately followed by a call to InitializeBinding for the same name. Hence, this specification does not explicitly track the initialization state of bindings in Object Environment Records.</p>
+          </emu-note>
+        </emu-clause>
+
         <emu-clause id="sec-object-environment-records-setmutablebinding-n-v-s" type="concrete method">
           <h1>
             SetMutableBinding (
@@ -4360,6 +4400,29 @@
         1. If no such execution context exists, return *null*.
         1. Return _ec_'s ScriptOrModule.
       </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-resolvebinding" type="abstract operation">
+      <h1>
+        ResolveBinding (
+          _name_: a String,
+          optional _env_: an Environment Record or *undefined*,
+        ): either a normal completion containing a Reference Record or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It is used to determine the binding of _name_. _env_ can be used to explicitly provide the Environment Record that is to be searched for the binding.</dd>
+      </dl>
+      <emu-alg>
+        1. If _env_ is not present or _env_ is *undefined*, then
+          1. Set _env_ to the running execution context's LexicalEnvironment.
+        1. Assert: _env_ is an Environment Record.
+        1. Let _strict_ be IsStrict(the syntactic production that is being evaluated).
+        1. Return ? GetIdentifierReference(_env_, _name_, _strict_).
+      </emu-alg>
+      <emu-note>
+        <p>The result of ResolveBinding is always a Reference Record whose [[ReferencedName]] field is _name_.</p>
+      </emu-note>
     </emu-clause>
 
     <emu-clause id="sec-getthisenvironment" type="abstract operation">

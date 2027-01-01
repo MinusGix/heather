@@ -124,14 +124,14 @@ class Reader:
         self.bound.add(name)
         return name
 
-    def method(self, target, method, args, depth, *, bind=False, environment=False):
+    def method(self, target, method, args, depth, *, bind=False, environment=False, perform=False):
         name = target + "." + method
         params = "(" + ", ".join(args) + ")"
         # Before 2026 the effect tag ended before the argument list.
         forms = [META + name + params + "</emu-meta>", META + name + "</emu-meta>" + params]
         forms = "(?:" + "|".join(map(re.escape, forms)) + ")"
         suffix = (ENV_LINK if environment else "") + "."
-        prefix = "Let (" + PARAMETER.pattern + r") be \? " if bind else r"Return \? "
+        prefix = "Let (" + PARAMETER.pattern + r") be \? " if bind else r"Perform \? " if perform else r"Return \? "
         names = self.match(prefix + forms + re.escape(suffix), depth)
         if bind:
             if names[0] in self.bound:

@@ -154,6 +154,20 @@ def identifier(rule):
 def binding(rule):
     if rule.name == "GetIdentifierReference":
         return identifier(rule)
+    if rule.name == "InitializeBinding":
+        r = Reader(rule)
+        r.method(rule.receiver, "SetMutableBinding", [r.names["_N_"], r.names["_V_"], "*false*"], 0, perform=True)
+        r.expect("Return ~unused~.")
+        r.finish()
+        return """fn ObjectEnvironment::initialize_binding<S>(
+    env: ObjectEnvironment,
+    ops: PropertyOps<S>,
+    name: JSString,
+    value: Value,
+) → Eval<S, Unit> {
+    <- env.set_mutable_binding(ops, name, value, false);
+    Eval::pure(())
+}"""
     if rule.name == "DeleteBinding":
         r = Reader(rule)
         obj = r.bind(rule.receiver + ".[[BindingObject]]")
@@ -172,3 +186,50 @@ def binding(rule):
     body = block(parse(rule), scope, result)
     return (f"fn ObjectEnvironment::{name}<S>(\n    {args},\n) → Eval<S, {result.title()}> {{\n"
             + indent(body, "    ") + "\n}")
+
+
+def access(rule):
+    """Both operations depend on a genuine environment at their call site."""
+    r = Reader(rule)
+    if rule.name == "ResolveBinding":
+        name, env = r.names["_name_"], r.names["_env_"]
+        r.expect(f"If {env} is not present or {env} is *undefined*, then")
+        r.expect(f"Set {env} to the running execution context's LexicalEnvironment.", 1)
+        r.expect(f"Assert: {env} is an Environment Record.")
+        strict = r.bind("IsStrict(the syntactic production that is being evaluated)")
+        r.expect(f"Return ? GetIdentifierReference({env}, {name}, {strict}).")
+        r.finish()
+        return """fn Binding::resolve<S>(
+    running: Binding::Chain<S>,
+    name: JSString,
+    start: Binding::Start<S>,
+    node: Strict::Code,
+    global: S → ℕ,
+) → Eval<S, RefRecord<S, PropertyName<S>>> {
+    let env := match start {
+        Omitted => running,
+        ExplicitUndefined => running,
+        From(chain) => chain,
+    };
+    let strict := Strict::is_strict(node);
+    RefRecord::identifier(Binding::environments(env), name, strict, global)
+}"""
+    if rule.name != "InitializeReferencedBinding":
+        raise ValueError(f"unsupported binding access {rule.name}")
+    ref, value = r.names["_V_"], r.names["_W_"]
+    r.expect(f"Assert: IsUnresolvableReference({ref}) is *false*.")
+    base = r.bind(ref + ".[[Base]]")
+    r.expect(f"Assert: {base} is an Environment Record.")
+    r.expect(f"Return ? {base}.InitializeBinding({ref}.[[ReferencedName]], {value}).")
+    r.finish()
+    return """fn RefRecord::initialize<S, N>(
+    ref: RefRecord<S, N>,
+    value: Value,
+) → ref.is_unresolvable() = false → ref.is_property() = false → Eval<S, Unit> {
+    match ref {
+        Unresolvable(_, _, _) => λ h _ => false_elim(impossible_tf(h)),
+        Binding(base, name, _) => λ _ _ => base.initialize_binding(name, value),
+        Public(_) => λ _ h => false_elim(impossible_tf(h)),
+        Private(_) => λ _ h => false_elim(impossible_tf(h)),
+    }
+}"""

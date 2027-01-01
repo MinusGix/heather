@@ -300,6 +300,7 @@ import instances;
 import extensibility;
 import property_access;
 import bindings;
+import binding_access;
 import declarative;
 import block_instantiation;
 import function_creation;

@@ -37,6 +37,7 @@ fn Deletion<S> → Sort { ℕ → PropertyKey → Eval<S, Bool> }
 // is retrieved from the state only on a sloppy, unresolvable write.
 struct EnvironmentMethods<S> {
     has_binding: JSString → Eval<S, Bool>,
+    initialize_binding: JSString → Value → Eval<S, Unit>,
     get_binding_value: JSString → Bool → Eval<S, Value>,
     set_mutable_binding: JSString → Value → Bool → Eval<S, Unit>,
     delete_binding: JSString → Eval<S, Bool>,

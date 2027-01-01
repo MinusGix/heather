@@ -24,7 +24,7 @@ from call_sites import calls
 from source import DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "23beebb45c503302076d0fd1fb5f03eeff547cbe1701241186786bbca66509f0"
+PIN = "1ff7fc533db5e08969dae85497b8ea0144d1913f4c708b4508ace5f6f4c3d7a5"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -204,6 +204,7 @@ TYPES = {
     "~lexical-this~ or ~non-lexical-this~": "ThisKind",
     "a Declarative Environment Record": "DeclarativeEnvironment", "*false*": "Boolean",
     "an Environment Record": "Environment", "an Environment Record or *null*": "Environment|Null",
+    "an Environment Record or *undefined*": "Environment|Undefined",
     "a PrivateEnvironment Record or *null*": "PrivateEnvironment|Null", "an ECMAScript function object": "PlainFunction",
     "a Realm Record": "Realm", "a Function Environment Record": "FunctionEnvironment", "a PrivateEnvironment Record": "PrivateEnvironment",
     "an integer in the inclusive interval from 2 to 36": "Radix",

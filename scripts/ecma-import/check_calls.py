@@ -26,6 +26,7 @@ import display_model
 import entries_model
 import enumeration_model
 import function_model
+import bindings as binding_model
 import declarative
 import block_model
 import arguments_methods
@@ -43,7 +44,7 @@ import closure_model
 import closure_schema
 import promotion_model
 from source import PROMOTE
-from source import BLOCK_INIT, DECLARATIVE_HEADERS, DECLARATIVE_METHODS
+from source import ACCESS_HEADERS, BLOCK_INIT, DECLARATIVE_HEADERS, DECLARATIVE_METHODS
 import syntax_families
 import instantiation_grammar
 import instantiation_model
@@ -164,6 +165,7 @@ CONSTANTS = {
     "~non-lexical-this~": "ThisKind",
     "*this* value": "Value", "the *this* value": "Value", "the running execution context's LexicalEnvironment": "Environment",
     "the running execution context's PrivateEnvironment": "PrivateEnvironment|Null",
+    "the syntactic production that is being evaluated": "Node",
     "the |AssignmentPattern| that is covered by |LeftHandSideExpression|": "AssignmentPattern",
 }
 # Each ! needs an individual review even when the called operation can
@@ -591,6 +593,8 @@ class Flow:
     # name or field -> (remaining type, source steps contributing to it)
     facts: dict = field(default_factory=dict)
     same: dict = field(default_factory=dict)
+    # A local bound to a Reference Record’s [[Base]] can refine its name.
+    bases: dict = field(default_factory=dict)
     # Associate lengths and index bounds with their particular list or
     # string. A loop may refresh a length only from that same list.
     lengths: dict = field(default_factory=dict)
@@ -599,8 +603,8 @@ class Flow:
     paired: set = field(default_factory=set)
 
     def copy(self):
-        return Flow(self.declared.copy(), self.facts.copy(), self.same.copy(), self.lengths.copy(), self.bounds.copy(),
-                    self.paired.copy())
+        return Flow(self.declared.copy(), self.facts.copy(), self.same.copy(), self.bases.copy(),
+                    self.lengths.copy(), self.bounds.copy(), self.paired.copy())
 
     def fact(self, text, catalog):
         # A slot's type is available only on the right kind of record.
@@ -724,6 +728,8 @@ class Flow:
             if name in self.declared:
                 raise ValueError(f"duplicate binding {name}")
             self.declared[name] = infer(expr, self.declared, catalog)
+            if m := re.fullmatch(rf"({VAR})\.\[\[Base\]\]", expr):
+                self.bases[name] = m[1]
         else:
             self.paired.discard(name.split(".", 1)[0])
             if (slot := re.fullmatch(rf"{VAR}\.\[\[(\w+)\]\]", name)):
@@ -732,7 +738,8 @@ class Flow:
             expected = infer(name, self.declared, catalog)
             if not members(ty) <= members(expected):
                 raise ValueError(f"assignment of {ty} to {name}: expected {expected}")
-            if (name in self.same or any(k.startswith(name + ".") for k in self.facts)
+            if (name in self.same or name in self.bases or name.removesuffix(".[[Base]]") in self.bases.values()
+                    or any(k.startswith(name + ".") for k in self.facts)
                     or name in self.lengths or name in self.lengths.values() or name in self.bounds):
                 raise ValueError(f"unhandled update of related bindings for {name}")
         if expr.startswith("? OrdinaryCreateFromConstructor("):
@@ -807,6 +814,10 @@ class Flow:
             if after == current:
                 return
             self.facts[name] = describe(after), reason | {path}
+            if name in self.bases and after <= members("Environment"):
+                key = self.bases[name] + ".[[ReferencedName]]"
+                ty, why = self.fact(key, catalog)
+                self.facts[key] = describe(members(ty) & members("String")), why | reason | {path}
             if name in self.same:
                 other, linked = self.same[name]
                 ty, why = self.fact(other, catalog)
@@ -901,6 +912,7 @@ def join(paths):
         result.facts = {k: (union((ty, p.facts[k][0])), why | p.facts[k][1])
                         for k, (ty, why) in result.facts.items() if k in p.facts}
         result.same = {k: v for k, v in result.same.items() if p.same.get(k) == v}
+        result.bases = {k: v for k, v in result.bases.items() if p.bases.get(k) == v}
         result.lengths = {k: v for k, v in result.lengths.items() if p.lengths.get(k) == v}
         result.bounds = {k: v for k, v in result.bounds.items() if p.bounds.get(k) == v}
         result.paired &= p.paired
@@ -1232,6 +1244,10 @@ def check_rule(rule, catalog):
                             "Environment", "PrivateEnvironment|Null"):
                         raise ValueError("expected both function environment handles")
         return checked
+    if rule.clause in ACCESS_HEADERS:
+        binding_model.access(rule)
+    if rule.name == "InitializeBinding":
+        binding_model.binding(rule)
     if rule.clause in DECLARATIVE_HEADERS:
         declarative.read(rule)
         return check_typed(rule, catalog, {})

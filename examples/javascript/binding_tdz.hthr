@@ -1,0 +1,80 @@
+// A lexical reference can be found and retained before it is readable.
+// Initialization uses the state *after* evaluating the initializer.
+import self::binding_selection;
+import self::declarative_scope;
+
+namespace LocalRecord {
+    theorem pending<S>(
+        p: LocalRecord<S>, ops: PropertyOps<S>, ext: OutsideBindingDomain<S>, name: JSString, node: Strict::Code,
+        outer: List<EnvironmentMethods<S>>, global: S → ℕ, s: S, mode: BindingMode,
+        entry: p.load(s).entries(name) = Some(LocalBinding::mk(mode, None)),
+    ):
+        let base := p.methods(ops, ext);
+        let strict := Strict::is_strict(node);
+        let ref: RefRecord<S, PropertyName<S>> := Binding(base, name, strict);
+        Binding::resolve(Binding::Chain::mk(base, outer), name, Omitted, node, global).run(s) = (Ok(ref), s)
+            ∧ ops.get_value(Located(ref)).run(s) = ops.error(ReferenceError).run(s)
+    {
+        have found := p.load(s).waiting(name, mode, Strict::is_strict(node), Undefined, entry);
+        have fail: p.methods(ops, ext).get_binding_value(name, Strict::is_strict(node)).run(s)
+            = ops.error<S, Value>(ReferenceError).run(s) := {
+                have read: p.get(ops, ext, name, Strict::is_strict(node)).run(s)
+                    = ops.error<S, Value>(ReferenceError).run(s) := by rw(get, found.right.left);
+                read
+            };
+        ⟨p.selected(ops, ext, outer, name, Strict::is_strict(node), global, s, found.left), {
+            rw(PropertyOps::get_value, Eval::bind, fail);
+            Refl()
+        }⟩
+    }
+
+    theorem store<S>(
+        p: LocalRecord<S>, ext: OutsideBindingDomain<S>, name: JSString, v: Value, t: S, mode: BindingMode,
+        entry: p.load(t).entries(name) = Some(LocalBinding::mk(mode, None)),
+    ): p.begin(ext, name, v).run(t) = (Ok(()), p.save(p.load(t).initialize_binding(name, v, mode, entry), t)) {
+        rw(begin, p.load(t).observed(name, _, entry));
+        Refl()
+    }
+
+    theorem initialized<S>(
+        p: LocalRecord<S>, ops: PropertyOps<S>, ext: OutsideBindingDomain<S>, name: JSString, strict: Bool, v: Value,
+        t: S, mode: BindingMode, entry: p.load(t).entries(name) = Some(LocalBinding::mk(mode, None)),
+    ):
+        let base := p.methods(ops, ext);
+        let ref: RefRecord<S, PropertyName<S>> := Binding(base, name, strict);
+        let u := p.save(p.load(t).initialize_binding(name, v, mode, entry), t);
+        ref.initialize(v, Refl(), Refl()).run(t) = (Ok(()), u)
+            ∧ ops.get_value(Located(ref)).run(u) = (Ok(ReadBack::mk(v, Located(Binding(base, name, strict)))), u)
+            ∧ ∀ other: JSString, ¬(other = name) → p.load(u).entries(other) = p.load(t).entries(other)
+    {
+        let next := p.load(t).initialize_binding(name, v, mode, entry);
+        let u := p.save(next, t);
+        have get_after: p.get(ops, ext, name, strict).run(u) = (Ok(v), u) := {
+            rw(get, p.saved(next, t), p.load(t).initialized(name, mode, strict, v, entry));
+            Refl()
+        };
+        have read: p.methods(ops, ext).get_binding_value(name, strict).run(u) = (Ok(v), u) := get_after;
+        ⟨
+            p.store(ext, name, v, t, mode, entry),
+            { rw(PropertyOps::get_value, Eval::bind, read); Refl() },
+            λ other apart => { rw(p.saved(next, t)); p.load(t).frame(name, other, _, apart) },
+        ⟩
+    }
+}
+
+// Even a strict reference dispatches to Object Environment Record
+// InitializeBinding with a non-throwing Set flag. A trap can still throw.
+theorem ObjectEnvironment::initialize_reference<S>(
+    env: ObjectEnvironment, ops: PropertyOps<S>, delete: Deletion<S>, host: Host, symbol: ℕ, name: JSString,
+    strict: Bool, value: Value, s: S,
+):
+    let ref: RefRecord<S, PropertyName<S>> := Binding(env.methods(ops, delete, host, symbol), name, strict);
+    ref.initialize(value, Refl(), Refl()).run(s) = {
+        <- ops.has(env.binding_object, StringKey(name));
+        <- ops.set(env.binding_object, StringKey(name), value, Object(env.binding_object));
+        Eval::pure(())
+    }.run(s)
+{
+    by ground(RefRecord::initialize, methods, initialize_binding, set_mutable_binding, PropertyOps::has_property,
+        PropertyOps::set_object, Eval::bind, Eval::pure)
+}

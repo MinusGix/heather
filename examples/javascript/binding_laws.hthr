@@ -13,6 +13,7 @@ fn ObjectEnvironment::methods<S>(
 ) → EnvironmentMethods<S> {
     EnvironmentMethods::mk(
         env.has_binding(ops, host, unscopables),
+        env.initialize_binding(ops),
         env.get_binding_value(ops),
         env.set_mutable_binding(ops),
         env.delete_binding(delete),

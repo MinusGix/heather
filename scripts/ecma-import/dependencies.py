@@ -681,6 +681,14 @@ def audit(algorithm, calls, arities):
         require(calls.other["InvokeMethodExpression"] == 2
                 and calls.methods == {"!CreateMutableBinding": 1, "!InitializeBinding": 1},
                 "expected a new, initialized binding")
+    if algorithm.name == "ResolveBinding":
+        extra["GetIdentifierReference"] = ("?", 3)
+    if algorithm.name == "InitializeBinding":
+        syntax.add("InvokeMethodExpression")
+        require(calls.methods == {"?SetMutableBinding": 1}, "expected a checked SetMutableBinding call")
+    if algorithm.name == "InitializeReferencedBinding":
+        syntax.add("InvokeMethodExpression")
+        require(calls.methods == {"?InitializeBinding": 1}, "expected a checked InitializeBinding call")
     if algorithm.clause in BINDING_HEADERS:
         for name in ("Get", "Set", "HasProperty", "GetIdentifierReference"):
             extra[name] = ("?", arities[name])
@@ -877,7 +885,8 @@ def plan(root, operations, modeled, table_calls=None, *, entries=None):
         if calls.methods:
             notes.append("dispatch " + ", ".join(f"{n} × {method}" for method, n in sorted(calls.methods.items())))
         if nested:
-            notes.append(f"{len(nested)} from ecmarkup table")
+            origin = "checked prose" if name == "ResolveBinding" else "ecmarkup table"
+            notes.append(f"{len(nested)} from {origin}")
         if calls.prose:
             notes.append(f"{len(calls.prose)} unparsed")
         if calls.assertions:

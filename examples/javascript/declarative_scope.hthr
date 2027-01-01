@@ -1,10 +1,11 @@
 // EnvironmentMethods has a total action for every name and state.
-// The spec has two partial actions. Keep the extensions arbitrary and
-// prove that no resolved read, delete or assignment depends on them.
+// Initialization requires an uninitialized binding. Reading and deletion
+// require a binding. Keep arbitrary extensions outside those domains.
 import self::declarative_laws;
 import self::delete_laws;
 
 struct OutsideBindingDomain<S> {
+    initialize: JSString → Value → Eval<S, Unit>,
     read: JSString → Bool → Eval<S, Value>,
     erase: JSString → Eval<S, Bool>,
 }
@@ -38,6 +39,18 @@ namespace LocalRecord {
         }
     }
 
+    fn begin<S>(p: LocalRecord<S>, outside: OutsideBindingDomain<S>, name: JSString, value: Value) → Eval<S, Unit> {
+        apply Eval::mk;
+        λ s => {
+            let env := p.load(s);
+            env.visit(name, λ _ => outside.initialize(name, value).run(s), λ cell => match cell {
+                LocalBinding::mk(mode, None) => λ hit =>
+                    (Ok(()), p.save(env.initialize_binding(name, value, mode, hit), s)),
+                LocalBinding::mk(_, Some(_)) => λ _ => outside.initialize(name, value).run(s),
+            })
+        }
+    }
+
     fn put<S>(p: LocalRecord<S>, ops: PropertyOps<S>, name: JSString, v: Value, strict: Bool) → Eval<S, Unit> {
         apply Eval::mk;
         λ s => match p.load(s).set_mutable_binding(name, v, strict) {
@@ -57,7 +70,7 @@ namespace LocalRecord {
     fn methods<S>(p: LocalRecord<S>, ops: PropertyOps<S>, outside: OutsideBindingDomain<S>) → EnvironmentMethods<S> {
         EnvironmentMethods::mk(
             λ name => Eval::mk(λ s => (Ok(p.load(s).has_binding(name)), s)),
-            p.get(ops, outside), p.put(ops), p.remove(outside),
+            p.begin(outside), p.get(ops, outside), p.put(ops), p.remove(outside),
         )
     }
 
