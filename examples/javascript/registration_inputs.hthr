@@ -1,0 +1,65 @@
+// Values are supplied by evaluation. A separate entry point for a
+// supplied function makes its undefined receiver part of the input type.
+import self::disposal_inputs;
+import self::conversions;
+import self::argument_access;
+
+namespace Registration {
+    struct Symbols {
+        dispose: ℕ,
+        async_dispose: ℕ,
+        distinct: ¬(dispose = async_dispose),
+    }
+
+    struct Context<S> {
+        vm: Calls<S>,
+        rt: Builtin::Runtime,
+        keys: Symbols,
+    }
+
+    inductive Input(callable: ℕ → Bool) {
+        Initializer(value: Value),
+        Supplied(id: ℕ, valid: ∥callable(id)∥),
+    }
+
+    // A private built-in retains the realm in which the adapter was
+    // created and the identity of the function found by the second read.
+    inductive Method {
+        DirectDispose(id: ℕ),
+        AdaptDispose(wrapper: Builtin::Product<ℕ>),
+    }
+
+    fn Stack → Sort { List<Disposal::Resource<Method>> }
+
+    struct Active<S> {
+        stack: Stack,
+        state: S,
+    }
+
+    fn object_id(v: Value) → Option<ℕ> {
+        match v {
+            Object(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    // The caller supplies NewPromiseCapability(%Promise%) in the
+    // wrapper's realm. The two intrinsic functions return normally.
+    // The proofs refer to Call itself, including its state and arguments.
+    struct Capability<S>(vm: Calls<S>) {
+        promise: ℕ,
+        resolve: ℕ,
+        reject: ℕ,
+        resolves: ∀ s: S, ∃ v: Value,
+            vm.call(Object(resolve), Undefined, Some([Undefined])).run(s).fst = Ok(v),
+        rejects: ∀ e: Value, ∀ s: S, ∃ v: Value,
+            vm.call(Object(reject), Undefined, Some([e])).run(s).fst = Ok(v),
+    }
+
+    fn New<S>(vm: Calls<S>) → Sort { ℕ → S → (Capability<S>(vm) × S) }
+
+    // A ! call for effects. The proof rules out discarding a throw.
+    fn perform<S>(action: Eval<S, Value>, normal: ∀ s: S, ∃ v: Value, action.run(s).fst = Ok(v)) → Eval<S, Unit> {
+        Eval::modify(λ s => action.run(s).snd)
+    }
+}

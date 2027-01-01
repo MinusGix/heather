@@ -1,0 +1,101 @@
+// Characterize every normal return of GetDisposeMethod using only
+// property reads with their effects, callability and the private adapter.
+import self::registration_lookup;
+
+namespace Registration {
+    fn Fallback<S>(g: Context<S>, obj: ℕ, r: Option<Method>, s, t: S) → Sort {
+        Choice(g.vm, obj, g.keys.dispose, λ id => AdaptDispose(adapter(g.rt, id)), r, s, t)
+    }
+
+    fn Selected<S>(g: Context<S>, obj: ℕ, kind: Disposal::Kind, r: Option<Method>, s, t: S) → Sort {
+        match kind {
+            SyncDispose => Choice(g.vm, obj, g.keys.dispose, DirectDispose, r, s, t),
+            AsyncDispose =>
+                (∃ id: ℕ, Found(g.vm, obj, g.keys.async_dispose, id, s, t) ∧ r = Some(DirectDispose(id)))
+                    ∨ ∃ u: S, Missing(g.vm, obj, g.keys.async_dispose, s, u) ∧ Fallback(g, obj, r, u, t),
+        }
+    }
+
+    theorem failed<S>(
+        g: Context<S>, obj: ℕ, s, t: S, e: Value,
+        read: lookup(g.vm, obj, g.keys.async_dispose).run(s) = (Err(e), t),
+    ): get(g, Object(obj), AsyncDispose).run(s) = (Err(e), t) {
+        rw(lookup) in read;
+        rw(get, Eval::bind, read);
+        Refl()
+    }
+
+    theorem preferred<S>(
+        g: Context<S>, obj, id: ℕ, s, t: S,
+        read: lookup(g.vm, obj, g.keys.async_dispose).run(s) = (Ok(Some(id)), t),
+    ): get(g, Object(obj), AsyncDispose).run(s) = (Ok(Some(DirectDispose(id))), t) {
+        rw(lookup) in read;
+        rw(get, Eval::bind, read);
+        Refl()
+    }
+
+    theorem fallback<S>(
+        g: Context<S>, obj: ℕ, s, u: S,
+        read: lookup(g.vm, obj, g.keys.async_dispose).run(s) = (Ok(None), u),
+    ):
+        get(g, Object(obj), AsyncDispose).run(s) =
+        lookup(g.vm, obj, g.keys.dispose).map(adapted(g.rt)).run(u)
+    {
+        rw(lookup) in read;
+        rw(get, Eval::bind, read);
+        Refl()
+    }
+
+    theorem second_iff<S>(g: Context<S>, obj: ℕ, r: Option<Method>, s, t: S):
+        lookup(g.vm, obj, g.keys.dispose).map(adapted(g.rt)).run(s) = (Ok(r), t) ↔ Fallback(g, obj, r, s, t)
+    {
+        choose_iff(g.vm, obj, g.keys.dispose, adapted(g.rt), λ id => AdaptDispose(adapter(g.rt, id)),
+            Refl(), λ _ => Refl(), r, s, t)
+    }
+
+    theorem selected_iff<S>(g: Context<S>, obj: ℕ, kind: Disposal::Kind, r: Option<Method>, s, t: S):
+        get(g, Object(obj), kind).run(s) = (Ok(r), t) ↔ Selected(g, obj, kind, r, s, t)
+    {
+        match kind {
+            SyncDispose =>
+                choose_iff(g.vm, obj, g.keys.dispose, direct, DirectDispose, Refl(), λ _ => Refl(), r, s, t),
+            AsyncDispose => {
+                let key := g.keys.async_dispose;
+                ⟨
+                    λ hit => {
+                        have cases: ∀ a: Result<Option<ℕ>, Value> × S,
+                            lookup(g.vm, obj, key).run(s) = a → Selected(g, obj, AsyncDispose, r, s, t) :=
+                            λ a read => match a {
+                                (Err(e), u) => { rw(failed(g, obj, s, u, e, read)) in hit; by ground },
+                                (Ok(None), u) => {
+                                    rw(fallback(g, obj, s, u, read)) in hit;
+                                    Inr(⟨u, missing_iff(g.vm, obj, key, s, u).mp(read),
+                                        second_iff(g, obj, r, u, t).mp(hit)⟩)
+                                },
+                                (Ok(Some(id)), u) => {
+                                    rw(preferred(g, obj, id, s, u, read)) in hit;
+                                    have eq: u = t := by ground;
+                                    rw(eq) in read;
+                                    Inl(⟨id, found_iff(g.vm, obj, key, id, s, t).mp(read), by ground⟩)
+                                },
+                            };
+                        cases(lookup(g.vm, obj, key).run(s), Refl())
+                    },
+                    λ h => match h {
+                        Inl(chosen) => {
+                            have ⟨id, found, eq⟩ := chosen;
+                            rw(eq);
+                            preferred(g, obj, id, s, t, found_iff(g.vm, obj, key, id, s, t).mpr(found))
+                        },
+                        Inr(other) => {
+                            have ⟨u, missing, choice⟩ := other;
+                            have step := missing_iff(g.vm, obj, key, s, u).mpr(missing);
+                            rw(fallback(g, obj, s, u, step));
+                            second_iff(g, obj, r, u, t).mpr(choice)
+                        },
+                    },
+                ⟩
+            },
+        }
+    }
+}

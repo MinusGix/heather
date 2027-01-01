@@ -1,0 +1,111 @@
+// The same VM serves both registration and cleanup. The interpreter
+// delegates promise creation, awaiting and error allocation. Only a
+// DirectDispose may throw before returning to the loop.
+import self::registration_add;
+import self::registration_wrap;
+import self::disposal_bounds;
+import self::disposal_laws;
+
+namespace Registration {
+    struct Runtime<S> {
+        context: Context<S>,
+        make: New(context.vm),
+        settle: Value → Eval<S, Value>,
+        barrier: S → S,
+        suppress: Disposal::Fields → S → (ℕ × S),
+    }
+
+    fn handler<S>(rt: Runtime<S>) → Disposal::Handler<Method, S> {
+        Disposal::Handler::mk(invoke(rt.context.vm, rt.make), rt.settle, rt.barrier, rt.suppress)
+    }
+
+    fn close<S>(rt: Runtime<S>, active: Active<S>, c: Disposal::Completion) → Disposal::Outcome<S> {
+        Disposal::execute(handler(rt), Disposal::dispose(active.stack, c), active.state)
+    }
+
+    fn wrapped(m: Method) → Bool {
+        match m {
+            DirectDispose(_) => false,
+            AdaptDispose(_) => true,
+        }
+    }
+
+    theorem reliable<S>(rt: Runtime<S>): Disposal::Reliable(handler(rt), wrapped) {
+        λ m v s h => match m {
+            DirectDispose(_) => false_elim(impossible_ft(h)),
+            AdaptDispose(f) =>
+                ⟨Object(rt.make(f.realm, s).fst.promise), always_returns(rt.context.vm, rt.make, f, v, s)⟩,
+        }
+    }
+
+    theorem awaits<S>(rt: Runtime<S>, s: Active<S>, c: Disposal::Completion):
+        let o := close(rt, s, c);
+        Disposal::async_count(wrapped, s.stack) ≤ o.awaits
+            ∧ o.awaits ≤ Disposal::eligible(s.stack)
+            ∧ Disposal::eligible(s.stack) ≤ o.awaits + o.failures
+    {
+        Disposal::await_bounds(handler(rt), wrapped, reliable(rt), s.stack, c, s.state)
+    }
+
+    // All captured calls are made, in reverse order. No read of the
+    // property is required in the state in which cleanup occurs.
+    theorem next_call<S>(
+        g: Context<S>, k: Disposal::Kind, obj: ℕ, xs: Stack, m: Method, s, t: S, c: Disposal::Completion,
+        pick: Selected(g, obj, k, Some(m), s, t),
+    ):
+        let active := add(g, k, Initializer(Object(obj))).run(Active::mk(xs, s)).snd;
+        Disposal::Calls(Disposal::dispose(active.stack, c), [(m, Object(obj)), ..Disposal::contacts(xs).rev()])
+    {
+        have pushed := captured(g, k, obj, xs, m, s, t, selected_iff(g, obj, k, Some(m), s, t).mpr(pick));
+        let ys := [Disposal::Registered(k, Some(obj), m)];
+        have calls := Disposal::all_called(xs ++ ys, c);
+        rw(Disposal::contacts_append, rev_append) in calls;
+        rw(pushed);
+        calls
+    }
+
+    theorem previous_calls<S>(
+        g: Context<S>, k: Disposal::Kind, input: Input(g.vm.has_call), s, t: Active<S>, e: Value,
+        failed: add(g, k, input).run(s) = (Err(e), t),
+    ): Disposal::Calls(Disposal::dispose(t.stack, Disposal::raised(e)), Disposal::contacts(s.stack).rev()) {
+        have same := unchanged(g, k, input, s.stack, t.stack, s.state, t.state, e, failed);
+        rw(same.left);
+        Disposal::all_called(s.stack, Disposal::raised(e))
+    }
+
+    theorem adapter_selected<S>(
+        g: Context<S>, obj, id: ℕ, s, u, t: S,
+        absent: Missing(g.vm, obj, g.keys.async_dispose, s, u),
+        sync: Found(g.vm, obj, g.keys.dispose, id, u, t),
+    ): Selected(g, obj, AsyncDispose, Some(AdaptDispose(adapter(g.rt, id))), s, t) {
+        Inr(⟨u, absent, Inr(⟨id, sync, Refl()⟩)⟩)
+    }
+
+    // Even amid earlier and later resources, a successful fallback
+    // registration forces at least one method-result await. The body
+    // and later initializers can leave arbitrary state at scope exit.
+    theorem fallback_waits<S>(
+        rt: Runtime<S>, obj, id: ℕ, before, later: Stack, s, u, t, exit: S, c: Disposal::Completion,
+        absent: Missing(rt.context.vm, obj, rt.context.keys.async_dispose, s, u),
+        sync: Found(rt.context.vm, obj, rt.context.keys.dispose, id, u, t),
+    ):
+        let a := add(rt.context, AsyncDispose, Initializer(Object(obj))).run(Active::mk(before, s));
+        a.fst = Ok(()) ∧ a.snd.state = t ∧ 1 ≤ close(rt, Active::mk(a.snd.stack ++ later, exit), c).awaits
+    {
+        let g := rt.context;
+        let m := AdaptDispose(adapter(g.rt, id));
+        have selection := adapter_selected(g, obj, id, s, u, t, absent, sync);
+        have found := selected_iff(g, obj, AsyncDispose, Some(m), s, t).mpr(selection);
+        have pushed := captured(g, AsyncDispose, obj, before, m, s, t, found);
+        rw(pushed);
+        let items := [Disposal::Registered(AsyncDispose, Some(obj), m)];
+        let active := Active::mk((before ++ items) ++ later, exit);
+        have lower: Disposal::async_count(wrapped, (before ++ items) ++ later) ≤ close(rt, active, c).awaits :=
+            awaits(rt, active, c).left;
+        rw(Disposal::count_append, Disposal::count_append) in lower;
+        have one: Disposal::async_count(wrapped, items) = 1 := Refl();
+        rw(one) in lower;
+        have must: 1 ≤ close(rt, active, c).awaits := by omega;
+        ⟨Refl(), Refl(), must⟩
+    }
+}

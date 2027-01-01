@@ -1,0 +1,124 @@
+// A successful lookup records a callable identity. Only null and
+// undefined allow a second read. That read uses the updated store.
+import self::registration;
+import self::call_laws;
+
+namespace Registration {
+    fn Found<S>(vm: Calls<S>, obj, key, id: ℕ, s, t: S) → Sort {
+        vm.ops.get(obj, SymbolKey(key), Object(obj)).run(s) = (Ok(Object(id)), t)
+            ∧ vm.has_call(id) = true
+    }
+
+    fn Missing<S>(vm: Calls<S>, obj, key: ℕ, s, t: S) → Sort {
+        let r := vm.ops.get(obj, SymbolKey(key), Object(obj)).run(s);
+        r = (Ok(Null), t) ∨ r = (Ok(Undefined), t)
+    }
+
+    fn lookup<S>(vm: Calls<S>, obj, key: ℕ) → Eval<S, Option<ℕ>> {
+        vm.get_method(Object(obj), SymbolKey(key))
+    }
+
+    theorem found_iff<S>(vm: Calls<S>, obj, key, id: ℕ, s, t: S):
+        lookup(vm, obj, key).run(s) = (Ok(Some(id)), t) ↔ Found(vm, obj, key, id, s, t)
+    {
+        ⟨λ h => vm.method_found(Object(obj), SymbolKey(key), id, s, t, h), λ h => {
+            have step := vm.method_result(Object(obj), SymbolKey(key), Object(id), s, t, h.left);
+            rw(Calls::resolve, h.right) in step;
+            step
+        }⟩
+    }
+
+    theorem empty_result<S>(
+        vm: Calls<S>, v: Value, s, t: S,
+        hit: vm.resolve(v, s) = (Ok(None), t),
+    ): (v = Null ∨ v = Undefined) ∧ s = t {
+        match v {
+            Null => ⟨Inl(Refl()), by ground(Calls::resolve)⟩,
+            Undefined => ⟨Inr(Refl()), by ground(Calls::resolve)⟩,
+            _ => by ground(Calls::resolve, PropertyOps::error),
+        }
+    }
+
+    theorem missing_iff<S>(vm: Calls<S>, obj, key: ℕ, s, t: S):
+        lookup(vm, obj, key).run(s) = (Ok(None), t) ↔ Missing(vm, obj, key, s, t)
+    {
+        ⟨
+            λ h => {
+                have cases: ∀ r: Result<Value, Value> × S, vm.ops.get(obj, SymbolKey(key), Object(obj)).run(s) = r
+                    → r = (Ok(Null), t) ∨ r = (Ok(Undefined), t) := λ r read => match r {
+                        (Err(e), u) => {
+                            have bad := vm.lookup_throws(Object(obj), SymbolKey(key), e, s, u, read);
+                            rw(lookup, bad) in h;
+                            by ground
+                        },
+                        (Ok(v), u) => {
+                            have step := vm.method_result(Object(obj), SymbolKey(key), v, s, u, read);
+                            have info := empty_result(vm, v, u, t, step.symm.trans(h));
+                            match info.left {
+                                Inl(n) => Inl(by rw(n, info.right)),
+                                Inr(n) => Inr(by rw(n, info.right)),
+                            }
+                        },
+                    };
+                cases(vm.ops.get(obj, SymbolKey(key), Object(obj)).run(s), Refl())
+            },
+            λ h => match h {
+                Inl(r) => vm.method_result(Object(obj), SymbolKey(key), Null, s, t, r),
+                Inr(r) => vm.method_result(Object(obj), SymbolKey(key), Undefined, s, t, r),
+            },
+        ⟩
+    }
+
+    fn Choice<S>(vm: Calls<S>, obj, key: ℕ, put: ℕ → Method, r: Option<Method>, s, t: S) → Sort {
+        (Missing(vm, obj, key, s, t) ∧ r = None)
+            ∨ ∃ id: ℕ, Found(vm, obj, key, id, s, t) ∧ r = Some(put(id))
+    }
+
+    theorem mapped<S>(
+        op: Eval<S, Option<ℕ>>, f: Option<ℕ> → Option<Method>, m: Option<ℕ>, s, t: S,
+        step: op.run(s) = (Ok(m), t),
+    ): op.map(f).run(s) = (Ok(f(m)), t) {
+        rw(Eval::map, Eval::bind, step);
+        Refl()
+    }
+
+    theorem choose_iff<S>(
+        vm: Calls<S>, obj, key: ℕ, f: Option<ℕ> → Option<Method>, put: ℕ → Method,
+        no: f(None) = None,
+        yes: ∀ id: ℕ, f(Some(id)) = Some(put(id)),
+        r: Option<Method>, s, t: S,
+    ): lookup(vm, obj, key).map(f).run(s) = (Ok(r), t) ↔ Choice(vm, obj, key, put, r, s, t) {
+        ⟨
+            λ h => {
+                have cases: ∀ a: Result<Option<ℕ>, Value> × S, lookup(vm, obj, key).run(s) = a
+                    → Choice(vm, obj, key, put, r, s, t) := λ a step => match a {
+                        (Err(e), u) => { rw(Eval::map, Eval::bind, step) in h; by ground },
+                        (Ok(None), u) => {
+                            rw(mapped(lookup(vm, obj, key), f, None, s, u, step), no) in h;
+                            have eq: u = t := by ground;
+                            rw(eq) in step;
+                            Inl(⟨missing_iff(vm, obj, key, s, t).mp(step), by ground⟩)
+                        },
+                        (Ok(Some(id)), u) => {
+                            rw(mapped(lookup(vm, obj, key), f, Some(id), s, u, step), yes(id)) in h;
+                            have eq: u = t := by ground;
+                            rw(eq) in step;
+                            Inr(⟨id, found_iff(vm, obj, key, id, s, t).mp(step), by ground⟩)
+                        },
+                    };
+                cases(lookup(vm, obj, key).run(s), Refl())
+            },
+            λ h => match h {
+                Inl(absent) => {
+                    have step := missing_iff(vm, obj, key, s, t).mpr(absent.left);
+                    by rw(mapped(lookup(vm, obj, key), f, None, s, t, step), no, absent.right)
+                },
+                Inr(found) => {
+                    have ⟨id, hit, eq⟩ := found;
+                    have step := found_iff(vm, obj, key, id, s, t).mpr(hit);
+                    by rw(mapped(lookup(vm, obj, key), f, Some(id), s, t, step), yes(id), eq)
+                },
+            },
+        ⟩
+    }
+}

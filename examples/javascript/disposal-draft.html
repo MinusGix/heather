@@ -104,3 +104,76 @@
         <h1>Properties of SuppressedError Instances</h1>
         <p>SuppressedError instances are ordinary objects that inherit properties from their SuppressedError prototype object and have an [[ErrorData]] internal slot whose value is *undefined*. The only specified use of [[ErrorData]] is to identify Error, AggregateError, SuppressedError, and _NativeError_ instances as Error objects within `Object.prototype.toString` and `Error.isError`.</p>
       </emu-clause>
+
+    <emu-clause id="sec-adddisposableresource" type="abstract operation" oldids="sec-createdisposableresource">
+      <h1>
+        AddDisposableResource (
+          _disposableResourceStack_: a List of DisposableResource Records,
+          _value_: an ECMAScript language value,
+          _kind_: ~sync-dispose~ or ~async-dispose~,
+          optional _method_: a function object,
+        ): either a normal completion containing ~unused~ or a throw completion
+      </h1>
+      <dl class="header">
+      </dl>
+      <emu-alg>
+        1. If _method_ is present, then
+          1. Assert: _value_ is *undefined*.
+          1. Let _resource_ be the DisposableResource Record { [[ResourceValue]]: *undefined*, [[Kind]]: _kind_, [[DisposeMethod]]: _method_ }.
+        1. Else if _value_ is either *undefined* or *null*, then
+          1. If _kind_ is ~sync-dispose~, return ~unused~.
+          1. NOTE: When _value_ is either *undefined* or *null* and _kind_ is ~async-dispose~, we record that the resource was evaluated to ensure we will still perform an Await when resources are later disposed.
+          1. Let _resource_ be the DisposableResource Record { [[ResourceValue]]: *undefined*, [[Kind]]: ~async-dispose~, [[DisposeMethod]]: *undefined* }.
+        1. Else,
+          1. Set _method_ to ? GetDisposeMethod(_value_, _kind_).
+          1. If _method_ is *undefined*, throw a *TypeError* exception.
+          1. Let _resource_ be the DisposableResource Record { [[ResourceValue]]: _value_, [[Kind]]: _kind_, [[DisposeMethod]]: _method_ }.
+        1. Append _resource_ to _disposableResourceStack_.
+        1. Return ~unused~.
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-getdisposemethod" type="abstract operation">
+      <h1>
+        GetDisposeMethod (
+          _value_: an ECMAScript language value,
+          _kind_: ~sync-dispose~ or ~async-dispose~,
+        ): either a normal completion containing either a function object or *undefined*, or a throw completion
+      </h1>
+      <dl class="header">
+      </dl>
+      <emu-alg>
+        1. If _value_ is not an Object, throw a *TypeError* exception.
+        1. If _kind_ is ~sync-dispose~, return ? GetMethod(_value_, %Symbol.dispose%).
+        1. Assert: _kind_ is ~async-dispose~.
+        1. Let _asyncMethod_ be ? GetMethod(_value_, %Symbol.asyncDispose%).
+        1. If _asyncMethod_ is not *undefined*, return _asyncMethod_.
+        1. Let _syncMethod_ be ? GetMethod(_value_, %Symbol.dispose%).
+        1. If _syncMethod_ is *undefined*, return *undefined*.
+        1. Let _closure_ be a new Abstract Closure with no parameters that captures _syncMethod_ and performs the following steps when called:
+          1. Let _obj_ be the *this* value.
+          1. Let _promiseCapability_ be ! NewPromiseCapability(%Promise%).
+          1. Let _result_ be Completion(Call(_syncMethod_, _obj_)).
+          1. IfAbruptRejectPromise(_result_, _promiseCapability_).
+          1. Perform ! Call(_promiseCapability_.[[Resolve]], *undefined*, « *undefined* »).
+          1. Return _promiseCapability_.[[Promise]].
+        1. NOTE: This function is not observable to user code. It is used to ensure that a Promise returned from a synchronous `%Symbol.dispose%` method will not be awaited and that a synchronous exception will be translated to a rejected Promise.
+        1. Return CreateBuiltinFunction(_closure_, 0, *""*, « »).
+      </emu-alg>
+    </emu-clause>
+
+        <emu-clause id="sec-ifabruptrejectpromise" aoid="IfAbruptRejectPromise">
+          <h1>IfAbruptRejectPromise ( _value_, _capability_ )</h1>
+          <p>IfAbruptRejectPromise is a shorthand for a sequence of algorithm steps that use a PromiseCapability Record. An algorithm step of the form:</p>
+          <emu-alg>
+            1. IfAbruptRejectPromise(_value_, _capability_).
+          </emu-alg>
+          <p>means the same thing as:</p>
+          <emu-alg>
+            1. Assert: _value_ is a Completion Record.
+            1. If _value_ is an abrupt completion, then
+              1. Perform ? Call(_capability_.[[Reject]], *undefined*, « _value_.[[Value]] »).
+              1. Return _capability_.[[Promise]].
+            1. Set _value_ to ! _value_.
+          </emu-alg>
+        </emu-clause>

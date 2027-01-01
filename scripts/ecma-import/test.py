@@ -95,6 +95,8 @@ import typed_key_tree
 import descriptor_editions
 import disposal
 import disposal_tree
+import registration
+import registration_tree
 import resource_tests
 import descriptor_tree
 import display_tree
@@ -9672,6 +9674,105 @@ class ResourceTest262Tests(unittest.TestCase):
                 check(ok + imported, -1)
 
 
+class RegistrationTests(unittest.TestCase):
+    def test_regeneration_and_shorthand_bindings(self):
+        text = disposal.snapshot()
+        plan = registration.plan(text)
+        self.assertEqual(plan, registration.Selection("dispose", "async_dispose", "dispose", 0))
+        self.assertEqual(registration.render(plan), registration.OUTPUT.read_text())
+        renamed = text
+        for name in ("disposableResourceStack", "kind", "method", "resource", "value", "asyncMethod",
+                     "syncMethod", "obj", "closure", "promiseCapability", "capability", "result"):
+            renamed = renamed.replace(f"_{name}_", f"_{name}2_")
+        self.assertEqual(registration.plan(renamed), plan)
+        rules = registration.rules(text)
+        self.assertEqual([len(rule.steps) for rule in rules], [13, 16, 5])
+        lines = text.splitlines()
+        for rule in rules:
+            for i, step in enumerate(rule.steps):
+                self.assertEqual(lines[rule.line(i) - 1].strip(), step.strip())
+
+    def test_reject_bad_resource_or_promise_steps(self):
+        text = disposal.snapshot()
+        for old, wrong in (
+            ("optional _method_", "_method_"),
+            ("Assert: _value_ is *undefined*.", "Assert: _value_ is *null*."),
+            ("[[ResourceValue]]: *undefined*", "[[ResourceValue]]: _value_"),
+            ("[[Kind]]: ~async-dispose~", "[[Kind]]: ~sync-dispose~"),
+            ("return ~unused~.", "return *undefined*."),
+            ("? GetDisposeMethod(_value_, _kind_)", "! GetDisposeMethod(_value_, _kind_)"),
+            ("If _method_ is *undefined*, throw", "If _method_ is not *undefined*, throw"),
+            ("Append _resource_ to", "Append _value_ to"),
+            ("If _value_ is not an Object", "If _value_ is an Object"),
+            ("%Symbol.asyncDispose%", "%Symbol.iterator%"),
+            ("? GetMethod(_value_", "! GetMethod(_value_"),
+            ("return _asyncMethod_.", "return _value_."),
+            ("captures _syncMethod_", "captures _asyncMethod_"),
+            ("! NewPromiseCapability(%Promise%)", "! NewPromiseCapability(_value_)"),
+            ("Completion(Call(_syncMethod_, _obj_))", "Completion(Call(_syncMethod_, _value_))"),
+            ("IfAbruptRejectPromise(_result_", "IfAbruptRejectPromise(_value_"),
+            ("« *undefined* »", "« _result_ »"),
+            ('0, *""*, « »', '0, *"name"*, « »'),
+            ("IfAbruptRejectPromise(_value_, _capability_)", "IfAbruptRejectPromise(_capability_, _value_)"),
+            ("Perform ? Call(_capability_.[[Reject]]", "Perform ! Call(_capability_.[[Reject]]"),
+            ("« _value_.[[Value]] »", "« _value_ »"),
+            ("Return _capability_.[[Promise]].", "Return _value_."),
+            ("Set _value_ to ! _value_.", "Set _value_ to ? _value_."),
+        ):
+            with self.subTest(old=old):
+                self.assertIn(old, text)
+                with self.assertRaises(ValueError):
+                    registration.plan(text.replace(old, wrong))
+
+    def test_lookup_keys_and_builtin_length_drive_translation(self):
+        text = disposal.snapshot()
+        plan = registration.plan(text)
+        for prefix, name, before, after in (
+            ("return ? GetMethod", "sync", "dispose", "asyncDispose"),
+            ("_asyncMethod_ be ? GetMethod", "first", "asyncDispose", "dispose"),
+            ("_syncMethod_ be ? GetMethod", "fallback", "dispose", "asyncDispose"),
+        ):
+            start = prefix + "(_value_, %Symbol."
+            changed = registration.plan(text.replace(start + before, start + after))
+            self.assertEqual(changed, replace(plan, **{name: registration.SYMBOLS[after]}))
+            self.assertNotEqual(registration.render(changed), registration.render(plan))
+        changed = registration.plan(text.replace("CreateBuiltinFunction(_closure_, 0", "CreateBuiltinFunction(_closure_, 1"))
+        self.assertIn("Arg::anonymous(rt, id, 1)", registration.render(changed))
+        self.assertIn("Arity(1)", registration.render(changed))
+
+    def test_independent_registration_equations(self):
+        keys = {"absent": "TypeError", "primitive": "TypeError", "sync": "dispose",
+                "first": "async_dispose", "fallback": "dispose", "arity": 0}
+
+        def fill(p):
+            if isinstance(p, tree_patterns.Choice):
+                return next(part for part, value in p.cases if value == keys[p.label])
+            if isinstance(p, dict):
+                return {k: fill(v) for k, v in p.items()}
+            if isinstance(p, list):
+                return list(map(fill, p))
+            return p
+
+        z = registration_tree
+        algos = [{"head": head, "body": fill(body())}
+                 for head, body in ((z.ADD, z.add), (z.GET, z.get), (z.REJECT, z.reject))]
+        self.assertEqual(z.project(*algos), keys)
+        proof = z.equations(*algos)
+        self.assertIn("cap.reject", proof)
+        data = json.dumps(algos)
+        for old, new in (("Optional", "Normal"), ("DisposableResource Record", "Property Descriptor"),
+                         ("AppendStep", "PrependStep"), ("ThisLiteral", "NullLiteral"),
+                         ('"captured": [', '"captured": [{}, '), ('"n": 0', '"n": false'),
+                         ("IfAbruptRejectPromise", "IfAbruptCloseIterator"), ("Reject", "Resolve"),
+                         ('"check": true', '"check": false')):
+            with self.subTest(old=old):
+                self.assertIn(old, data)
+                with self.assertRaises(ValueError):
+                    z.equations(*json.loads(data.replace(old, new, 1)))
+        other = data.replace('"sym": "asyncDispose"', '"sym": "dispose"')
+        self.assertNotIn("c.keys.async_dispose", z.equations(*json.loads(other)))
+
+
 class DisposalTests(unittest.TestCase):
     def test_pinned_disposal_and_local_names(self):
         text = disposal.snapshot()
@@ -13868,6 +13969,22 @@ class Check(unittest.TestCase):
         ):
             with self.subTest(old=old, changed=changed):
                 self.reject_mutation(DIRECTORY / "suppressed_ops.hthr", old, changed, f"suppressed_{law}.hthr")
+
+    def test_registration_proofs_require_lookup_capture_and_error_order(self):
+        for old, wrong, proof in (
+            ("g.keys.dispose)).map(direct)", "g.keys.async_dispose)).map(direct)", "select"),
+            ("g.keys.async_dispose));", "g.keys.dispose));", "select"),
+            ("g.keys.dispose)).map(adapted", "g.keys.async_dispose)).map(adapted", "select"),
+            ("object_id(v), m", "None, m", "add"),
+            ("Some(EmptyAsync)", "None", "add"),
+            ("s.stack ++ [x]", "[x, ..s.stack]", "add"),
+            ("Err(e), Active::mk(s.stack, u)", "Err(e), Active::mk([], u)", "add"),
+            ("Object(f.code), obj, None", "Object(f.code), Undefined, None", "wrap"),
+            ("make(f.realm, s)", "make(0, s)", "wrap"),
+            ("Object(cap.reject)", "Object(cap.resolve)", "wrap"),
+        ):
+            with self.subTest(old=old):
+                self.reject_mutation(registration.OUTPUT, old, wrong, f"registration_{proof}.hthr")
 
     def test_disposal_laws_reject_changed_calls_flags_and_errors(self):
         for old, wrong, proof in (

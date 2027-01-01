@@ -1,0 +1,110 @@
+// Translated from tc39/ecma262@db75a09a00ea648ad4e66657162e7b43f21922f8, spec.html.
+// © Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/disposal.py --write.
+import self::registration_inputs;
+
+namespace Registration {
+    // IfAbruptRejectPromise
+    fn if_abrupt<S>(
+        vm: Calls<S>,
+        cap: Capability<S>(vm),
+        r: Result<Value, Value>,
+        next: Value → Eval<S, Value>,
+    ) → Eval<S, Value> {
+        match r {
+            Err(e) => {
+                let _ <- vm.call(Object(cap.reject), Undefined, Some([e]));
+                Eval::pure(Object(cap.promise))
+            },
+            Ok(x) => next(x),
+        }
+    }
+
+    // GetDisposeMethod step 8. The wrapper does not adopt the result.
+    fn wrap<S>(vm: Calls<S>, make: New(vm), f: Builtin::Product<ℕ>, obj: Value) → Eval<S, Value> {
+        Eval::mk(λ s => {
+            let (cap, t) := make(f.realm, s);
+            let (r, u) := vm.call(Object(f.code), obj, None).run(t);
+            if_abrupt(vm, cap, r, λ _ => {
+                let _ <- perform(vm.call(Object(cap.resolve), Undefined, Some([Undefined])), cap.resolves);
+                Eval::pure(Object(cap.promise))
+            }).run(u)
+        })
+    }
+
+    // GetDisposeMethod step 10. Reduce the private construction
+    // to its product, with CreateBuiltinFunction checked at every use.
+    fn adapter(rt: Builtin::Runtime, id: ℕ) → Builtin::Product<ℕ> { Arg::anonymous(rt, id, 0) }
+
+    theorem creates(rt: Builtin::Runtime, id: ℕ):
+        Builtin::create(rt, Builtin::Request::mk(Builtin::Behaviour::mk(id, false), Arity(0),
+            PublicName(StringKey(JSString::units([]))), [], Builtin::defaults)) = Some(adapter(rt, id))
+    {
+        Refl()
+    }
+
+    fn direct(m: Option<ℕ>) → Option<Method> {
+        match m {
+            Some(id) => Some(DirectDispose(id)),
+            None => None,
+        }
+    }
+
+    fn adapted(rt: Builtin::Runtime, m: Option<ℕ>) → Option<Method> {
+        match m {
+            Some(id) => Some(AdaptDispose(adapter(rt, id))),
+            None => None,
+        }
+    }
+
+    // GetDisposeMethod
+    fn get<S>(g: Context<S>, v: Value, kind: Disposal::Kind) → Eval<S, Option<Method>> {
+        match v {
+            Object(_) => match kind {
+                SyncDispose => g.vm.get_method(v, SymbolKey(g.keys.dispose)).map(direct),
+                AsyncDispose => {
+                    let m <- g.vm.get_method(v, SymbolKey(g.keys.async_dispose));
+                    match m {
+                        Some(id) => Eval::pure(Some(DirectDispose(id))),
+                        None => g.vm.get_method(v, SymbolKey(g.keys.dispose)).map(adapted(g.rt)),
+                    }
+                },
+            },
+            _ => g.vm.ops.error(TypeError),
+        }
+    }
+
+    // AddDisposableResource steps 1 to 3
+    fn prepare<S>(
+        g: Context<S>,
+        kind: Disposal::Kind,
+        input: Input(g.vm.has_call),
+    ) → Eval<S, Option<Disposal::Resource<Method>>> {
+        match input {
+            Supplied(id, _) => Eval::pure(Some(Registered(kind, None, DirectDispose(id)))),
+            Initializer(v) => if v == Undefined || v == Null {
+                match kind {
+                    SyncDispose => Eval::pure(None),
+                    AsyncDispose => Eval::pure(Some(EmptyAsync)),
+                }
+            } else {
+                let method <- get(g, v, kind);
+                match method {
+                    None => g.vm.ops.error(TypeError),
+                    Some(m) => Eval::pure(Some(Registered(kind, object_id(v), m))),
+                }
+            },
+        }
+    }
+
+    // AddDisposableResource steps 4 and 5
+    fn add<S>(g: Context<S>, kind: Disposal::Kind, input: Input(g.vm.has_call)) → Eval<Active<S>, Unit> {
+        Eval::mk(λ s => {
+            let (r, u) := prepare(g, kind, input).run(s.state);
+            match r {
+                Err(e) => (Err(e), Active::mk(s.stack, u)),
+                Ok(None) => (Ok(()), Active::mk(s.stack, u)),
+                Ok(Some(x)) => (Ok(()), Active::mk(s.stack ++ [x], u)),
+            }
+        })
+    }
+}

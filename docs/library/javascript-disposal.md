@@ -40,13 +40,117 @@ Removing either `using a` or `await using c` makes the two Node versions
 call the throwing method once. Replacing `null` with `undefined` keeps
 the discrepancy. The same getter runs only once in every case.
 
+## How does a method get onto the stack?
+
+```js
+async function viaSync() {
+  const trace = []
+  const resource = {
+    get [Symbol.asyncDispose]() { trace.push("first"); return null },
+    get [Symbol.dispose]() {
+      trace.push("second")
+      return function () {
+        trace.push(this === resource ? "called" : "wrong receiver")
+        return { get then() { trace.push("then") } }
+      }
+    }
+  }
+  {
+    await using x = resource
+    Object.defineProperty(resource, Symbol.dispose, { value: undefined })
+    trace.push("body")
+  }
+  return trace
+}
+viaSync().then(console.log) // ["first", "second", "body", "called"]
+```
+
+There is no later lookup of `Symbol.dispose`. Even the `then` getter
+on the returned object stays untouched. The two observations have
+different explanations.
+
+### Lookup and capture
+
+[`AddDisposableResource`](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L7261-L7287)
+accepts either an initializer or a supplied method. A typed supplied
+method carries a proof of callability and gets `undefined` as its receiver.
+An initializer goes through these cases.
+
+| Input | `using` | `await using` |
+| --- | --- | --- |
+| `null` or `undefined` | No entry | Entry without a method |
+| Other primitive | TypeError | TypeError |
+| Object | Read `Symbol.dispose` | Read `Symbol.asyncDispose` first |
+
+The [generated lookup](../../examples/javascript/registration.hthr) uses
+the existing `GetMethod` translation. It reads the property with the
+initial object as the receiver. Only `null` or `undefined` permit
+falling back to `Symbol.dispose`. If the first getter mutates the object,
+the second read sees that change. A throwing getter propagates its error.
+A non-callable value such as `false` gives a TypeError. If no method is
+found after all eligible reads, registration throws a TypeError.
+
+[`registered_iff`](../../examples/javascript/registration_add.hthr)
+characterizes successful registration on an object. An old stack
+becomes the old stack followed by one record with **that object**
+and the method selected by the [property reads](../../examples/javascript/registration_select.hthr).
+The converse constructs a successful execution from those reads.
+The theorem includes the final state. [`next_call` and `previous_calls`](../../examples/javascript/registration_run.hthr)
+link the result to the loop. On failure all earlier entries remain.
+On success the new record will be called first if the scope ends there.
+The proofs place no restriction on subsequent edits to the object.
+
+### What the fallback awaits
+
+The `then` getter stays untouched because
+[`GetDisposeMethod`](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L7289-L7316)
+creates a private adapter using `CreateBuiltinFunction`. Heather proves
+that the product has the captured method, an empty name, length zero
+and the current realm. On invocation it obtains a promise capability
+in that realm. It calls the **captured** function with the original
+receiver and no arguments.
+
+| Result of that call | Action taken by the adapter |
+| --- | --- |
+| Returns any value | Call the resolve function with `undefined` |
+| Throws `e` | Call the reject function with `e` |
+
+[`resolved`, `rejected` and `ignored_result`](../../examples/javascript/registration_wrap.hthr)
+establish the actual calls, including their effects, through the translated
+`Call` and the [`IfAbruptRejectPromise` expansion](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L50484-L50498).
+The wrapper returns the capability's promise in both cases.
+The [runtime interface](../../examples/javascript/registration_inputs.hthr)
+requires proofs that the intrinsic resolve and reject calls complete
+normally. The caller provides the capability and promise settlement.
+This leaves the promise job queue outside the theorem.
+
+[`fallback_waits`](../../examples/javascript/registration_run.hthr)
+starts with the two property reads. It proves at least one method-result
+await even with arbitrary earlier and later entries and a changed
+store at scope exit. More generally, consider a terminating execution.
+Let *A* count async entries with a method, *F* the ones using a fallback,
+*W* the awaits on method results and *E* the total cleanup failures.
+The [bounds](../../examples/javascript/disposal_bounds.hthr) give
+
+> *F* ≤ *W* ≤ *A* ≤ *W* + *E*
+
+Every skipped method-result await costs at least one failure.
+If every async method is a fallback, *W* is exactly *A*, even if all
+of them throw. The separate waits on `undefined` for nullish entries
+do not contribute to *W*.
+
+```sh
+scripts/capped target/release/heather check --root examples/javascript examples/javascript/registration_run.hthr
+```
+
 ## A stack in registration order
 
 [`DisposeResources`](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L7318-L7362)
 is from the draft. The [excerpt](../../examples/javascript/disposal-draft.html)
 includes the resource record table and the definition of a
-`SuppressedError` instance. It has separate pins for the full document
-and the selected bytes. This operation is outside the 2026 release count.
+`SuppressedError` instance. It also includes both registration operations
+and the promise shorthand, with separate pins for the full document
+and the selected bytes. These rules are outside the 2026 release count.
 
 ```sh
 scripts/ecma-import/disposal.py --show
@@ -125,8 +229,8 @@ a store through calls, awaits and construction of the new error.
 every terminating interpretation gives a path counted by these laws.
 The [interaction tree](../../examples/javascript/disposal_inputs.hthr)
 also lets a caller pause at any request. This is a model of the loop.
-The caller still supplies the registrations, the behavior of user code,
-and promise settlement. The [ordinary heap](#how-the-wrappers-are-built)
+[Registration](#lookup-and-capture) supplies the records. A caller
+provides initializer values, the behavior of user code and promise settlement. The [ordinary heap](#how-the-wrappers-are-built)
 provides a concrete implementation of suppression.
 
 ## Independent extraction
@@ -142,8 +246,12 @@ scripts/ecma-import/disposal_tree.py "$ESMETA_HOME/logs/extract" --replay
 ```
 
 The [second reader](../../scripts/ecma-import/disposal_tree.py) checks
-the revision, signature, source steps and every field of the extracted
-JSON tree. It projects both property names and each flag independently.
+the revision, signatures, source steps and every field of the extracted
+JSON trees. It projects both property names and each flag independently.
+The [registration projection](../../scripts/ecma-import/registration_tree.py)
+checks the two symbol lookups, the closure capture, its arity and each
+argument to the resolve and reject functions. Together the readers track
+67 steps across the loop, both registration operations and the shorthand.
 Heather checks its equations for entry, iteration, completion, method
 calls, awaiting, and replacement or suppression of a throw. Both
 readers share the resource and interaction types. The second reader

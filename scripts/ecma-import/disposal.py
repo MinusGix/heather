@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Translate the pinned draft's resource disposal loop, including both kinds of await."""
+"""Translate registration, method selection and resource disposal at the draft pin."""
 import argparse
 from dataclasses import dataclass
 from pathlib import Path
@@ -7,6 +7,7 @@ import re
 import sys
 
 import draft
+import registration
 from references import Reader
 from source import DIRECTORY, PARAMETER, clauses, numbered, read_algorithms, rows
 from structured import require
@@ -22,13 +23,13 @@ HEADERS = {
 }
 SNAPSHOT = DIRECTORY / "disposal-draft.html"
 PINS = {SNAPSHOT: (draft.REVISION, draft.SPEC_SHA256,
-                   "24acdf761ae0a25b8ba82d1ff81e5d12e9fe3a8d137c7c5b652db4a587f24446")}
+                   "69d7a46b3545ea04254ac733e9325b755ac5287495a962647503994d45502aaa")}
 OUTPUT = DIRECTORY / "disposal.hthr"
 
 
 def excerpt(text, revision):
     notice = f"<!-- Excerpts from tc39/ecma262@{revision}, spec.html. © Ecma International. See LICENSE-ECMA. -->"
-    ids = (RECORD, *HEADERS, INSTANCE)
+    ids = (RECORD, *HEADERS, INSTANCE, *registration.IDS)
     parts = clauses(text, ids)
     return "\n\n".join([notice, *(parts[k] for k in ids)]) + "\n"
 
@@ -189,20 +190,26 @@ namespace Disposal {{
 """
 
 
-def show(text, code):
+def locations(rule, path, code, namespace, default, targets):
+    lines = code.splitlines()
+    print(f"{rule.name} from tc39/ecma262@{draft.REVISION}")
+    for i, (address, step) in enumerate(numbered(rule)):
+        name = next((fn for prefix, fn in targets.items() if address[:len(prefix)] == prefix), default)
+        line, = [n for n, s in enumerate(lines, 1) if re.match(rf"    fn {name}\b", s)]
+        print(f"{SNAPSHOT.name}:{rule.line(i)}  {'.'.join(map(str, address))}  {step.strip()[3:]}")
+        print(f"  {path.name}:{line}  {namespace}::{name}")
+
+
+def show(text, code, addition):
     rule, = read_algorithms(text, headers=HEADERS, productions={})
-    targets = {
+    locations(rule, OUTPUT, code, "Disposal", "dispose", {
         (4, 5, 3, 1, 4): "fields", (4, 5, 3, 1, 5): "fields",
         (4, 5, 3): "save", (4, 5): "invoke", (4,): "step", (5,): "finish", (7,): "finish",
-    }
-    lines = code.splitlines()
-    print(f"DisposeResources from tc39/ecma262@{draft.REVISION}")
-    for i, (path, step) in enumerate(numbered(rule)):
-        name = next((fn for prefix, fn in targets.items() if path[:len(prefix)] == prefix), "dispose")
-        line, = [n for n, s in enumerate(lines, 1) if re.match(rf"    fn {name}\b", s)]
-        address = ".".join(map(str, path))
-        print(f"{SNAPSHOT.name}:{rule.line(i)}  {address}  {step.strip()[3:]}")
-        print(f"  {OUTPUT.name}:{line}  Disposal::{name}")
+    })
+    add, get, reject = registration.rules(text)
+    locations(add, registration.OUTPUT, addition, "Registration", "prepare", {(4,): "add", (5,): "add"})
+    locations(get, registration.OUTPUT, addition, "Registration", "get", {(8,): "wrap", (10,): "adapter"})
+    locations(reject, registration.OUTPUT, addition, "Registration", "if_abrupt", {})
 
 
 def main():
@@ -213,15 +220,16 @@ def main():
     args = parser.parse_args()
     text = snapshot(args.draft.read_bytes() if args.draft else None)
     code = render(plan(text))
-    for path, contents in ((SNAPSHOT, text), (OUTPUT, code)):
+    addition = registration.render(registration.plan(text))
+    for path, contents in ((SNAPSHOT, text), (OUTPUT, code), (registration.OUTPUT, addition)):
         if args.write:
             path.write_text(contents, encoding="utf-8")
         else:
             require(path.read_bytes() == contents.encode(), f"{path.name} is stale, review and regenerate with --write")
     if args.show:
-        show(text, code)
+        show(text, code, addition)
     else:
-        print(f"Checked DisposeResources and the resource and error records at {draft.REVISION}.")
+        print(f"Checked registration, the promise shorthand, DisposeResources and the record shapes at {draft.REVISION}.")
 
 
 if __name__ == "__main__":

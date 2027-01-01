@@ -1819,7 +1819,9 @@ empty binding map and outer handle, plus an empty `[[DisposableResourceStack]]`.
 The proof works for every element type. The separate [disposal loop](javascript-disposal.md)
 checks the draft's record table and all 33 steps of `DisposeResources`.
 It proves reverse call order and [when an await is required](javascript-disposal.md#a-throw-before-await).
-This translation starts with a stack of registered resources.
+[Registration](javascript-disposal.md#how-does-a-method-get-onto-the-stack)
+connects the stack to `GetMethod`. A fallback to a synchronous method
+always contributes a method-result await, even when that method throws.
 [Reading the final heap](javascript-disposal.md#which-order-do-the-errors-come-back-in)
 recovers the errors of a sequence of throwing callbacks in registration
 order, even though the callbacks ran in reverse. The
@@ -2941,8 +2943,8 @@ its split environments and the arguments object. Connect the
 outer `[[Call]]` to the saved context. The [generator compiler](javascript-iterators.md#compiling-a-yielding-finally)
 connects the translated `try` rule to a yielding cleanup. Translate the
 child statements and implement catch binding and restoration. Connect
-the [draft disposal loop](javascript-disposal.md) to block evaluation
-and the registration of resources. Extend this to a
+the [registration and disposal rules](javascript-disposal.md) to block
+and module evaluation. Extend this to a
 callback that can itself diverge and relate the result to a small-step
 semantics for nested JavaScript calls.
 

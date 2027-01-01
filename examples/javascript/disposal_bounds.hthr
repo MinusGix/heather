@@ -1,0 +1,194 @@
+// Count only Await(method result). A synchronous throw from an async
+// disposer can skip this await. A method known to return normally
+// contributes one for every registration, even if the await rejects.
+import self::disposal_timing;
+
+namespace Disposal {
+    fn async_count<M>(test: M → Bool, items: List<Resource<M>>) → ℕ {
+        match items {
+            [] => 0,
+            [Registered(AsyncDispose, _, m), .._] with (n) => n + (if test(m) { 1 } else { 0 }),
+            [_, .._] with (n) => n,
+        }
+    }
+
+    fn eligible<M>(items: List<Resource<M>>) → ℕ { async_count(λ _ => true, items) }
+
+    fn Reliable<M, S>(h: Handler<M, S>, test: M → Bool) → Sort {
+        ∀ m: M, ∀ v: Value, ∀ s: S, test(m) = true → ∃ x: Value, h.call(m, v).run(s).fst = Ok(x)
+    }
+
+    fn Bounds(lo, hi, awaited, failed: ℕ) → Sort {
+        lo ≤ awaited ∧ awaited ≤ hi ∧ hi ≤ awaited + failed
+    }
+
+    fn Bounded<M, S>(h: Handler<M, S>, p: Program<M>, lo, hi: ℕ) → Sort {
+        ∀ s: S, Bounds(lo, hi, execute(h, p, s).awaits, execute(h, p, s).failures)
+    }
+
+    theorem saved_bounds<M, S>(
+        h: Handler<M, S>, rest: Rest<M>, lo, hi: ℕ, p: Progress, r: Result<Value, Value>,
+        ih: ∀ q: Progress, Bounded(h, rest(q), lo, hi),
+    ): Bounded(h, save(rest, p, r), lo, hi) {
+        match r {
+            Ok(_) => ih(p),
+            Err(e) => {
+                rw(save);
+                match p.output.effect {
+                    Throwing(y) => λ s => {
+                        let a := h.suppress(fields(e, y), s);
+                        ih(p with { output = raised(Object(a.fst)) }, a.snd)
+                    },
+                    _ => ih(p with { output = raised(e) }),
+                }
+            },
+        }
+    }
+
+    theorem extra_failures(lo, hi, a, f, n: ℕ, old: Bounds(lo, hi, a, f)): Bounds(lo, hi, a, f + n) {
+        have room := old.right.right;
+        ⟨old.left, old.right.left, by omega⟩
+    }
+
+    theorem skipped(lo, hi, a, f: ℕ, old: Bounds(lo, hi, a, f)): Bounds(lo + 0, hi + 1, a, f + 1) {
+        have smaller := old.right.left;
+        have room := old.right.right;
+        have lower := old.left;
+        ⟨by omega, by omega, by omega⟩
+    }
+
+    theorem awaited_result(lo, hi, a, f, n: ℕ, reliable: Bool, old: Bounds(lo, hi, a, f)):
+        Bounds(lo + (if reliable { 1 } else { 0 }), hi + 1, Succ(a), (f + n) + 0)
+    {
+        have larger := old.left;
+        have smaller := old.right.left;
+        have room := old.right.right;
+        ⟨
+            match reliable {
+                _ => by omega,
+            },
+            by omega,
+            by omega,
+        ⟩
+    }
+
+    theorem sync_bounds<M, S>(
+        h: Handler<M, S>, rest: Rest<M>, lo, hi: ℕ, p: Progress, m: M, obj: Option<ℕ>,
+        ih: ∀ q: Progress, Bounded(h, rest(q), lo, hi),
+    ): Bounded(h, invoke(rest, p, SyncDispose, m, obj), lo, hi) {
+        λ s => {
+            have prove: ∀ a: Result<Value, Value> × S, h.call(m, receiver(obj)).run(s) = a
+                → Bounds(lo, hi, execute(h, invoke(rest, p, SyncDispose, m, obj), s).awaits,
+                    execute(h, invoke(rest, p, SyncDispose, m, obj), s).failures) := λ a hit => {
+                    rw(invoke, call_step(h, s, a.snd, m, receiver(obj), _, a.fst, hit));
+                    have old := saved_bounds(h, rest, lo, hi, p, a.fst, ih, a.snd);
+                    have counted := extra_failures(lo, hi, _, _, failure(a.fst), old);
+                    match a.fst generalizing (counted) {
+                        _ => counted,
+                    }
+                };
+            prove(h.call(m, receiver(obj)).run(s), Refl())
+        }
+    }
+
+    theorem async_bounds<M, S>(
+        h: Handler<M, S>, test: M → Bool,
+        safe: Reliable(h, test),
+        rest: Rest<M>, lo, hi: ℕ, p: Progress, m: M, obj: Option<ℕ>,
+        ih: ∀ q: Progress, Bounded(h, rest(q), lo, hi),
+    ): Bounded(h, invoke(rest, p, AsyncDispose, m, obj), lo + (if test(m) { 1 } else { 0 }), hi + 1) {
+        λ s => {
+            have prove: ∀ a: Result<Value, Value> × S, h.call(m, receiver(obj)).run(s) = a
+                → Bounds(lo + (if test(m) { 1 } else { 0 }), hi + 1, execute(h, invoke(rest, p, AsyncDispose, m, obj), s).awaits,
+                    execute(h, invoke(rest, p, AsyncDispose, m, obj), s).failures) :=
+                λ a hit => match a {
+                    (Err(e), u) => {
+                        have no: test(m) = false := if yes: test(m) {
+                            have ⟨x, ok⟩ := safe(m, receiver(obj), s, yes);
+                            rw(hit) in ok;
+                            by ground
+                        } else {
+                            by ground
+                        };
+                        have old := saved_bounds(h, rest, lo, hi, p, Err(e), ih, u);
+                        rw(no, invoke, call_step(h, s, u, m, receiver(obj), _, Err(e), hit));
+                        skipped(lo, hi, _, _, old)
+                    },
+                    (Ok(v), u) => {
+                        let b := h.settle(v).run(u);
+                        have old := saved_bounds(h, rest, lo, hi, p with { awaited = true }, b.fst, ih, b.snd);
+                        rw(invoke, call_step(h, s, u, m, receiver(obj), _, Ok(v), hit));
+                        rw(await_step(h, u, b.snd, v, _, b.fst, Refl()));
+                        awaited_result(lo, hi, _, _, failure(b.fst), test(m), old)
+                    },
+                };
+            prove(h.call(m, receiver(obj)).run(s), Refl())
+        }
+    }
+
+    theorem walk_bounds<M, S>(h: Handler<M, S>, test: M → Bool, safe: Reliable(h, test), items: List<Resource<M>>):
+        ∀ p: Progress, Bounded(h, walk(items, p), async_count(test, items), eligible(items))
+    {
+        match items {
+            [] => λ p => {
+                rw(walk, finish);
+                match p.needs && ! p.awaited {
+                    _ => λ _ => ⟨by decide, by decide, by decide⟩,
+                }
+            },
+            [x, ..xs] with (ih) => λ p => match x {
+                EmptyAsync => ih(p with { needs = true }),
+                Registered(AsyncDispose, obj, m) =>
+                    async_bounds(h, test, safe, walk(xs), async_count(test, xs), eligible(xs), p, m, obj, ih),
+                Registered(SyncDispose, obj, m) => {
+                    rw(walk, step);
+                    match p.needs && ! p.awaited {
+                        false => sync_bounds(h, walk(xs), async_count(test, xs), eligible(xs), p, m, obj, ih),
+                        true => λ s => sync_bounds(h, walk(xs), async_count(test, xs), eligible(xs),
+                            p with { needs = false }, m, obj, ih, h.barrier(s)),
+                    }
+                },
+            },
+        }
+    }
+
+    theorem count_append<M>(test: M → Bool, xs, ys: List<Resource<M>>):
+        async_count(test, xs ++ ys) = async_count(test, xs) + async_count(test, ys)
+    {
+        match xs {
+            [] => by ground(async_count),
+            [x, ..xs] with (ih) => match x {
+                EmptyAsync => ih,
+                Registered(SyncDispose, _, _) => ih,
+                Registered(AsyncDispose, _, m) => { rw(List::append, async_count, async_count, ih); by omega },
+            },
+        }
+    }
+
+    theorem count_reverse<M>(test: M → Bool, xs: List<Resource<M>>):
+        async_count(test, xs.rev()) = async_count(test, xs)
+    {
+        match xs {
+            [] => Refl(),
+            [x, ..xs] with (ih) => {
+                rw(List::rev, count_append, ih);
+                match x {
+                    EmptyAsync => by ground(async_count),
+                    Registered(kind, _, _) => match kind {
+                        _ => by ground(async_count),
+                    },
+                }
+            },
+        }
+    }
+
+    theorem await_bounds<M, S>(
+        h: Handler<M, S>, test: M → Bool,
+        good: Reliable(h, test),
+        stack: List<Resource<M>>, c: Completion,
+    ): Bounded(h, dispose(stack, c), async_count(test, stack), eligible(stack)) {
+        have steps := walk_bounds(h, test, good, stack.rev(), Progress::mk(false, false, c));
+        rw(eligible, count_reverse, count_reverse) in steps;
+        steps
+    }
+}

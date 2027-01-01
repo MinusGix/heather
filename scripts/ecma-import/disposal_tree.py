@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the generated disposal loop with an independent JSON extraction."""
+"""Compare registration and disposal with an independent JSON extraction."""
 import argparse
 import json
 from pathlib import Path
@@ -10,6 +10,8 @@ from textwrap import dedent
 
 import disposal
 import draft
+import registration
+import registration_tree
 from probe_results import OUT, check_bundle
 from source import read_algorithms
 from structured import require, unwrap
@@ -173,14 +175,26 @@ def compare(directory, replay):
     text = disposal.snapshot()
     require(disposal.render(disposal.plan(text)) == disposal.OUTPUT.read_text(), "regenerate disposal.hthr")
     rule, = read_algorithms(text, headers=disposal.HEADERS, productions={})
-    obj = unwrap(json.loads((directory / "algos-json" / "DisposeResources.json").read_text()), "Algorithm")
-    require(tuple(dedent(obj["code"]).strip().splitlines()) == rule.steps, "ESMeta read a different loop")
-    proof = equations(obj["head"], obj["body"])
+    require(registration.render(registration.plan(text)) == registration.OUTPUT.read_text(),
+            "regenerate registration.hthr")
+
+    def algorithm(source):
+        data = (directory / "algos-json" / (source.name + ".json")).read_text()
+        obj = unwrap(json.loads(data), "Algorithm")
+        require(tuple(dedent(obj["code"]).strip().splitlines()) == source.steps,
+                f"ESMeta read a different {source.name}")
+        return obj
+
+    obj = algorithm(rule)
+    sources = registration.rules(text)
+    proof = "import registration;\n" + equations(obj["head"], obj["body"])
+    proof += registration_tree.equations(*map(algorithm, sources))
     OUT.mkdir(exist_ok=True, parents=True)
     path = OUT / "disposal_tree.hthr"
     path.write_text(proof, encoding="utf-8")
     check_bundle(path, replay)
-    print(f"DisposeResources: header, {len(rule.steps)} steps and all interaction equations agree.")
+    for operation in (rule, *sources):
+        print(f"{operation.name}: header, {len(operation.steps)} steps and interaction equations agree.")
 
 
 def main():

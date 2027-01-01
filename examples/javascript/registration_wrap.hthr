@@ -1,0 +1,91 @@
+// When falling back to a synchronous method, a throw is routed to
+// Reject. A normal result is never passed to Resolve, even if it is
+// a thenable. Both calls go through the translated Call operation.
+import self::registration;
+import self::call_laws;
+
+namespace Registration {
+    theorem reject_step<S>(
+        vm: Calls<S>, cap: Capability<S>(vm), e: Value, next: Value → Eval<S, Value>, s: S,
+    ): if_abrupt(vm, cap, Err(e), next).run(s)
+        = (Ok(Object(cap.promise)), vm.call(Object(cap.reject), Undefined, Some([e])).run(s).snd)
+    {
+        have ⟨v, ok⟩ := cap.rejects(e, s);
+        rw(if_abrupt, Eval::bind, ok);
+        Refl()
+    }
+
+    theorem resolved<S>(
+        vm: Calls<S>, make: New(vm), f: Builtin::Product<ℕ>, obj: Value, cap: Capability<S>(vm), s, t, u: S,
+        result: Value,
+        fresh: make(f.realm, s) = (cap, t),
+        called: vm.call(Object(f.code), obj, None).run(t) = (Ok(result), u),
+    ): wrap(vm, make, f, obj).run(s)
+        = (Ok(Object(cap.promise)), vm.call(Object(cap.resolve), Undefined, Some([Undefined])).run(u).snd)
+    {
+        rw(wrap, fresh, called);
+        Refl()
+    }
+
+    theorem rejected<S>(
+        vm: Calls<S>, make: New(vm), f: Builtin::Product<ℕ>, obj: Value, cap: Capability<S>(vm), s, t, u: S, e: Value,
+        fresh: make(f.realm, s) = (cap, t),
+        called: vm.call(Object(f.code), obj, None).run(t) = (Err(e), u),
+    ): wrap(vm, make, f, obj).run(s)
+        = (Ok(Object(cap.promise)), vm.call(Object(cap.reject), Undefined, Some([e])).run(u).snd)
+    {
+        rw(wrap, fresh, called);
+        reject_step(
+            vm,
+            cap,
+            e,
+            λ _ => {
+                let _ <- perform(vm.call(Object(cap.resolve), Undefined, Some([Undefined])), cap.resolves);
+                Eval::pure(Object(cap.promise))
+            },
+            u,
+        )
+    }
+
+    theorem always_returns<S>(vm: Calls<S>, make: New(vm), f: Builtin::Product<ℕ>, obj: Value, s: S):
+        wrap(vm, make, f, obj).run(s).fst = Ok(Object(make(f.realm, s).fst.promise))
+    {
+        have solve: ∀ p: Capability<S>(vm) × S, make(f.realm, s) = p
+            → wrap(vm, make, f, obj).run(s).fst = Ok(Object(p.fst.promise)) := λ p made => {
+                have answer: ∀ a: Result<Value, Value> × S,
+                    vm.call(Object(f.code), obj, None).run(p.snd) = a
+                        → wrap(vm, make, f, obj).run(s).fst = Ok(Object(p.fst.promise)) := λ a called => match a {
+                            (Ok(v), u) => by rw(resolved(vm, make, f, obj, p.fst, s, p.snd, u, v, made, called)),
+                            (Err(e), u) => by rw(rejected(vm, make, f, obj, p.fst, s, p.snd, u, e, made, called)),
+                        };
+                answer(vm.call(Object(f.code), obj, None).run(p.snd), Refl())
+            };
+        solve(make(f.realm, s), Refl())
+    }
+
+    fn invoke<S>(vm: Calls<S>, make: New(vm), m: Method, obj: Value) → Eval<S, Value> {
+        match m {
+            DirectDispose(id) => vm.call(Object(id), obj, None),
+            AdaptDispose(f) => wrap(vm, make, f, obj),
+        }
+    }
+
+    theorem dispatch<S>(
+        vm: Calls<S>, make: New(vm), id: ℕ, obj: Value, valid: ∥vm.has_call(id)∥,
+    ): invoke(vm, make, DirectDispose(id), obj) = vm.invoke(id, valid, obj, []) {
+        vm.dispatch(id, obj, [], valid)
+    }
+
+    theorem ignored_result<S>(
+        vm: Calls<S>, make: New(vm), f, g: Builtin::Product<ℕ>, a, b: Value, cap: Capability<S>(vm), s, second, t, u: S,
+        x, y: Value,
+        first: make(f.realm, s) = (cap, t),
+        other: make(g.realm, second) = (cap, t),
+        left: vm.call(Object(f.code), a, None).run(t) = (Ok(x), u),
+        right: vm.call(Object(g.code), b, None).run(t) = (Ok(y), u),
+    ): wrap(vm, make, f, a).run(s) = wrap(vm, make, g, b).run(second) {
+        resolved(vm, make, f, a, cap, s, t, u, x, first, left).trans(
+            resolved(vm, make, g, b, cap, second, t, u, y, other, right).symm
+        )
+    }
+}

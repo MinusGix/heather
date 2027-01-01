@@ -1,0 +1,131 @@
+// Registration is atomic with respect to the private stack. Failure
+// retains the complete state of getters and TypeError allocation.
+import self::registration_select;
+
+namespace Registration {
+    theorem callback<S>(g: Context<S>, k: Disposal::Kind, id: ℕ, ok: ∥g.vm.has_call(id)∥, xs: Stack, s: S):
+        add(g, k, Supplied(id, ok)).run(Active::mk(xs, s)) =
+        (Ok(()), Active::mk(xs ++ [Registered(k, None, DirectDispose(id))], s))
+    {
+        Refl()
+    }
+
+    theorem nullish<S>(g: Context<S>, v: Value, h: v = Null ∨ v = Undefined, s: Active<S>):
+        add(g, SyncDispose, Initializer(v)).run(s) = (Ok(()), s)
+            ∧ add(g, AsyncDispose, Initializer(v)).run(s) =
+        (Ok(()), Active::mk(s.stack ++ [EmptyAsync], s.state))
+    {
+        match h {
+            Inl(n) => { rw(n); ⟨Refl(), Refl()⟩ },
+            Inr(u) => { rw(u); ⟨Refl(), Refl()⟩ },
+        }
+    }
+
+    theorem unchanged<S>(
+        g: Context<S>, k: Disposal::Kind, input: Input(g.vm.has_call), xs, ys: Stack, s, t: S, e: Value,
+        failed: add(g, k, input).run(Active::mk(xs, s)) = (Err(e), Active::mk(ys, t)),
+    ): ys = xs ∧ prepare(g, k, input).run(s) = (Err(e), t) {
+        have cases: ∀ a: Result<Option<Disposal::Resource<Method>>, Value> × S,
+            prepare(g, k, input).run(s) = a → ys = xs ∧ a = (Err(e), t) := λ a step => {
+                rw(add, step) in failed;
+                match a {
+                    (Ok(Some(_)), _) => by ground,
+                    (Ok(None), _) => by ground,
+                    (Err(_), _) => by ground,
+                }
+            };
+        cases(prepare(g, k, input).run(s), Refl())
+    }
+
+    theorem for_object<S>(g: Context<S>, k: Disposal::Kind, obj: ℕ):
+        prepare(g, k, Initializer(Object(obj))) =
+        get(g, Object(obj), k).bind(λ result => match result {
+            Some(m) => Eval::pure(Some(Registered(k, Some(obj), m))),
+            None => g.vm.ops.error(TypeError),
+        })
+    {
+        Refl()
+    }
+
+    theorem captured<S>(
+        g: Context<S>, k: Disposal::Kind, obj: ℕ, xs: Stack, m: Method, s, t: S,
+        found: get(g, Object(obj), k).run(s) = (Ok(Some(m)), t),
+    ): add(g, k, Initializer(Object(obj))).run(Active::mk(xs, s)) =
+        (Ok(()), Active::mk(xs ++ [Registered(k, Some(obj), m)], t))
+    {
+        have eq: prepare(g, k, Initializer(Object(obj))).run(s) =
+            (Ok(Some(Registered(k, Some(obj), m))), t) := { rw(for_object, Eval::bind, found); Refl() };
+        rw(add, eq);
+        Refl()
+    }
+
+    theorem lookup_failure<S>(
+        g: Context<S>, k: Disposal::Kind, obj: ℕ, xs: Stack, s, t: S, e: Value,
+        failed: get(g, Object(obj), k).run(s) = (Err(e), t),
+    ): add(g, k, Initializer(Object(obj))).run(Active::mk(xs, s)) = (Err(e), Active::mk(xs, t)) {
+        have eq: prepare(g, k, Initializer(Object(obj))).run(s) = (Err(e), t) := {
+            rw(for_object, Eval::bind, failed);
+            Refl()
+        };
+        rw(add, eq);
+        Refl()
+    }
+
+    theorem no_method<S>(
+        g: Context<S>, k: Disposal::Kind, obj: ℕ, xs: Stack, s, t: S,
+        missed: get(g, Object(obj), k).run(s) = (Ok(None), t),
+    ): add(g, k, Initializer(Object(obj))).run(Active::mk(xs, s)) = {
+        let (id, u) := g.vm.ops.allocate(TypeError, t);
+        (Err(Object(id)), Active::mk(xs, u))
+    } {
+        have eq: prepare(g, k, Initializer(Object(obj))).run(s) =
+            g.vm.ops.error(TypeError).run(t) := { rw(for_object, Eval::bind, missed); Refl() };
+        rw(add, eq);
+        Refl()
+    }
+
+    theorem registered_iff<S>(g: Context<S>, k: Disposal::Kind, obj: ℕ, xs, ys: Stack, s, t: S):
+        add(g, k, Initializer(Object(obj))).run(Active::mk(xs, s)) = (Ok(()), Active::mk(ys, t))
+            ↔ ∃ m: Method, Selected(g, obj, k, Some(m), s, t) ∧ ys = xs ++ [Registered(k, Some(obj), m)]
+    {
+        ⟨
+            λ ok => {
+                have cases: ∀ r: Result<Option<Method>, Value> × S, get(g, Object(obj), k).run(s) = r
+                    → ∃ m: Method, Selected(g, obj, k, Some(m), s, t) ∧ ys = xs ++ [Registered(k, Some(obj), m)] :=
+                    λ r get_result => match r {
+                        (Err(e), u) => { rw(lookup_failure(g, k, obj, xs, s, u, e, get_result)) in ok; by ground },
+                        (Ok(None), u) => { rw(no_method(g, k, obj, xs, s, u, get_result)) in ok; by ground },
+                        (Ok(Some(m)), u) => {
+                            rw(captured(g, k, obj, xs, m, s, u, get_result)) in ok;
+                            have eq: u = t := by ground;
+                            rw(eq) in get_result;
+                            ⟨m, selected_iff(g, obj, k, Some(m), s, t).mp(get_result), by ground⟩
+                        },
+                    };
+                cases(get(g, Object(obj), k).run(s), Refl())
+            },
+            λ h => {
+                have ⟨m, pick, after⟩ := h;
+                rw(after);
+                captured(g, k, obj, xs, m, s, t, selected_iff(g, obj, k, Some(m), s, t).mpr(pick))
+            },
+        ⟩
+    }
+
+    theorem primitive<S>(
+        g: Context<S>, k: Disposal::Kind, v: Value, xs: Stack, s: S,
+        primitive: object_id(v) = None, n: ¬(v = Null), d: ¬(v = Undefined),
+    ):
+        add(g, k, Initializer(v)).run(Active::mk(xs, s)) = {
+            let (id, t) := g.vm.ops.allocate(TypeError, s);
+            (Err(Object(id)), Active::mk(xs, t))
+        }
+    {
+        match v {
+            Object(_) => by ground(object_id),
+            Null => false_elim(n(Refl())),
+            Undefined => false_elim(d(Refl())),
+            _ => Refl(),
+        }
+    }
+}
