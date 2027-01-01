@@ -1,0 +1,21 @@
+import self::steps;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Control::Straight::Test {
+    fn block<A, Q>(q, guard: Q, a: A, body, yes, rest: Stmt<A, Q>) → Stmt<A, Q> {
+        let wait := Stmt::loop(Cycle::before(Some(q), None), body);
+        Stmt::seq(wait, Stmt::seq(Stmt::act(a), Stmt::seq(Stmt::branch(guard, yes, Stmt::skip), rest)))
+    }
+
+    theorem checked(
+        { A, Q, S, F: Sort }, { e: Events },
+        ops: Machine<A, Q, S, F>(e), q, guard: Q, a: A, body, yes, rest: Stmt<A, Q>, s, t, u, v: S,
+        done: ops.test(q, s) = Ret(Ok((false, t))),
+        write: ops.act(a, t) = Ret(Ok(u)),
+        out: ops.test(guard, u) = Ret(Ok((false, v))),
+    ): block(q, guard, a, body, yes, rest).layer(ops)(s) = rest.layer(ops)(v) {
+        by c_steps([t, u, v], ⟨done, write, out, Refl()⟩)
+    }
+}

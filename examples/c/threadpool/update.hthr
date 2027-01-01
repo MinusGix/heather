@@ -1,0 +1,104 @@
+// Primitive updates in the worker. Every load and store uses the
+// current provider reply, including repeated accesses to w->loop.
+export import self::questions;
+import std::core::option;
+import std::core::result;
+
+namespace C::Source::Worker::Heap {
+    fn change(n: u32, add: Bool) → u32 { if add { n + 1 } else { n - 1 } }
+
+    fn apply<X>(r: Result<X, Issue>, k: X → Tree<Frame>) → Tree<Frame> {
+        match r {
+            Ok(x) => k(x),
+            Err(e) => Ret(Err(e)),
+        }
+    }
+
+    namespace Frame(f: Frame) {
+        fn range(p: Store::Address, n: ℕ, write: Bool) → Result<Store::Address, Issue> {
+            match Store::Bulk::range(f.state.world.space, Some(p), 0, n, write) {
+                Ok(a) => Ok(a),
+                Err(e) => Err(Issue::access(e)),
+            }
+        }
+
+        fn adjust(p: Store::Address, add: Bool) → Result<Frame, Issue> {
+            let n <- f.counter(p);
+            let slot <- f.range(p, 4, true);
+            Ok(f.written(Store::Pointers::scalar(f.state.heap, slot, 4, change(n, add))))
+        }
+
+        fn select(api: Links::Queue::Routines, from: Store::Address) → Result<Frame, Issue> {
+            let p <- link(api.head.eval(f.state.world.memory(), [Some(from)], f.state.heap));
+            Ok(f with { q = Some(p) })
+        }
+
+        fn update(c: Links::Code, args: List<Store::Pointer>) → Result<Frame, Issue> {
+            let m <- link(c.run(f.state.world.memory(), args, f.state.heap));
+            Ok(f.written(m))
+        }
+
+        fn edit(c: Links::Code) → Result<Frame, Issue> {
+            let p <- f.selected();
+            f.update(c, [p])
+        }
+
+        fn recover(g: Config) → Result<Frame, Issue> {
+            let p <- f.selected();
+            match p {
+                None => Err(Issue::container),
+                Some(q) => match g.chars(f.state.world.space, q).back(q, 24) {
+                    None => Err(Issue::container),
+                    Some(w) => Ok(f with { job = Some(w) }),
+                },
+            }
+        }
+
+        fn current → Result<Store::Address, Issue> {
+            match f.job {
+                None => Err(Issue::no_job),
+                Some(w) => Ok(w),
+            }
+        }
+
+        fn pointer(slot: Store::Address) → Result<Store::Address, Issue> {
+            match Store::Pointers::load_pointer(f.state.world.space, f.state.heap, slot) {
+                Some(Some(p)) => Ok(p),
+                _ => Err(Issue::invalid_pointer(slot)),
+            }
+        }
+
+        fn callback → Result<Service, Issue> {
+            let w <- f.current();
+            let op <- f.pointer(Store::offset(w, 0));
+            Ok(Service::work(op, w))
+        }
+
+        fn member(off, bytes: ℕ) → Result<Store::Address, Issue> {
+            let w <- f.current();
+            let base <- f.pointer(Store::offset(w, 16));
+            f.range(Store::offset(base, off), bytes, false)
+        }
+
+        fn clear → Result<Frame, Issue> {
+            let w <- f.current();
+            let slot <- f.range(Store::offset(w, 0), 8, true);
+            Ok(f.written(Store::Pointers::assign(f.state.heap, slot, None)))
+        }
+
+        fn append(g: Config, api: Links::Queue::Routines, item: Item) → Result<Frame, Issue> {
+            match item {
+                selected => {
+                    let p <- f.selected();
+                    f.update(api.insert_tail, [Some(g.base.pool), p])
+                },
+                marker => f.update(api.insert_tail, [Some(g.base.pool), Some(g.base.message)]),
+                completed => {
+                    let h <- f.member(queue_offset(g.win), 16);
+                    let w <- f.current();
+                    f.update(api.insert_tail, [Some(h), Some(Store::offset(w, 24))])
+                },
+            }
+        }
+    }
+}

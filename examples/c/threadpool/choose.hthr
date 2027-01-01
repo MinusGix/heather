@@ -1,0 +1,90 @@
+// Start a regular job with the first element of the actual pool.
+// Stop at the shared dispatch block, before unlocking. No provider
+// response is needed to reach that point.
+export import self::run;
+export import self::decide;
+export import examples::c::queue::isolate;
+import examples::c::tactic::steps;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Worker::Heap {
+    fn Frame::chosen(f: Frame, a: Store::Address) → Frame {
+        f with { q = Some(Some(a)) }
+    }
+
+    theorem Frame::choose(
+        { api: Links::Queue::Routines }, f: Frame, { h, a: Store::Address },
+        first: api.head.eval(f.state.world.memory(), [Some(h)], f.state.heap) = Ok(Some(a)),
+    ): f.select(api, h) = Ok(f.chosen(a)) {
+        rw(select, first);
+        Refl()
+    }
+
+    theorem Frame::updated(
+        f: Frame, { c: Links::Code }, { a: Store::Address }, { m: Store::Pointers::Heap },
+        q: f.q = Some(Some(a)),
+        run: c.run(f.state.world.memory(), [Some(a)], f.state.heap) = Ok(m),
+    ): f.edit(c) = Ok(f.written(m)) {
+        rw(edit, selected, q, Result::bind_ret_l, update, run);
+        Refl()
+    }
+
+    theorem Frame::different(
+        f: Frame, { a, b: Store::Address },
+        q: f.q = Some(Some(a)),
+        ne: a ≠ b,
+    ): f.matches(b) = Ok(false) {
+        rw(matches, selected, q, Result::bind_ret_l, Links::unequal(f.state.world, a, b, ne));
+        Refl()
+    }
+
+    fn Frame::regular(f: Frame, a: Store::Address, out: Store::Pointers::Heap) → Frame {
+        f.chosen(a).written(out) with { slow = Some(false) }
+    }
+
+    namespace Config(g: Config, api: Links::Queue::Routines) {
+        theorem no_exit(
+            f: Frame, { a: Store::Address },
+            q: f.q = Some(Some(a)),
+            other: a ≠ g.exit,
+        ): g.ask(api, Test::exit, f) = Ret(Ok((false, f))) {
+            rw(ask, test, f.different(q, other));
+            Refl()
+        }
+
+        theorem normal(
+            f: Frame, { a: Store::Address },
+            q: f.q = Some(Some(a)),
+            other: a ≠ g.base.message,
+        ): g.ask(api, Test::slow, f) = Ret(Ok((false, f))) {
+            rw(ask, test, f.different(q, other));
+            Refl()
+        }
+    }
+
+    theorem dispatch_first(
+        g: Config, { api: Links::Queue::Routines }, f: Frame, { a: Store::Address }, { xs: Links::Queue::Nodes },
+        proof: Links::Queue::Verified(api), layout: Links::Queue::Layout(f.state.world),
+        ring: Pool(g, f, [a, ..xs]),
+        not_exit: a ≠ g.exit,
+        not_slow: a ≠ g.base.message,
+        d: Links::Queue::Isolated(api, f.state.world, f.state.heap, g.base.pool, a, xs),
+    ): iteration.layer(g.machine(api).logical())(f) =
+        dispatch.layer(g.machine(api).logical())(f.regular(a, d.out))
+    {
+        let q := f.chosen(a);
+        let cut := q.written(d.take.out);
+        let reset := cut.written(d.out);
+        let active := f.regular(a, d.out);
+        have ready := Decide::ordinary(g, f, proof, layout, ring, not_slow);
+        have get := f.choose(api := api, d.take.first);
+        have take := q.updated(a := a, Refl(), d.take.removed_ok);
+        have init := cut.updated(a := a, Refl(), d.reset);
+        by c_steps([f, q, q, cut, reset, active, active],
+            ⟨ready, cong_fn(Ret, get), g.no_exit(api, q, Refl(), not_exit),
+                cong_fn(Ret, take), cong_fn(Ret, init), Refl(),
+                g.normal(api, active, Refl(), not_slow), Refl()⟩)
+    }
+}

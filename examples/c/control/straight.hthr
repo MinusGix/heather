@@ -1,0 +1,78 @@
+// A straight-line prefix can contain guards and loops whose first
+// test exits. The effects proved here can read and write memory.
+// Only a normal return, with no visible service call, counts as
+// fallthrough. The residual tree may have any effects or exits.
+export import self::cycle;
+import std::core::logic;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Control::Straight<A, Q, S, F>({ e: Events }, ops: Machine<A, Q, S, F>(e)) {
+    fn pass(c: Stmt<A, Q>, s, t: S) → Sort {
+        match c {
+            act(a) => ops.act(a, s) = Ret(Ok(t)),
+            branch(q, _, Stmt::skip) => ops.test(q, s) = Ret(Ok((false, t))),
+            loop(Cycle::before(Some(q), _), _) => ops.test(q, s) = Ret(Ok((false, t))),
+            _ => c.layer(ops)(s) = flow(t),
+        }
+    }
+
+    theorem action(a: A, s, t: S, h: ops.act(a, s) = Ret(Ok(t))): Stmt::act(a).layer(ops)(s) = flow(t) {
+        rw(Stmt::layer, Machine::lift, h);
+        Refl()
+    }
+
+    theorem skip(
+        q: Q, yes: Stmt<A, Q>, s, t: S,
+        h: ops.test(q, s) = Ret(Ok((false, t))),
+    ): Stmt::branch(q, yes, Stmt::skip).layer(ops)(s) = flow(t) {
+        rw(Stmt::layer, choose, Machine::lift, h);
+        Refl()
+    }
+
+    theorem exit(
+        q: Q, step: Option<A>, body: Stmt<A, Q>, s, t: S,
+        h: ops.test(q, s) = Ret(Ok((false, t))),
+    ): Stmt::loop(Cycle::before(Some(q), step), body).layer(ops)(s) = flow(t) {
+        rw(Stmt::layer, Cycle::enter, choose, Machine::lift, h);
+        Refl()
+    }
+
+    theorem normal(c: Stmt<A, Q>, s, t: S, h: pass(ops, c, s, t)): c.layer(ops)(s) = flow(t) {
+        match c {
+            act(a) => action(ops, a, s, t, h),
+            branch(q, yes, Stmt::skip) => skip(ops, q, yes, s, t, h),
+            loop(Cycle::before(Some(q), step), body) => exit(ops, q, step, body, s, t, h),
+            _ => h,
+        }
+    }
+
+    fn need(c: Stmt<A, Q>, s: S, states: List<S>, target: ITree<ResultOf<S, F>>(back<A, Q, S, F>.sum(e))) → Sort {
+        match states generalizing (c, s) {
+            [] => c.layer(ops)(s) = target,
+            [t, .._] with (more) => match c {
+                seq(a, b) => pass(ops, a, s, t) ∧ more(b, t),
+                _ => Empty,
+            },
+        }
+    }
+
+    theorem step(c, u: Stmt<A, Q>, s, t: S, h: pass(ops, c, s, t)): Stmt::seq(c, u).layer(ops)(s) = u.layer(ops)(t) {
+        rw(Stmt::layer, normal(ops, c, s, t, h));
+        Refl()
+    }
+
+    theorem checked(
+        c: Stmt<A, Q>, s: S, states: List<S>, target: ITree<ResultOf<S, F>>(back<A, Q, S, F>.sum(e)),
+        h: need(ops, c, s, states, target),
+    ): c.layer(ops)(s) = target {
+        match states generalizing (c, s, h) {
+            [] => h,
+            [t, .._] with (ih) => match c {
+                seq(a, b) => step(ops, a, b, s, t, h.left).trans(ih(b, t, h.right)),
+                _ => false_elim(h),
+            },
+        }
+    }
+}

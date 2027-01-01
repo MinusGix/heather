@@ -1,0 +1,12 @@
+// Give the state after each statement. The last proof checks
+// that the next code and state match the requested suffix.
+export import examples::c::control::straight;
+import std::data::list::list;
+
+theorem c_steps<A, Q, S, F>(
+    { e: Events }, { ops: C::Source::Control::Machine<A, Q, S, F>(e) }, { c: C::Source::Control::Stmt<A, Q> }, { s: S },
+    { target: ITree<C::Source::Control::ResultOf<S, F>>(C::Source::Control::back<A, Q, S, F>.sum(e)) }, states: List<S>,
+    proof: C::Source::Control::Straight::need(ops, c, s, states, target),
+): c.layer(ops)(s) = target {
+    C::Source::Control::Straight::checked(ops, c, s, states, target, proof)
+}

@@ -80,6 +80,25 @@ above can follow the individual replies. The three examples
 replayed together in both kernels (57 entries, 5 ms in the arena
 and 31 ms in the reference kernel on one run).
 
+## Reach a suffix after several statements
+
+The [prefix proof](straight.hthr) takes the statements at the
+front of a block in order. Supply one state after each statement
+and a corresponding proof. In [this example](../tactic/steps_tests.hthr)
+the wait test fails, an assignment executes and an `if` without
+an `else` takes its false arm. Even the tests may change state.
+
+```heather
+by c_steps([t, u, v], ⟨done, write, out, Refl()⟩)
+```
+
+Each step must finish normally without a visible interaction.
+For a loop with a pre-test the rule asks for a false first test.
+For other compound statements the obligation is a proof that the
+statement returns the specified state directly. The final equality
+checks the remaining interaction tree including the state. It can
+still contain deferred work, faults and loop back edges.
+
 ## Check a loop
 
 The [loop reader](loops.hthr) accepts nested blocks, `while`,

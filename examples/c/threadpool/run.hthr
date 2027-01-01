@@ -1,0 +1,69 @@
+// Instantiate the general structured interpreter. A provider can
+// stop at any service, or supply a new heap and lifetime map. No
+// other operation can ask the environment to decide a branch.
+export import self::update;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+
+namespace C::Source::Worker::Heap {
+    fn async_size(win: Bool) → ℕ { if win { 224 } else { 128 } }
+
+    namespace Config(g: Config) {
+        fn mutex(f: Frame, m: Mutex) → Result<Store::Address, Issue> {
+            match m {
+                pool => Ok(g.base.mutex),
+                loop => f.member(mutex_offset(g.win), 40),
+            }
+        }
+
+        fn act(api: Links::Queue::Routines, a: Action, f: Frame) → Tree<Frame> {
+            match a {
+                name_thread => f.call(Service::name_thread),
+                post => f.call(Service::post(f.arg)),
+                clear_argument => Ret(Ok(f with { arg = None })),
+                lock(m) => apply(g.mutex(f, m), λ p => f.call(Service::lock(p))),
+                unlock(m) => apply(g.mutex(f, m), λ p => f.call(Service::unlock(p))),
+                change(c, add) => Ret(f.adjust(g.counter(c), add)),
+                wait => f.call(Service::wait(g.base.cond, g.base.mutex)),
+                signal => f.call(Service::signal(g.base.cond)),
+                head(h) => Ret(f.select(api, g.head(h))),
+                remove => Ret(f.edit(api.remove)),
+                init => Ret(f.edit(api.init)),
+                mark(slow) => Ret(Ok(f with { slow = Some(slow) })),
+                append(item) => Ret(f.append(g, api, item)),
+                recover => Ret(f.recover(g)),
+                work => apply(f.callback(), f.call),
+                clear_work => Ret(f.clear()),
+                send => apply(f.member(async_offset(g.win), async_size(g.win)), λ p => f.call(Service::send(p))),
+            }
+        }
+
+        fn machine(api: Links::Queue::Routines) → Control::Machine<Action, Test, Frame, Issue>(calls) {
+            Control::Machine::mk(g.act(api), g.ask(api))
+        }
+    }
+
+    fn Path → Sort { Trace<Control::ResultOf<Frame, Issue>>(calls) }
+
+    fn Runs(g: Config, api: Links::Queue::Routines, c: Code, f: Frame, tr: Path) → Sort {
+        Program::Produces(calls, c.program(g.machine(api).logical(), f), tr)
+    }
+
+    fn Observed(g: Config, pkg: Option<Loaded>, s: Posting::State, arg: Store::Pointer, tr: Path) → Sort {
+        match pkg {
+            None => Empty,
+            Some(p) => Runs(g, p.api, p.code, entry(s, arg), tr),
+        }
+    }
+
+    theorem loaded(
+        { g: Config }, { api: Links::Queue::Routines }, { x: Input },
+        good: Verified(x, g.win, api),
+        { s: Posting::State }, { arg: Store::Pointer }, { tr: Path },
+        run: Runs(g, api, worker, entry(s, arg), tr),
+    ): Observed(g, x.load(g.win), s, arg, tr) {
+        rw(good.parsed);
+        run
+    }
+}

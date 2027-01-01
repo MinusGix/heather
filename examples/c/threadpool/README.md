@@ -132,6 +132,28 @@ budget of 100 million steps per declaration. This checks the
 decision at a particular heap. No fairness or wakeup assumption
 can supply missing counter bytes.
 
+## Select the first ordinary job
+
+[`dispatch_first`](choose.hthr) proves equality of the remaining
+interaction trees from two starting points. Begin at `iteration`
+with a nonempty ready queue whose head is neither marker. Or
+begin at `dispatch` with the selected pointer, the post-init heap
+and the slow flag cleared. Both have the same continuation.
+
+The [interpreter](run.hthr) exposes only the two startup services,
+locks, condition calls, work callback and async notification.
+The [updates](update.hthr) operate on the heap. In particular, the
+caller can obtain `d` by [`proof.isolate(layout, ring)`](../queue/README.md#take-a-job-and-mark-it-as-executing).
+That supplies both successful calls, the order of remaining jobs
+and the new self-links. The seven steps are the wait test, head
+selection, exit check, removal, initialization, flag write and
+slow check. None of these requires a provider reply.
+
+`dispatch_first` and [`c_steps`](../control/README.md#reach-a-suffix-after-several-statements)
+replayed together in 129 ms reference and 45 ms arena (691 entries).
+The full imports replayed in the arena (8,589 entries). No proof
+about an ordinary job gives the same conclusion for either marker.
+
 ## Check the source
 
 Keep the [owner build and its compiler environment](../README.md#replace-the-enclosing-loop-calculation-in-a-callback).

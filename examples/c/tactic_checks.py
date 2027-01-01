@@ -1019,6 +1019,57 @@ namespace C::Source::Control::Short::Refuse({ e: Events }, { F: Sort },
 """
 
 
+STEPS = """import examples::c::tactic::steps;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Control::Straight::Refuse(
+    { e: Events }, ops: Machine<Bool, Bool, ℕ, ℕ>(e), rest: Stmt<Bool, Bool>,
+) {
+    theorem skipped(h: ops.act(true, 0) = Ret(Ok(1))):
+        Stmt::seq(Stmt::act(true), rest).layer(ops)(0) = rest.layer(ops)(0) {
+        by c_steps([], Refl())
+    }
+
+    theorem stale(h: ops.act(true, 0) = Ret(Ok(1)), k: ops.act(false, 0) = Ret(Ok(2))):
+        Stmt::seq(Stmt::act(true), Stmt::seq(Stmt::act(false), rest)).layer(ops)(0) = rest.layer(ops)(2) {
+        by c_steps([1, 2], ⟨h, k, Refl()⟩)
+    }
+
+    theorem enter(h: ops.test(true, 0) = Ret(Ok((true, 1)))):
+        Stmt::seq(Stmt::loop(Cycle::before(Some(true), None), Stmt::leave), rest).layer(ops)(0) = rest.layer(ops)(1) {
+        by c_steps([1], ⟨h, Refl()⟩)
+    }
+
+    theorem taken(h: ops.test(true, 0) = Ret(Ok((true, 1)))):
+        Stmt::seq(Stmt::branch(true, Stmt::leave, Stmt::skip), rest).layer(ops)(0) = rest.layer(ops)(1) {
+        by c_steps([1], ⟨h, Refl()⟩)
+    }
+
+    theorem visible(c: e.Cmd, k: e.Resp(c) → ITree<Result<ℕ, ℕ>>(e), h: ops.act(true, 0) = Vis(c, k)):
+        Stmt::seq(Stmt::act(true), rest).layer(ops)(0) = rest.layer(ops)(0) {
+        by c_steps([0], ⟨h, Refl()⟩)
+    }
+
+    theorem breaks(n: ℕ): Stmt::seq(Stmt::stop, rest).layer(ops)(n) = rest.layer(ops)(n) {
+        by c_steps([n], ⟨Refl(), Refl()⟩)
+    }
+
+    theorem error(h: ops.act(true, 0) = Ret(Err(0))):
+        Stmt::seq(Stmt::act(true), rest).layer(ops)(0) = rest.layer(ops)(0) {
+        by c_steps([0], ⟨h, Refl()⟩)
+    }
+
+    theorem wrong(h: ops.act(true, 0) = Ret(Ok(1))):
+        Stmt::seq(Stmt::act(true), rest).layer(ops)(0) = rest.layer(ops)(0) {
+        by c_steps([1], ⟨h, Refl()⟩)
+    }
+}
+"""
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("import examples::c::queue::insert;\n"
@@ -1026,6 +1077,8 @@ def exercise(tmp):
                       "import examples::c::threadpool::broken;\n"
                       "import examples::c::threadpool::guards;\n"
                       "import examples::c::tactic::short_tests;\n"
+                      "import examples::c::tactic::steps_tests;\n"
+                      "import examples::c::threadpool::choose;\n"
                       "import examples::c::control::sequels;\n"
                       "import examples::c::control::universal;\n"
                       + "".join(f"import examples::c::writes::{name};\n"
@@ -1140,6 +1193,12 @@ def exercise(tmp):
     for msg, hint in zip(errors, hints, strict=True):
         if hint not in msg:
             raise ValueError(msg)
+    steps = re.findall(r"theorem (\w+)\(", STEPS)
+    errors = refuses(tmp / "bad_steps.hthr", STEPS, steps, marker="c_steps")
+    for name, msg in zip(steps, errors, strict=True):
+        hint = "proves an equality only" if name in ("skipped", "breaks", "wrong") else "type mismatch"
+        if hint not in msg:
+            raise ValueError(msg)
     schedule = re.findall(r"theorem (\w+):", LINK_FRAMES)
     errors = refuses(tmp / "bad_frames.hthr", LINK_FRAMES, schedule, marker="required link stores")
     for msg, hint in zip(errors, ("required link stores", "required link stores", "outside the proven"), strict=True):
@@ -1153,8 +1212,8 @@ def exercise(tmp):
     for msg, hint in zip(errors, hints, strict=True):
         if hint not in msg:
             raise ValueError(msg)
-    count = sum(map(len, (entries, schedule, interact, iterate, then, safe, protocol, cycles, short, keep, outputs,
-                          activation, depth, projection, across,
+    count = sum(map(len, (entries, schedule, interact, iterate, then, safe, protocol, cycles, short, steps,
+                          keep, outputs, activation, depth, projection, across,
                           assignments, traces, spans,
                           restored, updates, names, more, answers, fields)))
     print(f"Rejected {count} false or unsupported proofs", flush=True)
