@@ -1,0 +1,80 @@
+// Join the checked forms at the common semicolon. No declaration
+// starts with the void that introduces the function definition.
+export import self::tags;
+export import self::aliases;
+import std::core::bool;
+import std::data::list::list;
+
+namespace C::Source::Records::Phrase {
+    fn clause(i: Item) → List<Text> {
+        match i {
+            forward(tag) => [b"struct", tag],
+            structure(tag, xs) => [b"struct", tag, ..body(fields.words(xs))],
+            enumeration(tag, xs) => [b"enum", tag, ..body(literals.joined(b",", xs))],
+            callback(x) => callback_words(x),
+            alias(b) => [b"typedef", ..names.spell(b)],
+        }
+    }
+
+    fn legal(i: Item) → Bool {
+        match i {
+            forward(tag) => id(tag),
+            structure(tag, xs) => id(tag) && fields.begins(xs),
+            enumeration(tag, xs) => id(tag) && literals.begins(xs),
+            callback(x) => id(x),
+            alias(b) => names.valid(b),
+        }
+    }
+
+    theorem not_struct(
+        { x: Text }, { more: List<Text> },
+        h: (x == b"struct": Bool) = false,
+    ): structure.Refuses([x, ..more]) {
+        Parser::bind_refuses(Parser::bind_refuses(Parser::exact_refuses(λ ok => impossible_ft(h.symm.trans(ok)))))
+    }
+
+    theorem not_tagged(
+        { x: Text }, { more: List<Text> },
+        a: (x == b"struct": Bool) = false, b: (x == b"enum": Bool) = false,
+    ): structure.or(enumeration).Refuses([x, ..more]) {
+        Parser::or_refuses(not_struct(a),
+            Parser::bind_refuses(Parser::bind_refuses(Parser::exact_refuses(λ ok => impossible_ft(b.symm.trans(ok))))))
+    }
+
+    theorem clause_read(i: Item, { more: List<Text> }, ok: legal(i)):
+        structure.or(enumeration).or(typedef_item).Reads(clause(i), i, [b";", ..more])
+    {
+        match i {
+            forward(tag) => Parser::or_first(Parser::or_first(forward_decl(tag, ok))),
+            structure(tag, xs) => Parser::or_first(Parser::or_first(struct_decl(tag, xs, ok))),
+            enumeration(tag, xs) => Parser::or_first(Parser::or_second(not_struct(Refl()), enum_decl(tag, xs, ok))),
+            callback(x) => Parser::or_second(not_tagged(Refl(), Refl()), callback_read(x, ok)),
+            alias(b) => Parser::or_second(not_tagged(Refl(), Refl()), alias_read(b, ok)),
+        }
+    }
+
+    fn declarations → Parser::Series<Text, Item, Item> {
+        Parser::Series::mk(λ i => clause(i) ++ [b";"], λ i => i, legal)
+    }
+
+    theorem complete: declarations.Reads(item) {
+        λ i more ok => Parser::before_reads(u := clause(i), v := [b";"], clause_read(i, ok), Parser::exact_reads)
+    }
+
+    theorem moves: declarations.Advances() {
+        λ i _ empty => cons_ne_nil(append_nil_parts(clause(i), [b";"], empty).snd)
+    }
+
+    theorem header(
+        xs: List<Item>, { more: List<Text> },
+        ok: declarations.ready(xs),
+    ): item.many().Reads(declarations.words(xs), xs, [b"void", ..more]) {
+        have no: item.Refuses([b"void", ..more]) := Parser::bind_refuses(Parser::or_refuses(
+            not_tagged(Refl(), Refl()), Parser::bind_refuses(Parser::exact_refuses(λ h => impossible_ft(h))),
+        ));
+        have all := declarations.many(complete, moves, xs, ok, no);
+        have eq: declarations.values(xs) = xs := map_id(xs);
+        rw(eq) in all;
+        all
+    }
+}

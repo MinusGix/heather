@@ -1,0 +1,78 @@
+// A declarator has one name. A struct body uses semicolons after
+// fields. A parameter list uses commas between parameters.
+export import self::specs;
+export import examples::c::writes::phrases;
+import std::core::bool;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace C::Source::Records::Phrase {
+    fn names → Parser::Series<Text, Binding, Binding> {
+        Parser::Series::mk(λ b => spelling(b.spec) ++ [b.name], λ b => b, λ b => valid(b.spec) && binder(b.name))
+    }
+
+    theorem binding_read: names.Reads(binding) {
+        λ b more ok => {
+            have ⟨start, end⟩ := Bool::and_true_split(ok);
+            have legal: id(b.name) := by ground(end, binder);
+            Parser::bind_reads(u := spelling(b.spec), v := [b.name], a := b.spec,
+                read(b.spec, start, end), Parser::last_reads(a := b.name, identifier_read(legal)))
+        }
+    }
+
+    theorem close_binding({ more: List<Text> }): binding.Refuses([b"}", ..more]) {
+        have no: tagged.Refuses([b"}", ..more]) := untagged(Refl());
+        have i: integer.Refuses([b"}", ..more]) :=
+            Parser::bind_refuses(Parser::bind_refuses(Parser::one_refuses(λ h => impossible_ft(h))));
+        have n: named.Refuses([b"}", ..more]) := Parser::bind_refuses(Parser::one_refuses(λ h => impossible_ft(h)));
+        Parser::bind_refuses(Parser::or_refuses(Parser::or_refuses(no, i), n))
+    }
+
+    fn fields → Parser::Series<Text, Binding, Binding> {
+        Parser::Series::mk(λ b => names.spell(b) ++ [b";"], λ b => b, names.valid)
+    }
+
+    theorem field: fields.Reads(binding.before(symbol(b";"))) {
+        λ b more ok => Parser::before_reads(u := names.spell(b), v := [b";"],
+            binding_read(b, _, ok), Parser::exact_reads)
+    }
+
+    theorem advances: fields.Advances() {
+        λ b _ empty => cons_ne_nil(append_nil_parts(names.spell(b), [b";"], empty).snd)
+    }
+
+    theorem field_list(xs: List<Binding>, { more: List<Text> }, yes: fields.begins(xs)):
+        binding.before(symbol(b";")).some().Reads(fields.words(xs), xs, [b"}", ..more])
+    {
+        have read := fields.some(field, advances, xs, more := [b"}", ..more], yes, Parser::bind_refuses(close_binding));
+        have eq: fields.values(xs) = xs := map_id(xs);
+        rw(eq) in read;
+        read
+    }
+
+    theorem params(xs: List<Binding>, { more: List<Text> }, yes: names.begins(xs)):
+        binding.separated(symbol(b",")).Reads(names.joined(b",", xs), xs, [b")", ..more])
+    {
+        have read := names.separated(binding_read, b",", λ _ => Parser::exact_reads, xs, more := [b")", ..more],
+            yes, Parser::exact_refuses(λ h => impossible_ft(h)));
+        have eq: names.values(xs) = xs := map_id(xs);
+        rw(eq) in read;
+        read
+    }
+
+    fn prototype(f: Signature) → List<Text> {
+        [b"void", f.name, b"(", ..names.joined(b",", f.params) ++ [b")"]]
+    }
+
+    fn accepts(f: Signature) → Bool { Init::Phrase::allowed(f.name) && names.begins(f.params) }
+
+    theorem function(f: Signature, { more: List<Text> }, ok: accepts(f)): signature.Reads(prototype(f), f, more) {
+        have ⟨legal, nonempty⟩ := Bool::and_true_split(ok);
+        Parser::bind_reads(u := [b"void", f.name, b"("], v := names.joined(b",", f.params) ++ [b")"], a := f.name,
+            Parser::before_reads(u := [b"void", f.name], v := [b"("],
+                Parser::then_reads(u := [b"void"], v := [f.name], Parser::exact_reads, Init::Phrase::named(legal)),
+                Parser::exact_reads),
+            Parser::last_reads(a := f.params, Parser::before_reads(u := names.joined(b",", f.params), v := [b")"],
+                params(f.params, nonempty), Parser::exact_reads)))
+    }
+}

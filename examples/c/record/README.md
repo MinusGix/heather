@@ -32,6 +32,37 @@ the catalog. [Stride](stride.hthr) proves a padding countdown computes
 the same layout as the ordinary remainder calculation for **any** field
 list, cursor and incoming alignment.
 
+## Read the whole source file
+
+[before.c](before.c) and [after.c](after.c) contain the two assignments
+to pointers, an enum assignment and a postfix increment. The source
+contains no includes. Save the common declarations and parameter names
+as a `Header`. A proposal may include parentheses around the base or
+the right-hand operand. It must account for every source byte, including
+the whitespace around each token.
+
+`by c_record_header(h := decls)` checks the forms of the declarations
+and signature. The [rules for repeated phrases](../source/series.hthr)
+prove where both fields and parameter lists must stop. The
+[typedef rule](aliases.hthr) proves when the parser can retry a
+`void *` after attempting to parse a function pointer.
+
+For each file, [c_scan](../tactic/scan.hthr) proves the token stream.
+Then [c_record](../tactic/record.hthr) uses the header and token
+proofs to establish the result of the original parser.
+
+```heather
+theorem parsed: parse(Expanded::file) = Some(decls.define(Init::Phrase::statements(statements))) {
+    by c_record(checked, scanned)
+}
+```
+
+This is a syntactic claim. The following checks still matter.
+`collect` resolves aliases and evaluates the explicit enum literals,
+`Translation::declare` selects an interface for
+the data model, and the [assignment compiler](../writes/resolve.hthr)
+checks the body against that interface.
+
 ## Scope
 
 * Select LP64 or LLP64 with natural alignment, four-byte enums and

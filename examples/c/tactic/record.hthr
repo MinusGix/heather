@@ -1,0 +1,30 @@
+// Check the shared declarations once. Prove that the entire token
+// list, including the signature and final brace, comes from the file.
+export import self::scan;
+export import examples::c::record::translation;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_record_header(
+    { h: C::Source::Records::Header },
+    items: OrSay(C::Source::Records::Phrase::declarations.ready(h.items) = true,
+        "invalid C declaration") := by compute,
+    params: OrSay(C::Source::Records::Phrase::accepts(h.signature) = true,
+        "expected a named function with parameters") := by compute,
+): C::Source::Records::Checked(h) {
+    ⟨items, params⟩
+}
+
+theorem c_record(
+    { h: C::Source::Records::Header }, { xs: List<C::Source::Init::Phrase::Line> }, { src: C::Source::Text },
+    { words: List<C::Source::Text> },
+    header: C::Source::Records::Checked(h),
+    scan: C::Source::ByteText::stream.whole(src) = Ok(words),
+    same: OrSay(C::Source::Records::Phrase::file(h, xs) = words, "different declarations, signature or body") := by compute,
+    ok: OrSay(C::Source::Init::Phrase::valid(xs) = true, "expected a nonempty block of assignments") := by compute,
+): C::Source::Records::parse(src) = Some(h.define(C::Source::Init::Phrase::statements(xs))) {
+    C::Source::Records::Phrase::parsed(header, xs, scan, same, ok)
+}

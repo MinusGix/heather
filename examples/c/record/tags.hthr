@@ -1,0 +1,80 @@
+// Check the delimiters before extending the sequence of declarations.
+// The semicolon after a forward declaration also rules out a body.
+export import self::bindings;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::mem;
+
+namespace C::Source::Records::Phrase {
+    fn literals → Parser::Series<Text, Text × Text, Text × Text> {
+        Parser::Series::mk(λ p => [p.fst, b"=", p.snd], λ p => p,
+            λ p => Init::Phrase::allowed(p.fst) && p.snd.starts(BitVec::is_digit))
+    }
+
+    theorem literal: literals.Reads(enumerator) {
+        λ p more ok => {
+            have ⟨legal, numeric⟩ := Bool::and_true_split(ok);
+            Parser::bind_reads(u := [p.fst, b"="], v := [p.snd], a := p.fst,
+                Parser::before_reads(u := [p.fst], v := [b"="], Init::Phrase::named(legal), Parser::exact_reads),
+                Parser::last_reads(a := p.snd, Parser::one_reads(numeric)))
+        }
+    }
+
+    theorem constants(xs: List<Text × Text>, { more: List<Text> }, yes: literals.begins(xs)):
+        enumerator.separated(symbol(b",")).Reads(literals.joined(b",", xs), xs, [b"}", ..more])
+    {
+        have read := literals.separated(literal, b",", λ _ => Parser::exact_reads, xs, more := [b"}", ..more],
+            yes, Parser::exact_refuses(λ h => impossible_ft(h)));
+        have eq: literals.values(xs) = xs := map_id(xs);
+        rw(eq) in read;
+        read
+    }
+
+    fn body(ws: List<Text>) → List<Text> { [b"{", ..ws] ++ [b"}"] }
+
+    theorem braces<A>(
+        { p: Parser<Text, A> }, { ws, more: List<Text> }, { a: A },
+        read: p.Reads(ws, a, [b"}", ..more]),
+    ): symbol(b"{").then(p).before(symbol(b"}")).Reads(body(ws), a, more) {
+        Parser::before_reads(u := [b"{", ..ws], v := [b"}"],
+            Parser::then_reads(u := [b"{"], v := ws, Parser::exact_reads, read), Parser::exact_reads)
+    }
+
+    theorem start(word, tag: Text, { more: List<Text> }, ok: id(tag)):
+        symbol(word).then(name([])).Reads([word, tag], tag, more)
+    {
+        Parser::then_reads(u := [word], v := [tag], Parser::exact_reads, identifier_read(ok))
+    }
+
+    theorem enum_decl(
+        tag: Text, xs: List<Text × Text>, { more: List<Text> },
+        ok: (id(tag) && literals.begins(xs)) = true,
+    ): enumeration.Reads([b"enum", tag, ..body(literals.joined(b",", xs))], Item::enumeration(tag, xs), more) {
+        have ⟨legal, values⟩ := Bool::and_true_split(ok);
+        Parser::bind_reads(u := [b"enum", tag], v := body(literals.joined(b",", xs)), a := tag,
+            start(b"enum", tag, legal), Parser::last_reads(a := xs, braces(constants(xs, values))))
+    }
+
+    theorem struct_decl(
+        tag: Text, xs: List<Binding>, { more: List<Text> },
+        ok: (id(tag) && fields.begins(xs)) = true,
+    ): structure.Reads([b"struct", tag, ..body(fields.words(xs))], Item::structure(tag, xs), more) {
+        have ⟨legal, values⟩ := Bool::and_true_split(ok);
+        Parser::bind_reads(u := [b"struct", tag], v := body(fields.words(xs)), a := tag,
+            start(b"struct", tag, legal), Parser::last_reads(a := Some(xs),
+                Parser::or_first(Parser::last_reads(a := xs, braces(field_list(xs, values))))))
+    }
+
+    theorem forward_decl(tag: Text, { more: List<Text> }, ok: id(tag)):
+        structure.Reads([b"struct", tag], Item::forward(tag), [b";", ..more])
+    {
+        Parser::bind_reads(u := [b"struct", tag], v := [], a := tag, start(b"struct", tag, ok),
+            Parser::last_reads(a := None, Parser::or_second(
+                Parser::bind_refuses(Parser::bind_refuses(Parser::bind_refuses(
+                    Parser::exact_refuses(λ h => impossible_ft(h))
+                ))),
+                Parser::pure_reads,
+            )))
+    }
+}

@@ -3,6 +3,7 @@
 // A forward declaration permits pointers but cannot supply a size.
 export import self::schema;
 import examples::c::source::bindings;
+import examples::c::flags::source;
 import std::core::option;
 import std::data::list::list;
 import std::data::list::traverse;
@@ -79,10 +80,10 @@ namespace C::Source::Records {
             Some(scope with { records = [(tag, Schema::mk(slots)), ..c.records] })
         }
 
-        fn constants_of(id: Text, values: Flag::Constants) → Option<Catalog> {
+        fn constants_of(id: Text, values: List<Text × Text>) → Option<Catalog> {
             <- Option::guard(! c.tag(id) && ! c.enum_tag(id) && values.get(0).is_some()
                 && distinct(values.map(λ p => p.fst)) && values.all(λ p => c.vacant(p.fst)));
-            let constants := values.map(λ p => (p.fst, (id, p.snd)));
+            let constants <- values.traverse_option(λ p => Flag::positive_int(p.snd).map(λ n => (p.fst, (id, n))));
             Some(c with { enums = [id, ..c.enums], constants = constants ++ c.constants })
         }
 

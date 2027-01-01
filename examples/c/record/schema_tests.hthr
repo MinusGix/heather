@@ -21,7 +21,7 @@ namespace C::Source::Records::Checks {
     }
 
     fn items → List<Item> {
-        [alias, Item::callback(b"callback"), Item::enumeration(b"state", [(b"BUSY", 7)]), counters, request]
+        [alias, Item::callback(b"callback"), Item::enumeration(b"state", [(b"BUSY", b"7")]), counters, request]
     }
 
     fn parameters → Signature {
@@ -65,7 +65,7 @@ namespace C::Source::Records::Checks {
     }
 
     fn prefix → List<Item> {
-        [alias, Item::callback(b"callback"), Item::enumeration(b"state", [(b"BUSY", 7)]), counters]
+        [alias, Item::callback(b"callback"), Item::enumeration(b"state", [(b"BUSY", b"7")]), counters]
     }
 
     theorem start_lp: collect(DataModel::lp64, prefix) = Some(first(8)) { Refl() }
@@ -99,7 +99,7 @@ namespace C::Source::Records::Checks {
     theorem duplicate_definition: collect(DataModel::lp64, [alias, counters, counters]) = None { Refl() }
 
     theorem duplicate_enum: collect(DataModel::lp64,
-        [Item::enumeration(b"state", [(b"IDLE", 0), (b"IDLE", 1)])]) = None
+        [Item::enumeration(b"state", [(b"IDLE", b"0"), (b"IDLE", b"1")])]) = None
     {
         Refl()
     }
@@ -114,10 +114,10 @@ namespace C::Source::Records::Checks {
 
     theorem duplicate: collect(DataModel::lp64, [alias, Item::structure(b"Counters", [count, count])]) = None { Refl() }
 
-    theorem tag_conflict: collect(DataModel::lp64, [node, Item::enumeration(b"node", [(b"N", 1)])]) = None { Refl() }
+    theorem tag_conflict: collect(DataModel::lp64, [node, Item::enumeration(b"node", [(b"N", b"1")])]) = None { Refl() }
 
     theorem ordinary_conflict:
-        collect(DataModel::lp64, [alias, Item::enumeration(b"color", [(b"counter_t", 1)])]) = None
+        collect(DataModel::lp64, [alias, Item::enumeration(b"color", [(b"counter_t", b"1")])]) = None
     {
         Refl()
     }

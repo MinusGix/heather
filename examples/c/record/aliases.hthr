@@ -1,0 +1,81 @@
+// The two typedefs starting with void have a common prefix.
+// After "void *" the callback parser must backtrack to the type.
+export import self::bindings;
+import std::core::bool;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::Records::Phrase {
+    fn callback_words(x: Text) → List<Text> {
+        [b"typedef", b"void", b"(", b"*", x, b")", b"(", b"void", b")"]
+    }
+
+    theorem callback_read(x: Text, { more: List<Text> }, ok: id(x)):
+        typedef_item.Reads(callback_words(x), Item::callback(x), more)
+    {
+        have first: callback_head.Reads([b"void", b"(", b"*"], b"*", [x, b")", b"(", b"void", b")", ..more]) :=
+            Parser::attempt_reads(Parser::then_reads(u := [b"void", b"("], v := [b"*"],
+                Parser::then_reads(u := [b"void"], v := [b"("], Parser::exact_reads, Parser::exact_reads),
+                Parser::exact_reads));
+        have def: callback_type.Reads([b"void", b"(", b"*", x, b")", b"(", b"void", b")"], Item::callback(x), more) :=
+            Parser::last_reads(a := x, Parser::before_reads(u := [b"void", b"(", b"*", x, b")", b"(", b"void"], v := [b")"],
+                Parser::before_reads(u := [b"void", b"(", b"*", x, b")", b"("], v := [b"void"],
+                    Parser::before_reads(u := [b"void", b"(", b"*", x, b")"], v := [b"("],
+                        Parser::before_reads(u := [b"void", b"(", b"*", x], v := [b")"],
+                            Parser::then_reads(u := [b"void", b"(", b"*"], v := [x], first, identifier_read(ok)),
+                            Parser::exact_reads), Parser::exact_reads), Parser::exact_reads), Parser::exact_reads));
+        Parser::then_reads(u := [b"typedef"], v := [b"void", b"(", b"*", x, b")", b"(", b"void", b")"],
+            Parser::exact_reads, Parser::or_first(def))
+    }
+
+    theorem other(
+        { x: Text }, { more: List<Text> },
+        ok: (x == b"void": Bool) = false,
+    ): callback_head.Refuses([x, ..more]) {
+        Parser::retry(Parser::bind_misses(Parser::misses(
+            Parser::bind_refuses(Parser::exact_refuses(λ h => impossible_ft(ok.symm.trans(h))))
+        )))
+    }
+
+    theorem alias_start(t: Spec, { more: List<Text> }, ok: valid(t)): callback_head.Refuses(spelling(t) ++ more) {
+        match t {
+            structure(_, _) => other(Refl()),
+            enumeration(_) => other(Refl()),
+            named(x, _) => {
+                have ⟨start, _⟩ := Bool::and_true_split(ok);
+                other(Bool::not_true_split(Bool::and_true_split(start).right))
+            },
+            words(ws) => match ws {
+                [] => impossible_ft(ok),
+                [x, .._] => {
+                    have ⟨start, _⟩ := Bool::and_true_split(ok);
+                    other(Bool::not_true_split(Bool::and_true_split(start).right))
+                },
+            },
+            opaque => {
+                have no: symbol(b"(").Refuses([b"*", ..more]) := Parser::exact_refuses(λ h => impossible_ft(h));
+                Parser::retry(Parser::bind_misses(Parser::miss_after(u := [b"void"], more := [b"*", ..more],
+                    next := λ _ => symbol(b"("), Parser::exact_reads, Parser::misses(no))))
+            },
+        }
+    }
+
+    theorem no_callback({ more: List<Text> }, stop: callback_head.Refuses(more)): callback_type.Refuses(more) {
+        Parser::bind_refuses(Parser::bind_refuses(Parser::bind_refuses(Parser::bind_refuses(
+            Parser::bind_refuses(Parser::bind_refuses(stop))
+        ))))
+    }
+
+    theorem alias_read(b: Binding, { more: List<Text> }, ok: names.valid(b)):
+        typedef_item.Reads([b"typedef", ..names.spell(b)], Item::alias(b), more)
+    {
+        have ⟨good, _⟩ := Bool::and_true_split(ok);
+        have no: callback_head.Refuses((spelling(b.spec) ++ [b.name]) ++ more) := {
+            rw(append_assoc);
+            alias_start(b.spec, good)
+        };
+        Parser::then_reads(u := [b"typedef"], v := names.spell(b), Parser::exact_reads,
+            Parser::or_second(no_callback(no), Parser::last_reads(a := b, binding_read(b, _, ok))))
+    }
+}
