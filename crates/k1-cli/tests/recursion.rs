@@ -15,7 +15,7 @@ fn something_else_than_a_number_gets_smaller() {
     assert!(ok, "{text}");
 }
 
-/// A shared guard suffices for all thirty-two calls. In the second
+/// A shared guard suffices for all sixty-four calls. In the second
 /// function only the last guard rules out zero.
 #[test]
 fn a_decrease_can_use_an_early_or_a_late_guard() {
@@ -32,6 +32,30 @@ fn a_decrease_can_use_an_early_or_a_late_guard() {
         theorem later_zero: later(0) = 3 { rw(later_eq(0)); Refl() }");
     let (ok, text) = check("decrease-guards", &[source]).remove(0);
     assert!(ok, "{text}");
+}
+
+/// A test in the next argument uses the proof bound by the outer
+/// condition. In both of its arms the argument must still get smaller.
+#[test]
+fn a_decrease_can_split_on_a_test_with_a_proof_argument() {
+    let source = "import std::word;
+        fn walk_down(n: ℕ, read: (i: ℕ) → i < 100 → ℕ) → ℕ decreases n {
+            if n == 0 {
+                0
+            } else {
+                1 + walk_down(if low: n < 100 {
+                    if read(n, low) = 0 { n - 1 } else { n - 2 }
+                } else { 0 }, read)
+            }
+        }";
+    let mut cases = check("decrease-under-test", &[
+        source.to_owned(), source.replace("n - 1", "n"), source.replace("n - 2", "n"),
+    ]).into_iter();
+    let (ok, text) = cases.next().unwrap();
+    assert!(ok, "{text}");
+    for (ok, text) in cases {
+        assert!(!ok && text.contains("decreases proof failed for `walk_down`"), "{text}");
+    }
 }
 
 const LIBRARY: &str = "import std::core; import std::num; import std::data;\n";

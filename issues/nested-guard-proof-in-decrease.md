@@ -1,6 +1,6 @@
 ---
 title: A decrease loses the inner condition when it uses the outer proof
-status: open
+status: closed
 labels: [omega,decreases]
 area: tactics
 milestone: [none]
@@ -31,3 +31,9 @@ At the call, `omega` suggests that `n = 1` and the result of the inner choice is
 ## Done when
 
 Check the nested case with its proof argument and still reject it if either inner arm calls `walk_down` with the same number. Keep [the scaling case](repeated-decrease-below-guards.md) in the comparison.
+
+## Checked on perf/100x-wave-a
+
+In a proof of decrease, choosing the outer arm gives its fact a local variable. That changes the argument of `read`, so the next test can look different from the saved one. After a split the elaborator can now read the next test from the goal, just as it does for `if _`.
+
+All three versions check. Changing either inner arm to `n` gives a counterexample at `n = 1`, with the value of `read` zero or one respectively. [The recursion test](../crates/k1-cli/tests/recursion.rs) checks both refusals. [The goals test](../crates/k1-cli/tests/goals.hthr) also passes two facts from nested conditions to a third test.

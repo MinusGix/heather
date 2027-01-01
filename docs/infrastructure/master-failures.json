@@ -70,5 +70,11 @@
     "date": "2027-01-01T12:48:56Z",
     "failed": 1,
     "summary": "scripts/capped target/release/heather check --root lib on the three cases in nested-guard-proof-in-decrease failed for 1 of 3 in a clean checkout. Only the inner test that needed the outer proof failed."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T13:06:40Z",
+    "failed": 2,
+    "summary": "scripts/capped target/release/heather check --root lib on two extensions of elab/decreases wf recursion in a clean checkout (2 of 2). At 96 arms omega hit its limit. At 128 arms the parser refused the nesting before elaboration. See repeated-decrease-below-guards."
   }
 ]

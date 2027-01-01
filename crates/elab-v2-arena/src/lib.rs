@@ -198,8 +198,8 @@ struct Elab<'a, 'b> {
     measured: Option<decreases::Measured<'a>>,
     // The loops found so far, inner ones before those around them.
     loops: Vec<loops::Found>,
-    // The conditions chosen by, each with the types of its context.
-    choices: Vec<(Box<[E]>, condition::Condition)>,
+    // The conditions chosen by and the facts supplied on leaving each arm.
+    choices: Vec<condition::Choice>,
     // What this function itself lends, by its name.
     own: Option<(SymId, Lends)>,
     // The calls of this statement that lent something, with the depth of the

@@ -26,6 +26,13 @@ enum Shape {
 #[derive(Clone, Copy)]
 pub(super) struct Change { pub ty: E, pub new: E, pub same: E }
 
+/// A test as written, or the end of a scope in which some tests occurred.
+/// Only a later proof that looks for a test needs its outer form.
+pub(super) enum Choice {
+    Test(Box<[E]>, Condition),
+    Supplied { first: usize, start: usize, proofs: Box<[E]> },
+}
+
 impl Condition {
     pub(super) fn is_bit(&self) -> bool { matches!(self.shape, Shape::Bit) }
 
@@ -831,28 +838,11 @@ impl Elab<'_, '_> {
                 } else { self.a.sub(*x, proof)? };
             }
         }
-        // Outside, the terms have the proofs in place of the facts. A choice in
-        // them has to be recognised there.
-        if !facts.is_empty() {
-            for i in before..self.choices.len() {
-                let (ctx, c) = self.choices[i].clone();
-                if ctx.len() < start + facts.len() { continue }
-                let inner = &ctx[start + facts.len()..];
-                let put = |el: &mut Self, count: usize, x: E| -> Result<E> {
-                    let mut x = x;
-                    for &t in inner[..count].iter().rev() { x = el.a.put(Lam(t, x))? }
-                    for (i, &(proof, _)) in facts.iter().enumerate().rev() {
-                        let proof = el.a.shift(proof, i as u32)?;
-                        x = el.a.sub(x, proof)?;
-                    }
-                    for _ in 0..count { let Lam(_, b) = el.a.get(x) else { return Err("expected a function".into()) }; x = b; }
-                    Ok(x)
-                };
-                let mut types = ctx[..start].to_vec();
-                for (k, &t) in inner.iter().enumerate() { let t = put(self, k, t)?; types.push(t) }
-                let c = self.over(&c, &mut |el, x| put(el, inner.len(), x))?;
-                self.choices[i] = (types.into(), c);
-            }
+        // The terms outside this arm have the proofs in place of the
+        // facts. Record the substitution once for all tests in the arm.
+        if !facts.is_empty() && self.choices.len() > before {
+            let proofs = facts.iter().map(|&(p, _)| p).collect();
+            self.choices.push(Choice::Supplied { first: before, start, proofs });
         }
         self.ctx.truncate(start);
         self.facts.truncate(known);
@@ -1049,7 +1039,7 @@ impl Elab<'_, '_> {
 
     /// Plain choice on a condition bit when neither arm was elaborated under a condition binder.
     fn chosen_plain(&mut self, c: &Condition, goal: E, arms: [E; 2], d: usize) -> Result<E> {
-        self.choices.push((self.ctx.iter().map(|x| x.1).collect(), c.clone()));
+        self.choices.push(Choice::Test(self.ctx.iter().map(|x| x.1).collect(), c.clone()));
         let shape = self.state_shape(c.bool, false)?;
         let elim = self.state_elim(c.bool, goal, d)?;
         self.a.apply(elim, &if shape.base_first { [arms[1], arms[0], c.bit] } else { [arms[0], arms[1], c.bit] })
@@ -1058,7 +1048,7 @@ impl Elab<'_, '_> {
     /// The choice itself, on arms under their proofs. If no arm uses its
     /// proof the term is a plain choice on the bit.
     pub(super) fn chosen(&mut self, c: &Condition, goal: E, mut arms: [E; 2], d: usize) -> Result<E> {
-        self.choices.push((self.ctx.iter().map(|x| x.1).collect(), c.clone()));
+        self.choices.push(Choice::Test(self.ctx.iter().map(|x| x.1).collect(), c.clone()));
         let used = self.a.depends_on(arms[0], 0, d)? || self.a.depends_on(arms[1], 0, d)?;
         let shape = self.state_shape(c.bool, false)?;
         if !used {
@@ -1085,13 +1075,22 @@ impl Elab<'_, '_> {
 
     /// Prove that a measure went down. Where the new measure comes from an
     /// `if`, prove it for each arm, with what the condition says there.
-    pub(super) fn decrease(&mut self, goal: E, d: usize) -> Result<E> { self.decrease_in(goal, 6, d) }
+    pub(super) fn decrease(&mut self, goal: E, d: usize) -> Result<E> { self.decrease_in(goal, 0, d) }
 
     fn decrease_in(&mut self, goal: E, splits: usize, d: usize) -> Result<E> {
         self.a.tick(d)?;
         let goal = self.a.zonk(goal)?;
-        let Some(c) = (if splits == 0 { None } else { self.choice_in(goal)? }) else { return self.by_call("omega", &[], goal, d) };
-        self.chosen_in(&c, goal, None, &mut |el, _, goal| el.decrease_in(goal, splits - 1, d + 1), d)
+        if splits == 6 { return self.by_call("omega", &[], goal, d) }
+        let c = if let Some(c) = self.choice_in(goal)? { c }
+        else if splits > 0 && let Some(bit) = self.next_bit(goal)? {
+            // A nested test can use a proof supplied by an outer test.
+            // Its new proof variable replaces the original application.
+            // Read the test in this context, as for `if _`.
+            let id = self.library(BOOL, "Bool")?;
+            let bool = self.global(id, None)?.0;
+            self.read_test(bit, bool, d)?
+        } else { return self.by_call("omega", &[], goal, d) };
+        self.chosen_in(&c, goal, None, &mut |el, _, goal| el.decrease_in(goal, splits + 1, d + 1), d)
     }
 
     /// Prove a goal that chooses by `c`. Each arm gets the goal with its choice.
@@ -1280,10 +1279,40 @@ impl Elab<'_, '_> {
 
     /// The condition of an `if` in this declaration that has one of these bits.
     fn written_choice(&mut self, bits: &[E]) -> Result<Option<Condition>> {
+        if bits.is_empty() { return Ok(None) }
+        let mut pending: Vec<(usize, usize, Box<[E]>)> = vec![];
         for i in (0..self.choices.len()).rev() {
-            let (ctx, c) = &self.choices[i];
-            if ctx.len() > self.ctx.len() || !ctx.iter().zip(self.ctx.iter()).all(|(a, b)| *a == b.1) { continue }
-            let (by, c) = ((self.ctx.len() - ctx.len()) as u32, c.clone());
+            let (ctx, c) = match &self.choices[i] {
+                Choice::Supplied { first, start, proofs } => {
+                    pending.push((*first, *start, proofs.clone()));
+                    continue
+                }
+                Choice::Test(ctx, c) => (ctx, c),
+            };
+            // The marker follows its tests, so a backwards search sees
+            // outer scopes first. Restore the inside before the outside.
+            pending.retain(|&(first, ..)| first <= i);
+            let fits = |el: &Self, ctx: &[E]| ctx.len() <= el.ctx.len()
+                && ctx.iter().zip(el.ctx.iter()).all(|(a, b)| *a == b.1);
+            let (c, len) = if pending.is_empty() {
+                if !fits(self, ctx) { continue }
+                (c.clone(), ctx.len())
+            } else {
+                let (mut ctx, mut c) = (ctx.to_vec(), c.clone());
+                for &(_, start, ref proofs) in pending.iter().rev() {
+                    let end = start + proofs.len();
+                    if ctx.len() < end { continue }
+                    ctx.drain(start..end);
+                    for (k, ty) in ctx[start..].iter_mut().enumerate() {
+                        *ty = self.a.replace_at(*ty, proofs, k as u32)?;
+                    }
+                    let count = (ctx.len() - start) as u32;
+                    c = self.over(&c, &mut |el, x| el.a.replace_at(x, proofs, count))?;
+                }
+                if !fits(self, &ctx) { continue }
+                (c, ctx.len())
+            };
+            let by = (self.ctx.len() - len) as u32;
             let bit = self.a.shift(c.bit, by)?;
             for &x in bits { if self.a.alike(x, bit)? { return self.lifted(&c, by).map(Some) } }
         }
