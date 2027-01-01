@@ -91,6 +91,25 @@ namespace C::Store {
             proof: ok = true → Separate(x, n, y, m),
         }
 
+        // Fallback for actual block identifiers and offsets. The more
+        // specific instances below keep symbolic bases and supplied facts.
+        inst fn blocks({ x, y: Address }, { n, m: ℕ }) → Check(x, n, y, m) {
+            Check::mk(! Nat::eq_bool(x.fst, y.fst)
+                || (Nat::le_bool(x.snd + n, y.snd) || Nat::le_bool(y.snd + m, x.snd)), λ ok => {
+                    if same: Nat::eq_bool(x.fst, y.fst) {
+                        rw(same) in ok;
+                        if first: Nat::le_bool(x.snd + n, y.snd) {
+                            Separate::ordered(le_of_leb(first))
+                        } else {
+                            have last: Nat::le_bool(y.snd + m, x.snd) = true := { rw(first) in ok; ok };
+                            Separate::swap(Separate::ordered(le_of_leb(last)))
+                        }
+                    } else {
+                        Separate::distinct(ne_of_same(x.fst, y.fst, same))
+                    }
+                })
+        }
+
         inst fn calculated({ x, y: Address }, { n, m: ℕ }, inst f: Pair(x, y)) → Check(x, n, y, m) {
             Check::mk(Nat::le_bool(f.a + n, f.b) || Nat::le_bool(f.b + m, f.a), λ yes => {
                 Separate::along(f.left, f.right, apart(f.base, f.a, f.b, n, m, yes))

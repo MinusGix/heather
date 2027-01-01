@@ -44,7 +44,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Carry values through a call | `by c_carry(frame, pointer)`, `by c_retain(frame, scalar)` | [Preservation](carry.hthr) uses the range protected by the call's contract. Check the new allocation map separately. |
 | Keep a smaller part of a protected range | `by c_subrange(kept)` | [Narrow two 24-byte regions to two 8-byte slots](../threadpool/protected.hthr). Derive both endpoints from nested offsets in the same object. |
 | Prove a field is separate from all admitted queue nodes | `by c_subprotected(private)` | [Completion fields](../threadpool/deposit.hthr). Use the enclosing private region's separation proof. |
-| Two object ranges are separate | `by c_disjoint` | [Both orders](objects.hthr) from offsets or a supplied `Clear` witness for independent bases. |
+| Two object ranges are separate | `by c_disjoint` | [Both orders](objects.hthr) from relative offsets, a supplied `Clear` witness or [known allocation IDs and offsets](blocks_tests.hthr). Symbolic names alone do not imply separation. |
 | Follow the last store to a typed slot | `by c_pointer`, `by c_value` | [Mixed stores](objects.hthr) distinguish pointer fragments and integer bytes. |
 | Recover an older pointer through intervening writes and snapshot copies | `by c_follow(prior)` | [Owner example](objects.hthr) starts from a proof of the old slot. |
 | Read the pointer value at a live address | `by c_deref(access, stored)` | [Copy](callbacks.hthr) permits overwriting the old slot after a snapshot. All eight destination fragments must survive. |

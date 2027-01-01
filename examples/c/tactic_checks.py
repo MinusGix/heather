@@ -1172,6 +1172,31 @@ namespace C::Source::Links(w: World, p: Store::Address, h: Protected(w, Store::o
 """
 
 
+BLOCKS = """import examples::c::tactic::cells;
+import std::core::option;
+
+namespace C::Store::Path::Controls {
+    theorem inside: Separate((2, 0), 24, (2, 16), 8) { by c_disjoint }
+
+    theorem byte: Separate((0, 8), 8, (0, 0), 9) { by c_disjoint }
+
+    theorem unknown(x, y: Address): Separate(x, 1, y, 1) { by c_disjoint }
+
+    theorem unresolved(i, j: ℕ): Separate((i, 0), 8, (j, 0), 8) { by c_disjoint }
+
+    theorem overwritten(m: Pointers::Heap, n: u32, p: Pointer):
+        Pointers::Holds(Pointers::scalar(Pointers::assign(m, (5, 0), p), (5, 7), 4, n), (5, 0), p) {
+        by c_pointer
+    }
+
+    theorem scalar(m: Pointers::Heap, n: u32, p: Pointer):
+        Pointers::Scalar(Pointers::assign(Pointers::scalar(m, (4, 8), 4, n), (4, 1), p), (4, 8), 4, n) {
+        by c_value
+    }
+}
+"""
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("import examples::c::queue::insert;\n"
@@ -1183,6 +1208,7 @@ def exercise(tmp):
                       "import examples::c::tactic::start_tests;\n"
                       "import examples::c::tactic::enclosing_tests;\n"
                       "import examples::c::tactic::adjacent_tests;\n"
+                      "import examples::c::tactic::blocks_tests;\n"
                       "import examples::c::threadpool::iteration;\n"
                       "import examples::c::threadpool::arrival;\n"
                       "import examples::c::threadpool::limited;\n"
@@ -1195,6 +1221,12 @@ def exercise(tmp):
                               for name in ("compound", "callbacks", "tests", "batches", "objects", "fields", "entries",
                                            "bytes", "containers", "widen", "returns", "frames", "outputs", "pointers")))
     check(source, wire=source.with_suffix(".k1"), seconds=600, arena_fuel=3_000_000_000)
+    blocks = re.findall(r"theorem (\w+)[(:]", BLOCKS)
+    errors = refuses(tmp / "bad_blocks.hthr", BLOCKS, blocks, marker="c_disjoint")
+    hints = ["source ranges may overlap"] * 4 + ["a later write may break", "a later write may change"]
+    for msg, hint in zip(errors, hints, strict=True):
+        if hint not in msg:
+            raise ValueError(msg)
     names = re.findall(r"theorem (\w+)\(", NEGATIVE)
     refuses(tmp / "tactic_failures.hthr", NEGATIVE, names, "cannot separate byte ranges",
             "there is no instance", "need a full-width write", "a store may modify",
@@ -1345,7 +1377,7 @@ def exercise(tmp):
         if hint not in msg:
             raise ValueError(msg)
     count = sum(map(len, (entries, schedule, interact, iterate, then, safe, protocol, cycles, short, steps,
-                          start, bounds, enclosing, adjacent, keep, outputs, activation, depth, projection, across,
+                          start, bounds, enclosing, adjacent, blocks, keep, outputs, activation, depth, projection, across,
                           assignments, traces, spans,
                           restored, updates, names, more, answers, fields)))
     print(f"Rejected {count} false or unsupported proofs", flush=True)

@@ -1,0 +1,24 @@
+import self::cells;
+import std::core::option;
+
+namespace C::Store::Path::Test {
+    theorem ids(i, j, n, m: ℕ): Separate((0, i), n, (1, j), m) { by c_disjoint }
+
+    theorem limits: Separate((3, 40), 8, (3, 24), 16) { by c_disjoint }
+
+    theorem nested(p: Address): Separate(offset(offset(p, 16), 24), 8, offset(p, 24), 16) { by c_disjoint }
+
+    theorem swapped(p, q: Address, inst apart: Clear(p, 4, q, 8)): Separate(p, 4, q, 8) { by c_disjoint }
+
+    theorem count(m: Pointers::Heap, i, j: ℕ, v: u32, q: Pointer):
+        Pointers::Scalar(Pointers::assign(Pointers::scalar(m, (0, i), 4, v), (2, j), q), (0, i), 4, v)
+    {
+        by c_value
+    }
+
+    theorem slot(m: Pointers::Heap, v: u32, q: Address):
+        Pointers::Holds(Pointers::scalar(Pointers::assign(m, (3, 0), Some(q)), (4, 0), 4, v), (3, 0), Some(q))
+    {
+        by c_pointer
+    }
+}
