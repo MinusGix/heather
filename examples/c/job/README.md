@@ -88,13 +88,13 @@ certificates, use the [theorem extractor](../README.md#replay-one-named-theorem)
 cargo build --release -p heather-k1-modules --example proof_slice
 h=target/release/heather
 src=examples/c/job/deliver.hthr
-scripts/capped "$h" check --root . --cache target/k1-cache --wire-out target/job.k1 --json "$src"
-scripts/capped target/release/examples/proof_slice "$src" target/job.k1 target/job-proof \
+"$h" check --root . --cache target/k1-cache --wire-out target/job.k1 --json "$src"
+target/release/examples/proof_slice "$src" target/job.k1 target/job-proof \
   C::Object::Job::Handlers::publish C::Object::Job::Handlers::stored \
   C::Object::Job::Publication::worker_entry C::Object::Job::Publication::completion_entry \
   C::Object::Job::Publication::launch C::Object::Job::Publication::deliver c_target
-scripts/capped "$h" replay --arena --json --fuel 140000000 target/job-proof/proof.k1
-scripts/capped "$h" replay --json --fuel 140000000 target/job-proof/proof.k1
+"$h" replay --arena --json --fuel 140000000 target/job-proof/proof.k1
+"$h" replay --json --fuel 140000000 target/job-proof/proof.k1
 ```
 
 Here the 12,047 entries replayed in 338 ms in the arena kernel and
