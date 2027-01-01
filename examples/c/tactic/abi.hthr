@@ -1,0 +1,91 @@
+// Project a caller's postcondition directly from a proved return.
+// There are deliberately no rules for volatile registers or arbitrary
+// bytes. Facts about the heap still require an effect or frame proof.
+export import examples::c::owner::nonvolatile;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Convention {
+    class Follows(t: Target, v, w: View, goal: Sort) {
+        prove: HasReturned(v, w) → Work::extra(t, w) = Work::extra(t, v) → goal,
+    }
+
+    inst fn both(
+        { t: Target },
+        { v, w: View },
+        { p, q: Sort },
+        inst left: Follows(t, v, w, p),
+        inst right: Follows(t, v, w, q),
+    ) → Follows(t, v, w, p ∧ q) {
+        Follows::mk(λ ret more => ⟨left.prove(ret, more), right.prove(ret, more)⟩)
+    }
+
+    inst fn pc({ t: Target }, { v, w: View }) → Follows(t, v, w, w.rip = v.returnTo()) {
+        Follows::mk(λ ret _ => ret.rip)
+    }
+
+    inst fn stack({ t: Target }, { v, w: View }) → Follows(t, v, w, w.gpr.rsp = v.gpr.rsp + bv(8, 64)) {
+        Follows::mk(λ ret _ => ret.rsp)
+    }
+
+    inst fn up({ t: Target }, { v, w: View }) → Follows(t, v, w, w.flags.df = false) {
+        Follows::mk(λ ret _ => ret.up)
+    }
+
+    inst fn state({ t: Target }, { v, w: View }) → Follows(t, v, w, w.kept = v.kept) {
+        Follows::mk(λ ret _ => ret.kept)
+    }
+
+    inst fn all({ t: Target }, { v, w: View }) → Follows(t, v, w, w.saved() = v.saved()) {
+        Follows::mk(λ ret _ => ret.saved)
+    }
+
+    inst fn rbx({ t: Target }, { v, w: View }) → Follows(t, v, w, w.gpr.rbx = v.gpr.rbx) {
+        Follows::mk(λ ret _ => cong_fn(λ (s: Saved) => s.rbx, ret.saved))
+    }
+
+    inst fn rbp({ t: Target }, { v, w: View }) → Follows(t, v, w, w.gpr.rbp = v.gpr.rbp) {
+        Follows::mk(λ ret _ => cong_fn(λ (s: Saved) => s.rbp, ret.saved))
+    }
+
+    inst fn r12({ t: Target }, { v, w: View }) → Follows(t, v, w, w.gpr.r12 = v.gpr.r12) {
+        Follows::mk(λ ret _ => cong_fn(λ (s: Saved) => s.r12, ret.saved))
+    }
+
+    inst fn r13({ t: Target }, { v, w: View }) → Follows(t, v, w, w.gpr.r13 = v.gpr.r13) {
+        Follows::mk(λ ret _ => cong_fn(λ (s: Saved) => s.r13, ret.saved))
+    }
+
+    inst fn r14({ t: Target }, { v, w: View }) → Follows(t, v, w, w.gpr.r14 = v.gpr.r14) {
+        Follows::mk(λ ret _ => cong_fn(λ (s: Saved) => s.r14, ret.saved))
+    }
+
+    inst fn r15({ t: Target }, { v, w: View }) → Follows(t, v, w, w.gpr.r15 = v.gpr.r15) {
+        Follows::mk(λ ret _ => cong_fn(λ (s: Saved) => s.r15, ret.saved))
+    }
+
+    inst fn rdi({ v, w: View }) → Follows(Target::windows, v, w, w.gpr.rdi = v.gpr.rdi) {
+        Follows::mk(λ _ more => cong_fn(λ (s: Work::Other) => s.rdi, more))
+    }
+
+    inst fn rsi({ v, w: View }) → Follows(Target::windows, v, w, w.gpr.rsi = v.gpr.rsi) {
+        Follows::mk(λ _ more => cong_fn(λ (s: Work::Other) => s.rsi, more))
+    }
+
+    inst fn xmm(
+        { v, w: View },
+    ) → Follows(Target::windows, v, w, Work::vectors(Target::windows, w) = Work::vectors(Target::windows, v)) {
+        Follows::mk(λ _ more => cong_fn(λ (s: Work::Other) => s.xmm, more))
+    }
+}
+
+theorem c_abi(
+    { v, w: View }, { goal: Sort }, { t: C::Object::Target },
+    ret: HasReturned(v, w),
+    extra: C::Object::Work::extra(t, w) = C::Object::Work::extra(t, v),
+    inst p: C::Object::Convention::Follows(t, v, w, goal),
+): goal {
+    p.prove(ret, extra)
+}

@@ -1,0 +1,62 @@
+// Caller-facing consequences. The observation is tied to the
+// callee's actual post-state. In particular a counter is measured
+// through a surviving allocation in that same state.
+export import self::observe;
+export import examples::c::tactic::abi;
+import std::core::option;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Metrics {
+    struct Account(r: Dequeue::Run, j: Detach::Site, last: Source::Metrics::Input, u: View) {
+        locked: Source::Links::Queue::State,
+        out: Source::Metrics::Exit,
+        map: Transfer::Layout(out.space),
+        trace: Follows(r, j, last, locked, out),
+        closed: out.space(r.task.local.fst) = None,
+        physical: map.RepresentsPointers(out.heap, u.mem),
+    }
+
+    fn Measured(
+        r: Dequeue::Run,
+        j: Detach::Site,
+        last: Source::Metrics::Input,
+        t: Source::Metrics::Sample,
+        u: View,
+    ) → Sort {
+        ∃ a: Account(r, j, last, u), Counters(u.mem, a.map.at(Source::Metrics::slot(r.task.owner)), t)
+    }
+
+    namespace Returned({ r: Dequeue::Run }, { inv: Dequeue::Invariant }, { j: Detach::Site },
+        { last: Source::Metrics::Input }, { u: View }, back: Returned(r, inv, j, last, u)) {
+        fn account → Account(r, j, last, u) {
+            Account::mk(back.ran.prefix.m, back.result(), back.layout(), back.both, back.gone, back.bytes)
+        }
+
+        theorem measured(
+            read: r.source.Parsed(), entry: j.Entry(r.source, r.task), parsed: Parsed(r.source, last),
+            { t: Source::Metrics::Sample }, { k: ℕ },
+            f: Forecast(r, j, t, k),
+        ): Measured(r, j, last, t.next(k), u) {
+            ⟨back.account(), back.totals(read, entry, parsed, f)⟩
+        }
+    }
+
+    namespace Client({ s: Detach::SourceCode }, { a: Detach::Version }, { f: Dequeue::Plan },
+        { j: Detach::Site }, { t: Detach::Task }, { p: Detach::Protocol }, c: Client(s, a, f, j, t, p)) {
+        fn shows(post: View → Sort) → Sort(1) {
+            Eventually(c.prefix.own, post, c.prefix.v)
+        }
+
+        theorem project(
+            { last: Source::Metrics::Input },
+            done: c.reaches(last),
+            { post: View → Sort },
+            use: (u: View) → Returned(c.run(), track(c.run(), c.inv), j, last, u) → post(u),
+        ): c.shows(post) {
+            Eventually::weaken(own := c.prefix.own, P := Returned(c.run(), track(c.run(), c.inv), j, last),
+                Q := post, v := c.prefix.v, done, use)
+        }
+    }
+}

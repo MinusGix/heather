@@ -224,7 +224,9 @@ namespace C::Store::Pointers::Refuse {
 """
 
 
-RESTORE = """import examples::c::tactic::restore;
+RESTORE = """import examples::c::tactic::stack;
+import examples::c::tactic::abi;
+import x86::Thread::Ranges;
 import std::data::list::list;
 import x86::Thread::Calls;
 import x86::Thread::Pieces;
@@ -244,6 +246,22 @@ namespace C::Object::Work::Refuse {
 
     theorem long(v: View, o: Rights, m: Bytewise, h: Home(o, v, spilled(v), m)):
         Pop(o, m, v.gpr.rsp + bv(8, 64), v.returnTo()) { by c_return(h) }
+
+    theorem straddle(v: View): Separate(v, spilled(v), Range::mk(v.gpr.rsp - bv(24, 64), 9)) { by c_stack }
+
+    theorem nested(v: View): Separate(v, spilled(v), Range::mk(v.gpr.rsp + bv(7, 64), 1)) { by c_stack }
+
+    theorem temporary(t: Target, v, w: View, ret: HasReturned(v, w), more: extra(t, w) = extra(t, v)):
+        w.gpr.rax = v.gpr.rax { by c_abi(ret, more) }
+
+    theorem argument(v, w: View, ret: HasReturned(v, w), more: extra(Target::sysv, w) = extra(Target::sysv, v)):
+        w.gpr.rdi = v.gpr.rdi { by c_abi(ret, more) }
+
+    theorem volatile(v, w: View, ret: HasReturned(v, w), more: extra(Target::windows, w) = extra(Target::windows, v)):
+        w.gpr.rbx = v.gpr.rbx ∧ w.gpr.rcx = v.gpr.rcx { by c_abi(ret, more) }
+
+    theorem same_stack(v, w: View, ret: HasReturned(v, w), more: extra(Target::windows, w) = extra(Target::windows, v)):
+        w.gpr.rsp = v.gpr.rsp { by c_abi(ret, more) }
 }
 """
 
@@ -299,7 +317,8 @@ def exercise(tmp):
             "missing or unequal bytes in the scalar field", marker="c_rmw")
     restored = re.findall(r"theorem (\w+)\(", RESTORE)
     refuses(tmp / "bad_returns.hthr", RESTORE, restored, "pop is at the wrong stack offset",
-            "stack pointer misses caller's return address", "there is no instance", marker="c_pop")
+            "stack pointer misses caller's return address", "there is no instance",
+            "may overlap a saved register", "may overlap caller's return address", marker="c_pop")
     count = len(restored) + len(updates) + len(names) + len(more) + len(answers) + len(fields)
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 

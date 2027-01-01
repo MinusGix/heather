@@ -1,6 +1,8 @@
 // Four pushes, a 24-byte reservation and the first saved register
 // accessed after three pops. No restrictions on the original RSP.
-import examples::c::tactic::restore;
+import examples::c::tactic::stack;
+import examples::c::tactic::abi;
+import x86::Thread::Ranges;
 import std::data::list::list;
 import x86::Thread::Calls;
 import x86::Thread::Pieces;
@@ -25,5 +27,29 @@ namespace C::Object::Work::Example {
     ): Pop(own, z.mem, z.gpr.rsp + bv(24, 64) + bv(8, 64) + bv(8, 64) + bv(8, 64) + bv(8, 64), v.returnTo()) {
         rw(sp);
         by c_return(h)
+    }
+
+    theorem subcall(v: View): Separate(v, pushes(v), begin(v).save(pushes(v)).reserve(24).slot()) {
+        by c_stack
+    }
+
+    theorem scratch(v: View): Separate(v, pushes(v), Range::mk(begin(v).save(pushes(v)).reserve(48).sp, 48)) {
+        by c_stack
+    }
+
+    theorem either(t: Target, v, w: View, ret: HasReturned(v, w), more: extra(t, w) = extra(t, v)):
+        w.rip = v.returnTo() ∧ w.gpr.rsp = v.gpr.rsp + bv(8, 64) ∧ w.gpr.r12 = v.gpr.r12 ∧ w.flags.df = false
+    {
+        by c_abi(ret, more)
+    }
+
+    theorem win(v, w: View, ret: HasReturned(v, w), more: extra(Target::windows, w) = extra(Target::windows, v)):
+        w.gpr.rsi = v.gpr.rsi
+            ∧ w.gpr.rdi = v.gpr.rdi
+            ∧ vectors(Target::windows, w) = vectors(Target::windows, v)
+            ∧ w.gpr.rbx = v.gpr.rbx
+            ∧ w.kept = v.kept
+    {
+        by c_abi(ret, more)
     }
 }

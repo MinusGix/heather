@@ -1,0 +1,105 @@
+// A C postcondition at the end of the completion loop can predict
+// actual words at return. The map is the one after all the handlers,
+// not necessarily the caller's original map. Read internal_fields
+// back from the surviving heap before reading either counter.
+export import self::frame;
+import examples::c::store::view;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Metrics {
+    fn count(mem: Bytewise, cell: Linear, i: ℕ) → Linear {
+        mem.word(64, 8, mem.word(64, 8, cell) + bv(i, 64))
+    }
+
+    struct Counters(mem: Bytewise, cell: Linear, t: Source::Metrics::Sample) {
+        events: count(mem, cell, 16) = t.events,
+        waiting: t.timeout = 0 → count(mem, cell, 24) = t.waiting,
+    }
+
+    theorem observe(
+        { s: Store::Space }, { map: Transfer::Layout(s) }, { owner: Store::Address }, { t: Source::Metrics::Sample },
+        { m: Store::Pointers::Heap }, { mem: Bytewise },
+        ready: Source::Metrics::Ready(s, m, owner, t),
+        rep: map.RepresentsPointers(m, mem),
+    ): Counters(mem, map.at(Source::Metrics::slot(owner)), t) {
+        have address: mem.word(64, 8, map.at(Source::Metrics::slot(owner))) = map.at(t.base) :=
+            map.read_pointer(m, mem, _, Some(t.base), ready.access.live, rep, ready.root);
+        Counters::mk(
+            {
+                rw(count, address, -map.index);
+                map.read_scalar(rep, ready.access.object.part(16, 8, by omega).readable, ready.count)
+            },
+            λ zero => {
+                rw(count, address, -map.index);
+                map.read_scalar(rep, ready.access.object.part(24, 8, by omega).readable, ready.second(zero))
+            },
+        )
+    }
+
+    // This precondition is exclusively about C states. Every return
+    // trace is accepted by the original definition, so either machine
+    // implementation can exploit a fact proved about that definition.
+    fn AtCounters(r: Dequeue::Run, j: Detach::Site, t: Source::Metrics::Sample) → Sort {
+        let s := r.source;
+        (locked, m: Source::Links::Queue::State) → Source::Links::Queue::Callback::Continue(
+            s.api, s.site, s.layout, s.profile, r.task.owner, j.at(s, r.task), r.protocol.api(s, r.task),
+            locked, m, r.task.jobs.map(r.event),
+        )
+            → Source::Metrics::Ready(m.world.space, m.heap, r.task.owner, t)
+    }
+
+    struct Forecast(r: Dequeue::Run, j: Detach::Site, t: Source::Metrics::Sample, k: ℕ) {
+        jobs: r.task.jobs.len() = k + 1,
+        more: 0 < k,
+        fits: k + 1 <= 2147483647,
+        owner: r.task.owner.fst ≠ r.task.local.fst,
+        internal: t.base.fst ≠ r.task.local.fst,
+        source: AtCounters(r, j, t),
+    }
+
+    namespace Forecast({ r: Dequeue::Run }, { j: Detach::Site }, { t: Source::Metrics::Sample },
+        { k: ℕ }, f: Forecast(r, j, t, k)) {
+        theorem predict(
+            { last: Source::Metrics::Input },
+            read: r.source.Parsed(), entry: j.Entry(r.source, r.task), parsed: Parsed(r.source, last),
+            { locked: Source::Links::Queue::State }, { out: Source::Metrics::Exit },
+            done: Follows(r, j, last, locked, out),
+        ): Source::Metrics::Ready(out.space, out.heap, r.task.owner, t.next(k)) {
+            let s := r.source;
+            let c := program(s, last);
+            let env := r.protocol.api(s, r.task);
+            let events := r.task.jobs.map(r.event);
+            have ⟨m, mid, heap, update, closed⟩ := c.resolve(v := j.at(s, r.task), read.first, parsed.first,
+                read.owner.first, entry.enclosing, env, locked, events, out).mp(done.left);
+            have ready := f.source(locked, m, mid);
+            have length: events.len() = k + 1 := len_map(r.task.jobs, r.event).trans(f.jobs);
+            rw(length) in update;
+            have eq := Option::some_inj(update.symm.trans(ready.run(k, f.more, f.fits)));
+            rw(closed, eq);
+            ready.after(k).close(r.task.local.fst, f.owner, f.internal)
+        }
+    }
+
+    namespace Returned({ r: Dequeue::Run }, { inv: Dequeue::Invariant }, { j: Detach::Site },
+        { last: Source::Metrics::Input }, { u: View }, back: Returned(r, inv, j, last, u)) {
+        fn result → Source::Metrics::Exit { Source::Metrics::close(back.ran.loop.out, r.task.local, back.heap) }
+
+        fn layout → Transfer::Layout(back.result().space) {
+            back.ran.loop.finish.last.point.image.map.retire(r.task.local.fst)
+        }
+
+        theorem totals(
+            read: r.source.Parsed(), entry: j.Entry(r.source, r.task), parsed: Parsed(r.source, last),
+            { t: Source::Metrics::Sample }, { k: ℕ },
+            f: Forecast(r, j, t, k),
+        ): Counters(u.mem, back.layout().at(Source::Metrics::slot(r.task.owner)), t.next(k)) {
+            have ready := f.predict(last := last, read, entry, parsed, out := back.result(), back.both);
+            observe(map := back.layout(), ready, back.bytes)
+        }
+    }
+}
