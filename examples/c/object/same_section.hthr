@@ -4,7 +4,7 @@ export import self::reference;
 import std::data::list::list;
 
 namespace C::Object::Reloc {
-    struct SameSection(outer, inner: Body) {
+    prop struct SameSection(outer, inner: Body) {
         abi: inner.abi = outer.abi,
         file: inner.file = outer.file,
         section: inner.r.section = outer.r.section,
