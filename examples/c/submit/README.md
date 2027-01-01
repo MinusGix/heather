@@ -126,6 +126,50 @@ Both results are conditional on code placement, CPU features and the
 entry state. The successful branch still needs a returning initializer
 to make progress beyond that call.
 
+## Follow the initializer return to the mutex
+
+```sh
+python3 examples/c/publish_links.py target/uv-owner --out target/uv-publish --controls
+```
+
+A submitter must put the **internal** worker and completion addresses
+in the job. Where did the constants come from? Can the store of the
+loop pointer spoil a later load? The answers depend on the compiler.
+
+| Pool build | Source of worker address | Order relative to loop store | Handler stores | Instructions added | Next return offset |
+| --- | --- | --- | --- | ---: | ---: |
+| Linux GCC | Constant slot | Read after | One 16-byte store | 9 | 112 |
+| Linux Clang | PC-relative address | No data load | Two 8-byte stores | 8 | 108 |
+| Windows GCC | Constant slot | Read before | One 16-byte store | 9 | 135 |
+| Windows Clang | PC-relative address | No data load | Two 8-byte stores | 8 | 133 |
+
+[`CheckedPost::through`](stop.hthr) starts back at public entry.
+After the call to `uv_once` the [initializer contract](service.hthr)
+can return a different allocation map and heap. It must retain the
+request and loop addresses, 24 bytes containing the three
+application-facing pointers, the
+required live storage, and the ABI and stack obligations. It can
+modify unrelated state. [`c_callee`](../tactic/callee.hthr) recovers
+the held arguments. [`c_resume`](../tactic/resume.hthr) uses the
+proved return address even if the first instruction computes an
+address from RIP.
+
+For GCC we check the [constant slot](../object/pool_slot.hthr),
+including the object relocation to it, the pointer stored there and
+the linked image's rebasing information. The [load proof](reading.hthr)
+requires the actual bytes on return. Only the Linux GCC case needs
+separation from the loop store. The [lane proof](install.hthr) gives
+pointwise agreement with the two pointer writes in the C model.
+
+At entry to `uv_mutex_lock` we have the named mutex as its argument,
+the queue node held for later use and a machine heap representing the
+C result. This point precedes acquisition of the lock. The initializer's
+execution is still a contract. Over sixteen links these continuations
+add 136 instruction positions to the preceding 340. The eight paired
+checks reject another 184 changes, including swapping a handler, using
+the wrong half of a packed store, substituting a different mutex or
+changing the linked fixup.
+
 ## Follow the worker into the application
 
 Use the same owner build as above.
