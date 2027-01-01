@@ -1,0 +1,95 @@
+// Check a decoded public function, the name on its first call,
+// the two symbols loaded for the call and the frame through both
+// outcomes. The program must be installed at the claimed load bias.
+export import self::prefix;
+export import examples::c::tactic::static;
+export import examples::c::tactic::routes;
+export import examples::c::object::targets;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct Front {
+        body: Reloc::Body,
+        entry: ℕ,
+        prefix: Prefix,
+        once: Reloc::Bss,
+        ref: Reloc::Access,
+        init: ℕ,
+    }
+
+    namespace Front(c: Front) {
+        fn part → Reloc::Piece { c.body.whole(c.entry) }
+
+        fn pc(bias: Linear) → Linear { bias + c.body.r.pc }
+
+        fn guard(bias: Linear) → Linear { bias + c.once.address() }
+
+        fn action(bias: Linear) → Linear { bias + c.body.local(c.init) }
+    }
+
+    struct Public(x: Source::Submit::Input, c: Front) {
+        parsed: Source::Submit::Verified(x, c.prefix.win()),
+        platform: c.body.abi = c.prefix.frame.abi,
+        exported: c.body.r.binding = Binding::external,
+        whole: Reloc::Whole(c.body, b"uv_queue_work", c.part()),
+        function: Reloc::Named(c.body, c.part(), c.prefix.once, b"uv_once"),
+        returns: Lift::boundary(c.body.lines, c.prefix.once.next) = true,
+        guard: Reloc::InBss(c.body, c.prefix.guard, b"once", c.once, 0, c.ref),
+        action: Reloc::InText(c.body, c.prefix.init, b"init_once", c.init),
+        frame: (v: View) → Work::Fits(c.prefix.frame, v),
+        machine: c.prefix.Runs(c.body.lines),
+    }
+
+    theorem Prefix::exact(
+        { b: Prefix }, { code: Code },
+        proof: b.Runs(code),
+        { lines: Code },
+        eq: code = lines,
+    ): b.Runs(lines) {
+        rw(-eq);
+        proof
+    }
+
+    struct Loaded(own: Rights, c: Front, bias: Linear, v: View) {
+        sound: Rights::Sound(own),
+        cpu: CPU::Supports(c.body.features, own),
+        code: c.body.Loaded(own, bias),
+        pc: v.rip = c.pc(bias),
+        call: Called(own, v),
+    }
+
+    namespace Public({ x: Source::Submit::Input }, { c: Front }, p: Public(x, c)) {
+        theorem target(bias: Linear): c.prefix.once.relative(c.pc(bias)) = c.prefix.once.target(bias) {
+            p.function.address(bias, { rw(Front::pc, p.whole.address); Refl() })
+        }
+
+        theorem guard_at(bias: Linear): c.prefix.guard.at(c.pc(bias)) = c.guard(bias) {
+            have eq := p.guard.at(bias);
+            rw(Linear::plus_zero) in eq;
+            eq
+        }
+
+        theorem action_at(bias: Linear): c.prefix.init.at(c.pc(bias)) = c.action(bias) { p.action.at(bias) }
+
+        theorem program(
+            { own: Rights }, { bias: Linear }, { v: View },
+            g: Loaded(own, c, bias, v),
+        ): Program(own, v.rip, c.body.lines) {
+            rw(g.pc, Front::pc, p.whole.address);
+            p.whole.program(own := own, bias := bias, g.sound, g.cpu, g.code)
+        }
+
+        theorem back(
+            { own: Rights }, { bias: Linear }, { v: View },
+            g: Loaded(own, c, bias, v),
+        ): c.prefix.once.resume(v.rip).to_nat() < 2^47 {
+            have program := p.program(g);
+            program.lands(c.prefix.once.next,
+                Lift::clear(own, c.prefix.once.resume(v.rip), c.body.lines.from(c.prefix.once.next), p.returns))
+        }
+    }
+}

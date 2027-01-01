@@ -1,0 +1,84 @@
+// Turn two native permission ranges into every access in the
+// successful path. The C-side readiness hypothesis still determines
+// which live bytes those words represent and the value of the count.
+export import self::reject;
+export import examples::c::tactic::rights;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    theorem Params::permits(
+        { own: Rights }, q: Params, win: Bool, n: u32,
+        request: own.Writes(Range::mk(q.request, Source::Notify::request_size(win))),
+        count: own.Writes(Range::mk(q.cell(), 4)),
+    ): Effect::MayWrite(own, q.writes(win, n)) {
+        match win generalizing (request) {
+            false => by c_outputs(request, count),
+            true => by c_outputs(request, count),
+        }
+    }
+
+    struct Admit(own: Rights, c: Front, bias: Linear, s: Store::Space, map: Transfer::Layout(s),
+        m: Store::Pointers::Heap, t: Source::Submit::Task, n: u32, syms: Source::Submit::Symbols, v: View) {
+        entry: Loaded(own, c, bias, v),
+        ready: Source::Submit::Ready(c.prefix.win(), s, m, t, n),
+        args: c.prefix.input(v) = Project::params(map, t),
+        present: map.at(t.worker) ≠ 0,
+        memory: map.RepresentsPointers(m, v.mem),
+        request: own.Writes(Range::mk(map.at(t.request), Source::Notify::request_size(c.prefix.win()))),
+        count: own.Writes(Range::mk(map.at(t.cell(c.prefix.win())), 4)),
+        saves: Work::begin(v).Writes(own, c.prefix.frame.spills(v)),
+        slot: own.Writes(c.prefix.frame.slot(v)),
+        private: Work::Private(v, c.prefix.frame.spills(v), map),
+        free: map.Excludes(c.prefix.frame.slot(v)),
+        guard: c.guard(bias) = map.at(syms.guard),
+        init: c.action(bias) = map.at(syms.init),
+        low: c.prefix.once.target(bias).to_nat() < 2^47,
+    }
+
+    namespace Admit({ own: Rights }, { c: Front }, { bias: Linear }, { s: Store::Space }, { map: Transfer::Layout(s) },
+        { m: Store::Pointers::Heap }, { t: Source::Submit::Task }, { n: u32 }, { syms: Source::Submit::Symbols },
+        { v: View }, g: Admit(own, c, bias, s, map, m, t, n, syms, v)) {
+        theorem nonzero: c.prefix.input(v).worker ≠ 0 { rw(g.args); g.present }
+
+        theorem offset: Project::params(map, t).cell() = map.at(t.cell(c.prefix.win())) {
+            rw(Source::Submit::Task::cell, map.index);
+            match c.prefix.win() {
+                false => Refl(),
+                true => Refl(),
+            }
+        }
+
+        theorem at({ x: Source::Submit::Input }, p: Public(x, c)):
+            Returning::At(own, c.prefix.once, v.rip, c.prefix.frame.sp(v))
+        {
+            Returning::At::mk(g.slot, { rw(g.entry.pc, p.target); g.low }, p.back(g.entry))
+        }
+
+        theorem allowed({ x: Source::Submit::Input }, p: Public(x, c)): Entry(own, c.prefix, v) {
+            have data: Effect::MayWrite(own, c.prefix.input(v).writes(c.prefix.win(), 0)) := {
+                rw(g.args);
+                Project::params(map, t).permits(c.prefix.win(), 0, g.request, { rw(g.offset); g.count })
+            };
+            have early: Work::begin(v).Writes(own, c.prefix.before(v)) := {
+                rw(Prefix::before);
+                match c.prefix.win() {
+                    false => Triv,
+                    true => g.saves,
+                }
+            };
+            Entry::mk(g.entry.call, early, λ _ => Writable::mk(g.saves, data, g.slot, g.at(p).destination))
+        }
+
+        theorem assigned: Work::Frames(own, v, c.prefix.frame.spills(v), s, map,
+            t.setup(c.prefix.win(), syms, m, n).heap, c.prefix.setup(v))
+        {
+            have h := Work::Frames::start(g.entry.call, g.saves, g.memory, g.private);
+            rw(Prefix::setup, g.args);
+            Project::Setup::apply(g.ready, syms, h)
+        }
+    }
+}

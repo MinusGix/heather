@@ -1,0 +1,55 @@
+// Observation at the nested call. The C continuation comes from
+// reading the submitted program. Its count can be observed in the
+// actual bytes even after the machine has pushed the return address.
+export import self::admit;
+import examples::c::metrics::image;
+import std::core::option;
+import std::data::bitvec::resize;
+import std::data::bitvec::ring;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct OnceAt(x: Source::Submit::Input, own: Rights, c: Front, bias: Linear, s: Store::Space,
+        map: Transfer::Layout(s), m: Store::Pointers::Heap, t: Source::Submit::Task, n: u32,
+        syms: Source::Submit::Symbols, v, u: View) {
+        source: x.enter(syms, s, m, t.args()) = Some(Source::Submit::Stage::once(t.setup(c.prefix.win(), syms, m, n))),
+        init: Initializing(c.prefix, v, u),
+        pc: u.rip = c.prefix.once.target(bias),
+        caller: Called(own, u),
+        first: c.prefix.input(u).loop = map.at(syms.guard),
+        second: c.prefix.input(u).request = map.at(syms.init),
+        aligned: u.gpr.rsp.resize(4) = v.gpr.rsp.resize(4),
+        frames: Work::Frames(own, v, c.prefix.frame.spills(v), s, map,
+            t.setup(c.prefix.win(), syms, m, n).heap, u.mem),
+        count: u.mem.word(32, 4, map.at(t.cell(c.prefix.win()))) = n + 1,
+    }
+
+    theorem Public::start(
+        { x: Source::Submit::Input }, { c: Front },
+        p: Public(x, c),
+        { own: Rights }, { bias: Linear }, { s: Store::Space }, { map: Transfer::Layout(s) },
+        { m: Store::Pointers::Heap }, { t: Source::Submit::Task }, { n: u32 }, { syms: Source::Submit::Symbols },
+        { v: View },
+        g: Admit(own, c, bias, s, map, m, t, n, syms, v),
+    ): Eventually(own, OnceAt(x, own, c, bias, s, map, m, t, n, syms, v), v) {
+        have out := p.machine(own, v, p.program(g.entry), g.allowed(p));
+        Eventually::weaken(own := own, v := v, P := Stop(c.prefix, v),
+            Q := OnceAt(x, own, c, bias, s, map, m, t, n, syms, v),
+            out, λ u done => match done {
+                Inl(bad) => false_elim(g.nonzero(bad.guard)),
+                Inr(init) => {
+                    have ok := p.frame(v);
+                    have frames := ok.nested(g.assigned, g.free, init.call);
+                    OnceAt::mk(g.ready.enter(p.parsed, syms), init,
+                        { rw(init.call.pc, g.entry.pc); p.target(bias) }, init.call.called(g.at(p)),
+                        { rw(init.first, g.entry.pc, p.guard_at); g.guard },
+                        { rw(init.second, g.entry.pc, p.action_at); g.init },
+                        { rw(init.call.stack); ok.alignment }, frames,
+                        map.read_scalar(frames.rep, Project::Setup::readable(g.ready), g.ready.count(syms)))
+                },
+            })
+    }
+}

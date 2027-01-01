@@ -1,0 +1,118 @@
+// A guard followed by mixed request stores and a direct call.
+// On the error path there are no data-access premises at all.
+// Windows has already saved registers when it tests the argument.
+export import self::framed;
+export import examples::c::object::relative;
+export import examples::c::notify::image;
+export import examples::c::tactic::activation;
+import std::data::list::list;
+import x86::Thread::Act;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    fn args(t: Target, v: View) → Params {
+        match t {
+            sysv => Params::mk(v.gpr.rdi, v.gpr.rsi, v.gpr.rdx, v.gpr.rcx),
+            windows => Params::mk(v.gpr.rcx, v.gpr.rdx, v.gpr.r8, v.gpr.r9),
+        }
+    }
+
+    struct Held {
+        loop: Linear,
+        request: Linear,
+        node: Linear,
+    }
+
+    fn Params::held(q: Params, win: Bool) → Held {
+        Held::mk(q.loop, q.request, q.request + bv(if win { 160 } else { 112 }, 64))
+    }
+
+    struct Prefix {
+        frame: Work::Activation,
+        once: Reloc::Edge,
+        guard: Reloc::Relative,
+        init: Reloc::Relative,
+        saved: Saved → Work::Other → Held,
+    }
+
+    namespace Prefix(b: Prefix) {
+        fn win → Bool { Notify::win(b.frame.abi) }
+
+        fn input(v: View) → Params { args(b.frame.abi, v) }
+
+        fn before(v: View) → List<Linear> { if b.win() { b.frame.spills(v) } else { [] } }
+
+        fn early(v: View) → Bytewise { Work::begin(v).save(b.before(v)).mem }
+
+        fn setup(v: View) → Bytewise { b.input(v).setup(b.win(), b.frame.saved(v).mem) }
+
+        fn held(w: View) → Held { b.saved(w.saved(), Work::extra(b.frame.abi, w)) }
+    }
+
+    struct Writable(own: Rights, b: Prefix, v: View) {
+        spills: Work::begin(v).Writes(own, b.frame.spills(v)),
+        data: Effect::MayWrite(own, b.input(v).writes(b.win(), 0)),
+        slot: own.Writes(b.frame.slot(v)),
+        lands: b.once.relative(v.rip).to_nat() < 2^47,
+    }
+
+    namespace Writable({ own: Rights }, { b: Prefix }, { v: View }, h: Writable(own, b, v)) {
+        theorem read: Need::Met(own, Need::reads(b.input(v).cell(), 4)) {
+            have write: Need::Met(own, Need::writes(b.input(v).cell(), 4)) := {
+                have data := h.data;
+                match b.win() generalizing (data) {
+                    false => data.right.left,
+                    true => data.right.right.left,
+                }
+            };
+            λ i here => Inr(write(i, here))
+        }
+
+        theorem push: Need::Met(own, Need::writes(Returning::down(b.frame.sp(v)), 8)) {
+            Rights::writing(_, 8, h.slot)
+        }
+    }
+
+    struct Entry(own: Rights, b: Prefix, v: View) {
+        call: Called(own, v),
+        spills: Work::begin(v).Writes(own, b.before(v)),
+        normal: b.input(v).worker ≠ 0 → Writable(own, b, v),
+    }
+
+    theorem Entry::home(
+        { own: Rights }, { b: Prefix }, { v: View },
+        h: Entry(own, b, v),
+    ): Work::Home(own, v, b.before(v), b.early(v)) {
+        Work::Home::mk(h.call, h.spills, λ _ _ _ _ => Refl())
+    }
+
+    struct Invalid(b: Prefix, v, u: View) {
+        guard: b.input(v).worker = 0,
+        back: HasReturned(v, u),
+        extra: Work::extra(b.frame.abi, u) = Work::extra(b.frame.abi, v),
+        result: Act::low(Size::b32, u.gpr.rax) = Source::Submit::constants(b.win()).invalid,
+        memory: u.mem = b.early(v),
+    }
+
+    struct Initializing(b: Prefix, v, u: View) {
+        guard: b.input(v).worker ≠ 0,
+        call: Returning::Enter(b.once, v.rip, b.frame.sp(v), b.setup(v), u),
+        first: b.input(u).loop = b.guard.at(v.rip),
+        second: b.input(u).request = b.init.at(v.rip),
+        held: b.held(u) = b.input(v).held(b.win()),
+        stable: b.frame.stable(v, u),
+    }
+
+    fn Stop(b: Prefix, v, u: View) → Sort { Invalid(b, v, u) ∨ Initializing(b, v, u) }
+
+    fn Prefix::Runs(b: Prefix, code: Code) → Sort(1) {
+        (own: Rights) → (v: View) → Program(own, v.rip, code)
+            → Entry(own, b, v)
+            → Eventually(own, Stop(b, v), v)
+    }
+}

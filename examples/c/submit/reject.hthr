@@ -1,0 +1,45 @@
+// A null worker makes the C function return before it opens any
+// object. The arguments for loop and request may also be null.
+// A native return can leave different bytes in private stack slots.
+export import self::front;
+import std::core::option;
+import x86::Thread::Act;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct Rejection(x: Source::Submit::Input, c: Front, syms: Source::Submit::Symbols,
+        s: Store::Space, map: Transfer::Layout(s), m: Store::Pointers::Heap, l, r, cb: Store::Pointer, v, u: View) {
+        source: x.enter(syms, s, m, Source::Submit::Args::mk(l, r, None, cb)) =
+            Some(Source::Submit::Stage::exit(Source::Submit::Return::mk(Act::low(Size::b32, u.gpr.rax), m))),
+        machine: Invalid(c.prefix, v, u),
+        same: map.RepresentsPointers(m, u.mem),
+    }
+
+    theorem Public::reject(
+        { x: Source::Submit::Input }, { c: Front },
+        p: Public(x, c),
+        { own: Rights }, { bias: Linear }, { v: View },
+        g: Loaded(own, c, bias, v),
+        syms: Source::Submit::Symbols, { s: Store::Space }, { map: Transfer::Layout(s) }, { m: Store::Pointers::Heap },
+        l, r, cb: Store::Pointer,
+        args: c.prefix.input(v) = Params::mk(map.encode(l), map.encode(r), 0, map.encode(cb)),
+        rep: map.RepresentsPointers(m, v.mem),
+        spills: Work::begin(v).Writes(own, c.prefix.before(v)),
+        free: (area: Range) → Work::begin(v).SavedAt(c.prefix.before(v), area) → map.Excludes(area),
+    ): Eventually(own, Rejection(x, c, syms, s, map, m, l, r, cb, v), v) {
+        have zero: c.prefix.input(v).worker = 0 := { rw(args); Refl() };
+        have h: Entry(own, c.prefix, v) := Entry::mk(g.call, spills, λ nonzero => false_elim(nonzero(zero)));
+        have out := p.machine(own, v, p.program(g), h);
+        Eventually::weaken(own := own, v := v, P := Stop(c.prefix, v),
+            Q := Rejection(x, c, syms, s, map, m, l, r, cb, v),
+            out, λ u done => match done {
+                Inr(bad) => false_elim(bad.guard(zero)),
+                Inl(ret) => Rejection::mk({ rw(ret.result); p.parsed.invalid(syms, s, m, l, r, cb) }, ret,
+                    { rw(ret.memory); map.spills(stack := Work::begin(v), xs := c.prefix.before(v), rep, free) }),
+            })
+    }
+}
