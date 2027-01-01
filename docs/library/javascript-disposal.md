@@ -33,8 +33,8 @@ example().then(console.log)
 | Source of the result | Trace |
 | --- | --- |
 | Draft algorithm with those three entries | `get, body, async, sync, original` |
-| Node 24.22.3 and 26.15.1 | `get, body, async, async, sync, twice` |
-| QuickJS 2026-06-04 | `get, body, async, sync, original` |
+| Node 24.22.3 and 26.15.1, Chromium 156.0.8078.79 | `get, body, async, async, sync, twice` |
+| QuickJS 2026-06-04 and Firefox 153.5.1 | `get, body, async, sync, original` |
 
 Removing either `using a` or `await using c` makes the two Node versions
 call the throwing method once. Replacing `null` with `undefined` keeps
@@ -216,3 +216,76 @@ specified fields before any user edits.
 scripts/capped target/release/heather check --root examples/javascript examples/javascript/suppressed_callbacks.hthr
 scripts/capped target/release/heather check --root examples/javascript examples/javascript/suppressed_enumeration.hthr
 ```
+
+## Does exporting a binding change disposal?
+
+Two files isolate a second disagreement. The importer can observe a live
+binding after evaluation of its dependency. During evaluation `before`
+is still zero.
+
+```js
+// resource.mjs
+export let count = 0
+using r = { [Symbol.dispose]() { count++ } }
+export { r }
+export const before = count
+```
+
+```js
+// main.mjs
+import * as dep from "./resource.mjs"
+console.log([dep.before, dep.count])
+```
+
+| Engine | Without `export { r }` | With `export { r }` |
+| --- | --- | --- |
+| Node 24.22.3 and 26.15.1, Chromium 156.0.8078.79 | `[0, 1]` | `[0, 0]` |
+| Firefox 153.5.1 | `[0, 1]` | `[0, 1]` |
+| QuickJS 2026-06-04 | `[0, 1]` | Syntax error on the export |
+
+The same table holds with `await using` and the same synchronous method,
+and with `await using` and `async [Symbol.asyncDispose]() { await 0; await 0; count++ }`.
+The browsers loaded the two texts as modules using Blob URLs.
+
+The draft [binding rule](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L21845-L21860)
+registers the resource before binding initialization.
+[ExecuteModule](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L29022-L29052)
+disposes the environment's stack after evaluation. With top-level await,
+[AsyncBlockStart](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L25411)
+handles the exit. These steps do not branch on whether `r` is exported.
+The example tests that boundary in engines. The loop theorem begins
+with a stack and makes no claim about module linking.
+
+### Test262 checks
+
+Use a checkout of [Test262 at `3bdf15a6`](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7).
+The [runner](../../scripts/ecma-import/shell_tests.py) verifies all
+22 folder digests before it runs any tests. This includes the three
+imported fixtures and one extensionless for-of test at this revision.
+Ten tests run as modules. For the six async modules a pass needs
+exactly one `$DONE` success and a fulfilled import, in order. Every
+test has its own process. The QuickJS build uses its module loader
+and the same [realm host](../../scripts/ecma-import/qjs-realms.c) as
+the other cross-realm checks.
+
+```sh
+python3 scripts/ecma-import/shell_tests.py "$TEST262" --engine node --group disposal
+cc -std=c11 -O2 -DTEST262_MODULES -I"$QUICKJS" scripts/ecma-import/qjs-realms.c \
+  -L"$QUICKJS" -lquickjs -lm -ldl -lpthread -o target/qjs-modules
+python3 scripts/ecma-import/shell_tests.py "$TEST262" --engine target/qjs-modules --group disposal
+```
+
+| Group | Tests | Node 26.15.1 | QuickJS 2026-06-04 |
+| --- | ---: | ---: | ---: |
+| `using` and `await using` including syntax | 182 | 341/350 | 347/350 |
+| Both stack types and `SuppressedError` | 219 | 438/438 | 438/438 |
+| Total | 401 | 779/788 | 785/788 |
+
+Three tests import the exported resource above, with one test for each
+form of initialization. Both shells failed all three. Node also accepted
+escaped spellings of `using` or `await` in three parse negatives under
+both strict and sloppy Script goals. The runner reports failures and
+exits nonzero. Node 24.22.3 stopped during the `await using` syntax
+group when a shell process terminated by signal. Its completed groups
+passed 272/277 language runs and 438/438 built-in runs. To run just
+the latter, use `--group disposal-builtins`.

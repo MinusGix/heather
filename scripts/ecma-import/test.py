@@ -95,6 +95,7 @@ import typed_key_tree
 import descriptor_editions
 import disposal
 import disposal_tree
+import resource_tests
 import descriptor_tree
 import display_tree
 import tree_patterns
@@ -9596,6 +9597,79 @@ class OwnershipTests(unittest.TestCase):
                 rejected = probe_results.check(path)
                 self.assertNotEqual(rejected.returncode, 0, rejected.stdout)
                 self.assertIn("ownership_check.hthr:", rejected.stdout)
+
+
+class ResourceTest262Tests(unittest.TestCase):
+    def test_reviewed_groups_flags_and_modes(self):
+        folders = shell_tests.GROUPS["disposal"]
+        self.assertEqual(len(folders), 22)
+        self.assertEqual(shell_tests.GROUPS["disposal-builtins"], folders[4:])
+        self.assertTrue(set(folders) <= shell_tests.PINS.keys() & shell_tests.LABELS.keys())
+        self.assertIn("initializer-disposed-at-end-of-each-iteration-of-forofstatementjs",
+                      shell_tests.SELECT[folders[0]])
+        async_script = "/*---\nflags: [noStrict, async]\n---*/\n$DONE();\n"
+        self.assertEqual(modes(async_script), [False])
+        with self.assertRaisesRegex(ValueError, "completion handler"):
+            test_source(async_script, False)
+        self.assertEqual(test_source(async_script, False, done="H();"), "H();" + async_script)
+        negative = "/*---\nnegative:\n  phase: parse\n  type: SyntaxError\n---*/\n$DONOTEVALUATE();\n"
+        program = test_source(negative, True, node=True)
+        self.assertIn("new Script(" + json.dumps('"use strict";\n' + negative) + ")", program)
+        self.assertNotIn("eval", program)
+        self.assertNotIn(".run", program)
+        with self.assertRaisesRegex(ValueError, "negative"):
+            test_source(negative.replace("$DONOTEVALUATE();", ""), True, node=True)
+        header = "/*---\nnegative:\n  phase: runtime\n  type: ReferenceError\n---*/\n"
+        for statement in ("{\n  x; using x = null;\n}", "{\n  using x = x + 1;\n}"):
+            self.assertIn('"running"', test_source(header + statement, False))
+        with self.assertRaisesRegex(ValueError, "unreviewed"):
+            test_source(header + "using x = null;", False)
+
+    def test_module_and_fixture_must_agree(self):
+        part = "thing_FIXTURE.js"
+        module = "/*---\nflags: [module]\n---*/\nimport { x } from './thing_FIXTURE.js';\n"
+        self.assertTrue(resource_tests.module(module))
+        self.assertFalse(resource_tests.module("flags: [async]"))
+        for wrong in (module + "$DONE();", module.replace("[module]", "[module, async]"),
+                      module + "negative:\n  phase: parse\n  type: SyntaxError"):
+            with self.assertRaisesRegex(ValueError, "positive module"):
+                resource_tests.module(wrong)
+        tests = {"script.js": module, part: "export let x;"}
+        self.assertEqual(resource_tests.fixtures(tests), {part})
+        for name in tests:
+            with self.assertRaisesRegex(ValueError, "fixture"):
+                resource_tests.fixtures({name: tests[name]})
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            with self.assertRaisesRegex(ValueError, "fixture name"):
+                resource_tests.run_module("engine", tmp, False, module, "", None, {"../" + part: ""})
+
+    def test_require_import_fulfillment_and_exactly_one_done(self):
+        from unittest.mock import patch
+        source = "/*---\nflags: [module, async]\n---*/\nimport { x } from './x_FIXTURE.js';\n$DONE();\n"
+        parts = {"x_FIXTURE.js": "export let x;"}
+        with TemporaryDirectory(dir=TARGET) as tmp, patch("resource_tests.subprocess.run") as run:
+            def check(out, status=0, done="finish();"):
+                run.return_value = subprocess.CompletedProcess([], status, out, "")
+                return resource_tests.run_module("engine", tmp, True, source, "init();", done, parts)
+
+            ok = "Test262:AsyncTestComplete\n"
+            imported = "import complete\n"
+            with self.assertRaisesRegex(ValueError, "pinned"):
+                check(ok + imported, done=None)
+            run.assert_not_called()
+            self.assertIsNone(check(ok + imported))
+            base = Path(tmp) / "modules"
+            self.assertEqual((base / "case.mjs").read_text(), source)
+            self.assertEqual((base / "x_FIXTURE.js").read_text(), parts["x_FIXTURE.js"])
+            self.assertEqual(json.loads((base / "package.json").read_text()), {"type": "module"})
+            driver = Path(run.call_args.args[0][1]).read_text()
+            self.assertIn('import("./modules/case.mjs")', driver)
+            self.assertIn("init();finish();", driver)
+            for output in ("", ok, imported, ok + ok + imported, ok + "import failed: SyntaxError"):
+                self.assertIsNotNone(check(output))
+            self.assertIsNotNone(check(ok + imported, 1))
+            with self.assertRaisesRegex(ValueError, "signal"):
+                check(ok + imported, -1)
 
 
 class DisposalTests(unittest.TestCase):

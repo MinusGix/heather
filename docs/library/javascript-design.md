@@ -1822,7 +1822,9 @@ It proves reverse call order and [when an await is required](javascript-disposal
 This translation starts with a stack of registered resources.
 [Reading the final heap](javascript-disposal.md#which-order-do-the-errors-come-back-in)
 recovers the errors of a sequence of throwing callbacks in registration
-order, even though the callbacks ran in reverse.
+order, even though the callbacks ran in reverse. The
+[Test262 checks](javascript-disposal.md#test262-checks) also exercise
+module evaluation, including an exported resource.
 
 The `[[HomeObject]]` row in the draft's function slot table permits
 `undefined`. Both editions of `OrdinaryFunctionCreate` set it to that

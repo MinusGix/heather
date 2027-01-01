@@ -67,6 +67,11 @@ int main(int argc, char **argv)
     if (!rt)
         return 1;
     js_std_init_handlers(rt);
+#ifdef TEST262_MODULES
+    // Use the same loader as the 2026 QuickJS shell. Earlier builds
+    // support the realm tests but lack this module attributes API.
+    JS_SetModuleLoaderFunc2(rt, NULL, js_module_loader, js_module_check_attributes, NULL);
+#endif
     JSContext *ctx = JS_NewContext(rt);
     int status = ctx ? script(ctx, argv[1]) : 1;
     js_std_free_handlers(rt);

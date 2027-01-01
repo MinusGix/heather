@@ -15,6 +15,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from source import TARGET
+import resource_tests
 
 REVISION = "3bdf15a6e251c469fea90cc613486b84272785a7"
 VIEW_GETTERS = tuple("test/built-ins/DataView/prototype/" + k for k in ("buffer", "byteLength", "byteOffset"))
@@ -314,6 +315,8 @@ GENERATOR_PROPERTIES = (
     "instance-length.js", "instance-name.js", "instance-prototype.js", "instance-construct-throws.js",
 )
 SELECT = {
+    # At this pin one complete for-of test lacks the dot before js.
+    "test/language/statements/using": ("*.js", "initializer-disposed-at-end-of-each-iteration-of-forofstatementjs"),
     GENERATOR_ENTRY: tuple("language/statements/generators/" + pattern for pattern in (
         "dflt-params-*.js", "default-proto.js", "prototype-*.js",
         "generator-created-after-decl-inst.js", "no-yield.js", "return.js",
@@ -361,6 +364,7 @@ SELECT = {
 DONE = "doneprintHandle.js"
 TYPED_HELPERS = ("detachArrayBuffer.js", "propertyHelper.js", "testTypedArray.js")
 HELPERS = {
+    **{p: hs for p, (_, hs) in resource_tests.RESOURCES.items()},
     GENERATOR_ENTRY: ("propertyHelper.js",),
     **{p: ("isConstructor.js", "propertyHelper.js") for p in GENERATOR_GROUPS},
     "test/built-ins/GeneratorPrototype": ("propertyHelper.js",),
@@ -470,6 +474,7 @@ SYNTAX = {
     "test/language/line-terminators": "c419f5cfd8493af4721c6257cb12f4aac1c732f074243a87ceceb354e6e398a9",
 }
 PINS = {
+    **{p: pin for p, (pin, _) in resource_tests.RESOURCES.items()},
     GENERATOR_ENTRY: "36240ab2026f98734bbcd5027b8ad0d6716a11d75e02ab358f48ffa32a0b6846",
     ITERATOR_LOOPS: "53d5b224cb9dd35c0f5fb0d75f77d0cf05d386fddce2e14463971c6aa77d73cf",
     **IDENTIFIERS,
@@ -599,10 +604,13 @@ LABELS.update({p: p.removeprefix("test/").replace("language/", "") for p in SCOP
 LABELS["test/language/eval-code/direct"] = "direct eval bindings"
 LABELS["test/language/expressions"] = "function expression names"
 LABELS.update({p: p.removeprefix("test/").removeprefix("language/") for p in BLOCK})
+LABELS.update({p: p.removeprefix("test/").removeprefix("language/") for p in resource_tests.RESOURCES})
 LABELS[GENERATOR_ENTRY] = "generator default parameters and prototype"
 LABELS[ITERATOR_LOOPS] = "for-of iterator protocol"
 LABELS["test/language/statements"] = "declaration properties"
 GROUPS = {"ownership": tuple(OWNERSHIP), "arguments": tuple(ARGUMENT_GROUPS), "iterators": (ITERATOR_LOOPS,),
+          "disposal": tuple(resource_tests.RESOURCES),
+          "disposal-builtins": tuple(p for p in resource_tests.RESOURCES if p.startswith("test/built-ins/")),
           "generators": tuple(GENERATOR_GROUPS), "generatorEntry": (GENERATOR_ENTRY,),
           "block": ("test/language/statements/block", *BLOCK),
           "locals": tuple(LOCALS), "scope": tuple(SCOPE), "identifiers": tuple(IDENTIFIERS), "lexical": tuple(LEXICAL),
@@ -734,7 +742,7 @@ def module_negative(source):
 
 
 def asynchronous(source):
-    return re.findall(r"^flags: (.+)$", source, re.M) in (["[async]"], ["[generated, async]"])
+    return re.findall(r"^flags: (.+)$", source, re.M) in (["[async]"], ["[generated, async]"], ["[noStrict, async]"])
 
 
 def raw_negative(source):
@@ -757,7 +765,8 @@ def global_exception(source):
                                "async function x() {}", "async function * x() {}")
         if statement in (f"switch (0) {{ default: {decl} }}\nx;" for decl in switch_declarations):
             return "ReferenceError"
-        if statement not in ("x; let x;", "x; const x = 1;", "let x = x + 1;", "const x = x + 1;"):
+        if statement not in ("x; let x;", "x; const x = 1;", "let x = x + 1;", "const x = x + 1;",
+                             "{\n  x; using x = null;\n}", "{\n  using x = x + 1;\n}"):
             raise ValueError("unreviewed global ReferenceError test")
         return "ReferenceError"
     if "negative:\n  phase: runtime\n  type: SyntaxError" in source:
@@ -782,6 +791,7 @@ def test_source(source, strict, *, node=False, harness="", done=None, fresh=Fals
     """Run positive tests as Scripts. Eval would make a global var deletable.
 
     Global lexical errors need a runtime marker and an uncaught diagnostic.
+    Node can check a parse negative directly with vm.Script.
     Other negatives use indirect eval to catch the exception.
     Parse negatives have a sentinel which fails if execution starts.
     The line terminator tests instead require a runtime Test262Error.
@@ -826,6 +836,18 @@ def test_source(source, strict, *, node=False, harness="", done=None, fresh=Fals
             context = "{__proto__: null, print: console.log" + realm + "}"
             return f'require("node:vm").runInNewContext({json.dumps(program)}, {context});\n'
         return f'require("node:vm").runInThisContext({json.dumps(program)});\n' if node else program
+    if node and parse:
+        # Script and indirect eval have different grammars. Compile
+        # without executing anything, even on a false acceptance.
+        return f"""
+const {{ Script }} = require("node:vm");
+try {{
+  new Script({json.dumps(directive + source)});
+  console.log("expected SyntaxError");
+}} catch (error) {{
+  console.log(error instanceof SyntaxError ? "ok" : "unexpected " + String(error));
+}}
+"""
     return harness + f"""
 (function () {{
   const write = typeof print === "function" ? print : console.log;
@@ -845,7 +867,7 @@ def modes(source):
         return [False]
     if flags in (["[onlyStrict]"], ["[generated, onlyStrict]"]):
         return [True]
-    if flags in (["[noStrict]"], ["[generated, noStrict]"]):
+    if flags in (["[noStrict]"], ["[generated, noStrict]"], ["[noStrict, async]"]):
         return [False]
     if flags not in ([], ["[generated]"]) and not asynchronous(source):
         raise ValueError(f"unrecognized flags {flags}")
@@ -982,7 +1004,19 @@ def run_group(engine, folder, scripts, tests):
         uses_buffers = folder in VIEWS or folder in ("test/built-ins/Object/defineProperty", "test/built-ins/Object/defineProperties")
         features = view_capabilities(engine, directory) if uses_buffers else {}
         hook = script_hook(engine, directory, node) if any("$262.evalScript(" in t for t in tests.values()) else None
+        resources = folder in resource_tests.RESOURCES
+        fixtures = resource_tests.fixtures(tests) if resources else set()
         for name, source in tests.items():
+            if name in fixtures:
+                continue
+            if resources and resource_tests.module(source):
+                extra = includes(source, scripts, folder)
+                error = resource_tests.run_module(engine, directory, node, source, harness + extra,
+                                                  scripts.get(DONE), {k: tests[k] for k in fixtures})
+                count += 1
+                if error:
+                    failed[name, error].append("module")
+                continue
             if module_negative(source):
                 result, = module_results(engine, [source])
                 count += 1
@@ -1035,7 +1069,7 @@ def run_group(engine, folder, scripts, tests):
                     failed[name, result or "missing completion marker"].append("strict" if strict else "sloppy")
     failures = sum(map(len, failed.values()))
     label = LABELS[folder]
-    files = len(tests) - len(unsupported)
+    files = len(tests) - len(unsupported) - len(fixtures)
     print(f"{engine} Test262 {label}: {count - failures}/{count} runs passed across {files} files", flush=True)
     for name, (n, feature) in unsupported.items():
         print(f"  UNSUPPORTED {name}: {n} runs require {feature}", flush=True)
