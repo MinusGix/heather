@@ -36,6 +36,7 @@ import resolve_model
 import module_names_model
 import namespace_schema
 import namespace_model
+import namespace_access
 import parse_module_model
 import block_model
 import arguments_methods
@@ -90,7 +91,7 @@ from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_
 
 # Proxy and callable are overlapping classes. Keep their intersection
 # when reasoning about the successful edge of either test.
-OBJECTS = {"PlainObject", "IteratorResult", "Generator", "Arguments", "Array", "DataView", "TypedArray", "ArrayBuffer", "PlainFunction", "BuiltinFunction", "NonCallableProxy", "CallableProxy"}
+OBJECTS = {"NamespaceObject", "ImmutableObject", "PlainObject", "IteratorResult", "Generator", "Arguments", "Array", "DataView", "TypedArray", "ArrayBuffer", "PlainFunction", "BuiltinFunction", "NonCallableProxy", "CallableProxy"}
 LANGUAGE = {"Undefined", "Null", "Boolean", "String", "Symbol", "Number", "BigInt"} | OBJECTS
 NODES = {node_type(n) for n in strict_schema.SHAPES}
 NODES |= {node_type(n) for f in syntax_families.FAMILIES for n in f.grammar.SHAPES}
@@ -135,6 +136,7 @@ SLOTS = {
     "Strict": ("Reference", "Boolean"),
     "Key": ("PrivateElement", "PrivateName"),
     "Name": ("ClassField", "Key|PrivateName"),
+    "BindingName": ("StringBinding", "String"),
     "Initializer": ("ClassField", "Function|Empty"),
     "PrivateElements": ("Object", "List<PrivateElement>"),
     "PrivateMethods": ("Function", "List<PrivateElement>"),
@@ -398,7 +400,7 @@ def initial(rule, catalog):
     bindings = {name: ty for (name, _), ty in zip(rule.parameters, types, strict=True)}
     if rule.clause == BIGINT or rule.clause in CONSTRUCTOR_HEADERS:
         bindings["NewTarget"] = "Function|Undefined"
-    if rule.clause in INTERNAL_RECEIVERS:
+    if rule.clause in INTERNAL_RECEIVERS and rule.receiver:
         bindings[rule.receiver] = TYPES[INTERNAL_RECEIVERS[rule.clause]]
     elif rule.clause in DECLARATIVE_METHODS:
         bindings[rule.receiver] = "DeclarativeEnvironment"
@@ -551,6 +553,11 @@ def check_site(rule, site, variables, catalog):
         if site.name not in declaration_model.NORMAL:
             raise ValueError("unreviewed declaration assertion")
         data["normal"] = declaration_model.NORMAL[site.name]
+    elif rule.clause in namespace_schema.ACCESS and site.marker == "!":
+        expected, proof = namespace_access.NORMAL.get(rule.clause, ("", ""))
+        if site.name != expected:
+            raise ValueError(f"unexpected namespace assertion for {site.name}")
+        data["normal"] = proof
     elif site.marker == "!" or normal:
         if not normal or site.marker != "!" or normal[:2] != (site.base, site.args):
             raise ValueError(f"unreviewed normal completion assertion for {site.name}")
@@ -1336,6 +1343,8 @@ def check_rule(rule, catalog):
         binding_model.access(rule)
     if rule.name == "InitializeBinding":
         binding_model.binding(rule)
+    if rule.clause in namespace_schema.ACCESS:
+        return check_typed(rule, catalog, {}, before=namespace_access.read(rule).before)
     if rule.clause in namespace_schema.HEADERS:
         return check_typed(rule, catalog, {}, before=namespace_model.read(rule))
     if rule.clause == module_schema.PARSE:

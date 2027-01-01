@@ -38,7 +38,7 @@ import namespace_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "206077d733238d033e8001773e367d25aa9529f3335a4c8bca3d9fcb5dd91585"
+SNAPSHOT_SHA256 = "9834fd807a15b27a1c6b9310526973c5d4e0cf9b1e8846f62904586913e39f35"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -55,6 +55,7 @@ MODULE_REQUESTS = DIRECTORY / "module_requests.hthr"
 MODULE_RESOLUTION = DIRECTORY / "module_resolution.hthr"
 MODULE_NAMES = DIRECTORY / "module_names.hthr"
 MODULE_OBJECT = DIRECTORY / "module_object.hthr"
+MODULE_ACCESS = DIRECTORY / "module_access.hthr"
 MODULE_PARSE = DIRECTORY / "module_parse.hthr"
 BLOCK_CODE = DIRECTORY / "block_instantiation.hthr"
 BLOCK_INIT = "sec-blockdeclarationinstantiation"
@@ -306,7 +307,7 @@ INDEX_KEYS = {
     CANONICAL: "CanonicalNumericIndexString ( _argument_: a String, ): a Number or *undefined*",
     **INDEX_METHODS,
 }
-INTERNAL_RECEIVERS = {ORDINARY_EXT: "an ordinary object", PROXY_EXT: "a Proxy exotic object",
+INTERNAL_RECEIVERS = {**namespace_schema.RECEIVERS, ORDINARY_EXT: "an ordinary object", PROXY_EXT: "a Proxy exotic object",
                       PROXY_KEYS: "a Proxy exotic object", PROXY_GET: "a Proxy exotic object",
                       LIST_KEYS: "an ordinary object", ARRAY_DEFINE: "an Array exotic object",
                       **dict.fromkeys(INDEX_METHODS, "a TypedArray"),
@@ -895,6 +896,7 @@ HEADERS = {
     **module_schema.REQUESTS,
     **module_schema.METHODS,
     **namespace_schema.HEADERS,
+    **namespace_schema.ACCESS,
     BLOCK_INIT: "BlockDeclarationInstantiation ( _code_: a Parse Node, _env_: a Declarative Environment Record, ): ~unused~",
     **THIS_HEADERS,
     MAKE_SUPER: ("MakeSuperPropertyReference ( _actualThis_: an ECMAScript language value, "
@@ -1526,7 +1528,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
         if len(names) != len(set(names)) or PARAMETER.sub("_", actual) != PARAMETER.sub("_", contract):
             raise ValueError(f"{clause}: unexpected signature")
         params = tuple(zip(names, PARAMETER.findall(contract), strict=True))
-        if (clause in (CREATE_IMPORT, module_schema.PARSE) or clause in module_schema.REQUESTS
+        if (clause in (CREATE_IMPORT, module_schema.PARSE, namespace_schema.IMMUTABLE) or clause in module_schema.REQUESTS
                 or clause in namespace_schema.HEADERS):
             if not text.lstrip().startswith(f'<emu-clause id="{clause}" type="abstract operation">'):
                 raise ValueError(f"expected {contract.removeprefix('Static Semantics: ').split()[0]} abstract operation")
@@ -1539,11 +1541,13 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
             bound = re.findall(r"<dt>for</dt>\s*<dd>([^<]*)</dd>", text)
             kind = "internal" if clause in INTERNAL_RECEIVERS else "concrete"
             opening = rf'<emu-clause id="{re.escape(clause)}" (?:oldids="[^"\n]+" )?type="{kind} method">'
+            unnamed = clause in namespace_schema.UNNAMED
+            expected_receiver = re.escape(receivers[clause]) + ("" if unnamed else " " + PARAMETER.pattern)
             if (not re.match(opening, text.lstrip())
                     or text.count("<dt>for</dt>") != 1 or len(bound) != 1
-                    or not re.fullmatch(receivers[clause] + " " + PARAMETER.pattern, bound[0])):
+                    or not re.fullmatch(expected_receiver, bound[0])):
                 raise ValueError(f"{clause}: expected {receivers[clause]} receiver")
-            receiver = bound[0].split()[-1]
+            receiver = "" if unnamed else bound[0].split()[-1]
             if receiver in names:
                 raise ValueError(f"{clause}: duplicate binding {receiver}")
         expected = productions.get(clause, {"": True})

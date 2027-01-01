@@ -5723,6 +5723,196 @@
         </emu-alg>
       </emu-clause>
 
+      <emu-clause id="sec-module-namespace-exotic-objects-getprototypeof" type="internal method">
+        <h1>[[GetPrototypeOf]] ( ): a normal completion containing *null*</h1>
+        <dl class="header">
+          <dt>for</dt>
+          <dd>a module namespace exotic object</dd>
+        </dl>
+        <emu-alg>
+          1. Return *null*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-module-namespace-exotic-objects-setprototypeof-v" type="internal method">
+        <h1>
+          [[SetPrototypeOf]] (
+            _V_: an Object or *null*,
+          ): a normal completion containing a Boolean
+        </h1>
+        <dl class="header">
+          <dt>for</dt>
+          <dd>a module namespace exotic object _O_</dd>
+        </dl>
+        <emu-alg>
+          1. Return ! SetImmutablePrototype(_O_, _V_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-module-namespace-exotic-objects-isextensible" type="internal method">
+        <h1>[[IsExtensible]] ( ): a normal completion containing *false*</h1>
+        <dl class="header">
+          <dt>for</dt>
+          <dd>a module namespace exotic object</dd>
+        </dl>
+        <emu-alg>
+          1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-module-namespace-exotic-objects-preventextensions" type="internal method">
+        <h1>[[PreventExtensions]] ( ): a normal completion containing *true*</h1>
+        <dl class="header">
+          <dt>for</dt>
+          <dd>a module namespace exotic object</dd>
+        </dl>
+        <emu-alg>
+          1. Return *true*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-module-namespace-exotic-objects-getownproperty-p" type="internal method">
+        <h1>
+          [[GetOwnProperty]] (
+            _P_: a property key,
+          ): either a normal completion containing either a Property Descriptor or *undefined*, or a throw completion
+        </h1>
+        <dl class="header">
+          <dt>for</dt>
+          <dd>a module namespace exotic object _O_</dd>
+        </dl>
+        <emu-alg>
+          1. If _P_ is a Symbol, return OrdinaryGetOwnProperty(_O_, _P_).
+          1. Let _exports_ be _O_.[[Exports]].
+          1. If _exports_ does not contain _P_, return *undefined*.
+          1. Let _value_ be ? _O_.[[Get]](_P_, _O_).
+          1. Return PropertyDescriptor { [[Value]]: _value_, [[Writable]]: *true*, [[Enumerable]]: *true*, [[Configurable]]: *false* }.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-module-namespace-exotic-objects-defineownproperty-p-desc" type="internal method">
+        <h1>
+          [[DefineOwnProperty]] (
+            _P_: a property key,
+            _Desc_: a Property Descriptor,
+          ): either a normal completion containing a Boolean or a throw completion
+        </h1>
+        <dl class="header">
+          <dt>for</dt>
+          <dd>a module namespace exotic object _O_</dd>
+        </dl>
+        <emu-alg>
+          1. If _P_ is a Symbol, return ! OrdinaryDefineOwnProperty(_O_, _P_, _Desc_).
+          1. Let _current_ be ? _O_.[[GetOwnProperty]](_P_).
+          1. If _current_ is *undefined*, return *false*.
+          1. If _Desc_ has a [[Configurable]] field and _Desc_.[[Configurable]] is *true*, return *false*.
+          1. If _Desc_ has an [[Enumerable]] field and _Desc_.[[Enumerable]] is *false*, return *false*.
+          1. If IsAccessorDescriptor(_Desc_) is *true*, return *false*.
+          1. If _Desc_ has a [[Writable]] field and _Desc_.[[Writable]] is *false*, return *false*.
+          1. If _Desc_ has a [[Value]] field, return SameValue(_Desc_.[[Value]], _current_.[[Value]]).
+          1. Return *true*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-module-namespace-exotic-objects-hasproperty-p" type="internal method">
+        <h1>
+          [[HasProperty]] (
+            _P_: a property key,
+          ): a normal completion containing a Boolean
+        </h1>
+        <dl class="header">
+          <dt>for</dt>
+          <dd>a module namespace exotic object _O_</dd>
+        </dl>
+        <emu-alg>
+          1. If _P_ is a Symbol, return ! OrdinaryHasProperty(_O_, _P_).
+          1. Let _exports_ be _O_.[[Exports]].
+          1. If _exports_ contains _P_, return *true*.
+          1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-module-namespace-exotic-objects-get-p-receiver" type="internal method">
+        <h1>
+          [[Get]] (
+            _P_: a property key,
+            _Receiver_: an ECMAScript language value,
+          ): either a normal completion containing an ECMAScript language value or a throw completion
+        </h1>
+        <dl class="header">
+          <dt>for</dt>
+          <dd>a module namespace exotic object _O_</dd>
+        </dl>
+        <emu-alg>
+          1. If _P_ is a Symbol, then
+            1. Return ! OrdinaryGet(_O_, _P_, _Receiver_).
+          1. Let _exports_ be _O_.[[Exports]].
+          1. If _exports_ does not contain _P_, return *undefined*.
+          1. Let _m_ be _O_.[[Module]].
+          1. Let _binding_ be _m_.ResolveExport(_P_).
+          1. Assert: _binding_ is a ResolvedBinding Record.
+          1. Let _targetModule_ be _binding_.[[Module]].
+          1. Assert: _targetModule_ is not *undefined*.
+          1. If _binding_.[[BindingName]] is ~namespace~, then
+            1. Return GetModuleNamespace(_targetModule_).
+          1. Let _targetEnv_ be _targetModule_.[[Environment]].
+          1. If _targetEnv_ is ~empty~, throw a *ReferenceError* exception.
+          1. Return ? _targetEnv_.GetBindingValue(_binding_.[[BindingName]], *true*).
+        </emu-alg>
+        <emu-note>
+          <p>ResolveExport is side-effect free. Each time this operation is called with a specific _exportName_, _resolveSet_ pair as arguments it must return the same result. An implementation might choose to pre-compute or cache the ResolveExport results for the [[Exports]] of each module namespace exotic object.</p>
+        </emu-note>
+      </emu-clause>
+
+      <emu-clause id="sec-module-namespace-exotic-objects-set-p-v-receiver" type="internal method">
+        <h1>
+          [[Set]] (
+            _P_: a property key,
+            _V_: an ECMAScript language value,
+            _Receiver_: an ECMAScript language value,
+          ): a normal completion containing *false*
+        </h1>
+        <dl class="header">
+          <dt>for</dt>
+          <dd>a module namespace exotic object</dd>
+        </dl>
+        <emu-alg>
+          1. Return *false*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-module-namespace-exotic-objects-delete-p" type="internal method">
+        <h1>
+          [[Delete]] (
+            _P_: a property key,
+          ): a normal completion containing a Boolean
+        </h1>
+        <dl class="header">
+          <dt>for</dt>
+          <dd>a module namespace exotic object _O_</dd>
+        </dl>
+        <emu-alg>
+          1. If _P_ is a Symbol, then
+            1. Return ! OrdinaryDelete(_O_, _P_).
+          1. Let _exports_ be _O_.[[Exports]].
+          1. If _exports_ contains _P_, return *false*.
+          1. Return *true*.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-module-namespace-exotic-objects-ownpropertykeys" type="internal method">
+        <h1>[[OwnPropertyKeys]] ( ): a normal completion containing a List of property keys</h1>
+        <dl class="header">
+          <dt>for</dt>
+          <dd>a module namespace exotic object _O_</dd>
+        </dl>
+        <emu-alg>
+          1. Let _exports_ be _O_.[[Exports]].
+          1. Let _symbolKeys_ be OrdinaryOwnPropertyKeys(_O_).
+          1. Return the list-concatenation of _exports_ and _symbolKeys_.
+        </emu-alg>
+      </emu-clause>
+
       <emu-clause id="sec-modulenamespacecreate" type="abstract operation">
         <h1>
           ModuleNamespaceCreate (
@@ -5745,6 +5935,37 @@
           1. Create own properties of _M_ corresponding to the definitions in <emu-xref href="#sec-module-namespace-objects"></emu-xref>.
           1. Set _module_.[[Namespace]] to _M_.
           1. Return _M_.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-immutable-prototype-exotic-objects-setprototypeof-v" type="internal method">
+        <h1>
+          [[SetPrototypeOf]] (
+            _V_: an Object or *null*,
+          ): either a normal completion containing a Boolean or a throw completion
+        </h1>
+        <dl class="header">
+          <dt>for</dt>
+          <dd>an immutable prototype exotic object _O_</dd>
+        </dl>
+        <emu-alg>
+          1. Return ? SetImmutablePrototype(_O_, _V_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-set-immutable-prototype" type="abstract operation">
+        <h1>
+          SetImmutablePrototype (
+            _O_: an Object,
+            _V_: an Object or *null*,
+          ): either a normal completion containing a Boolean or a throw completion
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Let _current_ be ? <emu-meta effects="user-code">_O_.[[GetPrototypeOf]]()</emu-meta>.
+          1. If SameValue(_V_, _current_) is *true*, return *true*.
+          1. Return *false*.
         </emu-alg>
       </emu-clause>
 

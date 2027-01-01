@@ -1,0 +1,40 @@
+// Ordinary immutable prototypes can observe a throwing lookup.
+// A namespace supplies null, so this call always completes normally.
+import self::module_access;
+import self::equality;
+
+namespace Module {
+    theorem prototype_throw<S>(
+        get: ℕ → Eval<S, Option<ℕ>>, id: ℕ, proto: Option<ℕ>, s, t: S, e: Value,
+        abrupt: get(id).run(s) = (Err(e), t),
+    ): immutable_set_prototype(get, id, proto).run(s) = (Err(e), t) {
+        rw(immutable_set_prototype, set_immutable_prototype, Eval::bind, abrupt);
+        Refl()
+    }
+
+    theorem prototype_return<S>(
+        get: ℕ → Eval<S, Option<ℕ>>, id: ℕ, proto, old: Option<ℕ>, s, t: S,
+        read: get(id).run(s) = (Ok(old), t),
+    ):
+        immutable_set_prototype(get, id, proto).run(s) = (Ok(prototype_value(proto).same_value(prototype_value(old))), t)
+    {
+        rw(immutable_set_prototype, set_immutable_prototype, Eval::bind, read);
+        match prototype_value(proto).same_value(prototype_value(old)) {
+            _ => Refl(),
+        }
+    }
+
+    theorem null_prototype<S>(id: ℕ, proto: Option<ℕ>, s: S):
+        namespace_prototype = None ∧ namespace_set_prototype<S>(id, proto).run(s) = (Ok(! proto.is_some()), s)
+    {
+        ⟨Refl(), match proto {
+            _ => Refl(),
+        }⟩
+    }
+
+    theorem no_writes(key: PropertyKey, value, receiver: Value):
+        namespace_extensible = false ∧ namespace_prevent_extensions = true ∧ namespace_set(key, value, receiver) = false
+    {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+}

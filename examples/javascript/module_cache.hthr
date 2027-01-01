@@ -22,17 +22,17 @@ namespace Module {
     theorem old_entry(
         net: Network, h: NamespaceHeap, id: ℕ, obj: NamespaceObject, m, i: ℕ,
         old: CacheEntry(net, h, m, i),
-    ): CacheEntry(net, installed(h, id, obj), m, i) {
+    ): CacheEntry(net, installed_namespace(h, id, obj), m, i) {
         have ⟨prior, x, at, valid⟩ := old;
-        have next: installed(h, id, obj).next = Succ(h.next) := Refl();
+        have next: installed_namespace(h, id, obj).next = Succ(h.next) := Refl();
         ⟨{ rw(next); by omega }, x, other_object(h, id, obj, i, by omega).trans(at), valid⟩
     }
 
     theorem cache_extended(
         net: Network, h: NamespaceHeap, id: ℕ, obj: NamespaceObject,
         good: SoundCache(net, h),
-        entry: CacheEntry(net, installed(h, id, obj), id, h.next),
-    ): SoundCache(net, installed(h, id, obj)) {
+        entry: CacheEntry(net, installed_namespace(h, id, obj), id, h.next),
+    ): SoundCache(net, installed_namespace(h, id, obj)) {
         ⟨
             λ m i hit => if eq: m = id {
                 rw(eq, new_cache(h, id, obj)) in hit;
@@ -44,7 +44,7 @@ namespace Module {
                 old_entry(net, h, id, obj, m, i, good.left(m, i, hit))
             },
             λ i future => {
-                have next: installed(h, id, obj).next = Succ(h.next) := Refl();
+                have next: installed_namespace(h, id, obj).next = Succ(h.next) := Refl();
                 rw(next) in future;
                 other_object(h, id, obj, i, by omega).trans(good.right(i, by omega))
             },
@@ -92,7 +92,7 @@ namespace Module {
         empty: h.cache(id) = None,
         names: List<JSString>,
         built: namespace_names(net, id) = Ok(names),
-    ): get_module_namespace(net, id, h) = Ok((h.next, installed(h, id, namespace_object(id, names)))) {
+    ): get_module_namespace(net, id, h) = Ok((h.next, installed_namespace(h, id, namespace_object(id, names)))) {
         rw(get_allowed(net, id, h, ready), namespace_lookup, empty, built);
         create_empty(h, id, names, empty)
     }
@@ -117,7 +117,7 @@ namespace Module {
     theorem prior_unchanged(
         h: NamespaceHeap, id: ℕ, obj: NamespaceObject,
         empty: h.cache(id) = None,
-    ): Preserves(h, installed(h, id, obj)) {
+    ): Preserves(h, installed_namespace(h, id, obj)) {
         ⟨
             λ m i hit => {
                 have apart: m ≠ id := λ same => { rw(same, empty) in hit; Option::none_ne_some(hit) };
@@ -145,7 +145,7 @@ namespace Module {
                 have ⟨record, found, _⟩ := ready;
                 have ⟨names, built, exact, unique⟩ := namespace_complete(net, id, record, found, loaded, here);
                 let obj := namespace_object(id, names);
-                let t := installed(h, id, obj);
+                let t := installed_namespace(h, id, obj);
                 have next: t.next = Succ(h.next) := Refl();
                 have entry: CacheEntry(net, t, id, h.next) :=
                     ⟨{ rw(next); by omega }, obj, new_object(h, id, obj), sorted_exact(net, id, names, exact), record, found,
@@ -179,7 +179,7 @@ namespace Module {
             New => false,
             Unlinked => false,
             Linking => true,
-            Linked => true,
+            LinkedModule => true,
             Evaluating => true,
             EvaluatingAsync => true,
             Evaluated => true,

@@ -1,0 +1,87 @@
+// Why the symbol paths may call ordinary methods with !.
+// No getter or prototype can run. A permitted edit cannot alter the tag.
+import self::module_access;
+import self::ordinary;
+import self::descriptor_frozen;
+
+namespace Module {
+    theorem symbol_descriptor<S>(
+        v: NamespaceRef, sym: ℕ, slots: OrdinarySlots<S>, s: S,
+        tag: slots.lookup(v.id, SymbolKey(sym), s) = v.symbol_own(sym),
+    ): slots.get_own(v.id, SymbolKey(sym), s) = v.symbol_own(sym) {
+        by rw(OrdinarySlots::exact, tag)
+    }
+
+    theorem symbol_get<S>(
+        v: NamespaceRef, sym: ℕ, vm: Ordinary<S>, receiver: Value, s: S,
+        read: vm.own(v.id, SymbolKey(sym)).run(s) = (Ok(v.symbol_own(sym)), s),
+    ): vm.get(v.id, SymbolKey(sym), receiver, Eval::pure(None)).run(s) = (Ok(v.symbol_value(sym)), s) {
+        rw(Ordinary::get, Eval::bind, read, NamespaceRef::symbol_own, NamespaceRef::symbol_value, v.frozen);
+        match (sym == v.tag_symbol: Bool) {
+            _ => Refl(),
+        }
+    }
+
+    theorem symbol_has<S>(
+        v: NamespaceRef, sym: ℕ, vm: Ordinary<S>, s: S,
+        read: vm.own(v.id, SymbolKey(sym)).run(s) = (Ok(v.symbol_own(sym)), s),
+    ): vm.has(v.id, SymbolKey(sym), Eval::pure(None)).run(s) = (Ok(v.has(SymbolKey(sym))), s) {
+        rw(Ordinary::has, Eval::bind, read, NamespaceRef::has, NamespaceRef::symbol_own);
+        match (sym == v.tag_symbol: Bool) {
+            _ => Refl(),
+        }
+    }
+
+    theorem symbol_delete<S>(
+        v: NamespaceRef, sym: ℕ, vm: Ordinary<S>, s: S, remove: ℕ → PropertyKey → S → S,
+        read: vm.own(v.id, SymbolKey(sym)).run(s) = (Ok(v.symbol_own(sym)), s),
+    ): vm.delete(v.id, SymbolKey(sym), remove).run(s) = (Ok(v.delete(SymbolKey(sym))), s) {
+        rw(Ordinary::delete, Eval::bind, read, NamespaceRef::delete, NamespaceRef::symbol_own, v.frozen);
+        match (sym == v.tag_symbol: Bool) {
+            _ => Refl(),
+        }
+    }
+
+    theorem symbol_keys<S>(
+        v: NamespaceRef, history: KeyHistory<S>, s: S,
+        only: history.created(v.id, s) = [SymbolKey(v.tag_symbol)],
+    ):
+        v.keys() = v.obj.exports.map(λ k => StringKey(k)) ++ history.ordinary(v.id, s)
+            ∧ history.ordinary(v.id, s) = [SymbolKey(v.tag_symbol)]
+    {
+        rw(NamespaceRef::keys, KeyHistory::ordinary, only);
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem symbol_define<S>(
+        v: NamespaceRef, sym: ℕ, store: PropertyStore<S>, d: PropertyDescriptor, s: S,
+        read: store.slots.lookup(v.id, SymbolKey(sym), s) = v.symbol_own(sym),
+        closed: store.extensible(v.id, s) = false,
+        stable: (sym == v.tag_symbol: Bool) = true → store.put(v.id, SymbolKey(sym), v.obj.tag, s) = s,
+    ): store.ops().define_own(v.id, SymbolKey(sym), d).run(s) = (Ok(v.symbol_define(sym, d)), s) {
+        have same: store.define(v.id, SymbolKey(sym), d, s).snd = s := {
+            rw(NamespaceRef::symbol_own) in read;
+            match (sym == v.tag_symbol: Bool) generalizing (read, stable) {
+                true => {
+                    rw(v.frozen) in read;
+                    have survives := stable(Refl());
+                    rw(v.frozen) in survives;
+                    store.frozen(v.id, SymbolKey(sym), d, s, v.tag_value, false, read, survives)
+                },
+                false => { rw(PropertyStore::define, closed, read); Refl() },
+            }
+        };
+        rw(PropertyStore::normal, same, PropertyStore::compatible, PropertyDescriptor::acceptance, closed, read);
+        Refl()
+    }
+
+    theorem symbol_paths<A>(
+        v: NamespaceRef, net: Network, envs: Table<A>, h: NamespaceHeap, sym: ℕ, receiver: Value, d: PropertyDescriptor,
+    ):
+        v.own(net, envs, h, SymbolKey(sym)) = AccessOk(v.symbol_own(sym), h)
+            ∧ v.get(net, envs, h, SymbolKey(sym), receiver) = AccessOk(v.symbol_value(sym), h)
+            ∧ v.define(net, envs, h, SymbolKey(sym), d) = AccessOk(v.symbol_define(sym, d), h)
+    {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+}

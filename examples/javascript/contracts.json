@@ -212,7 +212,20 @@
     "sec-typedarraygetelement": 15043,
     "sec-typedarraysetelement": 15062,
     "sec-isarraybufferviewoutofbounds": 15088,
+    "sec-module-namespace-exotic-objects-getprototypeof": 15153,
+    "sec-module-namespace-exotic-objects-setprototypeof-v": 15164,
+    "sec-module-namespace-exotic-objects-isextensible": 15179,
+    "sec-module-namespace-exotic-objects-preventextensions": 15190,
+    "sec-module-namespace-exotic-objects-getownproperty-p": 15201,
+    "sec-module-namespace-exotic-objects-defineownproperty-p-desc": 15220,
+    "sec-module-namespace-exotic-objects-hasproperty-p": 15244,
+    "sec-module-namespace-exotic-objects-get-p-receiver": 15262,
+    "sec-module-namespace-exotic-objects-set-p-v-receiver": 15294,
+    "sec-module-namespace-exotic-objects-delete-p": 15311,
+    "sec-module-namespace-exotic-objects-ownpropertykeys": 15330,
     "sec-modulenamespacecreate": 15343,
+    "sec-immutable-prototype-exotic-objects-setprototypeof-v": 15379,
+    "sec-set-immutable-prototype": 15394,
     "sec-proxy-object-internal-methods-and-internal-slots-isextensible": 15615,
     "sec-proxy-object-internal-methods-and-internal-slots-getownproperty-p": 15680,
     "sec-proxy-object-internal-methods-and-internal-slots-ownpropertykeys": 15978,
@@ -3181,10 +3194,22 @@
       "line": 3014,
       "header": "( ) → Object | Null"
     },
+    "[[SetPrototypeOf]]": {
+      "clause": "table-essential-internal-methods",
+      "kind": "method",
+      "line": 3025,
+      "header": "(Object | Null) → Boolean"
+    },
     "[[IsExtensible]]": {
       "clause": "table-essential-internal-methods",
       "kind": "method",
       "line": 3036,
+      "header": "( ) → Boolean"
+    },
+    "[[PreventExtensions]]": {
+      "clause": "table-essential-internal-methods",
+      "kind": "method",
+      "line": 3047,
       "header": "( ) → Boolean"
     },
     "[[GetOwnProperty]]": {

@@ -1,0 +1,135 @@
+// An export reports writable: true. Its definition nevertheless
+// succeeds exactly when the old descriptor already supplies every
+// requested field. Equality here is SameValue, including both zeros.
+import self::module_access_laws;
+import self::descriptor_laws;
+import self::equality;
+
+namespace Module {
+    priv theorem gate(b, rest: Bool): (if b { false } else { rest }) = true ↔ b = false ∧ rest = true {
+        match b {
+            true => ⟨λ bad => false_elim(impossible_ft(bad)), λ bad => false_elim(impossible_ft(bad.left.symm))⟩,
+            false => ⟨λ yes => ⟨Refl(), yes⟩, λ yes => yes.right⟩,
+        }
+    }
+
+    priv theorem disabled(b: Option<Bool>):
+        (b.is_some() && b.unwrap_or(false)) = false ↔ PropertyDescriptor::keeps(b, Some(false))
+    {
+        match b {
+            None => ⟨λ _ => Inl(Refl()), λ _ => Refl()⟩,
+            Some(x) => ⟨λ eq => Inr(cong_fn(λ a => Some(a), eq)), λ proof => match proof {
+                Inl(bad) => false_elim(Option::none_ne_some(bad.symm)),
+                Inr(same) => Option::some_inj(same),
+            }⟩,
+        }
+    }
+
+    priv theorem enabled(b: Option<Bool>):
+        (b.is_some() && ! b.unwrap_or(false)) = false ↔ PropertyDescriptor::keeps(b, Some(true))
+    {
+        match b {
+            None => ⟨λ _ => Inl(Refl()), λ _ => Refl()⟩,
+            Some(x) => match x {
+                true => ⟨λ _ => Inr(Refl()), λ _ => Refl()⟩,
+                false => ⟨λ bad => false_elim(impossible_ft(bad.symm)), λ proof => match proof {
+                    Inl(bad) => false_elim(Option::none_ne_some(bad.symm)),
+                    Inr(bad) => false_elim(impossible_ft(Option::some_inj(bad))),
+                }⟩,
+            },
+        }
+    }
+
+    priv theorem no_methods(d: PropertyDescriptor):
+        d.is_accessor() = false
+            ↔ PropertyDescriptor::keeps(d.getter(), None) ∧ PropertyDescriptor::keeps(d.setter(), None)
+    {
+        match d {
+            PropertyDescriptor::mk(fields, _, _) => match fields {
+                GetterField(_, _) => ⟨λ bad => by ground(bad), λ m => by ground(m.left)⟩,
+                SetterField(_) => ⟨λ bad => by ground(bad), λ m => by ground(m.right)⟩,
+                _ => ⟨λ _ => ⟨Inl(Refl()), Inl(Refl())⟩, λ _ => Refl()⟩,
+            },
+        }
+    }
+
+    priv fn agrees_with(change: Option<Value>, old: Value) → Bool {
+        match change {
+            None => true,
+            Some(x) => x.same_value(old),
+        }
+    }
+
+    priv theorem same_edit(change: Option<Value>, old: Value):
+        agrees_with(change, old) = true ↔ PropertyDescriptor::keeps(change, Some(old))
+    {
+        match change {
+            None => ⟨λ _ => Inl(Refl()), λ _ => Refl()⟩,
+            Some(x) => ⟨λ ok => Inr(cong_fn(λ a => Some(a), x.object_is_iff(old).mp(ok))),
+                λ proof => match proof {
+                    Inl(bad) => false_elim(Option::none_ne_some(bad.symm)),
+                    Inr(same) => x.object_is_iff(old).mpr(Option::some_inj(same)),
+                }⟩,
+        }
+    }
+
+    theorem edit_iff(d: PropertyDescriptor, x: Value):
+        namespace_edit(d, Some(DataProperty(x, true, true, false))) = true
+            ↔ DataProperty(x, true, true, false).describe().extends(d)
+    {
+        ⟨
+            λ yes => {
+                rw(namespace_edit) in yes;
+                have ⟨c, rest⟩ := gate(_, _).mp(yes);
+                have ⟨e, rest⟩ := gate(_, _).mp(rest);
+                have ⟨data, rest⟩ := gate(_, _).mp(rest);
+                have ⟨w, value⟩ := gate(_, _).mp(rest);
+                have ⟨get, put⟩ := no_methods(d).mp(data);
+                ⟨same_edit(d.value(), x).mp(value), enabled(d.writable()).mp(w), get, put, enabled(d.enumerable).mp(e),
+                    disabled(d.configurable).mp(c)⟩
+            },
+            λ fits => {
+                have ⟨value, w, get, put, e, c⟩ := fits;
+                rw(namespace_edit, disabled(d.configurable).mpr(c), enabled(d.enumerable).mpr(e),
+                    no_methods(d).mpr(⟨get, put⟩), enabled(d.writable()).mpr(w));
+                same_edit(d.value(), x).mpr(value)
+            },
+        ⟩
+    }
+
+    theorem define_iff<A>(
+        net: Network, v: NamespaceRef, key: JSString,
+        hit: key ∈ v.obj.exports,
+        envs: Table<A>, h: NamespaceHeap, receiver: Value, d: PropertyDescriptor, x: Value, t: NamespaceHeap,
+        read: v.get(net, envs, h, StringKey(key), receiver) = AccessOk(x, t),
+    ):
+        v.define(net, envs, h, StringKey(key), d) = AccessOk(true, t)
+            ↔ DataProperty(x, true, true, false).describe().extends(d)
+    {
+        rw(observes(net, v, key, hit, envs, h, receiver, d, x, t, read).right);
+        ⟨λ eq => edit_iff(d, x).mp(by ground(eq)), λ fits => by rw(edit_iff(d, x).mpr(fits))⟩
+    }
+
+    fn value_edit(x: Value) → PropertyDescriptor {
+        PropertyDescriptor::mk(ValueField(x, None), None, None)
+    }
+
+    theorem value_only(old, new: Value):
+        namespace_edit(value_edit(new), Some(DataProperty(old, true, true, false))) = true ↔ new = old
+    {
+        new.object_is_iff(old)
+    }
+
+    theorem nan_accepted:
+        namespace_edit(value_edit(Number(JSNumber::nan)), Some(DataProperty(Number(JSNumber::nan), true, true, false))) = true
+    {
+        value_only(_, _).mpr(Refl())
+    }
+
+    theorem zero_rejected:
+        namespace_edit(value_edit(Number(JSNumber::zero(false))),
+            Some(DataProperty(Number(JSNumber::zero(true)), true, true, false))) = false
+    {
+        by decide
+    }
+}

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 import syntax_families
 import arguments_schema
+import namespace_schema as ns
 import generator_schema
 import statement_schema
 import iterator_schema
@@ -215,7 +216,12 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     if kind == "InternalMethodHead":
         spelling = {"a Proxy exotic object": "a Proxy Exotic Object", "an ordinary object": "an Ordinary Object",
                     "a TypedArray": "a Typed Array", "an Array exotic object": "an Array",
-                    "an arguments exotic object": "an Arguments Exotic Object"}
+                    "an arguments exotic object": "an Arguments Exotic Object",
+                    "a module namespace exotic object": "a Module Namespace Exotic Object",
+                    "an immutable prototype exotic object": "an Immutable Prototype Exotic Object"}
+        if (not receiver and receiver_type == "a module namespace exotic object"
+                and op["methodName"] in ("GetPrototypeOf", "IsExtensible", "PreventExtensions", "Set")):
+            receiver = "_this_"
         require(receiver and receiver_type in spelling, "unexpected internal method receiver or arguments")
         require(unwrap(op["receiver"], "Param") == {"name": receiver[1:-1], "kind": {"Normal": {}},
                                                     "ty": spelling[receiver_type]}, "unexpected internal receiver")
@@ -716,6 +722,26 @@ def audit(algorithm, calls, arities):
         require(calls.named == [Call("ParseText", 2, ""), Call("ImportedLocalNames", 1, "")]
                 and calls.other == dict.fromkeys(syntax, 1) and not calls.methods,
                 "expected Module parse, requests, imports, local names, exports and await test")
+    if algorithm.clause in ns.ACCESS:
+        named, methods = {
+            ns.IMMUTABLE: ([Call("SameValue", 2, "")], ["?[[GetPrototypeOf]]"]),
+            ns.SET_IMMUTABLE: ([Call("SetImmutablePrototype", 2, "?")], []),
+            ns.SET_PROTO: ([Call("SetImmutablePrototype", 2, "!")], []),
+            ns.HAS: ([Call("OrdinaryHasProperty", 2, "!")], []),
+            ns.DELETE: ([Call("OrdinaryDelete", 2, "!")], []),
+            ns.KEYS: ([Call("OrdinaryOwnPropertyKeys", 1, "")], []),
+            ns.READ: ([Call("OrdinaryGet", 3, "!"), Call("GetModuleNamespace", 1, "")],
+                      ["ResolveExport", "?GetBindingValue"]),
+            ns.OWN: ([Call("OrdinaryGetOwnProperty", 2, "")], ["?[[Get]]"]),
+            ns.DEFINE: ([Call("OrdinaryDefineOwnProperty", 3, "!"), Call("IsAccessorDescriptor", 1, ""),
+                         Call("SameValue", 2, "")], ["?[[GetOwnProperty]]"]),
+        }.get(algorithm.clause, ([], []))
+        if methods:
+            syntax.add("InvokeMethodExpression")
+        require(calls.named == named and calls.methods == Counter(methods)
+                and calls.other == Counter({"InvokeMethodExpression": len(methods)} if methods else {}),
+                "unexpected namespace or immutable prototype call")
+        extra.update({s.name: (s.marker, s.argc) for s in named if s.marker})
     if algorithm.name == "GetModuleNamespace":
         syntax.add("InvokeMethodExpression")
         require(calls.other == {"InvokeMethodExpression": 2} and calls.methods == {"GetExportedNames": 1, "ResolveExport": 1}
@@ -905,6 +931,8 @@ def audit(algorithm, calls, arities):
                 "IteratorNext": 1, "IteratorStep": 1, "CreateIteratorResultObject": 2,
                 "bare_binding": 2, "value_binding": 2, "InitializeBoundName": 1,
                 "CreateNonEnumerableDataPropertyOrThrow": 1}
+    if algorithm.clause in (ns.SET_PROTO, ns.HAS, ns.READ, ns.DEFINE, ns.DELETE):
+        expected[algorithm.name] = 1
     if algorithm.clause in arguments_schema.INTERNAL:
         expected[algorithm.name] = {arguments_schema.OWN: 2, arguments_schema.DEFINE: 6, arguments_schema.READ: 2,
                                     arguments_schema.WRITE: 2, arguments_schema.DELETE: 2}[algorithm.clause]

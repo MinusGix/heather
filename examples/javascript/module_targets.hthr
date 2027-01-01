@@ -1,0 +1,41 @@
+// The finite graph used to bound ResolveExport also bounds the
+// identities that can appear in its result.
+import self::module_inventory;
+import self::module_origin;
+
+namespace Module {
+    theorem request_stays(
+        ids: List<ℕ>, rows: List<Loaded>, r: Request,
+        loaded: LoadedRequest(ids, rows, r),
+    ): Stays(λ i => i ∈ ids, rows, r) {
+        λ i link => {
+            have ⟨j, known, found⟩ := loaded;
+            mem_move(Option::some_inj(found.symm.trans(link)), known)
+        }
+    }
+
+    theorem loaded_region(g: Graph, ids: List<ℕ>, loaded: LoadedGraph(g, ids)): ClosedRegion(g, λ i => i ∈ ids) {
+        λ id here s text => {
+            have ⟨record, found, all⟩ := loaded(id, here);
+            have eq := Option::some_inj(found.symm.trans(text));
+            rw(eq) in all;
+            ⟨λ e inside => request_stays(ids, s.loaded, e.request, all.left(e, inside)),
+                λ r inside => request_stays(ids, s.loaded, r, all.right(r, inside))⟩
+        }
+    }
+
+    theorem target_loaded(
+        g: Graph, ids: List<ℕ>,
+        loaded: LoadedGraph(g, ids),
+        q: Query,
+        here: q.module_id ∈ ids,
+        b: Resolved, after: List<Query>,
+        found: resolve_loaded(g, ids, q) = ResolvedExport(Success(b), after),
+    ): b.module_id ∈ ids {
+        let region: ℕ → Sort := λ i => i ∈ ids;
+        have h := reports(g, region, loaded_region(g, ids, loaded), inventory(g, ids, q.name).len(), q, here, []);
+        rw(resolve_loaded) in found;
+        rw(found) in h;
+        h.left
+    }
+}

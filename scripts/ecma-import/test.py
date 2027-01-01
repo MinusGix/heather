@@ -1,4 +1,5 @@
 """Offline importer tests. Build the release checker first for the correction test."""
+from collections import Counter
 from dataclasses import replace
 import argparse
 from html import unescape
@@ -68,7 +69,7 @@ import block_model
 import block_tree
 import binding_access_tree
 import declarative_tree
-from source import MODULE_OBJECT, MODULE_NAMES, MODULE_PARSE, MODULE_RESOLUTION, MODULE_REQUESTS, MODULE_BINDINGS, MODULE_HEADERS, MODULE_METHODS, MODULE_VALUE, CREATE_IMPORT
+from source import MODULE_ACCESS, MODULE_OBJECT, MODULE_NAMES, MODULE_PARSE, MODULE_RESOLUTION, MODULE_REQUESTS, MODULE_BINDINGS, MODULE_HEADERS, MODULE_METHODS, MODULE_VALUE, CREATE_IMPORT
 from source import BINDING_ACCESS, BLOCK_CODE, BLOCK_INIT, DECLARATIVE, DECLARATIVE_HEADERS, DECLARATIVE_METHODS, NEW_DECLARATIVE
 import visit_model
 import unicode_probes
@@ -113,6 +114,8 @@ import module_names_tree
 import namespace_schema
 import namespace_model
 import namespace_tree
+import namespace_access
+import namespace_access_tree
 import resolve_model
 import parse_module_model
 import parse_module_tree
@@ -610,7 +613,7 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BINDING_ACCESS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, STATEMENTS, STATEMENT_BLOCKS, DECLARATION_STEPS, GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, MODULE_BINDINGS, MODULE_REQUESTS, MODULE_RESOLUTION, MODULE_PARSE, MODULE_NAMES, MODULE_OBJECT, COLLECTIONS, VISITS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BINDING_ACCESS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, STATEMENTS, STATEMENT_BLOCKS, DECLARATION_STEPS, GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, MODULE_BINDINGS, MODULE_REQUESTS, MODULE_RESOLUTION, MODULE_PARSE, MODULE_NAMES, MODULE_OBJECT, MODULE_ACCESS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
@@ -631,7 +634,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 717)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 730)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -701,8 +704,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (731, 3248))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (718, 3189, 158))
+        self.assertEqual((full["blocks"], full["steps"]), (744, 3297))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (731, 3238, 160))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -3513,6 +3516,160 @@ class SourceMap(unittest.TestCase):
                 p.witness(json.loads(raw.replace(old, wrong, 1)), checked.prose)
         with self.assertRaises(ValueError):
             p.witness(body, [])
+
+    def test_namespace_access_calls(self):
+        ns = namespace_schema
+        verify({MODULE_ACCESS: self.generated[MODULE_ACCESS]})
+        methods = {r.clause: r for r in self.rules if r.clause in ns.ACCESS}
+        self.assertEqual(methods.keys(), ns.ACCESS.keys())
+        self.assertEqual(sum(len(r.steps) for r in methods.values()), 49)
+        edges = []
+        for c, r in methods.items():
+            self.assertEqual(destination(r), MODULE_ACCESS)
+            self.assertIn(c, explain(r.name, self.rules, CORRECTIONS, self.generated))
+            if c in ns.INTERNAL:
+                self.assertEqual(r.receiver, "" if c in ns.UNNAMED else "_O_")
+            for _, sites in check_rule(r, self.interfaces).values():
+                for call, data in sites:
+                    edges.append(call.marker)
+                    if call.marker == "!":
+                        self.assertEqual((call.name, data["normal"]), namespace_access.NORMAL[c])
+                        self.assertEqual(data["normal_from"], [])
+        self.assertEqual(Counter(edges), {"!": 5, "?": 5, "": 7})
+        read = check_rule(methods[ns.READ], self.interfaces)
+        for path, name, base, args in (
+            ((5,), "ResolveExport", "Module", ["String"]),
+            ((9, 1), "GetModuleNamespace", None, ["Module"]),
+            ((12,), "GetBindingValue", "ModuleEnvironment", ["String", "Boolean"]),
+        ):
+            _, [(call, site)] = read[path]
+            self.assertEqual(call.name, name)
+            self.assertEqual(site.get("receiver", {}).get("inferred"), base)
+            self.assertEqual([a["inferred"] for a in site["arguments"]], args)
+        self.assertIn(methods[ns.READ].name, source_map.uses(self.index, "GetModuleNamespace"))
+
+    def test_namespace_access_steps(self):
+        ns = namespace_schema
+        methods = {r.clause: r for r in self.rules if r.clause in ns.ACCESS}
+        for r in methods.values():
+            for i in range(len(r.steps)):
+                with self.subTest(method=r.name, omitted=i + 1), self.assertRaises(ValueError):
+                    emit(replace(r, steps=r.steps[:i] + r.steps[i + 1:]))
+        for c, n, old, wrong in (
+            (ns.IMMUTABLE, 1, "GetPrototypeOf", "GetOwnProperty"),
+            (ns.IMMUTABLE, 2, "_current_", "_O_"),
+            (ns.SET_IMMUTABLE, 1, "?", "!"), (ns.SET_PROTO, 1, "!", "?"),
+            (ns.GET_PROTO, 1, "null", "undefined"),
+            (ns.HAS, 1, "Symbol", "String"), (ns.HAS, 3, "_P_", "_O_"),
+            (ns.DELETE, 2, "OrdinaryDelete", "OrdinaryHasProperty"),
+            (ns.KEYS, 2, "_O_", "_exports_"), (ns.KEYS, 3, "_symbolKeys_", "_exports_"),
+            (ns.READ, 2, "_Receiver_", "_O_"), (ns.READ, 4, "undefined", "null"),
+            (ns.READ, 5, "Module", "Environment"), (ns.READ, 6, "_P_", "_m_"),
+            (ns.READ, 7, "ResolvedBinding Record", "Module Record"), (ns.READ, 8, "_binding_", "_m_"),
+            (ns.READ, 9, "undefined", "null"), (ns.READ, 10, "namespace", "default"),
+            (ns.READ, 11, "_targetModule_", "_m_"), (ns.READ, 12, "Environment", "Module"),
+            (ns.READ, 13, "ReferenceError", "TypeError"), (ns.READ, 14, "true", "false"),
+            (ns.OWN, 1, "OrdinaryGetOwnProperty", "OrdinaryGet"), (ns.OWN, 4, ", _O_", ", _P_"),
+            (ns.OWN, 5, "[[Enumerable]]", "[[Writable]]"),
+            (ns.DEFINE, 1, "_Desc_", "_P_"), (ns.DEFINE, 2, "?", "!"), (ns.DEFINE, 3, "false", "true"),
+            (ns.DEFINE, 4, "true", "false"), (ns.DEFINE, 5, "Enumerable", "Configurable"),
+            (ns.DEFINE, 6, "IsAccessor", "IsData"), (ns.DEFINE, 7, "Writable", "Enumerable"),
+            (ns.DEFINE, 8, "_current_", "_Desc_"),
+        ):
+            r = methods[c]
+            lines = list(r.steps)
+            self.assertIn(old, lines[n - 1])
+            lines[n - 1] = lines[n - 1].replace(old, wrong)
+            changed = replace(r, steps=tuple(lines))
+            with self.subTest(method=r.name, step=n, old=old):
+                with self.assertRaises(ValueError):
+                    emit(changed)
+                with self.assertRaises(ValueError):
+                    check_rule(changed, self.interfaces)
+
+    def test_namespace_access_flags(self):
+        ns = namespace_schema
+        methods = {r.clause: r for r in self.rules if r.clause in ns.ACCESS}
+        for c, n, flag in (
+            (ns.IMMUTABLE, 2, "*true*."), (ns.IMMUTABLE, 3, "*false*"),
+            (ns.EXTENSIBLE, 1, "*false*"), (ns.PREVENT, 1, "*true*"), (ns.WRITE, 1, "*false*"),
+            (ns.HAS, 3, "*true*"), (ns.HAS, 4, "*false*"), (ns.DELETE, 4, "*false*"),
+            (ns.DELETE, 5, "*true*"), (ns.OWN, 5, "[[Writable]]: *true*"),
+            (ns.OWN, 5, "[[Enumerable]]: *true*"), (ns.OWN, 5, "[[Configurable]]: *false*"),
+            (ns.DEFINE, 9, "*true*"),
+        ):
+            r = methods[c]
+            lines = list(r.steps)
+            opposite = flag.replace("true", "false") if "true" in flag else flag.replace("false", "true")
+            lines[n - 1] = lines[n - 1].replace(flag, opposite)
+            self.assertNotEqual(emit(replace(r, steps=tuple(lines))), emit(r))
+            lines[n - 1] = lines[n - 1].replace(opposite, "*null*")
+            with self.subTest(method=r.name, step=n, flag=flag), self.assertRaises(ValueError):
+                emit(replace(r, steps=tuple(lines)))
+
+    def test_namespace_access_trees(self):
+        ns, tree = namespace_schema, namespace_access_tree
+        edits = {
+            ns.IMMUTABLE: ("GetPrototypeOf", "SameValue", "current"),
+            ns.SET_IMMUTABLE: ("SetImmutablePrototype",),
+            ns.SET_PROTO: ("SetImmutablePrototype",),
+            ns.GET_PROTO: ("NullLiteral",),
+            ns.HAS: ("a Symbol", "Exports", "OrdinaryHasProperty"),
+            ns.DELETE: ("OrdinaryDelete", "Exports"),
+            ns.KEYS: ("OrdinaryOwnPropertyKeys", "symbolKeys", "ListConcatExpression"),
+            ns.READ: ("OrdinaryGet", "Receiver", "ResolveExport", "Resolved Binding Record", "AssertStep",
+                      "namespace", "GetModuleNamespace", "Environment", "ReferenceError", "GetBindingValue"),
+            ns.OWN: ("OrdinaryGetOwnProperty", "Exports", "PropertyDescriptor", "Writable", "Enumerable", "Configurable"),
+            ns.DEFINE: ("OrdinaryDefineOwnProperty", "GetOwnProperty", "Configurable", "Enumerable",
+                        "IsAccessorDescriptor", "Writable", "SameValue", "current"),
+        }
+        for r in self.rules:
+            if r.clause not in ns.ACCESS:
+                continue
+            raw = json.dumps(tree.pattern(r.clause), default=lambda choice: choice.cases[0][0])
+            body = json.loads(raw)
+            sites = []
+            checked = scan(body, sites=sites)
+            compare_calls(r, sites)
+            audit(r, checked, {c.name: c.argc for c in checked.named})
+            evidence = tree.witness(r, body, checked.prose)
+            self.assertIn("theorem ", evidence)
+            for old in edits.get(r.clause, ("ReturnStep",)):
+                self.assertIn(old, raw)
+                with self.subTest(method=r.name, changed=old), self.assertRaises(ValueError):
+                    tree.witness(r, json.loads(raw.replace(old, "wrong", 1)), checked.prose)
+            with self.assertRaises(ValueError):
+                tree.witness(r, body, ["extra"])
+
+    def test_namespace_internal_receivers(self):
+        ns = namespace_schema
+        methods = {r.clause: r for r in self.rules if r.clause in ns.ACCESS}
+
+        def param(name, ty):
+            return {"Param": {"name": name, "kind": {"Normal": {}}, "ty": ty}}
+
+        def entry(c, receiver, ty):
+            r = methods[c]
+            args = [param("V", "an Object or *null*")] if c in (ns.SET_IMMUTABLE, ns.SET_PROTO) else []
+            head = {"InternalMethodHead": {"methodName": r.name.split("[[")[1][:-2],
+                                           "receiver": param(receiver, ty), "params": args,
+                                           "retTy": r.header.split("): ")[1]}}
+            return (r.name, {"head": head})
+
+        kind = "a Module Namespace Exotic Object"
+        for c in (ns.EXTENSIBLE, ns.GET_PROTO, ns.PREVENT):
+            r = methods[c]
+            self.assertEqual(signature(entry(c, "this", kind)[1]["head"], "", ns.NAMESPACE), r.header)
+            with self.assertRaises(ValueError):
+                signature(entry(c, "O", kind)[1]["head"], "", ns.NAMESPACE)
+        one = entry(ns.SET_PROTO, "O", kind)
+        two = entry(ns.SET_IMMUTABLE, "O", "an Immutable Prototype Exotic Object")
+        for c, expected in ((ns.SET_PROTO, one), (ns.SET_IMMUTABLE, two)):
+            r = methods[c]
+            self.assertEqual(receiver_tree.matches(r, [one, two]), [expected])
+            self.assertEqual(signature(expected[1]["head"], r.receiver, ns.RECEIVERS[c]), r.header)
+            with self.assertRaises(ValueError):
+                signature(expected[1]["head"], "", ns.RECEIVERS[c])
 
     def test_namespace_operations(self):
         get = self.named["GetModuleNamespace"]
@@ -8371,8 +8528,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 717, "steps": 3189, "tests": 925, "assertions": 158, "calls": 1272,
-            "propagate": 495, "normal": 94, "captured": 20, "saved": 17, "refinements": 128, "from_assertions": 11, "suppressed": 7,
+            "rules": 730, "steps": 3238, "tests": 945, "assertions": 160, "calls": 1289,
+            "propagate": 500, "normal": 99, "captured": 20, "saved": 17, "refinements": 128, "from_assertions": 11, "suppressed": 7,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -8439,7 +8596,7 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 72)
+        self.assertEqual(len(data["interfaces"]), 74)
         self.assertIn("BindingClassDeclarationEvaluation", data["interfaces"])
         cls = self.interfaces["BindingClassDeclarationEvaluation"]
         self.assertEqual((cls.kind, cls.receiver, cls.inputs, cls.result, cls.completion),
@@ -15991,6 +16148,43 @@ class Check(unittest.TestCase):
         probe.write_text(raw)
         checked = self.check(probe.name)
         self.assertEqual(checked.returncode, 0, checked.stdout)
+
+    def test_namespace_methods_require_actual_lookups_and_attributes(self):
+        for old, wrong, law in (
+            ("let old <- get(id);", "let old <- get(0);", "module_prototype"),
+            ("same_value(Module::prototype_value(old))", "same_value(Module::prototype_value(proto))", "module_prototype"),
+            ("Module::namespace_prototype → Option<ℕ> { None }",
+             "Module::namespace_prototype → Option<ℕ> { Some(0) }", "module_prototype"),
+            ("namespace_extensible → Bool { false }", "namespace_extensible → Bool { true }", "module_prototype"),
+            ("namespace_prevent_extensions → Bool { true }", "namespace_prevent_extensions → Bool { false }",
+             "module_prototype"),
+            ("receiver: Value) → Bool { false }", "receiver: Value) → Bool { true }", "module_prototype"),
+            ("SymbolKey(sym) => v.symbol_own(sym).is_some()", "SymbolKey(_) => false", "module_symbols"),
+            ("SymbolKey(sym) => ! v.symbol_own(sym).is_some()", "SymbolKey(_) => true", "module_symbols"),
+            ("SymbolKey(v.tag_symbol)", "SymbolKey(0)", "module_symbols"),
+            ("v.obj.exports.map(λ k => StringKey(k)) ++ symbols", "symbols", "module_symbols"),
+            ("Object(i), t", "Object(i), h", "module_target_reads"),
+            ("get_module_namespace(net, target, h)", "get_module_namespace(net, 0, h)", "module_target_reads"),
+            ("None => AccessThrow(ReferenceError, h)", "None => AccessOk(Undefined, h)", "module_target_reads"),
+            ("env, key, true", "env, key, false", "module_target_reads"),
+            ("AccessThrow(error, h)", "AccessOk(Undefined, h)", "module_target_reads"),
+            ("AccessOk(v.symbol_value(sym), h)", "AccessOk(receiver, h)", "module_symbols"),
+            ("AccessOk(Undefined, h)", "AccessOk(Null, h)", "module_access_laws"),
+            ("Query::mk(v.obj.owner, x)", "Query::mk(v.id, x)", "module_access_laws"),
+            ("AccessOk(v.symbol_own(sym), h)", "AccessOk(None, h)", "module_symbols"),
+            ("DataProperty(value, true, true, false)", "DataProperty(value, false, true, false)", "module_access_laws"),
+            ("! d.enumerable.unwrap_or(false)", "d.enumerable.unwrap_or(false)", "module_edit"),
+            ("d.is_accessor()", "d.is_data()", "module_edit"),
+            ("! d.writable().unwrap_or(false)", "d.writable().unwrap_or(false)", "module_edit"),
+            ("value.same_value(old)", "value.same_value(value)", "module_edit"),
+            ("v.symbol_define(sym, d)", "false", "module_symbols"),
+            ("map(Module::namespace_edit(d))", "map(λ _ => false)", "module_access_laws"),
+        ):
+            with self.subTest(change=old):
+                self.reject_mutation(MODULE_ACCESS, old, wrong, law + ".hthr")
+        for name in ("module_symbols", "module_live_exports"):
+            result = self.check(name + ".hthr")
+            self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_namespace_proofs_require_cache_and_exact_names(self):
         for old, wrong, law in (

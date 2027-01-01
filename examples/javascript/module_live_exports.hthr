@@ -1,0 +1,149 @@
+// One namespace object, one resolved export, two observations. A
+// successful PutValue on the exporting binding changes both the
+// next ordinary import read and the namespace's reported descriptor.
+import self::module_update;
+import self::module_access_total;
+import self::module_edit;
+import self::module_prototype;
+
+namespace Module {
+    theorem namespace_cell<S, A>(
+        net: Network, v: NamespaceRef,
+        exact: Listed(net, v),
+        key: JSString, m: ℕ, name: JSString, after: List<Query>,
+        found: lookup_name(net, v.obj.owner, key) = ResolvedExport(Success(Resolved::mk(m, DirectName(name))), after),
+        h: NamespaceHeap, receiver: Value, g: Links, s: Store<S, A>, env: DeclarativeEnvironment, cell: LocalBinding,
+        owner: s.records(g.handle(m)) = Some(env),
+        plain: g.names(g.handle(m), name) = None,
+        hit: env.entries(name) = Some(cell),
+    ): v.get(net, table(g, s), h, StringKey(key), receiver) = inspect_cell(cell.value, h) {
+        let module := record(g, s, g.handle(m), env);
+        have there: table(g, s, m) = Some(module) := by rw(table, owner);
+        current_cell(net, v, exact, key, m, name, after, found, table(g, s), h, receiver, module, cell, there, plain, hit)
+    }
+
+    theorem temporal_dead_zone<S, A>(
+        net: Network, v: NamespaceRef,
+        exact: Listed(net, v),
+        key: JSString, m: ℕ, name: JSString, after: List<Query>,
+        found: lookup_name(net, v.obj.owner, key) = ResolvedExport(Success(Resolved::mk(m, DirectName(name))), after),
+        h: NamespaceHeap, receiver: Value, g: Links, s: Store<S, A>, env: DeclarativeEnvironment, mode: BindingMode,
+        owner: s.records(g.handle(m)) = Some(env),
+        plain: g.names(g.handle(m), name) = None,
+        hit: env.entries(name) = Some(LocalBinding::mk(mode, None)),
+        change: PropertyDescriptor,
+    ):
+        let k := StringKey(key);
+        let envs := table(g, s);
+        v.has(k) = true
+            ∧ v.delete(k) = false
+            ∧ k ∈ v.keys()
+            ∧ v.get(net, envs, h, k, receiver) = AccessThrow(ReferenceError, h)
+            ∧ v.own(net, envs, h, k) = AccessThrow(ReferenceError, h)
+            ∧ v.define(net, envs, h, k, change) = AccessThrow(ReferenceError, h)
+    {
+        have visible: Visible(net, v.obj.owner, key) := ⟨_, after, found⟩;
+        have yes := member_iff(net, v, exact, key).mpr(visible);
+        have no: v.delete(StringKey(key)) = false := { rw(cannot_delete, yes); Refl() };
+        have read := namespace_cell(net, v, exact, key, m, name, after, found, h, receiver, g, s, env,
+            LocalBinding::mk(mode, None), owner, plain, hit);
+        ⟨yes, no, keys_visible(net, v, exact, key).mpr(visible), read,
+            throws_first(net, v, key, exact(key).mpr(visible), table(g, s), h, receiver, change, ReferenceError, h, read)⟩
+    }
+
+    fn ReportsValue<S, A>(
+        net: Network,
+        v: NamespaceRef,
+        h: NamespaceHeap,
+        key: JSString,
+        receiver: Value,
+        g: Links,
+        s: Store<S, A>,
+        x: Value,
+    ) → Sort {
+        let k := StringKey(key);
+        v.get(net, table(g, s), h, k, receiver) = AccessOk(x, h)
+            ∧ v.own(net, table(g, s), h, k) = AccessOk(Some(DataProperty(x, true, true, false)), h)
+            ∧ ∀ y: Value, v.define(net, table(g, s), h, k, value_edit(y)) = AccessOk(true, h) ↔ y = x
+    }
+
+    theorem reports_current<S, A>(
+        net: Network, v: NamespaceRef,
+        exact: Listed(net, v),
+        key: JSString, m: ℕ, name: JSString, after: List<Query>,
+        found: lookup_name(net, v.obj.owner, key) = ResolvedExport(Success(Resolved::mk(m, DirectName(name))), after),
+        h: NamespaceHeap, receiver: Value, g: Links, s: Store<S, A>, env: DeclarativeEnvironment, mode: BindingMode,
+        x: Value,
+        owner: s.records(g.handle(m)) = Some(env),
+        plain: g.names(g.handle(m), name) = None,
+        hit: env.entries(name) = Some(LocalBinding::mk(mode, Some(x))),
+    ): ReportsValue(net, v, h, key, receiver, g, s, x) {
+        have read := namespace_cell(net, v, exact, key, m, name, after, found, h, receiver, g, s, env,
+            LocalBinding::mk(mode, Some(x)), owner, plain, hit);
+        have seen := exact(key).mpr(⟨_, after, found⟩);
+        have own := observes(net, v, key, seen, table(g, s), h, receiver, value_edit(x), x, h, read).left;
+        ⟨read, own, λ y => {
+            rw(observes(net, v, key, seen, table(g, s), h, receiver, value_edit(y), x, h, read).right);
+            ⟨λ eq => value_only(x, y).mp(by ground(eq)), λ same => by rw(value_only(x, y).mpr(same))⟩
+        }⟩
+    }
+
+    theorem live_namespace<S, A>(
+        net: Network, v: NamespaceRef,
+        exact: Listed(net, v),
+        key: JSString, m: ℕ, name: JSString, after: List<Query>,
+        found: lookup_name(net, v.obj.owner, key) = ResolvedExport(Success(Resolved::mk(m, DirectName(name))), after),
+        h: NamespaceHeap, receiver: Value, g: Links, d: Statement::Live<S, A>, s: Store<S, A>,
+        env: DeclarativeEnvironment, old, new: Value,
+        owner: s.records(g.handle(m)) = Some(env),
+        plain: g.names(g.handle(m), name) = None,
+        hit: env.entries(name) = Some(LocalBinding::mk(Mutable(false), Some(old))),
+    ):
+        let next := env.replace_entry(name, Some(LocalBinding::mk(Mutable(false), Some(new))));
+        let t := Statement::replace_record(g.handle(m), next, s);
+        ReportsValue(net, v, h, key, receiver, g, s, old)
+            ∧ namespace_set(StringKey(key), new, receiver) = false
+            ∧ d.ops.put_value(reference(g, d, g.handle(m), name), new).run(s) = (Ok(()), t)
+            ∧ ReportsValue(net, v, h, key, receiver, g, t, new)
+    {
+        let next := env.replace_entry(name, Some(LocalBinding::mk(Mutable(false), Some(new))));
+        let t := Statement::replace_record(g.handle(m), next, s);
+        ⟨reports_current(net, v, exact, key, m, name, after, found, h, receiver, g, s, env, Mutable(false), old,
+            owner, plain, hit), no_writes(StringKey(key), new, receiver).right.right,
+            write_original(g, d, s, g.handle(m), name, env, old, new, owner, plain, hit),
+            reports_current(net, v, exact, key, m, name, after, found, h, receiver, g, t, next, Mutable(false), new,
+                Statement::stored_record(g.handle(m), next, s), plain, env.stored(name, _))⟩
+    }
+
+    theorem same_binding<S, A>(
+        net: Network, v: NamespaceRef,
+        exact: Listed(net, v),
+        key: JSString, m: ℕ, name: JSString, after: List<Query>,
+        found: lookup_name(net, v.obj.owner, key) = ResolvedExport(Success(Resolved::mk(m, DirectName(name))), after),
+        h: NamespaceHeap, receiver: Value, g: Links, d: Statement::Live<S, A>, s: Store<S, A>,
+        env: DeclarativeEnvironment, old, new: Value,
+        owner: s.records(g.handle(m)) = Some(env),
+        plain: g.names(g.handle(m), name) = None,
+        hit: env.entries(name) = Some(LocalBinding::mk(Mutable(false), Some(old))),
+        id: ℕ, alias: JSString,
+        imported: Imported(g, s, id, alias, m, name),
+        apart: id ≠ g.handle(m),
+    ):
+        let next := env.replace_entry(name, Some(LocalBinding::mk(Mutable(false), Some(new))));
+        let t := Statement::replace_record(g.handle(m), next, s);
+        let ref := reference(g, d, id, alias);
+        d.ops.get_value(ref).run(s) = (Ok(result(g, d, id, alias, old)), s)
+            ∧ ReportsValue(net, v, h, key, receiver, g, s, old)
+            ∧ d.ops.put_value(ref, new).run(s) = d.ops.error(TypeError).run(s)
+            ∧ namespace_set(StringKey(key), new, receiver) = false
+            ∧ d.ops.put_value(reference(g, d, g.handle(m), name), new).run(s) = (Ok(()), t)
+            ∧ d.ops.get_value(ref).run(t) = (Ok(result(g, d, id, alias, new)), t)
+            ∧ ReportsValue(net, v, h, key, receiver, g, t, new)
+    {
+        have ⟨first, denied, _, last⟩ := live_import(g, d, s, id, alias, m, name, env, old, new, imported, apart,
+            owner, plain, hit);
+        have ⟨before, no, write, later⟩ := live_namespace(net, v, exact, key, m, name, after, found, h, receiver,
+            g, d, s, env, old, new, owner, plain, hit);
+        ⟨first, before, denied, no, write, last, later⟩
+    }
+}

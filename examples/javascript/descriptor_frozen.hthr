@@ -1,0 +1,87 @@
+// A descriptor that reaches the installation step on a frozen data
+// property merely reinstalls that same property. An ordinary store can
+// therefore answer the request without changing any state.
+import self::property_store;
+
+namespace PropertyDescriptor {
+    priv theorem passed(
+        b, answer: Bool, rest: Option<Bool>,
+        next: (if b { Some(answer) } else { rest }) = None,
+    ): b = false ∧ rest = None {
+        match b generalizing (next) {
+            true => by ground(next),
+            false => ⟨Refl(), next⟩,
+        }
+    }
+
+    priv theorem off(
+        flag: Option<Bool>,
+        check: (flag.is_some() && flag.unwrap_or(false)) = false,
+    ): flag.unwrap_or(false) = false {
+        match flag generalizing (check) {
+            None => Refl(),
+            Some(_) => check,
+        }
+    }
+
+    priv theorem same_enum(
+        flag: Option<Bool>, e: Bool,
+        check: (flag.is_some() && ! (flag.unwrap_or(false) == e)) = false,
+    ): flag.unwrap_or(e) = e {
+        match flag generalizing (check) {
+            None => Refl(),
+            Some(b) => match b generalizing (check) {
+                _ => match e generalizing (check) {
+                    _ => by ground(check),
+                },
+            },
+        }
+    }
+
+    priv theorem same_data(
+        d: PropertyDescriptor, x: Value,
+        kind: (! d.is_generic() && ! (d.is_accessor() == false)) = false,
+        value: d.value().map(λ v => v.same_value(x)) = None,
+    ): d.is_accessor() = false ∧ d.value().unwrap_or(x) = x {
+        match d generalizing (kind, value) {
+            PropertyDescriptor::mk(f, _, _) => match f generalizing (kind, value) {
+                ValueField(_, _) => by ground(value),
+                GetterField(_, _) => by ground(kind),
+                SetterField(_) => by ground(kind),
+                _ => ⟨Refl(), Refl()⟩,
+            },
+        }
+    }
+
+    theorem frozen_amend(
+        d: PropertyDescriptor, x: Value, e: Bool,
+        next: d.early_return(DataProperty(x, false, e, false)) = None,
+    ): d.amend(DataProperty(x, false, e, false)) = DataProperty(x, false, e, false) {
+        rw(PropertyDescriptor::early_return) in next;
+        have empty := passed(_, true, _, next);
+        have conf := passed(_, false, _, empty.right);
+        have en := passed(_, false, _, conf.right);
+        have kind := passed(_, false, _, en.right);
+        have write := passed(_, false, _, kind.right);
+        have data := same_data(d, x, kind.left, write.right);
+        rw(PropertyDescriptor::amend, data.left, data.right, off(d.writable(), write.left),
+            off(d.configurable, conf.left), same_enum(d.enumerable, e, en.left));
+        Refl()
+    }
+}
+
+namespace PropertyStore {
+    theorem frozen<S>(
+        store: PropertyStore<S>, id: ℕ, k: PropertyKey, d: PropertyDescriptor, s: S, x: Value, e: Bool,
+        present: store.slots.lookup(id, k, s) = Some(DataProperty(x, false, e, false)),
+        stable: store.put(id, k, DataProperty(x, false, e, false), s) = s,
+    ): store.define(id, k, d, s).snd = s {
+        rw(define, present, PropertyDescriptor::validate);
+        match h: d.early_return(DataProperty(x, false, e, false)) {
+            None => { rw(d.frozen_amend(x, e, h)); stable },
+            Some(b) => match b {
+                _ => Refl(),
+            },
+        }
+    }
+}

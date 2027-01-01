@@ -101,6 +101,7 @@ import resolve_model
 import module_names_model
 import namespace_schema
 import namespace_model
+import namespace_access
 import parse_module_model
 import block_model
 import arguments_model
@@ -120,7 +121,7 @@ import closure_model
 import closure_schema
 import promotion_model
 from source import ARGUMENT_METHODS, ARGUMENT_OBJECTS, BUILTINS, CLOSURES, PROMOTION, PROMOTE, IS_CTOR
-from source import MODULE_OBJECT, MODULE_NAMES, MODULE_PARSE, MODULE_RESOLUTION, MODULE_REQUESTS, MODULE_BINDINGS, MODULE_HEADERS, DECLARATIVE, DECLARATIVE_HEADERS, BLOCK_CODE, BLOCK_INIT
+from source import MODULE_ACCESS, MODULE_OBJECT, MODULE_NAMES, MODULE_PARSE, MODULE_RESOLUTION, MODULE_REQUESTS, MODULE_BINDINGS, MODULE_HEADERS, DECLARATIVE, DECLARATIVE_HEADERS, BLOCK_CODE, BLOCK_INIT
 from conversions import conversion
 from extensibility import extensibility
 from instances import instance_operation
@@ -626,6 +627,8 @@ def emit(algorithm):
             return declarative.emit(algorithm), None
         if algorithm.clause in MODULE_HEADERS:
             return module_model.emit(algorithm), None
+        if algorithm.clause in namespace_schema.ACCESS:
+            return namespace_access.emit(algorithm), None
         if algorithm.clause in namespace_schema.HEADERS:
             return namespace_model.emit(algorithm), None
         if algorithm.clause == module_schema.PARSE:
@@ -807,6 +810,8 @@ def destination(algorithm):
         return MODULE_BINDINGS
     if algorithm.clause in module_schema.REQUESTS:
         return MODULE_REQUESTS
+    if algorithm.clause in namespace_schema.ACCESS:
+        return MODULE_ACCESS
     if algorithm.clause in namespace_schema.HEADERS:
         return MODULE_OBJECT
     if algorithm.clause == module_schema.PARSE:
@@ -831,6 +836,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (DECLARATIVE, "declarative_inputs"), (MODULE_BINDINGS, "module_record_inputs"),
               (MODULE_REQUESTS, "values"), (MODULE_RESOLUTION, "module_graph"), (MODULE_PARSE, "module_syntax"),
               (MODULE_NAMES, "module_name_inputs"), (MODULE_OBJECT, "module_object_inputs"),
+              (MODULE_ACCESS, "module_access_inputs"),
               (BLOCK_CODE, "block_inputs"),
               (BINDINGS, "algorithms"), (BINDING_ACCESS, "binding_access_inputs"),
               (CONVERSIONS, "coercion"), (NUMBER_OPERATIONS, "number_data"),

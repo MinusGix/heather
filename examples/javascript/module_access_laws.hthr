@@ -1,0 +1,194 @@
+// The same immutable list backs [[HasProperty]], [[Delete]], and
+// [[OwnPropertyKeys]]. Reading a string resolves it afresh.
+import self::module_access;
+import self::module_cache;
+
+namespace Module {
+    fn Listed(net: Network, v: NamespaceRef) → Sort {
+        ExactNames(net, v.obj.owner, v.obj.exports)
+    }
+
+    fn Tagged(net: Network, h: NamespaceHeap, id: ℕ, v: NamespaceRef, label: Value) → Sort {
+        h.cache(id) = Some(v.id)
+            ∧ h.objects(v.id) = Some(v.obj)
+            ∧ v.obj.owner = id
+            ∧ Listed(net, v)
+            ∧ SortedBy(JSString::sort_key, v.obj.exports)
+            ∧ v.tag_value = label
+    }
+
+    fn Attached(net: Network, h: NamespaceHeap, id: ℕ, v: NamespaceRef) → Sort {
+        Tagged(net, h, id, v, Str(JSString::ascii("Module")))
+    }
+
+    priv theorem tagged(
+        net: Network, h: NamespaceHeap, id, i, tag: ℕ, obj: NamespaceObject, label: Value,
+        hit: h.cache(id) = Some(i),
+        slot: h.objects(i) = Some(obj),
+        owner: obj.owner = id,
+        exact: ExactNames(net, id, obj.exports),
+        order: SortedBy(JSString::sort_key, obj.exports),
+        frozen: obj.tag = DataProperty(label, false, false, false),
+    ): ∃ v: NamespaceRef, v.id = i ∧ v.tag_symbol = tag ∧ Tagged(net, h, id, v, label) {
+        rw(-owner) in exact;
+        ⟨NamespaceRef::mk(i, obj, tag, label, frozen), Refl(), Refl(), hit, slot, owner, exact, order, Refl()⟩
+    }
+
+    theorem attached(
+        net: Network, h: NamespaceHeap, id, i, tag: ℕ,
+        good: SoundCache(net, h),
+        hit: h.cache(id) = Some(i),
+    ): ∃ v: NamespaceRef, v.id = i ∧ v.tag_symbol = tag ∧ Attached(net, h, id, v) {
+        have ⟨_, obj, slot, ok, _⟩ := good.left(id, i, hit);
+        tagged(net, h, id, i, tag, obj, Str(JSString::ascii("Module")), hit, slot, ok.left, ok.right.left,
+            ok.right.right.left, ok.right.right.right)
+    }
+
+    theorem keys_last(v: NamespaceRef): v.keys() = v.obj.exports.map(λ k => StringKey(k)) ++ [SymbolKey(v.tag_symbol)] {
+        Refl()
+    }
+
+    priv theorem string_member(names: List<JSString>, tag: ℕ, key: JSString):
+        StringKey(key) ∈ (names.map(λ k => StringKey(k)) ++ [SymbolKey(tag)]) ↔ key ∈ names
+    {
+        ⟨
+            λ m => match Mem::append.mp(m) {
+                Inl(row) => {
+                    have ⟨x, inside, same⟩ := Mem::map.mp(row);
+                    have eq: x = key := cong_fn(
+                        λ (k: PropertyKey) => match k {
+                            StringKey(name) => name,
+                            SymbolKey(_) => x,
+                        },
+                        same,
+                    );
+                    mem_move(eq, inside)
+                },
+                Inr(one) => match one {
+                    Inl(eq) => false_elim(impossible_ft(cong_fn(PropertyKey::symbol, eq))),
+                    Inr(empty) => false_elim(empty),
+                },
+            },
+            λ hit => Mem::left(Mem::map.mpr(⟨key, hit, Refl()⟩)),
+        ⟩
+    }
+
+    theorem keys_visible(
+        net: Network, v: NamespaceRef,
+        ok: Listed(net, v),
+        key: JSString,
+    ): StringKey(key) ∈ v.keys() ↔ Visible(net, v.obj.owner, key) {
+        have check := string_member(v.obj.exports, v.tag_symbol, key);
+        rw(keys_last);
+        ⟨λ m => ok(key).mp(check.mp(m)), λ yes => check.mpr(ok(key).mpr(yes))⟩
+    }
+
+    theorem member_iff(
+        net: Network, v: NamespaceRef,
+        ok: Listed(net, v),
+        key: JSString,
+    ): v.has(StringKey(key)) = true ↔ Visible(net, v.obj.owner, key) {
+        have check := among(key, v.obj.exports);
+        rw(NamespaceRef::has);
+        match v.obj.exports.any(λ k => k == key) generalizing (check) {
+            _ => ⟨λ found => ok(key).mp(check.mp(found)), λ visible => check.mpr(ok(key).mpr(visible))⟩,
+        }
+    }
+
+    theorem cannot_delete(v: NamespaceRef, key: PropertyKey): v.delete(key) = (! v.has(key)) {
+        match key {
+            StringKey(k) => {
+                rw(NamespaceRef::delete, NamespaceRef::has);
+                match v.obj.exports.any(λ x => x == k) {
+                    _ => Refl(),
+                }
+            },
+            SymbolKey(_) => Refl(),
+        }
+    }
+
+    theorem invisible<A>(
+        net: Network, v: NamespaceRef,
+        ok: Listed(net, v),
+        key: JSString,
+        absent: ¬Visible(net, v.obj.owner, key),
+        envs: Table<A>, h: NamespaceHeap, receiver: Value, d: PropertyDescriptor,
+    ):
+        v.has(StringKey(key)) = false
+            ∧ v.delete(StringKey(key)) = true
+            ∧ v.get(net, envs, h, StringKey(key), receiver) = AccessOk(Undefined, h)
+            ∧ v.own(net, envs, h, StringKey(key)) = AccessOk(None, h)
+            ∧ v.define(net, envs, h, StringKey(key), d) = AccessOk(false, h)
+    {
+        have miss := Bool::eq_false_of_not_true(λ yes => absent(ok(key).mp(among(key, v.obj.exports).mp(yes))));
+        rw(NamespaceRef::define, NamespaceRef::own, NamespaceRef::get, NamespaceRef::has, NamespaceRef::delete, miss);
+        ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩
+    }
+
+    theorem reads<A>(
+        net: Network, v: NamespaceRef,
+        ok: Listed(net, v),
+        key: JSString, binding: Resolved, after: List<Query>,
+        found: lookup_name(net, v.obj.owner, key) = ResolvedExport(Success(binding), after),
+        envs: Table<A>, h: NamespaceHeap, receiver: Value,
+    ): v.get(net, envs, h, StringKey(key), receiver) = namespace_binding(net, envs, h, binding) {
+        have hit := among(key, v.obj.exports).mpr(ok(key).mpr(⟨binding, after, found⟩));
+        rw(lookup_name) in found;
+        rw(NamespaceRef::get, hit, found);
+        Refl()
+    }
+
+    // The receiver is ignored, even when [[Get]] recursively
+    // instantiates a namespace or observes a temporal dead zone.
+    theorem same_receiver<A>(
+        net: Network, v: NamespaceRef, key: PropertyKey, envs: Table<A>, h: NamespaceHeap, x, y: Value,
+    ): v.get(net, envs, h, key, x) = v.get(net, envs, h, key, y) {
+        match key {
+            _ => Refl(),
+        }
+    }
+
+    theorem inspections<A>(
+        net: Network, v: NamespaceRef, key: JSString,
+        hit: key ∈ v.obj.exports,
+        envs: Table<A>, h: NamespaceHeap, receiver: Value, d: PropertyDescriptor,
+    ):
+        let get := v.get(net, envs, h, StringKey(key), receiver);
+        let own := get.map(λ value => Some(DataProperty(value, true, true, false)));
+        v.own(net, envs, h, StringKey(key)) = own
+            ∧ v.define(net, envs, h, StringKey(key), d) = own.map(namespace_edit(d))
+    {
+        rw(NamespaceRef::define, NamespaceRef::own, among(key, v.obj.exports).mpr(hit),
+            same_receiver(net, v, StringKey(key), envs, h, Object(v.id), receiver));
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem observes<A>(
+        net: Network, v: NamespaceRef, key: JSString,
+        hit: key ∈ v.obj.exports,
+        envs: Table<A>, h: NamespaceHeap, receiver: Value, d: PropertyDescriptor, x: Value, t: NamespaceHeap,
+        read: v.get(net, envs, h, StringKey(key), receiver) = AccessOk(x, t),
+    ):
+        let descriptor := Some(DataProperty(x, true, true, false));
+        v.own(net, envs, h, StringKey(key)) = AccessOk(descriptor, t)
+            ∧ v.define(net, envs, h, StringKey(key), d) = AccessOk(namespace_edit(d, descriptor), t)
+    {
+        have eq := inspections(net, v, key, hit, envs, h, receiver, d);
+        rw(read) in eq;
+        eq
+    }
+
+    theorem throws_first<A>(
+        net: Network, v: NamespaceRef, key: JSString,
+        hit: key ∈ v.obj.exports,
+        envs: Table<A>, h: NamespaceHeap, receiver: Value, d: PropertyDescriptor, e: Allocation, t: NamespaceHeap,
+        read: v.get(net, envs, h, StringKey(key), receiver) = AccessThrow(e, t),
+    ):
+        v.own(net, envs, h, StringKey(key)) = AccessThrow(e, t)
+            ∧ v.define(net, envs, h, StringKey(key), d) = AccessThrow(e, t)
+    {
+        have eq := inspections(net, v, key, hit, envs, h, receiver, d);
+        rw(read) in eq;
+        eq
+    }
+}

@@ -43,14 +43,14 @@ namespace Module {
         Perm::nodup(xs, xs.sort_by(JSString::sort_key), List::perm_sort_by(xs, JSString::sort_key), unique)
     }
 
-    fn installed(h: NamespaceHeap, id: ℕ, obj: NamespaceObject) → NamespaceHeap {
+    fn installed_namespace(h: NamespaceHeap, id: ℕ, obj: NamespaceObject) → NamespaceHeap {
         NamespaceHeap::mk(Succ(h.next),
             λ m => if m == id { Some(h.next) } else { h.cache(m) },
             λ i => if i == h.next { Some(obj) } else { h.objects(i) })
     }
 
     theorem create_empty(h: NamespaceHeap, id: ℕ, names: List<JSString>, empty: h.cache(id) = None):
-        module_namespace_create(id, names, h) = Ok((h.next, installed(h, id, namespace_object(id, names))))
+        module_namespace_create(id, names, h) = Ok((h.next, installed_namespace(h, id, namespace_object(id, names))))
     {
         rw(module_namespace_create, empty);
         Refl()
@@ -64,31 +64,33 @@ namespace Module {
         Refl()
     }
 
-    theorem new_cache(h: NamespaceHeap, id: ℕ, obj: NamespaceObject): installed(h, id, obj).cache(id) = Some(h.next) {
-        rw(installed, Reflects::eq_true(_, same_reflects(id, id), Refl()));
+    theorem new_cache(h: NamespaceHeap, id: ℕ, obj: NamespaceObject):
+        installed_namespace(h, id, obj).cache(id) = Some(h.next)
+    {
+        rw(installed_namespace, Reflects::eq_true(_, same_reflects(id, id), Refl()));
         Refl()
     }
 
     theorem new_object(h: NamespaceHeap, id: ℕ, obj: NamespaceObject):
-        installed(h, id, obj).objects(h.next) = Some(obj)
+        installed_namespace(h, id, obj).objects(h.next) = Some(obj)
     {
-        rw(installed, Reflects::eq_true(_, same_reflects(h.next, h.next), Refl()));
+        rw(installed_namespace, Reflects::eq_true(_, same_reflects(h.next, h.next), Refl()));
         Refl()
     }
 
     theorem other_cache(
         h: NamespaceHeap, id: ℕ, obj: NamespaceObject, m: ℕ,
         other: m ≠ id,
-    ): installed(h, id, obj).cache(m) = h.cache(m) {
-        rw(installed, Reflects::eq_false(_, same_reflects(m, id), other));
+    ): installed_namespace(h, id, obj).cache(m) = h.cache(m) {
+        rw(installed_namespace, Reflects::eq_false(_, same_reflects(m, id), other));
         Refl()
     }
 
     theorem other_object(
         h: NamespaceHeap, id: ℕ, obj: NamespaceObject, i: ℕ,
         other: i ≠ h.next,
-    ): installed(h, id, obj).objects(i) = h.objects(i) {
-        rw(installed, Reflects::eq_false(_, same_reflects(i, h.next), other));
+    ): installed_namespace(h, id, obj).objects(i) = h.objects(i) {
+        rw(installed_namespace, Reflects::eq_false(_, same_reflects(i, h.next), other));
         Refl()
     }
 }

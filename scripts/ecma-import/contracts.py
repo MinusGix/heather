@@ -10,6 +10,7 @@ import re
 
 import element_table
 import module_schema
+import namespace_schema
 import generator_schema
 import syntax_families
 import digit_schema
@@ -25,7 +26,7 @@ from call_sites import calls
 from source import MODULE_METHODS, DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "72fa4df52775a0dc4929d0a9d26d6d638994b6547e5f267a899b2ff03faf8269"
+PIN = "fd0ea3ef189ec449631551cfbae6d5e879eb2cc18760a8d34f1682f9149eb01d"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -57,7 +58,7 @@ def needed(algorithms):
         syntax.add(generator_schema.METHOD)
     # Even uncalled concrete methods must refine their abstract contracts.
     methods = {r.header.partition(" (")[0] for r in algorithms if r.clause in DECLARATIVE_METHODS or r.clause in MODULE_METHODS}
-    methods.update(r.header.partition(" (")[0] for r in algorithms if r.clause in module_schema.METHODS)
+    methods.update(r.header.partition(" (")[0] for r in algorithms if r.clause in module_schema.METHODS or r.clause in INTERNAL_RECEIVERS)
     return (named | targets | syntax | methods) - local
 
 
@@ -191,6 +192,7 @@ TYPES = {
     "a Number": "Number", "a Symbol": "Symbol", "a BigInt": "BigInt", "a Boolean": "Boolean",
     "a String": "String", "an Object": "Object", "a function object": "Function",
     "an arguments exotic object": "Arguments",
+    namespace_schema.FIXED: "ImmutableObject", "*null*": "Null",
     "a Proxy exotic object": "Proxy", "an ordinary object": "Object",
     "an Object, *null*, or *undefined*": "Object|Null|Undefined",
     "either a function object or *undefined*": "Function|Undefined",
@@ -346,7 +348,7 @@ def catalog(data, algorithms):
                 expected = result[method]
                 if (expected.kind != "method" or expected.receiver != "Object" or not specific.completion
                         or specific.inputs != expected.inputs or specific.required != expected.required
-                        or specific.result != expected.result):
+                        or not set(specific.result.split("|")) <= set(expected.result.split("|"))):
                     raise ValueError(f"{rule.name}: incompatible internal method declaration")
                 result[rule.name] = Contract("method", TYPES[INTERNAL_RECEIVERS[rule.clause]], specific.inputs,
                                              specific.required, specific.result, True, rule.clause)

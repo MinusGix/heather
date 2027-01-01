@@ -286,7 +286,7 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
             steps.append(step)
         entry = {"name": rule.name, "clause": rule.clause, "production": rule.production,
                  "header": rule.header, "generated": locations, "steps": steps}
-        if rule.receiver:
+        if rule.clause in RECEIVERS:
             entry.update(implements=rule.header.partition(" (")[0], receiver=RECEIVERS[rule.clause])
         if original.conversion:
             table = original.conversion

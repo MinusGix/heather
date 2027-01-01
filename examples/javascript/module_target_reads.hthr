@@ -1,0 +1,95 @@
+// Direct resolutions read one local cell. Namespace resolutions
+// share the cache, including through cycles and star re-exports.
+import self::module_targets;
+import self::module_direct;
+import self::module_access_laws;
+
+namespace Module {
+    theorem namespace_again<A>(
+        net: Network, v: NamespaceRef,
+        exact: Listed(net, v),
+        key: JSString, id: ℕ, after: List<Query>,
+        found: lookup_name(net, v.obj.owner, key) = ResolvedExport(Success(Resolved::mk(id, NamespaceName)), after),
+        envs: Table<A>, h: NamespaceHeap, receiver: Value, i: ℕ, t: NamespaceHeap,
+        target: get_module_namespace(net, id, h) = Ok((i, t)),
+    ): v.get(net, envs, h, StringKey(key), receiver) = AccessOk(Object(i), t) {
+        rw(reads(net, v, exact, key, Resolved::mk(id, NamespaceName), after, found, envs, h, receiver),
+            namespace_binding, target);
+        Refl()
+    }
+
+    theorem nested<A>(
+        net: Network, v: NamespaceRef,
+        exact: Listed(net, v),
+        key: JSString, id: ℕ, after: List<Query>,
+        found: lookup_name(net, v.obj.owner, key) = ResolvedExport(Success(Resolved::mk(id, NamespaceName)), after),
+        envs: Table<A>, h: NamespaceHeap, receiver: Value,
+        loaded: LoadedGraph(net.graph, net.ids),
+        here: v.obj.owner ∈ net.ids,
+        ready: CanGet(net, id),
+        good: SoundCache(net, h),
+    ):
+        ∃ i: ℕ, ∃ t: NamespaceHeap,
+        v.get(net, envs, h, StringKey(key), receiver) = AccessOk(Object(i), t)
+            ∧ SoundCache(net, t)
+            ∧ Preserves(h, t)
+            ∧ t.cache(id) = Some(i)
+            ∧ ∀ later: Table<A>, v.get(net, later, t, StringKey(key), receiver) = AccessOk(Object(i), t)
+    {
+        have known := target_loaded(net.graph, net.ids, loaded, Query::mk(v.obj.owner, key), here,
+            Resolved::mk(id, NamespaceName), after, found);
+        have ⟨i, t, get, hit, sound, kept⟩ := lookup_total(net, id, h, loaded, known, ready, good);
+        ⟨i, t, namespace_again(net, v, exact, key, id, after, found, envs, h, receiver, i, t, get), sound, kept, hit,
+            λ later => namespace_again(net, v, exact, key, id, after, found, later, t, receiver, i, t,
+                cached(net, id, i, t, ready, hit))⟩
+    }
+
+    theorem namespace_self<A>(
+        net: Network, v: NamespaceRef, key: JSString, id: ℕ, after: List<Query>,
+        found: lookup_name(net, v.obj.owner, key) = ResolvedExport(Success(Resolved::mk(id, NamespaceName)), after),
+        envs: Table<A>, h: NamespaceHeap, receiver: Value,
+        ready: CanGet(net, id),
+        own: Attached(net, h, id, v),
+    ): v.get(net, envs, h, StringKey(key), receiver) = AccessOk(Object(v.id), h) {
+        namespace_again(net, v, own.right.right.right.left, key, id, after, found, envs, h, receiver, v.id, h,
+            cached(net, id, v.id, h, ready, own.left))
+    }
+
+    theorem no_environment<A>(
+        net: Network, v: NamespaceRef,
+        exact: Listed(net, v),
+        key: JSString, id: ℕ, name: JSString, after: List<Query>,
+        found: lookup_name(net, v.obj.owner, key) = ResolvedExport(Success(Resolved::mk(id, DirectName(name))), after),
+        envs: Table<A>, h: NamespaceHeap, receiver: Value,
+        missing: envs(id) = None,
+    ): v.get(net, envs, h, StringKey(key), receiver) = AccessThrow(ReferenceError, h) {
+        rw(reads(net, v, exact, key, Resolved::mk(id, DirectName(name)), after, found, envs, h, receiver),
+            namespace_binding, missing);
+        Refl()
+    }
+
+    fn inspect_cell(value: Option<Value>, h: NamespaceHeap) → Access<Value> {
+        match value {
+            Some(x) => AccessOk(x, h),
+            None => AccessThrow(ReferenceError, h),
+        }
+    }
+
+    theorem current_cell<A>(
+        net: Network, v: NamespaceRef,
+        exact: Listed(net, v),
+        key: JSString, id: ℕ, name: JSString, after: List<Query>,
+        found: lookup_name(net, v.obj.owner, key) = ResolvedExport(Success(Resolved::mk(id, DirectName(name))), after),
+        envs: Table<A>, h: NamespaceHeap, receiver: Value, env: Environment<A>, cell: LocalBinding,
+        ready: envs(id) = Some(env),
+        plain: env.imports(name) = None,
+        local: env.local.entries(name) = Some(cell),
+    ): v.get(net, envs, h, StringKey(key), receiver) = inspect_cell(cell.value, h) {
+        rw(reads(net, v, exact, key, Resolved::mk(id, DirectName(name)), after, found, envs, h, receiver),
+            namespace_binding, ready, direct_read(envs, env, name, 1, cell, plain, local),
+            content, inspect_cell);
+        match cell.value {
+            _ => Refl(),
+        }
+    }
+}

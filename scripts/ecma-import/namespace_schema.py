@@ -64,3 +64,50 @@ def read(text, rows):
     if not match:
         raise ValueError("unexpected module namespace properties")
     return Layout(tuple(SLOTS[n][1] for n, _ in rows), match[1], match.groups()[1:])
+
+# Four constant methods omit the receiver's variable altogether.
+# Other internal methods must still give the receiver a fresh name.
+PREFIX = "sec-module-namespace-exotic-objects-"
+GET_PROTO = PREFIX + "getprototypeof"
+SET_PROTO = PREFIX + "setprototypeof-v"
+EXTENSIBLE = PREFIX + "isextensible"
+PREVENT = PREFIX + "preventextensions"
+OWN = PREFIX + "getownproperty-p"
+DEFINE = PREFIX + "defineownproperty-p-desc"
+HAS = PREFIX + "hasproperty-p"
+READ = PREFIX + "get-p-receiver"
+WRITE = PREFIX + "set-p-v-receiver"
+DELETE = PREFIX + "delete-p"
+KEYS = PREFIX + "ownpropertykeys"
+UNNAMED = {GET_PROTO, EXTENSIBLE, PREVENT, WRITE}
+IMMUTABLE = "sec-set-immutable-prototype"
+SET_IMMUTABLE = "sec-immutable-prototype-exotic-objects-setprototypeof-v"
+PROTOTYPE = "SetImmutablePrototype ( _O_: an Object, _V_: an Object or *null*, ): " \
+            "either a normal completion containing a Boolean or a throw completion"
+KEY = "_P_: a property key, "
+VALUE = "an ECMAScript language value"
+RECEIVER = f"_Receiver_: {VALUE}, "
+NORMAL = "a normal completion containing "
+BOOL = NORMAL + "a Boolean"
+MAY_THROW = f"either {BOOL} or a throw completion"
+DESCRIPTOR = f"either {NORMAL}either a Property Descriptor or *undefined*, or a throw completion"
+GET_VALUE = f"either {NORMAL}{VALUE} or a throw completion"
+SET_PARENT = "[[SetPrototypeOf]] ( _V_: an Object or *null*, ): "
+NAMESPACE = "a module namespace exotic object"
+FIXED = "an immutable prototype exotic object"
+INTERNAL = {
+    SET_IMMUTABLE: SET_PARENT + MAY_THROW,
+    GET_PROTO: "[[GetPrototypeOf]] ( ): " + NORMAL + "*null*",
+    SET_PROTO: SET_PARENT + BOOL,
+    EXTENSIBLE: "[[IsExtensible]] ( ): " + NORMAL + "*false*",
+    PREVENT: "[[PreventExtensions]] ( ): " + NORMAL + "*true*",
+    WRITE: f"[[Set]] ( {KEY}_V_: {VALUE}, {RECEIVER}): {NORMAL}*false*",
+    HAS: f"[[HasProperty]] ( {KEY}): {BOOL}",
+    DELETE: f"[[Delete]] ( {KEY}): {BOOL}",
+    KEYS: "[[OwnPropertyKeys]] ( ): " + NORMAL + "a List of property keys",
+    READ: f"[[Get]] ( {KEY}{RECEIVER}): {GET_VALUE}",
+    OWN: f"[[GetOwnProperty]] ( {KEY}): {DESCRIPTOR}",
+    DEFINE: f"[[DefineOwnProperty]] ( {KEY}_Desc_: a Property Descriptor, ): {MAY_THROW}",
+}
+RECEIVERS = {key: FIXED if key == SET_IMMUTABLE else NAMESPACE for key in INTERNAL}
+ACCESS = {IMMUTABLE: PROTOTYPE, **INTERNAL}

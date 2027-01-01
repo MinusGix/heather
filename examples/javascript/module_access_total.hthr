@@ -1,0 +1,132 @@
+// Valid inputs exclude every diagnostic of namespace access, even
+// before target environments and bindings have been initialized.
+import self::module_target_reads;
+
+namespace Module {
+    fn Settled<B>(net: Network, h: NamespaceHeap, r: Access<B>) → Sort {
+        r = AccessThrow(ReferenceError, h)
+            ∨ ∃ x: B, ∃ t: NamespaceHeap, r = AccessOk(x, t) ∧ SoundCache(net, t) ∧ Preserves(h, t)
+    }
+
+    theorem unchanged_heap<B>(
+        net: Network, h: NamespaceHeap,
+        good: SoundCache(net, h),
+        x: B,
+    ): Settled(net, h, AccessOk(x, h)) {
+        Inr(⟨x, h, Refl(), good, λ _ _ hit => hit, λ _ _ => Refl()⟩)
+    }
+
+    theorem settled_map<B, C>(
+        net: Network, h: NamespaceHeap, r: Access<B>,
+        done: Settled(net, h, r),
+        f: B → C,
+    ): Settled(net, h, r.map(f)) {
+        match done {
+            Inl(abrupt) => { rw(abrupt); Inl(Refl()) },
+            Inr(normal) => {
+                have ⟨x, t, get, sound, kept⟩ := normal;
+                rw(get);
+                Inr(⟨f(x), t, Refl(), sound, kept⟩)
+            },
+        }
+    }
+
+    theorem direct_total<A, S>(
+        net: Network, v: NamespaceRef,
+        exact: Listed(net, v),
+        key: JSString, id: ℕ, name: JSString, after: List<Query>,
+        found: lookup_name(net, v.obj.owner, key) = ResolvedExport(Success(Resolved::mk(id, DirectName(name))), after),
+        tables: S → Table<A>,
+        state: Realizes(net.graph, tables),
+        s: S, h: NamespaceHeap, receiver: Value,
+        good: SoundCache(net, h),
+    ): Settled(net, h, v.get(net, tables(s), h, StringKey(key), receiver)) {
+        match here: tables(s)(id) {
+            None => Inl(no_environment(net, v, exact, key, id, name, after, found, tables(s), h, receiver, here)),
+            Some(env) => {
+                have direct := direct_target(net.graph, tables, state, inventory(net.graph, net.ids, key).len(),
+                    Query::mk(v.obj.owner, key), id, name, after, found);
+                have ⟨plain, cell, local⟩ := direct(s, env, here);
+                rw(current_cell(net, v, exact, key, id, name, after, found, tables(s), h, receiver, env, cell,
+                    here, plain, local), inspect_cell);
+                match cell.value {
+                    None => Inl(Refl()),
+                    Some(x) => unchanged_heap(net, h, good, x),
+                }
+            },
+        }
+    }
+
+    fn Accessible(net: Network) → Sort { ∀ id ∈ net.ids, CanGet(net, id) }
+
+    theorem visible_total<A, S>(
+        net: Network, v: NamespaceRef,
+        exact: Listed(net, v),
+        key: JSString,
+        visible: Visible(net, v.obj.owner, key),
+        tables: S → Table<A>,
+        state: Realizes(net.graph, tables),
+        s: S, h: NamespaceHeap, receiver: Value,
+        good: SoundCache(net, h),
+        loaded: LoadedGraph(net.graph, net.ids),
+        here: v.obj.owner ∈ net.ids,
+        ready: Accessible(net),
+    ): Settled(net, h, v.get(net, tables(s), h, StringKey(key), receiver)) {
+        have ⟨binding, after, found⟩ := visible;
+        have inside :=
+            target_loaded(net.graph, net.ids, loaded, Query::mk(v.obj.owner, key), here, binding, after, found);
+        match binding generalizing (found, inside) {
+            Resolved::mk(id, name) => match name generalizing (found, inside) {
+                DirectName(x) =>
+                    direct_total(net, v, exact, key, id, x, after, found, tables, state, s, h, receiver, good),
+                NamespaceName => {
+                    have ⟨i, t, read, sound, kept, _⟩ := nested(net, v, exact, key, id, after, found,
+                        tables(s), h, receiver, loaded, here, ready(id, inside), good);
+                    Inr(⟨Object(i), t, read, sound, kept⟩)
+                },
+            },
+        }
+    }
+
+    theorem access_total<A, S>(
+        net: Network, v: NamespaceRef,
+        exact: Listed(net, v),
+        key: PropertyKey, tables: S → Table<A>,
+        state: Realizes(net.graph, tables),
+        s: S, h: NamespaceHeap, receiver: Value,
+        good: SoundCache(net, h),
+        loaded: LoadedGraph(net.graph, net.ids),
+        here: v.obj.owner ∈ net.ids,
+        ready: Accessible(net),
+        d: PropertyDescriptor,
+    ):
+        Settled(net, h, v.get(net, tables(s), h, key, receiver))
+            ∧ Settled(net, h, v.own(net, tables(s), h, key))
+            ∧ Settled(net, h, v.define(net, tables(s), h, key, d))
+    {
+        match key {
+            SymbolKey(sym) => ⟨unchanged_heap(net, h, good, v.symbol_value(sym)),
+                unchanged_heap(net, h, good, v.symbol_own(sym)), unchanged_heap(net, h, good, v.symbol_define(sym, d))⟩,
+            StringKey(x) => match present: v.has(StringKey(x)) {
+                false => {
+                    have absent: ¬Visible(net, v.obj.owner, x) := λ yes =>
+                        impossible_ft(present.symm.trans(member_iff(net, v, exact, x).mpr(yes)));
+                    have ⟨_, _, read, own, define⟩ := invisible(net, v, exact, x, absent, tables(s), h, receiver, d);
+                    rw(read, own, define);
+                    ⟨unchanged_heap(net, h, good, Undefined), unchanged_heap(net, h, good, None),
+                        unchanged_heap(net, h, good, false)⟩
+                },
+                true => {
+                    have visible := member_iff(net, v, exact, x).mp(present);
+                    have read := visible_total(net, v, exact, x, visible, tables, state, s, h, receiver, good, loaded,
+                        here, ready);
+                    have checks := inspections(net, v, x, exact(x).mpr(visible), tables(s), h, receiver, d);
+                    have own := settled_map(net, h, v.get(net, tables(s), h, StringKey(x), receiver), read,
+                        λ y => Some(DataProperty(y, true, true, false)));
+                    rw(checks.left, checks.right);
+                    ⟨read, own, settled_map(net, h, _, own, namespace_edit(d))⟩
+                },
+            },
+        }
+    }
+}

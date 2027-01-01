@@ -10,7 +10,7 @@ namespace Module {
         New,
         Unlinked,
         Linking,
-        Linked,
+        LinkedModule,
         Evaluating,
         EvaluatingAsync,
         Evaluated,

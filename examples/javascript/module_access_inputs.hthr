@@ -1,0 +1,63 @@
+// A namespace has no symbol-keyed properties except its frozen tag.
+// The caller supplies the realm's identity for Symbol.toStringTag.
+// The descriptor evidence lets OrdinaryGet specialize to a data read.
+import self::module_object;
+import self::module_bindings;
+import self::define_property;
+import self::own_lookup;
+import self::property_keys;
+
+namespace Module {
+    struct NamespaceRef {
+        id: ℕ,
+        obj: NamespaceObject,
+        tag_symbol: ℕ,
+        tag_value: Value,
+        frozen: obj.tag = DataProperty(tag_value, false, false, false),
+    }
+
+    namespace NamespaceRef {
+        fn symbol_own(v: NamespaceRef, sym: ℕ) → Option<OwnProperty> {
+            if sym == v.tag_symbol { Some(v.obj.tag) } else { None }
+        }
+
+        fn symbol_value(v: NamespaceRef, sym: ℕ) → Value {
+            if sym == v.tag_symbol { v.tag_value } else { Undefined }
+        }
+
+        fn symbol_define(v: NamespaceRef, sym: ℕ, d: PropertyDescriptor) → Bool {
+            d.validate(false, v.symbol_own(sym)).accepted()
+        }
+    }
+
+    // A string read can allocate a second namespace, return a value
+    // or throw. Invalid inputs and exhausted search bounds stay
+    // distinct from language-level exceptions.
+    inductive AccessIssue {
+        NoBinding,
+        InvalidEnvironment,
+        ReadLimit,
+        NamespaceIssue(issue: NamespaceError),
+    }
+
+    inductive Access<A> {
+        AccessOk(value: A, heap: NamespaceHeap),
+        AccessThrow(error: Allocation, heap: NamespaceHeap),
+        AccessInvalid(issue: AccessIssue),
+    }
+
+    fn Access::map<A, B>(r: Access<A>, f: A → B) → Access<B> {
+        match r {
+            AccessOk(value, heap) => AccessOk(f(value), heap),
+            AccessThrow(e, heap) => AccessThrow(e, heap),
+            AccessInvalid(issue) => AccessInvalid(issue),
+        }
+    }
+
+    fn prototype_value(proto: Option<ℕ>) → Value {
+        match proto {
+            None => Null,
+            Some(id) => Object(id),
+        }
+    }
+}
