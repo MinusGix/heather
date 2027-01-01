@@ -1014,7 +1014,7 @@ pub const SCALE_CASES: &[ScaleCase] = &[
         bucket: "elab",
         unit: "arm",
         imports: &["std::word"],
-        sizes: &[2, 4, 8, 16],
+        sizes: &[2, 4, 8, 16, 32],
         expected_max_slope: 1.8,
         budget_us_per_unit: 2000.0,
         budget_bytes_per_unit: None,
