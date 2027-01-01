@@ -1,0 +1,73 @@
+// One source input for the lock monitor, the heap interpreter
+// and the submission helper. The two linked handlers and the
+// submitting instructions belong to the same placed section.
+export import self::selection;
+export import examples::c::threadpool::schedule;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::View::{ View };
+
+namespace C::Source::Worker::Monitor {
+    fn Witness(pkg: Option<Loaded>, path: Path) → Sort {
+        match pkg {
+            None => Empty,
+            Some(l) => Run(l.code, path),
+        }
+    }
+
+    fn Schedules(pkg: Option<Loaded>) → Sort {
+        (xs: List<Step>) → Witness(pkg, start(schedule(xs, exit))) ∧ Witness(pkg, start(schedule(xs, asleep)))
+    }
+
+    theorem schedules(
+        { x: Input }, { win: Bool }, { api: Links::Queue::Routines },
+        v: Verified(x, win, api),
+    ): Schedules(x.load(win)) {
+        rw(v.parsed);
+        λ xs => ⟨complete_schedule(xs), waiting(xs)⟩
+    }
+}
+
+namespace C::Source::Worker {
+    fn Input::replace_post(x: Input, text: Text) → Input {
+        x with { shared = x.shared with { post = text } }
+    }
+
+    theorem Verified::other_post(
+        { x: Input }, { win: Bool }, { api: Links::Queue::Routines },
+        v: Verified(x, win, api),
+        text: Text,
+    ): Verified(x.replace_post(text), win, api) {
+        have same: x.replace_post(text).load(win) = x.load(win) := Refl();
+        Verified::mk(same.trans(v.parsed), v.helpers)
+    }
+}
+
+namespace C::Object::Job {
+    theorem PoolWorker::exact_post({ r: Submit::Pool }, p: PoolWorker(r)): p.source.shared.post = r.inner.post {
+        cong_fn(λ (x: Source::Posting::Input) => x.post, p.same)
+    }
+
+    struct Bound(r: Submit::Pool, e: Submit::Exit, cond: Reloc::Bss, worker, done: Reloc::Body) {
+        linked: Checked(r, e, cond, worker, done),
+        pool: PoolWorker(r),
+    }
+
+    namespace Bound(
+        { r: Submit::Pool }, { e: Submit::Exit }, { cond: Reloc::Bss }, { worker, done: Reloc::Body },
+        b: Bound(r, e, cond, worker, done),
+    ) {
+        theorem schedules: Source::Worker::Monitor::Schedules(b.pool.source.load(r.entry.prefix.win())) {
+            Source::Worker::Monitor::schedules(b.pool.checked)
+        }
+
+        theorem select(
+            { j: Submit::Client(r) }, { init: Source::Submit::Service }, { v: View }, d: Submit::Decided(r, j, init, v),
+            env: Runtime,
+            earlier: Source::Links::Each(d.locked.xs, Source::Worker::Heap::Ordinary(env.config(j, j.globals.pool))),
+            ordinary: Source::Worker::Heap::Ordinary(env.config(j, j.globals.pool), j.node()),
+        ): Selection(r, worker, done, j, init, v) {
+            Selection::mk(b.linked.handlers, b.pool, d, env, earlier, ordinary)
+        }
+    }
+}

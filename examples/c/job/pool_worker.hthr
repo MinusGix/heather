@@ -1,0 +1,50 @@
+// Start from the publication established at the submitter's actual
+// branch, before a possible signal. Its lock acquisition supplied
+// the queue layout, the list ahead of this job and the private fields.
+export import self::launch;
+export import examples::c::threadpool::arrival;
+import std::data::list::list;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Job {
+    struct PoolWorker(r: Submit::Pool) {
+        source: Source::Worker::Input,
+        api: Source::Links::Queue::Routines,
+        same: source.shared = r.inner,
+        checked: Source::Worker::Verified(source, r.entry.prefix.win(), api),
+    }
+
+    struct Runtime {
+        exit: Store::Address,
+        running: Store::Address,
+        threads: Store::Address,
+        chars: Store::Space → Store::Address → Store::Subobject::Range,
+    }
+
+    fn Runtime::config(
+        env: Runtime,
+        { r: Submit::Pool },
+        j: Submit::Client(r),
+        head: Store::Address,
+    ) → Source::Worker::Heap::Config {
+        Source::Worker::Heap::Config::mk(r.entry.prefix.win(), j.globals with { pool = head }, env.exit, env.running, env.threads, env.chars)
+    }
+
+    namespace PoolWorker(
+        { r: Submit::Pool }, pool: PoolWorker(r),
+        { j: Submit::Client(r) }, { init: Source::Submit::Service }, { v: View },
+        d: Submit::Decided(r, j, init, v), env: Runtime,
+    ) {
+        theorem shared: Source::Posting::Verified(pool.source.shared, r.api) { rw(pool.same); j.checked.post }
+
+        theorem arrive(
+            earlier: Source::Links::Each(d.locked.xs, Source::Worker::Heap::Ordinary(env.config(j, j.globals.pool))),
+            ordinary: Source::Worker::Heap::Ordinary(env.config(j, j.globals.pool), j.node()),
+        ): Source::Worker::Heap::Arrival(env.config(j, j.globals.pool), j.job.task, j.job.syms, pool.source, pool.api,
+            d.after().world, d.after().heap, d.locked.xs)
+        {
+            Source::Worker::Heap::arrive(pool.checked, d.locked.access.layout, d.locked.separate,
+                earlier, ordinary, d.locked.source.order, d.locked.source.fields)
+        }
+    }
+}

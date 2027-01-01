@@ -1,0 +1,61 @@
+// The pool takes a job on the source heap. Its call to the local
+// handler is the delivery boundary. The handler itself then executes
+// in the linked image up to its tail call of the application.
+export import self::pool_worker;
+import std::core::option;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Job {
+    fn Delivery::state(
+        { abi: Target },
+        { task: Source::Submit::Task },
+        { offset: ℕ },
+        { own: Rights },
+        { v: View },
+        d: Delivery(abi, task, offset, own, v),
+        w: Source::Links::World,
+    ) → Source::Posting::State {
+        Source::Links::Queue::State::mk(w with { space = d.space }, d.heap)
+    }
+
+    namespace Publication(
+        { r: Submit::Pool }, { worker, done: Reloc::Body }, p: Publication(r, worker, done),
+        { j: Submit::Client(r) }, { env: Runtime }, pool: PoolWorker(r),
+        arrived: Source::Worker::Heap::Arrival(env.config(j, p.pool), p.task, p.syms, pool.source, pool.api,
+            p.state.world, p.state.heap, p.earlier),
+        start: Source::Worker::Heap::Startup,
+        { own: Rights }, { v: View }, d: Delivery(r.entry.prefix.frame.abi, p.task, 0, own, v),
+        unlock: Source::Submit::Waiting(r.entry.prefix.win(), p.task, arrived.selected(start).state.heap, d.heap),
+        node: Store::Subobject::Source(env.chars(d.space, p.task.node(r.entry.prefix.win())),
+            p.task.node(r.entry.prefix.win()), 24, p.task.job(r.entry.prefix.win())),
+        job: env.chars(d.space, p.task.job(r.entry.prefix.win())) = d.bytes,
+    ) {
+        theorem drawn: Source::Worker::Heap::Invoked(env.config(j, p.pool), arrived.entry(start), p.task, p.syms,
+            pool.source, r.outer, p.state.heap, d.state(p.state.world), arrived.selected(start))
+        {
+            have allowed: Store::Subobject::Source(env.chars(d.space, p.task.job(r.entry.prefix.win())),
+                p.task.job(r.entry.prefix.win()), Source::Submit::worker(r.entry.prefix.win()).embedded,
+                p.task.request) := { rw(job); d.member };
+            arrived.invoke(start, p.handlers.work.parsed, unlock,
+                Source::Worker::Heap::Access::mk(d.live, node, allowed))
+        }
+
+        theorem from_queue(
+            same: d.map.at(p.syms.work) = p.map.at(p.syms.work), sound: Rights::Sound(own),
+            loaded: worker.Loaded(own, p.bias),
+            read: own.Reads(Range::mk(d.map.at(Store::offset(p.task.request, Source::Submit::worker(r.entry.prefix.win()).callback)), 8)),
+            valid: d.map.Callable(Some(p.task.worker)),
+        ): Source::Worker::Heap::Invoked(env.config(j, p.pool), arrived.entry(start), p.task, p.syms,
+            pool.source, r.outer, p.state.heap, d.state(p.state.world), arrived.selected(start))
+            ∧ Eventually(own, Submit::Entered(r.outer, own, r.entry.prefix.frame.abi, d.space, d.map, d.heap, d.bytes,
+                p.task.job(r.entry.prefix.win()), Source::Submit::Call::mk(p.task.worker, p.task.request), v), v)
+        {
+            have picked := p.drawn(pool, arrived, start, d, unlock, node, job);
+            ⟨picked, p.launch(d, picked.kept, same, sound, loaded, read, valid)⟩
+        }
+    }
+}

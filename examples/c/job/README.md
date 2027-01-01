@@ -90,6 +90,35 @@ use the same waiting relation. For the distinct
 loop-side proof of removal and actual dispatch, see the
 [completion path](../notify/README.md).
 
+## From the submitted queue to application code
+
+The [selection proof](selection.hthr) uses the snapshot established
+by the submitting instructions as they branch on the idle count.
+This is a point **inside** `uv_queue_work`. Another thread can pick
+up work before the submitter returns to its caller.
+
+| Step | Given | Derived |
+| --- | --- | --- |
+| [Connect the two inputs](bound.hthr) | Loaded worker with the same post, queue definitions, globals and measurements as the verified submission | The monitor and the heap interpreter run the same parsed body |
+| [Acquire the ready queue](pool_worker.hthr) | Earlier nodes and this request are ordinary, with the critical sections described [here](../threadpool/README.md#when-does-the-published-job-reach-the-head) | The list, private regions and queue layout come from the submitter's lock proof. The callback slots survive each selection. |
+| [Read the work pointer](from_queue.hthr) | The final unlock preserves two slots and the current range rules allow both enclosing objects | The loaded worker offers the installed job and internal work pointer. The local handler selects the original request and application callback. |
+| [Enter the handler](launch.hthr) | A delivery view, memory image, stable location for that symbol and executable body | The delivered instruction pointer equals the linked entry of `uv__queue_work`. |
+| [Execute the handler](../submit/machine.hthr) | The callback slot is readable and the target callable | The linked instructions reach that application callback with the request as first argument. |
+
+The delivery view still supplies the machine state **after** the
+pool's indirect call. It requires a call frame and the target word
+from the selected job. It does not stipulate that this word is the
+address of the linked handler. The source observation and the
+instruction proof use the same delivery heap. The selection theorem
+alone does not execute the compiled pool loop or application body.
+
+The reference checker ran out of fuel at 120 million steps on the
+first specialization. Referring directly to the fields of the one
+publication record kept it from repeatedly expanding the full
+submitter calculation. With lock schedules included, a 12,557-entry
+extraction passed at 50 million steps per declaration in 3.93 s
+reference and 300 ms arena. The full imports passed in the arena.
+
 ## Replay just the handoff
 
 The shared proof uses the checked handlers through their contracts.

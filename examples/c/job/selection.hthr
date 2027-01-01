@@ -1,0 +1,54 @@
+// Use the same submitter, handlers, pool address and publication
+// in the source and instruction proofs.
+export import self::from_queue;
+import std::core::option;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Job {
+    struct Selection(
+        r: Submit::Pool, worker, done: Reloc::Body, j: Submit::Client(r), init: Source::Submit::Service, v: View,
+    ) {
+        link: Handlers(r, worker, done),
+        pool: PoolWorker(r),
+        at: Submit::Decided(r, j, init, v),
+        env: Runtime,
+        earlier: Source::Links::Each(at.locked.xs, Source::Worker::Heap::Ordinary(env.config(j, j.globals.pool))),
+        ordinary: Source::Worker::Heap::Ordinary(env.config(j, j.globals.pool), j.node()),
+    }
+
+    namespace Selection(
+        { r: Submit::Pool }, { worker, done: Reloc::Body }, { j: Submit::Client(r) },
+        { init: Source::Submit::Service }, { v: View }, s: Selection(r, worker, done, j, init, v),
+    ) {
+        fn publication → Publication(r, worker, done) { s.link.publish(s.at) }
+
+        fn arrive → Source::Worker::Heap::Arrival(s.env.config(j, s.publication().pool), s.publication().task, s.publication().syms, s.pool.source, s.pool.api,
+            s.publication().state.world, s.publication().state.heap, s.publication().earlier)
+        {
+            s.pool.arrive(s.at, s.env, s.earlier, s.ordinary)
+        }
+
+        theorem launch(
+            start: Source::Worker::Heap::Startup, { own: Rights }, { u: View },
+            d: Delivery(r.entry.prefix.frame.abi, s.publication().task, 0, own, u),
+            unlock: Source::Submit::Waiting(r.entry.prefix.win(), s.publication().task, s.arrive().selected(start).state.heap, d.heap),
+            node: Store::Subobject::Source(s.env.chars(d.space, s.publication().task.node(r.entry.prefix.win())), s.publication().task.node(r.entry.prefix.win()), 24, s.publication().task.job(r.entry.prefix.win())),
+            job: s.env.chars(d.space, s.publication().task.job(r.entry.prefix.win())) = d.bytes,
+            same: d.map.at(s.publication().syms.work) = s.publication().map.at(s.publication().syms.work),
+            sound: Rights::Sound(own), loaded: worker.Loaded(own, s.publication().bias),
+            read: own.Reads(Range::mk(d.map.at(Store::offset(s.publication().task.request, Source::Submit::worker(r.entry.prefix.win()).callback)), 8)),
+            valid: d.map.Callable(Some(s.publication().task.worker)),
+        ): Source::Worker::Heap::Invoked(s.env.config(j, s.publication().pool), s.arrive().entry(start), s.publication().task, s.publication().syms,
+            s.pool.source, r.outer, s.publication().state.heap, d.state(s.publication().state.world), s.arrive().selected(start))
+            ∧ Eventually(own, Submit::Entered(r.outer, own, r.entry.prefix.frame.abi, d.space, d.map, d.heap, d.bytes,
+                s.publication().task.job(r.entry.prefix.win()), Source::Submit::Call::mk(s.publication().task.worker, s.publication().task.request), u), u)
+        {
+            s.publication().from_queue(j := j, env := s.env, s.pool, s.arrive(), start, d, unlock, node, job,
+                same, sound, loaded, read, valid)
+        }
+    }
+}
