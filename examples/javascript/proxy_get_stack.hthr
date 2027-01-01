@@ -1,0 +1,128 @@
+// An arbitrary finite stack of descriptor reports. Each outer layer
+// must take the inner report as its target snapshot. The flags are the
+// extensibility observations at each check. When no query runs the rule
+// must be valid for either flag.
+import self::proxy_get_class;
+
+namespace ProxyGet {
+    fn Cell → Sort { Option<OwnProperty> }
+
+    theorem identity(open: Bool, p: Cell): permits(open, p, p) = true {
+        exact(open, p, p).mpr(Refl())
+    }
+
+    theorem symmetric(open: Bool, a, b: Cell, pass: permits(open, a, b)): permits(open, b, a) = true {
+        exact(open, b, a).mpr(exact(open, a, b).mp(pass).symm)
+    }
+
+    theorem transitive(
+        open: Bool, a, b, c: Cell,
+        left: permits(open, a, b),
+        right: permits(open, b, c),
+    ): permits(open, a, c) = true {
+        exact(open, a, c).mpr(exact(open, b, c).mp(right).trans(exact(open, a, b).mp(left)))
+    }
+
+    fn relax(g: Invariant) → Invariant {
+        match g {
+            Absent => Flexible,
+            _ => g,
+        }
+    }
+
+    theorem weaker(open: Bool, p: Cell): invariant(true, p) = relax(invariant(open, p)) {
+        match p {
+            None => match open {
+                _ => Refl(),
+            },
+            Some(d) => match d {
+                DataProperty(_, w, _, c) => match c {
+                    _ => match w {
+                        _ => Refl(),
+                    },
+                },
+                AccessorProperty(_, _, _, c) => match c {
+                    _ => Refl(),
+                },
+            },
+        }
+    }
+
+    theorem weaken(open: Bool, a, b: Cell, pass: permits(open, a, b)): permits(true, a, b) = true {
+        have same := cong_fn(relax, exact(open, a, b).mp(pass));
+        exact(true, a, b).mpr(weaker(open, b).trans(same).trans(weaker(open, a).symm))
+    }
+
+    theorem compose(
+        x, y: Bool, a, b, c: Cell,
+        left: permits(x, a, b),
+        right: permits(y, b, c),
+    ): permits(x || y, a, c) = true {
+        match x generalizing (left) {
+            true => transitive(true, a, b, c, left, weaken(y, b, c, right)),
+            false => match y generalizing (right) {
+                true => transitive(true, a, b, c, weaken(false, a, b, left), right),
+                false => transitive(false, a, b, c, left, right),
+            },
+        }
+    }
+
+    fn Stack(flags: List<Bool>, a, b: Cell) → Sort {
+        match flags {
+            [] => a = b,
+            [open, ..tail] => ∃ mid: Cell, permits(open, a, mid) = true ∧ Stack(tail, mid, b),
+        }
+    }
+
+    fn any_open(flags: List<Bool>) → Bool {
+        match flags {
+            [] => false,
+            [x, ..xs] => x || any_open(xs),
+        }
+    }
+
+    theorem stable(flags: List<Bool>, a: Cell): Stack(flags, a, a) {
+        match flags {
+            [] => Refl(),
+            [x, ..xs] => ⟨a, identity(x, a), stable(xs, a)⟩,
+        }
+    }
+
+    theorem collapse(flags: List<Bool>, a, b: Cell, path: Stack(flags, a, b)): permits(any_open(flags), a, b) = true {
+        match flags generalizing (path) {
+            [] => {
+                have eq: a = b := path;
+                rw(eq);
+                identity(false, b)
+            },
+            [x, ..xs] => {
+                let ⟨mid, ok, rest⟩ := path;
+                compose(x, any_open(xs), a, mid, b, ok, collapse(xs, mid, b, rest))
+            },
+        }
+    }
+
+    // Place the only change at an open layer, or at the last layer
+    // when all are closed. This is a construction of intermediate
+    // reports at the snapshot level, independent of trap reachability.
+    theorem realize(
+        x: Bool, xs: List<Bool>, a, b: Cell,
+        ok: permits(x || any_open(xs), a, b),
+    ): Stack([x, ..xs], a, b) {
+        match x generalizing (ok) {
+            true => ⟨b, ok, stable(xs, b)⟩,
+            false => match xs generalizing (ok) {
+                [] => ⟨b, ok, Refl()⟩,
+                [y, ..ys] => ⟨a, identity(false, a), realize(y, ys, a, b, ok)⟩,
+            },
+        }
+    }
+
+    theorem stack_iff(x: Bool, xs: List<Bool>, a, b: Cell):
+        Stack([x, ..xs], a, b) ↔ invariant(x || any_open(xs), a) = invariant(x || any_open(xs), b)
+    {
+        have invariant_eq := exact(x || any_open(xs), a, b);
+        ⟨λ path => invariant_eq.mp(collapse([x, ..xs], a, b, path)).symm,
+            λ same => realize(x, xs, a, b, invariant_eq.mpr(same.symm))⟩
+    }
+}

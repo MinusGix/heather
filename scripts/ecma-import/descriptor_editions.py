@@ -12,10 +12,11 @@ import array_model
 import entries_model
 import enumeration_model
 import proxy_model
+import proxy_get_model
 import batch_model
 import key_order_model
 import key_schema
-from source import ARRAY_METHODS, PROXY_KEYS, PUBLIC_KEYS, ENUMERABLE_OPS, LOOKUP_ENTRY, BATCH_ENTRY, CHILDREN, KEY_HEADERS
+from source import ARRAY_METHODS, PROXY_KEYS, PROXY_GET, PUBLIC_KEYS, ENUMERABLE_OPS, LOOKUP_ENTRY, BATCH_ENTRY, CHILDREN, KEY_HEADERS
 from source import (DEFINE_RULES, PROPERTY_RULES, DESCRIPTOR_CLASS, DESC_COMPLETE, DIRECTORY, VALIDATE_DESC, WRITE_ENTRY,
                     clauses, pinned_snapshot, read_algorithms, table)
 from structured import require
@@ -23,9 +24,9 @@ from tc39_proposal import pins, read_pin, regenerate
 
 
 PINS = pins("descriptor",
-            "4e2008743c2dfb241d48bfb4599314f9835d41de3af1ef849d8c65f3d33366b9",
-            "f73794a3442a657a40d06bad1f4d0b89652dd5cd7a76e59f9bcc90e8dc759149",
-            "56186db9f6d38b31980c3185b7b5d2a55e0b8876f8aa631229e08f7b15cef4c1")
+            "2e3e86c06bb0d18485b104b21a2752af5b780a2c985aa1b51dbf121abb19f199",
+            "3938fd718bf69a0d33c8e4f899843596bc22874b1393cb91777066b86d9770b9",
+            "99bc0d04ea3650d30d1aa78ed077b2c0f91e265f781410d3784185c322c300f0")
 VERSIONS = DIRECTORY / "descriptor_versions.hthr"
 
 
@@ -48,6 +49,7 @@ def plans(text, earlier=False):
                          else write_model.read(r).plan if r.clause in WRITE_ENTRY
                          else display_model.read(r).plan if r.clause in LOOKUP_ENTRY
                          else proxy_model.read(r) if r.clause == PROXY_KEYS
+                         else proxy_get_model.read(r) if r.clause == PROXY_GET
                          else enumeration_model.read(r).plan if r.clause in ENUMERABLE_OPS
                          else entries_model.read(r).plan if r.clause in PUBLIC_KEYS
                          else array_model.read(r, earlier).plan if r.clause in ARRAY_METHODS

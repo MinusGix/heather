@@ -1,0 +1,104 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::extensibility;
+import self::display_inputs;
+import self::define_property;
+import self::public_define;
+
+// ECMA-262 #sec-proxy-object-internal-methods-and-internal-slots-getownproperty-p
+namespace ProxyGet {
+    fn missing<S>(
+        ops: PropertyOps<S>,
+        ext: Extensibility<S>,
+        target: ℕ,
+        current: Option<OwnProperty>,
+    ) → Eval<S, Option<OwnProperty>> {
+        match current {
+            None => Eval::pure(None),
+            Some(old) => {
+                if ! old.configurable() {
+                    return ops.error(TypeError);
+                }
+                let open <- ext.is_extensible(target);
+                if ! open { ops.error(TypeError) } else { Eval::pure(None) }
+            },
+        }
+    }
+
+    fn validate(open: Bool, current: Option<OwnProperty>, offered: OwnProperty) → Option<Allocation> {
+        if ! offered.describe().compatible(open, current) {
+            return Some(TypeError);
+        }
+        if offered.configurable() {
+            return None;
+        }
+        match current {
+            None => Some(TypeError),
+            Some(old) => if old.configurable() {
+                Some(TypeError)
+            } else if offered.describe().writable() == Some(false) && old.describe().writable() == Some(true) {
+                Some(TypeError)
+            } else {
+                None
+            },
+        }
+    }
+
+    fn present<S>(
+        vm: Calls<S>,
+        host: Host,
+        ext: Extensibility<S>,
+        target, obj: ℕ,
+        current: Option<OwnProperty>,
+    ) → Eval<S, Option<OwnProperty>> {
+        let open <- ext.is_extensible(target);
+        let desc <- vm.to_property_descriptor(host, Object(obj));
+        let offered := desc.complete();
+        match validate(open, current, offered) {
+            Some(error) => vm.ops.error(error),
+            None => Eval::pure(Some(offered)),
+        }
+    }
+
+    fn report<S>(
+        vm: Calls<S>,
+        host: Host,
+        ext: Extensibility<S>,
+        method: OwnLookup<S>,
+        target: ℕ,
+        k: PropertyKey,
+        result: Value,
+    ) → Eval<S, Option<OwnProperty>> {
+        match result {
+            Undefined => {
+                let current <- method(target, k);
+                missing(vm.ops, ext, target, current)
+            },
+            Object(obj) => {
+                let current <- method(target, k);
+                present(vm, host, ext, target, obj, current)
+            },
+            _ => vm.ops.error(TypeError),
+        }
+    }
+}
+
+fn ProxyStatus::get_own<S>(
+    proxy: ProxyStatus,
+    vm: Calls<S>,
+    host: Host,
+    ext: Extensibility<S>,
+    method: OwnLookup<S>,
+    k: PropertyKey,
+) → Eval<S, Option<OwnProperty>> {
+    let link <- proxy.validated(vm.ops);
+    let handler := Object(link.handler);
+    let trap <- vm.get_method(handler, StringKey(JSString::ascii("getOwnPropertyDescriptor")));
+    match trap {
+        None => method(link.target, k),
+        Some(id) => {
+            let result <- vm.call(Object(id), handler, Some([Object(link.target), k.value()]));
+            ProxyGet::report(vm, host, ext, method, link.target, k, result)
+        },
+    }
+}

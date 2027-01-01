@@ -1,0 +1,171 @@
+// A snapshot of precisely what a proxy cannot hide or change. These
+// classes are for *reports*, not the transitions of DefineOwnProperty.
+import self::proxy_get_fixed;
+
+namespace ProxyGet {
+    inductive Invariant {
+        Absent,
+        Flexible,
+        MutableData(enumerable: Bool),
+        FrozenData(enumerable: Bool, value: Value),
+        FixedAccessor(enumerable: Bool, get, set: Option<ℕ>),
+    }
+
+    generate decidable_eq(Invariant);
+
+    fn invariant(open: Bool, cell: Option<OwnProperty>) → Invariant {
+        match cell {
+            None => if open { Flexible } else { Absent },
+            Some(p) => if p.configurable() {
+                Flexible
+            } else {
+                match p {
+                    DataProperty(_, true, e, _) => MutableData(e),
+                    DataProperty(x, false, e, _) => FrozenData(e, x),
+                    AccessorProperty(g, s, e, _) => FixedAccessor(e, g, s),
+                }
+            },
+        }
+    }
+
+    theorem data_class(open: Bool, x: Value, e, w: Bool, y: Value, f, v, c: Bool):
+        fixed(DataProperty(x, w, e, false), DataProperty(y, v, f, c)) =
+        (invariant(open, Some(DataProperty(y, v, f, c))) == invariant(open, Some(DataProperty(x, w, e, false))))
+    {
+        have eq: y.same_value(x) = (y == x) := y.object_is_eq(x);
+        have form: fixed(DataProperty(x, w, e, false), DataProperty(y, v, f, c))
+            = (! c && (f == e) && (v == w) && (w || y.same_value(x))) := Refl();
+        rw(form, eq);
+        match c {
+            true => match w {
+                _ => Refl(),
+            },
+            false => match w {
+                _ => match v {
+                    _ => match f {
+                        _ => match e {
+                            _ => Refl(),
+                        },
+                    },
+                },
+            },
+        }
+    }
+
+    theorem accessor_class(open: Bool, g, s: Option<ℕ>, e: Bool, h, t: Option<ℕ>, f, c: Bool):
+        fixed(AccessorProperty(g, s, e, false), AccessorProperty(h, t, f, c)) =
+        (invariant(open, Some(AccessorProperty(h, t, f, c))) == invariant(open, Some(AccessorProperty(g, s, e, false))))
+    {
+        match c {
+            true => Refl(),
+            false => match f {
+                _ => match e {
+                    _ => Refl(),
+                },
+            },
+        }
+    }
+
+    theorem fixed_class(open: Bool, old, p: OwnProperty, locked: old.configurable() = false):
+        fixed(old, p) = (invariant(open, Some(p)) == invariant(open, Some(old)))
+    {
+        match old generalizing (locked) {
+            DataProperty(x, w, e, c) => {
+                have off: c = false := locked;
+                rw(off);
+                match p {
+                    DataProperty(y, v, f, a) => data_class(open, x, e, w, y, f, v, a),
+                    AccessorProperty(_, _, _, a) => match a {
+                        _ => match w {
+                            _ => Refl(),
+                        },
+                    },
+                }
+            },
+            AccessorProperty(g, s, e, c) => {
+                have off: c = false := locked;
+                rw(off);
+                match p {
+                    DataProperty(_, v, _, a) => match a {
+                        _ => match v {
+                            _ => Refl(),
+                        },
+                    },
+                    AccessorProperty(h, t, f, a) => accessor_class(open, g, s, e, h, t, f, a),
+                }
+            },
+        }
+    }
+
+    theorem flex_class(open: Bool, p: OwnProperty): p.configurable() = (invariant(open, Some(p)) == Flexible) {
+        match p {
+            DataProperty(_, w, _, c) => match c {
+                _ => match w {
+                    _ => Refl(),
+                },
+            },
+            AccessorProperty(_, _, _, c) => match c {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem vacant(open: Bool, p: OwnProperty):
+        (open && p.configurable()) = (invariant(open, Some(p)) == invariant(open, None))
+    {
+        match open {
+            true => flex_class(true, p),
+            false => match p {
+                DataProperty(_, w, _, c) => match c {
+                    _ => match w {
+                        _ => Refl(),
+                    },
+                },
+                AccessorProperty(_, _, _, c) => match c {
+                    _ => Refl(),
+                },
+            },
+        }
+    }
+
+    theorem classify(open: Bool, before, after: Option<OwnProperty>):
+        permits(open, before, after) = (invariant(open, after) == invariant(open, before))
+    {
+        match (before, after) {
+            (None, None) => match open {
+                _ => Refl(),
+            },
+            (None, Some(p)) => vacant(open, p),
+            (Some(old), None) => match old {
+                DataProperty(_, w, _, c) => match open {
+                    _ => match c {
+                        _ => match w {
+                            _ => Refl(),
+                        },
+                    },
+                },
+                AccessorProperty(_, _, _, c) => match open {
+                    _ => match c {
+                        _ => Refl(),
+                    },
+                },
+            },
+            (Some(old), Some(p)) => {
+                have current: permits(open, Some(old), Some(p)) =
+                    if old.configurable() { p.configurable() } else { fixed(old, p) } := Refl();
+                rw(current);
+                match can: old.configurable() {
+                    false => fixed_class(open, old, p, can),
+                    true => flex_class(open, p),
+                }
+            },
+        }
+    }
+
+    theorem exact(open: Bool, before, after: Option<OwnProperty>):
+        permits(open, before, after) = true ↔ invariant(open, after) = invariant(open, before)
+    {
+        rw(classify);
+        reflects_true_iff(_, Invariant.eq_reflects(invariant(open, after), invariant(open, before)))
+    }
+}

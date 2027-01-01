@@ -1,0 +1,156 @@
+// Characterize the descriptors a successful trap can report. For a
+// non-configurable property, every flag is fixed. Only a writable data
+// property can have a different value. Both accessor identities matter.
+import self::proxy_get_laws;
+
+namespace ProxyGet {
+    fn check(ok: Bool) → Option<Allocation> { if ok { None } else { Some(TypeError) } }
+
+    fn fixed(old, p: OwnProperty) → Bool {
+        match (old, p) {
+            (DataProperty(x, w, e, _), DataProperty(y, v, f, c)) =>
+                ! c && (f == e) && (v == w) && (w || y.same_value(x)),
+            (AccessorProperty(g, s, e, _), AccessorProperty(h, t, f, c)) => ! c && (f == e) && (h == g) && (t == s),
+            _ => false,
+        }
+    }
+
+    theorem data_compat(open: Bool, x: Value, w, e: Bool, y: Value, v, f, c: Bool):
+        OwnProperty::DataProperty(y, v, f, c).describe().compatible(open, Some(DataProperty(x, w, e, false)))
+        = if c { false } else if ! (f == e) { false } else if w { true } else if v { false } else { y.same_value(x) }
+    {
+        rw(existing);
+        have early: OwnProperty::DataProperty(y, v, f, c).describe().early_return(DataProperty(x, w, e, false))
+            = if c { Some(false) } else if ! (f == e) { Some(false) } else if w { None } else if v { Some(false) } else { Some(y.same_value(x)) } := Refl();
+        rw(early);
+        by ground
+    }
+
+    theorem data_flags(w, v, c, same_flag, same_value: Bool):
+        let ok :=
+        if c { false } else if ! same_flag { false } else if w { true } else if v { false } else { same_value };
+        (if ! ok { Some(Allocation::TypeError) } else if c { None } else if Some(v) == Some(false) && Some(w) == Some(true) { Some(TypeError) } else { None })
+        = check(! c && same_flag && (v == w) && (w || same_value))
+    {
+        match c {
+            true => Refl(),
+            false => match same_flag {
+                false => Refl(),
+                true => match w {
+                    false => match v {
+                        false => match same_value {
+                            _ => Refl(),
+                        },
+                        true => Refl(),
+                    },
+                    true => match v {
+                        _ => Refl(),
+                    },
+                },
+            },
+        }
+    }
+
+    theorem fixed_data(open: Bool, x: Value, w, e: Bool, y: Value, v, f, c: Bool):
+        validate(open, Some(DataProperty(x, w, e, false)), DataProperty(y, v, f, c)) =
+        check(fixed(DataProperty(x, w, e, false), DataProperty(y, v, f, c)))
+    {
+        rw(validate, data_compat);
+        data_flags(w, v, c, f == e, y.same_value(x))
+    }
+
+    theorem accessor_compat(open: Bool, g, s: Option<ℕ>, e: Bool, h, t: Option<ℕ>, f, c: Bool):
+        OwnProperty::AccessorProperty(h, t, f, c).describe().compatible(open, Some(AccessorProperty(g, s, e, false)))
+        = if c { false } else if ! (f == e) { false } else if ! (h == g) { false } else { t == s }
+    {
+        rw(existing);
+        let method := PropertyDescriptor::method_value;
+        have early: OwnProperty::AccessorProperty(h, t, f, c).describe().early_return(AccessorProperty(g, s, e, false))
+            = if c { Some(false) } else if ! (f == e) { Some(false) } else if ! method(h).same_value(method(g)) { Some(false) } else if ! method(t).same_value(method(s)) { Some(false) } else { None } := Refl();
+        have same: ∀ a: Option<ℕ>, ∀ b: Option<ℕ>, method(a).same_value(method(b)) = (a == b) := λ a b => {
+            match a {
+                _ => match b {
+                    _ => Refl(),
+                },
+            }
+        };
+        rw(early, same(h, g), same(t, s));
+        by ground
+    }
+
+    theorem fixed_accessor(open: Bool, g, s: Option<ℕ>, e: Bool, h, t: Option<ℕ>, f, c: Bool):
+        validate(open, Some(AccessorProperty(g, s, e, false)), AccessorProperty(h, t, f, c)) =
+        check(fixed(AccessorProperty(g, s, e, false), AccessorProperty(h, t, f, c)))
+    {
+        rw(validate, accessor_compat);
+        by ground(OwnProperty::describe, OwnProperty::configurable, PropertyDescriptor::writable, fixed, check)
+    }
+
+    theorem change_kind(open: Bool, x: Value, w, e: Bool, h, t: Option<ℕ>, f, c: Bool):
+        validate(open, Some(DataProperty(x, w, e, false)), AccessorProperty(h, t, f, c)) = Some(TypeError)
+    {
+        have no: OwnProperty::AccessorProperty(h, t, f, c).describe().compatible(open, Some(DataProperty(x, w, e, false)))
+            = false := {
+                rw(existing);
+                match c {
+                    true => Refl(),
+                    false => match f {
+                        _ => match e {
+                            _ => Refl(),
+                        },
+                    },
+                }
+            };
+        by rw(validate, no)
+    }
+
+    theorem fixed_check(
+        open: Bool, old, p: OwnProperty,
+        locked: old.configurable() = false,
+    ): validate(open, Some(old), p) = check(fixed(old, p)) {
+        match old generalizing (locked) {
+            DataProperty(x, w, e, c) => {
+                have off: c = false := locked;
+                rw(off);
+                match p {
+                    DataProperty(y, v, f, a) => fixed_data(open, x, w, e, y, v, f, a),
+                    AccessorProperty(h, t, f, a) => change_kind(open, x, w, e, h, t, f, a),
+                }
+            },
+            AccessorProperty(g, s, e, c) => {
+                have off: c = false := locked;
+                rw(off);
+                match p {
+                    DataProperty(_, _, _, _) => by rw(validate, data_for_accessor),
+                    AccessorProperty(h, t, f, a) => fixed_accessor(open, g, s, e, h, t, f, a),
+                }
+            },
+        }
+    }
+
+    fn permits(open: Bool, current, report: Option<OwnProperty>) → Bool {
+        match (current, report) {
+            (None, None) => true,
+            (None, Some(p)) => open && p.configurable(),
+            (Some(old), None) => old.configurable() && open,
+            (Some(old), Some(p)) => if old.configurable() { p.configurable() } else { fixed(old, p) },
+        }
+    }
+
+    theorem permitted(open: Bool, current: Option<OwnProperty>, p: OwnProperty):
+        validate(open, current, p) = check(permits(open, current, Some(p)))
+    {
+        match current {
+            None => new_property(open, p),
+            Some(old) => {
+                have test: permits(open, Some(old), Some(p)) =
+                    if old.configurable() { p.configurable() } else { fixed(old, p) } := Refl();
+                rw(test);
+                match can: old.configurable() {
+                    true => configurable(open, old, p, can),
+                    false => fixed_check(open, old, p, can),
+                }
+            },
+        }
+    }
+}

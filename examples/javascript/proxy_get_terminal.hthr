@@ -1,0 +1,67 @@
+// Resolve a lookup through any finite list of overlays. No stability
+// hypothesis on the handlers, their targets, or the property store.
+import self::proxy_get_layer;
+import self::own_queries;
+
+namespace ProxyGet {
+    fn stack<S>(base: Context<S>, layers: List<Layer<S>>) → Context<S> {
+        match layers {
+            [] => base,
+            [x, ..rest] => extend(stack(base, rest), x),
+        }
+    }
+
+    fn descend<S>(base: Context<S>, layers: List<Layer<S>>, id: ℕ, k: PropertyKey, s: S) → ℕ × S {
+        match layers {
+            [] => (id, s),
+            [x, ..rest] => {
+                let next := enter(stack(base, rest), x, id, k, s);
+                descend(base, rest, next.fst, k, next.snd)
+            },
+        }
+    }
+
+    theorem stack_bound<S>(
+        base: Context<S>, layers: List<Layer<S>>, upper: Bool,
+        bound: Bound(base.ext, upper),
+    ): Bound(stack(base, layers).ext, upper) {
+        match layers {
+            [] => bound,
+            [x, ..rest] => proxy_bound(stack(base, rest), x, upper, stack_bound(base, rest, upper, bound)),
+        }
+    }
+
+    theorem terminal<S>(
+        base: Context<S>, layers: List<Layer<S>>, upper: Bool, id: ℕ, k: PropertyKey, s, t: S, p: Cell,
+        bound: Bound(base.ext, upper),
+        ok: stack(base, layers).method(id, k).run(s) = (Ok(p), t),
+    ):
+        let bottom := descend(base, layers, id, k, s);
+        ∃ old: Cell, ∃ u: S, base.method(bottom.fst, k).run(bottom.snd) = (Ok(old), u)
+            ∧ permits(upper, old, p) = true
+    {
+        match layers generalizing (ok) {
+            [] => ⟨p, t, ok, identity(upper, p)⟩,
+            [x, ..rest] => {
+                let inner := stack(base, rest);
+                let next := enter(inner, x, id, k, s);
+                have ⟨mid, v, read, step⟩ := one_layer(inner, x, upper, id, k, p, s, t,
+                    stack_bound(base, rest, upper, bound), ok);
+                have ⟨old, u, found, first⟩ := terminal(base, rest, upper, next.fst, k, next.snd, v, mid, bound, read);
+                ⟨old, u, found, transitive(upper, old, mid, p, first, step)⟩
+            },
+        }
+    }
+
+    theorem preserved<S>(
+        base: Context<S>, layers: List<Layer<S>>, id: ℕ, k: PropertyKey, s, t: S, p: Cell,
+        ok: stack(base, layers).method(id, k).run(s) = (Ok(p), t),
+    ):
+        let bottom := descend(base, layers, id, k, s);
+        ∃ old: Cell, ∃ u: S, base.method(bottom.fst, k).run(bottom.snd) = (Ok(old), u)
+            ∧ invariant(true, old) = invariant(true, p)
+    {
+        have ⟨old, u, found, pass⟩ := terminal(base, layers, true, id, k, s, t, p, unbounded(base.ext), ok);
+        ⟨old, u, found, exact(true, old, p).mp(pass).symm⟩
+    }
+}

@@ -68,9 +68,11 @@ import entries_emit
 import entries_model
 import proxy_emit
 import proxy_model
+import proxy_get_model
+import proxy_get_emit
 import list_model
 import list_emit
-from source import LIST_FROM_ARRAY, PROXY_KEYS
+from source import LIST_FROM_ARRAY, PROXY_KEYS, PROXY_GET
 from source import FUNCTION_LABELS, SET_NAME
 from source import ENUMERABLE_OPS, PUBLIC_KEYS
 import array_emit
@@ -323,6 +325,7 @@ import function_initial;
 import directives;
 import array_like;
 import proxy_keys;
+import proxy_lookup;
 import reflect;
 import bigint_text;
 import bigint_arithmetic;
@@ -560,6 +563,9 @@ import references;"""]
             continue
         if rule.clause == LIST_FROM_ARRAY:
             parts.append(list_emit.compare(rule, list_model.read(rule).plan))
+            continue
+        if rule.clause == PROXY_GET:
+            parts.append(proxy_get_emit.compare(rule, proxy_get_model.read(rule)))
             continue
         if rule.clause == PROXY_KEYS:
             parts.append(proxy_emit.compare(rule, proxy_model.read(rule)))

@@ -43,7 +43,7 @@ class Reader(KeyReader):
         self.bound.remove(key)
         return failure
 
-    def keys(self, proxy):
+    def trap(self, proxy):
         self.expect(f"Perform ? ValidateNonRevokedProxy({proxy}).")
         target = self.bind(f"{proxy}.[[ProxyTarget]]")
         handler = self.bind(f"{proxy}.[[ProxyHandler]]")
@@ -52,6 +52,10 @@ class Reader(KeyReader):
         require(name, "expected a proxy handler method name")
         trap = self.bind(f"? GetMethod({handler}, {name[0]})")
         self.expect(f"If {trap} is *undefined*, then")
+        return target, handler, name[1], trap
+
+    def keys(self, proxy):
+        target, handler, name, trap = self.trap(proxy)
         self.method(target, "[[OwnPropertyKeys]]", (), 1)
         array = self.bind(f"? Call({trap}, {handler}, « {target} »)")
         offered = self.bind(f"? CreateListFromArrayLike({array}, ~property-key~)")
@@ -72,7 +76,7 @@ class Reader(KeyReader):
         missing_other = self.consume(other, rest)
         leftover, = self.match(re.escape(f"If {rest} is not empty, ") + ERROR)
         self.expect(f"Return {offered}.")
-        return Plan(name[1], duplicate, bit, early, missing_fixed, done, missing_other, leftover)
+        return Plan(name, duplicate, bit, early, missing_fixed, done, missing_other, leftover)
 
 
 def read(rule):

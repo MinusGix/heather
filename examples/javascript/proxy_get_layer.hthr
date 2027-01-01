@@ -1,0 +1,119 @@
+// Overlay both methods for a proxy address. The status is read
+// independently each time, including after a possible revocation.
+import self::proxy_get_observed;
+
+namespace ProxyGet {
+    struct Layer<S> {
+        id: ℕ,
+        status: S → ProxyStatus,
+    }
+
+    fn extend<S>(c: Context<S>, x: Layer<S>) → Context<S> {
+        let ext := c.ext.with_proxy(c.vm, c.host, x.id, x.status);
+        let method: OwnLookup<S> := λ obj k => if obj == x.id {
+            Eval::mk(λ s => own(c, x.status(s), k).run(s))
+        } else {
+            c.method(obj, k)
+        };
+        c with { ext = ext, method = method }
+    }
+
+    fn enter<S>(c: Context<S>, x: Layer<S>, id: ℕ, k: PropertyKey, s: S) → ℕ × S {
+        if id == x.id {
+            match x.status(s) {
+                Live(l) => (l.target, start(c, l, k, s)),
+                Revoked => (id, s),
+            }
+        } else {
+            (id, s)
+        }
+    }
+
+    theorem read_here<S>(c: Context<S>, x: Layer<S>, k: PropertyKey, s: S):
+        extend(c, x).method(x.id, k).run(s) = own(c, x.status(s), k).run(s)
+    {
+        by rw(extend, same_self)
+    }
+
+    theorem read_there<S>(
+        c: Context<S>, x: Layer<S>, id: ℕ, k: PropertyKey, s: S,
+        apart: id ≠ x.id,
+    ): extend(c, x).method(id, k).run(s) = c.method(id, k).run(s) {
+        by rw(extend, Reflects::eq_false(_, same_reflects(id, x.id), apart))
+    }
+
+    theorem ext_here<S>(c: Context<S>, x: Layer<S>, s: S):
+        extend(c, x).ext.is_extensible(x.id).run(s) = x.status(s).is_extensible(c.vm, c.host, c.ext).run(s)
+    {
+        by rw(extend, Extensibility::is_extensible, Extensibility::with_proxy, same_self)
+    }
+
+    theorem ext_there<S>(c: Context<S>, x: Layer<S>, id: ℕ, s: S, apart: id ≠ x.id):
+        extend(c, x).ext.is_extensible(id).run(s) = c.ext.is_extensible(id).run(s)
+    {
+        by rw(extend, Extensibility::is_extensible, Extensibility::with_proxy,
+            Reflects::eq_false(_, same_reflects(id, x.id), apart))
+    }
+
+    theorem at_status<S>(
+        c: Context<S>, status: ProxyStatus, s, t: S, upper: Bool,
+        bound: Bound(c.ext, upper),
+        ok: status.is_extensible(c.vm, c.host, c.ext).run(s) = (Ok(true), t),
+    ): upper = true {
+        match status generalizing (ok) {
+            Revoked => {
+                have clash: (c.vm.ops.error(TypeError): Eval<S, Bool>).run(s) ≠ (Ok(true), t) :=
+                    by ground(PropertyOps::error);
+                false_elim(clash(ok))
+            },
+            Live(l) => {
+                have inner := l.answer(c.vm, c.host, c.ext, s, t, true, ok);
+                bound(l.target, l.offer(c.vm, c.host).run(s).snd, t, inner)
+            },
+        }
+    }
+
+    theorem proxy_bound<S>(
+        c: Context<S>, x: Layer<S>, upper: Bool,
+        bound: Bound(c.ext, upper),
+    ): Bound(extend(c, x).ext, upper) {
+        λ id s t ok => match dec_of_reflects(_, same_reflects(id, x.id)) {
+            Inr(apart) => bound(id, s, t, ext_there(c, x, id, s, apart).symm.trans(ok)),
+            Inl(eq) => {
+                rw(eq) in ok;
+                at_status(c, x.status(s), s, t, upper, bound, ext_here(c, x, s).symm.trans(ok))
+            },
+        }
+    }
+
+    theorem one_layer<S>(
+        c: Context<S>, x: Layer<S>, upper: Bool, id: ℕ, k: PropertyKey, p: Cell, s, t: S,
+        bound: Bound(c.ext, upper),
+        found: extend(c, x).method(id, k).run(s) = (Ok(p), t),
+    ):
+        let next := enter(c, x, id, k, s);
+        ∃ old: Cell, ∃ u: S, c.method(next.fst, k).run(next.snd) = (Ok(old), u) ∧ permits(upper, old, p) = true
+    {
+        match dec_of_reflects(_, same_reflects(id, x.id)) {
+            Inr(apart) => {
+                have same: enter(c, x, id, k, s) = (id, s) :=
+                    by rw(enter, Reflects::eq_false(_, same_reflects(id, x.id), apart));
+                rw(same);
+                ⟨p, t, read_there(c, x, id, k, s, apart).symm.trans(found), identity(upper, p)⟩
+            },
+            Inl(eq) => {
+                rw(eq) in found;
+                have hit := read_here(c, x, k, s).symm.trans(found);
+                match status: x.status(s) {
+                    Revoked => { rw(revoked(c, k, s)) in hit; false_elim(never(c.vm.ops, s, t, p)(hit)) },
+                    Live(l) => {
+                        have same: enter(c, x, id, k, s) = (l.target, start(c, l, k, s)) :=
+                            by rw(eq, enter, same_self, status);
+                        rw(same);
+                        observed(c, l, upper, k, p, s, t, bound, hit)
+                    },
+                }
+            },
+        }
+    }
+}

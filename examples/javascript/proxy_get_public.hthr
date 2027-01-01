@@ -1,0 +1,126 @@
+// Reflect the terminal descriptor using all three public predicates.
+// A locked descriptor forces the same presence and enumerability even
+// when extensibility can change and arbitrary user code can run.
+import self::proxy_get_terminal;
+
+namespace ProxyGet {
+    fn locked_flag(g: Invariant) → Option<Bool> {
+        match g {
+            Absent => None,
+            Flexible => None,
+            MutableData(e) => Some(e),
+            FrozenData(e, _) => Some(e),
+            FixedAccessor(e, _, _) => Some(e),
+        }
+    }
+
+    theorem locked_projection(old: OwnProperty, locked: old.configurable() = false):
+        locked_flag(invariant(true, Some(old))) = Some(old.enumerable())
+    {
+        match old generalizing (locked) {
+            DataProperty(_, w, _, c) => {
+                have off: c = false := locked;
+                rw(off);
+                match w {
+                    _ => Refl(),
+                }
+            },
+            AccessorProperty(_, _, _, c) => {
+                have off: c = false := locked;
+                by rw(off)
+            },
+        }
+    }
+
+    theorem locked_result(
+        p: Cell, flag: Bool,
+        eq: locked_flag(invariant(true, p)) = Some(flag),
+    ): p.is_some() = true ∧ OwnLookup::enumerable(p) = flag {
+        match p generalizing (eq) {
+            None => {
+                have bad: Option::None<Bool> = Some(flag) := eq;
+                by ground
+            },
+            Some(d) => {
+                have same: d.enumerable() = flag := match can: d.configurable() {
+                    true => {
+                        have free: invariant(true, Some(d)) = Flexible := by rw(invariant, can);
+                        rw(free, locked_flag) in eq;
+                        by ground
+                    },
+                    false => {
+                        have tie := locked_projection(d, can).symm.trans(eq);
+                        by ground
+                    },
+                };
+                ⟨Refl(), same⟩
+            },
+        }
+    }
+
+    fn underlying<S>(base: Context<S>, layers: List<Layer<S>>, id: ℕ, k: PropertyKey, s: S) → Result<Cell, Value> × S {
+        let bottom := descend(base, layers, id, k, s);
+        base.method(bottom.fst, k).run(bottom.snd)
+    }
+
+    theorem public_fixed<S>(
+        base: Context<S>, layers: List<Layer<S>>, symbol: ℕ, digits: DecimalFormat, id: ℕ, k: PropertyKey, s, t: S,
+        p: Cell, old: OwnProperty, u: S,
+        ok: stack(base, layers).method(id, k).run(s) = (Ok(p), t),
+        read: underlying(base, layers, id, k, s) = (Ok(Some(old)), u),
+        locked: old.configurable() = false,
+    ): OwnLookup::Results(stack(base, layers).method, base.vm, symbol, digits, id, k, s, t, true, old.enumerable()) {
+        let bottom := descend(base, layers, id, k, s);
+        have ⟨cell, v, found, same⟩ := preserved(base, layers, id, k, s, t, p, ok);
+        have selected :=
+            Eval::ok_unique(base.method(bottom.fst, k), bottom.snd, v, u, cell, Some(old), found, read).left;
+        rw(selected) in same;
+        have flag := cong_fn(locked_flag, same.symm).trans(locked_projection(old, locked));
+        let ⟨present, visible⟩ := locked_result(p, old.enumerable(), flag);
+        have answer := OwnLookup::results(stack(base, layers).method, base.vm, symbol, digits, id, k, s, t, p, ok);
+        rw(present, visible) in answer;
+        answer
+    }
+
+    fn exists_flag(g: Invariant) → Bool {
+        match g {
+            Absent => false,
+            _ => true,
+        }
+    }
+
+    theorem known(p: Cell): exists_flag(invariant(false, p)) = p.is_some() {
+        match p {
+            None => Refl(),
+            Some(d) => match d {
+                DataProperty(_, w, _, c) => match c {
+                    _ => match w {
+                        _ => Refl(),
+                    },
+                },
+                AccessorProperty(_, _, _, c) => match c {
+                    _ => Refl(),
+                },
+            },
+        }
+    }
+
+    theorem closed<S>(
+        base: Context<S>, layers: List<Layer<S>>, symbol: ℕ, digits: DecimalFormat, id: ℕ, k: PropertyKey, s, t: S,
+        p: Cell,
+        bound: Bound(base.ext, false),
+        ok: stack(base, layers).method(id, k).run(s) = (Ok(p), t),
+    ):
+        ∃ old: Cell, ∃ u: S,
+        underlying(base, layers, id, k, s) = (Ok(old), u)
+            ∧ OwnLookup::Results(stack(base, layers).method, base.vm, symbol, digits, id, k, s, t,
+                old.is_some(), OwnLookup::enumerable(p))
+    {
+        have ⟨old, u, found, pass⟩ := terminal(base, layers, false, id, k, s, t, p, bound, ok);
+        have same := cong_fn(exists_flag, exact(false, old, p).mp(pass));
+        have eq := known(p).symm.trans(same).trans(known(old));
+        have answer := OwnLookup::results(stack(base, layers).method, base.vm, symbol, digits, id, k, s, t, p, ok);
+        rw(eq) in answer;
+        ⟨old, u, found, answer⟩
+    }
+}

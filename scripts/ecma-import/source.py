@@ -30,7 +30,7 @@ import closure_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "547650857eaa5e7f3ec2bf056a7e8febf8da92b854ff82671c8eb0aa146eb45c"
+SNAPSHOT_SHA256 = "cc3228ec57c5ae139e66fc2f891ad39fc9c6236fa8e1c70ff6e4b88747a2fd72"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -259,7 +259,11 @@ ENUMERABLE_OPS = {
 ENUMERATION = DIRECTORY / "enumeration.hthr"
 PROXY_KEYS = "sec-proxy-object-internal-methods-and-internal-slots-ownpropertykeys"
 PROXY_OWN = DIRECTORY / "proxy_keys.hthr"
+PROXY_GET = "sec-proxy-object-internal-methods-and-internal-slots-getownproperty-p"
+PROXY_LOOKUP = DIRECTORY / "proxy_lookup.hthr"
 PROPERTY_RULES = DESCRIPTORS | WRITE_ENTRY | LOOKUP_ENTRY | BATCH_ENTRY | KEY_HEADERS | ARRAY_METHODS | PUBLIC_KEYS | ENUMERABLE_OPS | {
+    PROXY_GET: (f"[[GetOwnProperty]] ( {KEY}): either a normal completion containing "
+                "either a Property Descriptor or *undefined*, or a throw completion"),
     PROXY_KEYS: "[[OwnPropertyKeys]] ( ): either a normal completion containing a List of property keys or a throw completion",
 }
 ORDINARY_OWN = "sec-ordinarygetownproperty"
@@ -286,7 +290,7 @@ INDEX_KEYS = {
     **INDEX_METHODS,
 }
 INTERNAL_RECEIVERS = {ORDINARY_EXT: "an ordinary object", PROXY_EXT: "a Proxy exotic object",
-                      PROXY_KEYS: "a Proxy exotic object",
+                      PROXY_KEYS: "a Proxy exotic object", PROXY_GET: "a Proxy exotic object",
                       LIST_KEYS: "an ordinary object", ARRAY_DEFINE: "an Array exotic object",
                       **dict.fromkeys(INDEX_METHODS, "a TypedArray")}
 EXT_HEADERS = {

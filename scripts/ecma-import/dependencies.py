@@ -15,7 +15,7 @@ from source import FROM_DESCRIPTOR, LOOKUP_REFLECT, LOOKUP_OBJECT
 from source import HAS_OWN, OBJECT_HAS_OWN, PROTO_HAS_OWN, IS_ENUMERABLE, OWN_TESTS
 from source import ARRAY_CREATE, ARRAY_SET_LENGTH, ARRAY_DEFINE
 from source import ENUMERABLE, ENUMERABLE_OPS, FUNCTION_LABELS, SET_LENGTH
-from source import PROXY_KEYS, LIST_FROM_ARRAY, ARRAY_FROM_LIST, GET_KEYS, OWN_NAMES, OWN_SYMBOLS, REFLECT_KEYS
+from source import PROXY_KEYS, PROXY_GET, LIST_FROM_ARRAY, ARRAY_FROM_LIST, GET_KEYS, OWN_NAMES, OWN_SYMBOLS, REFLECT_KEYS
 from source import COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE
 from source import DEFINE_ORDINARY, DEFINE_RULES, DEFINE_REFLECT, DEFINE_OBJECT, DEFINE_THROW, TO_DESCRIPTOR
 from source import CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET, INDEX_DELETE, INDEX_DEFINE, INDEX_OWN
@@ -428,6 +428,13 @@ def audit(algorithm, calls, arities):
                 "expected a key snapshot and descriptor inspection")
     elif algorithm.clause in ENUMERABLE_OPS:
         extra.update({"ToObject": ("?", 1), "EnumerableOwnProperties": ("?", 2)})
+    if algorithm.clause == PROXY_GET:
+        extra.update({"ValidateNonRevokedProxy": ("?", 1), "GetMethod": ("?", 2), "Call": ("?", 3),
+                      "IsExtensible": ("?", 1), "ToPropertyDescriptor": ("?", 1),
+                      "CompletePropertyDescriptor": ("", 1), "IsCompatiblePropertyDescriptor": ("", 3)})
+        syntax.add("InvokeMethodExpression")
+        require(calls.other["InvokeMethodExpression"] == 2 and calls.methods == {"?[[GetOwnProperty]]": 2},
+                "expected both target descriptor lookups")
     if algorithm.clause == PROXY_KEYS:
         extra.update({"ValidateNonRevokedProxy": ("?", 1), "GetMethod": ("?", 2), "Call": ("?", 3),
                       "CreateListFromArrayLike": ("?", 2), "IsExtensible": ("?", 1)})

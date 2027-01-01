@@ -315,6 +315,106 @@ All three calls consult its own descriptor and preserve the entire
 heap. An inherited property contributes nothing. Neither a getter on
 the object nor one on its prototype runs during this test.
 
+## What can a descriptor trap change?
+
+Suppose the target has a non-configurable writable property `x` with
+value `1`. A proxy can report `2`. Can it also report that the property
+is read-only? Try the calls separately.
+
+```js
+const target = {}
+Object.defineProperty(target, "x", {value: 1, writable: true})
+function read(writable) {
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor() { return {value: 2, writable} }
+  })
+  return Object.getOwnPropertyDescriptor(proxy, "x").value
+}
+read(true)   // 2
+read(false)  // throws TypeError
+```
+
+Ordinary redefinition could make this property read-only. The
+[proxy rule](../../examples/javascript/proxy_lookup.hthr) imposes an
+extra test. A proxy reporting a non-configurable read-only property
+must already have observed one on the target. Omitting `writable`
+from the object above has the same effect as `false`. Completion fills
+in the field **before** the compatibility test.
+
+[`ProxyGet::exact`](../../examples/javascript/proxy_get_class.hthr)
+classifies a possible report by five cases. Take the two descriptors,
+using absence for a missing property. Apply the table to each with the
+same extensibility answer. The report passes exactly when the two cases
+and all the information they retain coincide.
+
+| Case | Applies to | Information retained |
+| --- | --- | --- |
+| Absent | Missing on a non-extensible target | Absence |
+| Flexible | Configurable, or missing on an extensible target | No other fields |
+| Mutable data | Non-configurable, writable data | Enumerability |
+| Frozen data | Non-configurable, read-only data | Enumerability and value by `SameValue` |
+| Fixed accessor | Non-configurable accessor | Enumerability and both method identities, including missing methods |
+
+For the first two rows, an extensible target can hide or acquire a
+reported configurable property. A non-extensible one can still change
+the reported attributes of an existing configurable property.
+
+### When are the observations taken?
+
+[`success`](../../examples/javascript/proxy_get_path.hthr) gives
+necessary and sufficient conditions for a live proxy to return a
+descriptor or absence, including the final state.
+
+1. Capture the target and handler, then look up the trap. A missing
+   trap delegates with the state left by looking it up.
+2. Call the trap with the handler as `this` and the target and key as
+   arguments. Reject a primitive result other than `undefined` before
+   any target lookup.
+3. Read the target's descriptor in the state left by that call. If the
+   trap reported `undefined`, absence on the target succeeds immediately
+   and a non-configurable property fails immediately. Only the remaining
+   case queries extensibility.
+4. For an object result, query extensibility, then convert the returned
+   object to a descriptor. Getters can run here. Complete the record
+   and compare it against the **earlier** observations.
+
+The [field proof](../../examples/javascript/proxy_get_laws.hthr)
+discharges the assertion about the target's `writable` field. An
+accessor on a non-configurable target would already have failed the
+data compatibility test. The [classification proof](../../examples/javascript/proxy_get_fixed.hthr)
+uses the generated `IsCompatiblePropertyDescriptor` on the completed
+record.
+
+### What does nesting change?
+
+For a nonempty list of descriptor checks whose reports feed the next
+check, [`stack_iff`](../../examples/javascript/proxy_get_stack.hthr)
+gives an exact answer. Classify the endpoints as extensible if **any**
+check saw an extensible target. Otherwise use the non-extensible
+classification. Equality suffices because the intermediate reports can
+place the only change at an open layer, or at the last layer if all are
+closed. This is a statement about allowed reports. It does not say
+that particular JavaScript handlers can produce every such sequence.
+
+The [execution proof](../../examples/javascript/proxy_get_terminal.hthr)
+also covers real method dispatch in the model. Each layer installs
+`[[GetOwnProperty]]` and `[[IsExtensible]]` at one address. Each method
+reads revocation status anew. `descend` follows the selected addresses,
+using the state after the handler lookup and any trap call at each
+level. On success the terminal method returned a descriptor or absence
+at **that** address and state. The outer answer preserves its class
+under the extensible classification. If the base methods never report
+extensibility, the stronger classification holds too.
+
+[`public_fixed`](../../examples/javascript/proxy_get_public.hthr)
+specializes this to `Object.hasOwn`, `hasOwnProperty` and
+`propertyIsEnumerable` on object receivers with String or Symbol keys.
+If the terminal property was non-configurable when read, all three
+predicates agree with that observation on successful runs. This allows
+side effects before and after the read, including a trap revoking a
+proxy. The model uses finite overlays. Calls into user code and the
+initial method table are parameters.
+
 ## When does a descriptor round trip?
 
 A common way to preserve a property, including its flags, is to copy its

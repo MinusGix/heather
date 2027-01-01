@@ -1,0 +1,95 @@
+// A trap returning undefined can avoid IsExtensible altogether.
+// Preserve its exceptional path as well as its successful ones.
+import self::proxy_get_present;
+
+namespace ProxyGet {
+    fn Hidden<S>(c: Context<S>, target: ℕ, old: Cell, s, t: S) → Sort {
+        match old {
+            None => s = t,
+            Some(p) => p.configurable() = true ∧ c.ext.is_extensible(target).run(s) = (Ok(true), t),
+        }
+    }
+
+    theorem hide_result<S>(ops: PropertyOps<S>, query: Eval<S, Bool>, p: Cell, s, t: S):
+        query.bind(λ open => if ! open { ops.error(TypeError) } else { Eval::pure(None) }).run(s) = (Ok(p), t)
+            ↔ p = None ∧ query.run(s) = (Ok(true), t)
+    {
+        rw(Eval::bind);
+        match query.run(s) {
+            (Ok(true), _) => by ground(Eval::pure),
+            (Ok(false), _) => by ground(PropertyOps::error),
+            (Err(_), _) => by ground,
+        }
+    }
+
+    theorem hidden<S>(c: Context<S>, target: ℕ, old, p: Cell, s, t: S):
+        missing(c.vm.ops, c.ext, target, old).run(s) = (Ok(p), t) ↔ p = None ∧ Hidden(c, target, old, s, t)
+    {
+        match old {
+            None => by ground(missing, Eval::pure, Hidden),
+            Some(d) => {
+                rw(missing, Hidden);
+                match d.configurable() {
+                    false => by ground(PropertyOps::error),
+                    true => {
+                        have iff := hide_result(c.vm.ops, c.ext.is_extensible(target), p, s, t);
+                        ⟨λ ok => { let ⟨a, b⟩ := iff.mp(ok); ⟨a, Refl(), b⟩ },
+                            λ h => iff.mpr(⟨h.left, h.right.right⟩)⟩
+                    },
+                }
+            },
+        }
+    }
+
+    theorem never<S>(ops: PropertyOps<S>, s, t: S, p: Cell): ops.error(TypeError).run(s) ≠ (Ok(p), t) {
+        by ground(PropertyOps::error)
+    }
+
+    fn Seen<S>(c: Context<S>, target: ℕ, k: PropertyKey, result: Value, p: Cell, s, t: S) → Sort {
+        ∃ old: Cell, ∃ u: S, c.method(target, k).run(s) = (Ok(old), u)
+            ∧ match result {
+                Undefined => p = None ∧ Hidden(c, target, old, u, t),
+                Object(obj) => Present(c, target, obj, old, p, u, t),
+                _ => False,
+            }
+    }
+
+    theorem valid_report<S>(c: Context<S>, target: ℕ, k: PropertyKey, result: Value, p: Cell, s, t: S):
+        report(c.vm, c.host, c.ext, c.method, target, k, result).run(s) = (Ok(p), t)
+            ↔ Seen(c, target, k, result, p, s, t)
+    {
+        let read := c.method(target, k);
+        match result {
+            Undefined => {
+                let next := missing(c.vm.ops, c.ext, target);
+                ⟨
+                    λ ok => {
+                        have ⟨old, u, got, finished⟩ := Eval::split_ok(read, next, s, t, p, ok);
+                        ⟨old, u, got, hidden(c, target, old, p, u, t).mp(finished)⟩
+                    },
+                    λ seen => {
+                        let ⟨old, u, got, absent⟩ := seen;
+                        Eval::bind_ok(e = read, s = s, got, next).trans(hidden(c, target, old, p, u, t).mpr(absent))
+                    },
+                ⟩
+            },
+            Object(obj) => {
+                let next := present(c.vm, c.host, c.ext, target, obj);
+                ⟨
+                    λ ok => {
+                        have ⟨old, u, got, finished⟩ := Eval::split_ok(read, next, s, t, p, ok);
+                        ⟨old, u, got, reported(c, target, obj, old, p, u, t).mp(finished)⟩
+                    },
+                    λ seen => {
+                        let ⟨old, u, got, allowed⟩ := seen;
+                        Eval::bind_ok(e = read, s = s, got, next).trans(reported(c, target, obj, old, p, u, t).mpr(allowed))
+                    },
+                ⟩
+            },
+            _ => ⟨λ ok => false_elim(never(c.vm.ops, s, t, p)(ok)), λ seen => {
+                let ⟨_, _, _, bad⟩ := seen;
+                false_elim(bad)
+            }⟩,
+        }
+    }
+}

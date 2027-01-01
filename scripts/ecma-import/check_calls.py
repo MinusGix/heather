@@ -40,8 +40,9 @@ import identifier_model
 import strict_schema
 import strict_model
 import proxy_model
+import proxy_get_model
 import list_model
-from source import LIST_FROM_ARRAY, PROXY_KEYS
+from source import LIST_FROM_ARRAY, PROXY_KEYS, PROXY_GET
 from source import FUNCTION_LABELS
 from source import ENUMERABLE_OPS, OBJECT_ENTRIES, OBJECT_KEYS, OBJECT_VALUES
 from source import ARRAY_FROM_LIST, OWN_NAMES, OWN_SYMBOLS, PUBLIC_KEYS, REFLECT_KEYS
@@ -1031,6 +1032,8 @@ def check_rule(rule, catalog):
         return check_typed(rule, catalog, {})
     if rule.clause == PROXY_KEYS:
         proxy_model.read(rule)
+    if rule.clause == PROXY_GET:
+        proxy_get_model.read(rule)
     if rule.clause in KEY_HEADERS:
         key_order_model.read(rule)
         return check_typed(rule, catalog, {})

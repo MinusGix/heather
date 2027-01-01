@@ -1,0 +1,99 @@
+// Every successful proxy lookup, including all user-visible state
+// transitions. The handler sees its own identity and both arguments.
+// The target method sees the state *after* the trap returned.
+import self::proxy_get_report;
+
+namespace ProxyGet {
+    fn own<S>(c: Context<S>, proxy: ProxyStatus, k: PropertyKey) → Eval<S, Cell> {
+        proxy.get_own(c.vm, c.host, c.ext, c.method, k)
+    }
+
+    fn lookup<S>(c: Context<S>, l: ProxyLink) → Eval<S, Option<ℕ>> {
+        c.vm.get_method(Object(l.handler), StringKey(JSString::ascii("getOwnPropertyDescriptor")))
+    }
+
+    fn invoke<S>(c: Context<S>, l: ProxyLink, k: PropertyKey, trap: ℕ) → Eval<S, Value> {
+        c.vm.call(Object(trap), Object(l.handler), Some([Object(l.target), k.value()]))
+    }
+
+    fn process<S>(c: Context<S>, l: ProxyLink, k: PropertyKey, result: Value) → Eval<S, Cell> {
+        report(c.vm, c.host, c.ext, c.method, l.target, k, result)
+    }
+
+    fn route<S>(c: Context<S>, l: ProxyLink, k: PropertyKey, method: Option<ℕ>) → Eval<S, Cell> {
+        match method {
+            None => c.method(l.target, k),
+            Some(f) => invoke(c, l, k, f).bind(process(c, l, k)),
+        }
+    }
+
+    theorem revoked<S>(c: Context<S>, k: PropertyKey, s: S):
+        own(c, Revoked, k).run(s) = c.vm.ops.error(TypeError).run(s)
+    {
+        Refl()
+    }
+
+    theorem live<S>(c: Context<S>, l: ProxyLink, k: PropertyKey, s: S):
+        own(c, Live(l), k).run(s) = lookup(c, l).bind(route(c, l, k)).run(s)
+    {
+        Refl()
+    }
+
+    theorem delegate<S>(
+        c: Context<S>, l: ProxyLink, k: PropertyKey, s, u: S,
+        got: lookup(c, l).run(s) = (Ok(None), u),
+    ): own(c, Live(l), k).run(s) = c.method(l.target, k).run(u) {
+        live(c, l, k, s).trans(Eval::bind_ok(e = lookup(c, l), s = s, got, route(c, l, k)))
+    }
+
+    theorem call_trap<S>(
+        c: Context<S>, l: ProxyLink, k: PropertyKey, f: ℕ, s, u: S,
+        got: lookup(c, l).run(s) = (Ok(Some(f)), u),
+    ): own(c, Live(l), k).run(s) = invoke(c, l, k, f).bind(process(c, l, k)).run(u) {
+        live(c, l, k, s).trans(Eval::bind_ok(e = lookup(c, l), s = s, got, route(c, l, k)))
+    }
+
+    theorem reply<S>(
+        c: Context<S>, l: ProxyLink, k: PropertyKey, f: ℕ, v: Value, s, u, w: S,
+        got: lookup(c, l).run(s) = (Ok(Some(f)), u),
+        called: invoke(c, l, k, f).run(u) = (Ok(v), w),
+    ): own(c, Live(l), k).run(s) = process(c, l, k, v).run(w) {
+        call_trap(c, l, k, f, s, u, got).trans(Eval::bind_ok(e = invoke(c, l, k, f), s = u, called, process(c, l, k)))
+    }
+
+    fn Returned<S>(c: Context<S>, l: ProxyLink, k: PropertyKey, p: Cell, s, t: S) → Sort {
+        (∃ u: S, lookup(c, l).run(s) = (Ok(None), u) ∧ c.method(l.target, k).run(u) = (Ok(p), t))
+            ∨ (∃ f: ℕ, ∃ v: Value, ∃ u, w: S,
+                lookup(c, l).run(s) = (Ok(Some(f)), u)
+                    ∧ invoke(c, l, k, f).run(u) = (Ok(v), w)
+                    ∧ Seen(c, l.target, k, v, p, w, t))
+    }
+
+    theorem success<S>(c: Context<S>, l: ProxyLink, k: PropertyKey, p: Cell, s, t: S):
+        own(c, Live(l), k).run(s) = (Ok(p), t) ↔ Returned(c, l, k, p, s, t)
+    {
+        ⟨
+            λ ok => {
+                rw(live) in ok;
+                have ⟨method, u, got, next⟩ := Eval::split_ok(lookup(c, l), route(c, l, k), s, t, p, ok);
+                match method generalizing (got, next) {
+                    None => Inl(⟨u, got, next⟩),
+                    Some(f) => {
+                        have ⟨v, w, called, end⟩ := Eval::split_ok(invoke(c, l, k, f), process(c, l, k), u, t, p, next);
+                        Inr(⟨f, v, u, w, got, called, valid_report(c, l.target, k, v, p, w, t).mp(end)⟩)
+                    },
+                }
+            },
+            λ path => match path {
+                Inl(same) => {
+                    let ⟨u, got, direct⟩ := same;
+                    delegate(c, l, k, s, u, got).trans(direct)
+                },
+                Inr(step) => {
+                    let ⟨f, v, u, w, got, called, seen⟩ := step;
+                    reply(c, l, k, f, v, s, u, w, got, called).trans(valid_report(c, l.target, k, v, p, w, t).mpr(seen))
+                },
+            },
+        ⟩
+    }
+}

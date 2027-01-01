@@ -59,9 +59,11 @@ import entries_emit
 import entries_model
 import proxy_emit
 import proxy_model
+import proxy_get_model
+import proxy_get_emit
 import list_emit
 import list_model
-from source import ARRAY_LIKE, LIST_FROM_ARRAY, PROXY_KEYS, PROXY_OWN
+from source import ARRAY_LIKE, LIST_FROM_ARRAY, PROXY_KEYS, PROXY_OWN, PROXY_GET, PROXY_LOOKUP
 from source import FUNCTION_LABELS, FUNCTION_PROPERTIES
 from source import ENUMERABLE_OPS, ENUMERATION
 from source import KEY_ARRAYS, PUBLIC_KEYS
@@ -486,6 +488,8 @@ def emit(algorithm):
             return reflect_emit.definition(algorithm.clause, reflect_model.read(algorithm)), None
         if algorithm.clause == LIST_FROM_ARRAY:
             return list_emit.definition(list_model.read(algorithm).plan), None
+        if algorithm.clause == PROXY_GET:
+            return proxy_get_emit.definition(proxy_get_model.read(algorithm)), None
         if algorithm.clause == PROXY_KEYS:
             return proxy_emit.definition(proxy_model.read(algorithm)), None
         if family := syntax_families.BY_CLAUSE.get(algorithm.clause):
@@ -613,6 +617,8 @@ def destination(algorithm):
         return REFLECT
     if algorithm.clause == LIST_FROM_ARRAY:
         return ARRAY_LIKE
+    if algorithm.clause == PROXY_GET:
+        return PROXY_LOOKUP
     if algorithm.clause == PROXY_KEYS:
         return PROXY_OWN
     if family := syntax_families.BY_CLAUSE.get(algorithm.clause):
@@ -756,7 +762,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               *((f.model.RULES, f.inputs) for f in syntax_families.FAMILIES),
               (strict_model.RULES, "strict_code"),
               (KEY_ARRAYS, "array_factory"), (ENUMERATION, "enum_inputs"),
-              (ARRAY_LIKE, "list_inputs"), (PROXY_OWN, "proxy_inputs"),
+              (ARRAY_LIKE, "list_inputs"), (PROXY_OWN, "proxy_inputs"), (PROXY_LOOKUP, "extensibility"),
               (REFLECT, "conversions"), (OWN_LOOKUP, "ordinary_slots"), (TYPED_OWN, "typed_slots"),
               (VIEW_IO, "view_store"), (VIEW_BUILTINS, "view_access"),
               (MATH_ROUND, "rounding_data"),
@@ -769,6 +775,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (PROPERTY_ACCESS, "private_scope"), (INSTANCES, "class_data"), (EXTENSIBILITY, "proxy_data"))}
     for path in (PROPERTY_ACCESS, SUPER_ACCESS):
         files[path][0] += "\nimport self::directive_rules;"
+    files[PROXY_LOOKUP][0] += "\nimport self::display_inputs;\nimport self::define_property;\nimport self::public_define;"
     files[TYPED_OWN][0] += "\nimport self::property_store;"
     files[BIGINT_PARTIAL][0] += "\nimport self::truncation;"
     files[BIGINT_CONVERSIONS][0] += "\nimport self::integral_number;"

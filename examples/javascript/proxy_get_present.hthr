@@ -1,0 +1,94 @@
+// Factor the generated control flow at the points where user code
+// can run. These equations compare the result and the final state.
+import self::proxy_get_stack;
+import self::eval_success;
+
+namespace ProxyGet {
+    struct Context<S> {
+        vm: Calls<S>,
+        host: Host,
+        ext: Extensibility<S>,
+        method: OwnLookup<S>,
+    }
+
+    fn finish<S>(ops: PropertyOps<S>, open: Bool, old, offered: Cell) → Eval<S, Cell> {
+        if permits(open, old, offered) { Eval::pure(offered) } else { ops.error(TypeError) }
+    }
+
+    theorem accepted<S>(ops: PropertyOps<S>, open: Bool, old, offered, p: Cell, s, t: S):
+        finish(ops, open, old, offered).run(s) = (Ok(p), t) ↔ permits(open, old, offered) = true ∧ p = offered ∧ s = t
+    {
+        rw(finish);
+        match permits(open, old, offered) {
+            true => by ground(Eval::pure),
+            false => by ground(PropertyOps::error),
+        }
+    }
+
+    fn decide_offer<S>(ops: PropertyOps<S>, old: Cell, open: Bool, d: PropertyDescriptor) → Eval<S, Cell> {
+        match validate(open, old, d.complete()) {
+            Some(e) => ops.error(e),
+            None => Eval::pure(Some(d.complete())),
+        }
+    }
+
+    theorem validated<S>(ops: PropertyOps<S>, old: Cell, open: Bool, d: PropertyDescriptor):
+        decide_offer(ops, old, open, d) = finish(ops, open, old, Some(d.complete()))
+    {
+        rw(decide_offer, permitted, finish, check);
+        match permits(open, old, Some(d.complete())) {
+            _ => Refl(),
+        }
+    }
+
+    fn convert<S>(c: Context<S>, obj: ℕ, old: Cell, open: Bool) → Eval<S, Cell> {
+        c.vm.to_property_descriptor(c.host, Object(obj)).bind(decide_offer(c.vm.ops, old, open))
+    }
+
+    theorem convert_at<S>(
+        c: Context<S>, target, obj: ℕ, old: Cell, open: Bool, s, u, t: S, d: PropertyDescriptor,
+        queried: c.ext.is_extensible(target).run(s) = (Ok(open), u),
+        built: c.vm.to_property_descriptor(c.host, Object(obj)).run(u) = (Ok(d), t),
+    ):
+        present(c.vm, c.host, c.ext, target, obj, old).run(s) =
+        finish(c.vm.ops, open, old, Some(d.complete())).run(t)
+    {
+        have query := Eval::bind_ok(e = c.ext.is_extensible(target), s = s, queried, convert(c, obj, old));
+        have scan :=
+            Eval::bind_ok(e = c.vm.to_property_descriptor(c.host, Object(obj)), s = u, built, decide_offer(c.vm.ops, old, open));
+        rw(validated) in scan;
+        query.trans(scan)
+    }
+
+    fn Present<S>(c: Context<S>, target, obj: ℕ, old, p: Cell, s, t: S) → Sort {
+        ∃ open: Bool, ∃ u: S, ∃ d: PropertyDescriptor,
+            c.ext.is_extensible(target).run(s) = (Ok(open), u)
+                ∧ c.vm.to_property_descriptor(c.host, Object(obj)).run(u) = (Ok(d), t)
+                ∧ p = Some(d.complete())
+                ∧ permits(open, old, p) = true
+    }
+
+    theorem reported<S>(c: Context<S>, target, obj: ℕ, old, p: Cell, s, t: S):
+        present(c.vm, c.host, c.ext, target, obj, old).run(s) = (Ok(p), t) ↔ Present(c, target, obj, old, p, s, t)
+    {
+        ⟨
+            λ ok => {
+                have ⟨open, u, query, next⟩ :=
+                    Eval::split_ok(c.ext.is_extensible(target), convert(c, obj, old), s, t, p, ok);
+                have ⟨d, v, scan, last⟩ := Eval::split_ok(c.vm.to_property_descriptor(c.host, Object(obj)),
+                    decide_offer(c.vm.ops, old, open), u, t, p, next);
+                rw(validated) in last;
+                have ⟨pass, value, tail⟩ := accepted(c.vm.ops, open, old, Some(d.complete()), p, v, t).mp(last);
+                rw(tail) in scan;
+                rw(-value) in pass;
+                ⟨open, u, d, query, scan, value, pass⟩
+            },
+            λ record => {
+                let ⟨open, u, d, query, scan, value, pass⟩ := record;
+                rw(value) in pass;
+                have end := accepted(c.vm.ops, open, old, Some(d.complete()), p, t, t).mpr(⟨pass, value, Refl()⟩);
+                convert_at(c, target, obj, old, open, s, u, t, d, query, scan).trans(end)
+            },
+        ⟩
+    }
+}

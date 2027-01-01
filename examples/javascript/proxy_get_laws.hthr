@@ -1,0 +1,85 @@
+// Reduce IsCompatiblePropertyDescriptor on a full proposal. A missing
+// target and a missing result are different branches in the spec.
+import self::proxy_lookup;
+import self::equality;
+
+namespace ProxyGet {
+    theorem existing(d: PropertyDescriptor, open: Bool, old: OwnProperty):
+        d.compatible(open, Some(old)) = d.early_return(old).unwrap_or(true)
+    {
+        rw(PropertyDescriptor::compatible, PropertyDescriptor::validate);
+        match d.early_return(old) {
+            None => Refl(),
+            Some(ok) => match ok {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem flexible(
+        d: PropertyDescriptor, open: Bool, old: OwnProperty,
+        can: old.configurable(),
+    ): d.compatible(open, Some(old)) = true {
+        rw(existing, PropertyDescriptor::early_return, can);
+        match (d.is_generic() && ! d.enumerable.is_some() && ! d.configurable.is_some()) {
+            _ => Refl(),
+        }
+    }
+
+    theorem new_property(open: Bool, p: OwnProperty):
+        validate(open, None, p) = if open && p.configurable() { None } else { Some(TypeError) }
+    {
+        have accepts: p.describe().compatible(open, None) = open := match open {
+            _ => Refl(),
+        };
+        rw(validate, accepts);
+        match open {
+            false => Refl(),
+            true => match p.configurable() {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem configurable(open: Bool, old, p: OwnProperty, can: old.configurable()):
+        validate(open, Some(old), p) = if p.configurable() { None } else { Some(TypeError) }
+    {
+        rw(validate, flexible(p.describe(), open, old, can), can);
+        Refl()
+    }
+
+    // A data proposal for a fixed accessor always fails the compatibility
+    // check, even if both methods in the original property are absent.
+    theorem data_for_accessor(open: Bool, g, s: Option<ℕ>, e: Bool, y: Value, v, f, c: Bool):
+        OwnProperty::DataProperty(y, v, f, c).describe().compatible(open, Some(AccessorProperty(g, s, e, false))) = false
+    {
+        rw(existing);
+        match c {
+            true => Refl(),
+            false => match f {
+                _ => match e {
+                    _ => Refl(),
+                },
+            },
+        }
+    }
+
+    theorem writable_assertion(
+        open: Bool, old, offered: OwnProperty,
+        fixed: old.configurable() = false,
+        compatible: offered.describe().compatible(open, Some(old)),
+        read_only: offered.describe().writable() = Some(false),
+    ): ∃ b: Bool, old.describe().writable() = Some(b) {
+        match old generalizing (fixed, compatible) {
+            DataProperty(_, w, _, _) => ⟨w, Refl()⟩,
+            AccessorProperty(g, s, e, c) => {
+                have off: c = false := fixed;
+                rw(off) in compatible;
+                match offered generalizing (compatible, read_only) {
+                    DataProperty(y, v, f, a) => { rw(data_for_accessor) in compatible; by ground },
+                    AccessorProperty(_, _, _, _) => by ground(OwnProperty::describe, PropertyDescriptor::writable),
+                }
+            },
+        }
+    }
+}

@@ -1,0 +1,100 @@
+// Recover the state at the target read from the actual calls. A
+// successful result can only come from a real descriptor observation,
+// even if a getter changed the target or revoked this proxy.
+import self::proxy_get_path;
+import self::proxy_laws;
+
+namespace ProxyGet {
+    fn start<S>(c: Context<S>, l: ProxyLink, k: PropertyKey, s: S) → S {
+        let (r, u) := lookup(c, l).run(s);
+        match r {
+            Ok(Some(f)) => invoke(c, l, k, f).run(u).snd,
+            _ => u,
+        }
+    }
+
+    // true allows any answer. false expresses the stronger assumption
+    // that no successful IsExtensible query returns true.
+    fn Bound<S>(ext: Extensibility<S>, upper: Bool) → Sort {
+        ∀ id: ℕ, ∀ s, t: S, ext.is_extensible(id).run(s) = (Ok(true), t) → upper = true
+    }
+
+    theorem unbounded<S>(ext: Extensibility<S>): Bound(ext, true) {
+        λ _ _ _ _ => Refl()
+    }
+
+    theorem upper_pass<S>(
+        ext: Extensibility<S>, upper: Bool, target: ℕ, s, t: S, open: Bool, old, p: Cell,
+        bound: Bound(ext, upper),
+        query: ext.is_extensible(target).run(s) = (Ok(open), t),
+        pass: permits(open, old, p),
+    ): permits(upper, old, p) = true {
+        match open generalizing (query, pass) {
+            true => { rw(bound(target, s, t, query)); pass },
+            false => match upper {
+                true => weaken(false, old, p, pass),
+                false => pass,
+            },
+        }
+    }
+
+    theorem hidden_pass<S>(
+        c: Context<S>, upper: Bool, target: ℕ, old: Cell, s, t: S,
+        bound: Bound(c.ext, upper),
+        hidden: Hidden(c, target, old, s, t),
+    ): permits(upper, old, None) = true {
+        match old generalizing (hidden) {
+            None => Refl(),
+            Some(d) => {
+                let ⟨can, query⟩ := hidden;
+                have open := bound(target, s, t, query);
+                have same: permits(upper, Some(d), None) = (d.configurable() && upper) := Refl();
+                by rw(same, can, open)
+            },
+        }
+    }
+
+    theorem sampled<S>(
+        c: Context<S>, upper: Bool, target: ℕ, k: PropertyKey, result: Value, p: Cell, s, t: S,
+        bound: Bound(c.ext, upper),
+        seen: Seen(c, target, k, result, p, s, t),
+    ): ∃ old: Cell, ∃ u: S, c.method(target, k).run(s) = (Ok(old), u) ∧ permits(upper, old, p) = true {
+        let ⟨old, u, read, rest⟩ := seen;
+        have ok: permits(upper, old, p) = true := match result generalizing (rest) {
+            Undefined => {
+                let ⟨none, hidden⟩ := rest;
+                rw(none);
+                hidden_pass(c, upper, target, old, u, t, bound, hidden)
+            },
+            Object(_) => {
+                let ⟨open, v, _, query, _, _, pass⟩ := rest;
+                upper_pass(c.ext, upper, target, u, v, open, old, p, bound, query, pass)
+            },
+            _ => false_elim(rest),
+        };
+        ⟨old, u, read, ok⟩
+    }
+
+    theorem observed<S>(
+        c: Context<S>, l: ProxyLink, upper: Bool, k: PropertyKey, p: Cell, s, t: S,
+        bound: Bound(c.ext, upper),
+        ok: own(c, Live(l), k).run(s) = (Ok(p), t),
+    ): ∃ old: Cell, ∃ u: S,
+        c.method(l.target, k).run(start(c, l, k, s)) = (Ok(old), u) ∧ permits(upper, old, p) = true
+    {
+        match success(c, l, k, p, s, t).mp(ok) {
+            Inl(direct) => {
+                let ⟨u, got, read⟩ := direct;
+                have same: start(c, l, k, s) = u := by rw(start, got);
+                rw(same);
+                ⟨p, t, read, identity(upper, p)⟩
+            },
+            Inr(trapped) => {
+                let ⟨f, v, u, w, got, called, seen⟩ := trapped;
+                have same: start(c, l, k, s) = w := by rw(start, got, called);
+                rw(same);
+                sampled(c, upper, l.target, k, v, p, w, t, bound, seen)
+            },
+        }
+    }
+}
