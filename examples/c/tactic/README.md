@@ -83,6 +83,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Describe the effects independently of store order | `by c_links_post(fact)` | [Postcondition](link_post.hthr) proves the final fields and preserves every other byte. |
 | Place two symbols in one text section | `by c_same_section` | [Shared section](same_section.hthr) checks the actual object and placement. A matching name is insufficient. |
 | Protect a caller during nested calls | `by c_stack` | [All spills](stack.hthr) and the caller’s return slot must be disjoint from the new call. |
+| Check a frame for repeated calls | `by c_activation(v)` | [Linux and Windows](frames.hthr) prove stack alignment modulo 16, room for the home area and separation of both the next return slot and home area from all saved words. The stores still need permissions. |
 | Restore from the actual frame | `by c_pop(home)`, `by c_return(home)` | [Positions](restore.hthr) are computed from the push history and current stack address. |
 | Request an ABI postcondition | `by c_abi(back.reply, back.extra)` | [Caller](../queue_metrics_clients.py) projects PC, stack, flags and nonvolatile registers. No rule for a volatile result. |
 | Check a reading against a concrete batch | `by c_readback(done, read, entry, parsed, fits, known, length)` | [Readback](readback.hthr) checks both 64-bit values and the timeout, including wrapping, singleton and empty cases. The old values must be known. |

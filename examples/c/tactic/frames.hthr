@@ -1,0 +1,22 @@
+// Three different frame layouts preserve alignment. The third word
+// in the Linux caller may itself be a scratch register.
+import self::activation;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work::FrameExamples {
+    fn small → Activation { Activation::mk(Target::sysv, λ v => [v.gpr.r14, v.gpr.rbx, v.gpr.rax], 0, λ _ _ => []) }
+
+    fn windows → Activation { Activation::mk(Target::windows, λ v => [v.gpr.rdi, v.gpr.rsi], 40, λ _ _ => []) }
+
+    fn large → Activation {
+        Activation::mk(Target::windows, λ v => [v.gpr.rdi, v.gpr.rsi, v.gpr.rbx], 32, λ _ _ => [])
+    }
+
+    theorem unix(v: View): Fits(small, v) { by c_activation(v) }
+
+    theorem full(v: View): Fits(large, v) { by c_activation(v) }
+
+    theorem reserved(v: View): Fits(windows, v) { by c_activation(v) }
+}

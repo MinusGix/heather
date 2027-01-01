@@ -1,0 +1,128 @@
+// A reusable activation record for a caller with one or more
+// nested calls. Stack contents change, but each call is made from
+// the same depth in this record. The space below the saved words
+// includes the Windows home area when the ABI requires one.
+export import examples::c::owner::alignment;
+export import examples::c::object::returning;
+export import examples::c::writes::stack;
+import std::core::bool;
+import std::data::bitvec::resize;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    struct Activation {
+        abi: Target,
+        spills: View → List<Linear>,
+        reserve: ℕ,
+        stay: Projection,
+    }
+
+    namespace Activation(f: Activation) {
+        fn saved(v: View) → Stack { begin(v).save(f.spills(v)) }
+
+        fn depth(v: View) → ℕ { 8 + f.reserve + Work::saved(f.spills(v)) }
+
+        fn sp(v: View) → Linear {
+            if Nat::eq_bool(f.reserve, 0) { f.saved(v).sp } else { f.saved(v).reserve(f.reserve).sp }
+        }
+
+        fn slot(v: View) → Range { Range::mk(Returning::down(f.sp(v)), 8) }
+
+        fn stable(v, w: View) → Sort { resident(f.stay, f.abi, w) = resident(f.stay, f.abi, v) }
+
+        theorem origin(v: View): f.sp(v) + bv(f.reserve, 64) = f.saved(v).sp {
+            rw(sp);
+            match h: Nat::eq_bool(f.reserve, 0) {
+                true => { rw(same_sound(h)); Linear::plus_zero(_) },
+                false => BitVec::sub_add_cancel(_, _),
+            }
+        }
+
+        theorem distance(v: View): Returning::down(f.sp(v)) + bv(f.depth(v), 64) = v.gpr.rsp {
+            have back: Returning::down(f.sp(v)) + bv(8, 64) = f.sp(v) := {
+                rw(Returning::down, BitVec::add_assoc, BitVec::neg_add, BitVec::add_zero);
+                Refl()
+            };
+            rw(depth, -Linear::plus_plus(Returning::down(f.sp(v)), 8 + f.reserve, Work::saved(f.spills(v))),
+                -Linear::plus_plus(Returning::down(f.sp(v)), 8, f.reserve), back, f.origin(v));
+            begin(v).all(f.spills(v))
+        }
+    }
+
+    struct Fits(f: Activation, v: View) {
+        space: home(f.abi) <= f.reserve,
+        aligned: bv(f.depth(v), 64).resize(4) = bv(0, 4),
+        apart: Separate(v, f.spills(v), f.slot(v)),
+        shadow: Separate(v, f.spills(v), Range::mk(f.sp(v), home(f.abi))),
+    }
+
+    namespace Fits({ f: Activation }, { v: View }, ok: Fits(f, v)) {
+        theorem alignment: Returning::down(f.sp(v)).resize(4) = v.gpr.rsp.resize(4) {
+            have eq := cong_fn(λ (a: Linear) => a.resize(4), f.distance(v));
+            rw(low_add(4, 64, le_of_leb(Refl()), Returning::down(f.sp(v)), bv(f.depth(v), 64)),
+                ok.aligned, BitVec::add_zero) in eq;
+            eq
+        }
+
+        theorem nested(
+            { own: Rights }, { s: Store::Space }, { map: Transfer::Layout(s) }, { m: Store::Pointers::Heap },
+            { raw: Bytewise },
+            frames: Frames(own, v, f.spills(v), s, map, m, raw),
+            free: map.Excludes(f.slot(v)),
+            { edge: Reloc::Edge }, { u: View },
+            at: Returning::Enter(edge, v.rip, f.sp(v), raw, u),
+        ): Frames(own, v, f.spills(v), s, map, m, u.mem) {
+            rw(at.bytes);
+            frames.push(edge.resume(v.rip), free, ok.apart)
+        }
+    }
+}
+
+namespace C::Object::Work {
+    class ClearArea(v: View, xs: List<Linear>, r: Range) {
+        safe: Bool,
+        proof: safe = true → Separate(v, xs, r),
+    }
+
+    inst fn room(
+        { v: View },
+        { xs: List<Linear> },
+        { a: Linear },
+        { n: ℕ },
+        inst first: Tactic::Check(a, n, v.gpr.rsp, 8),
+        inst rest: Misses(begin(v), xs, a, n),
+    ) → ClearArea(v, xs, Range::mk(a, n)) {
+        ClearArea::mk(Nat::eq_bool(n, 0) || (first.safe && rest.safe), λ ok => {
+            match h: Nat::eq_bool(n, 0) {
+                true => λ _ _ i here _ => {
+                    have lt: Bits::toNat(i - a) < n := here;
+                    rw(same_sound(h)) in lt;
+                    by omega
+                },
+                false => {
+                    have yes: (first.safe && rest.safe) = true := ok;
+                    have ⟨pc, words⟩ := Bool::and_true_split(yes);
+                    check_saves(first.proof(pc), rest.proof(words))
+                },
+            }
+        })
+    }
+}
+
+theorem c_activation(
+    { f: C::Object::Work::Activation }, v: View, inst call: C::Object::Work::ClearArea(v, f.spills(v), f.slot(v)),
+    inst shadow: C::Object::Work::ClearArea(v, f.spills(v), Range::mk(f.sp(v), C::Object::Work::home(f.abi))),
+    space: OrSay(Nat::le_bool(C::Object::Work::home(f.abi), f.reserve) = true, "insufficient caller home space") := by compute,
+    aligned: OrSay(bv(f.depth(v), 64).resize(4) = bv(0, 4), "call violates stack alignment") := by compute,
+    free: OrSay(call.safe = true, "return slot may overlap the caller") := by compute,
+    clear: OrSay(shadow.safe = true, "home area may overlap the caller") := by compute,
+): C::Object::Work::Fits(f, v) {
+    C::Object::Work::Fits::mk(le_of_leb(space), aligned, call.proof(free), shadow.proof(clear))
+}

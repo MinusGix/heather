@@ -468,6 +468,25 @@ namespace C::Source::Scalar::Refuse {
 """
 
 
+ACTIVATION = """import examples::c::tactic::activation;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work::RefuseFrame {
+    fn short → Activation { Activation::mk(Target::windows, λ v => [v.gpr.rbx], 16, λ _ _ => []) }
+    fn odd → Activation { Activation::mk(Target::sysv, λ v => [v.gpr.rbx, v.gpr.r14], 0, λ _ _ => []) }
+    fn wraps → Activation { Activation::mk(Target::sysv, λ v => [v.gpr.rbx], 2^64 - 16, λ _ _ => []) }
+    fn overlaps → Activation { Activation::mk(Target::windows, λ v => [v.gpr.rbx], 2^64, λ _ _ => []) }
+
+    theorem home(v: View): Fits(short, v) { by c_activation(v) }
+    theorem align(v: View): Fits(odd, v) { by c_activation(v) }
+    theorem slot(v: View): Fits(wraps, v) { by c_activation(v) }
+    theorem shadow(v: View): Fits(overlaps, v) { by c_activation(v) }
+}
+"""
+
+
 PROJECTION = """import examples::c::writes::projection;
 import std::core::option;
 import std::data::list::list;
@@ -508,7 +527,7 @@ def exercise(tmp):
                               for name in ("client", "tests", "sequence", "touch", "projection"))
                       + "".join(f"import examples::c::tactic::{name};\n"
                               for name in ("compound", "callbacks", "tests", "batches", "objects", "fields",
-                                           "bytes", "containers", "widen", "returns")))
+                                           "bytes", "containers", "widen", "returns", "frames")))
     check(source, wire=source.with_suffix(".k1"), seconds=600, arena_fuel=3_000_000_000)
     names = re.findall(r"theorem (\w+)\(", NEGATIVE)
     refuses(tmp / "tactic_failures.hthr", NEGATIVE, names, "cannot separate byte ranges",
@@ -558,7 +577,12 @@ def exercise(tmp):
     projection = re.findall(r"theorem (\w+)\(", PROJECTION)
     refuses(tmp / "bad_projection.hthr", PROJECTION, projection, "different store displacement",
             "there is no instance", marker="c_lower")
-    count = sum(map(len, (projection, across, assignments, traces, spans, restored, updates, names, more, answers, fields)))
+    activation = re.findall(r"theorem (\w+)\(", ACTIVATION)
+    refuses(tmp / "bad_activation.hthr", ACTIVATION, activation, "insufficient caller home space",
+            "call violates stack alignment", "return slot may overlap the caller",
+            "home area may overlap the caller", marker="c_activation")
+    count = sum(map(len, (activation, projection, across, assignments, traces, spans,
+                          restored, updates, names, more, answers, fields)))
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 
 
