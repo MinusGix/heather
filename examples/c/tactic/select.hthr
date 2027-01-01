@@ -1,0 +1,50 @@
+// Derive all requested reads once from the declaration and the
+// field contract. The proof is independent of the selected object.
+export import self::member;
+export import examples::c::record::projections;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Records {
+    class SameKind(a, b: Init::Kind) {
+        eq: a = b,
+    }
+
+    inst fn same_kind({ k: Init::Kind }) → SameKind(k, k) { SameKind::mk(Refl()) }
+
+    class Selection(f: Interface, a: Args, xs: Changes, qs: Questions) {
+        proof: (model: DataModel) → (src: Text) → signature(model, src) = Some(f) → Projects(model, src, a, xs, qs),
+    }
+
+    inst fn no_fields({ f: Interface }, { a: Args }, { xs: Changes }) → Selection(f, a, xs, []) {
+        Selection::mk(λ _ _ _ => Triv)
+    }
+
+    inst fn add_field(
+        { f: Interface },
+        { a: Args },
+        { xs: Changes },
+        { q: Text },
+        { x: Reading },
+        { qs: Questions },
+        { p: Place },
+        inst read: Tactic::Query::Found(f.select(q), p),
+        inst ty: SameKind(p.snd.kind, kind(x)),
+        inst pick: Tactic::Query::Pick(outputs(xs), field(a, p, x)),
+        inst rest: Selection(f, a, xs, qs),
+    ) → Selection(f, a, xs, [(q, x), ..qs]) {
+        Selection::mk(λ model src declared => ⟨
+            c_project(declared, read := read, pick := pick, ty := ty.eq),
+            rest.proof(model, src, declared),
+        ⟩)
+    }
+}
+
+theorem c_fields(
+    { model: C::DataModel }, { src: C::Source::Text }, { f: C::Source::Records::Interface },
+    { a: C::Source::Records::Args }, { xs: C::Source::Records::Changes }, { qs: C::Source::Records::Questions },
+    declared: C::Source::Records::signature(model, src) = Some(f),
+    inst selected: C::Source::Records::Selection(f, a, xs, qs),
+): C::Source::Records::Projects(model, src, a, xs, qs) {
+    selected.proof(model, src, declared)
+}

@@ -1,0 +1,38 @@
+// A caller can request as many or as few fields as needed.
+// Keep one list for all source and machine implementations.
+export import self::member;
+import std::data::list::list;
+
+namespace C::Source::Records {
+    fn Questions → Sort { List<Text × Reading> }
+
+    fn Each(qs: Questions, P: Text → Reading → Sort) → Sort {
+        match qs {
+            [] => Unit,
+            [q, .._] with (later) => P(q.fst, q.snd) ∧ later,
+        }
+    }
+
+    theorem Each::map(
+        { qs: Questions }, { P, Q: Text → Reading → Sort },
+        claims: Each(qs, P),
+        next: (q: Text) → (x: Reading) → P(q, x) → Q(q, x),
+    ): Each(qs, Q) {
+        match qs generalizing (claims) {
+            [] => Triv,
+            [q, .._] with (rest) => ⟨next(q.fst, q.snd, claims.left), rest(claims.right)⟩,
+        }
+    }
+
+    fn Projects(model: DataModel, src: Text, a: Args, xs: Changes, qs: Questions) → Sort {
+        Each(qs, Projection(model, src, a, xs))
+    }
+
+    theorem Projects::read(
+        { model: DataModel }, { src: Text }, { a: Args }, { xs: Changes }, { qs: Questions },
+        p: Projects(model, src, a, xs, qs),
+        { s: Store::Space }, { m: Store::Pointers::Heap }, h: Established(model, src, a, xs, s, m),
+    ): Each(qs, Member(model, src, a, h.out)) {
+        Each::map(P := Projection(model, src, a, xs), p, λ _ _ found => found.read(h))
+    }
+}

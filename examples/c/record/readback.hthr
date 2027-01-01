@@ -1,7 +1,7 @@
 // Read the same named field on both sides of an actual return.
 // The programmer need not name a byte offset or machine instruction.
 export import self::fulfill;
-export import self::member;
+export import self::projections;
 import std::data::list::annotate;
 import std::data::list::list;
 import x86::Thread::Pieces;
@@ -39,5 +39,14 @@ namespace C::Source::Records {
         { v, u: View }, h: Call::Fulfilled(t, src, a, xs, s, m, map, areas, v, u),
     ): Observed(Call::model(t), src, a, h.source.out, s, map, u.mem, query, x) {
         Observed::mk(p.read(h.source), map.lookup(h.values, p.at))
+    }
+
+    theorem Projects::both(
+        { t: Object::Target }, { src: Text }, { a: Args }, { xs: Changes }, { qs: Questions },
+        p: Projects(Call::model(t), src, a, xs, qs),
+        { s: Store::Space }, { m: Store::Pointers::Heap }, { map: Object::Transfer::Layout(s) }, { areas: List<Range> },
+        { v, u: View }, h: Call::Fulfilled(t, src, a, xs, s, m, map, areas, v, u),
+    ): Each(qs, Observed(Call::model(t), src, a, h.source.out, s, map, u.mem)) {
+        Each::map(P := Projection(Call::model(t), src, a, xs), p, λ _ _ found => found.both(h))
     }
 }

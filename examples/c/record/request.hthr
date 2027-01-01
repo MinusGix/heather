@@ -91,7 +91,15 @@ namespace C::Source::Records::Request {
             })
     }
 
-    fn Returns(t: Object::Target, src: Text, i: Call::Image) → Sort(1) {
+    fn Ensures(
+        t: Object::Target,
+        i: Call::Image,
+        post: Args → BitVec(8 * width(t)) → (s: Store::Space) → Store::Pointers::Heap
+            → Object::Transfer::Layout(s)
+            → View
+            → View
+            → Sort,
+    ) → Sort(1) {
         let k := width(t);
         (own: Rights) → (v: View) → (s: Store::Space) → (a: Args) → (m: Store::Pointers::Heap)
             → (map: Object::Transfer::Layout(s)) → (x: BitVec(8 * k))
@@ -100,6 +108,10 @@ namespace C::Source::Records::Request {
                 → Store::Pointers::Scalar(m, Store::offset(a.base(b"p"), k), k, x)
                 → t.first(v) = map.at(a.base(b"p"))
                 → Call::registers(t, v).get(1) = Some(map.encode(a.pointer(b"done")))
-                → Eventually(own, Updated(t, src, a, x, s, m, map, v), v)
+                → Eventually(own, post(a, x, s, m, map, v), v)
+    }
+
+    fn Returns(t: Object::Target, src: Text, i: Call::Image) → Sort(1) {
+        Ensures(t, i, Updated(t, src))
     }
 }

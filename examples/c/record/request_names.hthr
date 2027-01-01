@@ -1,0 +1,23 @@
+// Give the user one list of C names and expected values for both
+// layouts. Neither the order of effects nor the offsets occur here.
+export import self::request_fields;
+export import self::projections;
+import std::core::option;
+import std::data::bitvec::ring;
+import std::data::list::list;
+
+namespace C::Source::Records::Request {
+    fn questions(k: ℕ, a: Args, x: BitVec(8 * k)) → Questions {
+        [
+            (b"p->active.count", Init::Input::unsigned(k, x + 1)),
+            (b"p->notify", Init::Input::pointer(b"void(void)", a.pointer(b"done"))),
+            (b"p->status", Init::Input::tag(b"state", 7)),
+            (b"p->data", Init::Input::pointer(b"void", None)),
+        ]
+    }
+
+    fn Selects(model: DataModel, src: Text) → Sort {
+        let k := model.long_bytes();
+        (a: Args) → (x: BitVec(8 * k)) → Projects(model, src, a, changes(k, a, x), questions(k, a, x))
+    }
+}

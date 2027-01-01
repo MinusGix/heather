@@ -1,0 +1,27 @@
+// Apply the source selections to any verified implementation of
+// activate. Keep all the old guarantees, including the frame.
+export import self::request;
+export import self::readback;
+export import self::request_names;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Request {
+    struct Answer(t: Object::Target, src: Text, a: Args, x: BitVec(8 * width(t)), s: Store::Space,
+        m: Store::Pointers::Heap, map: Object::Transfer::Layout(s), v, u: View) {
+        result: Updated(t, src, a, x, s, m, map, v, u),
+        fields: Each(questions(width(t), a, x),
+            Observed(Call::model(t), src, a, result.end.source.out, s, map, u.mem)),
+    }
+
+    theorem answer(
+        { t: Object::Target }, { src: Text }, { i: Call::Image },
+        names: Selects(Call::model(t), src),
+        back: Returns(t, src, i),
+    ): Ensures(t, i, Answer(t, src)) {
+        λ own v s a m map x start live init p done =>
+            Eventually::weaken(own := own, v := v, P := Updated(t, src, a, x, s, m, map, v),
+                Q := Answer(t, src, a, x, s, m, map, v), back(own, v, s, a, m, map, x, start, live, init, p, done),
+                λ _ result => Answer::mk(result, Projects::both(names(a, x), result.end)))
+    }
+}
