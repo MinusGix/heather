@@ -1,7 +1,7 @@
 """Compile the field reads, final consistency check and both public callers."""
 from proof_groups import compare_group
 from descriptor_schema import FIELDS
-from source import DEFINE_OBJECT, DEFINE_REFLECT, DEFINE_THROW, TO_DESCRIPTOR
+from source import DEFINE_OBJECT, DEFINE_REFLECT, DEFINE_THROW, NON_ENUMERABLE, TO_DESCRIPTOR
 from structured import require
 from write_model import FLAGS, METHODS
 
@@ -107,6 +107,9 @@ def signature(clause):
         params = ("ops: PropertyOps<S>", "obj: ℕ", "key: PropertyKey",
                   "desc: PropertyDescriptor", "method: DefineMethod<S, Bool>")
         return "PropertyOps", "define_property_or_throw", "S", params, "ops, obj, key, desc, method"
+    if clause == NON_ENUMERABLE:
+        params = ("ops: PropertyOps<S>", "obj: ℕ", "key: PropertyKey", "v: Value", "method: DefineMethod<S, Bool>")
+        return "PropertyOps", "create_non_enumerable", "S", params, "ops, obj, key, v, method"
     require(clause in (DEFINE_REFLECT, DEFINE_OBJECT), "unknown public definition")
     reflect = clause == DEFINE_REFLECT
     params = ("vm: Calls<S>", "host: Host", "symbol: ℕ", "digits: DecimalFormat",
@@ -121,6 +124,11 @@ def definition(clause, plan, prefix=""):
     owner, name, generic, params, _ = signature(clause)
     parameters = ",\n    ".join(params)
     heading = f"fn {owner}::{prefix}{name}<{generic}>(\n    {parameters},\n)"
+    if clause == NON_ENUMERABLE:
+        return f"""{heading} → Eval<S, Unit> {{
+    let d := DataProperty(v, {plan.writable}, {plan.enumerable}, {plan.configurable}).describe();
+    ops.define_property_or_throw(obj, key, d, method)
+}}"""
     if clause == DEFINE_THROW:
         return f"""{heading} → Eval<S, Unit> {{
     let success <- method(obj, key, desc);

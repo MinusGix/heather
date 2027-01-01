@@ -8,7 +8,7 @@ import re
 
 from descriptor_schema import FIELDS, vocabulary
 from references import Reader
-from source import DEFINE_OBJECT, DEFINE_REFLECT, DEFINE_THROW, TO_DESCRIPTOR
+from source import DEFINE_OBJECT, DEFINE_REFLECT, DEFINE_THROW, NON_ENUMERABLE, TO_DESCRIPTOR
 from structured import require
 
 
@@ -44,6 +44,13 @@ class Reject:
 class Entry:
     failure: str
     operation: str
+
+
+@dataclass(frozen=True)
+class Hidden:
+    writable: str
+    enumerable: str
+    configurable: str
 
 
 class WriteReader(Reader):
@@ -109,6 +116,18 @@ class WriteReader(Reader):
         self.expect("Return ~unused~.")
         return Reject(flag, error)
 
+    def hidden(self):
+        obj, key, value = (self.names[x] for x in ("_O_", "_P_", "_V_"))
+        self.expect(f"Assert: {obj} is an ordinary, extensible object with no non-configurable properties.")
+        flags = re.findall(BIT, self.ahead())
+        require(len(flags) == 3, "expected three explicit data property attributes")
+        w, e, c = flags
+        desc = self.typed(f"the PropertyDescriptor {{ [[Value]]: {value}, [[Writable]]: *{w}*, "
+                          f"[[Enumerable]]: *{e}*, [[Configurable]]: *{c}* }}", "Descriptor")
+        self.expect(f"Perform ! DefinePropertyOrThrow({obj}, {key}, {desc}).")
+        self.expect("Return ~unused~.")
+        return Hidden(w, e, c)
+
     def entry(self, reflect):
         args = ("_target_", "_propertyKey_", "_attributes_") if reflect else ("_O_", "_P_", "_Attributes_")
         obj, raw, attributes = (self.names[x] for x in args)
@@ -129,6 +148,8 @@ def read(rule):
         reader.plan = reader.read()
     elif rule.clause == DEFINE_THROW:
         reader.plan = reader.throwing()
+    elif rule.clause == NON_ENUMERABLE:
+        reader.plan = reader.hidden()
     else:
         require(rule.clause in (DEFINE_OBJECT, DEFINE_REFLECT), "unknown definition caller")
         reader.plan = reader.entry(rule.clause == DEFINE_REFLECT)

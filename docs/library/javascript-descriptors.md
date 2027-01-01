@@ -123,6 +123,51 @@ algorithm for any current property, including an accessor. It equates
 the actual commands. [`ObjectHeap::assignment`](../../examples/javascript/define_cells.hthr)
 then equates the result and state on the ordinary heap.
 
+## When can we hide a property?
+
+```js
+const o = { a: 1, b: 2 }
+Object.preventExtensions(o)
+const hide = value => ({ value, writable: true, enumerable: false, configurable: true })
+Reflect.defineProperty(o, "a", hide(3)) // true
+Reflect.defineProperty(o, "c", hide(4)) // false
+Object.keys(o)                          // ["b"]
+Reflect.ownKeys(o)                      // ["a", "b"]
+```
+
+The [internal operation](https://tc39.es/ecma262/2026/#sec-createnonenumerabledatapropertyorthrow)
+used by the specification builds this same descriptor. It asserts a
+stronger condition on its inputs. The ordinary receiver must be extensible
+and all of its own properties must be configurable. This lets callers
+use the result without a throw check.
+
+[`Hidden::ordinary`](../../examples/javascript/hidden_property.hthr)
+discharges that obligation. [`success_iff`](../../examples/javascript/hidden_property.hthr)
+also gives an exact test for the underlying definition on **any** ordinary
+receiver, including the object in the example.
+
+| Own property before the definition | Condition for success |
+| --- | --- |
+| Absent | The receiver is extensible |
+| Data or accessor | That property is configurable |
+
+In the second row the new descriptor always requests configurability.
+A locked property therefore fails even if its value already matches.
+In the model the failing definition throws a `TypeError`. The console
+example uses `Reflect.defineProperty` to expose the Boolean decision.
+
+[`Hidden::both`](../../examples/javascript/hidden_fields.hthr)
+proves the assertion still holds for a second definition. Two distinct
+fresh keys appear in creation order and keep their two values. Repeating
+the first key replaces the value without moving the key. The order here
+is the creation history used by [ordinary key enumeration](#which-keys-move).
+Array indices and symbols still have their own ordering rules.
+
+```sh
+scripts/ecma-import/translate.py --show CreateNonEnumerableDataPropertyOrThrow
+scripts/capped target/release/heather check --root examples/javascript examples/javascript/hidden_fields.hthr
+```
+
 ## Which getter wins?
 
 An object passed as the third argument to `Object.defineProperty` or

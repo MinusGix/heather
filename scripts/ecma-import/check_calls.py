@@ -66,7 +66,7 @@ from source import LOOKUP_ENTRY, LOOKUP_OBJECT, LOOKUP_REFLECT, FROM_DESCRIPTOR
 from source import OBJECT_HAS_OWN, PROTO_HAS_OWN, IS_ENUMERABLE
 import typed_key
 import reflect_model
-from source import DESCRIPTOR_RULES, DEFINE_RULES, DEFINE_REFLECT, DEFINE_OBJECT, WRITE_ENTRY
+from source import DESCRIPTOR_RULES, DEFINE_RULES, DEFINE_REFLECT, DEFINE_OBJECT, NON_ENUMERABLE, WRITE_ENTRY
 from source import REFLECT_METHODS
 from source import CANONICAL, INDEX_METHODS, ORDINARY_OWN, TYPED_CONSTRUCTION, TYPED_ELEMENT_OPS, IS_VIEW, TYPED_ACCESSORS, TYPED_VIEWS
 import element_table
@@ -430,6 +430,10 @@ def check_site(rule, site, variables, catalog):
         if site.marker != "!":
             raise ValueError("expected normal prototype definition on generator")
         data["normal"] = "instantiation_store.hthr / Instantiate::generator_write on the newly named function"
+    elif rule.clause == NON_ENUMERABLE:
+        if site.name != "DefinePropertyOrThrow" or site.marker != "!":
+            raise ValueError("expected an asserted ordinary data definition")
+        data["normal"] = "hidden_property.hthr / Hidden::ordinary under the extensibility and configurability assertion"
     elif rule.clause == PROMOTE and site.name == "DefinePropertyOrThrow":
         if site.marker != "!":
             raise ValueError("expected a normal definition on the new prototype or its constructor")
@@ -1029,6 +1033,9 @@ def check_typed(rule, catalog, local_types, after=None, before=None):
                 if site.name == "ToString":
                     key = size.NUMBER.fullmatch(key)[1]
                 data["normal_from"] = [origins[key]]
+            if rule.clause == NON_ENUMERABLE:
+                # WriteReader checked the assertion on this very receiver.
+                data["normal_from"] = [(1,)]
             if rule.clause == BLOCK_INIT and site.kind == "method":
                 data["normal_from"] = [origins[arg] for arg in site.args if arg in origins]
             if rule.clause in DECLARATIVE_METHODS:

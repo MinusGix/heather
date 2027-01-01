@@ -91,6 +91,18 @@ fn PropertyOps::define_property_or_throw<S>(
     if success == false { ops.error(TypeError) } else { Eval::pure(()) }
 }
 
+// ECMA-262 #sec-createnonenumerabledatapropertyorthrow
+fn PropertyOps::create_non_enumerable<S>(
+    ops: PropertyOps<S>,
+    obj: ℕ,
+    key: PropertyKey,
+    v: Value,
+    method: DefineMethod<S, Bool>,
+) → Eval<S, Unit> {
+    let d := DataProperty(v, true, false, true).describe();
+    ops.define_property_or_throw(obj, key, d, method)
+}
+
 // ECMA-262 #sec-reflect.defineproperty
 fn Calls::reflect_define_property<S, A>(
     vm: Calls<S>,

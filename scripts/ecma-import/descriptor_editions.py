@@ -24,9 +24,9 @@ from tc39_proposal import pins, read_pin, regenerate
 
 
 PINS = pins("descriptor",
-            "2e3e86c06bb0d18485b104b21a2752af5b780a2c985aa1b51dbf121abb19f199",
-            "3938fd718bf69a0d33c8e4f899843596bc22874b1393cb91777066b86d9770b9",
-            "99bc0d04ea3650d30d1aa78ed077b2c0f91e265f781410d3784185c322c300f0")
+            "447f1b147ceb1144a30b9ad9d101f413b267cd25e0fcb3e0d55a8d81d6b4e1b8",
+            "0490afe4de7ae0ffe94f372622ac10ce28796661fb73e275b466f690ef727022",
+            "4b2d2b3fadd4a15c4d6b4fc12c787fb1072fd2e455124e6adbc3a6692a8ce3ab")
 VERSIONS = DIRECTORY / "descriptor_versions.hthr"
 
 

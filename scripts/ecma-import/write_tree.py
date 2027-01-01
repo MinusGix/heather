@@ -5,11 +5,12 @@ sources (string keys), destinations (record fields) and branch polarities.
 """
 from descriptor_tree import attribute, boolean, branch, invocation, present, result
 from reflect_tree import object_guard
-from source import DEFINE_REFLECT, DEFINE_THROW, TO_DESCRIPTOR
+from source import DEFINE_REFLECT, DEFINE_THROW, NON_ENUMERABLE, TO_DESCRIPTOR
 from structured import block, checked, operation, reference, require, unwrap
 from typed_create_tree import local
 from typed_key_tree import invoke, pair
 from write_emit import signature
+import tree_patterns as t
 
 
 KEYS = {"get": "GetterKey", "set": "SetterKey", "value": "ValueKey", "writable": "WritableKey",
@@ -203,8 +204,31 @@ fn ESMeta::accessor<S>(vm: Calls<S>, i: ℕ, k: DescriptorKey, b: Bool, err: All
 """
 
 
+def hidden(inputs, body, prose):
+    obj, key, value = inputs
+    claim = f"_{obj}_ is an ordinary, extensible object with no non-configurable properties"
+    require(prose == [claim], "expected exact ordinary property assertion")
+    nodes = block(body)
+    require(len(nodes) == 4, "expected assertion, descriptor, definition and return")
+    name, _ = local(nodes[1])
+    require(name not in inputs, "descriptor shadows an argument")
+    fields = [[t.field("Value"), t.read(value)]]
+    fields.extend([t.field(attr), t.bit(attr)] for attr in ("Writable", "Enumerable", "Configurable"))
+    guard = t.node("ExpressionCondition", expr=t.node("YetExpression", str=claim, block=None))
+    flags = t.project(body, t.steps(
+        t.node("AssertStep", cond=guard),
+        t.let(name, t.node("RecordExpression", tname="PropertyDescriptor", fields=fields,
+                           form=t.node("SyntaxLiteral", prefix="the"))),
+        t.node("PerformStep", expr=t.op("! DefinePropertyOrThrow", t.read(obj), t.read(key), t.read(name))),
+        t.returns(t.node("EnumLiteral", name="unused")),
+    ))
+    return "Unit", f"""let field := ValueField(v, Some({flags['Writable']}));
+    let d := PropertyDescriptor::mk(field, Some({flags['Enumerable']}), Some({flags['Configurable']}));
+    ops.define_property_or_throw(obj, key, d, method)"""
+
+
 def witness(rule, body, prose):
-    require(not prose, "unparsed descriptor read or definition step")
+    require(rule.clause == NON_ENUMERABLE or not prose, "unparsed descriptor read or definition step")
     inputs = [k[1:-1] for k, _ in rule.parameters]
     nodes = block(body)
     helpers = ""
@@ -212,6 +236,8 @@ def witness(rule, body, prose):
         helpers, output, expr = attributes(inputs, nodes)
     elif rule.clause == DEFINE_THROW:
         output, expr = throwing(inputs, nodes)
+    elif rule.clause == NON_ENUMERABLE:
+        output, expr = hidden(inputs, body, prose)
     else:
         output, expr = entry(rule.clause, inputs, nodes)
     owner, name, generic, parameters, args = signature(rule.clause)

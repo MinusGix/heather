@@ -1,0 +1,72 @@
+// Run two definitions on one ordinary receiver. The first property
+// remains configurable. Even a repeated key cannot make the second fail.
+import self::hidden_property;
+
+namespace Hidden {
+    fn fields<X>(
+        ops: PropertyOps<KeyLog<X>>,
+        id: ℕ,
+        a: PropertyKey,
+        x: Value,
+        b: PropertyKey,
+        y: Value,
+    ) → Eval<KeyLog<X>, Unit> {
+        let _ <- ops.create_non_enumerable(id, a, x, KeyLog::define);
+        ops.create_non_enumerable(id, b, y, KeyLog::define)
+    }
+
+    fn pair<X>(s: KeyLog<X>, id: ℕ, a: PropertyKey, x: Value, b: PropertyKey, y: Value) → KeyLog<X> {
+        s.put(id, a, cell(x)).put(id, b, cell(y))
+    }
+
+    theorem both<X>(
+        ops: PropertyOps<KeyLog<X>>, s: KeyLog<X>, id: ℕ, a: PropertyKey, x: Value, b: PropertyKey, y: Value,
+        ready: Ready(s, id),
+    ): fields(ops, id, a, x, b, y).run(s) = (Ok(()), pair(s, id, a, x, b, y)) {
+        let t := s.put(id, a, cell(x));
+        have one := ordinary(ops, s, id, a, x, ready);
+        have two := ordinary(ops, t, id, b, y, preserved(s, id, a, x, ready));
+        have first := Eval::bind_ok(e = ops.create_non_enumerable(id, a, x, KeyLog::define), s = s, one,
+            λ _ => ops.create_non_enumerable(id, b, y, KeyLog::define));
+        first.trans(two)
+    }
+
+    theorem last<X>(s: KeyLog<X>, id: ℕ, key: PropertyKey, x, y: Value):
+        let t := pair(s, id, key, x, key, y);
+        t.heap.own(id, key) = Some(cell(y)) ∧ t.created(id) = s.put(id, key, cell(x)).created(id)
+    {
+        let u := s.put(id, key, cell(x));
+        have hit: u.heap.own(id, key) = Some(cell(x)) := s.heap.installed(id, key, cell(x));
+        have trail := order(u, id, key, y);
+        rw(hit) in trail;
+        ⟨u.heap.installed(id, key, cell(y)), trail⟩
+    }
+
+    theorem separate<X>(
+        s: KeyLog<X>, id: ℕ, a: PropertyKey, x: Value, b: PropertyKey, y: Value,
+        different: (a == b: Bool) = false,
+    ):
+        let t := pair(s, id, a, x, b, y);
+        t.heap.own(id, a) = Some(cell(x)) ∧ t.heap.own(id, b) = Some(cell(y))
+    {
+        let u := s.put(id, a, cell(x));
+        have same := u.heap.frame(id, b, cell(y), id, a, by ground(different));
+        ⟨same.trans(s.heap.installed(id, a, cell(x))), u.heap.installed(id, b, cell(y))⟩
+    }
+
+    theorem appended<X>(
+        s: KeyLog<X>, id: ℕ, a: PropertyKey, x: Value, b: PropertyKey, y: Value,
+        different: (b == a: Bool) = false,
+        first: s.heap.own(id, a) = None,
+        second: s.heap.own(id, b) = None,
+    ): pair(s, id, a, x, b, y).created(id) = s.created(id) ++ [a, b] {
+        let u := s.put(id, a, cell(x));
+        have free: u.heap.own(id, b) = None :=
+            s.heap.frame(id, a, cell(x), id, b, by ground(different)).trans(second);
+        have start := order(s, id, a, x);
+        rw(first) in start;
+        have finish := order(u, id, b, y);
+        rw(free, start, append_assoc) in finish;
+        finish
+    }
+}

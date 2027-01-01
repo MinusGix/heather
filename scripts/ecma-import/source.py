@@ -36,7 +36,7 @@ import closure_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "4d1b662e5b7bb871433827b149666576db89547d9d125c1aa5ad268e2656cca5"
+SNAPSHOT_SHA256 = "9359ac45645d5122227c6fa97afb3717d56dd31997f506aa5fe411faff817a42"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -168,12 +168,14 @@ DEFINE_SOURCE = DIRECTORY / "define_property.hthr"
 PUBLIC_DEFINE = DIRECTORY / "public_define.hthr"
 TO_DESCRIPTOR = "sec-topropertydescriptor"
 DEFINE_THROW = "sec-definepropertyorthrow"
+NON_ENUMERABLE = "sec-createnonenumerabledatapropertyorthrow"
 DEFINE_REFLECT = "sec-reflect.defineproperty"
 DEFINE_OBJECT = "sec-object.defineproperty"
 WRITE_ENTRY = {
     TO_DESCRIPTOR: ("ToPropertyDescriptor ( _Obj_: an ECMAScript language value, ): "
                     "either a normal completion containing a Property Descriptor or a throw completion"),
     DEFINE_THROW: f"DefinePropertyOrThrow ( {PROPERTY}_desc_: a Property Descriptor, {UNUSED}",
+    NON_ENUMERABLE: f"CreateNonEnumerableDataPropertyOrThrow ( {PROPERTY}{ASSIGNED}): ~unused~",
     DEFINE_REFLECT: "Reflect.defineProperty ( _target_, _propertyKey_, _attributes_ )",
     DEFINE_OBJECT: "Object.defineProperty ( _O_, _P_, _Attributes_ )",
 }

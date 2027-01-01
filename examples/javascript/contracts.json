@@ -90,6 +90,7 @@
     "sec-set-o-p-v-throw": 6176,
     "sec-createdataproperty": 6196,
     "sec-createdatapropertyorthrow": 6217,
+    "sec-createnonenumerabledatapropertyorthrow": 6239,
     "sec-definepropertyorthrow": 6262,
     "sec-getmethod": 6299,
     "sec-hasproperty": 6318,

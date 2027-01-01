@@ -598,7 +598,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 679)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 680)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -668,8 +668,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (694, 3028))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (680, 2962, 128))
+        self.assertEqual((full["blocks"], full["steps"]), (695, 3032))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (681, 2966, 129))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -3382,6 +3382,57 @@ class SourceMap(unittest.TestCase):
         reflect = rules[LOOKUP_REFLECT]
         changed = replace(reflect, steps=tuple(s.replace("*TypeError*", "*RangeError*") for s in reflect.steps))
         self.assertIn("vm.ops.error(RangeError)", emit(changed)[0])
+
+    def test_hidden_property_tracks_the_assertion_order_and_data_flags(self):
+        rule = self.named["CreateNonEnumerableDataPropertyOrThrow"]
+        checked = check_rule(rule, self.interfaces)
+        (site, call), = [pair for _, pairs in checked.values() for pair in pairs]
+        self.assertEqual((site.name, site.marker), ("DefinePropertyOrThrow", "!"))
+        self.assertEqual([a["inferred"] for a in call["arguments"]], ["Object", "Key", "Descriptor"])
+        self.assertEqual(call["normal_from"], [(1,)])
+        self.assertIn("Hidden::ordinary", call["normal"])
+        renamed = replace(rule, steps=tuple(s.replace("_newDesc_", "_descriptor_") for s in rule.steps))
+        self.assertEqual(emit(renamed), emit(rule))
+        for old, new in (("ordinary, extensible", "ordinary"), ("no non-configurable", "some non-configurable"),
+                         ("[[Writable]]", "[[Enumerable]]"), ("_P_, _newDesc_", "_O_, _newDesc_"),
+                         ("! DefinePropertyOrThrow", "? DefinePropertyOrThrow"), ("_newDesc_", "_P_"),
+                         ("Return ~unused~", "Return *undefined*")):
+            steps = tuple(s.replace(old, new) for s in rule.steps)
+            self.assertNotEqual(steps, rule.steps)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                emit(replace(rule, steps=steps))
+        for old, new, expected in (("Writable", "false", "false, false, true"),
+                                   ("Enumerable", "true", "true, true, true"),
+                                   ("Configurable", "false", "true, false, false")):
+            prev = "false" if new == "true" else "true"
+            steps = tuple(s.replace(f"[[{old}]]: *{prev}*", f"[[{old}]]: *{new}*") for s in rule.steps)
+            self.assertIn(f"DataProperty(v, {expected})", emit(replace(rule, steps=steps))[0])
+
+    def test_hidden_property_tree_checks_exact_prose_and_named_fields(self):
+        r, t = self.named["CreateNonEnumerableDataPropertyOrThrow"], tree_patterns
+        claim = "_O_ is an ordinary, extensible object with no non-configurable properties"
+        cond = t.node("ExpressionCondition", expr=t.node("YetExpression", str=claim, block=None))
+        fields = [[t.field("Value"), t.read("V")], [t.field("Writable"), t.TRUE],
+                  [t.field("Enumerable"), t.FALSE], [t.field("Configurable"), t.TRUE]]
+        body = t.steps(
+            t.node("AssertStep", cond=cond),
+            t.let("d", t.node("RecordExpression", tname="PropertyDescriptor", fields=fields,
+                              form=t.node("SyntaxLiteral", prefix="the"))),
+            t.node("PerformStep", expr=t.op("! DefinePropertyOrThrow", t.read("O"), t.read("P"), t.read("d"))),
+            t.returns(t.node("EnumLiteral", name="unused")),
+        )
+        audit(r, scan(body), {})
+        self.assertIn("Some(false), Some(true)", write_tree.witness(r, body, [claim]))
+        with self.assertRaises(ValueError):
+            write_tree.witness(r, body, [])
+        raw = json.dumps(body)
+        for a, b in (("ordinary", "exotic"), ('"d"', '"P"'), ("Writable", "Configurable"),
+                     ('"check": false', '"check": true'), ('"V"', '"O"'), ("unused", "empty")):
+            self.assertIn(a, raw)
+            with self.subTest(before=a), self.assertRaises(ValueError):
+                write_tree.witness(r, json.loads(raw.replace(a, b, 1)), [claim])
+        edited = json.loads(raw.replace("FalseLiteral", "TrueLiteral"))
+        self.assertIn("Some(true), Some(true)", write_tree.witness(r, edited, [claim]))
 
     def test_public_definition_arguments_polarity_and_order(self):
         rules = {r.clause: r for r in self.rules if r.clause in WRITE_ENTRY}
@@ -7097,8 +7148,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 679, "steps": 2962, "tests": 860, "assertions": 128, "calls": 1204,
-            "propagate": 466, "normal": 88, "captured": 17, "saved": 15, "refinements": 125, "from_assertions": 8, "suppressed": 7,
+            "rules": 680, "steps": 2966, "tests": 861, "assertions": 129, "calls": 1205,
+            "propagate": 466, "normal": 89, "captured": 17, "saved": 15, "refinements": 125, "from_assertions": 8, "suppressed": 7,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -13632,6 +13683,13 @@ class Check(unittest.TestCase):
                          ("EnumerableKey, ConfigurableKey", "ConfigurableKey, EnumerableKey")):
             with self.subTest(change=new):
                 self.reject_mutation(PUBLIC_LOOKUP, old, new, "display_order.hthr")
+
+    def test_hidden_property_laws_reject_changed_attributes_and_value(self):
+        for change in ("v, false, false, true", "v, true, true, true", "v, true, false, false",
+                       "Undefined, true, false, true"):
+            with self.subTest(change=change):
+                self.reject_mutation(PUBLIC_DEFINE, "DataProperty(v, true, false, true)",
+                                     f"DataProperty({change})", "hidden_property.hthr")
 
     def test_public_definitions_require_read_order_validation_and_failure_polarity(self):
         self.reject_mutation(PUBLIC_DEFINE, "attribute(EnumerableKey, true)", "attribute(ConfigurableKey, true)",

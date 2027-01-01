@@ -22,7 +22,7 @@ from source import ARRAY_CREATE, ARRAY_SET_LENGTH, ARRAY_DEFINE
 from source import ENUMERABLE, ENUMERABLE_OPS, FUNCTION_LABELS, SET_LENGTH
 from source import PROXY_KEYS, PROXY_GET, LIST_FROM_ARRAY, ARRAY_FROM_LIST, GET_KEYS, OWN_NAMES, OWN_SYMBOLS, REFLECT_KEYS
 from source import COLLECT_DESCRIPTORS, DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE
-from source import DEFINE_ORDINARY, DEFINE_RULES, DEFINE_REFLECT, DEFINE_OBJECT, DEFINE_THROW, TO_DESCRIPTOR
+from source import DEFINE_ORDINARY, DEFINE_RULES, DEFINE_REFLECT, DEFINE_OBJECT, DEFINE_THROW, NON_ENUMERABLE, TO_DESCRIPTOR
 from source import CANONICAL, INDEX_GET, INDEX_HAS, INDEX_SET, INDEX_DELETE, INDEX_DEFINE, INDEX_OWN
 from source import TYPED_ACCESSORS, TYPED_GET, TYPED_INIT, TYPED_SET, TYPED_VALIDATE
 from source import (ASSIGNMENT, BINDING_HEADERS, COLLECTION_BUILTINS, VIEW_ACCESSORS, VIEW_METHODS, VIEW_VALUES, VIEW_WRITE, DATE, DELETE, MAKE_SUPER, MEMBER, OBJECT_HEADERS, ORDER_OPERATORS, RELATIONAL,
@@ -267,7 +267,7 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         object_rule = (
             "sec-" + name.lower() in (OBJECT_HEADERS | DEFINE_RULES)
             or name in ("DefinePropertyOrThrow", "OrdinaryGetOwnProperty", "Get", "Set", "HasProperty", "HasOwnProperty",
-                        "GetV", "GetMethod", "CreateDataPropertyOrThrow")
+                        "GetV", "GetMethod", "CreateDataPropertyOrThrow", "CreateNonEnumerableDataPropertyOrThrow")
             or kind == "InternalMethodHead"
         )
         if object_rule and p["ty"] == "a Symbol or a String":
@@ -546,6 +546,9 @@ def audit(algorithm, calls, arities):
         extra.update({"ToPropertyKey": ("?", 1), "ToPropertyDescriptor": ("?", 1)})
     if algorithm.clause == DEFINE_OBJECT:
         extra["DefinePropertyOrThrow"] = ("?", 3)
+    if algorithm.clause == NON_ENUMERABLE:
+        require(calls.named == [Call("DefinePropertyOrThrow", 3, "!")], "expected one asserted property definition")
+        extra["DefinePropertyOrThrow"] = ("!", 3)
     if algorithm.clause in (DEFINE_REFLECT, DEFINE_THROW):
         syntax.add("InvokeMethodExpression")
         require(calls.other["InvokeMethodExpression"] == 1, "expected one internal definition")
@@ -823,7 +826,8 @@ def audit(algorithm, calls, arities):
                 "SetFunctionLength": 1, "SetFunctionName": 1, "DeclarativeEnvironmentRecord.SetMutableBinding": 2,
                 "BlockDeclarationInstantiation": 7, "MakeConstructor": 2, "MakeArgGetter": 1, "MakeArgSetter": 1,
                 "CreateUnmappedArgumentsObject": 5, "CreateMappedArgumentsObject": 7,
-                "IteratorNext": 1, "IteratorStep": 1, "CreateIteratorResultObject": 2}
+                "IteratorNext": 1, "IteratorStep": 1, "CreateIteratorResultObject": 2,
+                "CreateNonEnumerableDataPropertyOrThrow": 1}
     if algorithm.clause in arguments_schema.INTERNAL:
         expected[algorithm.name] = {arguments_schema.OWN: 2, arguments_schema.DEFINE: 6, arguments_schema.READ: 2,
                                     arguments_schema.WRITE: 2, arguments_schema.DELETE: 2}[algorithm.clause]

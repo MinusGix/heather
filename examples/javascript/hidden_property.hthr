@@ -1,0 +1,125 @@
+// The spec gives a sufficient global assertion. On an ordinary object
+// only the requested key and, when absent, extensibility matter.
+import self::public_define;
+import self::key_store;
+
+namespace Hidden {
+    fn cell(v: Value) → OwnProperty { DataProperty(v, true, false, true) }
+
+    fn permits(open: Bool, previous: Option<OwnProperty>) → Bool {
+        match previous {
+            None => open,
+            Some(p) => p.configurable(),
+        }
+    }
+
+    theorem decision(v: Value, open: Bool, previous: Option<OwnProperty>):
+        cell(v).describe().validate(open, previous) =
+        if permits(open, previous) { Install(cell(v)) } else { Refuse }
+    {
+        match previous {
+            None => match open {
+                _ => Refl(),
+            },
+            Some(DataProperty(_, _, _, c)) => match c {
+                _ => Refl(),
+            },
+            Some(AccessorProperty(_, _, _, c)) => match c {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem write<X>(ops: PropertyOps<KeyLog<X>>, s: KeyLog<X>, id: ℕ, key: PropertyKey, v: Value):
+        ops.create_non_enumerable(id, key, v, KeyLog::define).run(s) =
+        if permits(s.heap.extensible(id), s.heap.own(id, key)) {
+            (Ok(()), s.put(id, key, cell(v)))
+        } else {
+            ops.error(TypeError).run(s)
+        }
+    {
+        rw(PropertyOps::create_non_enumerable, PropertyOps::define_property_or_throw, Eval::bind,
+            s.definition(id, key, cell(v).describe()), decision);
+        match permits(s.heap.extensible(id), s.heap.own(id, key)) {
+            _ => Refl(),
+        }
+    }
+
+    theorem success_iff<X>(ops: PropertyOps<KeyLog<X>>, s: KeyLog<X>, id: ℕ, key: PropertyKey, v: Value):
+        (∃ t: KeyLog<X>, ops.create_non_enumerable(id, key, v, KeyLog::define).run(s) = (Ok(()), t))
+            ↔ permits(s.heap.extensible(id), s.heap.own(id, key)) = true
+    {
+        rw(write(ops, s, id, key, v));
+        match permits(s.heap.extensible(id), s.heap.own(id, key)) {
+            true => ⟨λ _ => Refl(), λ _ => ⟨_, Refl()⟩⟩,
+            false => ⟨
+                λ yes => {
+                    have ⟨t, hit⟩ := yes;
+                    let ok := λ (r: Result<Unit, Value> × KeyLog<X>) => match r.fst {
+                        Ok(_) => true,
+                        Err(_) => false,
+                    };
+                    false_elim(impossible_ft(cong_fn(ok, hit)))
+                },
+                λ no => false_elim(impossible_ft(no)),
+            ⟩,
+        }
+    }
+
+    fn Ready<X>(s: KeyLog<X>, id: ℕ) → Sort {
+        s.heap.extensible(id) = true ∧ ∀ key: PropertyKey, ∀ p: OwnProperty,
+            s.heap.own(id, key) = Some(p) → p.configurable() = true
+    }
+
+    theorem ordinary<X>(
+        ops: PropertyOps<KeyLog<X>>, s: KeyLog<X>, id: ℕ, key: PropertyKey, v: Value,
+        pre: Ready(s, id),
+    ): ops.create_non_enumerable(id, key, v, KeyLog::define).run(s) = (Ok(()), s.put(id, key, cell(v))) {
+        have allowed: permits(s.heap.extensible(id), s.heap.own(id, key)) = true := match h: s.heap.own(id, key) {
+            None => pre.left,
+            Some(p) => pre.right(key, p, h),
+        };
+        rw(write(ops, s, id, key, v), allowed);
+        Refl()
+    }
+
+    theorem fresh<X>(
+        s: KeyLog<X>, id: ℕ,
+        open: s.heap.extensible(id) = true,
+        blank: ∀ key: PropertyKey, s.heap.own(id, key) = None,
+    ): Ready(s, id) {
+        ⟨open, λ k _ hit => false_elim(Option::none_ne_some(blank(k).symm.trans(hit)))⟩
+    }
+
+    theorem preserved<X>(
+        s: KeyLog<X>, id: ℕ, key: PropertyKey, v: Value,
+        pre: Ready(s, id),
+    ): Ready(s.put(id, key, cell(v)), id) {
+        apply And::mk(pre.left);
+        λ k p hit => if equal: k = key {
+            rw(equal) in hit;
+            have now := s.heap.installed(id, key, cell(v));
+            have same: cell(v) = p := Option::some_inj(now.symm.trans(hit));
+            rw(-same);
+            Refl()
+        } else {
+            have ne := Reflects::eq_false(_, PropertyKey.eq_reflects(k, key), equal);
+            have frame := s.heap.frame(id, key, cell(v), id, k, by ground(ne));
+            pre.right(k, p, frame.symm.trans(hit))
+        }
+    }
+
+    theorem order<X>(s: KeyLog<X>, id: ℕ, key: PropertyKey, v: Value):
+        s.put(id, key, cell(v)).created(id) =
+        match s.heap.own(id, key) {
+            None => s.created(id) ++ [key],
+            Some(_) => s.created(id),
+        }
+    {
+        have at := s.here(s.heap.install(id, key, cell(v)), id, key, true);
+        rw(KeyLog::put, at);
+        match s.heap.own(id, key) {
+            _ => Refl(),
+        }
+    }
+}
