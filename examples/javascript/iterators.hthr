@@ -1,0 +1,140 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::iterator_inputs;
+
+// ECMA-262 #sec-completion-ao
+fn Completion::retain<A, E>(c: Result<A, E>) → Result<A, E> { c }
+
+fn Iteration::capture<S, A>(action: Eval<S, A>) → Eval<S, Result<A, Value>> {
+    apply Eval::mk;
+    λ s => {
+        let (result, after) := action.run(s);
+        (Ok(Completion::retain(result)), after)
+    }
+}
+
+// ECMA-262 #sec-getiteratordirect
+fn Iteration::direct<S>(vm: Calls<S>, obj: ℕ) → Eval<S, Iteration::Record> {
+    let method <- vm.ops.get_object(obj, StringKey(JSString::ascii("next")));
+    Eval::pure(Iteration::Record::mk(obj, method, false))
+}
+
+// ECMA-262 #sec-getiteratorfrommethod
+fn Iteration::from_method<S>(
+    vm: Calls<S>,
+    obj: Value,
+    method: ℕ,
+    callable: vm.has_call(method) = true,
+) → Eval<S, Iteration::Record> {
+    let it <- vm.call(Object(method), obj, None);
+    match it {
+        Object(id) => Iteration::direct(vm, id),
+        _ => vm.ops.error(TypeError),
+    }
+}
+
+// ECMA-262 #sec-iteratornext
+namespace Iteration {
+    fn accept<S>(vm: Calls<S>, result: Result<Value, Value>) → Eval<Session<S>, ℕ> {
+        match result {
+            Err(e) => { <- mark(true); resume(Err(e)) },
+            Ok(Object(id)) => Eval::pure(id),
+            Ok(_) => { <- mark(true); lift(vm.ops.error(TypeError)) },
+        }
+    }
+
+    fn next<S>(vm: Calls<S>, value: Option<Value>) → Eval<Session<S>, ℕ> {
+        let record <- current;
+        let args := value.map(λ v => [v]);
+        capture(lift(vm.call(record.method, Object(record.iterator), args))).bind(accept(vm))
+    }
+}
+
+// ECMA-262 #sec-iteratorcomplete
+fn Iteration::complete<S>(vm: Calls<S>, host: Host, result: ℕ) → Eval<S, Bool> {
+    vm.ops.get_object(result, StringKey(JSString::ascii("done"))).map(host.to_boolean)
+}
+
+// ECMA-262 #sec-iteratorvalue
+fn Iteration::value<S>(vm: Calls<S>, result: ℕ) → Eval<S, Value> {
+    vm.ops.get_object(result, StringKey(JSString::ascii("value")))
+}
+
+// ECMA-262 #sec-iteratorstep
+namespace Iteration {
+    fn inspect<S>(result: ℕ, done: Result<Bool, Value>) → Eval<Session<S>, Option<ℕ>> {
+        match done {
+            Err(e) => { <- mark(true); resume(Err(e)) },
+            Ok(true) => { <- mark(true); Eval::pure(None) },
+            Ok(false) => Eval::pure(Some(result)),
+        }
+    }
+
+    fn step<S>(vm: Calls<S>, host: Host) → Eval<Session<S>, Option<ℕ>> {
+        let result <- next(vm, None);
+        capture(lift(complete(vm, host, result))).bind(inspect(result))
+    }
+}
+
+// ECMA-262 #sec-iteratorstepvalue
+namespace Iteration {
+    fn receive<S>(read: Result<Value, Value>) → Eval<Session<S>, Option<Value>> {
+        match read {
+            Err(e) => { <- mark(true); resume(Err(e)) },
+            Ok(v) => Eval::pure(Some(v)),
+        }
+    }
+
+    fn step_value<S>(vm: Calls<S>, host: Host) → Eval<Session<S>, Option<Value>> {
+        let result <- step(vm, host);
+        match result {
+            None => Eval::pure(None),
+            Some(id) => capture(lift(value(vm, id))).bind(receive),
+        }
+    }
+}
+
+// ECMA-262 #sec-iteratorclose
+namespace Iteration {
+    fn combine<S, A>(vm: Calls<S>, prior: Result<A, Value>, inner: Result<Value, Value>) → Eval<S, A> {
+        match prior {
+            Err(e) => resume(Err(e)),
+            Ok(a) => match inner {
+                Err(e) => resume(Err(e)),
+                Ok(Object(_)) => Eval::pure(a),
+                Ok(_) => vm.ops.error(TypeError),
+            },
+        }
+    }
+
+    fn close_method<S, A>(
+        vm: Calls<S>,
+        it: Value,
+        prior: Result<A, Value>,
+        inner: Result<Option<ℕ>, Value>,
+    ) → Eval<S, A> {
+        match inner {
+            Ok(None) => resume(prior),
+            Ok(Some(id)) => capture(vm.call(Object(id), it, None)).bind(combine(vm, prior)),
+            Err(e) => combine(vm, prior, Err(e)),
+        }
+    }
+
+    fn close<S, A>(vm: Calls<S>, record: Record, prior: Result<A, Value>) → Eval<S, A> {
+        let it := Object(record.iterator);
+        capture(vm.get_method(it, StringKey(JSString::ascii("return")))).bind(close_method(vm, it, prior))
+    }
+}
+
+// ECMA-262 #sec-iteratorcloseall
+namespace Iteration {
+    fn close_all<S, A>(vm: Calls<S>, records: List<Record>, prior: Result<A, Value>) → Eval<S, A> {
+        match records {
+            [] => resume(prior),
+            [first, .._] with (later) => {
+                let inner <- capture(later);
+                close(vm, first, inner)
+            },
+        }
+    }
+}

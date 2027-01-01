@@ -23,7 +23,7 @@ from call_sites import calls
 from source import DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "8c774d853299262c6d33abc5d2959b2241a6b58b62f72b31b2ac3eb551dee7c1"
+PIN = "e83a5fc5f05fb4a2b8579e1ceebd03c5e4d0b0376453f9e42647a32c295b646d"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -134,6 +134,10 @@ def pinned(path=PATH):
 # discharge a refinement (e.g. a Value passed to Number::equal).
 TYPES = {
     builtin_schema.BEHAVIOUR: "BuiltinBehaviour", "a built-in function object": "BuiltinFunction",
+    "a Completion Record": "Completion", "an Iterator Record": "Iterator",
+    "a List of Iterator Records": "List<Iterator>",
+    "either an Object or ~done~": "Object|Done",
+    "either an ECMAScript language value or ~done~": "Value|Done",
     "any value except a Completion Record": "NonCompletion", "a normal completion": "NormalCompletion",
     "a List of byte values": "List<u8>", "a Number or a BigInt": "Number|BigInt",
     "a DataView": "DataView", "a DataView With Buffer Witness Record": "ViewWitness",
@@ -271,6 +275,9 @@ def contract(name, kind, clause, header):
         checked = re.fullmatch(r"a normal completion containing (.+)", out)
     if out == "a throw completion":
         result, completion = "Never", True
+    elif name in ("IteratorClose", "IteratorCloseAll") and out == "a Completion Record":
+        # Preserve normal values, transfers of control and throws alike.
+        result, completion = "Completion", True
     elif name == "Evaluation" and out == "a Completion Record":
         # The selected operands are expressions. A successful evaluation
         # supplies a value or a reference. This excludes statement bodies.

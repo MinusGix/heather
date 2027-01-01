@@ -31,6 +31,8 @@ import block_model
 import arguments_methods
 import arguments_model
 import arguments_schema
+import iterator_schema
+import iterator_model
 import builtin_model
 import builtin_schema
 import closure_model
@@ -67,7 +69,7 @@ import element_table
 from source import VIEW_METHODS
 import predicate_model
 import unicode_steps as utf
-from call_sites import VAR, calls
+from call_sites import VAR, calls, local_marker
 from contracts import TYPES, node_type
 from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, RAW_HEADERS, BUFFER_HEADERS, VIEW_HEADERS, VIEW_ACCESSORS, MATH_BUILTINS, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
                     FORMAT, FORMAT_METHOD, INTERNAL_RECEIVERS, numbered)
@@ -196,6 +198,8 @@ def argument(text, expected, variables, catalog):
 
 def slot_type(owner, field):
     # Key and Value are also used by other record types.
+    if owner == "Iterator" and field in ("Iterator", "NextMethod", "Done"):
+        return owner, {"Iterator": "Object", "NextMethod": "Value", "Done": "Boolean"}[field]
     if owner == "Descriptor" and field in ("Enumerable", "Configurable", "Writable"):
         return "Descriptor", "Boolean"
     if owner == "PropertyUpdate" and field in ("Key", "Descriptor"):
@@ -316,7 +320,11 @@ def infer(expr, variables, catalog):
             if site.name == "ParseText" and len(site.args) == 2 and site.args[1] in (
                     "|StringIntegerLiteral|", "|StringNumericLiteral|"):
                 return site.args[1].strip("|") + "|SyntaxErrors"
-            return catalog[site.interface].result
+            # A direct child of Completion retains the whole result.
+            # Its own site checks that this unmarked call really was
+            # captured. A ? or ! on the call extracts the payload.
+            op = catalog[site.interface]
+            return "Completion" if op.completion and not site.marker else op.result
     raise ValueError(f"no interface type for {expr!r}")
 
 
@@ -357,9 +365,13 @@ def check_site(rule, site, variables, catalog):
         raise ValueError(f"unknown {site.kind} {site.name}")
     if not decl.required <= len(site.args) <= len(decl.inputs):
         raise ValueError(f"{site.name} expects {decl.required}..{len(decl.inputs)} arguments, got {len(site.args)}")
-    if decl.completion != bool(site.marker):
+    if site.captured and site.marker:
+        raise ValueError(f"cannot both capture and unwrap {site.name}")
+    if decl.completion != (bool(site.marker) or site.captured):
         raise ValueError(f"wrong completion marker for {site.name}")
     data = {"name": site.interface, "kind": site.kind, "marker": site.marker, "result": decl.result}
+    if site.captured:
+        data["captured"] = True
     normal = NORMAL.get((rule.name, site.name))
     if rule.name == "CanonicalNumericIndexString":
         # KeyReader has followed the reaching definition of the Number.
@@ -1032,6 +1044,8 @@ def check_bytes(rule, catalog):
 
 def check_rule(rule, catalog):
     """Visit both branches, including the effects of early return and throw."""
+    if rule.clause not in iterator_schema.HEADERS and any(local_marker(line) for line in rule.steps):
+        raise ValueError(f"{rule.label}: unchecked saved completion")
     if rule.clause in REFLECT_METHODS:
         reflect_model.read(rule)
     if rule.clause == PROMOTE:
@@ -1043,6 +1057,14 @@ def check_rule(rule, catalog):
             for site, data in sites:
                 if data["result"] != promotion_model.EXPECTED[site.name]:
                     raise ValueError(f"wrong constructor result for {site.name}")
+        return checked
+    if rule.clause in iterator_schema.HEADERS:
+        plan = iterator_model.read(rule)
+        checked = check_typed(rule, catalog, {}, plan.after)
+        for _, sites in checked.values():
+            for site, data in sites:
+                if data["result"] != iterator_model.RESULTS[site.name]:
+                    raise ValueError(f"unexpected iterator contract for {site.name}")
         return checked
     if rule.clause in arguments_schema.HEADERS or rule.clause in arguments_schema.INTERNAL:
         reader = arguments_methods if rule.clause in arguments_schema.INTERNAL else arguments_model

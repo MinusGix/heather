@@ -21,6 +21,9 @@ import conflict_schema
 import conflict_model
 import syntax_forms
 import early_schema
+import iterator_schema
+import iterator_model
+from call_sites import local_marker
 import early_model
 from check_calls import check_rule, check_site
 from source import TYPED_ARRAY, table as source_table
@@ -44,6 +47,31 @@ def arguments(site):
     return [a for arg in outer for a in (arg, *arg.get("items", ()))]
 
 
+def saved_uses(rule):
+    if rule.clause not in iterator_schema.HEADERS:
+        return {}
+    paths = [path for path, _ in numbered(rule)]
+    result = {}
+    for i, link in iterator_model.read(rule).unwrap.items():
+        match = local_marker(rule.steps[i - 1])
+        item = {"marker": match["marker"], "name": link.name, "text": match[0][:-1],
+                "parameter": 0 in link.origins, "origins": [paths[j - 1] for j in link.origins if j]}
+        if link.normal_from:
+            item["normal_from"] = [paths[j - 1] for j in link.normal_from]
+        result[i - 1] = item
+    return result
+
+
+def explain_saved(item):
+    origins = ["the incoming parameter"] if item["parameter"] else []
+    origins.extend("step " + address(path) for path in item["origins"])
+    detail = f"read {item['name']} from " + " or ".join(origins)
+    if "normal_from" in item:
+        test, exit_step = map(address, item["normal_from"])
+        detail += f" (step {test} tests for a throw, {exit_step} returns it)"
+    return detail
+
+
 def stats(rules):
     steps = [s for rule in rules for s in rule["steps"]]
     tests = [s["test"] for s in steps if "test" in s]
@@ -54,6 +82,8 @@ def stats(rules):
         "assertions": sum(t["kind"] == "assertion" for t in tests),
         "calls": len(calls), "propagate": sum(s["marker"] == "?" for s in calls),
         "normal": sum(s["marker"] == "!" for s in calls), "refinements": len(narrowed),
+        "captured": sum(1 for s in calls if s.get("captured")),
+        "saved": sum("unwrap" in s for s in steps),
         "suppressed": sum("no_user_code" in site for site in calls),
         "from_assertions": sum("assertions" in a for a in narrowed),
     }
@@ -183,6 +213,7 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
     for original, rule in zip(algorithms, updated, strict=True):
         locations = [coordinates(file, code, generated) for file, code in snippets(rule, original)]
         checked = check_rule(rule, interfaces)
+        saved = saved_uses(rule)
         asserts = {p for p, (test, _) in checked.items() if test and test[0] == "assertion"}
         steps = []
         for i, (path, effective) in enumerate(numbered(rule)):
@@ -198,6 +229,9 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
                     "columns": (start, start + len(raw)), "text": raw, "calls": []}
             if fix := edits.get((rule.key, i)):
                 step.update(corrected=effective, reason=fix.reason)
+            if item := saved.get(i):
+                column = start + local_marker(effective).start()
+                step["unwrap"] = dict(item, columns=(column, column + len(item["text"])))
             test, sites = checked[path]
             if test:
                 kind, text = test
@@ -404,7 +438,7 @@ def uses(index, name):
         raise ValueError(f"unknown interface {name}")
     args = [arg if i < decl["required"] else f"[{arg}]" for i, arg in enumerate(decl["inputs"])]
     prefix = decl["receiver"] + "." if decl["receiver"] else ""
-    kind = "completion of " if decl["completion"] else ""
+    kind = "completion of " if decl["completion"] and decl["result"] != "Completion" else ""
     result = [f"{prefix}{name}({', '.join(args)}) → {kind}{decl['result']}  #{decl['clause']}"]
     for rule in index["rules"]:
         for step in rule["steps"]:
@@ -417,6 +451,12 @@ def uses(index, name):
                 result.append(f"  {rule['name']} step {address(step['path'])}  {where}  {marker}{call['text']}")
                 if "reason" in step:
                     result.append(f"    correction: {step['reason']}")
+                if call.get("captured"):
+                    result.append("    saved by Completion")
+                    for other in rule["steps"]:
+                        if "unwrap" in other and step["path"] in other["unwrap"]["origins"]:
+                            item = other["unwrap"]
+                            result.append(f"    {item['text']} at step {address(other['path'])}")
                 if target:
                     result.append(f"    conversion column for ~{target}~")
                 for arg in arguments(call):

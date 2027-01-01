@@ -1,0 +1,124 @@
+// The equations below expose each user-code boundary, including
+// the heap returned by every getter. No later assumption about the
+// iterator's "next" property is necessary.
+import self::iterator_closing;
+
+namespace Iteration {
+    fn next_method<S>(vm: Calls<S>, obj: ℕ) → Eval<S, Value> {
+        vm.ops.get_object(obj, StringKey(JSString::ascii("next")))
+    }
+
+    fn done_value<S>(vm: Calls<S>, obj: ℕ) → Eval<S, Value> {
+        vm.ops.get_object(obj, StringKey(JSString::ascii("done")))
+    }
+
+    theorem read_method<S>(vm: Calls<S>, id: ℕ):
+        direct(vm, id) = next_method(vm, id).bind(λ f => Eval::pure(Record::mk(id, f, false)))
+    {
+        Refl()
+    }
+
+    theorem read_done<S>(vm: Calls<S>, h: Host, obj: ℕ): complete(vm, h, obj) = done_value(vm, obj).map(h.to_boolean) {
+        Refl()
+    }
+
+    theorem read_value<S>(vm: Calls<S>, obj: ℕ):
+        value(vm, obj) = vm.ops.get_object(obj, StringKey(JSString::ascii("value")))
+    {
+        Refl()
+    }
+
+    theorem cached<S>(
+        vm: Calls<S>, receiver: Value, method, id: ℕ, ok: vm.has_call(method) = true, s, t, u: S, f: Value,
+        got: vm.call(Object(method), receiver, None).run(s) = (Ok(Object(id)), t),
+        read: next_method(vm, id).run(t) = (Ok(f), u),
+    ): from_method(vm, receiver, method, ok).run(s) = (Ok(Record::mk(id, f, false)), u) {
+        let obtain := λ (x: Value) => match x {
+            Object(o) => direct(vm, o),
+            _ => vm.ops.error(TypeError),
+        };
+        have first := Eval::bind_ok(got, obtain);
+        have last := Eval::bind_ok(read, λ fnc => Eval::pure(Record::mk(id, fnc, false)));
+        have result: direct(vm, id).run(t) = (Ok(Record::mk(id, f, false)), u) := { rw(read_method); last };
+        first.trans(result)
+    }
+
+    theorem fetched<S>(
+        vm: Calls<S>, r: Record, s, t: S, obj: ℕ,
+        called: vm.call(r.method, Object(r.iterator), None).run(s) = (Ok(Object(obj)), t),
+    ): fetch(vm, r, None).run(s) = (Ok(obj), t) {
+        rw(fetch, request, Eval::bind, called);
+        Refl()
+    }
+
+    theorem two_reads<S>(
+        get: Eval<S, ℕ>, test: ℕ → Eval<S, Bool>, s, t, u: S, id: ℕ, b: Bool,
+        first: get.run(s) = (Ok(id), t),
+        second: test(id).run(t) = (Ok(b), u),
+    ): get.bind(λ obj => test(obj).bind(λ yes => Eval::pure(if yes { None } else { Some(obj) }))).run(s) =
+        (Ok(if b { None } else { Some(id) }), u)
+    {
+        let finish: ℕ → Bool → Eval<S, Option<ℕ>> :=
+            λ obj yes => Eval::pure<S, Option<ℕ>>(if yes { None } else { Some(obj) });
+        have outer := Eval::bind_ok(first, λ obj => test(obj).bind(finish(obj)));
+        outer.trans(Eval::bind_ok(second, finish(id)))
+    }
+
+    theorem converted<S>(
+        action: Eval<S, Value>, h: Host, s, t: S, flag: Value,
+        read: action.run(s) = (Ok(flag), t),
+    ): action.map(h.to_boolean).run(s) = (Ok(h.to_boolean(flag)), t) {
+        rw(Eval::map, Eval::bind, read);
+        Refl()
+    }
+
+    theorem observed<S>(
+        vm: Calls<S>, h: Host, r: Record, s, t, u: S, obj: ℕ, flag: Value,
+        called: vm.call(r.method, Object(r.iterator), None).run(s) = (Ok(Object(obj)), t),
+        read: done_value(vm, obj).run(t) = (Ok(flag), u),
+    ): examine(vm, h, r).run(s) = (Ok(if h.to_boolean(flag) { None } else { Some(obj) }), u) {
+        have first := fetched(vm, r, s, t, obj, called);
+        have second: complete(vm, h, obj).run(t) = (Ok(h.to_boolean(flag)), u) := {
+            rw(read_done);
+            converted(done_value(vm, obj), h, t, u, flag, read)
+        };
+        rw(examine);
+        two_reads(fetch(vm, r, None), complete(vm, h), s, t, u, obj, h.to_boolean(flag), first, second)
+    }
+
+    theorem exhausted<S>(
+        vm: Calls<S>, h: Host, r: Record, s, t: S,
+        stop: examine(vm, h, r).run(s) = (Ok(None), t),
+    ): step_value(vm, h).run(Session::mk(r, s)) = (Ok(None), Session::mk(r.finish(), t)) {
+        rw(step_value_exact, pull, Eval::bind, stop);
+        Refl()
+    }
+
+    theorem yielding<S>(
+        vm: Calls<S>, h: Host, r: Record, s, t: S, obj: ℕ,
+        more: examine(vm, h, r).run(s) = (Ok(Some(obj)), t),
+    ): step_value(vm, h).run(Session::mk(r, s)) =
+        finish(r, value(vm, obj).map(Some).run(t))
+    {
+        rw(step_value_exact, pull, Eval::bind, more);
+        Refl()
+    }
+
+    theorem yielded<S>(
+        vm: Calls<S>, h: Host, r: Record, s, t, u: S, obj: ℕ, v: Value,
+        more: examine(vm, h, r).run(s) = (Ok(Some(obj)), t),
+        read: value(vm, obj).run(t) = (Ok(v), u),
+    ): step_value(vm, h).run(Session::mk(r, s)) = (Ok(Some(v)), Session::mk(r, u)) {
+        rw(yielding(vm, h, r, s, t, obj, more), Eval::map, Eval::bind, read);
+        Refl()
+    }
+
+    theorem value_failed<S>(
+        vm: Calls<S>, h: Host, r: Record, s, t, u: S, obj: ℕ, e: Value,
+        more: examine(vm, h, r).run(s) = (Ok(Some(obj)), t),
+        thrown: value(vm, obj).run(t) = (Err(e), u),
+    ): step_value(vm, h).run(Session::mk(r, s)) = (Err(e), Session::mk(r.finish(), u)) {
+        rw(yielding(vm, h, r, s, t, obj, more), Eval::map, Eval::bind, thrown);
+        Refl()
+    }
+}

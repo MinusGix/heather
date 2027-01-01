@@ -36,6 +36,7 @@ class Site:
     marker: str
     start: int
     end: int
+    captured: bool = False
 
     @property
     def interface(self):
@@ -72,6 +73,19 @@ def arguments(line, start):
                     raise ValueError(f"empty argument at column {start + 1}")
                 return tuple(result), i + 1
     raise ValueError(f"unbalanced call at column {start}")
+
+
+def local_marker(line):
+    """Recognize an unwrap of a saved result without counting a call."""
+    match = re.search(rf"(?P<marker>[?!]) (?P<name>{VAR})\.$", line)
+    if not match:
+        return None
+    before = line[:match.start()].lstrip().removeprefix("1. ")
+    if match["marker"] == "?" and (before == "Return " or before.endswith(", return ")):
+        return match
+    if match["marker"] == "!" and before == f"Set {match['name']} to ":
+        return match
+    return None
 
 
 def calls(line):
@@ -134,7 +148,13 @@ def calls(line):
                     kind = "closure"
                 else:
                     kind = "method" if base else "numeric" if "::" in name else "operation"
-            found.append(Site(name, kind, base, args, marker, start, end))
+            # Completion saves the result without propagating a throw.
+            # Only the direct child is captured. Preserve its actual
+            # source marker for comparison with the structured tree.
+            captured = any(s.name == "Completion" and s.kind == "operation"
+                           and line[s.start:s.end] == "Completion(" + line[start:end] + ")"
+                           and s.start + len("Completion(") == start for s in found)
+            found.append(Site(name, kind, base, args, marker, start, end, captured))
     for match in re.finditer(r"\(|[?!] ", line):
         i = match.start()
         if match[0] == "(":
@@ -150,6 +170,9 @@ def calls(line):
             if i in openings or line[i:].startswith('(see <emu-xref ') or line[:i].endswith(("ℝ", "ℤ", "𝔽")):
                 continue
         elif i in markers:
+            continue
+        # The operation reader checks the binding and the throw test.
+        elif (local := local_marker(line)) and local.start() == i:
             continue
         raise ValueError(f"unrecognized call or marker at column {i + 1} in {line!r}")
     return sorted(found, key=lambda call: call.start)

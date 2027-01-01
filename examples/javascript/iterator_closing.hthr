@@ -1,0 +1,53 @@
+// The rightmost iterator is closed first. Even after a failure all
+// earlier objects are visited, including repeated occurrences.
+import self::iterator_close;
+
+namespace Iteration {
+    fn attempts<S>(vm: Calls<S>, rs: List<Record>, s: S) → S {
+        match rs {
+            [] => s,
+            [first, .._] with (later) => attempt(vm, first).run(later).snd,
+        }
+    }
+
+    theorem close_cons<S, A>(vm: Calls<S>, r: Record, rs: List<Record>, c: Result<A, Value>, s: S):
+        close_all(vm, [r, ..rs], c).run(s) =
+        close(vm, r, close_all(vm, rs, c).run(s).fst).run(close_all(vm, rs, c).run(s).snd)
+    {
+        captured(close_all(vm, rs, c), s, close(vm, r))
+    }
+
+    theorem drain<S, A>(vm: Calls<S>, rs: List<Record>, e: Value, s: S):
+        close_all(vm, rs, (Err(e): Result<A, Value>)).run(s) = (Err(e), attempts(vm, rs, s))
+    {
+        match rs {
+            [] => Refl(),
+            [first, ..rest] with (ih) => {
+                rw(close_cons, ih, attempts);
+                original_throw(vm, first, e, attempts(vm, rest, s))
+            },
+        }
+    }
+
+    theorem close_append<S, A>(vm: Calls<S>, xs, ys: List<Record>, prior: Result<A, Value>, s: S):
+        close_all(vm, xs ++ ys, prior).run(s) =
+        close_all(vm, xs, close_all(vm, ys, prior).run(s).fst).run(close_all(vm, ys, prior).run(s).snd)
+    {
+        match xs {
+            [] => Refl(),
+            [_, .._] with (ih) => { rw(List::append, close_cons, ih); close_cons(_, _, _, _, _).symm },
+        }
+    }
+
+    // A successfully closed suffix may have changed the heap. Once
+    // the next close throws, its error is fixed for the whole list.
+    theorem first_throw<S, A>(
+        vm: Calls<S>, before: List<Record>, r: Record, after: List<Record>, prior: Result<A, Value>, s, t, u: S, v: A,
+        e: Value,
+        ok: close_all(vm, after, prior).run(s) = (Ok(v), t),
+        failed: close(vm, r, (Ok(v): Result<A, Value>)).run(t) = (Err(e), u),
+    ): close_all(vm, before ++ [r, ..after], prior).run(s) = (Err(e), attempts(vm, before, u)) {
+        rw(close_append, close_cons, ok, failed);
+        drain(vm, before, e, u)
+    }
+}

@@ -1,0 +1,82 @@
+// A throw overrides even a *later* throw, but looking for "return"
+// and calling it still happen. A missing return skips the object test.
+// A method that actually returns undefined must pass that test.
+import self::iterator_step;
+
+namespace Iteration {
+    fn choose<S, A>(vm: Calls<S>, prior: Result<A, Value>, inner: Result<Option<Value>, Value>) → Eval<S, A> {
+        match prior {
+            Err(e) => resume(Err(e)),
+            Ok(a) => match inner {
+                Err(e) => resume(Err(e)),
+                Ok(None) => Eval::pure(a),
+                Ok(Some(Object(_))) => Eval::pure(a),
+                Ok(Some(_)) => vm.ops.error(TypeError),
+            },
+        }
+    }
+
+    theorem invoked<S, A>(vm: Calls<S>, prior: Result<A, Value>, action: Eval<S, Value>, s: S):
+        capture(action).bind(combine(vm, prior)).run(s) =
+        choose(vm, prior, action.map(Some).run(s).fst).run(action.map(Some).run(s).snd)
+    {
+        rw(captured(action, s, combine(vm, prior)), Eval::map, Eval::bind);
+        match prior {
+            Err(_) => match action.run(s) {
+                (Err(_), _) => Refl(),
+                (Ok(_), _) => Refl(),
+            },
+            Ok(_) => match action.run(s) {
+                (Err(_), _) => Refl(),
+                (Ok(v), _) => match v {
+                    _ => Refl(),
+                },
+            },
+        }
+    }
+
+    fn call_if_present<S>(vm: Calls<S>, it: Value, found: Eval<S, Option<ℕ>>) → Eval<S, Option<Value>> {
+        let method <- found;
+        match method {
+            None => Eval::pure(None),
+            Some(id) => vm.call(Object(id), it, None).map(Some),
+        }
+    }
+
+    theorem lookup_then_call<S, A>(
+        vm: Calls<S>, it: Value, prior: Result<A, Value>, found: Eval<S, Option<ℕ>>, s: S,
+    ): capture(found).bind(close_method(vm, it, prior)).run(s) =
+        choose(vm, prior, call_if_present(vm, it, found).run(s).fst).run(call_if_present(vm, it, found).run(s).snd)
+    {
+        rw(call_if_present, captured(found, s, close_method(vm, it, prior)), Eval::bind);
+        match found.run(s) {
+            (Ok(None), _) => match prior {
+                _ => Refl(),
+            },
+            (Ok(Some(id)), t) => invoked(vm, prior, vm.call(Object(id), it, None), t),
+            (Err(_), _) => match prior {
+                _ => Refl(),
+            },
+        }
+    }
+
+    fn attempt<S>(vm: Calls<S>, r: Record) → Eval<S, Option<Value>> {
+        let it := Object(r.iterator);
+        call_if_present(vm, it, vm.get_method(it, StringKey(JSString::ascii("return"))))
+    }
+
+    theorem close_exact<S, A>(vm: Calls<S>, r: Record, prior: Result<A, Value>, s: S):
+        close(vm, r, prior).run(s) =
+        choose(vm, prior, attempt(vm, r).run(s).fst).run(attempt(vm, r).run(s).snd)
+    {
+        let it := Object(r.iterator);
+        lookup_then_call(vm, it, prior, vm.get_method(it, StringKey(JSString::ascii("return"))), s)
+    }
+
+    theorem original_throw<S, A>(vm: Calls<S>, r: Record, e: Value, s: S):
+        close(vm, r, (Err(e): Result<A, Value>)).run(s) = (Err(e), attempt(vm, r).run(s).snd)
+    {
+        rw(close_exact);
+        Refl()
+    }
+}

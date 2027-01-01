@@ -1,0 +1,97 @@
+// Expose the short-circuit order. A missing value is a different
+// outcome from a yielded undefined. The original method and receiver
+// survive even an exceptional transition.
+import self::iterator_next;
+
+namespace Iteration {
+    fn finish<S, A>(r: Record, result: Result<Option<A>, Value> × S) → (Result<Option<A>, Value> × Session<S>) {
+        match result.fst {
+            Err(e) => wrap(r.finish(), Err(e), result.snd),
+            Ok(None) => wrap(r.finish(), Ok(None), result.snd),
+            Ok(Some(v)) => wrap(r, Ok(Some(v)), result.snd),
+        }
+    }
+
+    fn examine<S>(vm: Calls<S>, host: Host, r: Record) → Eval<S, Option<ℕ>> {
+        let obj <- fetch(vm, r, None);
+        let yes <- complete(vm, host, obj);
+        Eval::pure(if yes { None } else { Some(obj) })
+    }
+
+    fn pull<S>(vm: Calls<S>, host: Host, r: Record) → Eval<S, Option<Value>> {
+        let result <- examine(vm, host, r);
+        match result {
+            None => Eval::pure(None),
+            Some(id) => value(vm, id).map(Some),
+        }
+    }
+
+    theorem examined<S>(e: Eval<S, Bool>, id: ℕ, r: Record, s: S):
+        capture(lift(e)).bind(inspect(id)).run(Session::mk(r, s)) =
+        finish(r, e.map(λ yes => if yes { None } else { Some(id) }).run(s))
+    {
+        have read := captured_at(e, s, r, inspect(id));
+        rw(read, Eval::map, Eval::bind);
+        match e.run(s) {
+            (Err(_), _) => Refl(),
+            (Ok(yes), _) => match yes {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem received<S>(e: Eval<S, Value>, r: Record, s: S):
+        capture(lift(e)).bind(receive).run(Session::mk(r, s)) =
+        finish(r, e.map(Some).run(s))
+    {
+        have read := captured_at(e, s, r, receive);
+        rw(read, Eval::map, Eval::bind);
+        match e.run(s) {
+            (Err(_), _) => Refl(),
+            (Ok(_), _) => Refl(),
+        }
+    }
+
+    theorem from_next<S>(
+        r: Record, s: S, obtain: Eval<Session<S>, ℕ>, raw: Eval<S, ℕ>, test: ℕ → Eval<S, Bool>,
+        first: obtain.run(Session::mk(r, s)) = checked(r, raw.run(s)),
+    ): obtain.bind(λ id => capture(lift(test(id))).bind(inspect(id))).run(Session::mk(r, s)) =
+        finish(r, raw.bind(λ id => test(id).map(λ yes => if yes { None } else { Some(id) })).run(s))
+    {
+        rw(Eval::bind, first);
+        match raw.run(s) {
+            (Err(_), _) => Refl(),
+            (Ok(id), t) => examined(test(id), id, r, t),
+        }
+    }
+
+    theorem from_step<S>(
+        r: Record, s: S, obtain: Eval<Session<S>, Option<ℕ>>, raw: Eval<S, Option<ℕ>>, get: ℕ → Eval<S, Value>,
+        first: obtain.run(Session::mk(r, s)) = finish(r, raw.run(s)),
+    ): obtain.bind(λ cell => match cell {
+        None => Eval::pure(None),
+        Some(id) => capture(lift(get(id))).bind(receive),
+    }).run(Session::mk(r, s)) = finish(r, raw.bind(λ cell => match cell {
+        None => Eval::pure(None),
+        Some(id) => get(id).map(Some),
+    }).run(s)) {
+        rw(Eval::bind, first);
+        match raw.run(s) {
+            (Err(_), _) => Refl(),
+            (Ok(None), _) => Refl(),
+            (Ok(Some(id)), t) => received(get(id), r, t),
+        }
+    }
+
+    theorem step_exact<S>(vm: Calls<S>, host: Host, r: Record, s: S):
+        step(vm, host).run(Session::mk(r, s)) = finish(r, examine(vm, host, r).run(s))
+    {
+        from_next(r, s, next(vm, None), fetch(vm, r, None), complete(vm, host), next_exact(vm, r, None, s))
+    }
+
+    theorem step_value_exact<S>(vm: Calls<S>, host: Host, r: Record, s: S):
+        step_value(vm, host).run(Session::mk(r, s)) = finish(r, pull(vm, host, r).run(s))
+    {
+        from_step(r, s, step(vm, host), examine(vm, host, r), value(vm), step_exact(vm, host, r, s))
+    }
+}

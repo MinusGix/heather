@@ -28,12 +28,13 @@ import asi_schema
 import early_schema
 import conflict_schema
 import arguments_schema
+import iterator_schema
 import builtin_schema
 import closure_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "8a56bd7073d688118c0f748516791a8d27c3eb8d719edafb1fa425c1de143155"
+SNAPSHOT_SHA256 = "88ccdb45c3e90c0ec6a44b221286bcb108a68ea339c0d2b2f5acce7a8c818a7d"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -616,6 +617,7 @@ IS_CTOR = "sec-isconstructor"
 PROMOTE = "sec-makeconstructor"
 BUILTINS = DIRECTORY / "builtin_creation.hthr"
 ARGUMENT_OBJECTS = DIRECTORY / "arguments_creation.hthr"
+ITERATORS = DIRECTORY / "iterators.hthr"
 ARGUMENT_METHODS = DIRECTORY / "arguments_methods.hthr"
 CLOSURES = DIRECTORY / "function_creation.hthr"
 CREATION = DIRECTORY / "creation.hthr"
@@ -808,6 +810,7 @@ HEADERS = {
     **builtin_schema.HEADERS,
     **arguments_schema.HEADERS,
     **arguments_schema.INTERNAL,
+    **iterator_schema.HEADERS,
     IS_CTOR: "IsConstructor ( _argument_: an ECMAScript language value, ): a Boolean",
     PROMOTE: ("MakeConstructor ( _F_: an ECMAScript function object or a built-in function object, "
               "optional _writablePrototype_: a Boolean, optional _prototype_: an Object, ): ~unused~"),

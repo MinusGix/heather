@@ -367,6 +367,8 @@ def render(index):
         "target/release/heather check examples/javascript/visit_repeat.hthr",
         "```",
         "",
+        "The [iterator proofs](../../docs/library/javascript-iterators.md) follow a saved call",
+        "through a throw and show whose error survives when several iterators close.",
         "The [iteration example](../../docs/library/javascript-iteration.md) explains how a singleton Set",
         "can keep a loop running forever. [Comparison laws](../../docs/library/javascript-order.md)",
         "give a different starting point for proofs over all primitive values.",

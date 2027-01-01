@@ -18,6 +18,8 @@ import receiver_tree
 import block_tree
 import arguments_schema
 import arguments_tree
+import iterator_schema
+import iterator_tree
 import arguments_method_tree
 import builtin_schema
 import builtin_tree
@@ -171,6 +173,7 @@ def compare(directory, roots, *, strict=False, replay=False):
     block_proofs = []
     arguments = []
     exotic = []
+    iterators = []
     builtins = []
     creations = []
     promotions = []
@@ -263,6 +266,10 @@ def compare(directory, roots, *, strict=False, replay=False):
                 if algorithm.clause == PROMOTE:
                     promotions.append(promotion_tree.witness(algorithm, parsed["body"], calls.prose))
                     print(f"{name}: reviewed the prototype assertion and both property definitions")
+                    values += 1
+                    continue
+                if algorithm.clause in iterator_schema.HEADERS:
+                    iterators.append(iterator_tree.witness(algorithm, parsed["body"], calls.prose))
                     values += 1
                     continue
                 if algorithm.clause in arguments_schema.INTERNAL:
@@ -537,12 +544,13 @@ def compare(directory, roots, *, strict=False, replay=False):
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
     imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\nimport raw_codec;\nimport array_buffer;\nimport allocation_laws;\nimport read_latest;\nimport two_observed;\nimport memory_determined;\nimport memory_restrict;\nimport view_getters;\nimport view_methods;\nimport typed_getters;\nimport typed_creation;\nimport typed_elements;\nimport typed_methods;\nimport typed_own;\nimport descriptor_kind;\nimport define_property;\nimport public_define;\nimport public_lookup;\nimport define_properties;\nimport all_descriptors;\nimport property_keys;\nimport array_operations;\nimport key_arrays;\nimport enumeration;\nimport function_properties;\nimport array_like;\nimport proxy_keys;\nimport proxy_lookup;\nimport reflect;\n\n"
     imports += "".join(f"import {f.model.OUTPUT.stem};\n" for f in syntax_families.FAMILIES)
-    imports += "import promotion;\nimport builtin_creation;\nimport arguments_creation;\nimport arguments_methods;\nimport function_creation;\nimport block_instantiation;\nimport declarative;\nimport strict_assumption;\n\n"
-    path.write_text(imports + "\n\n".join(properties + evaluations + proofs + directives + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views + local_bindings + block_proofs + creations + builtins + arguments + exotic + promotions) + "\n", encoding="utf-8")
+    imports += "import promotion;\nimport builtin_creation;\nimport arguments_creation;\nimport arguments_methods;\nimport iterators;\nimport function_creation;\nimport block_instantiation;\nimport declarative;\nimport strict_assumption;\n\n"
+    path.write_text(imports + "\n\n".join(properties + evaluations + proofs + directives + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views + local_bindings + block_proofs + creations + builtins + arguments + exotic + iterators + promotions) + "\n", encoding="utf-8")
     check_bundle(path, replay)
     print(f"{len(evaluations)} structured Evaluation bodies provably agree with the generated operators.")
     print(f"{len(properties)} property operations agree with independent projections.")
     print(f"{len(arguments)} operations agree on arguments creation and the parameter map.")
+    print(f"{len(iterators)} iterator and completion operations agree with independent projections.")
     print(f"{len(exotic)} arguments methods agree on the two receivers, descriptors and map effects.")
     print(f"{len(builtins)} operations agree on built-in creation, captured access and normal completion.")
     print(f"{len(creations)} operations agree on ordinary function creation and the active script or module.")

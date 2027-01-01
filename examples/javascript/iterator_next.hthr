@@ -1,0 +1,74 @@
+// An Iterator Record is not its iterator object. Its method is read
+// once and a successful next call leaves the existing Done flag alone.
+import self::iterators;
+
+namespace Iteration {
+    fn Record::finish(r: Record) → Record { r with { done = true } }
+
+    fn request<S>(vm: Calls<S>, r: Record, v: Option<Value>) → Eval<S, Value> {
+        vm.call(r.method, Object(r.iterator), v.map(λ x => [x]))
+    }
+
+    fn require_object<S>(vm: Calls<S>, v: Value) → Eval<S, ℕ> {
+        match v {
+            Object(id) => Eval::pure(id),
+            _ => vm.ops.error(TypeError),
+        }
+    }
+
+    fn fetch<S>(vm: Calls<S>, r: Record, v: Option<Value>) → Eval<S, ℕ> {
+        request(vm, r, v).bind(require_object(vm))
+    }
+
+    fn wrap<S, A>(r: Record, answer: Result<A, Value>, s: S) → (Result<A, Value> × Session<S>) {
+        (answer, Session::mk(r, s))
+    }
+
+    fn checked<S, A>(r: Record, result: Result<A, Value> × S) → (Result<A, Value> × Session<S>) {
+        match result.fst {
+            Err(e) => wrap(r.finish(), Err(e), result.snd),
+            Ok(v) => wrap(r, Ok(v), result.snd),
+        }
+    }
+
+    theorem captured<S, A, B>(e: Eval<S, A>, s: S, follow: Result<A, Value> → Eval<S, B>):
+        capture(e).bind(follow).run(s) = follow(e.run(s).fst).run(e.run(s).snd)
+    {
+        rw(Eval::bind, capture);
+        Refl()
+    }
+
+    theorem captured_at<S, A, B>(
+        e: Eval<S, A>, s: S, r: Record, follow: Result<A, Value> → Eval<Session<S>, B>,
+    ): capture(lift(e)).bind(follow).run(Session::mk(r, s)) =
+        follow(e.run(s).fst).run(Session::mk(r, e.run(s).snd))
+    {
+        captured(lift(e), Session::mk(r, s), follow)
+    }
+
+    theorem dispatch_next<S>(vm: Calls<S>, r: Record, input: Option<Value>, s: S):
+        next(vm, input).run(Session::mk(r, s)) =
+        capture(lift(request(vm, r, input))).bind(accept(vm)).run(Session::mk(r, s))
+    {
+        Refl()
+    }
+
+    theorem next_exact<S>(vm: Calls<S>, r: Record, input: Option<Value>, s: S):
+        next(vm, input).run(Session::mk(r, s)) = checked(r, fetch(vm, r, input).run(s))
+    {
+        have phase := dispatch_next(vm, r, input, s);
+        have done := captured_at(request(vm, r, input), s, r, accept(vm));
+        let call := request(vm, r, input);
+        have tail: accept(vm, call.run(s).fst).run(Session::mk(r, call.run(s).snd)) =
+            checked(r, fetch(vm, r, input).run(s)) := {
+                rw(fetch, Eval::bind);
+                match request(vm, r, input).run(s) {
+                    (Err(_), _) => Refl(),
+                    (Ok(v), _) => match v {
+                        _ => Refl(),
+                    },
+                }
+            };
+        phase.trans(done).trans(tail)
+    }
+}

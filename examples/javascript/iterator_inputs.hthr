@@ -1,0 +1,35 @@
+// One Record is passed by reference to next, step and step_value.
+// Keep it separate from the state visible to user code. A thrown
+// exception preserves both the ordinary effects and the Done write.
+import self::conversions;
+
+namespace Iteration {
+    struct Record {
+        iterator: ℕ,
+        method: Value,
+        done: Bool,
+    }
+
+    struct Session<S> {
+        record: Record,
+        store: S,
+    }
+
+    fn current<S> → Eval<Session<S>, Record> { Eval::mk(λ s => (Ok(s.record), s)) }
+
+    fn mark<S>(done: Bool) → Eval<Session<S>, Unit> {
+        Eval::modify(λ s => s with { record = s.record with { done = done } })
+    }
+
+    fn lift<S, A>(e: Eval<S, A>) → Eval<Session<S>, A> {
+        apply Eval::mk;
+        λ s => {
+            let (answer, after) := e.run(s.store);
+            (answer, Session::mk(s.record, after))
+        }
+    }
+
+    // For IteratorClose, A can carry any non-throw completion,
+    // including a return, break or continue and its target.
+    fn resume<S, A>(c: Result<A, Value>) → Eval<S, A> { Eval::mk(λ s => (c, s)) }
+}

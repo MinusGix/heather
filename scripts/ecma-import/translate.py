@@ -98,6 +98,9 @@ import block_model
 import arguments_model
 import arguments_methods
 import arguments_schema
+import iterator_schema
+import iterator_model
+from source import ITERATORS
 import builtin_model
 import builtin_schema
 import closure_model
@@ -473,6 +476,8 @@ def emit(algorithm):
             return strict_model.definition(algorithm), None
         if algorithm.clause in REALM_HEADERS:
             return realm_model.operation(algorithm), None
+        if algorithm.clause in iterator_schema.HEADERS:
+            return iterator_model.read(algorithm).code, None
         if algorithm.clause in arguments_schema.INTERNAL:
             return arguments_methods.read(algorithm).code, None
         if algorithm.clause in arguments_schema.HEADERS:
@@ -738,6 +743,8 @@ def destination(algorithm):
         return REFERENCES
     if algorithm.clause in (IS_CTOR, PROMOTE):
         return PROMOTION
+    if algorithm.clause in iterator_schema.HEADERS:
+        return ITERATORS
     if algorithm.clause in arguments_schema.INTERNAL:
         return ARGUMENT_METHODS
     if algorithm.clause in arguments_schema.HEADERS:
@@ -765,7 +772,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"), (NUMBER_OPERATIONS, "number_data"),
               (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),
               (PROMOTION, "promotion_inputs"), (BUILTINS, "builtin_inputs"), (ARGUMENT_OBJECTS, "arguments_inputs"),
-              (ARGUMENT_METHODS, "arguments_runtime"),
+              (ARGUMENT_METHODS, "arguments_runtime"), (ITERATORS, "iterator_inputs"),
               (CLOSURES, "closure_inputs"), (REALMS, "realm_data"), (CREATION, "creation_data"), (CONSTRUCTORS, "constructor_data"), (BIGINT_CONVERSIONS, "order"),
               (BIGINT_ARITHMETIC, "values"), (BIGINT_PARTIAL, "records"), (BIGINT_SHIFTS, "values"),
               (BIGINT_BITWISE, "bigint_bits_kernel"), (BIGINT_TEXT, "radix_data"),
@@ -993,6 +1000,7 @@ def explain(name, algorithms, corrections, generated):
     if original.receiver:
         contract.append(f"for {RECEIVERS[original.clause]} {original.receiver}")
     lines = [f"#{original.clause}", *contract, "", SNAPSHOT.name]
+    saved = source_map.saved_uses(updated)
     for i, (before, after) in enumerate(zip(original.steps, updated.steps)):
         if original.conversion and i == original.conversion.steps_before:
             for row in original.conversion.rows:
@@ -1004,6 +1012,8 @@ def explain(name, algorithms, corrections, generated):
         if before != after:
             reason = sites[original.key, i].reason
             lines.extend([f"    + {after}", f"      {reason}"])
+        if i in saved:
+            lines.append("      " + source_map.explain_saved(saved[i]))
     for path, code in snippets(updated, original):
         number = generated[path].count("\n", 0, generated[path].index(code)) + 1
         lines.extend(["", f"{path.name}:{number}", code])
@@ -1058,6 +1068,7 @@ def main():
     print(f"ECMA-262 {REVISION[:12]}: {len(algorithms)} algorithms, {len(CORRECTIONS)} corrections")
     counts = index["stats"]
     print(f"{counts['steps']} steps, {counts['tests']} tests, {counts['calls']} calls, "
+          f"{counts['captured']} captured, {counts['saved']} saved result reads, "
           f"{counts['refinements']} input refinements ({counts['from_assertions']} using assertions)")
     if uses:
         print(uses)

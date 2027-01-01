@@ -45,6 +45,8 @@ import declarative
 import block_model
 import arguments_methods
 import arguments_model
+import iterator_model
+import iterator_schema
 import arguments_schema
 import builtin_model
 import builtin_schema
@@ -135,7 +137,7 @@ WEB_RULES = {
 }
 # Only the unmodified 2025 edition. A changed candidate needs its own
 # review. Never treat an internal slot and a method as interchangeable.
-ADDED = UPSERT | {GROWABLE: "IsGrowableSharedArrayBuffer"}
+ADDED = UPSERT | {GROWABLE: "IsGrowableSharedArrayBuffer", iterator_schema.CLOSE_ALL: "IteratorCloseAll"}
 ES2025 = "525626fffc5737ad2eab8898f36e2a29189ada2d31316cc5beffeea1b4122321"
 CALL_METHOD = Correction(
     TYPEOF, "UnaryExpression : `typeof` UnaryExpression",
@@ -298,6 +300,7 @@ import function_creation;
 import builtin_creation;
 import arguments_creation;
 import arguments_methods;
+import iterators;
 import promotion;
 import super_access;
 import conversions;
@@ -550,6 +553,9 @@ import references;"""]
             rule = resolved
         if rule.clause == PROMOTE:
             parts.append(promotion_model.compare(rule))
+            continue
+        if rule.clause in iterator_schema.HEADERS:
+            parts.append(iterator_model.compare(rule))
             continue
         if rule.clause in arguments_schema.INTERNAL:
             parts.append(arguments_methods.compare(rule, earlier=digest == ES2025))

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 
 import syntax_families
 import arguments_schema
+import iterator_schema
 import builtin_schema
 import instantiation_grammar
 import strict_schema
@@ -271,6 +272,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
             return "an ECMAScript function object or a built-in function object"
         if name == "OrdinaryFunctionCreate" and p["ty"] == "a Private Environment Record or *null*":
             return "a PrivateEnvironment Record or *null*"
+        if name in ("Completion", "IteratorClose", "IteratorCloseAll") and p["ty"] == "completion record":
+            return "a Completion Record"
         if name == "ResolvePrivateIdentifier" and p["ty"] == "a Private Environment Record":
             return "a PrivateEnvironment Record"
         return p["ty"]
@@ -278,6 +281,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     args = "".join(("optional " if optional is not None and i >= optional else "") + f"_{p['name']}_: {parameter_type(p)}, "
                    for i, p in enumerate(params))
     result = op["retTy"]
+    if name in ("Completion", "IteratorClose", "IteratorCloseAll") and result == "completion record":
+        result = "a Completion Record"
     if name == "CreateUnmappedArgumentsObject" and result == "an Ordinary Object":
         result = "an ordinary object"
     if name == "CreateMappedArgumentsObject" and result == "an Arguments Exotic Object":
@@ -671,7 +676,25 @@ def audit(algorithm, calls, arities):
         for op in ("CreateDataProperty", "OrdinarySetWithOwnDescriptor"):
             if op in arities:
                 extra[op] = ("?", arities[op])
-    if algorithm.clause == builtin_schema.CREATE:
+    if algorithm.clause in iterator_schema.HEADERS:
+        # The inner operation is *captured* by Completion, so the
+        # absence of ? here matters as much as the optional argument.
+        capture = Call("Completion", 1, "")
+        sites = {
+            iterator_schema.COMPLETION: [],
+            iterator_schema.DIRECT: [Call("Get", 2, "?")],
+            iterator_schema.FROM: [Call("Call", 2, "?"), Call("GetIteratorDirect", 1, "?")],
+            iterator_schema.NEXT: [capture, Call("Call", 2, ""), capture, Call("Call", 3, "")],
+            iterator_schema.COMPLETE: [Call("ToBoolean", 1, ""), Call("Get", 2, "?")],
+            iterator_schema.VALUE: [Call("Get", 2, "?")],
+            iterator_schema.STEP: [Call("IteratorNext", 1, "?"), capture, Call("IteratorComplete", 1, "")],
+            iterator_schema.STEP_VALUE: [Call("IteratorStep", 1, "?"), capture, Call("IteratorValue", 1, "")],
+            iterator_schema.CLOSE: [capture, Call("GetMethod", 2, ""), capture, Call("Call", 2, "")],
+            iterator_schema.CLOSE_ALL: [capture, Call("IteratorClose", 2, "")],
+        }[algorithm.clause]
+        require(calls.named == sites, "unexpected iterator calls, arities or completion markers")
+        checks = {site.name for site in sites}
+    elif algorithm.clause == builtin_schema.CREATE:
         require(calls.named == [Call("SetFunctionLength", 2, ""), Call("SetFunctionName", 2, ""),
                                 Call("SetFunctionName", 3, "")],
                 "expected a length and a name with and without a prefix")
@@ -718,7 +741,8 @@ def audit(algorithm, calls, arities):
                 "Array.[[DefineOwnProperty]]": 3, "ArrayCreate": 1, "CreateArrayFromList": 3, "CreateListFromArrayLike": 1,
                 "SetFunctionLength": 1, "SetFunctionName": 1, "DeclarativeEnvironmentRecord.SetMutableBinding": 2,
                 "BlockDeclarationInstantiation": 7, "MakeConstructor": 2, "MakeArgGetter": 1, "MakeArgSetter": 1,
-                "CreateUnmappedArgumentsObject": 5, "CreateMappedArgumentsObject": 7}
+                "CreateUnmappedArgumentsObject": 5, "CreateMappedArgumentsObject": 7,
+                "IteratorNext": 1, "IteratorStep": 1}
     if algorithm.clause in arguments_schema.INTERNAL:
         expected[algorithm.name] = {arguments_schema.OWN: 2, arguments_schema.DEFINE: 6, arguments_schema.READ: 2,
                                     arguments_schema.WRITE: 2, arguments_schema.DELETE: 2}[algorithm.clause]
