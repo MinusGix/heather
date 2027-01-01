@@ -5,8 +5,11 @@ import std::core::result::{ Result };
 import std::word;
 import std::memory::vec::room;
 import std::world::channel;
+import std::world::split_disk;
 import native::native;
 import native::forms;
+import native::copies;
+import native::sending;
 import native::slots;
 import native::channels;
 import native::owning::file_code;
@@ -67,6 +70,12 @@ namespace Native::Owning::InFiles::Examples {
         in_files(λ _ => true, n.routine, n.code).is_some()
     }
 
+    // No separately registered acquisition routine here. Matching on
+    // the retry loop's result must also carry its updated disk.
+    fn retry_open → NativeOn(SplitDisk::open_write) { by read }
+
+    theorem ok_retry_open: ok(retry_open) = true { Refl() }
+
     theorem ok_pool_open: ok(pool_open::native) = true { Refl() }
 
     theorem ok_take: ok(ch_take_slot::native) = true { Refl() }
@@ -80,6 +89,20 @@ namespace Native::Owning::InFiles::Examples {
     theorem ok_vec_match_use_v: ok(vec_match_use_v::native) = true { Refl() }
 
     theorem ok_open_two_try: ok(open_two_try::native) = true { Refl() }
+
+    // Raw pools and channels are ordinary Heather data. Even without
+    // surface linear annotations a native part must not duplicate them.
+    fn duplicate_pool(p: FilePool) → FilePool × FilePool { (p, p) }
+
+    fn duplicate_channel(c: FileChannel) → FileChannel × FileChannel { (c, c) }
+
+    fn duplicate_pool::native → NativeOn(duplicate_pool) { by read }
+
+    fn duplicate_channel::native → NativeOn(duplicate_channel) { by read }
+
+    theorem refuses_pool: ok(duplicate_pool::native) = false { Refl() }
+
+    theorem refuses_channel: ok(duplicate_channel::native) = false { Refl() }
 
     // A block, a channel and a pool are each handed on at most once.
     theorem duplicate: spend_all([1, 2, 1])([0, 1, 2]) = None { Refl() }

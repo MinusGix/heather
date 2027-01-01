@@ -2027,7 +2027,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         // on every way. The match still sees just the first projection.
         let (source, paired) = match cases.on {
             View::Run(_, Run::Cases(proj)) if proj.arms.is_empty() && proj.family == self.t.id("Pair")
-                && matches!(proj.on, View::Run(_, Run::Call { .. })) => {
+                && matches!(proj.on, View::Run(_, Run::Call { .. } | Run::Loop { .. } | Run::Same(..))) => {
                 let ty = self.scrutinee(proj.motive)?;
                 let Some((a, b)) = self.paired_choice(ty)? else { return Err(err("expected a paired choice")) };
                 (proj.on, Some((ty, a, b)))

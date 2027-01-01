@@ -706,12 +706,14 @@ impl Reader<'_, '_, '_> {
                 // The fields of a held value are found by what they are. Their
                 // spelling as fields has its type in it, in one of many forms.
                 if let View::Held(held) = &view && let Some(made) = self.written_out(held.term, of_struct)? { view = made; }
-                let paired_call = if e.args.is_empty() && id == self.t.id("Pair::fst")
-                    && matches!(&view, View::Run(_, Run::Call { .. })) {
-                    let ty = self.t.term(&args[0])?;
-                    self.is_nowhere(ty)?
+                let paired = if e.args.is_empty() && id == self.t.id("Pair::fst")
+                    && matches!(&view, View::Run(_, Run::Call { .. } | Run::Loop { .. } | Run::Same(..))) {
+                    let ty = self.t.put(N::Global(of_struct, ls))?;
+                    let inputs = args[..params].iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
+                    let ty = self.t.apply(ty, &inputs)?;
+                    self.paired_choice(ty)?.is_some()
                 } else { false };
-                if e.args.is_empty() && (paired_call || matches!(&view, View::Run(_, Run::Cases(_)))) {
+                if e.args.is_empty() && (paired || matches!(&view, View::Run(_, Run::Cases(_)))) {
                     let inputs = args.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
                     if let Some((head, motive)) = self.taken_apart(of_struct, ls, &inputs[..params], id)? {
                         let field = self.t.apply(head, &inputs[params..])?;
