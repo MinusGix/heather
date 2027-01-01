@@ -92,7 +92,7 @@ namespace C::Source::Links {
             }
         }
 
-        theorem simulation: Simulation(t.memory(), w.memory()) {
+        fn simulation → Simulation(t.memory(), w.memory()) {
             Simulation::mk(λ a => address(env, a), λ changes => install(env, m, changes), h.check, h.read, h.write, h.same)
         }
     }

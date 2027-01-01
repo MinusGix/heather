@@ -1,0 +1,65 @@
+// Small replay clients. No separation between objects 0 and 1 is
+// assumed. Different fields suffice to exchange the two writes.
+import self::links;
+import std::core::bool;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Links::Examples {
+    fn x → Value { Value::arg(0) }
+
+    fn y → Value { Value::arg(1) }
+
+    fn first → Code { Code::put(x, 0, y) }
+
+    fn second → Code { Code::put(y, 8, x) }
+
+    fn input → Table { Table::mk([0, 1], [], [0, 8], [], [Link::mk(0, 0, 1), Link::mk(1, 8, 0)]) }
+
+    fn blank → Table { Table::mk([0, 1], [], [0, 8], [], []) }
+
+    fn path → Value { Value::follow(Value::follow(x, 0), 8) }
+
+    namespace Proof(w: World, env: Names, m: Store::Pointers::Heap, fact: Facts(input, w, env, m)) {
+        theorem read: path.eval(w.memory(), arguments(env, [0, 1]), m) = Ok(address(env, 0)) {
+            by c_links_value(fact, [0, 1])
+        }
+
+        theorem round_trip: Test::equal(path, x).eval(w.memory(), arguments(env, [0, 1]), m) = Ok(true) {
+            by c_links_test(fact, [0, 1])
+        }
+
+        theorem stores:
+            Code::seq(first, second).run(w.memory(), arguments(env, [0, 1]), m)
+            = Ok(install(env, m, [Link::mk(1, 8, 0), Link::mk(0, 0, 1)]))
+        {
+            by c_links(fact, [0, 1])
+        }
+
+        theorem redundant: Equivalent(w, arguments(env, [0, 1]), m, Code::seq(first, second), Code::skip) {
+            by c_links_same(fact, [0, 1])
+        }
+    }
+
+    theorem reorder(w: World, env: Names, m: Store::Pointers::Heap, empty: Facts(blank, w, env, m)):
+        Equivalent(w, arguments(env, [0, 1]), m, Code::seq(first, second), Code::seq(second, first))
+    {
+        by c_links_same(empty, [0, 1])
+    }
+
+    theorem unknown_alias: input.lookup([Link::mk(0, 0, 1)], 1, 0) = Err(Issue::alias(1, 0)) {
+        by compute
+    }
+
+    theorem unknown_equality: input.equal(0, 1) = Err(Issue::alias(0, 1)) { by compute }
+
+    theorem unknown_does_not_skip_known_old_value: input.lookup([Link::mk(1, 0, 0)], 0, 0) = Err(Issue::alias(0, 1)) {
+        by compute
+    }
+
+    theorem wrong_direction:
+        input.agrees(Code::skip.run(input.memory(), [0, 1], []), Code::put(y, 0, x).run(input.memory(), [0, 1], [])) = false
+    {
+        by compute
+    }
+}

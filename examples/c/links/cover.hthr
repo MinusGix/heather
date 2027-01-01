@@ -1,0 +1,96 @@
+// Check final contents at every destination on either side. This
+// permits reordering, different numbers of stores and redundant writes.
+// The common initial heap supplies the frame for everything else.
+export import self::verified;
+import examples::c::store::bulk;
+import std::core::result;
+import std::core::bool;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::Links {
+    fn common(x, y: Result<ℕ, Issue>) → Bool {
+        match x {
+            Err(_) => false,
+            Ok(a) => match y {
+                Err(_) => false,
+                Ok(b) => if a = b { true } else { false },
+            },
+        }
+    }
+
+    theorem matched(x, y: Result<ℕ, Issue>, h: common(x, y) = true): ∃ b: ℕ, x = Ok(b) ∧ y = Ok(b) {
+        match x {
+            Err(_) => by ground(common, h),
+            Ok(a) => match y {
+                Err(_) => by ground(common, h),
+                Ok(b) => ⟨a, Refl(), by ground(common, h)⟩,
+            },
+        }
+    }
+
+    fn Table::cover(t: Table, x, y, check: Trace) → Bool {
+        match check {
+            [] => true,
+            [e, .._] with (rest) => if e.base ∈ t.writable ∧ e.field ∈ t.fields {
+                common(t.lookup(x, e.base, e.field), t.lookup(y, e.base, e.field)) && rest
+            } else {
+                false
+            },
+        }
+    }
+
+    fn Agree(x, y: Store::Pointers::Heap) → Sort { (b: Store::Address) → x(b) = y(b) }
+
+    namespace Facts({ t: Table }, { w: World }, { env: Names }, { m: Store::Pointers::Heap }, h: Facts(t, w, env, m)) {
+        theorem cover(x, y, check: Trace, ok: t.cover(x, y, check) = true, b: Store::Address):
+            install(env, m, x)(b) = install(env, m, y)(b) ∨ install(env, m, check)(b) = m(b)
+        {
+            match check {
+                [] => Inr(Refl()),
+                [e, ..rest] with (ih) => {
+                    if valid: e.base ∈ t.writable ∧ e.field ∈ t.fields {
+                        have hit: common(t.lookup(x, e.base, e.field), t.lookup(y, e.base, e.field)) = true :=
+                            by ground(Table::cover, ok, valid);
+                        have more: t.cover(x, y, rest) = true := by ground(Table::cover, ok, valid);
+                        match Store::Bulk::locate(slot(env, e.base, e.field), 8, b) {
+                            Inl(pos) => match pos {
+                                ⟨i, inside, same⟩ => match matched(_, _, hit) {
+                                    ⟨v, left, right⟩ => {
+                                        have r := h.writable.at(valid.left).read;
+                                        have f := h.fields.at(valid.right);
+                                        have l := h.lookup(x, e.base, e.field, v, r, f, left);
+                                        have u := h.lookup(y, e.base, e.field, v, r, f, right);
+                                        rw(same);
+                                        Inl(l(i, inside).trans(u(i, inside).symm))
+                                    },
+                                },
+                            },
+                            Inr(outside) => match ih(more) {
+                                Inl(eq) => Inl(eq),
+                                Inr(old) =>
+                                    Inr(Store::Pointers::frame(install(env, m, rest), slot(env, e.base, e.field), address(env, e.target), b, outside).trans(old)),
+                            },
+                        }
+                    } else {
+                        by ground(Table::cover, ok, valid)
+                    }
+                },
+            }
+        }
+
+        theorem compare(
+            x, y: Trace,
+            left: t.cover(x, y, x) = true,
+            right: t.cover(x, y, y) = true,
+        ): Agree(install(env, m, x), install(env, m, y)) {
+            λ b => match h.cover(x, y, x, left, b) {
+                Inl(eq) => eq,
+                Inr(first) => match h.cover(x, y, y, right, b) {
+                    Inl(eq) => eq,
+                    Inr(second) => first.trans(second.symm),
+                },
+            }
+        }
+    }
+}

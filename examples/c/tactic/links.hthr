@@ -1,0 +1,49 @@
+// The caller states the symbolic inputs explicitly. The computation
+// cannot fill gaps in the supplied memory or assume distinct objects.
+export import examples::c::links::equivalent;
+import std::core::bool;
+import std::core::result;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_links(
+    { t: C::Source::Links::Table }, { w: C::Source::Links::World }, { env: C::Source::Links::Names },
+    { m: C::Store::Pointers::Heap }, { c: C::Source::Links::Code }, { out: C::Source::Links::Trace },
+    h: C::Source::Links::Facts(t, w, env, m),
+    xs: List<ℕ>,
+    proof: OrSay(c.run(t.memory(), xs, []) = Ok(out), "could not establish this sequence of pointer stores") := by compute,
+): c.run(w.memory(), C::Source::Links::arguments(env, xs), m) = Ok(C::Source::Links::install(env, m, out)) {
+    h.run(c, xs, out, proof)
+}
+
+theorem c_links_same(
+    { t: C::Source::Links::Table }, { w: C::Source::Links::World }, { env: C::Source::Links::Names },
+    { m: C::Store::Pointers::Heap }, { c, d: C::Source::Links::Code },
+    h: C::Source::Links::Facts(t, w, env, m),
+    xs: List<ℕ>,
+    proof: OrSay(t.agrees(c.run(t.memory(), xs, []), d.run(t.memory(), xs, [])) = true,
+        "could not establish both runs and agreement on all written slots") := by compute,
+): C::Source::Links::Equivalent(w, C::Source::Links::arguments(env, xs), m, c, d) {
+    h.equivalent(c, d, xs, proof)
+}
+
+theorem c_links_test(
+    { t: C::Source::Links::Table }, { w: C::Source::Links::World }, { env: C::Source::Links::Names },
+    { m: C::Store::Pointers::Heap }, { test: C::Source::Links::Test }, { b: Bool },
+    h: C::Source::Links::Facts(t, w, env, m),
+    xs: List<ℕ>,
+    proof: OrSay(test.eval(t.memory(), xs, []) = Ok(b), "could not establish this pointer comparison") := by compute,
+): test.eval(w.memory(), C::Source::Links::arguments(env, xs), m) = Ok(b) {
+    h.simulation().test(test, xs, [], b, proof)
+}
+
+theorem c_links_value(
+    { t: C::Source::Links::Table }, { w: C::Source::Links::World }, { env: C::Source::Links::Names },
+    { m: C::Store::Pointers::Heap }, { e: C::Source::Links::Value }, { b: ℕ },
+    h: C::Source::Links::Facts(t, w, env, m),
+    xs: List<ℕ>,
+    proof: OrSay(e.eval(t.memory(), xs, []) = Ok(b), "could not establish this pointer path") := by compute,
+): e.eval(w.memory(), C::Source::Links::arguments(env, xs), m) = Ok(C::Source::Links::address(env, b)) {
+    h.simulation().eval(e, xs, [], b, proof)
+}

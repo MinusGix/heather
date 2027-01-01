@@ -1,0 +1,63 @@
+export import self::cover;
+import std::core::result;
+import std::core::bool;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace C::Source::Links {
+    // Both executions finish, and every byte (including uninitialized
+    // cells and fragments of pointers) has the same final value.
+    struct Equivalent(
+        w: World, xs: List<Store::Pointer>, m: Store::Pointers::Heap, before, after: Code,
+    ) {
+        left: Store::Pointers::Heap,
+        right: Store::Pointers::Heap,
+        first: before.run(w.memory(), xs, m) = Ok(left),
+        second: after.run(w.memory(), xs, m) = Ok(right),
+        same: Agree(left, right),
+    }
+
+    fn Table::agrees(t: Table, first, second: Result<Trace, Issue>) → Bool {
+        match first {
+            Err(_) => false,
+            Ok(x) => match second {
+                Err(_) => false,
+                Ok(y) => t.cover(x, y, x) && t.cover(x, y, y),
+            },
+        }
+    }
+
+    theorem Table::evidence(t: Table, first, second: Result<Trace, Issue>, ok: t.agrees(first, second) = true):
+        ∃ x: Trace, ∃ y: Trace, first = Ok(x) ∧ second = Ok(y) ∧ t.cover(x, y, x) = true ∧ t.cover(x, y, y) = true
+    {
+        match first {
+            Err(_) => by ground(Table::agrees, ok),
+            Ok(x) => match second {
+                Err(_) => by ground(Table::agrees, ok),
+                Ok(y) => ⟨x, y, Refl(), Refl(), Bool::and_true_iff.mp(ok)⟩,
+            },
+        }
+    }
+
+    fn arguments(env: Names, xs: List<ℕ>) → List<Store::Pointer> { xs.map(λ a => address(env, a)) }
+
+    namespace Facts({ t: Table }, { w: World }, { env: Names }, { m: Store::Pointers::Heap }, h: Facts(t, w, env, m)) {
+        theorem run(
+            c: Code, xs: List<ℕ>, out: Trace,
+            done: c.run(t.memory(), xs, []) = Ok(out),
+        ): c.run(w.memory(), arguments(env, xs), m) = Ok(install(env, m, out)) {
+            h.simulation().run(c, xs, [], out, done)
+        }
+
+        theorem equivalent(
+            c, d: Code, xs: List<ℕ>,
+            ok: t.agrees(c.run(t.memory(), xs, []), d.run(t.memory(), xs, [])) = true,
+        ): Equivalent(w, arguments(env, xs), m, c, d) {
+            match t.evidence(_, _, ok) {
+                ⟨x, y, l, r, first, second⟩ => Equivalent::mk(
+                    install(env, m, x), install(env, m, y), h.run(c, xs, x, l), h.run(d, xs, y, r), h.compare(x, y, first, second),
+                ),
+            }
+        }
+    }
+}
