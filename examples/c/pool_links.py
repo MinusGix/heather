@@ -16,6 +16,7 @@ from owner import prove
 from owner_clients import load
 from owner_evidence import collect
 from queue_detach import prepare
+from rapid import slice_proof
 from read import sha256
 
 SIDES = {"Before": "original", "After": "changed"}
@@ -55,6 +56,7 @@ class PoolFunction:
     controls: Callable
     binding: str = "local"
     sites: Callable = report
+    path_roots: Callable | None = None
 
     def select(self, pair):
         return {side: function(pair["programs"][v]["pool"], self.symbol, self.binding) for side, v in SIDES.items()}
@@ -65,7 +67,7 @@ class PoolFunction:
         return {self.module: self.propose({build: item}), "objects": self.assembly.object_module(name, rows),
                 "linked": self.assembly.machine(name, build, rows)}
 
-    def validate(self, path, stamp, pairs, items):
+    def validate(self, path, stamp, pairs, items, replay_paths=False):
         data = json.loads(path.read_bytes())
         require(data["clients"] == stamp and data["builds"] == {k: v["report"] for k, v in items.items()}
                 and list(data["pairs"]) == [p["name"] for p in pairs], "different inputs")
@@ -84,6 +86,15 @@ class PoolFunction:
                 require(info["proposal_sha256"] == sha256(text.encode())
                         and info["sha256"] == digest(folder / (k + ".hthr")), f"changed {name} {k}")
             verify_replay(folder, "linked", entry["proof"])
+            if replay_paths:
+                paths = entry["paths"]
+                require(paths["roots"] == self.path_roots(name, rows)
+                        and paths["sha256"] == digest(folder / "linked" / "proof.k1")
+                        and paths["arena"]["entries"] == paths["ref"]["entries"], "different path proof")
+                for mode in ("arena", "ref"):
+                    r = paths[mode]
+                    require(r["mode"] == mode and r["entries"] > 0
+                            and not any([r["axioms"], r["unfinished"], r["dependent"]]), f"incomplete {mode} path")
         return data
 
     def run(self, args):
@@ -105,8 +116,13 @@ class PoolFunction:
             proof = prove(folder, "linked", sources["linked"])
             negative = self.controls(folder, name, key, rows) if args.controls else []
             data["pairs"][name] = dict(build=key, proof=proof, imports=imports, sites=self.sites(rows), negative=negative)
+            if args.replay_paths:
+                roots = self.path_roots(name, rows)
+                paths = slice_proof(folder / "linked.hthr", folder / "linked.k1", roots, allow_partial=False)
+                data["pairs"][name]["paths"] = paths
+                print("  path replay in both kernels", paths["ref"]["entries"], "entries", flush=True)
             save(path, data)
-        checked = self.validate(path, *collect(args.clients), items)
+        checked = self.validate(path, *collect(args.clients), items, args.replay_paths)
         checked["status"] = "checked"
         save(path, checked)
         print("Checked", path, flush=True)
@@ -116,6 +132,11 @@ class PoolFunction:
         cli.add_argument("clients", type=Path, help="trusted owner_clients.py results")
         cli.add_argument("--out", type=Path, required=True)
         cli.add_argument("--controls", action="store_true")
+        if self.path_roots:
+            cli.add_argument("--replay-paths", action="store_true",
+                             help="also extract the worker paths and replay them in both kernels (needs proof_slice)")
+        else:
+            cli.set_defaults(replay_paths=False)
         args = cli.parse_args()
         args.out = args.out.resolve()
         args.clients = args.clients.resolve()

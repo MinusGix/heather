@@ -36,13 +36,12 @@ def normalize(z):
     return notify_assembly.normalize(z)
 
 
-def execution(row):
+def steps(row, name="steps", shape=None):
     t = "Target::" + row["abi"]
+    shape = shape or f"shape({t})"
     return f"""
-    theorem path: Indirect::Executes({t}, shape({t}), lines) {{
-        λ own pc v p start a => Program::run(own := own, base := pc, lines := lines,
-            p, [], Indirect::Tail({t}, shape({t}), v), 0, v, start.trans(Linear::plus_zero(pc).symm),
-            λ us => by c_jump(a))
+    theorem {name}: Indirect::Leads({t}, {shape}, lines) {{
+        λ own pc v a us => by c_jump(a)
     }}
 """
 
@@ -63,7 +62,10 @@ namespace {namespace} {{
 
 {terms}
 
-{execution(row)}
+{steps(row)}
+    theorem path: Indirect::Executes(Target::{row['abi']}, shape(Target::{row['abi']}), lines) {{
+        Indirect::execute(steps)
+    }}
 
     theorem verified: Checked({source}, Target::{row['abi']}, body) {{
         Checked::mk({parsed},

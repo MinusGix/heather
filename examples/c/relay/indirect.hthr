@@ -57,6 +57,18 @@ namespace C::Object::Indirect {
             → Eventually(own, Tail(t, d, v), v)
     }
 
+    // Separate the path through this particular instruction list
+    // from the general theorem turning a path into execution.
+    fn Leads(t: Target, d: Shape, code: Code) → Sort {
+        (own: Rights) → (pc: Linear) → (v: View) → Access(own, t, d, v)
+            → Program::Leads(own, pc, code, [], Tail(t, d, v), 0, v)
+    }
+
+    theorem execute({ t: Target }, { d: Shape }, { code: Code }, path: Leads(t, d, code)): Executes(t, d, code) {
+        λ own pc v p start a => Program::run(own := own, base := pc, lines := code, p, [], Tail(t, d, v), 0, v,
+            start.trans(Linear::plus_zero(pc).symm), path(own, pc, v, a))
+    }
+
     namespace Tail({ t: Target }, { d: Shape }, { v, u: View }, path: Tail(t, d, v, u)) {
         theorem back: u.returnTo() = v.returnTo() { rw(View::returnTo, path.stack, path.memory); Refl() }
 

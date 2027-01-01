@@ -198,7 +198,7 @@ the readable slot and the enclosing argument from the C calculation.
 | Windows Clang | RCX | `a − 136` | Save `a` in RAX and jump through `[RAX − 16]` | 16 bytes |
 
 Open `WindowsClangGcc/linked.hthr`. The first compiler built the host
-and the second built the thread pool. Each `path` uses `by c_jump(a)`
+and the second built the thread pool. Each `steps` uses `by c_jump(a)`
 on the actual final state of instruction execution. The two proposed
 paths and all the decoding, section, ABI and symbol facts must check.
 The [tail-call rule](../relay/indirect.hthr) preserves the old return
@@ -216,3 +216,28 @@ though the jump target and loaded function pointer are still right.
 This result starts at worker entry. It requires delivery of the right
 job, a readable live callback slot and a valid application target. No
 assumption about the worker's side effects follows from the tail jump.
+
+### Replay the actual worker paths in both kernels
+
+Build the [theorem extractor](../README.md#replay-one-named-theorem) and
+add `--replay-paths` to the command above. Use a fresh destination.
+The same option works with [both handlers in one image](../job/README.md).
+
+| Check | What is included | Result here |
+| --- | --- | --- |
+| Whole paired certificate | Parsed definitions, object, decoding, both execution proofs and placement | All eight passed arena replay. |
+| `steps` | The two normalized instruction lists and the obligations the actual x86 symbolic executor produces for them | All eight passed both kernels. Per pair, 3,577 to 3,580 entries, 58–108 ms arena and 2.14–2.88 s reference. |
+| `path` | The same steps plus the general theorem taking a placed program to machine execution | Passed as part of the whole arena certificates. The reference run of a four-instruction path with the general theorem reached 3,800 CPU seconds in an earlier trial. |
+
+The second row uses `proof_slice` on the exact wire from the first.
+Inspect `linked/slots.tsv`, `linked/proof.k1` and `paths` in the pair's
+receipt. Times exclude checking the input and extracting the slice.
+For each platform and worker compiler the path proof was byte-identical
+across the two host compilers. Each binary still needs its own link
+and decode check.
+
+Two details make a difference. The [symbolic executor](../../../lib/x86/Thread/Eager.hthr)
+proves byte sizes once for all scalar loads, stores and stack updates.
+The [jump rule](../tactic/jump.hthr) keeps the machine's effective address
+until it can rewrite it to the source slot. This avoids comparing the
+same 64-bit memory word bit by bit under different address expressions.

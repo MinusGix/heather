@@ -39,7 +39,7 @@ def controls(folder, name, build, rows):
         goal = f"bad_{side}_parent"
         names.append(goal)
         pieces.append(f"    fn wrong → Indirect::Shape {{ Indirect::Shape::mk({fields - 8}, 16) }}")
-        pieces.append(asm.execution(row).replace(f"shape({t})", "wrong").replace("theorem path", "theorem " + goal))
+        pieces.append(asm.steps(row, goal, "wrong"))
         for key, change in [("abi", "abi = " + other), ("static", "r = body.r with { binding = Binding::external }"),
                             ("skip", "r = body.r with { skip = 1 }")]:
             goal = f"bad_{side}_{key}"
@@ -57,7 +57,12 @@ def controls(folder, name, build, rows):
     return names
 
 
-worker = PoolFunction("uv__queue_work", "submit", submit_inputs.collect, submit_source.propose, asm, controls)
+def path_roots(name, rows):
+    return [f"C::Object::Submit::Observed::{name}::{side}::steps" for side in rows]
+
+
+worker = PoolFunction("uv__queue_work", "submit", submit_inputs.collect, submit_source.propose, asm, controls,
+                      path_roots=path_roots)
 
 
 if __name__ == "__main__":
