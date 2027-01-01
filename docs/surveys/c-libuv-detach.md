@@ -76,3 +76,27 @@ exceeded the reference run's 8 GiB limit. The full linked results here
 use arena replay. The [edit harness](../../examples/c/owner_provider.py)
 checks that an independent export is byte-for-byte identical to the
 freshly replayed proof.
+
+## Applying the theorem in an editor
+
+[The second experiment](../../examples/c/queue_agreement.py) fixes
+those eight entries too, imports `Pair::agreement` and asks for a
+single theorem about both links. Below are the observations for
+revision `1b8ab2d92`. The first column of numbers counts entries
+already checked before starting the client.
+
+| Platform | Host | Pool | Imported | Open (s) | First (ms) | Median of 15 (ms) |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Linux | GCC | GCC | 33,298 | 44.20 | 2,383 | 30.5 |
+| Linux | GCC | Clang | 33,274 | 47.26 | 2,548 | 36.0 |
+| Linux | Clang | GCC | 33,098 | 47.17 | 1,730 | 22.9 |
+| Linux | Clang | Clang | 33,074 | 48.89 | 1,675 | 28.1 |
+| Windows | GCC | GCC | 33,060 | 45.24 | 1,480 | 29.3 |
+| Windows | GCC | Clang | 33,056 | 40.15 | 1,415 | 30.2 |
+| Windows | Clang | GCC | 32,996 | 38.81 | 1,407 | 25.3 |
+| Windows | Clang | Clang | 32,992 | 38.59 | 1,866 | 21.4 |
+
+All eight exported proofs matched their independently elaborated
+and replayed counterparts. These times describe resubmission of an
+unchanged client. The [120 source edits](c-libuv-queue.md) exercise
+changes in the queue code itself.

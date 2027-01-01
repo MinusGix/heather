@@ -1,0 +1,59 @@
+// A service must return from precisely the call we reached. Its
+// reply chooses one successor C heap, a representation of that heap,
+// and the matching postcondition in the application. Nothing here
+// gives the caller the right to read the old request afterwards.
+export import self::branch;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Dequeue {
+    struct Answer(r: Run, inv: Invariant, m: Source::Links::Queue::State, q: Store::Address,
+        xs: Source::Links::Queue::Nodes, n: ℕ, u, w: View) {
+        returned: HasReturned(u, w),
+        other: Work::extra(r.abi(), w) = Work::extra(r.abi(), u),
+        out: Source::Links::Queue::State,
+        action: r.protocol.invoke(m, r.event(q), out),
+        image: Detach::Image(r.version, r.scene, r.task, out, w.mem),
+        permit: Permit(r, out.world.space, image.map, xs),
+        known: inv(out, image.map, xs, n + 1, w.mem),
+    }
+
+    struct Service(r: Run, inv: Invariant) {
+        protects: Source::Links::Queue::Callback::Preserves(r.task.batch, r.task.local, r.status(), r.protocol.invoke),
+        runs: (m: Source::Links::Queue::State) → (q: Store::Address) → (xs: Source::Links::Queue::Nodes)
+            → (n: ℕ) → (u: View) → (call: Visit(r, inv, m, q, xs, n, u))
+            → Eventually(r.own(), Answer(r, inv, changed(m, call.take.out), q, xs, n, u), u),
+    }
+
+    namespace Visit({ r: Run }, { inv: Invariant }, { m: Source::Links::Queue::State }, { q: Store::Address },
+        { xs: Source::Links::Queue::Nodes }, { n: ℕ }, { u: View }, visit: Visit(r, inv, m, q, xs, n, u)) {
+        fn reply(w: View) → Sort { Answer(r, inv, changed(m, visit.take.out), q, xs, n, u, w) }
+
+        theorem dispatch({ w: View }, a: visit.reply(w)):
+            r.task.batch.context.dispatch(r.status(), r.protocol.invoke)(
+                q, changed(m, visit.take.out), r.event(q), a.out,
+            )
+        {
+            let job := visit.sent.after.job;
+            ⟨r.task.batch.jobs(q), job.read, job.valid, Refl(), a.action⟩
+        }
+
+        fn resumes(service: Service(r, inv), { w: View }, a: visit.reply(w)) → Point(r, a.out, xs, w) {
+            let kept := service.protects.rest(q, _, xs, visit.sent.after, a.out, a.action);
+            have sp: w.gpr.rsp = r.sp() := {
+                rw(a.returned.rsp, visit.sent.sp, Returning::down, BitVec::add_assoc, BitVec::neg_add, BitVec::add_zero);
+                Refl()
+            };
+            have base: r.plan.base(r.abi(), w) = r.scene.arg := {
+                rw(Plan::base, a.returned.saved, a.other);
+                visit.sent.base
+            };
+            Point::mk(a.image, a.permit, kept, sp, a.returned.up, base)
+        }
+    }
+}

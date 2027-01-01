@@ -1,0 +1,92 @@
+// The two linked-list writes have the same effect on every live
+// byte as the imported removal routine. Read both job fields in
+// that resulting heap, before the callee gets a chance to free it.
+export import self::point;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Dequeue {
+    namespace Run(r: Run) {
+        fn take(m: Source::Links::Queue::State, q: Store::Address, xs: Source::Links::Queue::Nodes) → Sort {
+            Source::Links::Queue::Taken(r.source.api, m.world, m.heap, r.task.local, q, xs)
+        }
+
+        fn event(q: Store::Address) → Source::Links::Queue::Callback::Event {
+            r.task.batch.expect(r.status(), q)
+        }
+    }
+
+    fn changed(m: Source::Links::Queue::State, out: Store::Pointers::Heap) → Source::Links::Queue::State {
+        Source::Links::Queue::State::mk(m.world, out)
+    }
+
+    namespace Prepared({ r: Run }, { m: Source::Links::Queue::State }, { q: Store::Address },
+        { xs: Source::Links::Queue::Nodes }, { n: ℕ }, { v: View }, p: Prepared(r, m, q, xs, n, v)) {
+        theorem take(live: Live(r)): r.take(m, q, xs) {
+            live.read.verified.take(p.point.ready.layout, p.point.ready.queue)
+        }
+
+        fn fields → Fields(r, m.world.space, p.point.image.map, q, xs) {
+            p.point.permit.fields
+        }
+
+        theorem reads: Reads(Source::Links::Queue::positions(p.point.image.map, r.task.local, q, xs), v.mem) {
+            p.point.ready.queue.observe(p.point.ready.layout, p.point.image.rep)
+        }
+
+        theorem effect(a: r.take(m, q, xs)): p.point.image.map.RepresentsPointers(a.out, remove(v.mem, v.gpr.rax)) {
+            rw(p.item);
+            have same: remove(v.mem, p.point.image.map.at(q)) =
+                Source::Links::Queue::positions(p.point.image.map, r.task.local, q, xs).result(v.mem) := p.reads.effect;
+            rw(same);
+            Source::Links::Queue::Taken::compiled(a, p.point.image.rep)
+        }
+
+        theorem after(a: r.take(m, q, xs)):
+            Source::Links::Queue::Callback::After(r.task.batch, r.task.local, q, changed(m, a.out), xs)
+        {
+            r.task.batch.after(p.point.ready, a)
+        }
+
+        theorem target(a: r.take(m, q, xs)): done(v.mem, v.gpr.rax) = p.point.image.map.at(r.event(q).callee) {
+            have call := p.after(a).job.callee(p.effect(a));
+            rw(-p.item) in call;
+            call
+        }
+
+        theorem owner(a: r.take(m, q, xs)): parent(v.gpr.rax) = p.point.image.map.at(r.event(q).argument) {
+            rw(p.item);
+            p.after(a).job.owner(map := p.point.image.map)
+        }
+
+        theorem result(a: r.take(m, q, xs)): selected(r.plan, r.abi(), v) = r.event(q).status {
+            have status := p.after(a).job.status(p.effect(a), p.fields().names, r.status());
+            rw(-p.item) in status;
+            rw(selected, p.regs);
+            status
+        }
+
+        theorem allows(a: r.take(m, q, xs), live: Live(r)): Allows(r.limited(), v.mem, v.gpr.rax, v.gpr.rsp) {
+            let map := p.point.image.map;
+            let auth := p.fields();
+            have dest: old(v.mem, v.gpr.rax) = r.local() := { rw(p.item); p.reads.prev.trans(p.point.image.home) };
+            have next: v.mem.word(64, 8, v.gpr.rax) = map.at(xs.head_or(r.task.local)) := { rw(p.item); p.reads.next };
+            have address: field(v.gpr.rax) = map.at(r.event(q).argument) + bv(8, 64) := {
+                rw(p.item);
+                p.after(a).job.done_at(map := map).trans(map.index(_, 8))
+            };
+            Allows::mk(
+                { rw(p.item); first_word(own := r.own(), auth.node) },
+                { rw(p.item); second_word(own := r.own(), auth.node) },
+                { rw(dest); auth.head },
+                { rw(next); auth.link },
+                { rw(p.owner(a)); first_word(own := r.own(), auth.fields) },
+                { rw(address); second_word(own := r.own(), auth.fields) },
+                { rw(p.point.sp); live.push },
+                { rw(p.target(a)); auth.low },
+            )
+        }
+    }
+}

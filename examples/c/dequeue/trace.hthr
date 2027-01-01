@@ -1,0 +1,45 @@
+// An ordered machine trace is stronger than reaching a final
+// state with a predicted list attached. Each call has its own
+// execution to the callee and another from there to the return.
+// Every allowed reply must support the remaining execution.
+export import self::back;
+import std::data::list::list;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Dequeue {
+    fn Trace(
+        r: Run,
+        inv: Invariant,
+        m: Source::Links::Queue::State,
+        xs: Source::Links::Queue::Nodes,
+        n: ℕ,
+        v: View,
+    ) → Sort(1) {
+        match xs generalizing (m, n, v) {
+            [] => Eventually(r.own(), Finished(r, inv, m, n), v),
+            [q, ..tail] with (rest) =>
+                Eventually(r.own(), Visit(r, inv, m, q, tail, n), v)
+                    ∧ ((u: View) → (call: Visit(r, inv, m, q, tail, n, u)) →
+                        Eventually(r.own(), call.reply, u)
+                            ∧ ((w: View) → (a: call.reply(w)) → rest(a.out, n + 1, w))),
+        }
+    }
+
+    theorem trace(
+        { r: Run }, { inv: Invariant },
+        live: Live(r),
+        service: Service(r, inv),
+        m: Source::Links::Queue::State, xs: Source::Links::Queue::Nodes, n: ℕ, v: View,
+        at: At(r, inv, m, xs, n, v),
+        fits: n + xs.len() < 2 ^ 31,
+    ): Trace(r, inv, m, xs, n, v) {
+        match xs generalizing (m, n, v) {
+            [] => finish(at),
+            [q, ..tail] with (ih) =>
+                ⟨dispatch(live, at), λ u call =>
+                    ⟨service.runs(m, q, tail, n, u, call), λ w a =>
+                        ih(a.out, n + 1, w, call.continue_from(live, service, a, by omega), by omega)⟩⟩,
+        }
+    }
+}

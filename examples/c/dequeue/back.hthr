@@ -1,0 +1,54 @@
+// Resume at the instruction following the indirect call, and
+// advance the C count only on a normal return. We use the image
+// supplied by that return, so the loop can forget a freed user job.
+export import self::answer;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Dequeue {
+    theorem Point::access(
+        { r: Run }, { m: Source::Links::Queue::State }, { xs: Source::Links::Queue::Nodes }, { v: View },
+        p: Point(r, m, xs, v),
+    ): r.limited().Reads(Range::mk(slot(r.abi(), v.gpr.rsp), 8)) {
+        rw(p.sp, r.position);
+        p.permit.head
+    }
+
+    theorem Run::tick(r: Run, n: ℕ, fits: n + 1 < 2 ^ 31): r.regs(n).tick(r.plan) = r.regs(n + 1) {
+        rw(regs, Registers::tick, r.plan.direction.advance(n, fits));
+        Refl()
+    }
+
+    namespace Visit({ r: Run }, { inv: Invariant }, { m: Source::Links::Queue::State }, { q: Store::Address },
+        { xs: Source::Links::Queue::Nodes }, { n: ℕ }, { u: View }, visit: Visit(r, inv, m, q, xs, n, u)) {
+        theorem back(
+            live: Live(r), service: Service(r, inv),
+            { w: View },
+            a: visit.reply(w), fits: n + 1 < 2 ^ 31,
+        ): Check(r, n + 1, w) {
+            have pc := a.returned.rip.trans(visit.sent.back);
+            have values: r.plan.values(r.abi(), w) = r.regs(n) := {
+                rw(Plan::values, a.returned.saved, a.other);
+                visit.sent.regs
+            };
+            have next := live.verified.paths.next(r.own(), r.pc(), w, live.program, pc,
+                visit.resumes(service, a).access);
+            rw(values, r.tick(n, fits)) in next;
+            have step: n + 1 = Succ(n) := by omega;
+            rw(step) in next;
+            rw(step);
+            Check::mk(cong_fn(λ (x: Registers) => x.counter, values), live.full(next))
+        }
+
+        theorem continue_from(
+            live: Live(r), service: Service(r, inv),
+            { w: View }, a: visit.reply(w),
+            fits: n + 1 < 2 ^ 31,
+        ): At(r, inv, a.out, xs, n + 1, w) {
+            At::mk(visit.resumes(service, a), a.known, visit.back(live, service, a, fits))
+        }
+    }
+}

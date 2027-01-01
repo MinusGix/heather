@@ -1,0 +1,95 @@
+// At the indirect call the physical argument registers and the
+// return word describe the same event as the source dispatch. In
+// particular both reads of the job happen before its service runs.
+export import self::effect;
+import std::data::bitvec::resize;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Dequeue {
+    struct Sent(r: Run, m: Source::Links::Queue::State, q: Store::Address, xs: Source::Links::Queue::Nodes,
+        n: ℕ, map: Transfer::Layout(m.world.space), u: View) {
+        after: Source::Links::Queue::Callback::After(r.task.batch, r.task.local, q, m, xs),
+        callee: u.rip = map.at(r.event(q).callee),
+        argument: Work::first(r.abi(), u) = map.at(r.event(q).argument),
+        status: second(r.abi(), u) = r.event(q).status,
+        memory: map.RepresentsPointers(m.heap, u.mem),
+        ready: Called(r.own(), u),
+        sp: u.gpr.rsp = Returning::down(r.sp()),
+        align: u.gpr.rsp.resize(4) = bv(8, 4),
+        back: u.returnTo() = r.back(),
+        home: Unused(map, r.shadow()),
+        writes: r.own().Writes(r.shadow()),
+        regs: r.plan.values(r.abi(), u) = r.regs(n),
+        base: r.plan.base(r.abi(), u) = r.scene.arg,
+    }
+
+    // A client can restrict the machine states its service admits.
+    // The invariant may depend on the actual linked addresses, the
+    // local stack image and the remaining work, including the head.
+    fn Invariant → Sort(1) {
+        (m: Source::Links::Queue::State) → Transfer::Layout(m.world.space)
+            → Source::Links::Queue::Nodes
+            → ℕ
+            → Bytewise
+            → Sort
+    }
+
+    struct Visit(r: Run, inv: Invariant, m: Source::Links::Queue::State, q: Store::Address,
+        xs: Source::Links::Queue::Nodes, n: ℕ, u: View) {
+        v: View,
+        prep: Prepared(r, m, q, xs, n, v),
+        known: inv(m, prep.point.image.map, [q, ..xs], n, v.mem),
+        take: r.take(m, q, xs),
+        entered: Enter(r.plan, r.abi(), r.pc(), v, u),
+        sent: Sent(r, changed(m, take.out), q, xs, n, prep.point.image.map, u),
+    }
+
+    namespace Prepared({ r: Run }, { m: Source::Links::Queue::State }, { q: Store::Address },
+        { xs: Source::Links::Queue::Nodes }, { n: ℕ }, { v: View }, p: Prepared(r, m, q, xs, n, v)) {
+        theorem sent(
+            live: Live(r),
+            a: r.take(m, q, xs), { u: View },
+            event: Enter(r.plan, r.abi(), r.pc(), v, u),
+        ): Sent(r, changed(m, a.out), q, xs, n, p.point.image.map, u) {
+            let map := p.point.image.map;
+            have sp: u.gpr.rsp = Returning::down(r.sp()) := { rw(event.sp, p.point.sp); Refl() };
+            have back: u.returnTo() = r.back() := {
+                rw(View::returnTo, event.sp, event.memory);
+                Bytewise::word_kept(_, _, _)
+            };
+            have called: Called(r.own(), u) := Called::mk(
+                { rw(View::top, sp); λ i there => Inr(live.push(i, there)) },
+                { rw(back); live.return_address },
+                event.up.trans(p.point.up),
+            );
+            have rep: map.RepresentsPointers(a.out, u.mem) := {
+                rw(event.memory, p.point.sp);
+                map.scratch(p.effect(a), λ z valid _ _ => p.fields().clear(z, valid), r.back())
+            };
+            Sent::mk(p.after(a), event.target.trans(p.target(a)), event.argument.trans(p.owner(a)),
+                event.result.trans(p.result(a)), rep, called, sp, { rw(sp); live.align }, back,
+                p.fields().home, p.fields().writes,
+                { rw(Plan::values, event.saved, event.other); p.regs },
+                { rw(Plan::base, event.saved, event.other); p.point.base })
+        }
+
+        theorem visit(
+            live: Live(r),
+            { inv: Invariant },
+            known: inv(m, p.point.image.map, [q, ..xs], n, v.mem),
+        ): Eventually(r.own(), Visit(r, inv, m, q, xs, n), v) {
+            let a := p.take(live);
+            let entered := Enter(r.plan, r.abi(), r.pc(), v);
+            have path: Eventually(r.own(), entered, v) := live.full(live.verified.paths.call(
+                r.own(), r.pc(), v, live.program, p.pc, p.allows(a, live),
+            ));
+            Eventually::weaken(own := r.own(), P := entered, Q := Visit(r, inv, m, q, xs, n), v := v,
+                path, λ u step => Visit::mk(v, p, known, a, step, p.sent(live, a, step)))
+        }
+    }
+}

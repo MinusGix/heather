@@ -1,0 +1,56 @@
+// The call writes a return word and, on Windows, the callee can
+// use its home area. Require both to be outside live C objects.
+// Other permissions name only the words needed in this iteration.
+export import self::live;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Object::Dequeue {
+    namespace Run(r: Run) {
+        fn head → Sort { r.own().Reads(Range::mk(r.local(), 8)) }
+
+        fn ret → Range { Range::mk(Returning::down(r.sp()), 8) }
+
+        fn shadow → Range { Range::mk(r.sp(), Work::home(r.abi())) }
+    }
+
+    fn Unused({ space: Store::Space }, map: Transfer::Layout(space), region: Range) → Sort {
+        (p: Store::Address) → Transfer::Live(space, p) → ¬region.Has(map.at(p))
+    }
+
+    struct Fields(r: Run, space: Store::Space, map: Transfer::Layout(space), q: Store::Address,
+        xs: Source::Links::Queue::Nodes) {
+        node: r.own().Reads(Range::mk(map.at(q), 16)),
+        head: r.own().Writes(Range::mk(r.local(), 8)),
+        link: r.own().Writes(Range::mk(map.at(xs.head_or(r.task.local)) + bv(8, 64), 8)),
+        fields: r.own().Reads(Range::mk(map.at(r.task.batch.jobs(q).address), 16)),
+        low: map.at(r.task.batch.jobs(q).done).to_nat() < 2 ^ 47,
+        names: Source::Links::Queue::Callback::Symbols(r.task.batch.context, space, map, r.marker()),
+        clear: Unused(map, r.ret()),
+        home: Unused(map, r.shadow()),
+        writes: r.own().Writes(r.shadow()),
+    }
+
+    struct Permit(r: Run, space: Store::Space, map: Transfer::Layout(space), xs: Source::Links::Queue::Nodes) {
+        head: r.head(),
+        fields: match xs {
+            [] => Unit,
+            [q, ..rest] => Fields(r, space, map, q, rest),
+        },
+    }
+
+    theorem first_word({ own: Rights }, { a: Linear }, h: own.Reads(Range::mk(a, 16))): own.Reads(Range::mk(a, 8)) {
+        have part := Range::part(a, 16, 0, 8, le_of_leb(Refl()));
+        rw(Linear::plus_zero) in part;
+        λ i there => h(i, part(i, there))
+    }
+
+    theorem second_word(
+        { own: Rights }, { a: Linear },
+        h: own.Reads(Range::mk(a, 16)),
+    ): own.Reads(Range::mk(a + bv(8, 64), 8)) {
+        λ i there => h(i, Range::part(a, 16, 8, 8, le_of_leb(Refl()), i, there))
+    }
+}

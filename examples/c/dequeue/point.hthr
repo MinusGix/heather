@@ -1,0 +1,124 @@
+// Connect a queue in the C heap to the RAX loaded by the actual
+// branch. No per-iteration assumption about which way the test goes.
+export import self::permit;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Dequeue {
+    fn again(n: ℕ) → Bool {
+        match n {
+            0 => false,
+            _ + 1 => true,
+        }
+    }
+
+    namespace Run(r: Run) {
+        fn test(n: ℕ, v: View) → View → Sort {
+            Test(r.plan, r.abi(), r.pc(), v, again(n), r.regs(n))
+        }
+
+        fn stored(n: ℕ) → Linear {
+            r.plan.direction.stored(r.plan.direction.value(n.pred()), r.plan.direction.value(n))
+        }
+    }
+
+    struct Check(r: Run, n: ℕ, v: View) {
+        old: if again(n) { r.plan.values(r.abi(), v).counter = r.plan.direction.value(n.pred()) } else { Unit },
+        runs: Eventually(r.own(), r.test(n, v), v),
+    }
+
+    struct Point(r: Run, m: Source::Links::Queue::State, xs: Source::Links::Queue::Nodes, v: View) {
+        image: Detach::Image(r.version, r.scene, r.task, m, v.mem),
+        permit: Permit(r, m.world.space, image.map, xs),
+        ready: Source::Links::Queue::Ready(r.task.local, r.task.batch.pending, m, xs),
+        sp: v.gpr.rsp = r.sp(),
+        up: v.flags.df = false,
+        base: r.plan.base(r.abi(), v) = r.scene.arg,
+    }
+
+    struct Prepared(r: Run, m: Source::Links::Queue::State, q: Store::Address, xs: Source::Links::Queue::Nodes,
+        n: ℕ, w: View) {
+        point: Point(r, m, [q, ..xs], w),
+        pc: w.rip = r.pc() + bv(r.plan.body, 64),
+        item: w.gpr.rax = point.image.map.at(q),
+        regs: r.plan.values(r.abi(), w) = r.regs(n),
+    }
+
+    struct End(r: Run, m: Source::Links::Queue::State, n: ℕ, w: View) {
+        point: Point(r, m, [], w),
+        pc: w.rip = r.pc() + bv(if again(n) { r.plan.exit } else { r.plan.empty }, 64),
+        count: if again(n) { r.plan.final(r.abi(), w) = r.plan.direction.value(n) } else { Unit },
+        stored: if again(n) { r.plan.values(r.abi(), w).counter = r.stored(n) } else { Unit },
+    }
+
+    namespace Point({ r: Run }, { m: Source::Links::Queue::State }, { xs: Source::Links::Queue::Nodes }, { v: View },
+        p: Point(r, m, xs, v)) {
+        theorem load: front(r.abi(), v) = p.image.map.at(xs.head_or(r.task.local)) {
+            have here: p.image.map.at(r.task.local) = r.local() := p.image.home;
+            rw(front, p.sp, r.position, -here);
+            p.ready.queue.head.word(p.ready.layout.next, p.ready.queue.front.next, p.image.rep)
+        }
+
+        fn carry(
+            { w: View },
+            same: w.mem = v.mem,
+            sp: w.gpr.rsp = v.gpr.rsp,
+            up: w.flags.df = v.flags.df,
+            base: r.plan.base(r.abi(), w) = r.plan.base(r.abi(), v),
+        ) → Point(r, m, xs, w) {
+            Point::mk(Detach::Image::mk(p.image.map, { rw(same); p.image.rep }, p.image.home),
+                p.permit, p.ready, sp.trans(p.sp), up.trans(p.up), base.trans(p.base))
+        }
+    }
+
+    theorem final_count(
+        { r: Run }, { n: ℕ }, { v, w: View },
+        test: Check(r, n, v),
+        d: Stopped(r.plan, r.abi(), r.pc(), v, again(n), r.regs(n), w),
+    ): if again(n) { r.plan.values(r.abi(), w).counter = r.stored(n) } else { Unit } {
+        match n {
+            0 => (),
+            k + 1 => {
+                have before: r.plan.values(r.abi(), v).counter = r.plan.direction.value(k) := test.old;
+                have a: r.plan.values(r.abi(), w).counter = r.plan.direction.stored(
+                    r.plan.values(r.abi(), v).counter, r.plan.direction.value(Succ(k)),
+                ) := d.stored;
+                rw(before) in a;
+                a
+            },
+        }
+    }
+
+    theorem stop(
+        { r: Run }, { m: Source::Links::Queue::State }, { n: ℕ }, { v, w: View }, p: Point(r, m, [], v),
+        test: Check(r, n, v),
+        path: r.test(n, v, w),
+    ): ∃ e: End(r, m, n, w), e.point.image.map = p.image.map ∧ w.mem = v.mem {
+        match path {
+            Inl(done) => {
+                let d := done.right;
+                ⟨End::mk(p.carry(d.memory, d.sp, d.up, d.base), d.pc, d.count, final_count(test, d)), Refl(), d.memory⟩
+            },
+            Inr(go) => false_elim(go.left(p.load.trans(p.image.home))),
+        }
+    }
+
+    theorem prepare(
+        { r: Run }, { m: Source::Links::Queue::State }, { q: Store::Address }, { xs: Source::Links::Queue::Nodes },
+        { n: ℕ }, { v, w: View }, p: Point(r, m, [q, ..xs], v),
+        path: r.test(n, v, w),
+    ): ∃ e: Prepared(r, m, q, xs, n, w), e.point.image.map = p.image.map ∧ w.mem = v.mem {
+        match path {
+            Inl(done) => false_elim(p.ready.queue.different(p.ready.layout, p.image.map)(
+                p.load.symm.trans(done.left).trans(p.image.home.symm)
+            )),
+            Inr(go) => {
+                let d := go.right;
+                ⟨Prepared::mk(p.carry(d.memory, d.sp, d.up, d.base), d.pc, d.item.trans(p.load), d.regs), Refl(), d.memory⟩
+            },
+        }
+    }
+}

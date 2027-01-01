@@ -1,0 +1,111 @@
+// One application of the loop proof. The link, live register
+// convention and installation stay fixed, while callback memory
+// and even the set of allocated C objects can change.
+export import self::bind;
+import std::data::bitvec::resize;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Fetch;
+import x86::Thread::Tree;
+import x86::Thread::More;
+import x86::Thread::Inside;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Dequeue {
+    struct Run {
+        source: Detach::SourceCode,
+        version: Detach::Version,
+        plan: Plan,
+        scene: Detach::Scene,
+        task: Detach::Task,
+        protocol: Detach::Protocol,
+    }
+
+    namespace Run(r: Run) {
+        fn code → Work::Callback { r.version.path.work }
+
+        fn abi → Target { r.code().route.body.abi }
+
+        fn own → Rights { r.scene.own }
+
+        fn limited → Rights { r.own().using(r.code().route.body.features) }
+
+        fn pc → Linear { r.code().route.pc(r.scene.bias) }
+
+        fn sp → Linear { r.code().frame.before(r.scene.v).sp }
+
+        fn back → Linear { r.pc() + bv(r.plan.back, 64) }
+
+        fn marker → Linear { r.scene.bias + bv(r.plan.marker, 64) }
+
+        fn status → u32 { r.source.profile.cancelled }
+
+        fn local → Linear { r.sp() + bv(Work::home(r.abi()), 64) }
+
+        fn regs(n: ℕ) → Registers { Registers::mk(r.local(), r.marker(), r.plan.direction.value(n), r.status()) }
+
+        fn ready(m: Source::Links::Queue::State, xs: Source::Links::Queue::Nodes) → Sort {
+            Source::Links::Queue::Ready(r.task.local, r.task.batch.pending, m, xs)
+        }
+
+        fn image(m: Source::Links::Queue::State, v: View) → Sort {
+            Detach::Image(r.version, r.scene, r.task, m, v.mem)
+        }
+
+        theorem position: slot(r.abi(), r.sp()) = r.local() {
+            have h: (t: Target) → slot(t, r.sp()) = r.sp() + bv(Work::home(t), 64) :=
+                λ t => match t {
+                    sysv => Linear::plus_zero(r.sp()).symm,
+                    windows => Refl(),
+                };
+            h(r.abi())
+        }
+    }
+
+    struct Live(r: Run) {
+        verified: Verified(r.source, r.version, r.plan),
+        read: r.source.Parsed(),
+        installed: Detach::Installed(r.version, r.scene),
+        program: Program(r.limited(), r.pc(), r.code().route.body.lines),
+        align: Returning::down(r.sp()).resize(4) = bv(8, 4),
+    }
+
+    theorem launch(
+        { r: Run }, { x: Source::Owner::Input },
+        impl: Detach::Implementation(r.source, x, r.version),
+        verified: Verified(r.source, r.version, r.plan), installed: Detach::Installed(r.version, r.scene),
+    ): Live(r) {
+        let c := r.code();
+        let seg := impl.enter.lock.segment;
+        have start: r.pc() = r.scene.bias + c.route.body.r.pc := {
+            have pos: c.route.part.entry + 0 = c.route.part.entry := by omega;
+            rw(Run::pc, Reloc::Route::pc, Fragment::at, -seg.at, impl.enter.entry, pos, seg.account);
+            Refl()
+        };
+        have p := Reloc::Body::using(b := c.route.body, name := r.source.site.reg.work, seg.decoded,
+            own := r.own(), bias := r.scene.bias, installed.sound, installed.loaded);
+        Live::mk(verified, impl.read, installed, { rw(start); p },
+            impl.enter.frame.alignment(r.scene.v).trans(installed.entry))
+    }
+
+    namespace Live({ r: Run }, live: Live(r)) {
+        theorem full(
+            { v: View }, { post: View → Sort },
+            h: Eventually(r.limited(), post, v),
+        ): Eventually(r.own(), post, v) {
+            have fits: Rights::Within(r.limited(), r.own()) :=
+                ⟨λ _ p => p, λ _ p => p, λ _ _ p => p, live.installed.cpu⟩;
+            Eventually::with_more(fits, h)
+        }
+
+        theorem return_address: r.back().to_nat() < 2^47 {
+            live.program.lands(r.plan.back, Lift::clear(r.limited(), r.back(), r.code().route.body.lines.from(r.plan.back),
+                live.verified.paths.back))
+        }
+
+        theorem push: r.own().Writes(Range::mk(Returning::down(r.sp()), 8)) { live.installed.slot }
+    }
+}

@@ -1,0 +1,72 @@
+// Erase the intermediate instruction states only after recording
+// the dispatch associated with each return. In particular the
+// source's choice of callback outcomes comes from the machine run.
+export import self::trace;
+import std::data::list::list;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Dequeue {
+    namespace Run(r: Run) {
+        fn loop(
+            m: Source::Links::Queue::State,
+            xs: Source::Links::Queue::Nodes,
+            n: ℕ,
+            out: Source::Links::Queue::State,
+        ) → Sort {
+            Source::Links::Queue::Loop(r.source.api, r.task.batch.context.dispatch(r.status(), r.protocol.invoke),
+                r.task.local, m, out, n, xs.map(r.task.batch.expect(r.status())))
+        }
+    }
+
+    struct Completed(r: Run, inv: Invariant, m: Source::Links::Queue::State, xs: Source::Links::Queue::Nodes,
+        n: ℕ, w: View) {
+        out: Source::Links::Queue::State,
+        loop: r.loop(m, xs, n, out),
+        finish: Finished(r, inv, out, n + xs.len(), w),
+    }
+
+    theorem prepend(
+        { r: Run }, { inv: Invariant }, { m: Source::Links::Queue::State }, { q: Store::Address },
+        { xs: Source::Links::Queue::Nodes }, { n: ℕ }, { u, w, z: View }, visit: Visit(r, inv, m, q, xs, n, u),
+        a: visit.reply(w),
+        fits: n < 2147483647,
+        tail: Completed(r, inv, a.out, xs, n + 1, z),
+    ): Completed(r, inv, m, [q, ..xs], n, z) {
+        let g := visit.take;
+        have size: n + [q, ..xs].len() = n + 1 + xs.len() := by omega;
+        Completed::mk(tail.out, ⟨g.more, q, g.first, g.out, a.out, g.removed_ok, visit.dispatch(a), fits, tail.loop⟩,
+            { rw(size); tail.finish })
+    }
+
+    theorem flatten(
+        { r: Run }, { inv: Invariant },
+        read: r.source.Parsed(),
+        m: Source::Links::Queue::State, xs: Source::Links::Queue::Nodes, n: ℕ, v: View,
+        fits: n + xs.len() <= 2147483647,
+        path: Trace(r, inv, m, xs, n, v),
+    ): Eventually(r.own(), Completed(r, inv, m, xs, n), v) {
+        match xs generalizing (m, n, v) {
+            [] => Eventually::weaken(own := r.own(), P := Finished(r, inv, m, n),
+                Q := Completed(r, inv, m, [], n), v := v, path, λ w done => {
+                    let state := done.last.point.ready;
+                    have size: n + ([]: Source::Links::Queue::Nodes).len() = n := by omega;
+                    Completed::mk(m, ⟨read.verified.stop(state.layout, state.queue), Refl()⟩, { rw(size); done })
+                }),
+            [q, ..tail] with (ih) => {
+                let final := Completed(r, inv, m, [q, ..tail], n);
+                Eventually::then(own := r.own(), P := Visit(r, inv, m, q, tail, n), Q := final, v := v,
+                    path.left, λ u call => {
+                        let answer := path.right(u, call);
+                        Eventually::then(own := r.own(), P := call.reply, Q := final, v := u,
+                            answer.left, λ w a => {
+                                let next := Completed(r, inv, a.out, tail, n + 1);
+                                have run := ih(a.out, n + 1, w, by omega, answer.right(w, a));
+                                Eventually::weaken(own := r.own(), P := next, Q := final, v := w, run,
+                                    λ z proof => prepend(call, a, by omega, proof))
+                            })
+                    })
+            },
+        }
+    }
+}

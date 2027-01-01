@@ -1,0 +1,43 @@
+// A test either checks the last counter and reaches the suffix,
+// or executes a whole removal up to a real indirect CALL.
+export import self::sent;
+import std::data::list::list;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Dequeue {
+    struct Finished(r: Run, inv: Invariant, m: Source::Links::Queue::State, n: ℕ, w: View) {
+        last: End(r, m, n, w),
+        known: inv(m, last.point.image.map, [], n, w.mem),
+    }
+
+    struct At(r: Run, inv: Invariant, m: Source::Links::Queue::State, xs: Source::Links::Queue::Nodes, n: ℕ, v: View) {
+        point: Point(r, m, xs, v),
+        known: inv(m, point.image.map, xs, n, v.mem),
+        check: Check(r, n, v),
+    }
+
+    theorem finish(
+        { r: Run }, { inv: Invariant }, { m: Source::Links::Queue::State }, { n: ℕ }, { v: View },
+        at: At(r, inv, m, [], n, v),
+    ): Eventually(r.own(), Finished(r, inv, m, n), v) {
+        Eventually::weaken(own := r.own(), P := r.test(n, v), Q := Finished(r, inv, m, n), v := v,
+            at.check.runs, λ w path => {
+                have ⟨e, same, keep⟩ := stop(at.point, at.check, path);
+                Finished::mk(e, { rw(same, keep); at.known })
+            })
+    }
+
+    theorem dispatch(
+        { r: Run }, { inv: Invariant }, { m: Source::Links::Queue::State }, { q: Store::Address },
+        { xs: Source::Links::Queue::Nodes }, { n: ℕ }, { v: View },
+        live: Live(r),
+        at: At(r, inv, m, [q, ..xs], n, v),
+    ): Eventually(r.own(), Visit(r, inv, m, q, xs, n), v) {
+        Eventually::then(own := r.own(), P := r.test(n, v), Q := Visit(r, inv, m, q, xs, n), v := v,
+            at.check.runs, λ w path => {
+                have ⟨a, same, keep⟩ := prepare(n := n, at.point, path);
+                a.visit(live, inv := inv, { rw(same, keep); at.known })
+            })
+    }
+}
