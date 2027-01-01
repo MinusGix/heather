@@ -1,0 +1,45 @@
+// Preserve the feature hypothesis on every line, including ordinary
+// instructions in a block containing a specialized instruction.
+export import self::rules;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Config::Feature;
+import x86::Thread::Fetch;
+import x86::Thread::Path;
+import x86::Thread::Placed;
+
+namespace C::Decode {
+    class Supported(fs: List<Feature>, l: AsmLine) {
+        proof: AsmLine::RightWith(fs, l),
+    }
+
+    inst fn scalar(
+        { fs: List<Feature> },
+        { l: AsmLine },
+        inst x: Reads(l.bytes),
+        inst valid: Matches(x.ok, true),
+        inst exact: Matches(x.instr, l.instr),
+    ) → Supported(fs, l) {
+        Supported::mk(AsmLine::RightWith::of(fs, l, by c_decode))
+    }
+
+    class Block(fs: List<Feature>, code: Code) {
+        proof: Code::RightWith(fs, code),
+    }
+
+    inst fn empty({ fs: List<Feature> }) → Block(fs, []) { Block::mk(()) }
+
+    inst fn cons(
+        { fs: List<Feature> },
+        { l: AsmLine },
+        { ls: Code },
+        inst line: Supported(fs, l),
+        inst rest: Block(fs, ls),
+    ) → Block(fs, [l, ..ls]) {
+        Block::mk((line.proof, rest.proof))
+    }
+}
+
+theorem c_decode_block({ fs: List<Feature> }, { ls: Code }, inst b: C::Decode::Block(fs, ls)): Code::RightWith(fs, ls) {
+    b.proof
+}

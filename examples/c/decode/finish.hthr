@@ -70,6 +70,19 @@ namespace C::Decode {
         }
     }
 
+    theorem ordinary_done(
+        s, t: DecodeState, bs: List<Byte>, i: Instr,
+        chosen: search(s).feed(bs) = Some(((i, t), [])),
+        evex: s.head.evexB = false, off: Decoder::withoutPrefix(s) = Parser::invalid,
+        other: Decoder::onSomeIntel(s) = Parser::invalid, len: t.head.isLongScalar() = false,
+    ): body(s).feed(bs) = Some((i, [])) {
+        have amd: Decoder::onSomeAmd(s) = Parser::invalid :=
+            Sound::Patient::amd_with(s, _, false, bs, Refl(), evex).trans(inactive(_, _, off));
+        complete(s, t, bs, i, chosen,
+            { rw(amd); Sound::Patient::invalid(bs) },
+            { rw(other); Sound::Patient::invalid(bs) }, len)
+    }
+
     theorem single(
         s, t: DecodeState, m: DecodeM(Instr), bs: List<Byte>, i: Instr,
         first: search(s) = check(s, m),
@@ -77,12 +90,7 @@ namespace C::Decode {
         clear: t.unused = [], evex: s.head.evexB = false, off: Decoder::withoutPrefix(s) = Parser::invalid,
         other: Decoder::onSomeIntel(s) = Parser::invalid, len: t.head.isLongScalar() = false,
     ): body(s).feed(bs) = Some((i, [])) {
-        have amd: Decoder::onSomeAmd(s) = Parser::invalid :=
-            Sound::Patient::amd_with(s, _, false, bs, Refl(), evex).trans(inactive(_, _, off));
-        have chosen := chosen_reader(s, t, m, bs, i, first, done, clear);
-        complete(s, t, bs, i, chosen,
-            { rw(amd); Sound::Patient::invalid(bs) },
-            { rw(other); Sound::Patient::invalid(bs) }, len)
+        ordinary_done(s, t, bs, i, chosen_reader(s, t, m, bs, i, first, done, clear), evex, off, other, len)
     }
 
     fn main(m: DecodeM(Instr)) → List<Variant × DecodeM(Instr)> {

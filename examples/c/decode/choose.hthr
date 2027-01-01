@@ -1,0 +1,80 @@
+// A failed variant may already have consumed the ModRM byte.
+// Continue in that state, with the exact unread suffix.
+export import self::finish;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::ground;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Decode::DecodeM;
+import x86::Decode::Decoder;
+import x86::Decode::Encodable;
+import x86::Decode::Head::{ Head, Dialect, Head::empty, Head::mandatory };
+import x86::Decode::Line;
+import x86::Decode::Parser;
+import x86::Proofs::Encode::Address;
+import x86::Proofs::Encode::Feed;
+import x86::State::Regs;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Thread::Asm;
+import x86::Thread::Features;
+import x86::Thread::Fetch;
+import x86::Thread::Placed;
+
+namespace C::Decode {
+    fn Choices → Sort { List<Variant × DecodeM(Instr)> }
+
+    theorem pass(
+        v: Variant, m: DecodeM(Instr), more: Choices, s, u: DecodeState, bs, rest: List<Byte>,
+        no: Address::run(Decoder::allHold(v.conditions), s, bs) = Some(((false, u), rest)),
+    ): Address::run(Decoder::firstFit([(v, m), ..more]), s, bs) = Address::run(Decoder::firstFit(more), u, rest) {
+        rw(Decoder::firstFit, step(no));
+        Refl()
+    }
+
+    theorem take(
+        v: Variant, m: DecodeM(Instr), more: Choices, s, u, t: DecodeState, bs, rest: List<Byte>, i: Instr,
+        yes: Address::run(Decoder::allHold(v.conditions), s, bs) = Some(((true, u), rest)),
+        done: Address::run(m, u with { tuple = v.tuple }, rest) = Some(((i, t), [])),
+        clear: t.unused = [],
+    ): Address::run(Decoder::firstFit([(v, m), ..more]), s, bs) = Some(((i, t), [])) {
+        rw(Decoder::firstFit, step(yes), step(Address::run_change(u, rest, λ x => x with { tuple = v.tuple })),
+            step(done), step(used(t, i, clear)));
+        Refl()
+    }
+
+    theorem feature(s: DecodeState, bs: List<Byte>, f: Feature, has: s.dialect.cpu.has(f)):
+        Address::run(Decoder::allHold([When::has(f)]), s, bs) = Some(((true, s), bs))
+    {
+        have present: Address::run(DecodeM::has(f), s, bs) = Some(((true, s), bs)) := {
+            rw(DecodeM::has, step(Address::run_dialect(s, bs)), has);
+            Refl()
+        };
+        rw(Decoder::allHold, step(present));
+        Refl()
+    }
+
+    theorem sequence(
+        s, t: DecodeState, e, op: ℕ, rows: List<Line>, choices: Choices, bs: List<Byte>, i: Instr,
+        k: escape(s.head) = e,
+        y: s.head.opcode.to_nat() = op,
+        found: matching(e, op, Decoder::lines) = rows,
+        items: options(s.head, rows) = choices,
+        done: Address::run(Decoder::firstFit(choices), s, bs) = Some(((i, t), [])),
+        evex: s.head.evexB = false, off: Decoder::withoutPrefix(s) = Parser::invalid,
+        other: Decoder::onSomeIntel(s) = Parser::invalid, len: t.head.isLongScalar() = false,
+    ): body(s).feed(bs) = Some((i, [])) {
+        have chosen: search(s).feed(bs) = Some(((i, t), [])) := {
+            rw(from_table(s, e, op, rows, k, y, found), items);
+            done
+        };
+        ordinary_done(s, t, bs, i, chosen, evex, off, other, len)
+    }
+}
