@@ -1,5 +1,7 @@
 // Which handles come back from file I/O, including on error.
 //
+// Each successful open asks for the given name and mode, retries on
+// interruption, and returns a new slot with its own channel history.
 // Reading preserves the descriptor, the channel slot and the page size.
 // Writing preserves the descriptor and slot. Closing a file puts its
 // final request history back in exactly its own slot.
@@ -16,6 +18,254 @@ import std::core::result;
 import std::data::list::list;
 import std::num;
 import std::word;
+
+// Opening a file
+//
+// Linux can reuse descriptors. Slots grow even across interrupted calls,
+// so two successful opens always refer to different channel histories.
+namespace SplitDisk {
+    // A successful open with n retries makes n + 1 calls. Each attempt
+    // takes a slot, so the last one is exactly n past the starting slot.
+    fn Issued(pool, after: FilePool, r: Linux::Request, fd: u64, ch: FileChannel) → Sort {
+        3 <= fd.to_nat()
+            ∧ after.next = Succ(ch.slot)
+            ∧ ch.thing = pool.files(ch.slot)
+            ∧ ∃ n: ℕ, ch.slot = pool.next + n ∧ after.control.asked = pool.control.asked ++ List::replicate(Succ(n), r)
+    }
+
+    fn request(write: Bool, name: Text) → Linux::Request {
+        if write { Linux::Request::open_write(name) } else { Linux::Request::open(name) }
+    }
+
+    // Rejected names and short pages do not issue a request. In all
+    // cases, earlier channels and the disk's spare buffer are untouched.
+    fn Acquired(r: Linux::Request, from: SplitDisk, got: Result<u64 × FileChannel, Error> × SplitDisk) → Sort {
+        got.snd.pool.files = from.pool.files
+            ∧ got.snd.buffer = from.buffer
+            ∧ got.snd.busy = from.busy
+            ∧ match got.fst {
+                Err(_) => from.pool.next <= got.snd.pool.next
+                    ∧ ∃ n: ℕ, got.snd.pool.control.asked = from.pool.control.asked ++ List::replicate(n, r),
+                Ok((fd, ch)) => Issued(from.pool, got.snd.pool, r, fd, ch),
+            }
+    }
+
+    priv fn Opening(write: Bool, disk: SplitDisk, got: Result<u64 × FileChannel, Error> × SplitDisk) → Sort {
+        Acquired(request(write, Linux::name_in(disk.page)), disk, got)
+    }
+
+    priv theorem again(
+        from, between, after: Thing, r: Linux::Request, n: ℕ,
+        one: between.asked = from.asked ++ [r],
+        more: after.asked = between.asked ++ List::replicate(n, r),
+    ): after.asked = from.asked ++ List::replicate(Succ(n), r) {
+        rw(more, one);
+        append_assoc(from.asked, [r], List::replicate(n, r))
+    }
+
+    // A signal takes a slot, so any later successful slot is fresh too.
+    priv theorem later(
+        r: Linux::Request, from: SplitDisk, control: Thing,
+        one: control.asked = from.pool.control.asked ++ [r],
+        last: Result<u64 × FileChannel, Error> × SplitDisk,
+        kept: Acquired(r, from with { pool = from.pool with { control = control, next = Succ(from.pool.next) } }, last),
+    ): Acquired(r, from, last) {
+        have ⟨files, buffer, busy, after⟩ := kept;
+        ⟨files, buffer, busy, match last.fst {
+            Err(_) => {
+                have ⟨low, n, more⟩ := after;
+                ⟨le_of_lt(low), Succ(n), again(_, _, _, r, n, one, more)⟩
+            },
+            Ok((fd, ch)) => {
+                have ⟨valid, next, history, n, slot, more⟩ := after;
+                ⟨valid, next, history, Succ(n), by omega, again(_, _, _, r, Succ(n), one, more)⟩
+            },
+        }⟩
+    }
+
+    priv theorem short_page(write: Bool, from: SplitDisk): {
+        let slot := from.pool.next;
+        let ch := FileChannel::mk(slot, from.pool.files(slot));
+        let after := from with { pool = from.pool with { next = Succ(slot) } };
+        Insist(Opening(write), from, (opened(Answer::of(-22), ch), after))
+    } { rw(Answer::invalid_argument); ⟨Refl(), Refl(), Refl(), by omega, 0, append_nil(from.pool.control.asked).symm⟩ }
+
+    priv theorem issue(
+        write: Bool, from: SplitDisk, control: Thing, answer: Answer<u64>,
+        one: control.asked = from.pool.control.asked ++ [request(write, Linux::name_in(from.page))],
+    ): {
+        let ch := FileChannel::mk(from.pool.next, from.pool.files(from.pool.next));
+        let after := from with { pool = from.pool with { control = control, next = Succ(from.pool.next) } };
+        Insist(Opening(write), from, (opened(answer, ch), after))
+    } {
+        match answer {
+            Answer::did(fd) => {
+                rw(opened);
+                if reserved: fd < 3 {
+                    ⟨Refl(), Refl(), Refl(), by omega, 1, one⟩
+                } else {
+                    ⟨Refl(), Refl(), Refl(), by omega, Refl(), Refl(), 0, by omega, one⟩
+                }
+            },
+            Answer::failed(_) => ⟨Refl(), Refl(), Refl(), by omega, 1, one⟩,
+            Answer::interrupted => later(_, from, control, one),
+        }
+    }
+
+    priv theorem ask_read(disk: SplitDisk): Insist(Opening(false), disk, ask(false, disk)) {
+        rw(ask, FilePool::open);
+        match Nat::le_bool(4096, disk.page.len()) {
+            true => {
+                let got := Thing::ask(disk.pool.control, Linux::Request::open(Linux::name_in(disk.page)));
+                issue(false, disk, got.snd, Answer::of(got.fst.word),
+                    Thing::has_asked(disk.pool.control, Linux::Request::open(Linux::name_in(disk.page))))
+            },
+            false => short_page(false, disk),
+        }
+    }
+
+    priv theorem ask_write(disk: SplitDisk): Insist(Opening(true), disk, ask(true, disk)) {
+        rw(ask, FilePool::open_write);
+        match Nat::le_bool(4096, disk.page.len()) {
+            true => {
+                let got := Thing::ask(disk.pool.control, Linux::Request::open_write(Linux::name_in(disk.page)));
+                issue(true, disk, got.snd, Answer::of(got.fst.word),
+                    Thing::has_asked(disk.pool.control, Linux::Request::open_write(Linux::name_in(disk.page))))
+            },
+            false => short_page(true, disk),
+        }
+    }
+
+    priv theorem refused_name(r: Linux::Request, disk: SplitDisk, why: Error): Acquired(r, disk, (Err(why), disk)) {
+        ⟨Refl(), Refl(), Refl(), le_refl(disk.pool.next), 0, append_nil(disk.pool.control.asked).symm⟩
+    }
+
+    // Linux sees this exact name, including after a signal.
+    priv theorem retried(
+        write: Bool, disk: SplitDisk, name: Text, fits: name.len() < disk.page.len(),
+        short: name.len() < 4096, clean: has_zero(name) = false,
+    ): {
+        let ready := disk with { page = with_name(disk.page, name, fits) };
+        Acquired(request(write, name), disk, insist(left, ask(write), less(write), ready))
+    } {
+        let ready := disk with { page = with_name(disk.page, name, fits) };
+        have one: ∀ d: SplitDisk, Insist(Opening(write), d, ask(write, d)) := λ d => match write {
+            false => ask_read(d),
+            true => ask_write(d),
+        };
+        have same: request(write, Linux::name_in(ready.page)) = request(write, name) :=
+            cong_fn(request(write), named(disk.page, name, fits, short, clean));
+        have done: Acquired(request(write, Linux::name_in(ready.page)), disk, insist(left, ask(write), less(write), ready)) :=
+            insist_rule(left, ask(write), less(write), Opening(write), one, ready);
+        rw(same) in done;
+        done
+    }
+
+    // Specializing the mode here keeps the two retry proofs small.
+    priv theorem read_fresh(disk: SplitDisk, name: Text):
+        Acquired(Linux::Request::open(name), disk, acquire(disk, name, false))
+    {
+        rw(acquire);
+        if clean: has_zero(name) {
+            refused_name(_, disk, Error::no_sense)
+        } else {
+            if fits: name.len() < disk.page.len() && name.len() < 4096 {
+                retried(false, disk, name, fits.left, fits.right, clean)
+            } else {
+                refused_name(_, disk, Error::long_name)
+            }
+        }
+    }
+
+    priv theorem write_fresh(disk: SplitDisk, name: Text):
+        Acquired(Linux::Request::open_write(name), disk, acquire(disk, name, true))
+    {
+        rw(acquire);
+        if clean: has_zero(name) {
+            refused_name(_, disk, Error::no_sense)
+        } else {
+            if fits: name.len() < disk.page.len() && name.len() < 4096 {
+                retried(true, disk, name, fits.left, fits.right, clean)
+            } else {
+                refused_name(_, disk, Error::long_name)
+            }
+        }
+    }
+
+    theorem acquire_fresh(disk: SplitDisk, name: Text, write: Bool):
+        Acquired(request(write, name), disk, acquire(disk, name, write))
+    {
+        match write {
+            false => read_fresh(disk, name),
+            true => write_fresh(disk, name),
+        }
+    }
+
+    theorem open_read_fresh(disk: SplitDisk, name: Text): {
+        let got := open_read(disk, name);
+        Acquired(Linux::Request::open(name), disk, (got.fst.map(λ f => (f.fd, f.ch)), got.snd))
+    } {
+        have h := read_fresh(disk, name);
+        rw(open_read);
+        match acquire(disk, name, false) {
+            (Err(_), _) => h,
+            (Ok((_, _)), _) => h,
+        }
+    }
+
+    theorem open_write_fresh(disk: SplitDisk, name: Text): {
+        let got := open_write(disk, name);
+        Acquired(Linux::Request::open_write(name), disk, (got.fst.map(λ f => (f.fd, f.ch)), got.snd))
+    } {
+        have h := write_fresh(disk, name);
+        rw(open_write);
+        match acquire(disk, name, true) {
+            (Err(_), _) => h,
+            (Ok((_, _)), _) => h,
+        }
+    }
+
+    theorem open_buffered_fresh(disk: SplitDisk, name: Text):
+        match open_buffered(disk, name) {
+            (Err(why), after) => Acquired(Linux::Request::open(name), disk, (Err(why), after)),
+            (Ok(f), after) => {
+                let raw := f.input.inner.raw;
+                Issued(disk.pool, after.pool, Linux::Request::open(name), raw.fd, raw.ch)
+                    ∧ after.pool.files = disk.pool.files
+                    ∧ raw.page = disk.buffer
+                    ∧ after.buffer = b""
+                    ∧ after.busy = true
+            },
+        }
+    {
+        rw(open_buffered);
+        if disk.busy {
+            refused_name(_, disk, Error::too_many)
+        } else {
+            have h := open_read_fresh(disk, name);
+            match open_read(disk, name) {
+                (Err(_), _) => h,
+                (Ok(_), _) => {
+                    have ⟨files, buffer, _, issued⟩ := h;
+                    ⟨issued, files, buffer, Refl(), Refl()⟩
+                },
+            }
+        }
+    }
+
+    // The descriptors may be equal. The slots differ even if other
+    // operations happened between these two opens.
+    theorem different_slots(
+        before, middle, later_pool, after: FilePool, r, s: Linux::Request, fd1, fd2: u64, a, b: FileChannel,
+        first: Issued(before, middle, r, fd1, a),
+        second: Issued(later_pool, after, s, fd2, b),
+        forward: middle.next <= later_pool.next,
+    ): a.slot < b.slot {
+        have next := first.right.left;
+        have ⟨_, _, _, n, slot, _⟩ := second;
+        by omega
+    }
+}
 
 // The descriptor may be reused after close. While the file is open,
 // its descriptor and its place in the file pool stay together.
@@ -135,6 +385,11 @@ theorem SplitDisk::already_lent(disk: SplitDisk, name: Text, busy: disk.busy = t
 theorem FilePool::returns(pool: FilePool, ch: FileChannel, fd: u64):
     close(pool, ch, fd).snd.files = returned(pool, ch)
 {
+    rw(close);
+    if 3 <= fd.to_nat() { Refl() } else { Refl() }
+}
+
+theorem FilePool::close_keeps_next(pool: FilePool, ch: FileChannel, fd: u64): close(pool, ch, fd).snd.next = pool.next {
     rw(close);
     if 3 <= fd.to_nat() { Refl() } else { Refl() }
 }
