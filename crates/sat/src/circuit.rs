@@ -5,7 +5,7 @@
 //! says that a gate holds at each of the first `count` positions of its four
 //! input wires. A refutation names the clauses it uses by the line, position
 //! and rule that give them, so the checker never sees a list of clauses.
-use crate::{Answer, SatError, solve};
+use crate::{Answer, SatError, solve_within};
 use std::collections::BTreeMap;
 
 mod share;
@@ -114,6 +114,19 @@ pub struct Refutation {
     pub learned: Vec<Learned>,
 }
 
+impl Refutation {
+    fn hints(&self) -> usize {
+        self.learned.iter().map(|s| s.hints.len()).sum()
+    }
+
+    // Rough certificate size in propagations. An instance needs the
+    // gate, position, rule and inputs. Learning a clause also needs its
+    // literals, the initial assumption and the final conflict.
+    fn cost(&self) -> usize {
+        4 * self.given.len() + 3 * self.learned.len() + self.hints()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Decision {
     /// The value of each variable.
@@ -162,10 +175,9 @@ impl Circuit {
     }
 
     /// Every clause of every line, each once, as sorted literals.
-    fn clauses(&self) -> Result<(Vec<Vec<Literal>>, Vec<Given>), SatError> {
+    fn clauses(&self) -> Result<Vec<(Vec<Literal>, Given)>, SatError> {
         let mut seen = BTreeMap::new();
         let mut out = vec![];
-        let mut given = vec![];
         let mut rules: BTreeMap<Gate, Vec<Rule>> = BTreeMap::new();
         for (i, line) in self.lines.iter().enumerate() {
             let rules = rules.entry(line.gate).or_insert_with(|| line.gate.rules());
@@ -198,23 +210,39 @@ impl Circuit {
                         continue;
                     }
                     if seen.insert(clause.clone(), ()).is_none() {
-                        out.push(clause.clone());
-                        given.push(g.clone());
+                        out.push((clause.clone(), g.clone()));
                     }
                 }
             }
         }
-        Ok((out, given))
+        Ok(out)
     }
 
     /// Find values for the variables that make every line true, or show that
     /// there are none. Gives up after this many conflicts.
-    pub fn decide(&self, conflicts: u32) -> Result<Decision, SatError> {
-        let (clauses, given) = self.clauses()?;
+    pub fn decide(&self, mut conflicts: u32) -> Result<Decision, SatError> {
+        let mut clauses = self.clauses()?;
+        let first = self.search(&clauses, &mut conflicts)?;
+        let Decision::Impossible(proof) = &first else { return Ok(first) };
+        // Numbering high bits first often gives much shorter proofs of
+        // carry chains. Spend a bounded part of the remaining conflicts
+        // on this only for long proofs, and keep the first on any failure.
+        if conflicts != 0 && proof.hints() >= 8192 && self.lines.iter().any(|l| l.count > 1) {
+            high_bits_first(&mut clauses);
+            let mut left = conflicts.min(16_384);
+            if let Ok(Decision::Impossible(other)) = self.search(&clauses, &mut left)
+                && other.cost() < proof.cost() {
+                return Ok(Decision::Impossible(other));
+            }
+        }
+        Ok(first)
+    }
+
+    fn search(&self, clauses: &[(Vec<Literal>, Given)], conflicts: &mut u32) -> Result<Decision, SatError> {
         // The solver only hears about variables that some clause mentions.
         let mut names = vec![0; self.vars() as usize];
         let mut vars = vec![];
-        let numbered: Vec<Vec<i32>> = clauses.iter().map(|c| c.iter().map(|l| {
+        let numbered: Vec<Vec<i32>> = clauses.iter().map(|(c, _)| c.iter().map(|l| {
             let name = &mut names[l.var as usize];
             if *name == 0 {
                 vars.push(l.var);
@@ -222,7 +250,7 @@ impl Circuit {
             }
             if l.yes { *name } else { -*name }
         }).collect()).collect();
-        let steps = match solve(vars.len() as u32, &numbered, conflicts)? {
+        let steps = match solve_within(vars.len() as u32, &numbered, conflicts)? {
             Answer::Satisfiable(model) => {
                 let mut values = vec![false; self.vars() as usize];
                 for (v, b) in vars.iter().zip(model) { values[*v as usize] = b }
@@ -243,7 +271,7 @@ impl Circuit {
             }
         }
         for (k, s) in steps.iter().enumerate() { place[s.id as usize] = used.len() + k }
-        let mut known: Vec<Vec<Literal>> = used.iter().map(|&i| clauses[i].clone()).collect();
+        let mut known: Vec<Vec<Literal>> = used.iter().map(|&i| clauses[i].0.clone()).collect();
         let mut learned = vec![];
         for s in &steps {
             let clause: Vec<Literal> = s.clause.iter().map(|&l| literal(l)).collect();
@@ -270,9 +298,18 @@ impl Circuit {
             known.push(clause.clone());
             learned.push(Learned { clause, hints, last });
         }
-        let given = used.iter().map(|&i| given[i].clone()).collect();
+        let given = used.iter().map(|&i| clauses[i].1.clone()).collect();
         let proof = Refutation { given, learned };
         Ok(Decision::Impossible(share::shorten(&proof, &known[..used.len()]).unwrap_or(proof)))
+    }
+}
+
+/// Reverse the positions in each line, keeping the rules at a given
+/// position in order and every clause together with its justification.
+fn high_bits_first(clauses: &mut [(Vec<Literal>, Given)]) {
+    for line in clauses.chunk_by_mut(|a, b| a.1.line == b.1.line) {
+        line.reverse();
+        for bit in line.chunk_by_mut(|a, b| a.1.at == b.1.at) { bit.reverse() }
     }
 }
 
@@ -342,7 +379,7 @@ mod tests {
             circuit.lines.push(Line { gate: Gate::new(|x, y, _, _| x || y), count: 1, inputs: [p, q, p, q] });
         }
         circuit.lines.push(Line { gate: Gate::new(|x, _, _, _| !x), count: 1, inputs: [a; 4] });
-        let (clauses, given) = circuit.clauses().unwrap();
+        let (clauses, given): (Vec<_>, _) = circuit.clauses().unwrap().into_iter().unzip();
         let lit = |var, yes| Literal { var, yes };
         let (a, b, c) = (lit(0, true), lit(2, true), lit(3, true));
         let use_b = |last, l| Learned {
@@ -373,14 +410,37 @@ mod tests {
     }
 
     #[test]
+    fn either_bit_order_uses_the_original_gates_and_positions() {
+        let circuit = two_sums(32, true);
+        let mut clauses = circuit.clauses().unwrap();
+        let original = clauses.clone();
+        high_bits_first(&mut clauses);
+        assert_ne!(clauses, original);
+        assert!(clauses.windows(2).all(|w| {
+            let (a, b) = (&w[0].1, &w[1].1);
+            a.line < b.line || (a.line == b.line && a.at >= b.at)
+        }));
+        let Decision::Impossible(mut proof) = circuit.search(&clauses, &mut 100_000).unwrap() else { panic!() };
+        assert!(follows(&circuit, &proof));
+        proof.learned.last_mut().unwrap().hints.clear();
+        assert!(!follows(&circuit, &proof));
+        high_bits_first(&mut clauses);
+        assert_eq!(clauses, original);
+    }
+
+    #[test]
     fn different_sums_have_an_example() {
         let n = 8;
         let circuit = two_sums(n, false);
-        let Decision::Possible(values) = circuit.decide(100_000).unwrap() else { panic!("a + b isn't always b + b") };
-        let word = |j: u32| (0..n).map(|i| u32::from(values[(j * circuit.stride + i) as usize]) << i).sum::<u32>();
-        assert_eq!((word(0) + word(1)) % 256, word(3));
-        assert_eq!((word(1) + word(1)) % 256, word(5));
-        assert_ne!(word(3), word(5));
+        let mut clauses = circuit.clauses().unwrap();
+        high_bits_first(&mut clauses);
+        for result in [circuit.decide(100_000), circuit.search(&clauses, &mut 100_000)] {
+            let Decision::Possible(values) = result.unwrap() else { panic!("a + b isn't always b + b") };
+            let word = |j: u32| (0..n).map(|i| u32::from(values[(j * circuit.stride + i) as usize]) << i).sum::<u32>();
+            assert_eq!((word(0) + word(1)) % 256, word(3));
+            assert_eq!((word(1) + word(1)) % 256, word(5));
+            assert_ne!(word(3), word(5));
+        }
     }
 
     #[test]

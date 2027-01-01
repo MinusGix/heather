@@ -37,7 +37,7 @@ fn resolve(a: &[Literal], b: &[Literal], pivot: Literal) -> Option<Vec<Literal>>
 pub(super) fn shorten(proof: &Refutation, given: &[Vec<Literal>]) -> Option<Refutation> {
     // Storing every intermediate result can take quadratic space for a
     // long chain of wide clauses. Bound the extra work and storage.
-    let hints = proof.learned.iter().map(|s| s.hints.len()).sum::<usize>();
+    let hints = proof.hints();
     if proof.learned.len() < 2 || given.len() + hints > 1_000_000 { return None }
     let mut budget = 32_000_000usize;
     let mut clauses: Vec<Rc<[Literal]>> = given.iter().map(|c| Rc::from(c.as_slice())).collect();

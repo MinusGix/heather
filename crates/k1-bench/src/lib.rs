@@ -136,7 +136,7 @@ theorem past(x: [ℕ; 4], i: ℕ, low: i < 4): {0}(next(x))[i] = {0}(x[i] + 1) {
     Case { import: "std/tactic/bv_decide.hthr", ..case("bv_decide", 4, |n|
         format!("theorem t(x, y: BitVec({n})): BitVec::add(x, y) == BitVec::add(y, x) {{ by bv_decide }}")) },
     // Each bit of the result depends on all bits below it.
-    Case { import: "std/tactic/bv_decide.hthr", issue: Some(("bv-decide-literal-cost", &[0, 1])), ..case("bv_decide, carries", 32, |n|
+    Case { import: "std/tactic/bv_decide.hthr", ..case("bv_decide, carries", 32, |n|
         format!("theorem t(x: BitVec({n})): BitVec::neg(x) == BitVec::add(BitVec::complement(x), BitVec::of_nat(1)) {{ by bv_decide }}")) },
     case("evaluated recursion", 100, |n| format!("fn twice(n: Nat) → Nat {{ match n {{ Zero => 0, Succ(m) => Succ(Succ(twice(m))) }} }}\ntheorem t: twice({n}) == {} {{ Refl() }}", 2 * n)),
     // Each number is one more than the one before, and two comparisons read it.

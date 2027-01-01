@@ -163,6 +163,18 @@ single use back into lists of hints. If this would take too much space or save
 no references, it uses the original steps. Both layouts run through the same
 Heather checker.
 
+Variable numbers follow the order in which the solver first sees the bits.
+For a proof with at least 8,192 hints after sharing, the solver can try the
+high positions of each line first. It keeps each clause with its original
+gate, position and rule. This second search uses at most 16,384 conflicts
+from what remains of the first search's budget. A model, a timeout or a
+larger proof on the second try leaves the first refutation in place.
+
+To compare the two certificates the solver counts one unit per hint, four
+per gate instance and three per learned clause. This estimates the work of
+building and checking the term. The kernel still checks the chosen proof in
+full. A satisfiable circuit never needs the second search.
+
 The certificate mentions no variable from the goal. What the circuit's
 variables stand for comes in at the end. That lets the kernel share a checked
 clause at all its uses. For up to 16 hints the [writer](../../crates/elab-v2-arena/src/tactics/bv/certificate.rs)

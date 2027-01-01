@@ -43,17 +43,19 @@ theorem carries_256(x: BitVec(256)): BitVec::neg(x) == BitVec::add(BitVec::compl
 
 Measured on 2027-01-01 with a release checker and the usual kernel limit. The solver shares intermediate clauses. Short chains pass the checked result directly to the next step. Longer chains keep tree references. The VM also evaluates more of the computation inside a binder.
 
-These are cumulative kernel step counts for `neg(x) == complement(x) + 1`. Packing drops unused slots from the clauses. The VM also trims high zero words. The circuit keeps its original stride. In the last run chains of up to 16 hints apply each propagation directly, within the same depth bound.
+These are kernel step counts for the successful check of `neg(x) == complement(x) + 1`. Each column includes the changes to its left. Packing drops unused slots from the clauses. The VM also trims high zero words. The circuit keeps its original stride. Chains of up to 16 hints apply each propagation directly, within the same depth bound.
 
-| Width | Before (`f51f8db12`) | Shared hints | With packed slots | Direct propagation |
-| ---: | ---: | ---: | ---: | ---: |
-| 16 | 1,059,871 | 339,202 | 338,157 | 327,811 |
-| 32 | 2,364,390 | 620,366 | 603,037 | 568,551 |
-| 64 | 6,483,027 | 1,440,071 | 1,369,209 | 1,291,267 |
-| 96 | 19,759,461 | 4,078,307 | 3,789,050 | 3,585,333 |
-| 128 | 47,058,076 | 9,901,760 | 9,038,784 | 8,660,545 |
-| 192 | 77,251,996 | 12,540,407 | 11,370,752 | 10,490,609 |
-| 256 | ran out of fuel | 63,118,483 | 55,976,243 | 55,641,038 |
+| Width | Before (`f51f8db12`) | Shared hints | With packed slots | Direct propagation | Choice of bit order |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 1,059,871 | 339,202 | 338,157 | 327,811 | 327,811 |
+| 32 | 2,364,390 | 620,366 | 603,037 | 568,551 | 568,551 |
+| 64 | 6,483,027 | 1,440,071 | 1,369,209 | 1,291,267 | 1,291,267 |
+| 96 | 19,759,461 | 4,078,307 | 3,789,050 | 3,585,333 | 2,285,579 |
+| 128 | 47,058,076 | 9,901,760 | 9,038,784 | 8,660,545 | 3,538,637 |
+| 192 | 77,251,996 | 12,540,407 | 11,370,752 | 10,490,609 | 6,719,275 |
+| 256 | ran out of fuel | 63,118,483 | 55,976,243 | 55,641,038 | 10,774,316 |
+
+On a long proof the solver can try the high positions of each line first. It uses the remaining conflict budget and keeps the smaller estimated certificate. At 256 bits this brought the number of propagation hints after sharing from 135,754 to 11,840. Doubling the width from 64 to 128 now costs 2.1× the elaborator steps and 2.7× the kernel steps. The growth test can check both ratios again.
 
 The two 64-bit versions of `x >> k <= x` took 1,843,429 steps for an arbitrary word `k` and 1,843,439 with `k < 64`. The earlier checker also accepted those two cases at 4,310,711 and 4,311,046 steps. A proof with several variable shifts can still exceed the budget. The CLI tests cover both that diagnostic and the 256-bit carry.
 
