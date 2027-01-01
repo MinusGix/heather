@@ -1,0 +1,92 @@
+// Operand sizes, unprefixed updates and signed literals. Each lemma
+// accounts for the decoder state as well as the unconsumed suffix.
+export import self::prefix;
+export import self::base;
+import std::core::option;
+import std::data::list::list;
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Config::Config;
+import x86::Decode::DecodeM;
+import x86::Decode::Field;
+import x86::Decode::Head;
+import x86::Decode::Parser;
+import x86::Proofs::Encode::Address;
+import x86::Proofs::Encode::Feed;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+
+namespace C::Decode::Group {
+    fn width(wide: Bool) → Size16Up { if wide { Size16Up::b64 } else { Size16Up::b32 } }
+
+    fn begin(cpu: CpuModel, apx: Bool, op: ℕ, wide: Bool, m: Byte) → DecodeState {
+        loaded(plain(platform(cpu, apx), header(op, wide)), m)
+    }
+
+    theorem size(cpu: CpuModel, apx: Bool, op: ℕ, wide: Bool, m: Byte, bs: List<Byte>):
+        Address::run(DecodeM::opSize, begin(cpu, apx, op, wide, m), bs) = Some(((width(wide), begin(cpu, apx, op, wide, m)), bs))
+    {
+        match wide {
+            _ => Refl(),
+        }
+    }
+
+    theorem size_or_byte(cpu: CpuModel, apx: Bool, op: ℕ, wide: Bool, m: Byte, bs: List<Byte>, p: Prefix(op)):
+        Address::run(DecodeM::opSizeOrByte, begin(cpu, apx, op, wide, m), bs) = Some(((width(wide).size(), begin(cpu, apx, op, wide, m)), bs))
+    {
+        let s := begin(cpu, apx, op, wide, m);
+        have odd: s.head.opcode.bit(0) = true := p.word;
+        rw(DecodeM::opSizeOrByte, step(Address::run_head(s, bs)), odd, step(size(cpu, apx, op, wide, m, bs)));
+        Refl()
+    }
+
+    theorem unlocked(
+        s: DecodeState, bs: List<Byte>,
+        clean: s.unused = [], off: s.head.lock = false,
+    ): Address::run(Field::lock, s, bs) = Some(((Lock::unlocked, s), bs)) {
+        rw(Field::lock, step(consumed(s, bs, PrefixField::lock, clean)), step(Address::run_head(s, bs)), off);
+        Refl()
+    }
+
+    fn small(sz: Size, b: Byte) → Bits(sz.bits()) { Bits::zext(sz.bits(), Bits::sext(64, b)) }
+
+    theorem byte(s: DecodeState, sz: Size, b: Byte):
+        Address::run(Field::byteImm(sz = sz), s, [b]) = Some(((RegImm::imm(small(sz, b)), s), []))
+    {
+        have lit: Address::run(Field::signedFor(Size::b8), s, [b]) = Some(((Bits::sext(64, b), s), [])) := {
+            rw(Field::signedFor, Address::run_parse, Address::signed8([], b));
+            Refl()
+        };
+        have arg: Address::run(Field::signedImm8(sz), s, [b]) = Some(((small(sz, b), s), [])) :=
+            { rw(Field::signedImm8, step(lit)); Refl() };
+        rw(Field::byteImm, Field::immSource, step(arg));
+        Refl()
+    }
+
+    fn literal(sz: Size, bs: List<Byte>) → Bits(sz.bits()) {
+        Bits::zext(sz.bits(), Bits::sext(64, Bits::ofBytes(32, bs)))
+    }
+
+    theorem four(
+        s: DecodeState, sz: Size, bs: List<Byte>,
+        enough: Nat::min(sz.bits(), 32) = 32, count: bs.length() = 4,
+    ): Address::run(Field::fullImm(sz = sz), s, bs) = Some(((RegImm::imm(literal(sz, bs)), s), [])) {
+        have bytes: Parser::bytes(4).feed(bs) = Some((bs, [])) := {
+            have h := Parser::feed_bytes(bs, []);
+            rw(append_nil, count) in h;
+            h
+        };
+        have lit: Address::run(Field::signedFor(sz), s, bs) = Some(((Bits::sext(64, Bits::ofBytes(32, bs)), s), [])) := {
+            have units: 32 / 8 = 4 := div_mod_unique(8, 4, 0, Refl(), by decide).left;
+            rw(Field::signedFor, enough, Address::run_parse, Parser::signed, units, Parser::feed_bind, bytes, Option::bind_ret_l);
+            Refl()
+        };
+        have arg: Address::run(Field::imm(sz), s, bs) = Some(((literal(sz, bs), s), [])) :=
+            { rw(Field::imm, step(lit)); Refl() };
+        rw(Field::fullImm, Field::immSource, step(arg));
+        Refl()
+    }
+}

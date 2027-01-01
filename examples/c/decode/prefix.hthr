@@ -1,0 +1,108 @@
+// Headers for the unprefixed and REX.W forms of the same opcode.
+export import self::groups;
+import self::maps;
+import std::core::option;
+import std::data::list::list;
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Config::Config;
+import x86::Decode::DecodeM;
+import x86::Decode::Decoder;
+import x86::Decode::Encodable;
+import x86::Decode::Head;
+import x86::Decode::Line;
+import x86::Decode::Parser;
+import x86::Proofs::Encode::Address;
+import x86::Std::Nat;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+
+namespace C::Decode::Group {
+    fn header(op: ℕ, wide: Bool) → Head { Head::empty with { opcode = bv(op, 8), rex = wide, w = wide } }
+
+    fn encoded(op: ℕ, wide: Bool, rest: List<Byte>) → List<Byte> {
+        let tail := [bv(op, 8), ..rest];
+        if wide { [bv(0x48, 8), ..tail] } else { tail }
+    }
+
+    // The opcode has no other prefixes and no competing vendor form.
+    struct Prefix(op: ℕ) {
+        small: op < 256,
+        byte: bv(op, 8).to_nat() = op,
+        word: Bits::bit(bv(op, 8), 0) = true,
+        parse: (cpu: CpuModel, apx, wide: Bool, rest: List<Byte>) →
+            Head::parse(platform(cpu, apx), Head::maxLength, Head::empty).feed(encoded(op, wide, rest)) = Some((header(op, wide), rest)),
+        defined: (wide: Bool) → header(op, wide).isUdWithOperand() = false,
+        valid: (cpu: CpuModel, apx, wide: Bool) → ordinary(plain(platform(cpu, apx), header(op, wide))),
+        amd: (d: Dialect, wide: Bool) → Decoder::withoutPrefix(plain(d, header(op, wide))) = Parser::invalid,
+        intel: (d: Dialect, wide: Bool) → Decoder::onSomeIntel(plain(d, header(op, wide))) = Parser::invalid,
+    }
+
+    theorem prefix_c7: Prefix(0xC7) {
+        Prefix::mk(
+            by decide,
+            Refl(),
+            Refl(),
+            λ _ _ wide _ => match wide {
+                _ => Refl(),
+            },
+            λ _ => Refl(),
+            λ _ _ _ => ⟨Refl(), Refl()⟩,
+            λ _ _ => Refl(),
+            λ _ _ => Refl(),
+        )
+    }
+
+    theorem prefix_83: Prefix(0x83) {
+        Prefix::mk(
+            by decide,
+            Refl(),
+            Refl(),
+            λ _ _ wide _ => match wide {
+                _ => Refl(),
+            },
+            λ _ => Refl(),
+            λ _ _ _ => ⟨Refl(), Refl()⟩,
+            λ _ _ => Refl(),
+            λ _ _ => Refl(),
+        )
+    }
+
+    theorem prefix_ff: Prefix(0xFF) {
+        Prefix::mk(
+            by decide,
+            Refl(),
+            Refl(),
+            λ _ _ wide _ => match wide {
+                _ => Refl(),
+            },
+            λ _ => Refl(),
+            λ _ _ _ => ⟨Refl(), Refl()⟩,
+            λ _ _ => Refl(),
+            λ _ _ => Refl(),
+        )
+    }
+
+    theorem accepts(
+        op: ℕ, wide: Bool, cpu: CpuModel, apx: Bool, m: Byte, bs: List<Byte>, i: Instr, n: ℕ, r: DecodeM(Instr),
+        t: DecodeState,
+        front: Prefix(op),
+        route: slot(n, 0, members(op), r),
+        digit: Head::regOf(m) = n,
+        size: encoded(op, wide, [m, ..bs]).length() <= Head::maxLength,
+        done: Address::run(r, loaded(plain(platform(cpu, apx), header(op, wide)), m), bs) = Some(((i, t), [])),
+        clear: t.unused = [], len: t.head.isLongScalar() = false,
+    ): Encodable::decodeBytes(platform(cpu, apx), encoded(op, wide, [m, ..bs])) = Some(i) {
+        let d := platform(cpu, apx);
+        let h := header(op, wide);
+        let s := plain(d, h);
+        have pick := select(n, 0, members(op), r, s, loaded(s, m), t, [m, ..bs], bs, m, i,
+            route, load(s, m, bs, Refl()), Refl(), by omega, done, clear);
+        have tail := sequence(s, t, 0, op, Index::routes(0, op), members(op), [m, ..bs], i, Refl(), front.byte,
+            Index::routes_eq(0, op, front.small), Refl(), pick, Refl(), front.amd(d, wide), front.intel(d, wide), len);
+        accepted(d, encoded(op, wide, [m, ..bs]), i, h, [m, ..bs], size, front.parse(cpu, apx, wide, [m, ..bs]),
+            after(d, h, [m, ..bs], i, front.defined(wide), front.valid(cpu, apx, wide), tail))
+    }
+}
