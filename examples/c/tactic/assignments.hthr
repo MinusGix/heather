@@ -1,0 +1,21 @@
+// Check a reusable parse of a nonempty block. All three stages
+// (tokenization, grammar and typed resolution) agree on the text.
+export import self::scan;
+export import examples::c::writes::program;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_assignments<A, P>(
+    { c: C::Source::Init::Scope<A, P> }, { src: C::Source::Text }, { tokens: List<C::Source::Text> },
+    { code: List<C::Source::Init::Instruction<A, P>> }, lines: List<C::Source::Init::Phrase::Line>,
+    scan: C::Source::ByteText::stream.whole(src) = Ok(tokens),
+    same: OrSay(C::Source::Init::Phrase::text(lines) = tokens, "the statements do not match the token list") := by compute,
+    yes: OrSay(C::Source::Init::Phrase::valid(lines) = true, "expected a nonempty block with valid names") := by compute,
+    plan: OrSay(c.compile(C::Source::Init::Phrase::statements(lines)) = Some(code),
+        "the statements do not resolve to the claimed instructions") := by compute,
+): c.read(src) = Some(code) {
+    C::Source::Init::Phrase::compiled(lines, scan, same, yes, plan)
+}

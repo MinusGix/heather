@@ -2,7 +2,9 @@
 // relevant ABI input is the void* data field at offset zero.
 // The function ignores status. Its caller proves status separately.
 export import self::ordinary;
-import examples::c::tactic::init;
+import examples::c::tactic::assignments;
+import examples::c::tactic::compiled;
+import std::core::result;
 import std::core::bool;
 import std::core::option;
 import std::data::list::list;
@@ -13,6 +15,25 @@ namespace C::Source::Links::Queue::Callback::Demo {
     fn scope(win: Bool) → Init::Scope<Unit, Unit> {
         let field := Init::Member::mk([b"data"], 0, Init::Kind::pointer(b"void"));
         Init::Scope::mk([Init::Root::mk(b"req", Triv, Notify::request_size(win), [field])], [])
+    }
+
+    fn clear → List<Init::Instruction<Unit, Unit>> {
+        [Init::Instruction::mk(Triv, 0, Init::Operand::null)]
+    }
+
+    theorem scanned: ByteText::stream.whole(clear_data) = Ok([b"req", b"->", b"data", b"=", b"0", b";"]) {
+        by c_scan([(b"req", b""), (b"->", b""), (b"data", b" "), (b"=", b" "), (b"0", b""), (b";", b"")], [])
+    }
+
+    fn assignment → List<Init::Phrase::Line> {
+        [Init::Phrase::Line::mk(Init::Phrase::Target::mk(b"req", false, b"data", []), Init::Phrase::Value::clear(false))]
+    }
+
+    theorem block(win: Bool): scope(win).read(clear_data) = Some(clear) {
+        match win {
+            false => by c_assignments(assignment, scanned),
+            true => by c_assignments(assignment, scanned),
+        }
     }
 
     fn binding(req: Store::Address) → Init::Env<Unit, Unit> {
@@ -35,10 +56,14 @@ namespace C::Source::Links::Queue::Callback::Demo {
     ): binding(request).eval(s.world.space, s.heap, scope(win), clear_data) = Some(cleared(s).heap) {
         have exec: binding(request).eval(s.world.space, s.heap, scope(win), clear_data) =
             Some(Store::Writes::apply(s.heap, [Store::Writes::ptr(Store::offset(request, 0), None)])) :=
-            match win generalizing (h) {
-                false => by c_init(by c_writes(h), Triv),
-                true => by c_init(by c_writes(h), Triv),
-            };
+            by c_compiled(
+                block(win),
+                match win generalizing (h) {
+                    false => by c_writes(h),
+                    true => by c_writes(h),
+                },
+                Triv,
+            );
         exec
     }
 

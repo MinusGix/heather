@@ -1,0 +1,81 @@
+// Keep token boundaries explicit. In particular, a dot can extend
+// an otherwise complete selector on the left of an assignment.
+export import self::phrases;
+import std::core::bool;
+import std::data::list::mem;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace C::Source::Init::Phrase {
+    fn enclose(s: Text, parens: Bool) → List<Text> {
+        if parens { [b"(", s, b")"] } else { [s] }
+    }
+
+    theorem enclosed<A>(
+        { p: Parser<Text, A> }, { s: Text }, { a: A }, { more: List<Text> },
+        read: p.Reads([s], a, [b")", ..more]),
+    ): grouped(p).Reads([b"(", s, b")"], a, more) {
+        Parser::before_reads(u := [b"(", s], v := [b")"],
+            Parser::then_reads(u := [b"("], v := [s], Parser::exact_reads, read),
+            Parser::exact_reads)
+    }
+
+    theorem root({ s: Text }, parens: Bool, { more: List<Text> }, ok: allowed(s)):
+        grouped(name(standard)).or(name(standard)).Reads(enclose(s, parens), s, more)
+    {
+        match parens {
+            true => Parser::or_first(enclosed(named(ok))),
+            false => Parser::or_second(plain(ok), named(ok)),
+        }
+    }
+
+    fn dots(xs: List<Text>) → List<Text> {
+        match xs {
+            [] => [],
+            [x, .._] with (rest) => [b".", x, ..rest],
+        }
+    }
+
+    theorem fields(
+        xs: List<Text>, { more: List<Text> },
+        ok: xs.all(allowed), stop: symbol(b".").Refuses(more),
+    ): symbol(b".").then(name(standard)).many().Reads(dots(xs), xs, more) {
+        match xs {
+            [] => Parser::many_none(Parser::bind_refuses(stop)),
+            [x, ..xs] => {
+                have ⟨yes, rest⟩ := Bool::and_true_split(ok);
+                Parser::many_one(x := b".", u := [x], v := dots(xs), a := x, others := xs,
+                    Parser::then_reads(u := [b"."], v := [x], Parser::exact_reads, named(yes)),
+                    fields(xs, rest, stop))
+            },
+        }
+    }
+
+    struct Target {
+        arg: Text,
+        parens: Bool,
+        first: Text,
+        rest: List<Text>,
+    }
+
+    namespace Target(t: Target) {
+        fn valid → Bool { allowed(t.arg) && allowed(t.first) && t.rest.all(allowed) }
+
+        fn words → List<Text> { (enclose(t.arg, t.parens) ++ [b"->"]) ++ [t.first, ..dots(t.rest)] }
+
+        fn dst → Selector { Selector::mk(t.arg, [t.first, ..t.rest]) }
+
+        theorem read(
+            { more: List<Text> },
+            ok: t.valid(), stop: symbol(b".").Refuses(more),
+        ): selector.Reads(t.words(), t.dst(), more) {
+            have ⟨both, rest⟩ := Bool::and_true_split(ok);
+            have ⟨arg, field⟩ := Bool::and_true_split(both);
+            Parser::bind_reads(u := enclose(t.arg, t.parens) ++ [b"->"], v := [t.first, ..dots(t.rest)], a := t.arg,
+                Parser::before_reads(u := enclose(t.arg, t.parens), v := [b"->"],
+                    root(t.parens, arg), Parser::exact_reads),
+                Parser::bind_reads(u := [t.first], v := dots(t.rest), a := t.first, named(field),
+                    Parser::last_reads(a := t.rest, fields(t.rest, rest, stop))))
+        }
+    }
+}

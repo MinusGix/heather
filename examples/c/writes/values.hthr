@@ -1,0 +1,103 @@
+// The three alternatives after a selector. A name may be
+// parenthesized, a postfix update has no argument.
+export import self::targets;
+import std::core::bool;
+import std::data::list::mem;
+import std::data::list::list;
+
+namespace C::Source::Init::Phrase {
+    fn atom → Parser<Text, Rhs> { symbol(b"0").map(λ _ => Rhs::zero).or(name(standard).map(Rhs::named)) }
+
+    fn change → Parser<Text, Rhs> {
+        symbol(b"=").then(grouped(atom).or(atom)).or(symbol(b"++").map(λ _ => Rhs::adjust(true)))
+            .or(symbol(b"--").map(λ _ => Rhs::adjust(false)))
+    }
+
+    theorem zero({ more: List<Text> }): atom.Reads([b"0"], Rhs::zero, more) {
+        Parser::or_first(Parser::last_reads(Parser::exact_reads))
+    }
+
+    theorem identifier_rhs({ s: Text }, { more: List<Text> }, ok: allowed(s)): atom.Reads([s], Rhs::named(s), more) {
+        Parser::or_second(
+            Parser::bind_refuses(Parser::exact_refuses(λ h => {
+                have same: s = b"0" := same_lists(s, b"0").left(h);
+                rw(allowed, same) in ok;
+                impossible_ft(ok)
+            })),
+            Parser::last_reads(named(ok)),
+        )
+    }
+
+    inductive Value {
+        set(id: Text, parens: Bool),
+        clear(parens: Bool),
+        update(up: Bool),
+    }
+
+    namespace Value(v: Value) {
+        fn valid → Bool {
+            match v {
+                set(s, _) => allowed(s),
+                _ => true,
+            }
+        }
+
+        fn words → List<Text> {
+            match v {
+                set(s, p) => [b"=", ..enclose(s, p)],
+                clear(p) => [b"=", ..enclose(b"0", p)],
+                update(up) => [if up { b"++" } else { b"--" }],
+            }
+        }
+
+        fn rhs → Rhs {
+            match v {
+                set(s, _) => Rhs::named(s),
+                clear(_) => Rhs::zero,
+                update(up) => Rhs::adjust(up),
+            }
+        }
+
+        theorem stop(more: List<Text>): symbol(b".").Refuses(v.words() ++ more) {
+            Parser::exact_refuses(λ h => match v {
+                set(_, _) => impossible_ft(h),
+                clear(_) => impossible_ft(h),
+                update(up) => match up {
+                    true => impossible_ft(h),
+                    false => impossible_ft(h),
+                },
+            })
+        }
+
+        theorem read({ more: List<Text> }, ok: v.valid()): change.Reads(v.words(), v.rhs(), more) {
+            match v {
+                set(s, p) => Parser::or_first(Parser::or_first(Parser::then_reads(u := [b"="], v := enclose(s, p),
+                    Parser::exact_reads, match p {
+                        true => Parser::or_first(enclosed(identifier_rhs(ok))),
+                        false => Parser::or_second(plain(ok), identifier_rhs(ok)),
+                    }))),
+                clear(p) => Parser::or_first(Parser::or_first(Parser::then_reads(u := [b"="], v := enclose(b"0", p),
+                    Parser::exact_reads, match p {
+                        true => Parser::or_first(enclosed(zero)),
+                        false => Parser::or_second(
+                            Parser::bind_refuses(Parser::bind_refuses(Parser::exact_refuses(λ h => impossible_ft(h)))),
+                            zero,
+                        ),
+                    }))),
+                update(up) => {
+                    match up {
+                        true => Parser::or_first(Parser::or_second(
+                            Parser::bind_refuses(Parser::exact_refuses(λ h => impossible_ft(h))),
+                            Parser::last_reads(Parser::exact_reads),
+                        )),
+                        false => Parser::or_second(Parser::or_refuses(
+                            Parser::bind_refuses(Parser::exact_refuses(λ h => impossible_ft(h))),
+                            Parser::bind_refuses(Parser::exact_refuses(λ h => impossible_ft(h))),
+                        ),
+                            Parser::last_reads(Parser::exact_reads)),
+                    }
+                },
+            }
+        }
+    }
+}

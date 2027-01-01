@@ -1310,6 +1310,61 @@ namespace C::Source::Init::Bad {
 """
 
 
+ASSIGNMENTS = """import examples::c::writes::inferred;
+import examples::c::tactic::resolve;
+import examples::c::tactic::compiled;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Init::Test {
+    fn bad(path: List<Text>, v: Phrase::Value) → List<Phrase::Line> {
+        [Phrase::Line::mk(Phrase::Target::mk(b"p", false, b"active", path), v)]
+    }
+
+    fn Seen(source: Text, xs: List<Phrase::Line>) → Sort {
+        ByteText::stream.whole(source) = Ok(Phrase::text(xs))
+    }
+
+    fn Resolved(source: Text, xs: List<Phrase::Line>) → Sort {
+        scope.read(source) = Some(scope.lower(xs))
+    }
+
+    theorem changed: scope.read(src) = Some(plan) {
+        by c_assignments(bad([b"count"], Phrase::Value::update(false)), scanned)
+    }
+    theorem empty(text: Text, scan: Seen(text, [])): Resolved(text, []) {
+        by c_resolve(scan)
+    }
+    theorem keyword(text: Text, scan: Seen(text, bad([b"int"], Phrase::Value::update(true)))):
+        Resolved(text, bad([b"int"], Phrase::Value::update(true))) {
+        by c_resolve(scan)
+    }
+    theorem unknown(text: Text, scan: Seen(text, bad([b"absent"], Phrase::Value::update(false)))):
+        Resolved(text, bad([b"absent"], Phrase::Value::update(false))) {
+        by c_resolve(scan)
+    }
+    theorem wrong_type(text: Text, scan: Seen(text, bad([b"count"], Phrase::Value::set(b"done", true)))):
+        Resolved(text, bad([b"count"], Phrase::Value::set(b"done", true))) {
+        by c_resolve(scan)
+    }
+    fn ambiguity → Scope<Unit, Unit> { scope with {objects = [object, object]} }
+    theorem duplicate_root: ambiguity.read(src) = Some(plan) {
+        by c_assignments(lines, scanned)
+    }
+    theorem no_plan: scope.read(src) = Some([]) {
+        by c_assignments(lines, scanned)
+    }
+    theorem wrong_result(
+        s: Store::Space, m: Store::Pointers::Heap, p: Store::Address, cb: Store::Pointer, n: u32,
+        g: Store::Region(s, p, 24, true), old: Store::Pointers::Scalar(m, Store::offset(p, 4), 4, n),
+    ): env(p, cb).eval(s, m, scope, src) = Some(Store::Writes::apply(m, [])) {
+        by c_compiled(checked, by c_writes(g), ⟨by c_reload(old), Triv⟩)
+    }
+}
+"""
+
+
 def spellings():
     # Feed generated proposals back through Heather, including every
     # two-byte operator, an escaped character literal and trailing gaps.
@@ -1354,7 +1409,7 @@ def exercise(tmp):
                       "import examples::c::control::sequels;\n"
                       "import examples::c::control::universal;\n"
                       + "".join(f"import examples::c::writes::{name};\n"
-                              for name in ("client", "tests", "sequence", "touch", "projection"))
+                              for name in ("client", "tests", "sequence", "touch", "projection", "inferred"))
                       + "".join(f"import examples::c::tactic::{name};\n"
                               for name in ("compound", "callbacks", "tests", "batches", "objects", "fields", "entries",
                                            "bytes", "containers", "widen", "returns", "frames", "outputs", "pointers"))
@@ -1535,7 +1590,15 @@ def exercise(tmp):
     for msg, hint in zip(errors, hints, strict=True):
         if hint not in msg:
             raise ValueError(msg)
-    count = sum(map(len, (scans, handlers, entries, schedule, interact, iterate, then, safe, protocol, cycles, short, steps,
+    changes = re.findall(r"theorem (\w+)[(:]", ASSIGNMENTS)
+    errors = refuses(tmp / "bad_assignments.hthr", ASSIGNMENTS, changes, marker="c_compiled")
+    hints = (["do not match the token list"] + ["expected a nonempty block"] * 2
+             + ["ill-typed or their fields are ambiguous"] * 2
+             + ["do not resolve to the claimed instructions"] * 2 + ["there is no instance"])
+    for msg, hint in zip(errors, hints, strict=True):
+        if hint not in msg:
+            raise ValueError(msg)
+    count = sum(map(len, (scans, handlers, changes, entries, schedule, interact, iterate, then, safe, protocol, cycles, short, steps,
                           start, bounds, enclosing, adjacent, blocks, keep, outputs, activation, depth, projection, across,
                           assignments, traces, spans, regions,
                           restored, updates, names, more, answers, fields)))

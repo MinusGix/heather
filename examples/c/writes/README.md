@@ -80,6 +80,44 @@ checked all 505 entries with 40 million fuel in the reference kernel
 measurements. The [end-to-end check](../threadpool/README.md#check-the-two-symbols-in-every-returning-executable)
 also includes the linked code and the application result.
 
+## Check the four writes many times
+
+The [short client](client.hthr), [explicit plan](reuse.hthr) and
+[inferred plan](inferred.hthr) prove the **same heap equation** over
+the same source and premises. The first needs no hints. To reuse the
+work, put the split of the input and the statement forms in a separate
+module. Each form records the selector, any parentheses and what
+follows the field. For instance, `p->active.count++;` goes through
+
+```hthr
+Phrase::Line::mk(Phrase::Target::mk(b"p", false, b"active", [b"count"]), Phrase::Value::update(true))
+```
+
+In the first pass, `c_scan` checks the token list, yielding `scanned`.
+Then choose one of two proof goals.
+
+| Goal | Proof | Use |
+| --- | --- | --- |
+| `scope.read(src) = Some(plan)` | `by c_assignments(lines, scanned)` | Check the exact order, types, offsets and values of a proposed plan. |
+| `scope.read(src) = Some(scope.lower(lines))` | `by c_resolve(scanned)` | Let the field table choose those instructions. The tactic still proves successful resolution. |
+
+Name this second theorem `checked`. The effect proof becomes
+
+```hthr
+by c_compiled(checked, by c_writes(g), ⟨by c_reload(old), Triv⟩)
+```
+
+Changes to the heap argument, permissions or postcondition can reuse
+`checked`. Changing the field table calls for a new resolution proof.
+Changing the source bytes also requires a new scan. [The block proof](program.hthr)
+requires at least one statement and checks end of input. It uses the
+same [grammar](syntax.hthr) as `c_init`. Missing fields, an ambiguous
+base and a callback assigned to a counter fail before any heap proof.
+
+[The application](../threadpool/user.hthr) uses this split for a
+single null store whose plan also participates in the comparison
+with a complete [C callback](../threadpool/application.hthr).
+
 ## How much follows from that proof?
 
 | Result | Read the proof | What still needs checking |

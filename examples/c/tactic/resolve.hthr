@@ -1,0 +1,38 @@
+// Let the field table choose the instructions. Success of the
+// resolution is always checked, even for an empty output list.
+export import self::assignments;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+import std::tactic::ground;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Source::Init::Scope<A, P>(c: Scope<A, P>) {
+    fn lower(lines: List<Phrase::Line>) → List<Instruction<A, P>> {
+        c.compile(Phrase::statements(lines)).unwrap_or([])
+    }
+
+    theorem resolved(
+        lines: List<Phrase::Line>,
+        yes: c.compile(Phrase::statements(lines)).is_some() = true,
+    ): c.compile(Phrase::statements(lines)) = Some(c.lower(lines)) {
+        rw(lower);
+        match h: c.compile(Phrase::statements(lines)) {
+            Some(_) => Refl(),
+            None => by ground(yes),
+        }
+    }
+}
+
+theorem c_resolve<A, P>(
+    { c: C::Source::Init::Scope<A, P> }, { src: C::Source::Text }, { tokens: List<C::Source::Text> },
+    { lines: List<C::Source::Init::Phrase::Line> },
+    scan: C::Source::ByteText::stream.whole(src) = Ok(tokens),
+    same: OrSay(C::Source::Init::Phrase::text(lines) = tokens, "the statements do not match the token list") := by compute,
+    yes: OrSay(C::Source::Init::Phrase::valid(lines) = true, "expected a nonempty block with valid names") := by compute,
+    plan: OrSay(c.compile(C::Source::Init::Phrase::statements(lines)).is_some() = true,
+        "the assignments are ill-typed or their fields are ambiguous") := by compute,
+): c.read(src) = Some(c.lower(lines)) {
+    C::Source::Init::Phrase::compiled(lines, scan, same, yes, c.resolved(lines, plan))
+}

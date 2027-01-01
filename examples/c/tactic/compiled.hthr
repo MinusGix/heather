@@ -1,0 +1,17 @@
+// Keep parser reduction and instance search apart. A single theorem
+// about text can be used with different bindings, regions and heaps.
+export import self::init;
+import std::core::option;
+import std::data::list::list;
+
+theorem c_compiled<A, P>(
+    { s: C::Store::Space }, { m: C::Store::Pointers::Heap }, { e: C::Source::Init::Env<A, P> },
+    { c: C::Source::Init::Scope<A, P> }, { text: C::Source::Text }, { ys: List<C::Store::Writes::Put> },
+    { code: List<C::Source::Init::Instruction<A, P>> },
+    parsed: c.read(text) = Some(code),
+    inst plan: C::Store::Writes::Plan(m, e.actions(code), ys),
+    live: C::Store::Writes::Grants(s, ys),
+    reads: plan.reads,
+): e.eval(s, m, c, text) = Some(C::Store::Writes::apply(m, ys)) {
+    e.effect(parsed, plan.proof(s, live, reads))
+}

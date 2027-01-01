@@ -1,0 +1,45 @@
+// The supplied lines describe how to split the token proof. Run
+// the ordinary resolver on the statements it yields.
+export import self::lines;
+import std::core::bool;
+import std::core::result;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace C::Source::Init::Phrase {
+    theorem eof: statement.attempt().Refuses([]) {
+        have stop: grouped(name(standard)).Refuses([]) :=
+            Parser::bind_refuses(Parser::bind_refuses(Parser::exact_refuses(λ h => impossible_ft(h))));
+        have no: selector.Refuses([]) :=
+            Parser::bind_refuses(Parser::bind_refuses(Parser::or_refuses(stop, Parser::one_refuses(λ h => impossible_ft(h)))));
+        Parser::retry(Parser::misses(Parser::bind_refuses(no)))
+    }
+
+    fn valid(xs: List<Line>) → Bool {
+        match xs {
+            [] => false,
+            [l, ..ls] => [l, ..ls].all(Line::valid),
+        }
+    }
+
+    theorem program(xs: List<Line>, yes: valid(xs)): block.whole(text(xs)) = Ok(statements(xs)) {
+        match xs {
+            [] => impossible_ft(yes),
+            [l, ..ls] => Parser::whole_reads(lines(l, ls, yes, eof)),
+        }
+    }
+
+    theorem compiled<A, P>(
+        { c: Scope<A, P> }, { src: Text }, { tokens: List<Text> }, { code: List<Instruction<A, P>> }, xs: List<Line>,
+        scan: ByteText::stream.whole(src) = Ok(tokens),
+        same: text(xs) = tokens,
+        ok: valid(xs),
+        plan: c.compile(statements(xs)) = Some(code),
+    ): c.read(src) = Some(code) {
+        rw(-same) in scan;
+        have read := ByteText::parsed(scan, program(xs, ok));
+        rw(Scope::read, read, Option::bind_ret_l);
+        plan
+    }
+}

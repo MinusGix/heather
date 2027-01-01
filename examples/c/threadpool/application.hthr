@@ -14,19 +14,8 @@ namespace C::Source::Links::Queue::Callback::Demo {
             [Init::Member::mk([b"data"], 0, Init::Kind::pointer(b"void"))])
     }
 
-    fn clear → List<Init::Instruction<Unit, Unit>> {
-        [Init::Instruction::mk(Triv, 0, Init::Operand::null)]
-    }
-
     fn Accepted(win: Bool, text: Text) → Sort {
         handler(win).read(text) = Some(clear)
-    }
-
-    theorem block(win: Bool): scope(win).read(clear_data) = Some(clear) {
-        match win {
-            false => Refl(),
-            true => Refl(),
-        }
     }
 
     namespace Accepted(

@@ -1,0 +1,20 @@
+// Supply no hand-written instructions. Resolve the lines once.
+import self::reuse;
+import examples::c::tactic::resolve;
+import examples::c::tactic::compiled;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Init::Test {
+    theorem checked: scope.read(src) = Some(scope.lower(lines)) {
+        by c_resolve(scanned)
+    }
+
+    theorem inferred(
+        s: Store::Space, m: Store::Pointers::Heap, p: Store::Address, cb: Store::Pointer, n: u32,
+        g: Store::Region(s, p, 24, true),
+        old: Store::Pointers::Scalar(m, Store::offset(p, 4), 4, n),
+    ): env(p, cb).eval(s, m, scope, src) = Some(Store::Writes::apply(m, effects(p, cb, n))) {
+        by c_compiled(checked, by c_writes(g), ⟨by c_reload(old), Triv⟩)
+    }
+}

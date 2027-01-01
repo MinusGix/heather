@@ -1,0 +1,74 @@
+// Compose statements with their exact suffixes. The final token
+// can be a closing brace or the end of the input.
+export import self::values;
+import std::core::bool;
+import std::data::list::list;
+
+namespace C::Source::Init::Phrase {
+    struct Line {
+        target: Target,
+        value: Value,
+    }
+
+    namespace Line(l: Line) {
+        fn valid → Bool { l.target.valid() && l.value.valid() }
+
+        fn words → List<Text> { l.target.words() ++ (l.value.words() ++ [b";"]) }
+
+        fn code → Statement { Statement::mk(l.target.dst(), l.value.rhs()) }
+
+        theorem read({ more: List<Text> }, ok: l.valid()): statement.attempt().Reads(l.words(), l.code(), more) {
+            have ⟨lhs, rhs⟩ := Bool::and_true_split(ok);
+            Parser::attempt_reads(Parser::bind_reads(u := l.target.words(), v := l.value.words() ++ [b";"],
+                a := l.target.dst(), l.target.read(lhs, { rw(append_assoc); l.value.stop(_) }),
+                Parser::last_reads(a := l.value.rhs(), Parser::before_reads(u := l.value.words(), v := [b";"],
+                    l.value.read(rhs), Parser::exact_reads))))
+        }
+
+        theorem nonempty: ∃ x: Text, ∃ xs: List<Text>, l.words() = [x, ..xs] {
+            rw(words, Target::words, enclose);
+            match h: l.target.parens {
+                true => ⟨b"(", _, Refl()⟩,
+                false => ⟨l.target.arg, _, Refl()⟩,
+            }
+        }
+    }
+
+    fn text(lines: List<Line>) → List<Text> {
+        match lines {
+            [] => [],
+            [l, .._] with (rest) => l.words() ++ rest,
+        }
+    }
+
+    fn statements(lines: List<Line>) → List<Statement> { lines.map(Line::code) }
+
+    theorem rest(
+        lines: List<Line>, { more: List<Text> },
+        valid: lines.all(Line::valid), stop: statement.attempt().Refuses(more),
+    ): statement.attempt().many().Reads(text(lines), statements(lines), more) {
+        match lines {
+            [] => Parser::many_none(stop),
+            [l, ..ls] => {
+                have ⟨h, t⟩ := Bool::and_true_split(valid);
+                have ⟨x, xs, eq⟩ := l.nonempty;
+                have read := l.read(more := text(ls) ++ more, h);
+                rw(eq) in read;
+                have step := Parser::many_one(x := x, u := xs, v := text(ls), a := l.code(),
+                    others := statements(ls), read, rest(ls, t, stop));
+                rw(-eq) in step;
+                step
+            },
+        }
+    }
+
+    theorem lines(
+        l: Line, ls: List<Line>, { more: List<Text> },
+        valid: [l, ..ls].all(Line::valid),
+        stop: statement.attempt().Refuses(more),
+    ): block.Reads(text([l, ..ls]), statements([l, ..ls]), more) {
+        have ⟨h, t⟩ := Bool::and_true_split(valid);
+        Parser::some_reads(u := l.words(), v := text(ls), a := l.code(), others := statements(ls),
+            l.read(h), rest(ls, t, stop))
+    }
+}

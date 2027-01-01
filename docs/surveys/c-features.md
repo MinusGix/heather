@@ -290,6 +290,7 @@ tests. The proof column describes the separate universal or conditional claim.
 
 | What you want to do | Implementation | What to inspect |
 | --- | --- | --- |
+| Reuse a block for different heaps | [`c_resolve` and `c_compiled`](../../examples/c/writes/README.md#check-the-four-writes-many-times) | For the *same* four-write postcondition, standalone reference replay took 335.34 s by direct reduction and 4.05 s with inferred instructions. Arena replay took 46 and 72 ms respectively. Both include the C parser. |
 | Prove assignments from C text in one line | [`c_init`](../../examples/c/writes/client.hthr) · [proof rules](../../examples/c/tactic/README.md) | Read text once and use `c_trace` for larger clients. On a concrete parser test both kernels accepted 684 entries. Arena replay took 72 ms. Reference replay took 675 seconds with a raised reduction budget. |
 | Reuse a parsed library | [Clang proposal](../../examples/c/link_proposal.py) · [changed clients](../../examples/c/queue_schedules.py) | Check the proposal against Heather's reader once. Parse and prove each replacement against that value. [Measurement](c-libuv-queue.md#reuse-the-parsed-library). |
 | Change a postcondition interactively | [Check, reject and repair](../../examples/c/checked_edits.py) · [timings](c-libuv-return.md#what-repeated-proof-edits-cost) | 320 edits, 35.2 ms median after a 66.8 s median open. Rejected 200 errors. Every final export equaled a fresh replayed proof. Changing imports needs another session. |

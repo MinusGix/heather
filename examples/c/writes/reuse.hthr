@@ -1,0 +1,78 @@
+// The same source, precondition and postcondition as Test::init.
+// Reuse the lexical and grammar proofs for every heap.
+import self::client;
+import examples::c::tactic::assignments;
+import examples::c::tactic::compiled;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Init::Test {
+    fn pieces → List<Text × Text> {
+        [
+            (b"(", b""),
+            (b"p", b""),
+            (b")", b""),
+            (b"->", b""),
+            (b"status", b""),
+            (b"=", b""),
+            (b"(", b""),
+            (b"BUSY", b""),
+            (b")", b""),
+            (b";", b" "),
+            (b"p", b""),
+            (b"->", b""),
+            (b"active", b""),
+            (b".", b""),
+            (b"count", b""),
+            (b"++", b""),
+            (b";", b" "),
+            (b"p", b""),
+            (b"->", b""),
+            (b"notify", b""),
+            (b"=", b""),
+            (b"done", b""),
+            (b";", b" "),
+            (b"p", b""),
+            (b"->", b""),
+            (b"data", b""),
+            (b"=", b""),
+            (b"0", b""),
+            (b";", b""),
+        ]
+    }
+
+    fn tokens → List<Text> {
+        [b"(", b"p", b")", b"->", b"status", b"=", b"(", b"BUSY", b")", b";", b"p", b"->", b"active", b".", b"count", b"++", b";", b"p", b"->", b"notify", b"=", b"done", b";", b"p", b"->", b"data", b"=", b"0", b";"]
+    }
+
+    theorem scanned: ByteText::stream.whole(src) = Ok(tokens) {
+        by c_scan(pieces, b"")
+    }
+
+    fn lines → List<Phrase::Line> {
+        [Phrase::Line::mk(Phrase::Target::mk(b"p", true, b"status", []), Phrase::Value::set(b"BUSY", true)),
+            Phrase::Line::mk(Phrase::Target::mk(b"p", false, b"active", [b"count"]), Phrase::Value::update(true)),
+            Phrase::Line::mk(Phrase::Target::mk(b"p", false, b"notify", []), Phrase::Value::set(b"done", false)),
+            Phrase::Line::mk(Phrase::Target::mk(b"p", false, b"data", []), Phrase::Value::clear(false))]
+    }
+
+    fn plan → List<Instruction<Unit, Unit>> {
+        [Instruction::mk(Triv, 0, Operand::scalar(4, 7)),
+            Instruction::mk(Triv, 4, Operand::adjust(4, true)),
+            Instruction::mk(Triv, 8, Operand::pointer(Triv)),
+            Instruction::mk(Triv, 16, Operand::null)]
+    }
+
+    theorem parsed: scope.read(src) = Some(plan) {
+        by c_assignments(lines, scanned)
+    }
+
+    theorem reused(
+        s: Store::Space, m: Store::Pointers::Heap, p: Store::Address, cb: Store::Pointer, n: u32,
+        g: Store::Region(s, p, 24, true),
+        old: Store::Pointers::Scalar(m, Store::offset(p, 4), 4, n),
+    ): env(p, cb).eval(s, m, scope, src) = Some(Store::Writes::apply(m, effects(p, cb, n))) {
+        by c_compiled(parsed, by c_writes(g), ⟨by c_reload(old), Triv⟩)
+    }
+}
