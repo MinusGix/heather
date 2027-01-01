@@ -12,7 +12,9 @@ from k1 import ROOT, require, verify_replay
 from lift_libuv import digest, save
 import metrics_inputs
 import notify_inputs
-import notify_links
+from local_links import SIDES, report as local_report
+from notify_links import completion
+from owner_clients import load
 from owner import prove
 import queue_callback
 import queue_completions
@@ -45,7 +47,7 @@ def conclusion(name, build):
               f"        {m}::Before::loop, {m}::After::loop, Source::Metrics::Observed::{name}::input,\n"
               f"        {x}, Before::body, After::body")
     links = []
-    for side in notify_links.SIDES:
+    for side in SIDES:
         outer = f"Work::Observed::{name}::{side}::instance.route.body"
         links.append(f"""
     namespace {side} {{
@@ -74,7 +76,7 @@ def modules(pair, builds, jobs, metrics, handlers):
     name = pair["name"]
     key = queue_callback.key_for(pair, jobs)
     sources = queue_metrics.modules(pair, builds, jobs, metrics)
-    more = notify_links.modules(name, key, handlers[key], notify_links.select(pair))
+    more = completion.modules(name, key, handlers[key], completion.select(pair))
     require(sources.keys().isdisjoint(more), "ambiguous module")
     return dict(**sources, **more, frame=queue_metrics_clients.claims(name), combined=conclusion(name, key))
 
@@ -83,7 +85,7 @@ def controls(folder, name):
     """Both symbols can pass decode while disagreeing on the object or its layout."""
     parts = [IMPORTS, f"namespace C::Object::Notify::Observed::{name} {{"]
     names = []
-    for side in notify_links.SIDES:
+    for side in SIDES:
         outer = f"Work::Observed::{name}::{side}::body"
         other = "After" if side == "Before" else "Before"
         for k, claim in [
@@ -115,13 +117,13 @@ def runtime(folder, clients, pair, rows):
     directory = folder / platform / host
     samples = data["hosts"][platform + "_" + host]["links"]
     results = {}
-    for side, v in notify_links.SIDES.items():
+    for side, v in SIDES.items():
         name = compiler + "-" + v
         sample = samples[name]
         image = directory / (name + (".exe" if platform == "windows" else ""))
         mapping = directory / (name + ".map")
         pool = Path(pair["programs"][v]["pool"]["file"])
-        row = notify_links.load(pool, "uv__queue_done", image, mapping)
+        row = load(pool, "uv__queue_done", image, mapping)
         site = sample["sites"]["uv__queue_done"]
         require(sample["pool"] == row["object_sha256"] == rows[side]["object_sha256"]
                 and sample["image"] == row["linked"]["sha256"]
@@ -135,8 +137,8 @@ def runtime(folder, clients, pair, rows):
 
 
 def report(pair, executions, clients):
-    rows = notify_links.select(pair)
-    return dict(work=queue_metrics.report(pair), handler=notify_links.report(rows),
+    rows = completion.select(pair)
+    return dict(work=queue_metrics.report(pair), handler=local_report(rows),
                 runtime=runtime(executions, clients, pair, rows))
 
 
