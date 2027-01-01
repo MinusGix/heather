@@ -97,7 +97,6 @@ impl Arena {
         }
         let args: Vec<_> = (0..a).map(|_| row::<1>(&mut bytes)[0]).collect();
         db.nodes.reserve_exact(n as usize);
-        db.hashes.reserve_exact(n as usize);
         for i in 0..n {
             let [t, loose] = row(&mut bytes);
             let tag = *Tag::ALL.get(t as usize)?;

@@ -1140,9 +1140,11 @@ impl Lifter {
 
         let norm_ty = self.norm_for_key(module, db, lifted_ty);
         let norm_body = self.norm_for_key(module, db, lifted_body);
-        let h_ty = db.structural_hash(norm_ty).unwrap_or(0);
-        let h_body = db.structural_hash(norm_body).unwrap_or(0);
-        let cache_key = (h_ty, h_body);
+        let cache_key = if db.is_interned() {
+            (norm_ty.index() as u64, norm_body.index() as u64)
+        } else {
+            (db.structural_hash(norm_ty).unwrap_or(0), db.structural_hash(norm_body).unwrap_or(0))
+        };
 
         // In reuse-only mode at a non-irrelevant site, only reuse theorems that
         // were actually lifted or reused at a non-irrelevant site during creation

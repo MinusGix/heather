@@ -563,7 +563,43 @@ Cross-referencing the full-library phase profile with all 63 narrow-part benchma
 
 ---
 
-## 9. Guardrails for Future Performance Work
+## 9. Phase 5 Results (`#3`, `#1`, `#2`, `#8` on `perf/near-gas-and-vm`)
+
+Executed in the approved order `#3 -> #1 -> #2 -> #8` against the `9ced6fcd` (`master`) baseline, keeping `crates/k1` untouched and verifying soundness at every milestone.
+
+### 9.1 Full-Library Cold & Warm Progression (`scripts/test --library`, 1,872 files / 59,602 decls + 70 tests)
+
+| Milestone | Commit | Cold Wall | Worker CPU | Audit CPU (non-wait) | Warm (median) | Cache Files | Key Delta |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Baseline (`master`, 1,863 files) | `9ced6fcd` | 100.31 s | 390.85 s | 393.53 s | 598.8 ms | 4,025 (374 MB) | Starting point |
+| `#3` NEAR-GAS cliffs + `#1` Bytecode VM | `60ac3515`, `a8b6ec3e`, `5e93809f`, `83b03d9c` | 94.67 s | 367.97 s | — | 523.0 ms | 4,025 | `kernel:declarations` **97.52 -> 86.08 s**, `elaborate` **95.59 -> 82.85 s**, `kernel/closed bitvec loop` **58.0 -> 22.6 ms (2.57×)** |
+| `#2` Wave A1+A2: Packed receipts + 2-tier packed segment store (`heather gc`) | `23744396`, `9d118338` | 90.55 s | 350.84 s | — | 414.0 ms | **28** (367 MB) | **143× fewer cache files**, warm **-31%**, `write/read receipts` **0.76 -> 0.42 s** |
+| `#2` Wave B1+B2: Lazy catalog/trie, flat `InternTable`, `O(1)` `Prefix::occupied`, `CanonNode`, shared `CachedCalling` | `fa78392b`, `4a18fa06` | 91.12 s | 353.00 s | — | 405.5 ms | 28 | `index imports` **3.36 -> 2.12 s**, `export` **6.97 -> 6.11 s**, `Arena::copy` **15.0 -> 9.1 µs**, `checkpoint+rewind` **477 -> 266 ns** |
+| `#8` (`#8a`+`#8b`+`#8c`): Native `Local` tactics, arena-generic `k1-omega`, zero-`k1::Expr` `QuestionPool` `ask.rs` | `d6d3475c`, `947ed8c2`, `4c010ffd` | **87.51 s** | **339.42 s** (`338.95 s` mods) | **341.07 s** | **407.8 ms** (398.2 ms best) | **28** (367 MB) | **`-51.4 s` (`-13.2%`) worker CPU & `-12.80 s` (`-12.8%`) wall vs `master`** despite `+9` files / `+468` decls; `tactic:omega` **28.65 -> 16.70 s (`-41.7%`)**, `tactic:ground` **31.29 -> 26.58 s (`-15.1%`)**, `kernel:questions` **18.27 -> 16.22 s (`-11.2%`)**, `tactic:rule` **3.23 -> 2.62 s (`-18.9%`)** |
+
+### 9.2 Key Phase, Declaration, and Microbenchmark Wins (`9ced6fcd` -> `4c010ffd`)
+
+- **Silent elab fuel-burn cliffs (`>= 2M` steps)**: **79 decls (33.25 s) -> 65 decls (23.48 s)** (`-9.77 s` / `-29.4%`); decls `>= 1,000 ms` **11 -> 7 (11.46 s)**; `native::optimize::standard` **16.3 s -> 8.60 s (1.90×)** (`other` drop cost **538 -> 90–100 ms**, 5.4×); `Elf::Raw::eq_bytes_take8_at` (`native::elf::sound_deep`) **731.9 -> 229.0 ms (3.20×)** (`tactic:omega` `687.3 -> 187.7 ms`, `tactic:import` `61.0 -> 0.0 ms`, `omega:domains` `59.4 -> 8.0 ms`).
+- **63-benchmark breadth scoreboard (`heather-k1-bench --suite micro,scale,projects --table --limit 250`)**:
+  - `kernel/closed bitvec loop` (`n=16384`): **58.0 ms (`3.5 µs/n`, `95 steps/n`) -> 22.6 ms (`1.4 µs/n`, `30 steps/n`) — 2.57× faster**
+  - `micro/k1-omega shared DAG` (`n=64`): **1.6 ms (`25.48 µs/u`) -> 693.0 µs (`10.83 µs/u`, slope `0.99`) — 2.35× faster**
+  - `tactics/rw flat chain` (`n=64`): **11.1 ms (`173.9 µs/n`, `SUPERLIN`) -> 5.0 ms (`78.2 µs/n`, `OK`) — 2.22× faster**
+  - `tactics/simp rules` (`n=64`): **9.9 ms (`154.1 µs/n`, `QUAD`) -> 3.7 ms (`58.3 µs/n`, `SUPERLIN`) — 2.68× faster**
+  - `omega/distinct bitvec atoms` (`n=12`): **15.6 ms -> 10.6 ms (`-32%`)**; `tactics/omega div+mod` (`n=16`): **35.4 ms -> 25.2 ms (`-29%`)**
+  - `micro/k1-arena checked export+import` (`n=1600`): **433.2 -> 292.2 µs (1.48×)**; `Arena::copy`: **15.0 -> 9.1 µs (1.65×)**; `checkpoint+rewind`: **477 -> 266 ns (1.79×)**; `fact transfer`: **721.0 -> 548.1 µs (1.32×)**; `def_eq delta chain`: **110.7 -> 73.7 µs (1.50×)**
+  - `proj/chain` root edit: **85.1 -> 60.9 ms (`-28%`, `wrt%` `31.7% -> 21.3%`)**; `proj/fan-out-unchanged` `wrt%`: **43.7% -> 23.0%**; `proj/fan-in` `wrt%`: **41.6% -> 25.6%**.
+
+### 9.3 Remaining Highest-Value Targets (Post-Phase 5 Audit of `341.07 s` CPU)
+
+1. **`kernel:declarations` (`85.66 s` / 25.1%)**: 710 kernel-dominated decls = `52.69 s` (`Native::bytes_sum` 1.90 s / 50M steps, `compare_recipe_right` 1.70 s / 47M steps, `from_start_is` 1.32 s, `turned_compare` 1.31 s). Next wins: open-term / under-binder VM compilation, `bv_decide` certificate compaction (`bv_decide carries` 226 ms / 4.7 KB/bit), and specializing `compare`/`bytes_sum` hot loops.
+2. **Core `elaborate` (`79.92 s` / 23.4%) + `elab:lift` (`9.05 s`)**: 65 remaining `[NEAR-GAS!]` decls (`23.48 s`, led by `Native::product64` 17.9M / 1.09 s, `begins_system_below` 16.9M, `Aes::cipher_by` 11.5M) plus `elab/decreases wf recursion` (`302.7 ms`, `QUAD`) and `elab/while loop state` (`38.8 ms`).
+3. **`tactic:ground` (`26.58 s` / 7.8%)**: #1 slowest declaration in the entire repo is `Native::Owning::Outline::step_right` (**2.25 s**, `kern 4.3 ms`, `2.1 µs/step` non-step Rust loop); `x86::Proofs::Encode::Sound` (`2.81 s`) and `Complete` (`2.07 s`).
+4. **Cross-module shared `World` (`kernel:imports` `19.04 s` + `write cache` `15.38 s` + `load imports` `13.70 s` + `plan imports` `6.63 s` = `54.75 s` / 16.1%)**: true shared read-only `World` (`GlobalId(ModId, LocalId)`) to eliminate the remaining 2.74M per-module declaration imports and warm `read files` floor (`407.8 ms`).
+5. **`tactic:omega` (`16.70 s` / 4.9%) & `kernel:questions` (`16.22 s` / 4.8%)**: `tactics/omega div+mod` (`CLIFF` at `n=32`) and `micro/k1-omega linear chain` (`CLIFF` at `n=64`) Farkas compaction, plus `native::optimize::standard`'s `tactic:rule` + `kernel:questions` loop (`3.37 s` questions + `2.62 s` rule).
+
+---
+
+## 10. Guardrails for Future Performance Work
 
 1. **Always benchmark before and after** using the ~12-second breadth scoreboard and profile audit:
    ```sh

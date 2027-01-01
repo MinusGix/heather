@@ -66,7 +66,7 @@ use heather_k1_tactics::{KernelEnv, live::{Host, TacRunner}};
 
 impl Module {
     fn check_assumptions(&self, proof: &Expr) -> Result<()> {
-        let batch = &self.derivations.pending;
+        let batch = self.derivations.sorted();
         let state = self.tactics.as_ref().unwrap();
         let mut deps = state.assumptions.borrow_mut();
         let new = &batch[deps.blocks()..];

@@ -1672,6 +1672,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let number = number && !literal;
         let sum = self.alternatives(goal)?;
         if !sum.is_empty() && let Some(proof) = self.obvious(&s, goal)? { return Ok(Some(proof)) }
+        if !number && let Some(proof) = self.contradicted_bounds(&s)? { return Ok(Some(proof)) }
         if let Some(wait) = self.nearly(&s)? { return self.split(s, wait) }
         let wait = self.waits(&s)?;
         if let Some(wait) = wait && !wait.rank.0 { return self.split(s, wait) }

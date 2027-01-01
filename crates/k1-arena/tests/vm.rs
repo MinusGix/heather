@@ -1,0 +1,1102 @@
+#![forbid(unsafe_code)]
+//! Parity, soundness, and regression tests for the `k1-arena` bytecode VM.
+mod build;
+use build::*;
+use k1::{CtorDecl, Decl, Env, Expr, FieldDecl, IndBlock, IndDecl, LevelExpr as L, Node::*};
+use k1_arena::Arena;
+
+fn elim_nat(m: Expr, b: Expr, s: Expr, n: Expr) -> Expr { ElimNat(m, b, s, n).expr() }
+fn add_expr(a: Expr, b: Expr) -> Expr { elim_nat(lam(nat(), nat()), b, lam(nat(), lam(nat(), succ(v(0)))), a) }
+fn id_eq(ty: Expr, a: Expr, b: Expr) -> Expr { Id(ty, a, b).expr() }
+fn refl(ty: Expr, a: Expr) -> Expr { Refl(ty, a).expr() }
+
+/// Run declarations on both `k1::Env` and `k1_arena::Arena` (with `doubts` enabled)
+/// and assert that `Arena::doubts` exercised the VM (`vm_checks > 0`) with zero disagreements.
+#[track_caller]
+fn check_parity_with_doubts(decls: &[Decl], expect_vm: bool) -> Arena {
+    let mut small = Env::default();
+    let mut db = Arena::new(true);
+    db.doubts = Some(Default::default());
+    for (i, d) in decls.iter().enumerate() {
+        assert_eq!(small.add(d, GAS).err(), None, "small kernel rejected decl {i}");
+        assert_eq!(insert(&mut db, d, GAS).err(), None, "arena kernel rejected decl {i}");
+    }
+    if expect_vm {
+        let d = db.doubts.as_ref().unwrap();
+        assert!(d.vm_checks > 0, "expected VM to run and be rechecked under doubts, got vm_checks=0");
+    }
+    db
+}
+
+/// Standard `add`, `mul`, `pow`, `sub` (paired countdown), `NatBig`, and `CallDef` fast path.
+#[test]
+fn vm_nat_arithmetic_and_paired_countdown_parity() {
+    let add_def = def(pi(nat(), pi(nat(), nat())), lam(nat(), lam(nat(), add_expr(v(1), v(0)))));
+    let mul_def = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(nat(), lam(nat(), elim_nat(lam(nat(), nat()), lit(0), lam(nat(), lam(nat(), con(0).apps([v(2), v(0)]))), v(1)))),
+    );
+    let pow_def = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(nat(), lam(nat(), elim_nat(lam(nat(), nat()), lit(1), lam(nat(), lam(nat(), con(1).apps([v(3), v(0)]))), v(0)))),
+    );
+    // Subtraction via paired countdown (`PairedStep`):
+    let sub_step = lam(nat(), lam(pi(nat(), nat()), lam(nat(), elim_nat(
+        lam(nat(), nat()),
+        succ(v(2)),
+        lam(nat(), lam(nat(), v(3).app(v(1)))),
+        v(0),
+    ))));
+    let sub_def = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(nat(), lam(nat(), elim_nat(lam(nat(), pi(nat(), nat())), lam(nat(), lit(0)), sub_step, v(1)).app(v(0)))),
+    );
+    // Repeated `add_step` (non-FastOp wrapper multiplying by 7 plus 3).
+    let mul7_def = def(
+        pi(nat(), nat()),
+        lam(nat(), elim_nat(lam(nat(), nat()), lit(3), lam(nat(), lam(nat(), con(0).apps([lit(7), v(0)]))), v(0))),
+    );
+    // Small-kernel-friendly closed check: (mul7 20) + (pow 3 5) - (mul 11 7) = 143 + 243 - 77 = 309.
+    let lhs = con(3).apps([
+        con(0).apps([con(4).app(lit(20)), con(2).apps([lit(3), lit(5)])]),
+        con(1).apps([lit(11), lit(7)]),
+    ]);
+    let eq_thm = theorem(id_eq(nat(), lhs, lit(309)), refl(nat(), lit(309)));
+    let mut db = check_parity_with_doubts(&[add_def, mul_def, pow_def, sub_def, mul7_def, eq_thm], true);
+    assert!(db.shortcut(1), "mul should be recognized");
+    assert!(db.shortcut(2), "pow should be recognized");
+
+    // Larger fast-kernel closed check (still verified against NbE via `doubts`):
+    // (mul7 100) + (pow 3 12) - (mul 17 23) = 703 + 531441 - 391 = 531753.
+    let big_fast = con(3).apps([
+        con(0).apps([con(4).app(lit(100)), con(2).apps([lit(3), lit(12)])]),
+        con(1).apps([lit(17), lit(23)]),
+    ]);
+    assert_eq!(same(&mut db, &big_fast, &lit(531753)), Ok(true));
+
+    // Large Nat (> 2^64, `TAG_NAT_BIG`): 2^70 + 2^70 - 2^70 = 2^70.
+    let big_lhs = con(3).apps([
+        con(0).apps([con(2).apps([lit(2), lit(70)]), con(2).apps([lit(2), lit(70)])]),
+        con(2).apps([lit(2), lit(70)]),
+    ]);
+    let big_rhs = con(2).apps([lit(2), lit(70)]);
+    assert_eq!(same(&mut db, &big_lhs, &big_rhs), Ok(true));
+    assert_eq!(same(&mut db, &big_lhs, &con(2).apps([lit(2), lit(69)])), Ok(false));
+}
+
+/// Regression for `fire_paired_second` when `n2 == 0 && m2 == 0 && rest_y.is_none()`
+/// leaves an unforced residual thunk `rest_x` (must force `rest_x`, never leave it unforced!).
+#[test]
+fn vm_paired_step_forces_residual_thunk() {
+    let sub_step = lam(nat(), lam(pi(nat(), nat()), lam(nat(), elim_nat(
+        lam(nat(), nat()),
+        succ(v(2)),
+        lam(nat(), lam(nat(), v(3).app(v(1)))),
+        v(0),
+    ))));
+    let sub_def = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(nat(), lam(nat(), elim_nat(lam(nat(), pi(nat(), nat())), lam(nat(), lit(0)), sub_step, v(1)).app(v(0)))),
+    );
+    let id_nat = def(
+        pi(nat(), nat()),
+        lam(nat(), elim_nat(lam(nat(), nat()), lit(0), lam(nat(), lam(nat(), succ(v(1)))), v(0))),
+    );
+    let expr = con(0).apps([succ(con(1).app(lit(5))), lit(1)]);
+    let ok_thm = theorem(id_eq(nat(), expr.clone(), lit(5)), refl(nat(), lit(5)));
+    let mut db = check_parity_with_doubts(&[sub_def, id_nat, ok_thm], true);
+    assert_eq!(same(&mut db, &expr, &lit(5)), Ok(true));
+    assert_eq!(same(&mut db, &expr, &lit(4)), Ok(false));
+    let expr0 = con(0).apps([succ(con(1).app(lit(0))), lit(1)]);
+    assert_eq!(same(&mut db, &expr0, &lit(0)), Ok(true));
+}
+
+/// `BranchRec` (non-recursive inductive), stuck `BranchRec` with extra args,
+/// universe-polymorphic nullary constructors, and `StructProj` with extra args.
+#[test]
+fn vm_branch_rec_struct_proj_and_poly_ctors() {
+    // 0..=3: `PairBox` eta struct with 2 Nat fields: type=0, ctor=1, proj0=2, proj1=3.
+    let pair_box = block(true, vec![], vec![(vec![FieldDecl::Plain(nat()), FieldDecl::Plain(nat())], vec![])]);
+    // 4..=8: `Choice` non-recursive inductive: c0 (0 fields), c1 (2 Nat fields), c2 (1 Nat->Nat field).
+    // type=4, c0=5, c1=6, c2=7, rec=8.
+    let choice = block(
+        false,
+        vec![],
+        vec![
+            (vec![], vec![]),
+            (vec![FieldDecl::Plain(nat()), FieldDecl::Plain(nat())], vec![]),
+            (vec![FieldDecl::Plain(pi(nat(), nat()))], vec![]),
+        ],
+    );
+    // 9: `eval_choice : Choice -> Nat -> Nat` returning a function so `BranchRec` has extra args.
+    let eval_choice = def(
+        pi(con(4), pi(nat(), nat())),
+        lam(
+            con(4),
+            lam(
+                nat(),
+                Const(8, vec![L::zero()]).expr().apps([
+                    lam(con(4), pi(nat(), nat())),
+                    lam(nat(), v(0)),
+                    lam(nat(), lam(nat(), lam(nat(), add_expr(v(2), add_expr(v(1), v(0)))))),
+                    lam(pi(nat(), nat()), lam(nat(), v(1).app(succ(v(0))))),
+                    v(1),
+                    v(0),
+                ]),
+            ),
+        ),
+    );
+    // 10: `proj_sum : PairBox -> Nat` exercising `StructProj` (and verifying distinct fields 0 vs 1).
+    let proj_sum = def(
+        pi(con(0), nat()),
+        lam(con(0), add_expr(con(2).app(v(0)), add_expr(con(3).app(v(0)), con(3).app(v(0))))),
+    );
+    // 11..=14: universe-polymorphic `Opt.{u} (A : Sort u)` with `none` (nullary poly ctor) and `some (x : A)`.
+    // type=11, none=12, some=13, rec=14.
+    let opt = Decl::IndBlock(IndBlock {
+        eta: false,
+        univ_params: 1,
+        params: vec![Sort(L::param(0)).expr()],
+        members: vec![IndDecl {
+            indices: vec![],
+            sort: L::param(0),
+            ctors: vec![
+                CtorDecl { fields: vec![], result_indices: vec![] },
+                CtorDecl { fields: vec![FieldDecl::Plain(v(0))], result_indices: vec![] },
+            ],
+        }],
+    });
+    // 15: `unwrap_or.{u} : (A : Sort u) -> A -> Opt.{u} A -> A`
+    let unwrap_or = Decl::Def {
+        univ_params: 1,
+        ty: pi(Sort(L::param(0)).expr(), pi(v(0), pi(Const(11, vec![L::param(0)]).expr().app(v(1)), v(2)))),
+        body: lam(
+            Sort(L::param(0)).expr(),
+            lam(
+                v(0),
+                lam(
+                    Const(11, vec![L::param(0)]).expr().app(v(1)),
+                    Const(14, vec![L::param(0), L::param(0)]).expr().apps([
+                        v(2),
+                        lam(Const(11, vec![L::param(0)]).expr().app(v(2)), v(3)),
+                        v(1),
+                        lam(v(2), v(0)),
+                        v(0),
+                    ]),
+                ),
+            ),
+        ),
+        reducible: true,
+    };
+    // 16: opaque `secret_choice : Choice` (tests stuck `BranchRec` with extra arg).
+    let secret_choice = theorem(con(4), con(5));
+    // 17..=19: `BoxFn` eta struct holding `(Nat -> Nat)` (type=17, ctor=18, proj0=19).
+    let box_fn = block(true, vec![], vec![(vec![FieldDecl::Plain(pi(nat(), nat()))], vec![])]);
+    // 20: opaque `secret_box : BoxFn`
+    let secret_box = theorem(con(17), con(18).app(lam(nat(), v(0))));
+
+    let t_c0 = theorem(id_eq(nat(), con(9).apps([con(5), lit(10)]), lit(10)), refl(nat(), lit(10)));
+    let t_c1 = theorem(id_eq(nat(), con(9).apps([con(6).apps([lit(3), lit(4)]), lit(10)]), lit(17)), refl(nat(), lit(17)));
+    let t_c2 = theorem(
+        id_eq(nat(), con(9).apps([con(7).app(lam(nat(), add_expr(v(0), lit(20)))), lit(10)]), lit(31)),
+        refl(nat(), lit(31)),
+    );
+    let t_proj = theorem(id_eq(nat(), con(10).app(con(1).apps([lit(2), lit(5)])), lit(12)), refl(nat(), lit(12)));
+    let t_none = theorem(
+        id_eq(nat(), Const(15, vec![L::zero()]).expr().apps([nat(), lit(42), Const(12, vec![L::zero()]).expr().app(nat())]), lit(42)),
+        refl(nat(), lit(42)),
+    );
+    let t_some = theorem(
+        id_eq(nat(), Const(15, vec![L::zero()]).expr().apps([nat(), lit(42), Const(13, vec![L::zero()]).expr().apps([nat(), lit(99)])]), lit(99)),
+        refl(nat(), lit(99)),
+    );
+    let stuck_rec_10 = con(9).apps([con(16), lit(10)]);
+    let stuck_rec_11 = con(9).apps([con(16), lit(11)]);
+    let t_stuck_rec = theorem(id_eq(nat(), stuck_rec_10.clone(), stuck_rec_10.clone()), refl(nat(), stuck_rec_10.clone()));
+    let stuck_proj_7 = con(19).apps([con(20), lit(7)]);
+    let stuck_proj_8 = con(19).apps([con(20), lit(8)]);
+    let t_stuck_proj = theorem(id_eq(nat(), stuck_proj_7.clone(), stuck_proj_7.clone()), refl(nat(), stuck_proj_7.clone()));
+
+    let mut db = check_parity_with_doubts(
+        &[
+            pair_box, choice, eval_choice, proj_sum, opt, unwrap_or, secret_choice, box_fn, secret_box,
+            t_c0, t_c1, t_c2, t_proj, t_none, t_some, t_stuck_rec, t_stuck_proj,
+        ],
+        true,
+    );
+    // Negative checks catching mutant field/arm confusion and universe erasure.
+    assert_eq!(same(&mut db, &con(10).app(con(1).apps([lit(2), lit(5)])), &lit(6)), Ok(false));
+    assert_eq!(same(&mut db, &con(9).apps([con(6).apps([lit(3), lit(4)]), lit(10)]), &lit(10)), Ok(false));
+    assert_eq!(same(&mut db, &stuck_rec_10, &stuck_rec_11), Ok(false));
+    assert_eq!(same(&mut db, &stuck_proj_7, &stuck_proj_8), Ok(false));
+    // Universe-polymorphic `CallDef` fast-path check: `poly_sort.{u} (_ : Nat) := Sort(u)`,
+    // `call_poly.{u} (n : Nat) := poly_sort.{u} n`. Warm `u=0` first so `def_to_unit` is populated,
+    // then verify `call_poly.{1} 0 = Sort(1)` (would fail if `CallDef` dropped `ls`!).
+    let poly_sort = Decl::Def {
+        univ_params: 1,
+        ty: pi(nat(), Sort(L::param(0).succ().unwrap()).expr()),
+        body: lam(nat(), Sort(L::param(0)).expr()),
+        reducible: true,
+    };
+    let ps = insert(&mut db, &poly_sort, GAS).unwrap().start;
+    let call_poly = Decl::Def {
+        univ_params: 1,
+        ty: pi(nat(), Sort(L::param(0).succ().unwrap()).expr()),
+        body: lam(nat(), Const(ps, vec![L::param(0)]).expr().app(v(0))),
+        reducible: true,
+    };
+    let cp = insert(&mut db, &call_poly, GAS).unwrap().start;
+    assert_eq!(same(&mut db, &Const(cp, vec![L::zero()]).expr().app(lit(0)), &Sort(L::zero()).expr()), Ok(true));
+    assert_eq!(same(&mut db, &Const(cp, vec![L::constant(1)]).expr().app(lit(0)), &Sort(L::constant(1)).expr()), Ok(true));
+    assert_eq!(same(&mut db, &Const(cp, vec![L::zero()]).expr().app(lit(0)), &Const(cp, vec![L::constant(1)]).expr().app(lit(0))), Err(k1::Error::Mismatch));
+}
+
+/// Higher-order recursive inductive (`!tele.is_empty()`, like `Acc::rec` used by Heather loops).
+#[test]
+fn vm_higher_order_rec_acc_style() {
+    let tree = block(
+        false,
+        vec![],
+        vec![
+            (vec![FieldDecl::Plain(nat())], vec![]),
+            (vec![FieldDecl::Rec { member: 0, tele: vec![nat()], indices: vec![] }], vec![]),
+        ],
+    );
+    let sum_at = def(
+        pi(con(0), nat()),
+        lam(
+            con(0),
+            Const(3, vec![L::zero()]).expr().apps([
+                lam(con(0), nat()),
+                lam(nat(), v(0)),
+                lam(pi(nat(), con(0)), lam(pi(nat(), nat()), add_expr(v(0).app(lit(0)), v(0).app(lit(1))))),
+                v(0),
+            ]),
+        ),
+    );
+    let mk_tree = def(
+        pi(nat(), con(0)),
+        lam(
+            nat(),
+            elim_nat(
+                lam(nat(), con(0)),
+                con(1).app(lit(1)),
+                lam(nat(), lam(con(0), con(2).app(lam(nat(), v(1))))),
+                v(0),
+            ),
+        ),
+    );
+    let expr = con(4).app(con(5).app(lit(5)));
+    let thm = theorem(id_eq(nat(), expr.clone(), lit(32)), refl(nat(), lit(32)));
+    let mut db = check_parity_with_doubts(&[tree, sum_at, mk_tree, thm], true);
+    assert_eq!(same(&mut db, &expr, &lit(31)), Ok(false));
+}
+
+/// Laziness, head-strictness, DAG sharing, and opaque terms in non-demanded vs demanded positions.
+#[test]
+fn vm_laziness_opaque_and_sharing() {
+    let const_first = def(pi(nat(), pi(nat(), nat())), lam(nat(), lam(nat(), v(1))));
+    let const_second = def(pi(nat(), pi(nat(), nat())), lam(nat(), lam(nat(), v(0))));
+    // `expensive n` takes 2^n steps if forced (blows GAS at n=30).
+    let expensive = def(
+        pi(nat(), nat()),
+        lam(nat(), elim_nat(lam(nat(), nat()), lit(1), lam(nat(), lam(nat(), add_expr(v(0), v(0)))), v(0))),
+    );
+    let op_nat = theorem(nat(), lit(7));
+    // Discarded `expensive 1000` in lazy position MUST NOT blow fuel!
+    let t1 = theorem(id_eq(nat(), con(0).apps([lit(42), con(2).app(lit(1000))]), lit(42)), refl(nat(), lit(42)));
+    let t2 = theorem(id_eq(nat(), con(1).apps([con(2).app(lit(1000)), lit(99)]), lit(99)), refl(nat(), lit(99)));
+    let t3 = theorem(id_eq(nat(), con(0).apps([lit(13), con(3)]), lit(13)), refl(nat(), lit(13)));
+    // Small-kernel-friendly 10-step shared let chain = 2^10 = 1024.
+    let make_chain = |steps: usize| {
+        let mut c = v(0);
+        for _ in 0..steps {
+            c = lam(nat(), c).app(add_expr(v(0), v(0)));
+        }
+        lam(nat(), c).app(lit(1))
+    };
+    let t_dag10 = theorem(id_eq(nat(), make_chain(10), lit(1 << 10)), refl(nat(), lit(1 << 10)));
+
+    let mut db = check_parity_with_doubts(&[const_first, const_second, expensive, op_nat, t1, t2, t3, t_dag10], true);
+    // 20-step shared let chain = 2^20 = 1,048,576 on VM (exponential without sharing!).
+    assert_eq!(same(&mut db, &make_chain(20), &lit(1 << 20)), Ok(true));
+    assert_eq!(same(&mut db, &con(3), &lit(7)), Ok(false));
+    assert_eq!(same(&mut db, &con(0).apps([con(3), lit(1)]), &lit(7)), Ok(false));
+}
+
+/// Machine words (`BitVec`): inline (<=48), 64-bit (`TAG_WORD64`), >64-bit (`TAG_WORD_BIG`),
+/// width-0 short-circuit, `FastCall`, `WordOp::Zip` `gate_memo` across distinct gates, and `WholeWord` packing.
+#[test]
+fn vm_words_widths_and_gate_memo() {
+    let mut db = Arena::new(true);
+    db.doubts = Some(Default::default());
+    let halves = Halving::new(&mut db);
+    let bit = halves.bit;
+    let b0 = con(bit + 1);
+    let b1 = con(bit + 2);
+    let bit_rec = Const(bit + 3, vec![L::zero()]).expr();
+    let digit_id = insert(&mut db, &halves.digit(halves.make(lit(0), 0)), GAS).unwrap().start;
+    assert!(db.shortcut(digit_id));
+
+    let vec_decl = block(
+        false,
+        vec![nat()],
+        vec![
+            (vec![], vec![lit(0)]),
+            (
+                vec![
+                    FieldDecl::Plain(nat()),
+                    FieldDecl::Plain(con(bit)),
+                    FieldDecl::Rec { member: 0, tele: vec![], indices: vec![v(1)] },
+                ],
+                vec![succ(v(2))],
+            ),
+        ],
+    );
+    let vec_id = insert(&mut db, &vec_decl, GAS).unwrap().start;
+    let nil = con(vec_id + 1);
+    let cons = con(vec_id + 2);
+    let vec_rec = Const(vec_id + 3, vec![L::zero()]).expr();
+    let vec_ty = |n: Expr| con(vec_id).app(n);
+
+    // `of_nat (n x : Nat) : Vec n`
+    let half_d = con(halves.pair + 2).app(con(digit_id).app(v(0)));
+    let bit_d = con(halves.pair + 3).app(con(digit_id).app(v(0)));
+    let of_nat_body = lam(
+        nat(),
+        elim_nat(
+            lam(nat(), pi(nat(), vec_ty(v(1)))),
+            lam(nat(), nil.clone()),
+            lam(nat(), lam(pi(nat(), vec_ty(v(1))), lam(nat(), cons.apps([v(2), bit_d, v(1).app(half_d)])))),
+            v(0),
+        ),
+    );
+    let of_nat = insert(&mut db, &def(pi(nat(), pi(nat(), vec_ty(v(1)))), of_nat_body), GAS).unwrap().start;
+    assert!(db.word_shortcut(of_nat), "of_nat should get word shortcut");
+
+    // `to_nat (n : Nat) (w : Vec n) : Nat`
+    let bit_to_nat = |b: Expr| bit_rec.apps([lam(con(bit), nat()), lit(0), lit(1), b]);
+    let to_nat_body = lam(
+        nat(),
+        lam(
+            vec_ty(v(0)),
+            vec_rec.apps([
+                lam(nat(), lam(vec_ty(v(0)), nat())),
+                lit(0),
+                lam(nat(), lam(con(bit), lam(vec_ty(v(1)), lam(nat(), add_expr(bit_to_nat(v(2)), add_expr(v(0), v(0))))))),
+                v(1),
+                v(0),
+            ]),
+        ),
+    );
+    let to_nat = insert(&mut db, &def(pi(nat(), pi(vec_ty(v(0)), nat())), to_nat_body), GAS).unwrap().start;
+    assert!(db.word_shortcut(to_nat), "to_nat should get word shortcut");
+
+    let head = insert(
+        &mut db,
+        &def(
+            pi(nat(), pi(vec_ty(v(0)), con(bit))),
+            lam(
+                nat(),
+                lam(
+                    vec_ty(v(0)),
+                    vec_rec.apps([
+                        lam(nat(), lam(vec_ty(v(0)), con(bit))),
+                        b0.clone(),
+                        lam(nat(), lam(con(bit), lam(vec_ty(v(1)), lam(con(bit), v(2))))),
+                        v(1),
+                        v(0),
+                    ]),
+                ),
+            ),
+        ),
+        GAS,
+    ).unwrap().start;
+    let tail_ty = |m: Expr| vec_ty(elim_nat(lam(nat(), nat()), lit(0), lam(nat(), lam(nat(), v(1))), m));
+    let tail = insert(
+        &mut db,
+        &def(
+            pi(nat(), pi(vec_ty(v(0)), tail_ty(v(1)))),
+            lam(
+                nat(),
+                lam(
+                    vec_ty(v(0)),
+                    vec_rec.apps([
+                        lam(nat(), lam(vec_ty(v(0)), tail_ty(v(1)))),
+                        nil.clone(),
+                        lam(nat(), lam(con(bit), lam(vec_ty(v(1)), lam(tail_ty(v(2)), v(1))))),
+                        v(1),
+                        v(0),
+                    ]),
+                ),
+            ),
+        ),
+        GAS,
+    ).unwrap().start;
+    let gate_ty = pi(con(bit), pi(con(bit), con(bit)));
+    let zip_body = lam(
+        nat(),
+        lam(
+            gate_ty.clone(),
+            lam(
+                vec_ty(v(1)),
+                vec_rec.apps([
+                    lam(nat(), lam(vec_ty(v(0)), pi(vec_ty(v(1)), vec_ty(v(2))))),
+                    lam(vec_ty(lit(0)), nil.clone()),
+                    lam(
+                        nat(),
+                        lam(
+                            con(bit),
+                            lam(
+                                vec_ty(v(1)),
+                                lam(
+                                    pi(vec_ty(v(2)), vec_ty(v(3))),
+                                    lam(
+                                        vec_ty(succ(v(3))),
+                                        cons.apps([
+                                            v(4),
+                                            v(6).apps([v(3), con(head).apps([succ(v(4)), v(0)])]),
+                                            v(1).app(con(tail).apps([succ(v(4)), v(0)])),
+                                        ]),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                    v(2),
+                    v(0),
+                ]),
+            ),
+        ),
+    );
+    let zip = insert(
+        &mut db,
+        &def(pi(nat(), pi(gate_ty.clone(), pi(vec_ty(v(1)), pi(vec_ty(v(2)), vec_ty(v(3)))))), zip_body),
+        GAS,
+    ).unwrap().start;
+    assert!(db.word_shortcut(zip), "zip should get word shortcut");
+
+    // Two distinct gates: `xor` and `and` (tests `gate_memo` hit AND zero cross-gate aliasing!).
+    let bit_not = |x: Expr| bit_rec.apps([lam(con(bit), con(bit)), b1.clone(), b0.clone(), x]);
+    let bit_xor = insert(
+        &mut db,
+        &def(
+            gate_ty.clone(),
+            lam(con(bit), lam(con(bit), bit_rec.apps([lam(con(bit), con(bit)), v(0), bit_not(v(0)), v(1)]))),
+        ),
+        GAS,
+    ).unwrap().start;
+    let bit_and = insert(
+        &mut db,
+        &def(
+            gate_ty.clone(),
+            lam(con(bit), lam(con(bit), bit_rec.apps([lam(con(bit), con(bit)), b0.clone(), v(0), v(1)]))),
+        ),
+        GAS,
+    ).unwrap().start;
+
+    // `mix n x y = to_nat n (zip n xor (zip n and (of_nat n x) (of_nat n y)) (zip n xor (of_nat n x) (of_nat n y)))`
+    // Note: `(x & y) ^ (x ^ y) == x | y`. Also exercises `FastCall(Zip)` hitting `gate_memo` repeatedly!
+    let mix_body = lam(
+        nat(),
+        lam(
+            nat(),
+            lam(
+                nat(),
+                con(to_nat).apps([
+                    v(2),
+                    con(zip).apps([
+                        v(2),
+                        con(bit_xor),
+                        con(zip).apps([v(2), con(bit_and), con(of_nat).apps([v(2), v(1)]), con(of_nat).apps([v(2), v(0)])]),
+                        con(zip).apps([v(2), con(bit_xor), con(of_nat).apps([v(2), v(1)]), con(of_nat).apps([v(2), v(0)])]),
+                    ]),
+                ]),
+            ),
+        ),
+    );
+    let mix = insert(&mut db, &def(pi(nat(), pi(nat(), pi(nat(), nat()))), mix_body), GAS).unwrap().start;
+
+    // Strict sequencing helper (`seq_nat a b := ElimNat (λ _ => Nat) b (λ _ _ => b) a`)
+    // forces `a` completely inside the same `vm_eval_root` before entering `b`.
+    let seq_nat_id = insert(
+        &mut db,
+        &def(
+            pi(nat(), pi(nat(), nat())),
+            lam(nat(), lam(nat(), elim_nat(lam(nat(), nat()), v(0), lam(nat(), lam(nat(), v(2))), v(1)))),
+        ),
+        GAS,
+    ).unwrap().start;
+    let seq_nat = |a: Expr, b: Expr| con(seq_nat_id).apps([a, b]);
+    let bit_to_nat = |x: Expr| bit_rec.apps([lam(con(bit), nat()), lit(0), lit(1), x]);
+
+    // Test partial-case `gate_memo` fill directly on `VmOp::FastCall(Zip)`:
+    // first `zip` only sees `(0,0)`, then `wa` and `wb` are strictly forced to `TAG_WORD`
+    // in the same VM run BEFORE the second `zip` executes `VmOp::FastCall(Zip)`!
+    let xor_lam = lam(con(bit), lam(con(bit), bit_rec.apps([lam(con(bit), con(bit)), v(0), bit_not(v(0)), v(1)])));
+    let and_lam = lam(con(bit), lam(con(bit), bit_rec.apps([lam(con(bit), con(bit)), b0.clone(), v(0), v(1)])));
+    let xor2 = insert(
+        &mut db,
+        &def(
+            pi(vec_ty(lit(8)), pi(vec_ty(lit(8)), pi(vec_ty(lit(8)), nat()))),
+            lam(
+                vec_ty(lit(8)),
+                lam(
+                    vec_ty(lit(8)),
+                    lam(
+                        vec_ty(lit(8)),
+                        seq_nat(
+                            con(to_nat).apps([lit(8), con(zip).apps([lit(8), con(bit_xor), v(2), v(2)])]),
+                            seq_nat(
+                                con(to_nat).apps([lit(8), v(1)]),
+                                seq_nat(
+                                    con(to_nat).apps([lit(8), v(0)]),
+                                    con(to_nat).apps([lit(8), con(zip).apps([lit(8), con(bit_xor), v(1), v(0)])]),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        GAS,
+    ).unwrap().start;
+    let w8_0 = con(of_nat).apps([lit(8), lit(0)]);
+    let w8_a = con(of_nat).apps([lit(8), lit(0xa5)]);
+    let w8_b = con(of_nat).apps([lit(8), lit(0x3c)]);
+    assert_eq!(same(&mut db, &con(xor2).apps([w8_0.clone(), w8_a.clone(), w8_b.clone()]), &lit(0xa5 ^ 0x3c)), Ok(true));
+    assert_eq!(same(&mut db, &con(xor2).apps([w8_0, w8_a.clone(), w8_b.clone()]), &lit(0)), Ok(false));
+
+    // Inline closure gates (`TAG_CLOSURE` -> `GateKey::Closure`): force `g1` (`xor_lam`) and `g2`
+    // (`and_lam`) to `Done(TAG_CLOSURE)` before `zip` runs so both hit `GateKey::Closure`,
+    // proving two distinct closure gates never alias in `gate_memo`.
+    let closure_mix = insert(
+        &mut db,
+        &def(
+            pi(gate_ty.clone(), pi(gate_ty, pi(vec_ty(lit(8)), pi(vec_ty(lit(8)), nat())))),
+            lam(
+                pi(con(bit), pi(con(bit), con(bit))),
+                lam(
+                    pi(con(bit), pi(con(bit), con(bit))),
+                    lam(
+                        vec_ty(lit(8)),
+                        lam(
+                            vec_ty(lit(8)),
+                            seq_nat(
+                                con(to_nat).apps([lit(8), v(1)]),
+                                seq_nat(
+                                    con(to_nat).apps([lit(8), v(0)]),
+                                    seq_nat(
+                                        bit_to_nat(v(2).apps([b0.clone(), b0.clone()])),
+                                        seq_nat(
+                                            con(to_nat).apps([lit(8), con(zip).apps([lit(8), v(3), v(1), v(0)])]),
+                                            con(to_nat).apps([lit(8), con(zip).apps([lit(8), v(2), v(1), v(0)])]),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        GAS,
+    ).unwrap().start;
+    assert_eq!(same(&mut db, &con(closure_mix).apps([xor_lam.clone(), and_lam.clone(), w8_a.clone(), w8_b.clone()]), &lit(0xa5 & 0x3c)), Ok(true));
+    assert_eq!(same(&mut db, &con(closure_mix).apps([xor_lam, and_lam, w8_a, w8_b]), &lit(0xa5 ^ 0x3c)), Ok(false));
+
+    for (w, a, b) in [
+        (0u64, 0x1234u64, 0x5678u64),
+        (1, 1, 0),
+        (8, 0xa5, 0x3c),
+        (48, 0xdead_beef_cafe, 0x1234_5678_9abc),
+        (64, 0xf0e1_d2c3_b4a5_9687, 0x0123_4567_89ab_cdef),
+    ] {
+        let mask = if w == 0 { 0 } else if w == 64 { !0u64 } else { (1u64 << w) - 1 };
+        let expect = (a | b) & mask;
+        assert_eq!(same(&mut db, &con(mix).apps([lit(w), lit(a), lit(b)]), &lit(expect)), Ok(true), "width {w}");
+        if w > 0 {
+            assert_eq!(same(&mut db, &con(mix).apps([lit(w), lit(a), lit(b)]), &lit((a & b) & mask)), Ok(false), "gate alias width {w}");
+        }
+    }
+    // Width 70 (`TAG_WORD_BIG`): `(2^68 + 5) | (2^69 + 3) = 2^69 + 2^68 + 7`.
+    let big_pow = insert(
+        &mut db,
+        &def(
+            pi(nat(), nat()),
+            lam(nat(), elim_nat(lam(nat(), nat()), lit(1), lam(nat(), lam(nat(), add_expr(v(0), v(0)))), v(0))),
+        ),
+        GAS,
+    ).unwrap().start;
+    let a70 = add_expr(con(big_pow).app(lit(68)), lit(5));
+    let b70 = add_expr(con(big_pow).app(lit(69)), lit(3));
+    let expect70 = add_expr(con(big_pow).app(lit(69)), add_expr(con(big_pow).app(lit(68)), lit(7)));
+    assert_eq!(same(&mut db, &con(mix).apps([lit(70), a70, b70]), &expect70), Ok(true));
+
+    // Unpacked `cons`-chain word packing (`WholeWord`): `to_nat 2 (cons 1 1 (cons 0 1 nil)) = 3`.
+    let manual_w = cons.apps([lit(1), b1.clone(), cons.apps([lit(0), b1.clone(), nil.clone()])]);
+    assert_eq!(same(&mut db, &con(to_nat).apps([lit(2), manual_w]), &lit(3)), Ok(true));
+
+    // Opening packed word (`open_vm_word`): `head 8 (of_nat 8 5) = 1` and `head 8 (of_nat 8 4) = 0`.
+    assert_eq!(same(&mut db, &con(head).apps([lit(8), con(of_nat).apps([lit(8), lit(5)])]), &b1), Ok(true));
+    assert_eq!(same(&mut db, &con(head).apps([lit(8), con(of_nat).apps([lit(8), lit(4)])]), &b0), Ok(true));
+
+    assert!(db.doubts.as_ref().unwrap().vm_checks > 0);
+}
+
+/// `Arena::open`/`close` and `Arena::rollback_batch` must evict stale compiled VM code.
+#[test]
+fn vm_cache_eviction_on_open_close_and_rollback() {
+    let mut db = Arena::new(true);
+    db.doubts = Some(Default::default());
+    let f = insert(&mut db, &def(nat(), lit(10)), GAS).unwrap().start;
+    assert_eq!(same(&mut db, &con(f), &lit(10)), Ok(true));
+    let cp = db.checkpoint();
+    let bad_ty = db.import(&nat()).unwrap();
+    let bad_body = db.import(&Sort(L::zero()).expr()).unwrap();
+    assert!(db.add_checked(cp, 0, k1_arena::check::Decl::Def(bad_ty, bad_body), GAS).is_err());
+    let g = insert(&mut db, &def(nat(), add_expr(con(f), lit(5))), GAS).unwrap().start;
+    assert_eq!(same(&mut db, &con(g), &lit(15)), Ok(true));
+    assert_eq!(same(&mut db, &con(g), &lit(14)), Ok(false));
+
+    // `Arena::leave` / `open` / `close` on a late-filled slot!
+    let slot = db.len() as u32;
+    db.leave(slot + 1);
+    let h = insert(&mut db, &def(nat(), lit(12)), GAS).unwrap().start;
+    assert_eq!(same(&mut db, &con(h), &lit(12)), Ok(true));
+    db.open(slot).unwrap();
+    assert_eq!(insert(&mut db, &def(nat(), lit(77)), GAS), Ok(slot..slot + 1));
+    db.close().unwrap();
+    assert_eq!(same(&mut db, &con(slot), &lit(77)), Ok(true));
+    assert_eq!(same(&mut db, &con(h), &lit(12)), Ok(true));
+    assert!(db.doubts.as_ref().unwrap().vm_checks > 0);
+}
+
+/// Deep list readback (`List::replicate 1500 7`) must not overflow Rust stack or hit `Error::Depth`.
+#[test]
+fn vm_deep_list_readback_no_depth_error() {
+    // 0: NatList, 1: nil, 2: cons (head : Nat) (tail : NatList), 3: rec
+    let list_decl = block(
+        false,
+        vec![],
+        vec![
+            (vec![], vec![]),
+            (
+                vec![
+                    FieldDecl::Plain(nat()),
+                    FieldDecl::Rec { member: 0, tele: vec![], indices: vec![] },
+                ],
+                vec![],
+            ),
+        ],
+    );
+    // 4: `replicate (n x : Nat) : NatList`
+    let replicate = def(
+        pi(nat(), pi(nat(), con(0))),
+        lam(
+            nat(),
+            lam(
+                nat(),
+                elim_nat(
+                    lam(nat(), con(0)),
+                    con(1),
+                    lam(nat(), lam(con(0), con(2).apps([v(2), v(0)]))),
+                    v(1),
+                ),
+            ),
+        ),
+    );
+    // 5: `length (xs : NatList) : Nat`
+    let length = def(
+        pi(con(0), nat()),
+        lam(
+            con(0),
+            Const(3, vec![L::zero()]).expr().apps([
+                lam(con(0), nat()),
+                lit(0),
+                lam(nat(), lam(con(0), lam(nat(), succ(v(0))))),
+                v(0),
+            ]),
+        ),
+    );
+    let mut db = check_parity_with_doubts(&[list_decl, replicate, length], false);
+    let big_list = con(4).apps([lit(1500), lit(7)]);
+    assert_eq!(same(&mut db, &big_list, &con(4).apps([lit(1500), lit(7)])), Ok(true));
+    assert_eq!(same(&mut db, &con(5).app(big_list), &lit(1500)), Ok(true));
+    assert!(db.doubts.as_ref().unwrap().vm_checks > 0);
+}
+
+/// Under-applied `FastOp` (`pow 2`) must evaluate to a `Lam` in WHNF, never a stuck `App(Const(pow), 2)`.
+#[test]
+fn vm_underapplied_fast_op_whnf_is_lam() {
+    let add_def = def(pi(nat(), pi(nat(), nat())), lam(nat(), lam(nat(), add_expr(v(1), v(0)))));
+    let mul_def = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(nat(), lam(nat(), elim_nat(lam(nat(), nat()), lit(0), lam(nat(), lam(nat(), con(0).apps([v(2), v(0)]))), v(1)))),
+    );
+    let pow_def = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(nat(), lam(nat(), elim_nat(lam(nat(), nat()), lit(1), lam(nat(), lam(nat(), con(1).apps([v(3), v(0)]))), v(0)))),
+    );
+    let mut db = check_parity_with_doubts(&[add_def, mul_def, pow_def], false);
+    assert!(db.shortcut(2), "pow should be recognized as FastOp");
+    let mut fuel = k1::Fuel::new(GAS);
+    let whnf = db.evaluate(0, &[], &con(2).app(lit(2)), &mut fuel).unwrap();
+    assert!(matches!(&*whnf, Lam(_, _)), "expected Lam WHNF for under-applied FastOp, got {whnf:?}");
+    assert_eq!(same(&mut db, &whnf.app(lit(5)), &lit(32)), Ok(true));
+    assert!(db.doubts.as_ref().unwrap().vm_checks > 0);
+}
+
+/// Over-applied 1-arg `PairedStep` `Def` (`sub(100_000_000)(99_999_995) = 5`) must take zero unary Nat steps.
+#[test]
+fn vm_overapplied_paired_step_def_zero_unary() {
+    let sub_step = lam(nat(), lam(pi(nat(), nat()), lam(nat(), elim_nat(
+        lam(nat(), nat()),
+        succ(v(2)),
+        lam(nat(), lam(nat(), v(3).app(v(1)))),
+        v(0),
+    ))));
+    // Curried arity-1 Def: `sub (a : Nat) : Nat -> Nat := elim_nat ... a`
+    let sub_curried = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(nat(), elim_nat(lam(nat(), pi(nat(), nat())), lam(nat(), lit(0)), sub_step, v(0))),
+    );
+    let mut db = Arena::new(true);
+    db.doubts = Some(Default::default());
+    let sub = insert(&mut db, &sub_curried, GAS).unwrap().start;
+    assert_eq!(same(&mut db, &con(sub).apps([lit(100_000_000), lit(99_999_995)]), &lit(5)), Ok(true));
+    assert_eq!(same(&mut db, &con(sub).apps([lit(100_000_000), lit(99_999_995)]), &lit(4)), Ok(false));
+    assert_eq!(db.unary_nat_steps, 0, "expected PairedStep fast path with zero unary Nat steps");
+    assert!(db.doubts.as_ref().unwrap().vm_checks > 0);
+}
+
+/// Deferred `MakeLazyAst` (>24-node open subexpressions) both unforced (readback) and forced (on-demand compile).
+#[test]
+fn vm_lazy_ast_deferred_unforced_and_forced() {
+    // Build a >24-node open expression referencing `v(0)`: `add(v(0), add(v(0), ...))` 10 times (= 10 * v(0)).
+    let mut big_open = v(0);
+    for _ in 0..9 {
+        big_open = add_expr(v(0), big_open);
+    }
+    // 0: `pick_first (a b : Nat) := a`
+    let pick_first = def(pi(nat(), pi(nat(), nat())), lam(nat(), lam(nat(), v(1))));
+    // 1: `pick_second (a b : Nat) := b`
+    let pick_second = def(pi(nat(), pi(nat(), nat())), lam(nat(), lam(nat(), v(0))));
+    // 2: `use_unforced (x : Nat) := pick_first x <big_open>`
+    let use_unforced = def(pi(nat(), nat()), lam(nat(), con(0).apps([v(0), big_open.clone()])));
+    // 3: `use_forced (x : Nat) := pick_second x <big_open>`
+    let use_forced = def(pi(nat(), nat()), lam(nat(), con(1).apps([v(0), big_open.clone()])));
+    // 4: `box_it (x : Nat) := lam (y : Nat) => add(y, <big_open[v(0)->v(1)]>)` (captures `x`, read back unforced, then applied!)
+    let mut big_open_shifted = v(1);
+    for _ in 0..9 {
+        big_open_shifted = add_expr(v(1), big_open_shifted);
+    }
+    let box_fn = def(pi(nat(), pi(nat(), nat())), lam(nat(), lam(nat(), add_expr(v(0), big_open_shifted))));
+
+    let t1 = theorem(id_eq(nat(), con(2).app(lit(7)), lit(7)), refl(nat(), lit(7)));
+    let t2 = theorem(id_eq(nat(), con(3).app(lit(7)), lit(70)), refl(nat(), lit(70)));
+    let t3 = theorem(id_eq(nat(), con(4).apps([lit(6), lit(5)]), lit(65)), refl(nat(), lit(65)));
+    let mut db = check_parity_with_doubts(&[pick_first, pick_second, use_unforced, use_forced, box_fn, t1, t2, t3], true);
+    // Also force `box_fn 6` alone to WHNF so the deferred lambda body is read back to NbE without forcing it, then applied.
+    let mut fuel = k1::Fuel::new(GAS);
+    let clo = db.evaluate(0, &[], &con(4).app(lit(6)), &mut fuel).unwrap();
+    assert!(matches!(&*clo, Lam(_, _)));
+    assert_eq!(same(&mut db, &clo.app(lit(3)), &lit(63)), Ok(true));
+}
+
+/// Curried over-applied `call_memo` (`arity == 1`, called with 2 args like `Native::reads`/`comes_to`)
+/// and in-place `WholeWord` packing when an unpacked `cons`-chain `Word` is bound to a `Var`.
+#[test]
+fn vm_curried_overapplied_call_memo_and_var_word_packing() {
+    // 0: arity-1 curried Def returning a lambda (`arity == 1`, called with 2 args).
+    let curried_cost = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(
+            nat(),
+            elim_nat(
+                lam(nat(), pi(nat(), nat())),
+                lam(nat(), v(0)),
+                lam(nat(), lam(pi(nat(), nat()), lam(nat(), succ(v(1).app(v(0)))))),
+                v(0),
+            ),
+        ),
+    );
+    // 1: calls `curried_cost 200 1` repeatedly in a loop so over-applied `call_memo` promotes and hits.
+    let sum_many = def(
+        pi(nat(), nat()),
+        lam(
+            nat(),
+            elim_nat(
+                lam(nat(), nat()),
+                lit(0),
+                lam(nat(), lam(nat(), add_expr(con(0).apps([lit(200), lit(1)]), v(0)))),
+                v(0),
+            ),
+        ),
+    );
+    let t_small = theorem(id_eq(nat(), con(1).app(lit(5)), lit(1005)), refl(nat(), lit(1005)));
+    let mut db = check_parity_with_doubts(&[curried_cost, sum_many, t_small], true);
+    assert_eq!(same(&mut db, &con(1).app(lit(40)), &lit(8040)), Ok(true));
+    assert_eq!(same(&mut db, &con(1).app(lit(40)), &lit(8039)), Ok(false));
+
+    // Also test in-place `WholeWord` packing when an unpacked `cons`-chain word is bound to a `Var` and used twice!
+    let halves = Halving::new(&mut db);
+    let bit = halves.bit;
+    let b0 = con(bit + 1);
+    let b1 = con(bit + 2);
+    let bit_rec = Const(bit + 3, vec![L::zero()]).expr();
+    let vec_decl = block(
+        false,
+        vec![nat()],
+        vec![
+            (vec![], vec![lit(0)]),
+            (
+                vec![
+                    FieldDecl::Plain(nat()),
+                    FieldDecl::Plain(con(bit)),
+                    FieldDecl::Rec { member: 0, tele: vec![], indices: vec![v(1)] },
+                ],
+                vec![succ(v(2))],
+            ),
+        ],
+    );
+    let vec_id = insert(&mut db, &vec_decl, GAS).unwrap().start;
+    let nil = con(vec_id + 1);
+    let cons = con(vec_id + 2);
+    let vec_rec = Const(vec_id + 3, vec![L::zero()]).expr();
+    let vec_ty = |n: Expr| con(vec_id).app(n);
+    let bit_to_nat = |b: Expr| bit_rec.apps([lam(con(bit), nat()), lit(0), lit(1), b]);
+    let to_nat = insert(
+        &mut db,
+        &def(
+            pi(nat(), pi(vec_ty(v(0)), nat())),
+            lam(
+                nat(),
+                lam(
+                    vec_ty(v(0)),
+                    vec_rec.apps([
+                        lam(nat(), lam(vec_ty(v(0)), nat())),
+                        lit(0),
+                        lam(nat(), lam(con(bit), lam(vec_ty(v(1)), lam(nat(), add_expr(bit_to_nat(v(2)), add_expr(v(0), v(0))))))),
+                        v(1),
+                        v(0),
+                    ]),
+                ),
+            ),
+        ),
+        GAS,
+    ).unwrap().start;
+    assert!(db.word_shortcut(to_nat), "to_nat should get word shortcut");
+    // `double_word (w : Vec 3) := to_nat 3 w + to_nat 3 w` — forces `w` twice via `Want::Word` `Var`!
+    let double_word = insert(
+        &mut db,
+        &def(
+            pi(vec_ty(lit(3)), nat()),
+            lam(vec_ty(lit(3)), add_expr(con(to_nat).apps([lit(3), v(0)]), con(to_nat).apps([lit(3), v(0)]))),
+        ),
+        GAS,
+    ).unwrap().start;
+    // Unpacked 3-bit cons chain representing binary `101` (LSB first: 1, 0, 1 -> 5).
+    let unpacked_5 = cons.apps([lit(2), b1.clone(), cons.apps([lit(1), b0, cons.apps([lit(0), b1, nil])])]);
+    assert_eq!(same(&mut db, &con(double_word).app(unpacked_5.clone()), &lit(10)), Ok(true));
+    assert_eq!(same(&mut db, &con(double_word).app(unpacked_5), &lit(9)), Ok(false));
+}
+
+/// Scratch and rewound `ExprId`s reused across transactions must never hit stale `Arena::vm_open_code`.
+#[test]
+fn vm_open_code_evicts_rewound_and_scratch_nodes() {
+    let mut db = Arena::new(true);
+    db.doubts = Some(Default::default());
+    // 0: `apply_fn (f : Nat -> Nat) (x : Nat) := f x`
+    let apply_fn = insert(
+        &mut db,
+        &def(pi(pi(nat(), nat()), pi(nat(), nat())), lam(pi(nat(), nat()), lam(nat(), v(1).app(v(0))))),
+        GAS,
+    ).unwrap().start;
+    // Take checkpoint, import an anonymous lambda `lam x => x + 1` (compiling its body into `vm_open_code`),
+    // evaluate it via `def_eq`, rewind so the exact same `ExprId`s are freed, then import `lam x => x + 2`!
+    let cp = db.checkpoint();
+    let e1 = db.import(&con(apply_fn).apps([lam(nat(), add_expr(v(0), lit(1))), lit(10)])).unwrap();
+    let target1 = db.import(&lit(11)).unwrap();
+    assert_eq!(db.def_eq(0, e1, target1, GAS), Ok(true));
+    db.rewind(cp).unwrap();
+
+    let cp2 = db.checkpoint();
+    let e2 = db.import(&con(apply_fn).apps([lam(nat(), add_expr(v(0), lit(2))), lit(10)])).unwrap();
+    let target2 = db.import(&lit(12)).unwrap();
+    assert_eq!(db.def_eq(0, e2, target2, GAS), Ok(true));
+    let wrong = db.import(&lit(11)).unwrap();
+    assert_eq!(db.def_eq(0, e2, wrong, GAS), Ok(false));
+    db.rewind(cp2).unwrap();
+    assert!(db.doubts.as_ref().unwrap().vm_checks > 0);
+}
+
+/// Repeated `VmOp::CallDef` fast-path calls to a universe-polymorphic `Def` must pass `ls` intact.
+#[test]
+fn vm_calldef_fast_path_preserves_universe_levels() {
+    let mut db = Arena::new(true);
+    db.doubts = Some(Default::default());
+    let u0 = L::param(0);
+    let u1 = L::param(1);
+    // 0: `poly_unit<u>(x : Nat) : Sort(u) := Unit(u)`
+    let poly_unit = insert(
+        &mut db,
+        &Decl::Def {
+            univ_params: 1,
+            ty: pi(nat(), Sort(u0.clone()).expr()),
+            body: lam(nat(), Unit(u0.clone()).expr()),
+            reducible: true,
+        },
+        GAS,
+    ).unwrap().start;
+    // 1: `use_twice<u, v>(x : Nat) : Sort(v)` calls `poly_unit<v>(x)` via `VmOp::CallDef`.
+    let pair_ty = Sigma(Sort(u0.clone()).expr(), Sort(u1.clone()).expr()).expr();
+    let use_twice = insert(
+        &mut db,
+        &Decl::Def {
+            univ_params: 2,
+            ty: pi(nat(), Sort(u1.clone()).expr()),
+            body: lam(
+                nat(),
+                Snd(
+                    Pair(
+                        pair_ty,
+                        Const(poly_unit, vec![u0]).expr().app(v(0)),
+                        Const(poly_unit, vec![u1]).expr().app(v(0)),
+                    ).expr(),
+                ).expr(),
+            ),
+            reducible: true,
+        },
+        GAS,
+    ).unwrap().start;
+    let l1 = L::zero().succ().unwrap();
+    let both_ty = Sigma(Sort(L::zero()).expr(), Sort(l1.clone()).expr()).expr();
+    let both_lhs = Pair(
+        both_ty.clone(),
+        Const(poly_unit, vec![L::zero()]).expr().app(lit(0)),
+        Const(use_twice, vec![L::zero(), l1.clone()]).expr().app(lit(0)),
+    ).expr();
+    let both_rhs = Pair(both_ty.clone(), Unit(L::zero()).expr(), Unit(l1.clone()).expr()).expr();
+    let both_wrong = Pair(both_ty, Unit(L::zero()).expr(), Empty(l1).expr()).expr();
+    assert_eq!(same(&mut db, &both_lhs, &both_rhs), Ok(true));
+    assert_eq!(same(&mut db, &both_lhs, &both_wrong), Ok(false));
+    assert!(db.doubts.as_ref().unwrap().vm_checks > 0);
+}
+
+/// Regression for `Op::Mul` stuck path (`mul (n + rest) m` with known `m > 0`):
+/// the residual `mul rest m` thunk must keep `mul` as an unforced AST thunk,
+/// never a settled `TAG_NULLARY(id)` that stops NbE from unfolding `mul` after readback.
+#[test]
+fn vm_stuck_mul_readback_unfolds_def() {
+    // 0: add, 1: mul (Op::Mul), 2: ax : Nat (stuck neutral), 3: pred_or_zero, 4..6: Wrap(Nat)
+    let add_def = def(pi(nat(), pi(nat(), nat())), lam(nat(), lam(nat(), add_expr(v(1), v(0)))));
+    let mul_def = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(nat(), lam(nat(), elim_nat(lam(nat(), nat()), lit(0), lam(nat(), lam(nat(), con(0).apps([v(2), v(0)]))), v(1)))),
+    );
+    let ax = Decl::Axiom { univ_params: 0, ty: nat() };
+    let wrap = block(false, vec![], vec![(vec![FieldDecl::Plain(nat())], vec![])]);
+    // 3 = Wrap, 4 = Wrap::mk, 5 = Wrap::rec; 6 = wrap_pred (mirrors Int::neg_of_nat):
+    // matches k { Zero => Wrap::mk(0), Succ(p) => Wrap::mk(p) } — returns Wrap::mk(base)
+    // WITHOUT forcing `base`, so `base = mul rest m` is read back to NbE unforced!
+    let wrap_pred = def(
+        pi(nat(), con(3)),
+        lam(nat(), elim_nat(lam(nat(), con(3)), con(4).app(lit(0)), lam(nat(), lam(con(3), con(4).app(v(1)))), v(0))),
+    );
+    let lhs = con(6).app(con(1).apps([succ(con(2)), succ(lit(0))]));
+    let rhs = con(4).app(con(1).apps([con(2), succ(lit(0))]));
+    let thm1 = theorem(id_eq(con(3), lhs.clone(), rhs.clone()), refl(con(3), rhs.clone()));
+    // Also under a lambda binder (mirrors `Int::mul` `NegSucc(m)` arm checked under `recheck_calls`).
+    let open_lhs = lam(nat(), con(6).app(con(1).apps([succ(v(0)), succ(lit(0))])));
+    let open_rhs = lam(nat(), con(4).app(con(1).apps([v(0), succ(lit(0))])));
+    let thm2 = theorem(id_eq(pi(nat(), con(3)), open_lhs, open_rhs.clone()), refl(pi(nat(), con(3)), open_rhs));
+    // Also `mul (Succ ax) 3 = Succ (Succ (Succ (mul ax 3)))`.
+    let mul3_lhs = con(1).apps([succ(con(2)), lit(3)]);
+    let mul3_rhs = succ(succ(succ(con(1).apps([con(2), lit(3)]))));
+    let thm3 = theorem(id_eq(nat(), mul3_lhs, mul3_rhs.clone()), refl(nat(), mul3_rhs));
+    let db = check_parity_with_doubts(&[add_def, mul_def, ax, wrap, wrap_pred, thm1, thm2, thm3], true);
+    assert!(db.shortcut(1), "mul should be recognized as Op::Mul");
+}
+
+/// Regression for `growth`'s `numbers of a range`: bare `TAG_PLUS` chains built
+/// by `MakeSucc` must collapse in place in `gather_vm_nat` so repeated
+/// `PairedStep` comparisons stay linear rather than re-walking `O(n^2)` chains,
+/// while preserving `whnf(Succ(0)) == Succ(0)` parity.
+#[test]
+fn vm_gather_collapses_bare_plus_chain_in_place() {
+    // 0: sub (PairedStep)
+    let sub_step = lam(
+        nat(),
+        lam(
+            pi(nat(), nat()),
+            lam(
+                nat(),
+                elim_nat(lam(nat(), nat()), succ(v(2)), lam(nat(), lam(nat(), v(3).app(v(1)))), v(0)),
+            ),
+        ),
+    );
+    let sub_def = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(nat(), elim_nat(lam(nat(), pi(nat(), nat())), lam(nat(), lit(0)), sub_step, v(0))),
+    );
+    // 1: add (SuccStep)
+    let add_def = def(pi(nat(), pi(nat(), nat())), lam(nat(), lam(nat(), add_expr(v(1), v(0)))));
+    // 2: mul (Op::Mul)
+    let mul_def = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(nat(), lam(nat(), elim_nat(lam(nat(), nat()), lit(0), lam(nat(), lam(nat(), con(1).apps([v(2), v(0)]))), v(1)))),
+    );
+    // 3: `walk (n x : Nat) : Nat := match n generalizing x { 0 => 0, S m => add (add (add (sub x 500) (sub x 500)) (mul x 3)) (walk m (Succ x)) }`
+    // Evaluating `sub x 500` first collapses bare `TAG_PLUS` chain `x` in place via `PLUS_EXACT`;
+    // `mul x 3` then consumes that collapsed `TAG_PLUS` through `Op::Mul` (verifying `step_fast_op`/`nat_*` unwrap `PLUS_EXACT`).
+    let walk_def = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(
+            nat(),
+            elim_nat(
+                lam(nat(), pi(nat(), nat())),
+                lam(nat(), lit(0)),
+                lam(
+                    nat(),
+                    lam(
+                        pi(nat(), nat()),
+                        lam(
+                            nat(),
+                            con(1).apps([
+                                con(1).apps([
+                                    con(1).apps([con(0).apps([v(0), lit(500)]), con(0).apps([v(0), lit(500)])]),
+                                    con(2).apps([v(0), lit(3)]),
+                                ]),
+                                v(1).app(succ(v(0))),
+                            ]),
+                        ),
+                    ),
+                ),
+                v(0),
+            ),
+        ),
+    );
+    let mut db = check_parity_with_doubts(&[sub_def, add_def, mul_def, walk_def], false);
+    assert!(db.shortcut(2), "mul should be recognized as Op::Mul");
+    // `whnf(Succ(0))` must still quote as `Succ(0)`.
+    let mut f0 = k1::Fuel::new(GAS);
+    assert_eq!(db.evaluate(0, &[], &succ(lit(0)), &mut f0).unwrap(), succ(lit(0)));
+    // Linear fuel scaling between n=100 and n=200 (would be ~4x without in-place TAG_PLUS collapse)
+    // and exact sum `3 * (0 + 1 + ... + (n-1))`.
+    let mut f1 = k1::Fuel::new(GAS);
+    let lhs1 = con(3).apps([lit(100), lit(0)]);
+    assert_eq!(db.agree(0, &[], &lhs1, &lit(3 * 99 * 100 / 2), &mut f1), Ok(true));
+    let spent_100 = GAS - f1.remaining();
+    let mut f2 = k1::Fuel::new(GAS);
+    let lhs2 = con(3).apps([lit(200), lit(0)]);
+    assert_eq!(db.agree(0, &[], &lhs2, &lit(3 * 199 * 200 / 2), &mut f2), Ok(true));
+    let spent_200 = GAS - f2.remaining();
+    assert!(
+        spent_200 * 10 <= spent_100 * 24,
+        "expected linear scaling across TAG_PLUS chain, got {spent_100} -> {spent_200}",
+    );
+    assert!(db.doubts.as_ref().unwrap().vm_checks > 0);
+}
+
+

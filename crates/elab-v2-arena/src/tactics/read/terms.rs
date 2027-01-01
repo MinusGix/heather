@@ -413,7 +413,7 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
                 let (head, mut args) = self.el.a.head_args(x);
                 let mut from = 0;
                 if let N::Global(id, _) = head && let Some((of, _)) = self.el.module.observations.get(&id) {
-                    from = self.el.module.modes.get(of).map_or(0, Vec::len).min(args.len());
+                    from = self.el.module.modes_of(*of).len().min(args.len());
                     let none = self.put(N::Triv(0))?;
                     args[..from].fill(none);
                 }

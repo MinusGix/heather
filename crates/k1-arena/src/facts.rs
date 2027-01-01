@@ -170,13 +170,15 @@ fn insert(
     id
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct CanonNode {
     tag: Tag,
+    loose_bvars: u32,
+    free: u64,
     operands: [u32; 4],
-    is_inside: bool,
     arg_start: u32,
     arg_len: u32,
+    is_inside: bool,
 }
 
 #[derive(Clone)]
@@ -530,7 +532,15 @@ impl<'a> BlockCapture<'a> {
                 }
             }
             let idx = self.nodes.len() as u32;
-            self.nodes.push(CanonNode { tag: node.tag, operands, is_inside, arg_start, arg_len });
+            self.nodes.push(CanonNode {
+                tag: node.tag,
+                loose_bvars: node.loose_bvars,
+                free: node.free,
+                operands,
+                arg_start,
+                arg_len,
+                is_inside,
+            });
             self.node_map.insert(e, idx);
         }
         self.node_map.get(&root).copied()
@@ -830,22 +840,85 @@ impl Arena {
         lvl_map: &mut Vec<LevelId>,
         node_map: &mut Vec<E>,
         ls_buf: &mut Vec<u32>,
-    ) -> Result<()> {
+    ) -> Result<Option<u32>> {
         lvl_map.clear();
         lvl_map.reserve(levels.len());
         for l in levels {
             lvl_map.push(self.intern_level(l)?);
         }
+        if self.intern.is_none() {
+            debug_assert!(self.undo.is_none());
+            self.nodes.reserve(nodes.len());
+            self.args.reserve(args.len());
+            let base = self.nodes.len() as u32;
+            for cn in nodes {
+                let operands = match cn.tag {
+                    Var => [cn.operands[0], 0, 0, 0],
+                    NatLit => [cn.operands[0], cn.operands[1], 0, 0],
+                    NatBig => {
+                        let s = cn.arg_start as usize;
+                        let len = cn.arg_len;
+                        let dst_start = self.args.len() as u32;
+                        self.args.extend_from_slice(&args[s..s + len as usize]);
+                        [0, dst_start, len, 0]
+                    }
+                    Const => {
+                        let cid = if cn.is_inside {
+                            start + cn.operands[0]
+                        } else {
+                            constants[cn.operands[0] as usize]
+                        };
+                        let len = cn.arg_len;
+                        if len == 0 {
+                            [cid, 0, 0, 0]
+                        } else {
+                            let s = cn.arg_start as usize;
+                            let dst_start = self.args.len() as u32;
+                            self.args.extend(
+                                args[s..s + len as usize].iter().map(|&li| lvl_map[li as usize].0),
+                            );
+                            [cid, dst_start, len, 0]
+                        }
+                    }
+                    Sort | Unit | Triv | Empty | SEmpty => {
+                        [lvl_map[cn.operands[0] as usize].0, 0, 0, 0]
+                    }
+                    Nat | Zero => [0; 4],
+                    Fst | Snd | Squash | UnsquashEmpty | Succ => {
+                        [base + cn.operands[0], 0, 0, 0]
+                    }
+                    Pi | Lam | App | Sigma | Refl | SRefl | MkSquash | ElimEmpty | ElimSEmpty => {
+                        [base + cn.operands[0], base + cn.operands[1], 0, 0]
+                    }
+                    Pair | Id | SEq | J | ElimSquash => {
+                        [base + cn.operands[0], base + cn.operands[1], base + cn.operands[2], 0]
+                    }
+                    ElimNat => [
+                        base + cn.operands[0],
+                        base + cn.operands[1],
+                        base + cn.operands[2],
+                        base + cn.operands[3],
+                    ],
+                };
+                self.nodes.push(Node {
+                    tag: cn.tag,
+                    loose_bvars: cn.loose_bvars,
+                    free: cn.free,
+                    operands,
+                });
+            }
+            return Ok(Some(base));
+        }
         node_map.clear();
         node_map.reserve(nodes.len());
         for cn in nodes {
             let id = match cn.tag {
-                Var => self.push(Var, [cn.operands[0], 0, 0, 0], &[])?,
-                NatLit => self.push(NatLit, [cn.operands[0], cn.operands[1], 0, 0], &[])?,
+                Var => self.push_with_meta(Var, [cn.operands[0], 0, 0, 0], &[], cn.loose_bvars, cn.free)?,
+                NatLit => self.push_with_meta(NatLit, [cn.operands[0], cn.operands[1], 0, 0], &[], cn.loose_bvars, cn.free)?,
                 NatBig => {
                     let s = cn.arg_start as usize;
                     let e = s + cn.arg_len as usize;
-                    self.push(NatBig, [0; 4], &args[s..e])?
+                    self.push_with_meta(NatBig, [0; 4], &args[s..e], cn.loose_bvars, cn.free)?
                 }
                 Const => {
                     let cid = if cn.is_inside {
@@ -853,26 +926,64 @@ impl Arena {
                     } else {
                         constants[cn.operands[0] as usize]
                     };
-                    let s = cn.arg_start as usize;
-                    let e = s + cn.arg_len as usize;
-                    ls_buf.clear();
-                    ls_buf.extend(args[s..e].iter().map(|&li| lvl_map[li as usize].0));
-                    self.push(Const, [cid, 0, 0, 0], ls_buf)?
+                    if cn.arg_len == 0 {
+                        self.push_with_meta(Const, [cid, 0, 0, 0], &[], cn.loose_bvars, cn.free)?
+                    } else {
+                        let s = cn.arg_start as usize;
+                        let e = s + cn.arg_len as usize;
+                        ls_buf.clear();
+                        ls_buf.extend(args[s..e].iter().map(|&li| lvl_map[li as usize].0));
+                        self.push_with_meta(Const, [cid, 0, 0, 0], ls_buf, cn.loose_bvars, cn.free)?
+                    }
                 }
                 Sort | Unit | Triv | Empty | SEmpty => {
-                    self.push(cn.tag, [lvl_map[cn.operands[0] as usize].0, 0, 0, 0], &[])?
+                    self.push_with_meta(cn.tag, [lvl_map[cn.operands[0] as usize].0, 0, 0, 0], &[], cn.loose_bvars, cn.free)?
                 }
-                _ => {
-                    let mut row = [0; 4];
-                    for (slot, &child) in row.iter_mut().zip(&cn.operands[..cn.tag.arity()]) {
-                        *slot = node_map[child as usize].0;
-                    }
-                    self.push(cn.tag, row, &[])?
+                Nat | Zero => self.push_with_meta(cn.tag, [0; 4], &[], cn.loose_bvars, cn.free)?,
+                Fst | Snd | Squash | UnsquashEmpty | Succ => self.push_with_meta(
+                    cn.tag,
+                    [node_map[cn.operands[0] as usize].0, 0, 0, 0],
+                    &[],
+                    cn.loose_bvars,
+                    cn.free,
+                )?,
+                Pi | Lam | App | Sigma | Refl | SRefl | MkSquash | ElimEmpty | ElimSEmpty => {
+                    self.push_with_meta(
+                        cn.tag,
+                        [node_map[cn.operands[0] as usize].0, node_map[cn.operands[1] as usize].0, 0, 0],
+                        &[],
+                        cn.loose_bvars,
+                        cn.free,
+                    )?
                 }
+                Pair | Id | SEq | J | ElimSquash => self.push_with_meta(
+                    cn.tag,
+                    [
+                        node_map[cn.operands[0] as usize].0,
+                        node_map[cn.operands[1] as usize].0,
+                        node_map[cn.operands[2] as usize].0,
+                        0,
+                    ],
+                    &[],
+                    cn.loose_bvars,
+                    cn.free,
+                )?,
+                ElimNat => self.push_with_meta(
+                    cn.tag,
+                    [
+                        node_map[cn.operands[0] as usize].0,
+                        node_map[cn.operands[1] as usize].0,
+                        node_map[cn.operands[2] as usize].0,
+                        node_map[cn.operands[3] as usize].0,
+                    ],
+                    &[],
+                    cn.loose_bvars,
+                    cn.free,
+                )?,
             };
             node_map.push(id);
         }
-        Ok(())
+        Ok(None)
     }
 
     fn instantiate_block(
@@ -901,7 +1012,7 @@ impl Arena {
         fuel.charge(charge)?;
         self.checkpoint = None;
         self.undo = None;
-        self.instantiate_canon_nodes_into(
+        let flat_base = self.instantiate_canon_nodes_into(
             start,
             &template.levels,
             &template.nodes,
@@ -911,12 +1022,13 @@ impl Arena {
             &mut scratch.node_map,
             &mut scratch.ls_buf,
         )?;
+        let nmap = NodeMap::new(flat_base, &scratch.node_map);
         self.steps += steps;
         for (off, ce) in template.entries.iter().enumerate() {
             let slot = start + off as u32;
             let fact = u16::try_from(off).ok().map(|offset| FactRef { id: fact_id, offset });
-            let ty = scratch.node_map[ce.ty as usize];
-            let kind = instantiate_kind(start, &ce.kind, &scratch.node_map);
+            let ty = nmap.get(ce.ty);
+            let kind = instantiate_kind(start, &ce.kind, nmap);
             self.prefix.push(check::Entry {
                 params: ce.params,
                 opaque: false,
@@ -978,18 +1090,41 @@ impl Arena {
     }
 }
 
-fn instantiate_field(cf: &CanonField, node_map: &[E]) -> check::FieldDecl {
+#[derive(Clone, Copy)]
+enum NodeMap<'a> {
+    Flat(u32),
+    Mapped(&'a [E]),
+}
+
+impl<'a> NodeMap<'a> {
+    #[inline]
+    fn new(flat_base: Option<u32>, node_map: &'a [E]) -> Self {
+        match flat_base {
+            Some(base) => Self::Flat(base),
+            None => Self::Mapped(node_map),
+        }
+    }
+    #[inline]
+    fn get(self, idx: u32) -> E {
+        match self {
+            Self::Flat(base) => E(base + idx),
+            Self::Mapped(map) => map[idx as usize],
+        }
+    }
+}
+
+fn instantiate_field(cf: &CanonField, nmap: NodeMap<'_>) -> check::FieldDecl {
     match cf {
-        CanonField::Plain(t) => check::FieldDecl::Plain(node_map[*t as usize]),
+        CanonField::Plain(t) => check::FieldDecl::Plain(nmap.get(*t)),
         CanonField::Rec { member, tele, indices } => check::FieldDecl::Rec {
             member: *member,
-            tele: tele.iter().map(|&t| node_map[t as usize]).collect(),
-            indices: indices.iter().map(|&t| node_map[t as usize]).collect(),
+            tele: tele.iter().map(|&t| nmap.get(t)).collect(),
+            indices: indices.iter().map(|&t| nmap.get(t)).collect(),
         },
     }
 }
 
-fn instantiate_kind(start: u32, ck: &CanonKind, node_map: &[E]) -> check::Kind {
+fn instantiate_kind(start: u32, ck: &CanonKind, nmap: NodeMap<'_>) -> check::Kind {
     match ck {
         CanonKind::Ind => check::Kind::Ind,
         &CanonKind::Struct { params, fields } => check::Kind::Struct { params, fields },
@@ -1000,7 +1135,7 @@ fn instantiate_kind(start: u32, ck: &CanonKind, node_map: &[E]) -> check::Kind {
         CanonKind::Ctor { rec_off, minor, fields } => check::Kind::Ctor {
             rec: start + *rec_off,
             minor: *minor,
-            fields: fields.iter().map(|f| instantiate_field(f, node_map)).collect(),
+            fields: fields.iter().map(|f| instantiate_field(f, nmap)).collect(),
         },
         &CanonKind::Rec { first_off, params, prefix, indices } => {
             check::Kind::Rec { first: start + first_off, params, prefix, indices }
@@ -1010,7 +1145,7 @@ fn instantiate_kind(start: u32, ck: &CanonKind, node_map: &[E]) -> check::Kind {
             corec: start + *corec_off,
             target: *target,
             field: *f,
-            shape: instantiate_field(shape, node_map),
+            shape: instantiate_field(shape, nmap),
         },
     }
 }
@@ -1235,7 +1370,15 @@ impl<'a> EntryCapture<'a> {
                 }
             }
             let idx = self.nodes.len() as u32;
-            self.nodes.push(CanonNode { tag: node.tag, operands, is_inside, arg_start, arg_len });
+            self.nodes.push(CanonNode {
+                tag: node.tag,
+                loose_bvars: node.loose_bvars,
+                free: node.free,
+                operands,
+                arg_start,
+                arg_len,
+                is_inside,
+            });
             self.node_map.insert(e, idx);
         }
         self.node_map.get(&root).copied()
@@ -1266,7 +1409,7 @@ impl Arena {
         if expected.len() != dep_slots.len() {
             return false;
         }
-        if dep_slots.len() <= 16 {
+        if dep_slots.len() <= 24 {
             for (idx, (&fact, &dst)) in expected.iter().zip(dep_slots).enumerate() {
                 if dst >= limit {
                     return false;
@@ -1303,10 +1446,25 @@ impl Arena {
     /// at `id`, returning the entry together with the source arena's external
     /// constant slot IDs in canonical dependency order.
     pub fn capture_checked_term(&self, id: u32) -> Option<(CheckedEntry, Vec<u32>)> {
+        self.capture_checked_term_for_import(id, false)
+    }
+
+    /// Like [`Self::capture_checked_term`], with `as_axiom = true` capturing a
+    /// committed `Theorem` (`body: None`, `fact: Some(axiom_fact)`) with
+    /// `opaque: false` so downstream importers receive the exact `Decl::Axiom`
+    /// entry shape.
+    pub fn capture_checked_term_for_import(
+        &self,
+        id: u32,
+        as_axiom: bool,
+    ) -> Option<(CheckedEntry, Vec<u32>)> {
         if !self.facts_allowed() || self.kinds.contains_key(&id) {
             return None;
         }
         let entry = self.prefix.get(id as usize)?;
+        if as_axiom && entry.body.is_some() {
+            return None;
+        }
         let fact = entry.fact?;
         let mut cap = EntryCapture::new(self, id, id + 1, false);
         let ty = cap.expr(entry.ty)?;
@@ -1338,7 +1496,7 @@ impl Arena {
             args: cap.args.into_boxed_slice(),
             payload: CheckedPayload::Term {
                 params: entry.params,
-                opaque: entry.opaque,
+                opaque: if as_axiom { false } else { entry.opaque },
                 ty,
                 body,
                 fact,
@@ -1495,7 +1653,10 @@ impl Arena {
             &mut scratch.ls_buf,
         );
         let (ty_id, body_id) = match res {
-            Ok(()) => (scratch.node_map[*ty as usize], body.map(|b| scratch.node_map[b as usize])),
+            Ok(flat_base) => {
+                let nmap = NodeMap::new(flat_base, &scratch.node_map);
+                (nmap.get(*ty), body.map(|b| nmap.get(b)))
+            }
             Err(e) => {
                 self.fact_scratch = scratch;
                 return Err(e);
@@ -1565,7 +1726,7 @@ impl Arena {
         self.checkpoint = None;
         self.undo = None;
         let mut scratch = std::mem::take(&mut self.fact_scratch);
-        let res = self.instantiate_canon_nodes_into(
+        let flat_base = match self.instantiate_canon_nodes_into(
             start,
             &entry.levels,
             &entry.nodes,
@@ -1574,21 +1735,24 @@ impl Arena {
             &mut scratch.lvl_map,
             &mut scratch.node_map,
             &mut scratch.ls_buf,
-        );
-        if let Err(e) = res {
-            self.fact_scratch = scratch;
-            return Err(e);
-        }
+        ) {
+            Ok(base) => base,
+            Err(e) => {
+                self.fact_scratch = scratch;
+                return Err(e);
+            }
+        };
+        let nmap = NodeMap::new(flat_base, &scratch.node_map);
         let block = match source {
             CanonBlockSource::Ind { eta, univ_params, params, members } => {
                 CheckedBlock::Ind(check::IndBlock {
                     eta: *eta,
                     univ_params: *univ_params,
-                    params: params.iter().map(|&p| scratch.node_map[p as usize]).collect(),
+                    params: params.iter().map(|&p| nmap.get(p)).collect(),
                     members: members
                         .iter()
                         .map(|m| check::IndDecl {
-                            indices: m.indices.iter().map(|&x| scratch.node_map[x as usize]).collect(),
+                            indices: m.indices.iter().map(|&x| nmap.get(x)).collect(),
                             sort: m.sort.clone(),
                             ctors: m
                                 .ctors
@@ -1597,12 +1761,12 @@ impl Arena {
                                     fields: c
                                         .fields
                                         .iter()
-                                        .map(|f| instantiate_field(f, &scratch.node_map))
+                                        .map(|f| instantiate_field(f, nmap))
                                         .collect(),
                                     result_indices: c
                                         .result_indices
                                         .iter()
-                                        .map(|&x| scratch.node_map[x as usize])
+                                        .map(|&x| nmap.get(x))
                                         .collect(),
                                 })
                                 .collect(),
@@ -1613,10 +1777,10 @@ impl Arena {
             CanonBlockSource::CoInd { univ_params, params, indices, sort, fields } => {
                 CheckedBlock::CoInd(Box::new(check::CoIndDecl {
                     univ_params: *univ_params,
-                    params: params.iter().map(|&p| scratch.node_map[p as usize]).collect(),
-                    indices: indices.iter().map(|&x| scratch.node_map[x as usize]).collect(),
+                    params: params.iter().map(|&p| nmap.get(p)).collect(),
+                    indices: indices.iter().map(|&x| nmap.get(x)).collect(),
                     sort: sort.clone(),
-                    fields: fields.iter().map(|f| instantiate_field(f, &scratch.node_map)).collect(),
+                    fields: fields.iter().map(|f| instantiate_field(f, nmap)).collect(),
                 }))
             }
         };
@@ -1624,8 +1788,8 @@ impl Arena {
         let mut push_err = None;
         for (off, (ce, fact)) in entries.iter().enumerate() {
             let slot = start + off as u32;
-            let ty = scratch.node_map[ce.ty as usize];
-            let kind = instantiate_kind(start, &ce.kind, &scratch.node_map);
+            let ty = nmap.get(ce.ty);
+            let kind = instantiate_kind(start, &ce.kind, nmap);
             if let Err(e) = self.prefix.push(check::Entry {
                 params: ce.params,
                 opaque: false,
@@ -2042,29 +2206,32 @@ mod tests {
         let (mul_entry, mul_deps) = a1.capture_checked_term(m1).unwrap();
         assert!(mul_deps.is_empty());
 
-        // Import all three into Arena 2 at shifted slot positions!
-        let mut a2 = Arena::new(true);
-        a2.leave(5);
-        let (r2_ind, blk_ind) = a2.import_verified_block(&ind_entry, &ind_deps, FUEL).unwrap().unwrap();
-        assert_eq!(r2_ind, 5..8);
-        assert!(matches!(blk_ind, CheckedBlock::Ind(_)));
-        a2.leave(10);
-        let (r2_coind, blk_coind) = a2
-            .import_verified_block(&coind_entry, &[r2_ind.start], FUEL)
-            .unwrap()
-            .unwrap();
-        assert_eq!(r2_coind, 10..13);
-        assert!(matches!(blk_coind, CheckedBlock::CoInd(_)));
-        let (m2, arity, decl) = a2.import_verified_term(&mul_entry, &[], FUEL).unwrap().unwrap();
-        assert_eq!((m2, arity), (13, 0));
-        assert!(matches!(decl, Decl::Def(..)));
-        assert!(a2.shortcut(m2));
-        let f = a2.constant(m2, &[]).unwrap();
-        let n6 = a2.literal(6).unwrap();
-        let n7 = a2.literal(7).unwrap();
-        let n42 = a2.literal(42).unwrap();
-        let app = a2.make(App, &[f, n6]).unwrap();
-        let app = a2.make(App, &[app, n7]).unwrap();
-        assert_eq!(a2.def_eq(0, app, n42, FUEL), Ok(true));
+        // Import all three into Arena 2 at shifted slot positions in both interned and flat modes!
+        for intern in [true, false] {
+            let mut a2 = Arena::new(intern);
+            a2.leave(5);
+            let (r2_ind, blk_ind) = a2.import_verified_block(&ind_entry, &ind_deps, FUEL).unwrap().unwrap();
+            assert_eq!(r2_ind, 5..8);
+            assert!(matches!(blk_ind, CheckedBlock::Ind(_)));
+            a2.leave(10);
+            let (r2_coind, blk_coind) = a2
+                .import_verified_block(&coind_entry, &[r2_ind.start], FUEL)
+                .unwrap()
+                .unwrap();
+            assert_eq!(r2_coind, 10..13);
+            assert!(matches!(blk_coind, CheckedBlock::CoInd(_)));
+            let (m2, arity, decl) = a2.import_verified_term(&mul_entry, &[], FUEL).unwrap().unwrap();
+            assert_eq!((m2, arity), (13, 0));
+            assert!(matches!(decl, Decl::Def(..)));
+            assert!(a2.shortcut(m2));
+            assert_eq!(a2.structural_hash(a2.decl_type(m2).unwrap()), a1.structural_hash(a1.decl_type(m1).unwrap()));
+            let f = a2.constant(m2, &[]).unwrap();
+            let n6 = a2.literal(6).unwrap();
+            let n7 = a2.literal(7).unwrap();
+            let n42 = a2.literal(42).unwrap();
+            let app = a2.make(App, &[f, n6]).unwrap();
+            let app = a2.make(App, &[app, n7]).unwrap();
+            assert_eq!(a2.def_eq(0, app, n42, FUEL), Ok(true));
+        }
     }
 }

@@ -99,79 +99,11 @@ pub(crate) fn mentions(t: &Expr, depth: u32, found: &mut [bool]) {
     go(t, depth, found, &mut HashSet::default());
 }
 
-/// Structural equality memoized on `(ptr(a), ptr(b))` so equal non-pointer-identical
-/// DAGs stay O(|DAG|).
-pub(crate) fn expr_eq(a: &Expr, b: &Expr) -> bool {
-    fn go(a: &Expr, b: &Expr, seen: &mut HashSet<(usize, usize)>) -> bool {
-        if std::ptr::eq(&**a, &**b) {
-            return true;
-        }
-        if a.structural_hash() != b.structural_hash()
-            || a.loose_bvars() != b.loose_bvars()
-            || a.has_univ_params() != b.has_univ_params()
-        {
-            return false;
-        }
-        let pair = (ptr(a), ptr(b));
-        if !seen.insert(pair) {
-            return true;
-        }
-        match (&**a, &**b) {
-            (Var(x), Var(y)) => x == y,
-            (Const(x, lx), Const(y, ly)) => x == y && lx == ly,
-            (Sort(x), Sort(y))
-            | (Unit(x), Unit(y))
-            | (Triv(x), Triv(y))
-            | (Empty(x), Empty(y))
-            | (SEmpty(x), SEmpty(y)) => x == y,
-            (Nat, Nat) | (Zero, Zero) => true,
-            (NatLit(x), NatLit(y)) => x == y,
-            (NatBig(x), NatBig(y)) => x == y,
-            (Fst(x), Fst(y))
-            | (Snd(x), Snd(y))
-            | (Squash(x), Squash(y))
-            | (UnsquashEmpty(x), UnsquashEmpty(y))
-            | (Succ(x), Succ(y)) => go(x, y, seen),
-            (Pi(x1, x2), Pi(y1, y2))
-            | (Lam(x1, x2), Lam(y1, y2))
-            | (Sigma(x1, x2), Sigma(y1, y2))
-            | (App(x1, x2), App(y1, y2))
-            | (Refl(x1, x2), Refl(y1, y2))
-            | (SRefl(x1, x2), SRefl(y1, y2))
-            | (MkSquash(x1, x2), MkSquash(y1, y2))
-            | (ElimEmpty(x1, x2), ElimEmpty(y1, y2))
-            | (ElimSEmpty(x1, x2), ElimSEmpty(y1, y2)) => go(x1, y1, seen) && go(x2, y2, seen),
-            (Pair(x1, x2, x3), Pair(y1, y2, y3))
-            | (Id(x1, x2, x3), Id(y1, y2, y3))
-            | (SEq(x1, x2, x3), SEq(y1, y2, y3))
-            | (J(x1, x2, x3), J(y1, y2, y3))
-            | (ElimSquash(x1, x2, x3), ElimSquash(y1, y2, y3)) => {
-                go(x1, y1, seen) && go(x2, y2, seen) && go(x3, y3, seen)
-            }
-            (ElimNat(x1, x2, x3, x4), ElimNat(y1, y2, y3, y4)) => {
-                go(x1, y1, seen) && go(x2, y2, seen) && go(x3, y3, seen) && go(x4, y4, seen)
-            }
-            _ => false,
-        }
-    }
-    if std::ptr::eq(&**a, &**b) {
-        return true;
-    }
-    if a.structural_hash() != b.structural_hash() {
-        return false;
-    }
-    go(a, b, &mut HashSet::default())
-}
-
 pub(crate) fn shift(f: &mut k1::Fuel, e: &Expr, n: usize, cut: usize) -> k1::Result<Expr> {
     if n == 0 || e.loose_bvars() <= cut as u64 {
         return Ok(e.clone());
     }
     replace(f, e, &[], n, cut)
-}
-
-pub(crate) fn sub(f: &mut k1::Fuel, e: &Expr, a: &Expr) -> k1::Result<Expr> {
-    replace(f, e, std::slice::from_ref(a), 0, 0)
 }
 
 /// DAG-memoized equivalent of `k1::Fuel::replace`, preserving sharing for both

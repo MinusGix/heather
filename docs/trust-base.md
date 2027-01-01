@@ -4,7 +4,7 @@ When Heather accepts a theorem, what could still be wrong? This page answers
 that. It lists everything a result rests on, what has been done to check each part,
 and what hasn't.
 
-It describes the K1 toolchain on 2026-12-30, with the lazy fast kernel. If the code and this
+It describes the K1 toolchain on 2026-12-31, with the lazy fast kernel and bytecode VM. If the code and this
 page disagree, the page is wrong and needs fixing.
 
 ## The short version
@@ -45,17 +45,20 @@ matter for point 3.
 | | `k1` | `k1-arena` |
 | --- | --- | --- |
 | Purpose | small and easy to audit | fast |
-| Size, without tests and command-line tools | 2,667 lines of Rust | 6,451 lines of Rust |
+| Size, without tests and command-line tools | 2,783 lines of Rust | 17,379 lines of Rust |
 | Used by | `heather replay` | `heather check`, `heather replay --arena` |
 | Shortcuts | [two](#the-shortcut-in-the-small-kernel) | [listed below](#shortcuts-in-the-fast-kernel) |
 
 Neither uses `unsafe` Rust or any outside library.
 
-During `heather check`, tactics query the fast kernel's `Arena` directly through `KernelEnv`
-(without copying declarations into a `k1::Draft` mirror). Standalone tactic tests still use
-a `k1::Draft`, which can take over what the fast kernel has checked without checking it
-again. Nothing a tactic computes or a `Draft` accepts counts as checked: the finished proof
-still goes to a kernel. `heather replay` never uses either.
+During `heather check`, tactics query the fast kernel's `Arena` directly through `KernelEnv`,
+and elaborator conversion/matching questions (`ask.rs`) query `k1_arena::Arena` directly on
+arena IDs via `evaluate_with` / `agree_with` / `matching_with` (validating every caller-supplied
+`ExprId` via `validate_ids` inside `transaction_metered` without copying declarations into a
+`k1::Draft` mirror or round-tripping `k1::Expr`). Standalone tactic tests still use a
+`k1::Draft`, which can take over what the fast kernel has checked without checking it again.
+Nothing a tactic computes, a question returns, or a `Draft` accepts counts as checked: the
+finished proof still goes to a kernel. `heather replay` never uses any of them.
 
 `heather check` uses only the fast kernel. You can have the small one check the same
 result, without relying on the fast one:
@@ -202,9 +205,13 @@ which of it is the theorem that you read.
 
 ### 6. The cache
 
-`heather check --cache` skips files that passed before (using `.k1s` segments and
-`.k1t` receipts). It notices accidental damage via checksums and source or dependency
-changes via hashes, but not a file in the cache that someone changed on purpose.
+`heather check --cache` skips files that passed before, storing compiled modules in a 2-tier
+packed segment store (`seg-hot` hot metadata/signatures/reducible bodies and `seg-cold` opaque
+proof bodies, compacted via `heather gc`, with legacy `.k1s` fallback) and packing receipts into
+indexed `idx`+`tail` files (with inline registry deltas and legacy `.k1t` fallback). Cold opaque
+proofs are only read on demand for `--wire-out` or `heather replay`. The cache notices accidental
+damage via per-record/per-blob checksums and source or dependency changes via hashes, but not a
+file in the cache that someone changed on purpose.
 
 `heather build` and `heather run` also keep evaluated closed-term answers (`.k1a`)
 and compiled binary or object outputs (`.k1b`) in the cache
@@ -240,8 +247,9 @@ what you trust, and every one belongs in this table.
 | Remembering the inferred type of an open term across contexts ([`judge.rs`](../crates/k1-arena/src/judge.rs)) | re-inferring the term under each binder it doesn't mention | keyed by `(node, env_from(n.innermost()))` using `Node::free`, which fixes every free variable the term mentions; cross-checked on the library by `Arena::doubts` ([`recheck.rs`](../crates/k1-arena/src/recheck.rs)) and [`contexts.rs`](../crates/k1-arena/tests/contexts.rs) | in use |
 | Remembering an open call across contexts ([`value.rs`](../crates/k1-arena/src/value.rs)) | building and evaluating the call again under each binder it doesn't mention | keyed by `(node, outside(env, n.innermost()))`, dropping only inner entries the call cannot mention; cross-checked by `Arena::doubts` ([`recheck.rs`](../crates/k1-arena/src/recheck.rs)) and [`contexts.rs`](../crates/k1-arena/tests/contexts.rs) | in use |
 | Words stored as packed bits | the same `BitVec`, bit by bit | the kernel checks equations for each operation, as for arithmetic; code review and tests for packing and opening | in use |
-| Reusing declarations, nominal blocks, and justified fast/word shortcuts already checked by another arena in the same process ([`facts.rs`](../crates/k1-arena/src/facts.rs)) | checking the declaration, nominal block, or shortcut equations again in the new arena | exact byte-for-byte canonical syntax DAG and dependency `FactRef` array equality (hashes only pick buckets, never decide); enforces bijective slot sharing, backwards-only non-vacant slots, declaration-kind separation (`Axiom` vs `Def` vs `Theorem`), and remaining `Fuel`; maps word-shortcut families through the verified dependency slot table; bypassed by `replay` and `Arena::doubts`; negative tests in `facts.rs` | in use |
+| Reusing declarations, nominal blocks, and justified fast/word shortcuts already checked by another arena in the same process ([`facts.rs`](../crates/k1-arena/src/facts.rs)) | checking the declaration, nominal block, or shortcut equations again in the new arena | exact byte-for-byte canonical syntax DAG and dependency `FactRef` array equality (hashes only pick buckets, never decide); enforces bijective slot sharing, backwards-only non-vacant slots (`Prefix::occupied` bitset in [`slots.rs`](../crates/k1-arena/src/slots.rs)), declaration-kind separation (`Axiom` vs `Def` vs `Theorem`), and remaining `Fuel`; maps word-shortcut families through the verified dependency slot table; bypassed by `replay` and `Arena::doubts`; negative tests in `facts.rs` | in use |
 | Importing opaque kernel-minted [`CheckedEntry`](../crates/k1-arena/src/facts.rs) snapshots directly across arenas (`capture_checked_*` / `import_verified_*`, including process-cached `#nat`/`#acc` support preludes) and eliding `Speller` re-serialization when every dependency matches both its `FactRef` and verified content hash ([`content.rs`](../crates/k1-modules/src/content.rs), [`lazy.rs`](../crates/k1-modules/src/lazy.rs)) | wire decoding, `FactTable` lookup, re-checking, and re-spelling the imported declaration or nominal block | `CheckedEntry` can only be minted by `k1-arena` from a committed checked entry; `import_verified_*` verifies exact dependency `FactRef` equality, strict bijection (no aliasing of distinct dependencies), backwards-only non-vacant slots, gap bounds, payload kind, and remaining `Fuel`, falling back to full decode/check on any mismatch; bypassed by `replay`, `Arena::doubts`, and `no_fact_cache`; `k1-modules` only marks a slot (or `#nat`/`#acc` support run) compared after `import_verified_*` succeeds and every dependency content hash and slot symbol matches the defining segment; negative misuse tests in [`facts.rs`](../crates/k1-arena/src/facts.rs) and [`lazy.rs`](../crates/k1-modules/src/lazy.rs) | in use |
+| Safe-Rust call-by-need stack bytecode VM for closed reduction ([`vm.rs`](../crates/k1-arena/src/vm.rs)), with inline `FastCall`/`BranchRec`/`StructProj`/`Apply`, head-strict argument emission (`head_strict_var`), compile-time loop-invariant hoisting (`compile_closure_with_licm`), on-demand compilation of large lazy subterms (`MakeLazyAst` / `vm_open_code`), in-place `TAG_PLUS` chain collapse (`gather_vm_nat` / `PLUS_EXACT`, matching `value.rs::gathered`), and transaction-scoped `WordOp::Zip` gate, `call_memo`, and `divmod_memo` tables | evaluating the same term to WHNF in the NbE evaluator ([`value.rs`](../crates/k1-arena/src/value.rs)) | compiled lazily per committed `Def` or open term (evicted on rollback/`close`), skipped while `Arena::open` is active and for open terms under active binders (`!ctx.is_empty()`), uses the same justified `Op`/`WordOp` equations, fuel accounting, and call-by-need sharing, falls back cleanly to NbE on bail via lossless `BlackHole` unwind without mutating NbE state, and is differentially verified against NbE on every force under `Arena::doubts` (`vm_recheck`), [`vm.rs`](../crates/k1-arena/tests/vm.rs), `scripts/kernel-damage --fast`, and `scripts/kernel-mutants --kind chosen` | in use |
 
 **Rules for adding one:**
 

@@ -1,13 +1,31 @@
 use super::*;
 use k1::{Expr, LevelExpr, Node as K};
 
+#[inline]
+fn small_level_slot(l: &LevelExpr) -> Option<usize> {
+    let offs = l.offsets();
+    if offs.is_empty() {
+        let c = l.floor();
+        (c < 4).then_some(c as usize)
+    } else if offs.len() == 1 && l.floor() == 0 && offs[0].1 == 0 && offs[0].0 < 4 {
+        Some(4 + offs[0].0 as usize)
+    } else {
+        None
+    }
+}
+
 impl Arena {
     pub fn intern_level(&mut self, l: &LevelExpr) -> Result<LevelId> {
+        let small = small_level_slot(l);
+        if let Some(slot) = small && let Some(id) = self.small_levels[slot] {
+            return Ok(id);
+        }
         let mut h = k1::hash::Fixed::default();
         l.hash(&mut h);
         let mut key = h.finish();
         while let Some(&id) = self.level_ids.get(&key) {
             if &self.levels[id.0 as usize] == l {
+                if let Some(slot) = small { self.small_levels[slot] = Some(id); }
                 return Ok(id);
             }
             key = key.wrapping_add(1);
@@ -19,6 +37,7 @@ impl Arena {
             .ok_or(Error::Overflow)?;
         self.levels.push(l.clone());
         self.level_ids.insert(key, id);
+        if let Some(slot) = small { self.small_levels[slot] = Some(id); }
         if let Some(log) = &mut self.undo {
             log.push(Probe::Level(key));
         }

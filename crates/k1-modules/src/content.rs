@@ -54,6 +54,8 @@ impl<'a> Contents<'a> {
         Self { names, rows }
     }
 
+    pub fn hash_opt(&self, slot: usize) -> Option<Hash> { self.rows.get(slot).map(Row::hash) }
+
     pub fn interface(&self, slot: usize) -> Hash { let row = &self.rows[slot]; row.segment.declarations()[row.local].interface }
 
     pub fn is_private(&self, slot: usize) -> bool { self.rows[slot].segment.private.contains(&self.names[slot].name) }
@@ -146,6 +148,7 @@ impl<'a> Contents<'a> {
                                 deps,
                                 head_keys: None,
                                 parent_keys,
+                                calling: std::sync::OnceLock::new(),
                             });
                         }
                     } else if width == 1
@@ -160,6 +163,7 @@ impl<'a> Contents<'a> {
                             deps,
                             head_keys,
                             parent_keys: None,
+                            calling: std::sync::OnceLock::new(),
                         });
                     }
                 }

@@ -185,7 +185,29 @@ fn module_name(roots: &Roots, path: &Path) -> String {
         .replace(std::path::MAIN_SEPARATOR, "::")
 }
 
+type CanonCache = std::sync::RwLock<HashMap<PathBuf, PathBuf>>;
+
+fn canonical_cached(target: &Path, cache: Option<&CanonCache>) -> io::Result<PathBuf> {
+    if let Some(cache) = cache
+        && let Ok(guard) = cache.read()
+        && let Some(hit) = guard.get(target)
+    {
+        return Ok(hit.clone());
+    }
+    let resolved = target.canonicalize()?;
+    if let Some(cache) = cache
+        && let Ok(mut guard) = cache.write()
+    {
+        guard.insert(target.to_path_buf(), resolved.clone());
+    }
+    Ok(resolved)
+}
+
 fn resolve_import(roots: &Roots, path: &Path, names: &[&str]) -> Result<PathBuf, String> {
+    resolve_import_cached(roots, path, names, None)
+}
+
+fn resolve_import_cached(roots: &Roots, path: &Path, names: &[&str], cache: Option<&CanonCache>) -> Result<PathBuf, String> {
     let own = roots.of(path);
     let mut target = roots.holding(path, names).to_owned();
     let mut rest = names;
@@ -210,7 +232,7 @@ fn resolve_import(roots: &Roots, path: &Path, names: &[&str]) -> Result<PathBuf,
     if names[0] == "std" && !target.is_file() && let Err(missing) = &roots.library && !missing.is_empty() {
         return Err(format!("cannot import {}: {missing}", names.join("::")));
     }
-    let resolved = target.canonicalize().map_err(|e| fail(match e.kind() {
+    let resolved = canonical_cached(&target, cache).map_err(|e| fail(match e.kind() {
         io::ErrorKind::NotFound => format!("there is no such file{}", roots.advice(path, names, &target)),
         _ => e.to_string(),
     }))?;
@@ -225,6 +247,10 @@ fn text(path: &Path, overlays: &BTreeMap<PathBuf, String>) -> std::io::Result<St
 }
 
 fn frame(roots: &Roots, path: PathBuf, text: String) -> Result<Frame, String> {
+    frame_cached(roots, path, text, None)
+}
+
+fn frame_cached(roots: &Roots, path: PathBuf, text: String, cache: Option<&CanonCache>) -> Result<Frame, String> {
     if text.len() > u32::MAX as usize {
         return Err(format!(
             "{}: source exceeds 32-bit span limit",
@@ -240,7 +266,7 @@ fn frame(roots: &Roots, path: PathBuf, text: String) -> Result<Frame, String> {
         };
         let span = ast[id].span;
         let names: Vec<_> = parts.iter().map(|n| ast[n.kind]).collect();
-        match resolve_import(roots, &path, &names) {
+        match resolve_import_cached(roots, &path, &names, cache) {
             Ok(resolved) => pending.push((resolved, span)),
             Err(reason) => refused.push((span, reason)),
         }
@@ -406,9 +432,11 @@ pub fn discover_every(entries: &[&Path], roots: impl Into<Roots>) -> Result<Vec<
 
 fn discover_entries(entries: &[&Path], mut found: Search) -> Result<Vec<Source>, String> {
     let roots = &found.roots;
+    let canon = &found.canon;
     let frames = super::schedule::map(entries, |entry| {
         let text = fs::read_to_string(entry).map_err(|e| format!("{}: {e}", entry.display()))?;
-        let mut f = frame(roots, canonical(entry)?, text)?;
+        let resolved = canonical_cached(entry, Some(canon)).map_err(|e| format!("{}: {e}", entry.display()))?;
+        let mut f = frame_cached(roots, resolved, text, Some(canon))?;
         f.file.entry = true;
         Ok(f)
     });
@@ -435,6 +463,8 @@ struct Search {
     roots: Roots,
     /// Go on after a file with imports that lead nowhere.
     every: bool,
+    /// Shared canonicalize() cache across all imports discovered in this search.
+    canon: CanonCache,
     /// Files that were read before their turn. An entry stays here until
     /// something imports it.
     read: HashMap<PathBuf, Frame>,
@@ -445,7 +475,14 @@ struct Search {
 
 impl Search {
     fn new(roots: Roots) -> Result<Self, String> {
-        Ok(Self { roots: roots.canonical()?, every: false, read: HashMap::default(), visited: HashMap::default(), order: Vec::new() })
+        Ok(Self {
+            roots: roots.canonical()?,
+            every: false,
+            canon: CanonCache::new(HashMap::default()),
+            read: HashMap::default(),
+            visited: HashMap::default(),
+            order: Vec::new(),
+        })
     }
 
     fn visit(&mut self, entry: Frame) -> Result<(), String> {
@@ -467,7 +504,8 @@ impl Search {
             next.retain(|path| !self.visited.contains_key(path) && !self.read.contains_key(path));
             if next.is_empty() { return }
             let roots = &self.roots;
-            let frames = super::schedule::map(&next, |path| frame(roots, path.clone(), text(path, overlays).ok()?).ok());
+            let canon = &self.canon;
+            let frames = super::schedule::map(&next, |path| frame_cached(roots, path.clone(), text(path, overlays).ok()?, Some(canon)).ok());
             next = frames.iter().flatten().flat_map(Frame::paths).collect();
             self.read.extend(frames.into_iter().flatten().map(|frame| (frame.file.path.clone(), frame)));
         }
@@ -528,7 +566,7 @@ impl Search {
                                     &format!("cannot read {}: {e}", path.display()),
                                 )
                             })?;
-                            frame(&self.roots, path.clone(), text)?
+                            frame_cached(&self.roots, path.clone(), text, Some(&self.canon))?
                         }
                     };
                     self.accept(&child.file)?;
@@ -541,15 +579,20 @@ impl Search {
     }
 }
 
-/// Prefer a path relative to the working directory.
-pub fn label(path: &Path) -> String {
-    std::env::current_dir()
-        .ok()
-        .and_then(|dir| dir.canonicalize().ok())
-        .and_then(|dir| path.strip_prefix(dir).ok().map(Path::to_owned))
+pub(super) fn current_dir_canon() -> Option<PathBuf> {
+    std::env::current_dir().ok().and_then(|dir| dir.canonicalize().ok())
+}
+
+pub(super) fn label_with_cwd(path: &Path, cwd: Option<&Path>) -> String {
+    cwd.and_then(|dir| path.strip_prefix(dir).ok().map(Path::to_owned))
         .unwrap_or_else(|| path.to_owned())
         .to_string_lossy()
         .into_owned()
+}
+
+/// Prefer a path relative to the working directory.
+pub fn label(path: &Path) -> String {
+    label_with_cwd(path, current_dir_canon().as_deref())
 }
 
 /// The line and the column of a byte in a source, both counted from 1.

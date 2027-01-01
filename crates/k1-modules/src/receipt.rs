@@ -10,7 +10,14 @@
 use super::{Declared, Hash, Segment, Warning, digest, field, storage::{publish, read_warnings, write_warnings}};
 use heather_elab_v2_arena::MEMBER;
 use heather_k1::hash::HashSet;
-use std::{collections::{BTreeMap, BTreeSet}, fs, io::Result, path::{Path, PathBuf}};
+use heather_k1_store as store;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, File},
+    io::{self, Read, Result, Seek, SeekFrom, Write},
+    path::Path,
+    sync::{Arc, OnceLock},
+};
 
 /// All that an importer can depend on, including through its other imports.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -131,13 +138,91 @@ impl Delta {
 
 type TailData = (OwnSurface, Option<SkipInfo>);
 
+const IDX_FILE: &str = "receipts.idx";
+const TAIL_FILE: &str = "receipts.tail";
+const LOCK_FILE: &str = "receipts.lock";
+const IDX_MAGIC: &[u8; 4] = b"K1I1";
+const TAIL_MAGIC: &[u8; 4] = b"K1T1";
+const IDX_HEADER: usize = 16;
+const IDX_DIR_ENTRY: usize = 24;
+const TAIL_HEADER: usize = 12;
+const TAIL_LOC_BYTES: usize = 20;
+const MAX_IDX_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_TAIL_LEN: u32 = 64 * 1024 * 1024;
+const COMPACT_MIN_BYTES: u64 = 16 * 1024 * 1024;
+
+#[derive(Debug)]
+struct TailFile {
+    #[cfg(unix)]
+    file: File,
+    #[cfg(not(unix))]
+    file: std::sync::Mutex<File>,
+    generation: u64,
+}
+
+impl TailFile {
+    fn open(path: &Path) -> Option<Self> {
+        let mut file = File::open(path).ok()?;
+        let mut hdr = [0u8; TAIL_HEADER];
+        file.read_exact(&mut hdr).ok()?;
+        if &hdr[..4] != TAIL_MAGIC { return None }
+        let generation = u64::from_le_bytes(hdr[4..12].try_into().ok()?);
+        Some(Self {
+            #[cfg(unix)]
+            file,
+            #[cfg(not(unix))]
+            file: std::sync::Mutex::new(file),
+            generation,
+        })
+    }
+
+    fn read_slice(&self, offset: u64, len: u32, expected_sum: u64) -> Option<Box<[u8]>> {
+        if offset < TAIL_HEADER as u64 || len > MAX_TAIL_LEN { return None }
+        let mut buf = vec![0u8; len as usize];
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileExt;
+            self.file.read_exact_at(&mut buf, offset).ok()?;
+        }
+        #[cfg(not(unix))]
+        {
+            let mut f = self.file.lock().ok()?;
+            f.seek(SeekFrom::Start(offset)).ok()?;
+            f.read_exact(&mut buf).ok()?;
+        }
+        if store::checksum(&buf) != expected_sum { return None }
+        Some(buf.into_boxed_slice())
+    }
+}
+
+fn decode_tail(mut data: &[u8]) -> Option<Box<TailData>> {
+    let own = read_own(&mut data)?;
+    let has_skip = *data.split_off_first()? != 0;
+    let skip = if has_skip { Some(read_skip(&mut data)?) } else { None };
+    data.is_empty().then(|| Box::new((own, skip)))
+}
+
+fn encode_tail_into(out: &mut Vec<u8>, own: &OwnSurface, skip: Option<&SkipInfo>) {
+    write_own(out, own);
+    match skip {
+        None => out.push(0),
+        Some(skip) => {
+            out.push(1);
+            write_skip(out, skip);
+        }
+    }
+}
+
 #[derive(Debug)]
 enum Tail {
-    /// Unparsed serialized `(OwnSurface, Option<SkipInfo>)` bytes from disk,
-    /// decoded lazily on first Case-A miss.
-    Raw {
-        bytes: Box<[u8]>,
-        parsed: std::sync::OnceLock<Option<Box<TailData>>>,
+    /// Unparsed serialized `(OwnSurface, Option<SkipInfo>)` stored in `receipts.tail`,
+    /// read lazily via `pread` and decoded only on first Case-A miss.
+    Disk {
+        file: Arc<TailFile>,
+        offset: u64,
+        len: u32,
+        checksum: u64,
+        parsed: OnceLock<Option<Box<TailData>>>,
     },
     Parsed(Box<TailData>),
 }
@@ -146,24 +231,21 @@ impl Tail {
     fn get(&self) -> Option<&(OwnSurface, Option<SkipInfo>)> {
         match self {
             Tail::Parsed(boxed) => Some(boxed),
-            Tail::Raw { bytes, parsed } => parsed.get_or_init(|| {
-                let mut data = &bytes[..];
-                let own = read_own(&mut data)?;
-                let has_skip = *data.split_off_first()? != 0;
-                let skip = if has_skip { Some(read_skip(&mut data)?) } else { None };
-                data.is_empty().then(|| Box::new((own, skip)))
+            Tail::Disk { file, offset, len, checksum, parsed } => parsed.get_or_init(|| {
+                let bytes = file.read_slice(*offset, *len, *checksum)?;
+                decode_tail(&bytes)
             }).as_deref(),
         }
     }
 
     fn get_mut(&mut self) -> Option<&mut (OwnSurface, Option<SkipInfo>)> {
-        if let Tail::Raw { .. } = self {
+        if let Tail::Disk { .. } = self {
             let parsed = self.get()?.clone();
             *self = Tail::Parsed(Box::new(parsed));
         }
         match self {
             Tail::Parsed(boxed) => Some(boxed),
-            Tail::Raw { .. } => unreachable!(),
+            Tail::Disk { .. } => unreachable!(),
         }
     }
 }
@@ -294,9 +376,8 @@ pub(super) fn bloom_might_contain(words: &[u64], name: &str) -> bool {
     bloom_might_contain_parts(words, &[name.as_bytes()])
 }
 
-fn path(dir: &Path, name: &str) -> PathBuf {
-    let hex: String = digest(name.as_bytes())[..16].iter().map(|b| format!("{b:02x}")).collect();
-    dir.join(format!("{hex}.k1t"))
+fn name_hash(name: &str) -> [u8; 16] {
+    digest(name.as_bytes())[..16].try_into().unwrap()
 }
 
 impl Receipt {
@@ -438,90 +519,329 @@ impl Receipt {
         );
         self.stamp = stamp(name, self.text, imports);
     }
+}
 
-    /// Missing and damaged receipts are the same: the module is looked at again.
-    pub fn read(dir: &Path, name: &str) -> Option<Self> {
-        let bytes = fs::read(path(dir, name)).ok()?;
-        let (mut data, sum) = bytes.split_last_chunk::<32>()?;
-        if digest(data) != *sum { return None }
-        let data = &mut data;
-        if data.split_off(..4)? != b"K1R2" { return None }
-        let (text, stamp, names, proofs) = (hash(data)?, hash(data)?, hash(data)?, hash(data)?);
-        let (own_outline, own_proofs) = (hash(data)?, hash(data)?);
-        let assumes = *data.split_off_first()? != 0;
-        let tests_checked = *data.split_off_first()? != 0;
-        let warnings = read_warnings(data).ok()?;
-        if heather_elab_v2_arena::strict() && !warnings.is_empty() { return None }
-        let count = number(data)?;
-        let tests = number(data)?;
-        let kernel_axioms = number(data)?;
-        let axiom_count = count32(data)?;
-        let mut axioms = Vec::with_capacity(axiom_count);
-        for _ in 0..axiom_count { axioms.push(string(data)?); }
-        let extern_count = count32(data)?;
-        let mut extern_fns = Vec::with_capacity(extern_count);
-        for _ in 0..extern_count {
-            let name = string(data)?;
-            let abi = string(data)?;
-            let symbol = string(data)?;
-            extern_fns.push(super::ExternFnDecl { name, abi, symbol });
+/// Read-only view of a cache directory's packed receipt store (`receipts.idx`
+/// and lazy `pread`-backed `receipts.tail`), opened once per check per cache
+/// directory so warm runs perform O(1) file opens and zero tail reads.
+#[derive(Debug, Default)]
+pub(super) struct ReceiptStore {
+    idx: Box<[u8]>,
+    count: usize,
+    tail: Option<Arc<TailFile>>,
+}
+
+impl ReceiptStore {
+    /// Open the packed receipt store in `dir`. Missing or damaged files yield
+    /// an empty store so affected modules are simply checked again.
+    pub(super) fn open(dir: &Path) -> Self {
+        let idx_path = dir.join(IDX_FILE);
+        let tail_path = dir.join(TAIL_FILE);
+        for _ in 0..2 {
+            let Some((idx, idx_gen, count)) = read_valid_idx(&idx_path) else {
+                return Self::default();
+            };
+            let Some(tail) = TailFile::open(&tail_path) else {
+                return Self::default();
+            };
+            if tail.generation == idx_gen {
+                return Self { idx, count, tail: Some(Arc::new(tail)) };
+            }
         }
-        let raw_tail: Box<[u8]> = (*data).into();
-        Some(Self {
-            text, stamp,
-            offer: Offer { names, proofs, assumes, axioms: kernel_axioms },
-            declared: Declared { count, tests, axioms, extern_fns, kernel_axioms },
-            warnings,
-            tests_checked,
-            own_outline,
-            own_proofs,
-            tail: Tail::Raw { bytes: raw_tail, parsed: std::sync::OnceLock::new() },
-        })
+        Self::default()
     }
 
-    pub fn write(&self, dir: &Path, name: &str) -> Result<()> {
-        let tail_hint = match &self.tail {
-            Tail::Raw { bytes, .. } => bytes.len(),
-            Tail::Parsed(_) => 512,
-        };
-        let mut bytes = Vec::with_capacity(256 + tail_hint);
-        bytes.extend(b"K1R2");
-        bytes.extend(self.text);
-        bytes.extend(self.stamp);
-        bytes.extend(self.offer.names);
-        bytes.extend(self.offer.proofs);
-        bytes.extend(self.own_outline);
-        bytes.extend(self.own_proofs);
-        bytes.push(self.offer.assumes.into());
-        bytes.push(self.tests_checked.into());
-        write_warnings(&mut bytes, &self.warnings);
-        bytes.extend((self.declared.count as u64).to_le_bytes());
-        bytes.extend((self.declared.tests as u64).to_le_bytes());
-        bytes.extend((self.declared.kernel_axioms as u64).to_le_bytes());
-        write_strings(&mut bytes, &self.declared.axioms);
-        put_u32(&mut bytes, self.declared.extern_fns.len());
-        for ext in &self.declared.extern_fns {
-            put_str(&mut bytes, &ext.name);
-            put_str(&mut bytes, &ext.abi);
-            put_str(&mut bytes, &ext.symbol);
-        }
-        match &self.tail {
-            Tail::Raw { bytes: raw, .. } => bytes.extend_from_slice(raw),
-            Tail::Parsed(boxed) => {
-                let (own, skip) = &**boxed;
-                write_own(&mut bytes, own);
-                match skip {
-                    None => bytes.push(0),
-                    Some(skip) => {
-                        bytes.push(1);
-                        write_skip(&mut bytes, skip);
-                    }
+    /// Look up one module's hot receipt header by binary search over the sorted
+    /// index directory. Never touches `receipts.tail`.
+    pub(super) fn get(&self, name: &str) -> Option<Receipt> {
+        let tail_file = self.tail.as_ref()?;
+        if self.count == 0 { return None }
+        let target = name_hash(name);
+        let dir_bytes = &self.idx[IDX_HEADER..IDX_HEADER + self.count * IDX_DIR_ENTRY];
+        let mut lo = 0usize;
+        let mut hi = self.count;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let entry = &dir_bytes[mid * IDX_DIR_ENTRY..(mid + 1) * IDX_DIR_ENTRY];
+            match entry[..16].cmp(&target) {
+                std::cmp::Ordering::Less => lo = mid + 1,
+                std::cmp::Ordering::Greater => hi = mid,
+                std::cmp::Ordering::Equal => {
+                    let rec_off = u32::from_le_bytes(entry[16..20].try_into().ok()?) as usize;
+                    let rec_len = u32::from_le_bytes(entry[20..24].try_into().ok()?) as usize;
+                    let rec = self.idx.get(rec_off..rec_off.checked_add(rec_len)?)?;
+                    return decode_hot_record(rec, Arc::clone(tail_file));
                 }
             }
         }
-        bytes.extend(digest(&bytes));
-        publish(&path(dir, name), &bytes).map(drop)
+        None
     }
+
+    /// Atomically merge and flush a batch of receipts into `dir` under an
+    /// exclusive lock on `receipts.lock`. Appends only new/changed tails to
+    /// `receipts.tail`, compacts when dead space grows large, and atomically
+    /// replaces `receipts.idx`.
+    pub(super) fn flush(dir: &Path, updates: &[(&str, &Receipt)]) -> Result<()> {
+        if updates.is_empty() { return Ok(()) }
+        fs::create_dir_all(dir)?;
+        let lock_path = dir.join(LOCK_FILE);
+        let lock = File::options().create(true).truncate(false).write(true).open(&lock_path)?;
+        let _ = lock.lock();
+
+        let idx_path = dir.join(IDX_FILE);
+        let tail_path = dir.join(TAIL_FILE);
+        let existing_idx = read_valid_idx(&idx_path);
+        let existing_tail = TailFile::open(&tail_path);
+        let existing_tail_len = fs::metadata(&tail_path).map(|m| m.len()).unwrap_or(0);
+
+        // Load existing valid entries if index and tail generations agree.
+        let mut entries: BTreeMap<[u8; 16], Vec<u8>> = BTreeMap::new();
+        let (mut cur_gen, mut old_tail) = match (existing_idx, existing_tail) {
+            (Some((idx_bytes, idx_gen, count)), Some(tf))
+                if tf.generation == idx_gen && existing_tail_len >= TAIL_HEADER as u64 =>
+            {
+                let dir_bytes = &idx_bytes[IDX_HEADER..IDX_HEADER + count * IDX_DIR_ENTRY];
+                for i in 0..count {
+                    let e = &dir_bytes[i * IDX_DIR_ENTRY..(i + 1) * IDX_DIR_ENTRY];
+                    let nh: [u8; 16] = e[..16].try_into().unwrap();
+                    let off = u32::from_le_bytes(e[16..20].try_into().unwrap()) as usize;
+                    let len = u32::from_le_bytes(e[20..24].try_into().unwrap()) as usize;
+                    if let Some(rec) = idx_bytes.get(off..off.saturating_add(len))
+                        && rec.len() >= TAIL_LOC_BYTES
+                    {
+                        entries.insert(nh, rec.to_vec());
+                    }
+                }
+                (idx_gen, Some(tf))
+            }
+            (Some((_, idx_gen, _)), _) => (idx_gen.wrapping_add(1).max(1), None),
+            _ => (1u64, None),
+        };
+
+        // Estimate whether compacting `receipts.tail` is worthwhile.
+        let update_hashes: BTreeSet<[u8; 16]> = updates.iter().map(|(n, _)| name_hash(n)).collect();
+        let kept_live: u64 = entries.iter()
+            .filter(|(nh, _)| !update_hashes.contains(*nh))
+            .filter_map(|(_, rec)| read_tail_loc(rec).map(|(_, len, _)| u64::from(len)))
+            .sum();
+        let should_compact = old_tail.is_none()
+            || (existing_tail_len > COMPACT_MIN_BYTES && existing_tail_len > kept_live.saturating_mul(3));
+
+        if should_compact {
+            let new_gen = if old_tail.is_some() { cur_gen.wrapping_add(1).max(1) } else { cur_gen };
+            let mut new_tail = Vec::with_capacity(TAIL_HEADER + (kept_live as usize).min(4 * 1024 * 1024));
+            new_tail.extend_from_slice(TAIL_MAGIC);
+            new_tail.extend_from_slice(&new_gen.to_le_bytes());
+            let mut compacted: BTreeMap<[u8; 16], Vec<u8>> = BTreeMap::new();
+            if let Some(tf) = old_tail.take() {
+                for (nh, mut rec) in entries {
+                    if update_hashes.contains(&nh) { continue }
+                    let Some((off, len, sum)) = read_tail_loc(&rec) else { continue };
+                    let Some(bytes) = tf.read_slice(off, len, sum) else { continue };
+                    let new_off = new_tail.len() as u64;
+                    new_tail.extend_from_slice(&bytes);
+                    patch_tail_loc(&mut rec, new_off, len, sum);
+                    compacted.insert(nh, rec);
+                }
+            }
+            for &(name, receipt) in updates {
+                let Some(tail_bytes) = encode_receipt_tail(receipt) else { continue };
+                let Some(tail_len) = u32::try_from(tail_bytes.len()).ok().filter(|&l| l <= MAX_TAIL_LEN) else {
+                    continue
+                };
+                let tail_off = new_tail.len() as u64;
+                let tail_sum = store::checksum(&tail_bytes);
+                new_tail.extend_from_slice(&tail_bytes);
+                compacted.insert(name_hash(name), encode_hot_record(receipt, tail_off, tail_len, tail_sum));
+            }
+            publish(&tail_path, &new_tail)?;
+            cur_gen = new_gen;
+            entries = compacted;
+        } else {
+            let mut tail_file = File::options().write(true).open(&tail_path)?;
+            let mut cur_off = tail_file.seek(SeekFrom::End(0))?;
+            let mut append_buf = Vec::new();
+            for &(name, receipt) in updates {
+                let nh = name_hash(name);
+                // Reuse existing tail slice in place when unchanged (e.g. Case-B skip with untouched tail).
+                let loc = match &receipt.tail {
+                    Tail::Disk { file, offset, len, checksum, .. }
+                        if file.generation == cur_gen && offset.saturating_add(u64::from(*len)) <= cur_off =>
+                    {
+                        Some((*offset, *len, *checksum))
+                    }
+                    _ => encode_receipt_tail(receipt).and_then(|tail_bytes| {
+                        let tail_len = u32::try_from(tail_bytes.len()).ok().filter(|&l| l <= MAX_TAIL_LEN)?;
+                        let tail_off = cur_off;
+                        let tail_sum = store::checksum(&tail_bytes);
+                        append_buf.extend_from_slice(&tail_bytes);
+                        cur_off += u64::from(tail_len);
+                        Some((tail_off, tail_len, tail_sum))
+                    }),
+                };
+                if let Some((tail_off, tail_len, tail_sum)) = loc {
+                    entries.insert(nh, encode_hot_record(receipt, tail_off, tail_len, tail_sum));
+                }
+            }
+            if !append_buf.is_empty() {
+                tail_file.write_all(&append_buf)?;
+            }
+        }
+
+        let idx_bytes = build_idx(cur_gen, &entries)?;
+        publish(&idx_path, &idx_bytes)?;
+        drop(lock);
+        Ok(())
+    }
+}
+
+fn read_valid_idx(path: &Path) -> Option<(Box<[u8]>, u64, usize)> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_IDX_BYTES { return None }
+    let bytes = fs::read(path).ok()?;
+    if bytes.len() < IDX_HEADER + 8 { return None }
+    let (body, sum_bytes) = bytes.split_last_chunk::<8>()?;
+    if store::checksum(body) != u64::from_le_bytes(*sum_bytes) { return None }
+    if &body[..4] != IDX_MAGIC { return None }
+    let generation = u64::from_le_bytes(body[4..12].try_into().ok()?);
+    let count = u32::from_le_bytes(body[12..16].try_into().ok()?) as usize;
+    let dir_end = IDX_HEADER.checked_add(count.checked_mul(IDX_DIR_ENTRY)?)?;
+    if dir_end > body.len() { return None }
+    Some((bytes.into_boxed_slice(), generation, count))
+}
+
+fn build_idx(generation: u64, entries: &BTreeMap<[u8; 16], Vec<u8>>) -> Result<Vec<u8>> {
+    let count = u32::try_from(entries.len()).map_err(|_| io::Error::other("receipt index overflow"))?;
+    let dir_end = IDX_HEADER + entries.len() * IDX_DIR_ENTRY;
+    let body_len: usize = entries.values().map(Vec::len).sum();
+    let total = dir_end + body_len + 8;
+    let mut out = Vec::with_capacity(total);
+    out.extend_from_slice(IDX_MAGIC);
+    out.extend_from_slice(&generation.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    let mut pos = dir_end;
+    for (nh, rec) in entries {
+        let off = u32::try_from(pos).map_err(|_| io::Error::other("receipt index too large"))?;
+        let len = u32::try_from(rec.len()).map_err(|_| io::Error::other("receipt record too large"))?;
+        out.extend_from_slice(nh);
+        out.extend_from_slice(&off.to_le_bytes());
+        out.extend_from_slice(&len.to_le_bytes());
+        pos += rec.len();
+    }
+    for rec in entries.values() {
+        out.extend_from_slice(rec);
+    }
+    let sum = store::checksum(&out);
+    out.extend_from_slice(&sum.to_le_bytes());
+    Ok(out)
+}
+
+fn read_tail_loc(rec: &[u8]) -> Option<(u64, u32, u64)> {
+    if rec.len() < TAIL_LOC_BYTES { return None }
+    let tail = &rec[rec.len() - TAIL_LOC_BYTES..];
+    let off = u64::from_le_bytes(tail[0..8].try_into().ok()?);
+    let len = u32::from_le_bytes(tail[8..12].try_into().ok()?);
+    let sum = u64::from_le_bytes(tail[12..20].try_into().ok()?);
+    Some((off, len, sum))
+}
+
+fn patch_tail_loc(rec: &mut [u8], off: u64, len: u32, sum: u64) {
+    let start = rec.len() - TAIL_LOC_BYTES;
+    rec[start..start + 8].copy_from_slice(&off.to_le_bytes());
+    rec[start + 8..start + 12].copy_from_slice(&len.to_le_bytes());
+    rec[start + 12..start + 20].copy_from_slice(&sum.to_le_bytes());
+}
+
+fn encode_receipt_tail(receipt: &Receipt) -> Option<Vec<u8>> {
+    match &receipt.tail {
+        Tail::Parsed(boxed) => {
+            let mut out = Vec::with_capacity(512);
+            encode_tail_into(&mut out, &boxed.0, boxed.1.as_ref());
+            Some(out)
+        }
+        Tail::Disk { file, offset, len, checksum, parsed } => {
+            if let Some(bytes) = file.read_slice(*offset, *len, *checksum) {
+                return Some(bytes.into_vec());
+            }
+            let boxed = parsed.get()?.as_deref()?;
+            let mut out = Vec::with_capacity(512);
+            encode_tail_into(&mut out, &boxed.0, boxed.1.as_ref());
+            Some(out)
+        }
+    }
+}
+
+fn encode_hot_record(receipt: &Receipt, tail_off: u64, tail_len: u32, tail_sum: u64) -> Vec<u8> {
+    let mut out = Vec::with_capacity(256);
+    out.extend(receipt.text);
+    out.extend(receipt.stamp);
+    out.extend(receipt.offer.names);
+    out.extend(receipt.offer.proofs);
+    out.extend(receipt.own_outline);
+    out.extend(receipt.own_proofs);
+    let flags = u8::from(receipt.offer.assumes) | (u8::from(receipt.tests_checked) << 1);
+    out.push(flags);
+    write_warnings(&mut out, &receipt.warnings);
+    out.extend((receipt.declared.count as u64).to_le_bytes());
+    out.extend((receipt.declared.tests as u64).to_le_bytes());
+    out.extend((receipt.declared.kernel_axioms as u64).to_le_bytes());
+    write_strings(&mut out, &receipt.declared.axioms);
+    put_u32(&mut out, receipt.declared.extern_fns.len());
+    for ext in &receipt.declared.extern_fns {
+        put_str(&mut out, &ext.name);
+        put_str(&mut out, &ext.abi);
+        put_str(&mut out, &ext.symbol);
+    }
+    out.extend_from_slice(&tail_off.to_le_bytes());
+    out.extend_from_slice(&tail_len.to_le_bytes());
+    out.extend_from_slice(&tail_sum.to_le_bytes());
+    out
+}
+
+fn decode_hot_record(mut data: &[u8], tail_file: Arc<TailFile>) -> Option<Receipt> {
+    let data = &mut data;
+    let (text, stamp, names, proofs) = (hash(data)?, hash(data)?, hash(data)?, hash(data)?);
+    let (own_outline, own_proofs) = (hash(data)?, hash(data)?);
+    let flags = *data.split_off_first()?;
+    let assumes = (flags & 1) != 0;
+    let tests_checked = (flags & 2) != 0;
+    let warnings = read_warnings(data).ok()?;
+    if heather_elab_v2_arena::strict() && !warnings.is_empty() { return None }
+    let count = number(data)?;
+    let tests = number(data)?;
+    let kernel_axioms = number(data)?;
+    let axiom_count = count32(data)?;
+    let mut axioms = Vec::with_capacity(axiom_count);
+    for _ in 0..axiom_count { axioms.push(string(data)?); }
+    let extern_count = count32(data)?;
+    let mut extern_fns = Vec::with_capacity(extern_count);
+    for _ in 0..extern_count {
+        let name = string(data)?;
+        let abi = string(data)?;
+        let symbol = string(data)?;
+        extern_fns.push(super::ExternFnDecl { name, abi, symbol });
+    }
+    let tail_off = u64::from_le_bytes(data.split_off(..8)?.try_into().ok()?);
+    let tail_len = u32::from_le_bytes(data.split_off(..4)?.try_into().ok()?);
+    let tail_sum = u64::from_le_bytes(data.split_off(..8)?.try_into().ok()?);
+    if !data.is_empty() { return None }
+    Some(Receipt {
+        text,
+        stamp,
+        offer: Offer { names, proofs, assumes, axioms: kernel_axioms },
+        declared: Declared { count, tests, axioms, extern_fns, kernel_axioms },
+        warnings,
+        tests_checked,
+        own_outline,
+        own_proofs,
+        tail: Tail::Disk {
+            file: tail_file,
+            offset: tail_off,
+            len: tail_len,
+            checksum: tail_sum,
+            parsed: OnceLock::new(),
+        },
+    })
 }
 
 fn put_u32(out: &mut Vec<u8>, n: usize) { out.extend((n as u32).to_le_bytes()); }
@@ -670,5 +990,71 @@ fn read_skip(data: &mut &[u8]) -> Option<SkipInfo> {
         loaded_mods, loaded_bloom, asked_bloom, asked_has_member,
         reads_classes, reads_tables, age_mods, age_pairs, brings_dst, selection_names, glob_bloom,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_receipt(seed: u8, dep: &str) -> Receipt {
+        let h = |x: u8| [x; 32];
+        let own = OwnSurface {
+            own_outline: h(seed),
+            own_proofs: h(seed.wrapping_add(1)),
+            filters_hash: [0; 32],
+            has_facade: false,
+            phase: 1,
+            dependencies: vec![dep.to_owned()],
+            rows: vec![(format!("f_{seed}"), h(seed.wrapping_add(2)), false)],
+            helpers_hash: [0; 32],
+            designations_hash: [0; 32],
+            laws_hash: [0; 32],
+            runs_hash: [0; 32],
+            instance_classes: vec![],
+            tables: vec![],
+        };
+        let offer = Offer { names: h(seed.wrapping_add(3)), proofs: h(seed.wrapping_add(4)), assumes: false, axioms: 0 };
+        let declared = Declared { count: usize::from(seed), tests: 0, axioms: vec![], extern_fns: vec![], kernel_axioms: 0 };
+        Receipt::new(h(seed.wrapping_add(5)), h(seed.wrapping_add(6)), offer, declared, vec![], true, own, None)
+    }
+
+    #[test]
+    fn packed_receipt_store_merges_lazy_reads_and_recovers_from_corruption() {
+        let dir = std::env::temp_dir().join(format!("k1-receipt-store-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let r1 = sample_receipt(1, "base");
+        let r2 = sample_receipt(2, "core");
+        ReceiptStore::flush(&dir, &[("a::one", &r1)]).unwrap();
+        ReceiptStore::flush(&dir, &[("b::two", &r2)]).unwrap();
+
+        let store = ReceiptStore::open(&dir);
+        let got1 = store.get("a::one").unwrap();
+        let got2 = store.get("b::two").unwrap();
+        assert!(store.get("missing").is_none());
+        assert_eq!(got1.text, r1.text);
+        assert_eq!(got2.declared.count, 2);
+        // Tail is lazily loaded via pread only when `own()` is requested.
+        assert_eq!(got1.own().unwrap().dependencies, vec!["base"]);
+        assert_eq!(got2.own().unwrap().dependencies, vec!["core"]);
+
+        // Re-flushing a Disk-backed receipt preserves its tail cleanly.
+        ReceiptStore::flush(&dir, &[("a::one", &got1)]).unwrap();
+        let reopened = ReceiptStore::open(&dir);
+        assert_eq!(reopened.get("a::one").unwrap().own().unwrap().rows[0].0, "f_1");
+
+        // Corrupting `receipts.tail` leaves hot headers readable, while lazy `own()` returns `None`.
+        let tail_path = dir.join(TAIL_FILE);
+        let mut raw_tail = fs::read(&tail_path).unwrap();
+        *raw_tail.last_mut().unwrap() ^= 0xff;
+        fs::write(&tail_path, &raw_tail).unwrap();
+        let store_bad_tail = ReceiptStore::open(&dir);
+        assert!(store_bad_tail.get("b::two").unwrap().own().is_none());
+
+        // Corrupting `receipts.idx` yields an empty store safely.
+        fs::write(dir.join(IDX_FILE), b"corrupt").unwrap();
+        assert!(ReceiptStore::open(&dir).get("a::one").is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 

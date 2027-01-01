@@ -67,7 +67,7 @@ impl crate::Module {
 
 impl Elab<'_, '_> {
     /// `None` when the goal is not about such a type.
-    pub(super) fn ordered_linarith(&mut self, expected: Local, args: &[Node<Arg>], d: usize) -> Result<Option<E>> {
+    pub(super) fn ordered_linarith(&mut self, expected: Local, args: &[Node<Arg>], d: usize) -> Result<Option<Local>> {
         if !self.module.has_orders() { return Ok(None) }
         let expected = self.a.beta(expected)?;
         // `linarith((8, h))` is about `Nat`, and has the weights written out.
@@ -100,8 +100,7 @@ impl Elab<'_, '_> {
         for (h, ty) in known { self.facts_in(&mut o, h, ty, 0, &mut facts)?; }
         let mut r = if o.has_sums() { self.reader(o.same)? } else { None };
         if r.is_none() && o.has_sums() { return Err(err("linarith needs a ring, and this order has none")) }
-        let Some(proof) = self.prove_ordered(&mut o, &mut r, expected, &facts, d, 0)? else { return Ok(None) };
-        self.kernel_term(proof).map(Some)
+        self.prove_ordered(&mut o, &mut r, expected, &facts, d, 0)
     }
 
     /// The order that a goal is about.
