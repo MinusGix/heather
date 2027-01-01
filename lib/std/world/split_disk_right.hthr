@@ -1,0 +1,186 @@
+// Which handles come back from file I/O, including on error.
+//
+// Reading preserves the descriptor, the channel slot and the page size.
+// Writing preserves the descriptor and slot. Closing a file puts its
+// final request history back in exactly its own slot.
+import self::channel;
+import self::copy;
+import self::disk;
+import self::linux;
+import self::read;
+import self::split_disk;
+import self::text;
+import self::thing;
+import self::write;
+import std::core::result;
+import std::data::list::list;
+import std::num;
+import std::word;
+
+// The descriptor may be reused after close. While the file is open,
+// its descriptor and its place in the file pool stay together.
+fn FilePage::handle_and_size(file: FilePage) → (u64 × ℕ) × ℕ { ((file.fd, file.ch.slot), file.page.len()) }
+
+theorem FilePage::receive_keeps(file: FilePage): handle_and_size(receive(file).snd) = handle_and_size(file) {
+    rw(receive, ask, FileChannel::read, FileChannel::read_into);
+    match Nat::le_bool(3, file.fd.to_nat()) {
+        true => {
+            let most: u64 := BitVec::of_nat(file.page.len());
+            let got := Thing::ask(file.ch.thing, Linux::Request::read(file.fd, most.to_nat()));
+            cong_fn(λ len => ((file.fd, file.ch.slot), len),
+                Linux::in_part_length(file.page, (0: u64).to_nat(), most.to_nat(), got.fst.bytes, FileChannel::whole_page(file.page)))
+        },
+        false => Refl(),
+    }
+}
+
+theorem FilePage::ask_at_keeps(at, most: u64, file: FilePage):
+    handle_and_size(ask_at(at, most, file).snd) = handle_and_size(file)
+{
+    rw(ask_at);
+    if fits: at.to_nat() + most.to_nat() <= file.page.len() {
+        rw(FileChannel::read_into);
+        match Nat::le_bool(3, file.fd.to_nat()) {
+            true => {
+                let got := Thing::ask(file.ch.thing, Linux::Request::read(file.fd, most.to_nat()));
+                cong_fn(λ len => ((file.fd, file.ch.slot), len),
+                    Linux::in_part_length(file.page, at.to_nat(), most.to_nat(), got.fst.bytes, fits))
+            },
+            false => Refl(),
+        }
+    } else {
+        Refl()
+    }
+}
+
+theorem BufferedReadFile::next_keeps(file: BufferedReadFile):
+    FilePage::handle_and_size(next(file).snd.input.inner.raw) = FilePage::handle_and_size(file.input.inner.raw)
+{
+    File::next_keeps(FilePage::handle_and_size, FilePage::receive_keeps, file.input)
+}
+
+theorem WriteFile::send_keeps(file: WriteFile, t: Text): {
+    let after := send(file, t).snd;
+    (after.fd, after.ch.slot) = (file.fd, file.ch.slot)
+} {
+    rw(send, FileChannel::write);
+    match Nat::le_bool(3, file.fd.to_nat()) {
+        true => Refl(),
+        false => Refl(),
+    }
+}
+
+theorem WriteFile::write_keeps(file: WriteFile, t: Text): {
+    let after := write(file, t).snd;
+    (after.fd, after.ch.slot) = (file.fd, file.ch.slot)
+} {
+    File::send_all_keeps(λ (w: WriteFile) => (w.fd, w.ch.slot), send_keeps, file, t)
+}
+
+// This includes read and write failures, short writes and retries.
+theorem copy_keeps_handles(src: BufferedReadFile, dst: WriteFile): {
+    let (_, (from, to)) := copy(src, dst);
+    FilePage::handle_and_size(from.input.inner.raw) = FilePage::handle_and_size(src.input.inner.raw) ∧ (to.fd, to.ch.slot) = (dst.fd, dst.ch.slot)
+} {
+    ⟨copy_keeps_source(λ (r: BufferedReadFile) => FilePage::handle_and_size(r.input.inner.raw), BufferedReadFile::next_keeps, src, dst),
+        copy_keeps(λ (w: WriteFile) => (w.fd, w.ch.slot), WriteFile::write_keeps, src, dst)⟩
+}
+
+theorem ReadFile::read_at_keeps(file: ReadFile, at, most: u64, page: Text): {
+    let (_, (after, buffer)) := read_at(file, at, most, page);
+    ((after.fd, after.ch.slot), buffer.len()) = ((file.fd, file.ch.slot), page.len())
+} {
+    let raw := FilePage::mk(file.fd, file.ch, page);
+    have kept := insist_keeps(FilePage::left, FilePage::ask_at(at, most), FilePage::fewer(at, most),
+        FilePage::handle_and_size, FilePage::ask_at_keeps(at, most), raw);
+    rw(read_at);
+    match insist(FilePage::left, FilePage::ask_at(at, most), FilePage::fewer(at, most), raw) {
+        (Err(_), _) => kept,
+        (Ok(n), _) => if n <= most { kept } else { kept },
+    }
+}
+
+theorem ReadFile::read_into_keeps(file: ReadFile, page: Text): {
+    let (_, (after, buffer)) := read_into(file, page);
+    ((after.fd, after.ch.slot), buffer.len()) = ((file.fd, file.ch.slot), page.len())
+} {
+    read_at_keeps(file, 0, BitVec::of_nat(page.len()), page)
+}
+
+theorem ReadFile::copy_to_keeps<W: Write>(file: ReadFile, page: Text, out: W): {
+    let (_, (after, (buffer, _))) := copy_to(file, page, out);
+    ((after.fd, after.ch.slot), buffer.len()) = ((file.fd, file.ch.slot), page.len())
+} {
+    rw(copy_to);
+    if page = b"" {
+        Refl()
+    } else {
+        let src := Input::new(File::mk(FilePage::mk(file.fd, file.ch, page)));
+        copy_keeps_source(λ (r: Input<File<FilePage>>) => FilePage::handle_and_size(r.inner.raw),
+            File::next_keeps(FilePage::handle_and_size, FilePage::receive_keeps), src, out)
+    }
+}
+
+// While a reader has the disk buffer, another attempt fails before
+// touching the pool or the name page.
+theorem SplitDisk::already_lent(disk: SplitDisk, name: Text, busy: disk.busy = true):
+    open_buffered(disk, name) = (Err(Error::too_many), disk)
+{
+    rw(open_buffered, busy);
+    Refl()
+}
+
+// Closing returns this channel's final history, even on an invalid
+// descriptor or a delayed write failure. Other slots stay unchanged.
+theorem FilePool::returns(pool: FilePool, ch: FileChannel, fd: u64):
+    close(pool, ch, fd).snd.files = returned(pool, ch)
+{
+    rw(close);
+    if 3 <= fd.to_nat() { Refl() } else { Refl() }
+}
+
+theorem FilePool::returns_here(pool: FilePool, ch: FileChannel, fd: u64):
+    close(pool, ch, fd).snd.files(ch.slot) = ch.thing
+{
+    rw(returns, returned);
+    Condition::taken((Refl(): ch.slot = ch.slot))
+}
+
+theorem FilePool::returns_other(
+    pool: FilePool, ch: FileChannel, fd: u64, k: ℕ,
+    other: k != ch.slot,
+): close(pool, ch, fd).snd.files(k) = pool.files(k) {
+    rw(returns, returned);
+    Condition::skipped(other)
+}
+
+theorem FilePool::returns_once(pool: FilePool, ch: FileChannel, fd: u64, valid: 3 <= fd.to_nat()):
+    close(pool, ch, fd).snd.control.asked = pool.control.asked ++ [Linux::Request::close(fd)]
+{
+    rw(close, Condition::taken(valid));
+    Thing::has_asked(pool.control, Linux::Request::close(fd))
+}
+
+theorem SplitDisk::returns_read(disk: SplitDisk, file: ReadFile):
+    close_read(disk, file) = disk with { pool = FilePool::close(disk.pool, file.ch, file.fd).snd }
+{
+    Refl()
+}
+
+theorem SplitDisk::returns_write(disk: SplitDisk, file: WriteFile):
+    close_write(disk, file).snd = disk with { pool = FilePool::close(disk.pool, file.ch, file.fd).snd }
+{
+    rw(close_write);
+    match Answer::of(FilePool::close(disk.pool, file.ch, file.fd).fst) {
+        Answer::did(n) => if n = 0 { Refl() } else { Refl() },
+        Answer::failed(_) => Refl(),
+        Answer::interrupted => Refl(),
+    }
+}
+
+theorem SplitDisk::returns_buffered(disk: SplitDisk, file: BufferedReadFile): {
+    let raw := file.input.inner.raw;
+    close_buffered(disk, file) = disk with {
+        pool = FilePool::close(disk.pool, raw.ch, raw.fd).snd, busy = false, buffer = raw.page,
+    }
+} { Refl() }

@@ -168,6 +168,29 @@ theorem insist_rule<F, A>(
     )
 }
 
+// Retrying after a signal preserves anything the individual calls preserve.
+theorem insist_keeps<F: Type, A: Type, B: Type>(
+    left: F → ℕ, call: F → Answer<A> × F, less: ∀ from: F, Answer::Less(left, from, call(from)), seen: F → B,
+    same: ∀ from: F, seen(call(from).snd) = seen(from),
+    from: F,
+): seen(insist(left, call, less, from).snd) = seen(from) {
+    insist_rule(
+        left,
+        call,
+        less,
+        λ before result => seen(result.snd) = seen(before),
+        λ before => {
+            have kept := same(before);
+            match call(before) {
+                (Answer::did(_), _) => kept,
+                (Answer::interrupted, _) => λ _ later => later.trans(kept),
+                (Answer::failed(_), _) => kept,
+            }
+        },
+        from,
+    )
+}
+
 theorem drop_shorter(t: Text, n: u64, some: 0 < n ∧ n.to_nat() <= t.len()): t.drop(n.to_nat()).len() < t.len() {
     by ground(len_drop(t, n.to_nat()), some)
 }
@@ -220,6 +243,39 @@ namespace File {
         } else {
             Err(Error::impossible)
         }
+    }
+
+    // Signals and short writes may cause several sends, even on the error path.
+    theorem send_all_keeps<F: Send, B: Type>(
+        seen: F → B,
+        same: ∀ f: F, ∀ t: Text, seen(F.send(f, t).snd) = seen(f),
+        file: F, t: Text,
+    ): seen(send_all(file, t).snd) = seen(file) {
+        measure_induction(
+            λ (t: Text) => t.len(),
+            λ t => ∀ file: F, seen(send_all(file, t).snd) = seen(file),
+            λ t shorter file => {
+                rw(send_all);
+                if empty: t = b"" {
+                    Refl()
+                } else {
+                    have kept: seen(send_some(file, t).snd) = seen(file) :=
+                        insist_keeps(F.signals, λ f => F.send(f, t), λ f => F.less(f, t), seen, λ f => same(f, t), file);
+                    match send_some(file, t) {
+                        (Err(_), _) => kept,
+                        (Ok(n), after) => if some: 0 < n && n.to_nat() <= t.len() {
+                            shorter(t.drop(n.to_nat()), drop_shorter(t, n, some), after).trans(kept)
+                        } else {
+                            kept
+                        },
+                    }
+                }
+            },
+            Succ(t.len()),
+            t,
+            below_next(t.len()),
+            file,
+        )
     }
 }
 
@@ -453,6 +509,29 @@ instance<F: Receive> Fetch<File<F>> {
             (Got::failed(_), _) => (),
         }
     },
+}
+
+// Stopping, retrying and reporting an error all return the same file.
+theorem File::next_keeps<F: Receive, B: Type>(
+    seen: F → B,
+    same: ∀ f: F, seen(F.receive(f).snd) = seen(f),
+    input: Input<File<F>>,
+): seen(Input::next(input).snd.inner.raw) = seen(input.inner.raw) {
+    match stopped: input.stopped {
+        true => Refl(),
+        false => {
+            let raw := input.inner.raw;
+            have kept: seen(receive_some(raw).snd) = seen(raw) := {
+                rw(receive_some, got_after(_));
+                insist_keeps(F.left, F.receive, _, seen, same, raw)
+            };
+            match receive_some(raw) {
+                (Got::some(_), _) => kept,
+                (Got::end, _) => kept,
+                (Got::failed(_), _) => kept,
+            }
+        },
+    }
 }
 
 instance<F: Gives> Fetches<File<F>> {
