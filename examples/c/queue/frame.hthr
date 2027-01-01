@@ -1,0 +1,90 @@
+// A frame rule for a whole traversal. Strengthen the loop invariant
+// with an arbitrary protected interval. Releases change allocation
+// permissions, and leave the stored fragments in this interval alone.
+export import self::resume;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue {
+    struct Frame(m: Store::Pointers::Heap, a: Store::Address, n: ℕ, s: State) {
+        disjoint: Protected(s.world, a, n),
+        same: Store::Pointers::Preserves(m, s.heap, a, n),
+    }
+
+    namespace Frame({ m: Store::Pointers::Heap }, { a: Store::Address }, { n: ℕ }, { s: State },
+        keep: Frame(m, a, n, s)) {
+        theorem stores(
+            { env: Names }, { post: Trace }, { out: Store::Pointers::Heap },
+            eff: Effect(s.world, env, s.heap, out, post),
+        ): Frame(m, a, n, State::mk(s.world, out)) {
+            Frame::mk(keep.disjoint, λ i h => keep.disjoint.bytes(eff, i, h).trans(keep.same(i, h)))
+        }
+
+        theorem release(id: ℕ): Frame(m, a, n, Callback::finish(s, id)) {
+            Frame::mk(keep.disjoint.kept(id), keep.same)
+        }
+
+        theorem scalar(
+            { i, k: ℕ }, { x: BitVec(8 * k) },
+            data: Store::Pointers::Scalar(m, Store::offset(a, i), k, x),
+            fits: i + k <= n,
+        ): Store::Pointers::Scalar(s.heap, Store::offset(a, i), k, x) {
+            λ j h => {
+                have at := keep.same(i + j, by omega);
+                rw(-Store::offset_add(a, i, j)) in at;
+                at.trans(data(j, h))
+            }
+        }
+    }
+
+    fn guarded(inv: Resource, m: Store::Pointers::Heap, a: Store::Address, n: ℕ) → Resource {
+        λ s xs => inv(s, xs) ∧ Frame(m, a, n, s)
+    }
+
+    namespace Callback {
+        theorem Preserves::frame(
+            { b: Batch }, { h: Store::Address }, { code: u32 },
+            stable: Preserves(b, h, code, release),
+            api: Routines, m: Store::Pointers::Heap, a: Store::Address, n: ℕ,
+        ): Stable(api, b.context.dispatch(code, release), h, guarded(b.pending, m, a, n), b.expect(code)) {
+            Stable::mk(λ s q xs ready taken e t call => {
+                let prior := Ready::mk(inv := b.pending, ready.layout, ready.queue, ready.extra.left);
+                have seen := stable.stable(api).keeps(s, q, xs, prior, taken, e, t, call);
+                have ⟨job, read, valid, same, done⟩ := call;
+                have held: Frame(m, a, n, t) := {
+                    rw(done);
+                    ready.extra.right.stores(taken.effect).release(e.argument.fst)
+                };
+                ⟨seen.left, Ready::mk(seen.right.layout, seen.right.queue, ⟨seen.right.extra, held⟩)⟩
+            })
+        }
+
+        theorem Locked::frame(
+            { loc: Place }, { b: Batch }, { s: State }, { xs: Nodes },
+            input: Locked(loc, b, s, xs),
+            { api: Routines },
+            proof: Verified(api),
+            { unlock: Unlock }, { code: u32 },
+            stable: Preserves(b, loc.local, code, release),
+            same: (u, v: State) → unlock(loc.mutex, u, v) → u = v,
+            { out: State }, { trace: List<Event> },
+            run: Run(api, code, loc, b.context, unlock, release, s, out, trace),
+            { a: Store::Address }, { n: ℕ },
+            apart: Protected(s.world, a, n),
+        ): Frame(s.heap, a, n, out) {
+            have ⟨m, t, moved, unlocks, loop⟩ := run;
+            let r := proof.move.run(input.layout, input.source, input.fresh);
+            have eq := Result::ok_inj(moved.symm.trans(r.run));
+            rw(eq) in unlocks;
+            have clear := same(_, _, unlocks);
+            rw(-clear) in loop;
+            let start := input.detach(r).batch;
+            let inv := guarded(b.pending, s.heap, a, n);
+            have old: Frame(s.heap, a, n, s) := Frame::mk(apart, λ _ _ => Refl());
+            let ok :=
+                Ready::mk(s := State::mk(s.world, r.out), inv := inv, start.layout, start.queue, ⟨start.extra, old.stores(r.effect)⟩);
+            stable.frame(api, s.heap, a, n).order(proof, ok, by omega, loop).right.right.extra.right
+        }
+    }
+}

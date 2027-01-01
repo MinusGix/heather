@@ -3,6 +3,7 @@
 // distinct done functions. Their addresses and the loop are live data.
 // Function identities use separate blocks with no data permissions.
 export import self::result;
+export import examples::c::pointer::update;
 export import self::witness;
 import std::core::option;
 import std::data::list::list;
@@ -27,7 +28,20 @@ namespace C::Source::Links::Queue::Callback::Sample {
         [Event::mk(first.done, first.address, p.cancelled), Event::mk(second.done, second.address, 0)]
     }
 
-    fn space → Store::Space { λ i => if i < 4 { Some(Store::Block::mk(4096, true)) } else { None } }
+    // The last block holds the loop's private bookkeeping. Its
+    // fields are live before, during and after both callbacks.
+    fn inner → Store::Address { (8, 0) }
+
+    fn seed → Store::Pointers::Heap {
+        let m := Store::Pointers::assign(Example::blank, Store::offset(owner, 40), Some(inner));
+        let a := Store::Pointers::scalar(m, Store::offset(inner, 16), 8, 41);
+        let b := Store::Pointers::scalar(a, Store::offset(inner, 24), 8, 9);
+        Store::Pointers::scalar(b, Store::offset(inner, 192), 4, 0)
+    }
+
+    fn space → Store::Space {
+        λ i => if i < 4 { Some(Store::Block::mk(4096, true)) } else if i = 8 { Some(Store::Block::mk(448, true)) } else { None }
+    }
 
     fn handle(l: Owner::Layout) → Store::Address { Store::offset(owner, l.path.member) }
 
@@ -43,7 +57,9 @@ namespace C::Source::Links::Queue::Callback::Sample {
     }
 
     fn objects(p: Profile) → Objects {
-        separate_blocks(space, λ i => if i = 0 { p.head } else { if i = 1 { 0 } else { 24 } })
+        let raw := separate_blocks(space, λ i => if i = 0 { p.head } else { if i = 1 { 0 } else { 24 } });
+        Objects::mk(space, λ a => if a.fst < 4 { raw.typed(a) } else { false },
+            λ a b x y => raw.apart(a, b, by ground(x), by ground(y)))
     }
 
     fn shared(p: Profile) → Store::Address { Store::offset(owner, p.head) }
@@ -55,7 +71,7 @@ namespace C::Source::Links::Queue::Callback::Sample {
 
     fn prepared(p: Profile) → Store::Pointers::Heap {
         install(roles(shared(p), local, first.node(), second.node()),
-            put(put(Example::blank, first), second), [next(0, 2), prev(2, 0), next(2, 3), prev(3, 2), next(3, 0), prev(0, 3)])
+            put(put(seed, first), second), [next(0, 2), prev(2, 0), next(2, 3), prev(3, 2), next(3, 0), prev(0, 3)])
     }
 
     fn middle(p: Profile, l: Owner::Layout) → Store::Pointers::Heap {

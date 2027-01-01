@@ -1,0 +1,51 @@
+// Read a concrete integer from a mixed heap by computation. Compare
+// every byte with the claimed representation, including its cell kind.
+// The symbolic counterpart is c_value, which reasons about stores.
+export import examples::c::pointer::compound;
+import std::core::bool;
+import std::core::option;
+import std::tactic::ground;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Store::Pointers {
+    fn has_bytes(m: Heap, p: Address, v, n: ℕ) → Bool {
+        match n {
+            0 => true,
+            i + 1 => has_bytes(m, p, v, i)
+                && (Field::plain(m, offset(p, i)) == Some(digit(v, i))),
+        }
+    }
+
+    theorem bytes_ok(
+        m: Heap, p: Address, v, n: ℕ,
+        ok: has_bytes(m, p, v, n) = true,
+    ): (i: ℕ) → i < n → m(offset(p, i)) = Cell::byte(digit(v, i)) {
+        match n {
+            0 => λ i h => false_elim(by omega),
+            k + 1 with (ih) => λ i h => {
+                have split := Bool::and_true_split(a := has_bytes(m, p, v, k),
+                    b := Field::plain(m, offset(p, k)) == Some(digit(v, k)), ok);
+                if before: i < k {
+                    ih(split.left, i, before)
+                } else {
+                    have last: i = k := by omega;
+                    rw(last);
+                    match eq: m(offset(p, k)) {
+                        byte(x) => by ground(Field::plain, eq, split.right),
+                        part(_, _) => by ground(Field::plain, eq, split.right),
+                        unknown => by ground(Field::plain, eq, split.right),
+                    }
+                }
+            },
+        }
+    }
+}
+
+theorem c_initialized(
+    { m: C::Store::Pointers::Heap }, { a: C::Store::Address }, { n: ℕ }, { x: BitVec(8 * n) },
+    ok: OrSay(C::Store::Pointers::has_bytes(m, a, x.to_nat(), n) = true,
+        "missing or unequal bytes in the scalar field") := by compute,
+): C::Store::Pointers::Scalar(m, a, n, x) {
+    C::Store::Pointers::bytes_ok(m, a, x.to_nat(), n, ok)
+}

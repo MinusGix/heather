@@ -83,6 +83,50 @@ def propose(pairs, builds, items):
     return "\n".join(parts) + "}\n"
 
 
+def completed(pairs):
+    parts = ["""import examples::c::metrics::complete;
+import self::metrics;
+import self::owner;
+import self::callback;
+import self::library;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback::Measured {
+"""]
+    for pair in pairs:
+        name = pair["name"]
+        layout = "Owner::Measured::" + name + "::layout"
+        end = "Metrics::Observed::" + name
+        parts.append(f"""
+    namespace {name} {{
+        fn full → Metrics::Code {{
+            Metrics::Code::mk({SITE}, {layout}, part, Observed::lib, profile, {end}::input)
+        }}
+
+        theorem seed:Sample::Seed(profile, {layout}) {{
+            Sample::Seed::mk(Sample::Inputs::mk(by compute, le_of_leb(Refl()), le_of_leb(Refl())),
+                le_of_leb(Refl()), Store::Pointers::fetch_iff(_, _, _).mp(by compute),
+                by c_initialized, by c_initialized, by c_initialized)
+        }}
+
+        theorem returned:Sample::Returned(src, full) {{
+            Sample::complete(study, {end}::checked, Refl(), seed)
+        }}
+
+        theorem equivalent(t: Store::Subobject::Runtime, a, h: Store::Address, m: Store::Pointers::Heap,
+            ok: Store::Subobject::Entry(src, {SITE}, {layout}, t, a, h, m),
+            local: Store::Address, env: Services, locked: State, events: List<Event>, out: Metrics::Exit):
+            full.returns(src.input(src.original), start(t, {layout}, a, h, m, local), env, locked, events, out)
+            ↔ full.returns(src.input(src.replacement), start(t, {layout}, a, h, m, local), env, locked, events, out)
+        {{
+            {end}::checked.replace(study, ok, local, env, locked, events, out)
+        }}
+    }}
+""")
+    return "\n".join(parts) + "}\n"
+
+
 def controls(out, name, item):
     ns = CALL + name
     parts = [INTRO, f"    namespace {name} {{"]
@@ -150,7 +194,8 @@ def run(args):
                    jobs=queue_callback.report(jobs), pairs=builds, proofs={})
     save(path, receipt)
     for name, text in [("owner", owner_source.proposal(pairs)), ("library", queue_proof.propose(results)),
-                       ("callback", queue_callback.propose(results, pairs, jobs)), ("metrics", propose(pairs, builds, items))]:
+                       ("callback", queue_callback.propose(results, pairs, jobs)), ("metrics", propose(pairs, builds, items)),
+                       ("complete", completed(pairs))]:
         receipt["proofs"][name] = prove(args.out, name, text)
         save(path, receipt)
     if args.controls:

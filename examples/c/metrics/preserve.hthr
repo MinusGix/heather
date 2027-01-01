@@ -1,0 +1,66 @@
+// Concrete loop data for both target layouts. A general queue frame
+// rule proves that the two callbacks may release their own jobs without
+// destroying the counters or invalidating the internal-fields pointer.
+export import self::body;
+export import examples::c::queue::frame;
+export import examples::c::queue::sample_test;
+export import examples::c::tactic::initialized;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Source::Links::Queue::Callback::Sample {
+    fn stats → Metrics::Sample { Metrics::Sample::mk(inner, 41, 9, 0) }
+
+    struct Seed(p: Profile, l: Owner::Layout) {
+        prior: Inputs(p, l),
+        after: 48 <= p.head,
+        root: Store::Pointers::Holds(heap(p, l), Metrics::slot(owner), Some(inner)),
+        count: Store::Pointers::Scalar(heap(p, l), Store::offset(inner, 16), 8, 41),
+        waiting: Store::Pointers::Scalar(heap(p, l), Store::offset(inner, 24), 8, 9),
+        time: Store::Pointers::Scalar(heap(p, l), Store::offset(inner, 192), 4, 0),
+    }
+
+    theorem public(p: Profile, after: 48 <= p.head): Protected(objects(p).world(), Metrics::slot(owner), 8) {
+        λ q r => if same: owner.fst = q.fst {
+            have first: q.snd = p.head := by ground(objects, separate_blocks, owner, same, r.typed);
+            Store::Separate::ordered(by omega)
+        } else {
+            Store::Separate::distinct(same)
+        }
+    }
+
+    theorem private(p: Profile): Protected(objects(p).world(), inner, 196) {
+        λ q r => {
+            have job: q.fst < 4 := by ground(objects, r.typed);
+            Store::Separate::distinct(by omega)
+        }
+    }
+
+    theorem kept(
+        { x: Owner::Slices }, { s: Owner::Site }, { old: List<ℕ> }, { l: Owner::Layout }, { f: Section },
+        { lib: Library }, { api: Routines }, { p: Profile }, { values: List<ℕ> },
+        study: Study(x, s, old, l, f, lib, api, p, values),
+        init: Seed(p, l),
+        result: Completed(x, s, l, f, lib, p),
+    ): Metrics::Ready(result.out.world.space, result.out.heap, owner, stats) {
+        let entry := Store::Subobject::enter(study.owner, present(l, p, s, study.owner.checked, init.prior.fits));
+        let act := releasing(services(l).batch(jobs), local, p.cancelled, dedicated);
+        let input := batch(p, l, init.prior);
+        have before := study.before(entry, local, services(l), locked(p, l), result.out, trace(p)).mp(result.before);
+        have keep: (a: Store::Address) → (n: ℕ) → Protected(objects(p).world(), a, n)
+            → Frame(heap(p, l), a, n, result.out) :=
+            λ a n clear => input.frame(unlock := services(l).unlock, study.verified, act.preserves,
+                λ _ _ same => same.right, before.right.right, clear);
+        let header := keep(_, _, public(p, init.after));
+        let cells := keep(_, _, private(p));
+        have root: Store::Region(space, Metrics::slot(owner), 8, false) :=
+            Store::Region::mk(Store::Block::mk(4096, true), block(0, by omega), by omega, Refl());
+        have block: Store::Region(space, inner, 196, true) :=
+            Store::Region::mk(Store::Block::mk(448, true), Refl(), by omega, Refl());
+        have live := root.move(result.remains.frame(0, by ground(ids, trace, first, second)));
+        have ok := block.move(result.remains.frame(8, by ground(ids, trace, first, second)));
+        Metrics::Ready::mk(Store::Pointers::Through::mk(live, ok), by omega,
+            λ i h => header.same(i, h).trans(init.root(i, h)), cells.scalar(init.count, by omega),
+            cells.scalar(init.time, by omega), λ _ => cells.scalar(init.waiting, by omega))
+    }
+}

@@ -1,0 +1,50 @@
+// One execution with two actual releases. Read the post-state
+// counters through the original pointer slot *after* leaving the
+// function, and check the three revoked allocation identities.
+export import self::preserve;
+export import self::post;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback::Sample {
+    struct Returned(x: Owner::Slices, c: Metrics::Code) {
+        out: Metrics::Exit,
+        before: c.returns(x.input(x.original), initial(c.layout, c.profile), services(c.layout),
+            locked(c.profile, c.layout), trace(c.profile), out),
+        after: c.returns(x.input(x.replacement), initial(c.layout, c.profile), services(c.layout),
+            locked(c.profile, c.layout), trace(c.profile), out),
+        gone: out.space(2) = None,
+        other: out.space(3) = None,
+        expired: out.space(1) = None,
+        events: Store::Pointers::load_field(out.space, out.heap, Metrics::slot(owner), 16, 8) = Some(42),
+        waiting: Store::Pointers::load_field(out.space, out.heap, Metrics::slot(owner), 24, 8) = Some(10),
+    }
+
+    theorem complete(
+        { x: Owner::Slices }, { s: Owner::Site }, { old: List<ℕ> }, { l: Owner::Layout }, { f: Section },
+        { lib: Library }, { api: Routines }, { p: Profile }, { values: List<ℕ> }, { last: Metrics::Input },
+        study: Study(x, s, old, l, f, lib, api, p, values),
+        checked: Metrics::Verified(x, s, l, f, last),
+        name: s.lock = b"uv_mutex_lock",
+        init: Seed(p, l),
+    ): Returned(x, Metrics::Code::mk(s, l, f, lib, p, last)) {
+        let c := Metrics::Code::mk(s, l, f, lib, p, last);
+        let entry := Store::Subobject::enter(study.owner, present(l, p, s, study.owner.checked, init.prior.fits));
+        let env := services(l);
+        let result := test(study, name, init.prior);
+        let m := result.out;
+        let final_state := Metrics::close(m, local, stats.finish(m.heap, 1));
+        have mid := study.before(entry, local, env, locked(p, l), m, trace(p)).mp(result.before);
+        have fields := kept(study, init, result);
+        have update := fields.run(1, le_of_leb(Refl()), le_of_leb(Refl()));
+        have live := fields.after(1).close(1, by omega, by omega);
+        have before := c.resolve(v := initial(l, p), study.first, checked.first, study.owner.first, entry.enclosing,
+            env, locked(p, l), trace(p), final_state).mpr(⟨m, mid, stats.finish(m.heap, 1), update, Refl()⟩);
+        have after := checked.replace(study, entry, local, env, locked(p, l), trace(p), final_state).mp(before);
+        Returned::mk(final_state, before, after,
+            Metrics::outside(m, local, final_state.heap, 2, by omega).trans(result.gone),
+            Metrics::outside(m, local, final_state.heap, 3, by omega).trans(result.other),
+            Metrics::expired(m, local, final_state.heap), c_field_load(live.access, live.root, live.count),
+            c_field_load(live.access, live.root, live.second(Refl())))
+    }
+}

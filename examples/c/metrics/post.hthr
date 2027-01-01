@@ -1,0 +1,49 @@
+// Re-establish the pointer and timeout after both assignments. A
+// nonzero timeout even preserves unknown or partial waiting bytes.
+// This rule also chains, so a caller can verify successive batches.
+export import self::eval;
+import examples::c::store::lifetime;
+import std::core::condition;
+import std::core::option;
+
+namespace C::Source::Metrics {
+    fn Sample::next(t: Sample, k: ℕ) → Sample {
+        Sample::mk(t.base, t.events + BitVec::of_nat(k, n := 64),
+            if t.timeout = 0 { t.waiting + BitVec::of_nat(k, n := 64) } else { t.waiting },
+            t.timeout)
+    }
+
+    namespace Ready({ s: Store::Space }, { m: Store::Pointers::Heap }, { owner: Store::Address },
+        { t: Sample }, r: Ready(s, m, owner, t)) {
+        theorem saved(k: ℕ): Store::Pointers::Holds(t.both(m, k), slot(owner), Some(t.base)) {
+            λ i h => Store::Pointers::keeps(t.first(m, k), Store::offset(t.base, 24), 8,
+                t.waiting + BitVec::of_nat(k, n := 64), Store::offset(slot(owner), i),
+                Store::Separate::distinct(r.separate, i, h)).trans(r.again(k, i, h))
+        }
+
+        theorem after(k: ℕ): Ready(s, t.finish(m, k), owner, t.next(k)) {
+            rw(Sample::finish, Sample::next);
+            if yes: t.timeout = 0 {
+                Ready::mk(r.access, r.separate, r.saved(k), by c_value, by c_reload(r.time), λ _ => by c_value)
+            } else {
+                Ready::mk(r.access, r.separate, r.again(k), by c_value, by c_reload(r.time),
+                    λ bad => false_elim(yes(bad)))
+            }
+        }
+
+        theorem untouched(k: ℕ, no: t.timeout ≠ 0):
+            Store::Pointers::Preserves(m, t.finish(m, k), Store::offset(t.base, 24), 8)
+        {
+            rw(Sample::finish, Condition::skipped(no));
+            by c_preserve
+        }
+
+        theorem close(
+            id: ℕ,
+            own: owner.fst ≠ id, meta: t.base.fst ≠ id,
+        ): Ready(Store::end_lifetime(s, id), m, owner, t) {
+            Ready::mk(Store::Pointers::Through::mk(r.access.live.keep(own), r.access.object.keep(meta)),
+                r.separate, r.root, r.count, r.time, r.second)
+        }
+    }
+}

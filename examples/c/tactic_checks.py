@@ -176,9 +176,17 @@ namespace C::Store::Subobject::Refuse {
 
 
 COMPOUND = """import examples::c::tactic::compound;
+import examples::c::tactic::initialized;
 import std::core::option;
 
 namespace C::Store::Pointers::Refuse {
+    fn base → Address { (0, 0) }
+    fn blank → Heap { λ _ => Cell::unknown }
+
+    theorem missing: Scalar(blank, base, 1, 0) { by c_initialized }
+    theorem typed: Scalar(assign(blank, base, None), base, 8, 0) { by c_initialized }
+    theorem different: Scalar(scalar(blank, base, 1, 9), base, 1, 10) { by c_initialized }
+
     theorem partial(m: Heap, p: Address, x: u64, y: u8, old: Scalar(m, p, 8, x)):
         Scalar(scalar(m, offset(p, 7), 1, y), p, 8, x)
     {
@@ -260,9 +268,10 @@ def exercise(tmp):
             "unequal offsets from the common base",
             "there is no instance", "displacement misses the enclosing object",
             "displacement misses the selected field", marker="c_sibling")
-    updates = re.findall(r"theorem (\w+)\(", COMPOUND)
+    updates = re.findall(r"theorem (\w+)[(:]", COMPOUND)
     refuses(tmp / "bad_compound.hthr", COMPOUND, updates, "a write may change the scalar copy",
-            "loaded field exceeds the object", "updated field exceeds the object", marker="c_rmw")
+            "loaded field exceeds the object", "updated field exceeds the object",
+            "missing or unequal bytes in the scalar field", marker="c_rmw")
     count = len(updates) + len(names) + len(more) + len(answers) + len(fields)
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 

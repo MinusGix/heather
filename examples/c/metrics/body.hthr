@@ -1,0 +1,148 @@
+// Complete the callback relation at the C closing brace. Each event
+// comes from one completed iteration, so the parsed counter expression
+// sees exactly the length of this trace. The automatic sentinel owns
+// a dedicated allocation for this invocation. Revoke that identity at
+// return without erasing any stores in surviving allocations.
+export import self::eval;
+export import examples::c::queue::replace;
+export import examples::c::store::lifetime;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Metrics {
+    struct Exit {
+        space: Store::Space,
+        heap: Store::Pointers::Heap,
+    }
+
+    fn close(m: Links::Queue::State, local: Store::Address, heap: Store::Pointers::Heap) → Exit {
+        Exit::mk(Store::end_lifetime(m.world.space, local.fst), heap)
+    }
+
+    theorem expired(
+        m: Links::Queue::State, local: Store::Address, heap: Store::Pointers::Heap,
+    ): close(m, local, heap).space(local.fst) = None {
+        Store::dead(m.world.space, local.fst)
+    }
+
+    theorem outside(
+        m: Links::Queue::State, local: Store::Address, heap: Store::Pointers::Heap, i: ℕ,
+        other: i ≠ local.fst,
+    ): close(m, local, heap).space(i) = m.world.space(i) {
+        Store::remains(m.world.space, local.fst, i, other)
+    }
+
+    struct Code {
+        site: Owner::Site,
+        layout: Owner::Layout,
+        part: Links::Queue::Callback::Section,
+        lib: Links::Library,
+        profile: Links::Queue::Callback::Profile,
+        last: Input,
+    }
+
+    namespace Code(c: Code) {
+        // No supplied owner, final count or update plan. The pass
+        // interpreting the lock argument binds the owner used below.
+        fn returns(
+            x: Owner::Input,
+            v: Links::Queue::Callback::Start,
+            env: Links::Queue::Callback::Services,
+            locked: Links::Queue::State,
+            events: List<Links::Queue::Callback::Event>,
+            out: Exit,
+        ) → Sort {
+            ∃ prefix: Links::Queue::Callback::Plan, c.part.read(c.lib, c.site, x) = Some(prefix)
+                ∧ ∃ tail: Plan, read(c.site, x, c.part, c.last.suffix) = Some((prefix.stop, tail))
+                    ∧ ∃ arg: Store::Address, ∃ pass: Store::Subobject::Pass(c.layout.path, v.objects,
+                        prefix.stop.method, v.range, v.handle, v.heap, arg),
+                env.acquire(v, prefix.stop.lock, arg, locked)
+                    ∧ locked.world.space(pass.owner.fst) = v.objects.space(pass.owner.fst)
+                    ∧ ∃ m: Links::Queue::State, Links::Queue::Callback::Run(prefix.api, prefix.code,
+                        c.profile.at(c.layout, pass.owner, v.local), env.context, env.unlock,
+                        env.invoke, locked, m, events)
+                        ∧ ∃ heap: Store::Pointers::Heap, tail.run(m.world.space, m.heap, pass.owner, events.len()) = Some(heap)
+                            ∧ out = close(m, v.local, heap)
+        }
+
+        fn outcome(
+            api: Links::Queue::Routines,
+            owner: Store::Address,
+            v: Links::Queue::Callback::Start,
+            env: Links::Queue::Callback::Services,
+            locked: Links::Queue::State,
+            events: List<Links::Queue::Callback::Event>,
+            out: Exit,
+        ) → Sort {
+            ∃ m: Links::Queue::State, Links::Queue::Callback::Continue(api, c.site, c.layout, c.profile,
+                owner, v, env, locked, m, events)
+                ∧ ∃ heap: Store::Pointers::Heap, ordinary.run(m.world.space, m.heap, owner, events.len()) = Some(heap)
+                    ∧ out = close(m, v.local, heap)
+        }
+
+        theorem resolve(
+            { x: Owner::Input }, { api: Links::Queue::Routines }, { method: Store::Subobject::Method },
+            parsed: c.part.read(c.lib, c.site, x) = Some(c.profile.plan(c.site, api, method)),
+            full: read(c.site, x, c.part, c.last.suffix) = Some((Owner::Stop::mk(method, c.site.lock), ordinary)),
+            opening: x.read() = Some(c.site.program(method)),
+            { v: Links::Queue::Callback::Start }, { a: Store::Address },
+            call: Owner::Calls(x, c.site, c.layout, v.objects, v.range, v.handle, v.heap,
+                Store::offset(a, c.layout.path.target)),
+            env: Links::Queue::Callback::Services, locked: Links::Queue::State,
+            events: List<Links::Queue::Callback::Event>, out: Exit,
+        ): c.returns(x, v, env, locked, events, out) ↔ c.outcome(api, a, v, env, locked, events, out) {
+            let arg := Store::offset(a, c.layout.path.target);
+            let pass := Owner::as_read(opening, c.layout, v.objects, v.range, v.handle, v.heap, arg).mp(call);
+            have base := Store::Subobject::cancel(pass.owner, a, c.layout.path.target, pass.argument);
+            ⟨
+                λ got => {
+                    have ⟨prefix, first, rest⟩ := got;
+                    have same := Option::some_inj(first.symm.trans(parsed));
+                    rw(same) in rest;
+                    have ⟨tail, second, actual, reg, body⟩ := rest;
+                    have eq := reg.unique(pass);
+                    have owner := Store::Subobject::cancel(reg.owner, a, c.layout.path.target, reg.argument.trans(eq));
+                    have plan: tail = ordinary := cong_fn(λ (p: Owner::Stop × Plan) => p.snd,
+                        Option::some_inj(second.symm.trans(full)));
+                    rw(owner, eq, plan) in body;
+                    have ⟨lock, live, m, ran, result⟩ := body;
+                    ⟨m, ⟨lock, live, ran⟩, result⟩
+                },
+                λ got => {
+                    have ⟨m, before, result⟩ := got;
+                    ⟨c.profile.plan(c.site, api, method), parsed, ordinary, full, arg, pass, {
+                        rw(base);
+                        ⟨before.left, before.right.left, m, before.right.right, result⟩
+                    }⟩
+                },
+            ⟩
+        }
+    }
+
+    namespace Verified(
+        { x: Owner::Slices }, { s: Owner::Site }, { l: Owner::Layout },
+        { part: Links::Queue::Callback::Section }, { last: Input }, checked: Verified(x, s, l, part, last),
+        { old, values: List<ℕ> }, { lib: Links::Library }, { api: Links::Queue::Routines },
+        { p: Links::Queue::Callback::Profile },
+        study: Links::Queue::Callback::Study(x, s, old, l, part, lib, api, p, values),
+        { t: Store::Subobject::Runtime }, { a, h: Store::Address }, { mem: Store::Pointers::Heap },
+        entry: Store::Subobject::Entry(x, s, l, t, a, h, mem),
+        local: Store::Address, env: Links::Queue::Callback::Services, locked: Links::Queue::State,
+        events: List<Links::Queue::Callback::Event>, out: Exit,
+    ) {
+        theorem replace:
+            Code::mk(s, l, part, lib, p, last).returns(x.input(x.original),
+                Links::Queue::Callback::start(t, l, a, h, mem, local), env, locked, events, out)
+                ↔ Code::mk(s, l, part, lib, p, last).returns(x.input(x.replacement),
+                    Links::Queue::Callback::start(t, l, a, h, mem, local), env, locked, events, out)
+        {
+            let c := Code::mk(s, l, part, lib, p, last);
+            let v := Links::Queue::Callback::start(t, l, a, h, mem, local);
+            have left := c.resolve(v := v, study.first, checked.first, study.owner.first, entry.enclosing,
+                env, locked, events, out);
+            have right := c.resolve(v := v, study.last, checked.last, study.owner.last, entry.new(v.range),
+                env, locked, events, out);
+            ⟨λ ran => right.mpr(left.mp(ran)), λ ran => left.mpr(right.mp(ran))⟩
+        }
+    }
+}
