@@ -125,6 +125,61 @@ namespace C::Source::Records::Comparison::LP64 {
     return len(cases)
 
 
+def members(tmp):
+    imports = """import self::nodes;
+import examples::c::tactic::contract;
+import examples::c::tactic::member;
+import std::core::option;
+import std::data::bitvec::resize;
+import std::data::list::list;
+
+namespace C::Source::Records::Comparison::LP64 {
+    fn changes(a: Args) → Changes {
+        let p := a.base(b"head");
+        [
+            Store::Writes::FieldChange::store(Store::Writes::ptr(Store::offset(p, 0), Some(a.base(b"tail")))),
+            Store::Writes::FieldChange::store(Store::Writes::word(Store::offset(p, 8), 4, a.words(b"n").resize(32)))
+        ]
+    }
+"""
+    ptr = 'pointer(b"Node", Some(a.base(b"tail")))'
+    count = 'unsigned(4, a.words(b"n").resize(32))'
+
+    def claim(name, query, value):
+        return f"""
+    theorem {name}(a: Args, s: Store::Space, m: Store::Pointers::Heap,
+        h: Established(model, New::Expanded::file, a, changes(a), s, m)):
+        Member(model, New::Expanded::file, a, h.out, b"{query}", Init::Input::{value})
+    {{
+        by c_member(new.signature_of(declared), h)
+    }}
+"""
+
+    good = """
+    theorem checked_fields(a: Args): Contract(model, New::Expanded::file, a, changes(a)) {
+        by c_contract(loads(a).right)
+    }
+""" + claim("copied", "head->count", count) + claim("linked", "(head) -> next", ptr)
+    path = tmp / "members.hthr"
+    path.write_text(imports + good + "}\n")
+    check(path)
+    cases = [
+        ("missing", "head->gone", count, "Found"),
+        ("root", "other->count", count, "Found"),
+        ("extra", "head->count++", count, "Found"),
+        ("wrong_object", "tail->next", ptr, "Pick"),
+        ("wrong_input", "head->next", ptr.replace("tail", "head"), "Pick"),
+        ("width", "head->count", count.replace("4,", "8,").replace("32", "64"), "Pick"),
+        ("enum_value", "head->count", 'tag(b"State", a.words(b"n").resize(32))', "different C type"),
+        ("target", "head->next", ptr.replace("Node", "void"), "different C type"),
+    ]
+    bad = "".join(claim(*row[:3]) for row in cases)
+    errors = refuses(tmp / "bad_members.hthr", imports + bad + "}\n", [r[0] for r in cases], marker="c_member")
+    for row, error in zip(cases, errors, strict=True):
+        require(row[-1] in error, error)
+    return len(cases)
+
+
 def contracts(tmp):
     text = """import examples::c::record::request;
 import examples::c::tactic::contract;
@@ -222,4 +277,4 @@ def exercise(tmp):
 """
         errors = refuses(tmp / f"{goal}.hthr", code, goal, marker="c_record_body")
         require(f"assignment {position}" in errors[0], errors)
-    return len(cases) + len(invalid) + schedule(tmp) + linkage(tmp) + effects(tmp) + contracts(tmp)
+    return len(cases) + len(invalid) + schedule(tmp) + linkage(tmp) + effects(tmp) + contracts(tmp) + members(tmp)

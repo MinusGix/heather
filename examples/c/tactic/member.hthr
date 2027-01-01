@@ -1,0 +1,53 @@
+// Resolve a selector against the actual file and find the typed
+// field in the postcondition, independently of its position.
+export import examples::c::record::member;
+import std::core::option;
+import std::data::list::annotate;
+import std::data::list::list;
+import std::tactic::say;
+
+namespace C::Tactic::Query {
+    class Pick<A>(xs: List<A>, x: A) {
+        at: x ∈ xs,
+    }
+
+    inst fn later<A>({ xs: List<A> }, { x, y: A }, inst p: Pick(xs, x)) → Pick([y, ..xs], x) {
+        Pick::mk(Inr(p.at))
+    }
+
+    inst fn here<A>({ xs: List<A> }, { x: A }) → Pick([x, ..xs], x) { Pick::mk(Inl(Refl())) }
+
+    class Found<A>(o: Option<A>, x: A) {
+        eq: o = Some(x),
+    }
+
+    inst fn available<A>({ x: A }) → Found(Some(x), x) { Found::mk(Refl()) }
+}
+
+theorem c_project(
+    { model: C::DataModel }, { src: C::Source::Text }, { f: C::Source::Records::Interface },
+    { a: C::Source::Records::Args }, { xs: C::Source::Records::Changes }, { query: C::Source::Text },
+    { x: C::Source::Records::Reading },
+    declared: C::Source::Records::signature(model, src) = Some(f),
+    { p: C::Source::Records::Place },
+    inst read: C::Tactic::Query::Found(f.select(query), p),
+    inst pick: C::Tactic::Query::Pick(C::Source::Records::outputs(xs), C::Source::Records::field(a, p, x)),
+    ty: OrSay(p.snd.kind = C::Source::Records::kind(x), "the field has a different C type") := by compute,
+): C::Source::Records::Projection(model, src, a, xs, query, x) {
+    C::Source::Records::Projection::mk(p, C::Source::Records::selected(declared, read.eq), ty, pick.at)
+}
+
+theorem c_member(
+    { model: C::DataModel }, { src: C::Source::Text }, { f: C::Source::Records::Interface },
+    { a: C::Source::Records::Args }, { xs: C::Source::Records::Changes }, { s: C::Store::Space },
+    { m: C::Store::Pointers::Heap }, { query: C::Source::Text }, { x: C::Source::Records::Reading },
+    declared: C::Source::Records::signature(model, src) = Some(f),
+    h: C::Source::Records::Established(model, src, a, xs, s, m), { p: C::Source::Records::Place },
+    inst read: C::Tactic::Query::Found(f.select(query), p),
+    inst pick: C::Tactic::Query::Pick(C::Source::Records::outputs(xs), C::Source::Records::field(a, p, x)),
+    ty: OrSay(p.snd.kind = C::Source::Records::kind(x), "the field has a different C type") := by compute,
+): C::Source::Records::Member(model, src, a, h.out, query, x) {
+    have claim: C::Source::Records::Projection(model, src, a, xs, query, x) :=
+        c_project(declared, read := read, pick := pick, ty := ty);
+    claim.read(h)
+}

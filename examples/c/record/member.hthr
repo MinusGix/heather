@@ -1,0 +1,112 @@
+// A selected scalar field keeps its enum tag or pointer target in
+// addition to its width. Use the assignment resolver at read sites.
+export import self::contract;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::annotate;
+
+namespace C::Source::Records {
+    fn signature(model: DataModel, src: Text) → Option<Interface> {
+        let t <- parse(src);
+        t.declare(model)
+    }
+
+    theorem Program::signature_of(
+        { src: Text }, { h: Header }, { f: Interface },
+        p: Program(src, h, f),
+        { model: DataModel },
+        header: h.resolve(model) = Some(f),
+    ): signature(model, src) = Some(f) {
+        rw(signature, p.parsed, Option::bind_ret_l);
+        header
+    }
+
+    fn Place → Sort { Text × Init::Member }
+
+    fn Interface::select(f: Interface, query: Text) → Option<Place> {
+        let dst <- ByteText::read(Init::selector, query);
+        Init::select_field(f.roots(), dst)
+    }
+
+    fn locate(model: DataModel, src, query: Text) → Option<Place> {
+        let f <- signature(model, src);
+        f.select(query)
+    }
+
+    fn Reading → Sort { Init::Input<Store::Pointer> }
+
+    fn kind(x: Reading) → Init::Kind {
+        match x {
+            pointer(ty, _) => Init::Kind::pointer(ty),
+            tag(ty, _) => Init::Kind::tag(ty),
+            unsigned(n, _) => Init::Kind::unsigned(n),
+        }
+    }
+
+    fn field(a: Args, p: Place, x: Reading) → Store::Writes::Put {
+        let address := Store::offset(a.base(p.fst), p.snd.at);
+        match x {
+            pointer(_, v) => Store::Writes::ptr(address, v),
+            tag(_, v) => Store::Writes::word(address, 4, v),
+            unsigned(n, v) => Store::Writes::word(address, n, v),
+        }
+    }
+
+    struct Member(model: DataModel, src: Text, a: Args, m: Store::Pointers::Heap, query: Text, x: Reading) {
+        place: Place,
+        selected: locate(model, src, query) = Some(place),
+        typed: place.snd.kind = kind(x),
+        value: field(a, place, x).Stored(m),
+    }
+
+    theorem selected(
+        { model: DataModel }, { src: Text }, { f: Interface }, { query: Text }, { p: Place },
+        declared: signature(model, src) = Some(f),
+        found: f.select(query) = Some(p),
+    ): locate(model, src, query) = Some(p) {
+        rw(locate, declared, Option::bind_ret_l);
+        found
+    }
+}
+
+namespace C::Store::Writes {
+    theorem Stored::lookup(
+        { m: Pointers::Heap }, { xs: List<Put> },
+        h: Stored(m, xs),
+        { x: Put },
+        at: x ∈ xs,
+    ): x.Stored(m) {
+        match xs generalizing (h, at) {
+            [] => match at {},
+            [y, .._] with (rest) => match at {
+                Inl(same) => { rw(same); h.left },
+                Inr(later) => rest(h.right, later),
+            },
+        }
+    }
+}
+
+namespace C::Source::Records {
+    // Resolve the selector once for any call with this contract.
+    struct Projection(model: DataModel, src: Text, a: Args, xs: Changes, query: Text, x: Reading) {
+        place: Place,
+        selected: locate(model, src, query) = Some(place),
+        typed: place.snd.kind = kind(x),
+        at: field(a, place, x) ∈ outputs(xs),
+    }
+
+    fn Projection::read(
+        { model: DataModel },
+        { src: Text },
+        { a: Args },
+        { xs: Changes },
+        { query: Text },
+        { x: Reading },
+        p: Projection(model, src, a, xs, query, x),
+        { s: Store::Space },
+        { m: Store::Pointers::Heap },
+        h: Established(model, src, a, xs, s, m),
+    ) → Member(model, src, a, h.out, query, x) {
+        Member::mk(p.place, p.selected, p.typed, h.values.lookup(p.at))
+    }
+}

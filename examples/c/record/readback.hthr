@@ -1,0 +1,43 @@
+// Read the same named field on both sides of an actual return.
+// The programmer need not name a byte offset or machine instruction.
+export import self::fulfill;
+export import self::member;
+import std::data::list::annotate;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Transfer::Layout({ s: Store::Space }, map: Layout(s)) {
+    theorem lookup(
+        { raw: Bytewise }, { xs: List<Store::Writes::Put> },
+        h: map.Values(raw, xs),
+        { x: Store::Writes::Put },
+        at: x ∈ xs,
+    ): map.Contains(raw, x) {
+        match xs generalizing (h, at) {
+            [] => match at {},
+            [y, .._] with (rest) => match at {
+                Inl(same) => { rw(same); h.left },
+                Inr(later) => rest(h.right, later),
+            },
+        }
+    }
+}
+
+namespace C::Source::Records {
+    struct Observed(model: DataModel, src: Text, a: Args, m: Store::Pointers::Heap,
+        s: Store::Space, map: Object::Transfer::Layout(s), raw: Bytewise, query: Text, x: Reading) {
+        source: Member(model, src, a, m, query, x),
+        bytes: map.Contains(raw, field(a, source.place, x)),
+    }
+
+    theorem Projection::both(
+        { t: Object::Target }, { src: Text }, { a: Args }, { xs: Changes }, { query: Text }, { x: Reading },
+        p: Projection(Call::model(t), src, a, xs, query, x),
+        { s: Store::Space }, { m: Store::Pointers::Heap }, { map: Object::Transfer::Layout(s) }, { areas: List<Range> },
+        { v, u: View }, h: Call::Fulfilled(t, src, a, xs, s, m, map, areas, v, u),
+    ): Observed(Call::model(t), src, a, h.source.out, s, map, u.mem, query, x) {
+        Observed::mk(p.read(h.source), map.lookup(h.values, p.at))
+    }
+}

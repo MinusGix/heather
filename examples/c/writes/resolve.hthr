@@ -85,6 +85,16 @@ namespace C::Source::Init {
         }
     }
 
+    // Both assignment targets and queries on the final heap must
+    // select one scalar leaf in the same record layout.
+    fn select_field<A>(objects: List<Root<A>>, dst: Selector) → Option<A × Member> {
+        let p <- unique(objects, λ obj => obj.id == dst.root);
+        let f <- unique(p.fields, λ slot => slot.path == dst.path);
+        let n := f.kind.width();
+        <- Option::guard((n == 4 || n == 8) && Location::aligned(f.at, n) && f.at + n <= p.size);
+        Some((p.base, f))
+    }
+
     namespace Scope<A, P>(c: Scope<A, P>) {
         fn rhs(k: Kind, v: Rhs) → Option<Operand<P>> {
             match v {
@@ -105,12 +115,9 @@ namespace C::Source::Init {
         }
 
         fn resolve(x: Statement) → Option<Instruction<A, P>> {
-            let p <- unique(c.objects, λ obj => obj.id == x.dst.root);
-            let f <- unique(p.fields, λ slot => slot.path == x.dst.path);
-            let n := f.kind.width();
-            <- Option::guard((n == 4 || n == 8) && Location::aligned(f.at, n) && f.at + n <= p.size);
-            let op <- c.rhs(f.kind, x.value);
-            Some(Instruction::mk(p.base, f.at, op))
+            let field <- select_field(c.objects, x.dst);
+            let op <- c.rhs(field.snd.kind, x.value);
+            Some(Instruction::mk(field.fst, field.snd.at, op))
         }
 
         fn compile(xs: List<Statement>) → Option<List<Instruction<A, P>>> {
