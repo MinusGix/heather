@@ -27,3 +27,9 @@ All 13 tests in `scripts/test --release -p heather-k1-cli --test recursion` pass
 ## 🔴 ALSO FAILING ON MASTER
 
 The same generator with 64 arms fails on the final call in a clean checkout of `master` at `1ab363b1e600165c73351bb27f336e1a42542938` (1 of 1). On the branch, 48 arms check and 64 still fail after the first improvement. Check the larger case and ensure that no proof can cross a change to a guard it uses.
+
+## Reusing the earlier proof
+
+On the branch, a call now reuses a proof when both its goal and every local declaration through its last dependency agree. Leaving a failed elaboration attempt also drops its saved proofs. The 64-arm case passed with 855,609 elaboration steps and 132,258 kernel steps. In the negative example the two branches have goals at the same depth, but only the first has the guard `0 < k`. The second still reports the counterexample `k = 0`.
+
+The recursion, loop-exit and loop-invariant tests all passed (17 of 17). The scale case now goes up to 64 arms. Look next at what happens to saved conditions on leaving a nested arm. The 32-arm case took 212,521 elaboration steps, about one quarter as many as the 64-arm case.

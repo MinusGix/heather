@@ -21,7 +21,7 @@ fn something_else_than_a_number_gets_smaller() {
 fn a_decrease_can_use_an_early_or_a_late_guard() {
     use std::fmt::Write;
     let mut source = String::from("import std::word;\nfn down(k: ℕ) → ℕ decreases k { if k == 0 { 0\n");
-    for i in 1..32 {
+    for i in 1..64 {
         writeln!(source, "}} else if k == {i} {{ {i} + down(k - 1)").unwrap();
     }
     source.push_str("} else { 1 + down(k - 1) } }
@@ -57,6 +57,11 @@ fn recursion_that_may_not_end_is_refused() {
         // Neither the first guard nor the full context justifies this call.
         ("fn later(k: ℕ) → ℕ decreases k { if k == 8 { 1 } else if k == 9 { 2 } else if k == 0 { 3 } else { later(k) } }",
             "decreases proof failed for `later`: omega: counterexample to k < k"),
+        // Same goal and depth as in the first arm, but the crucial guard changed.
+        ("fn sibling(k: ℕ) → ℕ decreases k {
+            if 0 < k { if k == 7 { 0 } else if k == 8 { 0 } else { sibling(k - 1) } }
+            else { if k == 1 { 0 } else if k == 2 { 0 } else { sibling(k - 1) } }
+        }", "decreases proof failed for `sibling`: omega: counterexample to k - 1 < k [k = 0]"),
         // One that is written down is the only one that is tried.
         ("fn f(n, m: ℕ) → ℕ decreases m { if 0 < n { f(n - 1, m) } else { 0 } }",
             "decreases proof failed for `f`: omega: counterexample to m < m [m = 0"),

@@ -453,6 +453,9 @@ pub(crate) struct Arena {
     /// binders above it. A value put under a binder is copied, and without
     /// this once for every path to each of its parts.
     pub(crate) moved: Memo<(u64, u64), ExprId>,
+    /// A decrease proved before a chain of guards is usually enough for
+    /// all the remaining calls. Undo these entries with their expressions.
+    pub(crate) decreases: Vec<super::decreases::Decrease>,
     /// The bodies of definitions and the types in signatures, at a list of
     /// universes. They are graphs, and unfolded again and again.
     pub(crate) imported: Memo<(k1_arena::ExprId, u32), ExprId>,
@@ -511,7 +514,7 @@ pub(crate) struct Mark(
     super::levels::Mark,
     (usize, usize, usize),
     (usize, usize),
-    [usize; 5],
+    [usize; 6],
 );
 
 impl Arena {
@@ -529,6 +532,7 @@ impl Arena {
                 self.heads.order.len(),
                 self.sent.order.len(),
                 self.sent_q.order.len(),
+                self.decreases.len(),
             ],
         )
     }
@@ -588,12 +592,13 @@ impl Arena {
         (self.levels.fuel, self.next_ask) = fuel;
         (self.parts, self.normal, self.decided, self.abandoned) = (parts, normal, decided, abandoned);
     }
-    pub(crate) fn forget(&mut self, [moved, imported, heads, sent, sent_q]: [usize; 5]) {
+    pub(crate) fn forget(&mut self, [moved, imported, heads, sent, sent_q, decreases]: [usize; 6]) {
         self.moved.truncate(moved);
         self.imported.truncate(imported);
         self.heads.truncate(heads);
         self.sent.truncate(sent);
         self.sent_q.truncate(sent_q);
+        self.decreases.truncate(decreases);
     }
     pub(crate) fn imported(&self, x: k1_arena::ExprId, args: u32) -> Option<ExprId> { self.imported.get((x, args)) }
     pub(crate) fn remember_import(&mut self, x: k1_arena::ExprId, args: u32, y: ExprId) { self.imported.insert((x, args), y); }
@@ -676,7 +681,7 @@ impl Arena {
         self.nodes.capacity() <= 1024 && self.watches.capacity() <= 1024
     }
     pub fn reset(&mut self) {
-        self.rollback(Mark(0, 0, 0, Default::default(), Default::default(), (0, 0), [0; 5]));
+        self.rollback(Mark(0, 0, 0, Default::default(), Default::default(), (0, 0), [0; 6]));
         self.questions.clear();
         self.misfits.clear();
         self.stated = 0;

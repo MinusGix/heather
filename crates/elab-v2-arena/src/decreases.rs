@@ -6,7 +6,7 @@ use super::{HashMap, loops, print::Itself,
     Lends, Parameter, Result, Scratch, Span, ensure, k, omega, s,
 };
 mod call;
-pub(super) use call::Measured;
+pub(super) use call::{Decrease, Measured};
 mod group;
 pub(super) use group::NO_MEASURE;
 mod order;
