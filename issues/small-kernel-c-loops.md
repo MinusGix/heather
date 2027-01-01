@@ -299,6 +299,30 @@ permission and the one-instruction path all finished within the
 same per-declaration budget. The unmodified `width` test remains
 a reproducer for the underlying cost of division.
 
+## Vector memory operands
+
+The packed callback store in GCC's `uv_queue_work` also uses a
+width in bits. On `963b8b852` all three declarations below exceeded
+64 million steps each in the reference kernel.
+
+```heather
+import x86::Thread::Spans;
+import x86::Syntax::Operand;
+import x86::Base::Size;
+import std::num;
+
+theorem span: Span::low(Size::b64).bits() / 8 = 8 { Refl() }
+theorem store: Length::v128.bits() / 8 = 16 { Refl() }
+theorem large: Length::v512.bits() / 8 = 64 { Refl() }
+```
+
+`Eager::vectorBytes` uses the decoded length. `Eager::spanBytes`
+delegates to that or the scalar operation. The proofs that these
+agree with division, and that `loadSpan` and `storeVec` agree with
+`Act`, replayed together in both kernels (384 entries, 21 ms
+reference). This addresses the width computation only. The whole
+GCC publication path still exhausted 180 million steps at this point.
+
 ## Separate reading a loop from running it
 
 The [loop examples](../examples/c/control/README.md#check-a-loop)

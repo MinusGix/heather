@@ -405,17 +405,50 @@ namespace Eager {
         }
     }
 
+    // Vector transfers also have a decoded width. Keep the same
+    // load policy for each span, including unsupported byte loads.
+    fn vectorBytes(l: Length) → ℕ {
+        match l {
+            v128 => 16,
+            v256 => 32,
+            v512 => 64,
+        }
+    }
+
+    theorem vector_bytes(l: Length): vectorBytes(l) = l.bits() / 8 {
+        have bits: vectorBytes(l) * 8 + 0 = l.bits() := match l {
+            v128 => Refl(),
+            v256 => Refl(),
+            v512 => Refl(),
+        };
+        div_mod_unique(8, vectorBytes(l), 0, bits, by omega).left.symm
+    }
+
+    fn spanBytes(w: Span) → ℕ {
+        match w {
+            vec(l) => vectorBytes(l),
+            low(sz) => byteCount(sz),
+        }
+    }
+
+    theorem span_bytes(w: Span): spanBytes(w) = w.bits() / 8 {
+        match w {
+            vec(l) => vector_bytes(l),
+            low(sz) => byte_count(sz),
+        }
+    }
+
     fn loadSpan(w: Span, la: Linear) → Eager(Bits(w.bits())) {
         λ s => match s {
             State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', vec', kept') =>
-                Result::mk(mem'.word(w.bits(), w.bits() / 8, la), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', vec', kept'), if w.loads() { [Need::reads(la, w.bits() / 8)] } else { [Need::never] }),
+                Result::mk(mem'.word(w.bits(), spanBytes(w), la), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', vec', kept'), if w.loads() { [Need::reads(la, spanBytes(w))] } else { [Need::never] }),
         }
     }
 
     fn storeVec(l: Length, la: Linear, x: Bits(l.bits())) → Eager(Unit) {
         λ s => match s {
             State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', vec', kept') =>
-                Result::mk((), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem'.write(l.bits() / 8, la, x), vec', kept'), [Need::writes(la, l.bits() / 8)]),
+                Result::mk((), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem'.write(vectorBytes(l), la, x), vec', kept'), [Need::writes(la, vectorBytes(l))]),
         }
     }
 
@@ -1111,7 +1144,7 @@ namespace Mirrors {
     theorem loadSpan(w: Span, la: Linear): Mirrors(_, Eager::loadSpan(w, la), Act::loadSpan(w, la)) {
         Mirrors(at = λ s => match s {
             State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept) =>
-                Refl(),
+                { rw(Eager::loadSpan, Eager::span_bytes); Refl() },
         })
     }
 
@@ -1120,7 +1153,7 @@ namespace Mirrors {
     {
         Mirrors(at = λ s => match s {
             State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept) =>
-                Refl(),
+                { rw(Eager::storeVec, Eager::vector_bytes); Refl() },
         })
     }
 
