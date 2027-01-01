@@ -1,0 +1,78 @@
+// Select the fields by their declarations, including the nested
+// struct at the end of the Windows request prefix. The active union
+// member used here is count. This reader admits no pointer punning.
+export import self::eval;
+export import examples::c::source::macros;
+export import examples::c::queue::callback;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::equal;
+
+namespace C::Source::Notify {
+    struct Header {
+        loop_type: Text,
+        request_type: Text,
+        worker: Text,
+        after: Text,
+        record: Text,
+        job: Text,
+        active: Text,
+    }
+
+    fn callback_type(cb: Text, status: Bool) → Parser<Text, Unit> {
+        let _ <- Strings::match_words([b"typedef", b"void", b"(", b"*", cb, b")", b"(", b"uv_work_t", b"*"]);
+        let arg <- name(standard);
+        let _ <- if status {
+            let code <- Strings::match_words([b",", b"int"]).then(name(standard));
+            if arg == code { Parser::fail("distinct parameter names") } else { Parser::pure(()) }
+        } else {
+            Parser::pure(())
+        };
+        Strings::match_words([b")", b";"])
+    }
+
+    fn windows → Parser<Text, Unit> {
+        Strings::match_words([b"union", b"{", b"struct", b"{", b"OVERLAPPED", b"overlapped", b";",
+            b"size_t", b"queued_bytes", b";", b"}", b"io", b";", b"struct", b"{", b"ULONG_PTR", b"result",
+            b";", b"HANDLE", b"pipeHandle", b";", b"DWORD", b"duplex_flags", b";", b"WCHAR", b"*", b"name",
+            b";", b"}", b"connect", b";", b"}", b"u", b";", b"struct", b"uv_req_s", b"*", b"next_req", b";"])
+    }
+
+    fn request → Parser<Text, Bool> {
+        let _ <- Strings::match_words([b"struct", b"uv_work_s", b"{", b"void", b"*", b"data", b";",
+            b"uv_req_type", b"type", b";", b"void", b"*", b"reserved", b"[", b"6", b"]", b";"]);
+        let extra <- windows.optional();
+        let _ <- Strings::match_words([b"uv_loop_t", b"*", b"loop", b";", b"uv_work_cb", b"work_cb", b";",
+            b"uv_after_work_cb", b"after_work_cb", b";", b"struct", b"uv__work", b"work_req", b";", b"}", b";"]);
+        Parser::pure(extra.is_some())
+    }
+
+    fn active → Parser<Text, Unit> {
+        Strings::match_words([b"union", b"{", b"void", b"*", b"unused", b";", b"unsigned", b"int", b"count",
+            b";", b"}", b"active_reqs", b";"])
+    }
+
+    fn Header::read(h: Header) → Option<Bool> {
+        let _ <- whole_text(Strings::match_words([b"typedef", b"struct", b"uv_loop_s", b"uv_loop_t", b";"]), h.loop_type);
+        let _ <- whole_text(Strings::match_words([b"typedef", b"struct", b"uv_work_s", b"uv_work_t", b";"]), h.request_type);
+        let _ <- whole_text(callback_type(b"uv_work_cb", false), h.worker);
+        let _ <- whole_text(callback_type(b"uv_after_work_cb", true), h.after);
+        let _ <- whole_text(Links::Queue::Callback::record(b"uv_loop_s", b"uv__queue"), h.job);
+        let _ <- whole_text(active, h.active);
+        whole_text(request, h.record)
+    }
+
+    fn fields(win: Bool) → Fields {
+        if win { Fields::mk(136, 112, 128, 32) } else { Fields::mk(88, 64, 80, 32) }
+    }
+
+    fn request_size(win: Bool) → ℕ { if win { 176 } else { 128 } }
+
+    fn loop_size(win: Bool) → ℕ { if win { 472 } else { 848 } }
+
+    fn table(win: Bool) → List<ℕ> {
+        let f := fields(win);
+        [request_size(win), 8, 8, f.owner, f.owner + 8, f.callback, f.embedded,
+            40, 8, 8, 24, loop_size(win), 8, 32, f.count, 4, 8, 8, 4]
+    }
+}

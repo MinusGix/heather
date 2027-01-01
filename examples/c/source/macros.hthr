@@ -1,0 +1,35 @@
+// Common patterns in preprocessed C. These combinators check the
+// tokens after expansion. They do not assign semantics to a macro
+// name or discard an expression on the strength of its spelling.
+export import examples::c::strings::header;
+import std::data::list::list;
+
+namespace C::Source::Expanded {
+    fn once<A>(body: Parser<Text, A>) → Parser<Text, A> {
+        Strings::match_words([b"do", b"{"]).then(body)
+            .before(Strings::match_words([b"}", b"while", b"(", b"0", b")", b";"]))
+    }
+
+    // GCC on Linux parenthesizes the zero inside the void cast.
+    fn idle → Parser<Text, Unit> {
+        let _ <- Strings::match_words([b"(", b"(", b"void", b")"]);
+        let _ <- grouped(symbol(b"0")).or(symbol(b"0"));
+        Strings::match_words([b")", b";"])
+    }
+
+    fn null_pointer → Parser<Text, Unit> {
+        Strings::match_words([b"(", b"(", b"void", b"*", b")", b"0", b")"])
+    }
+
+    fn containing(ty: List<Text>, member, p: Text) → Parser<Text, Unit> {
+        let _ <- Strings::match_words([b"(", b"("] ++ ty ++ [b"*", b")", b"(", b"(", b"char", b"*", b")",
+            b"(", p, b")", b"-", b"__builtin_offsetof", b"("]);
+        Strings::match_words(ty ++ [b",", member, b")", b")", b")"])
+    }
+
+    fn return_if_null(lhs: List<Text>, value: List<Text>) → Parser<Text, Unit> {
+        let _ <- Strings::match_words([b"if", b"("] ++ lhs ++ [b"=="]);
+        let _ <- null_pointer;
+        Strings::match_words([b")", b"return"] ++ value ++ [b";"])
+    }
+}
