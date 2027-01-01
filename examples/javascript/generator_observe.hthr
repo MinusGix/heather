@@ -1,0 +1,103 @@
+// Compare the outcome of a call and two intrinsic method invocations.
+// Retain both result objects and inspect them in the final store.
+import self::generator_handoff;
+import self::generator_parent;
+import self::generator_epilogue;
+
+namespace Generator {
+    inductive Trial {
+        AtCall(x: Value),
+        AtMethods(origin: Origin, observations: List<Sample>),
+        BadCall,
+    }
+
+    generate decidable_eq(Trial);
+
+    fn Client::watch_call<Q, X>(c: Client<Q, X>, frame: Pushed, first, next: Command, out: Exit × Heap<Q, X>) → Trial {
+        match out.fst {
+            Raised(x) => AtCall(x),
+            Returned(Object(i)) => {
+                let result := c.first_call(frame, first, out);
+                AtMethods(parent(out), c.second_try(i, next, out.snd.heap.extra.next, result))
+            },
+            _ => BadCall,
+        }
+    }
+
+    fn Command::initial(d: Command, r: Reply) → Exit {
+        match d {
+            Send(_) => public_exit(r),
+            Stop(v) => Returned(v),
+            Inject(x) => Raised(x),
+        }
+    }
+
+    theorem Client::two_exits<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, i: ℕ, g: Slots<Q>, r: Reply, d: Command,
+        ok: Ready(s),
+        prior: i < s.heap.extra.next,
+        brand: g.brand = None,
+    ): let first := c.run(activate(s, i, g), End(r), s);
+        c.second_try(i, d, s.heap.extra.next, first) = [public_exit(r).observation(), d.after().observation()]
+    {
+        let t := moved(s, i, g, Completed);
+        have room := moved_ready(s, i, g, Completed, ok, prior);
+        rw(c.end_step(s, i, g, r, ok, prior));
+        c.observed_exits(t, i, g with { phase = Completed }, public_exit(r), d, room,
+            resumed(s, i, g, Completed), brand, Refl())
+    }
+
+    theorem Entry::first_end<Q, X>(
+        e: Entry<Q, X>, c: Client<Q, X>, n: FunctionNode, f: ℕ, args: List<Value>, frame: Pushed, r: Reply,
+        first, next: Command, s, t, u: Heap<Q, X>, p: ℕ,
+        init: e.instantiate(f, args).run(s) = (Ok(()), t),
+        got: e.realms.get_prototype_from_constructor(e.ops, f, generator_proto).run(t) = (Ok(p), u),
+        ok: Ready(u),
+        end: e.program(world(u).extra, n).step(e.program(world(u).extra, n).capture) = End(r),
+    ): let out := e.evaluate_generator_body(n, f, args, s);
+        let i := u.heap.extra.next;
+        c.second_try(i, next, Succ(i), c.first_call(frame, first, out)) =
+        [first.initial(r).observation(), next.after().observation()]
+    {
+        match first {
+            Stop(v) => e.skip_body(c, n, f, args, frame, Returned(v), next, s, t, u, p, init, got, ok),
+            Inject(x) => e.skip_body(c, n, f, args, frame, Raised(x), next, s, t, u, p, init, got, ok),
+            Send(v) => {
+                let w := e.opened(n, u, p, frame);
+                let i := u.heap.extra.next;
+                have ready := e.prepared_for_call(n, u, p, frame, ok);
+                have prior: i < w.heap.extra.next := { rw(ready.right.right.right); by omega };
+                rw(e.first_next(c, n, f, args, frame, v, s, t, u, p, init, got, ok), end);
+                c.two_exits(w, i, e.slots(n, u), r, next, ready.left, prior, Refl())
+            },
+        }
+    }
+
+    theorem Client::watched<Q, X>(
+        c: Client<Q, X>, frame: Pushed, d, next: Command, i: ℕ, w: Heap<Q, X>, p: ℕ, seen: List<Sample>,
+        proto: parent((Returned(Object(i)), w)) = Parent(p),
+        answers: c.second_try(i, next, w.heap.extra.next, c.first_call(frame, d, (Returned(Object(i)), w))) = seen,
+    ): c.watch_call(frame, d, next, (Returned(Object(i)), w)) = AtMethods(Parent(p), seen) {
+        rw(watch_call, proto, answers);
+        Refl()
+    }
+
+    theorem Entry::watch_end<Q, X>(
+        e: Entry<Q, X>, c: Client<Q, X>, n: FunctionNode, f: ℕ, args: List<Value>, frame: Pushed, r: Reply,
+        first, next: Command, s, t, u: Heap<Q, X>, p: ℕ,
+        init: e.instantiate(f, args).run(s) = (Ok(()), t),
+        got: e.realms.get_prototype_from_constructor(e.ops, f, generator_proto).run(t) = (Ok(p), u),
+        ok: Ready(u),
+        end: e.program(world(u).extra, n).step(e.program(world(u).extra, n).capture) = End(r),
+    ): c.watch_call(frame, first, next, e.evaluate_generator_body(n, f, args, s)) =
+        AtMethods(Parent(p), [first.initial(r).observation(), next.after().observation()])
+    {
+        let w := e.started(n, u, p);
+        let i := u.heap.extra.next;
+        have out := e.entered(n, f, args, s, t, u, p, init, got);
+        have pair := e.first_end(c, n, f, args, frame, r, first, next, s, t, u, p, init, got, ok, end);
+        rw(out) in pair;
+        rw(out);
+        c.watched(frame, first, next, i, w, p, _, e.parent_slot(n, u, p), pair)
+    }
+}

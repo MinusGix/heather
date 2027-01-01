@@ -31,7 +31,7 @@ METHODS = {
              "): either a normal completion containing an ECMAScript language value or a throw completion"),
     **PROTOTYPE,
 }
-HEADERS = {
+OPERATIONS = {
     **METHODS,
     START: ("GeneratorStart ( _generator_: a Generator, _generatorBody_: "
             "a |FunctionBody| Parse Node or an Abstract Closure with no parameters, ): ~unused~"),
@@ -47,3 +47,10 @@ HEADERS = {
              "_extraSlots_: a List of names of internal slots, ): a Generator"),
     LIST: "CreateListIteratorRecord ( _list_: a List of ECMAScript language values, ): an Iterator Record",
 }
+
+BODY = "sec-runtime-semantics-evaluategeneratorbody"
+PRODUCTION = "GeneratorBody : FunctionBody"
+METHOD = "EvaluateGeneratorBody"
+BODY_HEADER = (f"Runtime Semantics: {METHOD} ( _functionObject_: an ECMAScript function object, "
+               "_argumentsList_: a List of ECMAScript language values, ): a throw completion or a return completion")
+HEADERS = {**OPERATIONS, BODY: BODY_HEADER}

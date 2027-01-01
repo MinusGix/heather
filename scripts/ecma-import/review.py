@@ -307,6 +307,7 @@ import arguments_methods;
 import iterators;
 import generators;
 import generator_methods;
+import generator_body;
 import string_iterator;
 import promotion;
 import super_access;

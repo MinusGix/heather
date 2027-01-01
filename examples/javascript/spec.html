@@ -7401,6 +7401,26 @@
       </ul>
     </emu-clause>
 
+    <emu-clause id="sec-runtime-semantics-evaluategeneratorbody" oldids="sec-generator-function-definitions-runtime-semantics-evaluatebody" type="sdo">
+      <h1>
+        Runtime Semantics: EvaluateGeneratorBody (
+          _functionObject_: an ECMAScript function object,
+          _argumentsList_: a List of ECMAScript language values,
+        ): a throw completion or a return completion
+      </h1>
+      <dl class="header">
+      </dl>
+      <emu-grammar>GeneratorBody : FunctionBody</emu-grammar>
+      <emu-alg>
+        1. Perform ? FunctionDeclarationInstantiation(_functionObject_, _argumentsList_).
+        1. Let _G_ be ? OrdinaryCreateFromConstructor(_functionObject_, *"%GeneratorPrototype%"*, « [[GeneratorState]], [[GeneratorContext]], [[GeneratorBrand]] »).
+        1. Set _G_.[[GeneratorBrand]] to ~empty~.
+        1. Set _G_.[[GeneratorState]] to ~suspended-start~.
+        1. Perform GeneratorStart(_G_, |FunctionBody|).
+        1. Return ReturnCompletion(_G_).
+      </emu-alg>
+    </emu-clause>
+
     <emu-clause id="sec-runtime-semantics-instantiategeneratorfunctionobject" oldids="sec-generator-function-definitions-runtime-semantics-instantiatefunctionobject" type="sdo">
       <h1>
         Runtime Semantics: InstantiateGeneratorFunctionObject (

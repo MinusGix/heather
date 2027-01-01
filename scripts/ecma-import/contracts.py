@@ -24,7 +24,7 @@ from call_sites import calls
 from source import DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "9c11b96ca183a1afe83e4529963acac49574667c131c63544be7e4db160e0101"
+PIN = "b63b4a68e2ae71b3d558a4dfe34bbdda5e4405af31ab41860514d119cb6453fb"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -51,6 +51,8 @@ def needed(algorithms):
     # step. Preserve its actual signature even if every call is implicit.
     syntax = {f.grammar.METHOD[r.clause] for r in algorithms
               if (f := syntax_families.BY_CLAUSE.get(r.clause))}
+    if any(r.clause == generator_schema.BODY for r in algorithms):
+        syntax.add(generator_schema.METHOD)
     # Even uncalled concrete methods must refine their abstract contracts.
     methods = {r.header.partition(" (")[0] for r in algorithms if r.clause in DECLARATIVE_METHODS}
     return (named | targets | syntax | methods) - local
@@ -137,6 +139,7 @@ TYPES = {
     builtin_schema.BEHAVIOUR: "BuiltinBehaviour", "a built-in function object": "BuiltinFunction",
     "an ECMAScript language value or ~empty~": "Value|Empty",
     "a return completion or a throw completion": "ReturnCompletion|ThrowCompletion",
+    "a throw completion or a return completion": "ReturnCompletion|ThrowCompletion",
     "a Completion Record": "Completion", "an Iterator Record": "Iterator",
     "an Object that conforms to the IteratorResult interface": "IteratorResult",
     "one of ~suspended-start~, ~suspended-yield~, or ~completed~": "ValidatedState",

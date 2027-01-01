@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The [generated index](../../examples/javascript/README.md) links all 671 algorithms to
+The [generated index](../../examples/javascript/README.md) links all 672 algorithms to
 source lines in the pinned standard and to the definitions and proofs
 they generate. The experiment uses the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
@@ -219,9 +219,9 @@ invalidates both uses. The guard in the array definition method
 supplies the same fact independently.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 2,934 numbered steps and indexes 727 conditions and 127 assertions.
+the 2,940 numbered steps and indexes 727 conditions and 127 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 1,179 sites. Of these calls 459
+input types and completion markers at 1,183 sites. Of these calls 461
 propagate an abrupt completion with `?`. The 88 `!` sites each require an
 individual explanation of normal completion. Nine calls are saved by
 `Completion`. The [iterator index](javascript-iterators.md#follow-one-saved-result)
@@ -1744,7 +1744,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-671-rule count covers the released algorithms only.
+672-rule count covers the released algorithms only.
 
 ### Reviewing another edition
 
@@ -1775,7 +1775,7 @@ same dependency. Changing the test for a non-configurable proxy key
 breaks the comparison at `classify`.
 
 Comparing the selected clauses caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Of 412 shared clauses, 295 changed. Several variables were renamed,
+Of 413 shared clauses, 296 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. In `CreateListFromArrayLike`,
 `~all~` became `~any~`. The heading determines the accepted spelling
 in the body. The comparison checks the default and the mode that
@@ -1786,7 +1786,7 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. Of the 668 surviving rules, 661 agreed directly, including the additional
+numeric guard. Of the 669 surviving rules, 662 agreed directly, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1912,7 +1912,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 205 of the 411 clauses present in both editions. The two Map
+changed 205 of the 412 clauses present in both editions. The two Map
 insertion methods, `IteratorCloseAll` and `IsGrowableSharedArrayBuffer`
 have no earlier body. The review tool reports their
 absence only for this exact digest. The following changes deserve particular care.
@@ -2009,7 +2009,7 @@ absence only for this exact digest. The following changes deserve particular car
   completion. Conversion agrees for arbitrary receivers before storage
   of the different closures.
 
-The review reports 655 direct comparisons after corrections and twelve
+The review reports 656 direct comparisons after corrections and twelve
 qualified ones.
 
 The result compares **translations**. It cannot validate the translator
@@ -2061,21 +2061,21 @@ by merged [#3806](https://github.com/tc39/ecma262/pull/3806).
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-672 blocks and 2,934 lines. The extra block is inside the String row
+673 blocks and 2,940 lines. The extra block is inside the String row
 of `ToBigInt`. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 856 | 4,836 | Type inference for records, closures and more result kinds |
+| Let | 857 | 4,836 | Type inference for records, closures and more result kinds |
 | If | 700 | 2,935 | Generalize the refinements and branch joins |
-| Return | 756 | 2,599 | Completion Records, including empty values |
-| Set | 156 | 947 | Generalize local updates and Reference Record edits to internal slots |
+| Return | 757 | 2,599 | Completion Records, including empty values |
+| Set | 158 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 24 | 146 | Model list identity across aliased references |
 | Remove | 7 | 32 | Extend own-property removal to list and record operations |
 | Store | 1 | 3 | Generalize the checked byte-window update |
-| Perform | 123 | 822 | Operations that can call back into user code |
+| Perform | 125 | 822 | Operations that can call back into user code |
 | Assert | 127 | 595 | Derive preconditions and show the undischarged ones at their call sites |
 | Else | 75 | 533 | Generalize the branch join from named evaluation |
 | Suspend | 2 | 12 | Generalize the generator context stack to nested calls |
@@ -2090,9 +2090,9 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) matched
-the primary source body for each of our 671 rules. ESMeta 0.7.3
-covers 1,167 source calls with structured nodes. Expanding the grammar
-alternatives adds 113 comparisons, giving 1,280 across all targets.
+the primary source body for each of our 672 rules. ESMeta 0.7.3
+covers 1,171 source calls with structured nodes. Expanding the grammar
+alternatives adds 113 comparisons, giving 1,284 across all targets.
 The [call reader](../../scripts/ecma-import/call_sites.py) computes these counts
 before inserting any recovered calls. It lists the twelve calls absent
 from the invocation trees and checks that grammar alternatives sharing
@@ -2523,7 +2523,7 @@ scripts/ecma-import/compare-esmeta.py "$EXTRACT" --plan DeclarationPart --plan I
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 1,179 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 1,183 call
 sites in the selected algorithms, including the conversion table. Each `forEach` rule adds a brand check,
 a callability check and a callback invocation. The earlier selection included 21 calls to
 modeled value algorithms.
@@ -2545,10 +2545,14 @@ calls, a dispatch on `BoundNames` and a method on the private map.
 The five mapped methods add 21. All five ask `HasOwnProperty` about the
 private map. Three branches delete a private property, one after a
 successful public deletion and two after a successful definition.
-The [iterator operations](javascript-iterators.md) add 62 calls. They
+The [iterator operations](javascript-iterators.md) add 66 calls. They
 include both arities of `Call` in `IteratorNext` and the nine captured
 operations. `GeneratorStart` encloses each body call in `Completion`
-and supplies the result object to `NormalCompletion`. `CreateListIteratorRecord` captures the list in a nullary
+and supplies the result object to `NormalCompletion`.
+[`EvaluateGeneratorBody`](javascript-iterators.md#when-does-a-generator-call-throw)
+checks `FunctionDeclarationInstantiation` and `OrdinaryCreateFromConstructor`
+before supplying the initialized generator and `FunctionBody` to `GeneratorStart`.
+The final call wraps the generator in `ReturnCompletion`. `CreateListIteratorRecord` captures the list in a nullary
 closure. Its body nests `CreateIteratorResultObject` inside `? GeneratorYield`.
 `GeneratorValidate` checks two distinct internal slots before comparing
 the brand. `GeneratorResume` passes `NormalCompletion` to the saved
@@ -2702,7 +2706,7 @@ Use `--show IdentifierCharacters` for the literal grammar and the two
 [escape early errors](../../examples/javascript/README.md#identifier-characters).
 Each predicate applies `IdentifierCodePoint` before checking a Unicode
 property or a literal character. These two references are separate
-from the 1,179 calls inside algorithm blocks. Source comparisons check
+from the 1,183 calls inside algorithm blocks. Source comparisons check
 the predicates with the Unicode version held fixed. Run
 `scripts/ecma-import/unicode_id.py --point U+2118` to see the
 property interval containing a code point and a Heather proof term.
@@ -2901,9 +2905,13 @@ characterizes legal resumes and rejects reentry into the running body.
 [Normal and abrupt resumption](javascript-iterators.md#when-return-yields-again)
 now come from the generator prototype and abstract operations.
 [`GeneratorStart`](javascript-iterators.md#what-escapes-a-generator-body)
-installs both forms of code and restores the caller on exit. Connect
-`EvaluateGeneratorBody` to the actual argument and prototype machinery,
-then derive the example body from the statement rules for `try` and `finally`. Extend this to a
+installs both forms of code and restores the caller on exit.
+[`EvaluateGeneratorBody`](javascript-iterators.md#when-does-a-generator-call-throw)
+now uses real prototype lookup and allocation after an explicit
+instantiation effect. Translate `FunctionDeclarationInstantiation`, including
+its split environments and the arguments object. Connect the
+outer `[[Call]]` to the saved context. Derive the example body from
+the statement rules for `try` and `finally`. Extend this to a
 callback that can itself diverge and relate the result to a small-step
 semantics for nested JavaScript calls.
 

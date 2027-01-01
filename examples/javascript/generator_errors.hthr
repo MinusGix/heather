@@ -1,0 +1,46 @@
+// A call can already fail before the first next(). Characterize both
+// sources of a throw and the exact state in which it reaches the caller.
+import self::generator_entry;
+
+namespace Generator {
+    fn Entry::Failure<Q, X>(e: Entry<Q, X>, f: ℕ, args: List<Value>, s: Heap<Q, X>, x: Value, u: Heap<Q, X>) → Sort {
+        e.instantiate(f, args).run(s) = (Err(x), u)
+            ∨ (∃ t: Heap<Q, X>, e.instantiate(f, args).run(s) = (Ok(()), t)
+                ∧ e.realms.get_prototype_from_constructor(e.ops, f, generator_proto).run(t) = (Err(x), u))
+    }
+
+    fn Entry::Account<Q, X>(e: Entry<Q, X>, f: ℕ, args: List<Value>, s: Heap<Q, X>, out: Exit × Heap<Q, X>) → Sort {
+        match out.fst {
+            Raised(x) => e.Failure(f, args, s, x, out.snd),
+            Returned(_) => Unit,
+        }
+    }
+
+    theorem Entry::explained<Q, X>(
+        e: Entry<Q, X>, n: FunctionNode, f: ℕ, args: List<Value>, s: Heap<Q, X>,
+    ): e.Account(f, args, s, e.evaluate_generator_body(n, f, args, s)) {
+        match init: e.instantiate(f, args).run(s) {
+            (Err(x), u) => { rw(e.init_error(n, f, args, s, u, x, init)); Inl(init) },
+            (Ok(()), t) => match got: e.realms.get_prototype_from_constructor(e.ops, f, generator_proto).run(t) {
+                (Err(x), u) => { rw(e.prototype_error(n, f, args, s, t, u, x, init, got)); Inr(⟨t, init, got⟩) },
+                (Ok(p), u) => { rw(e.entered(n, f, args, s, t, u, p, init, got)); () },
+            },
+        }
+    }
+
+    theorem Entry::throws_iff<Q, X>(
+        e: Entry<Q, X>, n: FunctionNode, f: ℕ, args: List<Value>, s: Heap<Q, X>, x: Value, u: Heap<Q, X>,
+    ): e.evaluate_generator_body(n, f, args, s) = (Raised(x), u) ↔ e.Failure(f, args, s, x, u) {
+        ⟨
+            λ failed => {
+                have why := e.explained(n, f, args, s);
+                rw(failed) in why;
+                why
+            },
+            λ why => match why {
+                Inl(init) => e.init_error(n, f, args, s, u, x, init),
+                Inr(⟨t, ⟨init, got⟩⟩) => e.prototype_error(n, f, args, s, t, u, x, init, got),
+            },
+        ⟩
+    }
+}

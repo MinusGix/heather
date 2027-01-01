@@ -141,7 +141,7 @@ SLOTS = {
 }
 SLOT_NAMES = set(DATA_SLOTS) | set(PRIMITIVE_DATA) | {"PrivateElements", "Extensible", "Prototype", "ParameterMap", "DataView",
                                                                      "TypedArrayName", "ArrayBufferData",
-                                                                     "GeneratorState", "GeneratorBrand"}
+                                                                     "GeneratorState", "GeneratorBrand", "GeneratorContext"}
 CONSTANTS = {
     **{f"~{tag}~": "ArrayElement" for tag in element_table.TAGS},
     "~seq-cst~": "SeqCst", "~unordered~": "Unordered",
@@ -344,6 +344,12 @@ def infer(expr, variables, catalog):
 
 
 def initial(rule, catalog):
+    if rule.clause == generator_schema.BODY:
+        inputs = ("PlainFunction", "List<Value>")
+        decl = Contract("syntax", "Node", inputs, 2, "ReturnCompletion|ThrowCompletion", False, rule.clause)
+        if catalog[rule.name] != decl:
+            raise ValueError("unexpected EvaluateGeneratorBody signature")
+        return {name: ty for (name, _), ty in zip(rule.parameters, inputs, strict=True)}
     if rule.clause in instantiation_grammar.METHOD:
         decl = catalog[instantiation_grammar.METHOD[rule.clause]]
         if (decl.kind != "syntax" or decl.receiver != "Node" or decl.clause != rule.clause

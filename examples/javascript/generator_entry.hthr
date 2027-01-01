@@ -1,0 +1,53 @@
+// Separate the effects of declaration instantiation and the subsequent
+// prototype read. Each may throw, and each can change the next fresh id.
+import self::generator_body;
+import self::creation_steps;
+import self::generator_create;
+import self::realm_laws;
+
+namespace Generator {
+    fn Entry::slots<Q, X>(e: Entry<Q, X>, node: FunctionNode, s: Heap<Q, X>) → Slots<Q> {
+        let w := world(s);
+        let ctx := w.stack.top with { generator = Some(s.heap.extra.next) };
+        Slots::mk(None, SuspendedStart, ctx, e.program(w.extra, node))
+    }
+
+    fn Entry::started<Q, X>(e: Entry<Q, X>, n: FunctionNode, s: Heap<Q, X>, proto: ℕ) → Heap<Q, X> {
+        let w := world(s);
+        let g := e.slots(n, s);
+        let stack := w.stack with { top = g.context };
+        update(fresh(s, proto, None), w.save(s.heap.extra.next, g, stack))
+    }
+
+    theorem Entry::init_error<Q, X>(
+        e: Entry<Q, X>, n: FunctionNode, f: ℕ, args: List<Value>, s, t: Heap<Q, X>, x: Value,
+        failed: e.instantiate(f, args).run(s) = (Err(x), t),
+    ): e.evaluate_generator_body(n, f, args, s) = (Raised(x), t) {
+        rw(evaluate_generator_body, failed);
+        Refl()
+    }
+
+    theorem Entry::prototype_error<Q, X>(
+        e: Entry<Q, X>, n: FunctionNode, f: ℕ, args: List<Value>, s, t, u: Heap<Q, X>, x: Value,
+        init: e.instantiate(f, args).run(s) = (Ok(()), t),
+        failed: e.realms.get_prototype_from_constructor(e.ops, f, generator_proto).run(t) = (Err(x), u),
+    ): e.evaluate_generator_body(n, f, args, s) = (Raised(x), u) {
+        let slots := Some([GeneratorStateName, GeneratorContextName, GeneratorBrandName]);
+        have step := e.realms.create_error(e.ops, f, generator_proto, slots, Dictionary::allocate, t, u, x, failed);
+        rw(evaluate_generator_body, init, construct, step);
+        Refl()
+    }
+
+    theorem Entry::entered<Q, X>(
+        e: Entry<Q, X>, n: FunctionNode, f: ℕ, args: List<Value>, s, t, u: Heap<Q, X>, proto: ℕ,
+        init: e.instantiate(f, args).run(s) = (Ok(()), t),
+        found: e.realms.get_prototype_from_constructor(e.ops, f, generator_proto).run(t) = (Ok(proto), u),
+    ): e.evaluate_generator_body(n, f, args, s) =
+        (Returned(Object(u.heap.extra.next)), e.started(n, u, proto))
+    {
+        let slots := [GeneratorStateName, GeneratorContextName, GeneratorBrandName];
+        have step := e.realms.create_ready(e.ops, f, generator_proto, slots, Dictionary::allocate, t, u, proto, found);
+        rw(evaluate_generator_body, init, construct, step);
+        Refl()
+    }
+}

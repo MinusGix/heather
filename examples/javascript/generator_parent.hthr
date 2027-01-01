@@ -1,0 +1,58 @@
+// Inspect the actual [[Prototype]] slot of the object returned from
+// EvaluateGeneratorBody. A throw is not a missing prototype.
+import self::generator_entry;
+
+namespace Generator {
+    inductive Origin {
+        Parent(id: ℕ),
+        Failed(error: Value),
+        Missing,
+    }
+
+    generate decidable_eq(Origin);
+
+    fn parent<Q, X>(out: Exit × Heap<Q, X>) → Origin {
+        match out.fst {
+            Raised(x) => Failed(x),
+            Returned(Object(i)) => match out.snd.heap.extra.created(i) {
+                Some(obj) => match obj.read(PrototypeName) {
+                    Some(Data(Object(p))) => Parent(p),
+                    _ => Missing,
+                },
+                None => Missing,
+            },
+            _ => Missing,
+        }
+    }
+
+    theorem Entry::parent_slot<Q, X>(e: Entry<Q, X>, n: FunctionNode, u: Heap<Q, X>, p: ℕ):
+        parent((Returned(Object(u.heap.extra.next)), e.started(n, u, p))) = Parent(p)
+    {
+        let obj := CreationHeap::ready(Some(p), names(None));
+        have made: e.started(n, u, p).heap.extra.created(u.heap.extra.next) = Some(obj) := u.heap.extra.current(obj);
+        rw(parent, made, CreationHeap::prototype);
+        Refl()
+    }
+
+    theorem Entry::object_parent<Q, X>(
+        e: Entry<Q, X>, n: FunctionNode, f: ℕ, args: List<Value>, s, t, u: Heap<Q, X>, p: ℕ,
+        init: e.instantiate(f, args).run(s) = (Ok(()), t),
+        got: e.ops.get(f, Realms::key, Object(f)).run(t) = (Ok(Object(p)), u),
+    ): parent(e.evaluate_generator_body(n, f, args, s)) = Parent(p) {
+        let step := e.realms.direct(e.ops, f, p, generator_proto, t, u, got);
+        rw(e.entered(n, f, args, s, t, u, p, init, step));
+        e.parent_slot(n, u, p)
+    }
+
+    theorem Entry::default_parent<Q, X>(
+        e: Entry<Q, X>, n: FunctionNode, f: ℕ, args: List<Value>, s, t, u: Heap<Q, X>, v: Primitive, home: Realm,
+        init: e.instantiate(f, args).run(s) = (Ok(()), t),
+        got: e.ops.get(f, Realms::key, Object(f)).run(t) = (Ok(v.value()), u),
+        base: e.realms.function(u, f).resolve(e.realms.current(u)) = Some(home),
+    ): parent(e.evaluate_generator_body(n, f, args, s)) = Parent(home.intrinsic(generator_proto)) {
+        let p := home.intrinsic(generator_proto);
+        let step := e.realms.inherited(e.ops, f, generator_proto, v, t, u, got, home, base);
+        rw(e.entered(n, f, args, s, t, u, p, init, step));
+        e.parent_slot(n, u, p)
+    }
+}

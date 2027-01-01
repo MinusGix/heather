@@ -1,0 +1,17 @@
+// EvaluateGeneratorBody runs in the function's existing context.
+// Initialization can execute parameter expressions and throw. Its
+// state is shared with prototype lookup and ordinary object creation.
+import self::generator_methods;
+
+namespace Generator {
+    // The open family of intrinsic prototype keys also contains
+    // %SharedArrayBuffer.prototype% at OtherProto(0).
+    fn generator_proto → IntrinsicProto { OtherProto(1) }
+
+    struct Entry<Q, X> {
+        instantiate: ℕ → List<Value> → Eval<Heap<Q, X>, Unit>,
+        ops: PropertyOps<Heap<Q, X>>,
+        realms: Realms<Heap<Q, X>>,
+        program: X → FunctionNode → Code<Q>,
+    }
+}

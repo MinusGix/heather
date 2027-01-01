@@ -1,0 +1,25 @@
+// Bind GetPrototypeFromConstructor to the ordinary allocator in
+// any store. Both the bare creation heap and its key log use this.
+import self::creation;
+
+namespace Realms {
+    theorem create_error<S>(
+        realm: Realms<S>, ops: PropertyOps<S>, f: ℕ, key: IntrinsicProto, slots: Option<List<SlotName>>,
+        alloc: Option<ℕ> → Option<List<SlotName>> → Eval<S, ℕ>, s, t: S, x: Value,
+        failure: realm.get_prototype_from_constructor(ops, f, key).run(s) = (Err(x), t),
+    ): realm.ordinary_create_with(ops, f, key, slots, alloc).run(s) = (Err(x), t) {
+        rw(ordinary_create_with, Eval::bind, failure);
+        Refl()
+    }
+
+    theorem create_ready<S>(
+        realm: Realms<S>, ops: PropertyOps<S>, f: ℕ, key: IntrinsicProto, slots: List<SlotName>,
+        alloc: Option<ℕ> → Option<List<SlotName>> → Eval<S, ℕ>, s, t: S, proto: ℕ,
+        got: realm.get_prototype_from_constructor(ops, f, key).run(s) = (Ok(proto), t),
+    ): realm.ordinary_create_with(ops, f, key, Some(slots), alloc).run(s) =
+        alloc(Some(proto), Some(slots)).run(t)
+    {
+        rw(ordinary_create_with, Eval::bind, got);
+        Refl()
+    }
+}

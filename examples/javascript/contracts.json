@@ -255,6 +255,7 @@
     "sec-static-semantics-concisebodycontainsusestrict": 23821,
     "sec-method-definitions-static-semantics-early-errors": 23905,
     "sec-generator-function-definitions-static-semantics-early-errors": 24135,
+    "sec-runtime-semantics-evaluategeneratorbody": 24191,
     "sec-runtime-semantics-instantiategeneratorfunctionobject": 24211,
     "sec-async-generator-function-definitions-static-semantics-early-errors": 24386,
     "sec-runtime-semantics-instantiateasyncgeneratorfunctionobject": 24440,
@@ -2981,6 +2982,12 @@
       "line": 11979,
       "header": "GetGlobalObject ( ): an Object"
     },
+    "FunctionDeclarationInstantiation": {
+      "clause": "sec-functiondeclarationinstantiation",
+      "kind": "operation",
+      "line": 13749,
+      "header": "FunctionDeclarationInstantiation ( _func_: an ECMAScript function object, _argumentsList_: a List of ECMAScript language values, ): either a normal completion containing ~unused~ or a throw completion"
+    },
     "ParseText": {
       "clause": "sec-parsetext",
       "kind": "operation",
@@ -3070,6 +3077,12 @@
       "kind": "syntax",
       "line": 23669,
       "header": "InstantiateOrdinaryFunctionObject ( _env_: an Environment Record, _privateEnv_: a PrivateEnvironment Record or *null*, ): an ECMAScript function object"
+    },
+    "EvaluateGeneratorBody": {
+      "clause": "sec-runtime-semantics-evaluategeneratorbody",
+      "kind": "syntax",
+      "line": 24192,
+      "header": "EvaluateGeneratorBody ( _functionObject_: an ECMAScript function object, _argumentsList_: a List of ECMAScript language values, ): a throw completion or a return completion"
     },
     "InstantiateGeneratorFunctionObject": {
       "clause": "sec-runtime-semantics-instantiategeneratorfunctionobject",

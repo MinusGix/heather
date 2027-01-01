@@ -79,14 +79,13 @@ namespace Generator {
         Refl()
     }
 
-    theorem creation_ready<Q, X>(
-        s: Heap<Q, X>, body: Code<Q>, brand: Option<JSString>, proto: ℕ, extra: Option<List<SlotName>>,
+    theorem saved_ready<Q, X>(
+        s: Heap<Q, X>, g: Slots<Q>, stack: Stack, proto: ℕ, extra: Option<List<SlotName>>,
         ok: Ready(s),
-    ): Ready(prepared(s, body, brand, proto, extra)) {
+    ): Ready(update(fresh(s, proto, extra), world(s).save(s.heap.extra.next, g, stack))) {
         let w := world(s);
         let id := s.heap.extra.next;
-        let g := saved(w.stack.top, id, body, brand);
-        let t := prepared(s, body, brand, proto, extra);
+        let t := update(fresh(s, proto, extra), w.save(id, g, stack));
         let obj := CreationHeap::ready(Some(proto), names(extra));
         have earlier: ∀ i: ℕ, t.heap.extra.next <= i → id <= i := λ i h => {
             have le: Succ(id) <= i := h;
@@ -100,8 +99,17 @@ namespace Generator {
         λ i h => {
             have le: Succ(id) <= i := h;
             have sep: i ≠ id := by omega;
-            w.away(id, g, w.stack with { suspended = false }, i, sep).trans(ok.vacant(i, earlier(i, h)))
+            w.away(id, g, stack, i, sep).trans(ok.vacant(i, earlier(i, h)))
         }
+    }
+
+    theorem creation_ready<Q, X>(
+        s: Heap<Q, X>, body: Code<Q>, brand: Option<JSString>, proto: ℕ, extra: Option<List<SlotName>>,
+        ok: Ready(s),
+    ): Ready(prepared(s, body, brand, proto, extra)) {
+        let w := world(s);
+        let g := saved(w.stack.top, s.heap.extra.next, body, brand);
+        saved_ready(s, g, w.stack with { suspended = false }, proto, extra, ok)
     }
 
     theorem new_slots<Q, X>(

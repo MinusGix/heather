@@ -77,19 +77,30 @@ def from_constructor(r):
     require(slots not in r.bound, "reused binding for slot names")
     r.expect(f"Else, let {slots} be a new empty List.")
     r.expect(f"Return OrdinaryObjectCreate({proto}, {slots}).")
-    return """fn Realms::ordinary_create_from_constructor<X>(
+    return """fn Realms::ordinary_create_with<S>(
+    realms: Realms<S>,
+    ops: PropertyOps<S>,
+    ctor: ℕ,
+    default: IntrinsicProto,
+    names: Option<List<SlotName>>,
+    allocate: Option<ℕ> → Option<List<SlotName>> → Eval<S, ℕ>,
+) → Eval<S, ℕ> {
+    let proto <- realms.get_prototype_from_constructor(ops, ctor, default);
+    let slots := match names {
+        Some(xs) => xs,
+        None => [],
+    };
+    allocate(Some(proto), Some(slots))
+}
+
+fn Realms::ordinary_create_from_constructor<X>(
     realms: Realms<CreationHeap<X>>,
     ops: PropertyOps<CreationHeap<X>>,
     ctor: ℕ,
     default: IntrinsicProto,
     names: Option<List<SlotName>>,
 ) → Eval<CreationHeap<X>, ℕ> {
-    let proto <- realms.get_prototype_from_constructor(ops, ctor, default);
-    let slots := match names {
-        Some(xs) => xs,
-        None => [],
-    };
-    CreationHeap::ordinary_object_create(Some(proto), Some(slots))
+    realms.ordinary_create_with(ops, ctor, default, names, CreationHeap::ordinary_object_create)
 }"""
 
 

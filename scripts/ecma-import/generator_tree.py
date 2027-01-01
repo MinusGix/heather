@@ -15,11 +15,15 @@ def component(var, name, *, possessive=False, postfix=False):
     return node("Access", base=variable(var), name=name, kind=node("Component", hasPostfix=postfix), form=form)
 
 
+def slots():
+    names = [field(k) for k in ("GeneratorState", "GeneratorContext", "GeneratorBrand")]
+    return node("ListExpression", form=node("LiteralSyntax", entries=names))
+
+
 def create():
     extra = read("extraSlots")
     empty = node("ListExpression", form=node("EmptyList", isNewUsed=True, typeDesc=None))
-    slots = [field(k) for k in ("GeneratorState", "GeneratorContext", "GeneratorBrand")]
-    required = node("ListExpression", form=node("LiteralSyntax", entries=slots))
+    required = slots()
     blank = node("RecordExpression", tname="ExecutionContext", fields=[],
                  form=node("TextWithNoElement", prefix="a new", postfix=None))
 
@@ -144,6 +148,69 @@ YIELD_PROOF = """namespace Generator {
 
 START_ASSERT = ("If we return here, the generator either threw an exception or performed either an implicit "
                 "or explicit return")
+
+
+def body_head():
+    def param(name, ty):
+        return node("Param", name=name, ty=ty, kind=node("Normal"))
+
+    params = [param("functionObject", "an E C M A Script Function Object"),
+              param("argumentsList", "a List of ECMAScript language values")]
+    return node("SyntaxDirectedOperationHead", target=node("Target", lhsName="GeneratorBody", idx=0, subIdx=0),
+                methodName="EvaluateGeneratorBody", isStatic=False, withParams=params,
+                retTy="a return completion or a throw completion")
+
+
+def body():
+    func, obj = read("functionObject"), read("G")
+    proto = node("StringLiteral", s="%GeneratorPrototype%", form=node("SyntaxLiteral"))
+    child = node("NonterminalLiteral", name="FunctionBody", flags=[], ordinal=None, hasArticle=False)
+    return steps(
+        node("PerformStep", expr=abrupt("?", op("FunctionDeclarationInstantiation", func, read("argumentsList")))),
+        let("G", abrupt("?", op("OrdinaryCreateFromConstructor", func, proto, slots()))),
+        assign("G", node("EnumLiteral", name="empty"), "GeneratorBrand"),
+        assign("G", node("EnumLiteral", name="suspended-start"), "GeneratorState"),
+        node("PerformStep", expr=op("GeneratorStart", obj, child)),
+        returns(op("ReturnCompletion", obj)),
+    )
+
+
+def body_witness(rule, name, parsed, prose):
+    require(rule.key == (schema.BODY, schema.PRODUCTION) and name == "GeneratorBody[0,0].EvaluateGeneratorBody"
+            and not prose, "expected the runtime SDO on the GeneratorBody production")
+    project(parsed["head"], body_head())
+    project(parsed["body"], body())
+    return """namespace Generator {
+    theorem esmeta_install<Q, X>(e: Entry<Q, X>, n: FunctionNode, i: ℕ, s: Heap<Q, X>):
+        let w := world(s);
+        let ctx := w.stack.top with { generator = Some(i) };
+        let g := Slots::mk(None, SuspendedStart, ctx, e.program(w.extra, n));
+        e.install(n, i, s) = (Returned(Object(i)), update(s, w.save(i, g, w.stack with { top = ctx })))
+    {
+        Refl()
+    }
+
+    theorem esmeta_construct<Q, X>(e: Entry<Q, X>, n: FunctionNode, f: ℕ, s: Heap<Q, X>):
+        let names := [GeneratorStateName, GeneratorContextName, GeneratorBrandName];
+        let make := e.realms.ordinary_create_with(e.ops, f, generator_proto, Some(names), Dictionary::allocate);
+        e.construct(n, f, s) = match make.run(s) {
+            (Ok(i), t) => e.install(n, i, t),
+            (Err(x), t) => (Raised(x), t),
+        }
+    {
+        Refl()
+    }
+
+    theorem esmeta_generator_body<Q, X>(
+        e: Entry<Q, X>, n: FunctionNode, f: ℕ, xs: List<Value>, s: Heap<Q, X>,
+    ): e.evaluate_generator_body(n, f, xs, s) = match e.instantiate(f, xs).run(s) {
+            (Ok(_), t) => e.construct(n, f, t),
+            (Err(x), t) => (Raised(x), t),
+        }
+    {
+        Refl()
+    }
+}"""
 
 
 def starting():

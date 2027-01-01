@@ -35,7 +35,7 @@ import closure_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "f5dcb8639a2d8b831e73969b3b5fee28beae165d8fa1c368e3dd0c894075b5ff"
+SNAPSHOT_SHA256 = "a9c06f3077f8891d42a0235e64ad25c1e284f6853297afc82c7eae98452dc481"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -622,6 +622,7 @@ ITERATORS = DIRECTORY / "iterators.hthr"
 GENERATORS = DIRECTORY / "generators.hthr"
 STRING_ITERATOR = DIRECTORY / "string_iterator.hthr"
 GENERATOR_START = DIRECTORY / "generator_start.hthr"
+GENERATOR_BODY = DIRECTORY / "generator_body.hthr"
 GENERATOR_YIELD = DIRECTORY / "generator_yield.hthr"
 GENERATOR_METHODS = DIRECTORY / "generator_methods.hthr"
 ARGUMENT_METHODS = DIRECTORY / "arguments_methods.hthr"
@@ -817,7 +818,7 @@ HEADERS = {
     **arguments_schema.HEADERS,
     **arguments_schema.INTERNAL,
     **iterator_schema.HEADERS,
-    **generator_schema.HEADERS,
+    **generator_schema.OPERATIONS,
     IS_CTOR: "IsConstructor ( _argument_: an ECMAScript language value, ): a Boolean",
     PROMOTE: ("MakeConstructor ( _F_: an ECMAScript function object or a built-in function object, "
               "optional _writablePrototype_: a Boolean, optional _prototype_: an Object, ): ~unused~"),
@@ -906,9 +907,11 @@ PRODUCTIONS = {
     },
     **{clause: family.grammar.PRODUCTIONS[clause] for clause, family in syntax_families.BY_CLAUSE.items()},
     **strict_schema.PRODUCTIONS,
+    generator_schema.BODY: {generator_schema.PRODUCTION: generator_schema.METHOD},
 }
 SDO_HEADERS = {clause: family.grammar.HEADERS[clause] for clause, family in syntax_families.BY_CLAUSE.items()}
 SDO_HEADERS.update(strict_schema.HEADERS)
+SDO_HEADERS[generator_schema.BODY] = generator_schema.BODY_HEADER
 
 
 @dataclass(frozen=True)

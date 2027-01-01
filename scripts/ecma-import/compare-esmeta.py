@@ -168,6 +168,7 @@ def compare(directory, roots, *, strict=False, replay=False):
     invocations = defaultdict(list)
     table_calls = {}
     evaluations = []
+    generator_bodies = []
     properties = []
     predicates = []
     receivers = []
@@ -244,7 +245,9 @@ def compare(directory, roots, *, strict=False, replay=False):
             audit(algorithm, calls, arities)
             sites.update(site.marker + site.name for site in calls.named)
             sites.update(calls.other)
-            if algorithm.production:
+            if algorithm.clause == generator_schema.BODY:
+                generator_bodies.append(generator_tree.body_witness(algorithm, name, parsed, calls.prose))
+            elif algorithm.production:
                 if algorithm.clause == TYPEOF:
                     require(calls.prose == [TYPEOF_WEB], "unexpected unparsed typeof steps")
                     evaluations.append(typeof_witness(algorithm, parsed, grammar))
@@ -528,7 +531,7 @@ def compare(directory, roots, *, strict=False, replay=False):
         except (KeyError, ValueError, TypeError) as err:
             raise ValueError(f"{name}: cannot read structured algorithm: {err}") from err
 
-    syntax_blocks = len(evaluations) + directive_blocks + sum(f.blocks for f in syntax.values())
+    syntax_blocks = len(evaluations) + len(generator_bodies) + directive_blocks + sum(f.blocks for f in syntax.values())
     require(syntax_blocks == sum(bool(a.production) for a in algorithms)
             and len(directives) == len(body_targets)
             and syntax_blocks + values == len(algorithms),
@@ -554,13 +557,14 @@ def compare(directory, roots, *, strict=False, replay=False):
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
     imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\nimport raw_codec;\nimport array_buffer;\nimport allocation_laws;\nimport read_latest;\nimport two_observed;\nimport memory_determined;\nimport memory_restrict;\nimport view_getters;\nimport view_methods;\nimport typed_getters;\nimport typed_creation;\nimport typed_elements;\nimport typed_methods;\nimport typed_own;\nimport descriptor_kind;\nimport define_property;\nimport public_define;\nimport public_lookup;\nimport define_properties;\nimport all_descriptors;\nimport property_keys;\nimport array_operations;\nimport key_arrays;\nimport enumeration;\nimport function_properties;\nimport array_like;\nimport proxy_keys;\nimport proxy_lookup;\nimport reflect;\n\n"
     imports += "".join(f"import {f.model.OUTPUT.stem};\n" for f in syntax_families.FAMILIES)
-    imports += "import promotion;\nimport builtin_creation;\nimport arguments_creation;\nimport arguments_methods;\nimport iterators;\nimport generators;\nimport generator_methods;\nimport string_iterator;\nimport function_creation;\nimport block_instantiation;\nimport declarative;\nimport strict_assumption;\n\n"
-    path.write_text(imports + "\n\n".join(properties + evaluations + proofs + directives + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views + local_bindings + block_proofs + creations + builtins + arguments + exotic + iterators + generators + promotions) + "\n", encoding="utf-8")
+    imports += "import promotion;\nimport builtin_creation;\nimport arguments_creation;\nimport arguments_methods;\nimport iterators;\nimport generators;\nimport generator_methods;\nimport generator_body;\nimport string_iterator;\nimport function_creation;\nimport block_instantiation;\nimport declarative;\nimport strict_assumption;\n\n"
+    path.write_text(imports + "\n\n".join(properties + evaluations + proofs + directives + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views + local_bindings + block_proofs + creations + builtins + arguments + exotic + iterators + generators + generator_bodies + promotions) + "\n", encoding="utf-8")
     check_bundle(path, replay)
     print(f"{len(evaluations)} structured Evaluation bodies provably agree with the generated operators.")
     print(f"{len(properties)} property operations agree with independent projections.")
     print(f"{len(arguments)} operations agree on arguments creation and the parameter map.")
     print(f"{len(generators)} generator operations agree with independent projections.")
+    print(f"Checked {len(generator_bodies)} runtime SDO target for generator bodies.")
     print(f"{len(iterators)} iterator and completion operations agree with independent projections.")
     print(f"{len(exotic)} arguments methods agree on the two receivers, descriptors and map effects.")
     print(f"{len(builtins)} operations agree on built-in creation, captured access and normal completion.")

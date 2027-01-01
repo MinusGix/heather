@@ -1,0 +1,38 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::generator_call;
+
+// ECMA-262 #sec-runtime-semantics-evaluategeneratorbody
+// GeneratorBody : FunctionBody
+namespace Generator {
+    fn Entry::install<Q, X>(entry: Entry<Q, X>, node: FunctionNode, id: ℕ, s: Heap<Q, X>) → (Exit × Heap<Q, X>) {
+        let w := world(s);
+        let init := Initial::mk<Q>(id, None, SuspendedStart, Refl());
+        let (_, saved) := start(init, w.stack.top, FromSyntax(node, entry.program(w.extra)));
+        let active := w.stack with { top = saved.context };
+        (returned(Object(id)), update(s, w.save(id, saved, active)))
+    }
+
+    fn Entry::construct<Q, X>(entry: Entry<Q, X>, node: FunctionNode, func: ℕ, s: Heap<Q, X>) → (Exit × Heap<Q, X>) {
+        let names := [GeneratorStateName, GeneratorContextName, GeneratorBrandName];
+        let make :=
+            entry.realms.ordinary_create_with(entry.ops, func, generator_proto, Some(names), Dictionary::allocate);
+        match make.run(s) {
+            (Err(e), t) => (Raised(e), t),
+            (Ok(id), t) => entry.install(node, id, t),
+        }
+    }
+
+    fn Entry::evaluate_generator_body<Q, X>(
+        entry: Entry<Q, X>,
+        node: FunctionNode,
+        func: ℕ,
+        args: List<Value>,
+        s: Heap<Q, X>,
+    ) → (Exit × Heap<Q, X>) {
+        match entry.instantiate(func, args).run(s) {
+            (Err(e), t) => (Raised(e), t),
+            (Ok(_), t) => entry.construct(node, func, t),
+        }
+    }
+}

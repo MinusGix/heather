@@ -102,7 +102,7 @@ import iterator_schema
 import iterator_model
 import generator_schema
 import generator_model
-from source import GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, GENERATORS, ITERATORS, STRING_ITERATOR
+from source import GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, GENERATORS, ITERATORS, STRING_ITERATOR
 import builtin_model
 import builtin_schema
 import closure_model
@@ -748,6 +748,8 @@ def destination(algorithm):
     if algorithm.clause in (IS_CTOR, PROMOTE):
         return PROMOTION
     if algorithm.clause in generator_schema.HEADERS:
+        if algorithm.clause == generator_schema.BODY:
+            return GENERATOR_BODY
         if algorithm.clause == generator_schema.START:
             return GENERATOR_START
         if algorithm.clause == generator_schema.STRING:
@@ -785,6 +787,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),
               (PROMOTION, "promotion_inputs"), (BUILTINS, "builtin_inputs"), (ARGUMENT_OBJECTS, "arguments_inputs"),
               (ARGUMENT_METHODS, "arguments_runtime"), (ITERATORS, "iterator_inputs"), (GENERATORS, "generator_start"),
+              (GENERATOR_BODY, "generator_call"),
               (GENERATOR_START, "generator_activation"), (GENERATOR_YIELD, "generator_list"), (GENERATOR_METHODS, "generator_execute"),
               (STRING_ITERATOR, "generator_substring"),
               (CLOSURES, "closure_inputs"), (REALMS, "realm_data"), (CREATION, "creation_data"), (CONSTRUCTORS, "constructor_data"), (BIGINT_CONVERSIONS, "order"),

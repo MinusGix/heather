@@ -9,12 +9,15 @@ import generator_schema as schema
 import generator_resume
 import generator_yield
 import generator_start
+import generator_body
 import string_iteration
 from iterator_model import Plan
 from references import Reader, bit
 
 
 RESULTS = {
+    "FunctionDeclarationInstantiation": "Unused", "OrdinaryCreateFromConstructor": "Object",
+    "ReturnCompletion": "ReturnCompletion",
     **generator_resume.RESULTS,
     **string_iteration.RESULTS,
     "GetGeneratorKind": "GeneratorKind", "GeneratorYield": "Value|Empty", "CreateIteratorResultObject": "IteratorResult",
@@ -152,6 +155,8 @@ def kind(r):
 
 
 def read(rule):
+    if rule.clause == schema.BODY:
+        return generator_body.read(rule)
     if rule.clause == schema.START:
         return generator_start.read(rule)
     if rule.clause == schema.STRING:
@@ -167,6 +172,8 @@ def read(rule):
 
 
 def compare(rule, text=None):
+    if rule.clause == schema.BODY:
+        return generator_body.compare(rule)
     if rule.clause == schema.START:
         return generator_start.compare(rule)
     if rule.clause == schema.STRING:

@@ -754,3 +754,68 @@ Heather compares the installed program, each exit and the full transfer
 including the store. The [independent tree](../../scripts/ecma-import/generator_tree.py)
 checks the same context removal, branch tests and result flag against
 ESMeta. Changing the flag to `false` in just one reader breaks agreement.
+
+## When does a generator call throw?
+
+```js
+const changed = Object.create(null)
+function* g(x = (g.prototype = changed, 41)) { throw x }
+const methods = Object.getPrototypeOf(g.prototype)
+const it = g()
+Object.getPrototypeOf(it) === changed  // true
+methods.next.call(it, 9)              // throws 41
+```
+
+The initializer has already run by the time `g()` returns. The body
+starts only when the intrinsic `next` method runs. Using the saved
+method matters here because `changed` does not inherit `next`.
+If the initializer itself throws, `g()` throws immediately.
+
+```sh
+scripts/ecma-import/translate.py --show EvaluateGeneratorBody
+scripts/ecma-import/translate.py --uses FunctionDeclarationInstantiation
+scripts/capped target/release/heather check --root examples/javascript examples/javascript/generator_errors.hthr
+scripts/capped target/release/heather check --root examples/javascript examples/javascript/generator_observe.hthr
+```
+
+[`EvaluateGeneratorBody`](../../examples/javascript/generator_body.hthr)
+is the runtime rule for `GeneratorBody : FunctionBody`. The [reader](../../scripts/ecma-import/generator_body.py)
+checks the grammar, both parameters, all three internal slots and the
+order in which the fresh object is initialized. It passes the child
+function body to `GeneratorStart` and returns a *return completion*
+containing the new generator. The incoming function context is the one
+saved by `GeneratorStart`. A built-in iterator instead creates a new
+context with a null function.
+
+[`Entry::throws_iff`](../../examples/javascript/generator_errors.hthr)
+covers every argument list and store. A throw with value `x` and final
+store `u` has precisely two possible sources.
+
+1. Declaration instantiation throws `x` and leaves `u`.
+2. Instantiation succeeds. Looking up the prototype **in that resulting
+   store** throws `x` and leaves `u`.
+
+For the [successful path](../../examples/javascript/generator_entry.hthr),
+the allocation index is the one *after* the prototype lookup. The
+[prototype proofs](../../examples/javascript/generator_parent.hthr)
+read the returned object's `[[Prototype]]`. If the public property held
+an object, the new generator points to it. On a primitive, the default is
+`%GeneratorPrototype%` of the function's resolved realm. Resolution itself
+uses the state after the property read.
+
+The [handoff laws](../../examples/javascript/generator_handoff.hthr)
+start with a caller frame. `first_next` runs the saved first instruction,
+ignoring the sent value. `skip_body` checks an initial `return` or `throw`
+and one subsequent command against the same final heap. For a first
+instruction that ends the body, [`watch_end`](../../examples/javascript/generator_observe.hthr)
+also gives the prototype and both method outcomes.
+
+The [inputs](../../examples/javascript/generator_call.hthr) make the
+boundary explicit. The rule takes the effect of
+`FunctionDeclarationInstantiation`, including the evaluation of
+parameter defaults, and a translation of the function body that can
+capture the resulting environment. Its theorems quantify over both.
+They leave the translation of declaration instantiation and the outer
+`[[Call]]` steps open. The model uses an ordinary property store and the
+same [constructor rule](../../examples/javascript/creation.hthr) as
+the Number, Boolean and SharedArrayBuffer models.

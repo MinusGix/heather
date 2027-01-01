@@ -1,0 +1,118 @@
+// The generator code has been installed in the function's context.
+// When its caller takes control again, only the running stack changes.
+// Use a Pushed frame so the caller and the older stack cannot be lost.
+import self::generator_entry;
+import self::generator_immediate;
+
+namespace Generator {
+    fn reinstate<Q, X>(s: Heap<Q, X>, frame: Pushed) → Heap<Q, X> {
+        update(s, world(s) with { stack = frame.restore() })
+    }
+
+    fn Client::first_call<Q, X>(
+        c: Client<Q, X>,
+        frame: Pushed,
+        d: Command,
+        result: Exit × Heap<Q, X>,
+    ) → (Result<Value, Value> × Heap<Q, X>) {
+        let caller := reinstate(result.snd, frame);
+        match result.fst {
+            Raised(x) => (Err(x), caller),
+            Returned(v) => c.send(v, d).run(caller),
+        }
+    }
+
+    fn Entry::opened<Q, X>(e: Entry<Q, X>, n: FunctionNode, u: Heap<Q, X>, p: ℕ, frame: Pushed) → Heap<Q, X> {
+        reinstate(e.started(n, u, p), frame)
+    }
+
+    theorem Entry::prepared_for_call<Q, X>(
+        e: Entry<Q, X>, n: FunctionNode, u: Heap<Q, X>, p: ℕ, frame: Pushed,
+        ok: Ready(u),
+    ): let s := e.opened(n, u, p, frame);
+        let i := u.heap.extra.next;
+        Ready(s)
+            ∧ world(s).generators(i) = Some(e.slots(n, u))
+            ∧ world(s).stack = frame.restore()
+            ∧ s.heap.extra.next = Succ(i)
+    {
+        let g := e.slots(n, u);
+        let caller := frame.restore();
+        ⟨saved_ready(u, g, caller, p, None, ok), world(u).here(u.heap.extra.next, g, caller), Refl(), Refl()⟩
+    }
+
+    theorem Entry::context<Q, X>(
+        e: Entry<Q, X>, n: FunctionNode, u: Heap<Q, X>, p: ℕ, frame: Pushed, running: world(u).stack = frame.running(),
+    ): let g := e.slots(n, u);
+        let i := u.heap.extra.next;
+        let ctx := frame.top with { generator = Some(i) };
+        let s := e.opened(n, u, p, frame);
+        g.context = ctx
+            ∧ world(e.started(n, u, p)).stack.top = ctx
+            ∧ world(activate(s, i, g).enter(s)).stack = (frame with { top = ctx }).running()
+    {
+        rw(started, slots, running);
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    theorem Client::first_returned<Q, X>(c: Client<Q, X>, frame: Pushed, d: Command, i: ℕ, s: Heap<Q, X>):
+        c.first_call(frame, d, (Returned(Object(i)), s)) = c.send(Object(i), d).run(reinstate(s, frame))
+    {
+        Refl()
+    }
+
+    theorem Entry::program_at<Q, X>(e: Entry<Q, X>, n: FunctionNode, s: Heap<Q, X>):
+        e.slots(n, s).body = e.program(world(s).extra, n)
+    {
+        Refl()
+    }
+
+    theorem Entry::first_next<Q, X>(
+        e: Entry<Q, X>, c: Client<Q, X>, n: FunctionNode, f: ℕ, args: List<Value>, frame: Pushed, v: Value,
+        s, t, u: Heap<Q, X>, p: ℕ,
+        init: e.instantiate(f, args).run(s) = (Ok(()), t),
+        got: e.realms.get_prototype_from_constructor(e.ops, f, generator_proto).run(t) = (Ok(p), u),
+        ok: Ready(u),
+    ): let r := e.evaluate_generator_body(n, f, args, s);
+        let caller := e.opened(n, u, p, frame);
+        let a := activate(caller, u.heap.extra.next, e.slots(n, u));
+        let code := e.program(world(u).extra, n);
+        c.first_call(frame, Send(v), r) = c.run(a, code.step(code.capture), caller)
+    {
+        have ready := e.prepared_for_call(n, u, p, frame, ok);
+        let w := e.opened(n, u, p, frame);
+        let i := u.heap.extra.next;
+        have step := c.starting(w, i, e.slots(n, u), v, ready.right.left, Refl(), Refl());
+        rw(e.program_at(n, u)) in step;
+        rw(e.entered(n, f, args, s, t, u, p, init, got), Client::first_returned, opened);
+        step
+    }
+
+    // A return or throw before the first next still observes parameter
+    // effects. Inspect both answers in the same final heap, even if
+    // the caller catches a throw and tries another command.
+    theorem Entry::skip_body<Q, X>(
+        e: Entry<Q, X>, c: Client<Q, X>, n: FunctionNode, f: ℕ, args: List<Value>, frame: Pushed, x: Exit,
+        again: Command, s, t, u: Heap<Q, X>, p: ℕ,
+        init: e.instantiate(f, args).run(s) = (Ok(()), t),
+        got: e.realms.get_prototype_from_constructor(e.ops, f, generator_proto).run(t) = (Ok(p), u),
+        ok: Ready(u),
+    ): let r := e.evaluate_generator_body(n, f, args, s);
+        let first := c.first_call(frame, x.command(), r);
+        let i := u.heap.extra.next;
+        c.second_try(i, again, Succ(i), first) = [x.observation(), again.after().observation()]
+    {
+        let w := e.opened(n, u, p, frame);
+        let i := u.heap.extra.next;
+        let g := e.slots(n, u);
+        have ready := e.prepared_for_call(n, u, p, frame, ok);
+        have before := c.before_start(w, i, g, x, ready.right.left, Refl(), Refl(), ready.left.room);
+        have prior: i < w.heap.extra.next := { rw(ready.right.right.right); by omega };
+        have room := cancel_ready(w, i, g, ready.left, prior);
+        have first: c.first_call(frame, x.command(), (Returned(Object(i)), e.started(n, u, p))) =
+            c.terminal(cancel(w, i, g), x) := before;
+        rw(e.entered(n, f, args, s, t, u, p, init, got), first);
+        c.observed_exits(cancel(w, i, g), i, g with { phase = Completed }, x, again, room,
+            cancelled(w, i, g), Refl(), Refl())
+    }
+}

@@ -137,6 +137,8 @@ def intrinsic(name):
 
 def entry_names(head):
     """Extra roots for the planner. A built-in is never an abstract call target."""
+    if head.get("SyntaxDirectedOperationHead", {}).get("methodName") == generator_schema.METHOD:
+        return (generator_schema.METHOD,)
     if "InternalMethodHead" in head:
         method = unwrap(head, "InternalMethodHead")
         receiver = unwrap(method["receiver"], "Param")["ty"]
@@ -387,7 +389,7 @@ def audit(algorithm, calls, arities):
     elif family := syntax_families.BY_CLAUSE.get(algorithm.clause):
         syntax.update(family.grammar.OPS)
         syntax.update(family.other_calls)
-    elif algorithm.production:
+    elif algorithm.production and algorithm.clause != generator_schema.BODY:
         extra["GetValue"] = ("?", 1)
         syntax.add("?Evaluation")
     if algorithm.name in ("==", "!="):
@@ -722,6 +724,9 @@ def audit(algorithm, calls, arities):
         checks = {site.name for site in sites}
     elif algorithm.clause in generator_schema.HEADERS:
         sites = {
+            generator_schema.BODY: [Call("FunctionDeclarationInstantiation", 2, "?"),
+                                    Call("OrdinaryCreateFromConstructor", 3, "?"), Call("GeneratorStart", 2, ""),
+                                    Call("ReturnCompletion", 1, "")],
             generator_schema.START: [Call("Completion", 1, ""), Call("Completion", 1, ""),
                                      Call("NormalCompletion", 1, ""), Call("CreateIteratorResultObject", 2, "")],
             generator_schema.VALIDATE: [Call("RequireInternalSlot", 2, "?")] * 2,
