@@ -52,5 +52,11 @@
     "date": "2027-01-01T07:42:05Z",
     "failed": 1,
     "summary": "Controlled reproduction on a clean checkout, scripts/test-run-test-binaries.py. Delaying the final /proc snapshot by 1.15 s made test_interrupt_stops_what_is_running fail. All eight ordinary runs passed. Fixed on the file branch in 20e8a5d3f."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T07:55:08Z",
+    "failed": 9,
+    "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/executables_with_memory.rs. Nine of 11 tests failed with Overflow, including both grow.hthr builds (issues/native-blocks-compiler-overflow.md)."
   }
 ]

@@ -53,6 +53,14 @@ without machine code, followed by the same `Overflow`. Building `cat.hthr`
 failed directly at `main`. The third program, `a_program_shows_files_by_their_names`,
 compiled and ran.
 
+In [executables_with_memory.rs](../crates/k1-cli/tests/executables_with_memory.rs),
+two tests passed and nine failed with the same `Overflow`. Six programs
+failed at `main` in `last_first.hthr`, `bytes.hthr`, `squares.hthr`,
+`again.hthr`, `grow.hthr` and `small.hthr`. Two tests build `grow.hthr`
+with different options, segment stack and static PIE. The remaining two
+failures in `keeps.hthr` and `runs.hthr` identified a function called by
+`main` without machine code.
+
 ## Done when
 
 `scripts/test -p heather-k1-cli --test blocks` builds and runs all three
@@ -60,4 +68,4 @@ examples and their C callers with the normal kernel limits.
 `scripts/test -p heather-k1-cli --test contracts` also builds the memory
 program with a contract and a note. The `cross_arch` test runs the
 validator on the AArch64 and RISC-V samples. The `elf_corpus` validator
-and the eight programs in the two executable tests compile with their proofs.
+and the programs in all three executable test files compile with their proofs.
