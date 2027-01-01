@@ -1,6 +1,6 @@
 ---
 title: Proving the same recursive call decreases runs out of fuel at 32 branches
-status: open
+status: closed
 labels: [perf,omega,decreases]
 area: tactics
 milestone: [none]
@@ -17,3 +17,9 @@ Use the `elab/decreases wf recursion` generator in `crates/k1-bench/src/scale.rs
 ## Done when
 
 The checker accepts the 32-arm function without raising the limits, still rejects a call on the unchanged argument, and the generated equation checks.
+
+## Checked on perf/100x-wave-a
+
+When the first arithmetic guard proves the strict decrease, its certificate can be reused under every later guard. If that attempt fails, the solver discards it and tries the rest of the context. No budget changed.
+
+All 13 tests in `scripts/test --release -p heather-k1-cli --test recursion` passed, including the generated equation of the 32-arm definition, the case where only the last guard suffices and a refusal for an unchanged argument. The 16-arm benchmark took 96,211 elaborator steps and 68,224 kernel steps, down from 316,180 and 1,349,123 in this workspace. Its wire size fell from 213,274 to 38,939 bytes. These measurements include the changes to the equation builder and the VM.

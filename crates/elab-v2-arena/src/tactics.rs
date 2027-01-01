@@ -1405,8 +1405,18 @@ impl Elab<'_, '_> {
             domains.push(t);
         }
         let direct = cuts.is_empty() && !module.explaining;
-        for pass in 0..2 {
-            let ctx = if cuts.is_empty() { context(goal, &hyps, &domains)? } else { domains.clone() };
+        // The first guard often establishes a common lower bound for
+        // every recursive call. A proof from that guard alone can be
+        // shared under all the later binders by the equation builder.
+        enum Pass { Guard, Relevant, Full }
+        for pass in [Pass::Guard, Pass::Relevant, Pass::Full] {
+            let ctx = match pass {
+                Pass::Guard if direct && !large && self.measured.is_some() && hyps.len() > 2
+                    && constant(goal) == Some(laws.lt) => context(goal, &hyps[..1], &domains)?,
+                Pass::Guard => continue,
+                _ if cuts.is_empty() => context(goal, &hyps, &domains)?,
+                _ => domains.clone(),
+            };
             let (mut direct_proof, mut expr_proof) = if direct {
                 let mark = self.a.mark();
                 let mut memo = Default::default();
@@ -1431,6 +1441,9 @@ impl Elab<'_, '_> {
                     else { heather_k1_omega::cutsat(laws, module, &ctx, cuts, goal, GAS) };
                 (None, Some(p))
             };
+            // A failed first attempt rolled back its arena allocations.
+            // Retry with every hypothesis and the usual fallbacks.
+            if matches!(pass, Pass::Guard) && matches!(direct_proof, Some(Err(_))) { continue }
             let is_unsupported = matches!((&direct_proof, &expr_proof),
                 (Some(Err(OmegaError::Unsupported)), _) | (_, Some(Err(OmegaError::Unsupported))));
             // Read the other terms as unknown numbers, such as `len(xs)`.
@@ -1487,7 +1500,7 @@ impl Elab<'_, '_> {
                 };
                 match atom_err {
                     OmegaError::Unproved(values) => {
-                        if pass == 0 && any_deferred {
+                        if matches!(pass, Pass::Relevant) && any_deferred {
                             if let Some(mask) = &keep_mask {
                                 hyps.clear();
                                 for (level, t) in domains_in.iter().enumerate() {
@@ -1523,7 +1536,7 @@ impl Elab<'_, '_> {
                 }
             }
             let failed = matches!((&direct_proof, &expr_proof), (Some(Err(_)), _) | (_, Some(Err(_))));
-            if failed && pass == 0 && any_deferred && (!plain || large) {
+            if failed && matches!(pass, Pass::Relevant) && any_deferred && (!plain || large) {
                 if let Some(mask) = &keep_mask {
                     hyps.clear();
                     for (level, t) in domains_in.iter().enumerate() {

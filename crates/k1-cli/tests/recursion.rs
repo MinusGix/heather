@@ -15,6 +15,25 @@ fn something_else_than_a_number_gets_smaller() {
     assert!(ok, "{text}");
 }
 
+/// A shared guard suffices for all thirty-two calls. In the second
+/// function only the last guard rules out zero.
+#[test]
+fn a_decrease_can_use_an_early_or_a_late_guard() {
+    use std::fmt::Write;
+    let mut source = String::from("import std::word;\nfn down(k: ℕ) → ℕ decreases k { if k == 0 { 0\n");
+    for i in 1..32 {
+        writeln!(source, "}} else if k == {i} {{ {i} + down(k - 1)").unwrap();
+    }
+    source.push_str("} else { 1 + down(k - 1) } }
+        theorem start: down(0) = 0 { rw(down_eq(0)); Refl() }
+        fn later(k: ℕ) → ℕ decreases k {
+            if k == 8 { 1 } else if k == 9 { 2 } else if k == 0 { 3 } else { later(k - 1) }
+        }
+        theorem later_zero: later(0) = 3 { rw(later_eq(0)); Refl() }");
+    let (ok, text) = check("decrease-guards", &[source]).remove(0);
+    assert!(ok, "{text}");
+}
+
 const LIBRARY: &str = "import std::core; import std::num; import std::data;\n";
 const NOT_SHOWN: &str = "is the function that is being declared here, and nothing shows that the recursion ends.";
 
@@ -35,6 +54,9 @@ fn recursion_that_may_not_end_is_refused() {
         // The equation would have a name that is there already.
         ("theorem f_eq: 1 = 1 { Refl() } fn f(n: ℕ) → ℕ { if n = 0 { 0 } else { f(n / 2) } }",
             ":2:35: error: the recursion of `f` ends because a number gets smaller, and such a function comes with the equation `f_eq`. This module already declares that name\n"),
+        // Neither the first guard nor the full context justifies this call.
+        ("fn later(k: ℕ) → ℕ decreases k { if k == 8 { 1 } else if k == 9 { 2 } else if k == 0 { 3 } else { later(k) } }",
+            "decreases proof failed for `later`: omega: counterexample to k < k"),
         // One that is written down is the only one that is tried.
         ("fn f(n, m: ℕ) → ℕ decreases m { if 0 < n { f(n - 1, m) } else { 0 } }",
             "decreases proof failed for `f`: omega: counterexample to m < m [m = 0"),
