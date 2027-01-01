@@ -303,6 +303,21 @@ of the [declared size](writable.hthr) covers all these updates.
 initialized field. It gives a successful execution of the file and
 the specified reads on the resulting heap.
 
+The proof for the second file can use the first directly.
+
+```heather
+theorem activate_after: Request::Activates(model, New::Expanded::file) {
+    λ a x => revision.certified(activate_before(a, x))
+}
+```
+
+[`Revision::certified`](transfer.hthr) transports the field placements
+and writable region along the common interface. It composes the first
+contract's effects with the checked edit. Both files still have to
+parse and load. There is no second search for a permutation of stores.
+Use `revision.both(by c_named(old.signature_of(declared), loads(a).left))`
+when the goal asks for both contracts together.
+
 To try it with the two files on both data models, use the
 [build instructions](#compare-two-files) and run
 
@@ -378,9 +393,9 @@ the full [heap and ABI guarantees](fulfill.hthr). Use `Finished::keeps`
 to read any machine range separate from all the named fields.
 No callback runs in this function.
 
-In the ten-object experiment the arena checked 29,799 entries. The
+In the ten-object experiment the arena checked 29,827 entries. The
 [20 applications](activate_call.inc) were among 158 roots selecting
-15,108 entries. Both kernels checked those with zero axioms, unfinished
+15,134 entries. Both kernels checked those with zero axioms, unfinished
 declarations or dependent gaps. The [object controls](#check-the-compiled-files)
 rejected 106 changes. These proofs assume the actual argument and
 loading conditions above. The operator `adjust` here describes one
@@ -556,6 +571,34 @@ applications) in `orders/proof.k1` and the 20 machine applications
 in the original `client/proof.k1`. The second replay selected 15,008
 entries. These measurements concern edits to a contract or a proof.
 Changing C or object bytes requires rechecking the affected imports.
+
+### Time the named contracts
+
+Use the outputs of [the named source](#write-a-contract-with-no-offsets)
+and [object](#check-the-same-contract-on-a-compiled-object) commands.
+
+```sh
+python3 examples/c/record_trials.py target/named-source --out target/try-named
+python3 examples/c/record_trials.py target/named-calls --out target/try-named-calls
+```
+
+The [same driver](../record_trials.py) identifies the client by its
+contents, checks each module and object against the saved hashes,
+and uses the same warm-up and repair checks. One run gave
+
+| Edit | Shared entries | Startup | Successful edits | Median per edit | Rejections | Final repair |
+|---|---:|---:|---:|---:|---:|---:|
+| Order four named updates, both sources, both layouts | 7,211 | 2.00 s | 24 | 94.7 ms | 24 | 234 ms |
+| Apply the named contract to one object and source | 29,787 | 23.90 s | 20 | 160.5 ms | 50 | 1.17 s |
+
+For every ordering, `Revision::both` gives the two claims from one
+search on each layout. Both kernels replayed all 48 paired proofs.
+The named source controls change the spelling, type or value, reverse
+the increment, drop the counter, duplicate a field or ask for the
+wrong writable object. Each has to fail in the proof of the contract.
+The machine controls are the same five per object as above. The final
+repair exported the same bytes as a standalone build in each session.
+These times include other activity on the machine and vary across runs.
 
 ## Check libuv's queue initializer
 

@@ -61,6 +61,53 @@ def source_edits():
         yield f"omitted_{w}", proposal(w, fields[:-1]), "there is no instance"
         yield f"repeated_{w}", proposal(w, fields + [fields[0]]), "there is no instance"
 
+
+def named_proposal(width, fields, root="p"):
+    key = {8: "LP64", 4: "LLP64"}[width]
+    data = ",\n            ".join(fields)
+    return f"""namespace {PREFIX}{key} {{
+    fn proposed(a: Args, x: BitVec({8*width})) → Named::Fields {{
+        [
+            {data}
+        ]
+    }}
+
+    theorem effect(a: Args, x: BitVec({8*width})):
+        Named::Certified(model, Old::Expanded::file, a, b"{root}", proposed(a, x))
+        ∧ Named::Certified(model, New::Expanded::file, a, b"{root}", proposed(a, x))
+    {{
+        revision.both(by c_named(old.signature_of(declared), loads(a).left))
+    }}
+}}"""
+
+
+def named_edits():
+    fields = [
+        '(b"p->status", Named::Change::set(Init::Input::tag(b"state", 7)))',
+        '(b"p->active.count", Named::Change::adjust(model.long_bytes(), true, x))',
+        '(b"p->notify", Named::Change::set(Init::Input::pointer(b"void(void)", a.pointer(b"done"))))',
+        '(b"p->data", Named::Change::set(Init::Input::pointer(b"void", None)))',
+    ]
+    for order in permutations(range(4)):
+        name = "order_" + "".join(str(i) for i in order)
+        updates = [fields[j] for j in order]
+        yield name, "\n".join(named_proposal(w, updates) for w in (8, 4)), None
+    for w in (8, 4):
+        for label, i, old, new in (
+                ("spelling", 0, "status", "state"), ("tag", 0, 'b"state"', 'b"flags"'),
+                ("enum", 0, ", 7", ", 6"), ("counter", 1, "true", "false"),
+                ("prefix", 1, "active.count", "count"), ("suffix", 1, "active.count", "active.count++"),
+                ("callback", 2, '"done"', '"other"'), ("type", 2, "void(void)", "void"),
+                ("clear", 3, "None", 'a.pointer(b"done")')):
+            bad = fields.copy()
+            bad[i] = bad[i].replace(old, new)
+            require(bad[i] != fields[i], "empty mutation")
+            yield f"{label}_{w}", named_proposal(w, bad), "there is no instance of"
+        yield f"omitted_{w}", named_proposal(w, fields[:1] + fields[2:]), "there is no instance"
+        yield f"repeated_{w}", named_proposal(w, fields + [fields[0]]), "there is no instance"
+        yield f"root_{w}", named_proposal(w, fields, "done"), "there is no instance"
+
+
 def object_edits(client):
     scopes = client.read_text().split("\nnamespace ")[1:]
     require(scopes, "no objects")
@@ -84,6 +131,7 @@ def object_edits(client):
         yield change("arg", r"Option::some_inj\(done\)", "p", "type mismatch")
         yield change("uninit", "⟨init, Triv⟩", "⟨Triv, Triv⟩", "type mismatch")
 
+
 def verify(folder):
     report = json.loads((folder / "report.json").read_text())
     client = folder / "client.hthr"
@@ -93,7 +141,13 @@ def verify(folder):
         require(report["inputs"][k] == sha256((HERE / "record" / f"{k}.c").read_bytes()), k)
     inputs = report["client"]["inputs"]
     objects = report["objects"]
-    files = {"client": "client.inc", "each_object": "request.inc"} if objects else {"client": "contract.inc"}
+    named = inputs["client"]["sha256"] == sha256((HERE / "record/activate.inc").read_bytes())
+    if named:
+        files = {"client": "activate.inc"}
+        if objects:
+            files.update(client_2="activate_imports.inc", each_object="activate_call.inc")
+    else:
+        files = {"client": "client.inc", "each_object": "request.inc"} if objects else {"client": "contract.inc"}
     require(set(inputs) == set(files), "wrong client")
     for key, name in files.items():
         require(inputs[key]["sha256"] == sha256((HERE / "record" / name).read_bytes()), name)
@@ -103,10 +157,15 @@ def verify(folder):
                 and sha256(Path(obj["path"]).read_bytes()) == obj["symbol"]["object_sha256"], obj["label"])
         roots.extend(f'{PREFIX}{obj["model"].upper()}::Object{i}::{p}' for p in ("before", "after"))
     if not objects:
-        roots = [PREFIX + n for n in ("linux", "windows")]
+        roots = ([PREFIX + m + "::activate_" + part for m in ("LP64", "LLP64") for part in ("before", "after")]
+                 if named else [PREFIX + n for n in ("linux", "windows")])
     generated = report["generated"]
-    require(set(generated) == {"comparison.hthr", client.name} | ({"objects.hthr"} if objects else set()),
-            "wrong modules")
+    expected = {"comparison.hthr", client.name}
+    if objects:
+        expected.add("objects.hthr")
+        if named:
+            expected.add("claims1.hthr")
+    require(set(generated) == expected, "wrong modules")
     for name, digest in generated.items():
         require(sha256((folder / name).read_bytes()) == digest, f"changed {name}")
     entries = verify_replay(folder, "client", dict(report["full"], sha256=generated[client.name],
@@ -119,7 +178,7 @@ def verify(folder):
         r = replay[mode]
         require(r["mode"] == mode and r["entries"] == replay["arena"]["entries"] > 0
                 and not (r["axioms"] or r["unfinished"] or r["dependent"]), f"incomplete {mode} replay")
-    return client, report, entries
+    return client, report, entries, named
 
 
 def edit(out, client, entries, cases, slots):
@@ -198,11 +257,13 @@ def main():
         out = args.out
         require(Path.cwd() == ROOT and out.resolve().is_relative_to(ROOT) and not out.exists(),
                 "run at the checkout root with a fresh output directory")
-        client, report, entries = verify(args.folder)
+        client, report, entries, named = verify(args.folder)
         objects = bool(report["objects"])
-        cases = list(object_edits(client) if objects else source_edits())
+        source = named_edits if named else source_edits
+        cases = list(object_edits(client) if objects else source())
         out.mkdir()
         result = edit(out, client, entries, cases, 3 if objects else 4)
+        result["named"] = named
         if not objects:
             result["orders"] = replay_orders(out, client, cases)
         require(verify(args.folder)[1] == report, "inputs changed")

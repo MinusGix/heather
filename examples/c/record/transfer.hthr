@@ -1,0 +1,57 @@
+// A checked replacement preserves the interface and the meaning
+// of every selector. Transfer a contract without searching for a
+// second permutation of its effects.
+export import self::certified;
+import std::core::option;
+import std::data::list::forall2;
+
+namespace C::Source::Records::Revision({ model: DataModel }, { src, dst: Text }, r: Revision(model, src, dst)) {
+    theorem signature: interface_of(model, src) = interface_of(model, dst) {
+        r.old.signature_of(r.declared).trans(r.new.signature_of(r.declared).symm)
+    }
+
+    theorem at(q: Text): locate(model, src, q) = locate(model, dst, q) { rw(locate, r.signature); Refl() }
+
+    theorem implements(
+        { a: Args }, { spec: Actions },
+        h: Implements(model, src, a, spec),
+    ): Implements(model, dst, a, spec) {
+        have ⟨first, last⟩ := r.loads(a);
+        have effects := h.same;
+        rw(Option::some_inj(h.loaded.symm.trans(first))) in effects;
+        Implements::mk(r.new.actions(a), last, Store::Writes::Equivalent::chain(effects, r.same(a)))
+    }
+
+    theorem contract({ a: Args }, { xs: Changes }, h: Contract(model, src, a, xs)): Contract(model, dst, a, xs) {
+        Contract::mk(r.implements(h.parsed), h.apart)
+    }
+
+    theorem resolves(
+        { a: Args }, { fs: Named::Fields }, { xs: Changes },
+        h: Named::Resolves(model, src, a, fs, xs),
+    ): Named::Resolves(model, dst, a, fs, xs) {
+        Forall2::mono(R := Named::Binds(model, src, a), S := Named::Binds(model, dst, a), h,
+            λ e _ b => Named::Binds::mk(b.place, r.at(e.fst).symm.trans(b.found), b.typed, b.effect))
+    }
+
+    theorem object(id: Text): Named::object(model, src, id) = Named::object(model, dst, id) {
+        rw(Named::object, r.signature);
+        Refl()
+    }
+
+    theorem certified(
+        { a: Args }, { id: Text }, { fs: Named::Fields },
+        h: Named::Certified(model, src, a, id, fs),
+    ): Named::Certified(model, dst, a, id, fs) {
+        Named::Certified::mk(h.changes, r.resolves(h.resolved),
+            λ s w => h.grants(s, Named::Writable::mk(w.root, r.object(id).trans(w.found), w.region)),
+            r.contract(h.contract))
+    }
+
+    theorem both(
+        { a: Args }, { id: Text }, { fs: Named::Fields },
+        h: Named::Certified(model, src, a, id, fs),
+    ): Named::Certified(model, src, a, id, fs) ∧ Named::Certified(model, dst, a, id, fs) {
+        ⟨h, r.certified(h)⟩
+    }
+}

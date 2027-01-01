@@ -63,6 +63,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Reorder resolved actions | `by c_reorder` | [Repeated increments](reorder_tests.hthr) require separation only for the fields that actually cross. |
 | Prove a loaded function implements a specification | `by c_implements(loads(a).left)` | [Queue initialization](../queue/initialize.hthr) proves the same empty-ring postcondition for both store orders. |
 | Infer a complete contract from C names | `by c_named(old.signature_of(declared), loads(a).left)` | [One writable record](../record/README.md#write-a-contract-with-no-offsets) and initialized fields for the updates that read before writing. |
+| Transfer a named contract to a replacement | `revision.certified(activate_before(a, x))` | [Reuse](../record/transfer.hthr) requires both a shared interface and equivalent effects. [Try every order](../record/README.md#time-the-named-contracts). |
 | Prove a return with the same named contract | `by c_named_call(…)` | [Machine caller](../record/README.md#check-the-same-contract-on-a-compiled-object) grants the named bytes and protects the return slot. |
 | Describe the final fields in any independent order | `by c_contract(loads(a).left)` | [Caller proof](#state-what-a-caller-can-read) relates two stores, one callback assignment and a counter to the loaded file. |
 | Share a selector across files and targets | `by c_selector(…)` and `by c_located(…)` | [Parse once, check each layout](../record/README.md#resolve-a-field-once). The importer supplies these proofs for client contracts. |
