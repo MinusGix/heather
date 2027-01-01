@@ -1,0 +1,20 @@
+// A wrapper proof and a call proof can both be right even if taken
+// from different links. Discharge their shared static obligations.
+export import examples::c::owner::provider;
+import std::core::bool;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_mutex(
+    { c: C::Object::Work::Callback }, { name: C::Source::Text }, { k: C::Object::Work::Mutex },
+    { src: C::Source::Text }, { d: C::Source::Relay::Definition },
+    checked: k.Checked(src, d),
+    same: OrSay((name = d.id), "lock symbol differs from C function") := by compute,
+    parameter: OrSay(d.tag = b"uv_mutex_t", "expected the mutex parameter") := by compute,
+    provider: OrSay(d.call = k.provider(), "wrong synchronization provider") := by compute,
+    abi: OrSay(c.route.body.abi = k.body().abi, "different calling conventions") := by compute,
+    target: OrSay(c.route.dest = k.symbol(), "lock entry differs from call destination") := by compute,
+    back: OrSay(c.route.continues(c.frame.next) = true, "no return site in callback") := by compute,
+): C::Object::Work::Bound(c, name, k, src, d) {
+    C::Object::Work::Bound::mk(same, parameter, provider, abi, target, back, checked)
+}

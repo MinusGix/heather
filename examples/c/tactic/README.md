@@ -43,10 +43,29 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Interpret an x86 test of a word against itself | `c_sign`, `c_zero`, `c_nonzero` | [Flag rules](test.hthr) apply to the word tested, e.g. EAX even if the upper half of RAX is unknown. |
 | Defined expression returns the same byte | `by c_identity` | [Structural proof](normalize.hthr) establishes a stronger word result for a variable, neutral operations and repeated comparisons. |
 | The identity holds only after narrowing | `λ i => by c_byte(i)` | [Bit-vector proof](bytes.hthr) also checks definedness. Handles `x + 256` on a promoted byte. |
+| Select all the code at a symbol | `by c_whole(checked)` | [Selection](routes.hthr) checks the start and the entire decoded interval, including any trailing padding. |
+| Call an imported symbol | `by c_call(b"abort")` | [Call](routes.hthr) checks the instruction, name, symbol index, relocation and resolved destination. |
+| Pass the original argument by a tail jump | `by c_tail(program, disp)` | [Transfer](routes.hthr) checks a direct jump or an indirect jump via a Windows import slot, including the C definition. |
+| Call a provider and check its status | `by c_guard(program, Cold::program, by c_call(definition.call), by c_call(b"abort"))` | [Guard](guard.hthr) checks both exits. Use `program` twice when the handler is in the same symbol. |
+| Connect a work callback to its actual lock wrapper | `by c_mutex(transfer)` | [Binding](mutex.hthr) checks the provider, type name, calling convention, linked address and presence of a return site. |
 
 An equality of bits does not settle whether a pointer assembled from
 those bits is usable. The [pointer representation example](../representation/eval.hthr)
 makes that extra step explicit.
+
+### Combine the rules
+
+The [wrapper experiment](../README.md#prove-the-wrapper-called-by-the-callback)
+uses the same two calls for ten Linux functions. GCC places the failing
+call in a separate cold section. Clang puts it after the normal return.
+The two `c_call` terms check the calls at their respective sites. The
+`c_guard` term also checks which condition takes which exit. Swapping
+the branch sense keeps both calls intact and breaks that proof.
+
+On Windows, `c_tail` checks the instruction that reads an import slot.
+The destination depends on what the loader put in memory. To continue
+past either kind of transfer, supply a contract for that actual provider.
+The code can reach the provider even when the provider never returns.
 
 ## Edit a proof
 
