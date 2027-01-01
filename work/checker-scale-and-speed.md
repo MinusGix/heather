@@ -76,11 +76,33 @@ The next cold check covered the same files and declarations. Other builds ran al
 - A3 (`de5a724c1`) tries just the first guard before collecting the remaining hypotheses for a recursive call. The [32-arm example](../issues/repeated-decrease-below-guards.md) now checks and `a011e6471` includes it in the scale benchmark. The CLI test also needs a later guard, and rejects a call that doesn't decrease.
 - A4 keeps the environment of open bytecode calls (`01a5e2146`), shares a recursive call with the branch returning it (`6c203acce`), collects dead thunks and values in long reductions (`97962d55b`) and reads wide operands in place (`cc3b31ac1`). The [trust table](../docs/trust-base.md) describes the checks. The full fast-kernel test run passed 234 tests with two ignored.
 
+### Wave A library check after the world proofs
+
+Against `f51f8db12` on this host, a cold run after `fc0670138` with the new decrease proof walk checked 59,885 declarations and 70 tests in 1,877 files, with no cache hits. The number of declarations over the audit's near-gas threshold fell from seven to zero. The counts below include work in declarations reported by the profiler.
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| Elaboration steps | 1,413,097,621 | 1,287,233,090 |
+| Kernel steps | 2,210,199,723 | 1,604,372,265 |
+| Worker seconds in `elab lift` | 31.76 | 9.88 |
+| Worker seconds in `ground` | 42.41 | 50.39 |
+| Worker seconds overall | 1,161.54 | 1,213.98 |
+| Elapsed seconds | 295.55 | 310.95 |
+
+Steps fell by 8.9% in elaboration and 27.4% in the kernel. The run took 5.2% longer. Import and cache phases also took longer, so repeat the comparison with both binaries on an idle machine before drawing conclusions about time.
+
+- A1 now evaluates the selected arm before its unused arguments. Four [alternating function examples](../issues/ground-functions-as-arms.md) check. `Sound::spent` fell from 4,770,650 to 1,522,134 elaboration steps. `Address::vsib_sound` grew from 42,354 to 124,489 kernel steps and needs attention.
+- A2 packs the used slots of bit-vector certificates (`c5ec0ac94`) and bounds how deeply one proof can include another (`f989f3b79`). `Native::bytes_sum` fell from 49,993,230 to 15,498,908 kernel steps and `Native::turned_compare` from 30,877,302 to 8,647,831. The [256-bit carry](../issues/bv-decide-literal-cost.md) checks in 55,976,243 steps. The damaged-certificate tests still reject bad lines and maps.
+- A3 skips repeated normalization while lifting proofs, bounds failed argument comparisons and projects the loop state once. `Native::product64` fell from 17.88 million to 81,129 elaboration steps and `Native::Spread::halves_right` from 10,049,723 to 288,629. The small-kernel test for the [rest of std](../issues/small-kernel-world-budget.md) passed with the same limits and list after `1de7ace82` and `fc0670138`. A separate native comparison checked 96 generated paste inputs including empty files, blank lines and missing final newlines.
+- A4 avoids induction hypotheses unused by a branch (`f66f4bb42`), skips zero limbs where a gate permits it (`d99e4393e`) and limits speculative evaluation of open arguments in queries (`39d92ea0a`). `Native::Spread::down64` takes 11,811,514 kernel steps and `upper_half` 11,817,034. Both were over 14.5 million. The fast-kernel tests passed (238 passed, two ignored). Tests compare the VM with NbE and the small kernel.
+
 ### 🔴 ALSO FAILING ON MASTER
 
 The full workspace run at `f51f8db12` had 1,599 passes, 44 failures and 11 ignored tests. Of those 44, 43 failed by name in [CI on master at `1ab363b1e600`](https://github.com/MinusGix/heather/actions/runs/53068742953). A clean rerun at that commit reproduced the remaining failure (1 of 1 selected tests). [The same 13 world proofs](../issues/small-kernel-world-budget.md) were absent from the recorded list of unfinished declarations. Four Clippy warnings were also reproduced on master with Rust 1.100.1.
 
 Before `d8838141e`, the branch passed 34 of 35 CLI diagnostics. In a clean checkout of `master` at `1ab363b1e600`, the focused rerun failed 1 of 1 tests. [The Fibonacci example](../issues/kernel-remembers-values-by-their-variables.md) in `a_let_is_computed_once` exhausted the kernel budget on both. Separately, reference-kernel replay hit its default limit on the same two [listed exceptions](../crates/k1-cli/tests/unfinished/std.txt), `large_constants` and `numbers_multiply` (2 of 1,532 entries on that master and 2 of 1,548 on the branch).
+
+The same master at `1ab363b1e600165c73351bb27f336e1a42542938` failed the focused native paste test (1 of 1, overflow), the chosen mutant inventory (1 of 1, stale source match), the extended carry at 256 bits (1 of 1), the 32- and 64-arm recursion checks (1 of 1 at each size), an absent list element (1 of 5 sizes) and four alternating function examples (4 of 4). The [failure log](../docs/infrastructure/master-failures.json) and [CI run](https://github.com/MinusGix/heather/actions/runs/53068742953) record the cases. The native paste test is one of the 44 above.
 
 ## Remaining
 - **Wave A — Algorithmic Cliffs (`372 s → ~220 s`)**:
@@ -113,9 +135,9 @@ Continue Wave A on `perf/100x-wave-a` from the [ground design](../docs/tactics/g
 Build with `cargo build --release -p heather-k1-bench`. Run `MEMORY_GIB=16 CPU_SECONDS=180 scripts/capped target/release/heather-k1-bench --suite scale --only ground/ --table --limit 8000` to reach the largest inputs on both versions. For the 66-case scoreboard use `--suite micro,scale,projects --table --limit 250` instead.
 
 ## Handoff
-- A1 still spends about 4.8 million elaborator steps on `Sound::spent`. Look at the two searches with four and 67 splits. Also watch `Address::vsib_sound` for changes in proof size.
-- For A2 and A4 compare `Native::Spread::down64` in `lib/native/machine/lanes/together.hthr` and `upper_half` in `single.hthr`. Entering the VM on every open result can duplicate the arguments of a stuck call. The first open-term version takes about 79 million kernel steps on each, up from 14.5 million. Keep the [compiler examples](../issues/native-compiler-overflow-on-block-examples.md) in the comparison.
-- For A3 run the `decreases` and `while` scale cases and check for wasted attempts under `scripts/perf why` on `Native::Spread::halves_right` and `Sees::copied`.
+- A1 still spends about 1.5 million elaborator steps on `Sound::spent`. Check `Address::vsib_sound` for changes in proof size and `Complete::holds_at` for failed rewrites.
+- For A2 and A4 compare `Native::Spread::down64` in `lib/native/machine/lanes/together.hthr` and `upper_half` in `single.hthr`. Entering the VM on every open result can duplicate the arguments of a stuck call. Keep the [compiler examples](../issues/native-compiler-overflow-on-block-examples.md) in the comparison.
+- For A3 run the `decreases` and `while` scale cases and check for wasted attempts under `scripts/perf why` on `Shelves::wrote` and `place_of_time`.
 - Phase 5 merged cleanly to `master` (`1ab363b1`, pushed to `origin/master`), verified with `defer_and_resources` (10/10) and clean cold `scripts/test --library` (`1,877` files / `59,821` decls, 0 errors).
 - Active workstream: executing the 4-pillar 100×–1000× roadmap (Waves A → D) on `perf/100x-wave-a`. Detailed line-numbered blueprints for A1, A3, A4/Wave B, A2 starting pointers, and live `scripts/perf why` traces are committed in [docs/perf/README.md](../docs/perf/README.md).
 - Keep `crates/k1` untouched as the small offline auditor (`heather replay`), and update [trust-base.md](../docs/trust-base.md) alongside any kernel shortcut or cache-format change.
