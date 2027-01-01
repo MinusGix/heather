@@ -8,11 +8,9 @@ import coff_ranges
 import lift_code
 import object_tables
 
-import dequeue_assembly
 from k1 import require
-import metrics_assembly
 from metrics_assembly import displacement
-import notify_assembly
+from submit_instructions import normalize
 import owner_linked
 import return_assembly
 from owner_linked import pair, projection
@@ -36,6 +34,11 @@ import std::core::option;
 import std::data::list::list;
 import x86::Base::Address;
 import x86::State::Regs;
+import examples::c::install::simd;
+import x86::Syntax::Simd;
+import x86::Syntax::LaneSize;
+import x86::Syntax::VecShape;
+import x86::Thread::Vecs::{ Xmm };
 import x86::Syntax::Instr;
 import x86::Syntax::General;
 import x86::Syntax::Operand;
@@ -65,43 +68,6 @@ def edge(row, call, name):
     delta = end(call) + int.from_bytes(raw[1:], "little", signed=True)
     require(delta >= 0 and dest == row["linked"]["address"] + delta, "wrong call destination")
     return f"Reloc::Edge::mk({end(call)}, {delta}, {dest}, {sym}, {index})"
-
-
-def normalize(z):
-    op, args = (z["hint"].split() + [""])[:2]
-    if op == "push":
-        return ("Instr::stack(StackInstr::push(Size16Up::b64, "
-                f"RegMemImm::reg(Reg::low(Size::b64, {asm.operand(args)}))))")
-    if op in {"pop", "ret"} or (op == "add" and args.endswith(",%rsp")):
-        return metrics_assembly.normalize(z)
-    if op in {"call", "jmp"}:
-        raw = bytes.fromhex(z["bytes"])
-        require(raw[0] in ((0xeb, 0xe9) if op == "jmp" else (0xe8,)), "expected a direct branch")
-        d = int.from_bytes(raw[1:], "little", signed=True)
-        return f"Asm::{op}({displacement(d)})"
-    if op == "lea" and "(%rip)" in args:
-        return dequeue_assembly.normalize(z)
-    if op == "incl":
-        return ("Instr::arithmetic(Arithmetic::unary(UnaryOp::inc, Size::b32, "
-                f"Ndd::inPlace(RmwDest::mem(Lock::unlocked, {asm.operand(args)})), FlagEffect::set))")
-    if args.count(",") == 1:
-        src, dst = args.split(",")
-        if op == "mov" and dst == "%eax" and src.startswith("$"):
-            x = int(src[1:], 0)
-            require(0 <= x < 2**32, "expected a 32-bit immediate")
-            value = f"2^32 - {2**32 - x}" if x >= 2**31 else str(x)
-            return f"Asm::movImm(Size::b32, Gpr::rax, {value})"
-        if op == "sub" and dst == "%rsp":
-            return f"Asm::aluImm(AluOp::sub, Size::b64, Gpr::rsp, {int(src[1:], 0)})"
-        if op in {"movl", "movq"} and src.startswith("$") and asm.operand(dst):
-            size = 32 if op == "movl" else 64
-            return (f"Instr::move(Move::mov(Size::b{size}, TwoOperands::mem({asm.operand(dst)}, "
-                    f"RegImm::imm(bv({int(src[1:], 0)}, {size})))))")
-        if op == "addl" and src == "$0x1":
-            return ("Instr::arithmetic(Arithmetic::alu(AluOp::add, Size::b32, "
-                    f"Ndd::inPlace(RmwOperands::mem(Lock::unlocked, {asm.operand(dst)}, "
-                    "RegImm::imm(bv(1, 32)))), FlagEffect::set))")
-    return notify_assembly.normalize(z)
 
 
 def parts(row):
@@ -324,7 +290,7 @@ def machine(name, build, rows):
     for side, row in rows.items():
         label = "Submission" + name + side
         p = parts(row)
-        terms = asm.code_blocks(row, label, lambda z: normalize(z) if z["offset"] in p["offsets"] else None)
+        terms = asm.code_blocks(row, label, normalize)
         sections.append(f"""
 namespace C::Object::Submit::Observed::{name}::{side} {{
 {owner_linked.body(row, label)}

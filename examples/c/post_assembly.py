@@ -1,13 +1,11 @@
 """Propose the inlined queue insertion and idle branch in linked uv_queue_work."""
 
-import re
-
 import owner_linked
 import queue_assembly as asm
 from submit_assembly import object_module
 
 from k1 import require
-import metrics_assembly
+from submit_instructions import disp, normalize
 from owner_linked import pair
 import publish_assembly as publish
 import submit_assembly as front
@@ -18,32 +16,8 @@ import x86::Thread::Compare;
 """
 
 
-def disp(z):
-    m = re.search(r"(-?0x[0-9a-f]+)\(%rip\)", z["hint"])
-    require(m, "expected a RIP-relative data access")
-    return front.displacement(int(m[1], 0))
-
-
 def relative(z):
     return f"Reloc::Relative::mk({z['offset']}, {front.end(z) - z['offset']}, {disp(z)})"
-
-
-def normalize(z):
-    op, args = (z["hint"].split() + [""])[:2]
-    if op in {"mov", "cmpl"} and "(%rip)" in args:
-        address = (f"Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = {disp(z)}, "
-                   "addressSize = Size16Up::b64)")
-        src, dst = args.split(",")
-        if op == "cmpl" and src == "$0x0":
-            return ("Instr::arithmetic(Arithmetic::cmp(Size::b32, "
-                    f"TwoOperands::mem({address}, RegImm::imm(bv(0, 32)))))")
-        if op == "mov" and dst in ("%rax", "%eax"):
-            return f"Asm::load(Size::b{64 if dst == '%rax' else 32}, Gpr::rax, {address})"
-        if op == "mov" and src in ("%r12", "%rbx", "%rdi", "%rsi"):
-            return f"Asm::store(Size::b64, {address}, Gpr::{src[1:]})"
-    if (op, args) == ("test", "%eax,%eax") or op == "jne":
-        return metrics_assembly.normalize(z)
-    return publish.normalize(z)
 
 
 def parts(row):
@@ -160,8 +134,7 @@ def machine(name, build, rows):
     for side, row in rows.items():
         label = "Submission" + name + side
         p = parts(row)
-        offsets = through(p)
-        terms = asm.code_blocks(row, label, lambda z: normalize(z) if z["offset"] in offsets else None)
+        terms = asm.code_blocks(row, label, normalize)
         sections.append(f"""
 namespace C::Object::Submit::Observed::{name}::{side} {{
 {owner_linked.body(row, label)}

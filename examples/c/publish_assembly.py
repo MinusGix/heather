@@ -4,7 +4,7 @@ import re
 
 import constant_slot
 import owner_linked
-from submit_assembly import object_module
+from submit_assembly import normalize, object_module
 from k1 import require
 from owner_linked import pair
 import queue_assembly as asm
@@ -12,31 +12,9 @@ import submit_assembly as front
 
 IMPORTS = front.IMPORTS + """import examples::c::submit::packed;
 import examples::c::tactic::resume;
-import x86::Syntax::Simd;
-import x86::Syntax::LaneSize;
-import x86::Syntax::VecShape;
-import x86::Thread::Vecs::{ Xmm };
 import x86::Thread::Tree;
 import x86::Thread::Ranges;
 """
-
-
-def normalize(z):
-    op, args = (z["hint"].split() + [""])[:2]
-    if op == "movq":
-        if args == "%rax,%xmm1":
-            return "Install::Machine::movq(Xmm::x1, Gpr::rax)"
-        m = re.fullmatch(r"(-?0x[0-9a-f]+)\(%rip\),%xmm0", args)
-        if m:
-            d = front.displacement(int(m[1], 0))
-            return ("Instr::simdMove(SimdMove::movFromInt(Encoding::legacy, Size16Up::b64, Xmm::x0.reg(), "
-                    f"GprMem::mem(Address(seg = Seg::ds, origin = AddrOrigin::rip, disp = {d}, "
-                    "addressSize = Size16Up::b64))))")
-    if op == "punpcklqdq" and args == "%xmm1,%xmm0":
-        return "Asm::punpck(Half::low, Lane::b64, Xmm::x0, Xmm::x1)"
-    if op == "movups":
-        return asm.normalize(z)
-    return front.normalize(z)
 
 
 SCALAR = ("owner", "first", "last")
@@ -231,8 +209,7 @@ def machine(name, build, rows):
     for side, row in rows.items():
         label = "Submission" + name + side
         p = parts(row)
-        offsets = p["offsets"] | p["first"]["offsets"]
-        terms = asm.code_blocks(row, label, lambda z: normalize(z) if z["offset"] in offsets else None)
+        terms = asm.code_blocks(row, label, normalize)
         sections.append(f"""
 namespace C::Object::Submit::Observed::{name}::{side} {{
 {owner_linked.body(row, label)}
