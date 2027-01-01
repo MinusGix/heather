@@ -40,7 +40,10 @@ collector to recover every element of a private list iterator.
 [Another yield](javascript-iterators.md#when-return-yields-again) explains
 how `return` can leave a generator suspended inside `finally`. The
 [generator comparison](javascript-iterators.md#comparing-generator-results)
-checks all the returned objects after the last call.
+checks all the returned objects after the last call. A [default
+parameter](javascript-iterators.md#which-prototype-does-the-first-call-get)
+can replace the prototype before the first call returns. Heather explains
+the 162 cases in which Node 24.22.3 and Node 26.15.1 disagree.
 The [Unicode example](javascript-strings.md) explains why exactly 2,049
 JavaScript strings become a single U+FFFD at a Web IDL boundary.
 The [indexing proof](javascript-indices.md) shows which calls to
@@ -2908,7 +2911,9 @@ now come from the generator prototype and abstract operations.
 installs both forms of code and restores the caller on exit.
 [`EvaluateGeneratorBody`](javascript-iterators.md#when-does-a-generator-call-throw)
 now uses real prototype lookup and allocation after an explicit
-instantiation effect. Translate `FunctionDeclarationInstantiation`, including
+instantiation effect. The [prototype experiment](javascript-iterators.md#which-prototype-does-the-first-call-get)
+executes one default parameter with an ordinary property write.
+Translate `FunctionDeclarationInstantiation`, including
 its split environments and the arguments object. Connect the
 outer `[[Call]]` to the saved context. Derive the example body from
 the statement rules for `try` and `finally`. Extend this to a

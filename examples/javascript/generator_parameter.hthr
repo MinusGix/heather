@@ -1,0 +1,58 @@
+// Distinguish missing or explicitly undefined from every supplied
+// non-undefined value. A throw from the initializer keeps the write.
+import self::generator_replacement;
+
+namespace Generator {
+    fn Binding::effect(b: Binding) → Initializer {
+        match b {
+            Supplied(x) => Initializer::mk(Object(1), Ok(x)),
+            UseDefault(d) => d,
+        }
+    }
+
+    fn Binding::before_binding(b: Binding, s: ExampleHeap) → ExampleHeap {
+        match b {
+            Supplied(_) => s,
+            UseDefault(d) => replace_proto(s, d.replacement),
+        }
+    }
+
+    theorem Binding::before_stored(
+        b: Binding, s: ExampleHeap,
+        prior: Stored(s, Object(1)),
+    ): Stored(b.before_binding(s), b.effect().replacement) {
+        match b {
+            Supplied(_) => prior,
+            UseDefault(d) => replace_ready(s, d.replacement, prior.ready, prior.allocated),
+        }
+    }
+
+    theorem Binding::applied(b: Binding, c: Client<Unit, Value>, s: ExampleHeap, prior: Stored(s, Object(1))):
+        b.initialize(c.properties(), 0).run(s) = bind_parameter(b.effect().outcome).run(b.before_binding(s))
+    {
+        match b {
+            Supplied(_) => Refl(),
+            UseDefault(d) => {
+                rw(initialize, Eval::bind, Stored::assign(s, Object(1), prior, c, d.replacement));
+                Refl()
+            },
+        }
+    }
+
+    fn bound(s: ExampleHeap, x: Value) → ExampleHeap { update(s, world(s) with { extra = x }) }
+
+    theorem Stored::bound_cell(s: ExampleHeap, v: Value, prop: Stored(s, v), x: Value): Stored(bound(s, x), v) {
+        let ok := prop.ready.room;
+        have room: Dictionary::Space(bound(s, x)) :=
+            Dictionary::Space::mk(ok.valid, ok.fresh, ok.open, ok.empty, ok.unused);
+        Stored::mk(Ready::mk(room, prop.ready.vacant), prop.allocated, prop.cell)
+    }
+
+    theorem Scene::parameter(q: Scene, d: Initializer, m: Last, args: List<Value>):
+        let b := d.choose(args);
+        q.entry(d, m).instantiate(0, args).run(q.initial()) =
+        bind_parameter(b.effect().outcome).run(b.before_binding(q.initial()))
+    {
+        d.choose(args).applied(q.client, q.initial(), q.original)
+    }
+}

@@ -1,0 +1,105 @@
+// No assumption about the caller's realm, access hooks or the spelling
+// of a symbol. Read the selected prototype and both method results.
+import self::generator_parameter;
+import self::key_laws;
+
+namespace Generator {
+    fn chosen(v: Value) → ℕ {
+        match v.split() {
+            Inr(i) => i,
+            Inl(_) => 3,
+        }
+    }
+
+    theorem Scene::found(q: Scene, s: ExampleHeap, v: Value, at: Stored(s, v)):
+        q.resolve().get_prototype_from_constructor(q.client.properties(), 0, generator_proto).run(s) =
+        (Ok(chosen(v)), s)
+    {
+        let realms := q.resolve();
+        let ops := q.client.properties();
+        have read := Stored::read(s, v, at, q.client);
+        have value := v.split_value;
+        rw(chosen);
+        match v.split() {
+            Inr(i) => {
+                have obj: Object(i) = v := value;
+                rw(obj.symm) in read;
+                realms.direct(ops, 0, i, generator_proto, s, s, read)
+            },
+            Inl(x) => {
+                have prim: x.value() = v := value;
+                rw(prim.symm) in read;
+                realms.inherited(ops, 0, generator_proto, x, s, s, read, q.origin(), Refl())
+            },
+        }
+    }
+
+    fn LookupTime::selected(time: LookupTime, v: Value) → ℕ {
+        match time {
+            AfterInit => chosen(v),
+            BeforeInit => 1,
+        }
+    }
+
+    theorem Scene::resolved(q: Scene, time: LookupTime, s: ExampleHeap, v: Value, at: Stored(s, v)):
+        let ops := time.properties(q.initial(), q.client.properties());
+        q.resolve().get_prototype_from_constructor(ops, 0, generator_proto).run(s) =
+        (Ok(time.selected(v)), s)
+    {
+        match time {
+            AfterInit => q.found(s, v, at),
+            BeforeInit => {
+                let ops := BeforeInit.properties(q.initial(), q.client.properties());
+                have original := Stored::read(q.initial(), Object(1), q.original, q.client);
+                have saved: ops.get(0, Realms::key, Object(0)).run(s) = (Ok(Object(1)), s) := {
+                    rw(LookupTime::properties, original);
+                    Refl()
+                };
+                q.resolve().direct(ops, 0, 1, generator_proto, s, s, saved)
+            },
+        }
+    }
+
+    fn Initializer::expected(effect: Initializer, time: LookupTime, m: Last, first, next: Command) → Trial {
+        match effect.outcome {
+            Err(x) => AtCall(x),
+            Ok(v) => AtMethods(Parent(time.selected(effect.replacement)),
+                [first.initial(m.end(v)).observation(), next.after().observation()]),
+        }
+    }
+
+    theorem Scene::answers(
+        q: Scene, time: LookupTime, d: Initializer, m: Last, args: List<Value>, first, next: Command,
+    ):
+        let effect := d.choose(args).effect();
+        q.observe(time, d, m, args, first, next) = (Some(descriptor(effect.replacement)), effect.expected(time, m, first, next))
+    {
+        let e := q.at_time(time, d, m);
+        let s := q.initial();
+        let b := d.choose(args);
+        let t := b.before_binding(s);
+        let v := b.effect().replacement;
+        have cell := b.before_stored(s, q.original);
+        have did := q.parameter(d, m, args);
+        rw(observe, Initializer::expected);
+        match b.effect().outcome {
+            Err(x) => {
+                have failed := e.init_error(q.node, 0, args, s, t, x, did);
+                rw(failed, cell.cell);
+                Refl()
+            },
+            Ok(x) => {
+                let u := bound(t, x);
+                have after := Stored::bound_cell(t, v, cell, x);
+                have got := q.resolved(time, u, v, after);
+                have watched := e.watch_end(q.client, q.node, 0, args, q.frame, m.end(x), first, next, s, u, u,
+                    time.selected(v), did, got, after.ready, Refl());
+                rw(watched, e.entered(q.node, 0, args, s, u, u, time.selected(v), did, got));
+                have keep: e.started(q.node, u, time.selected(v)).heap.own(0, Realms::key) = Some(descriptor(v)) :=
+                    after.cell;
+                rw(keep);
+                Refl()
+            },
+        }
+    }
+}

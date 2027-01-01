@@ -1,0 +1,64 @@
+// Assignment to an existing writable own data property changes just
+// its value. Include the order log and the exact resulting store.
+import self::key_properties;
+import self::references;
+
+namespace KeyLog {
+    theorem replace_data<X>(
+        s: KeyLog<X>, call: Hook<X>, id: ℕ, k: PropertyKey, old, v: Value, e, c: Bool,
+        path: Eval<KeyLog<X>, Option<InternalMethods<KeyLog<X>>>>,
+        cell: s.heap.own(id, k) = Some(DataProperty(old, true, e, c)),
+    ): ordinary(call).set(id, k, v, Object(id), path).run(s) =
+        (Ok(true), s.put(id, k, DataProperty(v, true, e, c)))
+    {
+        let data := Some(DataProperty(old, true, e, c));
+        have own: ordinary(call).own(id, k).run(s) = (Ok(data), s) := { rw(ordinary, read, cell); Refl() };
+        have write: ordinary(call).define(id, k, ValueOnly(v)).run(s) =
+            (Ok(true), s.put(id, k, DataProperty(v, true, e, c))) := {
+                rw(ordinary, definition, cell, ValueOnly(v).specialization(s.heap.extensible(id), data).symm);
+                // Both flags are inspected by the compatibility checks.
+                match (e, c) {
+                    _ => Refl(),
+                }
+            };
+        have again: ordinary(call).set_with_own_descriptor(k, v, Object(id), data, path).run(s) =
+            (Ok(true), s.put(id, k, DataProperty(v, true, e, c))) := {
+                by ground(Ordinary::set_with_own_descriptor, Eval::bind)
+            };
+        rw(Ordinary::set, Eval::bind, own);
+        again
+    }
+
+    theorem write_data<X>(
+        s: KeyLog<X>, call: Hook<X>, allocate: Allocation → KeyLog<X> → (ℕ × KeyLog<X>), id: ℕ, k: PropertyKey,
+        old, v: Value, e, c: Bool,
+        cell: s.heap.own(id, k) = Some(DataProperty(old, true, e, c)),
+    ): properties(call, allocate).set(id, k, v, Object(id)).run(s) =
+        (Ok(true), s.put(id, k, DataProperty(v, true, e, c)))
+    {
+        let parent := ordinary(call).chain(s.heap.prototypes.parents(id));
+        s.replace_data(call, id, k, old, v, e, c, Eval::pure(parent), cell)
+    }
+
+    theorem set_data<X>(
+        s: KeyLog<X>, call: Hook<X>, allocate: Allocation → KeyLog<X> → (ℕ × KeyLog<X>), id: ℕ, k: PropertyKey,
+        old, v: Value, e, c, strict: Bool,
+        cell: s.heap.own(id, k) = Some(DataProperty(old, true, e, c)),
+    ): properties(call, allocate).set_object(id, k, v, strict).run(s) =
+        (Ok(()), s.put(id, k, DataProperty(v, true, e, c)))
+    {
+        rw(PropertyOps::set_object, Eval::bind, s.write_data(call, allocate, id, k, old, v, e, c, cell));
+        Refl()
+    }
+
+    theorem write_keeps_order<X>(
+        s: KeyLog<X>, call: Hook<X>, allocate: Allocation → KeyLog<X> → (ℕ × KeyLog<X>), id: ℕ, k: PropertyKey,
+        old, v: Value, e, c: Bool,
+        cell: s.heap.own(id, k) = Some(DataProperty(old, true, e, c)),
+    ): properties(call, allocate).set(id, k, v, Object(id)).run(s).snd.created(id) = s.created(id) {
+        have log := s.here(s.heap.install(id, k, DataProperty(v, true, e, c)), id, k, true);
+        rw(cell) in log;
+        rw(s.write_data(call, allocate, id, k, old, v, e, c, cell));
+        log
+    }
+}

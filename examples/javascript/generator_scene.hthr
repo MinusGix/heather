@@ -1,0 +1,138 @@
+// An executable specialization of the two inputs to EvaluateGeneratorBody.
+// The function has one parameter with a default. A default writes to
+// g.prototype, then supplies a value or throws. The body ends immediately
+// with that parameter as its expression, return value or exception.
+import self::generator_observe;
+import self::key_write_data;
+
+namespace Generator {
+    fn ExampleHeap → Sort { Heap<Unit, Value> }
+
+    inductive Last {
+        FallThrough,
+        GiveBack,
+        ThrowIt,
+    }
+
+    fn Last::end(mode: Last, x: Value) → Reply {
+        match mode {
+            FallThrough => Ok(EndValue(x)),
+            GiveBack => Err(returned(x)),
+            ThrowIt => Err(thrown(x)),
+        }
+    }
+
+    struct Initializer {
+        replacement: Value,
+        outcome: Result<Value, Value>,
+    }
+
+    inductive Binding {
+        Supplied(x: Value),
+        UseDefault(effect: Initializer),
+    }
+
+    fn Initializer::choose(d: Initializer, args: List<Value>) → Binding {
+        if argument(args) = Undefined { UseDefault(d) } else { Supplied(argument(args)) }
+    }
+
+    fn bind_parameter(r: Result<Value, Value>) → Eval<ExampleHeap, Unit> {
+        match r {
+            Ok(x) => Eval::modify(λ s => update(s, world(s) with { extra = x })),
+            Err(e) => Eval::mk(λ s => (Err(e), s)),
+        }
+    }
+
+    fn Binding::initialize(b: Binding, ops: PropertyOps<ExampleHeap>, func: ℕ) → Eval<ExampleHeap, Unit> {
+        match b {
+            Supplied(x) => bind_parameter(Ok(x)),
+            UseDefault(d) => {
+                let _ <- ops.set_object(func, Realms::key, d.replacement, true);
+                bind_parameter(d.outcome)
+            },
+        }
+    }
+
+    // Identities 0 to 3 name the function, its own initial prototype,
+    // a replacement object and the intrinsic of the function's realm.
+    // Other property hooks, function paths and realm entries are arbitrary.
+    struct Scene {
+        client: Client<Unit, Value>,
+        node: FunctionNode,
+        frame: Pushed,
+        realms: Realms<ExampleHeap>,
+        home: Realm,
+    }
+
+    fn Scene::origin(q: Scene) → Realm {
+        Realm::mk(λ k => match k {
+            OtherProto(1) => 3,
+            _ => q.home.intrinsic(k),
+        })
+    }
+
+    fn Scene::resolve(q: Scene) → Realms<ExampleHeap> {
+        q.realms with { function = λ s i => if i == 0 { InRealm(q.origin()) } else { q.realms.function(s, i) } }
+    }
+
+    fn Scene::entry(q: Scene, d: Initializer, mode: Last) → Entry<Unit, Value> {
+        let ops := q.client.properties();
+        let init := λ (id: ℕ) (args: List<Value>) => d.choose(args).initialize(ops, id);
+        Entry::mk(init, ops, q.resolve(), λ x _ => Code::mk((), λ _ => End(mode.end(x))))
+    }
+
+    fn descriptor(v: Value) → OwnProperty { DataProperty(v, true, false, false) }
+
+    fn Scene::initial(q: Scene) → ExampleHeap {
+        let ctx := q.frame.top with { function = Some(0), generator = None };
+        let stack := (q.frame with { top = ctx }).running();
+        let w := World::mk<Unit, Value>(stack, λ _ => None, Undefined);
+        let s := KeyLog::empty(CreationHeap::start(4, w));
+        s.put(0, Realms::key, descriptor(Object(1)))
+    }
+
+    // Compare the specification with one deliberate change in timing.
+    // BeforeInit reads only the function's own data property in the initial
+    // state. It keeps every subsequent write and uses the same allocator.
+    inductive LookupTime {
+        AfterInit,
+        BeforeInit,
+    }
+
+    fn LookupTime::properties(
+        time: LookupTime,
+        s: ExampleHeap,
+        ops: PropertyOps<ExampleHeap>,
+    ) → PropertyOps<ExampleHeap> {
+        match time {
+            AfterInit => ops,
+            BeforeInit => {
+                let saved := ops.get(0, Realms::key, Object(0)).run(s).fst;
+                let read := λ (i: ℕ) (k: PropertyKey) (v: Value) => if i == 0 && k == Realms::key && v == Object(0) {
+                    Eval::mk(λ t => (saved, t))
+                } else {
+                    ops.get(i, k, v)
+                };
+                ops with { get = read }
+            },
+        }
+    }
+
+    fn Scene::at_time(q: Scene, time: LookupTime, d: Initializer, mode: Last) → Entry<Unit, Value> {
+        let e := q.entry(d, mode);
+        e with { ops = time.properties(q.initial(), e.ops) }
+    }
+
+    fn Scene::observe(
+        q: Scene,
+        time: LookupTime,
+        d: Initializer,
+        mode: Last,
+        args: List<Value>,
+        first, next: Command,
+    ) → Option<OwnProperty> × Trial {
+        let e := q.at_time(time, d, mode);
+        let out := e.evaluate_generator_body(q.node, 0, args, q.initial());
+        (out.snd.heap.own(0, Realms::key), q.client.watch_call(q.frame, first, next, out))
+    }
+}

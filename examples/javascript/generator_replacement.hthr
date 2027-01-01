@@ -1,0 +1,57 @@
+// The function already owns a writable, non-configurable prototype
+// property. Run the ordinary assignment and read it back in the new state.
+import self::generator_scene;
+
+namespace Generator {
+    struct Stored(s: ExampleHeap, v: Value) {
+        ready: Ready(s),
+        allocated: 0 < s.heap.extra.next,
+        cell: s.heap.own(0, Realms::key) = Some(descriptor(v)),
+    }
+
+    fn replace_proto(s: ExampleHeap, v: Value) → ExampleHeap {
+        s.put(0, Realms::key, descriptor(v))
+    }
+
+    theorem replace_ready(
+        s: ExampleHeap, v: Value,
+        ok: Ready(s), prior: 0 < s.heap.extra.next,
+    ): Stored(replace_proto(s, v), v) {
+        have room := Dictionary::step(s, 0, Realms::key, descriptor(v), ok.room, prior);
+        have ready: Ready(replace_proto(s, v)) := Ready::mk(room, ok.vacant);
+        Stored::mk(ready, prior, s.heap.installed(0, Realms::key, descriptor(v)))
+    }
+
+    theorem base_ready(stack: Stack): let w := World::mk<Unit, Value>(stack, λ _ => None, Undefined);
+        Ready(KeyLog::empty(CreationHeap::start(4, w)))
+    {
+        let w := World::mk<Unit, Value>(stack, λ _ => None, Undefined);
+        let h := CreationHeap::start(4, w);
+        have space: Dictionary::Space(KeyLog::empty(h)) :=
+            Dictionary::Space::mk(KeyLog::initial(h), CreationHeap::initial(4, w), λ _ _ => Refl(),
+                λ _ _ _ => Refl(), λ _ _ => Refl());
+        Ready::mk(space, λ _ _ => Refl())
+    }
+
+    theorem Scene::original(q: Scene): Stored(q.initial(), Object(1)) {
+        let ctx := q.frame.top with { function = Some(0), generator = None };
+        let stack := (q.frame with { top = ctx }).running();
+        let w := World::mk<Unit, Value>(stack, λ _ => None, Undefined);
+        let s := KeyLog::empty(CreationHeap::start(4, w));
+        replace_ready(s, Object(1), base_ready(stack), by decide)
+    }
+
+    theorem Stored::assign(s: ExampleHeap, v: Value, property: Stored(s, v), c: Client<Unit, Value>, x: Value):
+        c.properties().set_object(0, Realms::key, x, true).run(s) = (Ok(()), replace_proto(s, x))
+    {
+        s.set_data(c.access(), c.other.ops.allocate, 0, Realms::key, v, x, false, false, true, property.cell)
+    }
+
+    theorem Stored::read(
+        s: ExampleHeap, v: Value,
+        property: Stored(s, v),
+        c: Client<Unit, Value>,
+    ): c.properties().get(0, Realms::key, Object(0)).run(s) = (Ok(v), s) {
+        s.data(c.access(), c.other.ops.allocate, 0, Realms::key, v, true, false, false, property.cell)
+    }
+}

@@ -221,6 +221,9 @@ GENERATOR_GROUPS = {
     "test/built-ins/GeneratorPrototype/return": "0711cd7df622fc686ce1bbed313b258cdfb0feeaa776ef015ef75296f19322d5",
     "test/built-ins/GeneratorPrototype/throw": "180635ac3a23b40af099c24ebde148ed04503378088014e1721e088c1b537803",
 }
+# The parameter syntax and declaration groups already pin other selections
+# under these directories. Give this runtime selection its own root and hash.
+GENERATOR_ENTRY = "test"
 # Select the iterator scripts independently of the loop binding group.
 ITERATOR_LOOPS = "test/language"
 ARGUMENTS = "test/language/arguments-object"
@@ -311,6 +314,10 @@ GENERATOR_PROPERTIES = (
     "instance-length.js", "instance-name.js", "instance-prototype.js", "instance-construct-throws.js",
 )
 SELECT = {
+    GENERATOR_ENTRY: tuple("language/statements/generators/" + pattern for pattern in (
+        "dflt-params-*.js", "default-proto.js", "prototype-*.js",
+        "generator-created-after-decl-inst.js", "no-yield.js", "return.js",
+    )),
     ITERATOR_LOOPS: ("statements/for-of/iterator-*.js", "statements/for-of/generator-*.js"),
     # The pinned scope-lex-let.js still has /*{ body }*/ in place of its declaration.
     "test/language/statements/switch": (
@@ -354,6 +361,7 @@ SELECT = {
 DONE = "doneprintHandle.js"
 TYPED_HELPERS = ("detachArrayBuffer.js", "propertyHelper.js", "testTypedArray.js")
 HELPERS = {
+    GENERATOR_ENTRY: ("propertyHelper.js",),
     **{p: ("isConstructor.js", "propertyHelper.js") for p in GENERATOR_GROUPS},
     "test/built-ins/GeneratorPrototype": ("propertyHelper.js",),
     ARGUMENTS: ("propertyHelper.js", DONE),
@@ -462,6 +470,7 @@ SYNTAX = {
     "test/language/line-terminators": "c419f5cfd8493af4721c6257cb12f4aac1c732f074243a87ceceb354e6e398a9",
 }
 PINS = {
+    GENERATOR_ENTRY: "36240ab2026f98734bbcd5027b8ad0d6716a11d75e02ab358f48ffa32a0b6846",
     ITERATOR_LOOPS: "53d5b224cb9dd35c0f5fb0d75f77d0cf05d386fddce2e14463971c6aa77d73cf",
     **IDENTIFIERS,
     **LEXICAL,
@@ -590,10 +599,11 @@ LABELS.update({p: p.removeprefix("test/").replace("language/", "") for p in SCOP
 LABELS["test/language/eval-code/direct"] = "direct eval bindings"
 LABELS["test/language/expressions"] = "function expression names"
 LABELS.update({p: p.removeprefix("test/").removeprefix("language/") for p in BLOCK})
+LABELS[GENERATOR_ENTRY] = "generator default parameters and prototype"
 LABELS[ITERATOR_LOOPS] = "for-of iterator protocol"
 LABELS["test/language/statements"] = "declaration properties"
 GROUPS = {"ownership": tuple(OWNERSHIP), "arguments": tuple(ARGUMENT_GROUPS), "iterators": (ITERATOR_LOOPS,),
-          "generators": tuple(GENERATOR_GROUPS),
+          "generators": tuple(GENERATOR_GROUPS), "generatorEntry": (GENERATOR_ENTRY,),
           "block": ("test/language/statements/block", *BLOCK),
           "locals": tuple(LOCALS), "scope": tuple(SCOPE), "identifiers": tuple(IDENTIFIERS), "lexical": tuple(LEXICAL),
           "directives": tuple(SYNTAX), "reflect": tuple(REFLECT_METHODS), "typed-own": tuple(TYPED_OWN),

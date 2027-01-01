@@ -819,3 +819,89 @@ They leave the translation of declaration instantiation and the outer
 `[[Call]]` steps open. The model uses an ordinary property store and the
 same [constructor rule](../../examples/javascript/creation.hthr) as
 the Number, Boolean and SharedArrayBuffer models.
+
+## Which prototype does the first call get?
+
+A default parameter can change the prototype of the generator that is
+about to be created. This test needs no special inspection API.
+
+```js
+const fresh = {}
+function* g(x = (g.prototype = fresh)) { return x }
+const old = g.prototype
+const it = g()
+const parent = Object.getPrototypeOf(it)
+const result = [g.prototype === fresh, parent === fresh, parent === old,
+  Object.getPrototypeOf(g(0)) === fresh]
+result
+```
+
+The specification gives `[true, true, false, true]`. Node 24.22.3 gave
+`[true, false, true, true]`. The assignment happened and the second
+call saw the new prototype. Only the first generator inherited from the
+old one. Node 26.15.1 produced the specified result.
+
+[`Scene::order_matters_iff`](../../examples/javascript/generator_order.hthr)
+compares two executions of `EvaluateGeneratorBody`. One reads the prototype
+after declaration instantiation. The other saves the value of this one
+own data property before instantiation and uses it at lookup. Their
+observations differ **exactly when all three conditions hold**.
+
+1. The first argument is missing or `undefined`.
+2. The initializer finishes normally.
+3. Its write replaces the original prototype with a different value.
+
+The theorem quantifies over argument lists and replacement values in
+this heap model. The function, its original prototype, a fresh replacement
+and the intrinsic prototype have separate identities. Both commands and
+each of the three body endings below can be chosen freely.
+A primitive replacement selects the intrinsic prototype. If the default
+throws after the write, the caller sees the changed property and the
+exception in either order. There is no generator to inspect in that case.
+
+The [example](../../examples/javascript/generator_scene.hthr) supplies
+a one-parameter initializer and the bodies `x;`, `return x;` and `throw x;`.
+The [assignment proof](../../examples/javascript/key_write_data.hthr)
+uses ordinary `[[Set]]` on a writable data property and preserves its
+attributes and key order. [Binding the parameter](../../examples/javascript/generator_parameter.hthr)
+records the value in the environment or propagates the exception.
+[`Scene::answers`](../../examples/javascript/generator_timing.hthr)
+then reads the descriptor of `g.prototype` at the end of the call.
+On success it also reads the new object's prototype, invokes two saved
+intrinsic methods and inspects both retained results in the final store.
+The argument selection and these three bodies are hand-written clients
+of the translated rules. General parameter binding and statement
+evaluation remain separate work.
+
+```sh
+scripts/ecma-import/compare-generator-entry.py --engine node --replay
+```
+
+The [fixture](../../scripts/ecma-import/generator-cases.js) varies four
+defaults (object, `null`, symbol, write then throw), four argument lists
+(missing, explicit `undefined`, supplied, extra), the three bodies and
+both calls to `next`, `return` or `throw`. That gives 432 cases per engine.
+
+| Engine | Specified observations | Different observations explained by an early read |
+| --- | ---: | ---: |
+| Node 24.22.3 | 270 | 162 |
+| Node 26.15.1 | 432 | 0 |
+| Chromium 156.0.8078.79 | 432 | 0 |
+| Firefox 153.5.1 | 432 | 0 |
+| SpiderMonkey 128.14.0 | 432 | 0 |
+| QuickJS 2025-04-26 | 432 | 0 |
+| QuickJS 2026-06-04 | 432 | 0 |
+
+The [comparison](../../scripts/ecma-import/generator_entry_probes.py)
+proves the prediction for every input. For each distinct disagreement it
+proves the inequality too. When the early read predicts that answer,
+Heather also checks the positive equation for the changed execution.
+This explains all 162 differences, without assuming how any engine is
+implemented. The command reports disagreements and exits unsuccessfully
+on Node 24.22.3.
+
+Add `--test262 path/to/test262` for 20 pinned scripts in both modes.
+Node 24.22.3 failed both runs of
+[`generator-created-after-decl-inst.js`](https://github.com/tc39/test262/blob/3bdf15a6e251c469fea90cc613486b84272785a7/test/language/statements/generators/generator-created-after-decl-inst.js),
+which uses `null` and checks the first generator. It passed the other
+38 runs. The other four shells passed all 40 runs each.

@@ -1,0 +1,66 @@
+// The public property records the same write in either experiment.
+// Only a successful default that changes the selected prototype
+// distinguishes the two orders. The choice of body and methods is free.
+import self::generator_timing;
+
+namespace Generator {
+    priv theorem original_iff(v: Value): chosen(v) ≠ 1 ↔ v ≠ Object(1) {
+        ⟨
+            λ different same => { rw(same) in different; different(Refl()) },
+            λ different equal => {
+                have value := v.split_value;
+                rw(chosen) in equal;
+                match v.split() {
+                    Inr(i) => {
+                        have obj: Object(i) = v := value;
+                        have here: i = 1 := equal;
+                        rw(here) in obj;
+                        different(obj.symm)
+                    },
+                    Inl(_) => { have bad: 3 = 1 := equal; by omega },
+                }
+            },
+        ⟩
+    }
+
+    fn Initializer::succeeds(d: Initializer) → Bool {
+        match d.outcome {
+            Ok(_) => true,
+            Err(_) => false,
+        }
+    }
+
+    theorem Initializer::changed(d: Initializer, m: Last, first, next: Command):
+        let cell := Some(descriptor(d.replacement));
+        (cell, d.expected(AfterInit, m, first, next)) ≠ (cell, d.expected(BeforeInit, m, first, next))
+            ↔ d.succeeds() ∧ d.replacement ≠ Object(1)
+    {
+        rw(original_iff(d.replacement).symm, expected, succeeds);
+        match d.outcome {
+            Ok(_) => by ground(LookupTime::selected),
+            Err(_) => by ground,
+        }
+    }
+
+    priv theorem enabled(d: Initializer, args: List<Value>):
+        let x := d.choose(args).effect();
+        x.succeeds() ∧ x.replacement ≠ Object(1)
+            ↔ argument(args) = Undefined ∧ d.succeeds() ∧ d.replacement ≠ Object(1)
+    {
+        rw(Initializer::choose);
+        if is_default: argument(args) = Undefined {
+            ⟨λ h => ⟨is_default, h⟩, λ h => h.right⟩
+        } else {
+            ⟨λ h => false_elim(h.right(Refl())), λ h => false_elim(is_default(h.left))⟩
+        }
+    }
+
+    theorem Scene::order_matters_iff(q: Scene, d: Initializer, m: Last, args: List<Value>, first, next: Command):
+        q.observe(AfterInit, d, m, args, first, next) ≠ q.observe(BeforeInit, d, m, args, first, next)
+            ↔ argument(args) = Undefined ∧ d.succeeds() ∧ d.replacement ≠ Object(1)
+    {
+        rw(q.answers(AfterInit, d, m, args, first, next), q.answers(BeforeInit, d, m, args, first, next),
+            d.choose(args).effect().changed(m, first, next));
+        enabled(d, args)
+    }
+}

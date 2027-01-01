@@ -173,6 +173,7 @@ import arguments_predictions
 import arguments_probes
 import iterator_probes
 import generator_probes
+import generator_entry_probes
 import string_iterator_probes
 import ownership_cases
 import ownership_probes
@@ -9053,6 +9054,67 @@ class StringIteratorTests(unittest.TestCase):
             self.assertIn(": error:", probe_results.check(path).stdout)
 
 
+class GeneratorEntryTests(unittest.TestCase):
+    def test_prototype_write_and_both_stages_of_failure(self):
+        p = generator_entry_probes
+        rows = list(p.cases())
+        self.assertEqual(len(rows), 432)
+        self.assertEqual(len({x.term() for x in rows}), len(rows))
+        self.assertEqual(len({json.dumps(x.input()) for x in rows}), len(rows))
+        c = p.Case("Abrupt", "throw", "Explicit", "next", "return")
+        cell = ["Object", True, False, False]
+        self.assertEqual(p.predict(c), p.decode([cell, ["AtCall", 1]]))
+        self.assertEqual(sum(p.predict(x) != p.predict(x, early=True) for x in rows), 162)
+        methods = ["AtMethods", 2, ["Throw", 0], ["Result", 5, True]]
+        self.assertEqual(p.predict(replace(c, default="Object")), p.decode([cell, methods]))
+        for arg in ("Single", "Extra"):
+            self.assertEqual(p.predict(replace(c, arg=arg)), p.decode([
+                ["Original", True, False, False], ["AtMethods", 1, ["Throw", 2], methods[3]],
+            ]))
+        for kind, value in (("Null", "Null"), ("Primitive", 3)):
+            self.assertEqual(p.predict(replace(c, default=kind, arg="Missing", first="return")), p.decode([
+                [value, True, False, False], ["AtMethods", 3, ["Result", 4, True], methods[3]],
+            ]))
+        group, = shell_tests.GROUPS["generatorEntry"]
+        self.assertIn(group, shell_tests.PINS.keys() & shell_tests.LABELS.keys() & shell_tests.HELPERS.keys())
+        self.assertIn("language/statements/generators/generator-created-after-decl-inst.js", shell_tests.SELECT[group])
+
+    def test_prototype_and_results_reject_ambiguous_tokens_and_flags(self):
+        p = generator_entry_probes
+        call = ["AtCall", 1]
+        cell = ["Null", True, False, False]
+        row = ["Result", 0, True]
+        self.assertEqual(p.decode([None, ["BadCall"]]), "(None, BadCall)")
+        for value in ([], [cell], [cell, ["AtCall", False]], [cell, ["AtCall", "Null"]],
+                      [[1, True, 0, False], call], [[True, True, False, False], call],
+                      [cell, ["AtMethods", 1, row]], [cell, ["AtMethods", 0, row, row]],
+                      [cell, ["AtMethods", True, row, row]], [cell, ["AtMethods", 2, row, ["Throw", 7]]]):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                p.decode(value)
+
+    def test_proofs_require_write_on_throw_parent_and_final_results(self):
+        p = generator_entry_probes
+        c = p.Case("Abrupt", "return", "Missing", "next", "throw")
+        d = replace(c, default="Primitive")
+        e = replace(c, arg="Extra")
+        rows = [(x, p.predict(x)) for x in (c, d, e)]
+        changes = [(c, "Object(2)", "Object(1)"), (c, "AtCall(Symbol(1))", "BadCall"),
+                   (c, "true, false, false", "true, false, true"), (d, "Parent(3)", "Parent(1)"),
+                   (d, "SawThrow(Symbol(5))", "UnexpectedResult"), (e, "Symbol(2)", "Symbol(0)")]
+        wrong = [(x, p.predict(x).replace(old, new, 1)) for x, old, new in changes]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "entry_check.hthr"
+            probe_results.equations(p.PROBE, path, rows, wrong)
+            good = probe_results.check(path)
+            self.assertEqual(good.returncode, 0, good.stdout)
+            positions = probe_results.equations(p.PROBE, path, wrong)
+            rejected = probe_results.check(path)
+            self.assertNotEqual(rejected.returncode, 0, rejected.stdout)
+            for line in positions:
+                self.assertIn(f"entry_check.hthr:{line - 1}:", rejected.stdout)
+            self.assertEqual(rejected.stdout.count("`Refl()` proves an equality only"), len(wrong))
+
+
 class GeneratorTests(unittest.TestCase):
     def test_live_and_completed_generators_have_distinct_predictions(self):
         p = generator_probes
@@ -12546,6 +12608,18 @@ class Check(unittest.TestCase):
         ):
             with self.subTest(change=old):
                 self.reject_mutation(PROMOTION, old, wrong, "promotion_laws.hthr")
+
+    def test_generator_parameter_depends_on_default_write_and_lookup_time(self):
+        for old, wrong, law in (
+            ("argument(args) = Undefined", "argument(args) = Null", "generator_order"),
+            ("Realms::key, d.replacement, true", "Realms::key, Object(1), true", "generator_parameter"),
+            ("bind_parameter(d.outcome)", "bind_parameter(Ok(Undefined))", "generator_parameter"),
+            ("OtherProto(1) => 3", "OtherProto(1) => 1", "generator_timing"),
+            ("q.at_time(time, d, mode)", "q.at_time(BeforeInit, d, mode)", "generator_timing"),
+            ("out.snd.heap.own(0", "q.initial().heap.own(0", "generator_timing"),
+        ):
+            with self.subTest(change=old):
+                self.reject_mutation(DIRECTORY / "generator_scene.hthr", old, wrong, law + ".hthr")
 
     def test_generator_entry_depends_on_arguments_freshness_and_saved_context(self):
         for old, wrong in (
