@@ -274,5 +274,95 @@
     "date": "2027-01-01T03:30:28Z",
     "failed": 5,
     "summary": "Clean master, scripts/test -p heather-k1-cli --test projects. Six passed, five failed. Compiler Overflow in a_new_project_checks_runs_and_builds, commands_know_where_they_are, init_keeps_what_is_there and run_calls_the_compiled_function. run_loads_an_import_once also failed on the first sum command with 8 questions, below the limit of 20."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T04:05:19Z",
+    "failed": 6,
+    "summary": "Clean master, scripts/test -p heather-k1-cli --test executables. 11 passed, 6 failed. Five compiler overflows. The proof for a_program_runs_with_empty_argv_argc_zero hit a size limit."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T04:10:54Z",
+    "failed": 1,
+    "summary": "Clean master, scripts/test -p heather-k1-cli --test contracts -- with_memory_program_contract_and_note. 0 passed, 1 failed, 3 filtered out. Compiler Overflow."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T04:18:29Z",
+    "failed": 2,
+    "summary": "Clean master, scripts/test -p heather-k1-cli --test front_door -- documented_commands_work working_examples_check. 0 passed, 2 failed, 13 filtered out. Compiler Overflow in documented_commands_work. The kernel ran out of steps checking first_found and closed in examples/compiler-sketch/search.hthr."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T04:19:25Z",
+    "failed": 1,
+    "summary": "Clean master, scripts/test -p heather-k1-cli --test diagnostics -- a_let_is_computed_once. 0 passed, 1 failed, 34 filtered out. The kernel ran out of steps computing the Fibonacci example."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T04:20:22Z",
+    "failed": 1,
+    "summary": "Clean master, scripts/test -p heather-k1-cli --test extern_c -- extern_c_links_and_runs_pure_and_readonly_abi_types. 0 passed, 1 failed, 7 filtered out. Compiler Overflow."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T04:25:02Z",
+    "failed": 4,
+    "summary": "Clean master, scripts/test -p heather-k1-cli --test objects -- a_function_without_code_is_refused_with_the_reason buffers_and_tables_that_are_chosen_when_the_program_runs lanes_give_what_c_gives_one_by_one the_heap_runs_in_c. 0 passed, 4 failed, 19 filtered out. Compiler Overflow."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T04:31:27Z",
+    "failed": 4,
+    "summary": "Clean master, scripts/test -p heather-k1-cli --test executables_with_resources. 2 passed, 4 failed. Compiler Overflow."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T04:40:17Z",
+    "failed": 1,
+    "summary": "Clean master, scripts/test -p heather-k1-cli --test race -- programs_in_bench_give_the_answers_of_c. 0 passed, 1 failed, 2 filtered out. All ten builds failed, seven with compiler Overflow and three with rejected compiler proofs."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T04:48:08Z",
+    "failed": 9,
+    "summary": "Clean master, scripts/test -p heather-k1-cli --test executables_with_memory. 2 passed, 9 failed. Compiler Overflow."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T04:51:01Z",
+    "failed": 2,
+    "summary": "Clean master, scripts/test -p heather-k1-cli --test executables_with_files. 1 passed, 2 failed. Compiler Overflow."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T04:52:19Z",
+    "failed": 2,
+    "summary": "Clean master, scripts/test -p heather-k1-cli --test lexer. 1 passed, 2 failed. Compiler Overflow."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T04:53:11Z",
+    "failed": 1,
+    "summary": "Clean master, scripts/test -p heather-k1-cli --test cross_arch. 0 passed, 1 failed. Compiler Overflow."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T04:53:29Z",
+    "failed": 1,
+    "summary": "Clean master, scripts/test -p heather-k1-cli --test unread_syntax. 2 passed, 1 failed. The expected register simp diagnostic omits resource_primitive from the list of supported registrations."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T04:53:55Z",
+    "failed": 1,
+    "summary": "Clean master, scripts/test -p heather-k1-cli --test elf_corpus. 2 passed, 1 failed. Compiler Overflow."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T04:55:07Z",
+    "failed": 2,
+    "summary": "Clean master, scripts/test -p heather-k1-cli --test blocks. 1 passed, 2 failed. Compiler Overflow."
   }
 ]
