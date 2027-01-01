@@ -101,6 +101,39 @@ differ, so the wrong symbol fails immediately. The other three
 builds use one section symbol. The relocation field check catches
 the substitution there.
 
+## Follow the decision to return
+
+```sh
+python3 examples/c/finish_links.py target/uv-owner --out target/uv-finish --controls
+```
+
+Each `linked.hthr` checks `decision` and `exit` on each side.
+The [site proof](resolve.hthr) binds each direct call to the named
+import, checks the return boundary and resolves the argument. A
+[single call rule](../tactic/unary.hthr) handles both the retained
+pointer and the fresh PC-relative address. Signal needs `&cond`.
+Both unlock paths need `&mutex`. Only after unlock has returned can
+the [epilogue](unlock.hthr) use the saved stack words.
+
+| Pool build | Signal call | Unlock without signal | Unlock after signal | How the two paths end |
+| --- | ---: | ---: | ---: | --- |
+| Linux GCC | 183 | 157 | 191 | Separate unlock calls and epilogues. Both clear EAX between pops. |
+| Linux Clang | 156 | 168 | 168 | Fall through to a fresh address calculation. An ADD discards a padding push. |
+| Windows GCC | 215 | 186 | 186 | Jump backwards to the shared unlock. Restore the saved registers after freeing the home area. |
+| Windows Clang | 187 | 199 | 199 | Fall through to the shared unlock. The error path has its own epilogue. |
+
+The byte offsets above identify the CALL instructions. In the 16
+linked functions, 180 instruction positions participate in the
+success tails. Twenty of those positions also serve the Windows
+GCC rejection path. That gives 612 + 180 − 20 = **772 distinct
+positions** out of 788. All 16 other positions decode as padding
+NOPs. These are positions in proved paths, not execution counts.
+
+All eight pairs passed arena replay. The 260 altered claims include
+changing the register in a pop, substituting a different import and
+changing just the pointer argument of the signal while leaving the
+destination and decoded bytes alone. The last one fails at `c_unary`.
+
 ## What a caller can rely on
 
 [`Client::execute`](result.hthr) gives an exit view of the machine
