@@ -81,6 +81,12 @@ def pattern(clause):
                      guard(predicate(read("completion"), "Throw"), unwrap("completion")),
                      guard(predicate(inner, "Throw"), unwrap("innerResult")),
                      guard(has_type(value, negative=True), error), unwrap("completion"))
+    if clause == schema.TO_LIST:
+        empty = node("ListExpression", form=node("EmptyList", isNewUsed=True, typeDesc=None))
+        body = steps(let("next", op("? IteratorStepValue", rec)),
+                     guard(pair(read("next"), end), steps(returns(read("values")))),
+                     node("AppendStep", elem=read("next"), ref=variable("values")))
+        return steps(let("values", empty), node("RepeatStep", cond=node("NoCondition"), body=body))
     require(clause == schema.CLOSE_ALL, "unexpected iterator clause")
     call = op("Completion", op("IteratorClose", read("iter"), read("completion")))
     loop = node("ForEachStep", ty=None, variable=variable("iter"), expr=read("iters"),
@@ -213,6 +219,21 @@ def equation(clause, x):
                 Ok(_) => vm.ops.error(TypeError),
             },
         }
+    {
+        Refl()
+    }"""
+    if clause == schema.TO_LIST:
+        return """    theorem esmeta_collect_start<S>(vm: Calls<S>, h: Host):
+        to_list(vm, h).initial = []
+    {
+        Refl()
+    }
+
+    theorem esmeta_collect_step<S>(vm: Calls<S>, h: Host, xs: List<Value>):
+        to_list(vm, h).poll(xs) = step_value(vm, h).bind(λ item => match item {
+            None => Eval::pure(CompleteList(xs)),
+            Some(v) => Eval::pure(ExtendList(xs ++ [v])),
+        })
     {
         Refl()
     }"""

@@ -1,0 +1,100 @@
+// A trace describes exactly the successful yields. Termination or
+// failure is a separate final step. The intermediate states are
+// arbitrary, so the same rules apply to effectful and pure iterators.
+import self::iterator_collect;
+
+namespace Iteration {
+    fn Yields<S>(read: Eval<Session<S>, Option<Value>>, xs: List<Value>) → Session<S> → Session<S> → Sort {
+        match xs {
+            [] => λ s t => s = t,
+            [v, .._] with (rest) => λ s t =>
+                ∃ u: Session<S>, read.run(s) = (Ok(Some(v)), u) ∧ rest(u, t),
+        }
+    }
+
+    fn Use<S> → Sort { Result<Option<Value>, Value> × Session<S> }
+
+    fn extend<S>(acc: List<Value>, step: Use<S>) → Progress<S> {
+        match step.fst {
+            Err(e) => ReturnedList((Err(e), step.snd)),
+            Ok(None) => ReturnedList((Ok(acc), step.snd)),
+            Ok(Some(x)) => Waiting(acc ++ [x], step.snd),
+        }
+    }
+
+    theorem after_read<S>(read: Eval<Session<S>, Option<Value>>, acc: List<Value>, s: Session<S>):
+        transition(read.bind(λ x => match x {
+            None => Eval::pure(CompleteList(acc)),
+            Some(v) => Eval::pure(ExtendList(acc ++ [v])),
+        }).run(s)) = extend(acc, read.run(s))
+    {
+        rw(Eval::bind);
+        match read.run(s) {
+            (Err(_), _) => Refl(),
+            (Ok(None), _) => Refl(),
+            (Ok(Some(_)), _) => Refl(),
+        }
+    }
+
+    theorem poll_exact<S>(vm: Calls<S>, h: Host, acc: List<Value>, s: Session<S>):
+        to_list(vm, h).advance(Waiting(acc, s)) = extend(acc, step_value(vm, h).run(s))
+    {
+        after_read(step_value(vm, h), acc, s)
+    }
+
+    theorem yields<S>(vm: Calls<S>, h: Host, xs: List<Value>):
+        ∀ acc: List<Value>, ∀ s: Session<S>, ∀ t: Session<S>,
+        Yields(step_value(vm, h), xs, s, t)
+            → to_list(vm, h).drive(xs.len(), Waiting(acc, s)) = Waiting(acc ++ xs, t)
+    {
+        match xs {
+            [] => λ acc s t equal => {
+                have same: s = t := equal;
+                rw(same, append_nil);
+                Refl()
+            },
+            [v, ..tail] with (ih) => λ acc s t trace => {
+                let ⟨u, first, rest⟩ := trace;
+                have later := ih(acc ++ [v], u, t, rest);
+                rw(append_assoc) in later;
+                rw(List::len, Collector::drive, poll_exact, first);
+                later
+            },
+        }
+    }
+
+    theorem prefix<S>(
+        vm: Calls<S>, h: Host, xs: List<Value>, s, t: Session<S>,
+        trace: Yields(step_value(vm, h), xs, s, t),
+    ): to_list(vm, h).run(xs.len(), s) = Waiting(xs, t) {
+        yields(vm, h, xs, [], s, t, trace)
+    }
+
+    theorem one_more<S>(
+        vm: Calls<S>, h: Host, xs: List<Value>, s, t: Session<S>,
+        trace: Yields(step_value(vm, h), xs, s, t),
+    ): to_list(vm, h).run(xs.len() + 1, s) = extend(xs, step_value(vm, h).run(t)) {
+        let m := to_list(vm, h);
+        have divide: m.run(xs.len() + 1, s) = m.drive(1, m.run(xs.len(), s)) :=
+            m.split(xs.len(), 1, Waiting(m.initial, s));
+        rw(divide, prefix(vm, h, xs, s, t, trace));
+        poll_exact(vm, h, xs, t)
+    }
+
+    theorem snoc<S>(read: Eval<Session<S>, Option<Value>>, xs: List<Value>, v: Value):
+        ∀ s: Session<S>, ∀ t: Session<S>, ∀ u: Session<S>,
+        Yields(read, xs, s, t) → read.run(t) = (Ok(Some(v)), u) → Yields(read, xs ++ [v], s, u)
+    {
+        match xs {
+            [] => λ s t u given one => {
+                have equal: s = t := given;
+                rw(equal);
+                ⟨u, one, Refl()⟩
+            },
+            [x, ..rest] with (ih) => λ s t u given one => {
+                let ⟨r, first, later⟩ := given;
+                ⟨r, first, ih(r, t, u, later, one)⟩
+            },
+        }
+    }
+}

@@ -1,0 +1,57 @@
+// IteratorToList on an infinite stream never produces a partial
+// result. Divergence has a constructive characterization. There is a
+// prefix of successful polls of each length, including its effects.
+import self::iterator_program;
+
+namespace Iteration {
+    fn Endless<S>(read: Eval<Session<S>, Option<Value>>, s: Session<S>) → Sort {
+        ∀ n: ℕ, ∃ xs: List<Value>, ∃ t: Session<S>, xs.len() = n ∧ Yields(read, xs, s, t)
+    }
+
+    theorem waiting_trace<S>(
+        read: Eval<Session<S>, Option<Value>>, n: ℕ, s: Session<S>, p: Progress<S>,
+        trace: Trace(read, n, s, p),
+        pending: ∀ out: Answer<S>, p = ReturnedList(out) → Empty,
+    ): ∃ xs: List<Value>, ∃ t: Session<S>, xs.len() = n ∧ Yields(read, xs, s, t) {
+        match p {
+            Waiting(xs, t) => ⟨xs, t, trace⟩,
+            ReturnedList(out) => false_elim(pending(out, Refl())),
+        }
+    }
+
+    theorem diverges_iff<S>(vm: Calls<S>, h: Host, s: Session<S>):
+        Program::Diverges(Events::none(), to_list(vm, h).program(s)) ↔ Endless(step_value(vm, h), s)
+    {
+        let m := to_list(vm, h);
+        ⟨λ d n => waiting_trace(step_value(vm, h), n, s, m.run(n, s), explain(vm, h, n, s),
+            λ out eq => d(out, Converges::mk(n, m.result(s, out, n).mpr(eq)))),
+            λ values out c => {
+                let ⟨xs, t, count, trace⟩ := values(c.n);
+                have pending := replay(vm, h, c.n, s, Waiting(xs, t), ⟨count, trace⟩);
+                have done := m.result(s, out, c.n).mp(c.h);
+                have clash: Waiting(xs, t).answer() = Some(out) := { rw(pending.symm, done); Refl() };
+                Option::none_ne_some(clash)
+            }⟩
+    }
+
+    theorem endless_of_invariant<S>(
+        read: Eval<Session<S>, Option<Value>>, P: Session<S> → Sort,
+        step: ∀ s: Session<S>, P(s) → ∃ v: Value, ∃ t: Session<S>, read.run(s) = (Ok(Some(v)), t) ∧ P(t),
+        s: Session<S>,
+        start: P(s),
+    ): Endless(read, s) {
+        have grow: ∀ n: ℕ, ∀ t: Session<S>, P(t)
+            → ∃ xs: List<Value>, ∃ u: Session<S>, xs.len() = n ∧ Yields(read, xs, t, u) := λ n => {
+                match n {
+                    0 => λ t _ => ⟨[], t, Refl(), Refl()⟩,
+                    Succ(i) with (ih) => λ t prior => {
+                        let ⟨v, r, got, ok⟩ := step(t, prior);
+                        let ⟨xs, u, count, trace⟩ := ih(r, ok);
+                        have longer: [v, ..xs].len() = Succ(i) := { rw(List::len, count); Refl() };
+                        ⟨[v, ..xs], u, longer, r, got, trace⟩
+                    },
+                }
+            };
+        λ n => grow(n, s, start)
+    }
+}

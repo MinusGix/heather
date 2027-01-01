@@ -9,6 +9,7 @@ STEP = "sec-iteratorstep"
 STEP_VALUE = "sec-iteratorstepvalue"
 CLOSE = "sec-iteratorclose"
 CLOSE_ALL = "sec-iteratorcloseall"
+TO_LIST = "sec-iteratortolist"
 HEADERS = {
     COMPLETION: "Completion ( _completionRecord_: a Completion Record, ): a Completion Record",
     DIRECT: ("GetIteratorDirect ( _obj_: an Object, ): either a normal completion containing an Iterator "
@@ -30,4 +31,6 @@ HEADERS = {
             "a Completion Record"),
     CLOSE_ALL: ("IteratorCloseAll ( _iters_: a List of Iterator Records, _completion_: a Completion "
                 "Record, ): a Completion Record"),
+    TO_LIST: ("IteratorToList ( _iteratorRecord_: an Iterator Record, ): either a normal completion "
+              "containing a List of ECMAScript language values or a throw completion"),
 }

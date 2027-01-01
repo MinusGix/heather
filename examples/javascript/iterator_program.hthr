@@ -1,0 +1,94 @@
+// Connect the coinductive program to the standard library's trace
+// semantics. The internal clock disappears from the public rules.
+import self::iterator_state;
+
+namespace Iteration {
+    fn Collector::program<S>(m: Collector<S>, s: Session<S>) → Program<Answer<S>>(Events::none()) {
+        CoTree::program(Events::none(), m.tree(Waiting(m.initial, s)))
+    }
+
+    theorem returned_trace<A>(t: ITree<A>(Events::none()), a: A):
+        t.returned() = Some(a) → IsTrace(Events::none(), t, TRet(a))
+    {
+        match t {
+            Ret(v) => λ eq => {
+                have same: v = a := Option::some_inj(eq);
+                rw(same);
+                TraceReturned(Refl())
+            },
+            Tau(_) with (ih) => ih,
+            Vis(c, _) => false_elim(c),
+            Cut => λ eq => false_elim(Option::none_ne_some(eq)),
+        }
+    }
+
+    theorem Progress::returned<S>(p: Progress<S>, out: Answer<S>): p.answer() = Some(out) → p = ReturnedList(out) {
+        match p {
+            Waiting(_, _) => λ eq => false_elim(Option::none_ne_some(eq)),
+            ReturnedList(a) => λ eq => {
+                have same: a = out := Option::some_inj(eq);
+                rw(same);
+                Refl()
+            },
+        }
+    }
+
+    theorem Collector::result<S>(m: Collector<S>, s: Session<S>, out: Answer<S>, n: ℕ):
+        IsTrace(Events::none(), m.program(s).at(n), TRet(out)) ↔ m.run(n, s) = ReturnedList(out)
+    {
+        let obs := CoTree::approx(Events::none(), n, m.tree(Waiting(m.initial, s)));
+        have law: obs.returned() = m.run(n, s).answer() := m.agreement(n, m.initial, s);
+        ⟨λ yes => Progress::returned(m.run(n, s), out, law.symm.trans(ITree::returned_of_trace(obs, out, yes))),
+            λ eq => { rw(eq) in law; returned_trace(obs, out, law) }⟩
+    }
+
+    // The prefix on the exceptional path is an existential witness.
+    // Only the exception and final store are returned to the caller.
+    fn Ends<S>(read: Eval<Session<S>, Option<Value>>, s: Session<S>, out: Answer<S>) → Sort {
+        match out {
+            (Ok(xs), t) => ∃ u: Session<S>, Yields(read, xs, s, u) ∧ read.run(u) = (Ok(None), t),
+            (Err(e), t) => ∃ xs: List<Value>, ∃ u: Session<S>, Yields(read, xs, s, u) ∧ read.run(u) = (Err(e), t),
+        }
+    }
+
+    theorem erase_count<S>(
+        read: Eval<Session<S>, Option<Value>>, n: ℕ, s: Session<S>, out: Answer<S>,
+        trace: Trace(read, n, s, ReturnedList(out)),
+    ): Ends(read, s, out) {
+        match out {
+            (Ok(_), _) => { let ⟨_, end⟩ := trace; end },
+            (Err(_), _) => { let ⟨xs, _, end⟩ := trace; ⟨xs, end⟩ },
+        }
+    }
+
+    theorem count_reads<S>(
+        read: Eval<Session<S>, Option<Value>>, s: Session<S>, out: Answer<S>,
+        end: Ends(read, s, out),
+    ): ∃ n: ℕ, Trace(read, n, s, ReturnedList(out)) {
+        match out {
+            (Ok(xs), _) => ⟨Succ(xs.len()), by omega, end⟩,
+            (Err(_), _) => {
+                let ⟨xs, last⟩ := end;
+                ⟨Succ(xs.len()), xs, by omega, last⟩
+            },
+        }
+    }
+
+    theorem produces_iff<S>(vm: Calls<S>, h: Host, s: Session<S>, out: Answer<S>):
+        Program::Produces(Events::none(), to_list(vm, h).program(s), TRet(out)) ↔ Ends(step_value(vm, h), s, out)
+    {
+        let m := to_list(vm, h);
+        let read := step_value(vm, h);
+        ⟨
+            λ c => {
+                have eq := m.result(s, out, c.n).mp(c.h);
+                erase_count(read, c.n, s, out, trace_iff(vm, h, c.n, s, ReturnedList(out)).mp(eq))
+            },
+            λ end => {
+                let ⟨n, trace⟩ := count_reads(read, s, out, end);
+                have eq := replay(vm, h, n, s, ReturnedList(out), trace);
+                Converges::mk(n, m.result(s, out, n).mpr(eq))
+            },
+        ⟩
+    }
+}

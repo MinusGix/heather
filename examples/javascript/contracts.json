@@ -113,6 +113,7 @@
     "sec-iteratorstepvalue": 7161,
     "sec-iteratorclose": 7182,
     "sec-iteratorcloseall": 7208,
+    "sec-iteratortolist": 7323,
     "sec-static-semantics-boundnames": 7361,
     "sec-static-semantics-declarationpart": 7612,
     "sec-static-semantics-isconstantdeclaration": 7642,

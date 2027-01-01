@@ -1,0 +1,91 @@
+// Each tick of IteratorToList polls for one more result. A pending
+// computation contains the complete continuation. A completed one
+// never performs another read, even if given more steps.
+import self::iterators;
+import std::codata::itree::core::{ Events };
+import std::codata::coitree::core::{ Obs, CoTree };
+
+namespace Iteration {
+    fn Answer<S> → Sort { Result<List<Value>, Value> × Session<S> }
+
+    inductive Progress<S> {
+        Waiting(values: List<Value>, current: Session<S>),
+        ReturnedList(answer: Answer<S>),
+    }
+
+    fn transition<S>(out: Result<Move, Value> × Session<S>) → Progress<S> {
+        match out.fst {
+            Err(e) => ReturnedList((Err(e), out.snd)),
+            Ok(CompleteList(xs)) => ReturnedList((Ok(xs), out.snd)),
+            Ok(ExtendList(xs)) => Waiting(xs, out.snd),
+        }
+    }
+
+    fn Collector::advance<S>(machine: Collector<S>, p: Progress<S>) → Progress<S> {
+        match p {
+            Waiting(xs, s) => transition(machine.poll(xs).run(s)),
+            ReturnedList(out) => ReturnedList(out),
+        }
+    }
+
+    fn Collector::drive<S>(machine: Collector<S>, n: ℕ) → Progress<S> → Progress<S> {
+        match n {
+            0 => λ p => p,
+            Succ(_) with (rest) => λ p => rest(machine.advance(p)),
+        }
+    }
+
+    fn Collector::run<S>(machine: Collector<S>, n: ℕ, s: Session<S>) → Progress<S> {
+        machine.drive(n, Waiting(machine.initial, s))
+    }
+
+    theorem Collector::stable<S>(m: Collector<S>, n: ℕ, out: Answer<S>):
+        m.drive(n, ReturnedList(out)) = ReturnedList(out)
+    {
+        match n {
+            0 => Refl(),
+            Succ(_) with (ih) => ih,
+        }
+    }
+
+    theorem Collector::split<S>(m: Collector<S>, n, k: ℕ): ∀ p: Progress<S>,
+        m.drive(n + k, p) = m.drive(k, m.drive(n, p))
+    {
+        match n {
+            0 => λ p => { rw(add_left_zero); Refl() },
+            Succ(i) with (ih) => λ p => {
+                have count: Succ(i) + k = Succ(i + k) := by omega;
+                rw(count);
+                ih(m.advance(p))
+            },
+        }
+    }
+
+    theorem Collector::after<S>(m: Collector<S>, n: ℕ, s: Session<S>): m.run(Succ(n), s) = m.advance(m.run(n, s)) {
+        have count: Succ(n) = n + 1 := by omega;
+        rw(count);
+        m.split(n, 1, Waiting(m.initial, s))
+    }
+
+    theorem Collector::finished<S>(
+        m: Collector<S>, n, k: ℕ, s: Session<S>, out: Answer<S>,
+        done: m.run(n, s) = ReturnedList(out),
+    ): m.run(n + k, s) = ReturnedList(out) {
+        have split: m.run(n + k, s) = m.drive(k, m.run(n, s)) := m.split(n, k, Waiting(m.initial, s));
+        rw(split, done, Collector::stable);
+        Refl()
+    }
+
+    // The same transition also defines the observation of an
+    // unbounded computation. User code runs in the supplied Calls.
+    fn Collector::inspect<S>(m: Collector<S>, p: Progress<S>) → Obs<Progress<S>, Answer<S>>(Events::none()) {
+        match m.advance(p) {
+            Waiting(xs, s) => OTau(Waiting(xs, s)),
+            ReturnedList(out) => ORet(out),
+        }
+    }
+
+    fn Collector::tree<S>(m: Collector<S>, p: Progress<S>) → CoTree<Answer<S>>(Events::none()) {
+        CoTree::unfold(Events::none(), m.inspect, p)
+    }
+}

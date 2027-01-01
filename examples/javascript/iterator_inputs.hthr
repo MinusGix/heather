@@ -32,4 +32,16 @@ namespace Iteration {
     // For IteratorClose, A can carry any non-throw completion,
     // including a return, break or continue and its target.
     fn resume<S, A>(c: Result<A, Value>) → Eval<S, A> { Eval::mk(λ s => (c, s)) }
+
+    // A Repeat denotes one action at each observation. Completing
+    // the list consumes a step of its own, even for the empty list.
+    inductive Move {
+        ExtendList(values: List<Value>),
+        CompleteList(values: List<Value>),
+    }
+
+    struct Collector<S> {
+        initial: List<Value>,
+        poll: List<Value> → Eval<Session<S>, Move>,
+    }
 }

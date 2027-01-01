@@ -690,6 +690,7 @@ def audit(algorithm, calls, arities):
             iterator_schema.STEP: [Call("IteratorNext", 1, "?"), capture, Call("IteratorComplete", 1, "")],
             iterator_schema.STEP_VALUE: [Call("IteratorStep", 1, "?"), capture, Call("IteratorValue", 1, "")],
             iterator_schema.CLOSE: [capture, Call("GetMethod", 2, ""), capture, Call("Call", 2, "")],
+            iterator_schema.TO_LIST: [Call("IteratorStepValue", 1, "?")],
             iterator_schema.CLOSE_ALL: [capture, Call("IteratorClose", 2, "")],
         }[algorithm.clause]
         require(calls.named == sites, "unexpected iterator calls, arities or completion markers")

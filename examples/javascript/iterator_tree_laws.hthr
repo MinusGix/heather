@@ -1,0 +1,37 @@
+// A finite observation of the unbounded tree agrees with driving
+// the resumable collector for the same number of iterator polls.
+import self::iterator_collect;
+import std::codata::itree::state;
+import std::codata::itree::core::{ ITree };
+
+namespace Iteration {
+    fn Progress::answer<S>(p: Progress<S>) → Option<Answer<S>> {
+        match p {
+            Waiting(_, _) => None,
+            ReturnedList(out) => Some(out),
+        }
+    }
+
+    theorem Collector::expand<S>(m: Collector<S>, p: Progress<S>, n: ℕ):
+        CoTree::approx(Events::none(), Succ(n), m.tree(p)) =
+        Obs::fold(Events::none(), m.inspect(p), λ q => CoTree::approx(Events::none(), n, m.tree(q)))
+    {
+        Refl()
+    }
+
+    theorem Collector::agreement<S>(m: Collector<S>, n: ℕ): ∀ xs: List<Value>, ∀ s: Session<S>,
+        CoTree::approx(Events::none(), n, m.tree(Waiting(xs, s))).returned() =
+        m.drive(n, Waiting(xs, s)).answer()
+    {
+        match n {
+            0 => λ _ _ => Refl(),
+            Succ(i) with (ih) => λ xs s => {
+                rw(Collector::expand, Collector::inspect, Collector::drive);
+                match m.advance(Waiting(xs, s)) {
+                    Waiting(ys, t) => ih(ys, t),
+                    ReturnedList(out) => { rw(Collector::stable); Refl() },
+                }
+            },
+        }
+    }
+}

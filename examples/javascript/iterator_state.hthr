@@ -1,0 +1,55 @@
+// A wait preserves the iterator, cached method and original Done flag.
+// Both exits set Done. Neither can replace the iterator or method.
+import self::iterator_step;
+import self::iterator_trace;
+import self::iterator_tree_laws;
+import self::coercion::{ Calls };
+
+namespace Iteration {
+    fn RecordState<S>(r: Record, p: Progress<S>) → Sort {
+        match p {
+            Waiting(_, t) => t.record = r,
+            ReturnedList(out) => out.snd.record = r.finish(),
+        }
+    }
+
+    theorem preserves_read<S>(
+        r: Record, xs: List<Value>, out: Result<Option<Value>, Value> × S,
+    ): RecordState(r, extend(xs, finish(r, out))) {
+        match out {
+            (Err(_), _) => Refl(),
+            (Ok(v), _) => match v {
+                None => Refl(),
+                Some(_) => Refl(),
+            },
+        }
+    }
+
+    theorem preserves<S>(vm: Calls<S>, h: Host, r: Record, s: S, xs: List<Value>):
+        RecordState(r, to_list(vm, h).advance(Waiting(xs, Session::mk(r, s))))
+    {
+        rw(poll_exact, step_value_exact);
+        preserves_read(r, xs, pull(vm, h, r).run(s))
+    }
+
+    theorem record_next<S>(
+        vm: Calls<S>, h: Host, r: Record, p: Progress<S>,
+        old: RecordState(r, p),
+    ): RecordState(r, to_list(vm, h).advance(p)) {
+        match p {
+            ReturnedList(_) => old,
+            Waiting(xs, Session::mk(q, s)) => {
+                have same: q = r := old;
+                rw(same);
+                preserves(vm, h, r, s, xs)
+            },
+        }
+    }
+
+    theorem record_law<S>(vm: Calls<S>, h: Host, n: ℕ, s: Session<S>): RecordState(s.record, to_list(vm, h).run(n, s)) {
+        match n {
+            0 => Refl(),
+            Succ(i) with (ih) => { rw(Collector::after); record_next(vm, h, s.record, _, ih) },
+        }
+    }
+}

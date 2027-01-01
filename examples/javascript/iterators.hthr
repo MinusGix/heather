@@ -138,3 +138,17 @@ namespace Iteration {
         }
     }
 }
+
+// ECMA-262 #sec-iteratortolist
+namespace Iteration {
+    fn to_list<S>(vm: Calls<S>, host: Host) → Collector<S> {
+        apply Collector::mk([]);
+        λ values => {
+            let next <- step_value(vm, host);
+            match next {
+                None => Eval::pure(CompleteList(values)),
+                Some(v) => Eval::pure(ExtendList(values ++ [v])),
+            }
+        }
+    }
+}

@@ -582,7 +582,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 652)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 653)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -646,8 +646,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (666, 2858))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (653, 2799, 115))
+        self.assertEqual((full["blocks"], full["steps"]), (667, 2864))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (654, 2805, 115))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1547,6 +1547,12 @@ class SourceMap(unittest.TestCase):
             ("IteratorClose", 8, "_completion_", "_innerResult_"),
             ("IteratorClose", 9, "_innerResult_", "_completion_"),
             ("IteratorClose", 10, "not an Object", "an Object"),
+            ("IteratorToList", 1, "empty", "non-empty"),
+            ("IteratorToList", 2, "Repeat,", "Repeat, while *true*,"),
+            ("IteratorToList", 3, "? IteratorStepValue", "! IteratorStepValue"),
+            ("IteratorToList", 4, "~done~", "*undefined*"),
+            ("IteratorToList", 5, "_values_", "_next_"),
+            ("IteratorToList", 6, "_next_ to _values_", "_values_ to _next_"),
             ("IteratorCloseAll", 1, "reverse", "forward"),
             ("IteratorCloseAll", 2, "_iter_, _completion_", "_completion_, _iter_"),
         ):
@@ -1558,7 +1564,8 @@ class SourceMap(unittest.TestCase):
                     check_rule(wrong, self.interfaces)
         renamed = SNAPSHOT
         for n in ("obj", "nextMethod", "iteratorRecord", "iterator", "method", "result", "iteratorResult",
-                  "value", "done", "completionRecord", "innerResult", "return", "iter", "iters", "completion"):
+                  "value", "done", "completionRecord", "innerResult", "return", "iter", "iters", "completion",
+                  "values", "next"):
             renamed = renamed.replace(f"_{n}_", f"_new{n}_")
         for rule in read_algorithms(renamed, headers=iterator_schema.HEADERS, productions={}):
             self.assertEqual(emit(rule), emit(self.named[rule.name]))
@@ -1629,6 +1636,16 @@ class SourceMap(unittest.TestCase):
         for a, b in (("Completion", "NormalCompletion"), ("IteratorValue", "IteratorComplete")):
             with self.assertRaises(ValueError):
                 audit(rule, scan(json.loads(raw.replace(a, b))), {})
+        collect = self.named["IteratorToList"]
+        body = tree.pattern(collect.clause)
+        self.assertIn("esmeta_collect_step", tree.witness(collect, body, []))
+        audit(collect, scan(body), {})
+        raw = json.dumps(body)
+        for old, new in (("AppendStep", "PrependStep"), ("NoCondition", "ExprCondition"),
+                         ("EmptyList", "ListItems"), ('"next"', '"values"'), ('"check": true', '"check": false')):
+            self.assertIn(old, raw)
+            with self.assertRaises(ValueError):
+                tree.witness(collect, json.loads(raw.replace(old, new)), [])
         closing = self.named["IteratorCloseAll"]
         body = tree.pattern(closing.clause)
         self.assertIn("esmeta_close_all", tree.witness(closing, body, []))
@@ -6317,8 +6334,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 652, "steps": 2799, "tests": 827, "assertions": 115, "calls": 1139,
-            "propagate": 444, "normal": 86, "captured": 7, "saved": 10, "refinements": 125, "from_assertions": 8, "suppressed": 4,
+            "rules": 653, "steps": 2805, "tests": 828, "assertions": 115, "calls": 1140,
+            "propagate": 445, "normal": 86, "captured": 7, "saved": 10, "refinements": 125, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -11822,6 +11839,8 @@ class Check(unittest.TestCase):
             ("Ok(v) => Eval::pure(Some(v))", "Ok(v) => Eval::pure(None)", "iterator_step"),
             ("Err(e) => combine(vm, prior, Err(e))", "Err(e) => resume(Err(e))", "iterator_close"),
             ("close(vm, first, inner)", "close(vm, first, prior)", "iterator_closing"),
+            ("ExtendList(values ++ [v])", "ExtendList([v, ..values])", "iterator_prefix"),
+            ("None => Eval::pure(CompleteList(values))", "None => Eval::pure(CompleteList([]))", "iterator_prefix"),
         ):
             with self.subTest(before=before):
                 self.reject_mutation(ITERATORS, before, after, law + ".hthr")

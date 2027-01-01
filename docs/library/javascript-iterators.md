@@ -53,7 +53,7 @@ the two results to the same fresh name, checks the throw test and
 follows each return. The [index](../../scripts/ecma-import/source_map.py)
 links the unwrap to its possible producers using the original nested
 step numbers. The two `!` reads include the test and return that justify
-them. Across these ten rules there are 22 calls, seven captured results
+them. Across these eleven rules there are 23 calls, seven captured results
 and ten reads with `?` or `!` on a local. The enclosing `Completion`
 and its argument count as two calls. A marker on a nested argument
 belongs to that argument alone.
@@ -190,3 +190,53 @@ passed 44 runs over the 22 `iterator-*.js` and `generator-*.js` files
 in [Test262's for-of directory](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/language/statements/for-of).
 These runs exercise the engines directly. The formal claims concern
 the bounded caller and imported operations.
+
+## Collecting a list
+
+What happens if an iterator yields `undefined`, yields `undefined` again
+and then throws `"late"`? A caller can observe both successful reads
+and any writes made just before the throw. It receives `"late"` and has
+no partial list to use. If the third read signals exhaustion, the caller
+gets `[undefined, undefined]`. Neither value ends the loop.
+
+```sh
+scripts/ecma-import/translate.py --show IteratorToList
+scripts/capped target/release/heather check examples/javascript/iterator_endless.hthr
+```
+
+The [six numbered steps](https://tc39.es/ecma262/2026/#sec-iteratortolist)
+start with an empty list. The translator emits one poll for the `Repeat`
+body. The poll propagates a throw, completes on `~done~` and appends
+one element otherwise. Each [resumable run](../../examples/javascript/iterator_collect.hthr)
+makes at most as many polls as requested. The `split` theorem permits
+a pause after any number of polls. Resuming a finished run has no effects.
+
+| Budget | Two yields followed by exhaustion | Two yields followed by a throw |
+| --- | --- | --- |
+| 0 | Waiting with `[]` | Waiting with `[]` |
+| 1 | Waiting with `[undefined]` | Waiting with `[undefined]` |
+| 2 | Waiting with `[undefined, undefined]` | Waiting with `[undefined, undefined]` |
+| 3 or more | Returns both elements | Throws `"late"` |
+
+Each row includes the store after the reads that actually ran.
+[`Yields`](../../examples/javascript/iterator_prefix.hthr) records a
+successful read per list element, threading the entire session between
+them. [`trace_iff`](../../examples/javascript/iterator_trace.hthr)
+proves that each outcome has exactly the stated form and that every
+such trace gives that outcome. [`record_law`](../../examples/javascript/iterator_state.hthr)
+keeps the saved method and iterator identity across the whole loop.
+A pause preserves the original `[[Done]]` flag. Both exits set it.
+
+The same poll defines an unbounded [interaction tree](../../examples/javascript/iterator_tree_laws.hthr).
+Two theorems remove the budget from client proofs.
+
+- [`produces_iff`](../../examples/javascript/iterator_program.hthr)
+  characterizes returns and throws by a finite prefix followed by one
+  final read. On a throw the prefix is a witness in the proof.
+- [`diverges_iff`](../../examples/javascript/iterator_endless.hthr)
+  characterizes divergence by successful prefixes of every length.
+  To use `endless_of_invariant`, give a property of the initial session
+  and show that each read yields an element and preserves the property.
+
+Individual calls and getters here either return or throw. A getter that
+itself loops forever would need a model of suspended calls as well.

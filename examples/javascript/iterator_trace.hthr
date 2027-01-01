@@ -1,0 +1,106 @@
+// The returned value, exception and suspended continuation each have
+// an exact witness in terms of IteratorStepValue. This includes the
+// final state after calls or getters with arbitrary side effects.
+import self::iterator_prefix;
+
+namespace Iteration {
+    fn Trace<S>(read: Eval<Session<S>, Option<Value>>, n: ℕ, s: Session<S>, p: Progress<S>) → Sort {
+        match p {
+            Waiting(xs, t) => xs.len() = n ∧ Yields(read, xs, s, t),
+            ReturnedList((Ok(xs), t)) =>
+                xs.len() < n ∧ ∃ u: Session<S>, Yields(read, xs, s, u) ∧ read.run(u) = (Ok(None), t),
+            ReturnedList((Err(e), t)) =>
+                ∃ xs: List<Value>, xs.len() < n ∧ ∃ u: Session<S>, Yields(read, xs, s, u) ∧ read.run(u) = (Err(e), t),
+        }
+    }
+
+    theorem extend_trace<S>(
+        read: Eval<Session<S>, Option<Value>>, n: ℕ, s, t: Session<S>, xs: List<Value>, out: Use<S>,
+        count: xs.len() = n,
+        trace: Yields(read, xs, s, t),
+        one: read.run(t) = out,
+    ): Trace(read, Succ(n), s, extend(xs, out)) {
+        have enough: xs.len() < Succ(n) := by omega;
+        match out {
+            (Err(_), _) => ⟨xs, enough, t, trace, one⟩,
+            (Ok(None), _) => ⟨enough, t, trace, one⟩,
+            (Ok(Some(y)), u) => {
+                have size: (xs ++ [y]).len() = Succ(n) := { rw(len_append, count, List::len); by omega };
+                ⟨size, snoc(read, xs, y, s, t, u, trace, one)⟩
+            },
+        }
+    }
+
+    theorem advance_trace<S>(
+        vm: Calls<S>, h: Host, n: ℕ, s: Session<S>, p: Progress<S>,
+        old: Trace(step_value(vm, h), n, s, p),
+    ): Trace(step_value(vm, h), Succ(n), s, to_list(vm, h).advance(p)) {
+        match p {
+            Waiting(xs, t) => {
+                let ⟨count, given⟩ := old;
+                rw(poll_exact);
+                extend_trace(step_value(vm, h), n, s, t, xs, _, count, given, Refl())
+            },
+            ReturnedList((Ok(xs), t)) => {
+                let ⟨count, rest⟩ := old;
+                have enough: xs.len() < Succ(n) := by omega;
+                ⟨enough, rest⟩
+            },
+            ReturnedList((Err(e), t)) => {
+                let ⟨xs, count, rest⟩ := old;
+                have enough: xs.len() < Succ(n) := by omega;
+                ⟨xs, enough, rest⟩
+            },
+        }
+    }
+
+    theorem explain<S>(vm: Calls<S>, h: Host, n: ℕ, s: Session<S>):
+        Trace(step_value(vm, h), n, s, to_list(vm, h).run(n, s))
+    {
+        match n {
+            0 => ⟨Refl(), Refl()⟩,
+            Succ(i) with (ih) => { rw(Collector::after); advance_trace(vm, h, i, s, _, ih) },
+        }
+    }
+
+    theorem Collector::persists<S>(
+        m: Collector<S>, n, k: ℕ, s: Session<S>, out: Answer<S>,
+        le: k <= n,
+        done: m.run(k, s) = ReturnedList(out),
+    ): m.run(n, s) = ReturnedList(out) {
+        have split: n = k + (n - k) := by omega;
+        rw(split);
+        m.finished(k, n - k, s, out, done)
+    }
+
+    theorem replay<S>(
+        vm: Calls<S>, h: Host, n: ℕ, s: Session<S>, p: Progress<S>,
+        trace: Trace(step_value(vm, h), n, s, p),
+    ): to_list(vm, h).run(n, s) = p {
+        match p {
+            Waiting(xs, t) => {
+                let ⟨count, given⟩ := trace;
+                rw(count.symm);
+                prefix(vm, h, xs, s, t, given)
+            },
+            ReturnedList((Ok(xs), t)) => {
+                let ⟨count, u, given, end⟩ := trace;
+                have exact := one_more(vm, h, xs, s, u, given);
+                rw(end) in exact;
+                to_list(vm, h).persists(n, xs.len() + 1, s, (Ok(xs), t), by omega, exact)
+            },
+            ReturnedList((Err(e), t)) => {
+                let ⟨xs, count, u, given, end⟩ := trace;
+                have exact := one_more(vm, h, xs, s, u, given);
+                rw(end) in exact;
+                to_list(vm, h).persists(n, xs.len() + 1, s, (Err(e), t), by omega, exact)
+            },
+        }
+    }
+
+    theorem trace_iff<S>(vm: Calls<S>, h: Host, n: ℕ, s: Session<S>, p: Progress<S>):
+        to_list(vm, h).run(n, s) = p ↔ Trace(step_value(vm, h), n, s, p)
+    {
+        ⟨λ eq => { rw(eq.symm); explain(vm, h, n, s) }, replay(vm, h, n, s, p)⟩
+    }
+}
