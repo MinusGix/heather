@@ -1,0 +1,103 @@
+// The counter write must miss both link slots of every remaining
+// node and the two pending callback fields. There is no preservation
+// requirement for the removed request or for the shared queue.
+export import self::handler;
+export import examples::c::queue::release;
+import std::core::option;
+import std::data::list::mem;
+
+namespace C::Source::Links::Queue::Callback {
+    fn Separated(a: Handler, b: Batch, h: Store::Address, code: u32) → Sort {
+        (p: Store::Address) → (s: State) → (xs: Nodes) → After(b, h, p, s, xs)
+            → (q: Notify::Request) → Registered(a, s, b.expect(code, p), q)
+                → Disjoint(b, h, xs, q.cell(Notify::fields(a.win)), 4)
+    }
+
+    // One sufficient condition for ordinary heap requests. The more
+    // general condition above also permits distinct fields of one block.
+    struct Isolated(a: Handler, k: Context, h: Store::Address) {
+        head: (s: Store::Space) → (q: Notify::Request) → a.typed(s, q.base, q.loop, q.callback) → h.fst ≠ q.loop.fst,
+        workers: (s: Store::Space) → (q: Notify::Request) → a.typed(s, q.base, q.loop, q.callback)
+            → (job: Store::Address) → k.typed(s, job) → job.fst ≠ q.loop.fst,
+    }
+
+    theorem Isolated::separated(
+        { a: Handler }, { b: Batch }, { h: Store::Address },
+        iso: Isolated(a, b.context, h),
+        code: u32,
+    ): Separated(a, b, h, code) {
+        λ p s xs after q reg addr needed => {
+            have other: addr.fst ≠ q.loop.fst := match needed {
+                Inl(node) => match node {
+                    Inl(at_head) => { rw(at_head); iso.head(s.world.space, q, reg.types) },
+                    Inr(in_rest) => {
+                        have valid := Each::at(after.ready.extra, in_rest).valid;
+                        have diff := iso.workers(s.world.space, q, reg.types, _, valid.typed);
+                        rw(valid.member);
+                        diff
+                    },
+                },
+                Inr(job) => {
+                    have ⟨i, in_jobs, at⟩ := job;
+                    rw(at);
+                    iso.workers(s.world.space, q, reg.types, _, Each::at(after.ready.extra, in_jobs).valid.typed)
+                },
+            };
+            Store::Separate::distinct(other)
+        }
+    }
+
+    fn Honors(a: Handler, b: Batch, h: Store::Address, code: u32) → Sort {
+        (p: Store::Address) → (s: State) → (xs: Nodes) → After(b, h, p, s, xs)
+            → (q: Notify::Request) → Registered(a, s, b.expect(code, p), q)
+                → Intact(b, h, xs, s.heap, a.next(s, q).heap)
+                → Ready(h, b.pending, a.next(s, q), xs)
+                → (f: Store::Address) → q.callback = Some(f)
+                    → (out: State)
+            → a.app(a.next(s, q), Notify::deliver(q.base, b.expect(code, p).status, f), out)
+                → Ready(h, b.pending, out, xs)
+    }
+
+    theorem Handler::preserves(
+        a: Handler, b: Batch, h: Store::Address, code: u32,
+        parsed: Notify::Verified(a.source, a.win),
+        away: Separated(a, b, h, code),
+        honors: Honors(a, b, h, code),
+    ): Preserves(b, h, code, a.invoke) {
+        Preserves::mk(λ p s xs after out called => {
+            have ⟨q, reg⟩ := called.left;
+            have actual := reg.actual(parsed, called);
+            have intact := Disjoint::write(away(p, s, xs, after, q, reg), s.heap, q.active - 1);
+            have rest: Ready(h, b.pending, a.next(s, q), xs) := Intact::ready(intact, after.ready);
+            match eq: q.callback {
+                None => {
+                    have gone: out = a.next(s, q) := actual;
+                    rw(gone);
+                    rest
+                },
+                Some(f) => {
+                    honors(p, s, xs, after, q, reg, intact, rest, f, eq, out, actual)
+                },
+            }
+        })
+    }
+
+    // Discard the allocation that contains the request. A client may
+    // use a separate owning pointer to do so. This is not a license
+    // to pass an interior pointer to C free.
+    fn discard(s: State, call: Notify::Call, out: State) → Sort { out = finish(s, call.request.fst) }
+
+    theorem discarding(
+        { a: Handler }, { b: Batch }, { h: Store::Address }, code: u32,
+        app: a.app = discard,
+        d: Dedicated(b.context, h),
+    ): Honors(a, b, h, code) {
+        λ p s xs after q reg intact rest f present out action => {
+            rw(app) in action;
+            have gone: out = finish(a.next(s, q), q.base.fst) := action;
+            have id: q.base.fst = b.jobs(p).address.fst := reg.id;
+            rw(gone, id);
+            Intact::ready(intact, after.release(d))
+        }
+    }
+}

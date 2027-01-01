@@ -1,0 +1,90 @@
+// A detached queue depends on the links at its sentinel and nodes
+// and the two function pointer slots of each pending job. It owns
+// no bytes of the removed job. The lifetime map stays fixed here.
+export import self::visit;
+export import examples::c::links::lifetime;
+export import examples::c::pointer::update;
+import std::core::option;
+import std::data::list::mem;
+
+namespace C::Store::Pointers {
+    theorem Preserves::field(
+        { m, out: Heap }, { p: Address }, { n, i: ℕ }, { x: Pointer },
+        same: Preserves(m, out, p, n),
+        fits: i + 8 <= n,
+        old: Holds(m, offset(p, i), x),
+    ): Holds(out, offset(p, i), x) {
+        λ j hj => {
+            have at := same(i + j, by omega);
+            rw(-offset_add(p, i, j)) in at;
+            at.trans(old(j, hj))
+        }
+    }
+}
+
+namespace C::Source::Links::Queue::Callback {
+    fn Required(b: Batch, h: Store::Address, xs: Nodes, a: Store::Address) → Sort {
+        a ∈ [h, ..xs] ∨ ∃ p: Store::Address, p ∈ xs ∧ a = b.jobs(p).address
+    }
+
+    fn Intact(b: Batch, h: Store::Address, xs: Nodes, m, out: Store::Pointers::Heap) → Sort {
+        (a: Store::Address) → Required(b, h, xs, a) → Store::Pointers::Preserves(m, out, a, 16)
+    }
+
+    fn Disjoint(b: Batch, h: Store::Address, xs: Nodes, p: Store::Address, n: ℕ) → Sort {
+        (a: Store::Address) → Required(b, h, xs, a) → Store::Separate(a, 16, p, n)
+    }
+
+    theorem Disjoint::write(
+        { b: Batch }, { h, p: Store::Address }, { xs: Nodes }, { n: ℕ },
+        separate: Disjoint(b, h, xs, p, n),
+        m: Store::Pointers::Heap, value: BitVec(8 * n),
+    ): Intact(b, h, xs, m, Store::Pointers::scalar(m, p, n, value)) {
+        λ a need i inside => Store::Pointers::keeps(m, p, n, value, Store::offset(a, i), separate(a, need, i, inside))
+    }
+
+    theorem head_in(h: Store::Address, xs: Nodes): xs.head_or(h) ∈ [h, ..xs] {
+        match xs {
+            [] => Inl(Refl()),
+            [_, .._] => Inr(Inl(Refl())),
+        }
+    }
+
+    namespace Intact({ b: Batch }, { h: Store::Address }, { xs: Nodes }, { m, out: Store::Pointers::Heap },
+        keep: Intact(b, h, xs, m, out)) {
+        theorem edge(
+            { p, q: Store::Address },
+            left: p ∈ [h, ..xs], right: q ∈ [h, ..xs],
+            old: Edge(m, p, q),
+        ): Edge(out, p, q) {
+            Edge::mk(Store::Pointers::Preserves::field(keep(p, Inl(left)), le_of_leb(Refl()), old.next),
+                Store::Pointers::Preserves::field(keep(q, Inl(right)), le_of_leb(Refl()), old.prev))
+        }
+
+        theorem ring({ w: World }, old: Ring(w, m, h, xs)): Ring(w, out, h, xs) {
+            have inner: Interior(out, xs) := match xs generalizing (old, keep) {
+                [] => Triv,
+                [a, ..rest] => transport(old.unique.snd, old.inner,
+                    λ p q hp hq _ edge => Intact::edge(keep, Inr(hp), Inr(Inr(hq)), edge)),
+            };
+            Ring::mk(old.head, old.nodes, old.unique, Intact::edge(keep, Inl(Refl()), head_in(h, xs), old.front),
+                Intact::edge(keep, tail_node(h, xs), Inl(Refl()), old.back), inner)
+        }
+
+        theorem pending({ w: World }, old: b.pending(State::mk(w, m), xs)): b.pending(State::mk(w, out), xs) {
+            Each::transform(old, λ p inside job => {
+                have same := keep(b.jobs(p).address, Inr(⟨p, inside, Refl()⟩));
+                Contents::mk(job.valid, job.allowed, job.prefix,
+                    Store::Pointers::Preserves::field(same, le_of_leb(Refl()), job.work),
+                    Store::Pointers::Preserves::field(same, le_of_leb(Refl()), job.done))
+            })
+        }
+
+        theorem ready(
+            { w: World },
+            old: Ready(h, b.pending, State::mk(w, m), xs),
+        ): Ready(h, b.pending, State::mk(w, out), xs) {
+            Ready::mk(old.layout, Intact::ring(keep, old.queue), Intact::pending(keep, old.extra))
+        }
+    }
+}

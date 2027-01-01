@@ -1,0 +1,88 @@
+// Give the outer work dispatch a concrete source action for
+// uv_queue_work requests. Its only open call is now after_work_cb.
+// Both the event and the intermediate heap come from evaluating
+// the parsed completion, independent of the caller's pending list.
+export import self::read;
+export import examples::c::queue::intact;
+import std::core::option;
+
+namespace C::Source::Links::Queue::Callback {
+    fn Application → Sort(1) { State → Notify::Call → State → Sort }
+
+    struct Handler {
+        source: Notify::Input,
+        win: Bool,
+        address: Store::Address,
+        bytes: Store::Space → Store::Address → Store::Subobject::Range,
+        typed: Store::Space → Store::Address → Store::Address → Store::Pointer → Sort,
+        app: Application,
+    }
+
+    // The typing judgment covers the enclosing request, the active
+    // count member of the loop's union and the callback signature.
+    // Bounds, permission and every stored value are checked separately.
+    struct Registered(a: Handler, s: State, e: Event, q: Notify::Request) {
+        done: e.callee = a.address,
+        types: a.typed(s.world.space, q.base, q.loop, q.callback),
+        record: Store::Region(s.world.space, q.base, Notify::request_size(a.win), false),
+        loop: Store::Region(s.world.space, q.loop, Notify::loop_size(a.win), false),
+        data: Notify::Ready(Notify::fields(a.win), s.world.space, s.heap,
+            a.bytes(s.world.space, e.argument), e.argument, q),
+    }
+
+    namespace Handler(a: Handler) {
+        fn eval(s: State, e: Event) → Option<Notify::Exit> {
+            a.source.eval(s.world.space, s.heap, a.bytes(s.world.space, e.argument), e.argument, e.status)
+        }
+
+        fn reply(s: State, event: Option<Notify::Call>, out: State) → Sort {
+            match event {
+                None => out = s,
+                Some(call) => a.app(s, call, out),
+            }
+        }
+
+        fn invoke(s: State, e: Event, out: State) → Sort {
+            (∃ q: Notify::Request, Registered(a, s, e, q))
+                ∧ ∃ result: Notify::Exit, a.eval(s, e) = Some(result)
+                    ∧ a.reply(State::mk(s.world, result.heap), result.event, out)
+        }
+
+        fn next(s: State, q: Notify::Request) → State {
+            State::mk(s.world, q.unregister(Notify::fields(a.win), s.heap))
+        }
+    }
+
+    namespace Registered(
+        { a: Handler }, { s: State }, { e: Event }, { q: Notify::Request }, p: Registered(a, s, e, q),
+    ) {
+        theorem embedded: Store::offset(q.base, Notify::fields(a.win).embedded) = e.argument { p.data.allowed.member }
+
+        theorem id: q.base.fst = e.argument.fst { rw(-p.embedded); Refl() }
+
+        theorem eval(checked: Notify::Verified(a.source, a.win)):
+            a.eval(s, e) = Some(q.finish(Notify::fields(a.win), s.heap, e.status))
+        {
+            checked.run(e.status, p.data)
+        }
+
+        theorem finish(
+            seen: a.eval(s, e) = Some(q.finish(Notify::fields(a.win), s.heap, e.status)),
+            { out: State },
+            reply: a.reply(a.next(s, q), q.callback.map(Notify::deliver(q.base, e.status)), out),
+        ): a.invoke(s, e, out) {
+            ⟨⟨q, p⟩, q.finish(Notify::fields(a.win), s.heap, e.status), seen, reply⟩
+        }
+
+        theorem actual(
+            checked: Notify::Verified(a.source, a.win),
+            { out: State },
+            run: a.invoke(s, e, out),
+        ): a.reply(a.next(s, q), q.callback.map(Notify::deliver(q.base, e.status)), out) {
+            have ⟨r, seen, step⟩ := run.right;
+            have eq := Option::some_inj(seen.symm.trans(p.eval(checked)));
+            rw(eq) in step;
+            step
+        }
+    }
+}
