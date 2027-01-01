@@ -1,0 +1,43 @@
+// Two equally long intervals, with the complete nonempty list
+// of positions where their bytes differ. Offsets start at zero.
+export import self::changes;
+import std::word;
+import std::data::bitvec;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic;
+
+namespace C::Object::Patch {
+    theorem identical(xs: List<Byte>, at: ℕ): changes(xs, xs, at) = [] {
+        match xs generalizing (at) {
+            [] => Refl(),
+            [x, ..tail] with (ih) => {
+                have next := ih(at + 1);
+                by ground(changes, next)
+            },
+        }
+    }
+
+    struct Difference(xs, ys: List<Byte>, i: ℕ, rest: List<ℕ>) {
+        size: xs.len() = ys.len(),
+        bytes: changes(xs, ys, 0) = [i, ..rest],
+    }
+
+    namespace Difference({ xs, ys: List<Byte> }, { i: ℕ }, { rest: List<ℕ> }, h: Difference(xs, ys, i, rest)) {
+        theorem distinct: xs ≠ ys {
+            λ eq => {
+                have diff := h.bytes;
+                rw(-eq, identical) in diff;
+                by ground(diff)
+            }
+        }
+
+        theorem elsewhere(j: ℕ, no: ¬(j ∈ [i, ..rest])): xs.get(j) = ys.get(j) {
+            same(xs, ys, 0, j, h.size, {
+                have z: 0 + j = j := by omega;
+                rw(h.bytes, z);
+                no
+            })
+        }
+    }
+}

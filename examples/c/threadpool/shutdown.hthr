@@ -1,0 +1,95 @@
+// The source and the machine agree on which two services run,
+// the order, the argument objects and the return to the caller.
+// The machine proof starts on arrival at the shutdown path.
+export import self::stopping;
+export import examples::c::tactic::paired;
+import examples::c::notify::image;
+import std::core::logic;
+import std::core::bool;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Rules;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Pool {
+    struct Shutdown {
+        input: Source::Worker::Input,
+        api: Source::Links::Queue::Routines,
+        order: Source::Worker::Monitor::Order,
+        body: Reloc::Body,
+        piece: Reloc::Piece,
+        path: Work::Handover,
+        cond: Reloc::Bss,
+        mutex: Reloc::Bss,
+    }
+
+    fn signal(c: Reloc::Bss) → Work::StaticCall { Work::StaticCall::mk(b"uv_cond_signal", b"cond", c) }
+
+    fn unlock(m: Reloc::Bss) → Work::StaticCall { Work::StaticCall::mk(b"uv_mutex_unlock", b"mutex", m) }
+
+    namespace Shutdown(d: Shutdown) {
+        fn win → Bool { Notify::win(d.body.abi) }
+
+        fn first → Work::StaticCall { d.order.choose(signal(d.cond), unlock(d.mutex)) }
+
+        fn last → Work::StaticCall { d.order.choose(unlock(d.mutex), signal(d.cond)) }
+    }
+
+    struct Agreement(d: Shutdown) {
+        source: Source::Worker::Monitor::Stopping(d.input, d.win(), d.api, d.order),
+        local: d.body.r.binding = Binding::local,
+        machine: Work::Paired(d.path, d.body, d.piece, b"worker", d.first(), d.last()),
+    }
+
+    // Match at the component level. Reducing d.input.load while
+    // comparing the two ABI descriptions would run the C parser
+    // again during elaboration of every linked proof.
+    theorem join(
+        x: Source::Worker::Input, win: Bool, api: Source::Links::Queue::Routines, o: Source::Worker::Monitor::Order,
+        b: Reloc::Body, p: Reloc::Piece, h: Work::Handover, c, m: Reloc::Bss,
+        src: Source::Worker::Monitor::Stopping(x, win, api, o),
+        platform: Notify::win(b.abi) = win,
+        local: b.r.binding = Binding::local,
+        asm: Work::Paired(h, b, p, b"worker",
+            o.choose(signal(c), unlock(m)),
+            o.choose(unlock(m), signal(c))),
+    ): Agreement(Shutdown::mk(x, api, o, b, p, h, c, m)) {
+        rw(-platform) in src;
+        Agreement::mk(src, local, asm)
+    }
+
+    fn Effect → Sort(1) { Source::Worker::Action → View → View → Sort }
+
+    struct JointRun(d: Shutdown, own: Rights, bias: Linear, v, s: View, e: Effect, t: View) {
+        seen: Source::Worker::Monitor::produces(d.input.load(d.win()), d.order.path()),
+        verdict: d.order.verdict(d.input.load(d.win())),
+        services: Work::PairRun(own, bias, d.path, d.piece, d.first(), d.last(), v, s,
+            e(d.order.first()), e(d.order.last()), t),
+        returned: Work::BackTo(d.body.abi, v, t),
+    }
+
+    theorem Agreement::run(
+        { d: Shutdown },
+        a: Agreement(d),
+        { own: Rights }, { bias: Linear }, { v, s: View },
+        q: Work::PairSetup(own, bias, d.path, d.body, d.piece, d.first(), d.last(), v, s),
+        e: Effect,
+        first: (u: View) → Work::Began(own, bias, d.path, d.piece, d.first(), s, u)
+            → Eventually(own, λ w => Work::Continues(own, d.path, v, u, w) ∧ e(d.order.first(), u, w), u),
+        last: (u: View) → Work::Began(own, bias, d.path, d.piece, d.first(), s, u)
+                → (w: View) → Work::Continues(own, d.path, v, u, w)
+                    → e(d.order.first(), u, w)
+                    → (r: View) → Work::Ended(own, bias, d.path, d.last(), v, w, r)
+                        → Eventually(own, λ t => Work::BackTo(d.path.frame.abi, r, t) ∧ e(d.order.last(), r, t), r),
+    ): Eventually(own, JointRun(d, own, bias, v, s, e), s) {
+        let left := e(d.order.first());
+        let right := e(d.order.last());
+        have reached := a.machine.run(q, left := left, right := right, first, last);
+        Eventually::weaken(own := own, v := s,
+            P := Work::PairRun(own, bias, d.path, d.piece, d.first(), d.last(), v, s, left, right),
+            Q := JointRun(d, own, bias, v, s, e), reached, λ t h =>
+            JointRun::mk(a.source.observed, a.source.verdict, h, { rw(-a.machine.abi); h.back }))
+    }
+}

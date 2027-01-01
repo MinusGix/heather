@@ -1,0 +1,90 @@
+// Follow the two actions of worker shutdown in either order.
+// The edited worker still terminates along this schedule. Its
+// second call violates the lock precondition.
+export import self::checked;
+export import self::broken;
+import self::paths;
+import std::data::list::list;
+import std::core::bool;
+import std::core::logic;
+import std::core::option;
+import std::core::result;
+
+namespace C::Source::Worker::Monitor {
+    inductive Order {
+        original,
+        late,
+    }
+
+    namespace Order(o: Order) {
+        fn choose<A>(x, y: A) → A {
+            match o {
+                original => x,
+                late => y,
+            }
+        }
+
+        fn body → Code { o.choose(worker, edit_signal) }
+
+        fn first → Action { o.choose(Action::signal, Action::unlock(Mutex::pool)) }
+
+        fn last → Action { o.choose(Action::unlock(Mutex::pool), Action::signal) }
+
+        fn path → Path {
+            let h := o.choose(global, Held::neither);
+            let done := TRet(Ok(Control::Exit::normal(flags(Held::neither))));
+            start(ready(true, perform(o.first(), global, perform(o.last(), h, done))))
+        }
+
+        theorem possible: Run(o.body(), o.path()) {
+            match o {
+                original => boot(exit, finish),
+                late => by c_iterate(1),
+            }
+        }
+
+        fn verdict(x: Option<Loaded>) → Sort {
+            match o {
+                original => ordered(x),
+                late => ordered(x) → Empty,
+            }
+        }
+    }
+
+    fn produces(x: Option<Loaded>, tr: Path) → Sort {
+        match x {
+            None => Empty,
+            Some(pkg) => Run(pkg.code, tr),
+        }
+    }
+
+    struct Stopping(x: Input, win: Bool, api: Links::Queue::Routines, o: Order) {
+        parsed: x.load(win) = Some(Loaded::mk(api, o.body())),
+        helpers: Links::Queue::Verified(api),
+    }
+
+    namespace Stopping({ x: Input }, { win: Bool }, { api: Links::Queue::Routines }, { o: Order }, s: Stopping(x, win, api, o)) {
+        theorem observed: produces(x.load(win), o.path()) { rw(s.parsed); o.possible }
+
+        theorem verdict: o.verdict(x.load(win)) {
+            rw(s.parsed);
+            match o {
+                original => checked,
+                late => signal_bad(edit_signal, path_signal),
+            }
+        }
+    }
+
+    theorem switched(
+        { x: Input }, { win: Bool }, { api: Links::Queue::Routines },
+        config: x.configuration(win) = Some(()),
+        queue: x.routines() = Some(api),
+        helpers: Links::Queue::Verified(api),
+        edit: Text,
+        parsed: read(edit) = Some(edit_signal),
+    ): Stopping(x with { thread = edit }, win, api, Order::late) {
+        have ok: combine(x.configuration(win), x.routines(), read(edit)) =
+            Some(Loaded::mk(api, edit_signal)) := by rw(config, queue, parsed);
+        Stopping::mk(ok, helpers)
+    }
+}

@@ -343,6 +343,39 @@ expression parsers in `Test::block` unchanged.
 On its own `spin_source` still reached the reference limit at 2.6
 billion (327 entries, 160 s). Arena replay took 22 ms.
 
+## A direct call followed by a tail jump
+
+At `b9e5b9421` the [composition rule](../examples/c/tactic/paired.hthr)
+can be reproduced without libuv. Use the build above and a fresh
+destination.
+
+```sh
+src=examples/c/tactic/paired.hthr
+h=target/release/heather
+"$h" check --root . --cache target/k1-cache --wire-out target/pair.k1 "$src"
+target/release/examples/proof_slice "$src" target/pair.k1 target/paired \
+    C::Object::Work::PairRun::back C::Object::Work::Paired::run
+"$h" replay --arena --json --fuel 3000000000 target/paired/proof.k1
+"$h" replay --json --partial --fuel 5500000 target/paired/proof.k1
+```
+
+The arena checked all 13,337 entries in 3.36 s. At 5.5 million
+per declaration the reference kernel left 76 unfinished and 389
+dependent entries. Of the 76, 75 were in x86 modules, including
+12 in `Insn::FloatRecipes` and seven in `Insn::Vectors`. The
+other was `C::Object::Reloc::Site::step`. Use the zero-based slots
+in `target/paired/slots.tsv` to distinguish these from the
+downstream rules. A non-partial run at 270 million hit the
+8 GiB address-space limit. Increasing fuel alone is expensive.
+
+The same application has a small comparison case. Stop at each
+transfer instruction, check the intervening `Program::Leads` proofs
+and use the imported transfer rules separately. Both kernels
+replayed the two concrete paths for each of the original and
+edited workers in the Linux Clang and Windows GCC pilots. This
+measures the per-function work and leaves the cost of proving the
+general rule visible above.
+
 ## Done when
 
 Compare the conversion costs on the first unfinished goals. Determine how
