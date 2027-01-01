@@ -3958,6 +3958,25 @@
       </emu-alg>
     </emu-clause>
 
+      <emu-clause id="sec-initializeboundname" type="abstract operation">
+        <h1>
+          InitializeBoundName (
+            _name_: a String,
+            _value_: an ECMAScript language value,
+            _environment_: an Environment Record or *undefined*,
+          ): either a normal completion containing ~unused~ or an abrupt completion
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. If _environment_ is not *undefined*, then
+            1. Perform ! _environment_.InitializeBinding(_name_, _value_).
+            1. Return ~unused~.
+          1. Let _lhs_ be ? ResolveBinding(_name_).
+          1. Return ? PutValue(_lhs_, _value_).
+        </emu-alg>
+      </emu-clause>
+
         <emu-clause id="sec-declarative-environment-records-hasbinding-n" type="concrete method">
           <h1>
             HasBinding (
@@ -8038,6 +8057,78 @@
         <ul>
           <li>It is a Syntax Error if IsStringWellFormedUnicode(SV of |StringLiteral|) is *false*.</li>
         </ul>
+      </emu-clause>
+
+      <emu-clause id="sec-module-semantics-runtime-semantics-evaluation" type="sdo">
+        <h1>Runtime Semantics: Evaluation</h1>
+        <emu-grammar>Module : [empty]</emu-grammar>
+        <emu-alg>
+          1. Return *undefined*.
+        </emu-alg>
+        <emu-grammar>ModuleBody : ModuleItemList</emu-grammar>
+        <emu-alg>
+          1. Let _result_ be Completion(Evaluation of |ModuleItemList|).
+          1. If _result_ is a normal completion and _result_.[[Value]] is ~empty~, then
+            1. Return *undefined*.
+          1. Return ? _result_.
+        </emu-alg>
+        <emu-grammar>ModuleItemList : ModuleItemList ModuleItem</emu-grammar>
+        <emu-alg>
+          1. Let _sl_ be ? Evaluation of |ModuleItemList|.
+          1. Let _s_ be Completion(Evaluation of |ModuleItem|).
+          1. Return ? UpdateEmpty(_s_, _sl_).
+        </emu-alg>
+        <emu-note>
+          <p>The value of a |ModuleItemList| is the value of the last value-producing item in the |ModuleItemList|.</p>
+        </emu-note>
+        <emu-grammar>ModuleItem : ImportDeclaration</emu-grammar>
+        <emu-alg>
+          1. Return ~empty~.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-exports-runtime-semantics-evaluation" type="sdo">
+        <h1>Runtime Semantics: Evaluation</h1>
+        <emu-grammar>
+          ExportDeclaration :
+            `export` ExportFromClause FromClause WithClause? `;`
+            `export` NamedExports `;`
+        </emu-grammar>
+        <emu-alg>
+          1. Return ~empty~.
+        </emu-alg>
+        <emu-grammar>ExportDeclaration : `export` VariableStatement</emu-grammar>
+        <emu-alg>
+          1. Return ? Evaluation of |VariableStatement|.
+        </emu-alg>
+        <emu-grammar>ExportDeclaration : `export` Declaration</emu-grammar>
+        <emu-alg>
+          1. Return ? Evaluation of |Declaration|.
+        </emu-alg>
+        <emu-grammar>ExportDeclaration : `export` `default` HoistableDeclaration</emu-grammar>
+        <emu-alg>
+          1. Return ? Evaluation of |HoistableDeclaration|.
+        </emu-alg>
+        <emu-grammar>ExportDeclaration : `export` `default` ClassDeclaration</emu-grammar>
+        <emu-alg>
+          1. Let _value_ be ? BindingClassDeclarationEvaluation of |ClassDeclaration|.
+          1. Let _className_ be the sole element of the BoundNames of |ClassDeclaration|.
+          1. If _className_ is *"\*default\*"*, then
+            1. Let _env_ be the running execution context's LexicalEnvironment.
+            1. Perform ? InitializeBoundName(*"\*default\*"*, _value_, _env_).
+          1. Return ~empty~.
+        </emu-alg>
+        <emu-grammar>ExportDeclaration : `export` `default` AssignmentExpression `;`</emu-grammar>
+        <emu-alg>
+          1. If IsAnonymousFunctionDefinition(|AssignmentExpression|) is *true*, then
+            1. Let _value_ be ? NamedEvaluation of |AssignmentExpression| with argument *"default"*.
+          1. Else,
+            1. Let _rhs_ be ? Evaluation of |AssignmentExpression|.
+            1. Let _value_ be ? GetValue(_rhs_).
+          1. Let _env_ be the running execution context's LexicalEnvironment.
+          1. Perform ? InitializeBoundName(*"\*default\*"*, _value_, _env_).
+          1. Return ~empty~.
+        </emu-alg>
       </emu-clause>
 
       <emu-clause id="sec-object.create" type="built-in function">

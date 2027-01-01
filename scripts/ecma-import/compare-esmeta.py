@@ -22,6 +22,7 @@ import generator_schema
 import generator_tree
 import statement_schema
 import statement_tree
+import export_tree
 import iterator_schema
 import iterator_tree
 import arguments_method_tree
@@ -115,6 +116,7 @@ def compare(directory, roots, *, strict=False, replay=False):
     # Syntax-directed bodies can have identical source text on distinct targets.
     syntax = {f.key: Evidence(f) for f in syntax_families.FAMILIES}
     body_targets = {}
+    exports = {}
     by_steps = defaultdict(list)
     operations = {}
     entries = {}
@@ -132,6 +134,7 @@ def compare(directory, roots, *, strict=False, replay=False):
         for family in syntax.values():
             family.add(file.stem, obj)
         strict_tree.collect(body_targets, file.stem, obj["head"], obj)
+        export_tree.collect(exports, file.stem, obj)
         if roots:
             for entry in entry_names(obj["head"]):
                 require(entry not in entries, f"duplicate planner entry {entry}")
@@ -164,8 +167,9 @@ def compare(directory, roots, *, strict=False, replay=False):
     strict_schema.validate(grammar)
     asi_schema.validate(grammar)
     require(body_targets.keys() == strict_schema.TARGETS, "missing directive target in ESMeta")
+    require(exports.keys() == export_tree.HEADS.keys(), "missing export target in ESMeta")
     directives = []
-    directive_blocks = 0
+    directive_blocks = export_blocks = 0
     values = gaps = 0
     sites = Counter()
     invocations = defaultdict(list)
@@ -217,6 +221,13 @@ def compare(directory, roots, *, strict=False, replay=False):
                 parsed = body_targets[name]
                 prose = syntax_body(algorithm, name, parsed)
                 directives.append(strict_tree.witness(algorithm, name, parsed["body"], prose))
+            continue
+        if algorithm.clause == statement_schema.EXPORT:
+            export_blocks += 1
+            for alt in export_tree.GROUPS[algorithm.production]:
+                parsed = exports[alt.target]
+                prose = syntax_body(algorithm, alt.target, parsed)
+                evaluations.append(export_tree.witness(algorithm, alt, parsed["body"], prose))
             continue
         candidates = by_steps[raw(algorithm)]
         matches = (statement_tree.matches(algorithm, candidates, grammar) if algorithm.clause in statement_schema.SYNTAX
@@ -291,6 +302,11 @@ def compare(directory, roots, *, strict=False, replay=False):
                     values += 1
                     continue
                 if algorithm.clause in ACCESS_HEADERS or algorithm.name == "InitializeBinding":
+                    values += 1
+                    continue
+                if algorithm.clause == statement_schema.BOUND:
+                    require(not calls.prose, "unparsed InitializeBoundName step")
+                    statements.append(export_tree.initialize(parsed["body"]))
                     values += 1
                     continue
                 if algorithm.clause == statement_schema.UPDATE:
@@ -554,14 +570,15 @@ def compare(directory, roots, *, strict=False, replay=False):
         except (KeyError, ValueError, TypeError) as err:
             raise ValueError(f"{name}: cannot read structured algorithm: {err}") from err
 
-    syntax_blocks = len(evaluations) + len(generator_bodies) + directive_blocks + sum(f.blocks for f in syntax.values())
+    evaluation_blocks = len(evaluations) - len(exports) + export_blocks
+    syntax_blocks = evaluation_blocks + len(generator_bodies) + directive_blocks + sum(f.blocks for f in syntax.values())
     require(syntax_blocks == sum(bool(a.production) for a in algorithms)
             and len(directives) == len(body_targets)
             and syntax_blocks + values == len(algorithms),
             "expected one grammar witness per production and one step tree per operation")
     print(f"{len(algorithms)} source bodies matched. {values} operation step trees matched after normalization.")
     print(f"{values - gaps}/{values} normalized operation signatures matched. Reviewed discrepancies: {gaps}.")
-    print(f"{len(evaluations)} Evaluation targets matched their grammar productions.")
+    print(f"{len(evaluations)} Evaluation targets in {evaluation_blocks} blocks matched their grammar productions.")
     proofs = [proof for family in syntax.values() for proof in family.finish(strict)]
     print(f"{len(directives)} directive targets in {directive_blocks} blocks. "
           "Four structured arrow cases, one prose test and two ScriptIsStrict targets assuming strict code. "

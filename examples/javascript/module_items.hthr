@@ -1,0 +1,65 @@
+// Module evaluation preserves abrupt completions. A successful
+// import contributes no value, even in a suspended item list.
+import self::statement_sequence;
+import self::statement_trace;
+
+namespace Statement {
+    theorem same_sequence<S, R>: module_sequence<S, R> = sequence<S, R> { Refl() }
+
+    theorem only_import<S, R>(k: Next<S, R>, s: S): module_body(import_declaration, k, s) = empty_module(k, s) {
+        Refl()
+    }
+
+    theorem module_commit<S, R>(items: Step<S>, k: Next<S, R>, s: S):
+        let c := items(s).fst;
+        let t := items(s).snd;
+        module_body(run(items), k, s) = match c.effect {
+            Normal(None) => empty_module(k, t),
+            _ => k(c, t),
+        }
+    {
+        Refl()
+    }
+
+    theorem module_respects<S, R>(
+        rel: R → R → Sort, items: Run<S, R>,
+        ok: Respects(rel, items),
+    ): Respects(rel, module_body(items)) {
+        λ k l done s => {
+            rw(module_body);
+            apply ok(_, _, _, s);
+            λ c t => match c.effect {
+                Normal(o) => match o {
+                    None => done(Record::mk(Normal(Some(Undefined)), None), t),
+                    Some(_) => done(c, t),
+                },
+                _ => done(c, t),
+            }
+        }
+    }
+
+    theorem leading_import<S, R>(
+        rel: R → R → Sort, items: Run<S, R>, k, l: Next<S, R>, s: S,
+        ok: Respects(rel, items),
+        done: Related(rel, k, l),
+    ): rel(module_sequence(import_declaration, items, k, s), items(l, s)) {
+        apply ok(λ c u => k(c.update_empty(None), u), l, _, s);
+        λ c u => { rw(keep_empty(c)); done(c, u) }
+    }
+
+    theorem middle_import<S, R>(
+        rel: R → R → Sort, before, after: Run<S, R>, k: Next<S, R>, s: S,
+        refl: ∀ r: R, rel(r, r),
+        ok: Respects(rel, before),
+    ):
+        rel(module_sequence(module_sequence(before, import_declaration), after, k, s), module_sequence(before, after, k, s))
+    {
+        apply ok(follow(import_declaration, follow(after, k)), follow(after, k), _, s);
+        λ c t => {
+            rw(follow);
+            match c.effect {
+                _ => refl(_),
+            }
+        }
+    }
+}

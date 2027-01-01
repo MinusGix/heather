@@ -1,0 +1,90 @@
+// Passing an environment is observable. With a waiting local cell
+// the explicit branch initializes it. Resolution followed by PutValue
+// throws even when the binding is mutable and the caller is sloppy.
+import self::declaration_ready;
+
+namespace LocalRecord {
+    theorem bound_name<S, R>(
+        p: LocalRecord<S>, q: Declaration::Site<S>, ext: OutsideBindingDomain<S>, name: JSString, mode: BindingMode,
+        value: Value, done: Declaration::Pass<S, Unit, R>, k: Declaration::Exit<S, R>, s: S,
+        entry: p.load(s).entries(name) = Some(LocalBinding::mk(mode, None)),
+    ):
+        let env := p.methods(q.ops, ext);
+        Declaration::initialize_bound_name(q, name, value, Some(env), done, k, s) =
+        done((), p.save(p.load(s).initialize_binding(name, value, mode, entry), s))
+    {
+        rw(Declaration::initialize_bound_name, Declaration::insist, methods, p.store(ext, name, value, s, mode, entry));
+        Refl()
+    }
+}
+
+namespace Declaration {
+    theorem bound_resolved<S, R>(
+        q: Site<S>, name: JSString, value: Value, ref: RefRecord<S, PropertyName<S>>, done: Pass<S, Unit, R>,
+        k: Exit<S, R>, s, t: S,
+        hit: Binding::resolve(q.running(s), name, Omitted, q.code, q.global).run(s) = (Ok(ref), t),
+    ): initialize_bound_name(q, name, value, None, done, k, s) =
+        propagate(q.ops.put_value(Located(ref), value), done, k, t)
+    {
+        rw(initialize_bound_name, propagate, hit);
+        Refl()
+    }
+
+    theorem resolution_throw<S, R>(
+        q: Site<S>, name: JSString, value, e: Value, done: Pass<S, Unit, R>, k: Exit<S, R>, s, t: S,
+        failed: Binding::resolve(q.running(s), name, Omitted, q.code, q.global).run(s) = (Err(e), t),
+    ): initialize_bound_name(q, name, value, None, done, k, s) = k(Statement::Record::mk(Throwing(e), None), t) {
+        rw(initialize_bound_name, propagate, failed);
+        Refl()
+    }
+
+    theorem bound_mutable<S, R>(
+        d: Local<S>, name: JSString, old, v: Value, deletable: Bool, done: Pass<S, Unit, R>, k: Exit<S, R>, s: S,
+        ready: d.p.load(s).entries(name) = Some(LocalBinding::mk(Mutable(deletable), Some(old))),
+    ): initialize_bound_name(d.site(), name, v, None, done, k, s) = done((), d.filled(name, Mutable(deletable), v, s)) {
+        let strict := Strict::is_strict(d.code);
+        let ref: RefRecord<S, PropertyName<S>> := Binding(d.base(), name, strict);
+        have yes: d.p.load(s).has_binding(name) = true := by rw(DeclarativeEnvironment::has_binding, ready);
+        have found := d.p.selected(d.ops, d.outside, d.outer(s), name, strict, d.global, s, yes);
+        have changed := d.p.load(s).changed(name, deletable, strict, old, v, ready);
+        have put: d.p.load(s).put_here(d.p.save, d.ops, name, v, strict, s) =
+            (Ok(()), d.filled(name, Mutable(deletable), v, s)) := by rw(DeclarativeEnvironment::put_here, changed);
+        have written: d.ops.put_value(Located(ref), v).run(s) = (Ok(()), d.filled(name, Mutable(deletable), v, s)) :=
+            put;
+        rw(bound_resolved(d.site(), name, v, ref, done, k, s, s, found));
+        have eq: propagate(d.ops.put_value(Located(ref), v), done, k, s) =
+            done((), d.filled(name, Mutable(deletable), v, s)) := by rw(propagate, written);
+        eq
+    }
+
+    theorem initialize_undefined<S, R>(
+        d: Local<S>, name: JSString, v: Value, mode: BindingMode, done: Pass<S, Unit, R>, k: Exit<S, R>, s: S,
+        entry: d.Waiting(name, mode, s),
+    ):
+        initialize_bound_name(d.site(), name, v, None, done, k, s) =
+        propagate(d.ops.error(ReferenceError), done, k, s)
+    {
+        let strict := Strict::is_strict(d.code);
+        have fail: d.base().set_mutable_binding(name, v, strict).run(s) = d.ops.error<S, Unit>(ReferenceError).run(s) := {
+            have bad := d.p.load(s).waiting(name, mode, strict, v, entry).right.right;
+            have eq: d.p.load(s).put_here(d.p.save, d.ops, name, v, strict, s) = d.ops.error<S, Unit>(ReferenceError).run(s) := {
+                rw(DeclarativeEnvironment::put_here, bad);
+                Refl()
+            };
+            eq
+        };
+        rw(initialize_bound_name, propagate, d.found(name, mode, s, entry));
+        have last: propagate(d.base().set_mutable_binding(name, v, strict), done, k, s)
+            = propagate(d.ops.error(ReferenceError), done, k, s) := by rw(propagate, fail);
+        last
+    }
+
+    theorem failed_assertion<S, R>(
+        q: Site<S>, env: EnvironmentMethods<S>, name: JSString, v, e: Value, done: Pass<S, Unit, R>, k: Exit<S, R>,
+        s, t: S,
+        failed: env.initialize_binding(name, v).run(s) = (Err(e), t),
+    ): initialize_bound_name(q, name, v, Some(env), done, k, s) = None {
+        rw(initialize_bound_name, insist, failed);
+        Refl()
+    }
+}

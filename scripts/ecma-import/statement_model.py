@@ -45,22 +45,30 @@ def update(rule):
 
 def empty(rule):
     r = Reader(rule)
-    r.expect("Return ~empty~.")
+    module = rule.name == "empty_module"
+    r.expect("Return *undefined*." if module else "Return ~empty~.")
     r.finish()
+    value = "Some(Undefined)" if module else "None"
     return Plan(rule.name, f"""namespace Statement {{
-    fn {rule.name}<S, R> → Run<S, R> {{ λ k s => k(Record::mk(Normal(None), None), s) }}
+    fn {rule.name}<S, R> → Run<S, R> {{ λ k s => k(Record::mk(Normal({value}), None), s) }}
 }}""")
 
 
 def sequence(rule):
     r = Reader(rule)
-    left = r.bind("? Evaluation of |StatementList|")
+    module = rule.clause == schema.MODULE
+    prefix, item = ("ModuleItemList", "ModuleItem") if module else ("StatementList", "StatementListItem")
+    left = r.bind(f"? Evaluation of |{prefix}|")
     after = {r.index: {left: "Value|Empty"}}
-    right = r.bind("Completion(Evaluation of |StatementListItem|)")
+    right = r.bind(f"Completion(Evaluation of |{item}|)")
     after[r.index] = {right: "Completion"}
     r.expect(f"Return ? UpdateEmpty({right}, {left}).")
     r.finish()
-    plan = Plan(rule.name, """namespace Statement {
+    # Both grammars select this same three-step program. The
+    # independent tree equation expands it at each production.
+    code = """namespace Statement {
+    fn module_sequence<S, R> → Run<S, R> → Run<S, R> → Run<S, R> { sequence }
+}""" if module else """namespace Statement {
     fn sequence<S, R>(prefix, item: Run<S, R>) → Run<S, R> {
         λ k s => prefix(
             λ prior t => match prior.effect {
@@ -70,7 +78,32 @@ def sequence(rule):
             s,
         )
     }
-}""", after)
+}"""
+    plan = Plan(rule.name, code, after)
+    check_links(rule, plan)
+    return plan
+
+
+def module_body(rule):
+    r = Reader(rule)
+    result = r.bind("Completion(Evaluation of |ModuleItemList|)")
+    after = {r.index: {result: "Completion"}}
+    saved = Saved(result, (r.index,))
+    r.expect(f"If {result} is a normal completion and {result}.[[Value]] is ~empty~, then")
+    r.expect("Return *undefined*.", 1)
+    r.expect(f"Return ? {result}.")
+    r.finish()
+    plan = Plan(rule.name, """namespace Statement {
+    fn module_body<S, R>(items: Run<S, R>) → Run<S, R> {
+        λ k s => items(
+            λ c t => match c.effect {
+                Normal(None) => k(Record::mk(Normal(Some(Undefined)), None), t),
+                _ => k(c, t),
+            },
+            s,
+        )
+    }
+}""", after, unwrap={r.index: saved})
     check_links(rule, plan)
     return plan
 
@@ -142,21 +175,27 @@ def block(rule, *, resources=False):
     return plan
 
 
-def read(rule):
+def read(rule, *, earlier=False):
+    if rule.clause == schema.BOUND:
+        return Plan("initialize_bound_name", *declaration_model.initialize(rule, earlier=earlier))
     if rule.key == (schema.UPDATE, ""):
         return update(rule)
     if rule.production not in schema.PRODUCTIONS.get(rule.clause, {}):
         raise ValueError("expected a statement or UpdateEmpty")
+    if rule.clause == schema.EXPORT:
+        return Plan(rule.name, *declaration_model.export(rule))
     if rule.clause == schema.REFERENCE:
         return Plan(rule.name, declaration_model.reference(rule))
     if rule.clause == schema.LEXICAL:
         return Plan(rule.name, *declaration_model.read(rule))
-    if rule.name in ("empty_block", "empty_statement"):
+    if rule.name in ("empty_block", "empty_statement", "empty_module", "import_declaration"):
         return empty(rule)
     if rule.production == schema.NONEMPTY:
         return block(rule)
-    if rule.name == "sequence":
+    if rule.name in ("sequence", "module_sequence"):
         return sequence(rule)
+    if rule.name == "module_body":
+        return module_body(rule)
     if rule.clause != schema.TRY:
         raise ValueError(f"unsupported statement {rule.production}")
     handler = " Catch" in rule.production
@@ -242,8 +281,8 @@ namespace Statement {
 }"""
 
 
-def compare(rule):
-    plan = read(rule)
+def compare(rule, *, earlier=False):
+    plan = read(rule, earlier=earlier)
     prefix, _, fn = plan.name.rpartition("::")
     candidate = (prefix + "::" if prefix else "") + "candidate_" + fn
     params = "<A>" if rule.clause == schema.UPDATE else "<S, R>"
@@ -251,9 +290,13 @@ def compare(rule):
     if rule.production == schema.NONEMPTY:
         params = "<S, A, R>"
         code = code.replace("fn enter<", "fn candidate_enter<").replace(":= enter(", ":= candidate_enter(")
+    if rule.name == "module_sequence":
+        code = code.replace("{ sequence }", "{ candidate_sequence }")
+    if rule.clause == schema.EXPORT:
+        code = code.replace("initialize_bound_name(", "candidate_initialize_bound_name(")
     if rule.clause == schema.REFERENCE:
         params = "<S>"
-    namespace = "Declaration" if rule.clause in (schema.REFERENCE, schema.LEXICAL) else "Statement"
+    namespace = "Declaration" if rule.clause in schema.DECLARATIONS else "Statement"
     return code.replace("c.update_empty(", "c.candidate_update_empty(") + f"""
 
 namespace {namespace} {{

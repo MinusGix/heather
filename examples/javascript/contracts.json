@@ -133,6 +133,7 @@
     "sec-static-semantics-toplevelvardeclarednames": 8443,
     "sec-static-semantics-toplevelvarscopeddeclarations": 8482,
     "sec-runtime-semantics-instantiatefunctionobject": 9595,
+    "sec-initializeboundname": 9699,
     "sec-declarative-environment-records-hasbinding-n": 10324,
     "sec-declarative-environment-records-createmutablebinding-n-d": 10343,
     "sec-declarative-environment-records-createimmutablebinding-n-s": 10364,
@@ -277,6 +278,8 @@
     "sec-scripts-static-semantics-early-errors": 26005,
     "sec-scriptisstrict": 26039,
     "sec-module-semantics-static-semantics-early-errors": 26301,
+    "sec-module-semantics-runtime-semantics-evaluation": 29050,
+    "sec-exports-runtime-semantics-evaluation": 29623,
     "sec-object.create": 30585,
     "sec-object.defineproperties": 30598,
     "sec-objectdefineproperties": 30607,
@@ -3117,6 +3120,12 @@
       "kind": "syntax",
       "line": 24441,
       "header": "InstantiateAsyncGeneratorFunctionObject ( _env_: an Environment Record, _privateEnv_: a PrivateEnvironment Record or *null*, ): an ECMAScript function object"
+    },
+    "BindingClassDeclarationEvaluation": {
+      "clause": "sec-runtime-semantics-bindingclassdeclarationevaluation",
+      "kind": "syntax",
+      "line": 25232,
+      "header": "BindingClassDeclarationEvaluation ( ): either a normal completion containing a function object or an abrupt completion"
     },
     "InstantiateAsyncFunctionObject": {
       "clause": "sec-runtime-semantics-instantiateasyncfunctionobject",

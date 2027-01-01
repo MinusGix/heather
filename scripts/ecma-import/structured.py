@@ -89,7 +89,7 @@ def evaluation_production(head, grammar):
     if optional:
         i = optional[0]
         parts[i:i + 1] = [parts[i][:-1]] if sub else []
-    return f"{lhs} : {' '.join(parts)}"
+    return f"{lhs} : {' '.join(parts) or '[empty]'}"
 
 
 def witness(algorithm, parsed, grammar):

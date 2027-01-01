@@ -1,0 +1,60 @@
+// A well-linked named export adds no bindings to the local scope
+// and has no evaluation effect. The export table is still observable.
+import self::module_items;
+import self::module_laws;
+import self::declaration_steps;
+
+namespace Scope {
+    theorem Entries::unchanged(a: Entries): a.followed(Entries::mk([], [])) = a {
+        match a {
+            mk(names, ds) => cong_args(Entries::mk, append_nil(names), append_nil(ds)),
+        }
+    }
+
+    theorem export_named(xs: Tree(ModuleItemList)): fold(AddModuleItem(xs, Export(ExportNamed))) = fold(xs) {
+        have keep: ∀ b: Both, b.followed(fold(Export(ExportNamed))) = b := λ b => match b {
+            mk(l, v) => cong_args(Both::mk, l.unchanged, v.unchanged),
+        };
+        keep(fold(xs))
+    }
+}
+
+namespace Statement {
+    theorem named_export<S, R>: Declaration::export_names<S, R> = import_declaration<S, R> { Refl() }
+
+    theorem before_last<S, R>(
+        rel: R → R → Sort, before, after: Run<S, R>, k: Next<S, R>, s: S,
+        refl: ∀ r: R, rel(r, r),
+        ok: Respects(rel, before),
+    ): rel(module_sequence(module_sequence(before, Declaration::export_names), after, k, s),
+        module_sequence(before, after, k, s))
+    {
+        middle_import(rel, before, after, k, s, refl, ok)
+    }
+
+    // Earlier items need not terminate. Their client need only
+    // ignore a target on a normal completion, as ExecuteModule does.
+    fn Untargeted<S, R>(k: Next<S, R>) → Sort {
+        ∀ x: Option<Value>, ∀ label: Option<JSString>, ∀ t: S,
+            k(Record::mk(Normal(x), None), t) = k(Record::mk(Normal(x), label), t)
+    }
+
+    theorem trailing<S, R>(
+        rel: R → R → Sort, items: Run<S, R>, k: Next<S, R>, s: S,
+        refl: ∀ r: R, rel(r, r),
+        ok: Respects(rel, items),
+        ends: Untargeted(k),
+    ): rel(module_body(module_sequence(items, Declaration::export_names), k, s), module_body(items, k, s)) {
+        rw(module_body);
+        apply ok(_, _, _, s);
+        λ c t => match c {
+            mk(e, label) => match e {
+                Normal(x) => match x {
+                    None => refl(_),
+                    Some(v) => { rw(ends(Some(v), label, t)); refl(_) },
+                },
+                _ => refl(_),
+            },
+        }
+    }
+}

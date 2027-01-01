@@ -48,6 +48,7 @@ import statement_schema
 import declaration_tree
 import statement_model
 import statement_tree
+import export_tree
 from source import DECLARATION_STEPS, STATEMENTS, STATEMENT_BLOCKS
 import generator_start
 import generator_model
@@ -609,7 +610,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 692)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 703)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -679,8 +680,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (706, 3066))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (693, 3007, 132))
+        self.assertEqual((full["blocks"], full["steps"]), (717, 3098))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (704, 3039, 132))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1559,6 +1560,124 @@ class SourceMap(unittest.TestCase):
             with self.subTest(changed=old), self.assertRaises(ValueError):
                 generator_tree.witness(rule, json.loads(raw.replace(old, new, 1)), [])
 
+    def test_module_items_propagate_and_publish_to_the_environment_after_evaluation(self):
+        def checked(name):
+            calls = check_rule(self.named[name], self.interfaces)
+            return [(s, data) for _, pairs in calls.values() for s, data in pairs]
+
+        self.assertEqual(source_map.saved_uses(self.named["module_body"])[3]["origins"], [(1,)])
+        self.assertEqual([(s.base, s.marker, s.captured) for s, _ in checked("module_sequence") if s.kind == "syntax"],
+                         [("|ModuleItemList|", "?", False), ("|ModuleItem|", "", True)])
+        self.assertEqual(checked("export_names"), [])
+        for label, symbol in statement_schema.FORWARD.items():
+            self.assertEqual([(s.name, s.base, s.marker) for s, _ in checked(label)], [("Evaluation", f"|{symbol}|", "?")])
+        sites = checked("export_default")
+        self.assertEqual([s.name for s, _ in sites],
+                         ["IsAnonymousFunctionDefinition", "NamedEvaluation", "Evaluation", "GetValue", "InitializeBoundName"])
+        self.assertEqual(sites[1][0].args, ('*"default"*',))
+        self.assertEqual(sites[-1][0].args, (r'*"\*default\*"*', "_value_", "_env_"))
+        self.assertEqual([a["inferred"] for a in sites[-1][1]["arguments"]], ["String", "Value", "Environment"])
+        self.assertEqual([s.name for s, _ in checked("export_class")],
+                         ["BindingClassDeclarationEvaluation", "BoundNames", "InitializeBoundName"])
+        init = checked("InitializeBoundName")
+        self.assertEqual([(s.name, s.marker) for s, _ in init],
+                         [("InitializeBinding", "!"), ("ResolveBinding", "?"), ("PutValue", "?")])
+        self.assertEqual(init[0][1]["normal_from"], [(1,)])
+        self.assertEqual(init[0][1]["receiver"]["inferred"], "Environment")
+        self.assertIn("LocalRecord::bound_name", init[0][1]["normal"])
+        for name, operation in (("InitializeBoundName", "InitializeBinding"), ("InitializeBoundName", "PutValue"),
+                                ("export_class", "BoundNames"), ("export_class", "BindingClassDeclarationEvaluation"),
+                                ("export_default", "NamedEvaluation"), ("export_default", "InitializeBoundName")):
+            changed = {**self.interfaces, operation: replace(self.interfaces[operation], result="Boolean")}
+            with self.subTest(operation=operation), self.assertRaises(ValueError):
+                check_rule(self.named[name], changed)
+
+    def test_module_source_tracks_names_branches_and_markers(self):
+        for name, step, old, new in (
+            ("empty_module", 1, "*undefined*", "~empty~"), ("module_body", 2, "normal", "abrupt"),
+            ("module_body", 2, "and", "or"), ("module_body", 4, "?", "!"),
+            ("module_sequence", 1, "?", "!"), ("module_sequence", 2, "|ModuleItem|", "|ModuleItemList|"),
+            ("module_sequence", 3, "_s_, _sl_", "_sl_, _s_"), ("import_declaration", 1, "~empty~", "~unused~"),
+            ("export_names", 1, "~empty~", "*undefined*"), ("export_class", 2, "sole", "first"),
+            ("export_class", 3, "is", "is not"), ("export_class", 5, "_env_", "*undefined*"),
+            ("export_default", 2, '"default"', '"Default"'), ("export_default", 5, "_value_", "_other_"),
+            ("export_default", 6, "LexicalEnvironment", "VariableEnvironment"),
+            ("export_default", 7, r"\*default\*", "default"), ("export_default", 7, "?", "!"),
+            ("InitializeBoundName", 1, "is not", "is"), ("InitializeBoundName", 2, "!", "?"),
+            ("InitializeBoundName", 4, "_name_", "_value_"), ("InitializeBoundName", 5, "_lhs_", "_name_"),
+        ):
+            rule = self.named[name]
+            steps = list(rule.steps)
+            self.assertIn(old, steps[step - 1])
+            steps[step - 1] = steps[step - 1].replace(old, new)
+            with self.subTest(name=name, step=step), self.assertRaises(ValueError):
+                emit(replace(rule, steps=tuple(steps)))
+        bound = self.named["InitializeBoundName"]
+        early = replace(bound, steps=bound.steps[:3] + ("1. Else,",) + tuple("  " + s for s in bound.steps[3:]))
+        self.assertEqual(statement_model.compare(bound), statement_model.compare(early, earlier=True))
+        with self.assertRaises(ValueError):
+            emit(early)
+        for name in ("module_sequence", "module_body", "export_class", "export_default"):
+            r = self.named[name]
+            renamed = replace(r, steps=tuple(re.sub(r"_([a-zA-Z]+)_", r"_new\1_", s) for s in r.steps))
+            self.assertEqual(emit(r), emit(renamed))
+            check_rule(renamed, self.interfaces)
+
+    def test_module_tree_checks_optional_and_grouped_targets(self):
+        t = tree_patterns
+        grammar = "Module :\n  ModuleBody?\n\nModuleBody :\n  ModuleItemList\n"
+
+        def header(lhs, i=0, sub=0):
+            target = t.node("Target", lhsName=lhs, idx=i, subIdx=sub)
+            return t.node("SyntaxDirectedOperationHead", target=target, methodName="Evaluation", isStatic=False,
+                          withParams=[], retTy="unknown")
+
+        empty = self.named["empty_module"]
+        obj = {"head": header("Module"), "body": t.steps(t.returns(t.node("UndefinedLiteral")))}
+        self.assertIn("tree_empty_module", statement_tree.witness(empty, obj, grammar, []))
+        with self.assertRaises(ValueError):
+            statement_tree.witness(empty, {**obj, "head": header("Module", sub=1)}, grammar, [])
+        body = self.named["module_body"]
+        obj = {"head": header("ModuleBody"), "body": statement_tree.module_body()}
+        self.assertIn("tree_module_body", statement_tree.witness(body, obj, grammar, []))
+        self.assertEqual(len(export_tree.HEADS), 8)
+        rule = self.named["export_names"]
+        targets = export_tree.GROUPS[rule.production]
+        self.assertEqual([(a.index, a.sub) for a in targets], [(0, 0), (0, 1), (1, 0)])
+        found = {}
+        for alt in targets:
+            bundle = {"head": header(alt.node, alt.index, alt.sub), "body": t.steps(t.returns(t.node("EnumLiteral", name="empty")))}
+            export_tree.collect(found, alt.target, bundle)
+            self.assertIn("tree_export_names", export_tree.witness(rule, alt, bundle["body"], []))
+            with self.assertRaises(ValueError):
+                export_tree.collect(found, alt.target, bundle)
+            with self.assertRaises(ValueError):
+                export_tree.collect({}, alt.target, {"head": header(alt.node, alt.index, False)})
+            with self.assertRaises(ValueError):
+                export_tree.collect({}, alt.target, {"head": header(alt.node, alt.index, 1 - alt.sub)})
+        self.assertEqual(len(found), 3)
+        self.assertIn("tree_initialize_given", export_tree.initialize(export_tree.initialization()))
+        for old, new in (("InitializeBinding", "SetMutableBinding"), ('"check": false', '"check": true'),
+                         ('"lhs"', '"value"'), ("ResolveBinding", "GetValue")):
+            raw = json.dumps(export_tree.initialization())
+            self.assertIn(old, raw)
+            with self.subTest(change=old), self.assertRaises(ValueError):
+                export_tree.initialize(json.loads(raw.replace(old, new, 1)))
+        for label, make, bad in (
+            ("export_default", export_tree.default, (("GetValue", "PutValue"), ('"default"', '"*default*"'),
+                                                     ("LexicalEnvironment", "VariableEnvironment"))),
+            ("export_class", export_tree.class_export, (("SoleElementExpression", "FirstElementExpression"),
+                                                       ("*default*", "default"), ("BoundNames", "StringValue"))),
+        ):
+            rule = self.named[label]
+            alt, = export_tree.GROUPS[rule.production]
+            self.assertIn("tree_" + label, export_tree.witness(rule, alt, make(), []))
+            for old, new in bad:
+                raw = json.dumps(make())
+                self.assertIn(old, raw)
+                with self.subTest(change=old), self.assertRaises(ValueError):
+                    export_tree.witness(rule, alt, json.loads(raw.replace(old, new, 1)), [])
+
     def test_sequence_propagates_prefix_captures_item_and_refuses_transposition(self):
         r = self.named["sequence"]
         checked = check_rule(r, self.interfaces)
@@ -1772,7 +1891,9 @@ class SourceMap(unittest.TestCase):
         self.assertEqual({r.name for r in rules}, {
             "UpdateEmpty", "empty_block", "block", "sequence", "empty_statement", "try_catch", "try_finally", "try_catch_finally",
             "reference_name", "reference_yield", "reference_await", "lexical_declaration", "comma_binding",
-            "bare_binding", "value_binding", "pattern_binding",
+            "bare_binding", "value_binding", "pattern_binding", "InitializeBoundName",
+            "empty_module", "module_body", "module_sequence", "import_declaration",
+            "export_names", "export_variable", "export_declaration", "export_hoistable", "export_class", "export_default",
         })
         files = {STATEMENTS, STATEMENT_BLOCKS, DECLARATION_STEPS}
         self.assertEqual({destination(r) for r in rules}, files)
@@ -7420,8 +7541,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 692, "steps": 3007, "tests": 866, "assertions": 132, "calls": 1234,
-            "propagate": 481, "normal": 93, "captured": 18, "saved": 16, "refinements": 128, "from_assertions": 11, "suppressed": 7,
+            "rules": 703, "steps": 3039, "tests": 870, "assertions": 132, "calls": 1254,
+            "propagate": 494, "normal": 94, "captured": 20, "saved": 17, "refinements": 128, "from_assertions": 11, "suppressed": 7,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -13793,6 +13914,27 @@ class Check(unittest.TestCase):
         ):
             with self.subTest(module=module, before=old):
                 self.reject_mutation(DIRECTORY / f"{module}.hthr", old, wrong, client + ".hthr")
+
+    def test_module_proofs_require_the_named_export_and_actual_initialization(self):
+        for file, old, new, law in (
+            (STATEMENTS, "Normal(None) => k(Record::mk(Normal(Some(Undefined)), None), t)",
+             "Normal(_) => k(Record::mk(Normal(Some(Undefined)), None), t)", "module_items"),
+            (STATEMENTS, "Normal(Some(Undefined)), None), t)", "Normal(Some(Undefined)), None), s)", "module_items"),
+            (STATEMENTS, "Run<S, R> { sequence }", "Run<S, R> { λ a b => sequence(b, a) }", "module_items"),
+            (DECLARATION_STEPS, "Normal(None), None), s)", "Normal(Some(Undefined)), None), s)", "module_exports"),
+            (DECLARATION_STEPS, "q.ops.put_value(Located(ref), value)", "q.ops.put_value(Immediate(value), value)",
+             "module_initialize"),
+            (DECLARATION_STEPS, "insist(base.initialize_binding(name, value), λ _ => done(()), s)",
+             "propagate(base.initialize_binding(name, value), done, exit, s)", "module_initialize"),
+            (DECLARATION_STEPS, "Names::class_name(decl) == Names::marker", "false", "module_default"),
+            (DECLARATION_STEPS, 'make(JSString::ascii("default"),', "make(Names::marker,", "module_default"),
+            (DECLARATION_STEPS, "q, Names::marker, v, Some(q.running(t).head)",
+             'q, JSString::ascii("default"), v, Some(q.running(t).head)', "module_default"),
+            (DECLARATION_STEPS, "q.ops.get_value(ref), λ read => finish(read.value)",
+             "q.ops.get_value(ref), λ read => finish(Undefined)", "module_default"),
+        ):
+            with self.subTest(change=old):
+                self.reject_mutation(file, old, new, law + ".hthr")
 
     def test_statement_list_proofs_need_both_states_and_the_original_payload(self):
         for old, wrong, law in (

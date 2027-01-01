@@ -772,8 +772,11 @@ and the async closure have no explicit disposal step before settlement.
 That leaves a discrepancy at this revision with the lifetime described
 for [Disposable](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L49977)
 and [AsyncDisposable](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L50010).
-Neither execution path tests whether `r` is exported. The loop theorem
-begins with a stack and makes no claim about module linking.
+Neither execution path tests whether `r` is exported. The
+[named export proof](javascript-design.md#does-a-named-export-change-evaluation)
+checks the local names and evaluation of the items after linking.
+The loop theorem begins with a stack. Neither theorem covers the
+choice of exit path.
 
 ### Test262 checks
 

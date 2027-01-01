@@ -24,7 +24,7 @@ DIRECT = re.compile(PREFIX + rf'(?:(?P<base>{VAR})\.)?'
                     rf'(?P<name>{VAR}|[A-Za-z][A-Za-z0-9]*(?:::[a-zA-Z]+)?|\[\[[A-Za-z]+\]\])\(')
 SYNTAX = re.compile(PREFIX + r"(?P<name>[A-Z][a-zA-Z]+) of "
                     rf"(?P<base>(?:the (?:first|second|derived) )?\|[A-Za-z][A-Za-z0-9]*\||{VAR})"
-                    rf"(?: with (?:argument (?P<arg>{VAR}(?:\.\[\[[A-Za-z]+\]\])?)|arguments (?P<first>{VAR}) and (?P<second>{VAR})))?")
+                    rf"(?: with (?:argument (?P<arg>{VAR}(?:\.\[\[[A-Za-z]+\]\])?|\*\"[A-Za-z]+\"\*)|arguments (?P<first>{VAR}) and (?P<second>{VAR})))?")
 
 
 @dataclass(frozen=True)

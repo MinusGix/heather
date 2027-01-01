@@ -393,18 +393,29 @@ def audit(algorithm, calls, arities):
     elif algorithm.clause == statement_schema.REFERENCE:
         syntax.add("StringValue")
         extra["ResolveBinding"] = ("?", 1)
+    elif algorithm.clause == statement_schema.BOUND:
+        syntax.add("InvokeMethodExpression")
+        require(calls.methods == {"!InitializeBinding": 1}, "expected asserted initialization of a reserved name")
+        extra.update({"ResolveBinding": ("?", 1), "PutValue": ("?", 2)})
+    elif algorithm.clause == statement_schema.EXPORT:
+        syntax.update({"?Evaluation", "?NamedEvaluation", "BoundNames", "?BindingClassDeclarationEvaluation"})
+        extra.update({"InitializeBoundName": ("?", 3), "IsAnonymousFunctionDefinition": ("", 1), "GetValue": ("?", 1)})
     elif algorithm.clause == statement_schema.LEXICAL:
         syntax.update({"?Evaluation", "?NamedEvaluation", "StringValue", "?BindingInitialization"})
         extra.update({"ResolveBinding": ("!", 1), "InitializeReferencedBinding": ("!", 2),
                       "IsAnonymousFunctionDefinition": ("", 1), "GetValue": ("?", 1)})
-    elif algorithm.clause in (statement_schema.BLOCK, statement_schema.EMPTY):
+    elif algorithm.clause in (statement_schema.BLOCK, statement_schema.EMPTY, statement_schema.MODULE):
         if algorithm.production == statement_schema.NONEMPTY:
             syntax.add("Evaluation")
             expected = [Call("NewDeclarativeEnvironment", 1, ""), Call("BlockDeclarationInstantiation", 2, ""),
                         Call("Completion", 1, "")]
             require(calls.other == {"Evaluation": 1} and calls.named == expected,
                     "expected a fresh environment, declaration instantiation and a captured evaluation")
-        elif algorithm.name == "sequence":
+        elif algorithm.name == "module_body":
+            syntax.add("Evaluation")
+            require(calls.other == {"Evaluation": 1} and calls.named == [Call("Completion", 1, "")],
+                    "expected captured module items")
+        elif algorithm.name in ("sequence", "module_sequence"):
             syntax.update({"Evaluation", "?Evaluation"})
             expected = [Call("Completion", 1, ""), Call("UpdateEmpty", 2, "?")]
             require(calls.other == {"?Evaluation": 1, "Evaluation": 1} and calls.named == expected,
@@ -848,7 +859,8 @@ def audit(algorithm, calls, arities):
                 "BlockDeclarationInstantiation": 7, "MakeConstructor": 2, "MakeArgGetter": 1, "MakeArgSetter": 1,
                 "CreateUnmappedArgumentsObject": 5, "CreateMappedArgumentsObject": 7,
                 "IteratorNext": 1, "IteratorStep": 1, "CreateIteratorResultObject": 2,
-                "bare_binding": 2, "value_binding": 2, "CreateNonEnumerableDataPropertyOrThrow": 1}
+                "bare_binding": 2, "value_binding": 2, "InitializeBoundName": 1,
+                "CreateNonEnumerableDataPropertyOrThrow": 1}
     if algorithm.clause in arguments_schema.INTERNAL:
         expected[algorithm.name] = {arguments_schema.OWN: 2, arguments_schema.DEFINE: 6, arguments_schema.READ: 2,
                                     arguments_schema.WRITE: 2, arguments_schema.DELETE: 2}[algorithm.clause]

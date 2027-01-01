@@ -2,6 +2,25 @@
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
 import self::declaration_inputs;
 
+// ECMA-262 #sec-initializeboundname
+namespace Declaration {
+    fn initialize_bound_name<S, R>(
+        q: Site<S>,
+        name: JSString,
+        value: Value,
+        env: Option<EnvironmentMethods<S>>,
+    ) → Child<S, Unit, R> {
+        λ done exit s => match env {
+            Some(base) => insist(base.initialize_binding(name, value), λ _ => done(()), s),
+            None => propagate(
+                Binding::resolve(q.running(s), name, Omitted, q.code, q.global),
+                λ ref => propagate(q.ops.put_value(Located(ref), value), done, exit),
+                exit, s,
+            ),
+        }
+    }
+}
+
 // ECMA-262 #sec-identifiers-runtime-semantics-evaluation
 // IdentifierReference : Identifier
 namespace Declaration {
@@ -84,5 +103,69 @@ namespace Declaration {
     ) → Step<S, R> {
         λ done exit => eval(λ target => propagate(q.ops.get_value(target),
             λ read t => bind(read.value, q.running(t), λ _ => done(Unused), exit, t), exit), exit)
+    }
+}
+
+// ECMA-262 #sec-exports-runtime-semantics-evaluation
+// ExportDeclaration : `export` ExportFromClause FromClause WithClause? `;` / `export` NamedExports `;`
+namespace Declaration {
+    fn export_names<S, R> → Statement::Run<S, R> { λ k s => k(Statement::Record::mk(Normal(None), None), s) }
+}
+
+// ECMA-262 #sec-exports-runtime-semantics-evaluation
+// ExportDeclaration : `export` VariableStatement
+namespace Declaration {
+    fn export_variable<S, R>(child: Statement::Run<S, R>) → Statement::Run<S, R> { child }
+}
+
+// ECMA-262 #sec-exports-runtime-semantics-evaluation
+// ExportDeclaration : `export` Declaration
+namespace Declaration {
+    fn export_declaration<S, R>(child: Statement::Run<S, R>) → Statement::Run<S, R> { child }
+}
+
+// ECMA-262 #sec-exports-runtime-semantics-evaluation
+// ExportDeclaration : `export` `default` HoistableDeclaration
+namespace Declaration {
+    fn export_hoistable<S, R>(child: Statement::Run<S, R>) → Statement::Run<S, R> { child }
+}
+
+// ECMA-262 #sec-exports-runtime-semantics-evaluation
+// ExportDeclaration : `export` `default` ClassDeclaration
+namespace Declaration {
+    fn export_class<S, R>(
+        q: Site<S>,
+        decl: Names::ClassDeclaration,
+        evaluate: Names::ClassDeclaration → Child<S, ℕ, R>,
+    ) → Statement::Run<S, Option<R>> {
+        λ k => evaluate(
+            decl,
+            λ obj t => {
+                let done := k(Statement::Record::mk(Normal(None), None));
+                if Names::class_name(decl) == Names::marker {
+                    initialize_bound_name(q, Names::marker, Object(obj), Some(q.running(t).head), λ _ => done, k, t)
+                } else {
+                    done(t)
+                }
+            },
+            k,
+        )
+    }
+}
+
+// ECMA-262 #sec-exports-runtime-semantics-evaluation
+// ExportDeclaration : `export` `default` AssignmentExpression `;`
+namespace Declaration {
+    fn export_default<S, R>(q: Site<S>, rhs: Initializer<S, R>) → Statement::Run<S, Option<R>> {
+        λ k => {
+            let finish := λ (v: Value) (t: S) => initialize_bound_name(
+                q, Names::marker, v, Some(q.running(t).head),
+                λ _ => k(Statement::Record::mk(Normal(None), None)), k, t,
+            );
+            match rhs {
+                AnonymousFunction(make) => make(JSString::ascii("default"), λ obj => finish(Object(obj)), k),
+                Ordinary(eval) => eval(λ ref => propagate(q.ops.get_value(ref), λ read => finish(read.value), k), k),
+            }
+        }
     }
 }

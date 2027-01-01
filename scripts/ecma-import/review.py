@@ -594,7 +594,7 @@ import references;"""]
                                     "disposable resource stack empty at exit.")
             continue
         if rule.clause in statement_schema.HEADERS:
-            parts.append(statement_model.compare(rule))
+            parts.append(statement_model.compare(rule, earlier=digest == ES2025))
             continue
         if rule.clause in generator_schema.HEADERS:
             parts.append(generator_model.compare(rule, text))

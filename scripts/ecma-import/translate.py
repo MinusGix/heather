@@ -756,7 +756,7 @@ def destination(algorithm):
     if algorithm.clause in (IS_CTOR, PROMOTE):
         return PROMOTION
     if algorithm.clause in statement_schema.HEADERS:
-        if algorithm.clause in (statement_schema.REFERENCE, statement_schema.LEXICAL):
+        if algorithm.clause in statement_schema.DECLARATIONS:
             return DECLARATION_STEPS
         return STATEMENT_BLOCKS if algorithm.production == statement_schema.NONEMPTY else STATEMENTS
     if algorithm.clause in generator_schema.HEADERS:

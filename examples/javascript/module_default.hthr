@@ -1,0 +1,85 @@
+// Default exports have a public name for NamedEvaluation and a
+// synthetic binding name. Only successful evaluation reaches that cell.
+import self::module_initialize;
+import self::declaration_effects;
+
+namespace Declaration {
+    fn public_default → JSString { JSString::ascii("default") }
+
+    fn publish<S, R>(q: Site<S>, k: Exit<S, R>) → Pass<S, Value, R> {
+        λ v t => initialize_bound_name(
+            q, Names::marker, v, Some(q.running(t).head),
+            λ _ => k(Statement::Record::mk(Normal(None), None)), k, t,
+        )
+    }
+
+    theorem default_expression<S, R>(q: Site<S>, rhs: Initializer<S, R>, k: Exit<S, R>, s: S):
+        export_default(q, rhs, k, s) = produce(q.ops, public_default, rhs, publish(q, k), k, s)
+    {
+        match rhs {
+            _ => Refl(),
+        }
+    }
+
+    theorem default_named<S, R>(
+        q: Site<S>, make: JSString → Child<S, ℕ, R>, k: Exit<S, R>, s, t: S, obj: ℕ,
+        made: Delivers(make(public_default), s, obj, t),
+    ): export_default(q, AnonymousFunction(make), k, s) = publish(q, k, Object(obj), t) {
+        rw(default_expression);
+        named(q.ops, public_default, make, s, obj, t, made, publish(q, k), k)
+    }
+
+    theorem default_read<S, R>(
+        q: Site<S>, eval: Expression<S, R>, k: Exit<S, R>, s, t, u: S, target: Target<S, PropertyName<S>>,
+        result: ReadBack<Target<S, PropertyKey>>,
+        left: Delivers(eval, s, target, t),
+        got: q.ops.get_value(target).run(t) = (Ok(result), u),
+    ): export_default(q, Ordinary(eval), k, s) = publish(q, k, result.value, u) {
+        rw(default_expression);
+        read(q.ops, public_default, eval, s, target, t, result, u, left, got, publish(q, k), k)
+    }
+
+    theorem default_throw<S, R>(
+        q: Site<S>, eval: Expression<S, R>, k: Exit<S, R>, s, t, u: S, target: Target<S, PropertyName<S>>, ex: Value,
+        left: Delivers(eval, s, target, t),
+        bad: q.ops.get_value(target).run(t) = (Err(ex), u),
+    ): export_default(q, Ordinary(eval), k, s) = k(Statement::Record::mk(Throwing(ex), None), u) {
+        rw(default_expression);
+        read_error(q.ops, public_default, eval, s, target, t, ex, u, left, bad, publish(q, k), k)
+    }
+
+    fn after_class<S, R>(q: Site<S>, d: Names::ClassDeclaration, k: Exit<S, R>) → Pass<S, ℕ, R> {
+        λ obj t => if Names::class_name(d) == Names::marker {
+            publish(q, k, Object(obj), t)
+        } else {
+            k(Statement::Record::mk(Normal(None), None), t)
+        }
+    }
+
+    theorem class_result<S, R>(
+        q: Site<S>, d: Names::ClassDeclaration, make: Names::ClassDeclaration → Child<S, ℕ, R>, k: Exit<S, R>, s, t: S,
+        obj: ℕ,
+        made: Delivers(make(d), s, obj, t),
+    ): export_class(q, d, make, k, s) = after_class(q, d, k, obj, t) {
+        made(after_class(q, d, k), k)
+    }
+
+    theorem anonymous_class<S, R>(
+        q: Site<S>, make: Names::ClassDeclaration → Child<S, ℕ, R>, k: Exit<S, R>, s, t: S, obj: ℕ,
+        made: Delivers(make(UnnamedClass), s, obj, t),
+    ): export_class(q, UnnamedClass, make, k, s) = publish(q, k, Object(obj), t) {
+        rw(class_result(q, UnnamedClass, make, k, s, t, obj, made));
+        Refl()
+    }
+
+    theorem named_class<S, R>(
+        q: Site<S>, id: Names::BindingIdentifier, make: Names::ClassDeclaration → Child<S, ℕ, R>, k: Exit<S, R>,
+        s, t: S, obj: ℕ,
+        valid: Names::spelling(id) ≠ Names::marker,
+        made: Delivers(make(NamedClass(id)), s, obj, t),
+    ): export_class(q, NamedClass(id), make, k, s) = k(Statement::Record::mk(Normal(None), None), t) {
+        have apart := Reflects::eq_false(_, JSString.eq_reflects(Names::spelling(id), Names::marker), valid);
+        rw(class_result(q, NamedClass(id), make, k, s, t, obj, made), after_class, Names::class_name, apart);
+        Refl()
+    }
+}

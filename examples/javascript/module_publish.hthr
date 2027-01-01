@@ -1,0 +1,50 @@
+// The assignment expression can run a getter. The cell is chosen
+// using the current environment *after* that read, even if a different
+// handle was current on entry. No stack is cleared here.
+import self::live_lookup;
+import self::module_default;
+
+namespace Statement::Live {
+    theorem published<S, A, R>(
+        d: Live<S, A>, k: Declaration::Exit<Running<S, A>, R>, v: Value, t: Running<S, A>, env: DeclarativeEnvironment,
+        mode: BindingMode,
+        hit: t.records(t.lexical) = Some(env),
+        pending: env.entries(Names::marker) = Some(LocalBinding::mk(mode, None)),
+    ):
+        let filled := env.initialize_binding(Names::marker, v, mode, pending);
+        Declaration::publish(d.site(), k, v, t) =
+        k(Record::mk(Normal(None), None), replace_record(t.lexical, filled, t))
+    {
+        have base: d.site().running(t).head = d.methods(t.lexical) := {
+            have same: d.here(t) = d.methods(t.lexical) := by rw(here, hit);
+            same
+        };
+        rw(Declaration::publish, base, Declaration::initialize_bound_name, Declaration::insist,
+            d.write_here(t.lexical, Names::marker, v, t, env, mode, hit, pending));
+        Refl()
+    }
+
+    theorem default_ready<S, A, R>(
+        d: Live<S, A>, rhs: Declaration::Initializer<Running<S, A>, R>, k: Declaration::Exit<Running<S, A>, R>,
+        s, t: Running<S, A>, v: Value, env: DeclarativeEnvironment, mode: BindingMode,
+        result: Declaration::Delivers(Declaration::produce(d.ops, Declaration::public_default, rhs), s, v, t),
+        hit: t.records(t.lexical) = Some(env),
+        pending: env.entries(Names::marker) = Some(LocalBinding::mk(mode, None)),
+    ):
+        let filled := env.initialize_binding(Names::marker, v, mode, pending);
+        let u := replace_record(t.lexical, filled, t);
+        let ref: RefRecord<Running<S, A>, PropertyName<Running<S, A>>> :=
+        Binding(d.methods(t.lexical), Names::marker, true);
+        Declaration::export_default(d.site(), rhs, k, s) = k(Record::mk(Normal(None), None), u)
+            ∧ d.ops.get_value(Located(ref)).run(u) =
+        (Ok(ReadBack::mk(v, Located(Binding(d.methods(t.lexical), Names::marker, true)))), u)
+            ∧ u.slots = t.slots
+            ∧ u.objects = t.objects
+    {
+        have saved := d.retained(t.lexical, Names::marker, true, v, t, env, mode, hit, pending);
+        have moved := Declaration::default_expression(d.site(), rhs, k, s).trans(
+            result(Declaration::publish(d.site(), k), k)
+        );
+        ⟨moved.trans(d.published(k, v, t, env, mode, hit, pending)), saved.right.left, Refl(), Refl()⟩
+    }
+}

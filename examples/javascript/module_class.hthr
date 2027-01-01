@@ -1,0 +1,26 @@
+// A named default class contributes two names to the static checks
+// but reserves just its own binding. The export evaluation leaves
+// the state produced by BindingClassDeclarationEvaluation untouched.
+import self::source_binding;
+import self::scope_entries;
+import self::module_default;
+
+namespace IdentifierText {
+    theorem class_binding<S, R>(
+        { text: String }, x: Name(text), q: Declaration::Site<S>,
+        make: Names::ClassDeclaration → Declaration::Child<S, ℕ, R>, k: Declaration::Exit<S, R>, s, t: S, obj: ℕ,
+        made: Declaration::Delivers(make(NamedClass(binding(x))), s, obj, t),
+    ):
+        let name := Identifiers::value(x.result, x.fits);
+        let decl := Names::ClassDeclaration::NamedClass(binding(x));
+        let exposed := Names::ExportDeclaration::DefaultClass(decl);
+        Names::export_decl(exposed) = [name, Names::marker]
+            ∧ Scope::exports(exposed).flat_map(Scope::Item::bound) = [name]
+            ∧ Declaration::export_class(q, decl, make, k, s) = k(Statement::Record::mk(Normal(None), None), t)
+    {
+        have ok := accepted(x);
+        have apart := Identifiers::fresh(x.result, ok, x.fits);
+        ⟨Identifiers::named_class(x.result, ok, x.fits), Refl(),
+            Declaration::named_class(q, binding(x), make, k, s, t, obj, apart, made)⟩
+    }
+}

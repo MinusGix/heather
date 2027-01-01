@@ -520,6 +520,10 @@ def check_site(rule, site, variables, catalog):
                 or site.name not in ("CreateMutableBinding", "InitializeBinding")):
             raise ValueError(f"unreviewed declarative method call {site.name}")
         data["normal"] = "declarative_laws.hthr / DeclarativeEnvironment::recreated"
+    elif rule.clause == statement_schema.BOUND and site.marker == "!":
+        if site.name != "InitializeBinding" or variables.get(site.base) != "Environment":
+            raise ValueError("expected the supplied environment for initialization")
+        data["normal"] = "module_initialize.hthr / LocalRecord::bound_name on a reserved cell"
     elif rule.clause == statement_schema.LEXICAL and site.marker == "!":
         if site.name not in declaration_model.NORMAL:
             raise ValueError("unreviewed declaration assertion")
@@ -1053,6 +1057,10 @@ def check_typed(rule, catalog, local_types, after=None, before=None):
             if rule.clause == NON_ENUMERABLE:
                 # WriteReader checked the assertion on this very receiver.
                 data["normal_from"] = [(1,)]
+            if rule.clause == statement_schema.BOUND and "normal" in data:
+                # This guard selects the environment. A waiting binding
+                # is a separate premise, established at instantiation.
+                data["normal_from"] = [(1,)]
             if rule.clause == statement_schema.LEXICAL and "normal" in data:
                 # The entry must still be waiting after the initializer.
                 # Lookup supplies the saved reference, not that premise.
@@ -1116,6 +1124,14 @@ def declaration_contracts(evaluation):
     return {
         "Evaluation": evaluation,
         "StringValue": Contract("syntax", "Node", (), 0, "String", False, "sec-static-semantics-stringvalue"),
+        "PutValue": Contract("operation", "", ("Reference|Value", "Value"), 2, "Unused", True, "sec-putvalue"),
+        "BoundNames": Contract("syntax", "Node", (), 0, "List<String>", False, "sec-static-semantics-boundnames"),
+        "BindingClassDeclarationEvaluation": Contract("syntax", "Node", (), 0, "Function", True,
+                                                       "sec-runtime-semantics-bindingclassdeclarationevaluation"),
+        "InitializeBoundName": Contract("operation", "", ("String", "Value", "Environment|Undefined"), 3, "Unused",
+                                        True, statement_schema.BOUND),
+        "InitializeBinding": Contract("method", "Environment", ("String", "Value"), 2, "Unused", True,
+                                       "table-abstract-methods-of-environment-records"),
         "IsAnonymousFunctionDefinition": Contract("operation", "", ("AssignmentExpression|Initializer|Expression",),
                                                    1, "Boolean", False, "sec-isanonymousfunctiondefinition"),
         "NamedEvaluation": Contract("syntax", "Node", ("Key|PrivateName",), 1, "Function", True,
@@ -1140,20 +1156,24 @@ def check_statement(rule, catalog):
     evaluation = catalog["Evaluation"]
     if evaluation != Contract("syntax", "Node", (), 0, "Reference|Value", True, "sec-evaluation"):
         raise ValueError("unexpected Evaluation signature")
-    if rule.clause in (statement_schema.REFERENCE, statement_schema.LEXICAL):
+    if rule.clause in statement_schema.DECLARATIONS:
         local = catalog
+        if rule.clause == statement_schema.EXPORT and rule.name in statement_schema.FORWARD:
+            receiver = statement_schema.FORWARD[rule.name]
+            slot = Contract("syntax", receiver, (), 0, "Empty", True, evaluation.clause)
+            local = {**catalog, "Evaluation": slot}
         if rule.name in ("lexical_declaration", "comma_binding"):
             # The pattern path delegates to BindingInitialization,
             # whose normal result is unused. A single name returns empty.
             result = "Unused|Empty"
             slot = Contract("syntax", "BindingList|LexicalBinding", (), 0, result, True, evaluation.clause)
             local = {**catalog, "Evaluation": slot}
-        checked = check_typed(rule, local, {}, plan.after)
+        checked = check_typed(rule, local, {}, plan.after, plan.before)
         expected = declaration_contracts(local["Evaluation"])
         for _, sites in checked.values():
             for site, data in sites:
                 if local[site.name] != expected.get(site.name) or data.get("receiver", {}).get("refine"):
-                    raise ValueError(f"unexpected lexical declaration contract for {site.name}")
+                    raise ValueError(f"unexpected declaration contract for {site.name}")
         return checked
     if rule.production == statement_schema.NONEMPTY:
         new = Contract("operation", "", ("Environment|Null",), 1, "DeclarativeEnvironment", False, NEW_DECLARATIVE)
@@ -1162,6 +1182,9 @@ def check_statement(rule, catalog):
             raise ValueError("unexpected block initialization signature")
         body = Contract("syntax", "StatementList", (), 0, "Completion", True, evaluation.clause)
         return check_typed(rule, {**catalog, "Evaluation": body}, {}, plan.after)
+    if rule.clause == statement_schema.MODULE:
+        slot = Contract("syntax", "ModuleItemList|ModuleItem", (), 0, "Value|Empty", True, evaluation.clause)
+        return check_typed(rule, {**catalog, "Evaluation": slot}, {}, plan.after)
     if rule.clause in (statement_schema.BLOCK, statement_schema.EMPTY):
         # ? extracts the normal value (possibly ~empty~) of the left
         # child. Completion captures the full result of the right child.

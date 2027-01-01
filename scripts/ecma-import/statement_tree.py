@@ -97,10 +97,10 @@ BLOCK = """namespace Statement {
 }"""
 
 
-def sequence():
+def sequence(prefix="StatementList", item="StatementListItem"):
     return steps(
-        let("sl", abrupt("?", evaluate("StatementList"))),
-        let("s", child("StatementListItem")),
+        let("sl", abrupt("?", evaluate(prefix))),
+        let("s", child(item)),
         returns(op("? UpdateEmpty", read("s"), read("sl"))),
     )
 
@@ -109,6 +109,26 @@ SEQUENCE = """namespace Statement {
     theorem tree_sequence<S, R>(a, b: Run<S, R>, k: Next<S, R>, s: S):
         sequence(a, b, k, s) = a(λ c t => match c.effect {
             Normal(o) => b(λ d u => k(d.update_empty(o), u), t),
+            _ => k(c, t),
+        }, s)
+    { Refl() }
+}"""
+
+
+def module_body():
+    result = read("result")
+    empty = pair(read("result", "Value"), node("EnumLiteral", name="empty"))
+    return steps(
+        let("result", child("ModuleItemList")),
+        guard(compound(predicate(result, "Normal"), "And", empty), steps(returns(node("UndefinedLiteral")))),
+        returns(abrupt("?", result)),
+    )
+
+
+MODULE = """namespace Statement {
+    theorem tree_module_body<S, R>(body: Run<S, R>, k: Next<S, R>, s: S):
+        module_body(body, k, s) = body(λ c t => match c.effect {
+            Normal(None) => k(Record::mk(Normal(Some(Undefined)), None), t),
             _ => k(c, t),
         }, s)
     { Refl() }
@@ -126,11 +146,19 @@ def witness(rule, parsed, grammar, prose):
         return declaration_tree.reference(rule, parsed["body"])
     if rule.clause == schema.LEXICAL:
         return declaration_tree.witness(rule, parsed["body"])
-    if production in ("Block : `{` `}`", "EmptyStatement : `;`"):
-        project(parsed["body"], steps(returns(node("EnumLiteral", name="empty"))))
+    if production == "ModuleBody : ModuleItemList":
+        project(parsed["body"], module_body())
+        return MODULE
+    if production == "ModuleItemList : ModuleItemList ModuleItem":
+        project(parsed["body"], sequence("ModuleItemList", "ModuleItem"))
+        return SEQUENCE.replace("sequence", "module_sequence")
+    if production in ("Block : `{` `}`", "EmptyStatement : `;`", "Module : [empty]", "ModuleItem : ImportDeclaration"):
+        module = production == "Module : [empty]"
+        project(parsed["body"], steps(returns(node("UndefinedLiteral") if module else node("EnumLiteral", name="empty"))))
+        value = "Some(Undefined)" if module else "None"
         return f"""namespace Statement {{
     theorem tree_{rule.name}<S, R>(k: Next<S, R>, s: S):
-        {rule.name}<S, R>(k, s) = k(Record::mk(Normal(None), None), s)
+        {rule.name}<S, R>(k, s) = k(Record::mk(Normal({value}), None), s)
     {{ Refl() }}
 }}"""
     if production == schema.NONEMPTY:

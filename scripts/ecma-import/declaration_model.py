@@ -1,4 +1,4 @@
-"""Runtime semantics of lexical declarations, including both RHS paths.
+"""Runtime semantics of lexical declarations, exports and binding initialization.
 
 Keep the name resolution and GetValue calls in their original order.
 The binding of the shared result must be established on both arms.
@@ -12,8 +12,8 @@ NORMAL = {"ResolveBinding": "binding_tdz.hthr / LocalRecord::pending",
           "InitializeReferencedBinding": "binding_tdz.hthr / LocalRecord::initialized"}
 
 
-def operand(r, after, depth=0):
-    target = r.bind("? Evaluation of |Initializer|", depth)
+def operand(r, after, depth=0, symbol="Initializer"):
+    target = r.bind(f"? Evaluation of |{symbol}|", depth)
     after[r.index] = {target: "Reference|Value"}
     return r.bind(f"? GetValue({target})", depth)
 
@@ -126,3 +126,121 @@ def reference(rule):
         Eval::mk(λ s => Binding::resolve(q.running(s), {value}, Omitted, q.code, q.global).run(s))
     }}
 }}"""
+
+
+def initialize(rule, *, earlier=False):
+    r = Reader(rule)
+    name, value, env = (r.names[k] for k in ("_name_", "_value_", "_environment_"))
+    r.expect(f"If {env} is not *undefined*, then")
+    before = {r.index + 1: {env: "Environment"}}
+    r.expect(f"Perform ! {env}.InitializeBinding({name}, {value}).", 1)
+    r.expect("Return ~unused~.", 1)
+    # In ES2025 the second branch has an explicit Else. The
+    # preceding Return makes the later fallthrough equivalent.
+    if earlier:
+        r.expect("Else,")
+    before[r.index + 1] = {env: "Undefined"}
+    ref = r.bind(f"? ResolveBinding({name})", int(earlier))
+    after = {r.index: {ref: "Reference"}}
+    r.expect(f"Return ? PutValue({ref}, {value}).", int(earlier))
+    r.finish()
+    return """namespace Declaration {
+    fn initialize_bound_name<S, R>(
+        q: Site<S>,
+        name: JSString,
+        value: Value,
+        env: Option<EnvironmentMethods<S>>,
+    ) → Child<S, Unit, R> {
+        λ done exit s => match env {
+            Some(base) => insist(base.initialize_binding(name, value), λ _ => done(()), s),
+            None => propagate(
+                Binding::resolve(q.running(s), name, Omitted, q.code, q.global),
+                λ ref => propagate(q.ops.put_value(Located(ref), value), done, exit),
+                exit, s,
+            ),
+        }
+    }
+}""", after, before
+
+
+MARKER = r'*"\*default\*"*'
+
+
+def install(r, value, after, depth):
+    env = r.bind(CURRENT, depth)
+    after[r.index] = {env: "Environment"}
+    r.expect(f"Perform ? InitializeBoundName({MARKER}, {value}, {env}).", depth)
+
+
+def export(rule):
+    if schema.PRODUCTIONS[schema.EXPORT].get(rule.production) != rule.name:
+        raise ValueError("expected an export declaration")
+    r = Reader(rule)
+    after = {}
+    if rule.name == "export_names":
+        r.expect("Return ~empty~.")
+        code = """namespace Declaration {
+    fn export_names<S, R> → Statement::Run<S, R> { λ k s => k(Statement::Record::mk(Normal(None), None), s) }
+}"""
+    elif symbol := schema.FORWARD.get(rule.name):
+        r.expect(f"Return ? Evaluation of |{symbol}|.")
+        code = f"""namespace Declaration {{
+    fn {rule.name}<S, R>(child: Statement::Run<S, R>) → Statement::Run<S, R> {{ child }}
+}}"""
+    elif rule.name == "export_class":
+        value = r.bind("? BindingClassDeclarationEvaluation of |ClassDeclaration|")
+        after[r.index] = {value: "Function"}
+        name = r.bind("the sole element of the BoundNames of |ClassDeclaration|")
+        after[r.index] = {name: "String"}
+        r.expect(f"If {name} is {MARKER}, then")
+        install(r, value, after, 1)
+        r.expect("Return ~empty~.")
+        # Names::one_class identifies the sole element of BoundNames.
+        code = """namespace Declaration {
+    fn export_class<S, R>(
+        q: Site<S>,
+        decl: Names::ClassDeclaration,
+        evaluate: Names::ClassDeclaration → Child<S, ℕ, R>,
+    ) → Statement::Run<S, Option<R>> {
+        λ k => evaluate(
+            decl,
+            λ obj t => {
+                let done := k(Statement::Record::mk(Normal(None), None));
+                if Names::class_name(decl) == Names::marker {
+                    initialize_bound_name(q, Names::marker, Object(obj), Some(q.running(t).head), λ _ => done, k, t)
+                } else {
+                    done(t)
+                }
+            },
+            k,
+        )
+    }
+}"""
+    elif rule.name == "export_default":
+        r.expect("If IsAnonymousFunctionDefinition(|AssignmentExpression|) is *true*, then")
+        value = r.bind('? NamedEvaluation of |AssignmentExpression| with argument *"default"*', 1)
+        r.expect("Else,")
+        r.bound.remove(value)
+        if operand(r, after, 1, "AssignmentExpression") != value:
+            raise ValueError("both default paths must bind the same value")
+        after[r.index] = {value: "Value"}
+        install(r, value, after, 0)
+        r.expect("Return ~empty~.")
+        code = """namespace Declaration {
+    fn export_default<S, R>(q: Site<S>, rhs: Initializer<S, R>) → Statement::Run<S, Option<R>> {
+        λ k => {
+            let finish := λ (v: Value) (t: S) => initialize_bound_name(
+                q, Names::marker, v, Some(q.running(t).head),
+                λ _ => k(Statement::Record::mk(Normal(None), None)), k, t,
+            );
+            match rhs {
+                AnonymousFunction(make) => make(JSString::ascii("default"), λ obj => finish(Object(obj)), k),
+                Ordinary(eval) => eval(λ ref => propagate(q.ops.get_value(ref), λ read => finish(read.value), k), k),
+            }
+        }
+    }
+}"""
+    else:
+        raise ValueError(f"unknown export {rule.name}")
+    r.finish()
+    return code, after

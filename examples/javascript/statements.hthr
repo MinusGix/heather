@@ -40,6 +40,38 @@ namespace Statement {
     fn empty_statement<S, R> → Run<S, R> { λ k s => k(Record::mk(Normal(None), None), s) }
 }
 
+// ECMA-262 #sec-module-semantics-runtime-semantics-evaluation
+// Module : [empty]
+namespace Statement {
+    fn empty_module<S, R> → Run<S, R> { λ k s => k(Record::mk(Normal(Some(Undefined)), None), s) }
+}
+
+// ECMA-262 #sec-module-semantics-runtime-semantics-evaluation
+// ModuleBody : ModuleItemList
+namespace Statement {
+    fn module_body<S, R>(items: Run<S, R>) → Run<S, R> {
+        λ k s => items(
+            λ c t => match c.effect {
+                Normal(None) => k(Record::mk(Normal(Some(Undefined)), None), t),
+                _ => k(c, t),
+            },
+            s,
+        )
+    }
+}
+
+// ECMA-262 #sec-module-semantics-runtime-semantics-evaluation
+// ModuleItemList : ModuleItemList ModuleItem
+namespace Statement {
+    fn module_sequence<S, R> → Run<S, R> → Run<S, R> → Run<S, R> { sequence }
+}
+
+// ECMA-262 #sec-module-semantics-runtime-semantics-evaluation
+// ModuleItem : ImportDeclaration
+namespace Statement {
+    fn import_declaration<S, R> → Run<S, R> { λ k s => k(Record::mk(Normal(None), None), s) }
+}
+
 // ECMA-262 #sec-try-statement-runtime-semantics-evaluation
 // TryStatement : `try` Block Catch
 namespace Statement {
