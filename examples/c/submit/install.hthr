@@ -2,7 +2,7 @@
 // The first pointer may be read before or after the owner store.
 // A single 16-byte machine store is compared to two source effects
 // pointwise, including the bytes outside the selected request.
-export import self::prefix;
+export import self::schedule;
 export import examples::c::detach::packed;
 export import examples::c::tactic::access;
 import std::core::option;
@@ -14,18 +14,14 @@ import x86::Thread::Ranges;
 
 namespace C::Object::Submit {
     inductive Method {
-        immediate,
+        direct(plan: Schedule),
         before,
         after,
     }
 
+    fn Method::immediate → Method { Method::direct(Schedule::original) }
+
     namespace Held(q: Held) {
-        fn owner(win: Bool) → Linear { q.request + bv(if win { 152 } else { 104 }, 64) }
-
-        fn job(win: Bool) → Linear { q.request + bv(if win { 136 } else { 88 }, 64) }
-
-        fn callback(win: Bool) → Linear { q.request + bv(if win { 144 } else { 96 }, 64) }
-
         fn set(win: Bool, m: Bytewise) → Bytewise { m.write(8, q.owner(win), q.loop) }
 
         fn assign(win: Bool, m: Bytewise, x, y: Linear) → Bytewise {
@@ -51,7 +47,7 @@ namespace C::Object::Submit {
 
         fn read(win: Bool, m: Bytewise, method: Method, at: Linear) → Linear {
             match method {
-                immediate => at,
+                direct(_) => at,
                 before => m.word(64, 8, at),
                 after => q.set(win, m).word(64, 8, at),
             }
@@ -59,7 +55,7 @@ namespace C::Object::Submit {
 
         fn install(win: Bool, m: Bytewise, method: Method, at, y: Linear) → Bytewise {
             match method {
-                immediate => q.assign(win, m, at, y),
+                direct(plan) => Effect::apply(m, plan.writes(q, win, at, y)),
                 before => q.fused(win, m, m.word(64, 8, at), y),
                 after => q.fused(win, m, q.set(win, m).word(64, 8, at), y),
             }
@@ -69,7 +65,7 @@ namespace C::Object::Submit {
             q.install(win, m, method, at, y)(a) = q.assign(win, m, q.read(win, m, method, at), y)(a)
         {
             match method {
-                immediate => Refl(),
+                direct(plan) => plan.same(q, win, at, y, m, a),
                 before => q.packed(win, m, _, y, a),
                 after => q.packed(win, m, _, y, a),
             }

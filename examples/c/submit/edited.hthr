@@ -1,0 +1,40 @@
+// Reuse a machine execution after checking the new source. It
+// carries its own instruction schedule, and gives the same ticket,
+// protection for the caller and representation of the edited heap.
+export import self::stop;
+export import self::stability;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct Edited(x: Source::Submit::Input, c: Front, d: Publish, p: CheckedPost(x, c, d),
+        j: Request, g: j.admitted(c), service: Source::Submit::Service,
+        text: Source::Text, code: Source::Submit::Code, w: View) {
+        at: AtLock(x, c, d, p, j, g, service, w),
+        post: Source::Submit::Post,
+        source: Source::Submit::Replaced(x, c.prefix.win(), j.syms, j.task, service,
+            at.restart.init.history(p.entry, g), text, code, post),
+        ticket: d.middle.held(c.prefix.frame.abi, j.v.rip, w) =
+            Ticket::mk(at.restart.init.map.at(j.task.request), at.restart.init.map.at(post.node), d.guard(j.bias)),
+        cpu: post.kind = 0,
+        frames: Work::Frames(j.own, j.v, c.prefix.frame.spills(j.v), at.restart.init.space, at.restart.init.map,
+            post.heap, w.mem),
+    }
+
+    theorem CheckedPost::edited(
+        { x: Source::Submit::Input }, { c: Front }, { d: Publish }, p: CheckedPost(x, c, d), { text: Source::Text },
+        { code: Source::Submit::Code },
+        edit: Source::Submit::Edit(text, code),
+        { j: Request }, g: j.admitted(c), { service: Source::Submit::Service },
+        init: Initializer(x, c, d, j, service),
+    ): Eventually(j.own, Edited(x, c, d, p, j, g, service, text, code), j.v) {
+        Eventually::weaken(own := j.own, v := j.v, P := AtLock(x, c, d, p, j, g, service),
+            Q := Edited(x, c, d, p, j, g, service, text, code), p.through(g, init), λ w r => {
+                have ⟨out, same⟩ := edit.replace(r.restart.init.history(p.entry, g), service := service, r.source.once);
+                Edited::mk(r, out, same, { rw(-same.post.node); r.ticket },
+                    same.post.kind.symm.trans(r.source.cpu),
+                    Work::Frames::mk(same.machine(r.restart.init.map, w.mem).mp(r.frames.rep),
+                        r.frames.home, r.frames.private))
+            })
+    }
+}

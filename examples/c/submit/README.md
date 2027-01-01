@@ -289,6 +289,29 @@ changing the linked fixup.
 The [source continuation](../post/README.md) follows the lock
 reply through the inline insertion, optional wake-up and unlock.
 
+### Carry the edit into the machine proof
+
+[`CheckedPost::edited`](edited.hthr) starts at the linked `uv_queue_work`
+with an admitted request. Given an execution of the initializer that
+satisfies its contract, the machine reaches `uv_mutex_lock`. There the
+saved ticket names the **edited** queue node, and the same memory
+represents the edited heap while preserving the caller's frame.
+
+A [scalar schedule](schedule.hthr) records the writes in actual
+instruction order. The proof of [`Held::result`](install.hthr) accepts
+a new order only with a proof about every output byte. The instruction
+proof still has to execute this exact schedule with the required
+permissions, the correct linked addresses and the actual register
+values. A packed store takes the existing lane proof instead. The
+[shared tactic](../tactic/README.md#reuse-an-ordering-proof-at-two-levels)
+normalizes the two lists independently before comparing them.
+
+Both kernels checked 11,620 entries for the generic machine theorem
+and [the callback theorem](replaced.hthr). The input for this check
+includes the two certificates, one for the source edit and one for
+the instructions. The check says nothing about a binary with no
+instruction certificate.
+
 ## Follow the worker into the application
 
 Use the same owner build as above.

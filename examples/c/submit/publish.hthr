@@ -15,7 +15,7 @@ import x86::Thread::View::{ View };
 namespace C::Object::Submit {
     fn Method::indirect(m: Method) → Bool {
         match m {
-            immediate => false,
+            direct(_) => false,
             before => true,
             after => true,
         }
@@ -28,7 +28,7 @@ namespace C::Object::Submit {
 
     fn Location::Binds(l: Location, c: Front, q: Middle, worker: ℕ) → Sort {
         match l {
-            code => q.method = Method::immediate ∧ Reloc::InText(c.body, q.work, b"uv__queue_work", worker),
+            code => q.method.indirect() = false ∧ Reloc::InText(c.body, q.work, b"uv__queue_work", worker),
             slot(data, ref, fix) => q.method.indirect() = true
                 ∧ Reloc::LinkedConstant(c.body, q.work, b"uv__queue_work", data, ref, worker, fix),
         }

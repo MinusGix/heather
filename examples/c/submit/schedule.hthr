@@ -1,0 +1,37 @@
+// A compiler can choose any scalar ordering. Record its writes
+// literally for instruction execution, together with a pointwise
+// proof relating them to the public interface.
+export import self::prefix;
+export import examples::c::transfer::shuffle;
+import std::data::list::list;
+import x86::Thread::Pieces;
+
+namespace C::Object::Submit {
+    namespace Held(q: Held) {
+        fn owner(win: Bool) → Linear { q.request + bv(if win { 152 } else { 104 }, 64) }
+
+        fn job(win: Bool) → Linear { q.request + bv(if win { 136 } else { 88 }, 64) }
+
+        fn callback(win: Bool) → Linear { q.request + bv(if win { 144 } else { 96 }, 64) }
+
+        fn link(win: Bool) → Effect::Put { Effect::Put::mk(q.owner(win), 8, q.loop) }
+
+        fn work(win: Bool, p: Linear) → Effect::Put { Effect::Put::mk(q.job(win), 8, p) }
+
+        fn done(win: Bool, p: Linear) → Effect::Put { Effect::Put::mk(q.callback(win), 8, p) }
+
+        fn order(win: Bool, x, y: Linear) → List<Effect::Put> {
+            [q.link(win), q.work(win, x), q.done(win, y)]
+        }
+    }
+
+    struct Schedule {
+        writes: Held → Bool → Linear → Linear → List<Effect::Put>,
+        same: (q: Held) → (win: Bool) → (x, y: Linear) →
+            Effect::Same(writes(q, win, x, y), q.order(win, x, y)),
+    }
+
+    fn Schedule::original → Schedule {
+        Schedule::mk(Held::order, λ _ _ _ _ _ _ => Refl())
+    }
+}

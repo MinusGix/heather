@@ -26,6 +26,31 @@ namespace C::Object::Submit {
         value: h.read(c.prefix.win(), m, q.method, q.work.at(c.pc(bias))) = bias + c.body.local(offset),
     }
 
+    theorem from_code(
+        { own: Rights }, { c: Front }, { q: Middle }, { offset: ℕ }, { bias: Linear }, { m: Bytewise }, { h: Held },
+        known: q.method.indirect() = false,
+        value: q.work.at(c.pc(bias)) = bias + c.body.local(offset),
+    ): Read(own, c, q, offset, bias, m, h) {
+        Read::mk(
+            {
+                rw(Middle::lookup);
+                match q.method generalizing (known) {
+                    direct(_) => Triv,
+                    before => impossible_tf(known),
+                    after => impossible_tf(known),
+                }
+            },
+            {
+                rw(Held::read);
+                match q.method generalizing (known) {
+                    direct(_) => value,
+                    before => impossible_tf(known),
+                    after => impossible_tf(known),
+                }
+            },
+        )
+    }
+
     theorem from_slot(
         { own: Rights }, { c: Front }, { q: Middle }, { offset: ℕ }, { bias: Linear }, { m: Bytewise }, { h: Held },
         indirect: q.method.indirect() = true,
@@ -38,7 +63,7 @@ namespace C::Object::Submit {
         have grant: q.lookup(own.using(c.body.features), c.pc(bias)) := {
             rw(Middle::lookup);
             match q.method {
-                immediate => Triv,
+                direct(_) => Triv,
                 before => access,
                 after => access,
             }
@@ -46,7 +71,7 @@ namespace C::Object::Submit {
         Read::mk(grant, {
             rw(Held::read);
             match eq: q.method generalizing (indirect) {
-                immediate => false_elim(impossible_ft(indirect)),
+                direct(_) => false_elim(impossible_ft(indirect)),
                 before => value,
                 after => {
                     have same := Bytewise::write_elsewhere(m, 8, h.owner(c.prefix.win()), h.loop, _, apart(eq));
@@ -63,10 +88,7 @@ namespace C::Object::Submit {
         g: l.Available(c, q, own, bias, m, h),
     ): Read(own, c, q, offset, bias, m, h) {
         match l generalizing (binds, g) {
-            code => Read::mk({ rw(Middle::lookup, binds.left); Triv }, {
-                rw(Held::read, binds.left);
-                binds.right.at(bias)
-            }),
+            code => from_code(binds.left, binds.right.at(bias)),
             slot(data, ref, f) => {
                 have reached: q.work.at(c.pc(bias)) = bias + data.address() := binds.right.object.at(bias);
                 from_slot(binds.left, { rw(reached); g.left }, binds.right.value(g.right.left),

@@ -38,7 +38,7 @@ namespace C::Object::Submit {
 
         fn lookup(own: Rights, pc: Linear) → Sort {
             match q.method {
-                immediate => Unit,
+                direct(_) => Unit,
                 before => Need::Met(own, Need::reads(q.work.at(pc), 8)),
                 after => Need::Met(own, Need::reads(q.work.at(pc), 8)),
             }
