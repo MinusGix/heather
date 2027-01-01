@@ -1,0 +1,66 @@
+// Some callers have already pushed registers at the null check.
+// Give their error block the same return obligation as any other
+// exit. In particular, it can jump into the ordinary epilogue.
+export import self::ready;
+export import examples::c::tactic::status;
+import std::data::list::list;
+import x86::Thread::Asks;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Program;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct Refused(b: Prefix, reject: ℕ, v, z: View) {
+        guard: b.input(v).worker = 0,
+        pc: z.rip = v.rip + bv(reject, 64),
+        memory: z.mem = b.early(v),
+        sp: z.gpr.rsp = b.frame.sp(v),
+        up: z.flags.df = false,
+        stable: b.frame.stable(v, z),
+    }
+
+    fn CheckedGuard(own: Rights, b: Prefix, reject: ℕ, v, z: View) → Sort {
+        Refused(b, reject, v, z) ∨ Prepared(own, b, v, z)
+    }
+
+    fn Prefix::error(b: Prefix, code: Code, reject: ℕ) → Sort {
+        (own: Rights) → (pc: Linear) → (v, z: View) → z.gpr.rsp = b.frame.sp(v)
+            → z.flags.df = false
+            → Work::Home(own, v, b.frame.spills(v), z.mem)
+            → b.frame.stable(v, z)
+            → Program::Paths(own, pc, code, [], Work::Status(b.frame.abi, Source::Submit::constants(b.win()).invalid, v, z), reject, z)
+    }
+
+    theorem Refused::leave(
+        { own: Rights }, { b: Prefix }, { code: Code }, { reject: ℕ }, { v, z: View },
+        h: Refused(b, reject, v, z),
+        p: Program(own, v.rip, code),
+        a: Entry(own, b, v),
+        saved: b.before(v) = b.frame.spills(v),
+        proof: b.error(code, reject),
+    ): Eventually(own, Stop(b, v), z) {
+        have home: Work::Home(own, v, b.frame.spills(v), z.mem) := { rw(h.memory, -saved); a.home };
+        let out := Work::Status(b.frame.abi, Source::Submit::constants(b.win()).invalid, v, z);
+        have ret := Program::follow(Path::Targets::supply, own := own, base := v.rip, lines := code,
+            p, [], out, reject, z, h.pc, proof(own, v.rip, v, z, h.sp, h.up, home, h.stable));
+        Eventually::then(own := own, P := out, Q := Stop(b, v), v := z, ret, λ u r =>
+            Eventually::now(u, Inl(Invalid::mk(h.guard, r.final.returned, r.final.extra, r.code, r.final.memory.trans(h.memory)))))
+    }
+
+    theorem Prefix::split(
+        { b: Prefix }, { code: Code }, reject: ℕ,
+        saved: (v: View) → b.before(v) = b.frame.spills(v),
+        site: Reloc::Site(code, b.once),
+        start: Routine::Entry(code, [b.once.origin(), reject], λ own v => Entry(own, b, v),
+            λ own v => CheckedGuard(own, b, reject, v)),
+        leave: b.error(code, reject),
+    ): b.Runs(code) {
+        λ own v p a => Eventually::then(own := own, P := CheckedGuard(own, b, reject, v), Q := Stop(b, v), v := v,
+            Routine::enter(start, own, v, p, a), λ w result => match result {
+                Inl(bad) => bad.leave(own := own, p, a, saved(v), leave),
+                Inr(prepared) => prepared.advance(p, site),
+            })
+    }
+}

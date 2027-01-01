@@ -1,0 +1,48 @@
+// Prove a long path in two pieces. The second can rely on the
+// original entry premise and the state actually reached at the cut.
+// It must work for every such state and every undefined value.
+export import self::segment;
+import examples::c::tactic::resume;
+import std::data::list::list;
+import x86::Thread::Asks;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Program;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Routine {
+    struct Checkpoint(at: ℕ, facts: Linear → View → View → Sort, pc: Linear, z, w: View) {
+        here: w.rip = pc + bv(at, 64),
+        known: facts(pc, z, w),
+    }
+
+    fn Next(
+        code: Code,
+        features: List<Feature>,
+        at: ℕ,
+        stops: List<ℕ>,
+        before: Rights → Linear → View → Sort,
+        facts, after: Linear → View → View → Sort,
+    ) → Sort {
+        (own: Rights) → (pc: Linear) → (z, w: View) → before(own.using(features), pc, z)
+            → facts(pc, z, w)
+            → Program::Paths(own.using(features), pc, code, stops, after(pc, z), at, w.at(pc + bv(at, 64)))
+    }
+
+    theorem across(
+        { code: Code }, { features: List<Feature> }, { start, at: ℕ }, { stops: List<ℕ> },
+        { before: Rights → Linear → View → Sort }, { facts, after: Linear → View → View → Sort },
+        first: Segment(code, features, start, [at], before, Checkpoint(at, facts)),
+        last: Next(code, features, at, stops, before, facts, after),
+        own: Rights, pc: Linear, z: View,
+        p: Program(own.using(features), pc, code),
+        here: z.rip = pc + bv(start, 64),
+        h: before(own.using(features), pc, z),
+    ): Eventually(own.using(features), after(pc, z), z) {
+        Eventually::then(own := own.using(features), P := Checkpoint(at, facts, pc, z), Q := after(pc, z), v := z,
+            continue_at(first, own, pc, z, p, here, h), λ w checkpoint =>
+            c_resume_by(Path::Targets::supply, own := own.using(features), base := pc, lines := code, p, stops,
+                after(pc, z), at, w, checkpoint.here, last(own, pc, z, w, h, checkpoint.known)))
+    }
+}

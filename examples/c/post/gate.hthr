@@ -1,0 +1,19 @@
+// Keep the exact count read by the insertion. Depending on the
+// instruction schedule this load may precede the final pointer store.
+export import self::decision;
+export import examples::c::object::checkpoint;
+export import examples::c::tactic::zero_flag;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct Tested(b: Prefix, d: Middle, k: Edit, pc: Linear, z, w: View) {
+        memory: w.mem = k.final(b, d, pc, z),
+        sp: w.gpr.rsp = z.gpr.rsp,
+        up: w.flags.df = false,
+        ticket: d.held(b.frame.abi, pc, w) = d.held(b.frame.abi, pc, z),
+        stable: b.frame.stable(z, w),
+        flag: Tactic::ZeroFlag(32, k.count(b, d, pc, z), w.flags.zf),
+    }
+}

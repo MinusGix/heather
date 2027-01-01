@@ -1,0 +1,75 @@
+// A vector store takes its data from the low 128 bits of the
+// register. Check those bits before the store and use them as a
+// single value when proving which bytes and return slot it writes.
+export import self::publish;
+export import examples::c::object::checkpoint;
+import std::core::bool;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import x86::Thread::Vecs;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    fn Middle::pair(q: Middle, b: Prefix, pc: Linear, z: View) → Bits(128) {
+        let x := b.held(z).read(b.win(), z.mem, q.method, q.work.effective(pc));
+        Install::Machine::Lanes32::pair(x, q.done.effective(pc))
+    }
+
+    struct Staged(b: Prefix, q: Middle, pc: Linear, z, w: View) {
+        packed: q.method.indirect() = true,
+        memory: w.mem = b.held(z).set(b.win(), z.mem),
+        job: b.held(w).job(b.win()) = b.held(z).job(b.win()),
+        sp: w.gpr.rsp = z.gpr.rsp,
+        held: q.held(b.frame.abi, pc, w) = Ticket::mk(b.held(z).request, b.held(z).node, q.mutex.effective(pc)),
+        stable: b.frame.stable(z, w),
+        up: w.flags.df = false,
+        argument: b.input(w).loop = q.mutex.effective(pc),
+        data: w.vec.y0.low() = q.pair(b, pc, z),
+    }
+
+    theorem Middle::combined(q: Middle, b: Prefix, pc: Linear, z: View, packed: q.method.indirect() = true):
+        b.held(z).set(b.win(), z.mem).write(16, b.held(z).job(b.win()), q.pair(b, pc, z)) = q.memory(b, pc, z)
+    {
+        rw(pair, memory);
+        match q.method generalizing (packed) {
+            direct(_) => false_elim(impossible_ft(packed)),
+            before => Refl(),
+            after => Refl(),
+        }
+    }
+
+    namespace Staged({ b: Prefix }, { q: Middle }, { pc: Linear }, { z, w: View }, r: Staged(b, q, pc, z, w)) {
+        theorem first: b.input(w).loop = q.mutex.at(pc) { r.argument.trans(q.mutex.effective_at(pc)) }
+
+        theorem ticket: q.held(b.frame.abi, pc, w) = Ticket::mk(b.held(z).request, b.held(z).node, q.mutex.at(pc)) {
+            rw(r.held, Reloc::Relative::effective_at);
+            Refl()
+        }
+
+        theorem stack: Returning::down(w.gpr.rsp) = Returning::down(z.gpr.rsp) { cong_fn(Returning::down, r.sp) }
+
+        theorem bytes:
+            w.mem.write(16, b.held(w).job(b.win()), w.vec.y0.low()).write(8, Returning::down(w.gpr.rsp), q.lock.resume(pc))
+            = q.memory(b, pc, z).write(8, Returning::down(z.gpr.rsp), q.lock.resume(pc))
+        {
+            rw(r.memory, r.job, r.data, r.sp, q.combined(b, pc, z, r.packed));
+            Refl()
+        }
+
+        theorem store({ own: Rights }, h: Continue(own, b, q, pc, z)):
+            Need::Met(own, Need::writes(b.held(w).job(b.win()), 16))
+        {
+            rw(r.job);
+            h.room.both
+        }
+
+        theorem push({ own: Rights }, h: Continue(own, b, q, pc, z)):
+            Need::Met(own, Need::writes(Returning::down(w.gpr.rsp), 8))
+        {
+            rw(r.sp);
+            Rights::writing(_, 8, h.next.slot)
+        }
+    }
+}

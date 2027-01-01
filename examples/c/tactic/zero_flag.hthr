@@ -1,0 +1,33 @@
+// Retain the meaning of ZF at the boundary of a basic block.
+// Both senses of the conditional jump must refer to the same word.
+export import self::test;
+import std::data::bitvec::resize;
+import x86::Thread::Compare;
+
+namespace C::Tactic {
+    struct ZeroFlag(n: ℕ, x: Bits(n), bit: Bool) {
+        zero: bit = true → x = bv(0, n),
+        nonzero: bit = false → x ≠ bv(0, n),
+    }
+
+    namespace ZeroFlag({ n: ℕ }, { x: Bits(n) }, { bit: Bool }, h: ZeroFlag(n, x, bit)) {
+        theorem taken(jne: bit.not() = true): x ≠ bv(0, n) { h.nonzero(Compare::negated(_, true, jne)) }
+
+        theorem skipped(jne: bit.not() = false): x = bv(0, n) { h.zero(Compare::negated(_, false, jne)) }
+    }
+}
+
+theorem c_compare_zero({ n: ℕ }, x: Bits(n)): C::Tactic::ZeroFlag(n, x, beq(x - bv(0, n), bv(0, n))) {
+    C::Tactic::ZeroFlag::mk(Compare::equal(x, bv(0, n)), Compare::unequal(x, bv(0, n)))
+}
+
+theorem c_test_zero({ n: ℕ }, x: Bits(n)): C::Tactic::ZeroFlag(n, x, beq(x & x, bv(0, n))) {
+    C::Tactic::ZeroFlag::mk(c_zero, c_nonzero)
+}
+
+theorem c_test_eax(x: Bits(32)): C::Tactic::ZeroFlag(32, x,
+    beq(x.resize(64).resize(32) & x.resize(64).resize(32), bv(0, 32)))
+{
+    rw(BitVec::resize_round_trip(32, 64, le_of_leb(Refl()), x));
+    c_test_zero(x)
+}
