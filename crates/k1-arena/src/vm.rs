@@ -19,6 +19,9 @@ use fast::Parts;
 use value::{Ls, N, Num, Src, T, V, Val};
 use words::{MAX_WIDTH, Want, Word, WordOp};
 
+#[path = "vm/collect.rs"]
+mod collect;
+
 const MAX_VM_FRAMES: usize = 1 << 20;
 const MAX_VM_CONTS: usize = 1 << 22;
 const MAX_VM_HEAP: usize = 1 << 25;
@@ -280,7 +283,7 @@ enum VmThunk {
     ElimNat { off: u32, mode: NatMode },
     /// Lazy induction hypothesis. The constructor fields already live on
     /// the heap, so the recursive argument is the field at `field_idx`.
-    RecIh { rec_env: u32, ctor_id: u32, field_idx: u16, member: u16, fields_off: u32, fields_len: u16 },
+    RecIh { rec_env: u32, ctor: VmVal, params: u16, field_idx: u16, member: u16 },
     /// Lazy `App(f, x)` created by `mul_stuck` or readback helpers.
     App { f: VmVal, x: VmVal },
     /// Lazy `Fst(p)` / `Snd(p)` lifted from NbE `Src::Node(Fst | Snd, _)`.
@@ -2946,7 +2949,7 @@ impl Checker<'_> {
 
         // Snapshot unary_nat counters so a bail doesn't double-count before NbE runs.
         let saved_unary = (self.db.unary_nat_steps, self.db.unary_nat_max_lit);
-        let res = self.vm_eval_root(root_val, total_nat);
+        let res = self.vm_eval_root(root_val, total_nat, (PERSIST_HEAP_WATERMARK, PERSIST_THUNK_WATERMARK));
         match res {
             Ok(vm_val) => {
                 let mut memo = std::mem::take(&mut self.vm.vm_rt.readback_memo);
@@ -3246,15 +3249,25 @@ impl Checker<'_> {
     }
 
     /// Main iterative VM loop. Zero Rust recursion, zero per-op heap allocations.
-    fn vm_eval_root(&mut self, root: VmVal, total_nat: bool) -> VmResult<VmVal> {
+    fn vm_eval_root(&mut self, root: VmVal, total_nat: bool, watermarks: (usize, usize)) -> VmResult<VmVal> {
         if total_nat {
             self.vm.vm_rt.conts.push(VmCont::TotalNat { acc: VmVal::nat_small(0), orig: root });
         }
         let mut active_frame: Option<VmFrame> = None;
         let mut cur_val: Option<VmVal> = None;
         let mut force_target: Option<VmVal> = Some(root);
+        let (mut next_heap, mut next_thunk) = watermarks;
 
         loop {
+            // Only here, with every live value in a root or the two
+            // registers. Allow at least a quarter of an arena's worth of
+            // new allocations between collections, even if most survived.
+            let rt = &mut self.vm.vm_rt;
+            if rt.heap.len() > next_heap || rt.thunks.len() > next_thunk {
+                rt.collect(&mut cur_val, &mut force_target);
+                next_heap = watermarks.0.max(rt.heap.len() + watermarks.0 / 3);
+                next_thunk = watermarks.1.max(rt.thunks.len() + watermarks.1 / 3);
+            }
             if self.vm.vm_rt.conts.len() > MAX_VM_CONTS {
                 return Err(VmErr::Hard(Error::Depth));
             }
@@ -3330,9 +3343,10 @@ impl Checker<'_> {
                                 }
                                 force_target = Some(pred);
                             }
-                            VmThunk::RecIh { rec_env, fields_off, field_idx, member, .. } => {
+                            VmThunk::RecIh { rec_env, ctor, params, field_idx, member } => {
                                 self.f.tick()?;
-                                let child = VmVal(self.vm.vm_rt.heap[fields_off as usize + usize::from(field_idx)]);
+                                let fields_off = ctor.payload() as usize + 2 + usize::from(params);
+                                let child = VmVal(self.vm.vm_rt.heap[fields_off + usize::from(field_idx)]);
                                 self.vm.vm_rt.enter_thunk(idx as u32);
                                 let env_off = rec_env as usize;
                                 let w0 = self.vm.vm_rt.heap[env_off];
@@ -5322,7 +5336,6 @@ impl Checker<'_> {
             } else {
                 0
             };
-            let fields_off = (values_off + p) as u32;
             let env_n = pref + field_count;
             let mut err = None;
             for &(fi, member, has_tele) in rec_fields.iter().rev() {
@@ -5367,9 +5380,8 @@ impl Checker<'_> {
                         Err(e) => { err = Some(e); break; }
                     }
                 } else {
-                    let ih = VmThunk::RecIh {
-                        rec_env, ctor_id: made, field_idx: fi, member, fields_off, fields_len: field_count as u16,
-                    };
+                    debug_assert_eq!(v.tag(), TAG_CTOR);
+                    let ih = VmThunk::RecIh { rec_env, ctor: v, params, field_idx: fi, member };
                     match self.vm.vm_rt.alloc_thunk(ih) {
                         Ok(ih) => self.vm.vm_rt.conts.push(VmCont::ApplyArg(ih)),
                         Err(e) => { err = Some(e); break; }
@@ -6761,7 +6773,12 @@ impl Checker<'_> {
                                     tasks.push(RbTask::Thunk(base));
                                     tasks.push(RbTask::Thunk(motive));
                                 }
-                                VmThunk::RecIh { rec_env, ctor_id, field_idx, fields_len, fields_off, .. } => {
+                                VmThunk::RecIh { rec_env, ctor, params, field_idx, .. } => {
+                                    let off = ctor.payload() as usize;
+                                    let header = self.vm.vm_rt.heap[off];
+                                    let ctor_id = header as u32;
+                                    let fields_len = ((header >> 32) as usize - usize::from(params)) as u16;
+                                    let fields_off = off + 2 + usize::from(params);
                                     let env_off = rec_env as usize;
                                     let w1 = self.vm.vm_rt.heap[env_off + 1];
                                     let rec_ls = w1 as u32;
@@ -6770,7 +6787,7 @@ impl Checker<'_> {
                                         idx, ctor_id, field_idx, rec_ls, pref_len, fields_len,
                                     }));
                                     for k in (0..usize::from(fields_len)).rev() {
-                                        tasks.push(RbTask::Thunk(VmVal(self.vm.vm_rt.heap[fields_off as usize + k])));
+                                        tasks.push(RbTask::Thunk(VmVal(self.vm.vm_rt.heap[fields_off + k])));
                                     }
                                     for k in (0..usize::from(pref_len)).rev() {
                                         tasks.push(RbTask::Thunk(VmVal(self.vm.vm_rt.heap[env_off + 2 + k])));

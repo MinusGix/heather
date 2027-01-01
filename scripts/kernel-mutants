@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FILES = [f"crates/k1/src/{f}.rs" for f in "check reduce nominal level expr lib".split()] + \
-        [f"crates/k1-arena/src/{f}.rs" for f in "arena judge value calls check nominal convert fast words nat slots vm".split()]
+        [f"crates/k1-arena/src/{f}.rs" for f in "arena judge value calls check nominal convert fast words nat slots vm vm/collect".split()]
 # These only count work or keep the time down.
 COST = re.compile(r"\.(tick|charge|enter|leave|spend|truncate)\(")
 CONDITION = re.compile(r"^(\s*(?:\} else )?if )(.*?)( \{)(?=\s*$| return (?:Err|Ok\(false\)))")
@@ -91,6 +91,7 @@ CHOSEN = [(SAME, *c) for c in [
     ("arena", "a variable from 64 on has no bit", BIT, "1u64.checked_shl(a[0]).unwrap_or(0)"),
     # Bytecode VM (`vm.rs`) soundness invariants.
     ("vm", "VM forgets the environment of an open term", "self.enter_ast(expr, env,", "self.enter_ast(expr, self.vm.root(self.vm.env_ls(env)),"),
+    ("vm/collect", "VM loses the saved value on a bail", "copy.cell(original);", "*original = VmThunk::BlackHole;"),
     ("vm", "VM StructProj extracts wrong field", "let idx = p + usize::from(field);", "let idx = p;"),
     ("vm", "VM BranchRec picks first arm without matching ctor", "let matched = s.arms.iter().find(|a| a.ctor_id == made && values_len == p + usize::from(a.field_count));", "let matched = s.arms.first();"),
     ("vm", "VM gate_memo aliases distinct gates", "Some(GateKey::Closure(family, unit, chunk, ls))", "Some(GateKey::Closure(family, 0, 0, 0))"),
