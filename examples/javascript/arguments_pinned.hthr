@@ -1,0 +1,98 @@
+// A non-configurable but writable index still maps its parameter.
+// Compare supplying a value while turning off writability to supplying
+// it in a separate edit just beforehand.
+import self::arguments_behavior;
+
+namespace Arguments {
+    fn pin → PropertyDescriptor { PropertyDescriptor::mk(GenericFields, None, Some(false)) }
+
+    theorem pinned(
+        a: Alias, s: Heap, env: Arg::Store, stale, x: Value, e, c: Bool,
+        ok: Original(a),
+        live: Live(a, s, env, x),
+        slot: Holds(a, s, stale, e, c),
+    ): ∃ u: Heap, a.runtime().define(a.key, pin).run(s) = (Ok(true), u)
+        ∧ Live(a, u, env, x)
+        ∧ Holds(a, u, x, e, false)
+    {
+        let p := DataProperty(x, true, e, false);
+        let rt := a.runtime();
+        have raw: rt.store.slots.lookup(rt.id, a.key, s) = Some(DataProperty(stale, true, e, c)) := slot;
+        have yes: proposed(rt, a.key, prepared(pin, Some(x)), s, Some(x)) = Install(p) := {
+            rw(proposed, raw);
+            match c {
+                _ => Refl(),
+            }
+        };
+        ⟨s.put(a.id, a.key, p), success(a, s, env, x, pin, p, ok, live, yes),
+            public_edit(a, s, env, x, p, ok, live), s.heap.installed(a.id, a.key, p)⟩
+    }
+
+    fn followed_by(first, next: Eval<Heap, Bool>) → Eval<Heap, Bool> {
+        let done <- first;
+        if done { next } else { Eval::pure(false) }
+    }
+
+    theorem accepted_then(
+        s, t: Heap, env, after: Arg::Store, first, next: Eval<Heap, Bool>,
+        before: s.heap.extra = Some(env),
+        ready: t.heap.extra = Some(after),
+        yes: first.run(s) = (Ok(true), t),
+    ): run(followed_by(first, next), s) = run(next, t) {
+        have done: followed_by(first, next).run(s) = next.run(t) := { rw(followed_by, Eval::bind, yes); Refl() };
+        rw(run, before, done, ready);
+        Refl()
+    }
+
+    fn Alias::close(a: Alias, v: Value, split: Bool) → Eval<Heap, Bool> {
+        let define := a.runtime().define(a.key);
+        if split { followed_by(define(edit(v, None)), define(freeze)) } else { define(edit(v, Some(false))) }
+    }
+
+    fn Alias::restrict(a: Alias, v: Value, split: Bool) → Eval<Heap, Bool> {
+        followed_by(a.runtime().define(a.key, pin), a.close(v, split))
+    }
+
+    theorem closed(
+        a: Alias, s: Heap, env: Arg::Store, stale, x, v: Value, e, split: Bool,
+        ok: Original(a),
+        live: Live(a, s, env, x),
+        slot: Holds(a, s, stale, e, false),
+    ): ∃ t: Heap, run(a.close(v, split), s) = Some((Ok(true), t))
+        ∧ t.heap.extra = Some(a.changed(env, v))
+        ∧ Fixed(a, t, v, e, false)
+    {
+        match split {
+            false => {
+                have ⟨t, done, here, _, fixed⟩ := override_value(a, s, env, stale, x, v, e, false, ok, live, slot);
+                ⟨t, done, here, fixed⟩
+            },
+            true => {
+                let define := a.runtime().define(a.key);
+                let next := a.changed(env, v);
+                have ⟨u, yes, active, stored⟩ := retained(a, s, env, stale, x, v, e, false, ok, live, slot);
+                have first := accepted_then(s, u, env, next, define(edit(v, None)), define(freeze),
+                    live.right.left, active.right.left, yes);
+                have ⟨t, done, here, fixed⟩ := latest(a, u, next, v, v, e, false, ok, active, stored);
+                ⟨t, first.trans(done), here, fixed⟩
+            },
+        }
+    }
+
+    theorem pin_then_close(
+        a: Alias, s: Heap, env: Arg::Store, stale, x, v: Value, e, c, split: Bool,
+        ok: Original(a),
+        live: Live(a, s, env, x),
+        slot: Holds(a, s, stale, e, c),
+    ): ∃ t: Heap, run(a.restrict(v, split), s) = Some((Ok(true), t))
+        ∧ t.heap.extra = Some(a.changed(env, v))
+        ∧ Arg::Holds(a.changed(env, v), a.env, a.name, false, v)
+        ∧ Fixed(a, t, v, e, false)
+    {
+        have ⟨u, yes, active, stored⟩ := pinned(a, s, env, stale, x, e, c, ok, live, slot);
+        have first := accepted_then(s, u, env, env, a.runtime().define(a.key, pin), a.close(v, split),
+            live.right.left, active.right.left, yes);
+        have ⟨t, done, here, fixed⟩ := closed(a, u, env, x, x, v, e, split, ok, active, stored);
+        ⟨t, first.trans(done), here, Arg::stored(env, a.env, a.name, false, v), fixed⟩
+    }
+}

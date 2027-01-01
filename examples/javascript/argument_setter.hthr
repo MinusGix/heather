@@ -1,0 +1,86 @@
+import self::argument_assignment;
+
+namespace ArgumentTrial {
+    fn Setter(cell: Option<OwnProperty>) → Sort {
+        match cell {
+            Some(AccessorProperty(_, Some(p), _, _)) => p = 5,
+            _ => Unit,
+        }
+    }
+
+    fn Point::onward(f: Point, v: Value, away: Bool) → Bool × Point {
+        match f.visible() {
+            None => f.fresh(v, away),
+            Some(DataProperty(_, true, _, _)) => f.assign(v, away),
+            Some(AccessorProperty(_, Some(_), _, _)) => (true, f with { parameter = number(19) }),
+            _ => (false, f),
+        }
+    }
+
+    theorem with_descriptor<S>(
+        vm: Ordinary<S>, k: PropertyKey, v, r: Value, parent: Eval<S, Option<InternalMethods<S>>>, s: S,
+        p: Option<OwnProperty>,
+        here: vm.own(8, k).run(s) = (Ok(p), s),
+    ): vm.set(8, k, v, r, parent).run(s) = vm.set_with_own_descriptor(k, v, r, p, parent).run(s) {
+        rw(Ordinary::set, Eval::bind, here);
+        Refl()
+    }
+
+    fn continue_with(c: Scene, v: Value, away: Bool, p: Option<OwnProperty>) → Eval<Arguments::Heap, Bool> {
+        c.vm().set_with_own_descriptor(c.k, v, receiver(away), p, c.parent())
+    }
+
+    theorem wrote(c: Scene, s: Arguments::Heap, f: Point, a: At(c, s, f), safe: Separate(c), v: Value, away: Bool):
+        c.vm().call(5, receiver(away), [v]).bind(λ _ => Eval::pure(true)).run(s) =
+        (Ok(true), move(s, a.env, number(19)))
+    {
+        rw(public_call(c, 5, receiver(away), [v], safe.right));
+        Eval::bind_ok(e = write(19), s = s, changed(c, s, f, a, number(19)), λ _ => Eval::pure(true))
+    }
+
+    theorem continued(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+        safe: Separate(c),
+        v: Value, away: Bool,
+        other: f.other = None, valid: Setter(f.visible()),
+    ): Runs(c, s, onward(c, v, away), f.onward(v, away)) {
+        have again: onward(c, v, away).run(s) = continue_with(c, v, away, f.visible()).run(s) :=
+            with_descriptor(c.vm(), c.k, v, receiver(away), c.parent(), s, f.visible(), current(c, s, f, a));
+        rw(Point::onward);
+        match old: f.visible() {
+            None => absent(c, s, f, a, old, other, v, away),
+            Some(p) => match p {
+                DataProperty(w, true, e, cfg) => assigned(c, s, f, a, other, w, v, e, cfg, away, old),
+                DataProperty(_, false, _, _) => ⟨s, again, a⟩,
+                AccessorProperty(_, None, _, _) => ⟨s, again, a⟩,
+                AccessorProperty(_, Some(id), _, _) => {
+                    have yes: id = 5 := valid;
+                    rw(yes) in again;
+                    ⟨move(s, a.env, number(19)), again.trans(wrote(c, s, f, a, safe, v, away)),
+                        moved(c, s, f, a, number(19))⟩
+                },
+            },
+        }
+    }
+
+    fn Point::set(f: Point, v: Value, away: Bool) → Bool × Point { f.preface(v, away).onward(v, away) }
+
+    fn Allowed(f: Point, v: Value, away: Bool) → Sort {
+        let active := f.preface(v, away);
+        active.other = None ∧ Setter(active.visible())
+    }
+
+    theorem set(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+        safe: Separate(c),
+        v: Value, away: Bool,
+        valid: Allowed(f, v, away),
+    ): Runs(c, s, c.ops().set(c.k, v, receiver(away)), f.set(v, away)) {
+        have ⟨t, done, last⟩ := proceed(c, s, f, a, v, away);
+        have rest := continued(c, t, f.preface(v, away), last, safe, v, away, valid.left, valid.right);
+        rw(done);
+        rest
+    }
+}

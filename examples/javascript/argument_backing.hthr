@@ -1,0 +1,103 @@
+import self::argument_frames;
+
+namespace ArgumentTrial {
+    theorem disconnected(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+        plain: c.rows.is_some() = false,
+    ): f.link = None {
+        have source := a.live;
+        match f.link {
+            None => Refl(),
+            Some(g) => { rw(Source) in source; false_elim(impossible_ft(plain.symm.trans(source.left))) },
+        }
+    }
+
+    theorem backed(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+    ): Arguments::Backed(c.rt(), c.k, s, f.value()) {
+        have source := a.live;
+        have slot := a.private;
+        rw(Point::value);
+        match f.link {
+            None => slot,
+            Some(g) => {
+                rw(Source) in source;
+                have hit := source.right.left;
+                apply Arguments::backing(c.rt(), c.k, s, g, Succ(g), f.parameter, slot);
+                rw(Scene::rt, Arguments::Client::mount, hit);
+                parameter(c, s, f, a)
+            },
+        }
+    }
+
+    theorem visible(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+    ): c.ops().own(c.k).run(s) = (Ok(f.visible()), s) {
+        have slot: c.rt().store.slots.lookup(c.rt().id, c.k, s) = f.cell := a.public;
+        rw(Scene::ops, Point::visible);
+        match mode: c.rows.is_some() {
+            true => {
+                have done := Arguments::own(c.rt(), c.k, s, f.value(), backed(c, s, f, a));
+                rw(slot) in done;
+                done
+            },
+            false => {
+                have hit: KeyLog::lookup(8, c.k).run(s) = (Ok(f.cell), s) :=
+                    { rw(KeyLog::lookup, OrdinarySlots::exact, KeyLog::slots, a.public); Refl() };
+                rw(Point::value, disconnected(c, s, f, a, mode));
+                match f.cell {
+                    _ => hit,
+                }
+            },
+        }
+    }
+
+    theorem reaching(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+        live: f.link.is_some() = true,
+    ): c.rows.is_some() = true ∧ f.value() = Some(f.parameter) {
+        rw(Point::value);
+        match mode: c.rows.is_some() {
+            false => { rw(disconnected(c, s, f, a, mode)) in live; false_elim(impossible_ft(live)) },
+            true => match f.link {
+                None => false_elim(impossible_ft(live)),
+                Some(_) => ⟨Refl(), Refl()⟩,
+            },
+        }
+    }
+
+    theorem forward(
+        c: Scene, s: Arguments::Heap, f: Point, a: At(c, s, f),
+        live: f.link.is_some() = true,
+        v: Value,
+    ): c.rt().access().set_object(9, c.k, v, false).run(s) = (Ok(()), move(s, a.env, v)) {
+        have source := a.live;
+        have slot := a.private;
+        match f.link {
+            None => false_elim(impossible_ft(live)),
+            Some(g) => {
+                rw(Source) in source;
+                have hit := source.right.right;
+                apply Arguments::write_map(c.rt(), c.k, s, move(s, a.env, v), g, Succ(g), v, Undefined, slot);
+                rw(Scene::rt, Arguments::Client::mount, hit);
+                changed(c, s, f, a, v)
+            },
+        }
+    }
+
+    theorem disconnect(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+        live: f.link.is_some() = true,
+    ): c.rt().unlink(c.k).run(s) = (Ok(true), s.remove(9, c.k)) {
+        have slot := a.private;
+        match f.link {
+            None => false_elim(impossible_ft(live)),
+            Some(g) => Arguments::discard(c.rt(), c.k, s, g, Succ(g), slot),
+        }
+    }
+}

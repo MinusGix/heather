@@ -215,6 +215,12 @@ BIGINT_OPERATORS = {
         ("unary-minus", "966395b4b4a02425910736c8aa2f1d5285601d2d481408cca3c905c68b711dcc"),
     )
 }
+ARGUMENTS = "test/language/arguments-object"
+ARGUMENT_GROUPS = {
+    ARGUMENTS: "8676dab411c37f3f96c42b04079d1236a13df4f2c80dfe5ff58c2edd2b36df84",
+    ARGUMENTS + "/mapped": "2b413cf25204c9cfa4973bca7ab99f7e6f55b937f13308ff16d52aa18c25eaef",
+    ARGUMENTS + "/unmapped": "c203d9a531c9270302139020fcfe95f2298073de492c0ea207fcf8903a7e1d51",
+}
 OWNERSHIP = {
     "test/built-ins/Proxy/getOwnPropertyDescriptor": "9e193e508b9f8c55db453d5972866b779654b7ae2ff014ac6dfe81c551d6ae8a",
     "test/built-ins/Object/hasOwn": "41fdab7a88aafaf15d3d9ec0b7bb52613d181344c6b4a06dfb5039172f86ca4b",
@@ -339,6 +345,9 @@ SELECT = {
 DONE = "doneprintHandle.js"
 TYPED_HELPERS = ("detachArrayBuffer.js", "propertyHelper.js", "testTypedArray.js")
 HELPERS = {
+    ARGUMENTS: ("propertyHelper.js", DONE),
+    ARGUMENTS + "/mapped": ("propertyHelper.js",),
+    ARGUMENTS + "/unmapped": ("propertyHelper.js",),
     "test/built-ins/Proxy/getOwnPropertyDescriptor": ("propertyHelper.js",),
     **dict.fromkeys((p for p in OWNERSHIP if "/Object/" in p), ("propertyHelper.js", "isConstructor.js")),
     **dict.fromkeys(BLOCK.keys() - {"test/language/statements/switch"}, ("propertyHelper.js",)),
@@ -446,6 +455,7 @@ PINS = {
     **LEXICAL,
     **SCOPE,
     **LOCALS,
+    **ARGUMENT_GROUPS,
     **OWNERSHIP,
     **BLOCK,
     **PARAMETERS,
@@ -562,13 +572,13 @@ LABELS.update({folder: "Math." + folder.rsplit("/", 1)[1] for folder in MATH_ROU
 LABELS.update({NUMBER_CALL: "Number", BOOLEAN_CALL: "Boolean", BIGINT_CALL: "BigInt"})
 LABELS.update({folder: "BigInt " + folder.rsplit("/", 1)[1] for folder in BIGINT_OPERATORS})
 LABELS[SYMBOL_PRIMITIVE] = "Symbol.prototype[Symbol.toPrimitive]"
-LABELS.update({folder: folder.removeprefix("test/language/") for folder in SYNTAX | PARAMETERS | IDENTIFIERS | LEXICAL})
+LABELS.update({folder: folder.removeprefix("test/language/") for folder in ARGUMENT_GROUPS | SYNTAX | PARAMETERS | IDENTIFIERS | LEXICAL})
 LABELS.update({p: p.removeprefix("test/").replace("language/", "") for p in SCOPE})
 LABELS["test/language/eval-code/direct"] = "direct eval bindings"
 LABELS["test/language/expressions"] = "function expression names"
 LABELS.update({p: p.removeprefix("test/").removeprefix("language/") for p in BLOCK})
 LABELS["test/language/statements"] = "declaration properties"
-GROUPS = {"ownership": tuple(OWNERSHIP),
+GROUPS = {"ownership": tuple(OWNERSHIP), "arguments": tuple(ARGUMENT_GROUPS),
           "block": ("test/language/statements/block", *BLOCK),
           "locals": tuple(LOCALS), "scope": tuple(SCOPE), "identifiers": tuple(IDENTIFIERS), "lexical": tuple(LEXICAL),
           "directives": tuple(SYNTAX), "reflect": tuple(REFLECT_METHODS), "typed-own": tuple(TYPED_OWN),

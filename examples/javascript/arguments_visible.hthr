@@ -89,8 +89,12 @@ namespace Arguments {
         live.right
     }
 
+    fn Runtime::public_ops<S>(rt: Runtime<S>) → Ordinary<S> { rt.dispatch(rt.own, rt.define) }
+
+    fn Runtime::prototype<S>(rt: Runtime<S>) → Eval<S, Option<InternalMethods<S>>> { rt.parent(rt.public_ops()) }
+
     theorem ordinary_read<S>(rt: Runtime<S>, k: PropertyKey, s: S, receiver: Value, absent: Backed(rt, k, s, None)):
-        rt.get(k, receiver).run(s) = rt.dispatch(rt.own, rt.define).get(rt.id, k, receiver, rt.parent).run(s)
+        rt.get(k, receiver).run(s) = rt.public_ops().get(rt.id, k, receiver, rt.prototype()).run(s)
     {
         rw(Runtime::get, Eval::bind, status(rt, k, s, None, absent));
         Refl()

@@ -1,0 +1,81 @@
+// Carry the checked trace through both surrounding reads, the
+// independent parameter write, and the final Reflect.set.
+import self::argument_trace;
+
+namespace ArgumentTrial {
+    fn Point::later(f: Point) → Point { f with { parameter = number(12) } }
+
+    fn result(f: Point, edits: List<Bool>, mid: Point, away, ok: Bool, end: Point) → Report {
+        Report::mk(f.get(away), edits, mid.parameter, mid.visible(), mid.later().get(away), ok,
+            end.parameter, end.visible(), end.other)
+    }
+
+    theorem inspected<S, A>(
+        get: Eval<S, Value>, change: Eval<S, A>, parameter: Eval<S, Value>, own: Eval<S, Option<OwnProperty>>, s, t: S,
+        index: Value, outcome: A, binding: Value, cell: Option<OwnProperty>,
+        before: get.run(s) = (Ok(index), s),
+        done: change.run(s) = (Ok(outcome), t),
+        scope: parameter.run(t) = (Ok(binding), t),
+        visible: own.run(t) = (Ok(cell), t),
+    ): inspect_index(get, change, parameter, own).run(s) = (Ok(Snapshot::mk(index, outcome, binding, cell)), t) {
+        by ground(inspect_index, Eval::bind, before, done, scope, visible, Eval::pure)
+    }
+
+    theorem complete<S>(
+        get: Eval<S, Value>, changes: Eval<S, List<Bool>>, parameter: Eval<S, Value>, own: Eval<S, Option<OwnProperty>>,
+        write: Eval<S, Value>, assign: Eval<S, Bool>, foreign: Eval<S, Option<OwnProperty>>, s, t, next, u: S,
+        before: Value, edits: List<Bool>, during: Value, snapshot: Option<OwnProperty>, after: Value, ok: Bool,
+        last: Value, public, other: Option<OwnProperty>,
+        a: get.run(s) = (Ok(before), s),
+        b: changes.run(s) = (Ok(edits), t),
+        d: parameter.run(t) = (Ok(during), t),
+        e: own.run(t) = (Ok(snapshot), t),
+        g: write.run(t) = (Ok(Undefined), next),
+        i: get.run(next) = (Ok(after), next),
+        j: assign.run(next) = (Ok(ok), u),
+        l: parameter.run(u) = (Ok(last), u),
+        m: own.run(u) = (Ok(public), u),
+        n: foreign.run(u) = (Ok(other), u),
+    ): sequence(get, changes, parameter, own, write, assign, foreign).run(s) =
+        (Ok(Report::mk(before, edits, during, snapshot, after, ok, last, public, other)), u)
+    {
+        have first := inspected(get, changes, parameter, own, s, t, before, edits, during, snapshot, a, b, d, e);
+        have second := inspected(get, assign, parameter, own, next, u, after, ok, last, public, i, j, l, m);
+        by ground(sequence, Eval::bind, first, g, second, n, Eval::pure)
+    }
+
+    theorem performed(
+        c: Scene, s: Arguments::Heap, ops: List<Action>, away: Bool, f: Point, edits: List<Bool>, mid: Point, ok: Bool,
+        end: Point,
+        a: At(c, s, f),
+        safe: Separate(c), before: Getter(f.visible()),
+        trace: Trace(f, ops, edits, mid),
+        after: Getter(mid.later().visible()),
+        ready: Allowed(mid.later(), number(13), away),
+        written: mid.later().set(number(13), away) = (ok, end),
+    ): ∃ u: Arguments::Heap,
+        execute(c.k, ops, away, c.ops()).run(s) = (Ok(result(f, edits, mid, away, ok, end)), u)
+            ∧ At(c, u, end)
+    {
+        have ⟨t, done, here⟩ := trace(c, s, a, safe);
+        let next := move(t, here.env, number(12));
+        have then := moved(c, t, mid, here, number(12));
+        have write_ok := set(c, next, mid.later(), then, safe, number(13), away, ready);
+        rw(written) in write_ok;
+        have ⟨u, final, last⟩ := write_ok;
+        have foreign: KeyLog::lookup(6, c.k).run(u) = (Ok(end.other), u) := u.read(6, c.k).trans(by rw(last.remote));
+        have first := get(c, s, f, a, away, safe, before);
+        have now := parameter(c, t, mid, here);
+        have image := visible(c, t, mid, here);
+        have put: write(12).run(t) = (Ok(Undefined), next) := changed(c, t, mid, here, number(12));
+        have second := get(c, next, mid.later(), then, away, safe, after);
+        have last_read := parameter(c, u, end, last);
+        have cell := visible(c, u, end, last);
+        let vm := c.ops();
+        let k := c.k;
+        ⟨u, complete(vm.get(k, receiver(away)), updates(vm, k, ops), read, vm.own(k), write(12),
+            vm.set(k, number(13), receiver(away)), KeyLog::lookup(6, k), s, t, next, u,
+            f.get(away), edits, mid.parameter, mid.visible(), mid.later().get(away), ok, end.parameter, end.visible(), end.other,
+            first, done, now, image, put, second, final, last_read, cell, foreign), last⟩
+    }
+}

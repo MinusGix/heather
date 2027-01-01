@@ -11,7 +11,9 @@ namespace Arguments {
         table: ℕ,
         store: PropertyStore<S>,
         other: Ordinary<S>,
-        parent: Eval<S, Option<InternalMethods<S>>>,
+        // A prototype can define on the original receiver. Pass the
+        // same dynamic methods down so it can dispatch back to us.
+        parent: Ordinary<S> → Eval<S, Option<InternalMethods<S>>>,
         allocate: Allocation → S → (ℕ × S),
     }
 

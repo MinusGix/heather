@@ -1,0 +1,60 @@
+// Both own lookups miss, first at the arguments object, then at
+// Object.prototype. The third lookup and the definition take place
+// on the actual receiver through the same dynamic methods.
+import self::argument_receiver;
+
+namespace ArgumentTrial {
+    fn created(v: Value) → OwnProperty { DataProperty(v, true, true, true) }
+
+    fn Point::remote(f: Point, v: Value) → Point { f with { other = Some(created(v)) } }
+
+    fn Point::fresh(f: Point, v: Value, away: Bool) → Bool × Point {
+        if away { (true, f.remote(v)) } else { f.define(NewData(v, true, true, true).describe()) }
+    }
+
+    theorem through_parent<S>(
+        vm: Ordinary<S>, k: PropertyKey, id: ℕ, v: Value, s: S,
+        miss: vm.own(8, k).run(s) = (Ok(None), s),
+        absent: vm.own(1, k).run(s) = (Ok(None), s),
+        blank: vm.own(id, k).run(s) = (Ok(None), s),
+    ): vm.set(8, k, v, Object(id), Eval::pure(vm.chain([1]))).run(s) =
+        vm.define(id, k, NewData(v, true, true, true)).run(s)
+    {
+        have pass: vm.set(8, k, v, Object(id), Eval::pure(vm.chain([1]))).run(s) =
+            vm.set(1, k, v, Object(id), Eval::pure(None)).run(s) := { rw(Ordinary::set, Eval::bind, miss); Refl() };
+        have place: vm.set_with_own_descriptor(k, v, Object(id), None, Eval::pure(None)).run(s) =
+            vm.create_data_property(id, k, v).run(s) :=
+            by ground(Ordinary::set_with_own_descriptor, Eval::bind, blank);
+        rw(pass, Ordinary::set, Eval::bind, absent);
+        place
+    }
+
+    theorem absent(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+        empty: f.visible() = None, other: f.other = None,
+        v: Value, away: Bool,
+    ): Runs(c, s, onward(c, v, away), f.fresh(v, away)) {
+        have miss := current(c, s, f, a);
+        rw(empty) in miss;
+        have parent := prototype_empty(c, s, f, a);
+        match away {
+            false => {
+                have pass := through_parent(c.vm(), c.k, 8, v, s, miss, parent, miss);
+                rw(self_change) in pass;
+                have result: onward(c, v, false).run(s) =
+                    c.ops().define(c.k, NewData(v, true, true, true).describe()).run(s) := pass;
+                rw(result);
+                defined(c, s, f, a, NewData(v, true, true, true).describe())
+            },
+            true => {
+                have blank := external(c, s, f, a);
+                rw(other) in blank;
+                have pass := through_parent(c.vm(), c.k, 6, v, s, miss, parent, blank);
+                rw(other_change) in pass;
+                have done := s.fresh(6, c.k, NewData(v, true, true, true).describe(), a.room, a.remote.trans(other));
+                ⟨s.put(6, c.k, created(v)), pass.trans(done), redirected(c, s, f, a, created(v))⟩
+            },
+        }
+    }
+}

@@ -155,6 +155,9 @@ import lookup_probes
 import selfdefine_probes
 import keyorder_probes
 import ownkey_probes
+import arguments_cases
+import arguments_predictions
+import arguments_probes
 import ownership_cases
 import ownership_probes
 import enumeration_probes
@@ -8206,6 +8209,92 @@ class DirectiveTests(unittest.TestCase):
             test_source(runtime.replace("throw", "return"), False)
 
 
+class ArgumentsTests(unittest.TestCase):
+    def test_inputs_cover_each_creation_path_and_both_receivers(self):
+        c, a = arguments_cases, arguments_predictions
+        rows = list(c.cases())
+        self.assertEqual(len(rows), 1680)
+        self.assertEqual(len({json.dumps(x.input()) for x in rows}), len(rows))
+        self.assertEqual(len({x.term() for x in rows}), len(rows))
+        self.assertEqual({a.start(x.call).link for x in rows}, {None, 10, 12, 14})
+        self.assertEqual(set(c.DESCRIPTORS), set(a.EDITS))
+        for x in rows:
+            report = a.answer(x)
+            self.assertEqual(len(report[1]), len(x.edits))
+            self.assertEqual(arguments_probes.predict(x), arguments_probes.decode(report))
+        folders = shell_tests.GROUPS["arguments"]
+        self.assertEqual(len(set(folders)), 3)
+        self.assertTrue(set(folders) <= shell_tests.PINS.keys() & shell_tests.LABELS.keys())
+        self.assertIn(shell_tests.DONE, shell_tests.HELPERS[shell_tests.ARGUMENTS])
+        self.assertTrue(all("propertyHelper.js" in shell_tests.HELPERS[p] for p in folders))
+
+    def test_empty_duplicate_pinned_index_and_foreign_receiver(self):
+        c, a = arguments_cases, arguments_predictions
+        def run(h, count, i, *edits, away=False):
+            return a.answer(c.Case(c.Call(h, count, i), edits, away))
+
+        self.assertEqual(run("Twice", 1, 0)[0], "7")
+        self.assertEqual(run("Twice", 1, 1)[:4], ["u", [], "11", None])
+        self.assertEqual(run("Twice", 2, 1)[0], "11")
+        for h in ("StrictFn", "RestFn", "Defaulted"):
+            self.assertEqual(run(h, 1, 0)[-3:], ["12", ["13", True, True, True], None])
+        together = run("Single", 1, 0, "pin", "override")
+        split = run("Single", 1, 0, "pin", "value", "lock")
+        self.assertEqual(together[2:], split[2:])
+        self.assertEqual(together[2:5], ["23", ["23", False, True, False], "23"])
+        self.assertEqual(run("Single", 1, 0, "pin", "lock")[2:5], ["11", ["11", False, True, False], "11"])
+        self.assertEqual(run("Single", 1, 0, "pin", "clear")[2:5], ["u", ["u", False, True, False], "u"])
+        self.assertEqual(run("FirstOfThree", 3, 0, "pin", "drop", away=True),
+                         ["11", [True, False], "11", ["11", True, True, False], "12", True,
+                          "12", ["12", True, True, False], ["13", True, True, True]])
+        self.assertEqual(run("Right", 2, 1, "getter", "setter", away=True)[4:7], ["31", True, "19"])
+        self.assertEqual(run("Right", 2, 1, "drop", "put")[2:5], ["11", ["17", True, True, True], "17"])
+
+    def test_reports_preserve_presence_method_identity_and_flags(self):
+        p = arguments_probes
+        self.assertNotEqual(p.cell(None), p.cell(["u", False, False, False]))
+        self.assertIn("Some(4), None", p.cell(["accessor", True, False, True, True]))
+        self.assertIn("None, Some(5)", p.cell(["accessor", False, True, True, True]))
+        for d in ([None, False, True, True], [1, False, True, True], ["x", True, True, True],
+                  ["007", False, True, True], ["accessor", 1, False, False, True], {}, []):
+            with self.assertRaises(ValueError):
+                p.cell(d)
+        row = arguments_predictions.answer(next(arguments_cases.cases()))
+        for bad in (row[:-1], [None, *row[1:]], [row[0], [1], *row[2:]], [*row[:5], 0, *row[6:]]):
+            with self.assertRaises(ValueError):
+                p.decode(bad)
+
+    def test_kernel_requires_builder_intermediate_steps_and_final_report(self):
+        c, p = arguments_cases, arguments_probes
+        together = c.Case(c.Call("Single", 1, 0), ("pin", "override"), False)
+        split = replace(together, edits=("pin", "value", "lock"))
+        calls = [together, split, c.Case(c.Call("Apart", 3, 2), ("pin", "drop", "access", "put"), True),
+                 c.Case(c.Call("StrictFn", 1, 0), ("access",), True),
+                 c.Case(c.Call("Twice", 1, 1), ("put",), False),
+                 c.Case(c.Call("FirstOfThree", 3, 0), ("put", "lock"), False)]
+        rows = [(x, p.predict(x)) for x in calls]
+        wrong = arguments_predictions.answer(together)
+        wrong[2] = "11"
+        other = (together, p.decode(wrong))
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "arguments_check.hthr"
+            probe_results.equations(p.PROBE, path, rows, [other])
+            good = probe_results.check(path)
+            self.assertEqual(good.returncode, 0, good.stdout)
+            source = path.read_text()
+            for old, new in (("Some(14)", "Some(12)"), ("number(23), Some(false)", "number(17), Some(false)")):
+                self.assertIn(old, source)
+                path.write_text(source.replace(old, new))
+                failed = probe_results.check(path)
+                self.assertNotEqual(failed.returncode, 0, failed.stdout)
+                self.assertIn("arguments_check.hthr:", failed.stdout)
+            for predicted, differences in (([other], []), (rows, rows[:1])):
+                probe_results.equations(p.PROBE, path, predicted, differences)
+                failed = probe_results.check(path)
+                self.assertNotEqual(failed.returncode, 0, failed.stdout)
+                self.assertIn("arguments_check.hthr:", failed.stdout)
+
+
 class OwnershipTests(unittest.TestCase):
     def test_matrix_and_pins(self):
         c, p = ownership_cases, ownership_probes
@@ -11507,6 +11596,8 @@ class Check(unittest.TestCase):
             (".get(rt.id, k, receiver,", ".get(rt.id, k, Object(rt.id),", "arguments_visible"),
             ("! Object(rt.id).same_value(receiver)", "Object(rt.id).same_value(receiver)", "arguments_set"),
             (".set(rt.id, k, v, receiver,", ".set(rt.id, k, v, Object(rt.id),", "arguments_set"),
+            ("k, receiver, rt.parent(vm))", "k, receiver, rt.parent(rt.other))", "arguments_visible"),
+            ("v, receiver, rt.parent(vm))", "v, receiver, rt.parent(rt.other))", "arguments_set"),
             ("if ok && hit", "if ok || hit", "arguments_delete"),
         ):
             with self.subTest(change=old):

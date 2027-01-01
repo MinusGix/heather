@@ -8,7 +8,7 @@ namespace Arguments {
 
     struct Client {
         other: Ordinary<Heap>,
-        parent: Eval<Heap, Option<InternalMethods<Heap>>>,
+        parent: Ordinary<Heap> → Eval<Heap, Option<InternalMethods<Heap>>>,
         allocate: Allocation → Heap → (ℕ × Heap),
     }
 

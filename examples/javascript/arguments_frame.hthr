@@ -1,0 +1,55 @@
+// Publication only adds cells to the new object and (for mapped
+// arguments) its private table. Any other receiver and the bindings
+// in the surrounding execution context remain available unchanged.
+import self::arguments_unsupplied;
+
+namespace Arguments {
+    fn Instance::id(a: Instance) → ℕ {
+        match a {
+            Mapped(m) => m.id,
+            Unmapped(p) => p.id,
+        }
+    }
+
+    fn Instance::supplied(a: Instance) → List<Value> {
+        match a {
+            Mapped(m) => m.xs,
+            Unmapped(p) => p.xs,
+        }
+    }
+
+    struct Frame(a: Instance, s: Heap) {
+        extra: a.result(s).heap.extra = s.heap.extra,
+        room: a.result(s).heap.extensible = s.heap.extensible,
+        outside: ∀ i: ℕ, i ≠ a.id() → i ≠ Succ(a.id()) → ∀ k: PropertyKey,
+            a.result(s).heap.own(i, k) = s.heap.own(i, k),
+    }
+
+    theorem ordinary_frame(p: Plain, s: Heap): Frame(Unmapped(p), s) {
+        let items := p.product().own;
+        have keep := unaffected(items, p.id, s);
+        Frame::mk(keep.right, keep.left, λ i diff _ k => other(items, p.id, i, diff, k, s))
+    }
+
+    theorem mapped_frame(b: Build, s: Heap): Frame(Mapped(b), s) {
+        let rows := b.rows().rev().map(seal);
+        let last := [iterator(b.c), visible(b.func)];
+        have first := unaffected(prefix(b), b.id, s);
+        have middle := unaffected(rows, b.table(), b.initial(s));
+        have end := unaffected(last, b.id, b.pairs(s));
+        apply Frame::mk(bindings_unchanged(b, s), end.left.trans(middle.left).trans(first.left));
+        λ i away hidden k => {
+            have a := other(prefix(b), b.id, i, away, k, s);
+            have m := other(rows, b.table(), i, hidden, k, b.initial(s));
+            have z := other(last, b.id, i, away, k, b.pairs(s));
+            z.trans(m).trans(a)
+        }
+    }
+
+    theorem frame(a: Instance, s: Heap): Frame(a, s) {
+        match a {
+            Mapped(b) => mapped_frame(b, s),
+            Unmapped(p) => ordinary_frame(p, s),
+        }
+    }
+}

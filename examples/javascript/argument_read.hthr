@@ -1,0 +1,95 @@
+import self::argument_drop;
+
+namespace ArgumentTrial {
+    fn Getter(cell: Option<OwnProperty>) → Sort {
+        match cell {
+            Some(AccessorProperty(Some(g), _, _, _)) => g = 4,
+            _ => Unit,
+        }
+    }
+
+    fn view(cell: Option<OwnProperty>, away: Bool) → Value {
+        match cell {
+            Some(DataProperty(v, _, _, _)) => v,
+            Some(AccessorProperty(Some(_), _, _, _)) => if away { number(31) } else { number(30) },
+            _ => Undefined,
+        }
+    }
+
+    fn Point::get(f: Point, away: Bool) → Value {
+        if f.link.is_some() { f.parameter } else { view(f.visible(), away) }
+    }
+
+    theorem parent_read(c: Scene, s: Arguments::Heap, f: Point, a: At(c, s, f), r: Value):
+        c.vm().get(1, c.k, r, Eval::pure(None)).run(s) = (Ok(Undefined), s)
+    {
+        rw(Ordinary::get, Eval::bind, prototype_empty(c, s, f, a));
+        Refl()
+    }
+
+    theorem read_cell<S>(
+        vm: Ordinary<S>, k: PropertyKey, s: S, cell: Option<OwnProperty>, away: Bool,
+        current: vm.own(8, k).run(s) = (Ok(cell), s),
+        parent: vm.get(1, k, receiver(away), Eval::pure(None)).run(s) = (Ok(Undefined), s),
+        getter: vm.call(4, receiver(away), []).run(s) = (Ok(if away { number(31) } else { number(30) }), s),
+        valid: Getter(cell),
+    ): vm.get(8, k, receiver(away), Eval::pure(vm.chain([1]))).run(s) = (Ok(view(cell, away)), s) {
+        rw(Ordinary::get, Eval::bind, current);
+        match cell {
+            None => parent,
+            Some(p) => match p {
+                DataProperty(_, _, _, _) => Refl(),
+                AccessorProperty(g, _, _, _) => match g {
+                    None => Refl(),
+                    Some(id) => {
+                        have yes: id = 4 := valid;
+                        rw(yes);
+                        getter
+                    },
+                },
+            },
+        }
+    }
+
+    theorem ordinary_read(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+        away: Bool,
+        safe: Separate(c), valid: Getter(f.visible()),
+    ): c.vm().get(8, c.k, receiver(away), c.parent()).run(s) = (Ok(view(f.visible(), away)), s) {
+        let r := receiver(away);
+        have call: c.vm().call(4, r, []).run(s) = (Ok(if away { number(31) } else { number(30) }), s) := {
+            rw(public_call(c, 4, r, [], safe.left));
+            match away {
+                _ => Refl(),
+            }
+        };
+        read_cell(c.vm(), c.k, s, f.visible(), away, current(c, s, f, a), parent_read(c, s, f, a, r), call, valid)
+    }
+
+    theorem get(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+        away: Bool,
+        safe: Separate(c), valid: Getter(f.visible()),
+    ): c.ops().get(c.k, receiver(away)).run(s) = (Ok(f.get(away)), s) {
+        have live := backed(c, s, f, a);
+        have normal := ordinary_read(c, s, f, a, away, safe, valid);
+        rw(Point::get, Scene::ops);
+        match mode: c.rows.is_some() {
+            false => {
+                rw(Scene::parent, Scene::vm, mode) in normal;
+                rw(disconnected(c, s, f, a, mode));
+                normal
+            },
+            true => {
+                rw(Scene::parent, Scene::vm, mode) in normal;
+                rw(Point::value) in live;
+                match f.link {
+                    None => Arguments::ordinary_read(c.rt(), c.k, s, receiver(away), live).trans(normal),
+                    Some(_) => Arguments::mapped_read(c.rt(), c.k, s, receiver(away), f.parameter, live),
+                }
+            },
+        }
+    }
+}

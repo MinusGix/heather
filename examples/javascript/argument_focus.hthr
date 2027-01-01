@@ -1,0 +1,72 @@
+// The observation only touches a single property key. Keep the full
+// store in the statement and carry the four observations that can
+// influence the next step. The two public accessors are disjoint from
+// every private pair allocated for these calls.
+import self::argument_sequence;
+
+namespace ArgumentTrial {
+    struct Scene {
+        base: Base,
+        k: PropertyKey,
+        rows: Option<List<Arguments::Link>>,
+    }
+
+    fn Scene::rt(c: Scene) → Arguments::Runtime<Arguments::Heap> {
+        client(c.base).mount(8, 9, c.rows.unwrap_or([]))
+    }
+
+    fn Scene::vm(c: Scene) → Ordinary<Arguments::Heap> {
+        if c.rows.is_some() { c.rt().public_ops() } else { client(c.base).ordinary(8) }
+    }
+
+    fn Scene::parent(c: Scene) → Eval<Arguments::Heap, Option<InternalMethods<Arguments::Heap>>> {
+        client(c.base).parent(c.vm())
+    }
+
+    fn Scene::ops(c: Scene) → Arguments::Methods {
+        if c.rows.is_some() {
+            c.rt().methods()
+        } else {
+            client(c.base).unmapped(8)
+        }
+    }
+
+    fn Separate(c: Scene) → Sort {
+        Arguments::route(c.rows.unwrap_or([]), 4) = None ∧ Arguments::route(c.rows.unwrap_or([]), 5) = None
+    }
+
+    struct Point {
+        parameter: Value,
+        cell: Option<OwnProperty>,
+        link: Option<ℕ>,
+        other: Option<OwnProperty>,
+    }
+
+    fn pair(g: ℕ) → OwnProperty { AccessorProperty(Some(g), Some(Succ(g)), false, true) }
+
+    fn Source(c: Scene, link: Option<ℕ>) → Sort {
+        match link {
+            None => Unit,
+            Some(g) => c.rows.is_some() = true
+                ∧ Arguments::route(c.rows.unwrap_or([]), g) = Some(ReadArg(Arg::Getter::mk(x, 0)))
+                ∧ Arguments::route(c.rows.unwrap_or([]), Succ(g)) = Some(WriteArg(Arg::Setter::mk(x, 0))),
+        }
+    }
+
+    struct At(c: Scene, s: Arguments::Heap, f: Point) {
+        env: Arg::Store,
+        here: s.heap.extra = Some(env),
+        holds: Arg::Holds(env, 0, x, false, f.parameter),
+        public: s.heap.own(8, c.k) = f.cell,
+        open: s.heap.extensible(8) = true,
+        private: s.heap.own(9, c.k) = f.link.map(pair),
+        live: Source(c, f.link),
+        remote: s.heap.own(6, c.k) = f.other,
+        room: s.heap.extensible(6) = true,
+        parent: s.heap.own(1, c.k) = None,
+    }
+
+    fn Point::value(f: Point) → Option<Value> { f.link.map(λ _ => f.parameter) }
+
+    fn Point::visible(f: Point) → Option<OwnProperty> { Arguments::overlay(f.cell, f.value()) }
+}

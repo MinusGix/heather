@@ -1035,6 +1035,86 @@ scripts/ecma-import/translate.py --show 'ArgumentsExoticObject.[[DefineOwnProper
 scripts/ecma-import/translate.py --uses HasOwnProperty
 ```
 
+### Can two descriptor changes be combined?
+
+Try this in a script without a strict directive. Changing the
+configurability of an index still leaves it writable. Can a second edit
+change the value and turn off writability in one call?
+
+```js
+function pin(x) {
+    Reflect.defineProperty(arguments, "0", { configurable: false })
+    Reflect.defineProperty(arguments, "0", { value: 23, writable: false })
+    return [x, arguments[0]]
+}
+pin(11)
+```
+
+ECMA-262 predicts `[23, 23]`. Step 7.b.i of
+[`[[DefineOwnProperty]]`](https://tc39.es/ecma262/2026/#sec-arguments-exotic-objects-defineownproperty-p-desc)
+uses the original descriptor's value to set the parameter. Step 7.b.ii
+then deletes the private entry. The first edit preserves the map, even
+though it prevents future changes to configurability.
+
+[`Arguments::pin_then_close`](../../examples/javascript/arguments_pinned.hthr)
+proves this for any replacement value, including explicit `undefined`.
+Start with a writable own data property and a live pair. The parameter
+and the stored value can differ. Both the combined edit and a separate
+value edit followed by `{ writable: false }` succeed, write the parameter
+and leave a non-writable, non-configurable index with the same value,
+the original enumerability and no private entry. This compares those
+observations. The two traces have different numbers of public calls.
+
+| Edits, starting from `pin(11)`'s initial state | Chrome 156, Node 24 and 26 | Firefox 153, SpiderMonkey 128, both QuickJS builds |
+| --- | --- | --- |
+| As above | `[11, 23]` | `[23, 23]` |
+| Split the second edit into two | `[23, 23]` | `[23, 23]` |
+| Put all three fields in the first edit | `[23, 23]` | `[23, 23]` |
+
+The larger [experiment](../../scripts/ecma-import/arguments-cases.js)
+crosses twenty calls and indices with 42 edit sequences and two receivers.
+It first writes `11n` to `x`. It reads the index, records the Boolean from
+each edit and inspects both the binding and its public descriptor. It
+then writes `12n` to `x`, reads through the chosen receiver, attempts
+to store `13n` through that receiver and observes the final binding and
+both descriptors. A getter distinguishes the receivers and a setter
+writes `19n`. Cases include missing and extra arguments, repeats and
+strict, default and rest parameters.
+
+- [Setup](../../examples/javascript/argument_slot.hthr) uses the
+  generated creation rules and proves which printed key names the
+  public value and private pair. The [frame proof](../../examples/javascript/arguments_frame.hthr)
+  tracks which other objects and bindings survive construction.
+- [Each step](../../examples/javascript/argument_trace.hthr) carries
+  the actual heap forward. Even a miss at `Object.prototype` can
+  [dispatch back to the receiver](../../examples/javascript/argument_absent.hthr).
+  The [certificate](../../examples/javascript/argument_certificate.hthr)
+  checks the proposed intermediate states and observations. A wrong
+  prediction or a spurious difference has to pass the kernel too.
+- The header and call inputs are supplied. The [fragment](../../examples/javascript/argument_trials.hthr)
+  assumes the binding after the first assignment, an empty indexed
+  prototype and fresh object identities. It selects the ordinary or
+  mapped constructor by strictness and parameter simplicity for these
+  functions. It does not evaluate arbitrary bodies or initializers.
+
+Firefox, SpiderMonkey and both QuickJS builds agreed on all 1,680
+reports. All three V8 runs agreed on 1,600 and differed on the same 80.
+Only the binding immediately after the edits differed. Eight linked
+positions, both receivers and five edit sequences account for the 80.
+These include a prior assignment to `17n`, a refused edit, and writing
+`undefined`. The separate Test262 group passed all 460 runs from
+263 files in each of the five shells. Those passes alone miss the
+difference above.
+
+```sh
+scripts/ecma-import/compare-arguments.py --engine node --replay
+scripts/ecma-import/shell_tests.py target/ecma/test262 --engine node --group arguments
+```
+
+The comparison exits unsuccessfully on a mismatch, including a known
+one. Its proof file in `target/ecma/arguments_checked.hthr` contains the
+matching equations and inequalities for distinct disagreements.
+
 ### What does the built-in factory promise?
 
 ```sh

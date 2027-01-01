@@ -224,6 +224,8 @@ The four [indexed reads](../scripts/ecma-import/compare-access.py) have 586 chec
 
 [Mapped arguments](../docs/library/javascript-functions.md#when-does-an-index-stop-following-the-parameter) connects both property stores, the captured parameters and all five public exotic methods. `Arguments::read_at` distinguishes the original argument from the live binding. `lock_at` proves that the snapshot survives arbitrary later parameter changes. `assigned` follows the two setter calls. `deleted`, `kept` and `replace_pair` cover link removal and failure. Both Rust kernels and Lean accepted 11,482 entries. All twelve type-correct method mutations broke a proof.
 
+[Combining descriptor edits](../docs/library/javascript-functions.md#can-two-descriptor-changes-be-combined) left an old parameter value in 80 of 1,680 observations on Chrome 156 and Node 24 and 26. Both QuickJS builds, Firefox and SpiderMonkey matched all 1,680. `Arguments::pin_then_close` proves the combined and split forms write the same arbitrary value before unlinking the index. Both Rust kernels replayed all 13,516 entries, including 1,680 equations and 80 inequalities, with zero axioms or unfinished proofs. The 460 pinned Test262 runs passed in each of five shells.
+
 [Arguments creation](../docs/library/javascript-functions.md#which-arguments-share-a-parameter) installs a map entry exactly for a supplied last occurrence. `Arguments::eligible` proves this on positions. `last_supplied` proves it for the private property store under the decimal key bound. Both Rust kernels and Lean accepted the 11,283 entries, including `through` for a duplicated parameter.
 
 [Built-in creation](../docs/library/javascript-functions.md#what-do-the-hidden-argument-accessors-capture) accounts for realm and prototype defaults, the initial name, string capacity and both public writes. `Arg::linked` follows a setter through the live declarative store to a getter. `Arg::independent` preserves other bindings and `Arg::waiting` shows why the assertions require initialization. All ten changed implementations type-checked and broke a client proof.
@@ -328,7 +330,7 @@ The caller supplies decimal formatting outside the index specialization, functio
 The memory model covers finite histories of one agent with an empty host order. Extend the validity proof to read-modify-write operations and several agents. Keep the separate membership tests visible until the block condition in the specification is clear.
 
 ## Resume
-Check `examples/javascript/arguments_behavior.hthr`. Exercise the mapped and ordinary paths against engines and Test262. Connect creation to function declaration instantiation, including the special handling of the name `arguments`.
+Check `examples/javascript/arguments_pinned.hthr`. Run `scripts/ecma-import/compare-arguments.py --engine node --replay` for the parameter update and `shell_tests.py target/ecma/test262 --engine node --group arguments` in the importer for Test262. Connect creation to function declaration instantiation, including the special handling of the name `arguments`.
 
 Run `scripts/ecma-import/compare-blocks.py --engine node --replay`. Inspect `examples/javascript/block_reports.hthr` and `target/ecma/block_entries.hthr`.
 Check `examples/javascript/block_distinct.hthr` for the two comparisons and `block_reflection.hthr` for live construction and key observations.

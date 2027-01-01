@@ -1,0 +1,94 @@
+// Exact public reflection also covers a formal argument with no
+// corresponding actual. No spelling beyond the safe integer bound is
+// assumed to preserve its index.
+import self::arguments_instance;
+
+namespace Arguments {
+    fn data_cell(v: Value) → OwnProperty { DataProperty(v, true, true, true) }
+
+    theorem beyond(d: DecimalFormat, id: ℕ, xs: List<Value>):
+        ∀ i, j: ℕ, ∀ s: Heap, i + xs.len() <= j
+            → j < 2 ^ 53
+            → Closure::commit(elements(d, xs, i), id, s).heap.own(id, JSArray::key_at(d, j)) =
+        s.heap.own(id, JSArray::key_at(d, j))
+    {
+        match xs {
+            [] => λ _ _ _ _ _ => Refl(),
+            [v, ..tail] with (ih) => λ i j s earlier small => {
+                rw(List::len) in earlier;
+                let k := JSArray::key_at(d, i);
+                let p := data_cell(v);
+                have diff: (JSArray::key_at(d, j) == k: Bool) = false :=
+                    separate(d, j, i, small, by omega).trans(Reflects::eq_false(_, same_reflects(j, i), by omega));
+                have keep := s.heap.frame(id, k, p, id, JSArray::key_at(d, j), by ground(diff));
+                ih(Succ(i), j, s.put(id, k, p), by omega, small).trans(keep)
+            },
+        }
+    }
+
+    theorem element_cell(
+        d: DecimalFormat, id: ℕ, xs: List<Value>, j: ℕ, s: Heap,
+        bound: xs.len() <= 2 ^ 53, small: j < 2 ^ 53,
+        blank: s.heap.own(id, JSArray::key_at(d, j)) = None,
+    ): Closure::commit(elements(d, xs, 0), id, s).heap.own(id, JSArray::key_at(d, j)) = xs.get(j).map(data_cell) {
+        if here: j < xs.len() {
+            have ⟨v, old, installed⟩ := within(d, id, xs, 0, j, s, here, by omega);
+            rw(add_left_zero) in installed;
+            rw(old);
+            installed
+        } else {
+            rw(nth_past_end(xs, j, by omega));
+            beyond(d, id, xs, 0, j, s, by omega, small).trans(blank)
+        }
+    }
+
+    theorem mapped_cells(
+        b: Build, s: Heap, j: ℕ,
+        room: Room(b, s),
+        small: j < 2 ^ 53,
+        blank: s.heap.own(b.id, b.index(j)) = None,
+    ):
+        b.result(s).heap.own(b.id, b.index(j)) = b.xs.get(j).map(data_cell)
+            ∧ b.result(s).heap.own(b.table(), b.index(j)) = slot(b.rows(), j).map(Link::cell)
+    {
+        have bound := room.right.right.right;
+        have here := element_cell(b.c.digits, b.id, b.xs, j, s, bound, small, blank);
+        have row := installed_row(b, s, b.index(j), room);
+        rw(Build::index, indexed(b.c, b.rows(), j, small, printed_rows(b, bound))) in row;
+        ⟨survives(b, s, j, small).trans(here), row⟩
+    }
+
+    theorem concatenate<X>(id: ℕ, xs, ys: List<Closure::Property>):
+        ∀ s: KeyLog<X>, Closure::commit(xs ++ ys, id, s) = Closure::commit(ys, id, Closure::commit(xs, id, s))
+    {
+        match xs {
+            [] => λ _ => Refl(),
+            [p, .._] with (ih) => λ s => ih(s.put(id, p.key, p.cell)),
+        }
+    }
+
+    theorem plain_cell(
+        p: Plain, s: Heap, j: ℕ,
+        bound: p.xs.len() <= 2 ^ 53, small: j < 2 ^ 53,
+        blank: s.heap.own(p.id, JSArray::key_at(p.c.digits, j)) = None,
+    ): p.result(s).heap.own(p.id, JSArray::key_at(p.c.digits, j)) = p.xs.get(j).map(data_cell) {
+        let d := p.c.digits;
+        let k := JSArray::key_at(d, j);
+        let id := p.id;
+        let policy: NumericText::Policy := λ _ => Truncate;
+        let header := size(p.xs);
+        let u := s.put(id, header.key, header.cell);
+        have length := JSArray::not_header(d, policy, j, JSArray::safe_names(d, policy, 2 ^ 53, le_refl(_))(j, small));
+        have free := different_key(s, id, k, header, length).trans(blank);
+        let items := elements(d, p.xs, 0);
+        let t := Closure::commit(items, id, u);
+        let it := iterator(p.c);
+        let last := restricted(p.c);
+        have index := element_cell(d, id, p.xs, j, u, bound, small, free);
+        have keeps := different_key(t, id, k, it, no_symbol(d, j, p.c.iterator));
+        have end := different_key(t.put(id, it.key, it.cell), id, k, last, distinct_callee(d, j, small));
+        have shape := plain_shape(p.c, id, p.xs).right.right.right.right;
+        rw(Plain::result, Plain::product, shape, concatenate(id, [header, ..items], [it, last], s));
+        end.trans(keeps).trans(index)
+    }
+}

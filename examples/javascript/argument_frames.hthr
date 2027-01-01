@@ -1,0 +1,63 @@
+// A store update changes only the corresponding coordinate. These
+// rules carry the environment and the permissions through a whole trace.
+import self::argument_focus;
+
+namespace ArgumentTrial {
+    fn move(s: Arguments::Heap, env: Arg::Store, v: Value) → Arguments::Heap {
+        Arguments::replace(s, Some(Arg::changed(env, 0, x, false, v)))
+    }
+
+    theorem moved(
+        c: Scene, s: Arguments::Heap, f: Point, a: At(c, s, f), v: Value,
+    ): At(c, move(s, a.env, v), f with { parameter = v }) {
+        At::mk(Arg::changed(a.env, 0, x, false, v), Refl(), Arg::stored(a.env, 0, x, false, v),
+            a.public, a.open, a.private, a.live, a.remote, a.room, a.parent)
+    }
+
+    theorem installed(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+        p: OwnProperty,
+    ): At(c, s.put(8, c.k, p), f with { cell = Some(p) }) {
+        At::mk(a.env, a.here, a.holds, s.heap.installed(8, c.k, p), a.open, a.private,
+            a.live, a.remote, a.room, a.parent)
+    }
+
+    theorem erased(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+    ): At(c, s.remove(8, c.k), f with { cell = None }) {
+        At::mk(a.env, a.here, a.holds, s.heap.removed(8, c.k), a.open, a.private,
+            a.live, a.remote, a.room, a.parent)
+    }
+
+    theorem unplugged(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+    ): At(c, s.remove(9, c.k), f with { link = None }) {
+        At::mk(a.env, a.here, a.holds, a.public, a.open, s.heap.removed(9, c.k),
+            (), a.remote, a.room, a.parent)
+    }
+
+    theorem redirected(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+        p: OwnProperty,
+    ): At(c, s.put(6, c.k, p), f with { other = Some(p) }) {
+        At::mk(a.env, a.here, a.holds, a.public, a.open, a.private,
+            a.live, s.heap.installed(6, c.k, p), a.room, a.parent)
+    }
+
+    theorem parameter(c: Scene, s: Arguments::Heap, f: Point, a: At(c, s, f)): read.run(s) = (Ok(f.parameter), s) {
+        rw(read, Arguments::execute, a.here, Arg::read(a.env, 0, x, false, f.parameter, a.holds));
+        Refl()
+    }
+
+    theorem changed(c: Scene, s: Arguments::Heap, f: Point, a: At(c, s, f), v: Value):
+        Arguments::execute(WriteArg(Arg::Setter::mk(x, 0)), [v]).run(s) = (Ok(Undefined), move(s, a.env, v))
+    {
+        rw(Arguments::execute, a.here, Arguments::received,
+            Arg::write(a.env, 0, x, false, f.parameter, v, a.holds));
+        Refl()
+    }
+}

@@ -1,0 +1,85 @@
+// Reduce setup to list lookup by index. The actual store is still
+// addressed by the printed string "0", "1" or "2".
+import self::arguments_frame;
+import self::arguments_pinned;
+import self::argument_certificate;
+
+namespace ArgumentTrial {
+    fn NameAt(k: PropertyKey, i: ℕ, safe: i < 2 ^ 53) → Sort {
+        let size: JSSize := Restricted::mk(i, safe);
+        k = StringKey(DecimalKey::text(size))
+    }
+
+    theorem named(
+        d: DecimalFormat, k: PropertyKey, i: ℕ, safe: i < 2 ^ 53,
+        name: NameAt(k, i, safe),
+    ): k = JSArray::key_at(d, i) {
+        let size: JSSize := Restricted::mk(i, safe);
+        have printed: JSArray::spelling(d, i) = DecimalKey::text(size) := JSArray::exact_name(d, size);
+        rw(JSArray::key_at, printed);
+        name
+    }
+
+    fn position(a: Arguments::Instance, i: ℕ) → Option<OwnProperty> {
+        match a {
+            Mapped(m) => Arguments::slot(m.rows(), i).map(Arguments::Link::cell),
+            Unmapped(_) => None,
+        }
+    }
+
+    theorem cells(
+        a: Arguments::Instance, i: ℕ, k: PropertyKey, small: i < 2 ^ 53,
+        name: NameAt(k, i, small),
+        ready: Arguments::Available(a, start), bound: a.supplied().len() <= 2 ^ 53,
+    ):
+        a.result(start).heap.own(a.id(), k) = a.supplied().get(i).map(Arguments::data_cell)
+            ∧ a.result(start).heap.own(Succ(a.id()), k) = position(a, i)
+    {
+        match a {
+            Mapped(m) => {
+                rw(named(m.c.digits, k, i, small, name));
+                Arguments::mapped_cells(m, start, i, ready, small, Refl())
+            },
+            Unmapped(p) => {
+                have untouched := Arguments::other(p.product().own, p.id, Succ(p.id), by omega, k, start);
+                have value := Arguments::plain_cell(p, start, i, bound, small, Refl());
+                rw(named(p.c.digits, k, i, small, name).symm) in value;
+                ⟨value, untouched⟩
+            },
+        }
+    }
+
+    theorem ready(a: Arguments::Instance, bound: a.supplied().len() <= 2 ^ 53): Arguments::Available(a, start) {
+        match a {
+            Mapped(_) => ⟨⟨Refl(), λ _ => Refl()⟩, Refl(), λ _ => Refl(), bound⟩,
+            Unmapped(_) => ⟨Refl(), λ _ => Refl()⟩,
+        }
+    }
+
+    theorem start_at(
+        b: Base, h: Header, xs: List<Value>, k: PropertyKey, i: ℕ, f: Point, small: i < 2 ^ 53,
+        name: NameAt(k, i, small),
+        id: instance(b, h, xs).id() = 8,
+        bound: instance(b, h, xs).supplied().len() <= 2 ^ 53,
+        operations: instance(b, h, xs).methods() = inspect(b, h, xs, k).ops(),
+        public: instance(b, h, xs).supplied().get(i).map(Arguments::data_cell) = f.cell,
+        private: position(instance(b, h, xs), i) = f.link.map(pair),
+        safe: Separate(inspect(b, h, xs, k)),
+        captured: Source(inspect(b, h, xs, k), f.link),
+        initialized: f.parameter = number(11), empty: f.other = None,
+    ): Setup(b, h, xs, k, f) {
+        let a := instance(b, h, xs);
+        have prepared := ready(a, bound);
+        have both := cells(a, i, k, small, name, prepared, bound);
+        rw(id, public, private) in both;
+        have stayed := Arguments::frame(a, start);
+        have untouched := stayed.outside;
+        rw(id) in untouched;
+        have remote: a.result(start).heap.own(6, k) = f.other :=
+            { rw(empty); untouched(6, by decide, by decide, k) };
+        have old: Arg::Holds(bindings, 0, x, false, f.parameter) := { rw(initialized); Refl() };
+        have ext: ∀ n: ℕ, a.result(start).heap.extensible(n) = true := λ _ => { rw(stayed.room); Refl() };
+        Setup::mk(prepared, operations, safe, At::mk(bindings, stayed.extra, old, both.left, ext(8),
+            both.right, captured, remote, ext(6), untouched(1, by decide, by decide, k)))
+    }
+}

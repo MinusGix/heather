@@ -1,0 +1,103 @@
+// A successful action relates two points of the observation without
+// discarding the rest of the heap. Combining actions threads the very
+// same witness through the translated Eval.bind.
+import self::argument_backing;
+
+namespace ArgumentTrial {
+    fn Runs<A>(c: Scene, s: Arguments::Heap, e: Eval<Arguments::Heap, A>, result: A × Point) → Sort {
+        ∃ t: Arguments::Heap, e.run(s) = (Ok(result.fst), t) ∧ At(c, t, result.snd)
+    }
+
+    theorem chain<A, B>(
+        c: Scene, s: Arguments::Heap, e: Eval<Arguments::Heap, A>, r: A × Point, next: A → Eval<Arguments::Heap, B>,
+        out: B × Point,
+        first: Runs(c, s, e, r),
+        rest: ∀ t: Arguments::Heap, At(c, t, r.snd) → Runs(c, t, next(r.fst), out),
+    ): Runs(c, s, e.bind(next), out) {
+        have ⟨t, ok, here⟩ := first;
+        have ⟨u, more, last⟩ := rest(t, here);
+        ⟨u, { rw(Eval::bind, ok); more }, last⟩
+    }
+
+    fn Point::cut(f: Point, remove: Bool) → Point { if remove { f with { link = None } } else { f } }
+
+    fn release(c: Scene, remove: Bool) → Eval<Arguments::Heap, Unit> {
+        if remove {
+            <- c.rt().unlink(c.k);
+            Eval::pure(())
+        } else {
+            Eval::pure(())
+        }
+    }
+
+    theorem released(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+        live: f.link.is_some() = true,
+        remove: Bool,
+    ): Runs(c, s, release(c, remove), ((), f.cut(remove))) {
+        match remove {
+            false => ⟨s, Refl(), a⟩,
+            true => ⟨s.remove(9, c.k), { rw(release, Eval::bind, disconnect(c, s, f, a, live)); Refl() },
+                unplugged(c, s, f, a)⟩,
+        }
+    }
+
+    fn Point::after(f: Point, d: PropertyDescriptor) → Point {
+        if d.is_accessor() {
+            f.cut(true)
+        } else {
+            let updated := match d.value() {
+                None => f,
+                Some(v) => f with { parameter = v },
+            };
+            updated.cut(d.writable() == Some(false))
+        }
+    }
+
+    theorem affected(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+        live: f.link.is_some() = true,
+        d: PropertyDescriptor,
+    ): Runs(c, s, c.rt().after(c.k, d), ((), f.after(d))) {
+        let remove: Bool := d.writable() == Some(false);
+        rw(Arguments::Runtime::after, Point::after);
+        match d.is_accessor() {
+            true => released(c, s, f, a, live, true),
+            false => match d.value() {
+                None => {
+                    have ⟨t, done, last⟩ := released(c, s, f, a, live, remove);
+                    ⟨t, done, last⟩
+                },
+                Some(v) => {
+                    let u := move(s, a.env, v);
+                    let next := f with { parameter = v };
+                    have ⟨t, done, last⟩ := released(c, u, next, moved(c, s, f, a, v), live, remove);
+                    have set := forward(c, s, f, a, live, v);
+                    have next_edit := Eval::bind_ok(e = c.rt().access().set_object(9, c.k, v, false), s = s,
+                        set, λ _ => release(c, remove));
+                    ⟨t, next_edit.trans(done), last⟩
+                },
+            },
+        }
+    }
+
+    fn Point::finish(f: Point, d: PropertyDescriptor) → Point {
+        if f.link.is_some() { f.after(d) } else { f }
+    }
+
+    theorem concluded(c: Scene, s: Arguments::Heap, f: Point, a: At(c, s, f), d: PropertyDescriptor):
+        Runs(c, s, Arguments::conclusion(c.rt(), c.k, d, f.link.is_some()), (true, f.finish(d)))
+    {
+        rw(Point::finish);
+        match hit: f.link.is_some() {
+            false => ⟨s, Refl(), a⟩,
+            true => {
+                have ⟨t, done, last⟩ := affected(c, s, f, a, hit, d);
+                have yes := Eval::bind_ok(e = c.rt().after(c.k, d), s = s, done, λ _ => Eval::pure(true));
+                ⟨t, yes, last⟩
+            },
+        }
+    }
+}

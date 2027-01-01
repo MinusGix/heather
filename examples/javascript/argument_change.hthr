@@ -1,0 +1,57 @@
+// Validate once against the overlaid property. A refused edit leaves
+// all coordinates alone. Only the original descriptor reaches finish.
+import self::argument_effects;
+
+namespace ArgumentTrial {
+    fn Point::proposal(f: Point, d: PropertyDescriptor) → Definition {
+        Arguments::prepared(d, f.value()).validate(true, f.visible())
+    }
+
+    fn Point::define(f: Point, d: PropertyDescriptor) → Bool × Point {
+        match f.proposal(d) {
+            Refuse => (false, f),
+            Unchanged => (true, f.finish(d)),
+            Install(p) => (true, (f with { cell = Some(p) }).finish(d)),
+        }
+    }
+
+    theorem definition(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+        d: PropertyDescriptor,
+    ): c.ops().define(c.k, d).run(s) = c.rt().define(c.k, d).run(s) {
+        rw(Scene::ops);
+        match mode: c.rows.is_some() {
+            true => Refl(),
+            false => {
+                have live := backed(c, s, f, a);
+                rw(Point::value, disconnected(c, s, f, a, mode)) in live;
+                Arguments::unmapped_definition(c.rt(), c.k, d, s, live).symm
+            },
+        }
+    }
+
+    theorem defined(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+        d: PropertyDescriptor,
+    ): Runs(c, s, c.ops().define(c.k, d), f.define(d)) {
+        let rt := c.rt();
+        have slot: rt.store.slots.lookup(rt.id, c.k, s) = f.cell := a.public;
+        have ext: rt.store.extensible(rt.id, s) = true := a.open;
+        have same: f.value().is_some() = f.link.is_some() := {
+            rw(Point::value);
+            match f.link {
+                _ => Refl(),
+            }
+        };
+        have proof := Arguments::definition(rt, c.k, d, s, f.value(), backed(c, s, f, a));
+        rw(Arguments::proposed, slot, ext, same) in proof;
+        rw(Runs, definition(c, s, f, a, d), Point::define, Point::proposal, Point::visible, proof);
+        match Arguments::prepared(d, f.value()).validate(true, Arguments::overlay(f.cell, f.value())) {
+            Refuse => ⟨s, Refl(), a⟩,
+            Unchanged => concluded(c, s, f, a, d),
+            Install(p) => concluded(c, s.put(8, c.k, p), f with { cell = Some(p) }, installed(c, s, f, a, p), d),
+        }
+    }
+}

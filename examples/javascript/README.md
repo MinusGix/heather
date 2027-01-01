@@ -708,9 +708,9 @@ They do not certify the interpretation of the source or count conformance tests.
 |---|---|---:|---:|---:|
 | [`ArgumentsExoticObject.[[GetOwnProperty]]`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L14451-L14457) | [arguments_methods.hthr L6](arguments_methods.hthr#L6-L20) | 7 | 3 | 0 |
 | [`ArgumentsExoticObject.[[DefineOwnProperty]]`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L14473-L14491) | [arguments_methods.hthr L23](arguments_methods.hthr#L23-L67) | 19 | 8 | 0 |
-| [`ArgumentsExoticObject.[[Get]]`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L14507-L14511) | [arguments_methods.hthr L70](arguments_methods.hthr#L70-L77) | 5 | 3 | 0 |
-| [`ArgumentsExoticObject.[[Set]]`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L14528-L14536) | [arguments_methods.hthr L80](arguments_methods.hthr#L80-L84) | 9 | 4 | 0 |
-| [`ArgumentsExoticObject.[[Delete]]`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L14551-L14556) | [arguments_methods.hthr L87](arguments_methods.hthr#L87-L92) | 6 | 3 | 0 |
+| [`ArgumentsExoticObject.[[Get]]`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L14507-L14511) | [arguments_methods.hthr L70](arguments_methods.hthr#L70-L78) | 5 | 3 | 0 |
+| [`ArgumentsExoticObject.[[Set]]`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L14528-L14536) | [arguments_methods.hthr L81](arguments_methods.hthr#L81-L86) | 9 | 4 | 0 |
+| [`ArgumentsExoticObject.[[Delete]]`](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L14551-L14556) | [arguments_methods.hthr L89](arguments_methods.hthr#L89-L94) | 6 | 3 | 0 |
 
 ### array_buffer.hthr
 

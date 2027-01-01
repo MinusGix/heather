@@ -1,0 +1,49 @@
+import self::argument_absent;
+
+namespace ArgumentTrial {
+    theorem across<S>(
+        vm: Ordinary<S>, k: PropertyKey, v: Value, parent: Eval<S, Option<InternalMethods<S>>>, s: S, x: Value,
+        e, c: Bool,
+        here: vm.own(8, k).run(s) = (Ok(Some(DataProperty(x, true, e, c))), s),
+        blank: vm.own(6, k).run(s) = (Ok(None), s),
+    ): vm.set(8, k, v, Object(6), parent).run(s) = vm.create_data_property(6, k, v).run(s) {
+        have next: vm.set_with_own_descriptor(k, v, Object(6), Some(DataProperty(x, true, e, c)), parent).run(s) =
+            vm.create_data_property(6, k, v).run(s) :=
+            by ground(Ordinary::set_with_own_descriptor, Eval::bind, blank);
+        rw(Ordinary::set, Eval::bind, here);
+        next
+    }
+
+    fn Point::assign(f: Point, v: Value, away: Bool) → Bool × Point {
+        if away { (true, f.remote(v)) } else { f.define(Arguments::edit(v, None)) }
+    }
+
+    theorem assigned(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+        other: f.other = None,
+        old, v: Value, e, cfg, away: Bool,
+        here: f.visible() = Some(DataProperty(old, true, e, cfg)),
+    ): Runs(c, s, onward(c, v, away), f.assign(v, away)) {
+        let parent := c.parent();
+        have cell := current(c, s, f, a);
+        have blank := external(c, s, f, a);
+        rw(here) in cell;
+        rw(other) in blank;
+        match away {
+            false => {
+                have write := Arguments::same_receiver(c.vm(), 8, c.k, v, parent, s, old, e, cfg, cell);
+                rw(self_change) in write;
+                have yes: onward(c, v, false).run(s) = c.ops().define(c.k, Arguments::edit(v, None)).run(s) := write;
+                rw(yes);
+                defined(c, s, f, a, Arguments::edit(v, None))
+            },
+            true => {
+                have write := across(c.vm(), c.k, v, parent, s, old, e, cfg, cell, blank);
+                rw(Ordinary::create_data_property, other_change) in write;
+                have done := s.fresh(6, c.k, NewData(v, true, true, true).describe(), a.room, a.remote.trans(other));
+                ⟨s.put(6, c.k, created(v)), write.trans(done), redirected(c, s, f, a, created(v))⟩
+            },
+        }
+    }
+}

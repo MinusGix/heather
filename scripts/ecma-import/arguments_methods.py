@@ -192,7 +192,8 @@ def define(save, refused, strict, cut, done):
 GET = """fn Arguments::Runtime::get<S>(rt: Arguments::Runtime<S>, k: PropertyKey, receiver: Value) → Eval<S, Value> {
     let hit <- rt.linked(k);
     if ! hit {
-        rt.dispatch(rt.own, rt.define).get(rt.id, k, receiver, rt.parent)
+        let vm := rt.dispatch(rt.own, rt.define);
+        vm.get(rt.id, k, receiver, rt.parent(vm))
     } else {
         rt.access().get_object(rt.table, k)
     }
@@ -203,7 +204,8 @@ def setter(strict):
     return f"""fn Arguments::Runtime::set<S>(rt: Arguments::Runtime<S>, k: PropertyKey, v, receiver: Value) → Eval<S, Bool> {{
     let hit <- if ! Object(rt.id).same_value(receiver) {{ Eval::pure(false) }} else {{ rt.linked(k) }};
     <- if hit {{ rt.access().set_object(rt.table, k, v, {strict}) }} else {{ Eval::pure(()) }};
-    rt.dispatch(rt.own, rt.define).set(rt.id, k, v, receiver, rt.parent)
+    let vm := rt.dispatch(rt.own, rt.define);
+    vm.set(rt.id, k, v, receiver, rt.parent(vm))
 }}"""
 
 

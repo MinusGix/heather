@@ -1,0 +1,102 @@
+import self::argument_trials;
+
+namespace ArgumentTrial {
+    inductive Action {
+        Put,
+        Drop,
+        Change(d: PropertyDescriptor),
+    }
+
+    fn edit(vm: Arguments::Methods, k: PropertyKey, a: Action) → Eval<Arguments::Heap, Bool> {
+        match a {
+            Put => vm.set(k, number(17), Object(8)),
+            Drop => vm.delete(k),
+            Change(d) => vm.define(k, d),
+        }
+    }
+
+    fn updates(vm: Arguments::Methods, k: PropertyKey, changes: List<Action>) → Eval<Arguments::Heap, List<Bool>> {
+        match changes {
+            [] => Eval::pure([]),
+            [a, .._] with (rest) => {
+                let ok <- edit(vm, k, a);
+                rest.map(λ more => [ok, ..more])
+            },
+        }
+    }
+
+    struct Report {
+        before: Value,
+        edits: List<Bool>,
+        during: Value,
+        snapshot: Option<OwnProperty>,
+        after: Value,
+        written: Bool,
+        last: Value,
+        public: Option<OwnProperty>,
+        other: Option<OwnProperty>,
+    }
+
+    generate decidable_eq(Report);
+
+    fn receiver(away: Bool) → Value { if away { Object(6) } else { Object(8) } }
+
+    // Both halves read through the chosen receiver, perform an edit,
+    // then inspect the binding and the own descriptor in that order.
+    struct Snapshot<A> {
+        index: Value,
+        outcome: A,
+        binding: Value,
+        cell: Option<OwnProperty>,
+    }
+
+    fn inspect_index<S, A>(
+        get: Eval<S, Value>,
+        change: Eval<S, A>,
+        parameter: Eval<S, Value>,
+        own: Eval<S, Option<OwnProperty>>,
+    ) → Eval<S, Snapshot<A>> {
+        let index <- get;
+        let outcome <- change;
+        let binding <- parameter;
+        let cell <- own;
+        Eval::pure(Snapshot::mk(index, outcome, binding, cell))
+    }
+
+    fn sequence<S>(
+        get: Eval<S, Value>,
+        changes: Eval<S, List<Bool>>,
+        parameter: Eval<S, Value>,
+        own: Eval<S, Option<OwnProperty>>,
+        write: Eval<S, Value>,
+        assign: Eval<S, Bool>,
+        foreign: Eval<S, Option<OwnProperty>>,
+    ) → Eval<S, Report> {
+        let first <- inspect_index(get, changes, parameter, own);
+        <- write;
+        let second <- inspect_index(get, assign, parameter, own);
+        let other <- foreign;
+        Eval::pure(Report::mk(first.index, first.outcome, first.binding, first.cell, second.index,
+            second.outcome, second.binding, second.cell, other))
+    }
+
+    fn execute(k: PropertyKey, ops: List<Action>, away: Bool, vm: Arguments::Methods) → Eval<Arguments::Heap, Report> {
+        sequence(vm.get(k, receiver(away)), updates(vm, k, ops), read, vm.own(k), write(12),
+            vm.set(k, number(13), receiver(away)), KeyLog::lookup(6, k))
+    }
+
+    fn report(r: Result<Report, Value> × Arguments::Heap) → Option<Report> {
+        match r.fst {
+            Err(_) => None,
+            Ok(answer) => if r.snd.heap.extra.is_some() { Some(answer) } else { None },
+        }
+    }
+
+    fn query(a: Arguments::Instance, k: PropertyKey, ops: List<Action>, away: Bool) → Option<Report> {
+        report(a.construct().bind(λ _ => execute(k, ops, away, a.methods())).run(start))
+    }
+
+    fn observe(b: Base, h: Header, xs: List<Value>, k: PropertyKey, ops: List<Action>, away: Bool) → Option<Report> {
+        query(instance(b, h, xs), k, ops, away)
+    }
+}

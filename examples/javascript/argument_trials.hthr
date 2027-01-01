@@ -1,0 +1,103 @@
+// Entry to the observed fragment is right after x = 11n. No other
+// parameter is read. The names, argument count and supplied values
+// still come from the original call.
+import self::arguments_instance;
+
+namespace ArgumentTrial {
+    struct Base {
+        digits: DecimalFormat,
+        allocate: Allocation → Arguments::Heap → (ℕ × Arguments::Heap),
+    }
+
+    fn intrinsic(b: Base) → Arguments::Intrinsics {
+        let rt := Builtin::Runtime::mk(0, λ _ => 0, λ _ => None, false);
+        Arguments::Intrinsics::mk(1, 2, 0, 3, b.digits, rt)
+    }
+
+    fn x → JSString { JSString::ascii("x") }
+
+    fn y → JSString { JSString::ascii("y") }
+
+    fn number(n: ℕ) → Value { BigInt(OfNat(n)) }
+
+    fn bindings → Arg::Store {
+        let env: Arg::Store := λ _ => DeclarativeEnvironment::new(None);
+        Arg::changed(env, 0, x, false, number(11))
+    }
+
+    fn start → Arguments::Heap { KeyLog::empty(Some(bindings)) }
+
+    fn read → Eval<Arguments::Heap, Value> { Arguments::execute(ReadArg(Arg::Getter::mk(x, 0)), []) }
+
+    fn write(n: ℕ) → Eval<Arguments::Heap, Value> {
+        Arguments::execute(WriteArg(Arg::Setter::mk(x, 0)), [number(n)])
+    }
+
+    // 0..3 are intrinsics. 4 and 5 are the *public* getter and setter.
+    // 6 is the other receiver, 7 the function and 8 the arguments object.
+    // Only the mapped object allocates a table and pairs, starting at 9.
+    fn callback(f: ℕ, receiver: Value, args: List<Value>) → Eval<Arguments::Heap, Value> {
+        if f == 4 {
+            Eval::pure(if receiver.same_value(Object(6)) { number(31) } else { number(30) })
+        } else if f == 5 {
+            write(19)
+        } else {
+            Eval::mk(Arguments::blocked)
+        }
+    }
+
+    fn client(b: Base) → Arguments::Client {
+        let vm := KeyLog::ordinary(callback);
+        Arguments::Client::mk(vm, λ ops => Eval::pure(ops.chain([1])), b.allocate)
+    }
+
+    inductive Header {
+        Single,
+        Twice,
+        Right,
+        Left,
+        FirstOfThree,
+        BeforeLast,
+        Apart,
+        StrictFn,
+        Defaulted,
+        RestFn,
+    }
+
+    fn formals(h: Header) → Names::FormalParameters {
+        let a := Parsed::named(Id(x));
+        let b := Parsed::named(Id(y));
+        match h {
+            Single => Formals(OneFormal(a)),
+            Twice => Arguments::twice(x),
+            Right => Formals(AddFormal(OneFormal(b), a)),
+            Left => Formals(AddFormal(OneFormal(a), b)),
+            FirstOfThree => Formals(AddFormal(AddFormal(OneFormal(a), b), Parsed::named(Id(JSString::ascii("z"))))),
+            BeforeLast => Formals(AddFormal(AddFormal(OneFormal(a), a), b)),
+            Apart => Formals(AddFormal(AddFormal(OneFormal(a), b), a)),
+            StrictFn => Formals(OneFormal(a)),
+            Defaulted => Formals(OneFormal(Formal(NameElement(DefaultBinding(Id(x)))))),
+            RestFn => FormalsRest(OneFormal(a), FinalParameter(RestName(Id(y)))),
+        }
+    }
+
+    fn strict(h: Header) → Bool {
+        match h {
+            StrictFn => true,
+            _ => false,
+        }
+    }
+
+    fn instance(b: Base, h: Header, xs: List<Value>) → Arguments::Instance {
+        let plain := Arguments::Instance::Unmapped(Arguments::Plain::mk(client(b), intrinsic(b), 8, xs));
+        if strict(h) {
+            plain
+        } else {
+            let ps := formals(h);
+            match yes: Parameters::group(Parsed::group(ps)).simple {
+                false => plain,
+                true => Mapped(Arguments::Build::mk(client(b), intrinsic(b), 8, 7, 0, ps, xs, yes)),
+            }
+        }
+    }
+}

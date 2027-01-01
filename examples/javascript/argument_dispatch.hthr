@@ -1,0 +1,76 @@
+// Facts about the receiver and the prototype shared by OrdinaryGet,
+// OrdinarySet and OrdinaryDelete. The other receiver has its own store
+// cell and the prototype has no indexed property.
+import self::argument_change;
+
+namespace ArgumentTrial {
+    theorem current(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+    ): c.vm().own(8, c.k).run(s) = (Ok(f.visible()), s) {
+        have same: c.vm().own(8, c.k) = c.ops().own(c.k) := {
+            rw(Scene::vm, Scene::ops);
+            match c.rows.is_some() {
+                _ => Refl(),
+            }
+        };
+        rw(same, visible(c, s, f, a));
+        Refl()
+    }
+
+    theorem external(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+    ): c.vm().own(6, c.k).run(s) = (Ok(f.other), s) {
+        have same: c.vm().own(6, c.k) = KeyLog::lookup(6, c.k) := {
+            rw(Scene::vm);
+            match c.rows.is_some() {
+                _ => Refl(),
+            }
+        };
+        rw(same);
+        s.read(6, c.k).trans(by rw(a.remote))
+    }
+
+    theorem prototype_empty(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+    ): c.vm().own(1, c.k).run(s) = (Ok(None), s) {
+        have same: c.vm().own(1, c.k) = KeyLog::lookup(1, c.k) := {
+            rw(Scene::vm);
+            match c.rows.is_some() {
+                _ => Refl(),
+            }
+        };
+        rw(same);
+        s.read(1, c.k).trans(by rw(a.parent))
+    }
+
+    theorem self_change(c: Scene, d: DataChange): c.vm().define(8, c.k, d) = c.ops().define(c.k, d.describe()) {
+        rw(Scene::vm, Scene::ops);
+        match c.rows.is_some() {
+            _ => Refl(),
+        }
+    }
+
+    theorem other_change(c: Scene, d: DataChange): c.vm().define(6, c.k, d) = KeyLog::define(6, c.k, d.describe()) {
+        rw(Scene::vm);
+        match c.rows.is_some() {
+            _ => Refl(),
+        }
+    }
+
+    theorem public_call(
+        c: Scene, id: ℕ, r: Value, args: List<Value>,
+        not_private: Arguments::route(c.rows.unwrap_or([]), id) = None,
+    ): c.vm().call(id, r, args) = callback(id, r, args) {
+        rw(Scene::vm);
+        match c.rows.is_some() {
+            false => Refl(),
+            true => {
+                rw(Arguments::Runtime::public_ops, Arguments::Runtime::dispatch, Scene::rt, Arguments::Client::mount, not_private);
+                Refl()
+            },
+        }
+    }
+}

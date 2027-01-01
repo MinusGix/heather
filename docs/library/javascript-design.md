@@ -454,7 +454,7 @@ and produce a perfectly well-typed definition.
 | `GetSuperBase`, `MakeSuperPropertyReference`, Evaluation of `super.x` and `super[i]` | Capture the original receiver and look up the home object's current prototype |
 | `GetIdentifierReference` | Search a finite chain of Environment Records for a name |
 | `InstantiateFunctionObject` and the four specific operations | [Which declarations get a prototype, and which allow `new`?](javascript-functions.md#which-functions-can-you-call-with-new) |
-| The five arguments exotic methods | [Follow one position from creation through assignment, locking or deletion](javascript-functions.md#when-does-an-index-stop-following-the-parameter) |
+| The five arguments exotic methods | [Follow one position from creation through assignment, locking or deletion](javascript-functions.md#when-does-an-index-stop-following-the-parameter) and [compare 1,680 calls](javascript-functions.md#can-two-descriptor-changes-be-combined) |
 | `CreateMappedArgumentsObject` and `CreateUnmappedArgumentsObject` | [Explain why `f(a, a)` has no mapped indices in `f(7)`](javascript-functions.md#which-arguments-share-a-parameter) |
 | `CreateBuiltinFunction`, `MakeArgGetter`, `MakeArgSetter` and `NormalCompletion` | [Follow a write into the captured parameter and prove which other bindings survive](javascript-functions.md#what-do-the-hidden-argument-accessors-capture) |
 | `IsConstructor` and `MakeConstructor` | [Prove which prototype links exist and how their flags differ](javascript-functions.md#when-does-a-prototype-point-back-to-its-constructor) |

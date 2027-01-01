@@ -1,0 +1,112 @@
+// Both creation algorithms as clients of the same property store.
+// Ordinary arguments have no private table and use the same receiver
+// dispatch as any other ordinary object.
+import self::arguments_behavior;
+
+namespace Arguments {
+    struct Methods {
+        own: PropertyKey → Eval<Heap, Option<OwnProperty>>,
+        define: PropertyKey → PropertyDescriptor → Eval<Heap, Bool>,
+        get: PropertyKey → Value → Eval<Heap, Value>,
+        set: PropertyKey → Value → Value → Eval<Heap, Bool>,
+        delete: PropertyKey → Eval<Heap, Bool>,
+    }
+
+    fn Runtime::methods(rt: Runtime<Heap>) → Methods {
+        Methods::mk(rt.own, rt.define, rt.get, rt.set, rt.delete)
+    }
+
+    fn Build::methods(b: Build) → Methods { b.runtime().methods() }
+
+    struct Plain {
+        client: Client,
+        c: Intrinsics,
+        id: ℕ,
+        xs: List<Value>,
+    }
+
+    fn Plain::product(p: Plain) → Product { unmapped(p.c, p.id, p.xs) }
+
+    fn Client::ordinary(client: Client, owner: ℕ) → Ordinary<Heap> {
+        let vm := KeyLog::ordinary(client.other.call);
+        Ordinary::mk(
+            λ id => if id == owner { vm.own(id) } else { client.other.own(id) },
+            λ id => if id == owner { vm.define(id) } else { client.other.define(id) },
+            vm.call,
+        )
+    }
+
+    fn Client::unmapped(client: Client, owner: ℕ) → Methods {
+        let vm := client.ordinary(owner);
+        Methods::mk(
+            vm.own(owner), KeyLog::define(owner),
+            λ k r => vm.get(owner, k, r, client.parent(vm)),
+            λ k v r => vm.set(owner, k, v, r, client.parent(vm)),
+            λ k => vm.delete(owner, k, KeyLog::slots.remove),
+        )
+    }
+
+    fn Plain::methods(p: Plain) → Methods { p.client.unmapped(p.id) }
+
+    fn Plain::construct(p: Plain) → Eval<Heap, Unit> {
+        let ops := p.client.ordinary(p.id);
+        let vm := PropertyOps::mk(
+            λ id k => ops.has(id, k, p.client.parent(ops)),
+            λ id k r => ops.get(id, k, r, p.client.parent(ops)),
+            λ id k v r => ops.set(id, k, v, r, p.client.parent(ops)),
+            p.client.allocate,
+        );
+        publish(vm, p.id, p.product().own)
+    }
+
+    fn Plain::result(p: Plain, s: Heap) → Heap { Closure::commit(p.product().own, p.id, s) }
+
+    theorem ordinary_built(p: Plain, s: Heap, open: Open(s, p.id)): p.construct().run(s) = (Ok(()), p.result(s)) {
+        rw(Plain::construct);
+        public_writes(_, p.id, p.product().own, s, open, unmapped_ready(p.c, p.id, p.xs))
+    }
+
+    inductive Instance {
+        Mapped(b: Build),
+        Unmapped(p: Plain),
+    }
+
+    fn Instance::methods(a: Instance) → Methods {
+        match a {
+            Mapped(b) => b.methods(),
+            Unmapped(p) => p.methods(),
+        }
+    }
+
+    fn Instance::construct(a: Instance) → Eval<Heap, Unit> {
+        match a {
+            Mapped(b) => b.construct(),
+            Unmapped(p) => p.construct(),
+        }
+    }
+
+    fn Instance::result(a: Instance, s: Heap) → Heap {
+        match a {
+            Mapped(b) => b.result(s),
+            Unmapped(p) => p.result(s),
+        }
+    }
+
+    fn Available(a: Instance, s: Heap) → Sort {
+        match a {
+            Mapped(b) => Room(b, s),
+            Unmapped(p) => Open(s, p.id),
+        }
+    }
+
+    theorem created(a: Instance, s: Heap, ok: Available(a, s)): a.construct().run(s) = (Ok(()), a.result(s)) {
+        match a generalizing (ok) {
+            Mapped(b) => {
+                rw(Available, Room) in ok;
+                have ⟨open, ext, fresh, bound⟩ := ok;
+                constructed(b, s, open, ext, fresh, bound)
+            },
+            Unmapped(p) => ordinary_built(p, s, ok),
+        }
+    }
+}

@@ -1,0 +1,61 @@
+// Proof terms give a point after each edit. The witness for a point
+// includes the actual live binding and actual cells, so a wrong prefix
+// cannot be hidden by a later overwrite.
+import self::argument_setter;
+
+namespace ArgumentTrial {
+    fn Permitted(f: Point, action: Action) → Sort {
+        match action {
+            Put => Allowed(f, number(17), false),
+            _ => Unit,
+        }
+    }
+
+    fn Point::step(f: Point, action: Action) → Bool × Point {
+        match action {
+            Put => f.set(number(17), false),
+            Drop => f.drop(),
+            Change(d) => f.define(d),
+        }
+    }
+
+    theorem action(
+        c: Scene, s: Arguments::Heap, f: Point,
+        a: At(c, s, f),
+        safe: Separate(c),
+        op: Action,
+        ok: Permitted(f, op),
+    ): Runs(c, s, edit(c.ops(), c.k, op), f.step(op)) {
+        match op {
+            Put => set(c, s, f, a, safe, number(17), false, ok),
+            Drop => dropped(c, s, f, a),
+            Change(d) => defined(c, s, f, a, d),
+        }
+    }
+
+    fn Trace(f: Point, ops: List<Action>, flags: List<Bool>, end: Point) → Sort {
+        ∀ c: Scene, ∀ s: Arguments::Heap, At(c, s, f) → Separate(c) → Runs(c, s, updates(c.ops(), c.k, ops), (flags, end))
+    }
+
+    theorem stop(f: Point): Trace(f, [], [], f) { λ _ s a _ => ⟨s, Refl(), a⟩ }
+
+    theorem advance(
+        f: Point, op: Action, ok: Bool, next: Point, ops: List<Action>, flags: List<Bool>, end: Point,
+        valid: Permitted(f, op),
+        proposal: f.step(op) = (ok, next),
+        rest: Trace(next, ops, flags, end),
+    ): Trace(f, [op, ..ops], [ok, ..flags], end) {
+        λ c s a safe => {
+            have start := action(c, s, f, a, safe, op, valid);
+            rw(proposal) in start;
+            let tail := updates(c.ops(), c.k, ops);
+            apply chain(c, s, edit(c.ops(), c.k, op), (ok, next), λ flag => tail.map(λ xs => [flag, ..xs]),
+                ([ok, ..flags], end), start);
+            λ t point => {
+                have ⟨u, done, last⟩ := rest(c, t, point, safe);
+                have run := Eval::bind_ok(e = tail, s = t, done, λ xs => Eval::pure([ok, ..xs]));
+                ⟨u, run, last⟩
+            }
+        }
+    }
+}

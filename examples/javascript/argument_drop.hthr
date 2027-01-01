@@ -1,0 +1,119 @@
+import self::argument_dispatch;
+
+namespace ArgumentTrial {
+    fn Point::remove(f: Point) → Bool × Point {
+        match f.visible() {
+            None => (true, f),
+            Some(d) => if d.configurable() { (true, f with { cell = None }) } else { (false, f) },
+        }
+    }
+
+    fn erase(c: Scene) → Eval<Arguments::Heap, Bool> { c.vm().delete(8, c.k, KeyLog::slots.remove) }
+
+    theorem deleting<S>(
+        vm: Ordinary<S>, k: PropertyKey, remove: ℕ → PropertyKey → S → S, s: S, cell: Option<OwnProperty>,
+        seen: vm.own(8, k).run(s) = (Ok(cell), s),
+    ): vm.delete(8, k, remove).run(s) =
+        match cell {
+            None => (Ok(true), s),
+            Some(p) => if p.configurable() { (Ok(true), remove(8, k, s)) } else { (Ok(false), s) },
+        }
+    {
+        rw(Ordinary::delete, Eval::bind, seen);
+        match cell {
+            None => Refl(),
+            Some(d) => match d.configurable() {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem removed(c: Scene, s: Arguments::Heap, f: Point, a: At(c, s, f)): Runs(c, s, erase(c), f.remove()) {
+        have edit := deleting(c.vm(), c.k, KeyLog::slots.remove, s, f.visible(), current(c, s, f, a));
+        rw(Runs, erase, edit, Point::remove);
+        match f.visible() {
+            None => ⟨s, Refl(), a⟩,
+            Some(d) => match d.configurable() {
+                false => ⟨s, Refl(), a⟩,
+                true => ⟨s.remove(8, c.k), Refl(), erased(c, s, f, a)⟩,
+            },
+        }
+    }
+
+    fn finish_drop(c: Scene, hit, ok: Bool) → Eval<Arguments::Heap, Bool> {
+        release(c, ok && hit).map(λ _ => ok)
+    }
+
+    theorem deletion(c: Scene, s: Arguments::Heap, f: Point, a: At(c, s, f)):
+        c.ops().delete(c.k).run(s) = erase(c).bind(finish_drop(c, f.link.is_some())).run(s)
+    {
+        let rt := c.rt();
+        have same: f.value().is_some() = f.link.is_some() := {
+            rw(Point::value);
+            match f.link {
+                _ => Refl(),
+            }
+        };
+        have status := Arguments::status(rt, c.k, s, f.value(), backed(c, s, f, a));
+        rw(same) in status;
+        have ⟨t, done, last⟩ := removed(c, s, f, a);
+        rw(Scene::ops, Eval::bind, done);
+        match mode: c.rows.is_some() {
+            true => {
+                rw(erase, Scene::vm, mode) in done;
+                have again: rt.dispatch(rt.own, rt.define).delete(rt.id, c.k, rt.store.slots.remove).run(s) =
+                    (Ok(f.remove().fst), t) := done;
+                have run := Eval::bind_ok(e = rt.dispatch(rt.own, rt.define).delete(rt.id, c.k, rt.store.slots.remove),
+                    s = s, again, finish_drop(c, f.link.is_some()));
+                have proof: rt.delete(c.k).run(s) = finish_drop(c, f.link.is_some(), f.remove().fst).run(t) := {
+                    rw(Arguments::Runtime::delete, Eval::bind, status);
+                    run
+                };
+                proof
+            },
+            false => {
+                rw(erase, Scene::vm, mode) in done;
+                rw(disconnected(c, s, f, a, mode));
+                match f.remove().fst {
+                    _ => done,
+                }
+            },
+        }
+    }
+
+    fn Point::drop(f: Point) → Bool × Point {
+        let r := f.remove();
+        (r.fst, r.snd.cut(r.fst && f.link.is_some()))
+    }
+
+    theorem after_drop(c: Scene, s: Arguments::Heap, f: Point, a: At(c, s, f), ok: Bool):
+        Runs(c, s, finish_drop(c, f.link.is_some(), ok), (ok, f.cut(ok && f.link.is_some())))
+    {
+        match hit: f.link.is_some() {
+            false => match ok {
+                _ => ⟨s, Refl(), a⟩,
+            },
+            true => {
+                have ⟨t, done, last⟩ := released(c, s, f, a, hit, ok && true);
+                ⟨t, { rw(finish_drop, Eval::map, Eval::bind, done); Refl() }, last⟩
+            },
+        }
+    }
+
+    theorem dropped(c: Scene, s: Arguments::Heap, f: Point, a: At(c, s, f)): Runs(c, s, c.ops().delete(c.k), f.drop()) {
+        have same: f.remove().snd.link = f.link := {
+            rw(Point::remove);
+            match f.visible() {
+                None => Refl(),
+                Some(d) => match d.configurable() {
+                    _ => Refl(),
+                },
+            }
+        };
+        have ⟨t, done, last⟩ := removed(c, s, f, a);
+        have proof := after_drop(c, t, f.remove().snd, last, f.remove().fst);
+        rw(same) in proof;
+        rw(deletion(c, s, f, a), Eval::bind, done);
+        proof
+    }
+}

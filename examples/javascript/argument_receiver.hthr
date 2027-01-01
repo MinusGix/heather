@@ -1,0 +1,107 @@
+// An exotic self assignment writes the parameter first. A redirected
+// assignment skips that write, even when the same key is mapped.
+import self::argument_read;
+
+namespace ArgumentTrial {
+    fn Point::preface(f: Point, v: Value, away: Bool) → Point {
+        if ! away && f.link.is_some() { f with { parameter = v } } else { f }
+    }
+
+    fn onward(c: Scene, v: Value, away: Bool) → Eval<Arguments::Heap, Bool> {
+        c.vm().set(8, c.k, v, receiver(away), c.parent())
+    }
+
+    theorem passthrough(
+        c: Scene, s: Arguments::Heap, v: Value, away: Bool,
+        plain: c.rows.is_some() = false,
+    ): c.ops().set(c.k, v, receiver(away)).run(s) = onward(c, v, away).run(s) {
+        rw(Scene::ops, onward, Scene::parent, Scene::vm, plain);
+        Refl()
+    }
+
+    theorem bypass(
+        c: Scene, s: Arguments::Heap, v: Value,
+        exotic: c.rows.is_some() = true,
+    ): c.ops().set(c.k, v, receiver(true)).run(s) = onward(c, v, true).run(s) {
+        have diff: Object(c.rt().id) ≠ Object(6) := by decide;
+        have law := Arguments::different_receiver(c.rt(), c.k, v, Object(6), diff);
+        rw(Scene::ops, onward, Scene::parent, Scene::vm, exotic);
+        cong_fn(λ (e: Eval<Arguments::Heap, Bool>) => e.run(s), law)
+    }
+
+    theorem mounted_set(c: Scene, v: Value, exotic: c.rows.is_some() = true):
+        c.ops().set(c.k, v, receiver(false)) = c.rt().set(c.k, v, Object(c.rt().id))
+    {
+        rw(Scene::ops, exotic);
+        Refl()
+    }
+
+    theorem mounted_tail(c: Scene, v: Value, exotic: c.rows.is_some() = true):
+        onward(c, v, false) = c.rt().dispatch(c.rt().own, c.rt().define).set(
+            c.rt().id, c.k, v, Object(c.rt().id), c.rt().parent(c.rt().dispatch(c.rt().own, c.rt().define)),
+        )
+    {
+        rw(onward, Scene::parent, Scene::vm, exotic);
+        Refl()
+    }
+
+    theorem entering(
+        c: Scene, s: Arguments::Heap, v: Value, hit: Bool,
+        exotic: c.rows.is_some() = true,
+        seen: c.rt().linked(c.k).run(s) = (Ok(hit), s),
+    ): c.ops().set(c.k, v, receiver(false)).run(s) =
+        (if hit { c.rt().access().set_object(9, c.k, v, false) } else { Eval::pure(()) }).bind(
+            λ _ => onward(c, v, false)
+        ).run(s)
+    {
+        rw(mounted_set(c, v, exotic), mounted_tail(c, v, exotic));
+        Arguments::immediate(c.rt(), c.k, s, v, hit, seen)
+    }
+
+    theorem skip<S, A>(s: S, e: Eval<S, A>): Eval::pure(()).bind(λ _ => e).run(s) = e.run(s) { Refl() }
+
+    theorem entered(c: Scene, s: Arguments::Heap, f: Point, a: At(c, s, f), v: Value, mode: c.rows.is_some() = true):
+        ∃ t: Arguments::Heap, c.ops().set(c.k, v, receiver(false)).run(s) = onward(c, v, false).run(t)
+            ∧ At(c, t, f.preface(v, false))
+    {
+        let rt := c.rt();
+        have status := Arguments::status(rt, c.k, s, f.value(), backed(c, s, f, a));
+        have same: f.value().is_some() = f.link.is_some() := {
+            rw(Point::value);
+            match f.link {
+                _ => Refl(),
+            }
+        };
+        rw(same) in status;
+        have step := entering(c, s, v, f.link.is_some(), mode, status);
+        rw(Point::preface);
+        match hit: f.link.is_some() {
+            false => ⟨s, step.trans(skip(s, onward(c, v, false))), a⟩,
+            true => {
+                have set := forward(c, s, f, a, hit, v);
+                have next :=
+                    Eval::bind_ok(e = rt.access().set_object(9, c.k, v, false), s = s, set, λ _ => onward(c, v, false));
+                ⟨move(s, a.env, v), step.trans(next), moved(c, s, f, a, v)⟩
+            },
+        }
+    }
+
+    theorem proceed(c: Scene, s: Arguments::Heap, f: Point, a: At(c, s, f), v: Value, away: Bool):
+        ∃ t: Arguments::Heap, c.ops().set(c.k, v, receiver(away)).run(s) = onward(c, v, away).run(t)
+            ∧ At(c, t, f.preface(v, away))
+    {
+        match mode: c.rows.is_some() {
+            false => {
+                rw(Point::preface, disconnected(c, s, f, a, mode));
+                have same := passthrough(c, s, v, away, mode);
+                match away {
+                    _ => ⟨s, same, a⟩,
+                }
+            },
+            true => match away {
+                true => ⟨s, bypass(c, s, v, mode), a⟩,
+                false => entered(c, s, f, a, v, mode),
+            },
+        }
+    }
+}

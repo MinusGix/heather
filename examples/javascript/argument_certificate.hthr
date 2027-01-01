@@ -1,0 +1,66 @@
+// Prove each call shape once. All edit sequences for the same call
+// begin with the object and accessor identities it actually created.
+import self::argument_report;
+
+namespace ArgumentTrial {
+    fn inspect(b: Base, h: Header, xs: List<Value>, k: PropertyKey) → Scene {
+        let rows := match instance(b, h, xs) {
+            Mapped(m) => Some(m.rows()),
+            Unmapped(_) => None,
+        };
+        Scene::mk(b, k, rows)
+    }
+
+    struct Setup(b: Base, h: Header, xs: List<Value>, k: PropertyKey, f: Point) {
+        available: Arguments::Available(instance(b, h, xs), start),
+        methods: instance(b, h, xs).methods() = inspect(b, h, xs, k).ops(),
+        separate: Separate(inspect(b, h, xs, k)),
+        initial: At(inspect(b, h, xs, k), instance(b, h, xs).result(start), f),
+    }
+
+    theorem observed(
+        a: Arguments::Instance, k: PropertyKey, ops: List<Action>, away: Bool, reply: Report, u: Arguments::Heap,
+        env: Arg::Store,
+        room: Arguments::Available(a, start),
+        run: execute(k, ops, away, a.methods()).run(a.result(start)) = (Ok(reply), u),
+        finished: u.heap.extra = Some(env),
+    ): query(a, k, ops, away) = Some(reply) {
+        have start_ok := Arguments::created(a, start, room);
+        have total := Eval::bind_ok(e = a.construct(), s = start, start_ok, λ _ => execute(k, ops, away, a.methods()));
+        have final := total.trans(run);
+        rw(query, final, report, finished);
+        Refl()
+    }
+
+    theorem fitted(
+        a: Arguments::Instance, c: Scene, ops: List<Action>, away: Bool, f: Point, edits: List<Bool>, mid: Point,
+        ok: Bool, end: Point,
+        available: Arguments::Available(a, start),
+        methods: a.methods() = c.ops(),
+        initial: At(c, a.result(start), f),
+        safe: Separate(c), before: Getter(f.visible()),
+        trace: Trace(f, ops, edits, mid),
+        after: Getter(mid.later().visible()),
+        ready: Allowed(mid.later(), number(13), away),
+        written: mid.later().set(number(13), away) = (ok, end),
+    ): query(a, c.k, ops, away) = Some(result(f, edits, mid, away, ok, end)) {
+        have ⟨u, done, last⟩ := performed(c, a.result(start), ops, away, f, edits, mid, ok, end, initial,
+            safe, before, trace, after, ready, written);
+        observed(a, c.k, ops, away, result(f, edits, mid, away, ok, end), u, last.env, available,
+            { rw(methods); done }, last.here)
+    }
+
+    theorem evaluate(
+        b: Base, h: Header, xs: List<Value>, k: PropertyKey, ops: List<Action>, away: Bool, f: Point, edits: List<Bool>,
+        mid: Point, ok: Bool, end: Point,
+        setup: Setup(b, h, xs, k, f),
+        before: Getter(f.visible()),
+        trace: Trace(f, ops, edits, mid),
+        after: Getter(mid.later().visible()),
+        ready: Allowed(mid.later(), number(13), away),
+        written: mid.later().set(number(13), away) = (ok, end),
+    ): observe(b, h, xs, k, ops, away) = Some(result(f, edits, mid, away, ok, end)) {
+        fitted(instance(b, h, xs), inspect(b, h, xs, k), ops, away, f, edits, mid, ok, end,
+            setup.available, setup.methods, setup.initial, setup.separate, before, trace, after, ready, written)
+    }
+}
