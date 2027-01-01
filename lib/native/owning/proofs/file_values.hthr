@@ -1,6 +1,7 @@
 // What a source value means as the remaining Linux replies vary. Ordinary
-// values are fixed. For a channel only the replies may change. For a pool
-// nothing is required of the old slots, which have already been handed out.
+// values are fixed. Only the replies of live streams can vary with the
+// continuation. The disk records their requests and the histories of
+// returned channels.
 import std::core;
 import std::num::nat;
 import std::word;
@@ -14,17 +15,14 @@ import native::owning::file_code;
 import self::file_trace;
 
 namespace Native::Owning::InFiles {
-    fn History → Sort { List<Linux::Request> }
-
     struct File {
         slot: ℕ,
-        asked: History,
     }
 
     fn Slots → Sort { List<Option<u64 × File>> }
 
     fn channel_at(d: Disk, s: Streams, c: File) → FileChannel {
-        FileChannel::mk(c.slot, std::world::thing::Thing::mk(replies(d, s)(Succ(c.slot)), c.asked))
+        FileChannel::mk(c.slot, stream(d, s, Succ(c.slot)))
     }
 
     fn fill(d: Disk, s: Streams, x: Option<u64 × File>) → Option<u64 × FileChannel> {
@@ -39,15 +37,17 @@ namespace Native::Owning::InFiles {
 
     fn numbers(xs: Slots) → List<Option<u64>> { xs.map(number_of) }
 
-    struct PoolAt(d: Disk, s: Streams, next: ℕ, asked: History, p: FilePool) {
-        control: p.control = std::world::thing::Thing::mk(replies(d, s)(0), asked),
+    struct PoolAt(d: Disk, s: Streams, next: ℕ, p: FilePool) {
+        control: p.control = stream(d, s, 0),
         minted: p.next = next,
-        fresh: (k: ℕ) → next <= k → p.files(k) = std::world::thing::Thing::mk(replies(d, s)(Succ(k)), []),
+        cursor: next = d.next,
+        fresh: (k: ℕ) → next <= k → p.files(k) = stream(d, s, Succ(k)),
+        archived: (k: ℕ) → p.files(k).asked = d.saved(k),
     }
 
     inductive Atom {
         plain(v: Value, ordinary: is_file_ty(v.ty) = false),
-        pool(next: ℕ, asked: History),
+        pool(next: ℕ),
         channel(c: File),
         block(xs: Slots),
     }
@@ -55,7 +55,7 @@ namespace Native::Owning::InFiles {
     fn kind(a: Atom) → Ty {
         match a {
             plain(v, _) => v.ty,
-            pool(_, _) => pool_ty,
+            pool(_) => pool_ty,
             channel(_) => ch_ty,
             block(_) => block_ch_ty,
         }
@@ -66,7 +66,7 @@ namespace Native::Owning::InFiles {
     fn flat(a: Atom) → List<Value> {
         match a {
             plain(v, _) => [v],
-            pool(_, _) => [],
+            pool(_) => [],
             channel(_) => [],
             block(xs) => [Value::mk(block_ty(Width::w64), numbers(xs))],
         }
@@ -79,26 +79,9 @@ namespace Native::Owning::InFiles {
         }
     }
 
-    fn disk(d: Disk) → Value { Value::mk(disk_ty, d) }
+    fn raw_disk(d: std::world::thing::Thing) → Value { Value::mk(disk_ty, d) }
 
-    fn Holds(d: Disk, s: Streams, a: Atom, v: Value) → Sort {
-        match a {
-            plain(w, _) => v = w,
-            pool(n, h) => ∃ p: FilePool, (v = Value::mk(pool_ty, p)) × PoolAt(d, s, n, h, p),
-            channel(c) => v = Value::mk(ch_ty, channel_at(d, s, c)),
-            block(xs) => v = Value::mk(block_ch_ty, contents(d, s, xs)),
-        }
-    }
-
-    fn Hold(d: Disk, s: Streams, xs: List<Atom>) → List<Value> → Sort {
-        match xs {
-            [] => λ vs => vs = [],
-            [a, .._] with (rest) => λ vs => match vs {
-                [] => Empty,
-                [v, ..vs] => Holds(d, s, a, v) × rest(vs),
-            },
-        }
-    }
+    fn disk(d: Disk) → Value { raw_disk(d.raw) }
 
     // Each stream has at most one owner. The pool owns control and all the
     // slots it has yet to issue. A block owns the sum of its written slots.
@@ -125,10 +108,33 @@ namespace Native::Owning::InFiles {
         }
     }
 
+    fn LiveBlock(d: Disk, xs: Slots) → Sort {
+        (k: ℕ) → 0 < for_block(xs, Succ(k)) → d.live(k) = true
+    }
+
+    fn Holds(d: Disk, s: Streams, a: Atom, v: Value) → Sort {
+        match a {
+            plain(w, _) => v = w,
+            pool(n) => ∃ p: FilePool, (v = Value::mk(pool_ty, p)) × PoolAt(d, s, n, p),
+            channel(c) => (v = Value::mk(ch_ty, channel_at(d, s, c))) × (d.live(c.slot) = true),
+            block(xs) => (v = Value::mk(block_ch_ty, contents(d, s, xs))) × LiveBlock(d, xs),
+        }
+    }
+
+    fn Hold(d: Disk, s: Streams, xs: List<Atom>) → List<Value> → Sort {
+        match xs {
+            [] => λ vs => vs = [],
+            [a, .._] with (rest) => λ vs => match vs {
+                [] => Empty,
+                [v, ..vs] => Holds(d, s, a, v) × rest(vs),
+            },
+        }
+    }
+
     fn owns(a: Atom, i: ℕ) → ℕ {
         match a {
             plain(_, _) => 0,
-            pool(n, _) => for_pool(n, i),
+            pool(n) => for_pool(n, i),
             channel(c) => for_file(c, i),
             block(xs) => for_block(xs, i),
         }

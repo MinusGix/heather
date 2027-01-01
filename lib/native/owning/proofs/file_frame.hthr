@@ -15,16 +15,18 @@ import self::file_trace;
 import self::file_values;
 
 namespace Native::Owning::InFiles {
+    theorem owns_slot(c: File): 0 < for_file(c, Succ(c.slot)) {
+        rw(for_file);
+        if yes: Succ(c.slot) = Succ(c.slot) { by omega } else { false_elim(yes(Refl())) }
+    }
+
     theorem file_still(
         d, e: Disk, pre: Streams → Streams, c: File,
         h: (i: ℕ) → 0 < for_file(c, i) → Still(d, e, pre, i),
         s: Streams,
     ): channel_at(d, pre(s), c) = channel_at(e, s, c) {
-        have pos: 0 < for_file(c, Succ(c.slot)) := {
-            rw(for_file);
-            if yes: Succ(c.slot) = Succ(c.slot) { by omega } else { false_elim(yes(Refl())) }
-        };
-        rw(channel_at, h(Succ(c.slot), pos, s));
+        have pos := owns_slot(c);
+        rw(channel_at, stream_still(h(Succ(c.slot), pos), s));
         Refl()
     }
 
@@ -58,23 +60,29 @@ namespace Native::Owning::InFiles {
     {
         match a {
             plain(_, _) => λ _ is => is,
-            channel(c) =>
-                λ h is => Eq::trans(is, cong_fn(λ (c: FileChannel) => Value::mk(ch_ty, c), file_still(d, e, pre, c, h, s))),
-            block(xs) =>
-                λ h is => Eq::trans(is, cong_fn(λ (ys: List<Option<u64 × FileChannel>>) => Value::mk(block_ch_ty, ys), block_still(d, e, pre, s, xs, h))),
-            pool(n, hist) => λ h is => {
+            channel(c) => λ h is => (
+                is.fst.trans(cong_fn(λ (c: FileChannel) => Value::mk(ch_ty, c), file_still(d, e, pre, c, h, s))),
+                live_still(c.slot, h(Succ(c.slot), owns_slot(c))).symm.trans(is.snd),
+            ),
+            block(xs) => λ h is => (
+                is.fst.trans(cong_fn(λ (ys: List<Option<u64 × FileChannel>>) => Value::mk(block_ch_ty, ys), block_still(d, e, pre, s, xs, h))),
+                λ k pos => live_still(k, h(Succ(k), pos)).symm.trans(is.snd(k, pos)),
+            ),
+            pool(n) => λ h is => {
                 let was := is.proof.snd;
                 have zero: 0 < for_pool(n, 0) := by omega;
                 ⟨is.witness, (is.proof.fst, PoolAt::mk(
-                    was.control.trans(cong_fn(λ (rs: List<Linux::Reply>) => std::world::thing::Thing::mk(rs, hist), h(0, zero, s))),
+                    was.control.trans(stream_still(h(0, zero), s)),
                     was.minted,
+                    was.cursor.trans(next_still(h(0, zero))),
                     λ k high => {
                         have pos: 0 < for_pool(n, Succ(k)) := {
                             rw(for_pool);
                             if yes: n <= k { by omega } else { false_elim(yes(high)) }
                         };
-                        was.fresh(k, high).trans(cong_fn(λ (rs: List<Linux::Reply>) => std::world::thing::Thing::mk(rs, []), h(Succ(k), pos, s)))
+                        was.fresh(k, high).trans(stream_still(h(Succ(k), pos), s))
                     },
+                    λ k => was.archived(k).trans(cong_fn(λ (f: ℕ → History) => f(k), saved_still(h(0, zero)))),
                 ))⟩
             },
         }
@@ -83,9 +91,9 @@ namespace Native::Owning::InFiles {
     theorem holds_kind(d: Disk, s: Streams, a: Atom, v: Value): Holds(d, s, a, v) → v.ty = kind(a) {
         match a {
             plain(_, _) => λ is => cong_fn(λ (v: Value) => v.ty, is),
-            pool(_, _) => λ is => cong_fn(λ (v: Value) => v.ty, is.proof.fst),
-            channel(_) => λ is => cong_fn(λ (v: Value) => v.ty, is),
-            block(_) => λ is => cong_fn(λ (v: Value) => v.ty, is),
+            pool(_) => λ is => cong_fn(λ (v: Value) => v.ty, is.proof.fst),
+            channel(_) => λ is => cong_fn(λ (v: Value) => v.ty, is.fst),
+            block(_) => λ is => cong_fn(λ (v: Value) => v.ty, is.fst),
         }
     }
 

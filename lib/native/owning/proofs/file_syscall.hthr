@@ -99,24 +99,13 @@ namespace Native::Owning::InFiles {
         }
     }
 
-    fn request(write: Bool, p: Text) → Linux::Request {
-        match write {
-            false => Linux::Request::open(Linux::name_in(p)),
-            true => Linux::Request::open_write(Linux::name_in(p)),
-        }
-    }
-
-    fn allowed(p: Text) → Bool { Nat::le_bool(4096, p.len()) }
-
-    fn valid(fd: u64) → Bool { Nat::le_bool(3, fd.to_nat()) }
-
-    fn answered(d: Disk, r: Linux::Request, ok: Bool) → List<Value> {
+    fn answered(d: std::world::thing::Thing, r: Linux::Request, ok: Bool) → List<Value> {
         let a := answer(d, r, ok);
-        [result(a.fst.word), disk(a.snd)]
+        [result(a.fst.word), raw_disk(a.snd)]
     }
 
-    theorem open_call({ q: Program }, free: Free(q), d: Disk, write: Bool, p: Text):
-        Invoked(q, opening(write), [disk(d), buffer(p)], answered(d, request(write, p), allowed(p)))
+    theorem open_call({ q: Program }, free: Free(q), d: std::world::thing::Thing, write: Bool, p: Text):
+        Invoked(q, opening(write), [raw_disk(d), buffer(p)], answered(d, request(write, p), allowed(p)))
     {
         match write {
             false => {
@@ -162,8 +151,8 @@ namespace Native::Owning::InFiles {
         }
     }
 
-    theorem close_call({ q: Program }, free: Free(q), d: Disk, fd: u64):
-        Invoked(q, LinuxCall::close, [disk(d), result(fd)], answered(d, Linux::Request::close(fd), valid(fd)))
+    theorem close_call({ q: Program }, free: Free(q), d: std::world::thing::Thing, fd: u64):
+        Invoked(q, LinuxCall::close, [raw_disk(d), result(fd)], answered(d, Linux::Request::close(fd), valid(fd)))
     {
         let a := answer(d, Linux::Request::close(fd), valid(fd));
         invoke(
@@ -185,8 +174,8 @@ namespace Native::Owning::InFiles {
         )
     }
 
-    theorem write_call({ q: Program }, free: Free(q), d: Disk, fd: u64, text: Text):
-        Invoked(q, LinuxCall::write_file, [disk(d), result(fd), buffer(text)], answered(d, Linux::Request::write(fd, text), valid(fd)))
+    theorem write_call({ q: Program }, free: Free(q), d: std::world::thing::Thing, fd: u64, text: Text):
+        Invoked(q, LinuxCall::write_file, [raw_disk(d), result(fd), buffer(text)], answered(d, Linux::Request::write(fd, text), valid(fd)))
     {
         let a := answer(d, Linux::Request::write(fd, text), valid(fd));
         invoke(
@@ -218,11 +207,11 @@ namespace Native::Owning::InFiles {
     theorem read_call(
         { q: Program },
         free: Free(q),
-        d: Disk, fd, at_, most: u64, p: Text,
+        d: std::world::thing::Thing, fd, at_, most: u64, p: Text,
         fits: at_.to_nat() + most.to_nat() <= p.len(),
-    ): Invoked(q, LinuxCall::fetch, [disk(d), result(fd), result(at_), result(most), buffer(p)], {
+    ): Invoked(q, LinuxCall::fetch, [raw_disk(d), result(fd), result(at_), result(most), buffer(p)], {
         let a := answer(d, Linux::Request::read(fd, most.to_nat()), valid(fd));
-        [result(a.fst.word), disk(a.snd), buffer(received(p, at_, most, a.fst, valid(fd)))]
+        [result(a.fst.word), raw_disk(a.snd), buffer(received(p, at_, most, a.fst, valid(fd)))]
     }) {
         let a := answer(d, Linux::Request::read(fd, most.to_nat()), valid(fd));
         let pg := received(p, at_, most, a.fst, valid(fd));

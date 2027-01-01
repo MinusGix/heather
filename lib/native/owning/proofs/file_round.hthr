@@ -64,7 +64,7 @@ namespace Native::Owning::InFiles {
         path: Travel(d, e, pre),
         f, g: Depth,
         less: (s: Streams) → g(s) < f(pre(s)),
-    ): Earlier(e.answers.len(), g(quiet), d.answers.len(), f(quiet)) {
+    ): Earlier(e.raw.answers.len(), g(quiet), d.raw.answers.len(), f(quiet)) {
         match progresses(path) {
             Inl(used) => Inl(used),
             Inr(same_) => {

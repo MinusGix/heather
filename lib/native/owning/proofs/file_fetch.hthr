@@ -81,10 +81,11 @@ namespace Native::Owning::InFiles {
             let p := pg.key;
             let req := Linux::Request::read(fd, most.to_nat());
             let ok := valid(fd);
-            let a := answer(d, req, ok);
+            let event := Visit::read(c.slot, fd, most);
+            let a := sent(d, event);
             let pre := distribute(d, Succ(c.slot), ok);
             let after := received(p, at_, most, a.fst, ok);
-            let ys := [word(a.fst.word), Atom::channel(spoke(c, req, ok)), page(after)];
+            let ys := [word(a.fst.word), Atom::channel(c), page(after)];
             let args := [Atom::channel(c), word(fd), word(at_), word(most), page(p)];
             have shape: xs = args :=
                 cons_shape(ch.shape, cons_shape(num.shape, cons_shape(offset.shape, cons_shape(limit.shape, cons_shape(pg.shape, no_more(pg.more))))));
@@ -105,17 +106,17 @@ namespace Native::Owning::InFiles {
                 let eq := Eq::trans(cong_fn(ChannelCall::read_does, same_.symm), runs(u));
                 fetch_as(file, fd, at_, most, p, r(u), eq)
             };
-            let call_ := read_call(free, d, fd, at_, most, p, ran(quiet).fst);
+            let call_ := read_call(free, d.raw, fd, at_, most, p, ran(quiet).fst);
             emitted_as(shape, Emitted::mk(a.snd, pre, ys,
                 in_buffer(layout_as(layout, shape), l, a.snd, a.fst.word, after, call_),
-                response_change(d, Succ(c.slot), req, ok, args, ys, owner, le),
+                response_change(d, event, args, ys, ch.first(quiet).snd, owner, owner, le),
                 λ s => {
                     let u := pre(s);
                     let file := v(u).fst;
-                    have ans: after_file(file, req, ok) = (a.fst, channel_at(a.snd, s, spoke(c, req, ok))) :=
-                        file_answer(d, c, req, ok, s, file, ch.first(u));
+                    have ans: after_file(file, req, ok) = (a.fst, channel_at(a.snd, s, c)) :=
+                        file_answer(d, event, c.slot, s, file, ch.first(u).fst);
                     rw(ran(s).snd, fetched, ans);
-                    Matches::mk(Refl(), (Refl(), (Refl(), (Refl(), Refl()))))
+                    Matches::mk(Refl(), (Refl(), ((Refl(), ch.first(u).snd), (Refl(), Refl()))))
                 }))
         }
     }

@@ -99,37 +99,51 @@ namespace Native::Owning::InFiles {
         }
     }
 
-    fn open_result(d: Disk, req: Linux::Request, ok: Bool, n: ℕ, h: History) → List<Atom> {
-        [word(answer(d, req, ok).fst.word), Atom::channel(File::mk(n, [])), Atom::pool(Succ(n), record_ask(h, req, ok))]
+    fn open_result(d: Disk, write: Bool, pg: Text, n: ℕ) → List<Atom> {
+        [word(sent(d, Visit::open(write, pg)).fst.word), Atom::channel(File::mk(n)), Atom::pool(Succ(n))]
     }
 
-    theorem open_change(d: Disk, req: Linux::Request, ok: Bool, n: ℕ, h: History, pg: Text):
-        Change(d, answer(d, req, ok).snd, distribute(d, 0, ok), [Atom::pool(n, h), page(pg)], open_result(d, req, ok, n, h))
+    theorem open_change(d: Disk, write: Bool, pg: Text, n: ℕ, cursor: n = d.next):
+        Change(d, sent(d, Visit::open(write, pg)).snd, distribute(d, 0, allowed(pg)),
+            [Atom::pool(n), page(pg)], open_result(d, write, pg, n))
     {
-        have owner: 0 < count([Atom::pool(n, h), page(pg)], 0) := { have lt: 0 < 1 := by omega; lt };
-        response_change(d, 0, req, ok, _, _, owner, λ i => {
+        have owner: 0 < count([Atom::pool(n), page(pg)], 0) := { have lt: 0 < 1 := by omega; lt };
+        have fresh: 0 < count([Atom::pool(n), page(pg)], Succ(d.next)) := {
+            rw(cursor);
+            have pos: 0 < for_pool(d.next, Succ(d.next)) + (0 + 0) := {
+                rw(for_pool);
+                if yes: d.next <= d.next { by omega } else { by omega }
+            };
+            pos
+        };
+        response_change(d, Visit::open(write, pg), _, _, (), owner, fresh, λ i => {
             have step := pool_step(n, i);
-            have le: 0 + (for_file(File::mk(n, []), i) + (for_pool(Succ(n), i) + 0)) <= for_pool(n, i) + (0 + 0) :=
+            have le: 0 + (for_file(File::mk(n), i) + (for_pool(Succ(n), i) + 0)) <= for_pool(n, i) + (0 + 0) :=
                 by omega;
             le
         })
     }
 
     theorem opened_right(
-        d: Disk, req: Linux::Request, ok: Bool, n: ℕ, h: History, s: Streams, p: FilePool,
-        held: PoolAt(d, distribute(d, 0, ok)(s), n, h, p),
-    ): Matches(answer(d, req, ok).snd, s, 0, open_result(d, req, ok, n, h),
-        InHeap::returned([[w64_, ch_ty, pool_ty]])(opened(p, req, ok)))
+        d: Disk, write: Bool, pg: Text, n: ℕ, s: Streams, p: FilePool,
+        held: PoolAt(d, distribute(d, 0, allowed(pg))(s), n, p),
+    ): Matches(sent(d, Visit::open(write, pg)).snd, s, 0, open_result(d, write, pg, n),
+        InHeap::returned([[w64_, ch_ty, pool_ty]])(opened(p, request(write, pg), allowed(pg))))
     {
-        let w := control_word(d, n, h, req, ok, s, p, held);
-        let ch := issued(d, n, h, req, ok, s, p, held);
-        let after := control(p, req, ok, Succ(p.next));
-        have pool: PoolAt(answer(d, req, ok).snd, s, Succ(n), record_ask(h, req, ok), after) := {
+        let v := Visit::open(write, pg);
+        let w := control_word(d, v, s, p, held.control);
+        let ch := issued(d, n, write, pg, s, p, held);
+        let after := control(p, request(write, pg), allowed(pg), Succ(p.next));
+        have pool: PoolAt(sent(d, v).snd, s, Succ(n), after) := {
             rw(held.minted);
-            control_right(d, n, h, req, ok, s, p, held, Succ(n), by omega)
+            control_right(d, n, write, pg, s, p, held)
+        };
+        have live: live_after(d, Visit::open(write, pg))(n) = true := {
+            rw(held.cursor, live_after);
+            if yes: Succ(d.next) = Succ(d.next) { Refl() } else { false_elim(yes(Refl())) }
         };
         Matches::mk(Refl(), (cong_fn(result, w), (
-            cong_fn(λ (x: FileChannel) => Value::mk(ch_ty, x), ch),
+            (cong_fn(λ (x: FileChannel) => Value::mk(ch_ty, x), ch), live),
             (⟨after, (Refl(), pool)⟩, Refl()),
         )))
     }
@@ -152,18 +166,17 @@ namespace Native::Owning::InFiles {
         λ d now t kept l xs layout _ v r held runs => {
             let p := pull(pool_arg, held, v = v, us = [buf8_]);
             let pg := pull(page_arg, p.more, us = []);
-            let n := p.key.fst;
-            let h := p.key.snd;
+            let n := p.key;
             let req := request(write, pg.key);
             let ok := allowed(pg.key);
-            let a := answer(d, req, ok);
+            let a := sent(d, Visit::open(write, pg.key));
             let pre := distribute(d, 0, ok);
-            have shape: xs = [Atom::pool(n, h), page(pg.key)] :=
+            have shape: xs = [Atom::pool(n), page(pg.key)] :=
                 cons_shape(p.shape, cons_shape(pg.shape, no_more(pg.more)));
-            let call_ := open_call(free, d, write, pg.key);
-            emitted_as(shape, Emitted::mk(a.snd, pre, open_result(d, req, ok, n, h),
+            let call_ := open_call(free, d.raw, write, pg.key);
+            emitted_as(shape, Emitted::mk(a.snd, pre, open_result(d, write, pg.key, n),
                 on_disk(layout_as(layout, shape), l, opening(write), a.snd, a.fst.word, call_),
-                open_change(d, req, ok, n, h, pg.key),
+                open_change(d, write, pg.key, n, p.first(quiet).cursor),
                 λ s => {
                     let u := pre(s);
                     let pool := v(u).fst;
@@ -174,7 +187,7 @@ namespace Native::Owning::InFiles {
                     };
                     have back := Option::some_inj(runs(u).symm.trans(eq));
                     rw(back);
-                    opened_right(d, req, ok, n, h, s, pool, p.first(u))
+                    opened_right(d, write, pg.key, n, s, pool, p.first(u))
                 }))
         }
     }

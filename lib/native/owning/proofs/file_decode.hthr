@@ -76,7 +76,7 @@ namespace Native::Owning::InFiles {
             λ _ _ w v => v = w,
             λ a => match a {
                 plain(v, h) => λ eq => decode_plain(v, h, u, eq, plain),
-                pool(_, _) => λ eq => impossible_tf(Eq::trans(cong_fn(is_file_ty, eq), plain)),
+                pool(_) => λ eq => impossible_tf(Eq::trans(cong_fn(is_file_ty, eq), plain)),
                 channel(_) => λ eq => impossible_tf(Eq::trans(cong_fn(is_file_ty, eq), plain)),
                 block(_) => λ eq => impossible_tf(Eq::trans(cong_fn(is_file_ty, eq), plain)),
             },
@@ -95,12 +95,12 @@ namespace Native::Owning::InFiles {
     fn pool_arg → Representation {
         Representation::mk(
             pool_ty,
-            ℕ × History,
-            λ g => Atom::pool(g.fst, g.snd),
-            λ d s g p => PoolAt(d, s, g.fst, g.snd, p),
+            ℕ,
+            Atom::pool,
+            λ d s n p => PoolAt(d, s, n, p),
             λ a => match a {
                 plain(v, h) => λ eq => impossible_tf(Eq::trans(cong_fn(is_file_ty, eq.symm), h)),
-                pool(n, asked) => λ _ => ⟨(n, asked), Refl()⟩,
+                pool(n) => λ _ => ⟨n, Refl()⟩,
                 channel(_) => λ eq => impossible_ft(cong_fn(is_pool, eq)),
                 block(_) => λ eq => impossible_ft(cong_fn(is_pool, eq)),
             },
@@ -117,14 +117,14 @@ namespace Native::Owning::InFiles {
             ch_ty,
             File,
             Atom::channel,
-            λ d s c v => v = channel_at(d, s, c),
+            λ d s c v => (v = channel_at(d, s, c)) × (d.live(c.slot) = true),
             λ a => match a {
                 plain(v, h) => λ eq => impossible_tf(Eq::trans(cong_fn(is_file_ty, eq.symm), h)),
-                pool(_, _) => λ eq => impossible_ft(cong_fn(is_ch, eq)),
+                pool(_) => λ eq => impossible_ft(cong_fn(is_ch, eq)),
                 channel(c) => λ _ => ⟨c, Refl()⟩,
                 block(_) => λ eq => impossible_ft(cong_fn(is_ch, eq)),
             },
-            λ d s c v h => Value::inj(ch_ty, v, channel_at(d, s, c), h),
+            λ d s c v h => (Value::inj(ch_ty, v, channel_at(d, s, c), h.fst), h.snd),
         )
     }
 
@@ -133,14 +133,14 @@ namespace Native::Owning::InFiles {
             block_ch_ty,
             Slots,
             Atom::block,
-            λ d s xs v => v = contents(d, s, xs),
+            λ d s xs v => (v = contents(d, s, xs)) × LiveBlock(d, xs),
             λ a => match a {
                 plain(v, h) => λ eq => impossible_tf(Eq::trans(cong_fn(is_file_ty, eq.symm), h)),
-                pool(_, _) => λ eq => impossible_ft(cong_fn(is_ch_block, eq)),
+                pool(_) => λ eq => impossible_ft(cong_fn(is_ch_block, eq)),
                 channel(_) => λ eq => impossible_ft(cong_fn(is_ch_block, eq)),
                 block(xs) => λ _ => ⟨xs, Refl()⟩,
             },
-            λ d s xs v h => Value::inj(block_ch_ty, v, contents(d, s, xs), h),
+            λ d s xs v h => (Value::inj(block_ch_ty, v, contents(d, s, xs), h.fst), h.snd),
         )
     }
 

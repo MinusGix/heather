@@ -36,14 +36,18 @@ import self::file_syscall;
 import self::file_open;
 
 namespace Native::Owning::InFiles {
-    fn closed(p: FilePool, fd: u64) → Left([[w64_, pool_ty]]) {
+    fn released(p: FilePool, c: FileChannel, r: Linux::Request, ok: Bool) → FilePool {
+        FilePool::mk(answer(p.control, r, ok).snd, p.next, FilePool::returned(p, c))
+    }
+
+    fn closed(p: FilePool, c: FileChannel, fd: u64) → Left([[w64_, pool_ty]]) {
         let r := Linux::Request::close(fd);
         let ok := valid(fd);
-        Inl((answer(p.control, r, ok).fst.word, (control(p, r, ok, p.next), ())))
+        Inl((answer(p.control, r, ok).fst.word, (released(p, c, r, ok), ())))
     }
 
     theorem close_as(p: FilePool, c: FileChannel, fd: u64):
-        ChannelCall::close_does((p, (c, (fd, ())))) = Some(closed(p, fd))
+        ChannelCall::close_does((p, (c, (fd, ())))) = Some(closed(p, c, fd))
     {
         rw(ChannelCall::close_does, FilePool::close, closed, valid);
         if yes: 3 <= fd.to_nat() {
@@ -55,50 +59,100 @@ namespace Native::Owning::InFiles {
         }
     }
 
+    // A channel returned to control cannot be one of its fresh slots.
+    // Otherwise the two arguments of close would own that stream twice.
+    theorem was_issued(n: ℕ, c: File, fd: u64, apart: Apart([Atom::pool(n), Atom::channel(c), word(fd)])): c.slot < n {
+        have one := owns_slot(c);
+        have fit: for_pool(n, Succ(c.slot)) + (for_file(c, Succ(c.slot)) + (0 + 0)) <= 1 := apart(Succ(c.slot));
+        rw(for_pool) in fit;
+        if high: n <= c.slot { by omega } else { by omega }
+    }
+
+    theorem other_file(
+        p: FilePool, c: FileChannel, j: ℕ,
+        ne: ¬(j = c.slot),
+    ): FilePool::returned(p, c)(j) = p.files(j) {
+        rw(FilePool::returned);
+        if yes: j = c.slot { false_elim(ne(yes)) } else { Refl() }
+    }
+
+    theorem saved_close(
+        d: Disk, s: Streams, p: FilePool, c: File, j: ℕ,
+        previous: p.files(j).asked = d.saved(j),
+    ): FilePool::returned(p, channel_at(d, s, c))(j).asked = archive(d, c.slot)(j) {
+        rw(FilePool::returned, archive, channel_at);
+        if yes: j = c.slot { Refl() } else { previous }
+    }
+
+    theorem release_right(
+        d: Disk, n: ℕ, fd: u64, s: Streams, p: FilePool, c: File, ch: FileChannel,
+        held: PoolAt(d, distribute(d, 0, valid(fd))(s), n, p),
+        file: ch = channel_at(d, distribute(d, 0, valid(fd))(s), c),
+        issued_: c.slot < n,
+    ): PoolAt(sent(d, Visit::close(c.slot, fd)).snd, s, n, released(p, ch, Linux::Request::close(fd), valid(fd))) {
+        let v := Visit::close(c.slot, fd);
+        let u := distribute(d, 0, valid(fd))(s);
+        PoolAt::mk(
+            { rw(released, held.control, on_stream(d, v, s)); Refl() },
+            held.minted,
+            held.cursor,
+            λ j later => {
+                have ne: ¬(j = ch.slot) := { rw(file, channel_at); by omega };
+                let still := other_stream(d, v, Succ(j), succ_ne_zero(j), s);
+                other_file(p, ch, j, ne).trans(held.fresh(j, later)).trans(still)
+            },
+            λ j => { rw(file); saved_close(d, u, p, c, j, held.archived(j)) },
+        )
+    }
+
     theorem close_right(q: Program, free: Free(q)): Implements(q, ChannelCall::close, disk_code(LinuxCall::close)) {
-        λ d now t kept l xs layout _ v r held runs => {
+        λ d now t kept l xs layout apart v r held runs => {
             let p := pull(pool_arg, held, v = v, us = [ch_ty, w64_]);
             let ch := pull(channel_arg, p.more, us = [w64_]);
             let num := pull(word_arg, ch.more, us = []);
-            let n := p.key.fst;
-            let h := p.key.snd;
+            let n := p.key;
             let fd := num.key;
             let req := Linux::Request::close(fd);
             let ok := valid(fd);
-            let a := answer(d, req, ok);
+            let event := Visit::close(ch.key.slot, fd);
+            let a := sent(d, event);
             let pre := distribute(d, 0, ok);
-            let ys := [word(a.fst.word), Atom::pool(n, record_ask(h, req, ok))];
-            let args := [Atom::pool(n, h), Atom::channel(ch.key), word(fd)];
+            let ys := [word(a.fst.word), Atom::pool(n)];
+            let args := [Atom::pool(n), Atom::channel(ch.key), word(fd)];
             have shape: xs = args :=
                 cons_shape(p.shape, cons_shape(ch.shape, cons_shape(num.shape, no_more(num.more))));
+            have issued_ := was_issued(n, ch.key, fd, { rw(shape) in apart; apart });
             have owner: 0 < count(args, 0) := {
                 have pos: 0 < 1 + (for_file(ch.key, 0) + (0 + 0)) := by omega;
                 pos
+            };
+            have file: 0 < count(args, Succ(ch.key.slot)) := {
+                let i := Succ(ch.key.slot);
+                have pos := owns_slot(ch.key);
+                have lt: 0 < for_pool(n, i) + (for_file(ch.key, i) + (0 + 0)) := by omega;
+                lt
             };
             have le: (i: ℕ) → count(ys, i) <= count(args, i) := λ i => {
                 have small: 0 + (for_pool(n, i) + 0) <= for_pool(n, i) + (for_file(ch.key, i) + (0 + 0)) := by omega;
                 small
             };
             emitted_as(shape, Emitted::mk(a.snd, pre, ys,
-                on_disk(layout_as(layout, shape), l, LinuxCall::close, a.snd, a.fst.word, close_call(free, d, fd)),
-                response_change(d, 0, req, ok, args, ys, owner, le),
+                on_disk(layout_as(layout, shape), l, LinuxCall::close, a.snd, a.fst.word, close_call(free, d.raw, fd)),
+                response_change(d, event, args, ys, ch.first(quiet).snd, owner, file, le),
                 λ s => {
                     let u := pre(s);
                     let pool := v(u).fst;
                     let c := v(u).snd.fst;
-                    have eq: ChannelCall::close_does(v(u)) = Some(closed(pool, fd)) := {
+                    have eq: ChannelCall::close_does(v(u)) = Some(closed(pool, c, fd)) := {
                         have same_: v(u) = (pool, (c, (fd, ()))) :=
                             both_same(Refl(), both_same(Refl(), both_same(num.first(u), Refl())));
                         rw(same_);
                         close_as(pool, c, fd)
                     };
                     have back := Option::some_inj(runs(u).symm.trans(eq));
-                    let w := control_word(d, n, h, req, ok, s, pool, p.first(u));
-                    let after := control(pool, req, ok, pool.next);
-                    have pool_: PoolAt(a.snd, s, n, record_ask(h, req, ok), after) := {
-                        rw(p.first(u).minted);
-                        control_right(d, n, h, req, ok, s, pool, p.first(u), n, by omega)
-                    };
+                    let w := control_word(d, event, s, pool, p.first(u).control);
+                    let after := released(pool, c, req, ok);
+                    let pool_ := release_right(d, n, fd, s, pool, ch.key, c, p.first(u), ch.first(u).fst, issued_);
                     rw(back);
                     Matches::mk(Refl(), (cong_fn(result, w), (⟨after, (Refl(), pool_)⟩, Refl())))
                 }))
@@ -139,9 +193,10 @@ namespace Native::Owning::InFiles {
             let fd := num.key;
             let req := Linux::Request::write(fd, text.key);
             let ok := valid(fd);
-            let a := answer(d, req, ok);
+            let event := Visit::write(c.slot, fd, text.key);
+            let a := sent(d, event);
             let pre := distribute(d, Succ(c.slot), ok);
-            let ys := [word(a.fst.word), Atom::channel(spoke(c, req, ok))];
+            let ys := [word(a.fst.word), Atom::channel(c)];
             let args := [Atom::channel(c), word(fd), page(text.key)];
             have shape: xs = args :=
                 cons_shape(ch.shape, cons_shape(num.shape, cons_shape(text.shape, no_more(text.more))));
@@ -155,8 +210,8 @@ namespace Native::Owning::InFiles {
                 small
             };
             emitted_as(shape, Emitted::mk(a.snd, pre, ys,
-                on_disk(layout_as(layout, shape), l, LinuxCall::write_file, a.snd, a.fst.word, write_call(free, d, fd, text.key)),
-                response_change(d, Succ(c.slot), req, ok, args, ys, owner, le),
+                on_disk(layout_as(layout, shape), l, LinuxCall::write_file, a.snd, a.fst.word, write_call(free, d.raw, fd, text.key)),
+                response_change(d, event, args, ys, ch.first(quiet).snd, owner, owner, le),
                 λ s => {
                     let u := pre(s);
                     let file := v(u).fst;
@@ -167,10 +222,10 @@ namespace Native::Owning::InFiles {
                         write_as(file, fd, text.key)
                     };
                     have back := Option::some_inj(runs(u).symm.trans(eq));
-                    have ans: after_file(file, req, ok) = (a.fst, channel_at(a.snd, s, spoke(c, req, ok))) :=
-                        file_answer(d, c, req, ok, s, file, ch.first(u));
+                    have ans: after_file(file, req, ok) = (a.fst, channel_at(a.snd, s, c)) :=
+                        file_answer(d, event, c.slot, s, file, ch.first(u).fst);
                     rw(back, written, ans);
-                    Matches::mk(Refl(), (Refl(), (Refl(), Refl())))
+                    Matches::mk(Refl(), (Refl(), ((Refl(), ch.first(u).snd), Refl())))
                 }))
         }
     }

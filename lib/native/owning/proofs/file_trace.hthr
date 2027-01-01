@@ -9,10 +9,38 @@
 import std::core;
 import std::num::nat;
 import std::data::list::list;
+import std::word;
+import std::data::bitvec::nat;
 import std::world::thing;
+import std::world::text;
+import std::world::channel;
 
 namespace Native::Owning::InFiles {
-    fn Disk → Sort { std::world::thing::Thing }
+    fn History → Sort { List<Linux::Request> }
+
+    // The machine sees only raw. The other fields give the projection of
+    // the requests onto each stream, and the projection at the time of
+    // each close. This keeps closed files observable at program exit.
+    struct Disk {
+        raw: Thing,
+        log: ℕ → History,
+        saved: ℕ → History,
+        next: ℕ,
+        live: ℕ → Bool,
+    }
+
+    fn beginning(raw: Thing) → Disk {
+        Disk::mk(
+            raw,
+            λ i => match i {
+                0 => raw.asked,
+                _ + 1 => [],
+            },
+            λ _ => [],
+            0,
+            λ _ => false,
+        )
+    }
 
     fn Streams → Sort { ℕ → List<Linux::Reply> }
 
@@ -34,22 +62,9 @@ namespace Native::Owning::InFiles {
         }
     }
 
-    // The disk after the calls, together with their distribution over streams.
-    inductive Travel: Thing → Thing → (Streams → Streams) → Sort {
-        stay(d: Thing): Travel(d, d, λ s => s),
-        ask(d: Thing, i: ℕ, r: Linux::Request): Travel(d, Thing::ask(d, r).snd, before_ask(d, i)),
-        both(d, e, f: Thing, a, b: Streams → Streams, first: Travel(d, e, a), second: Travel(e, f, b)):
-            Travel(d, f, λ s => a(b(s))),
-    }
-
-    fn Still(d, e: Thing, pre: Streams → Streams, i: ℕ) → Sort {
-        (s: Streams) → replies(d, pre(s))(i) = replies(e, s)(i)
-    }
-
-    theorem still_others(
-        d: Thing, i: ℕ, r: Linux::Request, j: ℕ,
-        ne: ¬(j = i),
-    ): Still(d, Thing::ask(d, r).snd, before_ask(d, i), j) {
+    theorem other_replies(d: Thing, i: ℕ, r: Linux::Request, j: ℕ, ne: ¬(j = i)):
+        (s: Streams) → replies(d, before_ask(d, i)(s))(j) = replies(Thing::ask(d, r).snd, s)(j)
+    {
         match d {
             mk(answers, _) => match answers {
                 [] => λ _ => Refl(),
@@ -71,21 +86,213 @@ namespace Native::Owning::InFiles {
         }
     }
 
-    // If a call did not use a reply, even the continuation is unchanged. This
-    // second case lets the proof use the source run's recursion and loop bounds.
-    fn Progress(d, e: Thing, pre: Streams → Streams) → Sort {
-        (e.answers.len() < d.answers.len()) ∨ ((e.answers.len() = d.answers.len()) × (pre = (λ s => s)))
+    fn request(write: Bool, p: Text) → Linux::Request {
+        match write {
+            false => Linux::Request::open(Linux::name_in(p)),
+            true => Linux::Request::open_write(Linux::name_in(p)),
+        }
     }
 
-    theorem progresses({ d, e: Thing }, { pre: Streams → Streams }, h: Travel(d, e, pre)): Progress(d, e, pre) {
-        match h {
-            stay(_) => Inr((Refl(), Refl())),
-            ask(d, _, _) => match d {
-                mk(answers, _) => match answers {
-                    [] => Inr((Refl(), Refl())),
-                    [_, .._] => Inl(by omega),
+    fn allowed(p: Text) → Bool { Nat::le_bool(4096, p.len()) }
+
+    fn valid(fd: u64) → Bool { Nat::le_bool(3, fd.to_nat()) }
+
+    fn answer(d: Thing, r: Linux::Request, ok: Bool) → Linux::Reply × Thing {
+        match ok {
+            true => std::world::thing::Thing::ask(d, r),
+            false => (Linux::Reply::mk(FilePool::wrong, []), d),
+        }
+    }
+
+    fn distribute(d: Disk, i: ℕ, ok: Bool) → Streams → Streams {
+        match ok {
+            true => before_ask(d.raw, i),
+            false => λ s => s,
+        }
+    }
+
+    fn record_ask(h: History, r: Linux::Request, ok: Bool) → History {
+        match ok {
+            true => h ++ [r],
+            false => h,
+        }
+    }
+
+    // A file request always names its own stream. Opens and closes
+    // always go to control. Only a close can update the saved histories.
+    inductive Visit {
+        open(write: Bool, page: Text),
+        close(slot: ℕ, fd: u64),
+        read(slot: ℕ, fd, most: u64),
+        write(slot: ℕ, fd: u64, text: Text),
+    }
+
+    fn which(v: Visit) → ℕ {
+        match v {
+            open(_, _) => 0,
+            close(_, _) => 0,
+            read(k, _, _) => Succ(k),
+            write(k, _, _) => Succ(k),
+        }
+    }
+
+    fn asking(v: Visit) → Linux::Request {
+        match v {
+            open(w, p) => request(w, p),
+            close(_, fd) => Linux::Request::close(fd),
+            read(_, fd, most) => Linux::Request::read(fd, most.to_nat()),
+            write(_, fd, t) => Linux::Request::write(fd, t),
+        }
+    }
+
+    fn permitted(v: Visit) → Bool {
+        match v {
+            open(_, p) => allowed(p),
+            close(_, fd) => valid(fd),
+            read(_, fd, _) => valid(fd),
+            write(_, fd, _) => valid(fd),
+        }
+    }
+
+    fn archive(d: Disk, k: ℕ) → ℕ → History {
+        λ j => if j = k { d.log(Succ(k)) } else { d.saved(j) }
+    }
+
+    fn saved_after(d: Disk, v: Visit) → ℕ → History {
+        match v {
+            close(k, _) => archive(d, k),
+            _ => d.saved,
+        }
+    }
+
+    // A slot belongs to a single open attempt. Issuing a channel is
+    // independent of the result word. Even a failed close retires it.
+    fn Legal(d: Disk, v: Visit) → Sort {
+        match v {
+            open(_, _) => Unit,
+            close(k, _) => d.live(k) = true,
+            read(k, _, _) => d.live(k) = true,
+            write(k, _, _) => d.live(k) = true,
+        }
+    }
+
+    fn touched(d: Disk, v: Visit) → ℕ {
+        match v {
+            open(_, _) => Succ(d.next),
+            close(k, _) => Succ(k),
+            _ => which(v),
+        }
+    }
+
+    fn next_after(d: Disk, v: Visit) → ℕ {
+        match v {
+            open(_, _) => Succ(d.next),
+            _ => d.next,
+        }
+    }
+
+    fn live_after(d: Disk, v: Visit) → ℕ → Bool {
+        match v {
+            open(_, _) => λ k => if Succ(k) = Succ(d.next) { true } else { d.live(k) },
+            close(j, _) => λ k => if Succ(k) = Succ(j) { false } else { d.live(k) },
+            _ => d.live,
+        }
+    }
+
+    fn sent(d: Disk, v: Visit) → Linux::Reply × Disk {
+        let a := answer(d.raw, asking(v), permitted(v));
+        let log := λ (i: ℕ) => if i = which(v) {
+            record_ask(d.log(i), asking(v), permitted(v))
+        } else {
+            d.log(i)
+        };
+        (a.fst, Disk::mk(a.snd, log, saved_after(d, v), next_after(d, v), live_after(d, v)))
+    }
+
+    fn stream(d: Disk, s: Streams, i: ℕ) → Thing {
+        Thing::mk(replies(d.raw, s)(i), d.log(i))
+    }
+
+    // Only control sees the saved requests and the next fresh slot.
+    // A channel can observe just its own stream and whether it is live.
+    struct Detail {
+        saved: ℕ → History,
+        next: ℕ,
+        live: Bool,
+    }
+
+    fn detail(d: Disk, i: ℕ) → Detail {
+        match i {
+            0 => Detail::mk(d.saved, d.next, false),
+            k + 1 => Detail::mk(λ _ => [], 0, d.live(k)),
+        }
+    }
+
+    fn observed(d: Disk, s: Streams, i: ℕ) → Thing × Detail {
+        (stream(d, s, i), detail(d, i))
+    }
+
+    fn Still(d, e: Disk, pre: Streams → Streams, i: ℕ) → Sort {
+        (s: Streams) → observed(d, pre(s), i) = observed(e, s, i)
+    }
+
+    theorem stream_still(
+        { d, e: Disk }, { pre: Streams → Streams }, { i: ℕ },
+        h: Still(d, e, pre, i),
+        s: Streams,
+    ): stream(d, pre(s), i) = stream(e, s, i) {
+        cong_fn(λ (x: Thing × Detail) => x.fst, h(s))
+    }
+
+    theorem saved_still({ d, e: Disk }, { pre: Streams → Streams }, h: Still(d, e, pre, 0)): d.saved = e.saved {
+        cong_fn(λ (x: Thing × Detail) => x.snd.saved, h(quiet))
+    }
+
+    theorem next_still({ d, e: Disk }, { pre: Streams → Streams }, h: Still(d, e, pre, 0)): d.next = e.next {
+        cong_fn(λ (x: Thing × Detail) => x.snd.next, h(quiet))
+    }
+
+    theorem live_still(
+        { d, e: Disk }, { pre: Streams → Streams }, k: ℕ,
+        h: Still(d, e, pre, Succ(k)),
+    ): d.live(k) = e.live(k) {
+        cong_fn(λ (x: Thing × Detail) => x.snd.live, h(quiet))
+    }
+
+    inductive Travel: Disk → Disk → (Streams → Streams) → Sort {
+        stay(d: Disk): Travel(d, d, λ s => s),
+        ask(d: Disk, v: Visit, ok: Legal(d, v)): Travel(d, sent(d, v).snd, distribute(d, which(v), permitted(v))),
+        both(d, e, f: Disk, a, b: Streams → Streams, first: Travel(d, e, a), second: Travel(e, f, b)):
+            Travel(d, f, λ s => a(b(s))),
+    }
+
+    // If a call did not use a reply, even the continuation is unchanged.
+    fn Progress(d, e: Disk, pre: Streams → Streams) → Sort {
+        (e.raw.answers.len() < d.raw.answers.len())
+            ∨ ((e.raw.answers.len() = d.raw.answers.len()) × (pre = (λ s => s)))
+    }
+
+    theorem one_progress(d: Disk, r: Linux::Request, ok: Bool, i: ℕ):
+        answer(d.raw, r, ok).snd.answers.len() < d.raw.answers.len()
+            ∨ ((answer(d.raw, r, ok).snd.answers.len() = d.raw.answers.len()) × (distribute(d, i, ok) = (λ s => s)))
+    {
+        match ok {
+            false => Inr((Refl(), Refl())),
+            true => match d {
+                mk(raw, _, _, _, _) => match raw {
+                    mk(answers, _) => match answers {
+                        [] => Inr((Refl(), Refl())),
+                        [_, .._] => Inl(by omega),
+                    },
                 },
             },
+        }
+    }
+
+    theorem progresses({ d, e: Disk }, { pre: Streams → Streams }, h: Travel(d, e, pre)): Progress(d, e, pre) {
+        match h {
+            stay(_) => Inr((Refl(), Refl())),
+            ask(d, v, _) => one_progress(d, asking(v), permitted(v), which(v)),
             both(d, e, f, a, b, _, _) with (one, two) => match one {
                 Inl(less) => match two {
                     Inl(less_) => Inl(by omega),

@@ -1,0 +1,71 @@
+// One Linux transcript, seen from control and from two files. A failed
+// close consumes its reply and still saves the requests of that file.
+import native::owning::proofs::file_replay;
+import std::core;
+import std::world::thing;
+import std::world::text;
+import std::data::list::list;
+import std::word;
+
+namespace Native::Owning::InFiles::Examples {
+    fn answer_word(n: u64) → Linux::Reply { Linux::Reply::mk(n, []) }
+
+    theorem open_copy_close: {
+        let a := answer_word(3);
+        let b := answer_word(4);
+        let r := Linux::Reply::mk(2, b"hi");
+        let w := answer_word(2);
+        let c := answer_word(0);
+        let bad := answer_word(-28);
+        let d := beginning(Thing::mk([a, b, r, w, c, bad], []));
+        let y := replay([Visit::open(false, b"in" ++ List::replicate(4094, 0)),
+            Visit::open(true, b"out" ++ List::replicate(4093, 0)),
+            Visit::read(0, 3, 2), Visit::write(1, 4, b"hi"),
+            Visit::close(0, 3), Visit::close(1, 4)])(d);
+        let i := Linux::Request::open(b"in");
+        let o := Linux::Request::open_write(b"out");
+        let read := Linux::Request::read(3, 2);
+        let write := Linux::Request::write(4, b"hi");
+        let x := Linux::Request::close(3);
+        let z := Linux::Request::close(4);
+        let s := y.snd(quiet);
+        (y.fst.raw, y.fst.log(0), y.fst.saved(0), y.fst.saved(1), s(0), s(1), s(2)) =
+            (Thing::mk([], [i, o, read, write, x, z]), [i, o, x, z], [read], [write], [a, b, c, bad], [r], [w])
+    } { Refl() }
+
+    theorem not_before_open: ¬InOrder([Visit::read(0, 3, 1)])(beginning(Thing::mk([], []))) {
+        λ h => impossible_ft(h.fst)
+    }
+
+    // Reusing a descriptor number cannot bring its old slot back.
+    theorem not_after_close: {
+        let o := Visit::open(true, List::replicate(4096, 0));
+        let d := beginning(Thing::mk([answer_word(3), answer_word(-28), answer_word(3)], []));
+        ¬InOrder([o, Visit::close(0, 3), o, Visit::write(0, 3, b"x")])(d)
+    } { λ h => impossible_ft(h.snd.snd.snd.fst) }
+
+    theorem after_reuse: {
+        let o := Visit::open(true, List::replicate(4096, 0));
+        let d := beginning(Thing::mk([answer_word(3), answer_word(-28), answer_word(3)], []));
+        InOrder([o, Visit::close(0, 3), o, Visit::write(1, 3, b"x")])(d)
+    } { ((), (Refl(), ((), (Refl(), ())))) }
+
+    // Closing a channel with a reserved number also retires its slot.
+    // Its history is preserved even though Linux never sees the close.
+    theorem local_close: {
+        let d := beginning(Thing::mk([answer_word(3), answer_word(1), answer_word(0)], []));
+        let y := replay([Visit::open(true, List::replicate(4096, 0)), Visit::write(0, 3, b"x"), Visit::close(0, 2)])(d);
+        let w := Linux::Request::write(3, b"x");
+        (y.fst.raw, y.fst.saved(0), y.fst.live(0)) =
+            (Thing::mk([answer_word(0)], [Linux::Request::open_write([]), w]), [w], false)
+    } { Refl() }
+
+    // The native guards reject a short page or a reserved descriptor
+    // before asking Linux, even when a reply would be available.
+    theorem guarded: {
+        let d := beginning(Thing::mk([answer_word(3)], []));
+        let y := replay([Visit::open(false, b"bad"), Visit::write(0, 2, b"x"), Visit::close(0, 2)])(d);
+        (y.fst.raw, y.fst.log(0), y.fst.log(1), y.fst.saved(0), y.snd(quiet)(0)) =
+            (d.raw, [], [], [], [])
+    } { Refl() }
+}

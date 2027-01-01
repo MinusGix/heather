@@ -41,7 +41,7 @@ namespace Native::Owning::InFiles {
     // Lexicographic induction on remaining Linux replies, then on a single
     // source run. When the distribution changes we have used a reply.
     fn Smaller(n, k: ℕ, d: Disk, depth: Depth) → Sort {
-        d.answers.len() < n ∨ ((d.answers.len() = n) × (depth(quiet) < k))
+        d.raw.answers.len() < n ∨ ((d.raw.answers.len() = n) × (depth(quiet) < k))
     }
 
     theorem smaller_after(

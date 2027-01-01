@@ -56,8 +56,8 @@ namespace Native::Owning::InFiles {
                 one_more(h, Atom::plain(w, ord), v, is, FileWhere::here(now.size), t.push(w), Succ(now.size), false,
                     InHeap::grows_one(t, w), push_size(h.size, w), ⟨w, (Refl(), put_place(h.size, w))⟩)
             },
-            pool(k, hist) => λ is =>
-                one_more(h, Atom::pool(k, hist), v, is, FileWhere::erased, t, now.size, true,
+            pool(k) => λ is =>
+                one_more(h, Atom::pool(k), v, is, FileWhere::erased, t, now.size, true,
                     λ _ _ p => p, h.size, Refl()),
             channel(c) => λ is =>
                 one_more(h, Atom::channel(c), v, is, FileWhere::erased, t, now.size, true,
@@ -81,7 +81,7 @@ namespace Native::Owning::InFiles {
         };
         match b generalizing (same_, more) {
             plain(w, ord) => { rw(kind, come_plain(now, n, w.ty, ord), owns); by omega },
-            pool(_, _) => more,
+            pool(_) => more,
             channel(_) => more,
             block(_) => more,
         }
@@ -93,7 +93,7 @@ namespace Native::Owning::InFiles {
     ): Below(come_one(kind(b), n, now).ours, Succ(n)) {
         match b {
             plain(w, ord) => { rw(kind, come_plain(now, n, w.ty, ord)); add_below(low, false) },
-            pool(_, _) => add_below(low, true),
+            pool(_) => add_below(low, true),
             channel(_) => add_below(low, true),
             block(_) => add_below(low, true),
         }
@@ -124,7 +124,7 @@ namespace Native::Owning::InFiles {
     {
         match b {
             plain(_, _) => Refl(),
-            pool(_, _) => Refl(),
+            pool(_) => Refl(),
             channel(_) => Refl(),
             block(_) => Refl(),
         }

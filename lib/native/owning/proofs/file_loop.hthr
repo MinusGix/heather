@@ -50,7 +50,7 @@ namespace Native::Owning::InFiles {
     {
         let T := Turning(K, outs, ts, ls, now, b, r, us, body, keeps);
         let goal := λ (u: T) => Finished(K, outs, ts, ls, now, b, r, raw, WithDisk(u.d, u.xs));
-        let P := λ (n, k: ℕ) => (u: T) → u.d.answers.len() = n → rounds_left(u.runs(quiet)) = k → goal(u);
+        let P := λ (n, k: ℕ) => (u: T) → u.d.raw.answers.len() = n → rounds_left(u.runs(quiet)) = k → goal(u);
         let low := b.ready(quiet).low;
         have each: (n, k: ℕ) → P(n, k) := by_two(P, λ n k earlier u size count_ => {
             let read := λ (s: Streams) =>
@@ -80,11 +80,11 @@ namespace Native::Owning::InFiles {
                     let next: T := Turning::mk(step.d, pre, step.xs, v, flow,
                         λ s => first(s).proof.snd, λ s => more(s).witness);
                     let len := λ (s: Streams) => rounds_left(next.runs(s));
-                    have less: Earlier(next.d.answers.len(), len(quiet), n, k) := {
+                    have less: Earlier(next.d.raw.answers.len(), len(quiet), n, k) := {
                         rw(size.symm, count_.symm);
                         earlier_step(step.exit_.flow.path, left, len, λ s => more(s).proof)
                     };
-                    let end_ := earlier(next.d.answers.len(), len(quiet), less, next, Refl(), Refl());
+                    let end_ := earlier(next.d.raw.answers.len(), len(quiet), less, next, Refl(), Refl());
                     let ran := carry(went, _, _, way, step.goes);
                     Finished::mk(end_.d, end_.pre, end_.j, end_.xs,
                         Rounds::next(now_, after, (end_.j, WithDisk(end_.d, end_.xs)), ran, end_.goes),
@@ -105,7 +105,7 @@ namespace Native::Owning::InFiles {
                 },
             }
         });
-        λ u => each(u.d.answers.len(), rounds_left(u.runs(quiet)), u, Refl(), Refl())
+        λ u => each(u.d.raw.answers.len(), rounds_left(u.runs(quiet)), u, Refl(), Refl())
     }
 
     theorem repeat_right(

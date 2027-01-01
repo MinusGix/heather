@@ -5,7 +5,7 @@ import self::file_link;
 import self::linux_ends;
 
 namespace Native::Owning::InFiles {
-    fn disk_of(o: World) → Disk { o.thing(Lent::disk.about()) }
+    fn disk_of(o: World) → Disk { beginning(o.thing(Lent::disk.about())) }
 
     fn lent_with_pool(o: World, s: Streams, ks: List<Lent>, at_: ℕ) → Vals(lent_types_with_pool(ks, at_)) {
         match ks generalizing (at_) {
@@ -35,7 +35,7 @@ namespace Native::Owning::InFiles {
                 0 => λ is => {
                     have eq: k = Lent::disk := Option::some_inj(is);
                     rw(eq);
-                    prepare_disk(disk_of(o), InHeap::listed(lent_types(ks))(lent_from(o, ks)),
+                    prepare_disk(disk_of(o), Refl(), λ _ => Refl(), InHeap::listed(lent_types(ks))(lent_from(o, ks)),
                         { rw(InHeap::types_listed); no_files_lent(ks) })
                 },
                 i + 1 =>

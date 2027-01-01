@@ -5,8 +5,7 @@ import self::files_right;
 
 namespace Native::Owning::InFiles {
     fn initial_pool(d: Disk, s: Streams) → FilePool {
-        FilePool::mk(std::world::thing::Thing::mk(replies(d, s)(0), d.asked), 0,
-            λ n => std::world::thing::Thing::mk(replies(d, s)(Succ(n)), []))
+        FilePool::mk(stream(d, s, 0), 0, λ n => stream(d, s, Succ(n)))
     }
 
     struct Prepared(d: Disk, vs: List<Value>, pos: ℕ, old: Streams → List<Value>) {
@@ -17,12 +16,16 @@ namespace Native::Owning::InFiles {
         rest: remove_at(vs, pos) = flats(xs),
     }
 
-    theorem prepare_disk(d: Disk, vs: List<Value>, plain: has_file_tys(InHeap::types(vs)) = false):
-        Prepared(d, [disk(d), ..vs], 0, λ s => [Value::mk(pool_ty, initial_pool(d, s)), ..vs])
-    {
+    theorem prepare_disk(
+        d: Disk,
+        cursor: 0 = d.next,
+        empty_: (k: ℕ) → d.log(Succ(k)) = d.saved(k),
+        vs: List<Value>,
+        plain: has_file_tys(InHeap::types(vs)) = false,
+    ): Prepared(d, [disk(d), ..vs], 0, λ s => [Value::mk(pool_ty, initial_pool(d, s)), ..vs]) {
         let f := fixed_values(vs, plain);
         Prepared::mk(
-            [Atom::pool(0, d.asked), ..f.xs],
+            [Atom::pool(0), ..f.xs],
             λ i => {
                 have zero := f.zero(i);
                 have le: for_pool(0, i) <= 1 := match i {
@@ -32,7 +35,7 @@ namespace Native::Owning::InFiles {
                 have fit: for_pool(0, i) + count(f.xs, i) <= 1 := by omega;
                 fit
             },
-            λ s => (⟨initial_pool(d, s), (Refl(), PoolAt::mk(Refl(), Refl(), λ _ _ => Refl()))⟩, f.held(d, s)),
+            λ s => (⟨initial_pool(d, s), (Refl(), PoolAt::mk(Refl(), Refl(), cursor, λ _ _ => Refl(), empty_))⟩, f.held(d, s)),
             Refl(),
             f.flat_.symm,
         )

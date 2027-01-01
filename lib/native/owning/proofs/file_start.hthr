@@ -10,7 +10,7 @@ namespace Native::Owning::InFiles {
                 rw(kind, flat_file_ty, h.fst, h.snd);
                 Refl()
             },
-            pool(_, _) => Refl(),
+            pool(_) => Refl(),
             channel(_) => Refl(),
             block(_) => Refl(),
         }

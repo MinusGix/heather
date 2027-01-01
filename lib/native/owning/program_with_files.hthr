@@ -2,6 +2,7 @@
 // resulting promise records both how the disk supplied the file replies
 // and what the original main returns on those streams.
 import self::proofs::file_main;
+import self::proofs::file_replay;
 import self::program_on_linux;
 import native::promised;
 
@@ -89,12 +90,110 @@ namespace Native::Owning::InFiles {
         pre: Streams → Streams,
         xs: List<Atom>,
         path: Travel(disk_of(o), e, pre),
+        at_disk: m.ks.get(m.at_) = Some(Lent::disk),
         same_: Agrees([m.back()], λ s => Inl(old(s)), e, pre, 0, xs),
         result_: InHeap::listed(back_types(m.status, m.ks))(back) = insert_at(flats(xs), m.position(), disk(e)),
     }
 
     fn MainFiles::promise(m: MainFiles, main: m.Main()) → List<Text> → World → Vals(back_types(m.status, m.ks)) → Sort {
         λ words o r => Outcome(m, o, main(words, o), r)
+    }
+
+    // Read the source's control and per-file request histories directly
+    // from a returned pool. The saved history ends at the corresponding
+    // close. A descriptor reused by a later open is a different slot.
+    struct Recorded(d: Disk, pool: FilePool) {
+        control: pool.control.asked = d.log(0),
+        issued: pool.next = d.next,
+        closed: (slot: ℕ) → pool.files(slot).asked = d.saved(slot),
+    }
+
+    theorem record_of_pool(
+        d: Disk, s: Streams, a: Atom, p: FilePool,
+        h: Holds(d, s, a, Value::mk(pool_ty, p)),
+    ): Recorded(d, p) {
+        let key := pool_arg.decode(a, holds_kind(d, s, a, Value::mk(pool_ty, p), h).symm);
+        let held := pool_arg.see(d, s, key.witness, p, { rw(key.proof) in h; h });
+        Recorded::mk({ rw(held.control); Refl() }, held.minted.trans(held.cursor), held.archived)
+    }
+
+    theorem record_in(d: Disk, s: Streams, xs: List<Atom>, p: FilePool):
+        (vs: List<Value>) → Hold(d, s, xs)(vs) → (i: ℕ) → vs.get(i) = Some(Value::mk(pool_ty, p)) → Recorded(d, p)
+    {
+        match xs {
+            [] => λ vs h i at_ => { rw(h) in at_; Option::none_ne_some(at_) },
+            [a, .._] with (ih) => λ vs => match vs {
+                [] => λ no => false_elim(no),
+                [v, ..vs] => λ h i => match i {
+                    0 => λ at_ => {
+                        have same_: v = Value::mk(pool_ty, p) := Option::some_inj(at_);
+                        record_of_pool(d, s, a, p, { rw(same_.symm); h.fst })
+                    },
+                    j + 1 => ih(vs, h.snd, j),
+                },
+            },
+        }
+    }
+
+    theorem Outcome::ordered(
+        { m: MainFiles }, { o: World }, { old: Streams → Vals(m.back()) }, { back: Vals(back_types(m.status, m.ks)) },
+        done: Outcome(m, o, old, back),
+    ): InOrder(schedule(done.path))(disk_of(o)) {
+        in_order(done.path).fst
+    }
+
+    theorem Outcome::replayed(
+        { m: MainFiles }, { o: World }, { old: Streams → Vals(m.back()) }, { back: Vals(back_types(m.status, m.ks)) },
+        done: Outcome(m, o, old, back),
+    ): replay(schedule(done.path))(disk_of(o)) = (done.e, done.pre) {
+        replay_schedule(done.path)
+    }
+
+    theorem lent_pool(ks: List<Lent>):
+        (i: ℕ)
+            → ks.get(i) = Some(Lent::disk)
+            → (v: Vals(lent_types_with_pool(ks, i)))
+            → ∃ p: FilePool, InHeap::listed(lent_types_with_pool(ks, i))(v).get(i) = Some(Value::mk(pool_ty, p))
+    {
+        match ks {
+            [] => λ _ no => Option::none_ne_some(no),
+            [_, .._] with (rest) => λ i => match i {
+                0 => λ _ v => ⟨v.fst, Refl()⟩,
+                j + 1 => λ at_ v => rest(j, at_, v.snd),
+            },
+        }
+    }
+
+    theorem back_pool(ks: List<Lent>, i: ℕ, at_: ks.get(i) = Some(Lent::disk), status: Bool):
+        (v: Vals(back_types_with_pool(status, ks, i))) →
+        ∃ p: FilePool, InHeap::listed(back_types_with_pool(status, ks, i))(v).get(Bool::select(status, Succ(i), i)) =
+        Some(Value::mk(pool_ty, p))
+    {
+        match status {
+            false => lent_pool(ks, i, at_),
+            true => λ v => lent_pool(ks, i, at_, v.snd),
+        }
+    }
+
+    theorem Outcome::recorded_at(
+        { m: MainFiles }, { o: World }, { old: Streams → Vals(m.back()) }, { back: Vals(back_types(m.status, m.ks)) },
+        done: Outcome(m, o, old, back), s: Streams, i: ℕ, p: FilePool,
+        at_: InHeap::listed(m.back())(old(done.pre(s))).get(i) = Some(Value::mk(pool_ty, p)),
+    ): Recorded(done.e, p) {
+        record_in(done.e, s, done.xs, p, _, done.same_(s).values, i, at_)
+    }
+
+    // The returned pool always exists at the disk position, with or
+    // without a status word. For every continuation it tells the same
+    // story about opens, closes and the traffic of each returned file.
+    theorem Outcome::recorded(
+        { m: MainFiles }, { o: World }, { old: Streams → Vals(m.back()) }, { back: Vals(back_types(m.status, m.ks)) },
+        done: Outcome(m, o, old, back), s: Streams,
+    ): ∃ p: FilePool, (InHeap::listed(m.back())(old(done.pre(s))).get(m.position()) = Some(Value::mk(pool_ty, p))) ×
+        Recorded(done.e, p)
+    {
+        let p := back_pool(m.ks, m.at_, done.at_disk, m.status, old(done.pre(s)));
+        ⟨p.witness, (p.proof, done.recorded_at(s, m.position(), p.witness, p.proof))⟩
     }
 
     theorem returned_length(
@@ -145,7 +244,7 @@ namespace Native::Owning::InFiles {
                 found, w, insert_at(flats(done.ys), m.position(), disk(done.e)), run);
             have same_: Agrees([m.back()], λ s => Inl(old(s)), done.e, done.pre, 0, done.ys) :=
                 carry(λ j => Agrees([m.back()], λ s => Inl(old(s)), done.e, done.pre, j, done.ys), _, _, zero, done.same_);
-            ⟨ret.witness, ret.proof.left, Outcome::mk(done.e, done.pre, done.ys, done.change.path, same_, ret.proof.right)⟩
+            ⟨ret.witness, ret.proof.left, Outcome::mk(done.e, done.pre, done.ys, done.change.path, t.at_disk, same_, ret.proof.right)⟩
         })
     }
 

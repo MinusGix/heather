@@ -60,8 +60,15 @@ namespace FilePool {
         }
     }
 
-    // Close an opened file descriptor (`3 <= number`) and consume its split channel `ch`.
-    fn close(self: &mut FilePool, _ch: FileChannel, number: u64) → u64 {
+    // Retain the requests made by a returned channel. These slots are
+    // never issued again, even if the OS reuses a descriptor number.
+    fn returned(p: FilePool, ch: FileChannel) → ℕ → Thing {
+        λ k => if k = ch.slot { ch.thing } else { p.files(k) }
+    }
+
+    // Closing consumes the handle even when Linux reports an error.
+    fn close(self: &mut FilePool, ch: FileChannel, number: u64) → u64 {
+        self.files := returned(self, ch);
         if 3 <= number.to_nat() {
             let answer := self.control.ask(Linux::Request::close(number));
             answer.word

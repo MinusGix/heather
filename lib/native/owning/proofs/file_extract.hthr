@@ -73,7 +73,7 @@ namespace Native::Owning::InFiles {
             have shape: xs = args := cons_shape(b.shape, cons_shape(index.shape, no_more(index.more)));
             have ran: (s: Streams) → z.slot(k.to_nat()).map(λ x => extracted(d, s, z, k, x)) = Some(r(s)) := λ s => {
                 have eq: v(s) = (contents(d, s, z), (k, ())) :=
-                    both_same(b.first(s), both_same(index.first(s), Refl()));
+                    both_same(b.first(s).fst, both_same(index.first(s), Refl()));
                 extract_as(d, s, z, k).symm.trans(Eq::trans(cong_fn(ChannelCall::take_ch_slot_does, eq.symm), runs(s)))
             };
             let got := Option::map_split(z.slot(k.to_nat()), _, _, ran(quiet));
@@ -94,8 +94,17 @@ namespace Native::Owning::InFiles {
                         rw(got.proof.left) in eq;
                         Option::some_inj(eq).symm
                     };
+                    have live: d.live(x.snd.slot) = true := {
+                        have owned := owns_slot(x.snd);
+                        have bound := slots_out(Succ(x.snd.slot), x, z, k.to_nat(), got.proof.left);
+                        b.first(s).snd(x.snd.slot, by omega)
+                    };
+                    have rest: LiveBlock(d, after) := λ j pos => {
+                        have bound := slots_out(Succ(j), x, z, k.to_nat(), got.proof.left);
+                        b.first(s).snd(j, by omega)
+                    };
                     rw(back);
-                    Matches::mk(Refl(), (Refl(), (Refl(), (Refl(), Refl()))))
+                    Matches::mk(Refl(), (Refl(), ((Refl(), live), ((Refl(), rest), Refl()))))
                 }))
         }
     }

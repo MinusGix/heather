@@ -68,7 +68,11 @@ namespace Native::Owning::InFiles {
                     };
                     have back := Option::some_inj(runs(s).symm.trans(eq));
                     rw(back);
-                    Matches::mk(Refl(), (Refl(), Refl()))
+                    have live: LiveBlock(d, z) := λ k pos => {
+                        have empty: for_block(z, Succ(k)) = 0 := no_slots(Succ(k), n.to_nat());
+                        by omega
+                    };
+                    Matches::mk(Refl(), ((Refl(), live), Refl()))
                 }))
         }
     }
@@ -105,7 +109,7 @@ namespace Native::Owning::InFiles {
                 cons_shape(b.shape, cons_shape(index.shape, cons_shape(fd.shape, cons_shape(ch.shape, no_more(ch.more)))));
             let ran := λ (s: Streams) => {
                 have eq: v(s) = (contents(d, s, z), (k, (w, (channel_at(d, s, c), ())))) :=
-                    both_same(b.first(s), both_same(index.first(s), both_same(fd.first(s), both_same(ch.first(s), Refl()))));
+                    both_same(b.first(s).fst, both_same(index.first(s), both_same(fd.first(s), both_same(ch.first(s).fst, Refl()))));
                 store_as(d, s, z, k, w, c, r(s), Eq::trans(cong_fn(ChannelCall::write_ch_block_does, eq.symm), runs(s)))
             };
             have le: (i: ℕ) → count(ys, i) <= count(args, i) := λ i => {
@@ -116,7 +120,23 @@ namespace Native::Owning::InFiles {
             emitted_as(shape, Emitted::mk(d, λ s => s, ys,
                 store_raw(l, z, k, w, c, ran(quiet).fst, layout_as(layout, shape)),
                 Change::mk(Travel::stay(d), le, λ _ _ _ => Refl()),
-                λ s => { rw(ran(s).snd); Matches::mk(Refl(), (Refl(), Refl())) }))
+                λ s => {
+                    have live: LiveBlock(d, after) := λ j pos => {
+                        if yes: j = c.slot {
+                            rw(yes);
+                            ch.first(s).snd
+                        } else {
+                            have zero: for_file(c, Succ(j)) = 0 := {
+                                rw(for_file);
+                                if eq: Succ(j) = Succ(c.slot) { by omega } else { Refl() }
+                            };
+                            have low := slots_in(Succ(j), (w, c), z, k.to_nat());
+                            b.first(s).snd(j, by omega)
+                        }
+                    };
+                    rw(ran(s).snd);
+                    Matches::mk(Refl(), ((Refl(), live), Refl()))
+                }))
         }
     }
 }

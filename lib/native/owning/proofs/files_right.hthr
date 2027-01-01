@@ -29,7 +29,7 @@ namespace Native::Owning::InFiles {
     fn AtDepth(p, q: Program, G: FilePlans, n, k: ℕ) → Sort {
         (f: Native::Routine) → G(f.name) = true
             → is_channel_call(f.name) = false
-            → (d: Disk) → (depth: Depth) → d.answers.len() = n
+            → (d: Disk) → (depth: Depth) → d.raw.answers.len() = n
                 → depth(quiet) = k
                 → (xs: List<Atom>) → Apart(xs) → (v: Streams → Vals(f.params)) → (r: Streams → Left(f.ways)) →
             ((s: Streams) → Hold(d, s, xs)(InHeap::listed(f.params)(v(s))))
@@ -45,7 +45,7 @@ namespace Native::Owning::InFiles {
     ): AtDepth(p, q, G, n, k) {
         let K := Translation::mk(p, q, G, n, k);
         have planned: Planned(K) := λ f plan no d depth low =>
-            ih(d.answers.len(), depth(quiet), low, f, plan, no, d, depth, Refl(), Refl());
+            ih(d.raw.answers.len(), depth(quiet), low, f, plan, no, d, depth, Refl(), Refl());
         let rules := handlers_right(p, q, step.reserved, step.free);
         λ f plan no d depth length bound xs apart v r held runs => match is: p(f) {
             None => {
@@ -87,7 +87,7 @@ namespace Native::Owning::InFiles {
     ): Back(q, f, d, xs, r) {
         let depth := λ (s: Streams) => runs(s).witness;
         let all := by_two(AtDepth(p, q, G), routine_right(step));
-        all(d.answers.len(), depth(quiet), f, plan, no, d, depth, Refl(), Refl(), xs, apart, v, r, held,
+        all(d.raw.answers.len(), depth(quiet), f, plan, no, d, depth, Refl(), Refl(), xs, apart, v, r, held,
             λ s => runs(s).proof)
     }
 }

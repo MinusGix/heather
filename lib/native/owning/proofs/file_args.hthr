@@ -35,19 +35,19 @@ namespace Native::Owning::InFiles {
     ): Holds(d, s, a, v) → flat(a) = [v] {
         match a {
             plain(w, _) => λ is => cong_fn(λ (x: Value) => [x], Eq::symm(is)),
-            pool(_, _) =>
+            pool(_) =>
                 λ is => impossible_tf(Eq::trans(cong_fn(λ (v: Value) => is_file_ty(v.ty), Eq::symm(is.proof.fst)), ordinary)),
             channel(_) =>
-                λ is => impossible_tf(Eq::trans(cong_fn(λ (v: Value) => is_file_ty(v.ty), Eq::symm(is)), ordinary)),
+                λ is => impossible_tf(Eq::trans(cong_fn(λ (v: Value) => is_file_ty(v.ty), Eq::symm(is.fst)), ordinary)),
             block(_) =>
-                λ is => impossible_tf(Eq::trans(cong_fn(λ (v: Value) => is_file_ty(v.ty), Eq::symm(is)), ordinary)),
+                λ is => impossible_tf(Eq::trans(cong_fn(λ (v: Value) => is_file_ty(v.ty), Eq::symm(is.fst)), ordinary)),
         }
     }
 
     theorem used_file(a: Atom, i: ℕ): 0 < owns(a, i) → is_file_ty(kind(a)) = true {
         match a {
             plain(_, _) => λ no => false_elim(lt_irrefl(0, no)),
-            pool(_, _) => λ _ => Refl(),
+            pool(_) => λ _ => Refl(),
             channel(_) => λ _ => Refl(),
             block(_) => λ _ => Refl(),
         }

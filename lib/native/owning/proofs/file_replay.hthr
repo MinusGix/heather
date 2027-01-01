@@ -1,0 +1,77 @@
+// A path in the simulation contains a concrete schedule. Replaying the
+// visits in order reconstructs the single Linux transcript. The same
+// schedule, read backwards, assigns the replies to the source streams.
+import self::file_trace;
+
+namespace Native::Owning::InFiles {
+    fn Trip → Sort { Disk × (Streams → Streams) }
+
+    fn followed(x: Trip, later: Disk → Trip) → Trip {
+        let y := later(x.fst);
+        (y.fst, λ s => x.snd(y.snd(s)))
+    }
+
+    fn visit(d: Disk, v: Visit) → Trip {
+        (sent(d, v).snd, distribute(d, which(v), permitted(v)))
+    }
+
+    fn replay(vs: List<Visit>) → Disk → Trip {
+        match vs {
+            [] => λ d => (d, λ s => s),
+            [v, .._] with (rest) => λ d => followed(visit(d, v), rest),
+        }
+    }
+
+    theorem replay_append(xs, ys: List<Visit>): (d: Disk) → replay(xs ++ ys)(d) = followed(replay(xs)(d), replay(ys)) {
+        match xs {
+            [] => λ d => Refl(),
+            [v, .._] with (ih) => λ d => {
+                let x := visit(d, v);
+                cong_fn(λ (y: Trip) => (y.fst, λ s => x.snd(y.snd(s))), ih(x.fst))
+            },
+        }
+    }
+
+    fn InOrder(vs: List<Visit>) → Disk → Sort {
+        match vs {
+            [] => λ _ => Unit,
+            [v, .._] with (rest) => λ d => Legal(d, v) × rest(sent(d, v).snd),
+        }
+    }
+
+    theorem in_order_append(xs, ys: List<Visit>):
+        (d: Disk) → InOrder(xs)(d) → InOrder(ys)(replay(xs)(d).fst) → InOrder(xs ++ ys)(d)
+    {
+        match xs {
+            [] => λ d _ rest => rest,
+            [v, .._] with (ih) => λ d h rest => (h.fst, ih(sent(d, v).snd, h.snd, rest)),
+        }
+    }
+
+    fn schedule({ d, e: Disk }, { pre: Streams → Streams }, h: Travel(d, e, pre)) → List<Visit> {
+        match h {
+            stay(_) => [],
+            ask(_, v, _) => [v],
+            both(_, _, _, _, _, _, _) with (first, second) => first ++ second,
+        }
+    }
+
+    theorem in_order(
+        { d, e: Disk }, { pre: Streams → Streams }, h: Travel(d, e, pre),
+    ): InOrder(schedule(h))(d) × (replay(schedule(h))(d) = (e, pre)) {
+        match h {
+            stay(_) => ((), Refl()),
+            ask(_, _, ok) => ((ok, ()), Refl()),
+            both(d, e, f, a, b, p, q) with (first, second) => (
+                in_order_append(schedule(p), schedule(q), d, first.fst, { rw(first.snd); second.fst }),
+                { rw(schedule, replay_append, first.snd, followed, second.snd); Refl() },
+            ),
+        }
+    }
+
+    theorem replay_schedule(
+        { d, e: Disk }, { pre: Streams → Streams }, h: Travel(d, e, pre),
+    ): replay(schedule(h))(d) = (e, pre) {
+        in_order(h).snd
+    }
+}
