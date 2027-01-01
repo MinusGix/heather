@@ -1,0 +1,52 @@
+// A lock reply supplies the location used by the *next* call.
+// The fast path needs no address for the condition variable.
+// On the other path the signal reply will supply the mutex location.
+export import self::signal;
+import std::core::bool;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct Access(r: Pool, j: Client(r), cond: Reloc::Bss, s: Store::Space, map: Transfer::Layout(s), flag: Bool) {
+        free: map.Excludes(r.entry.prefix.frame.slot(j.job.v)),
+        signal: flag = true → j.job.bias + cond.address() = map.at(j.globals.cond),
+        quiet: flag = false → r.handlers.guard(j.job.bias) = map.at(j.globals.mutex),
+    }
+
+    struct Granted(r: Pool, j: Client(r), init: Source::Submit::Service, cond: Reloc::Bss, w: View,
+        h: j.lock(init, w), z: View) {
+        acquired: Acquired(r, j, init, w, h, z),
+        rights: Access(r, j, cond, acquired.state.world.space, acquired.map, Source::Posting::waiting(acquired.n)),
+    }
+
+    namespace Decided(
+        { r: Pool }, { j: Client(r) }, { init: Source::Submit::Service }, { v: View }, d: Decided(r, j, init, v),
+    ) {
+        fn after → Source::Posting::State { d.locked.source.added.after() }
+
+        fn wake → Bool { Source::Posting::waiting(d.locked.n) }
+
+        theorem retained: j.caller().held(v) = j.caller().value {
+            cong_fn(λ (t: Ticket) => t.mutex, d.ticket)
+        }
+
+        fn offer(free: d.locked.map.Excludes(r.entry.prefix.frame.slot(j.job.v))) → Offering(r, j, d.after(), v) {
+            Offering::mk(Work::Paused::mk(d.stack, d.up, d.stable, d.retained), d.locked.map, d.frames, free)
+        }
+
+        theorem leave(
+            { e: Exit }, b: Services(r, j, e),
+            g: Access(r, j, b.cond, d.locked.state.world.space, d.locked.map, d.wake()),
+        ): Eventually(j.job.own, Finished(r, j, e, d.wake(), d.after()), v) {
+            let a := d.offer(g.free);
+            have pc: v.rip = j.job.v.rip + bv(if d.wake() { r.edit.wake } else { r.edit.skip }, 64) := d.pc;
+            match h: d.wake() generalizing (pc) {
+                false => b.direct(a, pc, g.quiet(h)),
+                true => b.wake_up(a, pc, g.signal(h)),
+            }
+        }
+    }
+}

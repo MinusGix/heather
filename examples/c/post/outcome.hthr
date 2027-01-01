@@ -53,10 +53,12 @@ namespace C::Object::Submit {
             }
         }
 
-        theorem at_branch(
+        // Keep the particular acquisition visible in the result.
+        // A continuation may have rights specific to that reply.
+        fn at_branch(
             { v: View },
             exit: Chosen(r.entry.prefix, r.handlers.middle, r.edit, j.job.v.rip, z, v),
-        ): Decided(r, j, init, v) {
+        ) → Decided(r, j, init, v) {
             have stable := exit.stable;
             have before := a.registers.stable;
             rw(Work::Activation::stable) in stable;

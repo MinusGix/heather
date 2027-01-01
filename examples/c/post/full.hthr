@@ -1,0 +1,55 @@
+// Connect the checked entry of uv_queue_work to an actual return.
+// Three or four nested calls execute on this path. Each provider is
+// used at the view reached by the preceding instruction proof.
+export import self::choose;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct Success(r: Pool, j: Client(r), init: Source::Submit::Service, e: Exit, u: View) {
+        v: View,
+        decided: Decided(r, j, init, v),
+        end: Finished(r, j, e, decided.wake(), decided.after(), u),
+    }
+
+    namespace Granted(
+        { r: Pool }, { j: Client(r) }, { init: Source::Submit::Service },
+        { e: Exit }, b: Services(r, j, e),
+        { w: View }, { h: j.lock(init, w) }, { z: View }, g: Granted(r, j, init, b.cond, w, h, z),
+    ) {
+        theorem finish(
+            { v: View },
+            branch: Chosen(r.entry.prefix, r.handlers.middle, r.edit, j.job.v.rip, z, v),
+        ): Eventually(j.job.own, Success(r, j, init, e), v) {
+            let d := g.acquired.at_branch(branch);
+            Eventually::weaken(own := j.job.own, v := v, P := Finished(r, j, e, d.wake(), d.after()),
+                Q := Success(r, j, init, e), d.leave(b, g.rights), λ _ end => Success::mk(v, d, end))
+        }
+
+        theorem complete: Eventually(j.job.own, Success(r, j, init, e), z) {
+            Eventually::then(own := j.job.own, v := z,
+                P := Chosen(r.entry.prefix, r.handlers.middle, r.edit, j.job.v.rip, z),
+                Q := Success(r, j, init, e),
+                j.checked.run(j.admitted.entry, g.acquired.granted), λ _ exit => finish(b, g, exit))
+        }
+    }
+
+    fn Acquire({ r: Pool }, j: Client(r), init: Source::Submit::Service, cond: Reloc::Bss) → Sort(1) {
+        (w: View) → (h: j.lock(init, w)) → Eventually(j.job.own, Granted(r, j, init, cond, w, h), w)
+    }
+
+    theorem Client::returns(
+        { r: Pool }, j: Client(r), { init: Source::Submit::Service },
+        once: Initializer(r.outer, r.entry, r.handlers, j.job, init),
+        { e: Exit }, b: Services(r, j, e),
+        lock: Acquire(j, init, b.cond),
+    ): Eventually(j.job.own, Success(r, j, init, e), j.job.v) {
+        Eventually::then(own := j.job.own, P := j.lock(init), Q := Success(r, j, init, e), v := j.job.v,
+            j.checked.start.through(j.admitted, once), λ w hit =>
+            Eventually::then(own := j.job.own, P := Granted(r, j, init, b.cond, w, hit),
+                Q := Success(r, j, init, e), v := w, lock(w, hit), λ _ g => Granted::complete(b, g)))
+    }
+}
