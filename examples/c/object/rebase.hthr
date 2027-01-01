@@ -1,0 +1,89 @@
+// Data evidence for one local function pointer in a linked image.
+// Input selection (which bytes are in the dynamic table, and where
+// a section was placed) remains an external link observation.
+// The runtime condition concerns the selected word at the read,
+// so stale memory or an intervening write is not silently ignored.
+export import self::pool_slot;
+import native::elf::parse;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::mem;
+import x86::Thread::Pieces;
+
+namespace C::Object::Reloc {
+    struct Fix {
+        base: ℕ,
+        site: ℕ,
+        record: List<Byte>,
+        bytes: List<Byte>,
+    }
+
+    namespace Fix(f: Fix) {
+        // In this ELF profile the preferred address is also present
+        // in the linked data. RELA itself uses the explicit addend.
+        fn rela(initial: ℕ) → Option<ℕ> {
+            <- Option::guard((f.base == 0) && (f.record.len() == 24));
+            let e <- Elf::Raw::parse_rela_entry(f.record);
+            <- Option::guard((e.r_type == 8) && (e.r_sym == 0)
+                && (e.r_offset == f.site) && (e.r_addend == initial));
+            Some(e.r_addend)
+        }
+
+        // Parse one PE32+ page block. Accept padding (ABSOLUTE)
+        // and 8-byte DIR64 words wholly inside the page. No other
+        // relocation in the block may overlap the selected slot.
+        fn dir64(initial: ℕ) → Option<ℕ> {
+            let header <- Bytes::read_row([4, 4])(f.record);
+            let (rva, n, _) := header.fst;
+            let page := f.base + rva;
+            <- Option::guard((rva % 4096 == 0) && (f.base % 65536 == 0)
+                    && (n == f.record.len()) && (8 < n) && (n % 4 == 0)
+                && (page <= f.site) && (f.site + 8 <= page + 4096));
+            let rows <- Bytes::read_rows([2], (n - 8) / 2)(header.snd);
+            let active := rows.fold_filter(λ p => ! (p.fst / 4096 == 0));
+            <- Option::guard(active.all(λ p => {
+                let at := p.fst % 4096;
+                (p.fst / 4096 == 10) && (at + 8 <= 4096) && ((page + at == f.site)
+                    || (page + at + 8 <= f.site) || (f.site + 8 <= page + at))
+            }));
+            <- Symbol::single(active.fold_filter(λ p => page + p.fst % 4096 == f.site));
+            Some(initial)
+        }
+
+        fn read(t: Target) → Option<Linear × Linear> {
+            <- Option::guard((f.site + 8 <= 2^64) && (f.bytes.len() == 8));
+            let data <- Bytes::read_le(8)(f.bytes);
+            let value <- match t {
+                sysv => f.rela(data.fst),
+                windows => f.dir64(data.fst),
+            };
+            Some((bv(f.site, 64), bv(value, 64)))
+        }
+
+        fn Installed(t: Target, bias: Linear, raw: Bytewise) → Sort {
+            ∃ site: Linear, ∃ value: Linear,
+                f.read(t) = Some((site, value)) ∧ raw.word(64, 8, bias + site) = bias + value
+        }
+    }
+
+    struct LinkedConstant(b: Body, r: Relative, name: List<Byte>, g: Constant, a: Access, offset: ℕ, f: Fix) {
+        object: InConstant(b, r, name, g, a, offset),
+        image: f.read(b.abi) = Some((g.address(), b.local(offset))),
+    }
+
+    theorem LinkedConstant::value(
+        { b: Body }, { r: Relative }, { name: List<Byte> }, { g: Constant }, { a: Access }, { offset: ℕ }, { f: Fix },
+        h: LinkedConstant(b, r, name, g, a, offset, f),
+        { bias: Linear }, { raw: Bytewise },
+        installed: f.Installed(b.abi, bias, raw),
+    ): raw.word(64, 8, r.at(bias + b.r.pc)) = bias + b.local(offset) {
+        have ⟨site, value, read, bytes⟩ := installed;
+        have eq := Option::some_inj(read.symm.trans(h.image));
+        have loc: site = g.address() := cong_fn(λ (p: Linear × Linear) => p.fst, eq);
+        have val: value = b.local(offset) := cong_fn(λ (p: Linear × Linear) => p.snd, eq);
+        rw(loc, val) in bytes;
+        rw(h.object.at);
+        bytes
+    }
+}

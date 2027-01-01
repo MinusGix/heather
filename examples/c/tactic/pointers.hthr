@@ -1,0 +1,40 @@
+// A record identifies one linked pointer. A bad record produces no
+// address, even when the data bytes contain the expected pointer.
+import self::constant;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Object::Reloc::Fix::Tests {
+    fn linux → Fix {
+        Fix::mk(0, 4096, [0, 16, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0,
+            15, 18, 0, 0, 0, 0, 0, 0], [15, 18, 0, 0, 0, 0, 0, 0])
+    }
+
+    fn pe(p, q: Byte) → Fix {
+        Fix::mk(65536, 69648, [0, 16, 0, 0, 12, 0, 0, 0, 16, 160, p, q], [15, 18, 1, 0, 0, 0, 0, 0])
+    }
+
+    theorem elf_word: linux.read(Target::sysv) = Some((bv(4096, 64), bv(4623, 64))) { by compute }
+
+    theorem pe_word: pe(0, 0).read(Target::windows) = Some((bv(69648, 64), bv(70159, 64))) { by compute }
+
+    theorem next: pe(24, 160).read(Target::windows) = Some((bv(69648, 64), bv(70159, 64))) { by compute }
+
+    theorem wrong_slot: (linux with { site = 4097 }).read(Target::sysv) = None { by compute }
+
+    theorem bad_addend: (linux with { bytes = [14, 18, 0, 0, 0, 0, 0, 0] }).read(Target::sysv) = None { by compute }
+
+    theorem truncated: (linux with { record = linux.record.drop(1) }).read(Target::sysv) = None { by compute }
+
+    theorem wrong_type: pe(24, 48).read(Target::windows) = None { by compute }
+
+    theorem twice: pe(16, 160).read(Target::windows) = None { by compute }
+
+    theorem overlaps: pe(23, 160).read(Target::windows) = None { by compute }
+
+    theorem other_page: (pe(0, 0) with { site = 73744 }).read(Target::windows) = None { by compute }
+
+    theorem missing: (pe(0, 0) with { bytes = [15, 18, 1] }).read(Target::windows) = None { by compute }
+
+    theorem different_format: linux.read(Target::windows) = None { by compute }
+}

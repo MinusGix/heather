@@ -1,0 +1,19 @@
+// Follow a PC-relative load through a constant section, the
+// object's absolute fixup and the selected linked data record.
+export import examples::c::object::rebase;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_constant(
+    { b: C::Object::Reloc::Body }, { r: C::Object::Reloc::Relative }, { g: C::Object::Reloc::Constant },
+    { a: C::Object::Reloc::Access }, { offset: ℕ }, { f: C::Object::Reloc::Fix }, name: List<Byte>,
+    field: OrSay(g.resolves(b, r, a) = Some(g.address()), "load misses the constant section slot") := by compute,
+    address: OrSay(r.at(b.r.pc) = g.address(), "wrong linked slot address") := by compute,
+    fixup: OrSay(g.function(b, a) = Some(offset), "wrong absolute relocation in constant data") := by compute,
+    found: OrSay(b.lookup(name, offset) = Some(true), "no such local function here") := by compute,
+    loaded: OrSay(f.read(b.abi) = Some((g.address(), b.local(offset))), "wrong linked pointer or base relocation") := by compute,
+): C::Object::Reloc::LinkedConstant(b, r, name, g, a, offset, f) {
+    C::Object::Reloc::LinkedConstant::mk(C::Object::Reloc::InConstant::mk(field, address, fixup, found), loaded)
+}

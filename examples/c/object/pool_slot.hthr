@@ -1,0 +1,118 @@
+// A RIP-relative instruction may read the address of a local
+// function from a constant slot. Check both relocations. The first
+// belongs to the code. The second belongs to a different section of
+// the same object. The resulting addend is an offset in this .text.
+export import self::bss;
+import examples::c::dispatch::coff;
+import native::elf::parse;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::equal;
+import std::data::list::list;
+import std::data::list::mem;
+import std::data::list::window;
+import x86::Thread::Pieces;
+
+namespace C::Object::Reloc {
+    struct Constant {
+        section: ℕ,
+        start: ℕ,
+        origin: Linear,
+    }
+
+    namespace Constant(g: Constant) {
+        fn address → Linear { g.origin + bv(g.start, 64) }
+
+        // An unrelaxed PC-relative field at the end of the
+        // instruction. The symbol refers to the section base.
+        fn resolves(b: Body, r: Relative, a: Access) → Option<Linear> {
+            <- Option::guard((r.start <= a.at) && (a.at + 4 == r.next()));
+            let f <- b.r.rows.get(a.index);
+            <- Option::guard(f.via.same(Use::direct) && (f.at == b.r.index() + a.at)
+                && (f.symbol == a.symbol) && (b.r.relaxed.all(λ i => ! (i == f.at))));
+            let bytes <- b.r.before.slice(a.at, 4);
+            let old <- Bytes::read_le(4)(bytes);
+            let target <- b.book(a.symbol, Use::direct);
+            <- Option::guard(target.eq_bit(g.origin));
+            Some(target + f.adjustment(old.fst) + bv(4, 64))
+        }
+
+        fn outside(at, size: ℕ) → Bool { (at + size <= g.start) || (g.start + 8 <= at) }
+
+        fn elf(file: List<Byte>, d: Tables, source: ℕ) → Option<ℕ> {
+            let e <- Elf::Raw::parse_elf(file);
+            let h <- e.shdrs.get(g.section);
+            let pool <- e.shdrs.get(e.header.e_shstrndx);
+            let labels <- file.slice(pool.sh_offset, pool.sh_size);
+            let name <- Bytes::read_cstr(labels.drop(h.sh_name));
+            <- Option::guard((0 < g.section) && (h.sh_type == Elf::Raw::SHT_PROGBITS)
+                    && (h.sh_flags == 3) && (h.sh_addr == 0) && (name == b".data.rel.ro.local")
+                && (g.start + 8 <= h.sh_size) && (h.sh_offset + h.sh_size <= file.len()));
+            let patches <- Symbol::relocations(file, e, g.section);
+            <- Option::guard(patches.all(λ r => (r.r_type == 1) && (r.r_offset + 8 <= h.sh_size)
+                && (r.r_sym < d.count) && ((r.r_offset == g.start) || g.outside(r.r_offset, 8))));
+            let rel <- Symbol::single(patches.fold_filter(λ r => r.r_offset == g.start));
+            let rows <- Bytes::read_rows(Elf::Raw::sym_widths, d.count)(file.drop(d.syms));
+            let i <- rows.get(source);
+            let j <- rows.get(rel.r_sym);
+            let x := Elf::Raw::sym_of_row(i);
+            let y := Elf::Raw::sym_of_row(j);
+            <- Option::guard((x.st_shndx == g.section) && (x.st_info == 3) && (x.st_other == 0) && (x.st_value == 0)
+                && (y.st_shndx == d.index) && (y.st_info == 3) && (y.st_other == 0) && (y.st_value == 0));
+            Some(rel.r_addend)
+        }
+
+        fn coff(file: List<Byte>, d: Tables, source: ℕ) → Option<ℕ> {
+            let first <- Bytes::read_row(Coff::header)(file);
+            let (_, n, _, _, _, _, _, _) := first.fst;
+            let sections <- Bytes::read_rows(Coff::section, n)(first.snd);
+            let (label, _, addr, size, at, rel, _, count, _, flags, _) <- sections.get(g.section - 1);
+            <- Option::guard((0 < g.section) && (label == 0x61746164722e) && (addr == 0)
+                        && (flags / 0x1000000 == 0x40) && (flags % 0x100000 == 0x40)
+                    && (g.start + 8 <= size) && (20 + 40 * n <= at)
+                && (at + size <= rel) && (rel + count * 10 <= d.syms));
+            let patches <- Bytes::read_rows(Coff::relocation, count)(file.drop(rel));
+            <- Option::guard(patches.all(λ p => {
+                let (off, id, kind, _) := p;
+                (id < d.count) && (((kind == 1) && (off + 8 <= size) && ((off == g.start) || g.outside(off, 8)))
+                    || ((kind == 4) && (off + 4 <= size) && g.outside(off, 4)))
+            }));
+            let (_, index, _, _) <- Symbol::single(patches.fold_filter(λ p => p.fst == g.start));
+            let rows <- Bytes::read_rows(Coff::symbol, d.count)(file.drop(d.syms));
+            let (a, b, value, sec, kind, scope, aux, _) <- Rel32::primary(rows, source, 0);
+            let (i, j, base, id, ty, storage, more, _) <- Rel32::primary(rows, index, 0);
+            let names <- file.slice(d.names, d.limit);
+            let from <- Coff::symbol_name(a, b, names);
+            let to <- Coff::symbol_name(i, j, names);
+            <- Option::guard((sec == g.section) && (value == 0) && (kind == 0) && (scope == 3)
+                    && (aux == 1) && (from == b".rdata") && (id == d.index) && (base == 0)
+                && (ty == 0) && (storage == 3) && (more == 1) && (to == b".text"));
+            let entry <- Bytes::read_le(8)(file.drop(at + g.start));
+            Some(entry.fst)
+        }
+
+        fn function(b: Body, a: Access) → Option<ℕ> {
+            let d <- directory(b.abi, b.file, b.r.section, b.r.label.len());
+            match b.abi {
+                sysv => g.elf(b.file, d, a.symbol),
+                windows => g.coff(b.file, d, a.symbol),
+            }
+        }
+    }
+
+    struct InConstant(b: Body, r: Relative, name: List<Byte>, g: Constant, a: Access, offset: ℕ) {
+        field: g.resolves(b, r, a) = Some(g.address()),
+        address: r.at(b.r.pc) = g.address(),
+        fixup: g.function(b, a) = Some(offset),
+        local: b.lookup(name, offset) = Some(true),
+    }
+
+    theorem InConstant::at(
+        { b: Body }, { r: Relative }, { name: List<Byte> }, { g: Constant }, { a: Access }, { offset: ℕ },
+        h: InConstant(b, r, name, g, a, offset),
+        bias: Linear,
+    ): r.at(bias + b.r.pc) = bias + g.address() {
+        rw(r.at_bias, h.address);
+        Refl()
+    }
+}
