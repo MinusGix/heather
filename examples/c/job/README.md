@@ -135,17 +135,19 @@ in the same unit. Each row below covers **both** images.
 
 | OS | Host | Pool | Full arena entries | Extracted entries | Arena ms | Reference s |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| Linux | GCC | GCC | 35,946 | 12,951 | 384 | 4.29 |
-| Linux | GCC | Clang | 35,890 | 12,950 | 327 | 4.38 |
-| Linux | Clang | GCC | 35,946 | 12,951 | 316 | 4.65 |
-| Linux | Clang | Clang | 35,890 | 12,950 | 619 | 4.87 |
-| Windows | GCC | GCC | 35,968 | 12,953 | 432 | 6.58 |
-| Windows | GCC | Clang | 35,898 | 12,950 | 425 | 5.64 |
-| Windows | Clang | GCC | 35,968 | 12,953 | 1,098 | 5.13 |
-| Windows | Clang | Clang | 35,898 | 12,950 | 348 | 5.57 |
+| Linux | GCC | GCC | 35,968 | 12,999 | 504 | 7.88 |
+| Linux | GCC | Clang | 35,912 | 12,999 | 546 | 9.16 |
+| Linux | Clang | GCC | 35,968 | 12,999 | 1,071 | 7.17 |
+| Linux | Clang | Clang | 35,912 | 12,999 | 740 | 9.02 |
+| Windows | GCC | GCC | 35,990 | 13,003 | 437 | 9.70 |
+| Windows | GCC | Clang | 35,920 | 12,999 | 409 | 5.05 |
+| Windows | Clang | GCC | 35,990 | 13,003 | 364 | 6.29 |
+| Windows | Clang | Clang | 35,920 | 12,999 | 367 | 5.27 |
 
-Times cover just replay of the extraction. It contains both
-local work handler instruction paths plus the general selection,
+The timing columns cover just replay of the extraction under concurrent
+load. It includes the [work jump](../tactic/jump.hthr) and
+[both completion exits](../tactic/notify.hthr) in the original and edited
+images. It also checks the general selection,
 schedule, post identity, pointer and queue theorems. The full
 arena check additionally covers the source parses, object checks
 and per-image connections. Every check here used zero axioms.

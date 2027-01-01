@@ -64,7 +64,8 @@ def controls(folder, name, build, rows):
 
 
 def path_roots(name, rows):
-    return [f"C::Object::Submit::Working::{name}::{side}::steps" for side in rows]
+    return [f"C::Object::{space}::{name}::{side}::steps"
+            for space in ("Submit::Working", "Notify::Finishing") for side in rows]
 
 
 job = PoolFunction("uv_queue_work", "post", post_inputs.collect, post_source.propose,
