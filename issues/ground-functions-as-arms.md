@@ -67,3 +67,7 @@ With `match xs generalizing (x) { Nil => x, Cons(_, _) with (c) => c(x) }` and `
   `a_recursive_arm_uses_its_own_arguments` also asks for the other argument and expects a refusal.
 - 2027-01-01: Recursing on a list of length two or three instead of on a number gave the same two failures at
   `1ab363b1e600`. For a plain tree the induction hypotheses follow all the constructor fields, in field order.
+- 2027-01-01: [The regression tests](../lib/std/tactic/ground/tests.hthr) now cover both results of the
+  nested number match (`both_zero`, `only_second_zero`), the missing slot (`never_written`) and the given
+  equation on a list (`given_call`). Both kernels checked these four declarations. The request to name the
+  tactic on a kernel refusal remains open.

@@ -323,6 +323,49 @@ theorem even_list(x: ℕ): alternate([0, 1], x, up(1000000)) = x { by ground(alt
 
 theorem odd_list(x: ℕ): alternate([0, 1, 2], up(1000000), x) = x { by ground(alternate, up) }
 
+// An arm can return another match. Its argument must be consumed just once.
+fn count_down(n: ℕ) → ℕ → ℕ {
+    match n {
+        0 => λ _ => 7,
+        _ + 1 with (ih) => λ i => match i {
+            0 => 5,
+            i + 1 => ih(i),
+        },
+    }
+}
+
+theorem both_zero: count_down(1)(1) = 7 { by ground(count_down) }
+
+theorem only_second_zero: count_down(2)(1) = 5 { by ground(count_down) }
+
+fn blank_slots(n: ℕ) → List<Option<ℕ>> {
+    match n {
+        0 => [],
+        _ + 1 with (ih) => [None, ..ih],
+    }
+}
+
+fn slot_at(slots: List<Option<ℕ>>) → ℕ → Option<ℕ> {
+    match slots {
+        [] => λ _ => None,
+        [slot, .._] with (ih) => λ i => match i {
+            0 => slot,
+            i + 1 => ih(i),
+        },
+    }
+}
+
+theorem never_written(x: ℕ, no: slot_at(blank_slots(2))(1) = Some(x)): Empty { by ground(slot_at, blank_slots) }
+
+fn pass_on(xs: List<ℕ>) → ℕ → ℕ {
+    match xs {
+        [] => λ x => x,
+        [_, .._] with (ih) => λ x => ih(x),
+    }
+}
+
+theorem given_call(xs: List<ℕ>, e, a, b: ℕ, h: pass_on([e, ..xs], a) = b): pass_on([e, ..xs], a) = b { by ground(h) }
+
 theorem only_left: (false && is_small(up(1000000))) = false { by ground }
 
 // A record absent from the goal can still supply the proof on the full pass.
