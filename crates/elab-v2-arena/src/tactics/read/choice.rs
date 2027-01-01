@@ -85,8 +85,21 @@ impl Reader<'_, '_, '_> {
         let motive = self.t.whnf(cases.motive)?;
         let N::Lam(whole, result) = self.t.el.a.get(motive) else { return Ok(None) };
         if self.t.el.a.depends_on(result, 0, 0)? { return Ok(None) }
-        let nowhere = match self.choice(whole)? { Some((_, ctors)) => self.has_no_place(&ctors)?, None => self.is_nowhere(whole)? };
-        if !nowhere { return Ok(None) }
+        // A match on the result of an `&mut` call sees the first field of a
+        // pair. Push the match and the projection through the same choice.
+        // Otherwise a join would forget which arm produced the second field,
+        // and reading the updated argument would run the call again.
+        let mut on = on.as_ref();
+        let mut fields = vec![];
+        while on.arms.is_empty() && on.extra.is_empty() && self.t.el.module.families[&on.family].eta {
+            let View::Run(_, Run::Cases(inner)) = &on.on else { return Ok(None) };
+            fields.push((on.head, on.motive));
+            on = inner;
+        }
+        if fields.is_empty() {
+            let nowhere = match self.choice(whole)? { Some((_, ctors)) => self.has_no_place(&ctors)?, None => self.is_nowhere(whole)? };
+            if !nowhere { return Ok(None) }
+        }
         let on_motive = self.t.whnf(on.motive)?;
         let N::Lam(from, mut m_body) = self.t.el.a.get(on_motive) else { return Ok(None) };
         let mut extra_doms = vec![];
@@ -104,7 +117,19 @@ impl Reader<'_, '_, '_> {
         let inner = on.arms.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
         let extra_terms = on.extra.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
         let x = self.view_term(&on.on)?;
-        let outer = self.t.apply(cases.head, &outer)?;
+        let mut outer = self.t.apply(cases.head, &outer)?;
+        if let Some(&(_, motive)) = fields.last() {
+            let projected = self.t.whnf(motive)?;
+            let N::Lam(pair, _) = self.t.el.a.get(projected) else { return Ok(None) };
+            let mut x = self.t.var(0)?;
+            for (f, _) in fields.iter().rev() {
+                let f = self.t.shift(*f, 1)?;
+                x = self.t.apply(f, &[x])?;
+            }
+            let f = self.t.shift(outer, 1)?;
+            let body = self.t.apply(f, &[x])?;
+            outer = self.t.lam(pair, body)?;
+        }
         let before = self.t.apply(on.head, &inner)?;
         let m = extra_doms.len();
 

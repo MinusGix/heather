@@ -1,0 +1,476 @@
+// Lowers Pattern B file channels (`FilePool`, `FileChannel`, and `(u64, FileChannel)` slot blocks)
+// and `ChannelCall` foreign routines (`30..37`) onto a single threaded `Ty::thing(Lent::disk)`
+// and ordinary `Owning::block_ty(Width::w64)` blocks.
+//
+// Runs BEFORE `InHeap` and BEFORE `lib/native/machine/`:
+//   - `FilePool` and `FileChannel` erase to 0 runtime values (threaded through `Lent::disk`).
+//   - `block(beside(word(64), channel))` lowers to `block(word(64))` holding the `u64` fds.
+//   - `ChannelCall` `30..34` lower to `Given::asks(LinuxCall::{open, open_write, fetch, write_file, close})`.
+//   - `ChannelCall` `35..37` lower to `Owning::Op::{take_block, write_block, read_block + clear_block}(w64)`.
+//   - Single-use tracking (`ours`) rejects any duplication or reuse of a spent pool, channel, or channel block.
+//
+// Soundness is proved with 0 axioms in `lib/native/owning/proofs/files_right.hthr`.
+import std::core;
+import std::num::nat;
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::given;
+import native::outside;
+import native::entrance;
+import native::channels;
+import self::things;
+import self::op;
+import self::outline;
+import self::written;
+import self::memory;
+
+namespace Native::Owning::InFiles {
+    // # Types and predicates
+
+    fn disk_ty → Ty { Ty::thing(Lent::disk) }
+
+    fn w64_ → Ty { Ty::word(Width::w64) }
+
+    fn buf8_ → Ty { Ty::buffer(Width::w8) }
+
+    fn is_pool(u: Ty) → Bool {
+        match u {
+            owning(k) => match k {
+                disk_pool => true,
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn is_ch(u: Ty) → Bool {
+        match u {
+            owning(k) => match k {
+                channel => true,
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn is_ch_block(u: Ty) → Bool {
+        match u {
+            owning(k) => match k {
+                block(i) => match i {
+                    beside(a, b) => match a {
+                        word(n) => Nat::eq_bool(n, 64) && match b {
+                            channel => true,
+                            _ => false,
+                        },
+                        _ => false,
+                    },
+                    _ => false,
+                },
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn is_erased_ty(u: Ty) → Bool { is_pool(u) || is_ch(u) }
+
+    fn is_file_ty(u: Ty) → Bool { is_erased_ty(u) || is_ch_block(u) }
+
+    fn flat_file_ty(u: Ty) → List<Ty> {
+        Bool::select(is_erased_ty(u), [], Bool::select(is_ch_block(u), [block_ty(Width::w64)], [u]))
+    }
+
+    fn flat_files(us: List<Ty>) → List<Ty> {
+        match us {
+            [] => [],
+            [u, .._] with (ih) => flat_file_ty(u) ++ ih,
+        }
+    }
+
+    fn with_disk(us: List<Ty>) → List<Ty> { [disk_ty, ..flat_files(us)] }
+
+    fn routine_with_files(f: Native::Routine) → Native::Routine {
+        Native::Routine::mk(f.name, with_disk(f.params), f.ways.map(with_disk))
+    }
+
+    fn is_channel_call(n: ℕ) → Bool { Nat::le_bool(30, n) && Nat::le_bool(n, 37) }
+
+    fn has_file_tys(us: List<Ty>) → Bool { us.any(is_file_ty) }
+
+    fn routine_has_file_tys(f: Native::Routine) → Bool { has_file_tys(f.params) || f.ways.any(has_file_tys) }
+
+    // # Plans
+
+    // `G(name) = true` means routine `name` is rewritten to thread `Ty::thing(Lent::disk)`.
+    fn FilePlans → Sort { ℕ → Bool }
+
+    fn code_touches_files(G: FilePlans, outs: Ways, ts: Scope, c: Code(outs, ts)) → Bool {
+        match c {
+            jump(_, _, _, _, _) => false,
+            set(_, _, o, _, _) with (rest) =>
+                has_file_tys(native::op::Native::takes(o)) || is_file_ty(native::op::Native::gives(o)) || rest,
+            branch(_, _, _, _, _) with (yes, no) => yes || no,
+            block(_, _, us, _, _) with (first, then) => has_file_tys(us) || first || then,
+            repeat(_, _, us, _, _) with (body) => has_file_tys(us) || body,
+            call(_, _, f, _, _) => is_channel_call(f.name) || G(f.name) || routine_has_file_tys(f),
+        }
+    }
+
+    // # Single-use tracking and value mapping
+
+    inductive FileWhere {
+        erased,
+        here(n: ℕ),
+    }
+
+    struct FileNow {
+        size: ℕ,
+        disk: ℕ,
+        ours: List<ℕ>,
+        places: ℕ → FileWhere,
+    }
+
+    fn put_where(f: ℕ → FileWhere, k: ℕ, w: FileWhere) → ℕ → FileWhere {
+        λ i => if i = k { w } else { f(i) }
+    }
+
+    fn remove_one(xs: List<ℕ>, v: ℕ) → Option<List<ℕ>> {
+        match xs {
+            [] => None,
+            [x, ..rest] with (ih) => if x = v { Some(rest) } else { ih.map(λ r => [x, ..r]) },
+        }
+    }
+
+    fn spend_all(vs: List<ℕ>) → List<ℕ> → Option<List<ℕ>> {
+        match vs {
+            [] => λ ours => Some(ours),
+            [v, .._] with (ih) => λ ours => remove_one(ours, v).bind(ih),
+        }
+    }
+
+    fn filter_ours(ours: List<ℕ>, keep: ℕ → Bool) → List<ℕ> {
+        match ours {
+            [] => [],
+            [v, .._] with (ih) => Bool::select(keep(v), [v, ..ih], ih),
+        }
+    }
+
+    fn reaches_label(outs: Ways, ts: Scope, c: Code(outs, ts)) → ℕ → Bool {
+        match c {
+            jump(outs, _, us, k, _) => λ l => Nat::eq_bool(Outline::label_number<List<Ty>>(outs, us, k), l),
+            set(_, _, _, _, _) with (rest) => rest,
+            branch(_, _, _, _, _) with (yes, no) => λ l => yes(l) || no(l),
+            block(_, _, _, _, _) with (first, then_) => λ l => first(Succ(l)) || then_(l),
+            repeat(_, _, _, _, _) with (body) => λ l => body(Succ(l)),
+            call(outs, _, f, _, routes) => λ l => Places::has(Outline::routes(outs, f.ways)(routes), l),
+        }
+    }
+
+    fn kept_by_reachable(ls: List<List<ℕ>>, reaches: ℕ → Bool, v: ℕ) → Bool {
+        match ls generalizing (reaches) {
+            [] => false,
+            [l, .._] with (ih) => (reaches(0) && Places::has(l, v)) || ih(λ k => reaches(Succ(k))),
+        }
+    }
+
+    fn file_args(us: List<Ty>) → List<ℕ> → List<ℕ> {
+        match us {
+            [] => λ _ => [],
+            [u, .._] with (ih) => λ xs => match xs {
+                [] => [],
+                [x, ..xs] => Bool::select(is_file_ty(u), [x, ..ih(xs)], ih(xs)),
+            },
+        }
+    }
+
+    fn find_here(places: ℕ → FileWhere, x: ℕ) → Option<ℕ> {
+        match places(x) {
+            erased => None,
+            here(n) => Some(n),
+        }
+    }
+
+    fn find_erased(places: ℕ → FileWhere, x: ℕ) → Option<Unit> {
+        match places(x) {
+            erased => Some(()),
+            here(_) => None,
+        }
+    }
+
+    fn find_all_here(places: ℕ → FileWhere, xs: List<ℕ>) → Option<List<ℕ>> {
+        match xs {
+            [] => Some([]),
+            [x, .._] with (ih) => find_here(places, x).bind(λ n => ih.map(λ ns => [n, ..ns])),
+        }
+    }
+
+    // Map old places `xs` of types `us` to the new places of `flat_files(us)`, verifying
+    // erased types map to `FileWhere::erased` and non-erased types map to `FileWhere::here`.
+    fn find_kept(places: ℕ → FileWhere, us: List<Ty>) → List<ℕ> → Option<List<ℕ>> {
+        match us {
+            [] => λ xs => match xs {
+                [] => Some([]),
+                [_, .._] => None,
+            },
+            [u, .._] with (ih) => λ xs => match xs {
+                [] => None,
+                [x, ..xs] => match is_erased_ty(u) {
+                    true => find_erased(places, x).bind(λ _ => ih(xs)),
+                    false => find_here(places, x).bind(λ n => ih(xs).map(λ ns => [n, ..ns])),
+                },
+            },
+        }
+    }
+
+    fn come_one(u: Ty, n: ℕ, now: FileNow) → FileNow {
+        match is_erased_ty(u) {
+            true => FileNow::mk(now.size, now.disk, [n, ..now.ours], put_where(now.places, n, FileWhere::erased)),
+            false => match is_ch_block(u) {
+                true =>
+                    FileNow::mk(Succ(now.size), now.disk, [n, ..now.ours], put_where(now.places, n, FileWhere::here(now.size))),
+                false =>
+                    FileNow::mk(Succ(now.size), now.disk, now.ours, put_where(now.places, n, FileWhere::here(now.size))),
+            },
+        }
+    }
+
+    fn come(us: List<Ty>) → (n: ℕ) → FileNow → FileNow {
+        match us {
+            [] => λ _ now => now,
+            [u, .._] with (ih) => λ n now => ih(Succ(n), come_one(u, n, now)),
+        }
+    }
+
+    // A jump can pass each still-live place to its continuation just once.
+    fn check_label(ls: List<List<ℕ>>, l: ℕ, ours: List<ℕ>) → Option<Unit> {
+        ls.get(l).bind(λ keeps => spend_all(keeps)(ours).map(λ _ => ()))
+    }
+
+    fn check_labels(ls: List<List<ℕ>>, to: List<ℕ>, ours: List<ℕ>) → Option<Unit> {
+        match to {
+            [] => Some(()),
+            [l, .._] with (ih) => check_label(ls, l, ours).bind(λ _ => ih),
+        }
+    }
+
+    // # Routine equality check for `ChannelCall` dispatch
+
+    fn same_routine_bool(a, b: Native::Routine) → Bool {
+        Nat::eq_bool(a.name, b.name)
+                && same_tys(a.params, b.params).is_some()
+            && same_all(same_all(same_ty), a.ways)(b.ways).is_some()
+    }
+
+    // # Lowering `ChannelCall` (`30..37`)
+
+    fn lower_channel_call(
+        f: Native::Routine,
+        xs: List<ℕ>,
+        to: List<ℕ>,
+        ls: List<List<ℕ>>,
+        now: FileNow,
+    ) → Option<Raw> {
+        match to {
+            [l0] =>
+                spend_all(file_args(f.params)(xs))(now.ours).bind(λ ours1 =>
+                    check_label(ls, l0, ours1).bind(λ _ =>
+                        find_kept(now.places, f.params)(xs).bind(λ kept =>
+                            if same_routine_bool(f, ChannelCall::open_routine) {
+                                match kept {
+                                    [page] => Some(Raw::block(
+                                        [w64_, disk_ty],
+                                        Raw::call(Given::asks(LinuxCall::open).routine(), [now.disk, page], [0]),
+                                        Raw::jump(l0, [Succ(now.size), now.size]),
+                                    )),
+                                    _ => None,
+                                }
+                            } else if same_routine_bool(f, ChannelCall::open_write_routine) {
+                                match kept {
+                                    [page] => Some(Raw::block(
+                                        [w64_, disk_ty],
+                                        Raw::call(Given::asks(LinuxCall::open_write).routine(), [now.disk, page], [0]),
+                                        Raw::jump(l0, [Succ(now.size), now.size]),
+                                    )),
+                                    _ => None,
+                                }
+                            } else if same_routine_bool(f, ChannelCall::read_routine) {
+                                match kept {
+                                    [number, at, most, page] => Some(Raw::block(
+                                        [w64_, disk_ty, buf8_],
+                                        Raw::call(Given::asks(LinuxCall::fetch).routine(), [now.disk, number, at, most, page], [0]),
+                                        Raw::jump(l0, [Succ(now.size), now.size, Succ(Succ(now.size))]),
+                                    )),
+                                    _ => None,
+                                }
+                            } else if same_routine_bool(f, ChannelCall::write_routine) {
+                                match kept {
+                                    [number, text] => Some(Raw::block(
+                                        [w64_, disk_ty],
+                                        Raw::call(Given::asks(LinuxCall::write_file).routine(), [now.disk, number, text], [0]),
+                                        Raw::jump(l0, [Succ(now.size), now.size]),
+                                    )),
+                                    _ => None,
+                                }
+                            } else if same_routine_bool(f, ChannelCall::close_routine) {
+                                match kept {
+                                    [number] => Some(Raw::block(
+                                        [w64_, disk_ty],
+                                        Raw::call(Given::asks(LinuxCall::close).routine(), [now.disk, number], [0]),
+                                        Raw::jump(l0, [Succ(now.size), now.size]),
+                                    )),
+                                    _ => None,
+                                }
+                            } else if same_routine_bool(f, ChannelCall::take_ch_block_routine) {
+                                match kept {
+                                    [n] => Some(Raw::set(
+                                        Native::Op::word(Width::w64, 0),
+                                        [],
+                                        Raw::set(
+                                            Native::Op::owning(Owning::Op::take_block(Width::w64)),
+                                            [n, now.size],
+                                            Raw::jump(l0, [now.disk, Succ(now.size)]),
+                                        ),
+                                    )),
+                                    _ => None,
+                                }
+                            } else if same_routine_bool(f, ChannelCall::write_ch_block_routine) {
+                                match kept {
+                                    [blk, k, w] => Some(Raw::set(
+                                        Native::Op::owning(Owning::Op::write_block(Width::w64)),
+                                        [blk, k, w],
+                                        Raw::jump(l0, [now.disk, now.size]),
+                                    )),
+                                    _ => None,
+                                }
+                            } else if same_routine_bool(f, ChannelCall::take_ch_slot_routine) {
+                                match kept {
+                                    [blk, k] => Some(Raw::set(
+                                        Native::Op::owning(Owning::Op::read_block(Width::w64)),
+                                        [blk, k],
+                                        Raw::set(
+                                            Native::Op::owning(Owning::Op::clear_block(Width::w64)),
+                                            [blk, k],
+                                            Raw::jump(l0, [now.disk, now.size, Succ(now.size)]),
+                                        ),
+                                    )),
+                                    _ => None,
+                                }
+                            } else {
+                                None
+                            }))),
+            _ => None,
+        }
+    }
+
+    // # Wrapping unplanned calls inside planned routines
+
+    fn ways_back_unplanned(ways: Ways) → List<ℕ> → ℕ → FileNow → Raw → Option<Raw> {
+        match ways {
+            [] => λ to _ _ c => match to {
+                [] => Some(c),
+                [_, .._] => None,
+            },
+            [us, .._] with (ih) => λ to up now c => match to {
+                [] => None,
+                [l, ..to] => {
+                    let then_ := Raw::jump(l + up, [now.disk, ..Outline::from_on(now.size, us.len())]);
+                    ih(to, up - 1, now, Raw::block(us, c, then_))
+                },
+            },
+        }
+    }
+
+    // # Lowering any `Code`
+
+    fn lower_code(G: FilePlans, outs: Ways, ts: Scope, c: Code(outs, ts)) → List<List<ℕ>> → FileNow → Option<Raw> {
+        match c {
+            jump(outs, ts, us, l, xs) => λ ls now => {
+                let ns := InHeap::number_in(us, xs);
+                let idx := Outline::label_number<List<Ty>>(outs, us, l);
+                spend_all(file_args(us)(ns))(now.ours).bind(λ ours1 =>
+                    check_label(ls, idx, ours1).bind(λ _ =>
+                        find_kept(now.places, us)(ns).map(λ kept => Raw::jump(idx, [now.disk, ..kept]))))
+            },
+            set(outs, ts, o, xs, _) with (rest) => λ ls now =>
+                Bool::select(
+                    has_file_tys(native::op::Native::takes(o)) || is_file_ty(native::op::Native::gives(o)),
+                    None,
+                    {
+                        let ns := InHeap::number_in(native::op::Native::takes(o), xs);
+                        find_all_here(now.places, ns).bind(λ mapped => {
+                            let next :=
+                                FileNow::mk(Succ(now.size), now.disk, now.ours, put_where(now.places, ts.size, FileWhere::here(now.size)));
+                            rest(ls, next).map(λ r => Raw::set(o, mapped, r))
+                        })
+                    },
+                ),
+            branch(outs, ts, cond, _, _) with (yes, no) => λ ls now =>
+                find_here(now.places, cond.n).bind(λ c_new =>
+                    yes(ls, now).bind(λ a => no(ls, now).map(λ b => Raw::branch(c_new, a, b)))),
+            block(outs, ts, us, _, then_c) with (first, then_) => λ ls now => {
+                let reaches := reaches_label(outs, Table::push_all(us)(ts), then_c);
+                let live_then :=
+                    filter_ours(now.ours, λ v => InHeap::mentions(v, outs, Table::push_all(us)(ts), then_c) || kept_by_reachable(ls, reaches, v));
+                first([live_then, ..ls], now).bind(λ a => {
+                    let after_disk := FileNow::mk(Succ(now.size), now.size, live_then, now.places);
+                    let now_then := come(us)(ts.size, after_disk);
+                    then_(ls, now_then).map(λ b => Raw::block(with_disk(us), a, b))
+                })
+            },
+            repeat(outs, ts, us, start_, _) with (body) => λ ls now => {
+                let ns := InHeap::number_in(us, start_);
+                spend_all(file_args(us)(ns))(now.ours).bind(λ ours1 =>
+                    find_kept(now.places, us)(ns).bind(λ kept => {
+                        let after_disk := FileNow::mk(Succ(now.size), now.size, ours1, now.places);
+                        let now_body := come(us)(ts.size, after_disk);
+                        body([ours1, ..ls], now_body).map(λ b => Raw::repeat(with_disk(us), [now.disk, ..kept], b))
+                    }))
+            },
+            call(outs, ts, f, xs, routes) => λ ls now => {
+                let ns := InHeap::number_in(f.params, xs);
+                let to := Outline::routes(outs, f.ways)(routes);
+                match is_channel_call(f.name) {
+                    true => lower_channel_call(f, ns, to, ls, now),
+                    false => match G(f.name) {
+                        true =>
+                            spend_all(file_args(f.params)(ns))(now.ours).bind(λ ours1 =>
+                                check_labels(ls, to, ours1).bind(λ _ =>
+                                    find_kept(now.places, f.params)(ns).map(λ kept => Raw::call(routine_with_files(f), [now.disk, ..kept], to)))),
+                        false =>
+                            Bool::select(
+                                routine_has_file_tys(f),
+                                None,
+                                check_labels(ls, to, now.ours).bind(λ _ =>
+                                    find_all_here(now.places, ns).bind(λ mapped =>
+                                        ways_back_unplanned(f.ways)(to, f.ways.len() - 1, now, Raw::call(f, mapped, Outline::from_on(0, f.ways.len()))))),
+                            ),
+                    },
+                }
+            },
+        }
+    }
+
+    // # Lowering a routine and a list of routines
+
+    fn init_now(params: List<Ty>) → FileNow {
+        come(params)(0, FileNow::mk(1, 0, [], λ _ => FileWhere::erased))
+    }
+
+    fn init_labels(ways: Ways) → List<List<ℕ>> { List::replicate(ways.len(), []) }
+
+    fn in_files_raw(G: FilePlans, f: Native::Routine, c: Code(f.ways, Table::of_list(f.params))) → Option<Raw> {
+        lower_code(G, f.ways, Table::of_list(f.params), c)(init_labels(f.ways), init_now(f.params))
+    }
+
+    fn in_files(
+        G: FilePlans,
+        f: Native::Routine,
+        c: Code(f.ways, Table::of_list(f.params)),
+    ) → Option<Code(routine_with_files(f).ways, Table::of_list(routine_with_files(f).params))> {
+        in_files_raw(G, f, c).bind(λ raw => typed(raw)(routine_with_files(f).ways, Table::of_list(routine_with_files(f).params)))
+    }
+}
