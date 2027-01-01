@@ -750,6 +750,21 @@ these lists. Block, switch and catch each take a host option.
 | [Script](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L26007-L26007) | [duplicate names](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L26010-L26010), [var overlap](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L26013-L26013) | [scope_errors.hthr L48](scope_errors.hthr#L48-L54) | 0 |
 | [ModuleBody](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L26303-L26303) | [duplicate names](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L26306-L26306), [var overlap](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L26309-L26309) | [scope_errors.hthr L64](scope_errors.hthr#L64-L70) | 8 |
 
+## Module names and attribute keys
+
+These checks share the module syntax and the declaration checks above.
+Six control-flow, context and private-name conditions on ModuleBody remain outside this selection.
+
+| Production | Condition | Heather check |
+|---|---|---|
+| [ModuleBody](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L26303-L26303) | [duplicate exports](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L26312-L26312) | [module_errors.hthr L101](module_errors.hthr#L101-L103) |
+| [ModuleBody](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L26303-L26303) | [missing binding](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L26315-L26315) | [module_errors.hthr L105](module_errors.hthr#L105-L109) |
+| [ModuleExportName](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L26339-L26339) | [ill formed](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L26341-L26341) | [module_errors.hthr L111](module_errors.hthr#L111-L113) |
+| [ModuleItem](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L29137-L29137) | [duplicate imports](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L29140-L29140) | [module_errors.hthr L115](module_errors.hthr#L115-L117) |
+| [WithClause](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L29144-L29144) | [duplicate keys](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L29147-L29147) | [module_errors.hthr L119](module_errors.hthr#L119-L121) |
+| [ExportDeclaration](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L29314-L29314) | [quoted reference](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L29317-L29317) | [module_errors.hthr L130](module_errors.hthr#L130-L132) |
+| [ExportDeclaration](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L29314-L29314) | [reserved reference](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L29320-L29320) | [module_errors.hthr L157](module_errors.hthr#L157-L159) |
+
 ## Finding a rule
 
 The first column opens the exact lines at the pinned TC39 revision.

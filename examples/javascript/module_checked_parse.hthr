@@ -1,0 +1,158 @@
+// A parser may supply additional errors. Pass them through unchanged.
+// If a tree is available, check the selected rules before constructing
+// the module record. The caller chooses how to embed the diagnostics.
+import self::module_diagnostics;
+
+namespace ModuleText {
+    fn inspect<E>(tag: NameFault → E, t: Program) → Result<Program, Module::Errors<E>> {
+        match faults(t) {
+            [] => Ok(t),
+            [a, ..rest] => Err(⟨tag(a), rest.map(tag)⟩),
+        }
+    }
+
+    fn checking<E>(parse: Parser<E>, tag: NameFault → E) → Parser<E> {
+        λ raw => match parse(raw) {
+            Err(es) => Err(es),
+            Ok(t) => inspect(tag, t),
+        }
+    }
+
+    theorem checked_tree<E>(tag: NameFault → E, t, u: Program): inspect(tag, t) = Ok(u) ↔ t = u ∧ ValidNames(u) {
+        have pass := reported_errors(t).trans(validate(t));
+        rw(inspect);
+        match list: faults(t) {
+            [] => ⟨
+                λ h => {
+                    have eq := Result::ok_inj(h);
+                    ⟨eq, { rw(-eq); pass.mp(list) }⟩
+                },
+                λ ⟨eq, _⟩ => cong_fn(Ok, eq),
+            ⟩,
+            [x, ..xs] => ⟨λ no => false_elim(Result::ok_ne_err(no.symm)), λ ⟨eq, yes⟩ => {
+                rw(-eq) in yes;
+                have no := list.symm.trans(pass.mpr(yes));
+                by ground
+            }⟩,
+        }
+    }
+
+    theorem checked_parse<E>(
+        parse: Parser<E>, tag: NameFault → E, raw: List<JSCodePoint>, t: Program,
+    ): checking(parse, tag)(raw) = Ok(t) ↔ parse(raw) = Ok(t) ∧ ValidNames(t) {
+        rw(checking);
+        match h: parse(raw) {
+            Err(_) => ⟨λ no => false_elim(Result::ok_ne_err(no.symm)),
+                λ a => false_elim(Result::ok_ne_err(a.left.symm))⟩,
+            Ok(u) => {
+                have same: Ok(u) = (Ok(t): Result<Program, Module::Errors<E>>) ↔ u = t :=
+                    ⟨Result::ok_inj, λ eq => cong_fn(Ok, eq)⟩;
+                checked_tree(tag, u, t).trans(iff_and_congr(same.symm, Iff::refl))
+            },
+        }
+    }
+
+    priv theorem preserve<E, R, H>(
+        parse, other: Parser<E>, awaits: Program → Bool, raw: List<JSCodePoint>, realm: R, host: H,
+        m: Module::NewModule<Program, R, H>,
+        success: parse_module(parse, awaits, raw, realm, host) = Ok(m),
+        same: other(raw) = Ok(m.body),
+    ): parse_module(other, awaits, raw, realm, host) = Ok(m) {
+        have original := built(parse, awaits, raw, realm, host, m, success).left;
+        have from := Module::parse_body(grammar(parse, awaits), raw, realm, host, m.body, original);
+        have to := Module::parse_body(grammar(other, awaits), raw, realm, host, m.body, same);
+        to.trans(from.symm).trans(success)
+    }
+
+    theorem checked_record<E, R, H>(
+        parse: Parser<E>, tag: NameFault → E, awaits: Program → Bool, raw: List<JSCodePoint>, realm: R, host: H,
+        m: Module::NewModule<Program, R, H>,
+    ):
+        parse_module(checking(parse, tag), awaits, raw, realm, host) = Ok(m)
+            ↔ parse_module(parse, awaits, raw, realm, host) = Ok(m) ∧ ValidNames(m.body)
+    {
+        let p := checking(parse, tag);
+        have test := checked_parse(parse, tag, raw, m.body);
+        ⟨
+            λ success => {
+                have ⟨original, ok⟩ := test.mp(built(p, awaits, raw, realm, host, m, success).left);
+                ⟨preserve(p, parse, awaits, raw, realm, host, m, success, original), ok⟩
+            },
+            λ ⟨success, ok⟩ => {
+                have original := built(parse, awaits, raw, realm, host, m, success).left;
+                preserve(parse, p, awaits, raw, realm, host, m, success, test.mpr(⟨original, ok⟩))
+            },
+        ⟩
+    }
+
+    theorem existing_errors<E, R, H>(
+        parse: Parser<E>, tag: NameFault → E, awaits: Program → Bool, raw: List<JSCodePoint>, realm: R, host: H,
+        es: Module::Errors<E>,
+        failed: parse(raw) = Err(es),
+    ): parse_module(checking(parse, tag), awaits, raw, realm, host) = Err(es) {
+        have rejected: checking(parse, tag)(raw) = Err(es) := { rw(checking, failed); Refl() };
+        Module::parse_errors(grammar(checking(parse, tag), awaits), raw, realm, host, es, rejected)
+    }
+
+    theorem new_errors<E, R, H>(
+        parse: Parser<E>, tag: NameFault → E, awaits: Program → Bool, raw: List<JSCodePoint>, realm: R, host: H,
+        t: Program,
+        parsed: parse(raw) = Ok(t),
+        x: NameFault, xs: List<NameFault>,
+        rejected: faults(t) = [x, ..xs],
+    ):
+        parse_module(checking(parse, tag), awaits, raw, realm, host)
+        = Err(Module::Errors::mk(tag(x), xs.map(tag)))
+    {
+        let es := Module::Errors::mk(tag(x), xs.map(tag));
+        have seen: inspect(tag, t) = Err(es) := { rw(inspect, rejected); Refl() };
+        have failed: checking(parse, tag)(raw) = Err(es) := { rw(checking, parsed); seen };
+        Module::parse_errors(grammar(checking(parse, tag), awaits), raw, realm, host, es, failed)
+    }
+
+    theorem checked_entries<E, R, H>(
+        parse: Parser<E>, tag: NameFault → E, awaits: Program → Bool, raw: List<JSCodePoint>, realm: R, host: H,
+        m: Module::NewModule<Program, R, H>,
+        success: parse_module(checking(parse, tag), awaits, raw, realm, host) = Ok(m),
+    ):
+        NoDup(Module::explicit_names(m.exports))
+            ∧ NoDup(Module::imported_local_names(m.imports))
+            ∧ NoDup(m.requested)
+            ∧ Edges(m.requested, m.imports, m.exports)
+            ∧ ∀ l: Module::LocalExport, (l ∈ m.exports.locals
+                ↔ LocalEntry(l) ∈ exports(m.body) ∧ l.local_name ∈ cells(region(m.body)))
+    {
+        have ⟨ok, clean, unique, bound, items⟩ := checked_record(parse, tag, awaits, raw, realm, host, m).mp(success);
+        have ⟨_, _, ins, outs, _, _⟩ := built(parse, awaits, raw, realm, host, m, ok);
+        have ⟨deps, edges⟩ := built_edges(parse, awaits, raw, realm, host, m, ok, valid_keys(m.body, items));
+        rw(outs, ins);
+        rw(outs, ins) in edges;
+        ⟨unique_iff(m.body).mp(unique), separate(m.body, clean).left, deps, edges,
+            λ l => local_exactly(m.body, valid_references(m.body, items), bound, clean, l)⟩
+    }
+
+    theorem checked_loading<E, R, H>(
+        parse: Parser<E>, tag: NameFault → E, awaits: Program → Bool, raw: List<JSCodePoint>, realm: R, host: H,
+        m: Module::NewModule<Program, R, H>,
+        success: parse_module(checking(parse, tag), awaits, raw, realm, host) = Ok(m),
+        ids: List<ℕ>, rows: List<Module::Loaded>,
+        ready: Fulfilled(ids, rows, m.requested),
+    ):
+        (∀ i ∈ m.imports, Module::LoadedRequest(ids, rows, i.request))
+            ∧ Module::Complete(ids, Module::loaded_source(m, rows))
+    {
+        have ⟨ok, _, _, _, items⟩ := checked_record(parse, tag, awaits, raw, realm, host, m).mp(success);
+        after_loading(parse, awaits, raw, realm, host, m, ok, valid_keys(m.body, items), ids, rows, ready)
+    }
+
+    theorem checked_cells<A, E, R, H>(
+        parse: Parser<E>, tag: NameFault → E, awaits: Program → Bool, raw: List<JSCodePoint>, realm: R, host: H,
+        m: Module::NewModule<Program, R, H>, rows: List<Module::Loaded>,
+        success: parse_module(checking(parse, tag), awaits, raw, realm, host) = Ok(m),
+        env: Module::Environment<A>,
+        ready: Module::DirectCells(env, cells(region(m.body))),
+    ): Module::FromDeclarations(TextModule(Module::loaded_source(m, rows)), env) {
+        have ⟨ok, _, _, bound, items⟩ := checked_record(parse, tag, awaits, raw, realm, host, m).mp(success);
+        realized(parse, awaits, raw, realm, host, m, rows, ok, valid_references(m.body, items), bound, env, ready)
+    }
+}

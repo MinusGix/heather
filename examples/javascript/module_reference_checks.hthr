@@ -1,0 +1,140 @@
+// Apply the ModuleExportName test at every position. Only the source
+// of a local named export also has to be a legal IdentifierReference.
+import self::module_reference_words;
+import self::module_text_references;
+import self::conflict_names;
+
+namespace ModuleText {
+    fn label_error(x: Label) → Bool {
+        match x.tree {
+            ExportId(id) => ! Identifiers::admitted(id),
+            ExportString(s) => ill_formed(s),
+        }
+    }
+
+    fn Spelled(x: Identifiers::ModuleExportName) → Sort {
+        match x {
+            ExportId(id) => Identifiers::admitted(id) = true,
+            ExportString(s) => UTF16::well(s.value) = true,
+        }
+    }
+
+    theorem spelling(x: Label): label_error(x) = false ↔ Spelled(x.tree) {
+        have neg: ∀ b: Bool, (! b) = false ↔ b = true := by ground;
+        rw(label_error);
+        match x.tree {
+            ExportId(id) => neg(Identifiers::admitted(id)),
+            ExportString(s) => neg(UTF16::well(s.value)),
+        }
+    }
+
+    theorem scalar_label(x: Identifiers::ModuleExportName): Spelled(x) → UTF16::well(Identifiers::export_name(x)) {
+        match x {
+            ExportId(id) => λ ok => Identifiers::round_trip(id, ok).right,
+            ExportString(_) => λ ok => ok,
+        }
+    }
+
+    fn PermittedReference(x: Identifiers::ModuleExportName) → Sort {
+        match x {
+            ExportId(id) => IdentifierUse::allowed(IdentifierUse::in_module(false, false),
+                IdentifierUse::Role::Reference, Identifiers::units(id)) = true,
+            ExportString(_) => False,
+        }
+    }
+
+    theorem local_check(x: Identifiers::ModuleExportName):
+        literal_ref(x) = false ∧ reserved_ref(x) = false ↔ PermittedReference(x)
+    {
+        match x {
+            ExportId(id) => {
+                rw(PermittedReference, IdentifierUse::allowed, IdentifierUse::local_error);
+                have test: ∀ b: Bool, false = false ∧ b = false ↔ (! b) = true := by ground;
+                test(reserved_ref(x))
+            },
+            ExportString(_) => by ground(literal_ref, PermittedReference),
+        }
+    }
+
+    fn local_errors(t: NamedExports) → Bool { quoted_reference(t) || reserved_reference(t) }
+
+    theorem legal(t: NamedExports): local_errors(t) = false ↔ ∀ x ∈ referenced_named_exports(t), PermittedReference(x) {
+        rw(local_errors, ScopeCheck::either, quoted_reference, reserved_reference,
+            List::any_false_iff, List::any_false_iff);
+        ⟨λ ⟨a, b⟩ x m => local_check(x).mp(⟨a(x, m), b(x, m)⟩),
+            λ h => ⟨λ x m => local_check(x).mpr(h(x, m)).left, λ x m => local_check(x).mpr(h(x, m)).right⟩⟩
+    }
+
+    fn Covered(xs: List<Label>, rs: List<Identifiers::ModuleExportName>) → Sort {
+        ∀ r ∈ rs, ∃ x ∈ xs, r = x.tree
+    }
+
+    theorem covers_specifier(t: ExportSpecifier):
+        Covered(occurrences_export_specifier(t), referenced_export_specifier(t))
+    {
+        have first: ∀ x: Label, ∀ xs: List<Label>,
+            Covered([x, ..xs], referenced_module_export_name(x.tree)) := λ x xs => {
+                rw(sole_ref);
+                λ r m => match m {
+                    Inl(eq) => ⟨x, Inl(Refl()), eq⟩,
+                    Inr(no) => false_elim(no),
+                }
+            };
+        match t {
+            SameExport(x) => first(x, []),
+            RenameExport(x, y) => first(x, [y]),
+        }
+    }
+
+    theorem covers_pair(
+        { xs, ys: List<Label> }, { rs, bs: List<Identifiers::ModuleExportName> },
+        left: Covered(xs, rs),
+        right: Covered(ys, bs),
+    ): Covered(xs ++ ys, rs ++ bs) {
+        λ r hit => match mem_append(rs, bs, r, hit) {
+            Inl(m) => {
+                have ⟨x, h, eq⟩ := left(r, m);
+                ⟨x, mem_append_l(h), eq⟩
+            },
+            Inr(m) => {
+                have ⟨x, h, eq⟩ := right(r, m);
+                ⟨x, mem_append_r(h), eq⟩
+            },
+        }
+    }
+
+    theorem covers_list(t: ExportsList): Covered(occurrences_exports_list(t), referenced_exports_list(t)) {
+        match t {
+            OneExport(x) => covers_specifier(x),
+            MoreExports(_, y) with (ih) => covers_pair(ih, covers_specifier(y)),
+        }
+    }
+
+    theorem covers(t: NamedExports): Covered(occurrences_named_exports(t), referenced_named_exports(t)) {
+        match t {
+            NoExports => λ _ no => false_elim(no),
+            SomeExports(xs) => covers_list(xs),
+            CommaExports(xs) => covers_list(xs),
+        }
+    }
+
+    theorem identifies(x: Identifiers::ModuleExportName): Spelled(x) → PermittedReference(x) → Identifies(x) {
+        match x {
+            ExportId(_) => λ valid _ => valid,
+            ExportString(_) => λ _ no => no,
+        }
+    }
+
+    theorem checked(
+        t: NamedExports,
+        valid: ∀ k ∈ occurrences_named_exports(t), Spelled(k.tree),
+        accepted: ∀ x ∈ referenced_named_exports(t), PermittedReference(x),
+    ): LocalReferences(t) {
+        λ x ref => {
+            have ⟨k, hit, eq⟩ := covers(t, x, ref);
+            have ok := valid(k, hit);
+            rw(-eq) in ok;
+            identifies(x, ok, accepted(x, ref))
+        }
+    }
+}

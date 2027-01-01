@@ -76,6 +76,7 @@ import strict_model
 import asi_model
 import early_model
 import conflict_model
+import module_error_model
 import strict_schema
 import enumeration_emit
 import enumeration_model
@@ -541,7 +542,7 @@ import references;"""]
     if any(r.production == statement_schema.NONEMPTY and len(r.steps) == 8 for r in rules):
         parts.append("import resource_exit;")
     strict, = (r for r in rules if r.clause == strict_schema.IS_STRICT)
-    parts.append("import early_rules;\nimport semicolon_rules;\nimport digit_values;\nimport identifier_checks;\nimport identifier_restrictions;\nimport lexical_rules;\nimport scope_errors;")
+    parts.append("import early_rules;\nimport semicolon_rules;\nimport digit_values;\nimport identifier_checks;\nimport identifier_restrictions;\nimport lexical_rules;\nimport scope_errors;\nimport module_errors;")
     if extended:
         parts.append("import declaration_versions;")
         parts.append(bound_draft.PROOF)
@@ -554,6 +555,7 @@ import references;"""]
     parts.append(lexical_model.comparison(rules))
     parts.append(early_model.comparison(strict))
     parts.append(conflict_model.comparison(strict))
+    parts.append(module_error_model.comparison(strict))
     parts.append(asi_model.comparison(strict))
     parts.append(strict_model.comparison(strict))
     if not strict_model.OUTPUT.read_text(encoding="utf-8").endswith("\n" + strict_model.dispatch(rules) + "\n"):

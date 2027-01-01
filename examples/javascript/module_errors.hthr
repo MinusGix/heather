@@ -1,0 +1,160 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::module_text_scope;
+import self::module_attributes;
+import self::identifier_restrictions;
+import self::lexical_inputs;
+
+namespace ModuleText {
+    fn occurrences_import_specifier(t: ImportSpecifier) → List<Label> {
+        match t {
+            SameImport(_) => [],
+            RenameImport(x, _) => [x],
+        }
+    }
+
+    fn occurrences_imports_list(t: ImportsList) → List<Label> {
+        match t {
+            OneImport(x) => occurrences_import_specifier(x),
+            MoreImports(_, y) with (prior) => prior ++ occurrences_import_specifier(y),
+        }
+    }
+
+    fn occurrences_named_imports(t: NamedImports) → List<Label> {
+        match t {
+            NoImports => [],
+            SomeImports(x) => occurrences_imports_list(x),
+            CommaImports(x) => occurrences_imports_list(x),
+        }
+    }
+
+    fn occurrences_import_clause(t: ImportClause) → List<Label> {
+        match t {
+            DefaultOnly(_) => [],
+            NamespaceOnly(_) => [],
+            NamedOnly(x) => occurrences_named_imports(x),
+            DefaultNamespace(_, _) => [],
+            DefaultNamed(_, y) => occurrences_named_imports(y),
+        }
+    }
+
+    fn occurrences_export_specifier(t: ExportSpecifier) → List<Label> {
+        match t {
+            SameExport(x) => [x],
+            RenameExport(x, y) => [x] ++ [y],
+        }
+    }
+
+    fn occurrences_exports_list(t: ExportsList) → List<Label> {
+        match t {
+            OneExport(x) => occurrences_export_specifier(x),
+            MoreExports(_, y) with (prior) => prior ++ occurrences_export_specifier(y),
+        }
+    }
+
+    fn occurrences_named_exports(t: NamedExports) → List<Label> {
+        match t {
+            NoExports => [],
+            SomeExports(x) => occurrences_exports_list(x),
+            CommaExports(x) => occurrences_exports_list(x),
+        }
+    }
+
+    fn occurrences_export_from_clause(t: ExportFromClause) → List<Label> {
+        match t {
+            Star => [],
+            NamespaceExport(x) => [x],
+            Chosen(x) => occurrences_named_exports(x),
+        }
+    }
+
+    fn occurrences_import_declaration(t: ImportDeclaration) → List<Label> {
+        match t {
+            ImportFrom(x, _) => occurrences_import_clause(x),
+            ImportWith(x, _, _) => occurrences_import_clause(x),
+            SideEffect(_) => [],
+            SideEffectWith(_, _) => [],
+        }
+    }
+
+    fn occurrences_export_declaration(t: ExportDeclaration) → List<Label> {
+        match t {
+            ExportFrom(x, _) => occurrences_export_from_clause(x),
+            ExportWith(x, _, _) => occurrences_export_from_clause(x),
+            ExportNamed(x) => occurrences_named_exports(x),
+            ExportVar(_) => [],
+            ExportDecl(_) => [],
+            DefaultFunction(_) => [],
+            DefaultClass(_) => [],
+            DefaultExpression => [],
+        }
+    }
+
+    fn occurrences_module_item(t: ModuleItem) → List<Label> {
+        match t {
+            Import(x) => occurrences_import_declaration(x),
+            Export(x) => occurrences_export_declaration(x),
+            Local(_) => [],
+        }
+    }
+
+    fn duplicate_exports(t: ModuleItemList) → Bool {
+        Early::duplicates(exported_names_module_item_list(t))
+    }
+
+    fn missing_binding(t: ModuleItemList) → Bool {
+        let b := Scope::fold(scope_list(t));
+        exported_bindings_module_item_list(t).any(λ k =>
+            ! (Lexical::includes(b.variable.names, k) || Lexical::includes(b.lexical.names, k)))
+    }
+
+    fn ill_formed(s: JSString) → Bool {
+        ! UTF16::well(s.value)
+    }
+
+    fn duplicate_imports(t: ImportDeclaration) → Bool {
+        Early::duplicates(Names::import_decl(binding(t)))
+    }
+
+    fn duplicate_keys(t: WithClause) → Bool {
+        Early::duplicates(attributes_with_clause(t).map(key_of))
+    }
+
+    fn literal_ref(x: Identifiers::ModuleExportName) → Bool {
+        match x {
+            ExportId(_) => false,
+            ExportString(_) => true,
+        }
+    }
+
+    fn quoted_reference(t: NamedExports) → Bool {
+        referenced_named_exports(t).any(literal_ref)
+    }
+
+    fn extra_words(cs: List<ℕ>) → Bool {
+        IdentifierUse::listed(cs, [
+            "implements",
+            "interface",
+            "let",
+            "package",
+            "private",
+            "protected",
+            "public",
+            "static",
+        ])
+    }
+
+    fn reserved_ref(x: Identifiers::ModuleExportName) → Bool {
+        match x {
+            ExportId(id) => {
+                let cs := IdentifierUse::codes(Identifiers::units(id));
+                IdentifierUse::reserved(cs) || extra_words(cs)
+            },
+            ExportString(_) => false,
+        }
+    }
+
+    fn reserved_reference(t: NamedExports) → Bool {
+        referenced_named_exports(t).any(reserved_ref)
+    }
+}

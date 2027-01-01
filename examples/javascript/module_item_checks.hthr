@@ -1,0 +1,112 @@
+// Check the selected conditions once per module item. The label list
+// includes string-valued aliases even when there is no local reference.
+import self::module_reference_checks;
+import self::module_text_hygiene;
+
+namespace ModuleText {
+    fn binding_error(x: ModuleItem) → Bool {
+        match x {
+            Import(d) => duplicate_imports(d),
+            Export(ExportNamed(t)) => local_errors(t),
+            _ => false,
+        }
+    }
+
+    fn References(x: ModuleItem) → Sort {
+        match x {
+            Export(ExportNamed(t)) => ∀ r ∈ referenced_named_exports(t), PermittedReference(r),
+            _ => Unit,
+        }
+    }
+
+    theorem binding_check(x: ModuleItem): binding_error(x) = false ↔ References(x) ∧ ImportDistinct(x) {
+        match x {
+            Import(d) => {
+                have ok: duplicate_imports(d) = false ↔ ImportDistinct(x) :=
+                    Lexical::unique(Names::import_decl(binding(d)));
+                ⟨λ h => ⟨Triv, ok.mp(h)⟩, λ h => ok.mpr(h.right)⟩
+            },
+            Export(ExportNamed(t)) => ⟨λ h => ⟨legal(t).mp(h), Triv⟩, λ h => legal(t).mpr(h.left)⟩,
+            _ => ⟨λ _ => ⟨Triv, Triv⟩, λ _ => Refl()⟩,
+        }
+    }
+
+    theorem key_check(t: WithClause): duplicate_keys(t) = false ↔ Distinct(t) {
+        have eq: duplicate_keys(t) = false ↔ Module::UniqueKeys(annotated(JSString::ascii(""), t)) :=
+            Lexical::unique(attributes_with_clause(t).map(key_of));
+        eq.trans(no_duplicates(JSString::ascii(""), t).symm)
+    }
+
+    fn label_errors(x: ModuleItem) → Bool { occurrences_module_item(x).any(label_error) }
+
+    fn SpelledNames(x: ModuleItem) → Sort { ∀ k ∈ occurrences_module_item(x), Spelled(k.tree) }
+
+    theorem labels_check(x: ModuleItem): label_errors(x) = false ↔ SpelledNames(x) {
+        rw(label_errors, List::any_false_iff);
+        ⟨λ h k hit => spelling(k).mp(h(k, hit)), λ h k hit => spelling(k).mpr(h(k, hit))⟩
+    }
+
+    fn item_errors(x: ModuleItem) → Bool {
+        duplicate_keys(clause(x)) || (label_errors(x) || binding_error(x))
+    }
+
+    fn ValidItem(x: ModuleItem) → Sort {
+        Distinct(clause(x)) ∧ SpelledNames(x) ∧ References(x)
+    }
+
+    theorem item_check(x: ModuleItem): item_errors(x) = false ↔ ValidItem(x) ∧ ImportDistinct(x) {
+        rw(item_errors, ScopeCheck::either, ScopeCheck::either, key_check, labels_check, binding_check);
+        ⟨λ ⟨a, b, c, d⟩ => ⟨⟨a, b, c⟩, d⟩, λ ⟨⟨a, b, c⟩, d⟩ => ⟨a, b, c, d⟩⟩
+    }
+
+    theorem checked_item(x: ModuleItem): ValidItem(x) → Checked(x) {
+        match x {
+            Export(ExportNamed(t)) => λ ok => checked(t, ok.right.left, ok.right.right),
+            _ => λ _ => Triv,
+        }
+    }
+
+    fn list_errors(xs: ModuleItemList) → Bool {
+        match xs {
+            OneItem(x) => item_errors(x),
+            MoreItems(_, y) with (prior) => prior || item_errors(y),
+        }
+    }
+
+    theorem list_check(xs: ModuleItemList):
+        list_errors(xs) = false ↔ EachList(xs, ValidItem) ∧ EachList(xs, ImportDistinct)
+    {
+        match xs {
+            OneItem(x) => item_check(x),
+            MoreItems(_, y) with (ih) => {
+                rw(list_errors, ScopeCheck::either, ih, item_check);
+                ⟨λ ⟨⟨a, b⟩, c, d⟩ => ⟨⟨a, c⟩, b, d⟩, λ ⟨⟨a, c⟩, b, d⟩ => ⟨⟨a, b⟩, c, d⟩⟩
+            },
+        }
+    }
+
+    theorem each_list_map(
+        xs: ModuleItemList, p, q: ModuleItem → Sort,
+        f: ∀ x: ModuleItem, p(x) → q(x),
+    ): EachList(xs, p) → EachList(xs, q) {
+        match xs {
+            OneItem(x) => f(x),
+            MoreItems(_, y) with (ih) => λ h => ⟨ih(h.left), f(y, h.right)⟩,
+        }
+    }
+
+    theorem each_map(t: Program, p, q: ModuleItem → Sort, f: ∀ x: ModuleItem, p(x) → q(x)): Each(t, p) → Each(t, q) {
+        match t {
+            EmptyModule => λ h => h,
+            Nonempty(Items(xs)) => each_list_map(xs, p, q, f),
+        }
+    }
+
+    theorem valid_keys(t: Program): Each(t, ValidItem) → ValidKeys(t) {
+        each_map(t, ValidItem, λ x => Distinct(clause(x)), λ _ ok => ok.left)
+    }
+
+    theorem valid_references(t: Program): Each(t, ValidItem) → Each(t, Checked) {
+        each_map(t, ValidItem, Checked, checked_item)
+    }
+}

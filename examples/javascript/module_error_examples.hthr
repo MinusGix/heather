@@ -1,0 +1,120 @@
+// Pairs of module texts that differ at one grammar position.
+import self::module_checked_parse;
+import self::module_marker;
+
+namespace ModuleText::Examples {
+    fn single(x: ModuleItem) → Program { Nonempty(Items(OneItem(x))) }
+
+    fn pair(a, b: ModuleItem) → Program { Nonempty(Items(MoreItems(OneItem(a), b))) }
+
+    fn alias(x, y: Label) → NamedExports { SomeExports(OneExport(RenameExport(x, y))) }
+
+    fn forward(x, y: Label) → ModuleItem { Export(ExportFrom(Chosen(alias(x, y)), JSString::ascii("p"))) }
+
+    fn outside → Label { quoted(JSString::ascii("public name")) }
+
+    // export default class C {}  export { "*default*" as "public name" }
+    theorem internal: faults(marker_example(JSString::ascii("C"), outside))
+        = [QuotedReference(alias(quoted(Names::marker), outside))]
+    {
+        Refl()
+    }
+
+    // export { "*default*" as "public name" } from "p"
+    theorem forwarded: faults(single(forward(quoted(Names::marker), outside))) = [] { Refl() }
+
+    fn x → StaticKey::Word {
+        StaticKey::Word::mk(Begin(Initial(Identifiers::code(120))), by decide)
+    }
+
+    fn local_x → ModuleItem { Export(ExportNamed(alias(word(x), outside))) }
+
+    fn imported → Names::ImportedBinding { ImportName(Id(JSString::ascii("x"))) }
+
+    // export { x as "public name" } requires a binding. It may come later.
+    theorem missing: faults(single(local_x)) = [MissingBinding] { Refl() }
+
+    theorem later: faults(pair(local_x, Import(ImportFrom(DefaultOnly(DefaultBinding(imported)),
+        JSString::ascii("p"))))) = []
+    {
+        Refl()
+    }
+
+    fn lone(u: CodeUnit) → Label { quoted(JSString::units([u])) }
+
+    theorem unpaired(u: CodeUnit, bad: UTF16::surrogate(u)): label_error(lone(u)) = true {
+        have single := UTF16::single(u, [], by ground(UTF16::joins));
+        have no: UTF16::well([u]) = false := { rw(UTF16::well, single, bad); Refl() };
+        have err: (! UTF16::well([u])) = true := { rw(no); Refl() };
+        err
+    }
+
+    theorem bad_source(k: Label, bad: label_error(k)): faults(single(forward(k, outside))) = [InvalidLabel(k)] {
+        have eq: faults(single(forward(k, outside))) = (report(label_error(k), InvalidLabel(k)) ++ []) ++ [] := Refl();
+        rw(eq, bad);
+        Refl()
+    }
+
+    theorem bad_alias(k: Label, bad: label_error(k)): faults(single(forward(outside, k))) = [InvalidLabel(k)] {
+        have eq: faults(single(forward(outside, k))) = (report(label_error(k), InvalidLabel(k)) ++ []) ++ [] := Refl();
+        rw(eq, bad);
+        Refl()
+    }
+
+    // import { "\uD800" as x } from "p", and likewise for every lone surrogate.
+    fn named(k: Label) → ImportClause { NamedOnly(SomeImports(OneImport(RenameImport(k, imported)))) }
+
+    theorem bad_import(u: CodeUnit, bad: UTF16::surrogate(u)):
+        faults(single(Import(ImportFrom(named(lone(u)), JSString::ascii("p"))))) = [InvalidLabel(lone(u))]
+    {
+        let k := lone(u);
+        let t := single(Import(ImportFrom(named(k), JSString::ascii("p"))));
+        have eq: faults(t) = (report(label_error(k), InvalidLabel(k)) ++ []) ++ [] := Refl();
+        have yes: faults(t) = [InvalidLabel(k)] := { rw(eq, unpaired(u, bad)); Refl() };
+        yes
+    }
+
+    // import "p" with { x: "v", "x": "v" }
+    fn twice → WithClause {
+        let v := JSString::ascii("v");
+        Attributes(MoreAttributes(AttributeId(x), v, OneAttribute(AttributeString(JSString::ascii("x")), v)))
+    }
+
+    theorem repeated: faults(single(Import(SideEffectWith(JSString::ascii("p"), twice)))) = [DuplicateKeys(twice)] {
+        Refl()
+    }
+
+    // import x, { x } from "p"
+    fn reused → ImportDeclaration {
+        let xs := NamedImports::SomeImports(OneImport(SameImport(imported)));
+        ImportFrom(DefaultNamed(DefaultBinding(imported), xs), JSString::ascii("p"))
+    }
+
+    theorem twice_bound: faults(single(Import(reused))) = [DuplicateLexical, DuplicateImports(reused)] { Refl() }
+
+    // export * as x from "p" and export { "public name" as "x" } from "p"
+    theorem repeated_name: faults(pair(Export(ExportFrom(NamespaceExport(word(x)), JSString::ascii("p"))),
+        forward(outside, quoted(JSString::ascii("x"))))) = [DuplicateExports]
+    {
+        Refl()
+    }
+
+    fn escaped → Identifiers::IdentifierName {
+        let a := Identifiers::IdentifierName::Begin(Initial(Identifiers::code(97)));
+        let aw := Identifiers::IdentifierName::Extend(a, PartEscape(Braced(Identifiers::code(119))));
+        let awa := Identifiers::IdentifierName::Extend(aw, Continuation(Identifiers::code(97)));
+        Extend(Extend(awa, Continuation(Identifiers::code(105))), Continuation(Identifiers::code(116)))
+    }
+
+    fn keyword → Label { word(StaticKey::Word::mk(escaped, by decide)) }
+
+    theorem read_word: IdentifierText::parse(IdentifierText::input("a\\u{77}ait")) = Some(escaped) { Refl() }
+
+    theorem keyword_here: faults(single(Export(ExportNamed(alias(keyword, outside)))))
+        = [MissingBinding, ReservedReference(alias(keyword, outside))]
+    {
+        Refl()
+    }
+
+    theorem keyword_there: faults(single(forward(keyword, outside))) = [] { Refl() }
+}

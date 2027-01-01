@@ -1,0 +1,61 @@
+// The early error for a local name cites eight extra words. The
+// identifier rule has nine because it must also account for yield.
+import self::module_errors;
+import self::reserved_roles;
+
+namespace IdentifierUse {
+    theorem strict_split(cs: List<ℕ>): strict_words(cs) = (ModuleText::extra_words(cs) || same(cs, "yield")) {
+        let extras := ["implements", "interface", "let", "package", "private", "protected", "public", "static"];
+        have eq: listed(cs, ["yield"]) = same(cs, "yield") := by ground(listed, List::any);
+        have split: strict_words(cs) = (ModuleText::extra_words(cs) || listed(cs, ["yield"])) :=
+            List::any_append(extras, ["yield"], λ w => same(cs, w));
+        rw(split, eq);
+        Refl()
+    }
+
+    priv theorem reference(
+        v: Facts, extra: Bool,
+        split: v.strict = (extra || v.is_yield),
+        y: v.is_yield → v.reserved,
+        a: v.is_await → v.reserved,
+    ): name_error(in_module(false, false), Reference, v) = (v.reserved || extra) {
+        have h: in_module(false, false) = Context::mk(true, true, false, false) := Refl();
+        rw(h, reference_error, identifier_error);
+        if hy: v.is_yield {
+            have r := y(hy);
+            by ground
+        } else if ha: v.is_await {
+            have r := a(ha);
+            by ground
+        } else {
+            by ground
+        }
+    }
+
+    theorem local_error(cs: List<ℕ>):
+        name_error(in_module(false, false), Reference, facts(cs))
+        = (reserved(cs) || ModuleText::extra_words(cs))
+    {
+        have y: same(cs, "yield") → facts(cs).reserved :=
+            λ h => { rw(equal(cs, "yield").mp(h), yield_facts); Refl() };
+        have a: same(cs, "await") → facts(cs).reserved :=
+            λ h => { rw(equal(cs, "await").mp(h), await_facts); Refl() };
+        reference(facts(cs), ModuleText::extra_words(cs), strict_split(cs), y, a)
+    }
+
+    theorem export_spelling(
+        raw: List<JSCodePoint>, id: Identifiers::IdentifierName,
+        parsed: IdentifierText::parse(raw) = Some(id),
+    ):
+        read(in_module(false, false), Reference, raw) =
+        if ModuleText::reserved_ref(ExportId(id)) { None } else { Some(Identifiers::units(id)) }
+    {
+        rw(read, parsed, Option::bind, interpret_eq, allowed, local_error);
+        have flip: ∀ b: Bool, (if ! b { Some(Identifiers::units(id)) } else { None }) =
+            if b { None } else { Some(Identifiers::units(id)) } := λ b => match b {
+                true => Refl(),
+                false => Refl(),
+            };
+        flip(ModuleText::reserved_ref(ExportId(id)))
+    }
+}

@@ -28,6 +28,7 @@ import strict_schema
 import asi_schema
 import early_schema
 import conflict_schema
+import module_error_schema
 import arguments_schema
 import iterator_schema
 import generator_schema
@@ -39,7 +40,7 @@ import namespace_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "7971650ddf9d0815abaa89b79c9dcba6e8b092ff5258d52195bbcdc462f13e98"
+SNAPSHOT_SHA256 = "0c0aca468aade2a30dcdc5fd3409cc3d863584aaea9748e7945ca0eeea9251e2"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -1046,6 +1047,7 @@ class Algorithm:
     restrictions: reserved_schema.Rules | None = None
     lexical: lexical_schema.Rules | None = None
     conflicts: tuple[conflict_schema.Checks, ...] = ()
+    module_errors: tuple[module_error_schema.Test, ...] = ()
     layout: closure_schema.Layout | None = None
     request_records: tuple[module_schema.Record, ...] = ()
     module_edition: str = "release"
@@ -1268,7 +1270,7 @@ def subtree(clause):
 
 
 def clauses(text, wanted=HEADERS | PRODUCTIONS | strict_schema.PROSE | asi_schema.PROSE
-            | early_schema.PROSE | lexical_schema.PROSE | conflict_schema.PROSE
+            | early_schema.PROSE | lexical_schema.PROSE | conflict_schema.PROSE | module_error_schema.PROSE
             | {PRIVATE_TABLE: None, CLASS_TABLE: None}):
     # A lookahead finds both parent and child without consuming the
     # child. Require the closing tag at the opening indentation.
@@ -1490,6 +1492,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
         lexical = lexical_schema.source(snapshot, extended=constant_grammar in extended)[0]
     early = early_schema.source(snapshot)[0] if strict_schema.IS_STRICT in headers else ()
     conflicts = conflict_schema.source(snapshot, earlier=earlier)[0] if strict_schema.IS_STRICT in headers else ()
+    module_errors = module_error_schema.source(snapshot)[0] if strict_schema.IS_STRICT in headers else ()
     semicolons = asi_schema.source(snapshot)[2] if strict_schema.IS_STRICT in headers else None
     strictness = None
     if strict_schema.IS_STRICT in headers or productions.keys() & strict_schema.METHOD.keys():
@@ -1602,6 +1605,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
                                          module_edition=module_edition if (clause in module_schema.METHODS
                                              or clause == module_schema.PARSE or clause in entry_grammar.METHOD) else "release",
                                          conflicts=conflicts if clause == strict_schema.IS_STRICT else (),
+                                         module_errors=module_errors if clause == strict_schema.IS_STRICT else (),
                                          restrictions=restrictions if production.startswith("Identifier : ") else None,
                                          lexical=lexical if clause == constant_grammar.CLAUSE
                                          and production == lexical_schema.LEXICAL else None,

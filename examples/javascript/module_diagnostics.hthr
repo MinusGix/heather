@@ -1,0 +1,125 @@
+// Collect all selected failures, including the offending label,
+// clause or specifier list where available. The list order is a
+// reporting choice. The spec requires rejection if any error occurs.
+import self::module_name_check;
+
+namespace ModuleText {
+    inductive NameFault {
+        DuplicateLexical,
+        LexicalVar,
+        DuplicateExports,
+        MissingBinding,
+        DuplicateImports(d: ImportDeclaration),
+        DuplicateKeys(w: WithClause),
+        InvalidLabel(k: Label),
+        QuotedReference(t: NamedExports),
+        ReservedReference(t: NamedExports),
+    }
+
+    fn report(test: Bool, problem: NameFault) → List<NameFault> {
+        if test { [problem] } else { [] }
+    }
+
+    fn binding_faults(x: ModuleItem) → List<NameFault> {
+        match x {
+            Import(d) => report(duplicate_imports(d), DuplicateImports(d)),
+            Export(ExportNamed(t)) => report(quoted_reference(t), QuotedReference(t))
+                ++ report(reserved_reference(t), ReservedReference(t)),
+            _ => [],
+        }
+    }
+
+    fn label_faults(xs: List<Label>) → List<NameFault> {
+        xs.flat_map(λ k => report(label_error(k), InvalidLabel(k)))
+    }
+
+    fn item_faults(x: ModuleItem) → List<NameFault> {
+        let w := clause(x);
+        report(duplicate_keys(w), DuplicateKeys(w)) ++ (label_faults(occurrences_module_item(x)) ++ binding_faults(x))
+    }
+
+    fn list_faults(t: ModuleItemList) → List<NameFault> {
+        match t {
+            OneItem(x) => item_faults(x),
+            MoreItems(_, x) with (prior) => prior ++ item_faults(x),
+        }
+    }
+
+    fn faults(t: Program) → List<NameFault> {
+        match t {
+            EmptyModule => [],
+            Nonempty(Items(xs)) => {
+                let scope := ScopeCheck::module_body(scope_list(xs));
+                (report(scope.duplicate, DuplicateLexical) ++ report(scope.variable, LexicalVar))
+                    ++ (report(duplicate_exports(xs), DuplicateExports)
+                        ++ (report(missing_binding(xs), MissingBinding) ++ list_faults(xs)))
+            },
+        }
+    }
+
+    priv theorem clear(b: Bool, x: NameFault): report(b, x) = [] ↔ b = false {
+        match b {
+            false => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+            true => by ground(report),
+        }
+    }
+
+    priv theorem append(xs, ys: List<NameFault>): xs ++ ys = [] ↔ xs = [] ∧ ys = [] {
+        ⟨
+            λ h => {
+                let ⟨a, b⟩ := append_nil_parts(xs, ys, h);
+                ⟨a, b⟩
+            },
+            λ ⟨a, b⟩ => { rw(a, b); Refl() },
+        ⟩
+    }
+
+    priv theorem bindings(x: ModuleItem): binding_faults(x) = [] ↔ binding_error(x) = false {
+        match x {
+            Import(d) => clear(duplicate_imports(d), DuplicateImports(d)),
+            Export(ExportNamed(t)) => {
+                rw(binding_faults, append, clear, clear, binding_error, local_errors, ScopeCheck::either);
+                Iff::refl
+            },
+            _ => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+        }
+    }
+
+    priv theorem spelled(xs: List<Label>): label_faults(xs) = [] ↔ xs.any(label_error) = false {
+        match xs {
+            [] => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+            [k, ..ks] with (ih) => {
+                have eq: label_faults(xs) = report(label_error(k), InvalidLabel(k)) ++ label_faults(ks) := Refl();
+                rw(eq, append, clear, ih, List::any, ScopeCheck::either);
+                Iff::refl
+            },
+        }
+    }
+
+    priv theorem item(x: ModuleItem): item_faults(x) = [] ↔ item_errors(x) = false {
+        rw(item_faults, append, clear, append, spelled, bindings, item_errors, ScopeCheck::either, ScopeCheck::either);
+        Iff::refl
+    }
+
+    priv theorem items(xs: ModuleItemList): list_faults(xs) = [] ↔ list_errors(xs) = false {
+        match xs {
+            OneItem(x) => item(x),
+            MoreItems(prior, y) with (ih) => {
+                rw(list_faults, append, ih, item, list_errors, ScopeCheck::either(list_errors(prior), item_errors(y)));
+                Iff::refl
+            },
+        }
+    }
+
+    theorem reported_errors(t: Program): faults(t) = [] ↔ name_errors(t) = false {
+        match t {
+            EmptyModule => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+            Nonempty(Items(xs)) => {
+                rw(faults, append, append, clear, clear, append, clear, append, clear, items,
+                    name_errors, ScopeCheck::either, ScopeCheck::Body::any, ScopeCheck::either,
+                    ScopeCheck::either, ScopeCheck::either);
+                Iff::refl
+            },
+        }
+    }
+}

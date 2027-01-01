@@ -20,6 +20,8 @@ import asi_schema
 import asi_model
 import conflict_schema
 import conflict_model
+import module_error_schema
+import module_error_model
 import syntax_forms
 import early_schema
 import iterator_schema
@@ -128,26 +130,17 @@ def scope_tests(groups):
     return {g.site.name: [asdict(t) for t in g.tests] for g in groups}
 
 
-def scope_references(source, locations, groups):
-    """Locate each call independently in the source line.
-
-    Require a one-to-one match with the reference in the parsed test.
-    Early errors live in lists, outside the algorithm step inventory.
-    """
+def error_references(source, locations, expressions):
+    """Locate calls outside the algorithm step inventory. Each occurrence
+    in the source must match a reference in its own parsed condition."""
     from call_sites import calls
 
     lines = source.splitlines()
-    for group in groups:
-        key = group.site.name
-        row = locations[key]
-        tests = {t.name: t for t in group.tests}
+    for key, row in locations.items():
         for lo, hi, label in row["items"]:
             if not label:
                 continue
-            test = tests[label]
-            expected = [r.phrase().removeprefix("the ") for r in (test.left, test.right) if r]
-            if test.exception in ("strict", "sloppy"):
-                expected.append("IsStrict(this production)")
+            expected = expressions[key, label]
             seen = []
             for line in range(lo, hi + 1):
                 text = lines[line - 1]
@@ -158,6 +151,43 @@ def scope_references(source, locations, groups):
                                  "columns": [1 + site.start, 1 + site.end]}
             if expected != seen:
                 raise ValueError(f"wrong calls for {key}.{label}: {seen}")
+
+
+def scope_references(source, locations, groups):
+    expressions = {}
+    for group in groups:
+        for test in group.tests:
+            expected = [r.phrase().removeprefix("the ") for r in (test.left, test.right) if r]
+            if test.exception in ("strict", "sloppy"):
+                expected.append("IsStrict(this production)")
+            expressions[group.site.name, test.name] = expected
+    return error_references(source, locations, expressions)
+
+
+def module_tests(tests):
+    return {t.name: {"positive": t.positive, "words": list(t.words)} for t in tests}
+
+
+def module_references(source, locations, tests):
+    labels = {key: group for group, (_, _, keys) in module_error_schema.GROUPS.items() for key in keys if key}
+    return error_references(source, locations, {(labels[t.name], t.name): list(t.calls) for t in tests})
+
+
+def module_calls(owner, snapshot, locations, interfaces, offsets):
+    refs = []
+    for site, ref in module_references(snapshot, locations, owner.module_errors):
+        row = locations[ref["group"]]
+        context = {"_n_": "IdentifierName"} if ref["test"] == "reserved_reference" else {}
+        data = check_site(owner, site, context, interfaces)
+        decl = interfaces[site.name]
+        inputs = ("String",) if site.name == "IsStringWellFormedUnicode" else ()
+        result = {"IsStringWellFormedUnicode": "Boolean", "SV": "String", "StringValue": "String",
+                  "WithClauseToAttributes": "List<ImportAttribute>", "ReferencedBindings": "List<Node>"}
+        if (data["result"] != result.get(site.name, "List<String>") or decl.inputs != inputs
+                or decl.required != len(inputs) or any(a["refine"] for a in arguments(data))):
+            raise ValueError(f"wrong module early error contract for {site.name}")
+        refs.append({**data, **ref, "upstream": ref["line"] + offsets[row["clause"]]})
+    return refs
 
 
 def scope_calls(owner, snapshot, locations, interfaces, offsets):
@@ -348,6 +378,13 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
              "calls": scope_calls(owner, snapshot, local, interfaces, offsets),
              "definitions": {n: coordinates(conflict_model.OUTPUT, block, generated)
                              for n, block in conflict_model.definitions(tests).items()}}
+    tests, local = module_error_schema.source(snapshot)
+    if owner.module_errors != tests:
+        raise ValueError("changed module early errors")
+    modules = {"origins": interface_index["module_errors"], "local": local, "predicates": module_tests(tests),
+               "calls": module_calls(owner, snapshot, local, interfaces, offsets),
+               "definitions": {n: coordinates(module_error_model.OUTPUT, block, generated)
+                               for n, block in module_error_model.definitions(tests).items()}}
     entries, local = early_schema.source(snapshot)
     early = {"origins": interface_index["early_errors"], "local": local, "predicates": parameter_errors(entries),
              "generated": [coordinates(early_model.OUTPUT, early_model.decisions(entries), generated)]}
@@ -367,7 +404,7 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
             "module_requests": request_records(snapshot, updated, interface_index["tables"], generated),
             **grammars, "digits": digits, "identifier_characters": characters,
             "identifier_restrictions": restrictions, "lexical_errors": lexical, "scope_errors": scope,
-            "strictness": strictness, "semicolons": semicolons, "early_errors": early,
+            "module_errors": modules, "strictness": strictness, "semicolons": semicolons, "early_errors": early,
             "interfaces": {k: asdict(v) for k, v in sorted(interfaces.items())}, "rules": rules}
 
 
@@ -416,18 +453,23 @@ def verify_upstream(index, source):
         _, upstream, info = digit_schema.source(source)
         if (index["digits"]["origins"] != upstream or index["digits"]["formulas"] != digit_formulas(info)):
             raise ValueError("wrong digit or escape value origins")
-    if "scope_errors" in index:
-        tests, origins = conflict_schema.source(source)
-        info = index["scope_errors"]
-        if info["origins"] != origins or info["predicates"] != scope_tests(tests):
-            raise ValueError("wrong scope early error locations or predicates")
-        expected = scope_references(source, origins, tests)
+    for key, schema, predicates, references in (
+        ("scope", conflict_schema, scope_tests, scope_references),
+        ("module", module_error_schema, module_tests, module_references),
+    ):
+        if key + "_errors" not in index:
+            continue
+        tests, origins = schema.source(source)
+        info = index[key + "_errors"]
+        if info["origins"] != origins or info["predicates"] != predicates(tests):
+            raise ValueError(f"wrong {key} early error locations or predicates")
+        expected = references(source, origins, tests)
         for (site, ref), call in zip(expected, info["calls"], strict=True):
             ref["upstream"] = ref.pop("line")
             if (any(call[k] != v for k, v in ref.items()) or call["name"] != site.name
                     or call.get("receiver", {}).get("text", "") != site.base
                     or [a["text"] for a in call["arguments"]] != list(site.args)):
-                raise ValueError("wrong upstream scope early error call")
+                raise ValueError(f"wrong upstream {key} early error call")
     if "early_errors" in index:
         rules, upstream = early_schema.source(source)
         if (index["early_errors"]["origins"] != upstream
@@ -535,10 +577,11 @@ def uses(index, name):
         if name == call["name"]:
             first = index["lexical_errors"]["local"][key]["test"][0]
             result.append(f"  LexicalEarlyErrors.{key}  {index['source']}:{first}  {call['text']}")
-    for call in index.get("scope_errors", {}).get("calls", ()):
-        if name == call["name"]:
-            where = f"{index['source']}:{call['line']}:{call['columns'][0]}"
-            result.append(f"  ScopeEarlyErrors.{call['group']}.{call['test']}  {where}  {call['text']}")
+    for key, prefix in (("scope_errors", "Scope"), ("module_errors", "Module")):
+        for call in index.get(key, {}).get("calls", ()):
+            if name == call["name"]:
+                where = f"{index['source']}:{call['line']}:{call['columns'][0]}"
+                result.append(f"  {prefix}EarlyErrors.{call['group']}.{call['test']}  {where}  {call['text']}")
     for row in index.get("strictness", {}).get("rows", ()):
         if row["method"] == name and "delegate" in row:
             result.append(f"  {row['target']}  {index['source']}:{row['line']}  "

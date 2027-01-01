@@ -193,6 +193,23 @@ def scope_rows(index):
         yield f"| [{name}]({url}) | {', '.join(checked)} | {code} | {len(row['items']) - len(checked)} |"
 
 
+def module_rows(index):
+    data = index["module_errors"]
+    yield "## Module names and attribute keys"
+    yield ""
+    yield "These checks share the module syntax and the declaration checks above."
+    yield "Six control-flow, context and private-name conditions on ModuleBody remain outside this selection."
+    yield ""
+    yield "| Production | Condition | Heather check |"
+    yield "|---|---|---|"
+    for name, row in data["origins"].items():
+        url = source_link(index, *row["lines"])
+        for lo, hi, key in row["items"]:
+            if key:
+                code, = definitions({"generated": [data["definitions"][key]]})
+                yield f"| [{name}]({url}) | [{key.replace('_', ' ')}]({source_link(index, lo, hi)}) | {code} |"
+
+
 def early_rows(index):
     data = index["early_errors"]
     yield "## Parameter early errors"
@@ -396,6 +413,8 @@ def render(index):
         *early_rows(index),
         "",
         *scope_rows(index),
+        "",
+        *module_rows(index),
         "",
         "## Finding a rule",
         "",

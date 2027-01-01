@@ -21,8 +21,12 @@ PREFIX = {g.ATTR: "attributes", g.REQ: "requests", g.IMP: "imports", g.EXP: "exp
           g.BINDINGS: "exported_bindings", g.NAMES: "exported_names", g.REFS: "referenced"}
 
 
+def suffix(node):
+    return "" if node == "Module" else "_" + re.sub(r"(?<!^)(?=[A-Z])", "_", node).lower()
+
+
 def function(op, node):
-    return PREFIX[op] if node == "Module" else PREFIX[op] + "_" + re.sub(r"(?<!^)(?=[A-Z])", "_", node).lower()
+    return PREFIX[op] + suffix(node)
 
 
 def definition(name, params, result, body):

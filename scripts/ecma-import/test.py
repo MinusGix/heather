@@ -177,6 +177,8 @@ import conflict_probes
 import lexical_model
 import conflict_schema
 import conflict_model
+import module_error_schema
+import module_error_model
 import syntax_forms
 import lexical_schema
 import unicode_id
@@ -633,7 +635,7 @@ class Import(unittest.TestCase):
                                         constant_model.RULES, constant_model.OUTPUT, lexical_model.OUTPUT,
                                         instantiation_model.RULES, instantiation_model.OUTPUT,
                                         prop_model.RULES, prop_model.OUTPUT,
-                                        entry_model.RULES, entry_model.OUTPUT,
+                                        entry_model.RULES, entry_model.OUTPUT, module_error_model.OUTPUT,
                                         part_model.RULES, part_model.OUTPUT,
                                         scope_model.RULES, scope_model.OUTPUT, conflict_model.OUTPUT, syntax_forms.OUTPUT,
                                         identifier_model.RULES, identifier_model.OUTPUT, digit_model.OUTPUT,
@@ -1569,6 +1571,108 @@ class SourceMap(unittest.TestCase):
                         (replace(a, rhs=a.rhs + " Initializer"), tag, fields), (a, tag, {"x": "IdentifierName"})):
             with patch.object(bound_model, "constructors", return_value=[original[0], changed]), self.assertRaises(ValueError):
                 m.projection("ImportSpecifier")
+
+    def test_module_early_error_productions_and_ranges(self):
+        tests, local = module_error_schema.source(SNAPSHOT)
+        owner, = (r for r in self.rules if r.module_errors)
+        data = self.index["module_errors"]
+        self.assertEqual(owner.module_errors, tests)
+        self.assertEqual(data["local"], local)
+        self.assertEqual(data["origins"], json.loads(self.declarations)["module_errors"])
+        self.assertEqual((len(local), len(tests)), (5, 7))
+        self.assertEqual([key for _, _, key in local["ModuleBody"]["items"]],
+                         [None, None, "duplicate_exports", "missing_binding"] + [None] * 6)
+        show = explain("ModuleEarlyErrors", self.rules, CORRECTIONS, self.generated)
+        self.assertIn("module_errors.hthr:", show)
+        self.assertIn("referenced_named_exports(t).any(reserved_ref)", show)
+        self.assertIn("RenameExport(x, y) => [x] ++ [y]", show)
+        self.assertIn("RenameImport(x, _) => [x]", show)
+        blocks = module_error_model.definitions(tests)
+        self.assertEqual(len(blocks), 21)
+        self.assertEqual(module_error_model.comparison(owner).count("theorem compare_"), len(blocks))
+        code = self.generated[module_error_model.OUTPUT].splitlines()
+        page = catalogue.render(self.index)
+        for key, block in blocks.items():
+            pos = data["definitions"][key]
+            self.assertEqual(pos["file"], module_error_model.OUTPUT.name)
+            self.assertEqual(code[pos["start"]-1:pos["end"]-1], block.splitlines())
+        for group, row in data["origins"].items():
+            for (a, b, test), (lo, hi, key) in zip(local[group]["items"], row["items"], strict=True):
+                self.assertEqual((b - a, test), (hi - lo, key))
+                self.assertEqual(lo - a, row["lines"][0] - local[group]["lines"][0])
+                if key:
+                    self.assertIn(f"spec.html#L{lo}-L{hi}", page)
+
+    def test_module_early_error_calls_include_nested_and_repeated_receivers(self):
+        owner, = (r for r in self.rules if r.module_errors)
+        data = self.index["module_errors"]
+        calls = data["calls"]
+        self.assertEqual(len(calls), 12)
+        offsets = {row["clause"]: 0 for row in data["local"].values()}
+        lines = SNAPSHOT.splitlines()
+        for c in calls:
+            a, b = c["columns"]
+            self.assertEqual(lines[c["line"] - 1][a-1:b-1], c["text"])
+            if c["name"] == "StringValue":
+                self.assertEqual(c["receiver"]["inferred"], "IdentifierName")
+                self.assertEqual(c["receiver"]["text"], "_n_")
+            if c["name"] == "IsStringWellFormedUnicode":
+                self.assertEqual(c["arguments"][0]["text"], "SV of |StringLiteral|")
+        for op in {c["name"] for c in calls}:
+            count = 2 if op in ("StringValue", "ReferencedBindings") else 1
+            self.assertEqual(source_map.uses(self.index, op).count("ModuleEarlyErrors."), count)
+            wrong = replace(self.interfaces[op], result="Value")
+            with self.assertRaisesRegex(ValueError, "module early error contract"):
+                source_map.module_calls(owner, SNAPSHOT, data["local"], {**self.interfaces, op: wrong}, offsets)
+        refs = [dict(c, upstream=c["line"]) for c in calls]
+        index = {"rules": [], "module_errors": dict(data, origins=data["local"], calls=refs)}
+        source_map.verify_upstream(json.loads(json.dumps(index)), SNAPSHOT)
+        for key, bad in (("test", "duplicate_keys"), ("columns", [1, 2]), ("receiver", {"text": "|Module|"})):
+            changed = json.loads(json.dumps(index))
+            changed["module_errors"]["calls"][0][key] = bad
+            with self.assertRaisesRegex(ValueError, "module early error call"):
+                source_map.verify_upstream(changed, SNAPSHOT)
+
+    def test_module_early_errors_drive_the_emitted_tests(self):
+        s, m = module_error_schema, module_error_model
+        tests, _ = s.source(SNAPSHOT)
+        original = m.definitions(tests)
+        for clause, old, new, key, output in (
+            (s.MODULE, "ExportedNames of |ModuleItemList| contains", "ExportedNames of |ModuleItemList| does not contain",
+             "duplicate_exports", "! Early::duplicates"),
+            (s.MODULE, "does not also occur", "also occurs", "missing_binding", "λ k =>\n            Lexical::includes"),
+            (s.MODULE, "|StringLiteral|) is *false*", "|StringLiteral|) is *true*", "ill_formed", "    UTF16::well("),
+            (s.IMPORTS, "contains any duplicate", "does not contain any duplicate", "duplicate_imports", "! Early::duplicates"),
+            (s.EXPORTS, '*"static"*', '*"changed"*', "extra_words", '"changed"'),
+        ):
+            section = clauses(SNAPSHOT)[clause]
+            self.assertEqual(section.count(old), 1)
+            changed = SNAPSHOT.replace(section, section.replace(old, new))
+            code = m.definitions(s.source(changed)[0])
+            self.assertEqual([k for k in code if code[k] != original[k]], [key])
+            self.assertIn(output, code[key])
+
+    def test_module_early_errors_refuse_partial_lists_and_crossed_children(self):
+        s = module_error_schema
+        for clause, before, after in (
+            (s.MODULE, "ModuleBody : ModuleItemList", "ModuleBody : ModuleItem"),
+            (s.MODULE, "SV of |StringLiteral|", "SV of |ModuleSpecifier|"),
+            (s.MODULE, "the ExportedBindings of", "the ExportedNames of"),
+            (s.MODULE, "Contains |NewTarget|.", "Contains |NewTarget|.</li><li>Another rule."),
+            (s.IMPORTS, "ModuleItem : ImportDeclaration", "ModuleItem : ExportDeclaration"),
+            (s.IMPORTS, "WithEntries `,`?", "WithEntries `,`"),
+            (s.IMPORTS, "_b_.[[Key]]", "_a_.[[Key]]"),
+            (s.IMPORTS, "_a_.[[Key]]", "_a_.[[Value]]"),
+            (s.EXPORTS, "`export` NamedExports `;`", "`export` ExportFromClause FromClause `;`"),
+            (s.EXPORTS, "|StringLiteral|s", "|IdentifierName|s"),
+            (s.EXPORTS, "StringValue of _n_", "StringValue of _m_"),
+            (s.EXPORTS, '*"let"*', '*"static"*'),
+        ):
+            section = clauses(SNAPSHOT)[clause]
+            self.assertIn(before, section)
+            changed = SNAPSHOT.replace(section, section.replace(before, after, 1))
+            with self.subTest(change=before), self.assertRaises(ValueError):
+                s.source(changed)
 
     def test_instantiation_receivers_parameters_and_chains(self):
         g = instantiation_grammar
@@ -15487,6 +15591,27 @@ class Check(unittest.TestCase):
             with self.subTest(change=old):
                 self.reject_mutation(entry_model.OUTPUT, old, wrong, law + ".hthr")
         result = self.check("module_marker.hthr")
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_module_name_checks_require_the_selected_rule_and_position(self):
+        for old, wrong, law in (
+            ("Early::duplicates(exported_names_module_item_list(t))",
+             "Early::duplicates(exported_bindings_module_item_list(t))", "module_name_check"),
+            ("Lexical::includes(b.variable.names, k)", "Lexical::includes(b.lexical.names, k)", "module_name_check"),
+            ("! UTF16::well(s.value)", "UTF16::well(s.value)", "module_reference_checks"),
+            ("Names::import_decl(binding(t))", "Names::import_decl(binding(t)) ++ Names::import_decl(binding(t))",
+             "module_item_checks"),
+            (".map(key_of)", ".map(λ a => a.value)", "module_item_checks"),
+            ("RenameExport(x, y) => [x] ++ [y]", "RenameExport(_, y) => [y]", "module_reference_checks"),
+            ("RenameExport(x, y) => [x] ++ [y]", "RenameExport(x, _) => [x]", "module_reference_checks"),
+            ("RenameImport(x, _) => [x]", "RenameImport(_, _) => []", "module_error_examples"),
+            ('"implements",', '"arguments",', "module_reference_words"),
+            ("ExportString(_) => true", "ExportString(_) => false", "module_reference_checks"),
+            ("IdentifierUse::reserved(cs) || extra_words(cs)", "extra_words(cs)", "module_reference_words"),
+        ):
+            with self.subTest(change=wrong):
+                self.reject_mutation(module_error_model.OUTPUT, old, wrong, law + ".hthr")
+        result = self.check("module_error_examples.hthr")
         self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_date_hint_proofs_replay_in_the_reference_kernel(self):

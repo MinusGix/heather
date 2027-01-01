@@ -51,6 +51,7 @@ import strict_model
 import asi_model
 import early_model
 import conflict_model
+import module_error_model
 import syntax_forms
 import asi_schema
 import enumeration_emit
@@ -951,6 +952,10 @@ def generate(algorithms, corrections=CORRECTIONS):
         mode, = modes
         generated[conflict_model.OUTPUT] = (notice + "import self::conflict_inputs;\n\n"
                                             + conflict_model.functions(mode.conflicts) + "\n")
+        generated[module_error_model.OUTPUT] = (notice + "import self::module_text_scope;\n"
+                                                "import self::module_attributes;\nimport self::identifier_restrictions;\n"
+                                                "import self::lexical_inputs;\n\n"
+                                                + module_error_model.functions(mode.module_errors) + "\n")
         generated[early_model.OUTPUT] = (notice + "import self::early_inputs;\n\n"
                                          + early_model.decisions(mode.early) + "\n")
         generated[asi_model.OUTPUT] = (notice + "import self::semicolon_inputs;\n\n"
@@ -995,7 +1000,7 @@ def explain(name, algorithms, corrections, generated):
                    for k, (_, fields) in module_schema.TABLES.items()]
         return "\n".join(sources) + f"\n\n{MODULE_REQUESTS.name}:{line}\n{body}"
     if name in ("IdentifierRestrictions", "IdentifierCharacters", "DigitValues", "ParameterEarlyErrors",
-                "AutomaticSemicolonInsertion", "LexicalEarlyErrors", "ScopeEarlyErrors"):
+                "AutomaticSemicolonInsertion", "LexicalEarlyErrors", "ScopeEarlyErrors", "ModuleEarlyErrors"):
         if name == "LexicalEarlyErrors":
             body = lexical_model.functions(lexical_model.shared(algorithms))
             path = lexical_model.OUTPUT
@@ -1018,6 +1023,10 @@ def explain(name, algorithms, corrections, generated):
                 body = conflict_model.functions(strict.conflicts)
                 path = conflict_model.OUTPUT
                 label = "Scope early errors on declared names and bindings"
+            elif name == "ModuleEarlyErrors":
+                body = module_error_model.functions(strict.module_errors)
+                path = module_error_model.OUTPUT
+                label = "Module early errors on names, bindings and attribute keys"
             elif name == "ParameterEarlyErrors":
                 body = early_model.decisions(strict.early)
                 path = early_model.OUTPUT

@@ -32,6 +32,7 @@ error checks and a runtime that connects all the operations.
 | Follow one rule from ECMA-262 into Heather | [Show `??`](#try-it), then [find its calls](#which-rule-made-this-call) |
 | Prove a rewrite that preserves getter effects and exceptions | [Simplifier](#a-simplifier-that-returns-its-proof) and [proofs for arbitrary operands](#proving-a-law-once) |
 | Inspect a disputed step and test a correction | [Edit a rule](#correcting-a-rule-without-forking-the-model), [loose equality](javascript-loose.md) and [edition review](#reviewing-another-edition) |
+| Check module names before linking | [Early errors and diagnostics](#which-module-name-errors-can-heather-catch) |
 | Trace imports and re-exports through a module graph | [From syntax to requests](#which-requests-does-a-module-make) and [the two-path example](#when-do-two-paths-export-the-same-namespace) |
 | Follow state through several rules | [Live exports](#why-does-a-writable-export-reject-assignment), [disposal](javascript-disposal.md) and [generators](javascript-iterators.md) |
 | Compare a prediction with a real engine | [Module keys and assignments](#can-a-namespace-receive-a-write), [observable effects](#testing-observations-against-an-engine) and [web APIs](javascript-web.md) |
@@ -1908,13 +1909,76 @@ uses a namespace re-export followed by a default export. The lists
 reverse for distinct names. `same_labels` proves they are always
 permutations, so the duplicate test is unaffected.
 
-These proofs use the declaration and reference conditions as hypotheses.
-They do not establish every early error or create the runtime cells.
+The [name checker](#which-module-name-errors-can-heather-catch) discharges
+the declaration and reference hypotheses on successful parses.
 
 ```sh
 scripts/ecma-import/translate.py --show 'ExportSpecifier[1,0].ExportedBindings'
 scripts/ecma-import/translate.py --show 'ExportSpecifier[1,0].ReferencedBindings'
 scripts/capped target/release/heather check examples/javascript/module_marker.hthr
+```
+
+### Which module name errors can Heather catch?
+
+```js
+export { x as "public name" }
+import x from "p"
+```
+
+This passes the name checks. The later import supplies `x`. Moving the
+quotes to the first position, `export { "x" as y }`, causes a syntax
+error even when `x` exists. Add `from "p"` and the quoted name is legal
+again. Linking can still fail if `p` does not supply the requested name.
+
+The [importer](../../scripts/ecma-import/module_error_schema.py)
+reads seven list items alongside the two existing declaration checks.
+[Generated predicates](../../examples/javascript/module_errors.hthr)
+keep the tests separate. The same file visits every `ModuleExportName`
+in the module grammar, including imports, namespace exports and both
+positions in a rename.
+
+| Where | What can fail |
+|---|---|
+| Whole body | A lexical name repeats or overlaps a variable name. An external name repeats. A required local binding is absent. |
+| One import | Two bindings introduce the same name. |
+| One `with` clause | Two keys decode to the same string, even if the values are identical. |
+| Any `ModuleExportName` | A string literal contains an unpaired surrogate. Identifier characters are checked by the existing identifier grammar. |
+| Local `export { … }` | A reference is a string literal, a reserved word or one of eight additional strict words. |
+
+The [identifier proof](../../examples/javascript/module_reference_words.hthr)
+compares the export rule with parsing a reference in module code. The strict
+identifier list also includes `yield`, already a reserved word. The two
+answers coincide even for escapes. For instance `a\u{77}ait` decodes to
+`await`. It can name an export in another module. It cannot reference a
+local binding here.
+
+[`name_errors`](../../examples/javascript/module_name_check.hthr) is a
+Boolean check on a typed `Program`. [`faults`](../../examples/javascript/module_diagnostics.hthr)
+collects the failed checks, retaining the offending labels, import
+declarations, attribute clauses or named export lists. `reported_errors`
+proves that an empty list agrees with the Boolean check. Order and
+grouping of diagnostics are choices in this model.
+
+[`checking(parse, tag)`](../../examples/javascript/module_checked_parse.hthr)
+wraps a parser. It propagates existing errors unchanged. `checked_record`
+proves that it yields exactly the original successful `ParseModule`
+records whose bodies pass the checks. `checked_entries` obtains unique
+external names, import bindings and requests, all dependency edges, and
+the characterization of remaining local exports. `checked_loading` only
+needs the host to fulfill the requests in the returned record.
+`checked_cells` still requires the runtime environment to supply its
+declaration cells.
+
+The checker takes a projected syntax tree. Its inputs include already
+decoded string values and preprocessed declarations. Six further
+`ModuleBody` conditions concern `super`, `new.target`, duplicate labels,
+break and continue targets, and private identifiers. Other grammar and
+early error checks, loading and linking remain separate.
+
+```sh
+scripts/ecma-import/translate.py --show ModuleEarlyErrors
+scripts/ecma-import/translate.py --uses ReferencedBindings
+scripts/capped target/release/heather check examples/javascript/module_error_examples.hthr
 ```
 
 ### When do two paths export the same namespace?
@@ -2774,7 +2838,7 @@ same dependency. Changing the test for a non-configurable proxy key
 breaks the comparison at `classify`.
 
 Comparing the selected clauses caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Of 463 shared clauses, 330 changed. Several variables were renamed,
+Of 465 shared clauses, 330 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. In `CreateListFromArrayLike`,
 `~all~` became `~any~`. The heading determines the accepted spelling
 in the body. The comparison checks the default and the mode that
@@ -2942,7 +3006,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 213 of the 462 clauses present in both editions. The two Map
+changed 213 of the 464 clauses present in both editions. The two Map
 insertion methods, `IteratorCloseAll` and `IsGrowableSharedArrayBuffer`
 have no earlier body. The review tool reports their
 absence only for this exact digest. The following changes deserve particular care.
@@ -3794,6 +3858,10 @@ The importer checks 25 lexical and nine variable name queries, 19
 `--show ScopeEarlyErrors` for the generated predicates. The source
 map records the type of the enclosing production and the exact columns
 of each call.
+The [module name checks](../../examples/javascript/README.md#module-names-and-attribute-keys)
+add 12 calls outside the numbered steps, including `SV` nested inside
+`IsStringWellFormedUnicode` and both reads of `StringValue` in the last
+rule. `--uses ReferencedBindings` locates both local reference tests.
 The binding grammar adds 47 explicit calls to `BoundNames` and one to
 `StringValue`. The 49 implicit chain calls have no source step.
 `--uses IsConstantDeclaration` shows the call on `LetOrConst` and ten
@@ -4032,9 +4100,9 @@ Translate `FunctionDeclarationInstantiation`, including
 its split environments and the arguments object. Connect the
 outer `[[Call]]` to the saved context. The [generator compiler](javascript-iterators.md#compiling-a-yielding-finally)
 connects the translated `try` rule to a yielding cleanup. Translate the
-child statements and implement catch binding and restoration. Translate
-the remaining [module name checks](#which-names-need-a-binding) and
-derive `DirectCells` from `InitializeEnvironment`. Connect the
+child statements and implement catch binding and restoration. Connect
+the [module name checks](#which-module-name-errors-can-heather-catch)
+to parsing and derive `DirectCells` from `InitializeEnvironment`. Connect the
 [cleanup example](javascript-disposal.md#what-does-the-importer-see-after-cleanup)
 to dependency evaluation, the computation of `[[HasTLA]]` and reads
 through namespace objects. Extend `PerformPromiseThen` through reaction registration and enqueueing.

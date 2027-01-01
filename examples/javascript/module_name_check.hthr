@@ -1,0 +1,64 @@
+// The selected ModuleBody, ModuleExportName, ModuleItem, WithClause
+// and ExportDeclaration rules. Context, control flow and private names
+// are separate obligations of a parser.
+import self::module_item_checks;
+import self::module_explained;
+import self::module_text_partition;
+
+namespace ModuleText {
+    theorem present(b: Scope::Both, k: JSString):
+        (! (Lexical::includes(b.variable.names, k) || Lexical::includes(b.lexical.names, k))) = false ↔ k ∈ available(b)
+    {
+        have yes: ∀ x, y: Bool, (! (x || y)) = false ↔ y = true ∨ x = true := by ground;
+        rw(yes, Lexical::membership, Lexical::membership, available, mem_append_iff);
+        Iff::refl
+    }
+
+    theorem supplied(xs: ModuleItemList): missing_binding(xs) = false ↔ AllBound(Nonempty(Items(xs))) {
+        let b := Scope::fold(scope_list(xs));
+        rw(missing_binding, List::any_false_iff);
+        ⟨λ h k m => present(b, k).mp(h(k, m)), λ h k m => present(b, k).mpr(h(k, m))⟩
+    }
+
+    fn name_errors(t: Program) → Bool {
+        match t {
+            EmptyModule => false,
+            Nonempty(Items(xs)) =>
+                ScopeCheck::module_body(scope_list(xs)).any()
+                    || (duplicate_exports(xs) || (missing_binding(xs) || list_errors(xs))),
+        }
+    }
+
+    fn ValidNames(t: Program) → Sort {
+        ScopeCheck::Clean(region(t)) ∧ NoDup(labels(t)) ∧ AllBound(t) ∧ Each(t, ValidItem)
+    }
+
+    theorem validate(t: Program): name_errors(t) = false ↔ ValidNames(t) {
+        match t {
+            EmptyModule => ⟨λ _ => ⟨⟨Triv, λ _ no => false_elim(no)⟩, Triv, λ _ no => false_elim(no), Triv⟩,
+                λ _ => Refl()⟩,
+            Nonempty(Items(xs)) => {
+                have unique: duplicate_exports(xs) = false ↔ NoDup(labels(t)) :=
+                    Lexical::unique(exported_names_module_item_list(xs));
+                rw(name_errors, ScopeCheck::either, ScopeCheck::modules, ScopeCheck::either, unique,
+                    ScopeCheck::either, supplied, list_check);
+                ⟨λ ⟨a, b, c, d, _⟩ => ⟨a, b, c, d⟩,
+                    λ ⟨a, b, c, d⟩ => ⟨a, b, c, d, redundant(xs, a.left)⟩⟩
+            },
+        }
+    }
+
+    // The two global export tests have a meaning in the record:
+    // unique explicit names and a source for every local entry.
+    theorem record_conditions(t: Program):
+        name_errors(t) = false
+            ↔ ScopeCheck::Clean(region(t))
+                ∧ NoDup(explicit(t))
+                ∧ Module::Explained(imports(t), exports(t), cells(region(t)))
+                ∧ Each(t, ValidItem)
+    {
+        rw(validate, ValidNames, unique_iff);
+        ⟨λ ⟨a, b, c, d⟩ => ⟨a, b, explained_iff(t, valid_references(t, d)).mp(c), d⟩,
+            λ ⟨a, b, c, d⟩ => ⟨a, b, explained_iff(t, valid_references(t, d)).mpr(c), d⟩⟩
+    }
+}
