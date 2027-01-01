@@ -1,0 +1,66 @@
+# Which bytes belong to this C function?
+
+Start with the [queue initializer](../record/README.md#check-libuvs-queue-initializer)
+or [two ordinary files](../record/README.md#check-the-compiled-files).
+In `proof/objects.hthr` (or `objects.hthr` for the second command),
+search under `C::Object::Lift::Object0`. The input named `object`
+is the entire object, including bytes outside the section.
+
+| Step | ELF64 | Ordinary x86-64 COFF |
+|---|---|---|
+| Read the directory | [Parse the header and all section rows](elf.hthr). Check the section bounds and string-table index. | [Read the header and all section rows](coff.hthr). Check the section number, file bounds and string-table length. |
+| Select code | [Prove the executable section, symbol table and both string tables](position.hthr). The grouped proof here requires no relocations targeting that section. | Check the eight-byte `.text` name and the [four flag bits](bit.hthr) for code, COMDAT, extended relocation count and execute permission. Check the relocation bounds. |
+| Identify the function | Parse all symbol entries. Check *every* offset where the name and its terminating zero match, even inside another string. Require exactly one matching function, with the requested binding, start and exact size. | [Walk the primary symbols](../object/inside.hthr), skipping auxiliary rows. Check the function type, storage class, start and a **bounded interval**. The next symbol or section end is only an upper bound. |
+
+Both use [the same certificate](../object/lift.hthr). Check for interfering relocations, the selected bytes and their [decoding](../decode/README.md). A [call](../record/bridge.hthr) additionally requires the declared binding and zero skip at entry.
+
+[Python](../directory_proof.py) proposes byte groups for the existing
+readers. `index` still concludes `Tables::read(abi, object, tables.index)
+= Some(tables)`. `named` reads the section label at its recorded offset.
+`position` checks the symbol. `untouched` checks relocations.
+`contents` ties the instruction bytes to the object. `checked` joins
+those facts with the actual instruction list. Look in `replay.roots`
+and `slots.tsv` for what the second kernel checked.
+
+## Keep the checks small
+
+One [column proof](word.hthr) establishes little-endian reading for
+any list of digits less than 256. [Rows](row.hthr) add the width
+check for each column. A [block](rows.hthr) also requires the exact
+row count and equality of the file suffix to the concatenated rows
+and the remaining bytes. An out-of-range digit cannot stand for its
+truncated byte. A missing section cannot disappear by moving the
+start of the next block.
+
+The [bit lemmas](bit.hthr) drop one low byte at a time or inspect a
+bit within that byte. A quotient and remainder for a small digit
+can be checked by multiplication, addition and bounds. This avoids
+normalizing large constants in the reference kernel. The
+[mask regression](masks.hthr) compares the new section predicate
+for **all flags** and the label with the earlier hexadecimal constants
+in the arena kernel.
+
+The grouped ELF proof covers ordinary 64-byte section headers in
+relocatable files with no program headers or patches to the text section.
+The COFF proof handles ordinary `.text`. The existing direct reader
+handles other supported layouts, including packaged functions separately.
+`directory_read` identifies the grouped method. It says nothing about
+the correctness of the proposed instruction effects. Those get their
+own [schedule and execution checks](../record/README.md#what-the-caller-gets).
+
+## Leave the code intact
+
+With `--controls` the [metadata test](../directory_checks.py) flips
+one bit at a time in a copy of the object, outside the checked instructions.
+It demands a rejection at each intended theorem. A timeout or import
+error fails the experiment.
+
+| Changed fact | Four Linux objects | Six Windows objects |
+|---|---:|---:|
+| Machine, execute permission, symbol binding | 12 | 18 |
+| Code, COMDAT and extended relocation count flags | – | 18 |
+| Total for the queue experiment | 12 | 36 |
+
+The tests use the direct readers against the changed files. They
+would catch an omitted check even if the generator normally declines
+to propose a proof for the altered object.

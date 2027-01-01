@@ -2,7 +2,11 @@
 
 from dataclasses import dataclass, replace
 
+from functools import cached_property
+
 from check import literal
+import directory_checks
+import directory_proof
 from field_checks import refuses
 from k1 import require
 import lift_code
@@ -31,6 +35,7 @@ def imports(samples):
     extra = record_vector.IMPORTS if any(s.vector for s in samples) else ""
     if any(s.readers for s in samples):
         extra += "import examples::c::decode::sse;\n"
+    extra += "".join(dict.fromkeys(s.directory.imports for s in samples if s.directory))
     return lift_code.imports([s.row for s in samples]) + "\n" + IMPORTS + extra
 
 
@@ -61,6 +66,10 @@ class Sample:
     def readers(self):
         return record_x86.has_readers(self.row)
 
+    @cached_property
+    def directory(self):
+        return directory_proof.for_object(self.row, self.data)
+
     @property
     def roots(self):
         records = PREFIX + self.model.upper() + "::" + self.label + "::"
@@ -68,6 +77,10 @@ class Sample:
         checked = [records + "agrees", records + "fits", *(f"C::Object::Effect::{self.label}::{p}" for p in paths)]
         if self.readers:
             checked.extend("C::Object::" + self.original + "::" + name for name in ["assembled", "decoded"])
+            if self.directory:
+                checked.append("C::Object::" + self.original + "::checked")
+        if self.directory:
+            checked.extend("C::Object::Lift::" + self.label + "::" + name for name in ["index", "named"])
         return checked
 
     @property
@@ -84,7 +97,7 @@ class Sample:
     def extraction(self):
         instructions = record_x86.instructions(self.row, self.ops)
         instructions[self.row["lines"][-1]["offset"]] = "Asm::ret"
-        return lift_code.unit(self.label, self.data, [self.row], decode_block=self.readers,
+        return lift_code.unit(self.label, self.data, [self.row], decode_block=self.readers, directory=self.directory,
                               propose=lambda z: instructions[z["offset"]])
 
     def execution(self):
@@ -203,4 +216,4 @@ def controls(out, samples):
         require("proves an equality only when" in contents and expected in path
                 and "different field displacement" in order, errors[i:i+3])
     print("  rejected", len(goals), "incorrect object, path and source claims", flush=True)
-    return goals
+    return goals + directory_checks.controls(out, samples, imports(samples))

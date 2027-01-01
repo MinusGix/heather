@@ -72,7 +72,8 @@ def prepare(args, data, header, models):
         print(f"  {s.label} {path} {s.model} {s.row['length']} bytes, {len(s.ops)} updates", flush=True)
         samples.append(s)
         objects.append(dict(**origin, label=s.label, path=str(path), model=s.model, symbol=s.row,
-                            order=s.order, indexed_decode=s.readers, path_roots=s.roots))
+                            order=s.order, indexed_decode=s.readers, directory_read=bool(s.directory),
+                            path_roots=s.roots))
     return samples, objects
 
 

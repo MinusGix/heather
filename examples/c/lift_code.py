@@ -87,18 +87,19 @@ def decode(rows, *, expose_bytes=False, propose=None, decode_block=False):
     return "\n\n".join(text)
 
 
-def location(row):
+def location(row, directory):
     start, skip, pos = row["start"], row["skip"], row["offset"]
     if row["extent"] == "NODUPLICATES contribution":
         return f"""    fn site → Site {{ Site::packaged({row["section"]}) }}
 
     theorem found: site.found(abi, object, name, {pos}, bytes.len()) {{ ⟨Refl(), Refl()⟩ }}"""
+    proof = directory.position(row) if directory else " Refl() "
     binding = "Binding::" + row["binding"]
     exact = str(row["extent"] == "ELF symbol").lower()
     return f"""    fn site → Site {{ Site::text({binding}, {start}, {skip}, {exact}) }}
 
     theorem position: tables.interval(abi, object, name, {binding}, {start}, {start + skip},
-        bytes.len(), {exact}) = Some(true) {{ Refl() }}
+        bytes.len(), {exact}) = Some(true) {{{proof}}}
 
     theorem untouched: tables.clear(abi, object, {start + skip}, bytes.len()) = Some(true) {{ Refl() }}
 
@@ -107,7 +108,7 @@ def location(row):
     }}"""
 
 
-def certificate(row, label, *, expose_bytes=False, propose=None, decode_block=False):
+def certificate(row, label, *, expose_bytes=False, propose=None, decode_block=False, directory=None):
     pos = row["offset"]
     body = b"".join(bytes.fromhex(item["bytes"]) for item in row["lines"])
     require(sha256(body) == row["bytes_sha256"], "different instruction bytes")
@@ -116,7 +117,7 @@ def certificate(row, label, *, expose_bytes=False, propose=None, decode_block=Fa
         extraction = relocate_code.rebuild(row)
         program = relocate_code.PROGRAM
     else:
-        extraction = location(row) + f"""
+        extraction = location(row, directory) + f"""
 
     theorem contents: object.slice({pos}, bytes.len()) = Some(bytes) {{ Refl() }}"""
         program = f"""    theorem checked: Checked(abi, object, name, site, {pos}, features, lines) {{
@@ -170,7 +171,7 @@ def symbol(row):
     return "Fn_" + row["name"].replace("_", "__").replace(".", "_dot_")
 
 
-def unit(label, data, rows, *, expose_bytes=False, propose=None, decode_block=False):
+def unit(label, data, rows, *, expose_bytes=False, propose=None, decode_block=False, directory=None):
     target = rows[0]["target"]
     require(all(r["target"] == target and r["object_sha256"] == sha256(data) for r in rows), "mixed objects")
     terms = [f"namespace C::Object::Lift::{label} {{", f'    fn abi → Target {{ Target::{rows[0]["abi"]} }}',
@@ -180,8 +181,9 @@ def unit(label, data, rows, *, expose_bytes=False, propose=None, decode_block=Fa
         terms.extend(relocate_code.sections(rows, data))
         terms.append(relocate_code.values(rows))
     elif any(r["extent"] != "NODUPLICATES contribution" for r in rows):
-        terms.append(object_tables.directory(target, data))
+        terms.append(directory.declarations() if directory else object_tables.directory(target, data))
     for row in rows:
-        terms.append(certificate(row, symbol(row), expose_bytes=expose_bytes, propose=propose, decode_block=decode_block))
+        terms.append(certificate(row, symbol(row), expose_bytes=expose_bytes, propose=propose,
+                                 decode_block=decode_block, directory=directory))
     terms.append("}")
     return "\n\n".join(terms)

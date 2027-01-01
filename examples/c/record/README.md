@@ -216,12 +216,17 @@ which `Verified::returns` applies. They use the same machine proof.
   covered by [the block tactic](../decode/README.md#check-a-function-with-a-vector-store),
   `indexed_decode` is true and both kernels check the `assembled` and
   `decoded` theorems. Other instructions keep their direct arena proof.
+  For [ordinary directories](../directory/README.md), `directory_read`
+  is true. Both kernels check `index` and `named`. When both methods
+  apply they also check `checked`, including the symbol interval,
+  relocation clearance and body bytes.
   See `replay.roots` in `report.json` for the exact list.
 * `--controls` changes the claimed last byte, then moves the first
   destination by one byte in the proposed machine updates. Heather
   rejects that displacement independently against the instructions
   and against the source. For `activate` this gives 30 rejected
-  claims in addition to the 18 layout checks.
+  claims in addition to the 18 layout checks. There are also 48
+  rejected changes to object metadata with identical instructions.
 
 The report records each object hash and, when building, the compiler
 and command. An existing object needs a matching definition, with no
@@ -313,19 +318,21 @@ checks the proposed effect independently of the comparison between files.
 The [machine tactic](../tactic/README.md#keep-the-return-slot-and-other-memory-intact)
 checks the bounds of every issued write.
 
-The arena kernel replayed all 31,644 entries in `proof/client.k1`.
-Both kernels replayed the 12,444 entries for 85 selected theorems in
+The arena kernel replayed all 31,761 entries in `proof/client.k1`.
+Both kernels replayed the 12,689 entries for 115 selected theorems in
 `proof/client/proof.k1`, with zero axioms or unfinished declarations.
 These include the generic theorem joining the source and machine,
 the actual source effects, argument bindings, footprints and local
 paths. For every object the two kernels also check that the instruction
 bytes assemble to the proposed body and decode on every supported CPU.
-The symbol lookup and final applications to the ten objects are in the
-full arena replay.
+They check [symbol lookup](../directory/README.md) in the same
+object, including linkage, extent and relocation clearance. The final
+applications to the ten objects are in the full arena replay.
 
-The 52 negative checks change one claim at a time. Eight change a
+The 100 negative checks change one claim at a time. Eight change a
 layout observation. Thirty change a code byte or displace an update
-against the path or source. The last fourteen duplicate a field, use
+against the path or source. Forty-eight change the file header,
+section flags or symbol binding. The last fourteen duplicate a field, use
 the wrong argument, or shift the entry into each function by one byte.
 
 ## Scope
