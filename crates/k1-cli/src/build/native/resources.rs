@@ -2494,6 +2494,16 @@ impl<'a, 'b> Walker<'a, 'b> {
                         {
                             self.arg_origins.entry((id, r)).or_insert(*o);
                         }
+                        // A drain can be the only use of an empty vector,
+                        // e.g. before the first successful open. Give its
+                        // empty pack the parent required by the merge.
+                        if let RParamMode::MergeInto { parent_reg, .. } = mode
+                            && let Some(RegState::Linear(bag)) = arg_regs.get(ai).and_then(|&r| state.get(r))
+                            && let Some(birth) = bag.birth_call
+                            && let Some(RegState::Owner(parent)) = arg_regs.get(*parent_reg).and_then(|&r| state.get(r))
+                        {
+                            push_unique_origin(&mut self.discovered_bag_deps.entry(birth).or_default().0, *parent);
+                        }
                     }
                 }
 
@@ -2799,7 +2809,7 @@ fn build_resource_spec(
     }
 
     // Run up to 2 passes so any `RoomVec::new<LinearT>` (`with_room`) learns its element
-    // parent/pin origins from downstream `RoomVec::push` sites and seeds `Op::pack` cleanly.
+    // parent/pin origins from downstream pushes and merges and seeds `Op::pack` cleanly.
     let mut bag_deps_hint: BTreeMap<usize, (Vec<OriginKind>, Vec<OriginKind>)> = BTreeMap::new();
     for pass in 0..2 {
         let mut init_state = base_init_state.clone();

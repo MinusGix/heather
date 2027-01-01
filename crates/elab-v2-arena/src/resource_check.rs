@@ -2062,7 +2062,12 @@ impl<'a, 'b> Checker<'a, 'b> {
                         .at(arg_span)
                         .with_note(ob.acquired, "pin guard was acquired here"));
                     }
+                    // Before the first successful push, a vector carries
+                    // the empty obligation. A deferred drain must also
+                    // work on that path, including when the first open
+                    // fails. A populated vector retains its exact parent.
                     if let Some(expected) = expected_origin
+                        && !(ob.is_empty_container() && ob.deps.is_empty())
                         && (ob.deps.len() != 1 || ob.deps[0] != expected)
                     {
                         let got_parent = self.origin_name(expected);

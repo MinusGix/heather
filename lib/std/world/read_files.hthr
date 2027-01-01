@@ -1,0 +1,23 @@
+// A disk can close a whole vector of its readers, including on the
+// path where the first open fails. The vector itself is consumed too.
+//
+//     let mut files := RoomVec::new<ReadFile>();
+//     defer disk.close_reads(files);
+//     for path in paths {
+//         files.push(disk.open_read(path)?);
+//     }
+export import self::split_disk;
+export import std::memory::vec::room;
+import std::num;
+import std::word;
+
+fn SplitDisk::close_reads(self: &mut SplitDisk, files: merge(self) RoomVec<ReadFile>) {
+    let mut files := files;
+    while 0 < files.len decreasing files.len.to_nat() {
+        have h: 0 < files.len := by omega;
+        have shrunk := pop_back_len(files, h);
+        let f := files.pop_back(h);
+        self.close_read(f);
+    }
+    files.drop_empty(by omega);
+}
