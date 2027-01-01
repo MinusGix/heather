@@ -1,0 +1,40 @@
+// Attach the three machine paths to the callback and its checked
+// source profile. We will use the same code at every iteration.
+export import self::test;
+export import examples::c::object::local;
+export import examples::c::object::targets;
+export import examples::c::detach::end;
+import std::data::list::list;
+import x86::Thread::Fetch;
+import x86::Thread::Tree;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Dequeue {
+    struct Paths(f: Plan, t: Target, b: Detach::Block, entry: ℕ, code: u32, features: List<Feature>, lines: Code) {
+        first: f.First(t, b, entry, code, features, lines),
+        next: f.Next(t, features, lines),
+        call: f.Invokes(t, features, lines),
+        back: Lift::boundary(lines, f.back) = true,
+    }
+
+    struct Verified(s: Detach::SourceCode, a: Detach::Version, f: Plan) {
+        local: Reloc::Local,
+        marker: Reloc::PointsAt(a.path.work.route.body, b"uv__cancelled", f.marker, local),
+        same: (v: View) → f.base(a.path.work.route.body.abi, v) = a.path.work.frame.retained(a.path.work.route.body.abi, v).fst,
+        paths: Paths(f, a.path.work.route.body.abi, a.leave.block, a.path.work.route.part.fragment.pc, s.profile.cancelled,
+            a.path.work.route.body.features, a.path.work.route.body.lines),
+    }
+
+    theorem Verified::of_paths(
+        { s: Detach::SourceCode }, { a: Detach::Version }, { f: Plan }, { lines: Code }, local: Reloc::Local,
+        marker: Reloc::PointsAt(a.path.work.route.body, b"uv__cancelled", f.marker, local),
+        paths: Paths(f, a.path.work.route.body.abi, a.leave.block, a.path.work.route.part.fragment.pc,
+            s.profile.cancelled, a.path.work.route.body.features, lines),
+        base: (v: View) → f.base(a.path.work.route.body.abi, v) = a.path.work.frame.retained(a.path.work.route.body.abi, v).fst,
+        same: lines = a.path.work.route.body.lines,
+    ): Verified(s, a, f) {
+        rw(same) in paths;
+        Verified::mk(local, marker, base, paths)
+    }
+}

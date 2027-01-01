@@ -1,0 +1,103 @@
+// The machine stops at the callee, with a return address pushed.
+// Preserve all the registers the next iteration can rely on.
+export import self::raw;
+import std::core::condition;
+import std::data::bitvec::resize;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Compare;
+import x86::Thread::Pieces;
+import x86::Thread::Tree;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Dequeue {
+    struct Registers {
+        local: Linear,
+        marker: Linear,
+        counter: Linear,
+        error: u32,
+    }
+
+    inductive Direction {
+        ascending,
+        descending,
+    }
+
+    struct Plan {
+        body: ℕ,
+        back: ℕ,
+        empty: ℕ,
+        exit: ℕ,
+        marker: ℕ,
+        direction: Direction,
+        saved: Saved → Work::Other → Registers,
+        anchor: Saved → Work::Other → Linear,
+    }
+
+    fn Plan::values(f: Plan, t: Target, v: View) → Registers {
+        f.saved(v.saved(), Work::extra(t, v))
+    }
+
+    // The compiler keeps either the handle or the recovered loop in
+    // a nonvolatile register. Interpret it as the same mutex address
+    // as at the mutex calls, independently of the counting scheme.
+    fn Plan::base(f: Plan, t: Target, v: View) → Linear {
+        f.anchor(v.saved(), Work::extra(t, v))
+    }
+
+    fn selected(f: Plan, t: Target, v: View) → u32 {
+        let r := f.values(t, v);
+        status(work(v.mem, v.gpr.rax), r.marker, r.error)
+    }
+
+    struct Enter(f: Plan, t: Target, pc: Linear, v, u: View) {
+        target: u.rip = done(v.mem, v.gpr.rax),
+        argument: Work::first(t, u) = parent(v.gpr.rax),
+        result: second(t, u) = selected(f, t, v),
+        sp: u.gpr.rsp = Returning::down(v.gpr.rsp),
+        saved: u.saved() = v.saved(),
+        other: Work::extra(t, u) = Work::extra(t, v),
+        up: u.flags.df = v.flags.df,
+        memory: u.mem = remove(v.mem, v.gpr.rax).write(8, Returning::down(v.gpr.rsp), pc + bv(f.back, 64)),
+    }
+
+    fn Plan::Invokes(f: Plan, t: Target, features: List<Feature>, lines: Code) → Sort(1) {
+        (own: Rights) → (pc: Linear) → (v: View)
+            → Program(own.using(features), pc, lines)
+                → v.rip = pc + bv(f.body, 64)
+                → Allows(own.using(features), v.mem, v.gpr.rax, v.gpr.rsp)
+                → Eventually(own.using(features), Enter(f, t, pc, v), v)
+    }
+
+    theorem hit(x, y: Linear, code: u32, h: beq(x - y, bv(0, 64))): code = status(x, y, code) {
+        rw(status, Condition::taken(Compare::equal(x, y, h)));
+        Refl()
+    }
+
+    theorem miss(x, y: Linear, code: u32, h: beq(x - y, bv(0, 64)) = false): bv(0, 32) = status(x, y, code) {
+        have ne: x ≠ y := Compare::unequal(x, y, h);
+        rw(status, Condition::skipped(ne));
+        Refl()
+    }
+
+    theorem conditional(x, y: Linear, code: u32):
+        (if beq(x - y, bv(0, 64)) { code } else { bv(0, 32) }).resize(64).resize(32) = status(x, y, code)
+    {
+        have choose: (b: Bool) → beq(x - y, bv(0, 64)) = b
+            → (if b { code } else { bv(0, 32) }) = status(x, y, code) :=
+            λ b => match b {
+                true => λ h => hit(x, y, code, h),
+                false => λ h => miss(x, y, code, h),
+            };
+        BitVec::resize_round_trip(32, 64, le_of_leb(Refl()), _).trans(choose(_, Refl()))
+    }
+
+    theorem push(m: Bytewise, sp, pc: Linear, at, n: ℕ):
+        m.write(8, Returning::down(sp), pc + bv(at, 64) + bv(n, 64))
+        = m.write(8, Returning::down(sp), pc + bv(at + n, 64))
+    {
+        cong_fn(λ a => m.write(8, Returning::down(sp), a), Linear::plus_plus(pc, at, n))
+    }
+}

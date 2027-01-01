@@ -1,0 +1,55 @@
+// A counter is interpreted at loop entry. GCC increments in 32 bits
+// and sign extends on the back edge. Clang starts at one and decrements
+// in 64 bits. In each case the source still increments a signed int.
+export import self::call;
+import std::data::bitvec::ring;
+import examples::c::tactic::extend;
+import std::data::bitvec::sresize;
+import std::data::bitvec::resize;
+import x86::Thread::Pieces;
+
+namespace C::Object::Dequeue {
+    namespace Direction(d: Direction) {
+        fn value(n: ℕ) → Linear {
+            match d {
+                ascending => bv(n, 64),
+                descending => bv(1, 64) - bv(n, 64),
+            }
+        }
+
+        fn tick(x: Linear) → Linear {
+            match d {
+                ascending => (x + bv(1, 64)).resize(32).resize(64).resize(32).sresize(64),
+                descending => x - bv(1, 64),
+            }
+        }
+    }
+
+    theorem extend(n: ℕ, fits: n < 2 ^ 31): bv(n, 32).sresize(64) = bv(n, 64) {
+        by c_sign_extend(fits)
+    }
+
+    theorem decrease(x, y, z: Linear): x - y - z = x - (y + z) {
+        have cancel: x - y - z + (y + z) = x := {
+            rw(BitVec::add_comm(y, z), -BitVec::add_assoc, BitVec::sub_add_cancel, BitVec::sub_add_cancel);
+            Refl()
+        };
+        BitVec::add_sub_cancel(x - y - z, y + z).symm.trans(cong_fn(λ w => w - (y + z), cancel))
+    }
+
+    theorem Direction::advance(d: Direction, n: ℕ, room: n + 1 < 2 ^ 31): d.tick(d.value(n)) = d.value(n + 1) {
+        match d {
+            ascending => {
+                rw(tick, value, -BitVec::of_nat_add(64, n, 1),
+                    BitVec::of_nat_narrowed(32, 64, le_of_leb(Refl()), n + 1),
+                    BitVec::resize_round_trip(32, 64, le_of_leb(Refl()), bv(n + 1, 32)));
+                extend(n + 1, room)
+            },
+            descending => {
+                have succ: bv(n + 1, 64) = bv(n, 64) + bv(1, 64) := BitVec::of_nat_add(64, n, 1);
+                rw(tick, value, succ);
+                decrease(_, _, _)
+            },
+        }
+    }
+}

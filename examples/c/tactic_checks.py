@@ -140,9 +140,14 @@ namespace C::Store::Path::Refuse {
 
 
 MEMBERS = """import examples::c::tactic::container;
+import examples::c::tactic::extend;
 import x86::Thread::Pieces;
 
 namespace C::Store::Subobject::Refuse {
+    theorem narrowed(n: ℕ, small: n < 2 ^ 31): bv(n, 32).sresize(16) = bv(n, 16) { by c_sign_extend(small) }
+
+    theorem too_large(n: ℕ, weak: n < 2 ^ 8): bv(n, 8).sresize(32) = bv(n, 32) { by c_sign_extend(weak) }
+
     theorem inside(p: Linear): (p + bv(24, 64)) - bv(8, 64) = p + bv(8, 64) { by c_address }
 
     theorem unrelated(p, q: Linear): p + bv(8, 64) = q + bv(8, 64) { by c_address }
@@ -192,7 +197,7 @@ namespace C::Source::Scalar::Refuse {
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("".join(f"import examples::c::tactic::{name};\n"
-                              for name in ("tests", "batches", "objects", "fields", "bytes", "containers")))
+                              for name in ("tests", "batches", "objects", "fields", "bytes", "containers", "widen")))
     check(source, wire=source.with_suffix(".k1"), seconds=600, arena_fuel=3_000_000_000)
     names = re.findall(r"theorem (\w+)\(", NEGATIVE)
     refuses(tmp / "tactic_failures.hthr", NEGATIVE, names, "cannot separate byte ranges",
@@ -210,7 +215,8 @@ def exercise(tmp):
     refuses(tmp / "bad_bytes.hthr", WORDS, answers, ".bits.resize(8) == i", ".defined",
             "the goal can be false", "there is no instance", marker="c_byte")
     fields = re.findall(r"theorem (\w+)\(", MEMBERS)
-    refuses(tmp / "bad_members.hthr", MEMBERS, fields, "unequal offsets from the common base",
+    refuses(tmp / "bad_members.hthr", MEMBERS, fields, "sign extension would narrow the word",
+            "unequal offsets from the common base",
             "there is no instance", "displacement misses the enclosing object",
             "displacement misses the selected field", marker="c_sibling")
     count = len(names) + len(more) + len(answers) + len(fields)

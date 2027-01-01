@@ -42,6 +42,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Alignment and no wrap | `by c_aligned(h)`, `by c_extent(h)` | [Linux and Windows offsets](fields.hthr). The alignment must divide the word modulus. The extent needs a bound on the containing object. |
 | Transfer disjointness in **both** directions | `l.separated(r, w)` | [Live layout](layout.hthr) requires both regions, and the map is injective only on live bytes. |
 | Fold offsets around one machine base | `by c_address` | [Concrete displacements](containers.hthr). This equality is between machine words. |
+| Sign-extend a nonnegative value | `by c_sign_extend(small)` | [Promotion and widening](widen.hthr). The input must fit strictly below the sign bit. Keep the power of two symbolic for fast reference replay. |
 | Recover the containing object | `by c_container(allowed)` | [Job recovery](../dequeue/job.hthr) uses the byte range allowed by the source model. |
 | Find an earlier field from an embedded pointer | `by c_sibling(allowed)` | [Job callback](../dequeue/job.hthr) at byte 8 from a node at byte 24. A load still needs its live region and contents. |
 | Two machine ranges are apart | `by c_apart` | [Offsets and stack](tests.hthr) use modular 64-bit addresses. |
@@ -52,6 +53,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | The identity holds only after narrowing | `λ i => by c_byte(i)` | [Bit-vector proof](bytes.hthr) also checks definedness. Handles `x + 256` on a promoted byte. |
 | Select all the code at a symbol | `by c_whole(checked)` | [Selection](routes.hthr) checks the start and the entire decoded interval, including any trailing padding. |
 | Call an imported symbol | `by c_call(b"abort")` | [Call](routes.hthr) checks the instruction, name, symbol index, relocation and resolved destination. |
+| Identify the address of a local function | `by c_local(b"uv__cancelled")` | [Local reference](local.hthr) checks either the function symbol or a section symbol at the same address. The section placement remains a link input. |
 | Pass the original argument by a tail jump | `by c_tail(program, disp)` | [Transfer](routes.hthr) checks a direct jump or an indirect jump via a Windows import slot, including the C definition. |
 | Call a provider and check its status | `by c_guard(program, Cold::program, by c_call(definition.call), by c_call(b"abort"))` | [Guard](guard.hthr) checks both exits. Use `program` twice when the handler is in the same symbol. |
 | Connect a work callback to its actual lock wrapper | `by c_mutex(transfer)` | [Binding](mutex.hthr) checks the provider, type name, calling convention, linked address and presence of a return site. |

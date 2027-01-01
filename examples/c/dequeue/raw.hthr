@@ -1,0 +1,69 @@
+// Instruction-level inputs for one removal and the following
+// indirect call. The old prev pointer is really read twice.
+export import self::job;
+export import examples::c::object::returning;
+export import examples::c::owner::prologue;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Dequeue {
+    fn old(m: Bytewise, a: Linear) → Linear { m.word(64, 8, a + bv(8, 64)) }
+
+    fn step(m: Bytewise, a: Linear) → Bytewise {
+        m.write(8, old(m, a), m.word(64, 8, a))
+    }
+
+    fn remove(m: Bytewise, a: Linear) → Bytewise {
+        step(m, a).write(8, m.word(64, 8, a) + bv(8, 64), old(step(m, a), a))
+    }
+
+    fn work(m: Bytewise, a: Linear) → Linear { remove(m, a).word(64, 8, parent(a)) }
+
+    fn done(m: Bytewise, a: Linear) → Linear { remove(m, a).word(64, 8, field(a)) }
+
+    fn second(t: Target, v: View) → u32 {
+        match t {
+            sysv => v.gpr.rsi.resize(32),
+            windows => v.gpr.rdx.resize(32),
+        }
+    }
+
+    struct Allows(own: Rights, m: Bytewise, a, sp: Linear) {
+        next: own.Reads(Range::mk(a, 8)),
+        prev: own.Reads(Range::mk(a + bv(8, 64), 8)),
+        head: own.Writes(Range::mk(old(m, a), 8)),
+        link: own.Writes(Range::mk(m.word(64, 8, a) + bv(8, 64), 8)),
+        work: own.Reads(Range::mk(parent(a), 8)),
+        fnptr: own.Reads(Range::mk(field(a), 8)),
+        push: own.Writes(Range::mk(Returning::down(sp), 8)),
+        low: done(m, a).to_nat() < 2^47,
+    }
+
+    namespace Allows({ own: Rights }, { m: Bytewise }, { a, sp: Linear }, p: Allows(own, m, a, sp)) {
+        theorem read_next: Need::Met(own, Need::reads(a, 8)) { Rights::reading(_, 8, p.next) }
+
+        theorem read_prev: Need::Met(own, Need::reads(a + bv(8, 64), 8)) { Rights::reading(_, 8, p.prev) }
+
+        theorem write_head: Need::Met(own, Need::writes(old(m, a), 8)) { Rights::writing(_, 8, p.head) }
+
+        theorem write_next: Need::Met(own, Need::writes(m.word(64, 8, a) + bv(8, 64), 8)) {
+            Rights::writing(_, 8, p.link)
+        }
+
+        theorem read_work: Need::Met(own, Need::reads(parent(a), 8)) { Rights::reading(_, 8, p.work) }
+
+        theorem read_done: Need::Met(own, Need::reads(field(a), 8)) { Rights::reading(_, 8, p.fnptr) }
+
+        theorem push_return: Need::Met(own, Need::writes(Returning::down(sp), 8)) {
+            Rights::writing(_, 8, p.push)
+        }
+    }
+
+    theorem Reads::effect({ d: Links }, { m: Bytewise }, r: Reads(d, m)): remove(m, d.node) = d.result(m) {
+        have first: step(m, d.node) = d.first(m) := { rw(step, old, r.prev, r.next); Refl() };
+        rw(remove, first, r.next, old, r.again);
+        Refl()
+    }
+}

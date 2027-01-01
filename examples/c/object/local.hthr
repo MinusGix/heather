@@ -1,0 +1,71 @@
+// A PC-relative field can point at a local function by its own
+// symbol or by a section symbol at the same address. Read both
+// rows in the original object. Section placement is a link input.
+export import self::reference;
+import examples::c::dispatch::coff;
+import native::elf::parse;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::equal;
+import std::data::list::list;
+import std::data::list::mem;
+import std::data::list::window;
+import x86::Thread::Pieces;
+
+namespace C::Object::Reloc {
+    struct Local {
+        section: ℕ,
+        label: List<Byte>,
+        function: ℕ,
+        symbol: ℕ,
+        index: ℕ,
+        at: ℕ,
+    }
+
+    namespace Local(p: Local) {
+        fn elf(file: List<Byte>, d: Tables) → Option<List<Byte>> {
+            let rows <- Bytes::read_rows(Elf::Raw::sym_widths, d.count)(file.drop(d.syms));
+            let f <- rows.get(p.function);
+            let a <- rows.get(p.symbol);
+            let fn_ := Elf::Raw::sym_of_row(f);
+            let ref_ := Elf::Raw::sym_of_row(a);
+            <- Option::guard((fn_.st_info == 2) && (fn_.st_other == 0)
+                        && (fn_.st_shndx == d.index) && (0 < fn_.st_size)
+                    && (fn_.st_value + fn_.st_size <= d.size) && (ref_.st_shndx == d.index)
+                && (ref_.st_value == fn_.st_value) && ((p.symbol == p.function)
+                    || ((ref_.st_info == 3) && (ref_.st_other == 0) && (ref_.st_value == 0))));
+            let names <- file.slice(d.names, d.limit);
+            Bytes::read_cstr(names.drop(fn_.st_name))
+        }
+
+        fn coff(file: List<Byte>, d: Tables) → Option<List<Byte>> {
+            let rows <- Bytes::read_rows(Coff::symbol, d.count)(file.drop(d.syms));
+            let (a, b, start, sec, kind, binding, aux, _) <- Rel32::primary(rows, p.function, 0);
+            let (x, y, offset, id, ty, scope, more, _) <- Rel32::primary(rows, p.symbol, 0);
+            let names <- file.slice(d.names, d.limit);
+            let target <- Coff::symbol_name(x, y, names);
+            <- Option::guard((kind == 0x20) && (binding == 3) && (aux == 0)
+                    && (sec == d.index) && (start < d.size) && (id == sec) && (offset == start)
+                && ((p.symbol == p.function) || ((ty == 0) && (scope == 3) && (more == 1)
+                    && (offset == 0) && (target == p.label))));
+            Coff::symbol_name(a, b, names)
+        }
+
+        fn read(t: Target, file: List<Byte>) → Option<List<Byte>> {
+            let d <- directory(t, file, p.section, p.label.len());
+            let section <- title(t, d, file, p.label.len());
+            <- Option::guard(section == p.label);
+            match t {
+                sysv => p.elf(file, d),
+                windows => p.coff(file, d),
+            }
+        }
+    }
+
+    struct PointsAt(b: Body, name: List<Byte>, address: ℕ, p: Local) {
+        name: p.read(b.abi, b.file) = Some(name),
+        field: b.r.rows.get(p.index) = Some(Field::mk(b.r.index() + p.at, p.symbol, Use::direct, addition(b.abi))),
+        zero: b.r.before.slice(p.at, 4) = Some([0, 0, 0, 0]),
+        target: b.book(p.symbol, Use::direct) = Some(bv(address, 64)),
+    }
+}

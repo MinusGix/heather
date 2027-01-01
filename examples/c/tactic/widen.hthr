@@ -1,0 +1,14 @@
+// One proof for byte promotion and the widening of a signed loop
+// index into the target's address width.
+import self::extend;
+import x86::Std::BitVec;
+
+namespace C::Tactic::Examples {
+    theorem promote(n: ℕ, small: n < 2 ^ 7): bv(n, 8).sresize(32) = bv(n, 32) {
+        by c_sign_extend(small)
+    }
+
+    theorem offset(n: ℕ, small: n < 2 ^ 31): bv(n, 32).sresize(64) = bv(n, 64) {
+        by c_sign_extend(small)
+    }
+}

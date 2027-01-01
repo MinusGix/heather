@@ -1,0 +1,34 @@
+// Extend a nonnegative C integer through a signed machine operation.
+// Leave the power of two in the range premise symbolic. Even for
+// 32-bit inputs, unfolding it can exhaust the reference kernel.
+import std::num::nat;
+import x86::Std::BitVec;
+import std::data::bitvec::sresize;
+import std::data::bitvec::signed;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Tactic {
+    theorem nonnegative(k, w, n: ℕ, wide: Succ(k) <= w, fits: n < 2 ^ k): bv(n, Succ(k)).sresize(w) = bv(n, w) {
+        let x := bv(n, Succ(k));
+        have room := lt_of_lt_of_le(fits, pow_le_pow_r(2, k, Succ(k), self_succ(1), self_succ(k)));
+        have a: x.to_nat() = n := BitVec::to_nat_of_nat(Succ(k), n, room);
+        have b := BitVec::to_nat_of_nat(w, n, lt_of_lt_of_le(room, pow_le_pow_r(2, Succ(k), w, self_succ(1), wide)));
+        have small := BitVec::sign_bit_small(k, x, { rw(a); fits });
+        have same: x.sresize(w).to_nat() = x.to_nat() := {
+            have h := BitVec::widen_bits_to_nat(x, w, x.sign_bit(), wide);
+            rw(BitVec::sresize, small);
+            rw(small) in h;
+            plus_zero_right(_).symm.trans(h).trans(plus_zero_right(_))
+        };
+        BitVec::to_nat_inj(same.trans(a.trans(b.symm)))
+    }
+}
+
+theorem c_sign_extend(
+    { k, w, n: ℕ },
+    fits: n < 2 ^ k,
+    wide: OrSay(Nat::le_bool(Succ(k), w) = true, "sign extension would narrow the word") := by compute,
+): bv(n, Succ(k)).sresize(w) = bv(n, w) {
+    C::Tactic::nonnegative(k, w, n, le_of_leb(wide), fits)
+}

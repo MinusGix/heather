@@ -1,0 +1,110 @@
+// Split the two tests of the local head. The first reads the cursor
+// left by the move. The back edge must use the pointer returned by
+// the latest load, since a callback may have reclaimed the old job.
+export import self::count;
+export import examples::c::detach::block;
+import std::data::bitvec::resize;
+import std::data::bitvec::bits;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Compare;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Dequeue {
+    fn slot(t: Target, sp: Linear) → Linear {
+        match t {
+            sysv => sp,
+            windows => sp + bv(32, 64),
+        }
+    }
+
+    fn front(t: Target, v: View) → Linear { v.mem.word(64, 8, slot(t, v.gpr.rsp)) }
+
+    theorem Registers::same(
+        { local, x, y: Linear }, { error: u32 }, { marker, counter: Linear },
+        loaded: x = marker,
+        counted: y = counter,
+    ): Registers::mk(local, x, y, error) = Registers::mk(local, marker, counter, error) {
+        rw(loaded, counted);
+        Refl()
+    }
+
+    theorem clear(x: Linear): x.resize(32).bxor(x.resize(32)).resize(64) = bv(0, 64) { rw(BitVec::xor_self); Refl() }
+
+    fn Registers::tick(r: Registers, f: Plan) → Registers {
+        r with { counter = f.direction.tick(r.counter) }
+    }
+
+    fn Plan::initial(f: Plan, local, bias: Linear, code: u32) → Registers {
+        Registers::mk(local, bias + bv(f.marker, 64), f.direction.value(0), code)
+    }
+
+    fn Plan::final(f: Plan, t: Target, v: View) → Linear {
+        match f.direction {
+            ascending => v.gpr.rdx.resize(32).sresize(64),
+            descending => f.values(t, v).counter,
+        }
+    }
+
+    // At the final test GCC still has the previous count in RBX,
+    // while Clang retains one minus the new count. The suffix uses
+    // that value directly to update the loop's metrics.
+    fn Direction::stored(d: Direction, old, new: Linear) → Linear {
+        match d {
+            ascending => old,
+            descending => new,
+        }
+    }
+
+    struct Stopped(f: Plan, t: Target, pc: Linear, v: View, after: Bool, r: Registers, w: View) {
+        pc: w.rip = pc + bv(if after { f.exit } else { f.empty }, 64),
+        sp: w.gpr.rsp = v.gpr.rsp,
+        up: w.flags.df = v.flags.df,
+        memory: w.mem = v.mem,
+        base: f.base(t, w) = f.base(t, v),
+        stored: if after {
+            f.values(t, w).counter = f.direction.stored(f.values(t, v).counter, r.counter)
+        } else {
+            Unit
+        },
+        count: if after { f.final(t, w) = r.counter } else { Unit },
+    }
+
+    struct Body(f: Plan, t: Target, pc: Linear, v: View, r: Registers, w: View) {
+        pc: w.rip = pc + bv(f.body, 64),
+        sp: w.gpr.rsp = v.gpr.rsp,
+        up: w.flags.df = v.flags.df,
+        memory: w.mem = v.mem,
+        base: f.base(t, w) = f.base(t, v),
+        item: w.gpr.rax = front(t, v),
+        regs: f.values(t, w) = r,
+    }
+
+    fn Test(f: Plan, t: Target, pc: Linear, v: View, after: Bool, r: Registers, w: View) → Sort {
+        front(t, v) = r.local ∧ Stopped(f, t, pc, v, after, r, w)
+            ∨ front(t, v) ≠ r.local ∧ Body(f, t, pc, v, r, w)
+    }
+
+    namespace Plan(f: Plan) {
+        fn First(t: Target, b: Detach::Block, entry: ℕ, code: u32, features: List<Feature>, lines: Code) → Sort(1) {
+            (own: Rights) → (bias: Linear) → (v: View)
+                → Program(own.using(features), bias + bv(entry, 64), lines)
+                    → v.rip = bias + bv(entry, 64) + bv(b.stop + 5, 64)
+                    → own.using(features).Reads(Range::mk(slot(t, v.gpr.rsp), 8))
+                    → Eventually(own.using(features), Test(f, t, bias + bv(entry, 64), v, false,
+                        f.initial(b.cursor(t, v), bias, code)), v)
+        }
+
+        fn Next(t: Target, features: List<Feature>, lines: Code) → Sort(1) {
+            (own: Rights) → (pc: Linear) → (v: View)
+                → Program(own.using(features), pc, lines)
+                    → v.rip = pc + bv(f.back, 64)
+                    → own.using(features).Reads(Range::mk(slot(t, v.gpr.rsp), 8))
+                    → Eventually(own.using(features), Test(f, t, pc, v, true, f.values(t, v).tick(f)), v)
+        }
+    }
+}

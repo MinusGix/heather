@@ -1,0 +1,22 @@
+// Check the symbol and the field used to materialize a function
+// pointer. As for c_call, the address book is a separate link input.
+export import examples::c::object::local;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::window;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Pieces;
+
+theorem c_local(
+    { b: C::Object::Reloc::Body }, { p: C::Object::Reloc::Local }, { address: ℕ }, name: List<Byte>,
+    found: OrSay(p.read(b.abi, b.file) = Some(name), "wrong local function or section") := by compute,
+    field: OrSay(b.r.rows.get(p.index) = Some(C::Object::Reloc::Field::mk(b.r.index() + p.at,
+        p.symbol, C::Object::Reloc::Use::direct, C::Object::Reloc::addition(b.abi))),
+        "expected a direct reference to the local function") := by compute,
+    zero: OrSay(b.r.before.slice(p.at, 4) = Some([0, 0, 0, 0]), "unexpected displacement before linking") := by compute,
+    target: OrSay(b.book(p.symbol, C::Object::Reloc::Use::direct) = Some(bv(address, 64)),
+        "resolved local address differs") := by compute,
+): C::Object::Reloc::PointsAt(b, name, address, p) {
+    C::Object::Reloc::PointsAt::mk(found, field, zero, target)
+}
