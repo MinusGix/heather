@@ -1,0 +1,84 @@
+// Retain all rows and use their original name bytes. The theorem
+// relates this search to Binding::owners even for a truncated run
+// of auxiliary entries or an intervening label.
+export import self::name;
+export import examples::c::object::inside;
+import std::core::bool;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::equal;
+import std::data::list::list;
+import std::data::list::window;
+import std::num::nat;
+import std::word;
+
+namespace C::Object::Directory::Win64 {
+    fn scan(
+        binding: Binding,
+        rows: List<Fields(Coff::symbol)>,
+        strings, key: List<u8>,
+        section, start, end, skip: ℕ,
+    ) → Option<List<ℕ>> {
+        match rows generalizing (skip) {
+            [] => if skip = 0 { Some([]) } else { None },
+            [r, .._] with (rest) => match skip {
+                0 => {
+                    let (_, _, value, index, kind, storage, aux, _) := row(Coff::symbol, r);
+                    let tail <- rest(aux);
+                    if section = index {
+                        <- Option::guard((value <= start) || (end <= value));
+                        if storage = binding.coff() && kind = 0x20 {
+                            let found <- name(r.fst, r.snd.fst, strings);
+                            if found = key { Some([value, ..tail]) } else { Some(tail) }
+                        } else {
+                            Some(tail)
+                        }
+                    } else {
+                        Some(tail)
+                    }
+                },
+                k + 1 => rest(k),
+            },
+        }
+    }
+
+    theorem search(
+        binding: Binding, rows: List<Fields(Coff::symbol)>, strings, key: List<u8>, section, start, end, skip: ℕ,
+        ok: Block::good(Coff::symbol, rows) = true,
+    ): binding.owners(Block::rows(Coff::symbol, rows), strings, key, section, start, end, skip)
+        = scan(binding, rows, strings, key, section, start, end, skip)
+    {
+        match rows generalizing (skip, ok) {
+            [] => Refl(),
+            [r, ..rs] with (ih) => {
+                have ⟨here, later⟩ := Bool::and_true_split(ok);
+                have ⟨one, rest⟩ := Bool::and_true_split(here);
+                have ⟨two, _⟩ := Bool::and_true_split(rest);
+                match skip {
+                    0 => {
+                        have eq := symbol(r.fst, r.snd.fst, strings, one, two);
+                        let (_, _, _, _, _, _, aux, _) := row(Coff::symbol, r);
+                        rw(Block::rows, List::map, Binding::owners, ih(aux, later), eq);
+                        Refl()
+                    },
+                    k + 1 => ih(k, later),
+                }
+            },
+        }
+    }
+
+    theorem position(
+        file, key: List<u8>, d: Tables, binding: Binding, start, at, n: ℕ, strings: List<u8>,
+        rows: List<Fields(Coff::symbol)>,
+        room: ((0 < key.len()) && (0 < n) && (start <= at) && (at + n <= d.size)) = true,
+        pool: file.slice(d.names, d.limit) = Some(strings),
+        symtab: Bytes::read_rows(Coff::symbol, d.count)(file.drop(d.syms)) = Some(Block::rows(Coff::symbol, rows)),
+        ready: Block::good(Coff::symbol, rows) = true,
+        sole: scan(binding, rows, strings, key, d.index, start, at + n, 0) = Some([start]),
+    ): d.interval(Target::windows, file, key, binding, start, at, n, false) = Some(true) {
+        have found := search(binding, rows, strings, key, d.index, start, at + n, 0, ready).trans(sole);
+        rw(Tables::interval, room, Option::bind_ret_l, pool, Option::bind_ret_l, symtab, Option::bind_ret_l,
+            found, Option::bind_ret_l, Symbol::single, Option::bind_ret_l);
+        cong_fn(λ b => Some(b), same_self(start))
+    }
+}

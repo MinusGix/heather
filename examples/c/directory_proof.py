@@ -129,6 +129,7 @@ import native::elf::parse;
 
 COFF_HEADER = [2, 2, 4, 4, 4, 2, 2]
 COFF_SECTION = [8, 4, 4, 4, 4, 4, 4, 2, 2, 4]
+COFF_SYMBOL = [4, 4, 4, 2, 2, 1, 1]
 
 
 def little(data):
@@ -148,7 +149,7 @@ class Coff:
     data: bytes
     tables: tuple
 
-    imports = """import examples::c::directory::coff;
+    imports = """import examples::c::directory::search;
 import std::data::bytes;
 """
 
@@ -177,6 +178,20 @@ import std::data::bytes;
             object.drop({20 + count * 40}), Refl(), Refl(), Refl())
     }}
 
+    fn symbols → List<Directory::Fields(Coff::symbol)> {{
+        {rows(self.data, syms, COFF_SYMBOL, n)}
+    }}
+
+    theorem good_symbols: Directory::Block::good(Coff::symbol, symbols) = true {{ Refl() }}
+
+    theorem table_read: Bytes::read_rows(Coff::symbol, {n})(object.drop({syms})) =
+        Some(Directory::Block::rows(Coff::symbol, symbols)) {{
+        Directory::Block::at_offset(Coff::symbol, object, {syms}, {n}, symbols,
+            object.drop({strings}), good_symbols, Refl(), Refl())
+    }}
+
+{bytes_term("strings", self.data[strings:strings+limit])}
+
     theorem flags_ok: Coff::regular_code({little(flags)}) = true {{
         Directory::executable({csv(flags)}, by decide, by decide, by decide,
             {digit(flags[0], 5)},
@@ -199,7 +214,11 @@ import std::data::bytes;
     def position(self, row):
         # No function size in an ordinary COFF symbol. The existing
         # search checks auxiliary records and the next symbol boundary.
-        return " Refl() "
+        start, at = row["start"], row["start"] + row["skip"]
+        return f"""
+        Directory::Win64::position(object, name, tables, Binding::{row["binding"]}, {start}, {at},
+            bytes.len(), strings, symbols, Refl(), Refl(), table_read, good_symbols, Refl())
+    """
 
 
 def for_object(row, data):

@@ -1,0 +1,50 @@
+// A COFF name can live entirely in two 32-bit fields. Recover
+// the original digits without evaluating division on a long name.
+export import self::coff;
+import std::core::bool;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::list;
+import std::num;
+import std::word;
+
+namespace C::Object::Directory::Win64 {
+    theorem write(xs: List<ℕ>, ok: valid(xs) = true): Bytes::write_le(xs.len())(Octets::little(xs)) = pack(xs) {
+        match xs generalizing (ok) {
+            [] => Refl(),
+            [x, ..tail] with (ih) => {
+                have ⟨first, later⟩ := Bool::and_true_split(ok);
+                have ⟨q, r⟩ := div_mod_unique(256, Octets::little(tail), x, add_comm(_, _), le_of_leb(first));
+                have step: Bytes::write_le(Succ(tail.len()))(x + Octets::little(tail) * 256)
+                    = [BitVec::of_nat(x), ..pack(tail)] := { rw(Bytes::write_le, r, q, ih(later)); Refl() };
+                step
+            },
+        }
+    }
+
+    fn name(a, b: List<ℕ>, strings: List<u8>) → Option<List<u8>> {
+        if Octets::little(a) = 0 {
+            <- Option::guard(4 <= Octets::little(b));
+            Bytes::read_cstr(strings.drop(Octets::little(b)))
+        } else {
+            Bytes::read_cstr(pack(a) ++ pack(b) ++ [0])
+        }
+    }
+
+    theorem column_back(
+        xs: List<ℕ>,
+        ok: (Nat::eq_bool(xs.len(), 4) && valid(xs)) = true,
+    ): Bytes::write_le(4)(Octets::little(xs)) = pack(xs) {
+        have ⟨count, bytes⟩ := Bool::and_true_split(ok);
+        rw(-same_sound(count));
+        write(xs, bytes)
+    }
+
+    theorem symbol(
+        a, b: List<ℕ>, strings: List<u8>,
+        first: (Nat::eq_bool(a.len(), 4) && valid(a)) = true, second: (Nat::eq_bool(b.len(), 4) && valid(b)) = true,
+    ): Coff::symbol_name(Octets::little(a), Octets::little(b), strings) = name(a, b, strings) {
+        rw(Coff::symbol_name, column_back(a, first), column_back(b, second));
+        Refl()
+    }
+}
