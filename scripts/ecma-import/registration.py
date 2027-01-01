@@ -135,7 +135,10 @@ class RegistrationReader(Reader):
 
 
 def plan(text):
-    add, get, reject = rules(text)
+    return selection(*rules(text))
+
+
+def selection(add, get, reject):
     RegistrationReader(add).add()
     RegistrationReader(reject).reject()
     return RegistrationReader(get).get()

@@ -345,6 +345,34 @@ also lets a caller pause at any request. This is a model of the loop.
 provides initializer values, the behavior of user code and promise settlement. The [ordinary heap](#how-the-wrappers-are-built)
 provides a concrete implementation of suppression.
 
+## Following and correcting a draft step
+
+```sh
+scripts/ecma-import/disposal.py --show GetDisposeMethod
+scripts/ecma-import/disposal.py --source-map
+```
+
+Each of the 67 source steps has a numbered path, a line and column span
+in the excerpt, a line in the original `spec.html` and a link to the
+implementing function in Heather. Use `--draft` with the full document
+to verify all upstream lines. For instance, step 6 of `GetDisposeMethod`
+is [line 7304](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L7304).
+It selects the synchronous key if the async lookup returned `undefined`.
+
+The [regression test](../../scripts/ecma-import/test.py) replaces that
+key with `%Symbol.asyncDispose%`. The generated model still type-checks.
+[The selection theorem](../../examples/javascript/registration_select.hthr)
+fails because the second read now uses the wrong key. A `Correction` at
+path `(6,)` changes only that step and the same theorem checks again.
+
+This is a synthetic error. The pinned draft needs no such edit. Keep
+reviewed edits for this pin in `disposal.CORRECTIONS`. The importer
+uses the [release correction rules](javascript-design.md#correcting-a-rule-without-forking-the-model)
+before parsing. It records each reason in the generated file and shows
+both steps in the trace and JSON. For an edited rule the independent
+ESMeta check still uses the unedited interpretation, so a local repair
+cannot pass as upstream agreement.
+
 ## Independent extraction
 
 Use [ESMeta 0.7.3](https://github.com/es-meta/esmeta/tree/9066adf1edefd5d7e8dbc6eaa878242bb591cc2b)

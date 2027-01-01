@@ -1715,6 +1715,11 @@ fails. A `Correction` names the clause, the
 production and one exact before-and-after step. The test puts `null`
 back and checks the same proof, unchanged.
 
+The [draft resource reader](javascript-disposal.md#following-and-correcting-a-draft-step)
+uses the same correction format. It has a separate list of edits for its
+own revision and links each step to the excerpt, full draft and generated
+function. Its regression changes the fallback symbol in `GetDisposeMethod`.
+
 A [conversion table](../../scripts/ecma-import/bigint_model.py) can
 have its own numbered steps. In `ToBigInt`, path `2.6.1` identifies
 the first step in the String row, which is row six of the table used

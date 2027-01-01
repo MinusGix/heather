@@ -2,6 +2,7 @@
 """Translate registration, method selection and resource disposal at the draft pin."""
 import argparse
 from dataclasses import dataclass
+import json
 from pathlib import Path
 import re
 import sys
@@ -9,7 +10,7 @@ import sys
 import draft
 import registration
 from references import Reader
-from source import DIRECTORY, PARAMETER, clauses, numbered, read_algorithms, rows
+from source import DIRECTORY, PARAMETER, clauses, correct, locate_edits, numbered, read_algorithms, rows
 from structured import require
 from tc39_proposal import read_pin
 
@@ -25,6 +26,10 @@ SNAPSHOT = DIRECTORY / "disposal-draft.html"
 PINS = {SNAPSHOT: (draft.REVISION, draft.SPEC_SHA256,
                    "69d7a46b3545ea04254ac733e9325b755ac5287495a962647503994d45502aaa")}
 OUTPUT = DIRECTORY / "disposal.hthr"
+# First lines of the original clauses in spec.html, checked by --draft.
+ORIGINS = {DISPOSE: 7318, registration.ADD: 7261, registration.GET: 7289, registration.REJECT: 50484}
+# Reviewed source.Correction entries at this pin, independent of release errata.
+CORRECTIONS = ()
 
 
 def excerpt(text, revision):
@@ -190,44 +195,113 @@ namespace Disposal {{
 """
 
 
-def locations(rule, path, code, namespace, default, targets):
-    lines = code.splitlines()
-    print(f"{rule.name} from tc39/ecma262@{draft.REVISION}")
-    for i, (address, step) in enumerate(numbered(rule)):
-        name = next((fn for prefix, fn in targets.items() if address[:len(prefix)] == prefix), default)
-        line, = [n for n, s in enumerate(lines, 1) if re.match(rf"    fn {name}\b", s)]
-        print(f"{SNAPSHOT.name}:{rule.line(i)}  {'.'.join(map(str, address))}  {step.strip()[3:]}")
-        print(f"  {path.name}:{line}  {namespace}::{name}")
+# Map an ecmarkup path to its most specific implementing function.
+# A prefix covers the whole subtree unless a longer prefix takes over.
+TARGETS = {
+    DISPOSE: (OUTPUT, "Disposal", {
+        (): "dispose", **{(4, i): "step" for i in range(1, 7)},
+        (4, 5, 1): "invoke", (4, 5, 2): "invoke", (4, 5, 3): "save",
+        (4, 5, 3, 1, 4): "fields", (4, 5, 3, 1, 5): "fields", (5,): "finish", (7,): "finish",
+    }),
+    registration.ADD: (registration.OUTPUT, "Registration", {(): "prepare", (4,): "add", (5,): "add"}),
+    registration.GET: (registration.OUTPUT, "Registration", {(): "get", (8,): "wrap", (9,): "wrap", (10,): "adapter"}),
+    registration.REJECT: (registration.OUTPUT, "Registration", {(): "if_abrupt"}),
+}
 
 
-def show(text, code, addition):
-    rule, = read_algorithms(text, headers=HEADERS, productions={})
-    locations(rule, OUTPUT, code, "Disposal", "dispose", {
-        (4, 5, 3, 1, 4): "fields", (4, 5, 3, 1, 5): "fields",
-        (4, 5, 3): "save", (4, 5): "invoke", (4,): "step", (5,): "finish", (7,): "finish",
-    })
-    add, get, reject = registration.rules(text)
-    locations(add, registration.OUTPUT, addition, "Registration", "prepare", {(4,): "add", (5,): "add"})
-    locations(get, registration.OUTPUT, addition, "Registration", "get", {(8,): "wrap", (10,): "adapter"})
-    locations(reject, registration.OUTPUT, addition, "Registration", "if_abrupt", {})
+def address(path):
+    return ".".join(map(str, path))
+
+
+def translate(text, corrections=CORRECTIONS):
+    check_records(text)
+    loop, = read_algorithms(text, headers=HEADERS, productions={})
+    original = (loop, *registration.rules(text))
+    edits = locate_edits(original, corrections)
+    cleanup, *addition = correct(original, corrections)
+    generated = {
+        OUTPUT: render(ResourceReader(cleanup).loop()),
+        registration.OUTPUT: registration.render(registration.selection(*addition)),
+    }
+    # Keep the provenance in source order even if the edits were reordered.
+    notes = {file: [] for file in generated}
+    for rule in original:
+        file, _, _ = TARGETS[rule.clause]
+        for i, (path, _) in enumerate(numbered(rule)):
+            if fix := edits.get((rule.key, i)):
+                notes[file].append(f"// Correction to {rule.name} {address(path)}: {fix.reason}\n")
+    for file, comments in notes.items():
+        generated[file] = "".join(comments) + generated[file]
+
+    sections = clauses(text, ORIGINS)
+    lines = text.splitlines()
+    rules = []
+    for rule in original:
+        offset = ORIGINS[rule.clause] - (1 + text.count("\n", 0, text.index(sections[rule.clause])))
+        file, namespace, targets = TARGETS[rule.clause]
+        code = generated[file].splitlines()
+        steps = []
+        for i, (path, raw) in enumerate(numbered(rule)):
+            n = rule.line(i)
+            require(lines[n - 1].endswith(raw), f"{rule.label} {path}: wrong source line")
+            start = 1 + len(lines[n - 1]) - len(raw)
+            prefix = max((p for p in targets if p == path[:len(p)]), key=len)
+            name = targets[prefix]
+            line, = [k for k, s in enumerate(code, 1) if re.match(rf"    fn {name}\b", s)]
+            step = {"path": path, "line": n, "upstream": n + offset,
+                    "columns": (start, start + len(raw)), "text": raw,
+                    "generated": {"file": file.name, "line": line, "name": f"{namespace}::{name}"}}
+            if fix := edits.get((rule.key, i)):
+                step.update(corrected=fix.after, reason=fix.reason)
+            steps.append(step)
+        rules.append({"name": rule.name, "clause": rule.clause, "header": rule.header, "steps": steps})
+    return generated, {"revision": draft.REVISION, "source": SNAPSHOT.name, "rules": rules}
+
+
+def explain(index, name=None):
+    lines = []
+    for rule in index["rules"]:
+        if name is not None and name != rule["name"]:
+            continue
+        lines.append(f"{rule['name']} from tc39/ecma262@{index['revision']}")
+        for step in rule["steps"]:
+            pos = f"{index['source']}:{step['line']}  spec.html:{step['upstream']}"
+            lines.append(f"{pos}  {address(step['path'])}  {step['text'].strip()[3:]}")
+            if "corrected" in step:
+                lines.extend([f"  + {step['corrected'].strip()[3:]}", f"    {step['reason']}"])
+            out = step["generated"]
+            lines.append(f"  {out['file']}:{out['line']}  {out['name']}")
+    require(lines, f"unknown operation {name}")
+    return "\n".join(lines)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--draft", type=Path, help="spec.html at the draft pin")
     parser.add_argument("--write", action="store_true")
-    parser.add_argument("--show", action="store_true", help="follow numbered steps to the generated definitions")
+    report = parser.add_mutually_exclusive_group()
+    report.add_argument("--show", nargs="?", const="", metavar="RULE",
+                        help="follow one operation or all numbered steps to their definitions")
+    report.add_argument("--source-map", action="store_true", help="print the step index as JSON")
     args = parser.parse_args()
-    text = snapshot(args.draft.read_bytes() if args.draft else None)
-    code = render(plan(text))
-    addition = registration.render(registration.plan(text))
-    for path, contents in ((SNAPSHOT, text), (OUTPUT, code), (registration.OUTPUT, addition)):
+    raw = args.draft.read_bytes() if args.draft else None
+    text = snapshot(raw)
+    generated, index = translate(text)
+    if raw is not None:
+        lines = raw.decode().splitlines()
+        for rule in index["rules"]:
+            for step in rule["steps"]:
+                require(lines[step["upstream"] - 1].endswith(step["text"]), "wrong spec.html location")
+    trace = explain(index, args.show or None) if args.show is not None else None
+    for path, contents in {SNAPSHOT: text, **generated}.items():
         if args.write:
             path.write_text(contents, encoding="utf-8")
         else:
             require(path.read_bytes() == contents.encode(), f"{path.name} is stale, review and regenerate with --write")
-    if args.show:
-        show(text, code, addition)
+    if trace:
+        print(trace)
+    elif args.source_map:
+        print(json.dumps(index, ensure_ascii=False, indent=2))
     else:
         print(f"Checked registration, the promise shorthand, DisposeResources and the record shapes at {draft.REVISION}.")
 

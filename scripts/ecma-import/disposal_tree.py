@@ -92,7 +92,7 @@ def tree():
 def equations(head, body):
     t.project(head, header())
     bits = t.project(body, tree())
-    return f"""import disposal;
+    return f"""
 
 // Equations recovered from ESMeta's structured DisposeResources.
 namespace Disposal {{
@@ -169,14 +169,28 @@ namespace Disposal {{
 """
 
 
+def definitions(text, corrections):
+    # ESMeta read the unedited source. If this edition needs a correction,
+    # replay its equations against the original definitions in isolation.
+    if not corrections:
+        return "import registration;\nimport disposal;\n"
+    raw, _ = disposal.translate(text, ())
+    blocks = []
+    for path in (disposal.OUTPUT, registration.OUTPUT):
+        marker = f"import self::{path.stem}_inputs;"
+        require(raw[path].count(marker) == 1, f"unexpected imports in {path.name}")
+        blocks.append(raw[path].replace(marker, ""))
+    return "import registration_inputs;\nimport disposal_inputs;\n\n" + "\n".join(blocks)
+
+
 def compare(directory, replay):
     summary = (directory / "summary").read_text()
     require(re.match(rf"^- version: {draft.REVISION}(?:\s|$)", summary), "expected ESMeta logs for the draft pin")
     text = disposal.snapshot()
-    require(disposal.render(disposal.plan(text)) == disposal.OUTPUT.read_text(), "regenerate disposal.hthr")
+    generated, _ = disposal.translate(text)
+    for path, code in generated.items():
+        require(code == path.read_text(), f"regenerate {path.name}")
     rule, = read_algorithms(text, headers=disposal.HEADERS, productions={})
-    require(registration.render(registration.plan(text)) == registration.OUTPUT.read_text(),
-            "regenerate registration.hthr")
 
     def algorithm(source):
         data = (directory / "algos-json" / (source.name + ".json")).read_text()
@@ -187,12 +201,14 @@ def compare(directory, replay):
 
     obj = algorithm(rule)
     sources = registration.rules(text)
-    proof = "import registration;\n" + equations(obj["head"], obj["body"])
+    proof = definitions(text, disposal.CORRECTIONS) + equations(obj["head"], obj["body"])
     proof += registration_tree.equations(*map(algorithm, sources))
     OUT.mkdir(exist_ok=True, parents=True)
     path = OUT / "disposal_tree.hthr"
     path.write_text(proof, encoding="utf-8")
     check_bundle(path, replay)
+    if disposal.CORRECTIONS:
+        print("Compared the unedited draft only. See disposal.py --show for the separate corrections.")
     for operation in (rule, *sources):
         print(f"{operation.name}: header, {len(operation.steps)} steps and interaction equations agree.")
 

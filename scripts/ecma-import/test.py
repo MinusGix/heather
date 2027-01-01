@@ -9858,6 +9858,69 @@ class RegistrationTests(unittest.TestCase):
         self.assertNotIn("c.keys.async_dispose", z.equations(*json.loads(other)))
 
 
+class DisposalSourceTests(unittest.TestCase):
+    def test_draft_locations_reach_the_source_and_generated_definitions(self):
+        text = disposal.snapshot()
+        files, index = disposal.translate(text)
+        self.assertEqual(files, {p: p.read_text() for p in (disposal.OUTPUT, registration.OUTPUT)})
+        self.assertEqual(index["revision"], draft.REVISION)
+        rules = {rule["name"]: rule for rule in index["rules"]}
+        self.assertEqual({key: len(v["steps"]) for key, v in rules.items()},
+                         {"DisposeResources": 33, "AddDisposableResource": 13,
+                          "GetDisposeMethod": 16, "IfAbruptRejectPromise": 5})
+        lines = text.splitlines()
+        for rule in rules.values():
+            seen = set()
+            for step in rule["steps"]:
+                self.assertNotIn(step["path"], seen)
+                seen.add(step["path"])
+                i, j = step["columns"]
+                self.assertEqual(lines[step["line"] - 1][i - 1:j - 1], step["text"])
+                out = step["generated"]
+                target = files[DIRECTORY / out["file"]].splitlines()[out["line"] - 1]
+                self.assertRegex(target, r"^    fn " + out["name"].split("::")[1] + r"\b")
+        fields = next(s for s in rules["DisposeResources"]["steps"] if s["path"] == (4, 5, 3, 1, 4))
+        self.assertEqual((fields["upstream"], fields["generated"]["name"]), (7348, "Disposal::fields"))
+        trace = disposal.explain(index, "GetDisposeMethod")
+        self.assertIn("spec.html:7304  6  Let _syncMethod_", trace)
+        self.assertNotIn("Registration::add", trace)
+        with self.assertRaisesRegex(ValueError, "unknown operation"):
+            disposal.explain(index, "GetMethod")
+
+    def test_independent_edits_on_a_nested_step_and_a_shorthand(self):
+        text = disposal.snapshot()
+        before = "    1. Set _needsAwait_ to *false*."
+        call = "  1. Perform ? Call(_capability_.[[Reject]], *undefined*, « _value_.[[Value]] »)."
+        skip = Correction(disposal.DISPOSE, "", before.replace("false", "true"), before,
+                          "Clear the pending wait after the barrier.", (4, 4, 2))
+        reject = Correction(registration.REJECT, "", call.replace("Reject", "Resolve"), call,
+                            "Reject the promise on abrupt completion.", (2, 1))
+        bad = text.replace(before, skip.before).replace(call, reject.before)
+        files, index = disposal.translate(bad, [skip, reject])
+        self.assertEqual(disposal.translate(bad, [reject, skip]), (files, index))
+        for fix in (skip, reject):
+            rule, = [r for r in index["rules"] if r["clause"] == fix.clause]
+            step, = [s for s in rule["steps"] if "corrected" in s]
+            self.assertEqual((step["text"], step["corrected"], step["path"]), (fix.before, fix.after, fix.path))
+            self.assertEqual(step["reason"], fix.reason)
+            out = step["generated"]
+            code = files[DIRECTORY / out["file"]]
+            self.assertIn(fix.reason, code)
+            self.assertIn(out["name"].split("::")[1], code.splitlines()[out["line"] - 1])
+            self.assertEqual(code.split("\n", 1)[1], (DIRECTORY / out["file"]).read_text())
+            self.assertIn(fix.reason, disposal.explain(index))
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            disposal.translate(bad, [replace(skip, path=None), reject])
+        with self.assertRaisesRegex(ValueError, "stale"):
+            disposal.translate(text, [skip, reject])
+        with self.assertRaisesRegex(ValueError, "conflicting"):
+            disposal.translate(bad, [skip, reject, skip])
+        for wrong in (replace(skip, after="    1. Unparsed step."), replace(skip, reason=""),
+                      replace(skip, reason="a reason\nfn extra"), replace(skip, path=(4, 5, 2))):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                disposal.translate(bad, [wrong, reject])
+
+
 class DisposalTests(unittest.TestCase):
     def test_pinned_disposal_and_local_names(self):
         text = disposal.snapshot()
@@ -14064,6 +14127,42 @@ class Check(unittest.TestCase):
             with self.subTest(old=old):
                 self.reject_mutation(DIRECTORY / "disposal_observe.hthr", old, wrong, "disposal_report.hthr")
         self.reject_mutation(disposal.OUTPUT, "(Ok(v), AsyncDispose) =>", "(Ok(v), _) =>", "disposal_ignore.hthr")
+
+    def test_get_dispose_method_repair_rechecks_the_same_theorem(self):
+        text = disposal.snapshot()
+        right = "1. Let _syncMethod_ be ? GetMethod(_value_, %Symbol.dispose%)."
+        wrong = right.replace("Symbol.dispose", "Symbol.asyncDispose")
+        bad = text.replace(right, wrong)
+        fix = Correction(registration.GET, "", wrong, right, "Use the synchronous fallback key.", (6,))
+        client = "registration_select.hthr"
+        path = self.directory / registration.OUTPUT.name
+        broken, _ = disposal.translate(bad)
+        path.write_text(broken[registration.OUTPUT])
+        valid = self.check(path.name)
+        self.assertEqual(valid.returncode, 0, valid.stdout)
+        failed = self.check(client)
+        self.assertNotEqual(failed.returncode, 0, failed.stdout)
+        self.assertIn(client + ":", failed.stdout)
+
+        repaired, index = disposal.translate(bad, [fix])
+        path.write_text(repaired[registration.OUTPUT])
+        trace = disposal.explain(index, "GetDisposeMethod")
+        for part in (wrong[3:], right[3:], fix.reason):
+            self.assertIn(part, trace)
+        accepted = self.check(client)
+        self.assertEqual(accepted.returncode, 0, accepted.stdout)
+        with self.assertRaisesRegex(ValueError, "stale"):
+            disposal.translate(text, [fix])
+
+        # A comparison with ESMeta still has to see the two async lookups.
+        raw = disposal_tree.definitions(bad, [fix])
+        self.assertNotIn(fix.reason, raw)
+        self.assertIn("g.keys.async_dispose)).map(adapted", raw)
+        self.assertNotIn("g.keys.async_dispose)).map(adapted", path.read_text())
+        probe = self.directory / "uncorrected.hthr"
+        probe.write_text(raw)
+        checked = self.check(probe.name)
+        self.assertEqual(checked.returncode, 0, checked.stdout)
 
     def test_registration_proofs_require_lookup_capture_and_error_order(self):
         for old, wrong, proof in (
