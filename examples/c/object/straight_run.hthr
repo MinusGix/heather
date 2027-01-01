@@ -1,0 +1,62 @@
+// A complete request list suffices to discharge the path rule at
+// entry. Conversely a checked path must meet those same requests
+// on every successful straight-line run.
+export import self::straight_step;
+import std::core::option;
+import std::data::list::list;
+import x86::Std::List;
+import x86::Thread::Act;
+import x86::Thread::Asks;
+import x86::Thread::Eager;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Program;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Straight {
+    theorem start(lines: Code): lines.from(0) = lines {
+        match lines {
+            [] => Refl(),
+            [_, .._] => Refl(),
+        }
+    }
+
+    theorem required(
+        { own: Rights }, { lines: Code }, { v: View }, { Q: Views },
+        path: Program::Leads(own, v.rip, lines, [], Q, 0, v),
+        { us: ℕ → Undefined }, { r: Run },
+        h: run(lines, v, us) = Some(r),
+    ): Path::Due(own, r.due, Q(r.end)) {
+        have p := path(us);
+        rw(start(lines)) in p;
+        rw(-asks(own, lines, v.rip, Q, us, lines, 0, [], State::of(v), r, h));
+        p
+    }
+
+    fn Checked(own: Rights, lines: Code, v: View, Q: Views) → Sort {
+        (us: ℕ → Undefined) → ∃ r: Run, run(lines, v, us) = Some(r) ∧ Path::Due(own, r.due, Q(r.end))
+    }
+
+    theorem leads(
+        { own: Rights }, { lines: Code }, { v: View }, { Q: Views },
+        h: Checked(own, lines, v, Q),
+    ): Program::Leads(own, v.rip, lines, [], Q, 0, v) {
+        rw(Program::Leads, Program::LeadsBy, start(lines));
+        λ us => {
+            have ⟨r, ok, met⟩ := h(us);
+            rw(-asks(own, lines, v.rip, Q, us, lines, 0, [], State::of(v), r, ok)) in met;
+            met
+        }
+    }
+
+    theorem execute(
+        { own: Rights }, { lines: Code }, { v: View }, { Q: Views },
+        placed: Program(own, v.rip, lines),
+        h: Checked(own, lines, v, Q),
+    ): Eventually(own, Q, v) {
+        Program::run(placed, [], Q, 0, v, Linear::plus_zero(v.rip).symm, leads(h))
+    }
+}

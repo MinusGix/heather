@@ -1,0 +1,36 @@
+// Finish a straight-line trace at the RET boundary. The stack
+// load and target use the memory *after* the preceding stores.
+export import self::checkpoint;
+export import examples::c::object::straight_prefix;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Act;
+import x86::Thread::Asm;
+import x86::Thread::Eager;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Straight {
+    fn returning_at(base: Linear, at: ℕ, due: List<Need>, w: View) → Point {
+        Point::mk([AsmLine::mk(b"\xc3", Asm::ret)], at, due, State::of(w.at(base + bv(at, 64))))
+    }
+
+    fn finished(w: View, due: List<Need>) → Run {
+        Run::mk([Need::lands(w.mem.word(64, 8, w.gpr.rsp)), Need::reads(w.gpr.rsp, 8), ..due],
+            Effect::Cut::jumped(w))
+    }
+
+    theorem returned(base: Linear, at: ℕ, due: List<Need>, w: View, us: ℕ → Undefined):
+        returning_at(base, at, due, w).resume(base, us) = Some(finished(w, due))
+    {
+        Refl()
+    }
+
+    theorem finish(
+        { lines: Code }, { v: View }, { us: ℕ → Undefined }, { n, at: ℕ }, { due: List<Need> }, { w: View },
+        ok: prefix(lines, v, us, n) = Some(returning_at(v.rip, at, due, w)),
+    ): run(lines, v, us) = Some(finished(w, due)) {
+        resume(ok).trans(returned(v.rip, at, due, w, us))
+    }
+}

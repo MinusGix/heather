@@ -1,0 +1,111 @@
+// Evaluate a prefix without expanding the rest of the path on
+// the intermediate memory. Undefined values are numbered using
+// the *remaining* code, just as in the full execution.
+export import self::straight;
+import std::core::option;
+import std::data::list::list;
+import x86::Std::List;
+import x86::Thread::Act;
+import x86::Thread::Asks;
+import x86::Thread::Eager;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Straight {
+    struct Point {
+        code: Code,
+        at: ℕ,
+        due: List<Need>,
+        state: State,
+    }
+
+    fn onward(base: Linear, rest: Code, k: ℕ, due: List<Need>, f: Flow, op: Result<Unit>) → Option<Point> {
+        match f {
+            on => match op {
+                mk(_, s, ns) => Some(Point::mk(rest, k, rev_acc(ns, due), s.at(base + bv(k, 64)))),
+            },
+            _ => None,
+        }
+    }
+
+    fn Point::step(p: Point, base: Linear, us: ℕ → Undefined) → Option<Point> {
+        match p.code {
+            [] => None,
+            [l, ..rest] => onward(base, rest, p.at + l.size(), p.due, l.instr.flow(),
+                Eager::next(us(rest.length()), l.instr, l.size())(p.state)),
+        }
+    }
+
+    fn Point::resume(p: Point, base: Linear, us: ℕ → Undefined) → Option<Run> {
+        follow(base, us, p.code, p.at, p.due, p.state)
+    }
+
+    fn reach(base: Linear, us: ℕ → Undefined, n: ℕ, p: Point) → Option<Point> {
+        match n generalizing (p) {
+            0 => Some(p),
+            k + 1 => {
+                let q <- p.step(base, us);
+                reach(base, us, k, q)
+            },
+        }
+    }
+
+    fn prefix(lines: Code, v: View, us: ℕ → Undefined, n: ℕ) → Option<Point> {
+        reach(v.rip, us, n, Point::mk(lines, 0, [], State::of(v)))
+    }
+
+    theorem advances(
+        base: Linear, us: ℕ → Undefined, rest: Code, k: ℕ, due: List<Need>, f: Flow, op: Result<Unit>, { q: Point },
+        h: onward(base, rest, k, due, f, op) = Some(q),
+    ): advance(f, op, base + bv(k, 64), due, rest, follow(base, us, rest, k)) = q.resume(base, us) {
+        match f generalizing (h) {
+            on => match op generalizing (h) {
+                mk(_, s, ns) => {
+                    have a: Some(Point::mk(rest, k, rev_acc(ns, due), s.at(base + bv(k, 64)))) = Some(q) := h;
+                    rw(-Option::some_inj(a));
+                    Refl()
+                },
+            },
+            _ => false_elim(Option::none_ne_some(h)),
+        }
+    }
+
+    theorem moved(
+        base: Linear, us: ℕ → Undefined, p, q: Point,
+        h: p.step(base, us) = Some(q),
+    ): p.resume(base, us) = q.resume(base, us) {
+        match p generalizing (h) {
+            mk(code, at, due, s) => match code generalizing (h) {
+                [] => false_elim(Option::none_ne_some(h)),
+                [l, ..rest] => advances(base, us, rest, at + l.size(), due, l.instr.flow(),
+                    Eager::next(us(rest.length()), l.instr, l.size())(s), h),
+            },
+        }
+    }
+
+    theorem reached(
+        base: Linear, us: ℕ → Undefined, n: ℕ, p, q: Point,
+        ok: reach(base, us, n, p) = Some(q),
+    ): p.resume(base, us) = q.resume(base, us) {
+        match n generalizing (p, ok) {
+            0 => {
+                have eq: Some(p) = Some(q) := ok;
+                rw(Option::some_inj(eq));
+                Refl()
+            },
+            k + 1 => {
+                rw(reach) in ok;
+                have ⟨r, done, later⟩ := Option::bind_split(_, _, _, ok);
+                moved(base, us, p, r, done).trans(reached(base, us, k, r, q, later))
+            },
+        }
+    }
+
+    theorem resume(
+        { lines: Code }, { v: View }, { us: ℕ → Undefined }, { n: ℕ }, { p: Point },
+        ok: prefix(lines, v, us, n) = Some(p),
+    ): run(lines, v, us) = p.resume(v.rip, us) {
+        reached(v.rip, us, n, Point::mk(lines, 0, [], State::of(v)), p, ok)
+    }
+}

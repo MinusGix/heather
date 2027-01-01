@@ -1,0 +1,20 @@
+// Check the order of the data requests against the decoded
+// instructions. All paths here end in an eight-byte return read.
+export import examples::c::object::accounted;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Act;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+theorem c_requests(
+    { lines: Code }, { v: View }, { xs: List<C::Object::Straight::Access> }, us: ℕ → Undefined,
+    exact: OrSay(C::Object::Straight::trace(lines, v, us) = Some(C::Object::Straight::returning(v, xs)),
+        "check access order, width, address and return read") := by compute,
+): C::Object::Straight::trace(lines, v, us) = Some(C::Object::Straight::returning(v, xs)) {
+    exact
+}

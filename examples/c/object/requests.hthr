@@ -1,0 +1,67 @@
+// The observed sequence concerns data memory. Keep the order,
+// width and address of each request, including RET's stack read.
+export import self::straight;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Act;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Straight {
+    inductive Access {
+        read(r: Range),
+        write(r: Range),
+    }
+
+    fn reads(xs: List<Access>) → List<Range> {
+        match xs {
+            [] => [],
+            [x, .._] with (rest) => match x {
+                read(r) => [r, ..rest],
+                write(_) => rest,
+            },
+        }
+    }
+
+    fn writes(xs: List<Access>) → List<Range> {
+        match xs {
+            [] => [],
+            [x, .._] with (rest) => match x {
+                read(_) => rest,
+                write(r) => [r, ..rest],
+            },
+        }
+    }
+
+    fn data(ns: List<Need>) → List<Access> {
+        match ns {
+            [] => [],
+            [n, .._] with (rest) => match n {
+                reads(a, k) => [Access::read(Range::mk(a, k)), ..rest],
+                writes(a, k) => [Access::write(Range::mk(a, k)), ..rest],
+                _ => rest,
+            },
+        }
+    }
+
+    fn Run::accesses(r: Run) → List<Access> { data(rev_acc(r.due, [])) }
+
+    fn trace(lines: Code, v: View, us: ℕ → Undefined) → Option<List<Access>> {
+        let r <- run(lines, v, us);
+        Some(r.accesses())
+    }
+
+    fn Requests(lines: Code, v: View, xs: List<Access>) → Sort {
+        (us: ℕ → Undefined) → trace(lines, v, us) = Some(xs)
+    }
+
+    fn returning(v: View, xs: List<Access>) → List<Access> {
+        xs ++ [Access::read(Range::mk(v.gpr.rsp, 8))]
+    }
+
+    fn Data(lines: Code, v: View, xs: List<Access>) → Sort {
+        Requests(lines, v, returning(v, xs))
+    }
+}

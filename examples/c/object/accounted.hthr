@@ -1,0 +1,64 @@
+// A request certificate tells us exactly which data accesses are
+// present in the obligation of a checked path. Keep all the other
+// requests (such as landing addresses) in the execution proof.
+export import self::requests;
+export import self::straight_run;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Act;
+import x86::Thread::Asks;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Program;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Straight {
+    fn Accounted(own: Rights, lines: Code, v: View, xs: List<Access>, Q: Views) → Sort {
+        (us: ℕ → Undefined) → ∃ r: Run, run(lines, v, us) = Some(r) ∧ r.accesses() = xs ∧ Path::Due(own, r.due, Q(r.end))
+    }
+
+    theorem Requests::account(
+        { own: Rights }, { lines: Code }, { v: View }, { xs: List<Access> }, { Q: Views },
+        h: Requests(lines, v, xs),
+        path: Program::Leads(own, v.rip, lines, [], Q, 0, v),
+    ): Accounted(own, lines, v, xs, Q) {
+        λ us => {
+            have e := h(us);
+            rw(trace) in e;
+            have ⟨r, yes, eq⟩ := Option::bind_split(_, _, _, e);
+            ⟨r, yes, Option::some_inj(eq), required(path, yes)⟩
+        }
+    }
+
+    theorem Accounted::requests(
+        { own: Rights }, { lines: Code }, { v: View }, { xs: List<Access> }, { Q: Views },
+        h: Accounted(own, lines, v, xs, Q),
+    ): Requests(lines, v, xs) {
+        λ us => {
+            have ⟨r, ok, exact, _⟩ := h(us);
+            rw(trace, ok, Option::bind_ret_l, exact);
+            Refl()
+        }
+    }
+
+    theorem Accounted::checked(
+        { own: Rights }, { lines: Code }, { v: View }, { xs: List<Access> }, { Q: Views },
+        h: Accounted(own, lines, v, xs, Q),
+    ): Checked(own, lines, v, Q) {
+        λ us => {
+            have ⟨r, ok, _, met⟩ := h(us);
+            ⟨r, ok, met⟩
+        }
+    }
+
+    theorem Accounted::executes(
+        { own: Rights }, { lines: Code }, { v: View }, { xs: List<Access> }, { Q: Views },
+        h: Accounted(own, lines, v, xs, Q),
+        placed: Program(own, v.rip, lines),
+    ): Eventually(own, Q, v) {
+        execute(placed, h.checked)
+    }
+}

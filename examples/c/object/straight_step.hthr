@@ -1,0 +1,77 @@
+// Relate the computed requests to the exact obligation accepted
+// by the x86 path rule. The postcondition and rights are arbitrary.
+export import self::straight;
+import std::core::option;
+import std::data::list::list;
+import x86::Std::List;
+import x86::Thread::Act;
+import x86::Thread::Asks;
+import x86::Thread::Eager;
+import x86::Thread::Ends::{ Views };
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Straight {
+    theorem forward(
+        own: Rights, Q: Views, M: Path::More, due: List<Need>, to: ℕ, rest: Code, s: State,
+    ): Path::AskOn(own, [], Q, M, due, to, rest, s) = M(due, to, rest, s) {
+        match s {
+            State::mk(_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) => match due {
+                [] => Refl(),
+                [_, .._] => Refl(),
+            },
+        }
+    }
+
+    theorem step(
+        own: Rights, lines: Code, base: Linear, Q: Views, s: State, due: List<Need>, at: ℕ, rest: Code, f: Flow,
+        op: Result<Unit>, M: Path::More, more: List<Need> → State → Option<Run>, r: Run,
+        later: (ns: List<Need>) → (u: State) → more(ns, u) = Some(r)
+            → M(ns, at, rest, u) = Path::Due(own, r.due, Q(r.end)),
+        yes: advance(f, op, base + bv(at, 64), due, rest, more) = Some(r),
+    ): Path::StepBy(Path::Targets::evaluate, own, lines, [], base, Q, M, f, op, due, at, rest, s) =
+        Path::Due(own, r.due, Q(r.end))
+    {
+        match f generalizing (yes) {
+            on => match op generalizing (yes) {
+                mk(_, u, ns) => {
+                    let next := u.at(base + bv(at, 64));
+                    forward(own, Q, M, rev_acc(ns, due), at, rest, next).trans(later(_, next, yes))
+                },
+            },
+            away => match rest generalizing (yes) {
+                [] => match op generalizing (yes) {
+                    mk(_, u, ns) => {
+                        have same: Some(Run::mk(rev_acc(ns, due), u.view())) = Some(r) := yes;
+                        rw(-Option::some_inj(same));
+                        Refl()
+                    },
+                },
+                [_, .._] => false_elim(Option::none_ne_some(yes)),
+            },
+            _ => false_elim(Option::none_ne_some(yes)),
+        }
+    }
+
+    theorem asks(
+        own: Rights, lines: Code, base: Linear, Q: Views, us: ℕ → Undefined, code: Code, at: ℕ, due: List<Need>,
+        s: State, r: Run,
+        yes: follow(base, us, code, at, due, s) = Some(r),
+    ): Path::AsksBy(Path::Targets::evaluate, own, lines, [], base, Q, code.length(), us, due, at, code, s) =
+        Path::Due(own, r.due, Q(r.end))
+    {
+        match code generalizing (at, due, s, yes) {
+            [] => false_elim(Option::none_ne_some(yes)),
+            [l, ..rest] with (more) => {
+                let M := λ (ns: List<Need>) (to: ℕ) (xs: Code) (u: State) =>
+                    Path::AsksBy(Path::Targets::evaluate, own, lines, [], base, Q, rest.length(), us, ns, to, xs, u);
+                let end := at + l.size();
+                step(own, lines, base, Q, s, due, end, rest, l.instr.flow(),
+                    Eager::next(us(rest.length()), l.instr, l.size())(s),
+                    M, follow(base, us, rest, end), r, λ ns u => more(end, ns, u), yes)
+            },
+        }
+    }
+}

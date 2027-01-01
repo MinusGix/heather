@@ -1,0 +1,39 @@
+// Certificate for one decoded routine. Keep the physical requests
+// separate from the logical updates in a source-to-machine proof.
+export import self::leaf;
+export import examples::c::object::accounted;
+import std::data::list::list;
+import x86::Thread::Asks;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Effect {
+    fn Events → Sort { View → List<Straight::Access> }
+
+    fn Reported(t: Target, fs: List<Feature>, lines: Code, body: Body, events: Events) → Sort {
+        (own: Rights) → (v: View) → Access(own.using(fs), v, body(v))
+            → Straight::Accounted(own.using(fs), lines, v, Straight::returning(v, events(v)), Returned(t, v, body(v)))
+    }
+
+    theorem PathWith::report(
+        { t: Target }, { fs: List<Feature> }, { lines: Code }, { body: Body }, { events: Events },
+        path: PathWith(t, fs, lines, body),
+        requests: (v: View) → Straight::Data(lines, v, events(v)),
+    ): Reported(t, fs, lines, body, events) {
+        λ own v ok => Straight::Requests::account(requests(v), path(own, v.rip, v, ok))
+    }
+
+    theorem Reported::execute(
+        { t: Target }, { fs: List<Feature> }, { lines: Code }, { body: Body }, { events: Events },
+        h: Reported(t, fs, lines, body, events),
+        run: Program::Rule(lines),
+    ): Execution(t, fs, lines, body) {
+        λ own v p a => run(Path::Targets::evaluate, own.using(fs), v.rip,
+            p, [], Returned(t, v, body(v)), 0, v, Linear::plus_zero(v.rip).symm,
+            Straight::leads(h(own, v, a).checked))
+    }
+}
