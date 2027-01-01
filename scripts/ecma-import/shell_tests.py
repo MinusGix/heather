@@ -215,6 +215,12 @@ BIGINT_OPERATORS = {
         ("unary-minus", "966395b4b4a02425910736c8aa2f1d5285601d2d481408cca3c905c68b711dcc"),
     )
 }
+GENERATOR_GROUPS = {
+    "test/built-ins/GeneratorPrototype": "9b10f8afb606f27bce3aaea351d9ada34ad38c96a61a899d5a6e0190e9dc9923",
+    "test/built-ins/GeneratorPrototype/next": "090c5764cd6a1067d9ffa0d2ec707b778ee24bed5a683385d9345e2ff64a534e",
+    "test/built-ins/GeneratorPrototype/return": "0711cd7df622fc686ce1bbed313b258cdfb0feeaa776ef015ef75296f19322d5",
+    "test/built-ins/GeneratorPrototype/throw": "180635ac3a23b40af099c24ebde148ed04503378088014e1721e088c1b537803",
+}
 # Select the iterator scripts independently of the loop binding group.
 ITERATOR_LOOPS = "test/language"
 ARGUMENTS = "test/language/arguments-object"
@@ -348,6 +354,8 @@ SELECT = {
 DONE = "doneprintHandle.js"
 TYPED_HELPERS = ("detachArrayBuffer.js", "propertyHelper.js", "testTypedArray.js")
 HELPERS = {
+    **{p: ("isConstructor.js", "propertyHelper.js") for p in GENERATOR_GROUPS},
+    "test/built-ins/GeneratorPrototype": ("propertyHelper.js",),
     ARGUMENTS: ("propertyHelper.js", DONE),
     ARGUMENTS + "/mapped": ("propertyHelper.js",),
     ARGUMENTS + "/unmapped": ("propertyHelper.js",),
@@ -460,6 +468,7 @@ PINS = {
     **SCOPE,
     **LOCALS,
     **ARGUMENT_GROUPS,
+    **GENERATOR_GROUPS,
     **OWNERSHIP,
     **BLOCK,
     **PARAMETERS,
@@ -568,7 +577,7 @@ LABELS = {LT: "<", GT: ">", LE: "<=", GE: ">=",
           NONEXTENSIBLE: "Stage 3 nonextensible-applies-to-private"}
 DESCRIPTOR_FOLDERS = PUBLIC_DEFINE.keys() | PUBLIC_LOOKUP.keys() | BATCH.keys() | OWN_KEYS.keys() | ENUMERATION.keys() | PROXY_KEYS.keys() | OWN_DESCRIPTORS.keys() | OWNERSHIP.keys()
 LABELS.update({folder: folder.removeprefix("test/built-ins/").replace("/", ".") for folder in PINS
-               if folder in VIEWS or folder in REFLECT_METHODS or folder in DESCRIPTOR_FOLDERS
+               if folder in VIEWS or folder in GENERATOR_GROUPS or folder in REFLECT_METHODS or folder in DESCRIPTOR_FOLDERS
                or folder.startswith(("test/built-ins/Map/", "test/built-ins/Set/", "test/built-ins/Number/",
                                      "test/built-ins/String/", "test/built-ins/StringIteratorPrototype/",
                                      "test/built-ins/BigInt/", "test/built-ins/Boolean/", "test/built-ins/Symbol/"))})
@@ -584,6 +593,7 @@ LABELS.update({p: p.removeprefix("test/").removeprefix("language/") for p in BLO
 LABELS[ITERATOR_LOOPS] = "for-of iterator protocol"
 LABELS["test/language/statements"] = "declaration properties"
 GROUPS = {"ownership": tuple(OWNERSHIP), "arguments": tuple(ARGUMENT_GROUPS), "iterators": (ITERATOR_LOOPS,),
+          "generators": tuple(GENERATOR_GROUPS),
           "block": ("test/language/statements/block", *BLOCK),
           "locals": tuple(LOCALS), "scope": tuple(SCOPE), "identifiers": tuple(IDENTIFIERS), "lexical": tuple(LEXICAL),
           "directives": tuple(SYNTAX), "reflect": tuple(REFLECT_METHODS), "typed-own": tuple(TYPED_OWN),

@@ -1,0 +1,61 @@
+// The caller looks at all three objects only after the third call has
+// returned or thrown. For example, sharing an object between two yields
+// would break the fresh-index check, even if both values were equal.
+import self::generator_inspect;
+
+namespace Generator {
+    fn trace<X>(first, parent: ℕ, run: Result<Report, Value> × Heap<Pending, X>) → List<Sample> {
+        let s := run.snd;
+        match run.fst {
+            Err(x) => [SawThrow(x)],
+            Ok(r) => [
+                inspect(s, parent, first, Ok(r.first)),
+                inspect(s, parent, Succ(first), Ok(r.second)),
+                inspect(s, parent, Succ(Succ(first)), r.last),
+            ],
+        }
+    }
+
+    theorem observations<X>(
+        f: Instance, parent: ℕ, e: Exit, run: Result<Report, Value> × Heap<Pending, X>,
+        o: Outcome(f, parent, e, run),
+    ): trace(Succ(f.id), parent, run) =
+        [SeenValue(f.program.work, false), SeenValue(f.program.cleanup, false), e.observation()]
+    {
+        let s := run.snd;
+        let i := Succ(f.id);
+        have work := inspected(s, i, parent, f.program.work, false, o.yields.work);
+        have cleanup := inspected(s, Succ(i), parent, f.program.cleanup, false, o.yields.cleanup);
+        have size: Succ(Succ(i)) = f.id + 3 := by omega;
+        have visible: Visible(s, Succ(Succ(i)), parent, e) := { rw(size); o.last };
+        have last := inspected_exit(s, Succ(Succ(i)), parent, e, visible);
+        rw(trace, o.calls, Exit::report_at);
+        have answer:
+            [inspect(s, parent, i, Ok(Object(i))), inspect(s, parent, Succ(i), Ok(Object(Succ(i)))),
+                inspect(s, parent, Succ(Succ(i)), e.answer(Succ(Succ(i))))] =
+            [SeenValue(f.program.work, false), SeenValue(f.program.cleanup, false), e.observation()] :=
+            { rw(work, cleanup, last); Refl() };
+        answer
+    }
+
+    fn Cleanup::observe<X>(
+        q: Cleanup,
+        c: Client<Pending, X>,
+        s: Heap<Pending, X>,
+        proto: ℕ,
+        initial: Value,
+        middle, last: Command,
+    ) → List<Sample> {
+        trace(Succ(s.heap.extra.next), c.realm.object_proto, q.run(c, proto, initial, middle, last).run(s))
+    }
+
+    theorem Cleanup::samples<X>(
+        q: Cleanup, c: Client<Pending, X>, s: Heap<Pending, X>, proto: ℕ, initial: Value, middle, last: Command,
+        ok: Ready(s),
+    ): q.observe(c, s, proto, initial, middle, last) =
+        [SeenValue(q.work, false), SeenValue(q.cleanup, false), q.final(middle, last).observation()]
+    {
+        observations(q.instance(s), c.realm.object_proto, q.final(middle, last),
+            q.run(c, proto, initial, middle, last).run(s), q.outcome(c, s, proto, initial, middle, last, ok))
+    }
+}

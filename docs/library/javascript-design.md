@@ -38,7 +38,9 @@ exact conditions for a return, a throw and an infinite sequence of yields.
 [The round trip](javascript-iterators.md#from-a-list-and-back) uses this
 collector to recover every element of a private list iterator.
 [Another yield](javascript-iterators.md#when-return-yields-again) explains
-how `return` can leave a generator suspended inside `finally`.
+how `return` can leave a generator suspended inside `finally`. The
+[generator comparison](javascript-iterators.md#comparing-generator-results)
+checks all the returned objects after the last call.
 The [Unicode example](javascript-strings.md) explains why exactly 2,049
 JavaScript strings become a single U+FFFD at a Web IDL boundary.
 The [indexing proof](javascript-indices.md) shows which calls to

@@ -1,0 +1,79 @@
+// A caller catches an exception from an initial return or throw, then
+// tries another command. Read the outcomes from the shared final store.
+import self::generator_trace;
+
+namespace Generator {
+    fn Client::second_try<Q, X>(
+        c: Client<Q, X>,
+        id: ℕ,
+        next: Command,
+        i: ℕ,
+        first: Result<Value, Value> × Heap<Q, X>,
+    ) → List<Sample> {
+        let second := c.send(Object(id), next).run(first.snd);
+        [inspect(second.snd, c.realm.object_proto, i, first.fst),
+            inspect(second.snd, c.realm.object_proto, first.snd.heap.extra.next, second.fst)]
+    }
+
+    theorem cancel_ready<Q, X>(
+        s: Heap<Q, X>, id: ℕ, g: Slots<Q>,
+        ok: Ready(s),
+        prior: id < s.heap.extra.next,
+    ): Ready(cancel(s, id, g)) {
+        apply Ready::mk(cancel_space(s, id, g, ok.room));
+        λ j h => {
+            have le: s.heap.extra.next <= j := h;
+            world(s).away(id, g with { phase = Completed }, world(s).stack, j, by omega).trans(ok.vacant(j, le))
+        }
+    }
+
+    theorem Client::observed_exits<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, e: Exit, next: Command,
+        ok: Ready(s),
+        found: world(s).generators(id) = Some(g),
+        brand: g.brand = None, phase: g.phase = Completed,
+    ): c.second_try(id, next, s.heap.extra.next, c.terminal(s, e)) = [e.observation(), next.after().observation()] {
+        let a := c.terminal(s, e);
+        let b := c.terminal(a.snd, next.after());
+        have first := c.one_exit(s, e, ok);
+        have same := first.right.left;
+        have still: world(a.snd).generators(id) = Some(g) := { rw(same.stable); found };
+        have later := c.past_end(a.snd, id, g, next, still, brand, phase, same.room.room);
+        have last := c.one_exit(a.snd, next.after(), same.room);
+        have item := preserved(a.snd, b.snd, s.heap.extra.next, c.realm.object_proto, next.after().cost(), e,
+            last.right.left, same.count.symm, first.right.right);
+        have x := inspected_exit(b.snd, s.heap.extra.next, c.realm.object_proto, e, item);
+        have y := inspected_exit(b.snd, a.snd.heap.extra.next, c.realm.object_proto, next.after(), last.right.right);
+        rw(second_try, later, first.left, last.left, x, y);
+        Refl()
+    }
+
+    fn Cleanup::immediate<X>(
+        q: Cleanup,
+        c: Client<Pending, X>,
+        s: Heap<Pending, X>,
+        proto: ℕ,
+        e: Exit,
+        next: Command,
+    ) → List<Sample> {
+        let first := create<Pending, X>(q.body(), None, proto, None).bind(λ id => c.send(Object(id), e.command()));
+        c.second_try(s.heap.extra.next, next, Succ(s.heap.extra.next), first.run(s))
+    }
+
+    theorem Cleanup::immediate_law<X>(
+        q: Cleanup, c: Client<Pending, X>, s: Heap<Pending, X>, proto: ℕ, e: Exit, next: Command,
+        ok: Ready(s),
+    ): q.immediate(c, s, proto, e, next) = [e.observation(), next.after().observation()] {
+        let t := prepared(s, q.body(), None, proto, None);
+        let i := s.heap.extra.next;
+        let f := q.instance(s);
+        let g := f.at(SuspendedStart);
+        have ready := q.installed(s, proto, ok);
+        have before := c.before_start(t, i, g, e, ready.found, Refl(), Refl(), ready.room.room);
+        have room := cancel_ready(t, i, g, ready.room, ready.prior);
+        have result := c.observed_exits(cancel(t, i, g), i, f.at(Completed), e, next, room,
+            cancelled(t, i, g), Refl(), Refl());
+        rw(immediate, Eval::bind, created, before);
+        result
+    }
+}

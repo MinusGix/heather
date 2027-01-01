@@ -479,3 +479,42 @@ of source text are outside the table. The example encodes the two yields
 and the control flow of `finally` directly in Heather. The proofs of
 message delivery and permanent completion work for any body in this
 synchronous instruction language.
+
+## Comparing generator results
+
+```sh
+scripts/ecma-import/compare-generators.py --engine node --replay
+scripts/ecma-import/shell_tests.py target/ecma/test262 --engine node --group generators
+```
+
+The [JavaScript fixture](../../scripts/ecma-import/generator-cases.js)
+uses a distinct symbol for each yielded value, the fallback, each
+argument and an extra argument. Every call under test has one of four
+argument lists. It may receive no argument, explicit `undefined`, a
+symbol, or a symbol followed by the extra argument.
+
+- In 144 cases `next` starts the body before the two calls under test.
+  Each of those calls has three possible methods and four argument lists.
+  The first two calls of the whole sequence each yield a value.
+- In 96 cases the first call is `return` or `throw` before the body starts.
+  The caller catches any exception and calls another method. The
+  [initial exit proof](../../examples/javascript/generator_immediate.hthr)
+  uses the same generator for both calls.
+
+After the calls, the fixture inspects every saved result. Reusing the
+generator or an earlier object fails the identity check. The
+[Heather observer](../../examples/javascript/generator_inspect.hthr)
+checks the exact expected identity, prototype, creation order, property
+attributes, value and flag in the final heap. [`Cleanup::samples`](../../examples/javascript/generator_trace.hthr)
+proves what the observer sees for any ready initial heap. The
+[predictor](../../scripts/ecma-import/generator_probes.py) supplies
+candidates for these equations. Tests also require proofs of inequality
+for a repeated value, the wrong done flag and three other false results.
+
+All 240 observations agreed in Node 24.22.3 and 26.15.1,
+SpiderMonkey 128.14.0, QuickJS 2025-04-26 and 2026-06-04,
+Chromium 156.0.8078.79 and Firefox 153.5.1. The five shells also ran
+the [61 Test262 scripts](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/built-ins/GeneratorPrototype)
+in both ordinary and strict mode. All 610 runs passed. Some scripts
+exercise other language features, including nested `catch` blocks.
+They check the engines directly.

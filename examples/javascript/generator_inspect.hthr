@@ -1,0 +1,73 @@
+// Project actual generator outcomes from the final store. A returned
+// object must be fresh at the expected index, with the right prototype,
+// both own data properties, their attributes and their creation order.
+import self::generator_outcome;
+
+namespace Generator {
+    inductive Sample {
+        SeenValue(v: Value, done: Bool),
+        SawThrow(x: Value),
+        UnexpectedResult,
+    }
+
+    generate decidable_eq(Sample);
+
+    fn expected_parent(a: Option<NewOrdinary>, proto: ℕ) → Bool {
+        match a {
+            None => false,
+            Some(obj) => match obj.read(PrototypeName) {
+                Some(Data(Object(i))) => i == proto,
+                _ => false,
+            },
+        }
+    }
+
+    fn fields(item, done: Option<OwnProperty>) → Sample {
+        match (item, done) {
+            (Some(DataProperty(v, true, true, true)), Some(DataProperty(Boolean(d), true, true, true))) =>
+                SeenValue(v, d),
+            _ => UnexpectedResult,
+        }
+    }
+
+    fn inspect<Q, X>(s: Heap<Q, X>, proto, expected: ℕ, output: Result<Value, Value>) → Sample {
+        match output {
+            Err(x) => SawThrow(x),
+            Ok(Object(i)) =>
+                if i == expected && expected_parent(s.heap.extra.created(i), proto)
+                    && s.created(i) == [Iteration::value_key, Iteration::done_key]
+                { fields(s.heap.own(i, Iteration::value_key), s.heap.own(i, Iteration::done_key)) } else { UnexpectedResult },
+            _ => UnexpectedResult,
+        }
+    }
+
+    theorem inspected<Q, X>(
+        s: Heap<Q, X>, i, proto: ℕ, v: Value, d: Bool,
+        desc: ResultAt(s, i, proto, v, d),
+    ): inspect(s, proto, i, Ok(Object(i))) = SeenValue(v, d) {
+        have index := Reflects::eq_true(_, same_reflects(i, i), Refl());
+        have base := Reflects::eq_true(_, same_reflects(proto, proto), Refl());
+        let keys := [Iteration::value_key, Iteration::done_key];
+        have order := Reflects::eq_true(_, List<PropertyKey>.eq_reflects(keys, keys), Refl());
+        have parent: expected_parent(Some(CreationHeap::ready(Some(proto), [])), proto) = true := base;
+        rw(inspect, desc.base, desc.order, desc.item, desc.flag, index, order, parent);
+        Refl()
+    }
+
+    fn Exit::observation(e: Exit) → Sample {
+        match e {
+            Raised(x) => SawThrow(x),
+            Returned(v) => SeenValue(v, true),
+        }
+    }
+
+    theorem inspected_exit<Q, X>(
+        s: Heap<Q, X>, i, proto: ℕ, e: Exit,
+        seen: Visible(s, i, proto, e),
+    ): inspect(s, proto, i, e.answer(i)) = e.observation() {
+        match e {
+            Raised(_) => Refl(),
+            Returned(v) => inspected(s, i, proto, v, true, seen),
+        }
+    }
+}

@@ -22,6 +22,8 @@ class Probe:
     counterproposal: Callable | None = None
     prelude: Callable | None = None
     difference: Callable | None = None
+    # Supply arguments (such as a heap invariant) that rewriting can't infer from the result.
+    observation_args: str = ""
 
 
 def bit(b):
@@ -52,7 +54,7 @@ def equations(probe, path, rows, differences=()):
         # observations avoids evaluating the program once per engine.
         proof = probe.difference(case, actual) if probe.difference else "by decide"
         lines.extend([f"    // {case}", f"    theorem difference_{number}{probe.parameters}: {case.term()} ≠",
-                      f"        {actual}", "    {", f"        rw(observation_{agreed[case]});",
+                      f"        {actual}", "    {", f"        rw(observation_{agreed[case]}{probe.observation_args});",
                       f"        {proof}", "    }"])
     path.write_text("\n".join(lines + ["}", ""]), encoding="utf-8")
     return positions

@@ -168,6 +168,7 @@ import arguments_cases
 import arguments_predictions
 import arguments_probes
 import iterator_probes
+import generator_probes
 import ownership_cases
 import ownership_probes
 import enumeration_probes
@@ -8682,6 +8683,62 @@ class DirectiveTests(unittest.TestCase):
         self.assertNotIn("instanceof SyntaxError", script)
         with self.assertRaisesRegex(ValueError, "negative"):
             test_source(runtime.replace("throw", "return"), False)
+
+
+class GeneratorTests(unittest.TestCase):
+    def test_live_and_completed_generators_have_distinct_predictions(self):
+        p = generator_probes
+        inputs = list(p.cases())
+        self.assertEqual(len(inputs), 240)
+        self.assertEqual(sum(x.started for x in inputs), 144)
+        self.assertEqual(len({x.term() for x in inputs}), len(inputs))
+        self.assertEqual(len({json.dumps(x.input()) for x in inputs}), len(inputs))
+        self.assertFalse(any(not x.started and x.first == "next" for x in inputs))
+        for x in inputs:
+            self.assertEqual(p.predict(x).count(", false)"), 2 if x.started else 0)
+        c = p.Case(True, "throw", "Extra", "next", "Single")
+        prefix = [["Result", 0, False], ["Result", 1, False]]
+        self.assertEqual(p.predict(c), p.decode(prefix + [["Throw", 4]]))
+        self.assertEqual(p.predict(replace(c, second="return")), p.decode(prefix + [["Result", 5, True]]))
+        self.assertEqual(p.predict(replace(c, second="throw")), p.decode(prefix + [["Throw", 5]]))
+        self.assertEqual(p.predict(replace(c, started=False)),
+                         p.decode([["Throw", 4], ["Result", "Undefined", True]]))
+        for mode in ("Missing", "Explicit"):
+            self.assertEqual(p.predict(replace(c, first_args=mode)), p.decode(prefix + [["Throw", "Undefined"]]))
+        group = shell_tests.GROUPS["generators"]
+        self.assertEqual({p.rsplit("/", 1)[1] for p in group}, {"GeneratorPrototype", "next", "return", "throw"})
+        self.assertTrue(set(group) <= shell_tests.PINS.keys() & shell_tests.LABELS.keys() & shell_tests.HELPERS.keys())
+
+    def test_generator_decode_checks_symbol_and_done_bit(self):
+        p = generator_probes
+        self.assertEqual(p.decode([["Wrong"], ["Throw", 0]]), "[UnexpectedResult, SawThrow(Symbol(0))]")
+        for bad in ([], [0], [["Wrong"]] * 4, [[], []], [["Throw", True]] * 2, [["Throw", 7]] * 2,
+                    [["Result", -1, False]] * 2, [["Result", "Undefined", 1]] * 2, [["Result", 1]] * 2,
+                    [["Result", "Symbol(2)", True]] * 2):
+            with self.subTest(row=bad), self.assertRaises(ValueError):
+                p.decode(bad)
+
+    def test_generator_samples_require_exact_heap_and_exception(self):
+        p = generator_probes
+        c = p.Case(True, "throw", "Single", "next", "Extra")
+        d = replace(c, started=False)
+        cases = [c, d, replace(c, first="next"), replace(c, second="return"),
+                 replace(d, first="return", first_args="Missing", second="throw")]
+        rows = [(x, p.predict(x)) for x in cases]
+        changes = [(c, "Symbol(1)", "Symbol(0)"), (c, "false", "true"), (c, "SawThrow(Symbol(4))", "UnexpectedResult"),
+                   (c, "Symbol(4)", "Symbol(5)"), (d, "Undefined", "Symbol(5)")]
+        wrong = [(x, p.predict(x).replace(old, new, 1)) for x, old, new in changes]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "generator_check.hthr"
+            probe_results.equations(p.PROBE, path, rows, wrong)
+            good = probe_results.check(path)
+            self.assertEqual(good.returncode, 0, good.stdout)
+            for case, bad in wrong:
+                self.assertNotEqual(bad, p.predict(case))
+                probe_results.equations(p.PROBE, path, [(case, bad)])
+                reject = probe_results.check(path)
+                self.assertNotEqual(reject.returncode, 0, reject.stdout)
+                self.assertIn("generator_check.hthr:", reject.stdout)
 
 
 class IteratorTests(unittest.TestCase):
