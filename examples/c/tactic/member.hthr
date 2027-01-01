@@ -22,6 +22,21 @@ namespace C::Tactic::Query {
     }
 
     inst fn available<A>({ x: A }) → Found(Some(x), x) { Found::mk(Refl()) }
+
+    // Key the result by the interface and spelling. Clients can use
+    // one checked proof for every query on the same field.
+    class Located(f: Source::Records::Interface, q: Source::Text, p: Source::Records::Place) {
+        eq: f.select(q) = Some(p),
+    }
+
+    inst fn resolve(
+        { f: Source::Records::Interface },
+        { q: Source::Text },
+        { p: Source::Records::Place },
+        inst hit: Found(f.select(q), p),
+    ) → Located(f, q, p) {
+        Located::mk(hit.eq)
+    }
 }
 
 theorem c_project(
@@ -30,7 +45,7 @@ theorem c_project(
     { x: C::Source::Records::Reading },
     declared: C::Source::Records::interface_of(model, src) = Some(f),
     { p: C::Source::Records::Place },
-    inst read: C::Tactic::Query::Found(f.select(query), p),
+    inst read: C::Tactic::Query::Located(f, query, p),
     inst pick: C::Tactic::Query::Pick(C::Source::Records::outputs(xs), C::Source::Records::field(a, p, x)),
     ty: OrSay(p.snd.kind = C::Source::Records::kind(x), "the field has a different C type") := by compute,
 ): C::Source::Records::Projection(model, src, a, xs, query, x) {
@@ -43,7 +58,7 @@ theorem c_member(
     { m: C::Store::Pointers::Heap }, { query: C::Source::Text }, { x: C::Source::Records::Reading },
     declared: C::Source::Records::interface_of(model, src) = Some(f),
     h: C::Source::Records::Established(model, src, a, xs, s, m), { p: C::Source::Records::Place },
-    inst read: C::Tactic::Query::Found(f.select(query), p),
+    inst read: C::Tactic::Query::Located(f, query, p),
     inst pick: C::Tactic::Query::Pick(C::Source::Records::outputs(xs), C::Source::Records::field(a, p, x)),
     ty: OrSay(p.snd.kind = C::Source::Records::kind(x), "the field has a different C type") := by compute,
 ): C::Source::Records::Member(model, src, a, h.out, query, x) {

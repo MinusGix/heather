@@ -1,0 +1,30 @@
+// Split parsing a selector from placing it in a record. The first
+// proof is shared by all revisions, targets and object files.
+export import self::member;
+export import self::scan;
+export import examples::c::writes::targets;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+import std::tactic::ground;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_selector(
+    { q: C::Source::Text }, t: C::Source::Init::Phrase::Target,
+    scanned: C::Source::ByteText::stream.whole(q) = Ok(t.words()),
+    names: OrSay(t.valid() = true, "expected a root and valid field names") := by compute,
+): C::Source::ByteText::read(C::Source::Init::selector, q) = Some(t.dst()) {
+    C::Source::ByteText::parsed(scanned, Parser::whole_reads(t.read(names, Parser::exact_refuses(λ h => impossible_ft(h)))))
+}
+
+fn c_located(
+    { f: C::Source::Records::Interface },
+    { q: C::Source::Text },
+    { p: C::Source::Records::Place },
+    { dst: C::Source::Init::Selector },
+    parsed: C::Source::ByteText::read(C::Source::Init::selector, q) = Some(dst),
+    found: OrSay(C::Source::Init::select_field(f.roots(), dst) = Some(p), "the field has a different root or layout") := by compute,
+) → C::Tactic::Query::Located(f, q, p) {
+    C::Tactic::Query::Located::mk({ rw(C::Source::Records::Interface::select, parsed, Option::bind_ret_l); found })
+}

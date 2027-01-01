@@ -32,7 +32,7 @@ namespace C::Source::Records::Named {
         { fs: Fields },
         { rs: List<Range> },
         { slot: Init::Member },
-        inst found: Tactic::Query::Found(f.select(q), (id, slot)),
+        inst found: Tactic::Query::Located(f, q, (id, slot)),
         inst rest: Ranges(f, id, base, fs, rs),
     ) → Ranges(f, id, base, [(q, c), ..fs], [Range::mk(base + bv(slot.at, 64), slot.kind.width()), ..rs]) {
         Ranges::mk({

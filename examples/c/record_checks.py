@@ -168,9 +168,9 @@ namespace C::Source::Records::Comparison::LP64 {
     path.write_text(imports + good + "}\n")
     check(path)
     cases = [
-        ("missing", "head->gone", count, "Found"),
-        ("root", "other->count", count, "Found"),
-        ("extra", "head->count++", count, "Found"),
+        ("missing", "head->gone", count, "Located"),
+        ("root", "other->count", count, "Located"),
+        ("extra", "head->count++", count, "Located"),
         ("wrong_object", "tail->next", ptr, "Pick"),
         ("wrong_input", "head->next", ptr.replace("tail", "head"), "Pick"),
         ("width", "head->count", count.replace("4,", "8,").replace("32", "64"), "Pick"),

@@ -28,7 +28,7 @@ namespace C::Source::Records {
         { x: Reading },
         { qs: Questions },
         { p: Place },
-        inst read: Tactic::Query::Found(f.select(q), p),
+        inst read: Tactic::Query::Located(f, q, p),
         inst ty: SameKind(p.snd.kind, kind(x)),
         inst pick: Tactic::Query::Pick(outputs(xs), field(a, p, x)),
         inst rest: Selection(f, a, xs, qs),
