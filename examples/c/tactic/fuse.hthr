@@ -1,0 +1,86 @@
+// Give c_issue one vector store for two adjacent scalar writes.
+// Each of its sixteen bytes must already be writable.
+export import self::issue;
+export import examples::c::install::packed;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import std::num;
+import x86::Thread::Act;
+import x86::Thread::Operands;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Effect {
+    theorem together(
+        { own: Rights }, a: Linear, n, m: ℕ,
+        first: Need::Met(own, Need::writes(a, n)),
+        last: Need::Met(own, Need::writes(a + bv(n, 64), m)),
+    ): Need::Met(own, Need::writes(a, n + m)) {
+        λ i ok => {
+            if low: i < n {
+                first(i, low)
+            } else {
+                have high := last(i - n, by omega);
+                have eq: n + (i - n) = i := by omega;
+                rw(Linear::plus_plus, eq) in high;
+                high
+            }
+        }
+    }
+
+    fn adjacent(a, x, y: Linear) → List<Update> {
+        [Update::write(Put::mk(a, 8, x)), Update::write(Put::mk(a + bv(8, 64), 8, y))]
+    }
+
+    fn fields(base: Linear, n: ℕ, x, y: Linear) → List<Update> {
+        [Update::write(Put::mk(Act::moved(base, bv(n, 64)), 8, x)),
+            Update::write(Put::mk(Act::moved(base, bv(n + 8, 64)), 8, y))]
+    }
+
+    theorem next(base: Linear, n: ℕ, x, y: Linear):
+        fields(base, n, x, y) = adjacent(Act::moved(base, bv(n, 64)), x, y)
+    {
+        rw(fields, adjacent, -Follows::moved_sum(base, bv(n, 64)), Linear::plus_plus, Follows::moved_sum(base, bv(n + 8, 64)));
+        Refl()
+    }
+
+    fn packed(a, x, y: Linear) → List<Update> {
+        [Update::write(Put::mk(a, 16, Install::Machine::Lanes32::pair(x, y)))]
+    }
+}
+
+fn c_fuse(
+    { own: Rights },
+    { v: View },
+    { xs: List<C::Object::Effect::Update> },
+    h: C::Object::Effect::Access(own, v, xs),
+    a, x, y: Linear,
+    fields: OrSay((xs = C::Object::Effect::adjacent(a, x, y)), "expected two adjacent eight-byte stores") := by compute,
+) → C::Object::Effect::Plan(own, v, xs) {
+    have e: xs = C::Object::Effect::adjacent(a, x, y) := fields;
+    C::Object::Effect::Plan::mk(
+        C::Object::Effect::packed(a, x, y),
+        {
+            have grants := h.grants;
+            rw(e) in grants;
+            ⟨C::Object::Effect::together(own := own, a, 8, 8, grants.left, grants.right.left), Triv⟩
+        },
+        { rw(e); C::Install::Machine::Lanes32::stores(v.mem, a, x, y) },
+    )
+}
+
+fn c_fuse_at(
+    { own: Rights },
+    { v: View },
+    { xs: List<C::Object::Effect::Update> },
+    h: C::Object::Effect::Access(own, v, xs),
+    base: Linear,
+    n: ℕ,
+    x, y: Linear,
+    fields: OrSay((xs = C::Object::Effect::fields(base, n, x, y)), "expected two adjacent eight-byte stores") := by compute,
+) → C::Object::Effect::Plan(own, v, xs) {
+    have e: xs = C::Object::Effect::fields(base, n, x, y) := fields;
+    c_fuse(h, Act::moved(base, bv(n, 64)), x, y, e.trans(C::Object::Effect::next(base, n, x, y)))
+}

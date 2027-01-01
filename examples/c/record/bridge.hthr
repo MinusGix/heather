@@ -83,7 +83,7 @@ namespace C::Source::Records::Call {
             Eventually::weaken(own := own, v := v,
                 P := Object::Effect::Returned(t, v, h.machine.body(v)),
                 Q := Completed(t, v, h.machine.body, s, map, out),
-                path, λ _ end => Completed::mk(end, { rw(end.memory); after }))
+                path, λ _ end => Completed::mk(end, λ b live x has => end.memory(map.at(b)).trans(after(b, live, x, has))))
         }
     }
 }

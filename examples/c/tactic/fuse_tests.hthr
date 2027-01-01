@@ -1,0 +1,58 @@
+// Use distinct pointer arguments and a nonzero displacement. Pair
+// order and field adjacency both matter to the vector instruction.
+import self::wide;
+import std::data::list::list;
+import x86::State::Regs;
+import x86::Syntax::Instr;
+import x86::Syntax::LaneSize;
+import x86::Syntax::Simd;
+import x86::Syntax::VecShape;
+import x86::Thread::Asm;
+import x86::Thread::Fetch;
+import x86::Thread::Encoded;
+import x86::Thread::Image;
+import x86::Thread::Pieces;
+import x86::Thread::Vecs;
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Effect::Two {
+    fn features → List<Feature> { [Feature::sse, Feature::sse2] }
+
+    fn code → Code {
+        [AsmLine::mk(b"\x66\x48\x0f\x6e\xc6", Install::Machine::movq(Xmm::x0, Gpr::rsi)),
+            AsmLine::mk(b"\x66\x48\x0f\x6e\xca", Install::Machine::movq(Xmm::x1, Gpr::rdx)),
+            AsmLine::mk(b"\x66\x0f\x6c\xc1", Asm::punpck(Half::low, Lane::b64, Xmm::x0, Xmm::x1)),
+            AsmLine::mk(b"\x0f\x11\x47\x08", Instr::simdMove(SimdMove::movStore(Alignment::unaligned, Lane::single,
+                VecForm::legacy, Asm::after(Gpr::rdi, 8), Xmm::x0.reg()))),
+            AsmLine::mk(b"\xc3", Asm::ret)]
+    }
+
+    theorem decoded: Code::RightWith(features, code) {
+        Code::encoded(features, code, Refl())
+    }
+
+    fn body(v: View) → List<Update> { fields(v.gpr.rdi, 8, v.gpr.rsi, v.gpr.rdx) }
+
+    fn store(v: View) → Wide {
+        let r := Wide::pair(v, v.gpr.rdi + bv(8, 64), v.gpr.rsi, v.gpr.rdx);
+        let y := Ymm::halves(Install::Machine::Lanes32::lift(v.gpr.rdx), v.vec.y1.high());
+        r with { registers = r.registers with { y1 = y } }
+    }
+
+    fn stage(v: View) → View { store(v).stage(v) }
+
+    theorem issued(own: Rights, v: View, a: Access(own, v, body(v))): store(v).Issued(Target::sysv, own, v, body(v)) {
+        by c_wide(a, by c_fuse_at(a, v.gpr.rdi, 8, v.gpr.rsi, v.gpr.rdx))
+    }
+
+    theorem writes: Cut::First(features, code, body, 18, stage) {
+        λ o pc v a us => (issued(o.using(features), v, a).write, ⟨Refl(), Refl()⟩)
+    }
+
+    theorem back: Cut::Last(Target::sysv, features, code, body, 18, stage) {
+        λ o pc v w a s us => issued(o.using(features), v, a).resume(s, Refl())
+    }
+
+    theorem run: Execution(Target::sysv, features, code, body) { Cut::execute(writes, back) }
+}

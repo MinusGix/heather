@@ -9,6 +9,7 @@ import re
 
 from k1 import require
 import lift_input
+import queue_assembly
 from record_proof import fields, symbol
 
 REGS = {
@@ -27,7 +28,6 @@ def function(path, header):
     row, data = lift_input.read(path, name)
     binding = "local" if header.local else "external"
     require(row["binding"] == binding, f"expected {binding} linkage for {name}")
-    require(not row["features"], "expected scalar instructions")
     if row["extent"] == "bounded interval" and row["abi"] == "windows":
         for line in row["lines"]:
             if line["hint"] == "ret":
@@ -118,16 +118,39 @@ def update(hint):
     return Update(op, base, at, n, x)
 
 
+def double(lines):
+    """GCC can store the same word twice with one unaligned vector store."""
+    parts = [line["hint"].split() for line in lines]
+    require(len(lines) == 3 and all(len(p) == 2 for p in parts), "expected a three-instruction vector store")
+    (load, source), unpack, (store, destination) = parts
+    reg = re.fullmatch(r"%([a-z0-9]+),%xmm0", source)
+    src, _, dst = destination.partition(",")
+    addr = ADDRESS.fullmatch(dst)
+    require(load == "movq" and reg and unpack == ["punpcklqdq", "%xmm0,%xmm0"]
+            and store == "movups" and src == "%xmm0" and addr, "unsupported vector sequence")
+    base, at = addr[2], int(addr[1] or "0", 0)
+    return [Update("mov", base, at + i, 8, reg[1]) for i in (0, 8)]
+
+
+def instructions(row, ops):
+    lines = row["lines"][:-1]
+    if row["features"]:
+        proposed = [queue_assembly.normalize(line) for line in lines]
+        require(all(proposed), "unsupported vector instruction")
+    else:
+        proposed = [u.instruction() for u in ops]
+    return {line["offset"]: term for line, term in zip(lines, proposed, strict=True)}
+
+
 def proposal(row, info):
     regs = REGS[row["abi"]]
     require(len(info["params"]) <= len(regs), "expected register arguments only")
     params = dict(zip(regs, info["params"]))
-    ops = []
-    for line in row["lines"][:-1]:
-        u = update(line["hint"])
+    lines = row["lines"][:-1]
+    ops = double(lines) if row["features"] else [update(line["hint"]) for line in lines]
+    for u in ops:
         require(u.base in params and (not isinstance(u.value, str) or u.value in params),
-                f"expected an argument register in {line['hint']}")
-        ops.append(u)
+                f"expected argument registers in {u}")
     require(ops, "expected at least one field update")
     order = [u.action(params, info["records"]) for u in ops]
     used = {reg for u in ops for reg in (u.base, u.value) if isinstance(reg, str)}

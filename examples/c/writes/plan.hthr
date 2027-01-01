@@ -1,0 +1,39 @@
+// A compiler can implement a sequence of scalar updates using
+// different access widths. Require both the byte equality and the
+// permissions for the instructions that actually execute.
+export import self::leaf;
+import std::data::list::list;
+import x86::Thread::Follows;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Calls;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Effect {
+    struct Plan(own: Rights, v: View, xs: List<Update>) {
+        code: List<Update>,
+        grants: MayWrite(own, issue(v.mem, code)),
+        same: SameBytes(update(v.mem, code), update(v.mem, xs)),
+    }
+
+    fn Access::direct({ own: Rights }, { v: View }, { xs: List<Update> }, h: Access(own, v, xs)) → Plan(own, v, xs) {
+        Plan::mk(xs, h.grants, λ _ => Refl())
+    }
+
+    namespace Plan(
+        { own: Rights }, { v: View }, { xs: List<Update> },
+        p: Plan(own, v, xs), h: Access(own, v, xs),
+    ) {
+        theorem back: update(v.mem, p.code).word(64, 8, v.gpr.rsp) = v.returnTo() {
+            Bytewise::same_word(_, _, 64, 8, v.gpr.rsp, λ i _ => p.same(i)).trans(h.back)
+        }
+
+        theorem return_to({ P: Sort }, done: P): Finish(own, v, p.code, P) {
+            have valid: update(v.mem, p.code).word(64, 8, v.gpr.rsp).to_nat() < 2^47 := {
+                rw(back(p, h));
+                h.call.lands
+            };
+            permissions(m := v.mem, p.code, p.grants, (Rights::reading(_, 8, h.call.readable), (valid, done)))
+        }
+    }
+}

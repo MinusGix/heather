@@ -1,7 +1,7 @@
 // Discharge the collected needs and return of one straight-line
 // store path. The final register state is inferred from the decoded
 // instructions, independently of the proposed update list.
-export import examples::c::writes::leaf;
+export import examples::c::writes::plan;
 import std::data::list::list;
 import std::tactic::say;
 import std::text::string;
@@ -12,9 +12,8 @@ import x86::Thread::View::{ View };
 
 theorem c_issue(
     { own: Rights }, { t: C::Object::Target }, { v: View }, { xs: List<C::Object::Effect::Update> },
-    a: C::Object::Effect::Access(own, v, xs),
-    { u: View },
-    target: OrSay(u.rip = C::Object::Effect::update(v.mem, xs).word(64, 8, v.gpr.rsp),
+    a: C::Object::Effect::Access(own, v, xs), plan: C::Object::Effect::Plan(own, v, xs) := a.direct(), { u: View },
+    target: OrSay(u.rip = C::Object::Effect::update(v.mem, plan.code).word(64, 8, v.gpr.rsp),
         "wrong saved return address") := by compute,
     sp: OrSay(u.gpr.rsp = v.gpr.rsp + bv(8, 64), "wrong stack adjustment") := by compute,
     saved: OrSay(u.saved() = v.saved(), "changed a nonvolatile register") := by compute,
@@ -22,10 +21,10 @@ theorem c_issue(
     up: OrSay(u.flags.df = v.flags.df, "changed the direction flag") := by compute,
     extra: OrSay(C::Object::Work::extra(t, u) = C::Object::Work::extra(t, v),
         "changed a Windows nonvolatile register") := by compute,
-    mem: OrSay(u.mem = C::Object::Effect::update(v.mem, xs), "different final memory") := by compute,
-): C::Object::Effect::Finish(own, v, xs, C::Object::Effect::Returned(t, v, xs, u)) {
-    have address: u.rip = C::Object::Effect::update(v.mem, xs).word(64, 8, v.gpr.rsp) := target;
+    mem: OrSay(u.mem = C::Object::Effect::update(v.mem, plan.code), "different final memory") := by compute,
+): C::Object::Effect::Finish(own, v, plan.code, C::Object::Effect::Returned(t, v, xs, u)) {
+    have address: u.rip = C::Object::Effect::update(v.mem, plan.code).word(64, 8, v.gpr.rsp) := target;
     have flag: u.flags.df = v.flags.df := up;
-    a.return_to(C::Object::Effect::Returned::mk(HasReturned::mk(address.trans(a.back),
-        sp, saved, kept, flag.trans(a.call.up)), extra, mem))
+    plan.return_to(a, C::Object::Effect::Returned::mk(HasReturned::mk(address.trans(plan.back(a)),
+        sp, saved, kept, flag.trans(a.call.up)), extra, λ i => cong_fn(λ (m: Bytewise) => m(i), mem).trans(plan.same(i))))
 }

@@ -122,8 +122,8 @@ def normalize(z):
         delta = int.from_bytes(raw[-width:], "little", signed=True) % (1 << 64)
         jump = "jcc(Cond::equal, " if op == "je" else "jmp("
         return f"Asm::{jump}bv({delta}, 64))"
-    if op == "movq" and re.fullmatch(r"%(rsp|rsi),%xmm0", args):
-        return f"Install::Machine::movq(Xmm::x0, Gpr::{args[1:4]})"
+    if op == "movq" and re.fullmatch(r"%(rsp|rsi|rdi|rcx|rdx|r8|r9),%xmm0", args):
+        return f"Install::Machine::movq(Xmm::x0, {operand(args.split(',')[0])})"
     if op == "punpcklqdq" and args == "%xmm0,%xmm0":
         return "Asm::punpck(Half::low, Lane::b64, Xmm::x0, Xmm::x0)"
     if args.count(",") != 1:

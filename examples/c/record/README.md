@@ -195,7 +195,8 @@ python3 examples/c/record_edits.py examples/c/record/before.c \
 
 The [instruction reader](../record_x86.py) proposes a straight line
 of argument-relative stores or unit increments and decrements, followed
-by `ret`. The [generator](../record_object.py) supplies each instruction
+by `ret`. It also recognizes a register broadcast into a pair of
+eight-byte fields. The [generator](../record_object.py) supplies each instruction
 and the corresponding machine and source updates. Look for `old_file`
 and `new_file` in `objects.hthr`. These are the two certificates to
 which `Verified::returns` applies. They use the same machine proof.
@@ -208,7 +209,10 @@ which `Verified::returns` applies. They use the same machine proof.
   were outside the proof.
 * Both kernels check `objects/proof.k1`. The selected theorems cover
   the source comparison, calling convention capacity, field schedules,
-  instruction paths, `Machine::reuse` and `Verified::source`. The
+  instruction paths, `Machine::reuse` and `Verified::source`. For a
+  [fused store](../tactic/README.md#check-two-stores-fused-into-one)
+  look for `first` through the vector write and `last` for the return.
+  The full arena proof also joins them with `Cut::execute`. The
   expensive object tables, decoding and final application are outside
   that replay. See `replay.roots` in `report.json` for the exact list.
 * `--controls` changes the claimed last byte, then moves the first

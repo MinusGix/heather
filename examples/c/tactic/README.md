@@ -236,6 +236,44 @@ For GCC's five-instruction Linux `activate` path, writing out the sums
 exhausted 750 million steps for one declaration. With `Act::moved` the
 path replay finished with a limit of 125 million per declaration.
 
+### Check two stores fused into one
+
+GCC often implements `p->a = x` and `p->b = x` with `movq`,
+`punpcklqdq` and `movups`. It can do this when the two pointers lie
+side by side. The caller has two permissions, each for eight bytes.
+The machine asks to write sixteen bytes in one instruction.
+
+* [`c_fuse_at`](fuse.hthr) checks the widths, addresses and both
+  values. `together` supplies all sixteen permissions, including
+  when the first field lies partway into the object.
+* [`c_wide`](wide.hthr) checks the proposed instruction effect.
+  The [lane proof](../install/packed.hthr) accounts for every byte of
+  both pointers. The [plan](../writes/plan.hthr) also proves equality
+  everywhere else and recovers the saved return address.
+* [`Cut::execute`](../writes/checkpoint.hthr) joins two local proofs
+  for the actual code. The first reaches the byte before `ret` with
+  the specified memory and registers. The second checks the return
+  from any state satisfying that claim.
+
+Here is the [test with two different input registers](fuse_tests.hthr).
+This one starts the pair at offset eight. The generator also uses
+the rule when both inputs are the same register.
+
+```heather
+theorem issued(own: Rights, v: View, a: Access(own, v, body(v))):
+    store(v).Issued(Target::sysv, own, v, body(v))
+{
+    by c_wide(a, by c_fuse_at(a, v.gpr.rdi, 8, v.gpr.rsi, v.gpr.rdx))
+}
+```
+
+Separating the return avoids reducing the vector expression inside
+the load of the return address. The single proof for a 13-byte GCC
+path exceeded 525 million steps in the reference kernel. Both pieces
+of the same path checked at 130 million per declaration. The machine
+still needs a CPU and thread context that support the instructions.
+The result compares final bytes and grants no atomicity to the store.
+
 ### Recover one word from a stack frame
 
 Suppose the caller pushes R14, RBX and a padding word. Its epilogue

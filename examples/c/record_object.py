@@ -7,6 +7,7 @@ from field_checks import refuses
 from k1 import require
 import lift_code
 from record_proof import PREFIX, symbol
+import record_vector
 import record_x86
 
 IMPORTS = """import self::comparison;
@@ -24,6 +25,11 @@ import x86::Thread::Act;
 import x86::Thread::Pieces;
 import x86::Thread::View::{ View };
 """
+
+
+def imports(samples):
+    extra = record_vector.IMPORTS if any(s.vector for s in samples) else ""
+    return lift_code.imports([s.row for s in samples]) + "\n" + IMPORTS + extra
 
 
 def terms(ops):
@@ -52,26 +58,37 @@ class Sample:
     @property
     def roots(self):
         records = PREFIX + self.model.upper() + "::" + self.label + "::"
-        return [records + "agrees", records + "fits", "C::Object::Effect::" + self.label + "::path"]
+        paths = ["first", "last"] if self.vector else ["path"]
+        return [records + "agrees", records + "fits", *(f"C::Object::Effect::{self.label}::{p}" for p in paths)]
+
+    @property
+    def vector(self):
+        return bool(self.row["features"])
+
+    def claim(self, name, body):
+        if self.vector:
+            return record_vector.issue(self, name, body)
+        return f"""    theorem {name}: Path({self.abi}, {self.original}::lines, {body}) {{
+        λ own pc v a us => by c_issue(a)
+    }}"""
 
     def extraction(self):
-        instructions = {z["offset"]: u.instruction() for z, u in zip(self.row["lines"][:-1], self.ops, strict=True)}
+        instructions = record_x86.instructions(self.row, self.ops)
         instructions[self.row["lines"][-1]["offset"]] = "Asm::ret"
         return lift_code.unit(self.label, self.data, [self.row], propose=lambda z: instructions[z["offset"]])
 
     def execution(self):
         orig = self.original
+        proof = "path" if self.vector else f"path.using({orig}::features).execute"
         return f"""namespace C::Object::Effect::{self.label} {{
     fn body(v: View) → List<Update> {{
         {terms(u.machine() for u in self.ops)}
     }}
 
-    theorem path: Path({self.abi}, {orig}::lines, body) {{
-        λ own pc v a us => by c_issue(a)
-    }}
+{record_vector.checked(self) if self.vector else self.claim("path", "body")}
 
     fn checked → Procedure({self.abi}, Lift::{self.label}::object, {orig}::name, body) {{
-        Procedure::mk({orig}::site, {self.row["offset"]}, {orig}::lines, {orig}::features, {orig}::checked, path)
+        Procedure::mk({orig}::site, {self.row["offset"]}, {orig}::lines, {orig}::features, {orig}::checked, {proof})
     }}
 }}"""
 
@@ -138,9 +155,7 @@ class Sample:
         Refl()
     }}
 
-    theorem {goals[1]}: Path({self.abi}, {orig}::lines, displaced) {{
-        λ own pc v a us => by c_issue(a)
-    }}
+{self.claim(goals[1], "displaced")}
 }}
 namespace {PREFIX}{self.model.upper()}::{self.label} {{
 {self.match(goals[2], bad)}
@@ -155,7 +170,7 @@ def sample(i, path, header, models, source):
 
 
 def proof(samples):
-    parts = [lift_code.imports([s.row for s in samples]), IMPORTS]
+    parts = [imports(samples)]
     roots = ["C::Source::Records::Call::Machine::reuse", "C::Source::Records::Call::Verified::source"]
     for s in samples:
         parts.extend([s.extraction(), s.execution(), s.connect()])
@@ -164,16 +179,17 @@ def proof(samples):
 
 
 def controls(out, samples):
-    parts = ["import self::objects;", lift_code.imports([s.row for s in samples]), IMPORTS]
+    parts = ["import self::objects;", imports(samples)]
     goals = []
     for s in samples:
         text, names = s.negative()
         parts.append(text)
         goals.extend(names)
-    errors = refuses(out / "wrong_objects.hthr", "\n\n".join(parts) + "\n", goals, "c_issue", "c_schedule")
+    errors = refuses(out / "wrong_objects.hthr", "\n\n".join(parts) + "\n", goals, "c_schedule")
     for i in range(0, len(errors), 3):
         contents, path, order = errors[i:i+3]
-        require("proves an equality only when" in contents and "type mismatch" in path
+        expected = "expected two adjacent eight-byte stores" if samples[i // 3].vector else "type mismatch"
+        require("proves an equality only when" in contents and expected in path
                 and "different field displacement" in order, errors[i:i+3])
     print("  rejected", len(goals), "incorrect object, path and source claims", flush=True)
     return goals

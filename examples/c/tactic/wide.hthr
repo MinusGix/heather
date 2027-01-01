@@ -1,0 +1,83 @@
+// Isolate a single 128-bit write from the return instruction. The
+// caller specifies its vector register result as well as both lanes.
+export import self::fuse;
+export import examples::c::writes::checkpoint;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Act;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Tree;
+import x86::Thread::Vecs;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Effect {
+    struct Wide {
+        address: Linear,
+        data: Bits(128),
+        registers: Vecs,
+    }
+
+    namespace Wide(r: Wide) {
+        fn stage(v: View) → View {
+            v with { mem = v.mem.write(16, r.address, r.data), vec = r.registers }
+        }
+
+        fn Issued(t: Target, own: Rights, v: View, xs: List<Update>) → Sort {
+            Needing(own, [Need::writes(r.address, 16)], Cut::resume(t, own, v, xs, r.stage(v)))
+        }
+    }
+
+    // MOVQ and PUNPCKLQDQ replace the low half of YMM0 and
+    // preserve its upper half, including on Windows.
+    fn Wide::pair(v: View, a, x, y: Linear) → Wide {
+        let z := Install::Machine::Lanes32::pair(x, y);
+        Wide::mk(a, z, v.vec with { y0 = Ymm::halves(z, v.vec.y0.high()) })
+    }
+
+    namespace Wide({ t: Target }, { own: Rights }, { v: View }, { xs: List<Update> }, { r: Wide }) {
+        theorem placed(
+            h: Access(own, v, xs),
+            p: Plan(own, v, xs),
+            op: p.code = [Update::write(Put::mk(r.address, 16, r.data))],
+            extra: Work::extra(t, Cut::jumped(v with { mem = update(v.mem, p.code), vec = r.registers })) = Work::extra(t, v),
+        ): r.Issued(t, own, v, xs) {
+            have result: Finish(own, v, p.code, Returned(t, v, xs,
+                Cut::jumped(v with { mem = update(v.mem, p.code), vec = r.registers }))) :=
+                by c_issue(h, p, extra := extra);
+            rw(op) in result;
+            result
+        }
+
+        theorem Issued::write(h: r.Issued(t, own, v, xs)): Need::Met(own, Need::writes(r.address, 16)) {
+            h.fst
+        }
+
+        theorem Issued::resume(
+            h: r.Issued(t, own, v, xs),
+            { pc: Linear }, { w: View }, { k: ℕ }, { stage: View → View },
+            fact: Cut::facts(k, stage, pc, v, w),
+            ok: stage(v) = r.stage(v),
+        ): Cut::resume(t, own, v, xs, w) {
+            have eq: w = stage(v).at(pc + bv(k, 64)) := fact;
+            rw(eq, ok);
+            h.snd
+        }
+    }
+}
+
+theorem c_wide(
+    { own: Rights }, { v: View }, { xs: List<C::Object::Effect::Update> }, { t: C::Object::Target },
+    { r: C::Object::Effect::Wide },
+    h: C::Object::Effect::Access(own, v, xs),
+    p: C::Object::Effect::Plan(own, v, xs),
+    op: OrSay(p.code = [C::Object::Effect::Update::write(C::Object::Effect::Put::mk(r.address, 16, r.data))],
+        "different vector store") := by compute,
+    extra: OrSay(C::Object::Work::extra(t, C::Object::Effect::Cut::jumped(
+        v with { mem = C::Object::Effect::update(v.mem, p.code), vec = r.registers }
+    )) = C::Object::Work::extra(t, v),
+        "changed a nonvolatile register") := by compute,
+): r.Issued(t, own, v, xs) {
+    C::Object::Effect::Wide::placed(h, p, op, extra)
+}

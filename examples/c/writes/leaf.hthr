@@ -4,12 +4,16 @@
 export import self::access;
 export import examples::c::object::routine;
 export import examples::c::object::lift;
+import examples::c::object::limited;
 export import examples::c::owner::nonvolatile;
 import std::core::bool;
 import std::core::option;
 import std::data::list::list;
 import x86::Thread::Calls;
 import x86::Thread::Fetch;
+import x86::Thread::Follows;
+import x86::Thread::Inside;
+import x86::Thread::More;
 import x86::Thread::Image;
 import x86::Thread::Pieces;
 import x86::Thread::Shows;
@@ -22,11 +26,59 @@ namespace C::Object::Effect {
     struct Returned(t: Target, v: View, xs: List<Update>, u: View) {
         ret: HasReturned(v, u),
         extra: Work::extra(t, u) = Work::extra(t, v),
-        memory: u.mem = update(v.mem, xs),
+        memory: SameBytes(u.mem, update(v.mem, xs)),
     }
 
     fn Path(t: Target, lines: Code, body: Body) → Sort {
         Routine::Leads(lines, λ own v => Access(own, v, body(v)), λ v => Returned(t, v, body(v)))
+    }
+
+    // Restrict only the processor's feature list. The loaded bytes,
+    // argument values and writable memory are unchanged.
+    fn PathWith(t: Target, fs: List<Feature>, lines: Code, body: Body) → Sort {
+        (own: Rights) → (pc: Linear) → (v: View) → Access(own.using(fs), v, body(v))
+            → Program::Leads(own.using(fs), pc, lines, [], Returned(t, v, body(v)), 0, v)
+    }
+
+    fn Execution(t: Target, fs: List<Feature>, lines: Code, body: Body) → Sort(1) {
+        (own: Rights) → (v: View) → Program(own.using(fs), v.rip, lines)
+            → Access(own.using(fs), v, body(v))
+            → Eventually(own.using(fs), Returned(t, v, body(v)), v)
+    }
+
+    theorem PathWith::execute(
+        { t: Target }, { fs: List<Feature> }, { lines: Code }, { body: Body },
+        h: PathWith(t, fs, lines, body),
+    ): Execution(t, fs, lines, body) {
+        λ own v placed a => Program::run(own := own.using(fs), base := v.rip, lines := lines,
+            placed, [], Returned(t, v, body(v)), 0, v, Linear::plus_zero(v.rip).symm, h(own, v.rip, v, a))
+    }
+
+    theorem Path::using(
+        { t: Target }, { lines: Code }, { body: Body },
+        h: Path(t, lines, body),
+        fs: List<Feature>,
+    ): PathWith(t, fs, lines, body) {
+        λ own => h(own.using(fs))
+    }
+
+    theorem MayWrite::using(
+        { own: Rights }, xs: List<Put>,
+        h: MayWrite(own, xs),
+        fs: List<Feature>,
+    ): MayWrite(own.using(fs), xs) {
+        match xs {
+            [] => (),
+            [_, .._] with (later) => ⟨h.left, later(h.right)⟩,
+        }
+    }
+
+    theorem Access::using(
+        { own: Rights }, { v: View }, { xs: List<Update> },
+        h: Access(own, v, xs),
+        fs: List<Feature>,
+    ): Access(own.using(fs), v, xs) {
+        Access::mk(⟨h.call.readable, h.call.lands, h.call.up⟩, MayWrite::using(own := own, _, h.grants, fs), h.stack)
     }
 
     struct Procedure(t: Target, file, name: List<Byte>, body: Body) {
@@ -35,7 +87,7 @@ namespace C::Object::Effect {
         lines: Code,
         features: List<Feature>,
         location: Lift::Checked(t, file, name, site, start, features, lines),
-        path: Path(t, lines, body),
+        path: Execution(t, features, lines, body),
     }
 
     namespace Procedure({ t: Target }, { file, name: List<Byte> }, { body: Body }, h: Procedure(t, file, name, body)) {
@@ -58,9 +110,12 @@ namespace C::Object::Effect {
             loaded: h.Loaded(own, v),
             input: Access(own, v, body(v)),
         ): Eventually(own, Returned(t, v, body(v)), v) {
-            have placed := h.location.program(own := own, base := v.rip, sound, loaded.left, loaded.right);
-            Routine::execute(code := h.lines, access := λ r w => Access(r, w, body(w)),
-                exit := λ w => Returned(t, w, body(w)), h.path)(own, v.rip, v, placed, Refl(), input)
+            let run := own.using(h.features);
+            have fits: Rights::Within(run, own) := ⟨λ _ p => p, λ _ p => p, λ _ _ p => p, loaded.left⟩;
+            have held := Reloc::limited(own, h.features, v.rip, _, loaded.right);
+            have placed :=
+                h.location.program(own := run, base := v.rip, ⟨sound.low, sound.fixedCode⟩, λ _ p => p, held);
+            Eventually::with_more(fits, h.path(own, v, placed, input.using(h.features)))
         }
     }
 }

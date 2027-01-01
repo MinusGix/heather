@@ -1,0 +1,42 @@
+// Cut immediately before the return. In particular the proof of RET
+// can load from an arbitrary memory and need not simplify the stores.
+export import self::leaf;
+export import examples::c::object::checkpoint;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Effect::Cut {
+    fn jumped(w: View) → View {
+        w with { gpr = w.gpr with { rsp = w.gpr.rsp + bv(8, 64) }, rip = w.mem.word(64, 8, w.gpr.rsp) }
+    }
+
+    fn resume(t: Target, own: Rights, v: View, xs: List<Update>, w: View) → Sort {
+        Needing(own, [Need::reads(w.gpr.rsp, 8), Need::lands(w.mem.word(64, 8, w.gpr.rsp))],
+            Returned(t, v, xs, jumped(w)))
+    }
+
+    fn before(body: Body, own: Rights, pc: Linear, v: View) → Sort { Access(own, v, body(v)) }
+
+    fn done(t: Target, body: Body, pc: Linear, v, u: View) → Sort { Returned(t, v, body(v), u) }
+
+    fn facts(k: ℕ, stage: View → View, pc: Linear, v, w: View) → Sort { w = stage(v).at(pc + bv(k, 64)) }
+
+    fn First(fs: List<Feature>, code: Code, body: Body, k: ℕ, stage: View → View) → Sort {
+        Routine::Segment(code, fs, 0, [k], before(body), Routine::Checkpoint(k, facts(k, stage)))
+    }
+
+    fn Last(t: Target, fs: List<Feature>, code: Code, body: Body, k: ℕ, stage: View → View) → Sort {
+        Routine::Next(code, fs, k, [], before(body), facts(k, stage), done(t, body))
+    }
+
+    theorem execute(
+        { t: Target }, { fs: List<Feature> }, { code: Code }, { body: Body }, { k: ℕ }, { stage: View → View },
+        first: First(fs, code, body, k, stage),
+        last: Last(t, fs, code, body, k, stage),
+    ): Execution(t, fs, code, body) {
+        λ own v p a => Routine::across(first, last, own, v.rip, v, p, Linear::plus_zero(v.rip).symm, a)
+    }
+}
