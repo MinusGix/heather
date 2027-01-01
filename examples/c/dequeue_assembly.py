@@ -114,7 +114,7 @@ def invoke(row):
     reg = "v.gpr." + marker.split(".")[1]
     def call(value):
         end = f"push(remove(v.mem, v.gpr.rax), v.gpr.rsp, pc, {parts(row)['call']}, 3)"
-        post = f"Enter::mk(Refl(), Refl(), {value}, Refl(), Refl(), Refl(), Refl(), {end})"
+        post = f"Enter::mk(Refl(), Refl(), {value}, Refl(), Refl(), Refl(), Refl(), Refl(), {end})"
         return pair(["a.read_done", "a.push_return", "a.low", post])
     if asm.packed(row):
         checks.extend(f"λ branch => {call(f'{name}(work(v.mem, v.gpr.rax), {reg}, {error}, branch)')}"
@@ -144,10 +144,10 @@ def tests(row, name, side):
             eq += ".symm"
             ne = f"λ e => {ne}(e.symm)"
         count = "Refl()" if back else "()"
-        stop = f"λ branch => Inl(⟨{eq}, Stopped::mk(Refl(), Refl(), Refl(), Refl(), Refl(), {count}, {count})⟩)"
+        stop = f"λ branch => Inl(⟨{eq}, Stopped::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), {count}, {count})⟩)"
         clear = "clear(v.gpr.rbx)" if asm.packed(row) else "Refl()"
         registers = "Refl()" if back else f"Registers::same(here, {clear})"
-        go = f"λ branch => Inr(⟨{ne}, Body::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), {registers})⟩)"
+        go = f"λ branch => Inr(⟨{ne}, Body::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), {registers})⟩)"
         branches = [go, stop] if back else [stop, go]
         return pair(["Rights::reading(_, 8, read)", *branches])
     return f"""
@@ -227,7 +227,7 @@ def attach(row, name, side):
 
     theorem checked{rules}: Verified({q}::sources, {v}, plan) {{
         Verified::of_paths(s := {q}::sources, a := {v}, f := plan, lines := lines,
-            local, located, Paths::mk(first, next, call, Refl()), λ _ => Refl(), exact)
+            local, located, Paths::mk(first, next, call, Refl()), λ _ => Refl(), Refl(), exact)
     }}
 """
 
@@ -248,7 +248,8 @@ def module(row, name, side):
 
     fn plan → Plan {{
         Plan::mk({values}, Direction::{direction}, λ saved extra => Registers::mk({reg}),
-            λ saved extra => Work::Observed::{name}::{side}::instance.frame.carry(saved, extra).fst)
+            λ saved extra => Work::Observed::{name}::{side}::instance.frame.carry(saved, extra).fst,
+            Work::Observed::{name}::{side}::instance.frame.stay)
     }}
 
     theorem call: plan.Invokes({t}, features, lines) {{

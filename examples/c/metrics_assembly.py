@@ -78,7 +78,7 @@ def checks(row, name, side):
         zero = "Compare::equal(t, bv(0, 32), Compare::negated(_, false, branch))"
         nonzero = "Compare::unequal(t, bv(0, 32), Compare::negated(_, true, branch))"
     def done(mem):
-        return f"Arrived::mk(Refl(), Same::mk(Refl(), Refl(), Refl(), Refl()), {mem})"
+        return f"Arrived::mk(Refl(), Same::mk(Refl(), Refl(), Refl(), Refl(), Refl()), {mem})"
     stop = f"λ branch => Inl(⟨{yes}, {done('Refl()')}⟩)"
     go = f"λ branch => Inr(⟨{no}, {done('Refl()')}⟩)"
     skip = f"λ branch => {done(f'skipped(c, v.mem, {nonzero})')}"

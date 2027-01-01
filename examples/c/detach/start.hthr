@@ -19,6 +19,7 @@ namespace C::Object::Detach {
         sp: y.gpr.rsp = c.frame.before(v).sp,
         saved: c.frame.retained(c.route.body.abi, y) = (arg, arg),
         aligned: beq(y.gpr.rsp.to_nat() % 16, 0),
+        stable: Work::resident(c.frame.stay, c.route.body.abi, y) = Work::resident(c.frame.stay, c.route.body.abi, v),
     }
 
     theorem aligned(sp: Linear, h: sp.resize(4) = bv(0, 4)): beq(sp.to_nat() % 16, 0) {
@@ -41,7 +42,7 @@ namespace C::Object::Detach {
             Refl()
         };
         Start::mk(back.pc.trans(c.route.returns(bias, c.frame.next).symm), back.sp,
-            back.retained.trans(sent.retained), aligned(_, low))
+            back.retained.trans(sent.retained), aligned(_, low), back.stable)
     }
 
     namespace Start(

@@ -16,6 +16,8 @@ namespace C::Object::Detach {
         cursor: a.leave.block.cursor(a.path.work.route.body.abi, w) = image.map.at(t.local),
         owner: a.path.work.frame.retained(a.path.work.route.body.abi, w).fst = e.arg,
         up: w.flags.df = false,
+        stable: Work::resident(a.path.work.frame.stay, a.path.work.route.body.abi, w)
+            = Work::resident(a.path.work.frame.stay, a.path.work.route.body.abi, e.v),
         ready: Source::Links::Queue::Ready(t.local, t.batch.pending, n, t.jobs),
     }
 
@@ -62,8 +64,21 @@ namespace C::Object::Detach {
                 rw(Work::Prologue::retained, back.saved, other);
                 reached.owner
             };
-            Published::mk(n, normal, LoopStart::mk(img, released.post, back.pc.trans(impl.leave.entry.next(e.bias)),
-                back.sp.trans(reached.sp), local.trans(held.home).trans(img.home.symm), owner, back.up, ready))
+            Published::mk(n, normal, LoopStart::mk(
+                img,
+                released.post,
+                back.pc.trans(impl.leave.entry.next(e.bias)),
+                back.sp.trans(reached.sp),
+                local.trans(held.home).trans(img.home.symm),
+                owner,
+                back.up,
+                {
+                    have other := back.other;
+                    rw(-impl.leave.abi) in other;
+                    Work::keep(a.path.work.frame.stay, back.saved, other, back.kept).trans(reached.stable)
+                },
+                ready,
+            ))
         }
 
         theorem call(

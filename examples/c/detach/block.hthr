@@ -27,6 +27,7 @@ namespace C::Object::Detach {
         up: w.flags.df = v.flags.df,
         cursor: b.cursor(f.abi, w) = b.slots(v).local,
         owner: f.retained(f.abi, w).fst = f.retained(f.abi, v).fst,
+        stable: Work::resident(f.stay, f.abi, w) = Work::resident(f.stay, f.abi, v),
         mem: (a: Linear) → w.mem(a) = b.slots(v).inspect(v.mem).result(v.mem)(a),
     }
 

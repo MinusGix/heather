@@ -22,6 +22,7 @@ namespace C::Object::Dequeue {
         local: Reloc::Local,
         marker: Reloc::PointsAt(a.path.work.route.body, b"uv__cancelled", f.marker, local),
         same: (v: View) → f.base(a.path.work.route.body.abi, v) = a.path.work.frame.retained(a.path.work.route.body.abi, v).fst,
+        stay: f.stay = a.path.work.frame.stay,
         paths: Paths(f, a.path.work.route.body.abi, a.leave.block, a.path.work.route.part.fragment.pc, s.profile.cancelled,
             a.path.work.route.body.features, a.path.work.route.body.lines),
     }
@@ -32,9 +33,10 @@ namespace C::Object::Dequeue {
         paths: Paths(f, a.path.work.route.body.abi, a.leave.block, a.path.work.route.part.fragment.pc,
             s.profile.cancelled, a.path.work.route.body.features, lines),
         base: (v: View) → f.base(a.path.work.route.body.abi, v) = a.path.work.frame.retained(a.path.work.route.body.abi, v).fst,
+        stay: f.stay = a.path.work.frame.stay,
         same: lines = a.path.work.route.body.lines,
     ): Verified(s, a, f) {
         rw(same) in paths;
-        Verified::mk(local, marker, base, paths)
+        Verified::mk(local, marker, base, stay, paths)
     }
 }

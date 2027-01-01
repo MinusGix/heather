@@ -1,0 +1,68 @@
+// State a caller can expect to survive the call. The prologue
+// nominates a projection of the GPRs it leaves in registers. The
+// epilogue will have to reconstruct *all* nonvolatile GPRs using
+// just that projection and the words actually saved on the stack.
+export import self::stack;
+import std::data::list::list;
+import std::core::option;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Vecs;
+import x86::Thread::View::{ View, Kept };
+
+namespace C::Object::Work {
+    // Only the low halves of YMM6 through YMM15 are nonvolatile on
+    // Windows. Do not constrain the upper halves or XMM0 through XMM5.
+    fn vectors(t: Target, v: View) → List<BitVec(128)> {
+        match t {
+            sysv => [],
+            windows => [v.vec.y6.low(), v.vec.y7.low(), v.vec.y8.low(), v.vec.y9.low(), v.vec.y10.low(),
+                v.vec.y11.low(), v.vec.y12.low(), v.vec.y13.low(), v.vec.y14.low(), v.vec.y15.low()],
+        }
+    }
+
+    struct Other {
+        rdi: Linear,
+        rsi: Linear,
+        xmm: List<BitVec(128)>,
+    }
+
+    fn extra(t: Target, v: View) → Other {
+        match t {
+            sysv => Other::mk(bv(0, 64), bv(0, 64), []),
+            windows => Other::mk(v.gpr.rdi, v.gpr.rsi, vectors(t, v)),
+        }
+    }
+
+    fn Projection → Sort { Saved → Other → List<Linear> }
+
+    struct Resident {
+        regs: List<Linear>,
+        xmm: List<BitVec(128)>,
+        control: Kept,
+    }
+
+    fn resident(f: Projection, t: Target, v: View) → Resident {
+        Resident::mk(f(v.saved(), extra(t, v)), extra(t, v).xmm, v.kept)
+    }
+
+    theorem keep(
+        f: Projection, { t: Target }, { v, w: View },
+        saved: w.saved() = v.saved(),
+        rest: extra(t, w) = extra(t, v),
+        control: w.kept = v.kept,
+    ): resident(f, t, w) = resident(f, t, v) {
+        rw(resident, saved, rest, control);
+        Refl()
+    }
+
+    namespace Resident({ x, y: Resident }, same: x = y) {
+        theorem item(i: ℕ, { a, b: Linear }, left: x.regs.get(i) = Some(a), right: y.regs.get(i) = Some(b)): a = b {
+            Option::some_inj(left.symm.trans(cong_fn(λ (r: Resident) => r.regs.get(i), same)).trans(right))
+        }
+
+        theorem controls: x.control = y.control { rw(same); Refl() }
+
+        theorem vectors: x.xmm = y.xmm { rw(same); Refl() }
+    }
+}

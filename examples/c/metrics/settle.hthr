@@ -85,7 +85,7 @@ namespace C::Object::Metrics {
     ): Eventually(r.own(), at.goal, v) {
         match n {
             0 => Eventually::now(v, at.skip(by omega, Arrived::mk(at.done.pc,
-                Same::mk(Refl(), Refl(), Refl(), Refl()), Refl()))),
+                Same::mk(Refl(), Refl(), Refl(), Refl(), Refl()), Refl()))),
             _ + 1 => at.enter(live, checked),
         }
     }

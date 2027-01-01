@@ -1,0 +1,111 @@
+// A protected frame consists only of the return PC and the words
+// pushed at entry. In particular the temporary sentinel, call slots,
+// Windows shadow space and alignment padding can all have changed.
+export import self::nonvolatile;
+import std::data::list::list;
+import x86::Thread::Act;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    namespace Stack(s: Stack) {
+        fn SavedAt(xs: List<Linear>, r: Range) → Sort {
+            match xs generalizing (s) {
+                [] => Empty,
+                [x, .._] with (rest) => r = s.slot() ∨ rest(s.push(x)),
+            }
+        }
+
+        theorem reading(
+            { own: Rights }, xs: List<Linear>,
+            p: s.Writes(own, xs),
+            r: Range,
+            saved: s.SavedAt(xs, r),
+        ): Need::Met(own, Need::reads(r.start, 8)) {
+            match xs generalizing (s, p, saved) {
+                [] => false_elim(saved),
+                [x, ..tail] with (rest) => {
+                    have alt: (r = s.slot()) ∨ s.push(x).SavedAt(tail, r) := saved;
+                    match alt {
+                        Inl(eq) => { rw(eq); λ j h => Inr(p.left(j, h)) },
+                        Inr(more) => rest(s.push(x), p.right, more),
+                    }
+                },
+            }
+        }
+    }
+
+    fn protects(v: View, xs: List<Linear>, r: Range) → Sort {
+        r = v.top() ∨ begin(v).SavedAt(xs, r)
+    }
+
+    struct Pop(own: Rights, m: Bytewise, a, x: Linear) {
+        read: Need::Met(own, Need::reads(a, 8)),
+        word: m.word(64, 8, a) = x,
+    }
+
+    namespace Pop({ own: Rights }, { m: Bytewise }, { a, x: Linear }, p: Pop(own, m, a, x)) {
+        theorem at(b: Linear, h: b = a): Pop(own, m, b, x) { rw(h); p }
+
+        theorem lands(ok: x.to_nat() < 2 ^ 47): Need::Met(own, Need::lands(m.word(64, 8, a))) { rw(p.word); ok }
+    }
+
+    struct Home(own: Rights, v: View, xs: List<Linear>, mem: Bytewise) {
+        call: Called(own, v),
+        pushes: begin(v).Writes(own, xs),
+        intact: (r: Range) → protects(v, xs, r) → mem.Agree(begin(v).save(xs).mem, r),
+    }
+
+    namespace Home({ own: Rights }, { v: View }, { xs: List<Linear> }, { m: Bytewise },
+        h: Home(own, v, xs, m)) {
+        theorem restore(
+            a, x: Linear,
+            slot: begin(v).SavedAt(xs, Range::mk(a, 8)),
+            known: begin(v).save(xs).mem.word(64, 8, a) = x,
+        ): Pop(own, m, a, x) {
+            Pop::mk(begin(v).reading(xs, h.pushes, _, slot),
+                Bytewise::same_word(m, _, 64, 8, a, h.intact(_, Inr(slot))).trans(known))
+        }
+
+        theorem address(clear: begin(v).save(xs).mem.Agree(v.mem, v.top())): Pop(own, m, v.gpr.rsp, v.returnTo()) {
+            Pop::mk(Rights::reading(_, 8, h.call.readable),
+                Bytewise::same_word(m, _, 64, 8, v.gpr.rsp,
+                    λ a there => h.intact(_, Inl(Refl()), a, there).trans(clear(a, there))))
+        }
+
+        theorem after(
+            { post: Bytewise },
+            safe: (r: Range) → protects(v, xs, r) → post.Agree(m, r),
+        ): Home(own, v, xs, post) {
+            Home::mk(h.call, h.pushes, λ r cover a at => safe(r, cover, a, at).trans(h.intact(r, cover, a, at)))
+        }
+    }
+
+    struct Final(t: Target, v, z, u: View) {
+        returned: HasReturned(v, u),
+        extra: Work::extra(t, u) = Work::extra(t, v),
+        memory: u.mem = z.mem,
+    }
+
+    fn Restores(
+        t: Target,
+        spills: View → List<Linear>,
+        reserve: ℕ,
+        stay: Projection,
+        start: ℕ,
+        features: List<Feature>,
+        lines: Code,
+    ) → Sort(1) {
+        (own: Rights) → (pc: Linear) → (v, z: View) → Program(own.using(features), pc, lines)
+            → z.rip = pc + bv(start, 64)
+            → z.gpr.rsp = begin(v).save(spills(v)).reserve(reserve).sp
+            → z.flags.df = false
+            → Home(own, v, spills(v), z.mem)
+            → resident(stay, t, z) = resident(stay, t, v)
+            → Eventually(own.using(features), Final(t, v, z), z)
+    }
+}

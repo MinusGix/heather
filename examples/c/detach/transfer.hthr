@@ -38,6 +38,7 @@ namespace C::Object::Detach {
         up: z.flags.df = y.flags.df,
         cursor: b.cursor(c.route.body.abi, z) = map.at(local),
         owner: c.frame.retained(c.route.body.abi, z).fst = arg,
+        stable: Work::resident(c.frame.stay, c.route.body.abi, z) = Work::resident(c.frame.stay, c.route.body.abi, v),
         bytes: (p: Linear) → z.mem(p) = b.slots(y).inspect(y.mem).result(y.mem)(p),
         mem: map.RepresentsPointers(out, z.mem),
     }
@@ -90,6 +91,11 @@ namespace C::Source::Links::Queue {
                         have kept := p.owner;
                         rw(link.abi, start.saved) in kept;
                         kept
+                    },
+                    {
+                        have stayed := p.stable;
+                        rw(link.abi) in stayed;
+                        stayed.trans(start.stable)
                     },
                     λ a => (p.mem(a)),
                     map.transport(out, λ _ => Refl(), same),

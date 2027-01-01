@@ -37,6 +37,7 @@ namespace C::Object::Dequeue {
         sp: v.gpr.rsp = r.sp(),
         up: v.flags.df = false,
         base: r.plan.base(r.abi(), v) = r.scene.arg,
+        stable: Work::resident(r.plan.stay, r.abi(), v) = Work::resident(r.plan.stay, r.abi(), r.scene.v),
     }
 
     struct Prepared(r: Run, m: Source::Links::Queue::State, q: Store::Address, xs: Source::Links::Queue::Nodes,
@@ -68,9 +69,10 @@ namespace C::Object::Dequeue {
             sp: w.gpr.rsp = v.gpr.rsp,
             up: w.flags.df = v.flags.df,
             base: r.plan.base(r.abi(), w) = r.plan.base(r.abi(), v),
+            stable: Work::resident(r.plan.stay, r.abi(), w) = Work::resident(r.plan.stay, r.abi(), v),
         ) → Point(r, m, xs, w) {
             Point::mk(Detach::Image::mk(p.image.map, { rw(same); p.image.rep }, p.image.home),
-                p.permit, p.ready, sp.trans(p.sp), up.trans(p.up), base.trans(p.base))
+                p.permit, p.ready, sp.trans(p.sp), up.trans(p.up), base.trans(p.base), stable.trans(p.stable))
         }
     }
 
@@ -100,7 +102,7 @@ namespace C::Object::Dequeue {
         match path {
             Inl(done) => {
                 let d := done.right;
-                ⟨End::mk(p.carry(d.memory, d.sp, d.up, d.base), d.pc, d.count, final_count(test, d)), Refl(), d.memory⟩
+                ⟨End::mk(p.carry(d.memory, d.sp, d.up, d.base, d.stable), d.pc, d.count, final_count(test, d)), Refl(), d.memory⟩
             },
             Inr(go) => false_elim(go.left(p.load.trans(p.image.home))),
         }
@@ -117,7 +119,7 @@ namespace C::Object::Dequeue {
             )),
             Inr(go) => {
                 let d := go.right;
-                ⟨Prepared::mk(p.carry(d.memory, d.sp, d.up, d.base), d.pc, d.item.trans(p.load), d.regs), Refl(), d.memory⟩
+                ⟨Prepared::mk(p.carry(d.memory, d.sp, d.up, d.base, d.stable), d.pc, d.item.trans(p.load), d.regs), Refl(), d.memory⟩
             },
         }
     }

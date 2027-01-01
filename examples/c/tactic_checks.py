@@ -224,6 +224,30 @@ namespace C::Store::Pointers::Refuse {
 """
 
 
+RESTORE = """import examples::c::tactic::restore;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work::Refuse {
+    fn spilled(v: View) → List<Linear> { [v.gpr.rbp, v.gpr.rbx] }
+
+    theorem swapped(v: View, o: Rights, m: Bytewise, h: Home(o, v, spilled(v), m)):
+        Pop(o, m, v.gpr.rsp - bv(8, 64), v.gpr.rbx) { by c_pop(h) }
+
+    theorem missing(v: View, o: Rights, m: Bytewise, h: Home(o, v, spilled(v), m)):
+        Pop(o, m, v.gpr.rsp - bv(16, 64), v.gpr.r15) { by c_pop(h) }
+
+    theorem short(v: View, o: Rights, m: Bytewise, h: Home(o, v, spilled(v), m)):
+        Pop(o, m, v.gpr.rsp - bv(8, 64), v.returnTo()) { by c_return(h) }
+
+    theorem long(v: View, o: Rights, m: Bytewise, h: Home(o, v, spilled(v), m)):
+        Pop(o, m, v.gpr.rsp + bv(8, 64), v.returnTo()) { by c_return(h) }
+}
+"""
+
+
 WORDS = """import examples::c::tactic::normalize;
 import std::tactic::bv_decide;
 
@@ -246,7 +270,8 @@ namespace C::Source::Scalar::Refuse {
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("".join(f"import examples::c::tactic::{name};\n"
-                              for name in ("compound", "tests", "batches", "objects", "fields", "bytes", "containers", "widen")))
+                              for name in ("compound", "tests", "batches", "objects", "fields",
+                                           "bytes", "containers", "widen", "returns")))
     check(source, wire=source.with_suffix(".k1"), seconds=600, arena_fuel=3_000_000_000)
     names = re.findall(r"theorem (\w+)\(", NEGATIVE)
     refuses(tmp / "tactic_failures.hthr", NEGATIVE, names, "cannot separate byte ranges",
@@ -272,7 +297,10 @@ def exercise(tmp):
     refuses(tmp / "bad_compound.hthr", COMPOUND, updates, "a write may change the scalar copy",
             "loaded field exceeds the object", "updated field exceeds the object",
             "missing or unequal bytes in the scalar field", marker="c_rmw")
-    count = len(updates) + len(names) + len(more) + len(answers) + len(fields)
+    restored = re.findall(r"theorem (\w+)\(", RESTORE)
+    refuses(tmp / "bad_returns.hthr", RESTORE, restored, "pop is at the wrong stack offset",
+            "stack pointer misses caller's return address", "there is no instance", marker="c_pop")
+    count = len(restored) + len(updates) + len(names) + len(more) + len(answers) + len(fields)
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 
 

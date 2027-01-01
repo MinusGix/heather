@@ -15,6 +15,7 @@ namespace C::Object::Work {
         pc: y.rip = c.route.resume(bias, c.frame.next),
         sp: y.gpr.rsp = c.frame.before(v).sp,
         retained: c.frame.retained(c.route.body.abi, y) = c.frame.retained(c.route.body.abi, u),
+        stable: resident(c.frame.stay, c.route.body.abi, y) = resident(c.frame.stay, c.route.body.abi, v),
     }
 
     theorem Lock::resumed(
@@ -32,6 +33,7 @@ namespace C::Object::Work {
                 Refl()
             },
             { rw(Prologue::retained, returned.returned.saved, other); Refl() },
+            keep(c.frame.stay, returned.returned.saved, other, returned.returned.kept).trans(entry.stable),
         )
     }
 

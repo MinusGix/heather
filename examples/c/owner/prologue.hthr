@@ -1,7 +1,7 @@
 // Check the actual entry through the first CALL. The candidate
 // supplies a list of saved register values and the reserve amount.
 // The instruction path must establish the exact stack and memory.
-export import self::stack;
+export import self::nonvolatile;
 export import self::entry;
 import x86::Thread::Steps::{ Eventually };
 import x86::Thread::Calls;
@@ -11,20 +11,6 @@ import x86::Thread::Ranges;
 import x86::Thread::View::{ View };
 
 namespace C::Object::Work {
-    // These registers are volatile on System V. A caller may use
-    // their saved values across a service call only on Windows.
-    struct Other {
-        rdi: Linear,
-        rsi: Linear,
-    }
-
-    fn extra(t: Target, v: View) → Other {
-        match t {
-            sysv => Other::mk(bv(0, 64), bv(0, 64)),
-            windows => Other::mk(v.gpr.rdi, v.gpr.rsi),
-        }
-    }
-
     struct Prologue {
         abi: Target,
         method: Store::Subobject::Method,
@@ -33,6 +19,7 @@ namespace C::Object::Work {
         next: ℕ,
         delta: ℕ,
         carry: Saved → Other → Linear × Linear,
+        stay: Projection,
     }
 
     fn first(t: Target, v: View) → Linear {
@@ -77,6 +64,7 @@ namespace C::Object::Work {
         mem: w.mem = b.after(v).mem,
         up: w.flags.df = v.flags.df,
         retained: b.retained(b.abi, w) = (b.address(k, v), b.address(k, v)),
+        stable: resident(b.stay, b.abi, w) = resident(b.stay, b.abi, v),
     }
 
     theorem Arrived::returns(

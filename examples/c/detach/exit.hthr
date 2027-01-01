@@ -64,7 +64,7 @@ namespace C::Object::Reloc::Entered({ r: Route }, { own: Rights }, { bias: Linea
     theorem kept_extra(t: Target): Work::extra(t, w) = Work::extra(t, v) {
         match t {
             sysv => Refl(),
-            windows => { rw(Work::extra, p.regs); Refl() },
+            windows => { rw(Work::extra, p.regs, Work::vectors, p.vectors); Refl() },
         }
     }
 

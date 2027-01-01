@@ -20,6 +20,7 @@ namespace C::Object::Reloc {
         enter: Returning::Enter(e, v.rip, v.gpr.rsp, v.mem, w),
         regs: w.gpr = v.gpr with { rsp = Returning::down(v.gpr.rsp) },
         kept: w.kept = v.kept,
+        vectors: w.vec = v.vec,
     }
 
     fn Pushes(e: Edge, code: Code) → Sort(1) {
@@ -39,6 +40,7 @@ namespace C::Object::Reloc {
         pc: w.rip = r.target(bias),
         regs: w.gpr = v.gpr with { rsp = Returning::down(v.gpr.rsp) },
         kept: w.kept = v.kept,
+        vectors: w.vec = v.vec,
         ret: w.returnTo() = r.resume(bias, 5),
         mem: w.mem = v.mem.write(8, Returning::down(v.gpr.rsp), r.resume(bias, 5)),
         called: Called(own, w),
@@ -65,7 +67,7 @@ namespace C::Object::Reloc {
         let room := Returning::At::mk(own := own, e := edge, base := v.rip, sp := v.gpr.rsp, slot,
             { rw(dest); low }, { rw(back); f.to.back(own := own, bias := bias, sound, loaded, f.back) });
         Eventually::weaken(own := own, P := Pushed(edge, v), Q := Entered(r, own, bias, v), v := v,
-            f.step(own, v, program, room, up), λ w p => Entered::mk(p.enter.pc.trans(dest), p.regs, p.kept,
+            f.step(own, v, program, room, up), λ w p => Entered::mk(p.enter.pc.trans(dest), p.regs, p.kept, p.vectors,
                 p.enter.address.trans(back), { rw(-back); p.enter.bytes }, p.enter.called(room)))
     }
 }

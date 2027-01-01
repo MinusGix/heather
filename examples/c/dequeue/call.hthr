@@ -34,6 +34,7 @@ namespace C::Object::Dequeue {
         direction: Direction,
         saved: Saved → Work::Other → Registers,
         anchor: Saved → Work::Other → Linear,
+        stay: Work::Projection,
     }
 
     fn Plan::values(f: Plan, t: Target, v: View) → Registers {
@@ -58,6 +59,7 @@ namespace C::Object::Dequeue {
         result: second(t, u) = selected(f, t, v),
         sp: u.gpr.rsp = Returning::down(v.gpr.rsp),
         saved: u.saved() = v.saved(),
+        kept: u.kept = v.kept,
         other: Work::extra(t, u) = Work::extra(t, v),
         up: u.flags.df = v.flags.df,
         memory: u.mem = remove(v.mem, v.gpr.rax).write(8, Returning::down(v.gpr.rsp), pc + bv(f.back, 64)),

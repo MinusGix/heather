@@ -72,6 +72,7 @@ namespace C::Object::Metrics {
         sp: w.gpr.rsp = v.gpr.rsp,
         up: w.flags.df = v.flags.df,
         saved: w.saved() = v.saved(),
+        kept: w.kept = v.kept,
         other: Work::extra(t, w) = Work::extra(t, v),
     }
 

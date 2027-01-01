@@ -53,7 +53,9 @@ namespace C::Object::Dequeue {
                 rw(Plan::base, a.returned.saved, a.other);
                 visit.sent.base
             };
-            Point::mk(a.image, a.permit, kept, sp, a.returned.up, base)
+            have sent := Work::keep(r.plan.stay, visit.entered.saved, visit.entered.other, visit.entered.kept);
+            have back := Work::keep(r.plan.stay, a.returned.saved, a.other, a.returned.kept);
+            Point::mk(a.image, a.permit, kept, sp, a.returned.up, base, back.trans(sent).trans(visit.prep.point.stable))
         }
     }
 }

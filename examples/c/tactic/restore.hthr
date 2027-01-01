@@ -1,0 +1,57 @@
+// Locate the slot that holds a value by following the actual list of
+// pushes. Reuse address normalization and last-store checks. A saved
+// register at the wrong stack offset cannot satisfy the pop obligation.
+export import examples::c::owner::restore;
+export import self::container;
+export import self::frame;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    class Find(s: Stack, xs: List<Linear>, x: Linear) {
+        addr: Linear,
+        slot: s.SavedAt(xs, Range::mk(addr, 8)),
+    }
+
+    inst fn later_slot(
+        { s: Stack },
+        { xs: List<Linear> },
+        { x, y: Linear },
+        inst f: Find(s.push(y), xs, x),
+    ) → Find(s, [y, ..xs], x) {
+        Find::mk(f.addr, Inr(f.slot))
+    }
+
+    inst fn first_slot({ s: Stack }, { xs: List<Linear> }, { x: Linear }) → Find(s, [x, ..xs], x) {
+        Find::mk(s.down(), Inl(Refl()))
+    }
+}
+
+theorem c_pop(
+    { own: Rights }, { v: View }, { xs: List<Linear> }, { mem: Bytewise }, { a, x: Linear },
+    h: C::Object::Work::Home(own, v, xs, mem),
+    inst f: C::Object::Work::Find(C::Object::Work::begin(v), xs, x), inst d: C::Tactic::Offsets(a, f.addr),
+    inst l: C::Tactic::Last(C::Object::Work::begin(v).save(xs).mem, f.addr, 8, 64, x),
+    at: OrSay(d.left = d.right, "pop is at the wrong stack offset") := by compute,
+    ok: OrSay(l.safe = true, "saved register could have been overwritten") := by compute,
+): C::Object::Work::Pop(own, mem, a, x) {
+    h.restore(f.addr, x, f.slot, l.proof(ok)).at(a,
+        d.first.trans(cong_fn(λ k => d.base + k, at)).trans(d.last.symm))
+}
+
+theorem c_return(
+    { own: Rights }, { v: View }, { xs: List<Linear> }, { mem: Bytewise }, { a: Linear },
+    h: C::Object::Work::Home(own, v, xs, mem),
+    inst d: C::Tactic::Offsets(a, v.gpr.rsp),
+    inst f: C::Tactic::Frame(v.mem, C::Object::Work::begin(v).save(xs).mem, v.gpr.rsp, 8),
+    at: OrSay(d.left = d.right, "stack pointer misses caller's return address") := by compute,
+    ok: OrSay(f.safe = true, "push could have overwritten return address") := by compute,
+): C::Object::Work::Pop(own, mem, a, v.returnTo()) {
+    h.address(f.proof(ok)).at(a,
+        d.first.trans(cong_fn(λ k => d.base + k, at)).trans(d.last.symm))
+}

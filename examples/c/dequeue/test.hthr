@@ -66,6 +66,7 @@ namespace C::Object::Dequeue {
         up: w.flags.df = v.flags.df,
         memory: w.mem = v.mem,
         base: f.base(t, w) = f.base(t, v),
+        stable: Work::resident(f.stay, t, w) = Work::resident(f.stay, t, v),
         stored: if after {
             f.values(t, w).counter = f.direction.stored(f.values(t, v).counter, r.counter)
         } else {
@@ -80,6 +81,7 @@ namespace C::Object::Dequeue {
         up: w.flags.df = v.flags.df,
         memory: w.mem = v.mem,
         base: f.base(t, w) = f.base(t, v),
+        stable: Work::resident(f.stay, t, w) = Work::resident(f.stay, t, v),
         item: w.gpr.rax = front(t, v),
         regs: f.values(t, w) = r,
     }

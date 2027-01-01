@@ -74,7 +74,7 @@ def block(row):
     prefix = displacement(row)
     head, rear = [f"v.gpr.{base} + bv({(prefix + i) % (1 << 64)}, 64)" for i in (0, 8)]
     other = "v.gpr.rsp + bv(40, 64)" if windows else "v.gpr.rsp + bv(8, 64)"
-    finish = "Passed::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), "
+    finish = "Passed::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), "
     early = str(vector).lower()
     if vector:
         fast = ([] if windows else ["aligned"]) + ["Rights::writing(_, 16, a.perm.stack)", finish + "a.packed(yes))"]
@@ -222,7 +222,7 @@ def release_proof(row, label, outer):
             λ own v p room up => Program::run(own := own, base := v.rip, lines := code,
                 p, [{delta}], Reloc::Pushed(route.edge({delta}), v), 0, v, Linear::plus_zero(v.rip).symm,
                 λ us => (Rights::writing(_, 8, room.slot), (room.destination,
-                    Reloc::Pushed::mk(Returning::Enter::mk(Refl(), Refl(), Refl(), up), Refl(), Refl()))))
+                    Reloc::Pushed::mk(Returning::Enter::mk(Refl(), Refl(), Refl(), up), Refl(), Refl(), Refl()))))
         }}
     }}
 

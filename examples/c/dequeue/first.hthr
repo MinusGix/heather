@@ -23,7 +23,8 @@ namespace C::Object::Dequeue {
     ): At(r, inv, m, r.task.jobs, 0, v) {
         let given := allow(m, entry.image.map, v.mem, entry.post, entry.ready);
         let p := Point::mk(r := r, m := m, xs := r.task.jobs, v := v,
-            entry.image, given.left, entry.ready, entry.sp, entry.up, live.verified.same(v).trans(entry.owner));
+            entry.image, given.left, entry.ready, entry.sp, entry.up, live.verified.same(v).trans(entry.owner),
+            { rw(live.verified.stay); entry.stable });
         have first := live.verified.paths.first(r.own(), r.scene.bias, v, live.program, entry.pc, p.access);
         rw(entry.cursor, entry.image.home) in first;
         At::mk(p, given.right, Check::mk((), live.full(first)))

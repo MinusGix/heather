@@ -60,7 +60,7 @@ namespace C::Object::Metrics {
     }
 
     theorem Same::then({ t: Target }, { v, w, u: View }, a: Same(t, v, w), b: Same(t, w, u)): Same(t, v, u) {
-        Same::mk(b.sp.trans(a.sp), b.up.trans(a.up), b.saved.trans(a.saved), b.other.trans(a.other))
+        Same::mk(b.sp.trans(a.sp), b.up.trans(a.up), b.saved.trans(a.saved), b.kept.trans(a.kept), b.other.trans(a.other))
     }
 
     namespace At({ r: Dequeue::Run }, { g: Guard }, { m: Source::Links::Queue::State }, { n: ℕ }, { v: View },

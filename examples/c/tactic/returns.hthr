@@ -1,0 +1,29 @@
+// Four pushes, a 24-byte reservation and the first saved register
+// accessed after three pops. No restrictions on the original RSP.
+import examples::c::tactic::restore;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work::Example {
+    fn pushes(v: View) → List<Linear> { [v.gpr.r13, v.gpr.r12, v.gpr.rbp, v.gpr.rbx] }
+
+    theorem oldest(
+        v, z: View, own: Rights,
+        h: Home(own, v, pushes(v), z.mem),
+        sp: z.gpr.rsp = begin(v).save(pushes(v)).reserve(24).sp,
+    ): Pop(own, z.mem, z.gpr.rsp + bv(24, 64) + bv(8, 64) + bv(8, 64) + bv(8, 64), v.gpr.r13) {
+        rw(sp);
+        by c_pop(h)
+    }
+
+    theorem back(
+        v, z: View, own: Rights,
+        h: Home(own, v, pushes(v), z.mem),
+        sp: z.gpr.rsp = begin(v).save(pushes(v)).reserve(24).sp,
+    ): Pop(own, z.mem, z.gpr.rsp + bv(24, 64) + bv(8, 64) + bv(8, 64) + bv(8, 64) + bv(8, 64), v.returnTo()) {
+        rw(sp);
+        by c_return(h)
+    }
+}
