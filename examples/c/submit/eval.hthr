@@ -1,0 +1,131 @@
+// Stop exactly at the next call. The caller can supply a new
+// allocation map and heap on return. Neither uv_once nor post is
+// assumed to be pure, to return, or to transfer control to a worker.
+export import self::program;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Submit {
+    struct Symbols {
+        guard: Store::Address,
+        init: Store::Address,
+        work: Store::Address,
+        done: Store::Address,
+    }
+
+    struct Args {
+        loop: Store::Pointer,
+        request: Store::Pointer,
+        worker: Store::Pointer,
+        after: Store::Pointer,
+    }
+
+    struct Task {
+        loop: Store::Address,
+        request: Store::Address,
+        worker: Store::Address,
+        after: Store::Pointer,
+    }
+
+    namespace Task(t: Task) {
+        fn args → Args { Args::mk(Some(t.loop), Some(t.request), Some(t.worker), t.after) }
+
+        fn job(win: Bool) → Store::Address { Store::offset(t.request, Notify::fields(win).embedded) }
+
+        fn base(win: Bool, which: Base) → Store::Address {
+            match which {
+                request => t.request,
+                loop => t.loop,
+                job => t.job(win),
+            }
+        }
+
+        fn argument(syms: Symbols, key: Arg) → Store::Pointer {
+            match key {
+                owner => Some(t.loop),
+                worker => Some(t.worker),
+                after => t.after,
+                work => Some(syms.work),
+                done => Some(syms.done),
+            }
+        }
+
+        fn env(win: Bool, syms: Symbols) → Init::Env<Base, Arg> {
+            Init::Env::mk(t.base(win), t.argument(syms))
+        }
+    }
+
+    struct Post {
+        node: Store::Address,
+        kind: u32,
+        heap: Store::Pointers::Heap,
+    }
+
+    struct Return {
+        result: u32,
+        heap: Store::Pointers::Heap,
+    }
+
+    // On return from post, the rest of uv__work_submit is empty
+    // and the calling function has just "return 0" left to execute.
+    fn returned(heap: Store::Pointers::Heap) → Return { Return::mk(0, heap) }
+
+    struct Once {
+        program: Program,
+        syms: Symbols,
+        task: Task,
+        heap: Store::Pointers::Heap,
+    }
+
+    namespace Once(o: Once) {
+        fn call → Store::Address × Store::Address { (o.syms.guard, o.syms.init) }
+
+        fn resume(s: Store::Space, m: Store::Pointers::Heap) → Option<Post> {
+            let e := o.task.env(o.program.win, o.syms);
+            let out <- e.run(s, m, o.program.publish);
+            let node <- Store::Pointers::grant(s, Store::offset(o.task.job(o.program.win), 24), 16, false);
+            Some(Post::mk(node, o.program.k.cpu, out))
+        }
+    }
+
+    inductive Stage {
+        exit(value: Return),
+        once(call: Once),
+    }
+
+    fn Program::start(
+        p: Program,
+        syms: Symbols,
+        s: Store::Space,
+        m: Store::Pointers::Heap,
+        args: Args,
+    ) → Option<Stage> {
+        match args.worker {
+            None => Some(Stage::exit(Return::mk(p.k.invalid, m))),
+            Some(w) => {
+                let r <- args.request;
+                let l <- args.loop;
+                let t := Task::mk(l, r, w, args.after);
+                let out <- t.env(p.win, syms).run(s, m, p.setup);
+                let _ <- Store::Pointers::grant(s, t.job(p.win), 40, false);
+                Some(Stage::once(Once::mk(p, syms, t, out)))
+            },
+        }
+    }
+
+    fn Input::enter(x: Input, syms: Symbols, s: Store::Space, m: Store::Pointers::Heap, args: Args) → Option<Stage> {
+        let p <- x.read();
+        p.start(syms, s, m, args)
+    }
+
+    theorem Verified::invalid(
+        { x: Input }, { win: Bool },
+        v: Verified(x, win),
+        syms: Symbols, s: Store::Space, m: Store::Pointers::Heap, l, r, cb: Store::Pointer,
+    ): x.enter(syms, s, m, Args::mk(l, r, None, cb)) =
+        Some(Stage::exit(Return::mk(constants(win).invalid, m)))
+    {
+        rw(Input::enter, v.read);
+        Refl()
+    }
+}

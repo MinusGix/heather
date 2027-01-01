@@ -1,0 +1,73 @@
+// Use a submission at the actual indirect call reached by the
+// compiled removal loop. The scheduling contract ends *before*
+// removal. The link effect takes the proof through the unlink.
+export import self::register;
+export import examples::c::notify::service;
+import std::core::option;
+
+namespace C::Object::Submit {
+    struct Arrival(c: Notify::Site) {
+        source: Source::Submit::Input,
+        handler: c.a.source = source.completion(),
+        syms: Source::Submit::Symbols,
+        local: syms.done = c.a.address,
+        t: Source::Submit::Task,
+        history: Source::Submit::History(source, c.a.win, syms, t),
+        service: Source::Submit::Service,
+        once: history.reply(service),
+        node: c.node = history.post().node,
+        kept: Source::Submit::Keeps(c.a.win, t, history.post().heap, c.m.heap),
+        active: u32,
+        now: Source::Submit::Eligible(c.a, c.m, t, active),
+        protect: Source::Submit::Protected(c.m.world, c.a.win, t),
+        counter: Source::Links::Protected(c.m.world, t.cell(c.a.win), 4),
+    }
+
+    namespace Arrival({ c: Notify::Site }, a: Arrival(c)) {
+        fn request → Source::Notify::Request { a.t.record(a.active) }
+
+        theorem submitted: Source::Submit::Runs(a.source, c.a.win, a.syms, a.t, a.service, a.history) {
+            a.history.run(a.once)
+        }
+
+        theorem pending: Source::Submit::Pending(c.a.win, a.syms.done, c.current().heap, a.t) {
+            have frame := a.kept.then(a.protect.links(c.visit.take.effect));
+            a.submitted.fields.pending.later(frame)
+        }
+
+        theorem eligible: Source::Submit::Eligible(c.a, c.current(), a.t, a.active) {
+            Source::Submit::Eligible::mk(a.now.types, a.now.bytes, a.now.request, a.now.loop,
+                λ i h => a.counter.bytes(c.visit.take.effect, i, h).trans(a.now.count(i, h)), a.now.separate)
+        }
+
+        theorem registered: Source::Links::Queue::Callback::Registered(c.a, c.current(), c.event(), a.request()) {
+            Source::Submit::Pending::registered(a.pending, a.eligible, a.local,
+                a.node.trans(a.submitted.node), c.visit.sent.after.job, c.r.status())
+        }
+
+        theorem source_result:
+            a.source.completion().eval(c.m.world.space, c.current().heap,
+                c.a.bytes(c.m.world.space, c.event().argument), c.event().argument, c.event().status)
+            = Some(c.done(a.request()))
+        {
+            a.history.parsed.completion.run(c.event().status, a.registered.data)
+        }
+
+        fn offer(
+            { b: Reloc::Body },
+            entry: c.map().at(a.syms.done) = c.r.scene.bias + b.r.pc,
+            grants: Notify::Grants(c.r.own(), c.r.abi(), c.m.world.space, c.map(), a.request()),
+        ) → Notify::Offer(c, b, a.request()) {
+            Notify::Offer::mk(a.registered, { rw(-a.local); entry }, grants)
+        }
+
+        fn job(
+            { b: Reloc::Body },
+            entry: c.map().at(a.syms.done) = c.r.scene.bias + b.r.pc,
+            grants: Notify::Grants(c.r.own(), c.r.abi(), c.m.world.space, c.map(), a.request()),
+            app: Notify::Application(c, a.request()),
+        ) → Notify::Job(c, b) {
+            Notify::Job::mk(a.request(), a.offer(entry, grants), app)
+        }
+    }
+}

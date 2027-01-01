@@ -1,0 +1,57 @@
+// Facts available to callers on reaching uv_once and post. The
+// arguments of the later calls are reads of these actual fields.
+// No count value is frozen across a call into application code.
+export import self::stores;
+import std::core::option;
+import std::data::list::list;
+import std::data::bitvec::ring;
+
+namespace C::Source::Submit {
+    struct Bound(win: Bool, m: Store::Pointers::Heap, t: Task) {
+        owner: Store::Pointers::Holds(m, Store::offset(t.request, Notify::fields(win).owner), Some(t.loop)),
+        worker: Store::Pointers::Holds(m, Store::offset(t.request, worker(win).callback), Some(t.worker)),
+        after: Store::Pointers::Holds(m, Store::offset(t.request, Notify::fields(win).callback), t.after),
+    }
+
+    struct Installed(win: Bool, syms: Symbols, m: Store::Pointers::Heap, t: Task) {
+        bound: Bound(win, m, t),
+        owner: Store::Pointers::Holds(m, Store::offset(t.job(win), 16), Some(t.loop)),
+        work: Store::Pointers::Holds(m, Store::offset(t.job(win), 0), Some(syms.work)),
+        done: Store::Pointers::Holds(m, Store::offset(t.job(win), 8), Some(syms.done)),
+    }
+
+    theorem bind(
+        win: Bool, syms: Symbols, m: Store::Pointers::Heap, t: Task, n: u32,
+    ): Bound(win, t.setup(win, syms, m, n).heap, t) {
+        match win {
+            false => Bound::mk(by c_pointer, by c_pointer, by c_pointer),
+            true => Bound::mk(by c_pointer, by c_pointer, by c_pointer),
+        }
+    }
+
+    theorem Ready::count(
+        { win: Bool }, { s: Store::Space }, { m: Store::Pointers::Heap }, { t: Task }, { n: u32 },
+        r: Ready(win, s, m, t, n),
+        syms: Symbols,
+    ): Store::Pointers::Scalar(t.setup(win, syms, m, n).heap, t.cell(win), 4, n + 1) {
+        let before := Store::Writes::apply(m, t.tag(win));
+        have next := Store::Pointers::wrote(before, t.cell(win), 4, n + 1);
+        match win generalizing (r, next) {
+            false => by c_across(next, r.apart),
+            true => by c_across(next, r.apart),
+        }
+    }
+
+    theorem Bound::install(
+        { win: Bool }, { m: Store::Pointers::Heap }, { t: Task },
+        b: Bound(win, m, t),
+        syms: Symbols,
+    ): Installed(win, syms, t.submit(win, syms, m).heap, t) {
+        match win generalizing (b) {
+            false => Installed::mk(Bound::mk(by c_follow(b.owner), by c_follow(b.worker), by c_follow(b.after)),
+                by c_pointer, by c_pointer, by c_pointer),
+            true => Installed::mk(Bound::mk(by c_follow(b.owner), by c_follow(b.worker), by c_follow(b.after)),
+                by c_pointer, by c_pointer, by c_pointer),
+        }
+    }
+}

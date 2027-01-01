@@ -1,0 +1,77 @@
+// Join the two assignment traces across a completed initialization.
+// No permission from the first allocation map is reused in the second.
+// Only three pointer slots must survive initialization. A worker can
+// run as soon as the request is published, before uv_queue_work exits.
+export import self::worker;
+import std::core::option;
+import std::data::bitvec::ring;
+
+namespace C::Source::Submit {
+    struct History(x: Input, win: Bool, syms: Symbols, t: Task) {
+        parsed: Verified(x, win),
+        start: Store::Space,
+        before: Store::Pointers::Heap,
+        count: u32,
+        ready: Ready(win, start, before, t, count),
+        current: Store::Space,
+        initialized: Store::Pointers::Heap,
+        live: Store::Region(current, t.request, Notify::request_size(win), true),
+        kept: Store::Pointers::Preserves(t.setup(win, syms, before, count).heap, initialized, t.prefix(win), 24),
+    }
+
+    // Endpoints of the open call. Given a returning provider prove
+    // this predicate for the actual input and result of that call.
+    fn Service → Sort(1) {
+        Store::Address
+            → Store::Address
+            → Store::Space
+            → Store::Pointers::Heap
+            → Store::Space
+            → Store::Pointers::Heap
+            → Sort
+    }
+
+    namespace History({ x: Input }, { win: Bool }, { syms: Symbols }, { t: Task }, h: History(x, win, syms, t)) {
+        fn once → Once { t.setup(win, syms, h.before, h.count) }
+
+        fn post → Post { t.submit(win, syms, h.initialized) }
+
+        fn reply(service: Service) → Sort {
+            service(h.once().call().fst, h.once().call().snd, h.start, h.once().heap, h.current, h.initialized)
+        }
+
+        theorem start_call: x.enter(syms, h.start, h.before, t.args()) = Some(Stage::once(h.once())) {
+            h.ready.enter(h.parsed, syms)
+        }
+
+        theorem counted: Store::Pointers::Scalar(h.once().heap, t.cell(win), 4, h.count + 1) {
+            h.ready.count(syms)
+        }
+
+        theorem submit: h.once().resume(h.current, h.initialized) = Some(h.post()) {
+            resume(win, syms, t, h.once().heap, h.current, h.initialized, h.live)
+        }
+
+        theorem loaded: Installed(win, syms, h.post().heap, t) {
+            bind(win, syms, h.before, t, h.count).kept(h.kept).install(syms)
+        }
+    }
+
+    struct Runs(x: Input, win: Bool, syms: Symbols, t: Task, service: Service, h: History(x, win, syms, t)) {
+        entry: x.enter(syms, h.start, h.before, t.args()) = Some(Stage::once(h.once())),
+        guard: h.once().call() = (syms.guard, syms.init),
+        count: Store::Pointers::Scalar(h.once().heap, t.cell(win), 4, h.count + 1),
+        once: h.reply(service),
+        next: h.once().resume(h.current, h.initialized) = Some(h.post()),
+        node: h.post().node = Store::offset(t.job(win), 24),
+        cpu: h.post().kind = 0,
+        fields: Installed(win, syms, h.post().heap, t),
+    }
+
+    theorem History::run(
+        { x: Input }, { win: Bool }, { syms: Symbols }, { t: Task }, h: History(x, win, syms, t), { service: Service },
+        returned: h.reply(service),
+    ): Runs(x, win, syms, t, service, h) {
+        Runs::mk(h.start_call, Refl(), h.counted, returned, h.submit, Refl(), Refl(), h.loaded)
+    }
+}

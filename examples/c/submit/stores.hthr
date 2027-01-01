@@ -1,0 +1,105 @@
+// Compute the two ordered write traces on opposite sides of uv_once.
+// The count and request can be in disjoint parts of one allocation.
+export import self::eval;
+export import examples::c::tactic::init;
+export import examples::c::tactic::across;
+import std::core::option;
+import std::data::list::list;
+import std::data::bitvec::ring;
+
+namespace C::Source::Submit {
+    namespace Task(t: Task) {
+        fn cell(win: Bool) → Store::Address { Store::offset(t.loop, Notify::fields(win).count) }
+
+        fn tag(win: Bool) → List<Store::Writes::Put> {
+            let extra := if win { [Store::Writes::word(Store::offset(t.request, 64), 8, 0)] } else { [] };
+            [Store::Writes::word(Store::offset(t.request, 8), 4, constants(win).work), ..extra]
+        }
+
+        fn pointers(win: Bool) → List<Store::Writes::Put> {
+            let f := Notify::fields(win);
+            [Store::Writes::ptr(Store::offset(t.request, f.owner), Some(t.loop)),
+                Store::Writes::ptr(Store::offset(t.request, f.owner + 8), Some(t.worker)),
+                Store::Writes::ptr(Store::offset(t.request, f.callback), t.after)]
+        }
+
+        fn writes(win: Bool, n: u32) → List<Store::Writes::Put> {
+            t.tag(win) ++ [Store::Writes::word(t.cell(win), 4, n + 1), ..t.pointers(win)]
+        }
+
+        fn handlers(win: Bool, syms: Symbols) → List<Store::Writes::Put> {
+            let w := t.job(win);
+            [Store::Writes::ptr(Store::offset(w, 16), Some(t.loop)),
+                Store::Writes::ptr(Store::offset(w, 0), Some(syms.work)),
+                Store::Writes::ptr(Store::offset(w, 8), Some(syms.done))]
+        }
+
+        fn setup(win: Bool, syms: Symbols, m: Store::Pointers::Heap, n: u32) → Once {
+            Once::mk(program(win), syms, t, Store::Writes::apply(m, t.writes(win, n)))
+        }
+
+        fn submit(win: Bool, syms: Symbols, m: Store::Pointers::Heap) → Post {
+            Post::mk(Store::offset(t.job(win), 24), constants(win).cpu,
+                Store::Writes::apply(m, t.handlers(win, syms)))
+        }
+    }
+
+    struct Ready(win: Bool, s: Store::Space, m: Store::Pointers::Heap, t: Task, n: u32) {
+        request: Store::Region(s, t.request, Notify::request_size(win), true),
+        loop: Store::Region(s, t.loop, Notify::loop_size(win), true),
+        old: Store::Pointers::Scalar(m, t.cell(win), 4, n),
+        apart: Store::Separate(t.cell(win), 4, t.request, Notify::request_size(win)),
+    }
+
+    namespace Ready({ win: Bool }, { s: Store::Space }, { m: Store::Pointers::Heap },
+        { t: Task }, { n: u32 }, r: Ready(win, s, m, t, n)) {
+        theorem trace(syms: Symbols): Store::Writes::trace(s, m,
+            t.env(win, syms).actions(program(win).setup)) = Some(t.writes(win, n))
+        {
+            match win generalizing (r) {
+                false => by c_trace(by c_both(r.request, r.loop), ⟨by c_across(r.old, r.apart), Triv⟩),
+                true => by c_trace(by c_both(r.request, r.loop), ⟨by c_across(r.old, r.apart), Triv⟩),
+            }
+        }
+
+        theorem member: Store::Region(s, t.job(win), 40, false) {
+            match win generalizing (r) {
+                false => by c_region(r.request),
+                true => by c_region(r.request),
+            }
+        }
+
+        theorem enter({ x: Input }, v: Verified(x, win), syms: Symbols):
+            x.enter(syms, s, m, t.args()) = Some(Stage::once(t.setup(win, syms, m, n)))
+        {
+            have wrote := Store::Writes::commit(r.trace(syms));
+            have access := Store::Pointers::granted(r.member);
+            rw(Input::enter, v.read, Option::bind_ret_l, Task::args, Program::start, Option::bind_ret_l, Option::bind_ret_l,
+                Init::Env::run, wrote, Option::bind_ret_l, access);
+            Refl()
+        }
+    }
+
+    theorem trace(
+        { win: Bool }, { s: Store::Space }, { t: Task }, syms: Symbols, m: Store::Pointers::Heap,
+        room: Store::Region(s, t.request, Notify::request_size(win), true),
+    ): Store::Writes::trace(s, m, t.env(win, syms).actions(program(win).publish)) = Some(t.handlers(win, syms)) {
+        match win generalizing (room) {
+            false => by c_trace(by c_writes(room), Triv),
+            true => by c_trace(by c_writes(room), Triv),
+        }
+    }
+
+    theorem resume(
+        win: Bool, syms: Symbols, t: Task, prior: Store::Pointers::Heap, s: Store::Space, m: Store::Pointers::Heap,
+        room: Store::Region(s, t.request, Notify::request_size(win), true),
+    ): Once::mk(program(win), syms, t, prior).resume(s, m) = Some(t.submit(win, syms, m)) {
+        have wrote := Store::Writes::commit(trace(win := win, t := t, syms, m, room));
+        have g: Store::Region(s, Store::offset(t.job(win), 24), 16, false) := match win generalizing (room) {
+            false => by c_region(room),
+            true => by c_region(room),
+        };
+        rw(Once::resume, Init::Env::run, wrote, Option::bind_ret_l, Store::Pointers::granted(g));
+        Refl()
+    }
+}

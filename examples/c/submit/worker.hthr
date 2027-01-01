@@ -1,0 +1,97 @@
+// The submitted worker is mandatory. Its argument is the enclosing
+// request recovered from the job. Evaluating the body stops at the
+// call to the application. The heap here can be a later heap.
+export import self::fields;
+export import examples::c::tactic::carry;
+import std::core::option;
+
+namespace C::Source::Submit {
+    struct Call {
+        callee: Store::Address,
+        request: Store::Address,
+    }
+
+    fn Worker::run(
+        f: Worker,
+        s: Store::Space,
+        m: Store::Pointers::Heap,
+        bytes: Store::Subobject::Range,
+        w: Store::Address,
+    ) → Option<Call> {
+        let req <- bytes.back(w, f.embedded);
+        let value <- Store::Pointers::load_pointer(s, m, Store::offset(req, f.callback));
+        let cb <- value;
+        Some(Call::mk(cb, req))
+    }
+
+    fn Input::dispatch(
+        x: Input,
+        s: Store::Space,
+        m: Store::Pointers::Heap,
+        bytes: Store::Subobject::Range,
+        w: Store::Address,
+    ) → Option<Call> {
+        let p <- x.read();
+        p.handler.run(s, m, bytes, w)
+    }
+
+    struct Callable(win: Bool, s: Store::Space, m: Store::Pointers::Heap,
+        bytes: Store::Subobject::Range, w: Store::Address, event: Call) {
+        allowed: Store::Subobject::Source(bytes, w, worker(win).embedded, event.request),
+        live: Store::Region(s, Store::offset(event.request, worker(win).callback), 8, false),
+        stored: Store::Pointers::Holds(m, Store::offset(event.request, worker(win).callback), Some(event.callee)),
+    }
+
+    theorem Callable::invoke(
+        { x: Input }, { win: Bool }, { s: Store::Space }, { m: Store::Pointers::Heap },
+        { bytes: Store::Subobject::Range }, { w: Store::Address }, { event: Call },
+        c: Callable(win, s, m, bytes, w, event),
+        v: Verified(x, win),
+    ): x.dispatch(s, m, bytes, w) = Some(event) {
+        have back := bytes.exact(w, worker(win).embedded, event.request).mpr(c.allowed);
+        have load := Store::Pointers::pointer_read(c.live, c.stored);
+        rw(Input::dispatch, v.read, Option::bind_ret_l, Worker::run, back, Option::bind_ret_l, load);
+        Refl()
+    }
+
+    theorem strict(
+        { x: Input }, { win: Bool },
+        v: Verified(x, win),
+        s: Store::Space, m: Store::Pointers::Heap, w: Store::Address, size: ℕ,
+    ): x.dispatch(s, m, Store::Subobject::Range::mk(w, size), w) = None {
+        have inner: 0 < worker(win).embedded := match win {
+            false => by omega,
+            true => by omega,
+        };
+        rw(Input::dispatch, v.read, Option::bind_ret_l, Worker::run,
+            Store::Subobject::Range::from_start(w, size, worker(win).embedded, inner));
+        Refl()
+    }
+
+    fn Task::prefix(t: Task, win: Bool) → Store::Address { Store::offset(t.request, Notify::fields(win).owner) }
+
+    namespace Bound({ win: Bool }, { m: Store::Pointers::Heap }, { t: Task }, b: Bound(win, m, t)) {
+        theorem callable(
+            { s: Store::Space }, { bytes: Store::Subobject::Range },
+            room: Store::Region(s, t.request, Notify::request_size(win), false),
+            allowed: Store::Subobject::Source(bytes, t.job(win), worker(win).embedded, t.request),
+        ): Callable(win, s, m, bytes, t.job(win), Call::mk(t.worker, t.request)) {
+            have field: Store::Region(s, Store::offset(t.request, worker(win).callback), 8, false) :=
+                match win generalizing (room) {
+                    false => by c_region(room),
+                    true => by c_region(room),
+                };
+            Callable::mk(allowed, field, b.worker)
+        }
+
+        theorem kept(
+            { u: Store::Pointers::Heap },
+            frame: Store::Pointers::Preserves(m, u, t.prefix(win), 24),
+        ): Bound(win, u, t) {
+            match win generalizing (b, frame) {
+                false => Bound::mk(by c_carry(frame, b.owner), by c_carry(frame, b.worker), by c_carry(frame, b.after)),
+                true => Bound::mk(by c_carry(frame, b.owner), by c_carry(frame, b.worker), by c_carry(frame, b.after)),
+            }
+        }
+    }
+}

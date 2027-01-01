@@ -1,0 +1,75 @@
+// Retain only the fields needed to identify and enter the local
+// completion. The scheduler may replace the worker (cancellation)
+// or clear it (normal work). Neither changes the done pointer.
+export import self::history;
+export import examples::c::notify::handler;
+import std::core::option;
+
+namespace C::Source::Submit {
+    fn Task::record(t: Task, n: u32) → Notify::Request {
+        Notify::Request::mk(t.request, t.loop, n, t.after)
+    }
+
+    fn Task::node(t: Task, win: Bool) → Store::Address { Store::offset(t.job(win), 24) }
+
+    struct Pending(win: Bool, done: Store::Address, m: Store::Pointers::Heap, t: Task) {
+        owner: Store::Pointers::Holds(m, Store::offset(t.request, Notify::fields(win).owner), Some(t.loop)),
+        after: Store::Pointers::Holds(m, Store::offset(t.request, Notify::fields(win).callback), t.after),
+        done: Store::Pointers::Holds(m, Store::offset(t.job(win), 8), Some(done)),
+    }
+
+    struct Keeps(win: Bool, t: Task, m, u: Store::Pointers::Heap) {
+        owner: Store::Pointers::Preserves(m, u, Store::offset(t.request, Notify::fields(win).owner), 8),
+        after: Store::Pointers::Preserves(m, u, Store::offset(t.request, Notify::fields(win).callback), 8),
+        done: Store::Pointers::Preserves(m, u, Store::offset(t.job(win), 8), 8),
+    }
+
+    theorem Installed::pending(
+        { win: Bool }, { syms: Symbols }, { m: Store::Pointers::Heap }, { t: Task },
+        loaded: Installed(win, syms, m, t),
+    ): Pending(win, syms.done, m, t) {
+        Pending::mk(loaded.bound.owner, loaded.bound.after, loaded.done)
+    }
+
+    theorem Pending::later(
+        { win: Bool }, { done: Store::Address }, { m, u: Store::Pointers::Heap }, { t: Task },
+        p: Pending(win, done, m, t),
+        k: Keeps(win, t, m, u),
+    ): Pending(win, done, u, t) {
+        Pending::mk(by c_carry(k.owner, p.owner), by c_carry(k.after, p.after), by c_carry(k.done, p.done))
+    }
+
+    theorem Keeps::then(
+        { win: Bool }, { t: Task }, { m, v, u: Store::Pointers::Heap },
+        one: Keeps(win, t, m, v),
+        two: Keeps(win, t, v, u),
+    ): Keeps(win, t, m, u) {
+        Keeps::mk(Store::Pointers::Preserves::chain(one.owner, two.owner),
+            Store::Pointers::Preserves::chain(one.after, two.after), Store::Pointers::Preserves::chain(one.done, two.done))
+    }
+
+    theorem Keeps::worker(win: Bool, t: Task, m: Store::Pointers::Heap, value: Store::Pointer):
+        Keeps(win, t, m, Store::Pointers::assign(m, Store::offset(t.job(win), 0), value))
+    {
+        match win {
+            false => Keeps::mk(by c_preserve, by c_preserve, by c_preserve),
+            true => Keeps::mk(by c_preserve, by c_preserve, by c_preserve),
+        }
+    }
+
+    struct Protected(w: Links::World, win: Bool, t: Task) {
+        owner: Links::Protected(w, Store::offset(t.request, Notify::fields(win).owner), 8),
+        after: Links::Protected(w, Store::offset(t.request, Notify::fields(win).callback), 8),
+        done: Links::Protected(w, Store::offset(t.job(win), 8), 8),
+    }
+
+    theorem Protected::links(
+        { w: Links::World }, { win: Bool }, { t: Task },
+        keep: Protected(w, win, t),
+        { env: Links::Names }, { edits: Links::Trace }, { m, u: Store::Pointers::Heap },
+        eff: Links::Effect(w, env, m, u, edits),
+    ): Keeps(win, t, m, u) {
+        Keeps::mk(λ i hi => keep.owner.bytes(eff, i, hi), λ i hi => keep.after.bytes(eff, i, hi),
+            λ i hi => keep.done.bytes(eff, i, hi))
+    }
+}

@@ -1,0 +1,57 @@
+// Identify the dispatch from the *node* handed to post. Read the
+// selected job in the heap after unlinking it and reconcile the
+// actual target with the value written by uv__work_submit.
+export import self::pending;
+import std::core::option;
+
+namespace C::Source::Submit {
+    struct Eligible(a: Links::Queue::Callback::Handler, s: Links::Queue::State, t: Task, n: u32) {
+        types: a.typed(s.world.space, t.request, t.loop, t.after),
+        bytes: Store::Subobject::Source(a.bytes(s.world.space, t.job(a.win)),
+            t.job(a.win), Notify::fields(a.win).embedded, t.request),
+        request: Store::Region(s.world.space, t.request, Notify::request_size(a.win), false),
+        loop: Store::Region(s.world.space, t.loop, Notify::loop_size(a.win), true),
+        count: Store::Pointers::Scalar(s.heap, t.cell(a.win), 4, n),
+        separate: Store::Separate(Store::offset(t.request, Notify::fields(a.win).callback), 8, t.cell(a.win), 4),
+    }
+
+    theorem completion(
+        win: Bool, s: Store::Space, m: Store::Pointers::Heap, t: Task, n: u32, done: Store::Address,
+        bytes: Store::Subobject::Range,
+        pending: Pending(win, done, m, t),
+        member: Store::Subobject::Source(bytes, t.job(win), Notify::fields(win).embedded, t.request),
+        request: Store::Region(s, t.request, Notify::request_size(win), false),
+        loop: Store::Region(s, t.loop, Notify::loop_size(win), true),
+        count: Store::Pointers::Scalar(m, t.cell(win), 4, n),
+        separate: Store::Separate(Store::offset(t.request, Notify::fields(win).callback), 8, t.cell(win), 4),
+    ): Notify::Ready(Notify::fields(win), s, m, bytes, t.job(win), t.record(n)) {
+        match win generalizing (pending, member, request, loop, count, separate) {
+            false => Notify::Ready::mk(member, by c_region(request), pending.owner, by c_region(loop),
+                count, by c_region(request), pending.after, separate),
+            true => Notify::Ready::mk(member, by c_region(request), pending.owner, by c_region(loop),
+                count, by c_region(request), pending.after, separate),
+        }
+    }
+
+    theorem Pending::registered(
+        { a: Links::Queue::Callback::Handler }, { s: Links::Queue::State }, { t: Task }, { n: u32 },
+        { done: Store::Address },
+        p: Pending(a.win, done, s.heap, t),
+        e: Eligible(a, s, t, n),
+        local: done = a.address,
+        { k: Links::Queue::Callback::Context }, { q: Store::Address }, { j: Links::Queue::Callback::Job },
+        same: q = t.node(a.win),
+        job: Links::Queue::Callback::Contents(k, s.world, s.heap, q, j),
+        code: u32,
+    ): Links::Queue::Callback::Registered(a, s, j.event(k, code), t.record(n)) {
+        have id := Store::Subobject::cancel(j.address, t.job(a.win), 24, job.valid.member.symm.trans(same));
+        have seen := job.done;
+        rw(id) in seen;
+        have target := Option::some_inj(Store::Pointers::unique(seen, p.done));
+        have ready := completion(a.win, s.world.space, s.heap, t, n, done, _, p,
+            e.bytes, e.request, e.loop, e.count, e.separate);
+        have arg: j.event(k, code).argument = t.job(a.win) := id;
+        Links::Queue::Callback::Registered::mk(target.trans(local), e.types, e.request,
+            Store::Path::permission(e.loop, false, Refl()), { rw(arg); ready })
+    }
+}
