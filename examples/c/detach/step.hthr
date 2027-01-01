@@ -1,0 +1,83 @@
+// Switch from the representation of named objects to the values
+// actually loaded by the program. No equalities of functions required.
+export import self::start;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+import x86::Thread::Tree;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::Fetch;
+
+namespace C::Object::Detach {
+    theorem concat({ a, b, c, d: Code }, l: a = b, r: c = d): a ++ c = b ++ d { by rw(l, r) }
+
+    theorem inspect(
+        { s: Slots }, { d: Ends }, { m: Bytewise },
+        positions: Adjacent(s),
+        loads: Loads(d, m),
+        head: s.head = d.head,
+        local: s.local = d.local,
+    ): s.inspect(m) = d {
+        rw(Slots::inspect, positions.head, head, local, loads.first, loads.last);
+        match d {
+            Ends::mk(_, _, _, _) => Refl(),
+        }
+    }
+
+    theorem permit(
+        { own: Rights }, { d: Ends },
+        p: Permit(own, d),
+        features: List<Feature>,
+    ): Permit(own.using(features), d) {
+        Permit::mk(p.head, p.rear, p.owner, p.first, p.last, p.next, p.prev, p.stack)
+    }
+
+    namespace WorkStart(
+        { c: Work::Callback }, { bias, arg: Linear }, { v, y: View },
+        enter: Start(c, bias, arg, v, y),
+        { b: Block }, checked: Verified(b, c),
+        { x: Source::Owner::Input }, { s: Source::Owner::Site }, { l: Source::Owner::Layout },
+        link: Work::Linked(x, s, l, c),
+    ) {
+        theorem input(
+            { d: Ends },
+            reads: Loads(d, y.mem), base: d.head + bv(16, 64) = arg,
+            home: d.local = c.frame.before(v).sp + bv(Work::home(c.route.body.abi), 64),
+        ): b.slots(y).inspect(y.mem) = d {
+            have head: b.slots(y).head = d.head := {
+                have eq := cong_fn(λ (a: Linear) => a - bv(16, 64), enter.base(checked, link.abi).trans(base.symm));
+                rw(BitVec::add_sub_cancel, BitVec::add_sub_cancel) in eq;
+                eq
+            };
+            inspect(checked.spacing(y), reads, head, enter.local(checked, link.abi).trans(home.symm))
+        }
+
+        theorem run(
+            { own: Rights },
+            sound: Rights::Sound(own), loaded: c.route.body.Loaded(own, bias),
+            cpu: CPU::Supports(c.route.body.features, own),
+            { d: Ends },
+            same: b.slots(y).inspect(y.mem) = d, reads: Loads(d, y.mem),
+            permissions: Permit(own, d),
+        ): Eventually(own, Passed(b, c.frame, c.route.pc(bias), y), y) {
+            let seg := link.lock.segment;
+            have start: c.route.pc(bias) = bias + c.route.body.r.pc := {
+                have pos: c.route.part.entry + 0 = c.route.part.entry := by omega;
+                rw(Reloc::Route::pc, Fragment::at, -seg.at, link.entry, pos, seg.account);
+                Refl()
+            };
+            have a: Input(own.using(c.route.body.features), b.slots(y), y.mem) :=
+                Input::mk(checked.spacing(y), { rw(same); permit(permissions, _) }, { rw(same); reads });
+            Reloc::Body::run(b := c.route.body, name := s.reg.work, seg.decoded,
+                own := own, bias := bias, sound, loaded, cpu, λ p => {
+                    have program: Program(own.using(c.route.body.features), c.route.pc(bias), c.route.body.lines) := {
+                        rw(start);
+                        p
+                    };
+                    checked.run(own, c.route.pc(bias), y, program, enter.pc, enter.aligned, a)
+                })
+        }
+    }
+}

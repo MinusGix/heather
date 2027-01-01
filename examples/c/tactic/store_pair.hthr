@@ -1,0 +1,82 @@
+// When a compiler fuses two ordinary adjacent stores into one store,
+// relate the entire output memory pointwise. No alignment or permission
+// follows from this fact about the memory values.
+export import self::frame;
+import std::core::condition;
+import std::num;
+import x86::Thread::LaneBits;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+
+namespace C::Tactic::Pair {
+    fn split(m: Bytewise, a, x, y: Linear) → Bytewise {
+        m.write(8, a, x).write(8, a + bv(8, 64), y)
+    }
+
+    theorem low(
+        m: Bytewise, a, x, y: Linear, z: Bits(128),
+        e: z.lane(64, 0) = x,
+        j: ℕ,
+        near: j < 8,
+    ): m.write(16, a, z)(a + bv(j, 64)) = split(m, a, x, y)(a + bv(j, 64)) {
+        have frame: split(m, a, x, y).Agree(m.write(8, a, x), Range::mk(a, 8)) := { rw(split); by c_frame };
+        let at := a + bv(j, 64);
+        have get := frame(at, Range::at(a, 8, j, near));
+        have lane: z.lane(8, j) = x.lane(8, j) :=
+            Lanes::inner(z, 64, 8, 8, 0, j, Refl(), near).symm.trans(cong_fn(λ v => v.lane(8, j), e));
+        Bytewise::write_in(m, 16, a, z, j, by omega, by omega).trans(lane).trans(
+            get.trans(Bytewise::write_in(m, 8, a, x, j, near, by omega)).symm
+        )
+    }
+
+    theorem high(
+        m: Bytewise, a, x, y: Linear, z: Bits(128),
+        e: z.lane(64, 1) = y,
+        j: ℕ,
+        near: j < 8,
+    ): m.write(16, a, z)(a + bv(8 + j, 64)) = split(m, a, x, y)(a + bv(8 + j, 64)) {
+        have lane: z.lane(8, 8 + j) = y.lane(8, j) :=
+            Lanes::inner(z, 64, 8, 8, 1, j, Refl(), near).symm.trans(cong_fn(λ v => v.lane(8, j), e));
+        have get := Bytewise::write_in(m.write(8, a, x), 8, a + bv(8, 64), y, j, near, by omega);
+        rw(Linear::plus_plus) in get;
+        Bytewise::write_in(m, 16, a, z, 8 + j, by omega, by omega).trans(lane).trans(get.symm)
+    }
+
+    theorem outside(
+        m: Bytewise, a, x, y: Linear, z: Bits(128), i: Linear,
+        miss: ¬Range::mk(a, 16).Has(i),
+    ): m.write(16, a, z)(i) = split(m, a, x, y)(i) {
+        have left: ¬Range::mk(a, 8).Has(i) := λ p => miss(lt_of_lt_of_le(p, le_of_leb(Refl())));
+        have right: ¬Range::mk(a + bv(8, 64), 8).Has(i) :=
+            λ p => miss(Range::part(a, 16, 8, 8, le_of_leb(Refl()), i, p));
+        Bytewise::write_out(m, 16, a, z, i, Decide::bit_of_not(Nat::le_decide, miss)).trans(
+            Bytewise::write_out(m.write(8, a, x), 8, a + bv(8, 64), y, i, Decide::bit_of_not(Nat::le_decide, right))
+                .trans(Bytewise::write_out(m, 8, a, x, i, Decide::bit_of_not(Nat::le_decide, left))).symm
+        )
+    }
+}
+
+theorem c_store_pair(
+    m: Bytewise, a: Linear, { z: Bits(128) }, { x, y: Linear },
+    lo: z.lane(64, 0) = x,
+    hi: z.lane(64, 1) = y,
+    i: Linear,
+): m.write(16, a, z)(i) = m.write(8, a, x).write(8, a + bv(8, 64), y)(i) {
+    let j := (i - a).to_nat();
+    if h: j < 16 {
+        have yes: m.write(16, a, z)(a + bv(j, 64)) = C::Tactic::Pair::split(m, a, x, y)(a + bv(j, 64)) := {
+            if first: j < 8 {
+                C::Tactic::Pair::low(m, a, x, y, z, lo, j, first)
+            } else {
+                have get := C::Tactic::Pair::high(m, a, x, y, z, hi, j - 8, by omega);
+                have e: 8 + (j - 8) = j := by omega;
+                rw(e) in get;
+                get
+            }
+        };
+        rw(Linear::reach(a, i)) in yes;
+        yes
+    } else {
+        C::Tactic::Pair::outside(m, a, x, y, z, i, h)
+    }
+}

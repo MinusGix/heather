@@ -1,0 +1,152 @@
+// The two adjacent fields may use distinct base+displacement operands.
+// Work from the actual effective addresses and check the spacing.
+export import self::bridge;
+import x86::Thread::Compare;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import std::core::condition;
+
+namespace C::Object::Detach {
+    struct Slots {
+        head: Linear,
+        rear: Linear,
+        local: Linear,
+        other: Linear,
+    }
+
+    struct Adjacent(s: Slots) {
+        head: s.rear = s.head + bv(8, 64),
+        local: s.other = s.local + bv(8, 64),
+    }
+
+    namespace Slots(s: Slots) {
+        fn inspect(m: Bytewise) → Ends {
+            Ends::mk(s.head, s.local, m.word(64, 8, s.head), m.word(64, 8, s.rear))
+        }
+
+        fn prior(m: Bytewise) → Bytewise {
+            let d := s.inspect(m);
+            m.write(8, s.other, d.last).write(8, d.last, s.local)
+        }
+
+        fn save(m: Bytewise) → Bytewise { s.prior(m).write(8, s.local, s.inspect(m).first) }
+
+        fn read(m: Bytewise, early: Bool) → Linear {
+            let v := if early { s.prior(m) } else { s.save(m) };
+            v.word(64, 8, s.inspect(m).first + bv(8, 64))
+        }
+
+        fn fix(m: Bytewise, early: Bool) → Bytewise {
+            let r := s.read(m, early);
+            s.save(m).write(8, s.rear, r).write(8, r, s.head)
+                .write(8, s.inspect(m).first + bv(8, 64), s.local)
+        }
+
+        fn init(m: Bytewise) → Bytewise {
+            m.write(8, s.local, s.local).write(8, s.other, s.local)
+        }
+    }
+
+    struct Permit(own: Rights, d: Ends) {
+        head: own.Reads(Range::mk(d.head, 8)),
+        rear: own.Reads(Range::mk(d.head + bv(8, 64), 8)),
+        owner: own.Reads(Range::mk(d.first + bv(8, 64), 8)),
+        first: own.Writes(Range::mk(d.first + bv(8, 64), 8)),
+        last: own.Writes(Range::mk(d.last, 8)),
+        next: own.Writes(Range::mk(d.head, 8)),
+        prev: own.Writes(Range::mk(d.head + bv(8, 64), 8)),
+        stack: own.Writes(Range::mk(d.local, 16)),
+    }
+
+    struct Input(own: Rights, s: Slots, m: Bytewise) {
+        spacing: Adjacent(s),
+        perm: Permit(own, s.inspect(m)),
+        loads: Loads(s.inspect(m), m),
+    }
+
+    namespace Input({ own: Rights }, { s: Slots }, { m: Bytewise }, a: Input(own, s, m)) {
+        theorem read_head: Need::Met(own, Need::reads(s.head, 8)) {
+            Rights::reading(s.head, 8, a.perm.head)
+        }
+
+        theorem read_rear: Need::Met(own, Need::reads(s.rear, 8)) {
+            rw(a.spacing.head);
+            Rights::reading(_, 8, a.perm.rear)
+        }
+
+        theorem read_owner: Need::Met(own, Need::reads(s.inspect(m).first + bv(8, 64), 8)) {
+            Rights::reading(_, 8, a.perm.owner)
+        }
+
+        theorem put_next: Need::Met(own, Need::writes(s.local, 8)) {
+            have part: Range::mk(s.local, 8).Inside(Range::mk(s.local, 16)) := {
+                have h := Range::part(s.local, 16, 0, 8, le_of_leb(Refl()));
+                rw(Linear::plus_zero(s.local)) in h;
+                h
+            };
+            Rights::writing(_, 8, λ i r => a.perm.stack(i, part(i, r)))
+        }
+
+        theorem put_prev: Need::Met(own, Need::writes(s.other, 8)) {
+            rw(a.spacing.local);
+            let part := Range::part(s.local, 16, 8, 8, le_of_leb(Refl()));
+            Rights::writing(_, 8, λ i r => a.perm.stack(i, part(i, r)))
+        }
+
+        theorem put_last: Need::Met(own, Need::writes(s.inspect(m).last, 8)) {
+            Rights::writing(_, 8, a.perm.last)
+        }
+
+        theorem put_first: Need::Met(own, Need::writes(s.inspect(m).first + bv(8, 64), 8)) {
+            Rights::writing(_, 8, a.perm.first)
+        }
+
+        theorem put_rear: Need::Met(own, Need::writes(s.rear, 8)) {
+            rw(a.spacing.head);
+            Rights::writing(_, 8, a.perm.prev)
+        }
+
+        theorem before: s.prior(m) = s.inspect(m).prior(m) { rw(Slots::prior, a.spacing.local); Refl() }
+
+        theorem saved: s.save(m) = s.inspect(m).save(m) { rw(Slots::save, a.before); Refl() }
+
+        theorem owner(early: Bool): s.read(m, early) = s.head {
+            match early {
+                true => {
+                    have h: s.prior(m).word(64, 8, s.inspect(m).first + bv(8, 64)) = s.head := {
+                        rw(a.before);
+                        a.loads.early
+                    };
+                    h
+                },
+                false => {
+                    have h: s.save(m).word(64, 8, s.inspect(m).first + bv(8, 64)) = s.head := {
+                        rw(a.saved);
+                        a.loads.late
+                    };
+                    h
+                },
+            }
+        }
+
+        theorem put_head(early: Bool): Need::Met(own, Need::writes(s.read(m, early), 8)) {
+            rw(a.owner(early));
+            Rights::writing(_, 8, a.perm.next)
+        }
+
+        theorem empty(yes: beq(s.head - s.inspect(m).first, bv(0, 64))): s.init(m) = s.inspect(m).result(m) {
+            have e: s.inspect(m).first = s.inspect(m).head := Compare::equal(s.head, _, yes).symm;
+            rw(Ends::result, Condition::taken(e), Slots::init, a.spacing.local);
+            Refl()
+        }
+
+        theorem full(
+            early: Bool,
+            no: beq(s.head - s.inspect(m).first, bv(0, 64)) = false,
+        ): s.fix(m, early) = s.inspect(m).result(m) {
+            have e: s.inspect(m).first ≠ s.inspect(m).head := λ hit => Compare::unequal(s.head, _, no, hit.symm);
+            rw(Ends::result, Condition::skipped(e), Slots::fix, a.owner(early), a.saved, a.spacing.head);
+            Refl()
+        }
+    }
+}

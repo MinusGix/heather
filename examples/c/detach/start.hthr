@@ -1,0 +1,61 @@
+// The machine state from which the compiler resumes a callback.
+// The queue address comes from the same retained value as the mutex.
+export import self::block;
+export import examples::c::object::limited;
+export import examples::c::owner::complete;
+import std::data::bitvec::nat;
+import std::data::bitvec::resize;
+import std::data::bitvec::ring;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Detach {
+    fn Verified(b: Block, c: Work::Callback) → Sort(1) {
+        Checked(b, c.frame, c.route.body.features, c.route.body.lines)
+    }
+
+    struct Start(c: Work::Callback, bias, arg: Linear, v, y: View) {
+        pc: y.rip = c.route.pc(bias) + bv(c.frame.next, 64),
+        sp: y.gpr.rsp = c.frame.before(v).sp,
+        saved: c.frame.retained(c.route.body.abi, y) = (arg, arg),
+        aligned: beq(y.gpr.rsp.to_nat() % 16, 0),
+    }
+
+    theorem aligned(sp: Linear, h: sp.resize(4) = bv(0, 4)): beq(sp.to_nat() % 16, 0) {
+        have eq := BitVec::to_nat_of_nat_mod(4, sp.to_nat()).symm.trans(cong_fn(λ (v: BitVec(4)) => v.to_nat(), h));
+        rw(eq);
+        Refl()
+    }
+
+    theorem resume(
+        { c: Work::Callback }, { bias, arg: Linear }, { v, u, w, y: View },
+        sent: Work::Lock(c, bias, arg, v, u),
+        back: Work::Resumed(c, bias, v, u, w, y),
+        entry: v.gpr.rsp.resize(4) = bv(8, 4),
+    ): Start(c, bias, arg, v, y) {
+        have sp: c.frame.after(v).sp + bv(8, 64) = y.gpr.rsp :=
+            c.frame.before(v).one(c.frame.resume(v)).trans(back.sp.symm);
+        have low: y.gpr.rsp.resize(4) = bv(0, 4) := {
+            rw(-sp, Work::low_add(4, 64, le_of_leb(Refl()), c.frame.after(v).sp, bv(8, 64)),
+                -sent.sp, sent.align, entry);
+            Refl()
+        };
+        Start::mk(back.pc.trans(c.route.returns(bias, c.frame.next).symm), back.sp,
+            back.retained.trans(sent.retained), aligned(_, low))
+    }
+
+    namespace Start(
+        { c: Work::Callback }, { bias, arg: Linear }, { v, y: View },
+        start: Start(c, bias, arg, v, y),
+        { b: Block }, checked: Verified(b, c), abi: c.frame.abi = c.route.body.abi,
+    ) {
+        theorem base: b.slots(y).head + bv(16, 64) = arg { rw(checked.address(y), abi, start.saved); Refl() }
+
+        theorem mutex: c.frame.retained(c.frame.abi, y).snd = arg { rw(abi, start.saved); Refl() }
+
+        theorem local: b.slots(y).local = c.frame.before(v).sp + bv(Work::home(c.route.body.abi), 64) {
+            rw(checked.local(y), abi, start.sp);
+            Refl()
+        }
+    }
+}

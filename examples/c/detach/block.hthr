@@ -1,0 +1,49 @@
+// A block starts at the return PC of the lock. Stop at the instruction
+// that calls unlock, with the argument in its actual ABI register.
+export import self::access;
+export import examples::c::object::features;
+import std::data::list::list;
+export import examples::c::owner::alignment;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import x86::Thread::Calls;
+import x86::Thread::Tree;
+
+namespace C::Object::Detach {
+    struct Block {
+        slots: View → Slots,
+        keep: Saved → Work::Other → Linear → Linear,
+        stop: ℕ,
+    }
+
+    fn Block::cursor(b: Block, t: Target, v: View) → Linear { b.keep(v.saved(), Work::extra(t, v), v.gpr.rsp) }
+
+    struct Passed(b: Block, f: Work::Prologue, pc: Linear, v, w: View) {
+        reached: w.rip = pc + bv(b.stop, 64),
+        mutex: Work::first(f.abi, w) = f.retained(f.abi, v).snd,
+        sp: w.gpr.rsp = v.gpr.rsp,
+        up: w.flags.df = v.flags.df,
+        cursor: b.cursor(f.abi, w) = b.slots(v).local,
+        mem: (a: Linear) → w.mem(a) = b.slots(v).inspect(v.mem).result(v.mem)(a),
+    }
+
+    fn Block::Runs(b: Block, f: Work::Prologue, features: List<Feature>, code: Code) → Sort(1) {
+        (own: Rights) → (pc: Linear) → (v: View) → Program(own.using(features), pc, code)
+            → v.rip = pc + bv(f.next, 64)
+            → beq(v.gpr.rsp.to_nat() % 16, 0)
+            → Input(own.using(features), b.slots(v), v.mem)
+            → Eventually(own.using(features), Passed(b, f, pc, v), v)
+    }
+
+    struct Checked(b: Block, f: Work::Prologue, features: List<Feature>, code: Code) {
+        spacing: (v: View) → Adjacent(b.slots(v)),
+        address: (v: View) → b.slots(v).head + bv(16, 64) = f.retained(f.abi, v).fst,
+        local: (v: View) → b.slots(v).local = v.gpr.rsp + bv(Work::home(f.abi), 64),
+        fits: Work::home(f.abi) + 16 <= f.reserve,
+        run: b.Runs(f, features, code),
+    }
+
+    theorem word({ x, y: Bytewise }, e: x = y, a: Linear): x(a) = y(a) { cong_fn(λ (z: Bytewise) => z(a), e) }
+}

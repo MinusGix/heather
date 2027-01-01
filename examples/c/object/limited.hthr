@@ -1,0 +1,50 @@
+// Interpret a rebuilt symbol under its stated feature list. Extra CPU
+// features are allowed in the loaded image. Restricting the execution
+// first lets Program::run compute the feature tests in each SIMD path.
+export import self::route;
+import std::data::list::list;
+import x86::Thread::Tree;
+import x86::Thread::Fetch;
+import x86::Thread::More;
+import x86::Thread::Image;
+import x86::Thread::Inside;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Reloc {
+    theorem limited(
+        own: Rights, features: List<Feature>, pc: Linear, bytes: List<Byte>,
+        h: own.Holds(pc, bytes),
+    ): own.using(features).Holds(pc, bytes) {
+        match bytes generalizing (pc, h) {
+            [] => (),
+            [_, .._] with (next) => (h.fst, next(_, h.snd)),
+        }
+    }
+
+    namespace Body({ b: Body }, { name: List<Byte> }, h: b.Of(name)) {
+        theorem using(
+            { own: Rights }, { bias: Linear },
+            sound: Rights::Sound(own),
+            loaded: b.Loaded(own, bias),
+        ): Program(own.using(b.features), bias + b.r.pc, b.lines) {
+            have bytes := h.rebuilt.held(own := own, bias := bias, loaded);
+            h.program(own := own.using(b.features), bias := bias,
+                ⟨sound.low, sound.fixedCode⟩, λ _ k => k,
+                limited(own, b.features, bias + b.r.pc, b.r.image, bytes))
+        }
+
+        theorem run(
+            { own: Rights }, { bias: Linear },
+            sound: Rights::Sound(own),
+            loaded: b.Loaded(own, bias),
+            cpu: CPU::Supports(b.features, own),
+            { v: View }, { post: View → Sort },
+            path: Program(own.using(b.features), bias + b.r.pc, b.lines)
+                → Eventually(own.using(b.features), post, v),
+        ): Eventually(own, post, v) {
+            have fits: Rights::Within(own.using(b.features), own) := ⟨λ _ p => p, λ _ p => p, λ _ _ p => p, cpu⟩;
+            Eventually::with_more(fits, path(using(h, own := own, bias := bias, sound, loaded)))
+        }
+    }
+}
