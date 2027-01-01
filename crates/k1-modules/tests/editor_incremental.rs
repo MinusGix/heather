@@ -475,7 +475,12 @@ fn goals_follow_an_edit_above_them() {
     let mut kind_of_y = |text: &str, check: bool| {
         if check { assert_eq!(session.check(&cache, &path, text, &roots, &overlays, &skip, &control, &mut |_| {}).diagnostics, vec![]); }
         let at = text.find("Refl").unwrap() as u32;
+        let stopped = Stop::default();
+        stopped.flag.store(true, Relaxed);
+        assert!(session.info_at(text, at, &stopped).is_empty());
         let items = session.info_at(text, at, &Stop::default());
+        // Even when the declaration is cached, an old request gets no answer.
+        assert!(session.info_at(text, at, &stopped).is_empty());
         let goal = goal_at(&items, at).unwrap();
         goal.context.iter().find(|(name, _)| name == "y").unwrap().1.clone()
     };

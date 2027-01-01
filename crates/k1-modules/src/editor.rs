@@ -660,8 +660,9 @@ impl EditorSession {
 
     /// What the declaration at a byte of the text says about its parts: goals,
     /// types and what is in scope. Just that one is elaborated again, from the
-    /// checkpoint before it.
+    /// checkpoint before it. A stopped request has no answer.
     pub fn info_at(&mut self, text: &str, pos: u32, stop: &Stop) -> Arc<Vec<InfoItem>> {
+        if stop.asked() { return Arc::default() }
         let mut ast = scoped_ast(text);
         ast.errors.clear();
         let mut roots = std::mem::take(&mut ast.roots);
@@ -699,8 +700,11 @@ impl EditorSession {
             ast.roots.clone_from(&roots);
             found = upstream.within(text, &ast, &[], state.start.scope.as_ref(), Some(fork), run);
         }
+        // A stopped elaboration can leave a goal from an earlier attempt,
+        // for example before the elaborator found what a loop keeps.
+        if stop.asked() { return Arc::default() }
         let items = Arc::new(found.unwrap_or_default());
-        if !stop.asked() { self.info = Some((k, hash, items.clone())); }
+        self.info = Some((k, hash, items.clone()));
         items
     }
 

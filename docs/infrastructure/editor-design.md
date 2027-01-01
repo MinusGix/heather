@@ -201,7 +201,10 @@ for K1's declaration-local arena:
   `Elab` spells recorded items at the end of the declaration (whether it
   succeeded or failed) using `tactics.rs`'s `format_local` and `format_context`,
   producing plain `InfoItem`s (`kind`, `span`, `ty`, `context`). Spelling on
-  failure guarantees goals still appear on broken proofs.
+  failure guarantees goals still appear on broken proofs. An interrupted
+  request discards the recording. It may contain a goal from an earlier
+  attempt, before the elaborator found what a loop keeps. A later request
+  can try the same declaration again.
 - **What a name means** (`nav::resolve_target`) serves go to definition,
   references and the comment in hover. A name of the file is looked up in its
   text, one of an import with `Module::lookup` in a checkpoint, and one after a
