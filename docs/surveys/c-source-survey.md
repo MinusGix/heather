@@ -18,7 +18,7 @@ from real builds, with one example and a limitation for each feature.
 | Use an existing semantics | [CompCert and Rocq](#what-to-reuse), [Cerberus and CN](#an-executable-comparison-for-the-difficult-cases) and [other systems](#other-targets-worth-borrowing-from) |
 | Import or replace a function | [The short example](../../examples/c/README.md#load-a-function), [carry a proof through a source edit](#a-different-loop-and-a-real-counterexample), [how many bytes are required](#when-do-the-searches-have-a-result), [the build](#getting-from-a-checkout-to-a-theorem) and [the replacement rule](#what-a-replacement-theorem-should-mean) |
 | Check many functions without a source proof for each | [Automatic checks of returns and memory access](c-frames.md), [every candidate](c-frames.csv) |
-| Load arbitrary named code from objects | [The command](../../examples/c/README.md#decode-an-existing-function), [four builds of twelve libuv files](c-libuv-decoded.md) and [all 571 symbols](c-libuv-decoded.csv) |
+| Load named code from objects | [The command](../../examples/c/README.md#decode-an-existing-function), [initial 571 symbols](c-libuv-decoded.md), [all four linked libuv builds](c-libuv-linked.md) and [function lookup](c-libuv-linked.csv) |
 | Check a linker optimization | [When the load and direct address in two real ELF links are interchangeable](c-libuv-relaxation.md) |
 | Check a compiler against an existing build | [A return expression, two overflow policies and linked calls or jumps](c-scalar.md) |
 | Prove a change safe for one caller | [The precondition, two compiled callers and the exact point where they differ](c-caller-range.md) |

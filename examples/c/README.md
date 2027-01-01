@@ -626,6 +626,22 @@ one missing verdict. The previous receipts move to `retry-*/previous/`
 after each new attempt. Use a new directory for a fresh check of all
 units. A decode establishes no C behavior by itself.
 
+For [the four-build comparison](../../docs/surveys/c-libuv-linked.md),
+use destinations `$runs/linux-gcc`, `$runs/linux-clang`,
+`$runs/windows-gcc` and `$runs/windows-clang`. Give the inventory
+command the two parent directories containing `gcc/audit/inventory.json`
+and `clang/audit/inventory.json`. The command verifies hashes and
+indexes existing local proof receipts. It requires completed runs.
+
+```sh
+python3 examples/c/linked_inventory.py "$LIBUV" "$linux" "$windows" "$runs" \
+  --compare docs/surveys >target/linked.csv
+```
+
+Omit `--compare docs/surveys` to use your own source inventory.
+The comparison checks the original 571 symbol identities and the
+source keys and text symbol availability in the earlier body study.
+
 An [actual linker rewrite](../../docs/surveys/c-libuv-relaxation.md)
 in `uv_loop_init` changes how the callback pointer reaches RDX. To
 compare both instruction forms, repeat the Linux link with `--no-relax`

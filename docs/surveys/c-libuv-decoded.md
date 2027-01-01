@@ -1,5 +1,10 @@
 # Decoding existing libuv objects
 
+**Update** — [The linked version](c-libuv-linked.md) decodes every
+one of these 571 symbols and extends the experiment to 2,323 ranges
+including the platform directories. The figures below refer to
+unrelocated objects.
+
 31 December 2026. [Every symbol and its evidence](c-libuv-decoded.csv)
 comes from the same [libuv 1.52.1 builds](../../examples/c/README.md#repeat-the-libuv-experiment)
 used for the [comparison by C definition](c-libuv-coverage.csv).
