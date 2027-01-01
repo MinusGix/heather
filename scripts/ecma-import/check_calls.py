@@ -56,6 +56,7 @@ import promotion_model
 from source import PROMOTE
 from source import ACCESS_HEADERS, BLOCK_INIT, DECLARATIVE_HEADERS, DECLARATIVE_METHODS, MODULE_HEADERS, MODULE_METHODS
 import syntax_families
+import prop_grammar
 import instantiation_grammar
 import instantiation_model
 import identifier_model
@@ -99,7 +100,7 @@ NODES |= {node_type(n) for n in identifier_model.LEAVES} | {
     "AssignmentExpression", "Initializer", "Expression", "BitwiseORExpression",
     "CoalesceExpressionHead", "EqualityExpression", "LeftHandSideExpression", "LogicalANDExpression",
     "LogicalORExpression", "RelationalExpression", "ShortCircuitExpression", "UnaryExpression",
-    "SuperProperty", "AssignmentPattern", "StringNumericLiteral", "StringIntegerLiteral",
+    "SuperProperty", "AssignmentPattern", "NumericLiteral", "StringNumericLiteral", "StringIntegerLiteral",
     "ShiftExpression", "MemberExpression", "CallExpression", "ModuleNode",
 }
 MEMBERS = {
@@ -454,6 +455,10 @@ def check_site(rule, site, variables, catalog):
         if site.marker != "!" or not size.NUMBER.fullmatch(site.args[0]):
             raise ValueError("expected ! ToString on the argument index")
         data["normal"] = "list_read.hthr / ArrayLike::numeric_name on a Number"
+    elif rule.clause == prop_grammar.CLAUSE and site.name == "ToString":
+        if site.marker != "!" or len(site.args) != 1 or variables.get(site.args[0]) != "Number|BigInt":
+            raise ValueError("expected ! ToString on the result of NumericValue")
+        data["normal"] = "static_key_laws.hthr / StaticKey::normal_number on NumericValue"
     elif rule.clause in instantiation_grammar.METHOD and site.name == "DefinePropertyOrThrow":
         if site.marker != "!":
             raise ValueError("expected normal prototype definition on generator")
@@ -1068,6 +1073,8 @@ def check_typed(rule, catalog, local_types, after=None, before=None):
                 if counter not in origins:
                     raise ValueError(f"{rule.label}: missing counter for the numeric key")
                 data["normal_from"] = [origins[counter]]
+            if rule.clause == prop_grammar.CLAUSE and site.name == "ToString":
+                data["normal_from"] = [origins[site.args[0]]]
             if rule.clause in instantiation_grammar.METHOD and site.name == "DefinePropertyOrThrow":
                 data["normal_from"] = [origins[site.args[0]]]
             if rule.clause == PROMOTE and site.name == "DefinePropertyOrThrow":
@@ -1376,11 +1383,11 @@ def check_rule(rule, catalog):
         return check_typed(rule, catalog, {})
     if family := syntax_families.BY_CLAUSE.get(rule.clause):
         checked = check_typed(rule, catalog, {}, family.model.read(rule)[1])
-        if rule.clause in instantiation_grammar.METHOD:
+        if results := getattr(family.model, "RESULTS", None):
             for _, sites in checked.values():
                 for site, data in sites:
-                    if data["result"] != instantiation_model.RESULTS[site.name] or data.get("receiver", {}).get("refine"):
-                        raise ValueError(f"wrong instantiation result or receiver for {site.name}")
+                    if data["result"] != results.get(site.name) or data.get("receiver", {}).get("refine"):
+                        raise ValueError(f"wrong {family.grammar.METHOD[rule.clause]} result or receiver for {site.name}")
         return checked
     if rule.clause in FUNCTION_LABELS:
         return check_typed(rule, catalog, {}, function_model.read(rule).after)

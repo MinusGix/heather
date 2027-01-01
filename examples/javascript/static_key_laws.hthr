@@ -1,0 +1,211 @@
+// Link static names to the primitive conversion path. Computed names
+// are absent here even if evaluating the expression would be pure.
+import self::static_keys;
+import self::key_laws;
+
+namespace StaticKey {
+    theorem normal_number<S>(vm: Calls<S>, symbol: ℕ, d: DecimalFormat, n: Numeric):
+        vm.to_string(symbol, d, Plain(numeric(n)).value()) = Eval::pure(numeric(n).to_string(d))
+            ∧ literal_property_name(LiteralNumber(n), d) = Some(numeric(n).to_string(d))
+    {
+        ⟨vm.normal_string(symbol, d, numeric(n)), Refl()⟩
+    }
+
+    fn raw(x: LiteralPropertyName) → Stringable {
+        match x {
+            LiteralId(w) => PString(spelling(w)),
+            LiteralString(s) => PString(s),
+            LiteralNumber(n) => numeric(n),
+        }
+    }
+
+    theorem literal(x: LiteralPropertyName, d: DecimalFormat): literal_property_name(x, d) = Some(raw(x).to_string(d)) {
+        match x {
+            _ => Refl(),
+        }
+    }
+
+    theorem as_key<S>(vm: Calls<S>, symbol: ℕ, d: DecimalFormat, x: LiteralPropertyName):
+        let value := Plain(raw(x)).value();
+        let name := raw(x).to_string(d);
+        property_name(LiteralName(x), d) = Some(name)
+            ∧ vm.to_property_key(symbol, d, value) = Eval::pure(StringKey(name))
+    {
+        ⟨literal(x, d), { rw(Calls::to_property_key, vm.already_primitive); Refl() }⟩
+    }
+
+    fn attribute(k: AttributeKey) → JSString {
+        match k {
+            AttributeId(w) => spelling(w),
+            AttributeString(s) => s,
+        }
+    }
+
+    fn as_literal(k: AttributeKey) → LiteralPropertyName {
+        match k {
+            AttributeId(w) => LiteralId(w),
+            AttributeString(s) => LiteralString(s),
+        }
+    }
+
+    theorem attribute_total(k: AttributeKey): attribute_key(k) = Some(attribute(k)) {
+        match k {
+            _ => Refl(),
+        }
+    }
+
+    theorem shared(k: AttributeKey, d: DecimalFormat): attribute_key(k) = property_name(LiteralName(as_literal(k)), d) {
+        match k {
+            _ => Refl(),
+        }
+    }
+
+    theorem attribute_iff(
+        a, b: Word,
+        sa: Identifiers::points(a.text).all(UTF16::scalar), sb: Identifiers::points(b.text).all(UTF16::scalar),
+    ):
+        attribute(AttributeId(a)) = attribute(AttributeId(b))
+            ↔ Identifiers::points(a.text) = Identifiers::points(b.text)
+    {
+        Identifiers::value_iff(a.text, b.text, a.fits, b.fits, sa, sb)
+    }
+
+    // A static class name exists precisely at a public literal.
+    // Both the getter and setter of a pair have that same name.
+    fn method_key(tree: MethodDefinition) → ClassElementName {
+        match tree {
+            PlainMethod(x) => x,
+            YieldingMethod(Generator(x)) => x,
+            AwaitingMethod(Async(x)) => x,
+            BothMethod(AsyncGenerator(x)) => x,
+            Getter(x) => x,
+            Setter(x) => x,
+        }
+    }
+
+    fn field_key(tree: FieldDefinition) → ClassElementName {
+        match tree {
+            BareField(x) => x,
+            InitializedField(x) => x,
+        }
+    }
+
+    fn visible(tree: ClassElementName) → Option<LiteralPropertyName> {
+        match tree {
+            PublicName(LiteralName(x)) => Some(x),
+            _ => None,
+        }
+    }
+
+    fn declared(tree: ClassElement) → Option<LiteralPropertyName> {
+        match tree {
+            Method(m) => visible(method_key(m)),
+            StaticMethod(m) => visible(method_key(m)),
+            Field(f) => visible(field_key(f)),
+            StaticField(f) => visible(field_key(f)),
+            _ => None,
+        }
+    }
+
+    fn rendered(x: Option<LiteralPropertyName>, d: DecimalFormat) → Option<JSString> {
+        match x {
+            Some(k) => Some(raw(k).to_string(d)),
+            None => None,
+        }
+    }
+
+    theorem visible_name(k: ClassElementName, d: DecimalFormat): class_element_name(k, d) = rendered(visible(k), d) {
+        match k {
+            PublicName(LiteralName(x)) => literal(x, d),
+            PublicName(ComputedName(Computed)) => Refl(),
+            PrivateName => Refl(),
+        }
+    }
+
+    theorem method_name(m: MethodDefinition, d: DecimalFormat):
+        method_definition(m, d) = rendered(visible(method_key(m)), d)
+    {
+        have same: method_definition(m, d) = class_element_name(method_key(m), d) := match m {
+            YieldingMethod(Generator(_)) => Refl(),
+            AwaitingMethod(Async(_)) => Refl(),
+            BothMethod(AsyncGenerator(_)) => Refl(),
+            _ => Refl(),
+        };
+        same.trans(visible_name(method_key(m), d))
+    }
+
+    theorem field_name(f: FieldDefinition, d: DecimalFormat):
+        field_definition(f, d) = rendered(visible(field_key(f)), d)
+    {
+        match f {
+            BareField(k) => visible_name(k, d),
+            InitializedField(k) => visible_name(k, d),
+        }
+    }
+
+    theorem class_name(e: ClassElement, d: DecimalFormat): class_element(e, d) = rendered(declared(e), d) {
+        match e {
+            Method(m) => method_name(m, d),
+            StaticMethod(m) => method_name(m, d),
+            Field(f) => field_name(f, d),
+            StaticField(f) => field_name(f, d),
+            _ => Refl(),
+        }
+    }
+
+    theorem class_iff(e: ClassElement, d: DecimalFormat, name: JSString):
+        class_element(e, d) = Some(name) ↔ ∃ x: LiteralPropertyName, declared(e) = Some(x) ∧ raw(x).to_string(d) = name
+    {
+        rw(class_name);
+        ⟨
+            λ h => match present: declared(e) generalizing (h) {
+                None => false_elim(Option::none_ne_some(h)),
+                Some(x) => ⟨x, present, Option::some_inj(h)⟩,
+            },
+            λ h => {
+                have ⟨x, eq, same⟩ := h;
+                rw(eq, -same);
+                Refl()
+            },
+        ⟩
+    }
+
+    theorem explicit_name(k: KeyNode, d: DecimalFormat):
+        property_definition(Pair(k), d) = rendered(visible(PublicName(k)), d)
+    {
+        have same: property_definition(Pair(k), d) = class_element_name(PublicName(k), d) := Refl();
+        same.trans(visible_name(PublicName(k), d))
+    }
+
+    theorem object_names(s: Shorthand, m: MethodDefinition, d: DecimalFormat):
+        property_definition(ShorthandProperty(s), d) = Some(reference(s))
+            ∧ property_definition(Spread, d) = None
+            ∧ property_definition(MethodProperty(m), d) = class_element(Method(m), d)
+    {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    // Replacing a quoted literal with a bracketed constant keeps
+    // the run-time key and loses the static name, even for "".
+    theorem bracketed<S>(vm: Calls<S>, symbol: ℕ, d: DecimalFormat, name: JSString):
+        property_definition(Pair(LiteralName(LiteralString(name))), d) = Some(name)
+            ∧ property_definition(Pair(ComputedName(Computed)), d) = None
+            ∧ PropertyName::of_value(Str(name), vm.to_property_key(symbol, d)).resolve() =
+        Eval::pure(StringKey(name))
+    {
+        ⟨Refl(), Refl(), vm.shortcut(symbol, d, Str(name)).trans(vm.key_identity(symbol, d, StringKey(name)))⟩
+    }
+
+    theorem escape_unchanged(a, b: Word, literal: b.text = Identifiers::literal(a.text)):
+        attribute_key(AttributeId(a)) = attribute_key(AttributeId(b))
+    {
+        have same: spelling(a) = spelling(b) := {
+            have eq: Identifiers::units(b.text) = Identifiers::units(a.text) := {
+                rw(literal);
+                Identifiers::erase_value(a.text)
+            };
+            project_inj(_, _, _, eq.symm)
+        };
+        cong_fn(λ x => Some(x), same)
+    }
+}

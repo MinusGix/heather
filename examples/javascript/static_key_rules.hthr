@@ -1,0 +1,65 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::static_key_inputs;
+
+// ECMA-262 #sec-static-semantics-propname
+// LiteralPropertyName : IdentifierName / AttributeKey : IdentifierName
+fn StaticKey::literal_property_name_0_0(result: JSString) → Option<JSString> { Some(result) }
+
+// ECMA-262 #sec-static-semantics-propname
+// LiteralPropertyName : StringLiteral / AttributeKey : StringLiteral
+fn StaticKey::literal_property_name_1_0(result: JSString) → Option<JSString> { Some(result) }
+
+// ECMA-262 #sec-static-semantics-propname
+// LiteralPropertyName : NumericLiteral
+fn StaticKey::literal_property_name_2_0(n: Numeric, digits: DecimalFormat) → Option<JSString> {
+    Some(StaticKey::numeric(n).to_string(digits))
+}
+
+// ECMA-262 #sec-static-semantics-propname
+// ComputedPropertyName : `[` AssignmentExpression `]`
+fn StaticKey::computed_property_name_0_0 → Option<JSString> { None }
+
+// ECMA-262 #sec-static-semantics-propname
+// ClassElementName : PrivateIdentifier
+fn StaticKey::class_element_name_1_0 → Option<JSString> { None }
+
+// ECMA-262 #sec-static-semantics-propname
+// GeneratorMethod : `*` ClassElementName `(` UniqueFormalParameters `)` `{` GeneratorBody `}`
+fn StaticKey::generator_method_0_0(result: Option<JSString>) → Option<JSString> { result }
+
+// ECMA-262 #sec-static-semantics-propname
+// AsyncMethod : `async` ClassElementName `(` UniqueFormalParameters `)` `{` AsyncFunctionBody `}`
+fn StaticKey::async_method_0_0(result: Option<JSString>) → Option<JSString> { result }
+
+// ECMA-262 #sec-static-semantics-propname
+// AsyncGeneratorMethod : `async` `*` ClassElementName `(` UniqueFormalParameters `)` `{` AsyncGeneratorBody `}`
+fn StaticKey::async_generator_method_0_0(result: Option<JSString>) → Option<JSString> { result }
+
+// ECMA-262 #sec-static-semantics-propname
+// MethodDefinition : ClassElementName `(` UniqueFormalParameters `)` `{` FunctionBody `}` / `get` ClassElementName `(` `)` `{` FunctionBody `}` / `set` ClassElementName `(` PropertySetParameterList `)` `{` FunctionBody `}`
+fn StaticKey::method_definition_0_0(result: Option<JSString>) → Option<JSString> { result }
+
+// ECMA-262 #sec-static-semantics-propname
+// FieldDefinition : ClassElementName Initializer?
+fn StaticKey::field_definition_0_0(result: Option<JSString>) → Option<JSString> { result }
+
+// ECMA-262 #sec-static-semantics-propname
+// ClassElement : ClassStaticBlock
+fn StaticKey::class_element_4_0 → Option<JSString> { None }
+
+// ECMA-262 #sec-static-semantics-propname
+// ClassElement : `;`
+fn StaticKey::class_element_5_0 → Option<JSString> { None }
+
+// ECMA-262 #sec-static-semantics-propname
+// PropertyDefinition : IdentifierReference
+fn StaticKey::property_definition_0_0(result: JSString) → Option<JSString> { Some(result) }
+
+// ECMA-262 #sec-static-semantics-propname
+// PropertyDefinition : PropertyName `:` AssignmentExpression
+fn StaticKey::property_definition_2_0(result: Option<JSString>) → Option<JSString> { result }
+
+// ECMA-262 #sec-static-semantics-propname
+// PropertyDefinition : `...` AssignmentExpression
+fn StaticKey::property_definition_4_0 → Option<JSString> { None }

@@ -1,0 +1,28 @@
+// A StringLiteral leaf supplies its SV. A NumericLiteral supplies
+// its NumericValue. Keep the identifier trees and the length checks
+// needed to form ECMAScript Strings from their UTF-16 values.
+import self::identifier_laws;
+import self::number_data;
+
+namespace StaticKey {
+    struct Word {
+        text: Identifiers::IdentifierName,
+        fits: ∥Identifiers::units(text).len() < 2 ^ 53∥,
+    }
+
+    fn spelling(w: Word) → JSString { Identifiers::value(w.text, w.fits) }
+
+    struct Shorthand {
+        text: Identifiers::IdentifierReference,
+        fits: ∥Identifiers::reference(text).len() < 2 ^ 53∥,
+    }
+
+    fn reference(s: Shorthand) → JSString { JSString::units(Identifiers::reference(s.text), s.fits) }
+
+    fn numeric(n: Numeric) → Stringable {
+        match n {
+            AsNumber(x) => PNumber(x),
+            AsBigInt(z) => PBigInt(z),
+        }
+    }
+}

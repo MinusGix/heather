@@ -134,6 +134,7 @@
     "sec-static-semantics-toplevelvarscopeddeclarations": 8482,
     "sec-runtime-semantics-instantiatefunctionobject": 9595,
     "sec-initializeboundname": 9699,
+    "sec-static-semantics-propname": 10032,
     "sec-declarative-environment-records-hasbinding-n": 10324,
     "sec-declarative-environment-records-createmutablebinding-n-d": 10343,
     "sec-declarative-environment-records-createimmutablebinding-n-s": 10364,
@@ -1278,6 +1279,75 @@
       25295,
       25296,
       25297
+    ]
+  },
+  "prop_grammar": {
+    "PropertyDefinition": [
+      18551,
+      18552,
+      18553,
+      18554,
+      18555,
+      18556
+    ],
+    "PropertyName": [
+      18558,
+      18559,
+      18560
+    ],
+    "LiteralPropertyName": [
+      18562,
+      18563,
+      18564,
+      18565
+    ],
+    "ComputedPropertyName": [
+      18567,
+      18568
+    ],
+    "MethodDefinition": [
+      23893,
+      23894,
+      23895,
+      23896,
+      23897,
+      23898,
+      23899
+    ],
+    "GeneratorMethod": [
+      24114,
+      24115
+    ],
+    "AsyncGeneratorMethod": [
+      24373,
+      24374
+    ],
+    "ClassElement": [
+      24557,
+      24558,
+      24559,
+      24560,
+      24561,
+      24562,
+      24563
+    ],
+    "FieldDefinition": [
+      24565,
+      24566
+    ],
+    "ClassElementName": [
+      24568,
+      24569,
+      24570
+    ],
+    "AsyncMethod": [
+      25302,
+      25303
+    ],
+    "AttributeKey": [
+      29130,
+      29131,
+      29132
     ]
   },
   "lexical_errors": {
@@ -3032,6 +3102,12 @@
       "line": 9867,
       "header": "AssignmentTargetType ( ): ~simple~, ~web-compat~, or ~invalid~"
     },
+    "PropName": {
+      "clause": "sec-static-semantics-propname",
+      "kind": "syntax",
+      "line": 10033,
+      "header": "PropName ( ): a String or ~empty~"
+    },
     "GetGlobalObject": {
       "clause": "sec-getglobalobject",
       "kind": "operation",
@@ -3067,6 +3143,12 @@
       "kind": "syntax",
       "line": 17055,
       "header": "Static Semantics: MV"
+    },
+    "NumericValue": {
+      "clause": "sec-numericvalue",
+      "kind": "syntax",
+      "line": 17176,
+      "header": "NumericValue ( ): a Number or a BigInt"
     },
     "SV": {
       "clause": "sec-static-semantics-sv",

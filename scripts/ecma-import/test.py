@@ -157,6 +157,9 @@ import scope_model
 import scope_steps
 import scope_tree
 import syntax_families
+import prop_grammar
+import prop_model
+import prop_tree
 import syntax_trees
 import bound_tree
 import identifier_grammar
@@ -626,6 +629,7 @@ class Import(unittest.TestCase):
                                         expression_model.RULES, expression_model.OUTPUT,
                                         constant_model.RULES, constant_model.OUTPUT, lexical_model.OUTPUT,
                                         instantiation_model.RULES, instantiation_model.OUTPUT,
+                                        prop_model.RULES, prop_model.OUTPUT,
                                         part_model.RULES, part_model.OUTPUT,
                                         scope_model.RULES, scope_model.OUTPUT, conflict_model.OUTPUT, syntax_forms.OUTPUT,
                                         identifier_model.RULES, identifier_model.OUTPUT, digit_model.OUTPUT,
@@ -635,7 +639,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 730)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 745)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -682,7 +686,8 @@ class Import(unittest.TestCase):
                 elif family := syntax_families.BY_CLAUSE.get(algorithm.clause):
                     namespaces = {"identifiers": "Identifiers", "scopes": "Scope", "parts": "Part",
                                   "constants": "Constant", "bindings": "Names", "parameters": "Parameters",
-                                  "instantiations": "Instantiate", "expressions": "Expressions"}
+                                  "instantiations": "Instantiate", "expressions": "Expressions",
+                                  "properties": "StaticKey"}
                     self.assertEqual(output, family.model.RULES)
                     self.assertIn(f"fn {namespaces[family.key]}::", view)
                     self.assertNotIn("traversal.hthr:", view)
@@ -705,8 +710,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (744, 3297))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (731, 3238, 160))
+        self.assertEqual((full["blocks"], full["steps"]), (759, 3313))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (746, 3254, 160))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1328,6 +1333,71 @@ class SourceMap(unittest.TestCase):
         cls.interfaces = contracts.catalog(cls.declarations, cls.rules)
         cls.generated = generate(cls.rules)
         cls.index = source_map.build(SNAPSHOT, cls.declarations, cls.rules, CORRECTIONS, cls.generated, snippets)
+
+    def test_static_key_coverage_and_shared_rules(self):
+        g = prop_grammar
+        rows = syntax_families.BY_METHOD[g.OP].routes()
+        rules = [r for r in self.rules if r.clause == g.CLAUSE]
+        self.assertEqual((len(rows), len(rules), len(g.EXPLICIT), sum(len(r.steps) for r in rules)), (32, 15, 20, 16))
+        self.assertEqual([a.target for a, sites in rows if not sites], ["PropertyDefinition[1,0].PropName"])
+        for alt, sites in rows:
+            if alt.node == "AttributeKey":
+                self.assertEqual(sites[g.OP]["rule"], f"LiteralPropertyName[{alt.index},0].PropName")
+            if alt.node == "ClassElement" and alt.index < 4:
+                self.assertEqual(sites[g.OP]["delegate"], alt.children[0])
+        for change in ("WithEntries", "Identifier", "NumericLiteral"):
+            with self.assertRaises(ValueError):
+                g.source(SNAPSHOT.replace("AttributeKey :\n          IdentifierName",
+                                          "AttributeKey :\n          " + change))
+        self.assertIn("StaticKey::normal_number on NumericValue by 1", source_map.uses(self.index, "ToString"))
+        self.assertEqual(self.interfaces[g.OP].result, "String|Empty")
+        self.assertEqual(self.interfaces["NumericValue"].result, "Number|BigInt")
+
+    def test_static_key_sources_and_inferred_results(self):
+        for r in self.rules:
+            if r.clause != prop_grammar.CLAUSE:
+                continue
+            branch, _ = prop_model.read(r)
+            self.assertIn(branch.emit(), self.generated[prop_model.RULES])
+            for i, line in enumerate(r.steps):
+                for a, b in (("~empty~", "*null*"), ("|IdentifierReference|", "|IdentifierName|"),
+                             ("|ClassElementName|", "|PropertyName|"), ("! ToString", "? ToString"),
+                             ("StringValue", "SV"), (" SV ", " PropName "), ("NumericValue", "StringValue"),
+                             ("|PropertyName|", "|ClassElementName|"), ("(_nbr_)", "(_other_)")):
+                    if a in line:
+                        steps = (*r.steps[:i], line.replace(a, b), *r.steps[i+1:])
+                        with self.subTest(r=r.name, step=i, change=b), self.assertRaises(ValueError):
+                            check_rule(replace(r, steps=steps), self.interfaces)
+        rule = self.named["LiteralPropertyName[2,0].PropName"]
+        for op, result in (("ToString", "Key"), ("NumericValue", "Number")):
+            wrong = {**self.interfaces, op: replace(self.interfaces[op], result=result)}
+            with self.assertRaisesRegex(ValueError, "wrong .* result"):
+                check_rule(rule, wrong)
+
+    def test_static_key_tree_keeps_the_receiver_and_conversion(self):
+        t = tree_patterns
+        g = prop_grammar
+        name = "LiteralPropertyName[2,0].PropName"
+        rule, alt = self.named[name], g.EXPLICIT[name]
+        head = t.node("SyntaxDirectedOperationHead", target=t.node("Target", lhsName=alt.node, idx=2, subIdx=0),
+                      methodName=g.OP, isStatic=True, withParams=[], retTy="~empty~ or a String")
+        source = t.let("nbr", t.syntax("NumericLiteral", "NumericValue", prefix="the"))
+        body = t.steps(source, t.returns(t.op("! ToString", t.read("nbr"))))
+        obj = {"head": head, "body": body}
+        found = {}
+        prop_tree.collect(found, name, head, obj)
+        self.assertIs(found[name], obj)
+        self.assertIn("StaticKey::numeric", prop_tree.witness(rule, alt, obj))
+        for a, b in (('"idx": 2', '"idx": 1'), ('"subIdx": 0', '"subIdx": false'),
+                     ('"isStatic": true', '"isStatic": false'), ("~empty~ or a String", "a String")):
+            with self.assertRaises(ValueError):
+                prop_tree.collect({}, name, json.loads(json.dumps(head).replace(a, b)), obj)
+        for a, b in (('"check": false', '"check": true'), ("NumericValue", "StringValue"),
+                     ("NumericLiteral", "StringLiteral"), ("nbr", "n"), ("ToString", "ToNumber")):
+            with self.assertRaises(ValueError):
+                prop_tree.witness(rule, alt, {"body": json.loads(json.dumps(body).replace(a, b, 1))})
+        with self.assertRaises(ValueError):
+            prop_tree.witness(rule, alt, obj, ("Return ! ToString(_nbr_).",))
 
     def test_instantiation_receivers_parameters_and_chains(self):
         g = instantiation_grammar
@@ -8529,8 +8599,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 730, "steps": 3238, "tests": 945, "assertions": 160, "calls": 1289,
-            "propagate": 500, "normal": 99, "captured": 20, "saved": 17, "refinements": 128, "from_assertions": 11, "suppressed": 7,
+            "rules": 745, "steps": 3254, "tests": 945, "assertions": 160, "calls": 1300,
+            "propagate": 500, "normal": 100, "captured": 20, "saved": 17, "refinements": 128, "from_assertions": 11, "suppressed": 7,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -8597,7 +8667,7 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 74)
+        self.assertEqual(len(data["interfaces"]), 76)
         self.assertIn("BindingClassDeclarationEvaluation", data["interfaces"])
         cls = self.interfaces["BindingClassDeclarationEvaluation"]
         self.assertEqual((cls.kind, cls.receiver, cls.inputs, cls.result, cls.completion),
@@ -15167,6 +15237,24 @@ class Check(unittest.TestCase):
             cwd=ROOT, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         )
+
+    def test_static_keys_require_the_correct_leaf_and_delegation(self):
+        law = "static_key_laws.hthr"
+        for old, wrong in (
+                ("AttributeId(x) => literal_property_name_0_0(spelling(x))", "AttributeId(_) => None"),
+                ("LiteralString(x) => literal_property_name_1_0(x)", "LiteralString(_) => None"),
+                ("LiteralNumber(x) => literal_property_name_2_0(x, digits)", "LiteralNumber(_) => None"),
+                ("Computed => computed_property_name_0_0", 'Computed => Some(JSString::ascii(""))'),
+                ("PrivateName => class_element_name_1_0", 'PrivateName => Some(JSString::ascii("x"))'),
+                ("StaticField(x) => field_definition(x, digits)", "StaticField(_) => None"),
+                ("StaticMethod(x) => method_definition(x, digits)", "StaticMethod(_) => None"),
+                ("Getter(x) => method_definition_0_0(class_element_name(x, digits))", "Getter(_) => None"),
+                ("Setter(x) => method_definition_0_0(class_element_name(x, digits))", "Setter(_) => None"),
+                ("BothMethod(x) => async_generator_method(x, digits)", "BothMethod(_) => None"),
+                ("Pair(x) => property_definition_2_0(property_name(x, digits))", "Pair(_) => None"),
+                ("Spread => property_definition_4_0", 'Spread => Some(JSString::ascii(""))')):
+            with self.subTest(change=old):
+                self.reject_mutation(prop_model.OUTPUT, old, wrong, law)
 
     def test_date_hint_proofs_replay_in_the_reference_kernel(self):
         wire = self.directory / "date.k1"

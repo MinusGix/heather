@@ -14,6 +14,7 @@ import statement_schema
 import iterator_schema
 import builtin_schema
 import instantiation_grammar
+import prop_grammar
 import strict_schema
 from references import COMPUTED, NAMED
 from source import REFLECT_GET, REFLECT_SET, REFLECT_METHODS
@@ -412,6 +413,8 @@ def audit(algorithm, calls, arities):
     elif family := syntax_families.BY_CLAUSE.get(algorithm.clause):
         syntax.update(family.grammar.OPS)
         syntax.update(family.other_calls)
+        if algorithm.clause == prop_grammar.CLAUSE and algorithm.production == "LiteralPropertyName : NumericLiteral":
+            extra["ToString"] = ("!", 1)
     elif algorithm.clause == statement_schema.REFERENCE:
         syntax.add("StringValue")
         extra["ResolveBinding"] = ("?", 1)
@@ -938,6 +941,8 @@ def audit(algorithm, calls, arities):
                                     arguments_schema.WRITE: 2, arguments_schema.DELETE: 2}[algorithm.clause]
     if instantiation_grammar.METHOD.get(algorithm.clause) in (
             "InstantiateGeneratorFunctionObject", "InstantiateAsyncGeneratorFunctionObject"):
+        expected[algorithm.name] = 1
+    if algorithm.clause == prop_grammar.CLAUSE and algorithm.production == "LiteralPropertyName : NumericLiteral":
         expected[algorithm.name] = 1
     require(calls.assertions == expected.get(algorithm.name, 0),
             "unexpected ! assertion of normal completion")

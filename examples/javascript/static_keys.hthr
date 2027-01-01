@@ -1,0 +1,163 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::static_key_rules;
+
+namespace StaticKey {
+    inductive AttributeKey {
+        AttributeId(x: Word),
+        AttributeString(x: JSString),
+    }
+
+    fn attribute_key(tree: AttributeKey) → Option<JSString> {
+        match tree {
+            AttributeId(x) => literal_property_name_0_0(spelling(x)),
+            AttributeString(x) => literal_property_name_1_0(x),
+        }
+    }
+
+    inductive LiteralPropertyName {
+        LiteralId(x: Word),
+        LiteralString(x: JSString),
+        LiteralNumber(x: Numeric),
+    }
+
+    fn literal_property_name(tree: LiteralPropertyName, digits: DecimalFormat) → Option<JSString> {
+        match tree {
+            LiteralId(x) => literal_property_name_0_0(spelling(x)),
+            LiteralString(x) => literal_property_name_1_0(x),
+            LiteralNumber(x) => literal_property_name_2_0(x, digits),
+        }
+    }
+
+    inductive ComputedPropertyName {
+        Computed,
+    }
+
+    fn computed_property_name(tree: ComputedPropertyName) → Option<JSString> {
+        match tree {
+            Computed => computed_property_name_0_0,
+        }
+    }
+
+    inductive KeyNode {
+        LiteralName(x: LiteralPropertyName),
+        ComputedName(x: ComputedPropertyName),
+    }
+
+    fn property_name(tree: KeyNode, digits: DecimalFormat) → Option<JSString> {
+        match tree {
+            LiteralName(x) => literal_property_name(x, digits),
+            ComputedName(x) => computed_property_name(x),
+        }
+    }
+
+    inductive ClassElementName {
+        PublicName(x: KeyNode),
+        PrivateName,
+    }
+
+    fn class_element_name(tree: ClassElementName, digits: DecimalFormat) → Option<JSString> {
+        match tree {
+            PublicName(x) => property_name(x, digits),
+            PrivateName => class_element_name_1_0,
+        }
+    }
+
+    inductive GeneratorMethod {
+        Generator(x: ClassElementName),
+    }
+
+    fn generator_method(tree: GeneratorMethod, digits: DecimalFormat) → Option<JSString> {
+        match tree {
+            Generator(x) => generator_method_0_0(class_element_name(x, digits)),
+        }
+    }
+
+    inductive AsyncMethod {
+        Async(x: ClassElementName),
+    }
+
+    fn async_method(tree: AsyncMethod, digits: DecimalFormat) → Option<JSString> {
+        match tree {
+            Async(x) => async_method_0_0(class_element_name(x, digits)),
+        }
+    }
+
+    inductive AsyncGeneratorMethod {
+        AsyncGenerator(x: ClassElementName),
+    }
+
+    fn async_generator_method(tree: AsyncGeneratorMethod, digits: DecimalFormat) → Option<JSString> {
+        match tree {
+            AsyncGenerator(x) => async_generator_method_0_0(class_element_name(x, digits)),
+        }
+    }
+
+    inductive MethodDefinition {
+        PlainMethod(x: ClassElementName),
+        YieldingMethod(x: GeneratorMethod),
+        AwaitingMethod(x: AsyncMethod),
+        BothMethod(x: AsyncGeneratorMethod),
+        Getter(x: ClassElementName),
+        Setter(x: ClassElementName),
+    }
+
+    fn method_definition(tree: MethodDefinition, digits: DecimalFormat) → Option<JSString> {
+        match tree {
+            PlainMethod(x) => method_definition_0_0(class_element_name(x, digits)),
+            YieldingMethod(x) => generator_method(x, digits),
+            AwaitingMethod(x) => async_method(x, digits),
+            BothMethod(x) => async_generator_method(x, digits),
+            Getter(x) => method_definition_0_0(class_element_name(x, digits)),
+            Setter(x) => method_definition_0_0(class_element_name(x, digits)),
+        }
+    }
+
+    inductive FieldDefinition {
+        BareField(x: ClassElementName),
+        InitializedField(x: ClassElementName),
+    }
+
+    fn field_definition(tree: FieldDefinition, digits: DecimalFormat) → Option<JSString> {
+        match tree {
+            BareField(x) => field_definition_0_0(class_element_name(x, digits)),
+            InitializedField(x) => field_definition_0_0(class_element_name(x, digits)),
+        }
+    }
+
+    inductive ClassElement {
+        Method(x: MethodDefinition),
+        StaticMethod(x: MethodDefinition),
+        Field(x: FieldDefinition),
+        StaticField(x: FieldDefinition),
+        StaticBlock,
+        Semicolon,
+    }
+
+    fn class_element(tree: ClassElement, digits: DecimalFormat) → Option<JSString> {
+        match tree {
+            Method(x) => method_definition(x, digits),
+            StaticMethod(x) => method_definition(x, digits),
+            Field(x) => field_definition(x, digits),
+            StaticField(x) => field_definition(x, digits),
+            StaticBlock => class_element_4_0,
+            Semicolon => class_element_5_0,
+        }
+    }
+
+    inductive PropertyDefinition {
+        ShorthandProperty(x: Shorthand),
+        Pair(x: KeyNode),
+        MethodProperty(x: MethodDefinition),
+        Spread,
+    }
+
+    fn property_definition(tree: PropertyDefinition, digits: DecimalFormat) → Option<JSString> {
+        match tree {
+            ShorthandProperty(x) => property_definition_0_0(reference(x)),
+            Pair(x) => property_definition_2_0(property_name(x, digits)),
+            MethodProperty(x) => method_definition(x, digits),
+            Spread => property_definition_4_0,
+        }
+    }
+}

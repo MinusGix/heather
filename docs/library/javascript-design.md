@@ -46,7 +46,7 @@ separate review. A disagreement with an engine is a case to investigate.
 
 ## Examples by topic
 
-The [generated index](../../examples/javascript/README.md) links all 730 algorithms to
+The [generated index](../../examples/javascript/README.md) links all 745 algorithms to
 source lines in the pinned standard and to the definitions and proofs
 they generate. The experiment uses the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
@@ -248,10 +248,10 @@ invalidates both uses. The guard in the array definition method
 supplies the same fact independently.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 3,238 numbered steps and indexes 785 conditions and 160 assertions.
+the 3,254 numbered steps and indexes 785 conditions and 160 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 1,289 sites. Of these calls 500
-propagate an abrupt completion with `?`. The 99 `!` sites each require an
+input types and completion markers at 1,300 sites. Of these calls 500
+propagate an abrupt completion with `?`. The 100 `!` sites each require an
 individual explanation of normal completion. Twenty calls are saved by
 `Completion`. The [iterator index](javascript-iterators.md#follow-one-saved-result)
 tracks seventeen reads of saved results, including two `!` reads
@@ -546,6 +546,7 @@ and produce a perfectly well-typed definition.
 | `IdentifierReference` and lexical declarations | [Prove when an initializer can read a neighbouring binding](#when-can-a-declaration-read-its-neighbour) |
 | `BlockDeclarationInstantiation` | [Prove which function is visible on entry and evaluate its public properties](javascript-functions.md#which-function-is-visible-before-the-first-statement) and the cells that still throw |
 | `ParseModule` | [Partition exports and compare namespace conflicts across editions](#when-do-two-paths-export-the-same-namespace) |
+| `PropName` | [Distinguish a literal key from a computed name and track class and attribute names](#when-does-syntax-determine-a-property-name) |
 | Namespace internal methods and `SetImmutablePrototype` | [Change a binding while keeping the same object](#why-does-a-writable-export-reject-assignment) |
 | `GetModuleNamespace` and `ModuleNamespaceCreate` | [Prove exact keys, identity and preservation of cached objects](#which-names-does-a-namespace-expose) |
 | `GetExportedNames` on source text and synthetic modules | [Every resolved or ambiguous name appears in a terminating enumeration](#can-resolution-find-a-name-missing-from-the-list) |
@@ -1526,6 +1527,45 @@ are [generated separately](../../scripts/ecma-import/key_probes.py)
 from the answers. These are tests of method lookup and invocation with
 an explicit host trap. Implementing the proxy internal methods and proving
 their invariants is further work.
+
+### When does syntax determine a property name?
+
+A literal and a bracketed string can select the same runtime key while
+giving different answers to the static question. For example, in
+`{ "": 1, [""]: 2 }` the first definition has the static name `""`.
+The second has no static name. This is the difference between
+`Some(JSString::ascii(""))` and `None`.
+
+[`bracketed`](../../examples/javascript/static_key_laws.hthr) proves
+the distinction for **every** string. [`as_key`](../../examples/javascript/static_key_laws.hthr)
+also covers literal identifiers and numeric names. It relates the
+static result to `ToPropertyKey` on the corresponding primitive, with no
+effects. The literal supplies a String value or a numeric value. For
+Number and BigInt we use a supplied decimal formatter. `normal_number`
+proves the `! ToString` call returns normally under this assumption. The
+[BigInt length limit](javascript-radix.md) matters when instantiating
+the formatter.
+
+* In a class, `class_iff` characterizes every reported name by a public
+  literal. The result holds for static and instance fields and every
+  kind of method, including accessors. Computed names, private names,
+  static blocks and semicolons contribute no string.
+* In `with { type: "json" }` the attribute key uses exactly the same
+  rule as an identifier in an object literal. Quoting the key uses the
+  shared string rule. `attribute_total` eliminates the empty result on
+  this domain. `escape_unchanged` explains why writing `t\u0079pe`
+  gives the same key as `type`.
+* The [dispatcher](../../examples/javascript/static_keys.hthr) follows
+  eleven implicit chains. The alternative `CoverInitializedName` has
+  no applicable operation. The public type for object properties omits
+  it. Resolving cover grammars and checking early errors are separate
+  obligations.
+
+```sh
+scripts/ecma-import/translate.py --show 'AttributeKey[0,0].PropName'
+scripts/ecma-import/translate.py --show 'PropertyDefinition[1,0].PropName'
+target/release/heather check examples/javascript/static_key_laws.hthr
+```
 
 ### Why does `=` convert later?
 
@@ -2542,7 +2582,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-730-rule count covers the released algorithms only.
+745-rule count covers the released algorithms only.
 
 The [first async suspension](javascript-disposal.md#what-does-the-first-await-send-back)
 needs a change to a parameter type as well as a numbered step. The
@@ -2586,7 +2626,7 @@ same dependency. Changing the test for a non-configurable proxy key
 breaks the comparison at `classify`.
 
 Comparing the selected clauses caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Of 453 shared clauses, 325 changed. Several variables were renamed,
+Of 454 shared clauses, 326 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. In `CreateListFromArrayLike`,
 `~all~` became `~any~`. The heading determines the accepted spelling
 in the body. The comparison checks the default and the mode that
@@ -2597,7 +2637,7 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. Of the 727 surviving rules, 716 agreed directly, including the additional
+numeric guard. Of the 742 surviving rules, 731 agreed directly, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -2752,7 +2792,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 213 of the 452 clauses present in both editions. The two Map
+changed 213 of the 453 clauses present in both editions. The two Map
 insertion methods, `IteratorCloseAll` and `IsGrowableSharedArrayBuffer`
 have no earlier body. The review tool reports their
 absence only for this exact digest. The following changes deserve particular care.
@@ -2852,7 +2892,7 @@ absence only for this exact digest. The following changes deserve particular car
   completion. Conversion agrees for arbitrary receivers before storage
   of the different closures.
 
-The review reports 711 direct comparisons after corrections and fourteen
+The review reports 726 direct comparisons after corrections and fourteen
 qualified ones. ES2025 spells out the namespace and string cases when
 comparing two star bindings. Its synthetic `ResolveExport` takes only
 the name. The comparison supplies that input and preserves the caller's
@@ -2912,16 +2952,16 @@ by merged [#3806](https://github.com/tc39/ecma262/pull/3806).
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-731 blocks and 3,238 lines. The extra block is inside the String row
+746 blocks and 3,254 lines. The extra block is inside the String row
 of `ToBigInt`. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 936 | 4,836 | Type inference for records, closures and more result kinds |
+| Let | 937 | 4,836 | Type inference for records, closures and more result kinds |
 | If | 757 | 2,935 | Generalize the refinements and branch joins |
-| Return | 827 | 2,599 | Completion Records, including empty values |
+| Return | 842 | 2,599 | Completion Records, including empty values |
 | Set | 167 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 35 | 146 | Model list identity across aliased references |
 | Remove | 7 | 32 | Extend own-property removal to list and record operations |
@@ -2941,13 +2981,16 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) matched
-the primary source body for each of our 730 rules. ESMeta 0.7.3
-covers 1,275 source calls with structured nodes. Expanding the grammar
-alternatives adds 113 comparisons, giving 1,388 across all targets.
+the primary source body for each of our 745 rules. ESMeta 0.7.3
+covers 1,286 source calls with structured nodes. Expanding the grammar
+alternatives adds 118 comparisons, giving 1,404 across all targets.
 The [call reader](../../scripts/ecma-import/call_sites.py) computes these counts
 before inserting any recovered calls. It lists the fourteen calls absent
 from the invocation trees and checks that grammar alternatives sharing
 a body have identical sequences of structured calls.
+The [static property reader](../../scripts/ecma-import/prop_tree.py)
+checks twenty receivers for fifteen `PropName` rules. It verifies both
+targets of each shared rule and the normal completion marker on `ToString`.
 The [module reader](../../scripts/ecma-import/parse_module_tree.py)
 checks the record construction and the search by local name. ESMeta
 keeps that search as prose and structures all six calls.
@@ -3410,7 +3453,7 @@ scripts/ecma-import/compare-esmeta.py "$EXTRACT" --plan DeclarationPart --plan I
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 1,289 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 1,300 call
 sites in the selected algorithms, including the conversion table. Each `forEach` rule adds a brand check,
 a callability check and a callback invocation. The earlier selection included 21 calls to
 modeled value algorithms.
@@ -3428,6 +3471,8 @@ lookup and one recursive call. `GetModuleNamespace` calls both methods
 and `ModuleNamespaceCreate`, which calls `MakeBasicObject`.
 The namespace methods and the two immutable prototype rules add 17
 sites including five `!` calls and five propagating calls.
+`PropName` adds eleven call sites, including `NumericValue` followed by
+`! ToString`.
 `ParseModule` adds `ParseText`, four
 syntax-directed calls and `ImportedLocalNames`. Reading an identifier contributes four
 sites across three productions. Lexical declarations add sixteen, including
@@ -3621,7 +3666,7 @@ Use `--show IdentifierCharacters` for the literal grammar and the two
 [escape early errors](../../examples/javascript/README.md#identifier-characters).
 Each predicate applies `IdentifierCodePoint` before checking a Unicode
 property or a literal character. These two references are separate
-from the 1,289 calls inside algorithm blocks. Source comparisons check
+from the 1,300 calls inside algorithm blocks. Source comparisons check
 the predicates with the Unicode version held fixed. Run
 `scripts/ecma-import/unicode_id.py --point U+2118` to see the
 property interval containing a code point and a Heather proof term.
