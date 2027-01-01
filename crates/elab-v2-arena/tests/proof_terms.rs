@@ -84,6 +84,28 @@ fn a_tuple_is_a_pair_of_the_library() {
 }
 
 #[test]
+fn a_pair_can_hold_a_value_whose_type_depends_on_a_path() {
+    let args = "n: Nat, eq: n == 0, x: J(λ (m: Nat, p: n == m) => Type, Nat, eq)";
+    for pair in ["(x, 7)", "Pair::mk(x, 7)"] {
+        accept(&format!("{PAIR}
+            fn second({args}) -> Nat {{ let pair := {pair}; pair.snd }}
+            theorem second_ok: second(0, Refl(), 5) == 7 {{ Refl() }}"));
+        for empty in ["Empty", "SEmpty"] {
+            accept(&format!("{PAIR}
+                fn field(p: {empty}, x: Elim{empty}(λ (_: {empty}) => Type, p)) -> Nat {{
+                    let pair := {pair};
+                    pair.snd
+                }}"));
+        }
+    }
+    // Computing the universe of the transported type does not identify it with Nat.
+    let bad = format!("{PAIR}fn wrong({args}) -> Nat {{ let pair := (x, 7); pair.fst }}");
+    let ast = parse_file(&bad);
+    assert!(ast.errors.is_empty());
+    assert!(Module::default().extend_with(&ast, drop).is_err());
+}
+
+#[test]
 fn a_goal_can_speak_about_a_value_of_one_kind() {
     accept(&format!("{KIND}{}", "inductive Box : Kind -> Sort { little(n: Nat) : Box(Kind::small), big(n: Nat, m: Nat) : Box(Kind::large) }
         theorem t(P: Box(Kind::small) -> Sort, h: (n: Nat) -> P(Box::little(n)), b: Box(Kind::small)): P(b) { match b { little(n) => h(n) } }"));

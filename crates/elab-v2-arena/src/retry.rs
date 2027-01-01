@@ -237,7 +237,14 @@ impl<'a> Elab<'a, '_> {
                 self.a.import(self.module, ty, ls, d)
             }
             Meta(m) => Ok(self.a.meta_type(m)),
-            ElimNat(motive, _, _, x) => self.a.put(App(motive, x)),
+            ElimNat(motive, _, _, x) | ElimEmpty(motive, x) | ElimSEmpty(motive, x) =>
+                self.a.put(App(motive, x)),
+            J(motive, _, proof) => {
+                let path = self.neutral_type(proof, d + 1)?;
+                let path = self.a.whnf(self.module, path, d)?;
+                let Id(_, _, right) = self.a.get(path) else { return Err("expected Id proof".into()) };
+                self.a.apply(motive, &[right, proof])
+            }
             App(f, x) => {
                 let ty = self.neutral_type(f, d + 1)?;
                 let ty = self.a.whnf(self.module, ty, d)?;

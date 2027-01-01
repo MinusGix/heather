@@ -1,6 +1,6 @@
 ---
 title: Pair fields with types defined by elimination lose their universe
-status: open
+status: closed
 labels: [elaboration,perf]
 area: language
 milestone: [none]
@@ -34,3 +34,7 @@ fn field(p: Empty, x: ElimEmpty(λ (_: Empty) => Type, p)) → Nat {
 ## Done when
 
 Both ways of writing the pair accept these field types. Replay the proofs with the small kernel and check that a field of an unrelated type still fails.
+
+## Check
+
+The elaborator now finds the type of `J` from the motive, the right endpoint and the proof. For elimination from either empty type it applies the motive to the argument. The test `a_pair_can_hold_a_value_whose_type_depends_on_a_path` exercises all six combinations. Both kernels replayed all 907 entries in a file containing those examples and the equality path tests. With `eq: n == 0` still a variable, returning `pair.fst` at `Nat` gave a type mismatch as expected.
