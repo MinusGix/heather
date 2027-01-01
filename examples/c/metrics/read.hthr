@@ -1,0 +1,92 @@
+// Read the expanded function all the way to its closing brace.
+// The two do-while macros have a constant false condition. Retain
+// the counter selected by each macro and the arithmetic it performs.
+export import examples::c::queue::callback;
+import std::core::option;
+import std::data::list::equal;
+
+namespace C::Source::Metrics {
+    inductive Counter {
+        events,
+        waiting,
+    }
+
+    struct Update {
+        field: Counter,
+        subtract: u64,
+    }
+
+    struct Plan {
+        threshold: u64,
+        first: Update,
+        timeout: u64,
+        second: Update,
+    }
+
+    fn ordinary → Plan {
+        Plan::mk(1, Update::mk(Counter::events, 1), 0, Update::mk(Counter::waiting, 1))
+    }
+
+    fn number → Parser<Text, u64> { Parser::recognize(Strings::small, "a nonnegative int constant") }
+
+    fn counter → Parser<Text, Counter> {
+        symbol(b"events").map(λ _ => Counter::events)
+            .or(symbol(b"events_waiting").map(λ _ => Counter::waiting))
+    }
+
+    fn fields(root: Text) → Parser<Text, Unit> {
+        Strings::match_words([b"(", b"(", b"uv__loop_internal_fields_t", b"*", b")", root, b"->", b"internal_fields", b")", b"->"])
+    }
+
+    fn update(a: Owner::Opening) → Parser<Text, Update> {
+        let _ <- Strings::match_words([b"do", b"{", b"(", b"&"]);
+        let _ <- fields(a.root);
+        let _ <- Strings::match_words([b"loop_metrics", b")", b"->", b"metrics", b"."]);
+        let field <- counter;
+        let _ <- Strings::match_words([b"+=", b"(", a.count, b"-"]);
+        let amount <- number;
+        let _ <- Strings::match_words([b")", b";", b"}", b"while", b"(", b"0", b")", b";"]);
+        Parser::pure(Update::mk(field, amount))
+    }
+
+    fn suffix(a: Owner::Opening) → Parser<Text, Plan> {
+        let _ <- Strings::match_words([b"if", b"(", a.count, b">"]);
+        let limit <- number;
+        let _ <- Strings::match_words([b")", b"{"]);
+        let first <- update(a);
+        let _ <- Strings::match_words([b"if", b"("]);
+        let _ <- fields(a.root);
+        let _ <- Strings::match_words([b"current_timeout", b"=="]);
+        let compare <- number;
+        let _ <- symbol(b")");
+        let second <- update(a);
+        let _ <- Strings::match_words([b"}", b"}"]);
+        Parser::pure(Plan::mk(limit, first, compare, second))
+    }
+
+    // Use the names actually bound at the start of this function.
+    // The earlier section proof also checks all queue declarations,
+    // cancellation constants, names and the two owner calculations.
+    fn function(s: Owner::Site) → Parser<Text, Owner::Stop × Plan> {
+        let a <- s.names.opening(s.reg);
+        let ty := b"uv__loop_internal_fields_t";
+        if Links::distinct([a.handle, a.w, a.root, a.ptr, a.head, a.err, a.count, ty]) {
+            let _ <- Links::Queue::Callback::transfer(a, s.names);
+            let _ <- Links::Queue::Callback::take(a);
+            let _ <- Links::Queue::Callback::dispatch(a);
+            let end <- suffix(a);
+            Parser::pure((a.stop, end))
+        } else {
+            Parser::fail("an unshadowed typedef for the loop internals")
+        }
+    }
+
+    fn read(
+        s: Owner::Site,
+        x: Owner::Input,
+        part: Links::Queue::Callback::Section,
+        rest: Text,
+    ) → Option<Owner::Stop × Plan> {
+        whole_text(function(s), x.body ++ part.rest ++ rest)
+    }
+}

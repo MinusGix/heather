@@ -1,0 +1,76 @@
+// Record selection and layout are separate inputs. Read the actual
+// typedefs and declarations, then check the compiler's size and
+// offsetof table, including the nested designators used in C.
+export import self::read;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Metrics {
+    struct Header {
+        slot: Text,
+        metrics_type: Text,
+        metrics: Text,
+        nested_type: Text,
+        nested: Text,
+        fields_type: Text,
+        fields: Text,
+    }
+
+    fn alias(tag, ty: Text) → Parser<Text, Unit> {
+        Strings::match_words([b"typedef", b"struct", tag, ty, b";"])
+    }
+
+    fn public_fields → Parser<Text, Unit> {
+        Strings::match_words([b"struct", b"uv_metrics_s", b"{", b"uint64_t", b"loop_count", b";",
+            b"uint64_t", b"events", b";", b"uint64_t", b"events_waiting", b";", b"uint64_t", b"*",
+            b"reserved", b"[", b"13", b"]", b";", b"}", b";"])
+    }
+
+    fn nested_fields → Parser<Text, Unit> {
+        Strings::match_words([b"struct", b"uv__loop_metrics_s", b"{", b"uv_metrics_t", b"metrics", b";",
+            b"uint64_t", b"provider_entry_time", b";", b"uint64_t", b"provider_idle_time", b";",
+            b"uv_mutex_t", b"lock", b";", b"}", b";"])
+    }
+
+    fn internal → Parser<Text, Bool> {
+        let _ <- Strings::match_words([b"struct", b"uv__loop_internal_fields_s", b"{", b"unsigned", b"int",
+            b"flags", b";", b"uv__loop_metrics_t", b"loop_metrics", b";", b"int", b"current_timeout", b";"]);
+        let extra <- Strings::match_words([b"struct", b"uv__iou", b"ctl", b";", b"struct", b"uv__iou",
+            b"iou", b";", b"void", b"*", b"inv", b";"]).optional();
+        let _ <- Strings::match_words([b"}", b";"]);
+        Parser::pure(extra.is_some())
+    }
+
+    fn Header::read(h: Header) → Option<Bool> {
+        let _ <- whole_text(Strings::match_words([b"void", b"*", b"internal_fields", b";"]), h.slot);
+        let _ <- whole_text(alias(b"uv_metrics_s", b"uv_metrics_t"), h.metrics_type);
+        let _ <- whole_text(public_fields, h.metrics);
+        let _ <- whole_text(alias(b"uv__loop_metrics_s", b"uv__loop_metrics_t"), h.nested_type);
+        let _ <- whole_text(nested_fields, h.nested);
+        let _ <- whole_text(alias(b"uv__loop_internal_fields_s", b"uv__loop_internal_fields_t"), h.fields_type);
+        whole_text(internal, h.fields)
+    }
+
+    fn size(linux: Bool) → ℕ { if linux { 448 } else { 200 } }
+
+    fn table(l: Owner::Layout, linux: Bool) → List<ℕ> {
+        [l.path.size, 8, 40, size(linux), 8, 8, 0, 8, 16, 192, 8 + 0 + 8, 8 + 0 + 16, 8, 8, 4]
+    }
+
+    struct Input {
+        header: Header,
+        suffix: Text,
+        values: List<ℕ>,
+        linux: Bool,
+    }
+
+    struct Verified(x: Owner::Slices, s: Owner::Site, l: Owner::Layout, part: Links::Queue::Callback::Section, f: Input) {
+        header: f.header.read() = Some(f.linux),
+        measured: f.values = table(l, f.linux),
+        fits: 40 + 8 <= l.path.size,
+        first: read(s, x.input(x.original), part, f.suffix)
+            = Some((Owner::Stop::mk(Store::Subobject::Method::subtract, s.lock), ordinary)),
+        last: read(s, x.input(x.replacement), part, f.suffix)
+            = Some((Owner::Stop::mk(Store::Subobject::Method::stored, s.lock), ordinary)),
+    }
+}
