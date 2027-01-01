@@ -15,10 +15,12 @@ namespace Native::Spread {
 
     fn Down(c: ℕ, y, x: Bits(128)) → Sort { Bits::zext(c, y) = Bits::zext(c, x >> c) }
 
-    theorem shuffled_lane(which: ℕ, x: Bits(128), j, k: ℕ, inside: j < 128 / 32, there: taken_from(which, j) = k):
+    theorem shuffled_lane(which: ℕ, x: Bits(128), j, k: ℕ, inside: j < 4, there: taken_from(which, j) = k):
         ShuffleOp::apply(BitVec::of_nat(which), x, ShuffleOp::pshufd).lane(32, j) = x.lane(32, k)
     {
-        x86::Thread::LaneBits::Lanes::of(128, 32, taken(which, x), j, inside).trans(taken_is(which, x, j, k, there))
+        have four: 128 / 32 = 4 := std::num::nat::div_mod_unique(32, 4, 0, Refl(), le_of_leb(Refl())).left;
+        have fits: j < 128 / 32 := eq_subst_l(λ (n: ℕ) => j < n, four, inside);
+        x86::Thread::LaneBits::Lanes::of(128, 32, taken(which, x), j, fits).trans(taken_is(which, x, j, k, there))
     }
 
     // PSHUFD with control 238 puts lanes 2 and 3 in places 0 and 1.
