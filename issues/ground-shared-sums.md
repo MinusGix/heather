@@ -1,6 +1,6 @@
 ---
 title: Ground expands a shared sum for every occurrence
-status: open
+status: closed
 labels: [ground,perf]
 area: tactics
 milestone: [none]
@@ -47,3 +47,18 @@ At `1ab363b1e600165c73351bb27f336e1a42542938`, run `scripts/capped target/releas
 ## Done when
 
 Collect the unknowns of a shared sum once and keep sharing throughout the search for a counterexample. Each use must still contribute its value. Check the growth in steps and include the false inequality with an extra doubling on the left.
+
+## Result
+
+`d969b3c3a` reads the shared graph once and counts each use when evaluating a sum. The tactic proves one implication for arbitrary inputs, then applies it to the successive pairs of folded calls. If it cannot prove that implication, it still tries the ordinary arithmetic search. The [CLI tests](../crates/k1-cli/tests/ground.rs) include the false inequality, a constant function that destroys strict order, and remainders with two independent inputs.
+
+| Calls on each side | Elaboration | Arena |
+| ---: | ---: | ---: |
+| 16 | 3,865 | 4,326 |
+| 22 | 4,159 | 4,542 |
+| 32 | 4,649 | 4,902 |
+| 48 | 5,433 | 5,478 |
+
+At 32 calls the small kernel took 31,396 steps. Both kernels on the branch and both at `1ab363b1e600` replayed the new mixed proofs (908 entries), division and remainder proofs (920) and proofs from hypotheses (910) with five million steps per entry. The largest of the 18 comparisons from hypotheses took 40,150 steps in the small kernel.
+
+Run `scripts/test --release -p heather-k1-corpus --test growth -- --nocapture` for the 3, 6 and 12 call case. The four growth ratios for elaboration, both kernels and proof bytes round to 1.1×. Use `--suite scale --only 'ground/shared sums'` with `heather-k1-bench` for the longer sweep.
