@@ -1,0 +1,126 @@
+// A Proxy answers inspection with a descriptor object. Converting the
+// answer runs its enumerable getter, which locks the target property.
+// Addresses 0–6 are the target, handler, trap, reply, getter, attributes
+// and proxy. All ordinary objects in this example have null prototypes.
+import self::proxy_get_layer;
+import self::display_read;
+import self::lookup_laws;
+import self::call_laws;
+import self::proxy_laws;
+
+namespace ProxyMoment {
+    inductive Event {
+        Called(id: ℕ, receiver: Value, args: List<Value>),
+        Created(id: ℕ, kind: Allocation),
+    }
+
+    struct Log {
+        next: ℕ,
+        events: List<Event>,
+    }
+
+    fn Heap → Sort { ObjectHeap<Log> }
+
+    fn allocate(kind: Allocation, h: Heap) → ℕ × Heap {
+        let i := h.extra.next;
+        (i, h with { extra = Log::mk(i + 1, [Created(i, kind), ..h.extra.events]) })
+    }
+
+    // Further calls during the inner Object.defineProperty are arbitrary.
+    // The proof below shows that none are required by the attributes.
+    struct Script {
+        host: Host,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        key: PropertyKey,
+        next: Accessor<Log>,
+    }
+
+    fn vm(call: Accessor<Log>) → Calls<Heap> {
+        Calls::mk(ObjectHeap::properties(call, allocate), λ i => i == 2 || i == 4, λ i _ => call(i))
+    }
+
+    fn define(js: Script) → Eval<Heap, Value> {
+        vm(js.next).object_define_property(js.host, js.symbol, js.digits, Object(0), js.key.value(),
+            Object(5), ObjectHeap::define_own)
+    }
+
+    fn push(log: Log, event: Event) → Log { Log::mk(log.next, [event, ..log.events]) }
+
+    fn call(js: Script, id: ℕ, receiver: Value, args: List<Value>) → Eval<Heap, Value> {
+        let body := if id == 2 {
+            Eval::pure<Heap>(Object(3))
+        } else {
+            if id == 4 { define(js).map(λ _ => Boolean(true)) } else { js.next(id, receiver, args) }
+        };
+        Eval::mk(λ h => body.run(h with { extra = push(h.extra, Called(id, receiver, args)) }))
+    }
+
+    fn base(js: Script) → ProxyGet::Context<Heap> {
+        ProxyGet::Context::mk(vm(call(js)), js.host, Extensibility::ordinary, ObjectHeap::lookup_method)
+    }
+
+    fn link → ProxyLink { ProxyLink::mk(0, 1) }
+
+    fn layer → ProxyGet::Layer<Heap> { ProxyGet::Layer::mk(6, λ _ => Live(link)) }
+
+    fn method(js: Script) → OwnLookup<Heap> { ProxyGet::extend(base(js), layer).method }
+
+    fn trap → PropertyKey { StringKey(JSString::ascii("getOwnPropertyDescriptor")) }
+
+    fn data(v: Value) → OwnProperty { DataProperty(v, true, true, true) }
+
+    fn getter → OwnProperty { AccessorProperty(Some(4), None, true, true) }
+
+    fn locked(x: Value) → OwnProperty { DataProperty(x, false, false, false) }
+
+    fn initial(x: Value, log: Log) → Heap {
+        ObjectHeap::empty(log)
+            .install(1, trap, data(Object(2)))
+            .install(3, DescriptorKey::key(ConfigurableKey), data(Boolean(true)))
+            .install(3, DescriptorKey::key(EnumerableKey), getter)
+            .install(5, DescriptorKey::key(ValueKey), data(x))
+    }
+
+    fn state(js: Script, x: Value, ready: Bool, log: Log) → Heap {
+        let h := initial(x, log);
+        if ready { h.install(0, js.key, locked(x)) } else { h }
+    }
+
+    fn prior(x: Value, ready: Bool) → Option<OwnProperty> {
+        if ready { Some(locked(x)) } else { None }
+    }
+
+    theorem target(js: Script, x: Value, ready: Bool, log: Log):
+        state(js, x, ready, log).own(0, js.key) = prior(x, ready)
+    {
+        match ready {
+            false => Refl(),
+            true => initial(x, log).installed(0, js.key, locked(x)),
+        }
+    }
+
+    theorem marked(js: Script, x: Value, ready: Bool, log: Log, e: Event):
+        (state(js, x, ready, log) with { extra = push(state(js, x, ready, log).extra, e) }) =
+        state(js, x, ready, push(log, e))
+    {
+        match ready {
+            _ => Refl(),
+        }
+    }
+
+    theorem open_target(js: Script, x: Value, ready: Bool, log: Log): state(js, x, ready, log).extensible(0) = true {
+        match ready {
+            _ => Refl(),
+        }
+    }
+
+    theorem observed(js: Script, x: Value, ready: Bool, log: Log):
+        base(js).method(0, js.key).run(state(js, x, ready, log)) =
+        (Ok(prior(x, ready)), state(js, x, ready, log))
+    {
+        have read := state(js, x, ready, log).observe(0, js.key);
+        rw(target) in read;
+        read
+    }
+}

@@ -1,0 +1,53 @@
+// Every public predicate runs the same trap and nested definition.
+// The target is already locked by the time the first query returns.
+// All three reject the next report *after* running both callbacks again.
+import self::proxy_moment_path;
+import self::own_queries;
+
+namespace ProxyMoment {
+    fn reads(js: Script, id: ℕ, s, t: Heap, visible: Bool) → Sort {
+        OwnLookup::Results(method(js), base(js).vm, js.symbol, js.digits, id, js.key, s, t, true, visible)
+    }
+
+    fn throws(js: Script, s, t: Heap, error: Value) → Sort {
+        OwnLookup::Throws(method(js), base(js).vm, js.symbol, js.digits, 6, js.key, s, t, error)
+    }
+
+    theorem proxy(js: Script, x: Value, log: Log): reads(js, 6, initial(x, log), done(js, x, log), true) {
+        OwnLookup::results(method(js), base(js).vm, js.symbol, js.digits, 6, js.key,
+            initial(x, log), done(js, x, log), Some(offered), initial_report(js, x, log))
+    }
+
+    theorem hidden(js: Script, x: Value, log: Log):
+        reads(js, 0, state(js, x, true, log), state(js, x, true, log), false)
+    {
+        let h := state(js, x, true, log);
+        have read := ProxyGet::read_there(base(js), layer, 0, js.key, h, by decide);
+        OwnLookup::results(method(js), base(js).vm, js.symbol, js.digits, 0, js.key,
+            h, h, Some(locked(x)), read.trans(observed(js, x, true, log)))
+    }
+
+    fn failed(js: Script, x: Value, log: Log) → Heap {
+        let result := Log::mk(log.next + 1, [Created(log.next, TypeError), ..events(js, log).events]);
+        state(js, x, true, result)
+    }
+
+    theorem again(js: Script, x: Value, log: Log):
+        throws(js, state(js, x, true, log), failed(js, x, log), Object(log.next))
+    {
+        OwnLookup::throws(method(js), base(js).vm, js.symbol, js.digits, 6, js.key,
+            state(js, x, true, log), failed(js, x, log), Object(log.next), repeat_report(js, x, log))
+    }
+
+    fn start → Log { Log::mk(7, []) }
+
+    theorem counterexample(js: Script, x: Value):
+        reads(js, 6, initial(x, start), done(js, x, start), true)
+            ∧ done(js, x, start).own(0, js.key) = Some(locked(x))
+            ∧ reads(js, 0, done(js, x, start), done(js, x, start), false)
+            ∧ throws(js, done(js, x, start), failed(js, x, events(js, start)), Object(7))
+    {
+        let log := events(js, start);
+        ⟨proxy(js, x, start), target(js, x, true, log), hidden(js, x, log), again(js, x, log)⟩
+    }
+}

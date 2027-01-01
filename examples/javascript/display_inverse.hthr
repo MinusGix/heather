@@ -4,6 +4,33 @@
 import self::display_inputs;
 import self::descriptor_errors;
 
+// Entry and exit states for each of the six ToPropertyDescriptor reads.
+// They need not coincide, even for a descriptor with one present field.
+struct DescriptorStates<S> {
+    start: S,
+    after_enum: S,
+    after_config: S,
+    after_value: S,
+    after_write: S,
+    after_get: S,
+    finish: S,
+}
+
+namespace DescriptorStates {
+    fn unchanged<S>(s: S) → DescriptorStates<S> { DescriptorStates::mk(s, s, s, s, s, s, s) }
+
+    fn span<S>(r: DescriptorStates<S>, k: DescriptorKey) → S × S {
+        match k {
+            EnumerableKey => (r.start, r.after_enum),
+            ConfigurableKey => (r.after_enum, r.after_config),
+            ValueKey => (r.after_config, r.after_value),
+            WritableKey => (r.after_value, r.after_write),
+            GetterKey => (r.after_write, r.after_get),
+            SetterKey => (r.after_get, r.finish),
+        }
+    }
+}
+
 namespace PropertyDescriptor {
     fn legal_method(has_call: ℕ → Bool, field: Option<Option<ℕ>>) → Sort {
         match field {
@@ -20,14 +47,49 @@ namespace PropertyDescriptor {
         ∀ k: DescriptorKey, ops.read_attribute(id, k, true).run(s) = (Ok(k.expose(d)), s)
     }
 
-    theorem flag<S>(
-        host: Host, action: Eval<S, Option<Value>>, s: S, b: Option<Bool>,
-        read: action.run(s) = (Ok(b.map(Boolean)), s),
-    ): action.map(λ v => v.map(host.to_boolean)).run(s) = (Ok(b), s) {
+    fn Follows<S>(d: PropertyDescriptor, ops: PropertyOps<S>, id: ℕ, r: DescriptorStates<S>) → Sort {
+        ∀ k: DescriptorKey, ops.read_attribute(id, k, true).run(r.span(k).fst) = (Ok(k.expose(d)), r.span(k).snd)
+    }
+
+    theorem stationary<S>(
+        d: PropertyDescriptor, ops: PropertyOps<S>, id: ℕ, s: S,
+        seen: d.Seen(ops, id, s),
+    ): d.Follows(ops, id, DescriptorStates::unchanged(s)) {
+        λ k => match k {
+            _ => seen(k),
+        }
+    }
+
+    theorem flag_after<S>(
+        host: Host, action: Eval<S, Option<Value>>, s, t: S, b: Option<Bool>,
+        read: action.run(s) = (Ok(b.map(Boolean)), t),
+    ): action.map(λ v => v.map(host.to_boolean)).run(s) = (Ok(b), t) {
         rw(Eval::map, Eval::bind, read);
         match b {
             _ => Refl(),
         }
+    }
+
+    theorem flag<S>(
+        host: Host, action: Eval<S, Option<Value>>, s: S, b: Option<Bool>,
+        read: action.run(s) = (Ok(b.map(Boolean)), s),
+    ): action.map(λ v => v.map(host.to_boolean)).run(s) = (Ok(b), s) {
+        flag_after(host, action, s, s, b, read)
+    }
+
+    fn prefix_after<S>(
+        d: PropertyDescriptor,
+        ops: PropertyOps<S>,
+        id: ℕ,
+        r: DescriptorStates<S>,
+        host: Host,
+        seen: d.Follows(ops, id, r),
+    ) → DataReads(ops.read_attribute(id), host) {
+        DataReads::mk(r.start, r.after_enum, r.after_config, r.after_value, r.after_write, d.enumerable, d.configurable, d.value(), d.writable(),
+            flag_after(host, ops.read_attribute(id, EnumerableKey, true), r.start, r.after_enum, d.enumerable, seen(EnumerableKey)),
+            flag_after(host, ops.read_attribute(id, ConfigurableKey, true), r.after_enum, r.after_config, d.configurable, seen(ConfigurableKey)),
+            seen(ValueKey),
+            flag_after(host, ops.read_attribute(id, WritableKey, true), r.after_value, r.after_write, d.writable(), seen(WritableKey)))
     }
 
     fn prefix<S>(
@@ -38,11 +100,19 @@ namespace PropertyDescriptor {
         host: Host,
         seen: d.Seen(ops, id, s),
     ) → DataReads(ops.read_attribute(id), host) {
-        DataReads::mk(s, s, s, s, s, d.enumerable, d.configurable, d.value(), d.writable(),
-            flag(host, ops.read_attribute(id, EnumerableKey, true), s, d.enumerable, seen(EnumerableKey)),
-            flag(host, ops.read_attribute(id, ConfigurableKey, true), s, d.configurable, seen(ConfigurableKey)),
-            seen(ValueKey),
-            flag(host, ops.read_attribute(id, WritableKey, true), s, d.writable(), seen(WritableKey)))
+        d.prefix_after(ops, id, DescriptorStates::unchanged(s), host, d.stationary(ops, id, s, seen))
+    }
+
+    theorem method_after<S>(
+        vm: Calls<S>, id: ℕ, s, t: S, k: DescriptorKey, field: Option<Option<ℕ>>,
+        read: vm.ops.read_attribute(id, k, true).run(s) = (Ok(field.map(DescriptorKey::method_value)), t),
+        ok: legal_method(vm.has_call, field),
+    ): vm.read_accessor(id, k, true, TypeError).run(s) = (Ok(field), t) {
+        match field {
+            None => vm.absent_method(id, k, s, t, read),
+            Some(None) => vm.undefined_method(id, k, s, t, read),
+            Some(Some(m)) => vm.callable_method(id, k, s, t, m, read, ok),
+        }
     }
 
     theorem method<S>(
@@ -50,11 +120,24 @@ namespace PropertyDescriptor {
         read: vm.ops.read_attribute(id, k, true).run(s) = (Ok(field.map(DescriptorKey::method_value)), s),
         ok: legal_method(vm.has_call, field),
     ): vm.read_accessor(id, k, true, TypeError).run(s) = (Ok(field), s) {
-        match field {
-            None => vm.absent_method(id, k, s, s, read),
-            Some(None) => vm.undefined_method(id, k, s, s, read),
-            Some(Some(m)) => vm.callable_method(id, k, s, s, m, read, ok),
-        }
+        method_after(vm, id, s, s, k, field, read, ok)
+    }
+
+    theorem read_across<S>(
+        d: PropertyDescriptor, vm: Calls<S>, host: Host, id: ℕ, states: DescriptorStates<S>,
+        ok: d.Legal(vm.has_call),
+        seen: d.Follows(vm.ops, id, states),
+    ): vm.to_property_descriptor(host, Object(id)).run(states.start) = (Ok(d), states.finish) {
+        let r := d.prefix_after(vm.ops, id, states, host, seen);
+        have g :=
+            method_after(vm, id, states.after_write, states.after_get, GetterKey, d.getter(), seen(GetterKey), ok.left);
+        have p :=
+            method_after(vm, id, states.after_get, states.finish, SetterKey, d.setter(), seen(SetterKey), ok.right);
+        have scanned := DescriptorInput::all_fields(host, vm.ops.read_attribute(id), vm.read_accessor(id), r,
+            d.getter(), d.setter(), states.after_get, states.finish, g, p);
+        have result := vm.attribute_record(host, id, states.start, states.finish, d.input(), scanned);
+        rw(d.input_round_trip) in result;
+        result
     }
 
     theorem read_back<S>(
@@ -62,13 +145,6 @@ namespace PropertyDescriptor {
         ok: d.Legal(vm.has_call),
         seen: d.Seen(vm.ops, id, s),
     ): vm.to_property_descriptor(host, Object(id)).run(s) = (Ok(d), s) {
-        let r := d.prefix(vm.ops, id, s, host, seen);
-        have g := method(vm, id, s, GetterKey, d.getter(), seen(GetterKey), ok.left);
-        have p := method(vm, id, s, SetterKey, d.setter(), seen(SetterKey), ok.right);
-        have scanned := DescriptorInput::all_fields(host, vm.ops.read_attribute(id), vm.read_accessor(id), r,
-            d.getter(), d.setter(), s, s, g, p);
-        have result := vm.attribute_record(host, id, s, s, d.input(), scanned);
-        rw(d.input_round_trip) in result;
-        result
+        d.read_across(vm, host, id, DescriptorStates::unchanged(s), ok, d.stationary(vm.ops, id, s, seen))
     }
 }

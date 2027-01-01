@@ -415,6 +415,60 @@ side effects before and after the read, including a trap revoking a
 proxy. The model uses finite overlays. Calls into user code and the
 initial method table are parameters.
 
+## Can a getter invalidate the answer?
+
+The snapshot matters even with a single proxy. Run these three calls in
+order. All the objects used as records have null prototypes to exclude
+inherited fields.
+
+```js
+const target = Object.create(null)
+const attributes = {__proto__: null, value: 1}
+const reply = {
+  __proto__: null,
+  get enumerable() {
+    Object.defineProperty(target, "x", attributes)
+    return true
+  },
+  configurable: true
+}
+const proxy = new Proxy(target, {
+  __proto__: null,
+  getOwnPropertyDescriptor() { return reply }
+})
+const visible = Function.call.bind(Object.prototype.propertyIsEnumerable)
+visible(proxy, "x")   // true
+visible(target, "x")  // false
+visible(proxy, "x")   // throws TypeError
+```
+
+1. The trap returns `reply`. The proxy finds no `x` on the target and
+   sees that the target is extensible. **Then** the getter creates `x`.
+   The proxy accepts the configurable, enumerable report against the
+   earlier absence.
+2. The target now has a non-writable, non-enumerable, non-configurable
+   property. Only `value` was specified in `attributes`.
+3. The next proxy lookup sees the locked property. The getter runs
+   again. [Defining the same value](../../examples/javascript/proxy_moment_write.hthr)
+   still succeeds. The proxy then rejects the incompatible report.
+
+[`ProxyMoment::counterexample`](../../examples/javascript/proxy_moment_public.hthr)
+also covers the two presence tests. Either one, in place of the first
+and last proxy calls, returns `true` and then throws. On the target
+both presence tests return `true`. The theorem works for any property
+key and stored value. It records each call's receiver and argument list,
+the final cells and the error allocation. The [callback bodies](../../examples/javascript/proxy_moment.hthr)
+are specified in Heather. The proof quantifies over any further callback
+inside `Object.defineProperty` and uses the translated public definition,
+[descriptor conversion](../../examples/javascript/proxy_moment_reply.hthr)
+and [proxy lookup](../../examples/javascript/proxy_moment_path.hthr).
+
+For other getters, [`PropertyDescriptor::read_across`](../../examples/javascript/display_inverse.hthr)
+takes the states on both sides of each field read. A proof can supply
+the individual effects and the exposed fields of a legal descriptor,
+then recover the descriptor and final state in one step. `read_back`
+is the special case in which each read leaves the state unchanged.
+
 ## When does a descriptor round trip?
 
 A common way to preserve a property, including its flags, is to copy its

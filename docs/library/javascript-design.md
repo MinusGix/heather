@@ -661,6 +661,8 @@ separates the scopes of two identically named query results. The
 the call arguments, conditional returns, assertion and six error sites.
 [`writable_assertion`](../../examples/javascript/proxy_get_laws.hthr)
 derives the field assertion from compatibility with a locked property.
+[An effectful getter](javascript-descriptors.md#can-a-getter-invalidate-the-answer)
+shows why this guarantee is about the observation made during the call.
 
 [Proxy key validation](javascript-arrays.md#which-ownkeys-traps-can-succeed)
 tests the result of that read before inspecting the target. The

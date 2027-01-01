@@ -11466,6 +11466,17 @@ class Check(unittest.TestCase):
             with self.subTest(old=old):
                 self.reject_mutation(ENUMERATION, old, wrong, law + ".hthr")
 
+    def test_reentrant_descriptor_keeps_the_write_and_both_callbacks(self):
+        script = DIRECTORY / "proxy_moment.hthr"
+        for old, wrong, law in (
+            ("Object(0), js.key.value()", "Object(3), js.key.value()", "write"),
+            ("define(js).map(λ _ => Boolean(true))", "Eval::pure(Boolean(true))", "reply"),
+            ("data(Boolean(true))", "data(Boolean(false))", "reply"),
+            ("Called(id, receiver, args)", "Called(id, receiver, [])", "path"),
+        ):
+            with self.subTest(change=wrong):
+                self.reject_mutation(script, old, wrong, "proxy_moment_" + law + ".hthr")
+
     def test_proxy_descriptor_proofs_need_both_reads_and_the_complete_proposal(self):
         query = "        let open <- ext.is_extensible(target);\n"
         scan = "        let desc <- vm.to_property_descriptor(host, Object(obj));\n"

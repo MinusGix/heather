@@ -1,0 +1,76 @@
+// Read the target after the trap and before the first field read.
+// A second request observes the property the first one installed.
+import self::proxy_moment_reply;
+
+namespace ProxyMoment {
+    fn trapped(js: Script, log: Log) → Log {
+        push(log, Called(2, Object(1), [Object(0), js.key.value()]))
+    }
+
+    fn events(js: Script, log: Log) → Log { visited(trapped(js, log)) }
+
+    fn done(js: Script, x: Value, log: Log) → Heap { state(js, x, true, events(js, log)) }
+
+    theorem handler(js: Script, x: Value, ready: Bool, log: Log):
+        ProxyGet::lookup(base(js), link).run(state(js, x, ready, log)) =
+        (Ok(Some(2)), state(js, x, ready, log))
+    {
+        let h := state(js, x, ready, log);
+        have found: h.find(1, trap) = Some(data(Object(2))) := match ready {
+            _ => Refl(),
+        };
+        have got := h.get_find(call(js), 1, trap, Object(1));
+        rw(found) in got;
+        base(js).vm.method_result(Object(1), trap, Object(2), h, h, got)
+    }
+
+    theorem invoke(js: Script, x: Value, ready: Bool, log: Log):
+        ProxyGet::invoke(base(js), link, js.key, 2).run(state(js, x, ready, log)) =
+        (Ok(Object(3)), state(js, x, ready, trapped(js, log)))
+    {
+        match ready {
+            _ => Refl(),
+        }
+    }
+
+    theorem query(js: Script, x: Value, ready: Bool, log: Log):
+        base(js).ext.is_extensible(0).run(state(js, x, ready, log)) =
+        (Ok(true), state(js, x, ready, log))
+    {
+        match ready {
+            _ => Refl(),
+        }
+    }
+
+    theorem run(js: Script, x: Value, ready: Bool, log: Log):
+        method(js)(6, js.key).run(state(js, x, ready, log)) =
+        ProxyGet::finish(base(js).vm.ops, true, prior(x, ready), Some(response.complete())).run(done(js, x, log))
+    {
+        let c := base(js);
+        let h := state(js, x, ready, log);
+        let trace := trapped(js, log);
+        let t := state(js, x, ready, trace);
+        have got := ProxyGet::reply(c, link, js.key, 2, Object(3), h, h, t,
+            handler(js, x, ready, log), invoke(js, x, ready, log));
+        have read := Eval::bind_ok(e = c.method(0, js.key), s = t, observed(js, x, ready, trace),
+            ProxyGet::present(c.vm, c.host, c.ext, 0, 3));
+        have converted := ProxyGet::convert_at(c, 0, 3, prior(x, ready), true, t, t, done(js, x, log),
+            response, query(js, x, ready, trace), built(js, x, ready, trace));
+        ProxyGet::read_here(c, layer, js.key, h).trans(got).trans(read).trans(converted)
+    }
+
+    fn offered → OwnProperty { DataProperty(Undefined, false, true, true) }
+
+    theorem initial_report(js: Script, x: Value, log: Log):
+        method(js)(6, js.key).run(initial(x, log)) = (Ok(Some(offered)), done(js, x, log))
+    {
+        run(js, x, false, log)
+    }
+
+    theorem repeat_report(js: Script, x: Value, log: Log):
+        method(js)(6, js.key).run(state(js, x, true, log)) =
+        base(js).vm.ops.error(TypeError).run(done(js, x, log))
+    {
+        run(js, x, true, log)
+    }
+}

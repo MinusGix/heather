@@ -83,6 +83,39 @@ namespace OwnLookup {
         by rw(record, vm.key_identity(symbol, digits, k))
     }
 
+    fn Outcomes<S>(
+        method: OwnLookup<S>,
+        vm: Calls<S>,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        obj: ℕ,
+        k: PropertyKey,
+        s, t: S,
+        present, visible: Result<Bool, Value>,
+    ) → Sort {
+        vm.object_has_own(symbol, digits, Object(obj), k.value(), method).run(s) = (present, t)
+            ∧ vm.prototype_has_own_property(symbol, digits, Object(obj), k.value(), method).run(s) = (present, t)
+            ∧ vm.property_is_enumerable(symbol, digits, Object(obj), k.value(), method).run(s) = (visible, t)
+    }
+
+    theorem projected<S>(
+        method: OwnLookup<S>, vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, obj: ℕ, k: PropertyKey, s, t: S,
+        out: Result<Option<OwnProperty>, Value>,
+        found: method(obj, k).run(s) = (out, t),
+    ): Outcomes(method, vm, symbol, digits, obj, k, s, t,
+        project(false, (out, t)).fst, project(true, (out, t)).fst)
+    {
+        let ⟨own, visible⟩ := inspect(method, vm, symbol, digits, Object(obj), k.value(), s);
+        have actual := selected(method, vm, symbol, digits, obj, k, s).trans(found);
+        rw(actual) in own;
+        rw(actual) in visible;
+        have equal := vm.own_object(symbol, digits, obj, k.value(), method, s);
+        rw(Calls::SameOwn) in equal;
+        match out generalizing (own, visible) {
+            _ => ⟨equal.trans(own), own, visible⟩,
+        }
+    }
+
     fn Results<S>(
         method: OwnLookup<S>,
         vm: Calls<S>,
@@ -93,9 +126,7 @@ namespace OwnLookup {
         s, t: S,
         present, visible: Bool,
     ) → Sort {
-        vm.object_has_own(symbol, digits, Object(obj), k.value(), method).run(s) = (Ok(present), t)
-            ∧ vm.prototype_has_own_property(symbol, digits, Object(obj), k.value(), method).run(s) = (Ok(present), t)
-            ∧ vm.property_is_enumerable(symbol, digits, Object(obj), k.value(), method).run(s) = (Ok(visible), t)
+        Outcomes(method, vm, symbol, digits, obj, k, s, t, Ok(present), Ok(visible))
     }
 
     theorem results<S>(
@@ -103,12 +134,27 @@ namespace OwnLookup {
         cell: Option<OwnProperty>,
         found: method(obj, k).run(s) = (Ok(cell), t),
     ): Results(method, vm, symbol, digits, obj, k, s, t, cell.is_some(), enumerable(cell)) {
-        let ⟨own, visible⟩ := inspect(method, vm, symbol, digits, Object(obj), k.value(), s);
-        have actual := selected(method, vm, symbol, digits, obj, k, s).trans(found);
-        rw(actual) in own;
-        rw(actual) in visible;
-        have equal := vm.own_object(symbol, digits, obj, k.value(), method, s);
-        rw(Calls::SameOwn) in equal;
-        ⟨equal.trans(own), own, visible⟩
+        projected(method, vm, symbol, digits, obj, k, s, t, Ok(cell), found)
+    }
+
+    fn Throws<S>(
+        method: OwnLookup<S>,
+        vm: Calls<S>,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        obj: ℕ,
+        k: PropertyKey,
+        s, t: S,
+        error: Value,
+    ) → Sort {
+        Outcomes(method, vm, symbol, digits, obj, k, s, t, Err(error), Err(error))
+    }
+
+    theorem throws<S>(
+        method: OwnLookup<S>, vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, obj: ℕ, k: PropertyKey, s, t: S,
+        error: Value,
+        found: method(obj, k).run(s) = (Err(error), t),
+    ): Throws(method, vm, symbol, digits, obj, k, s, t, error) {
+        projected(method, vm, symbol, digits, obj, k, s, t, Err(error), found)
     }
 }

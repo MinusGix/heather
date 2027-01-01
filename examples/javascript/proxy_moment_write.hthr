@@ -1,0 +1,58 @@
+// The getter uses the ordinary Object.defineProperty entry point. The
+// value-only request creates a locked cell, then succeeds unchanged on
+// subsequent reads, including for NaN and either signed zero.
+import self::proxy_moment;
+
+namespace ProxyMoment {
+    theorem attributes(js: Script, x: Value, ready: Bool, log: Log, k: DescriptorKey):
+        state(js, x, ready, log).find(5, k.key()) =
+        DescriptorEntry::override_field(k.expose(ValueOnly(x).describe()), None)
+    {
+        match ready {
+            _ => match k {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem input(js: Script, x: Value, ready: Bool, log: Log):
+        vm(js.next).to_property_descriptor(js.host, Object(5)).run(state(js, x, ready, log)) =
+        (Ok(ValueOnly(x).describe()), state(js, x, ready, log))
+    {
+        let h := state(js, x, ready, log);
+        let d := ValueOnly(x).describe();
+        apply d.read_back(vm(js.next), js.host, 5, h, ⟨(), ()⟩);
+        λ k => h.data_read(js.next, allocate, 5, k, k.expose(d), attributes(js, x, ready, log, k))
+    }
+
+    theorem write(js: Script, x: Value, ready: Bool, log: Log):
+        ObjectHeap::define_own(0, js.key, ValueOnly(x).describe()).run(state(js, x, ready, log)) =
+        (Ok(true), state(js, x, true, log))
+    {
+        rw(Eq::symm(state(js, x, ready, log).assignment(0, js.key, ValueOnly(x))),
+            ObjectHeap::define, open_target, target);
+        match ready {
+            false => Refl(),
+            true => {
+                have equal: x.same_value(x) = (x == x) := x.object_is_eq(x);
+                have same := equal.trans(Reflects::eq_true(_, Value.eq_reflects(x, x), Refl()));
+                rw(DataChange::apply_to, prior, locked, same);
+                Refl()
+            },
+        }
+    }
+
+    theorem defined(js: Script, x: Value, ready: Bool, log: Log):
+        define(js).run(state(js, x, ready, log)) = (Ok(Object(0)), state(js, x, true, log))
+    {
+        let inner := vm(js.next);
+        let h := state(js, x, ready, log);
+        have public := inner.object_via_reflect(js.host, js.symbol, js.digits, Object(0), js.key.value(),
+            Object(5), ObjectHeap::define_own, h);
+        rw(inner.define_at_key(js.host, js.symbol, js.digits, 0, js.key, Object(5), ObjectHeap::define_own)) in public;
+        have converted := Eval::bind_ok(e = inner.to_property_descriptor(js.host, Object(5)), s = h,
+            input(js, x, ready, log), ObjectHeap::define_own(0, js.key));
+        let read := inner.to_property_descriptor(js.host, Object(5));
+        public.trans(Eval::bind_ok(e = read.bind(ObjectHeap::define_own(0, js.key)), s = h, converted.trans(write(js, x, ready, log)), inner.ops.return_target(Object(0))))
+    }
+}

@@ -1,0 +1,62 @@
+// The answer has an accessor for "enumerable" followed by an ordinary
+// configurable flag. Both missing methods really are absent. No part of
+// this scan assumes that converting a descriptor is side-effect free.
+import self::proxy_moment_write;
+
+namespace ProxyMoment {
+    fn response → PropertyDescriptor { PropertyDescriptor::mk(GenericFields, Some(true), Some(true)) }
+
+    fn visited(log: Log) → Log { push(log, Called(4, Object(3), [])) }
+
+    fn changed(js: Script, x: Value, log: Log) → Heap { state(js, x, true, visited(log)) }
+
+    theorem called(js: Script, x: Value, ready: Bool, log: Log):
+        call(js, 4, Object(3), []).run(state(js, x, ready, log)) = (Ok(Boolean(true)), changed(js, x, log))
+    {
+        rw(call, marked);
+        have done := defined(js, x, ready, visited(log));
+        Eval::bind_ok(e = define(js), s = state(js, x, ready, visited(log)), done,
+            λ _ => Eval::pure(Boolean(true)))
+    }
+
+    theorem first(js: Script, x: Value, ready: Bool, log: Log):
+        base(js).vm.ops.read_attribute(3, EnumerableKey, true).run(state(js, x, ready, log)) =
+        (Ok(Some(Boolean(true))), changed(js, x, log))
+    {
+        let h := state(js, x, ready, log);
+        have found: h.find(3, DescriptorKey::key(EnumerableKey)) = Some(getter) := match ready {
+            _ => Refl(),
+        };
+        have get := h.attribute_found(call(js), allocate, 3, EnumerableKey, getter, found);
+        get.trans(Eval::bind_ok(e = call(js, 4, Object(3), []), s = h, called(js, x, ready, log),
+            λ v => Eval::pure(Some(v))))
+    }
+
+    fn path(js: Script, x: Value, ready: Bool, log: Log) → DescriptorStates<Heap> {
+        let h := changed(js, x, log);
+        DescriptorStates::mk(state(js, x, ready, log), h, h, h, h, h, h)
+    }
+
+    theorem remaining(js: Script, x: Value, log: Log, k: DescriptorKey):
+        changed(js, x, log).find(3, k.key()) =
+        match k {
+            EnumerableKey => Some(getter),
+            _ => DescriptorEntry::override_field(k.expose(response), None),
+        }
+    {
+        match k {
+            _ => Refl(),
+        }
+    }
+
+    theorem built(js: Script, x: Value, ready: Bool, log: Log):
+        base(js).vm.to_property_descriptor(js.host, Object(3)).run(state(js, x, ready, log)) =
+        (Ok(response), changed(js, x, log))
+    {
+        apply response.read_across(base(js).vm, js.host, 3, path(js, x, ready, log), ⟨(), ()⟩);
+        λ k => match k {
+            EnumerableKey => first(js, x, ready, log),
+            _ => changed(js, x, log).data_read(call(js), allocate, 3, k, k.expose(response), remaining(js, x, log, k)),
+        }
+    }
+}
