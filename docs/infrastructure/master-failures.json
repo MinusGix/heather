@@ -268,5 +268,11 @@
     "date": "2027-01-01T01:51:22Z",
     "failed": 1,
     "summary": "Clean master, scripts/test -p heather-k1-cli --test library the_rest_of_std_in_the_small_kernel. One failed, seven filtered out. Thirteen of 16,878 declarations exceed the 5,000,000-step budget beyond the recorded list. Nine are in std::world::multi_disk, three in open_fd and one in open_fd_list."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T03:30:28Z",
+    "failed": 5,
+    "summary": "Clean master, scripts/test -p heather-k1-cli --test projects. Six passed, five failed. Compiler Overflow in a_new_project_checks_runs_and_builds, commands_know_where_they_are, init_keeps_what_is_there and run_calls_the_compiled_function. run_loads_an_import_once also failed on the first sum command with 8 questions, below the limit of 20."
   }
 ]
