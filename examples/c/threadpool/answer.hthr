@@ -1,0 +1,53 @@
+// Discharge the event-loop service conditions. One contract
+// describes local bytes. The other fixes only the successful
+// unlock at this call and computes the precise next heap.
+export import self::posted;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback::Pickup(
+    { a: Handler }, { k: Context }, { t: Submit::Task }, { n: u32 }, { s: State }, { loc: Place },
+    q: Pickup(a, k, t, n, s, loc), { api: Routines }, v: Verified(api),
+) {
+    theorem protect(
+        { unlock: Unlock },
+        keep: (u: State) → unlock(loc.mutex, q.split(v), u) → u.world = s.world
+            ∧ Retained(a.win, t, loc.local, [], q.split(v).heap, u.heap),
+    ): q.Stable(v, unlock) {
+        λ u h => {
+            have ⟨same, fields⟩ := keep(u, h);
+            have valid := q.local(v).held(fields);
+            have eq: State::mk(s.world, u.heap) = u := { rw(-same); Refl() };
+            rw(-eq);
+            valid
+        }
+    }
+
+    fn charged → State { q.local(v).before_app(v) }
+
+    theorem count: Store::Pointers::Scalar(q.charged(v).heap, t.cell(a.win), 4, n - 1) {
+        q.local(v).remaining(v)
+    }
+
+    theorem alone(
+        verified: Notify::Verified(a.source, a.win),
+        { unlock: Unlock },
+        pure: (u: State) → (unlock(loc.mutex, q.split(v), u) ↔ u = q.split(v)),
+        kept: q.local(v).LeavesLocal(v),
+        code: u32, out: State, trace: List<Event>,
+    ):
+        Run(api, code, loc, k, unlock, a.invoke, s, out, trace)
+            ↔ trace = [success(a, t)] ∧ a.reply(q.charged(v), delivered(t), out)
+    {
+        have next := Run::resume(api := api, loc := loc, s := s, q.step(v), k, unlock, a.invoke, code, out, trace);
+        have done := q.local(v).one(v, verified, kept, code, out, trace);
+        ⟨
+            λ run => {
+                have ⟨u, release, more⟩ := next.mp(run);
+                rw(pure(u).mp(release)) in more;
+                done.mp(more)
+            },
+            λ pair => next.mpr(⟨q.split(v), pure(_).mpr(Refl()), done.mpr(pair)⟩),
+        ⟩
+    }
+}

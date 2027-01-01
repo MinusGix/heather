@@ -1,0 +1,45 @@
+// While the notification is in flight, even the loop's active
+// count can change. Keep the ring and four request pointers. Read
+// the count afresh when the loop thread acquires its lock.
+export import self::profile;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback {
+    struct InFlight(win: Bool, t: Submit::Task, m, u: Store::Pointers::Heap) {
+        links: Saved(Worker::Heap::ready(win, t), [t.node(win)], m, u),
+        work: Store::Pointers::Preserves(m, u, Store::offset(t.job(win), 0), 8),
+        fields: Submit::Keeps(win, t, m, u),
+    }
+
+    theorem immediate(win: Bool, t: Submit::Task, m: Store::Pointers::Heap): InFlight(win, t, m, m) {
+        InFlight::mk(λ _ _ _ _ => Refl(), λ _ _ => Refl(),
+            Submit::Keeps::mk(λ _ _ => Refl(), λ _ _ => Refl(), λ _ _ => Refl()))
+    }
+
+    theorem InFlight::then(
+        { win: Bool }, { t: Submit::Task }, { m, r, u: Store::Pointers::Heap },
+        before: InFlight(win, t, m, r),
+        after: InFlight(win, t, r, u),
+    ): InFlight(win, t, m, u) {
+        InFlight::mk(λ p hp => Store::Pointers::Preserves::chain(before.links(p, hp), after.links(p, hp)),
+            Store::Pointers::Preserves::chain(before.work, after.work), before.fields.then(after.fields))
+    }
+
+    theorem Consumer::receive(
+        { a: Handler }, { k: Context }, { t: Submit::Task }, { n: u32 }, { api: Routines }, { s: State },
+        { u: Store::Pointers::Heap },
+        c: Consumer(a, k, t, State::mk(s.world, u), n),
+        d: Worker::Heap::Deposit(api, a.win, t, s, []),
+        layout: Layout(s.world),
+        pending: Submit::Pending(a.win, a.address, s.heap, t),
+        kept: InFlight(a.win, t, d.posted().heap, u),
+        count: Protected(s.world, t.cell(a.win), 4),
+        { local: Store::Address },
+        fresh: Fresh(s.world, Worker::Heap::ready(a.win, t), local, [t.node(a.win)]),
+    ): Pickup(a, k, t, n, State::mk(s.world, u), place(a.win, t, local)) {
+        have fields := d.finished(pending).later(kept.work, kept.fields);
+        have q := Waiting::mk(c, fields, count);
+        have list: Ring(s.world, u, Worker::Heap::ready(a.win, t), [t.node(a.win)]) := d.order.saved(kept.links);
+        Pickup::mk(AtFront::mk(layout, list, q), fresh)
+    }
+}

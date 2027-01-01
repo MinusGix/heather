@@ -1,0 +1,71 @@
+// A concrete interference step. A different registration may
+// change the active count without touching a waiting completion.
+export import self::delay;
+import examples::c::tactic::subrange;
+import std::core::bool;
+import std::data::list::mem;
+
+namespace C::Source::Links::Queue {
+    theorem Ring::save_scalar(
+        { w: World }, { m: Store::Pointers::Heap }, { h: Store::Address }, { xs: Nodes },
+        r: Ring(w, m, h, xs),
+        layout: Layout(w),
+        { a: Store::Address }, { n: ℕ },
+        protected: Protected(w, a, n),
+        value: BitVec(8 * n),
+    ): Saved(h, xs, m, Store::Pointers::scalar(m, a, n, value)) {
+        have all: Each([h, ..xs], λ p => Record(w, p, true)) := ⟨r.head, r.nodes⟩;
+        λ p hp i hi => {
+            have apart := Store::Separate::swap(protected(p, all.at(hp)));
+            rw(layout.size) in apart;
+            Store::Pointers::keeps(m, a, n, value, _, apart(i, hi))
+        }
+    }
+
+    namespace Callback {
+        theorem InFlight::whole(
+            { win: Bool }, { t: Submit::Task }, { m, u: Store::Pointers::Heap },
+            links: Saved(Worker::Heap::ready(win, t), [t.node(win)], m, u),
+            request: Store::Pointers::Preserves(m, u, t.request, Notify::request_size(win)),
+        ): InFlight(win, t, m, u) {
+            match win generalizing (links, request) {
+                false => InFlight::mk(links, by c_subrange(request),
+                    Submit::Keeps::mk(by c_subrange(request), by c_subrange(request), by c_subrange(request))),
+                true => InFlight::mk(links, by c_subrange(request),
+                    Submit::Keeps::mk(by c_subrange(request), by c_subrange(request), by c_subrange(request))),
+            }
+        }
+
+        theorem recount(
+            { win: Bool }, { t: Submit::Task }, { w: World }, { m: Store::Pointers::Heap },
+            r: Ring(w, m, Worker::Heap::ready(win, t), [t.node(win)]),
+            layout: Layout(w),
+            count: Protected(w, t.cell(win), 4),
+            apart: Store::Separate(t.cell(win), 4, t.request, Notify::request_size(win)),
+            n: u32,
+        ): InFlight(win, t, m, Store::Pointers::scalar(m, t.cell(win), 4, n)) {
+            have free := Store::Separate::swap(apart);
+            InFlight::whole(r.save_scalar(layout, count, n),
+                λ i hi => Store::Pointers::keeps(m, t.cell(win), 4, n, _, free(i, hi)))
+        }
+
+        theorem Consumer::changed(
+            { a: Handler }, { k: Context }, { t: Submit::Task }, { n: u32 }, { api: Routines }, { s: State },
+            c: Consumer(a, k, t, s, n),
+            d: Worker::Heap::Deposit(api, a.win, t, s, []),
+            layout: Layout(s.world),
+            pending: Submit::Pending(a.win, a.address, s.heap, t),
+            count: Protected(s.world, t.cell(a.win), 4),
+            apart: Store::Separate(t.cell(a.win), 4, t.request, Notify::request_size(a.win)),
+            { local: Store::Address },
+            fresh: Fresh(s.world, Worker::Heap::ready(a.win, t), local, [t.node(a.win)]),
+            active: u32,
+        ): Pickup(a, k, t, active, State::mk(s.world, Store::Pointers::scalar(d.posted().heap, t.cell(a.win), 4, active)),
+            place(a.win, t, local))
+        {
+            have kept := recount(win := a.win, t := t, d.order, layout, count, apart, active);
+            have now := c.reload(Store::Pointers::wrote(d.posted().heap, t.cell(a.win), 4, active));
+            now.receive(d, layout, pending, kept, count, fresh)
+        }
+    }
+}

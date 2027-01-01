@@ -1,0 +1,31 @@
+// One completed ordinary job. Identify the exact effect of both
+// versions of the callback up to the start of the metrics suffix.
+// The unlock and application relations can have many replies.
+export import self::bridge;
+export import self::count_change;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback {
+    theorem Study::received(
+        { x: Owner::Slices }, { site: Owner::Site }, { old: List<ℕ> }, { l: Owner::Layout }, { f: Section },
+        { lib: Library }, { api: Routines }, { p: Profile }, { values: List<ℕ> },
+        study: Study(x, site, old, l, f, lib, api, p, values), { a: Handler }, { k: Context }, { t: Submit::Task },
+        { n: u32 },
+        agree: Agreement(a.win, p, l),
+        verified: Notify::Verified(a.source, a.win), { rt: Store::Subobject::Runtime }, { m: Store::Pointers::Heap },
+        reg: Store::Subobject::Registration(rt, site, l, t.loop, Store::offset(t.loop, l.path.member), m),
+        { local: Store::Address }, { s: State }, q: Pickup(a, k, t, n, s, place(a.win, t, local)), r: Scheduler,
+        held: r.acquire(begin(rt, l, a.win, t, m, local), site.lock, place(a.win, t, local).mutex, s),
+        alive: s.world.space(t.loop.fst) = rt.objects.space(t.loop.fst),
+        released: q.Stable(study.verified, r.unlock),
+        kept: (u: State) → (h: r.unlock(place(a.win, t, local).mutex, q.split(study.verified), u)) →
+            released(u, h).LeavesLocal(study.verified),
+        out: State, trace: List<Event>,
+    ): Versions(x, site, l, f, lib, p, begin(rt, l, a.win, t, m, local), r.services(a, k), s, out, trace,
+        (trace = [success(a, t)] ∧ ∃ u: State, ∃ h: r.unlock(place(a.win, t, local).mutex, q.split(study.verified), u),
+            a.reply(released(u, h).before_app(study.verified), delivered(t), out)))
+    {
+        study.versions(t := t, env := r.services(a, k), local := local, agree, reg, held, alive,
+            q.exact(study.verified, verified, released, kept, p.cancelled, out, trace))
+    }
+}

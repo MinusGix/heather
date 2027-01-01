@@ -1,0 +1,64 @@
+// The worker and event loop parse separate functions. Match their
+// offsets, including the async object used as the callback argument.
+// The lock reply need not be identical to the entry heap.
+export import self::reap;
+export import self::completed;
+import std::core::bool;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback {
+    fn handle(win: Bool, t: Submit::Task) → Store::Address {
+        Store::offset(t.loop, Worker::async_offset(win))
+    }
+
+    fn place(win: Bool, t: Submit::Task, local: Store::Address) → Place {
+        Place::mk(Worker::Heap::ready(win, t), local, Store::offset(t.loop, Worker::mutex_offset(win)))
+    }
+
+    struct Agreement(win: Bool, p: Profile, l: Owner::Layout) {
+        queue: p.head = Worker::queue_offset(win),
+        member: l.path.member = Worker::async_offset(win),
+    }
+
+    namespace Agreement(
+        { win: Bool }, { p: Profile }, { l: Owner::Layout }, h: Agreement(win, p, l),
+    ) {
+        theorem lock({ values: List<ℕ> }, layout: Places(p, l, values)): l.path.target = Worker::mutex_offset(win) {
+            rw(-layout.adjacent, h.queue);
+            Refl()
+        }
+
+        theorem inside(t: Submit::Task): Store::offset(t.loop, l.path.member) = handle(win, t) { rw(h.member); Refl() }
+
+        theorem same(
+            { values: List<ℕ> },
+            layout: Places(p, l, values),
+            t: Submit::Task, local: Store::Address,
+        ): p.at(l, t.loop, local) = place(win, t, local) {
+            have target := h.lock(layout);
+            have sites: Place::mk(Store::offset(t.loop, p.head), local, Store::offset(t.loop, l.path.target)) =
+                place(win, t, local) := { rw(h.queue, target); Refl() };
+            sites
+        }
+    }
+
+    struct Scheduler {
+        acquire: Start → Text → Store::Address → State → Sort,
+        unlock: Unlock,
+    }
+
+    fn Scheduler::services(r: Scheduler, a: Handler, k: Context) → Services {
+        Services::mk(r.acquire, r.unlock, k, a.invoke)
+    }
+
+    fn begin(
+        rt: Store::Subobject::Runtime,
+        l: Owner::Layout,
+        win: Bool,
+        t: Submit::Task,
+        mem: Store::Pointers::Heap,
+        local: Store::Address,
+    ) → Start {
+        start(rt, l, t.loop, handle(win, t), mem, local)
+    }
+}

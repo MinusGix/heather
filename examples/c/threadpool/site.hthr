@@ -1,0 +1,65 @@
+// An unlock that returns with the same heap. Its proof is needed
+// only for the actual call site. There is no postcondition about
+// the shared list or the job after an application call.
+export import self::answer;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback::Study(
+    { x: Owner::Slices }, { site: Owner::Site }, { old: List<ℕ> }, { l: Owner::Layout },
+    { f: Section }, { lib: Library }, { api: Routines }, { p: Profile }, { values: List<ℕ> },
+    study: Study(x, site, old, l, f, lib, api, p, values),
+    { a: Handler }, { k: Context }, { t: Submit::Task }, { n: u32 },
+    agree: Agreement(a.win, p, l), verified: Notify::Verified(a.source, a.win),
+    { rt: Store::Subobject::Runtime }, { m: Store::Pointers::Heap },
+    reg: Store::Subobject::Registration(rt, site, l, t.loop, Store::offset(t.loop, l.path.member), m),
+    { local: Store::Address }, { s: State },
+    q: Pickup(a, k, t, n, s, place(a.win, t, local)), r: Scheduler,
+    held: r.acquire(begin(rt, l, a.win, t, m, local), site.lock, place(a.win, t, local).mutex, s),
+    alive: s.world.space(t.loop.fst) = rt.objects.space(t.loop.fst),
+    pure: (u: State) → (r.unlock(place(a.win, t, local).mutex, q.split(study.verified), u)
+        ↔ u = q.split(study.verified)),
+) {
+    theorem single(
+        kept: q.local(study.verified).LeavesLocal(study.verified),
+        out: State, trace: List<Event>,
+    ): Versions(x, site, l, f, lib, p, begin(rt, l, a.win, t, m, local), r.services(a, k), s, out, trace,
+        (trace = [success(a, t)] ∧ a.reply(q.charged(study.verified), delivered(t), out)))
+    {
+        study.versions(t := t, env := r.services(a, k), local := local, agree, reg, held, alive,
+            q.alone(study.verified, verified, pure, kept, p.cancelled, out, trace))
+    }
+
+    theorem silent(
+        none: t.after = None,
+        out: State, trace: List<Event>,
+    ): Versions(x, site, l, f, lib, p, begin(rt, l, a.win, t, m, local), r.services(a, k), s, out, trace,
+        (trace = [success(a, t)] ∧ out = q.charged(study.verified)))
+    {
+        have same: delivered(t) = None := {
+            have eq: t.after.map(Notify::deliver(t.request, 0)) = None := { rw(none); Refl() };
+            eq
+        };
+        have kept := q.local(study.verified).absent(study.verified, none);
+        have result := study.single(agree, verified, reg, q, r, held, alive, pure, kept, out, trace);
+        rw(same) in result;
+        result
+    }
+
+    theorem callback(
+        { fnptr: Store::Address },
+        some: t.after = Some(fnptr), kept: q.local(study.verified).LeavesLocal(study.verified),
+        out: State, trace: List<Event>,
+    ): Versions(x, site, l, f, lib, p, begin(rt, l, a.win, t, m, local), r.services(a, k), s, out, trace,
+        (trace = [success(a, t)] ∧ a.app(q.charged(study.verified), Notify::Call::mk(fnptr, t.request, 0), out)))
+    {
+        have same: delivered(t) = Some(Notify::Call::mk(fnptr, t.request, 0)) := {
+            have eq: t.after.map(Notify::deliver(t.request, 0)) = Some(Notify::Call::mk(fnptr, t.request, 0)) :=
+                { rw(some); Refl() };
+            eq
+        };
+        have result := study.single(agree, verified, reg, q, r, held, alive, pure, kept, out, trace);
+        rw(same) in result;
+        result
+    }
+}

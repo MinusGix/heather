@@ -1,0 +1,76 @@
+// Peel the move from a concrete queue execution. This keeps all
+// choices made by unlock and by the optional application callback.
+export import self::consume;
+import std::core::option_result;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback {
+    theorem Run::resume(
+        { api: Routines }, { loc: Place }, { s: State }, { xs: Nodes },
+        r: Moved(s.world, s.heap, loc.shared, loc.local, xs, api.move), k: Context, unlock: Unlock, invoke: Action,
+        code: u32, out: State, trace: List<Event>,
+    ): Run(api, code, loc, k, unlock, invoke, s, out, trace)
+        ↔ ∃ u: State, unlock(loc.mutex, State::mk(s.world, r.out), u)
+            ∧ Loop(api, k.dispatch(code, invoke), loc.local, u, out, 0, trace)
+    {
+        ⟨
+            λ run => {
+                have ⟨m, t, motion, release, tail_run⟩ := run;
+                have eq := Result::ok_inj(motion.symm.trans(r.run));
+                rw(eq) in release;
+                ⟨t, release, tail_run⟩
+            },
+            λ after => {
+                have ⟨u, released, tail_run⟩ := after;
+                ⟨r.out, u, r.run, released, tail_run⟩
+            },
+        ⟩
+    }
+
+    struct Pickup(a: Handler, k: Context, t: Submit::Task, n: u32, s: State, loc: Place) {
+        shared: AtFront(a, k, t, n, s, loc.shared, []),
+        fresh: Fresh(s.world, loc.shared, loc.local, [t.node(a.win)]),
+    }
+
+    namespace Pickup(
+        { a: Handler }, { k: Context }, { t: Submit::Task }, { n: u32 }, { s: State }, { loc: Place },
+        x: Pickup(a, k, t, n, s, loc), { api: Routines }, v: Verified(api),
+    ) {
+        fn step → Moved(s.world, s.heap, loc.shared, loc.local, [t.node(a.win)], api.move) {
+            x.shared.move(v, x.fresh)
+        }
+
+        fn split → State { State::mk(s.world, x.step(v).out) }
+
+        theorem cleared: Ring(s.world, x.split(v).heap, loc.shared, []) { x.step(v).cleared }
+
+        theorem local: AtFront(a, k, t, n, x.split(v), loc.local, []) { x.shared.moved(x.step(v)) }
+
+        fn Stable(unlock: Unlock) → Sort {
+            (u: State) → unlock(loc.mutex, x.split(v), u) → AtFront(a, k, t, n, u, loc.local, [])
+        }
+
+        theorem exact(
+            verified: Notify::Verified(a.source, a.win),
+            { unlock: Unlock }, stable: x.Stable(v, unlock),
+            kept: (u: State) → (r: unlock(loc.mutex, x.split(v), u)) → stable(u, r).LeavesLocal(v),
+            code: u32, out: State, trace: List<Event>,
+        ): Run(api, code, loc, k, unlock, a.invoke, s, out, trace)
+            ↔ trace = [success(a, t)] ∧ ∃ u: State, ∃ r: unlock(loc.mutex, x.split(v), u),
+            a.reply(stable(u, r).before_app(v), delivered(t), out)
+        {
+            have after := Run::resume(api := api, loc := loc, s := s, x.step(v), k, unlock, a.invoke, code, out, trace);
+            ⟨
+                λ run => {
+                    have ⟨u, r, tail_run⟩ := after.mp(run);
+                    have done := stable(u, r).one(v, verified, kept(u, r), code, out, trace).mp(tail_run);
+                    ⟨done.left, u, r, done.right⟩
+                },
+                λ done => {
+                    have ⟨eq, u, r, reply⟩ := done;
+                    after.mpr(⟨u, r, stable(u, r).one(v, verified, kept(u, r), code, out, trace).mpr(⟨eq, reply⟩)⟩)
+                },
+            ⟩
+        }
+    }
+}

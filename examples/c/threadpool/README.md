@@ -344,6 +344,48 @@ target/release/examples/proof_slice "$src" target/history.k1 target/history-proo
   "$c"::AtFront::preserved "$c"::AtFront::one
 ```
 
+### Between notification and delivery
+
+[`InFlight`](delay.hthr) keeps the four pointers and the two
+links of each element of the singleton ring, including the sentinel.
+It says nothing about the count. [`Consumer::changed`](count_change.hthr)
+proves a concrete intervening four-byte store at the active count
+can change it to **any** `u32`. The resulting `Pickup` uses this
+new count. [`Pickup::count`](answer.hthr) gives the actual bytes
+at the application boundary. Other queues can be live.
+
+[`Study::versions`](bridge.hthr) connects the worker's measured
+queue and handle offsets to the event-loop registration, the
+enclosing loop, its lock and the two parsed sources. The mutex
+offset follows from its position after the queue. For one job,
+both the original and the edited `uv__work_done` agree with the
+following specifications up to the metrics suffix.
+
+| Theorem | Service condition | Exact result |
+| --- | --- | --- |
+| [`received`](posted.hthr) | Unlock preserves the local job and list. Returning application leaves the final empty test true. | One success event and some actual unlock reply followed by the optional application effect. Neither service has to be deterministic. |
+| [`silent`](site.hthr) | This unlock returns unchanged. The application pointer is null. | One internal success event. The result is the computed heap after removal and decrement. |
+| [`callback`](site.hthr) | This unlock returns unchanged. A returning application preserves the final test. | One internal success event. The application relation receives the exact saved pointer, enclosing request and zero, on that computed heap. |
+
+These are equivalences. A blocking application need not produce a
+returning trace. The main premise on entry is successful acquisition
+of the same mutex. The [registration](../owner/install.hthr)
+includes permission for the callback cast. The result says nothing
+about when delivery is scheduled.
+
+Use `src=examples/c/threadpool/site.hthr` in the
+[replay commands](#run-ordinary-jobs-from-startup-to-shutdown)
+with this selection. Both kernels replayed 1,497 entries (571 ms
+reference, 77 ms arena).
+
+```sh
+c=C::Source::Links::Queue::Callback
+target/release/examples/proof_slice "$src" target/history.k1 target/history-proof \
+  "$c"::immediate "$c"::InFlight::then "$c"::Consumer::changed "$c"::Pickup::cleared \
+  "$c"::Pickup::local "$c"::Study::received "$c"::Pickup::protect "$c"::Pickup::count \
+  "$c"::Study::silent "$c"::Study::callback
+```
+
 ## Check the source
 
 Keep the [owner build and its compiler environment](../README.md#replace-the-enclosing-loop-calculation-in-a-callback).

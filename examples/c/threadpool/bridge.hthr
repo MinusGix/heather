@@ -1,0 +1,60 @@
+// Replace just the queue continuation by its specification while
+// keeping the actual source slices, registration and lock operation.
+// Valid for arbitrary postconditions on this invocation and for
+// either way of finding the enclosing loop object.
+export import self::profile;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback {
+    fn Versions(
+        x: Owner::Slices,
+        site: Owner::Site,
+        l: Owner::Layout,
+        f: Section,
+        lib: Library,
+        p: Profile,
+        b: Start,
+        env: Services,
+        locked, out: State,
+        trace: List<Event>,
+        claim: Sort,
+    ) → Sort {
+        (f.execute(lib, x.input(x.original), site, l, p, b, env, locked, out, trace) ↔ claim)
+            ∧ (f.execute(lib, x.input(x.replacement), site, l, p, b, env, locked, out, trace) ↔ claim)
+    }
+
+    namespace Study(
+        { x: Owner::Slices }, { site: Owner::Site }, { old: List<ℕ> }, { l: Owner::Layout },
+        { f: Section }, { lib: Library }, { api: Routines }, { p: Profile }, { values: List<ℕ> },
+        study: Study(x, site, old, l, f, lib, api, p, values),
+        { win: Bool }, agree: Agreement(win, p, l), { t: Submit::Task }, { rt: Store::Subobject::Runtime },
+        { m: Store::Pointers::Heap },
+        reg: Store::Subobject::Registration(rt, site, l, t.loop, Store::offset(t.loop, l.path.member), m),
+    ) {
+        theorem called: Store::Subobject::Entry(x, site, l, rt, t.loop, handle(win, t), m) {
+            have got := Store::Subobject::enter(study.owner, reg);
+            rw(agree.inside(t)) in got;
+            got
+        }
+
+        theorem versions(
+            { env: Services }, { local: Store::Address }, { locked: State },
+            held: env.acquire(begin(rt, l, win, t, m, local), site.lock, place(win, t, local).mutex, locked),
+            live: locked.world.space(t.loop.fst) = rt.objects.space(t.loop.fst),
+            { out: State }, { trace: List<Event> }, { claim: Sort },
+            spec: Run(api, p.cancelled, place(win, t, local), env.context, env.unlock, env.invoke, locked, out, trace)
+                ↔ claim,
+        ): Versions(x, site, l, f, lib, p, begin(rt, l, win, t, m, local), env, locked, out, trace, claim) {
+            let entry := study.called(t := t, agree, reg);
+            have a := study.before(entry, local, env, locked, out, trace);
+            have b := study.after(entry, local, env, locked, out, trace);
+            have locked_at: env.acquire(begin(rt, l, win, t, m, local), site.lock,
+                Store::offset(t.loop, l.path.target), locked) := { rw(agree.lock(study.layout)); held };
+            rw(-agree.same(study.layout, t, local)) in spec;
+            have common: Continue(api, site, l, p, t.loop, begin(rt, l, win, t, m, local), env, locked, out, trace) ↔ claim :=
+                ⟨λ r => spec.mp(r.right.right), λ h => ⟨locked_at, live, spec.mpr(h)⟩⟩;
+            ⟨⟨λ r => common.mp(a.mp(r)), λ h => a.mpr(common.mpr(h))⟩,
+                ⟨λ r => common.mp(b.mp(r)), λ h => b.mpr(common.mpr(h))⟩⟩
+        }
+    }
+}
