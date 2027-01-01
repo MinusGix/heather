@@ -1,0 +1,57 @@
+// Feed exactly the proposed bytes to the existing decoder. A split after
+// the opcode can be reused across different ModRM bytes and immediates.
+export import self::strict;
+import std::core::option;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Config::Config;
+import x86::Decode::DecodeM;
+import x86::Decode::Decoder;
+import x86::Decode::Encodable;
+import x86::Decode::Head;
+import x86::Decode::Parser;
+import x86::Decode::Unmodelled;
+import x86::Proofs::Encode::Feed;
+import x86::Proofs::Encode::Sound;
+import x86::Std::List;
+import x86::Syntax::Instr;
+
+namespace C::Decode {
+    fn start(d: Dialect, h: Head) → DecodeState {
+        DecodeState(dialect = d, head = h, tuple = TupleType::unscaled, address = None, unused = h.setFields())
+    }
+
+    fn read(s: DecodeState, p: Parser<Instr × DecodeState>) → Parser<Instr> {
+        Unmodelled::unlessOmitted(s.head.mayBeOmitted(s.dialect.cpu), p).bind(λ x => Parser::ret(x.fst))
+    }
+
+    fn body(s: DecodeState) → Parser<Instr> { read(s, finish(s, search(s))) }
+
+    theorem after(
+        d: Dialect, h: Head, rest: List<Byte>, i: Instr,
+        used: h.isUdWithOperand() = false,
+        ok: ordinary(start(d, h)),
+        tail: body(start(d, h)).feed(rest) = Some((i, [])),
+    ): Decoder::afterHead(d, h).feed(rest) = Some((i, [])) {
+        let s := start(d, h);
+        have same := cong_fn(λ p => read(s, p).feed(rest), narrow(s, ok));
+        Sound::afterHead_run_if(h.isUdWithOperand(), _, _, rest, used, same.trans(tail))
+    }
+
+    theorem accepted(
+        d: Dialect, bytes: List<Byte>, i: Instr, h: Head, rest: List<Byte>,
+        size: bytes.length() <= Head::maxLength,
+        prefix: Head::parse(d, Head::maxLength, Head::empty).feed(bytes) = Some((h, rest)),
+        tail: Decoder::afterHead(d, h).feed(rest) = Some((i, [])),
+    ): Encodable::decodeBytes(d, bytes) = Some(i) {
+        let p := Head::parse(d, Head::maxLength, Head::empty);
+        let front := Unmodelled::unlessOmitted(d.cpu.hasLaterAvx10(), p);
+        have input: front.feed(bytes) = Some((h, rest)) :=
+            Parser::feed_unlessOmitted(d.cpu.hasLaterAvx10(), p, bytes).trans(prefix);
+        have all: front.bind(Decoder::afterHead(d)).feed(bytes) = Some((i, [])) := {
+            rw(Parser::feed_bind, input, Option::bind_ret_l);
+            tail
+        };
+        Parser::run_upTo(_, _, _, i).snd((Parser::run_iff(_, _, i).snd(all), size))
+    }
+}

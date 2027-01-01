@@ -1,0 +1,40 @@
+// Joining the decoder's byte test and escape test removes two
+// divisions for every candidate. A line can cover several opcodes.
+import std::core::bool;
+import std::num::nat;
+
+namespace C::Decode {
+    fn hit(base, key, first, count: ℕ) → Bool {
+        Nat::le_bool(base, first) && Nat::le_bool(first, key) && Nat::le_bool(Succ(key), first + count)
+    }
+
+    fn byte(b, first, count: ℕ) → Bool {
+        Nat::le_bool(first % 256, b) && Nat::le_bool(Succ(b), first % 256 + count)
+    }
+
+    theorem accepts(e, b, first, count: ℕ, small: b < 256):
+        (byte(b, first, count) = true ∧ Nat::eq_bool(first / 256, e) = true)
+            ↔ hit(e * 256, e * 256 + b, first, count) = true
+    {
+        ⟨
+            λ ⟨at, escape⟩ => {
+                have ⟨lo, hi⟩ := Bool::and_true_split(at);
+                have low := le_of_leb(lo);
+                have high := le_of_leb(hi);
+                have pieces := div_mul_add_mod(first, 256);
+                rw(same_sound(escape)) in pieces;
+                Bool::and_true_iff.mpr(⟨Bool::and_true_iff.mpr(⟨leb_true(by omega), leb_true(by omega)⟩), leb_true(by omega)⟩)
+            },
+            λ yes => {
+                have ⟨both, hi⟩ := Bool::and_true_split(yes);
+                have ⟨base, lo⟩ := Bool::and_true_split(both);
+                have start := le_of_leb(base);
+                have low := le_of_leb(lo);
+                have high := le_of_leb(hi);
+                have ⟨quotient, rest⟩ := div_mod_unique(n := first, 256, e, first - e * 256, by omega, by omega);
+                rw(byte, quotient, rest);
+                ⟨Bool::and_true_iff.mpr(⟨leb_true(by omega), leb_true(by omega)⟩), same_self(e)⟩
+            },
+        ⟩
+    }
+}

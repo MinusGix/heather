@@ -1,0 +1,45 @@
+// Specialize only when the high-register check succeeds unchanged
+// and choosing how to read the AMD form consumes no operand bytes.
+// Keep both lenient parsers and the final reserved-field check.
+export import self::lines;
+import x86::Config::Choice;
+import x86::Decode::DecodeM;
+import x86::Decode::Decoder;
+import x86::Decode::Head;
+import x86::Decode::Parser;
+import x86::Proofs::Encode::Sound;
+import x86::Syntax::Instr;
+
+namespace C::Decode {
+    fn ordinary(s: DecodeState) → Sort {
+        Decoder::checkHighRegister(s) = Parser::ret(((), s))
+            ∧ Decoder::amdChoice(s) = Parser::ret((Choice::systemPrefixIgnored, s))
+    }
+
+    fn finish(s: DecodeState, p: Parser<Instr × DecodeState>) → Parser<Instr × DecodeState> {
+        let amd := Parser::orLenient(Choice::systemPrefixIgnored, p, Decoder::onSomeAmd(s));
+        let intel := Parser::orLenient(Choice::clwbUnderVex, amd, Decoder::onSomeIntel(s));
+        intel.bind(λ x => Sound::decodeLenient_run_rest(x.snd.head.isLongScalar(), x))
+    }
+
+    theorem checked(s: DecodeState, ok: ordinary(s)): Decoder::decodeLenient(s) = finish(s, Decoder::byLine(s)) {
+        let rest := λ (x: Instr × DecodeState) => Sound::decodeLenient_run_rest(x.snd.head.isLongScalar(), x);
+        let other := λ (s: DecodeState) => Decoder::amdChoice(s).bind(λ x =>
+            Parser::orLenient(x.fst, Decoder::byLine(x.snd), Decoder::onSomeAmd(x.snd)));
+        let select := λ (p: Parser<Instr × DecodeState>) =>
+            Parser::orLenient(Choice::clwbUnderVex, p, Decoder::onSomeIntel(s)).bind(rest);
+        have hi := cong_fn(λ (p: Parser<Unit × DecodeState>) => select(p.bind(λ x => other(x.snd))), ok.left);
+        have choice := cong_fn(λ (p: Parser<Choice × DecodeState>) => select(p.bind(λ x =>
+            Parser::orLenient(x.fst, Decoder::byLine(x.snd), Decoder::onSomeAmd(x.snd)))), ok.right);
+        hi.trans(choice)
+    }
+
+    fn search(s: DecodeState) → Parser<Instr × DecodeState> {
+        let h := s.head;
+        Decoder::firstFit(options(h, matching(escape(h), h.opcode.to_nat(), Decoder::lines)), s)
+    }
+
+    theorem narrow(s: DecodeState, ok: ordinary(s)): Decoder::decodeLenient(s) = finish(s, search(s)) {
+        checked(s, ok).trans(cong_fn(λ xs => finish(s, Decoder::firstFit(xs, s)), one(s.head)))
+    }
+}

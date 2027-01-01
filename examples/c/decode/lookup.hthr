@@ -1,0 +1,30 @@
+// Combine two filters without changing the order or losing duplicates.
+import std::core::bool;
+import std::data::list::list;
+
+namespace C::Decode {
+    theorem combine<A>(
+        xs: List<A>, p, q, r: A → Bool,
+        test: (x: A) → (p(x) = true ∧ q(x) = true) ↔ r(x) = true,
+    ): xs.filter(p).filter(q) = xs.filter(r) {
+        match xs {
+            [] => Refl(),
+            [x, ..rest] with (ih) => {
+                if keep: p(x) = true {
+                    if also: q(x) = true {
+                        rw(List::filter, keep, test(x).mp(⟨keep, also⟩), List::filter, also, ih);
+                        Refl()
+                    } else {
+                        have skip := Bool::eq_false_of_not_true(b := r(x), λ h => also(test(x).mpr(h).right));
+                        rw(List::filter, keep, skip, List::filter, Bool::eq_false_of_not_true(also));
+                        ih
+                    }
+                } else {
+                    have skip := Bool::eq_false_of_not_true(b := r(x), λ h => keep(test(x).mpr(h).left));
+                    rw(List::filter, Bool::eq_false_of_not_true(keep), skip);
+                    ih
+                }
+            },
+        }
+    }
+}

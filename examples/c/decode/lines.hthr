@@ -1,0 +1,72 @@
+// Narrowing changes only lookup. Keep the decoder's variant order,
+// form predicates and operand readers for every line.
+export import self::bounds;
+import self::lookup;
+import std::num::nat;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Decode::Decoder;
+import x86::Decode::DecodeM;
+import x86::Decode::Head;
+import x86::Decode::Line;
+import x86::Proofs::Encode::Select;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::Instr;
+
+namespace C::Decode {
+    fn escape(h: Head) → ℕ { [0, 0x0F, 0x0F38, 0x0F3A].getD(h.map, h.map) }
+
+    fn fits(e, b: ℕ, l: Line) → Bool { hit(e * 256, e * 256 + b, l.first, l.count) }
+
+    fn matching(e, b: ℕ, ls: List<Line>) → List<Line> {
+        ls.filter(fits(e, b))
+    }
+
+    fn options(h: Head, ls: List<Line>) → List<Variant × DecodeM(Instr)> {
+        List::flatMap(λ l => List::map(List::filter(l.variants, λ x => beq(x.encoding, h.encoding)),
+            λ v => (v, l.read)), ls)
+    }
+
+    fn candidates(h: Head) → List<Variant × DecodeM(Instr)> {
+        Decoder::candidates(h, Decoder::linesByByte.getD(h.opcode.to_nat(), []))
+    }
+
+    theorem key(h: Head): h.opcodeKey() / 256 = escape(h) {
+        have low: h.opcode.to_nat() < 256 := BitVec::to_nat_lt_pow(h.opcode);
+        div_mod_unique(n := h.opcodeKey(), 256, escape(h), h.opcode.to_nat(), { rw(mul_comm); Refl() }, low).left
+    }
+
+    fn first(b: ℕ, l: Line) → Bool {
+        ble(l.first % 256, b) && blt(b, (l.first % 256) + l.count)
+    }
+
+    fn group(e: ℕ, l: Line) → Bool { beq(l.first / 256, e) }
+
+    theorem selected(ls: List<Line>, b: ℕ, low: b < 256):
+        List::map(List::range(256), λ i => List::filter(ls,
+            λ l => ble(l.first % 256, i) && blt(i, (l.first % 256) + l.count))).getD(b, []) = ls.filter(first(b))
+    {
+        have ix := Select::getD_range(λ i => ls.filter(first(i)), [], 256, 0, b, low);
+        have zero: 0 + b = b := by omega;
+        rw(zero) in ix;
+        ix
+    }
+
+    theorem forms(h: Head, ls: List<Line>):
+        Decoder::candidates(h, ls) = options(h, ls.filter(group(h.opcodeKey() / 256)))
+    {
+        Refl()
+    }
+
+    theorem restrict(e, b: ℕ, ls: List<Line>, low: b < 256): ls.filter(first(b)).filter(group(e)) = matching(e, b, ls) {
+        combine(ls, first(b), group(e), fits(e, b), λ l => accepts(e, b, l.first, l.count, low))
+    }
+
+    theorem one(h: Head): candidates(h) = options(h, matching(escape(h), h.opcode.to_nat(), Decoder::lines)) {
+        have low: h.opcode.to_nat() < 256 := BitVec::to_nat_lt_pow(h.opcode);
+        rw(candidates, forms, key, Decoder::linesByByte, selected(Decoder::lines, _, low), restrict(_, _, _, low));
+        Refl()
+    }
+}
