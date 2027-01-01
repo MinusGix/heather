@@ -1,0 +1,78 @@
+// A client of the actual local symbol. The caller supplies a writable
+// record and its machine address. In particular, source success and the
+// values in the two pointer slots are conclusions.
+export import self::initialize;
+export import examples::c::record::framed;
+import examples::c::tactic::region;
+import std::core::option;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Source::Links::Queue {
+    fn node(t: Object::Target, v: View) → Range { Range::mk(t.first(v), 16) }
+
+    struct Returned(t: Object::Target, src: Text, w: World, a: Records::Args, m: Store::Pointers::Heap,
+        map: Object::Transfer::Layout(w.space), v, u: View) {
+        result: Initialized(Records::Call::model(t), src, a, w, m),
+        call: Records::Call::Returned(t, v, node(t, v), w.space, map, result.out, u),
+        next: u.mem.word(64, 8, t.first(v)) = t.first(v),
+        prev: u.mem.word(64, 8, t.first(v) + bv(8, 64)) = t.first(v),
+    }
+
+    fn Returns(t: Object::Target, src: Text, i: Records::Call::Image) → Sort(1) {
+        (own: Rights) → (v: View) → (w: World) → (a: Records::Args) → (m: Store::Pointers::Heap)
+            → (map: Object::Transfer::Layout(w.space))
+            → Rights::Sound(own)
+                → i.Loaded(own, v)
+                → Called(own, v)
+                → own.Writes(node(t, v))
+                → node(t, v).Apart(v.top())
+                → t.first(v) = map.at(a.base(b"q"))
+                → map.RepresentsPointers(m, v.mem)
+                → Layout(w)
+                → Record(w, a.base(b"q"), true)
+                → Eventually(own, Returned(t, src, w, a, m, map, v), v)
+    }
+
+    theorem observed(
+        { t: Object::Target }, { src: Text }, { w: World }, { a: Records::Args }, { m: Store::Pointers::Heap },
+        { map: Object::Transfer::Layout(w.space) }, { v, u: View },
+        layout: Layout(w),
+        arg: t.first(v) = map.at(a.base(b"q")),
+        source: Initialized(Records::Call::model(t), src, a, w, m),
+        call: Records::Call::Returned(t, v, node(t, v), w.space, map, source.out, u),
+    ): Returned(t, src, w, a, m, map, v, u) {
+        let h := a.base(b"q");
+        have room: Store::Region(w.space, h, 16, true) := { rw(-layout.size); source.ring.head.live };
+        have edge: Edge(source.out, h, h) := source.ring.front;
+        have left := map.read_pointer(source.out, u.mem, Store::offset(h, 0), Some(h), by c_region(room),
+            call.memory, edge.next);
+        have right := map.read_pointer(source.out, u.mem, Store::offset(h, 8), Some(h), by c_region(room),
+            call.memory, edge.prev);
+        rw(Store::zero_offset) in left;
+        rw(map.index) in right;
+        Returned::mk(source, call, { rw(arg); left }, { rw(arg); right })
+    }
+
+    theorem Initializer::compiled(
+        { t: Object::Target }, { src, file: Text },
+        f: Initializer(Records::Call::model(t), src),
+        h: Records::Call::Verified(t, src, file, b"uv__queue_init"),
+        inputs: (s: Store::Space) → (map: Object::Transfer::Layout(s)) → (a: Records::Args) → (v: View)
+            → t.first(v) = map.at(a.base(b"q")) → Records::Call::Input::Arguments(map, h.interface, a, t, v),
+        bounds: (v: View) → Object::Effect::Confined(node(t, v), v, h.machine.body(v)),
+    ): Returns(t, src, h.image()) {
+        λ own v w a m map sound loaded call grant stack arg rep layout live => {
+            have source := f.run(a, m, layout, live);
+            have end := h.framed(sound, loaded, bounds(v), call, grant, stack, inputs(w.space, map, a, v, arg),
+                rep, source.run);
+            Eventually::weaken(own := own, v := v,
+                P := Records::Call::Returned(t, v, node(t, v), w.space, map, source.out),
+                Q := Returned(t, src, w, a, m, map, v), end,
+                λ _ ok => observed(layout, arg, source, ok))
+        }
+    }
+}

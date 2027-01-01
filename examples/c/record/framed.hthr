@@ -1,0 +1,61 @@
+// At a call site only the loaded bytes and the input conditions should be
+// needed. Hide the compiler's update schedule after the return.
+export import self::bridge;
+export import examples::c::writes::confined;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Call {
+    struct Image {
+        file: Text,
+        start: ℕ,
+        length: ℕ,
+        features: List<Feature>,
+    }
+
+    fn Image::Loaded(i: Image, own: Rights, v: View) → Sort {
+        CPU::Supports(i.features, own) ∧ own.Holds(v.rip, i.file.drop(i.start).take(i.length))
+    }
+
+    struct Returned(t: Object::Target, v: View, r: Range, s: Store::Space,
+        map: Object::Transfer::Layout(s), out: Store::Pointers::Heap, u: View) {
+        ret: HasReturned(v, u),
+        extra: Object::Work::extra(t, u) = Object::Work::extra(t, v),
+        memory: map.RepresentsPointers(out, u.mem),
+        outside: Object::Effect::Unchanged(r, v.mem, u.mem),
+    }
+
+    namespace Verified({ t: Object::Target }, { src, file, name: Text }, h: Verified(t, src, file, name)) {
+        fn image → Image {
+            let p := h.machine.code;
+            Image::mk(file, p.start, p.lines.bytes().len(), p.features)
+        }
+
+        theorem framed(
+            { own: Rights }, { v: View }, { s: Store::Space }, { map: Object::Transfer::Layout(s) }, { a: Args },
+            { m, out: Store::Pointers::Heap }, { r: Range },
+            sound: Rights::Sound(own),
+            loaded: h.image().Loaded(own, v),
+            confined: Object::Effect::Confined(r, v, h.machine.body(v)),
+            call: Called(own, v),
+            grant: own.Writes(r),
+            stack: r.Apart(v.top()),
+            args: Input::Arguments(map, h.interface, a, t, v),
+            rep: map.RepresentsPointers(m, v.mem),
+            success: run(model(t), src, a, [], [], s, m) = Some(out),
+        ): Eventually(own, Returned(t, v, r, s, map, out), v) {
+            have back := h.returns(sound, loaded, confined.access(call, grant, stack), args, rep, success);
+            Eventually::weaken(own := own, v := v,
+                P := Completed(t, v, h.machine.body, s, map, out),
+                Q := Returned(t, v, r, s, map, out), back,
+                λ _ end => Returned::mk(end.returned.ret, end.returned.extra, end.memory, confined.frame(end.returned)))
+        }
+    }
+}
