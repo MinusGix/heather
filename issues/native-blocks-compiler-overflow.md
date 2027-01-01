@@ -47,6 +47,12 @@ case separately when looking for the cause.
 | `the_output_of_a_program_waits_in_a_page` | `marks.hthr` | Compiler overflow |
 | `a_program_runs_with_empty_argv_argc_zero` | `count_args.hthr` | Kernel size limit building `count_proof.hthr` |
 
+Two of three tests in [executables_with_files.rs](../crates/k1-cli/tests/executables_with_files.rs)
+also failed. Building `hgrep.hthr` reported a call from `main` to a function
+without machine code, followed by the same `Overflow`. Building `cat.hthr`
+failed directly at `main`. The third program, `a_program_shows_files_by_their_names`,
+compiled and ran.
+
 ## Done when
 
 `scripts/test -p heather-k1-cli --test blocks` builds and runs all three
@@ -54,4 +60,4 @@ examples and their C callers with the normal kernel limits.
 `scripts/test -p heather-k1-cli --test contracts` also builds the memory
 program with a contract and a note. The `cross_arch` test runs the
 validator on the AArch64 and RISC-V samples. The `elf_corpus` validator
-and all six `executables` programs above compile with their proofs.
+and the eight programs in the two executable tests compile with their proofs.

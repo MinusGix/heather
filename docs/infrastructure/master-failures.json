@@ -40,5 +40,17 @@
     "date": "2027-01-01T07:18:01Z",
     "failed": 6,
     "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/executables.rs. Of 17 tests, five returned Overflow when compiling main and a_program_runs_with_empty_argv_argc_zero hit the kernel size limit on count_proof.hthr (issues/native-blocks-compiler-overflow.md)."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T07:41:25Z",
+    "failed": 2,
+    "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/executables_with_files.rs. Two out of three failed compiling hgrep.hthr and cat.hthr with Overflow (issues/native-blocks-compiler-overflow.md)."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T07:42:05Z",
+    "failed": 1,
+    "summary": "Controlled reproduction on a clean checkout, scripts/test-run-test-binaries.py. Delaying the final /proc snapshot by 1.15 s made test_interrupt_stops_what_is_running fail. All eight ordinary runs passed. Fixed on the file branch in 20e8a5d3f."
   }
 ]
