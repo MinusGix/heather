@@ -538,6 +538,9 @@ impl<'a> Elab<'a, '_> {
             // arguments and goal to fill those holes before checking its body.
             X::Lambda(ps, _) if !self.a.arguments_need(rest.rest, d)? && self.has_open_domain(ps, t, d)? => self.a.fresh(self.ctx, t)?,
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "Refl") => self.a.fresh(self.ctx, t)?,
+            // Bare `ground` needs the goal in full. A call with arguments
+            // can itself tell us what fills a hole (in particular `at =`).
+            X::By(block) if !self.guessing && self.bare_ground(*block) => self.a.fresh(self.ctx, t)?,
             // Not one that a later argument's type mentions: that would be solved
             // for it. The type of the whole call is compared with the goal.
             _ if self.is_open_literal(i, t, d)? && !self.a.arguments_need(rest.rest, d)? => self.a.fresh(self.ctx, t)?,

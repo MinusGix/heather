@@ -313,6 +313,7 @@ impl Ground<'_, '_, '_> {
         let (ctx, locals) = (std::mem::take(self.el.ctx), std::mem::take(&mut self.el.locals));
         let found = self.el.algebra_instance(goal);
         (*self.el.ctx, self.el.locals) = (ctx, locals);
+        self.el.module.settled()?;
         let Ok(found) = found else { return Ok(None) };
         let found = self.el.a.zonk(found)?;
         self.copy(found).map(Some)

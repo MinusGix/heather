@@ -52,6 +52,14 @@ struct Fact { prop: Local, proof: Local }
 #[derive(Clone, Copy)]
 struct Equation { ty: Local, left: Local, right: Local, proof: Local }
 
+/// The first dead end of this search. The variables stay live until
+/// `with_ground` finishes, even after the search leaves this branch.
+struct Stuck {
+    goal: Local,
+    facts: Vec<Local>,
+    equations: Vec<(Local, Local)>,
+}
+
 /// Replace `from` by `to`, and perhaps a proof that the two are equal, with their type.
 struct Swap { from: Local, to: Local, path: Option<(Local, Local)> }
 
@@ -225,7 +233,7 @@ struct Ground<'e, 'a, 'b> {
     /// What the current branch has been split on.
     path: Vec<Local>,
     steps: usize,
-    stuck: Option<String>,
+    stuck: Option<Stuck>,
 }
 
 impl Elab<'_, '_> {
@@ -240,7 +248,7 @@ impl Elab<'_, '_> {
             self.equate(ty, goal)?;
             return Ok(proof)
         }
-        if self.a.unsolved(goal)? != 0 && !self.guessing { return Err(self.report_goal("ground: the goal isn't known in full", goal)) }
+        if self.a.unsolved(goal)? != 0 && !self.guessing { return Err(self.unknown_goal(goal)) }
         let Given { listed, facts, then, .. } = given;
         if self.a.unsolved(goal)? != 0 { self.goal_from(goal, &facts, d)?; }
         if self.a.unsolved(goal)? != 0 {
@@ -251,7 +259,7 @@ impl Elab<'_, '_> {
             for (proof, ty) in found {
                 if self.a.attempt(self.module, ty, goal, false).is_ok() { return Ok(proof) }
             }
-            return Err(self.report_goal("ground: the goal isn't known in full", goal))
+            return Err(self.unknown_goal(goal))
         }
         self.resolve_rules(&outer)?;
         // The branch of a `match` comes as a motive applied to a constructor,
@@ -282,6 +290,13 @@ impl Elab<'_, '_> {
             Some(body) => ground.run_then(goal, &facts, body),
             None => ground.run(goal, &facts),
         })
+    }
+
+    fn unknown_goal(&mut self, goal: Local) -> Box<Error> {
+        let label = "ground: the goal isn't known in full";
+        // A postponed argument can keep its first error. Let the module
+        // driver ask for the full message if the declaration really fails.
+        if self.module.tells_all() { self.report_goal(label, goal) } else { err(label) }
     }
 
     fn with_ground<T>(&mut self, listed: HashSet<u32>, d: usize, run: impl FnOnce(&mut Ground) -> Result<T>) -> Result<T> {
@@ -595,7 +610,10 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
             proof = self.search("in full", state)?;
         }
         let Some(proof) = proof else {
-            return Err(err(format!("ground: {}", self.stuck.take().unwrap_or_else(|| "too many cases".into()))));
+            self.el.module.settled()?;
+            let Some(stuck) = self.stuck.take() else { return Err(err("ground: too many cases")) };
+            if !self.el.module.tells_all() { return Err(err("ground: can't prove the goal")) }
+            return Err(self.describe(stuck)?);
         };
         self.abstracted(proof, &vars)
     }
@@ -1718,15 +1736,31 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     }
 
     fn fail(&mut self, s: &State) -> Result<Option<Local>> {
-        if self.stuck.is_none() {
-            let mut text = format!("can't prove `{}`", self.shown(s.goal)?);
-            for f in s.facts.iter().take(40) { text += &format!("\n  {}", self.shown(f.prop)?); }
-            for e in s.equations.iter().take(40) {
-                text += &format!("\n  {} := {}", self.shown(e.left)?, self.shown(e.right)?);
-            }
-            self.stuck = Some(text);
+        if self.near.is_none() && self.stuck.is_none() {
+            self.stuck = Some(Stuck {
+                goal: s.goal,
+                facts: s.facts.iter().take(40).map(|f| f.prop).collect(),
+                equations: s.equations.iter().take(40).map(|e| (e.left, e.right)).collect(),
+            });
         }
         Ok(None)
+    }
+
+    fn describe(&mut self, mut stuck: Stuck) -> Result<Box<Error>> {
+        let vars = self.context.clone();
+        let goal = self.abstracted(stuck.goal, &vars)?;
+        for p in &mut stuck.facts { *p = self.abstracted(*p, &vars)?; }
+        for (x, y) in &mut stuck.equations {
+            *x = self.abstracted(*x, &vars)?;
+            *y = self.abstracted(*y, &vars)?;
+        }
+        Ok(self.el.format_batch(|el, msg| {
+            let mut shown = |x| el.local_in_message(msg, x, vars.len());
+            let mut text = format!("ground: can't prove `{}`", shown(goal));
+            for p in stuck.facts { text += &format!("\n  {}", shown(p)); }
+            for (x, y) in stuck.equations { text += &format!("\n  {} := {}", shown(x), shown(y)); }
+            err(text)
+        }))
     }
 
     fn shown(&mut self, x: Local) -> Result<String> {

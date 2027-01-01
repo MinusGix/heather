@@ -31,6 +31,19 @@ fn refused(name: &str, goals: &[(&str, &[&str])]) {
 }
 
 #[test]
+fn postponed_proofs_keep_the_final_goal_and_context() {
+    let prelude = "fn twice(n: Nat) → Nat { n + n }
+theorem use_it(n, r: Nat, p: twice(n) = r): r = twice(n) { by ground(p) }";
+    let sources = ["by ground", "by ground()", "by { ground }"].map(|tactic| format!(
+        "{HEAD}{prelude}\ntheorem t(n: Nat, h: n < 3): Unit {{ let e := use_it(n, _, {tactic}); () }}\n"
+    ));
+    for (ok, text) in check("postponed", &sources) {
+        assert!(!ok && text.contains("ground: the goal isn't known in full: twice(n) == ?")
+            && text.contains("h: n < 3"), "{text}");
+    }
+}
+
+#[test]
 fn what_is_left_is_shown() {
     refused("left", &[
         // The case that fails, with what is known in it.
