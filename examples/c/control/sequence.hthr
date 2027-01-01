@@ -1,0 +1,82 @@
+// A prefix may loop, fail, return early or stop mid-call. The
+// suffix only runs at prefix results that fall through normally.
+export import self::cycle;
+export import std::codata::itree::composition;
+import std::core::result;
+
+namespace C::Source::Control::Segment<A, Q, S, F>({ e: Events }, ops: Machine<A, Q, S, F>(e)) {
+    fn resume(t: Stmt<A, Q>, r: ResultOf<S, F>) → ITree<ResultOf<S, F>>(back<A, Q, S, F>.sum(e)) {
+        match r {
+            Err(f) => Ret(Err(f)),
+            Ok(x) => follow(back<A, Q, S, F>.sum(e), x, t.layer(ops)),
+        }
+    }
+
+    fn suffix(t: Stmt<A, Q>, r: ResultOf<S, F>) → Program<ResultOf<S, F>>(e) {
+        Program::close(back<A, Q, S, F>, e, λ p => p.fst.layer(ops)(p.snd), resume(ops, t, r))
+    }
+
+    theorem split(c, t: Stmt<A, Q>, s: S): Program::Refines(e,
+        Stmt::seq(c, t).program(ops, s), Program::bind(e, c.program(ops, s), λ r => suffix(ops, t, r)))
+    {
+        Program::split_close(back<A, Q, S, F>, e, λ p => p.fst.layer(ops)(p.snd), c.layer(ops)(s),
+            λ r => resume(ops, t, r))
+    }
+
+    theorem join(c, t: Stmt<A, Q>, s: S): Program::Refines(e,
+        Program::bind(e, c.program(ops, s), λ r => suffix(ops, t, r)), Stmt::seq(c, t).program(ops, s))
+    {
+        Program::join_close(back<A, Q, S, F>, e, λ p => p.fst.layer(ops)(p.snd), c.layer(ops)(s),
+            λ r => resume(ops, t, r))
+    }
+
+    theorem chain(
+        c, t: Stmt<A, Q>, s, v: S, first, rest: Trace<ResultOf<S, F>>(e),
+        h: Program::Produces(e, c.program(ops, s), first),
+        done: Trace::ReturnsWith(e, first, Ok(Exit::normal(v))),
+        k: Program::Produces(e, t.program(ops, v), rest),
+    ): Program::Produces(e, Stmt::seq(c, t).program(ops, s), Trace::seq(e, first, λ _ => rest)) {
+        join(ops, c, t, s, Trace::seq(e, first, λ _ => rest),
+            Program::bind_at(e, c.program(ops, s), λ r => suffix(ops, t, r), first, Ok(Exit::normal(v)), rest, h, done, k))
+    }
+
+    theorem prefix(
+        c, t: Stmt<A, Q>, s: S, first: Trace<ResultOf<S, F>>(e),
+        h: Program::Produces(e, c.program(ops, s), first),
+    ): Program::Produces(e, Stmt::seq(c, t).program(ops, s), Trace::seq(e, first, λ _ => TEnd)) {
+        join(ops, c, t, s, Trace::seq(e, first, λ _ => TEnd),
+            Program::bind_prefix(e, c.program(ops, s), λ r => suffix(ops, t, r), first, h))
+    }
+
+    // No obligation for the second statement after a nonlocal
+    // transfer of control or a fault. The first statement may
+    // change as well, provided its traces refine the old ones.
+    theorem next(t, u: Stmt<A, Q>, r: ResultOf<S, F>):
+        ((v: S) → r = Ok(Exit::normal(v)) → Program::Refines(e, t.program(ops, v), u.program(ops, v)))
+            → Program::Refines(e, suffix(ops, t, r), suffix(ops, u, r))
+    {
+        match r {
+            Err(f) => λ _ => Program::refines_refl(e, suffix(ops, t, Err(f))),
+            Ok(x) => match x {
+                normal(v) => λ h => h(v, Refl()),
+                continuing(v) => λ _ => Program::refines_refl(e, suffix(ops, t, Ok(Exit::continuing(v)))),
+                breaking(v) => λ _ => Program::refines_refl(e, suffix(ops, t, Ok(Exit::breaking(v)))),
+                returned(v) => λ _ => Program::refines_refl(e, suffix(ops, t, Ok(Exit::returned(v)))),
+            },
+        }
+    }
+
+    theorem replace(
+        c, d, t, u: Stmt<A, Q>, s: S,
+        before: Program::Refines(e, c.program(ops, s), d.program(ops, s)),
+        after: (tr: Trace<ResultOf<S, F>>(e)) → (v: S) → Program::Produces(e, c.program(ops, s), tr)
+            → Trace::ReturnsWith(e, tr, Ok(Exit::normal(v)))
+            → Program::Refines(e, t.program(ops, v), u.program(ops, v)),
+    ): Program::Refines(e, Stmt::seq(c, t).program(ops, s), Stmt::seq(d, u).program(ops, s)) {
+        have both := Program::refines_bind_at(e, c.program(ops, s), d.program(ops, s),
+            λ r => suffix(ops, t, r), λ r => suffix(ops, u, r), before,
+            λ tr r h ret => next(ops, t, u, r,
+                λ v eq => after(tr, v, h, tree_subst(eq, λ a _ => Trace::ReturnsWith(e, tr, a), ret))));
+        λ tr h => join(ops, d, u, s, tr, both(tr, split(ops, c, t, s, tr, h)))
+    }
+}

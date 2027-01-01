@@ -340,6 +340,8 @@ At 55 million per declaration, `tokens.whole` on the bytes and
 both reached the limit independently. Computing the depth from the
 list and checking `spin.scoped(false)` finished. This uses the two
 expression parsers in `Test::block` unchanged.
+On its own `spin_source` still reached the reference limit at 2.6
+billion (327 entries, 160 s). Arena replay took 22 ms.
 
 ## Done when
 

@@ -702,6 +702,41 @@ namespace C::Source::Control::Test {
 """
 
 
+THEN = """import examples::c::control::tests;
+import examples::c::control::forever;
+import examples::c::control::again;
+import examples::c::tactic::then;
+import std::core::bool;
+import std::core::result;
+
+namespace C::Source::Control::Test {
+    theorem restarted(x, y, z: ℕ):
+        Program::Produces(calls, Stmt::seq(wait, wait).program(machine, x),
+            TAns((true, x), (false, y), TAns((true, x), (false, z), TRet(Ok(Exit::normal(z))))))
+    {
+        by c_then(all_waits(x, [], y), Refl(), all_waits(x, [], z))
+    }
+
+    theorem returned(x, y, z, u, v, w: ℕ):
+        Program::Produces(calls, Stmt::seq(nested, wait).program(machine, x),
+            TAns((true, x), (true, y), TAns((false, y + 1), (true, z),
+            TAns((true, z), (false, u), TAns((false, u + 1), (false, v),
+            TAns((true, v), (false, w), TRet(Ok(Exit::normal(w)))))))))
+    {
+        by c_then(two_passes(x, y, z, u, v), Refl(), all_waits(v, [], w))
+    }
+
+    theorem recovered(x, y, z, u, v: ℕ):
+        Program::Produces(calls, Stmt::seq(double, wait).program(machine, x),
+            TAns((true, x), (true, y), TAns((false, y), (false, z),
+            TAns((true, z), (false, u), TAns((true, u), (false, v), TRet(Ok(Exit::normal(v))))))))
+    {
+        by c_then(failed(x, y, z, u), Refl(), all_waits(u, [], v))
+    }
+}
+"""
+
+
 LINK_FRAMES = """import examples::c::post::words;
 import examples::c::tactic::link_frames;
 import std::data::list::list;
@@ -777,7 +812,7 @@ def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("import examples::c::queue::insert;\n"
                       "import examples::c::post::loads;\n"
-                      "import examples::c::control::forever;\n"
+                      "import examples::c::control::sequels;\n"
                       + "".join(f"import examples::c::writes::{name};\n"
                               for name in ("client", "tests", "sequence", "touch", "projection"))
                       + "".join(f"import examples::c::tactic::{name};\n"
@@ -854,6 +889,10 @@ def exercise(tmp):
     errors = refuses(tmp / "bad_loops.hthr", ITERATE, iterate, marker="there is no instance")
     if not all("there is no instance" in message for message in errors):
         raise ValueError(errors)
+    then = re.findall(r"theorem (\w+)\(", THEN)
+    errors = refuses(tmp / "bad_then.hthr", THEN, then, marker="c_then")
+    if not all("proves an equality only when" in message for message in errors):
+        raise ValueError(errors)
     schedule = re.findall(r"theorem (\w+):", LINK_FRAMES)
     errors = refuses(tmp / "bad_frames.hthr", LINK_FRAMES, schedule, marker="required link stores")
     for msg, hint in zip(errors, ("required link stores", "required link stores", "outside the proven"), strict=True):
@@ -867,7 +906,7 @@ def exercise(tmp):
     for msg, hint in zip(errors, hints, strict=True):
         if hint not in msg:
             raise ValueError(msg)
-    count = sum(map(len, (entries, schedule, interact, iterate, keep, outputs, activation, projection, across, assignments, traces, spans,
+    count = sum(map(len, (entries, schedule, interact, iterate, then, keep, outputs, activation, projection, across, assignments, traces, spans,
                           restored, updates, names, more, answers, fields)))
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 

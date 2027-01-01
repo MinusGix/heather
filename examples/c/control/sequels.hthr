@@ -1,0 +1,40 @@
+// Join two independent reply histories without unrolling either
+// loop at the point of use.
+import self::forever;
+import self::again;
+import self::tests;
+import examples::c::tactic::then;
+import examples::c::tactic::iterate;
+import std::core::result;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Control::Test {
+    theorem completed(x: ℕ, ys: List<ℕ>, end: ℕ):
+        Trace::ReturnsWith(calls, replies(x, ys, end), Ok(Exit::normal(end)))
+    {
+        match ys generalizing (x) {
+            [] => Refl(),
+            [y, .._] with (ih) => ih(y + 1),
+        }
+    }
+
+    theorem twice_source: block(b"{while(first()) commit(); while(first()) commit();}") = Some(Stmt::seq(wait, wait)) {
+        Refl()
+    }
+
+    theorem twice(x, y, z: ℕ, a, b: List<ℕ>):
+        Program::Produces(calls, Stmt::seq(wait, wait).program(machine, x),
+            Trace::seq(calls, replies(x, a, y), λ _ => replies(y, b, z)))
+    {
+        by c_then(all_waits(x, a, y), completed(x, a, y), all_waits(y, b, z))
+    }
+
+    theorem joined(x, y, z: ℕ):
+        Program::Produces(calls, Stmt::seq(wait, wait).program(machine, x),
+            TAns((true, x), (false, y), TAns((true, y), (false, z), TRet(Ok(Exit::normal(z))))))
+    {
+        by c_then(all_waits(x, [], y), Refl(), all_waits(y, [], z))
+    }
+}

@@ -1,0 +1,14 @@
+// Chain execution proofs. The second starts from the state the
+// first trace actually returns, even when the prefix is a loop.
+export import examples::c::control::sequence;
+import std::core::result;
+
+theorem c_then<A, Q, S, F>(
+    { e: Events }, { ops: C::Source::Control::Machine<A, Q, S, F>(e) }, { c, t: C::Source::Control::Stmt<A, Q> },
+    { s, v: S }, { first, rest: Trace<C::Source::Control::ResultOf<S, F>>(e) },
+    h: Program::Produces(e, c.program(ops, s), first),
+    done: Trace::ReturnsWith(e, first, Ok(C::Source::Control::Exit::normal(v))),
+    k: Program::Produces(e, t.program(ops, v), rest),
+): Program::Produces(e, C::Source::Control::Stmt::seq(c, t).program(ops, s), Trace::seq(e, first, λ _ => rest)) {
+    C::Source::Control::Segment::chain(ops, c, t, s, v, first, rest, h, done, k)
+}

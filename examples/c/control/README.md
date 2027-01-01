@@ -116,3 +116,35 @@ the reader proofs and time spent preparing the slice. Adding the five
 positive source readings gave 471 entries. The arena kernel replayed
 all of them in 62 ms. The reference kernel [reached the fuel limit](../../../issues/small-kernel-c-loops.md#separate-reading-a-loop-from-running-it)
 on exactly those five with a budget of 350 million per declaration.
+
+## Join two proofs
+
+Take the same waiting loop twice. Let `a` and `b` be arbitrary
+lists of state changes on successful tests. The final failed test of
+the first loop writes `y`. The first test of the second must read `y`.
+
+```heather
+theorem twice(x, y, z: ℕ, a, b: List<ℕ>):
+    Program::Produces(calls, Stmt::seq(wait, wait).program(machine, x),
+        Trace::seq(calls, replies(x, a, y), λ _ => replies(y, b, z)))
+{
+    by c_then(all_waits(x, a, y), completed(x, a, y), all_waits(y, b, z))
+}
+```
+
+[`c_then`](../tactic/then.hthr) uses the two execution proofs
+and a proof of **normal fallthrough** between them. For a concrete
+history the middle argument can often be `Refl()`. An early return,
+error or pending call cannot justify entering the next block.
+[These examples](sequels.hthr) need no shared iteration bound.
+
+[`Segment::replace`](sequence.hthr) compares whole programs. It
+asks for a refinement proof for the suffix only at normal exits
+reachable from the new prefix. The [library proof](../../../lib/std/codata/itree/composition.hthr)
+shows that splitting a recursive computation and joining it again
+preserve exactly its finite observations. Splitting gives each part
+the original depth. Joining may take the sum of both depths.
+
+Both joins, the prefix and replacement rules and their dependencies
+replayed in 27 ms in the arena kernel and 171 ms in the reference
+kernel here (264 entries, excluding source reading).
