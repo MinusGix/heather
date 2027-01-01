@@ -5433,6 +5433,22 @@ impl Checker<'_> {
                     rec_fields.push((fi as u16, *member, has_tele));
                 }
             }
+            // Two hypotheses for the same child can turn a shared term
+            // into a tree of calls. Even sharing the hypotheses would
+            // still repeat the applications when they return functions.
+            // Below a binder let NbE keep the original sharing instead.
+            if rec_fields.len() > 1 && indices == 0 && !self.vm.ctx.is_empty() {
+                let mut last = None;
+                for &(fi, member, has_tele) in &rec_fields {
+                    if has_tele || first + u32::from(member) != id { continue; }
+                    let child = VmVal(self.vm.vm_rt.heap[values_off + p + usize::from(fi)]);
+                    if last == Some(child) && matches!(child.tag(), TAG_THUNK | TAG_CTOR) {
+                        self.vm.vm_rt.scratch_rec_fields = rec_fields;
+                        return Err(VmErr::Bail);
+                    }
+                    last = Some(child);
+                }
+            }
             let pref = usize::from(prefix);
             // Forcing a recursive hypothesis uses exactly the prefix and
             // universe levels of its parent. Siblings and descendants can

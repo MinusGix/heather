@@ -913,6 +913,53 @@ fn a_match_on_a_tree_keeps_the_right_binders() {
     assert_eq!(db.doubts.unwrap().unfinished, 0);
 }
 
+#[test]
+fn a_shared_branch_can_return_a_function() {
+    // As for the coefficients of a word sum, each subtree returns a
+    // function of a position. The two positions can differ.
+    let child = FieldDecl::Rec { member: 0, tele: vec![], indices: vec![] };
+    let tree = block(false, vec![], vec![
+        (vec![FieldDecl::Plain(nat())], vec![]),
+        (vec![child.clone(), child], vec![]),
+    ]);
+    let leaf = |n| con(1).app(lit(n));
+    let both = |x, y| con(2).apps([x, y]);
+    let copies = |height| (0..height).fold(leaf(1), |t, _| both(t.clone(), t));
+    let fun = pi(nat(), nat());
+    let fold = |at| {
+        let base = lam(nat(), lam(nat(), add_expr(v(1), v(0))));
+        let add = add_expr(v(2).app(v(0)), v(1).app(at));
+        let step = lam(con(0), lam(con(0), lam(fun.clone(), lam(fun.clone(), lam(nat(), add)))));
+        let read = Const(3, vec![L::zero()]).expr().apps([lam(con(0), fun.clone()), base, step, v(0), lit(0)]);
+        def(pi(nat(), pi(con(0), nat())), lam(nat(), lam(con(0), read)))
+    };
+    let claim = |i, t, n| theorem(
+        pi(nat(), id_eq(nat(), con(i).apps([v(0), t]), lit(n))),
+        lam(nat(), refl(nat(), lit(n))),
+    );
+    let decls = [
+        tree, fold(v(0)), fold(succ(v(0))),
+        claim(4, copies(4), 16),
+        claim(4, both(leaf(3), leaf(7)), 10),
+        claim(5, both(leaf(3), leaf(3)), 7),
+    ];
+    let mut db = check_parity_with_doubts(&decls, true);
+    let mut small = Env::default();
+    for d in &decls[..3] { small.add(d, GAS).unwrap(); }
+    for bad in [
+        claim(4, both(leaf(3), leaf(7)), 6),
+        claim(5, both(leaf(3), leaf(3)), 6),
+    ] {
+        assert_eq!(small.add(&bad, GAS).err(), Some(k1::Error::Mismatch));
+        assert_eq!(insert(&mut db, &bad, GAS).err(), Some(k1::Error::Mismatch));
+    }
+    let before = db.steps;
+    insert(&mut db, &claim(4, copies(12), 4096), GAS).unwrap();
+    let spent = db.steps - before;
+    assert!(spent < 3000, "shared tree took {spent} steps");
+    assert_eq!(db.doubts.unwrap().unfinished, 0);
+}
+
 /// Under two binders the same syntax can capture different variables. A
 /// constructor stores the open call lazily and returns it to NbE untouched.
 #[test]
