@@ -1,0 +1,85 @@
+// Use the same proof for any advertised feature list that supplies the
+// extensions required by these three encodings.
+export import self::block;
+export import self::dup;
+export import self::movq;
+export import self::movups;
+import std::core::option;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Config::Feature;
+import x86::Decode::DecodeM;
+import x86::Decode::Head::{ Head, Head::modOf, Head::rmOf };
+import x86::State::Regs;
+import x86::Syntax::Instr;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Thread::Fetch;
+import x86::Thread::Placed;
+
+namespace C::Decode {
+    inst fn duplicate(
+        { fs: List<Feature> },
+        { m: Byte },
+        inst yes: Matches(fs.contains(Feature::sse2), true),
+        inst reg: Matches(direct(m), true),
+    ) → Supported(fs, AsmLine::mk([bv(0x66, 8), bv(0x0F, 8), bv(0x6C, 8), m], Duplicate::instr(m))) {
+        Supported::mk(Duplicate::right(fs, m, yes.same, reg.same))
+    }
+
+    inst fn from_int(
+        { fs: List<Feature> },
+        { m: Byte },
+        inst yes: Matches(fs.contains(Feature::sse2), true),
+        inst reg: Matches(direct(m), true),
+        inst bound: Matches(blt(Head::rmOf(m) + Movq::h.b, 16), true),
+    ) → Supported(fs, AsmLine::mk([bv(0x66, 8), bv(0x48, 8), bv(0x0F, 8), bv(0x6E, 8), m], Movq::instr(m))) {
+        Supported::mk(Movq::right(fs, m, yes.same, reg.same, bound.same))
+    }
+
+    namespace Movups {
+        class Displacement(m: Byte, bs: List<Byte>) {
+            disp: Bits(64),
+            size: bytes(m, bs).length() <= Head::maxLength,
+            proof: offset(m, bs, disp),
+        }
+
+        inst fn bare({ m: Byte }, inst mode: Matches(m.field(6, 2), 0)) → Displacement(m, []) {
+            Displacement::mk(bv(0, 64), by decide, λ d => no_disp(state(d, m), m, [], Refl(), mode.same))
+        }
+
+        inst fn short({ m, b: Byte }, inst mode: Matches(m.field(6, 2), 1)) → Displacement(m, [b]) {
+            let disp := Bits::sext(64, b);
+            Displacement::mk(disp, by decide, λ d =>
+                short_disp(state(d, m), m, b, [], disp, Refl(), mode.same, BitVec::mul_one(disp)))
+        }
+
+        inst fn store(
+            { fs: List<Feature> },
+            { m: Byte },
+            { bs: List<Byte> },
+            { i: Instr },
+            inst yes: Matches(fs.contains(Feature::sse), true),
+            inst mem: Matches(direct(m), false),
+            inst data: Matches(DecodeM::usualSeg(Some(base(m))), Seg::ds),
+            inst simple: Matches(beq(Head::rmOf(m), 4), false),
+            inst present: Matches(beq(Head::modOf(m), 0) && beq(m.field(0, 3), 5), false),
+            inst a: Displacement(m, bs),
+            inst eq: Matches(instr(m, a.disp), i),
+        ) → Supported(fs, AsmLine::mk([bv(0x0F, 8), bv(0x11, 8), m, ..bs], i)) {
+            have proof := right(fs, m, bs, a.disp, yes.same, mem.same, data.same, simple.same, present.same,
+                a.size, a.proof);
+            rw(eq.same) in proof;
+            Supported::mk(proof)
+        }
+    }
+}
+
+theorem c_decode_with(
+    { fs: List<Feature> }, { l: AsmLine },
+    inst p: C::Decode::Supported(fs, l),
+): AsmLine::RightWith(fs, l) {
+    p.proof
+}

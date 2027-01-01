@@ -1553,6 +1553,7 @@ def exercise(tmp):
                       "import examples::c::tactic::reorder_tests;\n"
                       "import examples::c::tactic::emit_tests;\n"
                       "import examples::c::decode::demo;\n"
+                      "import examples::c::decode::sse_tests;\n"
                       "import examples::c::tactic::issue_tests;\n"
                       "import examples::c::tactic::fuse_tests;\n"
                       "import examples::c::tactic::store_tests;\n"

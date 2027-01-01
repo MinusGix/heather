@@ -1,0 +1,129 @@
+// Legacy MOVUPS to memory. The register form reads the ModRM byte
+// first. The memory form must reuse it and read the displacement once.
+export import self::variants;
+export import self::vector;
+import std::core::option;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Decode::DecodeM;
+import x86::Decode::Decoder;
+import x86::Decode::Encodable;
+import x86::Decode::Field::{ Field::form, Field::mergeMask, Field::vecReg };
+import x86::Decode::Head::{ Head, Dialect, Head::empty, Head::modOf, Head::regOf, Head::rmOf, MandatoryPrefix };
+import x86::Decode::Line;
+import x86::Proofs::Encode::Address;
+import x86::State::Regs;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Thread::Features;
+import x86::Thread::Fetch;
+import x86::Thread::Placed;
+
+namespace C::Decode::Movups {
+    fn h → Head { Head::empty with { opcode = bv(0x11, 8), map = 1 } }
+
+    fn reader → DecodeM(Instr) {
+        DecodeM::pure(Instr::simdMove(SimdMove::movStore(Alignment::unaligned, Lane::single,
+            (<- Field::form(Field::mergeMask)), (<- DecodeM::mem), (<- Field::vecReg))))
+    }
+
+    fn choices → Choices { escaped(h, 0x11) }
+
+    fn suffix → List<When> { checks(MandatoryPrefix::np, Feature::sse) }
+
+    fn variant → Variant { legacy([When::memory, ..suffix]) }
+
+    theorem first: guards(choices) = Some([When::register, ..suffix]) { Refl() }
+
+    theorem second: choices.tail().head_opt() = Some((variant, reader)) { Refl() }
+
+    fn state(d: Dialect, m: Byte) → DecodeState { loaded(plain(d, h), m) }
+
+    theorem front(d: Dialect, m: Byte, bs: List<Byte>, mem: direct(m) = false):
+        Address::run(Decoder::firstFit(choices), plain(d, h), [m, ..bs]) =
+        Address::run(Decoder::firstFit(choices.tail()), state(d, m), bs)
+    {
+        let s := plain(d, h);
+        let t := state(d, m);
+        have test: Address::run(DecodeM::isRegister, s, [m, ..bs]) = Some(((false, t), bs)) := {
+            rw(initial(s, m, bs, Refl()), mem);
+            Refl()
+        };
+        have no := rejects_guard(When::register, suffix, s, t, [m, ..bs], bs, test);
+        skip(choices, [When::register, ..suffix], s, t, [m, ..bs], bs, first, no)
+    }
+
+    theorem found(d: Dialect, m: Byte, bs: List<Byte>, mem: direct(m) = false, has: d.cpu.has(Feature::sse)):
+        Address::run(Decoder::allHold(variant.conditions), state(d, m), bs) = Some(((true, state(d, m)), bs))
+    {
+        let t := state(d, m);
+        have test: Address::run(When::memory.holds(), t, bs) = Some(((true, t), bs)) := {
+            rw(When::holds, step(cached(t, m, bs, Refl())), mem);
+            Refl()
+        };
+        have rest: Address::run(Decoder::allHold(suffix), t, bs) = Some(((true, t), bs)) :=
+            feature(t, bs, Feature::sse, has);
+        accepts_guard(When::memory, suffix, t, t, bs, bs, test).trans(rest)
+    }
+
+    fn base(m: Byte) → Gpr { Gpr::ofNumber(Head::rmOf(m) + h.b) }
+
+    fn src(m: Byte) → VReg { Bits::ofNat(5, (Head::regOf(m) + h.r) % 32) }
+
+    fn instr(m: Byte, disp: Bits(64)) → Instr {
+        Instr::simdMove(SimdMove::movStore(Alignment::unaligned, Lane::single, VecForm::legacy,
+            addr(base(m), disp), src(m)))
+    }
+
+    theorem read(
+        d: Dialect, m: Byte, bs: List<Byte>, disp: Bits(64),
+        address: Address::run(DecodeM::mem, state(d, m), bs) =
+            Some(((addr(base(m), disp), end_mem(plain(d, h), m, disp)), [])),
+    ): Address::run(reader, state(d, m), bs) = Some(((instr(m, disp), end_mem(plain(d, h), m, disp)), [])) {
+        let s := state(d, m);
+        let t := end_mem(plain(d, h), m, disp);
+        have form: Address::run(Field::form(Field::mergeMask), s, bs) = Some(((VecForm::legacy, s), bs)) := Refl();
+        have r := vector_reg(t, t, m, [], [], src(m), Address::run_modrm(t, [], m, Refl()), Refl(), Refl());
+        rw(reader, step(form), step(address), step(r));
+        Refl()
+    }
+
+    fn bytes(m: Byte, bs: List<Byte>) → List<Byte> { [bv(0x0f, 8), bv(0x11, 8), m, ..bs] }
+
+    fn offset(m: Byte, bs: List<Byte>, disp: Bits(64)) → Sort {
+        (d: Dialect) → Address::run(DecodeM::displacement(false, 32), state(d, m), bs) =
+            Some(((disp, state(d, m)), []))
+    }
+
+    theorem right(
+        fs: List<Feature>, m: Byte, bs: List<Byte>, disp: Bits(64),
+        yes: fs.contains(Feature::sse), mem: direct(m) = false, data: DecodeM::usualSeg(Some(base(m))) = Seg::ds,
+        simple: beq(Head::rmOf(m), 4) = false, present: (beq(Head::modOf(m), 0) && beq(m.field(0, 3), 5)) = false,
+        size: bytes(m, bs).length() <= Head::maxLength,
+        delta: offset(m, bs, disp),
+    ): AsmLine::RightWith(fs, AsmLine::mk(bytes(m, bs), instr(m, disp))) {
+        AsmLine::RightWith::mk(by decide, λ cpu apx all => {
+            let d := platform(cpu, apx);
+            let s := plain(d, h);
+            let u := state(d, m);
+            let t := end_mem(s, m, disp);
+            let i := instr(m, disp);
+            have address := by_base(s, m, bs, [], base(m), disp, mem, Refl(), data, Refl(), Refl(), Refl(),
+                simple, Refl(), present, delta(d));
+            have ok := found(d, m, bs, mem, all(Feature::sse, yes));
+            have next :=
+                pick(choices.tail(), variant, reader, u, u, t, bs, bs, i, second, ok, read(d, m, bs, disp, address), Refl());
+            have done := front(d, m, bs, mem).trans(next);
+            have rest := second_map(s, t, 0x11, [m, ..bs], i, Refl(), Refl(), done, Refl(), Refl(), Refl(), Refl());
+            accepted(d, bytes(m, bs), i, h, [m, ..bs], size, Refl(),
+                after(d, h, [m, ..bs], i, Refl(), ⟨Refl(), Refl()⟩, rest))
+        })
+    }
+}

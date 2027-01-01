@@ -117,3 +117,41 @@ the map number times 256. Keep duplicates. The map's `_right` theorem
 checks the result by reflexivity and fails on a stale offset or length.
 The complete index proof took 0.90 seconds in one reference replay.
 It is shared by all uses of `Index::routes_eq` in a proof file.
+
+## Check a function with a vector store
+
+Import `examples::c::decode::sse` for `by c_decode_with` on a single
+`AsmLine::RightWith` or `by c_decode_block` on `Code::RightWith`.
+This [example](sse_tests.hthr) needs just one proof for four lines.
+
+```hthr
+theorem linux: Code::RightWith(features, code) { by c_decode_block }
+```
+
+Here is GCC's complete 13-byte System V function. The Windows version
+changes the last byte of the first instruction to `c1` and of the third
+to `01`, selecting `rcx` for both uses of `rdi`.
+
+| Bytes | What the decoder must establish | CPU hypothesis |
+| --- | --- | --- |
+| `66 48 0f 6e c7` | [MOVQ](movq.hthr) reads a 64-bit integer into XMM0 after ruling out the MMX and 32-bit alternatives | SSE2 |
+| `66 0f 6c c0` | [PUNPCKLQDQ](dup.hthr) uses the low 64-bit lanes of XMM0 and XMM0 | SSE2 |
+| `0f 11 07` | [MOVUPS](movups.hthr) uses the unaligned store form at the address in RDI | SSE |
+| `c3` | [RET](ret.hthr) uses the 64-bit return address | None |
+
+The [selection proof](variants.hthr) checks the guards of rejected
+forms in order. For `0f 11` the register form consumes `07` before
+failing. The memory form must therefore take its address from the
+cached ModRM byte. Reading a fresh byte there would fail even on this
+three-byte instruction. The [tactic](sse.hthr) checks the supplied
+feature list and the [tests](../decoder_checks.py) include removing
+each feature, changing a lane or register, using the wrong addressing
+mode and moving a store.
+
+The reference kernel checked the block and four other examples
+together in 2.11 seconds in one run. These 3,623 reachable entries
+include the index proof. [The record importer](../record_object.py)
+uses this method on covered functions and keeps the existing direct
+decoder proof for other instruction forms. Both produce the same
+`Code::RightWith` statement. See the [ten-object comparison](../record/README.md#what-the-caller-gets)
+for the separate proof that each sequence implements the source update.
