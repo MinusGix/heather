@@ -34,6 +34,26 @@ import std::data::list::words;
 import std::num;
 import std::word;
 
+// In either model, closing two fresh tickets in opening order restores
+// the original set. Commute the removals, then undo the two insertions.
+priv theorem release_pair(
+    before, first, both: Tickets, a, b: ℕ,
+    valid: before.Valid(), one_valid: first.Valid(),
+    fresh_a: before.has(a) = false,
+    fresh_b: first.has(b) = false,
+    took_a: first = Tickets::one(a).join(before),
+    took_b: both = Tickets::one(b).join(first),
+): both.remove(a).remove(b) ≈ before {
+    have back: both.remove(b) ≈ first := { rw(took_b); Tickets::remove_mint(first, b, one_valid, fresh_b) };
+    have earlier: both.remove(b).remove(a) ≈ first.remove(a) :=
+        ⟨back.left, λ n => {
+            rw(Tickets::remove_has(both.remove(b), a, n), Tickets::remove_has(first, a, n), back.right(n));
+            Refl()
+        }⟩;
+    have start: first.remove(a) ≈ before := { rw(took_a); Tickets::remove_mint(before, a, valid, fresh_a) };
+    Tickets::same_trans(_, _, _, Tickets::remove_comm(both, a, b), Tickets::same_trans(_, _, _, earlier, start))
+}
+
 // ## Pattern A: `MultiDisk` + inspectable `FileHandle`
 
 // Tier-2 inspectable handle: carries the raw OS file descriptor (`fd`) alongside its unique
@@ -211,7 +231,7 @@ namespace MultiDisk {
         Tickets::remove_split(d.open_tickets, h.ticket, wf.left, live)
     }
 
-    // Opening `a`, then `b`, then closing `a` BEFORE `b` (non-LIFO) restores `open_tickets` modulo `≈`!
+    // Closing two files in opening order restores the original set of tickets.
     theorem non_lifo_close_conserves(
         d0: MultiDisk,
         wf0: WellFormed(d0),
@@ -223,22 +243,8 @@ namespace MultiDisk {
         rw(h1) in s1;
         have s2 := open_spec(d1, b"", s1.left);
         rw(h2) in s2;
-        have step1: d2.open_tickets.remove(a.ticket).remove(b.ticket) ≈ d2.open_tickets.remove(b.ticket).remove(a.ticket) :=
-            Tickets::remove_comm(d2.open_tickets, a.ticket, b.ticket);
-        have step2: d2.open_tickets.remove(b.ticket) ≈ d1.open_tickets := {
-            rw(s2.right.right.right.left);
-            Tickets::remove_mint(d1.open_tickets, b.ticket, s1.left.left, s2.right.left)
-        };
-        have step2_rem: d2.open_tickets.remove(b.ticket).remove(a.ticket) ≈ d1.open_tickets.remove(a.ticket) :=
-            ⟨step2.left, λ n => {
-                rw(Tickets::remove_has(d2.open_tickets.remove(b.ticket), a.ticket, n), Tickets::remove_has(d1.open_tickets, a.ticket, n), step2.right(n));
-                Refl()
-            }⟩;
-        have step3: d1.open_tickets.remove(a.ticket) ≈ d0.open_tickets := {
-            rw(s1.right.right.right.left);
-            Tickets::remove_mint(d0.open_tickets, a.ticket, wf0.left, s1.right.left)
-        };
-        Tickets::same_trans(_, _, _, step1, Tickets::same_trans(_, _, _, step2_rem, step3))
+        release_pair(d0.open_tickets, d1.open_tickets, d2.open_tickets, a.ticket, b.ticket,
+            wf0.left, s1.left.left, s1.right.left, s2.right.left, s1.right.right.right.left, s2.right.right.right.left)
     }
 
     // ### Concrete multi-file program: open 2 files simultaneously, interleave reads, close non-LIFO
@@ -283,21 +289,8 @@ namespace MultiDisk {
                         let d4 := read_chunk(d3, h2).snd;
                         have eq_d4: d4.open_tickets = d2.open_tickets := rc2.right.trans(rc1.right);
                         rw(close, eq_d4);
-                        have comm := Tickets::remove_comm(d2.open_tickets, h1.ticket, h2.ticket);
-                        have rem_b: d2.open_tickets.remove(h2.ticket) ≈ d1.open_tickets := {
-                            rw(s2.right.right.right.left);
-                            Tickets::remove_mint(d1.open_tickets, h2.ticket, s1.left.left, s2.right.left)
-                        };
-                        have rem_ba: d2.open_tickets.remove(h2.ticket).remove(h1.ticket) ≈ d1.open_tickets.remove(h1.ticket) :=
-                            ⟨rem_b.left, λ n => {
-                                rw(Tickets::remove_has(d2.open_tickets.remove(h2.ticket), h1.ticket, n), Tickets::remove_has(d1.open_tickets, h1.ticket, n), rem_b.right(n));
-                                Refl()
-                            }⟩;
-                        have rem_a: d1.open_tickets.remove(h1.ticket) ≈ d0.open_tickets := {
-                            rw(s1.right.right.right.left);
-                            Tickets::remove_mint(d0.open_tickets, h1.ticket, wf0.left, s1.right.left)
-                        };
-                        Tickets::same_trans(_, _, _, comm, Tickets::same_trans(_, _, _, rem_ba, rem_a))
+                        release_pair(d0.open_tickets, d1.open_tickets, d2.open_tickets, h1.ticket, h2.ticket,
+                            wf0.left, s1.left.left, s1.right.left, s2.right.left, s1.right.right.right.left, s2.right.right.right.left)
                     },
                 }
             },
@@ -507,7 +500,25 @@ namespace SplitDisk {
         ⟨Tickets::remove_valid(d.open_tickets, f.inner.raw.ticket, wf.left), Tickets::below_remove(d.open_tickets, d.next_ticket, f.inner.raw.ticket, wf.right)⟩
     }
 
-    // ### Real caller: open TWO `SplitFile`s simultaneously and pipe BOTH through `std::world::copy::copy`!
+    // ### Copy two files while both are open
+
+    // Both handles must be returned, even if the first copy failed.
+    // Close the first file before the second to exercise non-LIFO use.
+    priv fn finish_copies<W: Write>(
+        disk: &mut SplitDisk,
+        mut f1: Input<File<SplitFile>>,
+        mut f2: Input<File<SplitFile>>,
+        out: &mut W,
+    ) → Result<Unit, CopyError> {
+        let first := copy(&mut f1, &mut out);
+        let result: Result<Unit, CopyError> := match first {
+            Err(why) => Err(why),
+            Ok(_) => copy(&mut f2, &mut out),
+        };
+        disk.merge_close(f1);
+        disk.merge_close(f2);
+        result
+    }
 
     fn copy_two_open_files<W: Write>(
         disk: &mut SplitDisk,
@@ -515,90 +526,41 @@ namespace SplitDisk {
         page1, page2: Text,
         out: &mut W,
     ) → Result<Unit, CopyError> {
-        let mut f1 := disk.split_open(name1, page1).map_err(CopyError::reading)?;
+        let f1 := disk.split_open(name1, page1).map_err(CopyError::reading)?;
         match disk.split_open(name2, page2) {
             Err(why) => {
                 disk.merge_close(f1);
                 Err(CopyError::reading(why))
             },
-            Ok(opened2) => {
-                let mut f2 := opened2;
-                let r1 := copy(&mut f1, &mut out);
-                let r2: Result<Unit, CopyError> := match r1 {
-                    Err(why) => Err(why),
-                    Ok(_) => copy(&mut f2, &mut out),
-                };
-                // Non-LIFO merge-close: close `f1` before `f2`, on BOTH `Ok` and `Err` paths!
-                disk.merge_close(f1);
-                disk.merge_close(f2);
-                r2
-            },
+            Ok(f2) => disk.finish_copies(f1, f2, &mut out),
         }
     }
 
-    // Helper: `copy` only mutates the split child `SplitFile`s and `out`, never touching `SplitFile.ticket`!
-    priv theorem split_receive_ticket(sf: SplitFile): SplitFile::receive(sf).snd.ticket = sf.ticket { Refl() }
-
-    priv theorem receive_some_ticket(sf: SplitFile): receive_some(sf).snd.ticket = sf.ticket {
-        rw(receive_some, got_after(_));
-        insist_rule(
-            SplitFile::left,
-            SplitFile::receive,
-            _,
-            λ from res => res.snd.ticket = from.ticket,
-            λ from => {
-                have eq_t: SplitFile::receive(from).snd.ticket = from.ticket := split_receive_ticket(from);
-                match SplitFile::receive(from) {
-                    (Answer::did(_), after) => eq_t,
-                    (Answer::interrupted, after) => λ _ h => h.trans(eq_t),
-                    (Answer::failed(_), after) => eq_t,
-                }
-            },
-            sf,
-        )
-    }
-
-    priv theorem input_next_ticket(inp: Input<File<SplitFile>>):
-        Input::next(inp).snd.inner.raw.ticket = inp.inner.raw.ticket
-    {
-        match st: inp.stopped {
-            true => Refl(),
-            false => {
-                have rt := receive_some_ticket(inp.inner.raw);
-                match receive_some(inp.inner.raw) {
-                    (Got::some(_), after) => rt,
-                    (Got::end, after) => rt,
-                    (Got::failed(_), after) => rt,
-                }
-            },
-        }
-    }
-
+    // A copy may fail on either side. Its reader still owns the same ticket.
     priv theorem copy_preserves_ticket<W: Write>(f: Input<File<SplitFile>>, out: W):
         copy(f, out).snd.fst.inner.raw.ticket = f.inner.raw.ticket
     {
-        (Read::induct(
-            λ (f: Input<File<SplitFile>>) => ∀ out: W, copy(f, out).snd.fst.inner.raw.ticket = f.inner.raw.ticket,
-            λ f ih out => {
-                rw(copy_next(f, out));
-                have nt := input_next_ticket(f);
-                match Input::next(f) {
-                    (None, f1) => nt,
-                    (Some(piece), f1) => match piece {
-                        Err(_) => nt,
-                        Ok(t) => match W.write(out, t) {
-                            (Err(_), _) => nt,
-                            (Ok(_), out1) => ih(out1).trans(nt),
-                        },
-                    },
-                }
-            },
-            f,
-        ))(out)
+        let ticket := λ (file: SplitFile) => file.ticket;
+        have kept: ∀ file: SplitFile, ticket(SplitFile::receive(file).snd) = ticket(file) := λ _ => Refl();
+        copy_keeps_source(λ (input: Input<File<SplitFile>>) => input.inner.raw.ticket, File::next_keeps(ticket, kept), f, out)
     }
 
-    // Universal conservation theorem for `copy_two_open_files`: on EVERY path (`Ok`, open error,
-    // read error, write error), `SplitDisk.open_tickets` returns to its exact original set (0 leaks)!
+    priv theorem copied_tickets<W: Write>(
+        disk: SplitDisk, f1, f2: Input<File<SplitFile>>, out: W,
+    ): finish_copies(disk, f1, f2, out).snd.fst.open_tickets =
+        disk.open_tickets.remove(f1.inner.raw.ticket).remove(f2.inner.raw.ticket)
+    {
+        have first := copy_preserves_ticket(f1, out);
+        have second := copy_preserves_ticket(f2, copy(f1, out).snd.snd);
+        rw(finish_copies);
+        match copy(f1, out).fst {
+            Err(_) => { rw(first.symm); Refl() },
+            Ok(_) => { rw(first.symm, second.symm); Refl() },
+        }
+    }
+
+    // All the original tickets remain on every exit. Neither an open
+    // failure nor a read or write error leaves a new ticket behind.
     theorem copy_two_open_files_conserves<W: Write>(
         d0: SplitDisk,
         wf0: WellFormed(d0),
@@ -617,42 +579,10 @@ namespace SplitDisk {
                         Tickets::remove_mint(d0.open_tickets, f1.inner.raw.ticket, wf0.left, s1.right.left)
                     },
                     (Ok(f2), d2) => {
-                        have t1_eq := copy_preserves_ticket(f1, out);
-                        have t2_eq := copy_preserves_ticket(f2, copy(f1, out).snd.snd);
-                        have rm_step: d2.open_tickets.remove(f1.inner.raw.ticket).remove(f2.inner.raw.ticket) ≈ d0.open_tickets := {
-                            have comm :=
-                                Tickets::remove_comm(d2.open_tickets, f1.inner.raw.ticket, f2.inner.raw.ticket);
-                            have rem_b: d2.open_tickets.remove(f2.inner.raw.ticket) ≈ d1.open_tickets := {
-                                rw(s2.right.right.right.left);
-                                Tickets::remove_mint(d1.open_tickets, f2.inner.raw.ticket, s1.left.left, s2.right.left)
-                            };
-                            have rem_ba: d2.open_tickets.remove(f2.inner.raw.ticket).remove(f1.inner.raw.ticket) ≈ d1.open_tickets.remove(f1.inner.raw.ticket) :=
-                                ⟨rem_b.left, λ n => {
-                                    rw(Tickets::remove_has(d2.open_tickets.remove(f2.inner.raw.ticket), f1.inner.raw.ticket, n), Tickets::remove_has(d1.open_tickets, f1.inner.raw.ticket, n), rem_b.right(n));
-                                    Refl()
-                                }⟩;
-                            have rem_a: d1.open_tickets.remove(f1.inner.raw.ticket) ≈ d0.open_tickets := {
-                                rw(s1.right.right.right.left);
-                                Tickets::remove_mint(d0.open_tickets, f1.inner.raw.ticket, wf0.left, s1.right.left)
-                            };
-                            Tickets::same_trans(_, _, _, comm, Tickets::same_trans(_, _, _, rem_ba, rem_a))
-                        };
-                        match copy(f1, out).fst {
-                            Err(_) => {
-                                have res: d2.open_tickets.remove(copy(f1, out).snd.fst.inner.raw.ticket).remove(f2.inner.raw.ticket) ≈ d0.open_tickets := {
-                                    rw(t1_eq);
-                                    rm_step
-                                };
-                                res
-                            },
-                            Ok(_) => {
-                                have res: d2.open_tickets.remove(copy(f1, out).snd.fst.inner.raw.ticket).remove(copy(f2, copy(f1, out).snd.snd).snd.fst.inner.raw.ticket) ≈ d0.open_tickets := {
-                                    rw(t1_eq, t2_eq);
-                                    rm_step
-                                };
-                                res
-                            },
-                        }
+                        rw(copied_tickets(d2, f1, f2, out));
+                        release_pair(d0.open_tickets, d1.open_tickets, d2.open_tickets,
+                            f1.inner.raw.ticket, f2.inner.raw.ticket, wf0.left, s1.left.left,
+                            s1.right.left, s2.right.left, s1.right.right.right.left, s2.right.right.right.left)
                     },
                 }
             },
