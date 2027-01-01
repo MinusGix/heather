@@ -13,7 +13,7 @@ const REFUSED: &[(&str, &str)] = &[
     ("struct P { a: Nat } fn P::get(k: Nat, self b: P) → Nat { b.a }", "`self b` has to be the first parameter, since `x.f(y)` passes `x` first\n"),
     ("mutual { inductive A::T { C(b: Nat) } inductive A::U { D(b: Nat) } }", "Put the block in `namespace A { … }` and write `T`\n"),
     // Tables that nothing reads.
-    ("theorem f: 3 = 3 { Refl() } register simp f;", "`register simp` is not supported: nothing reads it. There are `rw`, `positivity`, `omega`, `grind`, `native` and `tactic`\n"),
+    ("theorem f: 3 = 3 { Refl() } register simp f;", "`register simp` is not supported: nothing reads it. There are `rw`, `positivity`, `omega`, `grind`, `native`, `resource_primitive` and `tactic`\n"),
     ("theorem f: 3 = 3 { Refl() } register nosuch f;", "`register nosuch` is not supported: nothing reads it"),
     ("theorem f(n: Nat, h: n = 3): n = n { Refl() } register grind f;", "`grind` can't use `f`. It takes an equation whose left side is a call of a definition\n"),
     // Patterns.
