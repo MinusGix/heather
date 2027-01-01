@@ -10,6 +10,32 @@
 //! there is a number below 3 and two words, and `square(5)` is held as 1, 5, 0.
 use super::*;
 
+/// Keep the word belonging to an owned value next to it when the state
+/// of a loop passes through a choice. A return may carry an extra error
+/// word before (fd, channel), and a break a counter after it. Letting
+/// the error take the descriptor's place would split the handle at the
+/// join. The same rule keeps a vector's room with its block.
+fn field_slots(slots: &mut Vec<Ty>, tags: usize, fields: &[Ty]) -> Vec<usize> {
+    let mut mine = vec![None; fields.len()];
+    let free = |slots: &[Ty], mine: &[Option<usize>], u| {
+        (tags..slots.len()).find(|&j| slots[j] == u && !mine.contains(&Some(j)))
+    };
+    for (i, &u) in fields.iter().enumerate() {
+        if u.is_uninhabited_in_sum() && let Some(j) = free(slots, &mine, u) {
+            mine[i] = Some(j);
+            if i > 0 && j > tags && matches!(fields[i - 1], Ty::Word(_)) && fields[i - 1] == slots[j - 1] {
+                mine[i - 1] = Some(j - 1);
+            }
+        }
+    }
+    for (i, &u) in fields.iter().enumerate() {
+        if mine[i].is_none() {
+            mine[i] = Some(free(slots, &mine, u).unwrap_or_else(|| { slots.push(u); slots.len() - 1 }));
+        }
+    }
+    mine.into_iter().map(Option::unwrap).collect()
+}
+
 /// How values of a type are held. The terms belong to the present context.
 pub(super) struct Kept {
     ty: Local,
@@ -327,15 +353,9 @@ impl Reader<'_, '_, '_> {
         if self.has_no_place(&ctors)? { return Ok(None) }
         let tagged = ctors.len() > 1;
         let mut slots = match ctors.len() { 1 => vec![], 2 => vec![Ty::Bit], _ => vec![Ty::Word(Width::W8)] };
-        let mut of = vec![];
-        for (_, _, us) in &ctors {
-            let mut mine: Vec<usize> = vec![];
-            for &u in us {
-                let free = (usize::from(tagged)..slots.len()).find(|j| slots[*j] == u && !mine.contains(j));
-                mine.push(free.unwrap_or_else(|| { slots.push(u); slots.len() - 1 }));
-            }
-            of.push(mine);
-        }
+        let of: Vec<_> = ctors.iter().map(|(_, _, us)| {
+            field_slots(&mut slots, usize::from(tagged), us)
+        }).collect();
         // A constructor without the thing would have to have one all the same. So each has it, as when
         // a loop goes on with an output or is left with one. And a block would have to be taken for it.
         if (0..slots.len()).any(|j| slots[j].is_uninhabited_in_sum() && !of.iter().all(|mine| mine.contains(&j))) { return Ok(None) }
