@@ -3,19 +3,16 @@
 
 import argparse
 import json
-import os
 from pathlib import Path
 import shutil
-from statistics import median
 import subprocess
-import tempfile
 
 from k1 import ROOT, require, verify_replay
 from lift_libuv import digest, save
 from owner import prove
 import queue_agreement
 from queue_dequeue import arguments
-from rapid import EXAMPLES
+from checked_edits import exercise
 from read import sha256
 
 IMPORTS = """import examples::c::dequeue::client;
@@ -71,57 +68,10 @@ def wrong(name):
                 start=valid["after_loop"].replace("l.caller.v)", "l.caller.start)"))
 
 
-def edits(dest, name, rounds):
-    # Keep the same *module* name. The client theorem itself keeps
-    # the same name and binders too, so a cached previous body could
-    # produce a false positive if error recovery reused stale terms.
-    ok, bad = cases(name), wrong(name)
-    require(len(set((*ok.values(), *bad.values()))) == len(ok) + len(bad), "duplicate edit")
-    # Put each repair immediately after its matching mistake.
+def edits(dest, name, rounds, proof):
     sequence = ["entry", "old", "reversed", "new", "pair", "until_unlock", "count", "calls", "start", "after_loop"]
-    require(set(sequence) == set(ok) | set(bad) and not set(ok) & set(bad), "wrong edit schedule")
-    template = dest / "client.hthr"
-    require(template.is_file(), "missing checked client")
-    with tempfile.TemporaryDirectory(dir=dest) as tmp:
-        folder = Path(tmp)
-        paths = {}
-        for key, src in {**ok, **bad}.items():
-            item = folder / (key + ".hthr")
-            item.write_text(src)
-            paths[key] = item
-        order = ["after_loop"] + sequence * rounds
-        response = subprocess.run(["scripts/capped", EXAMPLES / "proof_edit", template],
-                                  input="".join(f"{paths[k]}\n" for k in order), cwd=ROOT,
-                                  env={**os.environ, "CPU_SECONDS": "1800"},
-                                  capture_output=True, text=True)
-        for key in bad:
-            require(response.stderr.count(f"{paths[key]}: type mismatch") == rounds,
-                    f"expected a type error for {key}: {response.stderr[:1000]}")
-        lines = response.stdout.splitlines()
-        require(response.returncode == 1 and len(lines) == len(order) + 1
-                and response.stderr.rstrip().endswith(f"{rounds * len(bad)} buffers rejected"),
-                response.stderr[:1600] or "unexpected proof_edit response")
-        ready, shared, opening = lines[0].split("\t")
-        require(ready == "ready" and int(shared) > 0, "wrong startup response")
-        timings = {key: [] for key in ok}
-        rejected = {key: 0 for key in bad}
-        for i, (line, key) in enumerate(zip(lines[1:], order), 1):
-            fields = line.split("\t")
-            require(int(fields[1]) == i, f"wrong request at {key}")
-            if key in bad:
-                require(fields == ["rejected", str(i)], f"{key} was accepted")
-                rejected[key] += 1
-            else:
-                require(len(fields) == 4 and fields[0] == "checked" and int(fields[2]) == 1, f"{key}: {line}")
-                if i == 1:
-                    first = int(fields[3])
-                else:
-                    timings[key].append(int(fields[3]))
-        samples = [v for values in timings.values() for v in values]
-        print(f"  {len(samples)} changes {median(samples) / 1000:.3f} ms median, "
-              f"{sum(rejected.values())} rejected", flush=True)
-        return dict(imports=int(shared), startup_us=int(opening), first_us=first,
-                    median_us=median(samples), times_us=timings, rejected=rejected, order=sequence)
+    bad = wrong(name)
+    return exercise(dest, proof, rounds, cases(name), bad, sequence, {k: "type mismatch" for k in bad})
 
 
 def files(src):
@@ -136,26 +86,6 @@ def files(src):
         for key, expected in dict(entry["imports"], paths=entry["paths"]["sha256"]).items():
             require(key.isidentifier() and digest(folder / (key + ".hthr")) == expected, f"changed import {key}")
     return digest(path), data
-
-
-def exported(dest, proof):
-    """After a bad buffer, the repaired export must match a fresh check."""
-    template = dest / "client.hthr"
-    with tempfile.TemporaryDirectory(dir=dest) as tmp:
-        folder = Path(tmp)
-        bad = folder / "start.hthr"
-        bad.write_text(wrong(dest.name)["start"])
-        out = folder / "wires"
-        response = subprocess.run(["scripts/capped", EXAMPLES / "proof_edit", template, "--out", out, bad, template],
-                                  env={**os.environ, "CPU_SECONDS": "1800"}, text=True, capture_output=True)
-        lines = response.stdout.splitlines()
-        require(len(lines) == 3 and lines[0].startswith("ready\t") and lines[1] == "rejected\t1"
-                and lines[2].startswith("checked\t2\t1\t")
-                and response.returncode == 1 and f"{bad}: type mismatch" in response.stderr
-                and response.stderr.rstrip().endswith("1 buffers rejected"), response.stderr[:1600])
-        require(list(out.iterdir()) == [out / "2.k1"] and digest(out / "2.k1") == proof["wire_sha256"],
-                "post-error export differs from fresh proof")
-    print("  repaired export matches the independently replayed proof", flush=True)
 
 
 def run(args):
@@ -174,9 +104,7 @@ def run(args):
             shutil.copyfile(args.loops / name / target.name, target)
             require(digest(target) == expected, f"changed {key}")
         proof = prove(dest, "client", cases(name)["after_loop"])
-        timing = edits(dest, name, args.rounds)
-        require(timing["imports"] + 1 == proof["arena"]["entries"], "mismatched client size")
-        exported(dest, proof)
+        timing = edits(dest, name, args.rounds, proof)
         codes = {key: sha256(src.encode()) for key, src in {**cases(name), **wrong(name)}.items()}
         result["pairs"][name] = dict(proof=proof, imports=deps, buffers=codes, edit=timing, repaired=True)
         save(path, result)
