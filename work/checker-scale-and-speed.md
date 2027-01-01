@@ -117,6 +117,38 @@ A repeat of the cold `f51f8db12` check on 2027-01-01 took 321.37 seconds. An exp
 - In `6e09e2e8f`, the ground tactic keeps exposed propositions and skips terms without blocked calls. Checking six files from `x86/Proofs/Encode` and the ground examples gave 1,204 common names. For the 1,003 with the same number of attempts and the same kernel counts, elaboration fell from 34,664,963 to 32,477,610 steps. `Sound::spent` fell from 671,514 to 517,889.
 - In `5a9f667b0`, supplying the known types of the two fields of an ordinary pair takes the 64-variable loop from 662,367 to 387,059 elaborator steps. Both runs took 67,568 kernel steps. Local constructors that take one type or reverse the field types use ordinary inference. All 140 focused tests passed.
 
+### Costs of checking bit vectors
+
+In `fbc195f6f`, a long refutation can use the remaining conflict budget to try the high bits of each line first. The [carry sweep](../issues/bv-decide-literal-cost.md) went from 47,058,076 to 3,538,637 kernel steps at 128 bits across Wave A. The growth test checks the doubling ratios again. At 256 bits, changing the search order took the cost from 55,641,038 to 10,774,316.
+
+With and without the second search, the same 150 declarations in `ones`, `single`, `together` and `recipe_right` checked. Across all attempts the kernel went from 92,820,452 to 87,156,672 steps. `Native::bytes_sum` fell from 14,779,139 to 9,116,785 in two attempts instead of three. `Native::Spread::compare_recipe_right` still took 19,919,479.
+
+In `fe66d7bf6`, compact imports learn the names of all three helpers for direct propagation. Without them the debug build failed `guard_supports_generic_instantiations` in an imported proof. The damaged-certificate test also checks the inventory in release builds.
+
+In `54dfd580c`, shifting both operands of AND, OR or XOR by the same word can use one shift. The 64-bit XOR example went from exceeding 100 million kernel steps to 5,605. The small kernel and the checker in Lean both accepted all four new lemmas. All 63 width and operation combinations checked in the fast kernel. Three false goals with different counts, directions or sign handling gave counterexamples. On the four native files above, `compare_recipe_right` still took 19,919,479 steps.
+
+In `69cc305d2` a goal about equal words can use the equalities that justified the rewrites on both sides. The XOR proof now takes 505 steps in the fast kernel and 1,146 in the small kernel, which ran out after five million on the circuit proof. All 63 examples with an eight-bit count replayed in the small kernel in at most 590 steps each. The checker in Lean accepted the common-result lemma and all three examples with 64-bit operands and count. All 11 tests in the focused release run passed, including the false goals, the damaged certificates and the growth checks.
+
+In `4d955e246` and `2ccba9ac7`, the [PSHUFD proofs](../lib/native/machine/lanes/together.hthr) use what the instruction does to a lane. The small kernel checks the bound on the lane index by a quotient and remainder proof for 128 divided by 32. Rechecking the sources at `54dfd580c` and the changed files with the same executable gave these totals, counting all attempts.
+
+| What was checked | Kernel steps before | After, including `shuffled_lane` |
+| --- | ---: | ---: |
+| `down64`, `down32`, `upper_half` | 24,558,178 | 30,323 |
+| All four native files (150 declarations plus the new lemma) | 87,146,187 | 62,627,267 |
+
+All 20 lane files checked. On a focused replay the small kernel and the checker in Lean accepted all five declarations, including `Down` and the helper, with the imports supplied separately. The small kernel took 511,420 steps on `down64` and 99,790 on `down32`.
+
+In `e946c1eee`, four examples now have to pass the normal reference check. The [std replay](../crates/k1-cli/tests/library.rs) passed with 16,957 declarations and 437 unfinished names, all on the shortened list of 455. The four used at most 2,864,274 steps apiece in a separate replay. The list keeps a margin below the five-million-step limit.
+
+### Sharing and kernel comparisons
+
+- After `1d2549d23` a batch handed to the small kernel retains shared subterms across declarations. At 32 mutable variables the [loop benchmark](../issues/small-kernel-repeats-shared-terms.md) fell from 11,366,400 to 3,629,019 small-kernel steps. The elaborator and arena kernel counts and the encoded size stayed the same. All 50 growth cases passed. The new test caught the chosen mutation that returned one root's expression for a different root.
+- The VM through `8a55ad4df` was compared with `1ab363b1e600` on two consecutive runs of 100,000 mutation attempts. Of 180,032 changed declarations, both accepted 19,614 and both refused 160,410 after retries up to 200 million steps. Both hit limits on eight. A mutation can preserve a theorem, so agreement on the decision is what counts. These runs predate the change to the exporter.
+
+### Cold check during the lane changes
+
+With the word-equality shortcut and the initial lane proofs, `scripts/test --library` checked 59,901 declarations and 70 tests across 1,877 files with zero hits. The audit found no near-limit declarations. Compared with `f51f8db12` on the same machine, total elaborator steps went from 1,413,080,498 to 1,246,138,839 and kernel steps from 2,210,179,475 to 1,554,614,917. This run overlapped other tests. It predates the explicit quotient proof in `2ccba9ac7`.
+
 ### 🔴 ALSO FAILING ON MASTER
 
 The full workspace run started at `881705b8dac1` with 1,599 passes, 44 failures and 11 ignored tests. Of those 44, 43 failed by name in [CI on master at `1ab363b1e600`](https://github.com/MinusGix/heather/actions/runs/53068742953). A clean rerun at that commit reproduced the remaining failure (1 of 1 selected tests). [The same 13 world proofs](../issues/small-kernel-world-budget.md) were absent from the recorded list of unfinished declarations. Four Clippy warnings were also reproduced on master with Rust 1.100.1.
@@ -128,6 +160,8 @@ The same master at `1ab363b1e600165c73351bb27f336e1a42542938` failed the focused
 Two of three [pair fields defined by elimination](../issues/pair-field-by-elimination.md) failed on master `1ab363b1e600165c73351bb27f336e1a42542938`, as did both cases using an empty type (2 of 2). The first [reversed equation benchmark](../issues/ground-equalities-in-reverse.md) reached the existing 256-parameter limit at 128 links (1 of 2 sizes). Its largest size is now 96.
 
 In the [shared sums](../issues/ground-shared-sums.md) probes on `1ab363b1e600165c73351bb27f336e1a42542938`, the small kernel hit the limit in 1 of 3 initial cases, 2 of 4 with an extra input, 9 of 908 entries in the mixed file before the proof change, 3 of 9 division and remainder cases and 3 of 6 with hypotheses. The [wide loop](../issues/small-kernel-repeats-shared-terms.md) also failed 1 of 1 new growth probes on that commit. The small kernel checked all four declarations, but its step count grew 5.5× from 16 to 32 variables.
+
+Separately, on the eight inconclusive mutations above, the reference kernel reached its depth bound on five. For the remaining three (88895, 90048, 123425), the reference kernel and the fast kernels from this branch and `1ab363b1e600165c73351bb27f336e1a42542938` all stopped even with one billion steps apiece. These synthetic inputs are outside the workspace test counts.
 
 ## Remaining
 - **Wave A — Algorithmic Cliffs (`372 s → ~220 s`)**:

@@ -247,6 +247,13 @@ branches of the map and checks that the kernel rejects the resulting proof.
 - **LRAT text checked by `lib/std/tactic/sat/lrat.hthr`.** It keeps clauses in maps
   of lists. Each literal costs hundreds of steps, against a few for a packed word.
 - **Asking the kernel for a SAT rule.** It would be a solver inside the trusted part.
+- **Subtracting the refuted literals before propagation.** One can check
+  whether `c.set & !s.refuted` is just the proposed literal or is empty.
+  The two comparisons cost more than checking coverage of `c.set` by
+  `s.refuted | l.this`. On ten carry, ordering and shift examples the kernel
+  went from 29,219,125 to 31,288,764 steps. On the four [native
+  files](../../work/checker-scale-and-speed.md#costs-of-checking-bit-vectors)
+  it went from 62,627,267 to 65,318,554.
 - **Other solver settings.** Fifteen were tried on three goals with several unknown
   shifts at 64 bits. The best one, `chrono=0`, halved one refutation and shortened the
   others by up to a tenth. All three were still too long, and the 64-bit carry goal
