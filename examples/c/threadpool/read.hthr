@@ -1,0 +1,134 @@
+// Read a whole worker. Local names are resolved to their roles.
+// Other functions and file-scope declarations keep their names.
+export import self::terms;
+export import examples::c::links::declaration;
+import examples::c::strings::header;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Worker {
+    // Consume the whole literal before skipping any whitespace.
+    fn literal → Text { b"\"libuv-worker\"" }
+
+    fn exact_bytes(xs: Text) → Parser<u8, Unit> {
+        match xs {
+            [] => Parser::pure(()),
+            [x, .._] with (rest) => Parser::exact(x, "a literal byte").then(rest),
+        }
+    }
+
+    fn words → Parser<u8, List<Text>> {
+        let title := exact_bytes(literal).map(λ _ => literal);
+        let sub := exact_bytes(b"-=").map(λ _ => b"-=");
+        let one := title.or(sub.attempt()).or(ByteText::one);
+        let gap := line_marker.attempt().or(Parser::one_of(BitVec::is_space, "space")).many().quiet();
+        gap.then(one.before(gap).many())
+    }
+
+    struct Locals {
+        arg: Text,
+        w: Text,
+        q: Text,
+        flag: Text,
+    }
+
+    fn Locals::valid(l: Locals) → Bool {
+        Links::distinct([l.arg, l.w, l.q, l.flag, b"uv_thread_setname", b"uv_sem_post", b"uv_sem_t",
+            b"uv_mutex_lock", b"uv_mutex_unlock", b"mutex", b"uv__queue_empty", b"uv__queue_head",
+            b"uv__queue_next", b"wq", b"run_slow_work_message", b"slow_io_work_running", b"nthreads",
+            b"slow_work_thread_threshold", b"idle_threads", b"uv_cond_wait", b"cond", b"exit_message",
+            b"uv_cond_signal", b"uv__queue_remove", b"uv__queue_init", b"uv__queue_insert_tail",
+            b"slow_io_pending_wq", b"__builtin_offsetof", b"uv_async_send"])
+    }
+
+    fn declarations → Parser<Text, Locals> {
+        let local := name(standard);
+        let arg <- Strings::match_words([b"static", b"void", b"worker", b"(", b"void", b"*"]).then(local);
+        let w <- Strings::match_words([b")", b"{", b"struct", b"uv__work", b"*"]).then(local);
+        let q <- Strings::match_words([b";", b"struct", b"uv__queue", b"*"]).then(local);
+        let flag <- Strings::match_words([b";", b"int"]).then(local).before(symbol(b";"));
+        let l := Locals::mk(arg, w, q, flag);
+        if l.valid() { Parser::pure(l) } else { Parser::fail("a worker local hides a required name") }
+    }
+
+    fn alternatives<X>(forms: List<List<Text> × X>) → Parser<Text, X> {
+        match forms {
+            [] => Parser::fail("a worker expression"),
+            [p, .._] with (other) => Strings::match_words(p.fst).attempt().map(λ _ => p.snd).or(other),
+        }
+    }
+
+    fn Locals::action(l: Locals) → Parser<Text, Action> {
+        let zero := [b"(", b"(", b"void", b"*", b")", b"0", b")"];
+        let loop := [b"&", l.w, b"->", b"loop", b"->"];
+        let mutex := loop ++ [b"wq_mutex", b")"];
+        let current := [b"uv__queue_insert_tail", b"(", b"&", b"wq", b","];
+        let select := [l.q, b"=", b"uv__queue_head", b"(", b"&"];
+        alternatives([
+            ([b"uv_thread_setname", b"(", literal, b")"], Action::name_thread),
+            ([b"uv_sem_post", b"(", b"(", b"uv_sem_t", b"*", b")", l.arg, b")"], Action::post),
+            ([l.arg, b"="] ++ zero, Action::clear_argument),
+            ([b"uv_mutex_lock", b"(", b"&", b"mutex", b")"], Action::lock(Mutex::pool)),
+            ([b"uv_mutex_unlock", b"(", b"&", b"mutex", b")"], Action::unlock(Mutex::pool)),
+            ([b"idle_threads", b"+=", b"1"], Action::change(Counter::idle, true)),
+            ([b"idle_threads", b"-=", b"1"], Action::change(Counter::idle, false)),
+            ([b"uv_cond_wait", b"(", b"&", b"cond", b",", b"&", b"mutex", b")"], Action::wait),
+            ([b"uv_cond_signal", b"(", b"&", b"cond", b")"], Action::signal),
+            (select ++ [b"wq", b")"], Action::head(ListId::ready)),
+            (select ++ [b"slow_io_pending_wq", b")"], Action::head(ListId::pending)),
+            ([b"uv__queue_remove", b"(", l.q, b")"], Action::remove),
+            ([b"uv__queue_init", b"(", l.q, b")"], Action::init),
+            ([l.flag, b"=", b"0"], Action::mark(false)),
+            ([l.flag, b"=", b"1"], Action::mark(true)),
+            ([b"slow_io_work_running", b"++"], Action::change(Counter::running, true)),
+            ([b"slow_io_work_running", b"--"], Action::change(Counter::running, false)),
+            (current ++ [l.q, b")"], Action::append(Item::selected)),
+            (current ++ [b"&", b"run_slow_work_message", b")"], Action::append(Item::marker)),
+            ([l.w, b"=", b"(", b"(", b"struct", b"uv__work", b"*", b")", b"(", b"(", b"char", b"*", b")",
+                b"(", l.q, b")", b"-", b"__builtin_offsetof", b"(", b"struct", b"uv__work", b",", b"wq",
+                b")", b")", b")"], Action::recover),
+            ([l.w, b"->", b"work", b"(", l.w, b")"], Action::work),
+            ([b"uv_mutex_lock", b"("] ++ mutex, Action::lock(Mutex::loop)),
+            ([l.w, b"->", b"work", b"="] ++ zero, Action::clear_work),
+            ([b"uv__queue_insert_tail", b"("] ++ loop ++ [b"wq", b",", b"&", l.w, b"->", b"wq", b")"],
+                Action::append(Item::completed)),
+            ([b"uv_async_send", b"("] ++ loop ++ [b"wq_async", b")"], Action::send),
+            ([b"uv_mutex_unlock", b"("] ++ mutex, Action::unlock(Mutex::loop)),
+        ])
+    }
+
+    fn Locals::test(l: Locals) → Parser<Text, Guard> {
+        let atom := alternatives([
+            ([b"uv__queue_empty", b"(", b"&", b"wq", b")"], Test::empty(ListId::ready)),
+            ([b"uv__queue_empty", b"(", b"&", b"slow_io_pending_wq", b")"], Test::empty(ListId::pending)),
+            ([l.flag], Test::was_slow),
+        ]);
+        let comparison := alternatives([
+            ([b"uv__queue_head", b"(", b"&", b"wq", b")", b"==", b"&", b"run_slow_work_message"], Test::first_marker),
+            ([b"uv__queue_next", b"(", b"&", b"run_slow_work_message", b")", b"==", b"&", b"wq"], Test::marker_last),
+            ([b"slow_io_work_running", b">=", b"slow_work_thread_threshold", b"(", b")"], Test::saturated),
+            ([l.q, b"==", b"&", b"exit_message"], Test::exit),
+            ([l.q, b"==", b"&", b"run_slow_work_message"], Test::slow),
+            ([b"idle_threads", b">", b"0"], Test::has_waiter),
+        ]);
+        Control::Logic::read(atom, comparison)
+    }
+
+    fn definition(depth: ℕ) → Parser<Text, Code> {
+        let l <- declarations;
+        let part := Control::Stmt::read(l.action(), l.test(), depth);
+        part.many().before(symbol(b"}")).map(Control::Stmt::sequence)
+    }
+
+    fn read(src: Text) → Option<Code> {
+        match words.whole(src) {
+            Err(_) => None,
+            Ok(xs) => match definition(Control::Stmt::depth(xs)).whole(xs) {
+                Err(_) => None,
+                Ok(code) => if code.scoped(false) { Some(code) } else { None },
+            },
+        }
+    }
+}

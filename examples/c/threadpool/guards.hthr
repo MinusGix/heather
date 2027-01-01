@@ -1,0 +1,69 @@
+// Record which questions the real worker asks. The abstract test
+// state can be replaced at each reply. It must reach the next test.
+import self::worker;
+import examples::c::control::preserves;
+import examples::c::tactic::interact;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+
+namespace C::Source::Worker::Guards {
+    fn events → Events { Events::mk(Test × ℕ, λ _ => Bool × ℕ) }
+
+    fn check(t: Test, s: ℕ) → ITree<Result<Bool × ℕ, ℕ>>(events) {
+        Vis((t, s), λ reply => Ret(Ok(reply)))
+    }
+
+    fn empty → Test { Test::empty(ListId::ready) }
+
+    theorem no_head(a, b: ℕ): IsTrace(events, blocked.run(check)(a),
+        TAns((empty, a), (true, b), TRet(Ok((true, b)))))
+    {
+        by c_interact
+    }
+
+    theorem ordinary(a, b, c: ℕ): IsTrace(events, blocked.run(check)(a),
+        TAns((empty, a), (false, b), TAns((Test::first_marker, b), (false, c), TRet(Ok((false, c))))))
+    {
+        by c_interact
+    }
+
+    theorem other_work(a, b, c, d: ℕ): IsTrace(events, blocked.run(check)(a),
+        TAns((empty, a), (false, b), TAns((Test::first_marker, b), (true, c),
+            TAns((Test::marker_last, c), (false, d), TRet(Ok((false, d)))))))
+    {
+        by c_interact
+    }
+
+    theorem alone(a, b, c, d, e: ℕ, full: Bool): IsTrace(events, blocked.run(check)(a),
+        TAns((empty, a), (false, b), TAns((Test::first_marker, b), (true, c),
+            TAns((Test::marker_last, c), (true, d), TAns((Test::saturated, d), (full, e), TRet(Ok((full, e))))))))
+    {
+        by c_interact
+    }
+
+    fn locals → Locals { Locals::mk(b"arg", b"w", b"q", b"slow") }
+
+    theorem precedence: whole_text(locals.test(), b"slow || !slow && slow") =
+        Some(Control::Logic::either(Control::Logic::atom(Test::was_slow),
+            Control::Logic::both(Control::Logic::opposite(Control::Logic::atom(Test::was_slow)),
+                Control::Logic::atom(Test::was_slow))))
+    {
+        Refl()
+    }
+
+    theorem not_equal: whole_text(locals.test(), b"!q == &exit_message") = None { Refl() }
+
+    theorem grouped: whole_text(locals.test(), b"!(q == &exit_message)") =
+        Some(Control::Logic::opposite(Control::Logic::atom(Test::exit)))
+    {
+        Refl()
+    }
+
+    theorem stable(p: ℕ → Sort, s: ℕ, ok: p(s)):
+        Control::Maintains(Contract::mk(λ _ a => p(a.snd), λ c => p(c.snd)), p, blocked.run(check)(s))
+    {
+        let ct: Contract(events) := Contract::mk(λ _ a => p(a.snd), λ c => p(c.snd));
+        blocked.preserves(ct, check, p, λ _ _ h => ⟨h, λ _ v => v⟩, s, ok)
+    }
+}

@@ -1,0 +1,63 @@
+// A proposed reading, shared between builds only after checking
+// the entire definition. Each queue operation stays in source order.
+export import self::read;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Worker {
+    fn act(a: Action) → Code { Control::Stmt::act(a) }
+
+    fn block(xs: List<Code>) → Code { Control::Stmt::sequence(xs) }
+
+    fn guard(t: Test, yes: Code) → Code {
+        Control::Stmt::branch(Control::Logic::atom(t), yes, Control::Stmt::skip)
+    }
+
+    fn await_work → Code {
+        let actions := block([act(Action::change(Counter::idle, true)), act(Action::wait),
+            act(Action::change(Counter::idle, false))]);
+        Control::Stmt::loop(Control::Cycle::before(Some(blocked), None), actions)
+    }
+
+    fn shutdown → Code {
+        block([act(Action::signal), act(Action::unlock(Mutex::pool)), Control::Stmt::stop])
+    }
+
+    fn more → Code {
+        block([act(Action::append(Item::marker)), guard(Test::has_waiter, act(Action::signal))])
+    }
+
+    fn select_slow → Code {
+        let pending := Test::empty(ListId::pending);
+        let reschedule := block([act(Action::append(Item::selected)), Control::Stmt::next]);
+        block([
+            guard(Test::saturated, reschedule),
+            guard(pending, Control::Stmt::next),
+            act(Action::mark(true)), act(Action::change(Counter::running, true)),
+            act(Action::head(ListId::pending)), act(Action::remove), act(Action::init),
+            Control::Stmt::branch(Control::Logic::opposite(Control::Logic::atom(pending)), more, Control::Stmt::skip),
+        ])
+    }
+
+    fn dispatch → Code {
+        block([
+            act(Action::unlock(Mutex::pool)), act(Action::recover), act(Action::work),
+            act(Action::lock(Mutex::loop)), act(Action::clear_work), act(Action::append(Item::completed)),
+            act(Action::send), act(Action::unlock(Mutex::loop)), act(Action::lock(Mutex::pool)),
+            guard(Test::was_slow, act(Action::change(Counter::running, false))),
+        ])
+    }
+
+    fn iteration → Code {
+        block([await_work, act(Action::head(ListId::ready)), guard(Test::exit, shutdown),
+            act(Action::remove), act(Action::init), act(Action::mark(false)),
+            guard(Test::slow, select_slow), dispatch])
+    }
+
+    fn serve → Code { Control::Stmt::for_loop(None, None, None, iteration) }
+
+    fn worker → Code {
+        block([act(Action::name_thread), act(Action::post), act(Action::clear_argument), act(Action::lock(Mutex::pool)), serve])
+    }
+}

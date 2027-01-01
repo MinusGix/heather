@@ -1,0 +1,70 @@
+// Reason once about the primitive expressions. A fact preserved
+// by every test is also preserved by any short-circuit expression.
+export import self::logic;
+import std::core::logic;
+import std::core::bool;
+import std::core::result;
+
+namespace C::Source::Control {
+    theorem succeeds_mono<X, F>(
+        p, q: X → Sort,
+        step: (x: X) → p(x) → q(x),
+        r: Result<X, F>,
+    ): succeeds(p, r) → succeeds(q, r) {
+        match r {
+            Ok(x) => step(x),
+            Err(_) => λ h => h,
+        }
+    }
+
+    theorem accepted<X, Y, F>(
+        e: Events, ct: Contract(e), t: ITree<Result<X, F>>(e), k: X → ITree<Result<Y, F>>(e), p: X → Sort, q: Y → Sort,
+        h: ITree::Wlp(e, ct, t, λ r => succeeds(p, r)),
+        next: (x: X) → p(x) → ITree::Wlp(e, ct, k(x), λ r => succeeds(q, r)),
+    ): ITree::Wlp(e, ct, accept(e, t, k), λ r => succeeds(q, r)) {
+        let f := λ (r: Result<X, F>) => match r {
+            Ok(x) => k(x),
+            Err(err) => Ret(Err(err)),
+        };
+        have step: (r: Result<X, F>) → succeeds(p, r) → ITree::Wlp(e, ct, f(r), λ s => succeeds(q, s)) :=
+            λ r => match r {
+                Ok(x) => next(x),
+                Err(_) => λ bad => bad,
+            };
+        ITree::wlp_bind(e, ct, t, f, λ x => succeeds(p, x), λ y => succeeds(q, y), step, h)
+    }
+
+    fn Maintains<S, F>({ e: Events }, ct: Contract(e), state: S → Sort, t: ITree<Result<Bool × S, F>>(e)) → Sort {
+        ITree::Wlp(e, ct, t, λ r => succeeds(λ x => state(x.snd), r))
+    }
+
+    theorem Logic::preserves<Q, S, F>(
+        q: Logic<Q>, { e: Events }, ct: Contract(e), ask: Q → S → ITree<Result<Bool × S, F>>(e), state: S → Sort,
+        atom: (a: Q) → (s: S) → state(s) → Maintains(ct, state, ask(a, s)),
+    ): (s: S) → state(s) → Maintains(ct, state, q.run(ask)(s)) {
+        let p := λ (x: Bool × S) => state(x.snd);
+        match q {
+            atom(a) => atom(a),
+            opposite(x) with (ih) => λ s h =>
+                accepted(e, ct, x.run(ask)(s), λ a => Ret(Ok((! a.fst, a.snd))), p, p, ih(s, h), λ _ ok => ok),
+            both(x, y) with (l, r) => λ s h => {
+                let k := λ (a: Bool × S) => if a.fst { y.run(ask)(a.snd) } else { Ret(Ok(a)) };
+                have next: (a: Bool × S) → p(a) → Maintains(ct, state, k(a)) :=
+                    λ a => match a {
+                        (true, t) => r(t),
+                        (false, _) => λ ok => ok,
+                    };
+                accepted(e, ct, x.run(ask)(s), k, p, p, l(s, h), next)
+            },
+            either(x, y) with (l, r) => λ s h => {
+                let k := λ (a: Bool × S) => if a.fst { Ret(Ok(a)) } else { y.run(ask)(a.snd) };
+                have next: (a: Bool × S) → p(a) → Maintains(ct, state, k(a)) :=
+                    λ a => match a {
+                        (true, _) => λ ok => ok,
+                        (false, t) => r(t),
+                    };
+                accepted(e, ct, x.run(ask)(s), k, p, p, l(s, h), next)
+            },
+        }
+    }
+}

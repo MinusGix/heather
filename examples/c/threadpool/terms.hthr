@@ -1,0 +1,75 @@
+// Vocabulary for the worker thread in libuv's threadpool.c.
+// Queue helpers and user calls remain distinguishable. The guard
+// syntax retains the order of each comparison and short circuit.
+export import examples::c::control::logic;
+export import examples::c::control::loops;
+import std::core::bool;
+import std::core::option;
+
+namespace C::Source::Worker {
+    inductive Mutex {
+        pool,
+        loop,
+    }
+
+    inductive Counter {
+        idle,
+        running,
+    }
+
+    inductive ListId {
+        ready,
+        pending,
+    }
+
+    inductive Item {
+        selected,
+        marker,
+        completed,
+    }
+
+    inductive Action {
+        name_thread,
+        post,
+        clear_argument,
+        lock(m: Mutex),
+        unlock(m: Mutex),
+        change(c: Counter, add: Bool),
+        wait,
+        signal,
+        head(h: ListId),
+        remove,
+        init,
+        mark(slow: Bool),
+        append(item: Item),
+        recover,
+        work,
+        clear_work,
+        send,
+    }
+
+    inductive Test {
+        empty(h: ListId),
+        first_marker,
+        marker_last,
+        saturated,
+        exit,
+        slow,
+        has_waiter,
+        was_slow,
+    }
+
+    fn Guard → Sort { Control::Logic<Test> }
+
+    fn Code → Sort { Control::Stmt<Action, Guard> }
+
+    fn saturated → Guard { Control::Logic::atom(Test::saturated) }
+
+    fn blocked → Guard {
+        let at_head := Control::Logic::atom(Test::first_marker);
+        let last := Control::Logic::atom(Test::marker_last);
+        let only := Control::Logic::both(at_head, last);
+        Control::Logic::either(Control::Logic::atom(Test::empty(ListId::ready)),
+            Control::Logic::both(only, saturated))
+    }
+}

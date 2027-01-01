@@ -1,0 +1,61 @@
+// Boolean operators keep the state of every evaluated operand.
+// A short circuit skips all effects, including faults, on the right.
+export import self::proof;
+export import examples::c::source::expressions;
+import std::core::bool;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Control {
+    inductive Logic<Q> {
+        atom(q: Q),
+        opposite(x: Logic<Q>),
+        both(x, y: Logic<Q>),
+        either(x, y: Logic<Q>),
+    }
+
+    namespace Logic {
+        fn chain<Q>(
+            p: Parser<Text, Logic<Q>>,
+            op: Text,
+            make: Logic<Q> → Logic<Q> → Logic<Q>,
+        ) → Parser<Text, Logic<Q>> {
+            let x <- p;
+            let tail <- symbol(op).then(p).many();
+            Parser::pure(tail.foldl(make, x))
+        }
+
+        // A bare comparison is not a unary operand. !a == b cannot
+        // be read as !(a == b). The client supplies separate readers.
+        fn read<Q>(primary, comparison: Parser<Text, Q>) → Parser<Text, Logic<Q>> {
+            Parser::recursive(λ expr => {
+                let unary := {
+                    let neg <- symbol(b"!").many();
+                    let arg <- grouped(expr).or(primary.map(atom));
+                    Parser::pure(neg.foldl(λ t _ => opposite(t), arg))
+                };
+                let relation := comparison.attempt().map(atom).or(unary);
+                chain(chain(relation, b"&&", both), b"||", either)
+            })
+        }
+
+        fn run<Q, S, F>(
+            x: Logic<Q>,
+            { e: Events },
+            ask: Q → S → ITree<Result<Bool × S, F>>(e),
+        ) → S → ITree<Result<Bool × S, F>>(e) {
+            match x {
+                atom(q) => ask(q),
+                opposite(_) with (t) => λ s => accept(e, t(s), λ p => Ret(Ok((! p.fst, p.snd)))),
+                both(_, _) with (l, r) => λ s => accept(e, l(s),
+                    λ p => if p.fst { r(p.snd) } else { Ret(Ok(p)) }),
+                either(_, _) with (l, r) => λ s => accept(e, l(s),
+                    λ p => if p.fst { Ret(Ok(p)) } else { r(p.snd) }),
+            }
+        }
+    }
+
+    fn Machine::logical<A, Q, S, F>({ e: Events }, ops: Machine<A, Q, S, F>(e)) → Machine<A, Logic<Q>, S, F>(e) {
+        Machine::mk(ops.act, λ q => q.run(ops.test))
+    }
+}
