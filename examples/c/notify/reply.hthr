@@ -1,0 +1,95 @@
+// Hide the internal call from uv__work_done. With no application
+// supplied, the only outstanding client facts concern the *next*
+// iteration. With an application the heap and allocation map can
+// change, subject to precisely the same continuation conditions.
+export import self::entered;
+import std::core::option;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Notify {
+    struct Continue(c: Site, q: Source::Notify::Request) {
+        permit: Dequeue::Permit(c.r, c.m.world.space, c.map(), c.xs),
+        known: c.inv(c.next(q), c.map(), c.xs, c.n + 1, post(c.r.abi(), c.v)),
+    }
+
+    struct Returned(c: Site, q: Source::Notify::Request, call: Source::Notify::Call, u, z: View) {
+        returned: HasReturned(u, z),
+        extra: Work::extra(c.r.abi(), z) = Work::extra(c.r.abi(), u),
+        out: Source::Links::Queue::State,
+        action: c.a.app(c.next(q), call, out),
+        image: Detach::Image(c.r.version, c.r.scene, c.r.task, out, z.mem),
+        permit: Dequeue::Permit(c.r, out.world.space, image.map, c.xs),
+        known: c.inv(out, image.map, c.xs, c.n + 1, z.mem),
+        keeps: Metrics::Keeps(Metrics::guard(c.r), u.mem, z.mem),
+        free: Metrics::Separate(c.r, image.map),
+    }
+
+    struct Application(c: Site, q: Source::Notify::Request) {
+        skip: c.notification(q) = None → Continue(c, q),
+        run: (call: Source::Notify::Call) → (u: View) → Entered(c, q, call, u)
+            → Eventually(c.r.own(), Returned(c, q, call, u), u),
+    }
+
+    namespace Offer({ c: Site }, { b: Reloc::Body }, { q: Source::Notify::Request },
+        p: Offer(c, b, q), h: Installed(c.r, c.a, b)) {
+        theorem skip(
+            { u: View },
+            free: Metrics::Separate(c.r, c.map()), step: Update(c, q, u), absent: c.notification(q) = None,
+            returned: Skipped(c.r.abi(), c.v, u), resume: Continue(c, q),
+        ): c.reply(u) {
+            have action: c.r.protocol.invoke(c.current(), c.event(), c.next(q)) := {
+                rw(h.invoke);
+                have done: c.a.reply(c.next(q), c.notification(q), c.next(q)) := { rw(absent); Refl() };
+                p.registered.finish(step.read, done)
+            };
+            let reply := Dequeue::Answer::mk(r := c.r, inv := c.inv, m := c.current(), q := c.node,
+                xs := c.xs, n := c.n, u := c.v, w := u, returned.replied, returned.extra, c.next(q),
+                action, step.image(), resume.permit, {
+                    have k := resume.known;
+                    rw(-returned.memory) in k;
+                    k
+                });
+            Metrics::Reply::mk(reply, step.keeps, free)
+        }
+
+        theorem resume(
+            { call: Source::Notify::Call }, { u, z: View },
+            entry: Entered(c, q, call, u),
+            out: Returned(c, q, call, u, z),
+        ): c.reply(z) {
+            have action: c.r.protocol.invoke(c.current(), c.event(), out.out) := {
+                rw(h.invoke);
+                have done: c.a.reply(c.next(q), c.notification(q), out.out) := { rw(entry.event); out.action };
+                p.registered.finish(entry.step.read, done)
+            };
+            let reply := Dequeue::Answer::mk(r := c.r, inv := c.inv, m := c.current(), q := c.node,
+                xs := c.xs, n := c.n, u := c.v, w := z, entry.jump.returned(out.returned),
+                entry.jump.extra(out.extra), out.out, action, out.image, out.permit, out.known);
+            Metrics::Reply::mk(reply, λ r saved a at =>
+                out.keeps(r, saved, a, at).trans(entry.step.keeps(r, saved, a, at)), out.free)
+        }
+
+        theorem answer(
+            app: Application(c, q), home: Metrics::Home(c.r, c.v.mem), free: Metrics::Separate(c.r, c.map()),
+        ): Eventually(c.r.own(), c.reply, c.v) {
+            Eventually::then(own := c.r.own(), P := c.result(q), Q := c.reply, v := c.v,
+                p.runs(h), λ u out => {
+                    have step := p.update(h, out, free);
+                    match step.route {
+                        Inl(none) => Eventually::now(u,
+                            p.skip(h, free, step, none.left, none.right, app.skip(none.left))),
+                        Inr(some) => {
+                            have ⟨call, event, jump⟩ := some;
+                            have entered := Entered::mk(step, event, jump, Work::Home::after(home, step.keeps), free);
+                            Eventually::weaken(own := c.r.own(), P := Returned(c, q, call, u), Q := c.reply, v := u,
+                                app.run(call, u, entered), λ z result => p.resume(h, entered, result))
+                        },
+                    }
+                })
+        }
+    }
+}

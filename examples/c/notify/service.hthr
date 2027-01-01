@@ -1,0 +1,40 @@
+// A service for a homogeneous uv_queue_work batch. The client
+// identifies each pending request, gives its current permissions
+// and answers an actual application call. It never has to simulate
+// the intervening libuv instructions or assert a reply from them.
+export import self::reply;
+import std::data::list::list;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Notify {
+    struct Job(c: Site, b: Reloc::Body) {
+        request: Source::Notify::Request,
+        offer: Offer(c, b, request),
+        application: Application(c, request),
+    }
+
+    struct Jobs(r: Dequeue::Run, inv: Dequeue::Invariant,
+        a: Source::Links::Queue::Callback::Handler, b: Reloc::Body) {
+        separate: Source::Links::Queue::Callback::Separated(a, r.task.batch, r.task.local, r.status()),
+        honors: Source::Links::Queue::Callback::Honors(a, r.task.batch, r.task.local, r.status()),
+        next: (m: Source::Links::Queue::State) → (p: Store::Address) → (xs: Source::Links::Queue::Nodes)
+            → (n: ℕ) → (v: View) → (visit: Dequeue::Visit(r, inv, m, p, xs, n, v))
+            → Job(Site::mk(r, inv, a, m, p, xs, n, v, visit), b),
+    }
+
+    theorem Installed::handlers(
+        { r: Dequeue::Run }, { inv: Dequeue::Invariant }, { a: Source::Links::Queue::Callback::Handler },
+        { b: Reloc::Body },
+        h: Installed(r, a, b),
+        jobs: Jobs(r, inv, a, b),
+    ): Metrics::Handlers(r, inv) {
+        Metrics::Handlers::mk(
+            { rw(h.invoke); a.preserves(r.task.batch, r.task.local, r.status(), h.parsed, jobs.separate, jobs.honors) },
+            λ m p xs n v visit home free => {
+                have job := jobs.next(m, p, xs, n, v, visit);
+                job.offer.answer(h, job.application, home, free)
+            },
+        )
+    }
+}

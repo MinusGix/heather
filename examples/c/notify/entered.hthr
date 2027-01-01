@@ -1,0 +1,75 @@
+// Facts at the last instruction of uv__queue_done. Both paths have
+// already unregistered the request. Only the non-null path asks the
+// application to run, on the same stack slot as the indirect call.
+export import self::binding;
+import std::core::option;
+import std::data::bitvec::resize;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Notify {
+    namespace Site(c: Site) {
+        fn notification(q: Source::Notify::Request) → Option<Source::Notify::Call> {
+            q.callback.map(Source::Notify::deliver(q.base, c.event().status))
+        }
+
+        fn done(q: Source::Notify::Request) → Source::Notify::Exit {
+            q.finish(Source::Notify::fields(c.a.win), c.current().heap, c.event().status)
+        }
+    }
+
+    struct Update(c: Site, q: Source::Notify::Request, u: View) {
+        read: c.a.eval(c.current(), c.event()) = Some(c.done(q)),
+        effect: c.map().RepresentsPointers(c.next(q).heap, u.mem),
+        remaining: u.mem.word(32, 4, c.map().at(q.cell(Source::Notify::fields(c.a.win)))) = q.active - 1,
+        keeps: Metrics::Keeps(Metrics::guard(c.r), c.v.mem, u.mem),
+        route: Route(c.r.own(), c.r.abi(), c.map(), c.v, c.notification(q), u),
+    }
+
+    theorem Offer::update(
+        { c: Site }, { b: Reloc::Body }, { q: Source::Notify::Request },
+        p: Offer(c, b, q),
+        h: Installed(c.r, c.a, b),
+        { u: View },
+        out: c.result(q, u),
+        free: Metrics::Separate(c.r, c.map()),
+    ): Update(c, q, u) {
+        Update::mk({ rw(Site::done, h.platform); out.source },
+            { rw(Site::next, Source::Links::Queue::Callback::Handler::next, h.platform); out.effect },
+            { rw(h.platform); out.remaining }, p.keeps(h, out, free), out.route)
+    }
+
+    fn Update::image(
+        { c: Site },
+        { q: Source::Notify::Request },
+        { u: View },
+        step: Update(c, q, u),
+    ) → Detach::Image(c.r.version, c.r.scene, c.r.task, c.next(q), u.mem) {
+        Detach::Image::mk(c.map(), step.effect, c.visit.prep.point.image.home)
+    }
+
+    struct Entered(c: Site, q: Source::Notify::Request, call: Source::Notify::Call, u: View) {
+        step: Update(c, q, u),
+        event: c.notification(q) = Some(call),
+        jump: At(c.r.own(), c.r.abi(), c.m.world.space, c.map(), c.v, call, u),
+        home: Metrics::Home(c.r, u.mem),
+        separate: Metrics::Separate(c.r, c.map()),
+    }
+
+    namespace Entered({ c: Site }, { q: Source::Notify::Request }, { call: Source::Notify::Call },
+        { u: View }, p: Entered(c, q, call, u)) {
+        theorem align: u.gpr.rsp.resize(4) = bv(8, 4) { rw(p.jump.tail.sp); c.visit.sent.align }
+
+        theorem back: u.returnTo() = c.r.back() { p.jump.back.trans(c.visit.sent.back) }
+
+        theorem arguments: call.request = q.base ∧ call.status = c.event().status {
+            have event := p.event;
+            rw(Site::notification) in event;
+            match q.callback {
+                None => false_elim(Option::none_ne_some(event)),
+                Some(f) => { rw(-Option::some_inj(event)); ⟨Refl(), Refl()⟩ },
+            }
+        }
+    }
+}

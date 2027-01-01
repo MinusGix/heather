@@ -1,0 +1,106 @@
+// The local function must come from the same object at the same
+// section placement as the work loop. Separately compiled copies
+// with the same ABI and name are not interchangeable.
+export import self::checked;
+export import self::rest;
+export import examples::c::metrics::invariant;
+import std::core::option;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Notify {
+    struct Linked(x: Source::Notify::Input, outer, inner: Reloc::Body) {
+        checked: Checked(x, outer.abi, inner),
+        file: inner.file = outer.file,
+        section: inner.r.section = outer.r.section,
+        text: inner.r.text = outer.r.text,
+    }
+
+    struct Installed(r: Dequeue::Run, a: Source::Links::Queue::Callback::Handler, b: Reloc::Body) {
+        link: Linked(a.source, r.code().route.body, b),
+        platform: a.win = win(r.abi()),
+        invoke: r.protocol.invoke = a.invoke,
+        sound: Rights::Sound(r.own()),
+        loaded: b.Loaded(r.own(), r.scene.bias),
+    }
+
+    theorem Installed::parsed(
+        { r: Dequeue::Run }, { a: Source::Links::Queue::Callback::Handler }, { b: Reloc::Body },
+        h: Installed(r, a, b),
+    ): Source::Notify::Verified(a.source, a.win) {
+        rw(h.platform);
+        h.link.checked.parsed
+    }
+
+    struct Site {
+        r: Dequeue::Run,
+        inv: Dequeue::Invariant,
+        a: Source::Links::Queue::Callback::Handler,
+        m: Source::Links::Queue::State,
+        node: Store::Address,
+        xs: Source::Links::Queue::Nodes,
+        n: ℕ,
+        v: View,
+        visit: Dequeue::Visit(r, inv, m, node, xs, n, v),
+    }
+
+    namespace Site(c: Site) {
+        fn current → Source::Links::Queue::State { Dequeue::changed(c.m, c.visit.take.out) }
+
+        fn map → Transfer::Layout(c.m.world.space) { c.visit.prep.point.image.map }
+
+        fn event → Source::Links::Queue::Callback::Event { c.r.event(c.node) }
+
+        fn next(q: Source::Notify::Request) → Source::Links::Queue::State { c.a.next(c.current(), q) }
+
+        fn result(q: Source::Notify::Request, u: View) → Sort {
+            Result(c.a.source, c.r.own(), c.r.abi(), c.m.world.space, c.map(), c.current().heap,
+                c.a.bytes(c.m.world.space, c.event().argument), c.event().argument, q, c.event().status, c.v, u)
+        }
+
+        fn reply(z: View) → Sort {
+            Metrics::Reply(c.r, c.inv, c.current(), c.node, c.xs, c.n, c.v, z)
+        }
+    }
+
+    struct Offer(c: Site, b: Reloc::Body, q: Source::Notify::Request) {
+        registered: Source::Links::Queue::Callback::Registered(c.a, c.current(), c.event(), q),
+        entry: c.map().at(c.a.address) = c.r.scene.bias + b.r.pc,
+        grants: Grants(c.r.own(), c.r.abi(), c.m.world.space, c.map(), q),
+    }
+
+    namespace Offer({ c: Site }, { b: Reloc::Body }, { q: Source::Notify::Request },
+        p: Offer(c, b, q), h: Installed(c.r, c.a, b)) {
+        theorem image: Image(c.r.abi(), c.m.world.space, c.map(), c.current().heap,
+            c.a.bytes(c.m.world.space, c.event().argument), c.event().argument, q, c.v)
+        {
+            have data := p.registered.data;
+            rw(h.platform) in data;
+            Image::mk(data, c.visit.sent.memory, c.visit.sent.argument)
+        }
+
+        theorem runs: Eventually(c.r.own(), c.result(q), c.v) {
+            have entry: c.v.rip = c.r.scene.bias + b.r.pc := c.visit.sent.callee.trans({
+                rw(p.registered.done);
+                p.entry
+            });
+            have clear: Dequeue::Unused(c.map(), c.v.top()) := {
+                rw(View::top, c.visit.sent.sp);
+                c.visit.prep.fields().clear
+            };
+            h.link.checked.run(own := c.r.own(), bias := c.r.scene.bias, h.sound, h.loaded, entry,
+                c.visit.sent.ready, clear, p.grants, p.image(h), c.visit.sent.status)
+        }
+
+        theorem keeps(
+            { u: View },
+            out: c.result(q, u), free: Metrics::Separate(c.r, c.map()),
+        ): Metrics::Keeps(Metrics::guard(c.r), c.v.mem, u.mem) {
+            have g := p.image(h);
+            rw(out.memory);
+            λ region saved => g.frame(Work::Private::region(free, g.ready.writable, region, saved))
+        }
+    }
+}
