@@ -903,8 +903,68 @@ on the current declarative record. `None` exposes an unmet assertion.
 whose value is still absent, both methods would throw. A binding initialized
 to the JavaScript value `undefined` already satisfies the positive theorem.
 The result for an individual closure assumes its parameter exists at call
-time. It leaves the choice of indices and the lifetime of the mapping to
-the arguments object algorithms.
+time. Creation chooses which indices can reach such a closure.
+
+### Which arguments share a parameter?
+
+```js
+// Sloppy function, evaluated as a Script
+function f(a, a) {
+    a = 41
+    const prior = [arguments[0], arguments[1]]
+    arguments[0] = 42
+    const middle = a
+    arguments[1] = 43
+    return [prior, middle, a]
+}
+f(7)     // [[7, undefined], 41, 41]
+f(7, 8)  // [[7, 41], 41, 43]
+```
+
+The second `a` hides the first even when it receives no argument. Try
+scanning only the supplied parameters and the first result will be wrong.
+[The translation](../../examples/javascript/arguments_creation.hthr)
+uses `BoundNames` on the full simple parameter list. A recursive call
+processes the suffix before its head. The head's name enters the visited
+list even if its position is past the end of the argument list.
+
+For any split of the names as `front ++ [x, ..tail]`,
+[`Arguments::eligible`](../../examples/javascript/arguments_alias.hthr)
+proves exactly when the position `front.len()` gets a pair of accessors.
+There must be an argument at that position and `x` must be absent from
+`tail`. Extra arguments have no pair. Neither does any index of an
+unmapped object. The [duplicate example](../../examples/javascript/arguments_twice.hthr)
+proves both index choices for arbitrary names and values. `through` then
+uses the actual getter and setter on the current parameter binding.
+
+What if a different position gets the same property key? A number
+conversion separates this question from the theorem on positions.
+[`last_supplied`](../../examples/javascript/arguments_lookup.hthr)
+runs the private definitions on a fresh extensible map. It proves the
+same equivalence at the resulting **string key** when the tested position
+is below 2⁵³ and there are at most 2⁵³ arguments. The proof uses
+injectivity of the decimal spelling of these exactly represented numbers.
+
+[`plain_shape` and `mapped_shape`](../../examples/javascript/arguments_objects.hthr)
+compare public properties in creation order. The unmapped object gets
+`length` first, an undefined parameter map slot and a non-configurable
+`callee` accessor that uses `%ThrowTypeError%` in both directions. The
+mapped object gets `length` after its indices, a separate null-prototype
+map and the function itself as a writable `callee`. The map accessors are
+configurable and non-enumerable. Each allocation cursor reserves two
+object identities per link.
+
+The [ordinary storage proof](../../examples/javascript/arguments_store.hthr)
+allows a repeated key while the previous property remains configurable.
+The creation proofs explain the initial links and their behaviour at the
+private map. To derive a whole JavaScript call one still needs function
+declaration instantiation, the public exotic methods and evaluation of
+the body.
+
+```sh
+scripts/ecma-import/translate.py --show CreateMappedArgumentsObject
+scripts/ecma-import/translate.py --uses MakeArgSetter
+```
 
 ### What does the built-in factory promise?
 

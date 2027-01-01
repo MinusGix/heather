@@ -1,0 +1,70 @@
+// A particular occurrence gets an accessor pair exactly when it was
+// supplied and its name occurs nowhere to its right. The name list
+// comes from the parameter syntax, not from the supplied values.
+import self::arguments_scan;
+
+namespace Arguments {
+    fn row(obj: Product, i: ℕ) → Option<Link> {
+        match obj.mapping {
+            None => None,
+            Some(m) => slot(m.links, i),
+        }
+    }
+
+    theorem plain(c: Intrinsics, fresh, i: ℕ, xs: List<Value>): row(unmapped(c, fresh, xs), i) = None { Refl() }
+
+    theorem extra(
+        c: Intrinsics, fresh, func, env, i: ℕ, ps: Names::FormalParameters, xs: List<Value>, simple: Simple(ps),
+        high: Names::formals(ps).len() <= i,
+    ): row(mapped(c, fresh, func, env, ps, xs, simple), i) = None {
+        have last := skip(c, env, xs.len(), Succ(Succ(fresh)), Names::formals(ps), [], 0, i,
+            { rw(add_left_zero); high });
+        rw(append_nil) in last;
+        last
+    }
+
+    theorem exact(
+        c: Intrinsics, fresh, func, env: ℕ, ps: Names::FormalParameters, xs: List<Value>, simple: Simple(ps),
+        front, tail: List<JSString>, x: JSString,
+        shape: Names::formals(ps) = front ++ [x, ..tail],
+    ):
+        row(mapped(c, fresh, func, env, ps, xs, simple), front.len()) =
+        if Lexical::includes(tail, x) {
+            None
+        } else {
+            if front.len() < xs.len() {
+                let later := scan(c, env, xs.len(), Succ(Succ(fresh)), tail, Succ(front.len()));
+                Some(pair(c, env, later.next, front.len(), x))
+            } else {
+                None
+            }
+        }
+    {
+        let first := Succ(Succ(fresh));
+        have drop := skip(c, env, xs.len(), first, front, [x, ..tail], 0, front.len(),
+            { rw(add_left_zero); le_refl(_) });
+        rw(add_left_zero) in drop;
+        rw(mapped, shape);
+        drop.trans(head(c, env, xs.len(), first, front.len(), x, tail))
+    }
+
+    theorem eligible(
+        c: Intrinsics, fresh, func, env: ℕ, ps: Names::FormalParameters, xs: List<Value>, simple: Simple(ps),
+        front, tail: List<JSString>, x: JSString,
+        shape: Names::formals(ps) = front ++ [x, ..tail],
+    ):
+        row(mapped(c, fresh, func, env, ps, xs, simple), front.len()).is_some() = true
+            ↔ front.len() < xs.len() ∧ ¬Mem(x, tail)
+    {
+        rw(exact(c, fresh, func, env, ps, xs, simple, front, tail, x, shape));
+        match h: Lexical::includes(tail, x) {
+            true => ⟨λ bad => false_elim(impossible_ft(bad)),
+                λ ok => false_elim(ok.right(Lexical::membership(tail, x).mp(h)))⟩,
+            false => if given: front.len() < xs.len() {
+                ⟨λ _ => ⟨given, λ m => impossible_ft(h.symm.trans(Lexical::membership(tail, x).mpr(m)))⟩, λ _ => Refl()⟩
+            } else {
+                ⟨λ bad => false_elim(impossible_ft(bad)), λ ok => false_elim(given(ok.left))⟩
+            },
+        }
+    }
+}

@@ -1,0 +1,80 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::arguments_inputs;
+
+// ECMA-262 #sec-createunmappedargumentsobject
+namespace Arguments {
+    fn elements(d: DecimalFormat, xs: List<Value>) → ℕ → List<Closure::Property> {
+        match xs {
+            [] => λ _ => [],
+            [v, .._] with (rest) => λ i => {
+                let p := Closure::Property::mk(JSArray::key_at(d, i), DataProperty(v, true, true, true));
+                [p, ..rest(Succ(i))]
+            },
+        }
+    }
+
+    fn unmapped(c: Intrinsics, fresh: ℕ, xs: List<Value>) → Product {
+        let obj := CreationHeap::ready(Some(c.parent), [parameter_slot]).set(parameter_slot, Data(Undefined));
+        let size :=
+            Closure::Property::mk(JSArray::length, DataProperty(Number(JSArray::num(xs.len())), true, false, true));
+        let entries := elements(c.digits, xs, 0);
+        let iter := Closure::Property::mk(SymbolKey(c.iterator), DataProperty(Object(c.values), true, false, true));
+        let poison := AccessorProperty(Some(c.throw_type_error), Some(c.throw_type_error), false, false);
+        let last := Closure::Property::mk(callee, poison);
+        Product::mk(fresh, obj, None, [size, ..entries] ++ [iter, last], Succ(fresh))
+    }
+}
+
+// ECMA-262 #sec-createmappedargumentsobject
+namespace Arguments {
+    fn pair(c: Intrinsics, env, id, i: ℕ, name: JSString) → Link {
+        let getter := Arg::anonymous(c.functions, Arg::Getter::mk(name, env), 0);
+        let setter := Arg::anonymous(c.functions, Arg::Setter::mk(name, env), 1);
+        Link::mk(i, JSArray::key_at(c.digits, i), id, getter, setter, false, true)
+    }
+
+    fn visit(c: Intrinsics, env, len, i: ℕ, name: JSString, later: Scan) → Scan {
+        if Lexical::includes(later.seen, name) {
+            later
+        } else {
+            let seen := later.seen ++ [name];
+            if i < len {
+                let link := pair(c, env, later.next, i, name);
+                Scan::mk(seen, [link, ..later.links], later.next + 2)
+            } else {
+                later with { seen = seen }
+            }
+        }
+    }
+
+    fn scan(c: Intrinsics, env, len, first: ℕ, names: List<JSString>) → ℕ → Scan {
+        match names {
+            [] => λ _ => Scan::mk([], [], first),
+            [name, .._] with (rest) => λ i => visit(c, env, len, i, name, rest(Succ(i))),
+        }
+    }
+
+    fn mapped(
+        c: Intrinsics,
+        fresh, func, env: ℕ,
+        ps: Names::FormalParameters,
+        xs: List<Value>,
+        simple: Simple(ps),
+    ) → Product {
+        let layout := OrdinaryLayout::mk([PrototypeName, ExtensibleName, parameter_slot], by decide, by decide);
+        let obj := layout.make_basic_object().set(PrototypeName, Data(Object(c.parent)));
+        let id := Succ(fresh);
+        let table := CreationHeap::ready(None, []);
+        let start := obj.set(parameter_slot, Data(Object(id)));
+        let names := Names::formals(ps);
+        let size :=
+            Closure::Property::mk(JSArray::length, DataProperty(Number(JSArray::num(xs.len())), true, false, true));
+        let entries := elements(c.digits, xs, 0);
+        let iter := Closure::Property::mk(SymbolKey(c.iterator), DataProperty(Object(c.values), true, false, true));
+        let rows := scan(c, env, xs.len(), Succ(id), names, 0);
+        let mapping := ParameterMap::mk(id, table, rows.links);
+        let last := Closure::Property::mk(callee, DataProperty(Object(func), true, false, true));
+        Product::mk(fresh, start, Some(mapping), entries ++ [size, iter, last], rows.next)
+    }
+}

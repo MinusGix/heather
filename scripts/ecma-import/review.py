@@ -43,6 +43,8 @@ import function_emit
 import function_model
 import declarative
 import block_model
+import arguments_model
+import arguments_schema
 import builtin_model
 import builtin_schema
 import closure_model
@@ -293,6 +295,7 @@ import declarative;
 import block_instantiation;
 import function_creation;
 import builtin_creation;
+import arguments_creation;
 import promotion;
 import super_access;
 import conversions;
@@ -387,6 +390,11 @@ import references;"""]
     descriptor_editions.verify()
     headers = view_editions.headers(text, headers)
     headers = list_model.headers(text, headers)
+    mapped = arguments_schema.MAPPED
+    heading = clauses(text, [mapped])[mapped].partition("</h1>")[0]
+    function_only = "an ECMAScript function object," in " ".join(heading.split())
+    if function_only:
+        headers = {**headers, mapped: headers[mapped].replace("an Object,", "an ECMAScript function object,")}
     productions = PRODUCTIONS
     clause = bound_grammar.CLAUSE
     constant = constant_grammar.CLAUSE
@@ -540,6 +548,11 @@ import references;"""]
             rule = resolved
         if rule.clause == PROMOTE:
             parts.append(promotion_model.compare(rule))
+            continue
+        if rule.clause in arguments_schema.HEADERS:
+            parts.append(arguments_model.compare(rule))
+            if rule.clause == mapped and function_only and restrictions is not None:
+                restrictions.append("CreateMappedArgumentsObject agrees for an ECMAScript function object as callee.")
             continue
         if rule.clause in builtin_schema.HEADERS:
             parts.append(builtin_model.compare(rule, earlier=digest == ES2025))

@@ -1,0 +1,62 @@
+// CreateMappedArgumentsObject receives a simple parameter list. Keep
+// the syntax tree itself so that BoundNames supplies the names, including
+// duplicates. Fresh object numbers start above the caller's live objects.
+import self::argument_access;
+import self::array_names;
+import self::bound_parameters;
+import self::lexical_laws;
+
+namespace Arguments {
+    struct Intrinsics {
+        parent: ℕ,
+        values: ℕ,
+        iterator: ℕ,
+        throw_type_error: ℕ,
+        digits: DecimalFormat,
+        functions: Builtin::Runtime,
+    }
+
+    fn Simple(ps: Names::FormalParameters) → Sort { Parameters::group(Parsed::group(ps)).simple = true }
+
+    // As for Closure::Field, extra slot numbers are local to the
+    // allocation layout. This one is the only additional slot.
+    fn parameter_slot → SlotName { ExtraName(0) }
+
+    struct Link {
+        index: ℕ,
+        key: PropertyKey,
+        getter_id: ℕ,
+        getter: Builtin::Product<Arg::Getter>,
+        setter: Builtin::Product<Arg::Setter>,
+        enumerable: Bool,
+        configurable: Bool,
+    }
+
+    fn Link::cell(link: Link) → OwnProperty {
+        AccessorProperty(Some(link.getter_id), Some(Succ(link.getter_id)), link.enumerable, link.configurable)
+    }
+
+    // Rows are newest first, the reverse of allocation order. The set
+    // of visited names can grow even when no row is added.
+    struct Scan {
+        seen: List<JSString>,
+        links: List<Link>,
+        next: ℕ,
+    }
+
+    struct ParameterMap {
+        id: ℕ,
+        allocation: NewOrdinary,
+        links: List<Link>,
+    }
+
+    struct Product {
+        id: ℕ,
+        allocation: NewOrdinary,
+        mapping: Option<ParameterMap>,
+        own: List<Closure::Property>,
+        next: ℕ,
+    }
+
+    fn callee → PropertyKey { StringKey(JSString::ascii("callee")) }
+}

@@ -95,12 +95,14 @@ from assignment import RIGHT, assignment
 from bindings import binding
 import declarative
 import block_model
+import arguments_model
+import arguments_schema
 import builtin_model
 import builtin_schema
 import closure_model
 import closure_schema
 import promotion_model
-from source import BUILTINS, CLOSURES, PROMOTION, PROMOTE, IS_CTOR
+from source import ARGUMENT_OBJECTS, BUILTINS, CLOSURES, PROMOTION, PROMOTE, IS_CTOR
 from source import DECLARATIVE, DECLARATIVE_HEADERS, BLOCK_CODE, BLOCK_INIT
 from conversions import conversion
 from extensibility import extensibility
@@ -470,6 +472,8 @@ def emit(algorithm):
             return strict_model.definition(algorithm), None
         if algorithm.clause in REALM_HEADERS:
             return realm_model.operation(algorithm), None
+        if algorithm.clause in arguments_schema.HEADERS:
+            return arguments_model.lower(arguments_model.read(algorithm)), None
         if algorithm.clause in builtin_schema.HEADERS:
             return builtin_model.read(algorithm).code, None
         if algorithm.clause in closure_schema.HEADERS:
@@ -731,6 +735,8 @@ def destination(algorithm):
         return REFERENCES
     if algorithm.clause in (IS_CTOR, PROMOTE):
         return PROMOTION
+    if algorithm.clause in arguments_schema.HEADERS:
+        return ARGUMENT_OBJECTS
     if algorithm.clause in builtin_schema.HEADERS:
         return BUILTINS
     if algorithm.clause in closure_schema.HEADERS:
@@ -753,7 +759,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (DECLARATIVE, "declarative_inputs"), (BLOCK_CODE, "block_inputs"),
               (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"), (NUMBER_OPERATIONS, "number_data"),
               (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),
-              (PROMOTION, "promotion_inputs"), (BUILTINS, "builtin_inputs"),
+              (PROMOTION, "promotion_inputs"), (BUILTINS, "builtin_inputs"), (ARGUMENT_OBJECTS, "arguments_inputs"),
               (CLOSURES, "closure_inputs"), (REALMS, "realm_data"), (CREATION, "creation_data"), (CONSTRUCTORS, "constructor_data"), (BIGINT_CONVERSIONS, "order"),
               (BIGINT_ARITHMETIC, "values"), (BIGINT_PARTIAL, "records"), (BIGINT_SHIFTS, "values"),
               (BIGINT_BITWISE, "bigint_bits_kernel"), (BIGINT_TEXT, "radix_data"),

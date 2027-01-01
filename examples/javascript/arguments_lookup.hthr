@@ -1,0 +1,143 @@
+// Numeric positions in the reverse scan and the actual string keys
+// on the private ordinary object. Only the step relating the two
+// needs a bound on the number of supplied arguments.
+import self::arguments_links;
+
+namespace Arguments {
+    fn accepts(k: PropertyKey, p: Link) → Bool { k == p.key }
+
+    fn find(rows: List<Link>, k: PropertyKey) → Option<Link> {
+        match rows {
+            [] => None,
+            [p, .._] with (rest) => if accepts(k, p) { Some(p) } else { rest },
+        }
+    }
+
+    theorem separate(d: DecimalFormat, i, j: ℕ, a: i < 2 ^ 53, b: j < 2 ^ 53):
+        (JSArray::key_at(d, i) == JSArray::key_at(d, j): Bool) = (i == j: Bool)
+    {
+        let s: JSSize := Restricted::mk(i, a);
+        let t: JSSize := Restricted::mk(j, b);
+        have keys := PropertyKey.eq_reflects(JSArray::key_at(d, i), JSArray::key_at(d, j));
+        match h: (i == j: Bool) {
+            true => Reflects::eq_true(_, keys, cong_fn(JSArray::key_at(d), same_reflects(i, j).left(h))),
+            false => Reflects::eq_false(_, keys, λ bad => {
+                have eq := JSArray::string_inj(JSArray::spelling(d, i), JSArray::spelling(d, j), bad);
+                rw(JSArray::exact_name(d, s), JSArray::exact_name(d, t)) in eq;
+                same_reflects(i, j).right(h)(cong_fn(λ (r: JSSize) => r.value, DecimalKey::injective(s, t, eq)))
+            }),
+        }
+    }
+
+    fn Printed(c: Intrinsics, rows: List<Link>) → Sort {
+        ∀ p ∈ rows, p.index < 2 ^ 53 ∧ p.key = JSArray::key_at(c.digits, p.index)
+    }
+
+    theorem printed(
+        c: Intrinsics, env, len, first, i: ℕ, ns: List<JSString>,
+        bound: len <= 2 ^ 53,
+    ): Printed(c, scan(c, env, len, first, ns, i).links) {
+        λ p mem => {
+            have ⟨_, hi, _, _, name, same⟩ := fits(c, env, len, first, ns, i).right(p, mem);
+            ⟨lt_of_lt_of_le(hi, bound), { rw(same); Refl() }⟩
+        }
+    }
+
+    theorem indexed(c: Intrinsics, rows: List<Link>, j: ℕ, small: j < 2 ^ 53):
+        Printed(c, rows) → find(rows, JSArray::key_at(c.digits, j)) = slot(rows, j)
+    {
+        match rows {
+            [] => λ _ => Refl(),
+            [p, ..ps] with (ih) => λ ready => {
+                have ⟨safe, key⟩ := ready(p, Inl(Refl()));
+                have rest := ih(λ a m => ready(a, Inr(m)));
+                have matches: accepts(JSArray::key_at(c.digits, j), p) = (j == p.index: Bool) := {
+                    rw(accepts, key);
+                    separate(c.digits, j, p.index, small, safe)
+                };
+                rw(find, slot, matches, rest);
+                Refl()
+            },
+        }
+    }
+
+    theorem last_write<X>(id: ℕ, items: List<Closure::Property>, p: Closure::Property):
+        ∀ s: KeyLog<X>, Closure::commit(items ++ [p], id, s) = Closure::commit(items, id, s).put(id, p.key, p.cell)
+    {
+        match items {
+            [] => λ _ => Refl(),
+            [first, .._] with (ih) => λ s => ih(s.put(id, first.key, first.cell)),
+        }
+    }
+
+    theorem lookup<X>(id: ℕ, s: KeyLog<X>, rows: List<Link>, k: PropertyKey, blank: s.heap.own(id, k) = None):
+        Closure::commit(rows.rev().map(seal), id, s).heap.own(id, k) = find(rows, k).map(Link::cell)
+    {
+        match rows {
+            [] => blank,
+            [p, ..ps] with (ih) => {
+                let t := Closure::commit(ps.rev().map(seal), id, s);
+                rw(List::rev, map_append, last_write(id, ps.rev().map(seal), seal(p), s), find);
+                match hit: accepts(k, p) {
+                    true => { rw(PropertyKey.eq_reflects(k, p.key).left(hit)); t.heap.installed(id, p.key, p.cell()) },
+                    false => {
+                        have diff: (k == p.key: Bool) = false := hit;
+                        t.heap.frame(id, p.key, p.cell(), id, k, by ground(diff)).trans(ih)
+                    },
+                }
+            },
+        }
+    }
+
+    fn installed<X>(s: KeyLog<X>, id: ℕ, rows: List<Link>, k: PropertyKey) → Option<OwnProperty> {
+        install(id, rows.rev()).run(s).snd.heap.own(id, k)
+    }
+
+    // The first fresh identity is the arguments object. The second
+    // belongs to its private map, followed by the accessor pairs.
+    theorem actual<X>(
+        c: Intrinsics, fresh, func, env: ℕ, ps: Names::FormalParameters, xs: List<Value>, simple: Simple(ps),
+        s: KeyLog<X>,
+        open: Open(s, Succ(fresh)),
+        blank: ∀ k: PropertyKey, s.heap.own(Succ(fresh), k) = None,
+        bound: xs.len() <= 2 ^ 53,
+        j: ℕ,
+        small: j < 2 ^ 53,
+    ):
+        installed(s, Succ(fresh), scan(c, env, xs.len(), Succ(Succ(fresh)), Names::formals(ps), 0).links,
+            JSArray::key_at(c.digits, j))
+        = row(mapped(c, fresh, func, env, ps, xs, simple), j).map(Link::cell)
+    {
+        let first := Succ(Succ(fresh));
+        let ns := Names::formals(ps);
+        let rows := scan(c, env, xs.len(), first, ns, 0).links;
+        let key := JSArray::key_at(c.digits, j);
+        rw(installed, map_writes(c, env, xs.len(), first, 0, Succ(fresh), ns, s, open));
+        have cells := lookup(Succ(fresh), s, rows, key, blank(key));
+        have printed_rows := printed(c, env, xs.len(), first, 0, ns, bound);
+        rw(indexed(c, rows, j, small, printed_rows)) in cells;
+        cells
+    }
+
+    theorem last_supplied<X>(
+        c: Intrinsics, fresh, func, env: ℕ, ps: Names::FormalParameters, xs: List<Value>,
+        simple: Simple(ps),
+        s: KeyLog<X>,
+        open: Open(s, Succ(fresh)),
+        blank: ∀ k: PropertyKey, s.heap.own(Succ(fresh), k) = None,
+        bound: xs.len() <= 2 ^ 53,
+        front, tail: List<JSString>, x: JSString,
+        shape: Names::formals(ps) = front ++ [x, ..tail],
+        small: front.len() < 2 ^ 53,
+    ):
+        installed(s, Succ(fresh), scan(c, env, xs.len(), Succ(Succ(fresh)), Names::formals(ps), 0).links,
+            JSArray::key_at(c.digits, front.len())).is_some() = true
+            ↔ front.len() < xs.len() ∧ ¬Mem(x, tail)
+    {
+        have indexed := eligible(c, fresh, func, env, ps, xs, simple, front, tail, x, shape);
+        rw(actual(c, fresh, func, env, ps, xs, simple, s, open, blank, bound, front.len(), small));
+        match row(mapped(c, fresh, func, env, ps, xs, simple), front.len()) generalizing (indexed) {
+            _ => indexed,
+        }
+    }
+}

@@ -1,0 +1,154 @@
+// The reverse pass remembers every name. Checking the argument count
+// one step too soon would incorrectly revive an earlier duplicate.
+import self::arguments_creation;
+
+namespace Arguments {
+    fn slot(links: List<Link>, i: ℕ) → Option<Link> {
+        match links {
+            [] => None,
+            [p, .._] with (rest) => if i == p.index { Some(p) } else { rest },
+        }
+    }
+
+    theorem remember(c: Intrinsics, env, len, i: ℕ, name: JSString, later: Scan, x: JSString):
+        Mem(x, visit(c, env, len, i, name, later).seen) ↔ x = name ∨ Mem(x, later.seen)
+    {
+        rw(visit);
+        match seen: Lexical::includes(later.seen, name) {
+            true => {
+                have mem := Lexical::membership(later.seen, name).mp(seen);
+                ⟨λ h => Inr(h), λ h => match h {
+                    Inl(eq) => { rw(eq); mem },
+                    Inr(tail) => tail,
+                }⟩
+            },
+            false => {
+                have add: Mem(x, later.seen ++ [name]) ↔ x = name ∨ Mem(x, later.seen) :=
+                    ⟨
+                        λ h => match Mem::append.mp(h) {
+                            Inl(m) => Inr(m),
+                            Inr(Inl(eq)) => Inl(eq),
+                            Inr(Inr(none)) => false_elim(none),
+                        },
+                        λ h => match h {
+                            Inl(eq) => Mem::right(Inl(eq)),
+                            Inr(m) => Mem::left(m),
+                        },
+                    ⟩;
+                if h: i < len { add } else { add }
+            },
+        }
+    }
+
+    theorem seen(c: Intrinsics, env, len, first: ℕ, names: List<JSString>):
+        ∀ i: ℕ, ∀ x: JSString, Mem(x, scan(c, env, len, first, names, i).seen) ↔ Mem(x, names)
+    {
+        match names {
+            [] => λ _ _ => ⟨λ h => h, λ h => h⟩,
+            [name, ..tail] with (ih) => λ i x => {
+                let later := scan(c, env, len, first, tail, Succ(i));
+                have h := remember(c, env, len, i, name, later, x);
+                have rest := ih(Succ(i), x);
+                ⟨
+                    λ m => match h.mp(m) {
+                        Inl(eq) => Inl(eq),
+                        Inr(t) => Inr(rest.mp(t)),
+                    },
+                    λ m => h.mpr(match m {
+                        Inl(eq) => Inl(eq),
+                        Inr(t) => Inr(rest.mpr(t)),
+                    }),
+                ⟩
+            },
+        }
+    }
+
+    theorem preserved(
+        c: Intrinsics, env, len, i, j: ℕ, name: JSString, later: Scan,
+        apart: ¬(j = i),
+    ): slot(visit(c, env, len, i, name, later).links, j) = slot(later.links, j) {
+        rw(visit);
+        match Lexical::includes(later.seen, name) {
+            true => Refl(),
+            false => if h: i < len {
+                have diff := Reflects::eq_false(_, same_reflects(j, i), apart);
+                rw(slot, pair, diff);
+                Refl()
+            } else {
+                Refl()
+            },
+        }
+    }
+
+    theorem earlier(c: Intrinsics, env, len, first: ℕ, names: List<JSString>):
+        ∀ i, j: ℕ, j < i → slot(scan(c, env, len, first, names, i).links, j) = None
+    {
+        match names {
+            [] => λ _ _ _ => Refl(),
+            [x, ..xs] with (ih) => λ i j before => {
+                let later := scan(c, env, len, first, xs, Succ(i));
+                preserved(c, env, len, i, j, x, later, ne_of_lt(before)).trans(ih(Succ(i), j, by omega))
+            },
+        }
+    }
+
+    theorem skip(c: Intrinsics, env, len, first: ℕ, front, tail: List<JSString>):
+        ∀ i, j: ℕ, i + front.len() <= j
+            → slot(scan(c, env, len, first, front ++ tail, i).links, j)
+        = slot(scan(c, env, len, first, tail, i + front.len()).links, j)
+    {
+        match front {
+            [] => λ i _ _ => { rw(List::len, plus_zero_right); Refl() },
+            [x, ..xs] with (ih) => λ i j beyond => {
+                have step: i + [x, ..xs].len() = Succ(i) + xs.len() := { rw(List::len); by omega };
+                rw(step) in beyond;
+                rw(step);
+                have apart: ¬(j = i) := by omega;
+                let later := scan(c, env, len, first, xs ++ tail, Succ(i));
+                preserved(c, env, len, i, j, x, later, apart).trans(ih(Succ(i), j, beyond))
+            },
+        }
+    }
+
+    theorem includes(c: Intrinsics, env, len, first, i: ℕ, names: List<JSString>, x: JSString):
+        Lexical::includes(scan(c, env, len, first, names, i).seen, x) = Lexical::includes(names, x)
+    {
+        let later := scan(c, env, len, first, names, i);
+        have both := seen(c, env, len, first, names, i, x);
+        have actual := Lexical::membership(later.seen, x);
+        have expected := Lexical::membership(names, x);
+        match h: Lexical::includes(names, x) {
+            true => actual.mpr(both.mpr(expected.mp(h))),
+            false => Bool::eq_false_of_not_true(λ yes => {
+                have bad := expected.mpr(both.mp(actual.mp(yes)));
+                impossible_ft(h.symm.trans(bad))
+            }),
+        }
+    }
+
+    theorem head(c: Intrinsics, env, len, first, i: ℕ, name: JSString, tail: List<JSString>):
+        slot(scan(c, env, len, first, [name, ..tail], i).links, i)
+        = if Lexical::includes(tail, name) {
+            None
+        } else {
+            if i < len {
+                Some(pair(c, env, scan(c, env, len, first, tail, Succ(i)).next, i, name))
+            } else {
+                None
+            }
+        }
+    {
+        have miss := earlier(c, env, len, first, tail, Succ(i), i, by omega);
+        rw(scan, visit, includes(c, env, len, first, Succ(i), tail, name));
+        match Lexical::includes(tail, name) {
+            true => miss,
+            false => if h: i < len {
+                have eq := Reflects::eq_true(_, same_reflects(i, i), Refl());
+                rw(slot, pair, eq);
+                Refl()
+            } else {
+                miss
+            },
+        }
+    }
+}

@@ -27,12 +27,13 @@ import strict_schema
 import asi_schema
 import early_schema
 import conflict_schema
+import arguments_schema
 import builtin_schema
 import closure_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "1ff1d0baa06d87703c9418bc23ab358461bb1d367b0bf2ab789132d8150944ac"
+SNAPSHOT_SHA256 = "12cef16bc91e28a6e406bc302473d813eafea60722c9f54dc75d53e82b1876d5"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -613,6 +614,7 @@ PROMOTION = DIRECTORY / "promotion.hthr"
 IS_CTOR = "sec-isconstructor"
 PROMOTE = "sec-makeconstructor"
 BUILTINS = DIRECTORY / "builtin_creation.hthr"
+ARGUMENT_OBJECTS = DIRECTORY / "arguments_creation.hthr"
 CLOSURES = DIRECTORY / "function_creation.hthr"
 CREATION = DIRECTORY / "creation.hthr"
 REALMS = DIRECTORY / "realms.hthr"
@@ -676,6 +678,7 @@ ORDER_HEADERS = {
 STRING_GRAMMAR = "sec-tonumber-applied-to-the-string-type"
 INTEGER_MV = "sec-runtime-semantics-mv-for-stringintegerliteral"
 CHILDREN = {
+    arguments_schema.MAPPED: (builtin_schema.GET, builtin_schema.SET),
     strict_schema.PARENT: (strict_schema.IS_STRICT,),
     OWN_SYMBOLS: (GET_KEYS,),
     LIST_KEYS: (SORT_KEYS,),
@@ -801,6 +804,7 @@ HEADERS = {
     **CREATION_HEADERS,
     **closure_schema.HEADERS,
     **builtin_schema.HEADERS,
+    **arguments_schema.HEADERS,
     IS_CTOR: "IsConstructor ( _argument_: an ECMAScript language value, ): a Boolean",
     PROMOTE: ("MakeConstructor ( _F_: an ECMAScript function object or a built-in function object, "
               "optional _writablePrototype_: a Boolean, optional _prototype_: an Object, ): ~unused~"),
@@ -1403,7 +1407,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
     parts = clauses(snapshot, {c: None for root in wanted for c in subtree(root)})
     indices = key_schema.read(snapshot) if headers.keys() & (KEY_HEADERS | ARRAY_METHODS).keys() else None
     attributes = None
-    if headers.keys() & PROPERTY_RULES.keys():
+    if headers.keys() & (PROPERTY_RULES | arguments_schema.HEADERS).keys():
         attributes = descriptor_schema.read(descriptor_schema.classification(snapshot),
                                             table(snapshot, descriptor_schema.TABLE))
     elements = element_table.read(table(snapshot, element_table.TABLE)) if headers.keys() & ELEMENT_TABLE_USERS.keys() else ()
@@ -1481,7 +1485,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
             seen[production] = Algorithm(clause, production, steps + nested, 1 + snapshot.count("\n", 0, first),
                                          production or actual, params, receiver, conversion=conversion,
                                          elements=elements if clause in ELEMENT_TABLE_USERS else (),
-                                         attributes=attributes if clause in PROPERTY_RULES else None,
+                                         attributes=attributes if clause in PROPERTY_RULES or clause in arguments_schema.HEADERS else None,
                                          indices=indices if clause in KEY_HEADERS or clause in ARRAY_METHODS else None,
                                          strictness=strictness if clause == strict_schema.IS_STRICT else None,
                                          semicolons=semicolons if clause == strict_schema.IS_STRICT else None,

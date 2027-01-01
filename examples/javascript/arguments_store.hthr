@@ -1,0 +1,177 @@
+// Ordinary storage during construction. Data and accessor descriptors
+// are complete. Every earlier property stays configurable until the last
+// definition, even if rounding a large index repeats a key.
+import self::arguments_creation;
+import self::object_cells;
+
+namespace Arguments {
+    fn editable(p: Option<OwnProperty>) → Bool {
+        match p {
+            None => true,
+            Some(old) => old.configurable(),
+        }
+    }
+
+    fn Open<X>(s: KeyLog<X>, id: ℕ) → Sort {
+        s.heap.extensible(id) = true ∧ ∀ k: PropertyKey, editable(s.heap.own(id, k)) = true
+    }
+
+    theorem empty<X>(
+        s: KeyLog<X>, id: ℕ,
+        open: s.heap.extensible(id) = true,
+        blank: ∀ k: PropertyKey, s.heap.own(id, k) = None,
+    ): Open(s, id) {
+        ⟨open, λ k => { rw(blank(k)); Refl() }⟩
+    }
+
+    theorem still_open<X>(
+        s: KeyLog<X>, id: ℕ, k: PropertyKey, cell: OwnProperty,
+        ready: Open(s, id),
+        can: cell.configurable() = true,
+    ): Open(s.put(id, k, cell), id) {
+        apply And::mk(ready.left);
+        λ other => {
+            have own: editable(s.heap.install(id, k, cell).own(id, other)) = true :=
+                match h: (other == k: Bool) {
+                    true => {
+                        have eq := PropertyKey.eq_reflects(other, k).left(h);
+                        rw(eq, s.heap.installed(id, k, cell));
+                        can
+                    },
+                    false => { rw(s.heap.frame(id, k, cell, id, other, by ground(h))); ready.right(other) },
+                };
+            own
+        }
+    }
+
+    theorem installable(
+        old: Option<OwnProperty>, p: OwnProperty,
+        can: editable(old) = true,
+    ): p.describe().validate(true, old) = Install(p) {
+        match old generalizing (can) {
+            None => match p {
+                _ => Refl(),
+            },
+            Some(o) => {
+                have config: o.configurable() = true := can;
+                have later: p.describe().early_return(o) = None := match p {
+                    _ => { rw(PropertyDescriptor::early_return, config); Refl() },
+                };
+                rw(PropertyDescriptor::validate, later);
+                match o {
+                    _ => match p {
+                        _ => Refl(),
+                    },
+                }
+            },
+        }
+    }
+
+    theorem written<X>(s: KeyLog<X>, id: ℕ, k: PropertyKey, p: OwnProperty, ready: Open(s, id)):
+        KeyLog::define(id, k, p.describe()).run(s) = (Ok(true), s.put(id, k, p))
+    {
+        rw(s.definition(id, k, p.describe()), ready.left, installable(s.heap.own(id, k), p, ready.right(k)));
+        Refl()
+    }
+
+    theorem name_call<S>(vm: Calls<S>, symbol, i: ℕ, d: DecimalFormat):
+        vm.to_string(symbol, DecimalKey::extend(d), Number(JSArray::num(i))) = Eval::pure(JSArray::spelling(d, i))
+    {
+        vm.normal_string(symbol, DecimalKey::extend(d), PNumber(JSArray::num(i)))
+    }
+
+    // Every indexed write has exactly these attributes. Check the
+    // CreateDataPropertyOrThrow path as well as the full definition.
+    theorem data<X>(
+        ops: PropertyOps<KeyLog<X>>, call: KeyLog::Hook<X>, id: ℕ, k: PropertyKey, v: Value, s: KeyLog<X>,
+        ready: Open(s, id),
+    ): KeyLog::ordinary(call).create_or_throw(ops, id, k, v).run(s) =
+        (Ok(()), s.put(id, k, DataProperty(v, true, true, true)))
+    {
+        let cell := DataProperty(v, true, true, true);
+        have ok: KeyLog::define(id, k, NewData(v, true, true, true).describe()).run(s) =
+            (Ok(true), s.put(id, k, cell)) := written(s, id, k, cell, ready);
+        rw(Ordinary::create_or_throw, Ordinary::create_data_property, KeyLog::ordinary, Eval::bind, ok);
+        Refl()
+    }
+
+    fn Ready(ps: List<Closure::Property>) → Sort {
+        match ps {
+            [] => Unit,
+            [p, ..xs] with (tail) => (p.cell.configurable() = true ∨ xs = []) ∧ tail,
+        }
+    }
+
+    fn publish<X>(ops: PropertyOps<KeyLog<X>>, id: ℕ, ps: List<Closure::Property>) → Eval<KeyLog<X>, Unit> {
+        match ps {
+            [] => Eval::pure(()),
+            [p, .._] with (rest) =>
+                ops.define_property_or_throw(id, p.key, p.cell.describe(), KeyLog::define).bind(λ _ => rest),
+        }
+    }
+
+    theorem public_writes<X>(ops: PropertyOps<KeyLog<X>>, id: ℕ, ps: List<Closure::Property>):
+        ∀ s: KeyLog<X>, Open(s, id)
+            → Ready(ps)
+            → publish(ops, id, ps).run(s) = (Ok(()), Closure::commit(ps, id, s))
+    {
+        match ps {
+            [] => λ _ _ _ => Refl(),
+            [p, ..xs] with (ih) => λ s open ready => {
+                have first: ops.define_property_or_throw(id, p.key, p.cell.describe(), KeyLog::define).run(s) =
+                    (Ok(()), s.put(id, p.key, p.cell)) := {
+                        rw(PropertyOps::define_property_or_throw, Eval::bind, written(s, id, p.key, p.cell, open));
+                        Refl()
+                    };
+                rw(publish, Eval::bind, first, Closure::commit);
+                match ready.left {
+                    Inl(can) => ih(_, still_open(s, id, p.key, p.cell, open, can), ready.right),
+                    Inr(last) => { rw(last); Refl() },
+                }
+            },
+        }
+    }
+
+    theorem elements_ready(c: Intrinsics, xs: List<Value>):
+        ∀ i: ℕ, ∀ suffix: List<Closure::Property>, Ready(suffix) → Ready(elements(c.digits, xs, i) ++ suffix)
+    {
+        match xs {
+            [] => λ _ _ h => h,
+            [_, .._] with (ih) => λ i tail h => ⟨Inl(Refl()), ih(Succ(i), tail, h)⟩,
+        }
+    }
+
+    theorem unmapped_ready(c: Intrinsics, fresh: ℕ, xs: List<Value>): Ready(unmapped(c, fresh, xs).own) {
+        ⟨Inl(Refl()), elements_ready(c, xs, 0, _, ⟨Inl(Refl()), Inr(Refl()), ()⟩)⟩
+    }
+
+    theorem mapped_ready(
+        c: Intrinsics, fresh, func, env: ℕ, ps: Names::FormalParameters, xs: List<Value>, simple: Simple(ps),
+    ): Ready(mapped(c, fresh, func, env, ps, xs, simple).own) {
+        elements_ready(c, xs, 0, _, ⟨Inl(Refl()), Inl(Refl()), Inl(Refl()), ()⟩)
+    }
+
+    fn seal(row: Link) → Closure::Property { Closure::Property::mk(row.key, row.cell()) }
+
+    fn install<X>(id: ℕ, rows: List<Link>) → Eval<KeyLog<X>, Unit> {
+        match rows {
+            [] => Eval::pure(()),
+            [p, .._] with (rest) => KeyLog::define(id, p.key, p.cell().describe()).bind(λ _ => rest),
+        }
+    }
+
+    theorem private_writes<X>(id: ℕ, rows: List<Link>):
+        ∀ s: KeyLog<X>, Open(s, id)
+            → (∀ p ∈ rows, p.configurable = true)
+            → install(id, rows).run(s) = (Ok(()), Closure::commit(rows.map(seal), id, s))
+    {
+        match rows {
+            [] => λ _ _ _ => Refl(),
+            [p, ..tail] with (ih) => λ s open all => {
+                have can: p.cell().configurable() = true := all(p, Inl(Refl()));
+                rw(install, Eval::bind, written(s, id, p.key, p.cell(), open));
+                ih(_, still_open(s, id, p.key, p.cell(), open, can), λ x mem => all(x, Inr(mem)))
+            },
+        }
+    }
+}

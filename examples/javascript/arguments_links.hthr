@@ -1,0 +1,75 @@
+// The reverse pass allocates one getter and one setter per installed
+// link. Index positions are bounded by the argument count. Fresh object
+// numbers are bounded by the allocation cursor independently of that count.
+import self::arguments_alias;
+import self::arguments_store;
+
+namespace Arguments {
+    fn Fits(c: Intrinsics, env, len, first, i: ℕ, s: Scan) → Sort {
+        first <= s.next ∧ ∀ p ∈ s.links, i <= p.index
+            ∧ p.index < len
+            ∧ first <= p.getter_id
+            ∧ Succ(p.getter_id) < s.next
+            ∧ ∃ x: JSString, p = pair(c, env, p.getter_id, p.index, x)
+    }
+
+    theorem step(
+        c: Intrinsics, env, len, first, i: ℕ, x: JSString, later: Scan,
+        valid: Fits(c, env, len, first, Succ(i), later),
+    ): Fits(c, env, len, first, i, visit(c, env, len, i, x, later)) {
+        have start := valid.left;
+        have old: Fits(c, env, len, first, i, later) := ⟨start, λ p mem => {
+            have ⟨lo, rest⟩ := valid.right(p, mem);
+            ⟨by omega, rest⟩
+        }⟩;
+        rw(visit);
+        match Lexical::includes(later.seen, x) {
+            true => old,
+            false => if low: i < len {
+                apply And::mk(by omega);
+                λ p mem => match mem {
+                    Inl(eq) => { rw(eq); ⟨le_refl(i), low, start, by omega, x, Refl()⟩ },
+                    Inr(m) => {
+                        have ⟨lo, hi, left, right, actual⟩ := old.right(p, m);
+                        ⟨lo, hi, left, by omega, actual⟩
+                    },
+                }
+            } else {
+                old
+            },
+        }
+    }
+
+    theorem fits(c: Intrinsics, env, len, first: ℕ, ns: List<JSString>):
+        ∀ i: ℕ, Fits(c, env, len, first, i, scan(c, env, len, first, ns, i))
+    {
+        match ns {
+            [] => λ _ => ⟨le_refl(first), λ _ h => false_elim(h)⟩,
+            [x, .._] with (ih) => λ i => step(c, env, len, first, i, x, _, ih(Succ(i))),
+        }
+    }
+
+    theorem created(c: Intrinsics, env, id, i: ℕ, x: JSString):
+        Arg::getter(c.functions, x, env) = Some(pair(c, env, id, i, x).getter)
+            ∧ Arg::setter(c.functions, x, env) = Some(pair(c, env, id, i, x).setter)
+            ∧ pair(c, env, id, i, x).cell() = AccessorProperty(Some(id), Some(Succ(id)), false, true)
+    {
+        have ⟨g, s⟩ := Arg::accessors(c.functions, x, env);
+        ⟨g, s, Refl()⟩
+    }
+
+    theorem map_writes<X>(
+        c: Intrinsics, env, len, first, i, id: ℕ, ns: List<JSString>, s: KeyLog<X>,
+        open: Open(s, id),
+    ):
+        install(id, scan(c, env, len, first, ns, i).links.rev()).run(s) =
+        (Ok(()), Closure::commit(scan(c, env, len, first, ns, i).links.rev().map(seal), id, s))
+    {
+        apply private_writes(_, _, s, open);
+        λ p mem => {
+            have ⟨_, _, _, _, x, eq⟩ := fits(c, env, len, first, ns, i).right(p, Mem::reverse.mp(mem));
+            rw(eq);
+            Refl()
+        }
+    }
+}

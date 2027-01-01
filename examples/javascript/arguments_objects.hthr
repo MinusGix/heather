@@ -1,0 +1,50 @@
+// Allocation snapshots and the ordered public property definitions.
+// The same data arguments go to the two paths. The callee read has
+// completely different behaviour, even with an empty parameter list.
+import self::arguments_twice;
+
+namespace Arguments {
+    fn size(xs: List<Value>) → Closure::Property {
+        Closure::Property::mk(JSArray::length, DataProperty(Number(JSArray::num(xs.len())), true, false, true))
+    }
+
+    fn iterator(c: Intrinsics) → Closure::Property {
+        Closure::Property::mk(SymbolKey(c.iterator), DataProperty(Object(c.values), true, false, true))
+    }
+
+    fn restricted(c: Intrinsics) → Closure::Property {
+        Closure::Property::mk(callee, AccessorProperty(Some(c.throw_type_error), Some(c.throw_type_error), false, false))
+    }
+
+    fn visible(func: ℕ) → Closure::Property {
+        Closure::Property::mk(callee, DataProperty(Object(func), true, false, true))
+    }
+
+    theorem plain_shape(c: Intrinsics, fresh: ℕ, xs: List<Value>):
+        unmapped(c, fresh, xs).allocation.read(PrototypeName) = Some(Data(Object(c.parent)))
+            ∧ unmapped(c, fresh, xs).allocation.read(parameter_slot) = Some(Data(Undefined))
+            ∧ unmapped(c, fresh, xs).mapping = None
+            ∧ unmapped(c, fresh, xs).next = Succ(fresh)
+            ∧ unmapped(c, fresh, xs).own = [size(xs), ..elements(c.digits, xs, 0)] ++ [iterator(c), restricted(c)]
+    {
+        ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩
+    }
+
+    theorem mapped_shape(
+        c: Intrinsics, fresh, func, env: ℕ, ps: Names::FormalParameters, xs: List<Value>, simple: Simple(ps),
+    ):
+        ∃ table: ParameterMap,
+        mapped(c, fresh, func, env, ps, xs, simple).allocation.read(PrototypeName) = Some(Data(Object(c.parent)))
+            ∧ mapped(c, fresh, func, env, ps, xs, simple).allocation.read(parameter_slot) = Some(Data(Object(table.id)))
+            ∧ mapped(c, fresh, func, env, ps, xs, simple).mapping = Some(table)
+            ∧ table.id = Succ(fresh)
+            ∧ table.allocation.read(PrototypeName) = Some(Data(Null))
+            ∧ table.links = scan(c, env, xs.len(), Succ(table.id), Names::formals(ps), 0).links
+            ∧ mapped(c, fresh, func, env, ps, xs, simple).own =
+        elements(c.digits, xs, 0) ++ [size(xs), iterator(c), visible(func)]
+    {
+        let pairs := scan(c, env, xs.len(), Succ(Succ(fresh)), Names::formals(ps), 0);
+        ⟨ParameterMap::mk(Succ(fresh), CreationHeap::ready(None, []), pairs.links),
+            Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩
+    }
+}

@@ -1,0 +1,62 @@
+// The hidden accessors of f(a, a). With just one argument, the
+// *unsupplied* last occurrence prevents even index zero being mapped.
+import self::arguments_lookup;
+import self::bound_arity;
+
+namespace Arguments {
+    fn twice(x: JSString) → Names::FormalParameters {
+        let p := Parsed::named(Id(x));
+        Formals(AddFormal(OneFormal(p), p))
+    }
+
+    theorem two_simple(x: JSString): Simple(twice(x)) ∧ Names::formals(twice(x)) = [x, x] {
+        ⟨Refl(), Refl()⟩
+    }
+
+    fn example(c: Intrinsics, fresh, func, env: ℕ, x: JSString, xs: List<Value>) → Product {
+        mapped(c, fresh, func, env, twice(x), xs, two_simple(x).left)
+    }
+
+    theorem shadowed(
+        c: Intrinsics, fresh, func, env: ℕ, x: JSString, xs: List<Value>,
+    ): row(example(c, fresh, func, env, x, xs), 0) = None {
+        have start := exact(c, fresh, func, env, twice(x), xs, two_simple(x).left, [], [x], x, Refl());
+        have yes := Lexical::membership([x], x).mpr(Inl(Refl()));
+        rw(yes) in start;
+        start
+    }
+
+    theorem short(c: Intrinsics, fresh, func, env: ℕ, x: JSString, v: Value):
+        ∀ i: ℕ, row(example(c, fresh, func, env, x, [v]), i) = None
+    {
+        λ i => match i {
+            0 => shadowed(c, fresh, func, env, x, [v]),
+            1 => exact(c, fresh, func, env, twice(x), [v], two_simple(x).left, [x], [], x, Refl()),
+            Succ(Succ(n)) => extra(c, fresh, func, env, Succ(Succ(n)), twice(x), [v], two_simple(x).left,
+                { rw(two_simple(x).right, List::len); by omega }),
+        }
+    }
+
+    theorem provided(c: Intrinsics, fresh, func, env: ℕ, x: JSString, a, b: Value):
+        row(example(c, fresh, func, env, x, [a, b]), 1) = Some(pair(c, env, Succ(Succ(fresh)), 1, x))
+    {
+        exact(c, fresh, func, env, twice(x), [a, b], two_simple(x).left, [x], [], x, Refl())
+    }
+
+    // The observable value lives in the store. The first two arguments
+    // can be arbitrary, and the parameter may have been reassigned.
+    theorem through(
+        c: Intrinsics, fresh, func, env: ℕ, x: JSString, a, b, old, v: Value, s: Arg::Store,
+        live: Arg::Holds(s, env, x, false, old),
+    ):
+        ∃ p: Link, ∃ t: Arg::Store,
+        row(example(c, fresh, func, env, x, [a, b]), 1) = Some(p)
+            ∧ Arg::get(p.getter.code, s) = Some(Ok(old))
+            ∧ Arg::put(p.setter.code, s, v) = Some((Ok(()), t))
+            ∧ Arg::get(p.getter.code, t) = Some(Ok(v))
+    {
+        have ⟨t, write, read⟩ := Arg::linked(s, env, x, false, old, v, live);
+        ⟨pair(c, env, Succ(Succ(fresh)), 1, x), t, provided(c, fresh, func, env, x, a, b),
+            Arg::read(s, env, x, false, old, live), write, read⟩
+    }
+}

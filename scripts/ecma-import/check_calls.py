@@ -28,6 +28,8 @@ import enumeration_model
 import function_model
 import declarative
 import block_model
+import arguments_model
+import arguments_schema
 import builtin_model
 import builtin_schema
 import closure_model
@@ -71,7 +73,7 @@ from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_
 
 # Proxy and callable are overlapping classes. Keep their intersection
 # when reasoning about the successful edge of either test.
-OBJECTS = {"PlainObject", "Array", "DataView", "TypedArray", "ArrayBuffer", "PlainFunction", "BuiltinFunction", "NonCallableProxy", "CallableProxy"}
+OBJECTS = {"PlainObject", "Arguments", "Array", "DataView", "TypedArray", "ArrayBuffer", "PlainFunction", "BuiltinFunction", "NonCallableProxy", "CallableProxy"}
 LANGUAGE = {"Undefined", "Null", "Boolean", "String", "Symbol", "Number", "BigInt"} | OBJECTS
 NODES = set(strict_schema.SHAPES) | {n for f in syntax_families.FAMILIES for n in f.grammar.SHAPES}
 NODES |= {node_type(n) for n in identifier_model.LEAVES} | {
@@ -131,7 +133,7 @@ SLOTS = {
     "FunctionObject": ("FunctionEnvironment", "Function"),
     "HomeObject": ("Function", "Object|Undefined"),
 }
-SLOT_NAMES = set(DATA_SLOTS) | set(PRIMITIVE_DATA) | {"PrivateElements", "Extensible", "Prototype", "DataView",
+SLOT_NAMES = set(DATA_SLOTS) | set(PRIMITIVE_DATA) | {"PrivateElements", "Extensible", "Prototype", "ParameterMap", "DataView",
                                                                      "TypedArrayName", "ArrayBufferData"}
 CONSTANTS = {
     **{f"~{tag}~": "ArrayElement" for tag in element_table.TAGS},
@@ -147,6 +149,7 @@ CONSTANTS = {
     "~all~": "AllTag", "~property-key~": "PropertyKeyTag",
     "~string~": "StringTag", "~number~": "NumberTag", "~symbol~": "SymbolTag",
     "%Symbol.toPrimitive%": "Symbol", "%Symbol.unscopables%": "Symbol",
+    "%Symbol.iterator%": "Symbol", "%Array.prototype.values%": "Function", "%ThrowTypeError%": "Function",
     "%Object.prototype%": "Object", **dict.fromkeys(instantiation_model.INTRINSICS, "Object"),
     "~non-lexical-this~": "ThisKind",
     "*this* value": "Value", "the *this* value": "Value", "the running execution context's LexicalEnvironment": "Environment",
@@ -278,12 +281,20 @@ def infer(expr, variables, catalog):
         return "Descriptor"
     if expr == "PropertyDescriptor { [[Writable]]: *false* }":
         return "Descriptor"
-    if m := re.fullmatch(r"PropertyDescriptor \{ \[\[Value\]\]: (𝔽\(" + VAR + r"\)|" + VAR + r"), "
+    slot = rf"\[\[(Get|Set)\]\]: ({VAR}|%ThrowTypeError%)"
+    if m := re.fullmatch(rf"PropertyDescriptor \{{ {slot}, {slot}, "
+                         r"\[\[Enumerable\]\]: \*(?:true|false)\*, \[\[Configurable\]\]: \*(?:true|false)\* \}", expr):
+        if m[1] == m[3] or any(argument(m[i], "Function", variables, catalog)["refine"] for i in (2, 4)):
+            raise ValueError(f"expected a getter and a setter in {expr}")
+        return "Descriptor"
+    if m := re.fullmatch(r"PropertyDescriptor \{ \[\[Value\]\]: (𝔽\(" + VAR + r"\)|" + VAR + r"|%Array\.prototype\.values%), "
                          r"\[\[Writable\]\]: \*(?:true|false)\*, \[\[Enumerable\]\]: \*(?:true|false)\*, "
                          r"\[\[Configurable\]\]: \*(?:true|false)\* \}", expr):
         expected = "Number" if size.NUMBER.fullmatch(m[1]) else "String"
         if variables.get(m[1]) == "Object":
             expected = "Object"
+        if m[1] == "%Array.prototype.values%":
+            expected = "Function"
         if argument(m[1], expected, variables, catalog)["refine"]:
             raise ValueError(f"unrefined value in {expr}")
         return "Descriptor"
@@ -387,6 +398,15 @@ def check_site(rule, site, variables, catalog):
         if site.name != "DefinePropertyOrThrow" or site.marker != "!":
             raise ValueError("expected a normal definition on an extensible ordinary function")
         data["normal"] = "function_store.hthr / FunctionInfo::install on a fresh key of an extensible ordinary function"
+    elif rule.clause in arguments_schema.HEADERS and site.marker == "!":
+        if site.name == "ToString" and size.NUMBER.fullmatch(site.args[0]):
+            data["normal"] = "arguments_store.hthr / Arguments::name_call on a Number"
+        elif site.name == "[[DefineOwnProperty]]":
+            data["normal"] = "arguments_store.hthr / Arguments::private_writes on the new map"
+        elif site.name in ("DefinePropertyOrThrow", "CreateDataPropertyOrThrow"):
+            data["normal"] = "arguments_store.hthr / Arguments::public_writes while each earlier cell is configurable"
+        else:
+            raise ValueError(f"unexpected arguments object assertion for {site.name}")
     elif rule.clause == ARRAY_FROM_LIST:
         # The step reader checks the zero-length allocation, the counter
         # and the actual three arguments of the per-element write.
@@ -939,6 +959,11 @@ def check_typed(rule, catalog, local_types, after=None, before=None):
             if rule.clause == PROMOTE and site.name == "DefinePropertyOrThrow":
                 if site.args[0] == rule.parameters[2][0]:
                     data["normal_from"] = [origins[site.args[0]]]
+            if rule.clause in arguments_schema.HEADERS and "normal" in data:
+                key = site.base or site.args[0]
+                if site.name == "ToString":
+                    key = size.NUMBER.fullmatch(key)[1]
+                data["normal_from"] = [origins[key]]
             if rule.clause == BLOCK_INIT and site.kind == "method":
                 data["normal_from"] = [origins[arg] for arg in site.args if arg in origins]
             if rule.clause in DECLARATIVE_METHODS:
@@ -1007,6 +1032,14 @@ def check_rule(rule, catalog):
             for site, data in sites:
                 if data["result"] != promotion_model.EXPECTED[site.name]:
                     raise ValueError(f"wrong constructor result for {site.name}")
+        return checked
+    if rule.clause in arguments_schema.HEADERS:
+        plan = arguments_model.read(rule)
+        checked = check_typed(rule, catalog, {}, plan.after)
+        for _, sites in checked.values():
+            for site, data in sites:
+                if data["result"] != arguments_model.RESULTS[site.name] or data.get("receiver", {}).get("refine"):
+                    raise ValueError(f"wrong arguments creation contract for {site.name}")
         return checked
     if rule.clause in builtin_schema.HEADERS:
         plan = builtin_model.read(rule)

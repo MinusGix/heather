@@ -7,6 +7,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 import syntax_families
+import arguments_schema
 import builtin_schema
 import instantiation_grammar
 import strict_schema
@@ -276,6 +277,10 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     args = "".join(("optional " if optional is not None and i >= optional else "") + f"_{p['name']}_: {parameter_type(p)}, "
                    for i, p in enumerate(params))
     result = op["retTy"]
+    if name == "CreateUnmappedArgumentsObject" and result == "an Ordinary Object":
+        result = "an ordinary object"
+    if name == "CreateMappedArgumentsObject" and result == "an Arguments Exotic Object":
+        result = "an arguments exotic object"
     if name == "CreateBuiltinFunction" and result == "a Builtin Function Object":
         result = "a built-in function object"
     if name == "OrdinaryFunctionCreate" and result == "an E C M A Script Function Object":
@@ -574,6 +579,15 @@ def audit(algorithm, calls, arities):
                       "OrdinaryObjectCreate": ("", 1), "DefinePropertyOrThrow": ("!", 3)})
     if algorithm.name == "MakeConstructor":
         extra.update({"IsConstructor": ("", 1), "OrdinaryObjectCreate": ("", 1), "DefinePropertyOrThrow": ("!", 3)})
+    if algorithm.clause in arguments_schema.HEADERS:
+        mapped = algorithm.clause == arguments_schema.MAPPED
+        extra.update({"OrdinaryObjectCreate": ("", 1 if mapped else 2), "DefinePropertyOrThrow": ("!", 3),
+                      "CreateDataPropertyOrThrow": ("!", 3), "ToString": ("!", 1)})
+        if mapped:
+            syntax.update(("BoundNames", "InvokeMethodExpression"))
+            require(calls.other == {"BoundNames": 1, "InvokeMethodExpression": 1}
+                    and calls.methods == {"![[DefineOwnProperty]]": 1}, "wrong parameter map operations")
+            extra.update({"MakeBasicObject": ("", 1), "MakeArgGetter": ("", 2), "MakeArgSetter": ("", 2)})
     if algorithm.clause in (builtin_schema.GET, builtin_schema.SET):
         method = "GetBindingValue" if algorithm.clause == builtin_schema.GET else "SetMutableBinding"
         syntax.add("InvokeMethodExpression")
@@ -692,7 +706,8 @@ def audit(algorithm, calls, arities):
                 "Object.getOwnPropertyDescriptors": 1, "ArraySetLength": 8,
                 "Array.[[DefineOwnProperty]]": 3, "ArrayCreate": 1, "CreateArrayFromList": 3, "CreateListFromArrayLike": 1,
                 "SetFunctionLength": 1, "SetFunctionName": 1, "DeclarativeEnvironmentRecord.SetMutableBinding": 2,
-                "BlockDeclarationInstantiation": 7, "MakeConstructor": 2, "MakeArgGetter": 1, "MakeArgSetter": 1}
+                "BlockDeclarationInstantiation": 7, "MakeConstructor": 2, "MakeArgGetter": 1, "MakeArgSetter": 1,
+                "CreateUnmappedArgumentsObject": 5, "CreateMappedArgumentsObject": 7}
     if instantiation_grammar.METHOD.get(algorithm.clause) in (
             "InstantiateGeneratorFunctionObject", "InstantiateAsyncGeneratorFunctionObject"):
         expected[algorithm.name] = 1
