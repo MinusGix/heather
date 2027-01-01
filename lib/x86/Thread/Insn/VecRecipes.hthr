@@ -1,7 +1,10 @@
 // The model runs every recipe of `VecRecipe`. `Refl()` says that its code has the same steps, once it
 // is known what kind each operand is. This file is ours.
 import std::num;
+import x86::Arith::Lanes;
+import x86::Arith::Packed;
 import x86::Arith::Shuffle;
+import x86::Base::Address;
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Base::Size;
@@ -12,6 +15,7 @@ import x86::Insn::Simd::SimdCompare;
 import x86::Insn::Simd::SimdInt;
 import x86::Insn::Simd::SimdMove;
 import x86::Insn::Simd::SimdShuffle;
+import x86::Insn::Simd::VecMemory;
 import x86::Insn::Simd::VecOperand;
 import x86::Sem::Sem;
 import x86::State::Regs;
@@ -22,6 +26,7 @@ import x86::Syntax::LaneSize;
 import x86::Syntax::Operand;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
+import x86::Thread::AllLanes;
 import x86::Thread::Insn::Recipes;
 import x86::Thread::Insn::Vectors;
 import x86::Thread::Made;
@@ -168,6 +173,114 @@ theorem SimdShuffle::recipe_runs(i: SimdShuffle): Recipe::Runs(i.run(), i.recipe
     }
 }
 
+// The span from the encoding has exactly one narrow element per
+// output lane. Cancel the common factor before specializing widths.
+theorem Widths::span_bits(x: Widths, l: Length): x.narrowBits(l.bits()) = x.span(l).bits() {
+    let d := x.wide();
+    have nz: d.bits() = 0 → Empty := match d {
+        _ => by omega,
+    };
+    have product: l.bits() * x.narrow().bits() = x.wide().bits() * x.span(l).bits() := match l {
+        _ => match x {
+            _ => Refl(),
+        },
+    };
+    mul_cancel_l(x.wide().bits(), _, _, nz, {
+        rw(Widths::narrowBits);
+        rw(mul_assoc(x.wide().bits(), l.bits() / x.wide().bits(), x.narrow().bits()).symm);
+        rw(Lanes::count(l, x.wide()));
+        product
+    })
+}
+
+namespace SimdMove {
+    // Only unmasked scalar stores have this recipe. The alternative
+    // action is immaterial because lane zero is always present.
+    theorem store_low(e: Encoding, lane: Size, dst: Address, src: VReg, other: Sem(Unit)):
+        Recipe::Runs(
+            {
+                if (<- VecMemory::activeLanes(Shape::whole(e, Length::v128, lane))).contains(0) {
+                    ReadWrite::writeMem(lane, dst, (<- VecOperand::readVec(lane.bits(), src)))
+                } else {
+                    other
+                }
+            },
+            Recipe::part(Span::low(lane), src, λ x => Recipe::setGeneral(lane, GprMem::mem(dst), x)).told(),
+        )
+    {
+        let write := VecOperand::readVec(lane.bits(), src).bind(ReadWrite::writeMem(lane, dst));
+        eq_subst_r(λ (b: Bool) => (if b { write } else { other }) = Recipe::part(Span::low(lane), src, λ x => Recipe::setGeneral(lane, GprMem::mem(dst), x)).model(), Follows::lowest_active(Length::v128, lane).symm, Refl())
+    }
+
+    theorem widen_runs(sign: Sign, x: Widths, v: Unary<VecMem>):
+        Recipe::Runs(SimdMove::widen(sign, x, v).run(), SimdMove::widen(sign, x, v).recipe())
+    {
+        let s := Unary::operands(VecMem::source, x.wide(), v).shape;
+        let w := Unary::operands(VecMem::source, x.narrow(), v);
+        let run := λ (b: ℕ) => VecOperand::readSource(w.shape, b, w.right).bind(
+            λ y => VecOperand::writeLanes(s, w.dst, Bits::ofLanes(Shape::bits(s), x.wide().bits(), λ i => Sign::extend(x.wide().bits(), y.lane(x.narrow().bits(), i), sign)))
+        );
+        eq_subst_r(λ b => Recipe::Runs(run(b), SimdMove::widen(sign, x, v).recipe()), Widths::span_bits(x, s.length).symm, Refl())
+    }
+
+    theorem insert_general(e: Encoding, lane: Size, dst, left: VReg, src: GprMem, i: ℕ, finish: Bits(128) → Bits(128)):
+        Recipe::Runs(
+            {
+                let x <- GprMem::read(lane, src);
+                let y <- VecOperand::readVec(128, left);
+                VecOperand::writeLanes(Shape::whole(e, Length::v128, Size::b64), dst, finish(Lanes::setLaneAt(i, y, x)))
+            },
+            Recipe::placeWord(lane, Shape::whole(e, Length::v128, Size::b64), dst, left, src, i, finish),
+        )
+    {
+        Refl()
+    }
+
+    theorem insert_lane(e: Encoding, lane: Size, dst, left: VReg, src: VecMem, j, i: ℕ, finish: Bits(128) → Bits(128)):
+        Recipe::Runs(
+            {
+                let x <- VecMem::readLane(lane, j, src);
+                let y <- VecOperand::readVec(128, left);
+                VecOperand::writeLanes(Shape::whole(e, Length::v128, Size::b64), dst, finish(Lanes::setLaneAt(i, y, x)))
+            },
+            Recipe::placeLane(lane, Shape::whole(e, Length::v128, Size::b64), dst, left, src, j, i, finish),
+        )
+    {
+        match src {
+            reg(_) => Refl(),
+            mem(a) => insert_general(e, lane, dst, left, GprMem::mem(a), i, finish),
+        }
+    }
+
+    // A half move and INSERTPS differ in which lane they select and
+    // which lanes they clear afterwards.
+    theorem insert_vector(lane: Size, v: Merged<Unit, VecMem>, j, i: ℕ, finish: Bits(128) → Bits(128)):
+        Recipe::Runs(
+            {
+                let x <- v.withLane(i, (<- VecMem::readLane(lane, j, v.src())));
+                VecOperand::writeLanes(ScalarForm::shape(λ _ => Masking::none, Size::b64, v.form()), v.dst(), finish(x))
+            },
+            Recipe::placeLane(lane, ScalarForm::shape(λ _ => Masking::none, Size::b64, v.form()), v.dst(), v.left(), v.src(), j, i, finish),
+        )
+    {
+        match v {
+            legacy(dst, src) => insert_lane(Encoding::legacy, lane, dst, dst, src, j, i, finish),
+            vex(dst, left, src) => insert_lane(Encoding::vex, lane, dst, left, src, j, i, finish),
+            evex(_, dst, left, src) => insert_lane(Encoding::evex, lane, dst, left, src, j, i, finish),
+        }
+    }
+
+    theorem duplicate_runs(s: VecShape::Shape, dst, r: VReg, l: Length): Recipe::Runs(
+        readDuplicated(s, VecSource::reg(r), l).bind(VecOperand::writeLanes(s, dst)),
+        Recipe::mapPart(Span::vec(s.length), r, s, dst, Shuffle::duplicate(64, Half::low)),
+    )
+    {
+        match l {
+            _ => Refl(),
+        }
+    }
+}
+
 theorem SimdMove::recipe_runs(i: SimdMove): Recipe::Runs(i.run(), i.recipe()) {
     match i {
         mov(alignment, lane, form, dst, src) => match src {
@@ -182,62 +295,40 @@ theorem SimdMove::recipe_runs(i: SimdMove): Recipe::Runs(i.run(), i.recipe()) {
         movScalar(lane, v) => Refl(),
         movScalarLoad(lane, form, dst, src) => Refl(),
         movScalarStore(lane, form, dst, src) => match form {
-            legacy => match lane {
-                _ => Refl(),
-            },
-            vex => match lane {
-                _ => Refl(),
-            },
+            legacy => SimdMove::store_low(Encoding::legacy, lane.size(), dst, src, _),
+            vex => SimdMove::store_low(Encoding::vex, lane.size(), dst, src, _),
             evex(_) => (),
         },
-        movHalf(_, half, v) => match v {
-            legacy(dst, src) => match src {
-                _ => Refl(),
-            },
-            vex(dst, left, src) => match src {
-                _ => Refl(),
-            },
-            evex(_, dst, left, src) => match src {
-                _ => Refl(),
-            },
-        },
+        movHalf(_, half, v) => SimdMove::insert_vector(Size::b64, v, 1 - half.index(), half.index(), λ x => x),
         movHalfStore(_, half, encoding, dst, src) => Refl(),
         movddup(v) => match v {
             legacy(dst, src) => match src {
-                reg(_) => Refl(),
+                reg(r) => SimdMove::duplicate_runs(_, dst, r, _),
                 mem(_) => (),
             },
             vex(length, dst, src) => match src {
-                reg(_) => match length {
-                    _ => Refl(),
-                },
+                reg(r) => SimdMove::duplicate_runs(_, dst, r, _),
                 mem(_) => (),
             },
             evex(length, masking, dst, src) => match src {
-                reg(_) => match length {
-                    _ => Refl(),
-                },
+                reg(r) => SimdMove::duplicate_runs(_, dst, r, _),
                 mem(_) => (),
             },
         },
-        duplicateHalf(half, v) => Refl(),
+        duplicateHalf(half, v) => Operands::recipe_runs(_, _, _),
         pinsr(lane, v, index) => match v {
-            _ => Refl(),
+            legacy(dst, src) =>
+                SimdMove::insert_general(Encoding::legacy, lane, dst, dst, src, index.to_nat(), λ x => x),
+            vex(dst, left, src) =>
+                SimdMove::insert_general(Encoding::vex, lane, dst, left, src, index.to_nat(), λ x => x),
+            evex(_, dst, left, src) =>
+                SimdMove::insert_general(Encoding::evex, lane, dst, left, src, index.to_nat(), λ x => x),
         },
         pextr(encoding, lane, dst, src, index) => Refl(),
         extractps(encoding, dst, src, index) => Refl(),
-        insertps(v, srcIndex, dstIndex, zeroed) => match v {
-            legacy(dst, src) => match src {
-                _ => Refl(),
-            },
-            vex(dst, left, src) => match src {
-                _ => Refl(),
-            },
-            evex(_, dst, left, src) => match src {
-                _ => Refl(),
-            },
-        },
-        vinsert(lane, block, v, index) => Refl(),
+        insertps(v, srcIndex, dstIndex, zeroed) =>
+            SimdMove::insert_vector(Size::b32, v, srcIndex.to_nat(), dstIndex.to_nat(), λ x => Lanes::setLanes(x, List::map(zeroed.onePositions(), λ i => (i, bv(0, 32))))),
+        vinsert(lane, block, v, index) => Operands::recipe_runs(_, _, _),
         vextract(lane, block, v, index) => match v {
             reg(_, _, _) => Refl(),
             mem(form, _, _) => match form {
@@ -245,21 +336,7 @@ theorem SimdMove::recipe_runs(i: SimdMove): Recipe::Runs(i.run(), i.recipe()) {
                 _ => (),
             },
         },
-        widen(sign, widths, v) => match v {
-            legacy(dst, src) => match widths {
-                _ => Refl(),
-            },
-            vex(length, dst, src) => match length {
-                _ => match widths {
-                    _ => Refl(),
-                },
-            },
-            evex(length, masking, dst, src) => match length {
-                _ => match widths {
-                    _ => Refl(),
-                },
-            },
-        },
+        widen(sign, widths, v) => SimdMove::widen_runs(sign, widths, v),
         movmsk(lane, form, dst, src) => Refl(),
         pmovmskb(form, dst, src) => Refl(),
         _ => (),

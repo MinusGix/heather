@@ -362,6 +362,38 @@ namespace Merged {
     fn placed(w, i: ℕ) → Words([w, 128]) → Bits(128) { λ x => Lanes::setLaneAt(i, x.snd.fst, x.fst) }
 }
 
+// Three instructions share one operation on a 128-bit destination.
+// A register supplies any lane. Memory holds only the selected word.
+// INSERTPS additionally zeroes some lanes after the insertion.
+namespace Recipe {
+    fn placeWord(
+        lane: Size,
+        s: VecShape::Shape,
+        dst, left: VReg,
+        src: GprMem,
+        i: ℕ,
+        finish: Bits(128) → Bits(128),
+    ) → Option<Described> {
+        general(lane, src, λ x => part(Span::vec(Length::v128), left, λ y =>
+            made(widths := [lane.bits(), 128], n := 128, λ a => finish(Merged::placed(lane.bits(), i, a)), (x, (y, ())), λ z => lanes(Shape::of(s, Length::v128), dst, z)))).told()
+    }
+
+    fn placeLane(
+        lane: Size,
+        s: VecShape::Shape,
+        dst, left: VReg,
+        src: VecMem,
+        j, i: ℕ,
+        finish: Bits(128) → Bits(128),
+    ) → Option<Described> {
+        match src {
+            reg(r) => part(Span::vec(Length::v128), r, λ x => part(Span::vec(Length::v128), left, λ y =>
+                made(widths := [128, 128], n := 128, λ a => finish(Lanes::setLaneAt(i, a.snd.fst, a.fst.lane(lane.bits(), j))), (x, (y, ())), λ z => lanes(Shape::of(s, Length::v128), dst, z)))).told(),
+            mem(a) => placeWord(lane, s, dst, left, GprMem::mem(a), i, finish),
+        }
+    }
+}
+
 namespace Widths {
     // The part of its operand that a widening move reads.
     fn span(x: Widths, l: Length) → Span {
@@ -405,7 +437,6 @@ namespace SimdMove {
 
     fn recipe(i: SimdMove) → Option<Described> {
         let s := i.shape();
-        let low := Shape::of(s, Length::v128);
         match i {
             mov(_, _, _, dst, reg(r)) => Recipe::part(Span::vec(s.length), r, λ x => Recipe::lanes(s, dst, x)).told(),
             mov(alignment, _, _, dst, mem(a)) =>
@@ -433,12 +464,8 @@ namespace SimdMove {
                 Recipe::part(Span::low(lane.size()), src, λ x => Recipe::setGeneral(lane.size(), GprMem::mem(dst), x)).told(),
             movScalarStore(lane, vex, dst, src) =>
                 Recipe::part(Span::low(lane.size()), src, λ x => Recipe::setGeneral(lane.size(), GprMem::mem(dst), x)).told(),
-            movHalf(_, half, v) => match v.src() {
-                reg(r) =>
-                    Recipe::part(Span::vec(Length::v128), r, λ x => Recipe::part(Span::vec(Length::v128), v.left(), λ left => Recipe::made(widths := [128, 128], n := 128, λ x => Lanes::setLaneAt(half.index(), x.snd.fst, x.fst.lane(64, 1 - half.index())), (x, (left, ())), λ x => Recipe::lanes(low, v.dst(), x)))).told(),
-                mem(a) =>
-                    Recipe::general(Size::b64, GprMem::mem(a), λ x => Recipe::part(Span::vec(Length::v128), v.left(), λ left => Recipe::made(Merged::placed(64, half.index()), (x, (left, ())), λ x => Recipe::lanes(low, v.dst(), x)))).told(),
-            },
+            movHalf(_, half, v) =>
+                Recipe::placeLane(Size::b64, s, v.dst(), v.left(), v.src(), 1 - half.index(), half.index(), λ x => x),
             movHalfStore(_, half, _, dst, src) =>
                 Recipe::part(Span::vec(Length::v128), src, λ x => Recipe::made(widths := [128], n := 64, λ x => x.fst.lane(64, half.index()), (x, ()), λ x => Recipe::setGeneral(Size::b64, GprMem::mem(dst), x))).told(),
             movddup(v) => {
@@ -451,20 +478,11 @@ namespace SimdMove {
             },
             duplicateHalf(half, v) =>
                 Operands::recipe(Unary::operands(VecMem::source, Size::b32, v), Shape::noFaultSuppression, λ _ _ _ x => Shuffle::duplicate(32, half, x)),
-            pinsr(lane, v, index) =>
-                Recipe::general(lane, v.src(), λ x => Recipe::part(Span::vec(Length::v128), v.left(), λ left => Recipe::made(Merged::placed(lane.bits(), index.to_nat()), (x, (left, ())), λ x => Recipe::lanes(low, v.dst(), x)))).told(),
+            pinsr(lane, v, index) => Recipe::placeWord(lane, s, v.dst(), v.left(), v.src(), index.to_nat(), λ x => x),
             pextr(_, lane, dst, src, index) => extracted(lane, dst, src, index),
             extractps(_, dst, src, index) => extracted(Size::b32, dst, src, index),
-            insertps(v, srcIndex, dstIndex, zeroed) => {
-                let make: (w: ℕ) → (Bits(w) → Bits(32)) → Words([w, 128]) → Bits(128) :=
-                    λ w pick x => Lanes::setLanes(Lanes::setLaneAt(dstIndex.to_nat(), x.snd.fst, pick(x.fst)), List::map(zeroed.onePositions(), λ i => (i, bv(0, 32))));
-                match v.src() {
-                    reg(r) =>
-                        Recipe::part(Span::vec(Length::v128), r, λ x => Recipe::part(Span::vec(Length::v128), v.left(), λ left => Recipe::made(make(128, λ x => x.lane(32, srcIndex.to_nat())), (x, (left, ())), λ x => Recipe::lanes(low, v.dst(), x)))).told(),
-                    mem(a) =>
-                        Recipe::general(Size::b32, GprMem::mem(a), λ x => Recipe::part(Span::vec(Length::v128), v.left(), λ left => Recipe::made(make(32, λ x => x), (x, (left, ())), λ x => Recipe::lanes(low, v.dst(), x)))).told(),
-                }
-            },
+            insertps(v, srcIndex, dstIndex, zeroed) =>
+                Recipe::placeLane(Size::b32, s, v.dst(), v.left(), v.src(), srcIndex.to_nat(), dstIndex.to_nat(), λ x => Lanes::setLanes(x, List::map(zeroed.onePositions(), λ i => (i, bv(0, 32))))),
             vinsert(lane, block, v, index) =>
                 Operands::recipe(Packed::operands(VecMem::source, lane.size(), v), λ (s: VecShape::Shape) => Shape::noFaultSuppression(s) with { length = block.length() }, λ _ _ left x => Lanes::setLaneAt(index.to_nat(), left, Bits::zext(block.length().bits(), x))),
             vextract(_, block, v, index) => {
