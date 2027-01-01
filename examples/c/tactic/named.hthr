@@ -1,0 +1,56 @@
+// Derive the low-level writes from the declaration and a list of
+// C selectors. Check that the loaded actions implement that list.
+export import self::contract;
+export import self::select;
+export import examples::c::record::certified;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Source::Records::Named {
+    class Plan(f: Interface, a: Args, fs: Fields, xs: Changes) {
+        proof: (model: DataModel) → (src: Text) → interface_of(model, src) = Some(f) → Resolves(model, src, a, fs, xs),
+    }
+
+    inst fn empty({ f: Interface }, { a: Args }) → Plan(f, a, [], []) {
+        Plan::mk(λ _ _ _ => Triv)
+    }
+
+    inst fn bind(
+        { f: Interface },
+        { a: Args },
+        { q: Text },
+        { c: Change },
+        { fs: Fields },
+        { xs: Changes },
+        { p: Place },
+        inst read: Tactic::Query::Found(f.select(q), p),
+        inst ty: SameKind(p.snd.kind, kind(c.final_value())),
+        inst rest: Plan(f, a, fs, xs),
+    ) → Plan(f, a, [(q, c), ..fs], [c.lower(a, p), ..xs]) {
+        Plan::mk(λ model src sig =>
+            ⟨Binds::mk(p, selected(sig, read.eq), ty.eq, Refl()), rest.proof(model, src, sig)⟩)
+    }
+}
+
+theorem c_named(
+    { model: C::DataModel }, { src, id: C::Source::Text }, { f: C::Source::Records::Interface },
+    { a: C::Source::Records::Args }, { fs: C::Source::Records::Named::Fields }, { body: C::Source::Records::Actions },
+    sig: C::Source::Records::interface_of(model, src) = Some(f),
+    loaded: C::Source::Records::load(model, src, a) = Some(body),
+    { root: C::Source::Init::Root<C::Source::Text> }, { xs: C::Source::Records::Changes },
+    inst obj: C::Tactic::Query::Found(f.root(id), root),
+    inst plan: C::Source::Records::Named::Plan(f, a, fs, xs),
+    inst span: C::Store::Writes::Span(a.base(root.base), C::Source::Records::outputs(xs)),
+    inst fields: C::Store::Writes::Disjoint(C::Source::Records::outputs(xs)),
+    inst order: C::Tactic::Permutation::Solution(C::Store::Writes::laws, C::Source::Records::steps(xs), body),
+    room: OrSay(Nat::le_bool(span.size, root.size) = true, "the fields extend past the record") := by compute,
+    clear: OrSay(fields.ok = true, "the contract names overlapping fields") := by compute,
+    ok: OrSay(order.ok = true, "cannot reorder the claimed effects") := by compute,
+): C::Source::Records::Named::Certified(model, src, a, id, fs) {
+    have found := C::Source::Records::Named::identifies(sig, obj.eq);
+    C::Source::Records::Named::Certified::mk(xs, plan.proof(model, src, sig),
+        λ _ live => c_writes(live.at(found), r := span, enough := room),
+        c_contract(loaded, fields := fields, order := order, clear := clear, ok := ok))
+}

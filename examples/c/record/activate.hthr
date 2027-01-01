@@ -1,0 +1,30 @@
+// No offset, field position, record size or instruction order
+// appears in the caller's contract.
+export import self::certified;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Records::Request {
+    fn fields(model: DataModel, a: Args, x: BitVec(8 * model.long_bytes())) → Named::Fields {
+        [
+            (b"p->active.count", Named::Change::adjust(model.long_bytes(), true, x)),
+            (b"p->notify", Named::Change::set(Init::Input::pointer(b"void(void)", a.pointer(b"done")))),
+            (b"p->status", Named::Change::set(Init::Input::tag(b"state", 7))),
+            (b"p->data", Named::Change::set(Init::Input::pointer(b"void", None))),
+        ]
+    }
+
+    fn Activates(model: DataModel, src: Text) → Sort {
+        (a: Args) → (x: BitVec(8 * model.long_bytes())) → Named::Certified(model, src, a, b"p", fields(model, a, x))
+    }
+
+    theorem execute(
+        { model: DataModel }, { src: Text },
+        certified: Activates(model, src),
+        { a: Args }, { s: Store::Space }, { m: Store::Pointers::Heap }, { x: BitVec(8 * model.long_bytes()) },
+        live: Named::Writable(model, src, a, s, b"p"),
+        known: Member(model, src, a, m, b"p->active.count", Init::Input::unsigned(model.long_bytes(), x)),
+    ): Named::Done(model, src, a, s, m, fields(model, a, x)) {
+        certified(a, x).execute(live, ⟨known, Triv⟩)
+    }
+}

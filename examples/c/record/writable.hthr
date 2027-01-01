@@ -1,0 +1,43 @@
+// Obtain the complete record extent from the declaration used by
+// the parser. The live region is a premise supplied by the caller.
+export import self::named;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Records {
+    fn Interface::root(f: Interface, id: Text) → Option<Init::Root<Text>> {
+        Init::unique(f.roots(), λ obj => obj.id == id)
+    }
+
+    namespace Named {
+        fn object(model: DataModel, src, id: Text) → Option<Init::Root<Text>> {
+            let f <- interface_of(model, src);
+            f.root(id)
+        }
+
+        struct Writable(model: DataModel, src: Text, a: Args, s: Store::Space, id: Text) {
+            root: Init::Root<Text>,
+            found: object(model, src, id) = Some(root),
+            region: Store::Region(s, a.base(root.base), root.size, true),
+        }
+
+        theorem identifies(
+            { model: DataModel }, { src, id: Text }, { f: Interface }, { r: Init::Root<Text> },
+            sig: interface_of(model, src) = Some(f),
+            here: f.root(id) = Some(r),
+        ): object(model, src, id) = Some(r) {
+            rw(object, sig, Option::bind_ret_l);
+            here
+        }
+
+        theorem Writable::at(
+            { model: DataModel }, { src: Text }, { a: Args }, { s: Store::Space }, { id: Text },
+            h: Writable(model, src, a, s, id),
+            { r: Init::Root<Text> },
+            here: object(model, src, id) = Some(r),
+        ): Store::Region(s, a.base(r.base), r.size, true) {
+            rw(-Option::some_inj(h.found.symm.trans(here)));
+            h.region
+        }
+    }
+}

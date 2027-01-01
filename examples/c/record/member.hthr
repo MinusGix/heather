@@ -6,7 +6,7 @@ import std::data::list::list;
 import std::data::list::annotate;
 
 namespace C::Source::Records {
-    fn signature(model: DataModel, src: Text) → Option<Interface> {
+    fn interface_of(model: DataModel, src: Text) → Option<Interface> {
         let t <- parse(src);
         t.declare(model)
     }
@@ -16,8 +16,8 @@ namespace C::Source::Records {
         p: Program(src, h, f),
         { model: DataModel },
         header: h.resolve(model) = Some(f),
-    ): signature(model, src) = Some(f) {
-        rw(signature, p.parsed, Option::bind_ret_l);
+    ): interface_of(model, src) = Some(f) {
+        rw(interface_of, p.parsed, Option::bind_ret_l);
         header
     }
 
@@ -29,7 +29,7 @@ namespace C::Source::Records {
     }
 
     fn locate(model: DataModel, src, query: Text) → Option<Place> {
-        let f <- signature(model, src);
+        let f <- interface_of(model, src);
         f.select(query)
     }
 
@@ -61,7 +61,7 @@ namespace C::Source::Records {
 
     theorem selected(
         { model: DataModel }, { src: Text }, { f: Interface }, { query: Text }, { p: Place },
-        declared: signature(model, src) = Some(f),
+        declared: interface_of(model, src) = Some(f),
         found: f.select(query) = Some(p),
     ): locate(model, src, query) = Some(p) {
         rw(locate, declared, Option::bind_ret_l);

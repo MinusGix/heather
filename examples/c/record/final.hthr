@@ -1,0 +1,31 @@
+// From the one-to-one correspondence, project the requested reads
+// from the postcondition of the lower-level contract.
+export import self::named;
+import std::data::list::list;
+import std::data::list::mem;
+import std::data::list::forall2;
+
+namespace C::Source::Records::Named {
+    theorem every(
+        { model: DataModel }, { src: Text }, { a: Args }, { xs: Changes }, { fs: Fields },
+        each: (e: Text × Change) → e ∈ fs → Projection(model, src, a, xs, e.fst, e.snd.final_value()),
+    ): Projects(model, src, a, xs, after(fs)) {
+        match fs generalizing (each) {
+            [] => Triv,
+            [e, .._] with (more) => ⟨each(e, Inl(Refl())), more(λ item h => each(item, Inr(h)))⟩,
+        }
+    }
+
+    theorem Resolves::projects(
+        { model: DataModel }, { src: Text }, { a: Args }, { fs: Fields }, { xs: Changes },
+        b: Resolves(model, src, a, fs, xs),
+    ): Projects(model, src, a, xs, after(fs)) {
+        every(λ item h => {
+            have ⟨x, at, bound⟩ := Forall2::mem_left(b, h);
+            have value := cong_fn(Store::Writes::FieldChange::result, bound.effect).trans(
+                item.snd.writes(a, bound.place)
+            );
+            Projection::mk(bound.place, bound.found, bound.typed, Mem::map.mpr(⟨x, at, value⟩))
+        })
+    }
+}

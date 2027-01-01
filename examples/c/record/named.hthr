@@ -1,0 +1,70 @@
+// State the entire effect by C selector. The old value is a
+// precondition only for a counter, never for a plain assignment.
+export import self::projections;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::forall2;
+
+namespace C::Source::Records::Named {
+    inductive Change {
+        set(value: Reading),
+        adjust(n: ℕ, up: Bool, old: BitVec(8 * n)),
+    }
+
+    fn Fields → Sort { List<Text × Change> }
+
+    fn before(fs: Fields) → Questions {
+        match fs {
+            [] => [],
+            [entry, .._] with (more) => match entry.snd {
+                set(_) => more,
+                adjust(n, _, x) => [(entry.fst, Init::Input::unsigned(n, x)), ..more],
+            },
+        }
+    }
+
+    namespace Change(c: Change) {
+        fn final_value → Reading {
+            match c {
+                set(x) => x,
+                adjust(n, up, x) => Init::Input::unsigned(n, Store::Writes::change(x, up)),
+            }
+        }
+
+        fn lower(a: Args, p: Place) → Store::Writes::FieldChange {
+            match c {
+                set(x) => Store::Writes::FieldChange::store(field(a, p, x)),
+                adjust(n, up, x) =>
+                    Store::Writes::FieldChange::counter(Store::offset(a.base(p.fst), p.snd.at), n, up, x),
+            }
+        }
+
+        theorem writes(a: Args, p: Place): c.lower(a, p).result() = field(a, p, c.final_value()) {
+            match c {
+                set(_) => Refl(),
+                adjust(_, _, _) => Refl(),
+            }
+        }
+    }
+
+    fn after(fs: Fields) → Questions { fs.map(λ e => (e.fst, e.snd.final_value())) }
+
+    struct Binds(model: DataModel, src: Text, a: Args, entry: Text × Change, c: Store::Writes::FieldChange) {
+        place: Place,
+        found: locate(model, src, entry.fst) = Some(place),
+        typed: place.snd.kind = kind(entry.snd.final_value()),
+        effect: c = entry.snd.lower(a, place),
+    }
+
+    fn Resolves(model: DataModel, src: Text, a: Args, fs: Fields, xs: Changes) → Sort {
+        Forall2(Binds(model, src, a), fs, xs)
+    }
+
+    fn Initial(model: DataModel, src: Text, a: Args, m: Store::Pointers::Heap, fs: Fields) → Sort {
+        Each(before(fs), Member(model, src, a, m))
+    }
+
+    fn Final(model: DataModel, src: Text, a: Args, m: Store::Pointers::Heap, fs: Fields) → Sort {
+        Each(after(fs), Member(model, src, a, m))
+    }
+}

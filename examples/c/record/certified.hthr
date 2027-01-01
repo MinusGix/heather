@@ -1,0 +1,40 @@
+// A contract on one record can quantify over arbitrary heaps.
+// Its rule derives the source execution and all final typed reads.
+export import self::initial;
+export import self::final;
+export import self::writable;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Records::Named {
+    struct Certified(model: DataModel, src: Text, a: Args, id: Text, fs: Fields) {
+        changes: Changes,
+        resolved: Resolves(model, src, a, fs, changes),
+        grants: (s: Store::Space) → Writable(model, src, a, s, id) → Store::Writes::Grants(s, outputs(changes)),
+        contract: Contract(model, src, a, changes),
+    }
+
+    struct Done(model: DataModel, src: Text, a: Args, s: Store::Space, m: Store::Pointers::Heap, fs: Fields) {
+        out: Store::Pointers::Heap,
+        success: run(model, src, a, [], [], s, m) = Some(out),
+        fields: Final(model, src, a, out, fs),
+    }
+
+    namespace Certified({ model: DataModel }, { src: Text }, { a: Args }, { id: Text }, { fs: Fields },
+        cert: Certified(model, src, a, id, fs)) {
+        theorem establish(
+            { s: Store::Space }, { m: Store::Pointers::Heap },
+            live: Writable(model, src, a, s, id), init: Initial(model, src, a, m, fs),
+        ): Established(model, src, a, cert.changes, s, m) {
+            cert.contract.establish(cert.grants(s, live), cert.resolved.inputs(init))
+        }
+
+        theorem execute(
+            { s: Store::Space }, { m: Store::Pointers::Heap },
+            live: Writable(model, src, a, s, id), init: Initial(model, src, a, m, fs),
+        ): Done(model, src, a, s, m, fs) {
+            have h := cert.establish(live, init);
+            Done::mk(h.out, h.success, cert.resolved.projects.read(h))
+        }
+    }
+}

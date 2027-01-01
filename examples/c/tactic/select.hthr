@@ -13,7 +13,7 @@ namespace C::Source::Records {
     inst fn same_kind({ k: Init::Kind }) → SameKind(k, k) { SameKind::mk(Refl()) }
 
     class Selection(f: Interface, a: Args, xs: Changes, qs: Questions) {
-        proof: (model: DataModel) → (src: Text) → signature(model, src) = Some(f) → Projects(model, src, a, xs, qs),
+        proof: (model: DataModel) → (src: Text) → interface_of(model, src) = Some(f) → Projects(model, src, a, xs, qs),
     }
 
     inst fn no_fields({ f: Interface }, { a: Args }, { xs: Changes }) → Selection(f, a, xs, []) {
@@ -43,7 +43,7 @@ namespace C::Source::Records {
 theorem c_fields(
     { model: C::DataModel }, { src: C::Source::Text }, { f: C::Source::Records::Interface },
     { a: C::Source::Records::Args }, { xs: C::Source::Records::Changes }, { qs: C::Source::Records::Questions },
-    declared: C::Source::Records::signature(model, src) = Some(f),
+    declared: C::Source::Records::interface_of(model, src) = Some(f),
     inst selected: C::Source::Records::Selection(f, a, xs, qs),
 ): C::Source::Records::Projects(model, src, a, xs, qs) {
     selected.proof(model, src, declared)
