@@ -737,6 +737,57 @@ namespace C::Source::Control::Test {
 """
 
 
+SAFE = """import examples::c::control::universal;
+import examples::c::control::forever;
+import examples::c::control::again;
+import examples::c::control::tests;
+import examples::c::tactic::postcondition;
+import std::core::logic;
+import std::core::bool;
+import std::core::option;
+
+namespace C::Source::Control::Test {
+    theorem extra(x: ℕ): spin.Safe(machine, Contract::none(calls), x, Post::procedure(λ _ => Unit)) {
+        by c_safe([λ _ => Unit, λ _ => Unit], ⟨Triv, λ _ _ => Triv⟩)
+    }
+
+    theorem no_inv(x: ℕ):
+        Stmt::seq(Stmt::leave, spin).Safe(machine, Contract::none(calls), x, Post::procedure(λ _ => Unit))
+    {
+        by c_safe([], Triv)
+    }
+
+    theorem unreachable(x: ℕ): Stmt::leave.Safe(machine, Contract::none(calls), x,
+        Post::procedure(λ _ => Empty))
+    {
+        by c_safe([], Triv)
+    }
+
+    theorem unsafe(x: ℕ): Stmt::act(Op::invalid).Safe(machine, Contract::none(calls), x,
+        Post::procedure(λ _ => Unit))
+    {
+        by c_safe([], Triv)
+    }
+
+    theorem false_guard(x: ℕ): wait.Safe(machine, Contract::none(calls), x, Post::procedure(λ _ => Empty)) {
+        by c_safe([λ _ => Unit], ⟨Triv, λ _ _ => ⟨Triv, λ a _ => match a {
+            (true, _) => Triv,
+            (false, _) => Triv,
+        }⟩⟩)
+    }
+
+    theorem no_rights(x: ℕ): wait.Safe(machine, Contract::mk(λ _ _ => Unit, λ _ => Empty), x,
+        Post::procedure(λ _ => Unit))
+    {
+        by c_safe([λ _ => Unit], ⟨Triv, λ _ _ => ⟨Triv, λ a _ => match a {
+            (true, _) => Triv,
+            (false, _) => Triv,
+        }⟩⟩)
+    }
+}
+"""
+
+
 LINK_FRAMES = """import examples::c::post::words;
 import examples::c::tactic::link_frames;
 import std::data::list::list;
@@ -813,6 +864,7 @@ def exercise(tmp):
     source.write_text("import examples::c::queue::insert;\n"
                       "import examples::c::post::loads;\n"
                       "import examples::c::control::sequels;\n"
+                      "import examples::c::control::universal;\n"
                       + "".join(f"import examples::c::writes::{name};\n"
                               for name in ("client", "tests", "sequence", "touch", "projection"))
                       + "".join(f"import examples::c::tactic::{name};\n"
@@ -893,6 +945,10 @@ def exercise(tmp):
     errors = refuses(tmp / "bad_then.hthr", THEN, then, marker="c_then")
     if not all("proves an equality only when" in message for message in errors):
         raise ValueError(errors)
+    safe = re.findall(r"theorem (\w+)\(", SAFE)
+    errors = refuses(tmp / "bad_safe.hthr", SAFE, safe, "supply one invariant per loop", marker="c_safe")
+    if not all("supply one invariant" in error for error in errors[:2]) or errors[2:] != ["type mismatch"] * 4:
+        raise ValueError(errors)
     schedule = re.findall(r"theorem (\w+):", LINK_FRAMES)
     errors = refuses(tmp / "bad_frames.hthr", LINK_FRAMES, schedule, marker="required link stores")
     for msg, hint in zip(errors, ("required link stores", "required link stores", "outside the proven"), strict=True):
@@ -906,7 +962,8 @@ def exercise(tmp):
     for msg, hint in zip(errors, hints, strict=True):
         if hint not in msg:
             raise ValueError(msg)
-    count = sum(map(len, (entries, schedule, interact, iterate, then, keep, outputs, activation, projection, across, assignments, traces, spans,
+    count = sum(map(len, (entries, schedule, interact, iterate, then, safe, keep, outputs, activation, projection, across,
+                          assignments, traces, spans,
                           restored, updates, names, more, answers, fields)))
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 

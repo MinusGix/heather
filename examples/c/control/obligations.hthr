@@ -1,0 +1,86 @@
+// Generate verification conditions by walking the syntax, without
+// unfolding the executor. Invariants are supplied in lexical order,
+// one per loop, with a containing loop before the ones in its body.
+export import self::invariant;
+import std::core::logic;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Control {
+    fn Stmt::loops<A, Q>(c: Stmt<A, Q>) → ℕ {
+        match c {
+            seq(_, _) with (a, b) => a + b,
+            branch(_, _, _) with (a, b) => a + b,
+            loop(_, _) with (inner) => Succ(inner),
+            _ => 0,
+        }
+    }
+
+    fn Stmt::needs<A, Q, S, F>(
+        c: Stmt<A, Q>,
+        { e: Events },
+        ops: Machine<A, Q, S, F>(e),
+        ct: Contract(e),
+    ) → List<S → Sort> → S → Post<S> → Sort {
+        match c {
+            skip => λ _ s p => p.normal(s),
+            leave => λ _ s p => p.returned(s),
+            stop => λ _ s p => p.breaking(s),
+            next => λ _ s p => p.continuing(s),
+            act(a) => λ _ s p => ops.action(ct, a, s, p.normal),
+            seq(c, _) with (l, r) => λ hints s p => {
+                let mid := λ (v: S) => r(hints.drop(c.loops()), v, p);
+                l(hints, s, p with { normal = mid })
+            },
+            branch(q, c, _) with (l, r) => λ hints s p =>
+                ops.condition(ct, q, s, λ v => l(hints, v, p), λ v => r(hints.drop(c.loops()), v, p)),
+            loop(spec, _) with (inner) => λ hints s p => match hints {
+                [] => Empty,
+                [inv, ..more] => {
+                    let post := Proof::inside(ops, ct, spec, inv, p);
+                    let body := λ (v: S) => inner(more, v, post);
+                    inv(s) ∧ ((v: S) → inv(v) → Proof::start(ops, ct, spec, body, p, v))
+                },
+            },
+        }
+    }
+}
+
+namespace C::Source::Control::Proof<A, Q, S, F>({ e: Events }, ops: Machine<A, Q, S, F>(e), ct: Contract(e)) {
+    theorem immediate(x: Exit<S>, p: Post<S>, h: p.at(x)): (n: ℕ) → Check(ops, ct, n, Ret(Ok(x)), p) {
+        λ n => match n {
+            0 => Triv,
+            _ + 1 => h,
+        }
+    }
+
+    theorem verify(c: Stmt<A, Q>):
+        (hints: List<S → Sort>) → (s: S) → (p: Post<S>) → c.needs(ops, ct)(hints, s, p) → c.Safe(ops, ct, s, p)
+    {
+        match c {
+            skip => λ _ s p => immediate(ops, ct, Exit::normal(s), p),
+            leave => λ _ s p => immediate(ops, ct, Exit::returned(s), p),
+            stop => λ _ s p => immediate(ops, ct, Exit::breaking(s), p),
+            next => λ _ s p => immediate(ops, ct, Exit::continuing(s), p),
+            act(a) => λ _ s p => action(ops, ct, a, s, p),
+            seq(c, t) with (l, r) => λ hints s p h => {
+                let more := hints.drop(c.loops());
+                let mid := λ (v: S) => t.needs(ops, ct)(more, v, p);
+                sequence(ops, ct, c, t, s, p, mid, l(hints, s, p with { normal = mid }, h), λ v => r(more, v, p))
+            },
+            branch(q, c, t) with (l, r) => λ hints s p h => {
+                let more := hints.drop(c.loops());
+                branch(ops, ct, q, c, t, s, p, λ v => c.needs(ops, ct)(hints, v, p), λ v => t.needs(ops, ct)(more, v, p),
+                    h, λ v => l(hints, v, p), λ v => r(more, v, p))
+            },
+            loop(spec, t) with (inner) => λ hints s p => match hints {
+                [] => λ bad => false_elim(bad),
+                [inv, ..more] => λ h => {
+                    let post := inside(ops, ct, spec, inv, p);
+                    let body := λ (v: S) => t.needs(ops, ct)(more, v, post);
+                    invariant(ops, ct, spec, t, inv, body, p, h.right, λ v => inner(more, v, post), s, h.left)
+                },
+            },
+        }
+    }
+}

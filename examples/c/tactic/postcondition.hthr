@@ -1,0 +1,15 @@
+// Turn a C safety claim into obligations at the primitive calls
+// and loop headers. Supply the invariants in source order.
+export import examples::c::control::obligations;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_safe<A, Q, S, F>(
+    { e: Events }, { ops: C::Source::Control::Machine<A, Q, S, F>(e) }, { ct: Contract(e) },
+    { c: C::Source::Control::Stmt<A, Q> }, { s: S }, { p: C::Source::Control::Post<S> }, hints: List<S → Sort>,
+    obligations: c.needs(ops, ct)(hints, s, p),
+    count: OrSay(hints.len() = c.loops(), "supply one invariant per loop in source order") := by compute,
+): c.Safe(ops, ct, s, p) {
+    C::Source::Control::Proof::verify(ops, ct, c, hints, s, p, obligations)
+}

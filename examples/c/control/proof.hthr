@@ -1,0 +1,194 @@
+// Liberal preconditions for structured C. Each kind of nonlocal
+// exit has its own postcondition. A reported fault is never safe.
+// Every call, including a pending one, must satisfy the contract.
+export import self::sequence;
+export import std::codata::itree::wlp_rec;
+import std::core::logic;
+import std::core::bool;
+import std::core::result;
+
+namespace C::Source::Control {
+    struct Post<S> {
+        normal: S → Sort,
+        returned: S → Sort,
+        breaking: S → Sort,
+        continuing: S → Sort,
+    }
+
+    fn Post::procedure<S>(finish: S → Sort) → Post<S> {
+        Post::mk(finish, finish, λ _ => Empty, λ _ => Empty)
+    }
+
+    fn Post::at<S>(p: Post<S>, x: Exit<S>) → Sort {
+        match x {
+            normal(s) => p.normal(s),
+            returned(s) => p.returned(s),
+            breaking(s) => p.breaking(s),
+            continuing(s) => p.continuing(s),
+        }
+    }
+
+    fn succeeds<X, F>(p: X → Sort, r: Result<X, F>) → Sort {
+        match r {
+            Ok(x) => p(x),
+            Err(_) => Empty,
+        }
+    }
+
+    fn Post::holds<S, F>(p: Post<S>, r: ResultOf<S, F>) → Sort { succeeds(λ x => p.at(x), r) }
+
+    fn Stmt::Safe<A, Q, S, F>(
+        c: Stmt<A, Q>,
+        { e: Events },
+        ops: Machine<A, Q, S, F>(e),
+        ct: Contract(e),
+        s: S,
+        p: Post<S>,
+    ) → Sort {
+        Program::Wlp(e, ct, c.program(ops, s), λ r => p.holds(r))
+    }
+
+    fn Machine::action<A, Q, S, F>(
+        { e: Events },
+        ops: Machine<A, Q, S, F>(e),
+        ct: Contract(e),
+        a: A,
+        s: S,
+        p: S → Sort,
+    ) → Sort {
+        ITree::Wlp(e, ct, ops.act(a, s), λ r => succeeds(p, r))
+    }
+
+    fn decide<S>(yes, no: S → Sort, x: Bool × S) → Sort {
+        if x.fst { yes(x.snd) } else { no(x.snd) }
+    }
+
+    fn Machine::condition<A, Q, S, F>(
+        { e: Events },
+        ops: Machine<A, Q, S, F>(e),
+        ct: Contract(e),
+        q: Q,
+        s: S,
+        yes, no: S → Sort,
+    ) → Sort {
+        ITree::Wlp(e, ct, ops.test(q, s), λ r => succeeds(λ x => decide(yes, no, x), r))
+    }
+
+    // The public statement of the rule is about all actual traces.
+    theorem Stmt::safe_trace<A, Q, S, F>(
+        c: Stmt<A, Q>, { e: Events }, ops: Machine<A, Q, S, F>(e), ct: Contract(e), s: S, p: Post<S>,
+        proof: c.Safe(ops, ct, s, p),
+        tr: Trace<ResultOf<S, F>>(e),
+        run: Program::Produces(e, c.program(ops, s), tr),
+    ): Trace::Meets(e, ct, λ r => p.holds(r), tr) {
+        Program::wlp_trace(e, ct, c.program(ops, s), λ r => p.holds(r), proof, tr, run)
+    }
+}
+
+namespace C::Source::Control::Proof<A, Q, S, F>({ e: Events }, ops: Machine<A, Q, S, F>(e), ct: Contract(e)) {
+    fn Check(n: ℕ, t: ITree<ResultOf<S, F>>(back<A, Q, S, F>.sum(e)), p: Post<S>) → Sort {
+        let d := back<A, Q, S, F>;
+        ITree::Wlp(e, ct, ITree::mrec(d, e, λ a => a.fst.layer(ops)(a.snd), n, t), λ r => p.holds(r))
+    }
+
+    theorem pass<X>(
+        n: ℕ, t: ITree<Result<X, F>>(e), k: X → ITree<ResultOf<S, F>>(back<A, Q, S, F>.sum(e)), prop: X → Sort,
+        p: Post<S>,
+        ok: ITree::Wlp(e, ct, t, λ r => succeeds(prop, r)),
+        after: (x: X) → prop(x) → Check(ops, ct, Succ(n), k(x), p),
+    ):
+        Check(ops, ct, Succ(n), accept(back<A, Q, S, F>.sum(e),
+            ITree::translate(e, back<A, Q, S, F>.sum(e), EventMap::right(back<A, Q, S, F>, e), t), k), p)
+    {
+        let d := back<A, Q, S, F>;
+        let go := λ (r: Result<X, F>) => match r {
+            Ok(x) => k(x),
+            Err(f) => Ret(Err(f)),
+        };
+        have step: (r: Result<X, F>) → succeeds(prop, r) → Check(ops, ct, Succ(n), go(r), p) :=
+            λ r => match r {
+                Ok(x) => after(x),
+                Err(_) => λ h => false_elim(h),
+            };
+        ITree::wlp_lift(d, e, ct, λ a => a.fst.layer(ops)(a.snd), n, t, go,
+            λ r => succeeds(prop, r), λ r => p.holds(r), step, ok)
+    }
+
+    theorem guard(
+        n: ℕ, q: Q, s: S, yes, no: S → Sort, l, r: S → ITree<ResultOf<S, F>>(back<A, Q, S, F>.sum(e)), p: Post<S>,
+        h: ops.condition(ct, q, s, yes, no),
+        left: (v: S) → yes(v) → Check(ops, ct, Succ(n), l(v), p),
+        right: (v: S) → no(v) → Check(ops, ct, Succ(n), r(v), p),
+    ): Check(ops, ct, Succ(n), choose(ops.lift(back<A, Q, S, F>).test, q, s, l, r), p) {
+        let k := λ (x: Bool × S) => if x.fst { l(x.snd) } else { r(x.snd) };
+        have step: (x: Bool × S) → decide(yes, no, x) → Check(ops, ct, Succ(n), k(x), p) :=
+            λ x => match x {
+                (true, v) => left(v),
+                (false, v) => right(v),
+            };
+        pass(ops, ct, n, ops.test(q, s), k, λ x => decide(yes, no, x), p, h, step)
+    }
+
+    theorem action(a: A, s: S, p: Post<S>, h: ops.action(ct, a, s, p.normal)): Stmt::act(a).Safe(ops, ct, s, p) {
+        λ n => match n {
+            0 => Triv,
+            m + 1 => pass(ops, ct, m, ops.act(a, s), λ v => flow(v), p.normal, p, h, λ _ ok => ok),
+        }
+    }
+
+    theorem branch(
+        q: Q, l, r: Stmt<A, Q>, s: S, p: Post<S>, yes, no: S → Sort,
+        h: ops.condition(ct, q, s, yes, no),
+        left: (v: S) → yes(v) → l.Safe(ops, ct, v, p),
+        right: (v: S) → no(v) → r.Safe(ops, ct, v, p),
+    ): Stmt::branch(q, l, r).Safe(ops, ct, s, p) {
+        λ n => match n {
+            0 => Triv,
+            m + 1 => guard(ops, ct, m, q, s,
+                yes, no, l.layer(ops), r.layer(ops), p, h,
+                λ v ok => left(v, ok, Succ(m)), λ v ok => right(v, ok, Succ(m))),
+        }
+    }
+
+    theorem step(
+        n: ℕ, t: ITree<ResultOf<S, F>>(back<A, Q, S, F>.sum(e)),
+        k: Exit<S> → ITree<ResultOf<S, F>>(back<A, Q, S, F>.sum(e)), p, q: Post<S>,
+        h: Check(ops, ct, n, t, p),
+        after: (x: Exit<S>) → p.at(x) → Check(ops, ct, n, k(x), q),
+    ): Check(ops, ct, n, accept(back<A, Q, S, F>.sum(e), t, k), q) {
+        let d := back<A, Q, S, F>;
+        let go := λ (r: ResultOf<S, F>) => match r {
+            Ok(x) => k(x),
+            Err(f) => Ret(Err(f)),
+        };
+        have done: (r: ResultOf<S, F>) → p.holds(r) → Check(ops, ct, n, go(r), q) :=
+            λ r => match r {
+                Ok(x) => after(x),
+                Err(_) => λ bad => false_elim(bad),
+            };
+        ITree::wlp_mrec_bind(d, e, ct, λ a => a.fst.layer(ops)(a.snd), n, t, go,
+            λ r => p.holds(r), λ r => q.holds(r), h, done)
+    }
+
+    theorem sequence(
+        c, t: Stmt<A, Q>, s: S, p: Post<S>, mid: S → Sort,
+        h: c.Safe(ops, ct, s, p with { normal = mid }),
+        after: (v: S) → mid(v) → t.Safe(ops, ct, v, p),
+    ): Stmt::seq(c, t).Safe(ops, ct, s, p) {
+        λ n => match n {
+            0 => Triv,
+            m + 1 => {
+                let prior := p with { normal = mid };
+                let end := λ (x: Exit<S>) => follow(back<A, Q, S, F>.sum(e), x, t.layer(ops));
+                have run: (x: Exit<S>) → prior.at(x) → Check(ops, ct, Succ(m), end(x), p) :=
+                    λ x => match x {
+                        normal(v) => λ safe => after(v, safe, Succ(m)),
+                        returned(_) => λ good => good,
+                        breaking(_) => λ good => good,
+                        continuing(_) => λ good => good,
+                    };
+                step(ops, ct, Succ(m), c.layer(ops)(s), end, prior, p, h(Succ(m)), run)
+            },
+        }
+    }
+}

@@ -1,0 +1,130 @@
+// A condition may replace the state. It must be called within
+// capacity. A true answer leaves room for another commit, a false
+// one leaves the state at capacity. No progress is required.
+import self::forever;
+import self::again;
+import self::tests;
+import examples::c::tactic::postcondition;
+import std::core::bool;
+import std::core::logic;
+import std::core::result;
+import std::core::option;
+import std::num::nat;
+
+namespace C::Source::Control::Test {
+    fn room(limit: ℕ) → Contract(calls) {
+        Contract::mk(λ _ a => if a.fst { a.snd < limit } else { a.snd = limit },
+            λ c => c.snd <= limit)
+    }
+
+    theorem wait_safe(x, n: ℕ, h: x <= n): wait.Safe(machine, room(n), x, Post::procedure(λ v => v = n)) {
+        by c_safe([λ v => v <= n], ⟨h, λ v hv => ⟨hv, λ a => match a {
+            (true, _) => λ lt => by omega,
+            (false, _) => λ at => at,
+        }⟩⟩)
+    }
+
+    theorem result(
+        x, n: ℕ,
+        h: x <= n,
+        tr: Trace<ResultOf<ℕ, ℕ>>(calls),
+        run: Program::Produces(calls, wait.program(machine, x), tr),
+        valid: Trace::Valid(calls, room(n), tr),
+        out: ℕ,
+        done: Trace::ReturnsWith(calls, tr, Ok(Exit::normal(out))),
+    ): out = n {
+        let p := Post::procedure(λ (v: ℕ) => v = n);
+        have all := wait.safe_trace(machine, room(n), x, p, wait_safe(x, n, h), tr, run, valid);
+        all.right(Ok(Exit::normal(out)), done)
+    }
+
+    theorem counted_safe(x, n: ℕ, h: x < n): counted.Safe(machine, room(n), x, Post::procedure(λ v => v = n + 1)) {
+        by c_safe([λ v => v <= n], ⟨by omega, λ v hv => ⟨hv, λ a => match a {
+            (false, w) => λ at => by rw(at),
+            (true, w) => λ lt => ⟨by omega, λ b => match b {
+                (false, u) => λ at => by rw(at),
+                (true, u) => λ room => by omega,
+            }⟩,
+        }⟩⟩)
+    }
+
+    // Completing the inner loop takes the outer break. Each test
+    // starts below or at n, even after any number of commits.
+    fn inner → Stmt<Op, Bool> {
+        Stmt::loop(Cycle::before(Some(false), None), Stmt::act(Op::commit))
+    }
+
+    fn pair → Stmt<Op, Bool> {
+        Stmt::loop(Cycle::before(Some(true), None), Stmt::seq(inner, Stmt::stop))
+    }
+
+    theorem pair_source: block(b"{while(first()){while(second())commit();break;}}") = Some(pair) { Refl() }
+
+    theorem pair_safe(x, n: ℕ, h: x <= n): pair.Safe(machine, room(n), x, Post::procedure(λ v => v = n)) {
+        by c_safe([λ v => v <= n, λ v => v <= n], ⟨h, λ v hv => ⟨hv, λ a => match a {
+            (false, _) => λ at => at,
+            (true, _) => λ lt => ⟨by omega, λ u hu => ⟨hu, λ b => match b {
+                (true, _) => λ next => by omega,
+                (false, _) => λ at => at,
+            }⟩⟩,
+        }⟩⟩)
+    }
+
+    theorem never_finishes(x: ℕ): spin.Safe(machine, Contract::none(calls), x,
+        Post::procedure(λ _ => Empty))
+    {
+        by c_safe([λ _ => Unit], ⟨Triv, λ _ _ => Triv⟩)
+    }
+
+    fn end_early → Stmt<Op, Bool> { Stmt::seq(wait, Stmt::leave) }
+
+    theorem dead_source:
+        block(b"{{while(first())commit();return;}bad();}") = Some(Stmt::seq(end_early, Stmt::act(Op::invalid)))
+    {
+        Refl()
+    }
+
+    fn only_return → Post<ℕ> { Post::mk(λ _ => Empty, λ _ => Unit, λ _ => Empty, λ _ => Empty) }
+
+    theorem no_fallthrough(x: ℕ): end_early.Safe(machine, Contract::none(calls), x, only_return) {
+        by c_safe([λ _ => Unit], ⟨Triv, λ _ _ => ⟨Triv, λ a => match a {
+            (true, _) => λ _ => Triv,
+            (false, _) => λ _ => Triv,
+        }⟩⟩)
+    }
+
+    // The prefix can return after any number of tests, or keep
+    // waiting. A replacement of the suffix cannot affect any trace.
+    theorem replace_dead(x: ℕ, left, right: Stmt<Op, Bool>):
+        Program::Refines(calls, Stmt::seq(end_early, left).program(machine, x),
+            Stmt::seq(end_early, right).program(machine, x))
+    {
+        Segment::replace(machine, end_early, end_early, left, right, x,
+            Program::refines_refl(calls, end_early.program(machine, x)), λ tr v run done => {
+                have all := end_early.safe_trace(machine, Contract::none(calls), x, only_return,
+                    no_fallthrough(x), tr, run, Trace::valid_none(calls, tr));
+                false_elim(all.right(Ok(Exit::normal(v)), done))
+            })
+    }
+
+    // Both tests in the do loop may change the state arbitrarily.
+    // The continue skips bad(), then the post-test can repeat.
+    theorem nested_safe(x: ℕ): nested.Safe(machine, Contract::none(calls), x, only_return) {
+        have test: (s: ℕ) → machine.condition(Contract::none(calls), false, s, λ _ => Unit, λ _ => Unit) :=
+            λ _ => ⟨Triv, λ b _ => match b {
+                (true, _) => Triv,
+                (false, _) => Triv,
+            }⟩;
+        by c_safe([λ _ => Unit, λ _ => Unit], ⟨Triv, λ _ _ => ⟨Triv,
+            λ _ _ => ⟨Triv, λ a _ => match a {
+                (true, y) => test(y + 1),
+                (false, y) => test(y + 1),
+            }⟩⟩⟩)
+    }
+
+    theorem immediate(x: ℕ):
+        Stmt::act(Op::commit).Safe(machine, Contract::none(calls), x, Post::procedure(λ v => v = x + 1))
+    {
+        by c_safe([], Refl())
+    }
+}

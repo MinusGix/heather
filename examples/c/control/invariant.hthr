@@ -1,0 +1,91 @@
+// The invariant holds at the top of a while or for, and at
+// entry to the body of a do loop. In every case the test acts
+// on the current state and may produce a different one.
+export import self::proof;
+import std::core::option;
+import std::core::result;
+import std::core::logic;
+
+namespace C::Source::Control::Proof<A, Q, S, F>({ e: Events }, ops: Machine<A, Q, S, F>(e), ct: Contract(e)) {
+    fn start(c: Cycle<A, Q>, body: S → Sort, p: Post<S>, s: S) → Sort {
+        match c {
+            before(Some(q), _) => ops.condition(ct, q, s, body, p.normal),
+            _ => body(s),
+        }
+    }
+
+    fn advance(c: Cycle<A, Q>, inv: S → Sort, p: Post<S>, s: S) → Sort {
+        match c {
+            before(_, Some(a)) => ops.action(ct, a, s, inv),
+            before(_, None) => inv(s),
+            after(q) => ops.condition(ct, q, s, inv, p.normal),
+        }
+    }
+
+    fn inside(c: Cycle<A, Q>, inv: S → Sort, p: Post<S>) → Post<S> {
+        let next := λ (v: S) => advance(ops, ct, c, inv, p, v);
+        Post::mk(next, p.returned, p.normal, next)
+    }
+
+    theorem enter(
+        n: ℕ, c: Cycle<A, Q>, body: S → Sort, p: Post<S>, s: S, k: S → ITree<ResultOf<S, F>>(back<A, Q, S, F>.sum(e)),
+        go: (v: S) → body(v) → Check(ops, ct, Succ(n), k(v), p),
+    ): start(ops, ct, c, body, p, s) → Check(ops, ct, Succ(n), c.enter(ops.lift(back<A, Q, S, F>), s, k), p) {
+        match c {
+            before(Some(q), _) => λ h => guard(ops, ct, n, q, s, body, p.normal, k,
+                λ v => flow(v), p, h, go, λ _ done => done),
+            _ => go(s),
+        }
+    }
+
+    theorem progress(
+        n: ℕ, c: Cycle<A, Q>, inv: S → Sort, p: Post<S>, s: S, k: S → ITree<ResultOf<S, F>>(back<A, Q, S, F>.sum(e)),
+        go: (v: S) → inv(v) → Check(ops, ct, Succ(n), k(v), p),
+    ): advance(ops, ct, c, inv, p, s) → Check(ops, ct, Succ(n), c.advance(ops.lift(back<A, Q, S, F>), s, k), p) {
+        match c {
+            before(_, Some(a)) => λ h => pass(ops, ct, n, ops.act(a, s), k, inv, p, h, go),
+            before(_, None) => go(s),
+            after(q) => λ h => guard(ops, ct, n, q, s, inv, p.normal, k,
+                λ v => flow(v), p, h, go, λ _ done => done),
+        }
+    }
+
+    theorem finish(
+        n: ℕ, c: Cycle<A, Q>, inv: S → Sort, p: Post<S>, x: Exit<S>,
+        k: S → ITree<ResultOf<S, F>>(back<A, Q, S, F>.sum(e)),
+        go: (v: S) → inv(v) → Check(ops, ct, Succ(n), k(v), p),
+    ): inside(ops, ct, c, inv, p).at(x) → Check(ops, ct, Succ(n), c.finish(ops.lift(back<A, Q, S, F>), x, k), p) {
+        match x {
+            normal(s) => progress(ops, ct, n, c, inv, p, s, k, go),
+            continuing(s) => progress(ops, ct, n, c, inv, p, s, k, go),
+            breaking(_) => λ done => done,
+            returned(_) => λ done => done,
+        }
+    }
+
+    theorem invariant(
+        c: Cycle<A, Q>, t: Stmt<A, Q>, inv, body: S → Sort, p: Post<S>,
+        top: (s: S) → inv(s) → start(ops, ct, c, body, p, s),
+        run: (s: S) → body(s) → t.Safe(ops, ct, s, inside(ops, ct, c, inv, p)),
+        s: S,
+        initial: inv(s),
+    ): Stmt::loop(c, t).Safe(ops, ct, s, p) {
+        λ depth => match depth generalizing (s, initial) {
+            0 => Triv,
+            n + 1 with (ih) => {
+                let d := back<A, Q, S, F>;
+                let m := ops.lift(d);
+                let again := λ (v: S) => ITree::trigger(d.sum(e), Inl((Stmt::loop(c, t), v)));
+                have recur: (v: S) → inv(v) → Check(ops, ct, Succ(n), again(v), p) :=
+                    λ v h => ITree::wlp_recur(d, e, ct, λ a => a.fst.layer(ops)(a.snd), n,
+                        (Stmt::loop(c, t), v), λ r => p.holds(r), ih(v, h));
+                let end := λ (x: Exit<S>) => c.finish(m, x, again);
+                let k := λ (v: S) => accept(d.sum(e), t.layer(ops)(v), end);
+                have pass_body: (v: S) → body(v) → Check(ops, ct, Succ(n), k(v), p) :=
+                    λ v h => step(ops, ct, Succ(n), t.layer(ops)(v), end, inside(ops, ct, c, inv, p), p,
+                        run(v, h, Succ(n)), λ x => finish(ops, ct, n, c, inv, p, x, again, recur));
+                enter(ops, ct, n, c, body, p, s, k, pass_body, top(s, initial))
+            },
+        }
+    }
+}

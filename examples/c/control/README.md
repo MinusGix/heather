@@ -148,3 +148,41 @@ the original depth. Joining may take the sum of both depths.
 Both joins, the prefix and replacement rules and their dependencies
 replayed in 27 ms in the arena kernel and 171 ms in the reference
 kernel here (264 entries, excluding source reading).
+
+## Prove a property for every allowed reply
+
+For `while (first()) commit();`, suppose `first` may only be
+called with state at most `n`. It may replace the state. A true
+reply must leave room for a commit and a false reply must leave
+the state at `n`. We want to justify every call and determine
+the result whenever the loop finishes.
+
+```heather
+theorem wait_safe(x, n: ℕ, h: x <= n): wait.Safe(machine, room(n), x, Post::procedure(λ v => v = n)) {
+    by c_safe([λ v => v <= n], ⟨h, λ v hv => ⟨hv, λ a => match a {
+        (true, _) => λ lt => by omega,
+        (false, _) => λ at => at,
+    }⟩⟩)
+}
+```
+
+The [tactic](../tactic/postcondition.hthr) takes one invariant
+per loop in source order, then a proof of the generated obligations.
+For the example these say that the initial state satisfies the
+invariant, that the invariant permits the next call, and that the
+reply either reestablishes the invariant after the increment or
+gives the result directly. An obligation for a single call applies
+even if the call remains pending.
+
+| Read | What it establishes |
+| --- | --- |
+| [`Stmt::needs` and `Proof::verify`](obligations.hthr) | Generate obligations on the statement tree and prove that satisfying them implies safety of the actual interpreter. |
+| [Loop induction](invariant.hthr) | The invariant applies before the test of a `while` or `for` and at body entry in a `do` loop. The proof covers every unfolding depth. |
+| [`Stmt::safe_trace`](proof.hthr) | Given a real run and valid answers, each call meets its precondition, faults are excluded, and any exit satisfies the postcondition for its kind. |
+| [Contract semantics](../../../lib/std/codata/itree/wlp.hthr) | These obligations characterize all finite observations. They do not promise progress, a reply or termination. Refinements inherit them. |
+| [Examples](universal.hthr) | A `for` loop finishes at `n + 1`. Nested loops obey the bounds. After a loop followed by `return;` any two suffixes have the same traces, including prefixes that never reach the return. |
+
+The slice for `c_safe`, the loop examples and the suffix replacement
+proof had 333 entries. Both kernels checked it here (45 ms arena,
+249 ms reference). This excludes reading the source, elaboration,
+building the slice and the extra straight-line example `immediate`.
