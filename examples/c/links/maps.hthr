@@ -1,0 +1,59 @@
+// Simulation concerns successful symbolic runs. A refusal may come
+// from missing information and never licenses a conclusion about C.
+export import self::program;
+import std::core::result;
+import std::core::option;
+import std::core::bool;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace C::Source::Links {
+    fn Maps<A, B>(lift: A → B, small: Result<A, Issue>, large: Result<B, Issue>) → Sort {
+        (a: A) → small = Ok(a) → large = Ok(lift(a))
+    }
+
+    theorem Maps::pure<A, B>(f: A → B, x: A): Maps(f, Ok(x), Ok(f(x))) {
+        λ a h => by ground(h)
+    }
+
+    theorem Maps::refuse<A, B>(f: A → B, e: Issue, y: Result<B, Issue>): Maps(f, Err(e), y) {
+        λ a h => by ground(h)
+    }
+
+    theorem Maps::bind<A, B, X, Y>(
+        { f: A → B }, { g: X → Y }, { x: Result<A, Issue> }, { y: Result<B, Issue> },
+        r: Maps(f, x, y),
+        u: A → Result<X, Issue>, v: B → Result<Y, Issue>,
+        step: (a: A) → Maps(g, u(a), v(f(a))),
+    ): Maps(g, Result::bind(x, u), Result::bind(y, v)) {
+        match x {
+            Err(e) => Maps::refuse(g, e, Result::bind(y, v)),
+            Ok(a) => {
+                have value := r(a, Refl());
+                rw(value);
+                step(a)
+            },
+        }
+    }
+
+    theorem get_map<A, B>(xs: List<A>, f: A → B, i: ℕ): xs.map(f).get(i) = xs.get(i).map(f) {
+        match xs generalizing (i) {
+            [] => Refl(),
+            [_, .._] with (ih) => match i {
+                0 => Refl(),
+                k + 1 => ih(k),
+            },
+        }
+    }
+
+    struct Simulation<V, H, W, K>(spec: Memory<V, H>, impl: Memory<W, K>) {
+        value: V → W,
+        heap: H → K,
+        check: (slot: ℕ) → (v: V) → Maps(value, spec.check(slot, v), impl.check(slot, value(v))),
+        read: (h: H) → (slot: ℕ) → (v: V) → (i: ℕ) →
+            Maps(value, spec.read(h, slot, v, i), impl.read(heap(h), slot, value(v), i)),
+        write: (h: H) → (slot: ℕ) → (v: V) → (i: ℕ) → (b: V) →
+            Maps(heap, spec.write(h, slot, v, i, b), impl.write(heap(h), slot, value(v), i, value(b))),
+        same: (a, b: V) → Maps(λ (x: Bool) => x, spec.same(a, b), impl.same(value(a), value(b))),
+    }
+}

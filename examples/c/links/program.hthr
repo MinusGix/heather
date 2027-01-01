@@ -1,0 +1,89 @@
+// Acyclic calls with pointer arguments, pure field paths, pointer
+// equality, and full-expression stores. A call takes all its arguments
+// in the old heap. The same interpreter serves the concrete and the
+// symbolic heap. A failed symbolic computation gives no verdict.
+export import self::domain;
+import std::core::bool;
+import std::core::result;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Links {
+    struct Memory<V, H> {
+        check: ℕ → V → Result<V, Issue>,
+        read: H → ℕ → V → ℕ → Result<V, Issue>,
+        write: H → ℕ → V → ℕ → V → Result<H, Issue>,
+        same: V → V → Result<Bool, Issue>,
+    }
+
+    fn World::memory(w: World) → Memory<Store::Pointer, Store::Pointers::Heap> {
+        Memory::mk(w.checked, w.load,
+            λ m slot p i q => w.address(slot, p, i, true).map(λ a => Store::Pointers::assign(m, a, q)),
+            λ a b => if a = b { Ok(true) } else { Ok(false) })
+    }
+
+    inductive Value {
+        arg(slot: ℕ),
+        follow(path: Value, offset: ℕ),
+    }
+
+    namespace Value(e: Value) {
+        fn root → ℕ {
+            match e {
+                arg(i) => i,
+                follow(q, _) => q.root(),
+            }
+        }
+
+        fn eval<V, H>(ops: Memory<V, H>, xs: List<V>, m: H) → Result<V, Issue> {
+            match e {
+                arg(i) => match xs.get(i) {
+                    None => Err(Issue::argument(i)),
+                    Some(a) => ops.check(i, a),
+                },
+                follow(q, off) => Result::bind(q.eval(ops, xs, m), λ a => ops.read(m, q.root(), a, off)),
+            }
+        }
+    }
+
+    fn actuals<V, H>(args: List<Value>, ops: Memory<V, H>, xs: List<V>, m: H) → Result<List<V>, Issue> {
+        match args {
+            [] => Ok([]),
+            [e, ..more] => Result::bind(e.eval(ops, xs, m), λ a =>
+                Result::bind(actuals(more, ops, xs, m), λ rest => Ok([a, ..rest]))),
+        }
+    }
+
+    inductive Test {
+        equal(x, y: Value),
+        call(args: List<Value>, body: Test),
+    }
+
+    fn Test::eval<V, H>(condition: Test, ops: Memory<V, H>, xs: List<V>, m: H) → Result<Bool, Issue> {
+        match condition generalizing (xs) {
+            equal(x, y) => Result::bind(x.eval(ops, xs, m), λ a =>
+                Result::bind(y.eval(ops, xs, m), λ b => ops.same(a, b))),
+            call(args, _) with (go) => Result::bind(actuals(args, ops, xs, m), λ argv => go(argv)),
+        }
+    }
+
+    inductive Code {
+        skip,
+        put(base: Value, offset: ℕ, value: Value),
+        seq(first, second: Code),
+        branch(condition: Test, yes, no: Code),
+        call(args: List<Value>, body: Code),
+    }
+
+    fn Code::run<V, H>(c: Code, ops: Memory<V, H>, xs: List<V>, m: H) → Result<H, Issue> {
+        match c generalizing (xs, m) {
+            skip => Ok(m),
+            put(dst, off, src) => Result::bind(dst.eval(ops, xs, m), λ a =>
+                Result::bind(src.eval(ops, xs, m), λ b => ops.write(m, dst.root(), a, off, b))),
+            seq(_, _) with (l, r) => Result::bind(l(xs, m), λ state => r(xs, state)),
+            branch(t, _, _) with (yes, no) =>
+                Result::bind(t.eval(ops, xs, m), λ b => if b { yes(xs, m) } else { no(xs, m) }),
+            call(args, _) with (go) => Result::bind(actuals(args, ops, xs, m), λ argv => go(argv, m)),
+        }
+    }
+}

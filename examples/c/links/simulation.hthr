@@ -1,0 +1,72 @@
+export import self::maps;
+import std::core::result;
+import std::core::option;
+import std::core::bool;
+import std::data::list::list;
+
+namespace C::Source::Links::Simulation<V, H, W, K>({ spec: Memory<V, H> }, { impl: Memory<W, K> }, s: Simulation(spec, impl)) {
+    theorem eval(e: Value, xs: List<V>, m: H):
+        Maps(s.value, e.eval(spec, xs, m), e.eval(impl, xs.map(s.value), s.heap(m)))
+    {
+        match e {
+            arg(i) => {
+                rw(Value::eval, get_map);
+                match xs.get(i) {
+                    None => Maps::refuse(s.value, Issue::argument(i), _),
+                    Some(a) => s.check(i, a),
+                }
+            },
+            follow(q, i) with (ih) => { rw(Value::eval); Maps::bind(ih, _, _, λ a => s.read(m, q.root(), a, i)) },
+        }
+    }
+
+    theorem args(args: List<Value>, xs: List<V>, m: H):
+        Maps(λ (vs: List<V>) => vs.map(s.value),
+            actuals(args, spec, xs, m), actuals(args, impl, xs.map(s.value), s.heap(m)))
+    {
+        match args {
+            [] => Maps::pure(_, []),
+            [e, ..rest] with (ih) => {
+                rw(actuals);
+                Maps::bind(s.eval(e, xs, m), _, _, λ a =>
+                    Maps::bind(ih, _, _, λ tail => Maps::pure(_, [a, ..tail])))
+            },
+        }
+    }
+
+    theorem test(t: Test, xs: List<V>, m: H):
+        Maps(λ (b: Bool) => b, t.eval(spec, xs, m), t.eval(impl, xs.map(s.value), s.heap(m)))
+    {
+        match t generalizing (xs) {
+            equal(x, y) => {
+                rw(Test::eval);
+                Maps::bind(s.eval(x, xs, m), _, _, λ a =>
+                    Maps::bind(s.eval(y, xs, m), _, _, λ b => s.same(a, b)))
+            },
+            call(args, _) with (go) => { rw(Test::eval); Maps::bind(s.args(args, xs, m), _, _, go) },
+        }
+    }
+
+    theorem run(c: Code, xs: List<V>, m: H): Maps(s.heap, c.run(spec, xs, m), c.run(impl, xs.map(s.value), s.heap(m))) {
+        match c generalizing (xs, m) {
+            skip => Maps::pure(s.heap, m),
+            put(dst, i, src) => {
+                rw(Code::run);
+                Maps::bind(s.eval(dst, xs, m), _, _, λ a =>
+                    Maps::bind(s.eval(src, xs, m), _, _, λ b => s.write(m, dst.root(), a, i, b)))
+            },
+            seq(_, _) with (first, second) => {
+                rw(Code::run);
+                Maps::bind(first(xs, m), _, _, λ mid => second(xs, mid))
+            },
+            branch(t, _, _) with (yes, no) => {
+                rw(Code::run);
+                Maps::bind(s.test(t, xs, m), _, _, λ b => match b {
+                    true => yes(xs, m),
+                    false => no(xs, m),
+                })
+            },
+            call(args, _) with (go) => { rw(Code::run); Maps::bind(s.args(args, xs, m), _, _, λ vs => go(vs, m)) },
+        }
+    }
+}

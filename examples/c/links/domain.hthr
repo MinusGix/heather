@@ -1,0 +1,103 @@
+// A homogeneous self-referential record. The client supplies the
+// typed, aligned subobjects and the offsets of their pointer fields.
+// Two names may denote the same object. Distinct admitted records
+// of this type occupy disjoint storage in this fragment.
+export import examples::c::pointer::fetch;
+import std::core::bool;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Source::Links {
+    struct World {
+        space: Store::Space,
+        size: ℕ,
+        object: Store::Address → Bool,
+        field: ℕ → Bool,
+        objects: (x, y: Store::Address) → object(x) = true → object(y) = true → x ≠ y → Store::Apart(x, y, size),
+        members: (i, j: ℕ) → field(i) = true → field(j) = true → i ≠ j → i + 8 <= j ∨ j + 8 <= i,
+    }
+
+    struct Record(w: World, p: Store::Address, write: Bool) {
+        typed: w.object(p) = true,
+        live: Store::Region(w.space, p, w.size, write),
+    }
+
+    struct Field(w: World, i: ℕ) {
+        type_ok: w.field(i) = true,
+        bound: i + 8 <= w.size,
+    }
+
+    inductive Issue {
+        argument(slot: ℕ),
+        unknown(base, field: ℕ),
+        alias(left, right: ℕ),
+        member(slot, offset: ℕ),
+        object(slot: ℕ, at: Store::Address),
+        access(fault: Fault),
+        fragments(slot: ℕ, at: Store::Address),
+        stale(slot: ℕ, value: Store::Pointer),
+    }
+
+    namespace World(w: World) {
+        fn address(slot: ℕ, p: Store::Pointer, i: ℕ, write: Bool) → Result<Store::Address, Issue> {
+            match p {
+                None => Err(Issue::access(Fault::null_pointer(slot))),
+                Some(a) => if w.field(i) && (i + 8 <= w.size) {
+                    match Store::access(w.space, p, slot, w.size - 1, write) {
+                        Err(f) => Err(Issue::access(f)),
+                        Ok(_) => if w.object(a) {
+                            Ok(Store::offset(a, i))
+                        } else {
+                            Err(Issue::object(slot, a))
+                        },
+                    }
+                } else {
+                    Err(Issue::member(slot, i))
+                },
+            }
+        }
+
+        fn checked(slot: ℕ, p: Store::Pointer) → Result<Store::Pointer, Issue> {
+            if Store::Pointers::valid(w.space, p) { Ok(p) } else { Err(Issue::stale(slot, p)) }
+        }
+
+        fn load(m: Store::Pointers::Heap, slot: ℕ, p: Store::Pointer, i: ℕ) → Result<Store::Pointer, Issue> {
+            let a <- w.address(slot, p, i, false);
+            match Store::Pointers::fetch(m, a) {
+                None => Err(Issue::fragments(slot, a)),
+                Some(q) => w.checked(slot, q),
+            }
+        }
+    }
+
+    namespace Record({ w: World }, { p: Store::Address }, { write: Bool }, r: Record(w, p, write)) {
+        theorem valid: Store::Pointers::valid(w.space, Some(p)) = true {
+            have fits := r.live.fits;
+            have less: p.snd + 0 <= r.live.block.size.to_nat() := by omega;
+            by ground(Store::Pointers::valid, Store::formed, r.live.live, less)
+        }
+
+        theorem check(slot: ℕ): w.checked(slot, Some(p)) = Ok(Some(p)) { rw(World::checked, r.valid); Refl() }
+
+        theorem locate(slot: ℕ, { i: ℕ }, f: Field(w, i)):
+            w.address(slot, Some(p), i, write) = Ok(Store::offset(p, i))
+        {
+            have bound := f.bound;
+            have last: w.size - 1 < w.size := by omega;
+            have access := r.live.at(slot, w.size - 1, last);
+            by ground(World::address, f.type_ok, bound, access, r.typed)
+        }
+    }
+
+    theorem load(
+        { w: World }, { p, q: Store::Address }, { i: ℕ }, { m: Store::Pointers::Heap }, slot: ℕ,
+        r: Record(w, p, false),
+        f: Field(w, i),
+        h: Store::Pointers::Holds(m, Store::offset(p, i), Some(q)),
+        { write: Bool },
+        target: Record(w, q, write),
+    ): w.load(m, slot, Some(p), i) = Ok(Some(q)) {
+        rw(World::load, r.locate(slot, f), Result::bind_ret_l, Store::Pointers::fetch_iff(_, _, _).mpr(h));
+        target.check(slot)
+    }
+}

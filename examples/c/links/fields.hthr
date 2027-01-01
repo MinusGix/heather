@@ -1,0 +1,42 @@
+export import self::domain;
+import examples::c::store::neighbors;
+
+namespace C::Source::Links {
+    theorem Record::read(
+        { w: World }, { p: Store::Address }, { write: Bool },
+        r: Record(w, p, write),
+    ): Record(w, p, false) {
+        Record::mk(r.typed, Store::Region::mk(r.live.block, r.live.live, r.live.fits, Refl()))
+    }
+
+    // In particular, distinct fields are apart even if the two base
+    // expressions turn out to designate the very same object.
+    theorem separate(
+        { w: World }, { a, b: Store::Address }, { i, j: ℕ }, { x, y: Bool },
+        r: Record(w, a, x),
+        s: Record(w, b, y),
+        f: Field(w, i),
+        g: Field(w, j),
+        diff: i ≠ j ∨ a ≠ b,
+    ): Store::Apart(Store::offset(a, i), Store::offset(b, j), 8) {
+        if eq: a = b {
+            have distinct: i ≠ j := λ same => match diff {
+                Inl(no) => no(same),
+                Inr(no) => no(eq),
+            };
+            rw(eq);
+            Store::disjoint(_, _, 8, Inr(match w.members(i, j, f.type_ok, g.type_ok, distinct) {
+                Inl(left) => Inl(by omega),
+                Inr(right) => Inr(by omega),
+            }))
+        } else {
+            have bound_l := f.bound;
+            have bound_r := g.bound;
+            have away := w.objects(a, b, r.typed, s.typed, eq);
+            λ u hu v hv same => {
+                have collision := Store::offset_add(a, i, u).symm.trans(same).trans(Store::offset_add(b, j, v));
+                away(i + u, by omega, j + v, by omega, collision)
+            }
+        }
+    }
+}
