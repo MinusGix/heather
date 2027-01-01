@@ -1,0 +1,117 @@
+// Resolve a reference to a static, zero-initialized object. The
+// relocation may name the object itself or the containing section.
+// In the latter case the displacement includes the object's offset.
+// COFF has no independent size for an ordinary data symbol.
+export import self::relative;
+import examples::c::dispatch::coff;
+import native::elf::parse;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::equal;
+import std::data::list::list;
+import std::data::list::window;
+import std::data::bitvec::ring;
+import x86::Thread::Pieces;
+
+namespace C::Object::Reloc {
+    struct Bss {
+        section: ℕ,
+        item: ℕ,
+        start: ℕ,
+        origin: Linear,
+    }
+
+    namespace Bss(g: Bss) {
+        fn address → Linear { g.origin + bv(g.start, 64) }
+
+        fn index(source: ℕ) → ℕ { if source == g.item { g.start } else { 0 } }
+
+        fn elf(file: List<Byte>, d: Tables, source, member: ℕ) → Option<List<Byte>> {
+            let e <- Elf::Raw::parse_elf(file);
+            let h <- e.shdrs.get(g.section);
+            let pool <- e.shdrs.get(e.header.e_shstrndx);
+            let labels <- file.slice(pool.sh_offset, pool.sh_size);
+            let name <- Bytes::read_cstr(labels.drop(h.sh_name));
+            <- Option::guard((0 < g.section) && (h.sh_type == 8) && (h.sh_flags == 3)
+                && (h.sh_addr == 0) && (name == b".bss"));
+            let rows <- Bytes::read_rows(Elf::Raw::sym_widths, d.count)(file.drop(d.syms));
+            let i <- rows.get(g.item);
+            let j <- rows.get(source);
+            let x := Elf::Raw::sym_of_row(i);
+            let y := Elf::Raw::sym_of_row(j);
+            <- Option::guard((x.st_shndx == g.section) && (x.st_info == 1) && (x.st_other == 0)
+                        && (x.st_value == g.start) && (member < x.st_size) && (g.start + x.st_size <= h.sh_size)
+                    && (y.st_shndx == g.section) && (y.st_value == g.index(source))
+                && ((source == g.item) || ((y.st_info == 3) && (y.st_other == 0))));
+            let names <- file.slice(d.names, d.limit);
+            Bytes::read_cstr(names.drop(x.st_name))
+        }
+
+        fn coff(file: List<Byte>, d: Tables, source, member: ℕ) → Option<List<Byte>> {
+            let first <- Bytes::read_row(Coff::header)(file);
+            let (_, n, _, _, _, _, _, _) := first.fst;
+            let sections <- Bytes::read_rows(Coff::section, n)(first.snd);
+            let (label, _, addr, size, at, _, _, _, _, flags, _) <- sections.get(g.section - 1);
+            <- Option::guard((0 < g.section) && (label == 0x7373622e) && (addr == 0) && (at == 0)
+                    && (flags / 0x1000000 == 0xc0) && (flags % 0x100000 == 0x80)
+                && (g.start + member < size));
+            let rows <- Bytes::read_rows(Coff::symbol, d.count)(file.drop(d.syms));
+            let (a, b, value, sec, kind, scope, aux, _) <- Rel32::primary(rows, g.item, 0);
+            let (i, j, base, id, ty, storage, more, _) <- Rel32::primary(rows, source, 0);
+            let names <- file.slice(d.names, d.limit);
+            let ref <- Coff::symbol_name(i, j, names);
+            <- Option::guard((sec == g.section) && (value == g.start) && (kind == 0)
+                        && (scope == 3) && (aux == 0) && (id == g.section)
+                    && (base == g.index(source)) && (ty == 0) && (storage == 3)
+                && ((source == g.item) || ((ref == b".bss") && (more == 1))));
+            Coff::symbol_name(a, b, names)
+        }
+
+        fn name(b: Body, source, member: ℕ) → Option<List<Byte>> {
+            let d <- directory(b.abi, b.file, b.r.section, b.r.label.len());
+            match b.abi {
+                sysv => g.elf(b.file, d, source, member),
+                windows => g.coff(b.file, d, source, member),
+            }
+        }
+    }
+
+    struct Access {
+        symbol: ℕ,
+        index: ℕ,
+        at: ℕ,
+    }
+
+    namespace Access(a: Access) {
+        // P is the field address. RIP can be later than P + 4,
+        // for example when the instruction ends with an immediate.
+        fn resolves(b: Body, r: Relative, g: Bss, member: ℕ) → Option<Linear> {
+            <- Option::guard((r.start <= a.at) && (a.at + 4 <= r.next()));
+            let f <- b.r.rows.get(a.index);
+            <- Option::guard(f.via.same(Use::direct) && (f.at == b.r.index() + a.at)
+                && (f.symbol == a.symbol));
+            let bytes <- b.r.before.slice(a.at, 4);
+            let old <- Bytes::read_le(4)(bytes);
+            let target <- b.book(a.symbol, Use::direct);
+            <- Option::guard(target.eq_bit(g.origin + bv(g.index(a.symbol), 64)));
+            let value := target + f.adjustment(old.fst) + bv(r.next() - a.at, 64);
+            <- Option::guard(value.eq_bit(g.address() + bv(member, 64)));
+            Some(value)
+        }
+    }
+
+    struct InBss(b: Body, r: Relative, name: List<Byte>, g: Bss, member: ℕ, a: Access) {
+        item: g.name(b, a.symbol, member) = Some(name),
+        field: a.resolves(b, r, g, member) = Some(g.address() + bv(member, 64)),
+        address: r.at(b.r.pc) = g.address() + bv(member, 64),
+    }
+
+    theorem InBss::at(
+        { b: Body }, { r: Relative }, { name: List<Byte> }, { g: Bss }, { member: ℕ }, { a: Access },
+        h: InBss(b, r, name, g, member, a),
+        bias: Linear,
+    ): r.at(bias + b.r.pc) = bias + g.address() + bv(member, 64) {
+        rw(r.at_bias, h.address, BitVec::add_assoc(bias, g.address(), bv(member, 64)));
+        Refl()
+    }
+}

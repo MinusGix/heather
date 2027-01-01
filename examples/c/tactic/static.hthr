@@ -1,0 +1,28 @@
+// Identify the address actually computed by a symbol-relative
+// instruction. Both rules use the original object's symbol table.
+// The data rule also checks the relocation and its addend.
+export import examples::c::object::bss;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Pieces;
+
+theorem c_text(
+    { b: C::Object::Reloc::Body }, { r: C::Object::Reloc::Relative }, { offset: ℕ }, name: List<Byte>,
+    found: OrSay(b.lookup(name, offset) = Some(true), "no such local function here") := by compute,
+    address: OrSay(r.at(b.r.pc) = b.local(offset), "address misses the function entry") := by compute,
+): C::Object::Reloc::InText(b, r, name, offset) {
+    C::Object::Reloc::InText::mk(found, address)
+}
+
+theorem c_bss(
+    { b: C::Object::Reloc::Body }, { r: C::Object::Reloc::Relative }, { g: C::Object::Reloc::Bss }, { member: ℕ },
+    { a: C::Object::Reloc::Access }, name: List<Byte>,
+    found: OrSay(g.name(b, a.symbol, member) = Some(name), "wrong static object or section") := by compute,
+    field: OrSay(a.resolves(b, r, g, member) = Some(g.address() + bv(member, 64)),
+        "wrong field, symbol, offset or section placement") := by compute,
+    address: OrSay(r.at(b.r.pc) = g.address() + bv(member, 64), "address misses the static object") := by compute,
+): C::Object::Reloc::InBss(b, r, name, g, member, a) {
+    C::Object::Reloc::InBss::mk(found, field, address)
+}

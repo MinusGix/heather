@@ -1,0 +1,54 @@
+// The x86 model increments RIP from the offset of this instruction.
+// When the image is rebased, the referenced address moves by the
+// very same bias. This equality does not identify any symbol.
+export import self::reference;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import x86::Thread::Pieces;
+
+namespace C::Object::Reloc {
+    struct Relative {
+        start: ℕ,
+        size: ℕ,
+        disp: Linear,
+    }
+
+    namespace Relative(r: Relative) {
+        fn next → ℕ { r.start + r.size }
+
+        // The symbolic machine advances RIP by the instruction
+        // width from the instruction's actual offset in the symbol.
+        fn at(pc: Linear) → Linear { pc + bv(r.start, 64) + bv(r.size, 64) + r.disp }
+
+        theorem at_bias(bias, pc: Linear): r.at(bias + pc) = bias + r.at(pc) {
+            rw(at, BitVec::add_assoc(bias, pc, bv(r.start, 64)),
+                BitVec::add_assoc(bias, pc + bv(r.start, 64), bv(r.size, 64)), BitVec::add_assoc);
+            Refl()
+        }
+
+        theorem end(pc: Linear): r.at(pc) = pc + bv(r.next(), 64) + r.disp {
+            cong_fn(λ (x: Linear) => x + r.disp, Linear::plus_plus(pc, r.start, r.size))
+        }
+    }
+
+    fn Body::local(b: Body, offset: ℕ) → Linear { b.r.text + bv(offset, 64) }
+
+    fn Body::lookup(b: Body, name: List<Byte>, offset: ℕ) → Option<Bool> {
+        let d <- directory(b.abi, b.file, b.r.section, b.r.label.len());
+        d.inside(b.abi, b.file, name, offset, offset, 1)
+    }
+
+    struct InText(b: Body, r: Relative, name: List<Byte>, offset: ℕ) {
+        local: b.lookup(name, offset) = Some(true),
+        address: r.at(b.r.pc) = b.local(offset),
+    }
+
+    theorem InText::at(
+        { b: Body }, { r: Relative }, { name: List<Byte> }, { offset: ℕ },
+        g: InText(b, r, name, offset),
+        bias: Linear,
+    ): r.at(bias + b.r.pc) = bias + b.local(offset) {
+        rw(r.at_bias, g.address);
+        Refl()
+    }
+}
