@@ -436,72 +436,72 @@ namespace BitString {
         read.bind(λ x => Sem::pure(Bits::sext(64, x)))
     }
 
-    theorem test_runs({ sz: Size }, r: Reg(sz), offset: RegImm(sz)):
-        testCode(RegMem::reg(r), offset) = test(r, offset).model()
+    // Decode the offset before expanding the read-modify-write.
+    theorem offset_bind({ sz: Size }, o: RegImm(sz), k: Bits(64) → Sem(Unit)):
+        BitOps::bitOffset(o).bind(k) = o.read().bind(λ x => k(offset(o, x)))
     {
-        let a := Reg::through(r);
-        let word := Sem(Bits(sz.bits()));
-        let code :=
-            λ (read: word, k: Bits(64)) => read.bind(λ x => Sem::pure(x.bit(place(sz, k)))).bind(BitOps::setBitTestFlags);
-        let steps := λ (read: word, k: Bits(64)) => read.bind(λ x => BitOps::setBitTestFlags(x.bit(place(sz, k))));
-        match offset {
-            imm(v) => {
-                let k := Bits::ofNat(64, v.to_nat() % sz.bits());
-                eq_subst_r(λ (read: word) => code(read, k) = steps(read, k), a.reads.symm, Refl())
-            },
-            reg(o) => {
-                let b := Reg::through(o);
-                eq_subst_r(λ (read: word) => offsetCode(ReadWrite::readReg(o)).bind(code(read)) = ReadWrite::readReg(o).bind(λ k => steps(read, Bits::sext(64, k))), a.reads, eq_subst_r(λ (from: word) => offsetCode(from).bind(code(Registers::gpr(a.gpr).bind(λ x => Sem::pure(a.get(x))))) = from.bind(λ k => steps(Registers::gpr(a.gpr).bind(λ x => Sem::pure(a.get(x))), Bits::sext(64, k))), b.reads.symm, Refl()))
-            },
-        }
-    }
-
-    theorem test_mem_runs({ sz: Size }, a: Address, offset: RegImm(sz)):
-        testCode(RegMem::mem(a), offset) = testMem(a, offset).model()
-    {
-        match offset {
+        match o {
             imm(v) => Refl(),
-            reg(k) =>
-                eq_subst_r(λ (read: Sem(Bits(sz.bits()))) => offsetCode(read).bind(λ k => BitOps::readBit(k, RegMem::mem::<sz>(a)).bind(BitOps::setBitTestFlags)) = read.bind(λ k => BitOps::readBit(Bits::sext(64, k), RegMem::mem::<sz>(a)).bind(BitOps::setBitTestFlags)), Reg::through(k).reads.symm, Refl()),
-        }
-    }
-
-    theorem change_runs({ sz: Size }, op: BtOp, r: Reg(sz), offset: RegImm(sz)):
-        changeCode(op, RmwDest::reg(r), offset) = change(op, r, offset).model()
-    {
-        let a := Reg::through(r);
-        let word := Sem(Bits(sz.bits()));
-        let into := Bits(sz.bits()) → Sem(Unit);
-        let changed :=
-            λ (read: word, write: into, i: ℕ) => read.bind(λ x => write(BtOp::apply(x, i, op)).bind(λ _ => Sem::pure(x)));
-        let code :=
-            λ (read: word, write: into, k: Bits(64)) => changed(read, write, place(sz, k)).bind(λ x => Sem::pure(x.bit(place(sz, k)))).bind(BitOps::setBitTestFlags);
-        let steps :=
-            λ (read: word, write: into, k: Bits(64)) => changed(read, write, place(sz, k)).bind(λ x => BitOps::setBitTestFlags(x.bit(place(sz, k))));
-        let read' := Registers::gpr(a.gpr).bind(λ x => Sem::pure(a.get(x)));
-        let write' :=
-            λ (x: Bits(sz.bits())) => Registers::gpr(a.gpr).bind(λ old => Registers::setGpr(a.gpr, a.set(old, x)));
-        match offset {
-            imm(v) => {
-                let k := Bits::ofNat(64, v.to_nat() % sz.bits());
-                eq_subst_r(λ (read: word) => code(read, ReadWrite::writeReg(r), k) = steps(read, ReadWrite::writeReg(r), k), a.reads.symm, eq_subst_r(λ (write: into) => code(read', write, k) = steps(read', write, k), a.writes.symm, Refl()))
-            },
-            reg(o) => {
-                let b := Reg::through(o);
-                let from' := Registers::gpr(b.gpr).bind(λ x => Sem::pure(b.get(x)));
-                eq_subst_r(λ (from: word) => offsetCode(from).bind(code(ReadWrite::readReg(r), ReadWrite::writeReg(r))) = from.bind(λ k => steps(ReadWrite::readReg(r), ReadWrite::writeReg(r), Bits::sext(64, k))), b.reads, eq_subst_r(λ (read: word) => offsetCode(from').bind(code(read, ReadWrite::writeReg(r))) = from'.bind(λ k => steps(read, ReadWrite::writeReg(r), Bits::sext(64, k))), a.reads, eq_subst_r(λ (write: into) => offsetCode(from').bind(code(read', write)) = from'.bind(λ k => steps(read', write, Bits::sext(64, k))), a.writes.symm, Refl())))
-            },
+            reg(r) =>
+                eq_subst_r(λ (read: Sem(Bits(sz.bits()))) => offsetCode(read).bind(k) = read.bind(λ x => k(Bits::sext(64, x))), Reg::through(r).reads.symm, Refl()),
         }
     }
 
     theorem change_mem_runs({ sz: Size }, op: BtOp, a: Address, offset: RegImm(sz)):
         changeCode(op, RmwDest::mem(Lock::unlocked, a), offset) = changeMem(op, a, offset).model()
     {
-        match offset {
-            imm(v) => Refl(),
-            reg(k) =>
-                eq_subst_r(λ (read: Sem(Bits(sz.bits()))) => offsetCode(read).bind(λ k => op.run(k, RmwDest::mem::<sz>(Lock::unlocked, a)).bind(BitOps::setBitTestFlags)) = read.bind(λ k => op.run(Bits::sext(64, k), RmwDest::mem::<sz>(Lock::unlocked, a)).bind(BitOps::setBitTestFlags)), Reg::through(k).reads.symm, Refl()),
+        offset_bind(offset, λ k => op.run(k, RmwDest::mem::<sz>(Lock::unlocked, a)).bind(BitOps::setBitTestFlags))
+    }
+
+    // On registers, the read and write are pure state transitions. Keep
+    // the final operation abstract so the proof applies to any use of the
+    // observed bit. Both the low register and a high byte have this property.
+    theorem after_modify(
+        { sz: Size }, r: Reg(sz), compute: Bits(64) → Bits(sz.bits()) → Bits(sz.bits()),
+        observe: Bits(64) → Bits(sz.bits()) → Bool, finish: Bool → Sem(Unit),
+    ):
+        (λ (k: Bits(64)) => RmwDest::reg(r).modify(compute(k)).bind(λ x => Sem::pure(observe(k, x))).bind(finish)) =
+        (λ (k: Bits(64)) => RmwDest::reg(r).modify(compute(k)).bind(λ x => finish(observe(k, x))))
+    {
+        match r generalizing (compute, observe) {
+            low(_, _) => Refl(),
+            high(_) => Refl(),
         }
+    }
+
+    theorem change_runs({ sz: Size }, op: BtOp, r: Reg(sz), offset: RegImm(sz)):
+        changeCode(op, RmwDest::reg(r), offset) = change(op, r, offset).model()
+    {
+        let code := λ (k: Bits(64)) => op.run(k, RmwDest::reg(r)).bind(BitOps::setBitTestFlags);
+        let steps :=
+            λ (k: Bits(64)) => RmwDest::reg(r).modify(λ x => BtOp::apply(x, place(sz, k), op)).bind(λ x => BitOps::setBitTestFlags(x.bit(place(sz, k))));
+        have h: code = steps :=
+            after_modify(r, λ k x => BtOp::apply(x, place(sz, k), op), λ k x => x.bit(place(sz, k)), BitOps::setBitTestFlags);
+        offset_bind(offset, code).trans(cong_fn(λ (f: Bits(64) → Sem(Unit)) => offset.read().bind(λ x => f(BitString::offset(offset, x))), h))
+    }
+
+    theorem after_read({ sz: Size }, r: Reg(sz), observe: Bits(64) → Bits(sz.bits()) → Bool, finish: Bool → Sem(Unit)):
+        (λ (k: Bits(64)) => ReadWrite::readReg(r).bind(λ x => Sem::pure(observe(k, x))).bind(finish)) =
+        (λ (k: Bits(64)) => ReadWrite::readReg(r).bind(λ x => finish(observe(k, x))))
+    {
+        match r generalizing (observe) {
+            _ => Refl(),
+        }
+    }
+
+    theorem test_mem_runs({ sz: Size }, a: Address, offset: RegImm(sz)):
+        testCode(RegMem::mem(a), offset) = testMem(a, offset).model()
+    {
+        offset_bind(offset, λ k => BitOps::readBit(k, RegMem::mem::<sz>(a)).bind(BitOps::setBitTestFlags))
+    }
+
+    theorem test_runs({ sz: Size }, r: Reg(sz), offset: RegImm(sz)):
+        testCode(RegMem::reg(r), offset) = test(r, offset).model()
+    {
+        let code := λ (k: Bits(64)) => BitOps::readBit(k, RegMem::reg(r)).bind(BitOps::setBitTestFlags);
+        let steps := λ (k: Bits(64)) => ReadWrite::readReg(r).bind(λ x => BitOps::setBitTestFlags(x.bit(place(sz, k))));
+        have h: code = steps := after_read(r, λ k x => x.bit(place(sz, k)), BitOps::setBitTestFlags);
+        offset_bind(offset, code).trans(cong_fn(λ (f: Bits(64) → Sem(Unit)) => offset.read().bind(λ x => f(BitString::offset(offset, x))), h))
     }
 }
 
