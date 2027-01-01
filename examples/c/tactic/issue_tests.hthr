@@ -3,6 +3,9 @@
 // strings and check the proposed instructions against the decoder.
 import self::emit;
 import self::issue;
+import self::rights;
+import examples::c::writes::confined;
+import x86::Thread::Ranges;
 import std::data::list::list;
 import x86::State::Regs;
 import x86::Syntax::General;
@@ -33,6 +36,10 @@ namespace C::Object::Effect::Example {
     }
 
     fn body(v: View) → List<Update> { updates(v.gpr.rcx, v.gpr.rdx) }
+
+    theorem covered(v: View): Confined(Range::mk(v.gpr.rcx, 16), v, body(v)) {
+        by c_footprint
+    }
 
     theorem path: Path(Target::windows, code, body) {
         λ own pc v a us => by c_issue(a)

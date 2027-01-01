@@ -1,8 +1,8 @@
-// Infer machine write permissions for a whole list of effects.
+// Infer bounds and permissions for a whole list of effects.
 // A witness for a common base is required even for two independent
 // input registers that might alias. No separation is concluded.
 export import self::address;
-export import examples::c::transfer::writes;
+export import examples::c::transfer::footprint;
 import std::core::bool;
 import std::data::list::list;
 import std::tactic::say;
@@ -13,10 +13,7 @@ import x86::Thread::Tree;
 
 namespace C::Tactic::Access {
     fn Writable(own: Rights, areas: List<Range>) → Sort {
-        match areas {
-            [] => Unit,
-            [r, .._] with (more) => own.Writes(r) ∧ more,
-        }
+        Object::Effect::AllBytes(λ i => own.writes(i) = true, areas)
     }
 
     // Natural displacements keep routine field proofs small. Use
@@ -45,11 +42,11 @@ namespace C::Tactic::Access {
 
     class Allows(areas: List<Range>, b: Linear, n: ℕ) {
         ok: Bool,
-        proof: ok = true → (own: Rights) → Writable(own, areas) → own.Writes(Range::mk(b, n)),
+        proof: ok = true → Object::Effect::Within(Range::mk(b, n), areas),
     }
 
     inst fn denied({ b: Linear }, { n: ℕ }) → Allows([], b, n) {
-        Allows::mk(false, λ no _ _ => impossible_ft(no))
+        Allows::mk(false, impossible_ft)
     }
 
     inst fn skip(
@@ -59,7 +56,7 @@ namespace C::Tactic::Access {
         { rest: List<Range> },
         inst more: Allows(rest, b, n),
     ) → Allows([r, ..rest], b, n) {
-        Allows::mk(more.ok, λ yes own rights => more.proof(yes, own, rights.right))
+        Allows::mk(more.ok, λ yes => Inr(more.proof(yes)))
     }
 
     // Several grants may originate at the same base. The first
@@ -71,23 +68,23 @@ namespace C::Tactic::Access {
         inst d: Distance(a, b),
         inst more: Allows(rest, b, n),
     ) → Allows([Range::mk(a, m), ..rest], b, n) {
-        Allows::mk(Nat::le_bool(d.start + n, m) || more.ok, λ yes own rights =>
+        Allows::mk(Nat::le_bool(d.start + n, m) || more.ok, λ yes =>
             match Bool::or_true_split(yes) {
                 Inl(here) => {
                     have part := Range::part(a, m, d.start, n, le_of_leb(here));
                     rw(d.here) in part;
-                    λ i hit => rights.left(i, part(i, hit))
+                    Inl(part)
                 },
-                Inr(there) => more.proof(there, own, rights.right),
+                Inr(there) => Inr(more.proof(there)),
             })
     }
 
     class Block(areas: List<Range>, stores: List<Object::Effect::Put>) {
         ok: Bool,
-        proof: ok = true → (own: Rights) → Writable(own, areas) → Object::Effect::MayWrite(own, stores),
+        proof: ok = true → Object::Effect::Covered(areas, stores),
     }
 
-    inst fn nil({ areas: List<Range> }) → Block(areas, []) { Block::mk(true, λ _ _ _ => Triv) }
+    inst fn nil({ areas: List<Range> }) → Block(areas, []) { Block::mk(true, λ _ => Triv) }
 
     inst fn put(
         { areas: List<Range> },
@@ -96,11 +93,18 @@ namespace C::Tactic::Access {
         inst d: Allows(areas, x.at, x.n),
         inst later: Block(areas, xs),
     ) → Block(areas, [x, ..xs]) {
-        Block::mk(d.ok && later.ok, λ yes own rights => {
+        Block::mk(d.ok && later.ok, λ yes => {
             have ⟨here, there⟩ := Bool::and_true_split(yes);
-            ⟨Rights::writing(x.at, x.n, d.proof(here, own, rights)), later.proof(there, own, rights)⟩
+            ⟨d.proof(here), later.proof(there)⟩
         })
     }
+}
+
+theorem c_footprint(
+    { areas: List<Range> }, { xs: List<C::Object::Effect::Put> }, inst d: C::Tactic::Access::Block(areas, xs),
+    enough: OrSay(d.ok = true, "a machine store exceeds the proposed ranges") := by compute,
+): C::Object::Effect::Covered(areas, xs) {
+    d.proof(enough)
 }
 
 theorem c_may_write(
@@ -109,7 +113,7 @@ theorem c_may_write(
     inst d: C::Tactic::Access::Block(areas, xs),
     enough: OrSay(d.ok = true, "a machine store exceeds its writable region") := by compute,
 ): C::Object::Effect::MayWrite(own, xs) {
-    d.proof(enough, own, rights)
+    d.proof(enough).writes(own := own, rights)
 }
 
 theorem c_output(
@@ -118,7 +122,7 @@ theorem c_output(
     inst d: C::Tactic::Access::Block([Range::mk(a, n)], xs),
     enough: OrSay(d.ok = true, "a machine store exceeds its writable region") := by compute,
 ): C::Object::Effect::MayWrite(own, xs) {
-    d.proof(enough, own, ⟨g, Triv⟩)
+    d.proof(enough).writes(own := own, ⟨g, Triv⟩)
 }
 
 theorem c_outputs(
@@ -128,5 +132,5 @@ theorem c_outputs(
     inst d: C::Tactic::Access::Block([Range::mk(a, m), Range::mk(b, n)], xs),
     enough: OrSay(d.ok = true, "a machine store exceeds its writable region") := by compute,
 ): C::Object::Effect::MayWrite(own, xs) {
-    d.proof(enough, own, ⟨p, q, Triv⟩)
+    d.proof(enough).writes(own := own, ⟨p, q, Triv⟩)
 }

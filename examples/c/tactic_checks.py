@@ -543,6 +543,14 @@ namespace C::Object::Effect::Refuse {
         MayWrite(o, [Put::mk(a - bv(1, 64), 8, a)])
     { by c_output(p) }
 
+    theorem short_range(a: Linear):
+        Covered([Range::mk(a, 15)], [Put::mk(a, 8, a), Put::mk(a + bv(8, 64), 8, a)])
+    { by c_footprint }
+
+    theorem unrelated(a, b: Linear):
+        Covered([Range::mk(a, 16)], [Put::mk(b + bv(8, 64), 8, a)])
+    { by c_footprint }
+
     theorem both({ o: Rights }, a: Linear, p: o.Writes(Range::mk(a, 8)), q: o.Writes(Range::mk(a, 12))):
         MayWrite(o, [Put::mk(a + bv(5, 64), 8, a), Put::mk(a, 8, a)])
     { by c_outputs(p, q) }
@@ -1651,7 +1659,8 @@ def exercise(tmp):
     outputs = re.findall(r"theorem (\w+)\(", OUTPUTS)
     errors = refuses(tmp / "bad_outputs.hthr", OUTPUTS, outputs, "machine store exceeds region",
                      "machine load exceeds region", "machine access exceeds region", marker="a machine store exceeds")
-    if not all(message.endswith(("a machine store exceeds its writable region", "machine store exceeds region",
+    if not all(message.endswith(("a machine store exceeds its writable region", "a machine store exceeds the proposed ranges",
+                                 "machine store exceeds region",
                                  "machine load exceeds region", "machine access exceeds region")) for message in errors):
         raise ValueError(errors)
     keep = re.findall(r"theorem (\w+)\(", KEEP)

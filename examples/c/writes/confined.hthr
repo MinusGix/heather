@@ -1,0 +1,37 @@
+// Recover the permissions and the caller's frame from one footprint.
+// Granting the object does not imply that it misses the return slot.
+export import self::leaf;
+export import examples::c::transfer::footprint;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Effect {
+    fn Confined(r: Range, v: View, xs: List<Update>) → Sort {
+        Covered([r], issue(v.mem, xs))
+    }
+
+    fn Unchanged(r: Range, before, after: Bytewise) → Sort {
+        (q: Range) → r.Apart(q) → after.Agree(before, q)
+    }
+
+    namespace Confined({ r: Range }, { v: View }, { xs: List<Update> }, h: Confined(r, v, xs)) {
+        theorem outside({ q: Range }, gap: r.Apart(q)): Away(q, issue(v.mem, xs)) {
+            Covered::away(h, ⟨gap, Triv⟩)
+        }
+
+        theorem access(
+            { own: Rights },
+            call: Called(own, v), g: own.Writes(r), stack: r.Apart(v.top()),
+        ): Access(own, v, xs) {
+            Access::mk(call, Covered::writes(h, ⟨g, Triv⟩), h.outside(stack))
+        }
+
+        theorem frame({ t: Target }, { u: View }, end: Returned(t, v, xs, u)): Unchanged(r, v.mem, u.mem) {
+            λ q gap i hit => end.memory(i).trans(keeps(v.mem, q, issue(v.mem, xs), h.outside(gap), i, hit))
+        }
+    }
+}

@@ -1,0 +1,64 @@
+// A store lies inside one of the supplied ranges. The same containment
+// justifies permission to write and preservation of any disjoint bytes.
+// Ranges may overlap and the address arithmetic is modular.
+export import self::writes;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+
+namespace C::Object::Effect {
+    fn Within(r: Range, areas: List<Range>) → Sort {
+        match areas {
+            [] => False,
+            [a, .._] with (more) => r.Inside(a) ∨ more,
+        }
+    }
+
+    fn Covered(areas: List<Range>, xs: List<Put>) → Sort {
+        match xs {
+            [] => Unit,
+            [x, .._] with (more) => Within(x.range(), areas) ∧ more,
+        }
+    }
+
+    fn AllBytes(p: Linear → Sort, areas: List<Range>) → Sort {
+        match areas {
+            [] => Unit,
+            [r, .._] with (more) => ((i: Linear) → r.Has(i) → p(i)) ∧ more,
+        }
+    }
+
+    theorem Within::inherit(
+        { r: Range }, { areas: List<Range> },
+        h: Within(r, areas),
+        p: Linear → Sort,
+        facts: AllBytes(p, areas),
+    ): (i: Linear) → r.Has(i) → p(i) {
+        match areas generalizing (h, facts) {
+            [] => false_elim(h),
+            [_, .._] with (ih) => match h {
+                Inl(inside) => λ i hit => facts.left(i, inside(i, hit)),
+                Inr(later) => ih(later, facts.right),
+            },
+        }
+    }
+
+    namespace Covered({ areas: List<Range> }, { xs: List<Put> }, h: Covered(areas, xs)) {
+        theorem writes({ own: Rights }, g: AllBytes(λ i => own.writes(i) = true, areas)): MayWrite(own, xs) {
+            match xs generalizing (h) {
+                [] => Triv,
+                [x, .._] with (ih) =>
+                    ⟨Rights::writing(x.at, x.n, Within::inherit(h.left, λ i => own.writes(i) = true, g)), ih(h.right)⟩,
+            }
+        }
+
+        theorem away({ r: Range }, gap: AllBytes(λ i => r.Has(i) → Empty, areas)): Away(r, xs) {
+            match xs generalizing (h) {
+                [] => Triv,
+                [x, .._] with (ih) =>
+                    ⟨Within::inherit(h.left, λ i => r.Has(i) → Empty, gap), ih(h.right)⟩,
+            }
+        }
+    }
+}
