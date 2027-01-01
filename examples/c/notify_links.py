@@ -4,7 +4,7 @@
 from check import literal
 from field_checks import refuses
 from k1 import require
-from local_links import LocalFunction
+from pool_links import PoolFunction
 import notify_assembly as asm
 import notify_inputs
 import notify_source
@@ -57,7 +57,7 @@ import self::linked;
     return names
 
 
-completion = LocalFunction("uv__queue_done", "notify", notify_inputs.collect, notify_source.propose, asm, controls)
+completion = PoolFunction("uv__queue_done", "notify", notify_inputs.collect, notify_source.propose, asm, controls)
 
 
 if __name__ == "__main__":

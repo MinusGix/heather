@@ -4,7 +4,7 @@
 from check import literal
 from field_checks import refuses
 from k1 import require
-from local_links import LocalFunction
+from pool_links import PoolFunction
 import submit_inputs
 import submit_source
 import worker_assembly as asm
@@ -57,7 +57,7 @@ def controls(folder, name, build, rows):
     return names
 
 
-worker = LocalFunction("uv__queue_work", "submit", submit_inputs.collect, submit_source.propose, asm, controls)
+worker = PoolFunction("uv__queue_work", "submit", submit_inputs.collect, submit_source.propose, asm, controls)
 
 
 if __name__ == "__main__":

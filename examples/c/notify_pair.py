@@ -12,7 +12,7 @@ from k1 import ROOT, require, verify_replay
 from lift_libuv import digest, save
 import metrics_inputs
 import notify_inputs
-from local_links import SIDES, report as local_report
+from pool_links import SIDES, report as local_report
 from notify_links import completion
 from owner_clients import load
 from owner import prove

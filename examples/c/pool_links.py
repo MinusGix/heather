@@ -1,4 +1,4 @@
-"""Verify a local thread pool function in original and edited links, including mixed builds."""
+"""Verify a thread pool function in original and edited links, including mixed builds."""
 
 import argparse
 from dataclasses import dataclass
@@ -21,15 +21,15 @@ from read import sha256
 SIDES = {"Before": "original", "After": "changed"}
 
 
-def local(pool, name):
+def function(pool, name, binding):
     link = pool["linked"]
     image = Path(link["image"])
     row = load(Path(pool["file"]), name, image, Path(link["map"]))
     require(row["object_sha256"] == pool["object_sha256"] and row["section"] == pool["section"]
             and all(row["linked"][k] == link[k] for k in ("sha256", "map_sha256", "image", "map"))
             and row["linked"]["address"] == Image(image, row["target"]).address(name)
-            and row["binding"] == "local" and row["features"] == []
-            and row["skip"] == 0 and row["length"] == row["bound"], f"wrong local function {name}")
+            and row["binding"] == binding and (binding == "external" or row["features"] == [])
+            and row["skip"] == 0 and row["length"] == row["bound"], f"wrong thread pool function {name}")
     return row
 
 
@@ -46,16 +46,18 @@ def report(rows):
 
 
 @dataclass(frozen=True)
-class LocalFunction:
+class PoolFunction:
     symbol: str
     module: str
     inputs: Callable
     propose: Callable
     assembly: ModuleType
     controls: Callable
+    binding: str = "local"
+    sites: Callable = report
 
     def select(self, pair):
-        return {side: local(pair["programs"][v]["pool"], self.symbol) for side, v in SIDES.items()}
+        return {side: function(pair["programs"][v]["pool"], self.symbol, self.binding) for side, v in SIDES.items()}
 
     def modules(self, name, build, item, rows):
         for side, version in SIDES.items():
@@ -74,7 +76,7 @@ class LocalFunction:
             folder = path.parent / name
             rows = self.select(pair)
             key = builds[name]
-            require(entry["build"] == key and entry["sites"] == report(rows), "different local function")
+            require(entry["build"] == key and entry["sites"] == self.sites(rows), "different pool function")
             sources = self.modules(name, key, items[key], rows)
             require(set(entry["imports"]) == set(sources) - {"linked"}, "different module list")
             for k, text in sources.items():
@@ -102,7 +104,7 @@ class LocalFunction:
             imports = prepare(folder, sources, main="linked")
             proof = prove(folder, "linked", sources["linked"])
             negative = self.controls(folder, name, key, rows) if args.controls else []
-            data["pairs"][name] = dict(build=key, proof=proof, imports=imports, sites=report(rows), negative=negative)
+            data["pairs"][name] = dict(build=key, proof=proof, imports=imports, sites=self.sites(rows), negative=negative)
             save(path, data)
         checked = self.validate(path, *collect(args.clients), items)
         checked["status"] = "checked"
