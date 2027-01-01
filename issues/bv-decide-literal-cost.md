@@ -4,7 +4,7 @@ status: open
 labels: [bitvec,solver,tactics,perf]
 area: tactics
 created: 2026-11-17
-updated: 2026-12-24
+updated: 2027-01-01
 milestone: [tac-arith]
 ---
 
@@ -29,3 +29,12 @@ Ideas, none measured in K1: number the variables so that those used together are
 step, or store short clauses as lists. For the old kernel a list was faster than one long number, and in K1 it is the other way round.
 
 The text before the move to K1: `git show legacy-final-2026-12:issues/bv-decide-literal-cost.md`.
+
+## 🔴 ALSO FAILING ON MASTER
+
+In a clean checkout of `master` at `1ab363b1e600`, the 256-bit carry proof failed (1 of 1) with the ordinary kernel fuel limit. It also failed on `perf/100x-wave-a` at `f51f8db12`. Use `scripts/capped target/release/heather check --root lib` on this file.
+
+```hthr
+import std::tactic::bv_decide;
+theorem carries_256(x: BitVec(256)): BitVec::neg(x) == BitVec::add(BitVec::complement(x), BitVec::of_nat(1)) { by bv_decide }
+```

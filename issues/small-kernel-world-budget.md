@@ -16,7 +16,7 @@ On 2027-01-01, a clean checkout of `master` at `1ab363b1e600165c73351bb27f336e1a
 scripts/test --release -p heather-k1-cli --test library the_rest_of_std_in_the_small_kernel
 ```
 
-The test checked 16,878 declarations with a budget of 5,000,000 steps apiece. Of the 459 proofs on the list, 456 still exceeded the budget. These 13 others exceeded it as well.
+The test checked 16,878 declarations with a budget of 5,000,000 steps apiece. Of 456 unfinished names in total, 443 were on the list of 459. The remaining 13 are below. The report groups step and depth limits together.
 
 | Module in `std::world` | Declarations |
 | --- | --- |
