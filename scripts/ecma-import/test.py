@@ -643,7 +643,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 789)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 819)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -714,8 +714,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (803, 3432))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (790, 3373, 160))
+        self.assertEqual((full["blocks"], full["steps"]), (833, 3472))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (820, 3413, 160))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1407,9 +1407,9 @@ class SourceMap(unittest.TestCase):
         g = entry_grammar
         rules = [r for r in self.rules if r.clause in g.METHOD]
         rows = list(entry_model.routes())
-        self.assertEqual((len(rows), len(rules), len(g.EXPLICIT), sum(len(r.steps) for r in rules)), (48, 44, 54, 119))
+        self.assertEqual((len(rows), len(rules), len(g.EXPLICIT), sum(len(r.steps) for r in rules)), (50, 74, 92, 159))
         self.assertEqual((sum(len(s) for _, s in rows), sum("delegate" in site for _, s in rows for site in s.values())),
-                         (76, 22))
+                         (128, 36))
         for a, sites in rows:
             self.assertEqual(set(sites), {op for op, nodes in g.DOMAIN.items() if a.node in nodes})
             if a.node == "WithClause":
@@ -1518,6 +1518,57 @@ class SourceMap(unittest.TestCase):
                         with self.subTest(op=name, field=a), self.assertRaises(ValueError):
                             tr.witness(rule, alt, wrong, prose)
         self.assertEqual(found.keys(), g.EXPLICIT.keys())
+
+    def test_export_names_bindings_and_references_are_different_queries(self):
+        g = entry_grammar
+        rows = list(entry_model.routes())
+        for a, sites in rows:
+            if a.node == "ModuleItem" and a.index == 1:
+                self.assertEqual(sites[g.BINDINGS]["delegate"], "ExportDeclaration")
+                self.assertEqual(sites[g.NAMES]["rule"], "ModuleItem[1,0].ExportedNames")
+            if a.node == "ExportDeclaration" and a.index == 1:
+                self.assertEqual(sites[g.BINDINGS]["rule"], "ExportDeclaration[1,0].ExportedBindings")
+                self.assertEqual(sites[g.NAMES]["delegate"], "NamedExports")
+                self.assertNotIn(g.REFS, sites)
+            if a.node == "ExportSpecifier" and a.index == 0:
+                self.assertEqual(sites[g.REFS]["delegate"], "ModuleExportName")
+            if a.node == "ModuleExportName":
+                self.assertEqual(set(sites), {g.REFS})
+        for op, child, pos in ((g.NAMES, "StringValue", "second"), (g.BINDINGS, "StringValue", "first"),
+                               (g.REFS, g.REFS, "first")):
+            r = self.named[f"ExportSpecifier[1,0].{op}"]
+            site, = calls(r.steps[0])
+            self.assertEqual((site.name, site.base), (child, f"the {pos} |ModuleExportName|"))
+            wrong = r.steps[0].replace(pos, "second" if pos == "first" else "first")
+            with self.assertRaises(ValueError):
+                check_rule(replace(r, steps=(wrong,)), self.interfaces)
+        self.assertEqual(self.interfaces[g.REFS].result, "List<Node>")
+        self.assertEqual(self.interfaces[g.BINDINGS].result, "List<String>")
+        r = self.named["ExportDeclaration[4,0].ExportedBindings"]
+        site, = calls(r.steps[0])
+        self.assertEqual((site.name, site.base), ("BoundNames", "this |ExportDeclaration|"))
+        for wrong in ("|ExportDeclaration|", "|HoistableDeclaration|", "this |Declaration|"):
+            with self.assertRaises(ValueError):
+                check_rule(replace(r, steps=(r.steps[0].replace(site.base, wrong),)), self.interfaces)
+        body, _ = entry_tree.pattern(g.EXPLICIT[r.name])
+        self.assertIn("ThisParseNodeLiteral", json.dumps(body))
+        other = json.loads(json.dumps(body).replace("ThisParseNodeLiteral", "NonterminalLiteral"))
+        with self.assertRaises(ValueError):
+            entry_tree.witness(r, g.EXPLICIT[r.name], {"body": other})
+
+    def test_binding_projection_rejects_drift_in_the_target_grammar(self):
+        from unittest.mock import patch
+        m = entry_model
+        for node in m.BINDING:
+            block = m.projection(node)
+            self.assertIn(m.BINDING[node] + "(tree:", block)
+        original = list(bound_model.constructors("ImportSpecifier"))
+        a, tag, fields = original[-1]
+        for changed in ((replace(a, sub=1), tag, fields), (a, tag, {"x": "ModuleExportName"}),
+                        (a, tag, {}), (a, tag, {"x": "ImportedBinding", "y": "ImportedBinding"}),
+                        (replace(a, rhs=a.rhs + " Initializer"), tag, fields), (a, tag, {"x": "IdentifierName"})):
+            with patch.object(bound_model, "constructors", return_value=[original[0], changed]), self.assertRaises(ValueError):
+                m.projection("ImportSpecifier")
 
     def test_instantiation_receivers_parameters_and_chains(self):
         g = instantiation_grammar
@@ -8719,7 +8770,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 789, "steps": 3373, "tests": 948, "assertions": 160, "calls": 1349,
+            "rules": 819, "steps": 3413, "tests": 948, "assertions": 160, "calls": 1374,
             "propagate": 500, "normal": 100, "captured": 20, "saved": 17, "refinements": 128, "from_assertions": 11, "suppressed": 7,
         })
         lines = SNAPSHOT.splitlines()
@@ -8787,7 +8838,7 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 79)
+        self.assertEqual(len(data["interfaces"]), 82)
         self.assertIn("BindingClassDeclarationEvaluation", data["interfaces"])
         cls = self.interfaces["BindingClassDeclarationEvaluation"]
         self.assertEqual((cls.kind, cls.receiver, cls.inputs, cls.result, cls.completion),
@@ -15413,6 +15464,30 @@ class Check(unittest.TestCase):
         for law in ("module_text_graph", "module_forwarding", "module_probe"):
             result = self.check(law + ".hthr")
             self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_export_laws_reject_crossed_projections(self):
+        for old, wrong, law in (
+            ("RenameExport(_, y) => exported_names_export_specifier_1_0(external(y))",
+             "RenameExport(x, _) => exported_names_export_specifier_1_0(external(x))", "module_text_names"),
+            ("RenameExport(x, _) => exported_bindings_export_specifier_1_0(external(x))",
+             "RenameExport(_, y) => exported_bindings_export_specifier_1_0(external(y))", "module_text_references"),
+            ("RenameExport(x, _) => referenced_export_specifier_1_0(referenced_module_export_name(x.tree))",
+             "RenameExport(_, y) => referenced_export_specifier_1_0(referenced_module_export_name(y.tree))",
+             "module_text_references"),
+            ("CommaExports(x) => referenced_exports_list(x)", "CommaExports(_) => []", "module_text_references"),
+            ("CommaExports(x) => exported_names_exports_list(x)", "CommaExports(_) => []", "module_text_names"),
+            ("ExportNamed(x) => exported_names_named_exports(x)", "ExportNamed(_) => []", "module_text_names"),
+            ("DefaultClass(_) => exported_bindings_export_declaration_4_0(Names::export_decl(binding_export(tree)))",
+             "DefaultClass(x) => Names::class_decl(x)", "module_text_obligations"),
+            ("DefaultFunction(x) => DefaultHoistable(x)", "DefaultFunction(_) => DefaultExpression", "module_text_obligations"),
+            ("ExportVar(x) => ExportVar(x)", "ExportVar(_) => ExportNamed", "module_text_obligations"),
+            ("ImportWith(x, _, _) => ImportWith(binding_clause(x))", "ImportWith(_, _, _) => SideEffectWith",
+             "module_text_imports"),
+        ):
+            with self.subTest(change=old):
+                self.reject_mutation(entry_model.OUTPUT, old, wrong, law + ".hthr")
+        result = self.check("module_marker.hthr")
+        self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_date_hint_proofs_replay_in_the_reference_kernel(self):
         wire = self.directory / "date.k1"

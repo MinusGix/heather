@@ -294,3 +294,146 @@ fn ModuleText::exports_export_from_clause_0_0(request: Module::Request) → List
 fn ModuleText::exports_export_from_clause_1_0(request: Module::Request, name: JSString) → List<Module::ExportEntry> {
     [IndirectEntry(Module::ReExport::mk(name, request, NamespaceImport))]
 }
+
+// ECMA-262 #sec-static-semantics-exportedbindings
+// ExportSpecifier : ModuleExportName
+fn ModuleText::exported_bindings_export_specifier_0_0(source: JSString) → List<JSString> { [source] }
+
+// ECMA-262 #sec-static-semantics-exportedbindings
+// ExportSpecifier : ModuleExportName `as` ModuleExportName
+fn ModuleText::exported_bindings_export_specifier_1_0(source: JSString) → List<JSString> { [source] }
+
+// ECMA-262 #sec-static-semantics-exportedbindings
+// ExportsList : ExportsList `,` ExportSpecifier
+fn ModuleText::exported_bindings_exports_list_1_0(first: List<JSString>, more: List<JSString>) → List<JSString> {
+    first ++ more
+}
+
+// ECMA-262 #sec-static-semantics-exportedbindings
+// NamedExports : `{` `}`
+fn ModuleText::exported_bindings_named_exports_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-exportedbindings
+// ExportDeclaration : `export` ExportFromClause FromClause WithClause? `;`
+fn ModuleText::exported_bindings_export_declaration_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-exportedbindings
+// ExportDeclaration : `export` NamedExports `;`
+fn ModuleText::exported_bindings_export_declaration_1_0(item: List<JSString>) → List<JSString> { item }
+
+// ECMA-262 #sec-static-semantics-exportedbindings
+// ExportDeclaration : `export` VariableStatement
+fn ModuleText::exported_bindings_export_declaration_2_0(names: List<JSString>) → List<JSString> { names }
+
+// ECMA-262 #sec-static-semantics-exportedbindings
+// ExportDeclaration : `export` Declaration
+fn ModuleText::exported_bindings_export_declaration_3_0(names: List<JSString>) → List<JSString> { names }
+
+// ECMA-262 #sec-static-semantics-exportedbindings
+// ExportDeclaration : `export` `default` HoistableDeclaration / `export` `default` ClassDeclaration / `export` `default` AssignmentExpression `;`
+fn ModuleText::exported_bindings_export_declaration_4_0(own: List<JSString>) → List<JSString> { own }
+
+// ECMA-262 #sec-static-semantics-exportedbindings
+// ModuleItem : ImportDeclaration / StatementListItem
+fn ModuleText::exported_bindings_module_item_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-exportedbindings
+// ModuleItemList : ModuleItemList ModuleItem
+fn ModuleText::exported_bindings_module_item_list_1_0(first: List<JSString>, more: List<JSString>) → List<JSString> {
+    first ++ more
+}
+
+// ECMA-262 #sec-static-semantics-exportednames
+// ExportSpecifier : ModuleExportName
+fn ModuleText::exported_names_export_specifier_0_0(external_name: JSString) → List<JSString> { [external_name] }
+
+// ECMA-262 #sec-static-semantics-exportednames
+// ExportSpecifier : ModuleExportName `as` ModuleExportName
+fn ModuleText::exported_names_export_specifier_1_0(external_name: JSString) → List<JSString> { [external_name] }
+
+// ECMA-262 #sec-static-semantics-exportednames
+// ExportsList : ExportsList `,` ExportSpecifier
+fn ModuleText::exported_names_exports_list_1_0(first: List<JSString>, more: List<JSString>) → List<JSString> {
+    first ++ more
+}
+
+// ECMA-262 #sec-static-semantics-exportednames
+// NamedExports : `{` `}`
+fn ModuleText::exported_names_named_exports_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-exportednames
+// ExportFromClause : `*`
+fn ModuleText::exported_names_export_from_clause_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-exportednames
+// ExportFromClause : `*` `as` ModuleExportName
+fn ModuleText::exported_names_export_from_clause_1_0(external_name: JSString) → List<JSString> { [external_name] }
+
+// ECMA-262 #sec-static-semantics-exportednames
+// ExportFromClause : NamedExports
+fn ModuleText::exported_names_export_from_clause_2_0(item: List<JSString>) → List<JSString> { item }
+
+// ECMA-262 #sec-static-semantics-exportednames
+// ExportDeclaration : `export` ExportFromClause FromClause WithClause? `;`
+fn ModuleText::exported_names_export_declaration_0_0(item: List<JSString>) → List<JSString> { item }
+
+// ECMA-262 #sec-static-semantics-exportednames
+// ExportDeclaration : `export` VariableStatement
+fn ModuleText::exported_names_export_declaration_2_0(names: List<JSString>) → List<JSString> { names }
+
+// ECMA-262 #sec-static-semantics-exportednames
+// ExportDeclaration : `export` Declaration
+fn ModuleText::exported_names_export_declaration_3_0(names: List<JSString>) → List<JSString> { names }
+
+// ECMA-262 #sec-static-semantics-exportednames
+// ExportDeclaration : `export` `default` HoistableDeclaration / `export` `default` ClassDeclaration / `export` `default` AssignmentExpression `;`
+fn ModuleText::exported_names_export_declaration_4_0 → List<JSString> { [JSString::ascii("default")] }
+
+// ECMA-262 #sec-static-semantics-exportednames
+// ModuleItem : ImportDeclaration / StatementListItem
+fn ModuleText::exported_names_module_item_0_0 → List<JSString> { [] }
+
+// ECMA-262 #sec-static-semantics-exportednames
+// ModuleItem : ExportDeclaration
+fn ModuleText::exported_names_module_item_1_0(item: List<JSString>) → List<JSString> { item }
+
+// ECMA-262 #sec-static-semantics-exportednames
+// ModuleItemList : ModuleItemList ModuleItem
+fn ModuleText::exported_names_module_item_list_1_0(first: List<JSString>, more: List<JSString>) → List<JSString> {
+    first ++ more
+}
+
+// ECMA-262 #sec-static-semantics-referencedbindings
+// ModuleExportName : IdentifierName
+fn ModuleText::referenced_module_export_name_0_0(
+    leaf: Identifiers::IdentifierName,
+) → List<Identifiers::ModuleExportName> {
+    [ExportId(leaf)]
+}
+
+// ECMA-262 #sec-static-semantics-referencedbindings
+// ModuleExportName : StringLiteral
+fn ModuleText::referenced_module_export_name_1_0(leaf: JSString) → List<Identifiers::ModuleExportName> {
+    [ExportString(leaf)]
+}
+
+// ECMA-262 #sec-static-semantics-referencedbindings
+// ExportSpecifier : ModuleExportName `as` ModuleExportName
+fn ModuleText::referenced_export_specifier_1_0(
+    first: List<Identifiers::ModuleExportName>,
+) → List<Identifiers::ModuleExportName> {
+    first
+}
+
+// ECMA-262 #sec-static-semantics-referencedbindings
+// ExportsList : ExportsList `,` ExportSpecifier
+fn ModuleText::referenced_exports_list_1_0(
+    first: List<Identifiers::ModuleExportName>,
+    more: List<Identifiers::ModuleExportName>,
+) → List<Identifiers::ModuleExportName> {
+    first ++ more
+}
+
+// ECMA-262 #sec-static-semantics-referencedbindings
+// NamedExports : `{` `}`
+fn ModuleText::referenced_named_exports_0_0 → List<Identifiers::ModuleExportName> { [] }

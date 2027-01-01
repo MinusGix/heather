@@ -1,0 +1,148 @@
+// A rename exports the second name and reads the first. Preserve
+// the IdentifierName/StringLiteral distinction until the early checks.
+import self::module_text;
+import self::identifier_exports;
+import self::scope_entries;
+
+namespace ModuleText {
+    fn Identifies(t: Identifiers::ModuleExportName) → Sort {
+        match t {
+            ExportId(x) => Identifiers::admitted(x) = true,
+            ExportString(_) => False,
+        }
+    }
+
+    fn LocalReferences(t: NamedExports) → Sort {
+        ∀ ref ∈ referenced_named_exports(t), Identifies(ref)
+    }
+
+    fn Checked(item: ModuleItem) → Sort {
+        match item {
+            Export(ExportNamed(t)) => LocalReferences(t),
+            _ => Unit,
+        }
+    }
+
+    theorem sole_ref(t: Identifiers::ModuleExportName): referenced_module_export_name(t) = [t] {
+        match t {
+            _ => Refl(),
+        }
+    }
+
+    fn Reads(refs: List<Identifiers::ModuleExportName>, names: List<JSString>) → Sort {
+        refs.map(Identifiers::export_name) = names.map(λ k => k.value)
+    }
+
+    theorem specifier_reads(t: ExportSpecifier):
+        Reads(referenced_export_specifier(t), exported_bindings_export_specifier(t))
+    {
+        have read: ∀ k: Label, Reads(referenced_module_export_name(k.tree), [external(k)]) :=
+            λ k => { rw(sole_ref); Refl() };
+        match t {
+            SameExport(x) => read(x),
+            RenameExport(x, _) => read(x),
+        }
+    }
+
+    theorem append_reads(
+        { xs, ys: List<Identifiers::ModuleExportName> }, { a, b: List<JSString> },
+        left: Reads(xs, a),
+        right: Reads(ys, b),
+    ): Reads(xs ++ ys, a ++ b) {
+        rw(Reads, map_append, map_append, left, right);
+        Refl()
+    }
+
+    theorem list_reads(t: ExportsList): Reads(referenced_exports_list(t), exported_bindings_exports_list(t)) {
+        match t {
+            OneExport(x) => specifier_reads(x),
+            MoreExports(_, y) with (ih) => append_reads(ih, specifier_reads(y)),
+        }
+    }
+
+    theorem named_reads(t: NamedExports): Reads(referenced_named_exports(t), exported_bindings_named_exports(t)) {
+        match t {
+            NoExports => Refl(),
+            SomeExports(x) => list_reads(x),
+            CommaExports(x) => list_reads(x),
+        }
+    }
+
+    theorem not_marker(t: NamedExports, ok: LocalReferences(t)): Names::marker ∉ exported_bindings_named_exports(t) {
+        λ m => {
+            have read := named_reads(t);
+            have present: Names::marker.value ∈ referenced_named_exports(t).map(Identifiers::export_name) := {
+                rw(Reads) in read;
+                rw(read);
+                mem_map(Names::marker, exported_bindings_named_exports(t), λ k => k.value, m)
+            };
+            have ⟨x, hit, value⟩ := Mem::map.mp(present);
+            have legal := ok(x, hit);
+            match x generalizing (legal, value) {
+                ExportId(id) => {
+                    have eq: Identifiers::units(id) = Names::marker.value := value;
+                    have fits: ∥Identifiers::units(id).len() < 2 ^ 53∥ := { rw(eq); Names::marker.valid };
+                    Identifiers::fresh(id, legal, fits, project_inj(_, _, _, eq))
+                },
+                ExportString(_) => legal,
+            }
+        }
+    }
+
+    fn read_local(e: Module::ExportEntry) → List<JSString> {
+        match e {
+            LocalEntry(l) => [l.local_name],
+            _ => [],
+        }
+    }
+
+    fn reads_local(es: List<Module::ExportEntry>) → List<JSString> { es.flat_map(read_local) }
+
+    theorem local_iff(es: List<Module::ExportEntry>, k: JSString):
+        k ∈ reads_local(es) ↔ ∃ l: Module::LocalExport, LocalEntry(l) ∈ es ∧ k = l.local_name
+    {
+        ⟨
+            λ m => {
+                have ⟨e, hit, key⟩ := List::mem_flat_map.mp(m);
+                match e generalizing (hit, key) {
+                    LocalEntry(l) => match key {
+                        Inl(eq) => ⟨l, hit, eq⟩,
+                        Inr(no) => false_elim(no),
+                    },
+                    _ => false_elim(key),
+                }
+            },
+            λ ⟨l, hit, eq⟩ => List::mem_flat_map.mpr(⟨LocalEntry(l), hit, Inl(eq)⟩),
+        ⟩
+    }
+
+    theorem local_specifier(t: ExportSpecifier):
+        reads_local(exports_export_specifier(t, None)) = exported_bindings_export_specifier(t)
+    {
+        match t {
+            _ => Refl(),
+        }
+    }
+
+    theorem local_list(t: ExportsList): reads_local(exports_exports_list(t, None)) = exported_bindings_exports_list(t) {
+        match t {
+            OneExport(x) => local_specifier(x),
+            MoreExports(xs, y) with (ih) => {
+                have last := local_specifier(y);
+                have joined := Scope::flatten_pair(read_local, exports_exports_list(xs, None),
+                    exports_export_specifier(y, None));
+                joined.trans(cong_args(λ a b => a ++ b, ih, last))
+            },
+        }
+    }
+
+    theorem local_named(t: NamedExports):
+        reads_local(exports_named_exports(t, None)) = exported_bindings_named_exports(t)
+    {
+        match t {
+            NoExports => Refl(),
+            SomeExports(x) => local_list(x),
+            CommaExports(x) => local_list(x),
+        }
+    }
+}

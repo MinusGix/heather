@@ -1,0 +1,131 @@
+// Separate exports which declare a binding from those which have
+// to find one. The extra name of a named default is already declared.
+import self::module_text_scope;
+import self::module_text_references;
+import self::module_text_exports;
+
+namespace ModuleText {
+    fn Obligations(es: List<Module::ExportEntry>, required: List<JSString>, b: Scope::Both) → Sort {
+        (∀ k ∈ reads_local(es), k ∈ cells(b) ∨ k ∈ required ∧ k ≠ Names::marker)
+            ∧ ∀ k ∈ required, k ∈ available(b) ∨ k ∈ reads_local(es)
+    }
+
+    theorem closed(
+        { es: List<Module::ExportEntry> }, { required: List<JSString> }, { b: Scope::Both },
+        local: Included(reads_local(es), cells(b)),
+        own: Included(required, available(b)),
+    ): Obligations(es, required, b) {
+        ⟨λ k m => Inl(local(k, m)), λ k m => Inl(own(k, m))⟩
+    }
+
+    theorem no_local(
+        es: List<Module::ExportEntry>, q: Module::Request,
+        routed: Routed(es, Some(q)),
+        b: Scope::Both,
+    ): Obligations(es, [], b) {
+        ⟨
+            λ k m => {
+                have ⟨l, hit, _⟩ := local_iff(es, k).mp(m);
+                false_elim(Option::none_ne_some(routed(LocalEntry(l), hit)))
+            },
+            λ _ no => false_elim(no),
+        ⟩
+    }
+
+    theorem local_variables(ns: List<JSString>):
+        reads_local(ns.map(λ k => LocalEntry(Module::LocalExport::mk(k, k)))) = ns
+    {
+        match ns {
+            [] => Refl(),
+            [_, .._] with (ih) => cong_cons(Refl(), ih),
+        }
+    }
+
+    theorem local_aliases(xs: NamedExports, ok: LocalReferences(xs), b: Scope::Both):
+        Obligations(exports_named_exports(xs, None), exported_bindings_named_exports(xs), b)
+    {
+        rw(Obligations, local_named);
+        ⟨λ k m => Inr(⟨m, λ eq => not_marker(xs, ok, mem_move(eq, m))⟩), λ _ m => Inr(m)⟩
+    }
+
+    fn area(x: ExportDeclaration) → Scope::Both { Scope::fold(scope_item(Export(x))) }
+
+    theorem declaration_owns(d: Names::ExportDeclaration):
+        Included(Names::export_decl(d), available(Scope::fold(Scope::Tree::Export(d))))
+    {
+        match d {
+            ExportVar(_) => λ k m => mem_append_r(m),
+            _ => λ k m => mem_append_l(m),
+        }
+    }
+
+    theorem own_variable(d: Names::VariableStatement):
+        Obligations(exports_export_declaration(ExportVar(d)), Names::statement(d), area(ExportVar(d)))
+    {
+        have local: Included(reads_local(exports_export_declaration(ExportVar(d))), cells(area(ExportVar(d)))) := {
+            have eq: bound(area(ExportVar(d)).variable.declarations) = Names::statement(d) :=
+                Scope::exported_vars(ExportVar(d));
+            have same: reads_local(exports_export_declaration(ExportVar(d))) = Names::statement(d) :=
+                local_variables(Names::statement(d));
+            rw(same, cells, eq);
+            λ k m => mem_append_r(m)
+        };
+        closed(local, declaration_owns(ExportVar(d)))
+    }
+
+    theorem own_declaration(d: Names::Declaration):
+        Obligations(exports_export_declaration(ExportDecl(d)), Names::declaration(d), area(ExportDecl(d)))
+    {
+        have local: Included(reads_local(exports_export_declaration(ExportDecl(d))), cells(area(ExportDecl(d)))) := {
+            have eq: bound(area(ExportDecl(d)).lexical.declarations) = Names::declaration(d) := Scope::part(d);
+            have same: reads_local(exports_export_declaration(ExportDecl(d))) = Names::declaration(d) :=
+                local_variables(Names::declaration(d));
+            rw(same, cells, eq);
+            λ k m => mem_append_l(m)
+        };
+        closed(local, declaration_owns(ExportDecl(d)))
+    }
+
+    theorem own_default(
+        d: ExportDeclaration, x: JSString,
+        local: reads_local(exports_export_declaration(d)) = [x],
+        owner: bound(area(d).lexical.declarations) = [x],
+        required: exported_bindings_export_declaration(d) = Names::export_decl(binding_export(d)),
+    ): Obligations(exports_export_declaration(d), exported_bindings_export_declaration(d), area(d)) {
+        rw(required);
+        have all: Included(reads_local(exports_export_declaration(d)), cells(area(d))) := {
+            rw(cells, local, owner);
+            λ k m => mem_append_l(m)
+        };
+        closed(all, declaration_owns(binding_export(d)))
+    }
+
+    theorem export_obligations(d: ExportDeclaration):
+        Checked(Export(d))
+            → Obligations(exports_export_declaration(d), exported_bindings_export_declaration(d), area(d))
+    {
+        match d {
+            ExportFrom(x, s) => λ _ =>
+                no_local(_, Module::Request::mk(s, []), export_routes(d), area(d)),
+            ExportWith(x, s, a) => λ _ =>
+                no_local(_, Module::Request::mk(s, attributes_with_clause(a)), export_routes(d), area(d)),
+            ExportNamed(xs) => λ ok => local_aliases(xs, ok, area(d)),
+            ExportVar(v) => λ _ => own_variable(v),
+            ExportDecl(x) => λ _ => own_declaration(x),
+            DefaultFunction(h) => λ _ => own_default(d, Names::function_name(h), Refl(),
+                Scope::hoist(h).trans(Names::one_function(h)), Refl()),
+            DefaultClass(c) => λ _ => own_default(d, Names::class_name(c), Refl(),
+                Scope::one(Inner(Class(c))).trans(Names::one_class(c)), Refl()),
+            DefaultExpression => λ _ => own_default(d, Names::marker, Refl(), Refl(), Refl()),
+        }
+    }
+
+    theorem item_obligations(x: ModuleItem):
+        Checked(x) → Obligations(exports_module_item(x), exported_bindings_module_item(x), Scope::fold(scope_item(x)))
+    {
+        match x {
+            Export(d) => export_obligations(d),
+            _ => λ _ => ⟨λ _ no => false_elim(no), λ _ no => false_elim(no)⟩,
+        }
+    }
+}

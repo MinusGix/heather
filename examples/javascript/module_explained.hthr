@@ -1,0 +1,156 @@
+// The exported-binding early error exactly characterizes the
+// premise that ParseModule's local exports have an explanation.
+import self::module_text_obligations;
+import self::module_text_graph;
+import self::module_text_hygiene;
+import self::scope_laws;
+
+namespace ModuleText {
+    theorem split(a, b, c, d: List<JSString>):
+        Included(a ++ b, (a ++ c) ++ (b ++ d)) ∧ Included(c ++ d, (a ++ c) ++ (b ++ d))
+    {
+        ⟨
+            λ k m => match mem_append(a, b, k, m) {
+                Inl(l) => mem_append_l(mem_append_l(l)),
+                Inr(r) => mem_append_r(mem_append_l(r)),
+            },
+            λ k m => match mem_append(c, d, k, m) {
+                Inl(l) => mem_append_l(mem_append_r(l)),
+                Inr(r) => mem_append_r(mem_append_r(r)),
+            },
+        ⟩
+    }
+
+    theorem cells_extend(a, b: Scope::Both):
+        Included(cells(a), cells(a.followed(b))) ∧ Included(cells(b), cells(a.followed(b)))
+    {
+        rw(cells, Scope::Both::followed, Scope::Entries::followed, bound, Scope::flatten_pair, Scope::flatten_pair);
+        split(_, _, _, _)
+    }
+
+    theorem available_extend(a, b: Scope::Both):
+        Included(available(a), available(a.followed(b))) ∧ Included(available(b), available(a.followed(b)))
+    {
+        split(a.lexical.names, a.variable.names, b.lexical.names, b.variable.names)
+    }
+
+    theorem combine_obligations(
+        { xs, ys: List<Module::ExportEntry> }, { ns, ms: List<JSString> }, { a, b: Scope::Both },
+        left: Obligations(xs, ns, a),
+        right: Obligations(ys, ms, b),
+    ): Obligations(xs ++ ys, ns ++ ms, a.followed(b)) {
+        have joined: reads_local(xs ++ ys) = reads_local(xs) ++ reads_local(ys) :=
+            Scope::flatten_pair(read_local, xs, ys);
+        rw(Obligations, joined);
+        ⟨
+            λ k m => match mem_append(reads_local(xs), reads_local(ys), k, m) {
+                Inl(l) => match left.left(k, l) {
+                    Inl(own) => Inl(cells_extend(a, b).left(k, own)),
+                    Inr(⟨need, real⟩) => Inr(⟨mem_append_l(need), real⟩),
+                },
+                Inr(r) => match right.left(k, r) {
+                    Inl(own) => Inl(cells_extend(a, b).right(k, own)),
+                    Inr(⟨need, real⟩) => Inr(⟨mem_append_r(need), real⟩),
+                },
+            },
+            λ k m => match mem_append(ns, ms, k, m) {
+                Inl(l) => match left.right(k, l) {
+                    Inl(own) => Inl(available_extend(a, b).left(k, own)),
+                    Inr(read) => Inr(mem_append_l(read)),
+                },
+                Inr(r) => match right.right(k, r) {
+                    Inl(own) => Inl(available_extend(a, b).right(k, own)),
+                    Inr(read) => Inr(mem_append_r(read)),
+                },
+            },
+        ⟩
+    }
+
+    theorem body_obligations(t: ModuleItemList):
+        EachList(t, Checked) → Obligations(exports_module_item_list(t), exported_bindings_module_item_list(t),
+            Scope::fold(scope_list(t)))
+    {
+        match t {
+            OneItem(x) => item_obligations(x),
+            MoreItems(_, y) with (ih) => λ h => combine_obligations(ih(h.left), item_obligations(y, h.right)),
+        }
+    }
+
+    fn required(t: Program) → List<JSString> {
+        match t {
+            EmptyModule => [],
+            Nonempty(Items(xs)) => exported_bindings_module_item_list(xs),
+        }
+    }
+
+    theorem obligations(t: Program): Each(t, Checked) → Obligations(exports(t), required(t), region(t)) {
+        match t {
+            EmptyModule => λ _ => ⟨λ _ no => false_elim(no), λ _ no => false_elim(no)⟩,
+            Nonempty(Items(xs)) => body_obligations(xs),
+        }
+    }
+
+    fn AllBound(t: Program) → Sort { Included(required(t), available(region(t))) }
+
+    theorem explained_iff(t: Program, eligible: Each(t, Checked)):
+        AllBound(t) ↔ Module::Explained(imports(t), exports(t), cells(region(t)))
+    {
+        have ⟨needs, offers⟩ := obligations(t, eligible);
+        ⟨
+            λ valid l m => {
+                let key := l.local_name;
+                have hit := local_iff(exports(t), key).mpr(⟨l, m, Refl()⟩);
+                match needs(key, hit) {
+                    Inl(own) => Inr(own),
+                    Inr(⟨req, real⟩) => named_cell(t, key, real, valid(key, req)),
+                }
+            },
+            λ explained k m => match offers(k, m) {
+                Inl(declared) => declared,
+                Inr(local) => {
+                    have ⟨l, hit, eq⟩ := local_iff(exports(t), k).mp(local);
+                    have pool := all_names(t);
+                    rw(eq);
+                    match explained(l, hit) {
+                        Inl(i) => pool.left(l.local_name, i),
+                        Inr(d) => pool.right.left(l.local_name, d),
+                    }
+                },
+            },
+        ⟩
+    }
+
+    theorem has_declaration(
+        t: Program,
+        eligible: Each(t, Checked), valid: AllBound(t),
+        l: Module::LocalExport,
+        hit: l ∈ Module::partition(imports(t), exports(t)).locals,
+    ): l.local_name ∈ cells(region(t)) {
+        Module::local_binding(imports(t), exports(t), cells(region(t)), explained_iff(t, eligible).mp(valid), l, hit)
+    }
+
+    theorem realized<A, E, R, H>(
+        parse: Parser<E>, awaits: Program → Bool, source: List<JSCodePoint>, realm: R, host: H,
+        m: Module::NewModule<Program, R, H>, rows: List<Module::Loaded>,
+        success: parse_module(parse, awaits, source, realm, host) = Ok(m),
+        eligible: Each(m.body, Checked), valid: AllBound(m.body),
+        env: Module::Environment<A>,
+        ready: Module::DirectCells(env, cells(region(m.body))),
+    ): Module::FromDeclarations(TextModule(Module::loaded_source(m, rows)), env) {
+        Module::from_parse(grammar(parse, awaits), source, realm, host, m, rows, success, env,
+            cells(region(m.body)), explained_iff(m.body, eligible).mp(valid), ready)
+    }
+
+    theorem local_exactly(
+        t: Program,
+        eligible: Each(t, Checked), valid: AllBound(t), clean: ScopeCheck::Clean(region(t)),
+        l: Module::LocalExport,
+    ):
+        l ∈ Module::partition(imports(t), exports(t)).locals
+            ↔ LocalEntry(l) ∈ exports(t) ∧ l.local_name ∈ cells(region(t))
+    {
+        have stays := Module::stays_local(imports(t), exports(t), l);
+        ⟨λ m => ⟨stays.mp(m).left, has_declaration(t, eligible, valid, l, m)⟩,
+            λ ⟨m, direct⟩ => stays.mpr(⟨m, λ alias => separate(t, clean).right(l.local_name, alias, direct)⟩)⟩
+    }
+}

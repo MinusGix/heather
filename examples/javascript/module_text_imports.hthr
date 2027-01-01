@@ -3,59 +3,6 @@
 import self::module_text;
 
 namespace ModuleText {
-    fn binding_default(t: ImportedDefaultBinding) → Names::ImportedDefaultBinding {
-        match t {
-            DefaultBinding(x) => ImportDefault(x),
-        }
-    }
-
-    fn binding_namespace(t: NameSpaceImport) → Names::NameSpaceImport {
-        match t {
-            NamespaceBinding(x) => NamespaceAlias(x),
-        }
-    }
-
-    fn binding_specifier(t: ImportSpecifier) → Names::ImportSpecifier {
-        match t {
-            SameImport(x) => DirectImport(x),
-            RenameImport(_, x) => AliasImport(x),
-        }
-    }
-
-    fn binding_list(t: ImportsList) → Names::ImportsList {
-        match t {
-            OneImport(x) => OneImport(binding_specifier(x)),
-            MoreImports(_, x) with (prior) => AddImport(prior, binding_specifier(x)),
-        }
-    }
-
-    fn binding_named(t: NamedImports) → Names::NamedImports {
-        match t {
-            NoImports => EmptyImports,
-            SomeImports(x) => SomeImports(binding_list(x)),
-            CommaImports(x) => CommaImports(binding_list(x)),
-        }
-    }
-
-    fn binding_clause(t: ImportClause) → Names::ImportClause {
-        match t {
-            DefaultOnly(x) => DefaultOnly(binding_default(x)),
-            NamespaceOnly(x) => StarOnly(binding_namespace(x)),
-            NamedOnly(x) => NamedOnly(binding_named(x)),
-            DefaultNamespace(x, y) => DefaultStar(binding_default(x), binding_namespace(y)),
-            DefaultNamed(x, y) => DefaultNamed(binding_default(x), binding_named(y)),
-        }
-    }
-
-    fn binding(t: ImportDeclaration) → Names::ImportDeclaration {
-        match t {
-            ImportFrom(x, _) => ImportFrom(binding_clause(x)),
-            ImportWith(x, _, _) => ImportWith(binding_clause(x)),
-            SideEffect(_) => SideEffect,
-            SideEffectWith(_, _) => SideEffectWith,
-        }
-    }
-
     fn From(xs: List<Module::ImportEntry>, q: Module::Request, keys: List<JSString>) → Sort {
         Module::imported_local_names(xs) = keys ∧ ∀ e ∈ xs, e.request = q
     }

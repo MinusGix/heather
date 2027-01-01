@@ -39,7 +39,7 @@ import namespace_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "8ef9928c3c2ca9a357955cadbb227fdf3268df30e595833c504786eb08d03bfb"
+SNAPSHOT_SHA256 = "7971650ddf9d0815abaa89b79c9dcba6e8b092ff5258d52195bbcdc462f13e98"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"

@@ -1,0 +1,81 @@
+// Why the early error on ReferencedBindings matters. This is an
+// invalid module, even though its exported bindings all appear in
+// the lexical name list and its external names can be distinct.
+import self::module_explained;
+import self::module_text_partition;
+
+namespace ModuleText {
+    // export default class C {}
+    // export { "*default*" as alias }
+    fn marker_example(c: JSString, alias: Label) → Program {
+        let a := ModuleItem::Export(DefaultClass(NamedClass(Id(c))));
+        let b := ModuleItem::Export(ExportNamed(SomeExports(OneExport(RenameExport(quoted(Names::marker), alias)))));
+        Nonempty(Items(MoreItems(OneItem(a), b)))
+    }
+
+    theorem marker_passes(c: JSString, alias: Label): AllBound(marker_example(c, alias)) {
+        let t := marker_example(c, alias);
+        let d := Names::ClassDeclaration::NamedClass(Id(c));
+        let ns := Names::export_decl(DefaultClass(d));
+        have req: required(t) = ns ++ [external(quoted(Names::marker))] := Refl();
+        have decl: available(region(t)) = (ns ++ []) ++ [] := Refl();
+        have extra: Names::marker ∈ ns := Names::exported_class(d).left;
+        have valid: Included(required(t), available(region(t))) := {
+            rw(req, quote_value, decl, append_nil, append_nil);
+            λ k m => match mem_append(ns, [Names::marker], k, m) {
+                Inl(hit) => hit,
+                Inr(Inl(eq)) => { rw(eq); extra },
+                Inr(Inr(no)) => false_elim(no),
+            }
+        };
+        valid
+    }
+
+    theorem no_marker_cell(c: JSString, alias: Label, apart: c ≠ Names::marker):
+        let t := marker_example(c, alias);
+        ¬Module::Explained(imports(t), exports(t), cells(region(t)))
+    {
+        let t := marker_example(c, alias);
+        let l := Module::LocalExport::mk(external(alias), external(quoted(Names::marker)));
+        have hit: LocalEntry(l) ∈ exports(t) := Inr(Inl(Refl()));
+        have eq: l.local_name = Names::marker := quote_value(Names::marker);
+        have one: cells(region(t)) = [c] := Refl();
+        λ valid => match valid(l, hit) {
+            Inl(no) => no,
+            Inr(own) => {
+                have m: l.local_name ∈ cells(region(t)) := own;
+                rw(eq, one) in m;
+                match m {
+                    Inl(e) => apart(e.symm),
+                    Inr(no) => no,
+                }
+            },
+        }
+    }
+
+    theorem cannot_skip(c: JSString, alias: Label, apart: c ≠ Names::marker): ¬Each(marker_example(c, alias), Checked) {
+        λ eligible => no_marker_cell(c, alias, apart, explained_iff(marker_example(c, alias), eligible).mp(marker_passes(c, alias)))
+    }
+
+    theorem other_checks(c: JSString, alias: Label, fresh: external(alias) ≠ JSString::ascii("default")):
+        let t := marker_example(c, alias);
+        ScopeCheck::Clean(region(t)) ∧ NoDup(labels(t))
+    {
+        let t := marker_example(c, alias);
+        let d := Names::ClassDeclaration::NamedClass(Id(c));
+        let ns := Names::export_decl(DefaultClass(d));
+        have eq: region(t).lexical.names = ns ++ [] := Refl();
+        have distinct: NoDup(region(t).lexical.names) := {
+            rw(eq, append_nil);
+            Names::exported_class(d).right.left
+        };
+        have two: ∀ u, v: JSString, v ≠ u → NoDup([u, v]) := λ u v diff => ⟨
+            λ m => match m {
+                Inl(same) => diff(same.symm),
+                Inr(no) => no,
+            },
+            ⟨λ m => m, Triv⟩,
+        ⟩;
+        ⟨⟨distinct, λ _ _ no => no⟩, two(JSString::ascii("default"), external(alias), fresh)⟩
+    }
+}

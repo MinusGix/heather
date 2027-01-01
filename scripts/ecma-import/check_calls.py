@@ -378,7 +378,7 @@ def initial(rule, catalog):
         op = entry_grammar.METHOD[rule.clause]
         decl = catalog[op]
         inputs = (TYPES[entry_grammar.ARGUMENT[op]],) if op in entry_grammar.ARGUMENT else ()
-        result = f"List<{entry_grammar.RECORD[op]}>"
+        result = f"List<{entry_grammar.ELEMENT[op]}>"
         if decl != Contract("syntax", "Node", inputs, len(inputs), result, False, rule.clause):
             raise ValueError(f"unexpected contract for {op}")
         return {name: ty for (name, _), ty in zip(rule.parameters, inputs, strict=True)}

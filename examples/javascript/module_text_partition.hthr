@@ -1,0 +1,101 @@
+// The order can change. GetExportedNames starts with locals then
+// indirect exports. ExportedNames keeps their interleaving in the source.
+import self::module_text_names;
+import self::module_partitions;
+import self::module_names;
+import self::module_resolution;
+
+namespace ModuleText {
+    fn Keeps(f: Module::Rewrite) → Sort {
+        ∀ b: Module::LocalExport, ∀ i: Module::ImportEntry, exposed(f(b, i)) = [b.external]
+    }
+
+    theorem current_keeps: Keeps(Module::re_export) {
+        λ b i => { rw(Module::re_export_as_written); Refl() }
+    }
+
+    theorem prior_keeps: Keeps(Module::prior_export) {
+        λ b i => {
+            rw(Module::prior_export);
+            match i.import_name {
+                _ => Refl(),
+            }
+        }
+    }
+
+    theorem unchanged(
+        f: Module::Rewrite,
+        keep: Keeps(f),
+        xs: List<Module::ImportEntry>, e: Module::ExportEntry,
+    ): exposed(Module::prepare_entry(f, xs, e)) = exposed(e) {
+        match e {
+            LocalEntry(b) => {
+                rw(Module::prepare_entry);
+                match hit: Module::imported(xs, b.local_name) {
+                    true => keep(b, Module::lookup_import(xs, b.local_name, hit)),
+                    false => Refl(),
+                }
+            },
+            _ => Refl(),
+        }
+    }
+
+    theorem move_front(e: Module::ExportEntry, rest: Module::Exports):
+        Perm(JSString, exposed(e) ++ Module::explicit_names(rest), Module::explicit_names(Module::add_front(e, rest)))
+    {
+        match e {
+            LocalEntry(b) => Perm::refl([b.external, ..Module::explicit_names(rest)]),
+            IndirectEntry(b) => Perm::middle(b.external, rest.locals.map(λ l => l.external),
+                rest.indirect.map(λ r => r.external)),
+            StarEntry(_) => Perm::refl(Module::explicit_names(rest)),
+        }
+    }
+
+    theorem partition_names(
+        f: Module::Rewrite,
+        keep: Keeps(f),
+        xs: List<Module::ImportEntry>, es: List<Module::ExportEntry>,
+    ): Perm(JSString, es.flat_map(exposed), Module::explicit_names(Module::partition_using(f, xs, es))) {
+        match es {
+            [] => Perm::refl([]),
+            [e, ..t] with (ih) => {
+                let rest := Module::partition_using(f, xs, t);
+                have a := Perm::append_r(exposed(e), t.flat_map(exposed), Module::explicit_names(rest), ih);
+                have b := move_front(Module::prepare_entry(f, xs, e), rest);
+                rw(unchanged(f, keep, xs, e)) in b;
+                Perm::trans(_, _, _, a, b)
+            },
+        }
+    }
+
+    fn explicit(t: Program) → List<JSString> { Module::explicit_names(Module::partition(imports(t), exports(t))) }
+
+    theorem same_labels(t: Program): Perm(JSString, labels(t), explicit(t)) {
+        rw(-reported(t));
+        partition_names(Module::re_export, current_keeps, imports(t), exports(t))
+    }
+
+    theorem unique_iff(t: Program): NoDup(labels(t)) ↔ NoDup(explicit(t)) {
+        have p := same_labels(t);
+        ⟨Perm::nodup(_, _, p), Perm::nodup(_, _, Perm::sym(p))⟩
+    }
+
+    // export * as ns from "p" followed by export default 0
+    fn before_default(s: JSString, ns: Label) → Program {
+        let a := ModuleItem::Export(ExportFrom(NamespaceExport(ns), s));
+        Nonempty(Items(MoreItems(OneItem(a), Export(DefaultExpression))))
+    }
+
+    theorem different_order(s: JSString, ns: Label):
+        let t := before_default(s, ns);
+        let d := Module::default_name;
+        labels(t) = [external(ns), d]
+            ∧ explicit(t) = [d, external(ns)]
+            ∧ (labels(t) = explicit(t) ↔ external(ns) = d)
+    {
+        let d := Module::default_name;
+        have swap: ∀ a, b: JSString, [a, b] = [b, a] ↔ a = b :=
+            λ a b => ⟨λ eq => cons_inj(eq).fst, λ eq => { rw(eq); Refl() }⟩;
+        ⟨Refl(), Refl(), swap(external(ns), d)⟩
+    }
+}

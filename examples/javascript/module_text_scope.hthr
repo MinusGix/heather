@@ -1,0 +1,212 @@
+// Reuse the scope grammar on the same items. Import declarations
+// contribute lexical names but no lexically scoped declarations.
+// Named default declarations can add one extra lexical marker.
+import self::module_text_imports;
+import self::scope_accounts;
+
+namespace ModuleText {
+    fn scope_item(t: ModuleItem) → Scope::Tree(Scope::Kind::ModuleItem) {
+        match t {
+            Import(d) => Scope::Tree::Import(binding(d)),
+            Export(d) => Scope::Tree::Export(binding_export(d)),
+            Local(x) => Scope::Tree::Local(x),
+        }
+    }
+
+    fn scope_list(t: ModuleItemList) → Scope::Tree(Scope::Kind::ModuleItemList) {
+        match t {
+            OneItem(x) => Scope::Tree::OneModuleItem(scope_item(x)),
+            MoreItems(_, y) with (prior) => Scope::Tree::AddModuleItem(prior, scope_item(y)),
+        }
+    }
+
+    fn scope(t: Program) → Scope::Tree(Scope::Kind::Module) {
+        match t {
+            EmptyModule => Scope::Tree::EmptyModule,
+            Nonempty(Items(xs)) => Scope::Tree::ModuleOf(Scope::Tree::ModuleList(scope_list(xs))),
+        }
+    }
+
+    fn bound(ds: List<Scope::Item>) → List<JSString> { ds.flat_map(Scope::Item::bound) }
+
+    fn Supplies(imported, actual, declared: List<JSString>) → Sort {
+        Included(imported, declared)
+            ∧ Included(actual, declared)
+            ∧ ∀ k ∈ declared, k ∈ imported ∨ k ∈ actual ∨ k = Names::marker
+    }
+
+    theorem both({ a, b, c, d: List<JSString> }, l: Included(a, c), r: Included(b, d)): Included(a ++ b, c ++ d) {
+        λ k m => match mem_append(a, b, k, m) {
+            Inl(x) => mem_append_l(l(k, x)),
+            Inr(y) => mem_append_r(r(k, y)),
+        }
+    }
+
+    theorem combine_supplies(
+        { a, b, xs, ys, ns, ms: List<JSString> },
+        l: Supplies(a, xs, ns),
+        r: Supplies(b, ys, ms),
+    ): Supplies(a ++ b, xs ++ ys, ns ++ ms) {
+        ⟨both(l.left, r.left), both(l.right.left, r.right.left), λ k m => match mem_append(ns, ms, k, m) {
+            Inl(x) => match l.right.right(k, x) {
+                Inl(i) => Inl(mem_append_l(i)),
+                Inr(Inl(t)) => Inr(Inl(mem_append_l(t))),
+                Inr(Inr(e)) => Inr(Inr(e)),
+            },
+            Inr(y) => match r.right.right(k, y) {
+                Inl(i) => Inl(mem_append_r(i)),
+                Inr(Inl(t)) => Inr(Inl(mem_append_r(t))),
+                Inr(Inr(e)) => Inr(Inr(e)),
+            },
+        }⟩
+    }
+
+    theorem ordinary(
+        { ds: List<Scope::Item> }, { ns: List<JSString> },
+        exact: Scope::Agrees(ds, ns),
+    ): Supplies([], bound(ds), ns) {
+        have eq: bound(ds) = ns := exact;
+        rw(eq);
+        ⟨λ _ no => false_elim(no), λ _ m => m, λ _ m => Inr(Inl(m))⟩
+    }
+
+    theorem marked(x: JSString, ns: List<JSString>, ok: Names::Exact(x, ns)): Supplies([], [x], ns) {
+        match JSString.eq_dec(x, Names::marker) {
+            Inl(eq) => {
+                rw(ok.right.right.left(eq), eq);
+                ⟨λ _ no => false_elim(no), λ _ m => m, λ _ m => Inr(Inl(m))⟩
+            },
+            Inr(ne) => {
+                rw(ok.right.right.right(ne));
+                ⟨
+                    λ _ no => false_elim(no),
+                    λ k m => match m {
+                        Inl(e) => Inl(e),
+                        Inr(no) => false_elim(no),
+                    },
+                    λ k m => match m {
+                        Inl(e) => Inr(Inl(Inl(e))),
+                        Inr(Inl(e)) => Inr(Inr(e)),
+                        Inr(Inr(no)) => false_elim(no),
+                    },
+                ⟩
+            },
+        }
+    }
+
+    theorem supply_export(d: Names::ExportDeclaration):
+        Supplies([], bound(Scope::exports(d)), Scope::lex_names_module_item_1_0(d))
+    {
+        match d {
+            ExportDecl(x) => ordinary(Scope::part(x)),
+            DefaultHoistable(h) => {
+                have e: bound(Scope::exports(d)) = [Names::function_name(h)] :=
+                    Scope::hoist(h).trans(Names::one_function(h));
+                rw(e);
+                marked(Names::function_name(h), Names::export_decl(d), Names::exported_function(h))
+            },
+            DefaultClass(c) => {
+                have e: bound(Scope::exports(d)) = [Names::class_name(c)] :=
+                    Scope::one(Inner(Class(c))).trans(Names::one_class(c));
+                rw(e);
+                marked(Names::class_name(c), Names::export_decl(d), Names::exported_class(c))
+            },
+            DefaultExpression => ordinary(Scope::one(DefaultExport)),
+            _ => ordinary(ds = [], ns = [], Refl()),
+        }
+    }
+
+    fn Lexical(ins: List<Module::ImportEntry>, b: Scope::Both) → Sort {
+        Supplies(Module::imported_local_names(ins), bound(b.lexical.declarations), b.lexical.names)
+    }
+
+    theorem supply_item(t: ModuleItem): Lexical(imports_module_item(t), Scope::fold(scope_item(t))) {
+        match t {
+            Import(d) => {
+                have claim: Supplies(Module::imported_local_names(imports_import_declaration(d)), [],
+                    Names::import_decl(binding(d))) := {
+                    rw(bindings);
+                    ⟨λ _ m => m, λ _ no => false_elim(no), λ _ m => Inl(m)⟩
+                };
+                claim
+            },
+            Export(d) => supply_export(binding_export(d)),
+            Local(x) => {
+                have exact: Scope::Levels::exact(Scope::fold(x)) := Scope::accounts(x);
+                ordinary(exact.left.left)
+            },
+        }
+    }
+
+    theorem supply_list(t: ModuleItemList): Lexical(imports_module_item_list(t), Scope::fold(scope_list(t))) {
+        match t {
+            OneItem(x) => supply_item(x),
+            MoreItems(xs, y) with (ih) => {
+                let a := Scope::fold(scope_list(xs));
+                let b := Scope::fold(scope_item(y));
+                let first := imports_module_item_list(xs);
+                let more := imports_module_item(y);
+                have combined: Supplies(Module::imported_local_names(first ++ more),
+                    bound(a.lexical.declarations ++ b.lexical.declarations), a.lexical.names ++ b.lexical.names) := {
+                    rw(Module::imported_local_names, map_append, bound, Scope::flatten_pair);
+                    combine_supplies(ih, supply_item(y))
+                };
+                combined
+            },
+        }
+    }
+
+    fn region(t: Program) → Scope::Both {
+        match t {
+            EmptyModule => Scope::Both::mk(⟨[], []⟩, ⟨[], []⟩),
+            Nonempty(Items(xs)) => Scope::fold(scope_list(xs)),
+        }
+    }
+
+    theorem supplies(t: Program): Lexical(imports(t), region(t)) ∧ region(t).variable.exact() {
+        match t {
+            EmptyModule => ⟨ordinary(ds = [], ns = [], Refl()), Refl()⟩,
+            Nonempty(Items(xs)) => {
+                have ok: Scope::in_module(Scope::origins(scope_list(xs)), Scope::fold(scope_list(xs))) :=
+                    Scope::accounts(scope_list(xs));
+                ⟨supply_list(xs), ok.right⟩
+            },
+        }
+    }
+
+    fn available(b: Scope::Both) → List<JSString> { b.lexical.names ++ b.variable.names }
+
+    fn cells(b: Scope::Both) → List<JSString> {
+        bound(b.lexical.declarations) ++ bound(b.variable.declarations)
+    }
+
+    theorem all_names(t: Program):
+        Supplies(Module::imported_local_names(imports(t)), cells(region(t)), available(region(t)))
+    {
+        let b := region(t);
+        have ⟨lex, vars⟩ := supplies(t);
+        have eq: bound(b.variable.declarations) = b.variable.names := vars;
+        rw(cells, available, eq);
+        ⟨λ k m => mem_append_l(lex.left(k, m)), both(lex.right.left, λ _ m => m), λ k m =>
+            match mem_append(b.lexical.names, b.variable.names, k, m) {
+                Inl(hit) => match lex.right.right(k, hit) {
+                    Inl(i) => Inl(i),
+                    Inr(Inl(local)) => Inr(Inl(mem_append_l(local))),
+                    Inr(Inr(eq)) => Inr(Inr(eq)),
+                },
+                Inr(hit) => Inr(Inl(mem_append_r(hit))),
+            }⟩
+    }
+
+    theorem named_cell(
+        t: Program, k: JSString,
+        real: k ≠ Names::marker,
+        present: k ∈ available(region(t)),
+    ): k ∈ Module::imported_local_names(imports(t)) ∨ k ∈ cells(region(t)) {
+        match all_names(t).right.right(k, present) {
+            Inl(m) => Inl(m),
+            Inr(Inl(m)) => Inr(m),
+            Inr(Inr(eq)) => false_elim(real(eq)),
+        }
+    }
+}

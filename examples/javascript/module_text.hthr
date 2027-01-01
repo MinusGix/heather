@@ -31,6 +31,12 @@ namespace ModuleText {
         DefaultBinding(x: Names::ImportedBinding),
     }
 
+    fn binding_default(tree: ImportedDefaultBinding) → Names::ImportedDefaultBinding {
+        match tree {
+            DefaultBinding(x) => ImportDefault(x),
+        }
+    }
+
     fn imports_imported_default_binding(
         tree: ImportedDefaultBinding,
         request: Module::Request,
@@ -44,6 +50,12 @@ namespace ModuleText {
         NamespaceBinding(x: Names::ImportedBinding),
     }
 
+    fn binding_namespace(tree: NameSpaceImport) → Names::NameSpaceImport {
+        match tree {
+            NamespaceBinding(x) => NamespaceAlias(x),
+        }
+    }
+
     fn imports_name_space_import(tree: NameSpaceImport, request: Module::Request) → List<Module::ImportEntry> {
         match tree {
             NamespaceBinding(x) => imports_name_space_import_0_0(request, local(x)),
@@ -53,6 +65,13 @@ namespace ModuleText {
     inductive ImportSpecifier {
         SameImport(x: Names::ImportedBinding),
         RenameImport(x: Label, y: Names::ImportedBinding),
+    }
+
+    fn binding_specifier(tree: ImportSpecifier) → Names::ImportSpecifier {
+        match tree {
+            SameImport(x) => DirectImport(x),
+            RenameImport(_, y) => AliasImport(y),
+        }
     }
 
     fn imports_import_specifier(tree: ImportSpecifier, request: Module::Request) → List<Module::ImportEntry> {
@@ -67,6 +86,13 @@ namespace ModuleText {
         MoreImports(x: ImportsList, y: ImportSpecifier),
     }
 
+    fn binding_list(tree: ImportsList) → Names::ImportsList {
+        match tree {
+            OneImport(x) => OneImport(binding_specifier(x)),
+            MoreImports(_, y) with (prior) => AddImport(prior, binding_specifier(y)),
+        }
+    }
+
     fn imports_imports_list(tree: ImportsList, request: Module::Request) → List<Module::ImportEntry> {
         match tree {
             OneImport(x) => imports_import_specifier(x, request),
@@ -78,6 +104,14 @@ namespace ModuleText {
         NoImports,
         SomeImports(x: ImportsList),
         CommaImports(x: ImportsList),
+    }
+
+    fn binding_named(tree: NamedImports) → Names::NamedImports {
+        match tree {
+            NoImports => EmptyImports,
+            SomeImports(x) => SomeImports(binding_list(x)),
+            CommaImports(x) => CommaImports(binding_list(x)),
+        }
     }
 
     fn imports_named_imports(tree: NamedImports, request: Module::Request) → List<Module::ImportEntry> {
@@ -96,6 +130,16 @@ namespace ModuleText {
         DefaultNamed(x: ImportedDefaultBinding, y: NamedImports),
     }
 
+    fn binding_clause(tree: ImportClause) → Names::ImportClause {
+        match tree {
+            DefaultOnly(x) => DefaultOnly(binding_default(x)),
+            NamespaceOnly(x) => StarOnly(binding_namespace(x)),
+            NamedOnly(x) => NamedOnly(binding_named(x)),
+            DefaultNamespace(x, y) => DefaultStar(binding_default(x), binding_namespace(y)),
+            DefaultNamed(x, y) => DefaultNamed(binding_default(x), binding_named(y)),
+        }
+    }
+
     fn imports_import_clause(tree: ImportClause, request: Module::Request) → List<Module::ImportEntry> {
         match tree {
             DefaultOnly(x) => imports_imported_default_binding(x, request),
@@ -105,6 +149,13 @@ namespace ModuleText {
                 imports_import_clause_3_0(imports_imported_default_binding(x, request), imports_name_space_import(y, request)),
             DefaultNamed(x, y) =>
                 imports_import_clause_4_0(imports_imported_default_binding(x, request), imports_named_imports(y, request)),
+        }
+    }
+
+    fn referenced_module_export_name(tree: Identifiers::ModuleExportName) → List<Identifiers::ModuleExportName> {
+        match tree {
+            ExportId(x) => referenced_module_export_name_0_0(x),
+            ExportString(x) => referenced_module_export_name_1_0(x),
         }
     }
 
@@ -120,6 +171,27 @@ namespace ModuleText {
         }
     }
 
+    fn exported_bindings_export_specifier(tree: ExportSpecifier) → List<JSString> {
+        match tree {
+            SameExport(x) => exported_bindings_export_specifier_0_0(external(x)),
+            RenameExport(x, _) => exported_bindings_export_specifier_1_0(external(x)),
+        }
+    }
+
+    fn exported_names_export_specifier(tree: ExportSpecifier) → List<JSString> {
+        match tree {
+            SameExport(x) => exported_names_export_specifier_0_0(external(x)),
+            RenameExport(_, y) => exported_names_export_specifier_1_0(external(y)),
+        }
+    }
+
+    fn referenced_export_specifier(tree: ExportSpecifier) → List<Identifiers::ModuleExportName> {
+        match tree {
+            SameExport(x) => referenced_module_export_name(x.tree),
+            RenameExport(x, _) => referenced_export_specifier_1_0(referenced_module_export_name(x.tree)),
+        }
+    }
+
     inductive ExportsList {
         OneExport(x: ExportSpecifier),
         MoreExports(x: ExportsList, y: ExportSpecifier),
@@ -129,6 +201,29 @@ namespace ModuleText {
         match tree {
             OneExport(x) => exports_export_specifier(x, request),
             MoreExports(_, y) with (prior) => exports_exports_list_1_0(prior, exports_export_specifier(y, request)),
+        }
+    }
+
+    fn exported_bindings_exports_list(tree: ExportsList) → List<JSString> {
+        match tree {
+            OneExport(x) => exported_bindings_export_specifier(x),
+            MoreExports(_, y) with (prior) =>
+                exported_bindings_exports_list_1_0(prior, exported_bindings_export_specifier(y)),
+        }
+    }
+
+    fn exported_names_exports_list(tree: ExportsList) → List<JSString> {
+        match tree {
+            OneExport(x) => exported_names_export_specifier(x),
+            MoreExports(_, y) with (prior) =>
+                exported_names_exports_list_1_0(prior, exported_names_export_specifier(y)),
+        }
+    }
+
+    fn referenced_exports_list(tree: ExportsList) → List<Identifiers::ModuleExportName> {
+        match tree {
+            OneExport(x) => referenced_export_specifier(x),
+            MoreExports(_, y) with (prior) => referenced_exports_list_1_0(prior, referenced_export_specifier(y)),
         }
     }
 
@@ -146,6 +241,30 @@ namespace ModuleText {
         }
     }
 
+    fn exported_bindings_named_exports(tree: NamedExports) → List<JSString> {
+        match tree {
+            NoExports => exported_bindings_named_exports_0_0,
+            SomeExports(x) => exported_bindings_exports_list(x),
+            CommaExports(x) => exported_bindings_exports_list(x),
+        }
+    }
+
+    fn exported_names_named_exports(tree: NamedExports) → List<JSString> {
+        match tree {
+            NoExports => exported_names_named_exports_0_0,
+            SomeExports(x) => exported_names_exports_list(x),
+            CommaExports(x) => exported_names_exports_list(x),
+        }
+    }
+
+    fn referenced_named_exports(tree: NamedExports) → List<Identifiers::ModuleExportName> {
+        match tree {
+            NoExports => referenced_named_exports_0_0,
+            SomeExports(x) => referenced_exports_list(x),
+            CommaExports(x) => referenced_exports_list(x),
+        }
+    }
+
     inductive ExportFromClause {
         Star,
         NamespaceExport(x: Label),
@@ -160,11 +279,28 @@ namespace ModuleText {
         }
     }
 
+    fn exported_names_export_from_clause(tree: ExportFromClause) → List<JSString> {
+        match tree {
+            Star => exported_names_export_from_clause_0_0,
+            NamespaceExport(x) => exported_names_export_from_clause_1_0(external(x)),
+            Chosen(x) => exported_names_export_from_clause_2_0(exported_names_named_exports(x)),
+        }
+    }
+
     inductive ImportDeclaration {
         ImportFrom(x: ImportClause, y: JSString),
         ImportWith(x: ImportClause, y: JSString, z: WithClause),
         SideEffect(x: JSString),
         SideEffectWith(x: JSString, y: WithClause),
+    }
+
+    fn binding(tree: ImportDeclaration) → Names::ImportDeclaration {
+        match tree {
+            ImportFrom(x, _) => ImportFrom(binding_clause(x)),
+            ImportWith(x, _, _) => ImportWith(binding_clause(x)),
+            SideEffect(_) => SideEffect,
+            SideEffectWith(_, _) => SideEffectWith,
+        }
     }
 
     fn requests_import_declaration(tree: ImportDeclaration) → List<Module::Request> {
@@ -198,6 +334,19 @@ namespace ModuleText {
         DefaultExpression,
     }
 
+    fn binding_export(tree: ExportDeclaration) → Names::ExportDeclaration {
+        match tree {
+            ExportFrom(_, _) => ExportFrom,
+            ExportWith(_, _, _) => ExportWith,
+            ExportNamed(_) => ExportNamed,
+            ExportVar(x) => ExportVar(x),
+            ExportDecl(x) => ExportDecl(x),
+            DefaultFunction(x) => DefaultHoistable(x),
+            DefaultClass(x) => DefaultClass(x),
+            DefaultExpression => DefaultExpression,
+        }
+    }
+
     fn requests_export_declaration(tree: ExportDeclaration) → List<Module::Request> {
         match tree {
             ExportFrom(_, y) => [requests_export_declaration_0_0(y)],
@@ -223,6 +372,32 @@ namespace ModuleText {
             DefaultFunction(x) => exports_export_declaration_4_0(Names::function_name(x)),
             DefaultClass(x) => exports_export_declaration_5_0(Names::class_name(x)),
             DefaultExpression => exports_export_declaration_6_0,
+        }
+    }
+
+    fn exported_bindings_export_declaration(tree: ExportDeclaration) → List<JSString> {
+        match tree {
+            ExportFrom(_, _) => exported_bindings_export_declaration_0_0,
+            ExportWith(_, _, _) => exported_bindings_export_declaration_0_0,
+            ExportNamed(x) => exported_bindings_export_declaration_1_0(exported_bindings_named_exports(x)),
+            ExportVar(x) => exported_bindings_export_declaration_2_0(Names::statement(x)),
+            ExportDecl(x) => exported_bindings_export_declaration_3_0(Names::declaration(x)),
+            DefaultFunction(_) => exported_bindings_export_declaration_4_0(Names::export_decl(binding_export(tree))),
+            DefaultClass(_) => exported_bindings_export_declaration_4_0(Names::export_decl(binding_export(tree))),
+            DefaultExpression => exported_bindings_export_declaration_4_0(Names::export_decl(binding_export(tree))),
+        }
+    }
+
+    fn exported_names_export_declaration(tree: ExportDeclaration) → List<JSString> {
+        match tree {
+            ExportFrom(x, _) => exported_names_export_declaration_0_0(exported_names_export_from_clause(x)),
+            ExportWith(x, _, _) => exported_names_export_declaration_0_0(exported_names_export_from_clause(x)),
+            ExportNamed(x) => exported_names_named_exports(x),
+            ExportVar(x) => exported_names_export_declaration_2_0(Names::statement(x)),
+            ExportDecl(x) => exported_names_export_declaration_3_0(Names::declaration(x)),
+            DefaultFunction(_) => exported_names_export_declaration_4_0,
+            DefaultClass(_) => exported_names_export_declaration_4_0,
+            DefaultExpression => exported_names_export_declaration_4_0,
         }
     }
 
@@ -256,6 +431,22 @@ namespace ModuleText {
         }
     }
 
+    fn exported_bindings_module_item(tree: ModuleItem) → List<JSString> {
+        match tree {
+            Import(_) => exported_bindings_module_item_0_0,
+            Export(x) => exported_bindings_export_declaration(x),
+            Local(_) => exported_bindings_module_item_0_0,
+        }
+    }
+
+    fn exported_names_module_item(tree: ModuleItem) → List<JSString> {
+        match tree {
+            Import(_) => exported_names_module_item_0_0,
+            Export(x) => exported_names_module_item_1_0(exported_names_export_declaration(x)),
+            Local(_) => exported_names_module_item_0_0,
+        }
+    }
+
     inductive ModuleItemList {
         OneItem(x: ModuleItem),
         MoreItems(x: ModuleItemList, y: ModuleItem),
@@ -279,6 +470,21 @@ namespace ModuleText {
         match tree {
             OneItem(x) => exports_module_item(x),
             MoreItems(_, y) with (prior) => exports_module_item_list_1_0(prior, exports_module_item(y)),
+        }
+    }
+
+    fn exported_bindings_module_item_list(tree: ModuleItemList) → List<JSString> {
+        match tree {
+            OneItem(x) => exported_bindings_module_item(x),
+            MoreItems(_, y) with (prior) =>
+                exported_bindings_module_item_list_1_0(prior, exported_bindings_module_item(y)),
+        }
+    }
+
+    fn exported_names_module_item_list(tree: ModuleItemList) → List<JSString> {
+        match tree {
+            OneItem(x) => exported_names_module_item(x),
+            MoreItems(_, y) with (prior) => exported_names_module_item_list_1_0(prior, exported_names_module_item(y)),
         }
     }
 

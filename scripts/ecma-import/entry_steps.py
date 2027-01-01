@@ -14,8 +14,11 @@ OPTION = "Option<Module::Request>"
 STRING = "JSString"
 TYPES = {"ModuleRequest": "Request", "ImportAttribute": "Attribute"}
 RESULT = {op: f"List<Module::{TYPES.get(record, record)}>" for op, record in g.RECORD.items()}
+RESULT.update({op: "List<JSString>" for op in g.STRINGS})
+RESULT[g.REFS] = "List<Identifiers::ModuleExportName>"
 PREFIX = {g.ATTR: "attributes", g.REQ: "requests", g.IMP: "imports", g.EXP: "exports",
-          g.VIA_IMPORT: "imports", g.VIA_EXPORT: "exports"}
+          g.VIA_IMPORT: "imports", g.VIA_EXPORT: "exports",
+          g.BINDINGS: "exported_bindings", g.NAMES: "exported_names", g.REFS: "referenced"}
 
 
 def function(op, node):
@@ -239,6 +242,56 @@ def entries(r, a, after):
     return Branch(a, (), '[LocalEntry(Module::LocalExport::mk(JSString::ascii("default"), Names::marker))]')
 
 
+def references(r, a):
+    if a.node == "NamedExports":
+        return empty(r, a)
+    if a.node == "ExportsList":
+        return concat(r, a)
+    if a.node == "ExportSpecifier":
+        r.expect("Return the ReferencedBindings of the first |ModuleExportName|.")
+        return Branch(a, (("first", RESULT[g.REFS]),), "first")
+    child, = a.children
+    r.expect(f"Return a List whose sole element is the |{child}|.")
+    if child == "IdentifierName":
+        return Branch(a, (("leaf", "Identifiers::IdentifierName"),), "[ExportId(leaf)]")
+    require(child == "StringLiteral", "expected a ModuleExportName leaf")
+    return Branch(a, (("leaf", STRING),), "[ExportString(leaf)]")
+
+
+def strings(r, a):
+    op, node = a.method, a.node
+    if node in ("ModuleItemList", "ExportsList"):
+        return concat(r, a)
+    if (node == "NamedExports" or (node == "ModuleItem" and a.index != 1)
+            or (node == "ExportDeclaration" and a.index == 0 and op == g.BINDINGS)
+            or (node == "ExportFromClause" and a.index == 0)):
+        return empty(r, a)
+    if node == "ExportSpecifier" or (node == "ExportFromClause" and a.index == 1):
+        ordinal = ""
+        param = "source"
+        if a.children.count("ModuleExportName") == 2:
+            ordinal = "the first " if op == g.BINDINGS else "the second "
+        if op == g.NAMES:
+            param = "external_name"
+        r.expect(f"Return a List whose sole element is the StringValue of {ordinal}|ModuleExportName|.")
+        return Branch(a, ((param, STRING),), f"[{param}]")
+    if node == "ExportDeclaration":
+        if a.index >= 4:
+            if op == g.NAMES:
+                r.expect('Return « *"default"* ».')
+                return Branch(a, (), '[JSString::ascii("default")]')
+            r.expect("Return the BoundNames of this |ExportDeclaration|.")
+            return Branch(a, (("own", RESULT[op]),), "own")
+        if a.index in (2, 3):
+            child, = a.children
+            r.expect(f"Return the BoundNames of |{child}|.")
+            return Branch(a, (("names", RESULT[op]),), "names")
+    child = a.children[0]
+    require(child in g.DOMAIN[op], f"unsupported {a.target}")
+    r.expect(f"Return the {op} of |{child}|.")
+    return Branch(a, (("item", RESULT[op]),), "item")
+
+
 def read(rule):
     r = Reader(rule)
     op = g.METHOD[rule.clause]
@@ -249,6 +302,10 @@ def read(rule):
         result = attribute(r, a)
     elif op == g.REQ:
         result = requests(r, a, after)
+    elif op == g.REFS:
+        result = references(r, a)
+    elif op in g.STRINGS:
+        result = strings(r, a)
     elif op == g.VIA_IMPORT:
         result = imports(r, a, draft)
     elif op == g.VIA_EXPORT:

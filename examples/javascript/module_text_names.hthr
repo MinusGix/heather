@@ -1,0 +1,115 @@
+// The surface operation ExportedNames reports explicit labels only.
+// It runs before local exports of imports are rewritten, and before
+// the resolver can see any names contributed by a star.
+import self::module_text;
+import self::scope_entries;
+
+namespace ModuleText {
+    fn exposed(entry: Module::ExportEntry) → List<JSString> {
+        match entry {
+            LocalEntry(b) => [b.external],
+            IndirectEntry(b) => [b.external],
+            StarEntry(_) => [],
+        }
+    }
+
+    fn Reports(es: List<Module::ExportEntry>, names: List<JSString>) → Sort {
+        es.flat_map(exposed) = names
+    }
+
+    theorem report_append(
+        { xs, ys: List<Module::ExportEntry> }, { a, b: List<JSString> },
+        left: Reports(xs, a),
+        right: Reports(ys, b),
+    ): Reports(xs ++ ys, a ++ b) {
+        Scope::flatten_pair(exposed, xs, ys).trans(cong_args(λ u v => u ++ v, left, right))
+    }
+
+    theorem report_specifier(x: ExportSpecifier, q: Option<Module::Request>):
+        Reports(exports_export_specifier(x, q), exported_names_export_specifier(x))
+    {
+        match (x, q) {
+            _ => Refl(),
+        }
+    }
+
+    theorem report_list(xs: ExportsList, q: Option<Module::Request>):
+        Reports(exports_exports_list(xs, q), exported_names_exports_list(xs))
+    {
+        match xs {
+            OneExport(x) => report_specifier(x, q),
+            MoreExports(_, y) with (ih) => report_append(ih, report_specifier(y, q)),
+        }
+    }
+
+    theorem report_named(t: NamedExports, q: Option<Module::Request>):
+        Reports(exports_named_exports(t, q), exported_names_named_exports(t))
+    {
+        match t {
+            NoExports => Refl(),
+            SomeExports(xs) => report_list(xs, q),
+            CommaExports(xs) => report_list(xs, q),
+        }
+    }
+
+    theorem report_from(t: ExportFromClause, q: Module::Request):
+        Reports(exports_export_from_clause(t, q), exported_names_export_from_clause(t))
+    {
+        match t {
+            Chosen(xs) => report_named(xs, Some(q)),
+            _ => Refl(),
+        }
+    }
+
+    theorem report_variables(xs: List<JSString>):
+        Reports(xs.map(λ x => LocalEntry(Module::LocalExport::mk(x, x))), xs)
+    {
+        match xs {
+            [] => Refl(),
+            [_, .._] with (ih) => cong_cons(Refl(), ih),
+        }
+    }
+
+    theorem report_declaration(t: ExportDeclaration):
+        Reports(exports_export_declaration(t), exported_names_export_declaration(t))
+    {
+        match t {
+            ExportFrom(c, s) => report_from(c, Module::Request::mk(s, [])),
+            ExportWith(c, s, a) => report_from(c, Module::Request::mk(s, attributes_with_clause(a))),
+            ExportNamed(xs) => report_named(xs, None),
+            ExportVar(v) => report_variables(Names::statement(v)),
+            ExportDecl(d) => report_variables(Names::declaration(d)),
+            _ => Refl(),
+        }
+    }
+
+    theorem report_item(t: ModuleItem): Reports(exports_module_item(t), exported_names_module_item(t)) {
+        match t {
+            Export(e) => report_declaration(e),
+            _ => Refl(),
+        }
+    }
+
+    theorem report_body(t: ModuleItemList): Reports(exports_module_item_list(t), exported_names_module_item_list(t)) {
+        match t {
+            OneItem(x) => report_item(x),
+            MoreItems(_, y) with (ih) => report_append(ih, report_item(y)),
+        }
+    }
+
+    // An empty program has no ModuleItemList on which to invoke the
+    // operation. Its record contributes no explicit names.
+    fn labels(t: Program) → List<JSString> {
+        match t {
+            EmptyModule => [],
+            Nonempty(Items(xs)) => exported_names_module_item_list(xs),
+        }
+    }
+
+    theorem reported(t: Program): exports(t).flat_map(exposed) = labels(t) {
+        match t {
+            EmptyModule => Refl(),
+            Nonempty(Items(xs)) => report_body(xs),
+        }
+    }
+}

@@ -1,0 +1,118 @@
+// Recover the import lookup precondition from lexical declarations.
+// Var names may repeat. No import can coincide with any of them.
+import self::module_text_scope;
+import self::module_dependencies;
+import self::conflict_merge;
+
+namespace ModuleText {
+    fn Separate(ins: List<Module::ImportEntry>, b: Scope::Both) → Sort {
+        NoDup(Module::imported_local_names(ins))
+            ∧ Lexical::apart(Module::imported_local_names(ins), bound(b.lexical.declarations))
+    }
+
+    theorem separate_item(t: ModuleItem):
+        NoDup(Scope::fold(scope_item(t)).lexical.names) → Separate(imports_module_item(t), Scope::fold(scope_item(t)))
+    {
+        match t {
+            Import(d) => λ h => {
+                have eq: Module::imported_local_names(imports_module_item(t)) = Scope::fold(scope_item(t)).lexical.names :=
+                    bindings(d);
+                rw(Separate, eq);
+                ⟨h, λ _ _ no => no⟩
+            },
+            _ => λ _ => ⟨Triv, λ _ no => false_elim(no)⟩,
+        }
+    }
+
+    theorem split_imports(
+        { xs, ys: List<Module::ImportEntry> }, { a, b: Scope::Both },
+        l: Lexical(xs, a),
+        r: Lexical(ys, b),
+        left: Separate(xs, a),
+        right: Separate(ys, b),
+        diff: Lexical::apart(a.lexical.names, b.lexical.names),
+    ): Separate(xs ++ ys, a.followed(b)) {
+        let u := Module::imported_local_names(xs);
+        let v := Module::imported_local_names(ys);
+        let d := bound(a.lexical.declarations);
+        let e := bound(b.lexical.declarations);
+        have imports: NoDup(u ++ v) :=
+            nodup_append(u, v, λ k x y => diff(k, l.left(k, x), r.left(k, y)), left.left, right.left);
+        have apart: Lexical::apart(u ++ v, d ++ e) := ScopeCheck::append_apart(u, v, d ++ e).mpr(⟨
+            ScopeCheck::apart_append(u, d, e).mpr(⟨left.right, λ k x y => diff(k, l.left(k, x), r.right.left(k, y))⟩),
+            ScopeCheck::apart_append(v, d, e).mpr(⟨λ k y x => diff(k, l.right.left(k, x), r.left(k, y)), right.right⟩),
+        ⟩);
+        have eq: Module::imported_local_names(xs ++ ys) = u ++ v := map_append(xs, ys, λ i => i.local_name);
+        have names: bound(a.followed(b).lexical.declarations) = d ++ e :=
+            Scope::flatten_pair(Scope::Item::bound, a.lexical.declarations, b.lexical.declarations);
+        rw(Separate, eq, names);
+        ⟨imports, apart⟩
+    }
+
+    theorem separate_list(t: ModuleItemList):
+        NoDup(Scope::fold(scope_list(t)).lexical.names)
+            → Separate(imports_module_item_list(t), Scope::fold(scope_list(t)))
+    {
+        match t {
+            OneItem(x) => separate_item(x),
+            MoreItems(xs, y) with (ih) => λ h => {
+                have ⟨a, b, apart⟩ := Lexical::distinct(Scope::fold(scope_list(xs)).lexical.names,
+                    Scope::fold(scope_item(y)).lexical.names).mp(h);
+                split_imports(supply_list(xs), supply_item(y), ih(a), separate_item(y, b), apart)
+            },
+        }
+    }
+
+    theorem separate(t: Program, clean: ScopeCheck::Clean(region(t))):
+        NoDup(Module::imported_local_names(imports(t)))
+            ∧ Lexical::apart(Module::imported_local_names(imports(t)), cells(region(t)))
+    {
+        have l: Separate(imports(t), region(t)) := match t generalizing (clean) {
+            EmptyModule => ⟨Triv, λ _ no => false_elim(no)⟩,
+            Nonempty(Items(xs)) => separate_list(xs, clean.left),
+        };
+        have ⟨source, vars⟩ := supplies(t);
+        have eq: bound(region(t).variable.declarations) = region(t).variable.names := vars;
+        rw(cells, eq);
+        ⟨l.left, ScopeCheck::apart_append(_, _, _).mpr(⟨l.right, λ k m => clean.right(k, source.left(k, m))⟩)⟩
+    }
+
+    fn ImportDistinct(t: ModuleItem) → Sort {
+        match t {
+            Import(d) => NoDup(Names::import_decl(binding(d))),
+            _ => Unit,
+        }
+    }
+
+    theorem import_distinct(t: ModuleItem): NoDup(Scope::fold(scope_item(t)).lexical.names) → ImportDistinct(t) {
+        match t {
+            Import(_) => λ nd => nd,
+            _ => λ _ => Triv,
+        }
+    }
+
+    // The early error on an individual ImportDeclaration follows
+    // from the module check, even before considering variable names.
+    theorem redundant(t: ModuleItemList):
+        NoDup(Scope::fold(scope_list(t)).lexical.names) → EachList(t, ImportDistinct)
+    {
+        match t {
+            OneItem(x) => import_distinct(x),
+            MoreItems(xs, y) with (ih) => λ h => {
+                have ⟨a, b, _⟩ := Lexical::distinct(Scope::fold(scope_list(xs)).lexical.names,
+                    Scope::fold(scope_item(y)).lexical.names).mp(h);
+                ⟨ih(a), import_distinct(y, b)⟩
+            },
+        }
+    }
+
+    theorem lookup(
+        t: Program,
+        clean: ScopeCheck::Clean(region(t)),
+        e: Module::ImportEntry,
+        present: e ∈ imports(t),
+        hit: Module::imported(imports(t), e.local_name),
+    ): Module::lookup_import(imports(t), e.local_name, hit) = e {
+        Module::only_import(imports(t), e, e.local_name, separate(t, clean).left, present, Refl(), hit)
+    }
+}

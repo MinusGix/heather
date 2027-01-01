@@ -17,9 +17,15 @@ def heading(a):
     if a.method in (g.VIA_IMPORT, g.VIA_EXPORT):
         ty = "a Module Request Record" + (" or *null*" if a.method == g.VIA_EXPORT else "")
         params.append(node("Param", name="module", ty=ty, kind=node("Normal")))
+    if a.method in g.STRINGS:
+        rows = "Strings"
+    elif a.method == g.REFS:
+        rows = "Parse Nodes"
+    else:
+        rows = TEXT[a.method] + " Records"
     return node("SyntaxDirectedOperationHead",
                 target=node("Target", lhsName=a.node, idx=a.index, subIdx=a.sub),
-                methodName=a.method, isStatic=True, withParams=params, retTy=f"a List of {TEXT[a.method]} Records")
+                methodName=a.method, isStatic=True, withParams=params, retTy=f"a List of {rows}")
 
 
 def collect(found, name, head, obj):
@@ -100,6 +106,8 @@ def join(a):
     args = [MODULE] if a.method in g.ARGUMENT else []
     left, right = a.children
     stem = "specs" if a.node in ("ImportsList", "ExportsList") else "entries"
+    if a.method in (*g.STRINGS, g.REFS):
+        stem = "names"
     x, y = stem + "1", stem + "2"
     return steps(let(x, call(a.method, left, *args)), let(y, call(a.method, right, *args)),
                  returns(concat(read(x), read(y)))), "first ++ more"
@@ -199,9 +207,50 @@ def entries(a):
             '[LocalEntry(Module::LocalExport::mk(JSString::ascii("default"), JSString::ascii("*default*")))]')
 
 
+def references(a):
+    if a.node == "NamedExports":
+        return empty()
+    if a.node == "ExportsList":
+        return join(a)
+    if a.node == "ExportSpecifier":
+        term = call(g.REFS, "ModuleExportName")
+        term["InvokeSyntaxDirectedOperationExpression"]["base"]["NonterminalLiteral"].update(ordinal=1, hasArticle=True)
+        return steps(returns(term)), "first"
+    leaf = node("NonterminalLiteral", ordinal=None, name=a.children[0], flags=[], hasArticle=True)
+    return steps(returns(sole(leaf))), "[ExportId(leaf)]" if a.index == 0 else "[ExportString(leaf)]"
+
+
+def strings(a):
+    is_name = a.method == g.NAMES
+    if a.node in ("ExportsList", "ModuleItemList"):
+        return join(a)
+    if a.node == "ExportDeclaration":
+        if a.index in (2, 3):
+            return steps(returns(call("BoundNames", a.children[0]))), "names"
+        if a.index >= 4:
+            if is_name:
+                return steps(returns(single(literal("default")))), '[JSString::ascii("default")]'
+            bound = call("BoundNames", "ExportDeclaration")
+            invoke = bound["InvokeSyntaxDirectedOperationExpression"]
+            invoke["base"] = node("ThisParseNodeLiteral", desc=invoke["base"])
+            return steps(returns(bound)), "own"
+        if is_name or a.index == 1:
+            return steps(returns(call(a.method, a.children[0]))), "item"
+        return empty()
+    if a.node == "ExportSpecifier":
+        pos = (2 if is_name else 1) if a.index else None
+        return steps(returns(sole(string_value(pos)))), "[external_name]" if is_name else "[source]"
+    if a.node == "ExportFromClause" and a.index == 1:
+        return steps(returns(sole(string_value()))), "[external_name]"
+    if (a.node, a.index) in (("ExportFromClause", 2), ("ModuleItem", 1)):
+        return steps(returns(call(a.method, a.children[0]))), "item"
+    return empty()
+
+
 def pattern(alt):
     reader = {g.ATTR: attributes, g.REQ: requests, g.IMP: entries, g.EXP: entries,
-              g.VIA_IMPORT: imported, g.VIA_EXPORT: exported}
+              g.VIA_IMPORT: imported, g.VIA_EXPORT: exported, g.BINDINGS: strings, g.NAMES: strings,
+              g.REFS: references}
     return reader[alt.method](alt)
 
 

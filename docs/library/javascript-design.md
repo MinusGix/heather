@@ -47,7 +47,7 @@ separate review. A disagreement with an engine is a case to investigate.
 
 ## Examples by topic
 
-The [generated index](../../examples/javascript/README.md) links all 789 algorithms to
+The [generated index](../../examples/javascript/README.md) links all 819 algorithms to
 source lines in the pinned standard and to the definitions and proofs
 they generate. The experiment uses the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
@@ -249,9 +249,9 @@ invalidates both uses. The guard in the array definition method
 supplies the same fact independently.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 3,373 numbered steps and indexes 788 conditions and 160 assertions.
+the 3,413 numbered steps and indexes 788 conditions and 160 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 1,349 sites. Of these calls 500
+input types and completion markers at 1,374 sites. Of these calls 500
 propagate an abrupt completion with `?`. The 100 `!` sites each require an
 individual explanation of normal completion. Twenty calls are saved by
 `Completion`. The [iterator index](javascript-iterators.md#follow-one-saved-result)
@@ -547,6 +547,7 @@ and produce a perfectly well-typed definition.
 | `IdentifierReference` and lexical declarations | [Prove when an initializer can read a neighbouring binding](#when-can-a-declaration-read-its-neighbour) |
 | `BlockDeclarationInstantiation` | [Prove which function is visible on entry and evaluate its public properties](javascript-functions.md#which-function-is-visible-before-the-first-statement) and the cells that still throw |
 | `ModuleRequests`, `WithClauseToAttributes` and the four entry operations | [Trace dependencies, import names and export edges](#which-requests-does-a-module-make) |
+| `ExportedNames`, `ExportedBindings` and `ReferencedBindings` | [Determine which exported names need local bindings](#which-names-need-a-binding) |
 | `ParseModule` | [Partition exports and compare namespace conflicts across editions](#when-do-two-paths-export-the-same-namespace) |
 | `PropName` | [Distinguish a literal key from a computed name and track class and attribute names](#when-does-syntax-determine-a-property-name) |
 | Namespace internal methods and `SetImmutablePrototype` | [Change a binding while keeping the same object](#why-does-a-writable-export-reject-assignment) |
@@ -1801,8 +1802,8 @@ a target for every import and re-export, even the rewritten one.
 #### Following a proof through the importer
 
 * The [grammar](../../scripts/ecma-import/entry_grammar.py) checks
-  18 nonterminals with 48 alternatives and the two `SV` chains through
-  `FromClause` and `ModuleSpecifier`. Six operations share one projection
+  19 nonterminals with 50 alternatives and the two `SV` chains through
+  `FromClause` and `ModuleSpecifier`. Nine operations share one projection
   of the parse tree. `ImportEntriesForModule` takes a request.
   `ExportEntriesForModule` can also take `null`. That is how `export { n as z }`
   creates a local entry. A star clause is only called with a real request.
@@ -1842,6 +1843,78 @@ a target for every import and re-export, even the rewritten one.
 scripts/ecma-import/translate.py --show 'ModuleItemList[1,0].ModuleRequests'
 scripts/ecma-import/translate.py --show ExportEntriesForModule
 scripts/capped target/release/heather check examples/javascript/module_text_graph.hthr
+```
+
+### Which names need a binding?
+
+In `export { x as y }`, the local binding is `x` and the name visible
+outside the module is `y`. In `export { x as y } from "./p.mjs"`,
+the other module supplies `x`. Only the first statement has to find
+a declaration or import of `x` here.
+
+| Syntax | `ExportedNames` | `ExportedBindings` |
+|---|---|---|
+| `export { x as y }` | `y` | `x` |
+| `export { x as y } from "./p.mjs"` | `y` | empty |
+| `export * from "./p.mjs"` | empty | empty |
+| `export * as ns from "./p.mjs"` | `ns` | empty |
+| `export default class C {}` | `default` | `C` and `*default*` |
+| `export default 42` | `default` | `*default*` |
+
+The [two folds](../../examples/javascript/module_text.hthr) and
+`ReferencedBindings` use the same syntax as the entry operations.
+The importer [matches grammar alternatives](../../scripts/ecma-import/entry_model.py)
+to project imports and exports into the existing `BoundNames` grammar.
+It checks the retained children, even when a dropped source name shifts
+the position of a local binding.
+
+**A counterexample to skipping a check.** This is invalid JavaScript.
+
+```js
+export default class C {}
+export { "*default*" as alias }
+```
+
+The internal marker occurs among the lexical names. All three entries in
+`ExportedBindings` occur in that list and the external names are distinct. Yet
+the default declaration supplies a class binding named `C` and no cell
+named `*default*`. The [counterexample](../../examples/javascript/module_marker.hthr)
+proves all those claims. The rule against string literals in local
+references excludes the second statement. The check applies to the
+first position in a rename. A quoted name is allowed after `as` and as the source name
+when forwarding from another module.
+
+[`not_marker`](../../examples/javascript/module_text_references.hthr)
+uses `ReferencedBindings` to require identifiers with legal characters.
+An escape cannot make such an identifier spell the marker.
+The [scope projection](../../examples/javascript/module_text_scope.hthr)
+separates names introduced by imports, names with actual declarations
+and the possible extra marker.
+[`explained_iff`](../../examples/javascript/module_explained.hthr)
+then proves an equivalence for every tree satisfying that identifier
+condition. All exported bindings occur among the lexical or variable
+names exactly when every local export entry refers to an import or
+an actual declaration. With the lexical conflict checks,
+`local_exactly` characterizes which entries stay local after `ParseModule`.
+[`lookup`](../../examples/javascript/module_text_hygiene.hthr)
+justifies the unique import lookup. Even the duplicate-name check on an
+individual import follows from the whole module's lexical name check.
+
+There is an order distinction, too. [`reported`](../../examples/javascript/module_text_names.hthr)
+reads the external names from `ExportEntries` in source order. The
+explicit prefix of `GetExportedNames` starts with locals, then indirect
+exports. [`different_order`](../../examples/javascript/module_text_partition.hthr)
+uses a namespace re-export followed by a default export. The lists
+reverse for distinct names. `same_labels` proves they are always
+permutations, so the duplicate test is unaffected.
+
+These proofs use the declaration and reference conditions as hypotheses.
+They do not establish every early error or create the runtime cells.
+
+```sh
+scripts/ecma-import/translate.py --show 'ExportSpecifier[1,0].ExportedBindings'
+scripts/ecma-import/translate.py --show 'ExportSpecifier[1,0].ReferencedBindings'
+scripts/capped target/release/heather check examples/javascript/module_marker.hthr
 ```
 
 ### When do two paths export the same namespace?
@@ -1890,8 +1963,8 @@ list is empty.
 * [`loaded_exports`](../../examples/javascript/module_construction.hthr)
   connects a successful parse to the graph consumed by `ResolveExport`.
   `realizes_declarations` derives the premise for one-hop reads given
-  two facts about source text modules. The syntax must explain each
-  local export by an import or a declaration. The instantiated environment
+  two facts about source text modules. [`explained_iff`](#which-names-need-a-binding)
+  supplies the first under the name checks. The instantiated environment
   must provide direct cells for the declarations. Synthetic modules
   need direct cells for their exported names.
 * [`same_source`](../../examples/javascript/module_namespace.hthr)
@@ -2657,7 +2730,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-789-rule count covers the released algorithms only.
+819-rule count covers the released algorithms only.
 
 The [first async suspension](javascript-disposal.md#what-does-the-first-await-send-back)
 needs a change to a parameter type as well as a numbered step. The
@@ -2701,7 +2774,7 @@ same dependency. Changing the test for a non-configurable proxy key
 breaks the comparison at `classify`.
 
 Comparing the selected clauses caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Of 460 shared clauses, 330 changed. Several variables were renamed,
+Of 463 shared clauses, 330 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. In `CreateListFromArrayLike`,
 `~all~` became `~any~`. The heading determines the accepted spelling
 in the body. The comparison checks the default and the mode that
@@ -2712,7 +2785,7 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. Of the 786 surviving rules, 775 agreed directly, including the additional
+numeric guard. Of the 816 surviving rules, 805 agreed directly, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -2869,7 +2942,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 213 of the 459 clauses present in both editions. The two Map
+changed 213 of the 462 clauses present in both editions. The two Map
 insertion methods, `IteratorCloseAll` and `IsGrowableSharedArrayBuffer`
 have no earlier body. The review tool reports their
 absence only for this exact digest. The following changes deserve particular care.
@@ -2969,7 +3042,7 @@ absence only for this exact digest. The following changes deserve particular car
   completion. Conversion agrees for arbitrary receivers before storage
   of the different closures.
 
-The review reports 770 direct comparisons after corrections and fourteen
+The review reports 800 direct comparisons after corrections and fourteen
 qualified ones. ES2025 spells out the namespace and string cases when
 comparing two star bindings. Its synthetic `ResolveExport` takes only
 the name. The comparison supplies that input and preserves the caller's
@@ -3029,16 +3102,16 @@ by merged [#3806](https://github.com/tc39/ecma262/pull/3806).
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-790 blocks and 3,373 lines. The extra block is inside the String row
+820 blocks and 3,413 lines. The extra block is inside the String row
 of `ToBigInt`. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 1,000 | 4,836 | Type inference for records, closures and more result kinds |
+| Let | 1,010 | 4,836 | Type inference for records, closures and more result kinds |
 | If | 760 | 2,935 | Generalize the refinements and branch joins |
-| Return | 886 | 2,599 | Completion Records, including empty values |
+| Return | 916 | 2,599 | Completion Records, including empty values |
 | Set | 167 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 38 | 146 | Model list identity across aliased references |
 | Remove | 7 | 32 | Extend own-property removal to list and record operations |
@@ -3058,9 +3131,9 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) matched
-the primary source body for each of our 789 rules. ESMeta 0.7.3
-covers 1,335 source calls with structured nodes. Expanding the grammar
-alternatives adds 122 comparisons, giving 1,457 across all targets.
+the primary source body for each of our 819 rules. ESMeta 0.7.3
+covers 1,360 source calls with structured nodes. Expanding the grammar
+alternatives adds 125 comparisons, giving 1,485 across all targets.
 The [call reader](../../scripts/ecma-import/call_sites.py) computes these counts
 before inserting any recovered calls. It lists the fourteen calls absent
 from the invocation trees and checks that grammar alternatives sharing
@@ -3069,8 +3142,9 @@ The [static property reader](../../scripts/ecma-import/prop_tree.py)
 checks twenty receivers for fifteen `PropName` rules. It verifies both
 targets of each shared rule and the normal completion marker on `ToString`.
 The [module entry reader](../../scripts/ecma-import/entry_tree.py)
-checks 54 targets for 44 blocks, including the two `ModuleExportName`
-positions in a rename. It checks the `WithClause` sorting step as
+checks 92 targets for 74 blocks, including the two `ModuleExportName`
+positions in a rename and the `this` receiver of `BoundNames` for
+default exports. It checks the `WithClause` sorting step as
 exact prose. The caller of `ModuleRequestsEqual` supplies the later
 request first.
 The [module reader](../../scripts/ecma-import/parse_module_tree.py)
@@ -3535,7 +3609,7 @@ scripts/ecma-import/compare-esmeta.py "$EXTRACT" --plan DeclarationPart --plan I
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 1,349 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 1,374 call
 sites in the selected algorithms, including the conversion table. Each `forEach` rule adds a brand check,
 a callability check and a callback invocation. The earlier selection included 21 calls to
 modeled value algorithms.
@@ -3555,7 +3629,7 @@ The namespace methods and the two immutable prototype rules add 17
 sites including five `!` calls and five propagating calls.
 `PropName` adds eleven call sites, including `NumericValue` followed by
 `! ToString`.
-The six module entry operations add 49 calls including the comparison
+The nine module syntax operations add 74 calls including the comparison
 of requests, the `BoundNames` projections and the explicit `null` argument.
 `ParseModule` adds `ParseText`, four
 syntax-directed calls and `ImportedLocalNames`. Reading an identifier contributes four
@@ -3750,7 +3824,7 @@ Use `--show IdentifierCharacters` for the literal grammar and the two
 [escape early errors](../../examples/javascript/README.md#identifier-characters).
 Each predicate applies `IdentifierCodePoint` before checking a Unicode
 property or a literal character. These two references are separate
-from the 1,349 calls inside algorithm blocks. Source comparisons check
+from the 1,374 calls inside algorithm blocks. Source comparisons check
 the predicates with the Unicode version held fixed. Run
 `scripts/ecma-import/unicode_id.py --point U+2118` to see the
 property interval containing a code point and a Heather proof term.
@@ -3958,9 +4032,9 @@ Translate `FunctionDeclarationInstantiation`, including
 its split environments and the arguments object. Connect the
 outer `[[Call]]` to the saved context. The [generator compiler](javascript-iterators.md#compiling-a-yielding-finally)
 connects the translated `try` rule to a yielding cleanup. Translate the
-child statements and implement catch binding and restoration. Establish
-[`Explained` and `DirectCells`](#when-do-two-paths-export-the-same-namespace)
-from the static operations, early errors and `InitializeEnvironment`. Connect the
+child statements and implement catch binding and restoration. Translate
+the remaining [module name checks](#which-names-need-a-binding) and
+derive `DirectCells` from `InitializeEnvironment`. Connect the
 [cleanup example](javascript-disposal.md#what-does-the-importer-see-after-cleanup)
 to dependency evaluation, the computation of `[[HasTLA]]` and reads
 through namespace objects. Extend `PerformPromiseThen` through reaction registration and enqueueing.

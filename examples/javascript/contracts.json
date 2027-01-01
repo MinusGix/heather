@@ -311,8 +311,11 @@
     "sec-static-semantics-importentries": 29152,
     "sec-static-semantics-importentriesformodule": 29185,
     "sec-withclausetoattributes": 29242,
+    "sec-static-semantics-exportedbindings": 29328,
+    "sec-static-semantics-exportednames": 29394,
     "sec-static-semantics-exportentries": 29472,
     "sec-static-semantics-exportentriesformodule": 29541,
+    "sec-static-semantics-referencedbindings": 29595,
     "sec-exports-runtime-semantics-evaluation": 29623,
     "sec-object.create": 30585,
     "sec-object.defineproperties": 30598,
@@ -1375,6 +1378,11 @@
       26289,
       26290,
       26291
+    ],
+    "ModuleExportName": [
+      26293,
+      26294,
+      26295
     ],
     "ImportDeclaration": [
       29083,
@@ -3390,6 +3398,18 @@
       "line": 29243,
       "header": "WithClauseToAttributes ( ): a List of ImportAttribute Records"
     },
+    "ExportedBindings": {
+      "clause": "sec-static-semantics-exportedbindings",
+      "kind": "syntax",
+      "line": 29329,
+      "header": "ExportedBindings ( ): a List of Strings"
+    },
+    "ExportedNames": {
+      "clause": "sec-static-semantics-exportednames",
+      "kind": "syntax",
+      "line": 29395,
+      "header": "ExportedNames ( ): a List of Strings"
+    },
     "ExportEntries": {
       "clause": "sec-static-semantics-exportentries",
       "kind": "syntax",
@@ -3401,6 +3421,12 @@
       "kind": "syntax",
       "line": 29542,
       "header": "ExportEntriesForModule ( _module_: a ModuleRequest Record or *null*, ): a List of ExportEntry Records"
+    },
+    "ReferencedBindings": {
+      "clause": "sec-static-semantics-referencedbindings",
+      "kind": "syntax",
+      "line": 29596,
+      "header": "ReferencedBindings ( ): a List of Parse Nodes"
     },
     "[[GetPrototypeOf]]": {
       "clause": "table-essential-internal-methods",
