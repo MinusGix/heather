@@ -37,7 +37,7 @@ impl Lent {
     fn names(self) -> (&'static str, &'static str) {
         match self { Self::Input => ("Input<File<StandardInput>>", "input"), Self::Output => ("Output", "output"), Self::Errors => ("Errors", "errors"), Self::Disk => ("StandardDisk", "disk"), Self::SplitDisk => ("SplitDisk", "disk"), Self::Lines => ("LineDisk", "disk"), Self::Memory => ("Growing", "memory") }
     }
-    /// Whether it needs a page. A program has one.
+    /// Each program has one input page, shared by these entry point choices.
     fn has_page(self) -> bool { matches!(self, Self::Input | Self::Disk | Self::SplitDisk | Self::Lines) }
     /// The type of what the routine gets. There is no page in it yet, and in the memory no word.
     fn raw(self) -> String {
@@ -503,8 +503,12 @@ impl Questions {
                 return Err(refuse(&format!("a program has nothing to pass for `{text}`. It has `args: List<Text>`, and it can lend `input: &mut Input<File<StandardInput>>`, `disk: &mut StandardDisk`, `disk: &mut SplitDisk`, `out: &mut Output`, `errors: &mut Errors` and `memory: &mut Growing`")))
             };
             if lent.contains(&k) { return Err(refuse(&format!("it takes `&mut {}` twice, and a program has one", k.names().0))) }
-            // Rooms for more than one page: issues/executables-without-a-linker.md.
-            if k.has_page() && lent.iter().any(|k: &Lent| k.has_page()) { return Err(refuse("it takes an input and a disk. Each needs memory for what comes, and a program has one page so far")) }
+            if k.has_page() && lent.iter().any(|k: &Lent| k.has_page()) {
+                if k != Lent::Input && !lent.contains(&Lent::Input) {
+                    return Err(refuse("it takes two disks. A program can borrow the disk once. Use one `SplitDisk` to open several files"))
+                }
+                return Err(refuse("it takes an input and a disk. Both need the program's one input page"))
+            }
             lent.push(k);
         }
         let result = signature.rsplit_once(')').map_or(&signature[..], |(_, rest)| rest);
@@ -517,7 +521,8 @@ impl Questions {
             Some(ty) => return Err(refuse(&format!("it returns `{ty}`. A program can return its exit status, a `u8`, or a `Result<Unit, Error>` or `Result<u8, Error>`"))),
         };
         let own = lent.len();
-        // A page in front of an output of any kind.
+        // A split disk needs the second page for names, leaving an
+        // unbuffered Output even for a generic writer.
         let paged = !lent.contains(&Lent::SplitDisk) && params.iter().any(|p| !p.1.ends_with("&mut Output") && Lent::of(&p.1, &params) == Some(Lent::Output));
         // A program that needs memory can run out of it, and says so.
         if (fails.is_some() || blocks || paged) && !lent.contains(&Lent::Errors) { lent.push(Lent::Errors) }
