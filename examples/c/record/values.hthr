@@ -1,0 +1,65 @@
+// Recover the caller's word at each address from the typed fields.
+// The pointer case uses the allocation map even for a null callback.
+export import self::contract;
+export import self::framed;
+import examples::c::tactic::region;
+import std::core::option;
+import std::data::bitvec::nat;
+import std::data::list::list;
+import x86::Thread::Pieces;
+
+namespace C::Object::Transfer::Layout({ s: Store::Space }, map: Layout(s)) {
+    theorem read_scalar(
+        { m: Store::Pointers::Heap }, { raw: Bytewise }, { a: Store::Address }, { n: ℕ }, { v: BitVec(8 * n) },
+        live: Store::Region(s, a, n, false),
+        rep: map.RepresentsPointers(m, raw),
+        field: Store::Pointers::Scalar(m, a, n, v),
+    ): raw.word(8 * n, n, map.at(a)) = v {
+        let bytes := Store::Pointers::project(map.encode, m);
+        have read := Store::read_digits(bytes, a, n, v.to_nat(), BitVec::to_nat_lt_pow(v), field.digits(map.encode));
+        have value := map.little(bytes, raw, rep, a, n, v.to_nat(), live, read);
+        cong_fn(λ x => BitVec::of_nat(x, n := 8 * n), value).trans(BitVec::of_nat_to_nat(v))
+    }
+
+    fn Contains(raw: Bytewise, x: Store::Writes::Put) → Sort {
+        match x.value {
+            scalar(n, v) => raw.word(8 * n, n, map.at(x.dst)) = v,
+            pointer(p) => raw.word(64, 8, map.at(x.dst)) = map.encode(p),
+        }
+    }
+
+    fn Values(raw: Bytewise, xs: List<Store::Writes::Put>) → Sort {
+        match xs {
+            [] => Unit,
+            [x, .._] with (later) => map.Contains(raw, x) ∧ later,
+        }
+    }
+
+    theorem value(
+        { m: Store::Pointers::Heap }, { raw: Bytewise },
+        rep: map.RepresentsPointers(m, raw),
+        x: Store::Writes::Put,
+        live: Store::Region(s, x.dst, x.value.width(), true),
+        field: x.Stored(m),
+    ): map.Contains(raw, x) {
+        have grant := Store::Path::permission(live, false, Refl());
+        rw(Store::Writes::Put::Stored) in field;
+        rw(Contains);
+        match x.value generalizing (field, grant) {
+            scalar(n, v) => map.read_scalar(grant, rep, field),
+            pointer(p) => map.read_pointer(m, raw, x.dst, p, grant, rep, field),
+        }
+    }
+
+    theorem values(
+        { m: Store::Pointers::Heap }, { raw: Bytewise }, { xs: List<Store::Writes::Put> },
+        rep: map.RepresentsPointers(m, raw),
+        grant: Store::Writes::Grants(s, xs),
+        stored: Store::Writes::Stored(m, xs),
+    ): map.Values(raw, xs) {
+        match xs generalizing (grant, stored) {
+            [] => Triv,
+            [x, .._] with (ih) => ⟨map.value(rep, x, grant.left, stored.left), ih(grant.right, stored.right)⟩,
+        }
+    }
+}

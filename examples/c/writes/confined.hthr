@@ -1,4 +1,4 @@
-// Recover the permissions and the caller's frame from one footprint.
+// Recover the permissions and the caller's frame from one or more ranges.
 // Granting the object does not imply that it misses the return slot.
 export import self::leaf;
 export import examples::c::transfer::footprint;
@@ -10,8 +10,33 @@ import x86::Thread::Tree;
 import x86::Thread::View::{ View };
 
 namespace C::Object::Effect {
+    fn WithinAreas(areas: List<Range>, v: View, xs: List<Update>) → Sort {
+        Covered(areas, issue(v.mem, xs))
+    }
+
+    fn Avoid(areas: List<Range>, q: Range) → Sort {
+        AllBytes(λ i => q.Has(i) → Empty, areas)
+    }
+
+    fn Preserved(areas: List<Range>, before, after: Bytewise) → Sort {
+        (q: Range) → Avoid(areas, q) → after.Agree(before, q)
+    }
+
+    namespace WithinAreas({ areas: List<Range> }, { v: View }, { xs: List<Update> }, h: WithinAreas(areas, v, xs)) {
+        theorem access(
+            { own: Rights },
+            call: Called(own, v), g: AllBytes(λ i => own.writes(i) = true, areas), stack: Avoid(areas, v.top()),
+        ): Access(own, v, xs) {
+            Access::mk(call, Covered::writes(h, g), Covered::away(h, stack))
+        }
+
+        theorem frame({ t: Target }, { u: View }, end: Returned(t, v, xs, u)): Preserved(areas, v.mem, u.mem) {
+            λ q gap i hit => end.memory(i).trans(keeps(v.mem, q, issue(v.mem, xs), Covered::away(h, gap), i, hit))
+        }
+    }
+
     fn Confined(r: Range, v: View, xs: List<Update>) → Sort {
-        Covered([r], issue(v.mem, xs))
+        WithinAreas([r], v, xs)
     }
 
     fn Unchanged(r: Range, before, after: Bytewise) → Sort {
@@ -27,11 +52,11 @@ namespace C::Object::Effect {
             { own: Rights },
             call: Called(own, v), g: own.Writes(r), stack: r.Apart(v.top()),
         ): Access(own, v, xs) {
-            Access::mk(call, Covered::writes(h, ⟨g, Triv⟩), h.outside(stack))
+            WithinAreas::access(h, call, ⟨g, Triv⟩, ⟨stack, Triv⟩)
         }
 
         theorem frame({ t: Target }, { u: View }, end: Returned(t, v, xs, u)): Unchanged(r, v.mem, u.mem) {
-            λ q gap i hit => end.memory(i).trans(keeps(v.mem, q, issue(v.mem, xs), h.outside(gap), i, hit))
+            λ q gap => WithinAreas::frame(h, end, q, ⟨gap, Triv⟩)
         }
     }
 }

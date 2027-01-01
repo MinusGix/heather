@@ -1,0 +1,49 @@
+// Give a caller the field contract on both heaps, hiding the
+// compiler's store order. Concrete ranges can omit record padding.
+export import self::values;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Call {
+    struct Fulfilled(t: Object::Target, src: Text, a: Args, xs: Changes, s: Store::Space,
+        m: Store::Pointers::Heap, map: Object::Transfer::Layout(s),
+        areas: List<Range>, v, u: View) {
+        source: Established(model(t), src, a, xs, s, m),
+        ret: HasReturned(v, u),
+        extra: Object::Work::extra(t, u) = Object::Work::extra(t, v),
+        memory: map.RepresentsPointers(source.out, u.mem),
+        values: map.Values(u.mem, outputs(xs)),
+        preserved: Object::Effect::Preserved(areas, v.mem, u.mem),
+    }
+
+    theorem Verified::fulfill(
+        { t: Object::Target }, { src, file, name: Text }, h: Verified(t, src, file, name), { a: Args }, { xs: Changes },
+        spec: Contract(model(t), src, a, xs),
+        { s: Store::Space }, { m: Store::Pointers::Heap }, { map: Object::Transfer::Layout(s) }, { own: Rights },
+        { v: View }, { areas: List<Range> },
+        live: Store::Writes::Grants(s, outputs(xs)),
+        known: Store::Writes::Inputs(m, xs),
+        sound: Rights::Sound(own),
+        loaded: h.image().Loaded(own, v),
+        within: Object::Effect::WithinAreas(areas, v, h.machine.body(v)),
+        call: Called(own, v),
+        writable: Object::Effect::AllBytes(λ i => own.writes(i) = true, areas),
+        stack: Object::Effect::Avoid(areas, v.top()),
+        args: Input::Arguments(map, h.interface, a, t, v),
+        rep: map.RepresentsPointers(m, v.mem),
+    ): Eventually(own, Fulfilled(t, src, a, xs, s, m, map, areas, v), v) {
+        have result := spec.establish(live, known);
+        have back := h.returns(sound, loaded, within.access(call, writable, stack), args, rep, result.success);
+        Eventually::weaken(own := own, v := v,
+            P := Completed(t, v, h.machine.body, s, map, result.out),
+            Q := Fulfilled(t, src, a, xs, s, m, map, areas, v), back,
+            λ _ end => Fulfilled::mk(result, end.returned.ret, end.returned.extra, end.memory,
+                map.values(end.memory, live, result.values), within.frame(end.returned)))
+    }
+}
