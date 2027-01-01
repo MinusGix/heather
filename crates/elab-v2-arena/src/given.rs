@@ -49,6 +49,9 @@ struct NativeRegs {
     equations: HashMap<u32, Vec<NativeEq>>,
 }
 
+/// Parts of one item that the native reader can put in a slot.
+enum SlotPart { Word(u64), Channel }
+
 impl Module {
     /// The generic functions that the functions in `f` call, with their types as one writes them.
     /// Only functions in modules of which `program` says so are looked into.
@@ -483,7 +486,7 @@ impl Module {
                 Node::Const(cid, clevels) => {
                     // Never unfold `&mut` / Option B runtime functions or `Pair`-returning calls
                     // through a projection (doing so skips them in the call graph and inlines
-                    // linear resource boundaries like `OpenFdList::new`/`push` and `read_fd_line`).
+                    // linear resource boundaries like `RoomVec::push` and `ReadFile::read_line`).
                     if is_pair
                         || self.lends.contains_key(cid)
                         || self.resource_sigs.contains_key(cid)
@@ -779,6 +782,11 @@ impl Module {
                 let Node::Const(cid, levels) = &**head else { return false };
                 let name = self.global_name(*cid);
                 let short = name.rsplit("::").next().unwrap_or(&name);
+                if self.is_library(*cid, "std::world::channel", "FilePool")
+                    || self.is_library(*cid, "std::world::channel", "FileChannel")
+                {
+                    return true;
+                }
                 match short {
                     "Bool" | "Unit" | "Thing" | "Linux" | "Space" => return true,
                     "Lanes" => return false,
@@ -788,16 +796,16 @@ impl Module {
                     "List" => {
                         return args.first().is_some_and(|elem| {
                             let elem = self.unfold_type(elem, 8);
-                            if self.is_machine_word(&elem) {
+                            if self.machine_width(&elem).is_some() {
                                 return true;
                             }
                             let (eh, eargs) = elem.spine();
                             matches!(&**eh, Node::Const(eid, _) if self.global_name(*eid).rsplit("::").next() == Some("Option"))
-                                && eargs.first().is_some_and(|inner| self.is_word_or_word_struct(inner, depth))
+                                && eargs.first().is_some_and(|inner| self.is_slot_item(inner, depth))
                         });
                     }
                     "Slots" => {
-                        return args.first().is_some_and(|elem| self.is_word_or_word_struct(elem, depth));
+                        return args.first().is_some_and(|elem| self.is_slot_item(elem, depth));
                     }
                     _ => {}
                 }
@@ -836,16 +844,30 @@ impl Module {
         }
     }
 
-    fn is_machine_word(&self, ty: &Expr) -> bool {
-        let (eh, eargs) = ty.spine();
-        matches!(&**eh, Node::Const(eid, _) if self.global_name(*eid).rsplit("::").next() == Some("BitVec"))
-            && eargs.first().is_some_and(|w| matches!(nat_value(&self.unfold_type(w, 4)), Some(8 | 16 | 32 | 64)))
+    fn machine_width(&self, ty: &Expr) -> Option<u64> {
+        let (head, args) = ty.spine();
+        let Node::Const(id, _) = &**head else { return None };
+        if self.global_name(*id).rsplit("::").next() != Some("BitVec") { return None }
+        nat_value(&self.unfold_type(args.first()?, 4)).filter(|w| matches!(w, 8 | 16 | 32 | 64))
     }
 
-    fn is_word_or_word_struct(&self, ty: &Expr, depth: usize) -> bool {
+    /// Match the layouts of `word_struct` and `ch_struct` in the reader. A
+    /// channel moves with its descriptor but takes no space in the block.
+    fn is_slot_item(&self, ty: &Expr, depth: usize) -> bool {
+        let mut parts = vec![];
+        self.slot_parts(ty, depth, &mut parts)
+            && matches!(parts.as_slice(), [SlotPart::Word(_)] | [SlotPart::Word(64), SlotPart::Channel])
+    }
+
+    fn slot_parts(&self, ty: &Expr, depth: usize, parts: &mut Vec<SlotPart>) -> bool {
         let ty = self.unfold_type(ty, 8);
-        if self.is_machine_word(&ty) {
-            return true;
+        if let Some(w) = self.machine_width(&ty) {
+            parts.push(SlotPart::Word(w));
+            return parts.len() <= 2;
+        }
+        if matches!(&*ty, Node::Const(id, _) if self.is_library(*id, "std::world::channel", "FileChannel")) {
+            parts.push(SlotPart::Channel);
+            return parts.len() <= 2;
         }
         if depth == 0 {
             return false;
@@ -867,21 +889,17 @@ impl Module {
             let Ok(next) = fuel.sub(b, arg) else { return false };
             cty = next;
         }
-        let mut runtime_fields = 0usize;
+        let before = parts.len();
         while let Node::Pi(field_ty, rest) = &*cty.clone() {
             if !self.is_prop_type(field_ty) {
                 let unfolded = self.unfold_type(field_ty, 8);
-                if matches!(&*unfolded, Node::Unit(_)) {
-                    // erased unit field
-                } else if self.is_word_or_word_struct(&unfolded, depth - 1) {
-                    runtime_fields += 1;
-                } else {
+                if !matches!(&*unfolded, Node::Unit(_)) && !self.slot_parts(&unfolded, depth - 1, parts) {
                     return false;
                 }
             }
             cty = rest.clone();
         }
-        runtime_fields == 1
+        parts.len() > before
     }
 
     fn type_modules(&self, args: &[Expr], kinds: &[bool], own_module: &str) -> Vec<String> {

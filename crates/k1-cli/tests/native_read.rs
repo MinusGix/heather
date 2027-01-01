@@ -459,6 +459,24 @@ fn a_block_is_used_up_by_a_change() {
     }
 }
 
+#[test]
+fn a_block_of_file_handles_cannot_be_returned_twice() {
+    let source = r#"import std::memory::vec::room;
+import std::world::channel;
+import native::slots;
+import native::channels;
+
+struct Handle {
+    fd: u64,
+    ch: FileChannel,
+}
+
+fn twice(v: RoomVec<Handle>) → RoomVec<Handle> × RoomVec<Handle> { (v, v) }
+fn twice::native → NativeOn(twice) { by read }"#;
+    let (ok, text) = check("file-block", &[source.to_owned()]).pop().unwrap();
+    assert!(!ok && text.contains("this block was changed or handed on before") && points_at(source, &text, "(v, v)"), "{text}");
+}
+
 /// Whether the first message is about the part of the source that starts so.
 fn points_at(source: &str, text: &str, place: &str) -> bool {
     let mut at = text.split(':').skip(1).map_while(|n| n.parse::<usize>().ok());

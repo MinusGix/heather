@@ -134,7 +134,7 @@ pub(crate) fn check_fn(
     checker.init_and_check(body, param_tys, ret_ty)
 }
 
-/// Check whether `fn_name` (relative to the current module, e.g. `"StandardDisk::open_fd"`)
+/// Check whether `fn_name` (relative to the current module, e.g. `"SplitDisk::open_read"`)
 /// is declared `register resource_primitive ...` anywhere in `ast` (including later in the
 /// same file) or already registered on `module`.
 fn is_declared_primitive(ast: &s::Ast<'_>, module: &Module, fn_name: &str) -> bool {
@@ -282,7 +282,7 @@ impl Ob {
 enum VarState {
     Plain,
     /// `&mut` borrowed parameter (either a plain owner like `&mut StandardDisk` or
-    /// a borrowed linear handle like `&mut OpenFd`).
+    /// a borrowed linear handle like `&mut ReadFile`).
     Borrowed { steady: bool },
     /// Live linear obligation that must be consumed, merged, unpinned, or returned.
     Live(Ob),
@@ -975,7 +975,7 @@ impl<'a, 'b> Checker<'a, 'b> {
 
     /// Surface return shape of a call expression, unwrapping `&mut` lending tuples (`Lends`)
     /// so calls like `files.push(&mut disk, f)` (returning `Unit`) classify as `Plain` and
-    /// `files.pop(&mut disk)` classifies as `Option<OpenFd>` instead of `Pair<Option<OpenFd>, ...>`.
+    /// `files.pop()` classifies as `Option<ReadFile>` instead of `Pair<Option<ReadFile>, ...>`.
     fn call_ret_shape(&mut self, call_expr: Index, lends: Option<&Lends>) -> TypeShape {
         let Some(ty) = self.expr_ty_map.get(&call_expr).copied() else {
             return TypeShape::Plain;
@@ -2104,7 +2104,7 @@ impl<'a, 'b> Checker<'a, 'b> {
                     // Plain by-value consume: if it's a linear value with `deps` or `pins`,
                     // only functions taking it with `merge` / `unpin` / `forward` (or returning it)
                     // can accept obligations!
-                    // Wait: what if `f: OpenFd` is passed to a plain helper `fn take(f: OpenFd)`
+                    // Wait: what if `f: ReadFile` is passed to a plain helper `fn take(f: ReadFile)`
                     // without `merge`? That's only valid if `f` has NO split deps / pins!
                     if let ExprVal::Live(ob) = val && !ob.is_empty_container() {
                         if !ob.pins.is_empty() {
@@ -2545,7 +2545,7 @@ impl<'a, 'b> Checker<'a, 'b> {
                     }
                 }
 
-                // Destructuring a leaf linear struct (`OpenFd { fd }`) is ONLY allowed when it
+                // Destructuring a leaf linear struct (`ReadFile { fd, ch }`) is ONLY allowed when it
                 // carries NO split deps or pins (otherwise it must be merged/unpinned or done inside
                 // a `register resource_primitive`).
                 if let TypeShape::Linear { is_leaf_linear: true, label, .. } = shape {
