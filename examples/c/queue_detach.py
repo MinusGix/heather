@@ -114,11 +114,11 @@ def inputs(queues, clients, locks):
     return dict(queues=stamp, clients=owners, locks=wrappers), builds, pairs
 
 
-def prepare(dest, sources):
+def prepare(dest, sources, main="detach"):
     dest.mkdir()
     records = {}
     for key, src in sources.items():
-        if key != "detach":
+        if key != main:
             path = dest / (key + ".hthr")
             path.write_text(src)
             heather("fmt", "--write", "--quiet", path, seconds=600)
