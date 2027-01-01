@@ -1,0 +1,232 @@
+// A certificate for a name that was absent. A repeat contributes
+// nothing, so the certificate describes the final visit list, not
+// just the names returned by each individual recursive call.
+import self::module_inherited;
+
+namespace Module {
+    fn Covered(g: Graph, key: JSString, seen: List<ℕ>, id: ℕ) → Sort {
+        id ∈ seen ∨ ∃ xs: List<JSString>, g(id) = Some(SyntheticModule(xs)) ∧ key ∉ xs
+    }
+
+    fn Unoffered(g: Graph, key: JSString, seen: List<ℕ>, rows: List<Loaded>, r: Request) → Sort {
+        ∃ id: ℕ, get_imported_module(rows, r) = Some(id) ∧ Covered(g, key, seen, id)
+    }
+
+    fn Quiet(g: Graph, key: JSString, seen: List<ℕ>, id: ℕ) → Sort {
+        ∃ s: Source, g(id) = Some(TextModule(s))
+            ∧ key ∉ explicit_names(s.exports)
+            ∧ ∀ r ∈ s.exports.stars, Unoffered(g, key, seen, s.loaded, r)
+    }
+
+    fn Added(g: Graph, key: JSString, before, after: List<ℕ>) → Sort {
+        ∀ id ∈ after, id ∈ before ∨ Quiet(g, key, after, id)
+    }
+
+    theorem covered_more(
+        g: Graph, key: JSString, seen, after: List<ℕ>,
+        more: Included(seen, after),
+        id: ℕ,
+        prior: Covered(g, key, seen, id),
+    ): Covered(g, key, after, id) {
+        match prior {
+            Inl(hit) => Inl(more(id, hit)),
+            Inr(synthetic) => Inr(synthetic),
+        }
+    }
+
+    theorem unoffered_more(
+        g: Graph, key: JSString, seen, after: List<ℕ>,
+        more: Included(seen, after),
+        rows: List<Loaded>, r: Request,
+        prior: Unoffered(g, key, seen, rows, r),
+    ): Unoffered(g, key, after, rows, r) {
+        have ⟨id, linked, old⟩ := prior;
+        ⟨id, linked, covered_more(g, key, seen, after, more, id, old)⟩
+    }
+
+    theorem quiet_more(
+        g: Graph, key: JSString, seen, after: List<ℕ>,
+        more: Included(seen, after),
+        id: ℕ,
+        prior: Quiet(g, key, seen, id),
+    ): Quiet(g, key, after, id) {
+        have ⟨s, found, absent, stars⟩ := prior;
+        ⟨s, found, absent, λ r m => unoffered_more(g, key, seen, after, more, s.loaded, r, stars(r, m))⟩
+    }
+
+    theorem added_trans(
+        g: Graph, key: JSString, before, middle, after: List<ℕ>,
+        more: Included(middle, after),
+        first: Added(g, key, before, middle),
+        later: Added(g, key, middle, after),
+    ): Added(g, key, before, after) {
+        λ id m => match later(id, m) {
+            Inl(hit) => match first(id, hit) {
+                Inl(old) => Inl(old),
+                Inr(prior) => Inr(quiet_more(g, key, middle, after, more, id, prior)),
+            },
+            Inr(done) => Inr(done),
+        }
+    }
+
+    fn Recorded(g: Graph, key: JSString, id: ℕ, before: List<ℕ>, result: NameSearch) → Sort {
+        match result {
+            Enumerated(xs, after) => Included(before, after) ∧ (key ∉ xs
+                → Added(g, key, before, after) ∧ Covered(g, key, after, id)),
+            _ => Unit,
+        }
+    }
+
+    fn Collected(
+        g: Graph,
+        key: JSString,
+        rows: List<Loaded>,
+        stars: List<Request>,
+        before: List<ℕ>,
+        out: List<JSString>,
+        result: NameSearch,
+    ) → Sort {
+        match result {
+            Enumerated(xs, after) => Included(before, after) ∧ (key ∉ xs → key ∉ out
+                ∧ Added(g, key, before, after)
+                ∧ ∀ r ∈ stars, Unoffered(g, key, after, rows, r)),
+            _ => Unit,
+        }
+    }
+
+    theorem collected_next(
+        g: Graph, key: JSString,
+        different: key ≠ default_name,
+        rows: List<Loaded>, r: Request, rest: List<Request>, id: ℕ,
+        edge: get_imported_module(rows, r) = Some(id),
+        seen, middle: List<ℕ>, out, xs: List<JSString>,
+        part: Recorded(g, key, id, seen, Enumerated(xs, middle)),
+        result: NameSearch,
+    ):
+        Collected(g, key, rows, rest, middle, inherit_names(xs, out), result)
+            → Collected(g, key, rows, [r, ..rest], seen, out, result)
+    {
+        match result {
+            Enumerated(_, after) => λ tail => ⟨λ i m => tail.left(i, part.left(i, m)), λ miss => {
+                have ⟨before, last, links⟩ := tail.right(miss);
+                have ⟨first, child⟩ := part.right(λ m => before(inherited(xs, key, out).mpr(Inr(⟨m, different⟩))));
+                ⟨λ m => before(inherited(xs, key, out).mpr(Inl(m))),
+                    added_trans(g, key, seen, middle, after, tail.left, first, last),
+                    λ request hit => match hit {
+                        Inl(eq) => { rw(eq); ⟨id, edge, covered_more(g, key, middle, after, tail.left, id, child)⟩ },
+                        Inr(m) => links(request, m),
+                    }⟩
+            }⟩,
+            _ => λ _ => Triv,
+        }
+    }
+
+    fn Records(g: Graph, key: JSString, f: Enumerator) → Sort {
+        ∀ id: ℕ, ∀ seen: List<ℕ>, Recorded(g, key, id, seen, f(id, seen))
+    }
+
+    theorem record_stars(
+        g: Graph, key: JSString,
+        different: key ≠ default_name,
+        f: Enumerator,
+        calls: Records(g, key, f),
+        rows: List<Loaded>, stars: List<Request>,
+    ):
+        ∀ seen: List<ℕ>, ∀ out: List<JSString>,
+        Collected(g, key, rows, stars, seen, out, collect_stars(f, rows, stars, seen, out))
+    {
+        match stars {
+            [] => λ _ _ => ⟨λ _ m => m, λ miss => ⟨miss, λ _ m => Inl(m), λ _ bad => false_elim(bad)⟩⟩,
+            [r, ..rest] with (ih) => λ seen out => {
+                rw(collect_stars);
+                match edge: get_imported_module(rows, r) {
+                    None => Triv,
+                    Some(id) => {
+                        have part := calls(id, seen);
+                        match f(id, seen) generalizing (part) {
+                            MissingModule => Triv,
+                            NamesLimit => Triv,
+                            Enumerated(xs, middle) => collected_next(g, key, different, rows, r, rest, id, edge,
+                                seen, middle, out, xs, part,
+                                collect_stars(f, rows, rest, middle, inherit_names(xs, out)),
+                                ih(middle, inherit_names(xs, out))),
+                        }
+                    },
+                }
+            },
+        }
+    }
+
+    theorem recorded_fresh(
+        g: Graph, key: JSString, id: ℕ, s: Source,
+        found: g(id) = Some(TextModule(s)),
+        seen: List<ℕ>, result: NameSearch,
+    ):
+        Collected(g, key, s.loaded, s.exports.stars, seen ++ [id], explicit_names(s.exports), result)
+            → Recorded(g, key, id, seen, result)
+    {
+        match result {
+            Enumerated(_, after) => λ h => ⟨λ i m => h.left(i, Mem::left(m)), λ miss => {
+                have ⟨absent, added, links⟩ := h.right(miss);
+                have root: Quiet(g, key, after, id) := ⟨s, found, absent, links⟩;
+                ⟨
+                    λ i hit => match added(i, hit) {
+                        Inl(old) => match Mem::append.mp(old) {
+                            Inl(earlier) => Inl(earlier),
+                            Inr(Inl(eq)) => Inr({ rw(eq); root }),
+                            Inr(Inr(bad)) => false_elim(bad),
+                        },
+                        Inr(ok) => Inr(ok),
+                    },
+                    Inl(h.left(id, Mem::right(Inl(Refl())))),
+                ⟩
+            }⟩,
+            _ => λ _ => Triv,
+        }
+    }
+
+    theorem record_text(
+        g: Graph, key: JSString,
+        different: key ≠ default_name,
+        f: Enumerator,
+        calls: Records(g, key, f),
+        id: ℕ, s: Source,
+        found: g(id) = Some(TextModule(s)),
+        seen: List<ℕ>,
+    ): Recorded(g, key, id, seen, text_names(f, s, id, seen)) {
+        rw(text_names);
+        match hit: seen.any(λ x => x == id) {
+            true => ⟨λ _ m => m, λ _ => ⟨λ _ m => Inl(m), Inl(visited_test(id, seen).mp(hit))⟩⟩,
+            false => recorded_fresh(g, key, id, s, found, seen, _,
+                record_stars(g, key, different, f, calls, s.loaded, s.exports.stars, seen ++ [id], explicit_names(s.exports))),
+        }
+    }
+
+    theorem record_dispatch(
+        g: Graph, key: JSString,
+        different: key ≠ default_name,
+        f: Enumerator,
+        calls: Records(g, key, f),
+    ): Records(g, key, name_dispatch(g, f)) {
+        λ id seen => {
+            rw(name_dispatch);
+            match found: g(id) {
+                None => Triv,
+                Some(TextModule(s)) => record_text(g, key, different, f, calls, id, s, found, seen),
+                Some(SyntheticModule(xs)) => ⟨λ _ m => m,
+                    λ miss => ⟨λ _ m => Inl(m), Inr(⟨xs, found, miss⟩)⟩⟩,
+            }
+        }
+    }
+
+    theorem recorded_depth(
+        g: Graph, key: JSString,
+        different: key ≠ default_name,
+        depth: ℕ,
+    ): Records(g, key, get_exported_names(g, depth)) {
+        match depth {
+            Zero => record_dispatch(g, key, different, λ _ _ => NamesLimit, λ _ _ => Triv),
+            Succ(n) with (ih) => record_dispatch(g, key, different, get_exported_names(g, n), ih),
+        }
+    }
+}

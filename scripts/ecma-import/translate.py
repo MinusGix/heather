@@ -98,6 +98,7 @@ import module_model
 import module_schema
 import request_model
 import resolve_model
+import module_names_model
 import parse_module_model
 import block_model
 import arguments_model
@@ -117,7 +118,7 @@ import closure_model
 import closure_schema
 import promotion_model
 from source import ARGUMENT_METHODS, ARGUMENT_OBJECTS, BUILTINS, CLOSURES, PROMOTION, PROMOTE, IS_CTOR
-from source import MODULE_PARSE, MODULE_RESOLUTION, MODULE_REQUESTS, MODULE_BINDINGS, MODULE_HEADERS, DECLARATIVE, DECLARATIVE_HEADERS, BLOCK_CODE, BLOCK_INIT
+from source import MODULE_NAMES, MODULE_PARSE, MODULE_RESOLUTION, MODULE_REQUESTS, MODULE_BINDINGS, MODULE_HEADERS, DECLARATIVE, DECLARATIVE_HEADERS, BLOCK_CODE, BLOCK_INIT
 from conversions import conversion
 from extensibility import extensibility
 from instances import instance_operation
@@ -625,7 +626,9 @@ def emit(algorithm):
             return module_model.emit(algorithm), None
         if algorithm.clause == module_schema.PARSE:
             return parse_module_model.emit(algorithm), None
-        if algorithm.clause in module_schema.METHODS:
+        if algorithm.clause in module_schema.ENUMERATORS:
+            return module_names_model.emit(algorithm), None
+        if algorithm.clause in module_schema.RESOLVERS:
             return resolve_model.emit(algorithm), None
         if algorithm.clause in module_schema.REQUESTS:
             return request_model.emit(algorithm), None
@@ -802,7 +805,9 @@ def destination(algorithm):
         return MODULE_REQUESTS
     if algorithm.clause == module_schema.PARSE:
         return MODULE_PARSE
-    if algorithm.clause in module_schema.METHODS:
+    if algorithm.clause in module_schema.ENUMERATORS:
+        return MODULE_NAMES
+    if algorithm.clause in module_schema.RESOLVERS:
         return MODULE_RESOLUTION
     if algorithm.clause in ACCESS_HEADERS:
         return BINDING_ACCESS
@@ -819,6 +824,7 @@ def generate(algorithms, corrections=CORRECTIONS):
              ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"),
               (DECLARATIVE, "declarative_inputs"), (MODULE_BINDINGS, "module_record_inputs"),
               (MODULE_REQUESTS, "values"), (MODULE_RESOLUTION, "module_graph"), (MODULE_PARSE, "module_syntax"),
+              (MODULE_NAMES, "module_name_inputs"),
               (BLOCK_CODE, "block_inputs"),
               (BINDINGS, "algorithms"), (BINDING_ACCESS, "binding_access_inputs"),
               (CONVERSIONS, "coercion"), (NUMBER_OPERATIONS, "number_data"),

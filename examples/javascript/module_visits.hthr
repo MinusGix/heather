@@ -1,0 +1,119 @@
+// Both module traversals keep a growing visited list across siblings.
+// The bound needs only a list of possible visits and a proof about
+// one step. The list can include duplicates and unreachable items.
+import std::core::fintype_card;
+import std::data::list::mem;
+
+namespace Module::Visits {
+    fn Tracks<A>(world, seen, pending: List<A>) → Sort {
+        ∀ q ∈ world, q ∈ seen ∨ q ∈ pending
+    }
+
+    theorem initially<A>(world, seen: List<A>): Tracks(world, seen, world) {
+        λ _ hit => Inr(hit)
+    }
+
+    theorem advance_path<A>(seen: List<A>, q: A): Included(seen, seen ++ [q]) {
+        λ _ m => Mem::left(m)
+    }
+
+    theorem still_tracked<A>(
+        world, seen, pending, later: List<A>,
+        current: Tracks(world, seen, pending),
+        more: Included(seen, later),
+    ): Tracks(world, later, pending) {
+        λ x m => match current(x, m) {
+            Inl(old) => Inl(more(x, old)),
+            Inr(remaining) => Inr(remaining),
+        }
+    }
+
+    theorem remembered<A>(
+        world, seen, pending: List<A>, q: A,
+        current: Tracks(world, seen, pending),
+        pick: Removal<A>(q, pending),
+    ): Tracks(world, seen ++ [q], pick.rest) {
+        λ x m => match current(x, m) {
+            Inl(old) => Inl(Mem::left(old)),
+            Inr(todo) => {
+                rw(pick.before) in todo;
+                match Mem::append.mp(todo) {
+                    Inl(first) => Inr({ rw(pick.after); Mem::left(first) }),
+                    Inr(Inl(hit)) => Inl(Mem::right(Inl(hit))),
+                    Inr(Inr(later)) => Inr({ rw(pick.after); Mem::right(later) }),
+                }
+            },
+        }
+    }
+
+    theorem pending_member<A>(
+        world, seen, pending: List<A>, q: A,
+        inside: q ∈ world,
+        current: Tracks(world, seen, pending),
+        fresh: ¬(q ∈ seen),
+    ): q ∈ pending {
+        match current(q, inside) {
+            Inl(h) => false_elim(fresh(h)),
+            Inr(h) => h,
+        }
+    }
+
+    fn Children<A>(ids: List<A>, goal: ℕ → ℕ → A → List<A> → Sort, d, larger: ℕ, before: List<A>) → Sort {
+        match (d, larger) {
+            (Succ(k), Succ(n)) => ∀ x ∈ ids, ∀ path: List<A>, Included(before, path) → goal(k, n, x, path),
+            _ => Empty,
+        }
+    }
+
+    fn Step<A>(ids: List<A>, goal: ℕ → ℕ → A → List<A> → Sort) → Sort {
+        ∀ d, larger: ℕ, d <= larger → ∀ x ∈ ids, ∀ seen: List<A>,
+            (x ∉ seen → Children(ids, goal, d, larger, seen ++ [x])) → goal(d, larger, x, seen)
+    }
+
+    fn Enough<A>(ids: List<A>, goal: ℕ → ℕ → A → List<A> → Sort, d: ℕ) → Sort {
+        ∀ larger: ℕ, d <= larger → ∀ x ∈ ids, ∀ seen, pending: List<A>,
+            Tracks(ids, seen, pending) → pending.len() <= d → goal(d, larger, x, seen)
+    }
+
+    theorem enough<A>(
+        ids: List<A>, goal: ℕ → ℕ → A → List<A> → Sort,
+        step: Step(ids, goal),
+        d: ℕ,
+    ): Enough(ids, goal, d) {
+        match d {
+            Zero => λ n extra x hit seen pending tracked size => {
+                apply step(0, n, extra, x, hit, seen);
+                λ fresh => {
+                    have pick := remove_member(x, pending, pending_member(ids, seen, pending, x, hit, tracked, fresh));
+                    have eq := pick.size;
+                    false_elim(by omega)
+                }
+            },
+            Succ(k) with (ih) => λ n extra x hit seen pending tracked size => {
+                apply step(Succ(k), n, extra, x, hit, seen);
+                λ fresh => {
+                    have pick := remove_member(x, pending, pending_member(ids, seen, pending, x, hit, tracked, fresh));
+                    have eq := pick.size;
+                    have short: pick.rest.len() <= k := by omega;
+                    have rest := remembered(ids, seen, pending, x, tracked, pick);
+                    match n generalizing (extra) {
+                        Zero => false_elim(by omega),
+                        Succ(m) => λ y member path extends => ih(m, by omega, y, member, path, pick.rest,
+                            still_tracked(ids, seen ++ [x], pick.rest, path, rest, extends), short),
+                    }
+                }
+            },
+        }
+    }
+
+    theorem finite_visits<A>(
+        ids: List<A>, goal: ℕ → ℕ → A → List<A> → Sort,
+        step: Step(ids, goal),
+        x: A,
+        hit: x ∈ ids,
+        seen: List<A>, d: ℕ,
+        extra: ids.len() <= d,
+    ): goal(ids.len(), d, x, seen) {
+        enough(ids, goal, step, ids.len(), d, extra, x, hit, seen, ids, initially(ids, seen), by omega)
+    }
+}

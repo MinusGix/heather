@@ -68,7 +68,7 @@ import block_model
 import block_tree
 import binding_access_tree
 import declarative_tree
-from source import MODULE_PARSE, MODULE_RESOLUTION, MODULE_REQUESTS, MODULE_BINDINGS, MODULE_HEADERS, MODULE_METHODS, MODULE_VALUE, CREATE_IMPORT
+from source import MODULE_NAMES, MODULE_PARSE, MODULE_RESOLUTION, MODULE_REQUESTS, MODULE_BINDINGS, MODULE_HEADERS, MODULE_METHODS, MODULE_VALUE, CREATE_IMPORT
 from source import BINDING_ACCESS, BLOCK_CODE, BLOCK_INIT, DECLARATIVE, DECLARATIVE_HEADERS, DECLARATIVE_METHODS, NEW_DECLARATIVE
 import visit_model
 import unicode_probes
@@ -108,6 +108,8 @@ import module_tree
 import module_schema
 import request_model
 import request_tree
+import module_names_model
+import module_names_tree
 import resolve_model
 import parse_module_model
 import parse_module_tree
@@ -605,7 +607,7 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BINDING_ACCESS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, STATEMENTS, STATEMENT_BLOCKS, DECLARATION_STEPS, GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, MODULE_BINDINGS, MODULE_REQUESTS, MODULE_RESOLUTION, MODULE_PARSE, COLLECTIONS, VISITS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BINDING_ACCESS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, STATEMENTS, STATEMENT_BLOCKS, DECLARATION_STEPS, GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, MODULE_BINDINGS, MODULE_REQUESTS, MODULE_RESOLUTION, MODULE_PARSE, MODULE_NAMES, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
@@ -626,7 +628,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 713)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 715)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -696,8 +698,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (727, 3202))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (714, 3143, 149))
+        self.assertEqual((full["blocks"], full["steps"]), (729, 3228))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (716, 3169, 156))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -3509,8 +3511,120 @@ class SourceMap(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.witness(body, [])
 
+    def test_get_exported_names_interfaces(self):
+        text, leaf = (r for r in self.rules if r.clause in module_schema.ENUMERATORS)
+        self.assertEqual([len(text.steps), len(leaf.steps)], [24, 2])
+        verify({MODULE_NAMES: self.generated[MODULE_NAMES]})
+        method = self.interfaces["GetExportedNames"]
+        self.assertEqual((method.receiver, method.inputs, method.required), ("Module", ("List<SourceTextModule>",), 0))
+        uses = source_map.uses(self.index, "GetExportedNames")
+        for r in (text, leaf):
+            self.assertEqual(destination(r), MODULE_NAMES)
+            item = self.interfaces[r.name]
+            self.assertEqual(item.receiver, module_schema.RECORDS[r.clause])
+            self.assertEqual((item.inputs, item.required, item.result), (method.inputs, 0, "List<String>"))
+            self.assertIn(r.name, uses)
+            self.assertIn(r.clause, explain(r.name, self.rules, CORRECTIONS, self.generated))
+        checked = check_rule(text, self.interfaces)
+        _, [(lookup, info)] = checked[(8, 2)]
+        self.assertEqual(lookup.name, "GetImportedModule")
+        self.assertEqual([a["inferred"] for a in info["arguments"]], ["SourceTextModule", "ModuleRequest"])
+        _, [(nested, info)] = checked[(8, 3)]
+        self.assertEqual((nested.base, nested.name, nested.args),
+                         ("_requestedModule_", "GetExportedNames", ("_exportStarSet_",)))
+        self.assertEqual(info["receiver"]["inferred"], "Module")
+        self.assertEqual(info["arguments"][0]["inferred"], "List<SourceTextModule>")
+        self.assertIn("step 8.3", uses)
+        wrong = json.loads(self.declarations)
+        header = wrong["interfaces"]["GetExportedNames"]
+        header["header"] = header["header"].replace("optional ", "")
+        with self.assertRaisesRegex(ValueError, "incompatible module method"):
+            contracts.catalog(json.dumps(wrong), self.rules)
+
+    def test_get_exported_names_reader(self):
+        text, leaf = (r for r in self.rules if r.clause in module_schema.ENUMERATORS)
+        for rule in (text, leaf):
+            for i in range(len(rule.steps)):
+                with self.subTest(rule=rule.name, removed=i + 1), self.assertRaises(ValueError):
+                    emit(replace(rule, steps=rule.steps[:i] + rule.steps[i + 1:]))
+        for n, old, new in (
+            (1, "~new~", "~unlinked~"), (2, "not present", "present"), (3, "_module_", "_n_"),
+            (5, "a new empty List", "_exportStarSet_"), (6, "_module_", "_e_"),
+            (7, "_exportedNames_", "_module_"), (8, "Local", "Indirect"), (10, "not", "also"),
+            (11, "ExportName", "LocalName"), (12, "Indirect", "Local"), (15, "_e_", "_module_"),
+            (16, "Star", "Indirect"), (17, "ModuleRequest", "ImportName"), (18, "_module_,", "_e_,"),
+            (19, "_requestedModule_", "_module_"), (19, "_exportStarSet_", "_exportedNames_"),
+            (20, "_starNames_", "_exportedNames_"), (21, "is not", "is"), (22, "does not contain", "contains"),
+            (23, "_n_", "_e_"), (23, "_exportedNames_", "_starNames_"), (24, "_exportedNames_", "_starNames_"),
+        ):
+            lines = list(text.steps)
+            self.assertIn(old, lines[n - 1])
+            lines[n - 1] = lines[n - 1].replace(old, new)
+            changed = replace(text, steps=tuple(lines))
+            with self.subTest(step=n, changed=new):
+                with self.assertRaises(ValueError):
+                    emit(changed)
+                with self.assertRaises(ValueError):
+                    check_rule(changed, self.interfaces)
+        lines = text.steps
+        other = replace(text, steps=lines[:7] + lines[11:15] + lines[7:11] + lines[15:])
+        block = module_names_model.emit(other)
+        self.assertLess(block.index("entries.indirect"), block.index("entries.locals"))
+        edited = replace(text, steps=tuple(s.replace('"default"', '"reserved"') for s in lines))
+        self.assertIn('ascii("reserved")', module_names_model.emit(edited))
+
+    def test_get_exported_names_editions(self):
+        headers = module_schema.ENUMERATORS
+        table = source_map.source_table(SNAPSHOT, module_schema.EXPORTS)
+        sections = "\n".join([*clauses(SNAPSHOT, headers).values(), table])
+        changed = sections.replace("_e_", "_entry_").replace("_requestedModule_", "_target_")
+        changed = changed.replace("_exportedNames_", "_names_").replace("_n_", "_key_")
+        parsed = read_algorithms(changed, headers=headers, productions={})
+        released = [r for r in self.rules if r.clause in headers]
+        self.assertEqual(generate(parsed, ())[MODULE_NAMES], generate(released, ())[MODULE_NAMES])
+        for rule in parsed:
+            check_rule(rule, self.interfaces)
+        wrong = sections.replace("a Source Text Module Record _module_", "a Synthetic Module Record _module_", 1)
+        with self.assertRaises(ValueError):
+            read_algorithms(wrong, headers=headers, productions={})
+        leaf = released[1]
+        old = replace(leaf, steps=leaf.steps[1:], parameters=(), module_edition="earlier", header=module_schema.OLD_NAMES)
+        self.assertEqual(module_names_model.emit(old), module_names_model.emit(leaf))
+        with self.assertRaises(ValueError):
+            module_names_model.emit(replace(old, steps=leaf.steps))
+
+    def test_get_exported_names_trees(self):
+        text, leaf = (r for r in self.rules if r.clause in module_schema.ENUMERATORS)
+        tree = module_names_tree
+        body = tree.text()
+        raw = json.dumps(body)
+        sites = []
+        checked = scan(body, sites=sites)
+        compare_calls(text, sites)
+        audit(text, checked, {"GetImportedModule": 2})
+        self.assertEqual(checked.prose, tree.PROSE)
+        evidence = tree.witness(text, body, checked.prose)
+        for theorem in ("named_before_stars", "name_visit", "from_star", "visit_star_names", "star_exports"):
+            self.assertIn("theorem " + theorem, evidence)
+        for old, new in (
+            ("Present", "Empty"), ("LocalExportEntries", "IndirectExportEntries"),
+            ("AppendStep", "PrependStep"), ("StarExportEntries", "LocalExportEntries"),
+            ("GetExportedNames", "ResolveExport"), ("GetImportedModule", "LoadRequestedModules"),
+            ("ExportName", "LocalName"), ("exportStarSet", "resolveSet"), ("default", "exported"),
+            ("ContainsCondition", "IsCondition"), ("starNames", "exportedNames"),
+        ):
+            self.assertIn(old, raw)
+            with self.subTest(changed=new), self.assertRaises(ValueError):
+                tree.witness(text, json.loads(raw.replace(old, new, 1)), checked.prose)
+        with self.assertRaises(ValueError):
+            tree.witness(text, body, checked.prose[:-1])
+        other = tree.synthetic()
+        self.assertIn("theorem synthetic_names_unchanged", tree.witness(leaf, other, []))
+        with self.assertRaises(ValueError):
+            tree.witness(leaf, json.loads(json.dumps(other).replace("ExportNames", "Exports")), [])
+
     def test_resolve_export_interfaces(self):
-        rules = [r for r in self.rules if r.clause in module_schema.METHODS]
+        rules = [r for r in self.rules if r.clause in module_schema.RESOLVERS]
         text, synthetic = rules
         self.assertEqual([len(r.steps) for r in rules], [40, 3])
         self.assertEqual([r.name for r in rules], ["SourceTextModuleRecord.ResolveExport","SyntheticModuleRecord.ResolveExport"])
@@ -3590,7 +3704,7 @@ class SourceMap(unittest.TestCase):
                 emit(changed)
 
     def test_resolve_export_editions(self):
-        headers = module_schema.METHODS
+        headers = module_schema.RESOLVERS
         table = source_map.source_table(SNAPSHOT, module_schema.EXPORTS)
         sections = "\n".join([*clauses(SNAPSHOT, headers).values(), table])
         draft = sections.replace("~all~", "~namespace~").replace("_r_", "_pair_").replace("_e_", "_entry_")
@@ -8137,7 +8251,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 713, "steps": 3143, "tests": 910, "assertions": 149, "calls": 1266,
+            "rules": 715, "steps": 3169, "tests": 921, "assertions": 156, "calls": 1268,
             "propagate": 495, "normal": 94, "captured": 20, "saved": 17, "refinements": 128, "from_assertions": 11, "suppressed": 7,
         })
         lines = SNAPSHOT.splitlines()
@@ -8205,7 +8319,7 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 71)
+        self.assertEqual(len(data["interfaces"]), 72)
         self.assertIn("BindingClassDeclarationEvaluation", data["interfaces"])
         cls = self.interfaces["BindingClassDeclarationEvaluation"]
         self.assertEqual((cls.kind, cls.receiver, cls.inputs, cls.result, cls.completion),
@@ -15757,6 +15871,31 @@ class Check(unittest.TestCase):
         probe.write_text(raw)
         checked = self.check(probe.name)
         self.assertEqual(checked.returncode, 0, checked.stdout)
+
+    def test_enumeration_proofs_keep_paths_names_and_order(self):
+        for old, wrong, law in (
+            ("entries.locals.map(λ e => e.external) ++ entries.indirect.map(λ e => e.external)",
+             "entries.indirect.map(λ e => e.external) ++ entries.locals.map(λ e => e.external)", "module_inherited"),
+            ("entries.locals.map(λ e => e.external)", "entries.locals.map(λ e => e.local_name)", "module_inherited"),
+            ('ascii("default")', 'ascii("local")', "module_inherited"),
+            ("names.any", "names.all", "module_inherited"),
+            ("names ++ [key]", "[key, ..names]", "module_inherited"),
+            ("more(Module::inherit_name(names, key))", "more(names)", "module_inherited"),
+            ("next(id, seen)", "next(id, [])", "module_name_paths"),
+            ("more(after,", "more(seen,", "module_name_paths"),
+            ("inherit_names(xs, names)", "inherit_names(names, xs)", "module_name_paths"),
+            ("seen.any", "seen.all", "module_name_paths"),
+            ("seen ++ [id]", "[id, ..seen]", "module_name_paths"),
+            ("Enumerated([], seen)", "Enumerated(Module::explicit_names(source.exports), seen)", "module_name_paths"),
+            ("Enumerated(names, seen)\n}", "Enumerated(names, [])\n}", "module_name_paths"),
+            ("MissingModule => MissingModule", "MissingModule => Enumerated(names, seen)", "module_inherited"),
+            ("NamesLimit => NamesLimit", "NamesLimit => Enumerated(names, seen)", "module_inherited"),
+        ):
+            with self.subTest(change=old):
+                self.reject_mutation(MODULE_NAMES, old, wrong, law + ".hthr")
+        for name in ("module_name_bound", "module_unlisted", "module_name_paths"):
+            result = self.check(name + ".hthr")
+            self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_parse_module_proofs_trace_the_export_and_the_body(self):
         for old, wrong, law in (

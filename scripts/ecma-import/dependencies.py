@@ -711,6 +711,11 @@ def audit(algorithm, calls, arities):
         require(calls.named == [Call("ParseText", 2, ""), Call("ImportedLocalNames", 1, "")]
                 and calls.other == dict.fromkeys(syntax, 1) and not calls.methods,
                 "expected Module parse, requests, imports, local names, exports and await test")
+    if algorithm.name == "SourceTextModuleRecord.GetExportedNames":
+        syntax.add("InvokeMethodExpression")
+        require(calls.other == {"InvokeMethodExpression": 1} and calls.methods == {"GetExportedNames": 1}
+                and calls.named == [Call("GetImportedModule", 2, "")],
+                "expected one loaded lookup and one recursive enumeration")
     if algorithm.name == "SourceTextModuleRecord.ResolveExport":
         syntax.add("InvokeMethodExpression")
         require(calls.other == {"InvokeMethodExpression": 2} and calls.methods == {"ResolveExport": 2}

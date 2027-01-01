@@ -1,0 +1,45 @@
+import self::module_names;
+import self::module_inventory;
+
+namespace Module {
+    fn name_dispatch(g: Graph, next: Enumerator, id: ℕ, seen: List<ℕ>) → NameSearch {
+        match g(id) {
+            None => MissingModule,
+            Some(TextModule(s)) => text_names(next, s, id, seen),
+            Some(SyntheticModule(names)) => synthetic_names(names, seen),
+        }
+    }
+
+    fn get_exported_names(g: Graph, depth: ℕ) → Enumerator {
+        enumerate_with(name_dispatch(g), depth)
+    }
+
+    fn next_names(g: Graph, depth: ℕ) → Enumerator {
+        match depth {
+            Zero => λ _ _ => NamesLimit,
+            Succ(n) => get_exported_names(g, n),
+        }
+    }
+
+    fn exported_names(g: Graph, ids: List<ℕ>, id: ℕ) → NameSearch {
+        get_exported_names(g, ids.len(), id, [])
+    }
+
+    theorem name_layer(g: Graph, d: ℕ): get_exported_names(g, d) = name_dispatch(g, next_names(g, d)) {
+        match d {
+            _ => Refl(),
+        }
+    }
+
+    theorem visited_test(id: ℕ, seen: List<ℕ>): seen.any(λ x => x == id) = true ↔ id ∈ seen {
+        ⟨
+            λ h => {
+                have ⟨x, hit, eq⟩ := List::any_iff.mp(h);
+                have same := same_reflects(x, id).left(eq);
+                rw(-same);
+                hit
+            },
+            λ m => List::any_iff.mpr(⟨id, m, Reflects::eq_true(_, same_reflects(id, id), Refl())⟩),
+        ⟩
+    }
+}

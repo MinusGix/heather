@@ -1,0 +1,207 @@
+// The resolver may visit a different set of (id, name) pairs.
+// A certificate from enumeration suffices for every resolver path.
+import self::module_absence;
+import self::module_paths;
+
+namespace Module {
+    fn NoAnswer(run: Search) → Sort {
+        match run {
+            ResolvedExport(a, _) => a = NoExport,
+            _ => Unit,
+        }
+    }
+
+    fn NoAnswers(g: Graph, key: JSString, visited: List<ℕ>, next: Resolver) → Sort {
+        ∀ id: ℕ, Covered(g, key, visited, id) → ∀ path: List<Query>, NoAnswer(next(Query::mk(id, key), path))
+    }
+
+    theorem unlisted_entries(entries: Exports, key: JSString, absent: key ∉ explicit_names(entries)):
+        entries.locals.find_by(λ x => x.external, key) = None ∧ entries.indirect.find_by(λ x => x.external, key) = None
+    {
+        rw(explicit_names) in absent;
+        ⟨List::find_by_none_iff.mpr(λ e m eq => absent(Mem::left(Mem::map.mpr(⟨e, m, eq⟩)))),
+            List::find_by_none_iff.mpr(λ e m eq => absent(Mem::right(Mem::map.mpr(⟨e, m, eq⟩))))⟩
+    }
+
+    theorem empty_stars(
+        g: Graph, key: JSString, visited: List<ℕ>, next: Resolver,
+        calls: NoAnswers(g, key, visited, next),
+        rows: List<Loaded>, stars: List<Request>,
+    ):
+        (∀ r ∈ stars, Unoffered(g, key, visited, rows, r))
+            → ∀ path: List<Query>, NoAnswer(scan_stars(next, rows, key, stars, path, NoExport))
+    {
+        match stars {
+            [] => λ _ _ => Refl(),
+            [r, .._] with (ih) => λ edges path => {
+                have ⟨id, found, child⟩ := edges(r, Inl(Refl()));
+                have ok := calls(id, child, path);
+                rw(scan_stars, found);
+                match next(Query::mk(id, key), path) generalizing (ok) {
+                    InvalidGraph => Triv,
+                    NoDepth => Triv,
+                    ResolvedExport(x, after) => {
+                        have eq: x = NoExport := ok;
+                        rw(eq);
+                        ih(λ t m => edges(t, Inr(m)), after)
+                    },
+                }
+            },
+        }
+    }
+
+    theorem unlisted_synthetic(
+        xs: List<JSString>, id: ℕ, key: JSString, path: List<Query>,
+        absent: key ∉ xs,
+    ): NoAnswer(synthetic_resolve(xs, Query::mk(id, key), path)) {
+        rw(synthetic_resolve);
+        match b: xs.any(λ n => n == key) {
+            true => false_elim(absent(among(key, xs).mp(b))),
+            false => Refl(),
+        }
+    }
+
+    theorem unlisted_text(
+        key: JSString, next: Resolver, id: ℕ, s: Source, path: List<Query>,
+        absent: key ∉ explicit_names(s.exports),
+        fallback: key ≠ default_name → ∀ seen: List<Query>,
+        NoAnswer(scan_stars(next, s.loaded, key, s.exports.stars, seen, NoExport)),
+    ): NoAnswer(text_resolve(next, s, Query::mk(id, key), path)) {
+        have ⟨local, indirect⟩ := unlisted_entries(s.exports, key, absent);
+        rw(text_resolve);
+        match path.any(λ r => id == r.module_id && key == r.name) {
+            true => Refl(),
+            false => {
+                rw(search_entries, local, indirect);
+                match b: JSString.eq_bit(key, default_name) {
+                    true => Refl(),
+                    false => fallback(JSString.eq_reflects(key, default_name).right(b), path ++ [Query::mk(id, key)]),
+                }
+            },
+        }
+    }
+
+    theorem no_answer_step(
+        g: Graph, key: JSString, visited: List<ℕ>,
+        closed: Added(g, key, [], visited),
+        next: Resolver,
+        calls: NoAnswers(g, key, visited, next),
+    ): NoAnswers(g, key, visited, dispatch(g, next)) {
+        λ id covered path => {
+            rw(dispatch);
+            match covered {
+                Inl(m) => match closed(id, m) {
+                    Inl(bad) => false_elim(bad),
+                    Inr(quiet) => {
+                        have ⟨s, found, absent, links⟩ := quiet;
+                        rw(found);
+                        unlisted_text(key, next, id, s, path, absent,
+                            λ _ => empty_stars(g, key, visited, next, calls, s.loaded, s.exports.stars, links))
+                    },
+                },
+                Inr(leaf) => {
+                    have ⟨xs, found, miss⟩ := leaf;
+                    rw(found);
+                    unlisted_synthetic(xs, id, key, path, miss)
+                },
+            }
+        }
+    }
+
+    theorem no_answer_depth(
+        g: Graph, key: JSString, visited: List<ℕ>,
+        closed: Added(g, key, [], visited),
+        depth: ℕ,
+    ): NoAnswers(g, key, visited, resolve_export(g, depth)) {
+        match depth {
+            Zero => no_answer_step(g, key, visited, closed, λ _ _ => NoDepth, λ _ _ _ => Triv),
+            Succ(n) with (ih) => no_answer_step(g, key, visited, closed, resolve_export(g, n), ih),
+        }
+    }
+
+    // Star enumeration suppresses default. It can only come from
+    // the starting module, even if a child explicitly names it.
+    theorem unlisted_default(
+        g: Graph, names_depth, depth, id: ℕ, path: List<Query>, names: List<JSString>, visited: List<ℕ>,
+        finished: get_exported_names(g, names_depth, id, []) = Enumerated(names, visited),
+        miss: default_name ∉ names,
+    ): NoAnswer(resolve_export(g, depth, Query::mk(id, default_name), path)) {
+        rw(name_layer, name_dispatch) in finished;
+        rw(layer, dispatch);
+        match found: g(id) generalizing (finished) {
+            None => Triv,
+            Some(TextModule(s)) => {
+                have kept := explicit_kept(next_names(g, names_depth), s, id);
+                have eq: text_names(next_names(g, names_depth), s, id, []) = Enumerated(names, visited) := finished;
+                rw(eq) in kept;
+                unlisted_text(default_name, child(g, depth), id, s, path,
+                    λ hit => miss(starts_mem(explicit_names(s.exports), names, kept.right.left, default_name, hit)), λ bad => false_elim(bad(Refl())))
+            },
+            Some(SyntheticModule(xs)) => {
+                let result: NameSearch → List<JSString> := λ run => match run {
+                    Enumerated(ys, _) => ys,
+                    _ => [],
+                };
+                have eq: xs = names := cong_fn(result, finished);
+                unlisted_synthetic(xs, id, default_name, path, { rw(eq); miss })
+            },
+        }
+    }
+
+    theorem unlisted(
+        g: Graph, names_depth, depth, id: ℕ, key: JSString, path: List<Query>, names: List<JSString>, visited: List<ℕ>,
+        finished: get_exported_names(g, names_depth, id, []) = Enumerated(names, visited),
+        miss: key ∉ names,
+    ): NoAnswer(resolve_export(g, depth, Query::mk(id, key), path)) {
+        match b: JSString.eq_bit(key, default_name) {
+            true => {
+                have eq := JSString.eq_reflects(key, default_name).left(b);
+                rw(eq);
+                unlisted_default(g, names_depth, depth, id, path, names, visited, finished, { rw(-eq); miss })
+            },
+            false => {
+                have record :=
+                    recorded_depth(g, key, JSString.eq_reflects(key, default_name).right(b), names_depth, id, []);
+                rw(finished) in record;
+                have ⟨closed, root⟩ := record.right(miss);
+                no_answer_depth(g, key, visited, closed, depth, id, root, path)
+            },
+        }
+    }
+
+    theorem answer_is_listed(
+        g: Graph, names_depth, depth, id: ℕ, key: JSString, path, after: List<Query>, names: List<JSString>,
+        visited: List<ℕ>, answer: Resolution,
+        present: answer ≠ NoExport,
+        finished: get_exported_names(g, names_depth, id, []) = Enumerated(names, visited),
+        resolved: resolve_export(g, depth, Query::mk(id, key), path) = ResolvedExport(answer, after),
+    ): key ∈ names {
+        match b: names.any(λ x => x == key) {
+            true => among(key, names).mp(b),
+            false => {
+                have miss: key ∉ names := λ m => impossible_ft(b.symm.trans(among(key, names).mpr(m)));
+                have empty := unlisted(g, names_depth, depth, id, key, path, names, visited, finished, miss);
+                rw(resolved) in empty;
+                false_elim(present(empty))
+            },
+        }
+    }
+
+    theorem success_is_listed(
+        g: Graph, ids: List<ℕ>, id: ℕ, key: JSString, names: List<JSString>, visited: List<ℕ>, binding: Resolved,
+        after: List<Query>,
+        finished: exported_names(g, ids, id) = Enumerated(names, visited),
+        resolved: resolve_loaded(g, ids, Query::mk(id, key)) = ResolvedExport(Success(binding), after),
+    ): key ∈ names {
+        have present: Success(binding) ≠ NoExport :=
+            λ eq => impossible_ft(cong_fn(
+                λ a => match a {
+                    NoExport => true,
+                    _ => false,
+                },
+                eq,
+            ));
+        answer_is_listed(g, ids.len(), inventory(g, ids, key).len(), id, key, [], after, names, visited,
+            Success(binding), present, finished, resolved)
+    }
+}

@@ -1,0 +1,263 @@
+// A star adds only fresh non-default names. Names already present
+// are retained, including an explicit default.
+import self::module_enumerate;
+
+namespace Module {
+    theorem among(key: JSString, xs: List<JSString>): xs.any(λ x => x == key) = true ↔ key ∈ xs {
+        ⟨
+            λ h => {
+                have ⟨x, hit, bit⟩ := List::any_iff.mp(h);
+                have eq := JSString.eq_reflects(x, key).left(bit);
+                rw(-eq);
+                hit
+            },
+            λ m => List::any_iff.mpr(⟨key, m, Reflects::eq_true(_, JSString.eq_reflects(key, key), Refl())⟩),
+        ⟩
+    }
+
+    theorem inherit_step(xs: List<JSString>, x: JSString): inherit_name(xs, x) =
+        if x == default_name { xs } else { if xs.any(λ n => n == x) { xs } else { xs ++ [x] } }
+    {
+        Refl()
+    }
+
+    theorem inherited_once(xs: List<JSString>, x, key: JSString):
+        key ∈ inherit_name(xs, x) ↔ key ∈ xs ∨ (key = x ∧ key ≠ default_name)
+    {
+        rw(inherit_step);
+        match b: JSString.eq_bit(x, default_name) {
+            true => {
+                have h: x = default_name := JSString.eq_reflects(x, _).left(b);
+                ⟨λ m => Inl(m), λ p => match p {
+                    Inl(m) => m,
+                    Inr(⟨eq, different⟩) => false_elim(different(eq.trans(h))),
+                }⟩
+            },
+            false => {
+                have h: x ≠ default_name := JSString.eq_reflects(x, _).right(b);
+                match test: xs.any(λ n => n == x) {
+                    true => ⟨λ m => Inl(m), λ p => match p {
+                        Inl(m) => m,
+                        Inr(⟨eq, _⟩) => { rw(eq); among(x, xs).mp(test) },
+                    }⟩,
+                    false => ⟨
+                        λ m => {
+                            have at_end: key ∈ xs ++ [x] := m;
+                            match Mem::append.mp(at_end) {
+                                Inl(hit) => Inl(hit),
+                                Inr(Inl(eq)) => Inr(⟨eq, λ same => h(eq.symm.trans(same))⟩),
+                                Inr(Inr(bad)) => false_elim(bad),
+                            }
+                        },
+                        λ p => {
+                            have present: key ∈ xs ++ [x] := match p {
+                                Inl(hit) => Mem::left(hit),
+                                Inr(⟨eq, _⟩) => Mem::right(Inl(eq)),
+                            };
+                            present
+                        },
+                    ⟩,
+                }
+            },
+        }
+    }
+
+    theorem inherited(xs: List<JSString>, key: JSString):
+        ∀ names: List<JSString>, key ∈ inherit_names(xs, names)
+            ↔ key ∈ names ∨ (key ∈ xs ∧ key ≠ default_name)
+    {
+        match xs {
+            [] => λ _ => ⟨λ m => Inl(m), λ h => match h {
+                Inl(m) => m,
+                Inr(⟨bad, _⟩) => false_elim(bad),
+            }⟩,
+            [x, ..rest] with (ih) => λ names => {
+                let more := ih(inherit_name(names, x));
+                let first := inherited_once(names, x, key);
+                ⟨
+                    λ m => match more.mp(m) {
+                        Inl(hit) => match first.mp(hit) {
+                            Inl(old) => Inl(old),
+                            Inr(⟨eq, ok⟩) => Inr(⟨Inl(eq), ok⟩),
+                        },
+                        Inr(⟨later, ok⟩) => Inr(⟨Inr(later), ok⟩),
+                    },
+                    λ h => more.mpr(match h {
+                        Inl(old) => Inl(first.mpr(Inl(old))),
+                        Inr(⟨Inl(eq), ok⟩) => Inl(first.mpr(Inr(⟨eq, ok⟩))),
+                        Inr(⟨Inr(later), ok⟩) => Inr(⟨later, ok⟩),
+                    }),
+                ⟩
+            },
+        }
+    }
+
+    theorem fresh_only(xs: List<JSString>, key: JSString, unique: NoDup(xs)): NoDup(inherit_name(xs, key)) {
+        rw(inherit_step);
+        match JSString.eq_bit(key, default_name) {
+            true => unique,
+            false => match test: xs.any(λ x => x == key) {
+                true => unique,
+                false => {
+                    have new: key ∉ xs := λ hit => impossible_ft(test.symm.trans(among(key, xs).mpr(hit)));
+                    nodup_append(
+                        xs,
+                        [key],
+                        λ k old same => match same {
+                            Inl(eq) => new({ rw(-eq); old }),
+                            Inr(bad) => bad,
+                        },
+                        unique,
+                        ⟨λ m => m, Triv⟩,
+                    )
+                },
+            },
+        }
+    }
+
+    theorem inherited_unique(xs: List<JSString>):
+        ∀ names: List<JSString>, NoDup(names) → NoDup(inherit_names(xs, names))
+    {
+        match xs {
+            [] => λ _ unique => unique,
+            [x, .._] with (ih) => λ names unique => ih(inherit_name(names, x), fresh_only(names, x, unique)),
+        }
+    }
+
+    fn StartsWith(first, names: List<JSString>) → Sort { ∃ tail: List<JSString>, names = first ++ tail }
+
+    theorem starts_self(xs: List<JSString>): StartsWith(xs, xs) { ⟨[], append_nil(xs).symm⟩ }
+
+    theorem starts_mem(xs, ys: List<JSString>, prefix: StartsWith(xs, ys)): Included(xs, ys) {
+        have ⟨_, eq⟩ := prefix;
+        rw(eq);
+        λ _ m => Mem::left(m)
+    }
+
+    theorem starts_trans(
+        xs, ys, zs: List<JSString>,
+        first: StartsWith(xs, ys),
+        second: StartsWith(ys, zs),
+    ): StartsWith(xs, zs) {
+        have ⟨a, head⟩ := first;
+        have ⟨b, tail⟩ := second;
+        ⟨a ++ b, { rw(tail, head, append_assoc); Refl() }⟩
+    }
+
+    theorem inherited_prefix(xs: List<JSString>): ∀ out: List<JSString>, StartsWith(out, inherit_names(xs, out)) {
+        match xs {
+            [] => λ out => starts_self(out),
+            [x, ..rest] with (ih) => λ out => {
+                have first: StartsWith(out, inherit_name(out, x)) := {
+                    rw(inherit_step);
+                    match JSString.eq_bit(x, default_name) {
+                        true => starts_self(out),
+                        false => match out.any(λ n => n == x) {
+                            true => starts_self(out),
+                            false => ⟨[x], Refl()⟩,
+                        },
+                    }
+                };
+                starts_trans(out, inherit_name(out, x), inherit_names(rest, inherit_name(out, x)), first,
+                    ih(inherit_name(out, x)))
+            },
+        }
+    }
+
+    fn Kept(out: List<JSString>, result: NameSearch) → Sort {
+        match result {
+            Enumerated(names, _) => (NoDup(out) → NoDup(names))
+                ∧ StartsWith(out, names)
+                ∧ (default_name ∈ names → default_name ∈ out),
+            _ => Unit,
+        }
+    }
+
+    theorem keep_more(xs, out: List<JSString>, result: NameSearch):
+        Kept(inherit_names(xs, out), result) → Kept(out, result)
+    {
+        match result {
+            Enumerated(names, _) => λ h => ⟨λ unique => h.left(inherited_unique(xs, out, unique)),
+                starts_trans(out, inherit_names(xs, out), names, inherited_prefix(xs, out), h.right.left),
+                λ m => match inherited(xs, default_name, out).mp(h.right.right(m)) {
+                    Inl(hit) => hit,
+                    Inr(⟨_, bad⟩) => false_elim(bad(Refl())),
+                }⟩,
+            _ => λ _ => Triv,
+        }
+    }
+
+    theorem stars_keep(next: Enumerator, rows: List<Loaded>, stars: List<Request>):
+        ∀ seen: List<ℕ>, ∀ out: List<JSString>, Kept(out, collect_stars(next, rows, stars, seen, out))
+    {
+        match stars {
+            [] => λ _ out => ⟨λ h => h, starts_self(out), λ m => m⟩,
+            [r, ..rest] with (ih) => λ seen out => {
+                rw(collect_stars);
+                match get_imported_module(rows, r) {
+                    None => Triv,
+                    Some(id) => match next(id, seen) {
+                        MissingModule => Triv,
+                        NamesLimit => Triv,
+                        Enumerated(xs, after) => keep_more(xs, out,
+                            collect_stars(next, rows, rest, after, inherit_names(xs, out)),
+                            ih(after, inherit_names(xs, out))),
+                    },
+                }
+            },
+        }
+    }
+
+    theorem explicit_kept(next: Enumerator, s: Source, id: ℕ):
+        Kept(explicit_names(s.exports), text_names(next, s, id, []))
+    {
+        stars_keep(next, s.loaded, s.exports.stars, [id], explicit_names(s.exports))
+    }
+
+    fn DeclaredNames(record: Record) → List<JSString> {
+        match record {
+            TextModule(s) => explicit_names(s.exports),
+            SyntheticModule(xs) => xs,
+        }
+    }
+
+    // Star targets need no distinctness assumption, even when
+    // multiple requests name exactly the same module.
+    theorem enumeration_keeps(
+        g: Graph, depth, id: ℕ, record: Record,
+        found: g(id) = Some(record),
+    ): Kept(DeclaredNames(record), get_exported_names(g, depth, id, [])) {
+        rw(name_layer, name_dispatch, found);
+        match record {
+            TextModule(s) => explicit_kept(next_names(g, depth), s, id),
+            SyntheticModule(xs) => ⟨λ unique => unique, starts_self(xs), λ m => m⟩,
+        }
+    }
+
+    theorem enumeration_unique(
+        g: Graph, ids: List<ℕ>, id: ℕ, record: Record, names: List<JSString>, seen: List<ℕ>,
+        found: g(id) = Some(record),
+        unique: NoDup(DeclaredNames(record)),
+        finished: exported_names(g, ids, id) = Enumerated(names, seen),
+    ): NoDup(names) ∧ (default_name ∈ names ↔ default_name ∈ DeclaredNames(record)) {
+        have kept := enumeration_keeps(g, ids.len(), id, record, found);
+        rw(exported_names) in finished;
+        rw(finished) in kept;
+        ⟨kept.left(unique), kept.right.right, starts_mem(DeclaredNames(record), names, kept.right.left, default_name)⟩
+    }
+
+    theorem enumeration_order(
+        g: Graph, ids: List<ℕ>, id: ℕ, s: Source, names: List<JSString>, seen: List<ℕ>,
+        found: g(id) = Some(TextModule(s)),
+        finished: exported_names(g, ids, id) = Enumerated(names, seen),
+    ):
+        ∃ inherited: List<JSString>, names = s.exports.locals.map(λ e => e.external)
+        ++ s.exports.indirect.map(λ e => e.external) ++ inherited
+    {
+        have kept := enumeration_keeps(g, ids.len(), id, TextModule(s), found);
+        rw(exported_names) in finished;
+        rw(finished) in kept;
+        have ⟨more, eq⟩ := kept.right.left;
+        ⟨more, eq.trans(append_assoc(_, _, more))⟩
+    }
+}

@@ -285,7 +285,9 @@
     "sec-importedlocalnames": 26345,
     "sec-ModuleRequestsEqual": 26494,
     "sec-parsemodule": 28422,
+    "sec-getexportednames": 28475,
     "sec-resolveexport": 28516,
+    "sec-smr-getexportednames": 28804,
     "sec-smr-resolveexport": 28821,
     "sec-GetImportedModule": 28887,
     "sec-module-semantics-runtime-semantics-evaluation": 29050,
@@ -3296,6 +3298,12 @@
       "kind": "method",
       "line": 10307,
       "header": "WithBaseObject ( ): an Object or *undefined*"
+    },
+    "GetExportedNames": {
+      "clause": "table-abstract-methods-of-module-records",
+      "kind": "method",
+      "line": 26691,
+      "header": "GetExportedNames ( optional _exportStarSet_: a List of Source Text Module Records, ): a List of Strings"
     },
     "ResolveExport": {
       "clause": "table-abstract-methods-of-module-records",

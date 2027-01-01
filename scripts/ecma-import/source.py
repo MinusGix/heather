@@ -37,7 +37,7 @@ import module_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "260f9e1c5f69adc2e8314be0578303a83a5329775f01ffe35de65a4e31be7f00"
+SNAPSHOT_SHA256 = "0b401ef15640725a6098f4ab139dd38cc0771f4136a81ca9b2622856103e22bc"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -52,6 +52,7 @@ DECLARATIVE = DIRECTORY / "declarative.hthr"
 MODULE_BINDINGS = DIRECTORY / "module_bindings.hthr"
 MODULE_REQUESTS = DIRECTORY / "module_requests.hthr"
 MODULE_RESOLUTION = DIRECTORY / "module_resolution.hthr"
+MODULE_NAMES = DIRECTORY / "module_names.hthr"
 MODULE_PARSE = DIRECTORY / "module_parse.hthr"
 BLOCK_CODE = DIRECTORY / "block_instantiation.hthr"
 BLOCK_INIT = "sec-blockdeclarationinstantiation"

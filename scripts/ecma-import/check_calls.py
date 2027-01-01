@@ -33,6 +33,7 @@ import module_model
 import module_schema
 import request_model
 import resolve_model
+import module_names_model
 import parse_module_model
 import block_model
 import arguments_methods
@@ -1336,7 +1337,8 @@ def check_rule(rule, catalog):
     if rule.clause == module_schema.PARSE:
         return check_typed(rule, catalog, {}, before=parse_module_model.read(rule).before)
     if rule.clause in module_schema.METHODS:
-        plan = resolve_model.read(rule)
+        reader = module_names_model if rule.clause in module_schema.ENUMERATORS else resolve_model
+        plan = reader.read(rule)
         return check_typed(rule, catalog, {}, before=plan.before if plan else None)
     if rule.clause in module_schema.REQUESTS:
         step = request_model.read(rule)

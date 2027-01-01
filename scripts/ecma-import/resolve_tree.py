@@ -59,9 +59,7 @@ def loaded():
 
 
 def resolve(expr):
-    access = t.node("Access", base=t.variable("importedModule"), name="ResolveExport",
-                    kind=t.node("Component", hasPostfix=False), form=t.node("Dot"))
-    return t.node("InvokeMethodExpression", access=access, args=[expr, t.read("resolveSet")], tag=t.node("None"))
+    return t.component_call("importedModule", "ResolveExport", expr, t.read("resolveSet"))
 
 
 def type_assert(expr, ty):

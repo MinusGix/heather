@@ -1,57 +1,26 @@
-// Fuel counts recursive calls. Even on a cycle the initial call
-// and one call per possible pair suffice. An extra call that sees
-// an already visited pair returns null at depth zero.
+// An extra call that sees an already visited pair returns null
+// even at depth zero. Only fresh pairs need a recursive call.
 import self::module_loading;
 
 namespace Module {
-    fn Enough(g: Graph, world: List<Query>, depth: ℕ) → Sort {
-        ∀ later: ℕ, depth <= later → ∀ q ∈ world, ∀ seen, pending: List<Query>,
-            Tracks(world, seen, pending)
-                → pending.len() <= depth
-                → Stable(seen, resolve_export(g, depth, q, seen), resolve_export(g, later, q, seen))
+    fn search_goal(g: Graph, d, n: ℕ, q: Query, seen: List<Query>) → Sort {
+        Stable(seen, resolve_export(g, d, q, seen), resolve_export(g, n, q, seen))
     }
 
-    theorem zero_left(g: Graph, world: List<Query>, closed: Closed(g, world)): Enough(g, world, 0) {
-        λ later _ q hit seen pending current size => {
-            rw(layer(g, 0), layer(g, later));
+    theorem search_step(g: Graph, world: List<Query>, closed: Closed(g, world)): Visits::Step(world, search_goal(g)) {
+        λ d n _ q hit seen more => {
+            rw(search_goal, layer(g, d), layer(g, n));
             apply stable_dispatch(g, world, seen, _, _, q, closed, hit);
             λ fresh => {
-                have pick := remove_member(q, pending, pending_pair(world, seen, pending, q, hit, current, fresh));
-                have more := pick.size;
-                false_elim(by omega)
+                have children := more(fresh);
+                match d generalizing (children) {
+                    Zero => false_elim(children),
+                    Succ(k) => match n generalizing (children) {
+                        Zero => false_elim(children),
+                        Succ(m) => children,
+                    },
+                }
             }
-        }
-    }
-
-    theorem smaller(
-        g: Graph, world, seen, pending: List<Query>, q: Query, d, later: ℕ,
-        ih: Enough(g, world, d),
-        extra: Succ(d) <= later,
-        hit: q ∈ world,
-        current: Tracks(world, seen, pending),
-        size: pending.len() <= Succ(d),
-        fresh: ¬(q ∈ seen),
-    ): StableCalls(world, seen ++ [q], child(g, Succ(d)), child(g, later)) {
-        have pick := remove_member(q, pending, pending_pair(world, seen, pending, q, hit, current, fresh));
-        have equation := pick.size;
-        have short: pick.rest.len() <= d := by omega;
-        have tracked := remembered(world, seen, pending, q, current, pick);
-        match later generalizing (extra) {
-            Zero => false_elim(by omega),
-            Succ(n) => λ key member path extends =>
-                ih(n, by omega, key, member, path, pick.rest,
-                    still_tracked(world, seen ++ [q], pick.rest, path, tracked, extends), short),
-        }
-    }
-
-    theorem enough(g: Graph, world: List<Query>, closed: Closed(g, world), d: ℕ): Enough(g, world, d) {
-        match d {
-            Zero => zero_left(g, world, closed),
-            Succ(k) with (ih) => λ later extra q hit seen pending current size => {
-                rw(layer(g, Succ(k)), layer(g, later));
-                stable_dispatch(g, world, seen, _, _, q, closed, hit,
-                    smaller(g, world, seen, pending, q, k, later, ih, extra, hit, current, size))
-            },
         }
     }
 
@@ -63,6 +32,6 @@ namespace Module {
         seen: List<Query>, d: ℕ,
         extra: world.len() <= d,
     ): Stable(seen, resolve_export(g, world.len(), q, seen), resolve_export(g, d, q, seen)) {
-        enough(g, world, closed, world.len(), d, extra, q, hit, seen, world, initially(world, seen), by omega)
+        Visits::finite_visits(world, search_goal(g), search_step(g, world, closed), q, hit, seen, d, extra)
     }
 }

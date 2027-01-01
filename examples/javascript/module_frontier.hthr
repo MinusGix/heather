@@ -1,49 +1,10 @@
-// A finite list of possible (module, name) pairs. It need not be
-// minimal or duplicate-free. A recursive call may remove its own
-// pair from the unvisited list, even when a sibling visited more.
+// A recursive ResolveExport call extends the shared list of pairs.
 import self::module_resolve;
-import std::core::fintype_card;
+import self::module_visits;
 
 namespace Module {
-    fn Tracks(world, seen, pending: List<Query>) → Sort {
-        ∀ q ∈ world, q ∈ seen ∨ q ∈ pending
-    }
-
-    theorem initially(world, seen: List<Query>): Tracks(world, seen, world) {
-        λ _ hit => Inr(hit)
-    }
-
     theorem advance_path(seen: List<Query>, q: Query): Included(seen, seen ++ [q]) {
-        λ _ m => Mem::left(m)
-    }
-
-    theorem still_tracked(
-        world, seen, pending, later: List<Query>,
-        current: Tracks(world, seen, pending),
-        more: Included(seen, later),
-    ): Tracks(world, later, pending) {
-        λ x m => match current(x, m) {
-            Inl(old) => Inl(more(x, old)),
-            Inr(remaining) => Inr(remaining),
-        }
-    }
-
-    theorem remembered(
-        world, seen, pending: List<Query>, q: Query,
-        current: Tracks(world, seen, pending),
-        pick: Removal<Query>(q, pending),
-    ): Tracks(world, seen ++ [q], pick.rest) {
-        λ x m => match current(x, m) {
-            Inl(old) => Inl(Mem::left(old)),
-            Inr(todo) => {
-                rw(pick.before) in todo;
-                match Mem::append.mp(todo) {
-                    Inl(first) => Inr({ rw(pick.after); Mem::left(first) }),
-                    Inr(Inl(hit)) => Inl(Mem::right(Inl(hit))),
-                    Inr(Inr(later)) => Inr({ rw(pick.after); Mem::right(later) }),
-                }
-            },
-        }
+        Visits::advance_path(seen, q)
     }
 
     fn same_query(q, r: Query) → Bool {
@@ -58,18 +19,6 @@ namespace Module {
 
     theorem not_seen(q: Query, seen: List<Query>, skipped: seen.any(same_query(q)) = false): ¬(q ∈ seen) {
         λ m => impossible_ft(skipped.symm.trans(seen_self(q, seen, m)))
-    }
-
-    theorem pending_pair(
-        world, seen, pending: List<Query>, q: Query,
-        inside: q ∈ world,
-        current: Tracks(world, seen, pending),
-        fresh: ¬(q ∈ seen),
-    ): q ∈ pending {
-        match current(q, inside) {
-            Inl(h) => false_elim(fresh(h)),
-            Inr(h) => h,
-        }
     }
 
     fn Stable(before: List<Query>, shallow, deep: Search) → Sort {

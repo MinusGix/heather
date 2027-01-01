@@ -1,0 +1,55 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::module_name_inputs;
+
+// ECMA-262 #sec-getexportednames
+fn Module::explicit_names(entries: Module::Exports) → List<JSString> {
+    entries.locals.map(λ e => e.external) ++ entries.indirect.map(λ e => e.external)
+}
+
+fn Module::inherit_name(names: List<JSString>, key: JSString) → List<JSString> {
+    if key == JSString::ascii("default") {
+        names
+    } else {
+        if names.any(λ n => n == key) { names } else { names ++ [key] }
+    }
+}
+
+fn Module::inherit_names(incoming: List<JSString>) → List<JSString> → List<JSString> {
+    match incoming {
+        [] => λ names => names,
+        [key, ..rest] with (more) => λ names => more(Module::inherit_name(names, key)),
+    }
+}
+
+fn Module::collect_stars(
+    next: Module::Enumerator,
+    loaded: List<Module::Loaded>,
+    requests: List<Module::Request>,
+) → List<ℕ> → List<JSString> → Module::NameSearch {
+    match requests {
+        [] => λ seen names => Enumerated(names, seen),
+        [r, ..rest] with (more) => λ seen names => match Module::get_imported_module(loaded, r) {
+            None => MissingModule,
+            Some(id) => match next(id, seen) {
+                MissingModule => MissingModule,
+                NamesLimit => NamesLimit,
+                Enumerated(xs, after) => more(after, Module::inherit_names(xs, names)),
+            },
+        },
+    }
+}
+
+fn Module::text_names(next: Module::Enumerator, source: Module::Source, id: ℕ, seen: List<ℕ>) → Module::NameSearch {
+    if seen.any(λ x => x == id) {
+        Enumerated([], seen)
+    } else {
+        Module::collect_stars(next, source.loaded, source.exports.stars, seen ++ [id],
+            Module::explicit_names(source.exports))
+    }
+}
+
+// ECMA-262 #sec-smr-getexportednames
+fn Module::synthetic_names(names: List<JSString>, seen: List<ℕ>) → Module::NameSearch {
+    Enumerated(names, seen)
+}

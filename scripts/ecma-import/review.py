@@ -333,6 +333,7 @@ import module_bindings;
 import module_requests;
 import module_resolution;
 import module_partitions;
+import module_names;
 import block_instantiation;
 import function_creation;
 import builtin_creation;
@@ -430,6 +431,12 @@ import references;"""]
         # The projection to the two lists is the same on shared inputs.
         headers = {k: v for k, v in HEADERS.items() if k not in ADDED}
         headers = descriptor_model.earlier_headers(headers)
+        headers[module_schema.SYNTHETIC_NAMES] = module_schema.OLD_NAMES
+        note = ("Synthetic GetExportedNames in ES2025 takes no arguments. Its answer agrees on that call. "
+                "The newer optional visit list is returned unchanged.")
+        if restrictions is not None:
+            restrictions.append(note)
+        parts.append("// " + note)
         headers[module_schema.SYNTHETIC] = module_schema.OLD_SYNTHETIC
         note = ("Synthetic ResolveExport in ES2025 takes only the name. Compare its answer on that input "
                 "and thread the untouched visit list through the adapter.")

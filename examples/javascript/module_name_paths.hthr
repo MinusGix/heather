@@ -1,0 +1,61 @@
+// Step equations retain the observable order and final visit list.
+// No assumption that the module graph is acyclic.
+import self::module_enumerate;
+
+namespace Module {
+    theorem names_at_synthetic(
+        g: Graph, depth, id: ℕ, seen: List<ℕ>, xs: List<JSString>,
+        loaded: g(id) = Some(SyntheticModule(xs)),
+    ): get_exported_names(g, depth, id, seen) = Enumerated(xs, seen) {
+        rw(name_layer, name_dispatch, loaded);
+        Refl()
+    }
+
+    theorem names_at_text(g: Graph, depth, id: ℕ, seen: List<ℕ>, s: Source, loaded: g(id) = Some(TextModule(s))):
+        get_exported_names(g, depth, id, seen) = text_names(next_names(g, depth), s, id, seen)
+    {
+        rw(name_layer, name_dispatch, loaded);
+        Refl()
+    }
+
+    theorem names_repeated(
+        g: Graph, depth, id: ℕ, seen: List<ℕ>, s: Source,
+        loaded: g(id) = Some(TextModule(s)),
+        hit: id ∈ seen,
+    ): get_exported_names(g, depth, id, seen) = Enumerated([], seen) {
+        rw(names_at_text(g, depth, id, seen, s, loaded), text_names, visited_test(id, seen).mpr(hit));
+        Refl()
+    }
+
+    theorem names_unseen(
+        g: Graph, depth, id: ℕ, seen: List<ℕ>, s: Source, loaded: g(id) = Some(TextModule(s)),
+        fresh: seen.any(λ x => x == id) = false,
+    ):
+        get_exported_names(g, depth, id, seen) =
+        collect_stars(next_names(g, depth), s.loaded, s.exports.stars, seen ++ [id], explicit_names(s.exports))
+    {
+        rw(names_at_text(g, depth, id, seen, s, loaded), text_names, fresh);
+        Refl()
+    }
+
+    theorem names_follow(
+        f: Enumerator, rows: List<Loaded>, r: Request, rs: List<Request>, seen, after: List<ℕ>,
+        out, incoming: List<JSString>, id: ℕ,
+        found: get_imported_module(rows, r) = Some(id),
+        reached: f(id, seen) = Enumerated(incoming, after),
+    ): collect_stars(f, rows, [r, ..rs], seen, out) = collect_stars(f, rows, rs, after, inherit_names(incoming, out)) {
+        rw(collect_stars, found, reached);
+        Refl()
+    }
+
+    theorem names_self_star(
+        g: Graph, depth, id: ℕ, s: Source, r: Request, loaded: g(id) = Some(TextModule(s)),
+        stars: s.exports.stars = [r],
+        self_edge: get_imported_module(s.loaded, r) = Some(id),
+    ): get_exported_names(g, Succ(depth), id, []) = Enumerated(explicit_names(s.exports), [id]) {
+        have repeated := names_repeated(g, depth, id, [id], s, loaded, Inl(Refl()));
+        rw(names_unseen(g, Succ(depth), id, [], s, loaded, Refl()), stars,
+            names_follow(next_names(g, Succ(depth)), s.loaded, r, [], [id], [id], explicit_names(s.exports), [], id, self_edge, repeated));
+        Refl()
+    }
+}

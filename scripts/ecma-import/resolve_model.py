@@ -3,11 +3,11 @@
 Loop variables are scoped to a single traversal. Record each guarded
 call where its request and binding name have the required types.
 """
-from contextlib import contextmanager
 from dataclasses import dataclass
 import re
 
 from module_schema import RESOLVE, SYNTHETIC
+from module_reader import imported, loop
 from references import Reader
 
 
@@ -23,14 +23,6 @@ class Plan:
 def absence(r, prefix, depth):
     case, = r.match(re.escape(prefix) + r"(\*null\*|~ambiguous~)\.", depth)
     return {"*null*": "NoExport", "~ambiguous~": "Ambiguous"}[case]
-
-
-@contextmanager
-def loop(r, kind, seq):
-    outer = r.bound.copy()
-    entry = r.bind_between("For each " + kind + " ", f" of {seq}, do")
-    yield entry
-    r.bound = outer
 
 
 def cycle(r, m, name, seen):
@@ -51,13 +43,6 @@ def local(r, m, name):
         slot, = r.match(re.escape(f"Return ResolvedBinding Record {{ [[Module]]: {m}, [[BindingName]]: {e}.")
                         + r"\[\[(LocalName|ExportName)\]\] \}\.", 2)
         return {"LocalName": "local_name", "ExportName": "external"}[slot]
-
-
-def imported(r, before, m, entry, depth):
-    r.expect(f"Assert: {entry}.[[ModuleRequest]] is not *null*.", depth)
-    target = r.bind(f"GetImportedModule({m}, {entry}.[[ModuleRequest]])", depth)
-    before[r.index] = {entry: "RequestedExport"}
-    return target
 
 
 def indirect(r, before, m, name, seen, edition):

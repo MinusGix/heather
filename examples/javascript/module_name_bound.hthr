@@ -1,0 +1,152 @@
+// Enumerating follows only star requests. One visit per source
+// module suffices regardless of how many names it contributes.
+import self::module_enumerate;
+
+namespace Module {
+    fn HasStars(ids: List<ℕ>, s: Source) → Sort {
+        ∀ r ∈ s.exports.stars, LoadedRequest(ids, s.loaded, r)
+    }
+
+    fn StarGraph(g: Graph, ids: List<ℕ>) → Sort {
+        ∀ id ∈ ids, ∃ record: Record, g(id) = Some(record) ∧ match record {
+            TextModule(s) => HasStars(ids, s),
+            SyntheticModule(_) => Unit,
+        }
+    }
+
+    theorem stars_loaded(g: Graph, ids: List<ℕ>, loaded: LoadedGraph(g, ids)): StarGraph(g, ids) {
+        λ id member => {
+            have ⟨record, available, requests⟩ := loaded(id, member);
+            ⟨record, available, match record generalizing (requests) {
+                TextModule(_) => requests.right,
+                SyntheticModule(_) => Triv,
+            }⟩
+        }
+    }
+
+    fn SameNames(seen: List<ℕ>, a, b: NameSearch) → Sort {
+        ∃ names: List<JSString>, ∃ after: List<ℕ>, Included(seen, after)
+            ∧ a = Enumerated(names, after)
+            ∧ b = Enumerated(names, after)
+    }
+
+    fn NameCalls(ids, seen: List<ℕ>, f, h: Enumerator) → Sort {
+        ∀ id ∈ ids, ∀ path: List<ℕ>, Included(seen, path) → SameNames(path, f(id, path), h(id, path))
+    }
+
+    theorem same_list(names: List<JSString>, seen: List<ℕ>):
+        SameNames(seen, Enumerated(names, seen), Enumerated(names, seen))
+    {
+        ⟨names, seen, λ _ m => m, Refl(), Refl()⟩
+    }
+
+    theorem before_names(
+        seen, after: List<ℕ>, a, b: NameSearch,
+        earlier: Included(seen, after),
+        same: SameNames(after, a, b),
+    ): SameNames(seen, a, b) {
+        have ⟨names, path, extends, left, right⟩ := same;
+        ⟨names, path, λ i m => extends(i, earlier(i, m)), left, right⟩
+    }
+
+    theorem stars_stable(ids: List<ℕ>, f, h: Enumerator, rows: List<Loaded>, stars: List<Request>):
+        (∀ r ∈ stars, LoadedRequest(ids, rows, r))
+            → ∀ seen: List<ℕ>, NameCalls(ids, seen, f, h) → ∀ out: List<JSString>,
+        SameNames(seen, collect_stars(f, rows, stars, seen, out), collect_stars(h, rows, stars, seen, out))
+    {
+        match stars {
+            [] => λ _ seen _ out => same_list(out, seen),
+            [r, ..rest] with (ih) => λ edges seen calls out => {
+                have ⟨id, member, found⟩ := edges(r, Inl(Refl()));
+                have ⟨xs, after, extends, left, right⟩ := calls(id, member, seen, λ _ m => m);
+                have more: NameCalls(ids, after, f, h) :=
+                    λ i hit path later => calls(i, hit, path, λ j m => later(j, extends(j, m)));
+                rw(collect_stars, found, left, right);
+                before_names(seen, after, _, _, extends, ih(λ e m => edges(e, Inr(m)), after, more, inherit_names(xs, out)))
+            },
+        }
+    }
+
+    theorem text_stable(
+        ids: List<ℕ>, id: ℕ, seen: List<ℕ>, f, h: Enumerator, s: Source,
+        calls: id ∉ seen → NameCalls(ids, seen ++ [id], f, h),
+        edges: HasStars(ids, s),
+    ): SameNames(seen, text_names(f, s, id, seen), text_names(h, s, id, seen)) {
+        rw(text_names);
+        match hit: seen.any(λ x => x == id) {
+            true => same_list([], seen),
+            false => {
+                have fresh: id ∉ seen := λ m => impossible_ft(hit.symm.trans(visited_test(id, seen).mpr(m)));
+                before_names(seen, seen ++ [id], _, _, Visits::advance_path(seen, id),
+                    stars_stable(ids, f, h, s.loaded, s.exports.stars, edges, seen ++ [id],
+                        calls(fresh), explicit_names(s.exports)))
+            },
+        }
+    }
+
+    theorem names_stable(
+        g: Graph, ids: List<ℕ>, id: ℕ, seen: List<ℕ>, f, h: Enumerator,
+        closed: StarGraph(g, ids),
+        member: id ∈ ids,
+        calls: id ∉ seen → NameCalls(ids, seen ++ [id], f, h),
+    ): SameNames(seen, name_dispatch(g, f, id, seen), name_dispatch(g, h, id, seen)) {
+        have ⟨record, available, edges⟩ := closed(id, member);
+        rw(name_dispatch, available);
+        match record generalizing (edges) {
+            SyntheticModule(xs) => same_list(xs, seen),
+            TextModule(s) => text_stable(ids, id, seen, f, h, s, calls, edges),
+        }
+    }
+
+    fn names_goal(g: Graph, d, n, id: ℕ, seen: List<ℕ>) → Sort {
+        SameNames(seen, get_exported_names(g, d, id, seen), get_exported_names(g, n, id, seen))
+    }
+
+    theorem names_step(g: Graph, ids: List<ℕ>, closed: StarGraph(g, ids)): Visits::Step(ids, names_goal(g)) {
+        λ d n _ id hit seen more => {
+            rw(names_goal, name_layer(g, d), name_layer(g, n));
+            apply names_stable(g, ids, id, seen, _, _, closed, hit);
+            λ fresh => {
+                have children := more(fresh);
+                match d generalizing (children) {
+                    Zero => false_elim(children),
+                    Succ(k) => match n generalizing (children) {
+                        Zero => false_elim(children),
+                        Succ(m) => children,
+                    },
+                }
+            }
+        }
+    }
+
+    theorem enumeration_stable(
+        g: Graph, ids: List<ℕ>,
+        closed: StarGraph(g, ids),
+        id: ℕ,
+        hit: id ∈ ids,
+        seen: List<ℕ>, d: ℕ,
+        enough: ids.len() <= d,
+    ): SameNames(seen, get_exported_names(g, ids.len(), id, seen), get_exported_names(g, d, id, seen)) {
+        Visits::finite_visits(ids, names_goal(g), names_step(g, ids, closed), id, hit, seen, d, enough)
+    }
+
+    theorem enumeration_terminates(g: Graph, ids: List<ℕ>, closed: StarGraph(g, ids), id: ℕ, hit: id ∈ ids):
+        ∃ names: List<JSString>, ∃ seen: List<ℕ>, exported_names(g, ids, id) = Enumerated(names, seen)
+    {
+        have ⟨names, after, _, left, _⟩ := enumeration_stable(g, ids, closed, id, hit, [], ids.len(), by omega);
+        ⟨names, after, left⟩
+    }
+
+    theorem enumeration_independent(
+        g: Graph, xs, ys: List<ℕ>, id: ℕ,
+        a: StarGraph(g, xs),
+        b: StarGraph(g, ys),
+        x: id ∈ xs,
+        y: id ∈ ys,
+    ): exported_names(g, xs, id) = exported_names(g, ys, id) {
+        let d := xs.len() + ys.len();
+        have ⟨_, _, _, p, q⟩ := enumeration_stable(g, xs, a, id, x, [], d, by omega);
+        have ⟨_, _, _, r, s⟩ := enumeration_stable(g, ys, b, id, y, [], d, by omega);
+        p.trans(q.symm).trans(s).trans(r.symm)
+    }
+}

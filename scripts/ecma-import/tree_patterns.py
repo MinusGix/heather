@@ -92,6 +92,12 @@ def method(marker, var, slot, *args, effects=False):
     return abrupt(marker, node("InvokeMethodExpression", access=ref(var, slot), args=list(args), tag=tag))
 
 
+def component_call(base, method, *args):
+    access = node("Access", base=variable(base), name=method,
+                  kind=node("Component", hasPostfix=False), form=node("Dot"))
+    return node("InvokeMethodExpression", access=access, args=list(args), tag=node("None"))
+
+
 def for_each(ty, var, expr, *steps_in_loop):
     return node("ForEachStep", ty=ty, variable=variable(var), expr=expr, forward=True, body=steps(*steps_in_loop))
 

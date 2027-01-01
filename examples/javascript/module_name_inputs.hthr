@@ -1,0 +1,20 @@
+// Only source text modules enter exportStarSet. A nested call
+// returns both its contribution and the updated shared list.
+import self::module_graph;
+
+namespace Module {
+    inductive NameSearch {
+        MissingModule,
+        NamesLimit,
+        Enumerated(names: List<JSString>, visited: List<ℕ>),
+    }
+
+    fn Enumerator → Sort { ℕ → List<ℕ> → NameSearch }
+
+    fn enumerate_with(body: Enumerator → Enumerator, depth: ℕ) → Enumerator {
+        match depth {
+            Zero => body(λ _ _ => NamesLimit),
+            Succ(_) with (next) => body(next),
+        }
+    }
+}
