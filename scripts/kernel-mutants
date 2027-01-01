@@ -65,6 +65,10 @@ CHOSEN = [(SAME, *c) for c in [
     # Projection-aware `unlike` / `project`.
     ("calls", "`unlike` skips universe levels", "p.id == q.id && p.ls == q.ls && p.args.len() == q.args.len()", "p.id == q.id && p.args.len() == q.args.len()"),
     ("calls", "`project` takes wrong projection field", "let mut u = *made.get(params + field).ok_or(Error::InvalidBlock)?;", "let mut u = *made.get(params).ok_or(Error::InvalidBlock)?;"),
+    ("calls", "`select` omits induction hypotheses", "if fields.iter().any(|f| matches!(f, FieldDecl::Rec { .. }))", "if false"),
+    ("calls", "`select` takes the next arm", "*call.args.get(minor)", "*call.args.get(minor + 1)"),
+    ("calls", "`select` reverses the constructor fields", "made.args[params..].iter()", "made.args[params..].iter().rev()"),
+    ("calls", "`select` drops arguments after the target", ".chain(&call.args[at + 1..])", ".chain(&call.args[at + 1..at + 1])"),
     # From where on the type of an open term is remembered.
     ("judge", "a type is remembered from one variable too far out", KEY, "self.vm.env_from(n.innermost() + 1).unwrap_or(self.vm.root(0))"),
     ("judge", "a type is remembered from one variable too far in", KEY, "self.vm.env_from(n.innermost().saturating_sub(1))?"),
