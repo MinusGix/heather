@@ -1,0 +1,50 @@
+// A nullish receiver takes priority only in the static operation.
+// The two Object.prototype methods first evaluate the key.
+import self::own_queries;
+
+namespace Calls {
+    theorem own_key_fails<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, target, input: Value, method: OwnLookup<S>, s, t: S, ex: Value,
+        key: vm.to_property_key(symbol, digits, input).run(s) = (Err(ex), t),
+    ):
+        vm.prototype_has_own_property(symbol, digits, target, input, method).run(s) = (Err(ex), t)
+            ∧ vm.property_is_enumerable(symbol, digits, target, input, method).run(s) = (Err(ex), t)
+    {
+        rw(prototype_has_own_property, property_is_enumerable, Eval::bind, key);
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem own_box_fails<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, target, input: Value, method: OwnLookup<S>, s, t: S, ex: Value,
+        box: vm.ops.to_object(target).run(s) = (Err(ex), t),
+    ): vm.object_has_own(symbol, digits, target, input, method).run(s) = (Err(ex), t) {
+        by rw(object_has_own, Eval::bind, box)
+    }
+
+    theorem own_priority<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, target, input: Value, method: OwnLookup<S>, s, t: S, ex: Value,
+        nullish: target = Null ∨ target = Undefined,
+        key: vm.to_property_key(symbol, digits, input).run(s) = (Err(ex), t),
+    ):
+        vm.object_has_own(symbol, digits, target, input, method).run(s) = vm.ops.error(TypeError).run(s)
+            ∧ vm.prototype_has_own_property(symbol, digits, target, input, method).run(s) = (Err(ex), t)
+            ∧ vm.property_is_enumerable(symbol, digits, target, input, method).run(s) = (Err(ex), t)
+    {
+        apply And::mk(_, vm.own_key_fails(symbol, digits, target, input, method, s, t, ex, key));
+        match nullish {
+            Inl(n) => by rw(n),
+            Inr(u) => by rw(u),
+        }
+    }
+
+    theorem conversion_getter_fails<S>(
+        vm: Calls<S>, symbol, input: ℕ, digits: DecimalFormat, s, t: S, ex: Value,
+        get: vm.ops.get_v(Object(input), SymbolKey(symbol)).run(s) = (Err(ex), t),
+    ): vm.to_property_key(symbol, digits, Object(input)).run(s) = (Err(ex), t) {
+        have failed := lookup_throws(vm, Object(input), SymbolKey(symbol), ex, s, t, get);
+        have pre: vm.to_primitive(symbol, Object(input), Some(StringHint)).run(s) = (Err(ex), t) := {
+            by ground(to_primitive, Value::split, Eval::bind)
+        };
+        by rw(to_property_key, Eval::bind, pre)
+    }
+}

@@ -70,6 +70,8 @@ import typed_key_tree
 import descriptor_editions
 import descriptor_tree
 import display_tree
+import tree_patterns
+from source import HAS_OWN, OBJECT_HAS_OWN, PROTO_HAS_OWN, IS_ENUMERABLE, OWN_TESTS
 import key_schema
 import key_order_tree
 import array_tree
@@ -555,7 +557,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 603)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 607)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -593,23 +595,12 @@ class Import(unittest.TestCase):
                 elif output == LOOSE_OPERATIONS:
                     self.assertIn("fn Calls::loose", view)
                     self.assertNotIn("traversal.hthr:", view)
-                elif output == identifier_model.RULES:
-                    self.assertIn("fn Identifiers::", view)
-                    self.assertNotIn("traversal.hthr:", view)
-                elif output == scope_model.RULES:
-                    self.assertIn("fn Scope::", view)
-                    self.assertNotIn("traversal.hthr:", view)
-                elif output == part_model.RULES:
-                    self.assertIn("fn Part::", view)
-                    self.assertNotIn("traversal.hthr:", view)
-                elif output == constant_model.RULES:
-                    self.assertIn("fn Constant::", view)
-                    self.assertNotIn("traversal.hthr:", view)
-                elif output == bound_model.RULES:
-                    self.assertIn("fn Names::", view)
-                    self.assertNotIn("traversal.hthr:", view)
-                elif output == parameter_model.RULES:
-                    self.assertIn("fn Parameters::", view)
+                elif family := syntax_families.BY_CLAUSE.get(algorithm.clause):
+                    namespaces = {"identifiers": "Identifiers", "scopes": "Scope", "parts": "Part",
+                                  "constants": "Constant", "bindings": "Names", "parameters": "Parameters",
+                                  "instantiations": "Instantiate"}
+                    self.assertEqual(output, family.model.RULES)
+                    self.assertIn(f"fn {namespaces[family.key]}::", view)
                     self.assertNotIn("traversal.hthr:", view)
                 elif output == strict_model.RULES:
                     self.assertIn("fn Strict::", view)
@@ -630,8 +621,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (617, 2610))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (604, 2551, 107))
+        self.assertEqual((full["blocks"], full["steps"]), (621, 2624))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (608, 2565, 107))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -2045,6 +2036,49 @@ class SourceMap(unittest.TestCase):
             with self.assertRaises(ValueError):
                 emit(replace(rule, steps=steps))
 
+    def test_own_tests_trace_the_receiver_conversion_and_own_method(self):
+        rules = {r.clause: r for r in self.rules if r.clause in OWN_TESTS}
+        self.assertEqual(set(rules), OWN_TESTS.keys())
+        for clause, old, wrong in (
+            (HAS_OWN, "[[GetOwnProperty]]", "[[Get]]"),
+            (HAS_OWN, 'effects="user-code"', 'effects="none"'),
+            (HAS_OWN, "_desc_ is *undefined*", "_P_ is *undefined*"),
+            (HAS_OWN, "*true*", "*false*"),
+            (OBJECT_HAS_OWN, "ToObject(_O_)", "ToObject(_P_)"),
+            (OBJECT_HAS_OWN, "? HasOwnProperty", "! HasOwnProperty"),
+            (OBJECT_HAS_OWN, "_obj_, _key_", "_key_, _obj_"),
+            (PROTO_HAS_OWN, "step-hasownproperty-toobject", "step-hasownproperty-topropertykey"),
+            (PROTO_HAS_OWN, "*this* value", "_V_"),
+            (PROTO_HAS_OWN, "? ToPropertyKey", "! ToPropertyKey"),
+            (PROTO_HAS_OWN, "(_O_, _P_)", "(_O_, _V_)"),
+            (IS_ENUMERABLE, "_O_.[[GetOwnProperty]]", "_V_.[[GetOwnProperty]]"),
+            (IS_ENUMERABLE, "[[GetOwnProperty]](_P_)", "[[GetOwnProperty]](_V_)"),
+            (IS_ENUMERABLE, "return *false*", "return *true*"),
+            (IS_ENUMERABLE, "_desc_.[[Enumerable]]", "_O_.[[Enumerable]]"),
+            (IS_ENUMERABLE, "[[Enumerable]]", "[[Configurable]]"),
+        ):
+            rule = rules[clause]
+            edited = replace(rule, steps=tuple(s.replace(old, wrong) for s in rule.steps))
+            with self.subTest(clause=clause, change=old):
+                self.assertNotEqual(edited.steps, rule.steps)
+                with self.assertRaises(ValueError):
+                    emit(edited)
+                with self.assertRaises(ValueError):
+                    check_rule(edited, self.interfaces)
+
+        for clause in (OBJECT_HAS_OWN, PROTO_HAS_OWN, IS_ENUMERABLE):
+            rule = rules[clause]
+            moved = replace(rule, steps=rule.steps[1::-1] + rule.steps[2:])
+            with self.subTest(reorder=clause):
+                for version, box_first in ((rule, clause == OBJECT_HAS_OWN), (moved, clause != OBJECT_HAS_OWN)):
+                    check_rule(version, self.interfaces)
+                    code = emit(version)[0]
+                    self.assertEqual(code.index("vm.ops.to_object") < code.index("vm.to_property_key"), box_first)
+        rule = rules[IS_ENUMERABLE]
+        renamed = replace(rule, steps=tuple(s.replace("_desc_", "_cell_").replace("_O_", "_obj_") for s in rule.steps))
+        check_rule(renamed, self.interfaces)
+        self.assertEqual(emit(rule), emit(renamed))
+
     def test_descriptor_creation_and_lookup_preserve_order_and_effects(self):
         rules = {r.clause: r for r in self.rules if r.clause in LOOKUP_ENTRY}
         self.assertEqual(set(rules), LOOKUP_ENTRY.keys())
@@ -2398,13 +2432,16 @@ class SourceMap(unittest.TestCase):
     def test_is_strict_flows_to_all_six_public_references(self):
         calls = [(r["name"], c) for r in self.index["rules"] for step in r["steps"]
                  for c in step["calls"] if c["name"] == "IsStrict"]
-        self.assertEqual(len(calls), 6)
+        self.assertEqual(len(calls), 7)
+        self.assertEqual(sum(name == "OrdinaryFunctionCreate" for name, _ in calls), 1)
+        self.assertEqual(self.generated[CLOSURES].count("let strict := Strict::is_strict(q.body.code);"), 1)
         self.assertEqual(self.generated[PROPERTY_ACCESS].count("let strict := Strict::is_strict(code);"), 4)
         self.assertEqual(self.generated[SUPER_ACCESS].count("let strict := Strict::is_strict(code);"), 2)
         self.assertEqual(self.interfaces["IsStrict"].clause, strict_schema.IS_STRICT)
         for name, call in calls:
             self.assertEqual(call["marker"], "")
-            self.assertIn("code: Strict::Code", emit(self.named[name])[0])
+            signature = "Strict::is_strict(q.body.code)" if name == "OrdinaryFunctionCreate" else "code: Strict::Code"
+            self.assertIn(signature, emit(self.named[name])[0])
         selected = {a.name for a in self.rules if strict_model.selected(a)}
         sites = [c["name"] for r in self.index["rules"] if r["name"] in selected
                  for step in r["steps"] for c in step["calls"]]
@@ -5615,8 +5652,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 603, "steps": 2551, "tests": 765, "assertions": 107, "calls": 1031,
-            "propagate": 416, "normal": 58, "refinements": 121, "from_assertions": 8, "suppressed": 4,
+            "rules": 607, "steps": 2565, "tests": 767, "assertions": 107, "calls": 1041,
+            "propagate": 426, "normal": 58, "refinements": 121, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -8076,6 +8113,9 @@ class DescriptorTests(unittest.TestCase):
             (1, "_like_.[[Configurable]]", "_like_.[[Enumerable]]"),
             (2, "a function object or *undefined*", "an Object or *undefined*"),
             (2, "[[Getter]]", "[[Get]]"),
+            (0, "step-hasownproperty-topropertykey", "step-hasownproperty-toobject"),
+            (1, "HasOwnProperty(_obj_, _key_)", "HasOwnProperty(_key_, _obj_)"),
+            (2, "Return _propertyDesc_.[[Enumerable]]", "Return _propertyDesc_.[[Configurable]]"),
             (2, "it is a generic Property Descriptor", "it is an accessor Property Descriptor"),
         ):
             versions = [first, release, draft]
@@ -8084,6 +8124,32 @@ class DescriptorTests(unittest.TestCase):
                 versions[index] = versions[index].replace(before, after, 1)
                 with self.assertRaises(ValueError):
                     descriptor_editions.checked(versions)
+
+    def test_own_predicate_tree_uses_anchors_this_and_enumerable(self):
+        t = tree_patterns
+
+        def read(first=False, receiver=None, marker="?", label="toobject", key="P",
+                 effects=True, field="Enumerable", absent=t.FALSE):
+            convert = t.let("P", t.op("? ToPropertyKey", t.read("V")))
+            box = t.let("O", t.op(marker + " ToObject", receiver or t.node("ThisLiteral", hasArticle=False)))
+            args = [(convert, "topropertykey"), (box, label)]
+            if first:
+                args.reverse()
+            anchors = {i: "step-propertyisenumerable-" + op for i, (_, op) in enumerate(args)}
+            lookup = t.method("?", "O", "GetOwnProperty", t.read(key), effects=effects)
+            missing = t.guard(t.pair(t.read("d"), t.node("UndefinedLiteral")), t.returns(absent))
+            body = t.steps(args[0][0], args[1][0], t.let("d", lookup), missing,
+                           t.returns(t.read("d", field)), anchors=anchors)
+            return display_tree.own_test(IS_ENUMERABLE, ["V"], body)
+
+        for first in (False, True):
+            code = read(first)
+            self.assertEqual(code.index("vm.ops.to_object") < code.index("vm.to_property_key"), first)
+            self.assertIn("cell.enumerable()", code)
+        for edit in (dict(receiver=t.read("V")), dict(marker="!"), dict(label="topropertykey"),
+                     dict(key="V"), dict(effects=False), dict(field="Configurable"), dict(absent=t.TRUE)):
+            with self.subTest(edit=edit), self.assertRaises(ValueError):
+                read(**edit)
 
     def test_reification_follows_three_references_in_the_tree(self):
         def variable(name):
@@ -11418,8 +11484,23 @@ class Check(unittest.TestCase):
         self.reject_mutation(BATCH.with_name("eval_list.hthr"), "rest.map(λ tail => [v, ..tail])",
                              "rest.map(λ tail => tail ++ [v])", "batch_order.hthr")
 
+    def test_own_property_proofs_detect_a_different_order_or_answer(self):
+        box = "    let obj <- vm.ops.to_object(target);\n"
+        key = "    let k <- vm.to_property_key(symbol, digits, input);\n"
+        check = "    OwnLookup::has_own_property(method, obj, k)"
+        for old, wrong, proof in (
+            (box + key + check, key + box + check, "own_priority.hthr"),
+            (key + box + check, box + key + check, "own_queries.hthr"),
+            ("Some(_) => Eval::pure(true)", "Some(_) => Eval::pure(false)", "own_queries.hthr"),
+            ("Eval::pure(p.enumerable())", "Eval::pure(p.configurable())", "own_queries.hthr"),
+        ):
+            with self.subTest(change=wrong):
+                self.reject_mutation(PUBLIC_LOOKUP, old, wrong, proof)
+
     def test_returned_descriptors_require_the_right_keys_order_and_creation(self):
-        self.reject_mutation(PUBLIC_LOOKUP, "let obj <- vm.ops.to_object(target)", "let obj <- vm.ops.to_object(input)",
+        self.reject_mutation(PUBLIC_LOOKUP,
+                             "factory: DescriptorFactory<S>,\n) → Eval<S, Value> {\n    let obj <- vm.ops.to_object(target)",
+                             "factory: DescriptorFactory<S>,\n) → Eval<S, Value> {\n    let obj <- vm.ops.to_object(input)",
                              "lookup_laws.hthr")
         self.reject_mutation(PUBLIC_LOOKUP, "_ => vm.ops.error(TypeError)", "_ => Eval::pure(Undefined)",
                              "lookup_laws.hthr")

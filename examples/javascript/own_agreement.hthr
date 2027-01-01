@@ -1,0 +1,90 @@
+// Object.hasOwn and Object.prototype.hasOwnProperty reverse the two
+// conversions. If either one is pure they agree even on a throwing
+// [[GetOwnProperty]], preserving all effects up to the throw.
+import self::public_lookup;
+import self::key_laws;
+
+namespace Calls {
+    fn SameOwn<S>(
+        vm: Calls<S>,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        target, input: Value,
+        method: OwnLookup<S>,
+        s: S,
+    ) → Sort {
+        vm.object_has_own(symbol, digits, target, input, method).run(s) =
+            vm.prototype_has_own_property(symbol, digits, target, input, method).run(s)
+    }
+
+    theorem own_pure_box<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, target, input: Value, method: OwnLookup<S>, s: S, id: ℕ,
+        stable: vm.ops.to_object(target) = Eval::pure(id),
+    ): vm.SameOwn(symbol, digits, target, input, method, s) {
+        rw(SameOwn, object_has_own, prototype_has_own_property, stable);
+        Refl()
+    }
+
+    theorem own_pure_key<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, target, input: Value, method: OwnLookup<S>, s: S,
+        k: PropertyKey,
+        stable: vm.to_property_key(symbol, digits, input) = Eval::pure(k),
+    ): vm.SameOwn(symbol, digits, target, input, method, s) {
+        rw(SameOwn, object_has_own, prototype_has_own_property, stable);
+        Refl()
+    }
+
+    theorem own_object<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, id: ℕ, input: Value, method: OwnLookup<S>, s: S,
+    ): vm.SameOwn(symbol, digits, Object(id), input, method, s) {
+        own_pure_box(vm, symbol, digits, Object(id), input, method, s, id, Refl())
+    }
+
+    theorem own_primitive<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, target: Value, p: Primitive, method: OwnLookup<S>, s: S,
+    ): vm.SameOwn(symbol, digits, target, p.value(), method, s) {
+        let k: PropertyKey := match p {
+            Plain(x) => StringKey(x.to_string(digits)),
+            SymbolId(id) => SymbolKey(id),
+        };
+        apply own_pure_key(vm, symbol, digits, target, p.value(), method, s, k);
+        rw(to_property_key, already_primitive);
+        match p {
+            _ => Refl(),
+        }
+    }
+
+    theorem different_own<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, target, input: Value, method: OwnLookup<S>, s: S,
+        differs: ¬vm.SameOwn(symbol, digits, target, input, method, s),
+    ): (∃ p: Primitive, target = p.value()) ∧ ∃ id: ℕ, input = Object(id) {
+        have target_shape: ∃ p: Primitive, target = p.value() := match a: target.split() {
+            Inl(p) => ⟨p, {
+                have back := target.split_value;
+                rw(a) in back;
+                back.symm
+            }⟩,
+            Inr(id) => {
+                have back := target.split_value;
+                rw(a) in back;
+                have eq: target = Object(id) := back.symm;
+                rw(eq) in differs;
+                false_elim(differs(own_object(vm, symbol, digits, id, input, method, s)))
+            },
+        };
+        match b: input.split() {
+            Inr(id) => ⟨target_shape, id, {
+                have back := input.split_value;
+                rw(b) in back;
+                back.symm
+            }⟩,
+            Inl(p) => {
+                have back := input.split_value;
+                rw(b) in back;
+                have eq: input = p.value() := back.symm;
+                rw(eq) in differs;
+                false_elim(differs(own_primitive(vm, symbol, digits, target, p, method, s)))
+            },
+        }
+    }
+}

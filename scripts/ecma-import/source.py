@@ -30,7 +30,7 @@ import closure_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "03208c79598c30a8b46efc0da5eeec0682d4c5ce8d8df8b392816143ac79e6ba"
+SNAPSHOT_SHA256 = "547650857eaa5e7f3ec2bf056a7e8febf8da92b854ff82671c8eb0aa146eb45c"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -176,7 +176,18 @@ PUBLIC_LOOKUP = DIRECTORY / "public_lookup.hthr"
 FROM_DESCRIPTOR = "sec-frompropertydescriptor"
 LOOKUP_REFLECT = "sec-reflect.getownpropertydescriptor"
 LOOKUP_OBJECT = "sec-object.getownpropertydescriptor"
+HAS_OWN = "sec-hasownproperty"
+OBJECT_HAS_OWN = "sec-object.hasown"
+PROTO_HAS_OWN = "sec-object.prototype.hasownproperty"
+IS_ENUMERABLE = "sec-object.prototype.propertyisenumerable"
+OWN_TESTS = {
+    HAS_OWN: f"HasOwnProperty ( {PROPERTY}): either a normal completion containing a Boolean or a throw completion",
+    OBJECT_HAS_OWN: "Object.hasOwn ( _O_, _P_ )",
+    PROTO_HAS_OWN: "Object.prototype.hasOwnProperty ( _V_ )",
+    IS_ENUMERABLE: "Object.prototype.propertyIsEnumerable ( _V_ )",
+}
 LOOKUP_ENTRY = {
+    **OWN_TESTS,
     FROM_DESCRIPTOR: ("FromPropertyDescriptor ( _Desc_: a Property Descriptor or *undefined*, ): "
                       "an Object or *undefined*"),
     LOOKUP_REFLECT: "Reflect.getOwnPropertyDescriptor ( _target_, _propertyKey_ )",

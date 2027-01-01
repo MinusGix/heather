@@ -12,6 +12,7 @@ import strict_schema
 from references import COMPUTED, NAMED
 from source import REFLECT_GET, REFLECT_SET, REFLECT_METHODS
 from source import FROM_DESCRIPTOR, LOOKUP_REFLECT, LOOKUP_OBJECT
+from source import HAS_OWN, OBJECT_HAS_OWN, PROTO_HAS_OWN, IS_ENUMERABLE, OWN_TESTS
 from source import ARRAY_CREATE, ARRAY_SET_LENGTH, ARRAY_DEFINE
 from source import ENUMERABLE, ENUMERABLE_OPS, FUNCTION_LABELS, SET_LENGTH
 from source import PROXY_KEYS, LIST_FROM_ARRAY, ARRAY_FROM_LIST, GET_KEYS, OWN_NAMES, OWN_SYMBOLS, REFLECT_KEYS
@@ -241,7 +242,7 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
             return "an internal slot name"
         object_rule = (
             "sec-" + name.lower() in (OBJECT_HEADERS | DEFINE_RULES)
-            or name in ("DefinePropertyOrThrow", "OrdinaryGetOwnProperty", "Get", "Set", "HasProperty",
+            or name in ("DefinePropertyOrThrow", "OrdinaryGetOwnProperty", "Get", "Set", "HasProperty", "HasOwnProperty",
                         "GetV", "GetMethod", "CreateDataPropertyOrThrow")
             or kind == "InternalMethodHead"
         )
@@ -453,6 +454,16 @@ def audit(algorithm, calls, arities):
         require(calls.other["InvokeMethodExpression"] == 2, "expected a key snapshot and per-key descriptor lookup")
     if algorithm.clause == FROM_DESCRIPTOR:
         extra.update({"OrdinaryObjectCreate": ("", 1), "CreateDataPropertyOrThrow": ("!", 3)})
+    if algorithm.clause in OWN_TESTS:
+        if algorithm.clause != HAS_OWN:
+            extra.update({"ToPropertyKey": ("?", 1), "ToObject": ("?", 1)})
+        if algorithm.clause in (OBJECT_HAS_OWN, PROTO_HAS_OWN):
+            extra["HasOwnProperty"] = ("?", 2)
+        else:
+            require(algorithm.clause in (HAS_OWN, IS_ENUMERABLE), "unrecognized own property predicate")
+            syntax.add("InvokeMethodExpression")
+            require(calls.other["InvokeMethodExpression"] == 1 and calls.methods == {"?[[GetOwnProperty]]": 1},
+                    "expected one throwing own-property lookup")
     if algorithm.clause in (LOOKUP_REFLECT, LOOKUP_OBJECT):
         extra["ToPropertyKey"] = ("?", 1)
         if algorithm.clause == LOOKUP_OBJECT:

@@ -1,0 +1,114 @@
+// The two prototype methods differ only in the final Boolean. This
+// holds even when key conversion, boxing or the method can throw.
+import self::own_agreement;
+
+namespace OwnLookup {
+    fn enumerable(cell: Option<OwnProperty>) → Bool {
+        match cell {
+            None => false,
+            Some(p) => p.enumerable(),
+        }
+    }
+
+    fn answer(expose: Bool, cell: Option<OwnProperty>) → Bool {
+        if expose { enumerable(cell) } else { cell.is_some() }
+    }
+
+    fn project<S>(expose: Bool, reading: Result<Option<OwnProperty>, Value> × S) → Result<Bool, Value> × S {
+        let (result, later) := reading;
+        match result {
+            Err(e) => (Err(e), later),
+            Ok(p) => (Ok(answer(expose, p)), later),
+        }
+    }
+
+    fn record<S>(
+        method: OwnLookup<S>,
+        vm: Calls<S>,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        target, input: Value,
+    ) → Eval<S, Option<OwnProperty>> {
+        let k <- vm.to_property_key(symbol, digits, input);
+        let id <- vm.ops.to_object(target);
+        method(id, k)
+    }
+
+    theorem present<S>(method: OwnLookup<S>, obj: ℕ, k: PropertyKey, s: S):
+        has_own_property(method, obj, k).run(s) = project(false, method(obj, k).run(s))
+    {
+        by ground(has_own_property, Eval::bind, Eval::pure, project, answer, Option::is_some)
+    }
+
+    theorem inspect<S>(
+        method: OwnLookup<S>, vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, target, input: Value, s: S,
+    ):
+        vm.prototype_has_own_property(symbol, digits, target, input, method).run(s) =
+        project(false, record(method, vm, symbol, digits, target, input).run(s))
+            ∧ vm.property_is_enumerable(symbol, digits, target, input, method).run(s) =
+        project(true, record(method, vm, symbol, digits, target, input).run(s))
+    {
+        by ground(Calls::prototype_has_own_property, Calls::property_is_enumerable,
+            record, has_own_property, Eval::bind, Eval::pure, project, answer, Option::is_some, enumerable)
+    }
+
+    theorem consequences<S>(r: Result<Option<OwnProperty>, Value> × S):
+        project(false, r).snd = project(true, r).snd
+            ∧ (∀ e: Value, project(false, r).fst = Err(e) ↔ project(true, r).fst = Err(e))
+            ∧ (project(true, r).fst = Ok(true) → project(false, r).fst = Ok(true))
+    {
+        by ground(project, answer, enumerable, Option::is_some)
+    }
+
+    theorem same_effects<S>(
+        method: OwnLookup<S>, vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, target, input: Value, s: S,
+    ):
+        vm.prototype_has_own_property(symbol, digits, target, input, method).run(s).snd =
+        vm.property_is_enumerable(symbol, digits, target, input, method).run(s).snd
+            ∧ (∀ e: Value, vm.prototype_has_own_property(symbol, digits, target, input, method).run(s).fst = Err(e)
+                ↔ vm.property_is_enumerable(symbol, digits, target, input, method).run(s).fst = Err(e))
+            ∧ (vm.property_is_enumerable(symbol, digits, target, input, method).run(s).fst = Ok(true)
+                → vm.prototype_has_own_property(symbol, digits, target, input, method).run(s).fst = Ok(true))
+    {
+        let ⟨own, visible⟩ := inspect(method, vm, symbol, digits, target, input, s);
+        rw(own, visible);
+        consequences(record(method, vm, symbol, digits, target, input).run(s))
+    }
+
+    // A lookup on any object with an already converted key. The
+    // internal method can still be effectful, for example on a Proxy.
+    theorem selected<S>(
+        method: OwnLookup<S>, vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, obj: ℕ, k: PropertyKey, s: S,
+    ): record(method, vm, symbol, digits, Object(obj), k.value()).run(s) = method(obj, k).run(s) {
+        by rw(record, vm.key_identity(symbol, digits, k))
+    }
+
+    fn Results<S>(
+        method: OwnLookup<S>,
+        vm: Calls<S>,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        obj: ℕ,
+        k: PropertyKey,
+        s, t: S,
+        present, visible: Bool,
+    ) → Sort {
+        vm.object_has_own(symbol, digits, Object(obj), k.value(), method).run(s) = (Ok(present), t)
+            ∧ vm.prototype_has_own_property(symbol, digits, Object(obj), k.value(), method).run(s) = (Ok(present), t)
+            ∧ vm.property_is_enumerable(symbol, digits, Object(obj), k.value(), method).run(s) = (Ok(visible), t)
+    }
+
+    theorem results<S>(
+        method: OwnLookup<S>, vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, obj: ℕ, k: PropertyKey, s, t: S,
+        cell: Option<OwnProperty>,
+        found: method(obj, k).run(s) = (Ok(cell), t),
+    ): Results(method, vm, symbol, digits, obj, k, s, t, cell.is_some(), enumerable(cell)) {
+        let ⟨own, visible⟩ := inspect(method, vm, symbol, digits, Object(obj), k.value(), s);
+        have actual := selected(method, vm, symbol, digits, obj, k, s).trans(found);
+        rw(actual) in own;
+        rw(actual) in visible;
+        have equal := vm.own_object(symbol, digits, obj, k.value(), method, s);
+        rw(Calls::SameOwn) in equal;
+        ⟨equal.trans(own), own, visible⟩
+    }
+}

@@ -1,0 +1,125 @@
+// Object.hasOwn(null, key) versus
+// Object.prototype.hasOwnProperty.call(null, key).
+// The getter for key[Symbol.toPrimitive] throws null. Record the exact
+// receiver and arguments, as well as any TypeError allocation.
+import self::own_priority;
+import self::own_ordinary;
+
+namespace OwnExample {
+    inductive Event {
+        Called(method: ℕ, receiver: Value, arguments: List<Value>),
+        Created(id: ℕ, kind: Allocation),
+    }
+
+    struct Log {
+        next: ℕ,
+        events: List<Event>,
+    }
+
+    fn Heap → Sort { KeyLog<Log> }
+
+    fn update(h: Heap, id: ℕ, event: Event) → Heap {
+        let log := Log::mk(id, [event, ..h.heap.extra.events]);
+        h with { heap = h.heap with { extra = log } }
+    }
+
+    fn allocate(kind: Allocation, h: Heap) → ℕ × Heap {
+        let i := h.heap.extra.next;
+        (i, update(h, i + 1, Created(i, kind)))
+    }
+
+    fn getter(method: ℕ, receiver: Value, args: List<Value>) → Eval<Heap, Value> {
+        Eval::mk(λ h => (Err(Null), update(h, h.heap.extra.next, Called(method, receiver, args))))
+    }
+
+    // Object 0 has the getter at address 1. The next allocation is 2.
+    fn vm → Calls<Heap> {
+        Calls::mk(KeyLog::properties(getter, allocate), λ i => i == 1, λ i _ => getter(i))
+    }
+
+    fn empty → Heap { KeyLog::empty(Log::mk(2, [])) }
+
+    fn property → OwnProperty { AccessorProperty(Some(1), None, true, true) }
+
+    fn before(symbol: ℕ) → Heap { empty.put(0, SymbolKey(symbol), property) }
+
+    fn called(symbol: ℕ) → Heap { update(before(symbol), 2, Called(1, Object(0), [])) }
+
+    fn failed(symbol: ℕ) → Heap { update(before(symbol), 3, Created(2, TypeError)) }
+
+    theorem conversion(symbol: ℕ, digits: DecimalFormat):
+        vm.to_property_key(symbol, digits, Object(0)).run(before(symbol)) = (Err(Null), called(symbol))
+    {
+        let key := PropertyKey::SymbolKey(symbol);
+        let h := before(symbol);
+        have hit: h.heap.own(0, key) = Some(property) := empty.heap.installed(0, key, property);
+        have read := h.get_find(getter, allocate, 0, key, Object(0));
+        rw(ObjectHeap::find, ObjectHeap::first, hit) in read;
+        vm.conversion_getter_fails(symbol, 0, digits, h, called(symbol), Null, read)
+    }
+
+    theorem priority(symbol: ℕ, digits: DecimalFormat, target: Value, nullish: target = Null ∨ target = Undefined):
+        vm.object_has_own(symbol, digits, target, Object(0), KeyLog::lookup).run(before(symbol)) =
+        (Err(Object(2)), failed(symbol))
+            ∧ vm.prototype_has_own_property(symbol, digits, target, Object(0), KeyLog::lookup).run(before(symbol)) =
+        (Err(Null), called(symbol))
+            ∧ vm.property_is_enumerable(symbol, digits, target, Object(0), KeyLog::lookup).run(before(symbol)) =
+        (Err(Null), called(symbol))
+    {
+        vm.own_priority(symbol, digits, target, Object(0), KeyLog::lookup, before(symbol), called(symbol),
+            Null, nullish, conversion(symbol, digits))
+    }
+
+    fn threw_null<S>(out: Result<Bool, Value> × S) → Bool {
+        match out.fst {
+            Err(Null) => true,
+            _ => false,
+        }
+    }
+
+    theorem apart<S>(a, b: S, id: ℕ): ((Err(Object(id)): Result<Bool, Value>), a) ≠ (Err(Null), b) {
+        λ eq => {
+            have clash: false = true := cong_fn(threw_null, eq);
+            by ground
+        }
+    }
+
+    theorem different_results<S>(
+        vm: Calls<S>, symbol: ℕ, digits: DecimalFormat, target, input: Value, method: OwnLookup<S>, h, a, b: S, id: ℕ,
+        first: vm.object_has_own(symbol, digits, target, input, method).run(h) = (Err(Object(id)), a),
+        second: vm.prototype_has_own_property(symbol, digits, target, input, method).run(h) = (Err(Null), b),
+    ): ¬vm.SameOwn(symbol, digits, target, input, method, h) {
+        λ eq => apart(a, b, id)(first.symm.trans(eq).trans(second))
+    }
+
+    theorem differs(
+        symbol: ℕ, digits: DecimalFormat, target: Value,
+        bad: target = Null ∨ target = Undefined,
+    ): ¬vm.SameOwn(symbol, digits, target, Object(0), KeyLog::lookup, before(symbol)) {
+        let ⟨a, b, _⟩ := priority(symbol, digits, target, bad);
+        different_results(vm, symbol, digits, target, Object(0), KeyLog::lookup, before(symbol),
+            failed(symbol), called(symbol), 2, a, b)
+    }
+
+    theorem enumerable(symbol: ℕ, digits: DecimalFormat):
+        OwnLookup::Results(KeyLog::lookup, vm, symbol, digits, 0, SymbolKey(symbol), before(symbol), before(symbol), true, true)
+    {
+        let h := before(symbol);
+        let k := PropertyKey::SymbolKey(symbol);
+        have cell: h.heap.own(0, k) = Some(property) := empty.heap.installed(0, k, property);
+        have own := OwnLookup::logged(h, vm, symbol, digits, 0, k);
+        rw(cell) in own;
+        own
+    }
+
+    theorem counterexample(symbol: ℕ, digits: DecimalFormat):
+        before(symbol).valid()
+            ∧ OwnLookup::Results(KeyLog::lookup, vm, symbol, digits, 0, SymbolKey(symbol), before(symbol), before(symbol), true, true)
+            ∧ ¬vm.SameOwn(symbol, digits, Null, Object(0), KeyLog::lookup, before(symbol))
+            ∧ ¬vm.SameOwn(symbol, digits, Undefined, Object(0), KeyLog::lookup, before(symbol))
+    {
+        have valid := empty.put_valid(0, SymbolKey(symbol), property, KeyLog::initial(Log::mk(2, [])));
+        ⟨valid, enumerable(symbol, digits), differs(symbol, digits, Null, Inl(Refl())),
+            differs(symbol, digits, Undefined, Inr(Refl()))⟩
+    }
+}

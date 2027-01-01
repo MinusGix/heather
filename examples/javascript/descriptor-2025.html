@@ -361,6 +361,65 @@
         </emu-alg>
       </emu-clause>
 
+    <emu-clause id="sec-hasownproperty" type="abstract operation">
+      <h1>
+        HasOwnProperty (
+          _O_: an Object,
+          _P_: a property key,
+        ): either a normal completion containing a Boolean or a throw completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It is used to determine whether an object has an own property with the specified property key.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _desc_ be ? <emu-meta effects="user-code">_O_.[[GetOwnProperty]]</emu-meta>(_P_).
+        1. If _desc_ is *undefined*, return *false*.
+        1. Return *true*.
+      </emu-alg>
+    </emu-clause>
+
+      <emu-clause id="sec-object.hasown">
+        <h1>Object.hasOwn ( _O_, _P_ )</h1>
+        <p>This function performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _obj_ be ? ToObject(_O_).
+          1. Let _key_ be ? ToPropertyKey(_P_).
+          1. Return ? HasOwnProperty(_obj_, _key_).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-object.prototype.hasownproperty">
+        <h1>Object.prototype.hasOwnProperty ( _V_ )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. [id="step-hasownproperty-topropertykey"] Let _P_ be ? ToPropertyKey(_V_).
+          1. [id="step-hasownproperty-toobject"] Let _O_ be ? ToObject(*this* value).
+          1. Return ? HasOwnProperty(_O_, _P_).
+        </emu-alg>
+        <emu-note>
+          <p>The ordering of steps <emu-xref href="#step-hasownproperty-topropertykey"></emu-xref> and <emu-xref href="#step-hasownproperty-toobject"></emu-xref> is chosen to ensure that any exception that would have been thrown by step <emu-xref href="#step-hasownproperty-topropertykey"></emu-xref> in previous editions of this specification will continue to be thrown even if the *this* value is *undefined* or *null*.</p>
+        </emu-note>
+      </emu-clause>
+
+      <emu-clause id="sec-object.prototype.propertyisenumerable">
+        <h1>Object.prototype.propertyIsEnumerable ( _V_ )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. [id="step-propertyisenumerable-topropertykey"] Let _P_ be ? ToPropertyKey(_V_).
+          1. [id="step-propertyisenumerable-toobject"] Let _O_ be ? ToObject(*this* value).
+          1. Let _desc_ be ? <emu-meta effects="user-code">_O_.[[GetOwnProperty]]</emu-meta>(_P_).
+          1. If _desc_ is *undefined*, return *false*.
+          1. Return _desc_.[[Enumerable]].
+        </emu-alg>
+        <emu-note>
+          <p>This method does not consider objects in the prototype chain.</p>
+        </emu-note>
+        <emu-note>
+          <p>The ordering of steps <emu-xref href="#step-propertyisenumerable-topropertykey"></emu-xref> and <emu-xref href="#step-propertyisenumerable-toobject"></emu-xref> is chosen to ensure that any exception that would have been thrown by step <emu-xref href="#step-propertyisenumerable-topropertykey"></emu-xref> in previous editions of this specification will continue to be thrown even if the *this* value is *undefined* or *null*.</p>
+        </emu-note>
+      </emu-clause>
+
       <emu-clause id="sec-frompropertydescriptor" type="abstract operation">
         <h1>
           FromPropertyDescriptor (

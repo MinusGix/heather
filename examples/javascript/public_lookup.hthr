@@ -2,6 +2,58 @@
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
 import self::display_inputs;
 
+// ECMA-262 #sec-hasownproperty
+fn OwnLookup::has_own_property<S>(method: OwnLookup<S>, obj: ℕ, k: PropertyKey) → Eval<S, Bool> {
+    let desc <- method(obj, k);
+    match desc {
+        None => Eval::pure(false),
+        Some(_) => Eval::pure(true),
+    }
+}
+
+// ECMA-262 #sec-object.hasown
+fn Calls::object_has_own<S>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    target, input: Value,
+    method: OwnLookup<S>,
+) → Eval<S, Bool> {
+    let obj <- vm.ops.to_object(target);
+    let k <- vm.to_property_key(symbol, digits, input);
+    OwnLookup::has_own_property(method, obj, k)
+}
+
+// ECMA-262 #sec-object.prototype.hasownproperty
+fn Calls::prototype_has_own_property<S>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    target, input: Value,
+    method: OwnLookup<S>,
+) → Eval<S, Bool> {
+    let k <- vm.to_property_key(symbol, digits, input);
+    let obj <- vm.ops.to_object(target);
+    OwnLookup::has_own_property(method, obj, k)
+}
+
+// ECMA-262 #sec-object.prototype.propertyisenumerable
+fn Calls::property_is_enumerable<S>(
+    vm: Calls<S>,
+    symbol: ℕ,
+    digits: DecimalFormat,
+    target, input: Value,
+    method: OwnLookup<S>,
+) → Eval<S, Bool> {
+    let k <- vm.to_property_key(symbol, digits, input);
+    let obj <- vm.ops.to_object(target);
+    let desc <- method(obj, k);
+    match desc {
+        None => Eval::pure(false),
+        Some(p) => Eval::pure(p.enumerable()),
+    }
+}
+
 // ECMA-262 #sec-frompropertydescriptor
 fn PropertyDescriptor::entries(d: PropertyDescriptor) → List<DescriptorEntry> {
     DescriptorEntry::collect(d, [ValueKey, WritableKey, GetterKey, SetterKey, EnumerableKey, ConfigurableKey])

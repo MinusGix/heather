@@ -1,4 +1,4 @@
-"""Read FromPropertyDescriptor and both single-property lookups.
+"""Read FromPropertyDescriptor, single-property lookups and own property predicates.
 
 A field test, the key of the new property and the original field must
 agree. Preserve construction order even though readback cares only about
@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from descriptor_schema import FIELDS
 from source import FROM_DESCRIPTOR, LOOKUP_OBJECT, LOOKUP_REFLECT
+from source import HAS_OWN, OBJECT_HAS_OWN, PROTO_HAS_OWN, IS_ENUMERABLE, OWN_TESTS
 from structured import require
 from write_model import WriteReader
 
@@ -20,6 +21,12 @@ class Display:
 @dataclass(frozen=True)
 class Lookup:
     reject: str  # empty when ToObject handles conversion
+
+
+@dataclass(frozen=True)
+class OwnTest:
+    conversions: tuple[str, ...]
+    result: str  # invoke HasOwnProperty, check presence, or read Enumerable
 
 
 class Reader(WriteReader):
@@ -41,6 +48,38 @@ class Reader(WriteReader):
         self.expect(f"Return {obj}.")
         return Display(tuple(fields))
 
+    def own_test(self, clause):
+        # Two calls on arbitrary Values. Record their actual order so
+        # that interchanging them changes both the term and its proof.
+        conversions = []
+        if clause == HAS_OWN:
+            obj, key = self.names["_O_"], self.names["_P_"]
+        else:
+            anchor = {PROTO_HAS_OWN: "hasownproperty", IS_ENUMERABLE: "propertyisenumerable"}.get(clause)
+            target = "*this* value" if anchor else self.names["_O_"]
+            value = self.names["_V_" if anchor else "_P_"]
+            inputs = {"ToObject": (target, "Object"), "ToPropertyKey": (value, "Key")}
+            bound = {}
+            for _ in range(2):
+                callee = "ToObject" if "ToObject(" in self.ahead() else "ToPropertyKey"
+                require(callee not in bound, "repeated coercion in own property test")
+                argument, ty = inputs[callee]
+                step = f"step-{anchor}-{callee.lower()}" if anchor else None
+                name = self.bind(f"? {callee}({argument})", anchor=step)
+                self.after[self.index] = {name: ty}
+                bound[callee] = name
+                conversions.append(callee)
+            obj, key = bound["ToObject"], bound["ToPropertyKey"]
+        if clause in (OBJECT_HAS_OWN, PROTO_HAS_OWN):
+            self.expect(f"Return ? HasOwnProperty({obj}, {key}).")
+            return OwnTest(tuple(conversions), "invoke")
+        desc = self.method(obj, "[[GetOwnProperty]]", (key,), 0, bind=True)
+        self.after[self.index] = {desc: "Descriptor|Undefined"}
+        self.expect(f"If {desc} is *undefined*, return *false*.")
+        result = "*true*" if clause == HAS_OWN else f"{desc}.[[Enumerable]]"
+        self.expect(f"Return {result}.")
+        return OwnTest(tuple(conversions), "present" if clause == HAS_OWN else "enumerable")
+
     def lookup(self, reflect):
         if reflect:
             obj = self.names["_target_"]
@@ -61,6 +100,8 @@ def read(rule):
     reader = Reader(rule)
     if rule.clause == FROM_DESCRIPTOR:
         reader.plan = reader.display()
+    elif rule.clause in OWN_TESTS:
+        reader.plan = reader.own_test(rule.clause)
     else:
         require(rule.clause in (LOOKUP_REFLECT, LOOKUP_OBJECT), "unknown descriptor caller")
         reader.plan = reader.lookup(rule.clause == LOOKUP_REFLECT)

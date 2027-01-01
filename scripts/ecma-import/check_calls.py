@@ -51,6 +51,7 @@ import key_order_model
 from source import ARRAY_METHODS, ARRAY_SET_LENGTH, KEY_HEADERS
 from source import BATCH_ENTRY, DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE
 from source import LOOKUP_ENTRY, LOOKUP_OBJECT, LOOKUP_REFLECT, FROM_DESCRIPTOR
+from source import OBJECT_HAS_OWN, PROTO_HAS_OWN, IS_ENUMERABLE
 import typed_key
 import reflect_model
 from source import DESCRIPTOR_RULES, DEFINE_RULES, DEFINE_REFLECT, DEFINE_OBJECT, WRITE_ENTRY
@@ -313,6 +314,7 @@ def initial(rule, catalog):
     if rule.production:
         return {}
     if rule.clause in (IS_VIEW, DEFINE_REFLECT, DEFINE_OBJECT, LOOKUP_REFLECT, LOOKUP_OBJECT,
+                        OBJECT_HAS_OWN, PROTO_HAS_OWN, IS_ENUMERABLE,
                         DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE, OWN_NAMES, OWN_SYMBOLS, REFLECT_KEYS,
                         OBJECT_ENTRIES, OBJECT_KEYS, OBJECT_VALUES) or rule.clause in REFLECT_METHODS or rule.clause in (TYPED_ACCESSORS | VIEW_ACCESSORS | VIEW_METHODS | COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | MATH_BUILTINS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
             "Array.prototype.at", "BigInt.prototype.toString", "BigInt", "BigInt.asIntN", "BigInt.asUintN", "Object.is", "Date.prototype[Symbol.toPrimitive]", "Object.isExtensible", "Reflect.isExtensible"):

@@ -1040,6 +1040,29 @@ and configurable. The generator rows say nothing about the value of an
 parent. These proofs only run property reads that hit own data. Linking
 the intrinsic prototype chains for inherited reads is still open.
 
+### Can an own property distinguish the generators?
+
+```js
+function* iter() {}
+Object.hasOwn(iter, "prototype")                 // true
+Object.hasOwn(iter.prototype, "constructor")     // false
+"constructor" in iter.prototype                  // true
+```
+
+[`owns_prototype`](../../examples/javascript/own_block.hthr) resolves the
+identifier in the block and runs `Object.hasOwn`. It recovers the third
+column above. For every selected declaration with an own prototype,
+[`constructor_signal`](../../examples/javascript/own_block.hthr) reads
+that prototype through the member expression and runs the second test.
+It gives exactly `IsConstructor` on the function. Neither computation
+changes the state. Both properties, whenever present, are non-enumerable,
+so `propertyIsEnumerable` alone cannot make this distinction.
+
+The result is for these declarations at block entry. A later deletion
+could break it. The last line illustrates why the own check matters.
+Following an inherited property in that line still needs a model of
+the intrinsics.
+
 ### Does reading a function change its key order?
 
 ```js

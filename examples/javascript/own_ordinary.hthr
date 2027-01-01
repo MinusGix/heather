@@ -1,0 +1,24 @@
+// Ordinary property tests expose presence and enumerability, including
+// those of an accessor. Neither operation invokes a getter. The concrete
+// stores can contain inherited descriptors of either kind.
+import self::own_queries;
+import self::lookup_laws;
+import self::key_properties;
+
+namespace OwnLookup {
+    theorem ordinary<X>(
+        h: ObjectHeap<X>, vm: Calls<ObjectHeap<X>>, symbol: ℕ, digits: DecimalFormat, obj: ℕ, key: PropertyKey,
+    ): Results(ObjectHeap::lookup_method, vm, symbol, digits, obj, key, h, h,
+        h.own(obj, key).is_some(), enumerable(h.own(obj, key)))
+    {
+        results(ObjectHeap::lookup_method, vm, symbol, digits, obj, key, h, h, h.own(obj, key), h.observe(obj, key))
+    }
+
+    theorem logged<X>(
+        h: KeyLog<X>, vm: Calls<KeyLog<X>>, symbol: ℕ, digits: DecimalFormat, obj: ℕ, key: PropertyKey,
+    ): Results(KeyLog::lookup, vm, symbol, digits, obj, key, h, h,
+        h.heap.own(obj, key).is_some(), enumerable(h.heap.own(obj, key)))
+    {
+        results(KeyLog::lookup, vm, symbol, digits, obj, key, h, h, h.heap.own(obj, key), h.read(obj, key))
+    }
+}

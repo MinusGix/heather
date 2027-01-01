@@ -255,6 +255,66 @@ lacked resizable buffers for six. SpiderMonkey and both Node builds
 passed all 2,274 runs each. These counts describe those directories
 at the pinned revision. A pass there does not settle getter order.
 
+## Can two ownership tests disagree?
+
+```js
+const key = {
+  get [Symbol.toPrimitive]() {
+    throw null
+  }
+}
+Object.hasOwn(key, Symbol.toPrimitive)                 // true
+Object.hasOwn(null, key)                               // throws TypeError
+Object.prototype.hasOwnProperty.call(null, key)        // throws null
+Object.prototype.propertyIsEnumerable.call(null, key)  // throws null
+```
+
+Run the throwing lines separately. The first call asks about the
+accessor itself, which is an own property. The other calls would have
+to convert `key` to a property key. `Object.hasOwn` rejects `null` first.
+The two prototype methods try to convert `key` first, so the getter
+runs and its exception wins.
+
+This difference follows from the order of the first two lines of
+[the generated operations](../../examples/javascript/public_lookup.hthr).
+The [text reader](../../scripts/ecma-import/display_model.py) records
+the order in the spec. An [independent reader](../../scripts/ecma-import/display_tree.py)
+recovers it from ESMeta's tree. Both check which value each conversion
+takes, where the step identifier belongs and where exceptions propagate.
+Swapping the conversions still gives a well-typed term. It breaks the
+[priority proof](../../examples/javascript/own_priority.hthr).
+
+[`counterexample`](../../examples/javascript/own_example.hthr) constructs
+a valid creation log and the accessor descriptor. `priority` records one
+getter call with the key object as receiver and no arguments, or one
+allocation of a `TypeError` with no getter call. It works for `undefined`
+as well as `null` and any identity for the well-known symbol. Both Node
+versions, both QuickJS versions and SpiderMonkey 128 gave these results.
+
+### When can I change the call?
+
+For fixed arguments and the original built-ins,
+[`different_own`](../../examples/javascript/own_agreement.hthr) proves
+that disagreement requires a primitive receiver **and** an object key.
+An object receiver or primitive key suffices for agreement. The
+comparison includes exceptions and the final state. It assumes the same
+initial state, conversion methods and internal lookup in both runs.
+It does not cover changes to the expressions that compute the arguments,
+or a shadowed `hasOwnProperty`.
+
+[`same_effects`](../../examples/javascript/own_queries.hthr) relates the
+two prototype methods even when the key or the internal method can
+throw. Both leave the same state and throw in exactly the same cases
+with the same value. A true enumerability result implies ownership.
+The converse fails on a hidden property, such as a function's
+[own prototype](javascript-functions.md#can-an-own-property-distinguish-the-generators).
+
+[`ordinary` and `logged`](../../examples/javascript/own_ordinary.hthr)
+specialize the result to a String or Symbol key on an ordinary object.
+All three calls consult its own descriptor and preserve the entire
+heap. An inherited property contributes nothing. Neither a getter on
+the object nor one on its prototype runs during this test.
+
 ## When does a descriptor round trip?
 
 A common way to preserve a property, including its flags, is to copy its

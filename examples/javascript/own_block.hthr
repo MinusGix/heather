@@ -1,0 +1,100 @@
+// The lexical binding selects a function *before* the first statement.
+// Ask the public built-ins about properties of that allocation, then
+// read f.prototype through the scope and inspect it the same way.
+import self::own_ordinary;
+import self::block_reflection;
+
+namespace BlockInit::Functions {
+    theorem optional_property<X>(
+        h: KeyLog<X>, vm: Calls<KeyLog<X>>, symbol: ℕ, digits: DecimalFormat, obj: ℕ, key: PropertyKey, present: Bool,
+        v: Value, config: Bool,
+        found: h.heap.own(obj, key) = if present { Some(DataProperty(v, true, false, config)) } else { None },
+    ): OwnLookup::Results(KeyLog::lookup, vm, symbol, digits, obj, key, h, h, present, false) {
+        have answers := OwnLookup::logged(h, vm, symbol, digits, obj, key);
+        rw(found) in answers;
+        match present {
+            _ => answers,
+        }
+    }
+
+    theorem has_prototype<X>(
+        vm: Calls<KeyLog<Active<X>>>, symbol: ℕ, digits: DecimalFormat, t: State<Store<X>>, q: Instantiate::Inputs,
+        f: Names::HoistableDeclaration,
+        selected: Winner(t, q, f),
+    ): OwnLookup::Results(KeyLog::lookup, vm, symbol, digits, q.id, Promotion::prototype, scope(t), scope(t),
+        Instantiate::has_prototype(Instantiate::view(f).kind), false)
+    {
+        let ⟨_, _, visible, _, _⟩ := selected;
+        optional_property(scope(t), vm, symbol, digits, q.id, Promotion::prototype,
+            Instantiate::has_prototype(Instantiate::view(f).kind), Object(q.id + 1), false, visible.right)
+    }
+
+    theorem has_constructor<X>(
+        vm: Calls<KeyLog<Active<X>>>, symbol: ℕ, digits: DecimalFormat, t: State<Store<X>>, q: Instantiate::Inputs,
+        f: Names::HoistableDeclaration,
+        selected: Winner(t, q, f),
+        has: Instantiate::has_prototype(Instantiate::view(f).kind),
+    ): OwnLookup::Results(KeyLog::lookup, vm, symbol, digits, q.id + 1, Promotion::constructor, scope(t), scope(t),
+        Instantiate::constructor(Instantiate::view(f).kind), false)
+    {
+        optional_property(scope(t), vm, symbol, digits, q.id + 1, Promotion::constructor,
+            Instantiate::constructor(Instantiate::view(f).kind), Object(q.id), true, own_constructor(t, q, f, selected, has))
+    }
+
+    fn owns<X>(
+        vm: Calls<KeyLog<Active<X>>>,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        base: Eval<KeyLog<Active<X>>, Value>,
+        key: PropertyKey,
+    ) → Eval<KeyLog<Active<X>>, Bool> {
+        let value <- base;
+        vm.object_has_own(symbol, digits, value, key.value(), KeyLog::lookup)
+    }
+
+    theorem owns_result<X>(
+        vm: Calls<KeyLog<Active<X>>>, symbol: ℕ, digits: DecimalFormat, base: Eval<KeyLog<Active<X>>, Value>,
+        k: PropertyKey, h: KeyLog<Active<X>>, obj: ℕ, b: Bool,
+        read: base.run(h) = (Ok(Object(obj)), h),
+        result: OwnLookup::Results(KeyLog::lookup, vm, symbol, digits, obj, k, h, h, b, false),
+    ): owns(vm, symbol, digits, base, k).run(h) = (Ok(b), h) {
+        rw(owns, Eval::bind, read);
+        result.left
+    }
+
+    theorem owns_prototype<X>(
+        hooks: Hooks<X>, vm: Calls<KeyLog<Active<X>>>, symbol: ℕ, digits: DecimalFormat, code: Strict::Code,
+        t: State<Store<X>>, q: Instantiate::Inputs, f: Names::HoistableDeclaration,
+        selected: Winner(t, q, f),
+    ):
+        owns(vm, symbol, digits, identifier(hooks, Names::function_name(f), code), Promotion::prototype).run(scope(t))
+        = (Ok(Instantiate::has_prototype(Instantiate::view(f).kind)), scope(t))
+    {
+        let ops := KeyLog::properties(hooks.call, hooks.allocate);
+        have found := LocalRecord::local_value(local, ops, hooks.outside, hooks.outer, Names::function_name(f),
+            Strict::is_strict(code), hooks.global, scope(t), Mutable(false), Object(q.id), selected.left);
+        owns_result(vm, symbol, digits, identifier(hooks, Names::function_name(f), code), Promotion::prototype,
+            scope(t), q.id, Instantiate::has_prototype(Instantiate::view(f).kind),
+            found, has_prototype(vm, symbol, digits, t, q, f, selected))
+    }
+
+    // For a generator (including an async generator) the prototype is
+    // present, yet this expression returns false. A property inherited
+    // from a generator intrinsic would make an ordinary Get unsuitable.
+    theorem constructor_signal<X>(
+        hooks: Hooks<X>, vm: Calls<KeyLog<Active<X>>>, symbol: ℕ, digits: DecimalFormat, code: Strict::Code,
+        t: State<Store<X>>, q: Instantiate::Inputs, f: Names::HoistableDeclaration,
+        selected: Winner(t, q, f),
+        has: Instantiate::has_prototype(Instantiate::view(f).kind),
+    ):
+        owns(vm, symbol, digits, access(hooks, Names::function_name(f), JSString::ascii("prototype"), code),
+            Promotion::constructor).run(scope(t))
+        = (Ok(Value::Object(q.id).is_constructor(can_construct(t.objects))), scope(t))
+    {
+        have fetch := prototype(hooks, t, code, q, f, selected, has);
+        rw(constructible(t, q, f, selected));
+        owns_result(vm, symbol, digits, access(hooks, Names::function_name(f), JSString::ascii("prototype"), code),
+            Promotion::constructor, scope(t), q.id + 1, Instantiate::constructor(Instantiate::view(f).kind),
+            fetch, has_constructor(vm, symbol, digits, t, q, f, selected, has))
+    }
+}
