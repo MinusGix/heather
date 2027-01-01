@@ -1,0 +1,54 @@
+// A PC-relative argument has to identify the selected static
+// object at that instruction. A retained pointer needs a proof
+// about the live machine state as well as the symbol identity.
+export import self::argument;
+export import examples::c::object::endpoints;
+import std::core::bool;
+import std::core::logic;
+import std::data::list::list;
+import x86::Thread::Pieces;
+
+namespace C::Object::Work {
+    namespace Argument(a: Argument) {
+        fn uses(p: Reloc::Piece, r: Reloc::Relative) → Sort {
+            match a {
+                retained => Unit,
+                address(ref) => ref.shift(p.offset) = r,
+            }
+        }
+
+        fn Live(held: Linear, bias: Linear, g: Reloc::Bss) → Sort {
+            match a {
+                retained => held = bias + g.address(),
+                address(_) => Unit,
+            }
+        }
+    }
+
+    struct StaticArg(b: Reloc::Body, p: Reloc::Piece, a: Argument, name: List<Byte>, g: Reloc::Bss) {
+        op: Reloc::Relative,
+        field: Reloc::Access,
+        object: Reloc::InBss(b, op, name, g, 0, field),
+        instruction: a.uses(p, op),
+    }
+
+    theorem StaticArg::address(
+        { b: Reloc::Body }, { p: Reloc::Piece }, { a: Argument }, { name: List<Byte> }, { g: Reloc::Bss },
+        h: StaticArg(b, p, a, name, g),
+        { caller: List<Byte> },
+        body: Reloc::InBody(b, caller, p),
+        bias: Linear, held: Linear,
+        live: a.Live(held, bias, g),
+    ): a.value(p.fragment.at(bias), held) = bias + g.address() {
+        match a generalizing (h, live) {
+            retained => live,
+            address(ref) => {
+                have eq: ref.shift(p.offset) = h.op := h.instruction;
+                have at := h.object.at(bias);
+                rw(Linear::plus_zero) in at;
+                rw(Argument::value, body.shift(bias), ref.into, eq);
+                at
+            },
+        }
+    }
+}

@@ -1,0 +1,86 @@
+// Resolve a local path in a longer function. Argument calculations
+// in a path are relative to the path entry. Relocations in the
+// object are relative to the containing symbol.
+export import self::external;
+export import self::call_step;
+import self::jump;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+export import self::bss;
+import std::core::bool;
+import std::data::list::list;
+import x86::Thread::Pieces;
+
+namespace C::Object::Reloc {
+    struct Endpoint(b: Body, p: Piece, caller: List<Byte>, e: Edge, k: Transfer, name: List<Byte>) {
+        site: Piece,
+        disp: ℕ,
+        named: External(Route::mk(b, site, e.dest, e.symbol, e.index), caller, k, name, disp),
+        same: site.entry = p.entry,
+        start: site.offset = p.offset + e.origin(),
+        end: e.origin() + 5 = e.next,
+        inside: Nat::le_bool(e.next, p.fragment.raw.len()) = true,
+        lands: bv(p.fragment.pc + e.delta, 64) = bv(e.dest, 64),
+    }
+
+    theorem Endpoint::address(
+        { b: Body }, { p: Piece }, { caller: List<Byte> }, { e: Edge }, { k: Transfer }, { name: List<Byte> },
+        h: Endpoint(b, p, caller, e, k, name),
+        bias: Linear,
+    ): e.relative(p.fragment.at(bias)) = e.target(bias) {
+        rw(Edge::relative, Fragment::at, Linear::plus_plus, h.lands);
+        Refl()
+    }
+
+    theorem Endpoint::jump(
+        { b: Body }, { p: Piece }, { caller: List<Byte> }, { e: Edge }, { name: List<Byte> },
+        h: Endpoint(b, p, caller, e, Transfer::tail, name),
+        part: InBody(b, caller, p),
+        { own: Rights }, { bias: Linear },
+        sound: Rights::Sound(own),
+        loaded: b.Loaded(own, bias),
+        v: View,
+        here: v.rip = p.fragment.at(bias) + bv(e.origin(), 64),
+        lands: e.relative(p.fragment.at(bias)).to_nat() < 2^47,
+        { P: Views },
+        post: P(v.at(e.relative(p.fragment.at(bias)))),
+    ): Eventually(own, P, v) {
+        have inside: InBody(b, caller, h.site) := h.named.within;
+        have eq: h.site.code = [Relay::jump(h.disp)] := h.named.linked;
+        have decoded := inside.basic;
+        rw(eq) in decoded;
+        have go: Jump::Checked(Jump::near(h.disp), h.site.fragment, e.dest) :=
+            Jump::Checked::mk(decoded, h.named.address);
+        have whole := part.decoded.rebuilt.held(own := own, bias := bias, loaded);
+        rw(inside.account) in whole;
+        have bytes := inside.part.held(own := own, bias := bias, whole);
+        have pos: v.rip = h.site.fragment.at(bias) := {
+            rw(here, Fragment::at, Linear::plus_plus, -part.at, -inside.at, h.same, h.start, add_assoc);
+            Refl()
+        };
+        have target := h.address(bias);
+        rw(target) in post;
+        rw(target) in lands;
+        go.go(own := own, bias := bias, sound, bytes, lands, Q := P, v, pos, Eventually::now(_, post))
+    }
+
+    fn Relative::shift(r: Relative, distance: ℕ) → Relative {
+        r with { start = distance + r.start }
+    }
+
+    theorem Relative::into(r: Relative, base: Linear, distance: ℕ):
+        r.at(base + bv(distance, 64)) = r.shift(distance).at(base)
+    {
+        rw(at, Linear::plus_plus(base, distance, r.start));
+        Refl()
+    }
+
+    theorem InBody::shift(
+        { b: Body }, { caller: List<Byte> }, { p: Piece },
+        h: InBody(b, caller, p),
+        bias: Linear,
+    ): p.fragment.at(bias) = bias + b.r.pc + bv(p.offset, 64) {
+        rw(Fragment::at, h.account, Linear::plus_plus, h.at);
+        Refl()
+    }
+}

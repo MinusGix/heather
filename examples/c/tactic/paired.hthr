@@ -1,0 +1,163 @@
+// Bind each transfer in a restoring path to a named callee and
+// the static object passed to it. The state at the start of the
+// path remains a premise. In particular a cached pointer has to
+// equal the address of that object in this very image.
+export import self::handover;
+export import self::unwind;
+import std::core::bool;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    struct StaticCall {
+        code: List<Byte>,
+        data: List<Byte>,
+        item: Reloc::Bss,
+    }
+
+    struct Paired(h: Handover, b: Reloc::Body, p: Reloc::Piece, caller: List<Byte>, a, z: StaticCall) {
+        body: Reloc::InBody(b, caller, p),
+        target: Reloc::Named(b, p, h.leading.edge, a.code),
+        tail: Reloc::Endpoint(b, p, caller, h.trailing.edge, Reloc::Transfer::tail, z.code),
+        first: StaticArg(b, p, h.leading.arg, a.data, a.item),
+        second: StaticArg(b, p, h.trailing.arg, z.data, z.item),
+        abi: h.frame.abi = b.abi,
+        layout: (v: View) → FrameLayout(h.frame, v),
+        calls: h.Calls(p.code),
+        jumps: h.Jumps(p.code),
+    }
+
+    struct AtEntry(own: Rights, t: Target, e: Reloc::Edge, service: StaticCall, bias: Linear, u: View) {
+        pc: u.rip = e.target(bias),
+        pointer: first(t, u) = bias + service.item.address(),
+        call: Called(own, u),
+    }
+
+    struct PairSetup(own: Rights, bias: Linear, h: Handover, b: Reloc::Body, p: Reloc::Piece, a, z: StaticCall, v, s: View) {
+        sound: Rights::Sound(own),
+        image: b.Loaded(own, bias),
+        pc: s.rip = p.fragment.at(bias),
+        sp: s.gpr.rsp = h.frame.sp(v),
+        up: s.flags.df = false,
+        keep: h.frame.stable(v, s),
+        room: Returning::At(own, h.leading.edge, p.fragment.at(bias), s.gpr.rsp),
+        low: h.trailing.edge.target(bias).to_nat() < 2^47,
+        left: h.leading.arg.Live(h.frame.held(h.source, p.fragment.at(bias), s), bias, a.item),
+        right: h.trailing.arg.Live(h.frame.held(h.keep, p.fragment.at(bias), s), bias, z.item),
+    }
+
+    struct Began(own: Rights, bias: Linear, h: Handover, p: Reloc::Piece, a: StaticCall, s, u: View) {
+        entry: AtEntry(own, h.frame.abi, h.leading.edge, a, bias, u),
+        step: PassingWith(h.frame, h.source, h.keep, h.leading, p.fragment.at(bias), s, u),
+    }
+
+    struct Continues(own: Rights, h: Handover, v, u, w: View) {
+        returned: HasReturned(u, w),
+        extra: Work::extra(h.frame.abi, w) = Work::extra(h.frame.abi, u),
+        home: Home(own, v, h.frame.spills(v), w.mem),
+    }
+
+    struct Ended(own: Rights, bias: Linear, h: Handover, z: StaticCall, v, w, r: View) {
+        entry: AtEntry(own, h.frame.abi, h.trailing.edge, z, bias, r),
+        back: Sibling(h.frame.abi, v, r),
+        memory: r.mem = w.mem,
+    }
+
+    // Service relations may change memory. The ordinary callee must
+    // return the caller's saved stack words, and both callees must
+    // preserve the nonvolatile registers of the chosen ABI.
+    struct BackTo(t: Target, u, w: View) {
+        back: HasReturned(u, w),
+        extra: Work::extra(t, w) = Work::extra(t, u),
+    }
+
+    struct PairRun(own: Rights, bias: Linear, h: Handover, p: Reloc::Piece, a, z: StaticCall, v, s: View,
+        left, right: View → View → Sort, t: View) {
+        u: View,
+        began: Began(own, bias, h, p, a, s, u),
+        w: View,
+        returned: Continues(own, h, v, u, w),
+        first: left(u, w),
+        r: View,
+        ended: Ended(own, bias, h, z, v, w, r),
+        reply: BackTo(h.frame.abi, r, t),
+        last: right(r, t),
+    }
+
+    theorem PairRun::back(
+        { own: Rights }, { bias: Linear }, { h: Handover }, { p: Reloc::Piece }, { a, z: StaticCall }, { v, s: View },
+        { left, right: View → View → Sort }, { t: View },
+        j: PairRun(own, bias, h, p, a, z, v, s, left, right, t),
+    ): BackTo(h.frame.abi, v, t) {
+        BackTo::mk(j.ended.back.back(j.reply.back), j.reply.extra.trans(j.ended.back.extra))
+    }
+
+    namespace Paired(
+        { h: Handover }, { b: Reloc::Body }, { p: Reloc::Piece }, { caller: List<Byte> }, { a, z: StaticCall }, c: Paired(h, b, p, caller, a, z),
+        { own: Rights }, { bias: Linear }, { v, s: View }, q: PairSetup(own, bias, h, b, p, a, z, v, s),
+    ) {
+        theorem begin: Eventually(own, Began(own, bias, h, p, a, s), s) {
+            let pc := p.fragment.at(bias);
+            have pg := c.body.program(own := own, bias := bias, q.sound, q.image);
+            have reached :=
+                h.call(own := own, pc := pc, b := b, p := p, name := a.code, z := s, c.calls, pg, c.target, q.pc, q.up, q.room);
+            Eventually::weaken(own := own, v := s, P := h.opening(pc, s),
+                Q := Began(own, bias, h, p, a, s), reached, λ u run => {
+                    have step: PassingWith(h.frame, h.source, h.keep, h.leading, pc, s, u) := run;
+                    have enter := step.passing.call;
+                    have dest := enter.pc.trans(c.target.address(bias, Refl()));
+                    have arg := step.passing.first.trans(c.first.address(c.body, bias, _, q.left));
+                    Began::mk(AtEntry::mk(dest, arg, enter.called(q.room)), step)
+                })
+        }
+
+        theorem finish(
+            { u, w: View },
+            first: Began(own, bias, h, p, a, s, u),
+            reply: Continues(own, h, v, u, w),
+        ): Eventually(own, Ended(own, bias, h, z, v, w), w) {
+            let pc := p.fragment.at(bias);
+            have ret := first.step.passing.call.resume(reply.returned);
+            have still: h.frame.stable(v, w) :=
+                keep(h.frame.stay, ret.saved, reply.extra, ret.kept).trans(first.step.passing.stable).trans(q.keep);
+            have live: h.frame.held(h.keep, pc, w) = h.frame.held(h.keep, pc, s) := {
+                rw(Activation::held, ret.saved, reply.extra);
+                first.step.held
+            };
+            have ready := h.jump(own := own, bias := bias, b := b, p := p, caller := caller, name := z.code, v := v, z := w,
+                c.jumps, c.body, c.tail, q.sound, q.image, ret.pc, ret.stack.trans(q.sp), ret.up, reply.home, still,
+                { rw(c.tail.address(bias)); q.low });
+            Eventually::weaken(own := own, v := w, P := h.closing(pc, v, w), Q := Ended(own, bias, h, z, v, w), ready, λ r run => {
+                have step: Forwarded(h.frame, h.keep, h.trailing, pc, v, w, r) := run;
+                have dest := step.target.trans(c.tail.address(bias));
+                have arg := step.pointer.trans(c.second.address(c.body, bias, h.frame.held(h.keep, pc, w),
+                    { rw(live); q.right }));
+                Ended::mk(AtEntry::mk(dest, arg, step.caller.called(reply.home.call)), step.caller, step.memory)
+            })
+        }
+
+        theorem run(
+            { left, right: View → View → Sort },
+            first: (u: View) → Began(own, bias, h, p, a, s, u)
+                → Eventually(own, λ w => Continues(own, h, v, u, w) ∧ left(u, w), u),
+            last: (u: View) → Began(own, bias, h, p, a, s, u) → (w: View) → Continues(own, h, v, u, w)
+                    → left(u, w)
+                    → (r: View) → Ended(own, bias, h, z, v, w, r)
+                        → Eventually(own, λ t => BackTo(h.frame.abi, r, t) ∧ right(r, t), r),
+        ): Eventually(own, PairRun(own, bias, h, p, a, z, v, s, left, right), s) {
+            let post := PairRun(own, bias, h, p, a, z, v, s, left, right);
+            Eventually::then(own := own, P := Began(own, bias, h, p, a, s), Q := post, v := s,
+                c.begin(q), λ u x =>
+                Eventually::then(own := own, P := λ w => Continues(own, h, v, u, w) ∧ left(u, w), Q := post, v := u,
+                    first(u, x), λ w y =>
+                    Eventually::then(own := own, P := Ended(own, bias, h, z, v, w), Q := post, v := w,
+                        c.finish(q, x, y.left), λ r d =>
+                        Eventually::weaken(own := own, P := λ t => BackTo(h.frame.abi, r, t) ∧ right(r, t), Q := post, v := r,
+                            last(u, x, w, y.left, y.right, r, d), λ t e =>
+                            PairRun::mk(u, x, w, y.left, y.right, r, d, e.left, e.right)))))
+        }
+    }
+}
