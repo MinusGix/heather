@@ -1784,9 +1784,15 @@ class SourceMap(unittest.TestCase):
             with self.subTest(before=old), self.assertRaises(ValueError):
                 tree.witness(seq, json.loads(raw.replace(old, wrong, 1)), grammar, [])
 
+    declaration_rules = {
+        "reference_name", "reference_yield", "reference_await", "lexical_declaration", "comma_binding",
+        "bare_binding", "value_binding", "pattern_binding", "InitializeBoundName",
+        "export_names", "export_variable", "export_declaration", "export_hoistable", "export_class", "export_default",
+    }
+
     def test_declarations_bind_the_same_name_and_keep_both_markers(self):
         rules = {r.name: r for r in self.rules if destination(r) == DECLARATION_STEPS}
-        self.assertEqual(len(rules), 8)
+        self.assertEqual(rules.keys(), self.declaration_rules)
         bare, value, pattern = (rules[n + "_binding"] for n in ("bare", "value", "pattern"))
         sites = check_rule(value, self.interfaces)
         name, = sites[3, 1][1]
@@ -1890,10 +1896,8 @@ class SourceMap(unittest.TestCase):
         rules = [r for r in self.rules if r.clause in statement_schema.HEADERS]
         self.assertEqual({r.name for r in rules}, {
             "UpdateEmpty", "empty_block", "block", "sequence", "empty_statement", "try_catch", "try_finally", "try_catch_finally",
-            "reference_name", "reference_yield", "reference_await", "lexical_declaration", "comma_binding",
-            "bare_binding", "value_binding", "pattern_binding", "InitializeBoundName",
             "empty_module", "module_body", "module_sequence", "import_declaration",
-            "export_names", "export_variable", "export_declaration", "export_hoistable", "export_class", "export_default",
+            *self.declaration_rules,
         })
         files = {STATEMENTS, STATEMENT_BLOCKS, DECLARATION_STEPS}
         self.assertEqual({destination(r) for r in rules}, files)
@@ -7609,7 +7613,11 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 65)
+        self.assertEqual(len(data["interfaces"]), 66)
+        self.assertIn("BindingClassDeclarationEvaluation", data["interfaces"])
+        cls = self.interfaces["BindingClassDeclarationEvaluation"]
+        self.assertEqual((cls.kind, cls.receiver, cls.inputs, cls.result, cls.completion),
+                         ("syntax", "Node", (), "Function", True))
         start, suspend = (self.interfaces[name] for name in ("GeneratorStart", "GeneratorYield"))
         self.assertEqual((start.inputs, start.result, start.completion),
                          (("Generator", "FunctionBody|Closure0"), "Unused", False))
