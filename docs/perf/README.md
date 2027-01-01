@@ -10,9 +10,24 @@ This folder preserves the verbatim research blueprints produced by the Wave A–
 - Active work card, rules, and measurement history: [../../work/checker-scale-and-speed.md](../../work/checker-scale-and-speed.md)
 - Baseline cold profile on `master` (`1ab363b1`): `372.52 s` worker CPU / `96.34 s` wall / `37.55 s` longest chain / `~408 ms` warm (`1,877` files, `59,821` decls + `70` tests; saved locally when built at `target/master-merged-profile.json`, reproducible via `scripts/perf check`).
 
+## Wave A measurements
+
+The [work card](../../work/checker-scale-and-speed.md#evidence) records the revisions, test coverage and regressions. These examples measure individual changes. They use different inputs, so their savings cannot be added.
+
+| Area | Example | Before | After |
+| --- | --- | ---: | ---: |
+| A1 [ground](../../issues/ground-shared-sums.md) | 22 shared doublings, elaborator steps | 75,517,911 | 4,159 |
+| A2 [word arithmetic](../../work/checker-scale-and-speed.md#costs-of-checking-bit-vectors) | Three lane proofs including the new lemma, fast-kernel steps | 24,558,178 | 30,323 |
+| A3 [loops](../../work/checker-scale-and-speed.md#sharing-in-arithmetic-and-open-terms) | 64 state variables, elaborator steps | 662,367 | 387,059 |
+| A4 [match reduction](../../work/checker-scale-and-speed.md#choosing-an-arm-before-comparing-applications) | Two system entry proofs, same wire input, fast-kernel steps | 11,148,002 | 11,704 |
+
+The [cold library check during the lane changes](../../work/checker-scale-and-speed.md#cold-check-during-the-lane-changes) took 11.8% fewer elaborator steps and 29.7% fewer kernel steps than `f51f8db12`. All 1,877 files checked. The number of declarations near the step limit fell from seven to zero. Run the before and after binaries on the same idle machine to compare elapsed time.
+
+For a change to the checker, start with the [focused tests and benchmarks](../../work/checker-scale-and-speed.md#resume). `scripts/test --library` includes the library check. The full `scripts/test` also compiles and runs programs, checks their proofs and exercises the editor. [Test costs on the cloud host](../../issues/native-test-build-cost.md) explain why the full run takes much longer.
+
 ## Blueprints
 
-The [work card](../../work/checker-scale-and-speed.md#evidence) records the first A1 results, regressions to investigate and the commands to repeat the measurements. The blueprints and traces below describe the starting point.
+The blueprints and traces below describe the starting point. The [trust table](../trust-base.md) records the changes to the fast kernel and the checks on their assumptions.
 
 1. **Wave A1 — `tactic:ground` non-step loops (`27.94 s` → `~4–7 s`)**
    - [wave-a1-ground-blueprint.md](wave-a1-ground-blueprint.md)

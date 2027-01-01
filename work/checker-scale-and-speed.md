@@ -163,6 +163,8 @@ At `fedc95fe3`, checking a [shared bit-vector sum](../issues/bv-shared-sum.md) w
 
 ### 🔴 ALSO FAILING ON MASTER
 
+The [unsaved import](../issues/editor-overlay-stamp.md) in the editor reproduced on `1ab363b1e600165c73351bb27f336e1a42542938` in one of two trials with a fresh helper and one of one with its timestamp one minute old. The separate slow-file edit reached the final error on master (one of one).
+
 With the reference kernel at `1ab363b1e600165c73351bb27f336e1a42542938`, [repeated doubling](../issues/bv-shared-sum.md) exceeded the 5,000,000-step per-proof allowance in 7 of 7 cases. The branch at `fedc95fe3` exceeded it in 6 of 7. All passed the usual fast check on both branches.
 
 On `1ab363b1e600165c73351bb27f336e1a42542938`, the two [conjunction examples](../issues/ground-after-shallow-rewrite.md) both reached the depth limit (2 of 2). Replaying the proof of `given_after_rewrite` from `f51f8db12` in the small kernel on that master exhausted 100 million steps in 1 of 894 entries. With `Succ(up(k))` in place of `up(k) + 1`, all 894 checked.
@@ -207,7 +209,16 @@ Separately, on the eight inconclusive mutations above, the reference kernel reac
 ## Resume
 Continue Wave A on `perf/100x-wave-a` from the [ground design](../docs/tactics/ground-design.md) and [A1 blueprint](../docs/perf/wave-a1-ground-blueprint.md). The [original traces and remaining blueprints](../docs/perf/README.md) refer to `master` at `1ab363b1`. Use `scripts/perf audit target/library-profile.json` after a cold library check. Compare `scripts/perf why Sound::spent lib/x86/Proofs/Encode/Sound.hthr` with `scripts/perf why Native::Owning::Outline::step_right lib/native/owning/proofs/operations_drawn.hthr`.
 
-Build with `cargo build --release -p heather-k1-bench`. Run `MEMORY_GIB=16 CPU_SECONDS=180 scripts/capped target/release/heather-k1-bench --suite scale --only ground/ --table --limit 8000` to reach the largest inputs on both versions. For the 66-case scoreboard use `--suite micro,scale,projects --table --limit 250` instead.
+Use the focused checks below while iterating. The [full suite](../issues/native-test-build-cost.md) spends most of its time compiling and running programs in CLI tests on this cloud host. Run the suite on its own, and keep the checkout and its cache separate from any comparison build.
+
+```sh
+scripts/test --release -p heather-k1-arena
+scripts/test --release -p heather-elab-v2-arena --lib --test proof_terms --test tactics --test defer_and_resources
+scripts/test --release -p heather-k1-cli --test ground --test bv_decide --test recursion
+scripts/test --release -p heather-k1-corpus --test bv_certificates --test growth
+```
+
+Build with `cargo build --release -p heather-k1-bench`. Run `MEMORY_GIB=16 CPU_SECONDS=180 scripts/capped target/release/heather-k1-bench --suite scale --only ground/ --table --limit 8000` to reach the largest inputs on both versions. For the combined results use `--suite micro,scale,projects --table --limit 250` instead.
 
 ## Handoff
 - Compare `Sound::spent` with the 517,889 elaborator steps in `6e09e2e8f`. Check `Address::vsib_sound` for changes in proof size and `Complete::holds_at` for failed rewrites.
