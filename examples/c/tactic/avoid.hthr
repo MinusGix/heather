@@ -1,0 +1,38 @@
+// Establish that a range of bytes lies outside every machine grant.
+export import self::address;
+export import examples::c::writes::confined;
+import std::core::bool;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Tactic::Access {
+    class OffLimits(rs: List<Range>, q: Range) {
+        safe: Bool,
+        proof: safe = true → Object::Effect::Avoid(rs, q),
+    }
+
+    inst fn none({ q: Range }) → OffLimits([], q) { OffLimits::mk(true, λ _ => Triv) }
+
+    inst fn more(
+        { p, a: Linear },
+        { n, k: ℕ },
+        { rs: List<Range> },
+        inst first: Check(p, n, a, k),
+        inst rest: OffLimits(rs, Range::mk(a, k)),
+    ) → OffLimits([Range::mk(p, n), ..rs], Range::mk(a, k)) {
+        OffLimits::mk(first.safe && rest.safe, λ ok => {
+            have ⟨left, right⟩ := Bool::and_true_split(ok);
+            ⟨first.proof(left), rest.proof(right)⟩
+        })
+    }
+}
+
+theorem c_avoid(
+    { rs: List<Range> }, { q: Range }, inst gaps: C::Tactic::Access::OffLimits(rs, q),
+    ok: OrSay(gaps.safe = true, "a writable range may overlap the protected bytes") := by compute,
+): C::Object::Effect::Avoid(rs, q) {
+    gaps.proof(ok)
+}

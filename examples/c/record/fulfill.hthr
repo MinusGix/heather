@@ -11,6 +11,16 @@ import x86::Thread::Tree;
 import x86::Thread::View::{ View };
 
 namespace C::Source::Records::Call {
+    struct Entered(i: Image, areas: List<Range>, s: Store::Space, m: Store::Pointers::Heap,
+        map: Object::Transfer::Layout(s), own: Rights, v: View) {
+        sound: Rights::Sound(own),
+        loaded: i.Loaded(own, v),
+        call: Called(own, v),
+        writable: Object::Effect::AllBytes(λ i => own.writes(i) = true, areas),
+        stack: Object::Effect::Avoid(areas, v.top()),
+        memory: map.RepresentsPointers(m, v.mem),
+    }
+
     struct Fulfilled(t: Object::Target, src: Text, a: Args, xs: Changes, s: Store::Space,
         m: Store::Pointers::Heap, map: Object::Transfer::Layout(s),
         areas: List<Range>, v, u: View) {
@@ -27,19 +37,15 @@ namespace C::Source::Records::Call {
         spec: Contract(model(t), src, a, xs),
         { s: Store::Space }, { m: Store::Pointers::Heap }, { map: Object::Transfer::Layout(s) }, { own: Rights },
         { v: View }, { areas: List<Range> },
+        start: Entered(h.image(), areas, s, m, map, own, v),
         live: Store::Writes::Grants(s, outputs(xs)),
         known: Store::Writes::Inputs(m, xs),
-        sound: Rights::Sound(own),
-        loaded: h.image().Loaded(own, v),
-        within: Object::Effect::WithinAreas(areas, v, h.machine.body(v)),
-        call: Called(own, v),
-        writable: Object::Effect::AllBytes(λ i => own.writes(i) = true, areas),
-        stack: Object::Effect::Avoid(areas, v.top()),
         args: Input::Arguments(map, h.interface, a, t, v),
-        rep: map.RepresentsPointers(m, v.mem),
+        within: Object::Effect::WithinAreas(areas, v, h.machine.body(v)),
     ): Eventually(own, Fulfilled(t, src, a, xs, s, m, map, areas, v), v) {
         have result := spec.establish(live, known);
-        have back := h.returns(sound, loaded, within.access(call, writable, stack), args, rep, result.success);
+        have back :=
+            h.returns(start.sound, start.loaded, within.access(start.call, start.writable, start.stack), args, start.memory, result.success);
         Eventually::weaken(own := own, v := v,
             P := Completed(t, v, h.machine.body, s, map, result.out),
             Q := Fulfilled(t, src, a, xs, s, m, map, areas, v), back,
