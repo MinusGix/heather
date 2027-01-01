@@ -1,0 +1,35 @@
+// An ordinary run of whitespace. Stop at token boundaries and rule
+// out a preprocessor marker starting anywhere in the run.
+export import self::look;
+import std::core::bool;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::ByteText {
+    fn space → Parser<u8, u8> { line_marker.attempt().or(Parser::one_of(BitVec::is_space, "space")) }
+
+    fn gap → Parser<u8, Text> { space.many().quiet() }
+
+    fn clean(ws, more: Text) → Bool {
+        match ws {
+            [] => ! Look::two(10, 35, more) && ! more.starts(BitVec::is_space),
+            [x, ..xs] => x.is_space() && ! Look::two(10, 35, [x, ..xs ++ more]) && clean(xs, more),
+        }
+    }
+
+    theorem spaces(ws, more: Text, valid: clean(ws, more)): space.many().Reads(ws, ws, more) {
+        match ws {
+            [] => Parser::many_none(Parser::or_refuses(
+                Look::marker(by ground(valid, clean)),
+                Parser::one_refuses(by ground(valid, clean)),
+            )),
+            [x, ..xs] => Parser::many_one(x := x, u := [], v := xs,
+                Parser::or_second(Look::marker(by ground(valid, clean)), Parser::one_reads(by ground(valid, clean))),
+                spaces(xs, more, by ground(valid, clean))),
+        }
+    }
+
+    theorem whitespace(ws, more: Text, valid: clean(ws, more)): gap.Reads(ws, ws, more) {
+        Parser::quiet_reads(spaces(ws, more, valid))
+    }
+}

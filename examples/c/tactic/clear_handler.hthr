@@ -1,0 +1,26 @@
+// A complete callback with a pointer parameter and an int status.
+// Infer the layout and assignment plan from the proposition.
+export import self::scan;
+export import examples::c::writes::signature;
+import examples::c::links::declaration;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_clear_handler(
+    { f: C::Source::Init::Handler }, { text: C::Source::Text },
+    { code: List<C::Source::Init::Instruction<Unit, Unit>> }, arg, status, member: C::Source::Text,
+    scan: C::Source::ByteText::stream.whole(text) =
+        Ok(f.signature(arg, status, C::Source::Init::Phrase::tokens(arg, member))),
+    first: OrSay(C::Source::Init::Phrase::allowed(arg) = true, "invalid pointer parameter name") := by compute,
+    second: OrSay(C::Source::Init::Phrase::allowed(status) = true, "invalid status parameter name") := by compute,
+    name: OrSay(C::Source::Init::Phrase::allowed(member) = true, "invalid member name") := by compute,
+    unique: OrSay(C::Source::Links::distinct([f.id, f.record, arg, status]) = true, "callback names must differ") := by compute,
+    layout: OrSay(f.scope(arg).compile([C::Source::Init::Phrase::clear(arg, member)]) = Some(code),
+        "the member write does not match the claimed plan") := by compute,
+): f.read(text) = Some(code) {
+    f.accepted(arg := arg, status := status, tokens := C::Source::Init::Phrase::tokens(arg, member),
+        scan, first, second, unique, C::Source::Init::Phrase::single(arg := arg, member := member, first, name), layout)
+}

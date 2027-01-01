@@ -1,0 +1,90 @@
+// The two lookaheads that may consume a byte before failing.
+// A newline alone need not start a line marker. A minus alone
+// need not start a decrement.
+export import self::recognize;
+export import self::byte_tokens;
+import std::core::bool;
+import std::data::list::mem;
+import std::text::string;
+import std::tactic::ground;
+
+namespace C::Source::ByteText::Look {
+    fn two(a, b: u8, more: Text) → Bool {
+        match more {
+            [] => false,
+            [x, ..xs] => (x == a) && xs.starts(λ y => y == b),
+        }
+    }
+
+    theorem misses(
+        a, b: u8, more: Text, first, second: String,
+        no: two(a, b, more) = false,
+    ): Parser::exact(a, first).then(Parser::exact(b, second)).Misses(more) {
+        let p: Parser<u8, u8> := Parser::exact(a, first);
+        let q: Parser<u8, u8> := Parser::exact(b, second);
+        match more {
+            [] => Parser::misses(Parser::bind_refuses(Parser::exact_refuses(by ground(List::starts)))),
+            [x, ..xs] => match h: (x == a: Bool) {
+                true => {
+                    have left: p.Reads([x], x, xs) := Parser::one_reads(h);
+                    have right: q.Refuses(xs) := Parser::exact_refuses(by ground(two, no, h));
+                    Parser::miss_after(next := λ _ => q, left, Parser::misses(right))
+                },
+                false => {
+                    have miss: p.Refuses([x, ..xs]) := Parser::exact_refuses(by ground(h, List::starts));
+                    Parser::misses(Parser::bind_refuses(miss))
+                },
+            },
+        }
+    }
+
+    theorem marker({ more: Text }, no: two(10, 35, more) = false): line_marker.attempt().Refuses(more) {
+        Parser::retry(Parser::bind_misses(Parser::bind_misses(misses(10, 35, more, "newline", "#", no))))
+    }
+
+    fn plain(more: Text) → Bool { ! more.starts(λ x => x == 39) && ! two(45, 45, more) }
+
+    theorem usual(
+        { word, more, result: Text },
+        valid: plain(word ++ more),
+        tok: token.Reads(word, result, more),
+    ): one.Reads(word, result, more) {
+        Parser::or_second(Parser::or_refuses(
+            Parser::bind_refuses(Parser::bind_refuses(Parser::bind_refuses(Parser::bind_refuses(
+                Parser::exact_refuses(by ground(valid, plain))
+            )))),
+            Parser::retry(Parser::bind_misses(misses(45, 45, word ++ more, "minus", "minus", by ground(valid, plain)))),
+        ),
+            tok)
+    }
+
+    theorem empty: one.Refuses([]) {
+        Parser::or_refuses(Parser::or_refuses(
+            Parser::bind_refuses(Parser::bind_refuses(Parser::bind_refuses(Parser::bind_refuses(
+                Parser::exact_refuses(by ground(List::starts))
+            )))),
+            Parser::retry(Parser::bind_misses(misses(45, 45, [], "minus", "minus", Refl()))),
+        ),
+            Parser::bind_refuses(Parser::one_refuses(by ground(List::starts))))
+    }
+
+    theorem decrement(more: Text): one.Reads(b"--", b"--", more) {
+        Parser::or_first(Parser::or_second(
+            Parser::bind_refuses(Parser::bind_refuses(Parser::bind_refuses(Parser::bind_refuses(
+                Parser::exact_refuses(by ground(List::starts))
+            )))),
+            Parser::attempt_reads(Parser::last_reads(
+                Parser::then_reads(u := [45], v := [45], Parser::exact_reads, Parser::exact_reads)
+            )),
+        ))
+    }
+
+    theorem zero(more: Text): one.Reads(nul, nul, more) {
+        Parser::or_first(Parser::or_first(Parser::last_reads(
+            Parser::then_reads(u := [39, 92, 48], v := [39],
+                Parser::then_reads(u := [39, 92], v := [48],
+                    Parser::then_reads(u := [39], v := [92], Parser::exact_reads, Parser::exact_reads),
+                    Parser::exact_reads), Parser::exact_reads)
+        )))
+    }
+}

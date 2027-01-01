@@ -1,0 +1,47 @@
+// A grammar proof for the entire callback. The body certificate
+// must stop at the final brace. No leftover token is permitted.
+export import self::field;
+import examples::c::links::declaration;
+import examples::c::strings::header;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Init::Handler(f: Handler) {
+    fn signature(arg, status: Text, body: List<Text>) → List<Text> {
+        [b"void", f.id, b"(", f.record, b"*", arg, b",", b"int", status, b")", b"{", ..body ++ [b"}"]]
+    }
+
+    theorem declaration(
+        { arg, status: Text }, { tokens: List<Text> }, { statements: List<Statement> },
+        first: Phrase::allowed(arg), second: Phrase::allowed(status),
+        unique: Links::distinct([f.id, f.record, arg, status]),
+        body: block.Reads(tokens, statements, [b"}"]),
+    ): f.syntax().whole(f.signature(arg, status, tokens)) = Ok((arg, statements)) {
+        let last := tokens ++ [b"}"];
+        Parser::whole_reads(p := f.syntax(),
+            Parser::bind_reads(u := [b"void", f.id, b"(", f.record, b"*"], a := Triv,
+                v := [arg, b",", b"int", status, b")", b"{", ..last], Phrase::words(_, _),
+                Parser::bind_reads(u := [arg], a := arg, v := [b",", b"int", status, b")", b"{", ..last], Phrase::named(first),
+                    Parser::bind_reads(u := [b",", b"int", status], a := status, v := [b")", b"{", ..last],
+                        Parser::then_reads(u := [b",", b"int"], v := [status], Phrase::words(_, _), Phrase::named(second)),
+                        Parser::bind_reads(u := [b")", b"{"], a := Triv, v := last, Phrase::words(_, _),
+                            Parser::when_true(unique,
+                                Parser::last_reads(a := statements, Parser::before_reads(u := tokens, v := [b"}"], body, Parser::exact_reads))))))))
+    }
+
+    theorem accepted(
+        { arg, status: Text }, { text: Text }, { tokens: List<Text> }, { statements: List<Statement> },
+        { commands: List<Instruction<Unit, Unit>> },
+        scan: ByteText::stream.whole(text) = Ok(f.signature(arg, status, tokens)),
+        first: Phrase::allowed(arg), second: Phrase::allowed(status),
+        unique: Links::distinct([f.id, f.record, arg, status]),
+        body: block.Reads(tokens, statements, [b"}"]),
+        compile: f.scope(arg).compile(statements) = Some(commands),
+    ): f.read(text) = Some(commands) {
+        have syntax := f.declaration(first, second, unique, body);
+        have read := ByteText::parsed(scan, syntax);
+        rw(Handler::read, read, Option::bind_ret_l);
+        compile
+    }
+}

@@ -1225,12 +1225,98 @@ namespace C::Store::Path::Controls(s: Space, p: Address) {
 """
 
 
+SCANS = r"""import examples::c::tactic::scan;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::ByteText::Bad {
+    theorem joined: stream.whole(b"ab") = Ok([b"a",b"b"]) {
+        by c_scan([(b"a",b""), (b"b",b"")], [])
+    }
+    theorem decrement: stream.whole(b"--") = Ok([b"-",b"-"]) {
+        by c_scan([(b"-",b""), (b"-",b"")], [])
+    }
+    theorem arrow: stream.whole(b"->") = Ok([b"-",b">"]) {
+        by c_scan([(b"-",b""), (b">",b"")], [])
+    }
+    theorem omitted: stream.whole(b"x;") = Ok([b"x"]) {
+        by c_scan([(b"x",b";")], [])
+    }
+    theorem empty: stream.whole(b"") = Ok([b""]) {
+        by c_scan([(b"",b"")], [])
+    }
+    theorem marker: stream.whole(b"x\n# 2 \"t.c\"\ny") = Ok([b"x",b"#",b"2",b"\"",b"t",b".",b"c",b"\"",b"y"]) {
+        by c_scan([(b"x",b"\n"),(b"#",b" "),(b"2",b" "),(b"\"",b""),(b"t",b""),(b".",b""),(b"c",b""),(b"\"",b"\n"),(b"y",b"")], [])
+    }
+    theorem quote: stream.whole(nul) = Ok([b"'", b"\\", b"0", b"'"]) {
+        by c_scan([(b"'",b""),(b"\\",b""),(b"0",b""),(b"'",b"")], [])
+    }
+    theorem leading: stream.whole(b"x;") = Ok([b";"]) {
+        by c_scan([(b";",b"")], b"x")
+    }
+    theorem text: stream.whole(b"x") = Ok([b"y"]) {
+        by c_scan([(b"y",b"")], [])
+    }
+    theorem spelling: stream.whole(b"x") = Ok([b"y"]) {
+        by c_scan([(b"x",b"")], [])
+    }
+}
+"""
+
+
+HANDLERS = """import examples::c::tactic::clear_handler;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Init::Bad {
+    fn reset → Handler {
+        Handler::mk(b"reset", b"Data", 16, [Member::mk([b"size"], 8, Kind::unsigned(4))])
+    }
+
+    fn Seen(text, p, s, field: Text) → Sort {
+        ByteText::stream.whole(text) = Ok(reset.signature(p, s, Phrase::tokens(p, field)))
+    }
+
+    fn Clears(text: Text) → Sort {
+        reset.read(text) = Some([Instruction::mk(Triv, 8, Operand::scalar(4,0))])
+    }
+
+    theorem keyword(text: Text, scan: Seen(text,b"if",b"s",b"size")): Clears(text) {
+        by c_clear_handler(b"if",b"s",b"size",scan)
+    }
+    theorem bad_status(text: Text, scan: Seen(text,b"p",b"void",b"size")): Clears(text) {
+        by c_clear_handler(b"p",b"void",b"size",scan)
+    }
+    theorem bad_member(text: Text, scan: Seen(text,b"p",b"s",b"0")): Clears(text) {
+        by c_clear_handler(b"p",b"s",b"0",scan)
+    }
+    theorem duplicate(text: Text, scan: Seen(text,b"p",b"p",b"size")): Clears(text) {
+        by c_clear_handler(b"p",b"p",b"size",scan)
+    }
+    theorem absent(text: Text, scan: Seen(text,b"p",b"s",b"width")): Clears(text) {
+        by c_clear_handler(b"p",b"s",b"width",scan)
+    }
+    theorem wrong_kind(text: Text, scan: Seen(text,b"p",b"s",b"size")):
+        reset.read(text) = Some([Instruction::mk(Triv, 8, Operand::null)]) {
+        by c_clear_handler(b"p",b"s",b"size",scan)
+    }
+    theorem wrong_offset(text: Text, scan: Seen(text,b"p",b"s",b"size")):
+        reset.read(text) = Some([Instruction::mk(Triv, 0, Operand::scalar(4,0))]) {
+        by c_clear_handler(b"p",b"s",b"size",scan)
+    }
+}
+"""
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("import examples::c::queue::insert;\n"
                       "import examples::c::post::loads;\n"
                       "import examples::c::threadpool::broken;\n"
                       "import examples::c::threadpool::guards;\n"
+                      "import examples::c::source::scan_tests;\n"
+                      "import examples::c::tactic::handler_tests;\n"
                       "import examples::c::tactic::short_tests;\n"
                       "import examples::c::tactic::steps_tests;\n"
                       "import examples::c::tactic::start_tests;\n"
@@ -1411,7 +1497,21 @@ def exercise(tmp):
     for msg, hint in zip(errors, hints, strict=True):
         if hint not in msg:
             raise ValueError(msg)
-    count = sum(map(len, (entries, schedule, interact, iterate, then, safe, protocol, cycles, short, steps,
+    scans = re.findall(r"theorem (\w+):", SCANS)
+    errors = refuses(tmp / "bad_scans.hthr", SCANS, scans, marker="c_scan")
+    hints = ["check the token boundaries and gaps"] * 7 + [
+        "not plain leading whitespace", "different source bytes", "different token list"]
+    for msg, hint in zip(errors, hints, strict=True):
+        if hint not in msg:
+            raise ValueError(msg)
+    handlers = re.findall(r"theorem (\w+)\(", HANDLERS)
+    errors = refuses(tmp / "bad_handlers.hthr", HANDLERS, handlers, marker="c_clear_handler")
+    hints = ["invalid pointer parameter name", "invalid status parameter name", "invalid member name",
+             "callback names must differ"] + ["the member write does not match the claimed plan"] * 3
+    for msg, hint in zip(errors, hints, strict=True):
+        if hint not in msg:
+            raise ValueError(msg)
+    count = sum(map(len, (scans, handlers, entries, schedule, interact, iterate, then, safe, protocol, cycles, short, steps,
                           start, bounds, enclosing, adjacent, blocks, keep, outputs, activation, depth, projection, across,
                           assignments, traces, spans, regions,
                           restored, updates, names, more, answers, fields)))

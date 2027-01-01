@@ -1,0 +1,69 @@
+// Keep whitespace with the preceding token. This way the check
+// can see the next two bytes without dropping a growing prefix.
+export import self::lexeme;
+import std::core::bool;
+import std::core::result;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace C::Source::ByteText::Spelling {
+    fn bytes(p: List<Text × Text>) → Text {
+        match p {
+            [] => [],
+            [(word, after), .._] with (rest) => (word ++ after) ++ rest,
+        }
+    }
+
+    fn words(p: List<Text × Text>) → List<Text> { p.map(λ x => x.fst) }
+
+    fn at(p: List<Text × Text>) → Bool {
+        match p {
+            [] => false,
+            [x, ..xs] => valid(x.fst, x.snd ++ bytes(xs)) && clean(x.snd, bytes(xs)),
+        }
+    }
+
+    fn test(p: List<Text × Text>) → Bool {
+        match p {
+            [] => true,
+            [x, ..xs] with (rest) => at([x, ..xs]) && rest,
+        }
+    }
+
+    fn unit → Parser<u8, Text> { one.before(gap) }
+
+    theorem step(
+        c: u8, xs, after, more: Text, ws: List<Text>,
+        ok: valid([c, ..xs], after ++ more),
+        spaces: clean(after, more),
+        tail: unit.many().Reads(more, ws, []),
+    ): unit.many().Reads(([c, ..xs] ++ after) ++ more, [[c, ..xs], ..ws], []) {
+        have head := Parser::before_reads(lexeme([c, ..xs], after ++ more, ok), whitespace(after, more, spaces));
+        have all := Parser::many_one(x := c, u := xs ++ after, v := more, a := [c, ..xs],
+            { rw(append_nil); head }, tail);
+        all
+    }
+
+    theorem items(p: List<Text × Text>, good: test(p)): unit.many().Reads(bytes(p), words(p), []) {
+        match p {
+            [] => Parser::many_none(Parser::bind_refuses(Look::empty)),
+            [(word, after), ..xs] => {
+                have ⟨head, b⟩ := Bool::and_true_split(good);
+                have ⟨ok, sp⟩ := Bool::and_true_split(head);
+                match word {
+                    [] => by ground(ok, valid, nul),
+                    [c, ..tail] => step(c, tail, after, bytes(xs), words(xs), ok, sp, items(xs, b)),
+                }
+            },
+        }
+    }
+
+    theorem read(
+        initial: Text, p: List<Text × Text>,
+        spaces: clean(initial, bytes(p)),
+        good: test(p),
+    ): stream.whole(initial ++ bytes(p)) = Ok(words(p)) {
+        Parser::whole_reads(Parser::then_reads(u := initial, v := bytes(p), a := initial,
+            { rw(append_nil); whitespace(initial, bytes(p), spaces) }, items(p, good)))
+    }
+}

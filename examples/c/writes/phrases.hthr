@@ -1,0 +1,45 @@
+// Prove the small phrases used by the assignment and callback
+// parsers. Every claim specifies the exact unconsumed suffix.
+export import self::handler;
+export import examples::c::source::scan;
+import examples::c::strings::header;
+import std::core::bool;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::Init::Phrase {
+    fn allowed(x: Text) → Bool {
+        identifier(x) && width(standard, x).is_none() && ! reserved.any(λ t => x == t)
+    }
+
+    theorem named({ x: Text }, { more: List<Text> }, ok: allowed(x)): name(standard).Reads([x], x, more) {
+        Parser::one_reads(ok)
+    }
+
+    theorem before({ x: Text }, { more: List<Text> }, ok: allowed(x)): symbol(b"(").Refuses([x, ..more]) {
+        Parser::exact_refuses(λ h => {
+            have same: x = b"(" := same_lists(x, b"(").left(h);
+            rw(allowed, same) in ok;
+            impossible_ft(ok)
+        })
+    }
+
+    theorem plain<A>(
+        { x: Text }, { more: List<Text> }, { p: Parser<Text, A> },
+        ok: allowed(x),
+    ): grouped(p).Refuses([x, ..more]) {
+        Parser::bind_refuses(Parser::bind_refuses(before(ok)))
+    }
+
+    theorem words(xs, more: List<Text>): Strings::match_words(xs).Reads(xs, Triv, more) {
+        match xs {
+            [] => Parser::pure_reads,
+            [x, ..xs] => Parser::then_reads(u := [x], v := xs, Parser::exact_reads, words(xs, more)),
+        }
+    }
+
+    theorem end_name: name(standard).Refuses([b"}"]) {
+        Parser::one_refuses(λ h => impossible_ft(h))
+    }
+}

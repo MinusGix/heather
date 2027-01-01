@@ -35,6 +35,51 @@ Read this inside out.
    [resolve the statements](resolve.hthr) and use `c_trace` on the
    resulting actions. This keeps parsing out of subsequent proof edits.
 
+## Reuse a parse when editing a proof
+
+[The reset example](../tactic/handler_tests.hthr) reads a whole function
+including both parameters and both braces.
+
+```c
+void reset(Data*p,int s){ p->size=0; }
+```
+
+First give `c_scan(pieces, leading)` the leading whitespace and a
+list of pairs, each a token and the whitespace after it. The proof
+target names **both** the input bytes and the list of tokens.
+[The scanner proof](../source/scan.hthr) reconstructs the bytes, checks
+the token boundaries against the following bytes and proves the result
+of the usual `ByteText::stream.whole`. The pieces can come from an
+untrusted helper. Splitting `->`, hiding a semicolon in a gap or
+joining `- -` into `--` fails. See [four examples](../source/scan_tests.hthr)
+including the character constant `'\0'`. For line markers, use the
+ordinary reader. The shortcut requires plain whitespace.
+
+Name the resulting theorem `tokens`. Now prove the write plan with
+
+```hthr
+by c_clear_handler(b"p", b"s", b"size", tokens)
+```
+
+[The grammar proof](signature.hthr) checks the complete callback
+against `Handler::read` for the supplied function and record names.
+The proof covers one unparenthesized `p->field = 0;` statement in a
+`void` callback with parameters `T *p, int s`. It checks the name
+restrictions and resolves the unique member in the supplied layout,
+including width, alignment and extent. Here that yields a four-byte
+unsigned zero at offset eight. In [libuv's example](../threadpool/application.hthr)
+the same spelling of zero gives a null pointer at offset zero.
+The heap and machine proofs still have to establish that the store
+can run and that it has the claimed effect.
+
+For the 65-byte `delivered` definition, direct reduction left the
+final proposition unfinished in the reference kernel at 200 million
+fuel. Splitting the same claim into a token proof and a grammar proof
+checked all 505 entries with 40 million fuel in the reference kernel
+(2.69 s) and in 50 ms in the arena kernel. These are single replay
+measurements. The [end-to-end check](../threadpool/README.md#check-the-two-symbols-in-every-returning-executable)
+also includes the linked code and the application result.
+
 ## How much follows from that proof?
 
 | Result | Read the proof | What still needs checking |

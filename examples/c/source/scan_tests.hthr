@@ -1,0 +1,25 @@
+// A hint includes whitespace, even though the returned tokens omit it.
+import examples::c::tactic::scan;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::ByteText::Tests {
+    theorem arrows: stream.whole(b"  --i->m++;\n") =
+        Ok([b"--", b"i", b"->", b"m", b"++", b";"])
+    {
+        by c_scan([(b"--", b""), (b"i", b""), (b"->", b""), (b"m", b""), (b"++", b""), (b";", b"\n")], b"  ")
+    }
+
+    theorem separate: stream.whole(b"x - -n") = Ok([b"x", b"-", b"-", b"n"]) {
+        by c_scan([(b"x", b" "), (b"-", b" "), (b"-", b""), (b"n", b"")], [])
+    }
+
+    theorem terminated: stream.whole(b"p[1]\t= '\\0';") = Ok([b"p", b"[", b"1", b"]", b"=", nul, b";"]) {
+        by c_scan([(b"p", b""), (b"[", b""), (b"1", b""), (b"]", b"\t"), (b"=", b" "), (nul, b""), (b";", b"")], [])
+    }
+
+    theorem empty: stream.whole(b" \n") = Ok([]) { by c_scan([], b" \n") }
+
+    // The ordinary parser still handles an actual line marker.
+    theorem line: stream.whole(b"\n# 1 \"t.c\"\nint") = Ok([b"int"]) { Refl() }
+}

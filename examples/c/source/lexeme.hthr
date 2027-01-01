@@ -1,0 +1,71 @@
+// Recognition of a maximal token, including the following lookahead.
+// The punctuation branch consumes at most one further byte.
+export import self::space;
+import std::core::bool;
+import std::core::option;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::ByteText {
+    fn ends(c: u8, xs, more: Text) → Bool {
+        if continues(c) {
+            xs.all(continues) && ! more.starts(continues)
+        } else {
+            match xs {
+                [] => ! more.starts(pair(c)),
+                [d] => pair(c, d),
+                _ => false,
+            }
+        }
+    }
+
+    theorem ordinary(
+        c: u8, xs, more: Text,
+        start: (! c.is_space(): Bool),
+        finish: ends(c, xs, more),
+    ): token.Reads([c, ..xs], [c, ..xs], more) {
+        Parser::bind_reads(u := [c], v := xs, a := c, Parser::one_reads(start), {
+            rw(ends) in finish;
+            match h: continues(c) {
+                true => Parser::last_reads(Parser::many_items(xs, by ground(finish, h), by ground(finish, h))),
+                false => match xs {
+                    [] => Parser::last_reads(a := None,
+                        Parser::or_second(Parser::bind_refuses(Parser::one_refuses(by ground(finish, h))), Parser::pure_reads)),
+                    [d] => Parser::last_reads(a := Some(d),
+                        Parser::or_first(Parser::last_reads(Parser::one_reads(by ground(finish, h))))),
+                    [_, _, .._] => by ground(finish, h),
+                },
+            }
+        })
+    }
+
+    fn valid(word, more: Text) → Bool {
+        if word == b"--" {
+            true
+        } else if word == nul {
+            true
+        } else {
+            match word {
+                [] => false,
+                [c, ..xs] => Look::plain(word ++ more) && ! c.is_space() && ends(c, xs, more),
+            }
+        }
+    }
+
+    theorem lexeme(word, more: Text, check: valid(word, more)): one.Reads(word, word, more) {
+        rw(valid) in check;
+        if dec: word == b"--" {
+            rw(dec);
+            Look::decrement(more)
+        } else if z: word == nul {
+            rw(z);
+            Look::zero(more)
+        } else {
+            match word {
+                [] => by ground(check, dec, z),
+                [c, ..xs] => Look::usual(by ground(check, dec, z),
+                    ordinary(c, xs, more, by ground(check, dec, z), by ground(check, dec, z))),
+            }
+        }
+    }
+}

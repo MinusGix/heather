@@ -1,0 +1,29 @@
+// Keep the whole program in the conclusion. Comparing the input
+// bytes and token list first avoids running the entire parser during
+// conversion of two nearly identical applications of 'whole'.
+export import self::spelling;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::ByteText {
+    theorem scan(
+        { text: Text }, { result: List<Text> }, p: List<Text × Text>, leading: Text,
+        exact: leading ++ Spelling::bytes(p) = text,
+        same: Spelling::words(p) = result,
+        spaces: clean(leading, Spelling::bytes(p)),
+        ok: Spelling::test(p),
+    ): stream.whole(text) = Ok(result) {
+        rw(-exact, -same);
+        Spelling::read(leading, p, spaces, ok)
+    }
+
+    theorem parsed<A>(
+        { text: Text }, { result: List<Text> }, { parser: Parser<Text, A> }, { a: A },
+        tokens: stream.whole(text) = Ok(result),
+        parse: parser.whole(result) = Ok(a),
+    ): read(parser, text) = Some(a) {
+        rw(read, tokens, parse);
+        Refl()
+    }
+}

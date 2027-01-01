@@ -1,0 +1,30 @@
+// An unsigned field at a nonzero offset. The libuv client instead
+// clears a pointer at offset zero using the same tactic.
+import self::clear_handler;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Init::Examples {
+    fn reset → Handler {
+        Handler::mk(b"reset", b"Data", 16, [Member::mk([b"size"], 8, Kind::unsigned(4))])
+    }
+
+    fn text → Text { b"\nvoid reset(Data*p,int s){ p->size=0; }\n" }
+
+    theorem tokens: ByteText::stream.whole(text) =
+        Ok([b"void", b"reset", b"(", b"Data", b"*", b"p", b",", b"int", b"s", b")", b"{",
+            b"p", b"->", b"size", b"=", b"0", b";", b"}"])
+    {
+        by c_scan([
+            (b"void", b" "), (b"reset", b""), (b"(", b""), (b"Data", b""), (b"*", b""),
+            (b"p", b""), (b",", b""), (b"int", b" "), (b"s", b""), (b")", b""), (b"{", b" "),
+            (b"p", b""), (b"->", b""), (b"size", b""), (b"=", b""), (b"0", b""), (b";", b" "),
+            (b"}", b"\n"),
+        ], b"\n")
+    }
+
+    theorem field: reset.read(text) = Some([Instruction::mk(Triv, 8, Operand::scalar(4, 0))]) {
+        by c_clear_handler(b"p", b"s", b"size", tokens)
+    }
+}

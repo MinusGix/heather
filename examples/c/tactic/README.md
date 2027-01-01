@@ -32,6 +32,8 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | --- | --- | --- |
 | A field or nested field is live and in bounds | `by c_region(g)` | [Read and write](objects.hthr) from a containing grant `g`. Cannot upgrade a read grant to write. |
 | The allocation map gives the live block and its size | `by c_block(size, live)` | [Examples](block_tests.hthr) check the u64 bound, offset, extent and write flag. [Worker request](../threadpool/README.md#construct-a-request-from-its-initial-bytes) avoids expanding the concrete size in the reference kernel. |
+| Check token boundaries and gaps | `by c_scan(pieces, leading)` | [Scanner examples](../source/scan_tests.hthr) check a proposed split against the ordinary reader and the exact input. |
+| Parse a complete field-clearing callback | `by c_clear_handler(b"p", b"s", b"size", tokens)` | [Reset](../writes/README.md#reuse-a-parse-when-editing-a-proof) resolves a typed write with one token theorem. |
 | Parse and prove a straight-line block from C text | `by c_init(by c_writes(g), ⟨by c_reload(old), Triv⟩)` | [Four statements](../writes/README.md) use a typed field table. Each unsigned update needs the old value where the read occurs. |
 | Prove the effects of already resolved assignments | `by c_trace(by c_both(g, h), reads)` | [Mixed writes](../writes/sequence.hthr) on two bases. Supply just the scalar reads in order. |
 | Project a trace to ordinary machine stores | `by c_lower` | [Nested fields](../writes/projection.hthr) need the right displacement, width, order and encoded value. [Both ABIs](../submit/project.hthr) use the same rule. |

@@ -1,0 +1,19 @@
+// A proposal lists each token with its following whitespace.
+// The goal names the actual input and the claimed token stream.
+export import examples::c::source::scan;
+import std::core::result;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_scan(
+    { text: C::Source::Text }, { words: List<C::Source::Text> }, pieces: List<C::Source::Text × C::Source::Text>,
+    initial: C::Source::Text,
+    exact: OrSay(initial ++ C::Source::ByteText::Spelling::bytes(pieces) = text, "different source bytes") := by compute,
+    same: OrSay(C::Source::ByteText::Spelling::words(pieces) = words, "different token list") := by compute,
+    spaces: OrSay(C::Source::ByteText::clean(initial, C::Source::ByteText::Spelling::bytes(pieces)) = true,
+        "not plain leading whitespace") := by compute,
+    ok: OrSay(C::Source::ByteText::Spelling::test(pieces) = true, "check the token boundaries and gaps") := by compute,
+): C::Source::ByteText::stream.whole(text) = Ok(words) {
+    C::Source::ByteText::scan(pieces, initial, exact, same, spaces, ok)
+}

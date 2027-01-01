@@ -1,0 +1,115 @@
+// Check one token at a time against the ordinary parser. A failed
+// lookahead may already have read a prefix. Only attempt makes it
+// safe to continue with the next alternative.
+export import std::parse;
+import std::core;
+import std::core::result;
+import std::core::option;
+import std::data::list::list;
+
+namespace Parser<T> {
+    theorem whole_reads<A>(
+        { p: Parser<T, A> }, { word: List<T> }, { a: A },
+        h: p.Reads(word, a, []),
+    ): p.whole(word) = Ok(a) {
+        have ⟨s, run, value, rest⟩ := h(word, Cursor::start(word), append_nil(word).symm);
+        have last: s.end.item() = None := Cursor::rest_empty_iff.mp(rest);
+        rw(whole, parse, before, bind, run, Reply::then, bind, end, last);
+        rw(value)
+    }
+
+    theorem then_reads<A, B>(
+        { p: Parser<T, A> }, { q: Parser<T, B> }, { u, v, more: List<T> }, { a: A }, { b: B },
+        first: p.Reads(u, a, v ++ more),
+        second: q.Reads(v, b, more),
+    ): p.then(q).Reads(u ++ v, b, more) {
+        bind_reads(next := λ _ => q, first, second)
+    }
+
+    theorem when_true<A>(
+        { b: Bool }, { yes, no: Parser<T, A> }, { word, more: List<T> }, { value: A },
+        good: b,
+        reads: yes.Reads(word, value, more),
+    ): (if b { yes } else { no }).Reads(word, value, more) {
+        rw(good);
+        reads
+    }
+
+    theorem quiet_reads<A>(
+        { p: Parser<T, A> }, { word, more: List<T> }, { a: A },
+        h: p.Reads(word, a, more),
+    ): p.quiet().Reads(word, a, more) {
+        λ text begin here => {
+            have ⟨s, run, value, end⟩ := h(text, begin, here);
+            rw(quiet, run);
+            ⟨s with { stopped = None }, Refl(), value, end⟩
+        }
+    }
+
+    theorem attempt_reads<A>(
+        { p: Parser<T, A> }, { word, more: List<T> }, { a: A },
+        h: p.Reads(word, a, more),
+    ): p.attempt().Reads(word, a, more) {
+        λ text begin here => {
+            have ⟨s, run, value, end⟩ := h(text, begin, here);
+            rw(attempt, run);
+            ⟨s, Refl(), value, end⟩
+        }
+    }
+
+    theorem or_refuses<A>(
+        { p, q: Parser<T, A> }, { more: List<T> },
+        left: p.Refuses(more),
+        right: q.Refuses(more),
+    ): p.or(q).Refuses(more) {
+        λ text begin here => {
+            have ⟨e, run, retry⟩ := left(text, begin, here);
+            have ⟨d, fail, next⟩ := right(text, begin, here);
+            rw(or, run, retry, fail);
+            ⟨e.or(d), Refl(), Failure::past_retry(Some(e), d).trans(next)⟩
+        }
+    }
+
+    fn Misses<A>(p: Parser<T, A>, more: List<T>) → Type {
+        ∀ text: List<T>, ∀ begin: Cursor(text), begin.rest = more → ∃ e: Failure(text), p.run(begin) = Err(e)
+    }
+
+    theorem misses<A>({ p: Parser<T, A> }, { more: List<T> }, h: p.Refuses(more)): p.Misses(more) {
+        λ text begin here => {
+            have ⟨e, run, retry⟩ := h(text, begin, here);
+            ⟨e, run⟩
+        }
+    }
+
+    theorem retry<A>({ p: Parser<T, A> }, { more: List<T> }, h: p.Misses(more)): p.attempt().Refuses(more) {
+        λ text begin here => {
+            have ⟨e, run⟩ := h(text, begin, here);
+            rw(attempt, run);
+            ⟨_, Refl(), Refl()⟩
+        }
+    }
+
+    theorem bind_misses<A, B>(
+        { p: Parser<T, A> }, { next: A → Parser<T, B> }, { more: List<T> },
+        h: p.Misses(more),
+    ): p.bind(next).Misses(more) {
+        λ text begin here => {
+            have ⟨e, run⟩ := h(text, begin, here);
+            rw(bind, run);
+            ⟨e, Refl()⟩
+        }
+    }
+
+    theorem miss_after<A, B>(
+        { p: Parser<T, A> }, { next: A → Parser<T, B> }, { u, more: List<T> }, { a: A },
+        first: p.Reads(u, a, more),
+        last: next(a).Misses(more),
+    ): p.bind(next).Misses(u ++ more) {
+        λ text begin here => {
+            have ⟨s, run, value, end⟩ := first(text, begin, here);
+            have ⟨e, fail⟩ := last(text, s.end, end);
+            rw(bind, run, Reply::then, value, fail);
+            ⟨_, Refl()⟩
+        }
+    }
+}

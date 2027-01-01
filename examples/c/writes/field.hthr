@@ -1,0 +1,54 @@
+// A pointer member in an assignment. Prove where the selector
+// ends, since a following dot would extend it.
+export import self::phrases;
+import std::core::bool;
+import std::data::list::list;
+import std::data::list::mem;
+
+namespace C::Source::Init::Phrase {
+    theorem field(
+        { arg, member: Text }, { more: List<Text> },
+        left: allowed(arg), right: allowed(member), end: symbol(b".").Refuses(more),
+    ): selector.Reads([arg, b"->", member], Selector::mk(arg, [member]), more) {
+        Parser::bind_reads(u := [arg, b"->"], v := [member], a := arg,
+            Parser::before_reads(u := [arg], v := [b"->"],
+                Parser::or_second(plain(left), named(left)), Parser::exact_reads),
+            Parser::bind_reads(u := [member], v := [], a := member, named(right),
+                Parser::last_reads(a := [], Parser::many_none(Parser::bind_refuses(end)))))
+    }
+
+    theorem end_block: statement.attempt().Refuses([b"}"]) {
+        have stop: grouped(name(standard)).Refuses([b"}"]) :=
+            Parser::bind_refuses(Parser::bind_refuses(Parser::exact_refuses(λ h => impossible_ft(h))));
+        have no: selector.Refuses([b"}"]) :=
+            Parser::bind_refuses(Parser::bind_refuses(Parser::or_refuses(stop, end_name)));
+        Parser::retry(Parser::misses(Parser::bind_refuses(no)))
+    }
+
+    fn clear(arg, member: Text) → Statement { Statement::mk(Selector::mk(arg, [member]), Rhs::zero) }
+
+    fn tokens(arg, member: Text) → List<Text> { [arg, b"->", member, b"=", b"0", b";"] }
+
+    theorem assign(
+        { arg, member: Text }, { more: List<Text> },
+        left: allowed(arg), right: allowed(member),
+    ): statement.Reads(tokens(arg, member), clear(arg, member), more) {
+        Parser::bind_reads(u := [arg, b"->", member], v := [b"=", b"0", b";"], a := Selector::mk(arg, [member]),
+            field(left, right, Parser::exact_refuses(λ h => impossible_ft(h))),
+            Parser::last_reads(a := Rhs::zero, Parser::before_reads(u := [b"=", b"0"], v := [b";"],
+                Parser::or_first(Parser::or_first(Parser::then_reads(u := [b"="], v := [b"0"], Parser::exact_reads,
+                    Parser::or_second(
+                        Parser::bind_refuses(Parser::bind_refuses(Parser::exact_refuses(λ h => impossible_ft(h)))),
+                        Parser::or_first(Parser::last_reads(Parser::exact_reads)),
+                    )))),
+                Parser::exact_reads)))
+    }
+
+    theorem single(
+        { arg, member: Text },
+        left: allowed(arg), right: allowed(member),
+    ): block.Reads(tokens(arg, member), [clear(arg, member)], [b"}"]) {
+        Parser::some_reads(u := tokens(arg, member), v := [], a := clear(arg, member), others := [],
+            Parser::attempt_reads(assign(left, right)), Parser::many_none(end_block))
+    }
+}
