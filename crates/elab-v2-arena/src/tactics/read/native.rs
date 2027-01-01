@@ -283,9 +283,10 @@ impl Reader<'_, '_, '_> {
             }
         };
 
-        if self.recursion.is_some() && shape.us.iter().any(|t| t.is_block()) {
+        if let Some(rec) = self.recursion.as_ref() && shape.us.iter().any(|t| t.is_block()) {
+            let self_name = self.routine_name(rec.routine)?;
             let own = self.own_uses.clone();
-            self.own_uses = Rc::new(self.used_in(read.code, shape.us.len(), &own)?);
+            self.own_uses = Rc::new(self.used_in(read.code, self_name, shape.us.len(), &own)?);
         }
 
         // Its proof, for the arguments in the context.
@@ -919,10 +920,12 @@ impl Reader<'_, '_, '_> {
             Callee::Itself(_) => return Ok(self.own_uses.clone()),
         };
         if let Some(uses) = self.uses.get(&id) { return Ok(uses.clone()) }
+        let self_routine = self.part(id, 0)?;
+        let self_name = self.routine_name(self_routine)?;
         let code = self.part(id, 2)?;
         let mut uses: Rc<Vec<usize>> = Rc::default();
         loop {
-            let more = self.used_in(code, shape.us.len(), &uses)?;
+            let more = self.used_in(code, self_name, shape.us.len(), &uses)?;
             if more == *uses { break }
             uses = Rc::new(more);
         }
@@ -930,9 +933,20 @@ impl Reader<'_, '_, '_> {
         Ok(uses)
     }
 
+    /// The numeric name of a `Routine`, if it evaluates to a literal.
+    fn routine_name(&mut self, routine: Local) -> Result<Option<u64>> {
+        let routine = self.t.whnf(routine)?;
+        let (N::Global(id, _), args) = self.t.el.a.head_args(routine) else { return Ok(None) };
+        if id == self.t.id("Routine::mk") && !args.is_empty() {
+            self.literal(args[0])
+        } else {
+            Ok(None)
+        }
+    }
+
     /// Those of the first `count` places that this code uses up on one of its ways, if a call of
     /// itself uses up `own`.
-    fn used_in(&mut self, code: Local, count: usize, own: &[usize]) -> Result<Vec<usize>> {
+    fn used_in(&mut self, code: Local, self_name: Option<u64>, count: usize, own: &[usize]) -> Result<Vec<usize>> {
         let mut out = own.to_vec();
         let mut todo = vec![code];
         while let Some(code) = todo.pop() {
@@ -944,23 +958,31 @@ impl Reader<'_, '_, '_> {
                 todo.push(args[4]);
                 let op = self.t.whnf(args[2])?;
                 let op = match self.t.el.a.head_args(op) { (N::Global(id, _), of) if id == self.t.id("Op::owning") => self.t.whnf(of[0])?, _ => continue };
-                if !matches!(self.t.el.a.head_args(op), (N::Global(id, _), _) if id == self.t.id("Owning::Op::write_block")) { continue }
+                if !matches!(self.t.el.a.head_args(op), (N::Global(id, _), _) if id == self.t.id("Owning::Op::write_block") || id == self.t.id("Owning::Op::clear_block")) { continue }
                 self.blocks_in(args[3])?
             } else if is("Code::repeat") { todo.push(args[4]); self.blocks_in(args[3])? }
             else if is("Code::call") {
                 let routine = self.t.id("NativeCode") + 2;
                 let routine_on = self.t.id("NativeCodeOn") + 2;
-                let theirs = match self.t.el.a.head_args(args[2]) {
+                match self.t.el.a.head_args(args[2]) {
                     (N::Global(id, _), of) if (id == routine || id == routine_on) && let N::Global(id, _) = self.t.el.a.get(of[2]) => {
                         let ty = self.native_of(id)?.1;
                         let ctx = std::mem::take(&mut self.t.ctx);
                         let shape = self.shape(ty)?;
                         self.t.ctx = ctx;
-                        self.uses_up(&Callee::Native(id), &shape)?
+                        let theirs = self.uses_up(&Callee::Native(id), &shape)?;
+                        self.blocks_in(args[3])?.into_iter().filter(|at| theirs.contains(&at.0)).collect()
                     }
-                    _ => Rc::new(own.to_vec()),
-                };
-                self.blocks_in(args[3])?.into_iter().filter(|at| theirs.contains(&at.0)).collect()
+                    _ => {
+                        let target_name = self.routine_name(args[2])?;
+                        if target_name.is_some() && target_name == self_name {
+                            self.blocks_in(args[3])?.into_iter().filter(|at| own.contains(&at.0)).collect()
+                        } else {
+                            // A foreign routine (e.g. `ChannelCall::{write_ch_block, take_ch_slot}`) consumes any block passed to it.
+                            self.blocks_in(args[3])?
+                        }
+                    }
+                }
             } else { todo.extend([args[3], args[4]]); continue };
             for (_, at) in gone { if at < count && !out.contains(&at) { out.push(at); } }
         }

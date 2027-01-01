@@ -1,0 +1,114 @@
+// Independent per-file channels for multi-file Pattern B disk I/O (`SplitDisk`).
+//
+// `FilePool` holds the control stream (`open` / `open_write` / `close`) plus an infinite
+// family of independent per-file `Thing` streams (`files: ℕ → Thing`) indexed by monotonic
+// slot numbers. Opening a file mints a fresh `FileChannel { slot, thing }` whose reads and
+// writes touch only its own `Thing`, never touching `FilePool` or any other open channel.
+//
+// Kept minimal in imports so `native::owning::things` can depend on `FilePool` / `FileChannel`
+// without pulling `std::world::{linux, write, answer}` names into `native::owning::*`.
+import std::core;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::list::list;
+import std::num::nat;
+import std::word;
+import self::text;
+import self::thing;
+
+// Control pool for Pattern B files: mints fresh independent `FileChannel` slots on open.
+struct FilePool {
+    control: Thing,
+    next: ℕ,
+    files: ℕ → Thing,
+}
+
+// Per-file I/O channel split from a `FilePool`.
+struct FileChannel {
+    slot: ℕ,
+    thing: Thing,
+}
+
+namespace FilePool {
+    // EINVAL returned when an argument precondition fails before issuing a syscall.
+    fn wrong → u64 { BitVec::neg(22) }
+
+    // Open a file for reading (`openat`). The NUL-terminated name stands in `page` (`4096 <= page.len()`).
+    // Always mints a fresh channel slot from `self.files` so every `FileChannel` has a unique slot.
+    fn open(self: &mut FilePool, page: Text) → u64 × FileChannel {
+        let slot := self.next;
+        self.next := Succ(slot);
+        let ch := FileChannel { slot: slot, thing: self.files(slot) };
+        if 4096 <= page.len() {
+            let answer := self.control.ask(Linux::Request::open(Linux::name_in(page)));
+            (answer.word, ch)
+        } else {
+            (wrong, ch)
+        }
+    }
+
+    // Open a file for writing (create/truncate, mode 0o666). The NUL-terminated name stands in `page`.
+    fn open_write(self: &mut FilePool, page: Text) → u64 × FileChannel {
+        let slot := self.next;
+        self.next := Succ(slot);
+        let ch := FileChannel { slot: slot, thing: self.files(slot) };
+        if 4096 <= page.len() {
+            let answer := self.control.ask(Linux::Request::open_write(Linux::name_in(page)));
+            (answer.word, ch)
+        } else {
+            (wrong, ch)
+        }
+    }
+
+    // Close an opened file descriptor (`3 <= number`) and consume its split channel `ch`.
+    fn close(self: &mut FilePool, _ch: FileChannel, number: u64) → u64 {
+        if 3 <= number.to_nat() {
+            let answer := self.control.ask(Linux::Request::close(number));
+            answer.word
+        } else {
+            wrong
+        }
+    }
+
+    fn left(pool: FilePool) → ℕ { pool.control.answers.len() }
+}
+
+namespace FileChannel {
+    theorem whole_page(page: Text): (0: u64).to_nat() + (BitVec::of_nat(page.len()): u64).to_nat() <= page.len() {
+        have most := BitVec::to_nat_of_nat_le(64, page.len());
+        by omega
+    }
+
+    // Read up to `most` bytes from `number` (`3 <= number`) into `page[at..at+most]`.
+    fn read_into(
+        self: &mut FileChannel,
+        number, at, most: u64,
+        page: &mut Text,
+        fits: at.to_nat() + most.to_nat() <= page.len(),
+    ) → u64 {
+        if 3 <= number.to_nat() {
+            let answer := self.thing.ask(Linux::Request::read(number, most.to_nat()));
+            page := Linux::in_part(page, at.to_nat(), most.to_nat(), answer.bytes);
+            answer.word
+        } else {
+            FilePool::wrong
+        }
+    }
+
+    // Read as much as the whole `page` can hold from `number`.
+    fn read(self: &mut FileChannel, number: u64, page: &mut Text) → u64 {
+        self.read_into(number, 0, BitVec::of_nat(page.len()), &mut page, whole_page(page))
+    }
+
+    // Write `text` to `number` (`3 <= number`).
+    fn write(self: &mut FileChannel, number: u64, text: Text) → u64 {
+        if 3 <= number.to_nat() {
+            let answer := self.thing.ask(Linux::Request::write(number, text));
+            answer.word
+        } else {
+            FilePool::wrong
+        }
+    }
+
+    fn left(ch: FileChannel) → ℕ { ch.thing.answers.len() }
+}

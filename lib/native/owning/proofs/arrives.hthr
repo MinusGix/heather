@@ -218,6 +218,8 @@ namespace Native::Owning::Outline {
                 look => kept_value(sh, x, _, is_, ok),
                 owners => (),
                 block(_) => (),
+                disk_pool => (),
+                channel => (),
             },
         }
     }

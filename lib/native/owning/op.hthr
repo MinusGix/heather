@@ -85,6 +85,8 @@ namespace Native::Owning {
         write_block(w: Width),
         // A place that was written.
         read_block(w: Width),
+        // Mark a place unwritten again (`Slots::take`). Zero runtime cost in the heap.
+        clear_block(w: Width),
         size_of_block(w: Width),
         // From one place on, so many, as a buffer to read. They were all written. Nothing is copied.
         part_of_block(w: Width),
@@ -141,6 +143,7 @@ namespace Native::Owning {
             take_block(_) => [index(), index()],
             write_block(w) => [block_ty(w), index(), Ty::word(w)],
             read_block(w) => [block_ty(w), index()],
+            clear_block(w) => [block_ty(w), index()],
             size_of_block(w) => [block_ty(w)],
             part_of_block(w) => [block_ty(w), index(), index()],
         }
@@ -165,6 +168,7 @@ namespace Native::Owning {
             take_block(w) => block_ty(w),
             write_block(w) => block_ty(w),
             read_block(w) => Ty::word(w),
+            clear_block(w) => block_ty(w),
             size_of_block(_) => index(),
             part_of_block(w) => Ty::buffer(w),
         }
@@ -323,6 +327,7 @@ namespace Native::Owning {
             take_block(_) => λ v => unwritten(v.fst.to_nat() + v.snd.fst.to_nat()),
             write_block(_) => λ v => v.fst.replace(v.snd.fst.to_nat(), Some(v.snd.snd.fst)),
             read_block(_) => λ v => or_zero(place_at(v.fst, v.snd.fst.to_nat())),
+            clear_block(_) => λ v => v.fst.replace(v.snd.fst.to_nat(), None),
             size_of_block(_) => λ v => BitVec::of_nat(v.fst.len()),
             part_of_block(_) => λ v => written(places_from(v.fst, v.snd.fst.to_nat(), v.snd.snd.fst.to_nat())),
         }
@@ -439,6 +444,7 @@ namespace Native::Owning {
             take_block(_) => λ v => v.fst.to_nat() + v.snd.fst.to_nat() < 2 ^ 64,
             write_block(_) => λ v => v.snd.fst.to_nat() < v.fst.len(),
             read_block(_) => λ v => place_at(v.fst, v.snd.fst.to_nat()).IsSome(),
+            clear_block(_) => λ v => v.snd.fst.to_nat() < v.fst.len(),
             part_of_block(_) => λ v => all_there(places_from(v.fst, v.snd.fst.to_nat(), v.snd.snd.fst.to_nat())),
             _ => λ _ => Unit,
         }

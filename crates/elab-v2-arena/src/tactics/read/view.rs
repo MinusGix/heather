@@ -183,7 +183,10 @@ impl Reader<'_, '_, '_> {
         } else {
             false
         };
-        if (runs || unit_effect) && !(self.kept(ty)?.is_some() && self.matched_next(later)?) {
+        if (runs || unit_effect)
+            && !(self.kept(ty)?.is_some() && self.matched_next(later)?)
+            && !self.is_nowhere_field(arg)?
+        {
             let before = if matches!(self.machine(ty)?, Some(Ty::Buffer(_))) { Some(self.before(line)) } else { None };
             match (self.value(&Exp { head: arg.clone(), args: vec![] }, ty, line), before) {
                 (Ok(held), _) => {
@@ -203,6 +206,22 @@ impl Reader<'_, '_, '_> {
         self.say_facts(line)?;
         let key = self.key(x)?;
         self.held(key)
+    }
+
+    /// Whether `arg` is a field projection of a struct whose type cannot be held in registers
+    /// (e.g., `Pair::snd(v.pop())` where `v.pop() : Option<Handle> × RoomVec<Handle>`).
+    /// Deferring its evaluation avoids evaluating the underlying `if`/`match` twice before
+    /// the caller matches on `Pair::fst(...)`.
+    fn is_nowhere_field(&mut self, arg: &Src) -> Result<bool> {
+        let x = self.t.term(arg)?;
+        let (head, args) = self.t.el.a.head_args(x);
+        let N::Global(id, ls) = head else { return Ok(false) };
+        let Some(&(of_struct, _)) = self.t.el.module.observations.get(&id) else { return Ok(false) };
+        let params = self.t.el.module.modes.get(&of_struct).map_or(0, Vec::len);
+        if args.len() != params + 1 { return Ok(false) }
+        let ty = self.t.put(N::Global(of_struct, ls))?;
+        let ty = self.t.apply(ty, &args[..params])?;
+        self.is_nowhere(ty)
     }
 
     /// Whether the body of a function needs its argument when it runs. A match on the rest of a list doesn't: it asks for
@@ -536,7 +555,7 @@ impl Reader<'_, '_, '_> {
             let args: Vec<_> = e.args.iter().rev().cloned().collect();
             let key = self.spelled(e)?;
             if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
-            if Some(id) == self.t.optional("unwrap_block") && args.len() == 4 {
+            if (Some(id) == self.t.optional("unwrap_block") || Some(id) == self.t.optional("unwrap_ch_block")) && args.len() == 4 {
                 let xs = self.t.term(&args[3])?;
                 if let Some(held) = self.look(xs)? && held.at.len() == 1 && held.at[0].1.is_block() {
                     return Ok(Some(View::Held(Held { term: key, at: held.at })))
@@ -580,6 +599,23 @@ impl Reader<'_, '_, '_> {
                     forms::Does::Same { both: true, .. } => View::Held(self.first_of_both(rule, found, key, line)?),
                     forms::Does::Same { .. } => View::Run(key, Run::Same(rule, found)),
                 }))
+            }
+            if (Some(id) == self.t.optional("unwrap_block") || Some(id) == self.t.optional("unwrap_ch_block")) && args.len() == 4 {
+                let inner_view = self.view(Exp { head: args[3].clone(), args: vec![] }, line)?;
+                let held = match inner_view {
+                    View::Held(held) => Some(held),
+                    View::Run(..) => {
+                        let item_ty = self.t.term(&args[0])?;
+                        let opt_head = self.t.global_id(self.option)?;
+                        let opt_ty = self.t.apply(opt_head, &[item_ty])?;
+                        let list_ty = self.t.list_type(opt_ty)?;
+                        Some(self.value_of(inner_view, list_ty, line)?)
+                    }
+                    _ => None,
+                };
+                if let Some(held) = held && held.at.len() == 1 && held.at[0].1.is_block() {
+                    return Ok(Some(View::Held(Held { term: key, at: held.at })))
+                }
             }
         }
         if id == self.t.id("Lanes::all") && have == 3 {
@@ -669,7 +705,7 @@ impl Reader<'_, '_, '_> {
                 // The fields of a held value are found by what they are. Their
                 // spelling as fields has its type in it, in one of many forms.
                 if let View::Held(held) = &view && let Some(made) = self.written_out(held.term, of_struct)? { view = made; }
-                if e.args.is_empty() && matches!(&view, View::Run(_, Run::Cases(on)) if on.extra.is_empty()) {
+                if e.args.is_empty() && matches!(&view, View::Run(_, Run::Cases(_))) {
                     let inputs = args.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
                     if let Some((head, motive)) = self.taken_apart(of_struct, ls, &inputs[..params], id)? {
                         let field = self.t.apply(head, &inputs[params..])?;
@@ -721,6 +757,41 @@ impl Reader<'_, '_, '_> {
             if self.word_struct(elem_ty)?.is_some() {
                 e.args.reverse();
                 return Ok(Some(View::Opaque(self.t.whole(e)?)))
+            }
+        }
+        // Lower `Slots::take<A, n>(s, i, h)` for a `(u64, FileChannel)` struct `A` directly via
+        // atomic `Native::unwrap_ch_take` -> `ChannelCall::take_ch_slot` so `FileChannel` is
+        // never read non-destructively out of the block.
+        if self.blocks
+            && have == 5
+            && self.t.optional("unwrap_ch_take").is_some()
+            && self.t.el.module.library("std::memory::slots", "Slots::take") == Some(id)
+        {
+            let elem_ty = self.t.term(&e.args[have - 1])?;
+            if let Some((proj_w, proj_ch)) = self.ch_struct(elem_ty)? {
+                let key = self.spelled(e)?;
+                if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
+                let args = Self::take(e, 5);
+                let vals: Vec<Local> = args.iter().map(|a| self.t.term(a)).collect::<Result<_>>()?;
+                let [a_t, n_t, s_t, i_t, h_t] = [vals[0], vals[1], vals[2], vals[3], vals[4]];
+                let slots_ty_id = self.t.el.module.library("std::memory::slots", "Slots").ok_or("`read`: missing `Slots`")?;
+                let slots_head = self.t.global_id(slots_ty_id)?;
+                let s_ty = self.t.apply(slots_head, &[a_t, n_t])?;
+                let fields = self.fields(s_ty, s_t)?.ok_or("`read`: `Slots` has no fields")?;
+                let xs_t = fields[0].0;
+                let unwrapped = self.t.call("unwrap_ch_take", &[a_t, proj_w, proj_ch, xs_t, i_t, h_t])?;
+                let w64_ty = self.t.val(Ty::Word(Width::W64))?;
+                let ch_ty = self.t.val(Ty::Channel)?;
+                let blk_ty = self.t.val(Ty::ChBlock)?;
+                let pair_val_ty = self.t.call("Pair", &[w64_ty, ch_ty])?;
+                let unwrapped_ty = self.t.call("Pair", &[pair_val_ty, blk_ty])?;
+                let held = self.value(&self.t.exp(unwrapped), unwrapped_ty, line)?;
+                let take_head = self.t.put(N::Global(id, ls))?;
+                let take_term = self.t.apply(take_head, &vals)?;
+                let take_ty = self.t.call("Pair", &[a_t, s_ty])?;
+                let out = self.hold(take_term, take_ty, &held.at)?;
+                self.note(key, out.clone());
+                return Ok(Some(View::Held(out)))
             }
         }
         if self.has_step(id) {

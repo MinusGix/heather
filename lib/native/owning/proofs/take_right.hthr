@@ -232,6 +232,7 @@ namespace Native::Owning::InHeap {
                 take_block(w) => λ xs rest b => take_right(A, w, outs, ts, xs, rest, b),
                 write_block(w) => λ xs rest b => write_right(A, w, outs, ts, xs, rest, b),
                 read_block(w) => λ xs rest b => read_right(A, w, outs, ts, xs, rest, b),
+                clear_block(w) => λ xs rest b => clear_right(A, w, outs, ts, xs, rest, b),
                 size_of_block(w) => λ xs rest b => size_right(A, w, outs, ts, xs, rest, b),
                 part_of_block(_) => λ xs rest b => refused_right(A, outs, ts, _, _, λ _ _ => ⟨_, Refl()⟩),
                 _ => λ xs rest b => ordinary_right(A, outs, ts, _, xs, rest, b, Refl()),

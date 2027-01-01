@@ -170,6 +170,42 @@ namespace Native {
         )
     }
 
+    theorem forward_returns_on(
+        fe: Foreign, p: Program, number: ℕ, target: Routine,
+        found: p(Routine::forwarding(number, target)) = Some(Code::forward(target)),
+        v: Vals(target.params), x: Left(target.ways),
+        runs: ReturnsOn(fe, p)(target, v, x),
+    ): ReturnsOn(fe, p)(Routine::forwarding(number, target), v, x) {
+        returns_on_right(fe, p, Routine::forwarding(number, target), Code::forward(target), found, v, x, forward_goes(ReturnsOn(fe, p), target, v, x, runs))
+    }
+
+    // Build a `NativeCodeOn` for `f` that forwards directly to a `ForeignSpec` routine,
+    // requiring only a proof that `s.does(v) = Some(result)`.
+    fn NativeCodeOn::forward_foreign(
+        { A: Sort },
+        { f: A },
+        number: ℕ,
+        s: ForeignSpec,
+        how: Passing(A, s.routine.params, s.routine.ways),
+        does: Implements(how)(f, λ v r => s.does(v) = Some(r)),
+    ) → NativeCodeOn(A, f) {
+        let routine := Routine::forwarding(number, s.routine);
+        NativeCodeOn::mk(
+            routine,
+            how,
+            Code::forward(s.routine),
+            [s],
+            λ fe p => HasForeign(s, fe, p),
+            λ env p found has => Implements::map(how)(
+                λ v r => s.does(v) = Some(r),
+                λ v r => ReturnsOn(env.fe, p)(routine, v, r),
+                λ v r h => forward_returns_on(env.fe, p, number, s.routine, found, v, r, has_foreign_returns(s, env.fe, p, has, v, r, h)),
+                f,
+                does,
+            ),
+        )
+    }
+
     // ## Helpers for `LinuxCall` specifications
 
     // When a call's duty holds, `k.does()(v)` reduces to `Some(k.done()(v))`.

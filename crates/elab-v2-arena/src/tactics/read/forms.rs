@@ -69,7 +69,7 @@ pub(super) enum MissedWhy {
 pub(super) struct Missing { rule: u32, why: MissedWhy, of: Fun, at: Option<Rc<Spot>>, is_loop: bool }
 
 /// What a try can change, to take it back.
-pub(super) struct Before { log: usize, level: usize, facts: usize, called: usize, missing: usize, passed: usize, in_vain: usize, steps: usize, scope: Scope, spot: Option<Rc<Spot>>, deep: usize, used: usize, outside: usize, again: bool }
+pub(super) struct Before { log: usize, level: usize, facts: usize, branch_facts: usize, called: usize, missing: usize, passed: usize, in_vain: usize, steps: usize, scope: Scope, spot: Option<Rc<Spot>>, deep: usize, used: usize, outside: usize, again: bool }
 
 impl Binder {
     fn asks(&self) -> bool { matches!(self.kind, Kind::Instance { given: false }) }
@@ -380,7 +380,7 @@ impl Reader<'_, '_, '_> {
 
     pub(super) fn before(&self, line: &Line) -> Before {
         Before {
-            log: self.log.len(), level: self.t.level(), facts: self.facts.len(), called: self.called.len(), missing: self.missing.len(), passed: self.passed.len(),
+            log: self.log.len(), level: self.t.level(), facts: self.facts.len(), branch_facts: self.branch_facts.len(), called: self.called.len(), missing: self.missing.len(), passed: self.passed.len(),
             in_vain: self.in_vain.len(), steps: line.steps.len(), scope: line.scope.clone(), spot: self.spot.clone(), deep: self.deep,
             used: self.used.len(), outside: self.outside, again: self.again,
         }
@@ -391,6 +391,7 @@ impl Reader<'_, '_, '_> {
         self.forget(before.log);
         self.t.ctx.truncate(before.level);
         self.facts.truncate(before.facts);
+        self.branch_facts.truncate(before.branch_facts);
         self.called.truncate(before.called);
         self.missing.truncate(before.missing);
         self.passed.truncate(before.passed);
@@ -688,11 +689,30 @@ impl Reader<'_, '_, '_> {
         let (N::Global(id, _), args) = self.t.el.a.head_args(t) else { return Err(err("`read`: a rule's type isn't fixed")) };
         if id == self.t.id("Ty::bit") { return Ok(Ty::Bit) }
         if id == self.t.id("Ty::owning") {
-            // `owning(block(word(n)))`
             let kind = self.t.whnf(args[0])?;
-            let item = match self.t.el.a.head_args(kind) { (N::Global(id, _), of) if id == self.t.id("Owning::Kind::block") => self.t.whnf(of[0])?, _ => return Err(err("`read`: there is no source type for what a rule takes or gives")) };
-            let w = match self.t.el.a.head_args(item) { (N::Global(id, _), of) if id == self.t.id("Owning::Item::word") => self.width(of[0])?, _ => None };
-            return w.map(Ty::Block).ok_or_else(|| err("`read`: a block of this isn't built yet"))
+            let (N::Global(kid, _), of) = self.t.el.a.head_args(kind) else {
+                return Err(err("`read`: there is no source type for what a rule takes or gives"));
+            };
+            if kid == self.t.id("Owning::Kind::disk_pool") { return Ok(Ty::DiskPool) }
+            if kid == self.t.id("Owning::Kind::channel") { return Ok(Ty::Channel) }
+            if kid == self.t.id("Owning::Kind::block") {
+                let item = self.t.whnf(of[0])?;
+                let (N::Global(iid, _), iof) = self.t.el.a.head_args(item) else {
+                    return Err(err("`read`: a block of this isn't built yet"));
+                };
+                if iid == self.t.id("Owning::Item::word") {
+                    return self.width(iof[0])?.map(Ty::Block).ok_or_else(|| err("`read`: a block of this isn't built yet"));
+                }
+                if iid == self.t.id("Owning::Item::beside") {
+                    let fst = self.t.whnf(iof[0])?;
+                    let snd = self.t.whnf(iof[1])?;
+                    let w_ok = matches!(self.t.el.a.head_args(fst), (N::Global(fid, _), fargs) if fid == self.t.id("Owning::Item::word") && self.width(fargs[0])? == Some(Width::W64));
+                    let ch_ok = matches!(self.t.el.a.head_args(snd), (N::Global(sid, _), _) if sid == self.t.id("Owning::Item::channel"));
+                    if w_ok && ch_ok { return Ok(Ty::ChBlock) }
+                }
+                return Err(err("`read`: a block of this isn't built yet"));
+            }
+            return Err(err("`read`: there is no source type for what a rule takes or gives"));
         }
         if id == self.t.id("Ty::thing") {
             let which = self.t.whnf(args[0])?;

@@ -493,6 +493,8 @@ namespace Native::Owning::Outline {
             owning(k) => match k {
                 owners => impossible_tf(o),
                 block(_) => Option::none_ne_some(ok.symm),
+                disk_pool => Option::none_ne_some(ok.symm),
+                channel => Option::none_ne_some(ok.symm),
                 _ => impossible_tf(r),
             },
             _ => ((), ok),

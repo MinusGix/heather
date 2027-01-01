@@ -159,6 +159,8 @@ struct Reader<'e, 'a, 'b> {
     extern_c_decls: HashMap<u32, bool>,
     /// Tests that are known to come out this way, with the proof.
     facts: Vec<(Fun, bool, Fun)>,
+    /// Branch conditions known to be true/false inside the current branch arm, with their `Id(Bool, b, c)` proof.
+    branch_facts: Vec<(Fun, bool, Fun)>,
     /// The instances that weren't there, for messages.
     missing: Vec<forms::Missing>,
     /// The same for what something else has read. See [Self::remark].
@@ -199,6 +201,9 @@ struct Reader<'e, 'a, 'b> {
     space: Option<u32>,
     /// The type inside of them.
     thing: Option<u32>,
+    /// Pattern B file channel types (`std::world::channel::{FilePool, FileChannel}`).
+    file_pool: Option<u32>,
+    file_channel: Option<u32>,
     /// `false_elim`, which is a theorem and so has no definition to open.
     no_case: u32,
 }
@@ -260,10 +265,12 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             ("std::world::disk", "LinuxDisk", Lent::Disk)]
             .map(|(home, name, k)| (t.el.module.library(home, name), k));
         let (thing, space) = (t.el.module.library("std::world::thing", "Thing"), t.el.module.library("std::memory::space", "Space"));
+        let (file_pool, file_channel) = (t.el.module.library("std::world::channel", "FilePool"), t.el.module.library("std::world::channel", "FileChannel"));
         let mut reader = Self { t, known: HashMap::default(), log: vec![], gone: HashSet::default(), asked: HashMap::default(), apart: HashSet::default(), used: vec![], blocks: false, wanted: None, early: HashMap::default(), too_late: HashSet::default(), again: false, outside: 0, uses: HashMap::default(), own_uses: Rc::default(), placed: vec![], rules: HashMap::default(), natives: HashMap::default(),
-            foreign_mode, called: vec![], foreign_specs: HashMap::default(), extern_c_decls: HashMap::default(), facts: vec![], missing: vec![], passed: vec![], instances: HashMap::default(), decides: HashMap::default(), barred: HashSet::default(), chosen: None, for_speed: false, in_vain: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, option, word, lanes, to_nat, lent, space, thing, no_case };
+            foreign_mode, called: vec![], foreign_specs: HashMap::default(), extern_c_decls: HashMap::default(), facts: vec![], branch_facts: vec![], missing: vec![], passed: vec![], instances: HashMap::default(), decides: HashMap::default(), barred: HashSet::default(), chosen: None, for_speed: false, in_vain: vec![], asking: Asking::No, recursion: None, choices_kept: HashMap::default(), lane_functions: None, root: None, spot: None, deep: 0, boolean, list, option, word, lanes, to_nat, lent, space, thing, file_pool, file_channel, no_case };
         reader.load()?;
-        reader.blocks = reader.t.el.module.known("native::slots::Native::Form::new_block").is_some();
+        reader.blocks = reader.t.el.module.known("native::slots::Native::Form::new_block").is_some()
+            || reader.t.el.module.known("native::channels::Native::Form::ch_new_block_nat").is_some();
         Ok(reader)
     }
 
@@ -351,9 +358,25 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         else if id == self.list {
             match self.machine(args[0])? {
                 Some(Ty::Word(w)) => Some(Ty::Buffer(w)),
-                // Places, each with a word or with nothing in it yet.
+                // Places, each with a word or `(u64, FileChannel)` or nothing in it yet.
                 None => match self.places(ty)? {
-                    Some(item) => match self.machine(item)? { Some(Ty::Word(w)) => Some(Ty::Block(w)), _ => None },
+                    Some(item) => match self.machine(item)? {
+                        Some(Ty::Word(w)) => Some(Ty::Block(w)),
+                        None => {
+                            let item = self.t.whnf(item)?;
+                            let (ihead, iargs) = self.t.el.a.head_args(item);
+                            if matches!(ihead, N::Global(pid, _) if pid == self.t.id("Pair"))
+                                && iargs.len() == 2
+                                && self.machine(iargs[0])? == Some(Ty::Word(Width::W64))
+                                && self.machine(iargs[1])? == Some(Ty::Channel)
+                            {
+                                Some(Ty::ChBlock)
+                            } else {
+                                None
+                            }
+                        }
+                        _ => None,
+                    },
                     None => None,
                 },
                 _ => None,
@@ -365,7 +388,10 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 (Some(Ty::Bit), Some(n)) if n > 0 => Some(Ty::Answers(n)),
                 _ => None,
             }
-        } else if self.space == Some(id) { Some(Ty::Thing(Lent::Memory)) } else { None })
+        } else if self.space == Some(id) { Some(Ty::Thing(Lent::Memory)) }
+        else if self.file_pool == Some(id) { Some(Ty::DiskPool) }
+        else if self.file_channel == Some(id) { Some(Ty::Channel) }
+        else { None })
     }
 
     /// What the places of a block can hold, for a list of `Option`.
@@ -411,6 +437,44 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let Some(item) = self.places(ty)? else { return Ok(None) };
         let Some((w, proj)) = self.word_struct(item)? else { return Ok(None) };
         Ok(Some((item, w, proj)))
+    }
+
+    /// Whether `item` is an `eta` struct whose runtime parts are exactly `(Ty::Word(W64), Ty::Channel)`
+    /// (such as `ReadFile` / `WriteFile`), returning `(λ v: item => proj_w(v), λ v: item => proj_ch(v))`.
+    pub(super) fn ch_struct(&mut self, item: Local) -> Result<Option<(Local, Local)>> {
+        if !self.blocks { return Ok(None) }
+        let item = self.t.whnf(item)?;
+        if self.machine(item)?.is_some() || self.lent(item)?.is_some() || self.choices(item)?.is_some() {
+            return Ok(None)
+        }
+        // Exclude raw `Pair<u64, FileChannel>` which is already handled directly as `Ty::ChBlock`.
+        if matches!(self.t.el.a.head_args(item), (N::Global(pid, _), _) if pid == self.t.id("Pair")) {
+            return Ok(None)
+        }
+        let dummy = self.t.put(N::Triv(0))?;
+        if self.fields(item, dummy)?.is_none() || self.lost(item)?.is_some() {
+            return Ok(None)
+        }
+        self.t.ctx.push(item);
+        let v = self.t.var(0)?;
+        let item_s = self.t.shift(item, 1)?;
+        let parts = self.parts(item_s, v)?;
+        self.t.ctx.pop();
+        if let [(proj_w_body, Ty::Word(Width::W64)), (proj_ch_body, Ty::Channel)] = parts.as_slice() {
+            let proj_w = self.t.lam(item, *proj_w_body)?;
+            let proj_ch = self.t.lam(item, *proj_ch_body)?;
+            Ok(Some((proj_w, proj_ch)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Whether `ty` is `List<Option<item>>` where `item` is a `(u64, FileChannel)` `eta` struct.
+    pub(super) fn ch_block_item(&mut self, ty: Local) -> Result<Option<(Local, Local, Local)>> {
+        if !self.blocks || self.t.optional("unwrap_ch_block").is_none() { return Ok(None) }
+        let Some(item) = self.places(ty)? else { return Ok(None) };
+        let Some((proj_w, proj_ch)) = self.ch_struct(item)? else { return Ok(None) };
+        Ok(Some((item, proj_w, proj_ch)))
     }
 
     fn width(&mut self, n: Local) -> Result<Option<Width>> {
@@ -502,6 +566,10 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             let unwrapped = self.t.call("unwrap_block", &[item, width, proj, x])?;
             return Ok(vec![(unwrapped, Ty::Block(w))])
         }
+        if let Some((item, proj_w, proj_ch)) = self.ch_block_item(ty)? {
+            let unwrapped = self.t.call("unwrap_ch_block", &[item, proj_w, proj_ch, x])?;
+            return Ok(vec![(unwrapped, Ty::ChBlock)])
+        }
         if let Some(kept) = self.kept(ty)? { return self.kept_parts(&kept, x) }
         let mut out = vec![];
         // The thing comes first, and its type doesn't say which one it is.
@@ -525,7 +593,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     /// The first part of a type that may say something at run time. With `held`,
     /// parts that a register or buffer holds don't count.
     fn speaks(&mut self, ty: Local, held: bool) -> Result<Option<Local>> {
-        if self.machine(ty)?.is_some() || self.lent(ty)?.is_some() || self.word_block_item(ty)?.is_some() {
+        if self.machine(ty)?.is_some() || self.lent(ty)?.is_some() || self.word_block_item(ty)?.is_some() || self.ch_block_item(ty)?.is_some() {
             return Ok(if held { None } else { Some(ty) })
         }
         // An order between words or other numbers comes down to one of `Nat`.
@@ -636,13 +704,14 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     /// Whether `x` is a variable or a field of a field … of one.
     fn is_path(&self, mut x: Local) -> bool {
         let unwrap_id = self.t.el.module.known("native::slots::Native::unwrap_block");
+        let unwrap_ch_id = self.t.el.module.known("native::channels::Native::unwrap_ch_block");
         loop {
             x = match self.t.el.a.get(x) {
                 N::Var(_) => return true,
                 N::Fst(y) | N::Snd(y) => y,
                 N::App(_, y) => {
                     let (N::Global(id, _), args) = self.t.el.a.head_args(x) else { return false };
-                    if Some(id) == unwrap_id && args.len() == 4 {
+                    if (Some(id) == unwrap_id || Some(id) == unwrap_ch_id) && args.len() == 4 {
                         args[3]
                     } else {
                         let Some(&(of, _)) = self.t.el.module.observations.get(&id) else { return false };
@@ -664,6 +733,13 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             let x_held = self.held(key)?;
             let width = self.t.width(w)?;
             let unwrapped = self.t.call("unwrap_block", &[item, width, proj, x_held])?;
+            let ukey = self.key(unwrapped)?;
+            self.note(ukey, Held { term: ukey, at: at.to_vec() });
+            return Ok(held);
+        }
+        if let Some((item, proj_w, proj_ch)) = self.ch_block_item(ty)? {
+            let x_held = self.held(key)?;
+            let unwrapped = self.t.call("unwrap_ch_block", &[item, proj_w, proj_ch, x_held])?;
             let ukey = self.key(unwrapped)?;
             self.note(ukey, Held { term: ukey, at: at.to_vec() });
             return Ok(held);
@@ -728,6 +804,14 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             let width = self.t.width(w)?;
             let unwrapped = self.t.call("unwrap_block", &[item, width, proj, x])?;
             let block_ty = self.t.val(Ty::Block(w))?;
+            let held = self.value(&self.t.exp(unwrapped), block_ty, line)?;
+            let out = self.hold(x, ty, &held.at)?;
+            self.note(key, out.clone());
+            return Ok(out);
+        }
+        if let Some((item, proj_w, proj_ch)) = self.ch_block_item(ty)? {
+            let unwrapped = self.t.call("unwrap_ch_block", &[item, proj_w, proj_ch, x])?;
+            let block_ty = self.t.val(Ty::ChBlock)?;
             let held = self.value(&self.t.exp(unwrapped), block_ty, line)?;
             let out = self.hold(x, ty, &held.at)?;
             self.note(key, out.clone());
@@ -965,8 +1049,8 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         if e.args.iter().chain([&e.head]).any(|s| self.t.is_open(s)) { return Ok(None) }
         let Some(t) = self.machine(ty)? else { return self.constants(e, ty, line) };
         // Lanes come from a word or a buffer, which can be the constant.
-        // And a block comes from an operation.
-        if t.has_lanes() || t.is_block() { return Ok(None) }
+        // And a block or channel comes from an operation or outside.
+        if t.has_lanes() || t.is_uninhabited_in_sum() { return Ok(None) }
         let x = self.t.whole(e)?;
         if !self.t.el.a.is_closed(x) || self.uses_extern_c(x) { return Ok(None) }
         let x = if t == Ty::Bit { self.decided(x)?.unwrap_or(x) } else { x };
@@ -992,7 +1076,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
     /// such as the functions of an instance, or a block of memory.
     fn known_parts(&mut self, ty: Local, x: Local) -> Result<Option<Vec<(Local, Ty)>>> {
         if let Some(t) = self.machine(ty)? { return Ok(matches!(t, Ty::Bit | Ty::Word(_) | Ty::Buffer(_)).then(|| vec![(x, t)])) }
-        if self.word_block_item(ty)?.is_some() || self.kept(ty)?.is_some() || self.lent(ty)?.is_some() { return Ok(None) }
+        if self.word_block_item(ty)?.is_some() || self.ch_block_item(ty)?.is_some() || self.kept(ty)?.is_some() || self.lent(ty)?.is_some() { return Ok(None) }
         let ty = self.t.whnf(ty)?;
         if matches!(self.t.el.a.get(ty), N::Pi(..)) && self.speaks(ty, false)?.is_some() { return Ok(None) }
         let mut out = vec![];
@@ -1031,8 +1115,8 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 let small = self.small_data()?;
                 ("Op::data", "Form::data", vec![self.t.width(w)?, x, small])
             }
-            Ty::Thing(_) => return self.refuse(x, "what a program is lent can only come from outside"),
-            Ty::Block(_) => { let why = self.no_block("this writes a block out, place by place. Take one with `replicate(n, None)`, as `Slots::new` does, and write to it"); return self.refuse(x, why) }
+            Ty::Thing(_) | Ty::DiskPool | Ty::Channel => return self.refuse(x, "what a program is lent can only come from outside"),
+            Ty::Block(_) | Ty::ChBlock => { let why = self.no_block("this writes a block out, place by place. Take one with `replicate(n, None)`, as `Slots::new` does, and write to it"); return self.refuse(x, why) }
             Ty::Lanes(..) | Ty::Answers(_) => unreachable!("lanes that are written out have an operation of their own"),
         };
         let op = self.t.call(op, &args[..args.len().min(2)])?;
@@ -1676,6 +1760,52 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let held = self.value_of(cases.on, bool_, line)?;
         let b = self.held(held.term)?;
         let facts = self.facts(cases.motive, bool_, b, &cases.extra)?;
+        // If `b` is already known to be true/false in an enclosing branch arm, fold directly
+        // via `J` on the enclosing proof `b = c` without emitting a duplicate branch.
+        let mut known_branch = None;
+        for (fact_b, is, proof_fun) in self.branch_facts.clone() {
+            let y = self.t.at(fact_b)?;
+            if y == b || self.t.el.a.attempt(self.t.el.module, b, y, false).is_ok() {
+                known_branch = Some((is, self.t.at(proof_fun)?));
+                break;
+            }
+        }
+        if let Some((truth, proof)) = known_branch {
+            let arm0 = self.t.term(&cases.arms[0])?;
+            let arm1 = self.t.term(&cases.arms[1])?;
+            let extras: Vec<Local> = cases.extra.iter().map(|e| self.t.term(e)).collect::<Result<_>>()?;
+            let mut lhs = self.t.apply(cases.head, &[arm0, arm1, b])?;
+            lhs = self.t.apply(lhs, &extras)?;
+            let rhs_args: Vec<Local> = extras.iter().zip(&facts).map(|(&e, &f)| if f { proof } else { e }).collect();
+            let rhs = self.t.apply(if truth { arm1 } else { arm0 }, &rhs_args)?;
+            self.t.ctx.push(bool_);
+            let (b1, z) = (self.t.shift(b, 1)?, self.t.var(0)?);
+            let q_ty = self.t.put(N::Id(bool_, b1, z))?;
+            self.t.ctx.push(q_ty);
+            let (z, q) = (self.t.var(1)?, self.t.var(0)?);
+            let (ty2, lhs2, head2, arm0_2, arm1_2) = (
+                self.t.shift(ty, 2)?, self.t.shift(lhs, 2)?, self.t.shift(cases.head, 2)?,
+                self.t.shift(arm0, 2)?, self.t.shift(arm1, 2)?,
+            );
+            let mut q_args = vec![];
+            for (&e, &f) in extras.iter().zip(&facts) {
+                q_args.push(if f { q } else { self.t.shift(e, 2)? });
+            }
+            let mut at_z = self.t.apply(head2, &[arm0_2, arm1_2, z])?;
+            at_z = self.t.apply(at_z, &q_args)?;
+            let goal = self.t.put(N::Id(ty2, lhs2, at_z))?;
+            let goal = self.t.leave(goal)?;
+            let goal = self.t.leave(goal)?;
+            let base = self.t.refl(ty, lhs)?;
+            let is = self.t.put(N::J(goal, base, proof))?;
+            let env = self.t.at(line.scope.env)?;
+            let small = self.t.call("Small", &[line.scope.ts, env])?;
+            self.t.ctx.push(small);
+            let equation = [self.t.shift(ty, 1)?, self.t.shift(lhs, 1)?, self.t.shift(rhs, 1)?, self.t.shift(is, 1)?];
+            let e = self.t.exp(equation[2]);
+            let rest = self.tail(e, equation[0], line.scope.clone(), dest)?;
+            return self.by_equation(equation, rest, &line.scope, dest);
+        }
         let mut arms = vec![];
         let mut minors = vec![];
         for (k, arm) in cases.arms.iter().enumerate() {
@@ -1683,15 +1813,20 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             let fact = self.t.put(N::Id(bool_, b, c))?;
             self.t.ctx.push(fact);
             let q = self.t.var(0)?;
+            let b_here = self.t.shift(b, 1)?;
+            let bf_len = self.branch_facts.len();
+            self.branch_facts.push((self.t.name(b_here)?, k == 1, self.t.name(q)?));
             let q = self.t.src(q);
             let args = cases.extra.iter().zip(&facts).map(|(x, &fact)| if fact { q.clone() } else { x.clone() }).collect();
             let ty = self.t.shift(ty, 1)?;
             let mut scope = line.scope.clone();
             if k == 1 { scope.facts.is_true(held.at[0].0); }
-            let read = match if k == 0 { self.other_arm(b, &Exp { head: arm.clone(), args: Vec::clone(&args) }, line, dest)? } else { None } {
-                Some(read) => read,
-                None => self.tail(Exp { head: arm.clone(), args }, ty, scope, dest)?,
+            let read_res = match if k == 0 { self.other_arm(b, &Exp { head: arm.clone(), args: Vec::clone(&args) }, line, dest)? } else { None } {
+                Some(read) => Ok(read),
+                None => self.tail(Exp { head: arm.clone(), args }, ty, scope, dest),
             };
+            self.branch_facts.truncate(bf_len);
+            let read = read_res?;
             let proof = self.t.at(read.proof)?;
             let value = self.t.at(read.value)?;
             let proof = self.t.leave(proof)?;

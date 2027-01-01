@@ -67,6 +67,19 @@ namespace Native::Owning::InHeap {
                         let c := on_code_ok(_, _, d, with_found_ok(_, _, d, side_ok(_, _, _, d)(is)).went);
                         SetOn::mk(_, c.inner, c.went, λ _ in_ => Inr(in_), Refl())
                     },
+                    clear_block(w) => λ is => {
+                        let h := hand_on_ok(_)(_, _, d, with_found_ok(_, _, d, side_ok(_, _, _, d)(is)).went);
+                        SetOn::mk(
+                            _,
+                            d,
+                            h.went,
+                            λ v in_ => match new_or_ours(n, h.after.ours, v, in_) {
+                                Inl(here) => Inl(here),
+                                Inr(old) => Inr(ours_before(h.on, v, old)),
+                            },
+                            h.on.things,
+                        )
+                    },
                     size_of_block(w) =>
                         λ is => SetOn::mk(_, d, with_found_ok(_, _, d, side_ok(_, _, _, d)(is)).went, λ _ in_ => Inr(in_), Refl()),
                     part_of_block(_) => λ no => out_no(no, _),

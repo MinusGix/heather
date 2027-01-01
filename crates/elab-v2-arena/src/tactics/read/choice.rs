@@ -53,7 +53,7 @@ impl Reader<'_, '_, '_> {
     /// Whether this is a choice that nothing can hold, since it has a thing in it such as the output of a
     /// program, or a struct with such a choice.
     pub(super) fn is_nowhere(&mut self, ty: Local) -> Result<bool> {
-        if self.machine(ty)?.is_some() || self.lent(ty)?.is_some() || self.word_block_item(ty)?.is_some() { return Ok(false) }
+        if self.machine(ty)?.is_some() || self.lent(ty)?.is_some() || self.word_block_item(ty)?.is_some() || self.ch_block_item(ty)?.is_some() { return Ok(false) }
         if let Some((id, ..)) = self.choices(ty)? { return Ok(id != self.t.known("Or")? && self.kept(ty)?.is_none()) }
         let x = self.t.put(N::Triv(0))?;
         for (_, ty) in self.fields(ty, x)?.unwrap_or_default() { if self.is_nowhere(ty)? { return Ok(true) } }
@@ -81,55 +81,97 @@ impl Reader<'_, '_, '_> {
     /// gives a file or an error, and the disk.
     pub(super) fn inward(&mut self, cases: &Cases, ty: Local, line: &mut Line, dest: &Dest) -> Result<Option<Read>> {
         let View::Run(_, Run::Cases(on)) = &cases.on else { return Ok(None) };
-        if !cases.extra.is_empty() || !on.extra.is_empty() { return Ok(None) }
+        if !cases.extra.is_empty() { return Ok(None) }
         let motive = self.t.whnf(cases.motive)?;
         let N::Lam(whole, result) = self.t.el.a.get(motive) else { return Ok(None) };
         if self.t.el.a.depends_on(result, 0, 0)? { return Ok(None) }
         let nowhere = match self.choice(whole)? { Some((_, ctors)) => self.has_no_place(&ctors)?, None => self.is_nowhere(whole)? };
         if !nowhere { return Ok(None) }
-        let from = self.scrutinee(on.motive)?;
+        let on_motive = self.t.whnf(on.motive)?;
+        let N::Lam(from, mut m_body) = self.t.el.a.get(on_motive) else { return Ok(None) };
+        let mut extra_doms = vec![];
+        for _ in 0..on.extra.len() {
+            m_body = self.t.whnf(m_body)?;
+            let N::Pi(dom, rest) = self.t.el.a.get(m_body) else { return Ok(None) };
+            extra_doms.push(dom);
+            m_body = rest;
+        }
         let (from, ways) = if on.family == self.boolean {
             let made = [self.bit(false)?, self.bit(true)?];
             (from, made.map(|b| (b, vec![], vec![])).to_vec())
         } else if let Some(choice) = self.choice(from)? { choice } else { return Ok(None) };
         let outer = cases.arms.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
         let inner = on.arms.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
+        let extra_terms = on.extra.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
         let x = self.view_term(&on.on)?;
         let outer = self.t.apply(cases.head, &outer)?;
         let before = self.t.apply(on.head, &inner)?;
+        let m = extra_doms.len();
 
         // The new arms, and that each is what the two matches gave.
         let (mut arms, mut same) = (vec![], vec![]);
-        for ((_, domains, _), &arm) in ways.iter().zip(&inner) {
+        for ((ctor, domains, _), &arm) in ways.iter().zip(&inner) {
             for &a in domains { self.t.ctx.push(a); }
             let n = domains.len();
             let fields = (0..n).rev().map(|i| self.t.var(i)).collect::<Result<Vec<_>>>()?;
-            let (outer, arm, ty) = (self.t.shift(outer, n)?, self.t.shift(arm, n)?, self.t.shift(ty, n)?);
-            let arm = self.t.apply(arm, &fields)?;
-            let mut arm = self.t.apply(outer, &[arm])?;
-            let mut is = self.t.refl(ty, arm)?;
-            for &a in domains.iter().rev() { (arm, is) = (self.t.lam(a, arm)?, self.t.leave(is)?); }
-            arms.push(arm);
+            let mut arm_extra_doms = vec![];
+            if m > 0 {
+                let ctor_s = self.t.shift(*ctor, n)?;
+                let ctor_val = self.t.apply(ctor_s, &fields)?;
+                let on_motive_s = self.t.shift(on_motive, n)?;
+                let mut cur = self.t.apply(on_motive_s, &[ctor_val])?;
+                for _ in 0..m {
+                    cur = self.t.whnf(cur)?;
+                    let N::Pi(dom, rest) = self.t.el.a.get(cur) else {
+                        for _ in 0..n + arm_extra_doms.len() { self.t.ctx.pop(); }
+                        return Ok(None);
+                    };
+                    arm_extra_doms.push(dom);
+                    self.t.ctx.push(dom);
+                    cur = rest;
+                }
+            }
+            let total = n + m;
+            let all_vars = (0..total).rev().map(|i| self.t.var(i)).collect::<Result<Vec<_>>>()?;
+            let (outer_s, arm_s, ty_s) = (self.t.shift(outer, total)?, self.t.shift(arm, total)?, self.t.shift(ty, total)?);
+            let arm_val = self.t.apply(arm_s, &all_vars)?;
+            let mut arm_val = self.t.apply(outer_s, &[arm_val])?;
+            let mut is = self.t.refl(ty_s, arm_val)?;
+            for &dom in arm_extra_doms.iter().rev() { (arm_val, is) = (self.t.lam(dom, arm_val)?, self.t.leave(is)?); }
+            for &a in domains.iter().rev() { (arm_val, is) = (self.t.lam(a, arm_val)?, self.t.leave(is)?); }
+            arms.push(arm_val);
             same.push(is);
         }
-        let constant = self.t.shift(ty, 1)?;
-        let constant = self.t.lam(from, constant)?;
-        let after = self.recursor_of(from, constant)?;
+        let mut after_motive_body = self.t.shift(ty, 1 + m)?;
+        for &dom in extra_doms.iter().rev() { after_motive_body = self.t.put(N::Pi(dom, after_motive_body))?; }
+        let after_motive = self.t.lam(from, after_motive_body)?;
+        let after = self.recursor_of(from, after_motive)?;
         let after = self.t.apply(after, &arms)?;
+
         self.t.ctx.push(from);
-        let (y, ty1) = (self.t.var(0)?, self.t.shift(ty, 1)?);
-        let (outer1, before1, after1) = (self.t.shift(outer, 1)?, self.t.shift(before, 1)?, self.t.shift(after, 1)?);
-        let left = self.t.apply(before1, &[y])?;
+        for &dom in &extra_doms { self.t.ctx.push(dom); }
+        let y = self.t.var(m)?;
+        let extra_vars = (0..m).rev().map(|i| self.t.var(i)).collect::<Result<Vec<_>>>()?;
+        let (ty1, outer1, before1, after1) = (self.t.shift(ty, 1 + m)?, self.t.shift(outer, 1 + m)?, self.t.shift(before, 1 + m)?, self.t.shift(after, 1 + m)?);
+        let mut b_args = vec![y];
+        b_args.extend_from_slice(&extra_vars);
+        let left = self.t.apply(before1, &b_args)?;
         let left = self.t.apply(outer1, &[left])?;
-        let right = self.t.apply(after1, &[y])?;
-        let claim = self.t.put(N::Id(ty1, left, right))?;
+        let right = self.t.apply(after1, &b_args)?;
+        let mut claim = self.t.put(N::Id(ty1, left, right))?;
+        for &dom in extra_doms.iter().rev() {
+            self.t.ctx.pop();
+            claim = self.t.put(N::Pi(dom, claim))?;
+        }
         let claim = self.t.leave(claim)?;
         let is = self.recursor_of(from, claim)?;
         let is = self.t.apply(is, &same)?;
-        let is = self.t.apply(is, &[x])?;
-        let left = self.t.apply(before, &[x])?;
+        let mut x_args = vec![x];
+        x_args.extend_from_slice(&extra_terms);
+        let is = self.t.apply(is, &x_args)?;
+        let left = self.t.apply(before, &x_args)?;
         let left = self.t.apply(outer, &[left])?;
-        let right = self.t.apply(after, &[x])?;
+        let right = self.t.apply(after, &x_args)?;
 
         let env = self.t.at(line.scope.env)?;
         let small = self.t.call("Small", &[line.scope.ts, env])?;
@@ -168,7 +210,7 @@ impl Reader<'_, '_, '_> {
         }
         // A constructor without the thing would have to have one all the same. So each has it, as when
         // a loop goes on with an output or is left with one. And a block would have to be taken for it.
-        if (0..slots.len()).any(|j| matches!(slots[j], Ty::Thing(_) | Ty::Block(_)) && !of.iter().all(|mine| mine.contains(&j))) { return Ok(None) }
+        if (0..slots.len()).any(|j| slots[j].is_uninhabited_in_sum() && !of.iter().all(|mine| mine.contains(&j))) { return Ok(None) }
         Ok(Some(Kept { ty, ctors, slots, tagged, of }))
     }
 
@@ -219,7 +261,7 @@ impl Reader<'_, '_, '_> {
                 let elem = self.t.val(Ty::Word(w))?;
                 self.t.list_of(elem, &[])
             }
-            Ty::Thing(_) | Ty::Block(_) => unreachable!("each constructor has it"),
+            Ty::Thing(_) | Ty::Block(_) | Ty::DiskPool | Ty::Channel | Ty::ChBlock => unreachable!("each constructor has it"),
             Ty::Lanes(n, w) => {
                 let (word, n, zero) = (self.t.val(Ty::Word(w))?, self.t.number(n as usize)?, self.word_of(w, 0)?);
                 self.t.call("Lanes::all", &[word, n, zero])

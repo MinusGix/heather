@@ -254,6 +254,21 @@ namespace Native {
             unwrap_block_replace(w, f, xs, i, Some(x))
         }
 
+        theorem clear_place(
+            w: Width, xs: List<Option<BitVec(bits(w))>>, k: u64, i: ℕ, h: ∥i < xs.len()∥,
+            p: k.to_nat() = i,
+        ): Computes(Op::owning(Owning::clear_block(w)), (xs, (k, ())), std::data::list::words::put_at(xs, i, None, h)) {
+            have there: k.to_nat() < xs.len() := by omega;
+            (there, cong_fn(λ i => xs.replace(i, None), p))
+        }
+
+        theorem unwrap_clear_at<A>(w: Width, f: A → BitVec(bits(w)), xs: List<Option<A>>, i: ℕ, h: ∥i < xs.len()∥):
+            unwrap_block(w, f, std::data::list::words::put_at(xs, i, None, h)) =
+            std::data::list::words::put_at(unwrap_block(w, f, xs), i, None, unwrap_below(w, f, xs, i, h))
+        {
+            unwrap_block_replace(w, f, xs, i, None)
+        }
+
         theorem unwrap_read_place<A>(
             w: Width, f: A → BitVec(bits(w)), xs: List<Option<A>>, i: ℕ, h: xs.slot(i).is_some().IsTrue(),
         ): unwrap_slot_get(w, f, xs, i, h) = unwrap_block(w, f, xs).slot(i).get(unwrap_written(w, f, xs, i, h)) {
@@ -285,6 +300,8 @@ register native Native::Form::write_place;
 
 register native Native::Form::read_place;
 
+register native Native::Form::clear_place;
+
 register native Native::Form::write_place_sum;
 
 register native Native::Form::read_place_sum;
@@ -292,5 +309,7 @@ register native Native::Form::read_place_sum;
 register native Native::Form::unwrap_new_block;
 
 register native Native::Form::unwrap_put_at;
+
+register native Native::Form::unwrap_clear_at;
 
 register native Native::Form::unwrap_read_place;

@@ -1,0 +1,907 @@
+// Foreign specifications, `NativeOn` forwarders, and slot-unwrapping forms for Pattern B
+// file channels (`FilePool`, `FileChannel`, and `(u64, FileChannel)` slot blocks).
+//
+// Routine numbers:
+//   30..37: `ChannelCall` foreign specifications (erased by `InFiles` before `InHeap`).
+//   40..47: registered `NativeOn` forwarders for `FilePool`, `FileChannel`, and channel blocks.
+import std::core;
+import std::core::condition;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::list::list;
+import std::data::list::words;
+import std::memory::lists;
+import std::num::nat;
+import std::word;
+import std::world::channel;
+import std::world::text;
+import std::world::thing;
+import self::value;
+import self::code;
+import self::program;
+import self::read;
+import self::native;
+import self::forward;
+import self::owning::things;
+import self::owning::op;
+
+namespace Native {
+    fn pool_ty → Ty { Ty::owning(Owning::Kind::disk_pool) }
+
+    fn ch_ty → Ty { Ty::owning(Owning::Kind::channel) }
+
+    fn block_ch_ty → Ty {
+        Ty::owning(Owning::Kind::block(Owning::Item::beside(Owning::Item::word(64), Owning::Item::channel)))
+    }
+
+    // # Channel block source helpers
+
+    // Allocate an empty block of `n` slots holding `(u64, FileChannel)` pairs.
+    fn ch_new_block(n: u64) → List<Option<u64 × FileChannel>> { List::replicate(n.to_nat(), None) }
+
+    // Write `(w, ch)` into slot `k` of a channel block.
+    fn ch_write_block(
+        xs: List<Option<u64 × FileChannel>>,
+        k: u64,
+        w: u64,
+        ch: FileChannel,
+        h: ∥k.to_nat() < xs.len()∥,
+    ) → List<Option<u64 × FileChannel>> {
+        std::data::list::words::put_at(xs, k.to_nat(), Some((w, ch)), h)
+    }
+
+    // Atomically extract `(w, ch)` from a written slot `k` and clear slot `k` to `None`.
+    // No non-destructive read primitive exists on channel blocks, so a `FileChannel` can
+    // never be duplicated out of a block.
+    fn ch_take_slot(
+        xs: List<Option<u64 × FileChannel>>,
+        k: u64,
+        h: xs.slot(k.to_nat()).is_some().IsTrue(),
+    ) → (u64 × FileChannel) × List<Option<u64 × FileChannel>> {
+        (
+            xs.slot(k.to_nat()).get(h),
+            std::data::list::words::put_at(xs, k.to_nat(), None, Squash::mk(List::slot_below(xs, k.to_nat(), h))),
+        )
+    }
+
+    // # Channel foreign specifications (routines 30..37)
+
+    namespace ChannelCall {
+        theorem read_into_len(
+            ch: FileChannel, number, at, most: u64, page: Text, fits: at.to_nat() + most.to_nat() <= page.len(),
+        ): FileChannel::read_into(ch, number, at, most, page, fits).snd.snd.len() = page.len() {
+            rw(FileChannel::read_into);
+            if ok: 3 <= number.to_nat() {
+                Linux::in_part_length(page, at.to_nat(), most.to_nat(), _, fits)
+            } else {
+                Refl()
+            }
+        }
+
+        // 30: open for reading
+        fn open_routine → Routine {
+            Routine::mk(30, [pool_ty, Ty::buffer(Width::w8)], [[Ty::word(Width::w64), ch_ty, pool_ty]])
+        }
+
+        fn open_does(v: Vals(open_routine.params)) → Option<Left(open_routine.ways)> {
+            let r := FilePool::open(v.fst, v.snd.fst);
+            Some(Inl((r.fst.fst, (r.fst.snd, (r.snd, ())))))
+        }
+
+        fn open → ForeignSpec { ForeignSpec::mk(open_routine, open_does, λ _ _ => ((), ((), ((), ())))) }
+
+        // 31: open for writing (create/truncate, mode 0o666)
+        fn open_write_routine → Routine {
+            Routine::mk(31, [pool_ty, Ty::buffer(Width::w8)], [[Ty::word(Width::w64), ch_ty, pool_ty]])
+        }
+
+        fn open_write_does(v: Vals(open_write_routine.params)) → Option<Left(open_write_routine.ways)> {
+            let r := FilePool::open_write(v.fst, v.snd.fst);
+            Some(Inl((r.fst.fst, (r.fst.snd, (r.snd, ())))))
+        }
+
+        fn open_write → ForeignSpec {
+            ForeignSpec::mk(open_write_routine, open_write_does, λ _ _ => ((), ((), ((), ()))))
+        }
+
+        // 32: read from an open channel into `page[at..at+most]`
+        fn read_routine → Routine {
+            Routine::mk(
+                32,
+                [ch_ty, Ty::word(Width::w64), Ty::word(Width::w64), Ty::word(Width::w64), Ty::buffer(Width::w8)],
+                [[Ty::word(Width::w64), ch_ty, Ty::buffer(Width::w8)]],
+            )
+        }
+
+        fn read_does(v: Vals(read_routine.params)) → Option<Left(read_routine.ways)> {
+            let ch := v.fst;
+            let number := v.snd.fst;
+            let at := v.snd.snd.fst;
+            let most := v.snd.snd.snd.fst;
+            let page := v.snd.snd.snd.snd.fst;
+            match le_dec(at.to_nat() + most.to_nat(), page.len()) {
+                Inl(fits) => {
+                    let r := FileChannel::read_into(ch, number, at, most, page, fits);
+                    Some(Inl((r.fst, (r.snd.fst, (r.snd.snd, ())))))
+                },
+                Inr(_) => None,
+            }
+        }
+
+        theorem read_keeps: KeepsOne(read_routine, read_does) {
+            λ v sm => {
+                let ch := v.fst;
+                let number := v.snd.fst;
+                let at := v.snd.snd.fst;
+                let most := v.snd.snd.snd.fst;
+                let page := v.snd.snd.snd.snd.fst;
+                have long: page.len() < 2 ^ 64 := sm.snd.snd.snd.snd.fst;
+                rw(read_does);
+                match le_dec(at.to_nat() + most.to_nat(), page.len()) {
+                    Inl(fits) => (
+                        (),
+                        (
+                            (),
+                            (
+                                eq_subst_l(
+                                    λ (n: ℕ) => n < 2 ^ 64,
+                                    read_into_len(ch, number, at, most, page, fits),
+                                    long,
+                                ),
+                                (),
+                            ),
+                        ),
+                    ),
+                    Inr(_) => (),
+                }
+            }
+        }
+
+        fn read → ForeignSpec { ForeignSpec::mk(read_routine, read_does, read_keeps) }
+
+        // 33: write `text` to an open channel
+        fn write_routine → Routine {
+            Routine::mk(33, [ch_ty, Ty::word(Width::w64), Ty::buffer(Width::w8)], [[Ty::word(Width::w64), ch_ty]])
+        }
+
+        fn write_does(v: Vals(write_routine.params)) → Option<Left(write_routine.ways)> {
+            let r := FileChannel::write(v.fst, v.snd.fst, v.snd.snd.fst);
+            Some(Inl((r.fst, (r.snd, ()))))
+        }
+
+        fn write → ForeignSpec { ForeignSpec::mk(write_routine, write_does, λ _ _ => ((), ((), ()))) }
+
+        // 34: close a file descriptor and consume its channel
+        fn close_routine → Routine {
+            Routine::mk(34, [pool_ty, ch_ty, Ty::word(Width::w64)], [[Ty::word(Width::w64), pool_ty]])
+        }
+
+        fn close_does(v: Vals(close_routine.params)) → Option<Left(close_routine.ways)> {
+            let r := FilePool::close(v.fst, v.snd.fst, v.snd.snd.fst);
+            Some(Inl((r.fst, (r.snd, ()))))
+        }
+
+        fn close → ForeignSpec { ForeignSpec::mk(close_routine, close_does, λ _ _ => ((), ((), ()))) }
+
+        // 35: allocate a channel block of `n` empty slots
+        fn take_ch_block_routine → Routine {
+            Routine::mk(35, [Ty::word(Width::w64)], [[block_ch_ty]])
+        }
+
+        fn take_ch_block_does(v: Vals(take_ch_block_routine.params)) → Option<Left(take_ch_block_routine.ways)> {
+            Some(Inl((List::replicate(v.fst.to_nat(), None), ())))
+        }
+
+        theorem take_ch_block_keeps: KeepsOne(take_ch_block_routine, take_ch_block_does) {
+            λ v _ => {
+                have len_eq := len_replicate(v.fst.to_nat(), None<u64 × FileChannel>);
+                have lt: v.fst.to_nat() < 2 ^ 64 := by omega;
+                (eq_subst_l(λ (n: ℕ) => n < 2 ^ 64, len_eq, lt), ())
+            }
+        }
+
+        fn take_ch_block → ForeignSpec {
+            ForeignSpec::mk(take_ch_block_routine, take_ch_block_does, take_ch_block_keeps)
+        }
+
+        // 36: write `(w, ch)` into slot `k` of a channel block
+        fn write_ch_block_routine → Routine {
+            Routine::mk(36, [block_ch_ty, Ty::word(Width::w64), Ty::word(Width::w64), ch_ty], [[block_ch_ty]])
+        }
+
+        fn write_ch_block_does(v: Vals(write_ch_block_routine.params)) → Option<Left(write_ch_block_routine.ways)> {
+            let xs := v.fst;
+            let k := v.snd.fst;
+            let w := v.snd.snd.fst;
+            let ch := v.snd.snd.snd.fst;
+            match le_dec(Succ(k.to_nat()), xs.len()) {
+                Inl(_) => Some(Inl((xs.replace(k.to_nat(), Some((w, ch))), ()))),
+                Inr(_) => None,
+            }
+        }
+
+        theorem write_ch_block_keeps: KeepsOne(write_ch_block_routine, write_ch_block_does) {
+            λ v sm => {
+                let xs := v.fst;
+                let k := v.snd.fst;
+                let w := v.snd.snd.fst;
+                let ch := v.snd.snd.snd.fst;
+                have long: xs.len() < 2 ^ 64 := sm.fst;
+                rw(write_ch_block_does);
+                match le_dec(Succ(k.to_nat()), xs.len()) {
+                    Inl(_) => {
+                        have eq := List::size_replace(xs, k.to_nat(), Some((w, ch)), Refl());
+                        (eq_subst_l(λ (n: ℕ) => n < 2 ^ 64, eq, long), ())
+                    },
+                    Inr(_) => (),
+                }
+            }
+        }
+
+        fn write_ch_block → ForeignSpec {
+            ForeignSpec::mk(write_ch_block_routine, write_ch_block_does, write_ch_block_keeps)
+        }
+
+        // 37: atomically extract `(w, ch)` from slot `k` and clear slot `k` to `None`
+        fn take_ch_slot_routine → Routine {
+            Routine::mk(37, [block_ch_ty, Ty::word(Width::w64)], [[Ty::word(Width::w64), ch_ty, block_ch_ty]])
+        }
+
+        fn take_ch_slot_does(v: Vals(take_ch_slot_routine.params)) → Option<Left(take_ch_slot_routine.ways)> {
+            let xs := v.fst;
+            let k := v.snd.fst;
+            match xs.slot(k.to_nat()) {
+                None => None,
+                Some(p) => Some(Inl((p.fst, (p.snd, (xs.replace(k.to_nat(), None), ()))))),
+            }
+        }
+
+        theorem take_ch_slot_keeps: KeepsOne(take_ch_slot_routine, take_ch_slot_does) {
+            λ v sm => {
+                let xs := v.fst;
+                let k := v.snd.fst;
+                have long: xs.len() < 2 ^ 64 := sm.fst;
+                rw(take_ch_slot_does);
+                match xs.slot(k.to_nat()) {
+                    None => (),
+                    Some(_) => {
+                        have eq := List::size_replace(xs, k.to_nat(), None<u64 × FileChannel>, Refl());
+                        ((), ((), (eq_subst_l(λ (n: ℕ) => n < 2 ^ 64, eq, long), ())))
+                    },
+                }
+            }
+        }
+
+        fn take_ch_slot → ForeignSpec { ForeignSpec::mk(take_ch_slot_routine, take_ch_slot_does, take_ch_slot_keeps) }
+
+        fn all → List<ForeignSpec> {
+            [open, open_write, read, write, close, take_ch_block, write_ch_block, take_ch_slot]
+        }
+    }
+
+    fn channel_foreign → Foreign { Foreign::of_list(ChannelCall::all) }
+
+    fn channel_foreign_env → ForeignEnv { ForeignEnv::of_list(ChannelCall::all) }
+
+    // # Registered `NativeOn` forwarders (routines 40..47)
+
+    fn passes_pool_open → Passing(
+        FilePool → List<BitVec(8)> → (u64 × FileChannel) × FilePool,
+        ChannelCall::open_routine.params,
+        ChannelCall::open_routine.ways,
+    )
+    {
+        Passing::takes(
+            FilePool,
+            [pool_ty],
+            λ pool => (pool, ()),
+            _,
+            _,
+            _,
+            λ _ => Passing::takes(
+                List<BitVec(8)>,
+                [Ty::buffer(Width::w8)],
+                λ t => (t, ()),
+                _,
+                _,
+                _,
+                λ _ => Passing::gives((u64 × FileChannel) × FilePool, _, λ r => Inl((r.fst.fst, (r.fst.snd, (r.snd, ()))))),
+            ),
+        )
+    }
+
+    fn pool_open::native → NativeOn(FilePool::open) {
+        NativeCodeOn::forward_foreign(40, ChannelCall::open, passes_pool_open, λ _ _ _ _ => Refl())
+    }
+
+    fn pool_open_write::native → NativeOn(FilePool::open_write) {
+        NativeCodeOn::forward_foreign(41, ChannelCall::open_write, passes_pool_open, λ _ _ _ _ => Refl())
+    }
+
+    fn passes_pool_close → Passing(
+        FilePool → FileChannel → u64 → u64 × FilePool,
+        ChannelCall::close_routine.params,
+        ChannelCall::close_routine.ways,
+    )
+    {
+        Passing::takes(
+            FilePool,
+            [pool_ty],
+            λ pool => (pool, ()),
+            _,
+            _,
+            _,
+            λ _ => Passing::takes(
+                FileChannel,
+                [ch_ty],
+                λ ch => (ch, ()),
+                _,
+                _,
+                _,
+                λ _ => Passing::takes(
+                    u64,
+                    [Ty::word(Width::w64)],
+                    λ n => (n, ()),
+                    _,
+                    _,
+                    _,
+                    λ _ => Passing::gives(u64 × FilePool, _, λ r => Inl((r.fst, (r.snd, ())))),
+                ),
+            ),
+        )
+    }
+
+    fn pool_close::native → NativeOn(FilePool::close) {
+        NativeCodeOn::forward_foreign(42, ChannelCall::close, passes_pool_close, λ _ _ _ _ _ _ => Refl())
+    }
+
+    fn ChannelReadsInto → Sort {
+        (ch: FileChannel) → (number, at, most: u64) → (page: List<BitVec(8)>) → at.to_nat() + most.to_nat() <= page.len() → u64 × FileChannel × List<BitVec(8)>
+    }
+
+    fn passes_ch_read → Passing(ChannelReadsInto, ChannelCall::read_routine.params, ChannelCall::read_routine.ways) {
+        let word := [Ty::word(Width::w64)];
+        let After := u64 × FileChannel × List<BitVec(8)>;
+        let page := λ (at, most: u64) => Passing::takes(
+            List<BitVec(8)>,
+            [Ty::buffer(Width::w8)],
+            λ t => (t, ()),
+            λ page => at.to_nat() + most.to_nat() <= page.len() → After,
+            _,
+            _,
+            λ page => Passing::knows(
+                at.to_nat() + most.to_nat() <= page.len(),
+                λ _ => After,
+                _,
+                _,
+                λ _ => Passing::gives(After, _, λ r => Inl((r.fst, (r.snd.fst, (r.snd.snd, ()))))),
+            ),
+        );
+        Passing::takes(
+            FileChannel,
+            [ch_ty],
+            λ ch => (ch, ()),
+            _,
+            _,
+            _,
+            λ _ => Passing::takes(
+                u64,
+                word,
+                λ n => (n, ()),
+                _,
+                _,
+                _,
+                λ _ => Passing::takes(
+                    u64,
+                    word,
+                    λ n => (n, ()),
+                    _,
+                    _,
+                    _,
+                    λ at => Passing::takes(u64, word, λ n => (n, ()), _, _, _, λ most => page(at, most)),
+                ),
+            ),
+        )
+    }
+
+    theorem ch_read_does_ok(
+        ch: FileChannel, number, at, most: u64, page: Text, fits: at.to_nat() + most.to_nat() <= page.len(),
+    ):
+        ChannelCall::read_does((ch, (number, (at, (most, (page, ())))))) =
+        Some(Inl((FileChannel::read_into(ch, number, at, most, page, fits).fst, (FileChannel::read_into(ch, number, at, most, page, fits).snd.fst, (FileChannel::read_into(ch, number, at, most, page, fits).snd.snd, ())))))
+    {
+        rw(ChannelCall::read_does);
+        let go: (d: at.to_nat() + most.to_nat() <= page.len() ∨ ¬(at.to_nat() + most.to_nat() <= page.len())) →
+            (match d {
+                Inl(p) => {
+                    let r := FileChannel::read_into(ch, number, at, most, page, p);
+                    Some(Inl((r.fst, (r.snd.fst, (r.snd.snd, ())))))
+                },
+                Inr(_) => None<Left(ChannelCall::read_routine.ways)>,
+            }) = Some(Inl((FileChannel::read_into(ch, number, at, most, page, fits).fst, (FileChannel::read_into(ch, number, at, most, page, fits).snd.fst, (FileChannel::read_into(ch, number, at, most, page, fits).snd.snd, ()))))) :=
+            λ d => match d {
+                Inl(_) => Refl(),
+                Inr(no) => false_elim(no(fits)),
+            };
+        go(le_dec(at.to_nat() + most.to_nat(), page.len()))
+    }
+
+    fn ch_read_into::native → NativeOn(FileChannel::read_into) {
+        NativeCodeOn::forward_foreign(
+            43,
+            ChannelCall::read,
+            passes_ch_read,
+            λ ch _ number _ at _ most _ page _ fits => ch_read_does_ok(ch, number, at, most, page, fits),
+        )
+    }
+
+    fn passes_ch_write → Passing(
+        FileChannel → u64 → List<BitVec(8)> → u64 × FileChannel,
+        ChannelCall::write_routine.params,
+        ChannelCall::write_routine.ways,
+    )
+    {
+        Passing::takes(
+            FileChannel,
+            [ch_ty],
+            λ ch => (ch, ()),
+            _,
+            _,
+            _,
+            λ _ => Passing::takes(
+                u64,
+                [Ty::word(Width::w64)],
+                λ n => (n, ()),
+                _,
+                _,
+                _,
+                λ _ => Passing::takes(
+                    List<BitVec(8)>,
+                    [Ty::buffer(Width::w8)],
+                    λ t => (t, ()),
+                    _,
+                    _,
+                    _,
+                    λ _ => Passing::gives(u64 × FileChannel, _, λ r => Inl((r.fst, (r.snd, ())))),
+                ),
+            ),
+        )
+    }
+
+    fn ch_write::native → NativeOn(FileChannel::write) {
+        NativeCodeOn::forward_foreign(44, ChannelCall::write, passes_ch_write, λ _ _ _ _ _ _ => Refl())
+    }
+
+    fn passes_ch_new_block → Passing(
+        u64 → List<Option<u64 × FileChannel>>,
+        ChannelCall::take_ch_block_routine.params,
+        ChannelCall::take_ch_block_routine.ways,
+    )
+    {
+        Passing::takes(
+            u64,
+            [Ty::word(Width::w64)],
+            λ n => (n, ()),
+            _,
+            _,
+            _,
+            λ _ => Passing::gives(List<Option<u64 × FileChannel>>, _, λ xs => Inl((xs, ()))),
+        )
+    }
+
+    fn ch_new_block::native → NativeOn(ch_new_block) {
+        NativeCodeOn::forward_foreign(45, ChannelCall::take_ch_block, passes_ch_new_block, λ _ _ => Refl())
+    }
+
+    fn ChWriteBlock → Sort {
+        (xs: List<Option<u64 × FileChannel>>) → (k, w: u64) → (ch: FileChannel) → ∥k.to_nat() < xs.len()∥ → List<Option<u64 × FileChannel>>
+    }
+
+    fn passes_ch_write_block → Passing(
+        ChWriteBlock,
+        ChannelCall::write_ch_block_routine.params,
+        ChannelCall::write_ch_block_routine.ways,
+    )
+    {
+        let word := [Ty::word(Width::w64)];
+        let Ret := List<Option<u64 × FileChannel>>;
+        Passing::takes(
+            Ret,
+            [block_ch_ty],
+            λ xs => (xs, ()),
+            _,
+            _,
+            _,
+            λ xs => Passing::takes(
+                u64,
+                word,
+                λ k => (k, ()),
+                _,
+                _,
+                _,
+                λ k => Passing::takes(
+                    u64,
+                    word,
+                    λ w => (w, ()),
+                    _,
+                    _,
+                    _,
+                    λ _ => Passing::takes(
+                        FileChannel,
+                        [ch_ty],
+                        λ ch => (ch, ()),
+                        _,
+                        _,
+                        _,
+                        λ _ => Passing::knows(
+                            ∥k.to_nat() < xs.len()∥,
+                            λ _ => Ret,
+                            _,
+                            _,
+                            λ _ => Passing::gives(Ret, _, λ out => Inl((out, ()))),
+                        ),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    theorem ch_write_block_does_ok(
+        xs: List<Option<u64 × FileChannel>>, k, w: u64, ch: FileChannel, h: ∥k.to_nat() < xs.len()∥,
+    ):
+        ChannelCall::write_ch_block_does((xs, (k, (w, (ch, ()))))) =
+        Some(Inl((ch_write_block(xs, k, w, ch, h), ())))
+    {
+        have lt: k.to_nat() < xs.len() := Squash::recover_with(h, le_dec(_, _));
+        rw(ChannelCall::write_ch_block_does);
+        let go: (d: Succ(k.to_nat()) <= xs.len() ∨ ¬(Succ(k.to_nat()) <= xs.len())) →
+            (match d {
+                Inl(_) => Some(Inl((xs.replace(k.to_nat(), Some((w, ch))), ()))),
+                Inr(_) => None<Left(ChannelCall::write_ch_block_routine.ways)>,
+            }) = Some(Inl((ch_write_block(xs, k, w, ch, h), ()))) :=
+            λ d => match d {
+                Inl(_) => Refl(),
+                Inr(no) => false_elim(no(lt)),
+            };
+        go(le_dec(Succ(k.to_nat()), xs.len()))
+    }
+
+    fn ch_write_block::native → NativeOn(ch_write_block) {
+        NativeCodeOn::forward_foreign(
+            46,
+            ChannelCall::write_ch_block,
+            passes_ch_write_block,
+            λ xs _ k _ w _ ch _ h => ch_write_block_does_ok(xs, k, w, ch, h),
+        )
+    }
+
+    fn ChTakeSlot → Sort {
+        (xs: List<Option<u64 × FileChannel>>) → (k: u64) → xs.slot(k.to_nat()).is_some().IsTrue() → (u64 × FileChannel) × List<Option<u64 × FileChannel>>
+    }
+
+    fn passes_ch_take_slot → Passing(
+        ChTakeSlot,
+        ChannelCall::take_ch_slot_routine.params,
+        ChannelCall::take_ch_slot_routine.ways,
+    )
+    {
+        let Ret := (u64 × FileChannel) × List<Option<u64 × FileChannel>>;
+        Passing::takes(
+            List<Option<u64 × FileChannel>>,
+            [block_ch_ty],
+            λ xs => (xs, ()),
+            _,
+            _,
+            _,
+            λ xs => Passing::takes(
+                u64,
+                [Ty::word(Width::w64)],
+                λ k => (k, ()),
+                _,
+                _,
+                _,
+                λ k => Passing::knows(
+                    xs.slot(k.to_nat()).is_some().IsTrue(),
+                    λ _ => Ret,
+                    _,
+                    _,
+                    λ _ => Passing::gives(Ret, _, λ r => Inl((r.fst.fst, (r.fst.snd, (r.snd, ()))))),
+                ),
+            ),
+        )
+    }
+
+    theorem ch_take_slot_does_ok(
+        xs: List<Option<u64 × FileChannel>>, k: u64, h: xs.slot(k.to_nat()).is_some().IsTrue(),
+    ):
+        ChannelCall::take_ch_slot_does((xs, (k, ()))) =
+        Some(Inl((ch_take_slot(xs, k, h).fst.fst, (ch_take_slot(xs, k, h).fst.snd, (ch_take_slot(xs, k, h).snd, ())))))
+    {
+        rw(ChannelCall::take_ch_slot_does, ch_take_slot);
+        let go: (o: Option<u64 × FileChannel>) → (ho: o.is_some().IsTrue()) →
+            (match o {
+                None => None<Left(ChannelCall::take_ch_slot_routine.ways)>,
+                Some(p) => Some(Inl((p.fst, (p.snd, (xs.replace(k.to_nat(), None), ()))))),
+            }) = Some(Inl((o.get(ho).fst, (o.get(ho).snd, (xs.replace(k.to_nat(), None), ()))))) :=
+            λ o => match o {
+                None => λ ho => false_elim(ho),
+                Some(_) => λ _ => Refl(),
+            };
+        go(xs.slot(k.to_nat()), h)
+    }
+
+    fn ch_take_slot::native → NativeOn(ch_take_slot) {
+        NativeCodeOn::forward_foreign(
+            47,
+            ChannelCall::take_ch_slot,
+            passes_ch_take_slot,
+            λ xs _ k _ h => ch_take_slot_does_ok(xs, k, h),
+        )
+    }
+
+    // # Slot unwrapping for `(u64, FileChannel)` structs (`ReadFile`, `WriteFile`)
+
+    fn unwrap_ch_block<A>(f_w: A → u64, f_ch: A → FileChannel, xs: List<Option<A>>) → List<Option<u64 × FileChannel>> {
+        match xs {
+            [] => [],
+            [o, .._] with (rest) => [
+                match o {
+                    None => None,
+                    Some(x) => Some((f_w(x), f_ch(x))),
+                }, ..
+                rest
+            ],
+        }
+    }
+
+    // Definitional wrapper around the runtime parts of `Slots::take` on a `(u64, FileChannel)` struct.
+    fn unwrap_ch_take<A>(
+        f_w: A → u64,
+        f_ch: A → FileChannel,
+        xs: List<Option<A>>,
+        i: ℕ,
+        h: xs.slot(i).is_some().IsTrue(),
+    ) → (u64 × FileChannel) × List<Option<u64 × FileChannel>> {
+        let x := xs.slot(i).get(h);
+        (
+            (f_w(x), f_ch(x)),
+            unwrap_ch_block(f_w, f_ch, std::data::list::words::put_at(xs, i, None, Squash::mk(List::slot_below(xs, i, h)))),
+        )
+    }
+
+    theorem unwrap_ch_block_len<A>(
+        f_w: A → u64, f_ch: A → FileChannel, xs: List<Option<A>>,
+    ): unwrap_ch_block(f_w, f_ch, xs).len() = xs.len() {
+        match xs {
+            [] => Refl(),
+            [_, .._] with (ih) => cong_fn(λ n => Succ(n), ih),
+        }
+    }
+
+    theorem unwrap_ch_block_slot<A>(f_w: A → u64, f_ch: A → FileChannel, xs: List<Option<A>>, i: ℕ):
+        unwrap_ch_block(f_w, f_ch, xs).slot(i) = (match xs.slot(i) {
+            None => None,
+            Some(x) => Some((f_w(x), f_ch(x))),
+        })
+    {
+        match xs generalizing (i) {
+            [] => match i {
+                0 => Refl(),
+                _ + 1 => Refl(),
+            },
+            [_, .._] with (ih) => match i {
+                0 => Refl(),
+                k + 1 => ih(k),
+            },
+        }
+    }
+
+    theorem unwrap_ch_block_replace<A>(f_w: A → u64, f_ch: A → FileChannel, xs: List<Option<A>>, i: ℕ, o: Option<A>):
+        unwrap_ch_block(f_w, f_ch, xs.replace(i, o)) =
+        unwrap_ch_block(f_w, f_ch, xs).replace(i, match o {
+            None => None,
+            Some(x) => Some((f_w(x), f_ch(x))),
+        })
+    {
+        match xs generalizing (i) {
+            [] => match i {
+                0 => Refl(),
+                _ + 1 => Refl(),
+            },
+            [_, .._] with (ih) => match i {
+                0 => Refl(),
+                k + 1 => cong_fn(Cons(_), ih(k)),
+            },
+        }
+    }
+
+    fn unwrap_ch_below<A>(
+        f_w: A → u64,
+        f_ch: A → FileChannel,
+        xs: List<Option<A>>,
+        i: ℕ,
+        h: ∥i < xs.len()∥,
+    ) → ∥i < unwrap_ch_block(f_w, f_ch, xs).len()∥ {
+        have same := unwrap_ch_block_len(f_w, f_ch, xs);
+        by omega
+    }
+
+    fn unwrap_ch_written<A>(
+        f_w: A → u64,
+        f_ch: A → FileChannel,
+        xs: List<Option<A>>,
+        i: ℕ,
+        h: xs.slot(i).is_some().IsTrue(),
+    ) → unwrap_ch_block(f_w, f_ch, xs).slot(i).is_some().IsTrue() {
+        have same := unwrap_ch_block_slot(f_w, f_ch, xs, i);
+        have mapped: ∀ o: Option<A>, o.is_some().IsTrue() → (match o {
+            None => None,
+            Some(x) => Some((f_w(x), f_ch(x))),
+        }).is_some().IsTrue() :=
+            λ o => match o {
+                None => λ h => h,
+                Some(_) => λ _ => Bool::is_true_of_eq(true, Refl()),
+            };
+        eq_subst_r(λ (o: Option<u64 × FileChannel>) => o.is_some().IsTrue(), same.symm, mapped(xs.slot(i), h))
+    }
+
+    fn unwrap_ch_written_word<A>(
+        f_w: A → u64,
+        f_ch: A → FileChannel,
+        xs: List<Option<A>>,
+        k: u64,
+        i: ℕ,
+        h: xs.slot(i).is_some().IsTrue(),
+        p: k.to_nat() = i,
+    ) → unwrap_ch_block(f_w, f_ch, xs).slot(k.to_nat()).is_some().IsTrue() {
+        along(λ n => unwrap_ch_block(f_w, f_ch, xs).slot(n).is_some().IsTrue(), p.symm, unwrap_ch_written(f_w, f_ch, xs, i, h))
+    }
+
+    namespace Form {
+        theorem ch_place_is_word(
+            xs: List<Option<u64 × FileChannel>>, n: ℕ,
+            h: n < xs.len(),
+            s: small(block_ch_ty)(xs),
+        ): n = BitVec::of_nat(n, n := 64).to_nat() {
+            have fits: xs.len() < 2 ^ 64 := s;
+            BitVec::to_nat_of_nat(64, n, by omega).symm
+        }
+
+        theorem ch_word_is_place(
+            xs: List<Option<u64 × FileChannel>>, n: ℕ,
+            h: ∥n < xs.len()∥,
+            s: small(block_ch_ty)(xs),
+        ): ∥BitVec::of_nat(n, n := 64).to_nat() < xs.len()∥ {
+            have is := ch_place_is_word(xs, n, by omega, s);
+            by omega
+        }
+
+        theorem ch_new_block_nat(a: u64, m: ℕ, p: a.to_nat() = m):
+            List::replicate(m, (None: Option<u64 × FileChannel>)) = ch_new_block(a)
+        {
+            cong_fn(λ n => List::replicate(n, None<u64 × FileChannel>), p.symm)
+        }
+
+        theorem ch_write_place(
+            xs: List<Option<u64 × FileChannel>>, k: u64, x: u64 × FileChannel, i: ℕ, h: ∥i < xs.len()∥,
+            p: k.to_nat() = i,
+        ):
+            std::data::list::words::put_at(xs, i, Some(x), h) =
+            ch_write_block(xs, k, x.fst, x.snd, by omega)
+        {
+            cong_fn(λ n => xs.replace(n, Some(x)), p.symm)
+        }
+
+        theorem ch_write_place_sum(
+            xs: List<Option<u64 × FileChannel>>, n: ℕ, x: u64 × FileChannel, h: ∥n < xs.len()∥,
+            s: small(block_ch_ty)(xs),
+        ):
+            std::data::list::words::put_at(xs, n, Some(x), h) =
+            std::data::list::words::put_at(xs, BitVec::of_nat(n, n := 64).to_nat(), Some(x), ch_word_is_place(xs, n, h, s))
+        {
+            cong_fn(λ k => xs.replace(k, Some(x)), ch_place_is_word(xs, n, by omega, s))
+        }
+
+        theorem unwrap_ch_new_block<A>(f_w: A → u64, f_ch: A → FileChannel, m: ℕ):
+            unwrap_ch_block(f_w, f_ch, List::replicate(m, None<A>)) = List::replicate(m, (None: Option<u64 × FileChannel>))
+        {
+            match m {
+                0 => Refl(),
+                _ + 1 with (ih) => cong_fn(Cons(None), ih),
+            }
+        }
+
+        theorem unwrap_ch_put_at<A>(
+            f_w: A → u64, f_ch: A → FileChannel, xs: List<Option<A>>, i: ℕ, x: A, h: ∥i < xs.len()∥,
+        ):
+            unwrap_ch_block(f_w, f_ch, std::data::list::words::put_at(xs, i, Some(x), h)) =
+            std::data::list::words::put_at(
+                unwrap_ch_block(f_w, f_ch, xs),
+                i,
+                Some((f_w(x), f_ch(x))),
+                unwrap_ch_below(f_w, f_ch, xs, i, h),
+            )
+        {
+            unwrap_ch_block_replace(f_w, f_ch, xs, i, Some(x))
+        }
+
+        theorem unwrap_ch_take_word<A>(
+            f_w: A → u64, f_ch: A → FileChannel, xs: List<Option<A>>, k: u64, i: ℕ, h: xs.slot(i).is_some().IsTrue(),
+            p: k.to_nat() = i,
+        ):
+            unwrap_ch_take(f_w, f_ch, xs, i, h) =
+            ch_take_slot(unwrap_ch_block(f_w, f_ch, xs), k, unwrap_ch_written_word(f_w, f_ch, xs, k, i, h, p))
+        {
+            have same_slot := unwrap_ch_block_slot(f_w, f_ch, xs, i);
+            have fst_i: ∀ o: Option<A>, ∀ q: Option<u64 × FileChannel>,
+                q = (match o {
+                    None => None,
+                    Some(x) => Some((f_w(x), f_ch(x))),
+                })
+                    → ∀ ho: o.is_some().IsTrue(), ∀ hq: q.is_some().IsTrue(),
+                (f_w(o.get(ho)), f_ch(o.get(ho))) = q.get(hq) :=
+                λ o => match o {
+                    None => λ _ _ ho _ => false_elim(ho),
+                    Some(x) => λ q eq _ hq =>
+                        eq_subst_r(
+                            λ r => ∀ hr: r.is_some().IsTrue(), (f_w(x), f_ch(x)) = r.get(hr),
+                            eq.symm,
+                            λ _ => Refl(),
+                        )(hq),
+                };
+            have fst_at_i :=
+                fst_i(xs.slot(i), unwrap_ch_block(f_w, f_ch, xs).slot(i), same_slot, h, unwrap_ch_written(f_w, f_ch, xs, i, h));
+            have get_moved: ∀ n: ℕ, ∀ e: i = n, ∀ hn: unwrap_ch_block(f_w, f_ch, xs).slot(n).is_some().IsTrue(),
+                unwrap_ch_block(f_w, f_ch, xs).slot(i).get(unwrap_ch_written(f_w, f_ch, xs, i, h)) =
+                unwrap_ch_block(f_w, f_ch, xs).slot(n).get(hn) :=
+                λ n e => J(
+                    λ m _ => ∀ hm: unwrap_ch_block(f_w, f_ch, xs).slot(m).is_some().IsTrue(),
+                    unwrap_ch_block(f_w, f_ch, xs).slot(i).get(unwrap_ch_written(f_w, f_ch, xs, i, h)) =
+                        unwrap_ch_block(f_w, f_ch, xs).slot(m).get(hm),
+                    λ hm => {
+                        let same_get: ∀ o: Option<u64 × FileChannel>, ∀ g, h: o.is_some().IsTrue(), o.get(g) = o.get(h) :=
+                            λ o => match o {
+                                None => λ g _ => false_elim(g),
+                                Some(_) => λ _ _ => Refl(),
+                            };
+                        same_get(unwrap_ch_block(f_w, f_ch, xs).slot(i), _, hm)
+                    },
+                    e,
+                );
+            have eq_fst :=
+                fst_at_i.trans(get_moved(k.to_nat(), p.symm, unwrap_ch_written_word(f_w, f_ch, xs, k, i, h, p)));
+            have eq_snd := unwrap_ch_block_replace(f_w, f_ch, xs, i, None).trans(
+                cong_fn(λ n => unwrap_ch_block(f_w, f_ch, xs).replace(n, None), p.symm),
+            );
+            Pair::ext(_, _, eq_fst, eq_snd)
+        }
+    }
+
+    register native pool_open::native;
+
+    register native pool_open_write::native;
+
+    register native pool_close::native;
+
+    register native ch_read_into::native;
+
+    register native ch_write::native;
+
+    register native ch_new_block::native;
+
+    register native ch_write_block::native;
+
+    register native ch_take_slot::native;
+
+    register native Form::ch_new_block_nat;
+
+    register native Form::ch_write_place;
+
+    register native Form::ch_write_place_sum;
+
+    register native Form::unwrap_ch_new_block;
+
+    register native Form::unwrap_ch_put_at;
+
+    register native Form::unwrap_ch_take_word;
+}

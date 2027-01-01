@@ -408,6 +408,84 @@ namespace Native::Owning::InHeap {
             Lies::mk(length_replace.trans(lies.size), λ _ => LiesThere::mk(ws, put_here(bs, at2, Some(Items::mk(w, ws))), written_kept(w, slots, l.ws, l.kept, i.to_nat(), x, low))), λ _ => put_here(who, at2, Some(n)), from_new(w, who, at_, v, n, slots.replace(i.to_nat(), Some(x)), carry(λ (k: ℕ) => 0 < k, _, _, length_replace.symm, some), λ c has_ => once(c, has_).snd))
     }
 
+    // # Clearing
+
+    theorem cleared_kept(
+        w: Width, slots: List<Option<BitVec(bits(w))>>, ws: List<BitVec(bits(w))>,
+        k: KeptPlaces(w, slots, ws),
+        i: ℕ,
+    ): KeptPlaces(w, slots.replace(i, None), ws) {
+        (Eq::trans(length_replace, k.fst), λ j y is => match is_or_not(j, i) {
+            Inl(same_) => {
+                have low: i < slots.len() :=
+                    carry(λ (n: ℕ) => i < n, _, _, length_replace, carry(λ (j: ℕ) => j < slots.replace(i, None).len(), _, _, same_, nth_some_below(is)));
+                let what :=
+                    cong_fn(λ (j: ℕ) => slots.replace(i, None).get(j), same_).trans(std::data::list::words::written(slots, i, None, low)).symm.trans(is);
+                false_elim(Option::none_ne_some(Option::some_inj(what)))
+            },
+            Inr(other) => k.snd(j, y, unchanged(slots, i, j, None, other).symm.trans(is)),
+        })
+    }
+
+    struct ClearedBlock<X>(C: HeapCode, H: HeapIs::<X>(C), w: Width, was: Contents, given: List<ℕ>, v, n: ℕ, who: Names, bs: Contents, m: X, at_, size, i: u64, slots: List<Option<BitVec(bits(w))>>) {
+        to: Changed(C, H, was, given, v, who, bs, m),
+        lies: Lies(w, to.now, at_, size, slots.replace(i.to_nat(), None)),
+        named: HasName(w, to.names, n, at_, slots.replace(i.to_nat(), None)),
+        from: NamesFrom(who, to.names, v, HasIt(w, n, at_, slots.replace(i.to_nat(), None))),
+    }
+
+    fn clear_one<X>(
+        C: HeapCode,
+        H: HeapIs::<X>(C),
+        was: Contents,
+        given: List<ℕ>,
+        w: Width,
+        v, n: ℕ,
+        who: Names,
+        bs: Contents,
+        t: Tidy(was, given, who, bs),
+        m: X,
+        holds: H.Holds(m, bs),
+        at_, size, i: u64,
+        slots: List<Option<BitVec(bits(w))>>,
+        lies: Lies(w, bs, at_, size, slots),
+        named: HasName(w, who, v, at_, slots),
+        once: OnlyThere(w, who, v, at_, slots),
+        low: i.to_nat() < slots.len(),
+    ) → ClearedBlock(C, H, w, was, given, v, n, who, bs, m, at_, size, i, slots) {
+        let some := has_places(_, _, low);
+        let l := lies.there(some);
+        let mine := named(some);
+        let at2 := at_.to_nat();
+        let names := put_in(who, at2, Some(n));
+        let tidy := Tidy::mk(
+            λ c no there => match is_or_not(c, at2) {
+                Inl(is) => false_elim(ours_is_nobodys(t, mine, c, no, there, is)),
+                Inr(other) =>
+                    (put_else(who, at2, Some(n), c, other).trans(t.theirs(c, no, there).fst), t.theirs(c, no, there).snd),
+            },
+            λ c has_ => match is_or_not(c, at2) {
+                Inl(is) => some_there(cong_fn(bs, is).trans(l.here)),
+                Inr(other) => t.ours(c, λ none => has_(put_else(who, at2, Some(n), c, other).trans(none))),
+            },
+            λ c there => match is_or_not(c, at2) {
+                Inl(is) =>
+                    Inl(λ none => some_there(Refl(), cong_fn(names, is).trans(put_here(who, at2, Some(n))).symm.trans(none))),
+                Inr(other) => match t.no_more(c, there) {
+                    Inl(own_) => Inl(λ none => own_(put_else(who, at2, Some(n), c, other).symm.trans(none))),
+                    Inr(theirs) => Inr(theirs),
+                },
+            },
+        );
+        let only: (u: ℕ) → who(at2) = Some(u) → u = v := λ u is => Option::some_inj(Eq::trans(is, mine));
+        let others: OthersSame(v, who, bs, names, bs) := λ c u has_ not_v => {
+            let other: c = at2 → Empty := λ is => not_v(only(u, Eq::trans(cong_fn(who, is), has_)));
+            (put_else(who, at2, Some(n), c, other).trans(has_), Refl())
+        };
+        ClearedBlock::mk(Changed::mk(names, bs, holds, tidy, others),
+            Lies::mk(length_replace.trans(lies.size), λ _ => LiesThere::mk(l.ws, l.here, cleared_kept(w, slots, l.ws, l.kept, i.to_nat()))), λ _ => put_here(who, at2, Some(n)), from_new(w, who, at_, v, n, slots.replace(i.to_nat(), None), carry(λ (k: ℕ) => 0 < k, _, _, length_replace.symm, some), λ c has_ => once(c, has_).snd))
+    }
+
     // # Reading
 
     // The place was written, and the routine gives what the old program reads. Nothing changes.

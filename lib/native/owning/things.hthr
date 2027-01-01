@@ -8,17 +8,20 @@ import std::core;
 import std::num::nat;
 import std::data::bitvec::core;
 import std::data::list::list;
+import std::world::channel::{ FilePool, FileChannel };
 import self::paths;
 import native::table;
 
 namespace Native::Owning {
     // # Types
 
-    // What one place of a block holds: a word of `n` bits, two of them side by side, or a block that belongs to it.
+    // What one place of a block holds: a word of `n` bits, two of them side by side, a block that belongs to it,
+    // or a per-file channel erased before heap lowering.
     inductive Item {
         word(n: ℕ),
         beside(a, b: Item),
         block(of: Item),
+        channel,
     }
 
     // A block is a list of places. `None` is one that nobody has written yet.
@@ -27,6 +30,7 @@ namespace Native::Owning {
             word(n) => BitVec(n),
             beside(_, _) with (a, b) => a × b,
             block(_) with (held) => List<Option<held>>,
+            channel => FileChannel,
         }
     }
 
@@ -38,6 +42,10 @@ namespace Native::Owning {
         owners,
         // Memory of one's own: so many places. Its value doesn't say where it lies.
         block(of: Item),
+        // Pattern B multi-file pool (`FilePool`) and split per-file channel (`FileChannel`).
+        // Erased to zero runtime words by `InFiles` before `InHeap` and machine code generation.
+        disk_pool,
+        channel,
     }
 
     // What lies in memory.
@@ -65,6 +73,8 @@ namespace Native::Owning {
             look => Place,
             owners => Thing,
             block(i) => List<Option<HeldItem(i)>>,
+            disk_pool => FilePool,
+            channel => FileChannel,
         }
     }
 
@@ -112,6 +122,10 @@ namespace Native::Owning {
                 block(j) => at_block(i, j, same_(j)),
                 _ => None,
             },
+            channel => λ b => match b {
+                channel => Some(Refl()),
+                _ => None,
+            },
         }
     }
 
@@ -140,6 +154,14 @@ namespace Native::Owning {
                 block(j) => at_own(i, j, same_item(i)(j)),
                 _ => None,
             },
+            disk_pool => match b {
+                disk_pool => Some(Refl()),
+                _ => None,
+            },
+            channel => match b {
+                channel => Some(Refl()),
+                _ => None,
+            },
         }
     }
 
@@ -148,6 +170,7 @@ namespace Native::Owning {
             word(n) => cong_fn(at_bits(n, n), same_count_self(n)),
             beside(a, b) with (one, two) => { rw(same_item, one, two); Refl() },
             block(i) with (ih) => cong_fn(at_block(i, i), ih),
+            channel => Refl(),
         }
     }
 

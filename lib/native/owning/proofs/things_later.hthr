@@ -112,6 +112,7 @@ namespace Native::Owning::InHeap {
                     take_block(_) => Refl(),
                     write_block(_) => Refl(),
                     read_block(_) => Refl(),
+                    clear_block(_) => Refl(),
                     size_of_block(_) => Refl(),
                     part_of_block(_) => Refl(),
                     _ => impossible_tf(b.symm),

@@ -42,7 +42,10 @@ namespace Slots<A, n: Nat> {
     // Moves the item out. After that the slot counts as not written.
     fn take(self: &mut Slots<A, n>, i: ℕ, h: self.Written(i)) → A {
         let x := self.get(i, h);
-        self := Slots { slots: self.slots.replace(i, None), size: Squash::mk(List::size_replace(self.slots, i, None, self.has_size)) };
+        self := Slots {
+            slots: put_at(self.slots, i, None, Squash::mk(List::slot_below(self.slots, i, h))),
+            size: Squash::mk(List::size_replace(self.slots, i, None, self.has_size)),
+        };
         x
     }
 }

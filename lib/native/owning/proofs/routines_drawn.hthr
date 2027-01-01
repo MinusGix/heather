@@ -61,6 +61,8 @@ namespace Native::Owning::Outline {
                 look => Eq::trans(e, cong_fn(as_cell, is_)),
                 owners => impossible_ft(r),
                 block(_) => impossible_ft(r),
+                disk_pool => impossible_ft(r),
+                channel => impossible_ft(r),
             },
             _ => impossible_ft(r),
         }
@@ -76,6 +78,8 @@ namespace Native::Owning::Outline {
             owning(k) => match k {
                 owners => (),
                 block(_) => (),
+                disk_pool => (),
+                channel => (),
                 _ => impossible_tf(r),
             },
             thing(_) => (),

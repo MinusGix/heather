@@ -152,6 +152,13 @@ namespace Native {
         carry(λ (n: ℕ) => n < 2 ^ 64, _, _, length_replace.symm, h)
     }
 
+    theorem small_clear_place(
+        w: Width, v: Vals(Owning::takes(Owning::clear_block(w))),
+        h: small(Owning::block_ty(w))(v.fst),
+    ): small(Owning::block_ty(w))(Owning::compute(Owning::clear_block(w))(v)) {
+        carry(λ (n: ℕ) => n < 2 ^ 64, _, _, length_replace.symm, h)
+    }
+
     theorem small_part(
         w: Width, v: Vals(Owning::takes(Owning::part_of_block(w))),
         h: small(Owning::block_ty(w))(v.fst),
@@ -178,6 +185,7 @@ namespace Native {
             out_of(r, _) => λ _ _ _ => small_ref(r, _),
             take_block(w) => λ v f _ => small_new_block(w, v, f),
             write_block(w) => λ v _ h => small_new_place(w, v, h.fst),
+            clear_block(w) => λ v _ h => small_clear_place(w, v, h.fst),
             part_of_block(w) => λ v _ h => small_part(w, v, h.fst),
             _ => λ _ _ _ => (),
         }

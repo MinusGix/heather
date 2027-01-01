@@ -10,8 +10,8 @@ const PLACES: Listed = &[
     ("std::data::list::skew", &["SkewTree::leaf", "SkewTree::node", "SkewSpine::nil", "SkewSpine::cons"]),
     ("native::table", &["Table::empty", "Table::of_list", "Table::push_all"]),
     ("native::value", &["Width::w8", "Width::w16", "Width::w32", "Width::w64", "Ty", "Ty::word", "Ty::bit", "Ty::buffer", "Ty::thing", "Ty::lanes", "Ty::owning", "LaneTy::word", "LaneTy::bit", "Val", "Value", "Value::mk", "Vals", "bits"]),
-    ("native::owning::things", &["Owning::Kind::block", "Owning::Item::word"]),
-    ("native::owning::op", &["Owning::block_ty", "Owning::Op::write_block"]),
+    ("native::owning::things", &["Owning::Kind::block", "Owning::Kind::disk_pool", "Owning::Kind::channel", "Owning::Item::word", "Owning::Item::channel", "Owning::Item::beside"]),
+    ("native::owning::op", &["Owning::block_ty", "Owning::Op::write_block", "Owning::Op::clear_block"]),
     ("native::outside", &["Lent::output", "Lent::errors", "Lent::input", "Lent::disk", "Lent::memory"]),
     ("native::scope", &["Place", "Places", "Place::mk", "Env", "no_values", "push_vals"]),
     ("native::op", &["Op::word", "Op::flag", "Op::data", "Op::compare", "Op::logic", "Op::invert", "Op::known", "Op::owning", "Op::lanes", "LaneOp::gather_lanes", "Logic::or", "Logic::and", "gives"]),
@@ -44,6 +44,11 @@ const SLOTS_UNWRAP: Listed = &[
     ("native::slots", &["unwrap_block", "unwrap_slot_get"]),
 ];
 
+/// Optional `native::channels` helpers for `(u64, FileChannel)` struct `Slots<A, n>` lowering.
+const CHANNELS_UNWRAP: Listed = &[
+    ("native::channels", &["unwrap_ch_block", "unwrap_ch_take"]),
+];
+
 /// The names for a goal `Guard(…)` or `GuardOn(…)`. Without them there is no such goal.
 const GUARD: Listed = &[
     ("native::guard", &["GuardCode", "GuardCode::mk", "GuardCodeOn", "GuardCodeOn::mk", "all_yes", "first_yes", "later_yes", "not_yes"]),
@@ -63,7 +68,7 @@ fn full(module: &str, name: &str) -> String {
 
 impl crate::Module {
     /// The names that `read` looks up in any use, to load them from the start.
-    pub fn read_names() -> impl Iterator<Item = String> { names(PLACES).chain(names(SLOTS_UNWRAP)).chain(names(GUARD)).chain(BASICS.iter().map(|&name| name.to_owned())) }
+    pub fn read_names() -> impl Iterator<Item = String> { names(PLACES).chain(names(SLOTS_UNWRAP)).chain(names(CHANNELS_UNWRAP)).chain(names(GUARD)).chain(BASICS.iter().map(|&name| name.to_owned())) }
 }
 
 /// Library names by the module that declares them.
@@ -99,7 +104,7 @@ pub(super) struct Exp { pub head: Src, pub args: Vec<Src> }
 pub(super) struct Fun { pub f: Local, pub level: usize }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(super) enum Ty { Word(Width), Bit, Buffer(Width), Thing(Lent), Lanes(u64, Width), Answers(u64), Block(Width) }
+pub(super) enum Ty { Word(Width), Bit, Buffer(Width), Thing(Lent), Lanes(u64, Width), Answers(u64), Block(Width), DiskPool, Channel, ChBlock }
 /// Something of the outside world that a program is lent. It takes no register, and its type
 /// says which one it is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -110,7 +115,10 @@ impl Ty {
     pub fn has_lanes(self) -> bool { matches!(self, Self::Lanes(..) | Self::Answers(_)) }
 
     /// A block of one's own. There is only one of it, and who changes it or gets it has it from then on.
-    pub fn is_block(self) -> bool { matches!(self, Self::Block(_)) }
+    pub fn is_block(self) -> bool { matches!(self, Self::Block(_) | Self::ChBlock) }
+
+    /// Values that cannot be synthesized as dummy defaults for unused constructors of a `Kept` sum.
+    pub fn is_uninhabited_in_sum(self) -> bool { matches!(self, Self::Thing(_) | Self::Block(_) | Self::DiskPool | Self::Channel | Self::ChBlock) }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -170,9 +178,10 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
     pub fn new(el: &'e mut Elab<'a, 'b>, d: usize) -> Result<Self> {
         let mut t = Self { el, d, ctx: vec![], parameters: (0, 0), names: vec![], nodes: HashMap::default(), copies: HashMap::default(), shifts: HashMap::default(), weights: HashMap::default(),
             innermost: HashMap::default(), bares: HashMap::default(), lowered: HashMap::default(), terms: HashMap::default(), kept: vec![], dropped: HashMap::default(), globals: HashMap::default(), lists: HashMap::default(), rows: HashMap::default() };
-        // A file may do without the module of `Guard` or `native::slots`.
+        // A file may do without the module of `Guard`, `native::slots`, or `native::channels`.
         t.also(&GUARD[..1]);
         t.also(SLOTS_UNWRAP);
+        t.also(CHANNELS_UNWRAP);
         let missing = [PLACES, &GUARD[1..]].map(|places| t.also(places));
         if let Some(name) = missing.into_iter().flatten().next() { return Err(err(format!("`read` needs `import native::forms;` (there is no `{name}`)"))) }
         Ok(t)
@@ -603,6 +612,16 @@ impl<'e, 'a, 'b> Terms<'e, 'a, 'b> {
                 self.call("Ty::lanes", &[n, lane])
             }
             Ty::Block(w) => { let w = self.width(w)?; self.call("Owning::block_ty", &[w]) }
+            Ty::DiskPool => { let k = self.global("Owning::Kind::disk_pool")?; self.call("Ty::owning", &[k]) }
+            Ty::Channel => { let k = self.global("Owning::Kind::channel")?; self.call("Ty::owning", &[k]) }
+            Ty::ChBlock => {
+                let w = self.number(64)?;
+                let word = self.call("Owning::Item::word", &[w])?;
+                let ch = self.global("Owning::Item::channel")?;
+                let item = self.call("Owning::Item::beside", &[word, ch])?;
+                let kind = self.call("Owning::Kind::block", &[item])?;
+                self.call("Ty::owning", &[kind])
+            }
             Ty::Answers(n) => { let (n, lane) = (self.number(n as usize)?, self.global("LaneTy::bit")?); self.call("Ty::lanes", &[n, lane]) }
         }
     }

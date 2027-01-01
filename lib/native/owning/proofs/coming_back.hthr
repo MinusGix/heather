@@ -11,6 +11,8 @@ namespace Native::Owning::Outline {
                 look => λ p => p.map(Places::outer(S)),
                 owners => λ o => o,
                 block(_) => λ o => o,
+                disk_pool => λ o => o,
+                channel => λ o => o,
             },
             _ => λ v => v,
         }
@@ -59,6 +61,8 @@ namespace Native::Owning::Outline {
                 look => { rw(h); handed_ref(S, n, v) },
                 owners => (),
                 block(_) => (),
+                disk_pool => (),
+                channel => (),
             },
         }
     }
@@ -138,6 +142,8 @@ namespace Native::Owning::Outline {
                 },
                 owners => (),
                 block(_) => (),
+                disk_pool => (),
+                channel => (),
             },
             _ => h,
         }
@@ -290,6 +296,8 @@ namespace Native::Owning::Outline {
                     look => ⟨ps, (at_, λ some => Eq::trans(h, back_name(S, ps, ways, spots, v, some)))⟩,
                     owners => (),
                     block(_) => (),
+                    disk_pool => (),
+                    channel => (),
                 },
                 _ => h,
             },
@@ -490,6 +498,8 @@ namespace Native::Owning::Outline {
                 owning(k) => match k {
                     owners => (),
                     block(_) => (),
+                    disk_pool => (),
+                    channel => (),
                     _ => impossible_tf(no),
                 },
                 _ => h,
