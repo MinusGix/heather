@@ -1,0 +1,33 @@
+// Construct a new program only after proving that the proposed
+// assignment block compiles. Reuse c_reorder on the two action lists.
+export import self::reorder;
+export import examples::c::record::edit;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Records {
+    fn plan(f: Interface, lines: List<Init::Phrase::Line>, w: Words) → Option<Code> {
+        f.scope(w).compile(Init::Phrase::statements(lines))
+    }
+
+    theorem present<A>(o: Option<A>, yes: Bool::IsTrue(o.is_some())): o = Some(o.get(yes)) {
+        match o generalizing (yes) {
+            None => false_elim(yes),
+            Some(_) => Refl(),
+        }
+    }
+
+    fn prepare(
+        { h: Header },
+        { src: Text },
+        f: Interface,
+        lines: List<Init::Phrase::Line>,
+        read: parse(src) = Some(h.define(Init::Phrase::statements(lines))),
+        valid: (w: Words) → Bool::IsTrue(plan(f, lines, w).is_some()),
+    ) → Program(src, h, f) {
+        let body := Init::Phrase::statements(lines);
+        Program::mk(body, λ w => plan(f, lines, w).get(valid(w)), read, λ w =>
+            present(plan(f, lines, w), valid(w)))
+    }
+}

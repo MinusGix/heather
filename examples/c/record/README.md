@@ -63,6 +63,38 @@ This is a syntactic claim. The following checks still matter.
 the data model, and the [assignment compiler](../writes/resolve.hthr)
 checks the body against that interface.
 
+## Replace the body of a complete file
+
+[Revision](edit.hthr) relates two **files** at one data model. Its
+constructor requires the same declarations and function signature.
+Both inputs must parse, and every assignment must resolve for every
+choice of the scalar arguments. [prepare](../tactic/revision.hthr)
+extracts the instructions from a successful compilation. With `old`
+and `new` in hand, the proof for these two examples is
+
+```heather
+theorem same(a: Args): Store::Writes::Equivalent(old.actions(a), new.actions(a)) {
+    by c_reorder
+}
+```
+
+* `Revision::loads` proves both reads return instructions. Rejection
+  of both inputs cannot prove a replacement.
+* `Revision::result` allows the same arbitrary list of modeled actions
+  before and after the function. For every space of allocations,
+  argument binding and starting heap, both runs fail or both succeed.
+  On success the final heaps agree at every address, including typed
+  pointer fragments. A following action may depend on the edit.
+* This relation observes heap contents and failure. It does not
+  preserve the order of intermediate stores. It grants no permission
+  to rearrange concurrent, atomic or volatile accesses.
+
+[The alignment test](../writes/aligned.hthr) in the field resolver is
+proved equal to the ordinary remainder check. Reducing division at
+offset 24 was expensive enough for the Linux proof to exceed 200
+million steps per declaration in the reference kernel. The countdown
+also works when varying the field offset or type width.
+
 ## Scope
 
 * Select LP64 or LLP64 with natural alignment, four-byte enums and

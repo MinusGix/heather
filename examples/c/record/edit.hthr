@@ -1,0 +1,88 @@
+// A source comparison is meaningful only when both files load.
+// The declaration sequence and function signature are shared.
+// The plans can differ. Read and type check each one separately.
+export import self::translation;
+export import self::function;
+export import examples::c::writes::replacing;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Records {
+    fn Code → Sort { List<Init::Instruction<Text, Text>> }
+
+    fn Actions → Sort { List<Store::Writes::Action> }
+
+    fn load(model: DataModel, src: Text, a: Args) → Option<Actions> {
+        let t <- parse(src);
+        let f <- t.declare(model);
+        let code <- f.scope(a.words).compile(t.body);
+        Some(f.env(a).actions(code))
+    }
+
+    fn run(
+        model: DataModel,
+        src: Text,
+        a: Args,
+        before, after: Actions,
+        s: Store::Space,
+        m: Store::Pointers::Heap,
+    ) → Option<Store::Pointers::Heap> {
+        let body <- load(model, src, a);
+        Store::Writes::execute(s, m, (before ++ body) ++ after)
+    }
+
+    fn Header::resolve(h: Header, model: DataModel) → Option<Interface> {
+        let c <- collect(model, h.items);
+        c.interface(model, h.signature)
+    }
+
+    struct Program(src: Text, h: Header, f: Interface) {
+        body: List<Init::Statement>,
+        code: Words → Code,
+        parsed: parse(src) = Some(h.define(body)),
+        compiled: (words: Words) → f.scope(words).compile(body) = Some(code(words)),
+    }
+
+    namespace Program({ src: Text }, { h: Header }, { f: Interface }, p: Program(src, h, f)) {
+        fn actions(a: Args) → Actions { f.env(a).actions(p.code(a.words)) }
+
+        theorem loaded(
+            { model: DataModel },
+            header: h.resolve(model) = Some(f),
+            a: Args,
+        ): load(model, src, a) = Some(p.actions(a)) {
+            have table: h.define(p.body).declare(model) = Some(f) := header;
+            have instructions: f.scope(a.words).compile(h.define(p.body).body) = Some(p.code(a.words)) :=
+                p.compiled(a.words);
+            rw(load, p.parsed, Option::bind_ret_l, table, Option::bind_ret_l, instructions);
+            Refl()
+        }
+    }
+
+    struct Revision(model: DataModel, src, dst: Text) {
+        header: Header,
+        interface: Interface,
+        declared: header.resolve(model) = Some(interface),
+        old: Program(src, header, interface),
+        new: Program(dst, header, interface),
+        same: (a: Args) → Store::Writes::Equivalent(old.actions(a), new.actions(a)),
+    }
+
+    namespace Revision({ model: DataModel }, { src, dst: Text }, r: Revision(model, src, dst)) {
+        theorem loads(a: Args):
+            load(model, src, a) = Some(r.old.actions(a)) ∧ load(model, dst, a) = Some(r.new.actions(a))
+        {
+            ⟨r.old.loaded(r.declared, a), r.new.loaded(r.declared, a)⟩
+        }
+
+        theorem result(a: Args, before, after: Actions, s: Store::Space, m: Store::Pointers::Heap):
+            Store::Writes::SameOutcome(run(model, src, a, before, after, s, m), run(model, dst, a, before, after, s, m))
+        {
+            have ⟨left, right⟩ := r.loads(a);
+            have same := Store::Writes::Equivalent::same(before).then(r.same(a))
+                .then(Store::Writes::Equivalent::same(after));
+            rw(run, left, right, Option::bind_ret_l);
+            same.result(s, m := m, n := m, λ _ => Refl())
+        }
+    }
+}

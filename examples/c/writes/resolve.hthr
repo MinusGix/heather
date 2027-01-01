@@ -4,6 +4,7 @@
 // to the caller's declaration check. No integer-to-pointer casts,
 // signed updates, type punning or implicit width changes.
 export import self::syntax;
+export import self::aligned;
 import std::core::option;
 import std::data::list::list;
 import std::data::list::equal;
@@ -107,7 +108,7 @@ namespace C::Source::Init {
             let p <- unique(c.objects, λ obj => obj.id == x.dst.root);
             let f <- unique(p.fields, λ slot => slot.path == x.dst.path);
             let n := f.kind.width();
-            <- Option::guard((n == 4 || n == 8) && f.at % n == 0 && f.at + n <= p.size);
+            <- Option::guard((n == 4 || n == 8) && Location::aligned(f.at, n) && f.at + n <= p.size);
             let op <- c.rhs(f.kind, x.value);
             Some(Instruction::mk(p.base, f.at, op))
         }

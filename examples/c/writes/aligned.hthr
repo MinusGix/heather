@@ -1,0 +1,29 @@
+// Checking offsets by reducing the remainder gets expensive on
+// larger records. The padding count is zero at exactly those offsets
+// where zero bytes must be skipped to meet the requested alignment.
+import examples::c::tactic::padding;
+import std::core::bool;
+import std::core::condition;
+import std::num::nat;
+import std::tactic::ground;
+
+namespace C::Source::Init::Location {
+    fn aligned(n, d: ℕ) → Bool {
+        match d {
+            0 => n % 0 == 0,
+            k + 1 => Store::Padding::bytes(n, Succ(k)) == 0,
+        }
+    }
+
+    theorem same_zero(a, b: ℕ, h: a = 0 ↔ b = 0): (a == 0: Bool) = (b == 0: Bool) {
+        by ground(h)
+    }
+
+    theorem matches(n, d: ℕ): aligned(n, d) = (n % d == 0: Bool) {
+        match d {
+            0 => Refl(),
+            k + 1 =>
+                same_zero(Store::Padding::bytes(n, Succ(k)), n % Succ(k), Store::Padding::zero(n, Succ(k), by omega)),
+        }
+    }
+}
