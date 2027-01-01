@@ -8,6 +8,7 @@ import io
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -81,6 +82,18 @@ class Runner(unittest.TestCase):
             with patch.object(runner, "available", return_value=100 * runner.GIB):
                 self.assertEqual(run(dict(a=step, b=step, c=step), width=3)[1], 102)
 
+    def test_samples_include_children_and_reused_pids(self):
+        before = dict(runner.process_ids())
+        parent = os.getpid()
+        with subprocess.Popen(["cat"], stdin=subprocess.PIPE) as child:
+            for reused in (False, True):
+                if reused:
+                    before[child.pid] = dict(runner.process_ids())[child.pid] + 1
+                children, resident = runner.processes(before)
+                self.assertNotIn(parent, resident)
+                self.assertIn(child.pid, resident)
+                self.assertIn(child.pid, runner.tree(parent, children))
+
     def test_the_parts_are_the_whole(self):
         with contextlib.chdir(HERE.parent):
             files = [str(path) for path in Path("crates").glob("*/tests/*.rs")]
@@ -107,10 +120,10 @@ class Runner(unittest.TestCase):
             began = time.time()
             real, first = runner.processes, [KeyboardInterrupt]
 
-            def processes():
+            def processes(before):
                 if first:
                     raise first.pop()
-                return real()
+                return real(before)
 
             out = io.StringIO()
             with patch.object(runner, "processes", processes), contextlib.redirect_stdout(out):
