@@ -1,0 +1,58 @@
+// Check the two functions whose addresses the public routine
+// stores. Each function needs both a body proof and an identity
+// proof relative to the object containing uv_queue_work.
+export import examples::c::post::result;
+export import examples::c::submit::machine;
+export import examples::c::notify::checked;
+export import examples::c::tactic::same_section;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Job {
+    struct Handlers(r: Submit::Pool, worker, done: Reloc::Body) {
+        work: Submit::Checked(r.outer, r.entry.prefix.frame.abi, worker),
+        notify: Notify::Checked(r.outer.completion(), r.entry.prefix.frame.abi, done),
+        first: Reloc::SameSection(r.entry.body, worker),
+        second: Reloc::SameSection(r.entry.body, done),
+        slot: r.handlers.worker = worker.r.start,
+        callback: r.handlers.completion = done.r.start,
+    }
+
+    struct Checked(r: Submit::Pool, e: Submit::Exit, cond: Reloc::Bss, worker, done: Reloc::Body) {
+        submit: Submit::CheckedPool(r),
+        exit: Submit::CheckedExit(r, e, cond),
+        handlers: Handlers(r, worker, done),
+    }
+
+    namespace Handlers(
+        { r: Submit::Pool }, { worker, done: Reloc::Body },
+        link: Handlers(r, worker, done),
+    ) {
+        theorem worker_address(bias: Linear): r.handlers.work(r.entry, bias) = bias + worker.r.pc {
+            have pc := link.first.entry(link.work.code.decoded, link.work.code.start);
+            rw(Submit::Publish::work, link.slot, pc);
+            Refl()
+        }
+
+        theorem completion_address(bias: Linear): r.handlers.done(r.entry, bias) = bias + done.r.pc {
+            have pc := link.second.entry(link.notify.decoded, link.notify.start);
+            rw(Submit::Publish::done, link.callback, pc);
+            Refl()
+        }
+
+        // These equations hold in the layout current when both
+        // pointers were installed, before acquiring the pool lock.
+        theorem registered(
+            { j: Submit::Client(r) }, { init: Source::Submit::Service }, { e: Submit::Exit }, { u: View },
+            h: Submit::Success(r, j, init, e, u),
+        ):
+            h.decided.hit.restart.init.map.at(j.job.syms.work) = j.job.bias + worker.r.pc
+                ∧ h.decided.hit.restart.init.map.at(j.job.syms.done) = j.job.bias + done.r.pc
+        {
+            let at := h.decided.hit.restart;
+            ⟨at.work.symm.trans(link.worker_address(j.job.bias)), at.done.symm.trans(link.completion_address(j.job.bias))⟩
+        }
+    }
+}

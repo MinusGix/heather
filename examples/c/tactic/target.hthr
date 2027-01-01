@@ -1,0 +1,25 @@
+// Read a registered function pointer directly from a record.
+// Use the layout and the saved pointer in the same heap. Restrict
+// the region grant to the eight bytes occupied by the slot.
+export import self::region;
+export import examples::c::pointer::layout;
+import std::core::option;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Pieces;
+
+theorem c_target(
+    { s: C::Store::Space }, { map: C::Object::Transfer::Layout(s) }, { m: C::Store::Pointers::Heap },
+    { bytes: Bytewise },
+    image: map.RepresentsPointers(m, bytes),
+    { slot, callee: C::Store::Address },
+    stored: C::Store::Pointers::Holds(m, slot, Some(callee)),
+    { p: C::Store::Address }, { n: ℕ }, { granted: Bool },
+    live: C::Store::Region(s, p, n, granted),
+    { dest: Linear },
+    entry: map.at(callee) = dest,
+    inst path: C::Store::Path::At(p, slot),
+    ok: OrSay(path.covered(n, 8, granted, false) = true, ("callback slot outside record at offset ", path.index)) := by compute,
+): bytes.word(64, 8, map.at(slot)) = dest {
+    map.read_pointer(m, bytes, slot, Some(callee), path.part(live, ok), image, stored).trans(entry)
+}

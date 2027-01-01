@@ -1,0 +1,48 @@
+// The nested call has already pushed a return address when we
+// read both words. Its entry view retains the installed job, even
+// when the compiler used one packed write for the two pointers.
+export import self::bundle;
+export import examples::c::tactic::target;
+import std::core::option;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Job {
+    struct Slots(
+        win: Bool, t: Source::Submit::Task, s: Store::Space, map: Transfer::Layout(s), raw: Bytewise, work, done: Linear,
+    ) {
+        first: raw.word(64, 8, map.at(Store::offset(t.job(win), 0))) = work,
+        second: raw.word(64, 8, map.at(Store::offset(t.job(win), 8))) = done,
+    }
+
+    theorem read(
+        win: Bool, { t: Source::Submit::Task }, { s: Store::Space }, { map: Transfer::Layout(s) },
+        { syms: Source::Submit::Symbols }, { m: Store::Pointers::Heap }, { raw: Bytewise },
+        image: map.RepresentsPointers(m, raw),
+        installed: Source::Submit::Installed(win, syms, m, t),
+        live: Store::Region(s, t.request, Source::Notify::request_size(win), true),
+        { work, done: Linear },
+        pair: map.at(syms.work) = work ∧ map.at(syms.done) = done,
+    ): Slots(win, t, s, map, raw, work, done) {
+        match win generalizing (installed, live) {
+            false => Slots::mk(by c_target(image, installed.work, live, pair.left),
+                by c_target(image, installed.done, live, pair.right)),
+            true => Slots::mk(by c_target(image, installed.work, live, pair.left),
+                by c_target(image, installed.done, live, pair.right)),
+        }
+    }
+
+    theorem Handlers::words(
+        { r: Submit::Pool }, { worker, done: Reloc::Body },
+        link: Handlers(r, worker, done),
+        { j: Submit::Client(r) }, { init: Source::Submit::Service }, { e: Submit::Exit }, { u: View },
+        h: Submit::Success(r, j, init, e, u),
+    ): Slots(r.entry.prefix.win(), j.job.task, h.decided.hit.restart.init.space,
+        h.decided.hit.restart.init.map, h.decided.w.mem, j.job.bias + worker.r.pc, j.job.bias + done.r.pc)
+    {
+        let at := h.decided.hit;
+        read(r.entry.prefix.win(), map := at.restart.init.map, at.frames.rep, at.source.fields, at.restart.init.live,
+            link.registered(h))
+    }
+}
