@@ -1,0 +1,41 @@
+// The part of x86 execution reusable across every goal for a
+// particular block. Use one proof for both target strategies.
+import std::data::list::list;
+import x86::Thread::Asks;
+import x86::Thread::Calls;
+import x86::Thread::Ends;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Program;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace Program {
+    fn Rule(lines: Code) → Sort(1) {
+        (how: Path::Targets) → (own: Rights) → (base: Linear) → Program(own, base, lines)
+            → (stops: List<ℕ>) → (Q: Views) → (k: ℕ) → (v: View)
+            → v.rip = base + bv(k, 64)
+                → LeadsBy(how, own, base, lines, stops, Q, k, v)
+                → Eventually(own, Q, v)
+    }
+
+    theorem rule(lines: Code): Rule(lines) {
+        λ how own base p stops Q k v here h =>
+            follow(how, own := own, base := base, lines := lines, p, stops, Q, k, v, here, h)
+    }
+
+    theorem Rule::resume(
+        { lines: Code },
+        run: Rule(lines),
+        how: Path::Targets, { own: Rights }, { base: Linear },
+        p: Program(own, base, lines),
+        stops: List<ℕ>, Q: Views, k: ℕ, v: View,
+        here: v.rip = base + bv(k, 64),
+        h: LeadsBy(how, own, base, lines, stops, Q, k, v.at(base + bv(k, 64))),
+    ): Eventually(own, Q, v) {
+        have eq: v.at(base + bv(k, 64)) = v := { rw(-here); Refl() };
+        rw(eq) in h;
+        run(how, own, base, p, stops, Q, k, v, here, h)
+    }
+}

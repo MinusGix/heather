@@ -212,7 +212,7 @@ which `Verified::returns` applies. They use the same machine proof.
   instruction paths, `Machine::reuse` and `Verified::source`. For a
   [fused store](../tactic/README.md#check-two-stores-fused-into-one)
   look for `first` through the vector write and `last` for the return.
-  The full arena proof also joins them with `Cut::execute`. On functions
+  `Cut::execute` joins them using the [program rule](#replay-every-call-with-one-program-rule). On functions
   covered by [the block tactic](../decode/README.md#check-a-function-with-a-vector-store),
   `indexed_decode` is true and both kernels check the `assembled` and
   `decoded` theorems. Other instructions keep their direct arena proof.
@@ -318,16 +318,35 @@ checks the proposed effect independently of the comparison between files.
 The [machine tactic](../tactic/README.md#keep-the-return-slot-and-other-memory-intact)
 checks the bounds of every issued write.
 
-The arena kernel replayed all 31,761 entries in `proof/client.k1`.
-Both kernels replayed the 12,689 entries for 115 selected theorems in
+### Replay every call with one program rule
+
+The arena kernel replayed all 31,804 entries in `proof/client.k1`.
+Both kernels replayed the 12,772 entries for 155 selected results in
 `proof/client/proof.k1`, with zero axioms or unfinished declarations.
 These include the generic theorem joining the source and machine,
 the actual source effects, argument bindings, footprints and local
 paths. For every object the two kernels also check that the instruction
 bytes assemble to the proposed body and decode on every supported CPU.
 They check [symbol lookup](../directory/README.md) in the same
-object, including linkage, extent and relocation clearance. The final
-applications to the ten objects are in the full arena replay.
+object, including linkage, extent and relocation clearance.
+
+The distinction is visible in the proof files. For every object there
+are two ways to use the same proof.
+
+| In the generated files | What was checked | Kernel |
+|---|---|---|
+| `objects.hthr`, `old_with` and `new_with` | The source and object certificates for any proof of [`Program::Rule(lines)`](../object/follow.hthr) for those instructions | Both |
+| `client.hthr`, `before_with` and `after_with` | All 20 complete caller postconditions under that same rule | Both |
+| `Program::rule` | Supply the rule for arbitrary code using the library theorem [`Program::follow`](../../../lib/x86/Thread/Program.hthr) | Arena |
+| `old_file`, `new_file`, `before` and `after` | Apply that rule, leaving only the caller premises above | Arena |
+
+The rule converts a placed, decoded program and a proof of all its
+path obligations into `Eventually`. It works for every placement,
+start state and postcondition. It knows nothing about queues or C.
+The [reference cost](../../../issues/small-kernel-c-loops.md#the-machine-rule-for-a-complete-call)
+is concentrated in the general x86 proof. The full arena export
+includes that proof. The selected export quantifies over the rule
+and has no axioms.
 
 The 100 negative checks change one claim at a time. Eight change a
 layout observation. Thirty change a code byte or displace an update

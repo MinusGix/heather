@@ -79,6 +79,7 @@ class Sample:
             checked.extend("C::Object::" + self.original + "::" + name for name in ["assembled", "decoded"])
             if self.directory:
                 checked.append("C::Object::" + self.original + "::checked")
+                checked.extend(records + name for name in ["old_with", "new_with"])
         if self.directory:
             checked.extend("C::Object::Lift::" + self.label + "::" + name for name in ["index", "named"])
         return checked
@@ -110,8 +111,8 @@ class Sample:
 
 {record_vector.checked(self) if self.vector else self.claim("path", "body")}
 
-    fn checked → Procedure({self.abi}, Lift::{self.label}::object, {orig}::name, body) {{
-        Procedure::mk({orig}::site, {self.row["offset"]}, {orig}::lines, {orig}::features, {orig}::checked, {proof})
+    fn checked(run: Program::Rule({orig}::lines)) → Procedure({self.abi}, Lift::{self.label}::object, {orig}::name, body) {{
+        Procedure::mk({orig}::site, {self.row["offset"]}, {orig}::lines, {orig}::features, {orig}::checked, {proof}(run))
     }}
 }}"""
 
@@ -132,13 +133,18 @@ class Sample:
 
         def certify(prog):
             which = "left" if prog == "old" else "right"
-            code = "built" if self.source == prog else f"built.reuse(λ a => same(a).{which})"
+            code = "built(run)" if self.source == prog else f"built(run).reuse(λ a => same(a).{which})"
             entry = "Refl()" if self.row["extent"] == "NODUPLICATES contribution" else "⟨Refl(), Refl()⟩"
             # Clients project the concrete interface and code location.
-            return f"""    fn {prog}_file → Call::Verified({target}, {prog.title()}::Expanded::file,
-        {obj}, {symbol(self.row["name"])})
+            ty = f'Call::Verified({target}, {prog.title()}::Expanded::file, {obj}, {symbol(self.row["name"])})'
+            return f"""    fn {prog}_with(run: Program::Rule(Object::{self.original}::lines)) →
+        {ty}
     {{
         Call::Verified::mk(decls, interface, declared, Refl(), {prog}, {code}, {entry})
+    }}
+
+    fn {prog}_file → {ty} {{
+        {prog}_with(Program::rule(Object::{self.original}::lines))
     }}"""
 
         return f"""namespace {PREFIX}{self.model.upper()}::{self.label} {{
@@ -150,8 +156,9 @@ class Sample:
 
 {self.match("agrees", native + "::body")}
 
-    fn built → Call::Machine({target}, {obj}, interface, {self.source}.actions) {{
-        Call::Machine::mk(fits, {native}::body, {native}::checked, agrees)
+    fn built(run: Program::Rule(Object::{self.original}::lines)) →
+        Call::Machine({target}, {obj}, interface, {self.source}.actions) {{
+        Call::Machine::mk(fits, {native}::body, {native}::checked(run), agrees)
     }}
 
 {certify("old")}

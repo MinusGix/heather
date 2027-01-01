@@ -3,7 +3,7 @@
 // The block can start at entry or at an interior instruction, with
 // several possible exits. Neither form gives a step without Program.
 export import self::features;
-import examples::c::tactic::resume;
+export import examples::c::tactic::resume;
 import std::data::list::list;
 import x86::Thread::Asks;
 import x86::Thread::Calls;
@@ -49,8 +49,9 @@ namespace C::Object::Routine {
         p: Program(own.using(features), pc, code),
         here: z.rip = pc + bv(start, 64),
         h: before(own.using(features), pc, z),
+        run: Program::Rule(code) := Program::rule(code),
     ): Eventually(own.using(features), after(pc, z), z) {
         c_resume_by(Path::Targets::supply, own := own.using(features), base := pc, lines := code, p, stops, after(pc, z), start, z, here,
-            proof(own, pc, z, h))
+            proof(own, pc, z, h), run)
     }
 }

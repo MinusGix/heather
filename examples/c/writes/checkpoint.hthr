@@ -36,7 +36,8 @@ namespace C::Object::Effect::Cut {
         { t: Target }, { fs: List<Feature> }, { code: Code }, { body: Body }, { k: ℕ }, { stage: View → View },
         first: First(fs, code, body, k, stage),
         last: Last(t, fs, code, body, k, stage),
+        run: Program::Rule(code) := Program::rule(code),
     ): Execution(t, fs, code, body) {
-        λ own v p a => Routine::across(first, last, own, v.rip, v, p, Linear::plus_zero(v.rip).symm, a)
+        λ own v p a => Routine::across(first, last, own, v.rip, v, p, Linear::plus_zero(v.rip).symm, a, run)
     }
 }

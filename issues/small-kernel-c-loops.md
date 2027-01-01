@@ -452,6 +452,40 @@ first rewrites the load to the corresponding abstract address and
 then proves that moving by zero leaves it unchanged. The abstract
 list and the rights granted by the caller stay the same.
 
+## The machine rule for a complete call
+
+The [queue initializer](../examples/c/record/README.md#replay-every-call-with-one-program-rule)
+checks both orders of the C stores against each object. Replaying the
+four Linux objects all the way through the machine rule reached the
+600 CPU-second limit. A diagnostic run with 250 million steps per
+declaration and more time reached the 8 GiB address-space limit.
+At 40 million the 14,946-entry slice had 60 unfinished declarations.
+Five were local. The other 55 were part of the general x86 theorem.
+
+Separate the two costs by quantifying over [`Program::Rule(lines)`](../examples/c/object/follow.hthr)
+for these instructions and supplying `Program::follow` in the final proof.
+At the original 250 million steps, both kernels checked the per-object
+proofs including all 20 caller postconditions for ten objects, Linux
+and Windows (12,772 entries, 25.5 s in one reference run). The arena
+checked the complete theorem including `Program::follow`.
+To measure the reusable component on its own, use a fresh output name
+and the same build as above.
+
+```sh
+src=examples/c/object/follow.hthr
+export CPU_SECONDS=1200
+scripts/capped "$h" check --root . --cache target/k1-cache --wire-out target/rule.k1 "$src"
+scripts/capped target/release/examples/proof_slice "$src" target/rule.k1 target/rule Program::rule
+scripts/capped "$h" replay --arena --json --fuel 3000000000 target/rule/proof.k1
+scripts/capped "$h" replay --json --partial --fuel 40000000 target/rule/proof.k1
+```
+
+The initial `Program::rule` slice had 12,580 entries. The arena replay
+finished. At 40 million steps the reference kernel left 55 unfinished
+and 220 dependent. Five of those 55 are in `Thread::Low` and four in
+`Thread::Memory`. The instruction-specific work includes conversion
+and string proofs even though the example contains neither operation.
+
 ## Done when
 
 Compare the conversion costs on the first unfinished goals. Determine how

@@ -61,12 +61,24 @@ def instance(s):
         by c_footprint
     }}
 
+    theorem before_with(run: Program::Rule(Object::{s.original}::lines)):
+        Links::Queue::Returns({t}, Old::Expanded::file, selected)
+    {{
+        Links::Queue::Initializer::compiled(original, old_with(run), arg, within)
+    }}
+
+    theorem after_with(run: Program::Rule(Object::{s.original}::lines)):
+        Links::Queue::Returns({t}, New::Expanded::file, selected)
+    {{
+        Links::Queue::Initializer::compiled(edited, new_with(run), arg, within)
+    }}
+
     theorem before: Links::Queue::Returns({t}, Old::Expanded::file, selected) {{
-        Links::Queue::Initializer::compiled(original, old_file, arg, within)
+        before_with(Program::rule(Object::{s.original}::lines))
     }}
 
     theorem after: Links::Queue::Returns({t}, New::Expanded::file, selected) {{
-        Links::Queue::Initializer::compiled(edited, new_file, arg, within)
+        after_with(Program::rule(Object::{s.original}::lines))
     }}
 }}"""
 
@@ -81,6 +93,8 @@ def proof(models, samples):
     for s in samples:
         parts.append(instance(s))
         roots.append(scope(s) + "::within")
+        if s.readers and s.directory:
+            roots.extend(scope(s) + "::" + key for key in ("before_with", "after_with"))
     return "\n\n".join(parts) + "\n", roots
 
 

@@ -2,6 +2,7 @@
 // first instruction uses RIP-relative addressing, symbolic execution
 // otherwise mentions the callee's actual exit register until the
 // first step. Require an equality from the call or branch proof.
+export import examples::c::object::follow;
 import std::data::list::list;
 import x86::Thread::Asks;
 import x86::Thread::Calls;
@@ -19,10 +20,9 @@ theorem c_resume_by(
     stops: List<ℕ>, Q: Views, k: ℕ, v: View,
     here: v.rip = base + bv(k, 64),
     h: Program::LeadsBy(how, own, base, lines, stops, Q, k, v.at(base + bv(k, 64))),
+    run: Program::Rule(lines) := Program::rule(lines),
 ): Eventually(own, Q, v) {
-    have eq: v.at(base + bv(k, 64)) = v := { rw(-here); Refl() };
-    rw(eq) in h;
-    Program::follow(how, own := own, base := base, lines := lines, p, stops, Q, k, v, here, h)
+    Program::Rule::resume(lines := lines, run, how, own := own, base := base, p, stops, Q, k, v, here, h)
 }
 
 theorem c_resume(

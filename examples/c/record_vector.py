@@ -38,6 +38,6 @@ def checked(s):
         λ o pc v w a s us => issue(o.using({orig}::features), v, a).resume(s, Refl())
     }}
 
-    theorem path: Execution({s.abi}, {orig}::features, {orig}::lines, body) {{
-        Cut::execute(first, last)
+    theorem path(run: Program::Rule({orig}::lines)): Execution({s.abi}, {orig}::features, {orig}::lines, body) {{
+        Cut::execute(first, last, run)
     }}"""

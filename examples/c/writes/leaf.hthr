@@ -2,6 +2,8 @@
 // and arithmetic updates. The decoder and the object tables are
 // checked independently of this symbolic execution.
 export import self::access;
+export import examples::c::object::follow;
+import x86::Thread::Asks;
 export import examples::c::object::routine;
 export import examples::c::object::lift;
 import examples::c::object::limited;
@@ -49,8 +51,9 @@ namespace C::Object::Effect {
     theorem PathWith::execute(
         { t: Target }, { fs: List<Feature> }, { lines: Code }, { body: Body },
         h: PathWith(t, fs, lines, body),
+        run: Program::Rule(lines) := Program::rule(lines),
     ): Execution(t, fs, lines, body) {
-        λ own v placed a => Program::run(own := own.using(fs), base := v.rip, lines := lines,
+        λ own v placed a => run(Path::Targets::evaluate, own.using(fs), v.rip,
             placed, [], Returned(t, v, body(v)), 0, v, Linear::plus_zero(v.rip).symm, h(own, v.rip, v, a))
     }
 
