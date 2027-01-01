@@ -1,0 +1,94 @@
+// The execution is possible, and each of the two returning
+// execution relations has precisely this trace and final state.
+export import self::choice;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback {
+    theorem Versions::change(
+        { x: Owner::Slices }, { site: Owner::Site }, { l: Owner::Layout }, { f: Section }, { lib: Library },
+        { p: Profile }, { b: Start }, { env: Services }, { s, out: State }, { trace: List<Event> },
+        { condition, claim: Sort },
+        got: Versions(x, site, l, f, lib, p, b, env, s, out, trace, condition),
+        iff: condition ↔ claim,
+    ): Versions(x, site, l, f, lib, p, b, env, s, out, trace, claim) {
+        ⟨⟨λ run => iff.mp(got.left.mp(run)), λ h => got.left.mpr(iff.mpr(h))⟩,
+            ⟨λ run => iff.mp(got.right.mp(run)), λ h => got.right.mpr(iff.mpr(h))⟩⟩
+    }
+
+    theorem Wake::predict(
+        { g: Worker::Heap::Config }, { t: Submit::Task }, { syms: Submit::Symbols }, { x: Worker::Input },
+        { y: Submit::Input }, { api: Routines }, { r: Relay(g, t, syms, x, y, api) }, { bodies: Owner::Slices },
+        { site: Owner::Site }, { l: Owner::Layout }, { f: Section }, { lib: Library }, { p: Profile },
+        w: Wake(g, t, syms, x, y, api, r, bodies, site, l, f, lib, p),
+        pure: w.Pure(),
+        kept: r.pickup().local(w.study.verified).LeavesLocal(w.study.verified),
+        { result: State }, out: State, trace: List<Event>,
+        effect: r.action().reply(w.charged(), delivered(t), out) ↔ out = result,
+    ): w.Both(out, trace, (trace = [r.event()] ∧ out = result)) {
+        have observed := w.study.single(w.agree, r.visit.handler.completion, w.installed, r.pickup(),
+            w.scheduler, w.held, w.live, pure, kept, out, trace);
+        observed.change(⟨λ h => ⟨h.left, effect.mp(h.right)⟩, λ h => ⟨h.left, effect.mpr(h.right)⟩⟩)
+    }
+
+    namespace Demo {
+        fn events(win, call: Bool) → List<Event> {
+            [Event::mk(syms.done, task(call).job(win), 0)]
+        }
+
+        namespace Checked({ win: Bool }, c: Checked(win), call: Bool) {
+            theorem leaves:
+                c.b.relay(call).pickup().local(c.wake(call).study.verified).LeavesLocal(c.wake(call).study.verified)
+            {
+                match call {
+                    false =>
+                        c.b.relay(false).pickup().local(c.wake(false).study.verified).absent(c.wake(false).study.verified, Refl()),
+                    true => c.preserves,
+                }
+            }
+
+            theorem reply(out: State):
+                c.b.relay(call).action().reply(c.charged(call), delivered(task(call)), out) ↔ out = c.output(call)
+            {
+                match call {
+                    false => ⟨λ h => h, λ h => h⟩,
+                    true => c.effect(out),
+                }
+            }
+
+            theorem both(out: State, trace: List<Event>):
+                c.wake(call).Both(out, trace, (trace = events(win, call) ∧ out = c.output(call)))
+            {
+                c.wake(call).predict(c.pure(call), c.leaves(call), out, trace, c.reply(call, out))
+            }
+
+            fn executes(body: Text) → Sort {
+                let b := c.b;
+                c.f.execute(c.lib, c.bodies.input(body), c.site, path(win), c.p,
+                    b.relay(call).start(runtime(win), path(win), b.result(call).heap),
+                    b.relay(call).services(scheduler(win, c.site)), b.result(call), c.output(call), events(win, call))
+            }
+        }
+
+        struct Receipt(win: Bool, c: Checked(win), call: Bool) {
+            submission: Submission::Run(c.b.entry, c.b.thread.shared, globals, syms, space, base(win),
+                task(call).args(), c.b.log(call), Submit::returned(c.b.posted(call).heap), 3),
+            worker: c.b.relay(call).Released(),
+            user: c.b.relay(call).Worked(),
+            original: c.executes(call, c.bodies.original),
+            replacement: c.executes(call, c.bodies.replacement),
+            unique: (out: State) → (trace: List<Event>) →
+                c.wake(call).Both(out, trace, (trace = events(win, call) ∧ out = c.output(call))),
+            active: Store::Pointers::Scalar(c.output(call).heap, task(call).cell(win), 4, 0),
+            data: Store::Pointers::Holds(c.output(call).heap, request, if call { None } else { Some(token) }),
+        }
+
+        theorem Checked::run({ win: Bool }, c: Checked(win), call: Bool): Receipt(win, c, call) {
+            have yes := c.both(call, c.output(call), events(win, call));
+            Receipt::mk(c.b.entry_run(call), c.b.relay(call).released, c.b.invoked(call),
+                yes.left.mpr(⟨Refl(), Refl()⟩), yes.right.mpr(⟨Refl(), Refl()⟩),
+                c.both(call), c.count_zero(call), c.final_data(call))
+        }
+    }
+}

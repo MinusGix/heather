@@ -1,0 +1,59 @@
+// Close both lock calls for this execution. Accept only the
+// measured mutex and the live heap at acquisition. Unlock returns
+// the heap it receives after the queue move.
+export import self::registration;
+import std::data::bitvec::ring;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback::Demo {
+    fn mutex(win: Bool) → Store::Address { Store::offset(loop_object, Worker::mutex_offset(win)) }
+
+    fn scheduler(win: Bool, site: Owner::Site) → Scheduler {
+        Scheduler::mk(
+            λ v name arg s => name = site.lock
+                ∧ arg = mutex(win)
+                ∧ v.handle = handle_at(win)
+                ∧ v.local = local
+                ∧ s = State::mk(world(win), v.heap),
+            λ arg s u => arg = mutex(win) ∧ u = s,
+        )
+    }
+
+    struct Checked(win: Bool) {
+        b: Sources(win),
+        bodies: Owner::Slices,
+        site: Owner::Site,
+        old: List<ℕ>,
+        f: Section,
+        lib: Library,
+        p: Profile,
+        values: List<ℕ>,
+        study: Study(bodies, site, old, path(win), f, lib, b.api, p, values),
+        queue: p.head = Worker::queue_offset(win),
+    }
+
+    namespace Checked({ win: Bool }, c: Checked(win), call: Bool) {
+        fn wake → Wake(config(win), task(call), syms, c.b.thread, c.b.entry, c.b.api, c.b.relay(call),
+            c.bodies, c.site, path(win), c.f, c.lib, c.p)
+        {
+            Wake::mk(c.old, c.values, c.study, Agreement::mk(c.queue, Refl()), runtime(win), c.b.result(call).heap,
+                c.b.reg(call, c.site, c.study.owner.checked), scheduler(win, c.site),
+                ⟨Refl(), Refl(), Refl(), Refl(), Refl()⟩, Refl())
+        }
+
+        theorem pure: c.wake(call).Pure() {
+            λ u => ⟨λ h => h.right, λ eq => ⟨Refl(), eq⟩⟩
+        }
+
+        fn charged → State { c.b.relay(call).pickup().charged(c.wake(call).study.verified) }
+
+        theorem zero: Store::Pointers::Scalar(c.charged(call).heap, task(call).cell(win), 4, 0) {
+            have wrote: Store::Pointers::Scalar(c.charged(call).heap, task(call).cell(win), 4, (1: u32) - 1) :=
+                c.b.relay(call).pickup().count(c.wake(call).study.verified);
+            rw(BitVec::sub_eq_add_neg, BitVec::add_neg) in wrote;
+            wrote
+        }
+    }
+}

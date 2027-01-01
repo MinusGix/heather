@@ -459,7 +459,7 @@ step limit on each of those declarations. The revised proofs
 fit a 5 million per-declaration limit. Running the
 [replay commands](#run-ordinary-jobs-from-startup-to-shutdown)
 with `src=examples/c/threadpool/ordinary.hthr` and this selection
-took 1.60 s reference and 211 ms arena (2,361 entries).
+took 1.80 s reference and 123 ms arena (2,363 entries).
 
 ```sh
 d=C::Source::Links::Queue::Callback::Demo
@@ -467,6 +467,45 @@ target/release/examples/proof_slice "$src" target/history.k1 target/history-proo
   "$d"::Sources::entry_run "$d"::Sources::scheduled "$d"::Sources::invoked \
   "$d"::Sources::one "$d"::Sources::registered_slots "$d"::slots "$d"::empty \
   "$d"::active "$d"::lock "$d"::opened "$d"::data
+```
+
+### Run the submission and callback together
+
+[`Demo::Checked::run`](receipt.hthr) gives a single receipt for
+this schedule. It contains the returning submission, both worker
+calls, release of the mutex, executions of **both** event-loop
+bodies and a characterization of all their returning outcomes.
+The worker's final heap is the loop's initial heap. The proof
+[tracks the original registration](registration.hthr) through
+the writes on both threads.
+
+| Application callback | Internal event | Final active count | Final `req->data` |
+| --- | --- | ---: | --- |
+| Absent | `uv__queue_done(job, 0)` once | 0 | Initial token |
+| Present | `uv__queue_done(job, 0)` once | 0 | Null |
+
+The internal completion still runs when there's no application
+callback. For the present case, [the application rule](user.hthr)
+uses `c_init` on the C statement `req->data = 0;`. It binds the
+request argument, treats `data` as a pointer at offset zero and
+checks the writable region. The [final reads](choice.hthr) refer
+to the actual pointer fragments and four counter bytes. The proof
+also shows the write preserves the loop's final empty test.
+
+This covers one scheduling choice, the [specified lock replies](session.hthr)
+and an application statement. The event-loop source relation stops
+before the metrics suffix. To supply the C definitions the caller
+must prove `Sources` and `Study` with the same routines, layouts
+and callback inputs.
+
+Use the [replay commands](#run-ordinary-jobs-from-startup-to-shutdown)
+with `src=examples/c/threadpool/receipt.hthr`, this selection
+and `--fuel 200000000` for both replays. One run took 10.78 s
+reference and 186 ms arena (2,998 entries).
+
+```sh
+target/release/examples/proof_slice "$src" target/history.k1 target/history-proof \
+  C::Source::Links::Queue::Callback::Demo::Checked::run
 ```
 
 ## Check the source

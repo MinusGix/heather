@@ -135,14 +135,14 @@ in the same unit. Each row below covers **both** images.
 
 | OS | Host | Pool | Full arena entries | Extracted entries | Arena ms | Reference s |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| Linux | GCC | GCC | 35,940 | 12,948 | 318 | 4.90 |
-| Linux | GCC | Clang | 35,884 | 12,947 | 297 | 5.61 |
-| Linux | Clang | GCC | 35,940 | 12,948 | 306 | 4.56 |
-| Linux | Clang | Clang | 35,884 | 12,947 | 337 | 5.85 |
-| Windows | GCC | GCC | 35,962 | 12,950 | 327 | 4.60 |
-| Windows | GCC | Clang | 35,892 | 12,947 | 355 | 5.56 |
-| Windows | Clang | GCC | 35,962 | 12,950 | 291 | 5.67 |
-| Windows | Clang | Clang | 35,892 | 12,947 | 399 | 4.97 |
+| Linux | GCC | GCC | 35,946 | 12,951 | 384 | 4.29 |
+| Linux | GCC | Clang | 35,890 | 12,950 | 327 | 4.38 |
+| Linux | Clang | GCC | 35,946 | 12,951 | 316 | 4.65 |
+| Linux | Clang | Clang | 35,890 | 12,950 | 619 | 4.87 |
+| Windows | GCC | GCC | 35,968 | 12,953 | 432 | 6.58 |
+| Windows | GCC | Clang | 35,898 | 12,950 | 425 | 5.64 |
+| Windows | Clang | GCC | 35,968 | 12,953 | 1,098 | 5.13 |
+| Windows | Clang | Clang | 35,898 | 12,950 | 348 | 5.57 |
 
 Times cover just replay of the extraction. It contains both
 local work handler instruction paths plus the general selection,

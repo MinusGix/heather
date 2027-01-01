@@ -1,0 +1,19 @@
+// Holding the loop mutex protects a move. With an unchanged
+// release, derive a byte frame all the way to the application.
+export import self::answer;
+import std::core::option;
+
+namespace C::Source::Links::Queue::Callback {
+    theorem Pickup::other(
+        { a: Handler }, { k: Context }, { t: Submit::Task }, { n: u32 }, { s: State }, { loc: Place },
+        q: Pickup(a, k, t, n, s, loc), { api: Routines }, v: Verified(api), { p: Store::Address }, { size: ℕ },
+        keep: Protected(s.world, p, size),
+        apart: Store::Separate(p, size, t.cell(a.win), 4),
+    ): Store::Pointers::Preserves(s.heap, q.charged(v).heap, p, size) {
+        let moved := q.step(v);
+        let taken := q.local(v).take(v);
+        λ i hi => Store::Pointers::keeps(taken.out, t.cell(a.win), 4, n - 1, _, apart(i, hi)).trans(
+            keep.bytes(taken.effect, i, hi).trans(keep.bytes(moved.effect, i, hi))
+        )
+    }
+}

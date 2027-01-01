@@ -1,0 +1,41 @@
+// See the original token even after the decrement. This is
+// independent of which application callback is installed.
+export import self::session;
+export import self::unchanged;
+import examples::c::tactic::carry;
+import std::core::bool;
+import std::core::option;
+
+namespace C::Source::Links::Queue::Callback::Demo {
+    theorem outside(win: Bool): Protected(world(win), request, 8) {
+        match win {
+            false => before(false, _, _, le_of_leb(Refl())),
+            true => before(true, _, _, le_of_leb(Refl())),
+        }
+    }
+
+    theorem Sources::data_slot({ win: Bool }, b: Sources(win), call: Bool):
+        Store::Pointers::Holds(b.result(call).heap, request, Some(token))
+    {
+        have keep := outside(win);
+        have during := b.untouched(call, keep);
+        have other: Store::Separate(request, 8, Store::offset(task(call).job(win), 0), 8) :=
+            match win {
+                false => by c_disjoint,
+                true => by c_disjoint,
+            };
+        have last := b.carry(call, keep, other);
+        by c_carry(Store::Pointers::Preserves::chain(during, last), data(win, call))
+    }
+
+    namespace Checked({ win: Bool }, c: Checked(win), call: Bool) {
+        theorem held: Store::Pointers::Preserves(c.b.result(call).heap, c.charged(call).heap, request, 8) {
+            have apart: Store::Separate(request, 8, task(call).cell(win), 4) := by c_disjoint;
+            c.b.relay(call).pickup().other(c.wake(call).study.verified, outside(win), apart)
+        }
+
+        theorem token_kept: Store::Pointers::Holds(c.charged(call).heap, request, Some(token)) {
+            by c_carry(c.held(call), c.b.data_slot(call))
+        }
+    }
+}

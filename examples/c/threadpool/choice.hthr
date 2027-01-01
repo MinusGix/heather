@@ -1,0 +1,47 @@
+// The application's only assignment clears the data slot. Either
+// way the active count returns to zero.
+export import self::retained;
+import examples::c::tactic::compound;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback::Demo::Checked({ win: Bool }, c: Checked(win)) {
+    theorem effect(out: State):
+        app(win, c.charged(true), Notify::Call::mk(finish, request, 0), out) ↔ out = cleared(c.charged(true))
+    {
+        exact(win, c.charged(true), room(win), 0, out)
+    }
+
+    theorem preserves:
+        c.b.relay(true).pickup().local(c.wake(true).study.verified).LeavesLocal(c.wake(true).study.verified)
+    {
+        let v := c.wake(true).study.verified;
+        let local_job := c.b.relay(true).pickup().local(v);
+        local_job.preserved(v, λ out h => {
+            have eq := c.effect(out).mp(h);
+            rw(eq);
+            ⟨has_local(win).read, layout(win).next, by c_preserve⟩
+        })
+    }
+
+    fn output(call: Bool) → State {
+        if call { cleared(c.charged(true)) } else { c.charged(false) }
+    }
+
+    theorem count_zero(call: Bool): Store::Pointers::Scalar(c.output(call).heap, task(call).cell(win), 4, 0) {
+        match call {
+            false => c.zero(false),
+            true => by c_reload(c.zero(true)),
+        }
+    }
+
+    theorem final_data(call: Bool):
+        Store::Pointers::Holds(c.output(call).heap, request, if call { None } else { Some(token) })
+    {
+        match call {
+            false => c.token_kept(false),
+            true => Store::Pointers::placed(c.charged(true).heap, request, None),
+        }
+    }
+}

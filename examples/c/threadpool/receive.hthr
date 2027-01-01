@@ -1,0 +1,63 @@
+// Instantiate the ready state directly from the worker's last
+// stores. There is no intervening registration in this execution.
+export import self::user;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback::Demo {
+    fn marker → Store::Address { (26, 0) }
+
+    fn policy(win: Bool) → Policy {
+        Policy::mk(marker, λ p => p = syms.work ∨ p = marker, λ p => p = syms.done,
+            λ s p => s = space ∧ p = task(false).job(win),
+            λ s q h f => s = space ∧ q = request ∧ h = loop_object ∧ (f = None ∨ f = Some(finish)),
+            app(win))
+    }
+
+    theorem after_type(call: Bool): task(call).after = None ∨ task(call).after = Some(finish) {
+        match call {
+            false => Inl(Refl()),
+            true => Inr(Refl()),
+        }
+    }
+
+    theorem allowed(win, call: Bool):
+        Store::Subobject::Source(config(win).chars(space, task(call).job(win)), task(call).job(win),
+            Notify::fields(win).embedded, task(call).request)
+    {
+        match win {
+            false => Worker::Heap::job_range(task(call), false, Refl()),
+            true => Worker::Heap::job_range(task(call), true, Refl()),
+        }
+    }
+
+    namespace Sources({ win: Bool }, b: Sources(win), call: Bool) {
+        theorem eligibility: Submit::Eligible(policy(win).action(config(win), b.entry, syms),
+            b.released(call), task(call), 1)
+        {
+            Submit::Eligible::mk(⟨Refl(), Refl(), Refl(), after_type(call)⟩, allowed(win, call),
+                b.home(call).record, whole(win), b.one(call), by c_disjoint)
+        }
+
+        theorem consumer: Consumer(policy(win).action(config(win), b.entry, syms), policy(win).context(config(win)),
+            task(call), b.released(call), 1)
+        {
+            Consumer::mk(b.eligibility(call), ⟨Refl(), Refl()⟩, Inr(Refl()), Refl(), b.access(call).node, private(win, call))
+        }
+
+        fn placed → Waiting(policy(win).action(config(win), b.entry, syms), policy(win).context(config(win)),
+            task(call), b.result(call), 1)
+        {
+            let v := b.visit(call);
+            b.consumer(call).enqueue(v.result(), v.pending, count(win, call), by c_disjoint)
+        }
+
+        fn relay → Relay(config(win), task(call), syms, b.thread, b.entry, b.api) {
+            let v := b.visit(call);
+            let d := v.result();
+            Relay::mk(v, policy(win), d.posted(), d.owner, d.posted().heap, 1, local,
+                immediate(win, task(call), d.posted().heap), b.placed(call).read, count(win, call), stack(win))
+        }
+    }
+}

@@ -34,6 +34,20 @@ namespace C::Source::Links::Queue::Callback::Demo {
         })
     }
 
+    theorem saved_link(win: Bool): Protected(world(win), Store::offset(handle_at(win), 8), 8) {
+        match win {
+            false => after(false, _, _, le_of_leb(Refl())),
+            true => after(true, _, _, le_of_leb(Refl())),
+        }
+    }
+
+    theorem saved_code(win: Bool): Protected(world(win), Store::offset(handle_at(win), path(win).saved), 8) {
+        match win {
+            false => after(false, _, _, le_of_leb(Refl())),
+            true => after(true, _, _, le_of_leb(Refl())),
+        }
+    }
+
     namespace Sources({ win: Bool }, b: Sources(win), call: Bool) {
         theorem untouched({ p: Store::Address }, { n: ℕ }, safe: Protected(world(win), p, n)):
             Store::Pointers::Preserves(input(win, call), b.released(call).heap, p, n)
@@ -63,18 +77,8 @@ namespace C::Source::Links::Queue::Callback::Demo {
 
         theorem registered_slots: SavedSlots(win, b.released(call).heap) {
             have keep := slots(win, call);
-            have owner: Protected(world(win), Store::offset(handle_at(win), 8), 8) :=
-                match win {
-                    false => after(false, _, _, le_of_leb(Refl())),
-                    true => after(true, _, _, le_of_leb(Refl())),
-                };
-            have cb: Protected(world(win), Store::offset(handle_at(win), path(win).saved), 8) :=
-                match win {
-                    false => after(false, _, _, le_of_leb(Refl())),
-                    true => after(true, _, _, le_of_leb(Refl())),
-                };
-            SavedSlots::mk(Store::Pointers::Preserves::chain(keep.owner, b.untouched(call, owner)),
-                Store::Pointers::Preserves::chain(keep.callback, b.untouched(call, cb)))
+            SavedSlots::mk(Store::Pointers::Preserves::chain(keep.owner, b.untouched(call, saved_link(win))),
+                Store::Pointers::Preserves::chain(keep.callback, b.untouched(call, saved_code(win))))
         }
     }
 }

@@ -1,0 +1,60 @@
+// A real modification by the application's after_work_cb. The
+// relevant ABI input is the void* data field at offset zero.
+// The function ignores status. Its caller proves status separately.
+export import self::ordinary;
+import examples::c::tactic::init;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback::Demo {
+    fn clear_data → Text { b"req->data = 0;" }
+
+    fn scope(win: Bool) → Init::Scope<Unit, Unit> {
+        let field := Init::Member::mk([b"data"], 0, Init::Kind::pointer(b"void"));
+        Init::Scope::mk([Init::Root::mk(b"req", Triv, Notify::request_size(win), [field])], [])
+    }
+
+    fn binding(req: Store::Address) → Init::Env<Unit, Unit> {
+        Init::Env::mk(λ _ => req, λ _ => None)
+    }
+
+    fn app(win: Bool, s: State, c: Notify::Call, out: State) → Sort {
+        c.address = finish
+            ∧ out.world = s.world
+            ∧ binding(c.request).eval(s.world.space, s.heap, scope(win), clear_data) = Some(out.heap)
+    }
+
+    fn cleared(s: State) → State {
+        State::mk(s.world, Store::Pointers::assign(s.heap, request, None))
+    }
+
+    theorem parsed(
+        win: Bool, s: State,
+        h: Store::Region(s.world.space, request, Notify::request_size(win), true),
+    ): binding(request).eval(s.world.space, s.heap, scope(win), clear_data) = Some(cleared(s).heap) {
+        have exec: binding(request).eval(s.world.space, s.heap, scope(win), clear_data) =
+            Some(Store::Writes::apply(s.heap, [Store::Writes::ptr(Store::offset(request, 0), None)])) :=
+            match win generalizing (h) {
+                false => by c_init(by c_writes(h), Triv),
+                true => by c_init(by c_writes(h), Triv),
+            };
+        exec
+    }
+
+    theorem exact(
+        win: Bool, s: State,
+        h: Store::Region(s.world.space, request, Notify::request_size(win), true),
+        status: u32, out: State,
+    ): app(win, s, Notify::Call::mk(finish, request, status), out) ↔ out = cleared(s) {
+        have changed := parsed(win, s, h);
+        ⟨
+            λ run => {
+                have bytes := Option::some_inj(run.right.right.symm.trans(changed));
+                have same: State::mk(out.world, out.heap) = cleared(s) := { rw(run.right.left, bytes); Refl() };
+                same
+            },
+            λ eq => { rw(eq); ⟨Refl(), Refl(), changed⟩ },
+        ⟩
+    }
+}

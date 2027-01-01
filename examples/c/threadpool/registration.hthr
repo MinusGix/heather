@@ -1,0 +1,32 @@
+// Registration starts before submission. Transport its two saved
+// fields to the actual heap returned by the worker. No fresh store
+// to either field is assumed at the event-loop entry.
+export import self::receive;
+import examples::c::store::view;
+import std::core::bool;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Source::Links::Queue::Callback::Demo::Sources({ win: Bool }, b: Sources(win), call: Bool) {
+    theorem carry(
+        { p: Store::Address }, { n: ℕ },
+        safe: Protected(world(win), p, n),
+        apart: Store::Separate(p, n, Store::offset(task(call).job(win), 0), 8),
+    ): Store::Pointers::Preserves(b.released(call).heap, b.result(call).heap, p, n) {
+        λ i hi => safe.bytes(b.visit(call).result().step.effect, i, hi).trans(
+            Store::Pointers::frame(b.released(call).heap, Store::offset(task(call).job(win), 0), None, _, apart(i, hi))
+        )
+    }
+
+    theorem reg(site: Owner::Site, checked: Owner::Checked(path(win))):
+        Store::Subobject::Registration(runtime(win), site, path(win), loop_object, handle_at(win), b.result(call).heap)
+    {
+        have saved := b.registered_slots(call);
+        have link := Store::Pointers::Preserves::chain(saved.owner, b.carry(call, saved_link(win), by c_disjoint));
+        have code := Store::Pointers::Preserves::chain(saved.callback, b.carry(call, saved_code(win), by c_disjoint));
+        Store::Subobject::Registration::mk(Refl(), Refl(), whole(win).readable, Refl(),
+            whole(win).part(path(win).path.member, path(win).path.width, checked.fits.child),
+            by ground(Store::Subobject::Runtime::allowed, runtime), Refl(), marked, middle(win),
+            λ _ _ => Refl(), link, code)
+    }
+}
