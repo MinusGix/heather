@@ -11,7 +11,7 @@ namespace C::Source::Flag {
 
     fn positive_int(s: Text) → Option<u32> {
         match integer(s) {
-            Some(Raw::number(32, true, n)) => Some(BitVec::of_nat(n)),
+            Some(Raw::number(bits, true, n)) => if bits == 32 { Some(BitVec::of_nat(n)) } else { None },
             _ => None,
         }
     }

@@ -1,0 +1,18 @@
+// Explicit enum values used in flags and record declarations.
+// Leading zero octal numbers and suffixed forms are outside this reader.
+import self::source;
+import std::core::option;
+
+namespace C::Source::Flag::Literal {
+    theorem decimal: positive_int(b"42") = Some(42) { Refl() }
+
+    theorem hex: positive_int(b"0X2a") = Some(42) { Refl() }
+
+    theorem zero: positive_int(b"0") = Some(0) { Refl() }
+
+    theorem octal: positive_int(b"042") = None { Refl() }
+
+    theorem suffix: positive_int(b"42u") = None { Refl() }
+
+    theorem prefix: positive_int(b"0x") = None { Refl() }
+}
