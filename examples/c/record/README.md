@@ -288,6 +288,42 @@ selected local symbol is checked even when other uses are inlined.
 See [the queue proof](../queue/README.md) for actual inlined code in
 the worker.
 
+### What the caller gets
+
+Open `proof/client.hthr`. For each of the ten objects, `before` and
+`after` prove the same [call specification](../queue/initialized.hthr)
+for the two source files. The 20 applications include a Linux binary
+called with its argument in `rdi` and Windows calls using `rcx`. A
+compiler that eliminates or merges stores must still establish the
+actual updates and their ordering.
+
+| Caller supplies | Proof gives on return |
+|---|---|
+| The ordinary call and processor conditions, the checked interval loaded at the PC, and the required CPU features | Execution reaches the saved return address with the stack advanced by eight, preserved registers and direction flag clear |
+| A live writable queue record, queue layout and matching address in the first argument register | The [loaded C definition](../queue/initialize.hthr) succeeds. The exact output heap satisfies `Ring(w, out, q, [])` |
+| An initial machine memory representing the source heap, with arbitrary old link values | The two 64-bit words at `q` and `q + 8` both equal `q`. The new memory represents the output heap |
+| A writable 16-byte machine region separate from the return slot | Every separate source region and every separate machine range retains its prior contents |
+
+There is no hypothesis that the two links already agree, that a source
+execution succeeds or that the machine will return. The
+[source tactic](../tactic/README.md#prove-a-useful-postcondition-for-both-files)
+checks the proposed effect independently of the comparison between files.
+The [machine tactic](../tactic/README.md#keep-the-return-slot-and-other-memory-intact)
+checks the bounds of every issued write.
+
+The arena kernel replayed all 31,420 entries in `proof/client.k1`.
+Both kernels replayed the 12,076 entries for 65 selected theorems in
+`proof/client/proof.k1`, with zero axioms or unfinished declarations.
+These include the generic theorem joining the source and machine,
+the actual source effects, argument bindings, footprints and local
+paths. The object table and decoder computations and the final
+applications to the ten objects are in the full arena replay.
+
+The 52 negative checks change one claim at a time. Eight change a
+layout observation. Thirty change a code byte or displace an update
+against the path or source. The last fourteen duplicate a field, use
+the wrong argument, or shift the entry into each function by one byte.
+
 ## Scope
 
 * Select LP64 or LLP64 with natural alignment, four-byte enums and

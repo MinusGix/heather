@@ -14,6 +14,7 @@ from queue_evidence import definitions
 from read import invoke, sha256
 import record_build
 import record_edits
+import queue_return
 
 # Retain the inline body without modifying the installed headers.
 CLIENT = b"""#include "uv.h"
@@ -105,7 +106,8 @@ def run(args):
     objects = [out / item["object"] for b in builds.values() for item in b["units"].values()]
     extra = ["clang-msvc"] if "llp64" in models else []
     record_edits.run(SimpleNamespace(before=out / "before.c", after=out / "after.c", out=out / "proof",
-                                    model=args.model, compile=extra, opt="O2", object=objects, controls=args.controls))
+                                    model=args.model, compile=extra, opt="O2", object=objects, controls=args.controls),
+                     application=queue_return)
     results = verify(out, builds)
     require(stamps == {str(p): digest(p) for p in headers}, "libuv changed during compilation")
     save(out / "report.json", dict(headers=stamps, client=sha256(CLIENT), builds=builds,

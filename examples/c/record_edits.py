@@ -64,7 +64,7 @@ def inspect(before, after, selected):
     return results
 
 
-def run(args):
+def run(args, *, application=None):
     out = args.out
     require(Path.cwd() == ROOT and out.resolve().is_relative_to(ROOT) and not out.exists(),
             "run at the checkout root with a fresh output directory")
@@ -85,12 +85,20 @@ def run(args):
         main.write_text(code)
         generated[main] = code
         roots.extend(paths)
+    if application:
+        code, extra = application.proof(models, samples)
+        main = out / "client.hthr"
+        main.write_text(code)
+        generated[main] = code
+        roots.extend(extra)
     wire = main.with_suffix(".k1")
     full = check(main, wire=wire, seconds=900, arena_fuel=3_000_000_000)
     replay = slice_proof(main, wire, roots, allow_partial=False, ref_fuel=250_000_000)
     rejected = controls(out, models) if args.controls else []
     if samples and args.controls:
         rejected.extend(record_object.controls(out, samples))
+    if application and args.controls:
+        rejected.extend(application.controls(out, models, samples))
     record_build.unchanged(samples, objects)
     require(data == {name: p.read_bytes() for name, p in files.items()}
             and all(path.read_text() == text for path, text in generated.items()),

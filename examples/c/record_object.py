@@ -111,7 +111,8 @@ class Sample:
             which = "left" if prog == "old" else "right"
             code = "built" if self.source == prog else f"built.reuse(λ a => same(a).{which})"
             entry = "Refl()" if self.row["extent"] == "NODUPLICATES contribution" else "⟨Refl(), Refl()⟩"
-            return f"""    theorem {prog}_file: Call::Verified({target}, {prog.title()}::Expanded::file,
+            # Clients project the concrete interface and code location.
+            return f"""    fn {prog}_file → Call::Verified({target}, {prog.title()}::Expanded::file,
         {obj}, {symbol(self.row["name"])})
     {{
         Call::Verified::mk(decls, interface, declared, Refl(), {prog}, {code}, {entry})
