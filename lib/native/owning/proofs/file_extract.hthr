@@ -1,0 +1,102 @@
+// A successful extraction at one choice of replies selects the same slot
+// at all choices. Its channel moves from the block to the return values.
+import std::core;
+import std::num::nat;
+import std::word;
+import std::memory::lists;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::list::list;
+import std::data::list::words;
+import std::world::thing;
+import std::world::channel;
+import std::world::text;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::given;
+import native::channels;
+import native::owning::op;
+import native::owning::written;
+import native::owning::memory_says;
+import native::owning::file_code;
+import self::raw_runs;
+import self::in_step;
+import self::file_trace;
+import self::file_values;
+import self::file_frame;
+import self::file_says;
+import self::file_handlers;
+import self::file_decode;
+import self::file_come;
+import self::file_ask;
+import self::file_syscall;
+import self::file_open;
+import self::file_close;
+import self::file_fetch;
+import self::file_slots;
+import self::file_storage;
+import self::file_store;
+
+namespace Native::Owning::InFiles {
+    fn ExtractBack → Sort { Left([[w64_, ch_ty, block_ch_ty]]) }
+
+    fn extracted(d: Disk, s: Streams, xs: Slots, k: u64, x: u64 × File) → ExtractBack {
+        Inl((x.fst, (channel_at(d, s, x.snd), (contents(d, s, xs.replace(k.to_nat(), None)), ()))))
+    }
+
+    theorem extract_as(d: Disk, s: Streams, xs: Slots, k: u64):
+        ChannelCall::take_ch_slot_does((contents(d, s, xs), (k, ()))) =
+        xs.slot(k.to_nat()).map(λ x => extracted(d, s, xs, k, x))
+    {
+        rw(ChannelCall::take_ch_slot_does, contents, at_slot(λ x => fill(d, s, x), Refl(), xs, k.to_nat()));
+        match xs.slot(k.to_nat()) {
+            None => Refl(),
+            Some(x) => {
+                rw(extracted, contents, map_set(λ x => fill(d, s, x), None, xs, k.to_nat()).symm);
+                Refl()
+            },
+        }
+    }
+
+    theorem extract_right(q: Program): Implements(q, ChannelCall::take_ch_slot, take_code) {
+        λ d now t kept l xs layout _ v r held runs => {
+            let b := pull(block_arg, held, v = v, us = [w64_]);
+            let index := pull(word_arg, b.more, us = []);
+            let z := b.key;
+            let k := index.key;
+            let after := z.replace(k.to_nat(), None);
+            let args := [Atom::block(z), word(k)];
+            have shape: xs = args := cons_shape(b.shape, cons_shape(index.shape, no_more(index.more)));
+            have ran: (s: Streams) → z.slot(k.to_nat()).map(λ x => extracted(d, s, z, k, x)) = Some(r(s)) := λ s => {
+                have eq: v(s) = (contents(d, s, z), (k, ())) :=
+                    both_same(b.first(s), both_same(index.first(s), Refl()));
+                extract_as(d, s, z, k).symm.trans(Eq::trans(cong_fn(ChannelCall::take_ch_slot_does, eq.symm), runs(s)))
+            };
+            let got := Option::map_split(z.slot(k.to_nat()), _, _, ran(quiet));
+            let x := got.witness;
+            let ys := [word(x.fst), Atom::channel(x.snd), Atom::block(after)];
+            have le: (i: ℕ) → count(ys, i) <= count(args, i) := λ i => {
+                have bound := slots_out(i, x, z, k.to_nat(), got.proof.left);
+                have small: 0 + (for_file(x.snd, i) + (for_block(after, i) + 0)) <= for_block(z, i) + (0 + 0) :=
+                    by omega;
+                small
+            };
+            emitted_as(shape, Emitted::mk(d, λ s => s, ys,
+                extract_raw(l, z, k, x, got.proof.left, layout_as(layout, shape)),
+                Change::mk(Travel::stay(d), le, λ _ _ _ => Refl()),
+                λ s => {
+                    have back: r(s) = extracted(d, s, z, k, x) := {
+                        have eq := ran(s);
+                        rw(got.proof.left) in eq;
+                        Option::some_inj(eq).symm
+                    };
+                    rw(back);
+                    Matches::mk(Refl(), (Refl(), (Refl(), (Refl(), Refl()))))
+                }))
+        }
+    }
+}

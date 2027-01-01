@@ -1,0 +1,180 @@
+// Recover one argument at a time from the invariant of a primitive
+// call. The types determine the shapes. No type casts survive in the
+// statements used to prove the individual handlers.
+import std::core;
+import std::num::nat;
+import std::word;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::list::list;
+import std::data::list::words;
+import std::world::thing;
+import std::world::channel;
+import std::world::text;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::given;
+import native::channels;
+import native::owning::op;
+import native::owning::written;
+import native::owning::memory_says;
+import native::owning::file_code;
+import self::raw_runs;
+import self::in_step;
+import self::file_trace;
+import self::file_values;
+import self::file_frame;
+import self::file_says;
+import self::file_handlers;
+
+namespace Native::Owning::InFiles {
+    // Proofs of a negative Boolean test agree.
+    fn again_false(b: Bool, p: false = b) → false = b {
+        match b generalizing (p) {
+            true => p,
+            false => Refl(),
+        }
+    }
+
+    theorem false_unique(p: false = false): p = Refl(false) {
+        J(λ b p => p = again_false(b, p), Refl(), p)
+    }
+
+    theorem no_unique(b: Bool): (p, q: b = false) → p = q {
+        match b {
+            true => λ p _ => impossible_tf(p),
+            false => λ p q => false_unique(p).trans(false_unique(q).symm),
+        }
+    }
+
+    struct Representation {
+        u: Ty,
+        A: Sort,
+        tag: A → Atom,
+        means: Disk → Streams → A → Val(u) → Sort,
+        decode: (a: Atom) → kind(a) = u → ∃ k: A, a = tag(k),
+        see: (d: Disk) → (s: Streams) → (k: A) → (v: Val(u)) →
+            Holds(d, s, tag(k), Value::mk(u, v)) → means(d, s, k, v),
+    }
+
+    theorem decode_plain(v: Value, h: is_file_ty(v.ty) = false, u: Ty, eq: v.ty = u):
+        (plain: is_file_ty(u) = false) → ∃ w: Val(u), Atom::plain(v, h) = Atom::plain(Value::mk(u, w), plain)
+    {
+        J(λ (t: Ty, _: v.ty = t) => (p: is_file_ty(t) = false) → ∃ w: Val(t), Atom::plain(v, h) = Atom::plain(Value::mk(t, w), p),
+            λ p => ⟨v.val, cong_fn(λ (q: is_file_ty(v.ty) = false) => Atom::plain(v, q), no_unique(_, h, p))⟩, eq)
+    }
+
+    fn ordinary(u: Ty, plain: is_file_ty(u) = false) → Representation {
+        Representation::mk(
+            u,
+            Val(u),
+            λ v => Atom::plain(Value::mk(u, v), plain),
+            λ _ _ w v => v = w,
+            λ a => match a {
+                plain(v, h) => λ eq => decode_plain(v, h, u, eq, plain),
+                pool(_, _) => λ eq => impossible_tf(Eq::trans(cong_fn(is_file_ty, eq), plain)),
+                channel(_) => λ eq => impossible_tf(Eq::trans(cong_fn(is_file_ty, eq), plain)),
+                block(_) => λ eq => impossible_tf(Eq::trans(cong_fn(is_file_ty, eq), plain)),
+            },
+            λ _ _ w v h => Value::inj(u, v, w, h),
+        )
+    }
+
+    fn word_arg → Representation { ordinary(w64_, Refl()) }
+
+    fn page_arg → Representation { ordinary(buf8_, Refl()) }
+
+    fn word(w: u64) → Atom { word_arg.tag(w) }
+
+    fn page(p: Text) → Atom { page_arg.tag(p) }
+
+    fn pool_arg → Representation {
+        Representation::mk(
+            pool_ty,
+            ℕ × History,
+            λ g => Atom::pool(g.fst, g.snd),
+            λ d s g p => PoolAt(d, s, g.fst, g.snd, p),
+            λ a => match a {
+                plain(v, h) => λ eq => impossible_tf(Eq::trans(cong_fn(is_file_ty, eq.symm), h)),
+                pool(n, asked) => λ _ => ⟨(n, asked), Refl()⟩,
+                channel(_) => λ eq => impossible_ft(cong_fn(is_pool, eq)),
+                block(_) => λ eq => impossible_ft(cong_fn(is_pool, eq)),
+            },
+            λ d s g p h => {
+                have eq := Value::inj(pool_ty, p, h.witness, h.proof.fst);
+                rw(eq);
+                h.proof.snd
+            },
+        )
+    }
+
+    fn channel_arg → Representation {
+        Representation::mk(
+            ch_ty,
+            File,
+            Atom::channel,
+            λ d s c v => v = channel_at(d, s, c),
+            λ a => match a {
+                plain(v, h) => λ eq => impossible_tf(Eq::trans(cong_fn(is_file_ty, eq.symm), h)),
+                pool(_, _) => λ eq => impossible_ft(cong_fn(is_ch, eq)),
+                channel(c) => λ _ => ⟨c, Refl()⟩,
+                block(_) => λ eq => impossible_ft(cong_fn(is_ch, eq)),
+            },
+            λ d s c v h => Value::inj(ch_ty, v, channel_at(d, s, c), h),
+        )
+    }
+
+    fn block_arg → Representation {
+        Representation::mk(
+            block_ch_ty,
+            Slots,
+            Atom::block,
+            λ d s xs v => v = contents(d, s, xs),
+            λ a => match a {
+                plain(v, h) => λ eq => impossible_tf(Eq::trans(cong_fn(is_file_ty, eq.symm), h)),
+                pool(_, _) => λ eq => impossible_ft(cong_fn(is_ch_block, eq)),
+                channel(_) => λ eq => impossible_ft(cong_fn(is_ch_block, eq)),
+                block(xs) => λ _ => ⟨xs, Refl()⟩,
+            },
+            λ d s xs v h => Value::inj(block_ch_ty, v, contents(d, s, xs), h),
+        )
+    }
+
+    fn Have(d: Disk, xs: List<Atom>, us: List<Ty>, v: Streams → Vals(us)) → Sort {
+        (s: Streams) → Hold(d, s, xs)(InHeap::listed(us)(v(s)))
+    }
+
+    struct Head(R: Representation, d: Disk, xs: List<Atom>, us: List<Ty>, v: Streams → Vals([R.u, ..us])) {
+        key: R.A,
+        rest: List<Atom>,
+        shape: xs = [R.tag(key), ..rest],
+        first: (s: Streams) → R.means(d, s, key, v(s).fst),
+        more: Have(d, rest, us, λ s => v(s).snd),
+    }
+
+    theorem pull(
+        R: Representation, { d: Disk }, { xs: List<Atom> }, { us: List<Ty> }, { v: Streams → Vals([R.u, ..us]) },
+    ): Have(d, xs, [R.u, ..us], v) → Head(R, d, xs, us, v) {
+        match xs {
+            [] => λ h => false_elim(cons_ne_nil(h(quiet))),
+            [a, ..xs] => λ h => {
+                let eq := holds_kind(d, quiet, a, Value::mk(R.u, v(quiet).fst), h(quiet).fst);
+                let g := R.decode(a, eq.symm);
+                Head::mk(g.witness, xs, cong_fn(λ (a: Atom) => [a, ..xs], g.proof),
+                    λ s => R.see(d, s, g.witness, v(s).fst, carry(λ b => Holds(d, s, b, Value::mk(R.u, v(s).fst)), _, _, g.proof, h(s).fst)),
+                    λ s => h(s).snd)
+            },
+        }
+    }
+
+    theorem no_more({ d: Disk }, { xs: List<Atom> }, { v: Streams → Vals([]) }): Have(d, xs, [], v) → xs = [] {
+        match xs {
+            [] => λ _ => Refl(),
+            [_, .._] => λ h => false_elim(h(quiet)),
+        }
+    }
+}

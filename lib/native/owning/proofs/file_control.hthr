@@ -1,0 +1,93 @@
+// The simulation for the complete Code language, parametrized by the
+// proofs for called routines. The depth bound only occurs in Planned.
+import std::core;
+import std::num::nat;
+import std::word;
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::read;
+import native::channels;
+import native::owning::op;
+import native::owning::written;
+import native::owning::memory;
+import native::owning::memory_says;
+import native::owning::file_code;
+import self::raw_runs;
+import self::in_step;
+import self::file_trace;
+import self::file_values;
+import self::file_frame;
+import self::file_spend;
+import self::file_places;
+import self::file_come;
+import self::file_args;
+import self::file_flow;
+import self::file_join;
+import self::control_right;
+import self::scopes_drawn;
+import self::control_says;
+import native::owning::outline;
+import self::file_says;
+import self::file_basic;
+import self::file_block;
+import self::file_round;
+import self::file_loop;
+import self::one_way_back;
+import self::calls_in_code;
+import native::entrance;
+import native::given;
+import self::file_routes;
+import self::file_unplanned;
+import self::file_handlers;
+
+namespace Native::Owning::InFiles {
+    theorem call_right(
+        K: Translation,
+        rules: Rules(K.p, K.q, handlers), planned: Planned(K), plain: Unplanned(K),
+        outs: Ways, ts: Scope, f: Native::Routine, ps: Native::Places(ts, f.params), routes: Routes(outs, f.ways),
+    ): Simulates(K, outs, ts, Code::call(outs, ts, f, ps, routes)) {
+        λ ls now raw is b r h => {
+            let called: Called(K, outs, ts, ls, now, b, r, f, ps, routes) :=
+                Called::mk(λ s => h(s).witness, λ s => h(s).proof.fst, λ s => h(s).proof.snd);
+            rw(lower_code) in is;
+            match ch: is_channel_call(f.name) {
+                true => channel_call(called, rules, raw, is),
+                false => match step: K.plans(f.name) {
+                    true => {
+                        let spend := Option::bind_split(_, _, _, is);
+                        let check := Option::bind_split(_, _, _, spend.proof.right);
+                        let find := Option::map_split(_, _, _, check.proof.right);
+                        rw(find.proof.right.symm);
+                        planned_call(called, planned, step, ch, spend.witness, find.witness, spend.proof.left, check.proof.left, find.proof.left)
+                    },
+                    false => {
+                        let ok := guard_ok(routine_has_file_tys(f) || is_door(f), _, _, is);
+                        let check := Option::bind_split(_, _, _, ok.snd);
+                        let find := Option::bind_split(_, _, _, check.proof.right);
+                        unplanned_call(called, plain, step, ch, ok.fst, check.proof.left, find.witness, find.proof.left, raw, find.proof.right)
+                    },
+                },
+            }
+        }
+    }
+
+    theorem code_right(
+        K: Translation,
+        rules: Rules(K.p, K.q, handlers), planned: Planned(K), plain: Unplanned(K),
+        outs: Ways, ts: Scope, c: Code(outs, ts),
+    ): Simulates(K, outs, ts, c) {
+        match c {
+            jump(outs, ts, us, l, ps) => jump_right(K, outs, ts, us, l, ps),
+            set(outs, ts, o, ps, rest) with (ih) => set_right(K, outs, ts, o, ps, rest, ih),
+            branch(outs, ts, cond, yes, no) with (a, b) => branch_right(K, outs, ts, cond, yes, no, a, b),
+            block(outs, ts, us, first, then_) with (a, b) => block_right(K, outs, ts, us, first, then_, a, b),
+            repeat(outs, ts, us, ps, body) with (ih) => repeat_right(K, outs, ts, us, ps, body, ih),
+            call(outs, ts, f, ps, routes) => call_right(K, rules, planned, plain, outs, ts, f, ps, routes),
+        }
+    }
+}

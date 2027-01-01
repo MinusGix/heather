@@ -1,0 +1,170 @@
+// The disk and its streams answer a permitted request in the same way.
+// When a page or descriptor is invalid both reject it without a syscall.
+import std::core;
+import std::num::nat;
+import std::word;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::list::list;
+import std::data::list::words;
+import std::world::thing;
+import std::world::channel;
+import std::world::text;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::given;
+import native::channels;
+import native::owning::op;
+import native::owning::written;
+import native::owning::memory_says;
+import native::owning::file_code;
+import self::raw_runs;
+import self::in_step;
+import self::file_trace;
+import self::file_values;
+import self::file_frame;
+import self::file_says;
+import self::file_handlers;
+import self::file_decode;
+import self::file_come;
+
+namespace Native::Owning::InFiles {
+    fn answer(d: Disk, r: Linux::Request, ok: Bool) → Linux::Reply × Disk {
+        match ok {
+            true => std::world::thing::Thing::ask(d, r),
+            false => (Linux::Reply::mk(FilePool::wrong, []), d),
+        }
+    }
+
+    fn distribute(d: Disk, i: ℕ, ok: Bool) → Streams → Streams {
+        match ok {
+            true => before_ask(d, i),
+            false => λ s => s,
+        }
+    }
+
+    fn record_ask(h: History, r: Linux::Request, ok: Bool) → History {
+        match ok {
+            true => h ++ [r],
+            false => h,
+        }
+    }
+
+    theorem answer_same(d: Disk, i: ℕ, r: Linux::Request, ok: Bool, h: History, s: Streams):
+        answer(std::world::thing::Thing::mk(replies(d, distribute(d, i, ok)(s))(i), h), r, ok) =
+        (answer(d, r, ok).fst, std::world::thing::Thing::mk(replies(answer(d, r, ok).snd, s)(i), record_ask(h, r, ok)))
+    {
+        match ok {
+            true => asked_stream(d, i, r, h, s),
+            false => Refl(),
+        }
+    }
+
+    theorem response_else(
+        d: Disk, i: ℕ, r: Linux::Request, ok: Bool, j: ℕ,
+        ne: ¬(j = i),
+    ): Still(d, answer(d, r, ok).snd, distribute(d, i, ok), j) {
+        match ok {
+            true => still_others(d, i, r, j, ne),
+            false => λ _ => Refl(),
+        }
+    }
+
+    theorem response_change(
+        d: Disk, i: ℕ, r: Linux::Request, ok: Bool, xs, ys: List<Atom>,
+        owner: 0 < count(xs, i),
+        le: (j: ℕ) → count(ys, j) <= count(xs, j),
+    ): Change(d, answer(d, r, ok).snd, distribute(d, i, ok), xs, ys) {
+        have path: Travel(d, answer(d, r, ok).snd, distribute(d, i, ok)) := match ok {
+            true => Travel::ask(d, i, r),
+            false => Travel::stay(d),
+        };
+        Change::mk(path, le, λ j no => response_else(d, i, r, ok, j, λ eq => {
+            have zero: count(xs, i) = 0 := { rw(eq.symm); no };
+            by omega
+        }))
+    }
+
+    fn control(p: FilePool, r: Linux::Request, ok: Bool, advance_: ℕ) → FilePool {
+        FilePool::mk(answer(p.control, r, ok).snd, advance_, p.files)
+    }
+
+    theorem control_right(
+        d: Disk, n: ℕ, h: History, r: Linux::Request, ok: Bool, s: Streams, p: FilePool,
+        held: PoolAt(d, distribute(d, 0, ok)(s), n, h, p),
+        k: ℕ,
+        high: n <= k,
+    ): PoolAt(answer(d, r, ok).snd, s, k, record_ask(h, r, ok), control(p, r, ok, k)) {
+        PoolAt::mk(
+            { rw(control, held.control, answer_same(d, 0, r, ok, h, s)); Refl() },
+            Refl(),
+            λ j later => {
+                let same_ := response_else(d, 0, r, ok, Succ(j), succ_ne_zero(j), s);
+                Eq::trans(held.fresh(j, by omega),
+                    cong_fn(λ (xs: List<Linux::Reply>) => std::world::thing::Thing::mk(xs, []), same_))
+            },
+        )
+    }
+
+    theorem control_word(
+        d: Disk, n: ℕ, h: History, r: Linux::Request, ok: Bool, s: Streams, p: FilePool,
+        held: PoolAt(d, distribute(d, 0, ok)(s), n, h, p),
+    ): answer(p.control, r, ok).fst.word = answer(d, r, ok).fst.word {
+        rw(held.control, answer_same(d, 0, r, ok, h, s));
+        Refl()
+    }
+
+    theorem issued(
+        d: Disk, n: ℕ, h: History, r: Linux::Request, ok: Bool, s: Streams, p: FilePool,
+        held: PoolAt(d, distribute(d, 0, ok)(s), n, h, p),
+    ): FileChannel::mk(p.next, p.files(p.next)) = channel_at(answer(d, r, ok).snd, s, File::mk(n, [])) {
+        let same_ := response_else(d, 0, r, ok, Succ(n), succ_ne_zero(n), s);
+        rw(held.minted, held.fresh(n, by omega), same_);
+        Refl()
+    }
+
+    fn spoke(c: File, r: Linux::Request, ok: Bool) → File {
+        File::mk(c.slot, record_ask(c.asked, r, ok))
+    }
+
+    theorem file_answer(
+        d: Disk, c: File, r: Linux::Request, ok: Bool, s: Streams, ch: FileChannel,
+        eq: ch = channel_at(d, distribute(d, Succ(c.slot), ok)(s), c),
+    ): (answer(ch.thing, r, ok).fst, FileChannel::mk(ch.slot, answer(ch.thing, r, ok).snd)) =
+        (answer(d, r, ok).fst, channel_at(answer(d, r, ok).snd, s, spoke(c, r, ok)))
+    {
+        rw(eq, channel_at, answer_same(d, Succ(c.slot), r, ok, c.asked, s));
+        Refl()
+    }
+
+    theorem pool_step(n, i: ℕ): for_file(File::mk(n, []), i) + for_pool(Succ(n), i) = for_pool(n, i) {
+        match i {
+            0 => { rw(for_file); if yes: 0 = Succ(n) { by omega } else { Refl() } },
+            j + 1 => {
+                rw(for_file, for_pool);
+                if eq: Succ(j) = Succ(n) {
+                    if higher: Succ(n) <= j {
+                        by omega
+                    } else {
+                        if high: n <= j { by omega } else { by omega }
+                    }
+                } else {
+                    if higher: Succ(n) <= j {
+                        if high: n <= j { by omega } else { by omega }
+                    } else {
+                        if high: n <= j { by omega } else { by omega }
+                    }
+                }
+            },
+        }
+    }
+
+    theorem owns_slot(c: File): 0 < for_file(c, Succ(c.slot)) {
+        rw(for_file);
+        if yes: Succ(c.slot) = Succ(c.slot) { by omega } else { false_elim(yes(Refl())) }
+    }
+}

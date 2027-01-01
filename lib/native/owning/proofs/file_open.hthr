@@ -1,0 +1,191 @@
+// Both kinds of open split the current slot out of the pool. The slot
+// advances even on error, independently of whether Linux was asked.
+import std::core;
+import std::num::nat;
+import std::word;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::list::list;
+import std::data::list::words;
+import std::world::thing;
+import std::world::channel;
+import std::world::text;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::given;
+import native::channels;
+import native::owning::op;
+import native::owning::written;
+import native::owning::memory_says;
+import native::owning::file_code;
+import self::raw_runs;
+import self::in_step;
+import self::file_trace;
+import self::file_values;
+import self::file_frame;
+import self::file_says;
+import self::file_handlers;
+import self::file_decode;
+import self::file_come;
+import self::file_ask;
+import self::file_syscall;
+
+namespace Native::Owning::InFiles {
+    theorem cons_shape({ xs, ys, zs: List<Atom> }, { b: Atom }, one: xs = [b, ..ys], rest: ys = zs): xs = [b, ..zs] {
+        Eq::trans(one, cong_fn(λ (xs: List<Atom>) => [b, ..xs], rest))
+    }
+
+    theorem layout_as(
+        { d: Disk }, { t: Table<Value> }, { now: FileNow }, { kept: List<ℕ> }, { xs, ys: List<Atom> },
+        layout: Layout(d, now, t, kept, xs),
+        eq: xs = ys,
+    ): Layout(d, now, t, kept, ys) {
+        carry(λ zs => Layout(d, now, t, kept, zs), _, _, eq, layout)
+    }
+
+    theorem emitted_as(
+        { q: Program }, { d: Disk }, { t: Table<Value> }, { l: ℕ }, { xs, ys: List<Atom> }, { raw: Raw }, { os: Ways },
+        { r: Streams → Left(os) },
+        eq: xs = ys,
+        ran: Emitted(q, d, t, l, ys, raw, os, r),
+    ): Emitted(q, d, t, l, xs, raw, os, r) {
+        carry(λ zs => Emitted(q, d, t, l, zs, raw, os, r), _, _, eq.symm, ran)
+    }
+
+    fn OpenArgs → Sort { Vals([pool_ty, buf8_]) }
+
+    fn OpenBack → Sort { Left([[w64_, ch_ty, pool_ty]]) }
+
+    fn open_does(write: Bool) → OpenArgs → Option<OpenBack> {
+        match write {
+            false => ChannelCall::open_does,
+            true => ChannelCall::open_write_does,
+        }
+    }
+
+    fn opened(p: FilePool, req: Linux::Request, ok: Bool) → OpenBack {
+        let ch := FileChannel::mk(p.next, p.files(p.next));
+        Inl((answer(p.control, req, ok).fst.word, (ch, (control(p, req, ok, Succ(p.next)), ()))))
+    }
+
+    theorem opening_as(write: Bool, p: FilePool, pg: Text):
+        open_does(write)((p, (pg, ()))) = Some(opened(p, request(write, pg), allowed(pg)))
+    {
+        match write {
+            false => {
+                rw(open_does, ChannelCall::open_does, FilePool::open, allowed);
+                if yes: 4096 <= pg.len() {
+                    rw(leb_true(yes));
+                    Refl()
+                } else {
+                    rw(leb_false(lt_of_not_le(pg.len(), 4096, yes)));
+                    Refl()
+                }
+            },
+            true => {
+                rw(open_does, ChannelCall::open_write_does, FilePool::open_write, allowed);
+                if yes: 4096 <= pg.len() {
+                    rw(leb_true(yes));
+                    Refl()
+                } else {
+                    rw(leb_false(lt_of_not_le(pg.len(), 4096, yes)));
+                    Refl()
+                }
+            },
+        }
+    }
+
+    fn open_result(d: Disk, req: Linux::Request, ok: Bool, n: ℕ, h: History) → List<Atom> {
+        [word(answer(d, req, ok).fst.word), Atom::channel(File::mk(n, [])), Atom::pool(Succ(n), record_ask(h, req, ok))]
+    }
+
+    theorem open_change(d: Disk, req: Linux::Request, ok: Bool, n: ℕ, h: History, pg: Text):
+        Change(d, answer(d, req, ok).snd, distribute(d, 0, ok), [Atom::pool(n, h), page(pg)], open_result(d, req, ok, n, h))
+    {
+        have owner: 0 < count([Atom::pool(n, h), page(pg)], 0) := { have lt: 0 < 1 := by omega; lt };
+        response_change(d, 0, req, ok, _, _, owner, λ i => {
+            have step := pool_step(n, i);
+            have le: 0 + (for_file(File::mk(n, []), i) + (for_pool(Succ(n), i) + 0)) <= for_pool(n, i) + (0 + 0) :=
+                by omega;
+            le
+        })
+    }
+
+    theorem opened_right(
+        d: Disk, req: Linux::Request, ok: Bool, n: ℕ, h: History, s: Streams, p: FilePool,
+        held: PoolAt(d, distribute(d, 0, ok)(s), n, h, p),
+    ): Matches(answer(d, req, ok).snd, s, 0, open_result(d, req, ok, n, h),
+        InHeap::returned([[w64_, ch_ty, pool_ty]])(opened(p, req, ok)))
+    {
+        let w := control_word(d, n, h, req, ok, s, p, held);
+        let ch := issued(d, n, h, req, ok, s, p, held);
+        let after := control(p, req, ok, Succ(p.next));
+        have pool: PoolAt(answer(d, req, ok).snd, s, Succ(n), record_ask(h, req, ok), after) := {
+            rw(held.minted);
+            control_right(d, n, h, req, ok, s, p, held, Succ(n), by omega)
+        };
+        Matches::mk(Refl(), (cong_fn(result, w), (
+            cong_fn(λ (x: FileChannel) => Value::mk(ch_ty, x), ch),
+            (⟨after, (Refl(), pool)⟩, Refl()),
+        )))
+    }
+
+    theorem opening_right(q: Program, free: Free(q), write: Bool):
+        (d: Disk)
+            → (now: FileNow)
+            → (t: Table<Value>)
+            → (kept: List<ℕ>)
+            → (l: ℕ)
+            → (xs: List<Atom>)
+            → Layout(d, now, t, kept, xs)
+            → Apart(xs)
+            → (v: Streams → OpenArgs)
+            → (r: Streams → OpenBack)
+            → Have(d, xs, [pool_ty, buf8_], v)
+            → ((s: Streams) → open_does(write)(v(s)) = Some(r(s)))
+            → Emitted(q, d, t, l, xs, disk_code(opening(write))(now, kept, l), [[w64_, ch_ty, pool_ty]], r)
+    {
+        λ d now t kept l xs layout _ v r held runs => {
+            let p := pull(pool_arg, held, v = v, us = [buf8_]);
+            let pg := pull(page_arg, p.more, us = []);
+            let n := p.key.fst;
+            let h := p.key.snd;
+            let req := request(write, pg.key);
+            let ok := allowed(pg.key);
+            let a := answer(d, req, ok);
+            let pre := distribute(d, 0, ok);
+            have shape: xs = [Atom::pool(n, h), page(pg.key)] :=
+                cons_shape(p.shape, cons_shape(pg.shape, no_more(pg.more)));
+            let call_ := open_call(free, d, write, pg.key);
+            emitted_as(shape, Emitted::mk(a.snd, pre, open_result(d, req, ok, n, h),
+                on_disk(layout_as(layout, shape), l, opening(write), a.snd, a.fst.word, call_),
+                open_change(d, req, ok, n, h, pg.key),
+                λ s => {
+                    let u := pre(s);
+                    let pool := v(u).fst;
+                    have eq: open_does(write)(v(u)) = Some(opened(pool, req, ok)) := {
+                        have same_: v(u) = (pool, (pg.key, ())) := both_same(Refl(), both_same(pg.first(u), Refl()));
+                        rw(same_);
+                        opening_as(write, pool, pg.key)
+                    };
+                    have back := Option::some_inj(runs(u).symm.trans(eq));
+                    rw(back);
+                    opened_right(d, req, ok, n, h, s, pool, p.first(u))
+                }))
+        }
+    }
+
+    theorem open_right(q: Program, free: Free(q)): Implements(q, ChannelCall::open, disk_code(LinuxCall::open)) {
+        opening_right(q, free, false)
+    }
+
+    theorem open_write_right(q: Program, free: Free(q)):
+        Implements(q, ChannelCall::open_write, disk_code(LinuxCall::open_write))
+    {
+        opening_right(q, free, true)
+    }
+}

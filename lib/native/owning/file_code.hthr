@@ -21,6 +21,7 @@ import native::code;
 import native::given;
 import native::outside;
 import native::entrance;
+import native::read;
 import native::channels;
 import self::things;
 import self::op;
@@ -116,7 +117,7 @@ namespace Native::Owning::InFiles {
             branch(_, _, _, _, _) with (yes, no) => yes || no,
             block(_, _, us, _, _) with (first, then) => has_file_tys(us) || first || then,
             repeat(_, _, us, _, _) with (body) => has_file_tys(us) || body,
-            call(_, _, f, _, _) => is_channel_call(f.name) || G(f.name) || routine_has_file_tys(f),
+            call(_, _, f, _, _) => (is_channel_call(f.name) || is_door(f)) || (G(f.name) || routine_has_file_tys(f)),
         }
     }
 
@@ -257,15 +258,109 @@ namespace Native::Owning::InFiles {
         }
     }
 
-    // # Routine equality check for `ChannelCall` dispatch
+    // # Lowering ChannelCall (30..37)
 
-    fn same_routine_bool(a, b: Native::Routine) → Bool {
-        Nat::eq_bool(a.name, b.name)
-                && same_tys(a.params, b.params).is_some()
-            && same_all(same_all(same_ty), a.ways)(b.ways).is_some()
+    // Use the complete signature. A routine with the same number and a
+    // different type must never acquire the meaning of a channel call.
+    fn same_file_routine(f, g: Native::Routine) → Option<(f = g)> {
+        if names: f.name = g.name {
+            same_tys(f.params, g.params).bind(λ ps =>
+                same_all(same_all(same_ty), f.ways)(g.ways).map(λ ws => {
+                    have eq: f = g := {
+                        have at_f: f = Native::Routine::mk(f.name, f.params, f.ways) := Refl();
+                        have at_g: g = Native::Routine::mk(g.name, g.params, g.ways) := Refl();
+                        Eq::trans(at_f, Eq::trans(
+                            cong_fn(λ (n: ℕ) => Native::Routine::mk(n, f.params, f.ways), names),
+                            Eq::trans(cong_fn(λ (us: List<Ty>) => Native::Routine::mk(g.name, us, f.ways), ps),
+                                Eq::trans(cong_fn(λ (os: Ways) => Native::Routine::mk(g.name, g.params, os), ws), at_g.symm)),
+                        ))
+                    };
+                    eq
+                }))
+        } else {
+            None
+        }
     }
 
-    // # Lowering `ChannelCall` (`30..37`)
+    fn Emitter → Sort { FileNow → List<ℕ> → ℕ → Raw }
+
+    struct Handler {
+        spec: ForeignSpec,
+        emit: Emitter,
+    }
+
+    // The syscall returns the result first. At the translated exit the disk
+    // always comes first. fetch also returns the updated page.
+    fn disk_code(call_: LinuxCall) → Emitter {
+        λ now kept l => Raw::block(
+            [w64_, disk_ty],
+            Raw::call(Given::asks(call_).routine(), [now.disk, ..kept], [0]),
+            Raw::jump(l, [Succ(now.size), now.size]),
+        )
+    }
+
+    fn fetch_code → Emitter {
+        λ now kept l => Raw::block(
+            [w64_, disk_ty, buf8_],
+            Raw::call(Given::asks(LinuxCall::fetch).routine(), [now.disk, ..kept], [0]),
+            Raw::jump(l, [Succ(now.size), now.size, Succ(Succ(now.size))]),
+        )
+    }
+
+    fn new_code → Emitter {
+        λ now kept l => Raw::set(
+            Native::Op::word(Width::w64, 0),
+            [],
+            Raw::set(
+                Native::Op::owning(Owning::Op::take_block(Width::w64)),
+                kept ++ [now.size],
+                Raw::jump(l, [now.disk, Succ(now.size)]),
+            ),
+        )
+    }
+
+    fn write_code → Emitter {
+        λ now kept l => Raw::set(
+            Native::Op::owning(Owning::Op::write_block(Width::w64)),
+            kept,
+            Raw::jump(l, [now.disk, now.size]),
+        )
+    }
+
+    fn take_code → Emitter {
+        λ now kept l => Raw::set(
+            Native::Op::owning(Owning::Op::read_block(Width::w64)),
+            kept,
+            Raw::set(
+                Native::Op::owning(Owning::Op::clear_block(Width::w64)),
+                kept,
+                Raw::jump(l, [now.disk, now.size, Succ(now.size)]),
+            ),
+        )
+    }
+
+    fn handlers → List<Handler> {
+        [
+            Handler::mk(ChannelCall::open, disk_code(LinuxCall::open)),
+            Handler::mk(ChannelCall::open_write, disk_code(LinuxCall::open_write)),
+            Handler::mk(ChannelCall::read, fetch_code),
+            Handler::mk(ChannelCall::write, disk_code(LinuxCall::write_file)),
+            Handler::mk(ChannelCall::close, disk_code(LinuxCall::close)),
+            Handler::mk(ChannelCall::take_ch_block, new_code),
+            Handler::mk(ChannelCall::write_ch_block, write_code),
+            Handler::mk(ChannelCall::take_ch_slot, take_code),
+        ]
+    }
+
+    fn dispatch(hs: List<Handler>, f: Native::Routine, now: FileNow, kept: List<ℕ>, l: ℕ) → Option<Raw> {
+        match hs {
+            [] => None,
+            [h, .._] with (rest) => match same_file_routine(f, h.spec.routine) {
+                Some(_) => Some(h.emit(now, kept, l)),
+                None => rest,
+            },
+        }
+    }
 
     fn lower_channel_call(
         f: Native::Routine,
@@ -275,93 +370,10 @@ namespace Native::Owning::InFiles {
         now: FileNow,
     ) → Option<Raw> {
         match to {
-            [l0] =>
-                spend_all(file_args(f.params)(xs))(now.ours).bind(λ ours1 =>
-                    check_label(ls, l0, ours1).bind(λ _ =>
-                        find_kept(now.places, f.params)(xs).bind(λ kept =>
-                            if same_routine_bool(f, ChannelCall::open_routine) {
-                                match kept {
-                                    [page] => Some(Raw::block(
-                                        [w64_, disk_ty],
-                                        Raw::call(Given::asks(LinuxCall::open).routine(), [now.disk, page], [0]),
-                                        Raw::jump(l0, [Succ(now.size), now.size]),
-                                    )),
-                                    _ => None,
-                                }
-                            } else if same_routine_bool(f, ChannelCall::open_write_routine) {
-                                match kept {
-                                    [page] => Some(Raw::block(
-                                        [w64_, disk_ty],
-                                        Raw::call(Given::asks(LinuxCall::open_write).routine(), [now.disk, page], [0]),
-                                        Raw::jump(l0, [Succ(now.size), now.size]),
-                                    )),
-                                    _ => None,
-                                }
-                            } else if same_routine_bool(f, ChannelCall::read_routine) {
-                                match kept {
-                                    [number, at, most, page] => Some(Raw::block(
-                                        [w64_, disk_ty, buf8_],
-                                        Raw::call(Given::asks(LinuxCall::fetch).routine(), [now.disk, number, at, most, page], [0]),
-                                        Raw::jump(l0, [Succ(now.size), now.size, Succ(Succ(now.size))]),
-                                    )),
-                                    _ => None,
-                                }
-                            } else if same_routine_bool(f, ChannelCall::write_routine) {
-                                match kept {
-                                    [number, text] => Some(Raw::block(
-                                        [w64_, disk_ty],
-                                        Raw::call(Given::asks(LinuxCall::write_file).routine(), [now.disk, number, text], [0]),
-                                        Raw::jump(l0, [Succ(now.size), now.size]),
-                                    )),
-                                    _ => None,
-                                }
-                            } else if same_routine_bool(f, ChannelCall::close_routine) {
-                                match kept {
-                                    [number] => Some(Raw::block(
-                                        [w64_, disk_ty],
-                                        Raw::call(Given::asks(LinuxCall::close).routine(), [now.disk, number], [0]),
-                                        Raw::jump(l0, [Succ(now.size), now.size]),
-                                    )),
-                                    _ => None,
-                                }
-                            } else if same_routine_bool(f, ChannelCall::take_ch_block_routine) {
-                                match kept {
-                                    [n] => Some(Raw::set(
-                                        Native::Op::word(Width::w64, 0),
-                                        [],
-                                        Raw::set(
-                                            Native::Op::owning(Owning::Op::take_block(Width::w64)),
-                                            [n, now.size],
-                                            Raw::jump(l0, [now.disk, Succ(now.size)]),
-                                        ),
-                                    )),
-                                    _ => None,
-                                }
-                            } else if same_routine_bool(f, ChannelCall::write_ch_block_routine) {
-                                match kept {
-                                    [blk, k, w] => Some(Raw::set(
-                                        Native::Op::owning(Owning::Op::write_block(Width::w64)),
-                                        [blk, k, w],
-                                        Raw::jump(l0, [now.disk, now.size]),
-                                    )),
-                                    _ => None,
-                                }
-                            } else if same_routine_bool(f, ChannelCall::take_ch_slot_routine) {
-                                match kept {
-                                    [blk, k] => Some(Raw::set(
-                                        Native::Op::owning(Owning::Op::read_block(Width::w64)),
-                                        [blk, k],
-                                        Raw::set(
-                                            Native::Op::owning(Owning::Op::clear_block(Width::w64)),
-                                            [blk, k],
-                                            Raw::jump(l0, [now.disk, now.size, Succ(now.size)]),
-                                        ),
-                                    )),
-                                    _ => None,
-                                }
-                            } else {
-                                None
-                            }))),
+            [l] =>
+                spend_all(file_args(f.params)(xs))(now.ours).bind(λ rest =>
+                    check_label(ls, l, rest).bind(λ _ =>
+                        find_kept(now.places, f.params)(xs).bind(λ kept => dispatch(handlers, f, now, kept, l)))),
             _ => None,
         }
     }
@@ -442,7 +454,7 @@ namespace Native::Owning::InFiles {
                                     find_kept(now.places, f.params)(ns).map(λ kept => Raw::call(routine_with_files(f), [now.disk, ..kept], to)))),
                         false =>
                             Bool::select(
-                                routine_has_file_tys(f),
+                                routine_has_file_tys(f) || is_door(f),
                                 None,
                                 check_labels(ls, to, now.ours).bind(λ _ =>
                                     find_all_here(now.places, ns).bind(λ mapped =>

@@ -1,0 +1,118 @@
+// The three channel block emitters operate on just the descriptor words.
+// The read must be followed by a clear before the next use of the block.
+import std::core;
+import std::num::nat;
+import std::word;
+import std::memory::lists;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::list::list;
+import std::data::list::words;
+import std::world::thing;
+import std::world::channel;
+import std::world::text;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::given;
+import native::channels;
+import native::owning::op;
+import native::owning::written;
+import native::owning::memory_says;
+import native::owning::file_code;
+import self::raw_runs;
+import self::in_step;
+import self::file_trace;
+import self::file_values;
+import self::file_frame;
+import self::file_says;
+import self::file_handlers;
+import self::file_decode;
+import self::file_come;
+import self::file_ask;
+import self::file_syscall;
+import self::file_open;
+import self::file_close;
+import self::file_fetch;
+import self::file_slots;
+
+namespace Native::Owning::InFiles {
+    fn bin(ws: List<Option<u64>>) → Value { Value::mk(block_ty(Width::w64), ws) }
+
+    theorem alloc_raw(
+        { q: Program }, { d: Disk }, { t: Table<Value> }, { now: FileNow }, { kept: List<ℕ> }, l: ℕ, n: u64,
+        layout: Layout(d, now, t, kept, [word(n)]),
+    ):
+        InHeap::RawGoes(Returns(q), new_code(now, kept, l))(t, l, [disk(d), bin(numbers(List::replicate(n.to_nat(), None)))])
+    {
+        let a := t.push(result(0));
+        let begin := InHeap::grows_one(t, result(0));
+        let zero := put_place(layout.size, result(0));
+        let args := InHeap::vals_append(kept, [now.size], [result(0)], InHeap::vals_cons(zero, Refl()),
+            [result(n)], InHeap::vals_grow(begin, kept, [result(n)], layout.values));
+        let u := n.to_nat() + (0: u64).to_nat();
+        have small: u < 2 ^ 64 := by omega;
+        let new := bin(unwritten(u));
+        let dd := InHeap::grows_one(a, new, now.disk, disk(d), begin(now.disk, disk(d), layout.there));
+        let here := put_place(push_size(layout.size, result(0)), new, t = a);
+        have eq: numbers(List::replicate(n.to_nat(), None)) = unwritten(u) := {
+            have sum: u = n.to_nat() := by omega;
+            rw(sum);
+            map_empty(number_of, Refl(), n.to_nat())
+        };
+        rw(eq);
+        ⟨(), ((Refl(), ()), ⟨(n, (0, ())), ((args, small), (Refl(), InHeap::vals_cons(dd, InHeap::vals_cons(here, Refl()))))⟩)⟩
+    }
+
+    theorem store_raw(
+        { q: Program }, { d: Disk }, { t: Table<Value> }, { now: FileNow }, { kept: List<ℕ> }, l: ℕ, xs: Slots,
+        k, w: u64, c: File,
+        low: k.to_nat() < xs.len(),
+        layout: Layout(d, now, t, kept, [Atom::block(xs), word(k), word(w), Atom::channel(c)]),
+    ):
+        InHeap::RawGoes(Returns(q), write_code(now, kept, l))(t, l, [disk(d), bin(numbers(xs.replace(k.to_nat(), Some((w, c)))))])
+    {
+        have eq: numbers(xs).replace(k.to_nat(), Some(w)) = numbers(xs.replace(k.to_nat(), Some((w, c)))) :=
+            map_set(number_of, Some((w, c)), xs, k.to_nat());
+        have inside: k.to_nat() < numbers(xs).len() := { rw(numbers, len_map); low };
+        let new := bin(numbers(xs).replace(k.to_nat(), Some(w)));
+        let dd := InHeap::grows_one(t, new, now.disk, disk(d), layout.there);
+        let here := put_place(layout.size, new);
+        rw(eq.symm);
+        ⟨(numbers(xs), (k, (w, ()))), ((layout.values, inside), (Refl(), InHeap::vals_cons(dd, InHeap::vals_cons(here, Refl()))))⟩
+    }
+
+    theorem extract_raw(
+        { q: Program }, { d: Disk }, { t: Table<Value> }, { now: FileNow }, { kept: List<ℕ> }, l: ℕ, xs: Slots, k: u64,
+        x: u64 × File,
+        got: xs.slot(k.to_nat()) = Some(x),
+        layout: Layout(d, now, t, kept, [Atom::block(xs), word(k)]),
+    ):
+        InHeap::RawGoes(Returns(q), take_code(now, kept, l))(t, l, [disk(d), result(x.fst), bin(numbers(xs.replace(k.to_nat(), None)))])
+    {
+        have eq: numbers(xs).replace(k.to_nat(), None) = numbers(xs.replace(k.to_nat(), None)) :=
+            map_set(number_of, None, xs, k.to_nat());
+        have read: place_at(numbers(xs), k.to_nat()) = Some(x.fst) := { rw(number_at, got); Refl() };
+        have written_: place_at(numbers(xs), k.to_nat()).IsSome() := { rw(read); () };
+        have inside: k.to_nat() < numbers(xs).len() := {
+            rw(numbers, len_map);
+            List::slot_below(xs, k.to_nat(), { rw(got); () })
+        };
+        let w := or_zero(place_at(numbers(xs), k.to_nat()));
+        have value: x.fst = w := { rw(read); Refl() };
+        let a := t.push(result(w));
+        let begin := InHeap::grows_one(t, result(w));
+        let args := InHeap::vals_grow(begin, kept, [bin(numbers(xs)), result(k)], layout.values);
+        let new := bin(numbers(xs).replace(k.to_nat(), None));
+        let finish := InHeap::grows_one(a, new);
+        let dd := finish(now.disk, disk(d), begin(now.disk, disk(d), layout.there));
+        let number := finish(now.size, result(w), put_place(layout.size, result(w)));
+        let here := put_place(push_size(layout.size, result(w)), new, t = a);
+        rw(eq.symm, value);
+        ⟨(numbers(xs), (k, ())), ((layout.values, written_), ⟨(numbers(xs), (k, ())), ((args, inside),
+            (Refl(), InHeap::vals_cons(dd, InHeap::vals_cons(number, InHeap::vals_cons(here, Refl())))))⟩)⟩
+    }
+}

@@ -1,0 +1,150 @@
+// Slot operations commute with erasing the channel or filling its replies.
+// Moving a channel out also removes its one unit of ownership from the block.
+import std::core;
+import std::num::nat;
+import std::word;
+import std::memory::lists;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::list::list;
+import std::data::list::words;
+import std::world::thing;
+import std::world::channel;
+import std::world::text;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::given;
+import native::channels;
+import native::owning::op;
+import native::owning::written;
+import native::owning::memory_says;
+import native::owning::file_code;
+import self::raw_runs;
+import self::in_step;
+import self::file_trace;
+import self::file_values;
+import self::file_frame;
+import self::file_says;
+import self::file_handlers;
+import self::file_decode;
+import self::file_come;
+import self::file_ask;
+import self::file_syscall;
+import self::file_open;
+import self::file_close;
+import self::file_fetch;
+
+namespace Native::Owning::InFiles {
+    theorem map_empty<A, B>(f: Option<A> → Option<B>, empty: f(None) = None, n: ℕ):
+        List::replicate(n, None<A>).map(f) = List::replicate(n, None<B>)
+    {
+        match n {
+            0 => Refl(),
+            n + 1 with (ih) => { rw(List::replicate, map_cons, empty, ih); Refl() },
+        }
+    }
+
+    theorem map_set<A, B>(f: A → B, x: A, xs: List<A>): (k: ℕ) → xs.map(f).replace(k, f(x)) = xs.replace(k, x).map(f) {
+        match xs {
+            [] => λ k => match k {
+                0 => Refl(),
+                _ + 1 => Refl(),
+            },
+            [a, .._] with (ih) => λ k => match k {
+                0 => Refl(),
+                k + 1 => cong_fn(λ (t: List<B>) => [f(a), ..t], ih(k)),
+            },
+        }
+    }
+
+    theorem at_slot<A, B>(
+        f: Option<A> → Option<B>,
+        empty: f(None) = None,
+        xs: List<Option<A>>,
+    ): (k: ℕ) → xs.map(f).slot(k) = f(xs.slot(k)) {
+        match xs {
+            [] => λ k => match k {
+                0 => empty.symm,
+                _ + 1 => empty.symm,
+            },
+            [_, .._] with (ih) => λ k => match k {
+                0 => Refl(),
+                k + 1 => ih(k),
+            },
+        }
+    }
+
+    theorem number_at(xs: Slots, k: ℕ): place_at(numbers(xs), k) = number_of(xs.slot(k)) {
+        have eq := at_slot(number_of, Refl(), xs, k);
+        rw(numbers, place_at);
+        rw(List::slot) in eq;
+        match xs.map(number_of).get(k) {
+            None => eq,
+            Some(_) => eq,
+        }
+    }
+
+    theorem no_slots(i, n: ℕ): for_block(List::replicate(n, None), i) = 0 {
+        match n {
+            0 => Refl(),
+            n + 1 with (ih) => {
+                have eq: 0 + for_block(List::replicate(n, None), i) = 0 := by omega;
+                eq
+            },
+        }
+    }
+
+    theorem slots_in(i: ℕ, x: u64 × File, xs: Slots):
+        (k: ℕ) → for_block(xs.replace(k, Some(x)), i) <= for_block(xs, i) + for_file(x.snd, i)
+    {
+        match xs {
+            [] => λ k => match k {
+                0 => by omega,
+                _ + 1 => by omega,
+            },
+            [a, ..t] with (ih) => λ k => match k {
+                0 => {
+                    have le: for_file(x.snd, i) + for_block(t, i) <= for_slot(a, i) + for_block(t, i) + for_file(x.snd, i) :=
+                        by omega;
+                    le
+                },
+                k + 1 => {
+                    have smaller := ih(k);
+                    have le: for_slot(a, i) + for_block(t.replace(k, Some(x)), i) <= for_slot(a, i) + for_block(t, i) + for_file(x.snd, i) :=
+                        by omega;
+                    le
+                },
+            },
+        }
+    }
+
+    theorem slots_out(i: ℕ, x: u64 × File, xs: Slots):
+        (k: ℕ) → xs.slot(k) = Some(x) → for_file(x.snd, i) + for_block(xs.replace(k, None), i) <= for_block(xs, i)
+    {
+        match xs {
+            [] => λ k => match k {
+                0 => λ no => Option::none_ne_some(no),
+                _ + 1 => λ no => Option::none_ne_some(no),
+            },
+            [a, ..t] with (ih) => λ k => match k {
+                0 => λ h => {
+                    have eq: a = Some(x) := h;
+                    rw(eq);
+                    have le: for_file(x.snd, i) + (0 + for_block(t, i)) <= for_file(x.snd, i) + for_block(t, i) :=
+                        by omega;
+                    le
+                },
+                k + 1 => λ h => {
+                    have smaller := ih(k, h);
+                    have le: for_file(x.snd, i) + (for_slot(a, i) + for_block(t.replace(k, None), i)) <= for_slot(a, i) + for_block(t, i) :=
+                        by omega;
+                    le
+                },
+            },
+        }
+    }
+}

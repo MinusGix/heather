@@ -1,0 +1,122 @@
+// Empty and filled blocks carry the same descriptors at every choice of
+// replies. The pool, disk and unrelated channels are unchanged.
+import std::core;
+import std::num::nat;
+import std::word;
+import std::memory::lists;
+import std::data::bitvec::core;
+import std::data::bitvec::nat;
+import std::data::list::list;
+import std::data::list::words;
+import std::world::thing;
+import std::world::channel;
+import std::world::text;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::given;
+import native::channels;
+import native::owning::op;
+import native::owning::written;
+import native::owning::memory_says;
+import native::owning::file_code;
+import self::raw_runs;
+import self::in_step;
+import self::file_trace;
+import self::file_values;
+import self::file_frame;
+import self::file_says;
+import self::file_handlers;
+import self::file_decode;
+import self::file_come;
+import self::file_ask;
+import self::file_syscall;
+import self::file_open;
+import self::file_close;
+import self::file_fetch;
+import self::file_slots;
+import self::file_storage;
+
+namespace Native::Owning::InFiles {
+    fn BlockBack → Sort { Left([[block_ch_ty]]) }
+
+    fn block_back(d: Disk, s: Streams, xs: Slots) → BlockBack { Inl((contents(d, s, xs), ())) }
+
+    theorem allocate_right(q: Program): Implements(q, ChannelCall::take_ch_block, new_code) {
+        λ d now t kept l xs layout _ v r held runs => {
+            let size := pull(word_arg, held, v = v, us = []);
+            let n := size.key;
+            let z: Slots := List::replicate(n.to_nat(), None);
+            let ys := [Atom::block(z)];
+            have shape: xs = [word(n)] := cons_shape(size.shape, no_more(size.more));
+            have le: (i: ℕ) → count(ys, i) <= count([word(n)], i) := λ i => {
+                have empty: for_block(z, i) = 0 := no_slots(i, n.to_nat());
+                have small: for_block(z, i) + 0 <= 0 + 0 := by omega;
+                small
+            };
+            emitted_as(shape, Emitted::mk(d, λ s => s, ys,
+                alloc_raw(l, n, layout_as(layout, shape)),
+                Change::mk(Travel::stay(d), le, λ _ _ _ => Refl()),
+                λ s => {
+                    have is: v(s) = (n, ()) := both_same(size.first(s), Refl());
+                    have eq: ChannelCall::take_ch_block_does(v(s)) = Some(block_back(d, s, z)) := {
+                        rw(is, block_back, contents, map_empty(λ x => fill(d, s, x), Refl(), n.to_nat()));
+                        Refl()
+                    };
+                    have back := Option::some_inj(runs(s).symm.trans(eq));
+                    rw(back);
+                    Matches::mk(Refl(), (Refl(), Refl()))
+                }))
+        }
+    }
+
+    theorem store_as(d: Disk, s: Streams, xs: Slots, k, w: u64, c: File, x: BlockBack):
+        ChannelCall::write_ch_block_does((contents(d, s, xs), (k, (w, (channel_at(d, s, c), ()))))) = Some(x)
+            → (k.to_nat() < xs.len()) × (x = block_back(d, s, xs.replace(k.to_nat(), Some((w, c)))))
+    {
+        rw(ChannelCall::write_ch_block_does, contents, len_map);
+        match decision: le_dec(Succ(k.to_nat()), xs.len()) {
+            Inr(_) => λ no => { rw(decision) in no; Option::none_ne_some(no) },
+            Inl(low) => λ h => (low, {
+                rw(decision) in h;
+                rw(block_back, contents, map_set(λ x => fill(d, s, x), Some((w, c)), xs, k.to_nat()).symm);
+                Option::some_inj(h).symm
+            }),
+        }
+    }
+
+    theorem store_right(q: Program): Implements(q, ChannelCall::write_ch_block, write_code) {
+        λ d now t kept l xs layout _ v r held runs => {
+            let b := pull(block_arg, held, v = v, us = [w64_, w64_, ch_ty]);
+            let index := pull(word_arg, b.more, us = [w64_, ch_ty]);
+            let fd := pull(word_arg, index.more, us = [ch_ty]);
+            let ch := pull(channel_arg, fd.more, us = []);
+            let z := b.key;
+            let k := index.key;
+            let w := fd.key;
+            let c := ch.key;
+            let after := z.replace(k.to_nat(), Some((w, c)));
+            let ys := [Atom::block(after)];
+            let args := [Atom::block(z), word(k), word(w), Atom::channel(c)];
+            have shape: xs = args :=
+                cons_shape(b.shape, cons_shape(index.shape, cons_shape(fd.shape, cons_shape(ch.shape, no_more(ch.more)))));
+            let ran := λ (s: Streams) => {
+                have eq: v(s) = (contents(d, s, z), (k, (w, (channel_at(d, s, c), ())))) :=
+                    both_same(b.first(s), both_same(index.first(s), both_same(fd.first(s), both_same(ch.first(s), Refl()))));
+                store_as(d, s, z, k, w, c, r(s), Eq::trans(cong_fn(ChannelCall::write_ch_block_does, eq.symm), runs(s)))
+            };
+            have le: (i: ℕ) → count(ys, i) <= count(args, i) := λ i => {
+                have low := slots_in(i, (w, c), z, k.to_nat());
+                have small: for_block(after, i) + 0 <= for_block(z, i) + (0 + (0 + (for_file(c, i) + 0))) := by omega;
+                small
+            };
+            emitted_as(shape, Emitted::mk(d, λ s => s, ys,
+                store_raw(l, z, k, w, c, ran(quiet).fst, layout_as(layout, shape)),
+                Change::mk(Travel::stay(d), le, λ _ _ _ => Refl()),
+                λ s => { rw(ran(s).snd); Matches::mk(Refl(), (Refl(), Refl())) }))
+        }
+    }
+}
