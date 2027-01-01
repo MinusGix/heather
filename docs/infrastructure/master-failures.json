@@ -82,5 +82,11 @@
     "date": "2027-01-01T09:21:50Z",
     "failed": 2,
     "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/front_door.rs. Two of 15 failed. documented_commands_work reported Overflow in a callee of sum. working_examples_check exhausted kernel steps on first_found and closed in examples/compiler-sketch/search.hthr (issues/native-blocks-compiler-overflow.md and issues/let-table-kernel-steps.md)."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T11:23:21Z",
+    "failed": 2,
+    "summary": "Full scripts/test on a clean checkout, crates/k1-cli/tests/lsp.rs. Two of 26 failed under load. an_edit_elsewhere_goes_first_and_the_slow_file_is_finished_after_it saw just the timeout for slow0. unsaved_typing_and_unsaved_imported_overlay kept the type error after closing helper.hthr. Both passed together on a serial retry. These two were absent from the published full run."
   }
 ]
