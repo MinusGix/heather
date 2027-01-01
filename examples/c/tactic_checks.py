@@ -177,6 +177,7 @@ namespace C::Store::Subobject::Refuse {
 
 COMPOUND = """import examples::c::tactic::compound;
 import examples::c::tactic::initialized;
+import examples::c::tactic::optional;
 import std::core::option;
 
 namespace C::Store::Pointers::Refuse {
@@ -186,6 +187,27 @@ namespace C::Store::Pointers::Refuse {
     theorem missing: Scalar(blank, base, 1, 0) { by c_initialized }
     theorem typed: Scalar(assign(blank, base, None), base, 8, 0) { by c_initialized }
     theorem different: Scalar(scalar(blank, base, 1, 9), base, 1, 10) { by c_initialized }
+
+    theorem damaged(s: Space, m: Heap, a: Address, p: Pointer, x: u8,
+        live: Region(s, a, 8, false), old: Holds(m, a, p)):
+        load_pointer(s, scalar(m, offset(a, 7), 1, x), a) = Some(p)
+    {
+        by c_deref(live, old)
+    }
+
+    theorem vanished(s: Space, m: Heap, a: Address, x: u32, f: Address → u32,
+        live: Region(s, a, 8, false), old: Holds(m, a, None)):
+        if_present(s, scalar(m, a, 4, x), a, f) = Some(None)
+    {
+        by c_optional(live, old)
+    }
+
+    theorem wrong_target(s: Space, m: Heap, a, p, q: Address, call: Address → u32,
+        live: Region(s, a, 8, false), old: Holds(m, a, Some(p))):
+        if_present(s, m, a, call) = Some(Some(call(q)))
+    {
+        by c_optional(live, old)
+    }
 
     theorem partial(m: Heap, p: Address, x: u64, y: u8, old: Scalar(m, p, 8, x)):
         Scalar(scalar(m, offset(p, 7), 1, y), p, 8, x)
@@ -288,7 +310,7 @@ namespace C::Source::Scalar::Refuse {
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("".join(f"import examples::c::tactic::{name};\n"
-                              for name in ("compound", "tests", "batches", "objects", "fields",
+                              for name in ("compound", "callbacks", "tests", "batches", "objects", "fields",
                                            "bytes", "containers", "widen", "returns")))
     check(source, wire=source.with_suffix(".k1"), seconds=600, arena_fuel=3_000_000_000)
     names = re.findall(r"theorem (\w+)\(", NEGATIVE)
@@ -314,6 +336,7 @@ def exercise(tmp):
     updates = re.findall(r"theorem (\w+)[(:]", COMPOUND)
     refuses(tmp / "bad_compound.hthr", COMPOUND, updates, "a write may change the scalar copy",
             "loaded field exceeds the object", "updated field exceeds the object",
+            "the pointer may be stale", "a write may have changed the callback",
             "missing or unequal bytes in the scalar field", marker="c_rmw")
     restored = re.findall(r"theorem (\w+)\(", RESTORE)
     refuses(tmp / "bad_returns.hthr", RESTORE, restored, "pop is at the wrong stack offset",

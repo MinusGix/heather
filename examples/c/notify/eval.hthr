@@ -1,0 +1,115 @@
+// Common operation in a request completion handler. Recover a
+// containing record, unregister it from its loop, then test its
+// callback. The optional call is a visible event. Its effects
+// require the contract of the function that actually gets called.
+export import examples::c::pointer::subobject;
+export import examples::c::tactic::optional;
+export import examples::c::tactic::compound;
+import std::core::option;
+import std::data::bitvec::ring;
+
+namespace C::Source::Notify {
+    struct Fields {
+        embedded: ℕ,
+        owner: ℕ,
+        callback: ℕ,
+        count: ℕ,
+    }
+
+    struct Call {
+        address: Store::Address,
+        request: Store::Address,
+        status: u32,
+    }
+
+    fn deliver(req: Store::Address, code: u32, f: Store::Address) → Call { Call::mk(f, req, code) }
+
+    struct Exit {
+        heap: Store::Pointers::Heap,
+        event: Option<Call>,
+    }
+
+    fn Fields::run(
+        f: Fields,
+        s: Store::Space,
+        m: Store::Pointers::Heap,
+        bytes: Store::Subobject::Range,
+        w: Store::Address,
+        code: u32,
+    ) → Option<Exit> {
+        let req <- bytes.back(w, f.embedded);
+        let next <- Store::Pointers::modify(s, m, Store::offset(req, f.owner), f.count, 4, λ x => x - 1);
+        let sent <- Store::Pointers::if_present(s, next, Store::offset(req, f.callback), deliver(req, code));
+        Some(Exit::mk(next, sent))
+    }
+
+    struct Request {
+        base: Store::Address,
+        loop: Store::Address,
+        active: u32,
+        callback: Store::Pointer,
+    }
+
+    namespace Request(x: Request) {
+        fn cell(f: Fields) → Store::Address { Store::offset(x.loop, f.count) }
+
+        fn unregister(f: Fields, m: Store::Pointers::Heap) → Store::Pointers::Heap {
+            Store::Pointers::scalar(m, x.cell(f), 4, x.active - 1)
+        }
+
+        fn finish(f: Fields, m: Store::Pointers::Heap, code: u32) → Exit {
+            Exit::mk(x.unregister(f, m), x.callback.map(deliver(x.base, code)))
+        }
+
+        theorem remaining(f: Fields, m: Store::Pointers::Heap):
+            Store::Pointers::Scalar(x.unregister(f, m), x.cell(f), 4, x.active - 1)
+        {
+            by c_value
+        }
+    }
+
+    // Only the field read *after* unregistering needs separation.
+    // This also permits disjoint subobjects of a single allocation.
+    struct Ready(f: Fields, s: Store::Space, m: Store::Pointers::Heap, bytes: Store::Subobject::Range,
+        w: Store::Address, x: Request) {
+        allowed: Store::Subobject::Source(bytes, w, f.embedded, x.base),
+        slot: Store::Region(s, Store::offset(x.base, f.owner), 8, false),
+        root: Store::Pointers::Holds(m, Store::offset(x.base, f.owner), Some(x.loop)),
+        writable: Store::Region(s, x.cell(f), 4, true),
+        count: Store::Pointers::Scalar(m, x.cell(f), 4, x.active),
+        live: Store::Region(s, Store::offset(x.base, f.callback), 8, false),
+        stored: Store::Pointers::Holds(m, Store::offset(x.base, f.callback), x.callback),
+        separate: Store::Separate(Store::offset(x.base, f.callback), 8, x.cell(f), 4),
+    }
+
+    namespace Ready({ f: Fields }, { s: Store::Space }, { m: Store::Pointers::Heap },
+        { bytes: Store::Subobject::Range }, { w: Store::Address }, { x: Request }, r: Ready(f, s, m, bytes, w, x)) {
+        theorem changed: Store::Pointers::modify(s, m, Store::offset(x.base, f.owner), f.count, 4, λ p => p - 1)
+            = Some(x.unregister(f, m))
+        {
+            Store::Pointers::modified(λ p => p - 1, r.slot, r.root, r.writable, r.count)
+        }
+
+        theorem tested(code: u32, inst clear: Store::Path::Clear(Store::offset(x.base, f.callback), 8, x.cell(f), 4)):
+            Store::Pointers::if_present(s, x.unregister(f, m), Store::offset(x.base, f.callback), deliver(x.base, code))
+            = Some(x.callback.map(deliver(x.base, code)))
+        {
+            by c_optional(r.live, r.stored)
+        }
+
+        theorem run(code: u32): f.run(s, m, bytes, w, code) = Some(x.finish(f, m, code)) {
+            have base := bytes.exact(w, f.embedded, x.base).mpr(r.allowed);
+            have sent := r.tested(code, clear := Store::Path::Clear::mk(r.separate));
+            rw(Fields::run, base, Option::bind_ret_l, r.changed, Option::bind_ret_l, sent);
+            Refl()
+        }
+    }
+
+    theorem strict(
+        f: Fields, s: Store::Space, m: Store::Pointers::Heap, w: Store::Address, code: u32, size: ℕ,
+        inner: 0 < f.embedded,
+    ): f.run(s, m, Store::Subobject::Range::mk(w, size), w, code) = None {
+        rw(Fields::run, Store::Subobject::Range::from_start(w, size, f.embedded, inner));
+        Refl()
+    }
+}

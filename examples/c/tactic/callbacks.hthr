@@ -1,0 +1,38 @@
+// The old slot can be overwritten after copying the pointer.
+// Only the last eight bytes at the destination are read.
+import self::optional;
+import std::core::option;
+
+namespace C::Store::Pointers::Optional {
+    theorem copied(
+        s: Space, m: Heap, a: Address, x: Pointer, flag: u32,
+        access: Region(s, offset(a, 8), 8, false),
+        stored: Holds(m, a, x),
+    ): load_pointer(s, scalar(Bulk::snapshot(m, offset(a, 8), a, 8), a, 4, flag), offset(a, 8)) = Some(x) {
+        by c_deref(access, stored)
+    }
+
+    theorem tested<A>(
+        s: Space, m: Heap, a: Address, x: Pointer, count: u32, call: Address → A,
+        access: Region(s, a, 8, false),
+        stored: Holds(m, a, x),
+    ): if_present(s, scalar(m, offset(a, 8), 4, count - 1), a, call) = Some(x.map(call)) {
+        by c_optional(access, stored)
+    }
+
+    theorem absent<A>(
+        s: Space, m: Heap, a: Address, call: Address → A,
+        access: Region(s, a, 8, false),
+        stored: Holds(m, a, None),
+    ): if_present(s, m, a, call) = Some(None) {
+        by c_optional(access, stored)
+    }
+
+    theorem present<A>(
+        s: Space, m: Heap, a, f: Address, call: Address → A,
+        access: Region(s, a, 8, false),
+        stored: Holds(m, a, Some(f)),
+    ): if_present(s, m, a, call) = Some(Some(call(f))) {
+        by c_optional(access, stored)
+    }
+}
