@@ -1,0 +1,108 @@
+// MakeArgGetter and MakeArgSetter capture identities. Resolve the
+// environment at call time and discharge each ! on a live parameter.
+// None on access exposes an unmet assertion or a missing binding.
+import self::builtin_creation;
+
+namespace Arg {
+    fn anonymous<B>(rt: Builtin::Runtime, code: B, arity: ℕ) → Builtin::Product<B> {
+        let blank := JSString::units([]);
+        let length := FunctionInfo::cell(Number(FunctionInfo::as_number(Arity(arity))));
+        Builtin::Product::mk(code, BuiltinCall, None, [], rt.current, Some(rt.function_proto(rt.current)), true, [],
+            Some(blank), Some(false), [
+                Closure::Property::mk(FunctionInfo::length_key, length),
+                Closure::Property::mk(FunctionInfo::name_key, FunctionInfo::cell(Str(blank))),
+            ])
+    }
+
+    theorem accessors(rt: Builtin::Runtime, name: JSString, env: ℕ):
+        getter(rt, name, env) = Some(anonymous(rt, Getter::mk(name, env), 0))
+            ∧ setter(rt, name, env) = Some(anonymous(rt, Setter::mk(name, env), 1))
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    fn Holds(s: Store, env: ℕ, name: JSString, deletable: Bool, v: Value) → Sort {
+        s(env).entries(name) = Some(LocalBinding::mk(Mutable(deletable), Some(v)))
+    }
+
+    fn changed(s: Store, env: ℕ, name: JSString, deletable: Bool, v: Value) → Store {
+        save(s, env, s(env).replace_entry(name, Some(LocalBinding::mk(Mutable(deletable), Some(v)))))
+    }
+
+    theorem read(
+        s: Store, env: ℕ, name: JSString, d: Bool, v: Value,
+        hit: Holds(s, env, name, d, v),
+    ): get(Getter::mk(name, env), s) = Some(Ok(v)) {
+        rw(get, s(env).read(name, Mutable(d), false, v, hit));
+        Refl()
+    }
+
+    theorem write(
+        s: Store, env: ℕ, name: JSString, d: Bool, old, v: Value,
+        hit: Holds(s, env, name, d, old),
+    ): put(Setter::mk(name, env), s, v) = Some((Ok(()), changed(s, env, name, d, v))) {
+        rw(put, s(env).changed(name, d, false, old, v, hit));
+        Refl()
+    }
+
+    theorem stored(
+        s: Store, env: ℕ, name: JSString, d: Bool, v: Value,
+    ): Holds(changed(s, env, name, d, v), env, name, d, v) {
+        have yes := Reflects::eq_true(_, same_reflects(env, env), Refl());
+        rw(Holds, changed, save, yes);
+        s(env).stored(name, _)
+    }
+
+    theorem linked(s: Store, env: ℕ, name: JSString, d: Bool, old, v: Value, hit: Holds(s, env, name, d, old)):
+        ∃ next: Store, put(Setter::mk(name, env), s, v) = Some((Ok(()), next))
+            ∧ get(Getter::mk(name, env), next) = Some(Ok(v))
+    {
+        ⟨changed(s, env, name, d, v), write(s, env, name, d, old, v, hit),
+            read(_, env, name, d, v, stored(s, env, name, d, v))⟩
+    }
+
+    theorem frame(
+        s: Store, env, other: ℕ, name: JSString, d: Bool, v: Value,
+        apart: ¬(other = env),
+    ): changed(s, env, name, d, v)(other) = s(other) {
+        have no := Reflects::eq_false(_, same_reflects(other, env), apart);
+        rw(changed, save, no);
+        Refl()
+    }
+
+    theorem untouched(
+        s: Store, env: ℕ, name, other: JSString, d: Bool, v: Value,
+        apart: ¬(other = name),
+    ): changed(s, env, name, d, v)(env).entries(other) = s(env).entries(other) {
+        have yes := Reflects::eq_true(_, same_reflects(env, env), Refl());
+        rw(changed, save, yes);
+        s(env).frame(name, other, _, apart)
+    }
+
+    theorem independent(
+        s: Store, env, id: ℕ, name, other: JSString, d: Bool, v: Value,
+        apart: ¬(id = env ∧ other = name),
+    ): changed(s, env, name, d, v)(id).entries(other) = s(id).entries(other) {
+        match h: Nat::eq_bool(id, env) {
+            true => {
+                have eq := same_reflects(id, env).left(h);
+                have different: ¬(other = name) := λ same => apart(⟨eq, same⟩);
+                rw(eq);
+                s(env).frame(name, other, _, different)
+            },
+            false => cong_fn(λ (e: DeclarativeEnvironment) => e.entries(other),
+                frame(s, env, id, name, d, v, same_reflects(id, env).right(h))),
+        }
+    }
+
+    // The call must wait for parameter initialization. An initialized
+    // binding whose value is undefined is already covered by read.
+    theorem waiting(
+        s: Store, env: ℕ, name: JSString, mode: BindingMode, v: Value,
+        pending: s(env).entries(name) = Some(LocalBinding::mk(mode, None)),
+    ): get(Getter::mk(name, env), s) = None ∧ put(Setter::mk(name, env), s, v) = None {
+        have ⟨_, missing, early⟩ := s(env).waiting(name, mode, false, v, pending);
+        rw(get, put, missing, early);
+        ⟨Refl(), Refl()⟩
+    }
+}

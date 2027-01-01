@@ -27,11 +27,12 @@ import strict_schema
 import asi_schema
 import early_schema
 import conflict_schema
+import builtin_schema
 import closure_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "dfce55a205fc31516f81a071312d7bf58e02df82d3ad370e65ccc1b58dd26f08"
+SNAPSHOT_SHA256 = "1ff1d0baa06d87703c9418bc23ab358461bb1d367b0bf2ab789132d8150944ac"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -611,6 +612,7 @@ CONSTRUCTOR_HEADERS = {
 PROMOTION = DIRECTORY / "promotion.hthr"
 IS_CTOR = "sec-isconstructor"
 PROMOTE = "sec-makeconstructor"
+BUILTINS = DIRECTORY / "builtin_creation.hthr"
 CLOSURES = DIRECTORY / "function_creation.hthr"
 CREATION = DIRECTORY / "creation.hthr"
 REALMS = DIRECTORY / "realms.hthr"
@@ -798,6 +800,7 @@ HEADERS = {
     **REALM_HEADERS,
     **CREATION_HEADERS,
     **closure_schema.HEADERS,
+    **builtin_schema.HEADERS,
     IS_CTOR: "IsConstructor ( _argument_: an ECMAScript language value, ): a Boolean",
     PROMOTE: ("MakeConstructor ( _F_: an ECMAScript function object or a built-in function object, "
               "optional _writablePrototype_: a Boolean, optional _prototype_: an Object, ): ~unused~"),
@@ -1316,6 +1319,7 @@ def extract(full_source: bytes):
     excerpt.append(truncation(text))
     excerpt.append(integral_number(text))
     excerpt.append(builtin_arguments(text))
+    excerpt.extend(builtin_schema.requirements(text))
     excerpt.append(parameter_grammar.excerpt(text))
     excerpt.append(strict_schema.source(text)[0])
     excerpt.append(asi_schema.source(text)[0])
@@ -1354,6 +1358,8 @@ def tally(bodies):
 def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earlier=False):
     if headers.keys() & VIEW_METHODS.keys():
         builtin_arguments(snapshot)
+    if builtin_schema.CREATE in headers:
+        builtin_schema.requirements(snapshot, earlier=earlier)
     if FORMAT in headers:
         format_types(snapshot)
     if headers.keys() & ROUNDING_HEADERS.keys():

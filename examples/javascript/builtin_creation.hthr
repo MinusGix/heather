@@ -1,0 +1,65 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::builtin_inputs;
+
+// ECMA-262 #sec-normalcompletion
+fn Completion::normal<A, E>(value: A) → Result<A, E> { Ok(value) }
+
+// ECMA-262 #sec-createbuiltinfunction
+namespace Builtin {
+    fn create<B>(rt: Runtime, q: Request<B>) → Option<Product<B>> {
+        let realm := match q.options.realm {
+            None => rt.current,
+            Some(r) => r,
+        };
+        let proto := match q.options.proto {
+            None => Some(rt.function_proto(realm)),
+            Some(p) => p,
+        };
+        let flag: Option<Bool> := Some(match q.options.is_async {
+            None => false,
+            Some(b) => b,
+        });
+        let ctor: Option<Closure::Construct> := if q.behaviour.constructor { Some(BuiltinConstruct) } else { None };
+        let length :=
+            Closure::Property::mk(FunctionInfo::length_key, FunctionInfo::cell(Number(FunctionInfo::as_number(q.length))));
+        let label <- FunctionInfo::label(rt.descriptions, q.name, initial, q.options.prefix, rt.overwrite);
+        let name := Closure::Property::mk(FunctionInfo::name_key, FunctionInfo::cell(Str(label.name)));
+        Some(Product::mk(q.behaviour.code, BuiltinCall, ctor, q.additional, realm, proto, true, [],
+            label.update(None), flag, [length, name]))
+    }
+}
+
+// ECMA-262 #sec-makearggetter
+namespace Arg {
+    fn getter(rt: Builtin::Runtime, name: JSString, env: ℕ) → Option<Builtin::Product<Getter>> {
+        let code := Builtin::Behaviour::mk(Getter::mk(name, env), false);
+        let request :=
+            Builtin::Request::mk(code, Arity(0), PublicName(StringKey(JSString::units([]))), [], Builtin::defaults);
+        Builtin::create(rt, request)
+    }
+
+    fn get(f: Getter, s: Store) → Option<Result<Value, Allocation>> {
+        match s(f.environment).inspect(f.name, false) {
+            Some(Ok(v)) => Some(Completion::normal(v)),
+            _ => None,
+        }
+    }
+}
+
+// ECMA-262 #sec-makeargsetter
+namespace Arg {
+    fn setter(rt: Builtin::Runtime, name: JSString, env: ℕ) → Option<Builtin::Product<Setter>> {
+        let code := Builtin::Behaviour::mk(Setter::mk(name, env), false);
+        let request :=
+            Builtin::Request::mk(code, Arity(1), PublicName(StringKey(JSString::units([]))), [], Builtin::defaults);
+        Builtin::create(rt, request)
+    }
+
+    fn put(f: Setter, s: Store, v: Value) → Option<Result<Unit, Allocation> × Store> {
+        match s(f.environment).set_mutable_binding(f.name, v, false) {
+            Err(_) => None,
+            Ok(env) => Some((Completion::normal(()), save(s, f.environment, env))),
+        }
+    }
+}

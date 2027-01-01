@@ -864,6 +864,83 @@ until construction behavior is added. `GetActiveScriptOrModule` may
 return `null` on an abstract stack. Whether a particular call site
 always has an owning script or module is a further obligation.
 
+## What do the hidden argument accessors capture?
+
+In a sloppy function with simple parameters you can sometimes reach the
+same binding through a parameter name and an index.
+
+```js
+function example(a) {
+    a = 3
+    const seen = arguments[0]
+    arguments[0] = 4
+    return [seen, a]
+}
+example(1)  // [3, 4]
+example()   // [undefined, 3]
+```
+
+The [getter and setter](../../examples/javascript/builtin_creation.hthr)
+on a parameter map capture an environment **identity** and a name.
+A copy of the initial value would miss both changes. The map is internal.
+JavaScript sees ordinary data descriptors when inspecting the indices.
+The example motivates two separate obligations. Which indices get a
+mapping? What happens to a mapped binding on access?
+
+[`Arg::accessors`](../../examples/javascript/argument_access.hthr) checks
+the two private function objects made for any name and environment.
+Their lengths are zero and one. Both have the empty name, no construct
+method and the current realm's function prototype. The behaviour payloads
+are a `Getter` and a `Setter` carrying the same name and environment ID.
+`Arg::linked` says that for **every** initialized mutable parameter and
+every new value, running the setter yields a normal completion and a store
+in which the getter returns that value. `Arg::independent` preserves every
+entry at a different pair of environment ID and name.
+
+The proof invokes the imported `GetBindingValue` and `SetMutableBinding`
+on the current declarative record. `None` exposes an unmet assertion.
+`Arg::waiting` shows why this matters during initialization. For a binding
+whose value is still absent, both methods would throw. A binding initialized
+to the JavaScript value `undefined` already satisfies the positive theorem.
+The result for an individual closure assumes its parameter exists at call
+time. It leaves the choice of indices and the lifetime of the mapping to
+the arguments object algorithms.
+
+### What does the built-in factory promise?
+
+```sh
+scripts/ecma-import/translate.py --show CreateBuiltinFunction
+scripts/ecma-import/translate.py --uses GetBindingValue
+```
+
+The [source reader](../../scripts/ecma-import/builtin_model.py) follows
+the realm, prototype and async defaults and the new object through both
+branches of `SetFunctionName`. The [slot requirements](../../scripts/ecma-import/builtin_schema.py)
+include the ordinary object rules and the initially empty private list.
+The behaviour parameter is polymorphic. Its description says whether it
+is a constructor. Additional slot names remain in order for the client to
+initialize. The model constructs a fresh object description. Allocation of
+its public identity and the execution of arbitrary built-in code are separate.
+
+[`Builtin::chosen`](../../examples/javascript/builtin_laws.hthr) shows
+that a supplied realm determines the default prototype even when a
+different realm is current. An explicit null prototype survives. The
+public `name` always includes a supplied prefix. The internal initial name
+can keep the original spelling, according to the release's per-call
+choice. `Builtin::capacity` gives the exact limit. The model runs out of
+room precisely when the final spelling needs at least 2⁵³ UTF-16 code
+units, including brackets around a described symbol and any prefix and
+space. This exposes the domain limit without inventing a JavaScript error.
+
+[`Builtin::published`](../../examples/javascript/builtin_publish.hthr)
+runs the two real property definitions on an extensible object with both
+keys free. The resulting store, including creation order and the initial
+name cell, agrees with the construction result. The two argument
+accessors always fit. The [independent reader](../../scripts/ecma-import/builtin_tree.py)
+also checks the order and arities of these calls, the exact captures and
+the three fields of `NormalCompletion`. The normal branch of `Result`
+represents a normal record with an empty target in this fragment.
+
 ## Which functions can you call with new?
 
 ```js

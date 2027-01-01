@@ -34,9 +34,12 @@ import promotion_model
 import promotion_tree
 from source import PROMOTION, IS_CTOR, PROMOTE
 import closure_model
+import builtin_model
+import builtin_schema
+import builtin_tree
 import closure_schema
 import closure_tree
-from source import CLOSURES, FUNCTION_TABLE, rows
+from source import BUILTINS, CLOSURES, FUNCTION_TABLE, rows
 import block_model
 import block_tree
 import declarative_tree
@@ -545,7 +548,7 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, CLOSURES, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, CLOSURES, BUILTINS, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
@@ -566,7 +569,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 631)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 635)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -630,8 +633,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (645, 2686))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (632, 2627, 109))
+        self.assertEqual((full["blocks"], full["steps"]), (649, 2714))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (636, 2655, 109))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1462,6 +1465,105 @@ class SourceMap(unittest.TestCase):
             changed = json.loads(raw.replace(old, wrong, 1))
             with self.assertRaises(ValueError):
                 promotion_tree.witness(r, changed, [assertion])
+
+    def test_builtin_layout_and_captured_call_interfaces(self):
+        rules = [r for r in self.rules if r.clause in builtin_schema.HEADERS]
+        self.assertEqual([len(r.steps) for r in rules], [1, 17, 5, 5])
+        self.assertEqual({destination(r) for r in rules}, {BUILTINS})
+        verify({BUILTINS: self.generated[BUILTINS]})
+        calls = {r.name: [data for _, sites in check_rule(r, self.interfaces).values() for _, data in sites]
+                 for r in rules}
+        self.assertEqual([(site["name"], len(site["arguments"])) for site in calls["CreateBuiltinFunction"]],
+                         [("SetFunctionLength", 2), ("SetFunctionName", 2), ("SetFunctionName", 3)])
+        for op, method, output, lemma in (("MakeArgGetter", "GetBindingValue", "Value", "read"),
+                                          ("MakeArgSetter", "SetMutableBinding", "Unused", "write")):
+            outer, inner, create = calls[op]
+            self.assertEqual((outer["name"], outer["arguments"][0]["inferred"]), ("NormalCompletion", output))
+            self.assertEqual((inner["name"], inner["marker"], inner["receiver"]["text"]), (method, "!", "_env_"))
+            self.assertIn("Arg::" + lemma, inner["normal"])
+            self.assertEqual([a["inferred"] for a in create["arguments"]],
+                             ["BuiltinBehaviour", "Index", "String", "List<SlotName>"])
+            self.assertEqual(create["result"], "BuiltinFunction")
+        for paragraph in builtin_schema.requirements(SNAPSHOT):
+            with self.assertRaisesRegex(ValueError, "slot requirements"):
+                read_algorithms(SNAPSHOT.replace(paragraph, ""), headers=builtin_schema.HEADERS, productions={})
+            with self.assertRaisesRegex(ValueError, "slot requirements"):
+                read_algorithms(SNAPSHOT + "\n" + paragraph, headers=builtin_schema.HEADERS, productions={})
+        for rule in rules:
+            for i in range(len(rule.steps)):
+                with self.subTest(rule=rule.name, removed=i + 1), self.assertRaises(ValueError):
+                    emit(replace(rule, steps=rule.steps[:i] + rule.steps[i + 1:]))
+
+    def test_builtin_creation_tracks_the_actual_bindings_and_choices(self):
+        normal, create, get, put = [r for r in self.rules if r.clause in builtin_schema.HEADERS]
+
+        def change(rule, step, old, new):
+            lines = list(rule.steps)
+            self.assertIn(old, lines[step - 1])
+            lines[step - 1] = lines[step - 1].replace(old, new)
+            return replace(rule, steps=tuple(lines))
+
+        for r, i, old, bad in (
+            (normal, 1, "~normal~", "~throw~"), (normal, 1, "~empty~", "_value_"),
+            (create, 1, "current", "initial"), (create, 2, "_realm_", "_outer_"),
+            (create, 4, "built-in-function-objects", "ordinary-objects"),
+            (create, 5, "_additionalInternalSlotsList_", "_internalSlotsList_"),
+            (create, 6, "_behaviour_", "_other_"), (create, 7, "[[Async]]", "[[Prototype]]"),
+            (create, 8, "_prototype_", "_realm_"), (create, 10, "_func_", "_realm_"),
+            (create, 11, "*null*", "*undefined*"), (create, 12, "_length_", "_name_"),
+            (create, 13, " is not ", " is "), (create, 14, "_name_", "_prefix_"),
+            (create, 16, ", _prefix_", ""), (create, 17, "_func_", "_realm_"),
+            (get, 1, "_name_ and _env_", "_env_ and _name_"), (get, 2, "! ", "? "),
+            (get, 3, "_getterClosure_", "_name_"), (get, 4, "_getter_", "_other_"),
+            (put, 1, "_value_", "_env_"), (put, 2, "_value_", "_name_"),
+            (put, 2, "NormalCompletion", "ThrowCompletion"), (put, 3, "« »", "« [[Realm]] »"),
+            (put, 5, "_setter_", "_setterClosure_"),
+        ):
+            wrong = change(r, i, old, bad)
+            with self.subTest(rule=r.name, step=i, old=old):
+                with self.assertRaises(ValueError):
+                    emit(wrong)
+                with self.assertRaises(ValueError):
+                    check_rule(wrong, self.interfaces)
+        for r, i, old, new, expected in (
+            (create, 3, "*false*", "*true*", "None => true"),
+            (create, 9, "*true*", "*false*", "realm, proto, false"),
+            (put, 2, "*false*", "*true*", "f.name, v, true"),
+            (get, 3, ", 0,", ", 1,", "Arity(1)"),
+        ):
+            self.assertIn(expected, builtin_model.read(change(r, i, old, new)).code)
+        renamed = SNAPSHOT
+        for old, new in (("_env_", "_envRecord_"), ("_func_", "_builtIn_"), ("_getterClosure_", "_read_"),
+                         ("_setterClosure_", "_write_"), ("_prototype_", "_proto_"), ("_value_", "_item_")):
+            renamed = renamed.replace(old, new)
+        for rule in read_algorithms(renamed, headers=builtin_schema.HEADERS, productions={}):
+            self.assertEqual(emit(rule), emit(self.named[rule.name]))
+            check_rule(rule, self.interfaces)
+
+    def test_builtin_tree_rechecks_the_record_and_optional_calls(self):
+        normal = self.named["NormalCompletion"]
+        fields = [[{"FieldLiteral": {"name": name}}, value] for name, value in (
+            ("Type", {"EnumLiteral": {"name": "normal"}}),
+            ("Value", declarative_tree.ref(declarative_tree.var("value"))),
+            ("Target", {"EnumLiteral": {"name": "empty"}}))]
+        record = {"RecordExpression": {"tname": "Completion Record", "fields": fields,
+                                        "form": {"SyntaxLiteral": {"prefix": None}}}}
+        step = {"ReturnStep": {"expr": record}}
+        body = {"BlockStep": {"block": {"StepBlock": {"steps": [{"SubStep": {"step": step, "directive": None}}]}}}}
+        self.assertIn("esmeta_normal", builtin_tree.witness(normal, body, []))
+        for old, wrong in (("Target", "Value"), ("normal", "return"), ("value", "other"), ("empty", "normal")):
+            with self.assertRaises(ValueError):
+                builtin_tree.witness(normal, json.loads(json.dumps(body).replace(old, wrong)), [])
+        create = self.named["CreateBuiltinFunction"]
+        sites = [Call("SetFunctionLength", 2, ""), Call("SetFunctionName", 2, ""), Call("SetFunctionName", 3, "")]
+        audit(create, Calls(named=sites), {})
+        for bad in (sites[::-1], sites[:2], sites[:2] + sites[1:2]):
+            with self.assertRaises(ValueError):
+                audit(create, Calls(named=bad), {})
+        header = create.header.replace("a non-negative integer or +&infin;", "a math value")
+        self.assertIn("positive infinity", check_header(create, header))
+        with self.assertRaises(ValueError):
+            check_header(create, header, strict=True)
 
     def test_ordinary_function_slots_and_typed_calls(self):
         active = self.named["GetActiveScriptOrModule"]
@@ -5841,8 +5943,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 631, "steps": 2627, "tests": 786, "assertions": 109, "calls": 1069,
-            "propagate": 434, "normal": 58, "refinements": 125, "from_assertions": 8, "suppressed": 4,
+            "rules": 635, "steps": 2655, "tests": 790, "assertions": 109, "calls": 1078,
+            "propagate": 434, "normal": 60, "refinements": 125, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -11185,6 +11287,22 @@ class Check(unittest.TestCase):
         ):
             with self.subTest(change=old):
                 self.reject_mutation(PROMOTION, old, wrong, "promotion_laws.hthr")
+
+    def test_builtin_proofs_need_the_right_realm_slots_and_live_capture(self):
+        for old, wrong, law in (
+            ("rt.function_proto(realm)", "rt.function_proto(rt.current)", "builtin_laws"),
+            ("Some(p) => p", "Some(p) => None", "builtin_laws"),
+            ("initial, q.options.prefix, rt.overwrite", "initial, q.options.prefix, true", "builtin_laws"),
+            ("[length, name]", "[name, length]", "builtin_laws"),
+            ("Getter::mk(name, env)", "Getter::mk(name, 0)", "argument_access"),
+            ("Setter::mk(name, env)", "Setter::mk(name, 0)", "argument_access"),
+            ("s(f.environment).inspect", "s(0).inspect", "argument_access"),
+            ("set_mutable_binding(f.name, v", "set_mutable_binding(f.name, Undefined", "argument_access"),
+            ("save(s, f.environment, env)", "save(s, 0, env)", "argument_access"),
+            ("Arity(1)", "Arity(0)", "argument_access"),
+        ):
+            with self.subTest(change=old):
+                self.reject_mutation(BUILTINS, old, wrong, law + ".hthr")
 
     def test_creation_proofs_reject_wrong_mode_owner_or_length(self):
         for old, wrong, law in (

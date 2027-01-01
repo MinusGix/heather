@@ -138,6 +138,10 @@ def calls(line):
     for match in re.finditer(r"\(|[?!] ", line):
         i = match.start()
         if match[0] == "(":
+            # Parentheses declare the argument of a captured setter.
+            if line[:i].endswith(" be a new Abstract Closure with parameters ") and re.match(
+                    rf"\({VAR}\) that captures {VAR} and {VAR} and performs the following steps when called:$", line[i:]):
+                continue
             # A code unit may carry its Unicode name in parentheses.
             if line[:i].endswith("the code unit 0x0020 ") and line[i:].startswith("(SPACE),"):
                 continue

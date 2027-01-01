@@ -1,0 +1,107 @@
+// The public name and the initial name have different update rules.
+// A supplied realm chooses the default prototype. Explicit null survives.
+import self::builtin_creation;
+
+namespace Builtin {
+    fn Slots<B: Sort>(rt: Runtime, q: Request<B>, obj: Product<B>) → Sort {
+        let r := match q.options.realm {
+            Some(other) => other,
+            None => rt.current,
+        };
+        let p := match q.options.proto {
+            Some(value) => value,
+            None => Some(rt.function_proto(r)),
+        };
+        let async := match q.options.is_async {
+            Some(b) => b,
+            None => false,
+        };
+        obj.realm = r
+            ∧ obj.proto = p
+            ∧ obj.is_async = Some(async)
+            ∧ obj.code = q.behaviour.code
+            ∧ obj.call = BuiltinCall
+            ∧ obj.construct = if q.behaviour.constructor { Some(BuiltinConstruct) } else { None }
+            ∧ obj.extensible = true
+            ∧ obj.private_elements = []
+            ∧ obj.additional = q.additional
+    }
+
+    theorem slots<B: Sort>(
+        rt: Runtime, q: Request<B>, obj: Product<B>,
+        made: create(rt, q) = Some(obj),
+    ): Slots(rt, q, obj) {
+        rw(create) in made;
+        match FunctionInfo::label(rt.descriptions, q.name, initial, q.options.prefix, rt.overwrite) generalizing (made) {
+            None => false_elim(Option::none_ne_some(made)),
+            Some(label) => {
+                rw(-Option::some_inj(made));
+                ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩
+            },
+        }
+    }
+
+    theorem chosen<B: Sort>(
+        rt: Runtime, q: Request<B>, obj: Product<B>, r: ℕ, realm: q.options.realm = Some(r),
+        omitted: q.options.proto = None,
+        made: create(rt, q) = Some(obj),
+    ): obj.realm = r ∧ obj.proto = Some(rt.function_proto(r)) {
+        have fields := slots(rt, q, obj, made);
+        rw(Slots, realm, omitted) in fields;
+        ⟨fields.left, fields.right.left⟩
+    }
+
+    theorem explicit_null<B: Sort>(
+        rt: Runtime, q: Request<B>, obj: Product<B>,
+        given: q.options.proto = Some(None),
+        made: create(rt, q) = Some(obj),
+    ): obj.proto = None {
+        have fields := slots(rt, q, obj, made);
+        rw(Slots, given) in fields;
+        fields.right.left
+    }
+
+    fn Room<B>(rt: Runtime, q: Request<B>) → Sort {
+        FunctionInfo::overhead(q.options.prefix) + FunctionInfo::base(rt.descriptions, q.name).len() < 2 ^ 53
+    }
+
+    fn size(n: FunctionInfo::Length) → Closure::Property {
+        Closure::Property::mk(FunctionInfo::length_key, FunctionInfo::cell(Number(FunctionInfo::as_number(n))))
+    }
+
+    fn label(name: JSString) → Closure::Property {
+        Closure::Property::mk(FunctionInfo::name_key, FunctionInfo::cell(Str(name)))
+    }
+
+    theorem replaces: FunctionInfo::Replaces(initial) { λ _ _ _ => Refl() }
+
+    theorem total<B>(rt: Runtime, q: Request<B>, room: Room(rt, q)):
+        ∃ obj: Product<B>, ∃ raw, full: JSString,
+        create(rt, q) = Some(obj)
+            ∧ raw.value = FunctionInfo::base(rt.descriptions, q.name)
+            ∧ full.value = FunctionInfo::chars(q.options.prefix, raw.value)
+            ∧ obj.initial_name = Some(if rt.overwrite { full } else { raw })
+            ∧ obj.own = [size(q.length), label(full)]
+    {
+        have ⟨raw, out, found, first, last, update⟩ :=
+            FunctionInfo::fits(rt.descriptions, q.name, initial, q.options.prefix, rt.overwrite, replaces, room);
+        rw(create, found);
+        ⟨_, raw, out.name, Refl(), first, { rw(first); last }, update(None), Refl()⟩
+    }
+
+    theorem capacity<B>(rt: Runtime, q: Request<B>):
+        create(rt, q) = None
+            ↔ 2 ^ 53 <= FunctionInfo::overhead(q.options.prefix) + FunctionInfo::base(rt.descriptions, q.name).len()
+    {
+        let title := FunctionInfo::base(rt.descriptions, q.name);
+        have absent := JSString::too_long(FunctionInfo::chars(q.options.prefix, title));
+        rw(-FunctionInfo::visible(rt.descriptions, q.name, initial, q.options.prefix, rt.overwrite),
+            FunctionInfo::count) in absent;
+        rw(create);
+        match FunctionInfo::label(rt.descriptions, q.name, initial, q.options.prefix, rt.overwrite) {
+            None => ⟨λ _ => absent.mp(Refl()), λ _ => Refl()⟩,
+            Some(out) => ⟨λ h => false_elim(Option::none_ne_some(h.symm)),
+                λ large => false_elim(Option::none_ne_some(absent.mpr(large).symm))⟩,
+        }
+    }
+}

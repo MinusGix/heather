@@ -1,0 +1,54 @@
+// Replay SetFunctionLength, then SetFunctionName, against the same
+// KeyLog. The extra cell models the selected function's [[InitialName]].
+// No user code can observe the intermediate null or unprefixed value.
+import self::builtin_laws;
+
+namespace Builtin {
+    fn Store → Sort { KeyLog<Option<JSString>> }
+
+    fn install<B>(rt: Runtime, q: Request<B>, ops: PropertyOps<Store>, id: ℕ) → Option<Eval<Store, Unit>> {
+        let write <- FunctionInfo::set_name(ops, id, q.name, q.options.prefix, rt.descriptions,
+            FunctionInfo::lift(initial), rt.overwrite, KeyLog::define);
+        Some(FunctionInfo::set_length(ops, id, q.length, KeyLog::define).bind(λ _ => write))
+    }
+
+    theorem fresh(
+        s: Store, id: ℕ, n: FunctionInfo::Length,
+        ready: FunctionInfo::Ready(s, id, FunctionInfo::name_key),
+    ): FunctionInfo::Ready(s.put(id, FunctionInfo::length_key, size(n).cell), id, FunctionInfo::name_key) {
+        have same := s.heap.frame(id, FunctionInfo::length_key, size(n).cell, id, FunctionInfo::name_key,
+            by ground(FunctionInfo::length_key, FunctionInfo::name_key));
+        ⟨ready.left, same.trans(ready.right)⟩
+    }
+
+    theorem unique(a, b: JSString, text: List<CodeUnit>, first: a.value = text, second: b.value = text): a = b {
+        Option::some_inj(JSString::unpack(text, a).mpr(first).symm.trans(JSString::unpack(text, b).mpr(second)))
+    }
+
+    theorem published<B>(
+        rt: Runtime, q: Request<B>, ops: PropertyOps<Store>, id: ℕ, s: Store,
+        room: Room(rt, q),
+        length_ready: FunctionInfo::Ready(s, id, FunctionInfo::length_key),
+        name_ready: FunctionInfo::Ready(s, id, FunctionInfo::name_key),
+    ):
+        ∃ obj: Product<B>, ∃ action: Eval<Store, Unit>,
+        create(rt, q) = Some(obj)
+            ∧ install(rt, q, ops, id) = Some(action)
+            ∧ action.run(s) = (Ok(()), FunctionInfo::replace(Closure::commit(obj.own, id, s), obj.initial_name))
+    {
+        have ⟨obj, raw, full, made, base, chars, slot, public⟩ := total(rt, q, room);
+        let t := s.put(id, FunctionInfo::length_key, size(q.length).cell);
+        have length := FunctionInfo::length(ops, id, q.length, s, length_ready);
+        have ⟨a, b, act, first, last, plan, done⟩ := FunctionInfo::complete(ops, id, q.name, q.options.prefix,
+            rt.descriptions, initial, rt.overwrite, t, replaces, fresh(s, id, q.length, name_ready), room);
+        rw(base) in chars;
+        rw(unique(a, raw, _, first, base), unique(b, full, _, last, chars)) in done;
+        rw(install, plan);
+        apply Exists::mk(obj);
+        apply Exists::mk(FunctionInfo::set_length(ops, id, q.length, KeyLog::define).bind(λ _ => act));
+        apply And::mk(made);
+        apply And::mk(Refl());
+        rw(Eval::bind, length, public, slot);
+        done
+    }
+}

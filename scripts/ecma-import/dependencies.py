@@ -7,6 +7,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 import syntax_families
+import builtin_schema
 import instantiation_grammar
 import strict_schema
 from references import COMPUTED, NAMED
@@ -250,8 +251,9 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
             return "a property key"
         if name in ("GetValue", "PutValue") and p["ty"] == "an ECMAScript language value or a Reference Record":
             return "a Reference Record or an ECMAScript language value"
-        if name == "SetFunctionName" and p["name"] == "name" and p["ty"] == "a Private Name, a Symbol, or a String":
-            return "a property key or Private Name"
+        if (name in ("SetFunctionName", "CreateBuiltinFunction") and p["name"] == "name"
+                and p["ty"] == "a Private Name, a Symbol, or a String"):
+            return "a property key or Private Name" if name == "SetFunctionName" else "a property key or a Private Name"
         if name == "EnumerableOwnProperties" and p["ty"] == "~key~, ~key+value~, or ~value~":
             return "~key~, ~value~, or ~key+value~"
         if name in ("ToPrimitive", "OrdinaryToPrimitive") and p["ty"] == "~number~ or ~string~":
@@ -274,6 +276,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     args = "".join(("optional " if optional is not None and i >= optional else "") + f"_{p['name']}_: {parameter_type(p)}, "
                    for i, p in enumerate(params))
     result = op["retTy"]
+    if name == "CreateBuiltinFunction" and result == "a Builtin Function Object":
+        result = "a built-in function object"
     if name == "OrdinaryFunctionCreate" and result == "an E C M A Script Function Object":
         result = "an ECMAScript function object"
     if name == "ArrayCreate" and result == "either a normal completion containing an Array or a throw completion":
@@ -314,7 +318,12 @@ def check_header(algorithm, header, *, strict=False):
                                           "TypedArrayLength", "TypedArrayByteLength")
             and header == algorithm.header.replace("a non-negative integer", "a math value")):
         return "ESMeta gives a math value for the length or index. Using a natural number."
-    if (not strict and algorithm.clause == SET_LENGTH
+    malformed = ("a normal completiona Recordeither an ECMAScript language value, an Abstract Closure, "
+                 "a math value, a grammar symbol, a Parse Node, or an enum value")
+    if (not strict and algorithm.clause == builtin_schema.NORMAL
+            and header == algorithm.header.replace("a normal completion", malformed)):
+        return "ESMeta concatenates descriptions of the result. Checking the three record fields."
+    if (not strict and algorithm.clause in (SET_LENGTH, builtin_schema.CREATE)
             and header == algorithm.header.replace("a non-negative integer or +&infin;", "a math value")):
         return "ESMeta gives a math value. Retaining natural numbers and positive infinity."
     if (not strict and algorithm.name == "TypedArrayElementSize"
@@ -565,6 +574,13 @@ def audit(algorithm, calls, arities):
                       "OrdinaryObjectCreate": ("", 1), "DefinePropertyOrThrow": ("!", 3)})
     if algorithm.name == "MakeConstructor":
         extra.update({"IsConstructor": ("", 1), "OrdinaryObjectCreate": ("", 1), "DefinePropertyOrThrow": ("!", 3)})
+    if algorithm.clause in (builtin_schema.GET, builtin_schema.SET):
+        method = "GetBindingValue" if algorithm.clause == builtin_schema.GET else "SetMutableBinding"
+        syntax.add("InvokeMethodExpression")
+        require(calls.other == {"InvokeMethodExpression": 1} and calls.methods == {"!" + method: 1}
+                and calls.named == [Call("NormalCompletion", 1, ""), Call("CreateBuiltinFunction", 4, "")],
+                "expected a captured parameter access and one built-in")
+        extra.update({"NormalCompletion": ("", 1), "CreateBuiltinFunction": ("", 4)})
     if algorithm.name == "OrdinaryFunctionCreate":
         syntax.add("ExpectedArgumentCount")
         extra.update({"OrdinaryObjectCreate": ("", 2), "IsStrict": ("", 1), "GetActiveScriptOrModule": ("", 0),
@@ -630,7 +646,12 @@ def audit(algorithm, calls, arities):
         for op in ("CreateDataProperty", "OrdinarySetWithOwnDescriptor"):
             if op in arities:
                 extra[op] = ("?", arities[op])
-    if algorithm.clause in (ARRAY_SET_LENGTH, ARRAY_DEFINE, ARRAY_CREATE):
+    if algorithm.clause == builtin_schema.CREATE:
+        require(calls.named == [Call("SetFunctionLength", 2, ""), Call("SetFunctionName", 2, ""),
+                                Call("SetFunctionName", 3, "")],
+                "expected a length and a name with and without a prefix")
+        checks = {"SetFunctionName", "SetFunctionLength"}
+    elif algorithm.clause in (ARRAY_SET_LENGTH, ARRAY_DEFINE, ARRAY_CREATE):
         # ToUint32 is ? on the value, ! on an array index. Ordinary
         # definition has both markers as well. Check their occurrences
         # in order, even if the total number of ! sites is unchanged.
@@ -671,7 +692,7 @@ def audit(algorithm, calls, arities):
                 "Object.getOwnPropertyDescriptors": 1, "ArraySetLength": 8,
                 "Array.[[DefineOwnProperty]]": 3, "ArrayCreate": 1, "CreateArrayFromList": 3, "CreateListFromArrayLike": 1,
                 "SetFunctionLength": 1, "SetFunctionName": 1, "DeclarativeEnvironmentRecord.SetMutableBinding": 2,
-                "BlockDeclarationInstantiation": 7, "MakeConstructor": 2}
+                "BlockDeclarationInstantiation": 7, "MakeConstructor": 2, "MakeArgGetter": 1, "MakeArgSetter": 1}
     if instantiation_grammar.METHOD.get(algorithm.clause) in (
             "InstantiateGeneratorFunctionObject", "InstantiateAsyncGeneratorFunctionObject"):
         expected[algorithm.name] = 1

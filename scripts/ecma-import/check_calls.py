@@ -28,6 +28,8 @@ import enumeration_model
 import function_model
 import declarative
 import block_model
+import builtin_model
+import builtin_schema
 import closure_model
 import closure_schema
 import promotion_model
@@ -69,7 +71,7 @@ from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_
 
 # Proxy and callable are overlapping classes. Keep their intersection
 # when reasoning about the successful edge of either test.
-OBJECTS = {"PlainObject", "Array", "DataView", "TypedArray", "ArrayBuffer", "PlainFunction", "NonCallableProxy", "CallableProxy"}
+OBJECTS = {"PlainObject", "Array", "DataView", "TypedArray", "ArrayBuffer", "PlainFunction", "BuiltinFunction", "NonCallableProxy", "CallableProxy"}
 LANGUAGE = {"Undefined", "Null", "Boolean", "String", "Symbol", "Number", "BigInt"} | OBJECTS
 NODES = set(strict_schema.SHAPES) | {n for f in syntax_families.FAMILIES for n in f.grammar.SHAPES}
 NODES |= {node_type(n) for n in identifier_model.LEAVES} | {
@@ -84,7 +86,9 @@ MEMBERS = {
     "MemoryOrder": {"SeqCst", "Unordered", "Init"},
     "Index": {"Radix", "OtherIndex"}, "FunctionLength": {"Radix", "OtherIndex", "PositiveInfinity"},
     "IntegerOrInfinity": {"Radix", "OtherIndex", "NegativeInteger", "PositiveInfinity", "NegativeInfinity"},
-    "Object": OBJECTS, "Function": {"PlainFunction", "CallableProxy"}, "Proxy": {"NonCallableProxy", "CallableProxy"},
+    "Object": OBJECTS, "Function": {"PlainFunction", "BuiltinFunction", "CallableProxy"}, "Proxy": {"NonCallableProxy", "CallableProxy"},
+    # The selected NormalCompletion calls take a value or ~unused~.
+    "NonCompletion": LANGUAGE | {"Unused"},
     "Value": LANGUAGE, "NonNumber": LANGUAGE - {"Number"},
     "Primitive": LANGUAGE - OBJECTS, "Stringable": LANGUAGE - OBJECTS - {"Symbol"},
     "List<Value>": {"List<Value>", "List<Key>", "List<String>"}, "List<Key>": {"List<Key>", "List<String>"},
@@ -136,7 +140,7 @@ CONSTANTS = {
     **{"[[" + k + "]]": "SlotName" for k in SLOT_NAMES},
     "*+0*<sub>𝔽</sub>": "Number", "*-0*<sub>𝔽</sub>": "Number",
     "the empty String": "String", "a new empty List": "List<CodePoint>",
-    "0": "Index", "~empty~": "Empty",
+    "0": "Index", "1": "Index", "~empty~": "Empty",
     "|StringNumericLiteral|": "GrammarGoal", "|StringIntegerLiteral|": "GrammarGoal",
     "*false*": "Boolean", "*true*": "Boolean", "*null*": "Null", "*undefined*": "Undefined",
     "~key~": "KeyTag", "~value~": "ValueTag", "~key+value~": "EntryTag",
@@ -179,7 +183,7 @@ class ArgumentMismatch(ValueError):
 
 
 def argument(text, expected, variables, catalog):
-    inferred = infer(text, variables, catalog)
+    inferred = expected if text == "« »" and expected.startswith("List<") else infer(text, variables, catalog)
     candidates, required = members(inferred), members(expected)
     if not candidates & required:
         raise ArgumentMismatch(text, inferred, expected)
@@ -419,6 +423,13 @@ def check_site(rule, site, variables, catalog):
         if site.marker != "!":
             raise ValueError("expected a normal write on a fresh descriptor object")
         data["normal"] = "display_store.hthr / ObjectHeap::write_entries on a fresh extensible object"
+    elif rule.clause in (builtin_schema.GET, builtin_schema.SET) and site.kind == "method":
+        # The two closures are private to the parameter map. The proof
+        # requires an initialized mutable binding at the time of use.
+        if site.marker != "!" or variables.get(site.base) != "Environment":
+            raise ValueError(f"expected a normal captured call to {site.name}")
+        lemma = "read" if rule.clause == builtin_schema.GET else "write"
+        data["normal"] = f"argument_access.hthr / Arg::{lemma} for an initialized mutable parameter"
     elif rule.clause == BLOCK_INIT and site.kind == "method":
         if site.marker != "!" or variables.get(site.base) != "DeclarativeEnvironment":
             raise ValueError(f"expected a normal declarative method call for {site.name}")
@@ -996,6 +1007,14 @@ def check_rule(rule, catalog):
             for site, data in sites:
                 if data["result"] != promotion_model.EXPECTED[site.name]:
                     raise ValueError(f"wrong constructor result for {site.name}")
+        return checked
+    if rule.clause in builtin_schema.HEADERS:
+        plan = builtin_model.read(rule)
+        checked = check_typed(rule, catalog, {}, plan.after)
+        for _, sites in checked.values():
+            for site, data in sites:
+                if data["result"] != builtin_model.RESULTS[site.name] or data.get("receiver", {}).get("refine"):
+                    raise ValueError(f"wrong built-in call contract for {site.name}")
         return checked
     if rule.clause == closure_schema.ACTIVE:
         closure_model.active(rule)

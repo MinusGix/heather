@@ -17,12 +17,13 @@ import lexical_schema
 import strict_schema
 import asi_schema
 import early_schema
+import builtin_schema
 import conflict_schema
 from call_sites import calls
 from source import DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "4cd2a7467e612ec403a82689a3d686df462a03fde88ec25579d8217c4f5603dc"
+PIN = "5183bd64a8fda017064a0cb1f0a183a4f5ccf2a272213daae24af8db4d57262e"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -132,6 +133,8 @@ def pinned(path=PATH):
 # Keep a disjunction until the algorithm has enough information to
 # discharge a refinement (e.g. a Value passed to Number::equal).
 TYPES = {
+    builtin_schema.BEHAVIOUR: "BuiltinBehaviour", "a built-in function object": "BuiltinFunction",
+    "any value except a Completion Record": "NonCompletion", "a normal completion": "NormalCompletion",
     "a List of byte values": "List<u8>", "a Number or a BigInt": "Number|BigInt",
     "a DataView": "DataView", "a DataView With Buffer Witness Record": "ViewWitness",
     "a TypedArray With Buffer Witness Record": "TypedWitness", "a TypedArray or a DataView": "TypedArray|DataView",

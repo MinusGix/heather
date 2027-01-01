@@ -1,0 +1,75 @@
+// CreateBuiltinFunction keeps the specification's choice of behaviour
+// polymorphic. The operation knows if its description says "constructor".
+// The slots added by a particular caller have no assigned values yet.
+import self::closure_inputs;
+import self::function_complete;
+import self::declarative_laws;
+
+namespace Builtin {
+    struct Runtime {
+        current: ℕ,
+        function_proto: ℕ → ℕ,
+        descriptions: FunctionInfo::Descriptions,
+        overwrite: Bool,
+    }
+
+    struct Options {
+        realm: Option<ℕ>,
+        // None defaults to the chosen realm's intrinsic. Some(None) is null.
+        proto: Option<Option<ℕ>>,
+        prefix: Option<JSString>,
+        is_async: Option<Bool>,
+    }
+
+    fn defaults → Options { Options::mk(None, None, None, None) }
+
+    struct Behaviour<B> {
+        code: B,
+        constructor: Bool,
+    }
+
+    struct Request<B> {
+        behaviour: Behaviour<B>,
+        length: FunctionInfo::Length,
+        name: FunctionInfo::Name,
+        additional: List<SlotName>,
+        options: Options,
+    }
+
+    struct Product<B> {
+        code: B,
+        call: Closure::Method,
+        construct: Option<Closure::Construct>,
+        additional: List<SlotName>,
+        realm: ℕ,
+        proto: Option<ℕ>,
+        extensible: Bool,
+        private_elements: List<PrivateElement>,
+        initial_name: Option<JSString>,
+        // Absent in ES2025. A present false is different from absence.
+        is_async: Option<Bool>,
+        own: List<Closure::Property>,
+    }
+
+    fn initial → FunctionInfo::Initial<Option<JSString>> { WithInitial(λ name _ => Some(name)) }
+
+    fn erased<B>(obj: Product<B>) → Product<B> { obj with { is_async = None } }
+}
+
+namespace Arg {
+    // A closure captures an identity. It looks up the current environment
+    // each time it runs, even if that environment has changed since capture.
+    fn Store → Sort { ℕ → DeclarativeEnvironment }
+
+    fn save(s: Store, id: ℕ, env: DeclarativeEnvironment) → Store { λ i => if i == id { env } else { s(i) } }
+
+    struct Getter {
+        name: JSString,
+        environment: ℕ,
+    }
+
+    struct Setter {
+        name: JSString,
+        environment: ℕ,
+    }
+}

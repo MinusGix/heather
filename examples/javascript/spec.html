@@ -424,6 +424,21 @@
           </emu-alg>
         </emu-clause>
 
+      <emu-clause id="sec-normalcompletion" type="abstract operation">
+        <h1>
+          NormalCompletion (
+            _value_: any value except a Completion Record,
+          ): a normal completion
+        </h1>
+        <dl class="header">
+          <dt>skip return checks</dt>
+          <dd>true</dd>
+        </dl>
+        <emu-alg>
+          1. Return Completion Record { [[Type]]: ~normal~, [[Value]]: _value_, [[Target]]: ~empty~ }.
+        </emu-alg>
+      </emu-clause>
+
       <emu-clause id="sec-ispropertyreference" type="abstract operation" oldids="ao-ispropertyreference">
         <h1>
           IsPropertyReference (
@@ -4556,6 +4571,45 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-createbuiltinfunction" type="abstract operation">
+      <h1>
+        CreateBuiltinFunction (
+          _behaviour_: an Abstract Closure, a set of algorithm steps, or some other definition of a function's behaviour provided in this specification,
+          _length_: a non-negative integer or +&infin;,
+          _name_: a property key or a Private Name,
+          _additionalInternalSlotsList_: a List of names of internal slots,
+          optional _realm_: a Realm Record,
+          optional _prototype_: an Object or *null*,
+          optional _prefix_: a String,
+          optional _async_: a Boolean,
+        ): a built-in function object
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>_additionalInternalSlotsList_ contains the names of additional internal slots that must be defined as part of the object. This operation creates a built-in function object.</dd>
+      </dl>
+      <emu-alg>
+        1. If _realm_ is not present, set _realm_ to the current Realm Record.
+        1. If _prototype_ is not present, set _prototype_ to _realm_.[[Intrinsics]].[[%Function.prototype%]].
+        1. If _async_ is not present, set _async_ to *false*.
+        1. Let _internalSlotsList_ be a List containing the names of all the internal slots that <emu-xref href="#sec-built-in-function-objects"></emu-xref> requires for the built-in function object that is about to be created.
+        1. Append to _internalSlotsList_ the elements of _additionalInternalSlotsList_.
+        1. Let _func_ be a new built-in function object that, when called, performs the action described by _behaviour_ using the provided arguments as the values of the corresponding parameters specified by _behaviour_. The new function object has internal slots whose names are the elements of _internalSlotsList_, and an [[InitialName]] internal slot.
+        1. Set _func_.[[Async]] to _async_.
+        1. Set _func_.[[Prototype]] to _prototype_.
+        1. Set _func_.[[Extensible]] to *true*.
+        1. Set _func_.[[Realm]] to _realm_.
+        1. Set _func_.[[InitialName]] to *null*.
+        1. Perform SetFunctionLength(_func_, _length_).
+        1. If _prefix_ is not present, then
+          1. Perform SetFunctionName(_func_, _name_).
+        1. Else,
+          1. Perform SetFunctionName(_func_, _name_, _prefix_).
+        1. Return _func_.
+      </emu-alg>
+      <p>Each built-in function defined in this specification is created by calling the CreateBuiltinFunction abstract operation.</p>
+    </emu-clause>
+
       <emu-clause id="sec-array-exotic-objects-defineownproperty-p-desc" type="internal method">
         <h1>
           [[DefineOwnProperty]] (
@@ -4660,6 +4714,46 @@
           <p>In steps <emu-xref href="#step-arraysetlength-newlen"></emu-xref> and <emu-xref href="#step-arraysetlength-numberlen"></emu-xref>, if _Desc_.[[Value]] is an object then its `valueOf` method is called twice. This is legacy behaviour that was specified with this effect starting with the 2<sup>nd</sup> Edition of this specification.</p>
         </emu-note>
       </emu-clause>
+
+        <emu-clause id="sec-makearggetter" type="abstract operation">
+          <h1>
+            MakeArgGetter (
+              _name_: a String,
+              _env_: an Environment Record,
+            ): a function object
+          </h1>
+          <dl class="header">
+            <dt>description</dt>
+            <dd>It creates a built-in function object that when executed returns the value bound for _name_ in _env_.</dd>
+          </dl>
+          <emu-alg>
+            1. Let _getterClosure_ be a new Abstract Closure with no parameters that captures _name_ and _env_ and performs the following steps when called:
+              1. Return NormalCompletion(! _env_.GetBindingValue(_name_, *false*)).
+            1. Let _getter_ be CreateBuiltinFunction(_getterClosure_, 0, *""*, « »).
+            1. NOTE: _getter_ is never directly accessible to ECMAScript code.
+            1. Return _getter_.
+          </emu-alg>
+        </emu-clause>
+
+        <emu-clause id="sec-makeargsetter" type="abstract operation">
+          <h1>
+            MakeArgSetter (
+              _name_: a String,
+              _env_: an Environment Record,
+            ): a function object
+          </h1>
+          <dl class="header">
+            <dt>description</dt>
+            <dd>It creates a built-in function object that when executed sets the value bound for _name_ in _env_.</dd>
+          </dl>
+          <emu-alg>
+            1. Let _setterClosure_ be a new Abstract Closure with parameters (_value_) that captures _name_ and _env_ and performs the following steps when called:
+              1. Return NormalCompletion(! _env_.SetMutableBinding(_name_, _value_, *false*)).
+            1. Let _setter_ be CreateBuiltinFunction(_setterClosure_, 1, *""*, « »).
+            1. NOTE: _setter_ is never directly accessible to ECMAScript code.
+            1. Return _setter_.
+          </emu-alg>
+        </emu-clause>
 
       <emu-clause id="sec-typedarray-getownproperty" oldids="sec-integer-indexed-exotic-objects-getownproperty-p" type="internal method">
         <h1>
@@ -9790,6 +9884,22 @@
       <p>When the term <dfn id="integer" oldids="mathematical integer" variants="integers">integer</dfn> is used in this specification, it refers to a mathematical value which is in the set of integers, unless otherwise stated. When the term <dfn id="integral-number" oldids="sec-isintegralnumber,sec-isinteger" variants="integral Numbers">integral Number</dfn> is used in this specification, it refers to a finite Number value whose mathematical value is in the set of integers.</p>
 
   <p>Unless otherwise specified in the description of a particular function, if a built-in function or constructor is given fewer arguments than the function is specified to require, the function or constructor shall behave exactly as if it had been given sufficient additional arguments, each such argument being the *undefined* value. Such missing arguments are considered to be “not present” and may be identified in that manner by specification algorithms. In the description of a particular function, the terms “*this* value” and “NewTarget” have the meanings given in <emu-xref href="#sec-built-in-function-objects"></emu-xref>.</p>
+
+    <p>All ordinary objects have an internal slot called [[Prototype]]. The value of this internal slot is either *null* or an object and is used for implementing inheritance. Assume a property named _P_ is missing from an ordinary object _O_ but exists on its [[Prototype]] object. If _P_ refers to a data property on the [[Prototype]] object, _O_ inherits it for get access, making it behave as if _P_ was a property of _O_. If _P_ refers to a writable data property on the [[Prototype]] object, set access of _P_ on _O_ creates a new data property named _P_ on _O_. If _P_ refers to a non-writable data property on the [[Prototype]] object, set access of _P_ on _O_ fails. If _P_ refers to an accessor property on the [[Prototype]] object, the accessor is inherited by _O_ for both get access and set access.</p>
+    <p>Every ordinary object has a Boolean-valued [[Extensible]] internal slot which is used to fulfill the extensibility-related internal method invariants specified in <emu-xref href="#sec-invariants-of-the-essential-internal-methods"></emu-xref>. Namely, once the value of an object's [[Extensible]] internal slot has been set to *false*, it is no longer possible to add properties to the object, to modify the value of the object's [[Prototype]] internal slot, or to subsequently change the value of [[Extensible]] to *true*.</p>
+
+        <p>All objects have an internal slot named [[PrivateElements]], which is a List of PrivateElements. This List represents the values of the private fields, methods, and accessors for the object. Initially, it is an empty List.</p>
+
+    <p>A built-in function object is an ordinary object; it must satisfy the requirements for ordinary objects set out in <emu-xref href="#sec-ordinary-object-internal-methods-and-internal-slots"></emu-xref>.</p>
+    <p>In addition to the internal slots required of every ordinary object (see <emu-xref href="#sec-ordinary-object-internal-methods-and-internal-slots"></emu-xref>), a built-in function object must also have the following internal slots:</p>
+    <ul>
+      <li>[[Realm]], a Realm Record that represents the realm in which the function was created.</li>
+      <li>[[InitialName]], a String that is the initial name of the function. It is used by <emu-xref href="#sec-function.prototype.tostring"></emu-xref>.</li>
+      <li>[[Async]], a Boolean that indicates whether the function has async function call and construct behaviour in BuiltinCallOrConstruct.</li>
+    </ul>
+    <p>The initial value of a built-in function object's [[Prototype]] internal slot is %Function.prototype%, unless otherwise specified.</p>
+    <p>A built-in function object must have a [[Call]] internal method that conforms to the definition in <emu-xref href="#sec-built-in-function-objects-call-thisargument-argumentslist"></emu-xref>.</p>
+    <p>A built-in function object has a [[Construct]] internal method if and only if it is described as a “constructor”, or some algorithm in this specification explicitly sets its [[Construct]] internal method. Such a [[Construct]] internal method must conform to the definition in <emu-xref href="#sec-built-in-function-objects-construct-argumentslist-newtarget"></emu-xref>.</p>
 
 <emu-grammar type="definition">
         BindingPattern[Yield, Await] :

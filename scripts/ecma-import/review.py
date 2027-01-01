@@ -43,6 +43,8 @@ import function_emit
 import function_model
 import declarative
 import block_model
+import builtin_model
+import builtin_schema
 import closure_model
 import promotion_model
 from source import PROMOTE
@@ -290,6 +292,7 @@ import bindings;
 import declarative;
 import block_instantiation;
 import function_creation;
+import builtin_creation;
 import promotion;
 import super_access;
 import conversions;
@@ -366,6 +369,7 @@ import references;"""]
         # The projection to the two lists is the same on shared inputs.
         headers = {k: v for k, v in HEADERS.items() if k not in ADDED}
         headers = descriptor_model.earlier_headers(headers)
+        headers[builtin_schema.CREATE] = headers[builtin_schema.CREATE].replace("optional _async_: a Boolean, ", "")
         headers["sec-requireobjectcoercible"] = "RequireObjectCoercible ( " + ARGUMENT + VALUE_RESULT
         headers[INITIALIZE] = headers[INITIALIZE].replace(" or a built-in function object", "")
         parts.extend(f"// No earlier body for {name}." for name in ADDED.values())
@@ -536,6 +540,16 @@ import references;"""]
             rule = resolved
         if rule.clause == PROMOTE:
             parts.append(promotion_model.compare(rule))
+            continue
+        if rule.clause in builtin_schema.HEADERS:
+            parts.append(builtin_model.compare(rule, earlier=digest == ES2025))
+            if digest == ES2025 and restrictions is not None:
+                if rule.clause == builtin_schema.CREATE:
+                    restrictions.append("CreateBuiltinFunction agrees after dropping the new Async slot.")
+                elif rule.clause == builtin_schema.GET:
+                    restrictions.append("MakeArgGetter agrees for an initialized declarative binding.")
+                elif rule.clause == builtin_schema.SET:
+                    restrictions.append("MakeArgSetter agrees after wrapping the earlier success in NormalCompletion.")
             continue
         if rule.clause in closure_schema.HEADERS:
             parts.append(closure_model.compare(rule, earlier=digest == ES2025))
