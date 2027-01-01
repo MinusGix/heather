@@ -116,7 +116,18 @@ impl<'a> Elab<'a, '_> {
         for (a, x) in [(a, x), (b, y)] {
             if self.a.unsolved(a)? + self.a.unsolved(x)? == 0 { continue }
             self.a.scope = self.ctx.iter().map(|&(_, ty)| ty).collect();
-            let compared = self.a.within(|solver| solver.attempt(self.module, a, x, true));
+            let compared = self.a.within(|solver| {
+                if !self.module.certain.get() && let Some((l, r)) = solver.projected_calls(self.module, a, x) {
+                    let rest = solver.hold_back();
+                    let guess = solver.attempt(self.module, l, r, false);
+                    solver.give_back(rest);
+                    if guess.is_ok() {
+                        self.module.presumed.set(true);
+                        return Ok(())
+                    }
+                }
+                solver.attempt(self.module, a, x, true)
+            });
             self.a.scope.clear();
             if compared.is_ok() && self.resolve_known()? { return Ok(true) }
         }

@@ -261,6 +261,21 @@ impl Arena {
         self.same_parts(module, x, y, d, defer)
     }
 
+    /// In a pair of equations, `run(x).fst` and `run(y).fst` may reveal
+    /// the instance for `run` before computing either record. Equating the
+    /// calls is a guess. A field can forget some of its input.
+    pub(super) fn projected_calls(&self, module: &Module, a: E, b: E) -> Option<(E, E)> {
+        let ((Global(i, _), xs), (Global(j, _), ys)) = (self.head_args(a), self.head_args(b)) else { return None };
+        if i != j { return None }
+        let &(id, _) = module.observations.get(&i)?;
+        let family = &module.families[&id];
+        let at = family.params.len() + family.indices;
+        if family.class || xs.len() != at + 1 || ys.len() != at + 1 { return None }
+        let (x, y) = (xs[at], ys[at]);
+        matches!((self.head_of(x), self.head_of(y)), (Global(f, _), Global(g, _))
+            if f == g && matches!(module.definitions.get(f as usize), Some(Some(_)))).then_some((x, y))
+    }
+
     /// Whether both sides match on a value of one type.
     fn same_match(&self, x: E, y: E) -> bool {
         matches!((self.head_of(x), self.head_of(y)), (Rec(i, _), Rec(j, _)) if i == j)

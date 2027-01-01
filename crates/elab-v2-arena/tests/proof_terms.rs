@@ -6,7 +6,9 @@ use heather_elab_v2_arena::Module;
 use heather_k1::wire;
 use heather_syntax_v2::parse_file;
 
-fn accept(src: &str) {
+fn accept(src: &str) { checked_steps(src); }
+
+fn checked_steps(src: &str) -> u64 {
     let mut m = Module::default();
     let mut batch = vec![];
     let ast = parse_file(src);
@@ -15,6 +17,7 @@ fn accept(src: &str) {
     // The small kernel has to agree with everything accepted here.
     let ds = m.reference_batch(0, &batch).unwrap();
     assert_eq!(wire::replay(&wire::encode(&ds).unwrap(), Default::default()).unwrap().len(), m.len());
+    m.steps().0
 }
 
 const DOT: &str = "struct Dot { at: Nat, name: Nat }\n";
@@ -206,4 +209,37 @@ fn chained_instances_resolve_before_unfolding_calls() {
             wrap(op, laws.unit, f, x) == wrap(op, laws.unit, f, x) { Refl() }
         fn target(x: Nat) -> Nat { wrap(λ a b => a + b, 0, λ n => n + 1, x) }
         theorem use_it(x: Nat): target(x) == target(x) { flip(rule(x)) }");
+}
+
+#[test]
+fn an_instance_can_come_from_the_call_before_projection() {
+    let prelude = format!("{DOT}
+        class Mark<A> {{ see: A -> Nat }}
+        instance Mark<Nat> {{ see := λ x => x }}");
+    let steps = checked_steps(&format!("{prelude}
+        fn build<A: Mark>(x: A, n: Nat) -> Dot {{
+            match n {{
+                0 => Dot::mk(x.see(), 0),
+                Succ(k) with (ih) => Dot::mk(Succ(ih.at), k),
+            }}
+        }}
+        fn read<A: Mark>({{ x: A }}, y: Nat, h: build(x, 128).at == y) -> Nat {{ x.see() }}
+        fn again(x, y: Nat, h: build(x, 128).at == y) -> Nat {{ read(y, h) }}
+        theorem found(x, y: Nat, h: build(x, 128).at == y): again(x, y, h) == x {{ Refl() }}"));
+    assert!(steps < 10_000, "{steps} steps");
+
+    // The first field can forget x. In that case use z from the last
+    // argument, even if the equation first suggested using x.
+    let later = |a, b| format!("{prelude}
+        struct At<A>(x: A) {{ tag: Nat }}
+        fn stamp<A: Mark>(x: A) -> Dot {{ Dot::mk({a}, {b}) }}
+        fn read<A: Mark>({{ x: A }}, y: Nat, h: stamp(x).at == y, w: At(x)) -> Nat {{ x.see() }}
+        fn again(x, y, z: Nat, h: stamp(x).at == y, w: At(z)) -> Nat {{ read(y, h, w) }}
+        theorem found(x, y, z: Nat, h: stamp(x).at == y, w: At(z)): again(x, y, z, h, w) == z {{ Refl() }}");
+    accept(&later("0", "x.see()"));
+    let wrong = later("x.see()", "0");
+    let bad = parse_file(&wrong);
+    assert!(bad.errors.is_empty());
+    let err = Module::default().extend(&bad).unwrap_err();
+    assert!(err.message.contains("type mismatch"), "{}", err.message);
 }
