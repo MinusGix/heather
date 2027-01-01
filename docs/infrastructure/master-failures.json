@@ -154,5 +154,11 @@
     "date": "2027-01-01T21:06:25Z",
     "failed": 1,
     "summary": "The unsaved_typing_and_unsaved_imported_overlay sequence against scripts/capped target/release/heather lsp kept the type error after closing the helper. Reproduced in 1 of 2 runs with a newly created file and 1 of 1 with the helper file one minute old. See editor-overlay-stamp."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T21:40:15Z",
+    "failed": 4,
+    "summary": "A second heather processor --quick starting from the first run's output wrote duplicate [measured] tables in 4 of 4 profiles. The separate timing assertion passed in all four. See repeated-processor-measurement."
   }
 ]
