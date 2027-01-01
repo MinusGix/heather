@@ -1,0 +1,83 @@
+// A returning completion service that releases an entire allocation.
+// Bytes may remain physically present. No permission to use those bytes
+// survives. Each pending job needs its own allocation, separate from
+// the local head. Its embedded node need not start at offset zero.
+export import self::visit;
+export import examples::c::links::lifetime;
+import std::data::list::mem;
+
+namespace C::Source::Links::Queue::Callback {
+    fn finish(s: State, id: ℕ) → State {
+        State::mk(s.world.end_lifetime(id), s.heap)
+    }
+
+    fn release(s: State, e: Event, t: State) → Sort { t = finish(s, e.argument.fst) }
+
+    struct Dedicated(k: Context, h: Store::Address) {
+        local: (s: Store::Space) → (a: Store::Address) → k.typed(s, a) → h.fst ≠ a.fst,
+        single: (s: Store::Space) → (a, b: Store::Address)
+            → k.typed(s, a) → k.typed(s, b) → a.fst = b.fst → a = b,
+        keep: (s: Store::Space) → (a: Store::Address) → (id: ℕ)
+            → k.typed(s, a) → a.fst ≠ id → k.typed(Store::end_lifetime(s, id), a),
+        range: (s: Store::Space) → (q: Store::Address) → (id: ℕ)
+            → q.fst ≠ id → k.chars(Store::end_lifetime(s, id), q) = k.chars(s, q),
+    }
+
+    namespace Dedicated(
+        { k: Context }, { h: Store::Address }, d: Dedicated(k, h),
+    ) {
+        theorem retained(
+            { w: World }, { m: Store::Pointers::Heap }, { q: Store::Address }, { j: Job }, { id: ℕ },
+            old: Contents(k, w, m, q, j),
+            other: q.fst ≠ id,
+        ): Contents(k, w.end_lifetime(id), m, q, j) {
+            have apart: j.address.fst ≠ id := { rw(old.valid.member) in other; other };
+            let valid := old.valid;
+            have permitted: Store::Subobject::Source(k.chars(Store::end_lifetime(w.space, id), q), q, 24, j.address) := {
+                rw(d.range(w.space, q, id, other));
+                old.allowed
+            };
+            Contents::mk(Valid::mk(valid.member, d.keep(w.space, j.address, id, valid.typed, apart),
+                valid.bytes.keep(apart), valid.work, valid.marker, valid.done),
+                permitted, old.prefix.kept(id), old.work, old.done)
+        }
+
+        theorem apart(
+            { w: World }, { p, q: Store::Address }, { a, b: Job },
+            x: Valid(k, w, p, a),
+            y: Valid(k, w, q, b),
+            diff: q ≠ p,
+        ): p.fst ≠ b.address.fst {
+            rw(x.member);
+            λ same => {
+                have eq := d.single(w.space, a.address, b.address, x.typed, y.typed, same);
+                diff({ rw(y.member, x.member, Job::node, eq); Refl() })
+            }
+        }
+    }
+
+    theorem After::release(
+        { b: Batch }, { h, q: Store::Address }, { s: State }, { xs: Nodes },
+        a: After(b, h, q, s, xs),
+        d: Dedicated(b.context, h),
+    ): Ready(h, b.pending, finish(s, b.jobs(q).address.fst), xs) {
+        let old := a.ready;
+        let id := b.jobs(q).address.fst;
+        have outside: (p: Store::Address) → p ∈ xs → p.fst ≠ id := λ p member =>
+            d.apart(Each::at(old.extra, member).valid, a.job.valid, away(a.gone, member));
+        let r := old.queue;
+        let local := r.head.kept(d.local(s.world.space, b.jobs(q).address, a.job.valid.typed));
+        Ready::mk(Layout::mk(old.layout.size, old.layout.next.kept(id), old.layout.prev.kept(id)),
+            Ring::mk(local, r.nodes.transform(λ p inside item => item.kept(outside(p, inside))),
+                r.unique, r.front, r.back, r.inner),
+            Each::transform(old.extra, λ p inside job => d.retained(job, outside(p, inside))))
+    }
+
+    theorem releasing(
+        b: Batch, h: Store::Address, code: u32,
+        d: Dedicated(b.context, h),
+    ): Returns(b, h, code, release) {
+        Returns::mk(Preserves::mk(λ q s xs a t eq => { rw(eq); a.release(d) }),
+            λ q s xs a => ⟨finish(s, b.jobs(q).address.fst), Refl()⟩)
+    }
+}

@@ -1,0 +1,67 @@
+export import self::events;
+import std::core::option;
+import std::data::list::mem;
+
+namespace C::Source::Links::Queue::Callback {
+    // A callback may release the current job. It owes no facts about
+    // that job after the call. The shared queue can also change.
+    struct After(b: Batch, h, q: Store::Address, s: State, xs: Nodes) {
+        job: Contents(b.context, s.world, s.heap, q, b.jobs(q)),
+        ready: Ready(h, b.pending, s, xs),
+        head: h ≠ q,
+        gone: q ∉ xs,
+    }
+
+    theorem Batch::after(
+        b: Batch, { api: Routines }, { h, q: Store::Address }, { s: State }, { xs: Nodes },
+        ok: Ready(h, b.pending, s, [q, ..xs]),
+        result: Taken(api, s.world, s.heap, h, q, xs),
+    ): After(b, h, q, State::mk(s.world, result.out), xs) {
+        let now := b.taken(ok, result);
+        After::mk(now.left, now.right, away(ok.queue.unique.fst, Inl(Refl())), ok.queue.unique.snd.fst)
+    }
+
+    struct Preserves(b: Batch, h: Store::Address, code: u32, invoke: Action) {
+        rest: (q: Store::Address) → (s: State) → (xs: Nodes)
+            → After(b, h, q, s, xs)
+                → (t: State) → invoke(s, b.expect(code, q), t) → Ready(h, b.pending, t, xs),
+    }
+
+    struct Returns(b: Batch, h: Store::Address, code: u32, invoke: Action) {
+        preserves: Preserves(b, h, code, invoke),
+        step: (q: Store::Address) → (s: State) → (xs: Nodes)
+            → After(b, h, q, s, xs) → ∃ t: State, invoke(s, b.expect(code, q), t),
+    }
+
+    theorem Preserves::stable(
+        { b: Batch }, { h: Store::Address }, { code: u32 }, { invoke: Action },
+        p: Preserves(b, h, code, invoke),
+        api: Routines,
+    ): Stable(api, b.context.dispatch(code, invoke), h, b.pending, b.expect(code)) {
+        Stable::mk(λ s q xs ok result e t call => {
+            let now := b.after(ok, result);
+            let actual := b.observed(code := code, invoke := invoke, now.job, call);
+            ⟨actual.left, p.rest(q, _, xs, now, t, actual.right)⟩
+        })
+    }
+
+    theorem Returns::service(
+        { b: Batch }, { h: Store::Address }, { code: u32 }, { invoke: Action },
+        p: Returns(b, h, code, invoke),
+        api: Routines,
+    ): Service(api, b.context.dispatch(code, invoke), h, b.pending, b.expect(code)) {
+        Service::mk(p.preserves.stable(api), λ s q xs ok result => {
+            let now := b.after(ok, result);
+            have ⟨t, run⟩ := p.step(q, _, xs, now);
+            ⟨b.expect(code, q), t, b.jobs(q), now.job.read, now.job.valid, Refl(), run⟩
+        })
+    }
+
+    // A checkable instance of both rules. Other implementations can
+    // release the request or enqueue another, subject to the rest rule.
+    fn observe(s: State, e: Event, t: State) → Sort { s = t }
+
+    theorem observer(b: Batch, h: Store::Address, code: u32): Returns(b, h, code, observe) {
+        Returns::mk(Preserves::mk(λ q s xs now t eq => { rw(-eq); now.ready }), λ q s xs now => ⟨s, Refl()⟩)
+    }
+}

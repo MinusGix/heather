@@ -1,0 +1,72 @@
+// The observation is the actual indirect call. It does not come from
+// indexing the input queue. In particular dispatch never sees Batch.
+export import self::job;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback {
+    fn Action → Sort(1) { State → Event → State → Sort }
+
+    fn Context::dispatch(k: Context, code: u32, invoke: Action) → Dispatch(Event) {
+        λ q s e t => ∃ j: Job, k.read(s, q) = Some(j)
+            ∧ Valid(k, s.world, q, j)
+            ∧ e = j.event(k, code)
+            ∧ invoke(s, e, t)
+    }
+
+    struct Batch {
+        context: Context,
+        jobs: Store::Address → Job,
+    }
+
+    namespace Batch(b: Batch) {
+        fn expect(code: u32, q: Store::Address) → Event { b.jobs(q).event(b.context, code) }
+
+        fn pending(s: State, xs: Nodes) → Sort {
+            Each(xs, λ q => Contents(b.context, s.world, s.heap, q, b.jobs(q)))
+        }
+
+        theorem transfer(
+            { w: World }, { m, out: Store::Pointers::Heap }, { xs: Nodes },
+            old: b.pending(State::mk(w, m), xs),
+            { env: Names }, { post: Trace },
+            eff: Effect(w, env, m, out, post),
+        ): b.pending(State::mk(w, out), xs) {
+            match xs {
+                [] => Triv,
+                [q, ..rest] with (ih) => {
+                    have job: Contents(b.context, w, m, q, b.jobs(q)) := old.left;
+                    ⟨job.after(eff), ih(old.right)⟩
+                },
+            }
+        }
+
+        theorem taken(
+            { api: Routines }, { h, q: Store::Address }, { s: State }, { xs: Nodes },
+            ok: Ready(h, b.pending, s, [q, ..xs]),
+            result: Taken(api, s.world, s.heap, h, q, xs),
+        ):
+            Contents(b.context, s.world, result.out, q, b.jobs(q))
+                ∧ Ready(h, b.pending, State::mk(s.world, result.out), xs)
+        {
+            have job: Contents(b.context, s.world, s.heap, q, b.jobs(q)) := ok.extra.left;
+            ⟨job.after(result.effect),
+                Ready::mk(ok.layout, result.rest, b.transfer(ok.extra.right, result.effect))⟩
+        }
+
+        // This also holds for a nondeterministic function body. Only
+        // the selected callee and arguments are fixed at this point.
+        theorem observed(
+            { w: World }, { m: Store::Pointers::Heap }, { q: Store::Address },
+            job: Contents(b.context, w, m, q, b.jobs(q)),
+            { e: Event }, { code: u32 }, { invoke: Action }, { t: State },
+            call: b.context.dispatch(code, invoke, q, State::mk(w, m), e, t),
+        ): e = b.expect(code, q) ∧ invoke(State::mk(w, m), b.expect(code, q), t) {
+            have ⟨j, read, valid, same, run⟩ := call;
+            have identity := Option::some_inj(read.symm.trans(job.read));
+            have value: e = b.expect(code, q) := { rw(same, identity); Refl() };
+            rw(value) in run;
+            ⟨value, run⟩
+        }
+    }
+}

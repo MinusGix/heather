@@ -1,0 +1,48 @@
+export import self::protected;
+export import examples::c::store::lifetime;
+import std::data::list::mem;
+
+namespace C::Source::Links {
+    fn World::end_lifetime(w: World, id: ℕ) → World {
+        w with { space = Store::end_lifetime(w.space, id) }
+    }
+
+    theorem Field::kept({ w: World }, { i: ℕ }, f: Field(w, i), id: ℕ): Field(w.end_lifetime(id), i) {
+        Field::mk(f.type_ok, f.bound)
+    }
+
+    theorem Record::kept(
+        { w: World }, { p: Store::Address }, { write: Bool }, { id: ℕ },
+        r: Record(w, p, write),
+        other: p.fst ≠ id,
+    ): Record(w.end_lifetime(id), p, write) {
+        Record::mk(r.typed, r.live.keep(other))
+    }
+
+    theorem Record::earlier(
+        { w: World }, { p: Store::Address }, { write: Bool }, { id: ℕ },
+        r: Record(w.end_lifetime(id), p, write),
+    ): Record(w, p, write) {
+        Record::mk(r.typed, Store::Region::prior(r.live))
+    }
+
+    theorem Protected::kept(
+        { w: World }, { p: Store::Address }, { n: ℕ },
+        h: Protected(w, p, n),
+        id: ℕ,
+    ): Protected(w.end_lifetime(id), p, n) {
+        λ q r => h(q, Record::earlier(r))
+    }
+
+    theorem Each::transform<A>(
+        { xs: List<A> }, { p, q: A → Sort },
+        old: Each(xs, p),
+        step: (a: A) → a ∈ xs → p(a) → q(a),
+    ): Each(xs, q) {
+        match xs {
+            [] => Triv,
+            [a, .._] with (ih) =>
+                ⟨step(a, Inl(Refl()), old.left), ih(old.right, λ b inside => step(b, Inr(inside)))⟩,
+        }
+    }
+}

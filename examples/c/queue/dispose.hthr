@@ -1,0 +1,56 @@
+// Which allocations are live at a completed traversal? This property
+// is independent of the order argument and applies to any event trace.
+export import self::release;
+export import self::replay;
+import std::core::option;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::Links::Queue::Callback {
+    fn remove(s: Store::Space, e: Event) → Store::Space { Store::end_lifetime(s, e.argument.fst) }
+
+    fn ids(events: List<Event>) → List<ℕ> { events.map(λ e => e.argument.fst) }
+
+    struct Released(before, after: Store::Space, events: List<Event>) {
+        dead: (id: ℕ) → id ∈ ids(events) → after(id) = None,
+        frame: (id: ℕ) → id ∉ ids(events) → after(id) = before(id),
+    }
+
+    theorem discarded(s: Store::Space, events: List<Event>): Released(s, replay(remove, s, events), events) {
+        match events generalizing (s) {
+            [] => Released::mk(λ id impossible => match impossible {}, λ id _ => Refl()),
+            [e, ..rest] with (ih) => {
+                let after := ih(remove(s, e));
+                Released::mk(
+                    λ id yes => match yes {
+                        Inl(hit) => if seen: id ∈ ids(rest) {
+                            after.dead(id, seen)
+                        } else {
+                            have gone: remove(s, e, id) = None := { rw(hit); Store::dead(s, e.argument.fst) };
+                            after.frame(id, seen).trans(gone)
+                        },
+                        Inr(seen) => after.dead(id, seen),
+                    },
+                    λ id no => after.frame(id, λ seen => no(Inr(seen))).trans(
+                        Store::remains(s, e.argument.fst, id, λ eq => no(Inl(eq)))
+                    ),
+                )
+            },
+        }
+    }
+
+    theorem disposed(
+        { api: Routines }, { k: Context }, { code: u32 }, { h: Store::Address }, { s, out: State }, { count: ℕ },
+        { trace: List<Event> },
+        run: Loop(api, k.dispatch(code, release), h, s, out, count, trace),
+    ): Released(s.world.space, out.world.space, trace) {
+        have effect: out.world.space = replay(remove, s.world.space, trace) :=
+            run.project(λ w => w.space, remove, λ q t e u call => {
+                have ⟨j, read, live, actual, done⟩ := call;
+                rw(done);
+                Refl()
+            });
+        rw(effect);
+        discarded(s.world.space, trace)
+    }
+}

@@ -1,0 +1,33 @@
+// Project a callback trace onto any observation of the world whose
+// update is determined by the event. Ordinary list operations change
+// cells alone, so they need no frame lemmas for this observation.
+export import self::order;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue {
+    fn replay<A, V>(step: V → A → V, initial: V, trace: List<A>) → V {
+        match trace generalizing (initial) {
+            [] => initial,
+            [e, .._] with (more) => more(step(initial, e)),
+        }
+    }
+
+    theorem Loop::project<A, V>(
+        { api: Routines }, { call: Dispatch(A) }, { h: Store::Address }, { s, out: State }, { count: ℕ },
+        { trace: List<A> },
+        run: Loop(api, call, h, s, out, count, trace),
+        view: World → V, step: V → A → V,
+        law: (q: Store::Address) → (a: State) → (e: A) → (b: State)
+            → call(q, a, e, b) → view(b.world) = step(view(a.world), e),
+    ): view(out.world) = replay(step, view(s.world), trace) {
+        match trace generalizing (s, count) {
+            [] => { rw(run.right); Refl() },
+            [e, ..rest] with (ih) => {
+                have ⟨q, first, m, t, removed, dispatch, limit, more⟩ := run.right;
+                have next := law(q, State::mk(s.world, m), e, t, dispatch);
+                rw(replay, ih(t, count + 1, more), next);
+                Refl()
+            },
+        }
+    }
+}

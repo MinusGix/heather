@@ -1,0 +1,45 @@
+// Ending the lifetime of one allocation revokes every interior
+// permission. It leaves the identities of all other allocations alone.
+export import self::space;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Store {
+    fn end_lifetime(s: Space, id: ℕ) → Space {
+        λ i => if i = id { None } else { s(i) }
+    }
+
+    theorem dead(s: Space, id: ℕ): end_lifetime(s, id, id) = None {
+        by ground(end_lifetime)
+    }
+
+    theorem remains(s: Space, id, i: ℕ, other: i ≠ id): end_lifetime(s, id, i) = s(i) {
+        by ground(end_lifetime, other)
+    }
+
+    namespace Region({ s: Space }, { p: Address }, { n: ℕ }, { write: Bool }) {
+        theorem move(r: Region(s, p, n, write), { t: Space }, same: t(p.fst) = s(p.fst)): Region(t, p, n, write) {
+            Region::mk(r.block, same.trans(r.live), r.fits, r.permitted)
+        }
+
+        theorem keep(
+            r: Region(s, p, n, write),
+            { id: ℕ },
+            other: p.fst ≠ id,
+        ): Region(end_lifetime(s, id), p, n, write) {
+            r.move(remains(s, id, p.fst, other))
+        }
+
+        theorem absent({ id: ℕ }, r: Region(end_lifetime(s, id), p, n, write)): p.fst ≠ id {
+            λ same => {
+                have bad := r.live;
+                rw(same, dead) in bad;
+                by ground(bad)
+            }
+        }
+
+        theorem prior({ id: ℕ }, r: Region(end_lifetime(s, id), p, n, write)): Region(s, p, n, write) {
+            r.move(remains(s, id, p.fst, r.absent).symm)
+        }
+    }
+}
