@@ -218,7 +218,7 @@ impl Reader<'_, '_, '_> {
         let (head, args) = self.t.el.a.head_args(x);
         let N::Global(id, ls) = head else { return Ok(false) };
         let Some(&(of_struct, _)) = self.t.el.module.observations.get(&id) else { return Ok(false) };
-        let params = self.t.el.module.modes.get(&of_struct).map_or(0, Vec::len);
+        let params = self.t.el.module.modes.get(&of_struct).map_or(0, |modes| modes.len());
         if args.len() != params + 1 { return Ok(false) }
         let ty = self.t.put(N::Global(of_struct, ls))?;
         let ty = self.t.apply(ty, &args[..params])?;
