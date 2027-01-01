@@ -25,7 +25,7 @@ from call_sites import calls
 from source import MODULE_METHODS, DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "ea6e1d6011feb28e2d50f456acb04feda867377851b51d4454de713c4638266b"
+PIN = "72fa4df52775a0dc4929d0a9d26d6d638994b6547e5f267a899b2ff03faf8269"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -213,6 +213,8 @@ TYPES = {
     "a List of ModuleRequest Records": "List<ModuleRequest>", "a List of ExportEntry Records": "List<ExportEntry>",
     "ECMAScript source text": "CodePoints", "anything": "Any", "a grammar symbol": "GrammarSymbol",
     "a Source Text Module Record or a non-empty List of *SyntaxError* objects": "SourceTextModule|SyntaxErrors",
+    "an instance of a concrete subclass of Module Record": "Module",
+    "a Module Namespace Object": "NamespaceObject", "a module namespace exotic object": "NamespaceObject",
     module_schema.MODULE_LIST: "List<SourceTextModule>",
     module_schema.VISITED: "List<ResolvePair>", module_schema.RESOLUTION: "ResolvedBinding|Null|Ambiguous",
     "a ModuleRequest Record or a LoadedModuleRequest Record": "ModuleRequest|LoadedModuleRequest",

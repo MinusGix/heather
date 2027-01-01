@@ -34,6 +34,8 @@ import module_schema
 import request_model
 import resolve_model
 import module_names_model
+import namespace_schema
+import namespace_model
 import parse_module_model
 import block_model
 import arguments_methods
@@ -1334,6 +1336,8 @@ def check_rule(rule, catalog):
         binding_model.access(rule)
     if rule.name == "InitializeBinding":
         binding_model.binding(rule)
+    if rule.clause in namespace_schema.HEADERS:
+        return check_typed(rule, catalog, {}, before=namespace_model.read(rule))
     if rule.clause == module_schema.PARSE:
         return check_typed(rule, catalog, {}, before=parse_module_model.read(rule).before)
     if rule.clause in module_schema.METHODS:

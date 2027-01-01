@@ -1,5 +1,5 @@
-// MakeBasicObject, specialized to ordinary callers. No essential
-// methods are overridden, so both conditional assertions apply.
+// MakeBasicObject distinguishes callers that keep ordinary methods
+// from namespace objects replacing all four affected methods.
 import self::realms;
 import self::block_data;
 import self::primitive_slots;
@@ -23,6 +23,8 @@ inductive SlotName {
     GeneratorStateName,
     GeneratorContextName,
     GeneratorBrandName,
+    ModuleRecordName,
+    ExportsName,
     ExtraName(name: ℕ),
 }
 
@@ -38,11 +40,28 @@ struct OrdinaryLayout {
     extensible: ∥ExtensibleName.present(names)∥,
 }
 
+// The second case replaces GetPrototypeOf, SetPrototypeOf,
+// IsExtensible and PreventExtensions together. Neither conditional
+// slot assertion applies. Its caller supplies the namespace table.
+inductive BasicLayout {
+    KeepOrdinary(layout: OrdinaryLayout),
+    NamespaceSlots(names: List<SlotName>),
+}
+
+fn BasicLayout::slots(layout: BasicLayout) → List<SlotName> {
+    match layout {
+        KeepOrdinary(x) => x.names,
+        NamespaceSlots(names) => names,
+    }
+}
+
 inductive SlotValue {
     Data(v: Value),
     Privates(elements: List<PrivateElement>),
     SharedData(block: SharedBlock),
     ByteCount(n: ℕ),
+    ModuleIdentity(id: ℕ),
+    ExportKeys(names: List<JSString>),
 }
 
 // A fresh object has no own properties. Keep the shape separate

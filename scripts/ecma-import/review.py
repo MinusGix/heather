@@ -334,6 +334,7 @@ import module_requests;
 import module_resolution;
 import module_partitions;
 import module_names;
+import module_object;
 import block_instantiation;
 import function_creation;
 import builtin_creation;

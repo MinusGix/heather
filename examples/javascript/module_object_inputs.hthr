@@ -1,0 +1,62 @@
+// Module identities and object identities occupy distinct spaces.
+// Namespace objects share the allocator's slot storage. The type
+// supplies the namespace methods and the two initialized fields.
+import self::module_enumerate;
+import self::unit_order;
+import self::creation;
+
+namespace Module {
+    inductive Status {
+        New,
+        Unlinked,
+        Linking,
+        Linked,
+        Evaluating,
+        EvaluatingAsync,
+        Evaluated,
+    }
+
+    struct Network {
+        graph: Graph,
+        ids: List<ℕ>,
+        status: ℕ → Status,
+    }
+
+    struct NamespaceObject {
+        basic: NewOrdinary,
+        owner: ℕ,
+        exports: List<JSString>,
+        tag: OwnProperty,
+    }
+
+    fn NamespaceObject::slots(obj: NamespaceObject) → NewOrdinary {
+        obj.basic.set(ModuleRecordName, ModuleIdentity(obj.owner)).set(ExportsName, ExportKeys(obj.exports))
+    }
+
+    // next is the first unallocated identity. cache projects the
+    // Namespace slot of each module. objects stores the namespace
+    // part of the heap. All other objects are left alone.
+    struct NamespaceHeap {
+        next: ℕ,
+        cache: ℕ → Option<ℕ>,
+        objects: ℕ → Option<NamespaceObject>,
+    }
+
+    fn NamespaceHeap::empty(first: ℕ) → NamespaceHeap {
+        NamespaceHeap::mk(first, λ _ => None, λ _ => None)
+    }
+
+    // Diagnostics concern the input or the recursion bound. They
+    // are separate from JavaScript completions.
+    inductive NamespaceError {
+        AbsentModule,
+        EarlyStatus,
+        ExistingNamespace,
+        EnumerationLimit,
+        ResolutionLimit,
+    }
+
+    fn NamespaceRun → Sort { Result<ℕ × NamespaceHeap, NamespaceError> }
+
+    fn Candidates → Sort { Result<List<JSString>, NamespaceError> }
+}

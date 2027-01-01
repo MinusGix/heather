@@ -24,7 +24,7 @@ namespace OrdinaryLayout {
     {
         have h := retain(layout, ExtensibleName, layout.extensible);
         rw(expanded) in h;
-        rw(make_basic_object, h);
+        rw(make_basic_object, BasicLayout::allocate, BasicLayout::slots, h);
         Refl()
     }
 

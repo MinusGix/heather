@@ -1,0 +1,37 @@
+// The sorted list of namespace keys is determined by the set of
+// successful queries. No agreement about traversal order is needed.
+import self::module_cache;
+
+namespace Module {
+    theorem sort_keys(xs: List<JSString>, good: SortedBy(JSString::sort_key, xs)): Sorted(xs.map(JSString::sort_key)) {
+        pairwise_map(xs, JSString::sort_key, λ a b => a.sort_key() <= b.sort_key(), λ k l => k <= l,
+            λ _ _ h => h, good)
+    }
+
+    theorem same_keys(
+        xs, ys: List<JSString>,
+        left: SortedBy(JSString::sort_key, xs), right: SortedBy(JSString::sort_key, ys),
+        same: Perm(JSString, xs, ys),
+    ): xs = ys {
+        have mapped := Perm::map(xs, JSString::sort_key, ys, same);
+        have a := List::sort_unique(Perm::refl(xs.map(JSString::sort_key)), sort_keys(xs, left));
+        have b := List::sort_unique(mapped, sort_keys(ys, right));
+        @List::map_injective(JSString, List<ℕ>, JSString::sort_key, JSString::sort_key_inj, xs, ys, a.symm.trans(b))
+    }
+
+    theorem canonical_keys(
+        a, b: Network, i, j: ℕ, x, y: NamespaceObject,
+        first: Represents(a, i, x),
+        second: Represents(b, j, y),
+        u: NoDup(x.exports), v: NoDup(y.exports),
+    ): x.exports = y.exports ↔ ∀ key: JSString, Visible(a, i, key) ↔ Visible(b, j, key) {
+        have xs := first.right.left;
+        have ys := second.right.left;
+        ⟨λ eq k => ⟨λ hit => ys(k).mp({ rw(-eq); xs(k).mpr(hit) }),
+            λ hit => xs(k).mp({ rw(eq); ys(k).mpr(hit) })⟩, λ same =>
+            same_keys(x.exports, y.exports, first.right.right.left, second.right.right.left,
+                nodup_perm(x.exports, y.exports, u, v,
+                    λ k m => ys(k).mpr(same(k).mp(xs(k).mp(m))),
+                    λ k m => xs(k).mpr(same(k).mpr(ys(k).mp(m)))))⟩
+    }
+}

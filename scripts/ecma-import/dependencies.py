@@ -308,6 +308,11 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     args = "".join(("optional " if optional is not None and i >= optional else "") + f"_{p['name']}_: {parameter_type(p)}, "
                    for i, p in enumerate(params))
     result = op["retTy"]
+    if result == "a Module Namespace Exotic Object":
+        if name == "GetModuleNamespace":
+            result = "a Module Namespace Object"
+        if name == "ModuleNamespaceCreate":
+            result = "a module namespace exotic object"
     if name == "ResolveExport" and result == "a Resolved Binding Record, ~ambiguous~, or *null*":
         result = "a ResolvedBinding Record, *null*, or ~ambiguous~"
     if name == "GetGeneratorKind" and result == "~async~, ~non-generator~, or ~sync~":
@@ -711,6 +716,14 @@ def audit(algorithm, calls, arities):
         require(calls.named == [Call("ParseText", 2, ""), Call("ImportedLocalNames", 1, "")]
                 and calls.other == dict.fromkeys(syntax, 1) and not calls.methods,
                 "expected Module parse, requests, imports, local names, exports and await test")
+    if algorithm.name == "GetModuleNamespace":
+        syntax.add("InvokeMethodExpression")
+        require(calls.other == {"InvokeMethodExpression": 2} and calls.methods == {"GetExportedNames": 1, "ResolveExport": 1}
+                and calls.named == [Call("ModuleNamespaceCreate", 2, "")],
+                "expected one enumeration, resolution and namespace allocation")
+    if algorithm.name == "ModuleNamespaceCreate":
+        require(not calls.other and not calls.methods and calls.named == [Call("MakeBasicObject", 1, "")],
+                "expected one basic allocation")
     if algorithm.name == "SourceTextModuleRecord.GetExportedNames":
         syntax.add("InvokeMethodExpression")
         require(calls.other == {"InvokeMethodExpression": 1} and calls.methods == {"GetExportedNames": 1}

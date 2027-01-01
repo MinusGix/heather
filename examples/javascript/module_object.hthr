@@ -1,0 +1,82 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::module_object_inputs;
+
+// ECMA-262 #sec-modulenamespacecreate
+fn Module::namespace_object(id: ℕ, exports: List<JSString>) → Module::NamespaceObject {
+    let slots := [ModuleRecordName, ExportsName];
+    let basic := BasicLayout::allocate(NamespaceSlots(slots));
+    let sorted := exports.sort_by(JSString::sort_key);
+    let tag := DataProperty(Str(JSString::ascii("Module")), false, false, false);
+    Module::NamespaceObject::mk(basic, id, sorted, tag)
+}
+
+fn Module::module_namespace_create(id: ℕ, exports: List<JSString>, heap: Module::NamespaceHeap) → Module::NamespaceRun {
+    match heap.cache(id) {
+        Some(_) => Err(ExistingNamespace),
+        None => {
+            let obj := Module::namespace_object(id, exports);
+            let after := heap with {
+                next = Succ(heap.next),
+                cache = λ m => if m == id { Some(heap.next) } else { heap.cache(m) },
+                objects = λ i => if i == heap.next { Some(obj) } else { heap.objects(i) },
+            };
+            Ok((heap.next, after))
+        },
+    }
+}
+
+// ECMA-262 #sec-getmodulenamespace
+fn Module::namespace_allowed(record: Module::Record, status: Module::Status) → Bool {
+    match record {
+        SyntheticModule(_) => true,
+        TextModule(_) => match status {
+            New => false,
+            Unlinked => false,
+            _ => true,
+        },
+    }
+}
+
+fn Module::unambiguous(resolve: JSString → Module::Search, names: List<JSString>) → Module::Candidates {
+    match names {
+        [] => Ok([]),
+        [key, .._] with (more) => match resolve(key) {
+            InvalidGraph => Err(AbsentModule),
+            NoDepth => Err(ResolutionLimit),
+            ResolvedExport(Success(_), _) => more.map(λ rest => [key, ..rest]),
+            ResolvedExport(_, _) => more,
+        },
+    }
+}
+
+fn Module::namespace_names(net: Module::Network, id: ℕ) → Module::Candidates {
+    match Module::exported_names(net.graph, net.ids, id) {
+        MissingModule => Err(AbsentModule),
+        NamesLimit => Err(EnumerationLimit),
+        Enumerated(xs, _) => Module::unambiguous(
+            λ key => Module::resolve_loaded(net.graph, net.ids, Module::Query::mk(id, key)), xs,
+        ),
+    }
+}
+
+fn Module::namespace_lookup(net: Module::Network, id: ℕ, heap: Module::NamespaceHeap) → Module::NamespaceRun {
+    match heap.cache(id) {
+        Some(obj) => Ok((obj, heap)),
+        None => match Module::namespace_names(net, id) {
+            Err(e) => Err(e),
+            Ok(xs) => Module::module_namespace_create(id, xs, heap),
+        },
+    }
+}
+
+fn Module::get_module_namespace(net: Module::Network, id: ℕ, heap: Module::NamespaceHeap) → Module::NamespaceRun {
+    match net.graph(id) {
+        None => Err(AbsentModule),
+        Some(record) => if Module::namespace_allowed(record, net.status(id)) {
+            Module::namespace_lookup(net, id, heap)
+        } else {
+            Err(EarlyStatus)
+        },
+    }
+}

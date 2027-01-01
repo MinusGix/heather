@@ -3,8 +3,8 @@
 import self::creation_data;
 
 // ECMA-262 #sec-makebasicobject
-fn OrdinaryLayout::make_basic_object(layout: OrdinaryLayout) → NewOrdinary {
-    let names := layout.names ++ [PrivateElementsName];
+fn BasicLayout::allocate(layout: BasicLayout) → NewOrdinary {
+    let names := layout.slots() ++ [PrivateElementsName];
     let obj := NewOrdinary::mk(names, λ _ => Data(Undefined));
     let empty := obj.set(PrivateElementsName, Privates([]));
     if ExtensibleName.present(names) {
@@ -12,6 +12,10 @@ fn OrdinaryLayout::make_basic_object(layout: OrdinaryLayout) → NewOrdinary {
     } else {
         empty
     }
+}
+
+fn OrdinaryLayout::make_basic_object(layout: OrdinaryLayout) → NewOrdinary {
+    BasicLayout::allocate(KeepOrdinary(layout))
 }
 
 // ECMA-262 #sec-ordinaryobjectcreate

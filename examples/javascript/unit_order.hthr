@@ -1,0 +1,50 @@
+// Raw UTF-16 ordering for ECMAScript strings. Infra uses this
+// comparison after encoding its scalar value strings.
+import self::string_order;
+import std::order::orders;
+import std::order::sorted;
+import std::data::list::flatten;
+
+namespace Infra {
+    fn codes(xs: List<CodeUnit>) → List<ℕ> { xs.map(λ u => u.value) }
+
+    theorem lex(xs: List<CodeUnit>): ∀ ys: List<CodeUnit>, codes(xs) < codes(ys) ↔ JSString::units_less(xs, ys) {
+        match xs {
+            [] => λ ys => match ys {
+                [] => ⟨λ h => match h {}, λ h => false_elim(impossible_ft(h))⟩,
+                [_, .._] => ⟨λ _ => Refl(), λ _ => Triv⟩,
+            },
+            [a, ..l] with (ih) => λ ys => match ys {
+                [] => ⟨λ h => match h {}, λ h => false_elim(impossible_ft(h))⟩,
+                [b, ..r] => ⟨
+                    λ h => match h {
+                        Inl(lt) => JSString::before(a, b, l, r, lt),
+                        Inr(⟨e, rest⟩) => { rw(finite_repr(2 ^ 16).inj(a, b, e), JSString::skip); ih(r).mp(rest) },
+                    },
+                    λ h => match lt_trichotomy(a.value, b.value) {
+                        Inl(lt) => Inl(lt),
+                        Inr(Inl(e)) => {
+                            rw(finite_repr(2 ^ 16).inj(a, b, e), JSString::skip) in h;
+                            Inr(⟨e, ih(r).mpr(h)⟩)
+                        },
+                        Inr(Inr(gt)) => false_elim(impossible_ft(JSString::after(a, b, l, r, gt).symm.trans(h))),
+                    },
+                ⟩,
+            },
+        }
+    }
+}
+
+namespace JSString {
+    fn sort_key(x: JSString) → List<ℕ> { Infra::codes(x.value) }
+
+    theorem sort_key_inj(x, y: JSString, same: x.sort_key() = y.sort_key()): x = y {
+        have e: x.value = y.value := @List::map_injective(CodeUnit, ℕ, λ u => u.value,
+            finite_repr(2 ^ 16).inj, x.value, y.value, same);
+        project_inj(_, _, _, e)
+    }
+
+    theorem code_unit_order(x, y: JSString): x.sort_key() < y.sort_key() ↔ x.less_than(y) {
+        Infra::lex(x.value, y.value)
+    }
+}

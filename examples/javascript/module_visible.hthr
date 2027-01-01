@@ -1,0 +1,149 @@
+// Resolve each name from an empty path, even when another name in
+// the list has already visited the same module.
+import self::module_object;
+import self::module_unlisted;
+import self::module_name_bound;
+
+namespace Module {
+    fn lookup_name(net: Network, id: ℕ, key: JSString) → Search {
+        resolve_loaded(net.graph, net.ids, Query::mk(id, key))
+    }
+
+    fn ReturnsBinding(run: Search) → Sort {
+        ∃ binding: Resolved, ∃ after: List<Query>, run = ResolvedExport(Success(binding), after)
+    }
+
+    fn Visible(net: Network, id: ℕ, key: JSString) → Sort {
+        ReturnsBinding(lookup_name(net, id, key))
+    }
+
+    fn selected(run: Search) → Bool {
+        match run {
+            ResolvedExport(Success(_), _) => true,
+            _ => false,
+        }
+    }
+
+    theorem selected_iff(run: Search): selected(run) = true ↔ ReturnsBinding(run) {
+        ⟨
+            λ yes => match run generalizing (yes) {
+                ResolvedExport(Success(b), after) => ⟨b, after, Refl()⟩,
+                _ => false_elim(impossible_ft(yes)),
+            },
+            λ ok => {
+                have ⟨_, _, eq⟩ := ok;
+                rw(eq);
+                Refl()
+            },
+        ⟩
+    }
+
+    fn OnlyAnswers(f: JSString → Search) → Sort {
+        ∀ key: JSString, ∃ answer: Resolution, ∃ after: List<Query>, f(key) = ResolvedExport(answer, after)
+    }
+
+    theorem selected_names(
+        f: JSString → Search,
+        done: OnlyAnswers(f),
+        xs: List<JSString>,
+    ): unambiguous(f, xs) = Ok(xs.filter(λ key => selected(f(key)))) {
+        match xs {
+            [] => Refl(),
+            [key, ..rest] with (ih) => {
+                have ⟨answer, after, eq⟩ := done(key);
+                rw(unambiguous, List::filter, eq, ih);
+                match answer {
+                    _ => Refl(),
+                }
+            },
+        }
+    }
+
+    theorem filtered_unique<A>(p: A → Bool, xs: List<A>): NoDup(xs) → NoDup(xs.filter(p)) {
+        match xs {
+            [] => λ _ => Triv,
+            [x, ..rest] with (ih) => λ unique => {
+                rw(List::filter);
+                match p(x) {
+                    true => ⟨λ m => unique.fst(Mem::filter.mp(m).left), ih(unique.snd)⟩,
+                    false => ih(unique.snd),
+                }
+            },
+        }
+    }
+
+    fn ExactNames(net: Network, id: ℕ, xs: List<JSString>) → Sort {
+        ∀ key: JSString, key ∈ xs ↔ Visible(net, id, key)
+    }
+
+    theorem only_answers(
+        net: Network, id: ℕ,
+        loaded: LoadedGraph(net.graph, net.ids),
+        here: id ∈ net.ids,
+    ): OnlyAnswers(lookup_name(net, id)) {
+        λ key => terminates(net.graph, net.ids, loaded, Query::mk(id, key), here)
+    }
+
+    theorem filter_exact(
+        net: Network, id: ℕ, xs: List<JSString>, visited: List<ℕ>,
+        finished: exported_names(net.graph, net.ids, id) = Enumerated(xs, visited),
+    ): ExactNames(net, id, xs.filter(λ k => selected(lookup_name(net, id, k)))) {
+        λ key => {
+            let succeeds := selected_iff(lookup_name(net, id, key));
+            ⟨λ hit => succeeds.mp(Mem::filter.mp(hit).right), λ visible => {
+                have ⟨binding, after, resolved⟩ := visible;
+                have in_list :=
+                    success_is_listed(net.graph, net.ids, id, key, xs, visited, binding, after, finished, resolved);
+                Mem::filter.mpr(⟨in_list, succeeds.mpr(visible)⟩)
+            }⟩
+        }
+    }
+
+    theorem namespace_complete(
+        net: Network, id: ℕ, record: Record,
+        found: net.graph(id) = Some(record),
+        loaded: LoadedGraph(net.graph, net.ids),
+        here: id ∈ net.ids,
+    ):
+        ∃ names: List<JSString>, namespace_names(net, id) = Ok(names)
+            ∧ ExactNames(net, id, names)
+            ∧ (NoDup(DeclaredNames(record)) → NoDup(names))
+    {
+        have ⟨xs, visited, finished⟩ := enumeration_terminates(net.graph, net.ids,
+            stars_loaded(net.graph, net.ids, loaded), id, here);
+        let keep: JSString → Bool := λ key => selected(lookup_name(net, id, key));
+        ⟨
+            xs.filter(keep),
+            {
+                rw(namespace_names, finished);
+                selected_names(lookup_name(net, id), only_answers(net, id, loaded, here), xs)
+            },
+            filter_exact(net, id, xs, visited, finished),
+            λ unique =>
+                filtered_unique(keep, xs, enumeration_unique(net.graph, net.ids, id, record, xs, visited, found, unique, finished).left),
+        ⟩
+    }
+
+    theorem unresolved_graph(
+        f: JSString → Search, x: JSString, xs: List<JSString>,
+        failed: f(x) = InvalidGraph,
+    ): unambiguous(f, [x, ..xs]) = Err(AbsentModule) {
+        rw(unambiguous, failed);
+        Refl()
+    }
+
+    theorem unresolved_depth(
+        f: JSString → Search, x: JSString, xs: List<JSString>,
+        failed: f(x) = NoDepth,
+    ): unambiguous(f, [x, ..xs]) = Err(ResolutionLimit) {
+        rw(unambiguous, failed);
+        Refl()
+    }
+
+    theorem unenumerated(net: Network, id: ℕ):
+        (exported_names(net.graph, net.ids, id) = MissingModule → namespace_names(net, id) = Err(AbsentModule))
+            ∧ (exported_names(net.graph, net.ids, id) = NamesLimit → namespace_names(net, id) = Err(EnumerationLimit))
+    {
+        ⟨λ bad => { rw(namespace_names, bad); Refl() }, λ bad => { rw(namespace_names, bad); Refl() }⟩
+    }
+}

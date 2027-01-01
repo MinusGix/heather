@@ -68,7 +68,7 @@ import block_model
 import block_tree
 import binding_access_tree
 import declarative_tree
-from source import MODULE_NAMES, MODULE_PARSE, MODULE_RESOLUTION, MODULE_REQUESTS, MODULE_BINDINGS, MODULE_HEADERS, MODULE_METHODS, MODULE_VALUE, CREATE_IMPORT
+from source import MODULE_OBJECT, MODULE_NAMES, MODULE_PARSE, MODULE_RESOLUTION, MODULE_REQUESTS, MODULE_BINDINGS, MODULE_HEADERS, MODULE_METHODS, MODULE_VALUE, CREATE_IMPORT
 from source import BINDING_ACCESS, BLOCK_CODE, BLOCK_INIT, DECLARATIVE, DECLARATIVE_HEADERS, DECLARATIVE_METHODS, NEW_DECLARATIVE
 import visit_model
 import unicode_probes
@@ -110,6 +110,9 @@ import request_model
 import request_tree
 import module_names_model
 import module_names_tree
+import namespace_schema
+import namespace_model
+import namespace_tree
 import resolve_model
 import parse_module_model
 import parse_module_tree
@@ -607,7 +610,7 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BINDING_ACCESS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, STATEMENTS, STATEMENT_BLOCKS, DECLARATION_STEPS, GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, MODULE_BINDINGS, MODULE_REQUESTS, MODULE_RESOLUTION, MODULE_PARSE, MODULE_NAMES, COLLECTIONS, VISITS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BINDING_ACCESS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, STATEMENTS, STATEMENT_BLOCKS, DECLARATION_STEPS, GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, MODULE_BINDINGS, MODULE_REQUESTS, MODULE_RESOLUTION, MODULE_PARSE, MODULE_NAMES, MODULE_OBJECT, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
@@ -628,7 +631,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 715)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 717)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -698,8 +701,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (729, 3228))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (716, 3169, 156))
+        self.assertEqual((full["blocks"], full["steps"]), (731, 3248))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (718, 3189, 158))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -3510,6 +3513,123 @@ class SourceMap(unittest.TestCase):
                 p.witness(json.loads(raw.replace(old, wrong, 1)), checked.prose)
         with self.assertRaises(ValueError):
             p.witness(body, [])
+
+    def test_namespace_operations(self):
+        get = self.named["GetModuleNamespace"]
+        create = self.named["ModuleNamespaceCreate"]
+        verify({MODULE_OBJECT: self.generated[MODULE_OBJECT]})
+        for r in (get, create):
+            self.assertEqual(destination(r), MODULE_OBJECT)
+            self.assertEqual(len(r.steps), 10)
+            self.assertEqual(self.interfaces[r.name].result, "NamespaceObject")
+            self.assertIn(r.clause, explain(r.name, self.rules, CORRECTIONS, self.generated))
+        checked = check_rule(get, self.interfaces)
+        for path, name, args in (((3, 1), "GetExportedNames", ()), ((3, 3, 1), "ResolveExport", ("_name_",))):
+            _, [(call, info)] = checked[path]
+            self.assertEqual((call.name, call.base, call.args), (name, "_module_", args))
+            self.assertEqual(info["receiver"]["inferred"], "Module")
+            self.assertIn(f"GetModuleNamespace step {'.'.join(map(str, path))}", source_map.uses(self.index, name))
+        _, [(call, info)] = checked[(3, 4)]
+        self.assertEqual(call.name, create.name)
+        self.assertEqual([a["inferred"] for a in info["arguments"]], ["Module", "List<String>"])
+        _, [(call, info)] = check_rule(create, self.interfaces)[(3,)]
+        self.assertEqual(call.name, "MakeBasicObject")
+        self.assertEqual(info["arguments"][0]["inferred"], "List<SlotName>")
+
+    def test_namespace_steps(self):
+        for name, changes in (
+            ("GetModuleNamespace", (
+                (1, "~unlinked~", "~linked~"), (2, "Namespace", "Module"), (3, "~empty~", "*undefined*"),
+                (4, "Names()", "Names(_module_)"), (5, "_unambiguousNames_", "_exportedNames_"),
+                (6, "_exportedNames_", "_unambiguousNames_"), (7, "(_name_)", "(_module_)"),
+                (8, "is a ResolvedBinding Record", "is not *null*"), (8, "append _name_", "append _resolution_"),
+                (9, "_unambiguousNames_", "_exportedNames_"), (10, "_namespace_", "_module_"))),
+            ("ModuleNamespaceCreate", (
+                (1, "~empty~", "*undefined*"), (2, "table-internal", "table-external"), (3, "MakeBasicObject", "Object"),
+                (4, "sec-module", "sec-ordinary"), (5, "[[Module]]", "[[Exports]]"),
+                (6, "code unit", "code point"), (7, "_sortedExports_", "_exports_"),
+                (8, "sec-module-namespace-objects", "sec-module-namespace-exotic-objects"),
+                (9, "_module_", "_M_"), (10, "_M_", "_module_"))),
+        ):
+            rule = self.named[name]
+            for i in range(len(rule.steps)):
+                with self.subTest(name=name, removed=i + 1), self.assertRaises(ValueError):
+                    emit(replace(rule, steps=rule.steps[:i] + rule.steps[i + 1:]))
+            for n, old, new in changes:
+                lines = list(rule.steps)
+                self.assertIn(old, lines[n - 1])
+                lines[n - 1] = lines[n - 1].replace(old, new)
+                changed = replace(rule, steps=tuple(lines))
+                with self.subTest(name=name, step=n, new=new):
+                    with self.assertRaises(ValueError):
+                        emit(changed)
+                    with self.assertRaises(ValueError):
+                        check_rule(changed, self.interfaces)
+
+    def test_namespace_definitions(self):
+        schema = namespace_schema
+        sections = [*clauses(SNAPSHOT, schema.HEADERS).values(), source_map.source_table(SNAPSHOT, schema.TABLE),
+                    *schema.excerpts(SNAPSHOT)]
+        text = "\n".join(sections)
+
+        def generate_creation(raw):
+            rules = read_algorithms(raw, headers=schema.HEADERS, productions={})
+            for rule in rules:
+                check_rule(rule, self.interfaces)
+            return generate(rules, ())[MODULE_OBJECT]
+
+        emitted = generate_creation(text)
+        renamed = text.replace("_M_", "_namespace_").replace("_name_", "_key_").replace("_module_", "_record_")
+        self.assertEqual(generate_creation(renamed), emitted)
+        for old, new in (
+            ("[[Module]]", "[[Environment]]"), ("[[Exports]]", "[[Module]]"),
+            ("[[SetPrototypeOf]]", "[[GetPrototypeOf]]"), ("[[PreventExtensions]]", "[[Set]]"),
+            ("[[OwnPropertyKeys]]", "[[OwnKeys]]"), ("%Symbol.toStringTag%", "%Symbol.iterator%"),
+            ("[[Configurable]]", "[[Enumerable]]"), ('*"Module"*', "_module_"),
+        ):
+            self.assertIn(old, text)
+            with self.subTest(changed=old), self.assertRaises(ValueError):
+                generate_creation(text.replace(old, new))
+        for old, new, expected in (
+            ('*"Module"*', '*"Global"*', 'ascii("Global")'),
+            ("[[Writable]]: *false*", "[[Writable]]: *true*", ", true, false, false)"),
+            ("[[Enumerable]]: *false*", "[[Enumerable]]: *true*", ", false, true, false)"),
+            ("[[Configurable]]: *false*", "[[Configurable]]: *true*", ", false, false, true)"),
+        ):
+            edited = generate_creation(text.replace(old, new))
+            self.assertIn(expected, edited)
+            self.assertNotEqual(edited, emitted)
+        for i in (-1, -2, -3):
+            with self.subTest(missing=i), self.assertRaises(ValueError):
+                generate_creation(text.replace(sections[i], ""))
+        with self.assertRaises(ValueError):
+            namespace_model.emit(replace(self.named["ModuleNamespaceCreate"], namespace=None))
+
+    def test_namespace_trees(self):
+        tree = namespace_tree
+        for name, body, calls, evidence, edits in (
+            ("GetModuleNamespace", tree.get(), {"ModuleNamespaceCreate": 2}, "namespace_candidate", (
+                ("Imply", "And"), ("unlinked", "linked"), ("GetExportedNames", "ResolveExport"),
+                ("unambiguousNames", "exportedNames"), ("Resolved Binding Record", "Module Record"),
+                ("AppendStep", "PrependStep"), ("namespace", "module"), ('"name": "name"', '"name": "key"'))),
+            ("ModuleNamespaceCreate", tree.create(), {"MakeBasicObject": 1}, "namespace_installation", (
+                ("Namespace", "Status"), ("InternalSlots", "Table"), ("MakeBasicObject", "GetModuleNamespace"),
+                ("essential", "ordinary"), ("code unit", "code point"), ("sortedExports", "exports"),
+                ("sec-module-namespace-objects", "sec-module-namespace-exotic-objects"))),
+        ):
+            rule = self.named[name]
+            raw = json.dumps(body)
+            sites = []
+            checked = scan(body, sites=sites)
+            compare_calls(rule, sites)
+            audit(rule, checked, calls)
+            self.assertIn("theorem " + evidence, tree.witness(rule, body, checked.prose))
+            for old, new in edits:
+                self.assertIn(old, raw)
+                with self.subTest(name=name, changed=old), self.assertRaises(ValueError):
+                    tree.witness(rule, json.loads(raw.replace(old, new, 1)), checked.prose)
+            with self.assertRaises(ValueError):
+                tree.witness(rule, body, checked.prose + ["extra"])
 
     def test_get_exported_names_interfaces(self):
         text, leaf = (r for r in self.rules if r.clause in module_schema.ENUMERATORS)
@@ -8251,7 +8371,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 715, "steps": 3169, "tests": 921, "assertions": 156, "calls": 1268,
+            "rules": 717, "steps": 3189, "tests": 925, "assertions": 158, "calls": 1272,
             "propagate": 495, "normal": 94, "captured": 20, "saved": 17, "refinements": 128, "from_assertions": 11, "suppressed": 7,
         })
         lines = SNAPSHOT.splitlines()
@@ -15871,6 +15991,39 @@ class Check(unittest.TestCase):
         probe.write_text(raw)
         checked = self.check(probe.name)
         self.assertEqual(checked.returncode, 0, checked.stdout)
+
+    def test_namespace_proofs_require_cache_and_exact_names(self):
+        for old, wrong, law in (
+            ("[ModuleRecordName, ExportsName]", "[ExportsName]", "module_object_laws"),
+            ("exports.sort_by(JSString::sort_key)", "exports", "module_object_laws"),
+            ('ascii("Module")', 'ascii("Object")', "module_object_laws"),
+            ("false, false, false);", "false, true, false);", "module_object_laws"),
+            ("mk(basic, id, sorted, tag)", "mk(basic, 0, sorted, tag)", "module_object_laws"),
+            ("Err(ExistingNamespace)", "Ok((id, heap))", "module_object_laws"),
+            ("next = Succ(heap.next)", "next = heap.next", "module_object_laws"),
+            ("if m == id", "if m == heap.next", "module_object_laws"),
+            ("Some(heap.next)", "Some(id)", "module_object_laws"),
+            ("else { heap.cache(m) }", "else { None }", "module_object_laws"),
+            ("else { heap.objects(i) }", "else { None }", "module_object_laws"),
+            ("SyntheticModule(_) => true", "SyntheticModule(_) => false", "module_cache"),
+            ("Unlinked => false", "Unlinked => true", "module_cache"),
+            ("ResolvedExport(Success(_), _)", "ResolvedExport(Ambiguous, _)", "module_visible"),
+            ("more.map(λ rest => [key, ..rest])", "more.map(λ rest => rest ++ [key])", "module_visible"),
+            ("ResolvedExport(_, _) => more", "ResolvedExport(_, _) => Ok([])", "module_visible"),
+            ("NoDepth => Err(ResolutionLimit)", "NoDepth => more", "module_visible"),
+            ("InvalidGraph => Err(AbsentModule)", "InvalidGraph => more", "module_visible"),
+            ("Query::mk(id, key)", "Query::mk(id, Module::default_name)", "module_visible"),
+            ("NamesLimit => Err(EnumerationLimit)", "NamesLimit => Ok([])", "module_visible"),
+            ("Some(obj) => Ok((obj, heap))", "Some(obj) => Ok((heap.next, heap))", "module_cache"),
+            ("module_namespace_create(id, xs, heap)", "module_namespace_create(id, [], heap)", "module_cache"),
+            ("Err(e) => Err(e)", "Err(e) => Ok((id, heap))", "module_cache"),
+            ("Err(EarlyStatus)", "Ok((id, heap))", "module_cache"),
+        ):
+            with self.subTest(change=old):
+                self.reject_mutation(MODULE_OBJECT, old, wrong, law + ".hthr")
+        for name in ("module_canonical", "url_sort_laws"):
+            result = self.check(name + ".hthr")
+            self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_enumeration_proofs_keep_paths_names_and_order(self):
         for old, wrong, law in (

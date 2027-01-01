@@ -1,7 +1,7 @@
-"""Compile the ordinary path through ECMA-262 object creation.
+"""Translate basic allocation and its ordinary callers.
 
-Slot presence and initialization are separate. Both assertions in
-MakeBasicObject apply on this path, which keeps the ordinary methods.
+Callers retaining the ordinary methods require both asserted slots.
+The namespace branch of BasicLayout overrides all affected methods.
 """
 import re
 
@@ -27,8 +27,8 @@ def basic(r):
     prefix = f"If {names} contains [[Extensible]], set {obj}.[[Extensible]] to "
     flag, = r.match(re.escape(prefix) + r"\*(true|false)\*\.")
     r.expect(f"Return {obj}.")
-    return f"""fn OrdinaryLayout::make_basic_object(layout: OrdinaryLayout) → NewOrdinary {{
-    let names := layout.names ++ [PrivateElementsName];
+    return f"""fn BasicLayout::allocate(layout: BasicLayout) → NewOrdinary {{
+    let names := layout.slots() ++ [PrivateElementsName];
     let obj := NewOrdinary::mk(names, λ _ => Data(Undefined));
     let empty := obj.set(PrivateElementsName, Privates([]));
     if ExtensibleName.present(names) {{
@@ -36,6 +36,10 @@ def basic(r):
     }} else {{
         empty
     }}
+}}
+
+fn OrdinaryLayout::make_basic_object(layout: OrdinaryLayout) → NewOrdinary {{
+    BasicLayout::allocate(KeepOrdinary(layout))
 }}"""
 
 

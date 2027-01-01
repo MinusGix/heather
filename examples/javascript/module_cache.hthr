@@ -1,0 +1,217 @@
+// A well-formed namespace cache connects heap identity with the
+// resolver. Reusing it needs no further enumeration or allocation.
+import self::module_object_laws;
+
+namespace Module {
+    fn CacheEntry(net: Network, h: NamespaceHeap, id, i: ℕ) → Sort {
+        i < h.next ∧ ∃ obj: NamespaceObject, h.objects(i) = Some(obj)
+            ∧ Represents(net, id, obj)
+            ∧ ∃ record: Record, net.graph(id) = Some(record)
+                ∧ (NoDup(DeclaredNames(record)) → NoDup(obj.exports))
+    }
+
+    fn SoundCache(net: Network, h: NamespaceHeap) → Sort {
+        (∀ id: ℕ, ∀ i: ℕ, h.cache(id) = Some(i) → CacheEntry(net, h, id, i))
+            ∧ ∀ i: ℕ, h.next <= i → h.objects(i) = None
+    }
+
+    theorem empty_cache(net: Network, first: ℕ): SoundCache(net, NamespaceHeap::empty(first)) {
+        ⟨λ _ _ bad => false_elim(Option::none_ne_some(bad)), λ _ _ => Refl()⟩
+    }
+
+    theorem old_entry(
+        net: Network, h: NamespaceHeap, id: ℕ, obj: NamespaceObject, m, i: ℕ,
+        old: CacheEntry(net, h, m, i),
+    ): CacheEntry(net, installed(h, id, obj), m, i) {
+        have ⟨prior, x, at, valid⟩ := old;
+        have next: installed(h, id, obj).next = Succ(h.next) := Refl();
+        ⟨{ rw(next); by omega }, x, other_object(h, id, obj, i, by omega).trans(at), valid⟩
+    }
+
+    theorem cache_extended(
+        net: Network, h: NamespaceHeap, id: ℕ, obj: NamespaceObject,
+        good: SoundCache(net, h),
+        entry: CacheEntry(net, installed(h, id, obj), id, h.next),
+    ): SoundCache(net, installed(h, id, obj)) {
+        ⟨
+            λ m i hit => if eq: m = id {
+                rw(eq, new_cache(h, id, obj)) in hit;
+                have same: h.next = i := Option::some_inj(hit);
+                rw(eq, -same);
+                entry
+            } else {
+                rw(other_cache(h, id, obj, m, eq)) in hit;
+                old_entry(net, h, id, obj, m, i, good.left(m, i, hit))
+            },
+            λ i future => {
+                have next: installed(h, id, obj).next = Succ(h.next) := Refl();
+                rw(next) in future;
+                other_object(h, id, obj, i, by omega).trans(good.right(i, by omega))
+            },
+        ⟩
+    }
+
+    theorem unique_owner(
+        net: Network, h: NamespaceHeap,
+        valid: SoundCache(net, h),
+        a, b, i: ℕ,
+        first: h.cache(a) = Some(i),
+        second: h.cache(b) = Some(i),
+    ): a = b {
+        have ⟨_, x, left, one, _⟩ := valid.left(a, i, first);
+        have ⟨_, y, right, two, _⟩ := valid.left(b, i, second);
+        have same: x = y := Option::some_inj(left.symm.trans(right));
+        rw(same) in one;
+        one.left.symm.trans(two.left)
+    }
+
+    fn CanGet(net: Network, id: ℕ) → Sort {
+        ∃ record: Record, net.graph(id) = Some(record) ∧ namespace_allowed(record, net.status(id)) = true
+    }
+
+    theorem get_allowed(net: Network, id: ℕ, h: NamespaceHeap, ready: CanGet(net, id)):
+        get_module_namespace(net, id, h) = namespace_lookup(net, id, h)
+    {
+        have ⟨r, found, ok⟩ := ready;
+        rw(get_module_namespace, found, ok);
+        Refl()
+    }
+
+    theorem cached(
+        net: Network, id, i: ℕ, h: NamespaceHeap,
+        ready: CanGet(net, id),
+        hit: h.cache(id) = Some(i),
+    ): get_module_namespace(net, id, h) = Ok((i, h)) {
+        rw(get_allowed(net, id, h, ready), namespace_lookup, hit);
+        Refl()
+    }
+
+    theorem uncached(
+        net: Network, id: ℕ, h: NamespaceHeap,
+        ready: CanGet(net, id),
+        empty: h.cache(id) = None,
+        names: List<JSString>,
+        built: namespace_names(net, id) = Ok(names),
+    ): get_module_namespace(net, id, h) = Ok((h.next, installed(h, id, namespace_object(id, names)))) {
+        rw(get_allowed(net, id, h, ready), namespace_lookup, empty, built);
+        create_empty(h, id, names, empty)
+    }
+
+    theorem blocked(
+        net: Network, id: ℕ, h: NamespaceHeap, s: Source,
+        found: net.graph(id) = Some(TextModule(s)),
+        early: net.status(id) = New ∨ net.status(id) = Unlinked,
+    ): get_module_namespace(net, id, h) = Err(EarlyStatus) {
+        rw(get_module_namespace, found);
+        match early {
+            Inl(fresh) => { rw(fresh); Refl() },
+            Inr(pending) => { rw(pending); Refl() },
+        }
+    }
+
+    fn Preserves(h, t: NamespaceHeap) → Sort {
+        (∀ m: ℕ, ∀ i: ℕ, h.cache(m) = Some(i) → t.cache(m) = Some(i))
+            ∧ ∀ j: ℕ, j < h.next → t.objects(j) = h.objects(j)
+    }
+
+    theorem prior_unchanged(
+        h: NamespaceHeap, id: ℕ, obj: NamespaceObject,
+        empty: h.cache(id) = None,
+    ): Preserves(h, installed(h, id, obj)) {
+        ⟨
+            λ m i hit => {
+                have apart: m ≠ id := λ same => { rw(same, empty) in hit; Option::none_ne_some(hit) };
+                other_cache(h, id, obj, m, apart).trans(hit)
+            },
+            λ j prior => other_object(h, id, obj, j, by omega),
+        ⟩
+    }
+
+    theorem lookup_total(
+        net: Network, id: ℕ, h: NamespaceHeap,
+        loaded: LoadedGraph(net.graph, net.ids),
+        here: id ∈ net.ids,
+        ready: CanGet(net, id),
+        good: SoundCache(net, h),
+    ):
+        ∃ i: ℕ, ∃ t: NamespaceHeap, get_module_namespace(net, id, h) = Ok((i, t))
+            ∧ t.cache(id) = Some(i)
+            ∧ SoundCache(net, t)
+            ∧ Preserves(h, t)
+    {
+        match slot: h.cache(id) {
+            Some(i) => ⟨i, h, cached(net, id, i, h, ready, slot), slot, good, λ _ _ hit => hit, λ _ _ => Refl()⟩,
+            None => {
+                have ⟨record, found, _⟩ := ready;
+                have ⟨names, built, exact, unique⟩ := namespace_complete(net, id, record, found, loaded, here);
+                let obj := namespace_object(id, names);
+                let t := installed(h, id, obj);
+                have next: t.next = Succ(h.next) := Refl();
+                have entry: CacheEntry(net, t, id, h.next) :=
+                    ⟨{ rw(next); by omega }, obj, new_object(h, id, obj), sorted_exact(net, id, names, exact), record, found,
+                        λ d => sorted_unique(id, names, unique(d))⟩;
+                ⟨h.next, t, uncached(net, id, h, ready, slot, names, built), new_cache(h, id, obj),
+                    cache_extended(net, h, id, obj, good, entry), prior_unchanged(h, id, obj, slot)⟩
+            },
+        }
+    }
+
+    theorem namespace_identity(
+        net: Network, id: ℕ, h: NamespaceHeap,
+        loaded: LoadedGraph(net.graph, net.ids),
+        here: id ∈ net.ids,
+        ready: CanGet(net, id),
+        good: SoundCache(net, h),
+    ):
+        ∃ i: ℕ, ∃ t: NamespaceHeap, ∃ obj: NamespaceObject,
+        get_module_namespace(net, id, h) = Ok((i, t))
+            ∧ get_module_namespace(net, id, t) = Ok((i, t))
+            ∧ t.objects(i) = Some(obj)
+            ∧ Represents(net, id, obj)
+    {
+        have ⟨i, t, get, hit, after, _⟩ := lookup_total(net, id, h, loaded, here, ready, good);
+        have ⟨_, obj, found, valid, _⟩ := after.left(id, i, hit);
+        ⟨i, t, obj, get, cached(net, id, i, t, ready, hit), found, valid⟩
+    }
+
+    theorem allowed_text(s: Source, status: Status):
+        namespace_allowed(TextModule(s), status) = match status {
+            New => false,
+            Unlinked => false,
+            Linking => true,
+            Linked => true,
+            Evaluating => true,
+            EvaluatingAsync => true,
+            Evaluated => true,
+        }
+    {
+        match status {
+            _ => Refl(),
+        }
+    }
+
+    theorem allowed_synthetic(xs: List<JSString>, status: Status):
+        namespace_allowed(SyntheticModule(xs), status) = true
+    {
+        Refl()
+    }
+
+    theorem absent_record(
+        net: Network, id: ℕ, h: NamespaceHeap,
+        missing: net.graph(id) = None,
+    ): get_module_namespace(net, id, h) = Err(AbsentModule) {
+        rw(get_module_namespace, missing);
+        Refl()
+    }
+
+    theorem namespace_failure(
+        net: Network, id: ℕ, h: NamespaceHeap,
+        ready: CanGet(net, id),
+        empty: h.cache(id) = None,
+        e: NamespaceError,
+        failed: namespace_names(net, id) = Err(e),
+    ): get_module_namespace(net, id, h) = Err(e) {
+        rw(get_allowed(net, id, h, ready), namespace_lookup, empty, failed);
+        Refl()
+    }
+}

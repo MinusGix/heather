@@ -1,0 +1,94 @@
+// Sorting works on raw code units, before any array-index test or
+// scalar-value conversion. The module namespace slot holds an identity.
+import self::module_visible;
+
+namespace Module {
+    theorem namespace_shape(id: ℕ, names: List<JSString>):
+        namespace_object(id, names) = NamespaceObject::mk(
+            BasicLayout::allocate(NamespaceSlots([ModuleRecordName, ExportsName])), id, names.sort_by(JSString::sort_key),
+            DataProperty(Str(JSString::ascii("Module")), false, false, false),
+        )
+    {
+        Refl()
+    }
+
+    theorem namespace_layout(id: ℕ, names: List<JSString>):
+        namespace_object(id, names).slots().names = [ModuleRecordName, ExportsName, PrivateElementsName]
+            ∧ namespace_object(id, names).slots().read(PrototypeName) = None
+            ∧ namespace_object(id, names).slots().read(ExtensibleName) = None
+            ∧ namespace_object(id, names).slots().read(PrivateElementsName) = Some(Privates([]))
+            ∧ namespace_object(id, names).slots().read(ModuleRecordName) = Some(ModuleIdentity(id))
+            ∧ namespace_object(id, names).slots().read(ExportsName) = Some(ExportKeys(names.sort_by(JSString::sort_key)))
+    {
+        ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩
+    }
+
+    fn Represents(net: Network, id: ℕ, obj: NamespaceObject) → Sort {
+        obj.owner = id
+            ∧ ExactNames(net, id, obj.exports)
+            ∧ SortedBy(JSString::sort_key, obj.exports)
+            ∧ obj.tag = DataProperty(Str(JSString::ascii("Module")), false, false, false)
+    }
+
+    theorem sorted_exact(
+        net: Network, id: ℕ, xs: List<JSString>,
+        exact: ExactNames(net, id, xs),
+    ): Represents(net, id, namespace_object(id, xs)) {
+        have perm := List::perm_sort_by(xs, JSString::sort_key);
+        ⟨Refl(), λ k => ⟨λ m => exact(k).mp(Perm::mem(Perm::sym(perm), m)),
+            λ ok => Perm::mem(perm, exact(k).mpr(ok))⟩, List::sorted_sort_by(xs, JSString::sort_key), Refl()⟩
+    }
+
+    theorem sorted_unique(id: ℕ, xs: List<JSString>, unique: NoDup(xs)): NoDup(namespace_object(id, xs).exports) {
+        Perm::nodup(xs, xs.sort_by(JSString::sort_key), List::perm_sort_by(xs, JSString::sort_key), unique)
+    }
+
+    fn installed(h: NamespaceHeap, id: ℕ, obj: NamespaceObject) → NamespaceHeap {
+        NamespaceHeap::mk(Succ(h.next),
+            λ m => if m == id { Some(h.next) } else { h.cache(m) },
+            λ i => if i == h.next { Some(obj) } else { h.objects(i) })
+    }
+
+    theorem create_empty(h: NamespaceHeap, id: ℕ, names: List<JSString>, empty: h.cache(id) = None):
+        module_namespace_create(id, names, h) = Ok((h.next, installed(h, id, namespace_object(id, names))))
+    {
+        rw(module_namespace_create, empty);
+        Refl()
+    }
+
+    theorem create_occupied(
+        h: NamespaceHeap, id, obj: ℕ, names: List<JSString>,
+        full: h.cache(id) = Some(obj),
+    ): module_namespace_create(id, names, h) = Err(ExistingNamespace) {
+        rw(module_namespace_create, full);
+        Refl()
+    }
+
+    theorem new_cache(h: NamespaceHeap, id: ℕ, obj: NamespaceObject): installed(h, id, obj).cache(id) = Some(h.next) {
+        rw(installed, Reflects::eq_true(_, same_reflects(id, id), Refl()));
+        Refl()
+    }
+
+    theorem new_object(h: NamespaceHeap, id: ℕ, obj: NamespaceObject):
+        installed(h, id, obj).objects(h.next) = Some(obj)
+    {
+        rw(installed, Reflects::eq_true(_, same_reflects(h.next, h.next), Refl()));
+        Refl()
+    }
+
+    theorem other_cache(
+        h: NamespaceHeap, id: ℕ, obj: NamespaceObject, m: ℕ,
+        other: m ≠ id,
+    ): installed(h, id, obj).cache(m) = h.cache(m) {
+        rw(installed, Reflects::eq_false(_, same_reflects(m, id), other));
+        Refl()
+    }
+
+    theorem other_object(
+        h: NamespaceHeap, id: ℕ, obj: NamespaceObject, i: ℕ,
+        other: i ≠ h.next,
+    ): installed(h, id, obj).objects(i) = h.objects(i) {
+        rw(installed, Reflects::eq_false(_, same_reflects(i, h.next), other));
+        Refl()
+    }
+}
