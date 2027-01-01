@@ -34,5 +34,11 @@
     "date": "2027-01-01T08:15:14Z",
     "failed": 1,
     "summary": "scripts/capped target/release/heather check --root lib on the 32-arm extension of elab/decreases wf recursion failed in a clean checkout (1 of 1). The last recursive call exhausted omega's budget. See repeated-decrease-below-guards."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T08:26:14Z",
+    "failed": 1,
+    "summary": "scripts/capped target/release/heather check --root lib on the list search from native-compiler-overflow-on-block-examples failed in a clean checkout (1 of 5). At 18 elements the branch that returns the recursive call exceeded kernel fuel."
   }
 ]

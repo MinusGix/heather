@@ -5,7 +5,7 @@ labels: [k1,kernel,testing]
 area: kernel
 milestone: [none]
 created: 2026-12-31
-updated: 2026-12-31
+updated: 2027-01-01
 ---
 
 ## 🔴 ALSO FAILING ON MASTER
@@ -17,6 +17,37 @@ scripts/test --release -p heather-k1-cli --test blocks -- a_block_lies_in_the_ro
 ```
 
 Checking the source succeeds. Building `square_through_block` from `squares_in_memory.hthr` or `through_8` from `bytes_in_memory.hthr` fails with `the kernel can't run the compiler on it (Overflow)` while generating code for a dependency. The failure occurs before the C harness can exercise the layout.
+
+## 🔴 ALSO FAILING ON MASTER
+
+On `master` at `1ab363b1e600` a smaller version of the loop search in `native/machine/order.hthr` failed for one of five lengths. Lists of length 4, 8, 12 and 16 passed. Length 18 exhausted the kernel budget. To repeat, check this file with `scripts/capped target/release/heather check --root lib`.
+
+```hthr
+import std::core;
+import std::num::nat;
+import std::data::list::list;
+import std::data::list::mem;
+import std::core::loop;
+
+fn is_among(ns: List<ℕ>, s: ℕ) → Bool { ns.any(λ m => Nat::eq_bool(m, s)) }
+
+fn leads(xs: List<ℕ>) → List<ℕ> → List<ℕ> {
+    match xs {
+        [] => λ known => known,
+        [x, .._] with (rest) => λ known => {
+            let now := rest(known);
+            if [0].any(is_among(now)) { [x, ..now] } else { now }
+        },
+    }
+}
+theorem step4: is_among(leads([1,2,3,4])([5]), 1) = false { Refl() }
+theorem step8: is_among(leads([1,2,3,4,5,6,7,8])([9]), 1) = false { Refl() }
+theorem step12: is_among(leads([1,2,3,4,5,6,7,8,9,10,11,12])([13]), 1) = false { Refl() }
+theorem step16: is_among(leads([1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16])([17]), 1) = false { Refl() }
+theorem step18: is_among(leads([1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18])([19]), 1) = false { Refl() }
+```
+
+The test for membership inspects `now`. On a miss the whole arm is `now`, yet the VM evaluated the same call again, doubling the cost at each element. In a separate experiment giving the arm its argument by a helper function made `square_through_block` compile with the existing limit. The library source is unchanged.
 
 ## Done when
 

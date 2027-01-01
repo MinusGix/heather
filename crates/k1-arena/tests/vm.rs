@@ -353,6 +353,30 @@ fn a_partial_application_shares_its_table() {
     }
 }
 
+/// A branch can return the very call inspected by its condition. Making
+/// another thunk for the arm doubles the work at every recursive step.
+#[test]
+fn an_arm_can_be_the_shared_call_itself() {
+    let bit = block(false, vec![], vec![(vec![], vec![]), (vec![], vec![])]);
+    let fun = pi(nat(), nat());
+    let rest = v(1).app(v(0));
+    let test = elim_nat(lam(nat(), con(0)), con(1), lam(nat(), lam(con(0), con(2))), rest.clone());
+    // On zero return 7. On a successor return the value already tested.
+    let choose = Const(3, vec![L::zero()]).expr().apps([lam(con(0), nat()), lit(7), rest, test]);
+    let step = lam(nat(), lam(fun.clone(), lam(nat(), choose)));
+    let run = def(pi(nat(), fun.clone()), lam(nat(), elim_nat(lam(nat(), fun), lam(nat(), v(0)), step, v(0))));
+    let at = |n, i| con(4).apps([lit(n), lit(i)]);
+    let small = theorem(id_eq(nat(), at(4, 2), lit(2)), refl(nat(), lit(2)));
+    let mut db = check_parity_with_doubts(&[bit, run, small], true);
+    let before = db.doubts.unwrap().vm_checks;
+    assert_eq!(same(&mut db, &at(24, 5), &lit(5)), Ok(true));
+    assert_eq!(same(&mut db, &at(24, 0), &lit(7)), Ok(true));
+    assert_eq!(same(&mut db, &at(24, 5), &lit(7)), Ok(false));
+    let doubts = db.doubts.unwrap();
+    assert!(doubts.vm_checks > before);
+    assert_eq!(doubts.unfinished, 0);
+}
+
 /// The residual function uses its first and third captures in different
 /// positions. The gap must neither renumber them nor force its argument.
 #[test]

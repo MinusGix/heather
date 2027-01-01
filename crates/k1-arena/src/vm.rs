@@ -1229,7 +1229,7 @@ impl<'a> Compiler<'a> {
 
     /// Count references to open subexpressions in topological post-order within one
     /// straight-line chunk (flattening `App` spines, skipping closed terms, stopping at
-    /// binders, `Rec`/`ElimNat` minor arms, and a 256-node cap so huge proofs cost 0).
+    /// binders and at most 256 nodes). A nullary arm is in this same scope.
     fn count_uses_topo(&self, root: E, skip: &HashMap<E, u16>) -> (HashMap<E, u32>, Vec<E>) {
         let mut uses: HashMap<E, u32> = HashMap::default();
         let mut post: Vec<E> = Vec::new();
@@ -1275,9 +1275,20 @@ impl<'a> Compiler<'a> {
                     args.reverse();
                     let hn = self.db.node(cur);
                     if hn.tag == Const
-                        && let Some(&Kind::Rec { prefix, indices, .. }) = self.db.kinds.get(&hn.operands[0])
+                        && let Some(&Kind::Rec { first, prefix, indices, .. }) = self.db.kinds.get(&hn.operands[0])
                         && args.len() > prefix + indices
                     {
+                        // A condition can inspect a call that an arm returns
+                        // verbatim. Count that use too, without walking arms
+                        // under field binders or touching motives and indices.
+                        let mut ctor = first;
+                        while ctor > 0 {
+                            ctor -= 1;
+                            let Some(Kind::Ctor { rec, minor, fields }) = self.db.kinds.get(&ctor) else { break };
+                            if *rec == hn.operands[0] && fields.is_empty() {
+                                todo.push((args[*minor], false));
+                            }
+                        }
                         for &a in &args[prefix + indices..] {
                             todo.push((a, false));
                         }
@@ -1325,7 +1336,9 @@ impl<'a> Compiler<'a> {
         while let Some(e) = todo.pop() {
             if !seen.insert(e) { continue; }
             if seen.len() > 256 { break; }
-            if e != root && let Some(&p_slot) = parent.shared_slots.get(&e) {
+            // A zero-argument child may be exactly the shared expression.
+            // Its parent installs the slot only after compiling that thunk.
+            if let Some(&p_slot) = parent.shared_slots.get(&e) {
                 let c_slot = u16::try_from(cap_from_parent.len()).map_err(|_| VmErr::Bail)?;
                 cap_from_parent.push(p_slot);
                 child_shared.insert(e, c_slot);
