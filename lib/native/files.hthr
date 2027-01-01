@@ -1,4 +1,4 @@
-// The code of the three calls that a program makes for files: open, read and close (`LinuxDisk`).
+// LinuxDisk can open a file for reading or writing, read, write and close it.
 //
 // As in `lent`, each forwards directly to a hand-written Linux routine (`given`). What Linux gets
 // has to make sense, so the routine tests it first, and `LinuxDisk` says the same.
@@ -17,7 +17,7 @@ import self::native;
 import self::forward;
 
 namespace Native {
-    // Routine numbers 20..22 follow those of `lent`.
+    // Routine numbers 20..24 follow those of `lent`.
 
     // # Opening
 
