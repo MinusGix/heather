@@ -22,5 +22,11 @@
     "date": "2027-01-01T05:40:48Z",
     "failed": 1,
     "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/cross_arch.rs. The compiler returned Overflow for Elf::Raw::validate_elf64_deep_u64 (issues/native-blocks-compiler-overflow.md)."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T06:00:02Z",
+    "failed": 1,
+    "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/diagnostics.rs. The kernel ran out of steps in a_let_is_computed_once on the Fibonacci proof at lets.hthr:34 (issues/let-table-kernel-steps.md)."
   }
 ]
