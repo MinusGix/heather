@@ -919,6 +919,52 @@ namespace C::Source::Worker::Monitor {
 }"""
 
 
+CYCLES = """import examples::c::threadpool::schedule;
+import examples::c::tactic::again;
+import std::core::bool;
+import std::core::logic;
+
+namespace C::Source::Worker::Monitor {
+    theorem missing_wait(tr: Path, h: Serving(tr)):
+        Serving(ask(Test::empty(ListId::ready), true, tr))
+    {
+        by c_nested(h)
+    }
+
+    theorem sleeping_locked(tr: Path, h: Serving(tr)):
+        Serving(ask(Test::empty(ListId::ready), true, perform(Action::change(Counter::idle, true), global,
+            perform(Action::wait, global, TAns(Event::sleeping(flags(global)), Triv,
+                perform(Action::change(Counter::idle, false), global, tr))))))
+    {
+        by c_nested(h)
+    }
+
+    theorem bypass(tr: Path, h: Serving(tr)): Serving(marker(false, ask(Test::saturated, true, tr))) {
+        by c_again(h)
+    }
+
+    theorem wrong_continue(tr: Path, h: Serving(tr)): Serving(ready(true, tr)) {
+        by c_again(h)
+    }
+
+    theorem other_state(tr: Path, h: Serving(tr)): Serving(slow(Pending::empty, tr)) {
+        by c_again_at(h, dispatch, flags(local), slow_job(tr))
+    }
+
+    theorem lost_suffix(tr: Path, h: Serving(tr)): Serving(slow(Pending::wake, tr)) {
+        by c_again_at(h, dispatch, flags(global), tr)
+    }
+
+    theorem other_code(tr: Path, h: Serving(tr)): Serving(slow(Pending::queued, tr)) {
+        by c_again_at(h, shutdown, flags(global), slow_job(tr))
+    }
+
+    theorem doubled(tr: Path, h: Serving(tr)): Serving(slow(Pending::empty, tr)) {
+        by c_again_at(h, dispatch, flags(global), slow_job(slow_job(tr)))
+    }
+}"""
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("import examples::c::queue::insert;\n"
@@ -1028,6 +1074,10 @@ def exercise(tmp):
     for msg, hint in zip(errors, wanted, strict=True):
         if hint not in msg:
             raise ValueError(msg)
+    cycles = re.findall(r"theorem (\w+)\(", CYCLES)
+    errors = refuses(tmp / "bad_cycles.hthr", CYCLES, cycles, marker="there is no instance")
+    if not all("there is no instance" in message for message in errors):
+        raise ValueError(errors)
     schedule = re.findall(r"theorem (\w+):", LINK_FRAMES)
     errors = refuses(tmp / "bad_frames.hthr", LINK_FRAMES, schedule, marker="required link stores")
     for msg, hint in zip(errors, ("required link stores", "required link stores", "outside the proven"), strict=True):
@@ -1041,7 +1091,7 @@ def exercise(tmp):
     for msg, hint in zip(errors, hints, strict=True):
         if hint not in msg:
             raise ValueError(msg)
-    count = sum(map(len, (entries, schedule, interact, iterate, then, safe, protocol, keep, outputs,
+    count = sum(map(len, (entries, schedule, interact, iterate, then, safe, protocol, cycles, keep, outputs,
                           activation, depth, projection, across,
                           assignments, traces, spans,
                           restored, updates, names, more, answers, fields)))

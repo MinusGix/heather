@@ -1,0 +1,19 @@
+// The caller of a recursive command can have more work to do.
+// Re-entering that command keeps both its own continuation and
+// the surrounding one, without equating functions extensionally.
+export import self::composition;
+import self::core;
+import self::trace;
+
+theorem IsTrace::recur_under<A: Sort, B>(
+    D, E: Events, f: (d: D.Cmd) → ITree<D.Resp(d)>(D.sum(E)), n: ℕ, d: D.Cmd, c: D.Resp(d) → ITree<A>(D.sum(E)),
+    k: A → ITree<B>(D.sum(E)), tr: Trace<B>(E),
+    h: IsTrace(E, ITree::mrec(D, E, f, n, ITree::bind(D.sum(E), ITree::bind(D.sum(E), f(d), c), k)), tr),
+): IsTrace(E, ITree::mrec(D, E, f, Succ(n), ITree::bind(D.sum(E),
+    ITree::bind(D.sum(E), ITree::trigger(D.sum(E), Inl(d)), c), k)), tr)
+{
+    let here := ITree::bind(D.sum(E), ITree::bind(D.sum(E), f(d), c), k);
+    let there := ITree::bind(D.sum(E), f(d), λ a => ITree::bind(D.sum(E), c(a), k));
+    IsTrace::of_same(E, ITree::mrec(D, E, f, n, here), ITree::mrec(D, E, f, n, there), tr,
+        ITree::Sequence::assoc(D, E, f, k, n, d, c), h)
+}

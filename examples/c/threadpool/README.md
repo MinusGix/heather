@@ -48,6 +48,42 @@ prefix reaches the already proved continuation with the right
 state and remaining trace. [Guard tests](guards.hthr) cover short
 circuiting, including the case where the slow marker is alone.
 
+### Mix waits and jobs
+
+[`complete_schedule`](schedule.hthr) takes any finite list of the
+steps below, then takes the shutdown path. `waiting` ends the same
+kind of history inside a condition wait, before the mutex has been
+reacquired. Neither theorem assumes a bound on the number of jobs.
+
+| Step | What the monitor observes |
+| --- | --- |
+| `idle` | The queue is empty. Skip the head tests and sleep. |
+| `full` | The marker is alone and the running limit is reached. Sleep. |
+| `work` | Remove and initialize the node, run the callback and notify the loop. |
+| `requeue` | Other work follows the marker. Put it at the back and continue. |
+| `drained` | The pending queue is empty. Continue without running a callback. |
+| `pending(empty)` | Take the last slow job. |
+| `pending(queued)` | Slow jobs remain. Reinsert the marker. No thread is waiting. |
+| `pending(wake)` | Reinsert the marker and signal a waiter. |
+
+For a previously proved suffix `h`, one more job takes `by c_again(h)`.
+One more wait takes `by c_nested(h)`. The [nested rule](../control/nested.hthr)
+keeps the rest of the iteration after the wait loop, along with
+the enclosing loop's step. The three slow paths share the proof
+from `dispatch` onward.
+
+The two schedule theorems, three rules and their dependencies
+replayed in both kernels (324 entries, 58 ms in the arena and
+3.55 s in the reference kernel here). Times exclude elaboration,
+dependency extraction and loading C. Eight [negative tests](../tactic_checks.py)
+change the observed wait, the path to `continue` or the proposed
+join. Some ask for a valid result with a deliberately wrong proof.
+
+Each step specifies test replies. The monitor checks that the
+interpreter can take them in that order and tracks both locks.
+Whether those replies are possible for a particular heap or
+interleaving is a separate question.
+
 The argument is per worker. It assumes the usual successful effects
 of the mutex and condition primitives, including reacquisition on
 return from a wait. The body of a callback and synchronization

@@ -1,0 +1,180 @@
+// The same suffix can follow any number of condition waits.
+// The suffix runs on fallthrough. It is not part of a wait.
+export import self::paths;
+import examples::c::tactic::again;
+import std::core::bool;
+import std::core::result;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Worker::Monitor {
+    theorem waited_again(tr: Path, h: Serving(tr)): Serving(sleep(tr)) { by c_nested(h) }
+
+    theorem ordinary(tr: Path, h: Serving(tr)): Serving(again(tr)) { by c_again(h) }
+
+    // The slow marker is the only entry, and the limit has been
+    // reached. Like an empty queue this runs the waiting loop.
+    fn busy(tail: Path) → Path {
+        let wait := perform(Action::change(Counter::idle, true), global,
+            perform(Action::wait, global, TAns(Event::sleeping(flags(Held::neither)), Triv,
+                perform(Action::change(Counter::idle, false), global, tail))));
+        ask(Test::empty(ListId::ready), false, ask(Test::first_marker, true,
+            ask(Test::marker_last, true, ask(Test::saturated, true, wait))))
+    }
+
+    // If there is other work behind the marker, the while guard
+    // short circuits. The later saturation test still runs.
+    fn marker(last: Bool, tail: Path) → Path {
+        let take := perform(Action::remove, global, perform(Action::init, global,
+            perform(Action::mark(false), global, ask(Test::slow, true, tail))));
+        let head := perform(Action::head(ListId::ready), global, ask(Test::exit, false, take));
+        ask(Test::empty(ListId::ready), false, ask(Test::first_marker, true,
+            ask(Test::marker_last, last, if last { ask(Test::saturated, false, head) } else { head })))
+    }
+
+    fn reschedule(tail: Path) → Path {
+        marker(false, ask(Test::saturated, true, perform(Action::append(Item::selected), global, tail)))
+    }
+
+    fn cancelled(tail: Path) → Path {
+        marker(true, ask(Test::saturated, false, ask(Test::empty(ListId::pending), true, tail)))
+    }
+
+    fn slow_job(tail: Path) → Path {
+        let free := Held::neither;
+        let counted := ask(Test::was_slow, true, perform(Action::change(Counter::running, false), global, tail));
+        let resume := perform(Action::unlock(Mutex::loop), local, perform(Action::lock(Mutex::pool), free, counted));
+        let posted := perform(Action::append(Item::completed), local, perform(Action::send, local, resume));
+        let local_work := perform(Action::lock(Mutex::loop), free, perform(Action::clear_work, local, posted));
+        perform(Action::unlock(Mutex::pool), global, perform(Action::recover, free, perform(Action::work, free, local_work)))
+    }
+
+    inductive Pending {
+        empty,
+        queued,
+        wake,
+    }
+
+    fn pending(p: Pending, tail: Path) → Path {
+        let t := slow_job(tail);
+        let signal := perform(Action::signal, global, t);
+        let check := λ (b: Bool) => perform(Action::append(Item::marker), global, ask(Test::has_waiter, b,
+            if b { signal } else { t }));
+        let test := Test::empty(ListId::pending);
+        match p {
+            empty => ask(test, true, t),
+            queued => ask(test, false, check(false)),
+            wake => ask(test, false, check(true)),
+        }
+    }
+
+    fn selected → Code { block([guard(Test::slow, select_slow), dispatch]) }
+
+    fn choose_slow(p: Pending, tail: Path) → Path {
+        let take := perform(Action::head(ListId::pending), global,
+            perform(Action::remove, global, perform(Action::init, global, pending(p, tail))));
+        let run := perform(Action::mark(true), global, perform(Action::change(Counter::running, true), global, take));
+        ask(Test::saturated, false, ask(Test::empty(ListId::pending), false, run))
+    }
+
+    fn slow(p: Pending, tail: Path) → Path { marker(true, choose_slow(p, tail)) }
+
+    fn at_test(p: Pending, tail: Path) → Path {
+        ask(Test::slow, true, choose_slow(p, tail))
+    }
+
+    theorem limit(tr: Path, h: Serving(tr)): Serving(busy(tr)) { by c_nested(h) }
+
+    theorem postpone(tr: Path, h: Serving(tr)): Serving(reschedule(tr)) {
+        let requeue := perform(Action::append(Item::selected), global, tr);
+        by c_again_at(h, selected, flags(global), ask(Test::slow, true, ask(Test::saturated, true, requeue)))
+    }
+
+    theorem drained(tr: Path, h: Serving(tr)): Serving(cancelled(tr)) { by c_again(h) }
+
+    // The three slow paths join before the very same dispatch.
+    // State the suffix once and reuse it across all three proofs.
+    fn At(n: ℕ, code: Code, tr: Path) → Sort {
+        IsTrace(events, Control::checkpoint(operations.logical(), n, Control::Cycle::before(None, None),
+            iteration, code, flags(global)), tr)
+    }
+
+    theorem dispatched(tr: Path, h: Serving(tr)): At(h.n, dispatch, slow_job(tr)) {
+        let entry := (serve, flags(global));
+        have tail := IsTrace::recur(edge, events, layer, h.n, entry, tr, h.h);
+        by c_prepend(tail)
+    }
+
+    theorem selected_slow(p: Pending, tr: Path, h: Serving(tr)): At(h.n, selected, at_test(p, tr)) {
+        have tail := dispatched(tr, h);
+        match p {
+            empty => by c_prepend(tail),
+            queued => by c_prepend(tail),
+            wake => by c_prepend(tail),
+        }
+    }
+
+    theorem ran_slow(p: Pending, tr: Path, h: Serving(tr)): Serving(slow(p, tr)) {
+        have tail := selected_slow(p, tr, h);
+        Converges::mk(Succ(h.n), by c_prepend(tail))
+    }
+
+    inductive Step {
+        idle,
+        full,
+        work,
+        requeue,
+        drained,
+        pending(p: Pending),
+    }
+
+    fn Step::path(x: Step, tr: Path) → Path {
+        match x {
+            idle => sleep(tr),
+            full => busy(tr),
+            work => again(tr),
+            requeue => reschedule(tr),
+            drained => cancelled(tr),
+            pending(p) => slow(p, tr),
+        }
+    }
+
+    theorem Step::front(x: Step, tr: Path, h: Serving(tr)): Serving(x.path(tr)) {
+        match x {
+            idle => waited_again(tr, h),
+            full => limit(tr, h),
+            work => ordinary(tr, h),
+            requeue => postpone(tr, h),
+            drained => Monitor::drained(tr, h),
+            pending(p) => ran_slow(p, tr, h),
+        }
+    }
+
+    fn schedule(xs: List<Step>, tr: Path) → Path {
+        match xs {
+            [] => tr,
+            [x, .._] with (rest) => x.path(rest),
+        }
+    }
+
+    theorem scheduled(xs: List<Step>, tr: Path, h: Serving(tr)): Serving(schedule(xs, tr)) {
+        match xs {
+            [] => h,
+            [x, ..tail] with (ih) => x.front(schedule(tail, tr), ih),
+        }
+    }
+
+    theorem complete_schedule(xs: List<Step>): Run(worker, start(schedule(xs, exit))) {
+        boot(schedule(xs, exit), scheduled(xs, exit, finish))
+    }
+
+    // A finite observation can also stop inside the next call.
+    fn asleep → Path {
+        ask(Test::empty(ListId::ready), true, perform(Action::change(Counter::idle, true), global,
+            perform(Action::wait, global, TCall(Event::sleeping(flags(Held::neither))))))
+    }
+
+    theorem waiting(xs: List<Step>): Run(worker, start(schedule(xs, asleep))) {
+        boot(schedule(xs, asleep), scheduled(xs, asleep, by c_iterate(1)))
+    }
+}

@@ -1,0 +1,92 @@
+// Check one concrete prefix up to the point where an arbitrary
+// proved suffix takes over. The suffix determines the recursive
+// depth. Its state and the entire remaining trace must match.
+export import self::prepend;
+export import examples::c::control::nested;
+import std::core::option;
+
+namespace C::Source::Control {
+    fn loop_edge<A, Q, S, F>(
+        { e: Events },
+        ops: Machine<A, Q, S, F>(e),
+        n: ℕ,
+        c: Stmt<A, Q>,
+        s: S,
+    ) → ITree<ResultOf<S, F>>(e) {
+        let d := back<A, Q, S, F>;
+        ITree::mrec(d, e, λ p => p.fst.layer(ops)(p.snd), Succ(n), ITree::trigger(d.sum(e), Inl((c, s))))
+    }
+
+    fn inner_edge<A, Q, S, F>(
+        { e: Events },
+        ops: Machine<A, Q, S, F>(e),
+        n: ℕ,
+        step: Option<A>,
+        first, rest: Stmt<A, Q>,
+        s: S,
+    ) → ITree<ResultOf<S, F>>(e) {
+        let d := back<A, Q, S, F>;
+        ITree::mrec(d, e, λ p => p.fst.layer(ops)(p.snd), Succ(n), Segment::reenter(ops, step, first, rest, s))
+    }
+}
+
+theorem c_again<A, Q, S, F>(
+    { e: Events }, { ops: C::Source::Control::Machine<A, Q, S, F>(e) }, { c: C::Source::Control::Stmt<A, Q> }, { s: S },
+    { tr, tail: Trace<C::Source::Control::ResultOf<S, F>>(e) }, h: Program::Produces(e, c.program(ops, s), tail),
+    inst p: C::Tactic::Interaction::Extends(e, c.program(ops, s).at(Succ(h.n)), tr,
+        C::Source::Control::loop_edge(ops, h.n, c, s), tail),
+): Program::Produces(e, c.program(ops, s), tr) {
+    let d := C::Source::Control::back<A, Q, S, F>;
+    Converges::mk(Succ(h.n), p.fill(IsTrace::recur(d, e, λ x => x.fst.layer(ops)(x.snd), h.n, (c, s), tail, h.h)))
+}
+
+theorem c_nested<A, Q, S, F>(
+    { e: Events }, { ops: C::Source::Control::Machine<A, Q, S, F>(e) }, { step: Option<A> },
+    { first, rest: C::Source::Control::Stmt<A, Q> }, { s: S },
+    { tr, tail: Trace<C::Source::Control::ResultOf<S, F>>(e) },
+    h: Program::Produces(e, C::Source::Control::Stmt::loop(C::Source::Control::Cycle::before(None, step),
+        C::Source::Control::Stmt::seq(first, rest)).program(ops, s), tail),
+    inst p: C::Tactic::Interaction::Extends(e, C::Source::Control::Stmt::loop(
+        C::Source::Control::Cycle::before(None, step), C::Source::Control::Stmt::seq(first, rest),
+    ).program(ops, s).at(Succ(h.n)),
+        tr, C::Source::Control::inner_edge(ops, h.n, step, first, rest, s), tail),
+): Program::Produces(e, C::Source::Control::Stmt::loop(C::Source::Control::Cycle::before(None, step),
+    C::Source::Control::Stmt::seq(first, rest)).program(ops, s), tr)
+{
+    Converges::mk(Succ(h.n), p.fill(C::Source::Control::Segment::nested(ops, step, first, rest, s, tail, h)))
+}
+
+namespace C::Source::Control {
+    fn checkpoint<A, Q, S, F>(
+        { e: Events },
+        ops: Machine<A, Q, S, F>(e),
+        n: ℕ,
+        spec: Cycle<A, Q>,
+        body, remaining: Stmt<A, Q>,
+        s: S,
+    ) → ITree<ResultOf<S, F>>(e) {
+        let d := back<A, Q, S, F>;
+        let until := ITree::bind(d.sum(e), remaining.layer(ops)(s), λ r => Segment::closing(ops, spec, body, r));
+        ITree::mrec(d, e, λ x => x.fst.layer(ops)(x.snd), Succ(n), until)
+    }
+}
+
+// For long iterations, name a join point before common code.
+// Both halves have to agree on the tree, state and trace there.
+theorem c_again_at<A, Q, S, F>(
+    { e: Events }, { ops: C::Source::Control::Machine<A, Q, S, F>(e) }, { spec: C::Source::Control::Cycle<A, Q> },
+    { body: C::Source::Control::Stmt<A, Q> }, { s: S }, { tr, tail: Trace<C::Source::Control::ResultOf<S, F>>(e) },
+    h: Program::Produces(e, C::Source::Control::Stmt::loop(spec, body).program(ops, s), tail),
+    remaining: C::Source::Control::Stmt<A, Q>, v: S, mid: Trace<C::Source::Control::ResultOf<S, F>>(e),
+    inst before: C::Tactic::Interaction::Extends(e,
+        C::Source::Control::Stmt::loop(spec, body).program(ops, s).at(Succ(h.n)), tr,
+        C::Source::Control::checkpoint(ops, h.n, spec, body, remaining, v), mid),
+    inst after: C::Tactic::Interaction::Extends(e,
+        C::Source::Control::checkpoint(ops, h.n, spec, body, remaining, v), mid,
+        C::Source::Control::loop_edge(ops, h.n, C::Source::Control::Stmt::loop(spec, body), s), tail),
+): Program::Produces(e, C::Source::Control::Stmt::loop(spec, body).program(ops, s), tr) {
+    let d := C::Source::Control::back<A, Q, S, F>;
+    let here := (C::Source::Control::Stmt::loop(spec, body), s);
+    have more := IsTrace::recur(d, e, λ x => x.fst.layer(ops)(x.snd), h.n, here, tail, h.h);
+    Converges::mk(Succ(h.n), before.fill(after.fill(more)))
+}

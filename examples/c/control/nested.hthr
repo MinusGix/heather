@@ -1,0 +1,42 @@
+// Reuse a trace at the head of an unguarded outer loop when
+// the first statement (often a waiting loop) comes around again.
+// A result of that inner loop still has to pass through the
+// remaining statements and the outer loop's step.
+export import self::sequence;
+export import std::codata::itree::nested;
+import std::core::result;
+import std::core::option;
+
+namespace C::Source::Control::Segment<A, Q, S, F>({ e: Events }, ops: Machine<A, Q, S, F>(e)) {
+    fn closing(
+        spec: Cycle<A, Q>,
+        body: Stmt<A, Q>,
+        r: ResultOf<S, F>,
+    ) → ITree<ResultOf<S, F>>(back<A, Q, S, F>.sum(e)) {
+        let d := back<A, Q, S, F>;
+        match r {
+            Err(f) => Ret(Err(f)),
+            Ok(x) => spec.finish(ops.lift(d), x, λ s => ITree::trigger(d.sum(e), Inl((Stmt::loop(spec, body), s)))),
+        }
+    }
+
+    fn reenter(step: Option<A>, first, rest: Stmt<A, Q>, s: S) → ITree<ResultOf<S, F>>(back<A, Q, S, F>.sum(e)) {
+        let both := back<A, Q, S, F>.sum(e);
+        let call := ITree::trigger(both, Inl((first, s)));
+        let spec := Cycle::before(None, step);
+        ITree::bind(both, ITree::bind(both, call, λ r => resume(ops, rest, r)),
+            λ r => closing(ops, spec, Stmt::seq(first, rest), r))
+    }
+
+    theorem nested(
+        step: Option<A>, first, rest: Stmt<A, Q>, s: S, tr: Trace<ResultOf<S, F>>(e),
+        h: Program::Produces(e, Stmt::loop(Cycle::before(None, step), Stmt::seq(first, rest)).program(ops, s), tr),
+    ): IsTrace(e, ITree::mrec(back<A, Q, S, F>, e, λ p => p.fst.layer(ops)(p.snd), Succ(h.n),
+        reenter(ops, step, first, rest, s)), tr)
+    {
+        let d := back<A, Q, S, F>;
+        let spec := Cycle::before(None, step);
+        IsTrace::recur_under(d, e, λ p => p.fst.layer(ops)(p.snd), h.n, (first, s),
+            λ r => resume(ops, rest, r), λ r => closing(ops, spec, Stmt::seq(first, rest), r), tr, h.h)
+    }
+}
