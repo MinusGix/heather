@@ -34,5 +34,11 @@
     "date": "2027-01-01T06:03:50Z",
     "failed": 1,
     "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/elf_corpus.rs. Compiling Elf::Raw::validate_elf64_deep_u64 returned Overflow in proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains (issues/native-blocks-compiler-overflow.md)."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T07:18:01Z",
+    "failed": 6,
+    "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/executables.rs. Of 17 tests, five returned Overflow when compiling main and a_program_runs_with_empty_argv_argc_zero hit the kernel size limit on count_proof.hthr (issues/native-blocks-compiler-overflow.md)."
   }
 ]

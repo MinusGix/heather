@@ -30,9 +30,22 @@ failed at the export of `Elf::Raw::validate_elf64_deep_u64` in
 `lib/native/elf/parse.hthr`, with the same compiler message. One of three
 tests in [elf_corpus.rs](../crates/k1-cli/tests/elf_corpus.rs) failed
 there too, `proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains`.
-The diagnostic
-does not identify which operation overflowed. The independent file-channel
-pass is absent on this commit.
+The diagnostic does not identify which operation overflowed. The independent
+file-channel pass is absent on this commit.
+
+In [executables.rs](../crates/k1-cli/tests/executables.rs), 11 tests passed
+and six failed on the same checkout. Five builds reported `Overflow` at
+`main`. One reached the proof check and hit a size limit. Record that
+case separately when looking for the cause.
+
+| Test | Source | Last diagnostic |
+|---|---|---|
+| `a_program_gets_its_arguments` | `all.hthr` | Compiler overflow |
+| `a_program_takes_its_arguments_apart` | `copies.hthr` | Compiler overflow |
+| `segment_stack_runs_under_small_ulimit_s_with_args_and_disk` | `app.hthr` | Compiler overflow |
+| `static_pie_executables_cover_all_bss_shapes_and_segment_stack` | `app.hthr` | Compiler overflow |
+| `the_output_of_a_program_waits_in_a_page` | `marks.hthr` | Compiler overflow |
+| `a_program_runs_with_empty_argv_argc_zero` | `count_args.hthr` | Kernel size limit building `count_proof.hthr` |
 
 ## Done when
 
@@ -40,4 +53,5 @@ pass is absent on this commit.
 examples and their C callers with the normal kernel limits.
 `scripts/test -p heather-k1-cli --test contracts` also builds the memory
 program with a contract and a note. The `cross_arch` test runs the
-validator on the AArch64 and RISC-V samples.
+validator on the AArch64 and RISC-V samples. The `elf_corpus` validator
+and all six `executables` programs above compile with their proofs.
