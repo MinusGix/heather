@@ -53,6 +53,24 @@ fn a_recursive_arm_uses_its_own_arguments() {
 }
 
 #[test]
+fn a_conjunction_can_finish_a_rewrite_that_ran_out_of_fuel() {
+    // Computing up(4096) uses the allowance for trying the equations
+    // alone. The pair and e suffice, without computing up(1000000).
+    let sources = [("y = z", "1000000"), ("x = x", "0")].map(|(last, n)| format!(
+        "{HEAD}
+        fn up(n: ℕ) → ℕ {{ match n {{ 0 => 0, k + 1 => Succ(up(k)) }} }}
+        fn one_less(n: ℕ) → ℕ {{ match n {{ 0 => 0, Succ(k) => k }} }}
+        theorem t(x, y, z, w: ℕ, e: one_less(x) = up(4096),
+            pair: up(4096) = y ∧ {last}, around: up({n}) = w): one_less(x) = z {{
+            by ground(up, e, pair)
+        }}\n"
+    ));
+    let results = check("conjunction", &sources);
+    assert!(results[0].0, "{}", results[0].1);
+    assert!(!results[1].0 && results[1].1.contains("ground: can't prove"), "{}", results[1].1);
+}
+
+#[test]
 fn equality_paths_use_only_connected_endpoints() {
     // A cycle, edges in both directions and two common applications.
     // Dropping the bridge leaves the endpoints in different components.

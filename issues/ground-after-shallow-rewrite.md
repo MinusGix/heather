@@ -47,3 +47,9 @@ On that same master, `scripts/capped target/release/heather replay --fuel 100000
 ## Wave A regression
 
 Both checked at `f51f8db12`. The limit on retrying expensive rewrites at `fedc95fe3` again led to two depth errors. The initial rewrite attempt has only the equation, so running out of fuel there says little about what a conjunction can prove.
+
+## Progress
+
+After an exhausted trial, `ground` now compares the number of concrete equations it tried with the number of facts available for the next search. With the additional fact both examples check again. The fast kernel replayed both files, 894 entries apiece. The small kernel replayed all of `keep`. The proof of `given_after_rewrite` still has the same bytes as at `f51f8db12`, including the costly projection.
+
+All 18 tests passed with `scripts/test --release -p heather-k1-cli --test ground`. The regression test also removes `y = z` and checks that the tactic refuses the resulting goal.

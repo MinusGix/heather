@@ -644,8 +644,8 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
                 Ok((self.enter_fact(prop, proof)?, back, closed))
             })
             .collect::<Result<_>>()?;
-        let mut defer_fields = true;
-        if let Some(proof) = self.shallow_given(&entered, goal, &mut defer_fields)? { return self.abstracted(proof, &vars) }
+        let mut exhausted = None;
+        if let Some(proof) = self.shallow_given(&entered, goal, &mut exhausted)? { return self.abstracted(proof, &vars) }
         let mut given = VecDeque::new();
         for (f, back, _) in entered {
             let atoms = self.stuck_parts(f.prop)?;
@@ -654,6 +654,9 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
             if !self.general(f, back)? && !self.both_ways(f, back)? { given.push_back(f); self.offer(f)?; }
         }
         self.keep_rules()?;
+        // Don't spend the same allowance again on the same equations.
+        // An extra fact, such as a pair, may answer the goal at once.
+        let mut defer_fields = exhausted.is_none_or(|count| given.len() > count);
         if let Some(proof) = self.given_alone(&given, goal, &mut defer_fields)? { return self.abstracted(proof, &vars) }
         // Keep record projections near the goal and given facts. A record
         // elsewhere can still constrain them, so save its place for the
@@ -706,7 +709,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     /// `stuck_parts`/`general` so small bitvec/record packers (e.g. `Flags::toBits`)
     /// are never expanded when the given equations already rewrite the goal to
     /// `Refl()` or a simple `Bool` reduction. On failure, all state is restored.
-    fn shallow_given(&mut self, entered: &[(Fact, bool, bool)], goal: Local, defer_fields: &mut bool) -> Result<Option<Local>> {
+    fn shallow_given(&mut self, entered: &[(Fact, bool, bool)], goal: Local, exhausted: &mut Option<usize>) -> Result<Option<Local>> {
         if entered.is_empty() || self.context.is_empty() { return Ok(None) }
         let mut concrete = VecDeque::new();
         let mut sides = vec![];
@@ -772,6 +775,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         self.forget_masks();
         self.atoms.clear();
         const SHALLOW_FUEL: usize = 50_000;
+        let count = concrete.len();
         let kept_fuel = self.el.a.allot(SHALLOW_FUEL);
         let attempt = (|| -> Result<Option<Local>> {
             let mut s = State { facts: vec![], equations: vec![], index: HashMap::default(), queue: concrete, goal, depth: 0, said: vec![] };
@@ -839,9 +843,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         match attempt {
             Ok(_) => Ok(None),
             Err(e) if kept_fuel > 0 && e.message == "fuel" && !self.el.a.levels.stop.as_ref().is_some_and(crate::Stop::asked) => {
-                // Computing the goal with fewer definitions already used
-                // the whole allowance. Don't start it again without context.
-                *defer_fields = false;
+                *exhausted = Some(count);
                 Ok(None)
             }
             Err(e) => Err(e),
