@@ -118,6 +118,22 @@ def update(hint):
     return Update(op, base, at, n, x)
 
 
+def has_readers(row):
+    """Choose a proof method. Both methods check the same Code::RightWith claim."""
+    def covered(raw):
+        if raw == b"\xc3":
+            return True
+        # MOVQ and PUNPCKLQDQ between registers.
+        if raw[:-1] in (b"\x66\x48\x0f\x6e", b"\x66\x0f\x6c"):
+            return raw[-1] >= 0xc0
+        # MOV and MOVUPS using a simple base and possibly a signed byte.
+        if raw[:2] in (b"\x48\x89", b"\x0f\x11") and len(raw) in (3, 4):
+            return raw[2] >> 6 == len(raw) - 3 and raw[2] & 7 not in (4, 5)
+        return False
+
+    return all(covered(bytes.fromhex(z["bytes"])) for z in row["lines"])
+
+
 def double(lines):
     """GCC can store the same word twice with one unaligned vector store."""
     parts = [line["hint"].split() for line in lines]

@@ -212,9 +212,11 @@ which `Verified::returns` applies. They use the same machine proof.
   instruction paths, `Machine::reuse` and `Verified::source`. For a
   [fused store](../tactic/README.md#check-two-stores-fused-into-one)
   look for `first` through the vector write and `last` for the return.
-  The full arena proof also joins them with `Cut::execute`. The
-  expensive object tables, decoding and final application are outside
-  that replay. See `replay.roots` in `report.json` for the exact list.
+  The full arena proof also joins them with `Cut::execute`. On functions
+  covered by [the block tactic](../decode/README.md#check-a-function-with-a-vector-store),
+  `indexed_decode` is true and both kernels check the `assembled` and
+  `decoded` theorems. Other instructions keep their direct arena proof.
+  See `replay.roots` in `report.json` for the exact list.
 * `--controls` changes the claimed last byte, then moves the first
   destination by one byte in the proposed machine updates. Heather
   rejects that displacement independently against the instructions
@@ -311,13 +313,15 @@ checks the proposed effect independently of the comparison between files.
 The [machine tactic](../tactic/README.md#keep-the-return-slot-and-other-memory-intact)
 checks the bounds of every issued write.
 
-The arena kernel replayed all 31,420 entries in `proof/client.k1`.
-Both kernels replayed the 12,076 entries for 65 selected theorems in
+The arena kernel replayed all 31,644 entries in `proof/client.k1`.
+Both kernels replayed the 12,444 entries for 85 selected theorems in
 `proof/client/proof.k1`, with zero axioms or unfinished declarations.
 These include the generic theorem joining the source and machine,
 the actual source effects, argument bindings, footprints and local
-paths. The object table and decoder computations and the final
-applications to the ten objects are in the full arena replay.
+paths. For every object the two kernels also check that the instruction
+bytes assemble to the proposed body and decode on every supported CPU.
+The symbol lookup and final applications to the ten objects are in the
+full arena replay.
 
 The 52 negative checks change one claim at a time. Eight change a
 layout observation. Thirty change a code byte or displace an update

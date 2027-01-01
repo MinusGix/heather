@@ -29,6 +29,8 @@ import x86::Thread::View::{ View };
 
 def imports(samples):
     extra = record_vector.IMPORTS if any(s.vector for s in samples) else ""
+    if any(s.readers for s in samples):
+        extra += "import examples::c::decode::sse;\n"
     return lift_code.imports([s.row for s in samples]) + "\n" + IMPORTS + extra
 
 
@@ -56,10 +58,17 @@ class Sample:
         return "Target::" + self.row["abi"]
 
     @property
+    def readers(self):
+        return record_x86.has_readers(self.row)
+
+    @property
     def roots(self):
         records = PREFIX + self.model.upper() + "::" + self.label + "::"
         paths = ["first", "last"] if self.vector else ["path"]
-        return [records + "agrees", records + "fits", *(f"C::Object::Effect::{self.label}::{p}" for p in paths)]
+        checked = [records + "agrees", records + "fits", *(f"C::Object::Effect::{self.label}::{p}" for p in paths)]
+        if self.readers:
+            checked.extend("C::Object::" + self.original + "::" + name for name in ["assembled", "decoded"])
+        return checked
 
     @property
     def vector(self):
@@ -75,7 +84,8 @@ class Sample:
     def extraction(self):
         instructions = record_x86.instructions(self.row, self.ops)
         instructions[self.row["lines"][-1]["offset"]] = "Asm::ret"
-        return lift_code.unit(self.label, self.data, [self.row], propose=lambda z: instructions[z["offset"]])
+        return lift_code.unit(self.label, self.data, [self.row], decode_block=self.readers,
+                              propose=lambda z: instructions[z["offset"]])
 
     def execution(self):
         orig = self.original
