@@ -130,9 +130,9 @@ struct StandardDisk {
     busy: Bool,
 }
 
-struct OpenedFile {
-    raw: LinuxDisk,
+linear struct OpenedFile {
     number: u64,
+    raw: LinuxDisk,
     page: Text,
 }
 
@@ -191,18 +191,22 @@ namespace StandardDisk {
     }
 
     // The file takes with it what Linux will answer, and the page.
-    fn open(self: &mut StandardDisk, name: Text) → Result<Input<File<OpenedFile>>, Error> {
+    fn open(self: &mut StandardDisk, name: Text) → split(self) Result<Input<File<OpenedFile>>, Error> {
         let number := self.number_of(name)?;
         self.busy := true;
         Ok(Input::new(File { raw: OpenedFile { raw: self.raw, number: number, page: self.page } }))
     }
 
-    fn close(self: &mut StandardDisk, file: Input<File<OpenedFile>>) {
+    fn close(self: &mut StandardDisk, file: merge(self) Input<File<OpenedFile>>) {
         let opened := file.inner.raw;
         self := StandardDisk::new(opened.raw, opened.page);
         let _ := self.raw.close(opened.number);
     }
 }
+
+register resource_primitive StandardDisk::open;
+
+register resource_primitive StandardDisk::close;
 
 namespace OpenedFile {
     fn receive(self: &mut OpenedFile) → Answer<Text> {
@@ -210,7 +214,7 @@ namespace OpenedFile {
         StandardInput::given(Answer::of(word), self.page)
     }
 
-    fn left(file: OpenedFile) → ℕ { file.raw.thing.left() }
+    fn left → OpenedFile → ℕ { λ file => file.raw.thing.left() }
 
     // Nothing came, and that is the end.
     theorem end(from: OpenedFile, page: Text, after: OpenedFile):
@@ -228,7 +232,7 @@ namespace OpenedFile {
         match Nat::le_bool(3, file.number.to_nat()) {
             false => (),
             true => match file {
-                OpenedFile::mk(LinuxDisk::mk(Thing::mk(answers, asked)), number, page) => match answers {
+                OpenedFile::mk(number, LinuxDisk::mk(Thing::mk(answers, asked)), page) => match answers {
                     [] => end(_, _, _),
                     [a, ..rest] => {
                         let from :=
