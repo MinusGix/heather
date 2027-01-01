@@ -1,0 +1,22 @@
+// Transfer a ring across an opaque call by keeping the link
+// bytes. The callback data and other objects are independent.
+export import self::across;
+import examples::c::tactic::carry;
+import std::data::list::mem;
+
+namespace C::Source::Links::Queue {
+    fn Saved(h: Store::Address, xs: Nodes, m, out: Store::Pointers::Heap) → Sort {
+        (p: Store::Address) → p ∈ [h, ..xs] → Store::Pointers::Preserves(m, out, p, 16)
+    }
+
+    theorem Ring::saved(
+        { w: World }, { m, out: Store::Pointers::Heap }, { h: Store::Address }, { xs: Nodes },
+        r: Ring(w, m, h, xs),
+        keep: Saved(h, xs, m, out),
+    ): Ring(w, out, h, xs) {
+        r.retains(λ p b hp hb e => Edge::mk(
+            by c_carry(keep(p, hp), e.next),
+            by c_carry(keep(b, hb), e.prev),
+        ))
+    }
+}

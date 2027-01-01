@@ -4,8 +4,8 @@
 export import self::counter;
 export import examples::c::queue::uncons;
 export import examples::c::queue::result;
-import examples::c::queue::intact;
-import std::data::list::mem;
+export import examples::c::queue::saved;
+import std::data::list::list;
 
 namespace C::Source::Links::Queue::Callback {
     struct AtFront(a: Handler, k: Context, t: Submit::Task, n: u32, s: State, h: Store::Address, xs: Nodes) {
@@ -27,7 +27,7 @@ namespace C::Source::Links::Queue::Callback {
     }
 
     struct Retained(win: Bool, t: Submit::Task, h: Store::Address, xs: Nodes, m, out: Store::Pointers::Heap) {
-        links: (p: Store::Address) → p ∈ [h, t.node(win), ..xs] → Store::Pointers::Preserves(m, out, p, 16),
+        links: Saved(h, [t.node(win), ..xs], m, out),
         work: Store::Pointers::Preserves(m, out, Store::offset(t.job(win), 0), 8),
         fields: Submit::Keeps(win, t, m, out),
         count: Store::Pointers::Preserves(m, out, t.cell(win), 4),
@@ -41,12 +41,7 @@ namespace C::Source::Links::Queue::Callback {
             { out: Store::Pointers::Heap },
             r: Retained(a.win, t, h, xs, s.heap, out),
         ): AtFront(a, k, t, n, State::mk(s.world, out), h, xs) {
-            have keep := r.links;
-            have list: Ring(s.world, out, h, [t.node(a.win), ..xs]) := q.list.retains(λ p b hp hb e => Edge::mk(
-                Store::Pointers::Preserves::field(i := 0, keep(p, hp), le_of_leb(Refl()), e.next),
-                Store::Pointers::Preserves::field(i := 8, keep(b, hb), le_of_leb(Refl()), e.prev),
-            ));
-            AtFront::mk(q.layout, list, q.job.held(r.work, r.fields, r.count))
+            AtFront::mk(q.layout, q.list.saved(r.links), q.job.held(r.work, r.fields, r.count))
         }
 
         fn move(

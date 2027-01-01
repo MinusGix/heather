@@ -16,13 +16,20 @@ namespace C::Source::Links::Queue::Callback {
     namespace Consumer(
         { a: Handler }, { k: Context }, { t: Submit::Task }, { s: State }, { n: u32 }, c: Consumer(a, k, t, s, n),
     ) {
+        theorem reload(
+            { out: Store::Pointers::Heap }, { fresh: u32 },
+            count: Store::Pointers::Scalar(out, t.cell(a.win), 4, fresh),
+        ): Consumer(a, k, t, State::mk(s.world, out), fresh) {
+            have e := c.eligible;
+            Consumer::mk(Submit::Eligible::mk(e.types, e.bytes, e.request, e.loop, count, e.separate),
+                c.typed, c.marker, c.callable, c.range, c.private)
+        }
+
         theorem same_count(
             { out: Store::Pointers::Heap },
             count: Store::Pointers::Preserves(s.heap, out, t.cell(a.win), 4),
         ): Consumer(a, k, t, State::mk(s.world, out), n) {
-            have e := c.eligible;
-            Consumer::mk(Submit::Eligible::mk(e.types, e.bytes, e.request, e.loop, by c_retain(count, e.count),
-                e.separate), c.typed, c.marker, c.callable, c.range, c.private)
+            c.reload(by c_retain(count, c.eligible.count))
         }
 
         theorem enqueue(

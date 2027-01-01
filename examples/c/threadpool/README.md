@@ -333,7 +333,7 @@ the [current heap](counter.hthr).
 To replay the local proofs from `consume.hthr`, use the
 [history commands](#run-ordinary-jobs-from-startup-to-shutdown)
 with that input and the following names in the extraction step.
-The 1,131 entries replayed in 483 ms reference and 65 ms arena.
+The 1,133 entries replayed in 543 ms reference and 70 ms arena.
 
 ```sh
 c=C::Source::Links::Queue::Callback
