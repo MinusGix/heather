@@ -45,6 +45,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Infer how far a block writes | `by c_span`, `by c_writes(g)` | [Exact prefix](../writes/tests.hthr) for one base or a sufficient writable region. |
 | Check destinations across several objects | `by c_both(g, h)`, `by c_grants(rooms)` | [Access checks](grants.hthr) allow aliasing. Disjointness is a separate obligation. |
 | Check a list of machine stores | `by c_output(g)`, `by c_outputs(g, h)`, `by c_may_write(rooms)` | [Store permissions](rights.hthr) try every suitable grant. One grant must cover the entire store. Two short grants cannot license a wide store by accident. |
+| Authorize a store across adjacent fields | `by c_store_bytes` | [Grant two fields](#grant-two-fields-to-one-instruction). Each byte needs coverage. |
 | Reuse the ranges for a call and its frame | `by c_footprint` | [Containment](../transfer/footprint.hthr) justifies [access and preservation](../writes/confined.hthr) for the same issued writes. |
 | Check a machine subrange, load or store | `by c_inside`, `by c_read(g)`, `by c_write(g)` | [Field examples](outputs.hthr) include two nested offsets and a 16-byte store. These prove access, independently of the value read or written. |
 | Restrict a separation fact to two fields | `by c_within(apart)` | [Two subranges](../writes/touch.hthr) must each stay within their own side of the original fact. |
@@ -335,6 +336,33 @@ new bytes on **every** range disjoint from that object. The address
 proof is shared with `c_output`. It works for arbitrary lists of
 ranges, including overlapping grants. It proves containment alone.
 Separation from other memory remains a caller obligation.
+
+### Grant two fields to one instruction
+
+The [range tactic](store_bytes.hthr) can prove that a machine store
+stays in the union of the granted bytes. The order of the grants does
+not matter for this [example](store_bytes_tests.hthr).
+
+```heather
+theorem links(p: Linear):
+    CoveredBytes([Range::mk(p + bv(8, 64), 8), Range::mk(p + bv(0, 64), 8)],
+        [Range::mk(Act::moved(p, bv(0, 64)), 16)])
+{
+    by c_store_bytes
+}
+```
+
+[`Across::join`](../transfer/across.hthr) works for any two adjacent
+pieces, including a range that wraps at the end of the address space.
+It splits at an offset inside the store. Every byte in either piece
+must be backed by a grant. The proof transfers any property of granted
+bytes, including write permission and separation from the return word.
+Adding up the grant sizes would accept two copies of the same field.
+
+The search tries a single range, two four-byte halves of an eight-byte
+store, or two eight-byte halves of a sixteen-byte store. Other partitions
+can use the general lemma. For the stronger claim that each whole store
+lies in one grant, use `c_footprint`.
 
 ### Check two stores fused into one
 

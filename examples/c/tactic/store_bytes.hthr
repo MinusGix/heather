@@ -1,0 +1,87 @@
+// Try a whole grant or join the two halves of a fused store.
+// The bytes can be listed in either order. Overlaps never fill holes.
+export import self::rights;
+export import examples::c::transfer::across;
+import std::core::bool;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Tactic::Access {
+    class Grant(areas: List<Range>, a: Linear, n: ℕ) {
+        ok: Bool,
+        proof: ok = true → Object::Effect::Across(Range::mk(a, n), areas),
+    }
+
+    inst fn whole({ areas: List<Range> }, { a: Linear }, { n: ℕ }, inst g: Allows(areas, a, n)) → Grant(areas, a, n) {
+        Grant::mk(g.ok, λ h => Object::Effect::Within::across(g.proof(h)))
+    }
+
+    fn combined(
+        { areas: List<Range> },
+        { a: Linear },
+        m, n: ℕ,
+        both: Allows(areas, a, m + n),
+        lo: Allows(areas, a, m),
+        hi: Allows(areas, a + bv(m, 64), n),
+    ) → Grant(areas, a, m + n) {
+        Grant::mk(both.ok || (lo.ok && hi.ok), λ ok =>
+            match Bool::or_true_split(ok) {
+                Inl(full) => Object::Effect::Within::across(both.proof(full)),
+                Inr(halves) => {
+                    have ⟨l, r⟩ := Bool::and_true_split(halves);
+                    Object::Effect::Across::join(m, n, Object::Effect::Within::across(lo.proof(l)),
+                        Object::Effect::Within::across(hi.proof(r)))
+                },
+            })
+    }
+
+    inst fn pair32(
+        { areas: List<Range> },
+        { a: Linear },
+        inst both: Allows(areas, a, 8),
+        inst lo: Allows(areas, a, 4),
+        inst hi: Allows(areas, a + bv(4, 64), 4),
+    ) → Grant(areas, a, 8) {
+        combined(4, 4, both, lo, hi)
+    }
+
+    inst fn pair64(
+        { areas: List<Range> },
+        { a: Linear },
+        inst both: Allows(areas, a, 16),
+        inst lo: Allows(areas, a, 8),
+        inst hi: Allows(areas, a + bv(8, 64), 8),
+    ) → Grant(areas, a, 16) {
+        combined(8, 8, both, lo, hi)
+    }
+
+    class Stores(areas: List<Range>, xs: List<Range>) {
+        ok: Bool,
+        proof: ok = true → Object::Effect::CoveredBytes(areas, xs),
+    }
+
+    inst fn done({ areas: List<Range> }) → Stores(areas, []) { Stores::mk(true, λ _ => Triv) }
+
+    inst fn store(
+        { areas: List<Range> },
+        { x: Range },
+        { xs: List<Range> },
+        inst grant: Grant(areas, x.start, x.size),
+        inst later: Stores(areas, xs),
+    ) → Stores(areas, [x, ..xs]) {
+        Stores::mk(grant.ok && later.ok, λ yes => {
+            have ⟨hit, next⟩ := Bool::and_true_split(yes);
+            ⟨grant.proof(hit), later.proof(next)⟩
+        })
+    }
+}
+
+theorem c_store_bytes(
+    { areas: List<Range> }, { xs: List<Range> }, inst stores: C::Tactic::Access::Stores(areas, xs),
+    enough: OrSay(stores.ok = true, "cannot cover the store with one grant or matching halves") := by compute,
+): C::Object::Effect::CoveredBytes(areas, xs) {
+    stores.proof(enough)
+}

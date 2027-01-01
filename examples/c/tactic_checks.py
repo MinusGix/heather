@@ -526,6 +526,7 @@ namespace C::Store::Writes::Example::Refuse(s: Space, map: Object::Transfer::Lay
 
 
 OUTPUTS = """import examples::c::tactic::access;
+import examples::c::tactic::store_bytes;
 import x86::Thread::Tree;
 import std::data::list::list;
 import x86::Thread::Pieces;
@@ -543,6 +544,27 @@ namespace C::Object::Effect::Refuse {
     theorem below({ o: Rights }, a: Linear, p: o.Writes(Range::mk(a, 32))):
         MayWrite(o, [Put::mk(a - bv(1, 64), 8, a)])
     { by c_output(p) }
+
+    theorem hole(a: Linear):
+        CoveredBytes([Range::mk(a, 7), Range::mk(a + bv(8, 64), 9)], [Range::mk(a, 16)])
+    { by c_store_bytes }
+
+    theorem overlap(a: Linear):
+        CoveredBytes([Range::mk(a, 8), Range::mk(a + bv(7, 64), 8)], [Range::mk(a, 16)])
+    { by c_store_bytes }
+
+    theorem repeat(a: Linear):
+        CoveredBytes([Range::mk(a, 8), Range::mk(a, 8)], [Range::mk(a, 16)])
+    { by c_store_bytes }
+
+    theorem short_high(a: Linear):
+        CoveredBytes([Range::mk(a + bv(12, 64), 3), Range::mk(a + bv(8, 64), 4)],
+            [Range::mk(a + bv(8, 64), 8)])
+    { by c_store_bytes }
+
+    theorem foreign(a, b: Linear):
+        CoveredBytes([Range::mk(a, 8), Range::mk(b + bv(8, 64), 8)], [Range::mk(a, 16)])
+    { by c_store_bytes }
 
     theorem short_range(a: Linear):
         Covered([Range::mk(a, 15)], [Put::mk(a, 8, a), Put::mk(a + bv(8, 64), 8, a)])
@@ -1567,6 +1589,7 @@ def exercise(tmp):
                       "import examples::c::tactic::select;\n"
                       "import examples::c::tactic::fulfill;\n"
                       "import examples::c::tactic::issue_tests;\n"
+                      "import examples::c::tactic::store_bytes_tests;\n"
                       "import examples::c::tactic::fuse_tests;\n"
                       "import examples::c::tactic::store_tests;\n"
                       "import examples::c::tactic::displacement_tests;\n"
@@ -1675,6 +1698,7 @@ def exercise(tmp):
     errors = refuses(tmp / "bad_outputs.hthr", OUTPUTS, outputs, "machine store exceeds region",
                      "machine load exceeds region", "machine access exceeds region", marker="a machine store exceeds")
     if not all(message.endswith(("a machine store exceeds its writable region", "a machine store exceeds the proposed ranges",
+                                 "cannot cover the store with one grant or matching halves",
                                  "machine store exceeds region",
                                  "machine load exceeds region", "machine access exceeds region")) for message in errors):
         raise ValueError(errors)

@@ -1,0 +1,85 @@
+// One machine store can cover several fields. Every addressed byte
+// needs a grant, even when two fields share one vector instruction.
+export import self::footprint;
+import std::data::list::list;
+import std::num::nat;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+
+namespace C::Object::Effect {
+    fn Across(r: Range, areas: List<Range>) → Sort {
+        (i: Linear) → r.Has(i) → Within(Range::mk(i, 1), areas)
+    }
+
+    theorem Within::across({ r: Range }, { areas: List<Range> }, h: Within(r, areas)): Across(r, areas) {
+        match areas generalizing (h) {
+            [] => false_elim(h),
+            [a, .._] with (rest) => match h {
+                Inl(one) => λ i hit => Inl(λ j at => { rw(Range::only(i, j, at)); one(i, hit) }),
+                Inr(many) => λ i hit => Inr(rest(many, i, hit)),
+            },
+        }
+    }
+
+    theorem Across::inherit(
+        { r: Range }, { areas: List<Range> },
+        h: Across(r, areas),
+        p: Linear → Sort,
+        facts: AllBytes(p, areas),
+    ): (i: Linear) → r.Has(i) → p(i) {
+        λ i hit => Within::inherit(h(i, hit), p, facts, i, Range::itself(i))
+    }
+
+    theorem Across::join(
+        { areas: List<Range> }, { a: Linear }, m, n: ℕ,
+        left: Across(Range::mk(a, m), areas),
+        right: Across(Range::mk(a + bv(m, 64), n), areas),
+    ): Across(Range::mk(a, m + n), areas) {
+        λ i hit => {
+            let k := (i - a).to_nat();
+            have bound: k < m + n := hit;
+            match lt_or_ge(k, m) {
+                Inl(early) => left(i, early),
+                Inr(late) => {
+                    have in_tail: k - m < n := by omega;
+                    have at: a + bv(m, 64) + bv(k - m, 64) = i := {
+                        rw(Linear::plus_plus(a, m, k - m), le_add(m, k, late));
+                        Linear::reach(a, i)
+                    };
+                    have end := Range::at(a + bv(m, 64), n, k - m, in_tail);
+                    rw(at) in end;
+                    right(i, end)
+                },
+            }
+        }
+    }
+
+    // A list of ranges is covered if each byte lies in at least
+    // one grant. No memory values are needed to check a trace.
+    fn CoveredBytes(areas, stores: List<Range>) → Sort {
+        AllBytes(λ i => Within(Range::mk(i, 1), areas), stores)
+    }
+
+    theorem CoveredBytes::inherit(
+        { areas, stores: List<Range> },
+        h: CoveredBytes(areas, stores),
+        p: Linear → Sort,
+        facts: AllBytes(p, areas),
+    ): AllBytes(p, stores) {
+        match stores generalizing (h) {
+            [] => Triv,
+            [r, .._] with (more) => ⟨Across::inherit(r := r, h.left, p, facts), more(h.right)⟩,
+        }
+    }
+
+    theorem Covered::bytes(
+        { areas: List<Range> }, { xs: List<Put> },
+        h: Covered(areas, xs),
+    ): CoveredBytes(areas, xs.map(Put::range)) {
+        match xs generalizing (h) {
+            [] => Triv,
+            [_, .._] with (more) => ⟨Within::across(h.left), more(h.right)⟩,
+        }
+    }
+}

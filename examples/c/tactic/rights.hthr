@@ -6,6 +6,7 @@ export import examples::c::transfer::footprint;
 import std::core::bool;
 import std::data::list::list;
 import std::num::nat;
+import std::data::bitvec::ring;
 import std::tactic::say;
 import std::text::string;
 import x86::Thread::Pieces;
@@ -37,17 +38,47 @@ namespace C::Tactic::Access {
         Distance::mk(d.start + n, { rw(-Linear::plus_plus(a, d.start, n), d.here); Refl() })
     }
 
-    // For a grant inside a record, subtract the two field offsets
-    // before extending the distance. Going back to the record base
-    // first can cross the end of the machine address space.
+    // Subtraction at word width can unfold 64 individual bit
+    // operations during a failed search. Walk one turn of the
+    // address space in natural offsets when a field is earlier.
+    theorem turn(p: Linear, n: ℕ): p + bv(2^64 + n, 64) = p + bv(n, 64) {
+        have zero: bv(2^64, 64) = bv(0, 64) :=
+            BitVec::of_nat_pow_two(64).trans(BitVec::of_nat_zero(64).symm);
+        rw(-Linear::plus_plus, zero, Linear::plus_zero);
+        Refl()
+    }
+
+    fn forward(base: Linear, i, j: ℕ, fits: i <= j) → Distance(base + bv(i, 64), base + bv(j, 64)) {
+        Distance::mk(j - i, Linear::plus_plus(base, i, j - i).trans(
+            cong_fn(λ (n: ℕ) => base + bv(n, 64), le_add(i, j, fits))
+        ))
+    }
+
     inst fn between({ base: Linear }, { i, j: ℕ }) → Distance(base + bv(i, 64), base + bv(j, 64)) {
         if fits: i <= j {
-            Distance::mk(j - i, Linear::plus_plus(base, i, j - i).trans(
-                cong_fn(λ (n: ℕ) => base + bv(n, 64), le_add(i, j, fits))
-            ))
+            forward(base, i, j, fits)
+        } else if small: i <= 2^64 + j {
+            let d := forward(base, i, 2^64 + j, small);
+            Distance::mk(d.start, d.here.trans(turn(base, j)))
         } else {
             relative(d := Offsets::mk(base, bv(i, 64), bv(j, 64), Refl(), Refl()))
         }
+    }
+
+    inst fn back({ base: Linear }, { i: ℕ }) → Distance(base + bv(i, 64), base) {
+        let d := between(base := base, i := i, j := 0);
+        Distance::mk(d.start, d.here.trans(Linear::plus_zero(base)))
+    }
+
+    // Normalize a displaced subrange before subtracting its base.
+    // A distance to an earlier field could otherwise wrap around
+    // and remain larger than the address space after the addition.
+    inst fn regroup(
+        { a, base: Linear },
+        { i, j: ℕ },
+        inst d: Distance(a, base + bv(i + j, 64)),
+    ) → Distance(a, base + bv(i, 64) + bv(j, 64)) {
+        Distance::mk(d.start, d.here.trans(Linear::plus_plus(base, i, j).symm))
     }
 
     inst fn self({ a: Linear }) → Distance(a, a) {

@@ -1,0 +1,30 @@
+// Grant adjacent fields separately and in either order. The store
+// can also start at a displacement within the caller's object.
+import self::store_bytes;
+import std::data::list::list;
+import x86::Thread::Act;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Object::Effect::Grants {
+    theorem links(p: Linear):
+        CoveredBytes([Range::mk(p + bv(8, 64), 8), Range::mk(p + bv(0, 64), 8)],
+            [Range::mk(Act::moved(p, bv(0, 64)), 16)])
+    {
+        by c_store_bytes
+    }
+
+    theorem words(p: Linear):
+        CoveredBytes([Range::mk(p + bv(8, 64), 4), Range::mk(p + bv(12, 64), 4)],
+            [Range::mk(p + bv(8, 64), 8)])
+    {
+        by c_store_bytes
+    }
+
+    theorem mixed(p: Linear):
+        CoveredBytes([Range::mk(p, 16), Range::mk(p + bv(24, 64), 8)],
+            [Range::mk(p, 16), Range::mk(p + bv(24, 64), 8)])
+    {
+        by c_store_bytes
+    }
+}
