@@ -101,6 +101,38 @@ differ, so the wrong symbol fails immediately. The other three
 builds use one section symbol. The relocation field check catches
 the substitution there.
 
+## What a caller can rely on
+
+[`Client::execute`](result.hthr) gives an exit view of the machine
+and a complete trace of [one source program](interface.hthr). Use
+`Rejection::realizes` for the null worker path. Both use `Realizes`
+to connect the actual C result to EAX, the returned heap to memory
+and the restored registers, stack and return address to the caller.
+
+| Worker and acquired idle count | Calls in the trace, in order | Result | Final C heap |
+| --- | --- | --- | --- |
+| Null worker | None | Target's `UV_EINVAL` | Original heap |
+| Present, zero | `uv_once`, `uv_mutex_lock`, `uv_mutex_unlock` | 0 | Unlock reply |
+| Present, nonzero | `uv_once`, `uv_mutex_lock`, `uv_cond_signal`, `uv_mutex_unlock` | 0 | Unlock reply |
+
+The [trace proof](history.hthr) counts the actual answers. An
+[event map](../../../lib/std/codata/itree/translate.hthr) lets the
+outer caller reuse the queue's proof. Each reply in the smaller
+interface needs a reply in the larger one which maps back to it.
+The two interfaces here simply keep the answers unchanged.
+
+The positive path uses a [returning initializer](../submit/service.hthr),
+a [lock contract](choose.hthr) and [provider executions](offer.hthr)
+at the actual nested call sites. The signal hands its own returned
+heap to the unlock. Each reply preserves the caller's saved state.
+A provider which diverges cannot discharge the contract. No proof
+of the library's scheduler or of progress is implicit here.
+
+The generic theorem, the error path and the call and queue tactics
+replayed together in 432 ms in the arena kernel and 2.99 s in the
+reference kernel here (12,442 selected entries). This excludes
+parsing, proof generation and the per-build certificates.
+
 ## Checks and limits
 
 * The shared proposition connecting submission to the list, fields

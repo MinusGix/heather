@@ -14,7 +14,7 @@ functions with no verdict.
 | What can I feed it? | [Inputs and parsing](#inputs-and-parsing) |
 | What does it mean? | [Integers and expressions](#integers-and-expressions) · [Statements and execution](#statements-and-execution) · [Objects and memory](#objects-and-memory) |
 | How can I replace one piece? | [Calls and replacement](#calls-and-replacement) |
-| How far can I follow one real call? | [Registration through return](c-libuv-return.md) · [application contract](../../examples/c/notify/README.md) |
+| How far can I follow one real call? | [Submission through return](../../examples/c/post/README.md#what-a-caller-can-rely-on) · [completion loop](c-libuv-return.md) · [application contract](../../examples/c/notify/README.md) |
 | Can it check what GCC and Clang actually emitted? | [Binaries and calling conventions](#binaries-and-calling-conventions) · [Checks on real programs](#checks-on-real-programs) |
 | How much works automatically? | [Coverage](#coverage) · [Tools and trust](#tools-and-trust) |
 | How do I prove recurring obligations quickly? | [Tactic guide](../../examples/c/tactic/README.md) · [shared imports](../../examples/c/tactic/README.md#edit-a-proof) · [measurements](../../examples/c/tactic/README.md#measure-the-same-statement-two-ways) |

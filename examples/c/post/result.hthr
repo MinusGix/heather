@@ -1,0 +1,99 @@
+// A common observable result for both arms of uv_queue_work. The
+// C result is read from the program's return trace. The memory and
+// ABI equations refer to the same native exit view.
+export import self::full;
+export import self::history;
+import std::core::option;
+import std::core::result;
+import x86::Thread::Act;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct Realizes(
+        x: Source::Submit::Input, y: Source::Posting::Input, g: Source::Posting::Globals, syms: Source::Submit::Symbols,
+        start: Store::Space, m: Store::Pointers::Heap, args: Source::Submit::Args,
+        path: Source::Submission::Path, value: Source::Submit::Return, count: ℕ,
+        t: Target, v, u: View,
+    ) {
+        source: Source::Submission::Run(x, y, g, syms, start, m, args, path, value, count),
+        result: Act::low(Size::b32, u.gpr.rax) = value.result,
+        space: Store::Space,
+        map: Transfer::Layout(space),
+        memory: map.RepresentsPointers(value.heap, u.mem),
+        back: HasReturned(v, u),
+        extra: Work::extra(t, u) = Work::extra(t, v),
+    }
+
+    theorem Rejection::realizes(
+        { x: Source::Submit::Input }, { c: Front }, { syms: Source::Submit::Symbols }, { s: Store::Space },
+        { map: Transfer::Layout(s) }, { m: Store::Pointers::Heap }, { l, r, cb: Store::Pointer }, { v, u: View },
+        h: Rejection(x, c, syms, s, map, m, l, r, cb, v, u),
+        y: Source::Posting::Input, g: Source::Posting::Globals,
+    ): Realizes(x, y, g, syms, s, m, Source::Submit::Args::mk(l, r, None, cb),
+        TRet(Ok(Source::Submit::Return::mk(Act::low(Size::b32, u.gpr.rax), m))),
+        Source::Submit::Return::mk(Act::low(Size::b32, u.gpr.rax), m), 0, c.prefix.frame.abi, v, u)
+    {
+        Realizes::mk(
+            Source::Submission::Run::mk(
+                { rw(Source::Submission::run, h.source); by c_interact },
+                Refl(),
+                Refl(),
+            ),
+            Refl(),
+            s,
+            map,
+            h.same,
+            h.machine.back,
+            h.machine.extra,
+        )
+    }
+
+    namespace Success(
+        { r: Pool }, { j: Client(r) }, { init: Source::Submit::Service }, { e: Exit }, { u: View },
+        h: Success(r, j, init, e, u),
+    ) {
+        fn setup → Source::Submit::History(r.outer, r.entry.prefix.win(), j.job.syms, j.job.task) {
+            h.decided.hit.restart.init.history(j.checked.start.entry, j.admitted)
+        }
+
+        fn path → Source::Submission::Path {
+            Source::Submission::Replay::log(h.setup(), h.decided.locked.before, h.decided.locked.source,
+                h.end.next, h.end.released.out())
+        }
+
+        fn count → ℕ { if h.decided.wake() { 4 } else { 3 } }
+
+        fn value → Source::Submit::Return { Source::Submit::returned(h.end.released.out().heap) }
+
+        fn matches → Sort {
+            Realizes(r.outer, r.inner, j.globals, j.job.syms, j.job.space, j.job.before, j.job.task.args(),
+                h.path(), h.value(), h.count(), r.entry.prefix.frame.abi, j.job.v, u)
+        }
+
+        theorem realizes: h.matches() {
+            Realizes::mk(Source::Submission::Replay::complete(h.setup(), h.decided.locked.before,
+                h.decided.locked.source, h.end.next, h.end.released.out()),
+                h.end.released.result, h.end.released.out().world.space, h.end.released.last.reply.map,
+                h.end.released.memory.rep, h.end.released.status.final.returned, h.end.released.status.final.extra)
+        }
+    }
+
+    struct VerifiedReturn(r: Pool, j: Client(r), init: Source::Submit::Service, e: Exit, u: View) {
+        calls: Success(r, j, init, e, u),
+        correct: calls.matches(),
+    }
+
+    theorem Client::execute(
+        { r: Pool }, j: Client(r), { init: Source::Submit::Service },
+        once: Initializer(r.outer, r.entry, r.handlers, j.job, init),
+        { e: Exit }, b: Services(r, j, e),
+        lock: Acquire(j, init, b.cond),
+    ): Eventually(j.job.own, VerifiedReturn(r, j, init, e), j.job.v) {
+        Eventually::weaken(own := j.job.own, v := j.job.v, P := Success(r, j, init, e),
+            Q := VerifiedReturn(r, j, init, e), j.returns(once, b, lock),
+            λ _ h => VerifiedReturn::mk(h, h.realizes))
+    }
+}
