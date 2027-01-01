@@ -57,20 +57,53 @@ fn tree_steps(r: &Refutation) -> Vec<bool> {
 /// Everything else would only make each clause longer.
 struct Needed { families: Vec<Option<u32>>, pool: Vec<Option<u32>>, lines: Vec<usize>, stride: u32, vars: u32 }
 
+/// Within a run, slot i denotes the original wire numbered i + skipped.
+struct Run { first: u32, skipped: u32 }
+
 impl Needed {
-    fn renumber(&self, r: &mut Refutation, stride: u32) {
-        let place = |v: u32| match (v / stride, v % stride) {
-            (0, k) => self.pool[k as usize].unwrap(),
-            (j, i) => self.families[j as usize].unwrap() * self.stride + i,
-        };
+    /// Keep the circuit's stride for the wire proofs. The hints and clauses
+    /// only need slots for the variables the refutation actually reads.
+    fn renumber(&self, r: &mut Refutation, stride: u32) -> (u32, Vec<Run>) {
+        fn variables(r: &mut Refutation) -> impl Iterator<Item = &mut u32> {
+            let inputs = r.given.iter_mut().flat_map(|g| g.reads.iter_mut().flatten());
+            let learned = r.learned.iter_mut().flat_map(|s| {
+                s.clause.iter_mut().chain(s.hints.iter_mut().map(|h| &mut h.1))
+            });
+            inputs.chain(learned.map(|l| &mut l.var))
+        }
         for g in &mut r.given {
-            for v in g.reads.iter_mut().flatten() { *v = place(*v) }
             // The first line is the goal.
             if g.line > 0 { g.line = self.lines.binary_search(&(g.line - 1)).unwrap() + 1 }
         }
-        for step in &mut r.learned {
-            for l in step.clause.iter_mut().chain(step.hints.iter_mut().map(|h| &mut h.1)) { l.var = place(l.var) }
+        let mut slots = vec![0; self.vars as usize];
+        // Even a constant gate takes a variable for an unused port.
+        slots[0] = 1;
+        for v in variables(r) {
+            *v = match (*v / stride, *v % stride) {
+                (0, k) => self.pool[k as usize].unwrap(),
+                (j, i) => self.families[j as usize].unwrap() * self.stride + i,
+            };
+            slots[*v as usize] = 1;
         }
+
+        // A branch of the lookup tree costs more than saving a few bits.
+        const MIN_GAP: u32 = 8;
+        let mut runs = vec![Run { first: 0, skipped: 0 }];
+        let (mut end, mut skipped) = (0, 0);
+        for (i, slot) in slots.iter_mut().enumerate() {
+            if *slot == 0 { continue }
+            let v = i as u32;
+            if v - end >= MIN_GAP {
+                skipped += v - end;
+                runs.push(Run { first: v - skipped, skipped });
+            }
+            *slot = v - skipped;
+            end = v + 1;
+        }
+        if skipped > 0 {
+            for v in variables(r) { *v = slots[*v as usize]; }
+        }
+        (end - skipped, runs)
     }
 }
 
@@ -90,7 +123,7 @@ impl Front<'_, '_, '_> {
             Err(e) => return Err(err(format!("bv_decide: the solver failed ({e:?})"))),
         };
         let needed = self.needed(&refutation, claim)?;
-        needed.renumber(&mut refutation, self.circuit.stride);
+        let (half, runs) = needed.renumber(&mut refutation, self.circuit.stride);
         self.number_all(&needed)?;
         let w = self.wire(denied)?;
         let first = self.call("BvDecide::says_true", &[w])?;
@@ -108,11 +141,11 @@ impl Front<'_, '_, '_> {
         }
         circuits.push(self.call("BvDecide::Also", &[first, rest])?);
         circuits.reverse();
-        let sizes = [self.small(needed.vars)?, self.small(needed.stride)?];
-        let certificate = self.certificate(&refutation, needed.vars, sizes, &circuits, &statements)?;
+        let sizes = [self.small(half)?, self.small(needed.stride)?, self.place(&runs)?];
+        let certificate = self.certificate(&refutation, half, sizes, &circuits, &statements)?;
         let wire = self.wire(claim.wire)?;
         let done = self.el.a.put(N::Refl(Local::NAT, self.zero))?;
-        self.call("BvDecide::conclude", &[goal, judged.bit, judged.reflects, wire, rest, sizes[0], sizes[1],
+        self.call("BvDecide::conclude_packed", &[goal, judged.bit, judged.reflects, wire, rest, sizes[0], sizes[1], sizes[2],
             certificate, done, self.value, claim.proof, all])
     }
 
@@ -179,9 +212,21 @@ impl Front<'_, '_, '_> {
         self.el.a.attempt(self.el.module, self.value, value, false)
     }
 
+    /// A balanced lookup from a slot to its wire number. The library checks
+    /// the result against the actual wire before it will use a literal.
+    fn place(&mut self, runs: &[Run]) -> Result<Local> {
+        if let [run] = runs {
+            let amount = self.small(run.skipped)?;
+            return self.call("BvDecide::offset", &[amount])
+        }
+        let (a, b) = runs.split_at(runs.len() / 2);
+        let args = [self.small(b[0].first)?, self.place(a)?, self.place(b)?];
+        self.call("BvDecide::divide", &args)
+    }
+
     /// The refutation as a closed term, a clause with no literals.
-    fn certificate(&mut self, r: &Refutation, half: u32, [vars, stride]: [Local; 2], circuits: &[Local], statements: &[(Kind, Local)]) -> Result<Local> {
-        let problem = self.call("BvDecide::problem", &[vars, stride, circuits[0]])?;
+    fn certificate(&mut self, r: &Refutation, half: u32, [vars, stride, place]: [Local; 3], circuits: &[Local], statements: &[(Kind, Local)]) -> Result<Local> {
+        let problem = self.call("BvDecide::packed_problem", &[vars, stride, place, circuits[0]])?;
         let ok = self.checked()?;
         let mut names: HashMap<u32, Local> = HashMap::default();
         let mut variable = |el: &mut Self, v: u32| -> Result<Local> {
@@ -192,7 +237,7 @@ impl Front<'_, '_, '_> {
             Ok(x)
         };
         // The lines, each split off from those that follow.
-        let mut later = self.call("BvDecide::every_line", &[vars, stride, circuits[0]])?;
+        let mut later = self.call("BvDecide::packed_lines", &[vars, stride, place, circuits[0]])?;
         let mut lines = vec![];
         for (i, &(_, statement)) in statements.iter().enumerate() {
             let args = [problem, statement, circuits[i + 1], later];

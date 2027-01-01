@@ -78,11 +78,14 @@ impl Certificates {
         go(&self.proof, &mut HashMap::from_iter([(old.clone(), new.clone())]))
     }
 
+    fn conclusion(&self) -> Vec<Expr> {
+        self.uses(&self.constant("BvDecide::conclude_packed")).pop().unwrap().spine().1
+    }
+
     /// Add one more step to the small proof. It learns the empty clause
     /// from the previous step via the tree, as a long chain would.
     fn refer_to_the_last_step(&self) -> Expr {
-        let conclusion = self.uses(&self.constant("BvDecide::conclude")).pop().unwrap();
-        let last = conclusion.spine().1[7].clone();
+        let last = self.conclusion()[8].clone();
         let (head, args) = last.spine();
         assert_eq!(head, &self.constant("BvDecide::outcome"));
         let [problem, other, step] = args.as_slice() else { panic!("expected a learned clause") };
@@ -112,6 +115,16 @@ fn damaged_certificates_are_refused() {
         let mut c = Certificates::new();
         let whole = c.proof.clone();
         assert_eq!(c.check(&whole), Ok(()));
+        // Every slot should go to the right branch at a split at zero.
+        // Swap the branches. The slots now claim wires one place too far
+        // along, including in the statement of the final problem.
+        let place = c.conclusion()[7].clone();
+        let shifted = c.constant("BvDecide::offset").app(NatLit(1).expr());
+        let divide = c.constant("BvDecide::divide").app(NatLit(0).expr());
+        let right = divide.apps([shifted.clone(), place.clone()]);
+        let wrong = divide.apps([place.clone(), shifted]);
+        assert_eq!(c.check(&c.replaced(&place, &right)), Ok(()));
+        assert_eq!(c.check(&c.replaced(&place, &wrong)), Err(Error::Mismatch));
         // Leave a hint out.
         c.damage("BvDecide::Hint", |c, args| c.constant("BvDecide::NoHint").app(args[0].clone()));
         // Learn another clause than the hints lead to.

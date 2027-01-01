@@ -186,6 +186,21 @@ slicing and fixed shifts cost nothing at all.
 Each operation has one theorem saying that its line holds. The clauses of a line are
 computed from the truth table, and the kernel confirms that each follows.
 
+### Slots in a clause
+
+Each family of wires has the same stride. For example, the upper bits of a
+short word in a circuit with a long word occupy space in every clause, even
+when no step reads them. The writer drops unused trailing slots and closes
+gaps of eight slots or more. A balanced tree of offsets maps each remaining
+slot back to its original wire number.
+
+The map is part of the certificate. Both polarities of a literal use the
+same assignment at that wire number. At each gate, `port` compares it with
+the number obtained by following the wire. This works for any map. Neither
+injectivity nor the writer's choice of gaps is a premise of the proof.
+The [damage test](../../crates/k1-corpus/tests/bv_certificates.rs) swaps
+branches of the map and checks that the kernel rejects the resulting proof.
+
 ### Fewer gates
 
 - **Sums.** `sum.hthr` compares sums by their coefficients. The reader rewrites each
