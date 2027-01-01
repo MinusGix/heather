@@ -27,4 +27,3 @@ pass is absent on this commit.
 
 `scripts/test -p heather-k1-cli --test blocks` builds and runs all three
 examples and their C callers with the normal kernel limits.
-
