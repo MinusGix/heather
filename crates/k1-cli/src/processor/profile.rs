@@ -168,15 +168,42 @@ impl Profile {
 
     /// The file for this processor, with everything that was measured at the end.
     pub fn file(&self, processor: &str, from: &str, cycles: &BTreeMap<String, f64>) -> String {
-        let own = self.lines.iter().skip_while(|l| l.starts_with('#')).map(|l| format!("{l}\n")).collect::<String>();
+        const NOTE: &str = "# Cycles for each loop of profiles/loops.txt.";
+        // A measured profile can itself be the starting point. Keep the other
+        // tables, including any that follow an old measurement.
+        let mut own = String::new();
+        let mut old = false;
+        for line in self.lines.iter().skip_while(|l| l.starts_with('#')) {
+            if let Some(table) = line.trim_start().strip_prefix('[') {
+                old = table.split(']').next() == Some("measured");
+            }
+            if !old && line != NOTE {
+                own.push_str(line);
+                own.push('\n');
+            }
+        }
+        let own = own.trim_end();
         let measured: String = cycles.iter().map(|(name, c)| format!("\"{name}\" = {c:.2}\n")).collect();
-        format!("# {processor}, measured by `heather processor`. What a few loops don't show is from {from}.\n{own}\n# Cycles for each loop of profiles/loops.txt.\n[measured]\n{measured}")
+        format!("# {processor}, measured by `heather processor`. What a few loops don't show is from {from}.\n{own}\n\n{NOTE}\n[measured]\n{measured}")
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn measuring_again_replaces_all_previous_measurements() {
+        let old = "[processor]\nwidth = 4\n[measured]\nold = 2\n[other]\nkeep = 3\n[measured]\nolder = 4";
+        let profile = Profile { lines: old.lines().map(str::to_owned).collect() };
+        let cycles = BTreeMap::from([("add".to_owned(), 1.0)]);
+        let fresh = profile.file("test", "old.toml", &cycles);
+        assert!(fresh.contains("[processor]\nwidth = 4\n[other]\nkeep = 3"));
+        assert!(!fresh.contains("older ="));
+        assert_eq!(fresh.split_once("[measured]\n").unwrap().1, "\"add\" = 1.00\n");
+        let profile = Profile { lines: fresh.lines().map(str::to_owned).collect() };
+        assert_eq!(profile.file("test", "old.toml", &cycles), fresh);
+    }
 
     /// The library has the numbers of these profiles too, for theorems and for the optimizer.
     #[test]

@@ -17,6 +17,7 @@ fn a_measured_profile_can_be_read_again() {
     // One profile can be where another begins.
     measure("first.toml", "second.toml");
     let text = fs::read_to_string(dir.join("second.toml")).unwrap();
+    assert_eq!(text.matches("[measured]\n").count(), 1, "{text}");
     let measured = text.split_once("[measured]\n").expect("what the loops took").1;
     let took = |name: &str| measured.lines().find_map(|l| l.strip_prefix(&format!("\"{name}\" = "))?.parse::<f64>().ok()).unwrap_or_else(|| panic!("no loop `{name}` in\n{text}"));
     // An addition is what a cycle is measured by, and no processor multiplies in one.
