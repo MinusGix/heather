@@ -528,7 +528,21 @@ impl Elab<'_, '_> {
         self.known_call(LOOP, "Loop::run", &[given])
     }
 
-    pub(super) fn paired(&mut self, a: Typed, b: Typed) -> Result<Typed> { self.known_call(PAIR, "Pair::mk", &[a, b]) }
+    /// The two field types are known. Inferring the second one again
+    /// costs a walk over the rest of the state at every pair.
+    pub(super) fn paired(&mut self, a: Typed, b: Typed) -> Result<Typed> {
+        // A program without imports can declare a different constructor.
+        let id = self.library(PAIR, "Pair::mk")?;
+        let ordinary = matches!(self.module.modes.get(&id).map(|m| &m[..]), Some([u, v, x, y])
+            if u.mode == Mode::Implicit && v.mode == Mode::Implicit && x.mode == Mode::Explicit && y.mode == Mode::Explicit);
+        if !ordinary || self.a.about[a.1.index()].holes || self.a.about[b.1.index()].holes {
+            return self.known_call(PAIR, "Pair::mk", &[a, b])
+        }
+        let (u, v) = (self.carrier_level(a.1, 0)?, self.carrier_level(b.1, 0)?);
+        let left = (a.1, self.a.put(Sort(u))?);
+        let right = (b.1, self.a.put(Sort(v))?);
+        self.library_call(PAIR, "Pair::mk", &[left, right, a, b], true)
+    }
 
     fn cons(&mut self, list: E, a: E, rest: E) -> Result<E> {
         let (Global(id, ls), mut args) = self.a.head_args(list) else { return Err("expected List".into()) };

@@ -84,6 +84,13 @@ fn a_tuple_is_a_pair_of_the_library() {
 }
 
 #[test]
+fn a_local_pair_can_share_one_type_parameter() {
+    accept("struct Pair<A> { fst: A, snd: A }
+        fn p(a, b: Nat) -> Pair<Nat> { let pair := (a, b); pair }
+        theorem t: p(1, 2).snd == 2 { Refl() }");
+}
+
+#[test]
 fn a_pair_can_hold_a_value_whose_type_depends_on_a_path() {
     let args = "n: Nat, eq: n == 0, x: J(λ (m: Nat, p: n == m) => Type, Nat, eq)";
     for pair in ["(x, 7)", "Pair::mk(x, 7)"] {

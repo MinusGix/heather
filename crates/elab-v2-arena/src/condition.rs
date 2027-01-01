@@ -314,11 +314,19 @@ impl Elab<'_, '_> {
         let id = self.library(home, name)?;
         let (mut x, mut t) = self.global(id, None)?;
         let modes = self.module.modes.get(&id);
+        // Each domain sees the arguments before it. Substitute those
+        // together when we reach the domain, leaving later ones alone.
+        let mut values = Vec::with_capacity(given.len() + named.len());
         let mut given = given.iter();
         for i in 0.. {
             if given.as_slice().is_empty() { break }
-            t = self.a.whnf(self.module, t, 0)?;
+            if !matches!(self.a.get(t), Pi(..)) {
+                t = self.a.replace_at(t, &values, 0)?;
+                values.clear();
+                t = self.a.whnf(self.module, t, 0)?;
+            }
             let Pi(dom, cod) = self.a.get(t) else { return Err("library arity".into()) };
+            let dom = self.a.replace_at(dom, &values, 0)?;
             let param = modes.and_then(|m| m.get(i));
             let arg = if all || param.is_none_or(|p| p.mode == Mode::Explicit) {
                 let &(value, ty) = given.next().unwrap();
@@ -329,8 +337,10 @@ impl Elab<'_, '_> {
                 value
             } else { self.implicit(dom)? };
             x = self.a.put(App(x, arg))?;
-            t = self.a.sub(cod, arg)?;
+            values.push(arg);
+            t = cod;
         }
+        let t = self.a.replace_at(t, &values, 0)?;
         Ok((self.a.zonk(x)?, self.a.zonk(t)?))
     }
 
