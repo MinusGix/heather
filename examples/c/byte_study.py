@@ -61,6 +61,21 @@ def build(folder, target, cc):
     return dict(target=target, compiler=cc, version=invoke([*cc, "--version"]).decode().splitlines()[0], rows=rows)
 
 
+def outcome(cmd, path):
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+    out = result.stdout + result.stderr
+    path.write_text(out)
+    lines = [s for s in out.splitlines() if s.startswith(("Defined ", "Undefined "))]
+    require(len(lines) == 1, out)
+    line, = lines
+    if line == 'Defined {value: "Specified(11)", stdout: "", stderr: "", blocked: "false"}':
+        require(result.returncode == 0, out)
+        return "11"
+    if result.returncode == 1 and line.startswith('Undefined {ub: "UB043_indirection_invalid_value"'):
+        return "UB043"
+    raise ValueError(f"{path} gave {out}")
+
+
 def interpret(folder):
     folder.mkdir()
     cerb = os.environ.get("CERBERUS", "cerberus")
@@ -70,19 +85,7 @@ def interpret(folder):
         for mode, switches in MODES.items():
             cmd = [cerb, "--std=c11", "--batch", "--exec", "--mode=exhaustive", *switches,
                    "-DCLIENT", *args, SOURCE]
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
-            out = result.stdout + result.stderr
-            (folder / f"{key}-{mode}.txt").write_text(out)
-            lines = [s for s in out.splitlines() if s.startswith(("Defined ", "Undefined "))]
-            require(len(lines) == 1, out)
-            line, = lines
-            if line == 'Defined {value: "Specified(11)", stdout: "", stderr: "", blocked: "false"}':
-                require(result.returncode == 0, out)
-                row[mode] = "11"
-            elif result.returncode == 1 and line.startswith('Undefined {ub: "UB043_indirection_invalid_value"'):
-                row[mode] = "UB043"
-            else:
-                raise ValueError(f"{key} {mode} gave {out}")
+            row[mode] = outcome(cmd, folder / f"{key}-{mode}.txt")
         if key.endswith("-7"):
             core = invoke([cerb, "--std=c11", "--batch", "--pp=core", "-DCLIENT", *args, SOURCE])
             (folder / f"{key}.core").write_bytes(core)
