@@ -80,6 +80,52 @@ Windows clear, moving the callback slot and changing the queue member.
 An equivalent extra store can still change an **ordered trace**. A
 separate equivalence argument could accept that change.
 
+## Check the public entry in the binary
+
+With the same builds as above, run
+
+```sh
+python3 examples/c/submit_links.py target/uv-owner --out target/uv-entry --controls
+```
+
+Open `target/uv-entry/WindowsClangGcc/linked.hthr` at `verified`. This
+file has two [public entry certificates](front.hthr), one per version.
+Each covers the whole decoded symbol. Its execution proof follows the
+branch on `work_cb` and stops at either `ret` or the first call. In this
+example the Windows compiler shares the epilogue between two paths.
+
+| Pool build | Symbol bytes | Instructions in interval | Distinct instructions on these paths | Resume offset after `uv_once` |
+| --- | ---: | ---: | ---: | ---: |
+| Linux GCC | 209 | 53 | 18 | 65 |
+| Linux Clang | 189 | 44 | 19 | 66 |
+| Windows GCC | 240 | 51 | 25 | 82 |
+| Windows Clang | 240 | 49 | 23 | 79 |
+
+The counts include any padding in the interval. Each row occurs in
+four links, with two hosts and two versions. All eight comparisons
+passed arena replay. The Windows entries moved forward by 16 bytes
+in every pair, and their linked bytes changed. The Linux entries
+and bytes stayed fixed. The 232 rejected alterations change argument
+registers, branches, field offsets, widths, constants, error codes or
+which symbol a reference reaches. In particular, changing `once` to
+`mutex` keeps all the code bytes fixed.
+
+* [`Public::reject`](reject.hthr) needs the ABI return conditions and
+  private spill space. Windows can save registers before the null
+  test. No request or loop object is required. It proves the low
+  32 bits of RAX agree with the C error and all live bytes still
+  represent the original heap.
+* [`Public::start`](start.hthr) proves the successful branch reaches
+  the linked `uv_once` with `&once` and `init_once` in the argument
+  registers. Read the count out of the machine memory after the
+  return-address push. It is `n + 1` modulo 2³². The rest of the
+  heap and the saved caller frame are accounted for at the same
+  point. See the [caller obligations](admit.hthr).
+
+Both results are conditional on code placement, CPU features and the
+entry state. The successful branch still needs a returning initializer
+to make progress beyond that call.
+
 ## Follow the worker into the application
 
 Use the same owner build as above.
