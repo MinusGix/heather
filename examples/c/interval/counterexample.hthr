@@ -1,0 +1,99 @@
+// Offsets within a single address space are injective for every
+// base. In that domain the interval checker gives counterexamples
+// to machine coverage, including when adding the base wraps around.
+export import self::linear;
+import std::core::option;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import std::num;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Intervals {
+    fn Bounded(xs: List<Span>) → Sort {
+        match xs {
+            [] => Unit,
+            [x, .._] with (rest) => x.end() <= 2 ^ 64 ∧ rest,
+        }
+    }
+
+    theorem small(xs: List<Span>, i: ℕ, bounds: Bounded(xs), hit: Has(xs, i)): i < 2 ^ 64 {
+        match xs generalizing (bounds, hit) {
+            [] => false_elim(hit),
+            [_, .._] with (rest) => match hit {
+                Inl(h) => lt_of_lt_of_le(h.right, bounds.left),
+                Inr(h) => rest(bounds.right, h),
+            },
+        }
+    }
+
+    theorem injective(
+        p: Linear, i, j: ℕ,
+        left: i < 2 ^ 64, right: j < 2 ^ 64,
+        same: p + bv(i, 64) = p + bv(j, 64),
+    ): i = j {
+        have e: bv(i, 64) = bv(j, 64) := {
+            rw(BitVec::add_comm(p, bv(i, 64)), BitVec::add_comm(p, bv(j, 64))) in same;
+            BitVec::add_sub_cancel(bv(i, 64), p).symm.trans(
+                cong_fn(λ (a: Linear) => a - p, same).trans(BitVec::add_sub_cancel(bv(j, 64), p))
+            )
+        };
+        BitVec::to_nat_of_nat(64, i, left).symm.trans(
+            cong_fn(λ (a: Linear) => a.to_nat(), e).trans(BitVec::to_nat_of_nat(64, j, right))
+        )
+    }
+
+    theorem recover(
+        p: Linear, xs: List<Span>, i: ℕ,
+        limit: i < 2 ^ 64, bounds: Bounded(xs),
+        yes: Object::Effect::Within(Range::mk(p + bv(i, 64), 1), place(p, xs)),
+    ): Has(xs, i) {
+        match xs generalizing (bounds, yes) {
+            [] => false_elim(yes),
+            [x, .._] with (rest) => match yes {
+                Inl(inside) => {
+                    let a := p + bv(i, 64);
+                    let start := p + bv(x.at, 64);
+                    let k := (a - start).to_nat();
+                    have hit: k < x.size := inside(a, Range::itself(a));
+                    have end: x.at + x.size <= 2 ^ 64 := bounds.left;
+                    have same: p + bv(x.at + k, 64) = a :=
+                        Linear::plus_plus(p, x.at, k).symm.trans(Linear::reach(start, a));
+                    have eq := injective(p, x.at + k, i, by omega, limit, same);
+                    have hi: i < x.at + x.size := by omega;
+                    Inl(⟨by omega, hi⟩)
+                },
+                Inr(in_tail) => Inr(rest(bounds.right, in_tail)),
+            },
+        }
+    }
+
+    theorem counterexample(
+        p: Linear, areas, requests: List<Span>, i: ℕ,
+        grants: Bounded(areas), asked: Bounded(requests),
+        wrong: missing(areas, requests) = Some(i),
+    ): Object::Effect::CoveredBytes(place(p, areas), place(p, requests)) → Empty {
+        have ⟨hit, gap⟩ := missed(areas, requests, i, wrong);
+        have one := located(p, requests, i, hit);
+        λ every => {
+            have found := Object::Effect::Within::inherit(one,
+                λ j => Object::Effect::Within(Range::mk(j, 1), place(p, areas)),
+                every, p + bv(i, 64), Range::itself(p + bv(i, 64)));
+            gap(recover(p, areas, i, small(requests, i, asked, hit), grants, found))
+        }
+    }
+
+    theorem absent(result: Option<ℕ>, none: (i: ℕ) → result = Some(i) → Empty): result = None {
+        match result generalizing (none) {
+            None => Refl(),
+            Some(i) => false_elim(none(i, Refl())),
+        }
+    }
+
+    theorem exact(p: Linear, areas, requests: List<Span>, grants: Bounded(areas), asked: Bounded(requests)):
+        missing(areas, requests) = None ↔ Object::Effect::CoveredBytes(place(p, areas), place(p, requests))
+    {
+        ⟨cover(p, areas, requests),
+            λ h => absent(missing(areas, requests), λ i some => counterexample(p, areas, requests, i, grants, asked, some, h))⟩
+    }
+}

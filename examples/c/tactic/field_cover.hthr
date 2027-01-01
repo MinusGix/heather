@@ -1,0 +1,39 @@
+export import self::gap;
+export import self::named_call;
+export import examples::c::record::includes;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+theorem c_field_cover(
+    { model: C::DataModel }, { src, id: C::Source::Text }, { f: C::Source::Records::Interface }, { base: Linear },
+    { fs: C::Source::Records::Named::Fields }, { xs: List<Range> },
+    sig: C::Source::Records::interface_of(model, src) = Some(f),
+    { rs: List<Range> },
+    inst fields: C::Source::Records::Named::Ranges(f, id, base, fs, rs),
+    inst origin: C::Intervals::Origin(base), inst a: C::Intervals::Layout(origin.base, rs),
+    inst b: C::Intervals::Layout(origin.base, xs),
+    ok: OrSay(a.gap(b) = None, ("no named field at offset ", a.gap(b).unwrap_or(0))) := by compute,
+): C::Source::Records::Named::Includes(model, src, id, base, fs, xs) {
+    have eq := C::Source::Records::Named::exact(sig, fields.eq);
+    C::Source::Records::Named::Includes::mk(rs, eq, a.gives(b, ok))
+}
+
+theorem c_field_gap(
+    { model: C::DataModel }, { src, id: C::Source::Text }, { f: C::Source::Records::Interface }, { base: Linear },
+    { fs: C::Source::Records::Named::Fields }, { xs: List<Range> },
+    sig: C::Source::Records::interface_of(model, src) = Some(f),
+    i: ℕ, { rs: List<Range> },
+    inst fields: C::Source::Records::Named::Ranges(f, id, base, fs, rs),
+    inst origin: C::Intervals::Origin(base), inst a: C::Intervals::Layout(origin.base, rs),
+    inst b: C::Intervals::Layout(origin.base, xs),
+    hit: OrSay(a.gap(b) = Some(i), "expected the first uncovered field offset") := by compute,
+    grants: OrSay(C::Intervals::fits(a.spans) = true, "field offsets exceed the address space") := by compute,
+    actual: OrSay(C::Intervals::fits(b.spans) = true, "request offsets exceed the address space") := by compute,
+): C::Source::Records::Named::Includes(model, src, id, base, fs, xs) → Empty {
+    have eq := C::Source::Records::Named::exact(sig, fields.eq);
+    C::Source::Records::Named::excludes(eq, c_gap(origin.base, i, hit, grants, actual, a := a, b := b))
+}

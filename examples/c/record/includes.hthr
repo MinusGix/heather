@@ -1,0 +1,28 @@
+// What can the caller's named fields alone authorize, without
+// granting the padding or assuming stronger machine permissions?
+export import self::areas;
+export import examples::c::transfer::across;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Source::Records::Named {
+    struct Includes(model: DataModel, src, id: Text, base: Linear, fs: Fields, xs: List<Range>) {
+        regions: List<Range>,
+        found: footprint(model, src, id, base, fs) = Some(regions),
+        covers: Object::Effect::CoveredBytes(regions, xs),
+    }
+
+    theorem excludes(
+        { model: DataModel }, { src, id: Text }, { base: Linear }, { fs: Fields }, { rs, xs: List<Range> },
+        found: footprint(model, src, id, base, fs) = Some(rs),
+        apart: Object::Effect::CoveredBytes(rs, xs) → Empty,
+    ): Includes(model, src, id, base, fs, xs) → Empty {
+        λ permits => {
+            have same := Option::some_inj(found.symm.trans(permits.found));
+            rw(same) in apart;
+            apart(permits.covers)
+        }
+    }
+}

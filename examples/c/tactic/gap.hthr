@@ -1,0 +1,44 @@
+// Prove that one byte requested by the machine is outside all
+// the grants. Reject an offset diagnosis without the bounds
+// that make that conclusion valid on a wrapping address space.
+export import self::cover_bytes;
+export import examples::c::interval::counterexample;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+import std::num;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Intervals {
+    fn fits(xs: List<Span>) → Bool {
+        match xs {
+            [] => true,
+            [x, .._] with (rest) => Nat::le_bool(x.end(), 2 ^ 64) && rest,
+        }
+    }
+
+    theorem bounded(xs: List<Span>, ok: fits(xs) = true): Bounded(xs) {
+        match xs generalizing (ok) {
+            [] => Triv,
+            [_, .._] with (later) => {
+                have ⟨a, b⟩ := Bool::and_true_split(ok);
+                ⟨le_of_leb(a), later(b)⟩
+            },
+        }
+    }
+}
+
+theorem c_gap(
+    { areas, requests: List<Range> }, p: Linear, i: ℕ, inst a: C::Intervals::Layout(p, areas),
+    inst b: C::Intervals::Layout(p, requests),
+    hit: OrSay(a.gap(b) = Some(i), "expected the first uncovered offset") := by compute,
+    grants: OrSay(C::Intervals::fits(a.spans) = true, "grant offsets exceed the address space") := by compute,
+    actual: OrSay(C::Intervals::fits(b.spans) = true, "request offsets exceed the address space") := by compute,
+): C::Object::Effect::CoveredBytes(areas, requests) → Empty {
+    rw(-a.placed, -b.placed);
+    C::Intervals::counterexample(p, a.spans, b.spans, i,
+        C::Intervals::bounded(a.spans, grants), C::Intervals::bounded(b.spans, actual), hit)
+}

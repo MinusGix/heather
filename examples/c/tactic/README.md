@@ -48,6 +48,8 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Check destinations across several objects | `by c_both(g, h)`, `by c_grants(rooms)` | [Access checks](grants.hthr) allow aliasing. Disjointness is a separate obligation. |
 | Check a list of machine stores | `by c_output(g)`, `by c_outputs(g, h)`, `by c_may_write(rooms)` | [Store permissions](rights.hthr) try every suitable grant. One grant must cover the entire store. Two short grants cannot license a wide store by accident. |
 | Cover a request with several grants | `by c_cover_bytes(p)` | [Find the missing offset](#find-the-missing-byte) or prove inclusion of byte sets. |
+| Prove that coverage is impossible | `by c_gap(p, 4)` | A [counterexample](gap_tests.hthr) needs the first missing byte and a proof that different offsets cannot wrap onto the same byte. |
+| Check a proposed store against C fields | `by c_field_cover(sig)` or `by c_field_gap(sig, 4)` | [One source, two ABIs](../record/README.md#prove-that-a-wider-store-would-cross-padding). |
 | Check a symbolic partition | `by c_partition` | [Split and join](#split-a-buffer-of-unknown-length) even if the sizes are unknown. |
 | Authorize a store across adjacent fields | `by c_store_bytes` | [Grant two fields](#grant-two-fields-to-one-instruction). Each byte needs coverage. |
 | Reuse the ranges for a call and its frame | `by c_footprint` | [Containment](../transfer/footprint.hthr) justifies [access and preservation](../writes/confined.hthr) for the same issued writes. |
@@ -397,7 +399,11 @@ check the byte number as well as the failure.
 An inclusion of natural offsets [implies](../interval/linear.hthr)
 an inclusion of machine bytes for any 64-bit base, even when addition
 wraps. Offsets separated by a whole address space can refer to the same
-byte. A counterexample in the offset domain needs bounds for a converse.
+byte. [`c_gap`](gap.hthr) checks that each interval ends at or below
+2⁶⁴ before proving the requested inclusion impossible. Under this bound
+[`Intervals::exact`](../interval/counterexample.hthr) proves equivalence.
+The [wrapping example](gap_tests.hthr) gives a counterexample without
+that bound. Offsets 1 and 2⁶⁴ + 1 lead to the same address.
 
 ### Split a buffer of unknown length
 

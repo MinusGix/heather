@@ -1575,7 +1575,7 @@ namespace C::Object::Work::FrameExamples {"""]
 
 def interval_errors(tmp):
     """Check the reported byte as well as rejection of the false inclusion."""
-    body = """import examples::c::tactic::cover_bytes;
+    body = """import examples::c::tactic::gap;
 import examples::c::tactic::partition;
 import std::data::list::list;
 import x86::Thread::Pieces;
@@ -1610,15 +1610,25 @@ namespace C::Object::Effect::Gaps {
     theorem total(p: Linear, n, m: ℕ):
         Partition(p, n + m + 1, [Range::mk(p, n), Range::mk(p + bv(n, 64), m)])
     { by c_partition }
+
+    theorem not_first(p: Linear):
+        CoveredBytes([Range::mk(p, 4), Range::mk(p + bv(8, 64), 8)], [Range::mk(p, 16)]) → Empty
+    { by c_gap(p, 5) }
+
+    theorem no_hole(p: Linear):
+        CoveredBytes([Range::mk(p, 4), Range::mk(p + bv(4, 64), 4)], [Range::mk(p, 8)]) → Empty
+    { by c_gap(p, 4) }
 }
 """
-    names = ["padding", "short", "later", "repeat", "foreign", "shifted", "total"]
+    names = ["padding", "short", "later", "repeat", "foreign", "shifted", "total", "not_first", "no_hole"]
     errors = refuses(tmp / "bad_intervals.hthr", body, names, marker="c_cover_bytes")
     for i, offset in enumerate((4, 15, 10, 4)):
         if not errors[i].endswith(f"no grant at offset {offset}"):
             raise ValueError(errors[i])
-    if not all("there is no instance" in error for error in errors[4:]):
-        raise ValueError(errors[4:])
+    if not all("there is no instance" in error for error in errors[4:7]):
+        raise ValueError(errors[4:7])
+    if not all("expected the first uncovered offset" in error for error in errors[7:]):
+        raise ValueError(errors[7:])
     return len(errors)
 
 
@@ -1640,6 +1650,7 @@ def exercise(tmp):
                       "import examples::c::tactic::issue_tests;\n"
                       "import examples::c::tactic::store_bytes_tests;\n"
                       "import examples::c::tactic::cover_bytes_tests;\n"
+                      "import examples::c::tactic::gap_tests;\n"
                       "import examples::c::tactic::fuse_tests;\n"
                       "import examples::c::tactic::store_tests;\n"
                       "import examples::c::tactic::displacement_tests;\n"

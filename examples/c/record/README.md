@@ -486,6 +486,43 @@ Both kernels checked them without axioms or gaps. The full arena replay
 checked 30,001 entries. The [libuv command](#check-libuvs-queue-initializer)
 also runs both checks by default.
 
+### Prove that a wider store would cross padding
+
+Suppose a replacement wanted one write covering `status` and
+`active.count` up to the end of the counter. Would the caller's
+[named permissions](#write-a-contract-with-no-offsets) cover it?
+
+| Data model | Proposed write at the first argument | Result in both files |
+|---|---|---|
+| LP64 | 16 bytes | [`c_field_gap`](../tactic/field_cover.hthr) proves coverage impossible. Byte 4 is the first byte of padding. |
+| LLP64 | 8 bytes | `c_field_cover` proves coverage. The counter starts at byte 4. |
+
+[The four proofs](activate_prefix.inc) use the same source declarations
+and field contracts as the return proofs. Neither the counter offset
+nor the structure size is an input. The disputed offset `4` in the
+negative proof is a checked witness. The conclusion rules out
+[`Named::Includes`](includes.hthr) for every base address. It says
+nothing about whether the caller might also authorize the padding
+or whether this hypothetical instruction would compute the right values.
+
+```sh
+python3 examples/c/record_edits.py examples/c/record/before.c \
+  examples/c/record/after.c --out target/record-prefix --controls \
+  --client examples/c/record/activate.inc --client examples/c/record/activate_prefix.inc \
+  --prove C::Source::Records::Comparison::LP64::activate_before \
+  --prove C::Source::Records::Comparison::LP64::activate_after \
+  --prove C::Source::Records::Comparison::LLP64::activate_before \
+  --prove C::Source::Records::Comparison::LLP64::activate_after \
+  --prove C::Source::Records::Comparison::LP64::old_prefix \
+  --prove C::Source::Records::Comparison::LP64::new_prefix \
+  --prove C::Source::Records::Comparison::LLP64::old_prefix \
+  --prove C::Source::Records::Comparison::LLP64::new_prefix
+```
+
+Both kernels replayed 1,862 entries for the source proofs and the
+coverage results. See [the interval argument](../tactic/README.md#find-the-missing-byte)
+for the address bounds needed to turn a missing offset into a proof.
+
 ## State a caller's contract once
 
 Suppose a caller knows only the old count `x`. After `activate(p, done)`,

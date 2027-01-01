@@ -1,0 +1,46 @@
+// Same field names, two data models. A combined write over an enum
+// and unsigned long covers the padding as well on LP64.
+import self::gap;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Intervals::Gaps {
+    theorem linux(p: Linear):
+        Object::Effect::CoveredBytes(
+            [Range::mk(p, 4), Range::mk(p + bv(8, 64), 8)],
+            [Range::mk(p, 16)],
+        ) → Empty
+    {
+        by c_gap(p, 4)
+    }
+
+    theorem windows(p: Linear):
+        Object::Effect::CoveredBytes(
+            [Range::mk(p, 4), Range::mk(p + bv(4, 64), 4)],
+            [Range::mk(p, 8)],
+        )
+    {
+        by c_cover_bytes(p)
+    }
+
+    // Here natural offset 1 is outside the proposed grant and
+    // the same machine byte is nevertheless covered.
+    theorem wrapped(p: Linear):
+        Object::Effect::CoveredBytes(
+            [Range::mk(p + bv(2 ^ 64 + 1, 64), 1)], [Range::mk(p + bv(1, 64), 1)],
+        )
+    {
+        rw(Tactic::Access::turn(p, 1));
+        by c_cover_bytes(p)
+    }
+
+    theorem overlap(p: Linear):
+        Object::Effect::CoveredBytes(
+            [Range::mk(p + bv(7, 64), 8), Range::mk(p, 8)],
+            [Range::mk(p, 16)],
+        ) → Empty
+    {
+        by c_gap(p, 15)
+    }
+}
