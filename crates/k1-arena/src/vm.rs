@@ -2927,6 +2927,11 @@ impl Checker<'_> {
                 }
         };
         while argc < 64 {
+            // Queries often stop on a neutral application. Reading back a
+            // long spine built by NbE can duplicate its argument thunks.
+            // Keep those spines in NbE. This limit only counts Src::Node
+            // arguments on the way to the head, never the term's children.
+            if self.query && argc > 3 { return false }
             if let Some(v) = self.vm.known(t) {
                 return match self.vm.val(v) {
                     Val::Const(id, _) => reducible(id, argc),
@@ -2938,8 +2943,7 @@ impl Checker<'_> {
             match self.vm.thunk_src(t) {
                 Src::Node(App, [f, ..]) => { t = f; argc += 1; }
                 Src::Node(Fst | Snd | ElimNat, _) => return true,
-                Src::Term(mut e, env) => {
-                    let free = self.db.node(e).free_mask();
+                Src::Term(mut e, _) => {
                     let bare = argc == 0;
                     while argc < 64 {
                         let n = self.db.node(e);
@@ -2948,12 +2952,9 @@ impl Checker<'_> {
                             Const => {
                                 let id = n.operands[0];
                                 if !reducible(id, argc) { return false }
-                                // On fresh variables, reading a large indexed
-                                // result back can lose the sharing of its
-                                // original arguments (e.g. nested maps).
-                                // Leave those spines in NbE. A call on local
-                                // data or returning a plain type can still run.
-                                if !bare || !self.vm.captures_local(env, free) { return true }
+                                // A bare open term with an indexed result
+                                // can likewise be expensive to read back.
+                                if !bare { return true }
                                 let Some(entry) = self.db.prefix.get(id as usize) else { return false };
                                 let mut ty = self.db.node(entry.ty);
                                 for _ in 0..argc {
@@ -3018,7 +3019,7 @@ impl Checker<'_> {
                     // Comparing arguments speculatively can be abandoned
                     // and retried. Keep the original open spines for NbE
                     // instead of rebuilding them from a neutral VM result.
-                    if n.loose_bvars > 0 && !self.vm.ctx.is_empty() && (self.trying || !self.open_redex(t)) {
+                    if n.loose_bvars > 0 && !self.vm.ctx.is_empty() && (self.trying || self.query || !self.open_redex(t)) {
                         return Ok(None);
                     }
                     let ls = self.vm.env_ls(env);
@@ -7118,6 +7119,32 @@ impl Checker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queried_spines_built_by_nbe_keep_their_environment() {
+        use k1::Node::*;
+        for n in [3, 4] {
+            let ctx = [Nat.expr(), Nat.expr()];
+            let f = (0..n).fold(Var(n + 1).expr(), |body, _| Lam(Nat.expr(), body).expr());
+            let arg = NatLit(7).expr();
+            let call = f.clone().apps((0..n).map(|_| arg.clone()));
+            let expected = k1::Env::default().whnf_in(0, &ctx, &call, 100_000).unwrap();
+            assert_eq!(expected, Var(1).expr());
+            let mut db = Arena::new(true);
+            db.doubts = Some(Default::default());
+            let (f, arg) = (db.import(&f).unwrap(), db.import(&arg).unwrap());
+            let mut c = db.checker(0, Fuel::new(100_000));
+            c.enter(&ctx).unwrap();
+            let mut t = c.delay(f, c.vm.env()).unwrap();
+            let a = c.delay(arg, c.vm.env()).unwrap();
+            for _ in 0..n { t = c.vm.apply(t, a).unwrap(); }
+            assert_eq!(c.open_redex(t), n == 3);
+            let head = c.force(t).unwrap();
+            let quoted = c.quote(head).unwrap();
+            assert_eq!(c.db.export(quoted).unwrap(), expected);
+            assert_eq!(c.db.doubts.unwrap().unfinished, 0);
+        }
+    }
 
     #[test]
     fn a_branch_has_slots_for_fields_and_captures_only() {

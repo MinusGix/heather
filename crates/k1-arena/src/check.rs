@@ -61,6 +61,7 @@ impl Arena {
             count: crate::tally::Count::new(fuel.remaining()),
             f: fuel,
             trying: false,
+            query: false,
             open: None,
         }
     }
@@ -144,6 +145,7 @@ impl Arena {
     pub fn whnf_in(&mut self, params: u16, ctx: &[E], e: E, fuel: u64) -> Result<k1::Expr> {
         self.validate_ids(&[e])?;
         self.transaction(params, fuel, |c| {
+            c.query = true;
             for &dom in ctx {
                 c.db.validate_ids(&[dom])?;
                 c.sort_id(dom)?;
@@ -381,6 +383,8 @@ struct Checker<'a> {
     f: Fuel,
     /// Inside an attempt to compare calls by their arguments.
     trying: bool,
+    /// Evaluating or comparing terms in a caller's local context.
+    query: bool,
     /// Set while someone asks how to fill holes, and never for a declaration.
     open: Option<matching::Open>,
     /// Set while someone asks which definitions this opens.
@@ -395,6 +399,7 @@ impl Checker<'_> {
         if let Some(count) = &mut self.count { count.open(id, self.f.remaining()) }
     }
     fn enter(&mut self, ctx: &[k1::Expr]) -> Result<()> {
+        self.query = true;
         for dom in ctx {
             let dom = self.db.import(dom)?;
             self.sort_id(dom)?;
@@ -403,6 +408,7 @@ impl Checker<'_> {
         self.sync()
     }
     fn enter_ids(&mut self, ctx: &[E]) -> Result<()> {
+        self.query = true;
         self.db.validate_ids(ctx)?;
         for &dom in ctx {
             self.sort_id(dom)?;

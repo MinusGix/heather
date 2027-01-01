@@ -259,22 +259,6 @@ impl Values {
     pub(super) fn thunk_src(&self, t: T) -> Src { self.thunks[t.0 as usize].src }
     pub(super) fn env_ls(&self, n: N) -> Ls { self.envs[n.0 as usize].ls }
 
-    /// A cheap reason to keep an open computation in NbE. Inspect the
-    /// captured variables without forcing them. Bit 63 stands for every
-    /// higher index, so give up if we cannot tell which ones are needed.
-    pub(super) fn captures_local(&self, mut n: N, mut mask: u64) -> bool {
-        if mask >> 63 != 0 { return true }
-        while mask != 0 {
-            let e = self.envs[n.0 as usize];
-            if e.t == NONE { return true }
-            if mask & 1 != 0 && self.known(e.t).is_some_and(|v| matches!(self.val(v), Val::Var(_))) {
-                return true
-            }
-            n = e.up;
-            mask >>= 1;
-        }
-        false
-    }
     pub(super) fn fresh_thunk_from_src(&mut self, src: Src) -> Result<T> { self.thunk(src, None) }
     pub fn value(&mut self, v: Val) -> Result<V> {
         self.room()?;

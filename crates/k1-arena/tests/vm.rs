@@ -960,6 +960,44 @@ fn long_spine_under_binders_preserves_argument_order() {
     assert_eq!(db.doubts.unwrap().unfinished, 0);
 }
 
+/// A query returns a head to the elaborator. Its local arguments should
+/// agree with the same call in a declaration, also when built as arena IDs.
+#[test]
+fn open_queries_preserve_the_selected_local() {
+    use k1::Fuel;
+    for n in [1, 3, 4, 7] {
+        let ty = (0..n).fold(nat(), |t, _| pi(nat(), t));
+        let body = (0..n).fold(v(n - 1), |t, _| lam(nat(), t));
+        let select = def(ty, body);
+        let mut small = Env::default();
+        small.add(&select, GAS).unwrap();
+        let mut db = check_parity_with_doubts(&[select], false);
+        let ctx = [nat(), nat()];
+        let wrap = |x| lam(nat(), lam(nat(), x));
+        for local in [1, 0] {
+            let call = con(0).apps((0..n).map(|i| if i == 0 { v(local) } else { lit(i as u64) }));
+            let head = small.whnf_in(0, &ctx, &call, GAS).unwrap();
+            assert_eq!(head, v(local));
+            assert_eq!(db.evaluate(0, &ctx, &call, &mut Fuel::new(GAS)), Ok(head.clone()));
+            let via_ids = db.evaluate_with(0, &mut Fuel::new(GAS), &mut (), |_, db| {
+                Ok((vec![db.import(&nat())?; 2], db.import(&call)?))
+            }, |_, db, h| db.export(h));
+            assert_eq!(via_ids, Ok(head));
+            let eq = small.def_eq(0, &wrap(call.clone()), &wrap(v(1)), GAS);
+            assert_eq!(eq, Ok(local == 1));
+            assert_eq!(db.agree(0, &ctx, &call, &v(1), &mut Fuel::new(GAS)), eq);
+            assert_eq!(db.agree_with(0, &mut Fuel::new(GAS), &mut (), |_, db| {
+                Ok((vec![db.import(&nat())?; 2], db.import(&call)?, db.import(&v(1))?))
+            }), eq);
+        }
+        let closed = con(0).apps((0..n).map(|i| lit(8 + i as u64)));
+        assert_eq!(db.evaluate(0, &ctx, &closed, &mut Fuel::new(GAS)), Ok(lit(8)));
+        let d = db.doubts.unwrap();
+        assert!(d.vm_checks > 0);
+        assert_eq!(d.unfinished, 0);
+    }
+}
+
 /// Under-applied `FastOp` (`pow 2`) must evaluate to a `Lam` in WHNF, never a stuck `App(Const(pow), 2)`.
 #[test]
 fn vm_underapplied_fast_op_whnf_is_lam() {
