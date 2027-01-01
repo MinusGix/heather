@@ -3,6 +3,7 @@
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::logic;
 import std::core::loop::{ chain, flip };
+import std::data::bitvec;
 import std::num;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -44,8 +45,6 @@ import x86::Thread::Wide;
 import x86::Thread::Words;
 
 theorem left_index(d, k, c, r: ℕ, at: d + r = c, h: k < r): d + k < c { by omega }
-
-theorem fits_above(x, n: ℕ, h: x < 2 ^ 47, g: n <= 4096): x + n <= 2 ^ 64 { by omega }
 
 namespace Strings {
     // The registers `q` after `d` elements of the instruction that starts at view `v`.
@@ -127,7 +126,11 @@ namespace Strings {
 
 // ## The model's test for bytes that the instruction writes
 
-theorem moved_back(la, dst, x: Bits(64)): la + x = dst + ((la - dst) + x) { by bv_decide }
+theorem moved_back(la, dst, x: Bits(64)): la + x = dst + ((la - dst) + x) {
+    have back: dst + (la - dst) = la :=
+        BitVec::add_comm(dst, la - dst).trans(BitVec::sub_add_cancel(la, dst));
+    cong_fn(λ z => z + x, back.symm).trans(BitVec::add_assoc(dst, la - dst, x))
+}
 
 theorem from_there(la, x, r, y: Bits(64), h: la + x = (r + x) + y): la = r + y {
     have turned: (r + x) + y = (r + y) + x :=

@@ -103,9 +103,7 @@ theorem past_half(x, h: ℕ, g: x + h < h): Empty { by omega }
 
 theorem at_most'(n, h, t: ℕ, g: h < n → Empty, two: h + h <= t): n <= t { by omega }
 
-theorem two_halves: 2 ^ 47 + 2 ^ 47 <= 2 ^ 64 { le_of_leb(Refl()) }
-
-theorem some_power: 1 <= 2 ^ 47 { le_of_leb(Refl()) }
+theorem some_power: 1 <= 2 ^ 47 { pow_two_pos(47) }
 
 namespace Strings {
     // ## What `Act::string` says

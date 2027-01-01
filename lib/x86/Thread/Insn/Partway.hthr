@@ -5,7 +5,7 @@ import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::logic;
 import std::core::loop::{ chain, flip };
 import std::num;
-import std::tactic::bv_decide;
+import std::data::bitvec;
 import std::num::nat::{ div, mod };
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -256,7 +256,7 @@ theorem tile_at(k, j, b, x: ℕ, h: j < b, e: x = k * b + j): x % b = j { div_mo
 
 theorem first_byte(j: ℕ, h: j < 1): j = 0 { by omega }
 
-theorem byte_whole(x: Byte): x = x.lane(8, 0) { by bv_decide }
+theorem byte_whole(x: Byte): x = x.lane(8, 0) { BitVec::of_nat_to_nat(x).symm }
 
 namespace Strings {
     theorem tiled_at(

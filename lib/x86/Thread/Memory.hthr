@@ -219,14 +219,19 @@ namespace Act {
     }
 }
 
-namespace Follows {
-    priv theorem room: 2 ^ 47 + 4096 <= 2 ^ 64 {
-        have page: 4096 <= 2 ^ 47 := pow_le_pow_r(2, 12, 47, by decide, by decide);
-        have bound := add_le_mono_l(2 ^ 47, 4096, 2 ^ 47, page);
-        rw(-pow_two_succ_add(47)) in bound;
-        le_trans(bound, pow_le_pow_r(2, 48, 64, by decide, by decide))
-    }
+// Even two low addresses fit in a word. Keep the powers symbolic
+// when bounding a page-sized access or the span of a string operation.
+theorem two_halves: 2 ^ 47 + 2 ^ 47 <= 2 ^ 64 {
+    rw(-pow_two_succ_add(47));
+    pow_le_pow_r(2, 48, 64, by decide, by decide)
+}
 
+theorem fits_above(x, n: ℕ, h: x < 2 ^ 47, g: n <= 4096): x + n <= 2 ^ 64 {
+    have page: 4096 <= 2 ^ 47 := pow_le_pow_r(2, 12, 47, by decide, by decide);
+    le_trans(add_le_mono(x, 2 ^ 47, n, 2 ^ 47, le_of_lt(h), le_trans(g, page)), two_halves)
+}
+
+namespace Follows {
     theorem allowed(
         cx: Running, kind: AccessKind, la: Linear, n: ℕ,
         some: 0 < n, wide: n <= 4096,
@@ -240,7 +245,7 @@ namespace Follows {
         };
         have first: cx.own.Permits(kind, la) :=
             eq_subst_r(λ (a: Linear) => cx.own.Permits(kind, a), Linear::plus_zero(la), each(0, some));
-        Allows(fits = fits_low(_, n, 2 ^ 47, 4096, 2 ^ 64, cx.low(kind, la, first), wide, room), each = each)
+        Allows(fits = fits_above(_, n, cx.low(kind, la, first), wide), each = each)
     }
 
     theorem in_half(
