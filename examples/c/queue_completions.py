@@ -42,7 +42,7 @@ def readback(cc, image, error):
     return dict(batches=len(lines) - 1, returns=3 * (len(lines) - 1), sha256=digest(path), examples=examples)
 
 
-def trial(cc, objects, unit, name, platform):
+def trial(cc, objects, unit, name, platform, observe):
     """Relink the observed host objects and the selected threadpool with a new main."""
     pool = Path(unit["object"])
     caller = cc.dest / ("jobs" + cc.object)
@@ -59,6 +59,14 @@ def trial(cc, objects, unit, name, platform):
                 and extra["linked"]["sha256"] == row["linked"]["sha256"]
                 and extra["linked"]["map_sha256"] == row["linked"]["map_sha256"], "different request image")
         sites[symbol] = dict(body=extra["bytes_sha256"], address=extra["linked"]["address"])
+    result = observe(cc, image, mapping, platform, caller)
+    require(digest(image) == row["linked"]["sha256"] and digest(mapping) == row["linked"]["map_sha256"],
+            "changed completion image")
+    return dict(result, image=digest(image), mapping=digest(mapping), pool=digest(pool),
+                callback=row["bytes_sha256"], address=row["linked"]["address"], sites=sites)
+
+
+def measure(cc, image, mapping, platform, caller):
     # Set this before process creation, including the Windows C runtime.
     response = subprocess.run([*cc.runner, image], capture_output=True, text=True,
                               timeout=90, env=dict(os.environ, UV_THREADPOOL_SIZE="1"))
@@ -67,18 +75,20 @@ def trial(cc, objects, unit, name, platform):
     require(response.returncode == 0 and observed == f"batches 64 normal 192 cancelled 256 status {error}",
             f"unexpected completion trace {response.returncode} {observed} {response.stderr}")
     measurements = readback(cc, image, error)
-    require(digest(image) == row["linked"]["sha256"] and digest(mapping) == row["linked"]["map_sha256"],
-            "changed completion image")
-    print(platform, cc.name, name, observed, "direct returns", measurements["returns"], flush=True)
-    return dict(observed=observed, measurements=measurements, image=digest(image), mapping=digest(mapping), pool=digest(pool),
-                callback=row["bytes_sha256"], address=row["linked"]["address"], sites=sites)
+    print(platform, cc.name, image.stem, observed, "direct returns", measurements["returns"], flush=True)
+    return dict(observed=observed, measurements=measurements)
 
 
-def run(args):
+def compile_jobs(cc, flags, source, caller):
+    cc.run(*flags, "-c", source, "-o", caller)
+    return {}
+
+
+def run(args, *, source=CLIENT, compile_client=compile_jobs, observe=measure):
     stamp, _ = collect(args.clients)
     owner = json.loads((args.clients / "receipt.json").read_bytes())
     builds = {(b["platform"], b["compiler"]): b for b in owner["builds"]}
-    report = dict(status="running", clients=stamp, source=digest(CLIENT), hosts={})
+    report = dict(status="running", clients=stamp, source=digest(source), hosts={})
     args.out.mkdir()
     for (target, compiler), host in builds.items():
         windows = target == "windows"
@@ -93,25 +103,26 @@ def run(args):
                 "different callback build")
         cc.dest.mkdir(parents=True)
         caller = cc.dest / ("jobs" + cc.object)
-        cc.run(cc.cc, *cc.flags, "-std=gnu11", "-O2", "-fno-strict-aliasing", "-Wall", "-Wextra", "-Werror",
-               "-I", cc.source / "include", "-I", cc.source / "src", "-c", CLIENT, "-o", caller)
-        group = dict(caller=digest(caller), links={}, commands=cc.commands)
+        flags = [cc.cc, *cc.flags, "-std=gnu11", "-O2", "-fno-strict-aliasing", "-Wall", "-Wextra", "-Werror",
+                 "-I", cc.source / "include", "-I", cc.source / "src"]
+        details = compile_client(cc, flags, source, caller)
+        group = dict(caller=digest(caller), links={}, commands=cc.commands, **details)
         report["hosts"][target + "_" + compiler] = group
         for other in ("gcc", "clang"):
             pool = builds[target, other]["units"]["pool"]
             for version, unit in [("original", pool), ("changed", pool["edit"])]:
                 name = other + "-" + version
-                group["links"][name] = trial(cc, objects, unit, name, target)
+                group["links"][name] = trial(cc, objects, unit, name, target, observe)
                 save(args.out / "observed.json", report)
         require(digest(inventory) == host["inventory_sha256"] and dict(inputs(cc.source, inventory)[2]) == objects
                 and digest(caller) == group["caller"], "changed host inputs")
-    require(digest(CLIENT) == report["source"] and collect(args.clients)[0] == stamp, "changed inputs")
+    require(digest(source) == report["source"] and collect(args.clients)[0] == stamp, "changed inputs")
     report["status"] = "observed"
     save(args.out / "observed.json", report)
 
 
-def main():
-    cli = argparse.ArgumentParser(description=__doc__)
+def main(description=__doc__, study=run):
+    cli = argparse.ArgumentParser(description=description)
     cli.add_argument("libuv", type=Path, help="trusted libuv tree used by owner_clients.py")
     cli.add_argument("clients", type=Path, help="trusted owner_clients.py results")
     cli.add_argument("linux", type=Path, help="directory with gcc and clang audits")
@@ -124,7 +135,7 @@ def main():
     if Path.cwd() != ROOT or not args.out.is_relative_to(ROOT) or args.out.exists():
         cli.error("run from the checkout root with a new output directory")
     try:
-        run(args)
+        study(args)
     except (KeyError, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         cli.error(str(exc))
 

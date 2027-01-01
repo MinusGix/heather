@@ -545,6 +545,40 @@ also extracts the three **shared** proofs once and checks those
 dependencies went through the arena kernel. Compiler attribution,
 byte extraction and ABI measurements remain external.
 
+### Observe the token after a real return
+
+[The C client](delivery.c) submits one request at a time and
+alternates a null callback with the real assignment. It reuses
+the same request, so it reinstalls the token before each submission.
+The worker checks the request, loop and token and increments a test
+counter. The application handler ignores status. The test driver
+checks the active count at entry and on successful submission,
+then reads the count and data after `uv_run` returns.
+
+```sh
+python3 examples/c/threadpool_delivery.py "$LIBUV" target/uv-owner target/uv-linux \
+  --windows target/uv-win --sysroot /usr/x86_64-w64-mingw32 \
+  --out target/uv-delivery
+```
+
+Use the inventories and owner build from the [queue experiment](../queue/README.md).
+Omit the Windows options with a Linux-only owner build. The driver
+[relinks the same library objects](../queue_completions.py) and
+runs the programs with `UV_THREADPOOL_SIZE=1`. Each host directory
+retains the preprocessed client, object, commands, images, maps,
+callback instructions and per-request traces.
+
+| x86-64 | Linked programs | Returned with token | Returned with null | Active count nonzero at return |
+| --- | ---: | ---: | ---: | ---: |
+| Linux | 8 | 512 | 512 | 0 |
+| Windows under Wine | 8 | 512 | 512 | 0 |
+
+Each row includes GCC and Clang on both sides and both event-loop
+versions. These executions test the same predicted observations.
+They have real scheduling and a visit counter for instrumentation.
+The source example allows a specific schedule and models the work
+service as preserving its heap.
+
 ## Check the source
 
 Keep the [owner build and its compiler environment](../README.md#replace-the-enclosing-loop-calculation-in-a-callback).
