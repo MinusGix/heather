@@ -140,6 +140,9 @@ class Runner(unittest.TestCase):
             def processes(*args):
                 if first:
                     raise first.pop()
+                # The final snapshot can take longer than the child's
+                # sleep. Interrupting the runner must still stop the child.
+                time.sleep(1.15)
                 return real(*args)
 
             out = io.StringIO()

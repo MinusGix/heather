@@ -169,17 +169,34 @@ def fits(job, running):
     return available() - growth - job["need"] >= RESERVE
 
 
+def signal_groups(running, sig):
+    for job in running:
+        try:
+            os.killpg(job["process"].pid, sig)
+        except ProcessLookupError:
+            pass
+
+
 def stop(running):
-    children, _ = processes()
-    for job in running:
-        for pid in tree(job["process"].pid, children):
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-    for job in running:
-        job["process"].wait()
-        job["output"].close()
+    if not running:
+        return
+    # Pause each job before taking the snapshot. On a busy machine
+    # scanning /proc can take longer than the commands we need to stop.
+    # Keep the scan to catch descendants that started a session of their own.
+    try:
+        signal_groups(running, signal.SIGSTOP)
+        children, _ = processes()
+        for job in running:
+            for pid in tree(job["process"].pid, children)[1:]:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+    finally:
+        signal_groups(running, signal.SIGKILL)
+        for job in running:
+            job["process"].wait()
+            job["output"].close()
 
 
 def finish(job, status, usage, count):
@@ -223,7 +240,7 @@ def run(waiting, width, times):
                 job["began"] = time.time()
                 job["process"] = subprocess.Popen(
                     job["argv"], cwd=job["cwd"], env=job["env"], stdin=subprocess.DEVNULL,
-                    stdout=job["output"], stderr=subprocess.STDOUT)
+                    stdout=job["output"], stderr=subprocess.STDOUT, start_new_session=True)
                 running.append(job)
             time.sleep(0.1)
             children, resident = processes(dead)
