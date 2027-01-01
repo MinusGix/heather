@@ -94,10 +94,16 @@ struct Found {
 }
 
 impl Found {
-    fn new(path: &Path, roots: &files::Roots, written: Vec<String>, files: &[files::Source], began: SystemTime) -> Self {
-        // A file that is as new as the look at it can change once more without
-        // a new time.
-        let stamps = files.iter().map(|file| stamp(&file.path).filter(|(time, _)| *time + Duration::from_secs(2) < began)).collect();
+    fn new(path: &Path, roots: &files::Roots, written: Vec<String>, files: &[files::Source],
+        overlays: &BTreeMap<PathBuf, String>, began: SystemTime) -> Self
+    {
+        let stamps = files.iter().map(|file| {
+            // A disk timestamp says nothing about an unsaved buffer. Read
+            // the file again when the editor closes that buffer.
+            if overlays.contains_key(&file.path) { return None }
+            // A file just written can change again within the same tick.
+            stamp(&file.path).filter(|(time, _)| *time + Duration::from_secs(2) < began)
+        }).collect();
         Self { path: path.to_owned(), roots: roots.clone(), written, stamps }
     }
 
@@ -741,7 +747,7 @@ impl EditorSession {
             // An import that wasn't found may be there next time.
             if !found.errors.is_empty() { written.clear(); }
             errors.extend(found.errors.iter().map(|(span, message)| Diagnostic::error(*span, message)));
-            self.found = Some(Arc::new(Found::new(path, roots, written, &found.upstream, began)));
+            self.found = Some(Arc::new(Found::new(path, roots, written, &found.upstream, overlays, began)));
             (found.module_name, found.direct_imports, Some(found.upstream))
         };
         result.upstream = upstream.as_deref().or(kept.as_ref().map(|p| &p.files[..])).unwrap_or_default().iter().map(|f| f.path.clone()).collect();
