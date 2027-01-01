@@ -1,0 +1,77 @@
+// Replace a block inside an arbitrary list of assignments. The
+// commands after it can observe memory changed by the replacement.
+export import self::outcomes;
+export import self::execute;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Store::Writes {
+    theorem sequence(s: Space, m: Pointers::Heap, xs, ys: List<Action>, out: Pointers::Heap):
+        execute(s, m, xs ++ ys) = Some(out)
+            ↔ ∃ mid: Pointers::Heap, execute(s, m, xs) = Some(mid) ∧ execute(s, mid, ys) = Some(out)
+    {
+        match xs generalizing (m) {
+            [] => ⟨λ run => ⟨m, Refl(), run⟩, λ ⟨mid, eq, rest⟩ => {
+                have same: m = mid := Option::some_inj(eq);
+                rw(same);
+                rest
+            }⟩,
+            [x, ..xs] with (ih) => ⟨
+                λ run => {
+                    have ⟨v, start, rest⟩ := first(x := x, xs := xs ++ ys, run);
+                    have ⟨mid, early, later⟩ := ih(v.put(m, x.dst)).mp(rest);
+                    ⟨mid, start.join(early), later⟩
+                },
+                λ ⟨mid, early, later⟩ => {
+                    have ⟨v, start, rest⟩ := first(early);
+                    start.join(ih(v.put(m, x.dst)).mpr(⟨mid, rest, later⟩))
+                },
+            ⟩,
+        }
+    }
+
+    theorem Simulates::then(
+        { xs, ys, us, vs: List<Action> },
+        a: Simulates(xs, ys),
+        b: Simulates(us, vs),
+    ): Simulates(xs ++ us, ys ++ vs) {
+        λ s m n out same run => {
+            have ⟨mid, early, late⟩ := sequence(s, m, xs, us, out).mp(run);
+            have ⟨tmp, left, related⟩ := a(s, m, n, mid, same, early);
+            have ⟨last, right, final⟩ := b(s, mid, tmp, out, related, late);
+            ⟨last, sequence(s, n, ys, vs, last).mpr(⟨tmp, left, right⟩), final⟩
+        }
+    }
+
+    theorem Equivalent::then(
+        { xs, ys, us, vs: List<Action> },
+        a: Equivalent(xs, ys),
+        b: Equivalent(us, vs),
+    ): Equivalent(xs ++ us, ys ++ vs) {
+        ⟨a.left.then(b.left), a.right.then(b.right)⟩
+    }
+}
+
+namespace C::Source::Init {
+    fn Interchangeable<A, P, B, Q>(
+        e: Env<A, P>,
+        a: Scope<A, P>,
+        before: Text,
+        f: Env<B, Q>,
+        b: Scope<B, Q>,
+        after: Text,
+    ) → Sort {
+        (s: Store::Space) → (m: Store::Pointers::Heap) →
+            Store::Writes::SameOutcome(e.eval(s, m, a, before), f.eval(s, m, b, after))
+    }
+
+    theorem replace<A, P, B, Q>(
+        { e: Env<A, P> }, { a: Scope<A, P> }, { before: Text }, { xs: List<Instruction<A, P>> }, { f: Env<B, Q> },
+        { b: Scope<B, Q> }, { after: Text }, { ys: List<Instruction<B, Q>> },
+        left: a.read(before) = Some(xs),
+        right: b.read(after) = Some(ys),
+        same: Store::Writes::Equivalent(e.actions(xs), f.actions(ys)),
+    ): Interchangeable(e, a, before, f, b, after) {
+        λ s m => { rw(Env::eval, left, right, Option::bind_ret_l); same.result(s, m := m, n := m, λ _ => Refl()) }
+    }
+}

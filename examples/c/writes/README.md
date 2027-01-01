@@ -159,6 +159,47 @@ base and a callback assigned to a counter fail before any heap proof.
 single null store whose plan also participates in the comparison
 with a complete [C callback](../threadpool/application.hthr).
 
+## Replace a block and compare every cell
+
+[The replacement](change.hthr) reverses the four statements and
+changes the parentheses. The entire comparison proof is
+
+```hthr
+by c_equivalent(checked, after)
+```
+
+The arguments are the successful reads of the two C inputs. The
+[conclusion](replacing.hthr) quantifies over **all** permission maps
+and initial heaps. For the example the base address and callback value
+are arbitrary too. Both runs return `None` on exactly the same inputs.
+When successful, the final heaps agree at every address, including
+unknown cells and all indexed pointer fragments. The result does not
+compare the order of intermediate writes, the reason for a failure or
+observations by another thread.
+
+[`c_reorder`](../tactic/reorder.hthr) finds the next requested action
+in the remaining list. It may move that action past a write only if
+the actual byte ranges are disjoint. [The swap proof](exchange.hthr)
+accounts for the read in each increment or decrement.
+[Composition](replacing.hthr) allows an arbitrary prefix and suffix
+of these actions. A later read can overlap either write. See the
+[repeated-action tests](../tactic/reorder_tests.hthr).
+
+[The alias counterexample](alias.hthr) binds `p` and `q` to the same
+four-byte unsigned field. It proves the two orders give different
+results even though both addresses are writable.
+
+| Initial value | `p->n=0; q->n++;` | `q->n++; p->n=0;` |
+| --- | --- | --- |
+| Zero | Low byte 1 | Low byte 0 |
+| Uninitialized | Succeeds and stores 1 | Fails on the first read |
+
+These proofs compare the single-threaded field interpreter. They
+require ordinary, nonvolatile fields, a fixed layout and no intervening
+calls. Rejection means the rule could not justify an edit. It need
+not imply a counterexample. For example, two overlapping stores of
+the same value can require a different proof.
+
 ## How much follows from that proof?
 
 | Result | Read the proof | What still needs checking |

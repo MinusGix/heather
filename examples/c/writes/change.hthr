@@ -1,0 +1,37 @@
+// A source edit can reorder independent assignments. No validity
+// assumption on the starting memory, callback or old counter.
+import self::inferred;
+import examples::c::tactic::equivalent;
+import examples::c::tactic::resolve;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Init::Test {
+    fn edited → Text { b"p->data=0; p->notify=done; (p)->active.count++; p->status=BUSY;" }
+
+    fn revised → List<Phrase::Line> {
+        [Phrase::Line::mk(Phrase::Target::mk(b"p", false, b"data", []), Phrase::Value::clear(false)),
+            Phrase::Line::mk(Phrase::Target::mk(b"p", false, b"notify", []), Phrase::Value::set(b"done", false)),
+            Phrase::Line::mk(Phrase::Target::mk(b"p", true, b"active", [b"count"]), Phrase::Value::update(true)),
+            Phrase::Line::mk(Phrase::Target::mk(b"p", false, b"status", []), Phrase::Value::set(b"BUSY", false))]
+    }
+
+    theorem scan_edit: ByteText::stream.whole(edited) = Ok(Phrase::text(revised)) {
+        by c_scan([
+            (b"p", b""), (b"->", b""), (b"data", b""), (b"=", b""), (b"0", b""), (b";", b" "),
+            (b"p", b""), (b"->", b""), (b"notify", b""), (b"=", b""), (b"done", b""), (b";", b" "),
+            (b"(", b""), (b"p", b""), (b")", b""), (b"->", b""), (b"active", b""), (b".", b""),
+            (b"count", b""), (b"++", b""), (b";", b" "),
+            (b"p", b""), (b"->", b""), (b"status", b""), (b"=", b""), (b"BUSY", b""), (b";", b""),
+        ], [])
+    }
+
+    theorem after: scope.read(edited) = Some(scope.lower(revised)) { by c_resolve(scan_edit) }
+
+    theorem swapped(p: Store::Address, cb: Store::Pointer):
+        Interchangeable(env(p, cb), scope, src, env(p, cb), scope, edited)
+    {
+        by c_equivalent(checked, after)
+    }
+}

@@ -1,0 +1,69 @@
+// Preserve every successful run from pointwise equal inputs. Using
+// both directions also proves that the success domains coincide.
+export import self::observes;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Store::Writes {
+    fn Simulates(xs, ys: List<Action>) → Sort {
+        (s: Space) → (m: Pointers::Heap) → (n: Pointers::Heap) → (out: Pointers::Heap) →
+            Pointers::Equal(m, n)
+                → execute(s, m, xs) = Some(out)
+                → ∃ after: Pointers::Heap, execute(s, n, ys) = Some(after) ∧ Pointers::Equal(out, after)
+    }
+
+    fn Equivalent(xs, ys: List<Action>) → Sort { Simulates(xs, ys) ∧ Simulates(ys, xs) }
+
+    namespace Simulates {
+        theorem empty: Simulates([], []) {
+            λ _ m n out same run => {
+                have h: m = out := Option::some_inj(run);
+                rw(-h);
+                ⟨n, Refl(), same⟩
+            }
+        }
+
+        theorem add({ xs, ys: List<Action> }, sim: Simulates(xs, ys), x: Action): Simulates([x, ..xs], [x, ..ys]) {
+            λ s m n out same run => {
+                have ⟨v, step, tail⟩ := first(run);
+                have next := step.transfer(same.region(x.dst, x.op.width()));
+                have ⟨result, end, eq⟩ := sim(s, v.put(m, x.dst), v.put(n, x.dst), out,
+                    v.congruent(x.dst, same), tail);
+                ⟨result, next.join(end), eq⟩
+            }
+        }
+
+        theorem chain(
+            { xs, ys, zs: List<Action> },
+            first: Simulates(xs, ys),
+            next: Simulates(ys, zs),
+        ): Simulates(xs, zs) {
+            λ s m n out same run => {
+                have ⟨mid, done, eq⟩ := first(s, m, n, out, same, run);
+                have ⟨result, end, last⟩ := next(s, n, n, mid, λ _ => Refl(), done);
+                ⟨result, end, eq.chain(last)⟩
+            }
+        }
+
+        theorem agrees(xs: List<Action>): Simulates(xs, xs) {
+            match xs {
+                [] => empty,
+                [x, .._] with (rest) => rest.add(x),
+            }
+        }
+    }
+
+    namespace Equivalent {
+        theorem same(xs: List<Action>): Equivalent(xs, xs) {
+            ⟨Simulates::agrees(xs), Simulates::agrees(xs)⟩
+        }
+
+        theorem add({ xs, ys: List<Action> }, eq: Equivalent(xs, ys), x: Action): Equivalent([x, ..xs], [x, ..ys]) {
+            ⟨eq.left.add(x), eq.right.add(x)⟩
+        }
+
+        theorem chain({ xs, ys, zs: List<Action> }, a: Equivalent(xs, ys), b: Equivalent(ys, zs)): Equivalent(xs, zs) {
+            ⟨a.left.chain(b.left), b.right.chain(a.right)⟩
+        }
+    }
+}

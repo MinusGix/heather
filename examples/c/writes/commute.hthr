@@ -1,0 +1,71 @@
+// A typed write depends only on the value and destination on
+// the inside of its range. Every other cell comes from the input.
+export import self::agreement;
+import std::num::nat;
+
+namespace C::Store::Writes::Value(v: Value) {
+    theorem outside(m: Pointers::Heap, a, r: Address, miss: Outside(a, v.width(), r)): v.put(m, a)(r) = m(r) {
+        match v generalizing (miss) {
+            scalar(k, x) => Pointers::keeps(m, a, k, x, r, miss),
+            pointer(x) => Pointers::frame(m, a, x, r, miss),
+        }
+    }
+
+    theorem inside(
+        m, n: Pointers::Heap, a: Address, i: ℕ,
+        hit: i < v.width(),
+    ): v.put(m, a)(offset(a, i)) = v.put(n, a)(offset(a, i)) {
+        match v generalizing (hit) {
+            scalar(k, x) => Pointers::wrote(m, a, k, x, i, hit).trans(Pointers::wrote(n, a, k, x, i, hit).symm),
+            pointer(x) => Pointers::placed(m, a, x, i, hit).trans(Pointers::placed(n, a, x, i, hit).symm),
+        }
+    }
+
+    theorem congruent(
+        { m, n: Pointers::Heap }, a: Address,
+        eq: Pointers::Equal(m, n),
+    ): Pointers::Equal(v.put(m, a), v.put(n, a)) {
+        λ r => match Bulk::locate(a, v.width(), r) {
+            Inl(hit) => {
+                have ⟨i, h, at⟩ := hit;
+                rw(at);
+                v.inside(m, n, a, i, h)
+            },
+            Inr(out) => v.outside(m, a, r, out).trans(eq(r).trans(v.outside(n, a, r, out).symm)),
+        }
+    }
+
+    theorem elsewhere(
+        m: Pointers::Heap, { a, b: Address }, { k: ℕ },
+        sep: Separate(b, k, a, v.width()),
+    ): Pointers::Preserves(m, v.put(m, a), b, k) {
+        λ i h => v.outside(m, a, offset(b, i), sep(i, h))
+    }
+
+    theorem commute(
+        u: Value, m: Pointers::Heap, { a, b: Address },
+        sep: Separate(a, v.width(), b, u.width()),
+    ): Pointers::Equal(u.put(v.put(m, a), b), v.put(u.put(m, b), a)) {
+        λ r => match Bulk::locate(a, v.width(), r) {
+            Inl(hit) => {
+                have ⟨i, h, at⟩ := hit;
+                rw(at);
+                u.outside(v.put(m, a), b, _, sep(i, h)).trans(v.inside(m, u.put(m, b), a, i, h))
+            },
+            Inr(out) => {
+                rw(v.outside(u.put(m, b), a, r, out));
+                match Bulk::locate(b, u.width(), r) {
+                    Inl(hit) => {
+                        have ⟨i, h, at⟩ := hit;
+                        rw(at);
+                        u.inside(v.put(m, a), m, b, i, h)
+                    },
+                    Inr(miss) => {
+                        rw(u.outside(v.put(m, a), b, r, miss), u.outside(m, b, r, miss));
+                        v.outside(m, a, r, out)
+                    },
+                }
+            },
+        }
+    }
+}

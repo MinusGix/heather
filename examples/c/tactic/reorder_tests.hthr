@@ -1,0 +1,28 @@
+// Repeated actions keep their relative order. Adjacent fields can
+// move. The suffix need not be disjoint from either one.
+import self::reorder;
+import examples::c::writes::replacing;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Store::Writes::Reorder {
+    fn a(p: Address) → Action { bump(offset(p, 4), 4, true) }
+
+    fn b(p: Address) → Action { set(ptr(offset(p, 8), None)) }
+
+    fn c(p: Address) → Action { set(word(offset(p, 0), 4, 2)) }
+
+    theorem past_two(p: Address): Equivalent([b(p), a(p), a(p)], [a(p), a(p), b(p)]) { by c_reorder }
+
+    theorem past_first(p: Address): Equivalent([b(p), a(p), a(p)], [a(p), b(p), a(p)]) { by c_reorder }
+
+    theorem reverse(p: Address): Equivalent([a(p), b(p), c(p)], [c(p), b(p), a(p)]) { by c_reorder }
+
+    theorem again(p: Address): Equivalent([a(p), b(p), a(p)], [a(p), a(p), b(p)]) { by c_reorder }
+
+    theorem inside(xs, ys: List<Action>, p: Address):
+        Equivalent(xs ++ ([a(p), b(p), c(p)] ++ ys), xs ++ ([c(p), b(p), a(p)] ++ ys))
+    {
+        Equivalent::same(xs).then(reverse(p).then(Equivalent::same(ys)))
+    }
+}

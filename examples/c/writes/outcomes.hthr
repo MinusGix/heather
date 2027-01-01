@@ -1,0 +1,42 @@
+// The source interpreter returns either an entire heap or None.
+// Compare its exact domain and the typed contents on success.
+export import self::exchange;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Store::Writes {
+    struct SameOutcome(a, b: Option<Pointers::Heap>) {
+        failed: a = None ↔ b = None,
+        cells: (m: Pointers::Heap) → (n: Pointers::Heap) → a = Some(m) → b = Some(n) → Pointers::Equal(m, n),
+    }
+
+    theorem Simulates::failure(
+        { xs, ys: List<Action> },
+        step: Simulates(xs, ys),
+        s: Space, { m, n: Pointers::Heap },
+        same: Pointers::Equal(m, n),
+        no: execute(s, n, ys) = None,
+    ): execute(s, m, xs) = None {
+        match h: execute(s, m, xs) {
+            None => Refl(),
+            Some(out) => {
+                have ⟨_, done, _⟩ := step(s, m, n, out, same, h);
+                Option::none_ne_some(no.symm.trans(done))
+            },
+        }
+    }
+
+    theorem Equivalent::result(
+        { xs, ys: List<Action> },
+        eq: Equivalent(xs, ys),
+        s: Space, { m, n: Pointers::Heap },
+        same: Pointers::Equal(m, n),
+    ): SameOutcome(execute(s, m, xs), execute(s, n, ys)) {
+        SameOutcome::mk(⟨eq.right.failure(s, same.flip), eq.left.failure(s, same)⟩,
+            λ out after left right => {
+                have ⟨r, done, cells⟩ := eq.left(s, m, n, out, same, left);
+                rw(-Option::some_inj(done.symm.trans(right)));
+                cells
+            })
+    }
+}

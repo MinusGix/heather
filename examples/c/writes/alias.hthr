@@ -1,0 +1,93 @@
+// Two distinct names, one storage location. The zero store can
+// make the following increment defined on an uninitialized field.
+// Moving that increment earlier changes the domain of execution.
+import self::replacing;
+import examples::c::tactic::initialized;
+import examples::c::tactic::compiled;
+import std::num::nat;
+import examples::c::tactic::assignments;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Init::Alias {
+    fn before → Text { b"p->n=0; q->n++;" }
+
+    fn after → Text { b"q->n++; p->n=0;" }
+
+    fn write → Phrase::Line {
+        Phrase::Line::mk(Phrase::Target::mk(b"p", false, b"n", []), Phrase::Value::clear(false))
+    }
+
+    fn bump → Phrase::Line {
+        Phrase::Line::mk(Phrase::Target::mk(b"q", false, b"n", []), Phrase::Value::update(true))
+    }
+
+    fn field → List<Member> { [Member::mk([b"n"], 0, Kind::unsigned(4))] }
+
+    fn scope → Scope<Bool, Unit> {
+        Scope::mk([Root::mk(b"p", false, 4, field), Root::mk(b"q", true, 4, field)], [])
+    }
+
+    fn env → Env<Bool, Unit> { Env::mk(λ _ => (0, 0), λ _ => None) }
+
+    fn space → Store::Space { λ i => if i == 0 { Some(Store::Block::mk(4, true)) } else { None } }
+
+    fn empty → Store::Pointers::Heap { λ _ => Store::Pointers::Cell::unknown }
+
+    fn zero → Instruction<Bool, Unit> { Instruction::mk(false, 0, Operand::scalar(4, 0)) }
+
+    fn inc → Instruction<Bool, Unit> { Instruction::mk(true, 0, Operand::adjust(4, true)) }
+
+    theorem forward: scope.read(before) = Some([zero, inc]) {
+        have seen: ByteText::stream.whole(before) = Ok(Phrase::text([write, bump])) :=
+            by c_scan([(b"p", b""), (b"->", b""), (b"n", b""), (b"=", b""), (b"0", b""), (b";", b" "),
+                (b"q", b""), (b"->", b""), (b"n", b""), (b"++", b""), (b";", b"")], []);
+        by c_assignments([write, bump], seen)
+    }
+
+    theorem backward: scope.read(after) = Some([inc, zero]) {
+        have seen: ByteText::stream.whole(after) = Ok(Phrase::text([bump, write])) :=
+            by c_scan([(b"q", b""), (b"->", b""), (b"n", b""), (b"++", b""), (b";", b" "),
+                (b"p", b""), (b"->", b""), (b"n", b""), (b"=", b""), (b"0", b""), (b";", b"")], []);
+        by c_assignments([bump, write], seen)
+    }
+
+    fn initialized → Store::Pointers::Heap { λ _ => Store::Pointers::Cell::byte(0) }
+
+    fn writes(x, y: u32) → List<Store::Writes::Put> {
+        [Store::Writes::word(Store::offset((0, 0), 0), 4, x), Store::Writes::word(Store::offset((0, 0), 0), 4, y)]
+    }
+
+    theorem live: Store::Region(space, (0, 0), 4, true) {
+        ⟨Store::Block::mk(4, true), Refl(), le_of_leb(Refl()), Refl()⟩
+    }
+
+    theorem starts_zero(m: Store::Pointers::Heap): env.eval(space, m, scope, before)
+        = Some(Store::Writes::apply(m, writes(0, Store::Writes::change((0: u32), true))))
+    {
+        by c_compiled(forward, ⟨live, live, Triv⟩, ⟨by c_value, Triv⟩)
+    }
+
+    theorem ends_zero: env.eval(space, initialized, scope, after)
+        = Some(Store::Writes::apply(initialized, writes(Store::Writes::change((0: u32), true), 0)))
+    {
+        by c_compiled(backward, ⟨live, live, Triv⟩, ⟨by c_initialized, Triv⟩)
+    }
+
+    theorem different:
+        env.eval(space, initialized, scope, before).map(λ m => m((0, 0))) = Some(Store::Pointers::Cell::byte(1))
+            ∧ env.eval(space, initialized, scope, after).map(λ m => m((0, 0))) = Some(Store::Pointers::Cell::byte(0))
+    {
+        rw(starts_zero, ends_zero);
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem invalid: ¬Interchangeable(env, scope, before, env, scope, after) {
+        λ same => {
+            have no: env.eval(space, empty, scope, after) = None := { rw(Env::eval, backward); Refl() };
+            have fails := same(space, empty).failed.mpr(no);
+            Option::none_ne_some(fails.symm.trans(starts_zero(empty)))
+        }
+    }
+}

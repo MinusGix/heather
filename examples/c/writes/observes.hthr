@@ -1,0 +1,50 @@
+// Decompose a success of the existing trace interpreter at the
+// actual read-modify-write point. A step cannot assume its input
+// is initialized just because its address is writable.
+export import self::commute;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Store::Writes {
+    struct First(s: Space, m: Pointers::Heap, x: Action, v: Value) {
+        grant: Region(s, x.dst, x.op.width(), true),
+        read: x.op.eval(m, x.dst) = Some(v),
+    }
+
+    namespace First(
+        { s: Space }, { m: Pointers::Heap }, { x: Action }, { v: Value }, h: First(s, m, x, v),
+    ) {
+        theorem width: v.width() = x.op.width() { x.op.size(m, x.dst, v, h.read) }
+
+        theorem transfer(
+            { n: Pointers::Heap },
+            same: Pointers::Preserves(m, n, x.dst, x.op.width()),
+        ): First(s, n, x, v) {
+            First::mk(h.grant, x.op.local(same).trans(h.read))
+        }
+
+        theorem join(
+            { xs: List<Action> }, { out: Pointers::Heap },
+            tail: execute(s, v.put(m, x.dst), xs) = Some(out),
+        ): execute(s, m, [x, ..xs]) = Some(out) {
+            rw(execute) in tail;
+            have ⟨more, yes, eq⟩ := Option::bind_split(_, _, _, tail);
+            have done := prepend(s, m, x.dst, x.op, xs, v, more, Pointers::granted(h.grant), h.read, yes);
+            commit(done).trans(eq)
+        }
+    }
+
+    theorem first(
+        { s: Space }, { m, out: Pointers::Heap }, { x: Action }, { xs: List<Action> },
+        run: execute(s, m, [x, ..xs]) = Some(out),
+    ): ∃ v: Value, First(s, m, x, v) ∧ execute(s, v.put(m, x.dst), xs) = Some(out) {
+        rw(execute) in run;
+        have ⟨all, list, result⟩ := Option::bind_split(_, _, _, run);
+        rw(trace) in list;
+        have ⟨dst, live, step⟩ := Option::bind_split(_, _, _, list);
+        have ⟨v, val, rest⟩ := Option::bind_split(_, _, _, step);
+        have ⟨more, yes, eq⟩ := Option::bind_split(_, _, _, rest);
+        rw(-Option::some_inj(eq)) in result;
+        ⟨v, First::mk(accessible(s, x.dst, x.op.width(), dst, live), val), commit(yes).trans(result)⟩
+    }
+}

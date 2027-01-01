@@ -1,0 +1,35 @@
+// Swap only adjacent independent actions. The suffix can read
+// either field, overlap both writes, or fail at a later access.
+export import self::correspond;
+import std::data::list::list;
+
+namespace C::Store::Writes {
+    theorem exchange(
+        { x, y: Action }, xs: List<Action>,
+        apart: Separate(x.dst, x.op.width(), y.dst, y.op.width()),
+    ): Simulates([x, y, ..xs], [y, x, ..xs]) {
+        λ s m n out same run => {
+            have ⟨v, a, second⟩ := first(run);
+            have ⟨u, b, tail⟩ := first(second);
+            have before: Separate(x.dst, v.width(), y.dst, y.op.width()) := { rw(a.width); apart };
+            have after: Separate(x.dst, x.op.width(), y.dst, u.width()) := { rw(b.width); apart };
+            have left := v.elsewhere(m, before.swap);
+            have right := u.elsewhere(n, after);
+            have early: First(s, n, y, u) := b.transfer(λ i hi =>
+                same(offset(y.dst, i)).symm.trans(left(i, hi).symm));
+            have late: First(s, u.put(n, y.dst), x, v) := a.transfer(λ i hi =>
+                right(i, hi).trans(same(offset(x.dst, i)).symm));
+            have together := u.congruent(y.dst, v.congruent(x.dst, same));
+            have swap := v.commute(u, n, a := x.dst, b := y.dst, { rw(a.width, b.width); apart });
+            have ⟨result, done, eq⟩ := Simulates::agrees(xs, s, _, _, out, together.chain(swap), tail);
+            ⟨result, early.join(late.join(done)), eq⟩
+        }
+    }
+
+    theorem Equivalent::swap(
+        { x, y: Action }, xs: List<Action>,
+        apart: Separate(x.dst, x.op.width(), y.dst, y.op.width()),
+    ): Equivalent([x, y, ..xs], [y, x, ..xs]) {
+        ⟨exchange(xs, apart), exchange(xs, apart.swap)⟩
+    }
+}

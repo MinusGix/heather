@@ -16,6 +16,51 @@ ENQUEUE = b"""void uv__work_submit(uv_loop_t *owner, struct uv__work *job, enum 
 }"""
 
 
+ORDER = """import examples::c::tactic::reorder;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Store::Writes::Bad {
+    fn clear(p: Address) → Action { set(ptr(p, None)) }
+    fn zero(p: Address) → Action { set(word(p, 8, 0)) }
+    fn count(p: Address) → Action { bump(offset(p, 4), 4, true) }
+    theorem overlap(p: Address): Equivalent([clear(p), count(p)], [count(p), clear(p)]) {
+        by c_reorder
+    }
+    theorem may_alias(p, q: Address): Equivalent([clear(p), zero(q)], [zero(q), clear(p)]) {
+        by c_reorder
+    }
+    theorem depends(p: Address): Equivalent([zero(p), count(p)], [count(p), zero(p)]) {
+        by c_reorder
+    }
+    theorem kinds(p: Address): Equivalent([zero(p), clear(p)], [clear(p), zero(p)]) {
+        by c_reorder
+    }
+    theorem null_word(p: Address): Equivalent([clear(p)], [zero(p)]) {
+        by c_reorder
+    }
+    theorem twice(p: Address): Equivalent([count(p)], [count(p), count(p)]) {
+        by c_reorder
+    }
+    theorem missing(p: Address): Equivalent([clear(p), count(p)], [count(p)]) {
+        by c_reorder
+    }
+    theorem changed_sign(p: Address): Equivalent([count(p)], [bump(offset(p, 4), 4, false)]) {
+        by c_reorder
+    }
+}
+"""
+
+def order(tmp):
+    overlap = ["overlap", "may_alias", "depends", "kinds"]
+    changed = ["null_word", "twice", "missing", "changed_sign"]
+    errors = refuses(tmp / "bad_order.hthr", ORDER, overlap + changed, marker="c_reorder")
+    reasons = ["possibly overlapping field"] * len(overlap) + ["there is no instance"] * len(changed)
+    for actual, expected in zip(errors, reasons, strict=True):
+        require(expected in actual, actual)
+    return len(errors)
+
+
 def exercise(tmp):
     block = b" (p)->v.f=(x);\np->data = (0);\tp->count--;\n"
     cases = [client(block, name="Fields"), client(ENQUEUE, True, name="Renamed")]
@@ -63,4 +108,4 @@ def exercise(tmp):
     # Change only the grouping hint, leaving the bytes and scan proof intact.
     changed = cases[0].split("    theorem resolve")[0].replace('b"p", true', 'b"p", false') + "}\n"
     refuses(tmp / "bad_group.hthr", changed, "parsed", "do not match the token list", marker="c_read_block")
-    return len(failures) + 1
+    return len(failures) + 1 + order(tmp)

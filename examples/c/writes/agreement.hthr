@@ -1,0 +1,53 @@
+// Two executions can agree at every address without using
+// extensionality. Preserve unknown cells and indexed pointer parts.
+export import self::actions;
+export import examples::c::tactic::separate;
+import std::core::option;
+import std::num::nat;
+
+namespace C::Store::Pointers {
+    fn Equal(m, n: Heap) → Sort { (a: Address) → m(a) = n(a) }
+
+    namespace Equal({ m, n: Heap }, eq: Equal(m, n)) {
+        theorem flip: Equal(n, m) { λ a => eq(a).symm }
+
+        theorem chain({ r: Heap }, next: Equal(n, r)): Equal(m, r) { λ a => eq(a).trans(next(a)) }
+
+        theorem region(p: Address, k: ℕ): Preserves(m, n, p, k) { λ i _ => eq(offset(p, i)).symm }
+    }
+
+    namespace Preserves({ m, n: Heap }, { p: Address }, { k: ℕ }, h: Preserves(m, n, p, k)) {
+        theorem number: little(Field::plain(n), p, k) = little(Field::plain(m), p, k) {
+            match k generalizing (p, h) {
+                0 => Refl(),
+                k + 1 with (ih) => {
+                    have first := h(0, by omega);
+                    rw(zero_offset) in first;
+                    have cell: Field::plain(n)(p) = Field::plain(m)(p) := { rw(Field::plain, first); Refl() };
+                    have rest: Preserves(m, n, offset(p, 1), k) :=
+                        λ i hi => { rw(next_byte); h(Succ(i), by omega) };
+                    rw(little, cell, ih(offset(p, 1), rest));
+                    Refl()
+                },
+            }
+        }
+
+        theorem read: integer(Field::plain(n), p, k) = integer(Field::plain(m), p, k) { rw(integer, h.number); Refl() }
+    }
+}
+
+namespace C::Store::Writes::Op(op: Op) {
+    theorem local(
+        { a: Address }, { m, n: Pointers::Heap },
+        same: Pointers::Preserves(m, n, a, op.width()),
+    ): op.eval(n, a) = op.eval(m, a) {
+        match op generalizing (same) {
+            set(_) => Refl(),
+            adjust(k, up) => {
+                have yes: Pointers::Preserves(m, n, a, k) := same;
+                rw(eval, yes.read);
+                Refl()
+            },
+        }
+    }
+}
