@@ -54,6 +54,32 @@ path proofs and the rule required 75 entries in a dependency slice.
 Both kernels replayed them in under 20 ms here. This excludes parsing,
 type checking, slicing and process startup.
 
+## Prove a short circuit
+
+Consider `a || (b && !c)`. Suppose `left` proves that the first
+test returns false and `middle` proves the same for the second.
+This proves the entire guard returns false, without needing any
+fact about the third test.
+
+```heather
+by c_short([false, false], ⟨left, middle, Refl()⟩)
+```
+
+Each proof concerns the actual elementary test in the supplied
+interpreter. [The rule](short.hthr) consumes a proposed answer
+only when C reaches the test. The final equality checks both the
+computed answer and state. An extra or missing answer makes the
+last obligation impossible.
+
+The [three examples](../tactic/short_tests.hthr) include a case
+where each test changes the state. Use `c_short_steps` with the
+answer and resulting state for each operand, in evaluation order.
+A read from the old state will fail. The tests must return
+directly. For calls that expose an event, the interaction proof
+above can follow the individual replies. The three examples
+replayed together in both kernels (57 entries, 5 ms in the arena
+and 31 ms in the reference kernel on one run).
+
 ## Check a loop
 
 The [loop reader](loops.hthr) accepts nested blocks, `while`,

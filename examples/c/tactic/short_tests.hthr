@@ -1,0 +1,34 @@
+import self::short;
+import std::core::bool;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Control::Short::Test {
+    // a || (b && !c)
+    fn guard<Q>(a, b, c: Q) → Logic<Q> {
+        Logic::either(Logic::atom(a), Logic::both(Logic::atom(b), Logic::opposite(Logic::atom(c))))
+    }
+}
+
+namespace C::Source::Control::Short::Test({ Q, S, F: Sort }, { e: Events },
+    ask: Q → S → ITree<Result<Bool × S, F>>(e), a, b, c: Q) {
+    theorem first(s: S, left: ask(a, s) = Ret(Ok((true, s)))): guard(a, b, c).run(ask)(s) = Ret(Ok((true, s))) {
+        by c_short([true], ⟨left, Refl()⟩)
+    }
+
+    theorem second(
+        s: S,
+        left: ask(a, s) = Ret(Ok((false, s))), middle: ask(b, s) = Ret(Ok((false, s))),
+    ): guard(a, b, c).run(ask)(s) = Ret(Ok((false, s))) {
+        by c_short([false, false], ⟨left, middle, Refl()⟩)
+    }
+
+    theorem changed(
+        s, u, v, z: S, flag: Bool,
+        left: ask(a, s) = Ret(Ok((false, u))),
+        middle: ask(b, u) = Ret(Ok((true, v))),
+        right: ask(c, v) = Ret(Ok((flag, z))),
+    ): guard(a, b, c).run(ask)(s) = Ret(Ok((! flag, z))) {
+        by c_short_steps([(false, u), (true, v), (flag, z)], ⟨left, middle, right, Refl()⟩)
+    }
+}

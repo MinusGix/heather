@@ -1,0 +1,60 @@
+// Supply only answers of evaluated atoms. Each answer also gives
+// the state in which evaluation continues. The continuation receives
+// the unused answers so that a caller can require exact consumption.
+export import self::logic;
+import std::core::bool;
+import std::core::logic;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Control::Short<Q, S, F>({ e: Events }, ask: Q → S → ITree<Result<Bool × S, F>>(e)) {
+    fn need(x: Logic<Q>) → S → List<Bool × S> → ((Bool × S) → List<Bool × S> → Sort) → Sort {
+        match x {
+            atom(q) => λ s xs post => match xs {
+                [] => Empty,
+                [a, ..rest] => ask(q, s) = Ret(Ok(a)) ∧ post(a, rest),
+            },
+            opposite(_) with (arg) => λ s xs post =>
+                arg(s, xs, λ a rest => post((! a.fst, a.snd), rest)),
+            both(_, _) with (l, r) => λ s xs post =>
+                l(s, xs, λ a rest => if a.fst { r(a.snd, rest, post) } else { post(a, rest) }),
+            either(_, _) with (l, r) => λ s xs post =>
+                l(s, xs, λ a rest => if a.fst { post(a, rest) } else { r(a.snd, rest, post) }),
+        }
+    }
+
+    theorem run(x: Logic<Q>):
+        (s: S) → (xs: List<Bool × S>) → (post: (Bool × S) → List<Bool × S> → Sort) →
+        need(ask, x, s, xs, post) → ∃ a: Bool × S, ∃ rest: List<Bool × S>,
+        x.run(ask)(s) = Ret(Ok(a)) ∧ post(a, rest)
+    {
+        match x {
+            atom(q) => λ s xs post h => match xs {
+                [] => false_elim(h),
+                [a, ..rest] => ⟨a, rest, h⟩,
+            },
+            opposite(x) with (ih) => λ s xs post h => {
+                have ⟨a, rest, eq, done⟩ := ih(s, xs, λ a rest => post((! a.fst, a.snd), rest), h);
+                ⟨(! a.fst, a.snd), rest, { rw(Logic::run, eq); Refl() }, done⟩
+            },
+            both(x, y) with (l, r) => λ s xs post h => {
+                have ⟨a, rest, eq, more⟩ := l(s, xs,
+                    λ a rest => if a.fst { need(ask, y, a.snd, rest, post) } else { post(a, rest) }, h);
+                rw(Logic::run, eq);
+                match a {
+                    (true, t) => r(t, rest, post, more),
+                    (false, t) => ⟨(false, t), rest, Refl(), more⟩,
+                }
+            },
+            either(x, y) with (l, r) => λ s xs post h => {
+                have ⟨a, rest, eq, more⟩ := l(s, xs,
+                    λ a rest => if a.fst { post(a, rest) } else { need(ask, y, a.snd, rest, post) }, h);
+                rw(Logic::run, eq);
+                match a {
+                    (true, t) => ⟨(true, t), rest, Refl(), more⟩,
+                    (false, t) => r(t, rest, post, more),
+                }
+            },
+        }
+    }
+}

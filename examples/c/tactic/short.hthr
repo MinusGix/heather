@@ -1,0 +1,45 @@
+// Match the list of proposed answers against the short-circuit
+// semantics. Every consumed answer needs a proof at the current
+// state. Require all answers to be consumed and the result to match.
+export import examples::c::control::short;
+import std::core::logic;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Control::Short {
+    fn finish<S>(target, actual: Bool × S, rest: List<Bool × S>) → Sort {
+        match rest {
+            [] => actual = target,
+            _ => Empty,
+        }
+    }
+
+    theorem exact<S>(
+        { target, actual: Bool × S }, { rest: List<Bool × S> },
+        done: finish(target, actual, rest),
+    ): actual = target {
+        match rest {
+            [] => done,
+            [_, .._] => false_elim(done),
+        }
+    }
+}
+
+theorem c_short_steps<Q, S, F>(
+    { e: Events }, { ask: Q → S → ITree<Result<Bool × S, F>>(e) }, { x: C::Source::Control::Logic<Q> }, { s: S },
+    { target: Bool × S }, answers: List<Bool × S>,
+    proof: C::Source::Control::Short::need(ask, x, s, answers, C::Source::Control::Short::finish(target)),
+): x.run(ask)(s) = Ret(Ok(target)) {
+    have ⟨a, rest, eq, done⟩ := C::Source::Control::Short::run(ask, x, s, answers,
+        C::Source::Control::Short::finish(target), proof);
+    rw(-C::Source::Control::Short::exact(done));
+    eq
+}
+
+theorem c_short<Q, S, F>(
+    { e: Events }, { ask: Q → S → ITree<Result<Bool × S, F>>(e) }, { x: C::Source::Control::Logic<Q> }, { s: S },
+    { b: Bool }, answers: List<Bool>,
+    proof: C::Source::Control::Short::need(ask, x, s, answers.map(λ v => (v, s)), C::Source::Control::Short::finish((b, s))),
+): x.run(ask)(s) = Ret(Ok((b, s))) {
+    c_short_steps(answers.map(λ v => (v, s)), proof)
+}

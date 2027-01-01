@@ -965,12 +965,67 @@ namespace C::Source::Worker::Monitor {
 }"""
 
 
+SHORT = """import examples::c::tactic::short;
+import std::core::bool;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Control::Short::Refuse {
+    fn guard → Logic<Bool> { Logic::either(Logic::atom(true), Logic::opposite(Logic::atom(false))) }
+}
+
+namespace C::Source::Control::Short::Refuse({ e: Events }, { F: Sort },
+    ask: Bool → ℕ → ITree<Result<Bool × ℕ, F>>(e)) {
+    theorem fewer(left: ask(true, 0) = Ret(Ok((false, 0)))):
+        guard.run(ask)(0) = Ret(Ok((false, 0))) {
+        by c_short([false], ⟨left, Refl()⟩)
+    }
+
+    theorem extra(left: ask(true, 0) = Ret(Ok((true, 0)))):
+        guard.run(ask)(0) = Ret(Ok((true, 0))) {
+        by c_short([true, false], ⟨left, Refl()⟩)
+    }
+
+    theorem answer(left: ask(true, 0) = Ret(Ok((false, 0)))):
+        guard.run(ask)(0) = Ret(Ok((true, 0))) {
+        by c_short([true], ⟨left, Refl()⟩)
+    }
+
+    theorem inverted(left: ask(true, 0) = Ret(Ok((false, 0))), right: ask(false, 0) = Ret(Ok((true, 0)))):
+        guard.run(ask)(0) = Ret(Ok((true, 0))) {
+        by c_short([false, true], ⟨left, right, Refl()⟩)
+    }
+
+    theorem stale(left: ask(true, 0) = Ret(Ok((false, 1))), right: ask(false, 0) = Ret(Ok((true, 2)))):
+        guard.run(ask)(0) = Ret(Ok((false, 2))) {
+        by c_short_steps([(false, 1), (true, 2)], ⟨left, right, Refl()⟩)
+    }
+
+    theorem changed(left: ask(true, 0) = Ret(Ok((true, 1)))):
+        guard.run(ask)(0) = Ret(Ok((true, 0))) {
+        by c_short_steps([(true, 1)], ⟨left, Refl()⟩)
+    }
+
+    theorem wrong_atom(left: ask(false, 0) = Ret(Ok((true, 0)))):
+        guard.run(ask)(0) = Ret(Ok((true, 0))) {
+        by c_short([true], ⟨left, Refl()⟩)
+    }
+
+    theorem fault(err: F, left: ask(true, 0) = Ret(Err(err))):
+        guard.run(ask)(0) = Ret(Ok((true, 0))) {
+        by c_short([true], ⟨left, Refl()⟩)
+    }
+}
+"""
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("import examples::c::queue::insert;\n"
                       "import examples::c::post::loads;\n"
                       "import examples::c::threadpool::broken;\n"
                       "import examples::c::threadpool::guards;\n"
+                      "import examples::c::tactic::short_tests;\n"
                       "import examples::c::control::sequels;\n"
                       "import examples::c::control::universal;\n"
                       + "".join(f"import examples::c::writes::{name};\n"
@@ -1078,6 +1133,13 @@ def exercise(tmp):
     errors = refuses(tmp / "bad_cycles.hthr", CYCLES, cycles, marker="there is no instance")
     if not all("there is no instance" in message for message in errors):
         raise ValueError(errors)
+    short = re.findall(r"theorem (\w+)\(", SHORT)
+    errors = refuses(tmp / "bad_short.hthr", SHORT, short, marker="c_short")
+    hints = ("expected equality", "expected equality", "type mismatch", "proves an equality only",
+             "type mismatch", "proves an equality only", "type mismatch", "type mismatch")
+    for msg, hint in zip(errors, hints, strict=True):
+        if hint not in msg:
+            raise ValueError(msg)
     schedule = re.findall(r"theorem (\w+):", LINK_FRAMES)
     errors = refuses(tmp / "bad_frames.hthr", LINK_FRAMES, schedule, marker="required link stores")
     for msg, hint in zip(errors, ("required link stores", "required link stores", "outside the proven"), strict=True):
@@ -1091,7 +1153,7 @@ def exercise(tmp):
     for msg, hint in zip(errors, hints, strict=True):
         if hint not in msg:
             raise ValueError(msg)
-    count = sum(map(len, (entries, schedule, interact, iterate, then, safe, protocol, cycles, keep, outputs,
+    count = sum(map(len, (entries, schedule, interact, iterate, then, safe, protocol, cycles, short, keep, outputs,
                           activation, depth, projection, across,
                           assignments, traces, spans,
                           restored, updates, names, more, answers, fields)))
