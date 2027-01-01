@@ -319,6 +319,7 @@ fn paste_dynamic_files_with_defer_and_drain() {
         .unwrap();
     assert_eq!(fail_out.status.code(), Some(1));
     assert!(fail_out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&fail_out.stderr).contains("no such file"));
 
     // Every file must return to the owning vector even when a read fails.
     let failed_read = Command::new(at.0.join("paste"))
@@ -720,6 +721,7 @@ fn generic_roomvec_read_file_with_hoisted_defer_and_pcm_ops() {
         .arg("missing.txt").current_dir(&at.0).output().unwrap();
     assert_eq!(first.status.code(), Some(1));
     assert!(first.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&first.stderr).contains("no such file"));
 
     // An error on the third open drains the first two without printing.
     let fail_out = Command::new(at.0.join("cat_rev_roomvec"))

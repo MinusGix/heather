@@ -2,8 +2,7 @@
 // A file that ends early leaves an empty column. A line, including its
 // newline, must fit in the scratch page.
 import std::std;
-import std::memory::vec::room;
-import std::world::split_disk;
+import std::world::read_files;
 import std::world::output;
 
 // Delay tabs until we know that at least one column has a line.
@@ -79,29 +78,15 @@ fn run_paste(files: &mut RoomVec<ReadFile>, page: &mut Text, out: &mut Output, l
     Err(Error::mk(75))
 }
 
-fn main(args: List<Text>, disk: &mut SplitDisk, out: &mut Output) → u8 {
+fn main(args: List<Text>, disk: &mut SplitDisk, out: &mut Output) → Result<Unit, Error> {
     let mut files := RoomVec::new<ReadFile>();
     // Drain the remaining handles on any error, including a later open.
-    defer {
-        while 0 < files.len decreasing files.len.to_nat() {
-            have h: 0 < files.len := by omega;
-            have shrunk := pop_back_len(files, h);
-            let f := files.pop_back(h);
-            disk.close_read(f);
-        }
-        files.drop_empty(by omega);
-    };
+    defer disk.close_reads(files);
     for path in args {
-        match disk.open_read(path) {
-            Ok(f) => files.push(f),
-            Err(_) =>
-            return 1,
-        }
+        let f := disk.open_read(path)?;
+        files.push(f);
     }
     // A regular file has fewer bytes than this many rows. Report overflow
     // for a stream that keeps supplying data until the counter runs out.
-    match run_paste(&mut files, &mut disk.page, &mut out, 18446744073709551615) {
-        Ok(_) => 0,
-        Err(_) => 1,
-    }
+    run_paste(&mut files, &mut disk.page, &mut out, 18446744073709551615)
 }
