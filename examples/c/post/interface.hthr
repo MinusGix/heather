@@ -1,0 +1,88 @@
+// One executable program from the parsed public entry through its
+// final return. Keep initialization separate from the ordinary pool
+// services. The latter form their own reusable interface.
+export import self::handlers;
+export import std::codata::itree::translate;
+import std::core::option;
+import std::core::result;
+
+namespace C::Source::Submission {
+    struct InitCall {
+        guard: Store::Address,
+        init: Store::Address,
+        space: Store::Space,
+        heap: Store::Pointers::Heap,
+    }
+
+    fn first → Events { Events::mk(InitCall, λ _ => Posting::State) }
+
+    fn calls → Events { first.sum(Posting::calls) }
+
+    inductive Issue {
+        setup,
+        publish,
+        post,
+        failed(why: Posting::Issue),
+    }
+
+    fn Answer → Sort { Result<Submit::Return, Issue> }
+
+    fn Code → Sort { ITree<Answer>(calls) }
+
+    fn Path → Sort { Trace<Answer>(calls) }
+
+    fn done(x: Result<Posting::Frame, Posting::Issue>) → Answer {
+        match x {
+            Err(why) => Err(Issue::failed(why)),
+            Ok(f) => Ok(Submit::returned(f.state.heap)),
+        }
+    }
+
+    fn include(t: Posting::Tree<Posting::Frame>) → Code {
+        ITree::map(calls, ITree::translate(Posting::calls, calls, EventMap::right(first, Posting::calls), t), done)
+    }
+
+    fn after(y: Posting::Input, g: Posting::Globals, o: Submit::Once, a: Posting::State) → Code {
+        match o.resume(a.world.space, a.heap) {
+            None => Ret(Err(Issue::publish)),
+            Some(job) => match y.start(g, o.program.k, a.world, job) {
+                None => Ret(Err(Issue::post)),
+                Some(body) => include(body),
+            },
+        }
+    }
+
+    fn request(o: Submit::Once, s: Store::Space) → InitCall {
+        InitCall::mk(o.call().fst, o.call().snd, s, o.heap)
+    }
+
+    fn run(
+        x: Submit::Input,
+        y: Posting::Input,
+        g: Posting::Globals,
+        syms: Submit::Symbols,
+        s: Store::Space,
+        m: Store::Pointers::Heap,
+        args: Submit::Args,
+    ) → Code {
+        match x.enter(syms, s, m, args) {
+            None => Ret(Err(Issue::setup)),
+            Some(stage) => match stage {
+                exit(value) => Ret(Ok(value)),
+                once(o) => Vis(Inl(request(o, s)), after(y, g, o)),
+            },
+        }
+    }
+
+    theorem invalid(
+        { x: Submit::Input }, { win: Bool },
+        ok: Submit::Verified(x, win),
+        y: Posting::Input, g: Posting::Globals, syms: Submit::Symbols, s: Store::Space, m: Store::Pointers::Heap,
+        l, r, cb: Store::Pointer,
+    ): run(x, y, g, syms, s, m, Submit::Args::mk(l, r, None, cb))
+        = Ret(Ok(Submit::Return::mk(Submit::constants(win).invalid, m)))
+    {
+        rw(run, ok.invalid(syms, s, m, l, r, cb));
+        Refl()
+    }
+}

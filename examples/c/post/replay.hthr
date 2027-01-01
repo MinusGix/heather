@@ -1,0 +1,60 @@
+// Replay the existing post proof under the larger event interface.
+// No command is reordered or discharged by the embedding.
+export import self::interface;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+
+namespace C::Source::Submission {
+    fn embed(tr: Posting::Path) → Path {
+        Trace::map(calls, Trace::translate(Posting::calls, calls, EventMap::right(first, Posting::calls),
+            EventMap::right_section(first, Posting::calls), tr), done)
+    }
+
+    theorem embedded(
+        { t: Posting::Tree<Posting::Frame> }, { tr: Posting::Path },
+        path: IsTrace(Posting::calls, t, tr),
+    ): IsTrace(calls, include(t), embed(tr)) {
+        have moved := IsTrace::translate(Posting::calls, calls, EventMap::right(first, Posting::calls),
+            EventMap::right_section(first, Posting::calls), t, tr, path);
+        IsTrace::map(calls, _, _, done, moved)
+    }
+
+    theorem result(
+        { tr: Posting::Path }, { q: Store::Address }, { out: Posting::State },
+        path: Trace::ReturnsWith(Posting::calls, tr, Ok(Posting::Frame::mk(q, out))),
+    ): Trace::ReturnsWith(calls, embed(tr), Ok(Submit::returned(out.heap))) {
+        have moved := Trace::translated_return(Posting::calls, calls, EventMap::right(first, Posting::calls),
+            EventMap::right_section(first, Posting::calls), tr, Ok(Posting::Frame::mk(q, out)), path);
+        Trace::mapped_return(calls, _, done, Ok(Posting::Frame::mk(q, out)), moved)
+    }
+
+    namespace Replay(
+        { x: Submit::Input }, { win: Bool }, { syms: Submit::Symbols }, { t: Submit::Task },
+        h: Submit::History(x, win, syms, t), w: Posting::Before(h.current),
+    ) {
+        fn answer → Posting::State { Links::Queue::State::mk(w.world, h.initialized) }
+
+        fn start(tr: Posting::Path) → Path {
+            TAns(Inl(request(h.once(), h.start)), answer(h, w), embed(tr))
+        }
+
+        theorem lift(
+            { y: Posting::Input }, { g: Posting::Globals }, { body: Posting::Tree<Posting::Frame> },
+            entry: y.start(g, Submit::constants(win), w.world, h.post()) = Some(body),
+            { tr: Posting::Path },
+            proof: IsTrace(Posting::calls, body, tr),
+        ): IsTrace(calls, run(x, y, g, syms, h.start, h.before, t.args()), start(h, w, tr)) {
+            rw(run, h.start_call);
+            have resume: h.once().resume(answer(h, w).world.space, answer(h, w).heap) = Some(h.post()) := {
+                have eq: answer(h, w).world.space = h.current := w.same;
+                rw(eq);
+                h.submit
+            };
+            have post: y.start(g, h.once().program.k, answer(h, w).world, h.post()) = Some(body) := entry;
+            have go: after(y, g, h.once(), answer(h, w)) = include(body) := { rw(after, resume, post); Refl() };
+            have sub: IsTrace(calls, after(y, g, h.once(), answer(h, w)), embed(tr)) := { rw(go); embedded(proof) };
+            Answered(answer(h, w), embed(tr), Refl(), sub)
+        }
+    }
+}

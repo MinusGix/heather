@@ -1,0 +1,83 @@
+// The length counts service replies, not steps or instruction
+// positions. Returning takes exactly three replies without a wake-up
+// and four with one. The last answer supplies the returned heap.
+export import self::replay;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Posting::Added(
+    { api: Helpers }, { g: Globals }, { q: Store::Address }, { s: State },
+    { xs: Links::Queue::Nodes }, { n: u32 }, a: Added(api, g, q, s, xs, n),
+) {
+    theorem returns(before, sent, out: State):
+        Trace::ReturnsWith(calls, a.path(before, sent, out), Ok(Frame::mk(q, out)))
+    {
+        rw(path, Globals::suffix);
+        match waiting(n) {
+            false => Refl(),
+            true => Refl(),
+        }
+    }
+
+    theorem len(before, sent, out: State):
+        Trace::len(Submission::calls, Submission::embed(a.path(before, sent, out))) =
+        if waiting(n) { 3 } else { 2 }
+    {
+        rw(path, Globals::suffix);
+        match waiting(n) {
+            false => Refl(),
+            true => Refl(),
+        }
+    }
+}
+
+namespace C::Source::Submission {
+    struct Run(x: Submit::Input, y: Posting::Input, g: Posting::Globals, syms: Submit::Symbols,
+        s: Store::Space, m: Store::Pointers::Heap, args: Submit::Args, tr: Path, value: Submit::Return, count: ℕ) {
+        valid: IsTrace(calls, run(x, y, g, syms, s, m, args), tr),
+        returns: Trace::ReturnsWith(calls, tr, Ok(value)),
+        size: Trace::len(calls, tr) = count,
+    }
+
+    theorem rejected(
+        { x: Submit::Input }, { win: Bool },
+        ok: Submit::Verified(x, win),
+        y: Posting::Input, g: Posting::Globals, syms: Submit::Symbols, s: Store::Space, m: Store::Pointers::Heap,
+        l, r, cb: Store::Pointer,
+    ): Run(x, y, g, syms, s, m, Submit::Args::mk(l, r, None, cb),
+        TRet(Ok(Submit::Return::mk(Submit::constants(win).invalid, m))),
+        Submit::Return::mk(Submit::constants(win).invalid, m), 0)
+    {
+        Run::mk({ rw(invalid(ok, y, g, syms, s, m, l, r, cb)); by c_interact }, Refl(), Refl())
+    }
+
+    namespace Replay(
+        { x: Submit::Input }, { win: Bool }, { syms: Submit::Symbols }, { t: Submit::Task },
+        h: Submit::History(x, win, syms, t), w: Posting::Before(h.current),
+        { y: Posting::Input }, { api: Posting::Helpers }, { g: Posting::Globals }, { s: Posting::State },
+        { xs: Links::Queue::Nodes }, { n: u32 },
+        p: Posting::Published(y, api, g, win, t, syms, h.post(), w.world, s, xs, n),
+        sent, out: Posting::State,
+    ) {
+        fn log → Path {
+            start(h, w, p.added.path(Links::Queue::State::mk(w.world, h.post().heap), sent, out))
+        }
+
+        theorem complete: Run(x, y, g, syms, h.start, h.before, t.args(),
+            log(h, w, p, sent, out), Submit::returned(out.heap), if Posting::waiting(n) { 4 } else { 3 })
+        {
+            let before := Links::Queue::State::mk(w.world, h.post().heap);
+            have count: Trace::len(calls, log(h, w, p, sent, out)) =
+                Succ(Trace::len(calls, embed(p.added.path(before, sent, out)))) := Refl();
+            Run::mk(lift(h, w, p.entry, p.trace(sent, out)), result(p.added.returns(before, sent, out)), {
+                rw(count, p.added.len(before, sent, out));
+                match Posting::waiting(n) {
+                    true => Refl(),
+                    false => Refl(),
+                }
+            })
+        }
+    }
+}
