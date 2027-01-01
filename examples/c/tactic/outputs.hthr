@@ -1,7 +1,8 @@
 // Permissions can overlap, come from a list of regions, or cover
 // several subfields of one register. A separate argument is needed
 // to use disjointness when reasoning about the resulting values.
-import self::rights;
+import self::access;
+import x86::Thread::Tree;
 import std::data::list::list;
 import x86::Thread::Pieces;
 import x86::Thread::Ranges;
@@ -36,5 +37,22 @@ namespace C::Object::Effect::Outputs {
             [Range::mk(a, 40), Range::mk(b, 8), Range::mk(c, 8)]),
     ): MayWrite(o, [Put::mk(b, 8, a), Put::mk(c, 8, b), Put::mk(a + bv(32, 64), 4, 7)]) {
         by c_may_write(g)
+    }
+
+    theorem pair(
+        { o: Rights }, a: Linear,
+        p: o.Writes(Range::mk(a, 128)),
+    ): Need::Met(o, Need::writes(a + bv(88, 64), 16)) {
+        by c_write(p)
+    }
+
+    theorem load({ o: Rights }, a: Linear, p: o.Reads(Range::mk(a, 128))):
+        Need::Met(o, Need::reads(a + bv(88, 64) + bv(32, 64), 8))
+    {
+        by c_read(p)
+    }
+
+    theorem member(a: Linear): Range::mk(a + bv(88, 64) + bv(24, 64), 16).Inside(Range::mk(a, 128)) {
+        by c_inside
     }
 }

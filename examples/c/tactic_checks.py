@@ -521,7 +521,8 @@ namespace C::Store::Writes::Example::Refuse(s: Space, map: Object::Transfer::Lay
 """
 
 
-OUTPUTS = """import examples::c::tactic::rights;
+OUTPUTS = """import examples::c::tactic::access;
+import x86::Thread::Tree;
 import std::data::list::list;
 import x86::Thread::Pieces;
 import x86::Thread::Ranges;
@@ -547,6 +548,18 @@ namespace C::Object::Effect::Refuse {
         MayWrite(o, [Put::mk(a, 8, a), Put::mk(c, 8, b)])
     { by c_outputs(p, q) }
 
+    theorem fused({ o: Rights }, a: Linear, p: o.Writes(Range::mk(a, 103))):
+        Need::Met(o, Need::writes(a + bv(88, 64), 16))
+    { by c_write(p) }
+
+    theorem load({ o: Rights }, a: Linear, p: o.Reads(Range::mk(a, 127))):
+        Need::Met(o, Need::reads(a + bv(88, 64) + bv(32, 64), 8))
+    { by c_read(p) }
+
+    theorem neighbor(a: Linear): Range::mk(a + bv(112, 64), 17).Inside(Range::mk(a, 128)) {
+        by c_inside
+    }
+
     theorem mixed({ o: Rights }, a, b, c: Linear, g: Tactic::Access::Writable(o,
         [Range::mk(a, 35), Range::mk(b, 8), Range::mk(c, 8)])):
         MayWrite(o, [Put::mk(b, 8, a), Put::mk(c, 8, b), Put::mk(a + bv(32, 64), 4, 7)])
@@ -561,7 +574,7 @@ def exercise(tmp):
                               for name in ("client", "tests", "sequence", "touch", "projection"))
                       + "".join(f"import examples::c::tactic::{name};\n"
                               for name in ("compound", "callbacks", "tests", "batches", "objects", "fields",
-                                           "bytes", "containers", "widen", "returns", "frames", "outputs")))
+                                           "bytes", "containers", "widen", "returns", "frames", "outputs", "pointers")))
     check(source, wire=source.with_suffix(".k1"), seconds=600, arena_fuel=3_000_000_000)
     names = re.findall(r"theorem (\w+)\(", NEGATIVE)
     refuses(tmp / "tactic_failures.hthr", NEGATIVE, names, "cannot separate byte ranges",
@@ -616,8 +629,10 @@ def exercise(tmp):
             "call violates stack alignment", "return slot may overlap the caller",
             "home area may overlap the caller", marker="c_activation")
     outputs = re.findall(r"theorem (\w+)\(", OUTPUTS)
-    errors = refuses(tmp / "bad_outputs.hthr", OUTPUTS, outputs, marker="a machine store exceeds")
-    if not all(message.endswith("a machine store exceeds its writable region") for message in errors):
+    errors = refuses(tmp / "bad_outputs.hthr", OUTPUTS, outputs, "machine store exceeds region",
+                     "machine load exceeds region", "machine access exceeds region", marker="a machine store exceeds")
+    if not all(message.endswith(("a machine store exceeds its writable region", "machine store exceeds region",
+                                 "machine load exceeds region", "machine access exceeds region")) for message in errors):
         raise ValueError(errors)
     count = sum(map(len, (outputs, activation, projection, across, assignments, traces, spans,
                           restored, updates, names, more, answers, fields)))

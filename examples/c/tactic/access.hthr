@@ -1,0 +1,37 @@
+// A single load, fused store or subregion of a machine allocation.
+// Keep the byte width in the goal, including for a vector operation.
+export import self::rights;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+
+theorem c_inside(
+    { a, b: Linear }, { m, n: ℕ }, inst d: C::Tactic::Access::Distance(a, b),
+    enough: OrSay(Nat::le_bool(d.start + n, m) = true, "machine access exceeds region") := by compute,
+): Range::mk(b, n).Inside(Range::mk(a, m)) {
+    have part := Range::part(a, m, d.start, n, le_of_leb(enough));
+    rw(d.here) in part;
+    part
+}
+
+theorem c_write(
+    { own: Rights }, { a, b: Linear }, { m, n: ℕ },
+    room: own.Writes(Range::mk(a, m)),
+    inst d: C::Tactic::Access::Distance(a, b),
+    enough: OrSay(Nat::le_bool(d.start + n, m) = true, "machine store exceeds region") := by compute,
+): Need::Met(own, Need::writes(b, n)) {
+    have inside: Range::mk(b, n).Inside(Range::mk(a, m)) := c_inside(d := d, enough := enough);
+    Rights::writing(b, n, λ i hit => room(i, inside(i, hit)))
+}
+
+theorem c_read(
+    { own: Rights }, { a, b: Linear }, { m, n: ℕ },
+    room: own.Reads(Range::mk(a, m)),
+    inst d: C::Tactic::Access::Distance(a, b),
+    enough: OrSay(Nat::le_bool(d.start + n, m) = true, "machine load exceeds region") := by compute,
+): Need::Met(own, Need::reads(b, n)) {
+    have inside: Range::mk(b, n).Inside(Range::mk(a, m)) := c_inside(d := d, enough := enough);
+    Rights::reading(b, n, λ i hit => room(i, inside(i, hit)))
+}
