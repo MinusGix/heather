@@ -376,6 +376,37 @@ edited workers in the Linux Clang and Windows GCC pilots. This
 measures the per-function work and leaves the cost of proving the
 general rule visible above.
 
+## Effective addresses
+
+A smaller cost can be isolated in the Windows Clang worker linked
+into the GCC host. The two shutdown paths left four local goals
+unfinished at 200 million fuel each, and again at 800 million.
+In a reduced example with the original path, replacing just the
+large service PCs still left both goals unfinished. Replacing
+the two displacements in the proposed instructions and argument
+specifications (363797 and 363745) with small ones (99 and 49)
+made the goals inexpensive. Those diagnostic edits cannot serve
+as evidence about the linked program.
+
+The [argument rule](../examples/c/tactic/address_arg.hthr) leaves
+the instructions unchanged. Prove equality to the expression using
+`Act::moved` first, then use `Follows::moved_sum`. This avoids
+normalizing the displacement test at each use. The reduced case
+replayed in 2.06 s in the reference kernel with 3,801 entries and
+no unfinished or dependent goals. Both actual linked paths also
+replayed. This improvement is local to checking call arguments.
+The general execution proof above remains expensive.
+
+## Reusing a suffix
+
+The [worker schedule](../examples/c/threadpool/schedule.hthr) ends
+each successful selection with the same dispatch and loop test.
+Replaying the long proof separately for each case cost about 64 s
+in the reference kernel. Factoring it at `dispatch` and applying
+the same continuation lowered that to 3.55 s in a 324-entry slice
+(58 ms arena). Both variants use the same evaluator and support
+arbitrary finite schedules.
+
 ## Done when
 
 Compare the conversion costs on the first unfinished goals. Determine how

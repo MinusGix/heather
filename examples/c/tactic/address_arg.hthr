@@ -1,0 +1,33 @@
+// Act::moved avoids adding a zero displacement in the machine.
+// Use the general addition law when checking an address argument,
+// even for a very large displacement or a symbolic one.
+export import self::unary;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Act;
+import x86::Thread::Operands;
+import x86::Thread::Pieces;
+
+namespace C::Object::Work::Argument(a: Argument) {
+    fn effective(pc, held: Linear) → Linear {
+        match a {
+            retained => held,
+            address(ref) => Act::moved(pc + bv(ref.start, 64) + bv(ref.size, 64), ref.disp),
+        }
+    }
+
+    theorem computed(pc, held: Linear): a.effective(pc, held) = a.value(pc, held) {
+        match a {
+            retained => Refl(),
+            address(ref) => Follows::moved_sum(_, ref.disp).symm,
+        }
+    }
+}
+
+theorem c_argument(
+    { a: C::Object::Work::Argument }, { pc, held, actual: Linear },
+    proof: OrSay((actual = a.effective(pc, held)), "unexpected address calculation") := by compute,
+): actual = a.value(pc, held) {
+    have eq: actual = a.effective(pc, held) := proof;
+    eq.trans(a.computed(pc, held))
+}

@@ -106,6 +106,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Check a frame for repeated calls | `by c_activation(v)` | [Linux and Windows](frames.hthr) prove stack alignment modulo 16, room for the home area and separation of both the next return slot and home area from all saved words. The stores still need permissions. |
 | Check a whole frame and recover all its saved words | `by c_stack_layout(v)` then `layout.restore(h, sp)` | [One induction](unwind.hthr) supplies the loads in reverse push order, the final stack pointer and the original return address. [Eight-register example](frames.hthr). Requires a frame at most as large as the address space and a proof that its protected words are intact. |
 | Identify a direct call or tail jump inside a function | `by c_external(inside)` | [Check](transfers.hthr) the unlinked instruction, its symbol and relocation, the decoded linked instruction and destination for any load bias. |
+| Prove a PC-relative argument with a large displacement | `by c_unary(up, room, arg := by c_argument)` | [Address calculation](address_arg.hthr) uses the x86 addition theorem. The same `arg` works in `c_tail_call`. |
 | Preserve a second value across a call | `by c_keep_call(by c_unary(up, room))` | [Prepare a tail call](sibling.hthr) using a different nonvolatile register from the first argument. The returning callee must satisfy its ABI contract. |
 | Stop at a direct call | `by c_offer(by c_keep_call(by c_unary(up, room)))` | Check the argument setup up to the exact call site. The [transfer proof](handover.hthr) then uses the relocation to execute the call. |
 | Compose two calls and return to the original caller | `paired.run(setup, first, last)` then `result.back` | [Two services](paired.hthr) can change memory and have different preconditions. A [static argument](static_arg.hthr) loaded earlier needs a live register premise. The proof checks any fresh address calculation against its own relocation. |
@@ -256,6 +257,14 @@ the eight-byte push and its contents, direction flag, argument, saved
 pointer and remaining preserved state. Changing `rdi` alone gives
 `wrong pointer argument`. Changing `rbx` alone loses the pointer
 that the caller still needs.
+
+With `lea` the machine model has a fast path for zero displacement.
+Reducing the branch for a large constant in an open proof can be
+expensive. `c_argument` checks the instruction's actual expression
+and uses `Follows::moved_sum` to reach the specified argument.
+The theorem covers zero, nonzero and symbolic displacements.
+The [Windows example](../../../issues/small-kernel-c-loops.md#effective-addresses)
+keeps the two linked displacements intact.
 
 `c_target` reads a pointer in the callee's memory. A slot at offset
 16 fits in a 24-byte record. Giving write permission to just the first
