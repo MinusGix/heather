@@ -47,6 +47,8 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Infer how far a block writes | `by c_span`, `by c_writes(g)` | [Exact prefix](../writes/tests.hthr) for one base or a sufficient writable region. |
 | Check destinations across several objects | `by c_both(g, h)`, `by c_grants(rooms)` | [Access checks](grants.hthr) allow aliasing. Disjointness is a separate obligation. |
 | Check a list of machine stores | `by c_output(g)`, `by c_outputs(g, h)`, `by c_may_write(rooms)` | [Store permissions](rights.hthr) try every suitable grant. One grant must cover the entire store. Two short grants cannot license a wide store by accident. |
+| Cover a request with several grants | `by c_cover_bytes(p)` | [Find the missing offset](#find-the-missing-byte) or prove inclusion of byte sets. |
+| Check a symbolic partition | `by c_partition` | [Split and join](#split-a-buffer-of-unknown-length) even if the sizes are unknown. |
 | Authorize a store across adjacent fields | `by c_store_bytes` | [Grant two fields](#grant-two-fields-to-one-instruction). Each byte needs coverage. |
 | Reuse the ranges for a call and its frame | `by c_footprint` | [Containment](../transfer/footprint.hthr) justifies [access and preservation](../writes/confined.hthr) for the same issued writes. |
 | Check a machine subrange, load or store | `by c_inside`, `by c_read(g)`, `by c_write(g)` | [Field examples](outputs.hthr) include two nested offsets and a 16-byte store. These prove access, independently of the value read or written. |
@@ -365,6 +367,63 @@ The search tries a single range, two four-byte halves of an eight-byte
 store, or two eight-byte halves of a sixteen-byte store. Other partitions
 can use the general lemma. For the stronger claim that each whole store
 lies in one grant, use `c_footprint`.
+
+### Find the missing byte
+
+Use [`c_cover_bytes(p)`](cover_bytes.hthr) to check the union of
+several ranges relative to a common address. They need no particular
+order or alignment and they can overlap. In this [example](cover_bytes_tests.hthr)
+two four-byte grants and an eight-byte grant cover the same store.
+
+```heather
+theorem split(p: Linear):
+    Object::Effect::CoveredBytes(
+        [Range::mk(p + bv(12, 64), 4), Range::mk(p + bv(8, 64), 4), Range::mk(p, 8)],
+        [Range::mk(p, 16)])
+{
+    by c_cover_bytes(p)
+}
+```
+
+[The algorithm](../interval/gap.hthr) subtracts a grant and checks the
+two intervals that remain. It visits the left one first. When coverage
+fails, [`hole`](../interval/hole.hthr) proves the reported offset is
+missing and that every earlier offset of the request was covered.
+For multiple requests the first failure in the list wins. For example,
+grants for bytes 0–7 and 7–14 have total length 16. A 16-byte write
+still fails at byte 15. The [negative tests](../tactic_checks.py)
+check the byte number as well as the failure.
+
+An inclusion of natural offsets [implies](../interval/linear.hthr)
+an inclusion of machine bytes for any 64-bit base, even when addition
+wraps. Offsets separated by a whole address space can refer to the same
+byte. A counterexample in the offset domain needs bounds for a converse.
+
+### Split a buffer of unknown length
+
+[`c_partition`](partition.hthr) checks a list in address order without
+computing the lengths. The [result](../transfer/partition.hthr) works
+both ways. `joined` covers the whole range with the grants. `split`
+authorizes each part using the whole. Both permit empty parts.
+
+```heather
+theorem two(p: Linear, n, m: ℕ):
+    Object::Effect::Partition(p, n + m, [Range::mk(p, n), Range::mk(p + bv(n, 64), m)])
+{
+    by c_partition
+}
+```
+
+The [same tests](cover_bytes_tests.hthr) show how to swap the two
+grants and instantiate a symbolic result at a large size. In one K1
+reference run, direct reduction of the interval comparison for
+1,000,000 bytes and a final byte used 197,012,814 steps. The structural
+proof of `two` used 1,025. With the total stated as 1,000,001, even
+comparing `1000000 + 1` inside a concrete goal was expensive. Proving
+`n + 1 = Succ(n)` once and applying it to the numeral kept every
+declaration below the standard four-million-step budget. The final
+application used 966 steps. These are declaration costs, excluding
+imports and the proof of the reusable rules.
 
 ### Check two stores fused into one
 

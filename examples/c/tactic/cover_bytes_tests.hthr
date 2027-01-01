@@ -1,0 +1,67 @@
+// Unequal sizes and order, overlap, large intervals and nested offsets.
+import self::cover_bytes;
+import self::partition;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Intervals::Tests {
+    theorem split(p: Linear):
+        Object::Effect::CoveredBytes(
+            [Range::mk(p + bv(12, 64), 4), Range::mk(p + bv(8, 64), 4), Range::mk(p, 8)],
+            [Range::mk(p, 16)],
+        )
+    {
+        by c_cover_bytes(p)
+    }
+
+    theorem unaligned(p: Linear):
+        Object::Effect::CoveredBytes(
+            [Range::mk(p + bv(3, 64), 5), Range::mk(p + bv(2, 64) + bv(5, 64), 7), Range::mk(p, 4)],
+            [Range::mk(p + bv(2, 64), 11)],
+        )
+    {
+        by c_cover_bytes(p)
+    }
+
+    theorem adjacent(p: Linear, n, m, k: ℕ):
+        Object::Effect::Partition(p, n + (m + k),
+            [Range::mk(p, n), Range::mk(p + bv(n, 64), m), Range::mk(p + bv(n, 64) + bv(m, 64), k)])
+    {
+        by c_partition
+    }
+
+    theorem two(p: Linear, n, m: ℕ):
+        Object::Effect::Partition(p, n + m, [Range::mk(p, n), Range::mk(p + bv(n, 64), m)])
+    {
+        by c_partition
+    }
+
+    theorem reversed(p: Linear, n: ℕ):
+        Object::Effect::CoveredBytes(
+            [Range::mk(p + bv(n, 64), 1), Range::mk(p, n)],
+            [Range::mk(p, n + 1)],
+        )
+    {
+        two(p, n, 1).swap.joined
+    }
+
+    theorem next(n: ℕ): n + 1 = Succ(n) { by omega }
+
+    theorem width: 1000000 + 1 = 1000001 { next(1000000) }
+
+    theorem large(p: Linear):
+        Object::Effect::CoveredBytes(
+            [Range::mk(p + bv(1000000, 64), 1), Range::mk(p, 1000000)],
+            [Range::mk(p, 1000001)],
+        )
+    {
+        rw(-width);
+        reversed(p, 1000000)
+    }
+
+    theorem padding: missing([Span::mk(9, 7), Span::mk(2, 6), Span::mk(0, 4)], [Span::mk(0, 16)]) = Some(8) {
+        Refl()
+    }
+}

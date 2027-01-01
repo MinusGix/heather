@@ -81,6 +81,17 @@ namespace C::Tactic::Access {
         Distance::mk(d.start, d.here.trans(Linear::plus_plus(base, i, j).symm))
     }
 
+    // A caller may itself address an embedded record. Normalize
+    // that grant just like an offset in the requested range.
+    inst fn regroup_base(
+        { base, b: Linear },
+        { i, j: ℕ },
+        inst d: Distance(base + bv(i + j, 64), b),
+    ) → Distance(base + bv(i, 64) + bv(j, 64), b) {
+        Distance::mk(d.start, cong_fn(λ (p: Linear) => p + bv(d.start, 64),
+            Linear::plus_plus(base, i, j)).trans(d.here))
+    }
+
     inst fn self({ a: Linear }) → Distance(a, a) {
         Distance::mk(0, Linear::plus_zero(a))
     }

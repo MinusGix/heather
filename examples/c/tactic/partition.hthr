@@ -1,0 +1,32 @@
+// Recover the total width from an ordered list of adjacent grants.
+// No comparison of the widths is required.
+export import examples::c::transfer::partition;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Tactic {
+    class Adjacent(p: Linear, xs: List<Range>, n: ℕ) {
+        proof: Object::Effect::Partition(p, n, xs),
+    }
+
+    inst fn single({ p: Linear }, { n: ℕ }) → Adjacent(p, [Range::mk(p, n)], n) {
+        Adjacent::mk(Object::Effect::Partition::one(p, n))
+    }
+
+    inst fn part(
+        { p: Linear },
+        { m, n: ℕ },
+        { xs: List<Range> },
+        inst rest: Adjacent(p + bv(m, 64), xs, n),
+    ) → Adjacent(p, [Range::mk(p, m), ..xs], m + n) {
+        Adjacent::mk(Object::Effect::Partition::extend(m, n, rest.proof))
+    }
+}
+
+theorem c_partition(
+    { p: Linear }, { n: ℕ }, { xs: List<Range> },
+    inst chain: C::Tactic::Adjacent(p, xs, n),
+): C::Object::Effect::Partition(p, n, xs) {
+    chain.proof
+}

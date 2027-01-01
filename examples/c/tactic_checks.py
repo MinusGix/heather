@@ -1573,6 +1573,55 @@ namespace C::Object::Work::FrameExamples {"""]
     return len(tests)
 
 
+def interval_errors(tmp):
+    """Check the reported byte as well as rejection of the false inclusion."""
+    body = """import examples::c::tactic::cover_bytes;
+import examples::c::tactic::partition;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Object::Effect::Gaps {
+    theorem padding(p: Linear):
+        CoveredBytes([Range::mk(p + bv(8, 64), 8), Range::mk(p, 4)], [Range::mk(p, 16)])
+    { by c_cover_bytes(p) }
+
+    theorem short(p: Linear):
+        CoveredBytes([Range::mk(p + bv(7, 64), 8), Range::mk(p, 8)], [Range::mk(p, 16)])
+    { by c_cover_bytes(p) }
+
+    theorem later(p: Linear):
+        CoveredBytes([Range::mk(p, 10), Range::mk(p + bv(11, 64), 5)],
+            [Range::mk(p, 8), Range::mk(p + bv(8, 64), 8)])
+    { by c_cover_bytes(p) }
+
+    theorem repeat(p: Linear):
+        CoveredBytes([Range::mk(p, 4), Range::mk(p, 4), Range::mk(p + bv(4, 64), 0)],
+            [Range::mk(p, 5)])
+    { by c_cover_bytes(p) }
+
+    theorem foreign(p, q: Linear): CoveredBytes([Range::mk(q, 8)], [Range::mk(p, 8)])
+    { by c_cover_bytes(p) }
+
+    theorem shifted(p: Linear, n, m: ℕ):
+        Partition(p, n + m, [Range::mk(p, n), Range::mk(p + bv(m, 64), m)])
+    { by c_partition }
+
+    theorem total(p: Linear, n, m: ℕ):
+        Partition(p, n + m + 1, [Range::mk(p, n), Range::mk(p + bv(n, 64), m)])
+    { by c_partition }
+}
+"""
+    names = ["padding", "short", "later", "repeat", "foreign", "shifted", "total"]
+    errors = refuses(tmp / "bad_intervals.hthr", body, names, marker="c_cover_bytes")
+    for i, offset in enumerate((4, 15, 10, 4)):
+        if not errors[i].endswith(f"no grant at offset {offset}"):
+            raise ValueError(errors[i])
+    if not all("there is no instance" in error for error in errors[4:]):
+        raise ValueError(errors[4:])
+    return len(errors)
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("import examples::c::queue::insert;\n"
@@ -1590,6 +1639,7 @@ def exercise(tmp):
                       "import examples::c::tactic::fulfill;\n"
                       "import examples::c::tactic::issue_tests;\n"
                       "import examples::c::tactic::store_bytes_tests;\n"
+                      "import examples::c::tactic::cover_bytes_tests;\n"
                       "import examples::c::tactic::fuse_tests;\n"
                       "import examples::c::tactic::store_tests;\n"
                       "import examples::c::tactic::displacement_tests;\n"
@@ -1838,7 +1888,7 @@ def exercise(tmp):
         if hint not in msg:
             raise ValueError(msg)
     count += len(flags)
-    count += shifted_pops(tmp) + decoder_checks.exercise(tmp)
+    count += shifted_pops(tmp) + interval_errors(tmp) + decoder_checks.exercise(tmp)
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 
 

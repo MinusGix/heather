@@ -1,0 +1,115 @@
+// When coverage fails the checker returns an actual missing offset.
+// Within each requested interval it is the least such offset.
+export import self::gap;
+import std::core::option;
+import std::data::list::list;
+import std::num;
+
+namespace C::Intervals {
+    struct Hole(xs: List<Span>, lo, hi, i: ℕ) {
+        start: lo <= i,
+        bound: i < hi,
+        absent: Has(xs, i) → Empty,
+        earlier: (j: ℕ) → lo <= j → j < i → Has(xs, j),
+    }
+
+    theorem found(x, y: Option<ℕ>, i: ℕ, hit: first(x, y) = Some(i)): x = Some(i) ∨ (x = None ∧ y = Some(i)) {
+        match x generalizing (hit) {
+            Some(_) => Inl(hit),
+            None => Inr(⟨Refl(), hit⟩),
+        }
+    }
+
+    theorem hole(xs: List<Span>, lo, hi, i: ℕ, hit: gap(xs, lo, hi) = Some(i)): Hole(xs, lo, hi, i) {
+        match xs generalizing (lo, hi, hit) {
+            [] => match lt_or_ge(lo, hi) {
+                Inl(lt) => {
+                    rw(gap, leb_false(lt)) in hit;
+                    have h: lo = i := Option::some_inj(hit);
+                    rw(-h);
+                    Hole::mk(by omega, lt, λ gone => gone, λ j start limit => by omega)
+                },
+                Inr(done) => { rw(gap, leb_true(done)) in hit; Option::none_ne_some(hit) },
+            },
+            [x, ..tail] with (rest) => match lt_or_ge(lo, hi) {
+                Inr(done) => { rw(gap, leb_true(done)) in hit; Option::none_ne_some(hit) },
+                Inl(lt) => {
+                    rw(gap, leb_false(lt)) in hit;
+                    let l := Nat::min(hi, x.at);
+                    let r := Nat::max(lo, x.end());
+                    match found(gap(tail, lo, l), gap(tail, r, hi), i, hit) {
+                        Inl(left) => {
+                            have part := rest(lo, l, left);
+                            have early := lt_of_lt_of_le(part.bound, min_le_r(hi, x.at));
+                            Hole::mk(
+                                part.start,
+                                lt_of_lt_of_le(part.bound, min_le_l(hi, x.at)),
+                                λ yes => match yes {
+                                    Inl(in_x) => { have bound := in_x.left; by omega },
+                                    Inr(in_tail) => part.absent(in_tail),
+                                },
+                                λ j start limit => Inr(part.earlier(j, start, limit)),
+                            )
+                        },
+                        Inr(both) => {
+                            have part := rest(r, hi, both.right);
+                            have late: x.end() <= i := le_trans(le_max_r(lo, x.end()), part.start);
+                            Hole::mk(
+                                le_trans(le_max_l(lo, x.end()), part.start),
+                                part.bound,
+                                λ yes => match yes {
+                                    Inl(in_x) => { have bound := in_x.right; by omega },
+                                    Inr(in_tail) => part.absent(in_tail),
+                                },
+                                λ j start limit => match lt_or_ge(j, x.at) {
+                                    Inl(before) => Inr(covered(tail, lo, l, both.left, j, start,
+                                        le_min(_, _, _, lt_trans(limit, part.bound), before))),
+                                    Inr(inside) => match lt_or_ge(j, x.end()) {
+                                        Inl(stop) => Inl(⟨inside, stop⟩),
+                                        Inr(after) => Inr(part.earlier(j, max_le(_, _, _, start, after), limit)),
+                                    },
+                                },
+                            )
+                        },
+                    }
+                },
+            },
+        }
+    }
+
+    theorem requested(
+        areas, requests: List<Span>, i: ℕ,
+        ok: missing(areas, requests) = None,
+        yes: Has(requests, i),
+    ): Has(areas, i) {
+        match requests generalizing (ok, yes) {
+            [] => false_elim(yes),
+            [x, ..tail] with (rest) => {
+                have ⟨a, b⟩ := clear(gap(areas, x.at, x.end()), missing(areas, tail), ok);
+                match yes {
+                    Inl(at) => covered(areas, x.at, x.end(), a, i, at.left, at.right),
+                    Inr(later) => rest(b, later),
+                }
+            },
+        }
+    }
+
+    theorem missed(
+        areas, requests: List<Span>, i: ℕ,
+        hit: missing(areas, requests) = Some(i),
+    ): Has(requests, i) ∧ (Has(areas, i) → Empty) {
+        match requests generalizing (hit) {
+            [] => Option::none_ne_some(hit),
+            [x, ..tail] with (rest) => match found(gap(areas, x.at, x.end()), missing(areas, tail), i, hit) {
+                Inl(a) => {
+                    have h := hole(areas, x.at, x.end(), i, a);
+                    ⟨Inl(⟨h.start, h.bound⟩), h.absent⟩
+                },
+                Inr(b) => {
+                    have ⟨yes, no⟩ := rest(b.right);
+                    ⟨Inr(yes), no⟩
+                },
+            },
+        }
+    }
+}

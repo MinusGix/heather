@@ -1,0 +1,58 @@
+// A complete partition of a buffer can be checked structurally,
+// including when the lengths are symbolic and may be zero.
+export import self::across;
+import std::data::list::list;
+import std::num;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Object::Effect {
+    struct Partition(p: Linear, n: ℕ, pieces: List<Range>) {
+        joined: CoveredBytes(pieces, [Range::mk(p, n)]),
+        split: CoveredBytes([Range::mk(p, n)], pieces),
+    }
+
+    theorem Across::full(r: Range, rs: List<Range>): Across(r, [r, ..rs]) {
+        Within::across(Inl(λ _ hit => hit))
+    }
+
+    theorem Partition::one(p: Linear, n: ℕ): Partition(p, n, [Range::mk(p, n)]) {
+        have a := Across::full(Range::mk(p, n), []);
+        Partition::mk(⟨a, Triv⟩, ⟨a, Triv⟩)
+    }
+
+    theorem Partition::extend(
+        { p: Linear }, { xs: List<Range> }, m, n: ℕ,
+        rest: Partition(p + bv(m, 64), n, xs),
+    ): Partition(p, m + n, [Range::mk(p, m), ..xs]) {
+        let low := Range::mk(p, m);
+        let high := Range::mk(p + bv(m, 64), n);
+        let all := Range::mk(p, m + n);
+        have last: Across(high, [low, ..xs]) := λ i hit => Inr(rest.joined.left(i, hit));
+        have head: low.Inside(all) := λ i hit => {
+            have bound: (i - p).to_nat() < m := hit;
+            have wider: (i - p).to_nat() < m + n := by omega;
+            wider
+        };
+        have tail: high.Inside(all) := Range::part(p, m + n, m, n, by omega);
+        have within: CoveredBytes([all], [high]) := ⟨Within::across(Inl(tail)), Triv⟩;
+        Partition::mk(⟨Across::join(m, n, Across::full(low, xs), last), Triv⟩,
+            ⟨Within::across(Inl(head)), rest.split.inherit(_, within)⟩)
+    }
+
+    theorem Partition::swap(
+        { p: Linear }, { n: ℕ }, { x, y: Range }, { xs: List<Range> },
+        part: Partition(p, n, [x, y, ..xs]),
+    ): Partition(p, n, [y, x, ..xs]) {
+        have ⟨first, second, rest⟩ := part.split;
+        have ok: Across(Range::mk(p, n), [y, x, ..xs]) := λ i hit =>
+            match part.joined.left(i, hit) {
+                Inl(a) => Inr(Inl(a)),
+                Inr(b) => match b {
+                    Inl(c) => Inl(c),
+                    Inr(d) => Inr(Inr(d)),
+                },
+            };
+        Partition::mk(⟨ok, Triv⟩, ⟨second, first, rest⟩)
+    }
+}

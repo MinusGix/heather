@@ -1,0 +1,60 @@
+// Infer each displacement once. Reuse it for every inclusion and
+// both directions of the field comparison.
+export import self::rights;
+export import examples::c::interval::linear;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Intervals {
+    // Keep displacements nonnegative when the proposed record is
+    // itself a subobject or has been misplaced. The actual placements
+    // are checked by Layout, independently of the chosen origin.
+    class Origin(p: Linear) {
+        base: Linear,
+    }
+
+    inst fn itself({ p: Linear }) → Origin(p) { Origin::mk(p) }
+
+    inst fn earlier({ p: Linear }, { k: ℕ }, inst o: Origin(p)) → Origin(p + bv(k, 64)) {
+        Origin::mk(o.base)
+    }
+
+    class Layout(p: Linear, rs: List<Range>) {
+        spans: List<Span>,
+        placed: place(p, spans) = rs,
+    }
+
+    inst fn none({ p: Linear }) → Layout(p, []) { Layout::mk([], Refl()) }
+
+    inst fn some(
+        { p, at: Linear },
+        { n: ℕ },
+        { rs: List<Range> },
+        inst d: Tactic::Access::Distance(p, at),
+        inst rest: Layout(p, rs),
+    ) → Layout(p, [Range::mk(at, n), ..rs]) {
+        Layout::mk([Span::mk(d.start, n), ..rest.spans], { rw(place, d.here, rest.placed); Refl() })
+    }
+
+    namespace Layout({ p: Linear }, { rs, xs: List<Range> }, a: Layout(p, rs), b: Layout(p, xs)) {
+        fn gap → Option<ℕ> { missing(a.spans, b.spans) }
+
+        theorem gives(ok: a.gap(b) = None): Object::Effect::CoveredBytes(rs, xs) {
+            have proof := cover(p, a.spans, b.spans, ok);
+            rw(a.placed, b.placed) in proof;
+            proof
+        }
+    }
+}
+
+theorem c_cover_bytes(
+    { areas, requests: List<Range> }, p: Linear, inst a: C::Intervals::Layout(p, areas),
+    inst b: C::Intervals::Layout(p, requests),
+    ok: OrSay(a.gap(b) = None, ("no grant at offset ", a.gap(b).unwrap_or(0))) := by compute,
+): C::Object::Effect::CoveredBytes(areas, requests) {
+    a.gives(b, ok)
+}

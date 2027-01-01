@@ -1,0 +1,63 @@
+// An inclusion of natural byte offsets implies an inclusion of
+// machine addresses even across the end of the address space.
+// A missing offset alone cannot disprove inclusion modulo 2^64.
+export import self::hole;
+export import examples::c::transfer::across;
+import std::core::option;
+import std::data::list::list;
+import std::num;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Intervals {
+    fn place(p: Linear, xs: List<Span>) → List<Range> {
+        match xs {
+            [] => [],
+            [x, .._] with (tail) => [Range::mk(p + bv(x.at, 64), x.size), ..tail],
+        }
+    }
+
+    theorem located(p: Linear, xs: List<Span>, i: ℕ, yes: Has(xs, i)):
+        Object::Effect::Within(Range::mk(p + bv(i, 64), 1), place(p, xs))
+    {
+        match xs generalizing (yes) {
+            [] => false_elim(yes),
+            [x, .._] with (rest) => match yes {
+                Inl(hit) => {
+                    have ⟨l, h⟩ := hit;
+                    have r: i < x.at + x.size := h;
+                    have at := Range::byte(p + bv(x.at, 64), x.size, i - x.at, by omega);
+                    rw(Linear::plus_plus(p, x.at, i - x.at), le_add(x.at, i, l)) in at;
+                    Inl(at)
+                },
+                Inr(later) => Inr(rest(later)),
+            },
+        }
+    }
+
+    theorem cover(
+        p: Linear, areas, requests: List<Span>,
+        ok: missing(areas, requests) = None,
+    ): Object::Effect::CoveredBytes(place(p, areas), place(p, requests)) {
+        match requests generalizing (ok) {
+            [] => Triv,
+            [x, ..tail] with (rest) => {
+                have ⟨one, many⟩ := clear(gap(areas, x.at, x.end()), missing(areas, tail), ok);
+                have h: Object::Effect::Across(Range::mk(p + bv(x.at, 64), x.size), place(p, areas)) :=
+                    λ i hit => {
+                        let start := p + bv(x.at, 64);
+                        let k := (i - start).to_nat();
+                        have bound: k < x.size := hit;
+                        have room: x.at + k < x.at + x.size := by omega;
+                        have found := covered(areas, x.at, x.end(), one, x.at + k, by omega, room);
+                        have position := located(p, areas, x.at + k, found);
+                        have eq: p + bv(x.at + k, 64) = i :=
+                            Linear::plus_plus(p, x.at, k).symm.trans(Linear::reach(start, i));
+                        rw(eq) in position;
+                        position
+                    };
+                ⟨h, rest(many)⟩
+            },
+        }
+    }
+}

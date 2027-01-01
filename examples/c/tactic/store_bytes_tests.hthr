@@ -14,6 +14,13 @@ namespace C::Object::Effect::Grants {
         by c_store_bytes
     }
 
+    theorem embedded(p: Linear):
+        CoveredBytes([Range::mk(p + bv(12, 64) + bv(4, 64), 8), Range::mk(p + bv(8, 64) + bv(0, 64), 8)],
+            [Range::mk(p + bv(8, 64), 16)])
+    {
+        by c_store_bytes
+    }
+
     theorem words(p: Linear):
         CoveredBytes([Range::mk(p + bv(8, 64), 4), Range::mk(p + bv(12, 64), 4)],
             [Range::mk(p + bv(8, 64), 8)])

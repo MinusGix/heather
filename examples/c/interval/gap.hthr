@@ -1,0 +1,72 @@
+// Exact union coverage for half-open byte intervals. Remove one grant
+// at a time, looking for a gap on each side. Check the left side first.
+// The number of recursive levels depends on the grants, never the widths.
+import std::core::option;
+import std::data::list::list;
+import std::num;
+
+namespace C::Intervals {
+    struct Span {
+        at: ℕ,
+        size: ℕ,
+    }
+
+    fn Span::end(s: Span) → ℕ { s.at + s.size }
+
+    fn Has(xs: List<Span>, i: ℕ) → Sort {
+        match xs {
+            [] => False,
+            [x, .._] with (rest) => (x.at <= i ∧ i < x.end()) ∨ rest,
+        }
+    }
+
+    fn first(x, y: Option<ℕ>) → Option<ℕ> {
+        match x {
+            Some(i) => Some(i),
+            None => y,
+        }
+    }
+
+    theorem clear(x, y: Option<ℕ>, ok: first(x, y) = None): x = None ∧ y = None {
+        match x generalizing (ok) {
+            Some(_) => Option::none_ne_some(ok.symm),
+            None => ⟨Refl(), ok⟩,
+        }
+    }
+
+    fn gap(xs: List<Span>, lo, hi: ℕ) → Option<ℕ> {
+        match xs generalizing (lo, hi) {
+            [] => if Nat::le_bool(hi, lo) { None } else { Some(lo) },
+            [x, .._] with (rest) => if Nat::le_bool(hi, lo) {
+                None
+            } else {
+                first(rest(lo, Nat::min(hi, x.at)), rest(Nat::max(lo, x.end()), hi))
+            },
+        }
+    }
+
+    theorem covered(xs: List<Span>, lo, hi: ℕ, ok: gap(xs, lo, hi) = None, i: ℕ, l: lo <= i, r: i < hi): Has(xs, i) {
+        have lt: lo < hi := by omega;
+        match xs generalizing (lo, hi, ok, l, r, lt) {
+            [] => { rw(gap, leb_false(lt)) in ok; Option::none_ne_some(ok.symm) },
+            [x, ..tail] with (rest) => {
+                rw(gap, leb_false(lt)) in ok;
+                have ⟨a, b⟩ := clear(gap(tail, lo, Nat::min(hi, x.at)), gap(tail, Nat::max(lo, x.end()), hi), ok);
+                match lt_or_ge(i, x.at) {
+                    Inl(before) => Inr(rest(lo, Nat::min(hi, x.at), a, l, le_min(_, _, _, r, before), by omega)),
+                    Inr(start) => match lt_or_ge(i, x.end()) {
+                        Inl(inside) => Inl(⟨start, inside⟩),
+                        Inr(after) => Inr(rest(Nat::max(lo, x.end()), hi, b, max_le(_, _, _, l, after), r, by omega)),
+                    },
+                }
+            },
+        }
+    }
+
+    fn missing(areas, requests: List<Span>) → Option<ℕ> {
+        match requests {
+            [] => None,
+            [x, .._] with (rest) => first(gap(areas, x.at, x.end()), rest),
+        }
+    }
+}
