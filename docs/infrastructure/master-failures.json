@@ -94,5 +94,29 @@
     "date": "2027-01-01T14:01:34Z",
     "failed": 1,
     "summary": "scripts/capped target/release/heather check --root lib on ground-equalities-in-reverse in a clean checkout (1 of 2). The 64-link input passed. The 128-link draft exceeded the existing limit of 256 parameters."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T14:47:30Z",
+    "failed": 1,
+    "summary": "scripts/capped target/release/heather replay --fuel 10000000 on ground-shared-sums generated on master (1 of 3). At 12 doublings the small kernel reached the limit. The arena replayed all 895 entries."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T14:49:12Z",
+    "failed": 2,
+    "summary": "scripts/capped target/release/heather replay --fuel 20000000 on ground-shared-sums generated on master (2 of 4). With an extra unused input, 12 and 16 doublings reached the limit. The arena replayed all 896 entries."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T14:52:47Z",
+    "failed": 9,
+    "summary": "scripts/capped target/release/heather replay on a mixed ground-shared-sums file generated on Wave A before folding calls (9 of 908 entries). The small kernel reached 100000000 steps in three inequalities at 16, 24 and 32 doublings."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T14:58:46Z",
+    "failed": 3,
+    "summary": "scripts/capped target/release/heather replay --fuel 5000000 on the division and remainder examples of ground-shared-sums generated on master (3 of 9). The small kernel reached the limit in all three examples at 12 doublings. The arena replayed all 901 entries."
   }
 ]
