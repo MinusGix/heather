@@ -165,9 +165,12 @@ Heather checker.
 
 The certificate mentions no variable from the goal. What the circuit's
 variables stand for comes in at the end. That lets the kernel share a checked
-clause at all its uses. For short derivations the [writer](../../crates/elab-v2-arena/src/tactics/bv/certificate.rs)
-uses `Given(outcome(...))` to pass the result of a step directly to later
-steps. A damaged derivation still has to pass the same `learn` check.
+clause at all its uses. For up to 16 hints the [writer](../../crates/elab-v2-arena/src/tactics/bv/certificate.rs)
+starts with `assume`, passes the branch through each `propagate` in order and
+calls `learn` with the last clause. This is what `run` does on a single step.
+Longer lists use a balanced tree of hints and `outcome` gives the resulting
+clause. Either kind of clause can pass directly to a later propagation or
+through `Given` to a step in a tree. Both have to pass the same `learn` check.
 
 A saved term may be 4,000 levels deep. Direct references along a long
 chain could exceed that limit. The writer estimates the depth contributed

@@ -82,6 +82,30 @@ impl Certificates {
         self.uses(&self.constant("BvDecide::conclude_packed")).pop().unwrap().spine().1
     }
 
+    /// Write the last direct derivation as a Step too, so the same
+    /// mutations exercise both ways of passing clauses to the checker.
+    fn with_step(&self) -> Expr {
+        let last = self.conclusion()[8].clone();
+        let (head, args) = last.spine();
+        if head == &self.constant("BvDecide::outcome") { return self.proof.clone() }
+        assert_eq!(head, &self.constant("BvDecide::learn"));
+        let [problem, branch, clause] = args.as_slice() else { panic!("expected a direct derivation") };
+        let given = |c: &Expr| self.constant("BvDecide::Given").apps([problem.clone(), c.clone()]);
+        let mut hints = self.constant("BvDecide::NoHint").app(problem.clone());
+        let mut branch = branch.clone();
+        let goal = loop {
+            let (head, args) = branch.spine();
+            if head == &self.constant("BvDecide::assume") { break args[1].clone() }
+            assert_eq!(head, &self.constant("BvDecide::propagate"));
+            let hint = self.constant("BvDecide::Hint").apps([problem.clone(), given(&args[2]), args[3].clone()]);
+            hints = self.constant("BvDecide::Both").apps([problem.clone(), hint, hints]);
+            branch = args[1].clone();
+        };
+        let step = self.constant("BvDecide::Step").apps([problem.clone(), goal, hints, given(clause)]);
+        let other = self.uses(&self.constant("BvDecide::either")).pop().unwrap();
+        self.replaced(&last, &self.constant("BvDecide::outcome").apps([problem.clone(), other, step]))
+    }
+
     /// Add one more step to the small proof. It learns the empty clause
     /// from the previous step via the tree, as a long chain would.
     fn refer_to_the_last_step(&self) -> Expr {
@@ -125,6 +149,20 @@ fn damaged_certificates_are_refused() {
         let wrong = divide.apps([place.clone(), shifted]);
         assert_eq!(c.check(&c.replaced(&place, &right)), Ok(()));
         assert_eq!(c.check(&c.replaced(&place, &wrong)), Err(Error::Mismatch));
+        // Skip a propagation or start from the wrong clause.
+        let learned = c.uses(&c.constant("BvDecide::learn"));
+        assert!(learned.len() + c.uses(&c.constant("BvDecide::outcome")).len() > 1);
+        c.damage("BvDecide::propagate", |_, args| args[1].clone());
+        c.damage("BvDecide::assume", |c, args| {
+            let set = match &*args[1] { NatLit(n) => n ^ 1, _ => 1 };
+            c.constant("BvDecide::assume").apps([args[0].clone(), NatLit(set).expr()])
+        });
+        let other = c.uses(&c.constant("BvDecide::either")).pop().unwrap();
+        c.damage("BvDecide::learn", |_, _| other.clone());
+        // The same hints in a Step.
+        let step = c.with_step();
+        assert_eq!(c.check(&step), Ok(()));
+        c.proof = step;
         // Leave a hint out.
         c.damage("BvDecide::Hint", |c, args| c.constant("BvDecide::NoHint").app(args[0].clone()));
         // Learn another clause than the hints lead to.
@@ -133,8 +171,6 @@ fn damaged_certificates_are_refused() {
             c.constant("BvDecide::Step").apps([args[0].clone(), NatLit(set).expr(), args[2].clone(), args[3].clone()])
         });
         // Replace a directly shared clause with the fallback clause.
-        let results = c.uses(&c.constant("BvDecide::outcome"));
-        assert!(results.len() > 1);
         c.damage("BvDecide::outcome", |_, args| args[1].clone());
         // Say that a clause makes the opposite literal true.
         c.damage("BvDecide::yes", |c, args| c.constant("BvDecide::no").apps(args.iter().cloned()));
