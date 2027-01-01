@@ -95,6 +95,57 @@ among 54,800 inputs. Both experiments used x86-64 GCC and Clang at
 `-O3 -std=gnu11 -fno-strict-aliasing`, Linux and MinGW-w64 under Wine.
 A run on a native MSVC toolchain remains open.
 
+## Which calls can the callback make?
+
+We now read the [actual function through its removal loop](https://github.com/libuv/libuv/blob/1cfa32ff59c076ffb6ed735bbc8c18361558661f/src/threadpool.c#L319-L344).
+The [reader](../../examples/c/queue/callback.hthr) checks the selected
+owner expression and the following statements together. It stops before
+the metrics code. The inputs include the expanded work record, queue
+library, cancellation code and layout probe. The two owner expressions
+are pointer subtraction from the embedded handle and a load of the
+registered loop pointer.
+
+| Stage | Checked result | What the caller supplies |
+| --- | --- | --- |
+| Find the loop and lock it | [Replacement](../../examples/c/queue/replace.hthr) preserves the set of possible triples of locked state, final state and trace, even for nondeterministic services. | A registered handle in its live enclosing object and the same services for both versions. The lock can change the initial queue. |
+| Detach the batch | [Run](../../examples/c/queue/resume.hthr) uses the move proof on the queue **after** lock acquisition. [A field rule](../../examples/c/tactic/keep_field.hthr) keeps the work and completion pointer fragments intact. | The acquired queue is well formed. The local sentinel is fresh. Job fields are separated from the records being relinked. |
+| Release the mutex | [Publication](../../examples/c/queue/resume.hthr) lets the shared queue change as soon as we unlock. | The private ring and pending jobs survive the release. |
+| Recover a job and call its completion | [Fetch](../../examples/c/queue/job.hthr) uses the enclosing range to step back 24 bytes. [Dispatch](../../examples/c/queue/visit.hthr) selects the actual function, job and status. | A callable completion pointer and a readable work pointer. A null worker is valid. An absent worker field is a failed read. |
+| Drain the batch | [Order and completion](../../examples/c/queue/result.hthr) predict the emitted events from the acquired list and bound the signed counter. | A completed trace needs preservation of the pending suffix. Existence additionally needs returning services and at most `INT_MAX` jobs. |
+| Free each request | [Disposal](../../examples/c/queue/dispose.hthr) revokes the permissions for exactly the called allocations. All other allocations retain their original state. | This instance gives each job a separate allocation. The general trace rule also permits clients that keep a job. |
+
+The [two-job instance](../../examples/c/queue/sample_test.hthr) checks
+existence as well as uniqueness of the trace. The first call reports
+cancellation and the second reports success. The jobs have different
+completion functions and both lose their allocations. The witness rules
+out a vacuous equivalence of two programs with no complete run. The
+generated inputs cover both versions in eight pairs of builds. The
+arena replayed 6,878 entries for the sites and 7,200 with the instance.
+The reference kernel also replayed the 1,259-entry sample argument.
+17 changes to the input code and five to the layout failed their checks.
+[Run the experiment](../../examples/c/queue/README.md#follow-a-registered-callback).
+
+The proof concerns the selected sequential source and supplied service
+relations. A call event records entry to the application service. It
+does not verify every possible implementation of that service.
+
+## From pointer fields to machine stores
+
+[The schedule rule](../../examples/c/tactic/link_schedule.hthr) reuses
+the final field values proved by symbolic execution. Given a map from
+live objects to addresses and an initial representation, it checks a
+candidate ordering of pointer stores against the source effect. Both
+directions matter. We need every required assignment and must justify
+every extra store. Repeating the same assignment is harmless here.
+
+For an empty ring [the result](../../examples/c/detach/bridge.hthr)
+uses two word stores. For a nonempty ring it uses six. One delicate
+load reads `first->prev` after writing `last->next`. Those two nodes
+can coincide. [The load proof](../../examples/c/detach/loads.hthr)
+works on either side of the write to `n->next` and keeps the singleton
+case. Both kernels replayed the 878-entry argument. Executing the
+instructions and checking their permissions is a separate obligation.
+
 ## Work arriving during a callback
 
 The [client](../../examples/c/queue/completions.c) uses `uv_queue_work`

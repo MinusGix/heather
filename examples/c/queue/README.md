@@ -52,6 +52,26 @@ The differences between [a symbolic refusal](../links/symbols.hthr),
 the result](edits.hthr) matter. Only the last two refute a universal
 claim about defined, equivalent execution on all valid inputs.
 
+## Follow a registered callback
+
+Use the same inputs as for the queue proof.
+
+```sh
+python3 examples/c/queue_callback.py target/uv-queues target/uv-owner \
+  --out target/uv-queue-callback --controls
+```
+
+Start with `callback.hthr`. For example,
+`C::Source::Links::Queue::Callback::Measured::LinuxGccGcc::study` connects
+the selected source, owner, queue library and measured offsets.
+[Study::replace](replace.hthr) transfers complete runs under the
+registration invariant. [Study::order and Study::complete](result.hthr)
+predict the calls and give conditions for completion. In `sample.hthr`,
+`completed` and `exact` instantiate the results on a live two-job heap.
+One job has a cancellation marker, the other a null worker. Both have
+callable completion functions. Try [the sample](sample_test.hthr)
+before changing the service relations in [execute.hthr](execute.hthr).
+
 ## Enqueue from a completion callback
 
 Use the same build and [owner inputs](../README.md#replace-the-enclosing-loop-calculation-in-a-callback).
