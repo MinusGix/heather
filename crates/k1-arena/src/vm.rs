@@ -40,7 +40,9 @@ const TAG_NULLARY: u64 = 5;     // payload = const_id (0 args, ls == 0)
 const TAG_ATOM: u64 = 6;        // payload = (tag:u32 << 32) | level_id:u32
 const TAG_CTOR: u64 = 7;        // payload = heap idx: [id | (argc << 32), ls, args...]
 const TAG_PAIR: u64 = 8;        // payload = heap idx: [ty, fst, snd]
-const TAG_CLOSURE: u64 = 9;     // payload = heap idx: [unit_idx | (chunk << 32), ls | (applied << 32), cap_len, caps...]
+const TAG_CLOSURE: u64 = 9;     // inline, or heap idx: [unit | chunk<<32 | applied<<48, ls | len<<32, caps..., args...]
+const INLINE_CLOSURE: u64 = 1 << 59;
+const _: () = assert!((MAX_VM_HEAP as u64) < INLINE_CLOSURE);
 const TAG_THUNK: u64 = 10;      // payload = thunk_idx
 const TAG_PLUS: u64 = 11;       // payload = heap idx: [nat_val, rest_val | PLUS_EXACT]
 const PLUS_EXACT: u64 = u64::MAX;
@@ -80,6 +82,37 @@ impl VmVal {
     fn nbe(t: T) -> Self { Self::new(TAG_NBE, u64::from(t.0)) }
     #[inline]
     fn is_lazy(self) -> bool { matches!(self.tag(), TAG_THUNK | TAG_NBE) }
+
+    /// The caller appends exactly `len` captures and supplied arguments.
+    /// An empty environment fits in the payload when the universe list
+    /// fits in eleven bits. Keep the full index in all other cases.
+    #[inline]
+    fn begin_closure(heap: &mut Vec<u64>, unit: u32, chunk: u16, ls: Ls, applied: u16, len: usize) -> VmResult<Self> {
+        let code = u64::from(unit) | (u64::from(chunk) << 32);
+        if len == 0 && ls < 1 << 11 {
+            debug_assert_eq!(applied, 0);
+            return Ok(Self::new(TAG_CLOSURE, INLINE_CLOSURE | code | (u64::from(ls) << 48)));
+        }
+        let off = heap.len();
+        if off + 2 + len > MAX_VM_HEAP { return Err(VmErr::Hard(Error::Overflow)) }
+        heap.push(code | (u64::from(applied) << 48));
+        heap.push(u64::from(ls) | ((len as u64) << 32));
+        Ok(Self::new(TAG_CLOSURE, off as u64))
+    }
+
+    /// Code, levels, number of supplied arguments and the environment.
+    #[inline]
+    fn closure(self, heap: &[u64]) -> (u32, u16, Ls, u16, std::ops::Range<usize>) {
+        debug_assert_eq!(self.tag(), TAG_CLOSURE);
+        let p = self.payload();
+        if p & INLINE_CLOSURE != 0 {
+            return (p as u32, (p >> 32) as u16, ((p ^ INLINE_CLOSURE) >> 48) as u32, 0, 0..0);
+        }
+        let off = p as usize;
+        let (code, env) = (heap[off], heap[off + 1]);
+        let start = off + 2;
+        (code as u32, (code >> 32) as u16, env as u32, (code >> 48) as u16, start..start + (env >> 32) as usize)
+    }
 }
 
 /// Internal VM error distinguishing clean fallback to NbE from hard kernel errors.
@@ -243,9 +276,9 @@ enum VmThunk {
     LazyAst { unit: u32, spec: u16, ls: Ls, cap_off: u32 },
     /// Lazy recursive `ElimNat(motive, base, step, pred)` stored at `heap[off..off+4]`.
     ElimNat { off: u32, mode: NatMode },
-    /// Lazy inductive recursion IH stored at `heap[off..off+4]`:
-    /// `[rec_env | (ctor_id << 32), field_idx | (member << 16) | (fields_len << 32), fields_off, child]`.
-    RecIh(u32),
+    /// Lazy induction hypothesis. The constructor fields already live on
+    /// the heap, so the recursive argument is the field at `field_idx`.
+    RecIh { rec_env: u32, ctor_id: u32, field_idx: u16, member: u16, fields_off: u32, fields_len: u16 },
     /// Lazy `App(f, x)` created by `mul_stuck` or readback helpers.
     App { f: VmVal, x: VmVal },
     /// Lazy `Fst(p)` / `Snd(p)` lifted from NbE `Src::Node(Fst | Snd, _)`.
@@ -275,7 +308,7 @@ enum VmCont {
     /// Waiting for `StructProj` scrutinee; `args_off` holds `[id | (argc<<32), ls, all_args...]`.
     StructProj { ctor: u32, params: u16, field: u16, args_off: u32 },
     /// Waiting for `SwitchRec` scrutinee; `args_off` holds `[id | (argc<<32), ls, prefix_and_indices_and_extra...]`.
-    SwitchRec { params: u16, prefix: u16, indices: u16, args_off: u32 },
+    SwitchRec { params: u16, prefix: u16, indices: u16, args_off: u32, rec_env: Option<u32> },
     /// Waiting for `SwitchNat` scrutinee; `off` holds `[motive, base, step, orig_target]`.
     SwitchNat { mode: NatMode, off: u32 },
     /// Waiting for `AddStep`'s invariant addend `c`; `off` holds `[motive, base, step, target]`.
@@ -530,24 +563,6 @@ impl VmRuntime {
     fn alloc_elim_nat(&mut self, mode: NatMode, motive: VmVal, base: VmVal, step: VmVal, pred: VmVal) -> VmResult<VmVal> {
         let off = self.alloc_heap(&[motive.0, base.0, step.0, pred.0])?;
         self.alloc_thunk(VmThunk::ElimNat { off, mode })
-    }
-
-    #[inline]
-    #[allow(clippy::too_many_arguments)]
-    fn alloc_rec_ih(
-        &mut self,
-        rec_env: u32,
-        ctor_id: u32,
-        field_idx: u16,
-        member: u16,
-        fields_off: u32,
-        fields_len: u16,
-        child: VmVal,
-    ) -> VmResult<VmVal> {
-        let w0 = u64::from(rec_env) | (u64::from(ctor_id) << 32);
-        let w1 = u64::from(field_idx) | (u64::from(member) << 16) | (u64::from(fields_len) << 32);
-        let off = self.alloc_heap(&[w0, w1, u64::from(fields_off), child.0])?;
-        self.alloc_thunk(VmThunk::RecIh(off))
     }
 
     #[inline]
@@ -955,13 +970,9 @@ impl VmRuntime {
     }
 
     fn make_closure(&mut self, unit: u32, chunk: u16, ls: Ls, applied: u16, caps_and_args: &[VmVal]) -> VmResult<VmVal> {
-        let off = self.heap.len();
-        if off + 3 + caps_and_args.len() > MAX_VM_HEAP { return Err(VmErr::Hard(Error::Overflow)); }
-        self.heap.push(u64::from(unit) | (u64::from(chunk) << 32));
-        self.heap.push(u64::from(ls) | (u64::from(applied) << 32));
-        self.heap.push(caps_and_args.len() as u64);
-        for &v in caps_and_args { self.heap.push(v.0); }
-        Ok(VmVal::new(TAG_CLOSURE, off as u64))
+        let v = VmVal::begin_closure(&mut self.heap, unit, chunk, ls, applied, caps_and_args.len())?;
+        self.heap.extend(caps_and_args.iter().map(|a| a.0));
+        Ok(v)
     }
 
     #[inline(always)]
@@ -980,13 +991,9 @@ impl VmRuntime {
         let g = self.unwrap_done(gate);
         match g.tag() {
             TAG_CLOSURE => {
-                let off = g.payload() as usize;
-                let w0 = self.heap[off];
-                let w1 = self.heap[off + 1];
-                let applied = (w1 >> 32) as u16;
-                let total = self.heap[off + 2];
-                if applied == 0 && total == 0 {
-                    Some(GateKey::Closure(family, w0 as u32, (w0 >> 32) as u16, w1 as u32))
+                let (unit, chunk, ls, _, env) = g.closure(&self.heap);
+                if env.is_empty() {
+                    Some(GateKey::Closure(family, unit, chunk, ls))
                 } else {
                     None
                 }
@@ -3095,19 +3102,13 @@ impl Checker<'_> {
                 };
                 let ls = self.vm.env_ls(env);
                 let cap_len = usize::from(self.vm.vm_rt.units[unit_idx as usize].chunks[0].cap_count);
-                let off = self.vm.vm_rt.heap.len();
-                if off + 3 + cap_len > MAX_VM_HEAP {
-                    return Err(VmErr::Hard(Error::Overflow));
-                }
-                self.vm.vm_rt.heap.push(u64::from(unit_idx));
-                self.vm.vm_rt.heap.push(u64::from(ls));
-                self.vm.vm_rt.heap.push(cap_len as u64);
+                let closure = VmVal::begin_closure(&mut self.vm.vm_rt.heap, unit_idx, 0, ls, 0, cap_len)?;
                 for i in 0..cap_len {
                     let db_i = u32::from(self.vm.vm_rt.units[unit_idx as usize].chunks[0].cap_db[i]);
                     let t_i = self.vm.lookup(env, db_i)?;
                     self.vm.vm_rt.heap.push(VmVal::nbe(t_i).0);
                 }
-                Ok(VmVal::new(TAG_CLOSURE, off as u64))
+                Ok(closure)
             }
             Val::App { .. } => {
                 let (head, args) = self.vm.spine(v);
@@ -3230,12 +3231,9 @@ impl Checker<'_> {
                                 }
                                 force_target = Some(pred);
                             }
-                            VmThunk::RecIh(ih_off) => {
+                            VmThunk::RecIh { rec_env, fields_off, field_idx, member, .. } => {
                                 self.f.tick()?;
-                                let h = ih_off as usize;
-                                let rec_env = self.vm.vm_rt.heap[h] as u32;
-                                let member = (self.vm.vm_rt.heap[h + 1] >> 16) as u16;
-                                let child = VmVal(self.vm.vm_rt.heap[h + 3]);
+                                let child = VmVal(self.vm.vm_rt.heap[fields_off as usize + usize::from(field_idx)]);
                                 self.vm.vm_rt.enter_thunk(idx as u32);
                                 let env_off = rec_env as usize;
                                 let w0 = self.vm.vm_rt.heap[env_off];
@@ -3266,6 +3264,7 @@ impl Checker<'_> {
                                 }
                                 self.vm.vm_rt.cont_args.push(child.0);
                                 self.vm.vm_rt.conts.push(VmCont::SwitchRec {
+                                    rec_env: Some(rec_env),
                                     params: params as u16,
                                     prefix: prefix as u16,
                                     indices: indices as u16,
@@ -3389,11 +3388,11 @@ impl Checker<'_> {
                     Some(VmCont::StructProj { ctor, params, field, args_off }) => {
                         self.fire_struct_proj(ctor, params, field, args_off, v, &mut cur_val, &mut force_target)?;
                     }
-                    Some(VmCont::SwitchRec { params, prefix, indices, args_off }) => {
+                    Some(VmCont::SwitchRec { params, prefix, indices, args_off, rec_env }) => {
                         let off = args_off as usize;
                         let id = self.vm.vm_rt.cont_args[off] as u32;
                         let ls = self.vm.vm_rt.cont_args[off + 1] as u32;
-                        self.fire_switch_rec(id, ls, params, prefix, indices, args_off, v, &mut cur_val, &mut force_target)?;
+                        self.fire_switch_rec(id, ls, params, prefix, indices, args_off, rec_env, v, &mut cur_val, &mut force_target)?;
                     }
                     Some(VmCont::SwitchNat { mode, off }) => {
                         let h = off as usize;
@@ -3599,15 +3598,11 @@ impl Checker<'_> {
                         let rt = &mut self.vm.vm_rt;
                         let cap_from = &rt.units[frame.unit as usize].chunks[sub as usize].cap_from_parent;
                         let base = frame.slot_base as usize;
-                        let off = rt.heap.len();
-                        if off + 3 + cap_from.len() > MAX_VM_HEAP { return Err(VmErr::Hard(Error::Overflow)); }
-                        rt.heap.push(u64::from(frame.unit) | (u64::from(sub) << 32));
-                        rt.heap.push(u64::from(frame.ls));
-                        rt.heap.push(cap_from.len() as u64);
+                        let closure = VmVal::begin_closure(&mut rt.heap, frame.unit, sub, frame.ls, 0, cap_from.len())?;
                         for &s in cap_from.iter() {
                             rt.heap.push(rt.slots[base + usize::from(s)].0);
                         }
-                        rt.stack.push(VmVal::new(TAG_CLOSURE, off as u64));
+                        rt.stack.push(closure);
                     }
                     VmOp::MakeBind(tag, sub) => {
                         let rt = &mut self.vm.vm_rt;
@@ -4001,14 +3996,7 @@ impl Checker<'_> {
                         let base = rt.stack.len() - usize::from(argc);
                         let f = rt.unwrap_done(rt.stack[base - 1]);
                         if f.tag() == TAG_CLOSURE {
-                            let off = f.payload() as usize;
-                            let w0 = rt.heap[off];
-                            let w1 = rt.heap[off + 1];
-                            let unit = w0 as u32;
-                            let chunk = (w0 >> 32) as u16;
-                            let ls = w1 as u32;
-                            let applied = (w1 >> 32) as u16;
-                            let cap_and_applied = rt.heap[off + 2] as usize;
+                            let (unit, chunk, ls, applied, env) = f.closure(&rt.heap);
                             let ch = &rt.units[unit as usize].chunks[chunk as usize];
                             let arity = ch.arity;
                             if applied < arity && argc >= arity - applied {
@@ -4019,7 +4007,7 @@ impl Checker<'_> {
                                 }
                                 let code_start = ch.code_start;
                                 let shared_count = usize::from(ch.shared_count);
-                                let total_slots = cap_and_applied + take + shared_count;
+                                let total_slots = env.len() + take + shared_count;
                                 let new_slot_base = if tail {
                                     frame.slot_base as usize
                                 } else {
@@ -4037,9 +4025,7 @@ impl Checker<'_> {
                                 if tail {
                                     rt.slots.truncate(new_slot_base);
                                 }
-                                for i in 0..cap_and_applied {
-                                    rt.slots.push(VmVal(rt.heap[off + 3 + i]));
-                                }
+                                rt.slots.extend(rt.heap[env].iter().copied().map(VmVal));
                                 rt.slots.extend_from_slice(&rt.stack[base..base + take]);
                                 rt.stack.truncate(base - 1);
                                 for _ in 0..shared_count {
@@ -4326,9 +4312,10 @@ impl Checker<'_> {
                         }
                         rt.stack.truncate(base);
                         if !target.is_lazy() {
-                            self.fire_switch_rec(id, ls, params, prefix, indices, args_off as u32, target, &mut cur_val, &mut force_target)?;
+                            self.fire_switch_rec(id, ls, params, prefix, indices, args_off as u32, None, target, &mut cur_val, &mut force_target)?;
                         } else {
                             rt.conts.push(VmCont::SwitchRec {
+                                rec_env: None,
                                 params, prefix, indices, args_off: args_off as u32,
                             });
                             force_target = Some(target);
@@ -4576,6 +4563,7 @@ impl Checker<'_> {
                             self.vm.vm_rt.conts.push(VmCont::ApplyArg(a));
                         }
                         self.vm.vm_rt.conts.push(VmCont::SwitchRec {
+                            rec_env: None,
                             params: params as u16, prefix: prefix as u16, indices: indices as u16,
                             args_off: args_off as u32,
                         });
@@ -4911,14 +4899,7 @@ impl Checker<'_> {
         match f.tag() {
             TAG_CLOSURE => {
                 let rt = &mut self.vm.vm_rt;
-                let off = f.payload() as usize;
-                let w0 = rt.heap[off];
-                let w1 = rt.heap[off + 1];
-                let unit = w0 as u32;
-                let chunk = (w0 >> 32) as u16;
-                let ls = w1 as u32;
-                let applied = (w1 >> 32) as u16;
-                let cap_and_applied = rt.heap[off + 2] as usize;
+                let (unit, chunk, ls, applied, env) = f.closure(&rt.heap);
                 let ch = &rt.units[unit as usize].chunks[chunk as usize];
                 let (arity, code_start, total_slots, shared_count) =
                     (ch.arity, ch.code_start, ch.cap_count + ch.arity + ch.shared_count, ch.shared_count);
@@ -4940,9 +4921,7 @@ impl Checker<'_> {
                     if slot_base + usize::from(total_slots) > MAX_VM_FRAMES * 4 {
                         return Err(VmErr::Hard(Error::Depth));
                     }
-                    for i in 0..cap_and_applied {
-                        rt.slots.push(VmVal(rt.heap[off + 3 + i]));
-                    }
+                    rt.slots.extend(rt.heap[env].iter().copied().map(VmVal));
                     rt.slots.push(arg);
                     for _ in 0..extra_apply {
                         let Some(VmCont::ApplyArg(a)) = rt.conts.pop() else { unreachable!() };
@@ -4953,24 +4932,15 @@ impl Checker<'_> {
                     }
                     *active_frame = Some(VmFrame { unit, pc: code_start, ls, slot_base: slot_base as u32 });
                 } else {
-                    let total_new = cap_and_applied + 1 + usize::from(extra_apply);
-                    let new_off = rt.heap.len();
-                    if new_off + 3 + total_new > MAX_VM_HEAP {
-                        return Err(VmErr::Hard(Error::Overflow));
-                    }
-                    rt.heap.push(u64::from(unit) | (u64::from(chunk) << 32));
-                    rt.heap.push(u64::from(ls) | (u64::from(new_applied) << 32));
-                    rt.heap.push(total_new as u64);
-                    for i in 0..cap_and_applied {
-                        let v = rt.heap[off + 3 + i];
-                        rt.heap.push(v);
-                    }
+                    let total_new = env.len() + 1 + usize::from(extra_apply);
+                    let closure = VmVal::begin_closure(&mut rt.heap, unit, chunk, ls, new_applied, total_new)?;
+                    rt.heap.extend_from_within(env);
                     rt.heap.push(arg.0);
                     for _ in 0..extra_apply {
                         let Some(VmCont::ApplyArg(a)) = rt.conts.pop() else { unreachable!() };
                         rt.heap.push(a.0);
                     }
-                    *cur_val = Some(VmVal::new(TAG_CLOSURE, new_off as u64));
+                    *cur_val = Some(closure);
                 }
             }
             TAG_NULLARY => {
@@ -5082,6 +5052,7 @@ impl Checker<'_> {
                     self.vm.vm_rt.conts.push(VmCont::ApplyArg(a));
                 }
                 self.vm.vm_rt.conts.push(VmCont::SwitchRec {
+                    rec_env: None,
                     params: params as u16, prefix: prefix as u16, indices: indices as u16,
                     args_off: args_off as u32,
                 });
@@ -5158,6 +5129,7 @@ impl Checker<'_> {
         prefix: u16,
         indices: u16,
         args_off: u32,
+        rec_env: Option<u32>,
         mut v: VmVal,
         cur_val: &mut Option<VmVal>,
         force_target: &mut Option<VmVal>,
@@ -5207,7 +5179,12 @@ impl Checker<'_> {
                 }
             }
             let pref = usize::from(prefix);
-            let rec_env = if need_rec_env {
+            // Forcing a recursive hypothesis uses exactly the prefix and
+            // universe levels of its parent. Siblings and descendants can
+            // share them, including across members of a mutual block.
+            let rec_env = if let Some(env) = rec_env {
+                env
+            } else if need_rec_env {
                 let env_off = self.vm.vm_rt.heap.len();
                 if env_off + 2 + pref > MAX_VM_HEAP {
                     self.vm.vm_rt.scratch_rec_fields = rec_fields;
@@ -5246,14 +5223,10 @@ impl Checker<'_> {
                         Ok(u_idx) => {
                             let rt = &mut self.vm.vm_rt;
                             let cap_db = &rt.units[u_idx as usize].chunks[0].cap_db;
-                            let off = rt.heap.len();
-                            if off + 3 + cap_db.len() > MAX_VM_HEAP {
-                                err = Some(VmErr::Hard(Error::Overflow));
-                                break;
-                            }
-                            rt.heap.push(u64::from(u_idx));
-                            rt.heap.push(u64::from(ls));
-                            rt.heap.push(cap_db.len() as u64);
+                            let closure = match VmVal::begin_closure(&mut rt.heap, u_idx, 0, ls, 0, cap_db.len()) {
+                                Ok(v) => v,
+                                Err(e) => { err = Some(e); break; }
+                            };
                             for &db_i in cap_db.iter() {
                                 let Some(pos) = env_n.checked_sub(1 + usize::from(db_i)) else {
                                     err = Some(VmErr::Hard(Error::InvalidBlock));
@@ -5267,13 +5240,15 @@ impl Checker<'_> {
                                 rt.heap.push(v);
                             }
                             if err.is_some() { break; }
-                            rt.conts.push(VmCont::ApplyArg(VmVal::new(TAG_CLOSURE, off as u64)));
+                            rt.conts.push(VmCont::ApplyArg(closure));
                         }
                         Err(e) => { err = Some(e); break; }
                     }
                 } else {
-                    let child = VmVal(self.vm.vm_rt.heap[values_off + p + usize::from(fi)]);
-                    match self.vm.vm_rt.alloc_rec_ih(rec_env, made, fi, member, fields_off, field_count as u16, child) {
+                    let ih = VmThunk::RecIh {
+                        rec_env, ctor_id: made, field_idx: fi, member, fields_off, fields_len: field_count as u16,
+                    };
+                    match self.vm.vm_rt.alloc_thunk(ih) {
                         Ok(ih) => self.vm.vm_rt.conts.push(VmCont::ApplyArg(ih)),
                         Err(e) => { err = Some(e); break; }
                     }
@@ -6532,14 +6507,7 @@ impl Checker<'_> {
                             }
                         }
                         TAG_CLOSURE => {
-                            let off = v.payload() as usize;
-                            let w0 = self.vm.vm_rt.heap[off];
-                            let w1 = self.vm.vm_rt.heap[off + 1];
-                            let unit = w0 as u32;
-                            let chunk = (w0 >> 32) as u16;
-                            let ls = w1 as u32;
-                            let applied = (w1 >> 32) as u16;
-                            let total = self.vm.vm_rt.heap[off + 2] as usize;
+                            let (unit, chunk, ls, applied, env) = v.closure(&self.vm.vm_rt.heap);
                             let (is_lam_body, cap_count, real_cap_count) = {
                                 let ch = &self.vm.vm_rt.units[unit as usize].chunks[chunk as usize];
                                 (ch.is_lam_body, ch.cap_count, ch.cap_db.len() as u16)
@@ -6555,11 +6523,12 @@ impl Checker<'_> {
                                 cap_count: real_cap_count,
                                 applied,
                             }));
-                            for i in (usize::from(cap_count)..total).rev() {
-                                tasks.push(RbTask::Thunk(VmVal(self.vm.vm_rt.heap[off + 3 + i])));
+                            let values = &self.vm.vm_rt.heap[env];
+                            for &a in values[usize::from(cap_count)..].iter().rev() {
+                                tasks.push(RbTask::Thunk(VmVal(a)));
                             }
-                            for i in (0..usize::from(real_cap_count)).rev() {
-                                tasks.push(RbTask::Thunk(VmVal(self.vm.vm_rt.heap[off + 3 + i])));
+                            for &c in values[..usize::from(real_cap_count)].iter().rev() {
+                                tasks.push(RbTask::Thunk(VmVal(c)));
                             }
                         }
                         TAG_BIND => {
@@ -6663,15 +6632,7 @@ impl Checker<'_> {
                                     tasks.push(RbTask::Thunk(base));
                                     tasks.push(RbTask::Thunk(motive));
                                 }
-                                VmThunk::RecIh(ih_off) => {
-                                    let h = ih_off as usize;
-                                    let w0 = self.vm.vm_rt.heap[h];
-                                    let w1_ih = self.vm.vm_rt.heap[h + 1];
-                                    let rec_env = w0 as u32;
-                                    let ctor_id = (w0 >> 32) as u32;
-                                    let field_idx = w1_ih as u16;
-                                    let fields_len = (w1_ih >> 32) as u16;
-                                    let fields_off = self.vm.vm_rt.heap[h + 2] as u32;
+                                VmThunk::RecIh { rec_env, ctor_id, field_idx, fields_len, fields_off, .. } => {
                                     let env_off = rec_env as usize;
                                     let w1 = self.vm.vm_rt.heap[env_off + 1];
                                     let rec_ls = w1 as u32;
@@ -6940,5 +6901,28 @@ impl Checker<'_> {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_closures_keep_the_full_level_index() {
+        let mut heap = vec![17];
+        for ls in [0, 2047, 2048, u32::MAX] {
+            let off = heap.len();
+            let v = VmVal::begin_closure(&mut heap, u32::MAX, u16::MAX, ls, 0, 0).ok().unwrap();
+            let (unit, chunk, levels, applied, env) = v.closure(&heap);
+            assert_eq!((unit, chunk, levels, applied), (u32::MAX, u16::MAX, ls, 0));
+            assert!(env.is_empty());
+            assert_eq!(heap.len(), if ls < 2048 { off } else { off + 2 });
+        }
+        let v = VmVal::begin_closure(&mut heap, 11, 22, 33, 1, 2).ok().unwrap();
+        heap.extend([44, 55]);
+        let (unit, chunk, levels, applied, env) = v.closure(&heap);
+        assert_eq!((unit, chunk, levels, applied), (11, 22, 33, 1));
+        assert_eq!(&heap[env], &[44, 55]);
     }
 }

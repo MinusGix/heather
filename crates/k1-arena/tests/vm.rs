@@ -780,6 +780,42 @@ fn vm_deep_list_readback_no_depth_error() {
     assert!(db.doubts.as_ref().unwrap().vm_checks > 0);
 }
 
+/// The two recursive arguments are separated by an ordinary field. Their
+/// hypotheses share a prefix but must still read different children. Both
+/// hypotheses escape unevaluated in the constructor returned by mirror.
+#[test]
+fn recursive_fields_share_only_the_recursor_prefix() {
+    let child = FieldDecl::Rec { member: 0, tele: vec![], indices: vec![] };
+    let tree = block(false, vec![], vec![
+        (vec![FieldDecl::Plain(nat())], vec![]),
+        (vec![child.clone(), FieldDecl::Plain(nat()), child], vec![]),
+    ]);
+    let leaf = |n| con(1).app(lit(n));
+    let fork = |a, n, b| con(2).apps([a, lit(n), b]);
+    // mirror(k, leaf(n)) = leaf(k + n)
+    // mirror(k, fork(l, n, r)) = fork(mirror(k, r), n, mirror(k, l))
+    let branch = con(2).apps([v(0), v(3), v(1)]);
+    let step = lam(con(0), lam(nat(), lam(con(0), lam(con(0), lam(con(0), branch)))));
+    let mirror = def(
+        pi(nat(), pi(con(0), con(0))),
+        lam(nat(), lam(con(0), Const(3, vec![L::zero()]).expr().apps([
+            lam(con(0), con(0)), lam(nat(), con(1).app(add_expr(v(2), v(0)))), step, v(0),
+        ]))),
+    );
+    let input = fork(leaf(1), 9, fork(leaf(2), 8, leaf(3)));
+    let answer = fork(fork(leaf(7), 8, leaf(6)), 9, leaf(5));
+    let at = |n| con(4).apps([lit(n), input.clone()]);
+    let check = theorem(id_eq(con(0), at(4), answer.clone()), refl(con(0), answer.clone()));
+    let mut db = check_parity_with_doubts(&[tree, mirror, check], true);
+    let checks = db.doubts.as_ref().unwrap().vm_checks;
+    assert_eq!(same(&mut db, &at(4), &answer), Ok(true));
+    assert_eq!(same(&mut db, &at(5), &answer), Ok(false));
+    assert_eq!(same(&mut db, &at(4), &fork(leaf(5), 9, leaf(5))), Ok(false));
+    let doubts = db.doubts.unwrap();
+    assert!(doubts.vm_checks > checks);
+    assert_eq!(doubts.unfinished, 0);
+}
+
 /// Under-applied `FastOp` (`pow 2`) must evaluate to a `Lam` in WHNF, never a stuck `App(Const(pow), 2)`.
 #[test]
 fn vm_underapplied_fast_op_whnf_is_lam() {
