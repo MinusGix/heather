@@ -1,0 +1,40 @@
+// The two implicit SV chains through FromClause and ModuleSpecifier
+// share the StringLiteral's SV. Keep a tree for ModuleExportName,
+// which can instead be an IdentifierName with escapes.
+import self::module_parse;
+import self::static_key_laws;
+import self::unit_order;
+import self::scopes;
+import self::bound_default;
+import std::data::list::pointwise;
+
+namespace ModuleText {
+    struct Label {
+        tree: Identifiers::ModuleExportName,
+        fits: ∥Identifiers::export_name(tree).len() < 2 ^ 53∥,
+    }
+
+    fn external(key: Label) → JSString { JSString::units(Identifiers::export_name(key.tree), key.fits) }
+
+    fn quoted(s: JSString) → Label { Label::mk(ExportString(s), s.valid) }
+
+    fn word(k: StaticKey::Word) → Label { Label::mk(ExportId(k.text), k.fits) }
+
+    theorem quote_value(s: JSString): external(quoted(s)) = s { project_inj(_, _, _, Refl()) }
+
+    theorem word_value(k: StaticKey::Word): external(word(k)) = StaticKey::attribute(AttributeId(k)) { Refl() }
+
+    fn local(b: Names::ImportedBinding) → JSString {
+        match b {
+            ImportName(id) => Names::spelling(id),
+        }
+    }
+
+    theorem local_bound(b: Names::ImportedBinding): Names::imported(b) = [local(b)] {
+        match b {
+            ImportName(id) => Names::one_name(id),
+        }
+    }
+
+    fn attr_key(a: Module::Attribute) → List<ℕ> { a.key.sort_key() }
+}

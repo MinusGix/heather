@@ -1,0 +1,83 @@
+// Record construction can turn a local export into a new indirect edge.
+// Show that even that edge was in ModuleRequests before partitioning.
+import self::module_dependencies;
+import self::module_text_imports;
+import self::module_text_exports;
+import self::module_classification;
+
+namespace ModuleText {
+    fn Accounted(qs: List<Module::Request>, xs: List<Module::ImportEntry>, es: List<Module::ExportEntry>) → Sort {
+        (∀ i ∈ xs, i.request ∈ qs)
+            ∧ ∀ e ∈ es, ∀ q: Module::Request, route(e) = Some(q) → q ∈ qs
+    }
+
+    theorem item_edges(t: ModuleItem):
+        Accounted(requests_module_item(t), imports_module_item(t), exports_module_item(t))
+    {
+        match t {
+            Import(d) => ⟨import_mentioned(d), λ _ no => false_elim(no)⟩,
+            Export(d) => ⟨λ _ no => false_elim(no), λ e m q => export_mentioned(d, e, q, m)⟩,
+            Local(_) => ⟨λ _ no => false_elim(no), λ _ no => false_elim(no)⟩,
+        }
+    }
+
+    theorem combined(
+        { a, b: List<Module::Request> }, { xs, ys: List<Module::ImportEntry> }, { es, fs: List<Module::ExportEntry> },
+        x: Accounted(a, xs, es),
+        y: Accounted(b, ys, fs),
+    ): Accounted(a ++ b, xs ++ ys, es ++ fs) {
+        ⟨
+            λ i m => match mem_append(xs, ys, i, m) {
+                Inl(hit) => mem_append_l(x.left(i, hit)),
+                Inr(hit) => mem_append_r(y.left(i, hit)),
+            },
+            λ e m q eq => match mem_append(es, fs, e, m) {
+                Inl(hit) => mem_append_l(x.right(e, hit, q, eq)),
+                Inr(hit) => mem_append_r(y.right(e, hit, q, eq)),
+            },
+        ⟩
+    }
+
+    theorem list_edges(t: ModuleItemList):
+        Accounted(mentions_list(t), imports_module_item_list(t), exports_module_item_list(t))
+    {
+        match t {
+            OneItem(x) => item_edges(x),
+            MoreItems(_, y) with (ih) => combined(ih, item_edges(y)),
+        }
+    }
+
+    theorem mentioned(t: Program): Accounted(mentions(t), imports(t), exports(t)) {
+        match t {
+            EmptyModule => ⟨λ _ no => false_elim(no), λ _ no => false_elim(no)⟩,
+            Nonempty(Items(x)) => list_edges(x),
+        }
+    }
+
+    theorem accounted(t: Program, keys: ValidKeys(t)): Accounted(requests(t), imports(t), exports(t)) {
+        have raw := mentioned(t);
+        ⟨λ i m => requested(t, keys, i.request).mpr(raw.left(i, m)),
+            λ e m q eq => requested(t, keys, q).mpr(raw.right(e, m, q, eq))⟩
+    }
+
+    fn Edges(qs: List<Module::Request>, xs: List<Module::ImportEntry>, es: Module::Exports) → Sort {
+        (∀ i ∈ xs, i.request ∈ qs) ∧ (∀ e ∈ es.indirect, e.request ∈ qs) ∧ Included(es.stars, qs)
+    }
+
+    theorem edges(t: Program, keys: ValidKeys(t)):
+        Edges(requests(t), imports(t), Module::partition(imports(t), exports(t)))
+    {
+        have all := accounted(t, keys);
+        ⟨
+            all.left,
+            λ e m => {
+                have ⟨x, member, why⟩ := Module::traced(imports(t), exports(t), IndirectEntry(e), m);
+                match why {
+                    Inl(eq) => all.right(x, member, e.request, { rw(eq); Refl() }),
+                    Inr(⟨_, i, hit, _, _, eq⟩) => { rw(eq); all.left(i, hit) },
+                }
+            },
+            λ q m => all.right(StarEntry(q), Module::stays_star(imports(t), exports(t), q).mp(m), q, Refl()),
+        ⟩
+    }
+}

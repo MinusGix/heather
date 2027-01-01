@@ -68,13 +68,16 @@ class Evidence:
         g = self.family.grammar
         require(self.proofs.keys() == self.found.keys(), f"expected one witness per {self.family.key} target")
         title = g.OPS[0] if len(g.OPS) == 1 else self.family.key.removesuffix("s")
+        if self.family.key == "entries":
+            title = "module entry"
         detail = ""
         if g is parameter_grammar:
             broad = sum(op == g.COUNT for op, _ in self.found)
             require(not (strict and broad), "ESMeta gives the broader math type for ExpectedArgumentCount")
             detail = f" ESMeta gives the broader math type for {broad} counts."
         if self.prose:
-            detail = f" {self.prose} steps checked from prose."
+            unit = "step" if self.prose == 1 else "steps"
+            detail = f" {self.prose} {unit} checked from prose."
         print(f"{len(self.proofs)} {title} targets matched {self.blocks} blocks.{detail}")
         return self.proofs.values()
 

@@ -157,6 +157,9 @@ import scope_model
 import scope_steps
 import scope_tree
 import syntax_families
+import entry_grammar
+import entry_model
+import entry_tree
 import prop_grammar
 import prop_model
 import prop_tree
@@ -630,6 +633,7 @@ class Import(unittest.TestCase):
                                         constant_model.RULES, constant_model.OUTPUT, lexical_model.OUTPUT,
                                         instantiation_model.RULES, instantiation_model.OUTPUT,
                                         prop_model.RULES, prop_model.OUTPUT,
+                                        entry_model.RULES, entry_model.OUTPUT,
                                         part_model.RULES, part_model.OUTPUT,
                                         scope_model.RULES, scope_model.OUTPUT, conflict_model.OUTPUT, syntax_forms.OUTPUT,
                                         identifier_model.RULES, identifier_model.OUTPUT, digit_model.OUTPUT,
@@ -639,7 +643,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 745)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 789)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -687,7 +691,7 @@ class Import(unittest.TestCase):
                     namespaces = {"identifiers": "Identifiers", "scopes": "Scope", "parts": "Part",
                                   "constants": "Constant", "bindings": "Names", "parameters": "Parameters",
                                   "instantiations": "Instantiate", "expressions": "Expressions",
-                                  "properties": "StaticKey"}
+                                  "properties": "StaticKey", "entries": "ModuleText"}
                     self.assertEqual(output, family.model.RULES)
                     self.assertIn(f"fn {namespaces[family.key]}::", view)
                     self.assertNotIn("traversal.hthr:", view)
@@ -710,8 +714,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (759, 3313))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (746, 3254, 160))
+        self.assertEqual((full["blocks"], full["steps"]), (803, 3432))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (790, 3373, 160))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1398,6 +1402,122 @@ class SourceMap(unittest.TestCase):
                 prop_tree.witness(rule, alt, {"body": json.loads(json.dumps(body).replace(a, b, 1))})
         with self.assertRaises(ValueError):
             prop_tree.witness(rule, alt, obj, ("Return ! ToString(_nbr_).",))
+
+    def test_module_entry_grammar_and_sole_requests(self):
+        g = entry_grammar
+        rules = [r for r in self.rules if r.clause in g.METHOD]
+        rows = list(entry_model.routes())
+        self.assertEqual((len(rows), len(rules), len(g.EXPLICIT), sum(len(r.steps) for r in rules)), (48, 44, 54, 119))
+        self.assertEqual((sum(len(s) for _, s in rows), sum("delegate" in site for _, s in rows for site in s.values())),
+                         (76, 22))
+        for a, sites in rows:
+            self.assertEqual(set(sites), {op for op, nodes in g.DOMAIN.items() if a.node in nodes})
+            if a.node == "WithClause":
+                self.assertEqual(a.sub, 0)
+            if a.node == "ModuleItemList" and a.index == 0:
+                self.assertEqual(sites[g.IMP]["delegate"], "ModuleItem")
+                self.assertEqual(sites[g.REQ]["rule"], "ModuleItemList[0,0].ModuleRequests")
+            if a.node == "ExportFromClause" and a.index == 2:
+                self.assertEqual(sites[g.VIA_EXPORT]["delegate"], "NamedExports")
+        for old, new in (("FromClause :\n          `from` ModuleSpecifier", "FromClause :\n          `from` StringLiteral"),
+                         ("ModuleSpecifier :\n          StringLiteral", "ModuleSpecifier :\n          IdentifierName"),
+                         ("`with` `{` WithEntries `,`? `}`", "`with` `{` WithEntries `,` `}`")):
+            self.assertIn(old, SNAPSHOT)
+            with self.subTest(grammar=old), self.assertRaises(ValueError):
+                g.source(SNAPSHOT.replace(old, new))
+        for rule in rules:
+            branch, _ = entry_model.read(rule)
+            self.assertIn(branch.emit(), self.generated[entry_model.RULES])
+            self.assertEqual(branch.singleton, branch.alt.method == g.REQ and
+                             any(n in g.SV for n in branch.alt.children))
+
+    def test_module_entry_readers_keep_roles_and_flow(self):
+        changes = (
+            ("[[Key]]", "[[Value]]"), ("UTF-16", "UTF-8"), ("|AttributeKey|", "|PropertyName|"),
+            ("|StringLiteral|", "|ModuleSpecifier|"), ("SV of", "StringValue of"),
+            ("ModuleRequestsEqual(_mr_, _mr2_)", "ModuleRequestsEqual(_mr2_, _mr_)"),
+            ("does not contain", "contains"), ("Append _mr_ to _requests_", "Append _mr2_ to _requests_"),
+            ("a ModuleRequest Record _mr2_", "a ModuleRequest Record _mr_"),
+            ("|WithClause|", "|WithEntries|"), ("[[Specifier]]", "[[Attributes]]"),
+            ("the sole element of", "the first element of"), ("with argument *null*", "with argument _module_"),
+            ("with argument _module_", "with argument *null*"), ("[[ImportName]]", "[[ExportName]]"),
+            ("[[LocalName]]", "[[ImportName]]"), ("~all-but-default~", "~all~"), ("~all~", "~all-but-default~"),
+            ("first |ModuleExportName|", "second |ModuleExportName|"),
+            ("second |ModuleExportName|", "first |ModuleExportName|"),
+            ('*"default"*', '*"namespace"*'), ("If _module_ is *null*", "If _module_ is not *null*"),
+            ("the BoundNames of", "the ExportedNames of"),
+        )
+        touched = set()
+        for r in self.rules:
+            if r.clause not in entry_grammar.METHOD:
+                continue
+            for i, line in enumerate(r.steps):
+                for old, new in changes:
+                    if old in line:
+                        touched.add(old)
+                        steps = (*r.steps[:i], line.replace(old, new), *r.steps[i+1:])
+                        with self.subTest(name=r.name, step=i, old=old), self.assertRaises(ValueError):
+                            check_rule(replace(r, steps=steps), self.interfaces)
+        self.assertEqual(touched, {a for a, _ in changes})
+        r = self.named["ModuleItemList[1,0].ModuleRequests"]
+        renamed = replace(r, steps=tuple(s.replace("_mr_", "_next_").replace("_mr2_", "_old_") for s in r.steps))
+        self.assertEqual(entry_model.read(r)[0], entry_model.read(renamed)[0])
+        check_rule(renamed, self.interfaces)
+
+    def test_module_entry_call_contracts(self):
+        g = entry_grammar
+        site, = calls(self.named["ExportDeclaration[1,0].ExportEntries"].steps[0])
+        self.assertEqual((site.name, site.base, site.args), (g.VIA_EXPORT, "|NamedExports|", ("*null*",)))
+        self.assertEqual(self.interfaces[g.VIA_EXPORT].inputs, ("ModuleRequest|Null",))
+        self.assertEqual(self.interfaces[g.VIA_IMPORT].inputs, ("ModuleRequest",))
+        pair = self.named["ExportSpecifier[1,0].ExportEntriesForModule"]
+        self.assertEqual([s.base for step in pair.steps for s in calls(step)],
+                         ["the first |ModuleExportName|", "the second |ModuleExportName|"])
+        for op in g.OPS:
+            r = next(r for r in self.rules if g.METHOD.get(r.clause) == op)
+            slot = self.interfaces[op]
+            for bad in (replace(slot, receiver="Module"), replace(slot, result="String"),
+                        replace(slot, inputs=("ModuleRequest", "Null")), replace(slot, completion=True)):
+                with self.subTest(op=op, bad=bad), self.assertRaisesRegex(ValueError, "contract"):
+                    check_rule(r, {**self.interfaces, op: bad})
+        r = self.named["ImportDeclaration[0,1].ModuleRequests"]
+        for op in ("SV", g.ATTR):
+            with self.assertRaisesRegex(ValueError, "wrong .* result"):
+                check_rule(r, {**self.interfaces, op: replace(self.interfaces[op], result="Key")})
+
+    def test_module_entry_trees_recheck_roles_and_prose(self):
+        g, tr = entry_grammar, entry_tree
+        found = {}
+        for rule in self.rules:
+            if rule.clause not in g.METHOD:
+                continue
+            for alt in g.GROUPS[g.METHOD[rule.clause]][rule.production]:
+                name = alt.target
+                body, _ = tr.pattern(alt)
+                obj = {"head": tr.heading(alt), "body": body}
+                tr.collect(found, name, obj["head"], obj)
+                prose = tuple(line[3:] for line in rule.steps if line.startswith("1. Sort "))
+                proof = tr.witness(rule, alt, obj, prose)
+                self.assertIn(entry_model.read(rule)[0].name, proof)
+                if prose:
+                    with self.assertRaises(ValueError):
+                        tr.witness(rule, alt, obj)
+                head = json.dumps(obj["head"])
+                for a, b in (('"subIdx": 0', '"subIdx": false'), ('"isStatic": true', '"isStatic": false'),
+                             (" or *null*", ""), ('"module"', '"other"')):
+                    if a in head:
+                        with self.subTest(op=name, header=a), self.assertRaises(ValueError):
+                            tr.collect({}, name, json.loads(head.replace(a, b)), obj)
+                tree = json.dumps(body)
+                for a, b in (('"ordinal": 1', '"ordinal": 2'), ('"mr2"', '"mr"'), ('"negation": true', '"negation": false'),
+                             ('"Key"', '"Value"'), ("UTF-16", "UTF-8"), ("all-but-default", "all"),
+                             ("ExportName", "LocalName"), ("NullLiteral", "UndefinedLiteral"),
+                             ("ModuleRequestsEqual", "SameValue"), ('"module"', '"other"')):
+                    if a in tree:
+                        wrong = {"body": json.loads(tree.replace(a, b, 1))}
+                        with self.subTest(op=name, field=a), self.assertRaises(ValueError):
+                            tr.witness(rule, alt, wrong, prose)
+        self.assertEqual(found.keys(), g.EXPLICIT.keys())
 
     def test_instantiation_receivers_parameters_and_chains(self):
         g = instantiation_grammar
@@ -8599,7 +8719,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 745, "steps": 3254, "tests": 945, "assertions": 160, "calls": 1300,
+            "rules": 789, "steps": 3373, "tests": 948, "assertions": 160, "calls": 1349,
             "propagate": 500, "normal": 100, "captured": 20, "saved": 17, "refinements": 128, "from_assertions": 11, "suppressed": 7,
         })
         lines = SNAPSHOT.splitlines()
@@ -8667,7 +8787,7 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 76)
+        self.assertEqual(len(data["interfaces"]), 79)
         self.assertIn("BindingClassDeclarationEvaluation", data["interfaces"])
         cls = self.interfaces["BindingClassDeclarationEvaluation"]
         self.assertEqual((cls.kind, cls.receiver, cls.inputs, cls.result, cls.completion),
@@ -15255,6 +15375,44 @@ class Check(unittest.TestCase):
                 ("Spread => property_definition_4_0", 'Spread => Some(JSString::ascii(""))')):
             with self.subTest(change=old):
                 self.reject_mutation(prop_model.OUTPUT, old, wrong, law)
+
+    def test_module_dependencies_need_sorted_keys_and_the_first_request(self):
+        for file, old, wrong, law in (
+            (entry_model.RULES, "items.sort_by(ModuleText::attr_key)", "items", "module_attributes"),
+            (entry_model.RULES, "Module::Attribute::mk(key, value), ..rest",
+             "Module::Attribute::mk(value, key), ..rest", "module_attributes"),
+            (entry_model.RULES, "Module::requests_equal(q, p)", "Module::requests_equal(p, q)", "module_dependencies"),
+            (entry_model.RULES, "xs ++ [q]", "[q, ..xs]", "module_dependencies"),
+            (entry_model.OUTPUT, "SideEffectWith(x, y) => [requests_import_declaration_1_1(x, attributes_with_clause(y))]",
+             "SideEffectWith(x, _) => [requests_import_declaration_1_1(x, [])]", "module_dependencies"),
+            (entry_model.OUTPUT, "OneItem(x) => requests_module_item_list_0_0(requests_module_item(x))",
+             "OneItem(_) => []", "module_dependencies"),
+        ):
+            with self.subTest(change=old):
+                self.reject_mutation(file, old, wrong, law + ".hthr")
+
+    def test_module_entries_must_preserve_the_source_and_local_names(self):
+        for file, old, wrong, law in (
+            (entry_model.RULES, "NamedImport(source), name", "NamedImport(source), source", "module_text_imports"),
+            (entry_model.OUTPUT, "imports_import_clause_4_0(imports_imported_default_binding(x, request), imports_named_imports(y, request))",
+             "imports_import_clause_4_0(imports_named_imports(y, request), imports_imported_default_binding(x, request))", "module_text_imports"),
+            (entry_model.OUTPUT, "imports_import_declaration_0_0(requests_import_declaration_0_1(y, attributes_with_clause(z))",
+             "imports_import_declaration_0_0(requests_import_declaration_0_1(y, [])", "module_text_imports"),
+            (entry_model.OUTPUT, "exports_export_declaration_0_0(requests_export_declaration_0_1(y, attributes_with_clause(z))",
+             "exports_export_declaration_0_0(requests_export_declaration_0_1(y, [])", "module_text_exports"),
+            (entry_model.RULES, "Module::ReExport::mk(name, q, NamedImport(source))",
+             "Module::ReExport::mk(source, q, NamedImport(name))", "module_text_exports"),
+            (entry_model.RULES, "[StarEntry(request)]", "[]", "module_text_exports"),
+            (entry_model.RULES, "Module::ReExport::mk(name, request, NamespaceImport)",
+             "Module::ReExport::mk(name, request, NamedImport(name))", "module_text_exports"),
+            (entry_model.OUTPUT, "exports_named_exports(x, Some(request))",
+             "exports_named_exports(x, None)", "module_text_exports"),
+        ):
+            with self.subTest(change=old):
+                self.reject_mutation(file, old, wrong, law + ".hthr")
+        for law in ("module_text_graph", "module_forwarding", "module_probe"):
+            result = self.check(law + ".hthr")
+            self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_date_hint_proofs_replay_in_the_reference_kernel(self):
         wire = self.directory / "date.k1"

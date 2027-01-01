@@ -1,0 +1,296 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::module_text_inputs;
+
+// ECMA-262 #sec-withclausetoattributes
+// WithEntries : AttributeKey `:` StringLiteral
+fn ModuleText::attributes_with_entries_0_0(key: JSString, value: JSString) → List<Module::Attribute> {
+    [Module::Attribute::mk(key, value)]
+}
+
+// ECMA-262 #sec-withclausetoattributes
+// WithEntries : AttributeKey `:` StringLiteral `,` WithEntries
+fn ModuleText::attributes_with_entries_1_0(
+    key: JSString,
+    value: JSString,
+    rest: List<Module::Attribute>,
+) → List<Module::Attribute> {
+    [Module::Attribute::mk(key, value), ..rest]
+}
+
+// ECMA-262 #sec-withclausetoattributes
+// WithClause : `with` `{` `}`
+fn ModuleText::attributes_with_clause_0_0 → List<Module::Attribute> { [] }
+
+// ECMA-262 #sec-withclausetoattributes
+// WithClause : `with` `{` WithEntries `,`? `}`
+fn ModuleText::attributes_with_clause_1_0(items: List<Module::Attribute>) → List<Module::Attribute> {
+    items.sort_by(ModuleText::attr_key)
+}
+
+// ECMA-262 #sec-static-semantics-modulerequests
+// ImportDeclaration : `import` ImportClause FromClause `;`
+fn ModuleText::requests_import_declaration_0_0(specifier: JSString) → Module::Request {
+    Module::Request::mk(specifier, [])
+}
+
+// ECMA-262 #sec-static-semantics-modulerequests
+// ImportDeclaration : `import` ImportClause FromClause WithClause `;`
+fn ModuleText::requests_import_declaration_0_1(specifier: JSString, attrs: List<Module::Attribute>) → Module::Request {
+    Module::Request::mk(specifier, attrs)
+}
+
+// ECMA-262 #sec-static-semantics-modulerequests
+// ImportDeclaration : `import` ModuleSpecifier `;`
+fn ModuleText::requests_import_declaration_1_0(specifier: JSString) → Module::Request {
+    Module::Request::mk(specifier, [])
+}
+
+// ECMA-262 #sec-static-semantics-modulerequests
+// ImportDeclaration : `import` ModuleSpecifier WithClause `;`
+fn ModuleText::requests_import_declaration_1_1(specifier: JSString, attrs: List<Module::Attribute>) → Module::Request {
+    Module::Request::mk(specifier, attrs)
+}
+
+// ECMA-262 #sec-static-semantics-modulerequests
+// ExportDeclaration : `export` ExportFromClause FromClause `;`
+fn ModuleText::requests_export_declaration_0_0(specifier: JSString) → Module::Request {
+    Module::Request::mk(specifier, [])
+}
+
+// ECMA-262 #sec-static-semantics-modulerequests
+// ExportDeclaration : `export` ExportFromClause FromClause WithClause `;`
+fn ModuleText::requests_export_declaration_0_1(specifier: JSString, attrs: List<Module::Attribute>) → Module::Request {
+    Module::Request::mk(specifier, attrs)
+}
+
+// ECMA-262 #sec-static-semantics-modulerequests
+// ExportDeclaration : `export` NamedExports `;` / `export` VariableStatement / `export` Declaration / `export` `default` HoistableDeclaration / `export` `default` ClassDeclaration / `export` `default` AssignmentExpression `;`
+fn ModuleText::requests_export_declaration_1_0 → List<Module::Request> { [] }
+
+// ECMA-262 #sec-static-semantics-modulerequests
+// ModuleItem : StatementListItem
+fn ModuleText::requests_module_item_2_0 → List<Module::Request> { [] }
+
+// ECMA-262 #sec-static-semantics-modulerequests
+// ModuleItemList : ModuleItem
+fn ModuleText::requests_module_item_list_0_0(item: List<Module::Request>) → List<Module::Request> { item }
+
+// ECMA-262 #sec-static-semantics-modulerequests
+// ModuleItemList : ModuleItemList ModuleItem
+fn ModuleText::requests_module_item_list_1_0(
+    first: List<Module::Request>,
+    more: List<Module::Request>,
+) → List<Module::Request> {
+    more.foldl(λ xs q => if xs.any(λ p => Module::requests_equal(q, p)) { xs } else { xs ++ [q] }, first)
+}
+
+// ECMA-262 #sec-static-semantics-modulerequests
+// Module : [empty]
+fn ModuleText::requests_0_0 → List<Module::Request> { [] }
+
+// ECMA-262 #sec-static-semantics-importentries
+// ImportDeclaration : `import` ImportClause FromClause WithClause? `;`
+fn ModuleText::imports_import_declaration_0_0(
+    request: Module::Request,
+    via: Module::Request → List<Module::ImportEntry>,
+) → List<Module::ImportEntry> {
+    via(request)
+}
+
+// ECMA-262 #sec-static-semantics-importentries
+// ImportDeclaration : `import` ModuleSpecifier WithClause? `;`
+fn ModuleText::imports_import_declaration_1_0 → List<Module::ImportEntry> { [] }
+
+// ECMA-262 #sec-static-semantics-importentries
+// ModuleItem : ExportDeclaration / StatementListItem
+fn ModuleText::imports_module_item_1_0 → List<Module::ImportEntry> { [] }
+
+// ECMA-262 #sec-static-semantics-importentries
+// ModuleItemList : ModuleItemList ModuleItem
+fn ModuleText::imports_module_item_list_1_0(
+    first: List<Module::ImportEntry>,
+    more: List<Module::ImportEntry>,
+) → List<Module::ImportEntry> {
+    first ++ more
+}
+
+// ECMA-262 #sec-static-semantics-importentries
+// Module : [empty]
+fn ModuleText::imports_0_0 → List<Module::ImportEntry> { [] }
+
+// ECMA-262 #sec-static-semantics-importentriesformodule
+// ImportedDefaultBinding : ImportedBinding
+fn ModuleText::imports_imported_default_binding_0_0(
+    request: Module::Request,
+    name: JSString,
+) → List<Module::ImportEntry> {
+    [Module::ImportEntry::mk(request, NamedImport(JSString::ascii("default")), name)]
+}
+
+// ECMA-262 #sec-static-semantics-importentriesformodule
+// NameSpaceImport : `*` `as` ImportedBinding
+fn ModuleText::imports_name_space_import_0_0(request: Module::Request, name: JSString) → List<Module::ImportEntry> {
+    [Module::ImportEntry::mk(request, NamespaceImport, name)]
+}
+
+// ECMA-262 #sec-static-semantics-importentriesformodule
+// ImportSpecifier : ImportedBinding
+fn ModuleText::imports_import_specifier_0_0(request: Module::Request, name: JSString) → List<Module::ImportEntry> {
+    [Module::ImportEntry::mk(request, NamedImport(name), name)]
+}
+
+// ECMA-262 #sec-static-semantics-importentriesformodule
+// ImportSpecifier : ModuleExportName `as` ImportedBinding
+fn ModuleText::imports_import_specifier_1_0(
+    request: Module::Request,
+    source: JSString,
+    name: JSString,
+) → List<Module::ImportEntry> {
+    [Module::ImportEntry::mk(request, NamedImport(source), name)]
+}
+
+// ECMA-262 #sec-static-semantics-importentriesformodule
+// ImportsList : ImportsList `,` ImportSpecifier
+fn ModuleText::imports_imports_list_1_0(
+    first: List<Module::ImportEntry>,
+    more: List<Module::ImportEntry>,
+) → List<Module::ImportEntry> {
+    first ++ more
+}
+
+// ECMA-262 #sec-static-semantics-importentriesformodule
+// NamedImports : `{` `}`
+fn ModuleText::imports_named_imports_0_0 → List<Module::ImportEntry> { [] }
+
+// ECMA-262 #sec-static-semantics-importentriesformodule
+// ImportClause : ImportedDefaultBinding `,` NameSpaceImport
+fn ModuleText::imports_import_clause_3_0(
+    first: List<Module::ImportEntry>,
+    more: List<Module::ImportEntry>,
+) → List<Module::ImportEntry> {
+    first ++ more
+}
+
+// ECMA-262 #sec-static-semantics-importentriesformodule
+// ImportClause : ImportedDefaultBinding `,` NamedImports
+fn ModuleText::imports_import_clause_4_0(
+    first: List<Module::ImportEntry>,
+    more: List<Module::ImportEntry>,
+) → List<Module::ImportEntry> {
+    first ++ more
+}
+
+// ECMA-262 #sec-static-semantics-exportentries
+// ExportDeclaration : `export` ExportFromClause FromClause WithClause? `;`
+fn ModuleText::exports_export_declaration_0_0(
+    request: Module::Request,
+    via: Module::Request → List<Module::ExportEntry>,
+) → List<Module::ExportEntry> {
+    via(request)
+}
+
+// ECMA-262 #sec-static-semantics-exportentries
+// ExportDeclaration : `export` NamedExports `;`
+fn ModuleText::exports_export_declaration_1_0(
+    via: Option<Module::Request> → List<Module::ExportEntry>,
+) → List<Module::ExportEntry> {
+    via(None)
+}
+
+// ECMA-262 #sec-static-semantics-exportentries
+// ExportDeclaration : `export` VariableStatement
+fn ModuleText::exports_export_declaration_2_0(names: List<JSString>) → List<Module::ExportEntry> {
+    names.map(λ x => LocalEntry(Module::LocalExport::mk(x, x)))
+}
+
+// ECMA-262 #sec-static-semantics-exportentries
+// ExportDeclaration : `export` Declaration
+fn ModuleText::exports_export_declaration_3_0(names: List<JSString>) → List<Module::ExportEntry> {
+    names.map(λ x => LocalEntry(Module::LocalExport::mk(x, x)))
+}
+
+// ECMA-262 #sec-static-semantics-exportentries
+// ExportDeclaration : `export` `default` HoistableDeclaration
+fn ModuleText::exports_export_declaration_4_0(name: JSString) → List<Module::ExportEntry> {
+    [LocalEntry(Module::LocalExport::mk(JSString::ascii("default"), name))]
+}
+
+// ECMA-262 #sec-static-semantics-exportentries
+// ExportDeclaration : `export` `default` ClassDeclaration
+fn ModuleText::exports_export_declaration_5_0(name: JSString) → List<Module::ExportEntry> {
+    [LocalEntry(Module::LocalExport::mk(JSString::ascii("default"), name))]
+}
+
+// ECMA-262 #sec-static-semantics-exportentries
+// ExportDeclaration : `export` `default` AssignmentExpression `;`
+fn ModuleText::exports_export_declaration_6_0 → List<Module::ExportEntry> {
+    [LocalEntry(Module::LocalExport::mk(JSString::ascii("default"), Names::marker))]
+}
+
+// ECMA-262 #sec-static-semantics-exportentries
+// ModuleItem : ImportDeclaration / StatementListItem
+fn ModuleText::exports_module_item_0_0 → List<Module::ExportEntry> { [] }
+
+// ECMA-262 #sec-static-semantics-exportentries
+// ModuleItemList : ModuleItemList ModuleItem
+fn ModuleText::exports_module_item_list_1_0(
+    first: List<Module::ExportEntry>,
+    more: List<Module::ExportEntry>,
+) → List<Module::ExportEntry> {
+    first ++ more
+}
+
+// ECMA-262 #sec-static-semantics-exportentries
+// Module : [empty]
+fn ModuleText::exports_0_0 → List<Module::ExportEntry> { [] }
+
+// ECMA-262 #sec-static-semantics-exportentriesformodule
+// ExportSpecifier : ModuleExportName
+fn ModuleText::exports_export_specifier_0_0(
+    request: Option<Module::Request>,
+    source: JSString,
+) → List<Module::ExportEntry> {
+    match request {
+        None => [LocalEntry(Module::LocalExport::mk(source, source))],
+        Some(q) => [IndirectEntry(Module::ReExport::mk(source, q, NamedImport(source)))],
+    }
+}
+
+// ECMA-262 #sec-static-semantics-exportentriesformodule
+// ExportSpecifier : ModuleExportName `as` ModuleExportName
+fn ModuleText::exports_export_specifier_1_0(
+    request: Option<Module::Request>,
+    source: JSString,
+    name: JSString,
+) → List<Module::ExportEntry> {
+    match request {
+        None => [LocalEntry(Module::LocalExport::mk(name, source))],
+        Some(q) => [IndirectEntry(Module::ReExport::mk(name, q, NamedImport(source)))],
+    }
+}
+
+// ECMA-262 #sec-static-semantics-exportentriesformodule
+// ExportsList : ExportsList `,` ExportSpecifier
+fn ModuleText::exports_exports_list_1_0(
+    first: List<Module::ExportEntry>,
+    more: List<Module::ExportEntry>,
+) → List<Module::ExportEntry> {
+    first ++ more
+}
+
+// ECMA-262 #sec-static-semantics-exportentriesformodule
+// NamedExports : `{` `}`
+fn ModuleText::exports_named_exports_0_0 → List<Module::ExportEntry> { [] }
+
+// ECMA-262 #sec-static-semantics-exportentriesformodule
+// ExportFromClause : `*`
+fn ModuleText::exports_export_from_clause_0_0(request: Module::Request) → List<Module::ExportEntry> {
+    [StarEntry(request)]
+}
+
+// ECMA-262 #sec-static-semantics-exportentriesformodule
+// ExportFromClause : `*` `as` ModuleExportName
+fn ModuleText::exports_export_from_clause_1_0(request: Module::Request, name: JSString) → List<Module::ExportEntry> {
+    [IndirectEntry(Module::ReExport::mk(name, request, NamespaceImport))]
+}

@@ -1,0 +1,160 @@
+// The WithClause sort is by decoded key alone. Keep source order
+// available for the early error on repeated attribute names.
+import self::module_text;
+import std::data::list::keyed;
+
+namespace ModuleText {
+    fn written(t: WithEntries) → List<Module::Attribute> {
+        match t {
+            OneAttribute(k, v) => [Module::Attribute::mk(StaticKey::attribute(k), v)],
+            MoreAttributes(k, v, _) with (rest) => [Module::Attribute::mk(StaticKey::attribute(k), v), ..rest],
+        }
+    }
+
+    fn prop_names(t: WithEntries) → List<Option<JSString>> {
+        match t {
+            OneAttribute(k, _) => [StaticKey::attribute_key(k)],
+            MoreAttributes(k, _, _) with (rest) => [StaticKey::attribute_key(k), ..rest],
+        }
+    }
+
+    theorem as_written(t: WithEntries): attributes_with_entries(t) = written(t) {
+        match t {
+            OneAttribute(_, _) => Refl(),
+            MoreAttributes(_, _, _) with (ih) => cong_cons(Refl(), ih),
+        }
+    }
+
+    theorem decoded(t: WithEntries): prop_names(t) = written(t).map(λ a => Some(a.key)) {
+        match t {
+            OneAttribute(k, _) => cong_cons(StaticKey::attribute_total(k), Refl()),
+            MoreAttributes(k, _, _) with (ih) => cong_cons(StaticKey::attribute_total(k), ih),
+        }
+    }
+
+    fn unsorted(t: WithClause) → List<Module::Attribute> {
+        match t {
+            EmptyWith => [],
+            Attributes(entries) => written(entries),
+        }
+    }
+
+    fn key_of(a: Module::Attribute) → JSString { a.key }
+
+    fn Distinct(t: WithClause) → Sort { NoDup(unsorted(t).map(key_of)) }
+
+    theorem sorted_attributes(t: WithClause): attributes_with_clause(t) = unsorted(t).sort_by(attr_key) {
+        match t {
+            EmptyWith => Refl(),
+            Attributes(items) => cong_fn(λ xs => xs.sort_by(attr_key), as_written(items)),
+        }
+    }
+
+    theorem retained(t: WithClause): Perm(Module::Attribute, unsorted(t), attributes_with_clause(t)) {
+        rw(sorted_attributes);
+        List::perm_sort_by(unsorted(t), attr_key)
+    }
+
+    theorem key_order(t: WithClause): SortedBy(attr_key, attributes_with_clause(t)) {
+        rw(sorted_attributes);
+        List::sorted_sort_by(unsorted(t), attr_key)
+    }
+
+    fn annotated(s: JSString, t: WithClause) → Module::Request {
+        Module::Request::mk(s, attributes_with_clause(t))
+    }
+
+    theorem no_duplicates(s: JSString, t: WithClause): Distinct(t) ↔ Module::UniqueKeys(annotated(s, t)) {
+        have p := Perm::map(unsorted(t), key_of, attributes_with_clause(t), retained(t));
+        ⟨Perm::nodup(_, _, p), Perm::nodup(_, _, Perm::sym(p))⟩
+    }
+
+    theorem key_sequence(xs: List<Module::Attribute>, ordered: SortedBy(attr_key, xs)): Sorted(xs.map(attr_key)) {
+        pairwise_map(xs, attr_key, λ a b => attr_key(a) <= attr_key(b), λ k l => k <= l,
+            λ _ _ h => h, ordered)
+    }
+
+    // Equality of projected keys determines the full records only
+    // when values have to travel with keys and no key occurs twice.
+    theorem agree_rows(xs: List<Module::Attribute>):
+        ∀ ys: List<Module::Attribute>, NoDup(xs.map(key_of))
+            → Perm(Module::Attribute, xs, ys)
+            → xs.map(attr_key) = ys.map(attr_key)
+            → xs = ys
+    {
+        match xs {
+            [] => λ ys _ _ h => match ys {
+                [] => Refl(),
+                [_, .._] => by ground(h),
+            },
+            [x, ..t] with (ih) => λ ys nd p h => match ys {
+                [] => by ground(h),
+                [y, ..r] => {
+                    have eq := JSString::sort_key_inj(x.key, y.key, cons_inj(h).fst);
+                    have un := @UniqueKeys::nodup_keys(Module::Attribute, JSString, [x, ..t], key_of).mpr(nd);
+                    have same: x = y := UniqueKeys::mem_eq(un, Inl(Refl()), Perm::mem(Perm::sym(p), Inl(Refl())), eq);
+                    rw(-same) in p;
+                    cong_cons(same, ih(r, nd.snd, Perm::cons_inv(x, t, r, p), cons_inj(h).snd))
+                },
+            },
+        }
+    }
+
+    theorem canonical_rows(
+        xs, ys: List<Module::Attribute>,
+        left: SortedBy(attr_key, xs), right: SortedBy(attr_key, ys), nd: NoDup(xs.map(key_of)),
+        p: Perm(Module::Attribute, xs, ys),
+    ): xs = ys {
+        have a := List::sort_unique(Perm::refl(xs.map(attr_key)), key_sequence(xs, left));
+        have b := List::sort_unique(Perm::map(xs, attr_key, ys, p), key_sequence(ys, right));
+        agree_rows(xs, ys, nd, p, a.symm.trans(b))
+    }
+
+    fn Ordered(q: Module::Request) → Sort { SortedBy(attr_key, q.attributes) }
+
+    theorem exact_match(
+        q, p: Module::Request,
+        left: Ordered(q), right: Ordered(p), keys: Module::UniqueKeys(q),
+    ): Module::requests_equal(q, p) = true ↔ q = p {
+        ⟨
+            λ hit => {
+                have ⟨spec, perm⟩ := Module::unique_keys(q, p, keys).mp(hit);
+                have eq := canonical_rows(q.attributes, p.attributes, left, right, keys, perm);
+                have eta: ∀ r: Module::Request, Module::Request::mk(r.specifier, r.attributes) = r :=
+                    λ r => match r {
+                        _ => Refl(),
+                    };
+                rw(-eta(q), -eta(p), spec, eq);
+                Refl()
+            },
+            λ eq => { rw(eq); Module::self_match(p) },
+        ⟩
+    }
+
+    theorem same_request(s, u: JSString, a, b: WithClause, keys: Distinct(a)):
+        annotated(s, a) = annotated(u, b) ↔ s = u ∧ Perm(Module::Attribute, unsorted(a), unsorted(b))
+    {
+        let q := annotated(s, a);
+        let p := annotated(u, b);
+        have nd := no_duplicates(s, a).mp(keys);
+        have match_records := exact_match(q, p, key_order(a), key_order(b), nd);
+        have match_attrs := Module::unique_keys(q, p, nd);
+        ⟨
+            λ eq => {
+                have ⟨spec, perm⟩ := match_attrs.mp(match_records.mpr(eq));
+                ⟨spec, Perm::trans(_, _, _, retained(a), Perm::trans(_, _, _, perm, Perm::sym(retained(b))))⟩
+            },
+            λ ⟨spec, perm⟩ =>
+                match_records.mp(match_attrs.mpr(⟨spec, Perm::trans(_, _, _, Perm::sym(retained(a)), Perm::trans(_, _, _, perm, retained(b)))⟩)),
+        ⟩
+    }
+
+    // Literal and escaped spellings cannot bypass the uniqueness check.
+    theorem repeated_key(a, b: StaticKey::Word, v, w: JSString, literal: b.text = Identifiers::literal(a.text)):
+        ¬Distinct(Attributes(MoreAttributes(AttributeId(a), v, OneAttribute(AttributeId(b), w))))
+    {
+        have eq: StaticKey::attribute(AttributeId(a)) = StaticKey::attribute(AttributeId(b)) :=
+            Option::some_inj(StaticKey::escape_unchanged(a, b, literal));
+        λ nd => nd.fst(Inl(eq))
+    }
+}

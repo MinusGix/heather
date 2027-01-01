@@ -1,0 +1,124 @@
+// Only the parser and Contains await remain parameterized at this
+// boundary. The three entry operations are fixed by the same tree.
+import self::module_text_edges;
+import self::module_construction;
+import self::module_inventory;
+
+namespace ModuleText {
+    fn Parser<E> → Sort { List<JSCodePoint> → Result<Program, Module::Errors<E>> }
+
+    fn grammar<E>(parse: Parser<E>, awaits: Program → Bool) → Module::Grammar<Program, E> {
+        Module::Grammar::mk(parse, requests, imports, exports, awaits)
+    }
+
+    fn parse_module<E, R, H>(
+        parse: Parser<E>,
+        awaits: Program → Bool,
+        source: List<JSCodePoint>,
+        realm: R,
+        host: H,
+    ) → Result<Module::NewModule<Program, R, H>, Module::Errors<E>> {
+        Module::parse_module(grammar(parse, awaits), source, realm, host)
+    }
+
+    theorem built<E, R, H>(
+        parse: Parser<E>, awaits: Program → Bool, source: List<JSCodePoint>, realm: R, host: H,
+        m: Module::NewModule<Program, R, H>,
+        success: parse_module(parse, awaits, source, realm, host) = Ok(m),
+    ):
+        parse(source) = Ok(m.body)
+            ∧ m.requested = requests(m.body)
+            ∧ m.imports = imports(m.body)
+            ∧ m.exports = Module::partition(imports(m.body), exports(m.body))
+            ∧ m.has_tla = awaits(m.body)
+            ∧ m.loaded = []
+    {
+        let g := grammar(parse, awaits);
+        match h: parse(source) {
+            Err(errors) => false_elim(Result::ok_ne_err(
+                success.symm.trans(Module::parse_errors(g, source, realm, host, errors, h))
+            )),
+            Ok(body) => {
+                have eq := Result::ok_inj(success.symm.trans(Module::parse_body(g, source, realm, host, body, h)));
+                rw(eq);
+                ⟨h, Refl(), Refl(), Refl(), Refl(), Refl()⟩
+            },
+        }
+    }
+
+    theorem built_edges<E, R, H>(
+        parse: Parser<E>, awaits: Program → Bool, source: List<JSCodePoint>, realm: R, host: H,
+        m: Module::NewModule<Program, R, H>,
+        success: parse_module(parse, awaits, source, realm, host) = Ok(m),
+        keys: ValidKeys(m.body),
+    ): NoDup(m.requested) ∧ Edges(m.requested, m.imports, m.exports) {
+        have ⟨_, deps, ins, outs, _, _⟩ := built(parse, awaits, source, realm, host, m, success);
+        rw(deps, ins, outs);
+        ⟨no_repeat(m.body), edges(m.body, keys)⟩
+    }
+
+    fn Fulfilled(ids: List<ℕ>, rows: List<Module::Loaded>, qs: List<Module::Request>) → Sort {
+        ∀ q ∈ qs, Module::LoadedRequest(ids, rows, q)
+    }
+
+    theorem after_loading<E, R, H>(
+        parse: Parser<E>, awaits: Program → Bool, source: List<JSCodePoint>, realm: R, host: H,
+        m: Module::NewModule<Program, R, H>,
+        success: parse_module(parse, awaits, source, realm, host) = Ok(m),
+        keys: ValidKeys(m.body),
+        ids: List<ℕ>, rows: List<Module::Loaded>,
+        ready: Fulfilled(ids, rows, m.requested),
+    ):
+        (∀ i ∈ m.imports, Module::LoadedRequest(ids, rows, i.request))
+            ∧ Module::Complete(ids, Module::loaded_source(m, rows))
+    {
+        have ⟨_, ins, outs, stars⟩ := built_edges(parse, awaits, source, realm, host, m, success, keys);
+        ⟨λ i hit => ready(i.request, ins(i, hit)), λ e hit => ready(e.request, outs(e, hit)),
+            λ q hit => ready(q, stars(q, hit))⟩
+    }
+
+    // The finite host may also provide synthetic modules. Text
+    // modules need loading evidence only for the de-duplicated list.
+    fn Produced<E, R, H>(parse: Parser<E>, awaits: Program → Bool, ids: List<ℕ>, record: Module::Record) → Sort {
+        match record {
+            SyntheticModule(_) => Unit,
+            TextModule(s) => ∃ source: List<JSCodePoint>, ∃ realm: R, ∃ host: H,
+                ∃ m: Module::NewModule<Program, R, H>,
+                parse_module(parse, awaits, source, realm, host) = Ok(m)
+                    ∧ ValidKeys(m.body)
+                    ∧ s = Module::loaded_source(m, s.loaded)
+                    ∧ Fulfilled(ids, s.loaded, m.requested),
+        }
+    }
+
+    theorem loaded<E, R, H>(
+        parse: Parser<E>, awaits: Program → Bool, ids: List<ℕ>, g: Module::Graph,
+        ready: ∀ id ∈ ids, ∃ record: Module::Record, g(id) = Some(record)
+            ∧ Produced<E, R, H>(parse, awaits, ids, record),
+    ): Module::LoadedGraph(g, ids) {
+        λ id m => {
+            have ⟨r, at, ok⟩ := ready(id, m);
+            apply Exists::mk(r);
+            ⟨at, match r generalizing (ok) {
+                SyntheticModule(_) => Triv,
+                TextModule(s) => {
+                    have ⟨source, realm, host, result, success, keys, eq, known⟩ := ok;
+                    rw(eq);
+                    after_loading(parse, awaits, source, realm, host, result, success, keys, ids, s.loaded, known).right
+                },
+            }⟩
+        }
+    }
+
+    theorem resolves<E, R, H>(
+        parse: Parser<E>, awaits: Program → Bool, ids: List<ℕ>, g: Module::Graph,
+        ready: ∀ id ∈ ids, ∃ record: Module::Record, g(id) = Some(record)
+            ∧ Produced<E, R, H>(parse, awaits, ids, record),
+        q: Module::Query,
+        member: q.module_id ∈ ids,
+    ): ∃ answer: Module::Resolution, ∃ path: List<Module::Query>,
+        Module::resolve_loaded(g, ids, q) = ResolvedExport(answer, path)
+    {
+        Module::terminates(g, ids, loaded(parse, awaits, ids, g, ready), q, member)
+    }
+}

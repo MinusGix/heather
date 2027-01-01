@@ -18,6 +18,7 @@ import scope_grammar
 import identifier_grammar
 import instantiation_grammar
 import prop_grammar
+import entry_grammar
 
 
 @dataclass(frozen=True)
@@ -59,6 +60,8 @@ FAMILIES = (
     Family("instantiations", "Function declarations", instantiation_grammar, "instantiation_inputs", ("StringValue",)),
     Family("properties", "Static property names", prop_grammar, "static_key_inputs",
            ("StringValue", "NumericValue", "SV")),
+    Family("entries", "Module requests and entries", entry_grammar, "module_text_inputs",
+           ("PropName", "BoundNames", "StringValue", "SV")),
 )
 
 

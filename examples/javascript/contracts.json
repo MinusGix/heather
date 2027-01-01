@@ -299,6 +299,7 @@
     "sec-module-semantics-static-semantics-early-errors": 26301,
     "sec-importedlocalnames": 26345,
     "sec-ModuleRequestsEqual": 26494,
+    "sec-static-semantics-modulerequests": 26520,
     "sec-parsemodule": 28422,
     "sec-getexportednames": 28475,
     "sec-resolveexport": 28516,
@@ -307,6 +308,11 @@
     "sec-GetImportedModule": 28887,
     "sec-getmodulenamespace": 29022,
     "sec-module-semantics-runtime-semantics-evaluation": 29050,
+    "sec-static-semantics-importentries": 29152,
+    "sec-static-semantics-importentriesformodule": 29185,
+    "sec-withclausetoattributes": 29242,
+    "sec-static-semantics-exportentries": 29472,
+    "sec-static-semantics-exportentriesformodule": 29541,
     "sec-exports-runtime-semantics-evaluation": 29623,
     "sec-object.create": 30585,
     "sec-object.defineproperties": 30598,
@@ -1348,6 +1354,114 @@
       29130,
       29131,
       29132
+    ]
+  },
+  "entry_grammar": {
+    "Module": [
+      26278,
+      26279
+    ],
+    "ModuleBody": [
+      26281,
+      26282
+    ],
+    "ModuleItemList": [
+      26284,
+      26285,
+      26286
+    ],
+    "ModuleItem": [
+      26288,
+      26289,
+      26290,
+      26291
+    ],
+    "ImportDeclaration": [
+      29083,
+      29084,
+      29085
+    ],
+    "ImportClause": [
+      29087,
+      29088,
+      29089,
+      29090,
+      29091,
+      29092
+    ],
+    "ImportedDefaultBinding": [
+      29094,
+      29095
+    ],
+    "NameSpaceImport": [
+      29097,
+      29098
+    ],
+    "NamedImports": [
+      29100,
+      29101,
+      29102,
+      29103
+    ],
+    "FromClause": [
+      29105,
+      29106
+    ],
+    "ImportsList": [
+      29108,
+      29109,
+      29110
+    ],
+    "ImportSpecifier": [
+      29112,
+      29113,
+      29114
+    ],
+    "ModuleSpecifier": [
+      29116,
+      29117
+    ],
+    "WithClause": [
+      29122,
+      29123,
+      29124
+    ],
+    "WithEntries": [
+      29126,
+      29127,
+      29128
+    ],
+    "ExportDeclaration": [
+      29284,
+      29285,
+      29286,
+      29287,
+      29288,
+      29289,
+      29290,
+      29291
+    ],
+    "ExportFromClause": [
+      29293,
+      29294,
+      29295,
+      29296
+    ],
+    "NamedExports": [
+      29298,
+      29299,
+      29300,
+      29301
+    ],
+    "ExportsList": [
+      29303,
+      29304,
+      29305
+    ],
+    "ExportSpecifier": [
+      29307,
+      29308,
+      29309
     ]
   },
   "lexical_errors": {
@@ -3264,11 +3378,29 @@
       "line": 29153,
       "header": "ImportEntries ( ): a List of ImportEntry Records"
     },
+    "ImportEntriesForModule": {
+      "clause": "sec-static-semantics-importentriesformodule",
+      "kind": "syntax",
+      "line": 29186,
+      "header": "ImportEntriesForModule ( _module_: a ModuleRequest Record, ): a List of ImportEntry Records"
+    },
+    "WithClauseToAttributes": {
+      "clause": "sec-withclausetoattributes",
+      "kind": "syntax",
+      "line": 29243,
+      "header": "WithClauseToAttributes ( ): a List of ImportAttribute Records"
+    },
     "ExportEntries": {
       "clause": "sec-static-semantics-exportentries",
       "kind": "syntax",
       "line": 29473,
       "header": "ExportEntries ( ): a List of ExportEntry Records"
+    },
+    "ExportEntriesForModule": {
+      "clause": "sec-static-semantics-exportentriesformodule",
+      "kind": "syntax",
+      "line": 29542,
+      "header": "ExportEntriesForModule ( _module_: a ModuleRequest Record or *null*, ): a List of ExportEntry Records"
     },
     "[[GetPrototypeOf]]": {
       "clause": "table-essential-internal-methods",

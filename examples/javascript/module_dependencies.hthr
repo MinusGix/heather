@@ -1,0 +1,175 @@
+// Relate the generated fold to the list of ALL requests in the
+// source, including side-effect imports and empty re-export lists.
+import self::module_selection;
+
+namespace ModuleText {
+    fn mentions_list(t: ModuleItemList) → List<Module::Request> {
+        match t {
+            OneItem(x) => requests_module_item(x),
+            MoreItems(_, y) with (prior) => prior ++ requests_module_item(y),
+        }
+    }
+
+    fn mentions(t: Program) → List<Module::Request> {
+        match t {
+            EmptyModule => [],
+            Nonempty(Items(xs)) => mentions_list(xs),
+        }
+    }
+
+    fn clause(x: ModuleItem) → WithClause {
+        match x {
+            Import(ImportWith(_, _, a)) => a,
+            Import(SideEffectWith(_, a)) => a,
+            Export(ExportWith(_, _, a)) => a,
+            _ => EmptyWith,
+        }
+    }
+
+    fn EachList(t: ModuleItemList, p: ModuleItem → Sort) → Sort {
+        match t {
+            OneItem(x) => p(x),
+            MoreItems(_, y) with (prior) => prior ∧ p(y),
+        }
+    }
+
+    fn Each(t: Program, p: ModuleItem → Sort) → Sort {
+        match t {
+            EmptyModule => Unit,
+            Nonempty(Items(xs)) => EachList(xs, p),
+        }
+    }
+
+    fn ValidKeys(t: Program) → Sort { Each(t, λ x => Distinct(clause(x))) }
+
+    theorem first_item(x: ModuleItem): requests_module_item(x) = select(requests_module_item(x)) {
+        match x {
+            Import(d) => match d {
+                _ => Refl(),
+            },
+            Export(d) => match d {
+                _ => Refl(),
+            },
+            Local(_) => Refl(),
+        }
+    }
+
+    theorem select_list(xs: ModuleItemList): requests_module_item_list(xs) = select(mentions_list(xs)) {
+        match xs {
+            OneItem(x) => first_item(x),
+            MoreItems(_, y) with (ih) => {
+                rw(requests_module_item_list, ih, mentions_list, select, foldl_append);
+                Refl()
+            },
+        }
+    }
+
+    theorem selected(t: Program): requests(t) = select(mentions(t)) {
+        match t {
+            EmptyModule => Refl(),
+            Nonempty(Items(xs)) => select_list(xs),
+        }
+    }
+
+    theorem no_repeat(t: Program): NoDup(requests(t)) { rw(selected); distinct_selection(mentions(t)) }
+
+    theorem at_first(
+        t: Program, xs, ys: List<Module::Request>, q: Module::Request,
+        split: mentions(t) = xs ++ [q, ..ys],
+        fresh: seen(xs, q) = false,
+    ): ∃ tail: List<Module::Request>, requests(t) = select(xs) ++ [q, ..tail] {
+        rw(selected, split);
+        first_position(xs, ys, q, fresh)
+    }
+
+    theorem item_specifier(x: ModuleItem, q: Module::Request):
+        q ∈ requests_module_item(x) → q = annotated(q.specifier, clause(x))
+    {
+        match x {
+            Import(d) => match d {
+                _ => λ h => match h {
+                    Inl(eq) => { rw(eq); Refl() },
+                    Inr(no) => false_elim(no),
+                },
+            },
+            Export(d) => match d {
+                ExportFrom(_, _) => λ h => match h {
+                    Inl(eq) => { rw(eq); Refl() },
+                    Inr(no) => false_elim(no),
+                },
+                ExportWith(_, _, _) => λ h => match h {
+                    Inl(eq) => { rw(eq); Refl() },
+                    Inr(no) => false_elim(no),
+                },
+                _ => λ no => false_elim(no),
+            },
+            Local(_) => λ no => false_elim(no),
+        }
+    }
+
+    theorem origin_list(xs: ModuleItemList, q: Module::Request):
+        q ∈ mentions_list(xs) → ∃ x: ModuleItem, q ∈ requests_module_item(x)
+            ∧ ∀ p: ModuleItem → Sort, EachList(xs, p) → p(x)
+    {
+        match xs {
+            OneItem(x) => λ hit => ⟨x, hit, λ _ h => h⟩,
+            MoreItems(prior, y) with (ih) => λ hit =>
+                match mem_append(mentions_list(prior), requests_module_item(y), q, hit) {
+                    Inl(h) => {
+                        have ⟨x, m, a⟩ := ih(h);
+                        ⟨x, m, λ p ok => a(p, ok.left)⟩
+                    },
+                    Inr(h) => ⟨y, h, λ _ ok => ok.right⟩,
+                },
+        }
+    }
+
+    theorem origin(t: Program, q: Module::Request):
+        q ∈ mentions(t) → ∃ x: ModuleItem, q = annotated(q.specifier, clause(x))
+            ∧ ∀ p: ModuleItem → Sort, Each(t, p) → p(x)
+    {
+        match t {
+            EmptyModule => λ no => false_elim(no),
+            Nonempty(Items(xs)) => λ hit => {
+                have ⟨x, m, a⟩ := origin_list(xs, q, hit);
+                ⟨x, item_specifier(x, q, m), a⟩
+            },
+        }
+    }
+
+    theorem ordered(t: Program, q: Module::Request, mentioned: q ∈ mentions(t)): Ordered(q) {
+        have ⟨x, eq, _⟩ := origin(t, q, mentioned);
+        rw(eq);
+        key_order(clause(x))
+    }
+
+    theorem legal_keys(
+        t: Program,
+        keys: ValidKeys(t),
+        q: Module::Request,
+        mentioned: q ∈ mentions(t),
+    ): Module::UniqueKeys(q) {
+        have ⟨x, eq, all⟩ := origin(t, q, mentioned);
+        rw(eq);
+        no_duplicates(q.specifier, clause(x)).mp(all(λ item => Distinct(clause(item)), keys))
+    }
+
+    theorem represented(
+        t: Program, q: Module::Request,
+        mentioned: q ∈ mentions(t),
+    ): ∃ p ∈ requests(t), Module::requests_equal(q, p) {
+        have yes: seen(mentions(t), q) := List::any_iff.mpr(⟨q, mentioned, Module::self_match(q)⟩);
+        rw(-covered, -selected) in yes;
+        List::any_iff.mp(yes)
+    }
+
+    theorem requested(t: Program, keys: ValidKeys(t), q: Module::Request): q ∈ requests(t) ↔ q ∈ mentions(t) {
+        have sub: Included(requests(t), mentions(t)) := { rw(selected); subset(mentions(t)) };
+        ⟨sub(q), λ hit => {
+            have ⟨p, m, yes⟩ := represented(t, q, hit);
+            have eq := exact_match(q, p, ordered(t, q, hit), ordered(t, p, sub(p, m)),
+                legal_keys(t, keys, q, hit)).mp(yes);
+            mem_move(eq.symm, m)
+        }⟩
+    }
+}

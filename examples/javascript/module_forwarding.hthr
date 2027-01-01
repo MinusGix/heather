@@ -1,0 +1,140 @@
+// Two source-level ways to expose an import. The optional WithClause
+// is shared between the two programs. Only one program binds a local.
+import self::module_text;
+import self::module_namespace;
+
+namespace ModuleText {
+    inductive Projection {
+        Entire,
+        Member(label: Label),
+    }
+
+    fn import_name(what: Projection) → Module::ImportName {
+        match what {
+            Entire => NamespaceImport,
+            Member(key) => NamedImport(external(key)),
+        }
+    }
+
+    fn take(what: Projection, into: StaticKey::Word) → ImportClause {
+        let b := Names::ImportedBinding::ImportName(Id(StaticKey::spelling(into)));
+        match what {
+            Entire => NamespaceOnly(NamespaceBinding(b)),
+            Member(k) => NamedOnly(SomeImports(OneImport(RenameImport(k, b)))),
+        }
+    }
+
+    fn give(what: Projection, name: Label) → ExportFromClause {
+        match what {
+            Entire => NamespaceExport(name),
+            Member(k) => Chosen(SomeExports(OneExport(RenameExport(k, name)))),
+        }
+    }
+
+    struct Reference {
+        specifier: JSString,
+        attributes: Option<WithClause>,
+    }
+
+    fn load(r: Reference, id: ℕ) → Module::Loaded {
+        Module::Loaded::mk(
+            r.specifier,
+            match r.attributes {
+                None => [],
+                Some(a) => attributes_with_clause(a),
+            },
+            id,
+        )
+    }
+
+    fn through(r: Reference, what: Projection, name: Label, into: StaticKey::Word) → Program {
+        let c := take(what, into);
+        let a := ModuleItem::Import(match r.attributes {
+            None => ImportFrom(c, r.specifier),
+            Some(t) => ImportWith(c, r.specifier, t),
+        });
+        let b := ModuleItem::Export(ExportNamed(SomeExports(OneExport(RenameExport(word(into), name)))));
+        Nonempty(Items(MoreItems(OneItem(a), b)))
+    }
+
+    fn direct(r: Reference, what: Projection, name: Label) → Program {
+        let c := give(what, name);
+        let e := ModuleItem::Export(match r.attributes {
+            None => ExportFrom(c, r.specifier),
+            Some(t) => ExportWith(c, r.specifier, t),
+        });
+        Nonempty(Items(OneItem(e)))
+    }
+
+    fn record(f: Module::Rewrite, tree: Program, rows: List<Module::Loaded>) → Module::Source {
+        Module::Source::mk(Module::partition_using(f, imports(tree), exports(tree)), rows)
+    }
+
+    theorem through_entries(r: Reference, id: ℕ, what: Projection, name: Label, into: StaticKey::Word):
+        let t := through(r, what, name, into);
+        let q := load(r, id).request();
+        requests(t) = [q]
+            ∧ imports(t) = [Module::ImportEntry::mk(q, import_name(what), StaticKey::spelling(into))]
+            ∧ exports(t) = [LocalEntry(Module::LocalExport::mk(external(name), StaticKey::spelling(into)))]
+    {
+        rw(through, load);
+        match (r.attributes, what) {
+            _ => ⟨Refl(), Refl(), Refl()⟩,
+        }
+    }
+
+    theorem direct_entries(r: Reference, id: ℕ, what: Projection, name: Label):
+        let t := direct(r, what, name);
+        let q := load(r, id).request();
+        requests(t) = [q]
+            ∧ imports(t) = []
+            ∧ exports(t) = [IndirectEntry(Module::ReExport::mk(external(name), q, import_name(what)))]
+    {
+        rw(direct, load);
+        match (r.attributes, what) {
+            _ => ⟨Refl(), Refl(), Refl()⟩,
+        }
+    }
+
+    theorem indirect_record(f: Module::Rewrite, r: Reference, id: ℕ, what: Projection, name: Label):
+        record(f, direct(r, what, name), [load(r, id)]) =
+        Module::via_request(load(r, id), import_name(what), external(name))
+    {
+        have ⟨_, ins, outs⟩ := direct_entries(r, id, what, name);
+        rw(record, ins, outs);
+        Refl()
+    }
+
+    theorem import_record(
+        f: Module::Rewrite, r: Reference, id: ℕ, what: Projection, name: Label, into: StaticKey::Word,
+    ):
+        record(f, through(r, what, name, into), [load(r, id)]) =
+        Module::via_import(f, load(r, id), import_name(what), StaticKey::spelling(into), external(name))
+    {
+        have ⟨_, ins, outs⟩ := through_entries(r, id, what, name, into);
+        rw(record, ins, outs);
+        Refl()
+    }
+
+    // Equality is on the export-resolution projection, not on the
+    // entire record. The two lists of import entries are different.
+    theorem same_edges(r: Reference, id: ℕ, what: Projection, name: Label, into: StaticKey::Word):
+        record(Module::re_export, through(r, what, name, into), [load(r, id)]) =
+        record(Module::re_export, direct(r, what, name), [load(r, id)])
+    {
+        rw(import_record, indirect_record);
+        Module::same_source(load(r, id), import_name(what), StaticKey::spelling(into), external(name))
+    }
+
+    theorem prior_namespace(r: Reference, id: ℕ, name: Label, into: StaticKey::Word):
+        record(Module::prior_export, through(r, Entire, name, into), [load(r, id)]) ≠
+        record(Module::prior_export, direct(r, Entire, name), [load(r, id)])
+    {
+        rw(import_record, indirect_record, import_name, Module::prior_namespace);
+        λ eq => {
+            have clash: [Module::LocalExport::mk(external(name), StaticKey::spelling(into))] = [] :=
+                cong_fn(λ (s: Module::Source) => s.exports.locals, eq);
+            by ground(clash)
+        }
+    }
+}

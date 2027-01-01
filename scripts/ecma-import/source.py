@@ -23,6 +23,7 @@ import reserved_schema
 import lexical_schema
 import bound_draft
 import scope_grammar
+import entry_grammar
 import strict_schema
 import asi_schema
 import early_schema
@@ -38,7 +39,7 @@ import namespace_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "516e9fe1b015bebf3c3087887b600586b794aeb69455408b661d8629c5a6b8bb"
+SNAPSHOT_SHA256 = "8ef9928c3c2ca9a357955cadbb227fdf3268df30e595833c504786eb08d03bfb"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -1477,6 +1478,9 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
         if productions.keys() & scope_grammar.METHOD.keys():
             scope_grammar.source(snapshot, extended=True)
             extended.add(scope_grammar)
+        if productions.keys() & entry_grammar.METHOD.keys():
+            entry_grammar.source(snapshot, extended=True)
+            extended.add(entry_grammar)
     for family in syntax_families.FAMILIES:
         grammar = family.grammar
         if grammar is not parameter_grammar and grammar not in extended and productions.keys() & grammar.METHOD.keys():
@@ -1595,7 +1599,8 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
                                          layout=layout if clause == closure_schema.CREATE else None,
                                          request_records=requests if clause in module_schema.REQUESTS else (),
                                          namespace=namespace if clause == namespace_schema.CREATE else None,
-                                         module_edition=module_edition if clause in module_schema.METHODS or clause == module_schema.PARSE else "release",
+                                         module_edition=module_edition if (clause in module_schema.METHODS
+                                             or clause == module_schema.PARSE or clause in entry_grammar.METHOD) else "release",
                                          conflicts=conflicts if clause == strict_schema.IS_STRICT else (),
                                          restrictions=restrictions if production.startswith("Identifier : ") else None,
                                          lexical=lexical if clause == constant_grammar.CLAUSE

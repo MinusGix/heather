@@ -1,0 +1,152 @@
+// ModuleRequests retains first occurrences in source order. Even
+// before early errors, a rejected request is covered by a retained
+// one. Membership of a later query uses transitivity, not symmetry.
+import self::module_attributes;
+
+namespace ModuleText {
+    fn seen(xs: List<Module::Request>, q: Module::Request) → Bool {
+        xs.any(λ p => Module::requests_equal(q, p))
+    }
+
+    fn insert(xs: List<Module::Request>, q: Module::Request) → List<Module::Request> {
+        if seen(xs, q) { xs } else { xs ++ [q] }
+    }
+
+    fn select(xs: List<Module::Request>) → List<Module::Request> {
+        xs.foldl(insert, [])
+    }
+
+    theorem transitive(
+        q, p, r: Module::Request,
+        a: Module::requests_equal(q, p),
+        b: Module::requests_equal(p, r),
+    ): Module::requests_equal(q, r) {
+        have ⟨spec, size, sub⟩ := Module::match_iff(q, p).mp(a);
+        have ⟨other, len, inc⟩ := Module::match_iff(p, r).mp(b);
+        Module::match_iff(q, r).mpr(⟨spec.trans(other), size.trans(len), λ x m => inc(x, sub(x, m))⟩)
+    }
+
+    theorem inserted(xs: List<Module::Request>, p, q: Module::Request): seen(insert(xs, p), q) = seen(xs ++ [p], q) {
+        rw(insert);
+        if yes: seen(xs, p) {
+            match test: seen(xs ++ [p], q) {
+                false => List::any_false_iff.mpr(λ r hit => List::any_false_iff.mp(test, r, mem_append_l(hit))),
+                true => {
+                    have ⟨x, m, ok⟩ := List::any_iff.mp(test);
+                    match mem_append(xs, [p], x, m) {
+                        Inl(hit) => List::any_iff.mpr(⟨x, hit, ok⟩),
+                        Inr(Inl(eq)) => {
+                            have ⟨r, hit, prior⟩ := List::any_iff.mp(yes);
+                            rw(eq) in ok;
+                            List::any_iff.mpr(⟨r, hit, transitive(q, p, r, ok, prior)⟩)
+                        },
+                        Inr(Inr(no)) => false_elim(no),
+                    }
+                },
+            }
+        } else {
+            Refl()
+        }
+    }
+
+    theorem scan(xs: List<Module::Request>, q: Module::Request):
+        ∀ init: List<Module::Request>, seen(xs.foldl(insert, init), q) = seen(init ++ xs, q)
+    {
+        match xs {
+            [] => λ init => { rw(append_nil); Refl() },
+            [p, ..rest] with (ih) => λ init => {
+                rw(List::foldl, ih, seen, List::any_append);
+                have eq := inserted(init, p, q);
+                rw(seen) in eq;
+                rw(eq, -List::any_append, append_assoc);
+                Refl()
+            },
+        }
+    }
+
+    theorem covered(xs: List<Module::Request>, q: Module::Request): seen(select(xs), q) = seen(xs, q) {
+        scan(xs, q, [])
+    }
+
+    fn Fresh(p, q: Module::Request) → Sort { Module::requests_equal(q, p) = false }
+
+    theorem fresh_insert(
+        xs: List<Module::Request>, q: Module::Request,
+        ok: Pairwise(xs, Fresh),
+    ): Pairwise(insert(xs, q), Fresh) {
+        rw(insert);
+        if yes: seen(xs, q) {
+            ok
+        } else {
+            apply pairwise_append(xs, [q], Fresh, ⟨λ _ m => false_elim(m), Triv⟩, ok);
+            λ p r m n => match n {
+                Inl(eq) => { rw(eq); List::any_false_iff.mp(yes, p, m) },
+                Inr(no) => false_elim(no),
+            }
+        }
+    }
+
+    theorem first_only(xs: List<Module::Request>): Pairwise(select(xs), Fresh) {
+        foldl_invariant(xs, insert, λ _ s => Pairwise(s, Fresh), λ _ x s => fresh_insert(s, x), [], Triv)
+    }
+
+    theorem distinct_selection(xs: List<Module::Request>): NoDup(select(xs)) {
+        pairwise_nodup(select(xs), Fresh, λ x h => { rw(Fresh) in h; impossible_ft(h.symm.trans(Module::self_match(x))) }, first_only(xs))
+    }
+
+    theorem subset(xs: List<Module::Request>): Included(select(xs), xs) {
+        have step: ∀ d: List<Module::Request>, ∀ x: Module::Request, ∀ s: List<Module::Request>,
+            Included(s, d) → Included(insert(s, x), d ++ [x]) := λ d x s prior q m => {
+                rw(insert) in m;
+                if yes: seen(s, x) {
+                    mem_append_l(prior(q, m))
+                } else {
+                    match mem_append(s, [x], q, m) {
+                        Inl(hit) => mem_append_l(prior(q, hit)),
+                        Inr(hit) => mem_append_r(hit),
+                    }
+                }
+            };
+        foldl_invariant(xs, insert, λ d s => Included(s, d), step, [], λ _ m => m)
+    }
+
+    theorem first_step(xs: List<Module::Request>, q: Module::Request):
+        select(xs ++ [q]) = if seen(xs, q) { select(xs) } else { select(xs) ++ [q] }
+    {
+        rw(select, foldl_append, List::foldl, List::foldl, insert);
+        have eq := covered(xs, q);
+        rw(select) in eq;
+        rw(eq);
+        Refl()
+    }
+
+    theorem first_position(xs, ys: List<Module::Request>, q: Module::Request, fresh: seen(xs, q) = false):
+        ∃ tail: List<Module::Request>, select(xs ++ [q, ..ys]) = select(xs) ++ [q, ..tail]
+    {
+        have start: select(xs ++ [q]) = select(xs) ++ [q] := { rw(first_step, fresh); Refl() };
+        have grows: ∀ init: List<Module::Request>, ∃ tail: List<Module::Request>,
+            ys.foldl(insert, init) = init ++ tail := λ init =>
+            foldl_invariant(
+                ys,
+                insert,
+                λ _ s => ∃ tail: List<Module::Request>, s = init ++ tail,
+                λ _ p s ⟨tail, eq⟩ => {
+                    rw(insert);
+                    if yes: seen(s, p) {
+                        ⟨tail, eq⟩
+                    } else {
+                        ⟨tail ++ [p], cong_fn(λ z => z ++ [p], eq).trans(append_assoc(init, tail, [p]))⟩
+                    }
+                },
+                init,
+                ⟨[], append_nil(init).symm⟩,
+            );
+        have ⟨tail, eq⟩ := grows(select(xs ++ [q]));
+        have step: select((xs ++ [q]) ++ ys) = ys.foldl(insert, select(xs ++ [q])) :=
+            foldl_append(xs ++ [q], ys, insert, []);
+        rw(append_assoc) in step;
+        rw(start) in eq;
+        rw(start) in step;
+        ⟨tail, step.trans(eq).trans(append_assoc(_, _, _))⟩
+    }
+}

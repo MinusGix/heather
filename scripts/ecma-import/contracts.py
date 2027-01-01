@@ -26,7 +26,7 @@ from call_sites import calls
 from source import MODULE_METHODS, DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "6dd7bf718cad29b56103afbf4cc6b095443cb043d018b6ba4301318967a2d8db"
+PIN = "307c5fc86baada13f37773768ea3237bb8e312905fb8a6523cdc63da47003ac1"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -211,7 +211,8 @@ TYPES = {
     "a Declarative Environment Record": "DeclarativeEnvironment", "*false*": "Boolean", "*true*": "Boolean",
     "a Module Environment Record": "ModuleEnvironment", "a Module Record": "Module",
     "a List of ImportEntry Records": "List<ImportEntry>", "a Cyclic Module Record": "CyclicModule",
-    "a ModuleRequest Record": "ModuleRequest",
+    "a ModuleRequest Record": "ModuleRequest", "a ModuleRequest Record or *null*": "ModuleRequest|Null",
+    "a List of ImportAttribute Records": "List<ImportAttribute>",
     "a List of ModuleRequest Records": "List<ModuleRequest>", "a List of ExportEntry Records": "List<ExportEntry>",
     "ECMAScript source text": "CodePoints", "anything": "Any", "a grammar symbol": "GrammarSymbol",
     "a Source Text Module Record or a non-empty List of *SyntaxError* objects": "SourceTextModule|SyntaxErrors",

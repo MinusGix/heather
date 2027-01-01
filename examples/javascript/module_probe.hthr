@@ -1,7 +1,7 @@
 // Two star exports. Every leaf declares x and y as separate cells
 // with the same value. Distinguish the namespace object from a value.
-// Request labels in this closed graph stand for local module URLs.
-import self::module_diamond;
+// Module specifiers below are the same relative paths as in the probes.
+import self::module_forwarding;
 
 namespace Module::Trial {
     inductive Item {
@@ -15,44 +15,81 @@ namespace Module::Trial {
         via: Bool,
     }
 
-    fn key(item: Item) → ImportName {
+    fn label(
+        t: Identifiers::IdentifierName,
+        fits: ∥Identifiers::units(t).len() < 2 ^ 53∥ := by decide,
+    ) → ModuleText::Label {
+        ModuleText::word(StaticKey::Word::mk(t, fits))
+    }
+
+    fn n → StaticKey::Word {
+        StaticKey::Word::mk(Begin(Identifiers::IdentifierStart::Initial(Identifiers::code(110))), by decide)
+    }
+
+    fn x → ModuleText::Label { label(Begin(Identifiers::IdentifierStart::Initial(Identifiers::code(120)))) }
+
+    fn y → ModuleText::Label { label(Begin(Identifiers::IdentifierStart::Initial(Identifiers::code(121)))) }
+
+    fn z → ModuleText::Label { label(Begin(Identifiers::IdentifierStart::Initial(Identifiers::code(122)))) }
+
+    fn default_label → ModuleText::Label {
+        let d := Identifiers::IdentifierName::Begin(Identifiers::IdentifierStart::Initial(Identifiers::code(100)));
+        let de := Identifiers::IdentifierName::Extend(d, Continuation(Identifiers::code(101)));
+        let def := Identifiers::IdentifierName::Extend(de, Continuation(Identifiers::code(102)));
+        let defa := Identifiers::IdentifierName::Extend(def, Continuation(Identifiers::code(97)));
+        let defau := Identifiers::IdentifierName::Extend(defa, Continuation(Identifiers::code(117)));
+        let defaul := Identifiers::IdentifierName::Extend(defau, Continuation(Identifiers::code(108)));
+        label(Extend(defaul, Continuation(Identifiers::code(116))))
+    }
+
+    fn project(item: Item) → ModuleText::Projection {
         match item {
-            All => NamespaceImport,
-            X => NamedImport(JSString::ascii("x")),
-            Y => NamedImport(JSString::ascii("y")),
+            All => Entire,
+            X => Member(x),
+            Y => Member(y),
         }
     }
 
-    fn forwarded(old: Bool, f: Form, r: Loaded, name: JSString) → Source {
+    fn branch(f: Form, spec: JSString, name: ModuleText::Label) → ModuleText::Program {
+        let r := ModuleText::Reference::mk(spec, None);
         if f.via {
-            via_import(if old { prior_export } else { re_export }, r, key(f.item), JSString::ascii("n"), name)
+            ModuleText::through(r, project(f.item), name, n)
         } else {
-            via_request(r, key(f.item), name)
+            ModuleText::direct(r, project(f.item), name)
         }
     }
 
-    fn leaf → Source {
-        let x := JSString::ascii("x");
-        let y := JSString::ascii("y");
-        let entries := [LocalEntry(LocalExport::mk(x, x)), LocalEntry(LocalExport::mk(y, y))];
-        Source::mk(partition([], entries), [])
+    fn source(old: Bool, tree: ModuleText::Program, rows: List<Loaded>) → Source {
+        ModuleText::record(if old { prior_export } else { re_export }, tree, rows)
     }
 
-    fn edges → Edges {
-        let a := Loaded::mk(JSString::ascii("a"), [], 1);
-        let b := Loaded::mk(JSString::ascii("b"), [], 2);
-        Edges::mk(a.request(), b.request(), [a, b])
+    fn forwarded(old: Bool, f: Form, spec: JSString, id: ℕ, name: ModuleText::Label) → Source {
+        source(old, branch(f, spec, name), [Loaded::mk(spec, [], id)])
     }
 
-    fn graph(old: Bool, l, r: Form, shared: Bool, name: JSString) → Graph {
-        let p := Loaded::mk(JSString::ascii("p"), [], 3);
-        let q := Loaded::mk(JSString::ascii("q"), [], 4);
+    fn leaf_body → ModuleText::Program {
+        let a := Names::LexicalBinding::LexInit(Id(JSString::ascii("x")));
+        let b := Names::LexicalBinding::LexInit(Id(JSString::ascii("y")));
+        let decl := Names::Declaration::DeclareLexical(LexDecl(Const, AddBinding(OneBinding(a), b)));
+        Nonempty(Items(OneItem(Export(ExportDecl(decl)))))
+    }
+
+    fn star_pair(a, b: JSString) → ModuleText::Program {
+        Nonempty(Items(MoreItems(OneItem(Export(ExportFrom(ModuleText::ExportFromClause::Star, a))), Export(ExportFrom(ModuleText::ExportFromClause::Star, b)))))
+    }
+
+    fn graph(old: Bool, l, r: Form, shared: Bool, name: ModuleText::Label) → Graph {
+        let a := JSString::ascii("./a.mjs");
+        let b := JSString::ascii("./b.mjs");
+        let p := JSString::ascii("./p.mjs");
+        let q := JSString::ascii("./q.mjs");
+        let rows := [Loaded::mk(a, [], 1), Loaded::mk(b, [], 2)];
         λ i => match i {
-            0 => Some(TextModule(root(edges))),
-            1 => Some(TextModule(forwarded(old, l, p, name))),
-            2 => Some(TextModule(forwarded(old, r, if shared { p } else { q }, name))),
-            3 => Some(TextModule(leaf)),
-            4 => Some(TextModule(leaf)),
+            0 => Some(TextModule(source(old, star_pair(a, b), rows))),
+            1 => Some(TextModule(forwarded(old, l, p, 3, name))),
+            2 => Some(TextModule(if shared { forwarded(old, r, p, 3, name) } else { forwarded(old, r, q, 4, name) })),
+            3 => Some(TextModule(source(old, leaf_body, []))),
+            4 => Some(TextModule(source(old, leaf_body, []))),
             _ => None,
         }
     }
@@ -74,7 +111,7 @@ namespace Module::Trial {
     }
 
     fn observe(old: Bool, l, r: Form, shared, use_default: Bool) → Option<Option<Bool>> {
-        let name := if use_default { default_name } else { JSString::ascii("z") };
-        visible(resolve(graph(old, l, r, shared, name), 2, 0, name))
+        let name := if use_default { default_label } else { z };
+        visible(resolve(graph(old, l, r, shared, name), 2, 0, ModuleText::external(name)))
     }
 }

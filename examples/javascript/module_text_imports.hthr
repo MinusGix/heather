@@ -1,0 +1,163 @@
+// Forget the imported names, retaining the bindings seen by BoundNames.
+// Its independent fold must agree exactly, including order and repetitions.
+import self::module_text;
+
+namespace ModuleText {
+    fn binding_default(t: ImportedDefaultBinding) → Names::ImportedDefaultBinding {
+        match t {
+            DefaultBinding(x) => ImportDefault(x),
+        }
+    }
+
+    fn binding_namespace(t: NameSpaceImport) → Names::NameSpaceImport {
+        match t {
+            NamespaceBinding(x) => NamespaceAlias(x),
+        }
+    }
+
+    fn binding_specifier(t: ImportSpecifier) → Names::ImportSpecifier {
+        match t {
+            SameImport(x) => DirectImport(x),
+            RenameImport(_, x) => AliasImport(x),
+        }
+    }
+
+    fn binding_list(t: ImportsList) → Names::ImportsList {
+        match t {
+            OneImport(x) => OneImport(binding_specifier(x)),
+            MoreImports(_, x) with (prior) => AddImport(prior, binding_specifier(x)),
+        }
+    }
+
+    fn binding_named(t: NamedImports) → Names::NamedImports {
+        match t {
+            NoImports => EmptyImports,
+            SomeImports(x) => SomeImports(binding_list(x)),
+            CommaImports(x) => CommaImports(binding_list(x)),
+        }
+    }
+
+    fn binding_clause(t: ImportClause) → Names::ImportClause {
+        match t {
+            DefaultOnly(x) => DefaultOnly(binding_default(x)),
+            NamespaceOnly(x) => StarOnly(binding_namespace(x)),
+            NamedOnly(x) => NamedOnly(binding_named(x)),
+            DefaultNamespace(x, y) => DefaultStar(binding_default(x), binding_namespace(y)),
+            DefaultNamed(x, y) => DefaultNamed(binding_default(x), binding_named(y)),
+        }
+    }
+
+    fn binding(t: ImportDeclaration) → Names::ImportDeclaration {
+        match t {
+            ImportFrom(x, _) => ImportFrom(binding_clause(x)),
+            ImportWith(x, _, _) => ImportWith(binding_clause(x)),
+            SideEffect(_) => SideEffect,
+            SideEffectWith(_, _) => SideEffectWith,
+        }
+    }
+
+    fn From(xs: List<Module::ImportEntry>, q: Module::Request, keys: List<JSString>) → Sort {
+        Module::imported_local_names(xs) = keys ∧ ∀ e ∈ xs, e.request = q
+    }
+
+    theorem single(q: Module::Request, source: Module::ImportName, b: Names::ImportedBinding):
+        From([Module::ImportEntry::mk(q, source, local(b))], q, Names::imported(b))
+    {
+        ⟨local_bound(b).symm, λ e m => match m {
+            Inl(eq) => { rw(eq); Refl() },
+            Inr(no) => false_elim(no),
+        }⟩
+    }
+
+    theorem combine_imports(
+        { xs, ys: List<Module::ImportEntry> }, { q: Module::Request }, { a, b: List<JSString> },
+        left: From(xs, q, a),
+        right: From(ys, q, b),
+    ): From(xs ++ ys, q, a ++ b) {
+        ⟨
+            { rw(-left.left, -right.left); map_append(xs, ys, λ e => e.local_name) },
+            λ e m => match mem_append(xs, ys, e, m) {
+                Inl(hit) => left.right(e, hit),
+                Inr(hit) => right.right(e, hit),
+            },
+        ⟩
+    }
+
+    theorem default_entry(t: ImportedDefaultBinding, q: Module::Request):
+        From(imports_imported_default_binding(t, q), q, Names::imported_default(binding_default(t)))
+    {
+        match t {
+            DefaultBinding(x) => single(q, NamedImport(JSString::ascii("default")), x),
+        }
+    }
+
+    theorem namespace_entry(t: NameSpaceImport, q: Module::Request):
+        From(imports_name_space_import(t, q), q, Names::star(binding_namespace(t)))
+    {
+        match t {
+            NamespaceBinding(x) => single(q, NamespaceImport, x),
+        }
+    }
+
+    theorem specifier_entry(t: ImportSpecifier, q: Module::Request):
+        From(imports_import_specifier(t, q), q, Names::specifier(binding_specifier(t)))
+    {
+        match t {
+            SameImport(x) => single(q, NamedImport(local(x)), x),
+            RenameImport(a, x) => single(q, NamedImport(external(a)), x),
+        }
+    }
+
+    theorem list_entries(t: ImportsList, q: Module::Request):
+        From(imports_imports_list(t, q), q, Names::imports(binding_list(t)))
+    {
+        match t {
+            OneImport(x) => specifier_entry(x, q),
+            MoreImports(_, y) with (ih) => combine_imports(ih, specifier_entry(y, q)),
+        }
+    }
+
+    theorem named_entries(t: NamedImports, q: Module::Request):
+        From(imports_named_imports(t, q), q, Names::named(binding_named(t)))
+    {
+        match t {
+            NoImports => ⟨Refl(), λ _ no => false_elim(no)⟩,
+            SomeImports(x) => list_entries(x, q),
+            CommaImports(x) => list_entries(x, q),
+        }
+    }
+
+    theorem clause_entries(t: ImportClause, q: Module::Request):
+        From(imports_import_clause(t, q), q, Names::clause(binding_clause(t)))
+    {
+        match t {
+            DefaultOnly(x) => default_entry(x, q),
+            NamespaceOnly(x) => namespace_entry(x, q),
+            NamedOnly(x) => named_entries(x, q),
+            DefaultNamespace(x, y) => combine_imports(default_entry(x, q), namespace_entry(y, q)),
+            DefaultNamed(x, y) => combine_imports(default_entry(x, q), named_entries(y, q)),
+        }
+    }
+
+    theorem bindings(t: ImportDeclaration):
+        Module::imported_local_names(imports_import_declaration(t)) = Names::import_decl(binding(t))
+    {
+        match t {
+            ImportFrom(x, s) => clause_entries(x, Module::Request::mk(s, [])).left,
+            ImportWith(x, s, a) => clause_entries(x, Module::Request::mk(s, attributes_with_clause(a))).left,
+            SideEffect(_) => Refl(),
+            SideEffectWith(_, _) => Refl(),
+        }
+    }
+
+    theorem import_mentioned(t: ImportDeclaration, e: Module::ImportEntry):
+        e ∈ imports_import_declaration(t) → e.request ∈ requests_import_declaration(t)
+    {
+        match t {
+            ImportFrom(x, s) => λ m => Inl(clause_entries(x, Module::Request::mk(s, [])).right(e, m)),
+            ImportWith(x, s, a) => λ m =>
+                Inl(clause_entries(x, Module::Request::mk(s, attributes_with_clause(a))).right(e, m)),
+            _ => λ no => false_elim(no),
+        }
+    }
+}

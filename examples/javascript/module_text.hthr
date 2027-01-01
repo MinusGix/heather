@@ -1,0 +1,332 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::module_text_rules;
+
+namespace ModuleText {
+    inductive WithEntries {
+        OneAttribute(x: StaticKey::AttributeKey, y: JSString),
+        MoreAttributes(x: StaticKey::AttributeKey, y: JSString, z: WithEntries),
+    }
+
+    fn attributes_with_entries(tree: WithEntries) → List<Module::Attribute> {
+        match tree {
+            OneAttribute(x, y) => attributes_with_entries_0_0(StaticKey::attribute(x), y),
+            MoreAttributes(x, y, _) with (prior) => attributes_with_entries_1_0(StaticKey::attribute(x), y, prior),
+        }
+    }
+
+    inductive WithClause {
+        EmptyWith,
+        Attributes(x: WithEntries),
+    }
+
+    fn attributes_with_clause(tree: WithClause) → List<Module::Attribute> {
+        match tree {
+            EmptyWith => attributes_with_clause_0_0,
+            Attributes(x) => attributes_with_clause_1_0(attributes_with_entries(x)),
+        }
+    }
+
+    inductive ImportedDefaultBinding {
+        DefaultBinding(x: Names::ImportedBinding),
+    }
+
+    fn imports_imported_default_binding(
+        tree: ImportedDefaultBinding,
+        request: Module::Request,
+    ) → List<Module::ImportEntry> {
+        match tree {
+            DefaultBinding(x) => imports_imported_default_binding_0_0(request, local(x)),
+        }
+    }
+
+    inductive NameSpaceImport {
+        NamespaceBinding(x: Names::ImportedBinding),
+    }
+
+    fn imports_name_space_import(tree: NameSpaceImport, request: Module::Request) → List<Module::ImportEntry> {
+        match tree {
+            NamespaceBinding(x) => imports_name_space_import_0_0(request, local(x)),
+        }
+    }
+
+    inductive ImportSpecifier {
+        SameImport(x: Names::ImportedBinding),
+        RenameImport(x: Label, y: Names::ImportedBinding),
+    }
+
+    fn imports_import_specifier(tree: ImportSpecifier, request: Module::Request) → List<Module::ImportEntry> {
+        match tree {
+            SameImport(x) => imports_import_specifier_0_0(request, local(x)),
+            RenameImport(x, y) => imports_import_specifier_1_0(request, external(x), local(y)),
+        }
+    }
+
+    inductive ImportsList {
+        OneImport(x: ImportSpecifier),
+        MoreImports(x: ImportsList, y: ImportSpecifier),
+    }
+
+    fn imports_imports_list(tree: ImportsList, request: Module::Request) → List<Module::ImportEntry> {
+        match tree {
+            OneImport(x) => imports_import_specifier(x, request),
+            MoreImports(_, y) with (prior) => imports_imports_list_1_0(prior, imports_import_specifier(y, request)),
+        }
+    }
+
+    inductive NamedImports {
+        NoImports,
+        SomeImports(x: ImportsList),
+        CommaImports(x: ImportsList),
+    }
+
+    fn imports_named_imports(tree: NamedImports, request: Module::Request) → List<Module::ImportEntry> {
+        match tree {
+            NoImports => imports_named_imports_0_0,
+            SomeImports(x) => imports_imports_list(x, request),
+            CommaImports(x) => imports_imports_list(x, request),
+        }
+    }
+
+    inductive ImportClause {
+        DefaultOnly(x: ImportedDefaultBinding),
+        NamespaceOnly(x: NameSpaceImport),
+        NamedOnly(x: NamedImports),
+        DefaultNamespace(x: ImportedDefaultBinding, y: NameSpaceImport),
+        DefaultNamed(x: ImportedDefaultBinding, y: NamedImports),
+    }
+
+    fn imports_import_clause(tree: ImportClause, request: Module::Request) → List<Module::ImportEntry> {
+        match tree {
+            DefaultOnly(x) => imports_imported_default_binding(x, request),
+            NamespaceOnly(x) => imports_name_space_import(x, request),
+            NamedOnly(x) => imports_named_imports(x, request),
+            DefaultNamespace(x, y) =>
+                imports_import_clause_3_0(imports_imported_default_binding(x, request), imports_name_space_import(y, request)),
+            DefaultNamed(x, y) =>
+                imports_import_clause_4_0(imports_imported_default_binding(x, request), imports_named_imports(y, request)),
+        }
+    }
+
+    inductive ExportSpecifier {
+        SameExport(x: Label),
+        RenameExport(x: Label, y: Label),
+    }
+
+    fn exports_export_specifier(tree: ExportSpecifier, request: Option<Module::Request>) → List<Module::ExportEntry> {
+        match tree {
+            SameExport(x) => exports_export_specifier_0_0(request, external(x)),
+            RenameExport(x, y) => exports_export_specifier_1_0(request, external(x), external(y)),
+        }
+    }
+
+    inductive ExportsList {
+        OneExport(x: ExportSpecifier),
+        MoreExports(x: ExportsList, y: ExportSpecifier),
+    }
+
+    fn exports_exports_list(tree: ExportsList, request: Option<Module::Request>) → List<Module::ExportEntry> {
+        match tree {
+            OneExport(x) => exports_export_specifier(x, request),
+            MoreExports(_, y) with (prior) => exports_exports_list_1_0(prior, exports_export_specifier(y, request)),
+        }
+    }
+
+    inductive NamedExports {
+        NoExports,
+        SomeExports(x: ExportsList),
+        CommaExports(x: ExportsList),
+    }
+
+    fn exports_named_exports(tree: NamedExports, request: Option<Module::Request>) → List<Module::ExportEntry> {
+        match tree {
+            NoExports => exports_named_exports_0_0,
+            SomeExports(x) => exports_exports_list(x, request),
+            CommaExports(x) => exports_exports_list(x, request),
+        }
+    }
+
+    inductive ExportFromClause {
+        Star,
+        NamespaceExport(x: Label),
+        Chosen(x: NamedExports),
+    }
+
+    fn exports_export_from_clause(tree: ExportFromClause, request: Module::Request) → List<Module::ExportEntry> {
+        match tree {
+            Star => exports_export_from_clause_0_0(request),
+            NamespaceExport(x) => exports_export_from_clause_1_0(request, external(x)),
+            Chosen(x) => exports_named_exports(x, Some(request)),
+        }
+    }
+
+    inductive ImportDeclaration {
+        ImportFrom(x: ImportClause, y: JSString),
+        ImportWith(x: ImportClause, y: JSString, z: WithClause),
+        SideEffect(x: JSString),
+        SideEffectWith(x: JSString, y: WithClause),
+    }
+
+    fn requests_import_declaration(tree: ImportDeclaration) → List<Module::Request> {
+        match tree {
+            ImportFrom(_, y) => [requests_import_declaration_0_0(y)],
+            ImportWith(_, y, z) => [requests_import_declaration_0_1(y, attributes_with_clause(z))],
+            SideEffect(x) => [requests_import_declaration_1_0(x)],
+            SideEffectWith(x, y) => [requests_import_declaration_1_1(x, attributes_with_clause(y))],
+        }
+    }
+
+    fn imports_import_declaration(tree: ImportDeclaration) → List<Module::ImportEntry> {
+        match tree {
+            ImportFrom(x, y) =>
+                imports_import_declaration_0_0(requests_import_declaration_0_0(y), λ q => imports_import_clause(x, q)),
+            ImportWith(x, y, z) =>
+                imports_import_declaration_0_0(requests_import_declaration_0_1(y, attributes_with_clause(z)), λ q => imports_import_clause(x, q)),
+            SideEffect(_) => imports_import_declaration_1_0,
+            SideEffectWith(_, _) => imports_import_declaration_1_0,
+        }
+    }
+
+    inductive ExportDeclaration {
+        ExportFrom(x: ExportFromClause, y: JSString),
+        ExportWith(x: ExportFromClause, y: JSString, z: WithClause),
+        ExportNamed(x: NamedExports),
+        ExportVar(x: Names::VariableStatement),
+        ExportDecl(x: Names::Declaration),
+        DefaultFunction(x: Names::HoistableDeclaration),
+        DefaultClass(x: Names::ClassDeclaration),
+        DefaultExpression,
+    }
+
+    fn requests_export_declaration(tree: ExportDeclaration) → List<Module::Request> {
+        match tree {
+            ExportFrom(_, y) => [requests_export_declaration_0_0(y)],
+            ExportWith(_, y, z) => [requests_export_declaration_0_1(y, attributes_with_clause(z))],
+            ExportNamed(_) => requests_export_declaration_1_0,
+            ExportVar(_) => requests_export_declaration_1_0,
+            ExportDecl(_) => requests_export_declaration_1_0,
+            DefaultFunction(_) => requests_export_declaration_1_0,
+            DefaultClass(_) => requests_export_declaration_1_0,
+            DefaultExpression => requests_export_declaration_1_0,
+        }
+    }
+
+    fn exports_export_declaration(tree: ExportDeclaration) → List<Module::ExportEntry> {
+        match tree {
+            ExportFrom(x, y) =>
+                exports_export_declaration_0_0(requests_export_declaration_0_0(y), λ q => exports_export_from_clause(x, q)),
+            ExportWith(x, y, z) =>
+                exports_export_declaration_0_0(requests_export_declaration_0_1(y, attributes_with_clause(z)), λ q => exports_export_from_clause(x, q)),
+            ExportNamed(x) => exports_export_declaration_1_0(λ q => exports_named_exports(x, q)),
+            ExportVar(x) => exports_export_declaration_2_0(Names::statement(x)),
+            ExportDecl(x) => exports_export_declaration_3_0(Names::declaration(x)),
+            DefaultFunction(x) => exports_export_declaration_4_0(Names::function_name(x)),
+            DefaultClass(x) => exports_export_declaration_5_0(Names::class_name(x)),
+            DefaultExpression => exports_export_declaration_6_0,
+        }
+    }
+
+    inductive ModuleItem {
+        Import(x: ImportDeclaration),
+        Export(x: ExportDeclaration),
+        Local(x: Scope::Tree(Scope::Kind::StatementListItem)),
+    }
+
+    fn requests_module_item(tree: ModuleItem) → List<Module::Request> {
+        match tree {
+            Import(x) => requests_import_declaration(x),
+            Export(x) => requests_export_declaration(x),
+            Local(_) => requests_module_item_2_0,
+        }
+    }
+
+    fn imports_module_item(tree: ModuleItem) → List<Module::ImportEntry> {
+        match tree {
+            Import(x) => imports_import_declaration(x),
+            Export(_) => imports_module_item_1_0,
+            Local(_) => imports_module_item_1_0,
+        }
+    }
+
+    fn exports_module_item(tree: ModuleItem) → List<Module::ExportEntry> {
+        match tree {
+            Import(_) => exports_module_item_0_0,
+            Export(x) => exports_export_declaration(x),
+            Local(_) => exports_module_item_0_0,
+        }
+    }
+
+    inductive ModuleItemList {
+        OneItem(x: ModuleItem),
+        MoreItems(x: ModuleItemList, y: ModuleItem),
+    }
+
+    fn requests_module_item_list(tree: ModuleItemList) → List<Module::Request> {
+        match tree {
+            OneItem(x) => requests_module_item_list_0_0(requests_module_item(x)),
+            MoreItems(_, y) with (prior) => requests_module_item_list_1_0(prior, requests_module_item(y)),
+        }
+    }
+
+    fn imports_module_item_list(tree: ModuleItemList) → List<Module::ImportEntry> {
+        match tree {
+            OneItem(x) => imports_module_item(x),
+            MoreItems(_, y) with (prior) => imports_module_item_list_1_0(prior, imports_module_item(y)),
+        }
+    }
+
+    fn exports_module_item_list(tree: ModuleItemList) → List<Module::ExportEntry> {
+        match tree {
+            OneItem(x) => exports_module_item(x),
+            MoreItems(_, y) with (prior) => exports_module_item_list_1_0(prior, exports_module_item(y)),
+        }
+    }
+
+    inductive ModuleBody {
+        Items(x: ModuleItemList),
+    }
+
+    fn requests_module_body(tree: ModuleBody) → List<Module::Request> {
+        match tree {
+            Items(x) => requests_module_item_list(x),
+        }
+    }
+
+    fn imports_module_body(tree: ModuleBody) → List<Module::ImportEntry> {
+        match tree {
+            Items(x) => imports_module_item_list(x),
+        }
+    }
+
+    fn exports_module_body(tree: ModuleBody) → List<Module::ExportEntry> {
+        match tree {
+            Items(x) => exports_module_item_list(x),
+        }
+    }
+
+    inductive Program {
+        EmptyModule,
+        Nonempty(x: ModuleBody),
+    }
+
+    fn requests(tree: Program) → List<Module::Request> {
+        match tree {
+            EmptyModule => requests_0_0,
+            Nonempty(x) => requests_module_body(x),
+        }
+    }
+
+    fn imports(tree: Program) → List<Module::ImportEntry> {
+        match tree {
+            EmptyModule => imports_0_0,
+            Nonempty(x) => imports_module_body(x),
+        }
+    }
+
+    fn exports(tree: Program) → List<Module::ExportEntry> {
+        match tree {
+            EmptyModule => exports_0_0,
+            Nonempty(x) => exports_module_body(x),
+        }
+    }
+}

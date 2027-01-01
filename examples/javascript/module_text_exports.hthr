@@ -1,0 +1,146 @@
+// The same export list has two readings. A null ModuleRequest
+// selects a local name. A re-export must use the exact request.
+import self::module_text;
+
+namespace ModuleText {
+    fn route(e: Module::ExportEntry) → Option<Module::Request> {
+        match e {
+            LocalEntry(_) => None,
+            IndirectEntry(b) => Some(b.request),
+            StarEntry(q) => Some(q),
+        }
+    }
+
+    fn Routed(es: List<Module::ExportEntry>, q: Option<Module::Request>) → Sort {
+        ∀ e ∈ es, route(e) = q
+    }
+
+    theorem one(e: Module::ExportEntry): Routed([e], route(e)) {
+        λ x m => match m {
+            Inl(eq) => { rw(eq); Refl() },
+            Inr(no) => false_elim(no),
+        }
+    }
+
+    theorem append_routes(
+        { xs, ys: List<Module::ExportEntry> }, { q: Option<Module::Request> },
+        a: Routed(xs, q),
+        b: Routed(ys, q),
+    ): Routed(xs ++ ys, q) {
+        λ e m => match mem_append(xs, ys, e, m) {
+            Inl(hit) => a(e, hit),
+            Inr(hit) => b(e, hit),
+        }
+    }
+
+    fn export_pair(source, name: JSString, q: Option<Module::Request>) → Module::ExportEntry {
+        match q {
+            None => LocalEntry(Module::LocalExport::mk(name, source)),
+            Some(p) => IndirectEntry(Module::ReExport::mk(name, p, NamedImport(source))),
+        }
+    }
+
+    theorem export_pair_route(
+        source, name: JSString, q: Option<Module::Request>,
+    ): Routed([export_pair(source, name, q)], q) {
+        match q {
+            _ => one(export_pair(source, name, q)),
+        }
+    }
+
+    theorem specifier_route(t: ExportSpecifier, q: Option<Module::Request>): Routed(exports_export_specifier(t, q), q) {
+        match t {
+            SameExport(x) => match q {
+                _ => export_pair_route(external(x), external(x), q),
+            },
+            RenameExport(x, y) => match q {
+                _ => export_pair_route(external(x), external(y), q),
+            },
+        }
+    }
+
+    theorem list_routes(t: ExportsList, q: Option<Module::Request>): Routed(exports_exports_list(t, q), q) {
+        match t {
+            OneExport(x) => specifier_route(x, q),
+            MoreExports(_, y) with (ih) => append_routes(ih, specifier_route(y, q)),
+        }
+    }
+
+    theorem named_routes(t: NamedExports, q: Option<Module::Request>): Routed(exports_named_exports(t, q), q) {
+        match t {
+            NoExports => λ _ no => false_elim(no),
+            SomeExports(x) => list_routes(x, q),
+            CommaExports(x) => list_routes(x, q),
+        }
+    }
+
+    theorem from_routes(t: ExportFromClause, q: Module::Request): Routed(exports_export_from_clause(t, q), Some(q)) {
+        match t {
+            Star => one(StarEntry(q)),
+            NamespaceExport(k) => one(IndirectEntry(Module::ReExport::mk(external(k), q, NamespaceImport))),
+            Chosen(x) => named_routes(x, Some(q)),
+        }
+    }
+
+    theorem local_routes(names: List<JSString>):
+        Routed(names.map(λ x => LocalEntry(Module::LocalExport::mk(x, x))), None)
+    {
+        λ e hit => {
+            have ⟨x, _, eq⟩ := Mem::map.mp(hit);
+            rw(-eq);
+            Refl()
+        }
+    }
+
+    fn destination(t: ExportDeclaration) → Option<Module::Request> {
+        match t {
+            ExportFrom(_, s) => Some(Module::Request::mk(s, [])),
+            ExportWith(_, s, a) => Some(Module::Request::mk(s, attributes_with_clause(a))),
+            _ => None,
+        }
+    }
+
+    theorem default_route(name: JSString):
+        Routed([LocalEntry(Module::LocalExport::mk(JSString::ascii("default"), name))], None)
+    {
+        one(LocalEntry(Module::LocalExport::mk(JSString::ascii("default"), name)))
+    }
+
+    theorem export_routes(t: ExportDeclaration): Routed(exports_export_declaration(t), destination(t)) {
+        match t {
+            ExportFrom(x, s) => from_routes(x, Module::Request::mk(s, [])),
+            ExportWith(x, s, a) => from_routes(x, Module::Request::mk(s, attributes_with_clause(a))),
+            ExportNamed(x) => named_routes(x, None),
+            ExportVar(x) => local_routes(Names::statement(x)),
+            ExportDecl(x) => local_routes(Names::declaration(x)),
+            DefaultFunction(x) => default_route(Names::function_name(x)),
+            DefaultClass(x) => default_route(Names::class_name(x)),
+            DefaultExpression => default_route(Names::marker),
+        }
+    }
+
+    theorem sole_destination(p, q: Module::Request): Some(p) = Some(q) ↔ q ∈ [p] {
+        ⟨λ eq => Inl(Option::some_inj(eq).symm), λ h => match h {
+            Inl(eq) => { rw(eq); Refl() },
+            Inr(no) => false_elim(no),
+        }⟩
+    }
+
+    theorem destination_iff(t: ExportDeclaration, q: Module::Request):
+        destination(t) = Some(q) ↔ q ∈ requests_export_declaration(t)
+    {
+        match t {
+            ExportFrom(_, s) => sole_destination(Module::Request::mk(s, []), q),
+            ExportWith(_, s, a) => sole_destination(Module::Request::mk(s, attributes_with_clause(a)), q),
+            _ => ⟨λ h => false_elim(Option::none_ne_some(h)), λ no => false_elim(no)⟩,
+        }
+    }
+
+    theorem export_mentioned(
+        t: ExportDeclaration, e: Module::ExportEntry, q: Module::Request,
+        m: e ∈ exports_export_declaration(t),
+        routed: route(e) = Some(q),
+    ): q ∈ requests_export_declaration(t) {
+        destination_iff(t, q).mp(export_routes(t, e, m).symm.trans(routed))
+    }
+}

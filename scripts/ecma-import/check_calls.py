@@ -57,6 +57,7 @@ from source import PROMOTE
 from source import ACCESS_HEADERS, BLOCK_INIT, DECLARATIVE_HEADERS, DECLARATIVE_METHODS, MODULE_HEADERS, MODULE_METHODS
 import syntax_families
 import prop_grammar
+import entry_grammar
 import instantiation_grammar
 import instantiation_model
 import identifier_model
@@ -96,7 +97,7 @@ OBJECTS = {"NamespaceObject", "ImmutableObject", "PlainObject", "IteratorResult"
 LANGUAGE = {"Undefined", "Null", "Boolean", "String", "Symbol", "Number", "BigInt"} | OBJECTS
 NODES = {node_type(n) for n in strict_schema.SHAPES}
 NODES |= {node_type(n) for f in syntax_families.FAMILIES for n in f.grammar.SHAPES}
-NODES |= {node_type(n) for n in identifier_model.LEAVES} | {
+NODES |= set(entry_grammar.SV) | {node_type(n) for n in identifier_model.LEAVES} | {
     "AssignmentExpression", "Initializer", "Expression", "BitwiseORExpression",
     "CoalesceExpressionHead", "EqualityExpression", "LeftHandSideExpression", "LogicalANDExpression",
     "LogicalORExpression", "RelationalExpression", "ShortCircuitExpression", "UnaryExpression",
@@ -373,6 +374,14 @@ def infer(expr, variables, catalog):
 
 
 def initial(rule, catalog):
+    if rule.clause in entry_grammar.METHOD:
+        op = entry_grammar.METHOD[rule.clause]
+        decl = catalog[op]
+        inputs = (TYPES[entry_grammar.ARGUMENT[op]],) if op in entry_grammar.ARGUMENT else ()
+        result = f"List<{entry_grammar.RECORD[op]}>"
+        if decl != Contract("syntax", "Node", inputs, len(inputs), result, False, rule.clause):
+            raise ValueError(f"unexpected contract for {op}")
+        return {name: ty for (name, _), ty in zip(rule.parameters, inputs, strict=True)}
     if rule.clause == generator_schema.BODY:
         inputs = ("PlainFunction", "List<Value>")
         decl = Contract("syntax", "Node", inputs, 2, "ReturnCompletion|ThrowCompletion", False, rule.clause)
