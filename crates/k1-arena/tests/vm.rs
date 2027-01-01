@@ -865,6 +865,37 @@ fn recursive_fields_share_only_the_recursor_prefix() {
     assert_eq!(doubts.unfinished, 0);
 }
 
+/// A plain match can discard its induction hypotheses. The minor here
+/// still captures a field and a variable from outside the match, even
+/// under a further lambda. A stuck match must retain the entire prefix.
+#[test]
+fn a_match_on_a_tree_keeps_the_right_binders() {
+    let child = FieldDecl::Rec { member: 0, tele: vec![], indices: vec![] };
+    let tree = block(false, vec![], vec![
+        (vec![FieldDecl::Plain(nat())], vec![]),
+        (vec![child.clone(), FieldDecl::Plain(nat()), child], vec![]),
+    ]);
+    let leaf = |n| con(1).app(lit(n));
+    let branch = lam(nat(), add_expr(v(7), add_expr(v(4), v(0))));
+    let arrow = pi(nat(), nat());
+    let right = lam(con(0), lam(nat(), lam(con(0), lam(arrow.clone(), lam(arrow.clone(), branch)))));
+    let select = def(
+        pi(nat(), pi(con(0), arrow.clone())),
+        lam(nat(), lam(con(0), Const(3, vec![L::zero()]).expr().apps([
+            lam(con(0), arrow), lam(nat(), lam(nat(), add_expr(v(1), v(0)))), right, v(0),
+        ]))),
+    );
+    let input = con(2).apps([leaf(5), lit(9), leaf(13)]);
+    let at = |k, t| con(4).apps([lit(k), t, lit(2)]);
+    let claim = theorem(id_eq(nat(), at(10, input.clone()), lit(21)), refl(nat(), lit(21)));
+    let mut db = check_parity_with_doubts(&[tree, select, claim], true);
+    assert_eq!(same(&mut db, &at(9, input), &lit(21)), Ok(false));
+    assert_eq!(same(&mut db, &at(9, leaf(5)), &lit(7)), Ok(true));
+    let stuck = |n| lam(con(0), at(n, v(0)));
+    assert_eq!(same(&mut db, &stuck(3), &stuck(4)), Ok(false));
+    assert_eq!(db.doubts.unwrap().unfinished, 0);
+}
+
 /// Under two binders the same syntax can capture different variables. A
 /// constructor stores the open call lazily and returns it to NbE untouched.
 #[test]

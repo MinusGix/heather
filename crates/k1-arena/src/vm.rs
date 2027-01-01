@@ -162,6 +162,17 @@ struct FastSite {
     argc: u16,
 }
 
+/// A branch during compilation. A field not absorbed by a lambda
+/// is applied to the result. A skipped hypothesis must never be read.
+struct Minor {
+    ctor: u32,
+    expr: E,
+    body: E,
+    count: u16,
+    absorbed: u16,
+    skipped_ihs: u16,
+}
+
 #[derive(Debug)]
 struct BranchRecArm {
     ctor_id: u32,
@@ -1121,7 +1132,10 @@ struct Compiler<'a> {
 }
 
 struct ChunkScope {
-    /// De Bruijn depth of this chunk's own flattened parameters (`0..arity`).
+    /// The innermost binders of a non-recursive match can be unused
+    /// induction hypotheses. They have no slots and cannot be loaded.
+    skipped_ihs: u16,
+    /// Number of flattened parameters with slots, after skipping those binders.
     arity: u16,
     /// `cap_count` captured variables occupy slots `0..cap_count`.
     cap_count: u16,
@@ -1140,6 +1154,7 @@ struct ChunkScope {
 impl ChunkScope {
     #[inline]
     fn resolve_var(&self, db_idx: u32) -> Option<u16> {
+        let db_idx = db_idx.checked_sub(u32::from(self.skipped_ihs))?;
         if db_idx < u32::from(self.arity) {
             Some(self.cap_count + (self.arity - 1 - db_idx as u16))
         } else {
@@ -1513,6 +1528,7 @@ impl<'a> Compiler<'a> {
         let shared_slots = HashMap::default();
         let (uses, post) = c.count_uses_topo(root, &shared_slots);
         let mut scope = ChunkScope {
+            skipped_ihs: 0,
             arity: 0,
             cap_count,
             cap_map,
@@ -1569,6 +1585,7 @@ impl<'a> Compiler<'a> {
         let shared_slots = HashMap::default();
         let (uses, post) = c.count_uses_topo(body, &shared_slots);
         let mut scope = ChunkScope {
+            skipped_ihs: 0,
             arity: 1,
             cap_count,
             cap_map,
@@ -1633,6 +1650,7 @@ impl<'a> Compiler<'a> {
         let shared_slots = HashMap::default();
         let (uses, post) = c.count_uses_topo(body, &shared_slots);
         let mut scope = ChunkScope {
+            skipped_ihs: 0,
             arity,
             cap_count,
             cap_map,
@@ -1656,43 +1674,48 @@ impl<'a> Compiler<'a> {
         Ok(c.into_unit())
     }
 
-    /// Collect all constructors belonging to recursor `rec_id` (contiguous below `first`
-    /// in `nominal.rs`) along with whether any constructor has a recursive field.
-    fn collect_rec_ctors(&self, rec_id: u32, first: u32) -> (Vec<(u32, usize, usize)>, bool) {
-        let mut out = Vec::new();
-        let mut any_rec = false;
-        let mut c = first;
-        while c > 0 {
-            c -= 1;
-            let Some(Kind::Ctor { rec, minor, fields }) = self.db.kinds.get(&c) else {
-                break;
-            };
-            if *rec == rec_id {
-                if fields.iter().any(|f| matches!(f, FieldDecl::Rec { .. })) {
-                    any_rec = true;
-                }
-                out.push((c, *minor, fields.len()));
+    /// A match on a recursive family often just inspects the fields.
+    /// Only omit induction hypotheses if every minor premise binds them
+    /// explicitly and none is free in the remaining body. Even one use
+    /// needs the full recursor, as does a partially applied minor premise.
+    fn branch_arms(&self, rec_id: u32, first: u32, args: &[E]) -> Option<Vec<Minor>> {
+        let mut arms = Vec::new();
+        for c in (0..first).rev() {
+            let Some(Kind::Ctor { rec, minor, fields }) = self.db.kinds.get(&c) else { break };
+            if *rec != rec_id { continue }
+            let expr = *args.get(*minor)?;
+            let count = u16::try_from(fields.len()).ok()?;
+            let ihs = fields.iter().filter(|f| matches!(f, FieldDecl::Rec { .. })).count();
+            let mut body = expr;
+            let mut absorbed = 0;
+            while absorbed < count && self.db.node(body).tag == Lam {
+                body = E(self.db.node(body).operands[1]);
+                absorbed += 1;
             }
+            if ihs != 0 {
+                if absorbed != count || ihs >= 64 { return None }
+                for _ in 0..ihs {
+                    let n = self.db.node(body);
+                    if n.tag != Lam { return None }
+                    body = E(n.operands[1]);
+                }
+                if self.db.node(body).free_mask() & ((1u64 << ihs) - 1) != 0 { return None }
+            }
+            arms.push(Minor { ctor: c, expr, body, count, absorbed, skipped_ihs: ihs as u16 });
         }
-        (out, any_rec)
+        (!arms.is_empty()).then_some(arms)
     }
 
-    /// Compile a `BranchRec` minor premise peeling at most `max_lams` leading `Lam`s
-    /// (the constructor's field count), capturing only variables actually referenced in `body`.
-    fn compile_chunk_capped(&mut self, orig_expr: E, parent: &ChunkScope, max_lams: u16) -> VmResult<(u16, u16)> {
+    fn compile_arm(&mut self, arm: &Minor, parent: &ChunkScope) -> VmResult<u16> {
         let chunk_idx = u16::try_from(self.chunks.len()).map_err(|_| VmErr::Bail)?;
-        let mut body = orig_expr;
-        let mut arity: u16 = 0;
-        while arity < max_lams && self.db.node(body).tag == Lam {
-            arity += 1;
-            body = E(self.db.node(body).operands[1]);
-        }
+        let Minor { expr: orig_expr, body, absorbed: arity, skipped_ihs, .. } = *arm;
+        let depth = u32::from(arity) + u32::from(skipped_ihs);
         let mut cap_from_parent = Vec::new();
         let mut cap_db = Vec::new();
         let mut cap_map = HashMap::default();
         self.collect_caps_from_parent(
             body,
-            u32::from(arity),
+            depth,
             parent,
             &mut cap_from_parent,
             &mut cap_db,
@@ -1701,14 +1724,14 @@ impl<'a> Compiler<'a> {
         let mut shared_slots = HashMap::default();
         let mut hoisted_slots = HashMap::default();
         let mut hoisted_list = Vec::new();
-        if arity == 0 {
+        if depth == 0 {
             self.collect_shared_from_parent(body, parent, &mut cap_from_parent, &mut shared_slots)?;
         }
         for &(he, p_rd, p_slot) in &parent.hoisted_list {
-            if p_rd >= u32::from(arity) {
+            if p_rd >= depth {
                 let c_slot = u16::try_from(cap_from_parent.len()).map_err(|_| VmErr::Bail)?;
                 cap_from_parent.push(p_slot);
-                let new_rd = p_rd - u32::from(arity);
+                let new_rd = p_rd - depth;
                 if new_rd == 0 {
                     shared_slots.entry(he).or_insert(c_slot);
                 } else if hoisted_slots.insert((he, new_rd), c_slot).is_none() {
@@ -1732,6 +1755,7 @@ impl<'a> Compiler<'a> {
         });
         let (uses, post) = self.count_uses_topo(body, &shared_slots);
         let mut scope = ChunkScope {
+            skipped_ihs,
             arity,
             cap_count,
             cap_map,
@@ -1753,7 +1777,7 @@ impl<'a> Compiler<'a> {
         ch.code_start = code_start;
         ch.code_len = code_len;
         ch.shared_count = shared_count;
-        Ok((chunk_idx, arity))
+        Ok(chunk_idx)
     }
 
     /// Cold fallback chunk for `BranchRec` when the scrutinee is stuck: builds
@@ -1787,6 +1811,7 @@ impl<'a> Compiler<'a> {
             orig_loose: 0,
         });
         let mut scope = ChunkScope {
+            skipped_ihs: 0,
             arity: 0,
             cap_count,
             cap_map,
@@ -1860,6 +1885,7 @@ impl<'a> Compiler<'a> {
         let shared_slots = HashMap::default();
         let (uses, post) = self.count_uses_topo(orig_expr, &shared_slots);
         let mut scope = ChunkScope {
+            skipped_ihs: 0,
             arity: 0,
             cap_count,
             cap_map,
@@ -2065,6 +2091,7 @@ impl<'a> Compiler<'a> {
         });
         let (uses, post) = self.count_uses_topo(body, &shared_slots);
         let mut scope = ChunkScope {
+            skipped_ihs: 0,
             arity,
             cap_count,
             cap_map,
@@ -2715,14 +2742,11 @@ impl<'a> Compiler<'a> {
             }
             Some(&Kind::Rec { first, params, prefix, indices }) if args.len() > prefix + indices => {
                 let target_pos = prefix + indices;
-                let (ctors, any_rec) = self.collect_rec_ctors(id, first);
-                if !any_rec && !ctors.is_empty() {
-                    let mut arms = Vec::with_capacity(ctors.len());
-                    for (ctor_id, minor, field_count) in ctors {
-                        let minor_e = args[minor];
-                        let fc16 = u16::try_from(field_count).map_err(|_| VmErr::Bail)?;
-                        let (chunk, absorbed) = self.compile_chunk_capped(minor_e, scope, fc16)?;
-                        arms.push(BranchRecArm { ctor_id, field_count: fc16, chunk, absorbed });
+                if let Some(minors) = self.branch_arms(id, first, args) {
+                    let mut arms = Vec::with_capacity(minors.len());
+                    for arm in minors {
+                        let chunk = self.compile_arm(&arm, scope)?;
+                        arms.push(BranchRecArm { ctor_id: arm.ctor, field_count: arm.count, chunk, absorbed: arm.absorbed });
                     }
                     let stuck_chunk = self.compile_stuck_rec(id, lvl, &args[..target_pos], scope)?;
                     let extra_argc = u16::try_from(args.len() - (target_pos + 1)).map_err(|_| VmErr::Bail)?;
@@ -4343,7 +4367,13 @@ impl Checker<'_> {
                         let s = &rt.units[frame.unit as usize].branch_sites[site as usize];
                         let extra_argc = usize::from(s.extra_argc);
                         let extra_base = rt.stack.len() - extra_argc;
-                        let target = rt.unwrap_done(rt.stack[extra_base - 1]);
+                        let mut target = rt.unwrap_done(rt.stack[extra_base - 1]);
+                        // Packed words are recursive constructors too.
+                        if matches!(target.tag(), TAG_WORD_INLINE | TAG_WORD64 | TAG_WORD_BIG) {
+                            target = self.open_vm_word(target)?;
+                        }
+                        let rt = &mut self.vm.vm_rt;
+                        let s = &rt.units[frame.unit as usize].branch_sites[site as usize];
                         let (made, values_off, values_len) = match target.tag() {
                             TAG_NULLARY => (target.payload() as u32, 0usize, 0usize),
                             TAG_CTOR => {
@@ -7066,6 +7096,24 @@ impl Checker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_branch_has_slots_for_fields_and_captures_only() {
+        let scope = ChunkScope {
+            skipped_ihs: 2,
+            arity: 3,
+            cap_count: 2,
+            cap_map: [(8, 0), (3, 1)].into_iter().collect(),
+            shared_slots: HashMap::default(),
+            hoisted_slots: HashMap::default(),
+            hoisted_list: vec![],
+            next_shared: 0,
+            uses: HashMap::default(),
+        };
+        assert_eq!([0, 1].map(|i| scope.resolve_var(i)), [None, None]);
+        assert_eq!([2, 3, 4].map(|i| scope.resolve_var(i)), [Some(4), Some(3), Some(2)]);
+        assert_eq!([5, 8, 13].map(|i| scope.resolve_var(i)), [None, Some(1), Some(0)]);
+    }
 
     #[test]
     fn only_gate_inputs_present_inside_the_width_are_needed() {
