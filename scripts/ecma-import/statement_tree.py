@@ -1,5 +1,7 @@
 """Project completion records and try continuations from ESMeta's trees."""
+import declaration_tree
 import statement_schema as schema
+from tree_patterns import syntax as evaluate
 from structured import evaluation_production, require
 from tree_patterns import abrupt, assign, compound, field, guard, let, node, op, pair, predicate, project, read, returns, steps
 
@@ -15,13 +17,6 @@ def update():
         guard(filled, returns(abrupt("?", c))),
         returns(node("RecordExpression", tname="Completion Record", fields=fields, form=node("SyntaxLiteral", prefix=None))),
     )
-
-
-def evaluate(symbol, name="Evaluation", *args):
-    base = node("NonterminalLiteral", ordinal=None, name=symbol, flags=[], hasArticle=False)
-    call = node("InvokeSyntaxDirectedOperationExpression", base=base, name=name, args=list(args),
-                prefix=None, tag=node("None"))
-    return call
 
 
 def child(symbol, name="Evaluation", *args):
@@ -127,6 +122,10 @@ def witness(rule, parsed, grammar, prose):
         return UPDATE
     production = evaluation_production(parsed["head"], grammar)
     require(production == rule.production, "different statement target")
+    if rule.clause == schema.REFERENCE:
+        return declaration_tree.reference(rule, parsed["body"])
+    if rule.clause == schema.LEXICAL:
+        return declaration_tree.witness(rule, parsed["body"])
     if production in ("Block : `{` `}`", "EmptyStatement : `;`"):
         project(parsed["body"], steps(returns(node("EnumLiteral", name="empty"))))
         return f"""namespace Statement {{

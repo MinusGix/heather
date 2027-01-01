@@ -1,0 +1,30 @@
+// Registration consults the stack at the *resolved* base. The
+// running environment can be different after evaluating the RHS.
+import self::registration_inputs;
+import self::declaration_inputs;
+
+namespace Registration {
+    struct Ledger<S> {
+        ctx: Context<S>,
+        load: ℕ → S → Stack,
+        save: ℕ → Stack → S → S,
+        saved: ∀ id: ℕ, ∀ xs: Stack, ∀ s: S, load(id, save(id, xs, s)) = xs,
+        other: ∀ id, j: ℕ, ∀ xs: Stack, ∀ s: S, j ≠ id → load(j, save(id, xs, s)) = load(j, s),
+    }
+
+    fn Ledger::at_handle<S>(g: Ledger<S>, id: ℕ, action: Eval<Active<S>, Unit>) → Eval<S, Unit> {
+        Eval::mk(λ s => {
+            let (r, t) := action.run(Active::mk(g.load(id, s), s));
+            (r, g.save(id, t.stack, t.state))
+        })
+    }
+}
+
+namespace Declaration {
+    inductive Mode<S> {
+        Plain,
+        Using(g: Registration::Ledger<S>, kind: Disposal::Kind),
+    }
+
+    fn Group<S, R> → Sort { Mode<S> → Step<S, R> }
+}

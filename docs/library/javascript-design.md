@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The [generated index](../../examples/javascript/README.md) links all 684 algorithms to
+The [generated index](../../examples/javascript/README.md) links all 692 algorithms to
 source lines in the pinned standard and to the definitions and proofs
 they generate. The experiment uses the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
@@ -222,10 +222,10 @@ invalidates both uses. The guard in the array definition method
 supplies the same fact independently.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 2,984 numbered steps and indexes 733 conditions and 132 assertions.
+the 3,007 numbered steps and indexes 734 conditions and 132 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 1,214 sites. Of these calls 469
-propagate an abrupt completion with `?`. The 89 `!` sites each require an
+input types and completion markers at 1,234 sites. Of these calls 481
+propagate an abrupt completion with `?`. The 93 `!` sites each require an
 individual explanation of normal completion. Eighteen calls are saved by
 `Completion`. The [iterator index](javascript-iterators.md#follow-one-saved-result)
 tracks sixteen reads of saved results, including two `!` reads
@@ -274,6 +274,11 @@ reads the result of `StatementList` after restoring the lexical environment.
   uses the explicit assertions for an ECMAScript function. With ordinary
   property storage on a built-in, [`possible`](../../examples/javascript/promotion_store.hthr)
   characterizes when both definitions succeed.
+- A bare or initialized identifier contributes two `!` sites each.
+  [`Local::found` and `Local::installed`](../../examples/javascript/declaration_ready.hthr)
+  discharge lookup at a reserved cell and initialization at a cell
+  still waiting in the post-state. The second premise matters because
+  an initializer can run user code.
 - `BlockDeclarationInstantiation` has seven `!` sites. For a statement list
   or switch that passed the declaration checks with its lexical names
   initially vacant, [`BlockInit::total`](../../examples/javascript/block_total.hthr)
@@ -506,6 +511,7 @@ and produce a perfectly well-typed definition.
 | `IsConstructor` and `MakeConstructor` | [Prove which prototype links exist and how their flags differ](javascript-functions.md#when-does-a-prototype-point-back-to-its-constructor) |
 | `GetActiveScriptOrModule` and `OrdinaryFunctionCreate` | [Identify which caller supplies the script, which code sets strictness and how the parameter list determines the length](javascript-functions.md#what-does-a-new-function-capture) |
 | Nonempty `Block` | [Follow a function out of a block and locate the exact moment disposal can suspend](javascript-disposal.md#when-does-a-block-restore-its-caller) |
+| `IdentifierReference` and lexical declarations | [Prove when an initializer can read a neighbouring binding](#when-can-a-declaration-read-its-neighbour) |
 | `BlockDeclarationInstantiation` | [Prove which function is visible on entry and evaluate its public properties](javascript-functions.md#which-function-is-visible-before-the-first-statement) and the cells that still throw |
 | `NewDeclarativeEnvironment` and ten concrete methods on Declarative Environment Records | [Resolve a name before initialization, handle strict writes and delete a local](javascript-functions.md#when-can-a-successful-assignment-leave-the-old-value) |
 | `HasBinding`, `InitializeBinding`, `GetBindingValue`, `SetMutableBinding`, `DeleteBinding` on Object Environment Records | Resolve names in `with`, including `Symbol.unscopables`, and access the selected binding |
@@ -1547,6 +1553,57 @@ operation is still observable. These are laws of the environment
 operations used by the example. They leave the initializer and its
 control flow to the caller.
 
+### When can a declaration read its neighbour?
+
+```js
+{
+  let a = 1, b = a           // both are 1
+}
+{
+  let a = b, b = 1           // ReferenceError
+}
+```
+
+The block reserves both names before either initializer runs. The
+[left-to-right rule](../../examples/javascript/declaration_list.hthr)
+evaluates each binding in the state left by its predecessor. A throw
+skips the suffix, including any side effects its initializers might
+have had. The normal path returns an empty completion.
+
+[`copy_value` and `too_early`](../../examples/javascript/declaration_pair.hthr)
+generalize the examples to `let` or `const` and an arbitrary first value.
+For the copy, the first initializer must finish with both cells still
+waiting. The proof gets distinct spellings from the early-error check,
+shows that the first write preserves the second cell, and reads the
+first value through the actual reference. For the premature read it
+computes the `ReferenceError` and the allocator's final state, with no
+hypothesis on the skipped expression. [`self_initialization`](../../examples/javascript/declaration_self.hthr)
+also covers `let x = x`. The spelling lemma connects the parsed binding
+and reference forms, including `yield` and `await` where permitted.
+
+Trace `scripts/ecma-import/translate.py --show value_binding`.
+The [reader](../../scripts/ecma-import/declaration_model.py) checks
+that both branches define the same local. An anonymous function receives
+the resolved name in `NamedEvaluation`. Otherwise the initializer can
+return a reference, so the generated code performs `GetValue`. The
+[effect lemmas](../../examples/javascript/declaration_effects.hthr)
+retain the original destination through either path. A binding pattern
+uses the environment current **after** the read. The model accepts a
+parsed tree and the actions for its children. Evaluating an arbitrary
+expression, naming a function object and unpacking a binding pattern
+remain separate tasks. A missing proof of a `!` assertion must never
+turn into a JavaScript exception. The executable model returns `None`
+on a failed assertion and calls the enclosing continuation on a throw.
+
+The [draft comparison](../../examples/javascript/declaration_versions.hthr)
+follows the same tree across the split into `Evaluation` and
+`BindingEvaluation`. The declaration ignores its success token.
+Every reached initialized identifier must admit the write that the
+release asserts is normal. [`different_markers`](../../examples/javascript/declaration_markers.hthr)
+shows why this matters if an environment method can instead throw.
+[Registration](javascript-disposal.md#which-binding-gets-the-resource)
+is specific to the two new declaration forms.
+
 ### What if the binding disappears?
 
 ```js
@@ -1803,7 +1860,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-684-rule count covers the released algorithms only.
+692-rule count covers the released algorithms only.
 
 ### Reviewing another edition
 
@@ -1834,7 +1891,7 @@ same dependency. Changing the test for a non-configurable proxy key
 breaks the comparison at `classify`.
 
 Comparing the selected clauses caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Of 421 shared clauses, 302 changed. Several variables were renamed,
+Of 423 shared clauses, 303 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. In `CreateListFromArrayLike`,
 `~all~` became `~any~`. The heading determines the accepted spelling
 in the body. The comparison checks the default and the mode that
@@ -1845,7 +1902,7 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. Of the 681 surviving rules, 673 agreed directly, including the additional
+numeric guard. Of the 689 surviving rules, 679 agreed directly, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1865,6 +1922,12 @@ The draft narrows the callee of `CreateMappedArgumentsObject` to an
 ECMAScript function object. The comparison uses the same callee in that
 domain and checks the field spellings against each edition's own table.
 The unmapped algorithm still agrees directly.
+
+The [declaration comparison](#when-can-a-declaration-read-its-neighbour)
+follows five shared rules into the new operation. The bare and initialized
+identifier comparisons ignore a token discarded by the caller. The latter
+also needs normal initialization on each reached write. All seven draft
+rules, including both new wrappers, have separate equations.
 
 The draft inserts a step in `NewDeclarativeEnvironment`. The
 [comparison](../../scripts/ecma-import/declarative.py) requires the same
@@ -1987,7 +2050,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 206 of the 420 clauses present in both editions. The two Map
+changed 206 of the 422 clauses present in both editions. The two Map
 insertion methods, `IteratorCloseAll` and `IsGrowableSharedArrayBuffer`
 have no earlier body. The review tool reports their
 absence only for this exact digest. The following changes deserve particular care.
@@ -2084,7 +2147,7 @@ absence only for this exact digest. The following changes deserve particular car
   completion. Conversion agrees for arbitrary receivers before storage
   of the different closures.
 
-The review reports 668 direct comparisons after corrections and twelve
+The review reports 676 direct comparisons after corrections and twelve
 qualified ones.
 
 The result compares **translations**. It cannot validate the translator
@@ -2136,23 +2199,23 @@ by merged [#3806](https://github.com/tc39/ecma262/pull/3806).
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-685 blocks and 2,984 lines. The extra block is inside the String row
+693 blocks and 3,007 lines. The extra block is inside the String row
 of `ToBigInt`. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 870 | 4,836 | Type inference for records, closures and more result kinds |
-| If | 706 | 2,935 | Generalize the refinements and branch joins |
-| Return | 769 | 2,599 | Completion Records, including empty values |
+| Let | 879 | 4,836 | Type inference for records, closures and more result kinds |
+| If | 707 | 2,935 | Generalize the refinements and branch joins |
+| Return | 777 | 2,599 | Completion Records, including empty values |
 | Set | 161 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 24 | 146 | Model list identity across aliased references |
 | Remove | 7 | 32 | Extend own-property removal to list and record operations |
 | Store | 1 | 3 | Generalize the checked byte-window update |
-| Perform | 128 | 822 | Operations that can call back into user code |
+| Perform | 132 | 822 | Operations that can call back into user code |
 | Assert | 132 | 595 | Derive preconditions and show the undischarged ones at their call sites |
-| Else | 77 | 533 | Generalize the branch join from named evaluation |
+| Else | 78 | 533 | Generalize the branch join from named evaluation |
 | Suspend | 2 | 12 | Generalize the generator context stack to nested calls |
 | For and Repeat | 52 | 390 | Generalize [the callback loop](javascript-iteration.md) to more loop shapes |
 
@@ -2165,9 +2228,9 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) matched
-the primary source body for each of our 684 rules. ESMeta 0.7.3
-covers 1,201 source calls with structured nodes. Expanding the grammar
-alternatives adds 113 comparisons, giving 1,314 across all targets.
+the primary source body for each of our 692 rules. ESMeta 0.7.3
+covers 1,221 source calls with structured nodes. Expanding the grammar
+alternatives adds 113 comparisons, giving 1,334 across all targets.
 The [call reader](../../scripts/ecma-import/call_sites.py) computes these counts
 before inserting any recovered calls. It lists the thirteen calls absent
 from the invocation trees and checks that grammar alternatives sharing
@@ -2519,8 +2582,11 @@ the reference just bound. It takes the branch tests, calls and operand
 positions from the tree. The original source lines identify which rule
 to compare. They do not supply this second translation's control flow.
 
-The comparison writes `target/ecma/esmeta.hthr` and checks 38 Evaluation
-theorems alongside the proofs for operations and methods. Three compare
+The comparison writes `target/ecma/esmeta.hthr` and checks 46 Evaluation
+theorems alongside the proofs for operations and methods. [Eight](../../scripts/ecma-import/declaration_tree.py)
+cover references, lexical declarations and their lists. The target check
+resolves the optional initializer and validates both keyword guards.
+Three compare
 the continuations for [`try` statements](javascript-iterators.md#when-is-nesting-equivalent).
 [Four](../../scripts/ecma-import/order_tree.py) check the relational operators,
 including operand order, the conversion flag and what to do with `undefined`.
@@ -2602,7 +2668,7 @@ scripts/ecma-import/compare-esmeta.py "$EXTRACT" --plan DeclarationPart --plan I
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 1,214 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 1,234 call
 sites in the selected algorithms, including the conversion table. Each `forEach` rule adds a brand check,
 a callability check and a callback invocation. The earlier selection included 21 calls to
 modeled value algorithms.
@@ -2612,7 +2678,10 @@ logical assignment. Simple assignment adds 12 sites. The object rules
 add 22 sites including thirteen dynamic method calls. The reference rules
 add 28, including seven dynamic calls. The binding rules add eighteen,
 including calls to `IsStrict`, `HasBinding`, `[[Delete]]`, `CreateMutableBinding`,
-`InitializeBinding` and `SetMutableBinding`. Block instantiation adds twelve, including two
+`InitializeBinding` and `SetMutableBinding`. Reading an identifier contributes four
+sites across three productions. Lexical declarations add sixteen, including
+the separate `NamedEvaluation` and `GetValue` arms of the initializer.
+Block instantiation adds twelve, including two
 calls to `BoundNames` for different purposes. Ordinary function creation
 adds five, ending with `ExpectedArgumentCount` and `SetFunctionLength`.
 `MakeConstructor` adds four, including two calls to `DefinePropertyOrThrow`.
@@ -2799,7 +2868,7 @@ Use `--show IdentifierCharacters` for the literal grammar and the two
 [escape early errors](../../examples/javascript/README.md#identifier-characters).
 Each predicate applies `IdentifierCodePoint` before checking a Unicode
 property or a literal character. These two references are separate
-from the 1,214 calls inside algorithm blocks. Source comparisons check
+from the 1,234 calls inside algorithm blocks. Source comparisons check
 the predicates with the Unicode version held fixed. Run
 `scripts/ecma-import/unicode_id.py --point U+2118` to see the
 property interval containing a code point and a Heather proof term.

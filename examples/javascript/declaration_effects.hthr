@@ -1,0 +1,93 @@
+// A child is observed through all continuations, so the same laws
+// apply if it suspends before delivering a normal or abrupt result.
+import self::declaration_ready;
+
+namespace Declaration {
+    fn Delivers<S, A, R>(child: Child<S, A, R>, s: S, x: A, t: S) → Sort {
+        ∀ pass: Pass<S, A, R>, ∀ k: Exit<S, R>, child(pass, k, s) = pass(x, t)
+    }
+
+    fn Escapes<S, A, R>(child: Child<S, A, R>, s: S, c: Statement::Record<Value>, t: S) → Sort {
+        ∀ pass: Pass<S, A, R>, ∀ k: Exit<S, R>, child(pass, k, s) = k(c, t)
+    }
+
+    theorem delivers<S, A, R>(
+        e: Eval<S, A>, s: S, x: A, t: S,
+        got: e.run(s) = (Ok(x), t),
+    ): Delivers<S, A, R>(propagate(e), s, x, t) {
+        λ pass k => { rw(propagate, got); Refl() }
+    }
+
+    theorem raises<S, A, R>(e: Eval<S, A>, s: S, ex: Value, t: S, bad: e.run(s) = (Err(ex), t)):
+        Escapes<S, A, R>(propagate(e), s, Statement::Record::mk(Throwing(ex), None), t)
+    {
+        λ pass k => { rw(propagate, bad); Refl() }
+    }
+
+    theorem named<S, R>(
+        ops: PropertyOps<S>, name: JSString, make: JSString → Child<S, ℕ, R>, s: S, obj: ℕ, t: S,
+        made: Delivers(make(name), s, obj, t),
+    ): Delivers(produce(ops, name, AnonymousFunction(make)), s, Object(obj), t) {
+        λ pass k => made(λ id => pass(Object(id)), k)
+    }
+
+    theorem read<S, R>(
+        ops: PropertyOps<S>, name: JSString, eval: Expression<S, R>, s: S, target: Target<S, PropertyName<S>>, t: S,
+        value: ReadBack<Target<S, PropertyKey>>, u: S,
+        evaluated: Delivers(eval, s, target, t),
+        got: ops.get_value(target).run(t) = (Ok(value), u),
+    ): Delivers(produce(ops, name, Ordinary(eval)), s, value.value, u) {
+        λ pass k => {
+            rw(produce, evaluated(λ x => propagate(ops.get_value(x), λ read => pass(read.value), k), k));
+            delivers(ops.get_value(target), t, value, u, got, λ read => pass(read.value), k)
+        }
+    }
+
+    theorem read_error<S, R>(
+        ops: PropertyOps<S>, name: JSString, eval: Expression<S, R>, s: S, target: Target<S, PropertyName<S>>, t: S,
+        ex: Value, u: S,
+        evaluated: Delivers(eval, s, target, t),
+        bad: ops.get_value(target).run(t) = (Err(ex), u),
+    ): Escapes(produce(ops, name, Ordinary(eval)), s, Statement::Record::mk(Throwing(ex), None), u) {
+        λ pass k => {
+            rw(produce, evaluated(λ x => propagate(ops.get_value(x), λ read => pass(read.value), k), k));
+            raises(ops.get_value(target), t, ex, u, bad, λ read => pass(read.value), k)
+        }
+    }
+
+    theorem initialized<S, R>(
+        d: Local<S>, id: Names::BindingIdentifier, mode: BindingMode, rhs: Initializer<S, R>, v: Value, s, t: S,
+        entry: d.Waiting(Names::spelling(id), mode, s),
+        evaluated: Delivers(produce(d.ops, Names::spelling(id), rhs), s, v, t),
+        pending: d.Waiting(Names::spelling(id), mode, t),
+    ): Delivers(value_binding(d.site(), id, rhs), s, Empty, d.filled(Names::spelling(id), mode, v, t)) {
+        λ done k => {
+            let name := Names::spelling(id);
+            rw(retained(d, id, mode, rhs, done, k, s, entry), evaluated(d.put(name, done), k));
+            d.finish(name, mode, v, t, done, pending)
+        }
+    }
+
+    // On abrupt completion there is no premise at all on the final store.
+    theorem interrupted<S, R>(
+        d: Local<S>, id: Names::BindingIdentifier, mode: BindingMode, rhs: Initializer<S, R>, s: S,
+        c: Statement::Record<Value>, t: S,
+        entry: d.Waiting(Names::spelling(id), mode, s),
+        failed: Escapes(produce(d.ops, Names::spelling(id), rhs), s, c, t),
+    ): Escapes(value_binding(d.site(), id, rhs), s, c, t) {
+        λ done k => { rw(retained(d, id, mode, rhs, done, k, s, entry)); failed(d.put(Names::spelling(id), done), k) }
+    }
+
+    theorem pattern_after_get<S, R>(
+        q: Site<S>, eval: Expression<S, R>, bind: Value → Binding::Chain<S> → Child<S, Unit, R>, s: S,
+        target: Target<S, PropertyName<S>>, t: S, value: ReadBack<Target<S, PropertyKey>>, u: S,
+        pass: Pass<S, Token, R>, k: Exit<S, R>,
+        evaluated: Delivers(eval, s, target, t),
+        got: q.ops.get_value(target).run(t) = (Ok(value), u),
+    ): pattern_binding(q, eval, bind, pass, k, s) = bind(value.value, q.running(u), λ _ => pass(Unused), k, u) {
+        let next := λ (r: ReadBack<Target<S, PropertyKey>>) (w: S) =>
+            bind(r.value, q.running(w), λ _ => pass(Unused), k, w);
+        rw(pattern_binding, evaluated(λ x => propagate(q.ops.get_value(x), next, k), k));
+        delivers(q.ops.get_value(target), t, value, u, got, next, k)
+    }
+}

@@ -46,6 +46,7 @@ import block_model
 import arguments_methods
 import arguments_model
 import generator_model
+import resource_declaration
 import statement_model
 import statement_schema
 import generator_start
@@ -313,6 +314,7 @@ import generator_methods;
 import generator_body;
 import statements;
 import statement_blocks;
+import declaration_steps;
 import string_iterator;
 import promotion;
 import super_access;
@@ -426,6 +428,8 @@ import references;"""]
         # released algorithm. Every other source block is still required.
         productions = {**PRODUCTIONS, **{op: {**PRODUCTIONS[op], bound_draft.USING: None}
                                          for op in (clause, constant)}}
+        # Five release cases now span two syntax-directed operations.
+        del productions[statement_schema.LEXICAL]
     aligned = instantiation_grammar.align(text)
     rules = read_algorithms(aligned, headers=headers, productions=productions, earlier=digest == ES2025)
     view_plans = {r.clause: view_model.read(r, earlier=digest == ES2025).plan
@@ -486,7 +490,11 @@ import references;"""]
     strict, = (r for r in rules if r.clause == strict_schema.IS_STRICT)
     parts.append("import early_rules;\nimport semicolon_rules;\nimport digit_values;\nimport identifier_checks;\nimport identifier_restrictions;\nimport lexical_rules;\nimport scope_errors;")
     if extended:
+        parts.append("import declaration_versions;")
         parts.append(bound_draft.PROOF)
+        parts.append(resource_declaration.comparison(text))
+        if restrictions is not None:
+            restrictions.extend(resource_declaration.LIMITS)
     parts.append(digit_model.comparison(rules))
     parts.append(identifier_checks.comparison(rules))
     parts.append(reserved_model.comparison(rules))

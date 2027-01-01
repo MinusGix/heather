@@ -10,6 +10,7 @@ import sys
 import declarative
 import draft
 import registration
+import resource_declaration
 import statement_model
 import statement_schema as schema
 from references import Reader
@@ -28,21 +29,22 @@ HEADERS = {
 }
 SNAPSHOT = DIRECTORY / "disposal-draft.html"
 PINS = {SNAPSHOT: (draft.REVISION, draft.SPEC_SHA256,
-                   "fa9034fbef6252dd89028aba291262c2a993f763b8c03a39385fcd3cc7bedc36")}
+                   "207fdc41b1ced5bf23e44671a2118a4eda255788e86d1e6c44d70c6c7704e33e")}
 OUTPUT = DIRECTORY / "disposal.hthr"
 BLOCKS = DIRECTORY / "resource_blocks.hthr"
 # First lines of the original clauses in spec.html, checked by --draft.
 ORIGINS = {DISPOSE: 7318, registration.ADD: 7261, registration.GET: 7289, registration.REJECT: 50484,
-           NEW_DECLARATIVE: 11610, schema.BLOCK: 21634}
+           NEW_DECLARATIVE: 11610, schema.BLOCK: 21634, schema.LEXICAL: 21803, resource_declaration.BINDING: 21822}
 # Reviewed source.Correction entries at this pin, independent of release errata.
 CORRECTIONS = ()
 
 
 def excerpt(text, revision):
     notice = f"<!-- Excerpts from tc39/ecma262@{revision}, spec.html. © Ecma International. See LICENSE-ECMA. -->"
-    ids = (RECORD, *HEADERS, INSTANCE, *registration.IDS, NEW_DECLARATIVE, schema.BLOCK)
+    ids = (RECORD, *HEADERS, INSTANCE, *registration.IDS, NEW_DECLARATIVE, schema.BLOCK,
+           *resource_declaration.HEADERS, *resource_declaration.STATIC)
     parts = clauses(text, ids)
-    return "\n\n".join([notice, *(parts[k] for k in ids)]) + "\n"
+    return "\n\n".join([notice, *(parts[k] for k in ids), *resource_declaration.grammar(text)]) + "\n"
 
 
 def snapshot(raw=None):
@@ -242,6 +244,12 @@ TARGETS = {
 }
 
 
+def target(rule):
+    if rule.clause in resource_declaration.HEADERS:
+        return resource_declaration.OUTPUT, "Declaration", {(): rule.name}
+    return TARGETS[rule.clause]
+
+
 def address(path):
     return ".".join(map(str, path))
 
@@ -249,18 +257,21 @@ def address(path):
 def translate(text, corrections=CORRECTIONS):
     check_records(text)
     loop, = read_algorithms(text, headers=HEADERS, productions={})
-    original = (loop, *registration.rules(text), *block_rules(text))
+    core = (loop, *registration.rules(text), *block_rules(text))
+    original = (*core, *resource_declaration.rules(text))
     edits = locate_edits(original, corrections)
-    cleanup, *addition, env, body = correct(original, corrections)
+    revised = correct(original, corrections)
+    cleanup, *addition, env, body = revised[:len(core)]
     generated = {
         OUTPUT: render(ResourceReader(cleanup).loop()),
         registration.OUTPUT: registration.render(registration.selection(*addition)),
         BLOCKS: render_block(env, body),
+        resource_declaration.OUTPUT: resource_declaration.render(revised[len(core):]),
     }
     # Keep the provenance in source order even if the edits were reordered.
     notes = {file: [] for file in generated}
     for rule in original:
-        file, _, _ = TARGETS[rule.clause]
+        file, _, _ = target(rule)
         for i, (path, _) in enumerate(numbered(rule)):
             if fix := edits.get((rule.key, i)):
                 notes[file].append(f"// Correction to {rule.name} {address(path)}: {fix.reason}\n")
@@ -272,7 +283,7 @@ def translate(text, corrections=CORRECTIONS):
     rules = []
     for rule in original:
         offset = ORIGINS[rule.clause] - (1 + text.count("\n", 0, text.index(sections[rule.clause])))
-        file, namespace, targets = TARGETS[rule.clause]
+        file, namespace, targets = target(rule)
         code = generated[file].splitlines()
         steps = []
         for i, (path, raw) in enumerate(numbered(rule)):
@@ -338,7 +349,7 @@ def main():
     elif args.source_map:
         print(json.dumps(index, ensure_ascii=False, indent=2))
     else:
-        print(f"Checked registration, block exit, the promise shorthand, DisposeResources and the record shapes at {draft.REVISION}.")
+        print(f"Checked declarations, registration, block exit, the promise shorthand, DisposeResources and the record shapes at {draft.REVISION}.")
 
 
 if __name__ == "__main__":

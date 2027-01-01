@@ -152,6 +152,51 @@ settlements of these particular promises. They have room for one adapted
 synchronous method. This experiment leaves parsing, lexical environments,
 and the scheduling of promise jobs outside the comparison.
 
+## Which binding gets the resource?
+
+```js
+{
+  using a = first, b = second
+  work(a, b)
+}
+```
+
+Suppose the first registration succeeds and the getter for
+`second[Symbol.dispose]` throws. The getter runs before `b` is
+initialized. Its effects and its exception survive. The earlier
+registration of `a` remains on the block's stack. The block must
+dispose it even though `work` is never reached.
+
+Follow `scripts/ecma-import/disposal.py --show draft_value_binding`.
+The [generated declaration](../../examples/javascript/resource_declarations.hthr)
+resolves a name before it evaluates the initializer. Either `NamedEvaluation`
+creates the function or `GetValue` reads the expression's result. For
+a resource declaration, [step 5.4](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L21858)
+passes the value to `AddDisposableResource`. The stack belongs to the
+**base of that saved reference**. Reading the current environment now
+could select another record. The next step initializes the binding in
+the state returned by registration.
+
+[`registration_order`](../../examples/javascript/declaration_registration.hthr)
+proves the order for every resolved declarative handle, either
+initializer path and either disposal mode. The concrete stack lives in
+the same store that `resource_block` reads. [`selected`](../../examples/javascript/declaration_resource_laws.hthr)
+identifies the captured method and stack just before the write.
+`getter_throws` leaves the old stack at that handle. `missing_method`
+and `invalid_primitive` include the state of `TypeError` allocation.
+`null_input` distinguishes an unchanged stack from an appended async
+entry. [`later_failure`](../../examples/javascript/declaration_using.hthr)
+propagates an abrupt second binding after a successful first one.
+
+The input is a parsed list of initialized identifiers. The importer
+checks the syntax flags, restricted line breaks, cover requirement,
+`BoundNames`, `IsConstantDeclaration` and shared early errors. The
+list theorem reduces the remaining static checks to distinct names
+and the exclusion of `let`. The caller supplies the parsed head and
+the evaluation of each initializer. The proof assumes resolution
+to a particular installed record. The [plain case](javascript-design.md#when-can-a-declaration-read-its-neighbour)
+also compares `let` and `const` across editions.
+
 ## How does a method get onto the stack?
 
 ```js
@@ -455,7 +500,7 @@ scripts/ecma-import/disposal.py --show GetDisposeMethod
 scripts/ecma-import/disposal.py --source-map
 ```
 
-Each of the 79 source steps has a numbered path, a line and column span
+Each of the 110 source steps has a numbered path, a line and column span
 in the excerpt, a line in the original `spec.html` and a link to the
 implementing function in Heather. Use `--draft` with the full document
 to verify all upstream lines. For instance, step 6 of `GetDisposeMethod`
@@ -494,8 +539,13 @@ JSON trees. It projects both property names and each flag independently.
 The [registration projection](../../scripts/ecma-import/registration_tree.py)
 checks the two symbol lookups, the closure capture, its arity and each
 argument to the resolve and reject functions. Together the readers track
-79 steps across the loop, both registration operations, the shorthand,
-environment creation and nonempty block evaluation.
+110 steps across the loop, both registration operations, the shorthand,
+environment creation, nonempty blocks and seven declaration rules.
+The [declaration projection](../../scripts/ecma-import/resource_declaration_tree.py)
+uses the draft grammar's actual production indices and optional children.
+ESMeta leaves the derived left child in the comma rule unparsed. The
+reader requires that sentence verbatim. The other 30 declaration steps
+have structured nodes.
 Heather checks its equations for entry, iteration, completion, method
 calls, awaiting, and replacement or suppression of a throw. Both
 readers share the resource and interaction types. The second reader

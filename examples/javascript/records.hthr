@@ -41,6 +41,9 @@ struct EnvironmentMethods<S> {
     get_binding_value: JSString → Bool → Eval<S, Value>,
     set_mutable_binding: JSString → Value → Bool → Eval<S, Unit>,
     delete_binding: JSString → Eval<S, Bool>,
+    // A declarative record installed in the running store carries its
+    // own handle. The draft uses this to find the stack after GetValue.
+    declarative: Option<ℕ>,
 }
 
 struct ObjectEnvironment {

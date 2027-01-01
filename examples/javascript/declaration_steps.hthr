@@ -1,0 +1,88 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::declaration_inputs;
+
+// ECMA-262 #sec-identifiers-runtime-semantics-evaluation
+// IdentifierReference : Identifier
+namespace Declaration {
+    fn reference_name<S>(q: Site<S>, name: JSString) → Eval<S, RefRecord<S, PropertyName<S>>> {
+        Eval::mk(λ s => Binding::resolve(q.running(s), name, Omitted, q.code, q.global).run(s))
+    }
+}
+
+// ECMA-262 #sec-identifiers-runtime-semantics-evaluation
+// IdentifierReference : `yield`
+namespace Declaration {
+    fn reference_yield<S>(q: Site<S>) → Eval<S, RefRecord<S, PropertyName<S>>> {
+        Eval::mk(λ s => Binding::resolve(q.running(s), JSString::ascii("yield"), Omitted, q.code, q.global).run(s))
+    }
+}
+
+// ECMA-262 #sec-identifiers-runtime-semantics-evaluation
+// IdentifierReference : `await`
+namespace Declaration {
+    fn reference_await<S>(q: Site<S>) → Eval<S, RefRecord<S, PropertyName<S>>> {
+        Eval::mk(λ s => Binding::resolve(q.running(s), JSString::ascii("await"), Omitted, q.code, q.global).run(s))
+    }
+}
+
+// ECMA-262 #sec-let-and-const-declarations-runtime-semantics-evaluation
+// LexicalDeclaration : LetOrConst BindingList `;`
+namespace Declaration {
+    fn lexical_declaration<S, R>(list: Step<S, R>) → Statement::Run<S, Option<R>> {
+        λ k => list(λ _ => k(Statement::Record::mk(Normal(None), None)), k)
+    }
+}
+
+// ECMA-262 #sec-let-and-const-declarations-runtime-semantics-evaluation
+// BindingList : BindingList `,` LexicalBinding
+namespace Declaration {
+    fn comma_binding<S, R>(list, last: Step<S, R>) → Step<S, R> {
+        λ done exit => list(λ _ => last(done, exit), exit)
+    }
+}
+
+// ECMA-262 #sec-let-and-const-declarations-runtime-semantics-evaluation
+// LexicalBinding : BindingIdentifier
+namespace Declaration {
+    fn bare_binding<S, R>(q: Site<S>, id: Names::BindingIdentifier) → Step<S, R> {
+        λ done _ s => insist(
+            Binding::resolve(q.running(s), Names::spelling(id), Omitted, q.code, q.global),
+            λ ref t => dispatch(ref, Undefined, λ init => insist(init, λ _ => done(Empty), t)), s,
+        )
+    }
+}
+
+// ECMA-262 #sec-let-and-const-declarations-runtime-semantics-evaluation
+// LexicalBinding : BindingIdentifier Initializer
+namespace Declaration {
+    fn value_binding<S, R>(q: Site<S>, id: Names::BindingIdentifier, rhs: Initializer<S, R>) → Step<S, R> {
+        let name := Names::spelling(id);
+        λ done exit s => insist(
+            Binding::resolve(q.running(s), name, Omitted, q.code, q.global),
+            λ ref t => {
+                let finish := λ (v: Value) (u: S) => dispatch(ref, v, λ init => insist(init, λ _ => done(Empty), u));
+                match rhs {
+                    AnonymousFunction(make) => make(name, λ obj => finish(Object(obj)), exit, t),
+                    Ordinary(eval) => eval(λ target => propagate(
+                        q.ops.get_value(target), λ read => finish(read.value), exit,
+                    ), exit, t),
+                }
+            },
+            s,
+        )
+    }
+}
+
+// ECMA-262 #sec-let-and-const-declarations-runtime-semantics-evaluation
+// LexicalBinding : BindingPattern Initializer
+namespace Declaration {
+    fn pattern_binding<S, R>(
+        q: Site<S>,
+        eval: Expression<S, R>,
+        bind: Value → Binding::Chain<S> → Child<S, Unit, R>,
+    ) → Step<S, R> {
+        λ done exit => eval(λ target => propagate(q.ops.get_value(target),
+            λ read t => bind(read.value, q.running(t), λ _ => done(Unused), exit, t), exit), exit)
+    }
+}

@@ -80,6 +80,13 @@ def op(name, *args):
     return abrupt(marker, expr) if sep else expr
 
 
+def syntax(symbol, name="Evaluation", *args, prefix=None):
+    base = node("NonterminalLiteral", ordinal=None, name=symbol, flags=[], hasArticle=False)
+    call = node("InvokeSyntaxDirectedOperationExpression", base=base, name=name, args=list(args),
+                prefix=prefix, tag=node("None"))
+    return call
+
+
 def method(marker, var, slot, *args, effects=False):
     tag = node("AfterCall", c="effects") if effects else node("None")
     return abrupt(marker, node("InvokeMethodExpression", access=ref(var, slot), args=list(args), tag=tag))

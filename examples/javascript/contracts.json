@@ -225,6 +225,7 @@
     "sec-identifiercodepoint": 16785,
     "sec-rules-of-automatic-semicolon-insertion": 17905,
     "sec-static-semantics-stringvalue": 18250,
+    "sec-identifiers-runtime-semantics-evaluation": 18302,
     "sec-static-semantics-iscomputedpropertykey": 18619,
     "sec-property-accessors-runtime-semantics-evaluation": 19287,
     "sec-evaluate-property-access-with-expression-key": 19334,
@@ -245,6 +246,7 @@
     "sec-block-runtime-semantics-evaluation": 21410,
     "sec-blockdeclarationinstantiation": 21445,
     "sec-let-and-const-declarations-static-semantics-early-errors": 21515,
+    "sec-let-and-const-declarations-runtime-semantics-evaluation": 21534,
     "sec-empty-statement-runtime-semantics-evaluation": 21785,
     "sec-for-statement-static-semantics-early-errors": 22028,
     "sec-for-in-and-for-of-statements-static-semantics-early-errors": 22181,
@@ -2977,6 +2979,12 @@
       "kind": "syntax",
       "line": 9596,
       "header": "InstantiateFunctionObject ( _env_: an Environment Record, _privateEnv_: a PrivateEnvironment Record or *null*, ): an ECMAScript function object"
+    },
+    "BindingInitialization": {
+      "clause": "sec-runtime-semantics-bindinginitialization",
+      "kind": "syntax",
+      "line": 9639,
+      "header": "BindingInitialization ( _value_: an ECMAScript language value, _environment_: an Environment Record or *undefined*, ): either a normal completion containing ~unused~ or an abrupt completion"
     },
     "AssignmentTargetType": {
       "clause": "sec-static-semantics-assignmenttargettype",

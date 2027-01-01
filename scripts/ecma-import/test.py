@@ -45,9 +45,10 @@ import iterator_model
 import iterator_tree
 import generator_schema
 import statement_schema
+import declaration_tree
 import statement_model
 import statement_tree
-from source import STATEMENTS, STATEMENT_BLOCKS
+from source import DECLARATION_STEPS, STATEMENTS, STATEMENT_BLOCKS
 import generator_start
 import generator_model
 import generator_tree
@@ -96,6 +97,8 @@ import typed_key_tree
 import descriptor_editions
 import disposal
 import disposal_tree
+import resource_declaration
+import resource_declaration_tree
 import disposal_probes
 import registration
 import registration_tree
@@ -584,7 +587,7 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BINDING_ACCESS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, STATEMENTS, STATEMENT_BLOCKS, GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BINDING_ACCESS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, STATEMENTS, STATEMENT_BLOCKS, DECLARATION_STEPS, GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
@@ -605,7 +608,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 684)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 692)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -635,7 +638,7 @@ class Import(unittest.TestCase):
                 elif algorithm.name == "delete":
                     self.assertIn("fn PropertyOps::delete", view)
                     self.assertNotIn("traversal.hthr:", view)
-                elif output in (STATEMENTS, STATEMENT_BLOCKS):
+                elif output in (STATEMENTS, STATEMENT_BLOCKS, DECLARATION_STEPS):
                     self.assertIn(f"fn {statement_model.read(algorithm).name}<", view)
                     self.assertNotIn("traversal.hthr:", view)
                 elif output == GENERATOR_BODY:
@@ -675,8 +678,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (698, 3043))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (685, 2984, 132))
+        self.assertEqual((full["blocks"], full["steps"]), (706, 3066))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (693, 3007, 132))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1661,13 +1664,118 @@ class SourceMap(unittest.TestCase):
             with self.subTest(before=old), self.assertRaises(ValueError):
                 tree.witness(seq, json.loads(raw.replace(old, wrong, 1)), grammar, [])
 
+    def test_declarations_bind_the_same_name_and_keep_both_markers(self):
+        rules = {r.name: r for r in self.rules if destination(r) == DECLARATION_STEPS}
+        self.assertEqual(len(rules), 8)
+        bare, value, pattern = (rules[n + "_binding"] for n in ("bare", "value", "pattern"))
+        sites = check_rule(value, self.interfaces)
+        name, = sites[3, 1][1]
+        self.assertEqual((name[0].name, name[1]["arguments"][0]["inferred"]), ("NamedEvaluation", "String"))
+        get, = sites[4, 2][1]
+        self.assertEqual(get[1]["arguments"][0]["inferred"], "Reference|Value")
+        write, = sites[5,][1]
+        self.assertEqual((write[0].args, write[1]["normal_from"]), (("_lhs_", "_value_"), [(2,)]))
+        self.assertIn("LocalRecord::initialized", write[1]["normal"])
+        for n in ("lexical_declaration", "comma_binding"):
+            calls = check_rule(rules[n], self.interfaces)[1,][1]
+            self.assertEqual(calls[0][1]["result"], "Unused|Empty")
+        for n in ("reference_name", "reference_yield", "reference_await"):
+            calls = check_rule(rules[n], self.interfaces)[1,][1]
+            self.assertEqual((calls[0][0].name, calls[0][0].marker), ("ResolveBinding", "?"))
+        for rule, i, a, b in (
+            (rules["reference_yield"], 1, '"yield"', '"await"'),
+            (rules["reference_name"], 1, "Identifier", "IdentifierReference"),
+            (rules["comma_binding"], 1, "|BindingList|", "|LexicalBinding|"),
+            (bare, 1, "!", "?"), (bare, 2, "*undefined*", "*null*"), (bare, 3, "~empty~", "~unused~"),
+            (value, 2, "_bindingId_", "_lhs_"), (value, 3, "*true*", "*false*"),
+            (value, 4, "_bindingId_", "_lhs_"), (value, 6, "_rhs_", "_bindingId_"),
+            (value, 7, "_value_", "_other_"), (value, 7, "_rhs_", "_lhs_"),
+            (value, 8, "_lhs_, _value_", "_value_, _lhs_"), (value, 8, "!", "?"),
+            (pattern, 2, "?", "!"), (pattern, 3, "LexicalEnvironment", "VariableEnvironment"),
+            (pattern, 4, "_value_ and _env_", "_env_ and _value_"),
+        ):
+            lines = list(rule.steps)
+            self.assertIn(a, lines[i - 1])
+            lines[i - 1] = lines[i - 1].replace(a, b)
+            wrong = replace(rule, steps=tuple(lines))
+            with self.subTest(name=rule.name, step=i, changed=b):
+                with self.assertRaises(ValueError):
+                    emit(wrong)
+                with self.assertRaises(ValueError):
+                    check_rule(wrong, self.interfaces)
+        renamed = value
+        for name in ("bindingId", "lhs", "rhs", "value"):
+            renamed = replace(renamed, steps=tuple(s.replace(f"_{name}_", f"_{name}2_") for s in renamed.steps))
+        self.assertEqual(emit(value), emit(renamed))
+        check_rule(renamed, self.interfaces)
+
+    def test_declaration_contracts_include_the_normal_result_and_arity(self):
+        for rule, name, changes in (
+            ("reference_name", "ResolveBinding", {"required": 0}),
+            ("reference_name", "StringValue", {"result": "Value"}),
+            ("lexical_declaration", "Evaluation", {"completion": False}),
+            ("bare_binding", "InitializeReferencedBinding", {"result": "Empty"}),
+            ("value_binding", "NamedEvaluation", {"inputs": ("Value",)}),
+            ("value_binding", "GetValue", {"result": "Reference"}),
+            ("value_binding", "IsAnonymousFunctionDefinition", {"completion": True}),
+            ("pattern_binding", "BindingInitialization", {"inputs": ("Value", "Environment")}),
+        ):
+            bad = {**self.interfaces, name: replace(self.interfaces[name], **changes)}
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                check_rule(self.named[rule], bad)
+
+    def test_declaration_targets_resolve_optionals_and_keyword_guards(self):
+        tree, t = statement_tree, tree_patterns
+        grammar = ("LexicalBinding[In, Yield, Await] :\n"
+                   "  BindingIdentifier[?Yield, ?Await] Initializer[?In, ?Yield, ?Await]?\n"
+                   "  BindingPattern[?Yield, ?Await] Initializer[?In, ?Yield, ?Await]\n\n"
+                   "IdentifierReference[Yield, Await] :\n  Identifier\n  [~Yield] `yield`\n  [~Await] `await`\n")
+
+        def parsed(lhs, idx, sub, *steps):
+            target = t.node("Target", lhsName=lhs, idx=idx, subIdx=sub)
+            head = t.node("SyntaxDirectedOperationHead", target=target, methodName="Evaluation", isStatic=False,
+                          withParams=[], retTy="unknown")
+            return {"head": head, "body": t.steps(*steps)}
+
+        empty = t.returns(t.node("EnumLiteral", name="empty"))
+        call = t.op("! InitializeReferencedBinding", t.read("lhs"), t.read("value"))
+        bare = parsed("LexicalBinding", 0, 0, *declaration_tree.bare(), empty)
+        init = parsed("LexicalBinding", 0, 1, *declaration_tree.operand("bindingId"), declaration_tree.perform(call), empty)
+        pattern = parsed("LexicalBinding", 1, 0, *declaration_tree.pattern("env"))
+        choices = [("bare_binding", bare), ("value_binding", init), ("pattern_binding", pattern)]
+        for name, obj in choices:
+            rule = self.named[name]
+            self.assertEqual(tree.matches(rule, choices, grammar), [(name, obj)])
+            self.assertIn("theorem tree_", tree.witness(rule, obj, grammar, []))
+        for obj, a, b in (
+            (init, '"subIdx": 1', '"subIdx": 0'), (pattern, '"subIdx": 0', '"subIdx": 1'),
+            (init, "NamedEvaluation", "Evaluation"), (init, '"check": false', '"check": true'),
+            (pattern, "LexicalEnvironment", "VariableEnvironment"), (pattern, "BindingInitialization", "NamedEvaluation"),
+        ):
+            data = json.dumps(obj)
+            self.assertIn(a, data)
+            name = "value_binding" if obj is init else "pattern_binding"
+            with self.subTest(change=a), self.assertRaises(ValueError):
+                tree.witness(self.named[name], json.loads(data.replace(a, b, 1)), grammar, [])
+        word = t.node("StringLiteral", s="yield", form=t.node("SyntaxLiteral"))
+        ref = parsed("IdentifierReference", 1, 0, t.returns(t.op("? ResolveBinding", word)))
+        rule = self.named["reference_yield"]
+        self.assertIn("tree_reference_yield", tree.witness(rule, ref, grammar, []))
+        with self.assertRaises(ValueError):
+            tree.witness(rule, ref, grammar.replace("~Yield", "+Yield"), [])
+        with self.assertRaises(ValueError):
+            tree.witness(rule, json.loads(json.dumps(ref).replace('"yield"', '"await"')), grammar, [])
+
     def test_handlers_capture_only_their_own_completions(self):
         rules = [r for r in self.rules if r.clause in statement_schema.HEADERS]
         self.assertEqual({r.name for r in rules}, {
             "UpdateEmpty", "empty_block", "block", "sequence", "empty_statement", "try_catch", "try_finally", "try_catch_finally",
+            "reference_name", "reference_yield", "reference_await", "lexical_declaration", "comma_binding",
+            "bare_binding", "value_binding", "pattern_binding",
         })
-        self.assertEqual({destination(r) for r in rules}, {STATEMENTS, STATEMENT_BLOCKS})
-        verify({p: self.generated[p] for p in (STATEMENTS, STATEMENT_BLOCKS)})
+        files = {STATEMENTS, STATEMENT_BLOCKS, DECLARATION_STEPS}
+        self.assertEqual({destination(r) for r in rules}, files)
+        verify({p: self.generated[p] for p in files})
         saved = source_map.saved_uses(self.named["UpdateEmpty"])
         self.assertEqual(saved[1]["text"], "? _completionRecord_")
         self.assertTrue(saved[1]["parameter"])
@@ -7311,8 +7419,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 684, "steps": 2984, "tests": 865, "assertions": 132, "calls": 1214,
-            "propagate": 469, "normal": 89, "captured": 18, "saved": 16, "refinements": 128, "from_assertions": 11, "suppressed": 7,
+            "rules": 692, "steps": 3007, "tests": 866, "assertions": 132, "calls": 1234,
+            "propagate": 481, "normal": 93, "captured": 18, "saved": 16, "refinements": 128, "from_assertions": 11, "suppressed": 7,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -7379,7 +7487,7 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 64)
+        self.assertEqual(len(data["interfaces"]), 65)
         start, suspend = (self.interfaces[name] for name in ("GeneratorStart", "GeneratorYield"))
         self.assertEqual((start.inputs, start.result, start.completion),
                          (("Generator", "FunctionBody|Closure0"), "Unused", False))
@@ -10016,6 +10124,112 @@ class RegistrationTests(unittest.TestCase):
 
 
 class DisposalSourceTests(unittest.TestCase):
+    def test_declarations_register_the_value_at_the_resolved_base_before_writing(self):
+        model = resource_declaration
+        text = disposal.snapshot()
+        rules = model.rules(text)
+        self.assertEqual(model.render(rules), model.OUTPUT.read_text())
+        self.assertIn("plain_value(q, id", model.comparison(text))
+        indexed = {r.name: r for r in rules}
+        init = indexed["draft_value_binding"]
+        for rule in rules:
+            for i in range(len(rule.steps)):
+                with self.subTest(rule=rule.name, removed=i + 1), self.assertRaises(ValueError):
+                    model.definition(replace(rule, steps=rule.steps[:i] + rule.steps[i + 1:]))
+        for name, i, a, b in (
+            ("using_declaration", 1, "~sync-dispose~", "~async-dispose~"),
+            ("await_using_declaration", 1, "~async-dispose~", "~normal~"),
+            ("draft_comma_binding", 1, "the derived ", ""),
+            ("draft_bare_binding", 1, "~normal~", "~sync-dispose~"),
+            ("draft_pattern_binding", 1, "~normal~", "~async-dispose~"),
+            ("draft_value_binding", 8, "is not", "is"),
+            ("draft_value_binding", 9, "false", "true"),
+            ("draft_value_binding", 10, "_lhs_", "_rhs_"),
+            ("draft_value_binding", 11, "Declarative", "Object"),
+            ("draft_value_binding", 12, "_base_", "_lhs_"),
+            ("draft_value_binding", 12, "_value_, _kind_", "_kind_, _value_"),
+            ("draft_value_binding", 13, "?", "!"),
+            ("draft_value_binding", 14, "unused", "empty"),
+        ):
+            rule = indexed[name]
+            lines = list(rule.steps)
+            self.assertIn(a, lines[i - 1])
+            lines[i - 1] = lines[i - 1].replace(a, b)
+            with self.subTest(name=name, change=b), self.assertRaises(ValueError):
+                model.definition(replace(rule, steps=tuple(lines)))
+        lines = list(init.steps)
+        lines[11], lines[12] = lines[12], lines[11]
+        with self.assertRaises(ValueError):
+            model.definition(replace(init, steps=tuple(lines)))
+        self.assertEqual(model.render(model.rules(text.replace("_kind_", "_hint_"))), model.OUTPUT.read_text())
+
+    def test_grammar_and_early_errors_constrain_the_draft_entry_points(self):
+        text = disposal.snapshot()
+        for old, wrong in (
+            ("[+Pattern] BindingPattern", "BindingPattern"),
+            ("[+Await] AwaitUsingDeclaration", "AwaitUsingDeclaration"),
+            ("`await` [no LineTerminator here] `using`", "`await` `using`"),
+            ("+Await, ~Pattern", "+Await, +Pattern"),
+            ("| must cover an |AwaitUsingDeclarationHead|", "| must cover an |Identifier|"),
+            ("BindingEvaluation (", "Evaluation ("),
+            ("_kind_: ~normal~, ~sync-dispose~", "_kind_: ~normal~, ~async-dispose~"),
+            ("UsingDeclaration : `using` BindingList `;`", "UsingDeclaration : `using` LexicalBinding `;`"),
+        ):
+            self.assertIn(old, text)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                resource_declaration.comparison(text.replace(old, wrong))
+        for g, answer in ((bound_grammar, "the BoundNames of |BindingList|"), (constant_grammar, "*true*")):
+            section = clauses(text, [g.CLAUSE])[g.CLAUSE]
+            wrong = section.replace(f"Return {answer}.", "Return *false*.")
+            with self.subTest(op=g.OP), self.assertRaises(ValueError):
+                resource_declaration.rules(text.replace(section, wrong))
+
+    def test_draft_correction_targets_the_binding_production_and_nested_step(self):
+        source = disposal.snapshot()
+        init, = (r for r in resource_declaration.rules(source) if r.name == "draft_value_binding")
+        line = init.steps[11]
+        fix = Correction(init.clause, init.production, line.replace("_base_", "_lhs_"), line,
+                         "Use the resolved base's private stack.", (5, 4))
+        wrong = source.replace(fix.after, fix.before)
+        with self.assertRaises(ValueError):
+            disposal.translate(wrong)
+        files, index = disposal.translate(wrong, [fix])
+        self.assertEqual(files[resource_declaration.OUTPUT].split("\n", 1)[1], resource_declaration.OUTPUT.read_text())
+        trace = disposal.explain(index, init.name)
+        self.assertIn("spec.html:21858  5.4", trace)
+        self.assertIn(fix.reason, trace)
+        self.assertIn("Declaration::draft_value_binding", trace)
+        self.assertNotIn("using_declaration", trace)
+        with self.assertRaises(ValueError):
+            disposal.translate(source, [fix])
+        with self.assertRaises(ValueError):
+            disposal.translate(wrong, [replace(fix, production="LexicalBinding : BindingIdentifier")])
+
+    def test_draft_binding_trees_keep_the_derived_child_and_every_argument(self):
+        model, tree = resource_declaration, resource_declaration_tree
+        grammar = "\n\n".join(model.heading(n) + "\n" + "\n".join("  " + rhs for rhs in rows)
+                               for n, rows in model.SHAPES.items())
+        targets = tree.targets(grammar)
+        self.assertEqual(targets["LexicalBinding : BindingIdentifier Initializer"].target,
+                         "LexicalBinding[0,1].BindingEvaluation")
+        with self.assertRaises(ValueError):
+            tree.targets(grammar.replace("[+Pattern]", "[~Pattern]"))
+        kinds = {"draft_lexical": "normal", "using_declaration": "sync-dispose",
+                 "await_using_declaration": "async-dispose"}
+        for r in model.rules(disposal.snapshot()):
+            alt = targets[r.production]
+            body = tree.wrapper(kinds[r.name]) if r.name in kinds else tree.binding(r.name)
+            obj = {"head": tree.header(alt), "body": body}
+            self.assertIn("theorem tree_", tree.witness(r, alt, obj))
+            for old, new in (('"isStatic": false', '"isStatic": true'), ("derived", "enclosing"),
+                             ('"check": true', '"check": false'), ("DisposableResourceStack", "OuterEnv"),
+                             ('"name": "value"', '"name": "rhs"'), ("Declarative Environment", "Object Environment"),
+                             ('"name": "sync-dispose"', '"name": "async-dispose"'), ('"idx": 0', '"idx": 1')):
+                data = json.dumps(obj)
+                if old in data:
+                    with self.subTest(rule=r.name, before=old), self.assertRaises(ValueError):
+                        tree.witness(r, alt, json.loads(data.replace(old, new, 1)))
+
     def test_disposal_must_run_on_the_local_stack_before_restoring_the_outer_handle(self):
         text = disposal.snapshot()
         env, block = disposal.block_rules(text)
@@ -10065,13 +10279,16 @@ class DisposalSourceTests(unittest.TestCase):
     def test_draft_locations_reach_the_source_and_generated_definitions(self):
         text = disposal.snapshot()
         files, index = disposal.translate(text)
-        self.assertEqual(files, {p: p.read_text() for p in (disposal.OUTPUT, registration.OUTPUT, disposal.BLOCKS)})
+        paths = (disposal.OUTPUT, registration.OUTPUT, disposal.BLOCKS, resource_declaration.OUTPUT)
+        self.assertEqual(files, {p: p.read_text() for p in paths})
         self.assertEqual(index["revision"], draft.REVISION)
         rules = {rule["name"]: rule for rule in index["rules"]}
         self.assertEqual({key: len(v["steps"]) for key, v in rules.items()},
                          {"DisposeResources": 33, "AddDisposableResource": 13,
                           "GetDisposeMethod": 16, "IfAbruptRejectPromise": 5,
-                          "NewDeclarativeEnvironment": 4, "block": 8})
+                          "NewDeclarativeEnvironment": 4, "block": 8, "draft_lexical": 2,
+                          "using_declaration": 2, "await_using_declaration": 2, "draft_comma_binding": 2,
+                          "draft_bare_binding": 4, "draft_value_binding": 14, "draft_pattern_binding": 5})
         lines = text.splitlines()
         for rule in rules.values():
             seen = set()
@@ -13462,6 +13679,31 @@ class Check(unittest.TestCase):
         ):
             with self.subTest(old=old):
                 self.reject_mutation(disposal.BLOCKS, old, wrong, f"resource_{proof}.hthr")
+
+    def test_declaration_laws_need_the_right_name_value_state_and_order(self):
+        for old, wrong, client in (
+            ('JSString::ascii("yield")', 'JSString::ascii("await")', "declaration_self"),
+            ("list(λ _ => last(done, exit), exit)", "last(λ _ => list(done, exit), exit)", "declaration_list"),
+            ("dispatch(ref, Undefined", "dispatch(ref, Null", "declaration_ready"),
+            ("make(name, λ obj", 'make(JSString::ascii("x"), λ obj', "declaration_ready"),
+            ("λ init => insist(init, λ _ => done(Empty), u)",
+             "λ init => insist(init, λ _ => done(Empty), t)", "declaration_ready"),
+            ("bind(read.value, q.running(t)", "bind(Undefined, q.running(t)", "declaration_effects"),
+        ):
+            with self.subTest(before=old):
+                self.reject_mutation(DECLARATION_STEPS, old, wrong, client + ".hthr")
+
+    def test_draft_proofs_require_the_saved_handle_and_the_registered_state(self):
+        for old, wrong, client in (
+            ("list(Using(g, SyncDispose)", "list(Using(g, AsyncDispose)", "declaration_using"),
+            ("Plain => write(u)", "Plain => write(t)", "declaration_agreement"),
+            ("g.at_handle(handle, add)", "g.at_handle(0, add)", "declaration_registration"),
+            ("λ _ => write, exit, u", "λ _ _ => write(u), exit, u", "declaration_registration"),
+            ("λ init => propagate(init, λ _ => done(Unused), exit, w)",
+             "λ init => insist(init, λ _ => done(Unused), w)", "declaration_registration"),
+        ):
+            with self.subTest(before=old):
+                self.reject_mutation(resource_declaration.OUTPUT, old, wrong, client + ".hthr")
 
     def test_statement_list_proofs_need_both_states_and_the_original_payload(self):
         for old, wrong, law in (

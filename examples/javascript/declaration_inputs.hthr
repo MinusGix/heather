@@ -1,0 +1,63 @@
+// A child may suspend before it supplies a value or transfers control.
+// None in the answer means that an assertion failed. A JS throw always
+// goes to the enclosing continuation, with its post-state.
+import self::binding_access;
+import self::bound_default;
+import self::statement_inputs;
+
+namespace Declaration {
+    fn Pass<S, A, R> → Sort { A → S → Option<R> }
+
+    fn Exit<S, R> → Sort { Statement::Next<S, Option<R>> }
+
+    fn Child<S, A, R> → Sort { Pass<S, A, R> → Exit<S, R> → S → Option<R> }
+
+    // BindingInitialization returns unused. The other release bindings
+    // return empty. Only the enclosing declaration discards both.
+    inductive Token {
+        Empty,
+        Unused,
+    }
+
+    fn Step<S, R> → Sort { Child<S, Token, R> }
+
+    fn Expression<S, R> → Sort { Child<S, Target<S, PropertyName<S>>, R> }
+
+    inductive Initializer<S, R> {
+        Ordinary(evaluate: Expression<S, R>),
+        AnonymousFunction(make: JSString → Child<S, ℕ, R>),
+    }
+
+    struct Site<S> {
+        running: S → Binding::Chain<S>,
+        code: Strict::Code,
+        global: S → ℕ,
+        ops: PropertyOps<S>,
+    }
+
+    // The two completion markers have different domains.
+    fn propagate<S, A, R>(e: Eval<S, A>) → Child<S, A, R> {
+        λ pass exit s => match e.run(s) {
+            (Ok(x), t) => pass(x, t),
+            (Err(ex), t) => exit(Statement::Record::mk(Throwing(ex), None), t),
+        }
+    }
+
+    fn insist<S, A, R>(e: Eval<S, A>, pass: Pass<S, A, R>, s: S) → Option<R> {
+        match e.run(s) {
+            (Ok(x), t) => pass(x, t),
+            (Err(_), _) => None,
+        }
+    }
+
+    // Check both preconditions of InitializeReferencedBinding and
+    // pass the actual method call to the selected completion marker.
+    fn dispatch<S, R>(ref: RefRecord<S, PropertyName<S>>, value: Value, run: Eval<S, Unit> → Option<R>) → Option<R> {
+        match ref {
+            Binding(base, name, strict) => run(RefRecord::initialize<S, PropertyName<S>>(
+                Binding(base, name, strict), value, Refl(), Refl(),
+            )),
+            _ => None,
+        }
+    }
+}

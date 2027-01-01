@@ -1,0 +1,91 @@
+// A declaration resolves to its own reserved cell, even if another
+// environment can supply a value. A later write uses the post-state.
+import self::declaration_steps;
+import self::binding_tdz;
+
+namespace Declaration {
+    struct Local<S> {
+        p: LocalRecord<S>,
+        ops: PropertyOps<S>,
+        outside: OutsideBindingDomain<S>,
+        outer: S → List<EnvironmentMethods<S>>,
+        code: Strict::Code,
+        global: S → ℕ,
+    }
+
+    fn Local::base<S>(d: Local<S>) → EnvironmentMethods<S> { d.p.methods(d.ops, d.outside) }
+
+    fn Local::site<S>(d: Local<S>) → Site<S> {
+        Site::mk(λ s => Binding::Chain::mk(d.base(), d.outer(s)), d.code, d.global, d.ops)
+    }
+
+    fn Local::Waiting<S>(d: Local<S>, name: JSString, mode: BindingMode, s: S) → Sort {
+        d.p.load(s).entries(name) = Some(LocalBinding::mk(mode, None))
+    }
+
+    fn Local::filled<S>(d: Local<S>, name: JSString, mode: BindingMode, v: Value, t: S) → S {
+        d.p.save(d.p.load(t).replace_entry(name, Some(LocalBinding::mk(mode, Some(v)))), t)
+    }
+
+    theorem Local::found<S>(d: Local<S>, name: JSString, mode: BindingMode, s: S, entry: d.Waiting(name, mode, s)):
+        Binding::resolve(d.site().running(s), name, Omitted, d.site().code, d.site().global).run(s) =
+        (Ok(Binding(d.base(), name, Strict::is_strict(d.code))), s)
+    {
+        d.p.pending(d.ops, d.outside, name, d.code, d.outer(s), d.global, s, mode, entry).left
+    }
+
+    theorem Local::installed<S>(
+        d: Local<S>, name: JSString, mode: BindingMode, v: Value, t: S,
+        entry: d.Waiting(name, mode, t),
+    ): d.base().initialize_binding(name, v).run(t) = (Ok(()), d.filled(name, mode, v, t)) {
+        d.p.store(d.outside, name, v, t, mode, entry)
+    }
+
+    theorem empty_initialization<S, R>(
+        d: Local<S>, id: Names::BindingIdentifier, mode: BindingMode, s: S, done: Pass<S, Token, R>, k: Exit<S, R>,
+        entry: d.Waiting(Names::spelling(id), mode, s),
+    ): bare_binding(d.site(), id, done, k, s) = done(Empty, d.filled(Names::spelling(id), mode, Undefined, s)) {
+        let name := Names::spelling(id);
+        rw(bare_binding, insist, d.found(name, mode, s, entry));
+        have law: insist(d.base().initialize_binding(name, Undefined), λ _ => done(Empty), s) =
+            done(Empty, d.filled(name, mode, Undefined, s)) := {
+                rw(insist, d.installed(name, mode, Undefined, s, entry));
+                Refl()
+            };
+        law
+    }
+
+    // Evaluate once. The NamedEvaluation branch never performs GetValue.
+    fn produce<S, R>(ops: PropertyOps<S>, name: JSString, rhs: Initializer<S, R>) → Child<S, Value, R> {
+        λ next k => match rhs {
+            Ordinary(eval) => eval(λ x => propagate(ops.get_value(x), λ read => next(read.value), k), k),
+            AnonymousFunction(make) => make(name, λ obj => next(Object(obj)), k),
+        }
+    }
+
+    fn Local::put<S, R>(d: Local<S>, name: JSString, done: Pass<S, Token, R>) → Pass<S, Value, R> {
+        λ v => insist(d.base().initialize_binding(name, v), λ _ => done(Empty))
+    }
+
+    theorem Local::finish<S, R>(
+        d: Local<S>, name: JSString, mode: BindingMode, v: Value, t: S, done: Pass<S, Token, R>,
+        entry: d.Waiting(name, mode, t),
+    ): d.put(name, done, v, t) = done(Empty, d.filled(name, mode, v, t)) {
+        rw(Local::put, insist, d.installed(name, mode, v, t, entry));
+        Refl()
+    }
+
+    theorem retained<S, R>(
+        d: Local<S>, id: Names::BindingIdentifier, mode: BindingMode, rhs: Initializer<S, R>, done: Pass<S, Token, R>,
+        k: Exit<S, R>, s: S,
+        entry: d.Waiting(Names::spelling(id), mode, s),
+    ):
+        let name := Names::spelling(id);
+        value_binding(d.site(), id, rhs, done, k, s) = produce(d.ops, name, rhs, d.put(name, done), k, s)
+    {
+        rw(value_binding, insist, d.found(Names::spelling(id), mode, s, entry));
+        match rhs {
+            _ => Refl(),
+        }
+    }
+}

@@ -1,0 +1,92 @@
+// The release asserts normal initialization. The draft propagates its
+// exception and changes empty to unused. Compare at the surrounding
+// declaration, where the success token is discarded.
+import self::declaration_list;
+import self::resource_declarations;
+
+namespace Declaration {
+    // This is a condition on how a child uses its normal continuation.
+    // No condition on the store at a throw or suspension is needed.
+    fn Ensures<S, A, R>(action: Child<S, A, R>, s: S, post: A → S → Sort) → Sort {
+        ∀ p, q: Pass<S, A, R>, ∀ k: Exit<S, R>,
+            (∀ a: A, ∀ t: S, post(a, t) → p(a, t) = q(a, t)) → action(p, k, s) = action(q, k, s)
+    }
+
+    theorem ensures_return<S, A, R>(
+        action: Child<S, A, R>, s: S, a: A, t: S, post: A → S → Sort,
+        value: Delivers(action, s, a, t),
+        ok: post(a, t),
+    ): Ensures(action, s, post) {
+        λ p q k eq => trans(value(p, k), trans(eq(a, t, ok), value(q, k).symm))
+    }
+
+    theorem ensures_exit<S, A, R>(
+        action: Child<S, A, R>, s: S, c: Statement::Record<Value>, t: S, post: A → S → Sort,
+        exit: Escapes(action, s, c, t),
+    ): Ensures(action, s, post) {
+        λ p q k _ => trans(exit(p, k), exit(q, k).symm)
+    }
+
+    fn Writes<S>(base: EnvironmentMethods<S>, name: JSString, post: S → Sort, v: Value, u: S) → Sort {
+        ∃ w: S, base.initialize_binding(name, v).run(u) = (Ok(()), w) ∧ post(w)
+    }
+
+    fn Writable<S, R>(q: Site<S>, id: Names::BindingIdentifier, rhs: Initializer<S, R>, post: S → Sort, s: S) → Sort {
+        let name := Names::spelling(id);
+        ∃ base: EnvironmentMethods<S>, ∃ strict: Bool, ∃ t: S,
+            Binding::resolve(q.running(s), name, Omitted, q.code, q.global).run(s) = (Ok(Binding(base, name, strict)), t)
+                ∧ Ensures(produce(q.ops, name, rhs), t, Writes(base, name, post))
+    }
+
+    // Discharge the ! obligation from the very same reserved cell
+    // before and after the child, allowing arbitrary unrelated writes.
+    theorem local_writable<S, R>(
+        d: Local<S>, id: Names::BindingIdentifier, mode: BindingMode, rhs: Initializer<S, R>, post: S → Sort, s: S,
+        entry: d.Waiting(Names::spelling(id), mode, s),
+        returns: Ensures(produce(d.ops, Names::spelling(id), rhs), s, λ v t =>
+            d.Waiting(Names::spelling(id), mode, t) ∧ post(d.filled(Names::spelling(id), mode, v, t))),
+    ): Writable(d.site(), id, rhs, post, s) {
+        let name := Names::spelling(id);
+        apply Exists::mk(d.base());
+        apply Exists::mk(Strict::is_strict(d.code));
+        apply Exists::mk(s);
+        apply And::mk(d.found(name, mode, s, entry));
+        λ p q k same => returns(p, q, k, λ v t pending =>
+            same(v, t, ⟨d.filled(name, mode, v, t), d.installed(name, mode, v, t, pending.left), pending.right⟩))
+    }
+
+    fn Agree<S, R>(a, b: Step<S, R>, post: S → Sort, s: S) → Sort {
+        ∀ p, q: S → Option<R>, ∀ k: Exit<S, R>,
+            (∀ t: S, post(t) → p(t) = q(t)) → a(λ _ => p, k, s) = b(λ _ => q, k, s)
+    }
+
+    theorem plain_write<S, R>(
+        base: EnvironmentMethods<S>, name: JSString, post: S → Sort, p, q: S → Option<R>, k: Exit<S, R>,
+        same: ∀ t: S, post(t) → p(t) = q(t),
+        v: Value, u: S,
+        written: Writes(base, name, post, v, u),
+    ): insist(base.initialize_binding(name, v), λ _ => p, u) =
+        propagate(base.initialize_binding(name, v), λ _ => q, k, u)
+    {
+        have ⟨w, hit, after⟩ := written;
+        rw(insist, propagate, hit);
+        same(w, after)
+    }
+
+    theorem plain_value<S, R>(
+        q: Site<S>, id: Names::BindingIdentifier, rhs: Initializer<S, R>, post: S → Sort, s: S,
+        valid: Writable(q, id, rhs, post, s),
+    ): Agree(value_binding(q, id, rhs), draft_value_binding(q, id, rhs, Plain), post, s) {
+        have ⟨base, strict, t, hit, after⟩ := valid;
+        let name := Names::spelling(id);
+        λ old new k same => {
+            let earlier := λ (v: Value) => insist(base.initialize_binding(name, v), λ _ => old);
+            let later := λ (v: Value) => propagate(base.initialize_binding(name, v), λ _ => new, k);
+            have law := after(earlier, later, k, plain_write(base, name, post, old, new, k, same));
+            rw(value_binding, draft_value_binding, insist, hit);
+            match rhs {
+                _ => law,
+            }
+        }
+    }
+}

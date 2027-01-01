@@ -1,0 +1,142 @@
+// Attach child evaluations to the exact tree checked by the static
+// semantics. A bare identifier takes no initializer. The implicit
+// one-element production delegates directly to its binding.
+import self::declaration_effects;
+import self::lexical_laws;
+
+namespace Declaration {
+    fn Input<S, R>(b: Names::LexicalBinding) → Sort {
+        match b {
+            LexName(_) => Unit,
+            LexInit(_) => Initializer<S, R>,
+            LexPattern(_) => Expression<S, R> × (Value → Binding::Chain<S> → Child<S, Unit, R>),
+        }
+    }
+
+    fn Inputs<S, R>(xs: Names::BindingList) → Sort {
+        match xs {
+            OneBinding(b) => Input<S, R>(b),
+            AddBinding(_, b) with (left) => left × Input<S, R>(b),
+        }
+    }
+
+    fn item<S, R>(q: Site<S>, b: Names::LexicalBinding) → Input<S, R>(b) → Step<S, R> {
+        match b {
+            LexName(id) => λ _ => bare_binding(q, id),
+            LexInit(id) => λ rhs => value_binding(q, id, rhs),
+            LexPattern(_) => λ pair => pattern_binding(q, pair.fst, pair.snd),
+        }
+    }
+
+    fn bindings<S, R>(q: Site<S>, xs: Names::BindingList) → Inputs<S, R>(xs) → Step<S, R> {
+        match xs {
+            OneBinding(b) => item(q, b),
+            AddBinding(_, b) with (left) => λ pair => comma_binding(left(pair.fst), item(q, b, pair.snd)),
+        }
+    }
+
+    fn run<S, R>(
+        q: Site<S>,
+        k: Names::LetOrConst,
+        xs: Names::BindingList,
+        actions: Inputs<S, R>(xs),
+        valid: ∥Lexical::valid(k, xs)∥,
+    ) → Statement::Run<S, Option<R>> {
+        lexical_declaration(bindings(q, xs, actions))
+    }
+
+    theorem ordered<S, R>(
+        xs, x: Step<S, R>, a, b: Token, s, t, u: S,
+        first: Delivers(xs, s, a, t),
+        last: Delivers(x, t, b, u),
+    ): Delivers(comma_binding(xs, x), s, b, u) {
+        λ pass k => trans(first(λ _ => x(pass, k), k), last(pass, k))
+    }
+
+    theorem skips<S, R>(
+        xs, x: Step<S, R>, s: S, c: Statement::Record<Value>, t: S,
+        failed: Escapes(xs, s, c, t),
+    ): Escapes(comma_binding(xs, x), s, c, t) {
+        λ pass k => failed(λ _ => x(pass, k), k)
+    }
+
+    theorem stops<S, R>(
+        xs, x: Step<S, R>, a: Token, s, t: S, c: Statement::Record<Value>, u: S,
+        first: Delivers(xs, s, a, t),
+        failed: Escapes(x, t, c, u),
+    ): Escapes(comma_binding(xs, x), s, c, u) {
+        λ pass k => trans(first(λ _ => x(pass, k), k), failed(pass, k))
+    }
+
+    // A trace is given in terms of the individual bindings. In a
+    // failing trace nothing is required of the unvisited suffix.
+    fn NormalPath<S, R>(q: Site<S>, xs: Names::BindingList) → Inputs<S, R>(xs) → S → Token → S → Sort {
+        match xs {
+            OneBinding(b) => λ data s a t => Delivers(item(q, b, data), s, a, t),
+            AddBinding(_, b) with (left) => λ data s a t =>
+                ∃ x: Token, ∃ u: S, left(data.fst, s, x, u) ∧ Delivers(item(q, b, data.snd), u, a, t),
+        }
+    }
+
+    fn AbruptPath<S, R>(
+        q: Site<S>,
+        xs: Names::BindingList,
+    ) → Inputs<S, R>(xs) → S → Statement::Record<Value> → S → Sort {
+        match xs {
+            OneBinding(b) => λ data s c t => Escapes(item(q, b, data), s, c, t),
+            AddBinding(ys, b) with (left) => λ data s c t =>
+                left(data.fst, s, c, t) ∨ ∃ a: Token, ∃ u: S,
+                NormalPath<S, R>(q, ys, data.fst, s, a, u) ∧ Escapes(item(q, b, data.snd), u, c, t),
+        }
+    }
+
+    theorem completed<S, R>(q: Site<S>, xs: Names::BindingList):
+        ∀ data: Inputs<S, R>(xs), ∀ s: S, ∀ a: Token, ∀ t: S, NormalPath<S, R>(q, xs, data, s, a, t)
+            → Delivers(bindings<S, R>(q, xs, data), s, a, t)
+    {
+        match xs {
+            OneBinding(_) => λ _ _ _ _ h => h,
+            AddBinding(ys, b) with (ih) => λ data s a t h => {
+                have ⟨x, u, before, after⟩ := h;
+                ordered(bindings<S, R>(q, ys, data.fst), item(q, b, data.snd), x, a, s, u, t,
+                    ih(data.fst, s, x, u, before), after)
+            },
+        }
+    }
+
+    theorem failed<S, R>(q: Site<S>, xs: Names::BindingList):
+        ∀ data: Inputs<S, R>(xs), ∀ s: S, ∀ c: Statement::Record<Value>, ∀ t: S,
+        AbruptPath<S, R>(q, xs, data, s, c, t) → Escapes(bindings<S, R>(q, xs, data), s, c, t)
+    {
+        match xs {
+            OneBinding(_) => λ _ _ _ _ h => h,
+            AddBinding(ys, b) with (ih) => λ data s c t h => {
+                let xs := bindings<S, R>(q, ys, data.fst);
+                let last := item<S, R>(q, b, data.snd);
+                match h {
+                    Inl(prior) => skips(xs, last, s, c, t, ih(data.fst, s, c, t, prior)),
+                    Inr(here) => {
+                        have ⟨a, u, before, after⟩ := here;
+                        stops(xs, last, a, s, u, c, t, completed<S, R>(q, ys, data.fst, s, a, u, before), after)
+                    },
+                }
+            },
+        }
+    }
+
+    theorem normal<S, R>(
+        q: Site<S>, keyword: Names::LetOrConst, xs: Names::BindingList, data: Inputs<S, R>(xs),
+        valid: ∥Lexical::valid(keyword, xs)∥, k: Exit<S, R>, s: S, a: Token, t: S,
+        path: NormalPath<S, R>(q, xs, data, s, a, t),
+    ): run(q, keyword, xs, data, valid, k, s) = k(Statement::Record::mk(Normal(None), None), t) {
+        completed(q, xs, data, s, a, t, path, λ _ => k(Statement::Record::mk(Normal(None), None)), k)
+    }
+
+    theorem abrupt<S, R>(
+        q: Site<S>, keyword: Names::LetOrConst, xs: Names::BindingList, data: Inputs<S, R>(xs),
+        valid: ∥Lexical::valid(keyword, xs)∥, k: Exit<S, R>, s: S, c: Statement::Record<Value>, t: S,
+        path: AbruptPath<S, R>(q, xs, data, s, c, t),
+    ): run(q, keyword, xs, data, valid, k, s) = k(c, t) {
+        failed(q, xs, data, s, c, t, path, λ _ => k(Statement::Record::mk(Normal(None), None)), k)
+    }
+}

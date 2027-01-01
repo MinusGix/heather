@@ -1,0 +1,98 @@
+// Evaluation of the RHS in `let x = x` or `const x = x`.
+// The reference grammar is assumed admissible at this site.
+import self::declaration_list;
+import self::identifier_binding;
+
+namespace Declaration {
+    // Prove the case split for an arbitrary consumer. The proof of the
+    // two keyword spellings then never evaluates an environment lookup.
+    fn on_name<A>(word: JSString → A, y, a: A, id: Names::BindingIdentifier) → A {
+        match id {
+            Id(name) => word(name),
+            YieldId => y,
+            AwaitId => a,
+        }
+    }
+
+    theorem choose<A>(word: JSString → A, id: Names::BindingIdentifier):
+        on_name(word, word(JSString::ascii("yield")), word(JSString::ascii("await")), id) = word(Names::spelling(id))
+    {
+        match id {
+            _ => Refl(),
+        }
+    }
+
+    fn use_name<S>(q: Site<S>, id: Names::BindingIdentifier) → Eval<S, RefRecord<S, PropertyName<S>>> {
+        on_name(reference_name(q), reference_yield(q), reference_await(q), id)
+    }
+
+    theorem spelling<S>(q: Site<S>, id: Names::BindingIdentifier, s: S):
+        use_name(q, id).run(s) = Binding::resolve(q.running(s), Names::spelling(id), Omitted, q.code, q.global).run(s)
+    {
+        cong_fn(λ (e: Eval<S, RefRecord<S, PropertyName<S>>>) => e.run(s), choose(reference_name(q), id))
+    }
+
+    theorem parsed<S>(
+        q: Site<S>, id: Identifiers::BindingIdentifier, fits: ∥Identifiers::binding(id).len() < 2 ^ 53∥, s: S,
+    ):
+        let ref := Identifiers::as_reference(id);
+        let room: ∥Identifiers::reference(ref).len() < 2 ^ 53∥ :=
+        { rw(Identifiers::shared(id).left); fits };
+        use_name(q, Identifiers::bound(id, fits)).run(s) =
+        Binding::resolve(q.running(s), JSString::units(Identifiers::reference(ref), room), Omitted, q.code, q.global).run(s)
+    {
+        rw(spelling);
+        apply cong_fn(λ (word: JSString) => Binding::resolve(q.running(s), word, Omitted, q.code, q.global).run(s));
+        match id {
+            BindId(AsIdentifier(_)) => Refl(),
+            _ => Refl(),
+        }
+    }
+
+    fn load<S, R>(q: Site<S>, id: Names::BindingIdentifier) → Expression<S, R> {
+        propagate(use_name(q, id).map(Located))
+    }
+
+    theorem located<S, R>(
+        d: Local<S>, id: Names::BindingIdentifier, mode: BindingMode, s: S,
+        entry: d.Waiting(Names::spelling(id), mode, s),
+    ):
+        Delivers(load<S, R>(d.site(), id), s, Located(Binding(d.base(), Names::spelling(id), Strict::is_strict(d.code))), s)
+    {
+        apply delivers;
+        rw(Eval::map, Eval::bind, spelling, d.found(Names::spelling(id), mode, s, entry));
+        Refl()
+    }
+
+    theorem premature<S, R>(
+        d: Local<S>, id, other: Names::BindingIdentifier, mode, other_mode: BindingMode, s: S,
+        entry: d.Waiting(Names::spelling(id), mode, s),
+        pending: d.Waiting(Names::spelling(other), other_mode, s),
+    ):
+        let error := d.ops.allocate(ReferenceError, s);
+        Escapes(value_binding(d.site(), id, Ordinary(load<S, R>(d.site(), other))), s,
+            Statement::Record::mk(Throwing(Object(error.fst)), None), error.snd)
+    {
+        let name := Names::spelling(other);
+        let target: Target<S, PropertyName<S>> := Located(Binding(d.base(), name, Strict::is_strict(d.code)));
+        let error := d.ops.allocate(ReferenceError, s);
+        let c := Statement::Record::mk(Throwing(Object(error.fst)), None);
+        let rhs := load<S, R>(d.site(), other);
+        have read := d.p.pending(d.ops, d.outside, name, d.code, d.outer(s), d.global, s, other_mode, pending).right;
+        have failed := read_error(d.ops, Names::spelling(id), rhs, s, target, s, Object(error.fst), error.snd,
+            located<S, R>(d, other, other_mode, s, pending), read);
+        interrupted(d, id, mode, Ordinary(rhs), s, c, error.snd, entry, failed)
+    }
+
+    theorem self_initialization<S, R>(
+        d: Local<S>, keyword: Names::LetOrConst, id: Names::BindingIdentifier,
+        valid: ∥Lexical::valid(keyword, OneBinding(LexInit(id)))∥, mode: BindingMode, s: S, k: Exit<S, R>,
+        entry: d.Waiting(Names::spelling(id), mode, s),
+    ):
+        let error := d.ops.allocate(ReferenceError, s);
+        run<S, R>(d.site(), keyword, OneBinding(LexInit(id)), Ordinary(load(d.site(), id)), valid, k, s)
+        = k(Statement::Record::mk(Throwing(Object(error.fst)), None), error.snd)
+    {
+        premature<S, R>(d, id, id, mode, mode, s, entry, entry, λ _ => k(Statement::Record::mk(Normal(None), None)), k)
+    }
+}

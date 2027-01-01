@@ -1,0 +1,86 @@
+// Compare `let a = e, b = a` with a premature read in
+// `let a = b, b = e`. Const works for the same admitted names.
+import self::declaration_self;
+
+namespace Declaration {
+    fn pair(a, b: Names::BindingIdentifier) → Names::BindingList {
+        AddBinding(OneBinding(LexInit(a)), LexInit(b))
+    }
+
+    theorem distinct_names(
+        keyword: Names::LetOrConst, a, b: Names::BindingIdentifier,
+        valid: ∥Lexical::valid(keyword, pair(a, b))∥,
+    ): Names::spelling(b) ≠ Names::spelling(a) {
+        have different := Lexical::exact(keyword, pair(a, b)).mp(valid).left.right;
+        have names: Names::bindings(pair(a, b)) = Names::identifier(a) ++ Names::identifier(b) := Refl();
+        rw(names, Names::one_name(a), Names::one_name(b)) in different;
+        λ eq => different.fst(Inl(eq.symm))
+    }
+
+    theorem too_early<S, R>(
+        d: Local<S>, keyword: Names::LetOrConst, a, b: Names::BindingIdentifier,
+        valid: ∥Lexical::valid(keyword, pair(a, b))∥, mode: BindingMode, rhs: Initializer<S, R>, k: Exit<S, R>, s: S,
+        left: d.Waiting(Names::spelling(a), mode, s),
+        right: d.Waiting(Names::spelling(b), mode, s),
+    ):
+        let error := d.ops.allocate(ReferenceError, s);
+        run<S, R>(d.site(), keyword, pair(a, b), (Ordinary(load(d.site(), b)), rhs), valid, k, s)
+        = k(Statement::Record::mk(Throwing(Object(error.fst)), None), error.snd)
+    {
+        let error := d.ops.allocate(ReferenceError, s);
+        let c := Statement::Record::mk(Throwing(Object(error.fst)), None);
+        let actions: Inputs<S, R>(pair(a, b)) := (Ordinary(load(d.site(), b)), rhs);
+        abrupt<S, R>(d.site(), keyword, pair(a, b), actions, valid, k, s, c, error.snd,
+            Inl(premature<S, R>(d, a, b, mode, mode, s, left, right)))
+    }
+
+    theorem after_write<S, R>(d: Local<S>, id: Names::BindingIdentifier, mode: BindingMode, v: Value, t: S):
+        let name := Names::spelling(id);
+        let u := d.filled(name, mode, v, t);
+        Delivers(load<S, R>(d.site(), id), u, Located(Binding(d.base(), name, Strict::is_strict(d.code))), u)
+    {
+        let name := Names::spelling(id);
+        let u := d.filled(name, mode, v, t);
+        have stored: d.p.load(u).entries(name) = Some(LocalBinding::mk(mode, Some(v))) := {
+            rw(Local::filled, d.p.saved);
+            d.p.load(t).stored(name, _)
+        };
+        have yes: d.p.load(u).has_binding(name) = true := by rw(DeclarativeEnvironment::has_binding, stored);
+        have found: Binding::resolve(d.site().running(u), name, Omitted, d.site().code, d.site().global).run(u)
+            = (Ok(Binding(d.base(), name, Strict::is_strict(d.code))), u) :=
+            d.p.selected(d.ops, d.outside, d.outer(u), name, Strict::is_strict(d.code), d.global, u, yes);
+        apply delivers;
+        rw(Eval::map, Eval::bind, spelling, found);
+        Refl()
+    }
+
+    theorem copy_value<S, R>(
+        d: Local<S>, keyword: Names::LetOrConst, a, b: Names::BindingIdentifier,
+        valid: ∥Lexical::valid(keyword, pair(a, b))∥, mode: BindingMode, rhs: Initializer<S, R>, k: Exit<S, R>, s: S,
+        v: Value, t: S,
+        left: d.Waiting(Names::spelling(a), mode, s),
+        evaluated: Delivers(produce(d.ops, Names::spelling(a), rhs), s, v, t),
+        pending: d.Waiting(Names::spelling(a), mode, t),
+        right: d.Waiting(Names::spelling(b), mode, t),
+    ):
+        let u := d.filled(Names::spelling(a), mode, v, t);
+        run<S, R>(d.site(), keyword, pair(a, b), (rhs, Ordinary(load(d.site(), a))), valid, k, s) =
+        k(Statement::Record::mk(Normal(None), None), d.filled(Names::spelling(b), mode, v, u))
+    {
+        let x := Names::spelling(a);
+        let y := Names::spelling(b);
+        let u := d.filled(x, mode, v, t);
+        let first := initialized(d, a, mode, rhs, v, s, t, left, evaluated, pending);
+        let target: Target<S, PropertyName<S>> := Located(Binding(d.base(), x, Strict::is_strict(d.code)));
+        let value: ReadBack<Target<S, PropertyKey>> :=
+            ReadBack::mk(v, Located(Binding(d.base(), x, Strict::is_strict(d.code))));
+        have saved := d.p.initialized(d.ops, d.outside, x, Strict::is_strict(d.code), v, t, mode, pending).right;
+        have untouched: d.Waiting(y, mode, u) := trans(saved.right(y, distinct_names(keyword, a, b, valid)), right);
+        let second := load<S, R>(d.site(), a);
+        have readback :=
+            read(d.ops, y, second, u, target, u, value, u, after_write<S, R>(d, a, mode, v, t), saved.left);
+        have last := initialized(d, b, mode, Ordinary(second), v, u, u, untouched, readback, untouched);
+        normal<S, R>(d.site(), keyword, pair(a, b), (rhs, Ordinary(second)), valid, k, s, Empty, d.filled(y, mode, v, u),
+            ⟨Empty, u, first, last⟩)
+    }
+}

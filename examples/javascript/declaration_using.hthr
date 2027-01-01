@@ -1,0 +1,110 @@
+// After parsing and cover refinement, both using forms exclude
+// BindingPattern. Their constant-declaration check excludes a
+// BindingIdentifier without an Initializer, even inside a long list.
+import self::declaration_resource_laws;
+import self::declaration_versions;
+
+namespace Declaration {
+    inductive ResourceList {
+        FirstResource(x: Names::BindingIdentifier),
+        MoreResources(xs: ResourceList, x: Names::BindingIdentifier),
+    }
+
+    fn ResourceList::syntax(xs: ResourceList) → Names::BindingList {
+        match xs {
+            FirstResource(x) => OneBinding(LexInit(x)),
+            MoreResources(_, x) with (left) => AddBinding(left, LexInit(x)),
+        }
+    }
+
+    theorem ResourceList::complete(xs: ResourceList): Lexical::initialized(xs.syntax()) = true {
+        match xs {
+            FirstResource(_) => Refl(),
+            MoreResources(_, x) with (ih) => { rw(ResourceList::syntax, Lexical::initialized, ih); Refl() },
+        }
+    }
+
+    theorem ResourceList::valid(xs: ResourceList):
+        Lexical::valid(Const, xs.syntax()) ↔ Lexical::clean(Names::bindings(xs.syntax()))
+    {
+        have both := Lexical::exact(Const, xs.syntax());
+        ⟨λ h => both.mp(h).left, λ h => both.mpr(⟨h, λ _ => xs.complete⟩)⟩
+    }
+
+    fn using_list<S, R>(
+        g: Registration::Ledger<S>,
+        kind: Disposal::Kind,
+        list: Group<S, R>,
+    ) → Statement::Run<S, Option<R>> {
+        match kind {
+            SyncDispose => using_declaration(g, list),
+            AsyncDispose => await_using_declaration(g, list),
+        }
+    }
+
+    fn use_resources<S, R>(
+        g: Registration::Ledger<S>,
+        kind: Disposal::Kind,
+        q: Site<S>,
+        xs: ResourceList,
+        data: Inputs<S, R>(xs.syntax()),
+        valid: ∥Lexical::valid(Const, xs.syntax())∥,
+    ) → Statement::Run<S, Option<R>> {
+        using_list(g, kind, groups(q, xs.syntax(), data))
+    }
+
+    theorem supplied_kind<S, R>(
+        g: Registration::Ledger<S>, kind: Disposal::Kind, list: Group<S, R>, k: Exit<S, R>, s: S,
+    ):
+        using_list(g, kind, list, k, s) = list(Using(g, kind), λ _ => k(Statement::Record::mk(Normal(None), None)), k, s)
+    {
+        match kind {
+            _ => Refl(),
+        }
+    }
+
+    theorem use_one<S, R>(
+        a: ResourceSite<S>, rhs: Initializer<Statement::Level<S>, R>,
+        valid: ∥Lexical::valid(Const, OneBinding(LexInit(a.word)))∥, k: Exit<Statement::Level<S>, R>,
+        s: Statement::Level<S>,
+    ):
+        use_resources(Statement::ledger(a.g), a.kind, a.q, FirstResource(a.word), rhs, valid, k, s)
+        = a.action(rhs, λ _ => k(Statement::Record::mk(Normal(None), None)), k, s)
+    {
+        supplied_kind(Statement::ledger(a.g), a.kind, draft_value_binding(a.q, a.word, rhs), k, s)
+    }
+
+    theorem use_more<S, R>(
+        g: Registration::Ledger<S>, kind: Disposal::Kind, q: Site<S>, xs: ResourceList, id: Names::BindingIdentifier,
+        prefix: Inputs<S, R>(xs.syntax()), rhs: Initializer<S, R>,
+        valid: ∥Lexical::valid(Const, MoreResources(xs, id).syntax())∥, k: Exit<S, R>, s: S,
+    ):
+        let mode := Mode::Using(g, kind);
+        let earlier := groups<S, R>(q, xs.syntax(), prefix, mode);
+        let last := draft_value_binding(q, id, rhs, mode);
+        use_resources(g, kind, q, MoreResources(xs, id), (prefix, rhs), valid, k, s) =
+        comma_binding(earlier, last, λ _ => k(Statement::Record::mk(Normal(None), None)), k, s)
+    {
+        let prefix := groups<S, R>(q, xs.syntax(), prefix);
+        supplied_kind(g, kind, draft_comma_binding(prefix, draft_value_binding(q, id, rhs)), k, s)
+    }
+
+    // A later abrupt initializer or registration sees the state of
+    // the first declaration. Any earlier resources are still in scope.
+    theorem later_failure<S, R>(
+        a: ResourceSite<S>, id: Names::BindingIdentifier, first, last: Initializer<Statement::Level<S>, R>,
+        valid: ∥Lexical::valid(Const, AddBinding(OneBinding(LexInit(a.word)), LexInit(id)))∥,
+        k: Exit<Statement::Level<S>, R>, s, t, u: Statement::Level<S>, c: Statement::Record<Value>,
+        done: Delivers(a.action(first), s, Unused, t),
+        failed: Escapes(draft_value_binding(a.q, id, last, Using(Statement::ledger(a.g), a.kind)), t, c, u),
+    ):
+        let xs := ResourceList::MoreResources(FirstResource(a.word), id);
+        use_resources(Statement::ledger(a.g), a.kind, a.q, xs, (first, last), valid, k, s) = k(c, u)
+    {
+        let g := Statement::ledger(a.g);
+        let result := λ (_: Token) => k(Statement::Record::mk(Normal(None), None));
+        let b := draft_value_binding(a.q, id, last, Using(g, a.kind));
+        trans(use_more(g, a.kind, a.q, FirstResource(a.word), id, first, last, valid, k, s),
+            stops(a.action(first), b, Unused, s, t, c, u, done, failed, result, k))
+    }
+}

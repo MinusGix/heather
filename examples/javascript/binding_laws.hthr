@@ -16,7 +16,7 @@ fn ObjectEnvironment::methods<S>(
         env.initialize_binding(ops),
         env.get_binding_value(ops),
         env.set_mutable_binding(ops),
-        env.delete_binding(delete),
+        env.delete_binding(delete), None,
     )
 }
 

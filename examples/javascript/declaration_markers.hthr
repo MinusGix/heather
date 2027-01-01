@@ -1,0 +1,91 @@
+// The two markers really differ on an inadmissible local write.
+// A child that exits early never needs the write premise.
+import self::declaration_versions;
+import self::declaration_pair;
+
+namespace Declaration {
+    theorem different_markers<S, R>(
+        d: Local<S>, id: Names::BindingIdentifier, mode: BindingMode, rhs: Initializer<S, R>, done: Pass<S, Token, R>,
+        k: Exit<S, R>, s: S, v: Value, t: S, fault: Value, u: S,
+        entry: d.Waiting(Names::spelling(id), mode, s),
+        got: Delivers(produce(d.ops, Names::spelling(id), rhs), s, v, t),
+        bad: d.base().initialize_binding(Names::spelling(id), v).run(t) = (Err(fault), u),
+    ):
+        value_binding(d.site(), id, rhs, done, k, s) = None
+            ∧ draft_value_binding(d.site(), id, rhs, Plain, done, k, s) =
+        k(Statement::Record::mk(Throwing(fault), None), u)
+    {
+        let name := Names::spelling(id);
+        let later := λ (v: Value) => propagate(d.base().initialize_binding(name, v), λ _ => done(Unused), k);
+        have new: draft_value_binding(d.site(), id, rhs, Plain, done, k, s) = produce(d.ops, name, rhs, later, k, s) := {
+            rw(draft_value_binding, insist, d.found(name, mode, s, entry));
+            match rhs {
+                _ => Refl(),
+            }
+        };
+        And::mk(
+            {
+                rw(retained(d, id, mode, rhs, done, k, s, entry), got(d.put(name, done), k), Local::put, insist, bad);
+                Refl()
+            },
+            {
+                rw(new, got(later, k));
+                raises(d.base().initialize_binding(name, v), t, fault, u, bad, λ _ => done(Unused), k)
+            },
+        )
+    }
+
+    theorem initial_value<S, R>(
+        d: Local<S>, id: Names::BindingIdentifier, mode: BindingMode, rhs: Initializer<S, R>, post: S → Sort, s: S,
+        v: Value, t: S,
+        entry: d.Waiting(Names::spelling(id), mode, s),
+        got: Delivers(produce(d.ops, Names::spelling(id), rhs), s, v, t),
+        pending: d.Waiting(Names::spelling(id), mode, t),
+        after: post(d.filled(Names::spelling(id), mode, v, t)),
+    ): Writable(d.site(), id, rhs, post, s) {
+        local_writable(d, id, mode, rhs, post, s, entry, ensures_return(_, s, v, t, _, got, ⟨pending, after⟩))
+    }
+
+    theorem early_exit<S, R>(
+        d: Local<S>, keyword: Names::LetOrConst, a, b: Names::BindingIdentifier, first, last: Initializer<S, R>,
+        mode: BindingMode, s: S, c: Statement::Record<Value>, t: S, k: Exit<S, R>,
+        valid: ∥Lexical::valid(keyword, pair(a, b))∥,
+        entry: d.Waiting(Names::spelling(a), mode, s),
+        failed: Escapes(produce(d.ops, Names::spelling(a), first), s, c, t),
+    ):
+        let data: Inputs<S, R>(pair(a, b)) := (first, last);
+        run<S, R>(d.site(), keyword, pair(a, b), data, valid, k, s)
+        = draft_lexical(groups<S, R>(d.site(), pair(a, b), data), k, s)
+    {
+        let after := Writable(d.site(), b, last, λ _ => Unit);
+        have ok := local_writable(d, a, mode, first, after, s, entry, ensures_exit(_, s, c, t, _, failed));
+        versions<S, R>(d.site(), keyword, pair(a, b), (first, last), valid, k, s, ok)
+    }
+
+    theorem two_writes<S, R>(
+        d: Local<S>, keyword: Names::LetOrConst, a, b: Names::BindingIdentifier, first, last: Initializer<S, R>,
+        mode: BindingMode, s: S, x: Value, t: S, y: Value, u: S, k: Exit<S, R>,
+        valid: ∥Lexical::valid(keyword, pair(a, b))∥,
+        entry: d.Waiting(Names::spelling(a), mode, s),
+        left: Delivers(produce(d.ops, Names::spelling(a), first), s, x, t),
+        pending: d.Waiting(Names::spelling(a), mode, t),
+        next: d.Waiting(Names::spelling(b), mode, t),
+        right: Delivers(produce(d.ops, Names::spelling(b), last), d.filled(Names::spelling(a), mode, x, t), y, u),
+        ready: d.Waiting(Names::spelling(b), mode, u),
+    ):
+        let data: Inputs<S, R>(pair(a, b)) := (first, last);
+        run<S, R>(d.site(), keyword, pair(a, b), data, valid, k, s)
+        = draft_lexical(groups<S, R>(d.site(), pair(a, b), data), k, s)
+    {
+        let name := Names::spelling(a);
+        let v := d.filled(name, mode, x, t);
+        have stored := d.p.initialized(d.ops, d.outside, name, Strict::is_strict(d.code), x, t, mode, pending).right;
+        have untouched: d.Waiting(Names::spelling(b), mode, v) :=
+            trans(stored.right(Names::spelling(b), distinct_names(keyword, a, b, valid)), next);
+        let final := λ (_: S) => Unit;
+        have ok := initial_value(d, b, mode, last, final, v, y, u, untouched, right, ready, ());
+        let after := Writable(d.site(), b, last, final);
+        have both := initial_value(d, a, mode, first, after, s, x, t, entry, left, pending, ok);
+        versions<S, R>(d.site(), keyword, pair(a, b), (first, last), valid, k, s, both)
+    }
+}

@@ -6298,6 +6298,28 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-identifiers-runtime-semantics-evaluation" type="sdo">
+      <h1>Runtime Semantics: Evaluation</h1>
+      <emu-grammar>IdentifierReference : Identifier</emu-grammar>
+      <emu-alg>
+        1. Return ? ResolveBinding(StringValue of |Identifier|).
+      </emu-alg>
+      <emu-grammar>IdentifierReference : `yield`</emu-grammar>
+      <emu-alg>
+        1. Return ? ResolveBinding(*"yield"*).
+      </emu-alg>
+      <emu-grammar>IdentifierReference : `await`</emu-grammar>
+      <emu-alg>
+        1. Return ? ResolveBinding(*"await"*).
+      </emu-alg>
+      <emu-note>
+        <p>The result of evaluating an |IdentifierReference| is always a value of type Reference.</p>
+      </emu-note>
+      <emu-note>
+        <p>In non-strict code, the keyword `yield` may be used as an identifier. Evaluating the |IdentifierReference| resolves the binding of `yield` as if it was an |Identifier|. Early Error restriction ensures that such an evaluation only can occur for non-strict code.</p>
+      </emu-note>
+    </emu-clause>
+
       <emu-clause id="sec-static-semantics-iscomputedpropertykey" type="sdo">
         <h1>Static Semantics: IsComputedPropertyKey ( ): a Boolean</h1>
         <dl class="header">
@@ -6933,6 +6955,48 @@
             It is a Syntax Error if |Initializer| is not present and IsConstantDeclaration of the |LexicalDeclaration| containing this |LexicalBinding| is *true*.
           </li>
         </ul>
+      </emu-clause>
+
+      <emu-clause id="sec-let-and-const-declarations-runtime-semantics-evaluation" type="sdo">
+        <h1>Runtime Semantics: Evaluation</h1>
+        <emu-grammar>LexicalDeclaration : LetOrConst BindingList `;`</emu-grammar>
+        <emu-alg>
+          1. Perform ? Evaluation of |BindingList|.
+          1. Return ~empty~.
+        </emu-alg>
+        <emu-grammar>BindingList : BindingList `,` LexicalBinding</emu-grammar>
+        <emu-alg>
+          1. Perform ? Evaluation of |BindingList|.
+          1. Return ? Evaluation of |LexicalBinding|.
+        </emu-alg>
+        <emu-grammar>LexicalBinding : BindingIdentifier</emu-grammar>
+        <emu-alg>
+          1. Let _lhs_ be ! ResolveBinding(StringValue of |BindingIdentifier|).
+          1. Perform ! InitializeReferencedBinding(_lhs_, *undefined*).
+          1. Return ~empty~.
+        </emu-alg>
+        <emu-note>
+          <p>A static semantics rule ensures that this form of |LexicalBinding| never occurs in a `const` declaration.</p>
+        </emu-note>
+        <emu-grammar>LexicalBinding : BindingIdentifier Initializer</emu-grammar>
+        <emu-alg>
+          1. Let _bindingId_ be the StringValue of |BindingIdentifier|.
+          1. Let _lhs_ be ! ResolveBinding(_bindingId_).
+          1. If IsAnonymousFunctionDefinition(|Initializer|) is *true*, then
+            1. Let _value_ be ? NamedEvaluation of |Initializer| with argument _bindingId_.
+          1. Else,
+            1. Let _rhs_ be ? Evaluation of |Initializer|.
+            1. Let _value_ be ? GetValue(_rhs_).
+          1. Perform ! InitializeReferencedBinding(_lhs_, _value_).
+          1. Return ~empty~.
+        </emu-alg>
+        <emu-grammar>LexicalBinding : BindingPattern Initializer</emu-grammar>
+        <emu-alg>
+          1. Let _rhs_ be ? Evaluation of |Initializer|.
+          1. Let _value_ be ? GetValue(_rhs_).
+          1. Let _env_ be the running execution context's LexicalEnvironment.
+          1. Return ? BindingInitialization of |BindingPattern| with arguments _value_ and _env_.
+        </emu-alg>
       </emu-clause>
 
     <emu-clause id="sec-empty-statement-runtime-semantics-evaluation" type="sdo">

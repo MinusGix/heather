@@ -1,0 +1,99 @@
+// Translated from tc39/ecma262@db75a09a00ea648ad4e66657162e7b43f21922f8, spec.html.
+// © Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/disposal.py --write.
+import self::registration;
+import self::declaration_steps;
+import self::resource_declaration_inputs;
+
+// ECMA-262 draft #sec-let-and-const-declarations-runtime-semantics-evaluation
+// LexicalDeclaration : LetOrConst BindingList `;`
+namespace Declaration {
+    fn draft_lexical<S, R>(list: Group<S, R>) → Statement::Run<S, Option<R>> {
+        λ k => list(Plain, λ _ => k(Statement::Record::mk(Normal(None), None)), k)
+    }
+}
+
+// ECMA-262 draft #sec-let-and-const-declarations-runtime-semantics-evaluation
+// UsingDeclaration : `using` BindingList `;`
+namespace Declaration {
+    fn using_declaration<S, R>(g: Registration::Ledger<S>, list: Group<S, R>) → Statement::Run<S, Option<R>> {
+        λ k => list(Using(g, SyncDispose), λ _ => k(Statement::Record::mk(Normal(None), None)), k)
+    }
+}
+
+// ECMA-262 draft #sec-let-and-const-declarations-runtime-semantics-evaluation
+// AwaitUsingDeclaration : CoverAwaitExpressionAndAwaitUsingDeclarationHead BindingList `;`
+namespace Declaration {
+    fn await_using_declaration<S, R>(g: Registration::Ledger<S>, list: Group<S, R>) → Statement::Run<S, Option<R>> {
+        λ k => list(Using(g, AsyncDispose), λ _ => k(Statement::Record::mk(Normal(None), None)), k)
+    }
+}
+
+// ECMA-262 draft #sec-bindingevaluation
+// BindingList : BindingList `,` LexicalBinding
+namespace Declaration {
+    fn draft_comma_binding<S, R>(list, last: Group<S, R>) → Group<S, R> {
+        λ mode done exit => list(mode, λ _ => last(mode, done, exit), exit)
+    }
+}
+
+// ECMA-262 draft #sec-bindingevaluation
+// LexicalBinding : BindingIdentifier
+namespace Declaration {
+    fn draft_bare_binding<S, R>(q: Site<S>, id: Names::BindingIdentifier) → Group<S, R> {
+        λ mode => match mode {
+            Plain => λ done => bare_binding(q, id, λ _ => done(Unused)),
+            Using(_, _) => λ _ _ _ => None,
+        }
+    }
+}
+
+// ECMA-262 draft #sec-bindingevaluation
+// LexicalBinding : BindingIdentifier Initializer
+namespace Declaration {
+    fn draft_value_binding<S, R>(q: Site<S>, id: Names::BindingIdentifier, rhs: Initializer<S, R>) → Group<S, R> {
+        let name := Names::spelling(id);
+        λ mode done exit s => insist(
+            Binding::resolve(q.running(s), name, Omitted, q.code, q.global),
+            λ ref t => {
+                let finish := λ (v: Value) (u: S) => {
+                    let write := λ (w: S) => dispatch(ref, v, λ init => propagate(init, λ _ => done(Unused), exit, w));
+                    match mode {
+                        Plain => write(u),
+                        Using(g, kind) => match ref {
+                            Binding(base, _, _) => match base.declarative {
+                                Some(handle) => {
+                                    let add := Registration::add(g.ctx, kind, Registration::Input::Initializer(v));
+                                    propagate(g.at_handle(handle, add), λ _ => write, exit, u)
+                                },
+                                None => None,
+                            },
+                            _ => None,
+                        },
+                    }
+                };
+                match rhs {
+                    AnonymousFunction(make) => make(name, λ obj => finish(Object(obj)), exit, t),
+                    Ordinary(eval) => eval(λ target => propagate(
+                        q.ops.get_value(target), λ read => finish(read.value), exit,
+                    ), exit, t),
+                }
+            },
+            s,
+        )
+    }
+}
+
+// ECMA-262 draft #sec-bindingevaluation
+// LexicalBinding : BindingPattern Initializer
+namespace Declaration {
+    fn draft_pattern_binding<S, R>(
+        q: Site<S>,
+        eval: Expression<S, R>,
+        bind: Value → Binding::Chain<S> → Child<S, Unit, R>,
+    ) → Group<S, R> {
+        λ mode => match mode {
+            Plain => pattern_binding(q, eval, bind),
+            Using(_, _) => λ _ _ _ => None,
+        }
+    }
+}

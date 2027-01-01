@@ -1,0 +1,125 @@
+// Tie the draft's saved Reference to the same stack that the
+// enclosing block will inspect. Nothing consults the current head
+// a second time to decide where to register the resource.
+import self::declaration_effects;
+import self::resource_declarations;
+import self::resource_acquire;
+
+namespace Statement {
+    fn ledger<S>(g: Registration::Context<Level<S>>) → Registration::Ledger<Level<S>> {
+        Registration::Ledger::mk(g, λ i s => s.slots(i), λ i xs s => save_stack(s, i, xs),
+            λ i xs s => saved(s, i, xs), λ i j xs s => different_level(s, i, j, xs))
+    }
+
+    theorem at_base<S>(g: Registration::Context<Level<S>>, id: ℕ, kind: Disposal::Kind, v: Value):
+        ledger(g).at_handle(id, Registration::add(g, kind, Initializer(v))) = acquire(g, id, kind, v)
+    {
+        Refl()
+    }
+}
+
+namespace Declaration {
+    fn LocatedAt<S>(q: Site<S>, name: JSString, base: EnvironmentMethods<S>, id: ℕ, s, t: S) → Sort {
+        base.declarative = Some(id) ∧ ∃ strict: Bool,
+            Binding::resolve(q.running(s), name, Omitted, q.code, q.global).run(s) = (Ok(Binding(base, name, strict)), t)
+    }
+
+    fn register<S, R>(
+        g: Registration::Context<Statement::Level<S>>,
+        kind: Disposal::Kind,
+        base: EnvironmentMethods<Statement::Level<S>>,
+        id: ℕ,
+        name: JSString,
+        done: Pass<Statement::Level<S>, Token, R>,
+        exit: Exit<Statement::Level<S>, R>,
+    ) → Pass<Statement::Level<S>, Value, R> {
+        λ v => propagate(Statement::acquire(g, id, kind, v), λ _ =>
+            propagate(base.initialize_binding(name, v), λ _ => done(Unused), exit), exit)
+    }
+
+    theorem registration_order<S, R>(
+        g: Registration::Context<Statement::Level<S>>, kind: Disposal::Kind, q: Site<Statement::Level<S>>,
+        word: Names::BindingIdentifier, rhs: Initializer<Statement::Level<S>, R>,
+        base: EnvironmentMethods<Statement::Level<S>>, id: ℕ, s, t: Statement::Level<S>,
+        done: Pass<Statement::Level<S>, Token, R>, exit: Exit<Statement::Level<S>, R>,
+        found: LocatedAt(q, Names::spelling(word), base, id, s, t),
+    ):
+        let name := Names::spelling(word);
+        draft_value_binding(q, word, rhs, Using(Statement::ledger(g), kind), done, exit, s)
+        = produce(q.ops, name, rhs, register(g, kind, base, id, name, done, exit), exit, t)
+    {
+        have ⟨address, strict, hit⟩ := found;
+        rw(draft_value_binding, insist, hit, address);
+        match rhs {
+            _ => Refl(),
+        }
+    }
+
+    struct ResourceSite<S> {
+        g: Registration::Context<Statement::Level<S>>,
+        kind: Disposal::Kind,
+        q: Site<Statement::Level<S>>,
+        word: Names::BindingIdentifier,
+        base: EnvironmentMethods<Statement::Level<S>>,
+        id: ℕ,
+    }
+
+    fn ResourceSite::name<S>(a: ResourceSite<S>) → JSString { Names::spelling(a.word) }
+
+    fn ResourceSite::action<S, R>(
+        a: ResourceSite<S>,
+        rhs: Initializer<Statement::Level<S>, R>,
+    ) → Step<Statement::Level<S>, R> {
+        draft_value_binding(a.q, a.word, rhs, Using(Statement::ledger(a.g), a.kind))
+    }
+
+    fn ResourceSite::Reached<S, R>(
+        a: ResourceSite<S>,
+        rhs: Initializer<Statement::Level<S>, R>,
+        s: Statement::Level<S>,
+        v: Value,
+        u: Statement::Level<S>,
+    ) → Sort {
+        ∃ t: Statement::Level<S>, LocatedAt(a.q, a.name(), a.base, a.id, s, t)
+            ∧ Delivers(produce(a.q.ops, a.name(), rhs), t, v, u)
+    }
+
+    theorem ResourceSite::arrived<S, R>(
+        a: ResourceSite<S>, rhs: Initializer<Statement::Level<S>, R>, s: Statement::Level<S>, v: Value,
+        u: Statement::Level<S>, done: Pass<Statement::Level<S>, Token, R>, k: Exit<Statement::Level<S>, R>,
+        ready: a.Reached(rhs, s, v, u),
+    ): a.action(rhs, done, k, s) = register(a.g, a.kind, a.base, a.id, a.name(), done, k, v, u) {
+        have ⟨t, found, value⟩ := ready;
+        rw(ResourceSite::action, registration_order(a.g, a.kind, a.q, a.word, rhs, a.base, a.id, s, t, done, k, found));
+        value(register(a.g, a.kind, a.base, a.id, a.name(), done, k), k)
+    }
+
+    theorem ResourceSite::rejected<S, R>(
+        a: ResourceSite<S>, rhs: Initializer<Statement::Level<S>, R>, s: Statement::Level<S>, v: Value,
+        u: Statement::Level<S>, ex: Value, t: Statement::Level<S>,
+        ready: a.Reached(rhs, s, v, u),
+        bad: Registration::add(a.g, a.kind, Registration::Input::Initializer(v)).run(Registration::Active::mk(u.slots(a.id), u))
+            = (Err(ex), Registration::Active::mk(u.slots(a.id), t)),
+    ):
+        Escapes(a.action(rhs), s, Statement::Record::mk(Throwing(ex), None), Statement::save_stack(t, a.id, u.slots(a.id)))
+    {
+        λ done k => {
+            rw(a.arrived(rhs, s, v, u, done, k, ready), register, propagate, Statement::acquire, bad);
+            Refl()
+        }
+    }
+
+    theorem ResourceSite::registered<S, R>(
+        a: ResourceSite<S>, rhs: Initializer<Statement::Level<S>, R>, s: Statement::Level<S>, v: Value,
+        u, t: Statement::Level<S>, stack: Registration::Stack, done: Pass<Statement::Level<S>, Token, R>,
+        k: Exit<Statement::Level<S>, R>,
+        ready: a.Reached(rhs, s, v, u),
+        added: Registration::add(a.g, a.kind, Registration::Input::Initializer(v)).run(Registration::Active::mk(u.slots(a.id), u))
+            = (Ok(()), Registration::Active::mk(stack, t)),
+    ): a.action(rhs, done, k, s) =
+        propagate(a.base.initialize_binding(a.name(), v), λ _ => done(Unused), k, Statement::save_stack(t, a.id, stack))
+    {
+        rw(a.arrived(rhs, s, v, u, done, k, ready), register, propagate, Statement::acquire, added);
+        Refl()
+    }
+}

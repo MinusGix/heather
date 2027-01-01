@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 
 from iterator_model import Saved, check_links
 from references import Reader
+import declaration_model
 import statement_schema as schema
 
 
@@ -146,6 +147,10 @@ def read(rule):
         return update(rule)
     if rule.production not in schema.PRODUCTIONS.get(rule.clause, {}):
         raise ValueError("expected a statement or UpdateEmpty")
+    if rule.clause == schema.REFERENCE:
+        return Plan(rule.name, declaration_model.reference(rule))
+    if rule.clause == schema.LEXICAL:
+        return Plan(rule.name, *declaration_model.read(rule))
     if rule.name in ("empty_block", "empty_statement"):
         return empty(rule)
     if rule.production == schema.NONEMPTY:
@@ -246,8 +251,11 @@ def compare(rule):
     if rule.production == schema.NONEMPTY:
         params = "<S, A, R>"
         code = code.replace("fn enter<", "fn candidate_enter<").replace(":= enter(", ":= candidate_enter(")
+    if rule.clause == schema.REFERENCE:
+        params = "<S>"
+    namespace = "Declaration" if rule.clause in (schema.REFERENCE, schema.LEXICAL) else "Statement"
     return code.replace("c.update_empty(", "c.candidate_update_empty(") + f"""
 
-namespace Statement {{
+namespace {namespace} {{
     theorem {fn}_agrees{params}: {candidate}{params} = {plan.name}{params} {{ Refl() }}
 }}"""

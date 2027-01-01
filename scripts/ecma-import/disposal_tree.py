@@ -12,6 +12,8 @@ import disposal
 import draft
 import registration
 import registration_tree
+import resource_declaration
+import resource_declaration_tree
 import statement_schema as schema
 import statement_tree
 from probe_results import OUT, check_bundle
@@ -212,9 +214,9 @@ namespace Statement {
 
 def definitions(text, corrections):
     # ESMeta read the unedited source. When an edit is active, include the
-    # three original definitions in one module, importing only their inputs.
+    # original definitions in one module, importing only their inputs.
     if not corrections:
-        return "import registration;\nimport disposal;\nimport resource_blocks;\n"
+        return "import registration;\nimport disposal;\nimport resource_blocks;\nimport resource_declarations;\n"
     raw, _ = disposal.translate(text, ())
     modules = {path.stem for path in raw}
     imports = {}
@@ -252,14 +254,21 @@ def compare(directory, replay):
     proof += registration_tree.equations(*map(algorithm, sources))
     env, body = disposal.block_rules(text)
     tree = algorithm(body, "Block[0,1].Evaluation")
-    proof += block_equations(algorithm(env), tree, (directory / "grammar").read_text())
+    grammar = (directory / "grammar").read_text()
+    proof += block_equations(algorithm(env), tree, grammar)
+    targets = resource_declaration_tree.targets(grammar)
+    declarations = resource_declaration.rules(text)
+    for decl in declarations:
+        alt = targets[decl.production]
+        proof += resource_declaration_tree.witness(decl, alt, algorithm(decl, alt.target))
     OUT.mkdir(exist_ok=True, parents=True)
     path = OUT / "disposal_tree.hthr"
     path.write_text(proof, encoding="utf-8")
     check_bundle(path, replay)
     if disposal.CORRECTIONS:
         print("Compared the unedited draft only. See disposal.py --show for the separate corrections.")
-    for operation in (rule, *sources, env, body):
+    print("BindingList uses exact prose at its derived child. The remaining declaration steps are structured.")
+    for operation in (rule, *sources, env, body, *declarations):
         print(f"{operation.name}: header, {len(operation.steps)} steps and interaction equations agree.")
 
 

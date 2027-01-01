@@ -27,6 +27,7 @@ import entries_model
 import enumeration_model
 import function_model
 import bindings as binding_model
+import declaration_model
 import declarative
 import block_model
 import arguments_methods
@@ -519,6 +520,10 @@ def check_site(rule, site, variables, catalog):
                 or site.name not in ("CreateMutableBinding", "InitializeBinding")):
             raise ValueError(f"unreviewed declarative method call {site.name}")
         data["normal"] = "declarative_laws.hthr / DeclarativeEnvironment::recreated"
+    elif rule.clause == statement_schema.LEXICAL and site.marker == "!":
+        if site.name not in declaration_model.NORMAL:
+            raise ValueError("unreviewed declaration assertion")
+        data["normal"] = declaration_model.NORMAL[site.name]
     elif site.marker == "!" or normal:
         if not normal or site.marker != "!" or normal[:2] != (site.base, site.args):
             raise ValueError(f"unreviewed normal completion assertion for {site.name}")
@@ -1048,6 +1053,10 @@ def check_typed(rule, catalog, local_types, after=None, before=None):
             if rule.clause == NON_ENUMERABLE:
                 # WriteReader checked the assertion on this very receiver.
                 data["normal_from"] = [(1,)]
+            if rule.clause == statement_schema.LEXICAL and "normal" in data:
+                # The entry must still be waiting after the initializer.
+                # Lookup supplies the saved reference, not that premise.
+                data["normal_from"] = [origins[site.args[0]]] if site.args[0] in origins else []
             if rule.clause == BLOCK_INIT and site.kind == "method":
                 data["normal_from"] = [origins[arg] for arg in site.args if arg in origins]
             if rule.clause in DECLARATIVE_METHODS:
@@ -1103,6 +1112,24 @@ def check_bytes(rule, catalog):
     return checked
 
 
+def declaration_contracts(evaluation):
+    return {
+        "Evaluation": evaluation,
+        "StringValue": Contract("syntax", "Node", (), 0, "String", False, "sec-static-semantics-stringvalue"),
+        "IsAnonymousFunctionDefinition": Contract("operation", "", ("AssignmentExpression|Initializer|Expression",),
+                                                   1, "Boolean", False, "sec-isanonymousfunctiondefinition"),
+        "NamedEvaluation": Contract("syntax", "Node", ("Key|PrivateName",), 1, "Function", True,
+                                    "sec-runtime-semantics-namedevaluation"),
+        "BindingInitialization": Contract("syntax", "Node", ("Value", "Environment|Undefined"), 2, "Unused", True,
+                                          "sec-runtime-semantics-bindinginitialization"),
+        "ResolveBinding": Contract("operation", "", ("String", "Environment|Undefined"), 1, "Reference", True,
+                                   "sec-resolvebinding"),
+        "InitializeReferencedBinding": Contract("operation", "", ("Reference", "Value"), 2, "Unused", True,
+                                                "sec-initializereferencedbinding"),
+        "GetValue": Contract("operation", "", ("Reference|Value",), 1, "Value", True, "sec-getvalue"),
+    }
+
+
 def check_statement(rule, catalog):
     plan = statement_model.read(rule)
     update = Contract("operation", "", ("Completion", "NonCompletion"), 2, "Completion", True, statement_schema.UPDATE)
@@ -1113,6 +1140,21 @@ def check_statement(rule, catalog):
     evaluation = catalog["Evaluation"]
     if evaluation != Contract("syntax", "Node", (), 0, "Reference|Value", True, "sec-evaluation"):
         raise ValueError("unexpected Evaluation signature")
+    if rule.clause in (statement_schema.REFERENCE, statement_schema.LEXICAL):
+        local = catalog
+        if rule.name in ("lexical_declaration", "comma_binding"):
+            # The pattern path delegates to BindingInitialization,
+            # whose normal result is unused. A single name returns empty.
+            result = "Unused|Empty"
+            slot = Contract("syntax", "BindingList|LexicalBinding", (), 0, result, True, evaluation.clause)
+            local = {**catalog, "Evaluation": slot}
+        checked = check_typed(rule, local, {}, plan.after)
+        expected = declaration_contracts(local["Evaluation"])
+        for _, sites in checked.values():
+            for site, data in sites:
+                if local[site.name] != expected.get(site.name) or data.get("receiver", {}).get("refine"):
+                    raise ValueError(f"unexpected lexical declaration contract for {site.name}")
+        return checked
     if rule.production == statement_schema.NONEMPTY:
         new = Contract("operation", "", ("Environment|Null",), 1, "DeclarativeEnvironment", False, NEW_DECLARATIVE)
         start = Contract("operation", "", ("Node", "DeclarativeEnvironment"), 2, "Unused", False, BLOCK_INIT)

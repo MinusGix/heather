@@ -36,7 +36,7 @@ import closure_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "fc622d8b60d0b36a7054158623de280653e96a3df5fc7c7f1fa7d31c96179e42"
+SNAPSHOT_SHA256 = "031fd6fb893336be5941458dfe40c4c2cd67dd05af0ebb0f71ac1d5dc019e0fc"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -629,6 +629,7 @@ GENERATOR_START = DIRECTORY / "generator_start.hthr"
 GENERATOR_BODY = DIRECTORY / "generator_body.hthr"
 STATEMENTS = DIRECTORY / "statements.hthr"
 STATEMENT_BLOCKS = DIRECTORY / "statement_blocks.hthr"
+DECLARATION_STEPS = DIRECTORY / "declaration_steps.hthr"
 GENERATOR_YIELD = DIRECTORY / "generator_yield.hthr"
 GENERATOR_METHODS = DIRECTORY / "generator_methods.hthr"
 ARGUMENT_METHODS = DIRECTORY / "arguments_methods.hthr"
@@ -1019,6 +1020,9 @@ class Algorithm:
     semicolons: asi_schema.Rules | None = None
     early: tuple[tuple[early_schema.Site, tuple[early_schema.Rule, ...]], ...] = ()
 
+    # A later edition can move a production to a different operation.
+    syntax_name: str = ""
+
     def line(self, index):
         if self.conversion and index >= self.conversion.steps_before:
             return self.conversion.first_line + index - self.conversion.steps_before
@@ -1040,6 +1044,8 @@ class Algorithm:
 
     @property
     def name(self):
+        if self.syntax_name:
+            return self.syntax_name
         if self.clause in (MEMBER, RELATIONAL) or self.clause in SDO_HEADERS:
             return PRODUCTIONS[self.clause][self.production]
         if self.production:
@@ -1397,7 +1403,8 @@ def tally(bodies):
     return counts
 
 
-def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earlier=False):
+def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earlier=False, syntax=None):
+    syntax_headers = SDO_HEADERS if syntax is None else syntax
     if headers.keys() & VIEW_METHODS.keys():
         builtin_arguments(snapshot)
     if builtin_schema.CREATE in headers:
@@ -1463,10 +1470,10 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
         header = re.search(r"<h1>(.*?)</h1>", text, re.DOTALL)
         actual = " ".join(header[1].split()) if header else ""
         contract = headers.get(clause, "Runtime Semantics: Evaluation")
-        if clause in SDO_HEADERS:
+        if clause in syntax_headers:
             if not re.fullmatch(r'<emu-clause id="[^"]+" (?:oldids="[^"]+" )?type="sdo">', text.strip().splitlines()[0]):
                 raise ValueError(f"{clause}: expected syntax-directed operation")
-            contract = SDO_HEADERS[clause]
+            contract = syntax_headers[clause]
         names = PARAMETER.findall(actual)
         if len(names) != len(set(names)) or PARAMETER.sub("_", actual) != PARAMETER.sub("_", contract):
             raise ValueError(f"{clause}: unexpected signature")
@@ -1513,7 +1520,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
                 production = unescape(body.strip())
                 if clause in identifier_grammar.METHOD:
                     production = identifier_grammar.normalize(production)
-                elif clause in SDO_HEADERS:
+                elif clause in syntax_headers:
                     production = parameter_grammar.normalize(production)
                 continue
             if production not in expected or production in seen:
@@ -1522,6 +1529,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
             steps = tuple(dedent(body).strip("\n").splitlines())
             seen[production] = Algorithm(clause, production, steps + nested, 1 + snapshot.count("\n", 0, first),
                                          production or actual, params, receiver, conversion=conversion,
+                                         syntax_name=expected[production] if syntax and clause in syntax else "",
                                          elements=elements if clause in ELEMENT_TABLE_USERS else (),
                                          attributes=attributes if clause in PROPERTY_RULES or clause in arguments_schema.HEADERS else None,
                                          indices=indices if clause in KEY_HEADERS or clause in ARRAY_METHODS else None,

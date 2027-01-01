@@ -1,0 +1,113 @@
+// Observable consequences for the four registration paths. A failed
+// lookup preserves earlier entries and the getter's effects, yet the
+// binding's own initialization method has never been run.
+import self::declaration_registration;
+
+namespace Declaration::ResourceSite {
+    fn BeforeWrite<S, R>(
+        a: ResourceSite<S>,
+        rhs: Initializer<Statement::Level<S>, R>,
+        s: Statement::Level<S>,
+        v: Value,
+        t: Statement::Level<S>,
+    ) → Sort {
+        ∀ done: Pass<Statement::Level<S>, Token, R>, ∀ k: Exit<Statement::Level<S>, R>,
+            a.action(rhs, done, k, s) = propagate(a.base.initialize_binding(a.name(), v), λ _ => done(Unused), k, t)
+    }
+
+    theorem written<S, R>(
+        a: ResourceSite<S>, rhs: Initializer<Statement::Level<S>, R>, s: Statement::Level<S>, v: Value,
+        t, w: Statement::Level<S>,
+        ready: a.BeforeWrite(rhs, s, v, t),
+        write: a.base.initialize_binding(a.name(), v).run(t) = (Ok(()), w),
+    ): Delivers(a.action(rhs), s, Unused, w) {
+        λ done k => trans(ready(done, k), delivers(_, t, (), w, write, λ _ => done(Unused), k))
+    }
+
+    theorem write_throws<S, R>(
+        a: ResourceSite<S>, rhs: Initializer<Statement::Level<S>, R>, s: Statement::Level<S>, v: Value,
+        t, w: Statement::Level<S>, ex: Value,
+        ready: a.BeforeWrite(rhs, s, v, t),
+        write: a.base.initialize_binding(a.name(), v).run(t) = (Err(ex), w),
+    ): Escapes(a.action(rhs), s, Statement::Record::mk(Throwing(ex), None), w) {
+        λ done k => trans(ready(done, k), raises(_, t, ex, w, write, λ _ => done(Unused), k))
+    }
+
+    theorem getter_throws<S, R>(
+        a: ResourceSite<S>, rhs: Initializer<Statement::Level<S>, R>, s: Statement::Level<S>, obj: ℕ,
+        u, t: Statement::Level<S>, ex: Value,
+        ready: a.Reached(rhs, s, Object(obj), u),
+        bad: Registration::get(a.g, Object(obj), a.kind).run(u) = (Err(ex), t),
+    ):
+        Escapes(a.action(rhs), s, Statement::Record::mk(Throwing(ex), None), Statement::save_stack(t, a.id, u.slots(a.id)))
+    {
+        a.rejected(rhs, s, Object(obj), u, ex, t, ready, Registration::lookup_failure(a.g, a.kind, obj, _, u, t, ex, bad))
+    }
+
+    theorem selected<S, R>(
+        a: ResourceSite<S>, rhs: Initializer<Statement::Level<S>, R>, s: Statement::Level<S>, obj: ℕ,
+        u, t: Statement::Level<S>, m: Registration::Method,
+        ready: a.Reached(rhs, s, Object(obj), u),
+        choice: Registration::Selected(a.g, obj, a.kind, Some(m), u, t),
+    ):
+        let stack := u.slots(a.id) ++ [Disposal::Resource::Registered(a.kind, Some(obj), m)];
+        a.BeforeWrite(rhs, s, Object(obj), Statement::save_stack(t, a.id, stack))
+    {
+        have got := Registration::selected_iff(a.g, obj, a.kind, Some(m), u, t).mpr(choice);
+        have added := Registration::captured(a.g, a.kind, obj, u.slots(a.id), m, u, t, got);
+        λ done k => a.registered(rhs, s, Object(obj), u, t, _, done, k, ready, added)
+    }
+
+    theorem missing_method<S, R>(
+        a: ResourceSite<S>, rhs: Initializer<Statement::Level<S>, R>, s: Statement::Level<S>, obj: ℕ,
+        u, t: Statement::Level<S>,
+        ready: a.Reached(rhs, s, Object(obj), u),
+        missed: Registration::Selected(a.g, obj, a.kind, None, u, t),
+    ):
+        let error := a.g.vm.ops.allocate(TypeError, t);
+        Escapes(a.action(rhs), s, Statement::Record::mk(Throwing(Object(error.fst)), None),
+            Statement::save_stack(error.snd, a.id, u.slots(a.id)))
+    {
+        have no := Registration::selected_iff(a.g, obj, a.kind, None, u, t).mpr(missed);
+        have bad := Registration::no_method(a.g, a.kind, obj, u.slots(a.id), u, t, no);
+        a.rejected(rhs, s, Object(obj), u, _, _, ready, bad)
+    }
+
+    theorem invalid_primitive<S, R>(
+        a: ResourceSite<S>, rhs: Initializer<Statement::Level<S>, R>, s: Statement::Level<S>, v: Value,
+        u: Statement::Level<S>,
+        ready: a.Reached(rhs, s, v, u),
+        primitive: Registration::object_id(v) = None, n: v ≠ Null, d: v ≠ Undefined,
+    ):
+        let error := a.g.vm.ops.allocate(TypeError, u);
+        Escapes(a.action(rhs), s, Statement::Record::mk(Throwing(Object(error.fst)), None),
+            Statement::save_stack(error.snd, a.id, u.slots(a.id)))
+    {
+        have bad := Registration::primitive(a.g, a.kind, v, u.slots(a.id), u, primitive, n, d);
+        a.rejected(rhs, s, v, u, _, _, ready, bad)
+    }
+
+    fn null_stack(kind: Disposal::Kind, xs: Registration::Stack) → Registration::Stack {
+        match kind {
+            SyncDispose => xs,
+            AsyncDispose => xs ++ [EmptyAsync],
+        }
+    }
+
+    theorem null_input<S, R>(
+        a: ResourceSite<S>, rhs: Initializer<Statement::Level<S>, R>, s: Statement::Level<S>, v: Value,
+        u: Statement::Level<S>,
+        ready: a.Reached(rhs, s, v, u),
+        empty: v = Null ∨ v = Undefined,
+    ): a.BeforeWrite(rhs, s, v, Statement::save_stack(u, a.id, null_stack(a.kind, u.slots(a.id)))) {
+        let active := Registration::Active::mk(u.slots(a.id), u);
+        have both := Registration::nullish(a.g, v, empty, active);
+        have add: ∀ kind: Disposal::Kind,
+            Registration::add(a.g, kind, Registration::Input::Initializer(v)).run(active)
+            = (Ok(()), Registration::Active::mk(null_stack(kind, u.slots(a.id)), u)) := λ kind => match kind {
+                SyncDispose => both.left,
+                AsyncDispose => both.right,
+            };
+        λ done k => a.registered(rhs, s, v, u, u, _, done, k, ready, add(a.kind))
+    }
+}

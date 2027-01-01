@@ -1,0 +1,74 @@
+// The same parsed binding list drives both semantics. The postcondition
+// at a comma is exactly the remaining suffix's initialization obligation.
+import self::declaration_agreement;
+
+namespace Declaration {
+    fn draft_item<S, R>(q: Site<S>, b: Names::LexicalBinding) → Input<S, R>(b) → Group<S, R> {
+        match b {
+            LexName(id) => λ _ => draft_bare_binding(q, id),
+            LexInit(id) => λ rhs => draft_value_binding(q, id, rhs),
+            LexPattern(_) => λ pair => draft_pattern_binding(q, pair.fst, pair.snd),
+        }
+    }
+
+    fn groups<S, R>(q: Site<S>, xs: Names::BindingList) → Inputs<S, R>(xs) → Group<S, R> {
+        match xs {
+            OneBinding(b) => draft_item(q, b),
+            AddBinding(_, b) with (left) => λ pair => draft_comma_binding(left(pair.fst), draft_item(q, b, pair.snd)),
+        }
+    }
+
+    fn Requires<S, R>(q: Site<S>, b: Names::LexicalBinding) → Input<S, R>(b) → (S → Sort) → S → Sort {
+        match b {
+            LexInit(id) => Writable<S, R>(q, id),
+            LexName(id) => λ _ after s => Ensures(bare_binding<S, R>(q, id), s, λ _ => after),
+            LexPattern(_) => λ pair after s =>
+                Ensures(pattern_binding<S, R>(q, pair.fst, pair.snd), s, λ _ => after),
+        }
+    }
+
+    fn RequiresList<S, R>(q: Site<S>, xs: Names::BindingList) → Inputs<S, R>(xs) → (S → Sort) → S → Sort {
+        match xs {
+            OneBinding(b) => Requires(q, b),
+            AddBinding(_, b) with (left) => λ pair after => left(pair.fst, Requires<S, R>(q, b, pair.snd, after)),
+        }
+    }
+
+    theorem plain_item<S, R>(q: Site<S>, b: Names::LexicalBinding):
+        ∀ data: Input<S, R>(b), ∀ post: S → Sort, ∀ s: S, Requires<S, R>(q, b, data, post, s)
+            → Agree(item<S, R>(q, b, data), draft_item<S, R>(q, b, data, Plain), post, s)
+    {
+        match b {
+            LexInit(id) => plain_value<S, R>(q, id),
+            LexName(_) => λ _ _ _ h p r k same => h(λ _ => p, λ _ => r, k, λ _ => same),
+            LexPattern(_) => λ _ _ _ h p r k same => h(λ _ => p, λ _ => r, k, λ _ => same),
+        }
+    }
+
+    theorem plain_group<S, R>(q: Site<S>, xs: Names::BindingList):
+        ∀ data: Inputs<S, R>(xs), ∀ post: S → Sort, ∀ s: S, RequiresList<S, R>(q, xs, data, post, s)
+            → Agree(bindings<S, R>(q, xs, data), groups<S, R>(q, xs, data, Plain), post, s)
+    {
+        match xs {
+            OneBinding(b) => plain_item<S, R>(q, b),
+            AddBinding(ys, b) with (ih) => λ data post s ok p r k same => {
+                let first := Requires<S, R>(q, b, data.snd, post);
+                let old := item<S, R>(q, b, data.snd, λ _ => p, k);
+                let new := draft_item<S, R>(q, b, data.snd, Plain, λ _ => r, k);
+                ih(data.fst, first, s, ok, old, new, k,
+                    λ t h => plain_item<S, R>(q, b, data.snd, post, t, h, p, r, k, same))
+            },
+        }
+    }
+
+    // This statement compares the actual declarations, including the
+    // completion record and the final store, for any surrounding code.
+    theorem versions<S, R>(
+        q: Site<S>, keyword: Names::LetOrConst, xs: Names::BindingList, data: Inputs<S, R>(xs),
+        valid: ∥Lexical::valid(keyword, xs)∥, k: Exit<S, R>, s: S,
+        ok: RequiresList<S, R>(q, xs, data, λ _ => Unit, s),
+    ): run(q, keyword, xs, data, valid, k, s) = draft_lexical(groups(q, xs, data), k, s) {
+        let normal := k(Statement::Record::mk(Normal(None), None));
+        plain_group<S, R>(q, xs, data, λ _ => Unit, s, ok, normal, normal, k, λ _ _ => Refl())
+    }
+}

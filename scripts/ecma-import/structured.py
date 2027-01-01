@@ -5,6 +5,7 @@ production, the name of the Heather operation and the value model are shared.
 """
 import re
 
+import identifier_grammar
 from source import PRODUCTIONS
 
 
@@ -76,6 +77,10 @@ def evaluation_production(head, grammar):
     # Evaluation headers in ecmarkup omit the grammar parameters. Compare
     # the full sequence of terminals and nonterminals in their notation.
     rhs = re.sub(r"(?<=\w)\[[?+~]\w+(?:, [?+~]\w+)*\]", "", alternatives[index].strip())
+    if lhs == "IdentifierReference":
+        require(tuple(line.strip() for line in alternatives) == identifier_grammar.CONDITIONAL,
+                "expected the Yield and Await grammar guards")
+        rhs = tuple(identifier_grammar.variants(lhs))[index].rhs
     # A single optional nonterminal has absence and presence variants.
     # Do not guess bit ordering for a production with several optionals.
     parts = rhs.split()

@@ -390,6 +390,13 @@ def audit(algorithm, calls, arities):
     elif family := syntax_families.BY_CLAUSE.get(algorithm.clause):
         syntax.update(family.grammar.OPS)
         syntax.update(family.other_calls)
+    elif algorithm.clause == statement_schema.REFERENCE:
+        syntax.add("StringValue")
+        extra["ResolveBinding"] = ("?", 1)
+    elif algorithm.clause == statement_schema.LEXICAL:
+        syntax.update({"?Evaluation", "?NamedEvaluation", "StringValue", "?BindingInitialization"})
+        extra.update({"ResolveBinding": ("!", 1), "InitializeReferencedBinding": ("!", 2),
+                      "IsAnonymousFunctionDefinition": ("", 1), "GetValue": ("?", 1)})
     elif algorithm.clause in (statement_schema.BLOCK, statement_schema.EMPTY):
         if algorithm.production == statement_schema.NONEMPTY:
             syntax.add("Evaluation")
@@ -841,7 +848,7 @@ def audit(algorithm, calls, arities):
                 "BlockDeclarationInstantiation": 7, "MakeConstructor": 2, "MakeArgGetter": 1, "MakeArgSetter": 1,
                 "CreateUnmappedArgumentsObject": 5, "CreateMappedArgumentsObject": 7,
                 "IteratorNext": 1, "IteratorStep": 1, "CreateIteratorResultObject": 2,
-                "CreateNonEnumerableDataPropertyOrThrow": 1}
+                "bare_binding": 2, "value_binding": 2, "CreateNonEnumerableDataPropertyOrThrow": 1}
     if algorithm.clause in arguments_schema.INTERNAL:
         expected[algorithm.name] = {arguments_schema.OWN: 2, arguments_schema.DEFINE: 6, arguments_schema.READ: 2,
                                     arguments_schema.WRITE: 2, arguments_schema.DELETE: 2}[algorithm.clause]

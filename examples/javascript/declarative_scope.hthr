@@ -70,7 +70,7 @@ namespace LocalRecord {
     fn methods<S>(p: LocalRecord<S>, ops: PropertyOps<S>, outside: OutsideBindingDomain<S>) → EnvironmentMethods<S> {
         EnvironmentMethods::mk(
             λ name => Eval::mk(λ s => (Ok(p.load(s).has_binding(name)), s)),
-            p.begin(outside), p.get(ops, outside), p.put(ops), p.remove(outside),
+            p.begin(outside), p.get(ops, outside), p.put(ops), p.remove(outside), None,
         )
     }
 
