@@ -107,6 +107,7 @@ program at a stated address if those bytes are loaded. **Never add the rows.**
 
 | Feature | Implemented path | Strongest check | Boundary |
 | --- | --- | --- | --- |
+| Blocks with open calls | [Interaction trees](../../examples/c/control/README.md) · [trace tactic](../../examples/c/tactic/interact.hthr) | Nested `if`, `else` and early return with calls that can change state in a condition. Check the exact argument to the next call or the final result. | Supply the expression grammar and semantics. A trace alone cannot justify the replies. |
 | Deep embedding | [Imported data](../../examples/c/loaded.hthr) · [machine](../../examples/c/machine.hthr) | Expressions carry widths and variable positions in a signature. A definition can be evaluated and reasoned about as data. | Separate languages cover effects and specialized fragments. |
 | Scope and updates | [Grammar](../../examples/c/source/grammar.hthr) · [bindings](../../examples/c/source/bindings.hthr) | Blocks, initialized declarations, sequential assignments, selected postfix increments and `+=`. | No general expression-level side effects. |
 | Mixed field assignments and postfix updates | [From source text](../../examples/c/writes/README.md) · [execution](../../examples/c/writes/actions.hthr) | Read a complete block of `p->a.b` assignments and unsigned increments or decrements. Check every read in its current heap. | Caller supplies the typed interface. No signed updates, intervening calls or implicit casts. |

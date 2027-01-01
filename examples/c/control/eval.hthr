@@ -1,0 +1,54 @@
+// Straight-line blocks and nested conditionals with open calls.
+// A primitive can affect state or ask the environment for an answer,
+// including during a test. Only normal fallthrough runs the suffix.
+// A C fault is a result of its own. No execution fuel is introduced.
+export import std::codata::itree::core;
+import std::core::result;
+
+namespace C::Source::Control {
+    inductive Code<A, Q> {
+        skip,
+        act(a: A),
+        leave,
+        seq(x, y: Code<A, Q>),
+        branch(q: Q, yes, no: Code<A, Q>),
+    }
+
+    struct Machine<A, Q, S, F>(e: Events) {
+        act: A → S → ITree<Result<S, F>>(e),
+        test: Q → S → ITree<Result<Bool × S, F>>(e),
+    }
+
+    fn accept<X, Y, F>(e: Events, t: ITree<Result<X, F>>(e), k: X → ITree<Result<Y, F>>(e)) → ITree<Result<Y, F>>(e) {
+        ITree::bind(e, t, λ r => match r {
+            Ok(v) => k(v),
+            Err(f) => Ret(Err(f)),
+        })
+    }
+
+    fn Code::run<A, Q, S, F>(
+        c: Code<A, Q>,
+        { e: Events },
+        ops: Machine<A, Q, S, F>(e),
+        s: S,
+        k: S → ITree<Result<S, F>>(e),
+    ) → ITree<Result<S, F>>(e) {
+        match c generalizing (s, k) {
+            skip => k(s),
+            act(a) => accept(e, ops.act(a, s), k),
+            leave => Ret(Ok(s)),
+            seq(_, _) with (first, later) => first(s, λ next => later(next, k)),
+            branch(q, _, _) with (yes, no) => accept(e, ops.test(q, s),
+                λ p => if p.fst { yes(p.snd, k) } else { no(p.snd, k) }),
+        }
+    }
+
+    fn Code::execute<A, Q, S, F>(
+        c: Code<A, Q>,
+        { e: Events },
+        ops: Machine<A, Q, S, F>(e),
+        s: S,
+    ) → ITree<Result<S, F>>(e) {
+        c.run(ops, s, λ out => Ret(Ok(out)))
+    }
+}

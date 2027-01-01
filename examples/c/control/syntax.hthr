@@ -1,0 +1,56 @@
+// Parse the complete control structure independently of the per-client
+// vocabulary of expressions. The atom reader omits the closing semicolon.
+// A return from any nesting depth leaves the whole procedure.
+export import self::eval;
+export import examples::c::source::expressions;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Control {
+    fn sequence<A, Q>(cmds: List<Code<A, Q>>) → Code<A, Q> {
+        match cmds {
+            [] => Code::skip,
+            [x, ..tail] with (rest) => match tail {
+                [] => x,
+                _ => Code::seq(x, rest),
+            },
+        }
+    }
+
+    fn compound<A, Q>(inner: Parser<Text, Code<A, Q>>) → Parser<Text, Code<A, Q>> {
+        symbol(b"{").then(inner.many()).before(symbol(b"}")).map(sequence)
+    }
+
+    fn statement<A, Q>(atom: Parser<Text, A>, test: Parser<Text, Q>, depth: ℕ) → Parser<Text, Code<A, Q>> {
+        let simple := symbol(b"return").then(symbol(b";")).map(λ _ => Code::leave<A, Q>)
+            .or(symbol(b";").map(λ _ => Code::skip))
+            .or(atom.before(symbol(b";")).map(Code::act));
+        match depth {
+            0 => simple,
+            _ + 1 with (inner) => {
+                let choose: Parser<Text, Code<A, Q>> := {
+                    let t <- symbol(b"if").then(grouped(test));
+                    let yes <- inner;
+                    let no <- symbol(b"else").then(inner).optional();
+                    Parser::pure(Code::branch(t, yes, no.unwrap_or(Code::skip)))
+                };
+                choose.or(compound(inner)).or(simple)
+            },
+        }
+    }
+
+    fn whole<X>(p: ℕ → Parser<Text, X>, src: Text) → Option<X> {
+        match tokens.whole(src) {
+            Err(_) => None,
+            Ok(words) => {
+                let depth := words.filter(λ t => t == b"if" || t == b"{").len();
+                match p(depth).whole(words) {
+                    Err(_) => None,
+                    Ok(c) => Some(c),
+                }
+            },
+        }
+    }
+}

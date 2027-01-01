@@ -1,0 +1,71 @@
+// A call in a test can change what the next call sees. The else
+// belongs to the inner if. Only that arm can reach a failing action.
+import self::syntax;
+import examples::c::tactic::interact;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+
+namespace C::Source::Control::Test {
+    inductive Op {
+        commit,
+        invalid,
+    }
+
+    fn parse(src: Text) → Option<Code<Op, Bool>> {
+        let args := symbol(b"(").then(symbol(b")"));
+        let test := symbol(b"first").map(λ _ => true).or(symbol(b"second").map(λ _ => false)).before(args);
+        let cmd :=
+            symbol(b"commit").then(args).map(λ _ => Op::commit).or(symbol(b"bad").then(args).map(λ _ => Op::invalid));
+        whole(λ d => compound(statement(cmd, test, d)), src)
+    }
+
+    fn source → Text { b"{if(first()) if(second()){return;}else bad(); commit();}" }
+
+    fn body → Code<Op, Bool> {
+        Code::seq(Code::branch(true, Code::branch(false, Code::leave, Code::act(Op::invalid)), Code::skip),
+            Code::act(Op::commit))
+    }
+
+    theorem nearest: parse(source) = Some(body) { Refl() }
+
+    theorem incomplete: parse(b"{if(first()) commit()}") = None { Refl() }
+
+    theorem extra: parse(b"{commit();} bad();") = None { Refl() }
+
+    fn calls → Events { Events::mk(Bool × ℕ, λ _ => Bool × ℕ) }
+
+    fn machine → Machine<Op, Bool, ℕ, ℕ>(calls) {
+        Machine::mk(
+            λ action s => match action {
+                commit => Ret(Ok(s + 1)),
+                invalid => Ret(Err(s)),
+            },
+            λ q s => Vis((q, s), λ answer => Ret(Ok(answer))),
+        )
+    }
+
+    theorem pending(x, y: ℕ): IsTrace(calls, body.execute(machine, x),
+        TAns((true, x), (true, y), TCall((false, y))))
+    {
+        by c_interact
+    }
+
+    theorem early(x, y, z: ℕ): IsTrace(calls, body.execute(machine, x),
+        TAns((true, x), (true, y), TAns((false, y), (true, z), TRet(Ok(z)))))
+    {
+        by c_interact
+    }
+
+    theorem bad(x, y, z: ℕ): IsTrace(calls, body.execute(machine, x),
+        TAns((true, x), (true, y), TAns((false, y), (false, z), TRet(Err(z)))))
+    {
+        by c_interact
+    }
+
+    theorem normal(x, y: ℕ): IsTrace(calls, body.execute(machine, x),
+        TAns((true, x), (false, y), TRet(Ok(y + 1))))
+    {
+        by c_interact
+    }
+}

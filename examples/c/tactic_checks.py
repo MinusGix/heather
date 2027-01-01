@@ -597,9 +597,55 @@ namespace C::Source::Links::Queue::Refuse(
 """
 
 
+INTERACT = """import examples::c::control::tests;
+import examples::c::tactic::interact;
+import std::core::result;
+import std::core::bool;
+
+namespace C::Source::Control::Test {
+    theorem skipped(x: ℕ): IsTrace(calls, body.execute(machine, x), TRet(Ok(x))) {
+        by c_interact
+    }
+
+    theorem stale(x, y: ℕ): IsTrace(calls, body.execute(machine, x),
+        TAns((true, x), (true, y), TCall((false, x))))
+    {
+        by c_interact
+    }
+
+    theorem fallthrough(x, y, z: ℕ): IsTrace(calls, body.execute(machine, x),
+        TAns((true, x), (true, y), TAns((false, y), (true, z), TRet(Ok(z + 1)))))
+    {
+        by c_interact
+    }
+
+    theorem missed_fault(x, y, z: ℕ): IsTrace(calls, body.execute(machine, x),
+        TAns((true, x), (true, y), TAns((false, y), (false, z), TRet(Ok(z)))))
+    {
+        by c_interact
+    }
+
+    theorem wrong_branch(x, y: ℕ): IsTrace(calls, body.execute(machine, x),
+        TAns((true, x), (false, y), TCall((false, y))))
+    {
+        by c_interact
+    }
+
+    theorem vacuous(x: ℕ): IsTrace(calls, body.execute(machine, x), TEnd) {
+        by c_interact
+    }
+
+    theorem cut(x: ℕ): IsTrace(calls, (Cut: ITree<Result<ℕ, ℕ>>(calls)), TRet(Ok(x))) {
+        by c_interact
+    }
+}
+"""
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("import examples::c::queue::insert;\n"
+                      "import examples::c::control::tests;\n"
                       + "".join(f"import examples::c::writes::{name};\n"
                               for name in ("client", "tests", "sequence", "touch", "projection"))
                       + "".join(f"import examples::c::tactic::{name};\n"
@@ -668,7 +714,11 @@ def exercise(tmp):
     errors = refuses(tmp / "bad_keep.hthr", KEEP, keep, marker="a written link may alias")
     if not all("a written link may alias" in message for message in errors):
         raise ValueError(errors)
-    count = sum(map(len, (keep, outputs, activation, projection, across, assignments, traces, spans,
+    interact = re.findall(r"theorem (\w+)\(", INTERACT)
+    errors = refuses(tmp / "bad_interact.hthr", INTERACT, interact, marker="there is no instance")
+    if not all("there is no instance" in message for message in errors):
+        raise ValueError(errors)
+    count = sum(map(len, (interact, keep, outputs, activation, projection, across, assignments, traces, spans,
                           restored, updates, names, more, answers, fields)))
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 

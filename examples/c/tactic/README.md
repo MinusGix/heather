@@ -70,6 +70,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | The identity holds only after narrowing | `λ i => by c_byte(i)` | [Bit-vector proof](bytes.hthr) also checks definedness. Handles `x + 256` on a promoted byte. |
 | Select all the code at a symbol | `by c_whole(checked)` | [Selection](routes.hthr) checks the start and the entire decoded interval, including any trailing padding. |
 | Call an imported symbol | `by c_call(b"abort")` | [Call](routes.hthr) checks the instruction, name, symbol index, relocation and resolved destination. |
+| Follow concrete replies through a C block | `by c_interact` | [Interaction trees](../control/README.md) check the exact command, argument, answer and continuation up to a pending call or a return. |
 | Recover a value held across a returning call | `by c_callee(call, stable, held, back, more)` | [Callee](callee.hthr) uses the ABI and a proof that the value depends only on preserved registers. [Example](../submit/service.hthr). |
 | Resume at a known instruction offset | `c_resume(program, stops, Q, k, v, here, proof)` | [Resume](resume.hthr) substitutes the proved PC before the first symbolic step, including a RIP-relative address calculation. |
 | Address a local function or static variable | `by c_text(b"init_once")`, `by c_bss(b"once")` | [Static addresses](static.hthr) handle references to a named object or to its section plus an addend. |

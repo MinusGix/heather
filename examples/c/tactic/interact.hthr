@@ -1,0 +1,47 @@
+// Check a proposed path through a standard library interaction tree.
+// Only the continuation for the supplied reply needs to reduce. Leave
+// the final call pending, or prove the exact return. There is no rule
+// that accepts an empty trace, a fuel cut, or a skipped command.
+export import std::codata::itree::core;
+export import std::codata::itree::trace;
+
+namespace C::Tactic::Interaction {
+    class Path<R>(e: Events, t: ITree<R>(e), tr: Trace<R>(e)) {
+        proof: IsTrace(e, t, tr),
+    }
+
+    inst fn done<R>({ e: Events }, { r: R }) → Path<R>(e, Ret(r), TRet(r)) {
+        Path::mk(TraceReturned(Refl()))
+    }
+
+    inst fn silent<R>(
+        { e: Events },
+        { t: ITree<R>(e) },
+        { tr: Trace<R>(e) },
+        inst p: Path(e, t, tr),
+    ) → Path(e, Tau(t), tr) {
+        Path::mk(p.proof)
+    }
+
+    inst fn call<R>({ e: Events }, { c: e.Cmd }, { k: e.Resp(c) → ITree<R>(e) }) → Path(e, Vis(c, k), TCall(c)) {
+        Path::mk(TracePending(Refl()))
+    }
+
+    inst fn answer<R>(
+        { e: Events },
+        { c: e.Cmd },
+        { k: e.Resp(c) → ITree<R>(e) },
+        { a: e.Resp(c) },
+        { rest: Trace<R>(e) },
+        inst tail: Path(e, k(a), rest),
+    ) → Path(e, Vis(c, k), TAns(c, a, rest)) {
+        Path::mk(Answered(a, rest, Refl(), tail.proof))
+    }
+}
+
+theorem c_interact<R>(
+    { e: Events }, { t: ITree<R>(e) }, { tr: Trace<R>(e) },
+    inst p: C::Tactic::Interaction::Path(e, t, tr),
+): IsTrace(e, t, tr) {
+    p.proof
+}
