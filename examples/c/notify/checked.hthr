@@ -1,0 +1,66 @@
+// Combine a checked expansion and decoded object with a particular
+// loaded instance. Relocation and the call site must agree on the PC.
+// The native outcome supplies the same event as the C execution.
+export import self::route;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Notify {
+    struct Checked(x: Source::Notify::Input, t: Target, b: Reloc::Body) {
+        parsed: Source::Notify::Verified(x, win(t)),
+        platform: b.abi = t,
+        symbol: b.r.binding = Binding::local,
+        start: b.r.skip = 0,
+        basic: b.features = [],
+        decoded: b.Of(b"uv__queue_done"),
+        machine: Executes(t, b.lines),
+    }
+
+    struct Result(x: Source::Notify::Input, own: Rights, t: Target, s: Store::Space, map: Transfer::Layout(s),
+        m: Store::Pointers::Heap, bytes: Store::Subobject::Range, w: Store::Address, q: Source::Notify::Request,
+        code: u32, v, u: View) {
+        source: x.eval(s, m, bytes, w, code) = Some(q.finish(fields(t), m, code)),
+        memory: u.mem = post(t, v),
+        effect: map.RepresentsPointers(q.unregister(fields(t), m), u.mem),
+        remaining: u.mem.word(32, 4, map.at(q.cell(fields(t)))) = q.active - 1,
+        route: Route(own, t, map, v, q.finish(fields(t), m, code).event, u),
+    }
+
+    namespace Checked({ x: Source::Notify::Input }, { t: Target }, { b: Reloc::Body }, h: Checked(x, t, b)) {
+        theorem program(
+            { own: Rights }, { bias: Linear },
+            sound: Rights::Sound(own),
+            loaded: b.Loaded(own, bias),
+        ): Program(own, bias + b.r.pc, b.lines) {
+            h.decoded.from_object(own := own, bias := bias, sound,
+                { rw(h.basic); λ _ wrong => impossible_ft(wrong) }, loaded)
+        }
+
+        theorem run(
+            { own: Rights }, { bias: Linear }, { s: Store::Space }, { map: Transfer::Layout(s) },
+            { m: Store::Pointers::Heap }, { bytes: Store::Subobject::Range }, { w: Store::Address },
+            { q: Source::Notify::Request }, { code: u32 }, { v: View },
+            sound: Rights::Sound(own),
+            loaded: b.Loaded(own, bias),
+            entry: v.rip = bias + b.r.pc,
+            call: Called(own, v),
+            clear: Dequeue::Unused(map, v.top()),
+            p: Grants(own, t, s, map, q),
+            g: Image(t, s, map, m, bytes, w, q, v),
+            status: Dequeue::second(t, v) = code,
+        ): Eventually(own, Result(x, own, t, s, map, m, bytes, w, q, code, v), v) {
+            have pg := h.program(own := own, bias := bias, sound, loaded);
+            have access := g.access(call, clear, p);
+            have machine := h.machine(own, bias + b.r.pc, v, pg, entry, access);
+            Eventually::weaken(own := own, P := Exit(t, v), v := v,
+                Q := Result(x, own, t, s, map, m, bytes, w, q, code, v), machine, λ u done =>
+                Result::mk(h.parsed.run(code, g.ready), done.memory, { rw(done.memory); g.effect },
+                    { rw(done.memory); g.remaining }, g.route(access, p, status, done)))
+        }
+    }
+}

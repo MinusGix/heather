@@ -1,0 +1,34 @@
+// A target-dependent premise for indirect calls. Data allocation
+// injectivity alone says nothing about which address the loader
+// resolves for code. A present function must have a nonzero word.
+export import examples::c::pointer::layout;
+import std::core::option;
+import x86::Thread::Pieces;
+
+namespace C::Object::Transfer::Layout({ s: Store::Space }, map: Layout(s)) {
+    fn Callable(p: Store::Pointer) → Sort {
+        (f: Store::Address) → p = Some(f) → map.at(f) ≠ 0 ∧ map.at(f).to_nat() < 2^47
+    }
+
+    theorem absent({ p: Store::Pointer }, ok: map.Callable(p), z: map.encode(p) = 0): p = None {
+        match p generalizing (ok, z) {
+            None => Refl(),
+            Some(f) => false_elim(ok(f, Refl()).left(z)),
+        }
+    }
+
+    theorem present({ p: Store::Pointer }, nz: map.encode(p) ≠ 0):
+        ∃ f: Store::Address, p = Some(f) ∧ map.encode(p) = map.at(f)
+    {
+        match p generalizing (nz) {
+            None => false_elim(nz(Refl())),
+            Some(f) => ⟨f, Refl(), Refl()⟩,
+        }
+    }
+
+    theorem below({ p: Store::Pointer }, ok: map.Callable(p), nz: map.encode(p) ≠ 0): map.encode(p).to_nat() < 2^47 {
+        have ⟨f, h, loc⟩ := map.present(nz);
+        rw(loc);
+        ok(f, h).right
+    }
+}

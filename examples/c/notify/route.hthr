@@ -1,0 +1,86 @@
+// Keep the application entry distinct from the no-handler return.
+// A tail jump reuses the original caller's stack and return address.
+// Consequently a reply from the application is also a reply from
+// the request completion, with no code left to execute in between.
+export import self::room;
+import std::core::option;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Notify {
+    struct At(own: Rights, t: Target, s: Store::Space, map: Transfer::Layout(s), v: View,
+        call: Source::Notify::Call, u: View) {
+        tail: Tail(t, v, u),
+        called: Called(own, u),
+        back: u.returnTo() = v.returnTo(),
+        entry: u.rip = map.at(call.address),
+        first: Work::first(t, u) = map.at(call.request),
+        second: Dequeue::second(t, u) = call.status,
+    }
+
+    namespace At({ own: Rights }, { t: Target }, { s: Store::Space }, { map: Transfer::Layout(s) },
+        { v: View }, { call: Source::Notify::Call }, { u: View }, a: At(own, t, s, map, v, call, u)) {
+        theorem returned({ z: View }, answer: HasReturned(u, z)): HasReturned(v, z) {
+            HasReturned::mk(answer.rip.trans(a.back), { rw(answer.rsp, a.tail.sp); Refl() },
+                answer.saved.trans(a.tail.saved), answer.kept.trans(a.tail.kept), answer.up)
+        }
+
+        theorem extra(
+            { z: View },
+            other: Work::extra(t, z) = Work::extra(t, u),
+        ): Work::extra(t, z) = Work::extra(t, v) {
+            other.trans(a.tail.extra)
+        }
+    }
+
+    fn Route(
+        own: Rights,
+        t: Target,
+        { s: Store::Space },
+        map: Transfer::Layout(s),
+        v: View,
+        event: Option<Source::Notify::Call>,
+        u: View,
+    ) → Sort {
+        event = None ∧ Skipped(t, v, u)
+            ∨ ∃ call: Source::Notify::Call, event = Some(call) ∧ At(own, t, s, map, v, call, u)
+    }
+
+    theorem Exit::memory({ t: Target }, { v, u: View }, exit: Exit(t, v, u)): u.mem = post(t, v) {
+        match exit {
+            Inl(skip) => skip.memory,
+            Inr(tail) => tail.memory,
+        }
+    }
+
+    namespace Image({ t: Target }, { s: Store::Space }, { map: Transfer::Layout(s) },
+        { m: Store::Pointers::Heap }, { bytes: Store::Subobject::Range }, { w: Store::Address },
+        { q: Source::Notify::Request }, { v: View }, g: Image(t, s, map, m, bytes, w, q, v)) {
+        theorem route(
+            { own: Rights },
+            a: Access(own, t, v), p: Grants(own, t, s, map, q),
+            { code: u32 },
+            status: Dequeue::second(t, v) = code,
+            { u: View },
+            exit: Exit(t, v, u),
+        ): Route(own, t, map, v, q.finish(fields(t), m, code).event, u) {
+            match exit {
+                Inl(skip) => {
+                    have null := map.absent(p.valid, g.handler.symm.trans(skip.absent));
+                    Inl(⟨{ rw(Source::Notify::Request::finish, null); Refl() }, skip⟩)
+                },
+                Inr(tail) => {
+                    have ⟨f, yes, at⟩ := map.present(p := q.callback, λ zero => tail.present(g.handler.trans(zero)));
+                    let call := Source::Notify::deliver(q.base, code, f);
+                    have back: u.returnTo() = v.returnTo() := { rw(View::returnTo, tail.memory, tail.sp); a.back };
+                    have ready: Called(own, u) := Called::mk({ rw(View::top, tail.sp); a.call.readable },
+                        { rw(back); a.call.lands }, tail.up.trans(a.call.up));
+                    Inr(⟨call, { rw(Source::Notify::Request::finish, yes); Refl() },
+                        At::mk(tail, ready, back, tail.rip.trans(g.handler).trans(at),
+                            tail.request.trans(g.request), tail.status.trans(status))⟩)
+                },
+            }
+        }
+    }
+}

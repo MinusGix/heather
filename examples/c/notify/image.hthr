@@ -1,0 +1,99 @@
+// One allocation map throughout the handler. Derive all three
+// negative displacements from the same C container calculation.
+// Only after propagating the decrement through that map do we
+// interpret the reloaded callback word as a function pointer.
+export import self::raw;
+export import self::read;
+export import examples::c::metrics::image;
+import examples::c::tactic::container;
+import examples::c::store::view;
+import std::core::option;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Notify {
+    fn win(t: Target) → Bool {
+        match t {
+            sysv => false,
+            windows => true,
+        }
+    }
+
+    fn fields(t: Target) → Source::Notify::Fields { Source::Notify::fields(win(t)) }
+
+    theorem root_offset(t: Target): fields(t).embedded = fields(t).owner + 24 {
+        match t {
+            sysv => Refl(),
+            windows => Refl(),
+        }
+    }
+
+    theorem slot_offset(t: Target): fields(t).embedded = fields(t).callback + 8 {
+        match t {
+            sysv => Refl(),
+            windows => Refl(),
+        }
+    }
+
+    theorem field_offset(t: Target): fields(t).count = 32 {
+        match t {
+            sysv => Refl(),
+            windows => Refl(),
+        }
+    }
+
+    struct Image(t: Target, s: Store::Space, map: Transfer::Layout(s), m: Store::Pointers::Heap,
+        bytes: Store::Subobject::Range, w: Store::Address, q: Source::Notify::Request, v: View) {
+        ready: Source::Notify::Ready(fields(t), s, m, bytes, w, q),
+        memory: map.RepresentsPointers(m, v.mem),
+        arg: Work::first(t, v) = map.at(w),
+    }
+
+    namespace Image({ t: Target }, { s: Store::Space }, { map: Transfer::Layout(s) },
+        { m: Store::Pointers::Heap }, { bytes: Store::Subobject::Range }, { w: Store::Address },
+        { q: Source::Notify::Request }, { v: View }, g: Image(t, s, map, m, bytes, w, q, v)) {
+        theorem request: base(t, Work::first(t, v)) = map.at(q.base) {
+            rw(g.arg);
+            have allowed := g.ready.allowed;
+            match t generalizing (allowed) {
+                sysv => by c_container(allowed),
+                windows => by c_container(allowed),
+            }
+        }
+
+        theorem root: owner(Work::first(t, v)) = map.at(Store::offset(q.base, fields(t).owner)) {
+            rw(g.arg);
+            c_sibling(g.ready.allowed, offset := root_offset(t))
+        }
+
+        theorem after: slot(Work::first(t, v)) = map.at(Store::offset(q.base, fields(t).callback)) {
+            rw(g.arg);
+            c_sibling(g.ready.allowed, offset := slot_offset(t))
+        }
+
+        theorem address: count(v.mem, Work::first(t, v)) = map.at(q.cell(fields(t))) {
+            have p: v.mem.word(64, 8, map.at(Store::offset(q.base, fields(t).owner))) = map.at(q.loop) :=
+                map.read_pointer(m, v.mem, _, Some(q.loop), g.ready.slot, g.memory, g.ready.root);
+            rw(count, g.root, p, Source::Notify::Request::cell, map.index, field_offset(t));
+            Refl()
+        }
+
+        theorem effect: map.RepresentsPointers(q.unregister(fields(t), m), post(t, v)) {
+            have old := map.read_scalar(g.memory, g.ready.writable.readable, g.ready.count);
+            rw(post, update, g.address, old);
+            map.write_scalar(m, v.mem, _, 4, q.active - 1, g.ready.writable, g.memory)
+        }
+
+        theorem handler: target(t, v) = map.encode(q.callback) {
+            have h: Store::Pointers::Holds(q.unregister(fields(t), m), Store::offset(q.base, fields(t).callback), q.callback) :=
+                λ i hi => Store::Pointers::keeps(m, q.cell(fields(t)), 4, q.active - 1, _,
+                    g.ready.separate(i, hi)).trans(g.ready.stored(i, hi));
+            rw(target, g.after);
+            map.read_pointer(_, _, _, q.callback, g.ready.live, g.effect, h)
+        }
+
+        theorem remaining: post(t, v).word(32, 4, map.at(q.cell(fields(t)))) = q.active - 1 {
+            map.read_scalar(g.effect, g.ready.writable.readable, q.remaining(fields(t), m))
+        }
+    }
+}

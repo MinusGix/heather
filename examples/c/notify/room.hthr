@@ -1,0 +1,51 @@
+// Memory permissions for a request callback. Derive the saved
+// return word from separation of the C counter and caller's stack.
+export import self::image;
+export import examples::c::transfer::nullable;
+export import examples::c::dequeue::permit;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Notify {
+    struct Grants(own: Rights, t: Target, s: Store::Space, map: Transfer::Layout(s), q: Source::Notify::Request) {
+        root: own.Reads(Range::mk(map.at(Store::offset(q.base, fields(t).owner)), 8)),
+        count: own.Writes(Range::mk(map.at(q.cell(fields(t))), 4)),
+        handler: own.Reads(Range::mk(map.at(Store::offset(q.base, fields(t).callback)), 8)),
+        valid: map.Callable(q.callback),
+    }
+
+    namespace Image({ t: Target }, { s: Store::Space }, { map: Transfer::Layout(s) },
+        { m: Store::Pointers::Heap }, { bytes: Store::Subobject::Range }, { w: Store::Address },
+        { q: Source::Notify::Request }, { v: View }, g: Image(t, s, map, m, bytes, w, q, v)) {
+        theorem apart({ r: Range }, free: Dequeue::Unused(map, r)): Range::mk(map.at(q.cell(fields(t))), 4).Apart(r) {
+            λ a there here => {
+                let i := Bits::toNat(a - map.at(q.cell(fields(t))));
+                have live := Transfer::live_at(g.ready.writable, i, there);
+                have pos := map.recover(q.cell(fields(t)), a);
+                free(_, live, { rw(pos); here })
+            }
+        }
+
+        theorem frame(
+            { r: Range },
+            safe: Range::mk(map.at(q.cell(fields(t))), 4).Apart(r),
+        ): post(t, v).Agree(v.mem, r) {
+            rw(post, update, g.address);
+            Bytewise::write_elsewhere(v.mem, 4, _, _, r, safe)
+        }
+
+        theorem back(clear: Dequeue::Unused(map, v.top())): post(t, v).word(64, 8, v.gpr.rsp) = v.returnTo() {
+            Bytewise::same_word(post(t, v), v.mem, 64, 8, v.gpr.rsp, g.frame(g.apart(clear)))
+        }
+
+        theorem access(
+            { own: Rights },
+            call: Called(own, v), clear: Dequeue::Unused(map, v.top()), p: Grants(own, t, s, map, q),
+        ): Access(own, t, v) {
+            Access::mk(call, { rw(g.root); p.root }, { rw(g.address); p.count }, { rw(g.after); p.handler },
+                g.back(clear), { rw(g.handler); map.below(p.valid) })
+        }
+    }
+}

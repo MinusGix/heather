@@ -1,0 +1,96 @@
+// Raw x86 contract. Use the handler word actually read after
+// the decrement. In particular do not commute the read backwards
+// until the C layout and separation have been established.
+export import examples::c::dequeue::raw;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Notify {
+    fn owner(w: Linear) → Linear { w + bv(24, 64).neg() }
+
+    fn slot(w: Linear) → Linear { w + bv(8, 64).neg() }
+
+    fn base(t: Target, w: Linear) → Linear {
+        match t {
+            sysv => w + bv(88, 64).neg(),
+            windows => w + bv(136, 64).neg(),
+        }
+    }
+
+    fn count(m: Bytewise, w: Linear) → Linear { m.word(64, 8, owner(w)) + bv(32, 64) }
+
+    fn update(m: Bytewise, w: Linear) → Bytewise {
+        let a := count(m, w);
+        m.write(4, a, m.word(32, 4, a) - bv(1, 32))
+    }
+
+    fn post(t: Target, v: View) → Bytewise { update(v.mem, Work::first(t, v)) }
+
+    fn target(t: Target, v: View) → Linear { post(t, v).word(64, 8, slot(Work::first(t, v))) }
+
+    struct Access(own: Rights, t: Target, v: View) {
+        call: Called(own, v),
+        root: own.Reads(Range::mk(owner(Work::first(t, v)), 8)),
+        field: own.Writes(Range::mk(count(v.mem, Work::first(t, v)), 4)),
+        handler: own.Reads(Range::mk(slot(Work::first(t, v)), 8)),
+        back: post(t, v).word(64, 8, v.gpr.rsp) = v.returnTo(),
+        low: target(t, v) ≠ 0 → target(t, v).to_nat() < 2^47,
+    }
+
+    namespace Access({ own: Rights }, { t: Target }, { v: View }, a: Access(own, t, v)) {
+        theorem read: Need::Met(own, Need::reads(owner(Work::first(t, v)), 8)) {
+            Rights::reading(_, 8, a.root)
+        }
+
+        theorem get: Need::Met(own, Need::reads(count(v.mem, Work::first(t, v)), 4)) {
+            Rights::reading(_, 4, λ p h => Inr(a.field(p, h)))
+        }
+
+        theorem put: Need::Met(own, Need::writes(count(v.mem, Work::first(t, v)), 4)) {
+            Rights::writing(_, 4, a.field)
+        }
+
+        theorem test: Need::Met(own, Need::reads(slot(Work::first(t, v)), 8)) {
+            Rights::reading(_, 8, a.handler)
+        }
+
+        theorem pop: Need::Met(own, Need::reads(v.gpr.rsp, 8)) { Rights::reading(_, 8, a.call.readable) }
+
+        theorem lands: post(t, v).word(64, 8, v.gpr.rsp).to_nat() < 2^47 { rw(a.back); a.call.lands }
+    }
+
+    struct Skipped(t: Target, v, w: View) {
+        absent: target(t, v) = 0,
+        replied: HasReturned(v, w),
+        extra: Work::extra(t, w) = Work::extra(t, v),
+        memory: w.mem = post(t, v),
+    }
+
+    struct Tail(t: Target, v, w: View) {
+        present: target(t, v) ≠ 0,
+        rip: w.rip = target(t, v),
+        request: Work::first(t, w) = base(t, Work::first(t, v)),
+        status: Dequeue::second(t, w) = Dequeue::second(t, v),
+        sp: w.gpr.rsp = v.gpr.rsp,
+        saved: w.saved() = v.saved(),
+        kept: w.kept = v.kept,
+        extra: Work::extra(t, w) = Work::extra(t, v),
+        up: w.flags.df = v.flags.df,
+        memory: w.mem = post(t, v),
+    }
+
+    fn Exit(t: Target, v, w: View) → Sort { Skipped(t, v, w) ∨ Tail(t, v, w) }
+
+    fn Executes(t: Target, code: Code) → Sort(1) {
+        (own: Rights) → (pc: Linear) → (v: View) → Program(own, pc, code)
+            → v.rip = pc
+            → Access(own, t, v)
+            → Eventually(own, Exit(t, v), v)
+    }
+}
