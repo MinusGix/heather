@@ -1,0 +1,190 @@
+// From a program with independent files to a single Linux disk. The
+// resulting promise records both how the disk supplied the file replies
+// and what the original main returns on those streams.
+import self::proofs::file_main;
+import self::program_on_linux;
+import native::promised;
+
+namespace Native::Owning::InFiles {
+    struct MainFiles {
+        main: ℕ,
+        name: ℕ,
+        room: Room,
+        ks: List<Lent>,
+        at_: ℕ,
+        status: Bool,
+    }
+
+    fn MainFiles::old(m: MainFiles) → Native::Routine {
+        main_with_pool(m.main, m.room, m.ks, m.at_, m.status)
+    }
+
+    fn MainFiles::back(m: MainFiles) → List<Ty> { back_types_with_pool(m.status, m.ks, m.at_) }
+
+    fn MainFiles::Main(m: MainFiles) → Sort { List<Text> → World → Streams → Vals(m.back()) }
+
+    fn MainFiles::raw(m: MainFiles) → Raw { start_files_raw(m.main, m.room, m.ks, m.at_, m.status) }
+
+    fn MainFiles::routine(m: MainFiles) → Native::Routine { main_routine(m.name, m.room, m.ks, m.status) }
+
+    fn MainFiles::code(m: MainFiles) → Option<Code(m.routine().ways, Table::of_list(m.routine().params))> {
+        start_files_code(m.name, m.main, m.room, m.ks, m.at_, m.status)
+    }
+
+    fn MainFiles::part(m: MainFiles, can: m.code().is_some()) → Part {
+        start_files_part(m.name, m.main, m.room, m.ks, m.at_, m.status, can)
+    }
+
+    fn MainFiles::program(m: MainFiles, parts: List<Part>, code: Compiled, stack: StackMode) → Standalone {
+        Standalone { parts: parts, code: code, name: m.name, room: m.room, lent: m.ks, status: m.status, stack: stack }
+    }
+
+    fn MainFiles::Gives<R: Sort>(
+        m: MainFiles,
+        p: Program,
+        o: World,
+        { words: List<Text> },
+        filled: Filled(m.room, words),
+        s: Streams,
+        after: R,
+        back: R → Vals(m.back()),
+    ) → Sort {
+        ReturnsOn(channel_foreign, p)(m.old(), given_files(m.room, m.ks, m.at_, filled, o, s), Inl(back(after)))
+    }
+
+    theorem MainFiles::gives_at<X: Sort, R: Sort>(
+        m: MainFiles, { p: Program }, { o: World }, { words: List<Text> }, { filled: Filled(m.room, words) },
+        { s: Streams }, { back: R → Vals(m.back()) }, { x, y: X }, f: X → R,
+        is: x = y,
+        h: m.Gives(p, o, filled, s, f(x), back),
+    ): m.Gives(p, o, filled, s, f(y), back) {
+        carry(λ z => m.Gives(p, o, filled, s, f(z), back), _, _, is, h)
+    }
+
+    fn MainFiles::Does(m: MainFiles, p: Program, main: m.Main()) → Sort {
+        (o: World) → (words: List<Text>) → (filled: Filled(m.room, words)) → (s: Streams) →
+            ReturnsOn(channel_foreign, p)(m.old(), given_files(m.room, m.ks, m.at_, filled, o, s), Inl(main(words, o, s)))
+    }
+
+    fn MainFiles::position(m: MainFiles) → ℕ { Bool::select(m.status, Succ(m.at_), m.at_) }
+
+    fn MainFiles::count(m: MainFiles) → ℕ { Bool::select(m.status, m.ks.len(), m.ks.len() - 1) }
+
+    struct OnFiles(m: MainFiles, G: FilePlans, olds, parts: List<Part>) {
+        link: Linked(G, olds, parts),
+        at_disk: m.ks.get(m.at_) = Some(Lent::disk),
+        planned: bounded(G)(m.main) = true,
+        ordinary: is_channel_call(m.main) = false,
+        size: m.count() = flat_files(m.back()).len(),
+        can: m.code().is_some(),
+        start_at: ℕ,
+        start: parts.get(start_at) = Some(m.part(can)),
+    }
+
+    // For each possible continuation, the source gets the replies sent
+    // to each file. Other resources and the status agree exactly. Its
+    // control and per-file requests are serialized on the returned disk.
+    struct Outcome(m: MainFiles, o: World, old: Streams → Vals(m.back()), back: Vals(back_types(m.status, m.ks))) {
+        e: Disk,
+        pre: Streams → Streams,
+        xs: List<Atom>,
+        path: Travel(disk_of(o), e, pre),
+        same_: Agrees([m.back()], λ s => Inl(old(s)), e, pre, 0, xs),
+        result_: InHeap::listed(back_types(m.status, m.ks))(back) = insert_at(flats(xs), m.position(), disk(e)),
+    }
+
+    fn MainFiles::promise(m: MainFiles, main: m.Main()) → List<Text> → World → Vals(back_types(m.status, m.ks)) → Sort {
+        λ words o r => Outcome(m, o, main(words, o), r)
+    }
+
+    theorem returned_length(
+        { q: Program }, { d: Disk }, { xs: List<Atom> }, m: MainFiles, old: Streams → Vals(m.back()),
+        done: Back(q, m.old(), d, xs, λ s => Inl(old(s))),
+        zero: done.j = 0, size: m.count() = flat_files(m.back()).len(),
+    ): m.count() = flats(done.ys).len() {
+        let run := done.does_.proof;
+        have way := InHeap::way_types([with_disk(m.back())], run.witness, done.j,
+            WithDisk(done.e, done.ys), run.proof.fst.snd).fst;
+        rw(zero) in way;
+        have eq: with_disk(m.back()) = InHeap::types(WithDisk(done.e, done.ys)) := Option::some_inj(way);
+        have both: Succ(flat_files(m.back()).len()) = Succ(flats(done.ys).len()) :=
+            Eq::trans(cong_fn(λ (ts: List<Ty>) => ts.len(), eq), InHeap::types_long(WithDisk(done.e, done.ys)));
+        size.trans(succ_inj(_, _, both))
+    }
+
+    theorem keeps_with_files(
+        { m: MainFiles }, { G: FilePlans }, { olds, parts: List<Part> }, code: Compiled, { stack: StackMode },
+        t: OnFiles(m, G, olds, parts),
+        main: m.Main(),
+        does: m.Does(program_of(olds), main),
+    ): m.program(parts, code, stack).Keeps(m.promise(main)) {
+        let q := program_of(parts);
+        let body := m.code().unwrap(t.can);
+        have found: q(m.routine()) = Some(body) :=
+            InHeap::found_part(parts, m.part(t.can), t.link.own, t.start_at, t.start);
+        Standalone::Keeps::mk(⟨body, found⟩, λ o words filled => {
+            let d := disk_of(o);
+            let old := main(words, o);
+            let us := main_params(m.room, m.ks);
+            let w := main_given(m.room, m.ks, filled, o);
+            let vs := InHeap::listed(us)(w);
+            let v := λ (s: Streams) => given_files(m.room, m.ks, m.at_, filled, o, s);
+            let a := prepare_main(m.room, m.ks, m.at_, t.at_disk, filled, o);
+            let done := files_right(link_right(t.link), m.old(), t.planned, t.ordinary, d, a.xs, a.apart,
+                v, λ s => Inl(old(s)), a.holds, does(o, words, filled));
+            have zero: done.j = 0 := done.same_(quiet).way.symm;
+            have size := returned_length(m, old, done, zero, t.size);
+            have did: InHeap::DoesSo(Returns(q), routine_with_files(m.old()), WithDisk(d, a.xs), 0, WithDisk(done.e, done.ys)) :=
+                carry(λ j => InHeap::DoesSo(Returns(q), routine_with_files(m.old()), WithDisk(d, a.xs), j, WithDisk(done.e, done.ys)), _, _, zero, done.does_);
+            let total := front(m.room).len() + m.ks.len();
+            let pos := front(m.room).len() + m.at_;
+            have length: total = vs.len() := main_length(m.room, m.ks).symm.trans(value_length(us, w).symm);
+            let run := entry_goes(q, routine_with_files(m.old()), with_disk(m.back()), total, pos, m.count(), m.position(),
+                d, vs, λ s => InHeap::listed(m.old().params)(v(s)), a, length, done.e, done.ys, size, did);
+            let ret := entry_returns(q, m.name, us, back_types(m.status, m.ks), m.raw(), body, m.code().unwrap_is(t.can),
+                found, w, insert_at(flats(done.ys), m.position(), disk(done.e)), run);
+            have same_: Agrees([m.back()], λ s => Inl(old(s)), done.e, done.pre, 0, done.ys) :=
+                carry(λ j => Agrees([m.back()], λ s => Inl(old(s)), done.e, done.pre, j, done.ys), _, _, zero, done.same_);
+            ⟨ret.witness, ret.proof.left, Outcome::mk(done.e, done.pre, done.ys, done.change.path, same_, ret.proof.right)⟩
+        })
+    }
+
+    // A vector of files needs the memory pass after the file pass. Its
+    // input main is the disk entry point just proved, and its promise also
+    // allows the existing, checked out-of-memory exit on Linux.
+    fn before_heap(m: InHeap::MainOn, main, disk_at: ℕ) → MainFiles {
+        MainFiles::mk(main, m.main, m.room, m.ks, disk_at, true)
+    }
+
+    fn promise_on_linux(
+        m: InHeap::MainOn,
+        parts: List<Part>,
+        main, disk_at: ℕ,
+        source: before_heap(m, main, disk_at).Main(),
+        words: List<Text>,
+        o: World,
+        r: InHeap::BackOn(m.ks),
+    ) → Sort {
+        ∃ x: Vals(back_types(true, m.ks)),
+            before_heap(m, main, disk_at).promise(source, words, o, x) ∧ InHeap::EndsOn(m, parts, words, o, Inl(x), r)
+    }
+
+    theorem keeps_with_files_on_linux(
+        { m: InHeap::MainOn }, { main, disk_at: ℕ }, { G: FilePlans }, { H: InHeap::Plans },
+        { olds, parts, news: List<Part> }, code: Compiled, { stack: StackMode },
+        files: OnFiles(before_heap(m, main, disk_at), G, olds, parts),
+        heap: InHeap::OnLinux(m, H, parts, news),
+        source: before_heap(m, main, disk_at).Main(),
+        does: before_heap(m, main, disk_at).Does(program_of(olds), source),
+    ): m.program(news, code, stack).Keeps(promise_on_linux(m, parts, main, disk_at, source)) {
+        let once := keeps_with_files(code, files, source, does, stack = StackMode::system);
+        Standalone::Keeps::mk(InHeap::same_part(m.room, m.name, m.ks, news, heap.entry.is_part(heap.wf.own)), λ o words filled => {
+            have ⟨x, ran, kept⟩ := once.returns(o, words, filled);
+            have ⟨y, ret, ends⟩ :=
+                InHeap::in_room(Returns(program_of(parts)), λ linux after f v _ => InHeap::RanOutOn(program_of(parts), f, v, linux, after),
+                    program_of(news), m.main, m.name, m.ks, m.at_, m.room,
+                    λ linux before lent x ran => InHeap::runs_on_linux(heap, linux, before, lent, x, ran), filled, o, Inl(x), ran);
+            ⟨y, ret, ⟨x, kept, ends.weaken(λ why => ⟨filled, why⟩)⟩⟩
+        })
+    }
+}

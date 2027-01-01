@@ -485,4 +485,32 @@ namespace Native::Owning::InFiles {
     ) → Option<Code(routine_with_files(f).ways, Table::of_list(routine_with_files(f).params))> {
         in_files_raw(G, f, c).bind(λ raw => typed(raw)(routine_with_files(f).ways, Table::of_list(routine_with_files(f).params)))
     }
+
+    // # Permuting the disk at the entry point
+
+    fn remove_at<A>(xs: List<A>, idx: ℕ) → List<A> {
+        match xs generalizing (idx) {
+            [] => [],
+            [x, ..rest] with (ih) => match idx {
+                0 => rest,
+                k + 1 => [x, ..ih(k)],
+            },
+        }
+    }
+
+    fn insert_at<A>(xs: List<A>, idx: ℕ, v: A) → List<A> {
+        match idx generalizing (xs) {
+            0 => [v, ..xs],
+            k + 1 with (ih) => match xs {
+                [] => [v],
+                [x, ..rest] => [x, ..ih(rest)],
+            },
+        }
+    }
+
+    fn entry_code(target: Native::Routine, back: List<Ty>, total, pos, count, result_pos: ℕ) → Raw {
+        let inputs := remove_at(Outline::from_on(0, total), pos);
+        let outputs := insert_at(Outline::from_on(Succ(total), count), result_pos, total);
+        Raw::block(back, Raw::call(target, [pos, ..inputs], [0]), Raw::jump(0, outputs))
+    }
 }

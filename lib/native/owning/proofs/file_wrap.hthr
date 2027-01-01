@@ -1,0 +1,111 @@
+// Permuting the input and output of the single-exit routine.
+import self::file_entry;
+
+namespace Native::Owning::InFiles {
+    theorem entry_arguments(
+        { d: Disk }, { vs: List<Value> }, { pos: ℕ }, { old: Streams → List<Value> }, a: Prepared(d, vs, pos, old),
+        total: ℕ,
+        length: total = vs.len(),
+    ): InHeap::vals_at(Table::push_all(vs)(InHeap::nothing),
+        [pos, ..remove_at(Outline::from_on(0, total), pos)]) = Some(WithDisk(d, a.xs))
+    {
+        let t := Table::push_all(vs)(InHeap::nothing);
+        let k := vs.len();
+        let got := remove_values(t, disk(d), Outline::from_on(0, k), vs, pos,
+            InHeap::newest_all(vs, InHeap::nothing), a.which);
+        have sum: 0 + pos = pos := by omega;
+        have at_: Outline::from_on(0, k).get(pos) = Some(pos) :=
+            InHeap::nth_from(k, 0, pos, nth_some_below(a.which)).trans(cong_fn(Some::<ℕ>, sum));
+        have one: t.get(pos) = Some(disk(d)) := {
+            rw(Option::some_inj(at_.symm.trans(got.fst.proof.fst)));
+            got.fst.proof.snd
+        };
+        rw(length, WithDisk, a.rest.symm);
+        InHeap::vals_cons(one, got.snd)
+    }
+
+    theorem insert_values(t: Table<Value>, n: ℕ, v: Value, is: t.get(n) = Some(v), ns: List<ℕ>):
+        (vs: List<Value>)
+            → (pos: ℕ)
+            → InHeap::vals_at(t, ns) = Some(vs)
+            → InHeap::vals_at(t, insert_at(ns, pos, n)) = Some(insert_at(vs, pos, v))
+    {
+        match ns {
+            [] => λ vs pos all => {
+                have eq: [] = vs := Option::some_inj(all);
+                rw(eq.symm);
+                match pos {
+                    0 => InHeap::vals_cons(is, Refl()),
+                    _ + 1 => InHeap::vals_cons(is, Refl()),
+                }
+            },
+            [_, .._] with (ih) => λ vs pos all => match pos {
+                0 => InHeap::vals_cons(is, all),
+                k + 1 => {
+                    let s := InHeap::vals_split(all);
+                    rw(s.is_.symm);
+                    InHeap::vals_cons(s.one, ih(s.rest, k, s.more))
+                },
+            },
+        }
+    }
+
+    theorem entry_results(t: Table<Value>, e: Disk, vs: List<Value>, pos: ℕ):
+        InHeap::vals_at(Table::push_all([disk(e), ..vs])(t),
+            insert_at(Outline::from_on(Succ(t.size), vs.len()), pos, t.size)) = Some(insert_at(vs, pos, disk(e)))
+    {
+        let a := t.push(disk(e));
+        let rest := Table::push_all(vs)(a);
+        let new := InHeap::grows_all(vs, a, t.size, disk(e), Table::get_newest(t, disk(e)));
+        have same_: a.size = Succ(t.size) := push_size(Refl(), disk(e), t = t);
+        have more := InHeap::newest_all(vs, a);
+        rw(same_) in more;
+        insert_values(rest, t.size, disk(e), new, _, vs, pos, more)
+    }
+
+    theorem entry_goes(
+        q: Program, target: Native::Routine, back: List<Ty>, total, pos, count, result_pos: ℕ, d: Disk, vs: List<Value>,
+        old: Streams → List<Value>, a: Prepared(d, vs, pos, old),
+        length: total = vs.len(),
+        e: Disk, xs: List<Atom>,
+        size: count = flats(xs).len(),
+        did: InHeap::DoesSo(Returns(q), target, WithDisk(d, a.xs), 0, WithDisk(e, xs)),
+    ): InHeap::RawGoes(Returns(q), entry_code(target, back, total, pos, count, result_pos))(
+        Table::push_all(vs)(InHeap::nothing), 0, insert_at(flats(xs), result_pos, disk(e)),
+    )
+    {
+        let t := Table::push_all(vs)(InHeap::nothing);
+        have same_: total = t.size := {
+            have eq: t.size = 0 + vs.len() := InHeap::size_all(vs, InHeap::nothing);
+            by omega
+        };
+        have result_: InHeap::vals_at(Table::push_all(WithDisk(e, xs))(t),
+            insert_at(Outline::from_on(Succ(total), count), result_pos, total)) = Some(insert_at(flats(xs), result_pos, disk(e))) := {
+            rw(size, same_);
+            entry_results(t, e, flats(xs), result_pos)
+        };
+        ⟨0, ⟨WithDisk(e, xs), (
+            ⟨0, ⟨WithDisk(d, a.xs), ((entry_arguments(a, total, length), Refl()), did)⟩⟩,
+            (Refl(), result_),
+        )⟩⟩
+    }
+
+    theorem entry_returns(
+        q: Program, name: ℕ, us, os: List<Ty>, raw: Raw, body: Code([os], Table::of_list(us)),
+        made: typed(raw)([os], Table::of_list(us)) = Some(body),
+        found: q(Native::Routine::mk(name, us, [os])) = Some(body),
+        v: Vals(us), ys: List<Value>,
+        goes: InHeap::RawGoes(Returns(q), raw)(
+            Table::push_all(InHeap::listed(us)(v))(InHeap::nothing), 0, ys,
+        ),
+    ): ∃ r: Vals(os), Returns(q)(Native::Routine::mk(name, us, [os]), v, Inl(r)) ∧ (InHeap::listed(os)(r) = ys) {
+        let g := Native::Routine::mk(name, us, [os]);
+        let run :=
+            from_raw(q, g, raw, body, made, found, InHeap::listed(us)(v), InHeap::types_listed(us, v), 0, ys, goes);
+        let done := InHeap::way_first(run.proof.witness, ys, run.proof.proof.fst.snd);
+        have args := InHeap::listed_inj(us, run.witness, v, run.proof.proof.fst.fst);
+        have ret := run.proof.proof.snd;
+        rw(done.proof.fst) in ret;
+        ⟨done.witness, carry(λ u => Returns(q)(g, u, Inl(done.witness)), _, _, args, ret), done.proof.snd⟩
+    }
+}

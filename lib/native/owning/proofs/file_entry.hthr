@@ -1,0 +1,110 @@
+// The Linux entry point receives the disk in the declared order. The
+// file pass wants it first. Pick it out before the call and put it back
+// after the call, even when there is an exit status in front.
+import self::files_right;
+
+namespace Native::Owning::InFiles {
+    fn initial_pool(d: Disk, s: Streams) → FilePool {
+        FilePool::mk(std::world::thing::Thing::mk(replies(d, s)(0), d.asked), 0,
+            λ n => std::world::thing::Thing::mk(replies(d, s)(Succ(n)), []))
+    }
+
+    struct Prepared(d: Disk, vs: List<Value>, pos: ℕ, old: Streams → List<Value>) {
+        xs: List<Atom>,
+        apart: Apart(xs),
+        holds: (s: Streams) → Hold(d, s, xs)(old(s)),
+        which: vs.get(pos) = Some(disk(d)),
+        rest: remove_at(vs, pos) = flats(xs),
+    }
+
+    theorem prepare_disk(d: Disk, vs: List<Value>, plain: has_file_tys(InHeap::types(vs)) = false):
+        Prepared(d, [disk(d), ..vs], 0, λ s => [Value::mk(pool_ty, initial_pool(d, s)), ..vs])
+    {
+        let f := fixed_values(vs, plain);
+        Prepared::mk(
+            [Atom::pool(0, d.asked), ..f.xs],
+            λ i => {
+                have zero := f.zero(i);
+                have le: for_pool(0, i) <= 1 := match i {
+                    0 => by omega,
+                    j + 1 => { rw(for_pool); if low: 0 <= j { by omega } else { by omega } },
+                };
+                have fit: for_pool(0, i) + count(f.xs, i) <= 1 := by omega;
+                fit
+            },
+            λ s => (⟨initial_pool(d, s), (Refl(), PoolAt::mk(Refl(), Refl(), λ _ _ => Refl()))⟩, f.held(d, s)),
+            Refl(),
+            f.flat_.symm,
+        )
+    }
+
+    theorem prepare_before(
+        { d: Disk }, { vs: List<Value> }, { pos: ℕ }, { old: Streams → List<Value> }, v: Value,
+        plain: is_file_ty(v.ty) = false,
+        rest: Prepared(d, vs, pos, old),
+    ): Prepared(d, [v, ..vs], Succ(pos), λ s => [v, ..old(s)]) {
+        Prepared::mk(
+            [Atom::plain(v, plain), ..rest.xs],
+            λ i => {
+                have small := rest.apart(i);
+                have le: 0 + count(rest.xs, i) <= 1 := by omega;
+                le
+            },
+            λ s => (Refl(), rest.holds(s)),
+            rest.which,
+            cong_fn(λ (xs: List<Value>) => [v, ..xs], rest.rest),
+        )
+    }
+
+    theorem prepare_prefix(
+        { d: Disk }, { vs: List<Value> }, { pos: ℕ }, { old: Streams → List<Value> },
+        rest: Prepared(d, vs, pos, old),
+        front: List<Value>,
+    ):
+        has_file_tys(InHeap::types(front)) = false → Prepared(d, front ++ vs, front.len() + pos, λ s => front ++ old(s))
+    {
+        match front {
+            [] => λ _ => {
+                have e: 0 + pos = pos := by omega;
+                rw(e);
+                rest
+            },
+            [v, ..t] with (ih) => λ plain => {
+                let h := InHeap::both_false(is_file_ty(v.ty), has_file_tys(InHeap::types(t)), plain);
+                have e: [v, ..t].len() + pos = Succ(t.len() + pos) := by omega;
+                rw(e);
+                prepare_before(v, h.fst, ih(h.snd))
+            },
+        }
+    }
+
+    theorem remove_values(t: Table<Value>, v: Value, ns: List<ℕ>):
+        (vs: List<Value>) → (pos: ℕ) → InHeap::vals_at(t, ns) = Some(vs)
+            → vs.get(pos) = Some(v)
+            → (∃ n: ℕ, (ns.get(pos) = Some(n)) × (t.get(n) = Some(v))) ×
+        (InHeap::vals_at(t, remove_at(ns, pos)) = Some(remove_at(vs, pos)))
+    {
+        match ns {
+            [] => λ vs pos all got => {
+                have eq: [] = vs := Option::some_inj(all);
+                rw(eq.symm) in got;
+                Option::none_ne_some(got)
+            },
+            [n, ..ns] with (ih) => λ vs pos all got => {
+                let s := InHeap::vals_split(all);
+                rw(s.is_.symm) in got;
+                rw(s.is_.symm);
+                match pos generalizing (got) {
+                    0 => {
+                        have eq: s.v = v := Option::some_inj(got);
+                        (⟨n, (Refl(), s.one.trans(cong_fn(Some::<Value>, eq)))⟩, s.more)
+                    },
+                    k + 1 => {
+                        let z := ih(s.rest, k, s.more, got);
+                        (z.fst, InHeap::vals_cons(s.one, z.snd))
+                    },
+                }
+            },
+        }
+    }
+}

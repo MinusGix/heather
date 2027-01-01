@@ -69,26 +69,6 @@ namespace Native::Owning::InFiles {
 
     // # Entry wrapper `start_files`: bridges `main_routine(name, r, ks, status)` to `routine_with_files(main_olds)`
 
-    fn remove_at<A>(xs: List<A>, idx: ℕ) → List<A> {
-        match xs generalizing (idx) {
-            [] => [],
-            [x, ..rest] with (ih) => match idx {
-                0 => rest,
-                k + 1 => [x, ..ih(k)],
-            },
-        }
-    }
-
-    fn insert_at<A>(xs: List<A>, idx: ℕ, v: A) → List<A> {
-        match idx generalizing (xs) {
-            0 => [v, ..xs],
-            k + 1 with (ih) => match xs {
-                [] => [v],
-                [x, ..rest] => [x, ..ih(rest)],
-            },
-        }
-    }
-
     // Replace `Ty::thing(Lent::disk)` at `disk_at` with `pool_ty` in `lent_types(ks)`.
     fn lent_types_with_pool(ks: List<Lent>, disk_at: ℕ) → List<Ty> {
         match ks generalizing (disk_at) {
@@ -114,17 +94,10 @@ namespace Native::Owning::InFiles {
         let ks_len := ks.len();
         let total_params := front_len + ks_len;
         let disk_pos := front_len + disk_at;
-        let other_params := remove_at(Outline::from_on(0, total_params), disk_pos);
         let target := routine_with_files(main_with_pool(main_name, r, ks, disk_at, status));
         let back_disk_pos := Bool::select(status, Succ(disk_at), disk_at);
         let back_others_count := Bool::select(status, ks_len, ks_len - 1);
-        let back_vals :=
-            insert_at(Outline::from_on(Succ(total_params), back_others_count), back_disk_pos, total_params);
-        Raw::block(
-            with_disk(back_types_with_pool(status, ks, disk_at)),
-            Raw::call(target, [disk_pos, ..other_params], [0]),
-            Raw::jump(0, back_vals),
-        )
+        entry_code(target, with_disk(back_types_with_pool(status, ks, disk_at)), total_params, disk_pos, back_others_count, back_disk_pos)
     }
 
     fn start_files_code(

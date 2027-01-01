@@ -1,0 +1,25 @@
+// Planning queries for heather build. The caller propagates direct uses
+// through its call graph. The kernel checks every part again in OnFiles.
+import native::object::outcome;
+import self::program_with_files;
+
+namespace Native::Owning::InFiles {
+    fn direct_uses(olds: List<Part>) → ℕ {
+        Native::answer(olds.map(λ x => as_byte(if needs_files(λ _ => false, x) { 1 } else { 0 })))
+    }
+
+    fn planned_names(ns: List<ℕ>) → FilePlans { λ n => ns.any(λ i => Nat::eq_bool(n, i)) }
+
+    // 0 stays unchanged, 1 gets the disk, 2 failed single-use or type checking.
+    fn step_state(G: FilePlans, x: Part) → ℕ {
+        if can_step_file(G, x) {
+            if G(x.f.name) { 1 } else { 0 }
+        } else {
+            2
+        }
+    }
+
+    fn steps_outcome(G: FilePlans, olds: List<Part>) → ℕ {
+        Native::answer(olds.map(λ x => as_byte(step_state(bounded(G), x))))
+    }
+}
