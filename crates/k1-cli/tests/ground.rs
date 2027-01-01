@@ -41,6 +41,15 @@ fn a_recursive_arm_uses_its_own_arguments() {
     let results = check("pick", &sources);
     assert!(results[0].0, "{}", results[0].1);
     assert!(!results[1].0 && results[1].1.contains("ground: can't prove"), "{}", results[1].1);
+
+    // The same arm is entered twice. Only the unused arguments may
+    // differ when taking the result of a previous substitution.
+    let sources = ["y, x", "x, y"].map(|args| format!(
+        "{HEAD}{prefix}\ntheorem t(x, y: ℕ, R: ℕ → ℕ → Type, h: R(x, y)): R(pick(2, x, y), pick(2, {args})) {{ by ground(pick) }}\n"
+    ));
+    let results = check("repeat", &sources);
+    assert!(results[0].0, "{}", results[0].1);
+    assert!(!results[1].0 && results[1].1.contains("ground: can't prove `R(x, x)`"), "{}", results[1].1);
 }
 
 #[test]

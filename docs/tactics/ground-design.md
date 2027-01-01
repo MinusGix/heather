@@ -45,8 +45,13 @@ the value of usually means that its name isn't listed.
    its siblings. For a match on a parameter, try that parameter first. Put the
    parameters and fields into the selected arm together. If the arm returns a
    function, apply the arguments after the match in order, leaving them unevaluated
-   until needed. If the call stays, evaluate the other arguments too, so the
-   whole call can match a rule.
+   until needed. For recursive matches, do this when the caller supplied
+   arguments after the parameters. Otherwise use the ordinary recursive
+   evaluator. If the call stays, evaluate the other arguments too, so the
+   whole call can match a rule. Repeated substitutions into the same body
+   can share their result. The key counts how many variables move down and
+   includes the arguments that occur in the body. No branch-specific facts
+   are used in this substitution.
 3. **Learn** (`learn.rs`). Each fact is evaluated, rewritten and taken apart. An
    equation between constructors gives one for each field, or a contradiction. `(a && b)
    == true` gives both halves. A test `beq(a, b) == true` gives `a == b` if its type

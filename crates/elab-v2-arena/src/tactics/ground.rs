@@ -164,6 +164,9 @@ struct Ground<'e, 'a, 'b> {
     known_lists: HashMap<u32, u32>,
     bodies: HashMap<(u32, u32), Local>,
     starts: HashMap<(u32, u32), evaluate::Start>,
+    /// A substitution into a body is independent of what is true in a
+    /// branch. Its result may still evaluate differently in each branch.
+    expanded: HashMap<(Local, u8, [Local; 6]), Local>,
     /// See [Ground::mask], and whether an argument is a variable or a field of one.
     masks: Table<u128>,
     mask_generation: usize,
@@ -531,6 +534,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let boolean = el.a.put(N::Global(boolean, 0))?;
         Ok(Self {
             by_head: rules::ByHead::default(),
+            expanded: HashMap::default(),
             el, d, inside: 0, context: vec![], variables: vec![], holes: vec![], places: Table::default(), fixed: HashMap::default(), typed: HashMap::default(), occurring: (Local::NAT, HashMap::default()), guarded: HashMap::default(), typed_by: HashMap::default(), in_result: HashMap::default(), atoms: Table::default(), focus: vec![], listed, names: known.iter().map(|(id, k)| (*k, *id)).collect(), known, theorems: Default::default(), walks: Walks::default(), rules: vec![], offers: vec![], sides: vec![], loose: false, loose_levels: vec![], unequal: vec![], kept: HashSet::default(), trying: vec![], unused: vec![], whole: false, shallow: false, copies: Table::default(),
             universes: HashMap::default(), lists: HashMap::default(), known_lists: HashMap::default(), bodies: HashMap::default(), starts: HashMap::default(), masks: Table::default(), mask_generation: 0, rooted: Table::default(), became: HashMap::default(), became_log: vec![],
             values: Table::default(), first: HashMap::default(), passing: vec![], carrying: Table::default(), left: false, inner_places: Table::default(), small: HashMap::default(), folds: HashMap::default(), sizes: Table::default(),
@@ -1059,6 +1063,9 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     /// Whether `x` itself may have `part` in it.
     fn may_have(&mut self, x: Local, part: Local) -> Result<bool> {
+        // A node comes after its children. This does not hold for
+        // what a call waits for, which is why may_wait_for uses mask.
+        if x.index() < part.index() { return Ok(false) }
         let bit = self.variable_bit(part);
         Ok(if bit != 0 { self.open(x)? & bit != 0 } else { self.mask(x)? & own_bit(part) != 0 })
     }

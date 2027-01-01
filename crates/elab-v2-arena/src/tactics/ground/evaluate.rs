@@ -155,12 +155,35 @@ impl Ground<'_, '_, '_> {
         Ok(Some(body))
     }
 
+    /// Repeated calls often use the same body with the same few
+    /// arguments. Only the suffix up to its last free variable matters.
+    /// The length still matters when some outer variables move down.
+    fn expanded(&mut self, body: Local, args: &[Local]) -> Result<Local> {
+        let about = self.el.a.about[body.index()];
+        let n = (about.loose as usize).min(args.len());
+        if n == 0 { return Ok(body) }
+        let args = &args[args.len() - n..];
+        if let N::Var(i) = self.el.a.get(body) && (i as usize) < n {
+            return Ok(args[n - 1 - i as usize])
+        }
+        let mut used = [Local::NAT; 6];
+        if n > used.len() { return self.el.a.instantiate(body, args) }
+        for (i, &x) in args.iter().rev().enumerate() {
+            if !about.lacks(i as u32, 1) { used[i] = x }
+        }
+        let key = (body, n as u8, used);
+        if let Some(&x) = self.expanded.get(&key) { return Ok(x) }
+        let x = self.el.a.instantiate(body, args)?;
+        self.expanded.insert(key, x);
+        Ok(x)
+    }
+
     fn applied(&mut self, mut f: Local, mut args: &[Local]) -> Result<Local> {
         while !args.is_empty() {
             let mut n = 0;
             while n < args.len() && let N::Lam(_, body) = self.el.a.get(f) { (f, n) = (body, n + 1) }
             if n == 0 { return self.el.a.apply(f, args) }
-            f = self.el.a.instantiate(f, &args[..n])?;
+            f = self.expanded(f, &args[..n])?;
             args = &args[n..];
         }
         Ok(f)
@@ -196,10 +219,7 @@ impl Ground<'_, '_, '_> {
 
     /// A part of a body, for a call with these arguments.
     fn part(&mut self, frame: &Frame, part: Local, args: &[Local]) -> Result<Local> {
-        if let N::Var(i) = self.el.a.get(part) && (i as usize) < frame.params {
-            return Ok(args[frame.params - 1 - i as usize])
-        }
-        self.el.a.instantiate(part, &args[..frame.params])
+        self.expanded(part, &args[..frame.params])
     }
 
     /// Put the call's arguments and the constructor fields into the chosen
@@ -214,7 +234,7 @@ impl Ground<'_, '_, '_> {
             let mut actual = Vec::with_capacity(frame.params + n);
             actual.extend_from_slice(&args[..frame.params]);
             actual.extend_from_slice(&fields[..n]);
-            self.el.a.instantiate(body, &actual)?
+            self.expanded(body, &actual)?
         };
         x = self.el.a.apply(x, &fields[n..])?;
         for &a in &frame.parts[frame.at + 1..] {
@@ -234,7 +254,11 @@ impl Ground<'_, '_, '_> {
         };
         let on = self.part(&frame, frame.parts[frame.at], args)?;
         let on = self.value(on)?;
+        // A match returning a function may discard some arguments to
+        // that function. Otherwise let the usual recursive evaluator
+        // use what is already known about the arguments of the call.
         if let N::ElimNat(_, base, step, _) = frame.head {
+            if args.len() == frame.params { return Ok(Entered::Unknown) }
             let less = match self.el.a.get(on) {
                 N::Zero | N::Lit(0) => return self.arm_value(&frame, args, base, &[]),
                 N::Succ(p) => p,
@@ -260,7 +284,7 @@ impl Ground<'_, '_, '_> {
         if !children.is_empty() {
             // A plain recursor takes one induction hypothesis per recursive
             // field, after all the fields and in constructor order.
-            if !f.is_plain() { return Ok(Entered::Unknown) }
+            if !f.is_plain() || args.len() == frame.params { return Ok(Entered::Unknown) }
             let Some(fold) = self.fold(id, levels, args.len())? else { return Ok(Entered::Unknown) };
             for i in children {
                 let Some(ih) = self.recalled(id, levels, &fold, args, fields[params + i])? else { return Ok(Entered::Unknown) };
