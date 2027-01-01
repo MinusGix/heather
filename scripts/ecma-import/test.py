@@ -213,6 +213,8 @@ import private_probes
 import probe_results
 import round_probes
 import local_probes
+import block_cases
+import block_probes
 import scope_probes
 import source_map
 import stage_probes
@@ -10357,6 +10359,113 @@ class ProposalTests(unittest.TestCase):
         lookup = "      1. Let _entry_ be PrivateElementFind(_O_, _P_)."
         with self.assertRaises(ValueError):
             nonextensible.generate(text.replace(query + "\n" + lookup, lookup + "\n" + query))
+
+
+class BlockEntryTests(unittest.TestCase):
+    def test_grammar_inputs_and_web_conflicts(self):
+        programs = list(block_cases.cases())
+        self.assertEqual(len(programs), 192)
+        self.assertEqual(len({c.input() for c in programs}), len(programs))
+        self.assertEqual(len({c.term() for c in programs}), len(programs))
+        self.assertEqual(sum(c.invalid() for c in programs), 62)
+        self.assertEqual(sum(c.legacy() and not c.invalid() for c in programs), 18)
+        for case in programs:
+            self.assertEqual(case.input().startswith('"use strict" ;'), case.strict)
+            self.assertEqual(case.input().count("case 1 :"), int(case.switch))
+            self.assertTrue(case.input().index("return [ f , g ]") < case.input().index("function"))
+            self.assertEqual(case.invalid(), str(block_probes.prediction(case)) == "SyntaxError")
+            for first in ("name", "length", "keys"):
+                self.assertEqual(block_probes.Trial(first, case).input(), [first, case.input()])
+        c = programs[0]
+        self.assertEqual(list(block_cases.prelude([c, c])), list(block_cases.prelude([c])))
+        with self.assertRaisesRegex(ValueError, "conflicting"):
+            list(block_cases.prelude([c, replace(c, strict=True)]))
+
+    def test_legacy_keys_do_not_hide_order_or_descriptor_differences(self):
+        p = block_probes
+        simple = [False, False, True]
+        link = [[True, False, True], True, False]
+        proto = [[True, False, False], ["constructor"], link]
+        order = ["length", "name", "arguments", "caller", "prototype"]
+        raw = ["f", 0, simple, simple, order, True, False, proto]
+        c = next(block_cases.cases())
+        expected = p.prediction(c)
+        self.assertNotEqual(p.observation(raw), expected)
+        self.assertEqual(p.observation(raw, legacy=True), expected)
+        for index, changed in ((2, [True, False, True]), (4, order[::-1]), (5, False), (6, True),
+                               (7, None), (7, [proto[0], proto[1], [link[0], False, True]])):
+            with self.subTest(index=index):
+                row = raw.copy()
+                row[index] = changed
+                self.assertNotEqual(p.observation(row, legacy=True), expected)
+        for index, bad in ((0, 'f")'), (1, True), (1, -1), (1, 2 ** 53), (2, [1, 0, 1]),
+                           (4, order + ["caller"]), (4, [None]), (4, ["length", "other"]),
+                           (5, 1), (6, "false"), (7, []), (7, [proto[0], [], [link[0], 1, 0]])):
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                row = raw.copy()
+                row[index] = bad
+                p.observation(row, legacy=True)
+
+    def test_summary_keeps_other_differences_visible(self):
+        p = block_probes
+        a, b = list(block_cases.cases())[:2]
+        exact = p.prediction(a)
+        order = replace(exact, order=tuple(reversed(exact.order)))
+        length = replace(exact, length=1)
+        mixed = replace(order, constructible=False)
+        lines = list(p.summarize([(a, order), (b, order), (a, length), (b, mixed)]))
+        self.assertEqual(len(lines), 3)
+        self.assertIn("2 × own keys", lines[0])
+        self.assertIn("length 1, expected 0", lines[1])
+        self.assertIn(str(mixed), lines[2])
+        self.assertEqual(list(p.summarize([])), [])
+        group = shell_tests.GROUPS["block"]
+        self.assertEqual(len(group), 7)
+        self.assertTrue(set(group) <= shell_tests.PINS.keys() & shell_tests.LABELS.keys())
+
+    def test_script_mode_uses_only_the_reviewed_switch_exceptions(self):
+        header = "/*---\nnegative:\n  phase: runtime\n  type: ReferenceError\n---*/\n"
+        valid = "switch (0) { default: async function * x() {} }\nx;"
+        self.assertEqual(shell_tests.global_exception(header + valid), "ReferenceError")
+        for bad in (valid.replace("x;", "y;"), valid.replace("async function *", "function"),
+                    "switch (0) { default: /*{ body }*/ }\nf;"):
+            with self.assertRaisesRegex(ValueError, "unreviewed"):
+                shell_tests.global_exception(header + bad)
+
+    def test_sources_results_and_projection_proofs(self):
+        p = block_probes
+        f = block_cases.Case(1, "function", r"\u{066}", "rest", False, True, "function")
+        g = replace(f, number=2, kind="generator", previous=None, switch=False)
+        a = replace(g, number=3, kind="async", shape="empty", strict=True)
+        b = replace(a, number=4, kind="async_generator")
+        conflict = replace(f, number=5, strict=True)
+        samples = [f, g, a, b, conflict]
+        correct = [(x, p.prediction(x)) for x in samples]
+        wrong = p.prediction(replace(f, shape="two"))
+        order = p.observation(["f", 0, [False, False, True], [False, False, True], ["name", "length"],
+                               False, False, None])
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "entry.hthr"
+            probe_results.equations(p.BLOCK, path, correct, [(f, wrong), (a, order)])
+            source = path.read_text()
+            self.assertIn("by_count(1, 2,", source)
+            self.assertIn("by_order(", source)
+            checked = probe_results.check(path)
+            self.assertEqual(checked.returncode, 0, checked.stdout)
+
+            def reject():
+                result = probe_results.check(path)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("entry.hthr:", result.stdout)
+
+            for old, new in (("case 1 :", "case 2 :"), ("sample_1.legacy() = true", "sample_1.legacy() = false"),
+                             ("by_count(1, 2,", "by_count(1, 3,")):
+                self.assertIn(old, source)
+                path.write_text(source.replace(old, new, 1))
+                reject()
+            for proposals, differences in (([(f, wrong)], []), ([(a, order)], []), (correct, [correct[0]])):
+                probe_results.equations(p.BLOCK, path, proposals, differences)
+                reject()
 
 
 class LocalBindingTests(unittest.TestCase):

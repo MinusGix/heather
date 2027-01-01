@@ -1,0 +1,113 @@
+// Identify the values for arbitrary hooks and an arbitrary realm.
+// The receiver is selected from the block state on every read.
+import self::block_observations;
+import self::block_reflection;
+import self::block_commute;
+
+namespace BlockInit::Functions::Probe {
+    fn link(construct: Bool) → Link {
+        if construct { OwnLink(Data(true, false, true), Ok(Boolean(true)), Ok(Boolean(false))) } else { NoOwnLink }
+    }
+
+    fn shape(k: Early::Flavor) → Prototype {
+        let c := Instantiate::constructor(k);
+        if Instantiate::has_prototype(k) {
+            Present(Data(true, false, false), Ok(prototype_keys(c)), link(c))
+        } else {
+            Absent
+        }
+    }
+
+    theorem different(
+        hooks: Hooks<Unit>, t: State<Store<Unit>>, q: Instantiate::Inputs, f: Names::HoistableDeclaration, b: JSString,
+        code: Strict::Code, j: ℕ,
+        selected: Winner(t, q, f),
+        hit: t.env.entries(b) = ready(j),
+        apart: j ≠ q.id,
+        has: Instantiate::has_prototype(Instantiate::view(f).kind),
+    ):
+        back(hooks, t, Names::function_name(f), b, code, q.id + 1) = link(Instantiate::constructor(Instantiate::view(f).kind))
+    {
+        have cell := own_constructor(t, q, f, selected, has);
+        rw(back, cell);
+        match yes: Instantiate::constructor(Instantiate::view(f).kind) {
+            false => Refl(),
+            true => {
+                have self := identity(hooks, t, code, q, f, selected, yes);
+                have other := compare_with(hooks, t, code, q, f, b, j, selected, yes, hit);
+                have no := Reflects::eq_false(_, same_reflects(j, q.id), apart);
+                rw(no) in other;
+                rw(self, other);
+                Refl()
+            },
+        }
+    }
+
+    theorem companion(
+        hooks: Hooks<Unit>, t: State<Store<Unit>>, q: Instantiate::Inputs, f: Names::HoistableDeclaration, b: JSString,
+        code: Strict::Code, j: ℕ,
+        selected: Winner(t, q, f),
+        hit: t.env.entries(b) = ready(j),
+        apart: j ≠ q.id,
+    ): extra(hooks, t, Names::function_name(f), b, code, q.id) = shape(Instantiate::view(f).kind) {
+        let ⟨_, _, visible, _, _⟩ := selected;
+        have proto: scope(t).heap.own(q.id, Promotion::prototype) =
+            if Instantiate::has_prototype(Instantiate::view(f).kind) { Some(DataProperty(Object(q.id + 1), true, false, false)) } else { None } := visible.right;
+        rw(extra, proto, shape);
+        match yes: Instantiate::has_prototype(Instantiate::view(f).kind) {
+            false => Refl(),
+            true => {
+                have order := prototype_own_keys(t, q, f, selected, yes);
+                have next := different(hooks, t, q, f, b, code, j, selected, hit, apart, yes);
+                rw(order, next);
+                Refl()
+            },
+        }
+    }
+
+    fn report(s: Instantiate::Shape) → Observation {
+        let key := Attributes::Data(false, false, true);
+        Seen(Ok(Str(Instantiate::label(s))), Ok(Number(Parameters::number(Instantiate::arity(s.params)))),
+            key, key, Ok(order(s.kind)), Instantiate::constructor(s.kind), Ok(Boolean(false)), shape(s.kind))
+    }
+
+    theorem resolves(
+        hooks: Hooks<Unit>, t: State<Store<Unit>>, a: JSString, code: Strict::Code, id: ℕ,
+        local_hit: t.env.entries(a) = ready(id),
+    ): identifier(hooks, a, code).run(scope(t)) = (Ok(Object(id)), scope(t)) {
+        let ops := KeyLog::properties(hooks.call, hooks.allocate);
+        LocalRecord::local_value(local, ops, hooks.outside, hooks.outer, a, Strict::is_strict(code),
+            hooks.global, scope(t), Mutable(false), Object(id), local_hit)
+    }
+
+    theorem observations(
+        mode: First, hooks: Hooks<Unit>, t: State<Store<Unit>>, q: Instantiate::Inputs, f: Names::HoistableDeclaration,
+        b: JSString, code: Strict::Code, j: ℕ,
+        selected: Winner(t, q, f),
+        hit: t.env.entries(b) = ready(j),
+        apart: j ≠ q.id,
+    ): read(mode, hooks, t, Names::function_name(f), b, code) = report(Instantiate::view(f)) {
+        let a := Names::function_name(f);
+        let s := Instantiate::view(f);
+        let ⟨left, _, visible, _, _⟩ := selected;
+        have first := resolves(hooks, t, a, code, q.id, left);
+        have second := resolves(hooks, t, b, code, j, hit);
+        have pairing :=
+            objects(identifier(hooks, a, code), identifier(hooks, b, code), scope(t), q.id, j, first, second);
+        have no := Reflects::eq_false(_, same_reflects(j, q.id), apart);
+        rw(no) in pairing;
+        have header := invariant(mode, hooks, t, code, q, f, selected);
+        have len: scope(t).heap.own(q.id, FunctionInfo::length_key) =
+            Some(DataProperty(Number(Parameters::number(Instantiate::arity(s.params))), false, false, true)) := visible.left.left;
+        have text: scope(t).heap.own(q.id, FunctionInfo::name_key) =
+            Some(DataProperty(Str(Instantiate::label(s)), false, false, true)) := visible.left.right;
+        have ctor := constructible(t, q, f, selected);
+        have proto := companion(hooks, t, q, f, b, code, j, selected, hit, apart);
+        have result: inspect(mode, hooks, t, a, b, code, q.id) = report(s) := {
+            rw(inspect, header, len, text, ctor, pairing, proto);
+            Refl()
+        };
+        rw(read, first);
+        result
+    }
+}

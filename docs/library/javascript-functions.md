@@ -1040,6 +1040,91 @@ and configurable. The generator rows say nothing about the value of an
 parent. These proofs only run property reads that hit own data. Linking
 the intrinsic prototype chains for inherited reads is still open.
 
+### Does reading a function change its key order?
+
+```js
+const pair = Function('"use strict" ; switch ( 0 ) { case 0 : return [ f , g ] ; default : case 1 : function f ( a , b ) { } function g ( ) { } }')
+const [f] = pair()
+void f.name
+void f.length
+Reflect.ownKeys(f)  // model predicts ["length", "name", "prototype"]
+```
+
+Try again with a **fresh** pair. Read `length` first, or collect the keys
+before reading either property. [`invariant`](../../examples/javascript/block_commute.hthr)
+proves that the three orders return the same triple and preserve the
+entire state. [`collect`](../../examples/javascript/block_read_order.hthr)
+threads each operation's state into the next. This result depends on
+hitting own data properties.
+
+```sh
+scripts/ecma-import/compare-blocks.py --engine node --replay
+scripts/ecma-import/compare-blocks.py --engine js128 --details
+scripts/ecma-import/shell_tests.py target/ecma/test262 --engine node --group block
+```
+
+The [programs](../../scripts/ecma-import/block_cases.py) vary the four
+declaration kinds, parameter lists, identifier escapes, strictness,
+blocks and switches. In 64 of 192 programs two declarations have the
+same decoded name. Only the two sloppy ordinary pairs pass the web
+compatibility check. In each accepted program the return precedes the
+declarations. The [fixture](../../scripts/ecma-import/block-cases.js)
+uses `Reflect.construct(Object, [], f)` to test constructibility without
+calling `f`. It also reads descriptor flags, compares `f` and `g`, and
+checks both constructor identities when the prototype has an own link.
+
+The [printer](../../examples/javascript/block_program.hthr) builds the
+syntax projection and source from the same grammar witnesses. For each
+case the comparison proves an equation for the exact text given to
+`Function`. The [entry theorem](../../examples/javascript/block_reports.hthr)
+covers the declaration check and the observations in its entry state.
+The fixed return fragment, evaluation of the switch and array literal,
+and the engine harness remain outside that theorem. A static rejection
+and a failed instantiation are distinct outcomes.
+
+The [Forbidden Extensions clause](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L29685-L29696)
+permits optional own `arguments` and `caller` keys on sloppy ordinary
+functions. The fixture collects all keys. The comparison reports those
+extensions separately **only** for eligible declarations. `permission`
+proves that eligibility agrees with the strict bit and construct method
+on the created function for these empty bodies. Node 24 exposed both
+keys on all 18 eligible successful inputs in each order.
+
+Here are the agreement counts out of 192 programs per column in a
+single run, including the 62 syntax errors.
+
+| Engine | Read name first | Read length first | Enumerate first |
+| --- | ---: | ---: | ---: |
+| Node 24.22.3 and 26.15.1 | 192 | 192 | 192 |
+| Chromium 156.0.8078.79 | 192 | 192 | 192 |
+| QuickJS 2026-06-04 | 192 | 192 | 192 |
+| QuickJS 2025-04-26 | 160 | 160 | 160 |
+| SpiderMonkey 128.14.0 | 94 | 105 | 94 |
+| Firefox 153.5.1 | 62 | 192 | 94 |
+
+The older QuickJS counts the rest pattern in `(...[b])` and
+`(a, ...[b])`. Firefox returned `name` first when read first. Both
+Mozilla builds put `prototype` first in all 98 cases with that key
+when enumerating first. In the shell, warm-up can affect these
+counts. Browsers use a fresh frame per case. The proof compares the returned
+data to the model. It makes no claim about the engine's internals.
+
+The command checks one prediction for every program, universally in
+the read order, host hooks and realm. It proves each distinct unequal
+observation as well. [`by_count` and `by_order`](../../examples/javascript/block_difference.hthr)
+can distinguish two results through one projection. The two runs
+produced the same 347 unequal pairs, 32 by arity and 315 by key order.
+`--details` lists each case. The default groups like differences. The
+comparison exits nonzero on disagreement and writes
+`target/ecma/block_entries.hthr`. With `--replay` both Rust kernels
+check its wire file.
+
+The separate Test262 group gave 72 successful runs over 37 files in
+each of the five script shells. Its `Function/property-order.js` checks
+the built-in constructor. The order experiment above uses declarations.
+The pinned `scope-lex-let.js` has an unfilled template comment where a
+declaration should be, so it is excluded.
+
 ## Where does the write go if the variable disappears?
 
 The [example in SetMutableBinding](https://github.com/tc39/ecma262/blob/0248456c758431e4bb8e5d26333ff1865123c9cd/spec.html#L10423-L10442)

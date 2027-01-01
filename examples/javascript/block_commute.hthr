@@ -1,0 +1,37 @@
+// The observations commute for every selected declaration in the
+// model. Accessing "name" cannot change its position in OwnPropertyKeys.
+import self::block_read_order;
+import self::block_access;
+
+namespace BlockInit::Functions::Probe {
+    theorem three<S>(
+        first: First, a, b: Eval<S, Value>, c: Eval<S, List<PropertyKey>>, x: S, n, l: Value, ks: List<PropertyKey>,
+        name: a.run(x) = (Ok(n), x),
+        length: b.run(x) = (Ok(l), x),
+        keys: c.run(x) = (Ok(ks), x),
+    ): collect(first, a, b, c).run(x) = (Ok(Header::mk(n, l, ks)), x) {
+        match first {
+            _ => by ground(collect, Eval::bind, Eval::pure),
+        }
+    }
+
+    theorem invariant<X>(
+        first: First, hooks: Hooks<X>, t: State<Store<X>>, code: Strict::Code, q: Instantiate::Inputs,
+        f: Names::HoistableDeclaration,
+        selected: Winner(t, q, f),
+    ): header(first, hooks, Names::function_name(f), code, q.id).run(scope(t)) =
+        (Ok(Header::mk(Str(Instantiate::label(Instantiate::view(f))),
+            Number(Parameters::number(Instantiate::arity(Instantiate::view(f).params))),
+            order(Instantiate::view(f).kind))), scope(t))
+    {
+        let a := Names::function_name(f);
+        let s := Instantiate::view(f);
+        have text := name(hooks, t, code, q, f, selected);
+        have count := length(hooks, t, code, q, f, selected);
+        rw(Instantiate::arity_before_defaults(s.params).symm) in count;
+        have keys := own_keys(t, q, f, selected);
+        three(first, access(hooks, a, JSString::ascii("name"), code), access(hooks, a, JSString::ascii("length"), code),
+            KeyLog::history.own_keys(q.id), scope(t), Str(Instantiate::label(s)),
+            Number(Parameters::number(Instantiate::arity(s.params))), order(s.kind), text, count, keys)
+    }
+}

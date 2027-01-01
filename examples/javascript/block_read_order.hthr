@@ -1,0 +1,51 @@
+// Evaluate the three operations in different orders, with the state
+// produced by each one passed to the next.
+import self::block_lookup;
+
+namespace BlockInit::Functions::Probe {
+    inductive First {
+        NameFirst,
+        LengthFirst,
+        KeysFirst,
+    }
+
+    struct Header {
+        name: Value,
+        length: Value,
+        keys: List<PropertyKey>,
+    }
+
+    fn collect<S>(first: First, name, length: Eval<S, Value>, keys: Eval<S, List<PropertyKey>>) → Eval<S, Header> {
+        match first {
+            NameFirst => {
+                let n <- name;
+                let l <- length;
+                let ks <- keys;
+                Eval::pure(Header::mk(n, l, ks))
+            },
+            LengthFirst => {
+                let l <- length;
+                let n <- name;
+                let ks <- keys;
+                Eval::pure(Header::mk(n, l, ks))
+            },
+            KeysFirst => {
+                let ks <- keys;
+                let n <- name;
+                let l <- length;
+                Eval::pure(Header::mk(n, l, ks))
+            },
+        }
+    }
+
+    fn header<X>(
+        first: First,
+        hooks: Hooks<X>,
+        a: JSString,
+        code: Strict::Code,
+        i: ℕ,
+    ) → Eval<KeyLog<Active<X>>, Header> {
+        collect(first, access(hooks, a, JSString::ascii("name"), code),
+            access(hooks, a, JSString::ascii("length"), code), KeyLog::history.own_keys(i))
+    }
+}

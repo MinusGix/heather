@@ -1,0 +1,74 @@
+// Bodies passed to Function. Both witnesses use the grammar printer.
+// The return is the first statement, before any Annex B copy can run.
+// Reading the two functions in case zero also tests hoisting from a
+// later clause across default.
+import self::block_functions;
+import self::scope_probe;
+
+namespace BlockInit::Functions::Probe {
+    fn Declaration → Sort { Syntax::Phrase<Names::HoistableDeclaration> }
+
+    fn Lines → Sort { Syntax::Phrase<Scope::Tree(Scope::Kind::StatementList)> }
+
+    struct Program {
+        strict: Bool,
+        cases: Bool,
+        earlier: Option<Declaration>,
+        target: Declaration,
+        other: Declaration,
+    }
+
+    fn item(d: Declaration) → Syntax::Phrase<Scope::Tree(Scope::Kind::StatementListItem)> {
+        Syntax::make_decl(Syntax::make_declare_hoistable(d))
+    }
+
+    fn opening(earlier: Option<Declaration>) → Lines {
+        let initial :=
+            Syntax::make_one(Syntax::make_stmt(Syntax::make_return(⟨["return", "[", "f", ",", "g", "]", ";"]⟩)));
+        match earlier {
+            None => initial,
+            Some(d) => Syntax::make_add(initial, item(d)),
+        }
+    }
+
+    fn Program::body(p: Program) → Syntax::Phrase<BlockInit::Code> {
+        let start := opening(p.earlier);
+        let f := item(p.target);
+        let g := item(p.other);
+        if p.cases {
+            let finish := Syntax::make_add(Syntax::make_one(f), g);
+            let a := Syntax::make_one_case(Syntax::make_case(⟨["0"]⟩, start));
+            let b := Syntax::make_one_case(Syntax::make_case(⟨["1"]⟩, finish));
+            let cs := Syntax::make_default_between(a, Syntax::make_empty_default, b);
+            ⟨Clauses(cs.tree), Syntax::make_on(⟨["0"]⟩, cs).tokens⟩
+        } else {
+            let xs := Syntax::make_add(Syntax::make_add(start, f), g);
+            ⟨Statements(xs.tree), Syntax::make_nonempty_block(xs).tokens⟩
+        }
+    }
+
+    fn Program::input(p: Program) → String { Syntax::text(ScopeProbe::wrap(p.strict, p.body().tokens)) }
+
+    fn Program::code(p: Program) → Strict::Code { ScopeProbe::code(p.strict) }
+
+    // All declaration bodies in these probes are empty. The source is
+    // that of the declaration, with its original identifier escapes.
+    fn Program::occurrence(p: Program, index: ℕ) → BlockInit::Functions::Occurrence {
+        let current := match p.earlier {
+            None => if index == 0 { p.target } else { p.other },
+            Some(d) => if index == 0 { d } else { if index == 1 { p.target } else { p.other } },
+        };
+        ⟨IdentifierText::input(current.source()), 2 * index, 2 * index + 1, []⟩
+    }
+
+    fn Program::source(p: Program, realm: Instantiate::Realm) → BlockInit::Functions::Source {
+        ⟨realm, p.code(), p.occurrence⟩
+    }
+
+    fn Program::prefix(p: Program) → List<Scope::Item> {
+        match p.earlier {
+            None => [],
+            Some(d) => [Inner(Part::hoistable(d.tree))],
+        }
+    }
+}

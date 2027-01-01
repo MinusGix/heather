@@ -135,12 +135,12 @@ def array(*words):
     return make("ArrayPattern", make("Elements", seq))
 
 
-def hoist(kind, word):
+def hoist(kind, word, formals=None):
     flavor, tag, body = KINDS[kind]
     b = make("Function", make("EmptyBody"))
     if body != "Function":
         b = make(body, b)
-    return make(flavor, make(tag, name(word), make("NoFormals"), b))
+    return make(flavor, make(tag, name(word), make("NoFormals") if formals is None else formals, b))
 
 
 def lexical(kind, word):

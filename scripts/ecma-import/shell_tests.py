@@ -215,6 +215,14 @@ BIGINT_OPERATORS = {
         ("unary-minus", "966395b4b4a02425910736c8aa2f1d5285601d2d481408cca3c905c68b711dcc"),
     )
 }
+BLOCK = {
+    "test/language/statements/switch": "d4eb9db7233c88a418133c24ccf304484b214ed26c7941ae3cd1daa5c5555354",
+    "test/language/statements": "57e140cfd7dd5561cc435b0590b9287a2b6ef7c3cc5fb21c4091f82287f63f5a",
+    "test/built-ins/Function": "d0d9afbd851350f37097998e55e17bd3784502152c1ce22d09c46331e06f0a4e",
+    "test/built-ins/GeneratorFunction": "75450114b6ea39ae9ca9bfbd6dc69d7d9c3ebd135f5d7bb8c8add36ff18e85cb",
+    "test/built-ins/AsyncFunction": "906ec28c253bee31e44687385078f4817e0c92e7257a007ebb5a5227f8e7883b",
+    "test/built-ins/AsyncGeneratorFunction": "4b31769422733d0d26724797abf4d1a3db4c17bdbd8a0c5586969d405c21b8a5",
+}
 LOCALS = {
     "test/language/eval-code/direct": "dce44c1e68e99122289761d6036eea4ec7d11a65c4445c4950324840375138c4",
     "test/language/expressions": "8ca2132e70c8f77e5f2a4bc2c99d13dc339e367c8f49654e5ea62291470d5279",
@@ -279,7 +287,23 @@ PARAMETER_CASES = (
 # SuperCall and most of the class grammar are outside this comparison.
 # Keep related initializers, private operations, proxy and ordering tests.
 LOOP_BINDINGS = ("head-const-bound-names-*.js", "head-let-bound-names-*.js", "head-var-bound-names-*.js")
+GENERATOR_PROPERTIES = (
+    "instance-length.js", "instance-name.js", "instance-prototype.js", "instance-construct-throws.js",
+)
 SELECT = {
+    # The pinned scope-lex-let.js still has /*{ body }*/ in place of its declaration.
+    "test/language/statements/switch": (
+        "scope-lex-async-*.js", "scope-lex-class.js", "scope-lex-const.js", "scope-lex-generator.js",
+        "scope-lex-open-*.js", "scope-lex-close-*.js", "scope-var-*.js",
+    ),
+    "test/language/statements": (
+        "generators/prototype-*.js", "generators/invoke-as-constructor.js", "generators/name.js",
+        "function/name-unicode.js",
+    ),
+    "test/built-ins/Function": ("property-order.js", "instance-name.js"),
+    "test/built-ins/GeneratorFunction": GENERATOR_PROPERTIES,
+    "test/built-ins/AsyncFunction": ("instance-*.js",),
+    "test/built-ins/AsyncGeneratorFunction": GENERATOR_PROPERTIES,
     "test/language/eval-code/direct": (
         "lex-env-*.js", "var-env-*-init-local-*.js", "var-env-lower-lex-*.js",
         "var-env-*-non-strict.js", "var-env-*-strict-*.js", "block-decl-*.js",
@@ -309,6 +333,7 @@ SELECT = {
 DONE = "doneprintHandle.js"
 TYPED_HELPERS = ("detachArrayBuffer.js", "propertyHelper.js", "testTypedArray.js")
 HELPERS = {
+    **dict.fromkeys(BLOCK.keys() - {"test/language/statements/switch"}, ("propertyHelper.js",)),
     "test/annexB/language/global-code": ("fnGlobalObject.js", "propertyHelper.js"),
     **{folder: ("propertyHelper.js", "compareArray.js") if folder.endswith("/dstr") else ("propertyHelper.js",)
        for folder in LEXICAL if not folder.endswith("/syntax")},
@@ -413,6 +438,7 @@ PINS = {
     **LEXICAL,
     **SCOPE,
     **LOCALS,
+    **BLOCK,
     **PARAMETERS,
     **SYNTAX,
     **REFLECT_METHODS,
@@ -531,7 +557,10 @@ LABELS.update({folder: folder.removeprefix("test/language/") for folder in SYNTA
 LABELS.update({p: p.removeprefix("test/").replace("language/", "") for p in SCOPE})
 LABELS["test/language/eval-code/direct"] = "direct eval bindings"
 LABELS["test/language/expressions"] = "function expression names"
-GROUPS = {"locals": tuple(LOCALS), "scope": tuple(SCOPE), "identifiers": tuple(IDENTIFIERS), "lexical": tuple(LEXICAL),
+LABELS.update({p: p.removeprefix("test/").removeprefix("language/") for p in BLOCK})
+LABELS["test/language/statements"] = "declaration properties"
+GROUPS = {"block": ("test/language/statements/block", *BLOCK),
+          "locals": tuple(LOCALS), "scope": tuple(SCOPE), "identifiers": tuple(IDENTIFIERS), "lexical": tuple(LEXICAL),
           "directives": tuple(SYNTAX), "reflect": tuple(REFLECT_METHODS), "typed-own": tuple(TYPED_OWN),
           "typed-define": tuple(TYPED_DEFINE), "public-define": tuple(PUBLIC_DEFINE),
           "enumeration": tuple(ENUMERATION), "parameters": tuple(PARAMETERS),
@@ -679,6 +708,10 @@ def global_exception(source):
     # record. Require each of these tests to remain an actual Script.
     statement = source.partition("---*/")[2].strip()
     if "negative:\n  phase: runtime\n  type: ReferenceError" in source:
+        switch_declarations = ("class x {}", "const x = 1;", "function * x() {}",
+                               "async function x() {}", "async function * x() {}")
+        if statement in (f"switch (0) {{ default: {decl} }}\nx;" for decl in switch_declarations):
+            return "ReferenceError"
         if statement not in ("x; let x;", "x; const x = 1;", "let x = x + 1;", "const x = x + 1;"):
             raise ValueError("unreviewed global ReferenceError test")
         return "ReferenceError"

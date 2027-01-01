@@ -1,0 +1,18 @@
+// Although the two programs have different statements and tokens,
+// their block-entry declarations are in exactly the same order.
+import self::block_program;
+import self::block_distinct;
+
+namespace BlockInit::Functions::Probe {
+    theorem declarations(p: Program):
+        BlockInit::region(p.body().tree).lexical.declarations =
+        p.prefix() ++ [BlockInit::Functions::declaration(p.target.tree), BlockInit::Functions::declaration(p.other.tree)]
+    {
+        match p {
+            Program::mk(_, true, None, _, _) => Refl(),
+            Program::mk(_, true, Some(_), _, _) => Refl(),
+            Program::mk(_, false, None, _, _) => Refl(),
+            Program::mk(_, false, Some(_), _, _) => Refl(),
+        }
+    }
+}

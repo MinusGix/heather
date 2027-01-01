@@ -1,0 +1,42 @@
+// Certify a disagreement through a distinguishing observation. In
+// particular, checking two different arities does not require reducing
+// binary64 rounding on a pair of closed numerals.
+import self::block_reports;
+
+namespace BlockInit::Functions::Probe {
+    fn measured(o: Observation) → Option<JSNumber> {
+        match o {
+            Seen(_, Ok(Number(n)), _, _, _, _, _, _) => Some(n),
+            _ => None,
+        }
+    }
+
+    fn enumerated(o: Observation) → Option<Keys> {
+        match o {
+            Seen(_, _, _, _, keys, _, _, _) => Some(keys),
+            _ => None,
+        }
+    }
+
+    theorem by_count(
+        { a, b: Observation }, n, m: ℕ,
+        small: n < 2 ^ 53,
+        different: m ≠ n,
+        left: measured(a) = Some(Parameters::number(n)),
+        right: measured(b) = Some(Parameters::number(m)),
+    ): a ≠ b {
+        λ eq => {
+            have same := left.symm.trans(cong_fn(measured, eq)).trans(right);
+            have numbers: Parameters::number(n) = Parameters::number(m) := by ground;
+            have input: SafeInteger::NumberFor(OfNat(n), Parameters::number(n)) := FunctionInfo::conversion(n);
+            rw(numbers) in input;
+            have unique := SafeInteger::unique_bounded(OfNat(n), small);
+            have clash := unique.right(Parameters::number(m), input, OfNat(m), FunctionInfo::conversion(m));
+            different(Int::of_nat_inj(m, n, clash))
+        }
+    }
+
+    theorem by_order({ a, b: Observation }, different: enumerated(a) ≠ enumerated(b)): a ≠ b {
+        λ eq => different(cong_fn(enumerated, eq))
+    }
+}

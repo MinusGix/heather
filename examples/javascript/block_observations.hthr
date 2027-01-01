@@ -1,0 +1,128 @@
+// Observe only own keys and data reads, just as in the engine case.
+// The two functions are observed at entry. No function body is called.
+import self::block_program;
+import self::block_comparison;
+import self::block_read_order;
+
+namespace BlockInit::Functions::Probe {
+    fn Action → Sort { Result<Value, Value> }
+
+    fn Keys → Sort { Result<List<PropertyKey>, Value> }
+
+    inductive Attributes {
+        Missing,
+        Data(writable, enumerable, configurable: Bool),
+        Accessor(enumerable, configurable: Bool),
+    }
+
+    fn attrs(p: Option<OwnProperty>) → Attributes {
+        match p {
+            None => Missing,
+            Some(DataProperty(_, w, e, c)) => Data(w, e, c),
+            Some(AccessorProperty(_, _, e, c)) => Accessor(e, c),
+        }
+    }
+
+    inductive Link {
+        NoOwnLink,
+        OwnLink(flags: Attributes, self, other: Action),
+    }
+
+    inductive Prototype {
+        Absent,
+        NonObject,
+        Present(flags: Attributes, keys: Keys, link: Link),
+    }
+
+    inductive Observation {
+        SyntaxError,
+        Failed,
+        Seen(
+            name, length: Action, name_attrs, length_attrs: Attributes,
+            keys: Keys, constructor: Bool, equal: Action, prototype: Prototype,
+        ),
+    }
+
+    generate decidable_eq(Attributes);
+
+    generate decidable_eq(Link);
+
+    generate decidable_eq(Prototype);
+
+    generate decidable_eq(Observation);
+
+    // ECMA-262, Forbidden Extensions. For these declaration programs
+    // the function body is empty. Only a non-strict ordinary function
+    // may have legacy own "caller" or "arguments" extensions.
+    fn Program::legacy(p: Program) → Bool {
+        let s := Instantiate::view(p.target.tree);
+        match (s.kind, s.ident) {
+            (Ordinary, Some(_)) => ! Strict::is_strict(FunctionCode([], p.code())),
+            _ => false,
+        }
+    }
+
+    fn back(hooks: Hooks<Unit>, t: State<Store<Unit>>, a, b: JSString, code: Strict::Code, i: ℕ) → Link {
+        let p := scope(t).heap.own(i, Promotion::constructor);
+        match p {
+            None => NoOwnLink,
+            Some(_) => {
+                let same := compare(hooks, a, a, code).run(scope(t)).fst;
+                let other := compare(hooks, a, b, code).run(scope(t)).fst;
+                OwnLink(attrs(p), same, other)
+            },
+        }
+    }
+
+    fn extra(hooks: Hooks<Unit>, t: State<Store<Unit>>, a, b: JSString, code: Strict::Code, i: ℕ) → Prototype {
+        let p := scope(t).heap.own(i, Promotion::prototype);
+        match p {
+            None => Absent,
+            Some(DataProperty(Object(id), _, _, _)) =>
+                Present(attrs(p), KeyLog::history.own_keys(id).run(scope(t)).fst, back(hooks, t, a, b, code, id)),
+            _ => NonObject,
+        }
+    }
+
+    fn inspect(
+        first: First,
+        hooks: Hooks<Unit>,
+        t: State<Store<Unit>>,
+        a, b: JSString,
+        code: Strict::Code,
+        i: ℕ,
+    ) → Observation {
+        let x := scope(t);
+        let na := attrs(x.heap.own(i, FunctionInfo::name_key));
+        let la := attrs(x.heap.own(i, FunctionInfo::length_key));
+        let ctor := Value::Object(i).is_constructor(can_construct(t.objects));
+        let same :=
+            identifier(hooks, a, code).as_operand().strict_eq(identifier(hooks, b, code).as_operand()).run(x).fst;
+        match header(first, hooks, a, code, i).run(x).fst {
+            Ok(row) =>
+                Seen(Ok(row.name), Ok(row.length), na, la, Ok(row.keys), ctor, same, extra(hooks, t, a, b, code, i)),
+            Err(_) => Failed,
+        }
+    }
+
+    fn read(first: First, hooks: Hooks<Unit>, t: State<Store<Unit>>, a, b: JSString, code: Strict::Code) → Observation {
+        match identifier(hooks, a, code).run(scope(t)).fst {
+            Ok(Object(i)) => inspect(first, hooks, t, a, b, code, i),
+            _ => Failed,
+        }
+    }
+
+    fn initial → State<Store<Unit>> { State::mk(DeclarativeEnvironment::new(None), empty(0, ())) }
+
+    fn observe(first: First, hooks: Hooks<Unit>, realm: Instantiate::Realm, p: Program) → Observation {
+        let ctx := context(p.source(realm), true, 0, None);
+        if errors(true, p.code(), p.body().tree).any() {
+            SyntaxError
+        } else {
+            match instantiate(ctx, p.body().tree, initial) {
+                None => Failed,
+                Some(t) => read(first, hooks, t, JSString::ascii("f"), JSString::ascii("g"), p.code()),
+            }
+        }
+    }
+}

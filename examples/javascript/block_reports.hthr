@@ -1,0 +1,97 @@
+// An observation is certified by the static check, the two binding
+// names and the target's shape. No per-case expansion of the heap
+// operations, strict comparison or key histories is necessary.
+import self::block_program_laws;
+import self::block_observed;
+
+namespace BlockInit::Functions::Probe {
+    fn rejects(p: Program) → Bool { errors(true, p.code(), p.body().tree).any() }
+
+    theorem rejected(
+        mode: First, hooks: Hooks<Unit>, realm: Instantiate::Realm, p: Program,
+        bad: rejects(p),
+    ): observe(mode, hooks, realm, p) = SyntaxError {
+        rw(rejects) in bad;
+        rw(observe, bad);
+        Refl()
+    }
+
+    theorem last_name(
+        f, g: Names::HoistableDeclaration,
+        left: Names::function_name(f) = JSString::ascii("f"), right: Names::function_name(g) = JSString::ascii("g"),
+    ): ¬Mem(Names::function_name(f), bound([declaration(g)])) {
+        have names: bound([declaration(g)]) = [Names::function_name(g)] := {
+            have eq := hoisted(g).right.right.left;
+            have arg: Part::bindings(Part::hoistable(g)) ++ [] = [Names::function_name(g)] := by rw(eq);
+            arg
+        };
+        rw(names, left, right);
+        by decide
+    }
+
+    theorem captured(
+        mode: First, hooks: Hooks<Unit>, realm: Instantiate::Realm, p: Program, t: State<Store<Unit>>,
+        path: Trace(context(p.source(realm), true, 0, None), region(p.body().tree).lexical.declarations, initial, t),
+        left: Names::function_name(p.target.tree) = JSString::ascii("f"),
+        right: Names::function_name(p.other.tree) = JSString::ascii("g"),
+    ):
+        read(mode, hooks, t, JSString::ascii("f"), JSString::ascii("g"), p.code()) = report(Instantiate::view(p.target.tree))
+    {
+        let src := p.source(realm);
+        let ctx := context(src, true, 0, None);
+        let h := empty(0, ());
+        let pre := p.prefix();
+        let f := p.target.tree;
+        let g := p.other.tree;
+        let tail := pre ++ [declaration(f)];
+        rw(declarations) in path;
+        have before := winner(src, true, 0, None, initial, t, pre, [declaration(g)], f, path,
+            last_name(f, g, left, right), clear(0, ()));
+        have path2: Trace(ctx, tail ++ [declaration(g)], initial, t) := {
+            rw(append_assoc(pre, [declaration(f)], [declaration(g)]));
+            path
+        };
+        have after := winner(src, true, 0, None, initial, t, tail, [], g, path2, λ m => m, clear(0, ()));
+        let q := position(src, 0, None, h, pre);
+        let j := position(src, 0, None, h, tail).id;
+        have gap := disjoint(src, true, 0, None, h, pre, [], f);
+        have inc := positive(Instantiate::view(f).kind);
+        have apart: j ≠ q.id := by omega;
+        have result :=
+            observations(mode, hooks, t, q, f, Names::function_name(g), p.code(), j, before, after.left, apart);
+        rw(left, right) in result;
+        result
+    }
+
+    theorem accepted(
+        mode: First, hooks: Hooks<Unit>, realm: Instantiate::Realm, p: Program,
+        ok: rejects(p) = false, left: Names::function_name(p.target.tree) = JSString::ascii("f"),
+        right: Names::function_name(p.other.tree) = JSString::ascii("g"),
+    ): observe(mode, hooks, realm, p) = report(Instantiate::view(p.target.tree)) {
+        let ctx := context(p.source(realm), true, 0, None);
+        let ⟨t, run, path, _⟩ := opened(ctx, p.code(), p.body().tree, None, empty(0, ()), ok);
+        have actual: instantiate(ctx, p.body().tree, initial) = Some(t) := run;
+        rw(rejects) in ok;
+        rw(observe, ok, actual);
+        captured(mode, hooks, realm, p, t, path, left, right)
+    }
+
+    fn permits_legacy(f: Closure::Product) → Bool { f.construct.is_some() && ! f.slots.strict }
+
+    // The exception for optional legacy keys agrees with the actual
+    // closure's strict bit and [[Construct]] slot. This criterion is
+    // specific to the four declaration kinds with empty bodies here.
+    theorem permission(p: Program, realm: Instantiate::Realm, i, id, handle: ℕ, private_env: Option<ℕ>):
+        p.legacy() = permits_legacy(Instantiate::declare(
+            Instantiate::Inputs::mk(realm, p.source(realm).site(i), id, handle, private_env), p.target.tree,
+        ).function)
+    {
+        let q := Instantiate::Inputs::mk(realm, p.source(realm).site(i), id, handle, private_env);
+        rw(Program::legacy, Instantiate::exact(q, p.target.tree), Instantiate::result);
+        match Instantiate::view(p.target.tree) {
+            Instantiate::Shape::mk(Ordinary, None, _) => Refl(),
+            Instantiate::Shape::mk(Ordinary, Some(_), _) => Refl(),
+            _ => Refl(),
+        }
+    }
+}

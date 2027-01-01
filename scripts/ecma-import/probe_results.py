@@ -173,7 +173,7 @@ def available(inputs, samples):
     return answers
 
 
-def compare(probe, inputs, observations, replay, predict=None):
+def compare(probe, inputs, observations, replay, predict=None, *, summarize=None):
     """Match the same ordered inputs across engines.
 
     With a prediction for each input we can prove disagreements too,
@@ -218,7 +218,8 @@ def compare(probe, inputs, observations, replay, predict=None):
         count = len(inputs) - omitted[engine]
         note = f", {omitted[engine]} unsupported" if omitted[engine] else ""
         print(f"{engine}: {count - len(misses)}/{count} observations agree{note}", flush=True)
-        for case, actual in misses:
-            print(f"  FAIL {case}: {actual}")
+        lines = summarize(misses) if summarize else (f"  FAIL {case}: {actual}" for case, actual in misses)
+        for line in lines:
+            print(line)
     equations(probe, OUT / f"{probe.prefix}-disagreements.hthr", [r for r in results if r in rejected])
     return len(rejected)

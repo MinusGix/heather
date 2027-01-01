@@ -234,6 +234,9 @@ individual explanation of normal completion.
   then evaluates `f.length` using the resulting binding and property store.
   The [prototype proofs](javascript-functions.md#following-the-constructor-back-to-its-function)
   use both allocations to evaluate `f.prototype.constructor === g`.
+  The [read order experiment](javascript-functions.md#does-reading-a-function-change-its-key-order)
+  checks 192 exact source strings and the results of three operation
+  orders. It distinguishes early errors from a failed execution.
 - `DeclarativeEnvironmentRecord.SetMutableBinding` makes two calls on
   a missing name in sloppy code. The first requires a proof of absence.
   The second requires the exact uninitialized mutable binding created
