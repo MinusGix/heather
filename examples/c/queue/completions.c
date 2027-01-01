@@ -14,10 +14,12 @@ static int measuring, no_wait, wrap;
 static int order[count + 1], emitted, normal, cancelled, batches;
 
 struct job {
-    uv_work_t req;
     int id, cancel, ran;
+    uv_work_t req;
 };
+_Static_assert(offsetof(struct job, req) > 0, "request is a subobject");
 static struct job *jobs[count + 1];
+static void (*completion)(struct uv__work *, int);
 
 static void failed(const char *test, int line) {
     fprintf(stderr, "line %d failed %s\n", line, test);
@@ -34,6 +36,11 @@ static void hold(uv_work_t *r) {
 static void work(uv_work_t *r) {
     struct job *j = r->data;
     j->ran++;
+}
+
+static void forbidden(uv_work_t *r) {
+    (void) r;
+    failed("cancelled null-callback request ran", __LINE__);
 }
 
 static void submit(int id, int cancel);
@@ -65,6 +72,10 @@ static void done(uv_work_t *r, int status) {
     struct job *j = r->data;
     CHECK(r->loop == &client && r == &j->req);
     CHECK(emitted <= count && j->id == order[emitted]);
+    CHECK(r->after_work_cb == done && r->work_req.done == completion);
+    /* This job has already been unregistered. The first handler
+     * adds one new request, which the second batch must retire. */
+    CHECK(client.active_reqs.count == (unsigned)(count - emitted - !emitted));
     CHECK(j == jobs[j->id] && j->ran == !j->cancel);
     CHECK(status == (j->cancel ? UV_ECANCELED : 0));
     CHECK((r->work_req.work != NULL) == j->cancel);
@@ -75,6 +86,7 @@ static void done(uv_work_t *r, int status) {
     shared(emitted > 0 && emitted < count);
     if (emitted == 0) {
         submit(count, 1);
+        CHECK(client.active_reqs.count == count);
         CHECK(uv_cancel((uv_req_t *) &jobs[count]->req) == 0);
         shared(1);
     }
@@ -93,6 +105,9 @@ static void submit(int id, int cancel) {
     j->cancel = cancel;
     j->req.data = j;
     CHECK(uv_queue_work(&client, &j->req, work, done) == 0);
+    CHECK(j->req.type == UV_WORK && j->req.loop == &client);
+    CHECK(j->req.work_cb == work && j->req.after_work_cb == done);
+    CHECK(j->req.work_req.loop == &client && j->req.work_req.done == completion);
 }
 
 /* Invoke the installed callback directly to isolate its own adjustment
@@ -105,10 +120,12 @@ static void measure(unsigned mask) {
     set_metrics(12, 33, no_wait ? -1 : 0);
     cb(&client.wq_async);
     CHECK(emitted == count);
+    CHECK(client.active_reqs.count == 1);
     shared(1);
     CHECK(uv_metrics_info(&client, &many) == 0);
     cb(&client.wq_async);
     CHECK(emitted == count + 1);
+    CHECK(client.active_reqs.count == 0);
     shared(0);
     CHECK(uv_metrics_info(&client, &one) == 0);
     set_metrics(0, 0, 0);
@@ -122,11 +139,18 @@ static void measure(unsigned mask) {
 }
 
 static void batch(unsigned mask) {
-    uv_work_t before, after;
+    uv_work_t before, after, skipped, invalid = {0};
     int next = 0;
     emitted = 0;
     CHECK(uv_queue_work(&control, &before, hold, NULL) == 0);
     uv_sem_wait(&waiting);
+    completion = before.work_req.done;
+    CHECK(completion && before.after_work_cb == NULL);
+    CHECK(uv_queue_work(&client, &invalid, NULL, done) == UV_EINVAL);
+    CHECK(client.active_reqs.count == 0 && !invalid.loop && !invalid.after_work_cb);
+    CHECK(uv_queue_work(&control, &skipped, forbidden, NULL) == 0);
+    CHECK(uv_cancel((uv_req_t *) &skipped) == 0);
+    CHECK(skipped.work_req.done == completion && !skipped.after_work_cb);
     for (int i = 0; i < count; i++)
         submit(i, (mask >> i) & 1);
     for (int i = count - 1; i >= 0; i--) {
@@ -142,6 +166,8 @@ static void batch(unsigned mask) {
     CHECK(uv_queue_work(&control, &after, hold, NULL) == 0);
     uv_sem_post(&release);
     uv_sem_wait(&waiting);
+    CHECK(client.active_reqs.count == count && control.active_reqs.count == 3);
+    CHECK(after.work_req.done == completion && !after.after_work_cb);
 
     /* Compare all links to known live addresses before letting the
      * event loop run. Cancellation order differs from submission order. */
@@ -161,11 +187,13 @@ static void batch(unsigned mask) {
     else
         CHECK(uv_run(&client, UV_RUN_DEFAULT) == 0);
     CHECK(emitted == count + 1);
+    CHECK(client.active_reqs.count == 0);
     for (int i = 0; i <= count; i++)
         CHECK(!jobs[i]);
     shared(0);
     uv_sem_post(&release);
     CHECK(uv_run(&control, UV_RUN_DEFAULT) == 0);
+    CHECK(control.active_reqs.count == 0);
     batches++;
 }
 

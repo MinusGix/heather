@@ -52,6 +52,13 @@ def trial(cc, objects, unit, name, platform):
            "-Xlinker", "-Map=" + str(mapping), "-o", image)
     row = load(pool, "uv__work_done", image, mapping)
     require(row["object_sha256"] == unit["object_sha256"], "changed callback object")
+    sites = {}
+    for symbol in ("uv_queue_work", "uv__queue_done"):
+        extra = load(pool, symbol, image, mapping)
+        require(extra["object_sha256"] == row["object_sha256"]
+                and extra["linked"]["sha256"] == row["linked"]["sha256"]
+                and extra["linked"]["map_sha256"] == row["linked"]["map_sha256"], "different request image")
+        sites[symbol] = dict(body=extra["bytes_sha256"], address=extra["linked"]["address"])
     # Set this before process creation, including the Windows C runtime.
     response = subprocess.run([*cc.runner, image], capture_output=True, text=True,
                               timeout=90, env=dict(os.environ, UV_THREADPOOL_SIZE="1"))
@@ -64,7 +71,7 @@ def trial(cc, objects, unit, name, platform):
             "changed completion image")
     print(platform, cc.name, name, observed, "direct returns", measurements["returns"], flush=True)
     return dict(observed=observed, measurements=measurements, image=digest(image), mapping=digest(mapping), pool=digest(pool),
-                callback=row["bytes_sha256"], address=row["linked"]["address"])
+                callback=row["bytes_sha256"], address=row["linked"]["address"], sites=sites)
 
 
 def run(args):
