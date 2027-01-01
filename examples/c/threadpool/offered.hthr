@@ -1,0 +1,138 @@
+// Stop at the next service entry. No assumption about the second
+// service, including whether it will accept this call, is needed.
+// A provider can supply a representation of the monitor state.
+// It can include ghost state. Ownership need not be recoverable
+// from the mutex bytes.
+export import self::shutdown;
+export import examples::c::tactic::preserved;
+import std::core::bool;
+import std::core::logic;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace C::Source::Worker::Monitor::Order(o: Order) {
+    theorem start_locked: requires(o.first()) = global {
+        match o {
+            original => Refl(),
+            late => Refl(),
+        }
+    }
+
+    theorem licensed: (leaves(o.first()) = requires(o.last())) ↔ (o = Order::original) {
+        match o {
+            original => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+            late => ⟨λ h => false_elim(impossible_ft(tree_cong(λ (s: Held) => flags(s).pool, h))),
+                λ h => false_elim(impossible_ft(tree_cong(λ (p: Order) => p.choose(true, false), h)))⟩,
+        }
+    }
+}
+
+namespace C::Object::Pool {
+    struct Ownership {
+        State: Sort,
+        holds: State → Bytewise → Source::Worker::Held → Sort,
+        unique: (state: State) → (m: Bytewise) → (x, y: Source::Worker::Held) → holds(state, m, x) → holds(state, m, y) → x = y,
+    }
+
+    struct Ordinary(d: Shutdown, own: Rights, bias: Linear, v: View, l: Ownership, initial: l.State, u: View) {
+        entry: Work::AtEntry(own, d.path.frame.abi, d.path.leading.edge, d.first(), bias, u),
+        stack: Work::OnStack(own, d.path.frame, v, u),
+        before: l.holds(initial, u.mem, Source::Worker::requires(d.order.first())),
+    }
+
+    struct Answer(d: Shutdown, v: View, l: Ownership, u, w: View) {
+        extra: Work::extra(d.path.frame.abi, w) = Work::extra(d.path.frame.abi, u),
+        protects: Work::Preserves(d.path.frame, v, u, w),
+        state: l.State,
+        after: l.holds(state, w.mem, Source::Worker::leaves(d.order.first())),
+    }
+
+    struct Offered(d: Shutdown, own: Rights, bias: Linear, v, s: View, l: Ownership, initial: l.State, r: View) {
+        seen: Source::Worker::Monitor::produces(d.input.load(d.win()), d.order.path()),
+        u: View,
+        began: Work::Began(own, bias, d.path, d.piece, d.first(), s, u),
+        first: Ordinary(d, own, bias, v, l, initial, u),
+        w: View,
+        reply: Returning::Reply(Answer(d, v, l), u, w),
+        reached: Work::Ended(own, bias, d.path, d.last(), v, w, r),
+    }
+
+    theorem Offered::legal(
+        { d: Shutdown }, { own: Rights }, { bias: Linear }, { v, s: View }, { l: Ownership }, { initial: l.State },
+        { r: View }, h: Offered(d, own, bias, v, s, l, initial, r),
+    ):
+        l.holds(h.reply.outcome.state, r.mem, Source::Worker::requires(d.order.last()))
+            ↔ (d.order = Source::Worker::Monitor::Order::original)
+    {
+        have kept: l.holds(h.reply.outcome.state, r.mem, Source::Worker::leaves(d.order.first())) := {
+            rw(h.reached.memory);
+            h.reply.outcome.after
+        };
+        have ok := d.order.licensed;
+        ⟨λ accepted => ok.mp(l.unique(_, _, _, _, kept, accepted)), λ old => { rw(-ok.mpr(old)); kept }⟩
+    }
+
+    fn pushed(d: Shutdown, bias: Linear, s: View) → Bytewise {
+        s.mem.write(8, Returning::down(s.gpr.rsp), d.path.leading.edge.resume(d.piece.fragment.at(bias)))
+    }
+
+    theorem Agreement::offer(
+        { d: Shutdown },
+        a: Agreement(d),
+        { own: Rights }, { bias: Linear }, { v, s: View },
+        q: Work::PairSetup(own, bias, d.path, d.body, d.piece, d.first(), d.last(), v, s),
+        frame: Work::Home(own, v, d.path.frame.spills(v), s.mem),
+        l: Ownership, initial: l.State,
+        locked: l.holds(initial, pushed(d, bias, s), Source::Worker::global),
+        first: Returning::Implements(own, d.path.leading.edge.target(bias), Ordinary(d, own, bias, v, l, initial), Answer(d, v, l)),
+    ): Eventually(own, Offered(d, own, bias, v, s, l, initial), s) {
+        let goal := Offered(d, own, bias, v, s, l, initial);
+        Eventually::then(own := own, P := Work::Began(own, bias, d.path, d.piece, d.first(), s), Q := goal, v := s,
+            a.machine.begin(q), λ u began => {
+                have stack := a.machine.stack(q, frame, began);
+                have start: Ordinary(d, own, bias, v, l, initial, u) := Ordinary::mk(began.entry, stack,
+                    { rw(began.step.passing.call.bytes, d.order.start_locked); locked });
+                have service := first(u, began.entry.pc, began.entry.call, start);
+                Eventually::then(own := own, P := Returning::Reply(Answer(d, v, l), u), Q := goal, v := u,
+                    service, λ w reply => {
+                        have cont: Work::Continues(own, d.path, v, u, w) := by c_service_return(stack,
+                            Work::BackTo::mk(reply.back, reply.outcome.extra), reply.outcome.protects);
+                        Eventually::weaken(own := own, P := Work::Ended(own, bias, d.path, d.last(), v, w), Q := goal, v := w,
+                            a.machine.finish(q, began, cont), λ r reached =>
+                            Offered::mk(a.source.observed, u, began, start, w, reply, reached))
+                    })
+            })
+    }
+
+    namespace Offered(
+        { d: Shutdown }, { own: Rights }, { bias: Linear }, { v, s: View }, { l: Ownership }, { initial: l.State }, { r: View },
+        h: Offered(d, own, bias, v, s, l, initial, r),
+    ) {
+        fn held → Sort { l.holds(h.reply.outcome.state, r.mem, Source::Worker::global) }
+
+        theorem original(o: d.order = Source::Worker::Monitor::Order::original):
+            Work::AtEntry(own, d.path.frame.abi, d.path.trailing.edge, unlock(d.mutex), bias, r) ∧ h.held()
+        {
+            have entry := h.reached.entry;
+            have owns := h.legal.mpr(o);
+            rw(Shutdown::last, o) in entry;
+            rw(o) in owns;
+            ⟨entry, owns⟩
+        }
+
+        theorem late(o: d.order = Source::Worker::Monitor::Order::late):
+            Work::AtEntry(own, d.path.frame.abi, d.path.trailing.edge, signal(d.cond), bias, r) ∧ ¬h.held()
+        {
+            have entry := h.reached.entry;
+            rw(Shutdown::last, o) in entry;
+            ⟨entry, λ owns => {
+                have ok := h.legal.mp({ rw(o); owns });
+                impossible_ft(tree_cong(λ (p: Source::Worker::Monitor::Order) => p.choose(true, false), o.symm.trans(ok)))
+            }⟩
+        }
+    }
+}

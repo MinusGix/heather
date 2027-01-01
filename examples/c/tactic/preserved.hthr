@@ -1,0 +1,63 @@
+// Calling an external service changes the stack before the
+// provider even starts executing. Derive the frame and alignment
+// at the provider entry. A returning provider then owes agreement
+// with its own input on the individual protected words.
+export import self::paired;
+import examples::c::owner::private;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    struct OnStack(own: Rights, f: Activation, v, u: View) {
+        frame: Home(own, v, f.spills(v), u.mem),
+        alignment: u.gpr.rsp.resize(4) = v.gpr.rsp.resize(4),
+        shadow: Separate(v, f.spills(v), Range::mk(u.gpr.rsp + bv(8, 64), home(f.abi))),
+    }
+
+    theorem FrameLayout::enter(
+        { f: Activation }, { v: View },
+        layout: FrameLayout(f, v),
+        { own: Rights }, { s, u: View }, { e: Reloc::Edge }, { pc: Linear },
+        frame: Home(own, v, f.spills(v), s.mem),
+        sp: s.gpr.rsp = f.sp(v),
+        visit: Returning::Enter(e, pc, s.gpr.rsp, s.mem, u),
+    ): OnStack(own, f, v, u) {
+        have top: u.gpr.rsp = Returning::down(f.sp(v)) := { rw(visit.stack, sp); Refl() };
+        have above: u.gpr.rsp + bv(8, 64) = f.sp(v) := {
+            rw(top, Returning::down, BitVec::add_assoc, BitVec::neg_add, BitVec::add_zero);
+            Refl()
+        };
+        OnStack::mk(
+            { rw(visit.bytes, sp); frame.write(e.resume(pc), layout.fits.apart) },
+            { rw(top); layout.fits.alignment },
+            { rw(above); layout.fits.shadow },
+        )
+    }
+
+    fn Preserves(f: Activation, v, u, w: View) → Sort {
+        (r: Range) → protects(v, f.spills(v), r) → w.mem.Agree(u.mem, r)
+    }
+
+    theorem Paired::stack(
+        { h: Handover }, { b: Reloc::Body }, { p: Reloc::Piece }, { caller: List<Byte> }, { a, z: StaticCall },
+        c: Paired(h, b, p, caller, a, z),
+        { own: Rights }, { bias: Linear }, { v, s, u: View },
+        setup: PairSetup(own, bias, h, b, p, a, z, v, s),
+        frame: Home(own, v, h.frame.spills(v), s.mem),
+        visit: Began(own, bias, h, p, a, s, u),
+    ): OnStack(own, h.frame, v, u) {
+        c.layout(v).enter(s := s, frame, setup.sp, visit.step.passing.call)
+    }
+}
+
+theorem c_service_return(
+    { own: Rights }, { h: C::Object::Work::Handover }, { v, u, w: View },
+    entered: C::Object::Work::OnStack(own, h.frame, v, u),
+    reply: C::Object::Work::BackTo(h.frame.abi, u, w),
+    safe: C::Object::Work::Preserves(h.frame, v, u, w),
+): C::Object::Work::Continues(own, h, v, u, w) {
+    C::Object::Work::Continues::mk(reply.back, reply.extra, entered.frame.after(safe))
+}

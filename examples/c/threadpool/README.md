@@ -147,3 +147,41 @@ while the symbol references changed. A comparison that hashes only
 the unrelocated range cannot detect this edit. Counts and byte
 comparisons here come from the build receipts. The disassembler's
 list of transfer sites alone cannot establish execution order.
+
+## Stop before the second service replies
+
+[The source relation](stopping.hthr) loads the globals, queue helpers
+and actual body for each order. Both bodies have a complete shutdown
+trace. Only the original worker follows the lock protocol. The edited
+trace calls `uv_cond_signal(&cond)` with neither lock held. This
+violates the worker's protocol. It need not be an error for a general
+condition variable API.
+
+[The machine relation](shutdown.hthr) begins at the instruction that
+sets up the first argument. It requires arrival there with the
+worker frame, live registers, image, memory rights and address
+bounds in `PairSetup`. A cached address must already be present.
+The theorem does not establish that the preceding branch selected
+shutdown. The address book and the operating system services are
+external inputs.
+
+[`Agreement::offer`](offered.hthr) needs only the **first** provider
+to return. Its contract receives the actual entry, argument, saved
+frame and ownership fact. It supplies a post-state consistent with
+the source action and preserves the ABI and protected stack words.
+Ownership can include ghost state. No mutex representation is
+assumed. The epilogue leaves that state and memory intact.
+
+| Checked direction | First service returns | Entry reached by the jump | Pool mutex at that entry |
+| --- | --- | --- | --- |
+| `Offered::original` | Signal the condition | Unlock the mutex | Held |
+| `Offered::late` | Unlock the mutex | Signal the condition | Free |
+
+With both service contracts, `Agreement::run` proves that the final
+return resumes the worker's original caller. The final jump has no
+return instruction of its own. In a dependency slice of 714 entries,
+the first call's [stack rule](../tactic/preserved.hthr),
+`c_service_return` and the test for the permitted order replayed
+in 43 ms in the arena and 139 ms in the reference kernel. The
+[general execution proof](../../../issues/small-kernel-c-loops.md#a-direct-call-followed-by-a-tail-jump)
+has a larger set of dependencies.
