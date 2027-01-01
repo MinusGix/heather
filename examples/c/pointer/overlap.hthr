@@ -1,0 +1,110 @@
+// The fragment index matters. Two initialized pointer fields cannot
+// partially overlap in one heap. Loads from the same slot may still
+// cross a store when it puts back exactly the same pointer.
+export import self::update;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Store::Pointers {
+    theorem same_origin(a, b: Address, i: ℕ, hit: offset(a, i) = offset(b, i)): a = b {
+        let back := λ (p: Address) => (p.fst, p.snd - i);
+        have undo: (p: Address) → back(offset(p, i)) = p := λ p => match p {
+            (x, y) => {
+                have eq: y + i - i = y := by omega;
+                cong_fn(λ n => (x, n), eq)
+            },
+        };
+        undo(a).symm.trans(cong_fn(back, hit)).trans(undo(b))
+    }
+
+    theorem overlap(
+        { m: Heap }, { a, b: Address }, { p, q: Pointer },
+        first: Holds(m, a, p),
+        second: Holds(m, b, q),
+        { i, j: ℕ },
+        x: i < 8, y: j < 8,
+        hit: offset(a, i) = offset(b, j),
+    ): a = b ∧ p = q {
+        have common := first(i, x).symm.trans(cong_fn(m, hit)).trans(second(j, y));
+        have k: i = j := by ground(common);
+        have v: p = q := by ground(common);
+        rw(k) in hit;
+        ⟨same_origin(a, b, j, hit), v⟩
+    }
+
+    theorem locations(
+        { m: Heap }, { a, b: Address }, { p, q: Pointer },
+        first: Holds(m, a, p),
+        second: Holds(m, b, q),
+    ): Apart(a, b, 8) ∨ (a = b ∧ p = q) {
+        if eq: a = b {
+            have same: p = q := { rw(eq) in first; unique(first, second) };
+            Inr(⟨eq, same⟩)
+        } else {
+            Inl(λ i x j y hit => eq(overlap(first, second, x, y, hit).left))
+        }
+    }
+
+    // No initialization premise. A successful read came either from
+    // this store or from a disjoint and previously initialized field.
+    theorem last(m: Heap, a: Address, p: Pointer, b: Address, q: Pointer):
+        Holds(assign(m, a, p), b, q) ↔ ((b = a ∧ q = p) ∨ (Apart(b, a, 8) ∧ Holds(m, b, q)))
+    {
+        ⟨
+            λ read => match locations(read, placed(m, a, p)) {
+                Inl(away) => Inr(⟨away, λ i x => frame(m, a, p, offset(b, i), away(i, x)).symm.trans(read(i, x))⟩),
+                Inr(same) => Inl(same),
+            },
+            λ cases => match cases {
+                Inl(same) => { rw(same.left, same.right); placed(m, a, p) },
+                Inr(old) => preserves(m, a, b, p, q, old.left, old.right),
+            },
+        ⟩
+    }
+
+    fn Compatible(a: Address, p: Pointer, b: Address, q: Pointer) → Sort {
+        Apart(b, a, 8) ∨ (b = a ∧ q = p)
+    }
+
+    theorem survives(
+        { m: Heap }, a: Address, p: Pointer, { b: Address }, { q: Pointer },
+        old: Holds(m, b, q),
+    ): Holds(assign(m, a, p), b, q) ↔ Compatible(a, p, b, q) {
+        ⟨λ read => locations(read, placed(m, a, p)), λ safe => match safe {
+            Inl(away) => preserves(m, a, b, p, q, away, old),
+            Inr(same) => { rw(same.left, same.right); placed(m, a, p) },
+        }⟩
+    }
+
+    // Equality of the complete heaps, stated pointwise.
+    theorem commute(m: Heap, a: Address, p: Pointer, b: Address, q: Pointer):
+        ((r: Address) → assign(assign(m, a, p), b, q)(r) = assign(assign(m, b, q), a, p)(r)) ↔ Compatible(a, p, b, q)
+    {
+        ⟨λ equal => survives(a, p, placed(m, b, q)).mp(λ i inside =>
+            equal(offset(b, i)).symm.trans(placed(assign(m, a, p), b, q, i, inside))),
+            λ safe r => match safe {
+                Inr(same) => { rw(same.left, same.right); Refl() },
+                Inl(away) => match Bulk::locate(b, 8, r) {
+                    Inl(hit) => {
+                        have ⟨i, inside, at⟩ := hit;
+                        rw(at);
+                        placed(assign(m, a, p), b, q, i, inside).trans(
+                            preserves(assign(m, b, q), a, b, p, q, away, placed(m, b, q), i, inside).symm
+                        )
+                    },
+                    Inr(out) => {
+                        rw(frame(_, b, q, r, out));
+                        match Bulk::locate(a, 8, r) {
+                            Inl(hit) => {
+                                have ⟨i, inside, at⟩ := hit;
+                                rw(at, placed(m, a, p, i, inside), placed(assign(m, b, q), a, p, i, inside))
+                            },
+                            Inr(missed) => {
+                                rw(frame(m, a, p, r, missed), frame(assign(m, b, q), a, p, r, missed), frame(m, b, q, r, out))
+                            },
+                        }
+                    },
+                },
+            }⟩
+    }
+}
