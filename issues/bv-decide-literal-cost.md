@@ -39,6 +39,23 @@ import std::tactic::bv_decide;
 theorem carries_256(x: BitVec(256)): BitVec::neg(x) == BitVec::add(BitVec::complement(x), BitVec::of_nat(1)) { by bv_decide }
 ```
 
+At `1ab363b1e600165c73351bb27f336e1a42542938` the small kernel exhausted its 5,000,000 steps on 9 of 10 further examples. All ten passed normal checking. Load imported theorem statements as in the std test and measure each new proof separately with `Env::check_metered`. The first five belong in a file importing `std::tactic::bv_decide`, `std::num::nat` and `std::data::bitvec`. The last five need only the tactic.
+
+| Claim | Bits | Bytes on master | Small kernel on master |
+| --- | ---: | ---: | ---: |
+| `x - ~y = x + y + 1` | 63 | 942,676 | limit |
+| `~(x + y) + y = ~x` | 65 | 632,067 | limit |
+| `3 * ~x = -(3 * x) - 3` | 8 | 82,448 | limit |
+| `x + ~x = 1` | 1 | 4,255 | limit |
+| `y = ~x` implies `y + x = -1` | 4 | 11,692 | limit |
+| `x - x = 0` | 64 | 15,108 | limit |
+| `1 + ~x = -x` | 64 | 284,588 | limit |
+| `(~x + 1) xor y = y xor (-x)` | 64 | 576,030 | limit |
+| `(x + y) - (x + y) = 0` | 8 | 4,278 | limit |
+| `~x + 1 = -x` | 0 | 1,321 | 15,479 |
+
+Bytes include the declaration, measured by encoding it alone. In this table `~x` means `x.complement()`.
+
 ## Wave A measurements
 
 Measured on 2027-01-01 with a release checker and the usual kernel limit. The solver shares intermediate clauses. Short chains pass the checked result directly to the next step. Longer chains keep tree references. The VM also evaluates more of the computation inside a binder.

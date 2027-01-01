@@ -178,5 +178,11 @@
     "date": "2027-01-01T22:58:42Z",
     "failed": 1,
     "summary": "A contradiction involving one_less(x) = up(4096) and up(4096) = y ∧ y = x reached the small kernel's limit in 1 of 894 entries with scripts/capped target/release/heather replay --fuel 5000000. See ground-after-shallow-rewrite."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T23:23:54Z",
+    "failed": 9,
+    "summary": "All ten complement and subtraction examples in bv-decide-literal-cost checked normally. At 5,000,000 small-kernel steps per proof, 9 of 10 reached the limit on master. Load the imported theorem statements first and check each example with Env::check_metered."
   }
 ]
