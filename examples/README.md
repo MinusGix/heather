@@ -44,10 +44,10 @@ To try the streaming copy on x86-64 Linux, run these commands from the repositor
 The new directory keeps both the executable and the copy away from the original.
 
 ```sh
-d=$(mktemp -d)
-target/release/heather build examples/world/file_copy.hthr --out "$d/file_copy" --cache target/k1-cache
-"$d/file_copy" examples/world/file_copy.hthr "$d/example.hthr"
-cmp examples/world/file_copy.hthr "$d/example.hthr"
+d=$(mktemp -d target/copy.XXXXXXXX) && \
+  target/release/heather build examples/world/file_copy.hthr --out "$d/file_copy" --cache target/k1-cache && \
+  "$d/file_copy" examples/world/file_copy.hthr "$d/example.hthr" && \
+  cmp examples/world/file_copy.hthr "$d/example.hthr"
 ```
 
 `cmp` prints nothing if the bytes match. Opening a destination for writing truncates it.
