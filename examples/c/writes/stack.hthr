@@ -1,0 +1,112 @@
+// Change the C heap and the machine stack independently. The map
+// need only exclude live C bytes from each actual machine spill.
+// No agreement on dead storage or uninitialized bytes is used.
+export import self::traced;
+export import examples::c::owner::private;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object {
+    namespace Transfer::Layout({ s: Store::Space }, map: Layout(s)) {
+        fn Excludes(r: Range) → Sort { (p: Store::Address) → Live(s, p) → ¬r.Has(map.at(p)) }
+
+        theorem scratch(
+            { m: Store::Pointers::Heap }, { raw: Bytewise },
+            rep: map.RepresentsPointers(m, raw),
+            { a: Linear }, { n, k: ℕ }, x: Bits(k),
+            free: map.Excludes(Range::mk(a, n)),
+        ): map.RepresentsPointers(m, raw.write(n, a, x)) {
+            λ p live byte has =>
+                Bytewise::write_out(raw, n, a, x, map.at(p), Decide::bit_of_not(Nat::le_decide, free(p, live)))
+                .trans(rep(p, live, byte, has))
+        }
+
+        theorem spills(
+            { m: Store::Pointers::Heap }, { stack: Work::Stack }, { xs: List<Linear> },
+            rep: map.RepresentsPointers(m, stack.mem),
+            free: (r: Range) → stack.SavedAt(xs, r) → map.Excludes(r),
+        ): map.RepresentsPointers(m, stack.save(xs).mem) {
+            match xs generalizing (stack, rep, free) {
+                [] => rep,
+                [x, .._] with (rest) => rest(stack.push(x), map.scratch(rep, x, free(stack.slot(), Inl(Refl()))),
+                    λ r saved => free(r, Inr(saved))),
+            }
+        }
+    }
+
+    namespace Work {
+        struct Frames(own: Rights, v: View, xs: List<Linear>, s: Store::Space, map: Transfer::Layout(s),
+            m: Store::Pointers::Heap, raw: Bytewise) {
+            rep: map.RepresentsPointers(m, raw),
+            home: Home(own, v, xs, raw),
+            private: Private(v, xs, map),
+        }
+
+        namespace Frames({ own: Rights }, { v: View }, { xs: List<Linear> },
+            { s: Store::Space }, { map: Transfer::Layout(s) }, { m: Store::Pointers::Heap }) {
+            theorem start(
+                caller: Called(own, v), spills: begin(v).Writes(own, xs), rep: map.RepresentsPointers(m, v.mem),
+                free: Private(v, xs, map),
+            ): Frames(own, v, xs, s, map, m, begin(v).save(xs).mem) {
+                Frames::mk(map.spills(stack := begin(v), xs := xs, rep, λ r saved => free(r, Inr(saved))),
+                    Home::mk(caller, spills, λ _ _ _ _ => Refl()), free)
+            }
+        }
+
+        namespace Frames({ own: Rights }, { v: View }, { xs: List<Linear> },
+            { s: Store::Space }, { map: Transfer::Layout(s) }, { m: Store::Pointers::Heap },
+            { raw: Bytewise }, f: Frames(own, v, xs, s, map, m, raw)) {
+            theorem push(
+                { a: Linear }, { n, k: ℕ }, x: Bits(k),
+                free: map.Excludes(Range::mk(a, n)),
+                saved: Separate(v, xs, Range::mk(a, n)),
+            ): Frames(own, v, xs, s, map, m, raw.write(n, a, x)) {
+                Frames::mk(map.scratch(f.rep, x, free), f.home.write(x, saved), f.private)
+            }
+
+            theorem same(
+                { after: Bytewise },
+                eq: (a: Linear) → after(a) = raw(a),
+            ): Frames(own, v, xs, s, map, m, after) {
+                Frames::mk(λ p live byte has => eq(_).trans(f.rep(p, live, byte, has)),
+                    f.home.after(λ _ _ a _ => eq(a)), f.private)
+            }
+
+            theorem field(p: Store::Writes::Put, g: Store::Region(s, p.dst, p.value.width(), true)):
+                Frames(own, v, xs, s, map, p.value.put(m, p.dst), map.field(p.dst, p.value).in_mem(raw))
+            {
+                have clear := Private::region(f.private, g);
+                have rep := map.field_effect(f.rep, p.dst, p.value, g);
+                have home: Home(own, v, xs, map.field(p.dst, p.value).in_mem(raw)) := {
+                    let write := p.value;
+                    have inside: Separate(v, xs, Range::mk(map.at(p.dst), write.width())) := clear;
+                    match write generalizing (inside) {
+                        scalar(_, x) => f.home.write(x, inside),
+                        pointer(q) => f.home.write(map.encode(q), inside),
+                    }
+                };
+                Frames::mk(rep, home, f.private)
+            }
+
+            theorem block({ writes: List<Store::Writes::Put> }, live: Store::Writes::Grants(s, writes)):
+                Frames(own, v, xs, s, map, Store::Writes::apply(m, writes), Effect::apply(raw, map.lower(writes)))
+            {
+                match writes generalizing (m, raw, f, live) {
+                    [] => f,
+                    [p, .._] with (rest) => rest(p.value.put(m, p.dst), map.field(p.dst, p.value).in_mem(raw),
+                        f.field(p, live.left), live.right),
+                }
+            }
+
+            theorem traced(
+                { code: List<Store::Writes::Action> }, { writes: List<Store::Writes::Put> },
+                ok: Store::Writes::trace(s, m, code) = Some(writes),
+            ): Frames(own, v, xs, s, map, Store::Writes::apply(m, writes), Effect::apply(raw, map.lower(writes))) {
+                f.block(Store::Writes::permits(s, m, code, writes, ok))
+            }
+        }
+    }
+}

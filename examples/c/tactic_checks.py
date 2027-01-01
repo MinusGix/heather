@@ -468,9 +468,44 @@ namespace C::Source::Scalar::Refuse {
 """
 
 
+PROJECTION = """import examples::c::writes::projection;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Pieces;
+
+namespace C::Store::Writes::Example::Refuse(s: Space, map: Object::Transfer::Layout(s), p: Address) {
+    theorem moved(v: Pointer): map.lower([ptr(offset(offset(p, 24), 8), v)]) =
+        [Object::Effect::Put::mk(map.at(p) + bv(31, 64), 8, map.encode(v))]
+    { by c_lower }
+
+    theorem value(v, other: Pointer): map.lower([ptr(p, v)]) =
+        [Object::Effect::Put::mk(map.at(p), 8, map.encode(other))]
+    { by c_lower }
+
+    theorem size(n: u32): map.lower([word(p, 4, n)]) =
+        [Object::Effect::Put::mk(map.at(p), 8, 0)]
+    { by c_lower }
+
+    theorem base(q: Address, n: u32): map.lower([word(p, 4, n)]) =
+        [Object::Effect::Put::mk(map.at(q), 4, n)]
+    { by c_lower }
+
+    theorem omitted(v: Pointer, n: u32): map.lower(write(p, v, n)) =
+        [Object::Effect::Put::mk(map.at(p) + bv(32, 64), 8, map.encode(v))]
+    { by c_lower }
+
+    theorem swapped(v: Pointer, n: u32): map.lower(write(p, v, n)) =
+        [Object::Effect::Put::mk(map.at(p), 4, n),
+            Object::Effect::Put::mk(map.at(p) + bv(32, 64), 8, map.encode(v))]
+    { by c_lower }
+}
+"""
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
-    source.write_text("".join(f"import examples::c::writes::{name};\n" for name in ("client", "tests", "sequence", "touch"))
+    source.write_text("".join(f"import examples::c::writes::{name};\n"
+                              for name in ("client", "tests", "sequence", "touch", "projection"))
                       + "".join(f"import examples::c::tactic::{name};\n"
                               for name in ("compound", "callbacks", "tests", "batches", "objects", "fields",
                                            "bytes", "containers", "widen", "returns")))
@@ -520,7 +555,10 @@ def exercise(tmp):
             "second field exceeds the separate range", "separation must cover writes through offset 120",
             "there is no instance", "field precedes the preserved range", "unprotected pointer at offset 128",
             "unprotected scalar at offset 32", marker="c_within")
-    count = sum(map(len, (across, assignments, traces, spans, restored, updates, names, more, answers, fields)))
+    projection = re.findall(r"theorem (\w+)\(", PROJECTION)
+    refuses(tmp / "bad_projection.hthr", PROJECTION, projection, "different store displacement",
+            "there is no instance", marker="c_lower")
+    count = sum(map(len, (projection, across, assignments, traces, spans, restored, updates, names, more, answers, fields)))
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 
 

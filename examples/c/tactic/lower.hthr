@@ -1,0 +1,86 @@
+// Convert typed field updates to machine stores without unfolding
+// the byte heap. Infer the source path behind each displacement.
+// This is an exact lowering. Fused stores need their own lane proof.
+export import self::region;
+export import examples::c::writes::lower;
+import std::core::bool;
+import std::num::nat;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Pieces;
+
+namespace C::Object::Transfer {
+    namespace Layout {
+        class Place(s: Store::Space, map: Layout(s), p: Store::Address, at: Linear) {
+            ok: Bool,
+            proof: ok = true → map.at(p) = at,
+        }
+
+        class Projects(s: Store::Space, map: Layout(s), xs: List<Store::Writes::Put>, ys: List<Effect::Put>) {
+            ok: Bool,
+            proof: ok = true → map.lower(xs) = ys,
+        }
+    }
+
+    namespace Layout({ s: Store::Space }, { map: Layout(s) }) {
+        inst fn same({ p: Store::Address }) → Place(s, map, p, map.at(p)) {
+            Place::mk(true, λ _ => Refl())
+        }
+
+        inst fn shift(
+            { p, base: Store::Address },
+            { i: ℕ },
+            inst d: Store::Path::At(base, p),
+        ) → Place(s, map, p, map.at(base) + bv(i, 64)) {
+            Place::mk(Nat::eq_bool(d.index, i), λ ok => {
+                have e := same_sound(ok);
+                rw(d.at, e);
+                map.index(base, i)
+            })
+        }
+
+        inst fn empty → Projects(s, map, [], []) { Projects::mk(true, λ _ => Refl()) }
+
+        inst fn assign(
+            { p: Store::Address },
+            { n: ℕ },
+            { x: BitVec(8 * n) },
+            { xs: List<Store::Writes::Put> },
+            { a: Linear },
+            { ys: List<Effect::Put> },
+            inst d: Place(s, map, p, a),
+            inst rest: Projects(s, map, xs, ys),
+        ) → Projects(s, map, [Store::Writes::word(p, n, x), ..xs], [Effect::Put::mk(a, n, x), ..ys]) {
+            Projects::mk(d.ok && rest.ok, λ both => {
+                have ⟨here, there⟩ := Bool::and_true_split(both);
+                rw(-d.proof(here), -rest.proof(there));
+                Refl()
+            })
+        }
+
+        inst fn pointer(
+            { p: Store::Address },
+            { x: Store::Pointer },
+            { xs: List<Store::Writes::Put> },
+            { a: Linear },
+            { ys: List<Effect::Put> },
+            inst d: Place(s, map, p, a),
+            inst rest: Projects(s, map, xs, ys),
+        ) → Projects(s, map, [Store::Writes::ptr(p, x), ..xs], [Effect::Put::mk(a, 8, map.encode(x)), ..ys]) {
+            Projects::mk(d.ok && rest.ok, λ both => {
+                have ⟨here, there⟩ := Bool::and_true_split(both);
+                rw(-d.proof(here), -rest.proof(there));
+                Refl()
+            })
+        }
+    }
+}
+
+theorem c_lower(
+    { s: C::Store::Space }, { map: C::Object::Transfer::Layout(s) }, { xs: List<C::Store::Writes::Put> },
+    { ys: List<C::Object::Effect::Put> }, inst p: C::Object::Transfer::Layout::Projects(s, map, xs, ys),
+    exact: OrSay(p.ok = true, "different store displacement") := by compute,
+): map.lower(xs) = ys {
+    p.proof(exact)
+}

@@ -42,6 +42,8 @@ Read this inside out.
 | Source execution | [Execution](execute.hthr) and [trace](actions.hthr) | Supply a valid interface and values for the parameters. |
 | Exact typed heap | [Ordered assignments](block.hthr) | Prove any claimed preservation. A scalar can tear a pointer and a later assignment can overwrite the same field. |
 | Bytes in a machine layout | [Trace projection](traced.hthr) and [write projection](lower.hthr) | Provide an initial representation. A compiler that delays, combines or reorders stores needs a separate argument about the instructions. |
+| Actual displacements | [Projection example](projection.hthr) | `by c_lower` folds nested offsets. It requires the same order, widths, locations and encoded values. |
+| Protected stack and heap together | [Frame proof](stack.hthr) and [request example](../submit/framed.hthr) | A stack slot used as scratch must lie outside live C storage and miss the saved frame. Prove the permissions and the actual instruction path separately. |
 
 The reader accepts named pointer and scalar inputs, unsuffixed zero for
 pointers and unsigned fields, and discarded postfix increments or

@@ -1,0 +1,80 @@
+// The same ordered effects measured in displacements from machine
+// arguments. Match nested members by their offset from the root.
+// The count is loaded *after* the tag and any Windows clear.
+export import self::history;
+export import examples::c::writes::stack;
+export import examples::c::tactic::lower;
+import std::core::option;
+import std::data::list::list;
+import std::data::bitvec::ring;
+import x86::Thread::Pieces;
+
+namespace C::Object::Submit {
+    struct Params {
+        loop: Linear,
+        request: Linear,
+        worker: Linear,
+        after: Linear,
+    }
+
+    namespace Params(q: Params) {
+        fn cell → Linear { q.loop + bv(32, 64) }
+
+        fn tag(win: Bool) → List<Effect::Put> {
+            let extra := if win { [Effect::Put::mk(q.request + bv(64, 64), 8, 0)] } else { [] };
+            [Effect::Put::mk(q.request + bv(8, 64), 4, 7), ..extra]
+        }
+
+        fn writes(win: Bool, n: u32) → List<Effect::Put> {
+            let off := if win { 112 } else { 64 };
+            q.tag(win) ++ [
+                Effect::Put::mk(q.cell(), 4, n + 1),
+                Effect::Put::mk(q.request + bv(off, 64), 8, q.loop),
+                Effect::Put::mk(q.request + bv(off + 8, 64), 8, q.worker),
+                Effect::Put::mk(q.request + bv(off + 16, 64), 8, q.after),
+            ]
+        }
+
+        fn before(win: Bool, m: Bytewise) → u32 {
+            Effect::apply(m, q.tag(win)).word(32, 4, q.cell())
+        }
+
+        fn setup(win: Bool, m: Bytewise) → Bytewise {
+            Effect::apply(m, q.writes(win, q.before(win, m)))
+        }
+
+        fn handlers(win: Bool, work, done: Linear) → List<Effect::Put> {
+            let off := if win { 136 } else { 88 };
+            [Effect::Put::mk(q.request + bv(off + 16, 64), 8, q.loop),
+                Effect::Put::mk(q.request + bv(off, 64), 8, work),
+                Effect::Put::mk(q.request + bv(off + 8, 64), 8, done)]
+        }
+    }
+
+    namespace Project({ s: Store::Space }, map: Transfer::Layout(s), t: Source::Submit::Task) {
+        fn params → Params { Params::mk(map.at(t.loop), map.at(t.request), map.at(t.worker), map.encode(t.after)) }
+
+        theorem tag(win: Bool): map.lower(t.tag(win)) = params(map, t).tag(win) {
+            match win {
+                false => by c_lower,
+                true => by c_lower,
+            }
+        }
+
+        theorem writes(win: Bool, n: u32): map.lower(t.writes(win, n)) = params(map, t).writes(win, n) {
+            match win {
+                false => by c_lower,
+                true => by c_lower,
+            }
+        }
+
+        theorem publish(win: Bool, syms: Source::Submit::Symbols):
+            map.lower(t.handlers(win, syms)) = params(map, t).handlers(win, map.at(syms.work), map.at(syms.done))
+        {
+            match win {
+                false => by c_lower,
+                true => by c_lower,
+            }
+        }
+    }
+}

@@ -1,0 +1,37 @@
+// One pointer through an embedded member, followed by a narrower
+// write to the same allocation. The offsets refer to different
+// bases. The rule can also handle stores to the base itself.
+export import self::stack;
+export import examples::c::tactic::lower;
+import examples::c::tactic::span;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Store::Writes::Example {
+    fn write(p: Address, v: Pointer, n: u32) → List<Put> {
+        [ptr(offset(offset(p, 24), 8), v), word(p, 4, n)]
+    }
+
+    namespace Compiled({ s: Space }, map: Object::Transfer::Layout(s), p: Address, v: Pointer, n: u32) {
+        fn stores → List<Object::Effect::Put> {
+            [Object::Effect::Put::mk(map.at(p) + bv(32, 64), 8, map.encode(v)),
+                Object::Effect::Put::mk(map.at(p), 4, n)]
+        }
+
+        theorem placed: map.lower(write(p, v, n)) = stores(map, p, v, n) { by c_lower }
+
+        theorem together(
+            { own: Rights }, { entry: View }, { saved: List<Linear> }, { m: Pointers::Heap }, { raw: Bytewise },
+            h: Object::Work::Frames(own, entry, saved, s, map, m, raw),
+            g: Region(s, p, 40, true),
+        ): Object::Work::Frames(own, entry, saved, s, map,
+            apply(m, write(p, v, n)), Object::Effect::apply(raw, stores(map, p, v, n)))
+        {
+            rw(-placed(map, p, v, n));
+            h.block(by c_writes(g))
+        }
+    }
+}

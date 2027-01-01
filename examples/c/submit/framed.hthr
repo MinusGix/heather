@@ -1,0 +1,73 @@
+// At the first call the count has been incremented and the
+// arguments have been installed. On resumption three more writes
+// set up the embedded job. Each result covers the entire C heap
+// and the caller's protected stack, in the current allocation map.
+export import self::project;
+import examples::c::metrics::image;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit::Project {
+    namespace Setup({ win: Bool }, { t: Source::Submit::Task }, { s: Store::Space }, { map: Transfer::Layout(s) },
+        { m: Store::Pointers::Heap }, { n: u32 }, r: Source::Submit::Ready(win, s, m, t, n)) {
+        theorem readable: Store::Region(s, t.cell(win), 4, false) {
+            match win generalizing (r) {
+                false => by c_region(r.loop),
+                true => by c_region(r.loop),
+            }
+        }
+
+        theorem live: Store::Writes::Grants(s, t.tag(win)) {
+            match win generalizing (r) {
+                false => by c_writes(r.request),
+                true => by c_writes(r.request),
+            }
+        }
+
+        theorem before({ raw: Bytewise }, rep: map.RepresentsPointers(m, raw)): params(map, t).before(win, raw) = n {
+            have memory := map.block(rep, live(r));
+            have remained: Store::Pointers::Scalar(Store::Writes::apply(m, t.tag(win)), t.cell(win), 4, n) := {
+                match win generalizing (r) {
+                    false => by c_across(r.old, r.apart),
+                    true => by c_across(r.old, r.apart),
+                }
+            };
+            have got := map.read_scalar(memory, readable(r), remained);
+            have pos: map.at(t.cell(win)) = params(map, t).cell() := {
+                rw(Source::Submit::Task::cell, map.index);
+                match win {
+                    false => Refl(),
+                    true => Refl(),
+                }
+            };
+            rw(tag(map, t, win), pos) in got;
+            got
+        }
+
+        theorem apply(
+            syms: Source::Submit::Symbols, { own: Rights }, { v: View }, { xs: List<Linear> }, { raw: Bytewise },
+            frames: Work::Frames(own, v, xs, s, map, m, raw),
+        ): Work::Frames(own, v, xs, s, map, t.setup(win, syms, m, n).heap, params(map, t).setup(win, raw)) {
+            have post := frames.traced(r.trace(syms));
+            rw(writes(map, t, win, n)) in post;
+            rw(Params::setup, before(r, frames.rep));
+            post
+        }
+    }
+
+    theorem installed(
+        { win: Bool }, { t: Source::Submit::Task }, { s: Store::Space }, { map: Transfer::Layout(s) },
+        { m: Store::Pointers::Heap }, syms: Source::Submit::Symbols,
+        live: Store::Region(s, t.request, Source::Notify::request_size(win), true),
+        { own: Rights }, { v: View }, { xs: List<Linear> }, { raw: Bytewise },
+        frames: Work::Frames(own, v, xs, s, map, m, raw),
+    ): Work::Frames(own, v, xs, s, map, t.submit(win, syms, m).heap,
+        Effect::apply(raw, params(map, t).handlers(win, map.at(syms.work), map.at(syms.done))))
+    {
+        have post := frames.traced(Source::Submit::trace(win := win, t := t, syms, m, live));
+        rw(publish(map, t, win, syms)) in post;
+        post
+    }
+}
