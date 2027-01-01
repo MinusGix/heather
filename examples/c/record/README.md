@@ -244,6 +244,50 @@ theorem. `--object` needs no such declaration if the symbol is
 already present. In either case the machine proof covers a call
 to the selected body. Inlined copies need their own checks.
 
+## Check libuv's queue initializer
+
+Run at the repository root with a fresh output directory. Set `LIBUV` to
+a checkout of libuv. The [driver](../queue_init.py) needs GCC and Clang,
+plus MinGW GCC and headers for Windows. Use `--model lp64` to run the
+Linux part alone. Set `CLANG` and `MINGW_CC` to select the executables.
+
+```sh
+python3 examples/c/queue_init.py "$LIBUV" --sysroot /usr/x86_64-w64-mingw32 \
+  --out target/queue-init --controls
+```
+
+The client includes `uv.h` and `queue.h` and takes the address of
+`uv__queue_init`. The compiler checks size, alignment and both field
+positions. Preprocess with each compiler, exchange the two statement
+lines, check that exchanging them again restores every byte, then compile
+both **complete preprocessed files** at `-O2`. The report records exact
+spans. Every build must supply identical node and function definitions
+for a given order. Heather reads those two definitions, joined by
+whitespace, and checks **each object against both orders**.
+
+| x86-64 target and compiler | Input | Objects | Local function including return |
+|---|---|---:|---|
+| Linux GCC 14.2 | Full | 2 | 13 bytes, one vector store |
+| Linux Clang 22 | Full | 2 | 8 bytes, two scalar stores |
+| MinGW GCC 14 | Full | 2 | 13 bytes, one vector store |
+| MinGW Clang 22 | Full | 2 | 8 bytes, two scalar stores |
+| Clang 22, MSVC target | Extracted definitions | 2 | 8 bytes, two scalar stores |
+
+These results use libuv `1cfa32ff59c076ffb6ed735bbc8c18361558661f`.
+The last row uses neither Microsoft's compiler nor its SDK. See
+[the fusion proof](../tactic/README.md#check-two-stores-fused-into-one)
+for the relation between one 16-byte write and two pointer updates.
+The result concerns final contents in sequential execution. It makes
+no atomicity guarantee.
+
+`report.json` ties the saved compiler inputs to `proof/report.json`.
+The offsets into the preprocessed headers, compiler commands and hashes
+are external evidence. The source theorem begins at `before.c` and
+`after.c`, the object theorem at the saved ELF or COFF bytes. The
+selected local symbol is checked even when other uses are inlined.
+See [the queue proof](../queue/README.md) for actual inlined code in
+the worker.
+
 ## Scope
 
 * Select LP64 or LLP64 with natural alignment, four-byte enums and

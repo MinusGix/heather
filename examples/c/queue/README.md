@@ -1,6 +1,8 @@
 # Prove and change an inline C queue
 
 See the [experiment and results](../../../docs/surveys/c-libuv-queue.md).
+To reverse the stores in `uv__queue_init` and compare the generated
+code, run [the header experiment](../record/README.md#check-libuvs-queue-initializer).
 To try the five proof rules without installing libuv, check
 [these small examples](../tactic/link_tests.hthr).
 

@@ -37,23 +37,29 @@ const unsigned long long heather_queue[] = {
 """
 
 
-def spans(data, *, pool):
-    """Isolate full definitions, not expected statements within their bodies."""
-    def only(pattern):
-        return list(unique(re.finditer(pattern, data, re.M), str(pattern)).span())
+def span(data, pattern):
+    return list(unique(re.finditer(pattern, data, re.M), str(pattern)).span())
 
-    result = dict(node=only(rb"^struct uv__queue\s*\{[^{}]*\}\s*;"))
-    for name in METHODS:
+
+def definitions(data, names=METHODS):
+    """Select the node declaration and complete inline definitions."""
+    result = dict(node=span(data, rb"^struct uv__queue\s*\{[^{}]*\}\s*;"))
+    for name in names:
         pattern = rb"^static inline [^\n{}]*\buv__queue_" + name.encode() + rb"\s*\([^{};]*\)\s*\{[^{}]*\}"
-        result[name] = only(pattern)
+        result[name] = span(data, pattern)
+    return result
+
+
+def spans(data, *, pool):
+    result = definitions(data)
     if pool:
         _, start = declaration(data, b"uv_loop_t")
         result["member"] = list(unique(direct_members(data, start, b"wq", rb"struct\s+uv__queue"), "queue").span())
-        result["calls"] = only(rb"\buv_mutex_lock\(&loop->wq_mutex\);\s*uv__queue_move\(&loop->wq,\s*&wq\);"
-                               rb"\s*uv_mutex_unlock\(&loop->wq_mutex\);")
+        result["calls"] = span(data, rb"\buv_mutex_lock\(&loop->wq_mutex\);\s*uv__queue_move\(&loop->wq,\s*&wq\);"
+                                     rb"\s*uv_mutex_unlock\(&loop->wq_mutex\);")
     else:
         for name in CLIENTS:
-            result[name] = only(rb"^void " + name.encode() + rb"\([^{};]*\)\s*\{(?:[^{}]|\{[^{}]*\})*\}")
+            result[name] = span(data, rb"^void " + name.encode() + rb"\([^{};]*\)\s*\{(?:[^{}]|\{[^{}]*\})*\}")
     return result
 
 
