@@ -1,6 +1,6 @@
 // One Linux transcript, seen from control and from two files. A failed
 // close consumes its reply and still saves the requests of that file.
-import native::owning::proofs::file_replay;
+import native::owning::file_history;
 import std::core;
 import std::world::thing;
 import std::world::text;
@@ -49,6 +49,22 @@ namespace Native::Owning::InFiles::Examples {
         let d := beginning(Thing::mk([answer_word(3), answer_word(-28), answer_word(3)], []));
         InOrder([o, Visit::close(0, 3), o, Visit::write(1, 3, b"x")])(d)
     } { ((), (Refl(), ((), (Refl(), ())))) }
+
+    // Two files can use the very same descriptor. The Linux transcript
+    // sees both writes. Each slot sees only its own. The local refusal
+    // for a short path buffer is absent from every projection.
+    theorem transcript_after_reuse: {
+        let o := Visit::open(true, List::replicate(4096, 0));
+        let path := [Visit::open(true, b"bad"), o, Visit::write(1, 3, b"a"), Visit::close(1, 3),
+            o, Visit::write(2, 3, b"b"), Visit::close(2, 3)];
+        let opened := Linux::Request::open_write([]);
+        let first := Linux::Request::write(3, b"a");
+        let second := Linux::Request::write(3, b"b");
+        let close := Linux::Request::close(3);
+        (Transcript::requests(None, path), Transcript::requests(Some(0), path),
+            Transcript::requests(Some(1), path), Transcript::requests(Some(2), path), Transcript::requests(Some(3), path)) =
+            ([opened, first, close, opened, second, close], [opened, close, opened, close], [], [first], [second])
+    } { Refl() }
 
     // Closing a channel with a reserved number also retires its slot.
     // Its history is preserved even though Linux never sees the close.

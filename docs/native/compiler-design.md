@@ -2253,7 +2253,10 @@ For example, a copy can [open two files, read, write, then close both](../../lib
 
 - [`Travel`](../../lib/native/owning/proofs/file_trace.hthr) describes a path through the disk. Each open attempt issues a fresh slot, even if the caller will discard it on error. A read, write or close needs an issued slot that has yet to be returned. `Outcome::ordered` proves this for the whole path.
 - [`replay`](../../lib/native/owning/proofs/file_replay.hthr) records requests going forward. Working backwards from any continuation, it gives each Linux reply to the stream that asked. This also works when a reply determines the next file used. Once Linux runs out of replies, all streams run out together. `Outcome::replayed` proves that the same schedule reconstructs the final disk and the assignment of replies.
-- `Outcome::recorded` locates the source pool in the return values and identifies its control history, its next slot and the history of each returned channel. These claims concern the order and contents of requests. Two paths can name the same file, and a write can fail.
+- `Outcome::recorded` locates the source pool in the return values and identifies its control history, its next slot and the history of each returned channel.
+- [`Outcome::transcript` and `Outcome::histories`](../../lib/native/owning/file_history.hthr) give equations for the lists themselves. From the same schedule, `Transcript::requests(None, visits)` gives the new requests on the Linux disk, `Some(0)` selects the control requests and `Some(Succ(k))` selects the traffic of the file in slot `k`. A guard that returns locally adds no request. A failed close still ends the file's history.
+
+These claims concern the order and contents of requests. Two paths can name the same file, and a write can fail.
 
 *Per-function routines.* Non-trivial callees (recursive, looping, or large helpers — whether from the library or user code) are split upfront into their own content-addressed cached routines (`routines.rs`), so `Output::write`, `Paged::write`, `write_number`, regex helpers, and user helpers each compile once and are shared across calls and builds, while the proved cost-model optimizer ([`placing`](../../lib/native/optimize/placing.hthr)) re-inlines tiny and hot-loop leaf callees into callers.
 
