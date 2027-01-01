@@ -188,9 +188,48 @@ impl Module {
         self.resource_sigs.get(&id)
     }
 
+    /// Borrowing (`&mut`) metadata declared on `id`, if any.
+    pub fn lends(&self, id: u32) -> Option<&Lends> {
+        self.lends.get(&id)
+    }
+
+    /// Parameter `(Mode, Option<name>)` metadata stored for `id`, if any.
+    pub fn param_info(&self, id: u32) -> Option<Vec<(Mode, Option<String>)>> {
+        self.modes.get(&id).map(|ps| {
+            ps.iter()
+                .map(|p| (p.mode, p.label().map(str::to_owned)))
+                .collect()
+        })
+    }
+
+    /// Whether `id` was explicitly registered as a trusted resource leaf primitive
+    /// via `register resource_primitive <fn>;`.
+    pub fn is_resource_primitive(&self, id: u32) -> bool {
+        self.registrations.resource_primitive.contains(&id)
+    }
+
+    /// All declaration IDs registered as trusted resource leaf primitives.
+    pub fn resource_primitives(&self) -> &[u32] {
+        &self.registrations.resource_primitive
+    }
+
+    /// Whether this module (or its imports) declares any `linear` family or Option B `ResourceSig`.
+    pub fn has_any_resources(&self) -> bool {
+        !self.resource_sigs.is_empty() || self.families.values().any(|f| f.linear)
+    }
+
     /// Whether nominal family `id` was explicitly declared `linear`.
     pub fn is_linear_family(&self, id: u32) -> bool {
         self.families.get(&id).is_some_and(|f| f.linear)
+    }
+
+    /// Full canonical names (`module::path::Name`) of every `linear` nominal family in scope.
+    pub fn linear_family_names(&self) -> std::collections::BTreeSet<String> {
+        self.families
+            .iter()
+            .filter(|(_, f)| f.linear)
+            .map(|(&id, _)| self.global_name(id))
+            .collect()
     }
 
     /// Structural linearity check on a checked kernel type expression `ty`:

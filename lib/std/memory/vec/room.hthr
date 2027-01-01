@@ -239,6 +239,34 @@ namespace RoomVec<A> {
         self := self.pushed(x);
     }
 
+    // Remove and return the last item when the vector is non-empty.
+    fn pop_back(self: &mut RoomVec<A>, non_empty: 0 < self.len) → A {
+        have fits := self.fits;
+        let last := self.len - 1;
+        let x := self.places.get(last.to_nat(), self.filled(last.to_nat(), by omega));
+        self := RoomVec {
+            room: self.room,
+            places: self.places,
+            len: last,
+            fits: by omega,
+            filled: λ i low => self.filled(i, by omega),
+        };
+        x
+    }
+
+    // Remove and return the last item, or `None` when empty.
+    fn pop(self: &mut RoomVec<A>) → Option<A> {
+        if some: 0 < self.len {
+            Some(self.pop_back(some))
+        } else {
+            None
+        }
+    }
+
+    // Consume a provably empty vector (`self.len = 0`), required to release a `RoomVec`
+    // holding linear resources.
+    fn drop_empty(self: RoomVec<A>, empty: self.len = 0) → Unit { () }
+
     // Item `i`. The length has a proof that it is written.
     fn at(self: RoomVec<A>, i: u64, low: i < self.len) → A { self.places.get(i.to_nat(), self.filled(i.to_nat(), low)) }
 }
@@ -419,4 +447,39 @@ theorem push_tight<A>(v: RoomVec<A>, x: A, more: Countable(v), tight: Tight(v)):
             small
         },
     )
+}
+
+theorem pop_back_len<A>(v: RoomVec<A>, non_empty: 0 < v.len): let was := v; let _ := v.pop_back(non_empty); v.len = was.len - 1 {
+    Refl()
+}
+
+theorem pop_back_items<A>(v: RoomVec<A>, non_empty: 0 < v.len): let was := v; let x := v.pop_back(non_empty); was.items() = v.items() ++ [x] {
+    let last := v.len - 1;
+    have step: v.len.to_nat() = Succ(last.to_nat()) := by omega;
+    have look: v.places.look(last.to_nat()) = Some(RoomVec::pop_back(v, non_empty).fst) :=
+        Slots::look_get(v.places, last.to_nat(), _);
+    cong_fn(items_of(v.places.look), step).trans(items_next(v.places.look, last.to_nat(), _, look))
+}
+
+theorem pop_empty<A>(v: RoomVec<A>, empty: v.len = 0): let was := v; let r := v.pop(); r = None ∧ v = was {
+    rw(RoomVec::pop);
+    if some: 0 < v.len { false_elim(by omega) } else { ⟨Refl(), Refl()⟩ }
+}
+
+theorem prev_below(n: u64, non_empty: 0 < n): n - 1 < n { by omega }
+
+theorem pop_non_empty<A>(v: RoomVec<A>, non_empty: 0 < v.len):
+    let was := v;
+    let r := v.pop();
+    r = Some(was.at(was.len - 1, prev_below(was.len, non_empty))) ∧ v.len = was.len - 1
+{
+    rw(RoomVec::pop);
+    if some: 0 < v.len {
+        ⟨
+            cong_fn(Some, Option::some_inj(Slots::look_get(v.places, (v.len - 1).to_nat(), _).symm.trans(Slots::look_get(v.places, (v.len - 1).to_nat(), _)))),
+            Refl(),
+        ⟩
+    } else {
+        false_elim(some(non_empty))
+    }
 }

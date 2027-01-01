@@ -52,7 +52,7 @@ impl Failures {
     }
 
     pub(super) fn add(&mut self, label: &str, source: &str, found: &editor::Mistakes) {
-        let errors = found.errors.iter().map(|d| files::diagnostic(label, source, d.span, &d.message)).collect();
+        let errors = found.errors.iter().map(|d| files::diagnostic_with_notes(label, source, d.span, &d.message, &d.notes)).collect();
         // By what they are about, in the order of the text.
         let mut left: BTreeMap<(u32, &str), Vec<String>> = BTreeMap::new();
         for (name, (span, broken)) in &found.left_out { left.entry((span.start, broken)).or_default().push(name.clone()) }

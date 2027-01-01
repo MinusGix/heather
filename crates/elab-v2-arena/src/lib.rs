@@ -11,6 +11,7 @@ mod lend;
 pub use lend::Lends;
 mod resource;
 pub use resource::{ResourceParamMode, ResourceReturnMode, ResourceSig};
+mod resource_check;
 mod bridge;
 pub mod derive_wire;
 mod derive_show;
@@ -245,6 +246,8 @@ struct Elab<'a, 'b> {
     /// what those before it kept.
     kept_at: Vec<kept::Known>,
     after: Vec<kept::After>,
+    /// Post-loop negated condition facts (`¬cond(end)`) recorded after non-breaking `while` loops.
+    while_facts: Vec<(Vec<E>, E, E)>,
     /// Where the context has a variable in place of what such a loop gave.
     results: Vec<usize>,
     /// A guess is tried, and nobody reads why it fails.
@@ -260,6 +263,8 @@ struct Elab<'a, 'b> {
     ctx_spans: Vec<(usize, SymId, s::Span)>,
     /// Binder source spans keyed by `lets` index (populated only when `record_info`).
     let_spans: Vec<(usize, SymId, s::Span)>,
+    /// Facts collected for check-time linear resource verification (allocated only when needed).
+    resource_facts: Option<resource_check::ResourceFacts>,
     block_end: u32,
     ctx: &'b mut Vec<(Option<SymId>, E)>,
 }
@@ -274,6 +279,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             notes: vec![],
             ctx_spans: vec![],
             let_spans: vec![],
+            resource_facts: None,
             block_end: 0,
             function: None,
             cases: None,
@@ -321,6 +327,7 @@ impl<'a, 'b> Elab<'a, 'b> {
             starts: vec![],
             kept_at: vec![],
             after: vec![],
+            while_facts: vec![],
             results: vec![],
             guessing_kept: false,
             one_try: false,
@@ -398,6 +405,7 @@ impl<'a> Elab<'a, '_> {
     }
     fn check_at(&mut self, i: Index, t: E, d: usize, body: bool) -> Result<E> {
         if self.module.record_info { self.note_expected(self.ast[i].span, t); }
+        self.record_expr_ty(i, t);
         if trace::watched() { return self.traced("check", Some(i), String::new(), |el| el.check_now(i, t, d, body)) }
         self.check_now(i, t, d, body)
     }
@@ -760,9 +768,10 @@ impl<'a> Elab<'a, '_> {
         let kept = (self.pending.clone(), self.inferred.clone(), self.late.clone(), self.unfilled.clone(), self.guesses.clone(), self.targets.clone(), self.defers.clone(), self.ordered.clone(), self.values.clone());
         let sizes = [self.ctx.len(), self.lets.len(), self.locals.len(), self.children.len(), self.loops.len(), self.choices.len(),
             self.ran.len(), self.open.len(), self.ends.len(), self.moved.len(), self.vars.len(), self.guessed.len(), self.starts.len(), self.splits.len(), self.notes.len(), self.equations.len(), self.arms.len(), self.passed.len(), self.facts.len(), self.kept_at.len(), self.after.len(),
-            self.results.len(), self.points.len(), self.below.len(), self.symbols.len(), self.signs.len(), self.ctx_spans.len(), self.let_spans.len()];
+            self.results.len(), self.points.len(), self.below.len(), self.symbols.len(), self.signs.len(), self.ctx_spans.len(), self.let_spans.len(), self.while_facts.len()];
         let (recursive_parent, deep) = (self.recursive_parent, self.deep);
         let saved_reads = self.read_before.borrow().len();
+        let rf_mark = self.resource_facts.as_ref().map(resource_check::ResourceFacts::mark);
         let written = self.module.written.borrow().as_ref().map_or(0, |w| w.len());
         let warnings = self.module.warnings.borrow().len();
         let remarks = self.module.remarks.borrow().len();
@@ -813,6 +822,8 @@ impl<'a> Elab<'a, '_> {
             self.signs.truncate(sizes[25]);
             self.ctx_spans.truncate(sizes[26]);
             self.let_spans.truncate(sizes[27]);
+            self.while_facts.truncate(sizes[28]);
+            if let (Some(rf), Some(m)) = (&mut self.resource_facts, rf_mark) { rf.truncate(m); }
             (self.recursive_parent, self.deep) = (recursive_parent, deep);
             self.read_before.borrow_mut().truncate(saved_reads);
             self.a.rollback(mark);

@@ -898,6 +898,206 @@ namespace Native::Contract {
         Header::bytes_eq(object_contents_note_payload(all, entries), bytes)
     }
 
+    // ## Optional linear-resource verification clauses (`[checked] resources` + `[presumed] resource-primitive`)
+
+    // Summary of whole-program `Native::Resource::Compose::ProgChecked` verification and
+    // trusted `register resource_primitive` leaf signatures.
+    struct ResourceDoc {
+        checked_count: ℕ,
+        primitives: List<List<u8>>,
+    }
+
+    fn resource_clauses(doc: ResourceDoc) → List<Clause> {
+        if Nat::eq_bool(doc.checked_count, 0) && doc.primitives.is_nil() {
+            []
+        } else {
+            let chk := [
+                Clause::mk(
+                    Basis::checked,
+                    b"resources",
+                    b"whole-program Compose::ProgChecked over "
+                        ++ doc.checked_count.decimal()
+                        ++ b" checked routine(s) (exact linear conservation, split/merge parent-child ordering, and multi-pin steadiness).",
+                ),
+            ];
+            let prims := doc.primitives.map(λ p =>
+                Clause::mk(
+                    Basis::presumed,
+                    b"resource-primitive " ++ p,
+                    b"trusted `register resource_primitive` leaf signature assumed to uphold its PCM CallSpec.",
+                ));
+            chk ++ prims
+        }
+    }
+
+    fn resource_note_lines(doc: ResourceDoc) → List<List<u8>> {
+        if Nat::eq_bool(doc.checked_count, 0) && doc.primitives.is_nil() {
+            []
+        } else {
+            [
+                b"resources_checked=" ++ doc.checked_count.decimal(),
+                b"resource_primitives=" ++ join_nonempty(doc.primitives, b",", b"none"),
+            ]
+        }
+    }
+
+    fn standalone_contract_with_resources(s: Standalone, pie: Bool, stack: StackMode, res: ResourceDoc) → Contract {
+        let base := standalone_contract(s, pie, stack);
+        Contract::mk(base.target, base.clauses ++ resource_clauses(res))
+    }
+
+    fn render_standalone_contract_with_resources(
+        s: Standalone,
+        pie: Bool,
+        stack: StackMode,
+        res: ResourceDoc,
+    ) → List<u8> {
+        render_contract(standalone_contract_with_resources(s, pie, stack, res))
+    }
+
+    fn standalone_note_payload_with_resources(s: Standalone, pie: Bool, stack: StackMode, res: ResourceDoc) → List<u8> {
+        let base := standalone_note_payload(s, pie, stack);
+        let extra := resource_note_lines(res).flat_map(λ l => l ++ b"\n");
+        base ++ extra
+    }
+
+    fn standalone_contract_with_resources_outcome(s: Standalone, pie: Bool, stack: StackMode, res: ResourceDoc) → ℕ {
+        answer(render_standalone_contract_with_resources(s, pie, stack, res))
+    }
+
+    fn standalone_note_with_resources_outcome(s: Standalone, pie: Bool, stack: StackMode, res: ResourceDoc) → ℕ {
+        answer(standalone_note_payload_with_resources(s, pie, stack, res))
+    }
+
+    fn is_standalone_contract_with_resources(
+        s: Standalone,
+        pie: Bool,
+        stack: StackMode,
+        res: ResourceDoc,
+        bytes: List<u8>,
+    ) → Bool {
+        Header::bytes_eq(render_standalone_contract_with_resources(s, pie, stack, res), bytes)
+    }
+
+    fn is_standalone_note_with_resources(
+        s: Standalone,
+        pie: Bool,
+        stack: StackMode,
+        res: ResourceDoc,
+        bytes: List<u8>,
+    ) → Bool {
+        Header::bytes_eq(standalone_note_payload_with_resources(s, pie, stack, res), bytes)
+    }
+
+    fn object_contract_ext_with_resources(
+        all: Contents,
+        entries: List<Header::ExportEntry>,
+        wrap_bytes, wrap_plt32: ℕ,
+        foreigns: List<Header::ForeignDoc>,
+        res: ResourceDoc,
+    ) → Contract {
+        let base := object_contract_ext(all, entries, wrap_bytes, wrap_plt32, foreigns);
+        Contract::mk(base.target, base.clauses ++ resource_clauses(res))
+    }
+
+    fn render_object_contract_ext_with_resources(
+        all: Contents,
+        entries: List<Header::ExportEntry>,
+        wrap_bytes, wrap_plt32: ℕ,
+        foreigns: List<Header::ForeignDoc>,
+        res: ResourceDoc,
+    ) → List<u8> {
+        render_contract(object_contract_ext_with_resources(all, entries, wrap_bytes, wrap_plt32, foreigns, res))
+    }
+
+    fn object_note_payload_ext_with_resources(
+        all: Contents,
+        entries: List<Header::ExportEntry>,
+        wrap_bytes, wrap_plt32: ℕ,
+        foreigns: List<Header::ForeignDoc>,
+        res: ResourceDoc,
+    ) → List<u8> {
+        let base := object_note_payload_ext(all, entries, wrap_bytes, wrap_plt32, foreigns);
+        let extra := resource_note_lines(res).flat_map(λ l => l ++ b"\n");
+        base ++ extra
+    }
+
+    fn object_contract_ext_with_resources_outcome(
+        all: Contents,
+        entries: List<Header::ContentsEntry>,
+        wrap_bytes, wrap_plt32: ℕ,
+        foreigns: List<Header::ForeignDoc>,
+        res: ResourceDoc,
+    ) → ℕ {
+        answer(render_object_contract_ext_with_resources(
+            all,
+            Header::resolve_entries(all, entries),
+            wrap_bytes,
+            wrap_plt32,
+            foreigns,
+            res,
+        ))
+    }
+
+    fn object_note_ext_with_resources_outcome(
+        all: Contents,
+        entries: List<Header::ContentsEntry>,
+        wrap_bytes, wrap_plt32: ℕ,
+        foreigns: List<Header::ForeignDoc>,
+        res: ResourceDoc,
+    ) → ℕ {
+        answer(object_note_payload_ext_with_resources(
+            all,
+            Header::resolve_entries(all, entries),
+            wrap_bytes,
+            wrap_plt32,
+            foreigns,
+            res,
+        ))
+    }
+
+    fn is_object_contract_ext_with_resources(
+        all: Contents,
+        entries: List<Header::ContentsEntry>,
+        wrap_bytes, wrap_plt32: ℕ,
+        foreigns: List<Header::ForeignDoc>,
+        res: ResourceDoc,
+        bytes: List<u8>,
+    ) → Bool {
+        Header::bytes_eq(
+            render_object_contract_ext_with_resources(
+                all,
+                Header::resolve_entries(all, entries),
+                wrap_bytes,
+                wrap_plt32,
+                foreigns,
+                res,
+            ),
+            bytes,
+        )
+    }
+
+    fn is_object_note_ext_with_resources(
+        all: Contents,
+        entries: List<Header::ContentsEntry>,
+        wrap_bytes, wrap_plt32: ℕ,
+        foreigns: List<Header::ForeignDoc>,
+        res: ResourceDoc,
+        bytes: List<u8>,
+    ) → Bool {
+        Header::bytes_eq(
+            object_note_payload_ext_with_resources(
+                all,
+                Header::resolve_entries(all, entries),
+                wrap_bytes,
+                wrap_plt32,
+                foreigns,
+                res,
+            ),
+            bytes,
+        )
+    }
+
     // ## Canonical `Elf::Note` builders (`HEATHER\0`, `NT_HEATHER_CONTRACT`, `NT_HEATHER_PROOF`)
 
     // Contract note (`owner = b"HEATHER\0"`, `type = NT_HEATHER_CONTRACT = 1`).
@@ -1126,6 +1326,48 @@ namespace Native::Contract {
         h: is_object_note(all, entries, bytes) = true,
     ): object_contents_note_payload(all, entries) = bytes {
         Header::bytes_dec_eq.yes(object_contents_note_payload(all, entries), bytes, h)
+    }
+
+    theorem standalone_contract_with_resources_is(
+        s: Standalone, pie: Bool, stack: StackMode, res: ResourceDoc, bytes: List<u8>,
+        h: is_standalone_contract_with_resources(s, pie, stack, res, bytes) = true,
+    ): render_standalone_contract_with_resources(s, pie, stack, res) = bytes {
+        Header::bytes_dec_eq.yes(render_standalone_contract_with_resources(s, pie, stack, res), bytes, h)
+    }
+
+    theorem standalone_note_with_resources_is(
+        s: Standalone, pie: Bool, stack: StackMode, res: ResourceDoc, bytes: List<u8>,
+        h: is_standalone_note_with_resources(s, pie, stack, res, bytes) = true,
+    ): standalone_note_payload_with_resources(s, pie, stack, res) = bytes {
+        Header::bytes_dec_eq.yes(standalone_note_payload_with_resources(s, pie, stack, res), bytes, h)
+    }
+
+    theorem object_contract_ext_with_resources_is(
+        all: Contents, entries: List<Header::ContentsEntry>, wrap_bytes, wrap_plt32: ℕ,
+        foreigns: List<Header::ForeignDoc>, res: ResourceDoc, bytes: List<u8>,
+        h: is_object_contract_ext_with_resources(all, entries, wrap_bytes, wrap_plt32, foreigns, res, bytes) = true,
+    ):
+        render_object_contract_ext_with_resources(all, Header::resolve_entries(all, entries), wrap_bytes, wrap_plt32, foreigns, res) = bytes
+    {
+        Header::bytes_dec_eq.yes(
+            render_object_contract_ext_with_resources(all, Header::resolve_entries(all, entries), wrap_bytes, wrap_plt32, foreigns, res),
+            bytes,
+            h,
+        )
+    }
+
+    theorem object_note_ext_with_resources_is(
+        all: Contents, entries: List<Header::ContentsEntry>, wrap_bytes, wrap_plt32: ℕ,
+        foreigns: List<Header::ForeignDoc>, res: ResourceDoc, bytes: List<u8>,
+        h: is_object_note_ext_with_resources(all, entries, wrap_bytes, wrap_plt32, foreigns, res, bytes) = true,
+    ):
+        object_note_payload_ext_with_resources(all, Header::resolve_entries(all, entries), wrap_bytes, wrap_plt32, foreigns, res) = bytes
+    {
+        Header::bytes_dec_eq.yes(
+            object_note_payload_ext_with_resources(all, Header::resolve_entries(all, entries), wrap_bytes, wrap_plt32, foreigns, res),
+            bytes,
+            h,
+        )
     }
 
     // Syscall allowlist soundness invariants.

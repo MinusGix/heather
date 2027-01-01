@@ -161,3 +161,11 @@ namespace StandardDisk {
         let _ := self.raw.close(f.fd);
     }
 }
+
+register resource_primitive StandardDisk::open_fd;
+
+register resource_primitive StandardDisk::read_fd_chunk;
+
+register resource_primitive StandardDisk::read_fd_line;
+
+register resource_primitive StandardDisk::close_fd;

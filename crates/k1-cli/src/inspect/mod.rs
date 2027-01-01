@@ -146,6 +146,7 @@ fn verification_to_json(v: &ProofVerification) -> Value {
         "contract_proved": v.contract_proved,
         "header_abi_proved": v.header_abi_proved,
         "rust_abi_proved": v.rust_abi_proved,
+        "resources_proved": v.resources_proved,
         "axioms": v.axioms,
         "kernel_axioms": v.kernel_axioms,
         "replayed": v.replayed,
@@ -189,6 +190,7 @@ fn print_verification(v: &ProofVerification) {
     if v.contract_proved { extras.push("contract"); }
     if v.header_abi_proved { extras.push("C header ABI"); }
     if v.rust_abi_proved { extras.push("Rust ABI"); }
+    if v.resources_proved { extras.push("resources"); }
     if v.replayed { extras.push("kernel-replayed"); }
     if !extras.is_empty() {
         println!("  checked:  {}", extras.join(", "));

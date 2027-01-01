@@ -135,6 +135,148 @@ namespace Native {
             (there, cong_fn(λ o => Owning::or_zero(o), same).trans(or_zero_get(_, h)))
         }
     }
+
+    // Erase a 1-word struct `A` to its sole runtime word inside a block of places.
+    fn unwrap_block<A>(w: Width, f: A → BitVec(bits(w)), xs: List<Option<A>>) → List<Option<BitVec(bits(w))>> {
+        match xs {
+            [] => [],
+            [o, .._] with (rest) => [
+                match o {
+                    None => None,
+                    Some(x) => Some(f(x)),
+                }, ..
+                rest
+            ],
+        }
+    }
+
+    // Definitional wrapper around `f(xs.slot(i).get(h))` with a fixed head for `register native`.
+    fn unwrap_slot_get<A>(
+        w: Width,
+        f: A → BitVec(bits(w)),
+        xs: List<Option<A>>,
+        i: ℕ,
+        h: xs.slot(i).is_some().IsTrue(),
+    ) → BitVec(bits(w)) {
+        f(xs.slot(i).get(h))
+    }
+
+    theorem unwrap_block_len<A>(
+        w: Width, f: A → BitVec(bits(w)), xs: List<Option<A>>,
+    ): unwrap_block(w, f, xs).len() = xs.len() {
+        match xs {
+            [] => Refl(),
+            [_, .._] with (ih) => cong_fn(λ n => Succ(n), ih),
+        }
+    }
+
+    theorem unwrap_block_slot<A>(w: Width, f: A → BitVec(bits(w)), xs: List<Option<A>>, i: ℕ):
+        unwrap_block(w, f, xs).slot(i) = (match xs.slot(i) {
+            None => None,
+            Some(x) => Some(f(x)),
+        })
+    {
+        match xs generalizing (i) {
+            [] => match i {
+                0 => Refl(),
+                _ + 1 => Refl(),
+            },
+            [o, .._] with (ih) => match i {
+                0 => Refl(),
+                k + 1 => ih(k),
+            },
+        }
+    }
+
+    fn unwrap_below<A>(
+        w: Width,
+        f: A → BitVec(bits(w)),
+        xs: List<Option<A>>,
+        i: ℕ,
+        h: ∥i < xs.len()∥,
+    ) → ∥i < unwrap_block(w, f, xs).len()∥ {
+        have same := unwrap_block_len(w, f, xs);
+        by omega
+    }
+
+    fn unwrap_written<A>(
+        w: Width,
+        f: A → BitVec(bits(w)),
+        xs: List<Option<A>>,
+        i: ℕ,
+        h: xs.slot(i).is_some().IsTrue(),
+    ) → unwrap_block(w, f, xs).slot(i).is_some().IsTrue() {
+        have same := unwrap_block_slot(w, f, xs, i);
+        have mapped: ∀ o: Option<A>, o.is_some().IsTrue() → (match o {
+            None => None,
+            Some(x) => Some(f(x)),
+        }).is_some().IsTrue() :=
+            λ o => match o {
+                None => λ h => h,
+                Some(_) => λ _ => Bool::is_true_of_eq(true, Refl()),
+            };
+        eq_subst_r(λ (o: Option<BitVec(bits(w))>) => o.is_some().IsTrue(), same.symm, mapped(xs.slot(i), h))
+    }
+
+    theorem unwrap_block_replace<A>(w: Width, f: A → BitVec(bits(w)), xs: List<Option<A>>, i: ℕ, o: Option<A>):
+        unwrap_block(w, f, xs.replace(i, o)) =
+        unwrap_block(w, f, xs).replace(i, match o {
+            None => None,
+            Some(x) => Some(f(x)),
+        })
+    {
+        match xs generalizing (i) {
+            [] => match i {
+                0 => Refl(),
+                _ + 1 => Refl(),
+            },
+            [_, .._] with (ih) => match i {
+                0 => Refl(),
+                k + 1 => cong_fn(Cons(_), ih(k)),
+            },
+        }
+    }
+
+    namespace Form {
+        theorem unwrap_new_block<A>(w: Width, f: A → BitVec(bits(w)), m: ℕ):
+            unwrap_block(w, f, List::replicate(m, None<A>)) = List::replicate(m, (None: Option<BitVec(bits(w))>))
+        {
+            match m {
+                0 => Refl(),
+                _ + 1 with (ih) => cong_fn(Cons(None), ih),
+            }
+        }
+
+        theorem unwrap_put_at<A>(w: Width, f: A → BitVec(bits(w)), xs: List<Option<A>>, i: ℕ, x: A, h: ∥i < xs.len()∥):
+            unwrap_block(w, f, std::data::list::words::put_at(xs, i, Some(x), h)) =
+            std::data::list::words::put_at(unwrap_block(w, f, xs), i, Some(f(x)), unwrap_below(w, f, xs, i, h))
+        {
+            unwrap_block_replace(w, f, xs, i, Some(x))
+        }
+
+        theorem unwrap_read_place<A>(
+            w: Width, f: A → BitVec(bits(w)), xs: List<Option<A>>, i: ℕ, h: xs.slot(i).is_some().IsTrue(),
+        ): unwrap_slot_get(w, f, xs, i, h) = unwrap_block(w, f, xs).slot(i).get(unwrap_written(w, f, xs, i, h)) {
+            have same := unwrap_block_slot(w, f, xs, i);
+            have aux: ∀ o: Option<A>, ∀ p: Option<BitVec(bits(w))>,
+                p = (match o {
+                    None => None,
+                    Some(x) => Some(f(x)),
+                })
+                    → ∀ ho: o.is_some().IsTrue(), ∀ hp: p.is_some().IsTrue(),
+                f(o.get(ho)) = p.get(hp) :=
+                λ o => match o {
+                    None => λ _ _ ho _ => false_elim(ho),
+                    Some(x) => λ p eq _ hp =>
+                        eq_subst_r(
+                            λ q => ∀ hq: q.is_some().IsTrue(), f(x) = q.get(hq),
+                            eq.symm,
+                            λ _ => Refl(),
+                        )(hp),
+                };
+            aux(xs.slot(i), unwrap_block(w, f, xs).slot(i), same, h, unwrap_written(w, f, xs, i, h))
+        }
+    }
 }
 
 register native Native::Form::new_block;
@@ -146,3 +288,9 @@ register native Native::Form::read_place;
 register native Native::Form::write_place_sum;
 
 register native Native::Form::read_place_sum;
+
+register native Native::Form::unwrap_new_block;
+
+register native Native::Form::unwrap_put_at;
+
+register native Native::Form::unwrap_read_place;

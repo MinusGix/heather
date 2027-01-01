@@ -53,7 +53,7 @@ impl Reader<'_, '_, '_> {
     /// Whether this is a choice that nothing can hold, since it has a thing in it such as the output of a
     /// program, or a struct with such a choice.
     pub(super) fn is_nowhere(&mut self, ty: Local) -> Result<bool> {
-        if self.machine(ty)?.is_some() || self.lent(ty)?.is_some() { return Ok(false) }
+        if self.machine(ty)?.is_some() || self.lent(ty)?.is_some() || self.word_block_item(ty)?.is_some() { return Ok(false) }
         if let Some((id, ..)) = self.choices(ty)? { return Ok(id != self.t.known("Or")? && self.kept(ty)?.is_none()) }
         let x = self.t.put(N::Triv(0))?;
         for (_, ty) in self.fields(ty, x)?.unwrap_or_default() { if self.is_nowhere(ty)? { return Ok(true) } }

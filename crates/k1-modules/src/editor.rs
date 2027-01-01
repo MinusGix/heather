@@ -29,11 +29,16 @@ pub struct Diagnostic {
     pub span: s::Span,
     pub severity: Severity,
     pub message: String,
+    pub notes: Vec<(s::Span, String)>,
 }
 
 impl Diagnostic {
     fn error(span: s::Span, message: impl Into<String>) -> Self {
-        Self { span, severity: Severity::Error, message: message.into() }
+        Self { span, severity: Severity::Error, message: message.into(), notes: Vec::new() }
+    }
+
+    fn error_with_notes(span: s::Span, message: impl Into<String>, notes: Vec<(s::Span, String)>) -> Self {
+        Self { span, severity: Severity::Error, message: message.into(), notes }
     }
 }
 
@@ -497,6 +502,7 @@ fn collect_walk_info(
                         span: w.span(),
                         severity: Severity::Error,
                         message: w.message(text),
+                        notes: Vec::new(),
                     });
                 }
             }
@@ -1118,7 +1124,11 @@ impl<'w> Walk<'w> {
     fn placed(&self, diagnostics: &[(usize, Diagnostic)]) -> impl Iterator<Item = Diagnostic> {
         diagnostics.iter().map(|(root, d)| {
             let by = self.infos[*root].span.start;
-            Diagnostic { span: s::Span { start: d.span.start.wrapping_add(by), end: d.span.end.wrapping_add(by) }, ..d.clone() }
+            let notes = d.notes.iter().map(|(ns, m)| {
+                let s = if ns.end == 0 { *ns } else { s::Span { start: ns.start.wrapping_add(by), end: ns.end.wrapping_add(by) } };
+                (s, m.clone())
+            }).collect();
+            Diagnostic { span: s::Span { start: d.span.start.wrapping_add(by), end: d.span.end.wrapping_add(by) }, notes, ..d.clone() }
         })
     }
 
@@ -1162,7 +1172,7 @@ impl<'w> Walk<'w> {
         };
         let failed = !found.is_empty();
         let said = self.m.take_warnings().into_iter().filter(|_| !failed)
-            .map(|w| Diagnostic { span: w.span(), severity: Severity::Error, message: w.message(self.text) });
+            .map(|w| Diagnostic { span: w.span(), severity: Severity::Error, message: w.message(self.text), notes: Vec::new() });
         if self.stop.asked() { return Ok(None) }
         let slot_delta = self.m.len().saturating_sub(count);
         let (stmt_known, stmt_hash) = if info.is_theorem && slot_delta == 1 { statement(self.m, &batch) } else { (None, None) };
@@ -1175,8 +1185,12 @@ impl<'w> Walk<'w> {
                 let inside = |j: &usize| { let at = self.infos[*j].span; at.start <= d.span.start && d.span.end <= at.end };
                 let root = Some(i).filter(inside).or_else(|| (0..i).find(inside)).unwrap_or(i);
                 let by = self.infos[root].span.start;
+                let notes = d.notes.into_iter().map(|(ns, m)| {
+                    let s = if ns.end == 0 { ns } else { s::Span { start: ns.start.wrapping_sub(by), end: ns.end.wrapping_sub(by) } };
+                    (s, m)
+                }).collect();
                 // The parameters of a `namespace` are before the first one, and in none.
-                (root, Diagnostic { span: s::Span { start: d.span.start.wrapping_sub(by), end: d.span.end.wrapping_sub(by) }, ..d })
+                (root, Diagnostic { span: s::Span { start: d.span.start.wrapping_sub(by), end: d.span.end.wrapping_sub(by) }, notes, ..d })
             }).collect(),
             pointed_at: false,
         }))
@@ -1188,21 +1202,22 @@ impl<'w> Walk<'w> {
         let info = &infos[i];
         let place = |span: s::Span| if span.end == 0 { info.span } else { span };
         let (span, message) = (place(e.span), e.to_string());
+        let notes: Vec<_> = e.notes.iter().map(|(ns, m)| (*ns, m.clone())).collect();
         if let Some(broken) = self.m.take_missed() {
-            let hint = Diagnostic { span, severity: Severity::Hint, message: format!("depends on broken declaration `{broken}`") };
+            let hint = Diagnostic { span, severity: Severity::Hint, message: format!("depends on broken declaration `{broken}`"), notes: Vec::new() };
             // What is wrong with the parameters of a group is said already.
             if !broken.ends_with("::#arguments") { self.follows.insert(i, broken); }
             return Ok(vec![hint])
         }
-        if !e.is_hole() { return Ok(vec![Diagnostic::error(span, message)]) }
+        if !e.is_hole() { return Ok(vec![Diagnostic::error_with_notes(span, message, notes)]) }
         // Go on after each hole, as if something of its type was there.
         self.m.list_holes(true);
         let answer = self.root(i, true, stop);
         let holes = self.m.take_holes();
         self.m.list_holes(false);
         let after = answer?.err().filter(|e| !e.is_from_hole());
-        let mut found: Vec<_> = holes.into_iter().chain(after).map(|e| Diagnostic::error(place(e.span), e.to_string())).collect();
-        if !found.iter().any(|d| d.span == span) { found.push(Diagnostic::error(span, message)) }
+        let mut found: Vec<_> = holes.into_iter().chain(after).map(|e| Diagnostic::error_with_notes(place(e.span), e.to_string(), e.notes)).collect();
+        if !found.iter().any(|d| d.span == span) { found.push(Diagnostic::error_with_notes(span, message, notes)) }
         found.sort_by_key(|d| (d.span.start, d.span.end));
         Ok(found)
     }

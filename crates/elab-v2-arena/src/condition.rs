@@ -55,7 +55,7 @@ impl Module {
             (&["||"], &["Condition::unless", "Condition::unless_left", "Condition::unless_right", "Condition::is_false"]),
             (&["while", "for"], &["Loop::run", "Pair::mk", "Pair::Named", "Loop::KeptState", "Loop::KeptState::mk", "And", "And::mk", "Nat::max", "Nat::min"]),
             (&["while"], &["sub"]),
-            (&["while"], &["Loop::repeat", "Loop::repeat_unfold", "Loop::repeat_next", "Condition::positive_if", "Condition::positive_unless"]),
+            (&["while"], &["Loop::repeat", "Loop::repeat_unfold", "Loop::repeat_next", "Loop::repeat_rule", "Condition::positive_if", "Condition::positive_unless"]),
             (&["mut"], &["Pair", "Pair::mk", "Pair::Named"]),
             (&["?", "return", "break", "continue"], &["Leaving", "Leaving::then", "Lower", "Lower::mk", "Loop::repeat_until", "Loop::repeat_until_unfold", "Loop::repeat_until_next",
                 "Loop::count_until", "Loop::count_until_unfold", "Loop::count_until_next", "Loop::count_by_until", "Loop::count_by_until_unfold", "Loop::count_by_until_next", "Loop::each_until", "Loop::each_until_unfold"]),

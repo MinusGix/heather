@@ -414,8 +414,80 @@ namespace Native::Resource::Bridge {
         ): RoundsWithPcm(round, s, e_cur, r, e_end),
     }
 
+    fn OptOpStep<A: Setoid>(
+        { op as ⋄: A → A → A },
+        { valid: A → Sort },
+        d: Pcm<A>(op, valid),
+        bound, locals: ℕ,
+        opt: Option<Op>,
+        e1, e2: Env<A>,
+    ) → Sort {
+        match opt {
+            None => e1 = e2,
+            Some(ro) => OpStep(op, valid, d, bound, locals, ro, e1, e2),
+        }
+    }
+
+    fn CallWaysWithPcm<A: Setoid>(
+        { op as ⋄: A → A → A },
+        { valid: A → Sort },
+        d: Pcm<A>(op, valid),
+        D: Native::Does,
+        G: ℕ → Signature,
+        CS: CallSpec<A>(op, valid, d),
+        spec: ResourceSpec,
+        call_id: ℕ,
+        outs: Native::Ways,
+        ts: Native::Scope,
+        name: ℕ,
+        params: List<Native::Ty>,
+        ways: Native::Ways,
+        xs: Native::Places(ts, params),
+        rs: Native::Routes(outs, ways),
+        ls: List<LabelKind>,
+        e_nat: Native::Env(ts),
+        e_pre: Env<A>,
+        left_out: Native::Left(outs),
+        e_end: Env<A>,
+    ) → Sort {
+        let arg_origins := place_nums(params)(xs).map(spec.arg_origin(call_id));
+        let vs := Native::read(params, e_nat)(xs);
+        match ways generalizing (rs) {
+            [us0] => {
+                let l0 := rs.fst;
+                let dsts0 := call_way_target(ls, ts.size, us0.len(), in_index(outs, us0, l0)).fst;
+                ∃ v0: Native::Vals(us0),
+                    D(Native::Routine::mk(name, params, [us0]), vs, Inl(v0))
+                        ∧ (Native::leave(outs, us0, l0)(v0) = left_out)
+                        ∧ ∃ e_post: Env<A>,
+                    CS.runs(spec.reg_bound, spec.locals, G(name), arg_origins, 0, dsts0, e_pre, e_post)
+                        ∧ OptOpStep(d, spec.reg_bound, spec.locals, spec.call_post_at(call_id, 0), e_post, e_end)
+            },
+            [us0, us1] => {
+                let l0 := rs.fst;
+                let l1 := rs.snd.fst;
+                let dsts0 := call_way_target(ls, ts.size, us0.len(), in_index(outs, us0, l0)).fst;
+                let dsts1 := call_way_target(ls, ts.size, us1.len(), in_index(outs, us1, l1)).fst;
+                (∃ v0: Native::Vals(us0),
+                    D(Native::Routine::mk(name, params, [us0, us1]), vs, Inl(v0))
+                        ∧ (Native::leave(outs, us0, l0)(v0) = left_out)
+                        ∧ ∃ e_post: Env<A>,
+                    CS.runs(spec.reg_bound, spec.locals, G(name), arg_origins, 0, dsts0, e_pre, e_post)
+                        ∧ OptOpStep(d, spec.reg_bound, spec.locals, spec.call_post_at(call_id, 0), e_post, e_end))
+                    ∨ (∃ v1: Native::Vals(us1),
+                        D(Native::Routine::mk(name, params, [us0, us1]), vs, Inr(Inl(v1)))
+                            ∧ (Native::leave(outs, us1, l1)(v1) = left_out)
+                            ∧ ∃ e_post: Env<A>,
+                        CS.runs(spec.reg_bound, spec.locals, G(name), arg_origins, 1, dsts1, e_pre, e_post)
+                            ∧ OptOpStep(d, spec.reg_bound, spec.locals, spec.call_post_at(call_id, 1), e_post, e_end))
+            },
+            _ => Empty,
+        }
+    }
+
     // Lockstep `Native::Code::call` transition pairing `D` (concrete values & chosen way)
-    // with `CS.runs` (ghost PCM transition on the exact same way 0 or 1 and `call_way_target` registers).
+    // with `CS.runs` (ghost PCM transition on the exact same way 0 or 1 and `call_way_target` registers),
+    // bracketed by optional ghost `call_pre_at` / `call_post_at` PCM ops.
     fn CallGoesWithPcm<A: Setoid>(
         { op as ⋄: A → A → A },
         { valid: A → Sort },
@@ -438,33 +510,9 @@ namespace Native::Resource::Bridge {
         left_out: Native::Left(outs),
         e_end: Env<A>,
     ) → Sort {
-        let arg_origins := place_nums(params)(xs).map(spec.arg_origin(call_id));
-        let vs := Native::read(params, e_nat)(xs);
-        match ways generalizing (rs) {
-            [us0] => {
-                let l0 := rs.fst;
-                let dsts0 := call_way_target(ls, ts.size, us0.len(), in_index(outs, us0, l0)).fst;
-                ∃ v0: Native::Vals(us0),
-                    D(Native::Routine::mk(name, params, [us0]), vs, Inl(v0))
-                        ∧ (Native::leave(outs, us0, l0)(v0) = left_out)
-                        ∧ CS.runs(spec.reg_bound, spec.locals, G(name), arg_origins, 0, dsts0, e_res, e_end)
-            },
-            [us0, us1] => {
-                let l0 := rs.fst;
-                let l1 := rs.snd.fst;
-                let dsts0 := call_way_target(ls, ts.size, us0.len(), in_index(outs, us0, l0)).fst;
-                let dsts1 := call_way_target(ls, ts.size, us1.len(), in_index(outs, us1, l1)).fst;
-                (∃ v0: Native::Vals(us0),
-                    D(Native::Routine::mk(name, params, [us0, us1]), vs, Inl(v0))
-                        ∧ (Native::leave(outs, us0, l0)(v0) = left_out)
-                        ∧ CS.runs(spec.reg_bound, spec.locals, G(name), arg_origins, 0, dsts0, e_res, e_end))
-                    ∨ (∃ v1: Native::Vals(us1),
-                        D(Native::Routine::mk(name, params, [us0, us1]), vs, Inr(Inl(v1)))
-                            ∧ (Native::leave(outs, us1, l1)(v1) = left_out)
-                            ∧ CS.runs(spec.reg_bound, spec.locals, G(name), arg_origins, 1, dsts1, e_res, e_end))
-            },
-            _ => Empty,
-        }
+        ∃ e_pre: Env<A>,
+            OptOpStep(d, spec.reg_bound, spec.locals, spec.call_pre_at(call_id), e_res, e_pre)
+                ∧ CallWaysWithPcm(d, D, G, CS, spec, call_id, outs, ts, name, params, ways, xs, rs, ls, e_nat, e_pre, left_out, e_end)
     }
 
     // Continuation after a `Native::Code::block`'s `first` part, carrying the ghost PCM state `e_mid`.
@@ -636,13 +684,14 @@ namespace Native::Resource::Bridge {
     ):
         Native::Goes(D, outs, ts, Native::Code::call(outs, ts, Native::Routine::mk(name, params, ways), xs, rs))(e_nat, left_out)
     {
-        match ways generalizing (rs, h) {
-            [] => false_elim(h),
+        let ⟨_, ⟨_, h_body⟩⟩ := h;
+        match ways generalizing (rs, h_body) {
+            [] => false_elim(h_body),
             [us0] => {
-                let ⟨v0, ⟨hd, ⟨eq_l, _⟩⟩⟩ := h;
+                let ⟨v0, ⟨hd, ⟨eq_l, _⟩⟩⟩ := h_body;
                 ⟨Inl(v0), (hd, eq_l)⟩
             },
-            [us0, us1] => match h {
+            [us0, us1] => match h_body {
                 Inl(h0) => {
                     let ⟨v0, ⟨hd, ⟨eq_l, _⟩⟩⟩ := h0;
                     ⟨Inl(v0), (hd, eq_l)⟩
@@ -652,7 +701,7 @@ namespace Native::Resource::Bridge {
                     ⟨Inr(Inl(v1)), (hd, eq_l)⟩
                 },
             },
-            [_, _, _, .._] => false_elim(h),
+            [_, _, _, .._] => false_elim(h_body),
         }
     }
 
@@ -985,6 +1034,18 @@ namespace Native::Resource::Bridge {
         }
     }
 
+    priv theorem wrap_opt_op_runs<A: Setoid>(
+        { op as ⋄: A → A → A }, { valid: A → Sort }, d: Pcm<A>(op, valid), G: ℕ → Signature,
+        CS: CallSpec<A>(op, valid, d), bound, locals: ℕ, opt: Option<Op>, rest: Code, e1, e2: Env<A>, out: Outcome<A>,
+        h_opt: OptOpStep(d, bound, locals, opt, e1, e2),
+        h_rest: Runs(d, G, CS, bound, locals, rest)(e2, out),
+    ): Runs(d, G, CS, bound, locals, wrap_opt_op(opt, rest))(e1, out) {
+        match opt generalizing (h_opt) {
+            None => eq_subst_r(λ e => Runs(d, G, CS, bound, locals, rest)(e, out), h_opt.symm, h_rest),
+            Some(ro) => Inl(⟨e2, ⟨⟨e2, ⟨h_opt, Refl()⟩⟩, h_rest⟩⟩),
+        }
+    }
+
     priv theorem call_simulates<A: Setoid>(
         { op as ⋄: A → A → A }, { valid: A → Sort }, d: Pcm<A>(op, valid), D: Native::Does, G: ℕ → Signature,
         CS: CallSpec<A>(op, valid, d), spec: ResourceSpec, call_id: ℕ, outs: Native::Ways, ts: Native::Scope, name: ℕ,
@@ -999,27 +1060,42 @@ namespace Native::Resource::Bridge {
         )(e_res, out)
             ∧ MatchLeft(outs, ls, left_out, out, e_end)
     {
-        match ways generalizing (rs, h) {
-            [] => false_elim(h),
-            [us0] => {
-                let ⟨v0, ⟨_, ⟨eq_l, h_cs⟩⟩⟩ := h;
-                let ⟨out, ⟨rk, m_out⟩⟩ := call_way_k_runs(d, G, CS, spec.reg_bound, spec.locals, outs, ls, ts.size, us0.len(), us0, rs.fst, v0, left_out, e_end, llen, eq_l);
-                ⟨out, ⟨Inl(⟨e_end, ⟨⟨e_end, ⟨h_cs, Refl()⟩⟩, rk⟩⟩), m_out⟩⟩
-            },
-            [us0, us1] => match h {
-                Inl(h0) => {
-                    let ⟨v0, ⟨_, ⟨eq_l, h_cs⟩⟩⟩ := h0;
+        let ⟨e_pre, ⟨h_pre, h_body⟩⟩ := h;
+        have h_core: ∃ out: Outcome<A>,
+            Runs(
+                d, G, CS, spec.reg_bound, spec.locals,
+                outline_call_core(spec, call_id, ls, ts.size, Native::Routine::mk(name, params, ways), place_nums(params)(xs), route_indices(outs, ways)(rs)),
+            )(e_pre, out)
+                ∧ MatchLeft(outs, ls, left_out, out, e_end) :=
+            match ways generalizing (rs, h_body) {
+                [] => false_elim(h_body),
+                [us0] => {
+                    let ⟨v0, ⟨_, ⟨eq_l, ⟨e_post, ⟨h_cs, h_post⟩⟩⟩⟩⟩ := h_body;
                     let ⟨out, ⟨rk, m_out⟩⟩ := call_way_k_runs(d, G, CS, spec.reg_bound, spec.locals, outs, ls, ts.size, us0.len(), us0, rs.fst, v0, left_out, e_end, llen, eq_l);
-                    ⟨out, ⟨Inl(⟨e_end, ⟨h_cs, rk⟩⟩), m_out⟩⟩
+                    let rk_post :=
+                        wrap_opt_op_runs(d, G, CS, spec.reg_bound, spec.locals, spec.call_post_at(call_id, 0), _, e_post, e_end, out, h_post, rk);
+                    ⟨out, ⟨Inl(⟨e_post, ⟨⟨e_post, ⟨h_cs, Refl()⟩⟩, rk_post⟩⟩), m_out⟩⟩
                 },
-                Inr(h1) => {
-                    let ⟨v1, ⟨_, ⟨eq_l, h_cs⟩⟩⟩ := h1;
-                    let ⟨out, ⟨rk, m_out⟩⟩ := call_way_k_runs(d, G, CS, spec.reg_bound, spec.locals, outs, ls, ts.size, us1.len(), us1, rs.snd.fst, v1, left_out, e_end, llen, eq_l);
-                    ⟨out, ⟨Inr(⟨e_end, ⟨h_cs, rk⟩⟩), m_out⟩⟩
+                [us0, us1] => match h_body {
+                    Inl(h0) => {
+                        let ⟨v0, ⟨_, ⟨eq_l, ⟨e_post, ⟨h_cs, h_post⟩⟩⟩⟩⟩ := h0;
+                        let ⟨out, ⟨rk, m_out⟩⟩ := call_way_k_runs(d, G, CS, spec.reg_bound, spec.locals, outs, ls, ts.size, us0.len(), us0, rs.fst, v0, left_out, e_end, llen, eq_l);
+                        let rk_post :=
+                            wrap_opt_op_runs(d, G, CS, spec.reg_bound, spec.locals, spec.call_post_at(call_id, 0), _, e_post, e_end, out, h_post, rk);
+                        ⟨out, ⟨Inl(⟨e_post, ⟨h_cs, rk_post⟩⟩), m_out⟩⟩
+                    },
+                    Inr(h1) => {
+                        let ⟨v1, ⟨_, ⟨eq_l, ⟨e_post, ⟨h_cs, h_post⟩⟩⟩⟩⟩ := h1;
+                        let ⟨out, ⟨rk, m_out⟩⟩ := call_way_k_runs(d, G, CS, spec.reg_bound, spec.locals, outs, ls, ts.size, us1.len(), us1, rs.snd.fst, v1, left_out, e_end, llen, eq_l);
+                        let rk_post :=
+                            wrap_opt_op_runs(d, G, CS, spec.reg_bound, spec.locals, spec.call_post_at(call_id, 1), _, e_post, e_end, out, h_post, rk);
+                        ⟨out, ⟨Inr(⟨e_post, ⟨h_cs, rk_post⟩⟩), m_out⟩⟩
+                    },
                 },
-            },
-            [_, _, _, .._] => false_elim(h),
-        }
+                [_, _, _, .._] => false_elim(h_body),
+            };
+        let ⟨out, ⟨r_core, m_out⟩⟩ := h_core;
+        ⟨out, ⟨wrap_opt_op_runs(d, G, CS, spec.reg_bound, spec.locals, spec.call_pre_at(call_id), _, e_res, e_pre, out, h_pre, r_core), m_out⟩⟩
     }
 
     priv theorem rounds_simulates<A: Setoid>(

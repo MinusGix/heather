@@ -439,7 +439,7 @@ fn build_proof(
     let k = f.params.len();
     let all_checked = format!("{0}(){1}", "(Refl(), λ _ => ".repeat(k), ")".repeat(k));
     let (each, made) = made(code, true);
-    let tail = proof_tail(emitted, Options::default(), true);
+    let tail = proof_tail(questions, emitted, Options::default(), true);
     format!(
         "// `heather run` wrote this proof for a standalone CLI runner.
 {}

@@ -396,6 +396,7 @@ impl Elab<'_, '_> {
             if let Some(&Standing { value, ty, .. }) = known.iter().rev().find(|k| k.pos == pos) {
                 let let_id = self.lets.len();
                 self.lets.push((Some(name), self.ctx.len(), value, ty));
+                self.record_binder_ty(name_node.span, ty);
                 if self.module.record_info {
                     self.bind_let_span(let_id, name, name_node.span, true);
                 }
@@ -404,6 +405,11 @@ impl Elab<'_, '_> {
             }
             if self.ctx[pos].0.is_none() {
                 self.ctx[pos].0 = Some(name);
+                if self.resource_facts.is_some() {
+                    let lift = (self.ctx.len() - pos) as u32;
+                    let bty = self.a.shift(self.ctx[pos].1, lift)?;
+                    self.record_binder_ty(name_node.span, bty);
+                }
                 if self.module.record_info {
                     self.bind_ctx_span(pos, name, name_node.span);
                 }
@@ -415,6 +421,7 @@ impl Elab<'_, '_> {
             let ty = self.a.shift(self.ctx[pos].1, lift)?;
             let let_id = self.lets.len();
             self.lets.push((Some(name), self.ctx.len(), value, ty));
+            self.record_binder_ty(name_node.span, ty);
             if self.module.record_info {
                 self.bind_let_span(let_id, name, name_node.span, true);
             }

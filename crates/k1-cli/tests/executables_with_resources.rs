@@ -302,6 +302,65 @@ fn paste_dynamic_open_fd_list_with_defer_and_drain() {
         .unwrap();
     assert_eq!(drain_out.status.code(), Some(0));
     assert_eq!(String::from_utf8_lossy(&drain_out.stdout), "a1\tc1\na2\t\n");
+
+    // Inline hoisted `defer { for ...; files.close_all(&mut disk); }` across multiple `?` exits (no drain helper fn!).
+    at.write(
+        "paste_inline_defer.hthr",
+        r#"import std::std;
+import std::world::disk;
+import std::world::open_fd_list;
+import std::world::output;
+
+fn run_paste(files: &mut OpenFdList, disk: &mut StandardDisk, out: &mut Output) → Result<Unit, Error> {
+    for _ in (65536: u64) {
+        let more := files.paste_round(&mut disk, &mut out)?;
+        if ! more { break; }
+    }
+    Ok(())
+}
+
+fn main(args: List<Text>, disk: &mut StandardDisk, out: &mut Output) → Result<Unit, Error> {
+    let mut files := OpenFdList::new(&mut disk);
+    defer {
+        for _ in (65536: u64) {
+            match files.pop(&mut disk) {
+                Some(f) => disk.close_fd(f),
+                None => break,
+            }
+        }
+        files.close_all(&mut disk);
+    };
+    for path in args {
+        let f := disk.open_fd(path)?;
+        files.push(&mut disk, f);
+    }
+    run_paste(&mut files, &mut disk, &mut out)?;
+    Ok(())
+}
+"#,
+    );
+    at.beside(&["build", "paste_inline_defer.hthr", "--proof", "inline_proof.hthr"]);
+    let inline_proof = at.read("inline_proof.hthr");
+    assert!(inline_proof.contains("theorem resource_prog_checked: Native::Resource::Compose::ProgChecked(resource_prog)"));
+    at.beside(&["check", "inline_proof.hthr"]);
+    let inline_out = Command::new(at.0.join("paste_inline_defer"))
+        .args(["a.txt", "b.txt", "c.txt"])
+        .current_dir(&at.0)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(inline_out.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&inline_out.stdout), "a1\tb1\tc1\na2\tb2\t\n\tb3\t\n");
+    let inline_fail = Command::new(at.0.join("paste_inline_defer"))
+        .args(["a.txt", "missing.txt"])
+        .current_dir(&at.0)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(inline_fail.status.code(), Some(1));
+    assert!(inline_fail.stdout.is_empty());
 }
 
 #[test]
@@ -389,6 +448,9 @@ fn close_mock(d: &mut MockDisk, f: merge(d) MockFd) {
     d.id := d.id + f.fd;
 }
 
+register resource_primitive open_mock;
+register resource_primitive close_mock;
+
 fn bad_parent(d1: &mut MockDisk, d2: &mut MockDisk) {
     let f := open_mock(&mut d1);
     close_mock(&mut d2, f);
@@ -412,6 +474,9 @@ fn pin_buf(buf: &mut List<u8>) → pin(buf) PinGuard {
 fn unpin_buf(g: unpin PinGuard) {
     let _ := g.token;
 }
+
+register resource_primitive pin_buf;
+register resource_primitive unpin_buf;
 
 fn read_steady(buf: &mut steady List<u8>) → u64 {
     BitVec::of_nat(buf.len())
@@ -437,11 +502,188 @@ fn mutate_buf(buf: &mut List<u8>) {
     unpin_buf(g);
     mutate_buf(&mut buf);
 }}\n"));
-    at.beside(&["build", "pin_good.hthr", "--export", "good_pin", "--obj", "pin_good.o", "--proof", "pin_proof.hthr"]);
+    at.beside(&["build", "pin_good.hthr", "--export", "good_pin", "--obj", "pin_good.o", "--proof", "pin_proof.hthr", "--contract", "pin_good.contract", "--note"]);
     let pin_proof = at.read("pin_proof.hthr");
     assert!(
         pin_proof.contains("theorem resource_0: Native::Resource::Bridge::check_part("),
         "expected kernel-checked resource theorem in pin_proof.hthr"
     );
+    assert!(
+        pin_proof.contains("theorem resource_prog_checked: Native::Resource::Compose::ProgChecked(resource_prog)"),
+        "expected whole-program ProgChecked theorem in pin_proof.hthr"
+    );
+    assert!(
+        pin_proof.contains("theorem resource_sound_0: Native::Resource::Bridge::PartProgramSound("),
+        "expected PartProgramSound theorem in pin_proof.hthr"
+    );
+    let pin_contract = at.read("pin_good.contract");
+    assert!(pin_contract.contains("[checked] resources:"), "expected [checked] resources in contract:\n{pin_contract}");
+    assert!(pin_contract.contains("[presumed] resource-primitive"), "expected [presumed] resource-primitive in contract:\n{pin_contract}");
+    assert!(pin_contract.contains("pin_buf") && pin_contract.contains("unpin_buf"), "expected pin_buf/unpin_buf in contract:\n{pin_contract}");
     at.beside(&["check", "pin_proof.hthr"]);
+    let inspected = at.beside(&["inspect", "pin_good.o", "--proof", "pin_proof.hthr", "--notes"]);
+    assert!(inspected.contains("VERIFIED (object, 0 axioms"), "expected verified object:\n{inspected}");
+    assert!(inspected.contains("resources"), "expected resources in inspect output:\n{inspected}");
+    assert!(inspected.contains("resources_checked="), "expected resources_checked in note:\n{inspected}");
+    assert!(inspected.contains("resource_primitives="), "expected resource_primitives in note:\n{inspected}");
 }
+
+#[test]
+fn standalone_resource_contract_note_and_inspect() {
+    let at = Place::new("res-contract-note");
+    at.write("copy_two.hthr", COPY_TWO);
+    at.beside(&["build", "copy_two.hthr", "--proof", "proof.hthr", "--contract", "copy_two.contract", "--note"]);
+    let proof = at.read("proof.hthr");
+    assert!(proof.contains("theorem resource_prog_checked: Native::Resource::Compose::ProgChecked(resource_prog)"));
+    assert!(proof.contains("theorem resource_sound_0: Native::Resource::Bridge::PartProgramSound("));
+    let contract = at.read("copy_two.contract");
+    assert!(contract.contains("[checked] resources:"), "contract:\n{contract}");
+    assert!(
+        contract.contains("[presumed] resource-primitive std::world::open_fd::StandardDisk::open_fd"),
+        "expected open_fd primitive in contract:\n{contract}"
+    );
+    assert!(
+        contract.contains("[presumed] resource-primitive std::world::open_fd::StandardDisk::close_fd"),
+        "expected close_fd primitive in contract:\n{contract}"
+    );
+    assert!(
+        contract.contains("[presumed] resource-primitive std::world::open_fd::StandardDisk::read_fd_line"),
+        "expected read_fd_line primitive in contract:\n{contract}"
+    );
+    at.beside(&["check", "proof.hthr"]);
+    let inspected = at.beside(&["inspect", "copy_two", "--proof", "proof.hthr", "--notes"]);
+    assert!(inspected.contains("VERIFIED (executable, 0 axioms"), "inspect:\n{inspected}");
+    assert!(inspected.contains("resources"), "expected resources in checked list:\n{inspected}");
+    assert!(inspected.contains("resources_checked="), "expected resources_checked in note:\n{inspected}");
+    assert!(inspected.contains("resource_primitives="), "expected resource_primitives in note:\n{inspected}");
+}
+
+#[test]
+fn generic_roomvec_open_fd_with_hoisted_defer_and_pcm_ops() {
+    let at = Place::new("roomvec-open-fd");
+    at.write(
+        "cat_rev_roomvec.hthr",
+        r#"import std::std;
+import std::memory::vec::room;
+import std::world::disk;
+import std::world::open_fd;
+import std::world::output;
+
+fn cat_and_close(f: merge(disk) OpenFd, disk: &mut StandardDisk, out: &mut Output) → Result<Unit, Error> {
+    let mut f := f;
+    defer disk.close_fd(f);
+    for _ in (65536: u64) {
+        let more := disk.read_fd_line(&mut f, &mut out)?;
+        if ! more { break; }
+        out.write(b"\n")?;
+    }
+    Ok(())
+}
+
+fn main(args: List<Text>, disk: &mut StandardDisk, out: &mut Output) → Result<Unit, Error> {
+    let mut files := RoomVec::new<OpenFd>();
+    defer {
+        while 0 < files.len decreasing files.len.to_nat() {
+            have h: 0 < files.len := by omega;
+            have shrunk := pop_back_len(files, h);
+            let f := files.pop_back(h);
+            disk.close_fd(f);
+        }
+        files.drop_empty(by omega);
+    };
+    for path in args {
+        let f := disk.open_fd(path)?;
+        files.push(f);
+    }
+    match files.pop() {
+        Some(f) => cat_and_close(f, &mut disk, &mut out)?,
+        None => {},
+    }
+    Ok(())
+}
+"#,
+    );
+    at.beside(&[
+        "build",
+        "cat_rev_roomvec.hthr",
+        "--proof",
+        "proof.hthr",
+        "--contract",
+        "cat_rev_roomvec.contract",
+        "--note",
+    ]);
+    let proof = at.read("proof.hthr");
+    assert!(
+        proof.contains("Native::Resource::Op::pack("),
+        "expected Op::pack for RoomVec::new<OpenFd> in proof.hthr"
+    );
+    assert!(
+        proof.contains("Native::Resource::Op::absorb("),
+        "expected Op::absorb for RoomVec::push<OpenFd> in proof.hthr"
+    );
+    assert!(
+        proof.contains("Native::Resource::Op::extract("),
+        "expected Op::extract for RoomVec::pop/pop_back<OpenFd> in proof.hthr"
+    );
+    assert!(
+        proof.contains("Native::Resource::Op::unpack("),
+        "expected Op::unpack for RoomVec::drop_empty<OpenFd> in proof.hthr"
+    );
+    assert!(
+        proof.contains("theorem resource_prog_checked: Native::Resource::Compose::ProgChecked(resource_prog)"),
+        "expected ProgChecked in proof.hthr"
+    );
+    assert!(
+        proof.contains("theorem resource_sound_0: Native::Resource::Bridge::PartProgramSound("),
+        "expected PartProgramSound in proof.hthr"
+    );
+
+    let contract = at.read("cat_rev_roomvec.contract");
+    assert!(contract.contains("[checked] resources:"), "contract:\n{contract}");
+    assert!(
+        contract.contains("[presumed] resource-primitive std::memory::vec::room::RoomVec::push"),
+        "expected RoomVec container primitive disclosed in contract:\n{contract}"
+    );
+    at.beside(&["check", "proof.hthr"]);
+    let inspected = at.beside(&["inspect", "cat_rev_roomvec", "--proof", "proof.hthr", "--notes"]);
+    assert!(inspected.contains("VERIFIED (executable, 0 axioms"), "inspect:\n{inspected}");
+    assert!(inspected.contains("resources"), "expected resources in inspect output:\n{inspected}");
+
+    at.write("a.txt", "a1\na2\n");
+    at.write("b.txt", "b1\nb2\nb3\n");
+    at.write("c.txt", "c1\nc2\n");
+
+    // 3 simultaneously open files: pops & prints last (`c.txt`) via `RoomVec::pop` + `cat_and_close`,
+    // then hoisted `defer while` pops & closes remaining `b.txt`, `a.txt` via `RoomVec::pop_back` + `drop_empty`.
+    let out = Command::new(at.0.join("cat_rev_roomvec"))
+        .args(["a.txt", "b.txt", "c.txt"])
+        .current_dir(&at.0)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "c1\nc2\n");
+
+    // 0 files -> `files.pop()` takes `None` arm, empty stdout, exit 0.
+    let empty_out = Command::new(at.0.join("cat_rev_roomvec"))
+        .current_dir(&at.0)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(empty_out.status.code(), Some(0));
+    assert!(empty_out.stdout.is_empty());
+
+    // Mid-loop `?` error on 3rd file triggers hoisted `defer { while 0 < files.len ... files.drop_empty(...); }`.
+    let fail_out = Command::new(at.0.join("cat_rev_roomvec"))
+        .args(["a.txt", "b.txt", "missing.txt"])
+        .current_dir(&at.0)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(fail_out.status.code(), Some(1));
+    assert!(fail_out.stdout.is_empty());
+}
+

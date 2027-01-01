@@ -216,6 +216,11 @@ impl BlockForm {
         }).collect();
         Self { members, private: Module::modifier(ast, id) == Some("priv") }
     }
+
+    /// Names (relative to the defining module) of members declared `linear`.
+    pub fn linear_members(&self) -> impl Iterator<Item = &str> {
+        self.members.iter().filter(|m| m.linear).map(|m| m.name.as_str())
+    }
 }
 
 // The two parts of a product or an application.

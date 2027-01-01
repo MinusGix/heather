@@ -304,6 +304,9 @@ pub(super) fn choosing<T>(
                             }
                             q.given.borrow_mut().extend(trial.given_types(i, &splittable_module));
                         }
+                        if q.has_resources {
+                            *q.resource_boundaries.borrow_mut() = resources::discover_boundaries(client, &trial, &found);
+                        }
                         let upfront = upfront_choice(&q, &found, &choice.useless);
                         if !upfront.chosen.is_empty() {
                             return Ok(Probed::Split(upfront, found));
@@ -322,6 +325,7 @@ pub(super) fn choosing<T>(
                     }
                     Ok(Ok(Probed::Split(upfront, found))) => {
                         given.append(&mut q.given.borrow_mut());
+                        base_q.resource_boundaries.borrow_mut().extend(q.resource_boundaries.borrow().iter().cloned());
                         for c in &found {
                             if c.uses_extern_c {
                                 base_q.extern_c_callers.borrow_mut().insert(c.path.clone());
@@ -470,7 +474,7 @@ fn upfront_choice(q: &Questions, discovered: &[ReachableCall], useless: &[String
             if let [only] = &direct[..] {
                 let single_caller = callers_of.get(only).is_some_and(|cs| cs.iter().all(|&caller| caller == exp.as_str()));
                 let modest = fns.at(only).is_some_and(|i| fns.whole_size(i, &[]) <= THIN_CALLEE_SIZE);
-                if single_caller && modest && !q.is_extern_path(only) && !q.resource_info.is_boundary_fn(only) { skip_thin.insert(*only); }
+                if single_caller && modest && !q.is_extern_path(only) && !q.is_resource_boundary(only) { skip_thin.insert(*only); }
             }
         }
     }
@@ -541,9 +545,9 @@ fn upfront_choice(q: &Questions, discovered: &[ReachableCall], useless: &[String
 
     // Always select every eligible linear-resource / Option B boundary function so `by read`
     // emits `Native::Code::call` boundaries for `Native::Resource::Bridge` verification.
-    if !q.resource_info.is_empty() {
+    if !q.resource_boundaries.borrow().is_empty() {
         for c in discovered {
-            if eligible(c) && q.resource_info.is_boundary_fn(&c.path) {
+            if eligible(c) && q.is_resource_boundary(&c.path) {
                 selected
                     .entry(c.path.clone())
                     .or_insert((c, "it is a linear resource boundary".to_owned()));

@@ -553,7 +553,7 @@ impl Elab<'_, '_> {
         let around = self.kept_at.len();
 
         // What each round is given: the number or the item, then the variables.
-        let capture_span = if self.module.record_info {
+        let capture_span = if self.module.record_info || self.resource_facts.is_some() {
             match self.ast[stmt].kind {
                 s::Stmt::For { capture, .. } => Some(capture.span),
                 _ => None,
@@ -563,21 +563,33 @@ impl Elab<'_, '_> {
             Head::While(..) => {}
             Head::Count(i, _) => {
                 self.ctx.push((Some(i), E::NAT));
-                if let Some(sp) = capture_span { self.bind_ctx_span(self.ctx.len() - 1, i, sp); }
+                if let Some(sp) = capture_span {
+                    if self.module.record_info { self.bind_ctx_span(self.ctx.len() - 1, i, sp); }
+                    self.record_binder_ty(sp, E::NAT);
+                }
             }
             Head::CountBy(i, (_, ty), _) => {
                 self.ctx.push((Some(i), ty));
-                if let Some(sp) = capture_span { self.bind_ctx_span(self.ctx.len() - 1, i, sp); }
+                if let Some(sp) = capture_span {
+                    if self.module.record_info { self.bind_ctx_span(self.ctx.len() - 1, i, sp); }
+                    self.record_binder_ty(sp, ty);
+                }
             }
             Head::Each(a, item, (_, list)) => {
                 self.ctx.push((Some(a), item));
-                if let Some(sp) = capture_span { self.bind_ctx_span(self.ctx.len() - 1, a, sp); }
+                if let Some(sp) = capture_span {
+                    if self.module.record_info { self.bind_ctx_span(self.ctx.len() - 1, a, sp); }
+                    self.record_binder_ty(sp, item);
+                }
                 let list = self.a.shift(list, 1)?;
                 self.ctx.push((None, list));
             }
             Head::Until(a, item, _, (_, ty), _) => {
                 self.ctx.push((Some(a), item));
-                if let Some(sp) = capture_span { self.bind_ctx_span(self.ctx.len() - 1, a, sp); }
+                if let Some(sp) = capture_span {
+                    if self.module.record_info { self.bind_ctx_span(self.ctx.len() - 1, a, sp); }
+                    self.record_binder_ty(sp, item);
+                }
                 let ty = self.a.shift(ty, 1)?;
                 self.ctx.push((None, ty));
             }
@@ -798,6 +810,14 @@ impl Elab<'_, '_> {
             return self.until_loop((stmt, at), from, (&state, initial), call, (parts, term), (outer, lets, starts))
         }
 
+        let while_outer = if matches!(head, Head::While(..)) && early.is_none() {
+            Some((
+                parts[1].0,
+                (self.a.put(Refl(call.1, call.0))?, self.a.put(Id(call.1, call.0, term))?),
+            ))
+        } else {
+            None
+        };
         // In the equation, what a round is given are parameters.
         self.loops[at].inputs = (0..lead).map(|i| ctx[i].0).chain(state.slots.iter().map(|s| Some(s.0))).chain(state.kept.is_some().then_some(None)).collect();
         self.loops[at].packed = state.width() > 1 || early.is_some();
@@ -915,6 +935,47 @@ impl Elab<'_, '_> {
         };
         let run = self.running(call, 0)?.0;
         let end = self.a.put(App(run, start.0))?;
+        if let Some((p_fn, wknown)) = while_outer
+            && self.module.library(LOOP, "Loop::repeat_rule").is_some()
+            && let Ok(Ok((stopped_proof, stopped_ty))) = self.tried(|el| {
+                let s_ty = state.ty;
+                let s_var = el.a.put(Var(0))?;
+                let p_fn_up = el.a.shift(p_fn, 1)?;
+                let p_s = el.a.put(App(p_fn_up, s_var))?;
+                let p_s = el.a.beta(p_s)?;
+                let empty = el.a.put(Empty(0))?;
+                let unit = el.a.put(Unit(0))?;
+                let triv = el.a.put(Triv(0))?;
+                let sort0 = el.a.put(Sort(0))?;
+                let not_p_s = el.pi(p_s, empty)?;
+                let i_fn = (el.a.put(Lam(s_ty, unit))?, el.pi(s_ty, sort0)?);
+                let q_fn = (el.a.put(Lam(s_ty, not_p_s))?, el.pi(s_ty, sort0)?);
+                let k1 = el.a.put(Lam(unit, triv))?;
+                let k2 = el.a.put(Lam(p_s, k1))?;
+                let keeps_term = el.a.put(Lam(s_ty, k2))?;
+                let kt1 = el.pi(unit, unit)?;
+                let kt2 = el.pi(p_s, kt1)?;
+                let keeps_ty = el.pi(s_ty, kt2)?;
+                let no_var = el.a.put(Var(1))?;
+                let not_p_s2 = el.a.shift(not_p_s, 2)?;
+                let d1 = el.a.put(Lam(unit, no_var))?;
+                let d2 = el.a.put(Lam(not_p_s, d1))?;
+                let done_term = el.a.put(Lam(s_ty, d2))?;
+                let dt1 = el.pi(unit, not_p_s2)?;
+                let dt2 = el.pi(not_p_s, dt1)?;
+                let done_ty = el.pi(s_ty, dt2)?;
+                let (pr, ty) = el.known_call(
+                    LOOP,
+                    "Loop::repeat_rule",
+                    &[call, wknown, i_fn, q_fn, (keeps_term, keeps_ty), (done_term, done_ty), start, (triv, unit)],
+                )?;
+                let ty = el.a.beta(ty)?;
+                Ok((pr, ty))
+            })
+        {
+            let ctx_tys = self.ctx.iter().map(|x| x.1).collect();
+            self.while_facts.push((ctx_tys, stopped_proof, stopped_ty));
+        }
         // If it can leave the function, it gives the variables without a proof.
         match &state.kept { Some(k) if early.is_none() => self.after_loop(k, &state.slots, end), _ => Ok(end) }
     }

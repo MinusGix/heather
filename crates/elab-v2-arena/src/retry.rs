@@ -285,8 +285,11 @@ impl<'a> Elab<'a, '_> {
             self.infer_inner(i, d).map_err(|e| e.at(self.ast[i].span))
         };
         let res = match res { Ok((x, ty)) if let Some(state) = self.a.kept_state_type(self.module, ty) => self.variables_of(x, state), res => res };
-        if self.module.record_info && let Ok((_, ty)) = &res {
-            self.note_inferred(self.ast[i].span, *ty);
+        if let Ok((_, ty)) = &res {
+            if self.module.record_info {
+                self.note_inferred(self.ast[i].span, *ty);
+            }
+            self.record_expr_ty(i, *ty);
         }
         res
     }

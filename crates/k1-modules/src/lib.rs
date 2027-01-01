@@ -23,7 +23,7 @@ mod content;
 mod symbol;
 pub use symbol::Symbol;
 use symbol::{Names, Slots, Symbols};
-pub use lazy::{Client, Elaborated, Number, Statements};
+pub use lazy::{Client, Elaborated, Number, ResourceFnSummary, ResourceSummary, Statements};
 pub use heather_elab_v2_arena::{registry, ReachableCall, Warning};
 mod registry_cache;
 use heather_elab_v2_arena::sha;
@@ -178,6 +178,7 @@ fn invalid(e: impl std::fmt::Debug) -> io::Error {
 struct Refusal {
     span: s::Span,
     message: String,
+    notes: Vec<(s::Span, String)>,
     /// Rejected while encoding the checked module for storage, which `editor::every_error` does not run.
     storage: bool,
 }
@@ -188,19 +189,22 @@ impl std::fmt::Display for Refusal {
 impl std::error::Error for Refusal {}
 
 fn refuse(span: s::Span, message: impl Into<String>) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, Refusal { span, message: message.into(), storage: false })
+    io::Error::new(io::ErrorKind::InvalidData, Refusal { span, message: message.into(), notes: Vec::new(), storage: false })
 }
 
 fn refuse_storage(span: s::Span, message: impl Into<String>) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, Refusal { span, message: message.into(), storage: true })
+    io::Error::new(io::ErrorKind::InvalidData, Refusal { span, message: message.into(), notes: Vec::new(), storage: true })
 }
 
-fn rejected(e: heather_elab_v2_arena::Error) -> io::Error { refuse(e.span, e.to_string()) }
+fn rejected(e: heather_elab_v2_arena::Error) -> io::Error {
+    let message = e.to_string();
+    io::Error::new(io::ErrorKind::InvalidData, Refusal { span: e.span, message, notes: e.notes, storage: false })
+}
 
 // Callers print the result as is, with the location first when there is one.
 fn render(name: &str, e: io::Error, project: &impl Sources) -> io::Error {
     if e.get_ref().is_some_and(|e| e.is::<Placed>()) { return e }
-    let at = |unit: &Unit<'_>, r: &Refusal| files::diagnostic(&unit.label, unit.source, r.span, &r.message);
+    let at = |unit: &Unit<'_>, r: &Refusal| files::diagnostic_with_notes(&unit.label, unit.source, r.span, &r.message, &r.notes);
     let message = match e.get_ref().and_then(|e| e.downcast_ref::<Refusal>()) {
         Some(r) => at(project.unit(name), r),
         None => format!("{}: error: cannot build module: {e}", project.label(name)),

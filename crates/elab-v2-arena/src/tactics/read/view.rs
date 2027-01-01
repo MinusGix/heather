@@ -536,6 +536,12 @@ impl Reader<'_, '_, '_> {
             let args: Vec<_> = e.args.iter().rev().cloned().collect();
             let key = self.spelled(e)?;
             if let Some(held) = self.at_hand(&key) { return Ok(Some(View::Held(held))) }
+            if Some(id) == self.t.optional("unwrap_block") && args.len() == 4 {
+                let xs = self.t.term(&args[3])?;
+                if let Some(held) = self.look(xs)? && held.at.len() == 1 && held.at[0].1.is_block() {
+                    return Ok(Some(View::Held(Held { term: key, at: held.at })))
+                }
+            }
             // For a sum there can be another rule, after those for numbers in words.
             let sums = rules.iter().any(|r| r.sums());
             let mut in_words = None;
@@ -685,6 +691,13 @@ impl Reader<'_, '_, '_> {
                         for a in &args[..params] { let a = self.t.term(a)?; y = self.t.apply(y, &[a])?; }
                         y = self.t.apply(y, &[x])?;
                         if e.args.is_empty() && let Some(held) = self.look(y)? { return Ok(Some(View::Held(held))) }
+                        if e.args.is_empty()
+                            && self.blocks
+                            && let Some(rewritten) = self.try_unwrap_slot_get(x, y)?
+                        {
+                            e.head = self.t.src(rewritten);
+                            return Ok(None)
+                        }
                         e.head = self.t.src(y);
                         e.args.reverse();
                         return Ok(Some(View::Opaque(self.t.whole(e)?)))
@@ -697,6 +710,18 @@ impl Reader<'_, '_, '_> {
             let h = self.t.term(&e.args[have - 2])?;
             e.args.reverse();
             return Ok(Some(View::Never(h, self.t.whole(e)?)))
+        }
+        // Keep `Option::get<A>(xs.slot(i), h)` intact for 1-word struct `A` so the enclosing
+        // field projection rewrites it via `Native::Form::unwrap_read_place` -> `read_place`.
+        if self.blocks
+            && have == 3
+            && self.t.el.module.library("std::core::option", "Option::get") == Some(id)
+        {
+            let elem_ty = self.t.term(&e.args[have - 1])?;
+            if self.word_struct(elem_ty)?.is_some() {
+                e.args.reverse();
+                return Ok(Some(View::Opaque(self.t.whole(e)?)))
+            }
         }
         if self.has_step(id) {
             // A rule about a pair may have given it already.
@@ -716,6 +741,40 @@ impl Reader<'_, '_, '_> {
         };
         e.head = Src { x: body, env: None, level: 0, of: Some(Rc::new(terms::Used { id, by: self.spot.clone() })) };
         Ok(None)
+    }
+
+    /// Rewrite `proj(Option::get<A>(xs.slot(i), h))` (where `A` is a 1-word struct with sole
+    /// runtime projection `proj`) into the definitionally equal `Native::unwrap_slot_get(A, w, proj, xs, i, h)`
+    /// so `Native::Form::unwrap_read_place` chains into `read_place` / `read_place_sum`.
+    fn try_unwrap_slot_get(&mut self, x: Local, y: Local) -> Result<Option<Local>> {
+        if self.t.optional("unwrap_slot_get").is_none() { return Ok(None) }
+        let Some(opt_get_id) = self.t.el.module.library("std::core::option", "Option::get") else { return Ok(None) };
+        let (N::Global(gid, _), gargs) = self.t.el.a.head_args(x) else { return Ok(None) };
+        if gid != opt_get_id || gargs.len() != 3 { return Ok(None) }
+        let elem_ty = gargs[0];
+        let Some((w, proj)) = self.word_struct(elem_ty)? else { return Ok(None) };
+        let applied = self.t.el.a.put(N::App(proj, x))?;
+        let applied = self.t.el.a.beta(applied)?;
+        if applied != y { return Ok(None) }
+        self.try_unwrap_slot_get_value(x, w, proj)
+    }
+
+    /// Rewrite `Option::get<A>(xs.slot(i), h)` (evaluated directly at 1-word struct type `A`) into
+    /// `Native::unwrap_slot_get(A, w, proj, xs, i, h)` so `read_place` loads its sole runtime word.
+    pub(super) fn try_unwrap_slot_get_value(&mut self, x: Local, w: Width, proj: Local) -> Result<Option<Local>> {
+        if self.t.optional("unwrap_slot_get").is_none() { return Ok(None) }
+        let Some(opt_get_id) = self.t.el.module.library("std::core::option", "Option::get") else { return Ok(None) };
+        let Some(list_slot_id) = self.t.el.module.library("std::memory::lists", "List::slot") else { return Ok(None) };
+        let (N::Global(gid, _), gargs) = self.t.el.a.head_args(x) else { return Ok(None) };
+        if gid != opt_get_id || gargs.len() != 3 { return Ok(None) }
+        let [elem_ty, opt, proof] = [gargs[0], gargs[1], gargs[2]];
+        let exposed = self.t.el.a.expose(self.t.el.module, opt, &|id| id == list_slot_id, self.t.d)?;
+        let exposed = self.t.copy(exposed)?;
+        let (N::Global(sid, _), sargs) = self.t.el.a.head_args(exposed) else { return Ok(None) };
+        if sid != list_slot_id || sargs.len() != 3 { return Ok(None) }
+        let [xs, idx] = [sargs[1], sargs[2]];
+        let width = self.t.width(w)?;
+        self.t.call("unwrap_slot_get", &[elem_ty, width, proj, xs, idx, proof]).map(Some)
     }
 
     /// A rule about a pair, found by the first part: run it for both, and give the first.

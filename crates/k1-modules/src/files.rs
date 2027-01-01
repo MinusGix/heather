@@ -558,12 +558,7 @@ pub fn position(source: &str, at: usize) -> (usize, usize) {
     (before.matches('\n').count() + 1, before.rsplit('\n').next().unwrap().chars().count() + 1)
 }
 
-/// Further lines of the message, such as a goal and its context, follow the
-/// excerpt so that the location and its source stay together.
-pub fn diagnostic(path: &str, source: &str, span: Span, message: &str) -> String {
-    let (message, details) = message
-        .split_once('\n')
-        .map_or((message, String::new()), |(m, rest)| (m, format!("\n{rest}")));
+fn render_excerpt(source: &str, span: Span, marker: char) -> (usize, usize, String) {
     let start = source.floor_char_boundary(span.start as usize);
     let before = &source[..start];
     let (line, col) = position(source, start);
@@ -581,8 +576,37 @@ pub fn diagnostic(path: &str, source: &str, span: Span, message: &str) -> String
         .chars()
         .count()
         .max(1);
-    format!(
-        "{path}:{line}:{col}: error: {message}\n{text}\n{pad}{}{details}",
-        "^".repeat(width)
-    )
+    (line, col, format!("{text}\n{pad}{}", marker.to_string().repeat(width)))
+}
+
+/// Further lines of the message, such as a goal and its context, follow the
+/// excerpt so that the location and its source stay together.
+pub fn diagnostic(path: &str, source: &str, span: Span, message: &str) -> String {
+    diagnostic_with_notes(path, source, span, message, &[])
+}
+
+/// Like [`diagnostic`], also rendering secondary spanned `note:` excerpts right
+/// beneath the primary location (before any trailing detail/help lines).
+pub fn diagnostic_with_notes(
+    path: &str,
+    source: &str,
+    span: Span,
+    message: &str,
+    notes: &[(Span, String)],
+) -> String {
+    let (message, details) = message
+        .split_once('\n')
+        .map_or((message, String::new()), |(m, rest)| (m, format!("\n{rest}")));
+    let (line, col, excerpt) = render_excerpt(source, span, '^');
+    let mut out = format!("{path}:{line}:{col}: error: {message}\n{excerpt}");
+    for (nspan, nmsg) in notes {
+        if nspan.end > 0 {
+            let (nline, ncol, nexcerpt) = render_excerpt(source, *nspan, '-');
+            out += &format!("\n{path}:{nline}:{ncol}: note: {nmsg}\n{nexcerpt}");
+        } else {
+            out += &format!("\n  note: {nmsg}");
+        }
+    }
+    out += &details;
+    out
 }

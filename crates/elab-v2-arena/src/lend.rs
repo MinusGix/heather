@@ -38,7 +38,9 @@ impl Lends {
         self.params.iter().map(|p| p.1 as u8).chain([2 + self.answers as u8]).collect()
     }
 
-    pub(super) fn answers(&self) -> bool { self.answers }
+    pub fn answers(&self) -> bool { self.answers }
+
+    pub fn params(&self) -> &[(String, bool)] { &self.params }
 
     pub(super) fn lent(&self, i: usize) -> bool { self.params.get(i).is_some_and(|p| p.1) }
 }
@@ -359,12 +361,55 @@ impl<'a> Elab<'a, '_> {
 
     /// The slots that these expressions give a new value, of those visible.
     pub(super) fn assigned(&mut self, inside: Vec<Index>, slots: &[usize]) -> Result<Vec<usize>> {
+        self.assigned_in(inside, None, slots)
+    }
+
+    /// The slots that a slice of statements and optional tail expression give a new value, of those visible.
+    pub(super) fn assigned_stmts(&mut self, ss: &[s::StmtId], tail: Option<Index>, slots: &[usize]) -> Result<Vec<usize>> {
+        self.assigned_in(vec![], Some((ss, tail)), slots)
+    }
+
+    fn assigned_in(&mut self, inside: Vec<Index>, block: Option<(&[s::StmtId], Option<Index>)>, slots: &[usize]) -> Result<Vec<usize>> {
         enum Step { See(Index), Hide(SymId), Show(usize) }
         use Step::*;
         if slots.is_empty() { return Ok(vec![]) }
         let ast = self.ast;
         let (mut found, mut hidden) = (vec![], vec![]);
         let mut todo: Vec<_> = inside.into_iter().map(See).collect();
+        if let Some((ss, tail)) = block {
+            let mut change = |name: SymId| if !hidden.contains(&name) && !found.contains(&name) { found.push(name) };
+            let from = todo.len();
+            for &id in ss {
+                let mut cur = id;
+                while let Stmt::Defer(inner) = ast[cur].kind { cur = inner; }
+                match ast[cur].kind {
+                    Stmt::Bind { name, value, .. } => todo.extend([See(value), Hide(name.kind)]),
+                    Stmt::Assign(lhs, rhs) => {
+                        let mut root = lhs;
+                        while let Some((xs, at)) = self.element(root) { root = xs; todo.push(See(at)) }
+                        if let Some((_, name, _)) = path(ast, root) { change(name.kind) }
+                        todo.push(See(rhs));
+                    }
+                    Stmt::While(cond, body) => todo.extend([See(cond), See(body)]),
+                    Stmt::For { iter, capture, body } =>
+                        todo.extend([See(iter), Hide(capture.kind), See(body), Show(usize::MAX)]),
+                    Stmt::Return(x) => todo.extend(x.map(See)),
+                    Stmt::Defer(_) => unreachable!(),
+                    Stmt::Eval(x) => todo.push(See(x)),
+                }
+            }
+            todo.extend(tail.map(See));
+            todo.push(Show(hidden.len()));
+            let mut depth = hidden.len();
+            for step in &mut todo[from..] {
+                match step {
+                    Hide(_) => depth += 1,
+                    Show(n) if *n == usize::MAX => { depth -= 1; *n = depth }
+                    _ => {}
+                }
+            }
+            todo[from..].reverse();
+        }
         while let Some(step) = todo.pop() {
             let i = match step {
                 See(i) => i,
@@ -1130,11 +1175,17 @@ impl<'a> Elab<'a, '_> {
             if !last {
                 // A better reason than the kind of expression comes first.
                 if matches!(callee, Some((Some(_), _))) { el.check(i, unit, d)?; }
-                if matches!(el.ast[i].kind, X::Call(..)) && let Ok((v, ty)) = el.tried(|el| el.infer(i, d))? {
-                    let ty = el.a.whnf(el.module, ty, d)?;
-                    if matches!(el.a.get(ty), Unit(_)) {
-                        el.lets.push((None, el.ctx.len(), v, unit));
-                        return Ok(())
+                if matches!(el.ast[i].kind, X::Call(..)) {
+                    match el.tried(|el| el.infer(i, d))? {
+                        Ok((v, ty)) => {
+                            let ty = el.a.whnf(el.module, ty, d)?;
+                            if matches!(el.a.get(ty), Unit(_)) {
+                                el.lets.push((None, el.ctx.len(), v, unit));
+                                return Ok(())
+                            }
+                        }
+                        Err(e) if e.is_resource_error() || e.wants_more() || e.message.starts_with("omega:") => return Err(e),
+                        Err(_) => {}
                     }
                 }
                 return Err(if let X::Call(h, _) = el.ast[i].kind {

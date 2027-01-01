@@ -81,10 +81,27 @@ namespace Native::Resource::Bridge {
         // Optional resource-IR op run immediately before `outline_jump` at a `Native::Code::jump`
         // preorder node `id` (e.g. `Op::pack` on a `Kept` sum or loop `Leaving` block join).
         jump_at: ℕ → Option<Op>,
+        // Optional resource-IR op run immediately before a `Native::Code::call` at preorder node `id`
+        // (e.g. `Op::absorb` on `RoomVec::push` or `Op::unpack` on `RoomVec::drop_empty`).
+        call_pre_at: ℕ → Option<Op>,
+        // Optional resource-IR op run immediately after way `w` of a `Native::Code::call` at node `id`
+        // (e.g. `Op::pack` on `RoomVec::with_room` or `Op::extract` on `RoomVec::pop_back`/`pop`).
+        call_post_at: ℕ → ℕ → Option<Op>,
     }
 
     fn ResourceSpec::plain(sig: Signature, locals, reg_bound: ℕ) → ResourceSpec {
-        ResourceSpec::mk(sig, locals, reg_bound, λ _ => None, λ _ r => Origin::reg(r), λ _ => [], λ _ => None, λ _ => None)
+        ResourceSpec::mk(
+            sig,
+            locals,
+            reg_bound,
+            λ _ => None,
+            λ _ r => Origin::reg(r),
+            λ _ => [],
+            λ _ => None,
+            λ _ => None,
+            λ _ => None,
+            λ _ _ => None,
+        )
     }
 
     // ## Extracting register numbers and labels from `Native::Code`
@@ -199,7 +216,14 @@ namespace Native::Resource::Bridge {
         }
     }
 
-    fn outline_call(
+    fn wrap_opt_op(opt: Option<Op>, rest: Code) → Code {
+        match opt {
+            None => rest,
+            Some(ro) => Code::seq(Code::op(ro), rest),
+        }
+    }
+
+    fn outline_call_core(
         spec: ResourceSpec,
         call_id: ℕ,
         ls: List<LabelKind>,
@@ -212,15 +236,33 @@ namespace Native::Resource::Bridge {
         match (f.ways, lbls) {
             ([us0], [l0]) => {
                 let (dsts0, k0) := call_way_target(ls, scope_size, us0.len(), l0);
-                Code::seq(Code::call(c, dsts0), k0)
+                Code::seq(Code::call(c, dsts0), wrap_opt_op(spec.call_post_at(call_id, 0), k0))
             },
             ([us0, us1], [l0, l1]) => {
                 let (dsts0, k0) := call_way_target(ls, scope_size, us0.len(), l0);
                 let (dsts1, k1) := call_way_target(ls, scope_size, us1.len(), l1);
-                Code::call2(c, dsts0, k0, dsts1, k1)
+                Code::call2(
+                    c,
+                    dsts0,
+                    wrap_opt_op(spec.call_post_at(call_id, 0), k0),
+                    dsts1,
+                    wrap_opt_op(spec.call_post_at(call_id, 1), k1),
+                )
             },
             _ => Code::skip,
         }
+    }
+
+    fn outline_call(
+        spec: ResourceSpec,
+        call_id: ℕ,
+        ls: List<LabelKind>,
+        scope_size: ℕ,
+        f: Native::Routine,
+        arg_regs: List<ℕ>,
+        lbls: List<ℕ>,
+    ) → Code {
+        wrap_opt_op(spec.call_pre_at(call_id), outline_call_core(spec, call_id, ls, scope_size, f, arg_regs, lbls))
     }
 
     // ## Constant-bit tracking for dead-branch elimination during outlining
@@ -690,6 +732,8 @@ namespace Native::Resource::Bridge {
             λ id => if Nat::eq_bool(id, 0) { [true] } else { [] },
             λ _ => None,
             λ _ => None,
+            λ _ => None,
+            λ _ _ => None,
         )
     }
 

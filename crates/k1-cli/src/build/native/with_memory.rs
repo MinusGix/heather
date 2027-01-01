@@ -225,7 +225,7 @@ fn proof(questions: &Questions, main: &Compiled<'_>, shape: &Shape, code: &Code,
     } else {
         (format!("{HERE}::EndsOn(there, olds, words, o, Inl(source(words, o)), r)"), format!("{HERE}::keeps_on_linux(all.compiled(), tests, source, source_does)"))
     };
-    let tail = program::proof_tail(emitted, options, true);
+    let tail = program::proof_tail(questions, emitted, options, true);
     let res_proof = questions.resource_proof.borrow();
     format!("// `heather build` wrote this together with a program. It says what that file is, and
 // `heather check` proves it again.
