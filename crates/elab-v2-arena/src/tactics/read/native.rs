@@ -110,10 +110,18 @@ impl Reader<'_, '_, '_> {
             self.t.ctx.push(a);
             rest = self.t.whnf(b)?;
         }
-        let (ways, choice) = match self.choice(rest)? {
+        let (ways, choice) = if let Some((a, b)) = self.paired_choice(rest)? {
+            let (_, ctors) = self.choice(a)?.unwrap();
+            let state = self.parts_types(b)?;
+            let ways = ctors.into_iter().map(|(_, _, mut slots)| {
+                slots.extend_from_slice(&state);
+                slots
+            }).collect();
+            (ways, true)
+        } else { match self.choice(rest)? {
             Some((_, ctors)) => (ctors.into_iter().map(|c| c.2).collect(), true),
             None => (vec![self.parts_types(rest)?], false),
-        };
+        }};
         let us = uses.concat();
         Ok(Shape { params, uses, result: rest, ways, us, choice })
     }
@@ -129,8 +137,12 @@ impl Reader<'_, '_, '_> {
                 return self.refuse(ty, "a function that is called can't take or give lanes yet. One that is only used by others needs no code of its own: it becomes a part of theirs")
             }
         }
-        match self.choice(shape.result)? {
-            None => if let Some(ty) = self.lost(shape.result)? { return self.not_given(ty) },
+        let answer = if let Some((a, b)) = self.paired_choice(shape.result)? {
+            if let Some(ty) = self.lost(b)? { return self.not_given(ty) }
+            a
+        } else { shape.result };
+        match self.choice(answer)? {
+            None => if let Some(ty) = self.lost(answer)? { return self.not_given(ty) },
             Some((_, ctors)) => for (_, domains, _) in ctors {
                 let level = self.t.level();
                 for a in domains {
@@ -154,6 +166,11 @@ impl Reader<'_, '_, '_> {
         if !shape.choice {
             let (_, put) = self.put_all(shape.result)?;
             return self.dest(shape.ways.clone(), To::Label(0), shape.result, put)
+        }
+        if let Some((a, b)) = self.paired_choice(shape.result)? {
+            let out = self.paired_out(shape.result, a, b, &shape.ways)?;
+            let labels = (0..shape.ways.len()).collect::<Vec<_>>();
+            return self.dest_of(shape.ways.clone(), To::Each(labels.into()), out)
         }
         let (ty, ctors) = self.choice(shape.result)?.unwrap();
         let ways = self.t.ways(shape.ways.iter())?;
@@ -1057,6 +1074,9 @@ impl Reader<'_, '_, '_> {
             Callee::Itself(_) => self.recursion.as_ref().unwrap().routine,
         };
         let labels = match &dest.to { To::Label(k) => vec![*k], To::Each(ks) => ks.to_vec(), To::Turn { .. } | To::Or { .. } => unreachable!() };
+        if labels.len() != shape.ways.len() {
+            return self.refuse(value, "the result has several return paths. Match the answer before using the updated arguments")
+        }
         let routes = self.t.routes(&dest.outs, &labels, &shape.ways)?;
         let places = self.t.places(ts, &at)?;
         let given = self.t.tuple(&shape.us, &values)?;
@@ -1067,10 +1087,19 @@ impl Reader<'_, '_, '_> {
         let x = self.out(&returns, value)?;
         let r = self.out(dest, value)?;
         let left = self.t.left(dest.ways)?;
-        let to = match self.choice(result)? {
+        let pair = self.paired_choice(result)?;
+        let answer = pair.map_or(result, |p| p.0);
+        let to = match self.choice(answer)? {
             None => self.t.refl(left, r)?,
             Some((ty, ctors)) => {
+                let base = self.t.level();
                 let route = |me: &mut Self, v: Local| -> Result<(Local, Local)> {
+                    let v = if let Some((a, b)) = pair {
+                        let n = me.t.level() - base;
+                        let (a, b, p) = (me.t.shift(a, n)?, me.t.shift(b, n)?, me.t.shift(value, n)?);
+                        let state = me.t.call("Pair::snd", &[a, b, p])?;
+                        me.t.call("Pair::mk", &[a, b, v, state])?
+                    } else { v };
                     let x = me.out(&returns, v)?;
                     let x = me.t.call("route", &[dest.ways, returns.ways, routes, x])?;
                     Ok((x, me.out(dest, v)?))
@@ -1089,7 +1118,8 @@ impl Reader<'_, '_, '_> {
                     for _ in domains { arm = self.t.leave(arm)?; }
                     to = self.t.apply(to, &[arm])?;
                 }
-                self.t.apply(to, &[value])?
+                let on = if let Some((a, b)) = pair { self.t.call("Pair::fst", &[a, b, value])? } else { value };
+                self.t.apply(to, &[on])?
             }
         };
         // Why it returns that.

@@ -1599,6 +1599,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             (View::Run(_, Run::Call { f, by, args }), To::Label(_) | To::Each(_)) => self.call(f, by, args, line, dest),
             (View::Make { head, params, fields }, To::Each(labels)) => {
                 let N::Global(id, ls) = self.t.el.a.get(head) else { unreachable!() };
+                if id == self.t.id("Pair::mk") && self.paired_choice(ty)?.is_some() {
+                    return self.leave_paired(params, fields, line, dest, labels)
+                }
                 let family = self.t.el.module.built_by(id).unwrap();
                 let k = labels[(id - self.t.el.module.families[&family].first_constructor()) as usize];
                 let (x, at) = self.made(id, ls, head, params, &fields, line)?;
@@ -2020,22 +2023,51 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             return self.refuse(x, "there is no form for a match on this type")
         };
         let n = ctors.len();
-        let new: Vec<_> = ctors.iter().map(|c| c.2.clone()).collect();
+        // A call giving (choice, state) hands back the updated arguments
+        // on every way. The match still sees just the first projection.
+        let (source, paired) = match cases.on {
+            View::Run(_, Run::Cases(proj)) if proj.arms.is_empty() && proj.family == self.t.id("Pair")
+                && matches!(proj.on, View::Run(_, Run::Call { .. })) => {
+                let ty = self.scrutinee(proj.motive)?;
+                let Some((a, b)) = self.paired_choice(ty)? else { return Err(err("expected a paired choice")) };
+                (proj.on, Some((ty, a, b)))
+            }
+            on => (on, None),
+        };
+        let source_key = match &source { View::Run(key, _) => Some(*key), _ => None };
+        let mut new: Vec<_> = ctors.iter().map(|c| c.2.clone()).collect();
+        if let Some((_, _, b)) = paired {
+            let rest = self.parts_types(b)?;
+            for way in &mut new { way.extend_from_slice(&rest); }
+        }
         let mut outs = new.clone();
         outs.extend(dest.outs.iter().cloned());
         // Read what is matched on. It leaves to a label for each constructor.
         let ways = self.t.ways(outs.iter())?;
         let left = self.t.left(ways)?;
-        let out = self.by_choice(on_ty, left, &ctors, |me, k, fields| {
-            let xs = me.handed(&ctors[k].1, fields, fields.len())?;
-            let xs = me.t.tuple(&new[k], &xs)?;
-            me.leaving(&outs, k, xs)
-        })?;
+        let (source_ty, out) = if let Some((ty, a, b)) = paired {
+            (ty, self.paired_out(ty, a, b, &outs)?)
+        } else {
+            let out = self.by_choice(on_ty, left, &ctors, |me, k, fields| {
+                let xs = me.handed(&ctors[k].1, fields, fields.len())?;
+                let xs = me.t.tuple(&new[k], &xs)?;
+                me.leaving(&outs, k, xs)
+            })?;
+            (on_ty, out)
+        };
         let to = self.dest_of(outs.clone(), To::Each((0..n).collect::<Vec<_>>().into()), out)?;
         let used = self.used.len();
-        let first = self.tail_of(cases.on, on_ty, line.scope.clone(), &to)?;
+        let first = self.tail_of(source, source_ty, line.scope.clone(), &to)?;
         self.gone_since(used, &line.scope);
-        let on = self.t.at(first.value)?;
+        let mut on = self.t.at(first.value)?;
+        let mut state = vec![];
+        let mut updated = None;
+        if let Some((_, a, b)) = paired {
+            let rest = self.t.call("Pair::snd", &[a, b, on])?;
+            state = self.parts(b, rest)?;
+            updated = Some((b, rest, on));
+            on = self.t.call("Pair::fst", &[a, b, on])?;
+        }
         let facts = self.facts(cases.motive, on_ty, on, &cases.extra)?;
         // Read the arms, each with the fields of its constructor in scope.
         let mut arms = vec![];
@@ -2053,6 +2085,24 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 for (x, t) in self.parts(a, x)? { at.push((scope.size, t)); scope = self.grow(&scope, t, x)?; }
                 if !at.is_empty() { self.hold(x, a, &at)?; }
                 self.has_facts(x, a, &mut scope)?;
+            }
+            if let Some((b, rest, pair)) = updated {
+                let mut at = vec![];
+                for &(part, t) in &state {
+                    let part = self.t.shift(part, domains.len())?;
+                    at.push((scope.size, t));
+                    scope = self.grow(&scope, t, part)?;
+                }
+                let b = self.t.shift(b, domains.len())?;
+                let rest = self.t.shift(rest, domains.len())?;
+                // Remember the call itself under its original spelling too.
+                // Reading its second projection must not issue a second call.
+                let pair = self.t.shift(pair, domains.len())?;
+                let ty = self.t.shift(source_ty, domains.len())?;
+                let held = self.hold(pair, ty, &at)?;
+                if let Some(key) = source_key { self.note(key, held); }
+                self.hold(rest, b, &at)?;
+                self.has_facts(rest, b, &mut scope)?;
             }
             let (on, on_ty) = (self.t.shift(on, domains.len())?, self.t.shift(on_ty, domains.len())?);
             let fact = self.t.put(N::Id(on_ty, on, made))?;
@@ -2094,7 +2144,13 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                 // the whole match have it.
                 self.t.ctx.push(fact);
                 let (e, q) = (self.t.var(1)?, self.t.var(0)?);
-                let x = if k == 0 { self.out(&to, e)? } else {
+                let x = if k == 0 {
+                    let v = if let Some((b, rest, _)) = updated {
+                        let (a, b, rest) = (self.t.shift(on_ty, 2)?, self.t.shift(b, 2)?, self.t.shift(rest, 2)?);
+                        self.t.call("Pair::mk", &[a, b, e, rest])?
+                    } else { e };
+                    self.out(&to, v)?
+                } else {
                     let mut x = self.t.shift(cases.head, 2)?;
                     for &m in &minors { let m = self.t.shift(m, 2)?; x = self.t.apply(x, &[m])?; }
                     x = self.t.apply(x, &[e])?;
@@ -2123,7 +2179,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                     let to = self.inner(dest, &new[k..])?;
                     self.out(&to, v)?
                 } else {
-                    let xs = self.handed(domains, &fields, m + 1)?;
+                    let xs = self.carried(&fields, domains, m + 1, &state)?;
                     let xs = self.t.tuple(&new[j], &xs)?;
                     self.leaving(&outs[k..], j - k, xs)?
                 };

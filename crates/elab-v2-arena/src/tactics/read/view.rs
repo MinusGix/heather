@@ -185,6 +185,7 @@ impl Reader<'_, '_, '_> {
         };
         if (runs || unit_effect)
             && !(self.kept(ty)?.is_some() && self.matched_next(later)?)
+            && self.paired_choice(ty)?.is_none()
             && !self.is_nowhere_field(arg)?
         {
             let before = if matches!(self.machine(ty)?, Some(Ty::Buffer(_))) { Some(self.before(line)) } else { None };
@@ -705,7 +706,12 @@ impl Reader<'_, '_, '_> {
                 // The fields of a held value are found by what they are. Their
                 // spelling as fields has its type in it, in one of many forms.
                 if let View::Held(held) = &view && let Some(made) = self.written_out(held.term, of_struct)? { view = made; }
-                if e.args.is_empty() && matches!(&view, View::Run(_, Run::Cases(_))) {
+                let paired_call = if e.args.is_empty() && id == self.t.id("Pair::fst")
+                    && matches!(&view, View::Run(_, Run::Call { .. })) {
+                    let ty = self.t.term(&args[0])?;
+                    self.is_nowhere(ty)?
+                } else { false };
+                if e.args.is_empty() && (paired_call || matches!(&view, View::Run(_, Run::Cases(_)))) {
                     let inputs = args.iter().map(|a| self.t.term(a)).collect::<Result<Vec<_>>>()?;
                     if let Some((head, motive)) = self.taken_apart(of_struct, ls, &inputs[..params], id)? {
                         let field = self.t.apply(head, &inputs[params..])?;

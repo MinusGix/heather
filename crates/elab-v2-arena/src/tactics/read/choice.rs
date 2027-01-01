@@ -60,6 +60,109 @@ impl Reader<'_, '_, '_> {
         Ok(false)
     }
 
+    /// A mutating call returns (answer, updated arguments). If its answer
+    /// has no tag representation, give each constructor its own return way
+    /// and pass the updated arguments at the end of *every* way.
+    pub(super) fn paired_choice(&mut self, ty: Local) -> Result<Option<(Local, Local)>> {
+        let ty = self.t.whnf(ty)?;
+        let (N::Global(id, _), args) = self.t.el.a.head_args(ty) else { return Ok(None) };
+        if id != self.t.id("Pair") || args.len() != 2 { return Ok(None) }
+        let (a, b) = (args[0], args[1]);
+        let Some((id, _, _, cs)) = self.choices(a)? else { return Ok(None) };
+        if id == self.t.known("Or")? || id == self.t.id("Pass") || cs.len() < 2 || self.kept(a)?.is_some() {
+            return Ok(None)
+        }
+        Ok(Some((a, b)))
+    }
+
+    /// Carry the state in the same tuple as the constructor's fields.
+    /// The terms of the state live outside the constructor's binders.
+    pub(super) fn carried(&mut self, fields: &[Local], domains: &[Local], by: usize, state: &[(Local, Ty)]) -> Result<Vec<Local>> {
+        let mut xs = self.handed(domains, fields, by)?;
+        for &(x, _) in state { xs.push(self.t.shift(x, by)?); }
+        Ok(xs)
+    }
+
+    /// How a sum paired with updated arguments leaves a call.
+    pub(super) fn paired_out(&mut self, ty: Local, a: Local, b: Local, outs: &[Vec<Ty>]) -> Result<Local> {
+        self.t.ctx.push(ty);
+        let (a, b, v) = (self.t.shift(a, 1)?, self.t.shift(b, 1)?, self.t.var(0)?);
+        let e = self.t.call("Pair::fst", &[a, b, v])?;
+        let rest = self.t.call("Pair::snd", &[a, b, v])?;
+        let state = self.parts(b, rest)?;
+        let (a, ctors) = self.choice(a)?.unwrap();
+        let ways = self.t.ways(outs.iter())?;
+        let left = self.t.left(ways)?;
+        let body = self.by_cases(a, left, &ctors, e, |me, k, fields| {
+            let xs = me.carried(fields, &ctors[k].1, fields.len(), &state)?;
+            let xs = me.t.tuple(&outs[k], &xs)?;
+            me.leaving(outs, k, xs)
+        })?;
+        self.t.leave(body)
+    }
+
+    /// A constructor and the state that goes with it. Both are handed on
+    /// directly, without reserving a place for an absent payload.
+    pub(super) fn leave_paired(&mut self, types: Vec<Local>, pair: Vec<Src>, line: &mut Line, dest: &Dest, labels: &[usize]) -> Result<Read> {
+        let answer = self.view(Exp { head: pair[0].clone(), args: vec![] }, line)?;
+        let View::Make { head, params, fields } = answer else {
+            let x = self.view_term(&answer)?;
+            let state = self.t.term(&pair[1])?;
+            return self.pair_by_cases(types[0], types[1], x, state, line, dest)
+        };
+        let N::Global(id, ls) = self.t.el.a.get(head) else { return Err(err("expected a constructor")) };
+        let family = self.t.el.module.built_by(id).unwrap();
+        let k = labels[(id - self.t.el.module.families[&family].first_constructor()) as usize];
+        let (x, mut at) = self.made(id, ls, head, params, &fields, line)?;
+        let (y, rest) = self.field_value(&pair[1], types[1], line)?;
+        at.extend(rest);
+        let value = self.t.call("Pair::mk", &[types[0], types[1], x, y])?;
+        self.jump(k, &at, value, line, dest)
+    }
+
+    /// (answer, state) when the answer needs a match of its own. Distribute
+    /// the pairing over the constructors and justify the change by cases.
+    fn pair_by_cases(&mut self, a: Local, b: Local, x: Local, state: Local, line: &Line, dest: &Dest) -> Result<Read> {
+        let (a, ctors) = self.choice(a)?.unwrap();
+        let ty = self.t.call("Pair", &[a, b])?;
+        let arm = |me: &mut Self, k: usize, fields: &[Local]| -> Result<Local> {
+            let n = fields.len();
+            let ctor = me.t.shift(ctors[k].0, n)?;
+            let v = me.t.apply(ctor, fields)?;
+            let (a, b, state) = (me.t.shift(a, n)?, me.t.shift(b, n)?, me.t.shift(state, n)?);
+            me.t.call("Pair::mk", &[a, b, v, state])
+        };
+        let after = self.by_arms(a, ty, &ctors, arm)?;
+        self.t.ctx.push(a);
+        let (v, after1) = (self.t.var(0)?, self.t.shift(after, 1)?);
+        let (a1, b1, state1) = (self.t.shift(a, 1)?, self.t.shift(b, 1)?, self.t.shift(state, 1)?);
+        let lhs = self.t.call("Pair::mk", &[a1, b1, v, state1])?;
+        let rhs = self.t.apply(after1, &[v])?;
+        let ty1 = self.t.shift(ty, 1)?;
+        let eq = self.t.put(N::Id(ty1, lhs, rhs))?;
+        let motive = self.t.leave(eq)?;
+        let mut same = self.recursor_of(a, motive)?;
+        for (k, (_, domains, _)) in ctors.iter().enumerate() {
+            for &d in domains { self.t.ctx.push(d); }
+            let fields = (0..domains.len()).rev().map(|i| self.t.var(i)).collect::<Result<Vec<_>>>()?;
+            let v = arm(self, k, &fields)?;
+            let ty = self.t.shift(ty, domains.len())?;
+            let mut is = self.t.refl(ty, v)?;
+            for _ in domains { is = self.t.leave(is)?; }
+            same = self.t.apply(same, &[is])?;
+        }
+        let before = self.t.call("Pair::mk", &[a, b, x, state])?;
+        let after = self.t.apply(after, &[x])?;
+        let same = self.t.apply(same, &[x])?;
+        let env = self.t.at(line.scope.env)?;
+        let small = self.t.call("Small", &[line.scope.ts, env])?;
+        self.t.ctx.push(small);
+        let equation = [ty1, self.t.shift(before, 1)?, self.t.shift(after, 1)?, self.t.shift(same, 1)?];
+        let expr = self.t.exp(equation[2]);
+        let rest = self.tail(expr, ty1, line.scope.clone(), dest)?;
+        self.by_equation(equation, rest, &line.scope, dest)
+    }
+
     /// A field of a struct that nothing can hold, as a match on it: what comes before the struct, and the motive.
     pub(super) fn taken_apart(&mut self, family: u32, ls: u32, params: &[Local], field: u32) -> Result<Option<(Local, Local)>> {
         let ty = self.t.put(N::Global(family, ls))?;

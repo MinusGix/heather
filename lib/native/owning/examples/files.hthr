@@ -89,4 +89,27 @@ namespace Native::Owning::InFiles::Examples {
     theorem spent_label: check_label([[1]], 0, [0, 2]) = None { Refl() }
 
     theorem kept_label: check_label([[1]], 0, [0, 1, 2]) = Some(()) { Refl() }
+
+    // Check the same callers with separate routines for the operations
+    // returning a choice and an updated argument. The None and Err ways
+    // carry the updated argument even though they have no channel.
+    fn pop::native → NativeOn(RoomVec::pop<Handle>) { by read }
+
+    register native pop::native;
+
+    fn try_open::native → NativeOn(try_open) { by read }
+
+    register native try_open::native;
+
+    fn called_pop → NativeOn(vec_match_use_v) { by read }
+
+    fn called_open → NativeOn(open_two_try) { by read }
+
+    theorem ok_pop: ok(pop::native) = true { Refl() }
+
+    theorem ok_try_open: ok(try_open::native) = true { Refl() }
+
+    theorem ok_called_pop: ok(called_pop) = true { Refl() }
+
+    theorem ok_called_open: ok(called_open) = true { Refl() }
 }
