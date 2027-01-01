@@ -1,4 +1,4 @@
-//! Call-by-need stack bytecode VM for closed-term WHNF evaluation in `k1-arena`.
+//! Call-by-need stack bytecode VM for WHNF evaluation in `k1-arena`.
 //!
 //! Targets closed computational proofs (`bv_decide`, `BitVec`/`u64` loops,
 //! `native::examples::*`, `std::crypto::{aes,gcm}`, `List::rec` spines) while
@@ -9,7 +9,7 @@
 //!   branches/IHs, `Rec` IHs) stay lazy `VmThunk`s updated in place on first
 //!   force — opaque or unused proof fields are never forced and read back to
 //!   NbE untouched.
-//! - Any open or unsupported term (`Var`, coinductive `Proj`, higher-order
+//! - An unsupported term (coinductive `Proj`, higher-order
 //!   `FieldDecl::Rec` telescopes, stuck `DivMod`) cleanly returns `Bail` without
 //!   mutating NbE state, charging spent VM fuel and falling back to `value.rs`.
 //! - When `Arena::doubts` is enabled, every VM result is re-run through NbE and
@@ -25,7 +25,6 @@ const MAX_VM_HEAP: usize = 1 << 25;
 const MAX_VM_THUNKS: usize = 1 << 24;
 const PERSIST_HEAP_WATERMARK: usize = (1 << 24) + (1 << 23);
 const PERSIST_THUNK_WATERMARK: usize = (1 << 23) + (1 << 22);
-const MAX_LIFT_DEPTH: usize = 16;
 
 // 4-bit tag in top bits [63:60], 60-bit payload in [59:0].
 const TAG_SHIFT: u32 = 60;
@@ -270,6 +269,9 @@ enum VmThunk {
     BlackHole,
     /// Closed arena expression evaluated lazily on first force.
     Ast { expr: E, ls: Ls },
+    /// An open term retains the exact NbE environment, including its levels.
+    /// It never enters the closed-expression or gate caches.
+    OpenAst { expr: E, env: N },
     /// Compiled chunk thunk capturing values from `heap[cap_off..cap_off+cap_len]`.
     Chunk { unit: u32, chunk: u16, cap_len: u16, ls: Ls, cap_off: u32 },
     /// Uncompiled large open subexpression (e.g. proof or cold branch) compiled on first force.
@@ -1144,10 +1146,12 @@ impl<'a> Compiler<'a> {
     }
 
     fn compile_lazy_spec_shifted(&mut self, expr: E, var_shift: u32, scope: &ChunkScope) -> VmResult<u16> {
-        let orig_loose = self.db.node(expr).loose_bvars;
+        let n = self.db.node(expr);
+        let orig_loose = n.loose_bvars;
         let mut cap_from_parent = Vec::new();
         let mut cap_db = Vec::new();
         for db_i in var_shift..orig_loose {
+            if db_i < 63 && n.free_mask() & (1 << db_i) == 0 { continue; }
             if let Some(p_slot) = scope.resolve_var(db_i - var_shift) {
                 cap_from_parent.push(p_slot);
                 cap_db.push(u16::try_from(db_i).map_err(|_| VmErr::Bail)?);
@@ -1166,6 +1170,19 @@ impl<'a> Compiler<'a> {
     /// Collect exact free de Bruijn variables `>= base_depth` mentioned in `root`
     /// (including `Lam`/`Pi`/`Sigma` domains so readback environments are exact).
     fn collect_free(&self, root: E, base_depth: u32, out: &mut Vec<u32>) -> VmResult<()> {
+        let root_node = self.db.node(root);
+        if root_node.loose_bvars <= base_depth { return Ok(()) }
+        // Bit 63 covers *all* more distant variables. It stays set after
+        // moving under a binder, even if loose_bvars is now less than 64.
+        // Only a mask without that bit is an exact list of captures.
+        if root_node.free_mask() >> 63 == 0 {
+            let mut mask = root_node.free_mask() >> base_depth;
+            while mask != 0 {
+                out.push(mask.trailing_zeros());
+                mask &= mask - 1;
+            }
+            return Ok(())
+        }
         let mut seen: HashSet<(E, u32)> = HashSet::default();
         let mut todo = vec![(root, base_depth)];
         while let Some((e, d)) = todo.pop() {
@@ -1188,8 +1205,8 @@ impl<'a> Compiler<'a> {
     }
 
     /// Collect parent capture slots for `orig_expr` (starting at `base_depth` binders).
-    /// Uses exact `collect_free` for small expressions (`<= 64` nodes) and `O(max_loose)`
-    /// scope capture for large expressions (avoiding walking embedded proofs).
+    /// Capture exactly when the mask suffices or a short walk will do.
+    /// Otherwise keep the enclosing scope to avoid walking embedded proofs.
     #[allow(clippy::too_many_arguments)]
     fn collect_caps_from_parent(
         &self,
@@ -1204,7 +1221,7 @@ impl<'a> Compiler<'a> {
         if loose <= base_depth { return Ok(()); }
         let empty = HashMap::default();
         let shared = if base_depth == 0 { &parent.shared_slots } else { &empty };
-        if self.is_small_expr(expr, shared, 64) {
+        if self.db.node(expr).free_mask() >> 63 == 0 || self.is_small_expr(expr, shared, 64) {
             let mut cap_db_u32 = Vec::new();
             self.collect_free(expr, base_depth, &mut cap_db_u32)?;
             for &db_i in &cap_db_u32 {
@@ -1726,7 +1743,7 @@ impl<'a> Compiler<'a> {
         let mut cap_from_parent = Vec::new();
         let mut cap_db = Vec::new();
         let mut cap_map = HashMap::default();
-        if self.is_small_expr(orig_expr, &HashMap::default(), 64) {
+        if self.db.node(orig_expr).free_mask() >> 63 == 0 || self.is_small_expr(orig_expr, &HashMap::default(), 64) {
             let mut cap_db_u32 = Vec::new();
             self.collect_free(orig_expr, 0, &mut cap_db_u32)?;
             for &db_i in &cap_db_u32 {
@@ -2742,7 +2759,7 @@ impl Checker<'_> {
     /// Returns `Ok(Some(v))` when the VM evaluated `t` completely, or `Ok(None)`
     /// to fall through to NbE (`value.rs`).
     pub(super) fn try_vm_force(&mut self, t: T, total_nat: bool) -> Result<Option<V>> {
-        if self.open.is_some() || self.vm.in_vm_eval || self.vm.in_vm_recheck {
+        if self.open.is_some() || self.vm.in_vm_eval || self.vm.in_vm_recheck || self.vm.whole {
             return Ok(None);
         }
         if !self.vm.vm_thunk_bailed.is_empty() && self.vm.vm_thunk_bailed.contains(&t) {
@@ -2771,6 +2788,67 @@ impl Checker<'_> {
         cwb.clear();
         self.vm.vm_rt.scratch_closed_wb = cwb;
         Ok(Some(v))
+    }
+
+    /// Most open applications being compared by the checker have no
+    /// computation at the head. Inspect just the spine, never its arguments.
+    fn open_redex(&self, mut t: T) -> bool {
+        let mut argc = 0;
+        let reducible = |id, argc| {
+            self.db.prefix.get(id as usize).is_some_and(|en| en.body.is_some())
+                || match self.db.kinds.get(&id) {
+                    Some(&Kind::StructProj { params, .. }) => argc > params,
+                    Some(&Kind::Rec { prefix, indices, .. }) => argc > prefix + indices,
+                    _ => false,
+                }
+        };
+        while argc < 64 {
+            if let Some(v) = self.vm.known(t) {
+                return match self.vm.val(v) {
+                    Val::Const(id, _) => reducible(id, argc),
+                    Val::Bind { tag: Lam, .. } => argc != 0,
+                    Val::App { head, n, .. } => matches!(self.vm.val(head), Val::Const(id, _) if reducible(id, argc + n as usize)),
+                    _ => false,
+                }
+            }
+            match self.vm.thunk_src(t) {
+                Src::Node(App, [f, ..]) => { t = f; argc += 1; }
+                Src::Node(Fst | Snd | ElimNat, _) => return true,
+                Src::Term(mut e, env) => {
+                    let free = self.db.node(e).free_mask();
+                    let bare = argc == 0;
+                    while argc < 64 {
+                        let n = self.db.node(e);
+                        match n.tag {
+                            App => { e = E(n.operands[0]); argc += 1; }
+                            Const => {
+                                let id = n.operands[0];
+                                if !reducible(id, argc) { return false }
+                                // On fresh variables, reading a large indexed
+                                // result back can lose the sharing of its
+                                // original arguments (e.g. nested maps).
+                                // Leave those spines in NbE. A call on local
+                                // data or returning a plain type can still run.
+                                if !bare || !self.vm.captures_local(env, free) { return true }
+                                let Some(entry) = self.db.prefix.get(id as usize) else { return false };
+                                let mut ty = self.db.node(entry.ty);
+                                for _ in 0..argc {
+                                    if ty.tag != Pi { return false }
+                                    ty = self.db.node(E(ty.operands[1]));
+                                }
+                                return matches!(ty.tag, Nat | Const);
+                            }
+                            Lam => return argc != 0,
+                            Fst | Snd | ElimNat | Succ => return true,
+                            _ => return false,
+                        }
+                    }
+                    break;
+                }
+                _ => return false,
+            }
+        }
+        false
     }
 
     fn try_vm_force_inner(&mut self, t: T, total_nat: bool) -> Result<Option<(Src, V)>> {
@@ -2813,7 +2891,10 @@ impl Checker<'_> {
                     if n.tag == Const && self.db.prefix.get(n.operands[0] as usize).is_some_and(|en| en.body.is_none()) {
                         return Ok(None);
                     }
-                    if n.loose_bvars > 0 && !self.vm.ctx.is_empty() {
+                    // Comparing arguments speculatively can be abandoned
+                    // and retried. Keep the original open spines for NbE
+                    // instead of rebuilding them from a neutral VM result.
+                    if n.loose_bvars > 0 && !self.vm.ctx.is_empty() && (self.trying || !self.open_redex(t)) {
                         return Ok(None);
                     }
                     let ls = self.vm.env_ls(env);
@@ -2837,13 +2918,16 @@ impl Checker<'_> {
                         }
                     }
                 }
-                Src::Node(tag @ (App | Fst | Snd | ElimNat), xs) if self.vm.ctx.is_empty() => {
+                Src::Node(tag @ (App | Fst | Snd | ElimNat), xs) => {
                     if tag == App && self.vm.known(xs[1]).is_some_and(|v| matches!(self.vm.val(v), Val::Var(_))) {
+                        return Ok(None);
+                    }
+                    if !self.vm.ctx.is_empty() && (self.trying || !self.open_redex(t)) {
                         return Ok(None);
                     }
                     self.vm.vm_rt.clear_eval_stacks();
                     self.vm.vm_rt.dirty = true;
-                    match self.lift_nbe_thunk(t, 0) {
+                    match self.lift_nbe_thunk(t) {
                         Ok(v) => v,
                         Err(VmErr::Bail) => {
                             self.vm.vm_rt.unwind_bail();
@@ -2965,6 +3049,12 @@ impl Checker<'_> {
 
     /// Lift an open `Src::Term(e, env)` into a compiled chunk thunk capturing `env` entries.
     fn lift_open_term(&mut self, e: E, env: N, ls: Ls) -> VmResult<VmVal> {
+        // Below a binder a call often encloses a large certificate. Leave
+        // its syntax in the arena and inspect only the demanded constructors.
+        // A lambda still gets a compiled body and its precise capture list.
+        if !self.vm.ctx.is_empty() && self.db.node(e).tag != Lam {
+            return self.vm.vm_rt.alloc_thunk(VmThunk::OpenAst { expr: e, env });
+        }
         let unit_idx = self.open_unit(e)?;
         let cap_len = self.vm.vm_rt.units[unit_idx as usize].chunks[0].cap_count;
         let cap_off = self.vm.vm_rt.heap.len();
@@ -2985,9 +3075,8 @@ impl Checker<'_> {
         })
     }
 
-    /// Lift a bounded NbE thunk (`Src::Term` / `Src::Node` / `Src::Done`) into a `VmVal`.
-    fn lift_nbe_thunk(&mut self, t: T, depth: usize) -> VmResult<VmVal> {
-        if depth > MAX_LIFT_DEPTH { return Err(VmErr::Bail); }
+    /// Lift one layer of an NbE thunk (`Src::Term` / `Src::Node` / `Src::Done`) into a `VmVal`.
+    fn lift_nbe_thunk(&mut self, t: T) -> VmResult<VmVal> {
         if let Some(&vm_v) = self.vm.vm_rt.t_to_vm.get(&t)
             && (self.vm.known(t).is_none()
                 || (vm_v.tag() == TAG_THUNK
@@ -2996,7 +3085,7 @@ impl Checker<'_> {
             return Ok(vm_v);
         }
         if let Some(v) = self.vm.known(t) {
-            return self.lift_nbe_val(v, t, depth);
+            return self.lift_nbe_val(v, t);
         }
         match self.vm.thunk_src(t) {
             Src::Term(e, env) => {
@@ -3008,9 +3097,8 @@ impl Checker<'_> {
                 }
             }
             Src::Node(App, [f, x, ..]) => {
-                let fv = self.lift_nbe_thunk(f, depth + 1)?;
-                let xv = self.lift_nbe_thunk_lazy(x, depth + 1)?;
-                self.vm.vm_rt.alloc_thunk(VmThunk::App { f: fv, x: xv })
+                // The main loop forces the head one application at a time.
+                self.vm.vm_rt.alloc_thunk(VmThunk::App { f: VmVal::nbe(f), x: VmVal::nbe(x) })
             }
             Src::Node(ElimNat, [m, b, s, n]) => {
                 let mode = if let Src::Term(step, _) = self.vm.thunk_src(s) {
@@ -3034,29 +3122,22 @@ impl Checker<'_> {
                 } else {
                     NatMode::General
                 };
-                let mv = self.lift_nbe_thunk_lazy(m, depth + 1)?;
-                let bv = self.lift_nbe_thunk_lazy(b, depth + 1)?;
-                let sv = self.lift_nbe_thunk_lazy(s, depth + 1)?;
-                let nv = self.lift_nbe_thunk_lazy(n, depth + 1)?;
+                let mv = VmVal::nbe(m);
+                let bv = VmVal::nbe(b);
+                let sv = VmVal::nbe(s);
+                let nv = VmVal::nbe(n);
                 self.vm.vm_rt.alloc_elim_nat(mode, mv, bv, sv, nv)
             }
             Src::Node(tag @ (Fst | Snd), [p, ..]) => {
-                let pv = self.lift_nbe_thunk_lazy(p, depth + 1)?;
+                let pv = VmVal::nbe(p);
                 self.vm.vm_rt.alloc_thunk(VmThunk::ProjPair { p: pv, is_snd: tag == Snd })
             }
             _ => Err(VmErr::Bail),
         }
     }
 
-    /// Lift a non-demanded NbE thunk into `TAG_NBE(t)` without expanding settled
-    /// values, preserving O(1) lifting and NbE thunk identity/sharing.
-    fn lift_nbe_thunk_lazy(&mut self, t: T, _depth: usize) -> VmResult<VmVal> {
-        Ok(VmVal::nbe(t))
-    }
-
     /// Lift an already-evaluated NbE `Val` into a `VmVal`.
-    fn lift_nbe_val(&mut self, v: V, orig: T, depth: usize) -> VmResult<VmVal> {
-        if depth > MAX_LIFT_DEPTH { return Ok(VmVal::nbe(orig)); }
+    fn lift_nbe_val(&mut self, v: V, orig: T) -> VmResult<VmVal> {
         match self.vm.val(v) {
             Val::Lit(Num::Small(n)) => self.vm.vm_rt.make_nat_u64(n),
             Val::Lit(Num::Big(i)) => {
@@ -3087,20 +3168,20 @@ impl Checker<'_> {
                         self.vm.vm_rt.make_nat_limbs(&limbs)?
                     }
                 };
-                let rv = self.lift_nbe_thunk_lazy(rest, depth + 1)?;
+                let rv = VmVal::nbe(rest);
                 self.vm.vm_rt.make_plus(nv, rv)
             }
             Val::Node(Pair, [ty, a, b, _]) => {
-                let tyv = self.lift_nbe_thunk_lazy(ty, depth + 1)?;
-                let av = self.lift_nbe_thunk_lazy(a, depth + 1)?;
-                let bv = self.lift_nbe_thunk_lazy(b, depth + 1)?;
+                let tyv = VmVal::nbe(ty);
+                let av = VmVal::nbe(a);
+                let bv = VmVal::nbe(b);
                 self.vm.vm_rt.make_pair(tyv, av, bv)
             }
             Val::Node(tag, xs) => {
                 let arity = tag.arity();
                 let mut kids = [VmVal(0); 4];
                 for i in 0..arity {
-                    kids[i] = self.lift_nbe_thunk_lazy(xs[i], depth + 1)?;
+                    kids[i] = VmVal::nbe(xs[i]);
                 }
                 self.vm.vm_rt.make_node(tag, &kids[..arity])
             }
@@ -3129,7 +3210,7 @@ impl Checker<'_> {
                     Val::Const(id, ls) => {
                         let mut vargs = Vec::with_capacity(args.len());
                         for a in args {
-                            vargs.push(self.lift_nbe_thunk_lazy(a, depth + 1)?);
+                            vargs.push(VmVal::nbe(a));
                         }
                         let tag = if matches!(self.db.kinds.get(&id), Some(Kind::Ctor { .. })) {
                             TAG_CTOR
@@ -3141,7 +3222,7 @@ impl Checker<'_> {
                     Val::Var(lvl) => {
                         let mut acc = VmVal::atom(Var, lvl);
                         for a in args {
-                            let av = self.lift_nbe_thunk_lazy(a, depth + 1)?;
+                            let av = VmVal::nbe(a);
                             acc = self.vm.vm_rt.make_node(App, &[acc, av])?;
                         }
                         Ok(acc)
@@ -3198,7 +3279,12 @@ impl Checker<'_> {
                                     }
                                 }
                                 self.vm.vm_rt.enter_thunk(idx as u32);
-                                self.enter_ast(expr, ls, &mut active_frame, &mut cur_val, &mut force_target)?;
+                                self.enter_ast(expr, self.vm.root(ls), &mut active_frame, &mut cur_val, &mut force_target)?;
+                            }
+                            VmThunk::OpenAst { expr, env } => {
+                                self.f.tick()?;
+                                self.vm.vm_rt.enter_thunk(idx as u32);
+                                self.enter_ast(expr, env, &mut active_frame, &mut cur_val, &mut force_target)?;
                             }
                             VmThunk::Chunk { unit, chunk, ls, cap_off, cap_len } => {
                                 self.f.tick()?;
@@ -3316,7 +3402,7 @@ impl Checker<'_> {
                         } else {
                             self.f.tick()?;
                             let was_unknown = self.vm.known(nbe_t).is_none();
-                            let lifted = self.lift_nbe_thunk(nbe_t, 0)?;
+                            let lifted = self.lift_nbe_thunk(nbe_t)?;
                             if lifted == target {
                                 if let Some(kv) = self.vm.known(nbe_t) && !matches!(self.vm.val(kv), Val::Var(_)) {
                                     self.vm.vm_rt.nbe_lifted.insert(nbe_t, target);
@@ -4499,15 +4585,16 @@ impl Checker<'_> {
         Ok(VmFrame { unit, pc: code_start, ls, slot_base: slot_base as u32 })
     }
 
-    /// Evaluate a closed arena expression directly without compiling data terms.
+    /// Evaluate an arena expression directly without compiling data terms.
     fn enter_ast(
         &mut self,
         expr: E,
-        ls: Ls,
+        env: N,
         active_frame: &mut Option<VmFrame>,
         cur_val: &mut Option<VmVal>,
         force_target: &mut Option<VmVal>,
     ) -> VmResult<()> {
+        let ls = self.vm.env_ls(env);
         let mut cur = expr;
         let mut args = Vec::new();
         while self.db.node(cur).tag == App {
@@ -4531,7 +4618,7 @@ impl Checker<'_> {
                 let c_ls = if lvl_args.is_empty() { 0 } else { self.list_in(lvl_args.to_vec(), ls)? };
                 if has_body {
                     let mut vargs = Vec::with_capacity(args.len());
-                    for a in args { vargs.push(self.ast_lazy(a, ls)?); }
+                    for a in args { vargs.push(self.ast_lazy(a, env)?); }
                     return self.call_def(id, c_ls, &vargs, active_frame, cur_val, force_target);
                 }
                 let kind_tag = match self.db.kinds.get(&id) {
@@ -4545,7 +4632,7 @@ impl Checker<'_> {
                     1 => {
                         let Some(&Kind::StructProj { ctor, params, field }) = self.db.kinds.get(&id) else { unreachable!() };
                         let mut vargs = Vec::with_capacity(args.len());
-                        for a in args { vargs.push(self.ast_lazy(a, ls)?); }
+                        for a in args { vargs.push(self.ast_lazy(a, env)?); }
                         let saved_argc = params + 1;
                         let args_off = self.vm.vm_rt.cont_args.len();
                         if args_off + 2 + saved_argc > MAX_VM_CONTS * 4 { return Err(VmErr::Hard(Error::Depth)); }
@@ -4566,7 +4653,7 @@ impl Checker<'_> {
                         let saved_argc = target_pos + 1;
                         self.f.charge(args.len() + 6)?;
                         let mut vargs = Vec::with_capacity(args.len());
-                        for a in args { vargs.push(self.ast_lazy(a, ls)?); }
+                        for a in args { vargs.push(self.ast_lazy(a, env)?); }
                         let args_off = self.vm.vm_rt.cont_args.len();
                         if args_off + 2 + saved_argc > MAX_VM_CONTS * 4 { return Err(VmErr::Hard(Error::Depth)); }
                         self.vm.vm_rt.cont_args.push(u64::from(id) | ((saved_argc as u64) << 32));
@@ -4588,7 +4675,7 @@ impl Checker<'_> {
                             *cur_val = Some(VmVal::nullary(id));
                         } else {
                             let mut vargs = Vec::with_capacity(args.len());
-                            for a in args { vargs.push(self.ast_lazy(a, ls)?); }
+                            for a in args { vargs.push(self.ast_lazy(a, env)?); }
                             *cur_val = Some(self.vm.vm_rt.make_app_obj(TAG_CTOR, id, c_ls, &vargs)?);
                         }
                     }
@@ -4597,7 +4684,7 @@ impl Checker<'_> {
                             *cur_val = Some(VmVal::nullary(id));
                         } else {
                             let mut vargs = Vec::with_capacity(args.len());
-                            for a in args { vargs.push(self.ast_lazy(a, ls)?); }
+                            for a in args { vargs.push(self.ast_lazy(a, env)?); }
                             *cur_val = Some(self.vm.vm_rt.make_app_obj(TAG_PAP, id, c_ls, &vargs)?);
                         }
                     }
@@ -4613,7 +4700,7 @@ impl Checker<'_> {
                 *cur_val = Some(self.vm.vm_rt.make_nat_limbs(&limbs)?);
             }
             Succ if args.is_empty() => {
-                let x = self.ast_lazy(E(hn.operands[0]), ls)?;
+                let x = self.ast_lazy(E(hn.operands[0]), env)?;
                 *cur_val = Some(self.vm.vm_rt.make_plus(VmVal::nat_small(1), x)?);
             }
             Sort | Unit | Triv | Empty | SEmpty if args.is_empty() => {
@@ -4622,15 +4709,15 @@ impl Checker<'_> {
             }
             Nat if args.is_empty() => { *cur_val = Some(VmVal::atom(Nat, 0)); }
             Pair if args.is_empty() => {
-                let ty = self.ast_lazy(E(hn.operands[0]), ls)?;
-                let a = self.ast_lazy(E(hn.operands[1]), ls)?;
-                let b = self.ast_lazy(E(hn.operands[2]), ls)?;
+                let ty = self.ast_lazy(E(hn.operands[0]), env)?;
+                let a = self.ast_lazy(E(hn.operands[1]), env)?;
+                let b = self.ast_lazy(E(hn.operands[2]), env)?;
                 *cur_val = Some(self.vm.vm_rt.make_pair(ty, a, b)?);
             }
             Fst | Snd => {
-                let p = self.ast_lazy(E(hn.operands[0]), ls)?;
+                let p = self.ast_lazy(E(hn.operands[0]), env)?;
                 for a in args.into_iter().rev() {
-                    let av = self.ast_lazy(a, ls)?;
+                    let av = self.ast_lazy(a, env)?;
                     self.vm.vm_rt.conts.push(VmCont::ApplyArg(av));
                 }
                 self.vm.vm_rt.conts.push(VmCont::ProjPair(hn.tag == Snd));
@@ -4638,16 +4725,16 @@ impl Checker<'_> {
             }
             ElimNat => {
                 let [m, b, s, t] = hn.operands.map(E);
-                let mv = self.ast_lazy(m, ls)?;
-                let bv = self.ast_lazy(b, ls)?;
-                let sv = self.ast_lazy(s, ls)?;
-                let tv = self.ast_lazy(t, ls)?;
+                let mv = self.ast_lazy(m, env)?;
+                let bv = self.ast_lazy(b, env)?;
+                let sv = self.ast_lazy(s, env)?;
+                let tv = self.ast_lazy(t, env)?;
                 for a in args.into_iter().rev() {
-                    let av = self.ast_lazy(a, ls)?;
+                    let av = self.ast_lazy(a, env)?;
                     self.vm.vm_rt.conts.push(VmCont::ApplyArg(av));
                 }
                 if let Some(c) = self.db.add_step(s) && self.db.node(c).loose_bvars == 0 {
-                    let cv = self.ast_lazy(c, ls)?;
+                    let cv = self.ast_lazy(c, env)?;
                     self.vm.vm_rt.push_add_step_const(mv, bv, sv, tv)?;
                     self.vm.vm_rt.conts.push(VmCont::TotalNat { acc: VmVal::nat_small(0), orig: cv });
                     *force_target = Some(cv);
@@ -4676,9 +4763,9 @@ impl Checker<'_> {
             }
             J => {
                 let [m, b, eq, _] = hn.operands.map(E);
-                let (mv, bv, eqv) = (self.ast_lazy(m, ls)?, self.ast_lazy(b, ls)?, self.ast_lazy(eq, ls)?);
+                let (mv, bv, eqv) = (self.ast_lazy(m, env)?, self.ast_lazy(b, env)?, self.ast_lazy(eq, env)?);
                 for a in args.into_iter().rev() {
-                    let av = self.ast_lazy(a, ls)?;
+                    let av = self.ast_lazy(a, env)?;
                     self.vm.vm_rt.conts.push(VmCont::ApplyArg(av));
                 }
                 self.vm.vm_rt.push_elim_j(mv, bv, eqv)?;
@@ -4686,22 +4773,40 @@ impl Checker<'_> {
             }
             ElimSquash => {
                 let [m, f, sq, _] = hn.operands.map(E);
-                let (mv, fv, sqv) = (self.ast_lazy(m, ls)?, self.ast_lazy(f, ls)?, self.ast_lazy(sq, ls)?);
+                let (mv, fv, sqv) = (self.ast_lazy(m, env)?, self.ast_lazy(f, env)?, self.ast_lazy(sq, env)?);
                 for a in args.into_iter().rev() {
-                    let av = self.ast_lazy(a, ls)?;
+                    let av = self.ast_lazy(a, env)?;
                     self.vm.vm_rt.conts.push(VmCont::ApplyArg(av));
                 }
                 self.vm.vm_rt.push_elim_squash(mv, fv, sqv)?;
                 *force_target = Some(sqv);
             }
             UnsquashEmpty => {
-                let sqv = self.ast_lazy(E(hn.operands[0]), ls)?;
+                let sqv = self.ast_lazy(E(hn.operands[0]), env)?;
                 for a in args.into_iter().rev() {
-                    let av = self.ast_lazy(a, ls)?;
+                    let av = self.ast_lazy(a, env)?;
                     self.vm.vm_rt.conts.push(VmCont::ApplyArg(av));
                 }
                 self.vm.vm_rt.conts.push(VmCont::UnsquashEmpty(sqv));
                 *force_target = Some(sqv);
+            }
+            Var | Lam if hn.loose_bvars != 0 => {
+                // Beta-reduce the first argument in its original environment.
+                // Other arguments on the spine still belong to that environment.
+                let mut rest = args.into_iter();
+                let f = if hn.tag == Var {
+                    VmVal::nbe(self.delay(cur, env)?)
+                } else if let Some(arg) = rest.next() {
+                    let t = self.delay(arg, env)?;
+                    VmVal::nbe(self.close(E(hn.operands[1]), env, t)?)
+                } else {
+                    self.lift_open_term(cur, env, ls)?
+                };
+                for a in rest.rev() {
+                    let av = self.ast_lazy(a, env)?;
+                    self.vm.vm_rt.conts.push(VmCont::ApplyArg(av));
+                }
+                *force_target = Some(f);
             }
             Lam => {
                 let unit_idx = if let Some(&idx) = self.vm.vm_rt.anon_lam_ids.get(&cur) {
@@ -4715,7 +4820,7 @@ impl Checker<'_> {
                 let arity = usize::from(self.vm.vm_rt.units[unit_idx as usize].chunks[0].arity);
                 let mut vargs = std::mem::take(&mut self.vm.vm_rt.scratch_args);
                 vargs.clear();
-                for a in args { vargs.push(self.ast_lazy(a, ls)?); }
+                for a in args { vargs.push(self.ast_lazy(a, env)?); }
                 let res = if vargs.len() >= arity {
                     for &a in vargs[arity..].iter().rev() {
                         self.vm.vm_rt.conts.push(VmCont::ApplyArg(a));
@@ -4732,13 +4837,13 @@ impl Checker<'_> {
                 res?;
             }
             Pi | Sigma if args.is_empty() => {
-                let t = self.delay(cur, self.vm.root(ls))?;
+                let t = self.delay(cur, env)?;
                 *cur_val = Some(VmVal::nbe(t));
             }
             Id | Refl | SEq | SRefl | Squash | MkSquash | ElimEmpty | ElimSEmpty if args.is_empty() => {
                 let arity = hn.tag.arity();
                 let mut kids = [VmVal(0); 4];
-                for i in 0..arity { kids[i] = self.ast_lazy(E(hn.operands[i]), ls)?; }
+                for i in 0..arity { kids[i] = self.ast_lazy(E(hn.operands[i]), env)?; }
                 *cur_val = Some(self.vm.vm_rt.make_node(hn.tag, &kids[..arity])?);
             }
             _ => return Err(VmErr::Bail),
@@ -4747,8 +4852,13 @@ impl Checker<'_> {
     }
 
     #[inline]
-    fn ast_lazy(&mut self, e: E, ls: Ls) -> VmResult<VmVal> {
+    fn ast_lazy(&mut self, e: E, env: N) -> VmResult<VmVal> {
         let n = self.db.node(e);
+        if n.loose_bvars != 0 {
+            // Reuse NbE's table for open calls. Unforced children can go
+            // straight back to NbE with their original thunk identity.
+            return Ok(VmVal::nbe(self.delay(e, env)?));
+        }
         match n.tag {
             Zero => Ok(VmVal::atom(Zero, 0)),
             NatLit => self.vm.vm_rt.make_nat_u64(wide(n.operands[0], n.operands[1])),
@@ -4758,7 +4868,7 @@ impl Checker<'_> {
             {
                 Ok(VmVal::nullary(n.operands[0]))
             }
-            _ => self.vm_ast_thunk(e, ls),
+            _ => self.vm_ast_thunk(e, self.vm.env_ls(env)),
         }
     }
 
@@ -4996,9 +5106,8 @@ impl Checker<'_> {
                 if let Src::Term(e, env) = self.vm.thunk_src(nbe_t)
                     && self.db.node(e).loose_bvars == 0 && self.db.node(e).tag == Lam
                 {
-                    let ls = self.vm.env_ls(env);
                     self.vm.vm_rt.conts.push(VmCont::ApplyArg(arg));
-                    return self.enter_ast(e, ls, active_frame, cur_val, force_target);
+                    return self.enter_ast(e, env, active_frame, cur_val, force_target);
                 }
                 return Err(VmErr::Bail);
             }
@@ -5491,6 +5600,8 @@ impl Checker<'_> {
                 let off = v.payload() as usize;
                 self.vm.vm_rt.heap[off] = acc.0;
                 self.vm.vm_rt.heap[off + 1] = rest.map_or(PLUS_EXACT, |r| r.0);
+                self.vm.vm_rt.val_rb_v.remove(&v.0);
+                self.vm.vm_rt.val_rb_t.remove(&v.0);
             }
         }
         Ok(Some((acc, rest)))
@@ -5771,19 +5882,19 @@ impl Checker<'_> {
                     Parts::Tagged(tags) if op == Op::Digit => {
                         let tag_v = tags[usize::from(!self.vm.vm_rt.nat_is_zero(r))];
                         let tag_t = self.vm.settled(tag_v)?;
-                        let tag_vm = self.lift_nbe_val(tag_v, tag_t, 0)?;
+                        let tag_vm = self.lift_nbe_val(tag_v, tag_t)?;
                         self.vm.vm_rt.conts.push(VmCont::ApplyArg(q));
                         *cur_val = Some(tag_vm);
                     }
                     Parts::Pair(pack, bits) => {
                         let r_val = if op == Op::Digit {
                             let bt = bits[usize::from(!self.vm.vm_rt.nat_is_zero(r))];
-                            self.lift_nbe_thunk_lazy(bt, 0)?
+                            VmVal::nbe(bt)
                         } else {
                             r
                         };
                         let pack_t = self.vm.settled(pack)?;
-                        let pack_vm = self.lift_nbe_val(pack, pack_t, 0)?;
+                        let pack_vm = self.lift_nbe_val(pack, pack_t)?;
                         self.vm.vm_rt.conts.push(VmCont::ApplyArg(r_val));
                         self.vm.vm_rt.conts.push(VmCont::ApplyArg(q));
                         *cur_val = Some(pack_vm);
@@ -6607,6 +6718,11 @@ impl Checker<'_> {
                                     self.vm.vm_rt.t_to_vm.entry(t).or_insert(VmVal::thunk(idx));
                                     t_stack.push(t);
                                 }
+                                VmThunk::OpenAst { expr, env } => {
+                                    let t = self.delay(expr, env)?;
+                                    memo.insert(idx, t);
+                                    t_stack.push(t);
+                                }
                                 VmThunk::Chunk { unit, chunk, ls, cap_off, .. } => {
                                     let real_cap_len = self.vm.vm_rt.units[unit as usize].chunks[chunk as usize].cap_db.len() as u16;
                                     tasks.push(RbTask::Finish(RbFinish::ThunkChunk {
@@ -6920,6 +7036,24 @@ impl Checker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn captures_across_the_mask_boundary() {
+        let mut db = Arena::new(true);
+        for index in [3, 62, 63, 64, 67] {
+            // The body mentions both its argument and a distant variable.
+            // Repeated shifts can move a bit out of the high bucket while
+            // the shifted mask still overestimates the set of free indices.
+            let mut term = k1::Node::Var(index).expr().app(k1::Node::Var(0).expr());
+            for depth in 0..=index {
+                let x = db.import(&term).unwrap();
+                let mut found = vec![];
+                Compiler::new(&db).collect_free(x, 1, &mut found).ok().unwrap();
+                assert_eq!(found, index.checked_sub(depth + 1).into_iter().collect::<Vec<_>>());
+                term = k1::Node::Lam(k1::Node::Nat.expr(), term).expr();
+            }
+        }
+    }
 
     #[test]
     fn empty_closures_keep_the_full_level_index() {

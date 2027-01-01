@@ -840,6 +840,53 @@ fn recursive_fields_share_only_the_recursor_prefix() {
     assert_eq!(doubts.unfinished, 0);
 }
 
+/// Under two binders the same syntax can capture different variables. A
+/// constructor stores the open call lazily and returns it to NbE untouched.
+#[test]
+fn open_calls_keep_their_environment() {
+    let wrap = block(false, vec![], vec![(vec![FieldDecl::Plain(nat())], vec![])]);
+    let arrow = pi(nat(), nat());
+    let apply = def(
+        pi(arrow.clone(), pi(nat(), con(0))),
+        lam(arrow.clone(), lam(nat(), con(1).app(v(1).app(v(0))))),
+    );
+    let body = |arg| {
+        let open = lam(nat(), v(3).app(v(0))).app(arg);
+        con(3).apps([lam(nat(), succ(v(0))), open])
+    };
+    let claim = |arg| {
+        pi(arrow.clone(), pi(nat(), pi(nat(), id_eq(con(0), body(arg), con(1).app(succ(v(2).app(v(1))))))))
+    };
+    let proof = lam(arrow.clone(), lam(nat(), lam(nat(), refl(con(0), con(1).app(succ(v(2).app(v(1))))))));
+    let good = theorem(claim(v(1)), proof.clone());
+    let bad = theorem(claim(v(0)), proof);
+    let mut db = check_parity_with_doubts(&[wrap.clone(), apply.clone(), good], true);
+    let mut small = Env::default();
+    small.add(&wrap, GAS).unwrap();
+    small.add(&apply, GAS).unwrap();
+    assert_eq!(small.add(&bad, GAS).err(), Some(k1::Error::Mismatch));
+    assert_eq!(insert(&mut db, &bad, GAS).err(), Some(k1::Error::Mismatch));
+    let d = db.doubts.unwrap();
+    assert_eq!(d.unfinished, 0);
+}
+
+/// The uncompiled head of a long application can be local. Only one
+/// argument contributes to the answer. The other arguments stay lazy.
+#[test]
+fn long_spine_under_binders_preserves_argument_order() {
+    let n = 24;
+    let ty = (0..n).fold(nat(), |t, _| pi(nat(), t));
+    let body = (0..n).fold(v(3), |t, _| lam(nat(), t));
+    let select = def(ty, body);
+    let apply = |x: Expr| con(0).apps((0..n).map(|i| if i == n - 4 { x.clone() } else { v(0) }));
+    let equality = pi(nat(), pi(nat(), id_eq(nat(), apply(v(1)), v(1))));
+    let proof = lam(nat(), lam(nat(), refl(nat(), v(1))));
+    let mut db = check_parity_with_doubts(&[select, theorem(equality, proof)], true);
+    let wrap = |e| lam(nat(), lam(nat(), e));
+    assert_eq!(same(&mut db, &wrap(apply(v(1))), &wrap(v(0))), Ok(false));
+    assert_eq!(db.doubts.unwrap().unfinished, 0);
+}
+
 /// Under-applied `FastOp` (`pow 2`) must evaluate to a `Lam` in WHNF, never a stuck `App(Const(pow), 2)`.
 #[test]
 fn vm_underapplied_fast_op_whnf_is_lam() {

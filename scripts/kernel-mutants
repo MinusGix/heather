@@ -90,6 +90,7 @@ CHOSEN = [(SAME, *c) for c in [
     ("arena", "a variable from 64 on takes the bit of a near one", BIT, "1 << (a[0] & 63)"),
     ("arena", "a variable from 64 on has no bit", BIT, "1u64.checked_shl(a[0]).unwrap_or(0)"),
     # Bytecode VM (`vm.rs`) soundness invariants.
+    ("vm", "VM forgets the environment of an open term", "self.enter_ast(expr, env,", "self.enter_ast(expr, self.vm.root(self.vm.env_ls(env)),"),
     ("vm", "VM StructProj extracts wrong field", "let idx = p + usize::from(field);", "let idx = p;"),
     ("vm", "VM BranchRec picks first arm without matching ctor", "let matched = s.arms.iter().find(|a| a.ctor_id == made && values_len == p + usize::from(a.field_count));", "let matched = s.arms.first();"),
     ("vm", "VM gate_memo aliases distinct gates", "Some(GateKey::Closure(family, unit, chunk, ls))", "Some(GateKey::Closure(family, 0, 0, 0))"),
