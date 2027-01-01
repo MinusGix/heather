@@ -1,0 +1,131 @@
+// Resolve field paths against a typed interface before supplying
+// concrete addresses. A and P name the base objects and pointer inputs.
+// Layout, type identities and root-to-argument correspondence belong
+// to the caller's declaration check. No integer-to-pointer casts,
+// signed updates, type punning or implicit width changes.
+export import self::syntax;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::equal;
+
+namespace C::Source::Init {
+    inductive Kind {
+        pointer(to: Text),
+        tag(id: Text),
+        unsigned(n: ℕ),
+    }
+
+    fn Kind::width(k: Kind) → ℕ {
+        match k {
+            pointer(_) => 8,
+            tag(_) => 4,
+            unsigned(n) => n,
+        }
+    }
+
+    struct Member {
+        path: List<Text>,
+        at: ℕ,
+        kind: Kind,
+    }
+
+    struct Root<A> {
+        id: Text,
+        base: A,
+        size: ℕ,
+        fields: List<Member>,
+    }
+
+    inductive Input<P> {
+        pointer(to: Text, key: P),
+        tag(id: Text, x: u32),
+        unsigned(n: ℕ, x: BitVec(8 * n)),
+    }
+
+    struct Scope<A, P> {
+        objects: List<Root<A>>,
+        inputs: List<Text × Input<P>>,
+    }
+
+    inductive Operand<P> {
+        pointer(key: P),
+        null,
+        scalar(n: ℕ, x: BitVec(8 * n)),
+        adjust(n: ℕ, up: Bool),
+    }
+
+    struct Instruction<A, P> {
+        base: A,
+        at: ℕ,
+        operand: Operand<P>,
+    }
+
+    fn unique<T>(xs: List<T>, matches: T → Bool) → Option<T> {
+        match xs.filter(matches) {
+            [x] => Some(x),
+            _ => None,
+        }
+    }
+
+    fn named<P>(k: Kind, x: Input<P>) → Option<Operand<P>> {
+        match x {
+            pointer(to, p) => match k {
+                pointer(ty) => if ty == to { Some(Operand::pointer(p)) } else { None },
+                _ => None,
+            },
+            tag(id, v) => match k {
+                tag(ty) => if ty == id { Some(Operand::scalar(4, v)) } else { None },
+                _ => None,
+            },
+            unsigned(n, v) => match k {
+                unsigned(m) => if n == m { Some(Operand::scalar(n, v)) } else { None },
+                _ => None,
+            },
+        }
+    }
+
+    namespace Scope<A, P>(c: Scope<A, P>) {
+        fn rhs(k: Kind, v: Rhs) → Option<Operand<P>> {
+            match v {
+                named(id) => {
+                    let b <- unique(c.inputs, λ pair => pair.fst == id);
+                    named(k, b.snd)
+                },
+                zero => match k {
+                    pointer(_) => Some(Operand::null),
+                    unsigned(n) => Some(Operand::scalar(n, 0)),
+                    tag(_) => None,
+                },
+                adjust(up) => match k {
+                    unsigned(n) => Some(Operand::adjust(n, up)),
+                    _ => None,
+                },
+            }
+        }
+
+        fn resolve(x: Statement) → Option<Instruction<A, P>> {
+            let p <- unique(c.objects, λ obj => obj.id == x.dst.root);
+            let f <- unique(p.fields, λ slot => slot.path == x.dst.path);
+            let n := f.kind.width();
+            <- Option::guard((n == 4 || n == 8) && f.at % n == 0 && f.at + n <= p.size);
+            let op <- c.rhs(f.kind, x.value);
+            Some(Instruction::mk(p.base, f.at, op))
+        }
+
+        fn compile(xs: List<Statement>) → Option<List<Instruction<A, P>>> {
+            match xs {
+                [] => Some([]),
+                [x, .._] with (more) => {
+                    let ins <- c.resolve(x);
+                    let rest <- more;
+                    Some([ins, ..rest])
+                },
+            }
+        }
+
+        fn read(src: Text) → Option<List<Instruction<A, P>>> {
+            let code <- ByteText::read(block, src);
+            c.compile(code)
+        }
+    }
+}

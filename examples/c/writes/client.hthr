@@ -1,0 +1,79 @@
+// Each proof starts at the source bytes. The proposal specifies
+// only the observable writes. No intermediate syntax tree is given.
+import examples::c::tactic::init;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Init::Test {
+    fn notify → Input<Unit> { Input::pointer(b"callback", Triv) }
+
+    fn fields → List<Member> {
+        [Member::mk([b"status"], 0, Kind::tag(b"state")), Member::mk([b"active", b"count"], 4, Kind::unsigned(4)),
+            Member::mk([b"notify"], 8, Kind::pointer(b"callback")), Member::mk([b"data"], 16, Kind::pointer(b"void"))]
+    }
+
+    fn object → Root<Unit> { Root::mk(b"p", Triv, 24, fields) }
+
+    fn scope → Scope<Unit, Unit> {
+        Scope::mk([object], [(b"done", notify), (b"BUSY", Input::tag(b"state", 7))])
+    }
+
+    fn env(p: Store::Address, cb: Store::Pointer) → Env<Unit, Unit> {
+        Env::mk(λ _ => p, λ _ => cb)
+    }
+
+    fn src → Text { b"(p)->status=(BUSY); p->active.count++; p->notify=done; p->data=0;" }
+
+    fn effects(p: Store::Address, cb: Store::Pointer, n: u32) → List<Store::Writes::Put> {
+        [Store::Writes::word(Store::offset(p, 0), 4, 7),
+            Store::Writes::word(Store::offset(p, 4), 4, n + 1),
+            Store::Writes::ptr(Store::offset(p, 8), cb),
+            Store::Writes::ptr(Store::offset(p, 16), None)]
+    }
+
+    theorem init(
+        s: Store::Space, m: Store::Pointers::Heap, p: Store::Address, cb: Store::Pointer, n: u32,
+        g: Store::Region(s, p, 24, true),
+        old: Store::Pointers::Scalar(m, Store::offset(p, 4), 4, n),
+    ): env(p, cb).eval(s, m, scope, src) = Some(Store::Writes::apply(m, effects(p, cb, n))) {
+        by c_init(by c_writes(g), ⟨by c_reload(old), Triv⟩)
+    }
+
+    theorem decrement(
+        s: Store::Space, m: Store::Pointers::Heap, p: Store::Address, cb: Store::Pointer, n: u32,
+        g: Store::Region(s, p, 24, true),
+        old: Store::Pointers::Scalar(m, Store::offset(p, 4), 4, n),
+    ): env(p, cb).eval(s, m, scope, b"p->active.count--;")
+        = Some(Store::Writes::apply(m, [Store::Writes::word(Store::offset(p, 4), 4, n - 1)]))
+    {
+        by c_init(by c_writes(g), ⟨old, Triv⟩)
+    }
+
+    theorem rejects: [b"p->notify=BUSY;", b"p->data=done;", b"p->status=done;",
+        b"p->active.count=done;", b"p->active.count=1;", b"p->active.count+ +;",
+        b"p->notify++;", b"p->status--;", b"q->data=0;", b"p->count++;", b"p.active.count++;",
+        b"p->status=BUSY; f();", b"p->notify=done();", b"p->data=0", b"", b";"].all(
+        λ text => scope.read(text).is_none()
+    ) = true
+    {
+        Refl()
+    }
+
+    theorem duplicate:
+        (scope with { objects = [object, object] }).read(src) = None
+            ∧ (scope with { inputs = [(b"done", notify), (b"done", notify)] }).read(b"p->notify=done;") = None
+            ∧ (scope with { objects = [object with { fields = fields ++ fields }] }).read(src) = None
+    {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    theorem short: (scope with { objects = [object with { size = 23 }] }).read(src) = None { Refl() }
+
+    theorem skew: (scope with {
+        objects = [object with {
+            fields = [Member::mk([b"notify"], 7, Kind::pointer(b"callback"))]
+        }]
+    }).read(b"p->notify=done;") = None {
+        Refl()
+    }
+}

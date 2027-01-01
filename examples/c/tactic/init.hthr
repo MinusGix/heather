@@ -1,0 +1,33 @@
+// Directly discharge a source block against a proposed list of
+// effects. Even an empty proposal needs a successful compilation.
+export import self::trace;
+export import self::grants;
+export import examples::c::writes::execute;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::say;
+import std::tactic::ground;
+import std::text::string;
+
+namespace C::Source::Init::Scope<A, P>(c: Scope<A, P>) {
+    fn code(text: Text) → List<Instruction<A, P>> { c.read(text).unwrap_or([]) }
+
+    theorem parsed(text: Text, yes: c.read(text).is_some() = true): c.read(text) = Some(c.code(text)) {
+        rw(code);
+        match h: c.read(text) {
+            Some(xs) => Refl(),
+            None => by ground(yes),
+        }
+    }
+}
+
+theorem c_init<A, P>(
+    { s: C::Store::Space }, { m: C::Store::Pointers::Heap }, { e: C::Source::Init::Env<A, P> },
+    { c: C::Source::Init::Scope<A, P> }, { text: C::Source::Text }, { ys: List<C::Store::Writes::Put> },
+    inst plan: C::Store::Writes::Plan(m, e.actions(c.code(text)), ys),
+    live: C::Store::Writes::Grants(s, ys),
+    reads: plan.reads,
+    parsed: OrSay(c.read(text).is_some() = true, "unsupported or ill-typed assignments") := by compute,
+): e.eval(s, m, c, text) = Some(C::Store::Writes::apply(m, ys)) {
+    e.effect(c.parsed(text, parsed), plan.proof(s, live, reads))
+}

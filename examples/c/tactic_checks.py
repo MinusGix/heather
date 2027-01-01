@@ -246,6 +246,41 @@ namespace C::Store::Pointers::Refuse {
 """
 
 
+INIT = """import examples::c::writes::client;
+import examples::c::tactic::init;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Init::Test {
+    theorem unknown(s: Store::Space, m: Store::Pointers::Heap, p: Store::Address):
+        env(p, None).eval(s, m, scope, b"p->missing=done;") = Some(Store::Writes::apply(m, []))
+    {
+        by c_init(Triv, Triv)
+    }
+
+    theorem type(s: Store::Space, m: Store::Pointers::Heap, p: Store::Address):
+        env(p, None).eval(s, m, scope, b"p->data=done;") = Some(Store::Writes::apply(m, []))
+    {
+        by c_init(Triv, Triv)
+    }
+
+    theorem silent(s: Store::Space, m: Store::Pointers::Heap, p: Store::Address):
+        env(p, None).eval(s, m, scope, b"p->notify=0;") = Some(Store::Writes::apply(m, []))
+    {
+        by c_init(Triv, Triv)
+    }
+
+    theorem wrong_callback(s: Store::Space, m: Store::Pointers::Heap, p: Store::Address, cb: Store::Pointer,
+        g: Store::Region(s, p, 24, true)):
+        env(p, cb).eval(s, m, scope, b"p->notify=done;")
+        = Some(Store::Writes::apply(m, [Store::Writes::ptr(Store::offset(p, 8), None)]))
+    {
+        by c_init(by c_writes(g), Triv)
+    }
+}
+"""
+
+
 TRACES = """import examples::c::writes::sequence;
 import examples::c::tactic::trace;
 import examples::c::tactic::grants;
@@ -396,7 +431,7 @@ namespace C::Source::Scalar::Refuse {
 
 def exercise(tmp):
     source = tmp / "tactics.hthr"
-    source.write_text("import examples::c::writes::tests;\nimport examples::c::writes::sequence;\n"
+    source.write_text("".join(f"import examples::c::writes::{name};\n" for name in ("client", "tests", "sequence"))
                       + "".join(f"import examples::c::tactic::{name};\n"
                               for name in ("compound", "callbacks", "tests", "batches", "objects", "fields",
                                            "bytes", "containers", "widen", "returns")))
@@ -438,7 +473,10 @@ def exercise(tmp):
     traces = re.findall(r"theorem (\w+)\(", TRACES)
     refuses(tmp / "bad_traces.hthr", TRACES, traces, "a field exceeds its writable object",
             "there is no instance", "a write may change the scalar copy", marker="c_trace")
-    count = len(traces) + len(spans) + len(restored) + len(updates) + len(names) + len(more) + len(answers) + len(fields)
+    assignments = re.findall(r"theorem (\w+)\(", INIT)
+    refuses(tmp / "bad_init.hthr", INIT, assignments, "unsupported or ill-typed assignments",
+            "there is no instance", marker="c_init")
+    count = sum(map(len, (assignments, traces, spans, restored, updates, names, more, answers, fields)))
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 
 

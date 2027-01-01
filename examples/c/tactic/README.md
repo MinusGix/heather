@@ -31,6 +31,10 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Goal | Proof | Worked examples and boundary |
 | --- | --- | --- |
 | A field or nested field is live and in bounds | `by c_region(g)` | [Read and write](objects.hthr) from a containing grant `g`. Cannot upgrade a read grant to write. |
+| Parse and prove a straight-line block from C text | `by c_init(by c_writes(g), ⟨by c_reload(old), Triv⟩)` | [Four statements](../writes/README.md) use a typed field table. Each unsigned update needs the old value where the read occurs. |
+| Prove the effects of already resolved assignments | `by c_trace(by c_both(g, h), reads)` | [Mixed writes](../writes/sequence.hthr) on two bases. Supply just the scalar reads in order. |
+| Infer how far a block writes | `by c_span`, `by c_writes(g)` | [Exact prefix](../writes/tests.hthr) for one base or a sufficient writable region. |
+| Check destinations across several objects | `by c_both(g, h)`, `by c_grants(rooms)` | [Access checks](grants.hthr) allow aliasing. Disjointness is a separate obligation. |
 | Two object ranges are separate | `by c_disjoint` | [Both orders](objects.hthr) from offsets or a supplied `Clear` witness for independent bases. |
 | Follow the last store to a typed slot | `by c_pointer`, `by c_value` | [Mixed stores](objects.hthr) distinguish pointer fragments and integer bytes. |
 | Recover an older pointer through intervening writes and snapshot copies | `by c_follow(prior)` | [Owner example](objects.hthr) starts from a proof of the old slot. |
@@ -70,8 +74,6 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Compute a sequence of link updates | `by c_links(fact, [0, 1])` | [Execute](links.hthr) returns the exact heap with the latest write first. |
 | Remove redundant writes or exchange stores | `by c_links_same(fact, [0, 1])` | [Compare](links.hthr) checks both runs and every location either run changes. |
 | Describe the effects independently of store order | `by c_links_post(fact)` | [Postcondition](link_post.hthr) proves the final fields and preserves every other byte. |
-| Test a nullable function pointer | `by c_deref(live, old)`, `by c_optional(live, old)` | [Callback field](../notify/eval.hthr) still needs initialized pointer fragments after the update. |
-| Connect a completion to code | `by c_completion(parsed, decoded, path, exact)` | [Completion](completion.hthr) requires the real local entry, ABI and CPU features. |
 | Place two symbols in one text section | `by c_same_section` | [Shared section](same_section.hthr) checks the actual object and placement. A matching name is insufficient. |
 | Protect a caller during nested calls | `by c_stack` | [All spills](stack.hthr) and the caller’s return slot must be disjoint from the new call. |
 | Restore from the actual frame | `by c_pop(home)`, `by c_return(home)` | [Positions](restore.hthr) are computed from the push history and current stack address. |

@@ -1,0 +1,45 @@
+// A sequenced block with no calls or declarations. Preserve the
+// grouping of member names and the direction of each postfix update.
+// Parentheses can surround the base pointer or a simple right side.
+export import examples::c::source::macros;
+import std::data::list::list;
+
+namespace C::Source::Init {
+    struct Selector {
+        root: Text,
+        path: List<Text>,
+    }
+
+    inductive Rhs {
+        named(id: Text),
+        zero,
+        adjust(up: Bool),
+    }
+
+    struct Statement {
+        dst: Selector,
+        value: Rhs,
+    }
+
+    fn selector → Parser<Text, Selector> {
+        let p <- grouped(name(standard)).or(name(standard)).before(symbol(b"->"));
+        let first <- name(standard);
+        let rest <- symbol(b".").then(name(standard)).many();
+        Parser::pure(Selector::mk(p, [first, ..rest]))
+    }
+
+    fn statement → Parser<Text, Statement> {
+        let dst <- selector;
+        let atom := symbol(b"0").map(λ _ => Rhs::zero).or(name(standard).map(Rhs::named));
+        let assign := symbol(b"=").then(grouped(atom).or(atom));
+        let inc := symbol(b"++").map(λ _ => Rhs::adjust(true));
+        let dec := symbol(b"--").map(λ _ => Rhs::adjust(false));
+        let value <- assign.or(inc).or(dec).before(symbol(b";"));
+        Parser::pure(Statement::mk(dst, value))
+    }
+
+    // An assignment prefix can be followed by a call beginning
+    // with a name. Backtrack on that name, then require the caller
+    // to parse the rest of the function to the closing brace.
+    fn block → Parser<Text, List<Statement>> { statement.attempt().some() }
+}

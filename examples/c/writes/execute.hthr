@@ -1,0 +1,48 @@
+// Interpret the symbolic block on the source heap. Pointer inputs
+// are values and can be null. A root being dereferenced must instead
+// have an address and satisfy all of the access checks.
+export import self::resolve;
+export import self::actions;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Init {
+    fn Operand::op<P>(rhs: Operand<P>, get: P → Store::Pointer) → Store::Writes::Op {
+        match rhs {
+            pointer(key) => Store::Writes::Op::set(Store::Writes::Value::pointer(get(key))),
+            null => Store::Writes::Op::set(Store::Writes::Value::pointer(None)),
+            scalar(n, x) => Store::Writes::Op::set(Store::Writes::Value::scalar(n, x)),
+            adjust(n, up) => Store::Writes::Op::adjust(n, up),
+        }
+    }
+
+    struct Env<A, P> {
+        addr: A → Store::Address,
+        value: P → Store::Pointer,
+    }
+
+    namespace Env<A, P>(e: Env<A, P>) {
+        fn actions(xs: List<Instruction<A, P>>) → List<Store::Writes::Action> {
+            xs.map(λ x => Store::Writes::Action::mk(Store::offset(e.addr(x.base), x.at), x.operand.op(e.value)))
+        }
+
+        fn run(s: Store::Space, m: Store::Pointers::Heap, xs: List<Instruction<A, P>>) → Option<Store::Pointers::Heap> {
+            Store::Writes::execute(s, m, e.actions(xs))
+        }
+
+        fn eval(s: Store::Space, m: Store::Pointers::Heap, c: Scope<A, P>, text: Text) → Option<Store::Pointers::Heap> {
+            let xs <- c.read(text);
+            e.run(s, m, xs)
+        }
+
+        theorem effect(
+            { s: Store::Space }, { m: Store::Pointers::Heap }, { c: Scope<A, P> }, { text: Text },
+            { xs: List<Instruction<A, P>> }, { ys: List<Store::Writes::Put> },
+            parsed: c.read(text) = Some(xs),
+            result: Store::Writes::trace(s, m, e.actions(xs)) = Some(ys),
+        ): e.eval(s, m, c, text) = Some(Store::Writes::apply(m, ys)) {
+            rw(eval, parsed, Option::bind_ret_l);
+            Store::Writes::commit(result)
+        }
+    }
+}
