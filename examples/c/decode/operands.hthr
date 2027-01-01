@@ -1,0 +1,81 @@
+// Non-byte register sources and memory destinations.
+export import self::base;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::ground;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Decode::DecodeM;
+import x86::Decode::Head::{ Head, Dialect, Head::modOf, Head::regOf, Head::rmOf, Dialect::is64Bit };
+import x86::Decode::Parser;
+import x86::Proofs::Encode::Address;
+import x86::Proofs::Encode::Feed;
+import x86::State::Mode;
+import x86::Std::Nat;
+import x86::Decode::Field;
+import x86::State::Regs;
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+
+namespace C::Decode {
+    theorem gpr(
+        s: DecodeState, bs: List<Byte>, number: DecodeM(ℕ), n: ℕ,
+        done: Address::run(number, s, bs) = Some(((n, s), bs)),
+        bound: blt(n, 16) = true,
+    ): Address::run(Field::gpr(number), s, bs) = Some(((Gpr::ofNumber(n), s), bs)) {
+        rw(Field::gpr, step(done), step(Address::run_dialect(s, bs)), bound, step(Address::run_pure(s, bs, ())));
+        Refl()
+    }
+
+    theorem reg_number(s: DecodeState, m: Byte, bs: List<Byte>, full: s.head.modrm = Some(m)):
+        Address::run(Field::regNumber, s, bs) = Some(((Head::regOf(m) + s.head.r, s), bs))
+    {
+        rw(Field::regNumber, step(Address::run_modrm(s, bs, m, full)), step(Address::run_head(s, bs)));
+        Refl()
+    }
+
+    theorem source(
+        s: DecodeState, m: Byte, bs: List<Byte>, r: Gpr,
+        full: s.head.modrm = Some(m),
+        bound: blt(Head::regOf(m) + s.head.r, 16) = true,
+        src: Gpr::ofNumber(Head::regOf(m) + s.head.r) = r,
+    ): Address::run(Field::regSource(sz = Size::b64), s, bs) =
+        Some(((RegImm::reg(Reg::low(Size::b64, r)), s), bs))
+    {
+        have read := gpr(s, bs, Field::regNumber, _, reg_number(s, m, bs, full), bound);
+        have reg: Address::run(Field::reg(sz = Size::b64), s, bs) = Some(((Reg::low(Size::b64, r), s), bs)) := {
+            rw(Field::reg, Field::register, step(read), src);
+            Refl()
+        };
+        rw(Field::regSource, step(reg));
+        Refl()
+    }
+
+    theorem destination(
+        s, t: DecodeState, m: Byte, bs, rest: List<Byte>, a: Address, r: Gpr,
+        free: s.head.modrm = None,
+        mem: direct(m) = false,
+        read: Address::run(DecodeM::mem, loaded(s, m), bs) = Some(((a, t), rest)),
+        src: Address::run(Field::regSource(sz = Size::b64), t, rest) =
+            Some(((RegImm::reg(Reg::low(Size::b64, r)), t), rest)),
+    ): Address::run(Field::rmOperands(sz = Size::b64, Field::regSource), s, [m, ..bs]) =
+        Some(((TwoOperands::mem(a, RegImm::reg(Reg::low(Size::b64, r))), t), rest))
+    {
+        rw(Field::rmOperands, step(initial(s, m, bs, free)), mem, step(read), step(src));
+        Refl()
+    }
+
+    theorem quad(
+        s: DecodeState, bs: List<Byte>,
+        mode: s.dialect.mode = Mode::long64, rex: s.head.w = true, odd: s.head.opcode.bit(0) = true,
+    ): Address::run(DecodeM::opSizeOrByte, s, bs) = Some(((Size::b64, s), bs)) {
+        have width: DecodeM::opSizeOrByte(s) = Parser::ret((Size::b64, s)) := {
+            by ground(mode, rex, odd, DecodeM::opSizeOrByte, DecodeM::bind, DecodeM::in64BitMode,
+                DecodeM::dialect, DecodeM::state, DecodeM::pure, DecodeM::opSize, DecodeM::operand64,
+                DecodeM::head, Parser::bind, Dialect::is64Bit, Mode::is64Bit, Mode::codeSize)
+        };
+        rw(Address::run, width);
+        Refl()
+    }
+}

@@ -1,0 +1,121 @@
+// The reader must consume the exact suffix. Even after a successful
+// read the decoder checks unused fields and vendor-specific alternatives.
+export import self::table;
+export import self::reads;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::ground;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Decode::DecodeM;
+import x86::Decode::Head::{ Head, Dialect, Head::empty, Head::modOf, Head::regOf, Head::rmOf, Dialect::is64Bit };
+import x86::Decode::Parser;
+import x86::Proofs::Encode::Address;
+import x86::Proofs::Encode::Feed;
+import x86::State::Mode;
+import x86::Std::Nat;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Decode::Decoder;
+import x86::Decode::Encodable;
+import x86::Decode::Field;
+import x86::Decode::Line;
+import x86::Proofs::Encode::Sound;
+import x86::State::Regs;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Asm;
+import x86::Thread::Fetch;
+import x86::Thread::Placed;
+
+namespace C::Decode {
+    fn check(s: DecodeState, m: DecodeM(Instr)) → Parser<Instr × DecodeState> {
+        m(s).bind(λ x => Decoder::allUsed(x.fst, x.snd).bind(λ y => Parser::ret((x.fst, y.snd))))
+    }
+
+    theorem used(t: DecodeState, i: Instr, clear: t.unused = []):
+        Address::run(Decoder::allUsed(i), t, []) = Some((((), t), []))
+    {
+        rw(Decoder::allUsed, step(Address::run_state(t, [])), clear);
+        Refl()
+    }
+
+    theorem chosen_reader(
+        s, t: DecodeState, m: DecodeM(Instr), bs: List<Byte>, i: Instr,
+        first: search(s) = check(s, m),
+        done: Address::run(m, s, bs) = Some(((i, t), [])),
+        clear: t.unused = [],
+    ): search(s).feed(bs) = Some(((i, t), [])) {
+        have start: m(s).feed(bs) = Some(((i, t), [])) := done;
+        have end: Decoder::allUsed(i, t).feed([]) = Some((((), t), [])) := used(t, i, clear);
+        rw(first, check, Parser::feed_bind, start, Option::bind_ret_l, Parser::feed_bind, end, Option::bind_ret_l);
+        Refl()
+    }
+
+    theorem complete(
+        s, t: DecodeState, bs: List<Byte>, i: Instr,
+        chosen: search(s).feed(bs) = Some(((i, t), [])),
+        amd: Decoder::onSomeAmd(s).patient(bs),
+        intel: Decoder::onSomeIntel(s).patient(bs),
+        len: t.head.isLongScalar() = false,
+    ): body(s).feed(bs) = Some((i, [])) {
+        let a := Choice::systemPrefixIgnored;
+        let c := Choice::clwbUnderVex;
+        let p := Parser::orLenient(a, search(s), Decoder::onSomeAmd(s));
+        have first := Parser::feed_orLenient(a, search(s), Decoder::onSomeAmd(s), bs, (i, t), chosen, amd);
+        have next := Parser::feed_orLenient(c, p, Decoder::onSomeIntel(s), bs, (i, t), first, intel);
+        have last: finish(s, search(s)).feed(bs) = Some(((i, t), [])) := {
+            rw(finish, Parser::feed_bind, next, Option::bind_ret_l, len);
+            Refl()
+        };
+        Sound::afterHead_run_last(s.head.mayBeOmitted(s.dialect.cpu), _, bs, i, t, last)
+    }
+
+    theorem inactive(
+        a: Bool, p: Parser<Instr × DecodeState>,
+        none: p = Parser::invalid,
+    ): (if a { p } else { Parser::invalid }) = Parser::invalid {
+        match a {
+            true => none,
+            false => Refl(),
+        }
+    }
+
+    theorem single(
+        s, t: DecodeState, m: DecodeM(Instr), bs: List<Byte>, i: Instr,
+        first: search(s) = check(s, m),
+        done: Address::run(m, s, bs) = Some(((i, t), [])),
+        clear: t.unused = [], evex: s.head.evexB = false, off: Decoder::withoutPrefix(s) = Parser::invalid,
+        other: Decoder::onSomeIntel(s) = Parser::invalid, len: t.head.isLongScalar() = false,
+    ): body(s).feed(bs) = Some((i, [])) {
+        have amd: Decoder::onSomeAmd(s) = Parser::invalid :=
+            Sound::Patient::amd_with(s, _, false, bs, Refl(), evex).trans(inactive(_, _, off));
+        have chosen := chosen_reader(s, t, m, bs, i, first, done, clear);
+        complete(s, t, bs, i, chosen,
+            { rw(amd); Sound::Patient::invalid(bs) },
+            { rw(other); Sound::Patient::invalid(bs) }, len)
+    }
+
+    fn main(m: DecodeM(Instr)) → List<Variant × DecodeM(Instr)> {
+        [(Variant(encoding = Encoding::legacy, conditions = [], tuple = TupleType::unscaled), m)]
+    }
+
+    theorem front(d: Dialect, h: Head, m: DecodeM(Instr)):
+        Decoder::firstFit(main(m), plain(d, h)) = check(plain(d, h), m)
+    {
+        Refl()
+    }
+
+    theorem unconditional(
+        d: Dialect, h: Head, e, op: ℕ, rows: List<Line>, m: DecodeM(Instr),
+        k: escape(h) = e,
+        y: h.opcode.to_nat() = op,
+        found: matching(e, op, Decoder::lines) = rows,
+        one: options(h, rows) = main(m),
+    ): search(plain(d, h)) = check(plain(d, h), m) {
+        have fits := cong_fn(λ xs => Decoder::firstFit(xs, plain(d, h)), one);
+        from_table(plain(d, h), e, op, rows, k, y, found).trans(fits.trans(front(d, h, m)))
+    }
+}
