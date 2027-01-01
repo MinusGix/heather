@@ -34,6 +34,8 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Two object ranges are separate | `by c_disjoint` | [Both orders](objects.hthr) from offsets or a supplied `Clear` witness for independent bases. |
 | Follow the last store to a typed slot | `by c_pointer`, `by c_value` | [Mixed stores](objects.hthr) distinguish pointer fragments and integer bytes. |
 | Recover an older pointer through intervening writes and snapshot copies | `by c_follow(prior)` | [Owner example](objects.hthr) starts from a proof of the old slot. |
+| Read the pointer value at a live address | `by c_deref(access, stored)` | [Copy](callbacks.hthr) permits overwriting the old slot after a snapshot. All eight destination fragments must survive. |
+| Test and call a nullable function pointer | `by c_optional(access, stored)` | [Request completion](../notify/eval.hthr) checks both reads after a counter update. A readable null produces no event. An unreadable pointer fails. The target's effects need their own proof. |
 | Read a scalar from a concrete byte map | `by c_initialized` | [Initial counters](../metrics/preserve.hthr) checks every byte, including its kind. A missing byte or a pointer fragment fails. |
 | Retain an integer across disjoint writes or copies | `by c_reload(old)` | [Metrics](../metrics/eval.hthr) reads the timeout after incrementing a nearby 64-bit field. Any overlap needs a new proof of the value. |
 | Load a field through a pointer slot | `by c_field_load(access, root, data)` | [Compound operations](compound.hthr) needs current permissions for both objects, the pointer fragments, and initialized field bytes. |

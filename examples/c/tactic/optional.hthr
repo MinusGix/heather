@@ -1,0 +1,29 @@
+// Loading the field still requires a live region even if its entire
+// contents are known. Recover the stored pointer through earlier
+// copies and intervening writes before deciding the branch.
+export import self::cells;
+export import examples::c::pointer::optional;
+import std::core::option;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_deref(
+    { s: C::Store::Space }, { m, k: C::Store::Pointers::Heap }, { a, p: C::Store::Address }, { x: C::Store::Pointer },
+    live: C::Store::Region(s, p, 8, false),
+    old: C::Store::Pointers::Holds(m, a, x),
+    inst t: C::Store::Pointers::Known(k, p, 8, C::Store::Pointers::read(m, a)),
+    ok: OrSay(t.safe = true, "the pointer may be stale") := by compute,
+): C::Store::Pointers::load_pointer(s, k, p) = Some(x) {
+    C::Store::Pointers::pointer_read(live, c_follow(old, t := t, ok := ok))
+}
+
+theorem c_optional<A>(
+    { s: C::Store::Space }, { m, k: C::Store::Pointers::Heap }, { a, p: C::Store::Address }, { x: C::Store::Pointer },
+    { call: C::Store::Address → A },
+    live: C::Store::Region(s, p, 8, false),
+    old: C::Store::Pointers::Holds(m, a, x),
+    inst t: C::Store::Pointers::Known(k, p, 8, C::Store::Pointers::read(m, a)),
+    ok: OrSay(t.safe = true, "a write may have changed the callback") := by compute,
+): C::Store::Pointers::if_present(s, k, p, call) = Some(x.map(call)) {
+    C::Store::Pointers::branch(c_deref(live, old, t := t, ok := ok), call)
+}

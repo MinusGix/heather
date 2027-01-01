@@ -1,0 +1,55 @@
+// Optional callback fields are read twice in C. First test the
+// pointer against null. On the taken call path evaluate the callee
+// again in the same nonvolatile heap. An unreadable slot fails
+// before either branch can produce an observation.
+export import self::compound;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Store::Pointers {
+    fn load_pointer(s: Space, m: Heap, slot: Address) → Option<Pointer> {
+        let p <- grant(s, slot, 8, false);
+        fetch(m, p)
+    }
+
+    theorem pointer_read(
+        { s: Space }, { m: Heap }, { slot: Address }, { x: Pointer },
+        live: Region(s, slot, 8, false),
+        stored: Holds(m, slot, x),
+    ): load_pointer(s, m, slot) = Some(x) {
+        by ground(load_pointer, granted(live), fetch_iff(m, slot, x).mpr(stored))
+    }
+
+    fn if_present<A>(s: Space, m: Heap, slot: Address, call: Address → A) → Option<Option<A>> {
+        let p <- load_pointer(s, m, slot);
+        match p {
+            None => Some(None),
+            Some(_) => {
+                let again <- load_pointer(s, m, slot);
+                let actual <- again;
+                Some(Some(call(actual)))
+            },
+        }
+    }
+
+    theorem branch<A>(
+        { s: Space }, { m: Heap }, { slot: Address }, { x: Pointer },
+        got: load_pointer(s, m, slot) = Some(x),
+        call: Address → A,
+    ): if_present(s, m, slot, call) = Some(x.map(call)) {
+        rw(if_present, got);
+        match x {
+            None => Refl(),
+            Some(_) => Refl(),
+        }
+    }
+
+    theorem unresolved<A>(
+        { s: Space }, { m: Heap }, { slot: Address },
+        missing: load_pointer(s, m, slot) = None,
+        call: Address → A,
+    ): if_present(s, m, slot, call) = None {
+        rw(if_present, missing);
+        Refl()
+    }
+}
