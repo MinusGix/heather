@@ -1,6 +1,6 @@
 // Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
-import self::generator_fields;
+import self::generator_start;
 
 // ECMA-262 #sec-generatorvalidate
 namespace Generator {
@@ -51,10 +51,11 @@ namespace Generator {
         apply Eval::mk;
         λ s => {
             let w := world(s);
+            let init := Initial::mk<Q>(id, brand, SuspendedStart, Refl());
             let caller := w.stack;
             let callee := Context::mk(None, caller.top.realm, caller.top.source, None);
             let active := caller.pause().push(callee, Stack::paused(caller));
-            let saved := start(id, brand, active.top, body);
+            let (_, saved) := start(init, active.top, Nullary(body));
             (Ok(id), update(s, w.save(id, saved, active.restore())))
         }
     }

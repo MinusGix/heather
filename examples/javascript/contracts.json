@@ -402,6 +402,7 @@
     "sec-generator.prototype.next": 50470,
     "sec-generator.prototype.return": 50477,
     "sec-generator.prototype.throw": 50487,
+    "sec-generatorstart": 50562,
     "sec-generatorvalidate": 50601,
     "sec-generatorresume": 50621,
     "sec-generatorresumeabrupt": 50646,
@@ -3087,12 +3088,6 @@
       "kind": "syntax",
       "line": 25363,
       "header": "InstantiateAsyncFunctionObject ( _env_: an Environment Record, _privateEnv_: a PrivateEnvironment Record or *null*, ): an ECMAScript function object"
-    },
-    "GeneratorStart": {
-      "clause": "sec-generatorstart",
-      "kind": "operation",
-      "line": 50563,
-      "header": "GeneratorStart ( _generator_: a Generator, _generatorBody_: a |FunctionBody| Parse Node or an Abstract Closure with no parameters, ): ~unused~"
     },
     "[[GetPrototypeOf]]": {
       "clause": "table-essential-internal-methods",

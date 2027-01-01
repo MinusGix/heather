@@ -227,6 +227,9 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         name = operation_name(head)
     require(name and not op.get("isHostDefined"), "expected a defined operation")
     def parameter_type(p):
+        if (name == "GeneratorStart" and p["name"] == "generatorBody"
+                and p["ty"] == "an Abstract Closure or a |FunctionBody| Parse Node"):
+            return "a |FunctionBody| Parse Node or an Abstract Closure"
         if (name in ("GeneratorValidate", "CreateIteratorFromClosure", "GeneratorResume", "GeneratorResumeAbrupt")
                 and p["name"] == "generatorBrand"
                 and p["ty"] == "~empty~ or a String"):
@@ -340,7 +343,7 @@ def check_header(algorithm, header, *, strict=False):
     """Keep even reviewed discrepancies out of the matched signature count."""
     if header == algorithm.header:
         return None
-    if (not strict and algorithm.clause == generator_schema.CREATE
+    if (not strict and algorithm.clause in (generator_schema.CREATE, generator_schema.START)
             and header == algorithm.header.replace("an Abstract Closure with no parameters", "an Abstract Closure")):
         return "ESMeta omits the number of parameters. Keeping a nullary closure and checking its empty parameter list."
     if (not strict and algorithm.name in ("ArrayCreate", "ArrayBufferByteLength", "GetRawBytesFromSharedBlock",
@@ -719,6 +722,8 @@ def audit(algorithm, calls, arities):
         checks = {site.name for site in sites}
     elif algorithm.clause in generator_schema.HEADERS:
         sites = {
+            generator_schema.START: [Call("Completion", 1, ""), Call("Completion", 1, ""),
+                                     Call("NormalCompletion", 1, ""), Call("CreateIteratorResultObject", 2, "")],
             generator_schema.VALIDATE: [Call("RequireInternalSlot", 2, "?")] * 2,
             generator_schema.THROW_COMPLETION: [],
             generator_schema.RETURN_COMPLETION: [],
@@ -740,6 +745,10 @@ def audit(algorithm, calls, arities):
             generator_schema.LIST: [Call("GeneratorYield", 1, "?"), Call("CreateIteratorResultObject", 2, ""),
                                     Call("NormalCompletion", 1, ""), Call("CreateIteratorFromClosure", 3, "")],
         }[algorithm.clause]
+        if algorithm.clause == generator_schema.START:
+            syntax.update(("Evaluation", "InvokeAbstractClosureExpression"))
+            require(calls.other == {"Evaluation": 1, "InvokeAbstractClosureExpression": 1},
+                    "expected Evaluation and one nullary closure call")
         require(calls.named == sites, "unexpected generator calls, arities or completion markers")
         checks = {site.name for site in sites}
     elif algorithm.clause == builtin_schema.CREATE:

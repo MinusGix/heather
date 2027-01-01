@@ -1,4 +1,5 @@
 """Synchronous generator operations reached from list iteration."""
+START = "sec-generatorstart"
 LIST = "sec-createlistiteratorRecord"
 CREATE = "sec-createiteratorfromclosure"
 VALIDATE = "sec-generatorvalidate"
@@ -32,6 +33,8 @@ METHODS = {
 }
 HEADERS = {
     **METHODS,
+    START: ("GeneratorStart ( _generator_: a Generator, _generatorBody_: "
+            "a |FunctionBody| Parse Node or an Abstract Closure with no parameters, ): ~unused~"),
     STRING: "String.prototype [ %Symbol.iterator% ] ( )",
     YIELD: ("GeneratorYield ( _iteratorResult_: an Object that conforms to the IteratorResult interface, "
             "): either a normal completion containing an ECMAScript language value or an abrupt completion"),

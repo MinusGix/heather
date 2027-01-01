@@ -1,7 +1,7 @@
 // Synchronous generators whose bodies only create result objects,
 // yield, return or throw. The caller and the generator alternate as
 // the running context. No callback runs between these instructions.
-import self::generator_list;
+import self::generator_fields;
 import self::iterator_read;
 
 namespace Generator {
@@ -33,17 +33,6 @@ namespace Generator {
 
     fn Client::result<Q, X>(c: Client<Q, X>, v: Value, d: Bool) → Eval<Heap<Q, X>, ℕ> {
         Iteration::result_object(Dictionary::factory(c.realm.object_proto, c.access()), c.properties(), v, d)
-    }
-
-    // GeneratorStart turns a normal fall-through into undefined.
-    // An explicit return supplies its own value. A throw bypasses
-    // result allocation altogether.
-    fn Client::complete<Q, X>(c: Client<Q, X>, outcome: Reply) → Eval<Heap<Q, X>, Value> {
-        match outcome {
-            Ok(_) => c.result(Undefined, true).map(Object),
-            Err(Returned(v)) => c.result(v, true).map(Object),
-            Err(Raised(e)) => Iteration::resume(Err(e)),
-        }
     }
 
     struct Activation<Q> {

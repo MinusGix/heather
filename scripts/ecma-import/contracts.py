@@ -24,7 +24,7 @@ from call_sites import calls
 from source import DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "eecf32fd13eefef11490f3900b7e9778d0aca13d6915b8e8bc75540f408951dd"
+PIN = "9c11b96ca183a1afe83e4529963acac49574667c131c63544be7e4db160e0101"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -293,8 +293,8 @@ def contract(name, kind, clause, header):
         # Preserve normal values, transfers of control and throws alike.
         result, completion = "Completion", True
     elif name == "Evaluation" and out == "a Completion Record":
-        # The selected operands are expressions. A successful evaluation
-        # supplies a value or a reference. This excludes statement bodies.
+        # The default use is an expression operand. GeneratorStart uses
+        # the full completion contract for its FunctionBody branch.
         result, completion = "Reference|Value", True
     else:
         result, completion = TYPES[checked[1] if checked else out], bool(checked)

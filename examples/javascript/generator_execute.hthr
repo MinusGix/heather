@@ -11,7 +11,7 @@ namespace Generator {
     ) → (Result<Value, Value> × Heap<Q, X>) {
         let active := a.enter(s);
         match op {
-            End(answer) => c.complete(answer).run(a.leave(active, Completed)),
+            End(answer) => c.finish_body(a, active, answer),
             YieldValue(v, d, k) => {
                 let (result, after) := c.result(v, d).run(active);
                 match result {

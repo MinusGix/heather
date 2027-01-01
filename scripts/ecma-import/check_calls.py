@@ -72,7 +72,7 @@ from source import VIEW_METHODS
 import predicate_model
 import unicode_steps as utf
 from call_sites import VAR, calls, local_marker
-from contracts import TYPES, node_type
+from contracts import Contract, TYPES, node_type
 from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_HEADERS, ROUNDING_HEADERS, RAW_HEADERS, BUFFER_HEADERS, VIEW_HEADERS, VIEW_ACCESSORS, MATH_BUILTINS, PREDICATE_HEADERS, UNBOX_BUILTINS, CONSTRUCTOR_HEADERS, PRIMITIVES, COLLECTION_BUILTINS, INDEX_BUILTINS, STRING_BUILTINS, FUNCTION_METHODS,
                     FORMAT, FORMAT_METHOD, INTERNAL_RECEIVERS, numbered)
 
@@ -377,6 +377,8 @@ def initial(rule, catalog):
 
 def check_site(rule, site, variables, catalog):
     decl = catalog.get(site.interface)
+    if site.kind == "closure" and (rule.clause != generator_schema.START or variables.get(site.name) != "Closure0"):
+        raise ValueError(f"unproven nullary closure {site.name}")
     if not decl or site.kind != decl.kind or bool(site.base) != bool(decl.receiver):
         raise ValueError(f"unknown {site.kind} {site.name}")
     if not decl.required <= len(site.args) <= len(decl.inputs):
@@ -1072,6 +1074,31 @@ def check_bytes(rule, catalog):
     return checked
 
 
+def check_start(rule, catalog):
+    """The two body operations both supply a whole completion to the epilogue."""
+    plan = generator_model.read(rule)
+    body = rule.parameters[1][0]
+    start = catalog["GeneratorStart"]
+    evaluation = catalog["Evaluation"]
+    if start != Contract("operation", "", ("Generator", "FunctionBody|Closure0"), 2, "Unused", False, rule.clause):
+        raise ValueError("unexpected generator body domain")
+    if evaluation != Contract("syntax", "Node", (), 0, "Reference|Value", True, "sec-evaluation"):
+        raise ValueError("unexpected Evaluation signature")
+    # Evaluation's heading permits any Completion Record. At a FunctionBody
+    # the expression-only result refinement no longer applies. Inside the
+    # Else arm the formal is known to be callable with no parameters.
+    local = {**catalog, "Evaluation": Contract("syntax", "FunctionBody", (), 0, "Completion", True, evaluation.clause),
+             body: Contract("closure", "", (), 0, "Completion", True, rule.clause)}
+    checked = check_typed(rule, local, {}, plan.after)
+    results = {"Evaluation": "Completion", body: "Completion", "Completion": "Completion",
+               "NormalCompletion": "NormalCompletion", "CreateIteratorResultObject": "IteratorResult"}
+    for _, sites in checked.values():
+        for site, data in sites:
+            if data["result"] != results.get(site.name) or data.get("receiver", {}).get("refine"):
+                raise ValueError(f"unexpected generator body contract for {site.name}")
+    return checked
+
+
 def check_rule(rule, catalog):
     """Visit both branches, including the effects of early return and throw."""
     if (rule.clause not in iterator_schema.HEADERS and rule.clause not in generator_schema.HEADERS
@@ -1089,6 +1116,8 @@ def check_rule(rule, catalog):
                 if data["result"] != promotion_model.EXPECTED[site.name]:
                     raise ValueError(f"wrong constructor result for {site.name}")
         return checked
+    if rule.clause == generator_schema.START:
+        return check_start(rule, catalog)
     if rule.clause in iterator_schema.HEADERS or rule.clause in generator_schema.HEADERS:
         reader = generator_model if rule.clause in generator_schema.HEADERS else iterator_model
         plan = reader.read(rule)

@@ -1,0 +1,52 @@
+// Which distinctions between completions can a caller observe?
+// Compare the actual results, with their final heaps, at the same
+// activation. The only collapse is normal completion to return undefined.
+import self::generator_epilogue;
+import self::generator_inspect;
+
+namespace Generator {
+    fn report<Q, X>(c: Client<Q, X>, i: ℕ, out: Result<Value, Value> × Heap<Q, X>) → Sample {
+        generator_inspect::Generator::inspect(out.snd, c.realm.object_proto, i, out.fst)
+    }
+
+    theorem Ended::read<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, e: Exit, out: Result<Value, Value> × Heap<Q, X>,
+        evidence: Ended(c, s, id, g, e, out),
+    ): report(c, s.heap.extra.next, out) = e.observation() {
+        rw(report, evidence.answer);
+        inspected_exit(out.snd, s.heap.extra.next, c.realm.object_proto, e, evidence.show)
+    }
+
+    theorem distinguish(e, d: Exit, equal: e.observation() = d.observation()): e = d {
+        match (e, d) {
+            (Returned(_), Returned(_)) => by ground(Exit::observation),
+            (Raised(_), Raised(_)) => by ground(Exit::observation),
+            _ => by ground(Exit::observation),
+        }
+    }
+
+    theorem Client::reported<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, r: Reply,
+        ok: Ready(s),
+        prior: id < s.heap.extra.next,
+    ): report(c, s.heap.extra.next, c.run(activate(s, id, g), End(r), s)) = public_exit(r).observation() {
+        Ended::read(c, s, id, g, public_exit(r), _, c.finalized(s, id, g, r, ok, prior))
+    }
+
+    theorem Client::same_end_iff<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, r, t: Reply,
+        ok: Ready(s),
+        prior: id < s.heap.extra.next,
+    ): let a := activate(s, id, g);
+        c.run(a, End(r), s) = c.run(a, End(t), s) ↔ public_exit(r) = public_exit(t)
+    {
+        ⟨
+            λ same => {
+                have both := cong_fn(report(c, s.heap.extra.next), same);
+                rw(c.reported(s, id, g, r, ok, prior), c.reported(s, id, g, t, ok, prior)) in both;
+                distinguish(_, _, both)
+            },
+            λ same => { rw(c.end_step(s, id, g, r, ok, prior), c.end_step(s, id, g, t, ok, prior), same); Refl() },
+        ⟩
+    }
+}

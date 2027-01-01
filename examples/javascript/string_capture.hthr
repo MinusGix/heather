@@ -10,13 +10,23 @@ namespace Generator {
         vm.to_string(sym, fmt, x)
     }
 
+    // Reassociate at an arbitrary continuation so conversion can be
+    // checked independently of the allocation and generator machinery.
+    theorem capture_then<S, A>(
+        vm: Calls<S>, sym: ℕ, fmt: DecimalFormat, x: Value, next: JSString → Eval<S, A>, s: S,
+    ): vm.require_object_coercible(x).bind(λ _ => vm.to_string(sym, fmt, x).bind(next)).run(s) =
+        capture_string(vm, sym, fmt, x).bind(next).run(s)
+    {
+        Eval::bind_assoc(vm.require_object_coercible(x), λ _ => vm.to_string(sym, fmt, x), next, s)
+    }
+
     theorem string_stages<X>(
         vm: Calls<Heap<ℕ, X>>, sym: ℕ, fmt: DecimalFormat, proto: ℕ, x: Value, s: Heap<ℕ, X>,
     ): string_iterator(vm, sym, fmt, proto, x).run(s) =
         capture_string(vm, sym, fmt, x).bind(λ t => string_from<X>(t, proto)).run(s)
     {
-        rw(string_iterator, capture_string);
-        Eval::bind_assoc(vm.require_object_coercible(x), λ _ => vm.to_string(sym, fmt, x), λ t => string_from<X>(t, proto), s)
+        rw(string_iterator, capture_then(vm, sym, fmt, x, λ t => string_from<X>(t, proto), s));
+        Refl()
     }
 
     theorem capture_failure<X>(

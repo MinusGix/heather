@@ -681,3 +681,76 @@ All 798 observations agreed in the same seven engines as the
 passed 380 Test262 runs, 110 of them for `String.prototype[Symbol.iterator]`
 and `%StringIteratorPrototype%.next`. The rest check `codePointAt` and
 `fromCodePoint`.
+
+## What escapes a generator body?
+
+Run these three functions and inspect the first result of each.
+
+```js
+function* fall() { 41 }
+function* done() { return undefined }
+function* fail() { throw undefined }
+fall().next()   // {value: undefined, done: true}
+done().next()   // {value: undefined, done: true}
+fail().next()   // throws undefined
+```
+
+An expression statement can leave a value in a normal completion.
+[`GeneratorStart`](https://tc39.es/ecma262/2026/#sec-generatorstart)
+discards that value. An explicit return keeps its own value. A throw
+escapes without allocating an iterator result. These are the three
+exits in the [translated closure](../../examples/javascript/generator_start.hthr).
+
+```sh
+scripts/ecma-import/translate.py --show GeneratorStart
+scripts/ecma-import/translate.py --uses Evaluation
+scripts/capped target/release/heather check --root examples/javascript examples/javascript/generator_exit_equality.hthr
+```
+
+### Installing code
+
+Before a generator has a saved context, `Initial` carries a proof of
+`~suspended-start~`. Installation associates that context with the
+generator and saves its code. The call itself returns `~unused~`.
+The [installation laws](../../examples/javascript/generator_install.hthr)
+show that the first request starts at the captured state, independent
+of the value sent by `next`. For a function body the input carries the
+parse node's identity and scope tree, along with a translation to
+instructions. `specialize` proves that installing this pair is
+equivalent to installing the translated program as a nullary closure.
+The instructions here cover yield and termination. Translating an
+arbitrary function body is still open.
+
+The importer tracks both assignments to `_result_`. Step 4.3.1
+saves the completion of `Evaluation` on a `FunctionBody`. Step 4.4.2
+saves the completion from invoking the closure. A `?` in either
+assignment would propagate an exception too early, before restoring
+the caller. The `?` on the saved result comes after both restoration
+and the transition to `~completed~`.
+
+### Distinguishing two exits
+
+Fix a [ready heap](../../examples/javascript/generator_epilogue.hthr)
+and the same activation at an already allocated identity. For any two
+body completions `r` and `t`, [`Client::same_end_iff`](../../examples/javascript/generator_exit_equality.hthr)
+proves that running the last instruction gives equal answers **and**
+equal final heaps exactly when `public_exit(r) = public_exit(t)`.
+The projection sends every normal result to `Returned(Undefined)`
+and preserves each explicit return and throw. This compares two runs
+from the same store. Two separate calls still allocate distinct objects.
+
+One direction reads the returned object's actual properties and
+distinguishes them from an exception. The other factors the execution
+through the projected exit. `Client::finalized` also gives the caller
+stack, completed state, allocation count and preservation of the other
+generators and existing ordinary objects. These laws apply once the body
+has reached its last instruction. They make no termination assumption
+about how it gets there.
+
+The [edition reader](../../scripts/ecma-import/generator_start.py)
+checks ES2025's implicit normal wrapping and the draft's explicit
+resumption of the caller. In the draft the throw case comes first.
+Heather compares the installed program, each exit and the full transfer
+including the store. The [independent tree](../../scripts/ecma-import/generator_tree.py)
+checks the same context removal, branch tests and result flag against
+ESMeta. Changing the flag to `false` in just one reader breaks agreement.

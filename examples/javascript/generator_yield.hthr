@@ -1,6 +1,6 @@
 // Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
-import self::generator_activation;
+import self::generator_list;
 
 // ECMA-262 #sec-generatoryield
 namespace Generator {

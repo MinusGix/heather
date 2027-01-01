@@ -274,7 +274,8 @@ def compare(directory, roots, *, strict=False, replay=False):
                 if algorithm.clause in generator_schema.HEADERS:
                     generators.append(generator_tree.witness(algorithm, parsed["body"], calls.prose))
                     if calls.prose:
-                        print(f"{name}: checked {len(calls.prose)} context conditions as exact prose")
+                        condition = "condition" if len(calls.prose) == 1 else "conditions"
+                        print(f"{name}: checked {len(calls.prose)} context {condition} as exact prose")
                     values += 1
                     continue
                 if algorithm.clause in iterator_schema.HEADERS:

@@ -4,7 +4,7 @@ import generator_resume_tree
 import string_iteration_tree
 from arguments_tree import intrinsic
 from structured import require
-from tree_patterns import assign, bit, field, guard, let, node, op, pair, predicate, project, read, returns, steps, throw, variable
+from tree_patterns import abrupt, assign, bit, field, guard, let, node, op, pair, predicate, project, read, returns, steps, throw, variable
 
 
 SUSPEND = "If _callerContext_ is not already suspended, suspend _callerContext_."
@@ -142,7 +142,87 @@ YIELD_PROOF = """namespace Generator {
     }
 }"""
 
+START_ASSERT = ("If we return here, the generator either threw an exception or performed either an implicit "
+                "or explicit return")
+
+
+def starting():
+    def body_type(name):
+        return node("TypeCheckCondition", expr=read("generatorBody"), negation=False, ty=[name])
+
+    running = node("ReferenceExpression", ref=node("RunningExecutionContext"))
+    evaluate = node("InvokeSyntaxDirectedOperationExpression", base=read("generatorBody"), name="Evaluation",
+                    args=[], prefix=None, tag=node("None"))
+    invoke = node("InvokeAbstractClosureExpression", ref=variable("generatorBody"), args=[])
+    result = read("result")
+    throwing = steps(node("AssertStep", cond=predicate(result, "Throw")), returns(abrupt("?", result)))
+    explicit = guard(predicate(result, "Return"), steps(let("resultValue", read("result", "Value"))), throwing)
+    choose = node("IfStep", cond=predicate(result, "Normal"),
+                  thenStep=steps(let("resultValue", node("UndefinedLiteral"))), elseStep=explicit,
+                  elseConfig=node("ElseConfig", newLine=True, keyword="else", comma=False))
+    body = steps(
+        let("acGenContext", running),
+        let("acGenerator", node("ReferenceExpression", ref=component("acGenContext", "Generator", postfix=True))),
+        guard(body_type("a Parse Node"),
+              steps(let("result", op("Completion", evaluate))),
+              steps(node("AssertStep", cond=body_type("an Abstract Closure")), let("result", op("Completion", invoke)))),
+        node("AssertStep", cond=node("ExpressionCondition", expr=node("YetExpression", str=START_ASSERT, block=None))),
+        node("RemoveContextStep", context=variable("acGenContext"), restoreTarget=node("StackTop")),
+        assign("acGenerator", node("EnumLiteral", name="completed"), "GeneratorState"),
+        node("NoteStep", note="Once a generator enters the ~completed~ state it never leaves it and its associated "
+             "execution context is never resumed. Any execution state associated with _acGenerator_ can be discarded "
+             "at this point."),
+        choose,
+        returns(op("NormalCompletion", op("CreateIteratorResultObject", read("resultValue"), bit("done")))),
+    )
+    return steps(
+        node("AssertStep", cond=pair(read("generator", "GeneratorState"), node("EnumLiteral", name="suspended-start"))),
+        let("genContext", running),
+        node("SetStep", ref=component("genContext", "Generator", postfix=True), expr=read("generator")),
+        let("closure", node("AbstractClosureExpression", params=[], captured=[variable("generatorBody")], body=body)),
+        node("SetEvaluationStateStep", context=variable("genContext"), func=variable("closure"), args=[]),
+        assign("generator", read("genContext"), "GeneratorContext"),
+        returns(node("EnumLiteral", name="unused")),
+    )
+
+
+START_PROOF = """namespace Generator {
+    theorem esmeta_start<Q>(init: Initial<Q>, ctx: Context, input: Body<Q>):
+        start(init, ctx, input) = ((), Slots::mk(init.brand, SuspendedStart,
+            ctx with { generator = Some(init.id) },
+            match input {
+                Nullary(code) => code,
+                FromSyntax(node, eval) => eval(node),
+            }))
+    {
+        rw(start, init.ready);
+        Refl()
+    }
+
+    theorem esmeta_completion<Q, X>(c: Client<Q, X>, answer: Reply):
+        c.complete(answer) = match answer {
+            Err(Raised(x)) => Iteration::resume(Err(x)),
+            Err(Returned(x)) => c.result(x, @done).map(Object),
+            Ok(_) => c.result(Undefined, @done).map(Object),
+        }
+    {
+        Refl()
+    }
+
+    theorem esmeta_finish<Q, X>(c: Client<Q, X>, a: Activation<Q>, s: Heap<Q, X>, answer: Reply):
+        c.finish_body(a, s, answer) =
+            c.complete(answer).run(update(s, world(s).save(a.id, a.g with { phase = Completed }, a.frame.restore())))
+    {
+        Refl()
+    }
+}"""
+
+
 def witness(rule, body, prose):
+    if rule.clause == schema.START:
+        require(prose == [START_ASSERT], "unexpected GeneratorStart assertion")
+        values = project(body, starting())
+        return START_PROOF.replace("@done", values["done"])
     if rule.clause == schema.STRING:
         return string_iteration_tree.witness(body, prose)
     if rule.clause == schema.YIELD:
@@ -200,7 +280,8 @@ def witness(rule, body, prose):
                 let w := world(s);
                 let saved := Context::mk(None, w.stack.top.realm, w.stack.top.source, None);
                 let entered := w.stack.pause().push(saved, Stack::paused(w.stack));
-                (Ok(i), update(s, w.save(i, start(i, brand, entered.top, body), entered.restore())))
+                let init := Initial::mk<Q>(i, brand, SuspendedStart, Refl());
+                (Ok(i), update(s, w.save(i, start(init, entered.top, Nullary(body)).snd, entered.restore())))
             }))
     {
         Refl()

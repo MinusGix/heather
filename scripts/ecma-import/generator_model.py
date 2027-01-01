@@ -8,6 +8,7 @@ import re
 import generator_schema as schema
 import generator_resume
 import generator_yield
+import generator_start
 import string_iteration
 from iterator_model import Plan
 from references import Reader, bit
@@ -57,10 +58,11 @@ def create(r):
         apply Eval::mk;
         λ s => {
             let w := world(s);
+            let init := Initial::mk<Q>(id, brand, SuspendedStart, Refl());
             let caller := w.stack;
             let callee := Context::mk(None, caller.top.realm, caller.top.source, None);
             let active := caller.pause().push(callee, Stack::paused(caller));
-            let saved := start(id, brand, active.top, body);
+            let (_, saved) := start(init, active.top, Nullary(body));
             (Ok(id), update(s, w.save(id, saved, active.restore())))
         }
     }
@@ -150,6 +152,8 @@ def kind(r):
 
 
 def read(rule):
+    if rule.clause == schema.START:
+        return generator_start.read(rule)
     if rule.clause == schema.STRING:
         return string_iteration.read(rule)
     if rule.clause == schema.YIELD:
@@ -163,6 +167,8 @@ def read(rule):
 
 
 def compare(rule, text=None):
+    if rule.clause == schema.START:
+        return generator_start.compare(rule)
     if rule.clause == schema.STRING:
         return string_iteration.compare(rule)
     if rule.clause == schema.YIELD:

@@ -1,0 +1,34 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::generator_activation;
+
+// ECMA-262 #sec-generatorstart
+namespace Generator {
+    fn start<Q>(initial: Initial<Q>, ctx: Context, source: Body<Q>) → (Unit × Slots<Q>) {
+        let active := ctx with { generator = Some(initial.id) };
+        let code := match source {
+            FromSyntax(node, evaluate) => evaluate(node),
+            Nullary(closure) => closure,
+        };
+        ((), Slots::mk(initial.brand, initial.phase, active, code))
+    }
+
+    fn Client::complete<Q, X>(c: Client<Q, X>, outcome: Reply) → Eval<Heap<Q, X>, Value> {
+        let result := Completion::retain(outcome);
+        match result {
+            Ok(_) => c.result(Undefined, true).map(Object),
+            Err(Returned(v)) => c.result(v, true).map(Object),
+            Err(Raised(e)) => Iteration::resume(Err(e)),
+        }
+    }
+
+    fn Client::finish_body<Q, X>(
+        c: Client<Q, X>,
+        a: Activation<Q>,
+        active: Heap<Q, X>,
+        outcome: Reply,
+    ) → (Result<Value, Value> × Heap<Q, X>) {
+        let caller := a.leave(active, Completed);
+        c.complete(outcome).run(caller)
+    }
+}

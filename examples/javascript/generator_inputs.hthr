@@ -2,6 +2,7 @@
 // At a yield the resumed completion can depend on the caller. The
 // continuation decides whether to continue the loop or unwind it.
 import self::iterators;
+import self::scopes;
 import self::builtin_creation;
 import self::dictionary_publish;
 
@@ -16,6 +17,7 @@ namespace Generator {
     inductive NormalEnd {
         EndValue(v: Value),
         UnusedResult,
+        EmptyResult,
     }
 
     fn Reply → Sort { Result<NormalEnd, Exit> }
@@ -115,10 +117,26 @@ namespace Generator {
         World::mk(stack, λ i => if i == id { Some(g) } else { w.generators(i) }, w.extra)
     }
 
-    // GeneratorStart for a closure. Save the context with its Generator
-    // component and install the code. No instruction runs until resume.
-    fn start<Q>(id: ℕ, brand: Option<JSString>, c: Context, body: Code<Q>) → Slots<Q> {
-        Slots::mk(brand, SuspendedStart, c with { generator = Some(id) }, body)
+    // This projection keeps parse-node identity and the existing scope
+    // tree. Evaluation is supplied for the supported function bodies.
+    // It describes code. Only a resume can run the first instruction.
+    struct FunctionNode {
+        id: ℕ,
+        tree: Scope::Tree(Scope::Kind::FunctionBody),
+    }
+
+    inductive Body<Q> {
+        FromSyntax(node: FunctionNode, evaluate: FunctionNode → Code<Q>),
+        Nullary(code: Code<Q>),
+    }
+
+    // GeneratorStart requires a generator that is still at its start.
+    // It has no saved context yet. Installing it makes Slots available.
+    struct Initial<Q> {
+        id: ℕ,
+        brand: Option<JSString>,
+        phase: Phase<Q>,
+        ready: phase = SuspendedStart,
     }
 
     struct Intrinsics {

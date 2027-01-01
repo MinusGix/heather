@@ -1,0 +1,38 @@
+// GeneratorStart leaves one saved context and an inert program.
+// The assertion in its first step is a field of Initial.
+import self::generator_terminal;
+
+namespace Generator {
+    fn Body::code<Q>(input: Body<Q>) → Code<Q> {
+        match input {
+            FromSyntax(node, evaluate) => evaluate(node),
+            Nullary(program) => program,
+        }
+    }
+
+    theorem installation<Q>(init: Initial<Q>, ctx: Context, input: Body<Q>):
+        let result := start(init, ctx, input);
+        result.fst = ()
+            ∧ result.snd = Slots::mk(init.brand, SuspendedStart, ctx with { generator = Some(init.id) }, input.code())
+    {
+        rw(start, init.ready);
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem first_request<Q>(init: Initial<Q>, ctx: Context, input: Body<Q>, argument: Option<Value>):
+        let g := start(init, ctx, input).snd;
+        let program := input.code();
+        g.request(argument) = RunStep(program.step(program.capture))
+    {
+        rw(installation(init, ctx, input).right);
+        Refl()
+    }
+
+    // Installing a parse node and installing its evaluated code have
+    // identical effects on every saved slot, including the brand.
+    theorem specialize<Q>(init: Initial<Q>, ctx: Context, node: FunctionNode, evaluate: FunctionNode → Code<Q>):
+        start(init, ctx, FromSyntax(node, evaluate)) = start(init, ctx, Nullary(evaluate(node)))
+    {
+        Refl()
+    }
+}

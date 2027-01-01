@@ -44,6 +44,7 @@ import iterator_schema
 import iterator_model
 import iterator_tree
 import generator_schema
+import generator_start
 import generator_model
 import generator_tree
 import generator_resume
@@ -51,7 +52,7 @@ import generator_resume_tree
 import generator_yield
 import string_iteration
 import string_iteration_tree
-from source import GENERATOR_METHODS, GENERATOR_YIELD, GENERATORS, ITERATORS, STRING_ITERATOR
+from source import GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, GENERATORS, ITERATORS, STRING_ITERATOR
 import builtin_schema
 import builtin_tree
 import closure_schema
@@ -571,7 +572,7 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, GENERATOR_METHODS, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
@@ -592,7 +593,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 670)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 671)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -656,8 +657,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (684, 2967))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (671, 2908, 123))
+        self.assertEqual((full["blocks"], full["steps"]), (685, 2993))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (672, 2934, 127))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1535,6 +1536,117 @@ class SourceMap(unittest.TestCase):
             self.assertIn(old, raw)
             with self.subTest(changed=old), self.assertRaises(ValueError):
                 generator_tree.witness(rule, json.loads(raw.replace(old, new, 1)), [])
+
+    def test_start_preserves_both_sources_of_the_body_completion(self):
+        r = self.named["GeneratorStart"]
+        self.assertEqual(destination(r), GENERATOR_START)
+        verify({GENERATOR_START: self.generated[GENERATOR_START]})
+        sites = check_rule(r, self.interfaces)
+        for key, name in (((4, 3, 1), "Evaluation"), ((4, 4, 2), "_generatorBody_")):
+            (_, capture), (call, record) = sites[key][1]
+            self.assertEqual(capture["name"], "Completion")
+            self.assertEqual((call.name, call.args, call.marker), (name, (), ""))
+            self.assertEqual((record["captured"], record["result"]), (True, "Completion"))
+        receiver = sites[(4, 3, 1)][1][1][1]["receiver"]
+        self.assertEqual((receiver["text"], receiver["inferred"], receiver["refine"]),
+                         ("_generatorBody_", "FunctionBody", False))
+        self.assertEqual(sites[(4, 4, 2)][1][1][1]["kind"], "closure")
+        link, = source_map.saved_uses(r).values()
+        self.assertEqual(link["origins"], [(4, 3, 1), (4, 4, 2)])
+        self.assertEqual(link["marker"], "?")
+        for i in range(len(r.steps)):
+            with self.subTest(missing=i + 1), self.assertRaises(ValueError):
+                emit(replace(r, steps=r.steps[:i] + r.steps[i + 1:]))
+        for i, old, new in (
+            (1, "~suspended-start~", "~suspended-yield~"), (3, "_generator_", "_generatorBody_"),
+            (4, "captures _generatorBody_", "captures _generator_"), (6, "_acGenContext_", "_genContext_"),
+            (7, "Parse Node", "Function Object"), (8, "Completion(Evaluation", "Completion(? Evaluation"),
+            (10, "no parameters", "a parameter"), (11, "_result_", "_other_"),
+            (11, "_generatorBody_()", "_generatorBody_(_generator_)"),
+            (12, "implicit", "explicit"), (13, "_acGenContext_", "_genContext_"),
+            (14, "_acGenerator_", "_generator_"), (14, "~completed~", "~executing~"),
+            (16, "normal", "throw"), (17, "*undefined*", "*null*"), (18, "return", "normal"),
+            (19, "[[Value]]", "[[Target]]"), (20, "Else", "Otherwise"), (21, "throw", "return"),
+            (22, "? _result_", "! _result_"), (23, "_resultValue_", "_result_"),
+            (24, "_closure_", "_generatorBody_"), (25, "_genContext_", "_acGenContext_"),
+            (26, "~unused~", "*undefined*"),
+        ):
+            lines = list(r.steps)
+            self.assertIn(old, lines[i - 1])
+            lines[i - 1] = lines[i - 1].replace(old, new)
+            with self.subTest(step=i, old=old), self.assertRaises(ValueError):
+                emit(replace(r, steps=tuple(lines)))
+        renamed = replace(r, steps=tuple(s.replace("_result_", "_outcome_") for s in r.steps))
+        self.assertEqual(generator_model.read(renamed).code, generator_model.read(r).code)
+        edited = replace(r, steps=tuple(s.replace("*true*", "*false*") for s in r.steps))
+        self.assertEqual(generator_model.read(edited).code.count(", false).map(Object)"), 2)
+        for name, edit in (("Evaluation", {"completion": False}), ("Evaluation", {"required": 1}),
+                           ("GeneratorStart", {"inputs": ("Generator", "Node")}),
+                           ("GeneratorStart", {"clause": generator_schema.CREATE})):
+            altered = {**self.interfaces, name: replace(self.interfaces[name], **edit)}
+            with self.assertRaises(ValueError):
+                check_rule(r, altered)
+
+    def test_start_edition_checks_keep_the_completion_and_restored_caller(self):
+        r = self.named["GeneratorStart"]
+        lines = list(r.steps)
+        lines[0] = lines[0].replace("Assert: ", "Assert: The value of ")
+        lines[10] = "    1. Let _result_ be _generatorBody_()."
+        lines[22] = "  1. Return CreateIteratorResultObject(_resultValue_, *true*)."
+        old = replace(r, steps=tuple(lines))
+        baseline = generator_start.read(r).code
+        self.assertEqual(generator_start.read(old, earlier=True).code, baseline)
+        self.assertIn("candidate_finish_body", generator_start.compare(old, earlier=True))
+        with self.assertRaises(ValueError):
+            generator_start.read(old)
+        transfer = (
+            "  1. If _result_ is a throw completion, then",
+            "    1. Let _resumption_ be _result_.",
+            "  1. Else,",
+            *("  " + line for line in r.steps[15:19]),
+            "    1. Let _resumption_ be NormalCompletion(CreateIteratorResultObject(_resultValue_, *true*)).",
+            "  1. Let _callerContext_ be the running execution context.",
+            "  1. Resume _callerContext_, passing _resumption_.",
+            "  1. Assert: This step is never reached.",
+        )
+        draft = replace(r, steps=r.steps[:15] + transfer + r.steps[23:])
+        candidate = generator_start.compare(draft)
+        self.assertIn("resumption.run(caller)", candidate)
+        self.assertLess(candidate.index("Err(Raised(e))"), candidate.index("Ok(_)"))
+        for i, before, after in (
+            (16, "throw", "normal"), (17, "_result_.", "_result_.[[Value]]."),
+            (22, "[[Value]]", "[[Target]]"), (23, "NormalCompletion", "ThrowCompletion"),
+            (24, "running", "suspended"), (25, "_callerContext_", "_genContext_"),
+            (25, "_resumption_", "_result_"), (26, "never ", ""),
+        ):
+            lines = list(draft.steps)
+            self.assertIn(before, lines[i - 1])
+            lines[i - 1] = lines[i - 1].replace(before, after)
+            with self.subTest(step=i, change=after), self.assertRaises(ValueError):
+                generator_start.compare(replace(draft, steps=tuple(lines)))
+
+    def test_start_tree_checks_the_continuation_and_its_transfer(self):
+        r = self.named["GeneratorStart"]
+        tree = generator_tree
+        prose = [tree.START_ASSERT]
+        raw = json.dumps(tree.starting(), default=lambda c: c.cases[0][0])
+        audit(r, scan(json.loads(raw)), {})
+        self.assertIn("c.result(x, true)", tree.witness(r, json.loads(raw), prose))
+        changed = raw.replace("TrueLiteral", "FalseLiteral")
+        self.assertIn("c.result(x, false)", tree.witness(r, json.loads(changed), prose))
+        with self.assertRaises(ValueError):
+            tree.witness(r, json.loads(raw), [])
+        for old, new in (("SetEvaluationStateStep", "ResumeStep"), ("StackTop", "GeneratorContext"),
+                         ("acGenerator", "generator"), ("completed", "executing"), ("generatorBody", "closure"),
+                         ("suspended-start", "suspended-yield"), ("Completion", "NormalCompletion"),
+                         ("InvokeAbstractClosureExpression", "ReferenceExpression"), ("Value", "Target")):
+            self.assertIn(old, raw)
+            with self.subTest(change=old), self.assertRaises(ValueError):
+                tree.witness(r, json.loads(raw.replace(old, new, 1)), prose)
+        broad = r.header.replace(" with no parameters", "")
+        self.assertIn("nullary", check_header(r, broad))
+        with self.assertRaises(ValueError):
+            check_header(r, broad, strict=True)
 
     def test_generator_yield_returns_the_resumed_record(self):
         r = self.named["GeneratorYield"]
@@ -6770,8 +6882,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 670, "steps": 2908, "tests": 847, "assertions": 123, "calls": 1173,
-            "propagate": 459, "normal": 88, "captured": 7, "saved": 13, "refinements": 125, "from_assertions": 8, "suppressed": 7,
+            "rules": 671, "steps": 2934, "tests": 854, "assertions": 127, "calls": 1179,
+            "propagate": 459, "normal": 88, "captured": 9, "saved": 14, "refinements": 125, "from_assertions": 8, "suppressed": 7,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -6838,7 +6950,7 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 62)
+        self.assertEqual(len(data["interfaces"]), 61)
         start, suspend = (self.interfaces[name] for name in ("GeneratorStart", "GeneratorYield"))
         self.assertEqual((start.inputs, start.result, start.completion),
                          (("Generator", "FunctionBody|Closure0"), "Unused", False))
@@ -12365,6 +12477,19 @@ class Check(unittest.TestCase):
         ):
             with self.subTest(change=old):
                 self.reject_mutation(PROMOTION, old, wrong, "promotion_laws.hthr")
+
+    def test_start_requires_context_completion_and_all_three_exits(self):
+        for old, wrong, law in (
+            ("generator = Some(initial.id)", "generator = None", "generator_create"),
+            ("Slots::mk(initial.brand", "Slots::mk(None", "generator_create"),
+            ("evaluate(node)", "evaluate(node with { id = 0 })", "generator_install"),
+            ("Ok(_) => c.result(Undefined, true)", "Ok(_) => c.result(Null, true)", "generator_publish"),
+            ("Err(Returned(v)) => c.result(v, true)", "Err(Returned(v)) => c.result(v, false)", "generator_epilogue"),
+            ("Err(Raised(e)) => Iteration::resume(Err(e))", "Err(Raised(e)) => Eval::pure(e)", "generator_epilogue"),
+            ("a.leave(active, Completed)", "a.leave(active, Executing)", "generator_publish"),
+        ):
+            with self.subTest(change=old):
+                self.reject_mutation(GENERATOR_START, old, wrong, law + ".hthr")
 
     def test_string_iterator_must_step_by_code_points(self):
         for old, wrong, law in (

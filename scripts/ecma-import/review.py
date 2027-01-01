@@ -46,6 +46,7 @@ import block_model
 import arguments_methods
 import arguments_model
 import generator_model
+import generator_start
 import string_iteration
 import generator_schema
 import iterator_model
@@ -560,6 +561,9 @@ import references;"""]
             rule = resolved
         if rule.clause == PROMOTE:
             parts.append(promotion_model.compare(rule))
+            continue
+        if rule.clause == generator_schema.START and digest == ES2025:
+            parts.append(generator_start.compare(rule, earlier=True))
             continue
         if rule.clause == generator_schema.STRING and digest == ES2025:
             parts.append(string_iteration.compare(rule, earlier=True))

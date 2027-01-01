@@ -1,0 +1,72 @@
+// Pull a single description of the externally visible exit through
+// GeneratorStart's normal, return and throw branches.
+import self::generator_install;
+
+namespace Generator {
+    fn public_exit(r: Reply) → Exit {
+        match r {
+            Ok(_) => Returned(Undefined),
+            Err(exit) => exit,
+        }
+    }
+
+    theorem Client::on_exit<Q, X>(c: Client<Q, X>, r: Reply): c.complete(r) = c.finish_exit(public_exit(r)) {
+        match r {
+            Ok(_) => Refl(),
+            Err(Returned(_)) => Refl(),
+            Err(Raised(_)) => Refl(),
+        }
+    }
+
+    theorem Client::end_step<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, r: Reply,
+        ok: Ready(s),
+        prior: id < s.heap.extra.next,
+    ): c.run(activate(s, id, g), End(r), s) = c.terminal(moved(s, id, g, Completed), public_exit(r)) {
+        let t := moved(s, id, g, Completed);
+        have room := moved_ready(s, id, g, Completed, ok, prior);
+        rw(run, finish_body, c.on_exit(r));
+        c.terminal_result(t, public_exit(r), room.room)
+    }
+
+    struct Ended<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, e: Exit, out: Result<Value, Value> × Heap<Q, X>,
+    ) {
+        answer: out.fst = e.answer(s.heap.extra.next),
+        show: Visible(out.snd, s.heap.extra.next, c.realm.object_proto, e),
+        ok: Ready(out.snd),
+        count: out.snd.heap.extra.next = s.heap.extra.next + e.cost(),
+        completed: world(out.snd).generators(id) = Some(g with { phase = Completed }),
+        caller: world(out.snd).stack = (world(s).stack with { suspended = false }),
+        others: ∀ j: ℕ, j ≠ id → world(out.snd).generators(j) = world(s).generators(j),
+        keep: ∀ j: ℕ, j < s.heap.extra.next → Keeps(s, out.snd, j),
+    }
+
+    theorem Client::finalized<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, r: Reply,
+        ok: Ready(s),
+        prior: id < s.heap.extra.next,
+    ): Ended(c, s, id, g, public_exit(r), c.run(activate(s, id, g), End(r), s)) {
+        let t := moved(s, id, g, Completed);
+        let e := public_exit(r);
+        let u := c.terminal(t, e).snd;
+        have ready := moved_ready(s, id, g, Completed, ok, prior);
+        have last := c.one_exit(t, e, ready);
+        have post := last.right.left;
+        have done: world(u).generators(id) = Some(g with { phase = Completed }) := {
+            rw(post.stable);
+            resumed(s, id, g, Completed)
+        };
+        have stack: world(u).stack = (world(s).stack with { suspended = false }) := { rw(post.stable); Refl() };
+        have other: ∀ j: ℕ, j ≠ id → world(u).generators(j) = world(s).generators(j) := λ j diff => {
+            rw(post.stable);
+            other_generator(s, id, g, Completed, j, diff)
+        };
+        rw(c.end_step(s, id, g, r, ok, prior));
+        apply Ended::mk(last.left, last.right.right, post.room, post.count, done, stack, other);
+        λ j before => {
+            have kept := post.keep(j, before);
+            ⟨KeyLog::Same::mk(kept.left.cells, kept.left.order, kept.left.open, kept.left.path), kept.right⟩
+        }
+    }
+}
