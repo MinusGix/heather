@@ -257,10 +257,42 @@ fn copy_between_buffered_reader_and_writer() {
     assert_eq!(std::fs::read(&dest).unwrap(), input);
     assert_eq!(copy("from", ".").status.code(), Some(1));
 
+    // Even with no standard descriptors, neither file may become stdin,
+    // stdout or stderr. Only creation applies 0666 & ~umask.
+    use std::os::unix::{ffi::OsStrExt, fs::PermissionsExt};
+    for mask in 0..8 {
+        let close: String = (0..3).filter(|fd| mask & (1 << fd) != 0)
+            .map(|fd| format!(" {fd}>&-")).collect();
+        let name = format!("new{mask}");
+        let cmd = format!("umask 027; exec ./file_copy from {name}{close}");
+        let result = Command::new("sh").args(["-c", &cmd]).current_dir(&at.0).output().unwrap();
+        assert!(result.status.success(), "{cmd}: {result:?}");
+        let path = at.0.join(&name);
+        assert_eq!(std::fs::read(&path).unwrap(), input);
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o640);
+    }
+
+    // argv consists of raw bytes. Linux's 4096-byte limit includes the zero.
+    let raw = std::ffi::OsStr::from_bytes(b"copy-\xff");
+    let result = Command::new(at.0.join("file_copy")).arg("from").arg(raw).current_dir(&at.0).output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(std::fs::read(at.0.join(raw)).unwrap(), input);
+    let prefix = "./".repeat(2046);
+    let fits = format!("{prefix}out");
+    let long = format!("{prefix}from");
+    assert_eq!(copy("from", &fits).status.code(), Some(0));
+    assert_eq!(copy(&fits, "to").status.code(), Some(0));
+    assert_eq!(std::fs::read(&dest).unwrap(), input);
+    assert_eq!(copy(&long, "to").status.code(), Some(1));
+    assert_eq!(copy("to", &long).status.code(), Some(1));
+    assert_eq!(std::fs::read(&dest).unwrap(), input);
+
     // Replace a longer file, then copy an empty file over it.
     at.write("short", "abc");
+    std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(0o604)).unwrap();
     assert_eq!(copy("short", "to").status.code(), Some(0));
     assert_eq!(at.read("to"), "abc");
+    assert_eq!(dest.metadata().unwrap().permissions().mode() & 0o777, 0o604);
     at.write("empty", "");
     assert_eq!(copy("empty", "to").status.code(), Some(0));
     assert!(std::fs::read(&dest).unwrap().is_empty());
