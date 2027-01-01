@@ -56,6 +56,22 @@ namespace Xmm {
     // How instructions name it.
     fn reg(x: Xmm) → VReg { bv(x.number(), 5) }
 
+    // Two banks of eight. The high bank starts at the same offset
+    // as the registers selected by the extension bit.
+    fn high(n: ℕ) → Option<Xmm> {
+        match n {
+            0 => Some(x8),
+            1 => Some(x9),
+            2 => Some(x10),
+            3 => Some(x11),
+            4 => Some(x12),
+            5 => Some(x13),
+            6 => Some(x14),
+            7 => Some(x15),
+            _ => None,
+        }
+    }
+
     fn at(n: ℕ) → Option<Xmm> {
         match n {
             0 => Some(x0),
@@ -66,15 +82,7 @@ namespace Xmm {
             5 => Some(x5),
             6 => Some(x6),
             7 => Some(x7),
-            8 => Some(x8),
-            9 => Some(x9),
-            10 => Some(x10),
-            11 => Some(x11),
-            12 => Some(x12),
-            13 => Some(x13),
-            14 => Some(x14),
-            15 => Some(x15),
-            _ => None,
+            k + 8 => high(k),
         }
     }
 
@@ -84,6 +92,20 @@ namespace Xmm {
         match o {
             Some(x) => x.number() = n,
             None => Unit,
+        }
+    }
+
+    priv theorem high_is(n: ℕ): Is(high(n), 8 + n) {
+        match n {
+            0 => Refl(),
+            1 => Refl(),
+            2 => Refl(),
+            3 => Refl(),
+            4 => Refl(),
+            5 => Refl(),
+            6 => Refl(),
+            7 => Refl(),
+            _ => (),
         }
     }
 
@@ -97,15 +119,7 @@ namespace Xmm {
             5 => Refl(),
             6 => Refl(),
             7 => Refl(),
-            8 => Refl(),
-            9 => Refl(),
-            10 => Refl(),
-            11 => Refl(),
-            12 => Refl(),
-            13 => Refl(),
-            14 => Refl(),
-            15 => Refl(),
-            _ => (),
+            k + 8 => high_is(k),
         }
     }
 

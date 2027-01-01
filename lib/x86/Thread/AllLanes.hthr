@@ -73,12 +73,50 @@ namespace Lanes {
         BitVec::ext_bit_at(λ i h => begun_all(w, k, 0, x, old, λ i none _ => none_there(i, w, none), i, eq_subst_r(λ (t: ℕ) => i < w * t, from_zero(k), eq_subst_r(λ (t: ℕ) => i < t, whole, h)), h))
     }
 
-    // The lanes of a vector register make up the register.
-    theorem count(l: Length, w: Size): w.bits() * (l.bits() / w.bits()) = l.bits() {
+    // The scalar and vector sizes are consecutive powers of two.
+    theorem width(l: Length): l.bits() = 2 ^ (7 + l.position()) {
         match l {
-            _ => match w {
-                _ => Refl(),
-            },
+            _ => Refl(),
+        }
+    }
+
+    theorem lane_width(w: Size): w.bits() = 2 ^ (3 + w.position()) {
+        match w {
+            _ => Refl(),
+        }
+    }
+
+    theorem narrow(w: Size): 3 + w.position() <= 6 {
+        match w {
+            _ => le_of_leb(Refl()),
+        }
+    }
+
+    theorem enough(l: Length, w: Size): 3 + w.position() <= 7 + l.position() {
+        le_trans(narrow(w), le_trans(le_of_leb(Refl()), le_add_l(7, l.position())))
+    }
+
+    theorem nonempty(l: Length, w: Size): 0 < l.bits() / w.bits() {
+        have bound := pow_le_pow_r(2, 3 + w.position(), 7 + l.position(), by decide, enough(l, w));
+        rw(width(l), lane_width(w));
+        le_div_of_mul_le(_, _, 1, pow_two_pos(_), { rw(mul_comm(_, 1), mul_left_one); bound })
+    }
+
+    // The lanes fill any register at least as wide as they are.
+    theorem fill(n: ℕ, w: Size, fits: 3 + w.position() <= n): w.bits() * (2 ^ n / w.bits()) = 2 ^ n {
+        rw(mul_comm(w.bits(), 2 ^ n / w.bits()), lane_width(w));
+        div_mul_of_dvd(_, _, pow_dvd_pow_of_le(2, 3 + w.position(), n, by decide, fits))
+    }
+
+    theorem count(l: Length, w: Size): w.bits() * (l.bits() / w.bits()) = l.bits() {
+        rw(width(l));
+        fill(_, w, enough(l, w))
+    }
+
+    theorem first(k: ℕ): 0 < k → List::range(k).isEmpty() = false ∧ List::range(k).contains(0) {
+        match k {
+            0 => λ h => false_elim(no_index(0, h)),
+            _ + 1 => λ _ => ⟨Refl(), Refl()⟩,
         }
     }
 }

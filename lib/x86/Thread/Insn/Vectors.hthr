@@ -110,8 +110,9 @@ theorem Span::halved(w: Span, h: w.loads()): Halved(w.bits()) {
         vec(l) => Halved::length(l),
         low(sz) => match sz {
             b8 => impossible_ft(h),
-            _ =>
-                Halved(whole = Refl(), some = le_of_leb(Refl()), wide = le_of_leb(Refl()), half = Refl(), same = Refl(), someHalf = le_of_leb(Refl()), wideHalf = le_of_leb(Refl()), both = Refl(), sum = Refl()),
+            b16 => Halved::pairs(16, 1, Refl(), by decide, by decide),
+            b32 => Halved::pairs(32, 2, Refl(), by decide, by decide),
+            b64 => Halved::quadword,
         },
     }
 }
@@ -211,11 +212,7 @@ namespace Follows {
     }
 
     theorem some_lanes(l: Length, lane: Size): List::range(l.bits() / lane.bits()).isEmpty() = false {
-        match l {
-            _ => match lane {
-                _ => Refl(),
-            },
-        }
+        Lanes::first(_, Lanes::nonempty(l, lane)).left
     }
 
     // A step on operands of a shape, whose mask is known. Any shape is made of its fields.
@@ -435,12 +432,30 @@ namespace Follows {
         }
     }
 
+    // Expose the old register once, before applying the continuation.
+    priv theorem upper(env: Env, keep: Bool, p: Regs, r: VReg, next: Bits(512) → Sem(Unit)):
+        Sem::bind(if keep { VecOperand::readVec(512, r) } else { Sem::pure(bv(0, 512)) }, next)(env, p)
+        = next(Ymm::kept(keep, p.vec.get(r)))(env, p)
+    {
+        match keep {
+            _ => Refl(),
+        }
+    }
+
+    priv theorem set(env: Env, p: Regs, r: VReg, x: Bits(512)):
+        VecOperand::setVec(r, x)(env, p) =
+        Prog::ret(((), p with { vec = p.vec.set(r, stored_in(p.vec.get(r), p.xcr0.zmmHi256, x)) }))
+    {
+        Refl()
+    }
+
     theorem write_is(env: Env, e: Encoding, l: Length, p: Regs, r: VReg, x: Bits(l.bits())):
         VecOperand::writeVec(e, r, x)(env, p) = Prog::ret(((), p with { vec = p.vec.set(r, into(e, l, p, r, x)) }))
     {
-        match e {
-            _ => Refl(),
-        }
+        let keep := beq(e, Encoding::legacy);
+        upper(env, keep, p, r, λ y => VecOperand::setVec(r, y.splice(0, x))).trans(
+            set(env, p, r, Ymm::kept(keep, p.vec.get(r)).splice(0, x))
+        )
     }
 
     theorem write_vec(
@@ -499,11 +514,7 @@ namespace Follows {
     }
 
     theorem lowest_active(l: Length, lane: Size): List::range(l.bits() / lane.bits()).contains(0) {
-        match l {
-            _ => match lane {
-                _ => Refl(),
-            },
-        }
+        Lanes::first(_, Lanes::nonempty(l, lane)).right
     }
 
     theorem write_scalar({ cx: Running }, { b: Bool }, s: VecShape::Shape, r: VReg, x: Bits(128)):
@@ -530,9 +541,7 @@ namespace Follows {
     {
         let w := lane.bits();
         let old: Bits(64) := Bits::zext(64, p.vec.get(r));
-        have count: w * (64 / w) = 64 := match lane {
-            _ => Refl(),
-        };
+        have count: w * (64 / w) = 64 := Lanes::fill(6, lane, Lanes::narrow(lane));
         cong_fn(λ (y: Bits(64)) => VecOperand::writeVec(e, r, Bits::zext(128, y))(env, p), Lanes::all(w, 64 / w, count, old, x))
     }
 
@@ -723,18 +732,46 @@ namespace Follows {
         }
     }
 
+    // The code can do less than the symbolic path asks for. A
+    // redundant permission check leaves the machine state unchanged.
+    priv theorem after_check<A>(
+        cx: Running, check: Act(Unit), code: Sem(A), use: Act(A),
+        skip: Follows(cx, false, false, Sem::pure(()), λ _ => check),
+        read: Follows(cx, false, false, code, λ _ => use),
+    ): Follows(cx, false, false, code, λ _ => check.bind(λ _ => use)) {
+        then(cx := cx, a := false, b := false, c := false, Sem::pure(()), λ _ => code, check,
+            λ _ _ => use, skip, λ _ => read)
+    }
+
+    theorem may_align(cx: Running, b: Bool, a: Address):
+        Follows(cx, false, false, Sem::pure(()), λ _ => Act::sseAligned(b, a))
+    {
+        match b {
+            true =>
+                passes(cx := cx, b := false, Sem::pure(()), Act::multiple(16, a), multiple_view(16, a), λ _ _ _ _ => Refl()),
+            false => pure(cx := cx, b := false, ()),
+        }
+    }
+
+    theorem unaligned(cx: Running, e: Encoding, l: Length, lane: Size, w: Span, x: VecMem):
+        Follows(cx, false, false, VecOperand::readUnaligned(w.bits(), x),
+            λ _ => Act::readSource(Shape::whole(e, l, lane), w, x.source()))
+    {
+        let b := beq(e, Encoding::legacy) && beq(w.bits(), 128);
+        match x {
+            reg(r) => read_vec(cx := cx, b := false, w, r),
+            mem(a) => after_check(cx, Act::sseAligned(b, a), VecMemory::loadUnmasked(Atomicity::ordinary, w.bits(), a),
+                Act::address(a).bind(Act::loadSpan(w)), may_align(cx, b, a), load_unmasked(cx, Atomicity::ordinary, w, a)),
+        }
+    }
+
     // AMD's processors read this operand from any address, and the others want a multiple of 16.
     theorem read_sha(cx: Running, x: VecMem):
         Follows(cx, false, false, Crypto::readShaSource(x), λ _ => Act::readSource(VecAsk::sha, Span::vec(Length::v128), x.source()))
     {
         let does := Act::readSource(VecAsk::sha, Span::vec(Length::v128), x.source());
-        have unaligned: Follows(cx, false, false, VecOperand::readUnaligned(128, x), λ _ => does) := match x {
-            reg(r) => read_vec(cx := cx, b := false, Span::vec(Length::v128), r),
-            mem(a) =>
-                then(cx := cx, a := false, b := false, c := false, Sem::pure(()), λ _ => VecMemory::loadUnmasked(Atomicity::ordinary, 128, a), Act::sseAligned(true, a), λ _ _ => Act::address(a).bind(Act::loadSpan(Span::vec(Length::v128))), passes(cx := cx, b := false, Sem::pure(()), Act::multiple(16, a), multiple_view(16, a), λ _ _ _ _ => Refl()), λ _ => load_unmasked(cx, Atomicity::ordinary, Span::vec(Length::v128), a)),
-        };
         λ v => quirk(cx := cx, a := false, b := false, Quirk::shaAcceptsMisaligned, λ c => if c { VecOperand::readUnaligned(128, x) } else { VecOperand::readSource(VecAsk::sha, 128, x.source()) }, λ _ => does, v, λ c => match c {
-            true => unaligned(v),
+            true => unaligned(cx, Encoding::legacy, Length::v128, Size::b64, Span::vec(Length::v128), x)(v),
             false => read_source(cx, VecAsk::sha, Span::vec(Length::v128), x.source())(v),
         })
     }

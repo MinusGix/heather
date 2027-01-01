@@ -154,16 +154,26 @@ record Halved(n: ℕ) {
 }
 
 namespace Halved {
+    // A transfer of 16*k bits has k bytes in each half. Check this
+    // once, including the quotient used for the half-word access.
+    theorem pairs(n, k: ℕ, bits: 16 * k = n, pos: 0 < k, bound: k + k <= 4096): Halved(n) {
+        have all := div_mod_unique(8, k + k, 0, n := n, by omega, by decide).left;
+        have mid := div_mod_unique(2, 8 * k, 0, n := n, by omega, by decide).left;
+        have part := div_mod_unique(16, k, 0, n := n, by omega, by decide).left;
+        have twice: (n / 2) / 8 = n / 16 := div_div(n, 2, 8, by decide, by decide);
+        Halved(whole = by omega, some = by omega, wide = by omega, half = by omega, same = twice,
+            someHalf = by omega, wideHalf = by omega, both = by omega, sum = by omega)
+    }
+
     theorem length(l: Length): Halved(l.bits()) {
         match l {
-            _ =>
-                Halved(whole = Refl(), some = le_of_leb(Refl()), wide = le_of_leb(Refl()), half = Refl(), same = Refl(), someHalf = le_of_leb(Refl()), wideHalf = le_of_leb(Refl()), both = Refl(), sum = Refl()),
+            v128 => pairs(128, 8, Refl(), by decide, by decide),
+            v256 => pairs(256, 16, Refl(), by decide, by decide),
+            v512 => pairs(512, 32, Refl(), by decide, by decide),
         }
     }
 
-    theorem quadword(): Halved(64) {
-        Halved(whole = Refl(), some = le_of_leb(Refl()), wide = le_of_leb(Refl()), half = Refl(), same = Refl(), someHalf = le_of_leb(Refl()), wideHalf = le_of_leb(Refl()), both = Refl(), sum = Refl())
-    }
+    theorem quadword(): Halved(64) { pairs(64, 4, Refl(), by decide, by decide) }
 }
 
 // ## Where the operand is
