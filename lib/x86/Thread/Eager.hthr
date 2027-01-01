@@ -227,17 +227,38 @@ namespace Eager {
         }
     }
 
+    // Scalar widths are known when decoding the instruction. Keep
+    // division out of every symbolic load, store and stack update.
+    fn byteCount(sz: Size) → ℕ {
+        match sz {
+            b8 => 1,
+            b16 => 2,
+            b32 => 4,
+            b64 => 8,
+        }
+    }
+
+    theorem byte_count(sz: Size): byteCount(sz) = sz.bytes() {
+        have bits: byteCount(sz) * 8 + 0 = sz.bits() := match sz {
+            b8 => Refl(),
+            b16 => Refl(),
+            b32 => Refl(),
+            b64 => Refl(),
+        };
+        div_mod_unique(8, byteCount(sz), 0, bits, by omega).left.symm
+    }
+
     fn load(sz: Size, la: Linear) → Eager(Bits(sz.bits())) {
         λ s => match s {
             State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', vec', kept') =>
-                Result::mk(mem'.word(sz.bits(), sz.bytes(), la), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', vec', kept'), [Need::reads(la, sz.bytes())]),
+                Result::mk(mem'.word(sz.bits(), byteCount(sz), la), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', vec', kept'), [Need::reads(la, byteCount(sz))]),
         }
     }
 
     fn store(sz: Size, la: Linear, x: Bits(sz.bits())) → Eager(Unit) {
         λ s => match s {
             State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', vec', kept') =>
-                Result::mk((), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem'.write(sz.bytes(), la, x), vec', kept'), [Need::writes(la, sz.bytes())]),
+                Result::mk((), State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem'.write(byteCount(sz), la, x), vec', kept'), [Need::writes(la, byteCount(sz))]),
         }
     }
 
@@ -697,12 +718,12 @@ namespace Eager {
     fn dropStack(delta: Bits(64)) → Eager(Unit) { gpr(Gpr::rsp).bind(λ sp => setGpr(Gpr::rsp, Act::moved(sp, delta))) }
 
     fn push(sz: Size, x: Bits(sz.bits())) → Eager(Unit) {
-        let bytes := Bits::ofNat(64, sz.bytes()).neg();
+        let bytes := Bits::ofNat(64, byteCount(sz)).neg();
         gpr(Gpr::rsp).bind(λ sp => store(sz, sp + bytes, x).bind(λ _ => setGpr(Gpr::rsp, sp + bytes)))
     }
 
     fn pop(sz: Size) → Eager(Bits(sz.bits())) {
-        gpr(Gpr::rsp).bind(λ sp => load(sz, sp).bind(λ x => setGpr(Gpr::rsp, sp + Bits::ofNat(64, sz.bytes())).bind(λ _ => pure(x))))
+        gpr(Gpr::rsp).bind(λ sp => load(sz, sp).bind(λ x => setGpr(Gpr::rsp, sp + Bits::ofNat(64, byteCount(sz))).bind(λ _ => pure(x))))
     }
 
     fn stack(i: StackInstr) → Eager(Unit) {
@@ -864,7 +885,7 @@ namespace Mirrors {
     theorem load(sz: Size, la: Linear): Mirrors(_, Eager::load(sz, la), Act::load(sz, la)) {
         Mirrors(at = λ s => match s {
             State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept) =>
-                Refl(),
+                { rw(Eager::load, Eager::byte_count); Refl() },
         })
     }
 
@@ -873,7 +894,7 @@ namespace Mirrors {
     {
         Mirrors(at = λ s => match s {
             State::mk(rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, flags, rip, mem, vec, kept) =>
-                Refl(),
+                { rw(Eager::store, Eager::byte_count); Refl() },
         })
     }
 
@@ -1495,12 +1516,14 @@ namespace Mirrors {
     }
 
     theorem push(sz: Size, x: Bits(sz.bits())): Mirrors(_, Eager::push(sz, x), Act::push(sz, x)) {
+        rw(Eager::push, Eager::byte_count);
         let to := λ (sp: Bits(64)) => sp + Bits::ofNat(64, sz.bytes()).neg();
         let both := bind(gpr(Gpr::rsp), λ sp => bind(store(sz, to(sp), x), λ _ => setGpr(Gpr::rsp, to(sp))));
         both
     }
 
     theorem pop(sz: Size): Mirrors(_, Eager::pop(sz), Act::pop(sz)) {
+        rw(Eager::pop, Eager::byte_count);
         bind(gpr(Gpr::rsp), λ sp => bind(load(sz, sp), λ x => bind(setGpr(Gpr::rsp, sp + Bits::ofNat(64, sz.bytes())), λ _ => pure(x))))
     }
 

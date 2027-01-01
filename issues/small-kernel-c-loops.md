@@ -4,7 +4,7 @@ status: open
 labels: [kernel,performance]
 area: kernel
 created: 2026-12-29
-updated: 2026-12-31
+updated: 2027-01-01
 ---
 
 The model and the imported bodies in [the C example](../examples/c/README.md)
@@ -270,6 +270,34 @@ grammar on the token list separately ran out too. In the same
 523-entry replay the sign bit and the library declaration completed.
 The arena replay took 49 ms. The last example above needs no libuv
 checkout, expansion or C function body.
+
+## A scalar load in a worker
+
+On `e3193f4ad` this declaration alone exhausts 30 million steps in
+the reference kernel. The arena finishes it.
+
+```heather
+import x86::Base::Size;
+
+theorem width: Size::b64.bytes() = 8 { Refl() }
+```
+
+`Size::bytes` divides the width in bits by eight. The symbolic
+executor used this number both in the value read and in the
+permission it requested. A load at `rdi - 16` from libuv's
+`uv__queue_work` reproduced the cost even with the final value
+discarded. Keeping the byte count symbolic in the permission
+made the same path finish.
+
+[`Eager::byteCount`](../lib/x86/Thread/Eager.hthr) now computes the
+four scalar byte counts by cases. A single proof by quotient
+uniqueness relates them to the original division. The scalar load,
+store, push and pop proofs use that equality to agree with `Act`.
+Those proofs and their dependencies replayed in both kernels
+(435 entries). The seven checks from the displacement to the load's
+permission and the one-instruction path all finished within the
+same per-declaration budget. The unmodified `width` test remains
+a reproducer for the underlying cost of division.
 
 ## Done when
 
