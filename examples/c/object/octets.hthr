@@ -1,0 +1,27 @@
+// The integer encoded by low-to-high digits and the individual
+// bits in a COFF section's Characteristics field.
+import std::data::list::list;
+import std::num::nat;
+
+namespace C::Object {
+    namespace Octets {
+        fn little(xs: List<ℕ>) → ℕ {
+            match xs {
+                [] => 0,
+                [x, ..tail] => x + little(tail) * 256,
+            }
+        }
+
+        fn bit(word, i: ℕ) → ℕ { (word / (2 ^ i)) % 2 }
+    }
+
+    namespace Coff {
+        fn text_label → ℕ { Octets::little([46, 116, 101, 120, 116, 0, 0, 0]) }
+
+        // CNT_CODE, no LNK_COMDAT, no LNK_NRELOC_OVFL, MEM_EXECUTE.
+        fn regular_code(flags: ℕ) → Bool {
+            (Octets::bit(flags, 5) == 1) && (Octets::bit(flags, 12) == 0)
+                && (Octets::bit(flags, 24) == 0) && (Octets::bit(flags, 29) == 1)
+        }
+    }
+}

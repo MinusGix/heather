@@ -1,5 +1,6 @@
 // Extract the executable bytes of a named symbol from an object file.
 // Decoding and proving what those bytes do are separate checks.
+export import self::octets;
 import native::elf::parse;
 import std::word;
 import std::core::option;
@@ -108,8 +109,7 @@ namespace C::Object {
             let (label, _, _, size, at, rel, _, relocations, _, flags, _) := row;
             // ".text" followed by three zero bytes, code, executable.
             // Reject COMDAT selection and extended relocation counts.
-            <- Option::guard((label == 0x747865742e) && ((flags / 32) % 2 == 1) && ((flags / 4096) % 2 == 0)
-                && ((flags / 0x1000000) % 2 == 0) && ((flags / 0x20000000) % 2 == 1));
+            <- Option::guard((label == text_label) && regular_code(flags));
             <- Option::guard((20 + count * 40 <= at) && (at + size <= offset) && (found.start < size));
             <- Option::guard((relocations == 0) || ((at + size <= rel) && (rel + 10 * relocations <= offset)));
             let data <- file.slice(at, size);

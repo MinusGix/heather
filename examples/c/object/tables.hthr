@@ -75,9 +75,7 @@ namespace C::Object {
             <- Option::guard((4 <= len.fst) && (start + len.fst <= file.len()));
             let row <- sections.get(i - 1);
             let (label, _, addr, size, at, rel, _, relocations, _, flags, _) := row;
-            <- Option::guard((addr == 0)
-                    && ((flags / 32) % 2 == 1) && ((flags / 4096) % 2 == 0)
-                && ((flags / 0x1000000) % 2 == 0) && ((flags / 0x20000000) % 2 == 1));
+            <- Option::guard((addr == 0) && Coff::regular_code(flags));
             <- Option::guard((20 + count * 40 <= at) && (at + size <= offset));
             <- Option::guard((relocations == 0) || ((at + size <= rel) && (rel + 10 * relocations <= offset)));
             Some((Tables::mk(i, 20 + (i - 1) * 40, at, size, offset, n, start, len.fst, rel, relocations), label))
@@ -85,7 +83,7 @@ namespace C::Object {
 
         fn coff(file: List<u8>, i: ℕ) → Option<Tables> {
             let section <- coff_section(file, i);
-            <- Option::guard(section.snd == 0x747865742e);
+            <- Option::guard(section.snd == Coff::text_label);
             Some(section.fst)
         }
 

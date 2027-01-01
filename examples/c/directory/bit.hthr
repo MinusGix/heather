@@ -1,0 +1,58 @@
+// A bit from a base-256 field can be checked with one byte.
+// Higher digits never have to be evaluated.
+export import self::word;
+import std::data::list::list;
+import std::num::nat;
+
+namespace C::Object::Directory {
+    theorem high(x: ℕ, xs: List<ℕ>, i: ℕ, size: x < 256):
+        Octets::bit(Octets::little([x, ..xs]), 8 + i) = Octets::bit(Octets::little(xs), i)
+    {
+        have cut: Octets::little([x, ..xs]) / 256 = Octets::little(xs) :=
+            div_mod_unique(256, Octets::little(xs), x, add_comm(Octets::little(xs) * 256, x), size).left;
+        rw(Octets::bit, pow_add(2, 8, i),
+            div_div(Octets::little([x, ..xs]), 256, 2 ^ i, by decide, pow_two_pos(i)).symm, cut);
+        Refl()
+    }
+
+    theorem low(x: ℕ, xs: List<ℕ>, i: ℕ, small: i < 8): Octets::bit(Octets::little([x, ..xs]), i) = Octets::bit(x, i) {
+        let d := (2 ^ i) * 2;
+        have m: d ∣ 256 := pow_dvd_pow_of_le(2, Succ(i), 8, by decide, small);
+        have p: 0 < d := pow_two_pos(Succ(i));
+        have tail := add_mul_mod(x, 256, Octets::little(xs), by decide);
+        have same: Octets::little([x, ..xs]) % d = x % d := {
+            rw(mod_mod_of_dvd(Octets::little([x, ..xs]), 256, d, p, m).symm, tail, mod_mod_of_dvd(x, 256, d, p, m));
+            Refl()
+        };
+        div_mod_eq_mod_div(Octets::little([x, ..xs]), 2 ^ i, 2, pow_two_pos(i), by decide).trans(
+            cong_fn(λ y => y / (2 ^ i), same).trans(div_mod_eq_mod_div(x, 2 ^ i, 2, pow_two_pos(i), by decide).symm)
+        )
+    }
+
+    theorem digit(
+        x, i, d, q, r, k, b: ℕ,
+        shift: 2 ^ i = d,
+        byte: q * d + r = x,
+        tail: r < d,
+        pair: k * 2 + b = q,
+        size: b < 2,
+    ): Octets::bit(x, i) = b {
+        have here := div_mod_unique(d, q, r, byte, tail).left;
+        rw(Octets::bit, shift, here);
+        div_mod_unique(2, k, b, pair, size).right
+    }
+
+    theorem executable(
+        a, b, c, d: ℕ,
+        first: a < 256, second: b < 256, third: c < 256, code: Octets::bit(a, 5) = 1, plain: Octets::bit(b, 4) = 0,
+        short: Octets::bit(d, 0) = 0, run: Octets::bit(d, 5) = 1,
+    ): Coff::regular_code(Octets::little([a, b, c, d])) = true {
+        rw(Coff::regular_code, low(a, [b, c, d], 5, by decide), code,
+            high(a, [b, c, d], 4, first), low(b, [c, d], 4, by decide), plain,
+            high(a, [b, c, d], 16, first), high(b, [c, d], 8, second), high(c, [d], 0, third),
+            low(d, [], 0, by decide), short,
+            high(a, [b, c, d], 21, first), high(b, [c, d], 13, second), high(c, [d], 5, third),
+            low(d, [], 5, by decide), run);
+        Refl()
+    }
+}

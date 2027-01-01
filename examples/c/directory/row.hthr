@@ -27,7 +27,7 @@ namespace C::Object::Directory {
     fn row(ws: List<ℕ>) → Fields(ws) → Bytes::Row(ws) {
         match ws {
             [] => λ _ => (),
-            [_, .._] with (rest) => λ r => (value(r.fst), rest(r.snd)),
+            [_, .._] with (rest) => λ r => (Octets::little(r.fst), rest(r.snd)),
         }
     }
 
@@ -42,7 +42,7 @@ namespace C::Object::Directory {
         w: ℕ, xs: List<ℕ>, rest: List<u8>,
         match_width: Nat::eq_bool(xs.len(), w) = true,
         ok: valid(xs) = true,
-    ): Bytes::read_le(w)(pack(xs) ++ rest) = Some((value(xs), rest)) {
+    ): Bytes::read_le(w)(pack(xs) ++ rest) = Some((Octets::little(xs), rest)) {
         rw(same_sound(match_width).symm);
         read(xs, rest, ok)
     }

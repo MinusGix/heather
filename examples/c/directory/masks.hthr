@@ -1,0 +1,15 @@
+// Compare the decomposed expressions with the masks used in the
+// direct object reader. These checks only require the arena kernel.
+import examples::c::object::octets;
+import std::num::nat;
+
+namespace C::Object::Directory {
+    theorem text_mask: Coff::text_label = 0x747865742e { Refl() }
+
+    theorem characteristics(flags: ℕ): Coff::regular_code(flags) =
+        (((flags / 32) % 2 == 1) && ((flags / 4096) % 2 == 0)
+            && ((flags / 0x1000000) % 2 == 0) && ((flags / 0x20000000) % 2 == 1))
+    {
+        Refl()
+    }
+}

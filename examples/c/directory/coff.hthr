@@ -1,0 +1,68 @@
+// Ordinary, executable .text with no optional PE header. Keep all
+// bounds, including those for nonempty relocation tables.
+export import self::bit;
+export import self::rows;
+export import examples::c::object::tables;
+import std::core::bool;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::window;
+import std::num::nat;
+import std::word;
+
+namespace C::Object::Directory::Win64 {
+    theorem header(
+        file: List<u8>, r: Fields(Coff::header),
+        ok: ready(Coff::header, r) = true,
+        bytes: file = payload(Coff::header, r) ++ file.drop(20),
+    ): Bytes::read_row(Coff::header)(file) = Some((row(Coff::header, r), file.drop(20))) {
+        cong_fn(λ bs => Bytes::read_row(Coff::header)(bs), bytes).trans(
+            checked(Coff::header, r, file.drop(20), ok)
+        )
+    }
+
+    theorem named(
+        file: List<u8>, i: ℕ, d: Tables, name: ℕ,
+        h: Tables::coff_section(file, i) = Some((d, name)),
+        same: Nat::eq_bool(name, Coff::text_label) = true,
+    ): Tables::read(Target::windows, file, i) = Some(d) {
+        rw(Tables::read, Tables::coff, h, Option::bind_ret_l, same);
+        Refl()
+    }
+
+    theorem directory(
+        file: List<u8>, i, count, stamp, offset, n, attrs, limit: ℕ, sections: List<Bytes::Row(Coff::section)>,
+        rest: List<u8>, virtual_size, size, at, rel, lines, changes, line_count, flags: ℕ,
+        first: Bytes::read_row(Coff::header)(file)
+            = Some(((0x8664, count, stamp, offset, n, 0, attrs, ()), file.drop(20))),
+        inside: ((0 < i) && (i <= count)) = true,
+        contents: Bytes::read_rows(Coff::section, count)(file.drop(20)) = Some(sections),
+        room: ((20 + count * 40 <= offset) && (offset + n * 18 + 4 <= file.len())) = true,
+        read: Bytes::read_le(4)(file.drop(offset + n * 18)) = Some((limit, rest)),
+        fits: ((4 <= limit) && (offset + n * 18 + limit <= file.len())) = true,
+        selected: sections.get(i - 1) = Some((Coff::text_label, virtual_size, 0, size, at, rel, lines,
+            changes, line_count, flags, ())),
+        executable: Coff::regular_code(flags) = true,
+        space: ((20 + count * 40 <= at) && (at + size <= offset)) = true,
+        bounds: ((changes == 0) || ((at + size <= rel) && (rel + 10 * changes <= offset))) = true,
+    ): Tables::read(Target::windows, file, i) =
+        Some(Tables::mk(i, 20 + (i - 1) * 40, at, size, offset, n, offset + n * 18, limit, rel, changes))
+    {
+        have ⟨lower, upper⟩ := Bool::and_true_split(inside);
+        named(
+            file,
+            i,
+            Tables::mk(i, 20 + (i - 1) * 40, at, size, offset, n, offset + n * 18, limit, rel, changes),
+            Coff::text_label,
+            {
+                rw(Tables::coff_section, first, Option::bind_ret_l,
+                    lower, upper, Option::bind_ret_l, contents, Option::bind_ret_l, room, Option::bind_ret_l,
+                    read, Option::bind_ret_l, fits, Option::bind_ret_l, selected, Option::bind_ret_l,
+                    executable, Option::bind_ret_l, space, Option::bind_ret_l, bounds, Option::bind_ret_l);
+                Refl()
+            },
+            same_self(Coff::text_label),
+        )
+    }
+}

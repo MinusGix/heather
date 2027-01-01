@@ -1,5 +1,6 @@
 // Check a proposed little-endian field without normalizing a large
 // integer. The byte list is checked against the original parser input.
+export import examples::c::object::octets;
 import std::core::bool;
 import std::core::option;
 import std::data::bitvec::nat;
@@ -18,22 +19,15 @@ namespace C::Object::Directory {
         }
     }
 
-    fn value(xs: List<ℕ>) → ℕ {
-        match xs {
-            [] => 0,
-            [x, ..tail] => x + value(tail) * 256,
-        }
-    }
-
     theorem read(xs: List<ℕ>, rest: List<u8>, ok: valid(xs) = true):
-        Bytes::read_le(xs.len())(pack(xs) ++ rest) = Some((value(xs), rest))
+        Bytes::read_le(xs.len())(pack(xs) ++ rest) = Some((Octets::little(xs), rest))
     {
         match xs generalizing (ok) {
             [] => Refl(),
             [x, ..tail] with (ih) => {
                 have ⟨first, later⟩ := Bool::and_true_split(ok);
                 have byte := BitVec::to_nat_of_nat(8, x, le_of_leb(first));
-                have same: value(tail) * 256 + BitVec::of_nat(x, n := 8).to_nat() = value([x, ..tail]) := {
+                have same: Octets::little(tail) * 256 + BitVec::of_nat(x, n := 8).to_nat() = Octets::little([x, ..tail]) := {
                     rw(byte, add_comm);
                     Refl()
                 };
