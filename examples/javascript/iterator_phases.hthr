@@ -1,0 +1,97 @@
+// Separate the effect of each phase. Replayed reductions should only
+// unfold one call or one getter at a time, even on the second yield.
+import self::iterator_loop;
+
+namespace IteratorTrial {
+    fn record → Iteration::Record { Iteration::Record::mk(2, Object(3), false) }
+
+    fn start(twice: Bool) → State { State::mk([], twice, 9) }
+
+    fn opened(twice: Bool) → State { State::mk([ReadNext, Factory], twice, 9) }
+
+    fn advanced(s: State) → State { event(s with { first = false }, NextCall) }
+
+    fn getter(s: State) → State { event(advanced(s), ReadDone) }
+
+    fn read(s: State) → State { event(getter(s), ReadValue) }
+
+    fn ready(twice: Bool) → State {
+        let xs := if twice { event(read(opened(true)), BodyTrue).events } else { opened(false).events };
+        State::mk(xs, false, 9)
+    }
+
+    fn report(pair: Result<Outcome, Value> × State) → (Outcome × List<Event>) {
+        (result(pair.fst), pair.snd.events.rev())
+    }
+
+    theorem factory_ok(b: PropertyOps<State>, a: Action, c: Closing, twice: Bool, ok: factory(a) = Ok(Object(2))):
+        runtime(b, a, c).call(Object(1), Object(0), None).run(start(twice)) =
+        (Ok(Object(2)), event(start(twice), Factory))
+    {
+        rw(-ok);
+        Refl()
+    }
+
+    theorem method_ok(b: PropertyOps<State>, a: Action, c: Closing, s: State, ok: method(a) = Ok(Object(3))):
+        Iteration::next_method(runtime(b, a, c), 2).run(s) = (Ok(Object(3)), event(s, ReadNext))
+    {
+        rw(-ok);
+        Refl()
+    }
+
+    theorem made(
+        b: PropertyOps<State>, a: Action, c: Closing, twice: Bool,
+        got: factory(a) = Ok(Object(2)), found: method(a) = Ok(Object(3)),
+    ): Iteration::from_method(runtime(b, a, c), Object(0), 1, Refl()).run(start(twice)) =
+        (Ok(record), opened(twice))
+    {
+        let t := event(start(twice), Factory);
+        Iteration::cached(runtime(b, a, c), Object(0), 1, 2, Refl(), start(twice), t, opened(twice),
+            Object(3), factory_ok(b, a, c, twice, got), method_ok(b, a, c, t, found))
+    }
+
+    theorem leading(b: PropertyOps<State>, a: Action, c: Closing):
+        take(runtime(b, a, c), record).run(opened(true)) =
+        (Ok(Some((Boolean(true), record))), read(opened(true)))
+    {
+        Refl()
+    }
+
+    theorem first_yield(b: PropertyOps<State>, a: Action, c: Closing, exit: Exit, twice: Bool):
+        loop(runtime(b, a, c), record, exit, twice).run(opened(twice)) =
+        last(runtime(b, a, c), record, exit).run(ready(twice))
+    {
+        match twice {
+            false => Refl(),
+            true => {
+                let vm := runtime(b, a, c);
+                have step :=
+                    Eval::bind_ok(e = take(vm, record), s = opened(true), leading(b, a, c), continue_with(vm, exit));
+                step
+            },
+        }
+    }
+
+    theorem reached(
+        b: PropertyOps<State>, a: Action, c: Closing, exit: Exit, twice: Bool,
+        got: factory(a) = Ok(Object(2)), found: method(a) = Ok(Object(3)),
+    ): program(b, a, c, exit, twice).run(start(twice)) =
+        last(runtime(b, a, c), record, exit).run(ready(twice))
+    {
+        let vm := runtime(b, a, c);
+        have before := Eval::bind_ok(e = Iteration::from_method(vm, Object(0), 1, Refl()), s = start(twice),
+            made(b, a, c, twice, got, found), λ r => loop(vm, r, exit, twice));
+        before.trans(first_yield(b, a, c, exit, twice))
+    }
+
+    theorem on_entry(
+        b: PropertyOps<State>, a: Action, c: Closing, exit: Exit, twice: Bool,
+        got: factory(a) = Ok(Object(2)), found: method(a) = Ok(Object(3)),
+    ): observe(b, a, c, exit, twice) =
+        report(last(runtime(b, a, c), record, exit).run(ready(twice)))
+    {
+        have run := reached(b, a, c, exit, twice, got, found);
+        rw(-run);
+        Refl()
+    }
+}

@@ -162,6 +162,7 @@ import ownkey_probes
 import arguments_cases
 import arguments_predictions
 import arguments_probes
+import iterator_probes
 import ownership_cases
 import ownership_probes
 import enumeration_probes
@@ -8371,6 +8372,70 @@ class DirectiveTests(unittest.TestCase):
         self.assertNotIn("instanceof SyntaxError", script)
         with self.assertRaisesRegex(ValueError, "negative"):
             test_source(runtime.replace("throw", "return"), False)
+
+
+class IteratorTests(unittest.TestCase):
+    def test_reachable_step_and_close_cases(self):
+        p = iterator_probes
+        rows = list(p.cases())
+        self.assertEqual(len(rows), 112)
+        self.assertEqual(len({json.dumps(x.input()) for x in rows}), len(rows))
+        self.assertEqual(len({x.term() for x in rows}), len(rows))
+        self.assertEqual(sum(x.twice for x in rows), 54)
+        for x in rows:
+            result = p.predict(x)
+            self.assertEqual(result.count("ReadNext"), int(x.action not in ("FactoryThrows", "BadFactory")))
+            if x.action in p.YIELD:
+                self.assertEqual(result.count("NextCall"), 1 + x.twice)
+                self.assertEqual(result.count("ReadReturn"), 1)
+                self.assertEqual(result.count("ReturnCall"), int(x.closing.startswith("Return")))
+                self.assertEqual(result.startswith("(ThrewBody,"), x.exit == "ByThrow")
+            else:
+                self.assertNotIn("ReadReturn", result)
+                self.assertNotIn("ReturnCall", result)
+        folder, = shell_tests.GROUPS["iterators"]
+        self.assertIn(folder, shell_tests.PINS)
+        self.assertEqual(shell_tests.SELECT[folder], ("statements/for-of/iterator-*.js", "statements/for-of/generator-*.js"))
+
+    def test_done_is_read_before_value_and_an_undefined_result_is_visible(self):
+        p = iterator_probes
+        for stop in ("StopTrue", "StopObject"):
+            self.assertEqual(p.predict(p.Case(stop)), "(Ended, [Factory, ReadNext, NextCall, ReadDone])")
+        self.assertEqual(p.predict(p.Case("MethodThrows")), "(ThrewMethod, [Factory, ReadNext])")
+        self.assertEqual(p.predict(p.Case("ValueThrows")),
+                         "(ThrewValue, [Factory, ReadNext, NextCall, ReadDone, ReadValue])")
+        c = p.Case("YieldUndefined", "ReturnUndefined", "ByReturn", True)
+        expected = ["Factory", "ReadNext", "NextCall", "ReadDone", "ReadValue", "BodyTrue",
+                    "NextCall", "ReadDone", "ReadValue", "BodyUndefined", "ReadReturn"]
+        self.assertEqual(p.predict(c), p.decode(["TypeFault", expected + ["ReturnCall"]]))
+        self.assertEqual(p.predict(replace(c, exit="ByThrow")), p.decode(["ThrewBody", expected + ["ReturnCall"]]))
+        self.assertEqual(p.predict(replace(c, closing="NoReturn")), p.decode(["Returned", expected]))
+        self.assertEqual(p.predict(replace(c, closing="LookupThrows")), p.decode(["ThrewLookup", expected]))
+        for bad in (None, [], ["Ended"], ["TypeFault", None], ["error", []], [1, []],
+                    ["Broke", ["ReadNext)", "NextCall"]], ["Broke", ["Factory"] * 33]):
+            with self.assertRaises(ValueError):
+                p.decode(bad)
+
+    def test_kernel_requires_the_saved_method_the_effects_and_the_right_exception(self):
+        p = iterator_probes
+        case = p.Case("YieldTrue", "ReturnThrows", "ByThrow", True)
+        inputs = [case, p.Case("BadFactory"), p.Case("BadMethod"), p.Case("ValueThrows"),
+                  p.Case("StopObject", twice=True), p.Case("YieldUndefined", "ReturnTrue", "ByReturn")]
+        rows = [(x, p.predict(x)) for x in inputs]
+        wrong = rows[0][1].replace("ThrewBody", "ThrewReturn")
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "iterator_check.hthr"
+            probe_results.equations(p.PROBE, path, rows, [(case, wrong)])
+            good = probe_results.check(path)
+            self.assertEqual(good.returncode, 0, good.stdout)
+            for old, new in (("BodyTrue, NextCall", "BodyTrue, ReadNext, NextCall"),
+                             ("ReadReturn, ReturnCall", "ReadReturn"), ("ThrewBody", "ThrewReturn")):
+                bad = rows[0][1].replace(old, new)
+                self.assertNotEqual(bad, rows[0][1])
+                probe_results.equations(p.PROBE, path, [(case, bad)])
+                reject = probe_results.check(path)
+                self.assertNotEqual(reject.returncode, 0, reject.stdout)
+                self.assertIn("iterator_check.hthr:", reject.stdout)
 
 
 class ArgumentsTests(unittest.TestCase):

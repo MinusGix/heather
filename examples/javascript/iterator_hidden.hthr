@@ -1,0 +1,66 @@
+// A swallowed GetMethod failure and an absent return can look
+// identical. Compare their effects before taking the projection.
+import self::iterator_end;
+
+namespace IteratorTrial {
+    fn run_close(
+        b: PropertyOps<State>,
+        a: Action,
+        c: Closing,
+        prior: Result<Outcome, Value>,
+        s: State,
+    ) → (Result<Outcome, Value> × State) {
+        Iteration::close(runtime(b, a, c), record, prior).run(s)
+    }
+
+    theorem on_throw(
+        b: PropertyOps<State>, a: Action, c: Closing, e: Value, s: State,
+    ): run_close(b, a, c, Err(e), s) = (Err(e), attempted(c, s).snd) {
+        have close := Iteration::original_throw<State, Outcome>(runtime(b, a, c), record, e, s);
+        rw(run_close, close, attempt(b, a, c, s));
+        Refl()
+    }
+
+    theorem invisible(b: PropertyOps<State>, a: Action, e: Value, s: State):
+        report(run_close(b, a, NoReturn, Err(e), s)) = report(run_close(b, a, BadReturn, Err(e), s))
+            ∧ run_close(b, a, NoReturn, Err(e), s).snd.fresh = s.fresh
+            ∧ run_close(b, a, BadReturn, Err(e), s).snd.fresh = Succ(s.fresh)
+    {
+        rw(on_throw(b, a, NoReturn, e, s), on_throw(b, a, BadReturn, e, s));
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    theorem primitive_after_throw(b: PropertyOps<State>, a: Action, e: Value, s: State):
+        run_close(b, a, ReturnTrue, Err(e), s) = (Err(e), event(event(s, ReadReturn), ReturnCall))
+    {
+        rw(on_throw);
+        Refl()
+    }
+
+    theorem on_success(b: PropertyOps<State>, a: Action, c: Closing, x: Outcome, s: State):
+        run_close(b, a, c, Ok(x), s) =
+        Iteration::choose(runtime(b, a, c), (Ok(x): Result<Outcome, Value>), attempted(c, s).fst).run(attempted(c, s).snd)
+    {
+        have close := Iteration::close_exact(runtime(b, a, c), record, (Ok(x): Result<Outcome, Value>), s);
+        rw(run_close, close, attempt(b, a, c, s));
+        Refl()
+    }
+
+    theorem visible(b: PropertyOps<State>, a: Action, x: Outcome, s: State):
+        run_close(b, a, NoReturn, Ok(x), s).fst = Ok(x)
+            ∧ run_close(b, a, BadReturn, Ok(x), s).fst = Err(Object(s.fresh))
+            ∧ run_close(b, a, ReturnTrue, Ok(x), s).fst = Err(Object(s.fresh))
+    {
+        rw(on_success(b, a, NoReturn, x, s), on_success(b, a, BadReturn, x, s), on_success(b, a, ReturnTrue, x, s));
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    theorem same_trace(b: PropertyOps<State>, twice: Bool):
+        observe(b, YieldUndefined, NoReturn, ByThrow, twice) =
+        observe(b, YieldUndefined, BadReturn, ByThrow, twice)
+    {
+        rw(close_case(b, YieldUndefined, NoReturn, ByThrow, twice, Undefined, Refl(), Refl(), Refl(), Refl(), Refl()),
+            close_case(b, YieldUndefined, BadReturn, ByThrow, twice, Undefined, Refl(), Refl(), Refl(), Refl(), Refl()));
+        Refl()
+    }
+}

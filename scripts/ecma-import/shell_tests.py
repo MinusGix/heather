@@ -215,6 +215,8 @@ BIGINT_OPERATORS = {
         ("unary-minus", "966395b4b4a02425910736c8aa2f1d5285601d2d481408cca3c905c68b711dcc"),
     )
 }
+# Select the iterator scripts independently of the loop binding group.
+ITERATOR_LOOPS = "test/language"
 ARGUMENTS = "test/language/arguments-object"
 ARGUMENT_GROUPS = {
     ARGUMENTS: "8676dab411c37f3f96c42b04079d1236a13df4f2c80dfe5ff58c2edd2b36df84",
@@ -303,6 +305,7 @@ GENERATOR_PROPERTIES = (
     "instance-length.js", "instance-name.js", "instance-prototype.js", "instance-construct-throws.js",
 )
 SELECT = {
+    ITERATOR_LOOPS: ("statements/for-of/iterator-*.js", "statements/for-of/generator-*.js"),
     # The pinned scope-lex-let.js still has /*{ body }*/ in place of its declaration.
     "test/language/statements/switch": (
         "scope-lex-async-*.js", "scope-lex-class.js", "scope-lex-const.js", "scope-lex-generator.js",
@@ -451,6 +454,7 @@ SYNTAX = {
     "test/language/line-terminators": "c419f5cfd8493af4721c6257cb12f4aac1c732f074243a87ceceb354e6e398a9",
 }
 PINS = {
+    ITERATOR_LOOPS: "53d5b224cb9dd35c0f5fb0d75f77d0cf05d386fddce2e14463971c6aa77d73cf",
     **IDENTIFIERS,
     **LEXICAL,
     **SCOPE,
@@ -577,8 +581,9 @@ LABELS.update({p: p.removeprefix("test/").replace("language/", "") for p in SCOP
 LABELS["test/language/eval-code/direct"] = "direct eval bindings"
 LABELS["test/language/expressions"] = "function expression names"
 LABELS.update({p: p.removeprefix("test/").removeprefix("language/") for p in BLOCK})
+LABELS[ITERATOR_LOOPS] = "for-of iterator protocol"
 LABELS["test/language/statements"] = "declaration properties"
-GROUPS = {"ownership": tuple(OWNERSHIP), "arguments": tuple(ARGUMENT_GROUPS),
+GROUPS = {"ownership": tuple(OWNERSHIP), "arguments": tuple(ARGUMENT_GROUPS), "iterators": (ITERATOR_LOOPS,),
           "block": ("test/language/statements/block", *BLOCK),
           "locals": tuple(LOCALS), "scope": tuple(SCOPE), "identifiers": tuple(IDENTIFIERS), "lexical": tuple(LEXICAL),
           "directives": tuple(SYNTAX), "reflect": tuple(REFLECT_METHODS), "typed-own": tuple(TYPED_OWN),

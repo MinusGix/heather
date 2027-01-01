@@ -1,0 +1,85 @@
+// Execute the bounded caller in iterator-cases.js. Each arm of
+// the loop either leaves on the first value, or continues once
+// and then leaves. A failed step does not enter the body.
+import self::iterator_trial;
+
+namespace IteratorTrial {
+    fn body(v: Value, s: State) → State {
+        match v {
+            Undefined => event(s, BodyUndefined),
+            Boolean(true) => event(s, BodyTrue),
+            _ => event(s, Wrong),
+        }
+    }
+
+    fn pending(exit: Exit) → Result<Outcome, Value> {
+        match exit {
+            ByBreak => Ok(Broke),
+            ByReturn => Ok(Returned),
+            ByThrow => Err(Symbol(6)),
+        }
+    }
+
+    fn take(vm: Calls<State>, r: Iteration::Record) → Eval<State, Option<Value × Iteration::Record>> {
+        apply Eval::mk;
+        λ s => {
+            let (result, after) := Iteration::step_value(vm, Standard).run(Iteration::Session::mk(r, s));
+            match result {
+                Err(e) => (Err(e), after.store),
+                Ok(x) => (Ok(x.map(λ v => (v, after.record))), after.store),
+            }
+        }
+    }
+
+    fn last(vm: Calls<State>, r: Iteration::Record, exit: Exit) → Eval<State, Outcome> {
+        let next <- take(vm, r);
+        match next {
+            None => Eval::pure(Ended),
+            Some((v, active)) => {
+                <- Eval::modify(body(v));
+                Iteration::close(vm, active, pending(exit))
+            },
+        }
+    }
+
+    fn continue_with(vm: Calls<State>, exit: Exit, next: Option<Value × Iteration::Record>) → Eval<State, Outcome> {
+        match next {
+            None => Eval::pure(Ended),
+            Some((v, active)) => {
+                <- Eval::modify(body(v));
+                last(vm, active, exit)
+            },
+        }
+    }
+
+    fn loop(vm: Calls<State>, r: Iteration::Record, exit: Exit, twice: Bool) → Eval<State, Outcome> {
+        if twice { take(vm, r).bind(continue_with(vm, exit)) } else { last(vm, r, exit) }
+    }
+
+    fn program(base: PropertyOps<State>, a: Action, c: Closing, exit: Exit, twice: Bool) → Eval<State, Outcome> {
+        let vm := runtime(base, a, c);
+        let r <- Iteration::from_method(vm, Object(0), 1, Refl());
+        loop(vm, r, exit, twice)
+    }
+
+    fn result(x: Result<Outcome, Value>) → Outcome {
+        match x {
+            Ok(o) => o,
+            Err(Symbol(1)) => ThrewFactory,
+            Err(Symbol(2)) => ThrewMethod,
+            Err(Symbol(3)) => ThrewNext,
+            Err(Symbol(4)) => ThrewDone,
+            Err(Symbol(5)) => ThrewValue,
+            Err(Symbol(6)) => ThrewBody,
+            Err(Symbol(7)) => ThrewLookup,
+            Err(Symbol(8)) => ThrewReturn,
+            Err(Object(9)) => TypeFault,
+            _ => Unexpected,
+        }
+    }
+
+    fn observe(base: PropertyOps<State>, a: Action, c: Closing, exit: Exit, twice: Bool) → (Outcome × List<Event>) {
+        let (answer, final) := program(base, a, c, exit, twice).run(State::mk([], twice, 9));
+        (result(answer), final.events.rev())
+    }
+}

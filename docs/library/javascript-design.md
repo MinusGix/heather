@@ -30,7 +30,9 @@ that can insert a key in the middle of the operation that requested it.
 [Live iteration](javascript-iteration.md) shows why a Set of size one
 can keep calling `forEach` forever.
 [Closing iterators](javascript-iterators.md) shows which exception survives
-when the body and several close methods all throw.
+when the body and several close methods all throw. An
+[engine comparison](javascript-iterators.md#observable-and-hidden-effects)
+tests cached methods and the order of getters for one or two steps.
 The [Unicode example](javascript-strings.md) explains why exactly 2,049
 JavaScript strings become a single U+FFFD at a Web IDL boundary.
 The [indexing proof](javascript-indices.md) shows which calls to

@@ -1,0 +1,76 @@
+// The next method is stable through the leading yield. The getter
+// for "next" itself need not be stable.
+import self::iterator_phases;
+
+namespace IteratorTrial {
+    theorem current_call(b: PropertyOps<State>, a: Action, c: Closing, twice: Bool, ok: advance(a) = Ok(Object(4))):
+        runtime(b, a, c).call(Object(3), Object(2), None).run(ready(twice)) = (Ok(Object(4)), advanced(ready(twice)))
+    {
+        rw(-ok);
+        Refl()
+    }
+
+    theorem done_read(
+        b: PropertyOps<State>, a: Action, c: Closing, s: State, flag: Value,
+        ok: done(a) = Ok(flag),
+    ): Iteration::done_value(runtime(b, a, c), 4).run(s) = (Ok(flag), event(s, ReadDone)) {
+        rw(-ok);
+        Refl()
+    }
+
+    theorem value_read(
+        b: PropertyOps<State>, a: Action, c: Closing, s: State, v: Value,
+        ok: item(a) = Ok(v),
+    ): Iteration::value(runtime(b, a, c), 4).run(s) = (Ok(v), event(s, ReadValue)) {
+        rw(-ok);
+        Refl()
+    }
+
+    theorem more(
+        b: PropertyOps<State>, a: Action, c: Closing, twice: Bool,
+        next: advance(a) = Ok(Object(4)), no: done(a) = Ok(Boolean(false)),
+    ): Iteration::examine(runtime(b, a, c), Standard, record).run(ready(twice)) =
+        (Ok(Some(4)), getter(ready(twice)))
+    {
+        let s := ready(twice);
+        Iteration::observed(runtime(b, a, c), Standard, record, s, advanced(s), getter(s), 4, Boolean(false),
+            current_call(b, a, c, twice, next), done_read(b, a, c, advanced(s), Boolean(false), no))
+    }
+
+    theorem next_value(
+        b: PropertyOps<State>, a: Action, c: Closing, twice: Bool, v: Value,
+        next: advance(a) = Ok(Object(4)), no: done(a) = Ok(Boolean(false)),
+        ok: item(a) = Ok(v),
+    ): take(runtime(b, a, c), record).run(ready(twice)) =
+        (Ok(Some((v, record))), read(ready(twice)))
+    {
+        let s := ready(twice);
+        have hit := Iteration::yielded(runtime(b, a, c), Standard, record, s, getter(s), read(s), 4, v,
+            more(b, a, c, twice, next, no), value_read(b, a, c, getter(s), v, ok));
+        rw(take, hit);
+        Refl()
+    }
+
+    theorem to_close(
+        vm: Calls<State>, exit: Exit, s, t: State, v: Value,
+        step: take(vm, record).run(s) = (Ok(Some((v, record))), t),
+    ): last(vm, record, exit).run(s) = Iteration::close(vm, record, pending(exit)).run(body(v, t)) {
+        rw(last, Eval::bind, step);
+        Refl()
+    }
+
+    theorem on_value(
+        b: PropertyOps<State>, a: Action, c: Closing, exit: Exit, twice: Bool, v: Value,
+        got: factory(a) = Ok(Object(2)), found: method(a) = Ok(Object(3)), next: advance(a) = Ok(Object(4)),
+        no: done(a) = Ok(Boolean(false)),
+        ok: item(a) = Ok(v),
+    ): observe(b, a, c, exit, twice) =
+        report(Iteration::close(runtime(b, a, c), record, pending(exit)).run(body(v, read(ready(twice)))))
+    {
+        let vm := runtime(b, a, c);
+        let s := ready(twice);
+        have value := next_value(b, a, c, twice, v, next, no, ok);
+        rw(on_entry(b, a, c, exit, twice, got, found), to_close(vm, exit, s, read(s), v, value));
+        Refl()
+    }
+}

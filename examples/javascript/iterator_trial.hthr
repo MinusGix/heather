@@ -1,0 +1,208 @@
+// A family of synchronous iterables. Getter and method events are
+// distinct so that a second lookup is observable even if its value
+// has the same identity. The first yield can precede the test step.
+import self::iterator_order;
+
+namespace IteratorTrial {
+    inductive Action {
+        FactoryThrows,
+        BadFactory,
+        MethodThrows,
+        BadMethod,
+        NextThrows,
+        BadNext,
+        DoneThrows,
+        StopTrue,
+        StopObject,
+        ValueThrows,
+        YieldUndefined,
+        YieldTrue,
+    }
+
+    inductive Closing {
+        NoReturn,
+        NullReturn,
+        LookupThrows,
+        BadReturn,
+        ReturnThrows,
+        ReturnUndefined,
+        ReturnTrue,
+        ReturnObject,
+    }
+
+    inductive Exit {
+        ByBreak,
+        ByReturn,
+        ByThrow,
+    }
+
+    inductive Event {
+        Factory,
+        ReadNext,
+        NextCall,
+        ReadDone,
+        ReadValue,
+        BodyUndefined,
+        BodyTrue,
+        ReadReturn,
+        ReturnCall,
+        Wrong,
+    }
+
+    inductive Outcome {
+        Ended,
+        Broke,
+        Returned,
+        ThrewFactory,
+        ThrewMethod,
+        ThrewNext,
+        ThrewDone,
+        ThrewValue,
+        ThrewBody,
+        ThrewLookup,
+        ThrewReturn,
+        TypeFault,
+        Unexpected,
+    }
+
+    generate decidable_eq(Event);
+
+    generate decidable_eq(Outcome);
+
+    struct State {
+        events: List<Event>,
+        first: Bool,
+        fresh: ℕ,
+    }
+
+    fn event(s: State, tag: Event) → State {
+        s with { events = [tag, ..s.events] }
+    }
+
+    // Each explicit throw uses a separate Symbol identity. Native
+    // TypeError objects are allocated above all fixture objects.
+    fn respond(tag: Event, answer: Result<Value, Value>) → Eval<State, Value> {
+        Eval::mk(λ s => (answer, event(s, tag)))
+    }
+
+    fn wrong → Eval<State, Value> { respond(Wrong, Err(Symbol(0))) }
+
+    fn method(a: Action) → Result<Value, Value> {
+        match a {
+            MethodThrows => Err(Symbol(2)),
+            BadMethod => Ok(Null),
+            _ => Ok(Object(3)),
+        }
+    }
+
+    fn lookup(c: Closing) → Result<Value, Value> {
+        match c {
+            NoReturn => Ok(Undefined),
+            NullReturn => Ok(Null),
+            LookupThrows => Err(Symbol(7)),
+            BadReturn => Ok(Boolean(true)),
+            _ => Ok(Object(5)),
+        }
+    }
+
+    fn done(a: Action) → Result<Value, Value> {
+        match a {
+            DoneThrows => Err(Symbol(4)),
+            StopTrue => Ok(Boolean(true)),
+            StopObject => Ok(Object(7)),
+            _ => Ok(Boolean(false)),
+        }
+    }
+
+    fn item(a: Action) → Result<Value, Value> {
+        match a {
+            ValueThrows => Err(Symbol(5)),
+            YieldUndefined => Ok(Undefined),
+            _ => Ok(Boolean(true)),
+        }
+    }
+
+    // 0 is the iterable, 2 the iterator. Result 6 is the optional
+    // leading yield, 4 the result of the selected action.
+    fn get(a: Action, c: Closing, obj: ℕ, key: PropertyKey, receiver: Value) → Eval<State, Value> {
+        if receiver != Object(obj) {
+            return wrong;
+        }
+        if obj == 2 {
+            if key == StringKey(JSString::ascii("next")) {
+                return respond(ReadNext, method(a));
+            }
+            if key == StringKey(JSString::ascii("return")) {
+                return respond(ReadReturn, lookup(c));
+            }
+        }
+        if obj == 4 || obj == 6 {
+            if key == StringKey(JSString::ascii("done")) {
+                return respond(ReadDone, if obj == 6 { Ok(Boolean(false)) } else { done(a) });
+            }
+            if key == StringKey(JSString::ascii("value")) {
+                return respond(ReadValue, if obj == 6 { Ok(Boolean(true)) } else { item(a) });
+            }
+        }
+        wrong
+    }
+
+    fn factory(a: Action) → Result<Value, Value> {
+        match a {
+            FactoryThrows => Err(Symbol(1)),
+            BadFactory => Ok(Boolean(false)),
+            _ => Ok(Object(2)),
+        }
+    }
+
+    fn advance(a: Action) → Result<Value, Value> {
+        match a {
+            NextThrows => Err(Symbol(3)),
+            BadNext => Ok(Null),
+            _ => Ok(Object(4)),
+        }
+    }
+
+    fn end_result(c: Closing) → Result<Value, Value> {
+        match c {
+            ReturnThrows => Err(Symbol(8)),
+            ReturnUndefined => Ok(Undefined),
+            ReturnTrue => Ok(Boolean(true)),
+            _ => Ok(Object(7)),
+        }
+    }
+
+    fn invoke(a: Action, c: Closing, id: ℕ, receiver: Value, args: List<Value>) → Eval<State, Value> {
+        if args.len() != 0 {
+            return wrong;
+        }
+        if id == 1 && receiver == Object(0) {
+            return respond(Factory, factory(a));
+        }
+        if id == 3 && receiver == Object(2) {
+            return Eval::mk(λ s => {
+                let answer := if s.first { Ok(Object(6)) } else { advance(a) };
+                (answer, event(s with { first = false }, NextCall))
+            });
+        }
+        if id == 5 && receiver == Object(2) {
+            return respond(ReturnCall, end_result(c));
+        }
+        wrong
+    }
+
+    fn allocate(kind: Allocation, s: State) → (ℕ × State) {
+        let t := s with { fresh = Succ(s.fresh) };
+        (s.fresh, match kind {
+            TypeError => t,
+            _ => event(t, Wrong),
+        })
+    }
+
+    // The operations never ask whether a key is present or write a
+    // property. Leave both methods universally quantified.
+    fn runtime(base: PropertyOps<State>, a: Action, c: Closing) → Calls<State> {
+        let ops := base with { get = get(a, c), allocate = allocate };
+        Calls::mk(ops, λ id => id == 1 || id == 3 || id == 5, λ id _ => invoke(a, c, id))
+    }
+}

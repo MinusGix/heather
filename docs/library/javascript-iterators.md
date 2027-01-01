@@ -124,3 +124,69 @@ The non-throw payload is a type parameter. It may include a return
 value, a break target or a continue target. The close proofs preserve
 that payload on success without inspecting it. Full statement evaluation,
 async iteration and iterator helpers still need their own translations.
+
+## Observable and hidden effects
+
+The [JavaScript fixture](../../scripts/ecma-import/iterator-cases.js)
+uses an iterable whose `next` getter replaces itself with a method
+that throws. Each loop reads the getter once. Even after a `continue`
+the second step calls the original method. The fixture checks every
+method and getter receiver, checks for zero arguments, and records
+the intervening reads and loop body visits. The result includes the
+identity of a thrown sentinel or the class of a native `TypeError`.
+
+The [Heather caller](../../examples/javascript/iterator_loop.hthr)
+starts with a known factory, takes at most two steps and leaves on the
+last yield. It calls the imported `GetIteratorFromMethod`,
+`IteratorStepValue` and `IteratorClose`. The [fixture operations](../../examples/javascript/iterator_trial.hthr)
+define the getters and method bodies. The state's first yield can be
+fixed to `true`, followed by the action under test. The result is
+independent of the implementation of `has` or `set`. Both remain
+arbitrary parameters of the proof.
+
+| Cases | What varies | Count |
+|---|---|---:|
+| Opening | Factory throws or returns a primitive, next lookup throws or gives a non-callable value | 4 |
+| Before entering the final body | Six ways to stop or fail, with or without a leading yield | 12 |
+| Closing | Two yielded values, eight return behaviors, three exits and two loop lengths | 96 |
+
+For example, if the final yield is `undefined`, the body returns,
+and `return()` returns `undefined`, the visible outcome is a `TypeError`.
+If reading the method gives `undefined`, the body's return survives.
+With a throwing body the original exception survives in both cases.
+
+[`invisible`](../../examples/javascript/iterator_hidden.hthr) shows why
+trace agreement alone is insufficient. Consider two getters, one
+returning `undefined` and the other returning `true`. Both getters run
+once. Neither calls a method. When the body throws, the same exception
+escapes and the event logs are equal. In the second case `GetMethod`
+allocates a new `TypeError` before close restores the incoming exception.
+The fresh identity counter in the model advances by one. By contrast,
+a callable method returning `true` runs, but the incoming throw takes
+precedence before the primitive result would trigger allocation.
+This models the abstract allocation in ECMA-262. An engine can optimize
+away an allocation that no JavaScript observer can detect.
+
+### Reproduce the comparison
+
+```sh
+scripts/ecma-import/compare-iterators.py --engine node --replay
+scripts/ecma-import/shell_tests.py target/ecma/test262 --engine node --group iterators
+```
+
+The [predictor](../../scripts/ecma-import/iterator_probes.py) proposes
+one equation per input. Heather replays the shared
+[opening](../../examples/javascript/iterator_phases.hthr),
+[yield](../../examples/javascript/iterator_yield.hthr) and
+[closing](../../examples/javascript/iterator_end.hthr) proofs.
+Any distinct engine answer requires a proof of inequality. The tests
+change the number of lookups, drop a close call and substitute the
+wrong exception. All three changes break the proof.
+
+All 112 equations agreed in Node 24.22.3 and 26.15.1,
+SpiderMonkey 128.14.0, QuickJS 2025-04-26 and 2026-06-04,
+Chromium 156.0.8078.79 and Firefox 153.5.1. The five shells each
+passed 44 runs over the 22 `iterator-*.js` and `generator-*.js` files
+in [Test262's for-of directory](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7/test/language/statements/for-of).
+These runs exercise the engines directly. The formal claims concern
+the bounded caller and imported operations.

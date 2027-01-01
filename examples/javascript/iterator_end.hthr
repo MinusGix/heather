@@ -1,0 +1,104 @@
+// Separate the exceptional result from the getter and invocation
+// events. Reading a non-callable return method allocates an error
+// even if an incoming throw will ultimately take precedence.
+import self::iterator_yield;
+
+namespace IteratorTrial {
+    fn attempted(c: Closing, s: State) → (Result<Option<Value>, Value> × State) {
+        let t := event(s, ReadReturn);
+        let u := event(t, ReturnCall);
+        match c {
+            NoReturn => (Ok(None), t),
+            NullReturn => (Ok(None), t),
+            LookupThrows => (Err(Symbol(7)), t),
+            BadReturn => (Err(Object(s.fresh)), t with { fresh = Succ(s.fresh) }),
+            ReturnThrows => (Err(Symbol(8)), u),
+            ReturnUndefined => (Ok(Some(Undefined)), u),
+            ReturnTrue => (Ok(Some(Boolean(true))), u),
+            ReturnObject => (Ok(Some(Object(7))), u),
+        }
+    }
+
+    fn found(c: Closing, s: State) → (Result<Option<ℕ>, Value> × State) {
+        let t := event(s, ReadReturn);
+        match c {
+            NoReturn => (Ok(None), t),
+            NullReturn => (Ok(None), t),
+            LookupThrows => (Err(Symbol(7)), t),
+            BadReturn => (Err(Object(s.fresh)), t with { fresh = Succ(s.fresh) }),
+            _ => (Ok(Some(5)), t),
+        }
+    }
+
+    theorem return_key(b: PropertyOps<State>, a: Action, c: Closing, s: State):
+        runtime(b, a, c).ops.get_v(Object(2), StringKey(JSString::ascii("return"))).run(s) =
+        (lookup(c), event(s, ReadReturn))
+    {
+        Refl()
+    }
+
+    theorem get_return(b: PropertyOps<State>, a: Action, c: Closing, s: State):
+        runtime(b, a, c).get_method(Object(2), StringKey(JSString::ascii("return"))).run(s) = found(c, s)
+    {
+        rw(Calls::get_method, Eval::bind, return_key(b, a, c, s));
+        match c {
+            _ => Refl(),
+        }
+    }
+
+    fn after(vm: Calls<State>, pair: Result<Option<ℕ>, Value> × State) → (Result<Option<Value>, Value> × State) {
+        match pair.fst {
+            Err(e) => (Err(e), pair.snd),
+            Ok(None) => (Ok(None), pair.snd),
+            Ok(Some(id)) => vm.call(Object(id), Object(2), None).map(Some).run(pair.snd),
+        }
+    }
+
+    theorem by_method(
+        vm: Calls<State>, find: Eval<State, Option<ℕ>>, s: State, pair: Result<Option<ℕ>, Value> × State,
+        ok: find.run(s) = pair,
+    ): Iteration::call_if_present(vm, Object(2), find).run(s) = after(vm, pair) {
+        let follow: Option<ℕ> → Eval<State, Option<Value>> := λ m => match m {
+            None => Eval::pure(None),
+            Some(id) => vm.call(Object(id), Object(2), None).map(Some),
+        };
+        match pair {
+            (Err(_), _) => Eval::bind_err(e = find, s = s, ok, follow),
+            (Ok(None), _) => Eval::bind_ok(e = find, s = s, ok, follow),
+            (Ok(Some(_)), _) => Eval::bind_ok(e = find, s = s, ok, follow),
+        }
+    }
+
+    theorem after_found(
+        b: PropertyOps<State>, a: Action, c: Closing, s: State,
+    ): after(runtime(b, a, c), found(c, s)) = attempted(c, s) {
+        match c {
+            _ => Refl(),
+        }
+    }
+
+    theorem attempt(b: PropertyOps<State>, a: Action, c: Closing, s: State):
+        Iteration::attempt(runtime(b, a, c), record).run(s) = attempted(c, s)
+    {
+        let vm := runtime(b, a, c);
+        let find := vm.get_method(Object(2), StringKey(JSString::ascii("return")));
+        by_method(vm, find, s, found(c, s), get_return(b, a, c, s)).trans(after_found(b, a, c, s))
+    }
+
+    fn end_at(b: PropertyOps<State>, a: Action, c: Closing, exit: Exit, s: State) → (Outcome × List<Event>) {
+        let inner := attempted(c, s);
+        report(Iteration::choose(runtime(b, a, c), pending(exit), inner.fst).run(inner.snd))
+    }
+
+    theorem close_case(
+        b: PropertyOps<State>, a: Action, c: Closing, exit: Exit, twice: Bool, v: Value,
+        got: factory(a) = Ok(Object(2)), found: method(a) = Ok(Object(3)), next: advance(a) = Ok(Object(4)),
+        no: done(a) = Ok(Boolean(false)),
+        ok: item(a) = Ok(v),
+    ): observe(b, a, c, exit, twice) = end_at(b, a, c, exit, body(v, read(ready(twice)))) {
+        let s := body(v, read(ready(twice)));
+        have after := Iteration::close_exact(runtime(b, a, c), record, pending(exit), s);
+        rw(on_value(b, a, c, exit, twice, v, got, found, next, no, ok), after, attempt(b, a, c, s));
+        Refl()
+    }
+}
