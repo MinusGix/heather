@@ -1,0 +1,66 @@
+// Each operation has a small footprint, independent of list length.
+// 0 and 8 are the observed next and prev offsets in both target ABIs.
+export import examples::c::tactic::links;
+export import examples::c::tactic::link_post;
+import std::core::bool;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue {
+    fn next(a, b: ℕ) → Link { Link::mk(a, 0, b) }
+
+    fn prev(a, b: ℕ) → Link { Link::mk(a, 8, b) }
+
+    fn self_links(a: ℕ) → Trace { [next(a, a), prev(a, a)] }
+
+    fn on(t: Table, c: Code, xs: List<ℕ>, post: Trace) → Sort {
+        (w: World) → (env: Names) → (m: Store::Pointers::Heap) →
+            Facts(t, w, env, m) → Executes(w, env, m, c, xs, post)
+    }
+
+    fn equivalent(t: Table, c, d: Code, xs: List<ℕ>) → Sort {
+        (w: World) → (env: Names) → (m: Store::Pointers::Heap) →
+            Facts(t, w, env, m) → Equivalent(w, arguments(env, xs), m, c, d)
+    }
+
+    // The move takes 0 (old head) and 1 (new head). 2 and 3 are the
+    // first and last elements. They can be one and the same element.
+    fn empty → Table { Table::mk([0, 1], [], [0, 8], [(0, 1)], [next(0, 0)]) }
+
+    fn occupied → Table {
+        Table::mk([0, 1, 2, 3], [], [0, 8], [(0, 1), (0, 2), (0, 3), (1, 2), (1, 3)],
+            [next(0, 2), prev(0, 3), prev(2, 0)])
+    }
+
+    fn moved → Trace { [next(0, 0), prev(0, 0), next(1, 2), prev(2, 1), next(3, 1), prev(1, 3)] }
+
+    struct Movement(c: Code) {
+        none: on(empty, c, [0, 1], self_links(1)),
+        some: on(occupied, c, [0, 1], moved),
+    }
+
+    struct Same(c, d: Code) {
+        none: equivalent(empty, c, d, [0, 1]),
+        some: equivalent(occupied, c, d, [0, 1]),
+    }
+
+    // The alternative test compares next to prev. It needs a case
+    // distinction the real move does not need.
+    fn both_empty → Table {
+        Table::mk([0, 1], [], [0, 8], [(0, 1)], self_links(0))
+    }
+
+    fn singleton → Table {
+        Table::mk([0, 1, 2], [], [0, 8], [(0, 1), (0, 2), (1, 2)], [next(0, 2), prev(0, 2)])
+    }
+
+    fn several → Table {
+        Table::mk(occupied.writable, [], occupied.fields, [(2, 3), ..occupied.apart], occupied.initial)
+    }
+
+    struct CompareEnds(c, d: Code) {
+        none: equivalent(both_empty, c, d, [0, 1]),
+        one: on(singleton, d, [0, 1], self_links(1)),
+        more: equivalent(several, c, d, [0, 1]),
+    }
+}

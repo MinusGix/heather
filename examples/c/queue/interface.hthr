@@ -1,0 +1,68 @@
+// Select the real routines by their C names and pointer qualifiers.
+// The programs are projections of the successful parser result.
+export import self::operations;
+export import examples::c::links::select;
+import std::core::bool;
+import std::core::option;
+
+namespace C::Source::Links::Queue {
+    struct Routines {
+        init: Code,
+        empty: Test,
+        head: Value,
+        next: Value,
+        add: Code,
+        split: Code,
+        move: Code,
+        insert_head: Code,
+        insert_tail: Code,
+        remove: Code,
+    }
+
+    fn routines(l: Library) → Option<Routines> {
+        let init <- l.procedure(b"uv__queue_init", true, [false]);
+        let empty <- l.condition(b"uv__queue_empty", true, [true]);
+        let head <- l.pointer(b"uv__queue_head", true, [true]);
+        let next <- l.pointer(b"uv__queue_next", true, [true]);
+        let add <- l.procedure(b"uv__queue_add", true, [false, false]);
+        let split <- l.procedure(b"uv__queue_split", true, [false, false, false]);
+        let move <- l.procedure(b"uv__queue_move", true, [false, false]);
+        let front <- l.procedure(b"uv__queue_insert_head", true, [false, false]);
+        let back <- l.procedure(b"uv__queue_insert_tail", true, [false, false]);
+        let remove <- l.procedure(b"uv__queue_remove", true, [false]);
+        Some(Routines::mk(init, empty, head, next, add, split, move, front, back, remove))
+    }
+
+    struct Clients {
+        via_library: Code,
+        detach_first: Code,
+        equal_links: Code,
+    }
+
+    fn clients(l: Library) → Option<Clients> {
+        let via <- l.procedure(b"via_library", false, [false, false]);
+        let edit <- l.procedure(b"detach_first", false, [false, false]);
+        let wrong <- l.procedure(b"equal_links", false, [false, false]);
+        Some(Clients::mk(via, edit, wrong))
+    }
+
+    struct Verified(r: Routines) {
+        init: on(vacant, r.init, [0], self_links(0)),
+        yes: tests(is_empty, r.empty, true),
+        no: tests(not_empty, r.empty, false),
+        head: follows(r.head),
+        next: follows(r.next),
+        add: on(join, r.add, [0, 1], joined),
+        split: on(split, r.split, [0, 2, 1], halves),
+        move: Movement(r.move),
+        front: on(insert(true), r.insert_head, [0, 1], at_head),
+        back: on(insert(false), r.insert_tail, [0, 1], at_tail),
+        remove: on(remove, r.remove, [0], removed),
+    }
+
+    struct Edits(r: Routines, c: Clients) {
+        via: Same(r.move, c.via_library),
+        detach: Same(r.move, c.detach_first),
+        equal: CompareEnds(r.move, c.equal_links),
+    }
+}

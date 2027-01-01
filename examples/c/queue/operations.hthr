@@ -1,0 +1,59 @@
+export import self::contracts;
+import std::core::bool;
+import std::core::result;
+
+namespace C::Source::Links::Queue {
+    fn vacant → Table { Table::mk([0], [], [0, 8], [], []) }
+
+    fn read_next → Table { Table::mk([], [0, 1], [0], [], [next(0, 1)]) }
+
+    fn is_empty → Table { Table::mk([], [0], [0], [], [next(0, 0)]) }
+
+    fn not_empty → Table { Table::mk([], [0, 1], [0], [(0, 1)], [next(0, 1)]) }
+
+    fn follows(path: Value) → Sort {
+        (w: World) → (env: Names) → (m: Store::Pointers::Heap) → Facts(read_next, w, env, m)
+            → path.eval(w.memory(), arguments(env, [0]), m) = Ok(address(env, 1))
+    }
+
+    fn tests(t: Table, test: Test, b: Bool) → Sort {
+        (w: World) → (env: Names) → (m: Store::Pointers::Heap) → Facts(t, w, env, m)
+            → test.eval(w.memory(), arguments(env, [0]), m) = Ok(b)
+    }
+
+    // Insertion at 0 with a new node 1 and a neighbor 2. The
+    // neighbor can be 0. No link of 1 is read before it is written.
+    fn insert(front: Bool) → Table {
+        Table::mk([0, 1, 2], [], [0, 8], [(0, 1), (1, 2)], [if front { next(0, 2) } else { prev(0, 2) }])
+    }
+
+    fn at_head → Trace { [next(0, 1), prev(1, 0), next(1, 2), prev(2, 1)] }
+
+    fn at_tail → Trace { [next(2, 1), prev(1, 2), next(1, 0), prev(0, 1)] }
+
+    // Remove 0 between neighbors 1 and 2. Only the neighbors
+    // are written. Neither the algorithm nor the proof clears 0.
+    fn remove → Table {
+        Table::mk([1, 2], [0], [0, 8], [(0, 1), (0, 2)], [prev(0, 1), next(0, 2)])
+    }
+
+    fn removed → Trace { [next(1, 2), prev(2, 1)] }
+
+    // Concatenate a nonempty second list. Its head 1 is consumed.
+    // 2 can be 0 and 3 can be 4.
+    fn join → Table {
+        Table::mk([0, 2, 3, 4], [1], [0, 8], [(0, 1), (0, 3), (0, 4), (1, 2), (1, 3), (1, 4), (2, 3), (2, 4)],
+            [prev(0, 2), next(1, 3), prev(1, 4)])
+    }
+
+    fn joined → Trace { [next(2, 3), prev(3, 2), next(4, 0), prev(0, 4)] }
+
+    // Split head 0 just before node 2, transferring the suffix to
+    // new head 1. 3 precedes the cut and 4 ends the suffix.
+    fn split → Table {
+        Table::mk([0, 1, 2, 3, 4], [], [0, 8], [(0, 1), (0, 2), (0, 4), (1, 2), (1, 3), (1, 4), (2, 3), (3, 4)],
+            [prev(0, 4), prev(2, 3)])
+    }
+
+    fn halves → Trace { [next(3, 0), prev(0, 3), next(1, 2), prev(2, 1), next(4, 1), prev(1, 4)] }
+}
