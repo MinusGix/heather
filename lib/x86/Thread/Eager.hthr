@@ -659,7 +659,7 @@ namespace Eager {
     fn shift(u: Undefined, i: Shift) → Eager(Unit) {
         match i {
             shift(op, size, inPlace(d), c, e) => count(c).bind(λ c' => {
-                let k := c'.field(0, Scalar::countBits(size));
+                let k := Act::shiftCount(size, c');
                 update(d, λ a => ShiftOp::apply(a, k, op)).bind(λ a => if beq(k, 0) {
                     pure(())
                 } else {
@@ -1424,12 +1424,12 @@ namespace Mirrors {
         match i {
             shift(op, sz, d, c, e) => match d {
                 inPlace(d) => {
-                    have ends: (k: ℕ, a: Bits(sz.bits()), none: Bool) → Mirrors(_, if none { Eager::pure(()) } else { Eager::effect(u.flags, ShiftOp::flags(a, ShiftOp::apply(a, k, op), k, ShiftOp::carry(a, ShiftOp::apply(a, k, op), k, op), c.isDirect(Ndd::inPlace(d)), Act::loose(u, sz.bits(), k, op), op), e) }, if none { Act::pure(()) } else { Act::effect(u.flags, ShiftOp::flags(a, ShiftOp::apply(a, k, op), k, ShiftOp::carry(a, ShiftOp::apply(a, k, op), k, op), c.isDirect(Ndd::inPlace(d)), Act::loose(u, sz.bits(), k, op), op), e) }) := λ k a none => match none {
+                    have ends: (k: ℕ, a: Bits(sz.bits()), none: Bool) → Mirrors(_, if none { Eager::pure(()) } else { Eager::effect(u.flags, ShiftOp::flags(a, ShiftOp::apply(a, k, op), k, ShiftOp::carry(a, ShiftOp::apply(a, k, op), k, op), c.isDirect(Ndd::inPlace(d)), Act::loose(u, sz.bits(), k, op), op), e) }, Act::shifted(op, sz, c.isDirect(Ndd::inPlace(d)), e, k, a, none, u)) := λ k a none => match none {
                         true => pure(()),
                         false => effect(u.flags, _, e),
                     };
                     let both :=
-                        bind(count(c), λ c' => bind(update(d, λ a => ShiftOp::apply(a, c'.field(0, Scalar::countBits(sz)), op)), λ a => ends(c'.field(0, Scalar::countBits(sz)), a, beq(c'.field(0, Scalar::countBits(sz)), 0))));
+                        bind(count(c), λ c' => bind(update(d, λ a => ShiftOp::apply(a, Act::shiftCount(sz, c'), op)), λ a => ends(Act::shiftCount(sz, c'), a, beq(Act::shiftCount(sz, c'), 0))));
                     both
                 },
                 _ => never(()),
