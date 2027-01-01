@@ -1,0 +1,197 @@
+// Sequence open computations before or after interpreting their
+// recursive calls. The left and right halves may need different
+// amounts of fuel. Neither amount is visible in the trace.
+export import self::recursive;
+import self::trace;
+import self::core;
+import std::core::logic;
+import std::num::nat;
+
+namespace ITree {
+    theorem below_of_same<R>(E: Events, t, u: ITree<R>(E), h: Same(E, t, u)): Below(E, t, u) {
+        match t generalizing (u, h) {
+            Ret(_) => h,
+            Tau(t) with (ih) => {
+                let q: SameTau<R>(E, u, λ v => Same(E, t, v)) := h;
+                SameTau::mk(q.t, q.at, ih(q.t, q.sub))
+            },
+            Vis(c, k) with (ih) => {
+                let q: SameVis<R>(E, c, u, λ a v => Same(E, k(a), v)) := h;
+                SameVis::mk(q.k, q.at, λ a => ih(a, q.k(a), q.sub(a)))
+            },
+            Cut => Triv,
+        }
+    }
+
+    theorem grows_more<R>(E: Events, p: ℕ → ITree<R>(E), g: Grows(E, p), n, extra: ℕ): Below(E, p(n), p(extra + n)) {
+        match extra {
+            0 => below_refl(E, p(n)),
+            i + 1 with (ih) => below_trans(E, p(n), p(i + n), p(Succ(i + n)), ih, g(i + n)),
+        }
+    }
+
+    namespace Sequence<A: Sort, B>(
+        D, E: Events, f: (d: D.Cmd) → ITree<D.Resp(d)>(D.sum(E)),
+        k: A → ITree<B>(D.sum(E)),
+    ) {
+        fn rest(i: ℕ, a: A) → ITree<B>(E) { mrec(D, E, f, i, k(a)) }
+
+        fn together(n: ℕ, t: ITree<A>(D.sum(E))) → ITree<B>(E) {
+            mrec(D, E, f, n, bind(D.sum(E), t, k))
+        }
+
+        fn apart(n, m: ℕ, t: ITree<A>(D.sum(E))) → ITree<B>(E) {
+            bind(E, mrec(D, E, f, n, t), λ a => rest(D, E, f, k, m, a))
+        }
+
+        // A combined run at n has enough fuel when split into two
+        // runs at n. Two separate runs fit in their sum when joined.
+        fn Bounds(n, m: ℕ, t: ITree<A>(D.sum(E))) → Sort {
+            Below(E, together(D, E, f, k, n, t), apart(D, E, f, k, n, n, t)) ∧ Below(E, apart(D, E, f, k, n, m, t), together(D, E, f, k, n + m, t))
+        }
+
+        theorem assoc(n: ℕ, d: D.Cmd, c: D.Resp(d) → ITree<A>(D.sum(E))):
+            Same(E, together(D, E, f, k, n, bind(D.sum(E), f(d), c)),
+                mrec(D, E, f, n, bind(D.sum(E), f(d), λ a => bind(D.sum(E), c(a), k))))
+        {
+            same_mrec(D, E, f, f, λ x => same_refl(D.sum(E), f(x)), n,
+                bind(D.sum(E), bind(D.sum(E), f(d), c), k),
+                bind(D.sum(E), f(d), λ a => bind(D.sum(E), c(a), k)), bind_assoc(D.sum(E), f(d), c, k))
+        }
+
+        theorem call(
+            n, m: ℕ, d: D.Cmd, c: D.Resp(d) → ITree<A>(D.sum(E)),
+            ih: Bounds(D, E, f, k, n, m, bind(D.sum(E), f(d), c)),
+        ): Bounds(D, E, f, k, Succ(n), m, Vis(Inl(d), c)) {
+            let t := bind(D.sum(E), f(d), c);
+            let u := bind(D.sum(E), f(d), λ a => bind(D.sum(E), c(a), k));
+            let one := together(D, E, f, k, n, t);
+            let first := mrec(D, E, f, n, u);
+            let both := apart(D, E, f, k, n, n, t);
+            let more := apart(D, E, f, k, n, Succ(n), t);
+            have eq := assoc(D, E, f, k, n, d, c);
+            have reorder := below_of_same(E, first, one, same_sym(E, one, first, eq));
+            let head := mrec(D, E, f, n, t);
+            have grow := below_bind<A, B>(E, head, head, λ a => rest(D, E, f, k, n, a), λ a => rest(D, E, f, k, Succ(n), a),
+                below_refl(E, head), λ a => mrec_grows(D, E, f, n, k(a)));
+            have split := below_trans(E, first, both, more, below_trans(E, first, one, both, reorder, ih.left), grow);
+            let two := together(D, E, f, k, n + m, t);
+            let total := mrec(D, E, f, n + m, u);
+            have later := below_of_same(E, two, total, assoc(D, E, f, k, n + m, d, c));
+            have join := below_trans(E, apart(D, E, f, k, n, m, t), two, total, ih.right, later);
+            ⟨SameTau::mk(more, Refl(), split), SameTau::mk(total, Refl(), join)⟩
+        }
+
+        theorem visible(n, m: ℕ, x: D.Cmd ∨ E.Cmd, prev: (t: ITree<A>(D.sum(E))) → Bounds(D, E, f, k, n, m, t)):
+            (c: D.sum(E).Resp(x) → ITree<A>(D.sum(E)))
+                → ((a: D.sum(E).Resp(x)) → Bounds(D, E, f, k, Succ(n), m, c(a)))
+                → Bounds(D, E, f, k, Succ(n), m, Vis(x, c))
+        {
+            match x {
+                Inl(d) => λ c _ => call(D, E, f, k, n, m, d, c, prev(bind(D.sum(E), f(d), c))),
+                Inr(_) => λ c ih =>
+                    ⟨SameVis::mk(λ a => apart(D, E, f, k, Succ(n), Succ(n), c(a)), Refl(), λ a => ih(a).left),
+                        SameVis::mk(λ a => together(D, E, f, k, Succ(n + m), c(a)), Refl(), λ a => ih(a).right)⟩,
+            }
+        }
+
+        theorem bounds(n, m: ℕ, t: ITree<A>(D.sum(E))): Bounds(D, E, f, k, n, m, t) {
+            match n generalizing (t) {
+                0 => ⟨Triv, Triv⟩,
+                p + 1 with (prev) => match t {
+                    Ret(r) => ⟨below_refl(E, rest(D, E, f, k, Succ(p), r)),
+                        grows_more(E, λ i => rest(D, E, f, k, i, r), λ i => mrec_grows(D, E, f, i, k(r)), m, Succ(p))⟩,
+                    Tau(s) with (ih) =>
+                        ⟨SameTau::mk(apart(D, E, f, k, Succ(p), Succ(p), s), Refl(), ih.left),
+                            SameTau::mk(together(D, E, f, k, Succ(p + m), s), Refl(), ih.right)⟩,
+                    Vis(x, c) with (ih) => visible(D, E, f, k, p, m, x, prev, c, ih),
+                    Cut => ⟨Triv, Triv⟩,
+                },
+            }
+        }
+    }
+}
+
+// Interpret a tree which may call any procedure in the family.
+// Taking t = f(d) gives Program::rec.
+fn Program::close<R>(D, E: Events, f: (d: D.Cmd) → ITree<D.Resp(d)>(D.sum(E)), t: ITree<R>(D.sum(E))) → Program<R>(E) {
+    Program::mk(λ n => ITree::mrec(D, E, f, n, t), λ n => ITree::mrec_grows(D, E, f, n, t))
+}
+
+// Closing a sequence has exactly the same finite observations as
+// running its two closed programs in sequence.
+theorem Program::split_close<A: Sort, B>(
+    D, E: Events, f: (d: D.Cmd) → ITree<D.Resp(d)>(D.sum(E)), t: ITree<A>(D.sum(E)), k: A → ITree<B>(D.sum(E)),
+): Program::Refines(E,
+    Program::close(D, E, f, ITree::bind(D.sum(E), t, k)),
+    Program::bind(E, Program::close(D, E, f, t), λ a => Program::close(D, E, f, k(a))))
+{
+    λ tr c => Converges::mk(c.n, IsTrace::of_below(E,
+        ITree::Sequence::together(D, E, f, k, c.n, t),
+        ITree::Sequence::apart(D, E, f, k, c.n, c.n, t), tr,
+        ITree::Sequence::bounds(D, E, f, k, c.n, c.n, t).left, c.h))
+}
+
+theorem Program::join_close<A: Sort, B>(
+    D, E: Events, f: (d: D.Cmd) → ITree<D.Resp(d)>(D.sum(E)), t: ITree<A>(D.sum(E)), k: A → ITree<B>(D.sum(E)),
+): Program::Refines(E,
+    Program::bind(E, Program::close(D, E, f, t), λ a => Program::close(D, E, f, k(a))),
+    Program::close(D, E, f, ITree::bind(D.sum(E), t, k)))
+{
+    λ tr c => Converges::mk(c.n + c.n, IsTrace::of_below(E,
+        ITree::Sequence::apart(D, E, f, k, c.n, c.n, t),
+        ITree::Sequence::together(D, E, f, k, c.n + c.n, t), tr,
+        ITree::Sequence::bounds(D, E, f, k, c.n, c.n, t).right, c.h))
+}
+
+// Ask for the second execution only at the actual result of the first.
+theorem Program::bind_at<A: Sort, B>(
+    E: Events, p: Program<A>(E), q: A → Program<B>(E), tr: Trace<A>(E), r: A, rest: Trace<B>(E),
+    first: Program::Produces(E, p, tr),
+    done: Trace::ReturnsWith(E, tr, r),
+    next: Program::Produces(E, q(r), rest),
+): Program::Produces(E, Program::bind(E, p, q), Trace::seq(E, tr, λ _ => rest)) {
+    let n := first.n + next.n;
+    have left := Converges::at(E, p.at, p.grows, tr, first, n, le_add_l(first.n, next.n));
+    have right := Converges::at(E, q(r).at, q(r).grows, rest, next, n, le_add_r(first.n, next.n));
+    have at: (s: A) → Trace::ReturnsWith(E, tr, s) → IsTrace(E, q(s).at(n), rest) :=
+        λ s h => tree_subst(Trace::returns_with_unique(E, tr, r, s, done, h), λ a _ => IsTrace(E, q(a).at(n), rest), right);
+    Converges::mk(n, IsTrace::bind_at(E, p.at(n), λ a => q(a).at(n), tr, λ _ => rest, left, at))
+}
+
+// Any finite observation of the first can be carried through a
+// sequence by stopping before the second program makes progress.
+theorem Program::bind_prefix<A: Sort, B>(
+    E: Events, p: Program<A>(E), q: A → Program<B>(E), tr: Trace<A>(E),
+    first: Program::Produces(E, p, tr),
+): Program::Produces(E, Program::bind(E, p, q), Trace::seq(E, tr, λ _ => TEnd)) {
+    Converges::mk(first.n, IsTrace::bind(E, p.at(first.n), λ a => q(a).at(first.n), tr,
+        λ _ => TEnd, first.h, λ a => IsTrace::nil(E, q(a).at(first.n))))
+}
+
+// Replace the second program only where the first can hand it control.
+// A pending call, an empty prefix and a silent loop need no such proof.
+theorem Program::refines_bind_at<A: Sort, B>(
+    E: Events, p, p2: Program<A>(E), q, q2: A → Program<B>(E),
+    before: Program::Refines(E, p, p2),
+    after: (tr: Trace<A>(E)) → (a: A) → Program::Produces(E, p, tr)
+        → Trace::ReturnsWith(E, tr, a)
+        → Program::Refines(E, q(a), q2(a)),
+): Program::Refines(E, Program::bind(E, p, q), Program::bind(E, p2, q2)) {
+    λ tr c => {
+        let witness := IsTrace::split_bind(E, p.at(c.n), λ a => q(a).at(c.n), tr, c.h);
+        match witness {
+            BindInside(first, it, _, at) => {
+                have seen := before(first, Converges::mk(c.n, it));
+                tree_subst(tree_flip(at), λ s _ => Program::Produces(E, Program::bind(E, p2, q2), s),
+                    Program::bind_prefix(E, p2, q2, first, seen))
+            },
+            Past(first, a, it, done, rest, sub, at) => {
+                have left: Program::Produces(E, p, first) := Converges::mk(c.n, it);
+                have right := after(first, a, left, done, rest, Converges::mk(c.n, sub));
+                tree_subst(tree_flip(at), λ s _ => Program::Produces(E, Program::bind(E, p2, q2), s),
+                    Program::bind_at(E, p2, q2, first, a, rest, before(first, left), done, right))
+            },
+        }
+    }
+}
