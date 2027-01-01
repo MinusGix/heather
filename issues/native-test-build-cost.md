@@ -22,11 +22,23 @@ For the 177 binaries in common with the [GitHub run at 1ab363b1e600](https://git
 
 The set of tests run can be the same while the amount of work changes. In the first run `run_calls_the_compiled_function` stopped at the first of 18 calls, `main::sum []`, with an overflow. After the compiler could finish that proof, the test reached the recursive factorial, the function taking a list index and all the error cases. Each new function requires a different proved runner. Repeating a function with different arguments can reuse it.
 
-For the whole of [projects.rs](../crates/k1-cli/tests/projects.rs) the earlier run took 501 CPU seconds and failed five tests. The next run with the checker through `fedc95fe3` took 3,620 CPU seconds and passed all 11. It ran for 2,938 seconds on a busy machine. Each invocation starts a new compiler process, even with the library cached.
+For the whole of [projects.rs](../crates/k1-cli/tests/projects.rs) the earlier run took 501 CPU seconds. The next run with the checker through `fedc95fe3` took 3,620 CPU seconds and passed all 11. It ran for 2,938 seconds on a busy machine. Each invocation starts a new compiler process, even with the library cached.
 
 There is parallelism inside each binary too. During `race.rs` the host reported five CPUs to Python, so `scripts/race` started five builds concurrently. Another test in the binary was checking the timing proofs at the same time. The cgroup quota allowed four CPUs across all the binaries.
 
+In the second run, `scripts/race --check` built 42 different projects, one for each of the 42 programs in the comparison. The first and last results appeared 845 seconds apart. The three tests in that binary took 1,198 seconds elapsed and 3,409 CPU seconds. All passed. The 23 tests in `objects.rs` also passed, in 1,153 seconds elapsed and 3,331 CPU seconds.
+
 Keep the sources fixed during measurements. On the second run, Rust edits during the suite caused a rebuild in the documentation tests. That command used 1,898 CPU seconds compared with 13.6 in the first run. The time for the initial build is reported separately.
+
+A separate focused release run used a single low-priority Cargo job while those tests were still running. Cargo reported 65 min 57 s to build. The first six executables after the build (270 tests passed, 1 ignored) finished in 12.2 s combined. During a 120.1 s sample with the compiler and the suite both active, the cgroup's `usage_usec` rose by 472.7 CPU seconds out of the 480.3 available. Keep the build and test times separate and measure a checkout with no competing jobs before changing the defaults.
+
+In the second run all six tests in `executables_with_resources.rs` passed. This took 1,224 s elapsed and 3,078 CPU seconds. The earlier run took 967 CPU seconds and did less work, since four tests stopped before reaching all their builds and proof checks.
+
+### 🔴 ALSO FAILING ON MASTER
+
+All four failures in `executables_with_resources.rs` in the first run also appeared on master `1ab363b1e600165c73351bb27f336e1a42542938` (4 of 6).
+
+The first run had 5 failures in `projects.rs`, 4 in `objects.rs` and 1 in `race.rs`. All ten test names appear in the [run on master `1ab363b1e600165c73351bb27f336e1a42542938`](https://github.com/MinusGix/heather/actions/runs/53068742953). The three binaries took 501, 2,952 and 3,248 CPU seconds here respectively. Comparing them to a passing run measures both the new code and work the earlier run never reached.
 
 ## Small reproduction
 

@@ -155,13 +155,23 @@ In `d80957a85`, the fast kernel takes one step of a match on a known constructor
 
 The corresponding `scripts/perf why` trace for `Native::main_ok_system_below` in `lib/native/machine/main/elf.hthr` went from 6,421,331 elaborator steps and 15,271,596 kernel steps to 130,527 and 66,964 for the proof. The latter run also checked the statement twice (1,149 and 141 steps each). The [comparison tests](../crates/k1-arena/tests/agree.rs) ask both kernels to distinguish the arms, fields, indices and arguments applied to the result.
 
+### Equations waiting on a hole
+
+In `Shelves::wrote` in `lib/std/memory/heap/shelves.hthr`, the elaborator kept adding watches for identical pairs of terms. In an instrumented run, looking for an active copy in the last eight equations cut the elaborator cost from 7,312,527 to 768,588 steps and the fast-kernel cost from 568,366 to 110,222. The latter depends on the term the elaborator produces. Matching just the last equation still took 7,054,613 elaborator steps.
+
+In `d0f950f3e`, the terms, scope, proof flag, assignments and choice of holes to watch must agree. An equation with a diagnostic of its own stays separate. Rollback undoes both the equation and its watches. The two new tests check when to share and which assignments must wake a comparison. The release run passed all 149 elaborator tests in the library, `proof_terms`, `tactics` and `defer_and_resources`.
+
 ### Regressions during Wave A
+
+The [extra comparison of the VM and the ordinary evaluator](../issues/native-remembered-memory.md) in the native replay tried to unfold an open product once for every predecessor of a 64-bit number. A four-worker run failed at 9,165 MiB. With `f64b64317` the comparison can first check the arguments of the suspended applications and Nat eliminations. The two-worker probe of all 46,687 linked native declarations used 2,014 MiB and finished all 1,200,508 VM comparisons. No ordinary checking rule or resource limit changed.
 
 At `fedc95fe3`, two [rewrites with a conjunction](../issues/ground-after-shallow-rewrite.md) failed after passing at the Wave A starting point `f51f8db12`. The tactic had used up its first allowance on an equation. That trial never saw the pair that would prove the goal. Both pass again after `bb05242f2`.
 
 At `fedc95fe3`, checking a [shared bit-vector sum](../issues/bv-shared-sum.md) with 12 doublings took 346,315 fast-kernel steps. Checking the identical proof with the fast kernel from `1ab363b1e600` took 15,025. With `bc033af81` the same proof took 13,571. The [tree test](../crates/k1-arena/tests/vm.rs) checks the cost at depth 12 and asks both kernels about calls at two different positions.
 
 ### 🔴 ALSO FAILING ON MASTER
+
+On `1ab363b1e600165c73351bb27f336e1a42542938`, 9 of 10 [complement and subtraction proofs](../issues/bv-decide-literal-cost.md) took more than 5,000,000 steps in the small kernel. Normal checking passed all ten. The reduced `Native::Spread::halves_lanes` probe reached the small kernel's limit on 1 of 327 declarations even at 100,000,000 steps. The fast-kernel memory failure above was specific to Wave A.
 
 The [unsaved import](../issues/editor-overlay-stamp.md) in the editor reproduced on `1ab363b1e600165c73351bb27f336e1a42542938` in one of two trials with a fresh helper and one of one with its timestamp one minute old. The separate slow-file edit reached the final error on master (one of one).
 
