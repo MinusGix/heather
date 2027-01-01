@@ -124,7 +124,7 @@ impl Code {
         let doors = if enter.is_empty() { "Nil".into() } else { format!("Native::entrances_in([{}])", enter.join(", ")) };
         format!("    // The tables of constants.\n    fn tables → List<u8> {{ {tables} }}\n\n    // The routines that have code of their own.\n    fn others → List<Native::Given> {{ {others} }}\n\n    // The second entrances of routines that work on a part of the memory.\n    fn doors → List<Native::Entrance> {{ {doors} }}\n\n")
     }
-    pub(super) fn called(&self, c: usize) -> Option<&Routine> { find(&self.routines, &self.called[c].part(), self.called[c].number) }
+    pub(super) fn called(&self, c: usize) -> Option<&Routine> { find(&self.routines, &self.part_at(c), self.called[c].number) }
     pub(super) fn routine(&self, f: &Compiled<'_>) -> Option<&Routine> { find(&self.routines, &f.part(), f.number) }
 
     /// The registered code of an exported function, if a function here calls it. The file

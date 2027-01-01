@@ -8,6 +8,7 @@
 pub(crate) mod program;
 pub(crate) mod runner;
 mod routines;
+mod with_files;
 mod with_memory;
 mod types;
 mod questions;

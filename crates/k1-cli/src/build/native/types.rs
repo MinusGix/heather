@@ -516,6 +516,8 @@ pub(super) const CALLS: &str = "it calls a function without machine code: ";
 #[derive(Default)]
 pub(super) struct Code {
     pub(super) called: Vec<Called>,
+    /// The parts after lowering file channels, indexed like the original calls.
+    pub(super) file_parts: Vec<String>,
     /// External routines imported via `--extern` or `extern C fn` (emitted as `SHN_UNDEF` symbols).
     pub(super) externs: Vec<ExternInfo>,
     /// The tables of constants that they use (in `.rodata`, referenced via `R_X86_64_PC32` relocations).
@@ -530,6 +532,10 @@ pub(super) struct Code {
 }
 
 impl Code {
+    pub(super) fn part_at(&self, c: usize) -> String {
+        self.file_parts.get(c).cloned().unwrap_or_else(|| self.called[c].part())
+    }
+
     pub(super) fn is_extern_number(&self, number: Option<u64>) -> bool {
         number.is_some() && self.externs.iter().any(|e| e.number == number)
     }
@@ -642,7 +648,7 @@ pub(super) fn natives(f: &Compiled<'_>, code: &Code) -> String {
     // What calls `main` for a program was written for it, and takes something.
     let path = if before.is_empty() { asked(path, signature) } else { path.clone() };
     let head = if *is_on {
-        format!("{before}    // `{path}` in the compiler's language (calling `extern C fn`).\n    fn {name}::native → NativeOn({path}) {{ {} }}\n\n", code.native(f))
+        format!("{before}    // `{path}` in the compiler's language (with foreign calls).\n    fn {name}::native → NativeOn({path}) {{ {} }}\n\n", code.native(f))
     } else {
         native_of(name, before, &path, code.native(f))
     };

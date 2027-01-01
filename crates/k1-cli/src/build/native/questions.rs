@@ -243,14 +243,15 @@ fn resolve_externs(files: &[files::Source], exports: &[String], specs: &[ExternS
 }
 
 fn attach_choice(files: &mut Vec<files::Source>, base_imports: &[String], guards: bool, has_extern_c: bool, choice: &Choice) -> String {
+    let split = with_files::requested(base_imports);
     let mut imports = base_imports.to_vec();
     if !choice.chosen.is_empty() {
-        for unit in routines::units(files, &choice.chosen) {
+        for unit in routines::units(files, &choice.chosen, split) {
             imports.push(unit.name.clone());
             files.push(unit);
         }
     }
-    let native_imp = if has_extern_c {
+    let native_imp = if has_extern_c || split {
         "import native::native::{ Native, NativeOn };\n"
     } else {
         "import native::native::{ Native };\n"
@@ -576,7 +577,7 @@ impl Questions {
                 }
             }
         }
-        let chosen = format!("{extra_imports}\n// These functions have routines of their own, since all in one would be too much for a proof, or they call themselves.\nnamespace {} {{\n{}}}\n", routines::MODULE, routines::declarations(&self.choice.chosen));
+        let chosen = format!("{extra_imports}\n// These functions have routines of their own, since all in one would be too much for a proof, or they call themselves.\nnamespace {} {{\n{}}}\n", routines::MODULE, routines::declarations(&self.choice.chosen, with_files::requested(&self.base_imports)));
         let mut inserted = false;
         for c in &self.choice.chosen {
             let unit = routines::unit_module(&c.path);
