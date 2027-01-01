@@ -69,6 +69,20 @@ fn a_goal_can_speak_about_a_value_of_one_kind() {
 }
 
 #[test]
+fn a_match_keeps_distant_variables_in_the_right_arm() {
+    // The first occurrence of f(n) is under another binder. Only the
+    // last of the intervening hypotheses is used, and only on the right.
+    for count in [3, 63, 70] {
+        let names = (0..count).map(|i| format!("h{i}")).collect::<Vec<_>>().join(", ");
+        accept(&format!("inductive Flag {{ yes, no }}
+            theorem t(f: Nat -> Flag, n: Nat, P: Flag -> Sort,
+                get: (x: Nat) -> P(f(n)), {names}: P(f(n)), left: P(yes) -> Nat, right: P(no) -> Nat): Nat {{
+                match f(n) {{ yes => left(get(n)), no => right(h{}) }}
+            }}", count - 1));
+    }
+}
+
+#[test]
 fn a_wrong_choice_for_a_hole_costs_little() {
     // `k` is about nested matches. Comparing it with `both(?a, ?b)` fails for
     // the first few ways to fill the holes.
