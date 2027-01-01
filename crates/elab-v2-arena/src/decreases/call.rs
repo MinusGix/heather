@@ -142,3 +142,16 @@ impl<'a> Elab<'a, '_> {
         Ok(proof)
     }
 }
+
+#[test]
+fn an_undone_decrease_cannot_refer_to_a_new_term_at_the_same_index() -> Result<()> {
+    let mut a = solve::Arena::default();
+    a.reset();
+    let mark = a.mark();
+    let proof = a.put(Var(1))?;
+    a.decreases.push(Decrease { prefix: Box::default(), depth: 2, goal: E::NAT, proof });
+    a.rollback(mark);
+    assert_eq!(a.put(Zero)?, proof);
+    assert!(a.decreases.is_empty());
+    Ok(())
+}
