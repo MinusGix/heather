@@ -34,6 +34,20 @@ The change first appeared at `01a5e2146` when the VM started reducing applicatio
 
 On that input the VM can now give the original term back to the ordinary evaluator. Rechecking the same declarations at 8, 10 and 12 took 10,787, 12,179 and 13,571 steps. The proofs from master took 10,913, 12,305 and 13,697. Both runs of all seven proofs completed 78 VM comparisons apiece under `Arena::doubts` with none unfinished.
 
+### Sharing between different children
+
+Define `d0(x)` as `x`, `d1(x)` as `BitVec::mul(BitVec::of_nat(2), x)` and each subsequent function as the sum of its two predecessors applied to `x`. Keep the width at 32. Prove with `bv_decide` that `d20(x)` equals `BitVec::mul(BitVec::of_nat(17711), x)`. Below are step counts for checking the same wire proofs, with imported theorem bodies omitted. The proofs were made by an elaborator that shared repeated sums. Each addition uses two different children.
+
+| Definition | Master `1ab363b1e600` | Wave A `bc033af81` |
+| --- | ---: | ---: |
+| `d4` | 11,617 | 7,350 |
+| `d8` | 14,288 | 12,417 |
+| `d12` | 17,452 | 39,001 |
+| `d16` | 21,234 | 210,864 |
+| `d20` | 23,780 | 1,374,161 |
+
+Writing `d1(x)` as `x.add(x)` instead allowed the VM to recognize the repeated child at the bottom. At `d20` the cost fell to 22,169 steps on Wave A (22,030 on master). Both Wave A runs completed 55 VM comparisons with none unfinished.
+
 ## 🔴 ALSO FAILING ON MASTER
 
 At `1ab363b1e600165c73351bb27f336e1a42542938`, all seven examples passed normal checking. Elaboration took 15,849, 58,891 and 230,957 steps at 8, 10 and 12. The reference checker at the 5,000,000-step budget used for individual std declarations reached its limit on 7 of 7 proofs. For this measurement, load imported theorem statements and check the definitions, then use `Env::check_metered` separately for each proof. At `fedc95fe3` it reached the same limit on 6 of 7.
