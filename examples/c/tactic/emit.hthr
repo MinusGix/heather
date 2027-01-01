@@ -8,9 +8,24 @@ import std::core::bool;
 import std::data::list::list;
 import std::tactic::say;
 import std::text::string;
+import x86::Thread::Act;
+import x86::Thread::Operands;
 import x86::Thread::Pieces;
 
 namespace C::Object::Transfer::Layout {
+    // Use the address expression from Eager::next, even at displacement
+    // zero. Keep the adder out of the reduction of the machine path.
+    inst fn effective(
+        { s: Store::Space },
+        { map: Layout(s) },
+        { p, base: Store::Address },
+        { n: ℕ },
+        inst d: Store::Path::At(base, p),
+    ) → Place(s, map, p, Act::moved(map.at(base), bv(n, 64))) {
+        let place := shift(map := map, i := n, d := d);
+        Place::mk(place.ok, λ yes => place.proof(yes).trans(Follows::moved_sum(_, _)))
+    }
+
     class Emits(s: Store::Space, map: Layout(s), xs: List<Store::Writes::Action>, ys: List<Effect::Update>) {
         ok: Bool,
         proof: ok = true → map.program(xs) = ys,

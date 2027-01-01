@@ -38,6 +38,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Prove the effects of already resolved assignments | `by c_trace(by c_both(g, h), reads)` | [Mixed writes](../writes/sequence.hthr) on two bases. Supply just the scalar reads in order. |
 | Project a trace to ordinary machine stores | `by c_lower` | [Nested fields](../writes/projection.hthr) need the right displacement, width, order and encoded value. [Both ABIs](../submit/project.hthr) use the same rule. |
 | Reorder fields and project a read-modify-write | `by c_schedule(order)` | [Check the proposed order](#move-an-increment-before-a-store) for any successful run. Use `by c_emit` for the projection alone. |
+| Return after a sequence of updates | `by c_issue(access)` | [Win64 example](issue_tests.hthr) with an eight-byte pointer, a four-byte increment and `ret`. |
 | Keep the C heap and the protected stack in sync | `frames.traced(trace)` | [Frame proof](../writes/stack.hthr) handles all live C bytes, spills and nested return slots. The current map must keep them separate. |
 | Infer how far a block writes | `by c_span`, `by c_writes(g)` | [Exact prefix](../writes/tests.hthr) for one base or a sufficient writable region. |
 | Check destinations across several objects | `by c_both(g, h)`, `by c_grants(rooms)` | [Access checks](grants.hthr) allow aliasing. Disjointness is a separate obligation. |
@@ -209,6 +210,31 @@ tests](../record_checks.py) try to move an update across a store to
 the same field or a possible alias. Other tests change just an offset,
 width or direction. Decoding, machine permissions and the return path
 are separate obligations.
+
+### Check a straight-line return
+
+[This test](issue_tests.hthr) checks the bytes for `mov [rcx+8], rdx`,
+`inc dword ptr [rcx+4]` and `ret`. [`c_issue`](issue.hthr) matches the
+needs of the decoded x86 path in execution order. The [access
+proof](../writes/access.hthr) supplies read permission for each arithmetic
+update from its write permission. It checks that no store touches the
+return word. The tactic checks the final memory, stack pointer, direction
+flag, calling context and nonvolatile registers. On Win64 these include
+RDI, RSI and the low halves of YMM6 through YMM15.
+
+```heather
+theorem path: Path(Target::windows, code, body) {
+    λ own pc v a us => by c_issue(a)
+}
+```
+
+Use `Act::moved(base, bv(offset, 64))` for machine addresses in `body`.
+The decoder's execution rules use this expression even at displacement
+zero. [`c_emit`](emit.hthr) proves it denotes the sum. Keeping the same
+form through the path proof makes the reference kernel much faster.
+For GCC's five-instruction Linux `activate` path, writing out the sums
+exhausted 750 million steps for one declaration. With `Act::moved` the
+path replay finished with a limit of 125 million per declaration.
 
 ### Recover one word from a stack frame
 

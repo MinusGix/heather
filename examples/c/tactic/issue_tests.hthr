@@ -1,0 +1,48 @@
+// A Win64 store of the second pointer and an increment of a 32-bit
+// field, in the reverse order to the source. Keep all three byte
+// strings and check the proposed instructions against the decoder.
+import self::emit;
+import self::issue;
+import std::data::list::list;
+import x86::State::Regs;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Act;
+import x86::Thread::Asm;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Effect::Example {
+    fn code → Code {
+        [AsmLine::mk(b"\x48\x89\x51\x08", Asm::store(Size::b64, Asm::after(Gpr::rcx, 8), Gpr::rdx)),
+            AsmLine::mk(b"\xff\x41\x04", Instr::arithmetic(Arithmetic::unary(UnaryOp::inc, Size::b32,
+                Ndd::inPlace(RmwDest::mem(Lock::unlocked, Asm::after(Gpr::rcx, 4))), FlagEffect::set))),
+            AsmLine::mk(b"\xc3", Asm::ret)]
+    }
+
+    theorem decoded: Code::RightWith([], code) {
+        Code::right_with([], code, Code::decoded(code, Refl(), λ _ _ => Refl(), λ _ _ => Refl()))
+    }
+
+    fn updates(p, q: Linear) → List<Update> {
+        [Update::write(Put::mk(Act::moved(p, bv(8, 64)), 8, q)),
+            Update::adjust(Act::moved(p, bv(4, 64)), 4, true)]
+    }
+
+    fn body(v: View) → List<Update> { updates(v.gpr.rcx, v.gpr.rdx) }
+
+    theorem path: Path(Target::windows, code, body) {
+        λ own pc v a us => by c_issue(a)
+    }
+
+    theorem agrees({ s: Store::Space }, map: Transfer::Layout(s), p: Store::Address, q: Store::Pointer):
+        map.Models([Store::Writes::bump(Store::offset(p, 4), 4, true),
+            Store::Writes::set(Store::Writes::ptr(Store::offset(p, 8), q))], updates(map.at(p), map.encode(q)))
+    {
+        by c_schedule([Store::Writes::set(Store::Writes::ptr(Store::offset(p, 8), q)),
+            Store::Writes::bump(Store::offset(p, 4), 4, true)])
+    }
+}

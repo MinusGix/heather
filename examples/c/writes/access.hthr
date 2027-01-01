@@ -1,0 +1,63 @@
+// A straight-line program of memory updates. A read-modify-write
+// consumes both permissions in that order. The old bytes come from
+// the current memory and can depend on earlier instructions.
+export import self::dynamic;
+import std::data::list::list;
+import x86::Thread::Act;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Effect {
+    fn Needs(own: Rights, xs: List<Update>, post: Sort) → Sort {
+        match xs {
+            [] => post,
+            [x, .._] with (rest) => match x {
+                write(p) => Needing(own, [Need::writes(p.at, p.n)], rest),
+                adjust(a, n, _) => Needing(own, [Need::reads(a, n), Need::writes(a, n)], rest),
+            },
+        }
+    }
+
+    theorem permissions(
+        { own: Rights }, { m: Bytewise }, xs: List<Update>,
+        grants: MayWrite(own, issue(m, xs)),
+        { P: Sort },
+        done: P,
+    ): Needs(own, xs, P) {
+        match xs generalizing (m, grants) {
+            [] => done,
+            [x, .._] with (later) => {
+                have tail := later(x.emit(m).in_mem(m), grants.right);
+                match x generalizing (grants) {
+                    write(p) => (grants.left, tail),
+                    adjust(a, n, up) => (λ i h => Inr(grants.left(i, h)), (grants.left, tail)),
+                }
+            },
+        }
+    }
+
+    fn Finish(own: Rights, v: View, xs: List<Update>, post: Sort) → Sort {
+        Needs(own, xs, Needing(own, [Need::reads(v.gpr.rsp, 8),
+            Need::lands(update(v.mem, xs).word(64, 8, v.gpr.rsp))], post))
+    }
+
+    struct Access(own: Rights, v: View, xs: List<Update>) {
+        call: Called(own, v),
+        grants: MayWrite(own, issue(v.mem, xs)),
+        stack: Away(v.top(), issue(v.mem, xs)),
+    }
+
+    namespace Access({ own: Rights }, { v: View }, { xs: List<Update> }, h: Access(own, v, xs)) {
+        theorem back: update(v.mem, xs).word(64, 8, v.gpr.rsp) = v.returnTo() {
+            remembers(v.mem, v.gpr.rsp, issue(v.mem, xs), h.stack)
+        }
+
+        theorem return_to({ P: Sort }, done: P): Finish(own, v, xs, P) {
+            have valid: update(v.mem, xs).word(64, 8, v.gpr.rsp).to_nat() < 2^47 := { rw(h.back); h.call.lands };
+            permissions(m := v.mem, xs, h.grants, (Rights::reading(_, 8, h.call.readable), (valid, done)))
+        }
+    }
+}

@@ -1,0 +1,56 @@
+// Discharge the straight-line machine path for a sequence of writes
+// and arithmetic updates. The decoder and the object tables are
+// checked independently of this symbolic execution.
+export import self::access;
+export import examples::c::object::routine;
+export import examples::c::object::lift;
+export import examples::c::owner::nonvolatile;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Effect {
+    fn Body → Sort { View → List<Update> }
+
+    struct Returned(t: Target, v: View, xs: List<Update>, u: View) {
+        ret: HasReturned(v, u),
+        extra: Work::extra(t, u) = Work::extra(t, v),
+        memory: u.mem = update(v.mem, xs),
+    }
+
+    fn Path(t: Target, lines: Code, body: Body) → Sort {
+        Routine::Leads(lines, λ own v => Access(own, v, body(v)), λ v => Returned(t, v, body(v)))
+    }
+
+    struct Procedure(t: Target, file, name: List<Byte>, body: Body) {
+        site: Lift::Site,
+        start: ℕ,
+        lines: Code,
+        location: Lift::Checked(t, file, name, site, start, [], lines),
+        path: Path(t, lines, body),
+    }
+
+    namespace Procedure({ t: Target }, { file, name: List<Byte> }, { body: Body }, h: Procedure(t, file, name, body)) {
+        fn Loaded(own: Rights, v: View) → Sort {
+            own.Holds(v.rip, file.drop(h.start).take(h.lines.bytes().len()))
+        }
+
+        theorem run(
+            { own: Rights }, { v: View },
+            sound: Rights::Sound(own),
+            loaded: h.Loaded(own, v),
+            input: Access(own, v, body(v)),
+        ): Eventually(own, Returned(t, v, body(v)), v) {
+            have placed := h.location.program(own := own, base := v.rip, sound, λ _ f => impossible_ft(f), loaded);
+            Routine::execute(code := h.lines, access := λ r w => Access(r, w, body(w)),
+                exit := λ w => Returned(t, w, body(w)), h.path)(own, v.rip, v, placed, Refl(), input)
+        }
+    }
+}
