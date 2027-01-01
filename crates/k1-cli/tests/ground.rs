@@ -31,6 +31,29 @@ fn refused(name: &str, goals: &[(&str, &[&str])]) {
 }
 
 #[test]
+fn a_late_equation_wakes_earlier_facts_across_blocks() {
+    // Learn all the calls first. Removing and requeuing one of them
+    // changes the positions of the rest, including the one we need.
+    let mut binders = String::new();
+    let mut names = Vec::new();
+    for i in 0..80 {
+        binders.push_str(&format!(", h{i}: f(x({i})) = y({i})"));
+        names.push(format!("h{i}"));
+    }
+    for i in [3, 70, 0, 65, 79, 15, 20, 40, 51, 8, 9, 63, 64] {
+        binders.push_str(&format!(", e{i}: x({i}) = {i}"));
+        names.push(format!("e{i}"));
+    }
+    let names = names.join(", ");
+    let sources = [79, 70].map(|n| format!(
+        "{HEAD}theorem t(f, x, y: Nat → Nat{binders}): f(79) = y({n}) {{ by ground({names}) }}\n"
+    ));
+    let results = check("wake", &sources);
+    assert!(results[0].0, "{}", results[0].1);
+    assert!(!results[1].0 && results[1].1.contains("ground:"), "{}", results[1].1);
+}
+
+#[test]
 fn postponed_proofs_keep_the_final_goal_and_context() {
     let prelude = "fn twice(n: Nat) → Nat { n + n }
 theorem use_it(n, r: Nat, p: twice(n) = r): r = twice(n) { by ground(p) }";

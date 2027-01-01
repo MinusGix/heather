@@ -86,7 +86,7 @@ impl Ground<'_, '_, '_> {
             for g in self.passing.drain(passing..) { self.first.remove(&g); }
             self.values.clear();
             self.blocked.clear();
-            self.masks.clear();
+            self.forget_masks();
             self.atoms.clear();
         }
         for (x, prev) in self.became_log.drain(became..).rev() {

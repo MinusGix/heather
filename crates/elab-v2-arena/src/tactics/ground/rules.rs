@@ -354,7 +354,7 @@ impl Ground<'_, '_, '_> {
         // What was worked out before can have looked inside.
         self.values.clear();
         self.blocked.clear();
-        self.masks.clear();
+        self.forget_masks();
         Ok(())
     }
 

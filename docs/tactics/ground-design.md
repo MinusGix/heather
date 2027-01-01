@@ -49,9 +49,16 @@ the value of usually means that its name isn't listed.
    == true` gives both halves. A test `beq(a, b) == true` gives `a == b` if its type
    has a `LawfulEq`. An implication is used once its condition is known. The condition can be made of `∧`, `∨`
    and `¬`: `¬(p ∧ q)` is known if `¬p` or `¬q` is.
+   For a long queue, [watches.rs](../../crates/elab-v2-arena/src/tactics/ground/watches.rs)
+   indexes the terms a fact or equation may depend on. A new equation wakes
+   candidates in insertion order. Each candidate still has to mention the left
+   side or wait for it. A new dependency can invalidate the index, and no
+   index survives a pass through the queue or a case split.
 4. **Rewrite** (`rules.rs`). Equations replace their left side everywhere. Listed rules
    are matched up to evaluation. The head of a call rules out unrelated functions.
    Rules with a variable in that position keep their place in the order of the search.
+   While only the goal changes, a subterm already checked for rewrites stays
+   checked. Learning new facts starts a new search.
 5. **Arithmetic** (`numbers.rs`). Claims about numbers go to `omega`, the ones closest
    to the goal first. A few small numbers are tried before, since most claims that don't
    follow fail for one of those. If the claims don't suffice, `model.rs` looks for numbers that show it,
@@ -59,7 +66,9 @@ the value of usually means that its name isn't listed.
 6. **Find witnesses** (`witness.rs`). See below.
 7. **Split.** What remains waits for a value: the `b` in `if b { … }`. `ground` picks
    the one closest to the goal, with the fewest cases, that most depends on, and
-   proves each case. What one branch showed is kept with the assumptions that it used
+   proves each case. If several tests compare a match with different constants,
+   the first search can split on the input to the match to decide them together.
+   What one branch showed is kept with the assumptions that it used
    (`lemmas.rs`), so the others don't have to find it again.
 
 **What an `∃` speaks of.** `h: ∃ x, P(x)` says `P(h.witness)`. In a goal, each `∃` gets an unknown, also those further

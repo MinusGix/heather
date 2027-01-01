@@ -103,7 +103,12 @@ impl Ground<'_, '_, '_> {
             if missing.any(|c| c.is_none_or(|c| c.0 != term)) || s.index.contains_key(&term) || self.truth.contains(&term) { continue }
             if !found.contains(&(term, ty)) && !self.cases_of(term) { found.push((term, ty)); }
         }
-        for (term, ty) in found {
+        'candidate: for (term, ty) in found {
+            // A previous branch may have split on a test of something
+            // whose value we already know. Let the test reduce instead.
+            for e in &s.equations {
+                if self.mentions(term, e.left)? { continue 'candidate }
+            }
             // A proof can be about an assumption of the branch that it is from.
             if self.needs(term)?.is_some() && self.needs(ty)?.is_some() { return Ok(Some(Wait { term, ty, rank: (false, 0, 0, 0) })) }
         }
