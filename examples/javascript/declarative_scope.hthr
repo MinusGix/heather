@@ -1,14 +1,5 @@
-// EnvironmentMethods has a total action for every name and state.
-// Initialization requires an uninitialized binding. Reading and deletion
-// require a binding. Keep arbitrary extensions outside those domains.
-import self::declarative_laws;
+import self::record_access;
 import self::delete_laws;
-
-struct OutsideBindingDomain<S> {
-    initialize: JSString → Value → Eval<S, Unit>,
-    read: JSString → Bool → Eval<S, Value>,
-    erase: JSString → Eval<S, Bool>,
-}
 
 // Save and load the same location throughout evaluation of a reference.
 struct LocalRecord<S> {
@@ -31,40 +22,37 @@ namespace LocalRecord {
         name: JSString,
         strict: Bool,
     ) → Eval<S, Value> {
-        apply Eval::mk;
-        λ s => match p.load(s).inspect(name, strict) {
-            None => outside.read(name, strict).run(s),
-            Some(Err(e)) => ops.error(e).run(s),
-            Some(Ok(v)) => (Ok(v), s),
-        }
+        Eval::mk(λ s => p.load(s).get_here(ops, outside, name, strict, s))
     }
 
     fn begin<S>(p: LocalRecord<S>, outside: OutsideBindingDomain<S>, name: JSString, value: Value) → Eval<S, Unit> {
-        apply Eval::mk;
-        λ s => {
-            let env := p.load(s);
-            env.visit(name, λ _ => outside.initialize(name, value).run(s), λ cell => match cell {
-                LocalBinding::mk(mode, None) => λ hit =>
-                    (Ok(()), p.save(env.initialize_binding(name, value, mode, hit), s)),
-                LocalBinding::mk(_, Some(_)) => λ _ => outside.initialize(name, value).run(s),
-            })
-        }
+        Eval::mk(λ s => p.load(s).begin_here(p.save, outside, name, value, s))
     }
 
     fn put<S>(p: LocalRecord<S>, ops: PropertyOps<S>, name: JSString, v: Value, strict: Bool) → Eval<S, Unit> {
-        apply Eval::mk;
-        λ s => match p.load(s).set_mutable_binding(name, v, strict) {
-            Err(e) => ops.error(e).run(s),
-            Ok(env) => (Ok(()), p.save(env, s)),
-        }
+        Eval::mk(λ s => p.load(s).put_here(p.save, ops, name, v, strict, s))
     }
 
     fn remove<S>(p: LocalRecord<S>, outside: OutsideBindingDomain<S>, name: JSString) → Eval<S, Bool> {
-        apply Eval::mk;
-        λ s => match p.load(s).erase(name) {
-            None => outside.erase(name).run(s),
-            Some((b, env)) => (Ok(b), p.save(env, s)),
-        }
+        Eval::mk(λ s => p.load(s).remove_here(p.save, outside, name, s))
+    }
+
+    theorem get_run<S>(
+        p: LocalRecord<S>, ops: PropertyOps<S>, ext: OutsideBindingDomain<S>, name: JSString, strict: Bool, s: S,
+    ): p.get(ops, ext, name, strict).run(s) = p.load(s).get_here(ops, ext, name, strict, s) {
+        Refl()
+    }
+
+    theorem begin_run<S>(p: LocalRecord<S>, ext: OutsideBindingDomain<S>, name: JSString, value: Value, s: S):
+        p.begin(ext, name, value).run(s) = p.load(s).begin_here(p.save, ext, name, value, s)
+    {
+        Refl()
+    }
+
+    theorem remove_run<S>(p: LocalRecord<S>, ext: OutsideBindingDomain<S>, name: JSString, s: S):
+        p.remove(ext, name).run(s) = p.load(s).remove_here(p.save, ext, name, s)
+    {
+        Refl()
     }
 
     fn methods<S>(p: LocalRecord<S>, ops: PropertyOps<S>, outside: OutsideBindingDomain<S>) → EnvironmentMethods<S> {
@@ -127,7 +115,7 @@ namespace LocalRecord {
         hit: p.load(s).entries(name) = Some(LocalBinding::mk(mode, None)),
     ): p.lookup(ops, outside, outer, name, strict, global).run(s) = ops.error(ReferenceError).run(s) {
         have facts := p.load(s).waiting(name, mode, strict, Undefined, hit);
-        rw(p.shadow(ops, outside, outer, name, strict, global, s, facts.left), get, facts.right.left);
+        rw(p.shadow(ops, outside, outer, name, strict, global, s, facts.left), get_run, DeclarativeEnvironment::get_here, facts.right.left);
         Refl()
     }
 
@@ -137,7 +125,7 @@ namespace LocalRecord {
         hit: p.load(s).entries(name) = Some(LocalBinding::mk(mode, Some(v))),
     ): p.lookup(ops, outside, outer, name, strict, global).run(s) = (Ok(v), s) {
         have bound: p.load(s).has_binding(name) = true := by rw(DeclarativeEnvironment::has_binding, hit);
-        rw(p.shadow(ops, outside, outer, name, strict, global, s, bound), get, p.load(s).read(name, mode, strict, v, hit));
+        rw(p.shadow(ops, outside, outer, name, strict, global, s, bound), get_run, DeclarativeEnvironment::get_here, p.load(s).read(name, mode, strict, v, hit));
         Refl()
     }
 
@@ -151,7 +139,7 @@ namespace LocalRecord {
         have actual: p.load(s).erase(name) = Some(p.load(s).delete_binding(name, cell, hit)) :=
             by rw(DeclarativeEnvironment::erase, p.load(s).observed(name, _, hit));
         rw(DeclarativeEnvironment::delete_binding) in actual;
-        rw(remove, actual);
+        rw(remove_run, DeclarativeEnvironment::remove_here, actual);
         match cell.mode.deletable() {
             true => Refl(),
             false => cong_fn(λ t => (Ok<Bool, Value>(false), t), p.unchanged(s)),
@@ -175,7 +163,7 @@ namespace LocalRecord {
         let env := p.methods(ops, outside);
         have selected := p.selected(ops, outside, outer, name, strict, global, s, hit);
         rw(ops.bound([env, ..outer], name, strict, global, env, right, s, s, selected), Eval::bind, evaluated, methods);
-        by ground(Eval::bind, Eval::pure, put, PropertyOps::error)
+        by ground(Eval::bind, Eval::pure, put, DeclarativeEnvironment::put_here, PropertyOps::error)
     }
 
     theorem deleted_binding<S>(
@@ -293,7 +281,7 @@ namespace LocalRecord {
         have bound: p.load(s).has_binding(name) = true := by rw(DeclarativeEnvironment::has_binding, hit);
         have selected := p.selected(ops, outside, outer, name, strict, global, s, bound);
         have read: p.get(ops, outside, name, strict).run(s) = (Ok(old), s) := {
-            rw(get, p.load(s).read(name, mode, strict, old, hit));
+            rw(get_run, DeclarativeEnvironment::get_here, p.load(s).read(name, mode, strict, old, hit));
             Refl()
         };
         rw(ops.bound_logical(op, host, [env, ..outer], name, strict, global, env, old, right, s, s, s, selected, read),

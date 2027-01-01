@@ -1,0 +1,114 @@
+// Every reference produced for a declared name points at this
+// particular record. The outside chain can have arbitrary effects.
+import self::live_record;
+import self::binding_tdz;
+
+namespace Statement::Live {
+    theorem contains<S, A>(
+        d: Live<S, A>, id: ℕ, name: JSString, s: Running<S, A>, env: DeclarativeEnvironment,
+        hit: s.records(id) = Some(env),
+    ): d.methods(id).has_binding(name).run(s) = (Ok(env.has_binding(name)), s) {
+        d.on_record(id, λ e t => (Ok(e.has_binding(name)), t), λ m => m.has_binding(name), s, env, hit)
+    }
+
+    theorem selected<S, A>(
+        d: Live<S, A>, name: JSString, s: Running<S, A>, env: DeclarativeEnvironment,
+        hit: s.records(s.lexical) = Some(env),
+        yes: env.has_binding(name) = true,
+    ):
+        Binding::resolve(d.site().running(s), name, Omitted, d.code, d.global).run(s)
+        = (Ok(Binding(d.methods(s.lexical), name, Strict::is_strict(d.code))), s)
+    {
+        have current: d.here(s) = d.methods(s.lexical) := by rw(here, hit);
+        have got := d.contains(s.lexical, name, s, env, hit);
+        rw(yes) in got;
+        let first := λ (m: EnvironmentMethods<Running<S, A>>) => Binding::resolve(
+            Binding::Chain::mk(m, d.outer(s)), name, Omitted, d.code, d.global,
+        ).run(s);
+        trans(cong_fn(first, current), RefRecord::here(d.methods(s.lexical), d.outer(s), name,
+            Strict::is_strict(d.code), d.global, s, s, got))
+    }
+
+    theorem read_here<S, A>(
+        d: Live<S, A>, id: ℕ, name: JSString, strict: Bool, s: Running<S, A>, env: DeclarativeEnvironment,
+        hit: s.records(id) = Some(env),
+    ): d.methods(id).get_binding_value(name, strict).run(s) = env.get_here(d.ops, d.outside(id), name, strict, s) {
+        d.on_record(id, λ e => e.get_here(d.ops, d.outside(id), name, strict), λ m => m.get_binding_value(name, strict), s, env, hit)
+    }
+
+    theorem write_here<S, A>(
+        d: Live<S, A>, id: ℕ, name: JSString, v: Value, s: Running<S, A>, env: DeclarativeEnvironment,
+        mode: BindingMode,
+        hit: s.records(id) = Some(env),
+        pending: env.entries(name) = Some(LocalBinding::mk(mode, None)),
+    ):
+        d.methods(id).initialize_binding(name, v).run(s) =
+        (Ok(()), replace_record(id, env.initialize_binding(name, v, mode, pending), s))
+    {
+        have step: d.methods(id).initialize_binding(name, v).run(s)
+            = env.begin_here(replace_record(id), d.outside(id), name, v, s) := {
+                d.on_record(id, λ e => e.begin_here(replace_record(id), d.outside(id), name, v), λ m => m.initialize_binding(name, v), s, env, hit)
+            };
+        rw(step, DeclarativeEnvironment::begin_here, env.observed(name, _, pending));
+        Refl()
+    }
+
+    theorem read_value<S, A>(
+        d: Live<S, A>, id: ℕ, name: JSString, strict: Bool, s: Running<S, A>, env: DeclarativeEnvironment, v: Value,
+        hit: s.records(id) = Some(env),
+        ready: env.inspect(name, strict) = Some(Ok(v)),
+    ):
+        let base := d.methods(id);
+        d.ops.get_value(Located(Binding(base, name, strict))).run(s)
+        = (Ok(ReadBack::mk(v, Located(Binding(base, name, strict)))), s)
+    {
+        have read: d.methods(id).get_binding_value(name, strict).run(s) = (Ok(v), s) := {
+            rw(d.read_here(id, name, strict, s, env, hit), DeclarativeEnvironment::get_here, ready);
+            Refl()
+        };
+        rw(PropertyOps::get_value, Eval::bind, read);
+        Refl()
+    }
+
+    theorem unreadable<S, A>(
+        d: Live<S, A>, id: ℕ, name: JSString, strict: Bool, s: Running<S, A>, env: DeclarativeEnvironment,
+        mode: BindingMode,
+        hit: s.records(id) = Some(env),
+        pending: env.entries(name) = Some(LocalBinding::mk(mode, None)),
+    ): d.ops.get_value(Located(Binding(d.methods(id), name, strict))).run(s) = d.ops.error(ReferenceError).run(s) {
+        have fail: d.methods(id).get_binding_value(name, strict).run(s) = d.ops.error<Running<S, A>, Value>(ReferenceError).run(s) := {
+            have no := env.waiting(name, mode, strict, Undefined, pending).right.left;
+            rw(d.read_here(id, name, strict, s, env, hit), DeclarativeEnvironment::get_here, no);
+            Refl()
+        };
+        rw(PropertyOps::get_value, Eval::bind, fail);
+        Refl()
+    }
+
+    // Reading through a captured reference does not require id to
+    // remain the current environment after the initializer.
+    theorem retained<S, A>(
+        d: Live<S, A>, id: ℕ, name: JSString, strict: Bool, v: Value, s: Running<S, A>, env: DeclarativeEnvironment,
+        mode: BindingMode,
+        hit: s.records(id) = Some(env),
+        pending: env.entries(name) = Some(LocalBinding::mk(mode, None)),
+    ):
+        let ref: RefRecord<Running<S, A>, PropertyName<Running<S, A>>> := Binding(d.methods(id), name, strict);
+        let next := env.initialize_binding(name, v, mode, pending);
+        let t := replace_record(id, next, s);
+        ref.initialize(v, Refl(), Refl()).run(s) = (Ok(()), t)
+            ∧ d.ops.get_value(Located(ref)).run(t) = (Ok(ReadBack::mk(v, Located(Binding(d.methods(id), name, strict)))), t)
+            ∧ (∀ x: JSString, x ≠ name → next.entries(x) = env.entries(x))
+            ∧ (∀ j: ℕ, j ≠ id → t.records(j) = s.records(j))
+            ∧ t.slots = s.slots
+            ∧ t.objects = s.objects
+            ∧ t.lexical = s.lexical
+    {
+        let next := env.initialize_binding(name, v, mode, pending);
+        ⟨d.write_here(id, name, v, s, env, mode, hit, pending),
+            d.read_value(id, name, strict, replace_record(id, next, s), next, v, stored_record(id, next, s),
+                env.initialized(name, mode, strict, v, pending)),
+            λ x other => env.frame(name, x, _, other), λ j => other_record(id, j, next, s),
+            Refl(), Refl(), Refl()⟩
+    }
+}

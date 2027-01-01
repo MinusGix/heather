@@ -1,0 +1,102 @@
+// Follow the reference in { let x = x } from fresh block entry
+// through allocation of ReferenceError and restoration of the caller.
+import self::live_entry;
+import self::declaration_pair;
+
+namespace Statement::LocalBlock {
+    theorem waiting_read<S, A, R>(
+        b: LocalBlock<S, A>, k: Names::LetOrConst, xs: Names::BindingList, valid: ∥Lexical::valid(k, xs)∥, slot: A,
+        s: Running<S, A>, word: Names::BindingIdentifier, name: JSString,
+        mem: Mem(Names::spelling(word), Names::bindings(xs)),
+    ):
+        let t := enter(b.chunk(k, xs, valid), slot, s);
+        let d := b.live;
+        let rhs := Declaration::load<Running<S, A>, R>(d.site(), word);
+        let error := d.ops.allocate(ReferenceError, t);
+        Declaration::Escapes(Declaration::produce(d.ops, name, Declaration::Initializer::Ordinary(rhs)), t,
+            Record::mk(Throwing(Object(error.fst)), None), error.snd)
+    {
+        let t := enter(b.chunk(k, xs, valid), slot, s);
+        let d := b.live;
+        let x := Names::spelling(word);
+        let rhs := Declaration::load<Running<S, A>, R>(d.site(), word);
+        let target: Target<Running<S, A>, PropertyName<Running<S, A>>> :=
+            Located(Binding(d.methods(s.next), x, Strict::is_strict(d.code)));
+        have ⟨found, bad⟩ := b.at_entry(k, xs, valid, slot, s, x, mem);
+        have got: Declaration::Delivers(rhs, t, target, t) := {
+            apply Declaration::delivers;
+            rw(Eval::map, Eval::bind, Declaration::spelling, found);
+            Refl()
+        };
+        let error := d.ops.allocate(ReferenceError, t);
+        Declaration::read_error(d.ops, name, rhs, t, target, t, Object(error.fst), error.snd, got, bad)
+    }
+
+    theorem premature<S, A, R>(
+        b: LocalBlock<S, A>, k: Names::LetOrConst, xs: Names::BindingList, valid: ∥Lexical::valid(k, xs)∥, slot: A,
+        s: Running<S, A>, id, word: Names::BindingIdentifier,
+        lhs: Mem(Names::spelling(id), Names::bindings(xs)),
+        rhs: Mem(Names::spelling(word), Names::bindings(xs)),
+    ):
+        let t := enter(b.chunk(k, xs, valid), slot, s);
+        let d := b.live;
+        let expr := Declaration::load<Running<S, A>, R>(d.site(), word);
+        let error := d.ops.allocate(ReferenceError, t);
+        Declaration::Escapes(Declaration::value_binding(d.site(), id, Declaration::Initializer::Ordinary(expr)), t,
+            Record::mk(Throwing(Object(error.fst)), None), error.snd)
+    {
+        let t := enter(b.chunk(k, xs, valid), slot, s);
+        let d := b.live;
+        let name := Names::spelling(id);
+        let expr := Declaration::load<Running<S, A>, R>(d.site(), word);
+        have found := b.at_entry(k, xs, valid, slot, s, name, lhs).left;
+        have failed := waiting_read<S, A, R>(b, k, xs, valid, slot, s, word, name, rhs);
+        λ done exit => {
+            rw(Declaration::destination(d.site(), id, Declaration::Initializer::Ordinary(expr), done, exit, t, t, d.methods(s.next), Strict::is_strict(d.code), found));
+            failed(Declaration::commit(d.methods(s.next), name, done), exit)
+        }
+    }
+
+    theorem self_read<S, A, R>(
+        b: LocalBlock<S, A>, keyword: Names::LetOrConst, id: Names::BindingIdentifier, slot: A,
+        valid: ∥Lexical::valid(keyword, OneBinding(LexInit(id)))∥, k: Declaration::Exit<Running<S, A>, R>,
+        s: Running<S, A>,
+    ):
+        let xs := Names::BindingList::OneBinding(LexInit(id));
+        let expr := Declaration::load<Running<S, A>, R>(b.live.site(), id);
+        let t := enter(b.chunk(keyword, xs, valid), slot, s);
+        let error := b.live.ops.allocate(ReferenceError, t);
+        b.execute<S, A, R>(slot, keyword, xs, Declaration::Initializer::Ordinary(expr), valid, k, s)
+        = k(Record::mk(Throwing(Object(error.fst)), None), error.snd with { lexical = s.lexical })
+    {
+        let xs := Names::BindingList::OneBinding(LexInit(id));
+        have names: Names::bindings(xs) = Names::identifier(id) := Refl();
+        have mem: Mem(Names::spelling(id), Names::bindings(xs)) := { rw(names, Names::one_name); Inl(Refl()) };
+        let done := λ (c: Record<Value>) (t: Running<S, A>) => k(c, t with { lexical = s.lexical });
+        premature<S, A, R>(b, keyword, xs, valid, slot, s, id, id, mem, mem,
+            λ _ => done(Record::mk(Normal(None), None)), done)
+    }
+
+    theorem forward_read<S, A, R>(
+        b: LocalBlock<S, A>, keyword: Names::LetOrConst, x, y: Names::BindingIdentifier, slot: A,
+        last: Declaration::Initializer<Running<S, A>, R>, valid: ∥Lexical::valid(keyword, Declaration::pair(x, y))∥,
+        k: Declaration::Exit<Running<S, A>, R>, s: Running<S, A>,
+    ):
+        let xs := Declaration::pair(x, y);
+        let expr := Declaration::load<Running<S, A>, R>(b.live.site(), y);
+        let t := enter(b.chunk(keyword, xs, valid), slot, s);
+        let error := b.live.ops.allocate(ReferenceError, t);
+        b.execute<S, A, R>(slot, keyword, xs, (Declaration::Initializer::Ordinary(expr), last), valid, k, s)
+        = k(Record::mk(Throwing(Object(error.fst)), None), error.snd with { lexical = s.lexical })
+    {
+        let xs := Declaration::pair(x, y);
+        have names: Names::bindings(xs) = Names::identifier(x) ++ Names::identifier(y) := Refl();
+        rw(Names::one_name(x), Names::one_name(y)) in names;
+        have left: Mem(Names::spelling(x), Names::bindings(xs)) := { rw(names); Inl(Refl()) };
+        have right: Mem(Names::spelling(y), Names::bindings(xs)) := { rw(names); Inr(Inl(Refl())) };
+        let done := λ (c: Record<Value>) (t: Running<S, A>) => k(c, t with { lexical = s.lexical });
+        let later := Declaration::value_binding(b.live.site(), y, last);
+        premature<S, A, R>(b, keyword, xs, valid, slot, s, x, y, left, right,
+            λ _ => later(λ _ => done(Record::mk(Normal(None), None)), done), done)
+    }
+}

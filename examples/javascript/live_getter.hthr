@@ -1,0 +1,142 @@
+// A disposer getter can close over the very binding being registered.
+// In either mode its first lookup sees the binding before initialization,
+// even if an outer environment has a property with the same name.
+import self::live_resources;
+
+namespace Registration {
+    fn first_key(keys: Symbols, kind: Disposal::Kind) → ℕ {
+        match kind {
+            SyncDispose => keys.dispose,
+            AsyncDispose => keys.async_dispose,
+        }
+    }
+
+    theorem first_throws<S>(
+        g: Context<S>, obj: ℕ, kind: Disposal::Kind, s: S, ex: Value, t: S,
+        bad: g.vm.ops.get(obj, SymbolKey(first_key(g.keys, kind)), Object(obj)).run(s) = (Err(ex), t),
+    ): get(g, Object(obj), kind).run(s) = (Err(ex), t) {
+        have no := g.vm.lookup_throws(Object(obj), SymbolKey(first_key(g.keys, kind)), ex, s, t, bad);
+        match kind {
+            SyncDispose => {
+                have stop: g.vm.get_method(Object(obj), SymbolKey(g.keys.dispose)).run(s) = (Err(ex), t) := no;
+                rw(get, Eval::map, Eval::bind, stop);
+                Refl()
+            },
+            AsyncDispose => failed(g, obj, s, t, ex, no),
+        }
+    }
+}
+
+namespace Statement {
+    fn Live::read_name<S, A>(d: Live<S, A>, word: Names::BindingIdentifier) → Eval<Running<S, A>, Value> {
+        let ref <- Declaration::use_name(d.site(), word);
+        let read <- d.ops.get_value(Located(ref));
+        Eval::pure(read.value)
+    }
+}
+
+namespace Statement::Live {
+    theorem read_at<S, A>(
+        d: Live<S, A>, word: Names::BindingIdentifier, s: Running<S, A>, env: DeclarativeEnvironment,
+        hit: s.records(s.lexical) = Some(env),
+        yes: env.has_binding(Names::spelling(word)) = true,
+    ):
+        let ref: RefRecord<Running<S, A>, PropertyName<Running<S, A>>> :=
+        Binding(d.methods(s.lexical), Names::spelling(word), Strict::is_strict(d.code));
+        d.read_name(word).run(s) = d.ops.get_value(Located(ref)).bind(λ r => Eval::pure(r.value)).run(s)
+    {
+        have found := d.selected(Names::spelling(word), s, env, hit, yes);
+        have selected := trans(Declaration::spelling(d.site(), word, s), found);
+        let read := λ (ref: RefRecord<Running<S, A>, PropertyName<Running<S, A>>>) =>
+            d.ops.get_value(Located(ref)).bind(λ r => Eval::pure(r.value));
+        rw(read_name, Eval::bind_ok(selected, read));
+        Refl()
+    }
+
+    theorem read_pending<S, A>(
+        d: Live<S, A>, word: Names::BindingIdentifier, s: Running<S, A>, env: DeclarativeEnvironment, mode: BindingMode,
+        hit: s.records(s.lexical) = Some(env),
+        pending: env.entries(Names::spelling(word)) = Some(LocalBinding::mk(mode, None)),
+    ): d.read_name(word).run(s) = d.ops.error(ReferenceError).run(s) {
+        let x := Names::spelling(word);
+        let strict := Strict::is_strict(d.code);
+        have yes := env.waiting(x, mode, strict, Undefined, pending).left;
+        have no := d.unreadable(s.lexical, x, strict, s, env, mode, hit, pending);
+        rw(d.read_at(word, s, env, hit, yes), Eval::bind, no);
+        Refl()
+    }
+
+    theorem read_filled<S, A>(
+        d: Live<S, A>, word: Names::BindingIdentifier, s: Running<S, A>, env: DeclarativeEnvironment, mode: BindingMode,
+        v: Value,
+        hit: s.records(s.lexical) = Some(env),
+        filled: env.entries(Names::spelling(word)) = Some(LocalBinding::mk(mode, Some(v))),
+    ): d.read_name(word).run(s) = (Ok(v), s) {
+        let x := Names::spelling(word);
+        let strict := Strict::is_strict(d.code);
+        have yes: env.has_binding(x) = true := by rw(DeclarativeEnvironment::has_binding, filled);
+        have read := d.read_value(s.lexical, x, strict, s, env, v, hit, env.read(x, mode, strict, v, filled));
+        rw(d.read_at(word, s, env, hit, yes), Eval::bind, read);
+        Refl()
+    }
+}
+
+namespace Statement::ResourceBlock {
+    theorem reads_itself<S>(
+        b: ResourceBlock<S>, word: Names::BindingIdentifier, valid: ∥Lexical::valid(Const, OneBinding(LexInit(word)))∥,
+        s: Level<S>,
+    ):
+        let t := b.start(FirstResource(word), valid, s);
+        let d := b.block.live;
+        d.read_name(word).run(t) = d.ops.error(ReferenceError).run(t)
+    {
+        let t := b.start(FirstResource(word), valid, s);
+        have ⟨_, _, _, env, hit, _, slots⟩ := b.entry(FirstResource(word), valid, s);
+        b.block.live.read_pending(word, t, env, Immutable(true), hit, slots(Names::spelling(word), member(word)))
+    }
+
+    theorem getter_failed<S, R>(
+        b: ResourceBlock<S>, kind: Disposal::Kind, word: Names::BindingIdentifier, obj: ℕ,
+        valid: ∥Lexical::valid(Const, OneBinding(LexInit(word)))∥, d: Driver<S, R>, k: Declaration::Exit<Level<S>, R>,
+        s: Level<S>, ex: Value, u: Level<S>,
+        bad: b.g.vm.ops.get(obj, SymbolKey(Registration::first_key(b.g.keys, kind)), Object(obj)).run(b.start(FirstResource(word), valid, s))
+            = (Err(ex), u),
+    ):
+        let rhs := Declaration::immediate<Level<S>, R>(Object(obj));
+        b.run<S, R>(kind, FirstResource(word), rhs, valid, d, k, s)
+        = k(Record::mk(Throwing(ex), None), save_stack(u, s.next, []) with { lexical = s.lexical })
+    {
+        let t := b.start(FirstResource(word), valid, s);
+        let a := b.place(kind, word, s.next);
+        let rhs := Declaration::immediate<Level<S>, R>(Object(obj));
+        have failed := Registration::first_throws(b.g, obj, kind, t, ex, u, bad);
+        have ready := initial<S, R>(b, kind, word, valid, s, Object(obj));
+        have ended := a.getter_throws(rhs, t, obj, t, u, ex, ready, failed);
+        have blank := b.entry(FirstResource(word), valid, s).right.left;
+        rw(blank) in ended;
+        b.failed_empty(kind, word, rhs, valid, d, k, s, Record::mk(Throwing(ex), None), save_stack(u, s.next, []),
+            ended, saved(u, s.next, []))
+    }
+
+    // The only getter premise is its body. Its return or throw is
+    // determined here by name resolution and the generated GetValue.
+    theorem getter_reads_binding<S, R>(
+        b: ResourceBlock<S>, kind: Disposal::Kind, word: Names::BindingIdentifier, obj: ℕ,
+        valid: ∥Lexical::valid(Const, OneBinding(LexInit(word)))∥, d: Driver<S, R>, k: Declaration::Exit<Level<S>, R>,
+        s: Level<S>,
+        getter: b.g.vm.ops.get(obj, SymbolKey(Registration::first_key(b.g.keys, kind)), Object(obj)).run(b.start(FirstResource(word), valid, s))
+            = b.block.live.read_name(word).run(b.start(FirstResource(word), valid, s)),
+    ):
+        let t := b.start(FirstResource(word), valid, s);
+        let error := b.g.vm.ops.allocate(ReferenceError, t);
+        let rhs := Declaration::immediate<Level<S>, R>(Object(obj));
+        b.run<S, R>(kind, FirstResource(word), rhs, valid, d, k, s)
+        = k(Record::mk(Throwing(Object(error.fst)), None), save_stack(error.snd, s.next, []) with { lexical = s.lexical })
+    {
+        let t := b.start(FirstResource(word), valid, s);
+        let error := b.g.vm.ops.allocate(ReferenceError, t);
+        have bad := trans(getter, b.reads_itself(word, valid, s));
+        rw(b.shared) in bad;
+        b.getter_failed(kind, word, obj, valid, d, k, s, Object(error.fst), error.snd, bad)
+    }
+}

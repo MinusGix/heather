@@ -1,0 +1,80 @@
+// Use the records allocated by statement entry. A reference keeps a
+// handle, so every method consults the store in the state of its call.
+// The caller supplies methods for handles outside this declarative map.
+import self::statement_frame;
+import self::declaration_inputs;
+import self::record_access;
+
+namespace Statement {
+    fn replace_record<S, A>(id: ℕ, env: DeclarativeEnvironment, s: Running<S, A>) → Running<S, A> {
+        s with { records = λ i => if i == id { Some(env) } else { s.records(i) } }
+    }
+
+    theorem stored_record<S, A>(
+        id: ℕ, env: DeclarativeEnvironment, s: Running<S, A>,
+    ): replace_record(id, env, s).records(id) = Some(env) {
+        by rw(replace_record, same_self)
+    }
+
+    theorem other_record<S, A>(
+        id, j: ℕ, env: DeclarativeEnvironment, s: Running<S, A>,
+        other: j ≠ id,
+    ): replace_record(id, env, s).records(j) = s.records(j) {
+        by rw(replace_record, Reflects::eq_false(_, same_reflects(j, id), other))
+    }
+
+    struct Live<S, A> {
+        ops: PropertyOps<Running<S, A>>,
+        outside: ℕ → OutsideBindingDomain<Running<S, A>>,
+        external: ℕ → EnvironmentMethods<Running<S, A>>,
+        code: Strict::Code,
+        global: Running<S, A> → ℕ,
+        outer: Running<S, A> → List<EnvironmentMethods<Running<S, A>>>,
+    }
+
+    fn Live::call_at<S, A, T>(
+        d: Live<S, A>,
+        id: ℕ,
+        invoke: DeclarativeEnvironment → Running<S, A> → Result<T, Value> × Running<S, A>,
+        external: EnvironmentMethods<Running<S, A>> → Eval<Running<S, A>, T>,
+    ) → Eval<Running<S, A>, T> {
+        Eval::mk(λ s => match s.records(id) {
+            Some(env) => invoke(env, s),
+            None => external(d.external(id)).run(s),
+        })
+    }
+
+    fn Live::methods<S, A>(d: Live<S, A>, id: ℕ) → EnvironmentMethods<Running<S, A>> {
+        let save := replace_record<S, A>(id);
+        let outside := d.outside(id);
+        EnvironmentMethods::mk(
+            λ name => d.call_at(id, λ env s => (Ok(env.has_binding(name)), s), λ m => m.has_binding(name)),
+            λ name v => d.call_at(id, λ env => env.begin_here(save, outside, name, v), λ m => m.initialize_binding(name, v)),
+            λ name b => d.call_at(id, λ env => env.get_here(d.ops, outside, name, b), λ m => m.get_binding_value(name, b)),
+            λ name v b => d.call_at(id, λ env => env.put_here(save, d.ops, name, v, b), λ m => m.set_mutable_binding(name, v, b)),
+            λ name => d.call_at(id, λ env => env.remove_here(save, outside, name), λ m => m.delete_binding(name)),
+            Some(id),
+        )
+    }
+
+    fn Live::here<S, A>(d: Live<S, A>, s: Running<S, A>) → EnvironmentMethods<Running<S, A>> {
+        match s.records(s.lexical) {
+            Some(_) => d.methods(s.lexical),
+            None => d.external(s.lexical),
+        }
+    }
+
+    fn Live::site<S, A>(d: Live<S, A>) → Declaration::Site<Running<S, A>> {
+        Declaration::Site::mk(λ s => Binding::Chain::mk(d.here(s), d.outer(s)), d.code, d.global, d.ops)
+    }
+
+    theorem Live::on_record<S, A, T>(
+        d: Live<S, A>, id: ℕ, invoke: DeclarativeEnvironment → Running<S, A> → Result<T, Value> × Running<S, A>,
+        external: EnvironmentMethods<Running<S, A>> → Eval<Running<S, A>, T>, s: Running<S, A>,
+        env: DeclarativeEnvironment,
+        hit: s.records(id) = Some(env),
+    ): d.call_at(id, invoke, external).run(s) = invoke(env, s) {
+        rw(Live::call_at, hit);
+        Refl()
+    }
+}

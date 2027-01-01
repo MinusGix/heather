@@ -19,7 +19,7 @@ namespace LocalRecord {
         have fail: p.methods(ops, ext).get_binding_value(name, Strict::is_strict(node)).run(s)
             = ops.error<S, Value>(ReferenceError).run(s) := {
                 have read: p.get(ops, ext, name, Strict::is_strict(node)).run(s)
-                    = ops.error<S, Value>(ReferenceError).run(s) := by rw(get, found.right.left);
+                    = ops.error<S, Value>(ReferenceError).run(s) := by rw(get_run, DeclarativeEnvironment::get_here, found.right.left);
                 read
             };
         ⟨p.selected(ops, ext, outer, name, Strict::is_strict(node), global, s, found.left), {
@@ -32,7 +32,7 @@ namespace LocalRecord {
         p: LocalRecord<S>, ext: OutsideBindingDomain<S>, name: JSString, v: Value, t: S, mode: BindingMode,
         entry: p.load(t).entries(name) = Some(LocalBinding::mk(mode, None)),
     ): p.begin(ext, name, v).run(t) = (Ok(()), p.save(p.load(t).initialize_binding(name, v, mode, entry), t)) {
-        rw(begin, p.load(t).observed(name, _, entry));
+        rw(begin_run, DeclarativeEnvironment::begin_here, p.load(t).observed(name, _, entry));
         Refl()
     }
 
@@ -50,7 +50,7 @@ namespace LocalRecord {
         let next := p.load(t).initialize_binding(name, v, mode, entry);
         let u := p.save(next, t);
         have get_after: p.get(ops, ext, name, strict).run(u) = (Ok(v), u) := {
-            rw(get, p.saved(next, t), p.load(t).initialized(name, mode, strict, v, entry));
+            rw(get_run, DeclarativeEnvironment::get_here, p.saved(next, t), p.load(t).initialized(name, mode, strict, v, entry));
             Refl()
         };
         have read: p.methods(ops, ext).get_binding_value(name, strict).run(u) = (Ok(v), u) := get_after;

@@ -63,15 +63,34 @@ namespace Declaration {
         }
     }
 
+    fn commit<S, R>(base: EnvironmentMethods<S>, name: JSString, done: Pass<S, Token, R>) → Pass<S, Value, R> {
+        λ v => insist(base.initialize_binding(name, v), λ _ => done(Empty))
+    }
+
+    theorem destination<S, R>(
+        q: Site<S>, id: Names::BindingIdentifier, rhs: Initializer<S, R>, done: Pass<S, Token, R>, k: Exit<S, R>,
+        s, t: S, base: EnvironmentMethods<S>, strict: Bool,
+        found: Binding::resolve(q.running(s), Names::spelling(id), Omitted, q.code, q.global).run(s)
+            = (Ok(Binding(base, Names::spelling(id), strict)), t),
+    ):
+        let name := Names::spelling(id);
+        value_binding(q, id, rhs, done, k, s) = produce(q.ops, name, rhs, commit(base, name, done), k, t)
+    {
+        rw(value_binding, insist, found);
+        match rhs {
+            _ => Refl(),
+        }
+    }
+
     fn Local::put<S, R>(d: Local<S>, name: JSString, done: Pass<S, Token, R>) → Pass<S, Value, R> {
-        λ v => insist(d.base().initialize_binding(name, v), λ _ => done(Empty))
+        commit(d.base(), name, done)
     }
 
     theorem Local::finish<S, R>(
         d: Local<S>, name: JSString, mode: BindingMode, v: Value, t: S, done: Pass<S, Token, R>,
         entry: d.Waiting(name, mode, t),
     ): d.put(name, done, v, t) = done(Empty, d.filled(name, mode, v, t)) {
-        rw(Local::put, insist, d.installed(name, mode, v, t, entry));
+        rw(Local::put, commit, insist, d.installed(name, mode, v, t, entry));
         Refl()
     }
 
@@ -83,9 +102,7 @@ namespace Declaration {
         let name := Names::spelling(id);
         value_binding(d.site(), id, rhs, done, k, s) = produce(d.ops, name, rhs, d.put(name, done), k, s)
     {
-        rw(value_binding, insist, d.found(Names::spelling(id), mode, s, entry));
-        match rhs {
-            _ => Refl(),
-        }
+        destination(d.site(), id, rhs, done, k, s, s, d.base(), Strict::is_strict(d.code),
+            d.found(Names::spelling(id), mode, s, entry))
     }
 }

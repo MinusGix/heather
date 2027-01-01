@@ -1,0 +1,70 @@
+// An async nullish resource adds no method call. The binding has
+// already been initialized when the mandatory pause becomes visible.
+import self::live_resources;
+
+namespace Statement::ResourceBlock {
+    theorem null_write<S, R>(
+        b: ResourceBlock<S>, kind: Disposal::Kind, word: Names::BindingIdentifier, v: Value,
+        valid: ∥Lexical::valid(Const, OneBinding(LexInit(word)))∥, s: Level<S>, env: DeclarativeEnvironment,
+        empty: v = Null ∨ v = Undefined,
+        hit: b.start(FirstResource(word), valid, s).records(s.next) = Some(env),
+        pending: env.entries(Names::spelling(word)) = BlockInit::pending(true),
+    ):
+        let t := b.start(FirstResource(word), valid, s);
+        let u := filled(s.next, env, Names::spelling(word), v, t);
+        let stack := Declaration::ResourceSite::null_stack(kind, []);
+        Declaration::Delivers(b.place(kind, word, s.next).action(Declaration::immediate<Level<S>, R>(v)), t, Unused,
+            save_stack(u, s.next, stack))
+    {
+        let t := b.start(FirstResource(word), valid, s);
+        let a := b.place(kind, word, s.next);
+        let rhs := Declaration::immediate<Level<S>, R>(v);
+        let name := Names::spelling(word);
+        have arrived := initial<S, R>(b, kind, word, valid, s, v);
+        have before := a.null_input(rhs, t, v, t, arrived, empty);
+        have blank := b.entry(FirstResource(word), valid, s).right.left;
+        rw(blank) in before;
+        let stack := Declaration::ResourceSite::null_stack(kind, []);
+        let ready := save_stack(t, s.next, stack);
+        let out := save_stack(filled(s.next, env, name, v, t), s.next, stack);
+        have write := b.block.live.write_here(s.next, name, v, ready, env, Immutable(true), hit, pending);
+        a.written(rhs, t, v, ready, out, before, write)
+    }
+
+    theorem nullish<S, R>(
+        b: ResourceBlock<S>, word: Names::BindingIdentifier, v: Value,
+        valid: ∥Lexical::valid(Const, OneBinding(LexInit(word)))∥, d: Driver<S, R>, k: Declaration::Exit<Level<S>, R>,
+        s: Level<S>,
+        empty: v = Null ∨ v = Undefined,
+    ):
+        let name := Names::spelling(word);
+        let rhs := Declaration::immediate<Level<S>, R>(v);
+        let end := Record::mk<Value>(Normal(None), None);
+        let body := λ (kind: Disposal::Kind) => b.run<S, R>(kind, FirstResource(word), rhs, valid, d, k, s);
+        ∃ u: Level<S>, ∃ env: DeclarativeEnvironment,
+        u.lexical = s.next
+            ∧ u.objects = s.objects
+            ∧ u.records(s.next) = Some(env)
+            ∧ env.outer = Some(s.lexical)
+            ∧ env.entries(name) = Some(LocalBinding::mk(Immutable(true), Some(v)))
+            ∧ body(SyncDispose) = k(end, save_stack(u, s.next, []) with { lexical = s.lexical })
+            ∧ body(AsyncDispose) =
+        d.pause(λ after => k(end, after with { lexical = s.lexical }), save_stack(u, s.next, [EmptyAsync]))
+    {
+        let xs := Declaration::ResourceList::FirstResource(word);
+        let name := Names::spelling(word);
+        let t := b.start(xs, valid, s);
+        let rhs := Declaration::immediate<Level<S>, R>(v);
+        have ⟨_, _, heap, env, hit, outer, slots⟩ := b.entry(xs, valid, s);
+        have pending := slots(name, member(word));
+        let u := filled(s.next, env, name, v, t);
+        let next := env.replace_entry(name, Some(LocalBinding::mk(Immutable(true), Some(v))));
+        have sync := b.completed(SyncDispose, word, rhs, valid, d, k, s, save_stack(u, s.next, []),
+            null_write<S, R>(b, SyncDispose, word, v, valid, s, env, empty, hit, pending));
+        have async := b.completed(AsyncDispose, word, rhs, valid, d, k, s, save_stack(u, s.next, [EmptyAsync]),
+            null_write<S, R>(b, AsyncDispose, word, v, valid, s, env, empty, hit, pending));
+        rw(dispose_at, saved(u, s.next, [])) in sync;
+        rw(dispose_at, saved(u, s.next, [EmptyAsync])) in async;
+        ⟨u, next, Refl(), heap, stored_record(s.next, next, t), outer, env.stored(name, _), sync, async⟩
+    }
+}

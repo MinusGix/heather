@@ -1,0 +1,124 @@
+// Successful acquisition writes the saved handle. The getter may
+// change the active scope, other cells or the heap before the write.
+import self::live_getter;
+
+namespace Statement::ResourceBlock {
+    fn captured<S>(
+        id: ℕ,
+        env: DeclarativeEnvironment,
+        word: Names::BindingIdentifier,
+        obj: ℕ,
+        kind: Disposal::Kind,
+        m: Registration::Method,
+        stack: Registration::Stack,
+        t: Level<S>,
+    ) → Level<S> {
+        let updated := filled(id, env, Names::spelling(word), Object(obj), t);
+        save_stack(updated, id, stack ++ [Registered(kind, Some(obj), m)])
+    }
+
+    theorem reached_now<S, R>(
+        b: ResourceBlock<S>, kind: Disposal::Kind, word: Names::BindingIdentifier, v: Value, s: Level<S>,
+        env: DeclarativeEnvironment,
+        hit: s.records(s.lexical) = Some(env),
+        pending: env.entries(Names::spelling(word)) = BlockInit::pending(true),
+    ): b.place(kind, word, s.lexical).Reached(Declaration::immediate<Level<S>, R>(v), s, v, s) {
+        b.resolve_here(kind, word, Declaration::immediate<Level<S>, R>(v), v, s, s, env, hit, pending,
+            Declaration::evaluates(b.block.live.ops, Names::spelling(word), v, s))
+    }
+
+    theorem acquired<S, R>(
+        b: ResourceBlock<S>, kind: Disposal::Kind, word: Names::BindingIdentifier, id, obj: ℕ,
+        rhs: Declaration::Initializer<Level<S>, R>, m: Registration::Method, s, u, t: Level<S>,
+        env: DeclarativeEnvironment,
+        ready: b.place(kind, word, id).Reached(rhs, s, Object(obj), u),
+        chosen: Registration::Selected(b.g, obj, kind, Some(m), u, t),
+        hit: t.records(id) = Some(env),
+        pending: env.entries(Names::spelling(word)) = BlockInit::pending(true),
+    ):
+        Declaration::Delivers(b.place(kind, word, id).action(rhs), s, Unused,
+            captured(id, env, word, obj, kind, m, u.slots(id), t))
+    {
+        let a := b.place(kind, word, id);
+        let v := Value::Object(obj);
+        let xs := u.slots(id) ++ [Disposal::Registered(kind, Some(obj), m)];
+        let before := save_stack(t, id, xs);
+        have selected := a.selected(rhs, s, obj, u, t, m, ready, chosen);
+        have written :=
+            b.block.live.write_here(id, Names::spelling(word), v, before, env, Immutable(true), hit, pending);
+        a.written(rhs, s, v, before, captured(id, env, word, obj, kind, m, u.slots(id), t), selected, written)
+    }
+
+    // A non-effectful lookup of the first method in a list.
+    // Every distinct name in this declaration remains uninitialized.
+    theorem first<S, R>(
+        b: ResourceBlock<S>, kind: Disposal::Kind, xs: Declaration::ResourceList,
+        valid: ∥Lexical::valid(Const, xs.syntax())∥, s: Level<S>, word: Names::BindingIdentifier, obj: ℕ,
+        m: Registration::Method,
+        here: Mem(Names::spelling(word), Names::bindings(xs.syntax())),
+        chosen: Registration::Selected(b.g, obj, kind, Some(m), b.start(xs, valid, s), b.start(xs, valid, s)),
+    ):
+        let t := b.start(xs, valid, s);
+        let rhs := Declaration::immediate<Level<S>, R>(Object(obj));
+        let x := Names::spelling(word);
+        ∃ u: Level<S>, ∃ env: DeclarativeEnvironment,
+        Declaration::Delivers(b.place(kind, word, s.next).action(rhs), t, Unused, u)
+            ∧ u.lexical = s.next
+            ∧ u.slots(s.next) = [Registered(kind, Some(obj), m)]
+            ∧ u.records(s.next) = Some(env)
+            ∧ env.entries(x) = Some(LocalBinding::mk(Immutable(true), Some(Object(obj))))
+            ∧ (∀ y: JSString, Mem(y, Names::bindings(xs.syntax())) → y ≠ x → env.entries(y) = BlockInit::pending(true))
+    {
+        let t := b.start(xs, valid, s);
+        let rhs := Declaration::immediate<Level<S>, R>(Object(obj));
+        let x := Names::spelling(word);
+        have ⟨_, blank, _, env, hit, _, slots⟩ := b.entry(xs, valid, s);
+        have ready := b.arrived(kind, xs, valid, s, word, rhs, Object(obj), t, here,
+            Declaration::evaluates(b.block.live.ops, x, Object(obj), t));
+        have done := b.acquired(kind, word, s.next, obj, rhs, m, t, t, t, env, ready, chosen, hit, slots(x, here));
+        rw(blank) in done;
+        let u := captured(s.next, env, word, obj, kind, m, [], t);
+        let updated := env.replace_entry(x, Some(LocalBinding::mk(Immutable(true), Some(Object(obj)))));
+        ⟨u, updated, done, Refl(), saved(filled(s.next, env, x, Object(obj), t), s.next, [Registered(kind, Some(obj), m)]),
+            stored_record(s.next, updated, t), env.stored(x, _),
+            λ y other apart => trans(env.frame(x, y, _, apart), slots(y, other))⟩
+    }
+
+    fn close_one<S, R>(
+        d: Driver<S, R>,
+        k: Declaration::Exit<Level<S>, R>,
+        parent: ℕ,
+        kind: Disposal::Kind,
+        obj: ℕ,
+        m: Registration::Method,
+        c: Record<Value>,
+        u: Level<S>,
+    ) → Option<R> {
+        Disposal::interpret(d, Disposal::dispose([Registered(kind, Some(obj), m)], c),
+            λ r t => k(r, t with { lexical = parent }), u)
+    }
+
+    // At disposal the very same lookup that failed in the getter
+    // now returns the receiver. The enclosing scope is restored on exit.
+    theorem ready_to_call<S, R>(
+        b: ResourceBlock<S>, kind: Disposal::Kind, word: Names::BindingIdentifier, obj: ℕ, m: Registration::Method,
+        valid: ∥Lexical::valid(Const, OneBinding(LexInit(word)))∥, d: Driver<S, R>, k: Declaration::Exit<Level<S>, R>,
+        s: Level<S>,
+        chosen: Registration::Selected(b.g, obj, kind, Some(m), b.start(FirstResource(word), valid, s), b.start(FirstResource(word), valid, s)),
+    ):
+        let rhs := Declaration::immediate<Level<S>, R>(Object(obj));
+        ∃ u: Level<S>, u.lexical = s.next
+            ∧ b.block.live.read_name(word).run(u) = (Ok(Object(obj)), u)
+            ∧ b.run<S, R>(kind, FirstResource(word), rhs, valid, d, k, s)
+        = close_one(d, k, s.lexical, kind, obj, m, Record::mk(Normal(None), None), u)
+    {
+        let rhs := Declaration::immediate<Level<S>, R>(Object(obj));
+        have ⟨u, env, done, current, stack, hit, stored, _⟩ :=
+            first<S, R>(b, kind, FirstResource(word), valid, s, word, obj, m, member(word), chosen);
+        have present: u.records(u.lexical) = Some(env) := { rw(current); hit };
+        have read := b.block.live.read_filled(word, u, env, Immutable(true), Object(obj), present, stored);
+        have run := b.completed(kind, word, rhs, valid, d, k, s, u, done);
+        rw(dispose_at, stack) in run;
+        ⟨u, current, read, run⟩
+    }
+}

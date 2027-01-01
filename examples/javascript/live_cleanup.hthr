@@ -1,0 +1,110 @@
+// One resource survived a later abrupt registration. A synchronous
+// throw from its method skips Await in both modes. A successful
+// async call can still reject at the suspension point.
+import self::live_pair;
+
+namespace Disposal {
+    theorem drive_call<M, S, R>(
+        d: Driver<M, S, R>, m: M, v: Value, rest: Result<Value, Value> → Program<M>, k: Statement::Next<S, R>, s, t: S,
+        result: Result<Value, Value>,
+        call: d.call(m, v).run(s) = (result, t),
+    ): interpret(d, InvokeDispose(m, v, rest), k, s) = interpret(d, rest(result), k, t) {
+        rw(interpret, call);
+        Refl()
+    }
+
+    theorem throw_direct<M, S, R>(
+        d: Driver<M, S, R>, kind: Kind, m: M, obj: ℕ, k: Statement::Next<S, R>, s, t: S, newer, older: Value,
+        call: d.call(m, Object(obj)).run(s) = (Err(newer), t),
+    ):
+        let e := d.suppress(fields(newer, older), t);
+        interpret(d, dispose([Registered(kind, Some(obj), m)], raised(older)), k, s)
+        = k(raised(Object(e.fst)), e.snd)
+    {
+        have open: dispose([Registered(kind, Some(obj), m)], raised(older)) =
+            invoke(finish, Progress::mk(false, false, raised(older)), kind, m, Some(obj)) := {
+                match kind {
+                    _ => Refl(),
+                }
+            };
+        rw(open, invoke, drive_call(d, m, Object(obj), _, k, s, t, Err(newer), call));
+        Refl()
+    }
+
+    theorem keep_throw<M, S, R>(
+        d: Driver<M, S, R>, m: M, obj: ℕ, k: Statement::Next<S, R>, s, t: S, v, older: Value,
+        call: d.call(m, Object(obj)).run(s) = (Ok(v), t),
+    ): interpret(d, dispose([Registered(SyncDispose, Some(obj), m)], raised(older)), k, s)
+        = k(raised(older), t)
+    {
+        have open: dispose([Registered(SyncDispose, Some(obj), m)], raised(older)) =
+            invoke(finish, Progress::mk(false, false, raised(older)), SyncDispose, m, Some(obj)) := Refl();
+        rw(open, invoke, drive_call(d, m, Object(obj), _, k, s, t, Ok(v), call));
+        Refl()
+    }
+
+    fn resume_throw<M, S, R>(
+        d: Driver<M, S, R>,
+        k: Statement::Next<S, R>,
+        older: Value,
+        result: Result<Value, Value>,
+    ) → S → R {
+        interpret(d, save(finish, Progress::mk(false, true, raised(older)), result), k)
+    }
+
+    theorem settled<M, S, R>(d: Driver<M, S, R>, k: Statement::Next<S, R>, older, v: Value, s: S):
+        let e := d.suppress(fields(v, older), s);
+        resume_throw(d, k, older, Ok(v), s) = k(raised(older), s)
+            ∧ resume_throw(d, k, older, Err(v), s) = k(raised(Object(e.fst)), e.snd)
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem wait_throw<M, S, R>(
+        d: Driver<M, S, R>, m: M, obj: ℕ, k: Statement::Next<S, R>, s, t: S, v, older: Value,
+        call: d.call(m, Object(obj)).run(s) = (Ok(v), t),
+    ): interpret(d, dispose([Registered(AsyncDispose, Some(obj), m)], raised(older)), k, s)
+        = d.wait(v, resume_throw(d, k, older), t)
+    {
+        have open: dispose([Registered(AsyncDispose, Some(obj), m)], raised(older)) =
+            invoke(finish, Progress::mk(false, false, raised(older)), AsyncDispose, m, Some(obj)) := Refl();
+        rw(open, invoke, drive_call(d, m, Object(obj), _, k, s, t, Ok(v), call));
+        Refl()
+    }
+
+    fn after_call<M, S, R>(
+        d: Driver<M, S, R>,
+        k: Statement::Next<S, R>,
+        kind: Kind,
+        older: Value,
+        result: Result<Value, Value>,
+        t: S,
+    ) → R {
+        match result {
+            Err(newer) => {
+                let e := d.suppress(fields(newer, older), t);
+                k(raised(Object(e.fst)), e.snd)
+            },
+            Ok(v) => match kind {
+                SyncDispose => k(raised(older), t),
+                AsyncDispose => d.wait(v, resume_throw(d, k, older), t),
+            },
+        }
+    }
+
+    theorem one_after_throw<M, S, R>(
+        d: Driver<M, S, R>, kind: Kind, m: M, obj: ℕ, k: Statement::Next<S, R>, s, t: S, older: Value,
+        result: Result<Value, Value>,
+        call: d.call(m, Object(obj)).run(s) = (result, t),
+    ): interpret(d, dispose([Registered(kind, Some(obj), m)], raised(older)), k, s)
+        = after_call(d, k, kind, older, result, t)
+    {
+        match result {
+            Err(newer) => throw_direct(d, kind, m, obj, k, s, t, newer, older, call),
+            Ok(v) => match kind {
+                SyncDispose => keep_throw(d, m, obj, k, s, t, v, older, call),
+                AsyncDispose => wait_throw(d, m, obj, k, s, t, v, older, call),
+            },
+        }
+    }
+}

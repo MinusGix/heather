@@ -1,0 +1,95 @@
+// A block whose statement list consists of one declaration. Its list
+// of bindings may have any length. The same syntax drives the early
+// errors, BlockDeclarationInstantiation and the body actions.
+import self::live_lookup;
+import self::declaration_list;
+
+namespace Statement {
+    struct LocalBlock<S, A> {
+        live: Live<S, A>,
+        web: Bool,
+        instantiate: Names::HoistableDeclaration → ℕ → Option<ℕ> → S → ℕ × S,
+    }
+
+    fn line(k: Names::LetOrConst, xs: Names::BindingList) → Items {
+        Scope::Tree::One(Scope::Tree::Decl(DeclareLexical(LexDecl(k, xs))))
+    }
+
+    theorem accepts_line(
+        web: Bool, code: Strict::Code, k: Names::LetOrConst, xs: Names::BindingList,
+        valid: ∥Lexical::valid(k, xs)∥,
+    ): BlockInit::errors(web, code, Statements(line(k, xs))).any() = false {
+        have unique := Lexical::exact(k, xs).mp(valid).left.right;
+        BlockInit::compatible(web, code, Statements(line(k, xs))).mpr(⟨Inl(unique), λ _ _ impossible => impossible⟩)
+    }
+
+    fn LocalBlock::chunk<S, A>(
+        b: LocalBlock<S, A>,
+        k: Names::LetOrConst,
+        xs: Names::BindingList,
+        valid: ∥Lexical::valid(k, xs)∥,
+    ) → Chunk<S> {
+        Chunk::mk(line(k, xs), b.web, b.live.code, accepts_line(b.web, b.live.code, k, xs, valid), b.instantiate)
+    }
+
+    theorem LocalBlock::reserved<S, A>(
+        b: LocalBlock<S, A>, k: Names::LetOrConst, xs: Names::BindingList, valid: ∥Lexical::valid(k, xs)∥, slot: A,
+        s: Running<S, A>,
+    ):
+        let t := enter(b.chunk(k, xs, valid), slot, s);
+        ∃ env: DeclarativeEnvironment, t.records(s.next) = Some(env)
+            ∧ env.outer = Some(s.lexical)
+            ∧ t.objects = s.objects
+            ∧ BlockInit::Slots(env, Names::bindings(xs), Constant::keyword(k))
+    {
+        let q := b.chunk(k, xs, valid);
+        let t := enter(q, slot, s);
+        let ctx := context(q, s);
+        let p := Part::Node::Lexical(LexDecl(k, xs));
+        let ds := BlockInit::region(Statements(q.items)).lexical.declarations;
+        have ⟨env, here, outer, path, objects, _⟩ := opened(q, slot, s);
+        have sole: ds = [Scope::Item::Inner(p)] := Refl();
+        rw(sole) in path;
+        rw(sole) in objects;
+        apply Exists::mk(env);
+        apply And::mk(here);
+        apply And::mk(outer);
+        apply And::mk(objects);
+        λ name mem => BlockInit::last(ctx, name, p, [], mem, λ impossible => impossible, [], blank(s),
+            BlockInit::State::mk(env, t.objects), path)
+    }
+
+    theorem LocalBlock::at_entry<S, A>(
+        b: LocalBlock<S, A>, k: Names::LetOrConst, xs: Names::BindingList, valid: ∥Lexical::valid(k, xs)∥, slot: A,
+        s: Running<S, A>, name: JSString,
+        mem: Mem(name, Names::bindings(xs)),
+    ):
+        let t := enter(b.chunk(k, xs, valid), slot, s);
+        let d := b.live;
+        let ref: RefRecord<Running<S, A>, PropertyName<Running<S, A>>> :=
+        Binding(d.methods(s.next), name, Strict::is_strict(d.code));
+        Binding::resolve(d.site().running(t), name, Omitted, d.code, d.global).run(t) = (Ok(ref), t)
+            ∧ d.ops.get_value(Located(ref)).run(t) = d.ops.error(ReferenceError).run(t)
+    {
+        let t := enter(b.chunk(k, xs, valid), slot, s);
+        let d := b.live;
+        let strict := Strict::is_strict(d.code);
+        let mode := BlockInit::mode(Constant::keyword(k));
+        have ⟨env, hit, _, _, slots⟩ := b.reserved(k, xs, valid, slot, s);
+        have pending := slots(name, mem);
+        have yes := env.waiting(name, mode, strict, Undefined, pending).left;
+        ⟨d.selected(name, t, env, hit, yes), d.unreadable(s.next, name, strict, t, env, mode, hit, pending)⟩
+    }
+
+    fn LocalBlock::execute<S, A, R>(
+        b: LocalBlock<S, A>,
+        slot: A,
+        keyword: Names::LetOrConst,
+        xs: Names::BindingList,
+        inputs: Declaration::Inputs<Running<S, A>, R>(xs),
+        valid: ∥Lexical::valid(keyword, xs)∥,
+    ) → Run<Running<S, A>, Option<R>> {
+        let body := Declaration::run(b.live.site(), keyword, xs, inputs, valid);
+        block(b.chunk(keyword, xs, valid), slot, λ _ => body)
+    }
+}

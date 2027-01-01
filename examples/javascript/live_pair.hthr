@@ -1,0 +1,107 @@
+// using x = first, y = second. At the second getter one binding is
+// readable and the other shadows every outer y. Both facts follow
+// from the same block instantiation and registration of first.
+import self::live_capture;
+
+namespace Statement {
+    struct UsingPair<S> {
+        b: ResourceBlock<S>,
+        kind: Disposal::Kind,
+        x: Names::BindingIdentifier,
+        y: Names::BindingIdentifier,
+        valid: ∥Lexical::valid(Const, Declaration::pair(x, y))∥,
+        first: ℕ,
+        second: ℕ,
+    }
+}
+
+namespace Statement::UsingPair {
+    fn list<S>(p: UsingPair<S>) → Declaration::ResourceList { MoreResources(FirstResource(p.x), p.y) }
+
+    fn opened<S>(p: UsingPair<S>, s: Level<S>) → Level<S> { p.b.start(p.list(), p.valid, s) }
+
+    fn run<S, R>(p: UsingPair<S>, d: Driver<S, R>) → Run<Level<S>, Option<R>> {
+        p.b.run<S, R>(p.kind, p.list(),
+            (Declaration::immediate(Object(p.first)), Declaration::immediate(Object(p.second))), p.valid, d)
+    }
+
+    fn stack<S>(p: UsingPair<S>, m: Registration::Method) → Registration::Stack {
+        [Registered(p.kind, Some(p.first), m)]
+    }
+
+    fn Prefix<S, R>(p: UsingPair<S>, m: Registration::Method, s, u: Level<S>) → Sort {
+        let a := p.b.place(p.kind, p.x, s.next);
+        let b := p.b.place(p.kind, p.y, s.next);
+        let rhs := Declaration::immediate<Level<S>, R>(Object(p.first));
+        let last := Declaration::immediate<Level<S>, R>(Object(p.second));
+        Declaration::Delivers(a.action(rhs), p.opened(s), Unused, u)
+            ∧ u.slots(s.next) = p.stack(m)
+            ∧ b.Reached(last, u, Object(p.second), u)
+    }
+
+    fn Picked<S>(p: UsingPair<S>, m: Registration::Method, s: Level<S>) → Sort {
+        Registration::Selected(p.b.g, p.first, p.kind, Some(m), p.opened(s), p.opened(s))
+    }
+
+    fn Reads<S>(p: UsingPair<S>, u: Level<S>) → Sort {
+        let d := p.b.block.live;
+        d.read_name(p.x).run(u) = (Ok(Object(p.first)), u)
+            ∧ d.read_name(p.y).run(u) = p.b.g.vm.ops.error(ReferenceError).run(u)
+    }
+
+    theorem between<S, R>(
+        p: UsingPair<S>, m: Registration::Method, s: Level<S>,
+        chosen: p.Picked(m, s),
+    ): ∃ u: Level<S>, Prefix<S, R>(p, m, s, u) ∧ p.Reads(u) {
+        let xs := p.list();
+        let x := Names::spelling(p.x);
+        let y := Names::spelling(p.y);
+        have names: Names::bindings(xs.syntax()) = Names::identifier(p.x) ++ Names::identifier(p.y) := Refl();
+        rw(Names::one_name(p.x), Names::one_name(p.y)) in names;
+        have ⟨u, env, done, current, stack, hit, stored, rest⟩ := ResourceBlock::first<S, R>(
+            p.b, p.kind, xs, p.valid, s, p.x, p.first, m, { rw(names); Inl(Refl()) }, chosen,
+        );
+        have present: u.records(u.lexical) = Some(env) := { rw(current); hit };
+        have apart := Declaration::distinct_names(Const, p.x, p.y, p.valid);
+        have waiting := rest(y, { rw(names); Inr(Inl(Refl())) }, apart);
+        have reached := ResourceBlock::reached_now<S, R>(p.b, p.kind, p.y, Object(p.second), u, env, present, waiting);
+        rw(current) in reached;
+        let d := p.b.block.live;
+        have before := d.read_filled(p.x, u, env, Immutable(true), Object(p.first), present, stored);
+        have after := d.read_pending(p.y, u, env, Immutable(true), present, waiting);
+        rw(p.b.shared) in after;
+        ⟨u, ⟨done, stack, reached⟩, before, after⟩
+    }
+
+    fn lookup<S>(p: UsingPair<S>) → Eval<Level<S>, Value> {
+        let g := p.b.g;
+        g.vm.ops.get(p.second, SymbolKey(Registration::first_key(g.keys, p.kind)), Object(p.second))
+    }
+
+    // If the getter throws, the program calls exactly the saved
+    // disposer. Its receiver and the full effects of the getter survive.
+    theorem rejected<S, R>(
+        p: UsingPair<S>, m: Registration::Method, d: Driver<S, R>, k: Declaration::Exit<Level<S>, R>, s, u: Level<S>,
+        ex: Value, w: Level<S>,
+        prefix: Prefix<S, R>(p, m, s, u),
+        failed: p.lookup().run(u) = (Err(ex), w),
+    ):
+        let c := Record::mk<Value>(Throwing(ex), None);
+        p.run(d, k, s) = ResourceBlock::close_one(d, k, s.lexical, p.kind, p.first, m, c,
+            save_stack(w, s.next, p.stack(m)))
+    {
+        let a := p.b.place(p.kind, p.x, s.next);
+        let b := p.b.place(p.kind, p.y, s.next);
+        let left := Declaration::immediate<Level<S>, R>(Object(p.first));
+        let right := Declaration::immediate<Level<S>, R>(Object(p.second));
+        let c := Record::mk<Value>(Throwing(ex), None);
+        have ⟨done, stack, ready⟩ := prefix;
+        have bad := Registration::first_throws(p.b.g, p.second, p.kind, u, ex, w, failed);
+        have stop := b.getter_throws(right, u, p.second, u, w, ex, ready, bad);
+        rw(stack) in stop;
+        have run := Declaration::later_failure(a, p.y, left, right, p.valid, dispose_at(d, s, k), p.opened(s), u,
+            save_stack(w, s.next, p.stack(m)), c, done, stop);
+        rw(dispose_at, saved(w, s.next, p.stack(m))) in run;
+        run
+    }
+}

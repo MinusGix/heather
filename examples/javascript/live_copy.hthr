@@ -1,0 +1,69 @@
+// The whole execution of { let a = value, b = a }. Both bindings
+// remain readable through the block handle after the outer scope has
+// been restored. Validity supplies the separation of a and b.
+import self::live_write;
+
+namespace Statement::LocalBlock {
+    fn copies<S, A, R>(
+        b: LocalBlock<S, A>,
+        slot: A,
+        keyword: Names::LetOrConst,
+        x, y: Names::BindingIdentifier,
+        v: Value,
+        valid: ∥Lexical::valid(keyword, Declaration::pair(x, y))∥,
+    ) → Run<Running<S, A>, Option<R>> {
+        let expr := Declaration::load<Running<S, A>, R>(b.live.site(), x);
+        execute<S, A, R>(b, slot, keyword, Declaration::pair(x, y),
+            (Declaration::immediate(v), Declaration::Initializer::Ordinary(expr)), valid)
+    }
+
+    theorem copied<S, A, R>(
+        b: LocalBlock<S, A>, slot: A, keyword: Names::LetOrConst, x, y: Names::BindingIdentifier, v: Value,
+        valid: ∥Lexical::valid(keyword, Declaration::pair(x, y))∥, k: Declaration::Exit<Running<S, A>, R>,
+        s: Running<S, A>,
+    ):
+        let selected := BlockInit::mode(Constant::keyword(keyword));
+        ∃ t: Running<S, A>, ∃ env: DeclarativeEnvironment,
+        b.copies(slot, keyword, x, y, v, valid, k, s) = k(Record::mk(Normal(None), None), t)
+            ∧ t.lexical = s.lexical
+            ∧ t.objects = s.objects
+            ∧ t.next = Succ(s.next)
+            ∧ t.records(s.next) = Some(env)
+            ∧ env.outer = Some(s.lexical)
+            ∧ env.entries(Names::spelling(x)) = Some(LocalBinding::mk(selected, Some(v)))
+            ∧ env.entries(Names::spelling(y)) = Some(LocalBinding::mk(selected, Some(v)))
+    {
+        let xs := Declaration::pair(x, y);
+        let d := b.live;
+        let t := enter(b.chunk(keyword, xs, valid), slot, s);
+        let a := Names::spelling(x);
+        let c := Names::spelling(y);
+        let mode := BlockInit::mode(Constant::keyword(keyword));
+        have ⟨env, hit, outer, heap, slots⟩ := b.reserved(keyword, xs, valid, slot, s);
+        have names: Names::bindings(xs) = Names::identifier(x) ++ Names::identifier(y) := Refl();
+        rw(Names::one_name(x), Names::one_name(y)) in names;
+        have pending := slots(a, { rw(names); Inl(Refl()) });
+        have second := slots(c, { rw(names); Inr(Inl(Refl())) });
+        let left := Declaration::immediate<Running<S, A>, R>(v);
+        have first := d.initialize(x, left, v, t, env, mode, t, env, hit, pending,
+            Declaration::evaluates(d.ops, a, v, t), hit, pending);
+        let next := env.initialize_binding(a, v, mode, pending);
+        let u := replace_record(s.next, next, t);
+        have at_x: next.entries(a) = Some(LocalBinding::mk(mode, Some(v))) := env.stored(a, _);
+        have apart := Declaration::distinct_names(keyword, x, y, valid);
+        have at_y: next.entries(c) = Some(LocalBinding::mk(mode, None)) := trans(env.frame(a, c, _, apart), second);
+        have saved := stored_record(s.next, next, t);
+        let right := Declaration::Initializer::Ordinary(Declaration::load<Running<S, A>, R>(d.site(), x));
+        have read := Live::delivers_read<S, A, R>(d, x, c, u, next, mode, v, saved, at_x);
+        have last := d.initialize(y, right, v, u, next, mode, u, next, saved, at_y, read, saved, at_y);
+        let both := next.initialize_binding(c, v, mode, at_y);
+        let done := replace_record(s.next, both, u);
+        let exit := λ (r: Record<Value>) (w: Running<S, A>) => k(r, w with { lexical = s.lexical });
+        have run := Declaration::normal<Running<S, A>, R>(d.site(), keyword, xs, (left, right), valid, exit, t,
+            Empty, done, ⟨Empty, u, first, last⟩);
+        have still: both.entries(a) = Some(LocalBinding::mk(mode, Some(v))) :=
+            trans(next.frame(c, a, _, λ eq => apart(eq.symm)), at_x);
+        ⟨done with { lexical = s.lexical }, both, run, Refl(), heap, Refl(), stored_record(s.next, both, u), outer,
+            still, next.stored(c, _)⟩
+    }
+}

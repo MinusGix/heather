@@ -1,0 +1,188 @@
+// Using and await using project to the constant declaration with
+// the same names for scope errors and block instantiation. The body
+// still runs the draft algorithms with its own disposal kind.
+import self::live_write;
+import self::declaration_using;
+
+namespace Statement {
+    struct ResourceBlock<S> {
+        block: LocalBlock<S, Registration::Stack>,
+        g: Registration::Context<Level<S>>,
+        shared: block.live.ops = g.vm.ops,
+    }
+
+    fn Driver<S, R> → Sort { Disposal::Driver<Registration::Method, Level<S>, Option<R>> }
+
+    fn dispose_at<S, R>(
+        d: Driver<S, R>,
+        s: Level<S>,
+        k: Declaration::Exit<Level<S>, R>,
+    ) → Declaration::Exit<Level<S>, R> {
+        λ c t => Disposal::interpret(d, Disposal::dispose(t.slots(s.next), c),
+            λ r u => k(r, u with { lexical = s.lexical }), t)
+    }
+}
+
+namespace Declaration {
+    theorem reached_at<S, R>(
+        g: Registration::Context<Statement::Level<S>>, kind: Disposal::Kind, q: Site<Statement::Level<S>>,
+        word: Names::BindingIdentifier, base: EnvironmentMethods<Statement::Level<S>>, id: ℕ,
+        rhs: Initializer<Statement::Level<S>, R>, s: Statement::Level<S>, v: Value, u: Statement::Level<S>,
+        address: base.declarative = Some(id),
+        found: Binding::resolve(q.running(s), Names::spelling(word), Omitted, q.code, q.global).run(s) =
+            (Ok(Binding(base, Names::spelling(word), Strict::is_strict(q.code))), s),
+        made: Delivers(produce(q.ops, Names::spelling(word), rhs), s, v, u),
+    ): ResourceSite::mk(g, kind, q, word, base, id).Reached(rhs, s, v, u) {
+        ⟨s, ⟨address, Strict::is_strict(q.code), found⟩, made⟩
+    }
+}
+
+namespace Statement::ResourceBlock {
+    fn chunk<S>(
+        b: ResourceBlock<S>,
+        xs: Declaration::ResourceList,
+        valid: ∥Lexical::valid(Const, xs.syntax())∥,
+    ) → Chunk<S> {
+        b.block.chunk(Const, xs.syntax(), valid)
+    }
+
+    fn start<S>(
+        b: ResourceBlock<S>,
+        xs: Declaration::ResourceList,
+        valid: ∥Lexical::valid(Const, xs.syntax())∥,
+        s: Level<S>,
+    ) → Level<S> {
+        resource_level(b.chunk(xs, valid), s)
+    }
+
+    fn run<S, R>(
+        b: ResourceBlock<S>,
+        kind: Disposal::Kind,
+        xs: Declaration::ResourceList,
+        inputs: Declaration::Inputs<Level<S>, R>(xs.syntax()),
+        valid: ∥Lexical::valid(Const, xs.syntax())∥,
+        d: Driver<S, R>,
+    ) → Run<Level<S>, Option<R>> {
+        let body := Declaration::use_resources(ledger(b.g), kind, b.block.live.site(), xs, inputs, valid);
+        resource_block(b.chunk(xs, valid), d, λ _ => body)
+    }
+
+    fn filled<S>(id: ℕ, env: DeclarativeEnvironment, name: JSString, v: Value, t: Level<S>) → Level<S> {
+        replace_record(id, env.replace_entry(name, Some(LocalBinding::mk(Immutable(true), Some(v)))), t)
+    }
+
+    fn place<S>(
+        b: ResourceBlock<S>,
+        kind: Disposal::Kind,
+        word: Names::BindingIdentifier,
+        id: ℕ,
+    ) → Declaration::ResourceSite<S> {
+        let live := b.block.live;
+        Declaration::ResourceSite::mk(b.g, kind, live.site(), word, live.methods(id), id)
+    }
+
+    theorem entry<S>(
+        b: ResourceBlock<S>, xs: Declaration::ResourceList, valid: ∥Lexical::valid(Const, xs.syntax())∥, s: Level<S>,
+    ):
+        let t := b.start(xs, valid, s);
+        t.lexical = s.next
+            ∧ t.slots(s.next) = []
+            ∧ t.objects = s.objects
+            ∧ ∃ env: DeclarativeEnvironment, t.records(s.next) = Some(env)
+                ∧ env.outer = Some(s.lexical)
+                ∧ BlockInit::Slots(env, Names::bindings(xs.syntax()), true)
+    {
+        have blank := current(b.chunk(xs, valid), [], s).right.right.right;
+        have ⟨env, present, outer, heap, slots⟩ := b.block.reserved(Const, xs.syntax(), valid, [], s);
+        ⟨Refl(), blank, heap, env, present, outer, slots⟩
+    }
+
+    theorem resolve_here<S, R>(
+        b: ResourceBlock<S>, kind: Disposal::Kind, word: Names::BindingIdentifier,
+        rhs: Declaration::Initializer<Level<S>, R>, v: Value, s, u: Level<S>, env: DeclarativeEnvironment,
+        hit: s.records(s.lexical) = Some(env),
+        pending: env.entries(Names::spelling(word)) = BlockInit::pending(true),
+        made: Declaration::Delivers(Declaration::produce(b.block.live.ops, Names::spelling(word), rhs), s, v, u),
+    ): b.place(kind, word, s.lexical).Reached(rhs, s, v, u) {
+        let d := b.block.live;
+        let x := Names::spelling(word);
+        let strict := Strict::is_strict(d.code);
+        have yes := env.waiting(x, Immutable(true), strict, v, pending).left;
+        have found := d.selected(x, s, env, hit, yes);
+        Declaration::reached_at(b.g, kind, d.site(), word, d.methods(s.lexical), s.lexical,
+            rhs, s, v, u, Refl(), found, made)
+    }
+
+    theorem arrived<S, R>(
+        b: ResourceBlock<S>, kind: Disposal::Kind, xs: Declaration::ResourceList,
+        valid: ∥Lexical::valid(Const, xs.syntax())∥, s: Level<S>, word: Names::BindingIdentifier,
+        rhs: Declaration::Initializer<Level<S>, R>, v: Value, u: Level<S>,
+        here: Mem(Names::spelling(word), Names::bindings(xs.syntax())),
+        made: Declaration::Delivers(Declaration::produce(b.block.live.ops, Names::spelling(word), rhs), b.start(xs, valid, s), v, u),
+    ): b.place(kind, word, s.next).Reached(rhs, b.start(xs, valid, s), v, u) {
+        let t := b.start(xs, valid, s);
+        have ⟨current, _, _, env, hit, _, slots⟩ := b.entry(xs, valid, s);
+        have present: t.records(t.lexical) = Some(env) := { rw(current); hit };
+        have ready := b.resolve_here(kind, word, rhs, v, t, u, env, present, slots(Names::spelling(word), here), made);
+        rw(current) in ready;
+        ready
+    }
+
+    theorem member(word: Names::BindingIdentifier):
+        Mem(Names::spelling(word), Names::bindings(OneBinding(LexInit(word))))
+    {
+        have names: Names::bindings(OneBinding(LexInit(word))) = Names::identifier(word) := Refl();
+        rw(names, Names::one_name);
+        Inl(Refl())
+    }
+
+    theorem initial<S, R>(
+        b: ResourceBlock<S>, kind: Disposal::Kind, word: Names::BindingIdentifier,
+        valid: ∥Lexical::valid(Const, OneBinding(LexInit(word)))∥, s: Level<S>, v: Value,
+    ):
+        let t := b.start(FirstResource(word), valid, s);
+        b.place(kind, word, s.next).Reached(Declaration::immediate<Level<S>, R>(v), t, v, t)
+    {
+        let t := b.start(FirstResource(word), valid, s);
+        b.arrived(kind, FirstResource(word), valid, s, word, Declaration::immediate<Level<S>, R>(v), v, t,
+            member(word), Declaration::evaluates(b.block.live.ops, Names::spelling(word), v, t))
+    }
+
+    theorem single<S, R>(
+        b: ResourceBlock<S>, kind: Disposal::Kind, word: Names::BindingIdentifier,
+        rhs: Declaration::Initializer<Level<S>, R>, valid: ∥Lexical::valid(Const, OneBinding(LexInit(word)))∥,
+        d: Driver<S, R>, k: Declaration::Exit<Level<S>, R>, s: Level<S>,
+    ):
+        let finish := dispose_at(d, s, k);
+        let t := b.start(FirstResource(word), valid, s);
+        b.run<S, R>(kind, FirstResource(word), rhs, valid, d, k, s)
+        = b.place(kind, word, s.next).action(rhs, λ _ => finish(Record::mk(Normal(None), None)), finish, t)
+    {
+        Declaration::use_one(b.place(kind, word, s.next), rhs, valid, dispose_at(d, s, k), b.start(FirstResource(word), valid, s))
+    }
+
+    theorem failed_empty<S, R>(
+        b: ResourceBlock<S>, kind: Disposal::Kind, word: Names::BindingIdentifier,
+        rhs: Declaration::Initializer<Level<S>, R>, valid: ∥Lexical::valid(Const, OneBinding(LexInit(word)))∥,
+        d: Driver<S, R>, k: Declaration::Exit<Level<S>, R>, s: Level<S>, c: Record<Value>, t: Level<S>,
+        failed: Declaration::Escapes(b.place(kind, word, s.next).action(rhs), b.start(FirstResource(word), valid, s), c, t),
+        empty: t.slots(s.next) = [],
+    ): b.run<S, R>(kind, FirstResource(word), rhs, valid, d, k, s) = k(c, t with { lexical = s.lexical }) {
+        let next := dispose_at(d, s, k);
+        rw(b.single(kind, word, rhs, valid, d, k, s), failed(λ _ => next(Record::mk(Normal(None), None)), next), dispose_at, empty);
+        Refl()
+    }
+
+    theorem completed<S, R>(
+        b: ResourceBlock<S>, kind: Disposal::Kind, word: Names::BindingIdentifier,
+        rhs: Declaration::Initializer<Level<S>, R>, valid: ∥Lexical::valid(Const, OneBinding(LexInit(word)))∥,
+        d: Driver<S, R>, k: Declaration::Exit<Level<S>, R>, s, t: Level<S>,
+        written: Declaration::Delivers(b.place(kind, word, s.next).action(rhs), b.start(FirstResource(word), valid, s), Unused, t),
+    ):
+        b.run<S, R>(kind, FirstResource(word), rhs, valid, d, k, s)
+        = dispose_at(d, s, k, Record::mk(Normal(None), None), t)
+    {
+        let next := dispose_at(d, s, k);
+        trans(b.single(kind, word, rhs, valid, d, k, s), written(λ _ => next(Record::mk(Normal(None), None)), next))
+    }
+}

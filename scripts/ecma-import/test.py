@@ -13612,12 +13612,14 @@ class Check(unittest.TestCase):
         source = file.read_text()
         self.assertEqual(source.count(old), 1)
         path.write_text(source.replace(old, wrong))
-        valid = self.check(path.name)
-        self.assertEqual(valid.returncode, 0, valid.stdout)
-        failed = self.check(law)
-        self.assertNotEqual(failed.returncode, 0, failed.stdout)
-        self.assertIn(law + ":", failed.stdout)
-        path.write_text(source)
+        try:
+            valid = self.check(path.name)
+            self.assertEqual(valid.returncode, 0, valid.stdout)
+            failed = self.check(law)
+            self.assertNotEqual(failed.returncode, 0, failed.stdout)
+            self.assertIn(law + ":", failed.stdout)
+        finally:
+            path.write_text(source)
 
     def test_instantiation_laws_reject_wrong_function_objects(self):
         source = instantiation_model.RULES
@@ -13704,6 +13706,29 @@ class Check(unittest.TestCase):
         ):
             with self.subTest(before=old):
                 self.reject_mutation(resource_declaration.OUTPUT, old, wrong, client + ".hthr")
+
+    def test_live_declarations_need_the_reserved_record_and_actual_value(self):
+        for module, old, wrong, client in (
+            ("live_record", "Some(_) => d.methods(s.lexical)",
+             "Some(_) => d.methods(s.next)", "live_lookup"),
+            ("live_record", "replace_record<S, A>(id);", "replace_record<S, A>(Succ(id));", "live_lookup"),
+            ("record_access", "env.initialize_binding(name, value,", "env.initialize_binding(name, Undefined,", "binding_tdz"),
+            ("record_access", "Some(Ok(v)) => (Ok(v), s)", "Some(Ok(v)) => (Ok(Null), s)", "declarative_scope"),
+            ("live_entry", "block(b.chunk(keyword, xs, valid), slot, λ _ => body)", "body", "live_copy"),
+        ):
+            with self.subTest(module=module, before=old):
+                self.reject_mutation(DIRECTORY / f"{module}.hthr", old, wrong, client + ".hthr")
+
+    def test_live_cleanup_keeps_the_handle_wait_and_both_errors(self):
+        for module, old, wrong, client in (
+            ("live_record", "Some(id),", "Some(Succ(id)),", "live_resources"),
+            ("live_resources", "Immutable(true), Some(v)", "Immutable(false), Some(v)", "live_null"),
+            ("disposal_driver", "λ k => d.pause(rest(k))", "λ k => rest(k)", "disposal_direct"),
+            ("disposal", "Suppress(fields(x, y)", "Suppress(fields(y, x)", "live_cleanup"),
+            ("disposal", 'JSString::ascii("error")', 'JSString::ascii("suppressed")', "live_suppression"),
+        ):
+            with self.subTest(module=module, before=old):
+                self.reject_mutation(DIRECTORY / f"{module}.hthr", old, wrong, client + ".hthr")
 
     def test_statement_list_proofs_need_both_states_and_the_original_payload(self):
         for old, wrong, law in (

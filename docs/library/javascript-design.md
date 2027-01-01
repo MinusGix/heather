@@ -1581,6 +1581,25 @@ hypothesis on the skipped expression. [`self_initialization`](../../examples/jav
 also covers `let x = x`. The spelling lemma connects the parsed binding
 and reference forms, including `yield` and `await` where permitted.
 
+For the examples above, [block entry](../../examples/javascript/live_entry.hthr)
+derives those waiting cells. Its input is a single declaration with a
+valid binding list. `reserved` follows `BlockDeclarationInstantiation`
+to the freshly installed record. [The live methods](../../examples/javascript/live_record.hthr)
+keep its handle. When the next expression uses a reference, the method
+looks up the record in the state of that call. This lets a closure see a
+later write through an earlier reference. [`retained`](../../examples/javascript/live_lookup.hthr)
+also proves that the write leaves other names, handles and disposal
+stacks alone.
+
+[`copied`](../../examples/javascript/live_copy.hthr) runs the whole
+first block with a supplied first value. Both bindings hold it when the
+caller regains control. The block record is still in the store and the
+outer lexical environment is current again. [`forward_read` and
+`self_read`](../../examples/javascript/live_tdz.hthr) follow the
+premature read through exception allocation and the same restoration.
+An outer binding of the same name cannot change the result. For an
+observable use of that timing, see [a disposer getter](javascript-disposal.md#can-a-getter-read-the-new-binding).
+
 Trace `scripts/ecma-import/translate.py --show value_binding`.
 The [reader](../../scripts/ecma-import/declaration_model.py) checks
 that both branches define the same local. An anonymous function receives

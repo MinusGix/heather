@@ -193,9 +193,59 @@ checks the syntax flags, restricted line breaks, cover requirement,
 `BoundNames`, `IsConstantDeclaration` and shared early errors. The
 list theorem reduces the remaining static checks to distinct names
 and the exclusion of `let`. The caller supplies the parsed head and
-the evaluation of each initializer. The proof assumes resolution
-to a particular installed record. The [plain case](javascript-design.md#when-can-a-declaration-read-its-neighbour)
+the evaluation of each initializer. The general order proof takes the
+resolved base as a premise. For a declaration in its own block we
+can [derive the base](../../examples/javascript/live_resources.hthr)
+from block entry. The [plain case](javascript-design.md#when-can-a-declaration-read-its-neighbour)
 also compares `let` and `const` across editions.
+
+## Can a getter read the new binding?
+
+```js
+function example() {
+  const marker = Symbol()
+  const x = "outer"
+  try {
+    using a = { [Symbol.dispose]() { throw marker } },
+          x = { get [Symbol.dispose]() { return x } }
+  } catch (e) {
+    return [e instanceof SuppressedError, e.error === marker,
+            e.suppressed instanceof ReferenceError, x]
+  }
+}
+```
+
+This returns `[true, true, true, "outer"]`. The getter runs during
+registration. Its `x` is the inner binding and the write is still to
+come. The first binding `a` already holds the first object. The
+[proof at the comma](../../examples/javascript/live_pair.hthr)
+derives both reads, including the `ReferenceError` from the second.
+The failed registration leaves one method on the stack. Cleanup calls
+it with the first object as receiver and no arguments.
+
+[`suppressed`](../../examples/javascript/live_suppression.hthr) follows
+that call to the two property names, values, allocation state and
+restoration of the caller's scope. The same theorem applies to
+`await using` and `Symbol.asyncDispose` when the first method throws
+before returning. If it returns normally instead, [`after_call` and
+`settled`](../../examples/javascript/live_cleanup.hthr) distinguish
+the synchronous return, fulfillment and rejection. Only the async
+return introduces an await here.
+
+The theorem starts with two object identities. It assumes that the
+first method lookup returns a callable without changing the state,
+that the second getter executes the indicated name read and that
+the first method throws. It uses the actual lookup, binding and
+disposal algorithms. Object literal evaluation, getter and method
+bodies, the allocator and the promise scheduler remain inputs.
+
+Moving the read from the getter into the returned function changes
+the answer. [`ready_to_call`](../../examples/javascript/live_capture.hthr)
+proves that the single-resource binding now holds the receiver at
+cleanup. [`nullish`](../../examples/javascript/live_null.hthr) also
+tracks a `null` or `undefined` binding through initialization. There
+is no method to invoke. `await using` still pauses before restoring
+the outer environment.
 
 ## How does a method get onto the stack?
 

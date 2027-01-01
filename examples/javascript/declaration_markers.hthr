@@ -25,7 +25,7 @@ namespace Declaration {
         };
         And::mk(
             {
-                rw(retained(d, id, mode, rhs, done, k, s, entry), got(d.put(name, done), k), Local::put, insist, bad);
+                rw(retained(d, id, mode, rhs, done, k, s, entry), got(d.put(name, done), k), Local::put, commit, insist, bad);
                 Refl()
             },
             {

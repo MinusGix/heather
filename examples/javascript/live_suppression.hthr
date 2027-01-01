@@ -1,0 +1,119 @@
+// Tie the callback in the disposal interpreter to the Call operation
+// of the registration VM. Promise creation, waiting and SuppressedError
+// allocation stay explicit, so a caller can observe the exact order.
+import self::live_cleanup;
+import self::registration_wrap;
+
+namespace Registration {
+    theorem direct<S>(
+        g: Context<S>, obj: ℕ, kind: Disposal::Kind, id: ℕ, s, t: S,
+        hit: Found(g.vm, obj, first_key(g.keys, kind), id, s, t),
+    ): Selected(g, obj, kind, Some(DirectDispose(id)), s, t) {
+        match kind {
+            SyncDispose => Inr(⟨id, hit, Refl()⟩),
+            AsyncDispose => Inl(⟨id, hit, Refl()⟩),
+        }
+    }
+}
+
+namespace Statement {
+    struct Cleanup<S, R>(g: Registration::Context<Level<S>>) {
+        make: Registration::New(g.vm),
+        wait: Value → (Result<Value, Value> → Level<S> → Option<R>) → Level<S> → Option<R>,
+        pause: (Level<S> → Option<R>) → Level<S> → Option<R>,
+        suppress: Disposal::Fields → Level<S> → (ℕ × Level<S>),
+    }
+
+    fn cleanup<S, R>(g: Registration::Context<Level<S>>, h: Cleanup<S, R>(g)) → Driver<S, R> {
+        Disposal::Driver::mk(Registration::invoke(g.vm, h.make), h.wait, h.pause, h.suppress)
+    }
+}
+
+namespace Statement::UsingPair {
+    fn self_error<S>(p: UsingPair<S>, u: Level<S>) → ℕ × Level<S> {
+        p.b.g.vm.ops.allocate(ReferenceError, u)
+    }
+
+    fn at_call<S>(p: UsingPair<S>, m: Registration::Method, s, u: Level<S>) → Level<S> {
+        save_stack(p.self_error(u).snd, s.next, p.stack(m))
+    }
+
+    theorem self_read<S, R>(
+        p: UsingPair<S>, m: Registration::Method, d: Driver<S, R>, k: Declaration::Exit<Level<S>, R>, s: Level<S>,
+        chosen: p.Picked(m, s),
+    ):
+        ∃ u: Level<S>, p.Reads(u)
+            ∧ (p.lookup().run(u) = p.b.block.live.read_name(p.y).run(u)
+                → p.run(d, k, s) = ResourceBlock::close_one(d, k, s.lexical, p.kind, p.first, m,
+                    Disposal::raised(Object(p.self_error(u).fst)), p.at_call(m, s, u)))
+    {
+        have ⟨u, prefix, reads⟩ := between<S, R>(p, m, s, chosen);
+        let error := p.self_error(u);
+        ⟨u, reads, λ get => p.rejected(m, d, k, s, u, Object(error.fst), error.snd, prefix, trans(get, reads.right))⟩
+    }
+
+    // The same conditional proof covers a successful return, a
+    // synchronous throw and a rejected await. The result is independent
+    // of every other method or outer name.
+    theorem cleanup_after_read<S, R>(
+        p: UsingPair<S>, id: ℕ, h: Cleanup<S, R>(p.b.g), k: Declaration::Exit<Level<S>, R>, s: Level<S>,
+        hit: Registration::Found(p.b.g.vm, p.first, Registration::first_key(p.b.g.keys, p.kind), id,
+            p.opened(s), p.opened(s)),
+    ):
+        let m := Registration::Method::DirectDispose(id);
+        let d := cleanup(p.b.g, h);
+        ∃ u: Level<S>, p.Reads(u) ∧ (p.lookup().run(u) = p.b.block.live.read_name(p.y).run(u)
+            → {
+                let call := p.b.g.vm.invoke(id, hit.right, Object(p.first), []).run(p.at_call(m, s, u));
+                p.run(d, k, s) = Disposal::after_call(d, λ c t => k(c, t with { lexical = s.lexical }),
+                    p.kind, Object(p.self_error(u).fst), call.fst, call.snd)
+            })
+    {
+        let g := p.b.g;
+        let m := Registration::Method::DirectDispose(id);
+        let d := cleanup(g, h);
+        have picked := Registration::direct(g, p.first, p.kind, id, p.opened(s), p.opened(s), hit);
+        have ⟨u, reads, proof⟩ := p.self_read(m, d, k, s, picked);
+        let next := λ (c: Record<Value>) (t: Level<S>) => k(c, t with { lexical = s.lexical });
+        let w := p.at_call(m, s, u);
+        let older := Value::Object(p.self_error(u).fst);
+        let call := g.vm.invoke(id, hit.right, Object(p.first), []).run(w);
+        have actual: d.call(m, Object(p.first)).run(w) = (call.fst, call.snd) := {
+            have dispatch: d.call(m, Object(p.first)) = g.vm.invoke(id, hit.right, Object(p.first), []) :=
+                Registration::dispatch(g.vm, h.make, id, Object(p.first), hit.right);
+            rw(dispatch);
+            Refl()
+        };
+        ⟨u, reads, λ get => trans(proof(get),
+            Disposal::one_after_throw(d, p.kind, m, p.first, next, w, call.snd, older, call.fst, actual))⟩
+    }
+
+    // In { using a = first, x = second } or its async counterpart,
+    // let the second getter read x and let the first method throw.
+    // The pending ReferenceError is the suppressed value. Neither
+    // case can suspend and the caller resumes in the parent scope.
+    theorem suppressed<S, R>(
+        p: UsingPair<S>, id: ℕ, h: Cleanup<S, R>(p.b.g), k: Declaration::Exit<Level<S>, R>, s: Level<S>,
+        hit: Registration::Found(p.b.g.vm, p.first, Registration::first_key(p.b.g.keys, p.kind), id,
+            p.opened(s), p.opened(s)),
+    ):
+        let m := Registration::Method::DirectDispose(id);
+        let d := cleanup(p.b.g, h);
+        ∃ u: Level<S>, p.Reads(u) ∧ (p.lookup().run(u) = p.b.block.live.read_name(p.y).run(u)
+            → ∀ newer: Value, ∀ t: Level<S>,
+            p.b.g.vm.invoke(id, hit.right, Object(p.first), []).run(p.at_call(m, s, u)) = (Err(newer), t)
+                → {
+                    let fields := Disposal::Fields::mk(StringKey(JSString::ascii("error")), newer,
+                        StringKey(JSString::ascii("suppressed")), Object(p.self_error(u).fst));
+                    let e := h.suppress(fields, t);
+                    p.run(d, k, s) = k(Disposal::raised(Object(e.fst)), e.snd with { lexical = s.lexical })
+                })
+    {
+        have ⟨u, reads, proof⟩ := p.cleanup_after_read(id, h, k, s, hit);
+        ⟨u, reads, λ get newer t call => {
+            have closed := proof(get);
+            rw(call) in closed;
+            closed
+        }⟩
+    }
+}

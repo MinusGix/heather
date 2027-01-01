@@ -1,0 +1,73 @@
+// EnvironmentMethods has a total action for every name and state.
+// Initialization requires an uninitialized binding. Reading and deletion
+// require a binding. Keep arbitrary extensions outside those domains.
+import self::declarative_laws;
+
+struct OutsideBindingDomain<S> {
+    initialize: JSString → Value → Eval<S, Unit>,
+    read: JSString → Bool → Eval<S, Value>,
+    erase: JSString → Eval<S, Bool>,
+}
+
+// An environment is either the focus of a local store or a cell
+// reached through a handle. All four actions start with the record
+// at call time. Only a successful mutation invokes the supplied save.
+namespace DeclarativeEnvironment {
+    fn get_here<S>(
+        env: DeclarativeEnvironment,
+        ops: PropertyOps<S>,
+        outside: OutsideBindingDomain<S>,
+        name: JSString,
+        strict: Bool,
+        s: S,
+    ) → Result<Value, Value> × S {
+        match env.inspect(name, strict) {
+            None => outside.read(name, strict).run(s),
+            Some(Err(e)) => ops.error(e).run(s),
+            Some(Ok(v)) => (Ok(v), s),
+        }
+    }
+
+    fn begin_here<S>(
+        env: DeclarativeEnvironment,
+        save: DeclarativeEnvironment → S → S,
+        outside: OutsideBindingDomain<S>,
+        name: JSString,
+        value: Value,
+        s: S,
+    ) → Result<Unit, Value> × S {
+        env.visit(name, λ _ => outside.initialize(name, value).run(s), λ cell => match cell {
+            LocalBinding::mk(mode, None) => λ hit =>
+                (Ok(()), save(env.initialize_binding(name, value, mode, hit), s)),
+            LocalBinding::mk(_, Some(_)) => λ _ => outside.initialize(name, value).run(s),
+        })
+    }
+
+    fn put_here<S>(
+        env: DeclarativeEnvironment,
+        save: DeclarativeEnvironment → S → S,
+        ops: PropertyOps<S>,
+        name: JSString,
+        v: Value,
+        strict: Bool,
+        s: S,
+    ) → Result<Unit, Value> × S {
+        match env.set_mutable_binding(name, v, strict) {
+            Err(e) => ops.error(e).run(s),
+            Ok(next) => (Ok(()), save(next, s)),
+        }
+    }
+
+    fn remove_here<S>(
+        env: DeclarativeEnvironment,
+        save: DeclarativeEnvironment → S → S,
+        outside: OutsideBindingDomain<S>,
+        name: JSString,
+        s: S,
+    ) → Result<Bool, Value> × S {
+        match env.erase(name) {
+            None => outside.erase(name).run(s),
+            Some((b, next)) => (Ok(b), save(next, s)),
+        }
+    }
+}

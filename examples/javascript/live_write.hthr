@@ -1,0 +1,71 @@
+// A pure value and a read of a previously initialized name both run
+// the generated GetValue. Either can supply the next initializer.
+import self::live_entry;
+import self::declaration_pair;
+
+namespace Declaration {
+    fn immediate<S, R>(v: Value) → Initializer<S, R> {
+        Ordinary(λ pass _ => pass(Immediate(v)))
+    }
+
+    theorem evaluates<S, R>(ops: PropertyOps<S>, name: JSString, v: Value, s: S):
+        Delivers(produce(ops, name, immediate<S, R>(v)), s, v, s)
+    {
+        λ _ _ => Refl()
+    }
+}
+
+namespace Statement::Live {
+    theorem delivers_read<S, A, R>(
+        d: Live<S, A>, word: Names::BindingIdentifier, name: JSString, s: Running<S, A>, env: DeclarativeEnvironment,
+        mode: BindingMode, v: Value,
+        hit: s.records(s.lexical) = Some(env),
+        ready: env.entries(Names::spelling(word)) = Some(LocalBinding::mk(mode, Some(v))),
+    ):
+        let expr := Declaration::load<Running<S, A>, R>(d.site(), word);
+        Declaration::Delivers(Declaration::produce(d.ops, name, Declaration::Initializer::Ordinary(expr)), s, v, s)
+    {
+        let x := Names::spelling(word);
+        let strict := Strict::is_strict(d.code);
+        let expr := Declaration::load<Running<S, A>, R>(d.site(), word);
+        let target: Target<Running<S, A>, PropertyName<Running<S, A>>> :=
+            Located(Binding(d.methods(s.lexical), x, strict));
+        let result: ReadBack<Target<Running<S, A>, PropertyKey>> :=
+            ReadBack::mk(v, Located(Binding(d.methods(s.lexical), x, strict)));
+        have yes: env.has_binding(x) = true := by rw(DeclarativeEnvironment::has_binding, ready);
+        have found := d.selected(x, s, env, hit, yes);
+        have got: Declaration::Delivers(expr, s, target, s) := {
+            apply Declaration::delivers;
+            rw(Eval::map, Eval::bind, Declaration::spelling, found);
+            Refl()
+        };
+        have read := d.read_value(s.lexical, x, strict, s, env, v, hit, env.read(x, mode, strict, v, ready));
+        Declaration::read(d.ops, name, expr, s, target, s, result, s, got, read)
+    }
+
+    theorem initialize<S, A, R>(
+        d: Live<S, A>, word: Names::BindingIdentifier, rhs: Declaration::Initializer<Running<S, A>, R>, v: Value,
+        s: Running<S, A>, before: DeclarativeEnvironment, mode: BindingMode, t: Running<S, A>,
+        after: DeclarativeEnvironment,
+        hit: s.records(s.lexical) = Some(before),
+        waiting: before.entries(Names::spelling(word)) = Some(LocalBinding::mk(mode, None)),
+        result: Declaration::Delivers(Declaration::produce(d.ops, Names::spelling(word), rhs), s, v, t),
+        now: t.records(s.lexical) = Some(after),
+        pending: after.entries(Names::spelling(word)) = Some(LocalBinding::mk(mode, None)),
+    ):
+        let updated := after.initialize_binding(Names::spelling(word), v, mode, pending);
+        Declaration::Delivers(Declaration::value_binding(d.site(), word, rhs), s, Empty, replace_record(s.lexical, updated, t))
+    {
+        let x := Names::spelling(word);
+        let strict := Strict::is_strict(d.code);
+        let base := d.methods(s.lexical);
+        have yes := before.waiting(x, mode, strict, v, waiting).left;
+        have found := d.selected(x, s, before, hit, yes);
+        have written := d.write_here(s.lexical, x, v, t, after, mode, now, pending);
+        λ done k => {
+            rw(Declaration::destination(d.site(), word, rhs, done, k, s, s, base, strict, found),
+                result(Declaration::commit(base, x, done), k), Declaration::commit, Declaration::insist, written);
+            Refl()
+        }
+    }
+}
