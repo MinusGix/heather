@@ -226,5 +226,23 @@
     "date": "2026-12-31T21:12:10Z",
     "failed": 1,
     "summary": "Clean master, check --root lib lib/native/resource/native_bridge_sound.hthr --wire-out and replay --json. One supplemental reference replay failed. Two of 6,539 declarations reached 100,000,000 steps and six depended on them. The arena kernel accepted all entries in the byte-identical branch bundle."
+  },
+  {
+    "commit": "718dfee3b96b837b4a2b9f0da51010ed8a800be1",
+    "date": "2027-01-01T00:58:26Z",
+    "failed": 1,
+    "summary": "Clean master, git diff --check 718dfee3b^ 718dfee3b. One failed check, two new blank lines at EOF in executables_with_resources.rs and defer_and_resources.rs."
+  },
+  {
+    "commit": "718dfee3b96b837b4a2b9f0da51010ed8a800be1",
+    "date": "2027-01-01T01:00:42Z",
+    "failed": 1,
+    "summary": "Clean master, scripts/test --lints. One lint suite failed on four denied warnings. One collapsible match in k1-arena/src/calls.rs and three manual is_multiple_of checks in k1-cli/src/inspect/elf.rs."
+  },
+  {
+    "commit": "718dfee3b96b837b4a2b9f0da51010ed8a800be1",
+    "date": "2027-01-01T01:14:49Z",
+    "failed": 1,
+    "summary": "Clean master, scripts/test -p heather-k1-cli --test library the_rest_of_std_in_the_small_kernel. One failed, seven filtered out. Thirteen of 16,878 declarations exceed the 5,000,000-step budget beyond the recorded list. Nine are in std::world::multi_disk, three in open_fd and one in open_fd_list."
   }
 ]
