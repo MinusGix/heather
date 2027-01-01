@@ -63,7 +63,7 @@ CHOSEN = [(SAME, *c) for c in [
     ("`same_calls` says yes on trial exhaustion", "Err(Error::Fuel | Error::Depth | Error::Overflow) => Ok(false),", "Err(Error::Fuel | Error::Depth | Error::Overflow) => Ok(true),"),
 ]] + [(f"crates/k1-arena/src/{file}.rs", *c) for file, *c in [
     # Projection-aware `unlike` / `project`.
-    ("calls", "`unlike` skips universe levels", "&& p.id == q.id && p.ls == q.ls && p.args.len() == q.args.len()", "&& p.id == q.id && p.args.len() == q.args.len()"),
+    ("calls", "`unlike` skips universe levels", "p.id == q.id && p.ls == q.ls && p.args.len() == q.args.len()", "p.id == q.id && p.args.len() == q.args.len()"),
     ("calls", "`project` takes wrong projection field", "let mut u = *made.get(params + field).ok_or(Error::InvalidBlock)?;", "let mut u = *made.get(params).ok_or(Error::InvalidBlock)?;"),
     # From where on the type of an open term is remembered.
     ("judge", "a type is remembered from one variable too far out", KEY, "self.vm.env_from(n.innermost() + 1).unwrap_or(self.vm.root(0))"),
@@ -92,7 +92,7 @@ CHOSEN = [(SAME, *c) for c in [
     # Bytecode VM (`vm.rs`) soundness invariants.
     ("vm", "VM StructProj extracts wrong field", "let idx = p + usize::from(field);", "let idx = p;"),
     ("vm", "VM BranchRec picks first arm without matching ctor", "let matched = s.arms.iter().find(|a| a.ctor_id == made && values_len == p + usize::from(a.field_count));", "let matched = s.arms.first();"),
-    ("vm", "VM gate_memo aliases distinct gates", "Some(GateKey::Closure(family, w0 as u32, (w0 >> 32) as u16, w1 as u32))", "Some(GateKey::Closure(family, 0, 0, 0))"),
+    ("vm", "VM gate_memo aliases distinct gates", "Some(GateKey::Closure(family, unit, chunk, ls))", "Some(GateKey::Closure(family, 0, 0, 0))"),
     ("vm", "VM FastCall Zip ignores uncomputed gate cases", "if (known_mask & mc) == mc {", "if true {"),
     ("vm", "VM CallDef fast path drops universe levels", "frame = VmFrame { unit: u_idx, pc: code_start, ls, slot_base: slot_base as u32 };", "frame = VmFrame { unit: u_idx, pc: code_start, ls: 0, slot_base: slot_base as u32 };"),
     ("vm", "VM PairedStep skips forcing residual thunk", "self.vm.vm_rt.push_switch_nat(mode, motive, base, step, x2)?;", "return self.fire_switch_nat(mode, motive, base, step, x2, x2, cur_val, force_target);"),
