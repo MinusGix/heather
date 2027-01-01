@@ -1,0 +1,99 @@
+// A command travels along an EventMap, but its replies travel
+// backwards. To replay an existing trace in a larger interface we
+// need to choose a reply which maps back to each recorded reply.
+// Both injections into a sum have this property by construction.
+import self::core;
+import self::trace;
+
+struct EventMap::Section(E: Events, F: Events, m: EventMap(E, F)) {
+    send: (c: E.Cmd) → E.Resp(c) → F.Resp(m.cmd(c)),
+    back: (c: E.Cmd) → (a: E.Resp(c)) → m.back(c, send(c, a)) = a,
+}
+
+fn EventMap::left_section(D: Events, E: Events) → EventMap::Section(D, D.sum(E), left(D, E)) {
+    EventMap::Section::mk(λ _ a => a, λ _ _ => Refl())
+}
+
+fn EventMap::right_section(D: Events, E: Events) → EventMap::Section(E, D.sum(E), right(D, E)) {
+    EventMap::Section::mk(λ _ a => a, λ _ _ => Refl())
+}
+
+fn Trace::translate<R>(
+    E: Events,
+    F: Events,
+    m: EventMap(E, F),
+    s: EventMap::Section(E, F, m),
+    tr: Trace<R>(E),
+) → Trace<R>(F) {
+    match tr {
+        TEnd => TEnd,
+        TRet(r) => TRet(r),
+        TCall(c) => TCall(m.cmd(c)),
+        TAns(c, a, rest) => TAns(m.cmd(c), s.send(c, a), translate(E, F, m, s, rest)),
+    }
+}
+
+theorem IsTrace::translate<R>(
+    E: Events, F: Events, m: EventMap(E, F), s: EventMap::Section(E, F, m), t: ITree<R>(E), tr: Trace<R>(E),
+    it: IsTrace(E, t, tr),
+): IsTrace(F, ITree::translate(E, F, m, t), Trace::translate(E, F, m, s, tr)) {
+    match t generalizing (tr, it) {
+        Ret(x) => {
+            let w: RetTrace<R>(E, x, tr) := it;
+            match w {
+                Stopped(e) => Stopped(cong_fn(Trace::translate(E, F, m, s), e)),
+                TraceReturned(e) => TraceReturned(cong_fn(Trace::translate(E, F, m, s), e)),
+            }
+        },
+        Tau(t) with (rec) => rec(tr, it),
+        Vis(c, k) with (rec) => {
+            let w: VisTrace<R>(E, c, tr, λ a rest => IsTrace(E, k(a), rest)) := it;
+            match w {
+                Prefix(e) => Prefix(cong_fn(Trace::translate(E, F, m, s), e)),
+                TracePending(e) => TracePending(cong_fn(Trace::translate(E, F, m, s), e)),
+                Answered(a, rest, e, sub) => {
+                    have child: IsTrace(F, ITree::translate(E, F, m, k(m.back(c, s.send(c, a)))),
+                        Trace::translate(E, F, m, s, rest)) := { rw(s.back(c, a)); rec(a, rest, sub) };
+                    Answered(s.send(c, a), Trace::translate(E, F, m, s, rest),
+                        cong_fn(Trace::translate(E, F, m, s), e), child)
+                },
+            }
+        },
+        Cut => Ended(cong_fn(Trace::translate(E, F, m, s), CutTrace::ended(E, tr, it))),
+    }
+}
+
+fn Trace::map<A, B>(E: Events, tr: Trace<A>(E), f: A → B) → Trace<B>(E) {
+    Trace::seq(E, tr, λ a => TRet(f(a)))
+}
+
+theorem IsTrace::map<A, B>(
+    E: Events, t: ITree<A>(E), tr: Trace<A>(E), f: A → B,
+    it: IsTrace(E, t, tr),
+): IsTrace(E, ITree::map(E, t, f), Trace::map(E, tr, f)) {
+    IsTrace::bind(E, t, λ a => Ret(f(a)), tr, λ a => TRet(f(a)), it, λ _ => TraceReturned(Refl()))
+}
+
+// Translation leaves the result intact. A result map changes it
+// once, after the same sequence of answers.
+theorem Trace::translated_return<R>(
+    E: Events, F: Events, m: EventMap(E, F), s: EventMap::Section(E, F, m), tr: Trace<R>(E), r: R,
+): ReturnsWith(E, tr, r) → ReturnsWith(F, translate(E, F, m, s, tr), r) {
+    match tr {
+        TEnd => λ h => h,
+        TRet(_) => λ h => h,
+        TCall(_) => λ h => h,
+        TAns(_, _, rest) with (ih) => ih,
+    }
+}
+
+theorem Trace::mapped_return<A, B>(E: Events, tr: Trace<A>(E), f: A → B, r: A):
+    ReturnsWith(E, tr, r) → ReturnsWith(E, map(E, tr, f), f(r))
+{
+    match tr {
+        TEnd => λ h => h,
+        TRet(_) => λ h => cong_fn(f, h),
+        TCall(_) => λ h => h,
+        TAns(_, _, rest) with (ih) => ih,
+    }
+}
