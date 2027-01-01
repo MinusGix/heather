@@ -1,0 +1,17 @@
+// Reuse a verified link effect to preserve pointer fields outside the
+// affected records. Only the field offset and the region length are
+// needed to finish the arithmetic.
+export import examples::c::links::protected;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_keep_field(
+    { w: C::Source::Links::World }, { a: C::Store::Address }, { n: ℕ }, { env: C::Source::Links::Names },
+    { post: C::Source::Links::Trace }, { m, out: C::Store::Pointers::Heap }, { i: ℕ }, { p: C::Store::Pointer },
+    keep: C::Source::Links::Protected(w, a, n),
+    effect: C::Source::Links::Effect(w, env, m, out, post),
+    old: C::Store::Pointers::Holds(m, C::Store::offset(a, i), p),
+    fits: OrSay(i + 8 <= n, "pointer field extends outside the protected bytes") := by omega,
+): C::Store::Pointers::Holds(out, C::Store::offset(a, i), p) {
+    keep.field(effect, old, fits)
+}

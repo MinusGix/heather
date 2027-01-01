@@ -7,15 +7,16 @@ namespace C::Source::Links::Queue {
     // This direction does not assume termination or a deterministic
     // callback. Every completed execution visited each item once, in
     // order, with a representable signed counter and an empty final ring.
-    theorem Stable::order(
-        { api: Routines }, { call: Dispatch }, { h: Store::Address }, { inv: Resource },
-        stable: Stable(api, call, h, inv),
+    theorem Stable::order<A>(
+        { api: Routines }, { call: Dispatch(A) }, { expect: Store::Address → A }, { h: Store::Address },
+        { inv: Resource },
+        stable: Stable(api, call, h, inv, expect),
         proof: Verified(api),
-        { s, out: State }, { xs, trace: Nodes }, { count: ℕ },
+        { s, out: State }, { xs: Nodes }, { trace: List<A> }, { count: ℕ },
         ok: Ready(h, inv, s, xs),
         valid: count <= 2147483647,
         run: Loop(api, call, h, s, out, count, trace),
-    ): trace = xs ∧ count + xs.len() <= 2147483647 ∧ Ready(h, inv, out, []) {
+    ): trace = xs.map(expect) ∧ count + xs.len() <= 2147483647 ∧ Ready(h, inv, out, []) {
         match xs generalizing (s, count, trace) {
             [] => {
                 have stop := proof.stop(ok.layout, ok.queue);
@@ -38,29 +39,30 @@ namespace C::Source::Links::Queue {
                         have bad := take.more.symm.trans(run.left);
                         by ground(bad)
                     },
-                    [b, ..later] => {
-                        have same: a = b := Option::some_inj(Result::ok_inj(take.first.symm.trans(run.right.left)));
-                        have ⟨m, t, removed, dispatch, room, more⟩ := run.right.right;
+                    [e, ..later] => {
+                        have ⟨b, first, m, t, removed, dispatch, room, more⟩ := run.right;
+                        have same: a = b := Option::some_inj(Result::ok_inj(take.first.symm.trans(first)));
                         rw(-same) in removed;
                         have cells := Result::ok_inj(removed.symm.trans(take.removed_ok));
                         rw(-same, cells) in dispatch;
-                        have next := stable.keeps(s, a, rest, ok, take, t, dispatch);
-                        have result := ih(t, later, count + 1, next, by omega, more);
+                        have next := stable.keeps(s, a, rest, ok, take, e, t, dispatch);
+                        have result := ih(t, later, count + 1, next.right, by omega, more);
                         have fits := result.right.left;
-                        ⟨{ rw(same, result.left); Refl() }, by omega, result.right.right⟩
+                        ⟨{ rw(next.left, result.left); Refl() }, by omega, result.right.right⟩
                     },
                 }
             },
         }
     }
 
-    theorem Service::limit(
-        { api: Routines }, { call: Dispatch }, { h: Store::Address }, { inv: Resource },
-        service: Service(api, call, h, inv),
+    theorem Service::limit<A>(
+        { api: Routines }, { call: Dispatch(A) }, { expect: Store::Address → A }, { h: Store::Address },
+        { inv: Resource },
+        service: Service(api, call, h, inv, expect),
         proof: Verified(api),
         { s: State }, { xs: Nodes },
         ok: Ready(h, inv, s, xs),
-    ): (∃ t: State, ∃ trace: Nodes, Loop(api, call, h, s, t, 0, trace)) ↔ xs.len() <= 2147483647 {
+    ): (∃ t: State, ∃ trace: List<A>, Loop(api, call, h, s, t, 0, trace)) ↔ xs.len() <= 2147483647 {
         ⟨
             λ complete => match complete {
                 ⟨t, trace, run⟩ => {
@@ -70,7 +72,7 @@ namespace C::Source::Links::Queue {
             },
             λ fits => {
                 have ⟨t, run, _⟩ := service.completes(proof, s, xs, 0, ok, by omega);
-                ⟨t, xs, run⟩
+                ⟨t, xs.map(expect), run⟩
             },
         ⟩
     }

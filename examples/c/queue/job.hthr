@@ -1,0 +1,104 @@
+// The work pointer is compared, never followed as a call. In a
+// completed job it may be null. The done pointer must be callable.
+export import self::site;
+export import self::order;
+export import examples::c::tactic::keep_field;
+export import examples::c::pointer::fetch;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Source::Links::Queue::Callback {
+    struct Job {
+        address: Store::Address,
+        work: Store::Pointer,
+        done: Store::Address,
+    }
+
+    struct Event {
+        callee: Store::Address,
+        argument: Store::Address,
+        status: u32,
+    }
+
+    struct Context {
+        marker: Store::Address,
+        worker: Store::Address → Sort,
+        function: Store::Address → Sort,
+        typed: Store::Space → Store::Address → Sort,
+        chars: Store::Space → Store::Address → Store::Subobject::Range,
+    }
+
+    fn Context::read(k: Context, s: State, q: Store::Address) → Option<Job> {
+        let a <- k.chars(s.world.space, q).back(q, 24);
+        let work <- Store::Pointers::fetch(s.heap, Store::offset(a, 0));
+        let ptr <- Store::Pointers::fetch(s.heap, Store::offset(a, 8));
+        let done <- ptr;
+        Some(Job::mk(a, work, done))
+    }
+
+    namespace Job(j: Job) {
+        fn node → Store::Address { Store::offset(j.address, 24) }
+
+        fn event(k: Context, code: u32) → Event {
+            Event::mk(j.done, j.address, if j.work = Some(k.marker) { code } else { 0 })
+        }
+
+        theorem cancelled(k: Context, code: u32, flag: j.work = Some(k.marker)): j.event(k, code).status = code {
+            rw(event, Condition::taken(flag));
+            Refl()
+        }
+
+        theorem completed(k: Context, code: u32, clear: j.work = None): j.event(k, code).status = 0 {
+            rw(event, clear);
+            Refl()
+        }
+    }
+
+    struct Valid(k: Context, w: World, q: Store::Address, j: Job) {
+        member: q = j.node(),
+        typed: k.typed(w.space, j.address),
+        bytes: Store::Region(w.space, j.address, 40, false),
+        work: (f: Store::Address) → j.work = Some(f) → k.worker(f),
+        marker: k.worker(k.marker),
+        done: k.function(j.done),
+    }
+
+    // Only the prefix before the intrusive node is protected. Removing
+    // the node and updating its neighbours are ordinary queue effects.
+    struct Contents(k: Context, w: World, m: Store::Pointers::Heap, q: Store::Address, j: Job) {
+        valid: Valid(k, w, q, j),
+        allowed: Store::Subobject::Source(k.chars(w.space, q), q, 24, j.address),
+        prefix: Protected(w, j.address, 24),
+        work: Store::Pointers::Holds(m, Store::offset(j.address, 0), j.work),
+        done: Store::Pointers::Holds(m, Store::offset(j.address, 8), Some(j.done)),
+    }
+
+    namespace Contents(
+        { k: Context }, { w: World }, { m: Store::Pointers::Heap },
+        { q: Store::Address }, { j: Job }, c: Contents(k, w, m, q, j),
+    ) {
+        theorem read: k.read(State::mk(w, m), q) = Some(j) {
+            have owner := k.chars(w.space, q).exact(q, 24, j.address).mpr(c.allowed);
+            have work := Store::Pointers::fetch_iff(m, Store::offset(j.address, 0), j.work).mpr(c.work);
+            have done := Store::Pointers::fetch_iff(m, Store::offset(j.address, 8), Some(j.done)).mpr(c.done);
+            rw(Context::read, owner, Option::bind_ret_l, work, Option::bind_ret_l, done);
+            Refl()
+        }
+
+        theorem after(
+            { env: Names }, { post: Trace }, { out: Store::Pointers::Heap },
+            eff: Effect(w, env, m, out, post),
+        ): Contents(k, w, out, q, j) {
+            Contents::mk(c.valid, c.allowed, c.prefix,
+                by c_keep_field(c.prefix, eff, c.work), by c_keep_field(c.prefix, eff, c.done))
+        }
+    }
+
+    theorem limited(
+        k: Context, s: State, q: Store::Address,
+        small: k.chars(s.world.space, q) = Store::Subobject::Range::mk(q, 16),
+    ): k.read(s, q) = None {
+        rw(Context::read, small, Store::Subobject::Range::from_start(q, 16, 24, by omega));
+        Refl()
+    }
+}

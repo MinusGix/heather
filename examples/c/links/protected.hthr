@@ -1,0 +1,56 @@
+// Any effect on this family of records leaves a separate region intact.
+// The separate region can be the prefix of a containing C record.
+export import self::post;
+export import examples::c::tactic::separate;
+import std::data::list::list;
+
+namespace C::Source::Links {
+    fn Protected(w: World, a: Store::Address, n: ℕ) → Sort {
+        (q: Store::Address) → Record(w, q, true) → Store::Separate(a, n, q, w.size)
+    }
+
+    namespace Protected(
+        { w: World }, { a: Store::Address }, { n: ℕ },
+        keep: Protected(w, a, n),
+    ) {
+        theorem away(
+            { env: Names }, { post: Trace },
+            h: Each(post, λ e => Located(w, env, e)),
+            i: ℕ,
+            inside: i < n,
+        ): Off(env, post, Store::offset(a, i)) {
+            match post {
+                [] => Triv,
+                [e, .._] with (rest) => {
+                    let q := env(e.base);
+                    have aligned := h.left.right.bound;
+                    ⟨λ j hj same => keep(q, h.left.left, i, inside, e.field + j, by omega,
+                        same.trans(Store::offset_add(q, e.field, j))), rest(h.right)⟩
+                },
+            }
+        }
+
+        theorem bytes(
+            { env: Names }, { post: Trace }, { m, out: Store::Pointers::Heap },
+            eff: Effect(w, env, m, out, post),
+            i: ℕ,
+            inside: i < n,
+        ): out(Store::offset(a, i)) = m(Store::offset(a, i)) {
+            eff.frame(_, keep.away(eff.located, i, inside))
+        }
+
+        theorem field(
+            { env: Names }, { post: Trace }, { m, out: Store::Pointers::Heap },
+            eff: Effect(w, env, m, out, post),
+            { i: ℕ }, { p: Store::Pointer },
+            old: Store::Pointers::Holds(m, Store::offset(a, i), p),
+            fits: i + 8 <= n,
+        ): Store::Pointers::Holds(out, Store::offset(a, i), p) {
+            λ j inside => {
+                have same := keep.bytes(eff, i + j, by omega);
+                rw(-Store::offset_add(a, i, j)) in same;
+                same.trans(old(j, inside))
+            }
+        }
+    }
+}

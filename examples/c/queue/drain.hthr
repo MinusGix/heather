@@ -10,19 +10,21 @@ namespace C::Source::Links::Queue {
         heap: Store::Pointers::Heap,
     }
 
-    fn Dispatch → Sort(1) { Store::Address → State → State → Sort }
+    // An observation can be just the node address, or include a function
+    // identity, the arguments it was given and a return value.
+    fn Dispatch(A: Sort) → Sort(1) { Store::Address → State → A → State → Sort }
 
     fn Resource → Sort(1) { State → Nodes → Sort }
 
-    fn Loop(api: Routines, call: Dispatch, h: Store::Address, s, out: State, count: ℕ, trace: Nodes) → Sort {
+    fn Loop<A>(api: Routines, call: Dispatch(A), h: Store::Address, s, out: State, count: ℕ, trace: List<A>) → Sort {
         match trace generalizing (s, count) {
             [] => api.empty.eval(s.world.memory(), [Some(h)], s.heap) = Ok(true) ∧ out = s,
-            [a, .._] with (rest) =>
+            [e, .._] with (rest) =>
                 api.empty.eval(s.world.memory(), [Some(h)], s.heap) = Ok(false)
-                    ∧ api.head.eval(s.world.memory(), [Some(h)], s.heap) = Ok(Some(a))
-                    ∧ ∃ m: Store::Pointers::Heap, ∃ t: State,
+                    ∧ ∃ a: Store::Address, api.head.eval(s.world.memory(), [Some(h)], s.heap) = Ok(Some(a))
+                        ∧ ∃ m: Store::Pointers::Heap, ∃ t: State,
                 api.remove.run(s.world.memory(), [Some(a)], s.heap) = Ok(m)
-                    ∧ call(a, State::mk(s.world, m), t)
+                    ∧ call(a, State::mk(s.world, m), e, t)
                     ∧ count < 2147483647
                     ∧ rest(t, count + 1),
         }
@@ -37,35 +39,37 @@ namespace C::Source::Links::Queue {
     // An actual callback can reclaim the removed element, change
     // allocation lifetimes, or modify unrelated data. Its contract
     // only needs to protect the remaining queue and client resources.
-    struct Stable(api: Routines, call: Dispatch, h: Store::Address, inv: Resource) {
+    struct Stable<A>(api: Routines, call: Dispatch(A), h: Store::Address, inv: Resource, expect: Store::Address → A) {
         keeps: (s: State) → (a: Store::Address) → (xs: Nodes) → Ready(h, inv, s, [a, ..xs])
-            → (take: Taken(api, s.world, s.heap, h, a, xs)) → (t: State) → call(a, State::mk(s.world, take.out), t)
-                → Ready(h, inv, t, xs),
+            → (take: Taken(api, s.world, s.heap, h, a, xs)) → (e: A) → (t: State) → call(a, State::mk(s.world, take.out), e, t)
+                → e = expect(a) ∧ Ready(h, inv, t, xs),
     }
 
-    struct Service(api: Routines, call: Dispatch, h: Store::Address, inv: Resource) {
-        stable: Stable(api, call, h, inv),
+    struct Service<A>(api: Routines, call: Dispatch(A), h: Store::Address, inv: Resource, expect: Store::Address → A) {
+        stable: Stable(api, call, h, inv, expect),
         returns: (s: State) → (a: Store::Address) → (xs: Nodes) → Ready(h, inv, s, [a, ..xs])
-            → (take: Taken(api, s.world, s.heap, h, a, xs)) → ∃ t: State, call(a, State::mk(s.world, take.out), t),
+            → (take: Taken(api, s.world, s.heap, h, a, xs)) → ∃ e: A, ∃ t: State, call(a, State::mk(s.world, take.out), e, t),
     }
 
-    namespace Service({ api: Routines }, { call: Dispatch }, { h: Store::Address }, { inv: Resource },
-        service: Service(api, call, h, inv), proof: Verified(api)) {
-        theorem completes(
-            s: State, xs: Nodes, count: ℕ,
-            ok: Ready(h, inv, s, xs),
-            fits: count + xs.len() <= 2147483647,
-        ): ∃ t: State, Loop(api, call, h, s, t, count, xs) ∧ Ready(h, inv, t, []) {
-            match xs generalizing (s, count) {
-                [] => ⟨s, ⟨proof.stop(ok.layout, ok.queue), Refl()⟩, ok⟩,
-                [a, ..rest] with (ih) => {
-                    have removed := proof.take(ok.layout, ok.queue);
-                    have ⟨t, dispatch⟩ := service.returns(s, a, rest, ok, removed);
-                    have next := service.stable.keeps(s, a, rest, ok, removed, t, dispatch);
-                    have ⟨final, run, ready⟩ := ih(t, count + 1, next, by omega);
-                    ⟨final, ⟨removed.more, removed.first, removed.out, t, removed.removed_ok, dispatch, by omega, run⟩, ready⟩
-                },
-            }
+    theorem Service::completes<A>(
+        { api: Routines }, { call: Dispatch(A) }, { h: Store::Address }, { inv: Resource },
+        { expect: Store::Address → A },
+        service: Service(api, call, h, inv, expect),
+        proof: Verified(api),
+        s: State, xs: Nodes, count: ℕ,
+        ok: Ready(h, inv, s, xs),
+        fits: count + xs.len() <= 2147483647,
+    ): ∃ t: State, Loop(api, call, h, s, t, count, xs.map(expect)) ∧ Ready(h, inv, t, []) {
+        match xs generalizing (s, count) {
+            [] => ⟨s, ⟨proof.stop(ok.layout, ok.queue), Refl()⟩, ok⟩,
+            [a, ..rest] with (ih) => {
+                have removed := proof.take(ok.layout, ok.queue);
+                have ⟨e, t, dispatch⟩ := service.returns(s, a, rest, ok, removed);
+                have next := service.stable.keeps(s, a, rest, ok, removed, e, t, dispatch);
+                rw(next.left) in dispatch;
+                have ⟨final, run, ready⟩ := ih(t, count + 1, next.right, by omega);
+                ⟨final, ⟨removed.more, a, removed.first, removed.out, t, removed.removed_ok, dispatch, by omega, run⟩, ready⟩
+            },
         }
     }
 }
