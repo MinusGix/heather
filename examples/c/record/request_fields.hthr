@@ -1,0 +1,22 @@
+// A caller's specification for activate. The same declaration
+// covers a 32-bit Windows counter and a 64-bit System V counter.
+export import self::contract;
+import std::core::option;
+import std::data::bitvec::core;
+import std::data::list::list;
+
+namespace C::Source::Records::Request {
+    fn changes(k: ℕ, a: Args, x: BitVec(8 * k)) → Changes {
+        let p := a.base(b"p");
+        [
+            Store::Writes::FieldChange::store(Store::Writes::word(Store::offset(p, 0), 4, 7)),
+            Store::Writes::FieldChange::counter(Store::offset(p, k), k, true, x),
+            Store::Writes::FieldChange::store(Store::Writes::ptr(Store::offset(p, k + k), a.pointer(b"done"))),
+            Store::Writes::FieldChange::store(Store::Writes::ptr(Store::offset(p, k + k + 8), None)),
+        ]
+    }
+
+    fn Specification(model: DataModel, src: Text) → Sort {
+        (a: Args) → (x: BitVec(8 * model.long_bytes())) → Contract(model, src, a, changes(model.long_bytes(), a, x))
+    }
+}

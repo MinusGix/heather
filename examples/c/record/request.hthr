@@ -1,0 +1,105 @@
+// Read all four fields after the actual return, including the
+// preserved padding in the LP64 record.
+export import self::fulfill;
+export import self::request_fields;
+import examples::c::tactic::contract;
+import examples::c::tactic::avoid;
+import std::core::option;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import std::data::list::window;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Request {
+    fn width(t: Object::Target) → ℕ { Call::model(t).long_bytes() }
+
+    fn ranges(t: Object::Target, v: View) → List<Range> {
+        let k := width(t);
+        let p := t.first(v);
+        [Range::mk(p, 4), Range::mk(p + bv(k, 64), k + 16)]
+    }
+
+    struct Reads(t: Object::Target, v, u: View, x: BitVec(8 * width(t))) {
+        busy: u.mem.word(32, 4, t.first(v)) = 7,
+        count: u.mem.word(8 * width(t), width(t), t.first(v) + bv(width(t), 64)) = x + 1,
+        callback: Call::registers(t, v).get(1) = Some(u.mem.word(64, 8, t.first(v) + bv(width(t) + width(t), 64))),
+        cleared: u.mem.word(64, 8, t.first(v) + bv(width(t) + width(t) + 8, 64)) = 0,
+    }
+
+    theorem observe(
+        { t: Object::Target }, { src: Text }, { a: Args }, { x: BitVec(8 * width(t)) }, { s: Store::Space },
+        { m: Store::Pointers::Heap }, { map: Object::Transfer::Layout(s) }, { v, u: View },
+        h: Call::Fulfilled(t, src, a, changes(width(t), a, x), s, m, map, ranges(t, v), v, u),
+        p: t.first(v) = map.at(a.base(b"p")),
+        arg: Call::registers(t, v).get(1) = Some(map.encode(a.pointer(b"done"))),
+    ): Reads(t, v, u, x) {
+        let base := a.base(b"p");
+        have ⟨busy, count, callback, cleared, _⟩ := h.values;
+        Reads::mk(
+            { rw(p, -Store::zero_offset(base)); busy },
+            { rw(p, -map.index); count },
+            { rw(p, -map.index, callback); arg },
+            { rw(p, -map.index); cleared },
+        )
+    }
+
+    theorem padding(
+        { src: Text }, { a: Args }, { x: BitVec(64) }, { s: Store::Space }, { m: Store::Pointers::Heap },
+        { map: Object::Transfer::Layout(s) }, { v, u: View },
+        h: Call::Fulfilled(Object::Target::sysv, src, a, changes(8, a, x), s, m, map,
+            ranges(Object::Target::sysv, v), v, u),
+    ):
+        Store::Pointers::Preserves(m, h.source.out, Store::offset(a.base(b"p"), 4), 4)
+            ∧ u.mem.Agree(v.mem, Range::mk(Object::Target::sysv.first(v) + bv(4, 64), 4))
+    {
+        ⟨h.source.keeps(by c_misses), h.preserved(_, by c_avoid)⟩
+    }
+
+    fn Gap(t: Object::Target, p: Store::Address, m, out: Store::Pointers::Heap, v, u: View) → Sort {
+        match t {
+            sysv => Store::Pointers::Preserves(m, out, Store::offset(p, 4), 4)
+                ∧ u.mem.Agree(v.mem, Range::mk(Object::Target::sysv.first(v) + bv(4, 64), 4)),
+            windows => Unit,
+        }
+    }
+
+    struct Updated(t: Object::Target, src: Text, a: Args, x: BitVec(8 * width(t)), s: Store::Space,
+        m: Store::Pointers::Heap, map: Object::Transfer::Layout(s), v, u: View) {
+        end: Call::Fulfilled(t, src, a, changes(width(t), a, x), s, m, map, ranges(t, v), v, u),
+        reads: Reads(t, v, u, x),
+        gap: Gap(t, a.base(b"p"), m, end.source.out, v, u),
+    }
+
+    theorem deliver(
+        { t: Object::Target }, { src: Text }, { a: Args }, { x: BitVec(8 * width(t)) }, { s: Store::Space },
+        { m: Store::Pointers::Heap }, { map: Object::Transfer::Layout(s) }, { own: Rights }, { v: View },
+        p: t.first(v) = map.at(a.base(b"p")),
+        arg: Call::registers(t, v).get(1) = Some(map.encode(a.pointer(b"done"))),
+        call: Eventually(own, Call::Fulfilled(t, src, a, changes(width(t), a, x), s, m, map, ranges(t, v), v), v),
+    ): Eventually(own, Updated(t, src, a, x, s, m, map, v), v) {
+        Eventually::weaken(own := own, v := v,
+            P := Call::Fulfilled(t, src, a, changes(width(t), a, x), s, m, map, ranges(t, v), v),
+            Q := Updated(t, src, a, x, s, m, map, v), call, λ u h => {
+                have gap: Gap(t, a.base(b"p"), m, h.source.out, v, u) := match t generalizing (x, h) {
+                    sysv => padding(h),
+                    windows => Triv,
+                };
+                Updated::mk(h, observe(h, p, arg), gap)
+            })
+    }
+
+    fn Returns(t: Object::Target, src: Text, i: Call::Image) → Sort(1) {
+        let k := width(t);
+        (own: Rights) → (v: View) → (s: Store::Space) → (a: Args) → (m: Store::Pointers::Heap)
+            → (map: Object::Transfer::Layout(s)) → (x: BitVec(8 * k))
+            → Call::Entered(i, ranges(t, v), s, m, map, own, v)
+                → Store::Region(s, a.base(b"p"), k + k + 16, true)
+                → Store::Pointers::Scalar(m, Store::offset(a.base(b"p"), k), k, x)
+                → t.first(v) = map.at(a.base(b"p"))
+                → Call::registers(t, v).get(1) = Some(map.encode(a.pointer(b"done")))
+                → Eventually(own, Updated(t, src, a, x, s, m, map, v), v)
+    }
+}

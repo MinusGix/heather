@@ -2,6 +2,7 @@
 
 from field_checks import refuses
 from k1 import require
+from record_client import image, scope
 from record_proof import PREFIX
 
 IMPORTS = """import self::comparison;
@@ -37,15 +38,6 @@ def source(key):
         ⟨q, Triv⟩
     }}
 }}"""
-
-
-def image(s, skip=0):
-    return (f'Call::Image::mk(Object::Lift::{s.label}::object, {s.row["offset"] + skip}, '
-            f'{s.row["length"]}, Object::{s.original}::features)')
-
-
-def scope(s):
-    return PREFIX + s.model.upper() + "::" + s.label
 
 
 def instance(s):
