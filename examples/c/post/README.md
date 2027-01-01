@@ -1,0 +1,65 @@
+# When does publishing a libuv job wake a worker?
+
+Run [the owner build](../README.md#replace-the-enclosing-loop-calculation-in-a-callback)
+and keep its compiler environment. Then use a fresh output directory.
+
+```sh
+python3 examples/c/post_source.py target/uv-owner --out target/uv-post --controls
+```
+
+Read `target/uv-post/post.hthr` at `published`. It combines the
+[public submission](../submit/README.md) with the [actual `post` definition](https://github.com/libuv/libuv/blob/1cfa32ff59c076ffb6ed735bbc8c18361558661f/src/threadpool.c)
+and two inline helpers from the same preprocessed unit. The source
+proof includes both versions of the surrounding module, for GCC and
+Clang on Linux and Windows with MinGW-w64. The six additional text
+ranges were identical across the four profiles. The request layouts
+and caller proofs still differ.
+
+## What the proof says
+
+A successful submission reaches `post` with the embedded queue node
+`q` and the CPU kind. Its initial call is `uv_mutex_lock(&mutex)`.
+The lock reply supplies the list `xs` and unsigned idle count `n`.
+They may have changed while this thread was waiting. Assume a live
+ring, a fresh writable node and a separate readable count. Other
+threads must respect the critical section.
+
+| Point | What follows |
+| --- | --- |
+| After acquiring the lock | The CPU enumerator is 0. The slow-I/O enumerator is 2. Neither the early return nor the assignment to the slow-work marker runs. |
+| After the inline insertion | The list is exactly `xs ++ [q]`. The other bytes, including all four bytes of `n`, survive. |
+| If `n == 0` | Call `uv_mutex_unlock(&mutex)` with the updated heap. |
+| If `n != 0` | First call `uv_cond_signal(&cond)`. Pass its returned state to `uv_mutex_unlock(&mutex)`. |
+| After unlock returns | Finish `post`. The caller makes no further access to the job before returning zero. A worker may already have removed it. |
+
+The [reader](read.hthr) resolves names and both arms of the slow-I/O
+branch. [Execution](eval.hthr) uses the ordinary [block interpreter](../control/README.md)
+and actual helper bodies. [The append proof](append.hthr) needs no
+bound on queue length or initial contents of the new links.
+[The trace proof](trace.hthr) checks the arguments and order of calls
+for **any** successful replies. It does not prove that a lock returns,
+a worker wakes or the scheduler eventually runs this particular job.
+
+[`Verified::publish`](handlers.hthr) also carries the owner and the
+five other pointer values through insertion. The lock must preserve
+two 24-byte ranges. The four queue stores preserve them by separation.
+This is the point to transfer ownership, before any call that could
+change or retire those fields.
+
+## Checks and limits
+
+* The shared proposition connecting submission to the list, fields
+  and calls replayed in both kernels. Its 1,324 dependency entries
+  took 56 ms in the arena checker and 454 ms in the reference checker
+  here, excluding generation, type checking and slicing.
+* The arena checker replayed all 8,383 entries including the real
+  source parses. All 128 altered claims failed at the intended
+  theorem for the expected reason. Changes include dropping a lock,
+  changing a static object's type, making the wake-up unconditional,
+  using the wrong list and corrupting a link store.
+* The [input driver](../post_inputs.py) binds the ranges and
+  measurements to the same object files used for the linked checks.
+  As with the submission proof, selecting ranges, preprocessing,
+  compiler measurements and linking the wider build are external.
+  The slow-I/O branch has executable semantics. The order and
+  wake-up theorem here concerns CPU submissions.

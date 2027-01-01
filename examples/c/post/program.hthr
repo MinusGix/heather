@@ -1,0 +1,77 @@
+// One record of header bytes, whole helper definitions and post.
+// Select routines by name and type. The measured layout must agree
+// with the declaration before any inlined access uses an offset.
+export import self::read;
+export import examples::c::queue::insert;
+export import examples::c::links::select;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::equal;
+
+namespace C::Source::Posting {
+    struct Input {
+        global: Text,
+        queues: Text,
+        node: Text,
+        empty: Text,
+        tail: Text,
+        post: Text,
+        values: List<ℕ>,
+    }
+
+    struct Helpers {
+        empty: Links::Test,
+        insert: Links::Code,
+    }
+
+    struct Program {
+        api: Helpers,
+        body: Code,
+    }
+
+    fn Input::routines(x: Input) → Option<Helpers> {
+        let lib <- Links::library(x.node, [x.empty, x.tail]);
+        <- Option::guard(lib.layout.tag == b"uv__queue" && lib.layout.fields == [b"next", b"prev"]);
+        <- Option::guard(x.values == [16, 8, 0, 8, 4, 4]);
+        let empty <- lib.condition(b"uv__queue_empty", true, [true]);
+        let insert <- lib.procedure(b"uv__queue_insert_tail", true, [false, false]);
+        Some(Helpers::mk(empty, insert))
+    }
+
+    fn Input::read(x: Input) → Option<Program> {
+        let api <- x.routines();
+        let _ <- whole_text(globals, x.global);
+        let _ <- whole_text(heads, x.queues);
+        let body <- Control::whole(definition, x.post);
+        Some(Program::mk(api, body))
+    }
+
+    fn call(op: Service) → Code { Control::Code::act(Action::call(op)) }
+
+    fn special → Code {
+        Control::sequence([
+            Control::Code::act(Action::insert(Head::pending)),
+            Control::Code::branch(Test::occupied(Head::message),
+                Control::Code::seq(call(Service::unlock), Control::Code::leave), Control::Code::skip),
+            Control::Code::act(Action::select(Head::message)),
+        ])
+    }
+
+    fn body → Code {
+        Control::sequence([
+            call(Service::lock),
+            Control::Code::branch(Test::slow, special, Control::Code::skip),
+            Control::Code::act(Action::insert(Head::pool)),
+            Control::Code::branch(Test::waiting, call(Service::signal), Control::Code::skip),
+            call(Service::unlock),
+        ])
+    }
+
+    struct Verified(x: Input, api: Helpers) {
+        parsed: x.read() = Some(Program::mk(api, body)),
+        insert: Links::Queue::on(Links::Queue::insert(false), api.insert, [0, 1], Links::Queue::at_tail),
+        empty: Links::Queue::tests(Links::Queue::is_empty, api.empty, true),
+        busy: Links::Queue::tests(Links::Queue::not_empty, api.empty, false),
+    }
+}

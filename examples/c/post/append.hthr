@@ -1,0 +1,62 @@
+// A caller supplies the invariant at the point where the lock is
+// acquired. The idle count is a separate unsigned object. Preserve it
+// across the link writes, then read it from the new heap.
+export import self::path;
+export import examples::c::links::protected;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Posting {
+    struct Access(g: Globals, q: Store::Address, s: State, xs: Links::Queue::Nodes, n: u32) {
+        layout: Links::Queue::Layout(s.world),
+        ring: Links::Queue::Ring(s.world, s.heap, g.pool, xs),
+        fresh: Links::Queue::Fresh(s.world, g.pool, q, xs),
+        readable: Store::Region(s.world.space, g.idle, 4, false),
+        apart: Links::Protected(s.world, g.idle, 4),
+        word: Store::Pointers::Scalar(s.heap, g.idle, 4, n),
+    }
+
+    theorem observed(
+        { s: State }, { p: Store::Address }, { x: u32 },
+        live: Store::Region(s.world.space, p, 4, false),
+        stored: Store::Pointers::Scalar(s.heap, p, 4, x),
+    ): count(s, p) = Ok(x) {
+        rw(count, Store::Bulk::valid(s.world.space, Some(p), 0, 4, false, p).mpr(⟨Refl(), live⟩),
+            Store::Pointers::Scalar::plain_integer(stored));
+        Refl()
+    }
+
+    struct Added(api: Helpers, g: Globals, q: Store::Address, s: State, xs: Links::Queue::Nodes, n: u32) {
+        links: Links::Queue::Appended(s.world, s.heap, g.pool, q, xs, api.insert),
+        word: Store::Pointers::Scalar(links.out, g.idle, 4, n),
+        readable: Store::Region(s.world.space, g.idle, 4, false),
+    }
+
+    theorem Access::append(
+        { g: Globals }, { q: Store::Address }, { s: State }, { xs: Links::Queue::Nodes }, { n: u32 },
+        locked: Access(g, q, s, xs, n),
+        { x: Input }, { api: Helpers },
+        good: Verified(x, api),
+    ): Added(api, g, q, s, xs, n) {
+        have step := Links::Queue::append_tail(good.insert, locked.layout, locked.ring, locked.fresh);
+        Added::mk(step, λ i inside => locked.apart.bytes(step.effect, i, inside).trans(locked.word(i, inside)),
+            locked.readable)
+    }
+
+    namespace Added(
+        { api: Helpers }, { g: Globals }, { q: Store::Address }, { s: State },
+        { xs: Links::Queue::Nodes }, { n: u32 }, a: Added(api, g, q, s, xs, n),
+    ) {
+        fn after → State { Links::Queue::State::mk(s.world, a.links.out) }
+
+        theorem order: Links::Queue::Ring(s.world, a.after().heap, g.pool, xs ++ [q]) { a.links.result }
+
+        theorem step: g.locked(api, q, s) = g.wake(api, Frame::mk(q, a.after()), waiting(n)) {
+            g.inserted(api := api, q := q, s := s, a.links.run).trans(
+                g.signal(api := api, f := Frame::mk(q, a.after()), observed(s := a.after(), a.readable, a.word))
+            )
+        }
+    }
+}

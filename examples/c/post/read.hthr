@@ -1,0 +1,86 @@
+// Import the complete post definition, including the slow-I/O path.
+// Resolve parameter names and the two sorts of address argument before
+// execution. All control flow is handled by the common block reader.
+export import examples::c::control::syntax;
+export import examples::c::links::declaration;
+import examples::c::strings::header;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Posting {
+    inductive Service {
+        lock,
+        signal,
+        unlock,
+    }
+
+    inductive Head {
+        pool,
+        pending,
+        message,
+    }
+
+    inductive Action {
+        call(op: Service),
+        insert(h: Head),
+        select(h: Head),
+    }
+
+    inductive Test {
+        slow,
+        occupied(h: Head),
+        waiting,
+    }
+
+    fn Code → Sort { Control::Code<Action, Test> }
+
+    fn head → Parser<Text, Head> {
+        symbol(b"&").then(symbol(b"wq").map(λ _ => Head::pool)
+            .or(symbol(b"slow_io_pending_wq").map(λ _ => Head::pending))
+            .or(symbol(b"run_slow_work_message").map(λ _ => Head::message)))
+    }
+
+    fn action(q: Text) → Parser<Text, Action> {
+        let call := λ (id, arg: Text, op: Service) =>
+            Strings::match_words([id, b"(", b"&", arg, b")"]).map(λ _ => Action::call(op));
+        let append := Strings::match_words([b"uv__queue_insert_tail", b"("])
+            .then(head).before(Strings::match_words([b",", q, b")"])).map(Action::insert);
+        let assign := Strings::match_words([q, b"="]).then(head).map(Action::select);
+        call(b"uv_mutex_lock", b"mutex", Service::lock)
+            .or(call(b"uv_mutex_unlock", b"mutex", Service::unlock))
+            .or(call(b"uv_cond_signal", b"cond", Service::signal)).or(append).or(assign)
+    }
+
+    fn test(k: Text) → Parser<Text, Test> {
+        let slow := Strings::match_words([k, b"==", b"UV__WORK_SLOW_IO"]).map(λ _ => Test::slow);
+        let busy := Strings::match_words([b"!", b"uv__queue_empty", b"("])
+            .then(head).before(symbol(b")")).map(Test::occupied);
+        let wait := Strings::match_words([b"idle_threads", b">", b"0"]).map(λ _ => Test::waiting);
+        slow.or(busy).or(wait)
+    }
+
+    fn definition(depth: ℕ) → Parser<Text, Code> {
+        let q <- Strings::match_words([b"static", b"void", b"post", b"(", b"struct", b"uv__queue", b"*"])
+            .then(name(standard));
+        let k <- Strings::match_words([b",", b"enum", b"uv__work_kind"]).then(name(standard)).before(symbol(b")"));
+        if Links::distinct([q, k, b"UV__WORK_SLOW_IO", b"mutex", b"uv_mutex_lock", b"uv_mutex_unlock",
+            b"uv_cond_signal", b"cond", b"uv__queue_insert_tail", b"uv__queue_empty", b"idle_threads",
+            b"wq", b"slow_io_pending_wq", b"run_slow_work_message"])
+            {
+                Control::compound(Control::statement(action(q), test(k), depth))
+            } else {
+                Parser::fail("post parameters must leave all required globals visible")
+            }
+    }
+
+    fn globals → Parser<Text, Unit> {
+        Strings::match_words([b"static", b"uv_cond_t", b"cond", b";", b"static", b"uv_mutex_t", b"mutex", b";",
+            b"static", b"unsigned", b"int", b"idle_threads", b";"])
+    }
+
+    fn heads → Parser<Text, Unit> {
+        let one := λ (id: Text) => Strings::match_words([b"static", b"struct", b"uv__queue", id, b";"]);
+        one(b"wq").then(one(b"run_slow_work_message")).then(one(b"slow_io_pending_wq"))
+    }
+}

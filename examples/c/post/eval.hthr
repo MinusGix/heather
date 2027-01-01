@@ -1,0 +1,119 @@
+// The state held over a service call belongs to the submitter. The
+// reply can change both the live objects and their contents. In
+// particular, read the queue and idle count only after the lock.
+export import self::program;
+export import examples::c::queue::drain;
+export import examples::c::pointer::compound;
+export import examples::c::submit::history;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+
+namespace C::Source::Posting {
+    struct Globals {
+        mutex: Store::Address,
+        cond: Store::Address,
+        idle: Store::Address,
+        pool: Store::Address,
+        pending: Store::Address,
+        message: Store::Address,
+    }
+
+    fn Globals::head(g: Globals, h: Head) → Store::Address {
+        match h {
+            pool => g.pool,
+            pending => g.pending,
+            message => g.message,
+        }
+    }
+
+    fn Globals::arg(g: Globals, op: Service) → Store::Address {
+        match op {
+            signal => g.cond,
+            _ => g.mutex,
+        }
+    }
+
+    fn State → Sort { Links::Queue::State }
+
+    struct Frame {
+        q: Store::Address,
+        state: State,
+    }
+
+    struct Call {
+        op: Service,
+        arg: Store::Address,
+        before: State,
+    }
+
+    fn calls → Events { Events::mk(Call, λ _ => State) }
+
+    inductive Issue {
+        queue(why: Links::Issue),
+        access(why: Fault),
+        bytes(addr: Store::Address),
+    }
+
+    fn Tree<X> → Sort { ITree<Result<X, Issue>>(calls) }
+
+    fn waiting(x: u32) → Bool { ! (x == 0) }
+
+    fn count(s: State, idle: Store::Address) → Result<u32, Issue> {
+        match Store::Bulk::range(s.world.space, Some(idle), 0, 4, false) {
+            Err(f) => Err(Issue::access(f)),
+            Ok(p) => match Store::integer(C::Field::plain(s.heap), p, 4) {
+                None => Err(Issue::bytes(p)),
+                Some(n) => Ok(n),
+            },
+        }
+    }
+
+    namespace Globals(g: Globals) {
+        fn action(api: Helpers, op: Action, f: Frame) → Tree<Frame> {
+            let s := f.state;
+            match op {
+                call(which) => Vis(Call::mk(which, g.arg(which), s), λ next => Ret(Ok(Frame::mk(f.q, next)))),
+                select(h) => Ret(Ok(Frame::mk(g.head(h), s))),
+                insert(h) => match api.insert.run(s.world.memory(), [Some(g.head(h)), Some(f.q)], s.heap) {
+                    Err(why) => Ret(Err(Issue::queue(why))),
+                    Ok(m) => Ret(Ok(Frame::mk(f.q, Links::Queue::State::mk(s.world, m)))),
+                },
+            }
+        }
+
+        fn check(api: Helpers, slow, kind: u32, which: Test, f: Frame) → Tree<Bool × Frame> {
+            let s := f.state;
+            match which {
+                slow => Ret(Ok((kind == slow, f))),
+                occupied(h) => match api.empty.eval(s.world.memory(), [Some(g.head(h))], s.heap) {
+                    Err(why) => Ret(Err(Issue::queue(why))),
+                    Ok(empty) => Ret(Ok((! empty, f))),
+                },
+                waiting => match count(s, g.idle) {
+                    Err(why) => Ret(Err(why)),
+                    Ok(n) => Ret(Ok((waiting(n), f))),
+                },
+            }
+        }
+
+        fn machine(api: Helpers, slow, kind: u32) → Control::Machine<Action, Test, Frame, Issue>(calls) {
+            Control::Machine::mk(g.action(api), g.check(api, slow, kind))
+        }
+    }
+
+    fn Program::start(p: Program, g: Globals, k: Submit::Constants, w: Links::World, j: Submit::Post) → Tree<Frame> {
+        p.body.execute(g.machine(p.api, k.slow, j.kind), Frame::mk(j.node, Links::Queue::State::mk(w, j.heap)))
+    }
+
+    fn Input::start(
+        x: Input,
+        g: Globals,
+        k: Submit::Constants,
+        w: Links::World,
+        j: Submit::Post,
+    ) → Option<Tree<Frame>> {
+        let p <- x.read();
+        Some(p.start(g, k, w, j))
+    }
+}

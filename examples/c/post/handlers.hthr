@@ -1,0 +1,75 @@
+// Relate submission to the open interaction without assuming the
+// ready list remains unchanged while waiting to acquire its lock.
+// The client protects only the six pointer fields needed by the
+// worker and completion handlers, up to publication.
+export import self::trace;
+export import examples::c::submit::pending;
+import examples::c::tactic::carry;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Posting {
+    struct Held(win: Bool, t: Submit::Task, m, out: Store::Pointers::Heap) {
+        application: Store::Pointers::Preserves(m, out, t.prefix(win), 24),
+        handlers: Store::Pointers::Preserves(m, out, t.job(win), 24),
+    }
+
+    struct Private(win: Bool, t: Submit::Task, w: Links::World) {
+        application: Links::Protected(w, t.prefix(win), 24),
+        handlers: Links::Protected(w, t.job(win), 24),
+    }
+
+    theorem Held::kept(
+        { win: Bool }, { t: Submit::Task }, { m, out: Store::Pointers::Heap },
+        h: Held(win, t, m, out),
+        { syms: Submit::Symbols },
+        loaded: Submit::Installed(win, syms, m, t),
+    ): Submit::Installed(win, syms, out, t) {
+        Submit::Installed::mk(loaded.bound.kept(h.application), by c_carry(h.handlers, loaded.owner),
+            by c_carry(h.handlers, loaded.work), by c_carry(h.handlers, loaded.done))
+    }
+
+    theorem Private::keep(
+        { win: Bool }, { t: Submit::Task }, { w: Links::World },
+        h: Private(win, t, w),
+        { m, out: Store::Pointers::Heap }, { env: Links::Names }, { edits: Links::Trace },
+        effect: Links::Effect(w, env, m, out, edits),
+    ): Held(win, t, m, out) {
+        Held::mk(λ i inside => h.application.bytes(effect, i, inside),
+            λ i inside => h.handlers.bytes(effect, i, inside))
+    }
+
+    struct Before(space: Store::Space) {
+        world: Links::World,
+        same: world.space = space,
+    }
+
+    struct Published(
+        x: Input, api: Helpers, g: Globals, win: Bool, t: Submit::Task, syms: Submit::Symbols, j: Submit::Post,
+        w: Links::World, s: State, xs: Links::Queue::Nodes, n: u32,
+    ) {
+        entry: x.start(g, Submit::constants(win), w, j) = Some(g.first(api, w, j)),
+        added: Added(api, g, t.node(win), s, xs, n),
+        order: Links::Queue::Ring(s.world, added.after().heap, g.pool, xs ++ [t.node(win)]),
+        fields: Submit::Installed(win, syms, added.after().heap, t),
+        trace: (sent, out: State) → IsTrace(calls, g.first(api, w, j),
+            added.path(Links::Queue::State::mk(w, j.heap), sent, out)),
+    }
+
+    theorem Verified::publish(
+        { x: Input }, { api: Helpers },
+        p: Verified(x, api),
+        { g: Globals }, { outer: Submit::Input }, { win: Bool }, { syms: Submit::Symbols }, { t: Submit::Task },
+        { h: Submit::History(outer, win, syms, t) }, { once: Submit::Service },
+        start: Submit::Runs(outer, win, syms, t, once, h),
+        w: Before(h.current), { s: State }, { xs: Links::Queue::Nodes }, { n: u32 },
+        lock: Held(win, t, h.post().heap, s.heap),
+        local: Private(win, t, s.world),
+        room: Access(g, t.node(win), s, xs, n),
+    ): Published(x, api, g, win, t, syms, h.post(), w.world, s, xs, n) {
+        have a := room.append(p);
+        Published::mk(g.cpu(p, win, w.world, h.post(), start.cpu), a, a.order,
+            local.keep(a.links.effect).kept(lock.kept(start.fields)),
+            λ sent out => a.complete(w.world, h.post(), start.node, sent, out))
+    }
+}

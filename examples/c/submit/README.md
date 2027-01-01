@@ -170,6 +170,9 @@ checks reject another 184 changes, including swapping a handler, using
 the wrong half of a packed store, substituting a different mutex or
 changing the linked fixup.
 
+The [source continuation](../post/README.md) follows the lock
+reply through the inline insertion, optional wake-up and unlock.
+
 ## Follow the worker into the application
 
 Use the same owner build as above.

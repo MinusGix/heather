@@ -1,0 +1,60 @@
+// Specialize only by the enum value passed by uv_queue_work. The
+// queue contents and the idle count are taken from the lock reply.
+// An earlier state cannot justify either observation.
+export import self::eval;
+export import examples::c::tactic::interact;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+
+namespace C::Source::Posting::Globals(g: Globals) {
+    fn release(api: Helpers, f: Frame) → Tree<Frame> {
+        Control::accept(calls, g.action(api, Action::call(Service::unlock), f), λ u => Ret(Ok(u)))
+    }
+
+    fn wake(api: Helpers, f: Frame, needed: Bool) → Tree<Frame> {
+        if needed {
+            Control::accept(calls, g.action(api, Action::call(Service::signal), f), g.release(api))
+        } else {
+            g.release(api, f)
+        }
+    }
+
+    fn decide(api: Helpers, f: Frame) → Tree<Frame> {
+        Control::accept(calls, g.check(api, 2, 0, Test::waiting, f), λ p => g.wake(api, p.snd, p.fst))
+    }
+
+    fn locked(api: Helpers, q: Store::Address, reply: State) → Tree<Frame> {
+        Control::accept(calls, g.action(api, Action::insert(Head::pool), Frame::mk(q, reply)), g.decide(api))
+    }
+
+    fn first(api: Helpers, w: Links::World, j: Submit::Post) → Tree<Frame> {
+        Vis(Call::mk(Service::lock, g.mutex, Links::Queue::State::mk(w, j.heap)), g.locked(api, j.node))
+    }
+
+    theorem cpu(
+        { x: Input }, { api: Helpers },
+        good: Verified(x, api),
+        win: Bool, w: Links::World, j: Submit::Post,
+        kind: j.kind = 0,
+    ): x.start(g, Submit::constants(win), w, j) = Some(g.first(api, w, j)) {
+        rw(Input::start, good.parsed, Option::bind_ret_l, Program::start, kind);
+        Refl()
+    }
+
+    theorem inserted(
+        { api: Helpers }, { q: Store::Address }, { s: State }, { m: Store::Pointers::Heap },
+        run: api.insert.run(s.world.memory(), [Some(g.pool), Some(q)], s.heap) = Ok(m),
+    ): g.locked(api, q, s) = g.decide(api, Frame::mk(q, Links::Queue::State::mk(s.world, m))) {
+        rw(locked, action, run);
+        Refl()
+    }
+
+    theorem signal(
+        { api: Helpers }, { f: Frame }, { n: u32 },
+        observed: count(f.state, g.idle) = Ok(n),
+    ): g.decide(api, f) = g.wake(api, f, waiting(n)) {
+        rw(decide, check, observed);
+        Refl()
+    }
+}

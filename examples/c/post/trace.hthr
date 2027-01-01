@@ -1,0 +1,58 @@
+// Full observations from lock entry to return. The answer to the
+// signal, when present, becomes the argument state of the unlock.
+// Keep both replies arbitrary. No queue invariant is assumed after
+// releasing the lock.
+export import self::append;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+
+namespace C::Source::Posting {
+    fn Path → Sort { Trace<Result<Frame, Issue>>(calls) }
+
+    namespace Globals(g: Globals) {
+        fn leave(q: Store::Address, from, out: State) → Path {
+            TAns(Call::mk(Service::unlock, g.mutex, from), out, TRet(Ok(Frame::mk(q, out))))
+        }
+
+        fn suffix(q: Store::Address, s: State, flag: Bool, sent, out: State) → Path {
+            if flag {
+                TAns(Call::mk(Service::signal, g.cond, s), sent, g.leave(q, sent, out))
+            } else {
+                g.leave(q, s, out)
+            }
+        }
+
+        theorem finish(api: Helpers, q: Store::Address, s: State, flag: Bool, sent, out: State):
+            IsTrace(calls, g.wake(api, Frame::mk(q, s), flag), g.suffix(q, s, flag, sent, out))
+        {
+            match flag {
+                true => by c_interact,
+                false => by c_interact,
+            }
+        }
+    }
+
+    namespace Added(
+        { api: Helpers }, { g: Globals }, { q: Store::Address }, { s: State },
+        { xs: Links::Queue::Nodes }, { n: u32 }, a: Added(api, g, q, s, xs, n),
+    ) {
+        fn path(before, sent, out: State) → Path {
+            TAns(Call::mk(Service::lock, g.mutex, before), s, g.suffix(q, a.after(), waiting(n), sent, out))
+        }
+
+        theorem rest(sent, out: State):
+            IsTrace(calls, g.locked(api, q, s), g.suffix(q, a.after(), waiting(n), sent, out))
+        {
+            rw(a.step);
+            g.finish(api, q, a.after(), waiting(n), sent, out)
+        }
+
+        theorem complete(w: Links::World, j: Submit::Post, same: j.node = q, sent, out: State):
+            IsTrace(calls, g.first(api, w, j), a.path(Links::Queue::State::mk(w, j.heap), sent, out))
+        {
+            rw(Globals::first, same);
+            Answered(s, g.suffix(q, a.after(), waiting(n), sent, out), Refl(), a.rest(sent, out))
+        }
+    }
+}
