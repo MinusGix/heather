@@ -1,0 +1,18 @@
+// Bind a checked unlock call to its actual wrapper, ABI and provider.
+export import examples::c::detach::provider;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_release(
+    { c: C::Object::Work::Callback }, { name: C::Source::Text }, { f: C::Object::Detach::Release },
+    { src: C::Source::Text }, { d: C::Source::Relay::Definition },
+    edge: C::Object::Detach::Exit(c, name, f.block, f.route, f.delta),
+    checked: f.release.Checked(src, d),
+    same: OrSay(d.id = b"uv_mutex_unlock", "wrong release function") := by compute,
+    param: OrSay(d.tag = b"uv_mutex_t", "expected a mutex") := by compute,
+    provider: OrSay(d.call = C::Object::Detach::unlock(f.release), "wrong release provider") := by compute,
+    abi: OrSay(c.route.body.abi = f.release.body().abi, "different calling conventions") := by compute,
+    target: OrSay(f.route.dest = f.release.symbol(), "release entry differs from call destination") := by compute,
+): C::Object::Detach::Linked(c, name, f, src, d) {
+    C::Object::Detach::Linked::mk(edge, same, param, provider, abi, target, checked)
+}

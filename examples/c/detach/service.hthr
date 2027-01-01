@@ -1,0 +1,86 @@
+// Retain the exact provider observation. A nonzero pthread response
+// reaches the abort path. Only a normal return can start the loop.
+export import self::provider;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Detach {
+    struct Reply<A, S>(f: Release, own: Rights, bias, arg: Linear, z: View, q: Source::Relay::Context<A, S>,
+        model: Forward::Contract(q), src: Source::Text, d: Source::Relay::Definition, y: View) {
+        v: View,
+        w: View,
+        sent: Sent(f, own, bias, arg, z, v),
+        input: Forward::Requires(model, f.release.body().abi, v),
+        back: HasReturned(v, w),
+        answer: Work::Response(f.release, f.stack(bias, z).sp, q, model, d, v, w),
+        step: Work::Decision(f.release, d, bias, sent.wrapper, w, y),
+        source: Source::Relay::Run(q, src, d, answer.reports.state, step.out),
+        value: source.reply = f.release.kind().reply(w),
+    }
+
+    theorem Sent::observe<A, S>(
+        { f: Release }, { own: Rights }, { bias, arg: Linear }, { z, v, w: View },
+        e: Sent(f, own, bias, arg, z, v),
+        { c: Work::Callback }, { name, src: Source::Text }, { d: Source::Relay::Definition },
+        impl: Linked(c, name, f, src, d),
+        sound: Rights::Sound(own),
+        a: Available(f, own, bias, z),
+        error: f.release.handler(own, bias),
+        { q: Source::Relay::Context<A, S> }, { model: Forward::Contract(q) },
+        input: Forward::Requires(model, f.release.body().abi, v),
+        back: HasReturned(v, w),
+        answer: Work::Response(f.release, f.stack(bias, z).sp, q, model, d, v, w),
+    ): Eventually(own, λ y => Reply(f, own, bias, arg, z, q, model, src, d, y), w) {
+        let u := e.wrapper;
+        let k := f.release;
+        have slot: k.preserved(u.gpr.rsp, v, w) := { rw(e.entered.sp); answer.saved };
+        let done := λ (y: View) => Reply(f, own, bias, arg, z, q, model, src, d, y);
+        Eventually::weaken(own := own, P := Work::Decision(k, d, bias, u, w), Q := done, v := w,
+            k.finish(bias := bias, own := own, u := u, z := v, w := w, impl.proof,
+                sound, a.installed, impl.pc(a, e.entered), e.entered.called, impl.ready(a, e.entered), error,
+                e.visit.path, back, slot),
+            λ y t => {
+                let run := Source::Relay::Run::mk(q := q, src := src, d := d,
+                    after := answer.reports.state, out := t.out,
+                    k.parsed(impl.proof), k.kind().reply(w), answer.reports.service, t.follows);
+                Reply::mk(v, w, e, input, back, answer, t, run, Refl())
+            })
+    }
+
+    struct Service<A, S>(f: Release, own: Rights, bias, arg: Linear, z: View, q: Source::Relay::Context<A, S>,
+        model: Forward::Contract(q), d: Source::Relay::Definition) {
+        accept: (v: View) → Sent(f, own, bias, arg, z, v) → model.accept(v),
+        error: f.release.handler(own, bias),
+        runs: Returning::Implements(own, f.release.to(bias, f.stack(bias, z).mem),
+            λ v => Forward::Requires(model, f.release.body().abi, v),
+            λ v w => Work::Response(f.release, f.stack(bias, z).sp, q, model, d, v, w)),
+    }
+
+    theorem Linked::serve<A, S>(
+        { c: Work::Callback }, { name: Source::Text }, { f: Release }, { src: Source::Text },
+        { d: Source::Relay::Definition },
+        impl: Linked(c, name, f, src, d),
+        { own: Rights }, { bias, arg: Linear }, { z: View },
+        sound: Rights::Sound(own),
+        a: Available(f, own, bias, z),
+        { q: Source::Relay::Context<A, S> }, { model: Forward::Contract(q) },
+        service: Service(f, own, bias, arg, z, q, model, d),
+        location: arg = model.locate(q.arg),
+        send: Eventually(own, Sent(f, own, bias, arg, z), z),
+    ): Eventually(own, λ y => Reply(f, own, bias, arg, z, q, model, src, d, y), z) {
+        let done := λ (y: View) => Reply(f, own, bias, arg, z, q, model, src, d, y);
+        let k := f.release;
+        let post := λ (v: View) (w: View) => Work::Response(k, f.stack(bias, z).sp, q, model, d, v, w);
+        Eventually::then(own := own, P := Sent(f, own, bias, arg, z), Q := done, v := z, send, λ v e => {
+            have input: Forward::Requires(model, k.body().abi, v) :=
+                ⟨Work::point(k.body().abi, v).trans(e.mutex.trans(location)), service.accept(v, e)⟩;
+            Eventually::then(own := own, P := Returning::Reply(post, v), Q := done, v := v,
+                service.runs(v, e.target, e.visit.ready, input), λ w reply =>
+                e.observe(q := q, model := model, w := w, impl, sound, a, service.error, input,
+                    reply.back, reply.outcome))
+        })
+    }
+}

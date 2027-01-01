@@ -1,0 +1,70 @@
+// One checked client joins the original and replacement inputs, both
+// independently linked implementations, and both real wrapper bodies.
+export import self::returned;
+export import examples::c::queue::result;
+import std::data::list::list;
+
+namespace C::Object::Detach {
+    struct Wrapper {
+        text: Source::Text,
+        defn: Source::Relay::Definition,
+    }
+
+    struct SourceCode {
+        x: Source::Owner::Slices,
+        site: Source::Owner::Site,
+        offsets: List<ℕ>,
+        layout: Source::Owner::Layout,
+        part: Source::Links::Queue::Callback::Section,
+        library: Source::Links::Library,
+        api: Source::Links::Queue::Routines,
+        profile: Source::Links::Queue::Callback::Profile,
+        inputs: List<ℕ>,
+        lock: Wrapper,
+        unlock: Wrapper,
+    }
+
+    struct Version {
+        path: Work::Chain,
+        acquire: Work::Mutex,
+        leave: Release,
+    }
+
+    fn SourceCode::Parsed(s: SourceCode) → Sort {
+        Source::Links::Queue::Callback::Study(s.x, s.site, s.offsets, s.layout, s.part, s.library,
+            s.api, s.profile, s.inputs)
+    }
+
+    fn SourceCode::Prefix(s: SourceCode, a, b: Version) → Sort(1) {
+        Work::Extension(s.x, s.site, s.offsets, s.layout, a.path, b.path,
+            a.acquire, b.acquire, s.lock.text, s.lock.defn)
+    }
+
+    fn SourceCode::Suffix(s: SourceCode, a: Version) → Sort(1) {
+        Linked(a.path.work, s.site.reg.work, a.leave, s.unlock.text, s.unlock.defn)
+    }
+
+    struct Pair(s: SourceCode, a, b: Version) {
+        read: s.Parsed(),
+        earlier: s.Prefix(a, b),
+        first: s.Suffix(a),
+        second: s.Suffix(b),
+    }
+
+    struct Implementation(s: SourceCode, x: Source::Owner::Input, a: Version) {
+        read: s.Parsed(),
+        enter: Work::Linked(x, s.site, s.layout, a.path.work),
+        lock: Work::Bound(a.path.work, s.site.lock, a.acquire, s.lock.text, s.lock.defn),
+        leave: s.Suffix(a),
+    }
+
+    namespace Pair({ s: SourceCode }, { a, b: Version }, p: Pair(s, a, b)) {
+        theorem before: Implementation(s, s.x.input(s.x.original), a) {
+            Implementation::mk(p.read, p.earlier.registration.versions.original, p.earlier.before, p.first)
+        }
+
+        theorem after: Implementation(s, s.x.input(s.x.replacement), b) {
+            Implementation::mk(p.read, p.earlier.registration.versions.replacement, p.earlier.after, p.second)
+        }
+    }
+}

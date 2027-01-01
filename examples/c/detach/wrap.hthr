@@ -1,0 +1,24 @@
+// Accept constituent proofs before projecting out record fields.
+// This avoids re-evaluating entire parsers in a small downstream edit.
+export import self::pair;
+import std::data::list::list;
+
+namespace C::Object::Detach {
+    theorem assemble(
+        { x: Source::Owner::Slices }, { site: Source::Owner::Site }, { offsets: List<ℕ> },
+        { layout: Source::Owner::Layout }, { part: Source::Links::Queue::Callback::Section },
+        { lib: Source::Links::Library }, { api: Source::Links::Queue::Routines },
+        { profile: Source::Links::Queue::Callback::Profile }, { inputs: List<ℕ> }, { a, b: Work::Chain },
+        { k, j: Work::Mutex }, { old, new: Release }, { lock, unlock: Source::Text },
+        { enter, exit: Source::Relay::Definition },
+        read: Source::Links::Queue::Callback::Study(x, site, offsets, layout, part, lib, api, profile, inputs),
+        start: Work::Extension(x, site, offsets, layout, a, b, k, j, lock, enter),
+        first: Linked(a.work, site.reg.work, old, unlock, exit),
+        second: Linked(b.work, site.reg.work, new, unlock, exit),
+    ): Pair(SourceCode::mk(x, site, offsets, layout, part, lib, api, profile, inputs,
+        Wrapper::mk(lock, enter), Wrapper::mk(unlock, exit)),
+        Version::mk(a, k, old), Version::mk(b, j, new))
+    {
+        Pair::mk(read, start, first, second)
+    }
+}

@@ -1,0 +1,99 @@
+// Use the same status-checking and import-table paths as acquisition.
+// The external name and the selected operation differ for release.
+export import self::exit;
+export import examples::c::owner::finished;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Detach {
+    fn unlock(k: Work::Mutex) → Source::Text {
+        match k {
+            pthread(_) => b"pthread_mutex_unlock",
+            critical(_) => b"LeaveCriticalSection",
+        }
+    }
+
+    struct Release {
+        block: Block,
+        route: Reloc::Route,
+        delta: ℕ,
+        release: Work::Mutex,
+    }
+
+    struct Linked(c: Work::Callback, name: Source::Text, f: Release, src: Source::Text,
+        d: Source::Relay::Definition) {
+        entry: Exit(c, name, f.block, f.route, f.delta),
+        same: d.id = b"uv_mutex_unlock",
+        parameter: d.tag = b"uv_mutex_t",
+        provider: d.call = unlock(f.release),
+        abi: c.route.body.abi = f.release.body().abi,
+        target: f.route.dest = f.release.symbol(),
+        proof: f.release.Checked(src, d),
+    }
+
+    fn Release::stack(f: Release, bias: Linear, z: View) → Work::Stack {
+        Work::begin(z).push(f.route.resume(bias, 5))
+    }
+
+    struct Sent(f: Release, own: Rights, bias, arg: Linear, z, v: View) {
+        wrapper: View,
+        entered: Reloc::Entered(f.route, own, bias, z, wrapper),
+        visit: Work::Visit(f.release, bias, own, wrapper, v),
+        target: v.rip = f.release.to(bias, f.stack(bias, z).mem),
+        mutex: Work::first(f.release.body().abi, v) = arg,
+        aligned: v.gpr.rsp.resize(4) = f.stack(bias, z).sp.resize(4),
+    }
+
+    struct Available(f: Release, own: Rights, bias: Linear, z: View) {
+        address: f.route.target(bias).to_nat() < 2^47,
+        installed: f.release.body().Loaded(own, bias),
+        allow: f.release.Needs(own, bias, f.stack(bias, z)),
+    }
+
+    namespace Linked(
+        { c: Work::Callback }, { name: Source::Text }, { f: Release },
+        { src: Source::Text }, { d: Source::Relay::Definition },
+        impl: Linked(c, name, f, src, d),
+        { own: Rights }, { bias: Linear }, { z, u: View },
+        a: Available(f, own, bias, z),
+        at: Reloc::Entered(f.route, own, bias, z, u),
+    ) {
+        theorem pc: u.rip = bias + bv(f.release.symbol(), 64) { rw(at.pc, Reloc::Route::target, impl.target); Refl() }
+
+        theorem ready: f.release.Needs(own, bias, Work::Stack::mk(u.gpr.rsp, u.mem)) { rw(at.sp, at.mem); a.allow }
+    }
+
+    theorem Linked::send(
+        { c: Work::Callback }, { name: Source::Text }, { f: Release }, { src: Source::Text },
+        { d: Source::Relay::Definition },
+        impl: Linked(c, name, f, src, d),
+        { own: Rights }, { bias, arg: Linear }, { v, y, z: View }, { space: Store::Space },
+        { map: Transfer::Layout(space) }, { local: Store::Address }, { out: Store::Pointers::Heap },
+        reached: Done(f.block, c, bias, arg, v, y, space, map, local, out, z),
+        sound: Rights::Sound(own),
+        installed: c.route.body.Loaded(own, bias),
+        slot: own.Writes(c.frame.before(v).slot()),
+        up: y.flags.df = false,
+        a: Available(f, own, bias, z),
+    ): Eventually(own, Sent(f, own, bias, arg, z), z) {
+        let visit := f.release;
+        let sent := Sent(f, own, bias, arg, z);
+        Eventually::then(own := own, P := Reloc::Entered(f.route, own, bias, z), Q := sent, v := z,
+            enter(impl.entry, reached, sound, installed, slot, up, a.address), λ u e => {
+                have mutex: Work::first(visit.body().abi, u) = arg := {
+                    rw(e.arg(visit.body().abi), -impl.abi);
+                    reached.mutex
+                };
+                Eventually::weaken(own := own, P := Work::Visit(visit, bias, own, u), Q := sent, v := u,
+                    visit.invoke(bias := bias, own := own, u := u, impl.proof, sound, a.installed,
+                        impl.pc(a, e), e.called, impl.ready(a, e)), λ w p =>
+                    Sent::mk(u, e, p, { rw(p.callee, e.mem); Refl() }, p.argument.trans(mutex),
+                        { rw(p.align, e.sp); Refl() }))
+            })
+    }
+}

@@ -1,0 +1,51 @@
+// On normal return the caller's stack position and the saved list
+// cursor are restored. The post-state is the one in the provider reply.
+export import self::service;
+import std::data::bitvec::ring;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Detach {
+    struct Resumed(f: Release, bias: Linear, z, w, y: View) {
+        pc: y.rip = f.route.resume(bias, 5),
+        sp: y.gpr.rsp = z.gpr.rsp,
+        saved: y.saved() = z.saved(),
+        other: Work::extra(f.release.body().abi, y) = Work::extra(f.release.body().abi, z),
+        memory: y.mem = w.mem,
+        up: y.flags.df = false,
+    }
+
+    theorem Reply::resumed<A, S>(
+        { f: Release }, { own: Rights }, { bias, arg: Linear }, { z: View }, { q: Source::Relay::Context<A, S> },
+        { model: Forward::Contract(q) }, { src: Source::Text }, { d: Source::Relay::Definition }, { y: View },
+        p: Reply(f, own, bias, arg, z, q, model, src, d, y),
+        success: q.Succeeds(d.call),
+    ): Resumed(f, bias, z, p.w, y) {
+        match p.step.path {
+            Inl(ok) => {
+                let e := p.sent.entered;
+                let clean := ok.right.right.left;
+                let r := clean.returned;
+                Resumed::mk(
+                    r.rip.trans(e.ret),
+                    { rw(r.rsp, e.sp, Returning::down, BitVec::add_assoc, BitVec::neg_add, BitVec::add_zero); Refl() },
+                    r.saved.trans(e.saved),
+                    ok.right.right.right.trans(e.kept_extra(f.release.body().abi)),
+                    clean.memory,
+                    r.up,
+                )
+            },
+            Inr(err) => false_elim(Source::Relay::different(b"abort",
+                err.right.left.symm.trans(p.source.normal(success)))),
+        }
+    }
+
+    theorem Resumed::cursor(
+        { f: Release }, { bias: Linear }, { z, w, y: View },
+        p: Resumed(f, bias, z, w, y),
+    ): f.block.cursor(f.release.body().abi, y) = f.block.cursor(f.release.body().abi, z) {
+        rw(Block::cursor, p.saved, p.other, p.sp);
+        Refl()
+    }
+}
