@@ -34,7 +34,17 @@ A separate focused release run used a single low-priority Cargo job while those 
 
 In the second run all six tests in `executables_with_resources.rs` passed. This took 1,224 s elapsed and 3,078 CPU seconds. The earlier run took 967 CPU seconds and did less work, since four tests stopped before reaching all their builds and proof checks.
 
+## A runner that stops early
+
+The second run started at `4d955e246609` and picked up edits during the build. The runner started before `b52b7c6eb`. It was killed with 176 of 178 commands reported, after 19,853 s including the build. At the time of the last sample it had spent over 4,300 CPU seconds in the runner itself. The cgroup reported no out-of-memory kill. Exit 137 does not identify what sent the signal.
+
+The 1,800 s CPU limit in `scripts/test` applies to the runner as well as to each child. On this host, repeating a fixed calculation in a single Python process under `scripts/capped` with `CPU_SECONDS` of 1, 2 and 3 ended with signal 9 after 2.64, 4.78 and 7.61 CPU seconds respectively, measured by the parent with `getrusage`. Under the third limit, the process's own CPU clock also exceeded seven seconds before it stopped. The values do not establish the cause of the interrupted run. They do show why comparing its CPU total to the limit, or directly to a different host, can mislead. Keep the limits and avoid polling unrelated processes.
+
+The wrapper printed a normal suite summary because four tests had already failed. That hid the incompleteness from `scripts/sentinel`. The wrapper now recognizes 101 with failed tests as a completed failure. With any other nonzero status it marks the suite incomplete even after some failures. The test in `scripts/test-run-test-binaries.py` supplies three exit statuses to `scripts/test --part race` without building any programs.
+
 ### 🔴 ALSO FAILING ON MASTER
+
+On `1ab363b1e600165c73351bb27f336e1a42542938`, one of the three simulated outcomes gave the wrong summary. The 137 case looked complete. The cases for failed tests (101) and a missing binary result (102) were classified correctly.
 
 All four failures in `executables_with_resources.rs` in the first run also appeared on master `1ab363b1e600165c73351bb27f336e1a42542938` (4 of 6).
 

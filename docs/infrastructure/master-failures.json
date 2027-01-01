@@ -184,5 +184,11 @@
     "date": "2027-01-01T23:23:54Z",
     "failed": 9,
     "summary": "All ten complement and subtraction examples in bv-decide-literal-cost checked normally. At 5,000,000 small-kernel steps per proof, 9 of 10 reached the limit on master. Load the imported theorem statements first and check each example with Env::check_metered."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T23:39:16Z",
+    "failed": 1,
+    "summary": "In Runner.test_runner_interrupted_after_a_failure, scripts/test --part race reported a complete suite after a previous test failure and a runner exit of 137. One of three simulated statuses gave the wrong summary. The 101 and 102 cases passed."
   }
 ]

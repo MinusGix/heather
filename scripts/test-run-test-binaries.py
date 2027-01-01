@@ -59,6 +59,24 @@ class Runner(unittest.TestCase):
             states, code, _ = run(dict(a=script, b=FAIL))
             self.assertEqual((states["a"], code), ("INCOMPLETE", 102), script)
 
+    def test_runner_interrupted_after_a_failure(self):
+        # The runner itself can die before printing the last binary's results.
+        with tempfile.TemporaryDirectory() as d:
+            scripts = Path(d) / "scripts"
+            scripts.mkdir()
+            (scripts / "test").write_bytes((HERE / "test").read_bytes())
+            (scripts / "master-status").write_text("#!/bin/sh\nexit 0\n")
+            (scripts / "master-status").chmod(0o755)
+            stub = scripts / "run-test-binaries"
+            for code in (101, 102, 137):
+                stub.write_text('#!/bin/sh\n[ "$3" = --build ] && exit 0\n' + FAIL.replace("exit 101", f"exit {code}") + "\n")
+                stub.chmod(0o755)
+                run = subprocess.run(["bash", scripts / "test", "--part", "race"], cwd=d,
+                                     text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                self.assertEqual(run.returncode, code, run.stdout)
+                self.assertEqual("== suite: 1 passed, 1 failed, 0 ignored ==" in run.stdout, code == 101, run.stdout)
+                self.assertEqual("== suite: INCOMPLETE" in run.stdout, code != 101, run.stdout)
+
     def test_output_stays_together(self):
         text = run(dict(a="echo a1; sleep 0.3; echo a2;" + PASS, b="echo b1; sleep 0.3; echo b2;" + PASS))[2]
         self.assertIn("a1\na2\n", text)
