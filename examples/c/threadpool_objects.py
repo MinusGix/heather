@@ -47,24 +47,29 @@ def sites(path, target):
 
 
 def compile_edits(dest, item):
+    return observe(dest, item, "thread", edits.changes, sites)
+
+
+def observe(dest, item, key, variants, measure):
+    """Change just one verified definition. Use the recorded command on the complete unit."""
     target, command = item["compile"]
     require(command[-4] == "-c" and command[-2] == "-o", "unexpected compiler command")
     src, obj = Path(command[-3]), Path(command[-1])
     data = src.read_bytes()
     original = item["report"]["original"]
-    source = item["parts"]["thread"]
-    a, b = original["spans"]["thread"]
-    require(sha256(data) == original["source"] and data[a:b] == source, "wrong original worker")
-    result = sites(obj, target)
-    require(result["object"] == original["object"], "wrong worker object")
+    source = item["parts"][key]
+    a, b = original["spans"][key]
+    require(sha256(data) == original["source"] and data[a:b] == source, "wrong original definition")
+    result = measure(obj, target)
+    require(result["object"] == original["object"], "wrong original object")
     observations = dict(original=dict(result, source=sha256(source), unit=sha256(data)))
     dest.mkdir()
-    for name, change in edits.changes(source).items():
+    for name, change in variants(source).items():
         changed = data[:a] + change + data[b:]
         text = dest / (name + ".i")
         other = text.with_suffix(".o")
         text.write_bytes(changed)
         invoke([*command[:-3], text, "-o", other])
         require(text.read_bytes() == changed, "edited input changed")
-        observations[name] = dict(sites(other, target), source=sha256(change), unit=sha256(changed))
+        observations[name] = dict(measure(other, target), source=sha256(change), unit=sha256(changed))
     return observations

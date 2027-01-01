@@ -114,6 +114,55 @@ cannot justify racing accesses or moving an operation through a call.
 The representation theorem can reuse a postcondition for existing
 machine code. Recompiling the edit calls for a separate code check.
 
+## Check all six orders
+
+From the [same owner builds](#run-the-source-check), run
+
+```sh
+python3 examples/c/submit_edits.py target/uv-owner --out target/uv-orders --controls --replay
+```
+
+Look at `order_210` in `orders.hthr`. Starting with `loop`, `work` and
+`done` numbered 0, 1 and 2, this edit writes `done` first and `loop` last.
+Read `parsed`, `same`, `checked` and `windows_clang_order_210` in order.
+The first checks the entire changed function. The second compares its
+actions with the original actions, for every choice of pointer values.
+The third combines those proofs. The last applies the edit to the real
+entry point, including its null-callback path.
+
+All four compiler inputs agree byte for byte on the 355-byte helper.
+There are **five** new proofs to share. Each of the four namespaces
+also checks the original helper. With `--controls` the driver drops
+each store or sets its pointer to null. Parsing and field resolution
+must still succeed. All six comparisons failed at `c_reorder` on each
+input. These 24 expected refusals cover six distinct changes.
+
+The driver also replaces just this definition in each original expanded
+translation unit, then runs the saved `-O3` compile command. Each count
+below is out of five replacements. It compares the raw symbol interval
+with its original counterpart in the same compiler build.
+
+| Compiler and target | Unchanged `uv__work_submit` | Unchanged `uv_queue_work` |
+| --- | ---: | ---: |
+| GCC, Linux | 0 | 5 |
+| GCC, Windows | 2 | 5 |
+| Clang, Linux | 0 | 0 |
+| Clang, Windows | 0 | 0 |
+
+GCC used a packed store for the two callbacks inside `uv_queue_work`
+in every case. Clang used separate stores in the order written. The two
+Windows GCC matches in the helper were `021` and `201`. The comparison
+includes any padding inside a COFF interval and excludes relocation
+records. Byte equality alone cannot establish which functions the
+stored pointers will call.
+
+The initial run checked 25,555 entries in arena. The selected proof
+in both kernels covered 1,436 entries, including the four original
+helper parses, the five edit proofs and the generic replacement,
+application and memory theorems. The complete header and public entry
+parses are only in the larger arena check. All figures are for these
+specific inputs and toolchains.
+
 ## What survives each boundary?
 
 | Point | Derived | Required from the caller or environment |
