@@ -475,10 +475,11 @@ checks the whole helper, including the return of the resumed completion.
 
 The methods here are the built-in bodies after argument binding.
 Arbitrary method lookup, generator function declaration and execution
-of source text are outside the table. The example encodes the two yields
-and the control flow of `finally` directly in Heather. The proofs of
-message delivery and permanent completion work for any body in this
-synchronous instruction language.
+of source text are outside the table. The example supplies its two yields
+and fallback value. The [proof from statements](#compiling-a-yielding-finally)
+relates the generated `try` rule to this machine. The proofs of message
+delivery and permanent completion work for any body in this synchronous
+instruction language.
 
 ## Comparing generator results
 
@@ -506,7 +507,10 @@ generator or an earlier object fails the identity check. The
 [Heather observer](../../examples/javascript/generator_inspect.hthr)
 checks the exact expected identity, prototype, creation order, property
 attributes, value and flag in the final heap. [`Cleanup::samples`](../../examples/javascript/generator_trace.hthr)
-proves what the observer sees for any ready initial heap. The
+proves what the observer sees for any ready initial heap. For the
+144 runs that enter the body, the certificate uses
+[`Cleanup::from_source`](../../examples/javascript/generator_evidence.hthr)
+to compute the expected answer from the translated statement. The
 [predictor](../../scripts/ecma-import/generator_probes.py) supplies
 candidates for these equations. Tests also require proofs of inequality
 for a repeated value, the wrong done flag and three other false results.
@@ -977,3 +981,55 @@ These laws assume the same block, handler and cleanup computations in
 both programs. The importer checks the interface of `CatchClauseEvaluation`.
 Construction of the catch environment, binding the parameter and restoring
 the outer environment are still supplied by that child computation.
+
+## Compiling a yielding finally
+
+Take `try { yield work; return fallback } finally { yield cleanup }`.
+If the caller sends `return(7)` and then `throw(8)`, the second yield
+must still happen. Its resumption replaces the pending return, so the
+third call throws `8`. Stopping at the first return and returning `7`
+after the second yield are both wrong.
+
+[`Statement::Trace`](../../examples/javascript/statement_trace.hthr)
+represents a finite computation. A leaf contains a completion and state.
+A suspension contains a value, state and continuation for every possible
+reply. `observe` supplies a finite list of replies. It records each yield
+and either the waiting suspension or the final completion. The
+[generator specialization](../../examples/javascript/generator_syntax.hthr)
+has no local writes. It uses the real resume messages, including normal
+`~empty~`, `undefined`, returns and throws.
+
+The [compiler](../../examples/javascript/generator_machine.hthr) stores
+the remaining tree as its program counter. `Closed` requires that every
+reachable leaf have an unlabelled normal, return or throw completion.
+[`function_exit_iff`](../../examples/javascript/generator_compile.hthr)
+gives the exact conversion in both directions. This excludes stray jumps
+and the built-in `~unused~` result. `possible_iff` proves that a tree
+has a correct implementation exactly when it is closed. The forward
+argument, `necessary`, works for **any** program counter type.
+
+[`observations_iff`](../../examples/javascript/generator_history.hthr)
+characterizes implementation by agreement for every finite list of replies.
+The proof in the reverse direction recovers the continuation from the first
+instruction, then checks it by prepending each possible reply. `previous`
+shows that appending messages cannot change an earlier yield, even for
+instructions outside the compiler's image. `nesting` applies the nesting
+law to two machines with different program counters. The child actions
+must respect the observation relation. `emit_respects` proves the
+suspension case.
+
+[`Cleanup::same_history`](../../examples/javascript/generator_try.hthr)
+relates the hand-written program counter, which holds just a pending
+exit, to the compiler. [`Cleanup::agreement`](../../examples/javascript/generator_agreement.hthr)
+exhibits one exit shared by the statement, compiled instructions and the
+three-call heap proof. [`from_compiler`](../../examples/javascript/generator_evidence.hthr)
+projects the result objects and caught exception from the final heap.
+
+```sh
+scripts/capped target/release/heather check --root examples/javascript examples/javascript/generator_evidence.hthr
+python3 scripts/ecma-import/test.py Check.test_compiling_suspensions_preserves_exit_and_every_resume
+```
+
+This is a compiler for finite suspension trees. The example builds its
+child actions from supplied values. Parsing source text, evaluating those
+expressions and deriving their sequencing from the grammar are separate tasks.

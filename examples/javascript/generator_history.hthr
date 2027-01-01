@@ -1,0 +1,139 @@
+// Compare observations with the step-by-step relation in both directions.
+import self::generator_compile;
+
+namespace Generator {
+    theorem final_history<Q>(
+        ms: List<Message>, g: Slots<Q>, i: Instruction<Q>, c: Statement::Record<Value>, s: Unit,
+        ok: Closes(c, i),
+    ): history(ms, g, i) = translate_view(Statement::observe<Unit, Message>(ms, Finished(c, s))) {
+        rw(ok.proof.right);
+        match ms {
+            _ => cong_fn(λ r => Ending(r), ok.proof.left.symm),
+        }
+    }
+
+    theorem represents_history<Q>(t: Script, g: Slots<Q>):
+        ∀ i: Instruction<Q>, Represents(t, g, i) → ∀ ms: List<Message>,
+        history(ms, g, i) = translate_view(Statement::observe(ms, t))
+    {
+        match t {
+            Finished(c, s) => λ i ok ms => final_history(ms, g, i, c, s, ok),
+            Paused(v, _, _) with (ih) => λ _ ok ms => {
+                rw(ok.proof.left);
+                match ms {
+                    [] => Refl(),
+                    [m, ..tail] => cong_fn(λ x => Passing(v, false, x), ih(m, _, ok.proof.right(m), tail)),
+                }
+            },
+        }
+    }
+
+    theorem at_end<Q>(
+        g: Slots<Q>, i: Instruction<Q>, c: Statement::Record<Value>,
+        here: history([], g, i) = Ending(function_exit(c)),
+    ): Closes(c, i) {
+        match i {
+            End(r) => ⟨r, ⟨by ground(history, here), Refl()⟩⟩,
+            YieldValue(_, _, _) => by ground(history, here),
+        }
+    }
+
+    theorem at_yield<Q>(
+        g: Slots<Q>, i: Instruction<Q>, v: Value,
+        here: history([], g, i) = Blocking(v, false),
+    ): ∃ k: Resume<Q>, i = YieldValue(v, false, k) {
+        match i {
+            End(_) => by ground(history, here),
+            YieldValue(_, _, k) => ⟨k, by ground(history, here)⟩,
+        }
+    }
+
+    theorem passing_tail(v: Value, a, b: History, h: Passing(v, false, a) = Passing(v, false, b)): a = b {
+        by ground(h)
+    }
+
+    theorem history_represents<Q>(t: Script, g: Slots<Q>):
+        ∀ i: Instruction<Q>, (∀ ms: List<Message>, history(ms, g, i) = translate_view(Statement::observe(ms, t)))
+            → Represents(t, g, i)
+    {
+        match t {
+            Finished(c, _) => λ i ok => at_end(g, i, c, ok([])),
+            Paused(v, _, f) with (ih) => λ i ok => {
+                have ⟨k, one⟩ := at_yield(g, i, v, ok([]));
+                ⟨k, ⟨one, λ m => {
+                    apply ih(m, g.continue_with(k, m));
+                    λ ms => {
+                        have same: history([m, ..ms], g, YieldValue(v, false, k))
+                            = Passing(v, false, translate_view(Statement::observe(ms, f(m)))) := {
+                                rw(one.symm);
+                                ok([m, ..ms])
+                            };
+                        passing_tail(v, _, _, same)
+                    }
+                }⟩⟩
+            },
+        }
+    }
+
+    theorem observations_iff<Q>(t: Script, g: Slots<Q>, i: Instruction<Q>):
+        Represents(t, g, i) ↔ ∀ ms: List<Message>, history(ms, g, i) = translate_view(Statement::observe(ms, t))
+    {
+        ⟨represents_history(t, g, i), history_represents(t, g, i)⟩
+    }
+
+    theorem compare_bodies<Q, P>(
+        a, b: Script, g: Slots<Q>, i: Instruction<Q>, h: Slots<P>, j: Instruction<P>,
+        equal: Statement::equivalent(a, b),
+        left: Represents(a, g, i),
+        right: Represents(b, h, j),
+        ms: List<Message>,
+    ): history(ms, g, i) = history(ms, h, j) {
+        rw(represents_history(a, g, i, left, ms), represents_history(b, h, j, right, ms), equal(ms));
+        Refl()
+    }
+
+    theorem nesting<Q, P>(
+        body: Action, handle: Value → Action, cleanup: Action, g: Slots<Q>, i: Instruction<Q>, h: Slots<P>,
+        j: Instruction<P>,
+        b: Statement::Respects(Statement::equivalent, body),
+        c: ∀ e: Value, Statement::Respects(Statement::equivalent, handle(e)),
+        f: Statement::Respects(Statement::equivalent, cleanup),
+        left: Represents(tree(Statement::try_catch_finally(body, handle, cleanup)), g, i),
+        right: Represents(tree(Statement::try_finally(Statement::try_catch(body, handle), cleanup)), h, j),
+        ms: List<Message>,
+    ): history(ms, g, i) = history(ms, h, j) {
+        let k := λ (r: Statement::Record<Value>) (s: Unit) => Statement::Trace::Finished<Unit, Message>(r, s);
+        have obs := Statement::nested(Statement::equivalent, body, handle, cleanup, k, k, (), b, c, f,
+            λ _ _ _ => Refl());
+        compare_bodies(_, _, g, i, h, j, obs, left, right, ms)
+    }
+
+    // Later resumptions cannot change an already observed yield. This
+    // holds even for instructions outside the compiler's image.
+    fn prefix(n: ℕ) → History → History {
+        match n {
+            0 => λ h => match h {
+                Passing(v, d, _) => Blocking(v, d),
+                _ => h,
+            },
+            Succ(_) with (cut) => λ h => match h {
+                Passing(v, d, tail) => Passing(v, d, cut(tail)),
+                _ => h,
+            },
+        }
+    }
+
+    theorem previous<Q>(ms, extra: List<Message>, g: Slots<Q>):
+        ∀ i: Instruction<Q>, prefix(ms.len(), history(ms ++ extra, g, i)) = history(ms, g, i)
+    {
+        match ms {
+            [] => λ i => match (extra, i) {
+                _ => Refl(),
+            },
+            [m, .._] with (ih) => λ i => match i {
+                End(_) => Refl(),
+                YieldValue(v, d, k) => cong_fn(λ h => Passing(v, d, h), ih(g.continue_with(k, m))),
+            },
+        }
+    }
+}

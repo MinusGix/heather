@@ -1,0 +1,42 @@
+// The same exit is observable through the generated statement, the
+// compiled continuation and the return or exception on the final heap.
+import self::generator_try;
+import self::generator_outcome;
+
+namespace Generator {
+    fn Cleanup::expect(q: Cleanup, e: Exit) → History {
+        Passing(q.work, false, Passing(q.cleanup, false, Ending(Some(Err(e)))))
+    }
+
+    theorem Cleanup::instructions(q: Cleanup, g: Slots<Pending>, middle, last: Command):
+        let b := q.body();
+        history([middle.message(), last.message()], g with { body = b }, b.step(b.capture))
+        = q.expect(q.final(middle, last))
+    {
+        let slots := g with { body = q.body() };
+        have end: slots.continue_with(release(q.pending(middle)), last.message()) = End(Err(q.final(middle, last))) := {
+            rw(Slots::continue_with, q.released(middle, last));
+            Refl()
+        };
+        rw(body, history, Slots::continue_with, q.deferred(middle), end);
+        Refl()
+    }
+
+    theorem Cleanup::agreement<X>(
+        q: Cleanup, c: Client<Pending, X>, s: Heap<Pending, X>, proto: ℕ, initial: Value, middle, last: Command,
+        ok: Ready(s),
+    ):
+        let ms := [middle.message(), last.message()];
+        let a := q.source().code();
+        ∃ e: Exit, translate_view(Statement::observe(ms, tree(q.statement()))) = q.expect(e)
+            ∧ (∀ h: Slots<Executable>, history(ms, h with { body = a }, a.step(a.capture)) = q.expect(e))
+            ∧ Outcome(q.instance(s), c.realm.object_proto, e, q.run(c, proto, initial, middle, last).run(s))
+    {
+        let g := q.instance(s).at(SuspendedStart);
+        let ms := [middle.message(), last.message()];
+        have exact := q.instructions(g, middle, last);
+        have view := represents_history(tree(q.statement()), _, _, q.implements(g), ms);
+        ⟨q.final(middle, last), ⟨view.symm.trans(exact),
+            ⟨λ h => q.same_history(g, h, ms).symm.trans(exact), q.outcome(c, s, proto, initial, middle, last, ok)⟩⟩⟩
+    }
+}

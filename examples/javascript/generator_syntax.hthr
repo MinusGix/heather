@@ -1,0 +1,76 @@
+// Relate a finite statement tree to generator code one instruction at a
+// time. A finite tree can branch on an arbitrary resumption message.
+import self::statement_trace;
+import self::generator_yield;
+
+namespace Generator {
+    fn Script → Sort { Statement::Trace<Unit, Message> }
+
+    // The function boundary accepts only unlabelled normal, return and
+    // throw completions. The specification's ~empty~ differs from undefined.
+    fn function_exit(c: Statement::Record<Value>) → Option<Reply> {
+        match c.target {
+            Some(_) => None,
+            None => match c.effect {
+                Normal(None) => Some(Ok(EmptyResult)),
+                Normal(Some(v)) => Some(Ok(EndValue(v))),
+                Returning(v) => Some(Err(Returned(v))),
+                Throwing(v) => Some(Err(Raised(v))),
+                _ => None,
+            },
+        }
+    }
+
+    fn Closes<Q>(c: Statement::Record<Value>, i: Instruction<Q>) → Sort {
+        ∃ e: Reply, function_exit(c) = Some(e) ∧ i = End(e)
+    }
+
+    fn Represents<Q>(tree: Script, g: Slots<Q>) → Instruction<Q> → Sort {
+        match tree {
+            Finished(c, _) => λ i => Closes(c, i),
+            Paused(v, _, _) with (tail) => λ i => ∃ k: Resume<Q>,
+                i = YieldValue(v, false, k) ∧ ∀ m: Message, tail(m, g.continue_with(k, m)),
+        }
+    }
+
+    fn Exit::as_record(e: Exit) → Statement::Record<Value> {
+        match e {
+            Returned(v) => Statement::Record::mk(Returning(v), None),
+            Raised(x) => Statement::Record::mk(Throwing(x), None),
+        }
+    }
+
+    fn Action → Sort { Statement::Run<Unit, Script> }
+
+    fn complete(c: Statement::Record<Value>) → Action { Statement::run(λ s => (c, s)) }
+
+    fn respond(next: Option<Value> → Action, m: Message) → Action {
+        match m {
+            Ok(o) => next(o),
+            Err(e) => complete(e.as_record()),
+        }
+    }
+
+    fn emit(v: Value, next: Option<Value> → Action) → Action {
+        Statement::pause(v, respond(next))
+    }
+
+    fn ordinary(o: Option<Value>) → Action { complete(Statement::Record::mk(Normal(o), None)) }
+
+    fn tree(a: Action) → Script { a(λ c s => Finished(c, s), ()) }
+
+    theorem complete_respects(c: Statement::Record<Value>): Statement::Respects(Statement::equivalent, complete(c)) {
+        Statement::run_respects(Statement::equivalent, λ s => (c, s))
+    }
+
+    theorem emit_respects(
+        v: Value, next: Option<Value> → Action,
+        ok: ∀ o: Option<Value>, Statement::Respects(Statement::equivalent, next(o)),
+    ): Statement::Respects(Statement::equivalent, emit(v, next)) {
+        apply Statement::pause_respects;
+        λ m => match m {
+            Ok(o) => ok(o),
+            Err(e) => complete_respects(e.as_record()),
+        }
+    }
+}

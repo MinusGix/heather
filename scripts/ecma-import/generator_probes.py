@@ -87,10 +87,12 @@ def predict(case):
 
 
 def certificate(case):
-    law = "samples" if case.started else "immediate_law"
+    # For a started body the heap theorem rewrites the observation to
+    # the statement evaluator. An initial return or throw skips the body.
+    law = "from_source" if case.started else "immediate_law"
     return ["    {", f"        rw({BODY}.{law}({case.arguments()}, ok));", "        Refl()", "    }"]
 
 
-PROBE = Probe("generators_checked", "generator", "generator_immediate", "Generator",
+PROBE = Probe("generators_checked", "generator", "generator_evidence", "Generator",
               "<X>(c: Client<Pending, X>, s: Heap<Pending, X>, proto: ℕ, ok: Ready(s))",
               certificate=certificate, observation_args="(c, s, proto, ok)")

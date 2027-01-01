@@ -1,0 +1,75 @@
+// try { yield work; return fallback } finally { yield cleanup }.
+// Values are supplied. There is no further state change in these expressions.
+import self::generator_history;
+import self::generator_cleanup;
+
+namespace Generator {
+    fn Cleanup::block(q: Cleanup) → Action { emit(q.work, λ _ => complete(Returned(q.fallback).as_record())) }
+
+    fn Cleanup::finally_block(q: Cleanup) → Action { emit(q.cleanup, ordinary) }
+
+    fn Cleanup::statement(q: Cleanup) → Action { Statement::try_finally(q.block(), q.finally_block()) }
+
+    theorem Cleanup::respects(q: Cleanup): Statement::Respects(Statement::equivalent, q.statement()) {
+        Statement::finally_respects(Statement::equivalent, q.block(), q.finally_block(),
+            emit_respects(q.work, λ _ => complete(Returned(q.fallback).as_record()),
+                λ _ => complete_respects(Returned(q.fallback).as_record())),
+            emit_respects(q.cleanup, ordinary, λ o => complete_respects(Statement::Record::mk(Normal(o), None))))
+    }
+
+    fn Cleanup::unwind(q: Cleanup, e: Exit) → Script {
+        tree(Statement::try_finally(complete(e.as_record()), q.finally_block()))
+    }
+
+    theorem Cleanup::release_correct(q: Cleanup, e: Exit, g: Slots<Pending>):
+        Represents(q.unwind(e), g, YieldValue(q.cleanup, false, release(e)))
+    {
+        ⟨release(e), ⟨Refl(), λ n => match n {
+            Ok(_) => ⟨Err(e), match e {
+                _ => ⟨Refl(), Refl()⟩,
+            }⟩,
+            Err(f) => match f {
+                _ => ⟨Err(f), ⟨Refl(), Refl()⟩⟩,
+            },
+        }⟩⟩
+    }
+
+    theorem Cleanup::implements(q: Cleanup, g: Slots<Pending>):
+        Represents(tree(q.statement()), g with { body = q.body() }, q.body().step(q.body().capture))
+    {
+        let slots := g with { body = q.body() };
+        ⟨q.defer(), ⟨Refl(), λ m => match m {
+            Ok(_) => q.release_correct(Returned(q.fallback), slots),
+            Err(e) => q.release_correct(e, slots),
+        }⟩⟩
+    }
+
+    theorem Cleanup::valid_exit(q: Cleanup, e: Exit): Closed(q.unwind(e)) {
+        λ m => match m {
+            Ok(_) => ⟨Err(e), match e {
+                _ => Refl(),
+            }⟩,
+            Err(f) => match f {
+                _ => ⟨Err(f), Refl()⟩,
+            },
+        }
+    }
+
+    fn Cleanup::source(q: Cleanup) → Executable {
+        apply Executable::mk(tree(q.statement()));
+        λ m => match m {
+            Ok(_) => q.valid_exit(Returned(q.fallback)),
+            Err(e) => q.valid_exit(e),
+        }
+    }
+
+    theorem Cleanup::same_history(q: Cleanup, g: Slots<Pending>, h: Slots<Executable>, ms: List<Message>):
+        let original := q.body();
+        let generated := q.source().code();
+        history(ms, g with { body = original }, original.step(original.capture))
+        = history(ms, h with { body = generated }, generated.step(generated.capture))
+    {
+        compare_bodies(tree(q.statement()), q.source().source, _, _, _, _, λ _ => Refl(),
+            q.implements(g), q.source().correct(h), ms)
+    }
+}

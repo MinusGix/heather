@@ -1,0 +1,78 @@
+// The compiler accepts exactly the legal finite generator bodies.
+import self::generator_machine;
+
+namespace Generator {
+    fn statement_exit(r: Reply) → Option<Statement::Record<Value>> {
+        match r {
+            Err(e) => Some(e.as_record()),
+            Ok(EmptyResult) => Some(Statement::Record::mk(Normal(None), None)),
+            Ok(EndValue(v)) => Some(Statement::Record::mk(Normal(Some(v)), None)),
+            Ok(UnusedResult) => None,
+        }
+    }
+
+    theorem function_exit_iff(c: Statement::Record<Value>, r: Reply):
+        function_exit(c) = Some(r) ↔ statement_exit(r) = Some(c)
+    {
+        have decode: ∀ x: Statement::Record<Value>, function_exit(x) = Some(r) → statement_exit(r) = Some(x) :=
+            λ x => match x {
+                mk(e, Some(_)) => λ h => false_elim(Option::none_ne_some(h)),
+                mk(e, None) => match e {
+                    Breaking(_) => λ h => false_elim(Option::none_ne_some(h)),
+                    Continuing(_) => λ h => false_elim(Option::none_ne_some(h)),
+                    Normal(o) => match o {
+                        _ => λ h => { rw(-Option::some_inj(h)); Refl() },
+                    },
+                    _ => λ h => { rw(-Option::some_inj(h)); Refl() },
+                },
+            };
+        have encode: ∀ x: Reply, statement_exit(x) = Some(c) → function_exit(c) = Some(x) :=
+            λ x => match x {
+                Ok(UnusedResult) => λ h => false_elim(Option::none_ne_some(h)),
+                Ok(_) => λ h => { rw(-Option::some_inj(h)); Refl() },
+                Err(e) => match e {
+                    _ => λ h => { rw(-Option::some_inj(h)); Refl() },
+                },
+            };
+        ⟨decode(c), encode(r)⟩
+    }
+
+    theorem compiled(
+        t: Script, g: Slots<Executable>,
+        step: g.body.step = advance_source,
+    ): ∀ ok: Closed(t), Represents(t, g, instruction(t, ok)) {
+        match t {
+            Finished(_, _) => λ ok => ⟨ok.witness, ⟨ok.proof, Refl()⟩⟩,
+            Paused(_, _, f) with (ih) => λ ok => {
+                let k := λ (m: Message) => Ok(Executable::mk(f(m), ok(m)));
+                have same: ∀ m: Message, g.continue_with(k, m) = instruction(f(m), ok(m)) := λ m => {
+                    rw(Slots::continue_with, step);
+                    Refl()
+                };
+                ⟨k, ⟨Refl(), λ m => { rw(same(m)); ih(m, ok(m)) }⟩⟩
+            },
+        }
+    }
+
+    theorem Executable::correct(x: Executable, g: Slots<Executable>):
+        Represents(x.source, g with { body = x.code() }, x.code().step(x.code().capture))
+    {
+        compiled(x.source, g with { body = x.code() }, Refl(), x.valid)
+    }
+
+    theorem necessary<Q>(t: Script, g: Slots<Q>): ∀ i: Instruction<Q>, Represents(t, g, i) → Closed(t) {
+        match t {
+            Finished(_, _) => λ _ yes => ⟨yes.witness, yes.proof.left⟩,
+            Paused(_, _, _) with (ih) => λ _ yes m => ih(m, _, yes.proof.right(m)),
+        }
+    }
+
+    theorem possible_iff(t: Script, g: Slots<Executable>):
+        (∃ b: Code<Executable>, Represents(t, g with { body = b }, b.step(b.capture))) ↔ Closed(t)
+    {
+        ⟨λ yes => necessary(t, g with { body = yes.witness }, _, yes.proof), λ ok => {
+            let x := Executable::mk(t, ok);
+            ⟨x.code(), x.correct(g)⟩
+        }⟩
+    }
+}

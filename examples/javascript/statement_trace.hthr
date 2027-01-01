@@ -1,0 +1,47 @@
+// Feed a finite list of resumptions to an action. At each suspension
+// record the value and the current state. Keep the final target too.
+import self::statement_nested;
+
+namespace Statement {
+    inductive Trace<S, M> {
+        Finished(c: Record<Value>, state: S),
+        Paused(item: Value, state: S, resume: M → Trace<S, M>),
+    }
+
+    inductive View<S> {
+        Final(c: Record<Value>, state: S),
+        Waiting(item: Value, state: S),
+        Sent(item: Value, state: S, tail: View<S>),
+    }
+
+    fn observe<S, M>(messages: List<M>) → Trace<S, M> → View<S> {
+        match messages {
+            [] => λ trace => match trace {
+                Finished(c, t) => Final(c, t),
+                Paused(v, t, _) => Waiting(v, t),
+            },
+            [m, .._] with (next) => λ trace => match trace {
+                Finished(c, t) => Final(c, t),
+                Paused(v, t, f) => Sent(v, t, next(f(m))),
+            },
+        }
+    }
+
+    fn equivalent<S, M>(a, b: Trace<S, M>) → Sort {
+        ∀ ms: List<M>, observe(ms, a) = observe(ms, b)
+    }
+
+    fn pause<S, M>(v: Value, respond: M → Run<S, Trace<S, M>>) → Run<S, Trace<S, M>> {
+        λ k s => Paused(v, s, λ m => respond(m, k, s))
+    }
+
+    theorem pause_respects<S, M>(
+        v: Value, respond: M → Run<S, Trace<S, M>>,
+        rest: ∀ m: M, Respects(equivalent, respond(m)),
+    ): Respects(equivalent, pause(v, respond)) {
+        λ k l h s ms => match ms {
+            [] => Refl(),
+            [m, ..tail] => cong_fn(λ x => Sent(v, s, x), rest(m, k, l, h, s, tail)),
+        }
+    }
+}

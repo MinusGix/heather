@@ -1,0 +1,58 @@
+// A generator expression can suspend with a continuation. Turn a finite
+// tree of such suspensions into code for the ordinary generator machine.
+// Require evidence that every leaf is legal at the function boundary.
+import self::generator_syntax;
+
+namespace Generator {
+    fn Closed(t: Script) → Sort {
+        match t {
+            Finished(c, _) => ∃ e: Reply, function_exit(c) = Some(e),
+            Paused(_, _, _) with (tail) => ∀ m: Message, tail(m),
+        }
+    }
+
+    struct Executable {
+        source: Script,
+        valid: Closed(source),
+    }
+
+    fn instruction(t: Script) → Closed(t) → Instruction<Executable> {
+        match t {
+            Finished(_, _) => λ ok => End(ok.witness),
+            Paused(v, _, f) => λ ok => YieldValue(v, false, λ m => Ok(Executable::mk(f(m), ok(m)))),
+        }
+    }
+
+    fn advance_source(x: Executable) → Instruction<Executable> { instruction(x.source, x.valid) }
+
+    fn Executable::code(x: Executable) → Code<Executable> { Code::mk(x, advance_source) }
+
+    // Once the body has finished, further messages can't change its exit.
+    // The separate prototype methods handle calls on a completed generator.
+    inductive History {
+        Ending(r: Option<Reply>),
+        Blocking(v: Value, done: Bool),
+        Passing(v: Value, done: Bool, tail: History),
+    }
+
+    fn translate_view(x: Statement::View<Unit>) → History {
+        match x {
+            Final(c, _) => Ending(function_exit(c)),
+            Waiting(v, _) => Blocking(v, false),
+            Sent(v, _, _) with (tail) => Passing(v, false, tail),
+        }
+    }
+
+    fn history<Q>(ms: List<Message>, g: Slots<Q>) → Instruction<Q> → History {
+        match ms {
+            [] => λ i => match i {
+                End(r) => Ending(Some(r)),
+                YieldValue(v, d, _) => Blocking(v, d),
+            },
+            [m, .._] with (more) => λ i => match i {
+                End(r) => Ending(Some(r)),
+                YieldValue(v, d, k) => Passing(v, d, more(g.continue_with(k, m))),
+            },
+        }
+    }
+}

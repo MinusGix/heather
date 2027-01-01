@@ -2920,8 +2920,9 @@ instantiation effect. The [prototype experiment](javascript-iterators.md#which-p
 executes one default parameter with an ordinary property write.
 Translate `FunctionDeclarationInstantiation`, including
 its split environments and the arguments object. Connect the
-outer `[[Call]]` to the saved context. Connect the [translated statement rules](javascript-iterators.md#what-survives-finally)
-to the example generator and implement catch binding and restoration. Extend this to a
+outer `[[Call]]` to the saved context. The [generator compiler](javascript-iterators.md#compiling-a-yielding-finally)
+connects the translated `try` rule to a yielding cleanup. Translate the
+child statements and implement catch binding and restoration. Extend this to a
 callback that can itself diverge and relate the result to a small-step
 semantics for nested JavaScript calls.
 

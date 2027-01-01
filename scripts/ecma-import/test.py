@@ -12692,6 +12692,21 @@ class Check(unittest.TestCase):
             with self.subTest(change=old):
                 self.reject_mutation(PROMOTION, old, wrong, "promotion_laws.hthr")
 
+    def test_compiling_suspensions_preserves_exit_and_every_resume(self):
+        for file, old, wrong, proof in (
+            ("syntax", "Normal(None) => Some(Ok(EmptyResult))",
+             "Normal(None) => Some(Ok(EndValue(Undefined)))", "compile"),
+            ("syntax", "Some(_) => None", "Some(_) => Some(Ok(EmptyResult))", "compile"),
+            ("syntax", "    _ => None,", "    _ => Some(Ok(UnusedResult)),", "compile"),
+            ("machine", "End(ok.witness)", "End(Ok(EmptyResult))", "compile"),
+            ("machine", "YieldValue(v, false", "YieldValue(v, true", "compile"),
+            ("machine", "f(m), ok(m)", "f(Ok(None)), ok(Ok(None))", "compile"),
+            ("machine", "Passing(v, d, more", "Passing(v, false, more", "history"),
+            ("machine", "g.continue_with(k, m)", "g.continue_with(k, Ok(None))", "history"),
+        ):
+            with self.subTest(file=file, change=old):
+                self.reject_mutation(DIRECTORY / f"generator_{file}.hthr", old, wrong, f"generator_{proof}.hthr")
+
     def test_statements_preserve_target_final_state_and_earlier_throw(self):
         for old, wrong, proof in (
             ("effect = Breaking(value)", "effect = Continuing(value)", "statement_payload"),

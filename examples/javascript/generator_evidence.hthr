@@ -1,0 +1,46 @@
+// For a started generator, check the result objects read from the final
+// heap against an evaluation of the source-level try statement.
+import self::generator_agreement;
+import self::generator_immediate;
+
+namespace Generator {
+    fn History::reports(h: History) → List<Sample> {
+        match h {
+            Ending(None) => [UnexpectedResult],
+            Ending(Some(Ok(_))) => [SeenValue(Undefined, true)],
+            Ending(Some(Err(e))) => [e.observation()],
+            Blocking(v, d) => [SeenValue(v, d)],
+            Passing(v, d, _) with (rest) => [SeenValue(v, d), ..rest],
+        }
+    }
+
+    fn Cleanup::reports(q: Cleanup, middle, last: Command) → List<Sample> {
+        let ms := [middle.message(), last.message()];
+        translate_view(Statement::observe(ms, tree(q.statement()))).reports()
+    }
+
+    theorem Cleanup::from_source<X>(
+        q: Cleanup, c: Client<Pending, X>, s: Heap<Pending, X>, proto: ℕ, initial: Value, middle, last: Command,
+        ok: Ready(s),
+    ): q.observe(c, s, proto, initial, middle, last) = q.reports(middle, last) {
+        have ⟨e, same⟩ := q.agreement(c, s, proto, initial, middle, last, ok);
+        have observed := observations(q.instance(s), c.realm.object_proto, e, _, same.right.right);
+        rw(Cleanup::reports, same.left);
+        observed
+    }
+
+    theorem Cleanup::from_compiler<X>(
+        q: Cleanup, c: Client<Pending, X>, s: Heap<Pending, X>, proto: ℕ, initial: Value, middle, last: Command,
+        h: Slots<Executable>,
+        ok: Ready(s),
+    ):
+        let a := q.source().code();
+        let ms := [middle.message(), last.message()];
+        q.observe(c, s, proto, initial, middle, last) =
+        history(ms, h with { body = a }, a.step(a.capture)).reports()
+    {
+        have ⟨e, same⟩ := q.agreement(c, s, proto, initial, middle, last, ok);
+        rw(same.right.left(h));
+        observations(q.instance(s), c.realm.object_proto, e, _, same.right.right)
+    }
+}
