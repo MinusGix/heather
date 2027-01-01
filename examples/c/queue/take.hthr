@@ -1,0 +1,55 @@
+export import self::peel;
+import std::core::option;
+import std::core::result;
+
+namespace C::Source::Links::Queue {
+    theorem Verified::stop(
+        { api: Routines },
+        proof: Verified(api),
+        { w: World }, { m: Store::Pointers::Heap }, { h: Store::Address },
+        layout: Layout(w),
+        r: Ring(w, m, h, []),
+    ): api.empty.eval(w.memory(), [Some(h)], m) = Ok(true) {
+        have known: Facts(is_empty, w, roles(h, h, h, h), m) :=
+            Facts::mk(Triv, ⟨r.head.read, Triv⟩, ⟨layout.next, Triv⟩, Triv, ⟨r.front.next, Triv⟩);
+        proof.yes(w, _, m, known)
+    }
+
+    // The fields of the removed element are still present on return.
+    // The next C operation may reclaim the element, so nothing after
+    // that operation is allowed to use this fact without a frame.
+    struct Taken(api: Routines, w: World, m: Store::Pointers::Heap, h, a: Store::Address, xs: Nodes) {
+        more: api.empty.eval(w.memory(), [Some(h)], m) = Ok(false),
+        first: api.head.eval(w.memory(), [Some(h)], m) = Ok(Some(a)),
+        out: Store::Pointers::Heap,
+        removed_ok: api.remove.run(w.memory(), [Some(a)], m) = Ok(out),
+        effect: Effect(w, neighbors(h, a, xs), m, out, removed),
+        next: Store::Pointers::Holds(out, Store::offset(a, 0), Some(xs.head_or(h))),
+        prev: Store::Pointers::Holds(out, Store::offset(a, 8), Some(h)),
+        rest: Ring(w, out, h, xs),
+    }
+
+    theorem Verified::take(
+        { api: Routines },
+        proof: Verified(api),
+        { w: World }, { m: Store::Pointers::Heap }, { h, a: Store::Address }, { xs: Nodes },
+        layout: Layout(w),
+        r: Ring(w, m, h, [a, ..xs]),
+    ): Taken(api, w, m, h, a, xs) {
+        have distinct := away(r.unique.fst, Inl(Refl()));
+        have read: Facts(read_next, w, roles(h, a, h, a), m) :=
+            Facts::mk(Triv, ⟨r.head.read, r.nodes.left.read, Triv⟩, ⟨layout.next, Triv⟩, Triv, ⟨r.front.next, Triv⟩);
+        have test: Facts(not_empty, w, roles(h, a, h, a), m) :=
+            Facts::mk(Triv, read.readonly, read.fields, ⟨distinct, Triv⟩, read.initial);
+        have done := proof.remove(w, _, m, neighbors_known(layout, r));
+        have to_next := later(r);
+        have kept: Each(removed, λ e => Other(neighbors(h, a, xs), a, 0, e)) :=
+            ⟨Inr(λ eq => distinct(eq.symm)), Inr(to_next.right.left), Triv⟩;
+        have old: Each(removed, λ e => Other(neighbors(h, a, xs), a, 8, e)) :=
+            ⟨Inr(λ eq => distinct(eq.symm)), Inr(to_next.right.left), Triv⟩;
+        Taken::mk(proof.no(w, _, m, test), proof.head(w, _, m, read), done.out, done.run, done.effect,
+            done.effect.untouched(r.nodes.left, layout.next, kept, to_next.right.right.next),
+            done.effect.untouched(r.nodes.left, layout.prev, old, r.front.prev),
+            remainder(layout, r, done.effect))
+    }
+}

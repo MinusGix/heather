@@ -1,0 +1,73 @@
+// Remove the first node of a nonempty ring. A singleton has the
+// sentinel as both neighbors. Neither specialization needs a test
+// inside the implementation of remove.
+export import self::movement;
+export import self::interface;
+import std::core::option;
+import std::core::result;
+import std::data::list::mem;
+
+namespace C::Source::Links::Queue {
+    fn neighbors(h, a: Store::Address, xs: Nodes) → Names {
+        roles(a, h, xs.head_or(h), h)
+    }
+
+    theorem reversed({ xs: Nodes }, { x, y: Store::Address }, miss: x ∉ xs, hit: y ∈ xs): y ≠ x {
+        λ eq => away(miss, hit)(eq.symm)
+    }
+
+    theorem later(
+        { w: World }, { m: Store::Pointers::Heap }, { h, a: Store::Address }, { xs: Nodes },
+        r: Ring(w, m, h, [a, ..xs]),
+    ): Record(w, xs.head_or(h), true) ∧ a ≠ xs.head_or(h) ∧ Edge(m, a, xs.head_or(h)) {
+        match xs {
+            [] => ⟨r.head, reversed(r.unique.fst, Inl(Refl())), r.back⟩,
+            [_, .._] => ⟨r.nodes.right.left, away(r.unique.snd.fst, Inl(Refl())), r.inner.left⟩,
+        }
+    }
+
+    theorem neighbors_known(
+        { w: World }, { m: Store::Pointers::Heap }, { h, a: Store::Address }, { xs: Nodes },
+        layout: Layout(w),
+        r: Ring(w, m, h, [a, ..xs]),
+    ): Facts(remove, w, neighbors(h, a, xs), m) {
+        have facts := later(r);
+        Facts::mk(⟨r.head, facts.left, Triv⟩, ⟨r.nodes.left.read, Triv⟩, ⟨layout.next, layout.prev, Triv⟩,
+            ⟨reversed(r.unique.fst, Inl(Refl())), facts.right.left, Triv⟩,
+            ⟨r.front.prev, facts.right.right.next, Triv⟩)
+    }
+
+    theorem remainder(
+        { w: World }, { m, out: Store::Pointers::Heap }, { h, a: Store::Address }, { xs: Nodes },
+        layout: Layout(w),
+        r: Ring(w, m, h, [a, ..xs]),
+        step: Effect(w, neighbors(h, a, xs), m, out, removed),
+    ): Ring(w, out, h, xs) {
+        have join: Edge(out, h, xs.head_or(h)) := Edge::mk(step.values.left, step.values.right.left);
+        match xs {
+            [] => cleared(r.head, join),
+            [b, ..rest] => {
+                have diff: 0 ≠ (8: ℕ) := by omega;
+                have other: 8 ≠ (0: ℕ) := by omega;
+                have no: h ∉ [b, ..rest] := λ bad => r.unique.fst(Inr(bad));
+                have unique := r.unique.snd.snd;
+                have nodes: Each([b, ..rest], λ x => Record(w, x, true)) := r.nodes.right;
+                have last := tail_node(b, rest);
+                have back: Edge(out, tail(b, rest), h) := Edge::mk(
+                    step.untouched(nodes.at(last), layout.next,
+                        ⟨Inr(reversed(no, last)), Inl(diff), Triv⟩, r.back.next),
+                    step.untouched(r.head, layout.prev,
+                        ⟨Inl(other), Inr(away(no, Inl(Refl()))), Triv⟩, r.back.prev),
+                );
+                have inner: Chain(out, b, rest) := transport(unique, r.inner.right, λ p q hp hq _ edge =>
+                    Edge::mk(
+                        step.untouched(nodes.at(hp), layout.next,
+                            ⟨Inr(reversed(no, hp)), Inl(diff), Triv⟩, edge.next),
+                        step.untouched(nodes.at(Inr(hq)), layout.prev,
+                            ⟨Inl(other), Inr(reversed(unique.fst, hq)), Triv⟩, edge.prev),
+                    ));
+                Ring::mk(r.head, r.nodes.right, (no, unique), join, back, inner)
+            },
+        }
+    }
+}

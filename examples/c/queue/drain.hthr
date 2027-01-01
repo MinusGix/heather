@@ -1,0 +1,71 @@
+// The loop is described by its finite observations. The trace is
+// output data. It is not a fuel bound or an assumed work order.
+export import self::take;
+import std::core::option_result;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue {
+    struct State {
+        world: World,
+        heap: Store::Pointers::Heap,
+    }
+
+    fn Dispatch → Sort(1) { Store::Address → State → State → Sort }
+
+    fn Resource → Sort(1) { State → Nodes → Sort }
+
+    fn Loop(api: Routines, call: Dispatch, h: Store::Address, s, out: State, count: ℕ, trace: Nodes) → Sort {
+        match trace generalizing (s, count) {
+            [] => api.empty.eval(s.world.memory(), [Some(h)], s.heap) = Ok(true) ∧ out = s,
+            [a, .._] with (rest) =>
+                api.empty.eval(s.world.memory(), [Some(h)], s.heap) = Ok(false)
+                    ∧ api.head.eval(s.world.memory(), [Some(h)], s.heap) = Ok(Some(a))
+                    ∧ ∃ m: Store::Pointers::Heap, ∃ t: State,
+                api.remove.run(s.world.memory(), [Some(a)], s.heap) = Ok(m)
+                    ∧ call(a, State::mk(s.world, m), t)
+                    ∧ count < 2147483647
+                    ∧ rest(t, count + 1),
+        }
+    }
+
+    struct Ready(h: Store::Address, inv: Resource, s: State, xs: Nodes) {
+        layout: Layout(s.world),
+        queue: Ring(s.world, s.heap, h, xs),
+        extra: inv(s, xs),
+    }
+
+    // An actual callback can reclaim the removed element, change
+    // allocation lifetimes, or modify unrelated data. Its contract
+    // only needs to protect the remaining queue and client resources.
+    struct Stable(api: Routines, call: Dispatch, h: Store::Address, inv: Resource) {
+        keeps: (s: State) → (a: Store::Address) → (xs: Nodes) → Ready(h, inv, s, [a, ..xs])
+            → (take: Taken(api, s.world, s.heap, h, a, xs)) → (t: State) → call(a, State::mk(s.world, take.out), t)
+                → Ready(h, inv, t, xs),
+    }
+
+    struct Service(api: Routines, call: Dispatch, h: Store::Address, inv: Resource) {
+        stable: Stable(api, call, h, inv),
+        returns: (s: State) → (a: Store::Address) → (xs: Nodes) → Ready(h, inv, s, [a, ..xs])
+            → (take: Taken(api, s.world, s.heap, h, a, xs)) → ∃ t: State, call(a, State::mk(s.world, take.out), t),
+    }
+
+    namespace Service({ api: Routines }, { call: Dispatch }, { h: Store::Address }, { inv: Resource },
+        service: Service(api, call, h, inv), proof: Verified(api)) {
+        theorem completes(
+            s: State, xs: Nodes, count: ℕ,
+            ok: Ready(h, inv, s, xs),
+            fits: count + xs.len() <= 2147483647,
+        ): ∃ t: State, Loop(api, call, h, s, t, count, xs) ∧ Ready(h, inv, t, []) {
+            match xs generalizing (s, count) {
+                [] => ⟨s, ⟨proof.stop(ok.layout, ok.queue), Refl()⟩, ok⟩,
+                [a, ..rest] with (ih) => {
+                    have removed := proof.take(ok.layout, ok.queue);
+                    have ⟨t, dispatch⟩ := service.returns(s, a, rest, ok, removed);
+                    have next := service.stable.keeps(s, a, rest, ok, removed, t, dispatch);
+                    have ⟨final, run, ready⟩ := ih(t, count + 1, next, by omega);
+                    ⟨final, ⟨removed.more, removed.first, removed.out, t, removed.removed_ok, dispatch, by omega, run⟩, ready⟩
+                },
+            }
+        }
+    }
+}
