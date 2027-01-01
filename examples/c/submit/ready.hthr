@@ -1,0 +1,75 @@
+// Stop at the first call site while execution still describes the
+// request bytes. Treat the push and the transfer as a separate step,
+// with the very same instruction and rights as in the whole program.
+export import self::effects;
+export import examples::c::object::call_step;
+export import examples::c::object::segment;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct Prepared(own: Rights, b: Prefix, v, w: View) {
+        guard: b.input(v).worker ≠ 0,
+        room: Writable(own, b, v),
+        pc: w.rip = v.rip + bv(b.once.origin(), 64),
+        sp: w.gpr.rsp = b.frame.sp(v),
+        memory: w.mem = b.input(v).prepared(b.win(), b.frame.saved(v).mem),
+        up: w.flags.df = false,
+        first: b.input(w).loop = b.guard.at(v.rip),
+        second: b.input(w).request = b.init.at(v.rip),
+        held: b.held(w) = b.input(v).held(b.win()),
+        stable: b.frame.stable(v, w),
+    }
+
+    fn Ready(own: Rights, b: Prefix, v, w: View) → Sort {
+        Invalid(b, v, w) ∨ Prepared(own, b, v, w)
+    }
+
+    namespace Prepared({ own: Rights }, { b: Prefix }, { v, w: View }, h: Prepared(own, b, v, w)) {
+        theorem enter: Initializing(b, v, b.once.arrive(v.rip, w)) {
+            let u := b.once.arrive(v.rip, w);
+            have mem: w.mem = b.setup(v) :=
+                h.memory.trans(b.input(v).prepared_eq(b.win(), b.frame.saved(v).mem));
+            have slot: w.down() = Returning::down(b.frame.sp(v)) := { rw(View::down, h.sp); Refl() };
+            have pushes: u.mem = b.setup(v).write(8, Returning::down(b.frame.sp(v)), b.once.resume(v.rip)) := {
+                rw(-mem, -slot);
+                Refl()
+            };
+            have same: b.input(u) = b.input(w) := match b.frame.abi {
+                sysv => Refl(),
+                windows => Refl(),
+            };
+            have extra: Work::extra(b.frame.abi, u) = Work::extra(b.frame.abi, w) := match b.frame.abi {
+                sysv => Refl(),
+                windows => Refl(),
+            };
+            have keep: b.held(u) = b.held(w) := { rw(Prefix::held, extra); Refl() };
+            Initializing::mk(h.guard, Returning::Enter::mk(Refl(), slot, pushes, h.up),
+                { rw(same); h.first }, { rw(same); h.second }, keep.trans(h.held),
+                Work::keep(b.frame.stay, t := b.frame.abi, v := w, w := u, Refl(), extra, Refl()).trans(h.stable))
+        }
+
+        theorem advance(
+            { lines: Code },
+            p: Program(own, v.rip, lines), site: Reloc::Site(lines, b.once),
+        ): Eventually(own, Stop(b, v), w) {
+            site.step(own := own, base := v.rip, p, w, h.pc,
+                { rw(View::down, h.sp); h.room.slot }, h.room.lands, Q := Stop(b, v), Inr(h.enter))
+        }
+    }
+
+    theorem Prefix::through(
+        { b: Prefix }, { code: Code },
+        site: Reloc::Site(code, b.once),
+        start: Routine::Entry(code, [b.once.origin()], λ own v => Entry(own, b, v), λ own v => Ready(own, b, v)),
+    ): b.Runs(code) {
+        λ own v p a => Eventually::then(own := own, P := Ready(own, b, v), Q := Stop(b, v), v := v,
+            Routine::enter(start, own, v, p, a), λ w result => match result {
+                Inl(invalid) => Eventually::now(w, Inl(invalid)),
+                Inr(prepared) => prepared.advance(p, site),
+            })
+    }
+}

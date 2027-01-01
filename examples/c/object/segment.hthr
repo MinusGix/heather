@@ -1,0 +1,56 @@
+// Check the machine requirements of a block once for all start
+// states. Its client supplies the placement and execution theorem.
+// The block can start at entry or at an interior instruction, with
+// several possible exits. Neither form gives a step without Program.
+export import self::features;
+import examples::c::tactic::resume;
+import std::data::list::list;
+import x86::Thread::Asks;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Program;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Routine {
+    fn Entry(code: Code, stops: List<ℕ>, before: Rights → View → Sort, after: Rights → View → View → Sort) → Sort {
+        (own: Rights) → (v: View) → before(own, v)
+            → Program::Paths(own, v.rip, code, stops, after(own, v), 0, v)
+    }
+
+    theorem enter(
+        { code: Code }, { stops: List<ℕ> }, { before: Rights → View → Sort }, { after: Rights → View → View → Sort },
+        proof: Entry(code, stops, before, after),
+        own: Rights, v: View,
+        p: Program(own, v.rip, code),
+        h: before(own, v),
+    ): Eventually(own, after(own, v), v) {
+        Program::follow(Path::Targets::supply, own := own, base := v.rip, lines := code, p, stops, after(own, v), 0, v,
+            Linear::plus_zero(v.rip).symm, proof(own, v, h))
+    }
+
+    fn Segment(
+        code: Code,
+        features: List<Feature>,
+        start: ℕ,
+        stops: List<ℕ>,
+        before: Rights → Linear → View → Sort,
+        after: Linear → View → View → Sort,
+    ) → Sort {
+        (own: Rights) → (pc: Linear) → (z: View) → before(own.using(features), pc, z)
+            → Program::Paths(own.using(features), pc, code, stops, after(pc, z), start, z.at(pc + bv(start, 64)))
+    }
+
+    theorem continue_at(
+        { code: Code }, { features: List<Feature> }, { start: ℕ }, { stops: List<ℕ> },
+        { before: Rights → Linear → View → Sort }, { after: Linear → View → View → Sort },
+        proof: Segment(code, features, start, stops, before, after),
+        own: Rights, pc: Linear, z: View,
+        p: Program(own.using(features), pc, code),
+        here: z.rip = pc + bv(start, 64),
+        h: before(own.using(features), pc, z),
+    ): Eventually(own.using(features), after(pc, z), z) {
+        c_resume_by(Path::Targets::supply, own := own.using(features), base := pc, lines := code, p, stops, after(pc, z), start, z, here,
+            proof(own, pc, z, h))
+    }
+}

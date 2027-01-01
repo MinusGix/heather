@@ -1,0 +1,51 @@
+// Keep the instruction addresses for the load and its consumer.
+// In particular an ADD or INC loads the count *after* the tag and
+// the optional Windows clear. First relate the field address,
+// then compare the value. No disjointness is required here.
+export import self::prefix;
+import x86::Thread::Act;
+import x86::Thread::Operands;
+import x86::Thread::Pieces;
+import x86::Thread::Tree;
+
+namespace C::Object::Submit::Params(q: Params) {
+    fn tagged(win: Bool, m: Bytewise) → Bytewise {
+        let first := m.write(4, Act::moved(q.request, bv(8, 64)), bv(7, 32));
+        if win { first.write(8, Act::moved(q.request, bv(64, 64)), bv(0, 64)) } else { first }
+    }
+
+    fn counter → Linear { Act::moved(q.loop, bv(32, 64)) }
+
+    fn updated(win: Bool, m: Bytewise, n: u32) → Bytewise {
+        let off := if win { 112 } else { 64 };
+        q.tagged(win, m).write(4, q.counter(), n + 1)
+            .write(8, Act::moved(q.request, bv(off, 64)), q.loop)
+            .write(8, Act::moved(q.request, bv(off + 8, 64)), q.worker)
+            .write(8, Act::moved(q.request, bv(off + 16, 64)), q.after)
+    }
+
+    fn prepared(win: Bool, m: Bytewise) → Bytewise {
+        q.updated(win, m, q.tagged(win, m).word(32, 4, q.counter()))
+    }
+
+    theorem tagged_eq(win: Bool, m: Bytewise): q.tagged(win, m) = Effect::apply(m, q.tag(win)) {
+        rw(tagged, -Follows::moved_sum, -Follows::moved_sum);
+        match win {
+            false => Refl(),
+            true => Refl(),
+        }
+    }
+
+    theorem updated_eq(win: Bool, m: Bytewise, n: u32): q.updated(win, m, n) = Effect::apply(m, q.writes(win, n)) {
+        rw(updated, counter, -Follows::moved_sum, -Follows::moved_sum, -Follows::moved_sum, -Follows::moved_sum, tagged_eq);
+        match win {
+            false => Refl(),
+            true => Refl(),
+        }
+    }
+
+    theorem prepared_eq(win: Bool, m: Bytewise): q.prepared(win, m) = q.setup(win, m) {
+        rw(prepared, updated_eq, tagged_eq, counter, -Follows::moved_sum);
+        Refl()
+    }
+}
