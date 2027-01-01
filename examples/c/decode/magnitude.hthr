@@ -1,0 +1,152 @@
+// The top byte determines the sign. For a negative literal, count
+// one past the one's complement so the proof can use its magnitude.
+export import self::immediates;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Size;
+
+namespace C::Decode::Immediate {
+    fn negative(x: Byte, xs: List<Byte>) → Bool {
+        match xs generalizing (x) {
+            [] => Nat::le_bool(128, x.to_nat()),
+            [y, .._] with (ih) => ih(y),
+        }
+    }
+
+    theorem upper(n, x, half: ℕ, small: x < 256): Nat::le_bool(half, n) = Nat::le_bool(256 * half, x + n * 256) {
+        match lt_or_ge(n, half) {
+            Inl(lt) => leb_false(lt).trans(leb_false((by omega: x + n * 256 < 256 * half)).symm),
+            Inr(le) => leb_true(le).trans(leb_true((by omega: 256 * half <= x + n * 256)).symm),
+        }
+    }
+
+    theorem sign(x: Byte, xs: List<Byte>):
+        negative(x, xs) = Nat::le_bool(2 ^ (7 + 8 * xs.length()), number([x, ..xs]))
+    {
+        match xs generalizing (x) {
+            [] => {
+                rw(negative);
+                have z: number([x]) = x.to_nat() := add_comm(x.to_nat(), 0);
+                rw(z);
+                Refl()
+            },
+            [y, ..ys] with (ih) => {
+                have p: 2 ^ (7 + 8 * Succ(ys.length())) = 256 * 2 ^ (7 + 8 * ys.length()) := {
+                    rw(mul_succ, add_left_comm, pow_add);
+                    Refl()
+                };
+                have e := ih(y).trans(upper(number([y, ..ys]), x.to_nat(), _, BitVec::to_nat_lt_pow(x)));
+                rw(-p) in e;
+                e
+            },
+        }
+    }
+
+    theorem cycle(w: ℕ, le: w <= 64): bv(2 ^ 64, w) = bv(0, w) {
+        have sum := le_add(w, 64, le);
+        have zero: bv(2 ^ w, w) = bv(0, w) := BitVec::of_nat_pow_two(w).trans(BitVec::of_nat_zero(w).symm);
+        cong_fn(λ (k: ℕ) => bv(2 ^ k, w), sum.symm).trans(
+            cong_fn(λ (v: ℕ) => bv(v, w), pow_add(2, w, 64 - w)).trans(
+                BitVec::of_nat_mul(w, 2 ^ w, 2 ^ (64 - w)).trans(
+                    cong_fn(λ (x: Bits(w)) => x * bv(2 ^ (64 - w), w), zero).trans(
+                        BitVec::zero_mul(bv(2 ^ (64 - w), w))
+                    )
+                )
+            )
+        )
+    }
+
+    theorem total(n, m, a, b: ℕ, sum: n + m = a, bound: a <= b): n + (b - a) + m = b { by omega }
+
+    theorem neg(
+        w, k, n, m: ℕ,
+        le: w <= 64, within: k <= 64,
+        sum: n + m = 2 ^ k,
+    ): bv(n + (2 ^ 64 - 2 ^ k), w) = bv(m, w).neg() {
+        have full := total(n, m, 2 ^ k, 2 ^ 64, sum, pow_le_pow_r(2, k, 64, self_succ(1), within));
+        BitVec::eq_neg_of_add(_, _, BitVec::of_nat_add(w, n + (2 ^ 64 - 2 ^ k), m).symm.trans(
+            cong_fn(λ (v: ℕ) => bv(v, w), full).trans(cycle(w, le))
+        ))
+    }
+
+    fn below(bs: List<Byte>) → Bool {
+        match bs {
+            [] => false,
+            [x, ..xs] => negative(x, xs),
+        }
+    }
+
+    fn literal(w: ℕ, bs: List<Byte>) → Bits(w) {
+        if below(bs) { bv(Succ(inverse(bs)), w).neg() } else { bv(number(bs), w) }
+    }
+
+    theorem minus(
+        w: ℕ, bs: List<Byte>, m: ℕ,
+        high: below(bs) = true := by decide,
+        magnitude: Succ(inverse(bs)) = m := by decide,
+    ): literal(w, bs) = bv(m, w).neg() {
+        rw(literal, high, magnitude);
+        Refl()
+    }
+
+    theorem plus(
+        w: ℕ, bs: List<Byte>, m: ℕ,
+        low: below(bs) = false := by decide,
+        magnitude: number(bs) = m := by decide,
+    ): literal(w, bs) = bv(m, w) {
+        rw(literal, low, magnitude);
+        Refl()
+    }
+
+    theorem short(
+        w: ℕ,
+        le: w <= 64,
+        x: Byte, xs: List<Byte>, k: ℕ,
+        small: Succ(k) <= 64,
+        eq: 7 + 8 * xs.length() = k,
+    ): bv(value(k, number([x, ..xs])), w) = literal(w, [x, ..xs]) {
+        have correct := sign(x, xs);
+        rw(eq) in correct;
+        have power: 8 * [x, ..xs].length() = Succ(k) := {
+            have l: [x, ..xs].length() = Succ(xs.length()) := Refl();
+            rw(l, mul_succ);
+            by omega
+        };
+        have all := complete([x, ..xs]);
+        rw(power) in all;
+        rw(literal, below, value, -correct);
+        match negative(x, xs) {
+            false => Refl(),
+            true => neg(w, Succ(k), number([x, ..xs]), Succ(inverse([x, ..xs])), le, small, all),
+        }
+    }
+
+    theorem size(sz: Size): sz.bits() <= 64 {
+        match sz {
+            _ => by decide,
+        }
+    }
+
+    theorem byte(sz: Size, x: Byte): Bits::zext(sz.bits(), Bits::sext(64, x)) = literal(sz.bits(), [x]) {
+        have rep: x.to_nat() = number([x]) := add_comm(x.to_nat(), 0).symm;
+        cong_fn(λ (v: ℕ) => bv(v, sz.bits()), extend(7, x, _, by decide, rep)).trans(
+            short(sz.bits(), size(sz), x, [], 7, by decide, Refl())
+        )
+    }
+
+    theorem word(sz: Size, bs: List<Byte>, count: bs.length() = 4):
+        Bits::zext(sz.bits(), Bits::sext(64, Bits::ofBytes(32, bs))) = literal(sz.bits(), bs)
+    {
+        have repr := cong_fn(λ (v: ℕ) => bv(v, sz.bits()), four(bs, count));
+        have h: bv(value(31, number(bs)), sz.bits()) = literal(sz.bits(), bs) := match bs generalizing (count) {
+            [] => by omega,
+            [x, ..xs] => {
+                have eq: Succ(xs.length()) = 4 := count;
+                short(sz.bits(), size(sz), x, xs, 31, by decide, by omega)
+            },
+        };
+        repr.trans(h)
+    }
+}

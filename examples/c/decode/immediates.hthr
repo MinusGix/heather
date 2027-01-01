@@ -1,0 +1,84 @@
+// Turn sign extension into one comparison and a natural-number
+// offset. Replaying a concrete equality need not build a 64-bit list.
+import std::data::bitvec::sresize;
+import std::data::bitvec::signed;
+import std::data::list::list;
+import std::num;
+import x86::Base::Bits;
+import x86::Std::BitVec;
+
+namespace C::Decode::Immediate {
+    fn value(sign, n: ℕ) → ℕ {
+        if Nat::le_bool(2 ^ sign, n) { n + (2 ^ 64 - 2 ^ Succ(sign)) } else { n }
+    }
+
+    theorem balance(
+        v, n, low, high: ℕ, s: Bool,
+        le: low <= high,
+        h: v + s.select(low, 0) = n + s.select(high, 0),
+    ): v = if s { n + (high - low) } else { n } {
+        match s {
+            true => by omega,
+            false => by omega,
+        }
+    }
+
+    theorem extend(
+        k: ℕ, x: Bits(Succ(k)), n: ℕ,
+        small: Succ(k) <= 64,
+        rep: x.to_nat() = n,
+    ): Bits::sext(64, x).to_nat() = value(k, n) {
+        have h := BitVec::widen_bits_to_nat(x, 64, x.sign_bit(), small);
+        have within := pow_le_pow_r(2, Succ(k), 64, self_succ(1), small);
+        have sign: x.sign_bit() = Nat::le_bool(2 ^ k, n) := { rw(-rep); BitVec::sign_bit_eq(k, x) };
+        rw(value, -sign);
+        rw(rep) in h;
+        balance(_, n, 2 ^ Succ(k), 2 ^ 64, x.sign_bit(), within, h)
+    }
+
+    fn number(bs: List<Byte>) → ℕ {
+        List::foldr(bs, λ x v => x.to_nat() + v * 256, 0)
+    }
+
+    theorem commute(bs: List<Byte>): List::foldr(bs, λ x v => x.to_nat() + (2 ^ 8) * v, 0) = number(bs) {
+        match bs {
+            [] => Refl(),
+            [x, ..xs] with (ih) => cong_fn(λ (v: ℕ) => x.to_nat() + v,
+                cong_fn(λ (v: ℕ) => 256 * v, ih).trans(mul_comm(256, number(xs)))),
+        }
+    }
+
+    fn inverse(bs: List<Byte>) → ℕ {
+        List::foldr(bs, λ x v => (255 - x.to_nat()) + v * 256, 0)
+    }
+
+    theorem radix(
+        x, a, b, bound: ℕ,
+        small: x < 256,
+        total: a + Succ(b) = bound,
+    ): x + a * 256 + Succ((255 - x) + b * 256) = 256 * bound {
+        by omega
+    }
+
+    theorem complete(bs: List<Byte>): number(bs) + Succ(inverse(bs)) = 2 ^ (8 * bs.length()) {
+        match bs {
+            [] => Refl(),
+            [x, ..xs] with (ih) => {
+                have p: 2 ^ (8 * Succ(xs.length())) = 256 * 2 ^ (8 * xs.length()) := { rw(mul_succ, pow_add); Refl() };
+                radix(x.to_nat(), number(xs), inverse(xs), _, BitVec::to_nat_lt_pow(x), ih).trans(p.symm)
+            },
+        }
+    }
+
+    theorem room(n, m, bound: ℕ, eq: n + Succ(m) = bound): n < bound { by omega }
+
+    theorem four(bs: List<Byte>, count: bs.length() = 4):
+        Bits::sext(64, Bits::ofBytes(32, bs)).to_nat() = value(31, number(bs))
+    {
+        have ok := room(_, _, _, complete(bs));
+        rw(count) in ok;
+        have same: Bits::ofBytes(32, bs) = bv(number(bs), 32) := cong_fn(λ (v: ℕ) => bv(v, 32), commute(bs));
+        rw(same);
+        extend(31, _, _, by decide, BitVec::to_nat_of_nat(32, number(bs), ok))
+    }
+}

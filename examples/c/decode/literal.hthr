@@ -2,6 +2,7 @@
 // accounts for the decoder state as well as the unconsumed suffix.
 export import self::prefix;
 export import self::base;
+import self::magnitude;
 import std::core::option;
 import std::data::list::list;
 import std::num;
@@ -51,7 +52,7 @@ namespace C::Decode::Group {
         Refl()
     }
 
-    fn small(sz: Size, b: Byte) → Bits(sz.bits()) { Bits::zext(sz.bits(), Bits::sext(64, b)) }
+    fn small(sz: Size, b: Byte) → Bits(sz.bits()) { Immediate::literal(sz.bits(), [b]) }
 
     theorem byte(s: DecodeState, sz: Size, b: Byte):
         Address::run(Field::byteImm(sz = sz), s, [b]) = Some(((RegImm::imm(small(sz, b)), s), []))
@@ -61,13 +62,16 @@ namespace C::Decode::Group {
             Refl()
         };
         have arg: Address::run(Field::signedImm8(sz), s, [b]) = Some(((small(sz, b), s), [])) :=
-            { rw(Field::signedImm8, step(lit)); Refl() };
+            {
+                rw(Field::signedImm8, step(lit));
+                cong_fn(λ (v: Bits(sz.bits())) => Some(((v, s), [])), Immediate::byte(sz, b))
+            };
         rw(Field::byteImm, Field::immSource, step(arg));
         Refl()
     }
 
     fn literal(sz: Size, bs: List<Byte>) → Bits(sz.bits()) {
-        Bits::zext(sz.bits(), Bits::sext(64, Bits::ofBytes(32, bs)))
+        Immediate::literal(sz.bits(), bs)
     }
 
     theorem four(
@@ -85,7 +89,10 @@ namespace C::Decode::Group {
             Refl()
         };
         have arg: Address::run(Field::imm(sz), s, bs) = Some(((literal(sz, bs), s), [])) :=
-            { rw(Field::imm, step(lit)); Refl() };
+            {
+                rw(Field::imm, step(lit));
+                cong_fn(λ (v: Bits(sz.bits())) => Some(((v, s), [])), Immediate::word(sz, bs, count))
+            };
         rw(Field::fullImm, Field::immSource, step(arg));
         Refl()
     }
