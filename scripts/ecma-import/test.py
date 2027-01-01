@@ -11583,6 +11583,14 @@ class Check(unittest.TestCase):
             with self.subTest(change=old):
                 self.reject_mutation(PROMOTION, old, wrong, "promotion_laws.hthr")
 
+    def test_arguments_tree_equations_check_without_external_files(self):
+        tree = arguments_method_tree
+        equations = (tree.OWN, tree.definition("false", "false", "true"), tree.GET, tree.setter("false"), tree.DELETE)
+        path = self.directory / "arguments_witness.hthr"
+        path.write_text("import self::arguments_methods;\n\n" + "\n\n".join(equations) + "\n")
+        result = self.check(path.name)
+        self.assertEqual(result.returncode, 0, result.stdout)
+
     def test_arguments_proofs_require_live_lookups_and_successful_cuts(self):
         for old, wrong, law in (
             ("own(rt.id, k);", "own(rt.table, k);", "arguments_visible"),

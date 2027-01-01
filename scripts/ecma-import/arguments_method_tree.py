@@ -153,7 +153,7 @@ OWN = """theorem esmeta_arguments_own<S>(a: Arguments::Runtime<S>, key: Property
 
 GET = """theorem esmeta_arguments_get<S>(a: Arguments::Runtime<S>, key: PropertyKey, r: Value):
     a.get(key, r) = a.linked(key).bind(λ hit => if ! hit {
-        a.dispatch(a.own, a.define).get(a.id, key, r, a.parent)
+        a.dispatch(a.own, a.define).get(a.id, key, r, a.parent(a.dispatch(a.own, a.define)))
     } else {
         a.access().get_object(a.table, key)
     })
@@ -166,7 +166,7 @@ def setter(strict):
     return f"""theorem esmeta_arguments_set<S>(a: Arguments::Runtime<S>, key: PropertyKey, v, r: Value):
     a.set(key, v, r) = (if ! Object(a.id).same_value(r) {{ Eval::pure(false) }} else {{ a.linked(key) }}).bind(λ hit =>
         (if hit {{ a.access().set_object(a.table, key, v, {strict}) }} else {{ Eval::pure(()) }}).bind(λ _ =>
-            a.dispatch(a.own, a.define).set(a.id, key, v, r, a.parent)))
+            a.dispatch(a.own, a.define).set(a.id, key, v, r, a.parent(a.dispatch(a.own, a.define)))))
 {{
     Refl()
 }}"""
