@@ -159,8 +159,8 @@ struct Reader<'e, 'a, 'b> {
     extern_c_decls: HashMap<u32, bool>,
     /// Tests that are known to come out this way, with the proof.
     facts: Vec<(Fun, bool, Fun)>,
-    /// Branch conditions known to be true/false inside the current branch arm, with their `Id(Bool, b, c)` proof.
-    branch_facts: Vec<(Fun, bool, Fun)>,
+    /// A test already held in an enclosing branch, its value and the local proof.
+    branch_facts: Vec<(Key, bool, Key)>,
     /// The instances that weren't there, for messages.
     missing: Vec<forms::Missing>,
     /// The same for what something else has read. See [Self::remark].
@@ -1763,17 +1763,11 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         let held = self.value_of(cases.on, bool_, line)?;
         let b = self.held(held.term)?;
         let facts = self.facts(cases.motive, bool_, b, &cases.extra)?;
-        // If `b` is already known to be true/false in an enclosing branch arm, fold directly
-        // via `J` on the enclosing proof `b = c` without emitting a duplicate branch.
-        let mut known_branch = None;
-        for (fact_b, is, proof_fun) in self.branch_facts.clone() {
-            let y = self.t.at(fact_b)?;
-            if y == b || self.t.el.a.attempt(self.t.el.module, b, y, false).is_ok() {
-                known_branch = Some((is, self.t.at(proof_fun)?));
-                break;
-            }
-        }
-        if let Some((truth, proof)) = known_branch {
+        // Reuse the enclosing proof when two projections ask for the same test.
+        // The key already names its value across scopes. Trying to unify every
+        // pair of tests here can unfold whole computations just to tell them apart.
+        if let Some(&(_, truth, proof)) = self.branch_facts.iter().rev().find(|&&(test, ..)| test == held.term) {
+            let proof = self.held(proof)?;
             let arm0 = self.t.term(&cases.arms[0])?;
             let arm1 = self.t.term(&cases.arms[1])?;
             let extras: Vec<Local> = cases.extra.iter().map(|e| self.t.term(e)).collect::<Result<_>>()?;
@@ -1816,9 +1810,9 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
             let fact = self.t.put(N::Id(bool_, b, c))?;
             self.t.ctx.push(fact);
             let q = self.t.var(0)?;
-            let b_here = self.t.shift(b, 1)?;
+            let proof = self.key(q)?;
             let bf_len = self.branch_facts.len();
-            self.branch_facts.push((self.t.name(b_here)?, k == 1, self.t.name(q)?));
+            self.branch_facts.push((held.term, k == 1, proof));
             let q = self.t.src(q);
             let args = cases.extra.iter().zip(&facts).map(|(x, &fact)| if fact { q.clone() } else { x.clone() }).collect();
             let ty = self.t.shift(ty, 1)?;

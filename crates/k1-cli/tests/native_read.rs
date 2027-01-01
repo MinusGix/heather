@@ -417,12 +417,29 @@ fn long_functions_are_read() {
     assert!(!deep.0 && deep.1.contains(":6:1: error: the term that `f::native` was elaborated to nests more than 4000 levels deep"), "{}", deep.1);
 }
 
-/// What a call asks for is about values, and a value is a whole computation. Each step is in the
-/// next one twice, so written out it would have a million million parts. The second function has
-/// a number that no register holds, so one of its hypotheses isn't said.
+// Each step occurs twice in the next. Writing out the last value would
+// take more than a trillion terms.
+fn shared_steps() -> String {
+    (0..40).map(|k| format!("    let a{} = a{k} * a{k} + x;\n", k + 1)).collect()
+}
+
+// These two tests have different values. Looking for a proof from the
+// first branch used to unfold both computations and exhaust the reader.
+#[test]
+fn distinct_conditions_on_shared_computations() {
+    let steps = shared_steps();
+    let source = format!("fn f(x, y: u64) → u64 {{\n    let a0 = x;\n{steps}    \
+        if a40 < y {{ return 1; }}\n    if a39 < y {{ return 2; }}\n    0\n}}\n\n\
+        fn f::native → Native(f) {{ by read }}");
+    let (ok, text) = check("conditions", &[source]).remove(0);
+    assert!(ok, "{text}");
+}
+
+/// The call asks for a hypothesis about the whole computation and one
+/// about a number no register holds. Only the first needs code.
 #[test]
 fn a_hypothesis_about_a_long_computation_is_read() {
-    let steps: String = (0..40).map(|k| format!("    let a{} = a{k} * a{k} + x;\n", k + 1)).collect();
+    let steps = shared_steps();
     let source = format!("fn next(y: u64, m: Nat, small: y < 100, fits: y.to_nat() < m) → u64 {{ y + 1 }}\n\n\
         fn f(x, n: u64, m: Nat, all: ∀ y: u64, y.to_nat() < m) → u64 {{\n    let a0 = x;\n{steps}    \
         if small: a40 < 100 {{ next(a40, m, small, all(a40)) }} else {{ 0 }}\n}}\n\nfn f::native → Native(f) {{ by read }}");
