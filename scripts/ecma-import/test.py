@@ -6518,7 +6518,12 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 61)
+        self.assertEqual(len(data["interfaces"]), 63)
+        start, suspend = (self.interfaces[name] for name in ("GeneratorStart", "GeneratorYield"))
+        self.assertEqual((start.inputs, start.result, start.completion),
+                         (("Generator", "FunctionBody|Closure0"), "Unused", False))
+        self.assertEqual((suspend.inputs, suspend.result, suspend.completion),
+                         (("IteratorResult",), "Value", True))
         for op in scope_grammar.OPS:
             contract = self.interfaces[op]
             result = "List<String>" if op.endswith("Names") else "List<Node>"
@@ -6666,7 +6671,7 @@ class SourceMap(unittest.TestCase):
                 check_rule(replace(rule, steps=changed), self.interfaces)
 
         check("HasBinding", "ToBoolean(? Get", "? ToBoolean(? Get", "marker")
-        check("HasBinding", "ToBoolean(? Get", "ToBoolean(Get", "marker")
+        check("HasBinding", "ToBoolean(? Get", "ToBoolean(Get", "missing completion marker for Get")
         check("HasBinding", "? HasProperty", "! HasProperty", "normal completion")
         check("HasBinding", "_bindingObject_, _N_", "_N_, _bindingObject_", "expected Object")
         check("HasBinding", "_bindingObject_, _N_", "_bindingObject_", "expects")

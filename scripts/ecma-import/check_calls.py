@@ -195,6 +195,14 @@ def argument(text, expected, variables, catalog):
     inferred = expected if text == "« »" and expected.startswith("List<") else infer(text, variables, catalog)
     candidates, required = members(inferred), members(expected)
     if not candidates & required:
+        # The enclosing call is visited before its operands. An unmarked
+        # fallible child may supply the whole record to Completion, but
+        # a value argument requires the child to unwrap it first.
+        if inferred == "Completion" and (nested := calls(text)):
+            child = nested[0]
+            op = catalog.get(child.interface)
+            if op and op.completion and not child.marker:
+                raise ValueError(f"missing completion marker for {child.name} in {text}, expected {expected}")
         raise ArgumentMismatch(text, inferred, expected)
     return {"text": text, "inferred": inferred, "expected": expected, "refine": not candidates <= required}
 
