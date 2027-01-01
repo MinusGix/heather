@@ -1,0 +1,76 @@
+// Parse one complete definition from the expanded translation unit.
+// Parameter names and the local request pointer are bound by the reader.
+// A disabled assertion is accepted only for the two inert void casts.
+export import self::layout;
+import std::core::option;
+import std::data::list::equal;
+import std::core::condition;
+
+namespace C::Source::Notify {
+    fn release(req: Text) → Parser<Text, Unit> {
+        Expanded::once(Expanded::idle.then(Strings::match_words([b"(", req, b"->", b"loop", b")", b"->",
+            b"active_reqs", b".", b"count", b"--", b";"])))
+    }
+
+    fn done(win: Bool) → Parser<Text, Fields> {
+        let _ <- Strings::match_words([b"static", b"void", b"uv__queue_done", b"(", b"struct", b"uv__work", b"*"]);
+        let w <- name(standard);
+        let status <- Strings::match_words([b",", b"int"]).then(name(standard));
+        let req <- Strings::match_words([b")", b"{", b"uv_work_t", b"*"]).then(name(standard)).before(symbol(b";"));
+        if Links::distinct([w, status, req, b"uv_work_t", b"__builtin_offsetof"]) {
+            let _ <- Strings::match_words([req, b"="]);
+            let _ <- Expanded::containing([b"uv_work_t"], b"work_req", w).before(symbol(b";"));
+            let _ <- release(req);
+            let _ <- Expanded::return_if_null([req, b"->", b"after_work_cb"], []);
+            let _ <- Strings::match_words([req, b"->", b"after_work_cb", b"(", req, b",", status, b")", b";", b"}"]);
+            Parser::pure(fields(win))
+        } else {
+            Parser::fail("distinct unshadowed parameters and request")
+        }
+    }
+
+    struct Input {
+        header: Header,
+        body: Text,
+        values: List<ℕ>,
+    }
+
+    fn Input::read(x: Input) → Option<Fields> {
+        let win <- x.header.read();
+        if x.values = table(win) { ByteText::read(done(win), x.body) } else { None }
+    }
+
+    fn Input::eval(
+        x: Input,
+        s: Store::Space,
+        m: Store::Pointers::Heap,
+        bytes: Store::Subobject::Range,
+        w: Store::Address,
+        code: u32,
+    ) → Option<Exit> {
+        let f <- x.read();
+        f.run(s, m, bytes, w, code)
+    }
+
+    struct Verified(x: Input, win: Bool) {
+        header: x.header.read() = Some(win),
+        layout: x.values = table(win),
+        body: ByteText::read(done(win), x.body) = Some(fields(win)),
+    }
+
+    namespace Verified({ x: Input }, { win: Bool }, v: Verified(x, win)) {
+        theorem read: x.read() = Some(fields(win)) {
+            rw(Input::read, v.header, Option::bind_ret_l, Condition::taken(v.layout));
+            v.body
+        }
+
+        theorem run(
+            { s: Store::Space }, { m: Store::Pointers::Heap }, { bytes: Store::Subobject::Range },
+            { w: Store::Address }, { q: Request }, code: u32,
+            r: Ready(fields(win), s, m, bytes, w, q),
+        ): x.eval(s, m, bytes, w, code) = Some(q.finish(fields(win), m, code)) {
+            rw(Input::eval, v.read);
+            r.run(code)
+        }
+    }
+}
