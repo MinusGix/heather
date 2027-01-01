@@ -2615,6 +2615,25 @@
       </emu-alg>
     </emu-clause>
 
+    <emu-clause id="sec-createiterresultobject" type="abstract operation">
+      <h1>
+        CreateIteratorResultObject (
+          _value_: an ECMAScript language value,
+          _done_: a Boolean,
+        ): an Object that conforms to the IteratorResult interface
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It creates an object that conforms to the IteratorResult interface.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _obj_ be OrdinaryObjectCreate(%Object.prototype%).
+        1. Perform ! CreateDataPropertyOrThrow(_obj_, *"value"*, _value_).
+        1. Perform ! CreateDataPropertyOrThrow(_obj_, *"done"*, _done_).
+        1. Return _obj_.
+      </emu-alg>
+    </emu-clause>
+
     <emu-clause id="sec-iteratortolist" oldids="sec-iterabletolist" type="abstract operation">
       <h1>
         IteratorToList (

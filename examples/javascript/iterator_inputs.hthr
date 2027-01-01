@@ -2,6 +2,7 @@
 // Keep it separate from the state visible to user code. A thrown
 // exception preserves both the ordinary effects and the Done write.
 import self::conversions;
+import self::display_inputs;
 
 namespace Iteration {
     struct Record {

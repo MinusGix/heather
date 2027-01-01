@@ -582,7 +582,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 653)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 654)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -646,8 +646,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (667, 2864))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (654, 2805, 115))
+        self.assertEqual((full["blocks"], full["steps"]), (668, 2868))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (655, 2809, 115))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1547,6 +1547,11 @@ class SourceMap(unittest.TestCase):
             ("IteratorClose", 8, "_completion_", "_innerResult_"),
             ("IteratorClose", 9, "_innerResult_", "_completion_"),
             ("IteratorClose", 10, "not an Object", "an Object"),
+            ("CreateIteratorResultObject", 1, "%Object.prototype%", "%Iterator.prototype%"),
+            ("CreateIteratorResultObject", 2, "! CreateData", "? CreateData"),
+            ("CreateIteratorResultObject", 2, "_obj_", "_value_"),
+            ("CreateIteratorResultObject", 3, "_done_", "_value_"),
+            ("CreateIteratorResultObject", 4, "_obj_", "_value_"),
             ("IteratorToList", 1, "empty", "non-empty"),
             ("IteratorToList", 2, "Repeat,", "Repeat, while *true*,"),
             ("IteratorToList", 3, "? IteratorStepValue", "! IteratorStepValue"),
@@ -1574,6 +1579,8 @@ class SourceMap(unittest.TestCase):
             ("GetIteratorDirect", 2, "*false*", "*true*", "mk(obj, method, true)"),
             ("IteratorComplete", 1, '"done"', '"value"', 'ascii("value")'),
             ("IteratorValue", 1, '"value"', '"done"', 'ascii("done")'),
+            ("CreateIteratorResultObject", 2, '"value"', '"other"', 'ascii("other")'),
+            ("CreateIteratorResultObject", 3, '"done"', '"other"', 'ascii("other")'),
             ("IteratorNext", 6, "*true*", "*false*", "Err(e) => { <- mark(false)"),
             ("IteratorNext", 10, "*true*", "*false*", "Ok(_) => { <- mark(false)"),
             ("IteratorStep", 4, "*true*", "*false*", "Err(e) => { <- mark(false)"),
@@ -1636,6 +1643,19 @@ class SourceMap(unittest.TestCase):
         for a, b in (("Completion", "NormalCompletion"), ("IteratorValue", "IteratorComplete")):
             with self.assertRaises(ValueError):
                 audit(rule, scan(json.loads(raw.replace(a, b))), {})
+        result = self.named["CreateIteratorResultObject"]
+        obj = t.read("obj")
+        def write(k, name):
+            return t.node("PerformStep", expr=t.op("! CreateDataPropertyOrThrow", obj, tree.literal(k), t.read(name)))
+        allocate = t.let("obj", t.op("OrdinaryObjectCreate", tree.intrinsic("Object", "prototype")))
+        body = t.steps(allocate, write("value", "value"), write("done", "done"), t.returns(obj))
+        self.assertIn("esmeta_result", tree.witness(result, body, []))
+        audit(result, scan(body), {})
+        order = t.steps(allocate, write("done", "done"), write("value", "value"), t.returns(obj))
+        with self.assertRaises(ValueError):
+            tree.witness(result, order, [])
+        with self.assertRaises(ValueError):
+            tree.witness(result, json.loads(json.dumps(body).replace('"check": false', '"check": true')), [])
         collect = self.named["IteratorToList"]
         body = tree.pattern(collect.clause)
         self.assertIn("esmeta_collect_step", tree.witness(collect, body, []))
@@ -6313,7 +6333,9 @@ class SourceMap(unittest.TestCase):
                 with self.subTest(name=name):
                     self.assertIn("!  " + call["normal"], source_map.uses(self.index, name))
         writes = [c["normal_from"] for c in calls if c["name"] == "CreateDataPropertyOrThrow"]
-        self.assertEqual(writes.count([(1,)]), 1)
+        self.assertEqual(writes.count([(1,)]), 3)
+        self.assertEqual(source_map.uses(self.index, "CreateDataPropertyOrThrow").count(
+            "Iteration::result_built on a fresh ordinary object by 1"), 2)
         self.assertIn("JSArray::appended on the array under construction by 1",
                       source_map.uses(self.index, "CreateDataPropertyOrThrow"))
         self.assertIn("JSArray::name_call on a Number by 2", source_map.uses(self.index, "ToString"))
@@ -6334,8 +6356,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 653, "steps": 2805, "tests": 828, "assertions": 115, "calls": 1140,
-            "propagate": 445, "normal": 86, "captured": 7, "saved": 10, "refinements": 125, "from_assertions": 8, "suppressed": 4,
+            "rules": 654, "steps": 2809, "tests": 828, "assertions": 115, "calls": 1143,
+            "propagate": 445, "normal": 88, "captured": 7, "saved": 10, "refinements": 125, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -11832,8 +11854,10 @@ class Check(unittest.TestCase):
     def test_iterator_proofs_require_done_and_original_throw(self):
         for before, after, law in (
             ("mk(obj, method, false)", "mk(obj, method, true)", "iterator_order"),
-            ('ascii("done")', 'ascii("value")', "iterator_order"),
-            ('ascii("value")', 'ascii("done")', "iterator_order"),
+            ('ascii("done")))', 'ascii("value")))', "iterator_order"),
+            ('ascii("value")))', 'ascii("done")))', "iterator_order"),
+            ('ascii("value")), value', 'ascii("done")), value', "iterator_result"),
+            ('ascii("done")), Boolean(done)', 'ascii("done")), Boolean(false)', "iterator_result"),
             ("let args := value.map(λ v => [v]);", "let args := value.map(λ v => [Undefined]);", "iterator_next"),
             ("Ok(true) => { <- mark(true);", "Ok(true) => { <- mark(false);", "iterator_step"),
             ("Ok(v) => Eval::pure(Some(v))", "Ok(v) => Eval::pure(None)", "iterator_step"),

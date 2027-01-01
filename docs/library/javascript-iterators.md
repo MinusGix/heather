@@ -53,7 +53,7 @@ the two results to the same fresh name, checks the throw test and
 follows each return. The [index](../../scripts/ecma-import/source_map.py)
 links the unwrap to its possible producers using the original nested
 step numbers. The two `!` reads include the test and return that justify
-them. Across these eleven rules there are 23 calls, seven captured results
+them. Across these twelve rules there are 26 calls, seven captured results
 and ten reads with `?` or `!` on a local. The enclosing `Completion`
 and its argument count as two calls. A marker on a nested argument
 belongs to that argument alone.
@@ -240,3 +240,40 @@ Two theorems remove the budget from client proofs.
 
 Individual calls and getters here either return or throw. A getter that
 itself loops forever would need a model of suspended calls as well.
+
+## What next returns
+
+A result object has a public shape. Even at exhaustion it has its own
+`"value"` property. Try a built-in array iterator.
+
+```js
+const it = [undefined].values()
+const a = it.next()
+const b = it.next()
+Object.keys(a)                // ["value", "done"]
+Object.hasOwn(b, "value")     // true
+Array.of(a.done, b.done, a === b)  // [false, true, false]
+```
+
+[`CreateIteratorResultObject`](https://tc39.es/ecma262/2026/#sec-createiterresultobject)
+allocates an ordinary object with `%Object.prototype%`. It writes
+`"value"` first, then `"done"`. The [generated operation](../../examples/javascript/iterators.hthr)
+accepts an allocator and ordinary methods. The proof instantiates them
+with the existing [dictionary heap](../../examples/javascript/dictionary_publish.hthr).
+
+- [`result_built`](../../examples/javascript/iterator_result.hthr)
+  uses the heap's `Space` invariant. Both writes succeed and the next
+  free identity advances once. Earlier objects keep their cells, key
+  history, extensibility, prototype paths and recorded internal slots.
+- [`cells` and `keys`](../../examples/javascript/iterator_properties.hthr)
+  prove that both own properties are writable, enumerable and configurable.
+  Their first letters disqualify them as decimal indices. Ordinary own
+  key enumeration therefore returns them in creation order.
+- [`readable` and `read_result`](../../examples/javascript/iterator_read.hthr)
+  connect the result to the next step. Both lookups resolve to own data
+  properties without invoking a getter. When the flag is true,
+  `IteratorStepValue` stops after reading `"done"`.
+
+The allocation proof records the prototype slot. The reads concern own
+properties and work with any inherited methods. The array iterator in
+the console example is one way to observe the result format.

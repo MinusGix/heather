@@ -690,6 +690,9 @@ def audit(algorithm, calls, arities):
             iterator_schema.STEP: [Call("IteratorNext", 1, "?"), capture, Call("IteratorComplete", 1, "")],
             iterator_schema.STEP_VALUE: [Call("IteratorStep", 1, "?"), capture, Call("IteratorValue", 1, "")],
             iterator_schema.CLOSE: [capture, Call("GetMethod", 2, ""), capture, Call("Call", 2, "")],
+            iterator_schema.RESULT: [Call("OrdinaryObjectCreate", 1, ""),
+                                     Call("CreateDataPropertyOrThrow", 3, "!"),
+                                     Call("CreateDataPropertyOrThrow", 3, "!")],
             iterator_schema.TO_LIST: [Call("IteratorStepValue", 1, "?")],
             iterator_schema.CLOSE_ALL: [capture, Call("IteratorClose", 2, "")],
         }[algorithm.clause]
@@ -743,7 +746,7 @@ def audit(algorithm, calls, arities):
                 "SetFunctionLength": 1, "SetFunctionName": 1, "DeclarativeEnvironmentRecord.SetMutableBinding": 2,
                 "BlockDeclarationInstantiation": 7, "MakeConstructor": 2, "MakeArgGetter": 1, "MakeArgSetter": 1,
                 "CreateUnmappedArgumentsObject": 5, "CreateMappedArgumentsObject": 7,
-                "IteratorNext": 1, "IteratorStep": 1}
+                "IteratorNext": 1, "IteratorStep": 1, "CreateIteratorResultObject": 2}
     if algorithm.clause in arguments_schema.INTERNAL:
         expected[algorithm.name] = {arguments_schema.OWN: 2, arguments_schema.DEFINE: 6, arguments_schema.READ: 2,
                                     arguments_schema.WRITE: 2, arguments_schema.DELETE: 2}[algorithm.clause]

@@ -4,6 +4,7 @@ Check the complete tree before constructing a witness. In particular,
 ? on a saved local is different from ? on its original invocation.
 """
 import iterator_schema as schema
+from arguments_tree import intrinsic
 from function_tree import literal
 from structured import require
 from tree_patterns import (TRUE, Choice, abrupt, assign, bit, field, guard, let,
@@ -15,8 +16,8 @@ def has_type(expr, ty="an Object", *, negative=False):
     return node("TypeCheckCondition", expr=expr, negation=negative, ty=[ty])
 
 
-def key():
-    return Choice("key", tuple((literal(k), k) for k in ("done", "value")))
+def key(label="key"):
+    return Choice(label, tuple((literal(k), k) for k in ("done", "value")))
 
 
 def unwrap(name):
@@ -81,6 +82,12 @@ def pattern(clause):
                      guard(predicate(read("completion"), "Throw"), unwrap("completion")),
                      guard(predicate(inner, "Throw"), unwrap("innerResult")),
                      guard(has_type(value, negative=True), error), unwrap("completion"))
+    if clause == schema.RESULT:
+        def write(field, arg):
+            call = op("! CreateDataPropertyOrThrow", obj, key(field), read(arg))
+            return node("PerformStep", expr=call)
+        return steps(let("obj", op("OrdinaryObjectCreate", intrinsic("Object", "prototype"))),
+                     write("first", "value"), write("second", "done"), returns(obj))
     if clause == schema.TO_LIST:
         empty = node("ListExpression", form=node("EmptyList", isNewUsed=True, typeDesc=None))
         body = steps(let("next", op("? IteratorStepValue", rec)),
@@ -222,6 +229,15 @@ def equation(clause, x):
     {
         Refl()
     }"""
+    if clause == schema.RESULT:
+        return f"""    theorem esmeta_result<S>(f: DescriptorFactory<S>, ops: PropertyOps<S>, v: Value, d: Bool):
+        result_object(f, ops, v, d) = f.create(Some(f.proto), None).bind(λ o =>
+            f.ordinary.create_or_throw(ops, o, StringKey(JSString::ascii("{x['first']}")), v).bind(λ _ =>
+            f.ordinary.create_or_throw(ops, o, StringKey(JSString::ascii("{x['second']}")), Boolean(d)).bind(λ _ =>
+            Eval::pure(o))))
+    {{
+        Refl()
+    }}"""
     if clause == schema.TO_LIST:
         return """    theorem esmeta_collect_start<S>(vm: Calls<S>, h: Host):
         to_list(vm, h).initial = []

@@ -76,7 +76,7 @@ from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_
 
 # Proxy and callable are overlapping classes. Keep their intersection
 # when reasoning about the successful edge of either test.
-OBJECTS = {"PlainObject", "Arguments", "Array", "DataView", "TypedArray", "ArrayBuffer", "PlainFunction", "BuiltinFunction", "NonCallableProxy", "CallableProxy"}
+OBJECTS = {"PlainObject", "IteratorResult", "Arguments", "Array", "DataView", "TypedArray", "ArrayBuffer", "PlainFunction", "BuiltinFunction", "NonCallableProxy", "CallableProxy"}
 LANGUAGE = {"Undefined", "Null", "Boolean", "String", "Symbol", "Number", "BigInt"} | OBJECTS
 NODES = set(strict_schema.SHAPES) | {n for f in syntax_families.FAMILIES for n in f.grammar.SHAPES}
 NODES |= {node_type(n) for n in identifier_model.LEAVES} | {
@@ -448,6 +448,10 @@ def check_site(rule, site, variables, catalog):
             data["normal"] = "key_store.hthr / KeyLog::definition on ordinary cells"
         else:
             raise ValueError(f"unreviewed array assertion for {site.name}")
+    elif rule.clause == iterator_schema.RESULT and site.name == "CreateDataPropertyOrThrow":
+        if site.marker != "!":
+            raise ValueError("expected a normal write on a fresh iterator result")
+        data["normal"] = "iterator_result.hthr / Iteration::result_built on a fresh ordinary object"
     elif rule.clause == GET_DESCRIPTORS and site.name == "CreateDataPropertyOrThrow":
         # The receiver is the fresh dictionary, distinct from both the
         # source and each object created by FromPropertyDescriptor.

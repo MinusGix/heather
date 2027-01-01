@@ -1,4 +1,4 @@
-"""Translate the synchronous Iterator Record consumers.
+"""Translate synchronous Iterator Record operations.
 
 Keep the iterator and its next method distinct. Track each saved
 completion through its test, normal unwrapping and propagation. A
@@ -13,6 +13,7 @@ from references import Reader, bit
 from source import PARAMETER
 
 RESULTS = {
+    "OrdinaryObjectCreate": "Object", "CreateDataPropertyOrThrow": "Unused",
     "Get": "Value", "Call": "Value", "GetMethod": "Function|Undefined",
     "Completion": "Completion", "ToBoolean": "Boolean", "GetIteratorDirect": "Iterator",
     "IteratorNext": "Object", "IteratorComplete": "Boolean", "IteratorValue": "Value",
@@ -266,6 +267,25 @@ def close_all(r):
 }""", {1: {it: "Iterator"}}, {3: Saved(prior, (0, 2))})
 
 
+def result_object(r):
+    obj = r.bind("OrdinaryObjectCreate(%Object.prototype%)")
+    start = f"Perform ! CreateDataPropertyOrThrow({obj}, "
+    first = property_name(r, start, f", {r.names['_value_']}).")
+    second = property_name(r, start, f", {r.names['_done_']}).")
+    r.expect(f"Return {obj}.")
+    return Plan(f"""fn Iteration::result_object<S>(
+    factory: DescriptorFactory<S>,
+    ops: PropertyOps<S>,
+    value: Value,
+    done: Bool,
+) → Eval<S, ℕ> {{
+    let obj <- factory.create(Some(factory.proto), None);
+    <- factory.ordinary.create_or_throw(ops, obj, StringKey(JSString::ascii("{first}")), value);
+    <- factory.ordinary.create_or_throw(ops, obj, StringKey(JSString::ascii("{second}")), Boolean(done));
+    Eval::pure(obj)
+}}""", {1: {obj: "Object"}})
+
+
 def to_list(r):
     record = r.names["_iteratorRecord_"]
     xs = r.bind("a new empty List")
@@ -289,7 +309,7 @@ def to_list(r):
 
 
 READERS = {
-    schema.TO_LIST: to_list,
+    schema.RESULT: result_object, schema.TO_LIST: to_list,
     schema.COMPLETION: completion, schema.DIRECT: direct, schema.FROM: from_method,
     schema.NEXT: next_result, schema.COMPLETE: complete, schema.VALUE: value,
     schema.STEP: step, schema.STEP_VALUE: step_value, schema.CLOSE: close, schema.CLOSE_ALL: close_all,
@@ -336,6 +356,7 @@ def read(rule):
 # Rename just the local definitions of this clause. Imported calls in
 # the candidate use their public versions, compared in their own turn.
 INTERFACE = {
+    schema.RESULT: ("result_object", "<S>(f: DescriptorFactory<S>, ops: PropertyOps<S>, v: Value, d: Bool)", "f, ops, v, d"),
     schema.TO_LIST: ("to_list", "<S>(vm: Calls<S>, h: Host)", "vm, h"),
     schema.COMPLETION: ("retain", "<A, E>(c: Result<A, E>)", "c"),
     schema.DIRECT: ("direct", "<S>(vm: Calls<S>, obj: ℕ)", "vm, obj"),

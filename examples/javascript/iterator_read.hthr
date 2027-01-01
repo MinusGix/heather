@@ -1,0 +1,39 @@
+// An iterator returning a newly created result can use the ordinary
+// lookup path. Reading the two own data properties has no effects.
+import self::iterator_properties;
+import self::iterator_order;
+import self::key_properties;
+
+namespace Iteration {
+    fn Readable<S>(ops: PropertyOps<S>, obj: ℕ, s: S, v: Value, d: Bool) → Sort {
+        ops.get_object(obj, done_key).run(s) = (Ok(Boolean(d)), s)
+            ∧ ops.get_object(obj, value_key).run(s) = (Ok(v), s)
+    }
+
+    theorem readable<X>(
+        s: Dictionary::Heap<X>, proto: ℕ, v: Value, d: Bool, call: KeyLog::Hook<CreationHeap<X>>,
+        alloc: Allocation → Dictionary::Heap<X> → (ℕ × Dictionary::Heap<X>),
+    ): Readable(KeyLog::properties(call, alloc), s.heap.extra.next, placed(s, proto, v, d), v, d) {
+        let id := s.heap.extra.next;
+        let t := placed(s, proto, v, d);
+        have own := cells(s, proto, v, d);
+        ⟨t.data(call, alloc, id, done_key, Boolean(d), true, true, true, own.right),
+            t.data(call, alloc, id, value_key, v, true, true, true, own.left)⟩
+    }
+
+    theorem read_result<S>(
+        vm: Calls<S>, h: Host, r: Record, s, t: S, id: ℕ, v: Value, d: Bool,
+        called: vm.call(r.method, Object(r.iterator), None).run(s) = (Ok(Object(id)), t),
+        seen: Readable(vm.ops, id, t, v, d),
+    ): step_value(vm, h).run(Session::mk(r, s)) = if d {
+        (Ok(None), Session::mk(r.finish(), t))
+    } else {
+        (Ok(Some(v)), Session::mk(r, t))
+    } {
+        match d {
+            true => exhausted(vm, h, r, s, t, observed(vm, h, r, s, t, t, id, Boolean(true), called, seen.left)),
+            false => yielded(vm, h, r, s, t, t, id, v,
+                observed(vm, h, r, s, t, t, id, Boolean(false), called, seen.left), seen.right),
+        }
+    }
+}

@@ -23,7 +23,7 @@ from call_sites import calls
 from source import DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "05385ece441ce0312db27799814990fe387de4d7ac3b8a068db22c704913a385"
+PIN = "06e770a944e7f124f0e549ae66c195411c346c0d2856ab6d822d02e0c9895548"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -135,6 +135,7 @@ def pinned(path=PATH):
 TYPES = {
     builtin_schema.BEHAVIOUR: "BuiltinBehaviour", "a built-in function object": "BuiltinFunction",
     "a Completion Record": "Completion", "an Iterator Record": "Iterator",
+    "an Object that conforms to the IteratorResult interface": "IteratorResult",
     "a List of Iterator Records": "List<Iterator>",
     "either an Object or ~done~": "Object|Done",
     "either an ECMAScript language value or ~done~": "Value|Done",

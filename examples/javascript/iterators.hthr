@@ -139,6 +139,19 @@ namespace Iteration {
     }
 }
 
+// ECMA-262 #sec-createiterresultobject
+fn Iteration::result_object<S>(
+    factory: DescriptorFactory<S>,
+    ops: PropertyOps<S>,
+    value: Value,
+    done: Bool,
+) → Eval<S, ℕ> {
+    let obj <- factory.create(Some(factory.proto), None);
+    <- factory.ordinary.create_or_throw(ops, obj, StringKey(JSString::ascii("value")), value);
+    <- factory.ordinary.create_or_throw(ops, obj, StringKey(JSString::ascii("done")), Boolean(done));
+    Eval::pure(obj)
+}
+
 // ECMA-262 #sec-iteratortolist
 namespace Iteration {
     fn to_list<S>(vm: Calls<S>, host: Host) → Collector<S> {

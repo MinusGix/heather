@@ -1,4 +1,4 @@
-"""Creation, stepping and synchronous close of Iterator Records."""
+"""Iterator Records, their results, synchronous closing and collection."""
 COMPLETION = "sec-completion-ao"
 DIRECT = "sec-getiteratordirect"
 FROM = "sec-getiteratorfrommethod"
@@ -9,6 +9,7 @@ STEP = "sec-iteratorstep"
 STEP_VALUE = "sec-iteratorstepvalue"
 CLOSE = "sec-iteratorclose"
 CLOSE_ALL = "sec-iteratorcloseall"
+RESULT = "sec-createiterresultobject"
 TO_LIST = "sec-iteratortolist"
 HEADERS = {
     COMPLETION: "Completion ( _completionRecord_: a Completion Record, ): a Completion Record",
@@ -31,6 +32,8 @@ HEADERS = {
             "a Completion Record"),
     CLOSE_ALL: ("IteratorCloseAll ( _iters_: a List of Iterator Records, _completion_: a Completion "
                 "Record, ): a Completion Record"),
+    RESULT: ("CreateIteratorResultObject ( _value_: an ECMAScript language value, _done_: a Boolean, ): "
+             "an Object that conforms to the IteratorResult interface"),
     TO_LIST: ("IteratorToList ( _iteratorRecord_: an Iterator Record, ): either a normal completion "
               "containing a List of ECMAScript language values or a throw completion"),
 }

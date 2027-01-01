@@ -1,0 +1,82 @@
+// The new result has two ordinary, writable, enumerable and configurable
+// data properties. Even a yielded undefined is present as an own value.
+import self::iterator_result;
+import self::key_literals;
+
+namespace Iteration {
+    fn entry(v: Value) → OwnProperty { DataProperty(v, true, true, true) }
+
+    theorem installed<X>(s: KeyLog<X>, id: ℕ, k: PropertyKey, v: Value):
+        s.enter(id, k, v).heap.own(id, k) = Some(entry(v))
+    {
+        s.heap.installed(id, k, entry(v))
+    }
+
+    theorem across<X>(
+        s: KeyLog<X>, id: ℕ, k, other: PropertyKey, v: Value,
+        diff: (other == k: Bool) = false,
+    ): s.enter(id, k, v).heap.own(id, other) = s.heap.own(id, other) {
+        s.heap.frame(id, k, entry(v), id, other, by ground(diff))
+    }
+
+    theorem cells<X>(s: Dictionary::Heap<X>, proto: ℕ, v: Value, d: Bool):
+        let id := s.heap.extra.next;
+        let t := placed(s, proto, v, d);
+        t.heap.own(id, value_key) = Some(entry(v)) ∧ t.heap.own(id, done_key) = Some(entry(Boolean(d)))
+    {
+        let id := s.heap.extra.next;
+        let t := Dictionary::publish(s, Some(proto));
+        let u := t.enter(id, value_key, v);
+        ⟨across(u, id, done_key, value_key, Boolean(d), Refl()).trans(installed(t, id, value_key, v)),
+            installed(u, id, done_key, Boolean(d))⟩
+    }
+
+    theorem add_key<X>(
+        s: KeyLog<X>, id: ℕ, k: PropertyKey, v: Value,
+        absent: s.heap.own(id, k) = None,
+    ): s.enter(id, k, v).created(id) = s.created(id) ++ [k] {
+        have here := s.here(s.heap.install(id, k, entry(v)), id, k, true);
+        rw(absent) in here;
+        here
+    }
+
+    theorem order<X>(
+        s: Dictionary::Heap<X>, proto: ℕ, v: Value, d: Bool,
+        room: Dictionary::Space(s),
+    ): placed(s, proto, v, d).created(s.heap.extra.next) = [value_key, done_key] {
+        let id := s.heap.extra.next;
+        let t := Dictionary::publish(s, Some(proto));
+        let u := t.enter(id, value_key, v);
+        have absent: u.heap.own(id, done_key) = None :=
+            across(t, id, value_key, done_key, v, Refl()).trans(room.empty(id, by omega, done_key));
+        have first := add_key(t, id, value_key, v, room.empty(id, by omega, value_key));
+        have second := add_key(u, id, done_key, Boolean(d), absent);
+        have blank: t.created(id) = [] := room.unused(id, by omega);
+        rw(first, blank) in second;
+        second
+    }
+
+    theorem ordered_names(
+        a, b: PropertyKey,
+        first: a.other_name() = true, second: b.other_name() = true,
+    ): KeyHistory::arrange([a, b]) = [a, b] {
+        have parts := KeyProof::name(a, first, KeyProof::name(b, second, KeyProof::empty));
+        KeyProof::done([a, b], [], [a, b], [], parts, Triv)
+    }
+
+    theorem result_order: KeyHistory::arrange([value_key, done_key]) = [value_key, done_key] {
+        have value_name: value_key.other_name() = true :=
+            KeyProof::too_high(JSString::ascii("value"), CodeUnit::literal(118), Inl(Refl()), by decide);
+        have done_name: done_key.other_name() = true :=
+            KeyProof::too_high(JSString::ascii("done"), CodeUnit::literal(100), Inl(Refl()), by decide);
+        ordered_names(value_key, done_key, value_name, done_name)
+    }
+
+    theorem keys<X>(s: Dictionary::Heap<X>, proto: ℕ, v: Value, d: Bool, room: Dictionary::Space(s)):
+        KeyLog::methods.keys(s.heap.extra.next).run(placed(s, proto, v, d)) =
+        (Ok([value_key, done_key]), placed(s, proto, v, d))
+    {
+        rw(KeyLog::listed, KeyLog::keys, order(s, proto, v, d, room), result_order);
+        Refl()
+    }
+}

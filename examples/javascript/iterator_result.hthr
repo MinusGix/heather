@@ -1,0 +1,84 @@
+// CreateIteratorResultObject uses the ordinary object allocator and
+// two data writes. The fresh space invariant discharges both ! markers.
+import self::iterators;
+import self::dictionary_publish;
+
+namespace Iteration {
+    fn value_key → PropertyKey { StringKey(JSString::ascii("value")) }
+
+    fn done_key → PropertyKey { StringKey(JSString::ascii("done")) }
+
+    fn placed<X>(s: Dictionary::Heap<X>, proto: ℕ, v: Value, d: Bool) → Dictionary::Heap<X> {
+        let id := s.heap.extra.next;
+        let empty := Dictionary::publish(s, Some(proto));
+        empty.enter(id, value_key, v).enter(id, done_key, Boolean(d))
+    }
+
+    theorem assembled<S>(
+        f: DescriptorFactory<S>, ops: PropertyOps<S>, v: Value, d: Bool, id: ℕ, s, t, u, z: S,
+        made: f.create(Some(f.proto), None).run(s) = (Ok(id), t),
+        first: f.ordinary.create_or_throw(ops, id, value_key, v).run(t) = (Ok(()), u),
+        second: f.ordinary.create_or_throw(ops, id, done_key, Boolean(d)).run(u) = (Ok(()), z),
+    ): result_object(f, ops, v, d).run(s) = (Ok(id), z) {
+        let write := f.ordinary.create_or_throw(ops);
+        let rest := λ (i: ℕ) => write(i, value_key, v).bind(λ _ =>
+            write(i, done_key, Boolean(d)).bind(λ _ => Eval::pure(i)));
+        have begin := Eval::bind_ok(e = f.create(Some(f.proto), None), s = s, made, rest);
+        have middle := Eval::bind_ok(e = write(id, value_key, v), s = t, first,
+            λ _ => write(id, done_key, Boolean(d)).bind(λ _ => Eval::pure(id)));
+        begin.trans(middle.trans(Eval::bind_ok(e = write(id, done_key, Boolean(d)), s = u, second, λ _ => Eval::pure(id))))
+    }
+
+    theorem result_built<X>(
+        s: Dictionary::Heap<X>, proto: ℕ, call: KeyLog::Hook<CreationHeap<X>>, ops: PropertyOps<Dictionary::Heap<X>>,
+        v: Value, d: Bool,
+        room: Dictionary::Space(s),
+    ): result_object(Dictionary::factory(proto, call), ops, v, d).run(s) =
+        (Ok(s.heap.extra.next), placed(s, proto, v, d))
+    {
+        let id := s.heap.extra.next;
+        let t := Dictionary::publish(s, Some(proto));
+        have open: t.heap.Building(id) := Dictionary::start(s, room);
+        have first := t.create_entry(call, ops, id, value_key, v, open);
+        have next := t.building(id, value_key, v, open);
+        have second := t.enter(id, value_key, v).create_entry(call, ops, id, done_key, Boolean(d), next);
+        assembled(Dictionary::factory(proto, call), ops, v, d, id, s, t, t.enter(id, value_key, v),
+            placed(s, proto, v, d), Dictionary::allocated(s, Some(proto)), first, second)
+    }
+
+    theorem available<X>(
+        s: Dictionary::Heap<X>, proto: ℕ, v: Value, d: Bool,
+        room: Dictionary::Space(s),
+    ): Dictionary::Space(placed(s, proto, v, d)) {
+        let id := s.heap.extra.next;
+        let t := Dictionary::publish(s, Some(proto));
+        have before: id < Succ(id) := by omega;
+        have fresh := Dictionary::advanced(s, Some(proto), room);
+        have mid := Dictionary::step(t, id, value_key, DataProperty(v, true, true, true), fresh, before);
+        Dictionary::step(t.enter(id, value_key, v), id, done_key,
+            DataProperty(Boolean(d), true, true, true), mid, before)
+    }
+
+    theorem identity<X>(s: Dictionary::Heap<X>, proto: ℕ, v: Value, d: Bool):
+        let t := placed(s, proto, v, d);
+        t.heap.extra.next = Succ(s.heap.extra.next)
+            ∧ t.heap.extra.created(s.heap.extra.next) = Some(CreationHeap::ready(Some(proto), []))
+    {
+        ⟨Refl(), s.heap.extra.current(CreationHeap::ready(Some(proto), []))⟩
+    }
+
+    theorem untouched<X>(s: Dictionary::Heap<X>, proto: ℕ, v: Value, d: Bool, i: ℕ, old: i < s.heap.extra.next):
+        let t := placed(s, proto, v, d);
+        KeyLog::Same(s, t, i) ∧ t.heap.extra.created(i) = s.heap.extra.created(i)
+    {
+        let id := s.heap.extra.next;
+        let t := Dictionary::publish(s, Some(proto));
+        let u := t.enter(id, value_key, v);
+        have distinct: i ≠ id := by omega;
+        have a: KeyLog::Same(s, t, i) := KeyLog::Same::mk(λ _ => Refl(), Refl(), Refl(), Refl());
+        have b := t.elsewhere(id, value_key, DataProperty(v, true, true, true), i, distinct);
+        have c := u.elsewhere(id, done_key, DataProperty(Boolean(d), true, true, true), i, distinct);
+        ⟨KeyLog::Same::chain(s, u, placed(s, proto, v, d), i, KeyLog::Same::chain(s, t, u, i, a, b), c),
+            s.heap.extra.previous(CreationHeap::ready(Some(proto), []), i, old)⟩
+    }
+}
