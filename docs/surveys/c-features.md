@@ -63,7 +63,9 @@ stores under Clang. A caller can use the same empty-ring postcondition.
 | Instruction selection | [`c_decode`](../../examples/c/decode/README.md) checks ordinary and escaped opcodes, prefixes, group digits, memory operands and immediates for covered blocks. [1,739 index offsets](../../examples/c/decode/README.md#look-up-an-escaped-opcode) are checked hints. | Unsupported instructions require another proof. The supplied x86 semantics determine the instruction behavior. |
 | Store order | [`c_schedule`](../../examples/c/tactic/README.md#move-an-increment-before-a-store) matches source updates and machine stores. [Store fusion](../../examples/c/tactic/README.md#check-two-stores-fused-into-one) accounts for a broadcast and one 16-byte write. | These are sequential effects. An intermediate or concurrent observation would require a stronger relation. |
 | Return | [`c_issue`](../../examples/c/tactic/README.md#check-a-straight-line-return) and [the program rule](../../examples/c/record/README.md#replay-every-call-with-one-program-rule) connect checked instructions to execution. | A valid ABI call, matching inputs, loaded code and CPU features, permissions and an initial memory representation. |
-| Machine permissions | [`c_named_call`](../../examples/c/tactic/named_call.hthr) checks the width and displacement of every store against named fields. [The client](../../examples/c/record/activate_call.inc) reuses the source argument for all objects. | The named bytes must be writable and clear of the return slot. The Linux gap after the enum lies outside the write set. The Windows counter occupies that space. |
+| Machine permissions | [`c_named_call`](../../examples/c/tactic/named_call.hthr) checks every logical update against named fields. [The client](../../examples/c/record/activate_call.inc) reuses the source argument for all objects. | The named bytes must be writable and clear of the return slot. The Linux gap after the enum lies outside the write set. The Windows counter occupies that space. |
+| Ordered data requests | [`c_requests`](../../examples/c/record/README.md#check-every-data-access) checks addresses, direction, order and width up to and including the return read against x86 semantics. | A straight-line, returning block. No observation of cache effects, speculation or atomicity. |
+| Field names to actual byte sets | [`c_inspect`](../../examples/c/record/README.md#match-the-machine-requests-to-the-c-fields) checks both byte inclusions for reads and writes. A vector write can exactly cover two scalar fields. | One record base. Counter inputs determine the data reads apart from the stack read. The trace retains the physical grouping and order. |
 | Sharing proofs across versions | [Selector parsing](../../examples/c/record/README.md#resolve-a-field-once) is shared by both data models. [`Revision::certified`](../../examples/c/record/transfer.hthr) carries a named contract over a proved edit. | Each placement is checked separately. The interface and effects must agree. |
 | Edit latency | [Named contract edits](../../examples/c/record/README.md#time-the-named-contracts) had medians of 94.7 ms for four source applications and 160.5 ms for one object application. Final exports matched standalone builds byte for byte. | Warm timings. Startup took 2.00 s and 23.90 s. See also the [explicit-offset contracts](../../examples/c/record/README.md#time-a-proof-edit). |
 
@@ -73,7 +75,9 @@ The same count for `uv__queue_init` includes eight full-header builds
 and two Clang MSVC-target builds from the extracted definitions.
 Both kernels checked all 40 applications. The libuv case has both
 [a ring invariant and a contract naming just the two fields](../../examples/c/record/README.md#ask-only-for-the-two-links).
-The runs rejected 106 and 116 changes respectively. These counts
+Both kernels also checked all 40 [field-to-request comparisons](../../examples/c/record/activate_inspect.inc).
+The runs rejected 156 and 166 changes respectively, including 100
+incorrect access lists between them. These counts
 say how many instances were checked. Each return theorem quantifies
 over the permitted inputs and initial memories.
 

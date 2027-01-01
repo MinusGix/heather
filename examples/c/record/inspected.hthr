@@ -1,0 +1,82 @@
+// Relate the ordered x86 requests to the caller's selectors. Two
+// inclusions give equality of the byte sets, without requiring the
+// same number, width or order of instructions as in the source.
+export import self::ready;
+export import examples::c::object::requests;
+export import examples::c::transfer::across;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Named {
+    fn counters(fs: Fields) → Fields {
+        match fs {
+            [] => [],
+            [e, .._] with (rest) => match e.snd {
+                set(_) => rest,
+                adjust(_, _, _) => [e, ..rest],
+            },
+        }
+    }
+
+    theorem counter_inputs(fs: Fields): before(counters(fs)) = before(fs) {
+        match fs {
+            [] => Refl(),
+            [e, ..tail] with (ih) => match e {
+                mk(k, c) => match c {
+                    set(_) => ih,
+                    adjust(n, _, x) => { rw(counters, before, ih); Refl() },
+                },
+            },
+        }
+    }
+
+    struct ExactBytes(model: DataModel, src, id: Text, base: Linear, fs: Fields, actual: List<Range>) {
+        selected: List<Range>,
+        offsets: footprint(model, src, id, base, fs) = Some(selected),
+        inside: Object::Effect::CoveredBytes(selected, actual),
+        complete: Object::Effect::CoveredBytes(actual, selected),
+    }
+
+    namespace ExactBytes({ model: DataModel }, { src, id: Text }, { base: Linear }, { fs: Fields },
+        { actual: List<Range> }, match_bytes: ExactBytes(model, src, id, base, fs, actual)) {
+        theorem physical(
+            { P: Linear → Sort },
+            fact: OnFields(model, src, base, fs, P),
+        ): Object::Effect::AllBytes(P, actual) {
+            match_bytes.inside.inherit(P, fact.all(match_bytes.offsets))
+        }
+
+        theorem fields(
+            { P: Linear → Sort },
+            fact: Object::Effect::AllBytes(P, actual),
+        ): Object::Effect::AllBytes(P, match_bytes.selected) {
+            match_bytes.complete.inherit(P, fact)
+        }
+    }
+
+    struct Inspection(model: DataModel, src: Text, a: Args, id: Text, fs: Fields, base: Linear,
+        lines: x86::Thread::Path::Code, v: View, xs: List<Object::Straight::Access>) {
+        contract: Certified(model, src, a, id, fs),
+        requests: Object::Straight::Data(lines, v, xs),
+        reads: ExactBytes(model, src, id, base, counters(fs), Object::Straight::reads(xs)),
+        writes: ExactBytes(model, src, id, base, fs, Object::Straight::writes(xs)),
+    }
+
+    fn Inspected(
+        { t: Object::Target },
+        { src, file, name: Text },
+        h: Call::Verified(t, src, file, name),
+        a: Args,
+        id: Text,
+        fs: Fields,
+        base: Linear,
+        v: View,
+        xs: List<Object::Straight::Access>,
+    ) → Sort {
+        Inspection(Call::model(t), src, a, id, fs, base, h.machine.code.lines, v, xs)
+    }
+}

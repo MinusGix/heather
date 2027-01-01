@@ -42,6 +42,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Decode a whole block under CPU feature assumptions | `by c_decode_with`, `by c_decode_block` | [GCC's four instructions](../decode/README.md#check-a-function-with-a-vector-store), including its fused store and return. |
 | Return after a sequence of updates | `by c_issue(access)` | [Win64 example](issue_tests.hthr) with an eight-byte pointer, a four-byte increment and `ret`. |
 | Check an ordered list of x86 data accesses | `λ us => by c_requests(us)` | [A real vector store and a counter](../record/README.md#check-every-data-access). Check each direction, address and width, including the final stack read. |
+| Match request bytes to fields | `by c_inspect(old_file, contract, observed.requests(v))` | [Inspection](../record/README.md#match-the-machine-requests-to-the-c-fields) proves both byte inclusions for reads and writes, separately from the stack read. |
 | Keep the C heap and the protected stack in sync | `frames.traced(trace)` | [Frame proof](../writes/stack.hthr) handles all live C bytes, spills and nested return slots. The current map must keep them separate. |
 | Infer how far a block writes | `by c_span`, `by c_writes(g)` | [Exact prefix](../writes/tests.hthr) for one base or a sufficient writable region. |
 | Check destinations across several objects | `by c_both(g, h)`, `by c_grants(rooms)` | [Access checks](grants.hthr) allow aliasing. Disjointness is a separate obligation. |

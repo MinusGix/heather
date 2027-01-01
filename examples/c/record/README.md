@@ -440,6 +440,52 @@ loading conditions above. The operator `adjust` here describes one
 unsigned increment or decrement. Multiple writes to the same field
 need a sequential postcondition.
 
+### Match the machine requests to the C fields
+
+Here is the [entire check](activate_inspect.inc) for the first file
+once the source contract and the compiled function are available.
+
+```heather
+theorem inspect_before(a: Args, x: BitVec(8 * model.long_bytes()), v: View):
+    Named::Inspected(old_file, a, b"p", Request::fields(model, a, x),
+        target.first(v), v, observed.events(v))
+{
+    by c_inspect(old_file, activate_before(a, x), observed.requests(v))
+}
+```
+
+[`c_inspect`](../tactic/inspect.hthr) checks the [data trace](#check-every-data-access)
+against the same decoded code as `old_file`. It derives the offsets and
+widths from the C file. It checks **both inclusions** for each byte set.
+
+| Data requests before the return read | Exact bytes relative to the first argument |
+|---|---|
+| `activate` reads | The nested `active.count` field, four or eight bytes depending on the ABI |
+| `activate` writes | That field, `status`, `notify` and `data`. No byte of the four-byte gap after `status` on Linux |
+| `uv__queue_init` reads | None |
+| `uv__queue_init` writes | `next` and `prev`, even when one instruction writes both |
+
+The [result](inspected.hthr) keeps the exact ordered trace. Only the
+comparison with selectors forgets order, multiplicity and how stores
+are split or combined. [`ExactBytes::physical`](inspected.hthr) transfers
+a property of every selected byte to every requested byte.
+`ExactBytes::fields` transfers facts in the other direction. A separate
+`c_named_call` proof binds the first argument to the live object and
+establishes the value and frame postconditions at return.
+
+```sh
+python3 examples/c/record_edits.py examples/c/record/before.c \
+  examples/c/record/after.c --out target/inspected --compile all --require-both --controls \
+  --client examples/c/record/activate.inc --client examples/c/record/inspect_imports.inc \
+  --each-object examples/c/record/activate_call.inc --prove-each before --prove-each after \
+  --each-object examples/c/record/activate_inspect.inc --prove-each inspect_before --prove-each inspect_after
+```
+
+This run selected 198 roots with 15,269 dependencies including the roots.
+Both kernels checked them without axioms or gaps. The full arena replay
+checked 29,975 entries. The [libuv command](#check-libuvs-queue-initializer)
+also runs both checks by default.
+
 ## State a caller's contract once
 
 Suppose a caller knows only the old count `x`. After `activate(p, done)`,
@@ -749,15 +795,16 @@ discharge that premise.
 |---|---|---|
 | `objects.hthr`, `old_with` and `new_with` | The source and object certificates for any proof of [`Program::Rule(lines)`](../object/follow.hthr) for those instructions | Both |
 | `client.hthr`, `before_with` and `after_with` | All 20 complete caller postconditions under that same rule | Both |
+| `inspect_before` and `inspect_after` | [Exact request bytes for both source contracts](#match-the-machine-requests-to-the-c-fields) | Both |
 | `Program::rule` | Supply the rule for arbitrary code using the library theorem [`Program::follow`](../../../lib/x86/Thread/Program.hthr) | Both |
 | `old_file`, `new_file`, `before` and `after` | Apply that rule, leaving only the caller premises above | Both |
 
 The rule converts a placed, decoded program and a proof of all its
 path obligations into `Eventually`. It works for every placement,
 start state and postcondition. It knows nothing about queues or C.
-Including the field contracts, the arena replayed 32,417 entries
-in `proof/client.k1`. The 237 named results in `proof/report.json`
-select 15,380 entries in `proof/client/proof.k1`. Both kernels replayed
+Including the field contracts, the arena replayed 32,491 entries
+in `proof/client.k1`. The 257 named results in `proof/report.json`
+select 15,452 entries in `proof/client/proof.k1`. Both kernels replayed
 that file with zero axioms, unfinished declarations or dependent gaps.
 Inspect `proof/client/slots.tsv` to see which declarations support the
 proof. The [cost breakdown](../../../issues/small-kernel-c-loops.md#the-machine-rule-for-a-complete-call)

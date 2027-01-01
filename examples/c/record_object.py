@@ -153,6 +153,10 @@ class Sample:
     }}"""
 
         return f"""namespace {PREFIX}{self.model.upper()}::{self.label} {{
+    fn observed → Object::Straight::Observations(Object::{self.original}::lines) {{
+        Object::Straight::Observations::mk({native}::events, {native}::requests)
+    }}
+
     fn order(a: Args) → Actions {{
         {terms(self.order)}
     }}

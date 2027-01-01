@@ -10,7 +10,7 @@ import self::objects;
 import examples::c::queue::initialized;
 import examples::c::queue::empty_links;
 import examples::c::record::transfer;
-import examples::c::tactic::named_call;
+import examples::c::tactic::inspect;
 import examples::c::tactic::effect;
 import examples::c::tactic::rights;
 import std::core::option;
@@ -68,6 +68,18 @@ def instance(s):
             by c_named_call(new_file, new_links(a), start, live, Triv, ⟨q, Triv⟩, q)
     }}
 
+    theorem inspect_before(a: Args, v: View):
+        Named::Inspected(old_file, a, b"q", Links::Queue::empty_links(a), {t}.first(v), v, observed.events(v))
+    {{
+        by c_inspect(old_file, old_links(a), observed.requests(v))
+    }}
+
+    theorem inspect_after(a: Args, v: View):
+        Named::Inspected(new_file, a, b"q", Links::Queue::empty_links(a), {t}.first(v), v, observed.events(v))
+    {{
+        by c_inspect(new_file, new_links(a), observed.requests(v))
+    }}
+
     theorem within(v: View):
         Object::Effect::Confined(Links::Queue::node({t}, v), v, Object::Effect::{s.label}::body(v))
     {{
@@ -106,7 +118,8 @@ def proof(models, samples):
     for s in samples:
         parts.append(instance(s))
         roots.append(scope(s) + "::within")
-        roots.extend(scope(s) + "::" + key for key in ("before_with", "after_with", "before", "after", "old_call", "new_call"))
+        names = ("before_with", "after_with", "before", "after", "old_call", "new_call", "inspect_before", "inspect_after")
+        roots.extend(scope(s) + "::" + key for key in names)
     return "\n\n".join(parts) + "\n", roots
 
 

@@ -1,0 +1,37 @@
+// Derive both byte inclusions from named selectors. Only counters
+// are read. RET's ordinary stack read is part of Straight::Data.
+export import self::named_call;
+export import self::store_bytes;
+export import examples::c::record::inspected;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+theorem c_inspect(
+    { t: C::Object::Target }, { src, file, name, id: C::Source::Text }, { a: C::Source::Records::Args },
+    { fs: C::Source::Records::Named::Fields }, { base: Linear }, { v: View }, { xs: List<C::Object::Straight::Access> },
+    h: C::Source::Records::Call::Verified(t, src, file, name),
+    cert: C::Source::Records::Named::Certified(C::Source::Records::Call::model(t), src, a, id, fs),
+    actual: C::Object::Straight::Data(h.machine.code.lines, v, xs),
+    { rs, ws: List<Range> },
+    inst read: C::Source::Records::Named::Ranges(h.interface, id, base, C::Source::Records::Named::counters(fs), rs),
+    inst write: C::Source::Records::Named::Ranges(h.interface, id, base, fs, ws),
+    inst r: C::Tactic::Access::Stores(rs, C::Object::Straight::reads(xs)),
+    inst r_all: C::Tactic::Access::Stores(C::Object::Straight::reads(xs), rs),
+    inst w: C::Tactic::Access::Stores(ws, C::Object::Straight::writes(xs)),
+    inst w_all: C::Tactic::Access::Stores(C::Object::Straight::writes(xs), ws),
+    r_ok: OrSay(r.ok = true, "machine reads outside the named counters") := by compute,
+    r_full: OrSay(r_all.ok = true, "machine skips a counter read") := by compute,
+    w_ok: OrSay(w.ok = true, "machine writes outside the named fields") := by compute,
+    w_full: OrSay(w_all.ok = true, "machine skips a field write") := by compute,
+): C::Source::Records::Named::Inspected(h, a, id, fs, base, v, xs) {
+    have sig := h.program.signature_of(h.declared);
+    C::Source::Records::Named::Inspection::mk(cert, actual,
+        C::Source::Records::Named::ExactBytes::mk(rs, C::Source::Records::Named::exact(sig, read.eq),
+            r.proof(r_ok), r_all.proof(r_full)),
+        C::Source::Records::Named::ExactBytes::mk(ws, C::Source::Records::Named::exact(sig, write.eq),
+            w.proof(w_ok), w_all.proof(w_full)))
+}

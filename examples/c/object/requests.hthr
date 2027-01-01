@@ -64,4 +64,9 @@ namespace C::Object::Straight {
     fn Data(lines: Code, v: View, xs: List<Access>) → Sort {
         Requests(lines, v, returning(v, xs))
     }
+
+    struct Observations(lines: Code) {
+        events: View → List<Access>,
+        requests: (v: View) → Data(lines, v, events(v)),
+    }
 }
