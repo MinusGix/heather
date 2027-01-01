@@ -1,0 +1,74 @@
+// In long mode, both vendors read C3 as a near return with a
+// 64-bit operand. A 66 prefix would invalidate the width argument.
+export import self::table;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::ground;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Config;
+import x86::Decode::DecodeM;
+import x86::Decode::Decoder;
+import x86::Decode::Head::{ Head, Dialect, Head::empty, Dialect::is64Bit };
+import x86::Decode::Line;
+import x86::Decode::Parser;
+import x86::Proofs::Encode::Feed;
+import x86::State::Mode;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Thread::Asm;
+import x86::Thread::Fetch;
+import x86::Thread::Placed;
+
+namespace C::Decode::Return {
+    fn h → Head { Head::empty with { opcode = bv(0xC3, 8) } }
+
+    fn reader → DecodeM(Instr) {
+        DecodeM::pure(Instr::branch(Branch::ret((<- DecodeM::branchOpSize), bv(0, 16))))
+    }
+
+    fn proposed → List<Line> { [Line::op(0xC3, [], reader)] }
+
+    theorem rows: matching(0, 0xC3, Decoder::lines) = proposed { Refl() }
+
+    theorem width(
+        s: DecodeState,
+        mode: s.dialect.mode = Mode::long64, wide: s.head.prefix66 = false,
+    ): DecodeM::branchOpSize(s) = Parser::ret((Size16Up::b64, s)) {
+        by ground(mode, wide, DecodeM::branchOpSize, DecodeM::bind, DecodeM::in64BitMode, DecodeM::dialect,
+            DecodeM::state, DecodeM::pure, DecodeM::amd, DecodeM::stackOpSize, DecodeM::opSize, DecodeM::operand64,
+            DecodeM::head, Parser::bind, Dialect::is64Bit, Mode::is64Bit, Mode::codeSize)
+    }
+
+    theorem result(
+        s: DecodeState,
+        mode: s.dialect.mode = Mode::long64, wide: s.head.prefix66 = false,
+    ): reader(s) = Parser::ret((Asm::ret, s)) {
+        rw(reader, DecodeM::bind, width(s, mode, wide));
+        Refl()
+    }
+
+    theorem found(cpu: CpuModel, apx: Bool):
+        search(plain(platform(cpu, apx), h)) = Parser::ret((Asm::ret, plain(platform(cpu, apx), h)))
+    {
+        let s := plain(platform(cpu, apx), h);
+        have here := result(s, Refl(), Refl());
+        have chosen: Decoder::firstFit(options(h, proposed), s) = Parser::ret((Asm::ret, s)) :=
+            cong_fn(λ (p: Parser<Instr × DecodeState>) => p.bind(λ x =>
+                Decoder::allUsed(x.fst, x.snd).bind(λ y => Parser::ret((x.fst, y.snd)))), here);
+        from_table(s, 0, 0xC3, proposed, Refl(), Refl(), rows).trans(chosen)
+    }
+
+    theorem decodes: Decodes(b"\xc3", Asm::ret) {
+        λ cpu apx => {
+            let d := platform(cpu, apx);
+            have done: body(plain(d, h)).feed([]) = Some((Asm::ret, [])) := { rw(body, found(cpu, apx)); Refl() };
+            accepted(d, b"\xc3", Asm::ret, h, [], by decide, Refl(),
+                after(d, h, [], Asm::ret, Refl(), ⟨Refl(), Refl()⟩, done))
+        }
+    }
+
+    theorem right: AsmLine::Right(AsmLine::mk(b"\xc3", Asm::ret)) {
+        AsmLine::Right::mk(by decide, decodes)
+    }
+}

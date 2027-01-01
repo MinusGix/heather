@@ -1,0 +1,31 @@
+// Supply a proposed row or group of rows at a normalized natural key.
+// The proof checks it against the full list in the imported decoder.
+export import self::accept;
+import std::core::option;
+import std::data::list::list;
+import x86::Config::Config;
+import x86::Decode::DecodeM;
+import x86::Decode::Decoder;
+import x86::Decode::Head;
+import x86::Decode::Line;
+import x86::State::Mode;
+
+namespace C::Decode {
+    fn platform(cpu: CpuModel, apx: Bool) → Dialect {
+        Dialect(cpu = cpu, mode = Mode::long64, apxEnabled = apx, allSegments = false)
+    }
+
+    fn plain(d: Dialect, h: Head) → DecodeState {
+        DecodeState(dialect = d, head = h, tuple = TupleType::unscaled, address = None, unused = [])
+    }
+
+    theorem from_table(
+        s: DecodeState, e, b: ℕ, rows: List<Line>,
+        k: escape(s.head) = e,
+        y: s.head.opcode.to_nat() = b,
+        table: matching(e, b, Decoder::lines) = rows,
+    ): search(s) = Decoder::firstFit(options(s.head, rows), s) {
+        rw(search, k, y, table);
+        Refl()
+    }
+}
