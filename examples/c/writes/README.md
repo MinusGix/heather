@@ -202,6 +202,10 @@ the same value can require a different proof.
 
 ### Compare two files
 
+If the files include their type declarations and function signature,
+[derive the field table from C](../record/README.md#compare-two-files).
+For two blocks with a supplied table, run
+
 ```sh
 python3 examples/c/field_edits.py examples/c/writes/before.inc \
   examples/c/writes/after.inc examples/c/writes/layout.json --out target/c-edit

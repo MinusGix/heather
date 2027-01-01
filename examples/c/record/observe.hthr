@@ -1,0 +1,25 @@
+// Compare the complete declaration-derived record against a layout
+// proposed by a compiler. Measure fields by name, in source order,
+// including unused fields and nested objects with tail padding.
+export import self::edit;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Records {
+    struct Observation {
+        size: ℕ,
+        align: ℕ,
+        fields: List<Text × ℕ>,
+    }
+
+    fn Schema::measure(s: Schema) → Observation {
+        let l := s.layout();
+        Observation::mk(l.shape.size, l.shape.align, l.members.map(λ m => (m.name, m.offset)))
+    }
+
+    fn Header::observe(h: Header, model: DataModel, tag: Text) → Option<Observation> {
+        let catalog <- collect(model, h.items);
+        let s <- find(catalog.records, tag);
+        Some(s.measure())
+    }
+}

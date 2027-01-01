@@ -5,10 +5,21 @@ export import examples::c::record::edit;
 import std::core::bool;
 import std::core::option;
 import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
 
 namespace C::Source::Records {
     fn plan(f: Interface, lines: List<Init::Phrase::Line>, w: Words) → Option<Code> {
         f.scope(w).compile(Init::Phrase::statements(lines))
+    }
+
+    // Report the first failing line in source order. The proof
+    // obligation still checks the result of compiling the whole block.
+    fn line(f: Interface, xs: List<Init::Phrase::Line>, w: Words) → ℕ {
+        match xs {
+            [] => 0,
+            [x, .._] with (rest) => if f.scope(w).resolve(x.code()).is_some() { Succ(rest) } else { 1 },
+        }
     }
 
     theorem present<A>(o: Option<A>, yes: Bool::IsTrue(o.is_some())): o = Some(o.get(yes)) {
@@ -30,4 +41,12 @@ namespace C::Source::Records {
         Program::mk(body, λ w => plan(f, lines, w).get(valid(w)), read, λ w =>
             present(plan(f, lines, w), valid(w)))
     }
+}
+
+theorem c_record_body(
+    { f: C::Source::Records::Interface }, { xs: List<C::Source::Init::Phrase::Line> }, w: C::Source::Records::Words,
+    valid: OrSay(C::Source::Records::plan(f, xs, w).is_some() = true,
+        ("cannot resolve the types or field path of assignment ", C::Source::Records::line(f, xs, w))) := by compute,
+): Bool::IsTrue(C::Source::Records::plan(f, xs, w).is_some()) {
+    Bool::is_true_iff(_).mpr(valid)
 }

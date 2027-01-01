@@ -5,6 +5,9 @@ feature tables, compiler comparisons, current coverage and open problems.
 For short proof examples, a [guide to the C tactics](tactic/README.md)
 shows how to follow a pointer through a copy, discharge common memory
 goals, and recheck a whole proof buffer against fixed imports.
+To try a source edit, [compare two complete files](record/README.md#compare-two-files).
+Heather reads the declarations, checks Clang's layout measurements and
+proves what happens to the heap under both Linux and Windows data models.
 
 Try this from the root of the checkout. You need Python 3.11 or later, Clang,
 GNU binutils and a Linux x86-64 development environment. Set `CLANG` to the

@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 import assignment_checks
+import record_checks
 from field_checks import refuses
 from k1 import ROOT, check
 import spelling
@@ -1762,7 +1763,7 @@ def exercise(tmp):
     for msg, hint in zip(errors, ["overlapping bytes"] * 2 + ["there is no instance"] * 2, strict=True):
         if hint not in msg:
             raise ValueError(msg)
-    count += len(stores) + assignment_checks.exercise(tmp)
+    count += len(stores) + assignment_checks.exercise(tmp) + record_checks.exercise(tmp)
     branches = re.findall(r"theorem (\w+):", DISPLACEMENTS)
     errors = refuses(tmp / "bad_displacements.hthr", DISPLACEMENTS, branches, marker="c_forward")
     hints = ["wrong forward destination"] * 2 + ["wrong backward destination", "wrong distance before this symbol",

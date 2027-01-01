@@ -59,7 +59,7 @@ theorem parsed: parse(Expanded::file) = Some(decls.define(Init::Phrase::statemen
 
 This is a syntactic claim. The following checks still matter.
 `collect` resolves aliases and evaluates the explicit enum literals,
-`Translation::declare` selects an interface for
+`Header::resolve` selects an interface for
 the data model, and the [assignment compiler](../writes/resolve.hthr)
 checks the body against that interface.
 
@@ -94,6 +94,40 @@ proved equal to the ordinary remainder check. Reducing division at
 offset 24 was expensive enough for the Linux proof to exceed 200
 million steps per declaration in the reference kernel. The countdown
 also works when varying the field offset or type width.
+
+## Compare two files
+
+From the checkout root, use Clang with support for the selected x86-64
+targets. Set `CLANG` if it has a version suffix. Use a fresh output directory.
+
+```sh
+cargo build --release -p heather-k1-cli
+cargo build --release -p heather-k1-modules --example proof_slice
+python3 examples/c/record_edits.py examples/c/record/before.c \
+  examples/c/record/after.c --out target/record-edit --controls
+```
+
+Give the [driver](../record_edits.py) two preprocessed C files in the
+fragment below. Keep the declarations and function signature, including
+the parameter names. Use `--model lp64` for Linux or `--model llp64`
+for Windows. The default runs both. The Windows measurements use Clang
+with the GNU and MSVC target triples. This command needs no Windows SDK
+and does not run Microsoft's compiler.
+
+| File under `target/record-edit` | What to inspect |
+|---|---|
+| `comparison.hthr` | The exact inputs, inferred interfaces, declarations, layouts and proofs. `by c_record_body(w)` checks the assignments and reports the first unresolved assignment. `by c_reorder` proves the change legal. |
+| `comparison/proof.k1` and `comparison/slots.tsv` | The declarations needed for the selected theorems and their positions. The driver replays this proof in both kernels. |
+| `report.json` | Input hashes, Clang version, targets, layouts, theorem names in `replay.roots`, replay results and rejected claims. |
+| `wrong.hthr` | With `--controls`, a false theorem for every size, alignment and member offset. Each changes one number by one. The example rejects nine per model. |
+
+The [layout reader](../record_layout.py) proposes numbers from both files.
+For every defined struct, [`Header::observe`](observe.hthr) checks its
+size, alignment and the name and offset of each immediate member in
+order. This includes untouched members and padding in nested structs.
+Heather derives those answers from the declarations it read. A mismatch
+stops the proof. The proof concerns the supplied text and the two data
+models. Compiler output and the preprocessing step need separate checks.
 
 ## Scope
 
