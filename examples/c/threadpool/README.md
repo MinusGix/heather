@@ -93,6 +93,45 @@ termination or the correctness of a queue mutation. The
 [publication](../post/README.md) and [handler](../job/README.md)
 proofs address different parts of the job's life.
 
+## Derive the wait condition from memory
+
+[The heap interpreter](questions.hthr) uses the same pointer
+fragments, allocation identities and checked queue code as the
+submitter. It reports an error for a failed read. The
+[four proofs](decide.hthr) apply to the parsed guard of `worker`
+with a verified library, the queue layout and a ring in the
+current heap. They work for any ring length.
+
+| Contents of `wq` in order | Last test evaluated | Wait? |
+| --- | --- | --- |
+| Empty | `uv__queue_empty(&wq)` | Yes |
+| Head other than the slow marker, including the exit message | Compare the head to the marker | No |
+| Slow marker followed by one or more nodes | Compare the marker's next link to `&wq` | No |
+| Slow marker alone | Read the running count and thread count | Exactly when `busy >= (nthreads + 1U) / 2U` |
+
+Only the last row needs any permissions or values for the two
+counters. It requires two live, initialized four-byte words.
+The [short-circuit rule](../control/README.md#prove-a-short-circuit)
+ensures that each evaluated test uses the right state. The
+[queue proof](../queue/look.hthr) establishes that comparing the
+second link with the sentinel decides whether the marker is alone.
+
+The [arithmetic](threshold.hthr) uses 32-bit unsigned addition.
+Increment followed by logical right shift agrees for every input.
+For 1 to 1,024 threads the threshold is the mathematical ceiling
+of half the count and lies between 1 and 512. At `UINT_MAX`
+the sum wraps and the threshold is zero. The last case tests
+the semantics outside libuv's configured pool sizes.
+
+The four guard proofs and five arithmetic results replayed in
+both kernels (778 entries, 56 ms arena and 201 ms reference).
+The full imports replayed in the arena (8,528 entries). Replacing
+the large numeral with `BitVec::all_ones` and using the addition
+and remainder laws let the reference kernel finish at its original
+budget of 100 million steps per declaration. This checks the
+decision at a particular heap. No fairness or wakeup assumption
+can supply missing counter bytes.
+
 ## Check the source
 
 Keep the [owner build and its compiler environment](../README.md#replace-the-enclosing-loop-calculation-in-a-callback).

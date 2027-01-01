@@ -1,0 +1,40 @@
+// Compare the C expression with the word result of incrementing
+// and shifting. Preserve unsigned wrap at UINT_MAX. Only simplify
+// to the mathematical ceiling on inputs that justify it.
+export import self::questions;
+import std::core::bool;
+import std::num::nat;
+
+namespace C::Source::Worker::Heap {
+    fn shifted(n: u32) → u32 { (n + 1) >> 1 }
+
+    theorem by_shift(n: u32): shifted(n).to_nat() = threshold(n) {
+        BitVec::to_nat_shift_right(32, n + 1, 1)
+    }
+
+    theorem increment(n: u32): (n + 1).to_nat() = (n.to_nat() + 1) % 2 ^ 32 {
+        rw(BitVec::to_nat_add_mod, BitVec::to_nat_of_nat(32, 1, by omega))
+    }
+
+    theorem ceiling(n: u32, fits: n.to_nat() + 1 < 2 ^ 32): threshold(n) = (n.to_nat() + 1) / 2 {
+        cong_fn(λ (k: ℕ) => k / 2, increment(n).trans(mod_of_lt(_, _, fits)))
+    }
+
+    theorem limits(
+        n: u32,
+        positive: 0 < n.to_nat(), bound: n.to_nat() <= 1024,
+    ): 1 <= threshold(n) ∧ threshold(n) <= 512 {
+        have wide: 2048 <= 2 ^ 32 := pow_le_pow_r(2, 11, 32, self_succ(1), by omega);
+        rw(ceiling(n, by omega));
+        ⟨by omega, by omega⟩
+    }
+
+    theorem wrapped: threshold(BitVec::all_ones) = 0 {
+        have top := BitVec::to_nat_all_ones(32);
+        have whole := cong_fn(λ (v: ℕ) => v % 2 ^ 32, top);
+        have zero := whole.trans(mod_self(2 ^ 32, pow_pos(2, 32, self_succ(1))));
+        cong_fn(λ (k: ℕ) => k / 2, increment(BitVec::all_ones).trans(zero))
+    }
+
+    theorem no_spare: full(BitVec::all_ones, 0) = true { rw(full, wrapped); Refl() }
+}

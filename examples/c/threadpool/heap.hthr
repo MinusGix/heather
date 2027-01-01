@@ -1,0 +1,107 @@
+// Execute against the same queue records and pointer fragments as
+// the submitter. Only external calls can replace the space of live
+// objects. Locals survive a call and uninitialized locals are distinct
+// from a pointer known to be null.
+export import self::checked;
+export import examples::c::post::eval;
+export import examples::c::pointer::optional;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+
+namespace C::Source::Worker::Heap {
+    struct Config {
+        win: Bool,
+        base: Posting::Globals,
+        exit: Store::Address,
+        running: Store::Address,
+        threads: Store::Address,
+        chars: Store::Space → Store::Address → Store::Subobject::Range,
+    }
+
+    fn Config::head(g: Config, id: ListId) → Store::Address {
+        match id {
+            ready => g.base.pool,
+            pending => g.base.pending,
+        }
+    }
+
+    fn Config::counter(g: Config, c: Counter) → Store::Address {
+        match c {
+            idle => g.base.idle,
+            running => g.running,
+        }
+    }
+
+    struct Frame {
+        state: Posting::State,
+        arg: Store::Pointer,
+        q: Option<Store::Pointer>,
+        job: Option<Store::Address>,
+        slow: Option<Bool>,
+    }
+
+    fn entry(s: Posting::State, arg: Store::Pointer) → Frame {
+        Frame::mk(s, arg, None, None, None)
+    }
+
+    fn Frame::written(f: Frame, m: Store::Pointers::Heap) → Frame {
+        f with { state = Links::Queue::State::mk(f.state.world, m) }
+    }
+
+    inductive Service {
+        name_thread,
+        post(arg: Store::Pointer),
+        lock(mutex: Store::Address),
+        unlock(mutex: Store::Address),
+        wait(cond, mutex: Store::Address),
+        signal(cond: Store::Address),
+        work(callee, job: Store::Address),
+        send(handle: Store::Address),
+    }
+
+    struct Call {
+        operation: Service,
+        before: Posting::State,
+    }
+
+    fn calls → Events { Events::mk(Call, λ _ => Posting::State) }
+
+    inductive Issue {
+        queue(why: Links::Issue),
+        counter(why: Posting::Issue),
+        access(why: Fault),
+        no_selection,
+        no_job,
+        no_flag,
+        container,
+        invalid_pointer(slot: Store::Address),
+    }
+
+    fn Tree<X> → Sort { ITree<Result<X, Issue>>(calls) }
+
+    fn Frame::call(f: Frame, op: Service) → Tree<Frame> {
+        Vis(Call::mk(op, f.state), λ s => Ret(Ok(f with { state = s })))
+    }
+
+    fn link<X>(result: Result<X, Links::Issue>) → Result<X, Issue> {
+        match result {
+            Ok(x) => Ok(x),
+            Err(why) => Err(Issue::queue(why)),
+        }
+    }
+
+    fn Frame::selected(f: Frame) → Result<Store::Pointer, Issue> {
+        match f.q {
+            Some(p) => Ok(p),
+            None => Err(Issue::no_selection),
+        }
+    }
+
+    fn Frame::counter(f: Frame, p: Store::Address) → Result<u32, Issue> {
+        match Posting::count(f.state, p) {
+            Ok(n) => Ok(n),
+            Err(why) => Err(Issue::counter(why)),
+        }
+    }
+}

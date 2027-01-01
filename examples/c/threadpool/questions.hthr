@@ -1,0 +1,61 @@
+// Evaluate each test from the current heap. The guard interpreter
+// determines which of these reads actually occur.
+export import self::heap;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+
+namespace C::Source::Worker::Heap {
+    // nthreads has type unsigned int. Addition wraps before the
+    // unsigned division by two, even on the LP64 target.
+    fn threshold(n: u32) → ℕ { (n + 1).to_nat() / 2 }
+
+    fn full(n, busy: u32) → Bool { threshold(n) <= busy.to_nat() }
+
+    namespace Frame(f: Frame) {
+        fn compare(field: Links::Value, from, to: Store::Address) → Result<Bool, Issue> {
+            let s := f.state;
+            let mem := s.world.memory();
+            let p <- link(field.eval(mem, [Some(from)], s.heap));
+            link(mem.same(p, Some(to)))
+        }
+
+        fn matches(to: Store::Address) → Result<Bool, Issue> {
+            let p <- f.selected();
+            link(f.state.world.memory().same(p, Some(to)))
+        }
+    }
+
+    namespace Config(g: Config, api: Links::Queue::Routines) {
+        fn test(t: Test, f: Frame) → Result<Bool, Issue> {
+            let s := f.state;
+            match t {
+                empty(h) => link(api.empty.eval(s.world.memory(), [Some(g.head(h))], s.heap)),
+                first_marker => f.compare(api.head, g.base.pool, g.base.message),
+                marker_last => f.compare(api.next, g.base.message, g.base.pool),
+                saturated => {
+                    let busy <- f.counter(g.running);
+                    let n <- f.counter(g.threads);
+                    Ok(full(n, busy))
+                },
+                exit => f.matches(g.exit),
+                slow => f.matches(g.base.message),
+                has_waiter => {
+                    let idle <- f.counter(g.base.idle);
+                    Ok(0 < idle.to_nat())
+                },
+                was_slow => match f.slow {
+                    None => Err(Issue::no_flag),
+                    Some(b) => Ok(b),
+                },
+            }
+        }
+
+        fn ask(t: Test, f: Frame) → Tree<Bool × Frame> {
+            match g.test(api, t, f) {
+                Err(problem) => Ret(Err(problem)),
+                Ok(b) => Ret(Ok((b, f))),
+            }
+        }
+    }
+}

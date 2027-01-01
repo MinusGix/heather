@@ -1,0 +1,104 @@
+// Recover the wait decision from an ordered ring. An empty queue
+// and an ordinary first node require no counter values. A slow marker
+// followed by any other node also skips the threshold calculation.
+export import self::questions;
+export import examples::c::queue::look;
+export import examples::c::post::append;
+import examples::c::tactic::short;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Worker::Heap {
+    fn Pool(g: Config, f: Frame, xs: Links::Queue::Nodes) → Sort {
+        Links::Queue::Ring(f.state.world, f.state.heap, g.base.pool, xs)
+    }
+
+    struct Count(f: Frame, p: Store::Address, n: u32) {
+        live: Store::Region(f.state.world.space, p, 4, false),
+        value: Store::Pointers::Scalar(f.state.heap, p, 4, n),
+    }
+
+    theorem Count::read({ f: Frame }, { p: Store::Address }, { n: u32 }, known: Count(f, p, n)): f.counter(p) = Ok(n) {
+        rw(Frame::counter, Posting::observed(s := f.state, known.live, known.value));
+        Refl()
+    }
+
+    namespace Config(g: Config, api: Links::Queue::Routines, f: Frame) {
+        theorem empty(
+            { h: ListId }, { b: Bool },
+            answer: api.empty.eval(f.state.world.memory(), [Some(g.head(h))], f.state.heap) = Ok(b),
+        ): g.ask(api, Test::empty(h), f) = Ret(Ok((b, f))) {
+            rw(ask, test, answer);
+            Refl()
+        }
+
+        theorem first(
+            { a: Store::Address }, { b: Bool },
+            read: api.head.eval(f.state.world.memory(), [Some(g.base.pool)], f.state.heap) = Ok(Some(a)),
+            test: f.state.world.memory().same(Some(a), Some(g.base.message)) = Ok(b),
+        ): g.ask(api, Test::first_marker, f) = Ret(Ok((b, f))) {
+            rw(ask, Config::test, Frame::compare, read, link, Result::bind_ret_l, test);
+            Refl()
+        }
+
+        theorem last(
+            { a: Store::Address }, { b: Bool },
+            read: api.next.eval(f.state.world.memory(), [Some(g.base.message)], f.state.heap) = Ok(Some(a)),
+            test: f.state.world.memory().same(Some(a), Some(g.base.pool)) = Ok(b),
+        ): g.ask(api, Test::marker_last, f) = Ret(Ok((b, f))) {
+            rw(ask, Config::test, Frame::compare, read, link, Result::bind_ret_l, test);
+            Refl()
+        }
+
+        theorem limit(
+            { n, busy: u32 },
+            threads: Count(f, g.threads, n), running: Count(f, g.running, busy),
+        ): g.ask(api, Test::saturated, f) = Ret(Ok((full(n, busy), f))) {
+            rw(ask, test, running.read, Result::bind_ret_l, threads.read);
+            Refl()
+        }
+    }
+
+    namespace Decide(g: Config, { api: Links::Queue::Routines }, f: Frame) {
+        theorem vacant(
+            v: Links::Queue::Verified(api), layout: Links::Queue::Layout(f.state.world), r: Pool(g, f, []),
+        ): blocked.run(g.ask(api))(f) = Ret(Ok((true, f))) {
+            by c_short([true], ⟨g.empty(api, f, h := ListId::ready, v.stop(layout, r)), Refl()⟩)
+        }
+
+        theorem ordinary(
+            v: Links::Queue::Verified(api), layout: Links::Queue::Layout(f.state.world),
+            { a: Store::Address }, { xs: Links::Queue::Nodes },
+            r: Pool(g, f, [a, ..xs]),
+            other: a ≠ g.base.message,
+        ): blocked.run(g.ask(api))(f) = Ret(Ok((false, f))) {
+            have peek := v.look(layout, r);
+            by c_short([false, false], ⟨g.empty(api, f, h := ListId::ready, peek.more),
+                g.first(api, f, peek.first, Links::unequal(f.state.world, a, g.base.message, other)), Refl()⟩)
+        }
+
+        theorem more(
+            v: Links::Queue::Verified(api), layout: Links::Queue::Layout(f.state.world),
+            { a: Store::Address }, { xs: Links::Queue::Nodes },
+            r: Pool(g, f, [g.base.message, a, ..xs]),
+        ): blocked.run(g.ask(api))(f) = Ret(Ok((false, f))) {
+            have peek := v.look(layout, r);
+            by c_short([false, true, false], ⟨g.empty(api, f, h := ListId::ready, peek.more),
+                g.first(api, f, peek.first, Links::Queue::same_address(f.state.world, g.base.message)),
+                g.last(api, f, peek.following, peek.only), Refl()⟩)
+        }
+
+        theorem alone(
+            v: Links::Queue::Verified(api), layout: Links::Queue::Layout(f.state.world),
+            r: Pool(g, f, [g.base.message]),
+            { n, busy: u32 },
+            threads: Count(f, g.threads, n), running: Count(f, g.running, busy),
+        ): blocked.run(g.ask(api))(f) = Ret(Ok((full(n, busy), f))) {
+            have peek := v.look(layout, r);
+            by c_short([false, true, true, full(n, busy)], ⟨g.empty(api, f, h := ListId::ready, peek.more),
+                g.first(api, f, peek.first, Links::Queue::same_address(f.state.world, g.base.message)),
+                g.last(api, f, peek.following, peek.only), g.limit(api, f, threads, running), Refl()⟩)
+        }
+    }
+}
