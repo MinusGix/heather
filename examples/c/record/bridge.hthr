@@ -1,0 +1,81 @@
+// Separate a machine proof from the choice of source file. A compiler
+// can reorder the actions of one body. A source edit can then use the
+// same machine proof by simulating that body on the typed heap.
+export import self::arguments;
+export import self::edit;
+export import examples::c::writes::simulation;
+export import examples::c::writes::leaf;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Call {
+    struct Machine(t: Object::Target, file: Text, f: Interface, actions: Args → Actions) {
+        fits: f.params.len() <= limit(t),
+        body: Object::Effect::Body,
+        code: Object::Effect::Procedure(t, file, f.name, body),
+        agrees: (s: Store::Space) → (map: Object::Transfer::Layout(s)) → (a: Args) → (v: View)
+            → Input::Arguments(map, f, a, t, v)
+                → map.Models(actions(a), body(v)),
+    }
+
+    fn Machine::reuse(
+        { t: Object::Target },
+        { file: Text },
+        { f: Interface },
+        { before, after: Args → Actions },
+        built: Machine(t, file, f, after),
+        edit: (a: Args) → Store::Writes::Simulates(before(a), after(a)),
+    ) → Machine(t, file, f, before) {
+        Machine::mk(built.fits, built.body, built.code, λ s map a v args m out raw rep done => {
+            have ⟨other, run, same⟩ := edit(a)(s, m, m, out, λ _ => Refl(), done);
+            same.flip.represented(map := map, built.agrees(s, map, a, v, args, m, other, raw, rep, run))
+        })
+    }
+
+    struct Verified(t: Object::Target, src, file, name: Text) {
+        header: Header,
+        interface: Interface,
+        declared: header.resolve(model(t)) = Some(interface),
+        named: interface.name = name,
+        program: Program(src, header, interface),
+        machine: Machine(t, file, interface, program.actions),
+    }
+
+    struct Completed(t: Object::Target, v: View, ops: Object::Effect::Body,
+        s: Store::Space, map: Object::Transfer::Layout(s), out: Store::Pointers::Heap, u: View) {
+        returned: Object::Effect::Returned(t, v, ops(v), u),
+        memory: map.RepresentsPointers(out, u.mem),
+    }
+
+    namespace Verified({ t: Object::Target }, { src, file, name: Text }, h: Verified(t, src, file, name)) {
+        theorem source(a: Args, s: Store::Space, m: Store::Pointers::Heap):
+            run(model(t), src, a, [], [], s, m) = Store::Writes::execute(s, m, h.program.actions(a))
+        {
+            rw(run, h.program.loaded(h.declared, a), Option::bind_ret_l, append_nil);
+            Refl()
+        }
+
+        theorem returns(
+            { own: Rights }, { v: View }, { s: Store::Space }, { map: Object::Transfer::Layout(s) }, { a: Args },
+            { m, out: Store::Pointers::Heap },
+            sound: Rights::Sound(own),
+            loaded: h.machine.code.Loaded(own, v),
+            access: Object::Effect::Access(own, v, h.machine.body(v)),
+            args: Input::Arguments(map, h.interface, a, t, v),
+            rep: map.RepresentsPointers(m, v.mem),
+            success: run(model(t), src, a, [], [], s, m) = Some(out),
+        ): Eventually(own, Completed(t, v, h.machine.body, s, map, out), v) {
+            rw(h.source(a, s, m)) in success;
+            have after := h.machine.agrees(s, map, a, v, args, m, out, v.mem, rep, success);
+            have path := h.machine.code.run(sound, loaded, access);
+            Eventually::weaken(own := own, v := v,
+                P := Object::Effect::Returned(t, v, h.machine.body(v)),
+                Q := Completed(t, v, h.machine.body, s, map, out),
+                path, λ _ end => Completed::mk(end, { rw(end.memory); after }))
+        }
+    }
+}

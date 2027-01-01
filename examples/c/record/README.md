@@ -129,6 +129,34 @@ Heather derives those answers from the declarations it read. A mismatch
 stops the proof. The proof concerns the supplied text and the two data
 models. Compiler output and the preprocessing step need separate checks.
 
+## Prove a return for either source
+
+The [calling convention](arguments.hthr) uses the declared parameter
+order. On SysV the first six integer or pointer arguments arrive in
+RDI, RSI, RDX, RCX, R8 and R9. On Win64 the first four arrive in RCX,
+RDX, R8 and R9. These are the limits of this rule. A narrow parameter
+constrains the low bits. The same record pointer supplies an address
+and the value that the function can copy.
+
+The [machine certificate](bridge.hthr) connects the name of the
+declared function to the symbol in the object. `Verified::returns`
+starts with a successful interpretation of the complete source file.
+Give it an initial byte memory representing the source heap, the
+register arguments, a valid call, the loaded bytes and the required
+machine permissions. It proves that the function returns to the
+caller and its new memory represents the entire resulting heap.
+The proof also determines every machine write and checks the saved
+registers. It makes no promise about a failed source execution.
+
+`Machine::reuse` permits one more step. A machine proof for the new
+body also serves the old file if every successful run of the old body
+has a matching run of the new one.
+[`c_schedule`](../tactic/README.md#move-an-increment-before-a-store)
+relates the fields to the actual store order. The
+[return tactic](../tactic/README.md#check-a-straight-line-return)
+handles the instructions. A second application of `c_reorder` can
+justify the source edit without rerunning the instruction proof.
+
 ## Scope
 
 * Select LP64 or LLP64 with natural alignment, four-byte enums and

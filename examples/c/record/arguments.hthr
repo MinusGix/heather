@@ -1,0 +1,67 @@
+// Calling conventions for the scalar fragment. Parameter order and
+// width come from the same declaration that checks the source body.
+// A narrow argument constrains only the low bits of its register.
+export import self::function;
+export import examples::c::pointer::layout;
+export import examples::c::object::program;
+import std::core::option;
+import std::data::bitvec::resize;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Call {
+    fn model(t: Object::Target) → DataModel {
+        match t {
+            sysv => DataModel::lp64,
+            windows => DataModel::llp64,
+        }
+    }
+
+    fn registers(t: Object::Target, v: View) → List<Linear> {
+        let g := v.gpr;
+        match t {
+            sysv => [g.rdi, g.rsi, g.rdx, g.rcx, g.r8, g.r9],
+            windows => [g.rcx, g.rdx, g.r8, g.r9],
+        }
+    }
+
+    fn limit(t: Object::Target) → ℕ {
+        match t {
+            sysv => 6,
+            windows => 4,
+        }
+    }
+
+    theorem count(t: Object::Target, v: View): registers(t, v).len() = limit(t) {
+        match t {
+            sysv => Refl(),
+            windows => Refl(),
+        }
+    }
+
+    namespace Input({ s: Store::Space }, map: Object::Transfer::Layout(s), f: Interface, a: Args) {
+        fn Matches(p: Parameter, r: Linear) → Sort {
+            match p.kind {
+                pointer(_) => r = map.encode(f.env(a).value(p.name)),
+                tag(_) => r.resize(32) = a.words(p.name).resize(32),
+                unsigned(n) =>
+                    if n == 8 { r = a.words(p.name).resize(64) } else { r.resize(8 * n) = a.words(p.name).resize(8 * n) },
+            }
+        }
+
+        fn Supplied(ps: List<Parameter>, regs: List<Linear>) → Sort {
+            match ps generalizing (regs) {
+                [] => Unit,
+                [p, .._] with (more) => match regs {
+                    [] => False,
+                    [r, ..rs] => Matches(map, f, a, p, r) ∧ more(rs),
+                },
+            }
+        }
+
+        fn Arguments(t: Object::Target, v: View) → Sort {
+            Supplied(map, f, a, f.params, registers(t, v))
+        }
+    }
+}
