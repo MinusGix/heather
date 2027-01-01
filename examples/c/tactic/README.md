@@ -233,6 +233,20 @@ Saving the library as checked data moved the median for a complete edit
 from 1,167 to 104 ms. All 120 edits still went through the C reader.
 The [reproduction commands](../queue/README.md) include both variants.
 
+## What a call needs
+
+In [the two small entry proofs](entries.hthr), `c_unary` sees the
+caller's view and the proposed callee view. It checks the destination,
+the eight-byte push and its contents, direction flag, argument, saved
+pointer and remaining preserved state. Changing `rdi` alone gives
+`wrong pointer argument`. Changing `rbx` alone loses the pointer
+that the caller still needs.
+
+`c_target` reads a pointer in the callee's memory. A slot at offset
+16 fits in a 24-byte record. Giving write permission to just the first
+23 bytes still leaves its last byte uncovered. The [job proof](../job/README.md)
+uses this rule twice, once for each pointer in a packed store.
+
 ## When the small kernel spends its budget on a size
 
 Splitting a 128-bit vector into two pointers made a useful test case.

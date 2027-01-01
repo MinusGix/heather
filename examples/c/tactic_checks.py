@@ -674,6 +674,45 @@ namespace C::Source::Links::Queue::Refuse(
 """
 
 
+ENTRIES = """import examples::c::tactic::entries;
+import std::core::option;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work::Entries::Refuse {
+    fn target(good: View, _z: View, pc: Linear) → View { good with { rip = pc } }
+    fn stack(good: View, z: View, _pc: Linear) → View { good with { gpr = good.gpr with { rsp = z.gpr.rsp } } }
+    fn skipped(good: View, z: View, _pc: Linear) → View { good with { mem = z.mem } }
+    fn argument(good: View, z: View, _pc: Linear) → View { good with { gpr = good.gpr with { rdi = z.gpr.rsi } } }
+    fn pointer(good: View, z: View, _pc: Linear) → View { good with { gpr = good.gpr with { rbx = z.gpr.rax } } }
+    fn clobber(good: View, z: View, _pc: Linear) → View { good with { gpr = good.gpr with { r12 = z.gpr.rax } } }
+}
+
+namespace C::Object::Work::Entries::Refuse(
+    own: Rights, edge: Reloc::Edge, pc: Linear, z: View, up: z.flags.df = false,
+    room: Returning::At(own, edge, pc, z.gpr.rsp),
+) {
+    theorem elsewhere: Call(own, edge, pc, z, target(entered(edge, pc, z), z, pc)) { by c_unary(up, room) }
+    theorem wrong_depth: Call(own, edge, pc, z, stack(entered(edge, pc, z), z, pc)) { by c_unary(up, room) }
+    theorem no_write: Call(own, edge, pc, z, skipped(entered(edge, pc, z), z, pc)) { by c_unary(up, room) }
+    theorem wrong_arg: Call(own, edge, pc, z, argument(entered(edge, pc, z), z, pc)) { by c_unary(up, room) }
+    theorem lost: Call(own, edge, pc, z, pointer(entered(edge, pc, z), z, pc)) { by c_unary(up, room) }
+    theorem saved: Call(own, edge, pc, z, clobber(entered(edge, pc, z), z, pc)) { by c_unary(up, room) }
+}
+
+namespace C::Store::RefuseTarget(
+    s: Space, map: Object::Transfer::Layout(s), m: Pointers::Heap, raw: Bytewise, p, q: Address,
+    image: map.RepresentsPointers(m, raw), stored: Pointers::Holds(m, offset(p, 16), Some(q)),
+) {
+    theorem too_short(live: Region(s, p, 23, true)):
+        raw.word(64, 8, map.at(offset(p, 16))) = map.at(q) { by c_target(image, stored, live, Refl()) }
+
+    theorem no_room(live: Region(s, p, 16, false)):
+        raw.word(64, 8, map.at(offset(p, 16))) = map.at(q) { by c_target(image, stored, live, Refl()) }
+}"""
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("import examples::c::queue::insert;\n"
@@ -682,7 +721,7 @@ def exercise(tmp):
                       + "".join(f"import examples::c::writes::{name};\n"
                               for name in ("client", "tests", "sequence", "touch", "projection"))
                       + "".join(f"import examples::c::tactic::{name};\n"
-                              for name in ("compound", "callbacks", "tests", "batches", "objects", "fields",
+                              for name in ("compound", "callbacks", "tests", "batches", "objects", "fields", "entries",
                                            "bytes", "containers", "widen", "returns", "frames", "outputs", "pointers")))
     check(source, wire=source.with_suffix(".k1"), seconds=600, arena_fuel=3_000_000_000)
     names = re.findall(r"theorem (\w+)\(", NEGATIVE)
@@ -756,7 +795,15 @@ def exercise(tmp):
     for msg, hint in zip(errors, ("required link stores", "required link stores", "outside the proven"), strict=True):
         if hint not in msg:
             raise ValueError(msg)
-    count = sum(map(len, (schedule, interact, keep, outputs, activation, projection, across, assignments, traces, spans,
+    entries = re.findall(r"theorem (\w+)[(:]", ENTRIES)
+    errors = refuses(tmp / "bad_entries.hthr", ENTRIES, entries, marker="c_unary")
+    outside = "callback slot outside record at offset 16"
+    hints = ("wrong direct call target", "wrong stack depth", "expected just the return address on the stack",
+             "wrong pointer argument", "live pointer changed", "caller state changed", outside, outside)
+    for msg, hint in zip(errors, hints, strict=True):
+        if hint not in msg:
+            raise ValueError(msg)
+    count = sum(map(len, (entries, schedule, interact, keep, outputs, activation, projection, across, assignments, traces, spans,
                           restored, updates, names, more, answers, fields)))
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 

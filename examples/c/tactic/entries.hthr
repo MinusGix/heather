@@ -1,0 +1,48 @@
+// From a direct call to a saved callback. These two rules expect
+// different evidence. The first describes the new machine state.
+// The second reads a field of a live record in the current state.
+export import self::target;
+export import self::unary;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work::Entries {
+    fn frame → Activation { Activation::mk(Target::sysv, λ v => [v.gpr.rbx], 0, λ s _ => [s.r12]) }
+
+    fn carry → Carry { λ _ s _ => s.rbx }
+
+    fn entered(edge: Reloc::Edge, pc: Linear, z: View) → View {
+        let down := Returning::down(z.gpr.rsp);
+        z with {
+            rip = edge.relative(pc),
+            gpr = z.gpr with { rsp = down, rdi = z.gpr.rbx },
+            mem = z.mem.write(8, down, edge.resume(pc))
+        }
+    }
+
+    fn Call(own: Rights, edge: Reloc::Edge, pc: Linear, z, u: View) → Sort {
+        Needing(own, [Need::writes(Returning::down(z.gpr.rsp), 8), Need::lands(edge.relative(pc))],
+            Passing(frame, carry, Unary::mk(edge, Argument::retained), pc, z, u))
+    }
+
+    theorem direct(
+        own: Rights, edge: Reloc::Edge, pc: Linear, z: View,
+        up: z.flags.df = false,
+        room: Returning::At(own, edge, pc, z.gpr.rsp),
+    ): Call(own, edge, pc, z, entered(edge, pc, z)) {
+        by c_unary(up, room)
+    }
+
+    theorem field(
+        s: Store::Space, map: Transfer::Layout(s), m: Store::Pointers::Heap, raw: Bytewise, p, q: Store::Address,
+        image: map.RepresentsPointers(m, raw),
+        stored: Store::Pointers::Holds(m, Store::offset(p, 16), Some(q)),
+        live: Store::Region(s, p, 24, false),
+    ): raw.word(64, 8, map.at(Store::offset(p, 16))) = map.at(q) {
+        by c_target(image, stored, live, Refl())
+    }
+}
