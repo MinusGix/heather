@@ -1,0 +1,122 @@
+// A short index for large escapes. Check the starting opcode of
+// every line against a proposed list of byte offsets, then use its
+// actual count and reader. Equal starting bytes must stay in order.
+export import self::lines;
+import std::core::bool;
+import std::data::list::list;
+import std::num::nat;
+import x86::Decode::Line;
+
+namespace C::Decode::Index {
+    fn starts(ls: List<Line>) → List<ℕ> { ls.map(λ l => l.first) }
+
+    // Addition recurses on the small offset, even for the 0F 38 map.
+    fn absolute(base: ℕ, xs: List<ℕ>) → List<ℕ> { xs.map(λ x => x + base) }
+
+    fn keys(m: ℕ, xs: List<ℕ>) → List<ℕ> { absolute(m * 256, xs) }
+
+    fn bounded(xs: List<ℕ>) → Bool {
+        match xs {
+            [] => true,
+            [x, ..xs] => Nat::le_bool(Succ(x), 256) && bounded(xs),
+        }
+    }
+
+    fn inside(b, x, count: ℕ) → Bool { Nat::le_bool(x, b) && Nat::le_bool(Succ(b), x + count) }
+
+    theorem test(e, m, b, x, count: ℕ, low: b < 256, small: x < 256):
+        hit(e * 256, e * 256 + b, x + m * 256, count) = (Nat::eq_bool(m, e) && inside(b, x, count))
+    {
+        have ⟨quot, rem⟩ := div_mod_unique(n := x + m * 256, 256, m, x,
+            { rw(mul_comm, add_comm); Refl() }, small);
+        have same := accepts(e, b, x + m * 256, count, low);
+        rw(byte, quot, rem) in same;
+        if have_hit: hit(e * 256, e * 256 + b, x + m * 256, count) = true {
+            have ⟨i, map⟩ := same.mpr(have_hit);
+            have joint: (Nat::eq_bool(m, e) && inside(b, x, count)) = true :=
+                Bool::and_true_iff.mpr(⟨map, i⟩);
+            have_hit.trans(joint.symm)
+        } else {
+            have miss: (Nat::eq_bool(m, e) && inside(b, x, count)) = false := Bool::eq_false_of_not_true(λ h => {
+                have ⟨map, i⟩ := Bool::and_true_split(h);
+                have_hit(same.mp(⟨i, map⟩))
+            });
+            Bool::eq_false_of_not_true(have_hit).trans(miss.symm)
+        }
+    }
+
+    fn collect(b: ℕ, ls: List<Line>, xs: List<ℕ>) → List<Line> {
+        match ls generalizing (xs) {
+            [] => [],
+            [l, ..ls] with (ih) => match xs {
+                [] => [],
+                [x, ..xs] => if inside(b, x, l.count) { [l, ..ih(xs)] } else { ih(xs) },
+            },
+        }
+    }
+
+    fn lookup(e, m, b: ℕ, ls: List<Line>, xs: List<ℕ>) → List<Line> {
+        if Nat::eq_bool(m, e) { collect(b, ls, xs) } else { [] }
+    }
+
+    theorem valid(
+        e, m, b: ℕ, ls: List<Line>, xs: List<ℕ>,
+        low: b < 256, small: bounded(xs) = true,
+        table: starts(ls) = keys(m, xs),
+    ): matching(e, b, ls) = lookup(e, m, b, ls, xs) {
+        match ls generalizing (xs, small, table) {
+            [] => {
+                if eq: Nat::eq_bool(m, e) = true {
+                    rw(lookup, eq);
+                    Refl()
+                } else {
+                    rw(lookup, Bool::eq_false_of_not_true(eq));
+                    Refl()
+                }
+            },
+            [l, ..ls] with (ih) => match xs generalizing (small, table) {
+                [] => false_elim(cons_ne_nil(x := l.first, t := starts(ls), table)),
+                [x, ..xs] => {
+                    have pair: (l.first = x + m * 256) × (starts(ls) = keys(m, xs)) := cons_inj(table);
+                    have ⟨now, later⟩ := Bool::and_true_split(small);
+                    have next := ih(xs, later, pair.snd);
+                    rw(matching, lookup) in next;
+                    have hit: fits(e, b, l) = (Nat::eq_bool(m, e) && inside(b, x, l.count)) := {
+                        rw(fits, pair.fst);
+                        test(e, m, b, x, l.count, low, le_of_leb(now))
+                    };
+                    rw(matching, List::filter, hit, next, lookup, collect);
+                    if eq: Nat::eq_bool(m, e) = true {
+                        rw(eq);
+                        Refl()
+                    } else {
+                        rw(Bool::eq_false_of_not_true(eq));
+                        Refl()
+                    }
+                },
+            },
+        }
+    }
+
+    theorem checked(
+        m, base: ℕ, ls: List<Line>, xs: List<ℕ>,
+        start: m * 256 = base,
+        labels: starts(ls) = absolute(base, xs),
+        small: bounded(xs) = true,
+        e, b: ℕ,
+        low: b < 256,
+    ): matching(e, b, ls) = lookup(e, m, b, ls, xs) {
+        valid(e, m, b, ls, xs, low, small, { rw(keys, start); labels })
+    }
+
+    theorem join(
+        e, b: ℕ, { a, b', x, y: List<Line> },
+        left: matching(e, b, a) = x,
+        right: matching(e, b, b') = y,
+    ): matching(e, b, a ++ b') = x ++ y {
+        rw(matching) in left;
+        rw(matching) in right;
+        rw(matching, filter_append, left, right);
+        Refl()
+    }
+}

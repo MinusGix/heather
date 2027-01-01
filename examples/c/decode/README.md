@@ -89,3 +89,31 @@ The seven proofs together took about 1.15 seconds in the reference
 kernel and 80 ms in the arena kernel in one local run (3,475 reachable
 slots, 16 million steps available per declaration). These times exclude
 elaboration, slicing and execution of the instructions.
+
+## Look up an escaped opcode
+
+The first pass works well for `c3`. For `66 0f 6c c0` the natural key
+is `0xf6c`. Even comparing it to every row with a Peano comparison
+took more than 80 million reduction steps in the reference kernel.
+
+The [index](index.hthr) proves a change of coordinates. For each map
+`m`, [the offsets](maps.hthr) satisfy both of these properties.
+
+* Every offset `x` is less than 256.
+* Mapping `x ↦ x + m × 256` over the offsets yields **exactly** the
+  list of first opcodes of the imported lines. In this order of
+  addition the reference kernel recurses on the small number.
+
+`Index::valid` proves by induction that it is enough to look up the
+matching map and compare offsets there. It reads the width of a line
+from the original table, so one line may span multiple opcodes.
+`Index::routes_eq` joins all nine lists in decoder order. This includes
+both escape-zero lists and repeated opcodes within a list. No variant,
+condition or reader is copied into the index.
+
+The 1,739 offsets are hints. To refresh them after a decoder change,
+read `l.first` for each line of the changed map in order and subtract
+the map number times 256. Keep duplicates. The map's `_right` theorem
+checks the result by reflexivity and fails on a stale offset or length.
+The complete index proof took 0.90 seconds in one reference replay.
+It is shared by all uses of `Index::routes_eq` in a proof file.
