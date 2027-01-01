@@ -269,6 +269,7 @@ namespace ReadFile {
     fn read_at(self: &mut ReadFile, at, most: u64, page: &mut Text) → Result<u64, Error> {
         let (answer, after) := insist(FilePage::left, FilePage::ask_at(at, most), FilePage::fewer(at, most),
             FilePage::mk(self.fd, self.ch, page));
+        self.fd := after.fd;
         self.ch := after.ch;
         page := after.page;
         let n := answer?;
@@ -288,6 +289,7 @@ namespace ReadFile {
         }
         let mut src := Input::new(File::mk(FilePage::mk(self.fd, self.ch, page)));
         let result := copy(&mut src, &mut out);
+        self.fd := src.inner.raw.fd;
         self.ch := src.inner.raw.ch;
         page := src.inner.raw.page;
         result.map_err(CopyError::why)

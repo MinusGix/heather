@@ -355,8 +355,12 @@ theorem got_after<F>(answer: Result<Text, Error> × F): Got::of(answer).snd = an
     }
 }
 
-fn receive_some<F: Receive>(file: F) → Got × F {
-    Got::of(insist(F.left, F.receive, λ file => Received::signals(F.left, file, F.receive(file), F.less(file)), file))
+// Keep the borrow visible even when the reader has its own native routine.
+// The by-value form still returns the answer paired with the updated file.
+fn receive_some<F: Receive>(file: &mut F) → Got {
+    let (got, after) := Got::of(insist(F.left, F.receive, λ file => Received::signals(F.left, file, F.receive(file), F.less(file)), file));
+    file := after;
+    got
 }
 
 theorem receives_less<F: Receive>(file: F): Got::Less(F.left, file, receive_some(file)) {
