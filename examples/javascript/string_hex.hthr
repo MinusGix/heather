@@ -1,0 +1,89 @@
+// The suffix is deliberately arbitrary. A fixed-width escape consumes
+// exactly two or four digits even if another hex digit follows it.
+import self::string_braced;
+
+namespace StringLiteral {
+    fn Hit → Sort { Part × Text }
+
+    fn byte(cs: Text) → Option<Hit> {
+        match cs {
+            [a, b, ..rest] => DigitValue::read(a).bind(λ x =>
+                DigitValue::read(b).map(λ y => ⟨HexByte(x, y), rest⟩)),
+            _ => None,
+        }
+    }
+
+    fn quad(cs: Text) → Option<Hit> {
+        match cs {
+            [a, b, c, d, ..rest] => DigitValue::read(a).bind(λ w =>
+                DigitValue::read(b).bind(λ x => DigitValue::read(c).bind(λ y =>
+                    DigitValue::read(d).map(λ z => ⟨Fixed(w, x, y, z), rest⟩)))),
+            _ => None,
+        }
+    }
+
+    theorem under(ds: DigitValue::Digits, small: DigitValue::fits(ds)): DigitValue::value(Hex, ds) < 0x110000 {
+        have top := DigitValue::fits_iff(ds).mp(small);
+        by omega
+    }
+
+    // Test significant digits before evaluating the mathematical value.
+    fn brace(ds: DigitValue::Digits) → Option<Part> {
+        if ok: DigitValue::plain(ds) {
+            if small: DigitValue::fits(ds) {
+                Some(Braces(ds, ok, under(ds, small)))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    }
+
+    fn unicode(cs: Text) → Option<Hit> {
+        match cs {
+            [] => None,
+            [c, ..tail] => if IdentifierText::seen(c, Opening) {
+                braced_digits(tail).bind(λ pair => brace(pair.fst).map(λ p => ⟨p, pair.snd⟩))
+            } else {
+                quad(cs)
+            },
+        }
+    }
+
+    theorem take_byte(a, b: DigitValue::Glyph, rest: Text):
+        byte([DigitValue::letter(a), DigitValue::letter(b), ..rest]) = Some(⟨HexByte(a, b), rest⟩)
+    {
+        rw(byte, DigitValue::written, DigitValue::written);
+        Refl()
+    }
+
+    theorem take_quad(a, b, c, d: DigitValue::Glyph, rest: Text):
+        unicode([DigitValue::letter(a), DigitValue::letter(b), DigitValue::letter(c), DigitValue::letter(d), ..rest])
+        = Some(⟨Fixed(a, b, c, d), rest⟩)
+    {
+        rw(unicode, IdentifierText::no_open, quad, DigitValue::written, DigitValue::written,
+            DigitValue::written, DigitValue::written);
+        Refl()
+    }
+
+    theorem inside(
+        ds: DigitValue::Digits, ok: ∥DigitValue::plain(ds)∥, valid: ∥DigitValue::value(Hex, ds) < 0x110000∥,
+    ): brace(ds) = Some(Braces(ds, ok, valid)) {
+        have good: DigitValue::plain(ds) := ok;
+        have bound: DigitValue::value(Hex, ds) < 0x110000 := valid;
+        have small := DigitValue::fits_iff(ds).mpr(by omega);
+        rw(brace, good, small);
+        Refl()
+    }
+
+    theorem take_brace(
+        ds: DigitValue::Digits, ok: ∥DigitValue::plain(ds)∥, valid: ∥DigitValue::value(Hex, ds) < 0x110000∥, rest: Text,
+    ):
+        unicode([IdentifierText::mark(Opening), ..IdentifierText::hex(ds) ++ [close, ..rest]])
+        = Some(⟨Braces(ds, ok, valid), rest⟩)
+    {
+        rw(unicode, suffix(ds, rest, ok), Option::bind, inside(ds, ok, valid));
+        Refl()
+    }
+}

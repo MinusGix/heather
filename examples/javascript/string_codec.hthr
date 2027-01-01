@@ -1,0 +1,162 @@
+// Read and write actual Heather Strings. Rendering the canonical
+// spelling cannot lose a surrogate through Infra's scalar conversion:
+// every character in the generated source is ASCII.
+import self::string_reader_laws;
+import self::infra_laws;
+
+namespace StringLiteral {
+    fn ascii(c: JSCodePoint) → Bool { c.value < 128 }
+
+    theorem simple_fence(q: Quote): ascii(fence(q)) {
+        match q {
+            _ => Refl(),
+        }
+    }
+
+    theorem simple_digit(d: DigitValue::Glyph): ascii(DigitValue::letter(d)) {
+        match d {
+            _ => Refl(),
+        }
+    }
+
+    theorem simple_digits(
+        ds: DigitValue::Digits, cs: Text, all: cs.all(ascii),
+    ): IdentifierText::digits(ds, cs).all(ascii) {
+        match ds generalizing (cs, all) {
+            One(d) => { rw(IdentifierText::digits, List::all, simple_digit, all); Refl() },
+            Next(t, d) with (ih) => ih([DigitValue::letter(d), ..cs], { rw(List::all, simple_digit, all); Refl() }),
+            Separated(t, d) with (ih) => {
+                have suffix: [DigitValue::letter(d), ..cs].all(ascii) := { rw(List::all, simple_digit, all); Refl() };
+                ih([IdentifierText::mark(Separator), DigitValue::letter(d), ..cs], suffix)
+            },
+        }
+    }
+
+    theorem simple_escape(c: JSCodePoint): print_one(escape(c)).all(ascii) {
+        simple_digits(DigitValue::six(c), [close], Refl())
+    }
+
+    theorem generated(q: Quote, cs: Text): legal_parts(q, cs.map(escape)) ∧ ending(q, cs.map(escape)).all(ascii) {
+        match cs {
+            [] => ⟨Refl(), by ground(ending, List::all, simple_fence(q))⟩,
+            [c, ..tail] with (ih) => {
+                rw(List::map, legal_parts, ending, List::all_append, simple_escape, ih.right, ih.left);
+                ⟨Refl(), Refl()⟩
+            },
+        }
+    }
+
+    theorem source_ascii(q: Quote, s: JSString): spelling(quote(q, s)).all(ascii) {
+        have suffix := generated(q, UTF16::points(s.value)).right;
+        rw(spelling, quote, List::all, simple_fence, suffix);
+        Refl()
+    }
+
+    theorem as_scalar(c: JSCodePoint, ok: ascii(c)): UTF16::scalar(c) {
+        have small: c.value < 128 := le_of_leb(ok);
+        have limit := c.valid;
+        Char::is_scalar_iff.mpr(⟨limit, λ h => { have high := h.left; by omega }⟩)
+    }
+
+    fn text(cs: Text) → String { String::mk(cs.map(Infra::to_scalar)) }
+
+    theorem direct(cs: Text, ascii_only: cs.all(ascii)): IdentifierText::input(text(cs)) = cs {
+        match cs generalizing (ascii_only) {
+            [] => Refl(),
+            [c, ..tail] with (ih) => {
+                have both: ascii(c) ∧ tail.all(ascii) := by ground(List::all);
+                have step: [UTF16::character(Infra::to_scalar(c)), ..IdentifierText::input(text(tail))] = [c, ..tail] := {
+                    rw(Infra::preserved(c, as_scalar(c, both.left)), ih(both.right));
+                    Refl()
+                };
+                step
+            },
+        }
+    }
+
+    fn encode(q: Quote, s: JSString) → String { text(spelling(quote(q, s))) }
+
+    theorem accepts(code: Strict::Code, q: Quote, s: JSString):
+        check(code, IdentifierText::input(encode(q, s))) = Some(quote(q, s))
+    {
+        apply checked(code, _, _).mpr;
+        ⟨generated(q, UTF16::points(s.value)).left, direct(_, source_ascii(q, s)).symm, legal(q, code, s)⟩
+    }
+
+    fn bounded(units: List<CodeUnit>) → Option<JSString> {
+        if fits: units.len() < 2 ^ 53 {
+            Some(JSString::units(units, fits))
+        } else {
+            None
+        }
+    }
+
+    fn decode(code: Strict::Code, token: String) → Option<JSString> {
+        check(code, IdentifierText::input(token)).bind(λ t => bounded(sv(t)))
+    }
+
+    theorem bounded_iff(units: List<CodeUnit>, s: JSString): bounded(units) = Some(s) ↔ units = s.value {
+        rw(bounded);
+        if fits: units.len() < 2 ^ 53 {
+            ⟨λ h => cong_fn(λ (v: JSString) => v.value, Option::some_inj(h)),
+                λ eq => cong_fn(Some, project_inj(_, _, _, eq))⟩
+        } else {
+            ⟨λ h => Option::none_ne_some(h), λ eq => {
+                have yes: units.len() < 2 ^ 53 := { rw(eq); s.valid };
+                false_elim(fits(yes))
+            }⟩
+        }
+    }
+
+    theorem decode_iff(code: Strict::Code, token: String, s: JSString):
+        decode(code, token) = Some(s) ↔ ∃ t: Literal,
+        grammatical(t)
+            ∧ spelling(t) = IdentifierText::input(token)
+            ∧ rejected(code, t) = false
+            ∧ sv(t) = s.value
+    {
+        rw(decode);
+        ⟨
+            λ h => {
+                let ⟨t, read, val⟩ := Option::bind_split(_, _, _, h);
+                let ⟨good, raw, clean⟩ := checked(code, _, t).mp(read);
+                ⟨t, good, raw, clean, bounded_iff(_, s).mp(val)⟩
+            },
+            λ h => {
+                let ⟨t, ok, raw, clean, eq⟩ := h;
+                have read := checked(code, _, t).mpr(⟨ok, raw, clean⟩);
+                rw(read);
+                bounded_iff(_, s).mpr(eq)
+            },
+        ⟩
+    }
+
+    theorem round_trip(code: Strict::Code, q: Quote, s: JSString): decode(code, encode(q, s)) = Some(s) {
+        rw(decode, accepts, Option::bind, recover);
+        bounded_iff(s.value, s).mpr(Refl())
+    }
+
+    theorem injective(q: Quote, s, t: JSString, eq: encode(q, s) = encode(q, t)): s = t {
+        have both := cong_fn(decode(Strict::Code::ModuleCode), eq);
+        rw(round_trip, round_trip) in both;
+        Option::some_inj(both)
+    }
+
+    theorem equal_tokens(
+        code: Strict::Code, a, b: String, x, y: Literal,
+        left: check(code, IdentifierText::input(a)) = Some(x),
+        right: check(code, IdentifierText::input(b)) = Some(y),
+        same: sv(x) = sv(y),
+    ): decode(code, a) = decode(code, b) {
+        rw(decode, left, right, Option::bind, same);
+        Refl()
+    }
+
+    theorem replace(
+        q: Quote, prefix, tail: List<Part>, p, r: Part,
+        same: part(q, p) = part(q, r),
+    ): value(q, prefix ++ [p, ..tail]) = value(q, prefix ++ [r, ..tail]) {
+        rw(append, append, cons, cons, same);
+        Refl()
+    }
+}

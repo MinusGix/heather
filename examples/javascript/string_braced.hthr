@@ -1,0 +1,116 @@
+// Prefix reader for the digits after an opening brace. Require a
+// closing brace and leave the entire suffix to the surrounding lexer.
+import self::string_literal_quote;
+
+namespace StringLiteral {
+    fn Text → Sort { List<JSCodePoint> }
+
+    fn extend(ds: Option<DigitValue::Digits>, d: DigitValue::Glyph) → DigitValue::Digits {
+        match ds {
+            None => DigitValue::Digits::One(d),
+            Some(prefix) => Next(prefix, d),
+        }
+    }
+
+    fn until_close(cs: Text) → Option<DigitValue::Digits> → Option<DigitValue::Digits × Text> {
+        match cs {
+            [] => λ _ => None,
+            [c, ..tail] with (more) => λ start =>
+                if IdentifierText::seen(c, Closing) {
+                    start.map(λ ds => ⟨ds, tail⟩)
+                } else {
+                    DigitValue::read(c).bind(λ d => more(Some(extend(start, d))))
+                },
+        }
+    }
+
+    fn braced_digits(cs: Text) → Option<DigitValue::Digits × Text> { until_close(cs, None) }
+
+    fn close → JSCodePoint { IdentifierText::mark(Closing) }
+
+    theorem push(c: DigitValue::Glyph, cs: Text, start: Option<DigitValue::Digits>):
+        until_close([DigitValue::letter(c), ..cs], start) = until_close(cs, Some(extend(start, c)))
+    {
+        rw(until_close, IdentifierText::no_close, DigitValue::written);
+        Refl()
+    }
+
+    theorem forward(ds: DigitValue::Digits, cs: Text, ok: DigitValue::plain(ds)):
+        braced_digits(IdentifierText::digits(ds, cs)) = until_close(cs, Some(ds))
+    {
+        match ds generalizing (cs, ok) {
+            One(d) => push(d, cs, None),
+            Next(t, d) with (ih) => { rw(IdentifierText::digits, ih([DigitValue::letter(d), ..cs], ok), push); Refl() },
+            Separated(_, _) => by ground,
+        }
+    }
+
+    theorem suffix(ds: DigitValue::Digits, cs: Text, ok: DigitValue::plain(ds)):
+        braced_digits(IdentifierText::hex(ds) ++ [close, ..cs]) = Some(⟨ds, cs⟩)
+    {
+        rw(-IdentifierText::trailing, forward(ds, _, ok));
+        Refl()
+    }
+
+    fn prefix(start: Option<DigitValue::Digits>) → Text {
+        match start {
+            None => [],
+            Some(ds) => IdentifierText::hex(ds),
+        }
+    }
+
+    fn plain(start: Option<DigitValue::Digits>) → Bool {
+        match start {
+            None => true,
+            Some(ds) => DigitValue::plain(ds),
+        }
+    }
+
+    theorem extended(s: Option<DigitValue::Digits>, d: DigitValue::Glyph):
+        prefix(Some(extend(s, d))) = prefix(s) ++ [DigitValue::letter(d)] ∧ plain(Some(extend(s, d))) = plain(s)
+    {
+        match s {
+            None => ⟨Refl(), Refl()⟩,
+            Some(ds) => ⟨IdentifierText::trailing(ds, _), Refl()⟩,
+        }
+    }
+
+    theorem consumed(
+        cs: Text, start: Option<DigitValue::Digits>, ds: DigitValue::Digits, rest: Text,
+        ok: plain(start),
+        hit: until_close(cs, start) = Some(⟨ds, rest⟩),
+    ): DigitValue::plain(ds) ∧ prefix(start) ++ cs = IdentifierText::hex(ds) ++ [close, ..rest] {
+        match cs generalizing (start, ok, hit) {
+            [] => Option::none_ne_some(hit),
+            [c, ..tail] with (ih) => {
+                rw(until_close) in hit;
+                if last: IdentifierText::seen(c, Closing) {
+                    rw(IdentifierText::known(c, Closing, last));
+                    match start generalizing (ok, hit) {
+                        None => Option::none_ne_some(hit),
+                        Some(t) => {
+                            have eq: (⟨t, tail⟩: DigitValue::Digits × Text) = ⟨ds, rest⟩ := Option::some_inj(hit);
+                            have a: t = ds := cong_fn(λ x => x.fst, eq);
+                            have b: tail = rest := cong_fn(λ x => x.snd, eq);
+                            rw(-a, -b);
+                            ⟨ok, Refl()⟩
+                        },
+                    }
+                } else {
+                    let ⟨d, read, more⟩ := Option::bind_split(_, _, _, hit);
+                    let ⟨eq, valid⟩ := extended(start, d);
+                    have next: plain(Some(extend(start, d))) := { rw(valid); ok };
+                    let ⟨simple, total⟩ := ih(Some(extend(start, d)), next, more);
+                    rw(eq, append_assoc, DigitValue::parsed(c, d, read)) in total;
+                    ⟨simple, total⟩
+                }
+            },
+        }
+    }
+
+    theorem read_iff(cs: Text, ds: DigitValue::Digits, rest: Text):
+        braced_digits(cs) = Some(⟨ds, rest⟩) ↔ DigitValue::plain(ds) ∧ cs = IdentifierText::hex(ds) ++ [close, ..rest]
+    {
+        ⟨consumed(cs, None, ds, rest, Refl()), λ ok => { rw(ok.right); suffix(ds, rest, ok.left) }⟩
+    }
+}

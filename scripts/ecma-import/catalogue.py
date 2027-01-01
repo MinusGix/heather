@@ -163,7 +163,9 @@ def string_rows(index):
     yield ""
     yield "| Source | Definition |"
     yield "|---|---|"
-    yield row("StringLiteral", lines["grammar"]["StringLiteral"], "sv")
+    yield row("StringLiteral", lines["grammar"]["StringLiteral"], "delimiter", "sv")
+    yield row("SingleEscapeCharacter", lines["grammar"]["SingleEscapeCharacter"], "simple_char", "scan_simple")
+    yield row("OctalDigit", index["digits"]["origins"]["grammar"]["OctalDigit"], "glyph", "scan_octit")
     yield row("Strict mode", lines["error"], "early", "rejected")
     for name, line in lines["values"].items():
         refs = {"simple": ("simple", "part"), "template": ("zero",), "zero": ("zero", "part"),

@@ -1,13 +1,13 @@
-// Exact source on both sides. The two StringLiteral leaves here
-// supply their tokens and decoded values explicitly.
-import self::module_concrete;
+// Exact source on both sides. The strict literal reader supplies the
+// specifier and requested name. IdentifierText checks the two identifiers.
+import self::module_literals;
 import self::module_diagnostics;
 
 namespace ModuleText::Concrete {
-    fn package → Path { ⟨⟨JSString::ascii("p"), ["\"p\""]⟩, None⟩ }
+    fn package → Path { ⟨phrase(read("\"p\"")), None⟩ }
 
     fn source_name → Syntax::Phrase<Label> {
-        make_export_string(⟨JSString::ascii("a b"), ["\"a b\""]⟩)
+        make_export_string(phrase(read("\"a b\"")))
     }
 
     fn public_name → Syntax::Phrase<Label> {

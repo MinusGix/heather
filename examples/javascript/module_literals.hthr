@@ -1,0 +1,60 @@
+// A source token used as a module string must have its exact SV
+// and pass the strict early error before a grammar constructor sees it.
+import self::string_codec;
+import self::module_concrete;
+
+namespace ModuleText::Concrete {
+    struct Token(text: String) {
+        value: JSString,
+        read: StringLiteral::decode(ModuleCode, text) = Some(value),
+    }
+
+    fn phrase({ s: String }, t: Token(s)) → Syntax::Phrase<JSString> { ⟨t.value, [s]⟩ }
+
+    fn certify(
+        text: String,
+        t: StringLiteral::Literal,
+        parsed: StringLiteral::check(ModuleCode, IdentifierText::input(text)) = Some(t),
+        room: ∥StringLiteral::sv(t).len() < 2 ^ 53∥ := by decide,
+    ) → Token(text) {
+        let s := JSString::units(StringLiteral::sv(t), room);
+        have eq: StringLiteral::decode(ModuleCode, text) = Some(s) := {
+            rw(StringLiteral::decode, parsed);
+            StringLiteral::bounded_iff(StringLiteral::sv(t), s).mpr(Refl())
+        };
+        ⟨s, eq⟩
+    }
+
+    fn escape(q: StringLiteral::Quote, s: JSString) → Token(StringLiteral::encode(q, s)) {
+        ⟨s, StringLiteral::round_trip(ModuleCode, q, s)⟩
+    }
+
+    theorem decoded({ s: String }, t: Token(s)):
+        StringLiteral::decode(ModuleCode, phrase(t).source()) = Some(phrase(t).tree)
+    {
+        have eq: phrase(t).source() = s := String::of_chars(append_nil(s.chars));
+        rw(eq);
+        t.read
+    }
+
+    theorem unambiguous({ s: String }, x, y: Token(s)): phrase(x).tree = phrase(y).tree {
+        Option::some_inj(x.read.symm.trans(y.read))
+    }
+
+    theorem alias(q, r: StringLiteral::Quote, s: JSString):
+        make_export_string(phrase(escape(q, s))).tree = make_export_string(phrase(escape(r, s))).tree
+    {
+        Refl()
+    }
+
+    theorem literal_test({ s: String }, t: Token(s)):
+        label_error(make_export_string(phrase(t)).tree) = ! UTF16::well(t.value.value)
+    {
+        Refl()
+    }
+
+    fn read(text: String, ok: StringLiteral::decode(ModuleCode, text).is_some() := by decide) → Token(text) {
+        let parsed := StringLiteral::decode(Strict::Code::ModuleCode, text);
+        ⟨parsed.here(ok), Option::here_is(parsed, ok)⟩
+    }
+}

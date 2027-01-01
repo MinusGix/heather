@@ -1,0 +1,77 @@
+import self::string_spelling;
+
+namespace StringLiteral {
+    theorem byte_exact(q: Quote, cs: Text, z: Hit, hit: byte(cs) = Some(z)): Exact(q, [slash, x_mark, ..cs], z) {
+        match cs generalizing (hit) {
+            [a, b, ..rest] => {
+                rw(byte) in hit;
+                let ⟨x, ha, more⟩ := Option::bind_split(_, _, _, hit);
+                let ⟨y, hb, eq⟩ := Option::map_split(_, _, _, more);
+                rw(-eq, -DigitValue::parsed(a, x, ha), -DigitValue::parsed(b, y, hb));
+                ⟨Refl(), Refl()⟩
+            },
+            _ => Option::none_ne_some(hit),
+        }
+    }
+
+    theorem quad_exact(q: Quote, cs: Text, z: Hit, hit: quad(cs) = Some(z)): Exact(q, [slash, u, ..cs], z) {
+        match cs generalizing (hit) {
+            [a, b, c, d, ..rest] => {
+                rw(quad) in hit;
+                let ⟨w, ha, first⟩ := Option::bind_split(_, _, _, hit);
+                let ⟨x, hb, second⟩ := Option::bind_split(_, _, _, first);
+                let ⟨y, hc, third⟩ := Option::bind_split(_, _, _, second);
+                let ⟨r, hd, eq⟩ := Option::map_split(_, _, _, third);
+                rw(-eq, -DigitValue::parsed(a, w, ha), -DigitValue::parsed(b, x, hb),
+                    -DigitValue::parsed(c, y, hc), -DigitValue::parsed(d, r, hd));
+                ⟨Refl(), Refl()⟩
+            },
+            _ => Option::none_ne_some(hit),
+        }
+    }
+
+    theorem brace_chars(
+        ds: DigitValue::Digits, ok: ∥DigitValue::plain(ds)∥, fits: ∥DigitValue::value(Hex, ds) < 0x110000∥, rest: Text,
+    ):
+        print_one(Braces(ds, ok, fits)) ++ rest
+        = [slash, u, IdentifierText::mark(Opening), ..IdentifierText::hex(ds) ++ [close, ..rest]]
+    {
+        rw(print_one, IdentifierText::print_one, IdentifierText::trailing, List::append, append_assoc);
+        Refl()
+    }
+
+    theorem brace_exact(q: Quote, ds: DigitValue::Digits, p: Part, rest: Text, hit: brace(ds) = Some(p)):
+        Exact(q, [slash, u, IdentifierText::mark(Opening), ..IdentifierText::hex(ds) ++ [close, ..rest]], ⟨p, rest⟩)
+    {
+        rw(brace) in hit;
+        if ok: DigitValue::plain(ds) {
+            if small: DigitValue::fits(ds) {
+                have eq: Part::Braces(ds, ok, under(ds, small)) = p := Option::some_inj(hit);
+                rw(-eq);
+                ⟨Refl(), brace_chars(ds, ok, under(ds, small), rest)⟩
+            } else {
+                Option::none_ne_some(hit)
+            }
+        } else {
+            Option::none_ne_some(hit)
+        }
+    }
+
+    theorem unicode_exact(q: Quote, cs: Text, z: Hit, hit: unicode(cs) = Some(z)): Exact(q, [slash, u, ..cs], z) {
+        match cs generalizing (hit) {
+            [] => Option::none_ne_some(hit),
+            [c, ..tail] => {
+                rw(unicode) in hit;
+                if open: IdentifierText::seen(c, Opening) {
+                    let ⟨pair, took, done⟩ := Option::bind_split(_, _, _, hit);
+                    let ⟨p, accepted, eq⟩ := Option::map_split(_, _, _, done);
+                    have shape := read_iff(tail, pair.fst, pair.snd).mp(took);
+                    rw(-eq, IdentifierText::known(c, Opening, open), shape.right);
+                    brace_exact(q, pair.fst, p, pair.snd, accepted)
+                } else {
+                    quad_exact(q, _, z, hit)
+                }
+            },
+        }
+    }
+}

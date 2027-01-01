@@ -1,0 +1,155 @@
+// Only 0..3 can start a three-digit escape. A leading zero is
+// ordinary before a non-digit, legacy before 8 or 9, and the start
+// of a longer octal escape before 0..7.
+import self::string_spelling;
+
+namespace StringLiteral {
+    fn short_digit(a: Octit, rest: Text) → Hit {
+        if nz: a != Small(L0) {
+            ⟨Legacy(OneOctal(a, nz)), rest⟩
+        } else if non_octal(rest) {
+            ⟨Legacy(LegacyZero), rest⟩
+        } else {
+            ⟨NullEscape, rest⟩
+        }
+    }
+
+    fn extra_digit(a: Low, b: Octit, rest: Text) → Hit {
+        match first_octal(rest) {
+            None => ⟨Legacy(TwoLow(a, b)), rest⟩,
+            Some(pair) => ⟨Legacy(Three(a, b, pair.fst)), pair.snd⟩,
+        }
+    }
+
+    fn number(a: Octit, rest: Text) → Hit {
+        match first_octal(rest) {
+            None => short_digit(a, rest),
+            Some(pair) => match a {
+                Small(x) => extra_digit(x, pair.fst, pair.snd),
+                Large(x) => ⟨Legacy(TwoHigh(x, pair.fst)), pair.snd⟩,
+            },
+        }
+    }
+
+    theorem short_exact(
+        q: Quote, a: Octit, rest: Text,
+        stop: first_octal(rest) = None,
+    ): Exact(q, [slash, symbol(a), ..rest], short_digit(a, rest)) {
+        rw(short_digit);
+        if nz: a != Small(L0) {
+            have yes: (! first_octal(rest).is_some(): Bool) := { rw(stop); Refl() };
+            ⟨yes, Refl()⟩
+        } else {
+            have eq: a = Octit::Small(L0) := by ground;
+            rw(eq);
+            if old: non_octal(rest) {
+                ⟨old, Refl()⟩
+            } else {
+                have none: (! decimal(rest): Bool) := { rw(decimal, stop); by ground };
+                ⟨none, Refl()⟩
+            }
+        }
+    }
+
+    theorem extra_exact(q: Quote, a: Low, b: Octit, rest: Text):
+        Exact(q, [slash, symbol(Small(a)), symbol(b), ..rest], extra_digit(a, b, rest))
+    {
+        rw(extra_digit);
+        match hit: first_octal(rest) {
+            None => {
+                have yes: (! first_octal(rest).is_some(): Bool) := { rw(hit); Refl() };
+                ⟨yes, Refl()⟩
+            },
+            Some(pair) => { rw(-read_digit(rest, pair, hit)); ⟨Refl(), Refl()⟩ },
+        }
+    }
+
+    theorem number_exact(q: Quote, a: Octit, rest: Text): Exact(q, [slash, symbol(a), ..rest], number(a, rest)) {
+        rw(number);
+        match hit: first_octal(rest) {
+            None => short_exact(q, a, rest, hit),
+            Some(pair) => {
+                rw(-read_digit(rest, pair, hit));
+                match a {
+                    Small(x) => extra_exact(q, x, pair.fst, pair.snd),
+                    Large(_) => ⟨Refl(), Refl()⟩,
+                }
+            },
+        }
+    }
+
+    theorem non_octal_stops(rest: Text, ok: non_octal(rest)): first_octal(rest) = None {
+        match rest generalizing (ok) {
+            [] => Refl(),
+            [c, ..tail] => {
+                have cases: is(c, eight) ∨ is(c, nine) := by ground(non_octal, starts);
+                match cases {
+                    Inl(h) => { rw(same(c, eight, h)); Refl() },
+                    Inr(h) => { rw(same(c, nine, h)); Refl() },
+                }
+            },
+        }
+    }
+
+    theorem stopped(rest: Text, ok: (! first_octal(rest).is_some(): Bool)): first_octal(rest) = None {
+        match read: first_octal(rest) generalizing (ok) {
+            None => Refl(),
+            Some(_) => by ground,
+        }
+    }
+
+    theorem take_null(rest: Text, ok: (! decimal(rest): Bool)): number(Small(L0), rest) = ⟨NullEscape, rest⟩ {
+        have stop: (! first_octal(rest).is_some(): Bool) := by ground(decimal);
+        have ordinary: non_octal(rest) = false := by ground(decimal);
+        rw(number, stopped(rest, stop), short_digit, ordinary);
+        Refl()
+    }
+
+    theorem take_zero(rest: Text, ok: non_octal(rest)): number(Small(L0), rest) = ⟨Legacy(LegacyZero), rest⟩ {
+        rw(number, non_octal_stops(rest, ok), short_digit, ok);
+        Refl()
+    }
+
+    theorem take_one(
+        d: Octit, nz: ∥d != Small(L0)∥, rest: Text,
+        ok: (! first_octal(rest).is_some(): Bool),
+    ): number(d, rest) = ⟨Legacy(OneOctal(d, nz)), rest⟩ {
+        rw(number, stopped(rest, ok), short_digit);
+        if yes: d != Small(L0) {
+            Refl()
+        } else {
+            have good: d != Small(L0) := nz;
+            by ground
+        }
+    }
+
+    theorem take_low(
+        a: Low, b: Octit, rest: Text,
+        ok: (! first_octal(rest).is_some(): Bool),
+    ): number(Small(a), [symbol(b), ..rest]) = ⟨Legacy(TwoLow(a, b)), rest⟩ {
+        rw(number, digit_prefix);
+        have step: extra_digit(a, b, rest) = ⟨Legacy(TwoLow(a, b)), rest⟩ := {
+            rw(extra_digit, stopped(rest, ok));
+            Refl()
+        };
+        step
+    }
+
+    theorem take_high(a: High, b: Octit, rest: Text):
+        number(Large(a), [symbol(b), ..rest]) = ⟨Legacy(TwoHigh(a, b)), rest⟩
+    {
+        rw(number, digit_prefix);
+        Refl()
+    }
+
+    theorem take_three(a: Low, b, c: Octit, rest: Text):
+        number(Small(a), [symbol(b), symbol(c), ..rest]) = ⟨Legacy(Three(a, b, c)), rest⟩
+    {
+        rw(number, digit_prefix);
+        have step: extra_digit(a, b, [symbol(c), ..rest]) = ⟨Legacy(Three(a, b, c)), rest⟩ := {
+            rw(extra_digit, digit_prefix);
+            Refl()
+        };
+        step
+    }
+}

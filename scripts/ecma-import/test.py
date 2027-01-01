@@ -1827,6 +1827,21 @@ class SourceMap(unittest.TestCase):
             with self.subTest(old=old), self.assertRaises(ValueError):
                 sv_schema.source(SNAPSHOT.replace(old, new))
 
+    def test_literal_lexer_tables_follow_grammar_and_preserve_characters(self):
+        data = self.index["string_values"]
+        body = self.generated[sv_model.TABLES]
+        self.assertIn("Double => 34,", body)
+        self.assertIn("Single => 39,", body)
+        for name, expr in (("scan_simple", "simple_char(d)"), ("scan_octit", "DigitValue::symbol(glyph(d))")):
+            loc = data["definitions"][name]
+            self.assertIn(f"letters.find(λ d => {expr} == n)",
+                          "\n".join(body.splitlines()[loc["start"] - 1:loc["end"] - 1]))
+        page = catalogue.render(self.index)
+        for node, key in (("OctalDigit", "digits"), ("SingleEscapeCharacter", "string_values")):
+            lines = self.index[key]["origins"]["grammar"][node]
+            link = catalogue.source_link(self.index, min(lines), max(lines))
+            self.assertIn(f"[{node}]({link})", page)
+
     def test_instantiation_receivers_parameters_and_chains(self):
         g = instantiation_grammar
         family = syntax_families.BY_METHOD[g.CREATE]
@@ -15803,6 +15818,30 @@ class Check(unittest.TestCase):
                 self.reject_mutation(file, old, wrong, "string_literal_" + law + ".hthr")
         result = self.check("string_literal_examples.hthr")
         self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_string_reader_requires_precise_consumption_and_lookahead(self):
+        for source, old, wrong, law in (
+            ("string_tables", "Large(H6), Large(H7)]", "Large(H6), Large(H6)]", "string_alphabet"),
+            ("string_tables", "Tab, VerticalTab];", "Tab, Tab];", "string_alphabet"),
+            ("string_spelling", "NullEscape => ! decimal(rest)", "NullEscape => true", "string_octal_read"),
+            ("string_spelling", "Continuation(CR) => ! starts(rest, lf)", "Continuation(CR) => true",
+             "string_prefix"),
+            ("string_spelling", "Legacy(TwoLow(_, _)) => ! first_octal(rest).is_some()",
+             "Legacy(TwoLow(_, _)) => true", "string_prefix_complete"),
+            ("string_prefix", "Some(⟨Identity(c), cs⟩)", "Some(⟨Identity(c), []⟩)", "string_prefix_sound"),
+            ("string_prefix", "Some(number(d, cs))", "Some(number(d, []))", "string_prefix_sound"),
+            ("string_prefix", "Some(⟨Continuation(LS), cs⟩)", "Some(⟨Continuation(PS), cs⟩)", "string_prefix_sound"),
+            ("string_prefix", "if is(c, x_mark)", "if is(c, u)", "string_prefix_sound"),
+            ("string_reader", "more(z.snd).map", "more([]).map", "string_reader_laws"),
+            ("string_reader", "body(q, tail.len(), tail)", "body(q, 1, tail)", "string_reader_laws"),
+            ("string_reader", "if rejected(code, t)", "if rejected(GlobalCode([]), t)", "string_reader_laws"),
+            ("string_reader", "allowed_in(code))", "allowed_in(ModuleCode))", "string_reader_laws"),
+        ):
+            with self.subTest(changed=old):
+                self.reject_mutation(DIRECTORY / (source + ".hthr"), old, wrong, law + ".hthr")
+        for law in ("string_reader_examples", "module_literal_examples", "module_concrete_examples"):
+            result = self.check(law + ".hthr")
+            self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_date_hint_proofs_replay_in_the_reference_kernel(self):
         wire = self.directory / "date.k1"

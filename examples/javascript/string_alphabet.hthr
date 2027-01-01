@@ -1,0 +1,81 @@
+// Source character classes shared by the spelling and prefix readers.
+import self::string_hex;
+import self::semicolon_rules;
+
+namespace StringLiteral {
+    fn fence(q: Quote) → JSCodePoint {
+        Identifiers::code(delimiter(q), match q {
+            _ => by decide,
+        })
+    }
+
+    fn slash → JSCodePoint { IdentifierText::mark(Backslash) }
+
+    fn u → JSCodePoint { IdentifierText::mark(Indicator) }
+
+    fn x_mark → JSCodePoint { Identifiers::code(120) }
+
+    fn ls → JSCodePoint { Identifiers::code(8232) }
+
+    fn ps → JSCodePoint { Identifiers::code(8233) }
+
+    fn lf → JSCodePoint { Identifiers::code(10) }
+
+    fn cr → JSCodePoint { Identifiers::code(13) }
+
+    fn letter(x: Simple) → JSCodePoint {
+        Identifiers::code(simple_char(x), match x {
+            _ => by decide,
+        })
+    }
+
+    fn symbol(d: Octit) → JSCodePoint { DigitValue::letter(glyph(d)) }
+
+    fn is(c, wanted: JSCodePoint) → Bool { c.value == wanted.value }
+
+    theorem same(c, wanted: JSCodePoint, h: is(c, wanted)): c = wanted {
+        apply project_inj;
+        by ground(is)
+    }
+
+    theorem self_hit(c: JSCodePoint): is(c, c) {
+        by ground(is)
+    }
+
+    theorem read_letter(x: Simple): scan_simple(letter(x).value) = Some(x) {
+        match x {
+            _ => Refl(),
+        }
+    }
+
+    theorem read_symbol(x: Octit): scan_octit(symbol(x).value) = Some(x) {
+        match x {
+            Small(d) => match d {
+                _ => Refl(),
+            },
+            Large(d) => match d {
+                _ => Refl(),
+            },
+        }
+    }
+
+    priv theorem found<A: Sort(0)>(
+        choices: List<A>, code: A → ℕ, n: ℕ, x: A,
+        hit: choices.find(λ d => code(d) == n) = Some(x),
+    ): code(x) = n {
+        have known := List::find_sound(choices, λ d => code(d) == n, x, hit).snd;
+        by ground
+    }
+
+    theorem simple_read(c: JSCodePoint, x: Simple, hit: scan_simple(c.value) = Some(x)): letter(x) = c {
+        apply project_inj;
+        rw(scan_simple) in hit;
+        found(_, simple_char, c.value, x, hit)
+    }
+
+    theorem symbol_read(c: JSCodePoint, d: Octit, hit: scan_octit(c.value) = Some(d)): symbol(d) = c {
+        apply project_inj;
+        rw(scan_octit) in hit;
+        found(_, λ a => DigitValue::symbol(glyph(a)), c.value, d, hit)
+    }
+}

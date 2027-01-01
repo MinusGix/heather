@@ -1,0 +1,90 @@
+import self::string_directive;
+
+namespace StringLiteral::Examples {
+    fn script(s: String) → Option<JSString> { decode(GlobalCode([]), s) }
+
+    fn module_value(s: String) → Option<JSString> { decode(ModuleCode, s) }
+
+    theorem empty: parse_text("''") = Some(⟨Single, []⟩) { Refl() }
+
+    theorem unclosed: parse_text("\"abc") = None { Refl() }
+
+    theorem mismatched: parse_text("'abc\"") = None { Refl() }
+
+    theorem following: parse_text("\"a\"b") = None { Refl() }
+
+    theorem bare_lf: parse_text("\"a\nb\"") = None { Refl() }
+
+    theorem continued: parse_text("'a\\\r\nb'") =
+        Some(⟨Single, [Raw(Identifiers::code(97)), Continuation(CRLF), Raw(Identifiers::code(98))]⟩)
+    {
+        Refl()
+    }
+
+    theorem escaped_quote: module_value("\"x\\\"\"") = Some(JSString::ascii("x\"")) { Refl() }
+
+    theorem identity: module_value("'\\q'") = Some(JSString::ascii("q")) { Refl() }
+
+    theorem hex_prefix: module_value("\"\\x41B\"") = Some(JSString::ascii("AB")) { Refl() }
+
+    theorem mixed: module_value("'\\u0041\\u{00042}'") = Some(JSString::ascii("AB")) { Refl() }
+
+    theorem incomplete: parse_text("'\\xF'") = None { Refl() }
+
+    theorem incomplete_unicode: parse_text("'\\u12'") = None { Refl() }
+
+    theorem separator: parse_text("'\\u{1_2}'") = None { Refl() }
+
+    theorem too_large: parse_text("'\\u{110000}'") = None { Refl() }
+
+    theorem nul: module_value("'\\0'") = Some(JSString::units([CodeUnit::literal(0)])) { Refl() }
+
+    theorem non_octal: script("'\\08'") = Some(JSString::units([CodeUnit::literal(0), CodeUnit::literal(56)])) {
+        Refl()
+    }
+
+    theorem short: script("'\\400'") = Some(JSString::ascii(" 0")) { Refl() }
+
+    theorem long: script("'\\377'") = Some(JSString::units([CodeUnit::literal(255)])) { Refl() }
+
+    theorem too_long: script("'\\1411'") = Some(JSString::ascii("a1")) { Refl() }
+
+    theorem legacy_module: module_value("'\\08'") = None { Refl() }
+
+    theorem decimal_module: module_value("'\\9'") = None { Refl() }
+
+    theorem early_module: module_value("'\\377'") = None { Refl() }
+
+    // The two second statements have equal SV. Only one makes the
+    // earlier octal escape a syntax error.
+    fn initial(second: String) → Option<JSString> {
+        decode(GlobalCode([Strict::literal("'\\7'"), Strict::literal(second)]), "'\\7'")
+    }
+
+    fn phrase(space: Part) → Literal {
+        ⟨Single, IdentifierText::input("use").map(Part::Raw) ++ [space, ..IdentifierText::input("strict").map(Part::Raw)]⟩
+    }
+
+    theorem plain: check(GlobalCode([]), IdentifierText::input("'use strict'"))
+        = Some(phrase(Raw(Identifiers::code(32))))
+    {
+        Refl()
+    }
+
+    theorem hex: check(GlobalCode([]), IdentifierText::input("'use\\x20strict'"))
+        = Some(phrase(HexByte(D2, D0)))
+    {
+        Refl()
+    }
+
+    theorem same_words: script("'use strict'") = script("'use\\x20strict'") {
+        have same: part(Single, Raw(Identifiers::code(32))) = part(Single, HexByte(D2, D0)) := Refl();
+        equal_tokens(GlobalCode([]), _, _, _, _, plain, hex,
+            replace(Single, IdentifierText::input("use").map(Part::Raw), IdentifierText::input("strict").map(Part::Raw),
+                Raw(Identifiers::code(32)), HexByte(D2, D0), same))
+    }
+
+    theorem late: initial("'use strict'") = None { Refl() }
+
+    theorem late_escape: initial("'use\\x20strict'") = Some(JSString::units([CodeUnit::literal(7)])) { Refl() }
+}

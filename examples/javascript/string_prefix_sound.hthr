@@ -1,0 +1,90 @@
+// A successful step recovers a grammar spelling, including the
+// negative lookahead checks, without dropping or inventing characters.
+import self::string_prefix;
+
+namespace StringLiteral {
+    theorem line_iff(c: JSCodePoint): ASI::line(c.value) = (is(c, lf) || is(c, cr) || is(c, ls) || is(c, ps)) {
+        Refl()
+    }
+
+    theorem special_exact(
+        q: Quote, c: JSCodePoint, cs: Text, z: Hit,
+        a: scan_simple(c.value) = None, b: scan_octit(c.value) = None,
+        hit: special(c, cs) = Some(z),
+    ): Exact(q, [slash, c, ..cs], z) {
+        rw(special) in hit;
+        if h8: is(c, eight) {
+            rw(-Option::some_inj(hit), same(c, eight, h8));
+            ⟨Refl(), Refl()⟩
+        } else if h9: is(c, nine) {
+            rw(-Option::some_inj(hit), same(c, nine, h9));
+            ⟨Refl(), Refl()⟩
+        } else if hx: is(c, x_mark) {
+            rw(same(c, x_mark, hx));
+            byte_exact(q, cs, z, hit)
+        } else if hu: is(c, u) {
+            rw(same(c, u, hu));
+            unicode_exact(q, cs, z, hit)
+        } else if hr: is(c, cr) {
+            rw(-Option::some_inj(hit), same(c, cr, hr));
+            after_cr_exact(q, cs)
+        } else if hn: is(c, lf) {
+            rw(-Option::some_inj(hit), same(c, lf, hn));
+            ⟨Refl(), Refl()⟩
+        } else if hl: is(c, ls) {
+            rw(-Option::some_inj(hit), same(c, ls, hl));
+            ⟨Refl(), Refl()⟩
+        } else if hp: is(c, ps) {
+            rw(-Option::some_inj(hit), same(c, ps, hp));
+            ⟨Refl(), Refl()⟩
+        } else {
+            have good: non_escape(c) := {
+                rw(non_escape, escape_character, line_iff, decimal, first_octal, non_octal, starts, a, b);
+                by ground
+            };
+            rw(-Option::some_inj(hit));
+            ⟨good, Refl()⟩
+        }
+    }
+
+    theorem escaped_exact(
+        q: Quote, c: JSCodePoint, cs: Text, z: Hit,
+        hit: escaped(c, cs) = Some(z),
+    ): Exact(q, [slash, c, ..cs], z) {
+        rw(escaped) in hit;
+        match a: scan_simple(c.value) generalizing (hit) {
+            Some(x) => { rw(-Option::some_inj(hit), -simple_read(c, x, a)); ⟨Refl(), Refl()⟩ },
+            None => match b: scan_octit(c.value) generalizing (hit) {
+                Some(d) => { rw(-Option::some_inj(hit), -symbol_read(c, d, b)); number_exact(q, d, cs) },
+                None => special_exact(q, c, cs, z, a, b, hit),
+            },
+        }
+    }
+
+    theorem sound(q: Quote, cs: Text, z: Hit, hit: first(q, cs) = Some(z)): Exact(q, cs, z) {
+        match cs generalizing (hit) {
+            [] => Option::none_ne_some(hit),
+            [c, ..rest] => {
+                rw(first, begin) in hit;
+                if h: is(c, slash) {
+                    rw(same(c, slash, h));
+                    match rest generalizing (hit) {
+                        [] => Option::none_ne_some(hit),
+                        [d, ..tail] => escaped_exact(q, d, tail, z, hit),
+                    }
+                } else if raw: ordinary(q, c) {
+                    rw(-Option::some_inj(hit));
+                    ⟨raw, Refl()⟩
+                } else if line: is(c, ls) {
+                    rw(-Option::some_inj(hit), same(c, ls, line));
+                    ⟨Refl(), Refl()⟩
+                } else if para: is(c, ps) {
+                    rw(-Option::some_inj(hit), same(c, ps, para));
+                    ⟨Refl(), Refl()⟩
+                } else {
+                    Option::none_ne_some(hit)
+                }
+            },
+        }
+    }
+}

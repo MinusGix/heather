@@ -1,0 +1,94 @@
+// Parse one complete StringLiteral token. This pass does not need
+// to know whether an enclosing directive prologue will be strict.
+import self::string_prefix_complete;
+
+namespace StringLiteral {
+    // Include the closing delimiter in the lookahead of the last part.
+    fn ending(q: Quote, xs: List<Part>) → Text {
+        match xs {
+            [] => [fence(q)],
+            [p, .._] with (more) => print_one(p) ++ more,
+        }
+    }
+
+    fn legal_parts(q: Quote, xs: List<Part>) → Bool {
+        match xs {
+            [] => true,
+            [p, ..tail] with (all) => permitted(q, p, ending(q, tail)) && all,
+        }
+    }
+
+    fn spelling(t: Literal) → Text { [fence(t.quote), ..ending(t.quote, t.body)] }
+
+    fn grammatical(t: Literal) → Bool { legal_parts(t.quote, t.body) }
+
+    fn end(q: Quote, cs: Text) → Bool {
+        match cs {
+            [c] => is(c, fence(q)),
+            _ => false,
+        }
+    }
+
+    fn body(q: Quote, budget: ℕ) → Text → Option<List<Part>> {
+        match budget {
+            0 => λ _ => None,
+            n + 1 with (more) => λ cs =>
+                if end(q, cs) {
+                    Some([])
+                } else {
+                    first(q, cs).bind(λ z => more(z.snd).map(λ xs => [z.fst, ..xs]))
+                },
+        }
+    }
+
+    fn opening(c: JSCodePoint) → Option<Quote> {
+        if is(c, fence(Double)) { Some(Double) } else if is(c, fence(Single)) { Some(Single) } else { None }
+    }
+
+    fn parse(cs: Text) → Option<Literal> {
+        match cs {
+            [] => None,
+            [c, ..tail] => opening(c).bind(λ q => body(q, tail.len(), tail).map(λ xs => ⟨q, xs⟩)),
+        }
+    }
+
+    fn parse_text(s: String) → Option<Literal> { parse(IdentifierText::input(s)) }
+
+    fn allowed_in(code: Strict::Code, t: Literal) → Option<Literal> {
+        if rejected(code, t) { None } else { Some(t) }
+    }
+
+    fn check(code: Strict::Code, cs: Text) → Option<Literal> { parse(cs).bind(allowed_in(code)) }
+
+    theorem finished(q: Quote, cs: Text, yes: end(q, cs)): cs = [fence(q)] {
+        match cs generalizing (yes) {
+            [c] => by rw(same(c, fence(q), yes)),
+            _ => by ground,
+        }
+    }
+
+    theorem closed(q: Quote): first(q, [fence(q)]) = None {
+        match q {
+            _ => Refl(),
+        }
+    }
+
+    theorem starts_quote(q: Quote): opening(fence(q)) = Some(q) {
+        match q {
+            _ => Refl(),
+        }
+    }
+
+    theorem start(c: JSCodePoint, q: Quote, hit: opening(c) = Some(q)): c = fence(q) {
+        rw(opening) in hit;
+        if d: is(c, fence(Double)) {
+            rw(-Option::some_inj(hit));
+            same(c, fence(Double), d)
+        } else if s: is(c, fence(Single)) {
+            rw(-Option::some_inj(hit));
+            same(c, fence(Single), s)
+        } else {
+            Option::none_ne_some(hit)
+        }
+    }
+}

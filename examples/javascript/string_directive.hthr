@@ -1,0 +1,87 @@
+// Re-quoting preserves the String value. It can change whether
+// a directive prologue imposes strict mode, including on earlier code.
+import self::string_codec;
+import self::directive_exact;
+
+namespace StringLiteral {
+    priv theorem head(q: Quote, cs: Text):
+        ∃ c: JSCodePoint, ∃ rest: Text, ending(q, cs.map(escape)) = [c, ..rest] ∧ c.value ≠ 117
+    {
+        match cs {
+            [] => ⟨fence(q), [], Refl(), match q {
+                _ => by decide,
+            }⟩,
+            [c, ..tail] => {
+                let remaining := IdentifierText::digits(DigitValue::six(c), [close]) ++ ending(q, tail.map(escape));
+                ⟨slash, [u, IdentifierText::mark(Opening), ..remaining], Refl(), by decide⟩
+            },
+        }
+    }
+
+    priv theorem no_use(a, c: JSCodePoint, rest: Text, no: c.value ≠ 117): ¬Strict::directive([a, c, ..rest]) {
+        λ yes => match Strict::spelling(_).mp(yes) {
+            Inl(eq) => no(cong_fn(λ (d: JSCodePoint) => d.value, cons_inj(cons_inj(eq).snd).fst)),
+            Inr(eq) => no(cong_fn(λ (d: JSCodePoint) => d.value, cons_inj(cons_inj(eq).snd).fst)),
+        }
+    }
+
+    theorem escaped_directive(q: Quote, s: JSString): Strict::directive(IdentifierText::input(encode(q, s))) = false {
+        let ⟨c, rest, eq, no⟩ := head(q, UTF16::points(s.value));
+        rw(encode, direct(_, source_ascii(q, s)), spelling, quote, eq);
+        Bool::eq_false_of_not_true(no_use(_, _, _, no))
+    }
+
+    theorem prologue(q: Quote, s: JSString, tail: List<Strict::Item>):
+        Strict::contains([Strict::literal(encode(q, s)), ..tail]) = Strict::contains(tail)
+    {
+        have first: Strict::directive(Strict::token(encode(q, s))) = false := escaped_directive(q, s);
+        rw(Strict::literal, Strict::contains, first);
+        Refl()
+    }
+
+    priv theorem or_iff(a, b: Bool): (a || b) = b ↔ ¬a ∨ b {
+        ⟨λ h => by ground, λ h => by ground⟩
+    }
+
+    theorem preserved_iff(q: Quote, s: JSString, raw: Text, tail: List<Strict::Item>):
+        Strict::contains([LiteralStatement(raw), ..tail])
+        = Strict::contains([Strict::literal(encode(q, s)), ..tail])
+            ↔ ¬Strict::directive(raw) ∨ Strict::contains(tail)
+    {
+        rw(prologue, Strict::contains);
+        or_iff(_, _)
+    }
+
+    fn observes(raw: Text) → Option<Bool> { parse(raw).map(λ t => t.body.any(restricted)) }
+
+    theorem double_clean: observes(Strict::double) = Some(false) { Refl() }
+
+    theorem single_clean: observes(Strict::single) = Some(false) { Refl() }
+
+    theorem distinct(
+        t: Literal,
+        good: grammatical(t), old: t.body.any(restricted),
+    ): Strict::directive(spelling(t)) = false {
+        have seen: observes(spelling(t)) = Some(true) := { rw(observes, written(t, good), Option::map, old); Refl() };
+        apply Bool::eq_false_of_not_true;
+        λ yes => {
+            have clean: observes(spelling(t)) = Some(false) := match Strict::spelling(_).mp(yes) {
+                Inl(eq) => { rw(eq); double_clean },
+                Inr(eq) => { rw(eq); single_clean },
+            };
+            have clash := Option::some_inj(clean.symm.trans(seen));
+            by ground
+        }
+    }
+
+    // When the first statement is a literal with a restricted escape,
+    // a later directive is necessary and sufficient for this error.
+    theorem later(t: Literal, good: grammatical(t), old: t.body.any(restricted), tail: List<Strict::Item>):
+        rejected(GlobalCode([LiteralStatement(spelling(t)), ..tail]), t) = Strict::contains(tail)
+    {
+        let code := Strict::Code::GlobalCode([LiteralStatement(spelling(t)), ..tail]);
+        have step: rejected(code, t) = (Strict::mode(code) && t.body.any(restricted)) := strict(code, t.body);
+        rw(step, old, Strict::mode, Strict::contains, distinct(t, good, old));
+        by ground
+    }
+}

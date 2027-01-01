@@ -42,6 +42,11 @@ def definitions(info, prefix=""):
     def tags(node, letter):
         return [letter + d for d in digits(node)]
 
+    def reader(name, tags, kind, code):
+        body = (f"let letters: List<{kind}> :=\n    [{', '.join(tags)}];\n"
+                f"letters.find(λ d => {code} == n)")
+        return emit(f"{name}(n: ℕ) → Option<{kind}>", body)
+
     def weight(i, first):
         args = [f"{prefix}{first}(a)", f"{prefix}octit(b)", f"{prefix}octit(c)"]
         return " + ".join(f"{w} * {a}" if w != 1 else a for w, a in zip(info.weights[i], args))
@@ -52,11 +57,14 @@ def definitions(info, prefix=""):
     glyphs.extend(("Large(" + tag + ")", "DigitValue::Glyph::" + digit_model.glyph(d))
                   for tag, d in zip(hi, digits("FourToSeven"), strict=True))
     return {
+        "delimiter": emit("delimiter(x: Quote) → ℕ", table(g.QUOTES, map(ord, g.QUOTES.values()))),
         "simple_char": emit("simple_char(x: Simple) → ℕ", table(SIMPLE, map(ord, g.SIMPLE))),
+        "scan_simple": reader("scan_simple", SIMPLE, "Simple", f"{prefix}simple_char(d)"),
         "simple": emit("simple(x: Simple) → CodeUnit", table(SIMPLE, map(unit, info.simple))),
         "low": emit("low(x: Low) → ℕ", table(lo, info.low)),
         "high": emit("high(x: High) → ℕ", table(hi, info.high)),
         "glyph": emit("glyph(x: Octit) → DigitValue::Glyph", cases("x", glyphs)),
+        "scan_octit": reader("scan_octit", [t for t, _ in glyphs], "Octit", f"DigitValue::symbol({prefix}glyph(d))"),
         "octit": emit("octit(d: Octit) → ℕ", f"DigitValue::digit({prefix}glyph(d))"),
         "octal": emit("octal(x: Old) → ℕ", cases("x", [
             ("LegacyZero", info.zero),

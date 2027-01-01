@@ -1,0 +1,149 @@
+import self::string_reader;
+
+namespace StringLiteral {
+    theorem consumed_all(
+        q: Quote, n: ℕ, cs: Text, xs: List<Part>,
+        hit: body(q, n, cs) = Some(xs),
+    ): legal_parts(q, xs) ∧ ending(q, xs) = cs {
+        match n generalizing (cs, xs, hit) {
+            0 => Option::none_ne_some(hit),
+            m + 1 with (ih) => {
+                rw(body) in hit;
+                if last: end(q, cs) {
+                    rw(-Option::some_inj(hit), finished(q, cs, last));
+                    ⟨Refl(), Refl()⟩
+                } else {
+                    let ⟨z, read, done⟩ := Option::bind_split(_, _, _, hit);
+                    let ⟨ys, took, eq⟩ := Option::map_split(_, _, _, done);
+                    let ⟨good, prefix⟩ := sound(q, cs, z, read);
+                    let ⟨ok, suffix⟩ := ih(z.snd, ys, took);
+                    rw(-eq, legal_parts, ending, suffix, good, ok);
+                    ⟨Refl(), prefix⟩
+                }
+            },
+        }
+    }
+
+    theorem part_nonempty(p: Part): 0 < print_one(p).len() {
+        match p {
+            _ => { rw(print_one); by decide },
+        }
+    }
+
+    theorem enough(q: Quote, xs: List<Part>): xs.len() < ending(q, xs).len() {
+        match xs {
+            [] => by decide,
+            [p, ..tail] with (ih) => {
+                rw(ending, len_append, len_cons);
+                have some := part_nonempty(p);
+                by omega
+            },
+        }
+    }
+
+    theorem body_cons(q: Quote, p: Part, rest: Text, n: ℕ, yes: permitted(q, p, rest)):
+        body(q, Succ(n), print_one(p) ++ rest) = body(q, n, rest).map(λ xs => [p, ..xs])
+    {
+        have read := complete(q, p, rest, yes);
+        have no: end(q, print_one(p) ++ rest) = false := {
+            if last: end(q, print_one(p) ++ rest) {
+                rw(finished(q, _, last), closed(q)) in read;
+                Option::none_ne_some(read)
+            } else {
+                by ground
+            }
+        };
+        rw(body, no, read);
+        Refl()
+    }
+
+    theorem consumes_all(
+        q: Quote, xs: List<Part>, n: ℕ,
+        ok: legal_parts(q, xs),
+        size: xs.len() < n,
+    ): body(q, n, ending(q, xs)) = Some(xs) {
+        match xs generalizing (n, ok, size) {
+            [] => match n generalizing (size) {
+                0 => false_elim(by omega),
+                k + 1 => {
+                    have yes: end(q, ending(q, [])) := self_hit(fence(q));
+                    rw(body, yes);
+                    Refl()
+                },
+            },
+            [p, ..tail] with (ih) => {
+                rw(len_cons) in size;
+                have both: permitted(q, p, ending(q, tail)) ∧ legal_parts(q, tail) := by ground(legal_parts);
+                match n generalizing (size) {
+                    0 => false_elim(by omega),
+                    k + 1 => {
+                        have lower: tail.len() < k := by omega;
+                        rw(ending, body_cons(q, p, _, k, both.left), ih(k, both.right, lower));
+                        Refl()
+                    },
+                }
+            },
+        }
+    }
+
+    theorem parsed(cs: Text, t: Literal, hit: parse(cs) = Some(t)): grammatical(t) ∧ spelling(t) = cs {
+        match cs generalizing (hit) {
+            [] => Option::none_ne_some(hit),
+            [c, ..tail] => {
+                rw(parse) in hit;
+                let ⟨q, delim, next⟩ := Option::bind_split(_, _, _, hit);
+                let ⟨xs, read, eq⟩ := Option::map_split(_, _, _, next);
+                let ⟨good, seen⟩ := consumed_all(q, tail.len(), tail, xs, read);
+                rw(-eq, start(c, q, delim), spelling, seen);
+                ⟨good, Refl()⟩
+            },
+        }
+    }
+
+    theorem written(t: Literal, ok: grammatical(t)): parse(spelling(t)) = Some(t) {
+        match t generalizing (ok) {
+            mk(q, xs) => {
+                have full := consumes_all(q, xs, _, ok, enough(q, xs));
+                have eq: parse([fence(q), ..ending(q, xs)]) = Some(Literal::mk(q, xs)) := {
+                    rw(parse, starts_quote, Option::bind, full);
+                    Refl()
+                };
+                eq
+            },
+        }
+    }
+
+    theorem exact(cs: Text, t: Literal): parse(cs) = Some(t) ↔ grammatical(t) ∧ spelling(t) = cs {
+        ⟨parsed(cs, t), λ h => { rw(-h.right); written(t, h.left) }⟩
+    }
+
+    theorem unique(a, b: Literal, ha: grammatical(a), hb: grammatical(b), eq: spelling(a) = spelling(b)): a = b {
+        have same := cong_fn(parse, eq);
+        rw(written(a, ha), written(b, hb)) in same;
+        Option::some_inj(same)
+    }
+
+    theorem checked(code: Strict::Code, cs: Text, t: Literal):
+        check(code, cs) = Some(t) ↔ grammatical(t) ∧ spelling(t) = cs ∧ rejected(code, t) = false
+    {
+        rw(check);
+        ⟨
+            λ hit => {
+                let ⟨a, read, good⟩ := Option::bind_split(_, _, _, hit);
+                let ⟨ok, eq⟩ := parsed(cs, a, read);
+                rw(allowed_in) in good;
+                if no: rejected(code, a) {
+                    Option::none_ne_some(good)
+                } else {
+                    rw(-Option::some_inj(good));
+                    ⟨ok, eq, no⟩
+                }
+            },
+            λ h => {
+                rw(-h.right.left, written(t, h.left), Option::bind, allowed_in);
+                rw(h.right.right);
+                Refl()
+            },
+        ⟩
+    }
+}

@@ -1,0 +1,179 @@
+// A grammar for part spellings with one-character lookahead. The
+// suffix can include the closing delimiter. It belongs to the caller.
+import self::string_alphabet;
+
+namespace StringLiteral {
+    fn terminator(t: Line) → Text {
+        match t {
+            LF => [lf],
+            CR => [cr],
+            LS => [ls],
+            PS => [ps],
+            CRLF => [cr, lf],
+        }
+    }
+
+    fn old_chars(x: Old) → Text {
+        match x {
+            LegacyZero => [symbol(Small(L0))],
+            OneOctal(d, _) => [symbol(d)],
+            TwoLow(a, b) => [symbol(Small(a)), symbol(b)],
+            TwoHigh(a, b) => [symbol(Large(a)), symbol(b)],
+            Three(a, b, c) => [symbol(Small(a)), symbol(b), symbol(c)],
+        }
+    }
+
+    fn eight → JSCodePoint { Identifiers::code(56) }
+
+    fn nine → JSCodePoint { Identifiers::code(57) }
+
+    fn print_one(p: Part) → Text {
+        match p {
+            Raw(c) => [c],
+            LineSeparator => [ls],
+            ParagraphSeparator => [ps],
+            Continuation(t) => [slash, ..terminator(t)],
+            SimpleEscape(x) => [slash, letter(x)],
+            Identity(c) => [slash, c],
+            NullEscape => [slash, symbol(Small(L0))],
+            Legacy(x) => [slash, ..old_chars(x)],
+            Eight => [slash, eight],
+            Nine => [slash, nine],
+            HexByte(a, b) => [slash, x_mark, DigitValue::letter(a), DigitValue::letter(b)],
+            Fixed(a, b, c, d) => IdentifierText::print_one(Fixed(a, b, c, d)),
+            Braces(ds, _, _) => IdentifierText::print_one(Braces(ds)),
+        }
+    }
+
+    fn first_octal(cs: Text) → Option<Octit × Text> {
+        match cs {
+            [] => None,
+            [c, ..tail] => scan_octit(c.value).map(λ d => ⟨d, tail⟩),
+        }
+    }
+
+    fn starts(cs: Text, c: JSCodePoint) → Bool {
+        match cs {
+            [] => false,
+            [x, .._] => is(x, c),
+        }
+    }
+
+    fn non_octal(cs: Text) → Bool { starts(cs, eight) || starts(cs, nine) }
+
+    fn decimal(cs: Text) → Bool { first_octal(cs).is_some() || non_octal(cs) }
+
+    fn escape_character(c: JSCodePoint) → Bool {
+        scan_simple(c.value).is_some() || decimal([c]) || is(c, x_mark) || is(c, u)
+    }
+
+    fn ordinary(q: Quote, c: JSCodePoint) → Bool {
+        ! is(c, fence(q)) && ! is(c, slash) && ! ASI::line(c.value)
+    }
+
+    fn non_escape(c: JSCodePoint) → Bool { ! escape_character(c) && ! ASI::line(c.value) }
+
+    fn permitted(q: Quote, p: Part, rest: Text) → Bool {
+        match p {
+            Raw(c) => ordinary(q, c),
+            Identity(c) => non_escape(c),
+            Continuation(CR) => ! starts(rest, lf),
+            NullEscape => ! decimal(rest),
+            Legacy(LegacyZero) => non_octal(rest),
+            Legacy(OneOctal(_, _)) => ! first_octal(rest).is_some(),
+            Legacy(TwoLow(_, _)) => ! first_octal(rest).is_some(),
+            _ => true,
+        }
+    }
+
+    fn Exact(q: Quote, raw: Text, z: Hit) → Sort {
+        permitted(q, z.fst, z.snd) ∧ print_one(z.fst) ++ z.snd = raw
+    }
+
+    theorem digit_prefix(c: Octit, rest: Text): first_octal([symbol(c), ..rest]) = Some(⟨c, rest⟩) {
+        rw(first_octal, read_symbol);
+        Refl()
+    }
+
+    theorem read_digit(cs: Text, z: Octit × Text, hit: first_octal(cs) = Some(z)): [symbol(z.fst), ..z.snd] = cs {
+        match cs generalizing (hit) {
+            [] => Option::none_ne_some(hit),
+            [c, ..tail] => {
+                rw(first_octal) in hit;
+                let ⟨d, read, same⟩ := Option::map_split(_, _, _, hit);
+                rw(-same, symbol_read(c, d, read));
+                Refl()
+            },
+        }
+    }
+
+    theorem octal_range(d: Octit): 48 <= symbol(d).value ∧ symbol(d).value < 56 {
+        match d {
+            Small(x) => match x {
+                _ => ⟨by decide, by decide⟩,
+            },
+            Large(x) => match x {
+                _ => ⟨by decide, by decide⟩,
+            },
+        }
+    }
+
+    priv fn recognizes(n: ℕ) → Bool { scan_octit(48 + n).is_some() }
+
+    theorem octal_iff(c: JSCodePoint, cs: Text): first_octal([c, ..cs]).is_some() ↔ 48 <= c.value ∧ c.value < 56 {
+        ⟨
+            λ ok => {
+                let z := first_octal([c, ..cs]).here(ok);
+                have read := Option::here_is(first_octal([c, ..cs]), ok);
+                have eq: symbol(z.fst) = c := cons_inj(read_digit(_, z, read)).fst;
+                rw(-eq);
+                octal_range(z.fst)
+            },
+            λ bounds => {
+                have lo := bounds.left;
+                have hi := bounds.right;
+                have cover: (8: ℕ).range().all(recognizes) := by decide;
+                have ok := List::all_iff.mp(cover)(c.value - 48, List::mem_range(8, c.value - 48).mpr(by omega));
+                have add: 48 + (c.value - 48) = c.value := by omega;
+                rw(recognizes, add) in ok;
+                rw(first_octal);
+                match found: scan_octit(c.value) generalizing (ok) {
+                    None => by ground,
+                    Some(_) => Refl(),
+                }
+            },
+        ⟩
+    }
+
+    theorem decimal_iff(c: JSCodePoint, cs: Text): decimal([c, ..cs]) ↔ 48 <= c.value ∧ c.value < 58 {
+        have tail: non_octal([c, ..cs]) ↔ c.value = 56 ∨ c.value = 57 := {
+            have test: non_octal([c, ..cs]) = (c.value == 56 || c.value == 57) := Refl();
+            rw(test);
+            by ground
+        };
+        rw(decimal);
+        ⟨
+            λ ok => match Bool::or_true_iff.mp(ok) {
+                Inl(h) => {
+                    let ⟨lo, hi⟩ := octal_iff(c, cs).mp(h);
+                    ⟨lo, by omega⟩
+                },
+                Inr(h) => match tail.mp(h) {
+                    Inl(eq) => ⟨by omega, by omega⟩,
+                    Inr(eq) => ⟨by omega, by omega⟩,
+                },
+            },
+            λ bounds => {
+                let ⟨lo, hi⟩ := bounds;
+                apply Bool::or_true_iff.mpr;
+                if small: c.value < 56 {
+                    Inl(octal_iff(c, cs).mpr(⟨lo, small⟩))
+                } else if mid: c.value < 57 {
+                    Inr(tail.mpr(Inl(by omega)))
+                } else {
+                    Inr(tail.mpr(Inr(by omega)))
+                }
+            },
+        ⟩
+    }
+}

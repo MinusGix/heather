@@ -3,6 +3,13 @@
 import self::string_literal_inputs;
 
 namespace StringLiteral {
+    fn delimiter(x: Quote) → ℕ {
+        match x {
+            Double => 34,
+            Single => 39,
+        }
+    }
+
     fn simple_char(x: Simple) → ℕ {
         match x {
             SingleQuote => 39,
@@ -15,6 +22,12 @@ namespace StringLiteral {
             Tab => 116,
             VerticalTab => 118,
         }
+    }
+
+    fn scan_simple(n: ℕ) → Option<Simple> {
+        let letters: List<Simple> :=
+            [SingleQuote, DoubleQuote, Backslash, Backspace, FormFeed, Newline, CarriageReturn, Tab, VerticalTab];
+        letters.find(λ d => simple_char(d) == n)
     }
 
     fn simple(x: Simple) → CodeUnit {
@@ -60,6 +73,12 @@ namespace StringLiteral {
             Large(H6) => DigitValue::Glyph::D6,
             Large(H7) => DigitValue::Glyph::D7,
         }
+    }
+
+    fn scan_octit(n: ℕ) → Option<Octit> {
+        let letters: List<Octit> :=
+            [Small(L0), Small(L1), Small(L2), Small(L3), Large(H4), Large(H5), Large(H6), Large(H7)];
+        letters.find(λ d => DigitValue::symbol(glyph(d)) == n)
     }
 
     fn octit(d: Octit) → ℕ {

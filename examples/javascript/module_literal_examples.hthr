@@ -1,0 +1,62 @@
+// In module code both escapes are legal string parts. The name check
+// must run on their combined UTF-16 value, after line continuation.
+import self::module_literals;
+
+namespace ModuleText::Concrete {
+    fn upper → CodeUnit { DigitValue::unit(UpperD, D8, D0, D0) }
+
+    fn lower → CodeUnit { DigitValue::unit(UpperD, UpperC, D0, D0) }
+
+    theorem high: UTF16::lead(upper) {
+        have eq: upper.value = 0xd800 := {
+            have quad: DigitValue::quad(UpperD, D8, D0, D0) = 0xd800 := {
+                rw(DigitValue::quad, DigitValue::digit);
+                by omega
+            };
+            quad
+        };
+        apply UTF16::lead_iff(upper).mpr;
+        rw(eq);
+        ⟨by omega, by omega⟩
+    }
+
+    theorem low: UTF16::trail(lower) {
+        have eq: lower.value = 0xdc00 := {
+            have quad: DigitValue::quad(UpperD, UpperC, D0, D0) = 0xdc00 := {
+                rw(DigitValue::quad, DigitValue::digit);
+                by omega
+            };
+            quad
+        };
+        apply UTF16::trail_iff(lower).mpr;
+        rw(eq);
+        ⟨by omega, by omega⟩
+    }
+
+    fn unpaired → Token("\"\\uD800\"") {
+        certify("\"\\uD800\"", ⟨Double, [Fixed(UpperD, D8, D0, D0)]⟩, Refl())
+    }
+
+    fn continued → Token("\"\\uD800\\\n\\uDC00\"") {
+        certify("\"\\uD800\\\n\\uDC00\"",
+            ⟨Double, [Fixed(UpperD, D8, D0, D0), Continuation(LF), Fixed(UpperD, UpperC, D0, D0)]⟩, Refl())
+    }
+
+    priv theorem lone(k: CodeUnit, lead: UTF16::lead(k)): (! UTF16::well([k]): Bool) {
+        have single := UTF16::single(k, [], by ground(UTF16::joins));
+        have bad: UTF16::surrogate(k) := by ground(UTF16::surrogate);
+        rw(UTF16::well, single, bad);
+        Refl()
+    }
+
+    theorem invalid: label_error(make_export_string(phrase(unpaired)).tree) {
+        rw(literal_test(unpaired));
+        lone(upper, high)
+    }
+
+    theorem valid: label_error(make_export_string(phrase(continued)).tree) = false {
+        have source: continued.value.value = [upper, lower] := Refl();
+        rw(literal_test(continued), source, UTF16::well, UTF16::double(upper, lower, [], high, low));
+        Refl()
+    }
+}

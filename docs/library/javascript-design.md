@@ -32,7 +32,7 @@ error checks and a runtime that connects all the operations.
 | Follow one rule from ECMA-262 into Heather | [Show `??`](#try-it), then [find its calls](#which-rule-made-this-call) |
 | Prove a rewrite that preserves getter effects and exceptions | [Simplifier](#a-simplifier-that-returns-its-proof) and [proofs for arbitrary operands](#proving-a-law-once) |
 | Inspect a disputed step and test a correction | [Edit a rule](#correcting-a-rule-without-forking-the-model), [loose equality](javascript-loose.md) and [edition review](#reviewing-another-edition) |
-| Decode strings and check escape spellings | [String literal values](#what-does-a-quoted-string-mean) |
+| Decode strings and check escape spellings | [String literal values](#what-does-a-quoted-string-mean) and the [checked reader](#can-the-reader-check-an-actual-string-token) |
 | Check module names before linking | [Early errors and diagnostics](#which-module-name-errors-can-heather-catch) |
 | Compare a direct re-export with exporting an import | [Check a source rewrite](#can-i-remove-an-intermediate-import) |
 | Trace imports and re-exports through a module graph | [From syntax to requests](#which-requests-does-a-module-make) and [the two-path example](#when-do-two-paths-export-the-same-namespace) |
@@ -1891,6 +1891,57 @@ scripts/ecma-import/translate.py --uses SV
 scripts/capped target/release/heather check examples/javascript/string_literal_examples.hthr
 ```
 
+### Can the reader check an actual string token?
+
+Yes. [`parse_text`](../../examples/javascript/string_reader.hthr) accepts
+one complete quoted literal. [`decode`](../../examples/javascript/string_codec.hthr)
+also checks the surrounding strictness and the String length bound.
+The underlying `parse` takes a list of ECMAScript code points, so it
+can also describe source containing unpaired surrogates.
+
+```js
+'\7'
+'use strict'
+```
+
+The second statement makes the first one a syntax error. Replace
+`'use strict'` with `'use\x20strict'`. The **decoded values are
+equal**, but the new spelling does not enable strict mode and the
+script yields code unit 7 for the first literal. The [example](../../examples/javascript/string_reader_examples.hthr)
+checks both source strings. [`later`](../../examples/javascript/string_directive.hthr)
+proves that for a first literal containing a restricted escape,
+the error occurs exactly when the rest of the prologue enables
+strict mode. `preserved_iff` gives the precise condition for replacing
+a literal in the prologue by a spelling made of braced escapes.
+
+| What the proofs check | Where to look |
+|---|---|
+| The grammar and one-character lookahead characterize the first part and the entire unconsumed suffix. | [`first_iff`](../../examples/javascript/string_prefix_complete.hthr) |
+| A token is accepted exactly when all its parts satisfy those conditions and print back to the entire input. The tree is unique. | [`exact` and `unique`](../../examples/javascript/string_reader_laws.hthr) |
+| The input length suffices to parse every grammatical spelling, with no fixed cutoff on leading zeroes. | [`enough`](../../examples/javascript/string_reader_laws.hthr) and [`read_iff`](../../examples/javascript/string_braced.hthr) |
+| For any bounded JavaScript String, either delimiter and any enclosing code, `decode(code, encode(q, s)) = Some(s)`. The source is all ASCII. | [`round_trip` and `source_ascii`](../../examples/javascript/string_codec.hthr) |
+
+The importer builds recognizers from the escape and digit tables.
+Heather's [prefix reader](../../examples/javascript/string_prefix.hthr)
+and [lookahead conditions](../../examples/javascript/string_spelling.hthr)
+are handwritten. They share the generated tables, the line terminator
+test with automatic semicolon insertion and the hex spelling with
+identifiers. The theorem checks correspondence between the reader
+and those conditions. Reviewing the projection from the standard is
+still necessary.
+
+For a [module token](../../examples/javascript/module_literals.hthr),
+a proposed value must equal the strict reader's result. The
+[name examples](../../examples/javascript/module_literal_examples.hthr)
+read `"\uD800"` and a leading and trailing surrogate separated by a
+line continuation. Both literals parse. Only the latter is a legal
+quoted export name.
+
+```sh
+scripts/capped target/release/heather check examples/javascript/string_reader_examples.hthr
+scripts/capped target/release/heather check examples/javascript/module_literal_examples.hthr
+```
+
 ### Can I remove an intermediate import?
 
 Consider these two **complete** modules.
@@ -1933,10 +1984,11 @@ check that projecting each overlapping module constructor gives the
 corresponding binding or scope constructor, including its tokens.
 The [worked example](../../examples/javascript/module_concrete_examples.hthr)
 checks the two printed strings with spaces between tokens and proves
-both diagnostics lists empty. The local and output identifiers are
-parsed. The quoted literals currently supply both their tokens and
-decoded values. These are grammar constructors with explicit leaves,
-so they do not yet parse general JavaScript text.
+both diagnostics lists empty. All four leaves now come from readers. `IdentifierText` checks the
+local and output identifiers. The strict literal reader decodes the
+requested name and module specifier from the quoted tokens.
+The larger module shapes are grammar constructors. These examples
+still stop short of parsing arbitrary JavaScript text.
 
 ```sh
 scripts/ecma-import/translate.py --show 'ImportSpecifier[1,0].ModuleSource'

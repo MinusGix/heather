@@ -1,0 +1,103 @@
+// The converse includes arbitrary continuations, arbitrary leading
+// zeroes in braces, and the special cases before decimal digits.
+import self::string_prefix_sound;
+
+namespace StringLiteral {
+    theorem no_simple(d: Octit): scan_simple(symbol(d).value) = None {
+        match d {
+            Small(x) => match x {
+                _ => Refl(),
+            },
+            Large(x) => match x {
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem take_digit(d: Octit, cs: Text): escaped(symbol(d), cs) = Some(number(d, cs)) {
+        rw(escaped, no_simple, read_symbol);
+        Refl()
+    }
+
+    theorem old(
+        q: Quote, x: Old, cs: Text,
+        ok: permitted(q, Legacy(x), cs),
+    ): escape_part(old_chars(x) ++ cs) = Some(⟨Legacy(x), cs⟩) {
+        match x generalizing (ok) {
+            LegacyZero => take_digit(Small(L0), cs).trans(cong_fn(Some, take_zero(cs, ok))),
+            OneOctal(d, nz) => take_digit(d, cs).trans(cong_fn(Some, take_one(d, nz, cs, ok))),
+            TwoLow(a, b) => take_digit(Small(a), [symbol(b), ..cs]).trans(cong_fn(Some, take_low(a, b, cs, ok))),
+            TwoHigh(a, b) => take_digit(Large(a), [symbol(b), ..cs]).trans(cong_fn(Some, take_high(a, b, cs))),
+            Three(a, b, c) =>
+                take_digit(Small(a), [symbol(b), symbol(c), ..cs]).trans(cong_fn(Some, take_three(a, b, c, cs))),
+        }
+    }
+
+    theorem take_identity(c: JSCodePoint, cs: Text, ok: non_escape(c)): escaped(c, cs) = Some(⟨Identity(c), cs⟩) {
+        rw(non_escape, escape_character, line_iff, decimal, first_octal, non_octal, starts) in ok;
+        rw(escaped);
+        match simple: scan_simple(c.value) generalizing (ok) {
+            Some(_) => by ground,
+            None => match d: scan_octit(c.value) generalizing (ok) {
+                Some(_) => by ground,
+                None => {
+                    have base: special(c, cs) = Some(⟨Identity(c), cs⟩) := { rw(special); by ground };
+                    base
+                },
+            },
+        }
+    }
+
+    theorem take_continuation(
+        q: Quote, t: Line, cs: Text,
+        ok: permitted(q, Continuation(t), cs),
+    ): escape_part(terminator(t) ++ cs) = Some(⟨Continuation(t), cs⟩) {
+        match t generalizing (ok) {
+            CR => cong_fn(Some, separate_cr(cs, ok)),
+            _ => Refl(),
+        }
+    }
+
+    theorem take_raw(q: Quote, c: JSCodePoint, cs: Text, ok: ordinary(q, c)): begin(q, c, cs) = Some(⟨Raw(c), cs⟩) {
+        have no: is(c, slash) = false := by ground(ordinary);
+        rw(begin, no, ok);
+        Refl()
+    }
+
+    theorem complete(
+        q: Quote, p: Part, rest: Text,
+        ok: permitted(q, p, rest),
+    ): first(q, print_one(p) ++ rest) = Some(⟨p, rest⟩) {
+        match p generalizing (ok) {
+            Raw(c) => take_raw(q, c, rest, ok),
+            LineSeparator => match q {
+                _ => Refl(),
+            },
+            ParagraphSeparator => match q {
+                _ => Refl(),
+            },
+            Continuation(t) => take_continuation(q, t, rest, ok),
+            SimpleEscape(x) => {
+                have simple: escaped(letter(x), rest) = Some(⟨SimpleEscape(x), rest⟩) := {
+                    rw(escaped, read_letter);
+                    Refl()
+                };
+                simple
+            },
+            Identity(c) => take_identity(c, rest, ok),
+            NullEscape => take_digit(Small(L0), rest).trans(cong_fn(Some, take_null(rest, ok))),
+            Legacy(x) => old(q, x, rest, ok),
+            Eight => Refl(),
+            Nine => Refl(),
+            HexByte(a, b) => take_byte(a, b, rest),
+            Fixed(a, b, c, d) => take_quad(a, b, c, d, rest),
+            Braces(ds, clean, fits) => { rw(brace_chars); take_brace(ds, clean, fits, rest) },
+        }
+    }
+
+    theorem first_iff(q: Quote, cs: Text, p: Part, rest: Text):
+        first(q, cs) = Some(⟨p, rest⟩) ↔ permitted(q, p, rest) ∧ print_one(p) ++ rest = cs
+    {
+        ⟨sound(q, cs, ⟨p, rest⟩), λ h => { rw(-h.right); complete(q, p, rest, h.left) }⟩
+    }
+}

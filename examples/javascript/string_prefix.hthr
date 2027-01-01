@@ -1,0 +1,100 @@
+// One part, without surrounding quotes. Keep the tail explicitly so
+// a caller can read subsequent parts and check the closing delimiter.
+import self::string_hex_read;
+import self::string_octal_read;
+
+namespace StringLiteral {
+    fn after_cr(cs: Text) → Hit {
+        match cs {
+            [] => ⟨Continuation(CR), []⟩,
+            [d, ..tail] => if is(d, lf) { ⟨Continuation(CRLF), tail⟩ } else { ⟨Continuation(CR), cs⟩ },
+        }
+    }
+
+    fn special(c: JSCodePoint, cs: Text) → Option<Hit> {
+        if is(c, eight) {
+            Some(⟨Eight, cs⟩)
+        } else if is(c, nine) {
+            Some(⟨Nine, cs⟩)
+        } else if is(c, x_mark) {
+            byte(cs)
+        } else if is(c, u) {
+            unicode(cs)
+        } else if is(c, cr) {
+            Some(after_cr(cs))
+        } else if is(c, lf) {
+            Some(⟨Continuation(LF), cs⟩)
+        } else if is(c, ls) {
+            Some(⟨Continuation(LS), cs⟩)
+        } else if is(c, ps) {
+            Some(⟨Continuation(PS), cs⟩)
+        } else {
+            Some(⟨Identity(c), cs⟩)
+        }
+    }
+
+    fn escaped(c: JSCodePoint, cs: Text) → Option<Hit> {
+        match scan_simple(c.value) {
+            Some(x) => Some(⟨SimpleEscape(x), cs⟩),
+            None => match scan_octit(c.value) {
+                Some(d) => Some(number(d, cs)),
+                None => special(c, cs),
+            },
+        }
+    }
+
+    fn escape_part(cs: Text) → Option<Hit> {
+        match cs {
+            [] => None,
+            [c, ..tail] => escaped(c, tail),
+        }
+    }
+
+    fn begin(q: Quote, c: JSCodePoint, cs: Text) → Option<Hit> {
+        if is(c, slash) {
+            escape_part(cs)
+        } else if ordinary(q, c) {
+            Some(⟨Raw(c), cs⟩)
+        } else if is(c, ls) {
+            Some(⟨LineSeparator, cs⟩)
+        } else if is(c, ps) {
+            Some(⟨ParagraphSeparator, cs⟩)
+        } else {
+            None
+        }
+    }
+
+    fn first(q: Quote, cs: Text) → Option<Hit> {
+        match cs {
+            [] => None,
+            [c, ..tail] => begin(q, c, tail),
+        }
+    }
+
+    theorem after_cr_exact(q: Quote, cs: Text): Exact(q, [slash, cr, ..cs], after_cr(cs)) {
+        match cs {
+            [] => ⟨Refl(), Refl()⟩,
+            [d, ..tail] => {
+                rw(after_cr);
+                if yes: is(d, lf) {
+                    rw(same(d, lf, yes));
+                    ⟨Refl(), Refl()⟩
+                } else {
+                    have no: (! starts([d, ..tail], lf): Bool) := by ground(starts);
+                    ⟨no, Refl()⟩
+                }
+            },
+        }
+    }
+
+    theorem separate_cr(cs: Text, no: (! starts(cs, lf): Bool)): after_cr(cs) = ⟨Continuation(CR), cs⟩ {
+        match cs generalizing (no) {
+            [] => Refl(),
+            [d, ..tail] => {
+                have stop: is(d, lf) = false := by ground(starts);
+                rw(after_cr, stop);
+                Refl()
+            },
+        }
+    }
+}
