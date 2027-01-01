@@ -1,0 +1,56 @@
+// The resource record is private. AddDisposableResource only records
+// an absent method for await using with a nullish initializer.
+import self::statement_inputs;
+import self::descriptors;
+
+namespace Disposal {
+    inductive Kind {
+        SyncDispose,
+        AsyncDispose,
+    }
+
+    // A supplied method can have undefined as its receiver.
+    inductive Resource<M> {
+        Registered(kind: Kind, receiver: Option<ℕ>, method: M),
+        EmptyAsync,
+    }
+
+    fn receiver(obj: Option<ℕ>) → Value {
+        match obj {
+            None => Undefined,
+            Some(id) => Object(id),
+        }
+    }
+
+    fn Completion → Sort { Statement::Record<Value> }
+
+    fn raised(e: Value) → Completion { Statement::Record::mk(Throwing(e), None) }
+
+    struct Progress {
+        needs: Bool,
+        awaited: Bool,
+        output: Completion,
+    }
+
+    // Allocation and the two ordinary definitions have no intervening
+    // user code. Only the fresh identity is returned to the algorithm.
+    struct Fields {
+        first: PropertyKey,
+        x: Value,
+        second: PropertyKey,
+        y: Value,
+    }
+
+    // Expose both sorts of await. Await(undefined) under a ! cannot
+    // reject, but still suspends. Other awaits can reject independently
+    // of whether the preceding call completed normally.
+    inductive Program<M> {
+        ExitDisposal(output: Completion),
+        InvokeDispose(method: M, self: Value, next: Result<Value, Value> → Program<M>),
+        AwaitDispose(value: Value, next: Result<Value, Value> → Program<M>),
+        AwaitUndefined(next: Program<M>),
+        Suppress(fields: Fields, next: ℕ → Program<M>),
+    }
+
+    fn Rest<M> → Sort { Progress → Program<M> }
+}

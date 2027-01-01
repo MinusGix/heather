@@ -1,0 +1,57 @@
+// Interpret a terminating interaction in an arbitrary store. Calls and
+// awaits may change it even on failure. The counters count only the
+// requests by this loop, excluding any nested cleanup in user code.
+import self::disposal;
+
+namespace Disposal {
+    fn failure(r: Result<Value, Value>) → ℕ {
+        match r {
+            Ok(_) => 0,
+            Err(_) => 1,
+        }
+    }
+
+    struct Handler<M, S> {
+        call: M → Value → Eval<S, Value>,
+        settle: Value → Eval<S, Value>,
+        barrier: S → S,
+        suppress: Fields → S → (ℕ × S),
+    }
+
+    struct Outcome<S> {
+        output: Completion,
+        state: S,
+        failures: ℕ,
+        allocations: ℕ,
+        awaits: ℕ,
+        barriers: ℕ,
+    }
+
+    fn Outcome::count<S>(o: Outcome<S>, r: Result<Value, Value>) → Outcome<S> {
+        o with { failures = o.failures + failure(r) }
+    }
+
+    fn execute<M, S>(h: Handler<M, S>, p: Program<M>) → S → Outcome<S> {
+        match p {
+            ExitDisposal(d) => λ s => Outcome::mk(d, s, 0, 0, 0, 0),
+            InvokeDispose(m, v, _) with (rest) => λ s => {
+                let a := h.call(m, v).run(s);
+                rest(a.fst, a.snd).count(a.fst)
+            },
+            AwaitDispose(v, _) with (rest) => λ s => {
+                let a := h.settle(v).run(s);
+                let out := rest(a.fst, a.snd).count(a.fst);
+                out with { awaits = Succ(out.awaits) }
+            },
+            AwaitUndefined(_) with (rest) => λ s => {
+                let out := rest(h.barrier(s));
+                out with { barriers = Succ(out.barriers) }
+            },
+            Suppress(fields, _) with (rest) => λ s => {
+                let a := h.suppress(fields, s);
+                let out := rest(a.fst, a.snd);
+                out with { allocations = out.allocations + 1 }
+            },
+        }
+    }
+}

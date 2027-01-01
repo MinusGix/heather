@@ -1,0 +1,86 @@
+// Connect the interaction tree to all terminating interpretations.
+import self::disposal_timing;
+import self::disposal_counts;
+import self::disposal_order;
+import self::disposal_wait;
+
+namespace Disposal {
+    fn Outcome::on<M, S>(o: Outcome<S>, p: Program<M>) → Sort {
+        Path(p, o.failures, o.allocations, o.output)
+    }
+
+    theorem follows<M, S>(h: Handler<M, S>, p: Program<M>): ∀ s: S, execute(h, p, s).on(p) {
+        match p {
+            ExitDisposal(_) => λ _ => ⟨Refl(), Refl(), Refl()⟩,
+            InvokeDispose(m, v, _) with (ih) => λ s => {
+                let a := h.call(m, v).run(s);
+                ⟨a.fst, _, Refl(), ih(a.fst, a.snd)⟩
+            },
+            AwaitDispose(v, _) with (ih) => λ s => {
+                let a := h.settle(v).run(s);
+                ⟨a.fst, _, Refl(), ih(a.fst, a.snd)⟩
+            },
+            AwaitUndefined(_) with (ih) => λ s => ih(h.barrier(s)),
+            Suppress(fields, _) with (ih) => λ s => {
+                let a := h.suppress(fields, s);
+                ⟨a.fst, _, Refl(), ih(a.fst, a.snd)⟩
+            },
+        }
+    }
+
+    theorem accounting<M, S>(h: Handler<M, S>, stack: List<Resource<M>>, c: Completion, s: S):
+        let o := execute(h, dispose(stack, c), s);
+        Balance(c, o.failures, o.allocations, o.output)
+    {
+        let o := execute(h, dispose(stack, c), s);
+        balanced(stack, c, o.failures, o.allocations, o.output, follows(h, dispose(stack, c), s))
+    }
+
+    fn Outcome::suspended<S>(o: Outcome<S>) → Sort { o.awaits ≠ 0 ∨ o.barriers ≠ 0 }
+
+    theorem necessary<M, S>(h: Handler<M, S>, p: Program<M>):
+        ∀ s: S, Suspends(EveryPath, p) → execute(h, p, s).suspended()
+    {
+        match p {
+            ExitDisposal(_) => λ _ no => false_elim(no),
+            InvokeDispose(m, v, _) with (ih) => λ s all => {
+                let a := h.call(m, v).run(s);
+                ih(a.fst, a.snd, all(a.fst))
+            },
+            AwaitDispose(_, _) => λ _ _ => Inl(succ_ne_zero(_)),
+            AwaitUndefined(_) => λ _ _ => Inr(succ_ne_zero(_)),
+            Suppress(fields, _) with (ih) => λ s all => {
+                let a := h.suppress(fields, s);
+                ih(a.fst, a.snd, all(a.fst))
+            },
+        }
+    }
+
+    theorem possible<M, S>(h: Handler<M, S>, p: Program<M>):
+        ∀ s: S, execute(h, p, s).suspended() → Suspends(SomePath, p)
+    {
+        match p {
+            ExitDisposal(_) => λ _ yes => match yes {
+                Inl(h) => h(Refl()),
+                Inr(h) => h(Refl()),
+            },
+            InvokeDispose(m, v, _) with (ih) => λ s yes => {
+                let a := h.call(m, v).run(s);
+                ⟨a.fst, ih(a.fst, a.snd, yes)⟩
+            },
+            AwaitDispose(_, _) => λ _ _ => (),
+            AwaitUndefined(_) => λ _ _ => (),
+            Suppress(fields, _) with (ih) => λ s yes => {
+                let a := h.suppress(fields, s);
+                ⟨a.fst, ih(a.fst, a.snd, yes)⟩
+            },
+        }
+    }
+
+    theorem guarantee<M, S>(
+        h: Handler<M, S>, stack: List<Resource<M>>, c: Completion, s: S,
+        member: EmptyAsync ∈ stack,
+    ): execute(h, dispose(stack, c), s).suspended() {
+        necessary(h, dispose(stack, c), s, must_wait(stack, c).mpr(member))
+    }
+}

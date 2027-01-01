@@ -1,0 +1,173 @@
+// Does disposal suspend before delivering the completion? Treat each
+// call as a choice among all normal and throwing results. No assumption
+// about the behavior of a particular user method is needed.
+import self::disposal;
+
+namespace Disposal {
+    inductive Paths {
+        SomePath,
+        EveryPath,
+    }
+
+    fn choose<A>(q: Paths, p: A → Sort) → Sort {
+        match q {
+            SomePath => ∃ a: A, p(a),
+            EveryPath => ∀ a: A, p(a),
+        }
+    }
+
+    fn Suspends<M>(q: Paths, p: Program<M>) → Sort {
+        match p {
+            ExitDisposal(_) => False,
+            InvokeDispose(_, _, _) with (rest) => choose(q, rest),
+            Suppress(_, _) with (rest) => choose(q, rest),
+            AwaitDispose(_, _) => Unit,
+            AwaitUndefined(_) => Unit,
+        }
+    }
+
+    fn trigger<M>(q: Paths, x: Resource<M>) → Bool {
+        match x {
+            EmptyAsync => true,
+            Registered(SyncDispose, _, _) => false,
+            Registered(AsyncDispose, _, _) => match q {
+                SomePath => true,
+                EveryPath => false,
+            },
+        }
+    }
+
+    theorem constant<A>(
+        q: Paths, p: A → Sort,
+        first: A,
+        b: Bool,
+        same: ∀ a: A, p(a) ↔ b = true,
+    ): choose(q, p) ↔ b = true {
+        match q {
+            SomePath => ⟨λ yes => { have ⟨a, hit⟩ := yes; same(a).mp(hit) }, λ h => ⟨first, same(first).mpr(h)⟩⟩,
+            EveryPath => ⟨λ all => same(first).mp(all(first)), λ h a => same(a).mpr(h)⟩,
+        }
+    }
+
+    theorem after_save<M>(
+        q: Paths, rest: Rest<M>, pending, b: Bool, c: Completion, r: Result<Value, Value>,
+        tail: ∀ d: Completion, Suspends(q, rest(Progress::mk(pending, false, d))) ↔ b = true,
+    ): Suspends(q, save(rest, Progress::mk(pending, false, c), r)) ↔ b = true {
+        match r {
+            Ok(_) => tail(c),
+            Err(x) => {
+                rw(save);
+                match c.effect {
+                    Throwing(_) => constant(q, _, 0, b, λ id => tail(raised(Object(id)))),
+                    _ => tail(raised(x)),
+                }
+            },
+        }
+    }
+
+    theorem through_sync<M>(
+        q: Paths, rest: Rest<M>, m: M, obj: Option<ℕ>, b: Bool, c: Completion,
+        tail: ∀ d: Completion, Suspends(q, rest(Progress::mk(false, false, d))) ↔ b = true,
+    ): Suspends(q, invoke(rest, Progress::mk(false, false, c), SyncDispose, m, obj)) ↔ b = true {
+        apply constant(q, _, Ok(Undefined), b);
+        λ r => match r {
+            _ => after_save(q, rest, false, b, c, r, tail),
+        }
+    }
+
+    theorem through_async<M>(
+        rest: Rest<M>, m: M, obj: Option<ℕ>, pending, b: Bool, c: Completion,
+        tail: ∀ d: Completion, Suspends(EveryPath, rest(Progress::mk(pending, false, d))) ↔ b = true,
+    ): Suspends(EveryPath, invoke(rest, Progress::mk(pending, false, c), AsyncDispose, m, obj)) ↔ b = true {
+        ⟨λ all => after_save(EveryPath, rest, pending, b, c, Err(Undefined), tail).mp(all(Err(Undefined))),
+            λ h r => match r {
+                Ok(_) => (),
+                Err(e) => after_save(EveryPath, rest, pending, b, c, Err(e), tail).mpr(h),
+            }⟩
+    }
+
+    theorem before_first<M>(items: List<Resource<M>>, q: Paths):
+        ∀ need: Bool, ∀ c: Completion,
+        Suspends(q, walk(items, Progress::mk(need, false, c))) ↔ (need || items.any(trigger(q)): Bool) = true
+    {
+        match items {
+            [] => λ need c => match need {
+                true => ⟨λ _ => Refl(), λ _ => ()⟩,
+                false => ⟨λ h => false_elim(h), λ h => impossible_ft(h)⟩,
+            },
+            [x, ..xs] with (ih) => λ need c => match x {
+                EmptyAsync => match need {
+                    _ => ih(true, c),
+                },
+                Registered(SyncDispose, obj, m) => match need {
+                    true => ⟨λ _ => Refl(), λ _ => ()⟩,
+                    false => through_sync(q, walk(xs), m, obj, xs.any(trigger(q)), c, ih(false)),
+                },
+                Registered(AsyncDispose, obj, m) => match q {
+                    SomePath => ⟨λ _ => by ground(trigger, List::any), λ _ => ⟨Ok(Undefined), ()⟩⟩,
+                    EveryPath => through_async(walk(xs), m, obj, need, need || xs.any(trigger(EveryPath)), c, ih(need)),
+                },
+            },
+        }
+    }
+
+    theorem suspends_iff<M>(q: Paths, stack: List<Resource<M>>, c: Completion):
+        Suspends(q, dispose(stack, c)) ↔ ∃ x ∈ stack, trigger(q, x)
+    {
+        have reversed := before_first(stack.rev(), q, false, c);
+        ⟨
+            λ h => {
+                have ⟨x, member, yes⟩ := List::any_iff.mp(reversed.mp(h));
+                ⟨x, Mem::reverse.mp(member), yes⟩
+            },
+            λ h => {
+                have ⟨x, member, yes⟩ := h;
+                reversed.mpr(List::any_iff.mpr(⟨x, Mem::reverse.mpr(member), yes⟩))
+            },
+        ⟩
+    }
+
+    // An async method alone can always throw before it returns a value
+    // to Await. A nullish await using forces a suspension on every path.
+    theorem must_wait<M>(stack: List<Resource<M>>, c: Completion):
+        Suspends(EveryPath, dispose(stack, c)) ↔ EmptyAsync ∈ stack
+    {
+        have iff := suspends_iff(EveryPath, stack, c);
+        ⟨
+            λ h => {
+                have ⟨x, member, yes⟩ := iff.mp(h);
+                match x {
+                    EmptyAsync => member,
+                    Registered(kind, _, _) => match kind {
+                        _ => false_elim(impossible_ft(yes)),
+                    },
+                }
+            },
+            λ member => iff.mpr(⟨EmptyAsync, member, Refl()⟩),
+        ⟩
+    }
+
+    theorem may_wait<M>(stack: List<Resource<M>>, c: Completion):
+        Suspends(SomePath, dispose(stack, c))
+            ↔ EmptyAsync ∈ stack ∨ ∃ obj: Option<ℕ>, ∃ m: M, Registered(AsyncDispose, obj, m) ∈ stack
+    {
+        have iff := suspends_iff(SomePath, stack, c);
+        ⟨
+            λ h => {
+                have ⟨x, member, yes⟩ := iff.mp(h);
+                match x {
+                    EmptyAsync => Inl(member),
+                    Registered(SyncDispose, _, _) => false_elim(impossible_ft(yes)),
+                    Registered(AsyncDispose, obj, m) => Inr(⟨obj, m, member⟩),
+                }
+            },
+            λ h => iff.mpr(match h {
+                Inl(occurs) => ⟨EmptyAsync, occurs, Refl()⟩,
+                Inr(found) => {
+                    have ⟨obj, m, member⟩ := found;
+                    ⟨Registered(AsyncDispose, obj, m), member, Refl()⟩
+                },
+            }),
+        ⟩
+    }
+}

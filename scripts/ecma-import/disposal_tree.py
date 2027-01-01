@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Compare the generated disposal loop with an independent JSON extraction."""
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from textwrap import dedent
+
+import disposal
+import draft
+from probe_results import OUT, check_bundle
+from source import read_algorithms
+from structured import require, unwrap
+import tree_patterns as t
+
+
+def header():
+    result = ("either a normal completion containing either an ECMAScript language value or ~empty~, "
+              "or an abrupt completion")
+    params = [t.node("Param", name=name, ty=ty, kind=t.node("Normal")) for name, ty in (
+        ("disposableResourceStack", "a List of Disposable Resource Records"),
+        ("completion", result),
+    )]
+    return t.node("AbstractOperationHead", isHostDefined=False, name="DisposeResources", params=params, retTy=result)
+
+
+def hidden(label, value):
+    def literal(name):
+        return t.node("StringLiteral", s=name, form=t.node("SyntaxLiteral"))
+
+    key = t.Choice(label, tuple((literal(k), k) for k in ("error", "suppressed")))
+    call = t.op("CreateNonEnumerableDataPropertyOrThrow", t.read("error"), key, t.read(value))
+    return t.node("PerformStep", expr=call)
+
+
+def tree():
+    """Every node is structured, including both checks of [[Type]]."""
+    result, pending = t.read("result"), t.read("outputCompletion")
+    value = t.read("result", "Value")
+    wrap = t.steps(
+        t.assign("result", value),
+        t.let("suppressed", t.read("outputCompletion", "Value")),
+        t.let("error", t.node("ErrorObjectLiteral", name="SuppressedError")),
+        hidden("first", "result"),
+        hidden("second", "suppressed"),
+        t.assign("outputCompletion", t.op("ThrowCompletion", t.read("error"))),
+    )
+    save = t.guard(t.predicate(pending, "Throw"), wrap, t.steps(t.assign("outputCompletion", result)))
+    sync = t.pair(t.read("kind"), t.node("EnumLiteral", name="sync-dispose"))
+    asynchronous = t.pair(t.read("kind"), t.node("EnumLiteral", name="async-dispose"))
+    call = t.steps(
+        t.let("result", t.op("Completion", t.op("Call", t.read("method"), t.read("value")))),
+        t.guard(t.compound(t.predicate(result, "Normal"), "And", asynchronous), t.steps(
+            t.assign("result", t.op("Completion", t.op("Await", value))),
+            t.assign("hasAwaited", t.bit("settled")),
+        )),
+        t.guard(t.predicate(result, "Throw"), t.steps(save)),
+    )
+    absent = t.steps(
+        t.node("AssertStep", cond=asynchronous),
+        t.assign("needsAwait", t.bit("absent")),
+        t.node("NoteStep", note="This indicates that either *undefined* or *null* was the initialized value of an "
+               "`await using` declaration or was passed to `AsyncDisposableStack.prototype.use`."),
+    )
+    undefined = t.node("UndefinedLiteral")
+    barrier = t.node("PerformStep", expr=t.op("! Await", undefined))
+    due = t.compound(t.pair(t.read("needsAwait"), t.TRUE), "And", t.pair(t.read("hasAwaited"), t.FALSE))
+    body = t.steps(
+        t.let("value", t.read("resource", "ResourceValue")),
+        t.let("kind", t.read("resource", "Kind")),
+        t.let("method", t.read("resource", "DisposeMethod")),
+        t.guard(t.compound(sync, "And", due), t.steps(barrier, t.assign("needsAwait", t.bit("reset")))),
+        t.guard(t.pair(t.read("method"), undefined, negative=True), call, absent),
+    )
+    return t.steps(
+        t.let("needsAwait", t.bit("need")),
+        t.let("hasAwaited", t.bit("wait")),
+        t.let("outputCompletion", t.read("completion")),
+        t.node("ForEachStep", ty=None, variable=t.variable("resource"), expr=t.read("disposableResourceStack"),
+               forward=False, body=body),
+        t.guard(due, t.steps(barrier)),
+        t.node("NoteStep", note="At this point _disposableResourceStack_ will never be used again. The contents "
+               "of _disposableResourceStack_ can be discarded in implementations, such as by garbage collection."),
+        t.returns(t.abrupt("?", pending)),
+    )
+
+
+def equations(head, body):
+    t.project(head, header())
+    bits = t.project(body, tree())
+    return f"""import disposal;
+
+// Equations recovered from ESMeta's structured DisposeResources.
+namespace Disposal {{
+    theorem initial<M>(xs: List<Resource<M>>, c: Completion):
+        dispose(xs, c) = walk(xs.rev(), Progress::mk({bits['need']}, {bits['wait']}, c))
+    {{ Refl() }}
+
+    theorem iteration<M>(x: Resource<M>, xs: List<Resource<M>>, p: Progress):
+        walk([x, ..xs], p) = step(walk(xs), x, p)
+    {{ Refl() }}
+
+    theorem final<M>(p: Progress):
+        walk<M>([], p) =
+            if p.needs && ! p.awaited {{ AwaitUndefined(ExitDisposal(p.output)) }} else {{ ExitDisposal(p.output) }}
+    {{ Refl() }}
+
+    theorem absent_method<M>(k: Rest<M>, p: Progress):
+        step(k, EmptyAsync, p) = k(p with {{ needs = {bits['absent']} }})
+    {{ Refl() }}
+
+    theorem synchronous<M>(k: Rest<M>, p: Progress, obj: Option<ℕ>, m: M):
+        step(k, Registered(SyncDispose, obj, m), p) =
+            if p.needs && ! p.awaited {{
+                AwaitUndefined(invoke(k, p with {{ needs = {bits['reset']} }}, SyncDispose, m, obj))
+            }} else {{
+                invoke(k, p, SyncDispose, m, obj)
+            }}
+    {{ Refl() }}
+
+    theorem asynchronous<M>(k: Rest<M>, p: Progress, obj: Option<ℕ>, m: M):
+        step(k, Registered(AsyncDispose, obj, m), p) = invoke(k, p, AsyncDispose, m, obj)
+    {{ Refl() }}
+
+    fn Responds<M>(p: Program<M>, m: M, obj: Option<ℕ>, expect: Result<Value, Value> → Program<M>) → Sort {{
+        let value := match obj {{
+            Some(id) => Object(id),
+            None => Undefined,
+        }};
+        match p {{
+            InvokeDispose(n, v, next) => n = m ∧ v = value ∧ ∀ r: Result<Value, Value>, next(r) = expect(r),
+            _ => False,
+        }}
+    }}
+
+    theorem direct<M>(k: Rest<M>, p: Progress, obj: Option<ℕ>, m: M):
+        Responds(invoke(k, p, SyncDispose, m, obj), m, obj, save(k, p))
+    {{
+        ⟨Refl(), match obj {{ _ => Refl(), }}, λ r => match r {{ _ => Refl(), }}⟩
+    }}
+
+    theorem after_call<M>(k: Rest<M>, p: Progress, obj: Option<ℕ>, m: M):
+        Responds(invoke(k, p, AsyncDispose, m, obj), m, obj, λ r => match r {{
+            Ok(v) => AwaitDispose(v, λ result => save(k, p with {{ awaited = {bits['settled']} }}, result)),
+            Err(x) => save(k, p, Err(x)),
+        }})
+    {{
+        ⟨Refl(), match obj {{ _ => Refl(), }}, λ r => match r {{ _ => Refl(), }}⟩
+    }}
+
+    theorem success<M>(k: Rest<M>, p: Progress, v: Value): save(k, p, Ok(v)) = k(p) {{ Refl() }}
+
+    theorem throwing<M>(k: Rest<M>, p: Progress, x: Value):
+        save(k, p, Err(x)) = match p.output.effect {{
+            Throwing(y) => Suppress(Fields::mk(StringKey(JSString::ascii("{bits['first']}")), x,
+                StringKey(JSString::ascii("{bits['second']}")), y),
+                λ id => k(p with {{ output = Statement::Record::mk(Throwing(Object(id)), None) }})),
+            _ => k(p with {{ output = Statement::Record::mk(Throwing(x), None) }}),
+        }}
+    {{
+        rw(save);
+        match p.output.effect {{ _ => Refl(), }}
+    }}
+}}
+"""
+
+
+def compare(directory, replay):
+    summary = (directory / "summary").read_text()
+    require(re.match(rf"^- version: {draft.REVISION}(?:\s|$)", summary), "expected ESMeta logs for the draft pin")
+    text = disposal.snapshot()
+    require(disposal.render(disposal.plan(text)) == disposal.OUTPUT.read_text(), "regenerate disposal.hthr")
+    rule, = read_algorithms(text, headers=disposal.HEADERS, productions={})
+    obj = unwrap(json.loads((directory / "algos-json" / "DisposeResources.json").read_text()), "Algorithm")
+    require(tuple(dedent(obj["code"]).strip().splitlines()) == rule.steps, "ESMeta read a different loop")
+    proof = equations(obj["head"], obj["body"])
+    OUT.mkdir(exist_ok=True, parents=True)
+    path = OUT / "disposal_tree.hthr"
+    path.write_text(proof, encoding="utf-8")
+    check_bundle(path, replay)
+    print(f"DisposeResources: header, {len(rule.steps)} steps and all interaction equations agree.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path, help="logs/extract for the draft pin")
+    parser.add_argument("--replay", action="store_true", help="also replay in both Rust kernels")
+    args = parser.parse_args()
+    try:
+        compare(args.directory, args.replay)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        sys.exit(str(error))
+
+
+if __name__ == "__main__":
+    main()

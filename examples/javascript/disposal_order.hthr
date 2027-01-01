@@ -1,0 +1,143 @@
+// The list of calls follows registration order backwards. All results
+// of each call, await and allocation lead to the same remaining calls.
+import self::disposal;
+
+namespace Disposal {
+    fn contacts<M>(items: List<Resource<M>>) → List<M × Value> {
+        match items {
+            [] => [],
+            [EmptyAsync, .._] with (rest) => rest,
+            [Registered(_, obj, m), .._] with (rest) => [(m, receiver(obj)), ..rest],
+        }
+    }
+
+    fn Calls<M>(p: Program<M>) → List<M × Value> → Sort {
+        match p {
+            ExitDisposal(_) => λ xs => xs = [],
+            InvokeDispose(m, v, _) with (rest) => λ xs => match xs {
+                [] => False,
+                [entry, ..tail] => entry = (m, v) ∧ ∀ r: Result<Value, Value>, rest(r, tail),
+            },
+            AwaitDispose(_, _) with (rest) => λ xs => ∀ r: Result<Value, Value>, rest(r, xs),
+            AwaitUndefined(_) with (rest) => rest,
+            Suppress(_, _) with (rest) => λ xs => ∀ id: ℕ, rest(id, xs),
+        }
+    }
+
+    theorem saved_calls<M>(
+        rest: Rest<M>, xs: List<M × Value>, p: Progress, reply: Result<Value, Value>,
+        all: ∀ u: Progress, Calls(rest(u), xs),
+    ): Calls(save(rest, p, reply), xs) {
+        match reply {
+            Ok(_) => all(p),
+            Err(x) => {
+                rw(save);
+                match p.output.effect {
+                    Throwing(_) => λ id => all(p with { output = raised(Object(id)) }),
+                    _ => all(p with { output = raised(x) }),
+                }
+            },
+        }
+    }
+
+    theorem invoke_calls<M>(
+        rest: Rest<M>, xs: List<M × Value>, p: Progress, kind: Kind, m: M, obj: Option<ℕ>,
+        all: ∀ u: Progress, Calls(rest(u), xs),
+    ): Calls(invoke(rest, p, kind, m, obj), [(m, receiver(obj)), ..xs]) {
+        apply And::mk(Refl());
+        λ r => match (r, kind) {
+            (Ok(_), AsyncDispose) => λ reply => saved_calls(rest, xs, p with { awaited = true }, reply, all),
+            _ => saved_calls(rest, xs, p, r, all),
+        }
+    }
+
+    theorem walk_calls<M>(items: List<Resource<M>>): ∀ p: Progress, Calls(walk(items, p), contacts(items)) {
+        match items {
+            [] => λ p => match p.needs && ! p.awaited {
+                _ => Refl(),
+            },
+            [x, ..tail] with (ih) => λ p => match x {
+                EmptyAsync => ih(p with { needs = true }),
+                Registered(AsyncDispose, obj, m) =>
+                    invoke_calls(walk(tail), contacts(tail), p, AsyncDispose, m, obj, ih),
+                Registered(SyncDispose, obj, m) => {
+                    rw(walk, step);
+                    match p.needs && ! p.awaited {
+                        true =>
+                            invoke_calls(walk(tail), contacts(tail), p with { needs = false }, SyncDispose, m, obj, ih),
+                        false => invoke_calls(walk(tail), contacts(tail), p, SyncDispose, m, obj, ih),
+                    }
+                },
+            },
+        }
+    }
+
+    theorem order<M>(stack: List<Resource<M>>, c: Completion): Calls(dispose(stack, c), contacts(stack.rev())) {
+        walk_calls(stack.rev(), Progress::mk(false, false, c))
+    }
+
+    theorem empty<M>(c: Completion): dispose<M>([], c) = ExitDisposal(c) { Refl() }
+
+    theorem contacts_append<M>(xs, ys: List<Resource<M>>): contacts(xs ++ ys) = contacts(xs) ++ contacts(ys) {
+        match xs {
+            [] => Refl(),
+            [x, .._] with (ih) => match x {
+                EmptyAsync => ih,
+                Registered(_, obj, m) => cong_fn(λ tail => [(m, receiver(obj)), ..tail], ih),
+            },
+        }
+    }
+
+    theorem backward<M>(stack: List<Resource<M>>): contacts(stack.rev()) = contacts(stack).rev() {
+        match stack {
+            [] => Refl(),
+            [x, ..xs] with (ih) => {
+                rw(List::rev, contacts_append, ih);
+                match x {
+                    EmptyAsync => append_nil(contacts(xs).rev()),
+                    Registered(_, _, _) => Refl(),
+                }
+            },
+        }
+    }
+
+    theorem all_called<M>(stack: List<Resource<M>>, c: Completion): Calls(dispose(stack, c), contacts(stack).rev()) {
+        rw(-backward);
+        order(stack, c)
+    }
+
+    // Quantify over every normal response, including a fulfilled await.
+    // An unexpected Suppress request also violates this contract.
+    fn Clean<M>(p: Program<M>) → Completion → Sort {
+        match p {
+            ExitDisposal(d) => λ c => d = c,
+            InvokeDispose(_, _, _) with (rest) => λ c => ∀ v: Value, rest(Ok(v), c),
+            AwaitDispose(_, _) with (rest) => λ c => ∀ v: Value, rest(Ok(v), c),
+            AwaitUndefined(_) with (rest) => rest,
+            Suppress(_, _) => λ _ => False,
+        }
+    }
+
+    theorem walk_clean<M>(items: List<Resource<M>>): ∀ p: Progress, Clean(walk(items, p), p.output) {
+        match items {
+            [] => λ p => match p.needs && ! p.awaited {
+                _ => Refl(),
+            },
+            [x, .._] with (ih) => λ p => match x {
+                EmptyAsync => ih(p with { needs = true }),
+                Registered(AsyncDispose, _, _) => λ _ _ => ih(p with { awaited = true }),
+                Registered(SyncDispose, _, _) => {
+                    rw(walk, step);
+                    match p.needs && ! p.awaited {
+                        true => λ _ => ih(p with { needs = false }),
+                        false => λ _ => ih(p),
+                    }
+                },
+            },
+        }
+    }
+
+    theorem successful<M>(stack: List<Resource<M>>, c: Completion): Clean(dispose(stack, c), c) {
+        walk_clean(stack.rev(), Progress::mk(false, false, c))
+    }
+}

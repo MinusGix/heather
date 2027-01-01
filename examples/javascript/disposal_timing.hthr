@@ -1,0 +1,125 @@
+// Apply the handler one request at a time. State on the next request
+// includes every change made by a throwing call or rejecting await.
+import self::disposal_run;
+
+namespace Disposal {
+    theorem call_step<M, S>(
+        h: Handler<M, S>, s, t: S, m: M, v: Value, k: Result<Value, Value> → Program<M>, r: Result<Value, Value>,
+        response: h.call(m, v).run(s) = (r, t),
+    ): execute(h, InvokeDispose(m, v, k), s) = execute(h, k(r), t).count(r) {
+        rw(execute, response);
+        Refl()
+    }
+
+    fn Outcome::waited<S>(o: Outcome<S>) → Outcome<S> { o with { awaits = Succ(o.awaits) } }
+
+    fn Outcome::paused<S>(o: Outcome<S>) → Outcome<S> { o with { barriers = Succ(o.barriers) } }
+
+    theorem await_step<M, S>(
+        h: Handler<M, S>, s, t: S, v: Value, k: Result<Value, Value> → Program<M>, r: Result<Value, Value>,
+        response: h.settle(v).run(s) = (r, t),
+    ): execute(h, AwaitDispose(v, k), s) = execute(h, k(r), t).count(r).waited() {
+        rw(execute, response);
+        Refl()
+    }
+
+    theorem pause_step<M, S>(h: Handler<M, S>, s: S, k: Program<M>):
+        execute(h, AwaitUndefined(k), s) = execute(h, k, h.barrier(s)).paused()
+    {
+        Refl()
+    }
+
+    // A nullish entry seen first creates a pending wait. A throw
+    // before Await does not discharge it. The following sync call sees
+    // the state after an extra Await(undefined).
+    fn mixed<M>(m, n: M, a, b: ℕ, v: Value) → Program<M> {
+        dispose([Registered(SyncDispose, Some(a), m), Registered(AsyncDispose, Some(b), n), EmptyAsync],
+            Statement::Record::mk(Returning(v), None))
+    }
+
+    theorem opened<M>(m, n: M, a, b: ℕ, v: Value):
+        mixed(m, n, a, b, v) = invoke(step(finish, Registered(SyncDispose, Some(a), m)),
+            Progress::mk(true, false, Statement::Record::mk(Returning(v), None)), AsyncDispose, n, Some(b))
+    {
+        Refl()
+    }
+
+    theorem immediate<M, S>(
+        h: Handler<M, S>, s, t, u: S, m, n: M, a, b: ℕ, v, x, y: Value,
+        first: h.call(n, Object(b)).run(s) = (Err(x), t),
+        second: h.call(m, Object(a)).run(h.barrier(t)) = (Ok(y), u),
+    ): execute(h, mixed(m, n, a, b, v), s) = Outcome::mk(raised(x), u, 1, 0, 0, 1) {
+        rw(opened, invoke);
+        rw(call_step(h, s, t, n, Object(b), _, Err(x), first));
+        rw(save, step, pause_step, invoke);
+        rw(call_step(h, h.barrier(t), u, m, Object(a), _, Ok(y), second));
+        Refl()
+    }
+
+    theorem rejected<M, S>(
+        h: Handler<M, S>, s, t, u, z: S, m, n: M, a, b: ℕ, v, promise, x, y: Value,
+        first: h.call(n, Object(b)).run(s) = (Ok(promise), t),
+        rejected: h.settle(promise).run(t) = (Err(x), u),
+        second: h.call(m, Object(a)).run(u) = (Ok(y), z),
+    ): execute(h, mixed(m, n, a, b, v), s) = Outcome::mk(raised(x), z, 1, 0, 1, 0) {
+        rw(opened, invoke);
+        rw(call_step(h, s, t, n, Object(b), _, Ok(promise), first));
+        rw(await_step(h, t, u, promise, _, Err(x), rejected), save, step, invoke);
+        rw(call_step(h, u, z, m, Object(a), _, Ok(y), second));
+        Refl()
+    }
+
+    theorem together<M, S>(h: Handler<M, S>, s: S, c: Completion):
+        execute(h, dispose([EmptyAsync, EmptyAsync], c), s) = Outcome::mk(c, h.barrier(s), 0, 0, 0, 1)
+    {
+        Refl()
+    }
+
+    theorem apart<M, S>(
+        h: Handler<M, S>, s, t: S, obj: Option<ℕ>, m: M, c: Completion, y: Value,
+        hit: h.call(m, receiver(obj)).run(h.barrier(s)) = (Ok(y), t),
+    ): execute(h, dispose([EmptyAsync, Registered(SyncDispose, obj, m), EmptyAsync], c), s) =
+        Outcome::mk(c, h.barrier(t), 0, 0, 0, 2)
+    {
+        let sync := Registered(SyncDispose, obj, m);
+        have open: dispose([EmptyAsync, sync, EmptyAsync], c) =
+            AwaitUndefined(invoke(step(finish, EmptyAsync), Progress::mk(false, false, c), SyncDispose, m, obj)) := Refl();
+        rw(open, pause_step, invoke, call_step(h, h.barrier(s), t, m, receiver(obj), _, Ok(y), hit));
+        Refl()
+    }
+
+    theorem pack_step<M, S>(
+        h: Handler<M, S>, s, t: S, pair: Fields, k: ℕ → Program<M>, id: ℕ,
+        response: h.suppress(pair, s) = (id, t),
+    ):
+        let out := execute(h, k(id), t);
+        execute(h, Suppress(pair, k), s) = out with { allocations = out.allocations + 1 }
+    {
+        rw(execute, response);
+        Refl()
+    }
+
+    fn error_key → PropertyKey { StringKey(JSString::ascii("error")) }
+
+    fn suppressed_key → PropertyKey { StringKey(JSString::ascii("suppressed")) }
+
+    theorem layout(x, y: Value): fields(x, y) = Fields::mk(error_key, x, suppressed_key, y) {
+        Refl()
+    }
+
+    // The new error is the first argument. The pending throw becomes
+    // the suppressed value, even when the two values are identical.
+    theorem two_errors<M, S>(
+        h: Handler<M, S>, s, t, u: S, m: M, obj: Option<ℕ>, x, y: Value, id: ℕ,
+        fail: h.call(m, receiver(obj)).run(s) = (Err(x), t),
+        wrap: h.suppress(fields(x, y), t) = (id, u),
+    ): execute(h, dispose([Registered(SyncDispose, obj, m)], raised(y)), s) =
+        Outcome::mk(raised(Object(id)), u, 1, 1, 0, 0)
+    {
+        have open: dispose([Registered(SyncDispose, obj, m)], raised(y)) =
+            invoke(finish, Progress::mk(false, false, raised(y)), SyncDispose, m, obj) := Refl();
+        rw(open, invoke, call_step(h, s, t, m, receiver(obj), _, Err(x), fail), save);
+        rw(pack_step(h, t, u, fields(x, y), _, id, wrap));
+        Refl()
+    }
+}

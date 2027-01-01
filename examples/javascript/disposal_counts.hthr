@@ -1,0 +1,157 @@
+// Count only failures of calls and awaits. Allocation of a SuppressedError
+// consumes two pending errors and produces one. Neither side of the
+// equation counts bookkeeping waits on undefined.
+import self::disposal_run;
+
+namespace Disposal {
+    fn thrown(c: Completion) → ℕ {
+        match c.effect {
+            Throwing(_) => 1,
+            _ => 0,
+        }
+    }
+
+    fn reply(next: Result<Value, Value> → ℕ → ℕ → Completion → Sort) → ℕ → ℕ → Completion → Sort {
+        λ f a d => ∃ r: Result<Value, Value>, ∃ n: ℕ, f = n + failure(r) ∧ next(r, n, a, d)
+    }
+
+    // A complete path through a program, quantified over all replies.
+    fn Path<M>(p: Program<M>) → ℕ → ℕ → Completion → Sort {
+        match p {
+            ExitDisposal(c) => λ f a d => f = 0 ∧ a = 0 ∧ d = c,
+            InvokeDispose(_, _, _) with (rest) => reply(rest),
+            AwaitDispose(_, _) with (rest) => reply(rest),
+            AwaitUndefined(_) with (rest) => rest,
+            Suppress(_, _) with (rest) => λ f a d => ∃ id: ℕ, ∃ k: ℕ, a = k + 1 ∧ rest(id, f, k, d),
+        }
+    }
+
+    struct Balance(c: Completion, failed, allocated: ℕ, d: Completion) {
+        same: failed = 0 → d = c,
+        abrupt: failed ≠ 0 → thrown(d) = 1,
+        count: failed + thrown(c) = allocated + thrown(d),
+    }
+
+    fn Balanced<M>(p: Program<M>, c: Completion) → Sort {
+        ∀ f: ℕ, ∀ a: ℕ, ∀ d: Completion, Path(p, f, a, d) → Balance(c, f, a, d)
+    }
+
+    theorem propagate(x: Value, f, a: ℕ, d: Completion, old: Balance(raised(x), f, a, d)): thrown(d) = 1 {
+        if h: f = 0 {
+            rw(old.same(h));
+            Refl()
+        } else {
+            old.abrupt(h)
+        }
+    }
+
+    theorem after_error<M>(
+        rest: Rest<M>, p: Progress, x: Value, f, a: ℕ, d: Completion,
+        tail: ∀ u: Progress, Balanced(rest(u), u.output),
+        path: Path(save(rest, p, Err(x)), f, a, d),
+    ): Balance(p.output, f + 1, a, d) {
+        rw(save) in path;
+        have impossible: f + 1 ≠ 0 := by omega;
+        match h: p.output.effect {
+            Throwing(_) => {
+                have ⟨id, k, inc, next⟩ := path;
+                have old := tail(p with { output = raised(Object(id)) }, f, k, d, next);
+                have prev: thrown(p.output) = 1 := by rw(thrown, h);
+                have less: f + 1 = k + thrown(d) := old.count;
+                Balance::mk(λ eq => false_elim(impossible(eq)), λ _ => propagate(Object(id), f, k, d, old), by omega)
+            },
+            _ => {
+                have old := tail(p with { output = raised(x) }, f, a, d, path);
+                have prev: thrown(p.output) = 0 := by rw(thrown, h);
+                have less: f + 1 = a + thrown(d) := old.count;
+                Balance::mk(λ eq => false_elim(impossible(eq)), λ _ => propagate(x, f, a, d, old), by omega)
+            },
+        }
+    }
+
+    theorem after_reply<M>(
+        rest: Rest<M>, p: Progress, r: Result<Value, Value>, f, a: ℕ, d: Completion,
+        tail: ∀ u: Progress, Balanced(rest(u), u.output),
+        path: Path(save(rest, p, r), f, a, d),
+    ): Balance(p.output, f + failure(r), a, d) {
+        match r {
+            Ok(_) => { rw(failure, plus_zero_right); tail(p, f, a, d, path) },
+            Err(x) => after_error(rest, p, x, f, a, d, tail, path),
+        }
+    }
+
+    theorem balanced_call<M>(
+        rest: Rest<M>, p: Progress, kind: Kind, m: M, obj: Option<ℕ>,
+        tail: ∀ u: Progress, Balanced(rest(u), u.output),
+    ): Balanced(invoke(rest, p, kind, m, obj), p.output) {
+        λ f a d path => {
+            have ⟨r, n, count, then⟩ := path;
+            rw(count);
+            match (r, kind) {
+                (Ok(_), AsyncDispose) => {
+                    have ⟨result, k, eq, next⟩ := then;
+                    rw(failure, plus_zero_right, eq);
+                    after_reply(rest, p with { awaited = true }, result, k, a, d, tail, next)
+                },
+                _ => after_reply(rest, p, r, n, a, d, tail, then),
+            }
+        }
+    }
+
+    theorem at_end<M>(c: Completion): Balanced<M>(ExitDisposal(c), c) {
+        λ f a d path => {
+            have ⟨none, zero, same⟩ := path;
+            Balance::mk(λ _ => same, λ h => false_elim(h(none)), by rw(same, none, zero))
+        }
+    }
+
+    theorem walk_balanced<M>(items: List<Resource<M>>): ∀ p: Progress, Balanced(walk(items, p), p.output) {
+        match items {
+            [] => λ p => match p.needs && ! p.awaited {
+                _ => at_end<M>(p.output),
+            },
+            [x, ..xs] with (ih) => λ p => match x {
+                EmptyAsync => ih(p with { needs = true }),
+                Registered(AsyncDispose, obj, m) => balanced_call(walk(xs), p, AsyncDispose, m, obj, ih),
+                Registered(SyncDispose, obj, m) => {
+                    rw(walk, step);
+                    match p.needs && ! p.awaited {
+                        true => balanced_call(walk(xs), p with { needs = false }, SyncDispose, m, obj, ih),
+                        false => balanced_call(walk(xs), p, SyncDispose, m, obj, ih),
+                    }
+                },
+            },
+        }
+    }
+
+    theorem balanced<M>(stack: List<Resource<M>>, c: Completion): Balanced(dispose(stack, c), c) {
+        walk_balanced(stack.rev(), Progress::mk(false, false, c))
+    }
+
+    // With an earlier throw every new failure needs its own wrapper.
+    theorem already_throwing<M>(
+        stack: List<Resource<M>>, x: Value, f, a: ℕ, d: Completion,
+        path: Path(dispose(stack, raised(x)), f, a, d),
+    ): thrown(d) = 1 ∧ a = f {
+        have law := balanced(stack, raised(x), f, a, d, path);
+        have final := propagate(x, f, a, d, law);
+        have eq: f + 1 = a + thrown(d) := law.count;
+        ⟨final, by omega⟩
+    }
+
+    // Otherwise the first failure replaces the pending completion directly.
+    theorem first_failure<M>(
+        stack: List<Resource<M>>, c: Completion, f, a: ℕ, d: Completion,
+        clear: thrown(c) = 0,
+        path: Path(dispose(stack, c), f, a, d),
+    ): (f = 0 ∧ a = 0 ∧ d = c) ∨ (f = a + 1 ∧ thrown(d) = 1) {
+        have law := balanced(stack, c, f, a, d, path);
+        have eq := law.count;
+        if no: f = 0 {
+            Inl(⟨no, by omega, law.same(no)⟩)
+        } else {
+            have final := law.abrupt(no);
+            Inr(⟨by omega, final⟩)
+        }
+    }
+}

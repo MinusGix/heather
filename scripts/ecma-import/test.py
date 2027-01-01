@@ -93,6 +93,8 @@ import typed_create_tree
 import typed_index_tree
 import typed_key_tree
 import descriptor_editions
+import disposal
+import disposal_tree
 import descriptor_tree
 import display_tree
 import tree_patterns
@@ -9596,6 +9598,101 @@ class OwnershipTests(unittest.TestCase):
                 self.assertIn("ownership_check.hthr:", rejected.stdout)
 
 
+class DisposalTests(unittest.TestCase):
+    def test_pinned_disposal_and_local_names(self):
+        text = disposal.snapshot()
+        loop = disposal.plan(text)
+        self.assertEqual(disposal.render(loop), disposal.OUTPUT.read_text())
+        self.assertEqual((loop.first, loop.second), ("error", "suppressed"))
+        renamed = text
+        for name in ("disposableResourceStack", "completion", "outputCompletion", "needsAwait",
+                     "hasAwaited", "resource", "kind", "value", "method", "result", "error", "suppressed"):
+            renamed = renamed.replace(f"_{name}_", f"_{name}2_")
+        self.assertEqual(disposal.plan(renamed), loop)
+        with self.assertRaisesRegex(ValueError, "expected spec.html"):
+            disposal.snapshot(text.encode())
+
+    def test_disposal_checks_order_receivers_and_failure_edges(self):
+        text = disposal.snapshot()
+        for old, new in (
+            ("[[Kind]]\n", "[[Hint]]\n"),
+            ("ordinary objects", "exotic objects"),
+            ("_completion_: either", "_completion_: normally"),
+            ("_hasAwaited_ be", "_needsAwait_ be"),
+            ("reverse List order", "List order"),
+            ("_resource_.[[ResourceValue]]", "_resource_.[[DisposeMethod]]"),
+            ("_kind_ is ~sync-dispose~", "_kind_ is ~async-dispose~"),
+            ("! Await(*undefined*)", "? Await(*undefined*)"),
+            ("Call(_method_, _value_)", "Call(_value_, _method_)"),
+            ("a normal completion and _kind_", "a throw completion and _kind_"),
+            ("Await(_result_.[[Value]])", "Await(_result_)"),
+            ("_outputCompletion_ is a throw", "_result_ is a throw"),
+            ("*SuppressedError* object", "*Error* object"),
+            ('*"error"*, _result_', '*"error"*, _suppressed_'),
+            ('_error_, *"suppressed"*', '_suppressed_, *"suppressed"*'),
+            ("ThrowCompletion(_error_)", "ThrowCompletion(_suppressed_)"),
+            ("Assert: _kind_ is ~async-dispose~", "Assert: _kind_ is ~sync-dispose~"),
+            ("Return ? _outputCompletion_.", "Return ! _outputCompletion_."),
+            ("Return ? _outputCompletion_.", "Return ? _outputCompletion_.\n        1. Return ~unused~."),
+        ):
+            with self.subTest(old=old):
+                self.assertIn(old, text)
+                with self.assertRaises(ValueError):
+                    disposal.plan(text.replace(old, new, 1))
+
+    def test_disposal_reads_each_flag_and_both_names(self):
+        text = disposal.snapshot()
+        loop = disposal.plan(text)
+        for old, field, value in (("_needsAwait_ be *false*", "needs", "true"),
+                                  ("_hasAwaited_ be *false*", "awaited", "true"),
+                                  ("_needsAwait_ to *false*", "after_barrier", "true"),
+                                  ("_hasAwaited_ to *true*", "after_await", "false"),
+                                  ("_needsAwait_ to *true*", "absent", "false")):
+            with self.subTest(old=old):
+                changed = text.replace(old, old.split("*")[0] + f"*{value}*")
+                plan = disposal.plan(changed)
+                self.assertEqual(plan, replace(loop, **{field: value}))
+                self.assertNotEqual(disposal.render(plan), disposal.render(loop))
+        for name, field in (("error", "first"), ("suppressed", "second")):
+            plan = disposal.plan(text.replace(f'*"{name}"*', '*"other"*'))
+            self.assertEqual(plan, replace(loop, **{field: "other"}))
+            self.assertIn('JSString::ascii("other")', disposal.render(plan))
+
+    def test_disposal_tree_reads_both_branches_and_checks_all_markers(self):
+        # Exercise projection without requiring ESMeta in an offline test.
+        # The independent comparison command reads the real extracted JSON.
+        def fill(p):
+            if isinstance(p, tree_patterns.Choice):
+                picks = {"need": "false", "wait": "false", "reset": "false", "settled": "true", "absent": "true",
+                         "first": "error", "second": "suppressed"}
+                value, = [entry for entry, result in p.cases if result == picks[p.label]]
+                return value
+            if isinstance(p, dict):
+                return {key: fill(value) for key, value in p.items()}
+            if isinstance(p, list):
+                return list(map(fill, p))
+            return p
+
+        head = disposal_tree.header()
+        body = fill(disposal_tree.tree())
+        proof = disposal_tree.equations(head, body)
+        self.assertIn("Progress::mk(false, false, c)", proof)
+        self.assertIn('ascii("suppressed")', proof)
+        with self.assertRaises(ValueError):
+            disposal_tree.equations(json.loads(json.dumps(head).replace("Normal", "Optional", 1)), body)
+        data = json.dumps(body)
+        for old, new in (('"forward": false', '"forward": true'), ('"forward": false', '"forward": 0'),
+                         ("ResourceValue", "Value"), ("DisposeMethod", "Kind"), ("sync-dispose", "async-dispose"),
+                         ('"check": false', '"check": true'), ('"check": true', '"check": false'),
+                         ('"Normal"', '"Throw"'), ('"Call"', '"Await"'), ('"SuppressedError"', '"Error"'),
+                         ('"s": "error"', '"s": "name"'), ("ThrowCompletion", "NormalCompletion")):
+            self.assertIn(old, data)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                disposal_tree.equations(head, json.loads(data.replace(old, new, 1)))
+        wrong = json.loads(data.replace('"FalseLiteral"', '"TrueLiteral"', 1))
+        self.assertIn("Progress::mk(true, false, c)", disposal_tree.equations(head, wrong))
+
+
 class DescriptorTests(unittest.TestCase):
     def test_esmeta_key_traversal_rejects_changed_targets_and_order(self):
         def var(name):
@@ -13683,6 +13780,20 @@ class Check(unittest.TestCase):
                          ("EnumerableKey, ConfigurableKey", "ConfigurableKey, EnumerableKey")):
             with self.subTest(change=new):
                 self.reject_mutation(PUBLIC_LOOKUP, old, new, "display_order.hthr")
+
+    def test_disposal_laws_reject_changed_calls_flags_and_errors(self):
+        for old, wrong, proof in (
+            ("stack.rev()", "stack", "order"),
+            ("method, receiver(obj)", "method, Undefined", "order"),
+            ("p with { needs = true }", "p with { needs = false }", "wait"),
+            ("p with { needs = false }", "p with { needs = true }", "timing"),
+            ("p with { awaited = true }", "p with { awaited = false }", "timing"),
+            ("rest(p with { output = raised(x) })", "rest(p)", "counts"),
+            ("fields(x, y)", "fields(y, x)", "timing"),
+            ('ascii("suppressed")', 'ascii("error")', "timing"),
+        ):
+            with self.subTest(old=old):
+                self.reject_mutation(disposal.OUTPUT, old, wrong, f"disposal_{proof}.hthr")
 
     def test_hidden_property_laws_reject_changed_attributes_and_value(self):
         for change in ("v, false, false, true", "v, true, true, true", "v, true, false, false",

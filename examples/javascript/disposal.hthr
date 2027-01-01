@@ -1,0 +1,56 @@
+// Translated from tc39/ecma262@db75a09a00ea648ad4e66657162e7b43f21922f8, spec.html.
+// © Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/disposal.py --write.
+import self::disposal_inputs;
+
+// ECMA-262 draft #sec-disposeresources
+namespace Disposal {
+    fn fields(newer, older: Value) → Fields {
+        Fields::mk(StringKey(JSString::ascii("error")), newer, StringKey(JSString::ascii("suppressed")), older)
+    }
+
+    // 4.5.3. Save a failure and continue with the remaining records.
+    fn save<M>(rest: Rest<M>, p: Progress, result: Result<Value, Value>) → Program<M> {
+        match result {
+            Ok(_) => rest(p),
+            Err(x) => match p.output.effect {
+                Throwing(y) => Suppress(fields(x, y), λ id => rest(p with { output = raised(Object(id)) })),
+                _ => rest(p with { output = raised(x) }),
+            },
+        }
+    }
+
+    // 4.5.1 and 4.5.2. A synchronous throw skips the await.
+    fn invoke<M>(rest: Rest<M>, p: Progress, kind: Kind, method: M, obj: Option<ℕ>) → Program<M> {
+        InvokeDispose(method, receiver(obj), λ result => match (result, kind) {
+            (Ok(v), AsyncDispose) => AwaitDispose(v, save(rest, p with { awaited = true })),
+            _ => save(rest, p, result),
+        })
+    }
+
+    fn step<M>(rest: Rest<M>, resource: Resource<M>, p: Progress) → Program<M> {
+        match resource {
+            Registered(SyncDispose, obj, m) => if p.needs && ! p.awaited {
+                AwaitUndefined(invoke(rest, p with { needs = false }, SyncDispose, m, obj))
+            } else {
+                invoke(rest, p, SyncDispose, m, obj)
+            },
+            Registered(AsyncDispose, obj, m) => invoke(rest, p, AsyncDispose, m, obj),
+            EmptyAsync => rest(p with { needs = true }),
+        }
+    }
+
+    fn finish<M>(p: Progress) → Program<M> {
+        if p.needs && ! p.awaited { AwaitUndefined(ExitDisposal(p.output)) } else { ExitDisposal(p.output) }
+    }
+
+    fn walk<M>(items: List<Resource<M>>) → Rest<M> {
+        match items {
+            [] => finish,
+            [x, .._] with (rest) => step(rest, x),
+        }
+    }
+
+    fn dispose<M>(stack: List<Resource<M>>, pending: Completion) → Program<M> {
+        walk(stack.rev(), Progress::mk(false, false, pending))
+    }
+}

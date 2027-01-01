@@ -1816,8 +1816,10 @@ The unmapped algorithm still agrees directly.
 The draft inserts a step in `NewDeclarativeEnvironment`. The
 [comparison](../../scripts/ecma-import/declarative.py) requires the same
 empty binding map and outer handle, plus an empty `[[DisposableResourceStack]]`.
-The proof works for every element type. It does not establish the behavior
-of disposal or of `using` declarations.
+The proof works for every element type. The separate [disposal loop](javascript-disposal.md)
+checks the draft's record table and all 33 steps of `DisposeResources`.
+It proves reverse call order and [when an await is required](javascript-disposal.md#a-throw-before-await).
+This translation starts with a stack of registered resources.
 
 The `[[HomeObject]]` row in the draft's function slot table permits
 `undefined`. Both editions of `OrdinaryFunctionCreate` set it to that
@@ -2933,7 +2935,9 @@ Translate `FunctionDeclarationInstantiation`, including
 its split environments and the arguments object. Connect the
 outer `[[Call]]` to the saved context. The [generator compiler](javascript-iterators.md#compiling-a-yielding-finally)
 connects the translated `try` rule to a yielding cleanup. Translate the
-child statements and implement catch binding and restoration. Extend this to a
+child statements and implement catch binding and restoration. Connect
+the [draft disposal loop](javascript-disposal.md) to block evaluation
+and the registration of resources. Extend this to a
 callback that can itself diverge and relate the result to a small-step
 semantics for nested JavaScript calls.
 
