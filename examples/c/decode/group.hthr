@@ -1,0 +1,74 @@
+// Some opcodes use the register field as an extra opcode. A failed
+// candidate still consumes ModRM, so all later guards see a cached byte.
+export import self::variants;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Decode::DecodeM;
+import x86::Decode::Decoder;
+import x86::Decode::Head::{ Head::regOf };
+import x86::Decode::Line;
+import x86::Decode::Parser;
+import x86::Proofs::Encode::Address;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::Instr;
+
+namespace C::Decode::Group {
+    // Demand the exact conditions up to the selected digit. No conditions
+    // on the rest of this group are needed once a reader succeeds.
+    fn slot(n: ℕ) → ℕ → Choices → DecodeM(Instr) → Sort {
+        match n {
+            0 => λ k xs r => xs.head_opt() = Some((legacy([When::digit(k)]), r)),
+            _ + 1 with (next) => λ k xs r => (guards(xs) = Some([When::digit(k)])) × next(Succ(k), xs.tail(), r),
+        }
+    }
+
+    theorem test(
+        s, u: DecodeState, bs, rest: List<Byte>, m: Byte, k: ℕ, b: Bool,
+        have_byte: Address::run(DecodeM::modrm, s, bs) = Some(((m, u), rest)),
+        bit: beq(Head::regOf(m), k) = b,
+    ): Address::run(Decoder::allHold([When::digit(k)]), s, bs) = Some(((b, u), rest)) {
+        have holds: Address::run(When::holds(When::digit(k)), s, bs) = Some(((b, u), rest)) := {
+            rw(When::holds, step(have_byte), bit);
+            Refl()
+        };
+        rw(Decoder::allHold, step(holds));
+        match b {
+            _ => Refl(),
+        }
+    }
+
+    theorem select(
+        n, k: ℕ, xs: Choices, r: DecodeM(Instr), s, u, t: DecodeState, bs, rest: List<Byte>, m: Byte, i: Instr,
+        route: slot(n, k, xs, r),
+        have_byte: Address::run(DecodeM::modrm, s, bs) = Some(((m, u), rest)),
+        full: u.head.modrm = Some(m),
+        digit: Head::regOf(m) = k + n,
+        done: Address::run(r, u with { tuple = TupleType::unscaled }, rest) = Some(((i, t), [])),
+        clear: t.unused = [],
+    ): Address::run(Decoder::firstFit(xs), s, bs) = Some(((i, t), [])) {
+        match n generalizing (k, xs, s, bs, route, have_byte, digit) {
+            0 => {
+                have same: beq(Head::regOf(m), k) = true := {
+                    have eq: Head::regOf(m) = k := by omega;
+                    rw(eq);
+                    same_self(k)
+                };
+                pick(xs, legacy([When::digit(k)]), r, s, u, t, bs, rest, i, route, test(s, u, bs, rest, m, k, true, have_byte, same), done, clear)
+            },
+            n + 1 with (next) => {
+                have no: beq(Head::regOf(m), k) = false := Bool::eq_false_of_not_true(λ e => {
+                    have eq: Head::regOf(m) = k := same_sound(e);
+                    by omega
+                });
+                skip(xs, [When::digit(k)], s, u, bs, rest, route.fst, test(s, u, bs, rest, m, k, false, have_byte, no)).trans(
+                    next(Succ(k), xs.tail(), u, rest, route.snd, Address::run_modrm(u, rest, m, full), by omega)
+                )
+            },
+        }
+    }
+}

@@ -1,0 +1,46 @@
+// The selected reader must be the one at this digit in the imported
+// map. Even a reader on a later line must justify all earlier skips.
+export import self::group;
+import self::maps;
+import std::core::option;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Decode::DecodeM;
+import x86::Decode::Decoder;
+import x86::Decode::Field;
+import x86::Decode::Head;
+import x86::Decode::Line;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+
+namespace C::Decode::Group {
+    fn members(op: ℕ) → Choices { options(Head::empty, Index::routes(0, op)) }
+
+    fn store → DecodeM(Instr) {
+        DecodeM::pure(Instr::move(Move::mov((<- DecodeM::opSizeOrByte), (<- Field::rmOperands(Field::fullImm)))))
+    }
+
+    fn unary(op: UnaryOp) → DecodeM(Instr) {
+        DecodeM::pure(Instr::arithmetic(Arithmetic::unary(op, (<- DecodeM::opSizeOrByte), Ndd::inPlace((<- Field::rmwDest)), FlagEffect::set)))
+    }
+
+    fn alu(op: AluOp) → DecodeM(Instr) {
+        DecodeM::pure(Instr::arithmetic(Arithmetic::alu(op, (<- DecodeM::opSize).size(), Ndd::inPlace((<- Field::rmwOperands(Field::byteImm))), FlagEffect::set)))
+    }
+
+    theorem mov: slot(0, 0, members(0xC7), store) { Refl() }
+
+    theorem inc: slot(0, 0, members(0xFF), unary(UnaryOp::inc)) { Refl() }
+
+    theorem dec: slot(1, 0, members(0xFF), unary(UnaryOp::dec)) { (Refl(), Refl()) }
+
+    theorem add: slot(0, 0, members(0x83), alu(AluOp::add)) { Refl() }
+
+    theorem sub: slot(5, 0, members(0x83), alu(AluOp::sub)) {
+        (Refl(), (Refl(), (Refl(), (Refl(), (Refl(), Refl())))))
+    }
+}
