@@ -88,5 +88,11 @@
     "date": "2027-01-01T13:46:49Z",
     "failed": 2,
     "summary": "scripts/capped target/release/heather check --root lib on pair-field-by-elimination in a clean checkout, 2 of 2 failures. Fields whose types use ElimEmpty and ElimSEmpty both gave expected type."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T14:01:34Z",
+    "failed": 1,
+    "summary": "scripts/capped target/release/heather check --root lib on ground-equalities-in-reverse in a clean checkout (1 of 2). The 64-link input passed. The 128-link draft exceeded the existing limit of 256 parameters."
   }
 ]
