@@ -54,6 +54,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Preserve an untouched region | `by c_preserve` | [Frame](objects.hthr) accounts for the entire width. |
 | Keep a job field through any number of link updates | `by c_keep_field(c.prefix, eff, c.done)` | [Callback](../queue/job.hthr) needs a prefix disjoint from all admitted link records. |
 | Realize a link effect with reordered machine-word stores | `by c_link_schedule(proof.effect, rep, compiled)` | [Two or six stores](../detach/schedule.hthr), newest first. Checks both inclusions of final field assignments. The machine loads and access rights need separate proofs. |
+| Keep the caller's stack across a link effect | `by c_link_frames(a.links.effect, frame, writes)` | [Frame rule](link_frames.hthr) reuses the field locations to protect saved registers and the return address. [Four stores](../post/words.hthr). |
 | Split a 128-bit store | `c_store_pair(m, loc, lo, hi, a)` | [Empty queue](../detach/packed.hthr) proves the values of the two 64-bit lanes. The output at any byte `a` is the same as for two scalar stores. |
 | Check a concrete size quotient | `by c_quotient(0)` | [Vector lanes](../detach/packed.hthr). Supply the remainder as the argument. For `131 / 64 = 2` use `by c_quotient(3)`. These are natural number sizes. |
 | Alignment and no wrap | `by c_aligned(h)`, `by c_extent(h)` | [Linux and Windows offsets](fields.hthr). The alignment must divide the word modulus. The extent needs a bound on the containing object. |

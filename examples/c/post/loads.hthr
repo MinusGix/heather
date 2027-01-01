@@ -1,0 +1,64 @@
+// The old tail is loaded after the first store. GCC reads the count
+// before the final store, Clang after it. Use one source observation
+// and two small frame obligations for both instruction orders.
+export import self::words;
+import examples::c::detach::loads;
+import examples::c::metrics::image;
+import examples::c::tactic::frame;
+import examples::c::tactic::layout;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Posting {
+    theorem loads(
+        d: Places, m: Bytewise, n: u32,
+        last: m.word(64, 8, d.pool + bv(8, 64)) = d.last,
+        final: d.final(m).word(32, 4, d.idle) = n,
+        inst first: Tactic::Apart(d.node, 8, d.pool + bv(8, 64), 8),
+        inst end: Tactic::Apart(d.pool + bv(8, 64), 8, d.idle, 4),
+    ): Loads(d, m, n) {
+        have before: d.first(m).Agree(m, Range::mk(d.pool + bv(8, 64), 8)) := by c_frame;
+        have after: d.final(m).Agree(d.three(m), Range::mk(d.idle, 4)) := by c_frame;
+        Loads::mk(Bytewise::same_word(_, _, 64, 8, _, before).trans(last),
+            Bytewise::same_word(_, _, 32, 4, _, after).symm.trans(final), final)
+    }
+}
+
+namespace C::Source::Links {
+    theorem Protected::apart(
+        { w: World }, { a, p: Store::Address }, { n, i: ℕ },
+        h: Protected(w, a, n),
+        live: Store::Region(w.space, a, n, false),
+        r: Record(w, p, true),
+        f: Field(w, i),
+        map: Object::Transfer::Layout(w.space),
+    ): Tactic::Apart(Object::Transfer::position(map.at(p), i), 8, map.at(a), n) {
+        rw(-map.at_field);
+        have fits := f.bound;
+        have sep: Store::Separate(a, n, Store::offset(p, i), 8) := λ j bound k inside same =>
+            h(p, r, j, bound, i + k, by omega, same.trans(Store::offset_add(p, i, k)));
+        Tactic::Apart::mk(map.separated(r.live.part(i, 8, f.bound), live).mp(Store::Separate::swap(sep)))
+    }
+}
+
+namespace C::Source::Posting {
+    theorem Access::loads(
+        { g: Globals }, { q: Store::Address }, { s: State }, { xs: Links::Queue::Nodes }, { n: u32 },
+        h: Access(g, q, s, xs, n),
+        { api: Helpers },
+        a: Added(api, g, q, s, xs, n),
+        { own: Rights }, { v: View }, { spills: List<Linear> }, { map: Object::Transfer::Layout(s.world.space) },
+        { bytes: Bytewise },
+        frame: Object::Work::Frames(own, v, spills, s.world.space, map, s.heap, bytes),
+    ): Object::Posting::Loads(places(w := s.world, map, g, q, xs), bytes, n) {
+        Object::Posting::loads(places(w := s.world, map, g, q, xs), bytes, n,
+            h.ring.head.word(h.layout.prev, h.ring.back.prev, frame.rep),
+            map.read_scalar(a.compiled(frame).rep, a.readable, a.word),
+            first := h.fresh.node.apart(h.ring.head, h.layout.next, h.layout.prev, Inl(by omega), map),
+            end := h.apart.apart(h.readable, h.ring.head, h.layout.prev, map))
+    }
+}

@@ -46,6 +46,25 @@ two 24-byte ranges. The four queue stores preserve them by separation.
 This is the point to transfer ownership, before any call that could
 change or retire those fields.
 
+## Where the machine reads
+
+The [four stores](words.hthr) write `q->next`, `q->prev`, the old
+tail's `next` and the sentinel's `prev`, in that order. The
+[frame rule](../tactic/link_frames.hthr) checks both the final C heap
+and preservation of protected stack bytes. Matching the final stores
+alone leaves two [load obligations](loads.hthr).
+
+1. The old tail comes from `wq.prev` **after** storing `q->next`.
+   These are different fields in the record layout.
+2. Both GCC builds read `idle_threads` just before the last store.
+   Both Clang builds read it just after. Project the value from the
+   final C heap and transport the read across that one store using
+   separation of the counter from the queue.
+
+The rule rejects a missing write even if another write appears twice.
+It also rejects stores outside the proven field set. Repetition alone
+is allowed for these ordinary, nonvolatile fields.
+
 ## Checks and limits
 
 * The shared proposition connecting submission to the list, fields

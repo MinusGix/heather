@@ -642,9 +642,42 @@ namespace C::Source::Control::Test {
 """
 
 
+LINK_FRAMES = """import examples::c::post::words;
+import examples::c::tactic::link_frames;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Source::Links::Queue::Refuse {
+    fn omit → Trace { [prev(0, 1), next(2, 1), prev(1, 2)] }
+    fn repeat → Trace { [prev(0, 1), next(2, 1), prev(1, 2), prev(1, 2)] }
+    fn stray → Trace { [next(0, 1), ..publish] }
+}
+
+namespace C::Source::Links::Queue::Refuse(
+    { w: World }, { env: Names }, { m, out: Store::Pointers::Heap },
+    step: Effect(w, env, m, out, at_tail),
+    { own: Rights }, { v: View }, { spill: List<Linear> }, { map: Object::Transfer::Layout(w.space) },
+    { bytes: Bytewise }, f: Object::Work::Frames(own, v, spill, w.space, map, m, bytes),
+) {
+    fn result(edits: Trace) → Sort {
+        Object::Work::Frames(own, v, spill, w.space, map, out, Object::Transfer::patch(bytes, λ i => map.at(env(i)), edits))
+    }
+
+    theorem missing: result(step, f, omit) { by c_link_frames(step, f, omit) }
+
+    theorem twice: result(step, f, repeat) { by c_link_frames(step, f, repeat) }
+
+    theorem outside: result(step, f, stray) { by c_link_frames(step, f, stray) }
+}
+"""
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("import examples::c::queue::insert;\n"
+                      "import examples::c::post::loads;\n"
                       "import examples::c::control::tests;\n"
                       + "".join(f"import examples::c::writes::{name};\n"
                               for name in ("client", "tests", "sequence", "touch", "projection"))
@@ -718,7 +751,12 @@ def exercise(tmp):
     errors = refuses(tmp / "bad_interact.hthr", INTERACT, interact, marker="there is no instance")
     if not all("there is no instance" in message for message in errors):
         raise ValueError(errors)
-    count = sum(map(len, (interact, keep, outputs, activation, projection, across, assignments, traces, spans,
+    schedule = re.findall(r"theorem (\w+):", LINK_FRAMES)
+    errors = refuses(tmp / "bad_frames.hthr", LINK_FRAMES, schedule, marker="required link stores")
+    for msg, hint in zip(errors, ("required link stores", "required link stores", "outside the proven"), strict=True):
+        if hint not in msg:
+            raise ValueError(msg)
+    count = sum(map(len, (schedule, interact, keep, outputs, activation, projection, across, assignments, traces, spans,
                           restored, updates, names, more, answers, fields)))
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 

@@ -1,0 +1,63 @@
+// A four-store schedule shared by all four compilations. The raw
+// machine will obtain the old tail by a load. Here the tail is given
+// by the source ring, so the load still has to be justified.
+export import self::append;
+export import examples::c::tactic::link_frames;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Posting {
+    struct Places {
+        pool: Linear,
+        node: Linear,
+        last: Linear,
+        idle: Linear,
+    }
+
+    namespace Places(d: Places) {
+        fn first(m: Bytewise) → Bytewise { m.write(8, d.node, d.pool) }
+
+        fn three(m: Bytewise) → Bytewise {
+            d.first(m).write(8, d.node + bv(8, 64), d.last).write(8, d.last, d.node)
+        }
+
+        fn final(m: Bytewise) → Bytewise { d.three(m).write(8, d.pool + bv(8, 64), d.node) }
+    }
+
+    struct Loads(d: Places, m: Bytewise, n: u32) {
+        previous: d.first(m).word(64, 8, d.pool + bv(8, 64)) = d.last,
+        early: d.three(m).word(32, 4, d.idle) = n,
+        late: d.final(m).word(32, 4, d.idle) = n,
+    }
+}
+
+namespace C::Source::Links::Queue {
+    // In the schedule the newest store comes first.
+    fn publish → Trace { [prev(0, 1), next(2, 1), prev(1, 2), next(1, 0)] }
+}
+
+namespace C::Source::Posting {
+    fn places(
+        { w: Links::World },
+        map: Object::Transfer::Layout(w.space),
+        g: Globals,
+        q: Store::Address,
+        xs: Links::Queue::Nodes,
+    ) → Object::Posting::Places {
+        Object::Posting::Places::mk(map.at(g.pool), map.at(q), map.at(Links::Queue::tail(g.pool, xs)), map.at(g.idle))
+    }
+
+    theorem Added::compiled(
+        { api: Helpers }, { g: Globals }, { q: Store::Address }, { s: State }, { xs: Links::Queue::Nodes }, { n: u32 },
+        a: Added(api, g, q, s, xs, n), { own: Rights }, { v: View }, { spills: List<Linear> },
+        { map: Object::Transfer::Layout(s.world.space) }, { bytes: Bytewise },
+        frame: Object::Work::Frames(own, v, spills, s.world.space, map, s.heap, bytes),
+    ): Object::Work::Frames(own, v, spills, s.world.space, map, a.after().heap,
+        places(w := s.world, map, g, q, xs).final(bytes))
+    {
+        by c_link_frames(a.links.effect, frame, Links::Queue::publish)
+    }
+}

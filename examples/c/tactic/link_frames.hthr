@@ -1,0 +1,49 @@
+// A proposed list of machine writes must justify two claims. It
+// implements all the pointer effects, and it also preserves the caller's
+// stack. Both follow from the same list of located link fields.
+export import self::link_schedule;
+export import examples::c::writes::stack;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    theorem Home::patch(
+        { own: Rights }, { v: View }, { spill: List<Linear> }, { raw: Bytewise },
+        home: Home(own, v, spill, raw),
+        { w: Source::Links::World }, { map: Transfer::Layout(w.space) },
+        free: Private(v, spill, map),
+        { env: Source::Links::Names }, { writes: Source::Links::Trace },
+        valid: Source::Links::Each(writes, λ e => Source::Links::Located(w, env, e)),
+    ): Home(own, v, spill, Transfer::patch(raw, λ i => map.at(env(i)), writes)) {
+        match writes {
+            [] => home,
+            [e, .._] with (rest) => {
+                have slot := valid.left.left.live.part(e.field, 8, valid.left.right.bound);
+                have sep := Private::region(free, slot);
+                rw(map.at_field) in sep;
+                rest(valid.right).write(map.at(env(e.target)), sep)
+            },
+        }
+    }
+}
+
+theorem c_link_frames(
+    { own: Rights }, { v: View }, { spill: List<Linear> }, { w: C::Source::Links::World },
+    { env: C::Source::Links::Names }, { before, after: C::Store::Pointers::Heap }, { xs: C::Source::Links::Trace },
+    { raw: Bytewise }, { map: C::Object::Transfer::Layout(w.space) },
+    effect: C::Source::Links::Effect(w, env, before, after, xs),
+    frame: C::Object::Work::Frames(own, v, spill, w.space, map, before, raw),
+    writes: C::Source::Links::Trace,
+    valid: OrSay(C::Source::Links::covers(xs, writes) = true, "store outside the proven postcondition") := by compute,
+    full: OrSay(C::Source::Links::covers(writes, xs) = true, "one of the required link stores is missing") := by compute,
+): C::Object::Work::Frames(own, v, spill, w.space, map, after,
+    C::Object::Transfer::patch(raw, λ i => map.at(env(i)), writes))
+{
+    C::Object::Work::Frames::mk(c_link_schedule(effect, frame.rep, writes, valid, full),
+        frame.home.patch(w := w, env := env, frame.private, effect.reorder(valid, full).located), frame.private)
+}
