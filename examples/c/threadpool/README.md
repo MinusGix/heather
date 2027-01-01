@@ -154,6 +154,28 @@ replayed together in 129 ms reference and 45 ms arena (691 entries).
 The full imports replayed in the arena (8,589 entries). No proof
 about an ordinary job gives the same conclusion for either marker.
 
+### Follow the actual callback read
+
+[`worker_call`](boot.hthr) starts at the loaded function. Thread
+naming, semaphore post and pool lock each supply a state. The
+worker clears its argument between post and lock. Given an
+ordinary head in the state returned by lock, it removes that node,
+initializes its links and releases the pool mutex. The reply to
+**unlock** supplies the space and memory for the following reads.
+
+| Evidence after unlock | Observation checked in Heather | Proof starts at |
+| --- | --- | --- |
+| Moving back 24 bytes from the queue node is allowed, and the work slot is readable and contains `op` | Pending call of `op` on the recovered job | [Function entry](boot.hthr) |
+| The allowed range starts at the node and covers just its 16 bytes | `Issue::container` at `container_of` | [Function entry](limited.hthr) |
+| Recovery succeeds, but the readable work slot contains null | `Issue::invalid_pointer` at the work slot | [Dispatch inside the loop](limited.hthr) |
+
+These are observations under specified pointer rules. A fault
+in the model makes no prediction of a particular machine trap.
+The results use the same [loop checkpoint](../control/point.hthr).
+The [rules for calls and updates](../control/in_loop.hthr) keep the
+actual remaining code, continuation and recursion depth. A proof
+may stop at a call or continue with a reply and a different state.
+
 ## Check the source
 
 Keep the [owner build and its compiler environment](../README.md#replace-the-enclosing-loop-calculation-in-a-callback).

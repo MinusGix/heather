@@ -1,0 +1,18 @@
+// At any point in an iteration, the remaining statements feed
+// the same loop step and back edge as the original body.
+export import self::nested;
+
+namespace C::Source::Control {
+    fn checkpoint<A, Q, S, F>(
+        { e: Events },
+        ops: Machine<A, Q, S, F>(e),
+        n: ℕ,
+        spec: Cycle<A, Q>,
+        body, remaining: Stmt<A, Q>,
+        s: S,
+    ) → ITree<ResultOf<S, F>>(e) {
+        let d := back<A, Q, S, F>;
+        let until := ITree::bind(d.sum(e), remaining.layer(ops)(s), λ r => Segment::closing(ops, spec, body, r));
+        ITree::mrec(d, e, λ x => x.fst.layer(ops)(x.snd), Succ(n), until)
+    }
+}

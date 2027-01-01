@@ -1,0 +1,38 @@
+// Extend an observation backwards across one silent statement
+// or one service reply. The rest of the program can be recursive.
+// An answer is matched only against the call that produced it.
+export import self::straight;
+import std::core::result;
+
+namespace C::Source::Control::Prefix<A, Q, S, F>(
+    { e: Events }, { ops: Machine<A, Q, S, F>(e) }, { rest: Stmt<A, Q> }, { s: S },
+    { tr: Trace<ResultOf<S, F>>(e) },
+) {
+    theorem silent(
+        { c: Stmt<A, Q> }, { t: S },
+        step: Straight::pass(ops, c, s, t),
+        tail: Program::Produces(e, rest.program(ops, t), tr),
+    ): Program::Produces(e, Stmt::seq(c, rest).program(ops, s), tr) {
+        let d := back<A, Q, S, F>;
+        have seen: IsTrace(e, ITree::mrec(d, e, λ x => x.fst.layer(ops)(x.snd), tail.n,
+            Stmt::seq(c, rest).layer(ops)(s)), tr) := { rw(Straight::step(ops, c, rest, s, t, step)); tail.h };
+        Converges::mk(tail.n, seen)
+    }
+
+    theorem answer(
+        { a: A }, { cmd: e.Cmd }, { k: e.Resp(cmd) → ITree<Result<S, F>>(e) }, { reply: e.Resp(cmd) }, { t: S },
+        call: ops.act(a, s) = Vis(cmd, k),
+        resume: k(reply) = Ret(Ok(t)),
+        tail: Program::Produces(e, rest.program(ops, t), tr),
+    ): Program::Produces(e, Stmt::seq(Stmt::act(a), rest).program(ops, s), TAns(cmd, reply, tr)) {
+        let d := back<A, Q, S, F>;
+        let p := rest.program(ops, t);
+        have more := IsTrace::of_below(e, p.at(tail.n), p.at(Succ(tail.n)), tr, p.grows(tail.n), tail.h);
+        have seen: IsTrace(e, ITree::mrec(d, e, λ x => x.fst.layer(ops)(x.snd), Succ(tail.n),
+            Stmt::seq(Stmt::act(a), rest).layer(ops)(s)), TAns(cmd, reply, tr)) := {
+            rw(Stmt::layer, Machine::lift, call);
+            Answered(reply, tr, Refl(), { rw(resume); more })
+        };
+        Converges::mk(Succ(tail.n), seen)
+    }
+}

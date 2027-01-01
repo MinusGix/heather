@@ -1,0 +1,79 @@
+// The same worker and queue under a stricter character-pointer
+// policy. Returning from unlock does not entitle the worker to
+// step backwards out of the node itself.
+export import self::boot;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Worker::Heap {
+    fn rejected(g: Config, f: Frame, s: Posting::State, why: Issue) → Path {
+        TAns(Call::mk(Service::unlock(g.base.mutex), f.state), s, TRet(Err(why)))
+    }
+
+    theorem Frame::limited(
+        f: Frame, g: Config, { q: Store::Address },
+        selected: f.q = Some(Some(q)),
+        strict: g.chars(f.state.world.space, q) = Store::Subobject::Range::mk(q, 16),
+    ): f.recover(g) = Err(Issue::container) {
+        rw(recover, Frame::selected, selected, Result::bind_ret_l, strict,
+            Store::Subobject::Range::from_start(q, 16, 24, by omega));
+        Refl()
+    }
+
+    theorem restricted(
+        g: Config, api: Links::Queue::Routines, f: Frame, { q: Store::Address }, { s: Posting::State },
+        selected: f.q = Some(Some(q)),
+        strict: g.chars(s.world.space, q) = Store::Subobject::Range::mk(q, 16),
+    ): Here(g, api, 0, dispatch, f, rejected(g, f, s, Issue::container)) {
+        have fail := f.reply(s).limited(g, selected, strict);
+        Control::At::answer(k := f.reply, Refl(), Control::At::fault(cong_fn(Ret, fail)))
+    }
+
+    theorem worker_strict(
+        g: Config, { api: Links::Queue::Routines }, { x: Input }, good: Verified(x, g.win, api), start: Startup,
+        { a: Store::Address }, { xs: Links::Queue::Nodes }, layout: Links::Queue::Layout(start.locked.world),
+        r: Pool(g, start.acquired(), [a, ..xs]),
+        not_exit: a ≠ g.exit,
+        not_slow: a ≠ g.base.message,
+        { s: Posting::State },
+        strict: g.chars(s.world.space, a) = Store::Subobject::Range::mk(a, 16),
+    ): Observed(g, x.load(g.win), start.before, start.arg,
+        start.trace(g, rejected(g, start.acquired().regular(a, good.helpers.isolate(layout, r).out), s, Issue::container)))
+    {
+        let d := good.helpers.isolate(layout, r);
+        let v := start.acquired().regular(a, d.out);
+        have tail := restricted(g, api, v, s := s, q := a, Refl(), strict);
+        have run := Regular::follow(g, start.acquired(), good.helpers, layout, r, not_exit, not_slow, d, tail);
+        loaded(good, start.boot(run))
+    }
+
+    theorem Frame::null_callback(
+        f: Frame, { w: Store::Address },
+        job: f.job = Some(w),
+        live: Store::Region(f.state.world.space, Store::offset(w, 0), 8, false),
+        null: Store::Pointers::Holds(f.state.heap, Store::offset(w, 0), None),
+    ): f.callback() = Err(Issue::invalid_pointer(Store::offset(w, 0))) {
+        rw(callback, current, job, Result::bind_ret_l, pointer, Store::Pointers::pointer_read(live, null));
+        Refl()
+    }
+
+    theorem cleared(
+        g: Config, api: Links::Queue::Routines, f: Frame, { q, w: Store::Address }, { s: Posting::State },
+        selected: f.q = Some(Some(q)),
+        member: Store::Subobject::Source(g.chars(s.world.space, q), q, 24, w),
+        live: Store::Region(s.world.space, Store::offset(w, 0), 8, false),
+        null: Store::Pointers::Holds(s.heap, Store::offset(w, 0), None),
+    ): Here(g, api, 0, dispatch, f, rejected(g, f, s, Issue::invalid_pointer(Store::offset(w, 0)))) {
+        let u := f.reply(s);
+        let v := u.found(w);
+        have recover := u.recover_job(g, selected, member);
+        have bad := v.null_callback(w := w, Refl(), live, null);
+        have fail: g.act(api, Action::work, v) = Ret(Err(Issue::invalid_pointer(Store::offset(w, 0)))) := {
+            rw(Config::act, bad);
+            Refl()
+        };
+        Control::At::answer(k := f.reply, Refl(),
+            Control::At::silent(t := v, cong_fn(Ret, recover), Control::At::fault(fail)))
+    }
+}

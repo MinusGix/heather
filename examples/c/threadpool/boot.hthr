@@ -1,0 +1,80 @@
+// Startup and the first acquired state of an actual worker.
+// The name, post and lock can each return different heaps.
+export import self::offer;
+import examples::c::control::prefix;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Worker::Heap {
+    struct Startup {
+        before: Posting::State,
+        arg: Store::Pointer,
+        named: Posting::State,
+        posted: Posting::State,
+        locked: Posting::State,
+    }
+
+    namespace Startup(start: Startup) {
+        fn acquired → Frame { entry(start.locked, None) }
+
+        fn trace(g: Config, tail: Path) → Path {
+            TAns(Call::mk(Service::name_thread, start.before), start.named,
+                TAns(Call::mk(Service::post(start.arg), start.named), start.posted,
+                    TAns(Call::mk(Service::lock(g.base.mutex), start.posted), start.locked, tail)))
+        }
+
+        theorem boot(
+            { g: Config }, { api: Links::Queue::Routines }, { tr: Path },
+            h: Runs(g, api, serve, start.acquired(), tr),
+        ): Runs(g, api, worker, entry(start.before, start.arg), start.trace(g, tr)) {
+            let arg := λ (s: Posting::State) => entry(s, start.arg);
+            let clear := λ (s: Posting::State) => entry(s, None);
+            Control::Prefix::answer(k := λ x => Ret(Ok(arg(x))), Refl(), Refl(),
+                Control::Prefix::answer(k := λ x => Ret(Ok(arg(x))), Refl(), Refl(),
+                    Control::Prefix::silent(t := clear(start.posted), Refl(),
+                        Control::Prefix::answer(k := λ x => Ret(Ok(clear(x))), Refl(), Refl(), h))))
+        }
+    }
+
+    namespace Regular(
+        g: Config, { api: Links::Queue::Routines }, f: Frame,
+        { a: Store::Address }, { xs: Links::Queue::Nodes },
+        proof: Links::Queue::Verified(api), layout: Links::Queue::Layout(f.state.world),
+        r: Pool(g, f, [a, ..xs]),
+        not_exit: a ≠ g.exit, not_slow: a ≠ g.base.message,
+        d: Links::Queue::Isolated(api, f.state.world, f.state.heap, g.base.pool, a, xs),
+    ) {
+        theorem follow(
+            { n: ℕ }, { tr: Path },
+            later: Here(g, api, n, dispatch, f.regular(a, d.out), tr),
+        ): Runs(g, api, serve, f, tr) {
+            have prefix := dispatch_first(g, f, proof, layout, r, not_exit, not_slow, d);
+            Control::At::start(Control::At::reach(prefix, later))
+        }
+
+        theorem work(
+            { w, op: Store::Address }, { s: Posting::State },
+            slot: Slot(g, s, a, w, op),
+        ): Runs(g, api, serve, f, invocation(g, f.regular(a, d.out), s, w, op)) {
+            follow(g, f, proof, layout, r, not_exit, not_slow, d,
+                offer(g, api, f.regular(a, d.out), Refl(), slot))
+        }
+    }
+
+    theorem worker_call(
+        g: Config, { api: Links::Queue::Routines }, { x: Input }, good: Verified(x, g.win, api), start: Startup,
+        { a: Store::Address }, { xs: Links::Queue::Nodes }, layout: Links::Queue::Layout(start.locked.world),
+        r: Pool(g, start.acquired(), [a, ..xs]),
+        not_exit: a ≠ g.exit,
+        not_slow: a ≠ g.base.message,
+        { w, op: Store::Address }, { s: Posting::State },
+        slot: Slot(g, s, a, w, op),
+    ): Observed(g, x.load(g.win), start.before, start.arg,
+        start.trace(g, invocation(g, start.acquired().regular(a, good.helpers.isolate(layout, r).out), s, w, op)))
+    {
+        let d := good.helpers.isolate(layout, r);
+        have seen := Regular::work(g, start.acquired(), good.helpers, layout, r, not_exit, not_slow, d, slot);
+        loaded(good, start.boot(seen))
+    }
+}

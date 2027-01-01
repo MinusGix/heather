@@ -1,0 +1,76 @@
+// Follow a suffix at a fixed point inside an iteration. A returning
+// provider picks the next state. Later calls can use that state, even
+// when it differs from the one at entry to the loop.
+export import self::point;
+export import self::straight;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Control {
+    fn At<A, Q, S, F>(
+        { e: Events },
+        ops: Machine<A, Q, S, F>(e),
+        n: ℕ,
+        spec: Cycle<A, Q>,
+        body, rest: Stmt<A, Q>,
+        s: S,
+        tr: Trace<ResultOf<S, F>>(e),
+    ) → Sort {
+        IsTrace(e, checkpoint(ops, n, spec, body, rest, s), tr)
+    }
+
+    namespace At<A, Q, S, F>(
+        { e: Events }, { ops: Machine<A, Q, S, F>(e) }, { n: ℕ },
+        { spec: Cycle<A, Q> }, { body, rest: Stmt<A, Q> }, { s: S },
+    ) {
+        theorem reach(
+            { c: Stmt<A, Q> }, { t: S }, { tr: Trace<ResultOf<S, F>>(e) },
+            first: c.layer(ops)(s) = rest.layer(ops)(t),
+            tail: At(ops, n, spec, body, rest, t, tr),
+        ): At(ops, n, spec, body, c, s, tr) {
+            rw(At, checkpoint, first);
+            tail
+        }
+
+        theorem silent(
+            { a: Stmt<A, Q> }, { t: S }, { tr: Trace<ResultOf<S, F>>(e) },
+            first: Straight::pass(ops, a, s, t),
+            tail: At(ops, n, spec, body, rest, t, tr),
+        ): At(ops, n, spec, body, Stmt::seq(a, rest), s, tr) {
+            reach(Straight::step(ops, a, rest, s, t, first), tail)
+        }
+
+        theorem fault({ a: A }, { problem: F }, fail: ops.act(a, s) = Ret(Err(problem))):
+            At(ops, n, spec, body, Stmt::seq(Stmt::act(a), rest), s, TRet(Err(problem)))
+        {
+            rw(At, checkpoint, Stmt::layer, Machine::lift, fail);
+            TraceReturned(Refl())
+        }
+
+        theorem offer(
+            { a: A }, { cmd: e.Cmd }, { k: e.Resp(cmd) → ITree<Result<S, F>>(e) },
+            call: ops.act(a, s) = Vis(cmd, k),
+        ): At(ops, n, spec, body, Stmt::seq(Stmt::act(a), rest), s, TCall(cmd)) {
+            rw(At, checkpoint, Stmt::layer, Machine::lift, call);
+            TracePending(Refl())
+        }
+
+        theorem answer(
+            { a: A }, { cmd: e.Cmd }, { k: e.Resp(cmd) → S }, { reply: e.Resp(cmd) }, { tr: Trace<ResultOf<S, F>>(e) },
+            call: ops.act(a, s) = Vis(cmd, λ x => Ret(Ok(k(x)))),
+            tail: At(ops, n, spec, body, rest, k(reply), tr),
+        ): At(ops, n, spec, body, Stmt::seq(Stmt::act(a), rest), s, TAns(cmd, reply, tr)) {
+            rw(At, checkpoint, Stmt::layer, Machine::lift, call);
+            Answered(reply, tr, Refl(), tail)
+        }
+    }
+
+    theorem At::start<A, Q, S, F>(
+        { e: Events }, { ops: Machine<A, Q, S, F>(e) }, { n: ℕ }, { step: Option<A> }, { body: Stmt<A, Q> }, { s: S },
+        { tr: Trace<ResultOf<S, F>>(e) },
+        seen: At(ops, n, Cycle::before(None, step), body, body, s, tr),
+    ): Program::Produces(e, Stmt::loop(Cycle::before(None, step), body).program(ops, s), tr) {
+        Converges::mk(Succ(n), seen)
+    }
+}

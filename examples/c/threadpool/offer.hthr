@@ -1,0 +1,81 @@
+// At the provider boundary the selected pointer stays in the
+// worker's frame. Look up both the enclosing object and the
+// callback in the reply to unlock, not the old protected heap.
+export import self::choose;
+export import examples::c::control::in_loop;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Worker::Heap {
+    struct Slot(g: Config, s: Posting::State, q, w, op: Store::Address) {
+        member: Store::Subobject::Source(g.chars(s.world.space, q), q, 24, w),
+        live: Store::Region(s.world.space, Store::offset(w, 0), 8, false),
+        value: Store::Pointers::Holds(s.heap, Store::offset(w, 0), Some(op)),
+    }
+
+    fn Frame::reply(f: Frame, s: Posting::State) → Frame { f with { state = s } }
+
+    fn Frame::found(f: Frame, w: Store::Address) → Frame { f with { job = Some(w) } }
+
+    fn Here(g: Config, api: Links::Queue::Routines, n: ℕ, rest: Code, f: Frame, tr: Path) → Sort {
+        Control::At(g.machine(api).logical(), n, Control::Cycle::before(None, None), iteration, rest, f, tr)
+    }
+
+    namespace Frame(f: Frame) {
+        theorem recover_job(
+            g: Config, { q, w: Store::Address },
+            selected: f.q = Some(Some(q)),
+            member: Store::Subobject::Source(g.chars(f.state.world.space, q), q, 24, w),
+        ): f.recover(g) = Ok(f.found(w)) {
+            have back := g.chars(f.state.world.space, q).exact(q, 24, w).mpr(member);
+            rw(found, recover, Frame::selected, selected, Result::bind_ret_l, back);
+            Refl()
+        }
+
+        theorem read_pointer(
+            { slot, p: Store::Address },
+            live: Store::Region(f.state.world.space, slot, 8, false),
+            value: Store::Pointers::Holds(f.state.heap, slot, Some(p)),
+        ): f.pointer(slot) = Ok(p) {
+            rw(pointer, Store::Pointers::pointer_read(live, value));
+            Refl()
+        }
+
+        theorem callback_loaded(
+            { w, op: Store::Address },
+            job: f.job = Some(w), live: Store::Region(f.state.world.space, Store::offset(w, 0), 8, false),
+            value: Store::Pointers::Holds(f.state.heap, Store::offset(w, 0), Some(op)),
+        ): f.callback() = Ok(Service::work(op, w)) {
+            rw(callback, current, job, Result::bind_ret_l, f.read_pointer(live, value));
+            Refl()
+        }
+    }
+
+    theorem Config::invoke(
+        g: Config, api: Links::Queue::Routines, f: Frame, { w, op: Store::Address },
+        read: f.callback() = Ok(Service::work(op, w)),
+    ): g.act(api, Action::work, f) =
+        Vis(Call::mk(Service::work(op, w), f.state), λ t => Ret(Ok(f.reply(t))))
+    {
+        rw(act, read);
+        Refl()
+    }
+
+    fn invocation(g: Config, f: Frame, s: Posting::State, w, op: Store::Address) → Path {
+        TAns(Call::mk(Service::unlock(g.base.mutex), f.state), s, TCall(Call::mk(Service::work(op, w), s)))
+    }
+
+    theorem offer(
+        g: Config, api: Links::Queue::Routines, f: Frame, { q, w, op: Store::Address }, { s: Posting::State },
+        selected: f.q = Some(Some(q)),
+        slot: Slot(g, s, q, w, op),
+    ): Here(g, api, 0, dispatch, f, invocation(g, f, s, w, op)) {
+        let u := f.reply(s);
+        let v := u.found(w);
+        have recover := u.recover_job(g, selected, slot.member);
+        have call := g.invoke(api, v, v.callback_loaded(Refl(), slot.live, slot.value));
+        Control::At::answer(k := f.reply, Refl(),
+            Control::At::silent(t := v, cong_fn(Ret, recover), Control::At::offer(call)))
+    }
+}

@@ -2,7 +2,7 @@
 // proved suffix takes over. The suffix determines the recursive
 // depth. Its state and the entire remaining trace must match.
 export import self::prepend;
-export import examples::c::control::nested;
+export import examples::c::control::point;
 import std::core::option;
 
 namespace C::Source::Control {
@@ -54,21 +54,6 @@ theorem c_nested<A, Q, S, F>(
     C::Source::Control::Stmt::seq(first, rest)).program(ops, s), tr)
 {
     Converges::mk(Succ(h.n), p.fill(C::Source::Control::Segment::nested(ops, step, first, rest, s, tail, h)))
-}
-
-namespace C::Source::Control {
-    fn checkpoint<A, Q, S, F>(
-        { e: Events },
-        ops: Machine<A, Q, S, F>(e),
-        n: ℕ,
-        spec: Cycle<A, Q>,
-        body, remaining: Stmt<A, Q>,
-        s: S,
-    ) → ITree<ResultOf<S, F>>(e) {
-        let d := back<A, Q, S, F>;
-        let until := ITree::bind(d.sum(e), remaining.layer(ops)(s), λ r => Segment::closing(ops, spec, body, r));
-        ITree::mrec(d, e, λ x => x.fst.layer(ops)(x.snd), Succ(n), until)
-    }
 }
 
 // For long iterations, name a join point before common code.
