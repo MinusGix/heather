@@ -1,0 +1,91 @@
+// Source and machine execution from a well-formed batch just acquired
+// by the callback. The only link writes needed are those of the two
+// sentinels and the two ends, even for a long list.
+export import self::step;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::Tree;
+import x86::Thread::Rules;
+
+namespace C::Object::Detach {
+    struct Access(own: Rights, d: Ends) {
+        head: own.Writes(Range::mk(d.head, 16)),
+        local: own.Writes(Range::mk(d.local, 16)),
+        first: own.Writes(Range::mk(d.first + bv(8, 64), 8)),
+        last: own.Writes(Range::mk(d.last, 8)),
+    }
+
+    theorem Access::allowed({ own: Rights }, { d: Ends }, p: Access(own, d)): Permit(own, d) {
+        have left := Range::part(d.head, 16, 0, 8, le_of_leb(Refl()));
+        rw(Linear::plus_zero) in left;
+        have right := Range::part(d.head, 16, 8, 8, le_of_leb(Refl()));
+        have next: own.Writes(Range::mk(d.head, 8)) := λ i r => p.head(i, left(i, r));
+        have prev: own.Writes(Range::mk(d.head + bv(8, 64), 8)) := λ i r => p.head(i, right(i, r));
+        Permit::mk(λ i r => Inr(next(i, r)), λ i r => Inr(prev(i, r)), λ i r => Inr(p.first(i, r)),
+            p.first, p.last, next, prev, p.local)
+    }
+
+    struct Done(
+        b: Block, c: Work::Callback, bias, arg: Linear, v, y: View,
+        space: Store::Space, map: Transfer::Layout(space),
+        local: Store::Address, out: Store::Pointers::Heap, z: View,
+    ) {
+        pc: z.rip = c.route.pc(bias) + bv(b.stop, 64),
+        mutex: Work::first(c.route.body.abi, z) = arg,
+        sp: z.gpr.rsp = c.frame.before(v).sp,
+        up: z.flags.df = y.flags.df,
+        cursor: b.cursor(c.route.body.abi, z) = map.at(local),
+        mem: map.RepresentsPointers(out, z.mem),
+    }
+}
+
+namespace C::Source::Links::Queue {
+    theorem Moved::run_block(
+        { w: World }, { m: Store::Pointers::Heap }, { h, n: Store::Address }, { xs: Nodes }, { routine: Code },
+        proof: Moved(w, m, h, n, xs, routine),
+        layout: Layout(w),
+        r: Ring(w, m, h, xs),
+        free: Fresh(w, h, n, xs),
+        { x: Owner::Input }, { s: Owner::Site }, { l: Owner::Layout }, { c: Object::Work::Callback },
+        link: Object::Work::Linked(x, s, l, c),
+        { b: Object::Detach::Block },
+        checked: Object::Detach::Verified(b, c),
+        { bias, arg: Linear }, { v, y: View },
+        start: Object::Detach::Start(c, bias, arg, v, y),
+        { map: Object::Transfer::Layout(w.space) },
+        rep: map.RepresentsPointers(m, y.mem),
+        base: map.at(h) + bv(16, 64) = arg,
+        home: map.at(n) = c.frame.before(v).sp + bv(Object::Work::home(c.route.body.abi), 64),
+        { own: Rights },
+        sound: Rights::Sound(own),
+        loaded: c.route.body.Loaded(own, bias),
+        cpu: CPU::Supports(c.route.body.features, own),
+        access: Object::Detach::Access(own, ends(map, h, n, xs)),
+    ): Eventually(own, Object::Detach::Done(b, c, bias, arg, v, y, w.space, map, n, proof.out), y) {
+        let d := ends(map, h, n, xs);
+        have reads := r.loads(layout, free, rep);
+        have eq := Object::Detach::WorkStart::input(start, checked, link, reads, base, home);
+        have run := Object::Detach::WorkStart::run(start, checked, link, own := own, sound, loaded, cpu,
+            eq, reads, access.allowed);
+        let out := proof.compiled(layout, r, rep);
+        Eventually::weaken(own := own, P := Object::Detach::Passed(b, c.frame, c.route.pc(bias), y),
+            Q := Object::Detach::Done(b, c, bias, arg, v, y, w.space, map, n, proof.out), v := y,
+            run, λ z p => {
+                have same: (a: Linear) → z.mem(a) = d.result(y.mem)(a) := λ a => {
+                    have at := p.mem(a);
+                    rw(eq) in at;
+                    at
+                };
+                Object::Detach::Done::mk(
+                    p.reached,
+                    { rw(-link.abi); p.mutex.trans(start.mutex(checked, link.abi)) },
+                    p.sp.trans(start.sp),
+                    p.up,
+                    { rw(-link.abi, p.cursor); start.local(checked, link.abi).trans(home.symm) },
+                    map.transport(out, λ _ => Refl(), same),
+                )
+            })
+    }
+}
