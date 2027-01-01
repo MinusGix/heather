@@ -2,6 +2,7 @@
 // include extra bytes after ret. Only the proven prefix runs.
 export import self::actual;
 import std::core::bool;
+import std::core::option;
 import std::data::list::list;
 import x86::Thread::Fetch;
 import x86::Thread::Image;
@@ -27,6 +28,37 @@ namespace C::Source::Links::Queue::Callback::Demo {
         grant: own.Writes(Range::mk(map.at(request), 8)),
     }
 
+    // Use the bytes of this application's source in the postcondition.
+    // With no callback the state after decrementing the count is final.
+    namespace Checked({ win: Bool }, c: Checked(win)) {
+        fn response(text: Text, call: Bool, out: State) → Sort {
+            if call {
+                let before := c.charged(call);
+                out.world = before.world ∧ handler(win).run(text, before.world.space, before.heap, request, 0) = Some(out.heap)
+            } else {
+                out = c.charged(call)
+            }
+        }
+
+        theorem response_iff(
+            { text: Text },
+            source: Accepted(win, text),
+            call: Bool, out: State,
+        ): c.response(text, call, out) ↔ out = c.output(call) {
+            match call {
+                true => source.result(c, out),
+                false => ⟨λ h => h, λ h => h⟩,
+            }
+        }
+    }
+
+    struct Observed(t: Object::Target, c: Checked(Object::Notify::win(t)), call: Bool, text: Text,
+        map: Object::Transfer::Layout(space), v, z: View) {
+        returned: Returned(t, c, call, map, v, z),
+        response: c.response(text, call, c.output(call)),
+        same: (out: State) → c.response(text, call, out) → map.RepresentsPointers(out.heap, z.mem),
+    }
+
     namespace Image(
         { t: Object::Target }, { c: Checked(Object::Notify::win(t)) }, { b: Object::Reloc::Body },
         { pc: Linear }, { linked: List<Byte> }, { text: Text }, { file: List<Byte> },
@@ -49,9 +81,13 @@ namespace C::Source::Links::Queue::Callback::Demo {
             status: Object::Dequeue::second(t, v) = 0,
             heap: map.RepresentsPointers(c.dispatched(call), v.mem),
             service: call = true → Client(own, map, bias + pc, linked),
-        ): Eventually(own, Returned(t, c, call, map, v), v) {
-            c.deliver(call, h.library, sound, loaded, entry, called, free, access, arg, status, heap,
-                λ yes => h.mount(service(yes)))
+        ): Eventually(own, Observed(t, c, call, text, map, v), v) {
+            have ran := c.deliver(call, h.library, sound, loaded, entry, called, free, access, arg, status, heap,
+                λ yes => h.mount(service(yes)));
+            have actual := c.response_iff(h.callback.source, call);
+            Eventually::weaken(own := own, v := v, Q := Observed(t, c, call, text, map, v), ran, λ z back =>
+                Observed::mk(back, actual(c.output(call)).mpr(Refl()),
+                    λ out reply => { rw(actual(out).mp(reply)); back.memory }))
         }
     }
 }

@@ -646,27 +646,35 @@ padding after the application's eight executed bytes.
 
 | Host OS | Host CC | Pool CC | Full arena entries | Selected entries | Arena ms | Reference s |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| Linux | GCC | GCC | 35,530 | 13,492 | 436 | 15.75 |
-| Linux | GCC | Clang | 35,530 | 13,491 | 1075 | 16.41 |
-| Linux | Clang | GCC | 35,530 | 13,492 | 568 | 16.18 |
-| Linux | Clang | Clang | 35,530 | 13,491 | 1222 | 14.33 |
-| Windows | GCC | GCC | 35,543 | 13,494 | 537 | 17.72 |
-| Windows | GCC | Clang | 35,535 | 13,491 | 913 | 15.05 |
-| Windows | Clang | GCC | 35,543 | 13,494 | 478 | 16.37 |
-| Windows | Clang | Clang | 35,535 | 13,491 | 548 | 17.68 |
+| Linux | GCC | GCC | 35,624 | 13,603 | 455 | 12.84 |
+| Linux | GCC | Clang | 35,624 | 13,602 | 1055 | 10.77 |
+| Linux | Clang | GCC | 35,624 | 13,603 | 1142 | 14.10 |
+| Linux | Clang | Clang | 35,624 | 13,602 | 992 | 14.30 |
+| Windows | GCC | GCC | 35,637 | 13,605 | 472 | 15.63 |
+| Windows | GCC | Clang | 35,629 | 13,602 | 437 | 15.68 |
+| Windows | Clang | GCC | 35,637 | 13,605 | 416 | 15.40 |
+| Windows | Clang | Clang | 35,629 | 13,602 | 932 | 11.87 |
 
 Both timing columns measure the selected replay under concurrent load.
-The selection now includes the complete parse of `delivered`. The
+The selection includes the complete parses of [`uv__work_submit`](../submit/README.md#check-the-whole-uv__work_submit-definition)
+and `delivered`. The
 [proposal](../spelling.py) supplies a split of the bytes. The
 [scanner and grammar proofs](../writes/README.md#reuse-a-parse-when-editing-a-proof)
 check this split and recover the typed store. The selection also
 contains [`Image::run`](image.hthr), `Accepted::result`,
 `Readout::null`, the [application path](../frame/immediate.hthr)
 and both [library paths](../notify/README.md#check-both-machine-exits-after-a-counter-write).
-The full arena check adds the library source parses, object and
+The full arena check adds the remaining library parses, object and
 instruction decoding, linking evidence and construction of both
 `Image` witnesses. A reference replay including the general
 `Program::run` dependency reached the 8 GiB process limit here.
+
+`Image::run` returns an [`Observed` result](image.hthr) that also
+relates the application text to the final machine memory. If the
+callback ran, the parsed handler produces the predicted heap and
+**every** heap it can return agrees with the machine representation.
+Without a callback, the post-decrement state is already final.
+That case needs no grant to run an application store.
 
 Per row, four altered C claims dropped or duplicated the store,
 wrote another field or used the status parameter as a pointer.

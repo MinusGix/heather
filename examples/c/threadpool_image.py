@@ -185,10 +185,10 @@ import x86::Thread::Image;
     return tests
 
 
-def roots(name):
+def roots(name, build):
     app = f"C::Object::Frame::Client{name}"
     return [demo.DEMO + "::Image::run", demo.DEMO + "::Readout::null", demo.DEMO + "::Accepted::result",
-            app + "::parsed", app + "::Entry0::steps",
+            f"C::Source::Submit::Observed::{build}::inner", app + "::parsed", app + "::Entry0::steps",
             *(f"C::Object::Notify::Observed::{name}::{side}::steps" for side in SIDES)]
 
 
@@ -219,7 +219,7 @@ def run(args):
         case = dict(build=builds[name], proof=proof, imports=imports, refused=negative, **data["record"])
         summary["pairs"][name] = case
         if args.replay:
-            selected = slice_proof(folder / "linked.hthr", folder / "linked.k1", roots(name), allow_partial=False)
+            selected = slice_proof(folder / "linked.hthr", folder / "linked.k1", roots(name, builds[name]), allow_partial=False)
             case["selection"] = selected
             print("  replay in both kernels", selected["ref"]["entries"], "entries", flush=True)
         save(path, summary)
@@ -238,7 +238,7 @@ def run(args):
                     and info["sha256"] == digest(folder / (k + ".hthr")), f"changed {name} {k}")
         if args.replay:
             selected = case["selection"]
-            require(selected["roots"] == roots(name) and selected["sha256"] == digest(folder / "linked/proof.k1"),
+            require(selected["roots"] == roots(name, builds[name]) and selected["sha256"] == digest(folder / "linked/proof.k1"),
                     "changed proof selection")
     summary["status"] = "checked"
     save(path, summary)
