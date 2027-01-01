@@ -1,0 +1,32 @@
+// Reorder fixed machine writes. The addresses can wrap, and the
+// common suffix can overwrite any byte. Neither memory needs a
+// canonical representation as a function.
+export import self::writes;
+import std::data::list::list;
+import std::num::nat;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Object::Effect {
+    fn Same(xs, ys: List<Put>) → Sort { (m: Bytewise) → (a: Linear) → apply(m, xs)(a) = apply(m, ys)(a) }
+
+    theorem through(xs: List<Put>, m, n: Bytewise, a: Linear, eq: m(a) = n(a)): apply(m, xs)(a) = apply(n, xs)(a) {
+        match xs generalizing (m, n, eq) {
+            [] => eq,
+            [x, .._] with (ih) => ih(x.in_mem(m), x.in_mem(n), { rw(Put::in_mem, Bytewise::write, eq); Refl() }),
+        }
+    }
+
+    theorem exchange(x, y: Put, apart: x.range().Apart(y.range()), xs: List<Put>): Same([x, y, ..xs], [y, x, ..xs]) {
+        λ m a => through(xs, y.in_mem(x.in_mem(m)), x.in_mem(y.in_mem(m)), a, {
+            rw(Put::in_mem, Bytewise::write);
+            match left: blt(Bits::toNat(a - x.at), x.n) {
+                false => Refl(),
+                true => match right: blt(Bits::toNat(a - y.at), y.n) {
+                    false => Refl(),
+                    true => false_elim(apart(a, le_of_leb(left), le_of_leb(right))),
+                },
+            }
+        })
+    }
+}

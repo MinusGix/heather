@@ -1,0 +1,77 @@
+// Infer only the crossings needed to match two ordered lists.
+// The caller chooses an observational relation and proves every
+// exchange. The same search works for typed C and machine stores.
+import std::core::bool;
+import std::data::list::list;
+
+namespace C::Tactic::Permutation {
+    struct Laws<A> {
+        eq: List<A> → List<A> → Sort,
+        same: (xs: List<A>) → eq(xs, xs),
+        add: (x: A) → (xs, ys: List<A>) → eq(xs, ys) → eq([x, ..xs], [x, ..ys]),
+        chain: (xs, ys, zs: List<A>) → eq(xs, ys) → eq(ys, zs) → eq(xs, zs),
+    }
+
+    class Cross<A>(l: Laws<A>, x, y: A) {
+        ok: Bool,
+        swap: ok = true → (rest: List<A>) → l.eq([x, y, ..rest], [y, x, ..rest]),
+    }
+
+    class Pull<A>(l: Laws<A>, x: A, xs, remaining: List<A>) {
+        ok: Bool,
+        proof: ok = true → l.eq(xs, [x, ..remaining]),
+    }
+
+    inst fn later<A>(
+        { l: Laws<A> },
+        { x, y: A },
+        { xs, rest: List<A> },
+        inst tail: Pull(l, x, xs, rest),
+        inst disjoint: Cross(l, y, x),
+    ) → Pull(l, x, [y, ..xs], [y, ..rest]) {
+        Pull::mk(tail.ok && disjoint.ok, λ yes => {
+            have ⟨a, b⟩ := Bool::and_true_split(yes);
+            l.chain(_, _, _, l.add(y, xs, [x, ..rest], tail.proof(a)), disjoint.swap(b, rest))
+        })
+    }
+
+    // Prefer the earliest occurrence, also when x appears again.
+    // Both heads of the list relation are explicit to break the
+    // tie with later when the remaining list is inferred.
+    inst fn last<A>({ l: Laws<A> }, { x: A }) → Pull(l, x, [x], []) {
+        Pull::mk(true, λ _ => l.same([x]))
+    }
+
+    inst fn at_front<A>({ l: Laws<A> }, { x, y: A }, { xs: List<A> }) → Pull(l, x, [x, y, ..xs], [y, ..xs]) {
+        Pull::mk(true, λ _ => l.same([x, y, ..xs]))
+    }
+
+    class Arrange<A>(l: Laws<A>, xs, ys: List<A>) {
+        ok: Bool,
+        proof: ok = true → l.eq(xs, ys),
+    }
+
+    inst fn done<A>({ l: Laws<A> }) → Arrange(l, [], []) { Arrange::mk(true, λ _ => l.same([])) }
+
+    inst fn aligned<A>(
+        { l: Laws<A> },
+        { x: A },
+        { xs, ys: List<A> },
+        inst rest: Arrange(l, xs, ys),
+    ) → Arrange(l, [x, ..xs], [x, ..ys]) {
+        Arrange::mk(rest.ok, λ yes => l.add(x, xs, ys, rest.proof(yes)))
+    }
+
+    inst fn choose<A>(
+        { l: Laws<A> },
+        { y: A },
+        { xs, ys, zs: List<A> },
+        inst pick: Pull(l, y, xs, zs),
+        inst rest: Arrange(l, zs, ys),
+    ) → Arrange(l, xs, [y, ..ys]) {
+        Arrange::mk(pick.ok && rest.ok, λ yes => {
+            have ⟨a, b⟩ := Bool::and_true_split(yes);
+            l.chain(xs, [y, ..zs], [y, ..ys], pick.proof(a), l.add(y, zs, ys, rest.proof(b)))
+        })
+    }
+}

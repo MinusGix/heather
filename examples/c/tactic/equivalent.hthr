@@ -33,7 +33,7 @@ theorem c_equivalent<A, P, B, Q>(
     { us, vs: List<C::Store::Writes::Action> },
     inst first: C::Store::Writes::Expanded(e.actions(xs), us),
     inst second: C::Store::Writes::Expanded(f.actions(ys), vs),
-    inst order: C::Store::Writes::Arrange(us, vs),
+    inst order: C::Tactic::Permutation::Arrange(C::Store::Writes::laws, us, vs),
     ok: OrSay(order.ok = true, "cannot move a write across a possibly overlapping field") := by compute,
 ): C::Source::Init::Interchangeable(e, a, before, f, b, after) {
     C::Source::Init::replace(left, right, { rw(first.eq, second.eq); order.proof(ok) })

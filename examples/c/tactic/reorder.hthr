@@ -1,70 +1,28 @@
-// Find the next requested action in the remaining list. Prove
-// independence only for the actions that must cross to get there.
+// Discharge the crossing obligations for typed C operations.
+// The relation includes both access failure and successful heaps.
+export import self::permutation;
 export import examples::c::writes::exchange;
-import std::core::bool;
 import std::data::list::list;
 import std::tactic::say;
 import std::text::string;
 
 namespace C::Store::Writes {
-    class Pull(x: Action, xs, remaining: List<Action>) {
-        ok: Bool,
-        proof: ok = true → Equivalent(xs, [x, ..remaining]),
+    fn laws → Tactic::Permutation::Laws<Action> {
+        Tactic::Permutation::Laws::mk(Equivalent, Equivalent::same,
+            λ x _ _ e => e.add(x), λ _ _ _ a b => a.chain(b))
     }
 
-    inst fn later(
+    inst fn cross(
         { x, y: Action },
-        { xs, rest: List<Action> },
-        inst tail: Pull(x, xs, rest),
-        inst disjoint: Path::Check(y.dst, y.op.width(), x.dst, x.op.width()),
-    ) → Pull(x, [y, ..xs], [y, ..rest]) {
-        Pull::mk(tail.ok && disjoint.ok, λ yes => {
-            have ⟨a, b⟩ := Bool::and_true_split(yes);
-            tail.proof(a).add(y).chain(Equivalent::swap(rest, disjoint.proof(b)))
-        })
-    }
-
-    // Prefer the earliest occurrence, also when x appears again.
-    // Both heads of the list relation are explicit to break the
-    // tie with later when the remaining list is inferred.
-    inst fn last({ x: Action }) → Pull(x, [x], []) {
-        Pull::mk(true, λ _ => Equivalent::same([x]))
-    }
-
-    inst fn at_front({ x, y: Action }, { xs: List<Action> }) → Pull(x, [x, y, ..xs], [y, ..xs]) {
-        Pull::mk(true, λ _ => Equivalent::same([x, y, ..xs]))
-    }
-
-    class Arrange(xs, ys: List<Action>) {
-        ok: Bool,
-        proof: ok = true → Equivalent(xs, ys),
-    }
-
-    inst fn done → Arrange([], []) { Arrange::mk(true, λ _ => Equivalent::same([])) }
-
-    inst fn aligned(
-        { x: Action },
-        { xs, ys: List<Action> },
-        inst rest: Arrange(xs, ys),
-    ) → Arrange([x, ..xs], [x, ..ys]) {
-        Arrange::mk(rest.ok, λ yes => rest.proof(yes).add(x))
-    }
-
-    inst fn choose(
-        { y: Action },
-        { xs, ys, zs: List<Action> },
-        inst pick: Pull(y, xs, zs),
-        inst rest: Arrange(zs, ys),
-    ) → Arrange(xs, [y, ..ys]) {
-        Arrange::mk(pick.ok && rest.ok, λ yes => {
-            have ⟨a, b⟩ := Bool::and_true_split(yes);
-            pick.proof(a).chain(rest.proof(b).add(y))
-        })
+        inst disjoint: Path::Check(x.dst, x.op.width(), y.dst, y.op.width()),
+    ) → Tactic::Permutation::Cross(laws, x, y) {
+        Tactic::Permutation::Cross::mk(disjoint.ok, λ yes xs => Equivalent::swap(xs, disjoint.proof(yes)))
     }
 }
 
 theorem c_reorder(
-    { xs, ys: List<C::Store::Writes::Action> }, inst order: C::Store::Writes::Arrange(xs, ys),
+    { xs, ys: List<C::Store::Writes::Action> },
+    inst order: C::Tactic::Permutation::Arrange(C::Store::Writes::laws, xs, ys),
     ok: OrSay(order.ok = true, "cannot move a write across a possibly overlapping field") := by compute,
 ): C::Store::Writes::Equivalent(xs, ys) {
     order.proof(ok)

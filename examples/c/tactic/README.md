@@ -55,6 +55,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Test and call a nullable function pointer | `by c_optional(access, stored)` | [Request completion](../notify/eval.hthr) checks both reads after a counter update. A readable null produces no event. An unreadable pointer fails. The target's effects need their own proof. |
 | Compare two edits of a block | `by c_equivalent(checked, after)` | [Four writes](../writes/README.md#replace-a-block-and-compare-every-cell) preserve the success domain and every typed cell. |
 | Reorder resolved actions | `by c_reorder` | [Repeated increments](reorder_tests.hthr) require separation only for the fields that actually cross. |
+| Reorder machine writes | `by c_stores` | [Mixed widths, repeated stores and address wrap](store_tests.hthr). Compare every byte after two lists of fixed writes. |
 | Resolve all statements once | `by c_resolve(scanned)` or `by c_assignments(lines, scanned)` | [Two ways to check a block](../writes/README.md#check-the-four-writes-many-times) derive or check the typed instructions. |
 | Reuse that result on any heap | `by c_compiled(checked, by c_writes(g), ⟨by c_reload(old), Triv⟩)` | [Inferred plan](../writes/inferred.hthr) checks the resulting writes without running the parser during instance search. |
 | Read a scalar from a concrete byte map | `by c_initialized` | [Initial counters](../metrics/preserve.hthr) checks every byte, including its kind. A missing byte or a pointer fragment fails. |
@@ -149,6 +150,32 @@ fields are equalities. With this declaration `by c_same_section` gets
 both bodies from the goal and each default proof checks a different
 equality. Ordinary records, including data such as the chosen instruction
 sequence, still require an explicit term.
+
+### Reuse an ordering proof at two levels
+
+The [search](permutation.hthr) takes the first requested write, finds it
+in the original sequence and asks for a proof at each crossing. Equal
+prefixes pass through untouched. A repeated write to the very same
+address can remain in both sequences without any disjointness proof.
+The search needs a reflexive and transitive relation preserved by
+prepending a write. At each crossing it must also preserve an arbitrary
+common suffix.
+
+* [`c_reorder`](reorder.hthr) works with allocation identities, offsets,
+  typed pointer fragments, increments and failure. [Its exchange
+  theorem](../writes/exchange.hthr) checks the reads as well as the writes.
+* [`c_stores`](stores.hthr) works with concrete widths and symbolic
+  64-bit addresses. A store already has its address and value. Its
+  [exchange theorem](../transfer/shuffle.hthr) checks every byte after
+  the common suffix. To use it on a machine program, first show what
+  the instructions load, which writes execute and what permits them.
+
+A one-byte overlap suffices to break the second rule. In
+[`wrapped`](store_tests.hthr), storing `256` in two bytes starting at
+address `−1` writes `1` at address zero. A second store clears that byte.
+Reverse the order and the final byte changes from `0` to `1`. This is a
+counterexample in the total machine memory model. It requires no
+assumption that the processor would grant access to that interval.
 
 ### Combine the rules
 

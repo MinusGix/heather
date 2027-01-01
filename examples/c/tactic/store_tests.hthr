@@ -1,0 +1,44 @@
+// A repeated interleaving, displacements on both sides of the
+// base, a supplied separation fact and a wrapping counterexample.
+import self::stores;
+import std::data::list::list;
+import std::data::bitvec::ring;
+import x86::Thread::Pieces;
+
+namespace C::Object::Effect::Test {
+    theorem stack(p: Linear, a: u64, b: u32, c: u16):
+        Same(
+            [Put::mk(p, 8, a), Put::mk(p - bv(4, 64), 4, b), Put::mk(p + bv(8, 64), 2, c), Put::mk(p, 8, a)],
+            [Put::mk(p + bv(8, 64), 2, c), Put::mk(p, 8, a), Put::mk(p, 8, a), Put::mk(p - bv(4, 64), 4, b)],
+        )
+    {
+        by c_stores
+    }
+
+    theorem saved(p, q: Linear, a: u64, b: u32, inst h: Tactic::Apart(p, 8, q, 4)):
+        Same([Put::mk(p, 8, a), Put::mk(q, 4, b)], [Put::mk(q, 4, b), Put::mk(p, 8, a)])
+    {
+        by c_stores
+    }
+
+    fn wide(p: Linear) → Put { Put::mk(p, 2, 256) }
+
+    fn low(p: Linear) → Put { Put::mk(p + bv(1, 64), 1, 0) }
+
+    theorem collision(m: Bytewise, p: Linear):
+        apply(m, [wide(p), low(p)])(p + bv(1, 64)) = 0 ∧ apply(m, [low(p), wide(p)])(p + bv(1, 64)) = 1
+    {
+        have byte := Bytewise::write_in(wide(p).in_mem(m), 1, p + bv(1, 64), bv(0, 8), 0, by omega, by omega);
+        rw(Linear::plus_zero) in byte;
+        ⟨byte, Bytewise::write_in(low(p).in_mem(m), 2, p, bv(256, 16), 1, by omega, by omega)⟩
+    }
+
+    fn top → Linear { bv(1, 64).neg() }
+
+    theorem wrapped(m: Bytewise): apply(m, [wide(top), low(top)])(0) = 0 ∧ apply(m, [low(top), wide(top)])(0) = 1 {
+        have hit := collision(m, top);
+        have zero: top + bv(1, 64) = bv(0, 64) := BitVec::neg_add(bv(1, 64));
+        rw(zero) in hit;
+        hit
+    }
+}

@@ -1,0 +1,31 @@
+// Use exactly the same crossing search as c_reorder. Machine
+// addresses need both unsigned distances checked modulo 2^64.
+export import self::permutation;
+export import self::address;
+export import examples::c::transfer::shuffle;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Object::Effect {
+    fn laws → Tactic::Permutation::Laws<Put> {
+        Tactic::Permutation::Laws::mk(Same, λ _ _ _ => Refl(),
+            λ x _ _ e m a => e(x.in_mem(m), a),
+            λ _ _ _ u v m a => u(m, a).trans(v(m, a)))
+    }
+
+    inst fn cross(
+        { x, y: Put },
+        inst apart: Tactic::Check(x.at, x.n, y.at, y.n),
+    ) → Tactic::Permutation::Cross(laws, x, y) {
+        Tactic::Permutation::Cross::mk(apart.safe, λ yes xs => exchange(x, y, apart.proof(yes), xs))
+    }
+}
+
+theorem c_stores(
+    { xs, ys: List<C::Object::Effect::Put> },
+    inst order: C::Tactic::Permutation::Arrange(C::Object::Effect::laws, xs, ys),
+    ok: OrSay(order.ok = true, "cannot move a machine store across overlapping bytes") := by compute,
+): C::Object::Effect::Same(xs, ys) {
+    order.proof(ok)
+}

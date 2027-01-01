@@ -1227,6 +1227,37 @@ namespace C::Store::Path::Controls(s: Space, p: Address) {
 """
 
 
+STORES = """import examples::c::tactic::stores;
+import std::data::list::list;
+import x86::Thread::Pieces;
+
+namespace C::Object::Effect::Refuse {
+    theorem overlap(p: Linear, x: u64, y: u16):
+        Same([Put::mk(p, 8, x), Put::mk(p + bv(7, 64), 2, y)],
+             [Put::mk(p + bv(7, 64), 2, y), Put::mk(p, 8, x)])
+    {
+        by c_stores
+    }
+
+    theorem wrap(p: Linear, x: u16, y: u8):
+        Same([Put::mk(p - bv(1, 64), 2, x), Put::mk(p, 1, y)],
+             [Put::mk(p, 1, y), Put::mk(p - bv(1, 64), 2, x)])
+    {
+        by c_stores
+    }
+
+    theorem unknown(p, q: Linear, x, y: u32):
+        Same([Put::mk(p, 4, x), Put::mk(q, 4, y)], [Put::mk(q, 4, y), Put::mk(p, 4, x)])
+    {
+        by c_stores
+    }
+
+    theorem replace(p: Linear, x, y: u32): Same([Put::mk(p, 4, x)], [Put::mk(p, 4, y)]) {
+        by c_stores
+    }
+}
+"""
+
 SCANS = r"""import examples::c::tactic::scan;
 import std::core::result;
 import std::data::list::list;
@@ -1396,6 +1427,7 @@ def exercise(tmp):
                       "import examples::c::threadpool::guards;\n"
                       "import examples::c::source::scan_tests;\n"
                       "import examples::c::tactic::reorder_tests;\n"
+                      "import examples::c::tactic::store_tests;\n"
                       "import examples::c::writes::alias;\n"
                       "import examples::c::writes::change;\n"
                       "import examples::c::tactic::handler_tests;\n"
@@ -1606,7 +1638,12 @@ def exercise(tmp):
                           start, bounds, enclosing, adjacent, blocks, keep, outputs, activation, depth, projection, across,
                           assignments, traces, spans, regions,
                           restored, updates, names, more, answers, fields)))
-    count += assignment_checks.exercise(tmp)
+    stores = re.findall(r"theorem (\w+)\(", STORES)
+    errors = refuses(tmp / "bad_stores.hthr", STORES, stores, marker="c_stores")
+    for msg, hint in zip(errors, ["overlapping bytes"] * 2 + ["there is no instance"] * 2, strict=True):
+        if hint not in msg:
+            raise ValueError(msg)
+    count += len(stores) + assignment_checks.exercise(tmp)
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 
 
