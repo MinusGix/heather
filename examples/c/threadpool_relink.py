@@ -56,13 +56,13 @@ def source(clients, directory):
     return sha256(raw), builds, variants, {p["name"]: p["programs"]["original"]["pool"] for p in pairs}
 
 
-def relink(cc, client, host, pool, name):
+def relink(cc, client, host, pool, name, symbol="worker"):
     items = [pool if key == "threadpool.c" else obj for key, (obj, _) in host.items()]
     image = cc.path(name)
     mapping = cc.dest / (name + ".map")
     cc.run(cc.cc, *cc.flags, client, *items, *cc.link, *cc.libraries,
            "-Wl,--discard-none", "-Xlinker", "-Map=" + str(mapping), "-o", image)
-    return load(pool, "worker", image, mapping)
+    return load(pool, symbol, image, mapping)
 
 
 def verify(row, pool, target):
@@ -89,10 +89,8 @@ def original(pool, obj):
     return row
 
 
-def run(args):
-    stamp, builds, variants, saved = source(args.clients, args.source)
-    report = dict(status="linking", source=stamp, links={})
-    args.out.mkdir()
+def hosts(args, builds, variants):
+    """Recover the matching host objects and probe for every platform and compiler."""
     for (target, compiler), host in builds.items():
         windows = target == "windows"
         cfg = SimpleNamespace(out=args.out / target, libuv=args.libuv, windows=windows, sysroot=args.sysroot)
@@ -105,6 +103,16 @@ def run(args):
                 "wrong host build")
         client = probe(cc, False)
         require(digest(client) == digest(args.clients / target / compiler / client.name), "different client")
+        yield target, compiler, cc, client, units
+        require(digest(inventory) == host["inventory_sha256"] and dict(inputs(cc.source, inventory)[2]) == units,
+                "changed host inputs")
+
+
+def run(args):
+    stamp, builds, variants, saved = source(args.clients, args.source)
+    report = dict(status="linking", source=stamp, links={})
+    args.out.mkdir()
+    for target, compiler, cc, client, units in hosts(args, builds, variants):
         for alt in ("gcc", "clang"):
             pair = target.title() + compiler.title() + alt.title()
             group = {}
@@ -119,19 +127,17 @@ def run(args):
             print(pair, "identical unlinked worker for",
                   [k for k in edits.WITNESSES if group[k]["before"] == group["original"]["before"]], flush=True)
             save(args.out / "receipt.json", report)
-        require(digest(inventory) == host["inventory_sha256"] and dict(inputs(cc.source, inventory)[2]) == units,
-                "changed host inputs")
     require(source(args.clients, args.source)[0] == stamp and set(report["links"]) == set(saved),
             "changed input receipts")
     report["status"] = "linked"
     save(args.out / "receipt.json", report)
 
 
-def main():
-    cli = argparse.ArgumentParser(description=__doc__)
+def main(description=__doc__, driver=run, evidence="threadpool_source.py --controls"):
+    cli = argparse.ArgumentParser(description=description)
     cli.add_argument("libuv", type=Path)
     cli.add_argument("clients", type=Path, help="trusted owner_clients.py inputs")
-    cli.add_argument("source", type=Path, help="trusted threadpool_source.py --controls results")
+    cli.add_argument("source", type=Path, help=f"trusted {evidence} results")
     cli.add_argument("linux", type=Path, help="gcc and clang audit directories")
     cli.add_argument("--windows", type=Path, required=True, help="MinGW-w64 builds")
     cli.add_argument("--sysroot", type=Path, required=True)
@@ -143,7 +149,7 @@ def main():
     if Path.cwd() != ROOT or not args.out.is_relative_to(ROOT) or args.out.exists():
         cli.error("run at the checkout root with a fresh output directory")
     try:
-        run(args)
+        driver(args)
     except (OSError, ValueError, RuntimeError, KeyError, subprocess.CalledProcessError) as exc:
         cli.exit(1, f"{exc}\n")
 

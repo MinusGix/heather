@@ -163,6 +163,37 @@ application and memory theorems. The complete header and public entry
 parses are only in the larger arena check. All figures are for these
 specific inputs and toolchains.
 
+### Inspect every linked order
+
+Using the same owner directory and [audit inventories](../threadpool/README.md),
+run the following after `submit_edits.py`.
+
+```sh
+python3 examples/c/submit_relink.py "$LIBUV" target/uv-owner \
+  target/uv-orders target/uv-linux --windows target/uv-win \
+  --sysroot /usr/x86_64-w64-mingw32 --out target/uv-order-links
+```
+
+The [driver](../submit_relink.py) reconstructs every edited translation
+unit, checks the proposed proof and wire against the source receipt,
+then links each pool object with both hosts on its platform. The
+other objects come from the matching host inventory. The original
+eight links are controls. No executable is run at this stage.
+
+| Pool object | Hosts per target | New links | Identical `uv_queue_work` bytes after linking |
+| --- | ---: | ---: | ---: |
+| Linux GCC | 2 | 10 | 10 |
+| Windows GCC | 2 | 10 | 10 |
+| Linux Clang | 2 | 10 | 0 |
+| Windows Clang | 2 | 10 | 0 |
+
+Here `LinuxGccClang` means GCC supplied the Linux host and Clang
+supplied the thread pool. Open `linux/gcc/clang-order_210.json`
+to inspect the final displacements and the relocation fields in
+the object that produced them. The comparison covers just the
+public entry. Even the matches leave open the meaning of an
+indirect reference through constant data.
+
 ## What survives each boundary?
 
 | Point | Derived | Required from the caller or environment |
