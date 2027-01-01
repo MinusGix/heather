@@ -61,6 +61,7 @@ def refuses(path, text, goal, *evidence, marker="Refl()"):
     plain = re.sub(r'\("([^"\n]*)"\)', r'\1', result.stderr)
     for part in evidence:
         require(part in result.stderr or part in plain, result.stderr)
+    return re.findall(r": error: ([^\n]+)", result.stderr)
 
 
 def linked(root, left, right):

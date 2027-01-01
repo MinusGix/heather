@@ -1,0 +1,40 @@
+// Permissions can overlap, come from a list of regions, or cover
+// several subfields of one register. A separate argument is needed
+// to use disjointness when reasoning about the resulting values.
+import self::rights;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Object::Effect::Outputs {
+    theorem last(
+        { o: Rights }, a: Linear,
+        p: o.Writes(Range::mk(a, 24)),
+    ): MayWrite(o, [Put::mk(a + bv(8, 64) + bv(8, 64), 8, a)]) {
+        by c_output(p)
+    }
+
+    theorem overlap(
+        { o: Rights }, a: Linear,
+        p: o.Writes(Range::mk(a, 8)),
+        q: o.Writes(Range::mk(a, 12)),
+    ): MayWrite(o, [Put::mk(a + bv(4, 64), 8, a), Put::mk(a, 8, a)]) {
+        by c_outputs(p, q)
+    }
+
+    theorem alias(
+        { o: Rights }, a, b: Linear,
+        p: o.Writes(Range::mk(a, 8)),
+        q: o.Writes(Range::mk(b, 8)),
+    ): MayWrite(o, [Put::mk(b, 8, a), Put::mk(a, 8, b)]) {
+        by c_outputs(p, q)
+    }
+
+    theorem many(
+        { o: Rights }, a, b, c: Linear,
+        g: Tactic::Access::Writable(o,
+            [Range::mk(a, 40), Range::mk(b, 8), Range::mk(c, 8)]),
+    ): MayWrite(o, [Put::mk(b, 8, a), Put::mk(c, 8, b), Put::mk(a + bv(32, 64), 4, 7)]) {
+        by c_may_write(g)
+    }
+}

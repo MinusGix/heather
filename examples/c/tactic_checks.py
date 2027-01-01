@@ -521,13 +521,47 @@ namespace C::Store::Writes::Example::Refuse(s: Space, map: Object::Transfer::Lay
 """
 
 
+OUTPUTS = """import examples::c::tactic::rights;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Object::Effect::Refuse {
+    theorem byte({ o: Rights }, a: Linear, p: o.Writes(Range::mk(a, 24))):
+        MayWrite(o, [Put::mk(a + bv(17, 64), 8, a)])
+    { by c_output(p) }
+
+    theorem other({ o: Rights }, a, b: Linear, p: o.Writes(Range::mk(a, 8))):
+        MayWrite(o, [Put::mk(b, 8, a)])
+    { by c_output(p) }
+
+    theorem below({ o: Rights }, a: Linear, p: o.Writes(Range::mk(a, 32))):
+        MayWrite(o, [Put::mk(a - bv(1, 64), 8, a)])
+    { by c_output(p) }
+
+    theorem both({ o: Rights }, a: Linear, p: o.Writes(Range::mk(a, 8)), q: o.Writes(Range::mk(a, 12))):
+        MayWrite(o, [Put::mk(a + bv(5, 64), 8, a), Put::mk(a, 8, a)])
+    { by c_outputs(p, q) }
+
+    theorem third({ o: Rights }, a, b, c: Linear, p: o.Writes(Range::mk(a, 8)), q: o.Writes(Range::mk(b, 8))):
+        MayWrite(o, [Put::mk(a, 8, a), Put::mk(c, 8, b)])
+    { by c_outputs(p, q) }
+
+    theorem mixed({ o: Rights }, a, b, c: Linear, g: Tactic::Access::Writable(o,
+        [Range::mk(a, 35), Range::mk(b, 8), Range::mk(c, 8)])):
+        MayWrite(o, [Put::mk(b, 8, a), Put::mk(c, 8, b), Put::mk(a + bv(32, 64), 4, 7)])
+    { by c_may_write(g) }
+}
+"""
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("".join(f"import examples::c::writes::{name};\n"
                               for name in ("client", "tests", "sequence", "touch", "projection"))
                       + "".join(f"import examples::c::tactic::{name};\n"
                               for name in ("compound", "callbacks", "tests", "batches", "objects", "fields",
-                                           "bytes", "containers", "widen", "returns", "frames")))
+                                           "bytes", "containers", "widen", "returns", "frames", "outputs")))
     check(source, wire=source.with_suffix(".k1"), seconds=600, arena_fuel=3_000_000_000)
     names = re.findall(r"theorem (\w+)\(", NEGATIVE)
     refuses(tmp / "tactic_failures.hthr", NEGATIVE, names, "cannot separate byte ranges",
@@ -581,7 +615,11 @@ def exercise(tmp):
     refuses(tmp / "bad_activation.hthr", ACTIVATION, activation, "insufficient caller home space",
             "call violates stack alignment", "return slot may overlap the caller",
             "home area may overlap the caller", marker="c_activation")
-    count = sum(map(len, (activation, projection, across, assignments, traces, spans,
+    outputs = re.findall(r"theorem (\w+)\(", OUTPUTS)
+    errors = refuses(tmp / "bad_outputs.hthr", OUTPUTS, outputs, marker="a machine store exceeds")
+    if not all(message.endswith("a machine store exceeds its writable region") for message in errors):
+        raise ValueError(errors)
+    count = sum(map(len, (outputs, activation, projection, across, assignments, traces, spans,
                           restored, updates, names, more, answers, fields)))
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 
