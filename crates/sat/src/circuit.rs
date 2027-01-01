@@ -8,6 +8,8 @@
 use crate::{Answer, SatError, solve};
 use std::collections::BTreeMap;
 
+mod share;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WireId(u32);
 
@@ -269,7 +271,8 @@ impl Circuit {
             learned.push(Learned { clause, hints, last });
         }
         let given = used.iter().map(|&i| given[i].clone()).collect();
-        Ok(Decision::Impossible(Refutation { given, learned }))
+        let proof = Refutation { given, learned };
+        Ok(Decision::Impossible(share::shorten(&proof, &known[..used.len()]).unwrap_or(proof)))
     }
 }
 
@@ -324,6 +327,38 @@ mod tests {
             known.push(step.clause.clone());
         }
         known.last().is_some_and(|c| c.is_empty())
+    }
+
+    #[test]
+    fn two_steps_share_the_same_intermediate_clause() {
+        // (a ∨ x), (¬x ∨ b) give (a ∨ b). Using it twice with
+        // (¬b ∨ ±c) gives (a ∨ ±c), which together contradict ¬a.
+        let mut circuit = Circuit { stride: 1, ..Default::default() };
+        let [a, x, b, c] = std::array::from_fn(|_| circuit.family());
+        let nx = circuit.wire(Wire::Inverted(x));
+        let nb = circuit.wire(Wire::Inverted(b));
+        let nc = circuit.wire(Wire::Inverted(c));
+        for (p, q) in [(a, x), (nx, b), (nb, c), (nb, nc)] {
+            circuit.lines.push(Line { gate: Gate::new(|x, y, _, _| x || y), count: 1, inputs: [p, q, p, q] });
+        }
+        circuit.lines.push(Line { gate: Gate::new(|x, _, _, _| !x), count: 1, inputs: [a; 4] });
+        let (clauses, given) = circuit.clauses().unwrap();
+        let lit = |var, yes| Literal { var, yes };
+        let (a, b, c) = (lit(0, true), lit(2, true), lit(3, true));
+        let use_b = |last, l| Learned {
+            clause: vec![a, l], hints: vec![(last, lit(2, false)), (1, lit(1, false))], last: 0,
+        };
+        let proof = Refutation { given, learned: vec![
+            use_b(2, c), use_b(3, lit(3, false)),
+            Learned { clause: vec![], hints: vec![(4, lit(0, false)), (5, c)], last: 6 },
+        ] };
+        assert!(follows(&circuit, &proof));
+        let mut short = share::shorten(&proof, &clauses).unwrap();
+        assert!(follows(&circuit, &short));
+        assert_eq!(short.learned[0].clause, [a, b]);
+        assert_eq!(short.learned.iter().map(|s| s.hints.len()).sum::<usize>(), 5);
+        short.learned[0].hints.clear();
+        assert!(!follows(&circuit, &short));
     }
 
     #[test]

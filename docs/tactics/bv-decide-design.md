@@ -152,6 +152,15 @@ A certificate is a tree of steps. `run` takes them in order and `outcome` gives 
 last clause. A step that doesn't work gives back some other clause that is true
 anyway. So there's no error case, and `run` needs no separate soundness theorem.
 
+Long carry proofs often repeat the same part of a derivation. Before writing the
+tree, [the Rust solver](../../crates/sat/src/circuit/share.rs) follows each step
+backwards from the conflict. Resolving one hint at a time exposes intermediate
+clauses that different steps proved in common. It keeps one derivation of each
+clause, drops those the final conflict no longer needs, and turns chains with a
+single use back into lists of hints. If this would take too much space or save
+no references, it uses the original steps. Both layouts run through the same
+Heather checker.
+
 Two limits of the kernel shaped this:
 
 - It shares work only between **closed** terms. The certificate therefore mentions no
