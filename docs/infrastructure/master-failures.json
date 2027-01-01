@@ -244,5 +244,11 @@
     "date": "2027-01-01T01:14:49Z",
     "failed": 1,
     "summary": "Clean master, scripts/test -p heather-k1-cli --test library the_rest_of_std_in_the_small_kernel. One failed, seven filtered out. Thirteen of 16,878 declarations exceed the 5,000,000-step budget beyond the recorded list. Nine are in std::world::multi_disk, three in open_fd and one in open_fd_list."
+  },
+  {
+    "commit": "718dfee3b96b837b4a2b9f0da51010ed8a800be1",
+    "date": "2027-01-01T01:19:18Z",
+    "failed": 1,
+    "summary": "Clean master, check --root lib lib/native/resource/native_bridge_sound.hthr --wire-out and replay --json. One supplemental reference replay failed. Two of 6,546 declarations reached 100,000,000 steps and six depended on them. The arena kernel accepted all entries in the byte-identical branch bundle."
   }
 ]
