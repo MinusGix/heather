@@ -117,6 +117,17 @@ namespace Recipe {
         Recipe::last(Tell::vector(VecTell::lanes(s, r)), x)
     }
 
+    // Read one register region and fill the lanes of a destination.
+    fn mapPart(
+        w: Span,
+        r: VReg,
+        s: VecShape::Shape,
+        dst: VReg,
+        f: Bits(w.bits()) → Bits(Shape::bits(s)),
+    ) → Option<Described> {
+        part(w, r, λ x => made(widths := [w.bits()], n := Shape::bits(s), λ xs => f(xs.fst), (x, ()), λ y => lanes(s, dst, y))).told()
+    }
+
     fn whole(
         e: Encoding,
         l: Length,
@@ -335,7 +346,7 @@ namespace SimdShuffle {
                 let v := Unary::operands(VecMem::source, lane.size(), operands);
                 match v.right {
                     reg(r) =>
-                        Recipe::part(Span::low(v.shape.lane), r, λ x => Recipe::made(widths := [v.shape.lane.bits()], n := Shape::bits(v.shape), λ x => Shuffle::replicate(Shape::bits(v.shape), x.fst), (x, ()), λ x => Recipe::lanes(v.shape, v.dst, x))).told(),
+                        Recipe::mapPart(Span::low(v.shape.lane), r, v.shape, v.dst, Shuffle::replicate(Shape::bits(v.shape))),
                     _ => None,
                 }
             },
@@ -432,10 +443,9 @@ namespace SimdMove {
                 Recipe::part(Span::vec(Length::v128), src, λ x => Recipe::made(widths := [128], n := 64, λ x => x.fst.lane(64, half.index()), (x, ()), λ x => Recipe::setGeneral(Size::b64, GprMem::mem(dst), x))).told(),
             movddup(v) => {
                 let w := Unary::operands(VecMem::source, Size::b64, v);
-                let n := Shape::bits(s);
                 match w.right {
                     reg(r) =>
-                        Recipe::part(Span::vec(s.length), r, λ x => Recipe::made(widths := [n], n := n, λ x => Shuffle::duplicate(64, Half::low, x.fst), (x, ()), λ x => Recipe::lanes(s, w.dst, x))).told(),
+                        Recipe::mapPart(Span::vec(s.length), r, s, w.dst, Shuffle::duplicate(64, Half::low)),
                     _ => None,
                 }
             },

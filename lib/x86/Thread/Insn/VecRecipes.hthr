@@ -1,6 +1,7 @@
 // The model runs every recipe of `VecRecipe`. `Refl()` says that its code has the same steps, once it
 // is known what kind each operand is. This file is ours.
 import std::num;
+import x86::Arith::Shuffle;
 import x86::Base::Bits;
 import x86::Base::Prelude;
 import x86::Base::Size;
@@ -53,39 +54,52 @@ theorem VecOperand::recipe_runs(
     Refl()
 }
 
+// A count supplied by the instruction leaves the addressing rule fixed
+// in the legacy and VEX forms. Keep the lane computation abstract.
+theorem OrMmx::with_source<α>(
+    operands: α → VecShape::Operands, source: Sem(VecShape::Shape → VecShape::Shape), f: VecFn, v: OrMmx<α>,
+    plain: source = Sem::pure(Shape::faultSuppression),
+):
+    Recipe::Runs(source.bind(λ s => OrMmx::run(operands, s, f, v)), OrMmx::recipe(operands, Shape::faultSuppression, f, v))
+{
+    rw(plain);
+    OrMmx::recipe_runs(operands, Shape::faultSuppression, f, v)
+}
+
 theorem SimdInt::recipe_runs(i: SimdInt): Recipe::Runs(i.run(), i.recipe()) {
     match i {
         binary(op, lane, v) => OrMmx::recipe_runs(_, _, _, v),
-        floatLogic(op, p, v) => Refl(),
+        floatLogic(op, p, v) => Operands::recipe_runs(_, _, _),
         unary(op, lane, v) => OrMmx::recipe_runs(_, _, _, v),
         horizontal(pair, v) => OrMmx::recipe_runs(_, _, _, v),
         shift(op, lane, v) => match v {
             mmx(_, _) => (),
             vec(v) => match v {
                 legacy(dst, right) => match right {
-                    reg(_) => Refl(),
+                    reg(r) => OrMmx::recipe_runs(_, _, _, OrMmx::vec(Packed::legacy(dst, VecMem::reg(r)))),
                     mem(_) => (),
                 },
-                vex(length, dst, left, right) => Refl(),
+                vex(length, dst, left, right) =>
+                    OrMmx::recipe_runs(_, _, _, OrMmx::vec(Packed::vex(length, dst, left, right))),
                 evex(_, _, _, _, _) => (),
             },
         },
         shiftImm(op, lane, v, count) => match v {
             mmx(_) => (),
-            legacy(_) => match lane {
-                _ => Refl(),
+            legacy(dst) => match lane {
+                _ => OrMmx::with_source(_, _, _, Shifted::legacy(dst).embed(), Refl()),
             },
-            vex(_, _, _) => match lane {
-                _ => Refl(),
+            vex(length, dst, src) => match lane {
+                _ => OrMmx::with_source(_, _, _, Shifted::vex(length, dst, src).embed(), Refl()),
             },
             evex(_, _, _, _) => (),
         },
         pmadd(op, v) => OrMmx::recipe_runs(_, _, _, v),
         psadbw(v) => OrMmx::recipe_runs(_, _, _, v),
-        slidingSum(op, v, control) => Refl(),
-        vpdp(element, left, right, overflow, v) => Refl(),
-        vpmadd52(half, v) => Refl(),
-        phminposuw(encoding, dst, src) => Refl(),
+        slidingSum(op, v, control) => Operands::recipe_runs(_, _, _),
+        vpdp(element, left, right, overflow, v) => Operands::recipe_runs(_, _, _),
+        vpmadd52(half, v) => Operands::recipe_runs(_, _, _),
+        phminposuw(encoding, dst, src) => VecOperand::recipe_runs(encoding, Length::v128, dst, dst, src, _),
         _ => (),
     }
 }
@@ -100,6 +114,13 @@ theorem SimdCompare::recipe_runs(i: SimdCompare): Recipe::Runs(i.run(), i.recipe
     }
 }
 
+theorem SimdShuffle::broadcast_runs(s: VecShape::Shape, dst, r: VReg):
+    Recipe::Runs(SimdShuffle::readBroadcast(s, VecSource::reg(r)).bind(VecOperand::writeLanes(s, dst)),
+        Recipe::mapPart(Span::low(s.lane), r, s, dst, Shuffle::replicate(Shape::bits(s))))
+{
+    Refl()
+}
+
 theorem SimdShuffle::recipe_runs(i: SimdShuffle): Recipe::Runs(i.run(), i.recipe()) {
     match i {
         pack(sign, size, v) => OrMmx::recipe_runs(_, _, _, v),
@@ -107,38 +128,39 @@ theorem SimdShuffle::recipe_runs(i: SimdShuffle): Recipe::Runs(i.run(), i.recipe
             mmx(_, _) => (),
             vec(v) => match v {
                 legacy(dst, right) => match right {
-                    reg(_) => match half {
-                        _ => Refl(),
+                    reg(r) => match half {
+                        _ => OrMmx::recipe_runs(_, _, _, OrMmx::vec(Packed::legacy(dst, VecMem::reg(r)))),
                     },
                     mem(_) => (),
                 },
                 vex(length, dst, left, right) => match half {
-                    _ => Refl(),
+                    _ => OrMmx::recipe_runs(_, _, _, OrMmx::vec(Packed::vex(length, dst, left, right))),
                 },
                 evex(_, _, _, _, _) => (),
             },
         },
         shuffle(op, v, control) => OrMmx::recipe_runs(_, _, _, v),
-        shufp(lane, v, control) => Refl(),
-        vperm2(_, dst, left, right, control) => Refl(),
+        shufp(lane, v, control) => Operands::recipe_runs(_, _, _),
+        vperm2(_, dst, left, right, control) =>
+            VecOperand::recipe_runs(Encoding::vex, Length::v256, dst, left, right, _),
         pshufb(v) => OrMmx::recipe_runs(_, _, _, v),
-        vpermil(lane, v) => Refl(),
-        vperm(op, lane, v) => Refl(),
+        vpermil(lane, v) => Operands::recipe_runs(_, _, _),
+        vperm(op, lane, v) => Operands::recipe_runs(_, _, _),
         palignr(v, count) => OrMmx::recipe_runs(_, _, _, v),
         shiftBytes(direction, v, count) => OrMmx::recipe_runs(_, _, _, v.embed()),
-        blend(lane, v, control) => Refl(),
+        blend(lane, v, control) => Operands::recipe_runs(_, _, _),
         blendv(lane, v) => Refl(),
         vbroadcast(lane, v) => match v {
             legacy(dst, src) => match src {
-                reg(_) => Refl(),
+                reg(r) => SimdShuffle::broadcast_runs(_, dst, r),
                 mem(_) => (),
             },
             vex(length, dst, src) => match src {
-                reg(_) => Refl(),
+                reg(r) => SimdShuffle::broadcast_runs(_, dst, r),
                 mem(_) => (),
             },
             evex(length, masking, dst, src) => match src {
-                reg(_) => Refl(),
+                reg(r) => SimdShuffle::broadcast_runs(_, dst, r),
                 mem(_) => (),
             },
         },
