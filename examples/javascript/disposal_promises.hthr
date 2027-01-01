@@ -1,0 +1,123 @@
+// The only possible adapter is the one for the middle resource.
+// Reserve one fresh promise 34 with resolver pair 50 and 51 for it.
+// Calls to either intrinsic function complete normally on all stores.
+import self::disposal_trial;
+
+namespace DisposalTrial {
+    fn finish(answer: Result<Value, Value>) → Eval<State, Value> {
+        Eval::mk(λ s => (Ok(Undefined), match s.promise {
+            None => s with { promise = Some(answer) },
+            Some(_) => note(s, Wrong(34)),
+        }))
+    }
+
+    fn call(a: Outer, m: Middle, z: Tail, id: ℕ, receiver: Value, args: List<Value>) → Eval<State, Value> {
+        if id == 50 {
+            return match (receiver, args) {
+                (Undefined, [Undefined]) => finish(Ok(Undefined)),
+                _ => wrong(50),
+            };
+        }
+        if id == 51 {
+            return match (receiver, args) {
+                (Undefined, [e]) => finish(Err(e)),
+                _ => wrong(51),
+            };
+        }
+        release(a, m, z, id, receiver, args)
+    }
+
+    // Leave the unused HasProperty and Set operations arbitrary.
+    struct Host {
+        base: PropertyOps<State>,
+        realm: Builtin::Runtime,
+    }
+
+    fn vm(host: Host, a: Outer, m: Middle, z: Tail) → Calls<State> {
+        let ops := host.base with { get = get(m), allocate = allocate };
+        let callable := λ (i: ℕ) => i == 11 || i == 12 || i == 22 || i == 23 || i == 50 || i == 51;
+        Calls::mk(ops, callable, λ i _ => call(a, m, z, i))
+    }
+
+    fn promise(host: Host, a: Outer, m: Middle, z: Tail) → Registration::New(vm(host, a, m, z)) {
+        λ realm s => {
+            let cap: Registration::Capability<State>(vm(host, a, m, z)) :=
+                Registration::Capability::mk(34, 50, 51, λ _ => ⟨Undefined, Refl()⟩, λ _ _ => ⟨Undefined, Refl()⟩);
+            (cap, match s.realm {
+                None => s with { realm = Some(realm), promise = None },
+                Some(_) => note(s, Wrong(34)),
+            })
+        }
+    }
+
+    fn settle(m: Middle, z: Tail, v: Value) → Eval<State, Value> {
+        if v == Object(32) {
+            return Eval::mk(λ s => (
+                match m {
+                    RejectLater => Err(Symbol(2)),
+                    _ => Ok(Symbol(2)),
+                },
+                s,
+            ));
+        }
+        if v == Object(33) {
+            return Eval::mk(λ s => (
+                match z {
+                    RejectTail => Err(Symbol(3)),
+                    _ => Ok(Symbol(3)),
+                },
+                s,
+            ));
+        }
+        if v == Object(34) {
+            return Eval::mk(λ s => match s.promise {
+                Some(answer) => (answer, s),
+                None => wrong(34).run(s),
+            });
+        }
+        if v == Object(41) {
+            return respond(ReadThen(1), Ok(v));
+        }
+        if v == Object(42) {
+            return respond(ReadThen(2), Ok(v));
+        }
+        wrong(0)
+    }
+
+    // Error objects are never exposed to a callback in these trials.
+    // Keep the writes in reverse order, forcing the heap only once
+    // for inspection. Allocation agrees for *every* pair of writes.
+    fn heap(log: List<Disposal::Fields>) → Suppressed::Store<Unit> {
+        match log {
+            [] => Suppressed::new(100, ()),
+            [f, .._] with (prior) => Suppressed::wrap(7, f, prior),
+        }
+    }
+
+    fn index(log: List<Disposal::Fields>) → ℕ { log.len() + 100 }
+
+    theorem next(log: List<Disposal::Fields>): heap(log).next() = index(log) {
+        match log {
+            [] => Refl(),
+            [_, .._] with (ih) => cong_fn(λ n => Succ(n), ih),
+        }
+    }
+
+    fn suppress(pair: Disposal::Fields, s: State) → (ℕ × State) {
+        (index(s.errors), s with { errors = [pair, ..s.errors] })
+    }
+
+    theorem allocated(pair: Disposal::Fields, s: State):
+        Suppressed::allocate(7, pair, heap(s.errors)) =
+        (suppress(pair, s).fst, heap(suppress(pair, s).snd.errors))
+    {
+        rw(Suppressed::allocate, next);
+        Refl()
+    }
+
+    fn runtime(host: Host, a: Outer, m: Middle, z: Tail) → Registration::Runtime<State> {
+        let keys := Registration::Symbols::mk(0, 1, by omega);
+        let g := Registration::Context::mk(vm(host, a, m, z), host.realm, keys);
+        Registration::Runtime::mk(g, promise(host, a, m, z), settle(m, z), λ s => s, suppress)
+    }
+}

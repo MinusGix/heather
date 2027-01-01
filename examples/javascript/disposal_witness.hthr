@@ -1,0 +1,78 @@
+// Check a proposed execution one transition at a time. Each reply and
+// post-state is justified by the handler before it is used to continue.
+// The final predicate can inspect all of the outcome, including counts.
+import self::disposal_run;
+
+namespace Disposal {
+    fn Outcome::wrapped<S>(o: Outcome<S>) → Outcome<S> { o with { allocations = o.allocations + 1 } }
+
+    fn Witness<M, S>(h: Handler<M, S>, p: Program<M>) → S → (Outcome<S> → Sort) → Sort {
+        match p {
+            ExitDisposal(c) => λ s post => post(Outcome::mk(c, s, 0, 0, 0, 0)),
+            InvokeDispose(m, v, _) with (rest) => λ s post =>
+                ∃ r: Result<Value, Value>, ∃ t: S,
+                h.call(m, v).run(s) = (r, t) ∧ rest(r, t, λ out => post(out.count(r))),
+            AwaitDispose(v, _) with (rest) => λ s post =>
+                ∃ r: Result<Value, Value>, ∃ t: S,
+                h.settle(v).run(s) = (r, t) ∧ rest(r, t, λ out => post(out.count(r).waited())),
+            AwaitUndefined(_) with (rest) => λ s post =>
+                rest(h.barrier(s), λ out => post(out.paused())),
+            Suppress(f, _) with (rest) => λ s post =>
+                ∃ id: ℕ, ∃ t: S,
+                h.suppress(f, s) = (id, t) ∧ rest(id, t, λ out => post(out.wrapped())),
+        }
+    }
+
+    theorem sound<M, S>(h: Handler<M, S>, p: Program<M>):
+        ∀ s: S, ∀ post: Outcome<S> → Sort, Witness(h, p, s, post) → post(execute(h, p, s))
+    {
+        match p {
+            ExitDisposal(_) => λ _ _ proof => proof,
+            InvokeDispose(m, v, k) with (ih) => λ s post proof => {
+                have ⟨r, t, hit, tail⟩ := proof;
+                rw(call_step(h, s, t, m, v, k, r, hit));
+                ih(r, t, λ out => post(out.count(r)), tail)
+            },
+            AwaitDispose(v, k) with (ih) => λ s post proof => {
+                have ⟨r, t, hit, tail⟩ := proof;
+                rw(await_step(h, s, t, v, k, r, hit));
+                ih(r, t, λ out => post(out.count(r).waited()), tail)
+            },
+            AwaitUndefined(_) with (ih) => λ s post proof =>
+                ih(h.barrier(s), λ out => post(out.paused()), proof),
+            Suppress(f, k) with (ih) => λ s post proof => {
+                have ⟨id, t, hit, tail⟩ := proof;
+                rw(pack_step(h, s, t, f, k, id, hit));
+                ih(id, t, λ out => post(out.wrapped()), tail)
+            },
+        }
+    }
+
+    theorem complete<M, S>(h: Handler<M, S>, p: Program<M>):
+        ∀ s: S, ∀ post: Outcome<S> → Sort, post(execute(h, p, s)) → Witness(h, p, s, post)
+    {
+        match p {
+            ExitDisposal(_) => λ _ _ proof => proof,
+            InvokeDispose(m, v, _) with (ih) => λ s post proof => {
+                let a := h.call(m, v).run(s);
+                ⟨a.fst, a.snd, Refl(), ih(a.fst, a.snd, λ out => post(out.count(a.fst)), proof)⟩
+            },
+            AwaitDispose(v, _) with (ih) => λ s post proof => {
+                let a := h.settle(v).run(s);
+                ⟨a.fst, a.snd, Refl(), ih(a.fst, a.snd, λ out => post(out.count(a.fst).waited()), proof)⟩
+            },
+            AwaitUndefined(_) with (ih) => λ s post proof =>
+                ih(h.barrier(s), λ out => post(out.paused()), proof),
+            Suppress(f, _) with (ih) => λ s post proof => {
+                let a := h.suppress(f, s);
+                ⟨a.fst, a.snd, Refl(), ih(a.fst, a.snd, λ out => post(out.wrapped()), proof)⟩
+            },
+        }
+    }
+
+    theorem witness_iff<M, S>(
+        h: Handler<M, S>, p: Program<M>, s: S, post: Outcome<S> → Sort,
+    ): Witness(h, p, s, post) ↔ post(execute(h, p, s)) {
+        ⟨sound(h, p, s, post), complete(h, p, s, post)⟩
+    }
+}

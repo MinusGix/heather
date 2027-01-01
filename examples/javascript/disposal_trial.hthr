@@ -1,0 +1,160 @@
+// Concrete objects for the engine comparison. Each getter, call and
+// user-visible thenable access leaves a separate event. The symbols
+// 0 to 3 stand for the body and the three declarations respectively.
+import self::registration_run;
+import self::suppressed_store;
+
+namespace DisposalTrial {
+    inductive Outer {
+        NoOuter,
+        Release,
+        FailOuter,
+    }
+
+    inductive Middle {
+        Omitted,
+        Fulfill,
+        Immediate,
+        RejectLater,
+        ViaSync,
+        ViaThrow,
+        FailedGet,
+        InvalidMethod,
+        NoMethod,
+        FailedBackup,
+        InvalidBackup,
+        PrimitiveValue,
+    }
+
+    inductive Tail {
+        NoTail,
+        NullTail,
+        UndefinedTail,
+        GoodTail,
+        ThrowTail,
+        RejectTail,
+    }
+
+    inductive Body {
+        ContinueBody,
+        GiveValue,
+        FailBody,
+    }
+
+    inductive Event {
+        ReadAsync(id: ℕ),
+        ReadSync(id: ℕ),
+        BodyRan,
+        Called(id: ℕ),
+        ReadThen(id: ℕ),
+        Wrong(id: ℕ),
+    }
+
+    generate decidable_eq(Event);
+
+    struct State {
+        events: List<Event>,
+        errors: List<Disposal::Fields>,
+        realm: Option<ℕ>,
+        promise: Option<Result<Value, Value>>,
+        fresh: ℕ,
+    }
+
+    fn start → State { State::mk([], [], None, None, 60) }
+
+    fn note(s: State, event: Event) → State { s with { events = [event, ..s.events] } }
+
+    fn respond(event: Event, answer: Result<Value, Value>) → Eval<State, Value> {
+        Eval::mk(λ s => (answer, note(s, event)))
+    }
+
+    fn wrong(id: ℕ) → Eval<State, Value> { respond(Wrong(id), Err(Symbol(5))) }
+
+    // Objects 1 to 3 are resource receivers. Methods 11 and 12 use
+    // Symbol.dispose. Methods 22 and 23 use Symbol.asyncDispose.
+    fn preferred(m: Middle) → Result<Value, Value> {
+        match m {
+            FailedGet => Err(Symbol(2)),
+            InvalidMethod => Ok(Boolean(false)),
+            ViaSync => Ok(Null),
+            ViaThrow => Ok(Undefined),
+            FailedBackup => Ok(Undefined),
+            InvalidBackup => Ok(Undefined),
+            NoMethod => Ok(Undefined),
+            _ => Ok(Object(22)),
+        }
+    }
+
+    fn backup(m: Middle) → Result<Value, Value> {
+        match m {
+            FailedBackup => Err(Symbol(2)),
+            InvalidBackup => Ok(Number(JSNumber::zero(false))),
+            NoMethod => Ok(Undefined),
+            _ => Ok(Object(12)),
+        }
+    }
+
+    fn get(m: Middle, id: ℕ, key: PropertyKey, receiver: Value) → Eval<State, Value> {
+        if receiver != Object(id) {
+            return wrong(id);
+        }
+        if key == SymbolKey(0) {
+            if id == 1 {
+                return respond(ReadSync(1), Ok(Object(11)));
+            }
+            if id == 2 {
+                return respond(ReadSync(2), backup(m));
+            }
+        }
+        if key == SymbolKey(1) {
+            if id == 2 {
+                return respond(ReadAsync(2), preferred(m));
+            }
+            if id == 3 {
+                return respond(ReadAsync(3), Ok(Object(23)));
+            }
+        }
+        wrong(id)
+    }
+
+    fn allocate(kind: Allocation, s: State) → (ℕ × State) {
+        let t := s with { fresh = Succ(s.fresh) };
+        (s.fresh, match kind {
+            TypeError => t,
+            _ => note(t, Wrong(s.fresh)),
+        })
+    }
+
+    // 41 and 42 are user thenables. 32 and 33 are the promises
+    // returned directly by the middle and last methods.
+    fn release(a: Outer, m: Middle, z: Tail, id: ℕ, receiver: Value, args: List<Value>) → Eval<State, Value> {
+        if args.len() != 0 {
+            return wrong(id);
+        }
+        if id == 11 && receiver == Object(1) {
+            return respond(Called(1), match a {
+                FailOuter => Err(Symbol(1)),
+                _ => Ok(Object(41)),
+            });
+        }
+        if id == 12 && receiver == Object(2) {
+            return respond(Called(2), match m {
+                ViaThrow => Err(Symbol(2)),
+                _ => Ok(Object(42)),
+            });
+        }
+        if id == 22 && receiver == Object(2) {
+            return respond(Called(2), match m {
+                Immediate => Err(Symbol(2)),
+                _ => Ok(Object(32)),
+            });
+        }
+        if id == 23 && receiver == Object(3) {
+            return respond(Called(3), match z {
+                ThrowTail => Err(Symbol(3)),
+                _ => Ok(Object(33)),
+            });
+        }
+        wrong(id)
+    }
+}

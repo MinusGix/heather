@@ -1,0 +1,142 @@
+// Testing a synchronous disposer by itself with a normal completion
+// detects exactly the differences that matter for arbitrary stacks.
+import self::disposal_ignore;
+
+namespace Disposal {
+    fn baseline → Completion { Statement::Record::mk(Normal(None), None) }
+
+    fn isolate<M>(obj: Option<ℕ>, m: M) → Program<M> {
+        dispose([Registered(SyncDispose, obj, m)], baseline)
+    }
+
+    fn single<S>(r: Result<Value, Value> × S) → Outcome<S> {
+        match r.fst {
+            Ok(_) => Outcome::mk(baseline, r.snd, 0, 0, 0, 0),
+            Err(e) => Outcome::mk(raised(e), r.snd, 1, 0, 0, 0),
+        }
+    }
+
+    theorem isolated<M, S>(h: Handler<M, S>, obj: Option<ℕ>, m: M, s: S):
+        execute(h, isolate(obj, m), s) = single(h.call(m, receiver(obj)).run(s))
+    {
+        have open: isolate(obj, m) =
+            invoke(finish, Progress::mk(false, false, baseline), SyncDispose, m, obj) := Refl();
+        let a := h.call(m, receiver(obj)).run(s);
+        rw(open, invoke, call_step(h, s, a.snd, m, receiver(obj), _, a.fst, Refl()), single);
+        match a.fst {
+            _ => Refl(),
+        }
+    }
+
+    fn fault<S>(o: Outcome<S>) → Option<Value> {
+        match o.output.effect {
+            Throwing(e) => Some(e),
+            _ => None,
+        }
+    }
+
+    theorem reflected<S>(a: Result<Value, Value> × S): single(a).state = a.snd {
+        rw(single);
+        match a.fst {
+            _ => Refl(),
+        }
+    }
+
+    theorem single_iff<S>(a, b: Result<Value, Value> × S):
+        single(a) = single(b) ↔ a.snd = b.snd ∧ match a.fst {
+            Err(e) => b.fst = Err(e),
+            Ok(_) => ∃ w: Value, b.fst = Ok(w),
+        }
+    {
+        ⟨
+            λ h => {
+                have state := reflected(a).symm.trans(cong_fn(λ (o: Outcome<S>) => o.state, h).trans(reflected(b)));
+                have same := cong_fn(λ (o: Outcome<S>) => fault(o), h);
+                apply And::mk(state);
+                match (a, b) {
+                    ((Ok(_), _), (Ok(w), _)) => ⟨w, Refl()⟩,
+                    ((Ok(_), _), (Err(e), _)) => {
+                        have bad: (None: Option<Value>) = Some(e) := same;
+                        false_elim(Option::none_ne_some(bad))
+                    },
+                    ((Err(e), _), (Ok(_), _)) => {
+                        have bad: (None: Option<Value>) = Some(e) := same.symm;
+                        false_elim(Option::none_ne_some(bad))
+                    },
+                    ((Err(e), _), (Err(f), _)) => {
+                        have both: Some(e) = Some(f) := same;
+                        cong_fn(λ v => (Err(v): Result<Value, Value>), Option::some_inj(both).symm)
+                    },
+                }
+            },
+            λ h => {
+                have eq := h.left;
+                have reply := h.right;
+                rw(single, -eq);
+                match a.fst generalizing (reply) {
+                    Ok(_) => {
+                        have ⟨w, hit⟩ := reply;
+                        rw(hit);
+                        Refl()
+                    },
+                    Err(e) => {
+                        have hit: b.fst = Err(e) := reply;
+                        rw(hit);
+                        Refl()
+                    },
+                }
+            },
+        ⟩
+    }
+
+    theorem isolated_iff<M, S>(h: Handler<M, S>, call: M → Value → Eval<S, Value>, obj: Option<ℕ>, m: M):
+        SameRun(h, call, isolate(obj, m)) ↔ Discardable(h, call, Registered(SyncDispose, obj, m))
+    {
+        let g := h with { call = call };
+        ⟨
+            λ test s => {
+                have both := isolated(h, obj, m, s).symm.trans(test(s).trans(isolated(g, obj, m, s)));
+                single_iff(h.call(m, receiver(obj)).run(s), call(m, receiver(obj)).run(s)).mp(both)
+            },
+            λ agree s => {
+                have both := single_iff(h.call(m, receiver(obj)).run(s), call(m, receiver(obj)).run(s)).mpr(agree(s));
+                isolated(h, obj, m, s).trans(both.trans(isolated(g, obj, m, s).symm))
+            },
+        ⟩
+    }
+
+    // Each synchronously registered method can be tested in isolation.
+    // For async entries the returned value itself is observable to Await.
+    fn LocalTest<M, S>(h: Handler<M, S>, call: M → Value → Eval<S, Value>, r: Resource<M>) → Sort {
+        match r {
+            EmptyAsync => Unit,
+            Registered(SyncDispose, obj, m) => SameRun(h, call, isolate(obj, m)),
+            Registered(AsyncDispose, obj, m) =>
+                ∀ s: S, h.call(m, receiver(obj)).run(s) = call(m, receiver(obj)).run(s),
+        }
+    }
+
+    theorem lift_test<M, S>(
+        h: Handler<M, S>, call: M → Value → Eval<S, Value>, item: Resource<M>,
+        local: LocalTest(h, call, item),
+    ): Discardable(h, call, item) {
+        match item {
+            EmptyAsync => (),
+            Registered(SyncDispose, obj, m) => isolated_iff(h, call, obj, m).mp(local),
+            Registered(AsyncDispose, obj, m) => λ s => {
+                have step: h.call(m, receiver(obj)).run(s) = call(m, receiver(obj)).run(s) := local(s);
+                rw(step);
+                match call(m, receiver(obj)).run(s).fst {
+                    _ => ⟨Refl(), Refl()⟩,
+                }
+            },
+        }
+    }
+
+    theorem compose_tests<M, S>(
+        h: Handler<M, S>, call: M → Value → Eval<S, Value>, stack: List<Resource<M>>, c: Completion,
+        checks: ∀ x ∈ stack, LocalTest(h, call, x),
+    ): SameRun(h, call, dispose(stack, c)) {
+        λ s => ignore_sync(h, call, stack, c, s, λ x mem => lift_test(h, call, x, checks(x, mem)))
+    }
+}

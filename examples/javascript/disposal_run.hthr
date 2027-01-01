@@ -54,4 +54,41 @@ namespace Disposal {
             },
         }
     }
+
+    theorem call_step<M, S>(
+        h: Handler<M, S>, s, t: S, m: M, v: Value, k: Result<Value, Value> → Program<M>, r: Result<Value, Value>,
+        response: h.call(m, v).run(s) = (r, t),
+    ): execute(h, InvokeDispose(m, v, k), s) = execute(h, k(r), t).count(r) {
+        rw(execute, response);
+        Refl()
+    }
+
+    fn Outcome::waited<S>(o: Outcome<S>) → Outcome<S> { o with { awaits = Succ(o.awaits) } }
+
+    fn Outcome::paused<S>(o: Outcome<S>) → Outcome<S> { o with { barriers = Succ(o.barriers) } }
+
+    theorem await_step<M, S>(
+        h: Handler<M, S>, s, t: S, v: Value, k: Result<Value, Value> → Program<M>, r: Result<Value, Value>,
+        response: h.settle(v).run(s) = (r, t),
+    ): execute(h, AwaitDispose(v, k), s) = execute(h, k(r), t).count(r).waited() {
+        rw(execute, response);
+        Refl()
+    }
+
+    theorem pause_step<M, S>(h: Handler<M, S>, s: S, k: Program<M>):
+        execute(h, AwaitUndefined(k), s) = execute(h, k, h.barrier(s)).paused()
+    {
+        Refl()
+    }
+
+    theorem pack_step<M, S>(
+        h: Handler<M, S>, s, t: S, pair: Fields, k: ℕ → Program<M>, id: ℕ,
+        response: h.suppress(pair, s) = (id, t),
+    ):
+        let out := execute(h, k(id), t);
+        execute(h, Suppress(pair, k), s) = out with { allocations = out.allocations + 1 }
+    {
+        rw(execute, response);
+        Refl()
+    }
 }

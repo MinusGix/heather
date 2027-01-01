@@ -1822,6 +1822,10 @@ It proves reverse call order and [when an await is required](javascript-disposal
 [Registration](javascript-disposal.md#how-does-a-method-get-onto-the-stack)
 connects the stack to `GetMethod`. A fallback to a synchronous method
 always contributes a method-result await, even when that method throws.
+The [engine comparison](javascript-disposal.md#checking-whole-traces)
+checks registration, method calls and the final exception chain on 315
+inputs. `compose_tests` lifts tests of individual synchronous registrations
+to a theorem about an arbitrary mixed stack.
 [Reading the final heap](javascript-disposal.md#which-order-do-the-errors-come-back-in)
 recovers the errors of a sequence of throwing callbacks in registration
 order, even though the callbacks ran in reverse. The

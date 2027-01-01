@@ -1,0 +1,172 @@
+// The return value of every synchronous disposal is unobservable to
+// the loop. In particular a neighbouring async registration cannot
+// make the loop assimilate a thenable returned by a sync method.
+import self::disposal_run;
+
+namespace Disposal {
+    fn Discardable<M, S>(h: Handler<M, S>, call: M → Value → Eval<S, Value>, item: Resource<M>) → Sort {
+        match item {
+            EmptyAsync => Unit,
+            Registered(kind, obj, m) => ∀ s: S, {
+                let a := h.call(m, receiver(obj)).run(s);
+                let b := call(m, receiver(obj)).run(s);
+                a.snd = b.snd ∧ match a.fst {
+                    Err(e) => b.fst = Err(e),
+                    Ok(v) => match kind {
+                        SyncDispose => ∃ w: Value, b.fst = Ok(w),
+                        AsyncDispose => b.fst = Ok(v),
+                    },
+                }
+            },
+        }
+    }
+
+    fn SameRun<M, S>(h: Handler<M, S>, call: M → Value → Eval<S, Value>, p: Program<M>) → Sort {
+        ∀ s: S, execute(h, p, s) = execute(h with { call = call }, p, s)
+    }
+
+    theorem same_save<M, S>(
+        h: Handler<M, S>, call: M → Value → Eval<S, Value>, rest: Rest<M>,
+        ih: ∀ q: Progress, SameRun(h, call, rest(q)),
+        p: Progress, r: Result<Value, Value>,
+    ): SameRun(h, call, save(rest, p, r)) {
+        match r {
+            Ok(_) => ih(p),
+            Err(x) => {
+                rw(save);
+                match p.output.effect {
+                    Throwing(y) => λ s => {
+                        let a := h.suppress(fields(x, y), s);
+                        have next := ih(p with { output = raised(Object(a.fst)) }, a.snd);
+                        cong_fn(λ (o: Outcome<S>) => o with { allocations = o.allocations + 1 }, next)
+                    },
+                    _ => ih(p with { output = raised(x) }),
+                }
+            },
+        }
+    }
+
+    theorem same_success<M, S>(
+        h: Handler<M, S>, call: M → Value → Eval<S, Value>, rest: Rest<M>,
+        ih: ∀ q: Progress, SameRun(h, call, rest(q)),
+        p: Progress, kind: Kind, m: M, obj: Option<ℕ>, s, t: S, x, y: Value,
+        first: h.call(m, receiver(obj)).run(s) = (Ok(x), t),
+        second: call(m, receiver(obj)).run(s) = (Ok(y), t),
+        same: kind = AsyncDispose → x = y,
+    ): execute(h, invoke(rest, p, kind, m, obj), s) =
+        execute(h with { call = call }, invoke(rest, p, kind, m, obj), s)
+    {
+        let g := h with { call = call };
+        rw(invoke, call_step(h, s, t, m, receiver(obj), _, Ok(x), first),
+            call_step(g, s, t, m, receiver(obj), _, Ok(y), second));
+        match kind generalizing (same) {
+            SyncDispose => cong_fn(λ (o: Outcome<S>) => o.count(Ok(x)), ih(p, t)),
+            AsyncDispose => {
+                rw(-same(Refl()));
+                let a := h.settle(x).run(t);
+                have next := same_save(h, call, rest, ih, p with { awaited = true }, a.fst, a.snd);
+                cong_fn(λ (o: Outcome<S>) => o.count(a.fst).waited().count(Ok(x)), next)
+            },
+        }
+    }
+
+    theorem same_failure<M, S>(
+        h: Handler<M, S>, call: M → Value → Eval<S, Value>, rest: Rest<M>,
+        ih: ∀ q: Progress, SameRun(h, call, rest(q)),
+        p: Progress, kind: Kind, m: M, obj: Option<ℕ>, s, t: S, e: Value,
+        first: h.call(m, receiver(obj)).run(s) = (Err(e), t),
+        second: call(m, receiver(obj)).run(s) = (Err(e), t),
+    ): execute(h, invoke(rest, p, kind, m, obj), s) =
+        execute(h with { call = call }, invoke(rest, p, kind, m, obj), s)
+    {
+        let g := h with { call = call };
+        rw(invoke, call_step(h, s, t, m, receiver(obj), _, Err(e), first),
+            call_step(g, s, t, m, receiver(obj), _, Err(e), second));
+        have next := same_save(h, call, rest, ih, p, Err(e), t);
+        match kind {
+            _ => cong_fn(λ (o: Outcome<S>) => o.count(Err(e)), next),
+        }
+    }
+
+    theorem same_call<M, S>(
+        h: Handler<M, S>, call: M → Value → Eval<S, Value>, rest: Rest<M>,
+        ih: ∀ q: Progress, SameRun(h, call, rest(q)),
+        p: Progress, kind: Kind, m: M, obj: Option<ℕ>,
+        allowed: Discardable(h, call, Registered(kind, obj, m)),
+    ): SameRun(h, call, invoke(rest, p, kind, m, obj)) {
+        λ s => {
+            let a := h.call(m, receiver(obj)).run(s);
+            let b := call(m, receiver(obj)).run(s);
+            have state: b.snd = a.snd := allowed(s).left.symm;
+            have eq: call(m, receiver(obj)).run(s) = (b.fst, a.snd) := by rw(-state);
+            have test := allowed(s).right;
+            have claim: ∀ r: Result<Value, Value>, h.call(m, receiver(obj)).run(s).fst = r
+                → execute(h, invoke(rest, p, kind, m, obj), s) =
+                execute(h with { call = call }, invoke(rest, p, kind, m, obj), s) := λ r hit => {
+                    rw(hit) in test;
+                    have first: h.call(m, receiver(obj)).run(s) = (r, a.snd) := by rw(-hit);
+                    match r {
+                        Err(e) => {
+                            have bad: b.fst = Err(e) := test;
+                            rw(bad) in eq;
+                            same_failure(h, call, rest, ih, p, kind, m, obj, s, a.snd, e, first, eq)
+                        },
+                        Ok(v) => match kind {
+                            SyncDispose => {
+                                have ⟨w, answer⟩ := test;
+                                rw(answer) in eq;
+                                same_success(h, call, rest, ih, p, SyncDispose, m, obj, s, a.snd, v, w, first, eq,
+                                    λ clash => by ground)
+                            },
+                            AsyncDispose => {
+                                have ok: b.fst = Ok(v) := test;
+                                rw(ok) in eq;
+                                same_success(h, call, rest, ih, p, AsyncDispose, m, obj, s, a.snd, v, v, first, eq,
+                                    λ _ => Refl())
+                            },
+                        },
+                    }
+                };
+            claim(a.fst, Refl())
+        }
+    }
+
+    theorem same_walk<M, S>(h: Handler<M, S>, call: M → Value → Eval<S, Value>, items: List<Resource<M>>):
+        (∀ item ∈ items, Discardable(h, call, item)) → ∀ p: Progress, SameRun(h, call, walk(items, p))
+    {
+        match items {
+            [] => λ _ p => {
+                rw(walk, finish);
+                match p.needs && ! p.awaited {
+                    _ => λ _ => Refl(),
+                }
+            },
+            [x, ..tail] with (ih) => λ ok p => {
+                have rest := ih(λ y member => ok(y, mem_cons(y, x, tail, member)));
+                have allowed := ok(x, mem_head(x, tail));
+                match x {
+                    EmptyAsync => rest(p with { needs = true }),
+                    Registered(AsyncDispose, obj, m) =>
+                        same_call(h, call, walk(tail), rest, p, AsyncDispose, m, obj, allowed),
+                    Registered(SyncDispose, obj, m) => {
+                        rw(walk, step);
+                        match p.needs && ! p.awaited {
+                            false => same_call(h, call, walk(tail), rest, p, SyncDispose, m, obj, allowed),
+                            true => λ s => cong_fn(λ (o: Outcome<S>) => o.paused(),
+                                same_call(h, call, walk(tail), rest, p with { needs = false }, SyncDispose,
+                                    m, obj, allowed, h.barrier(s))),
+                        }
+                    },
+                }
+            },
+        }
+    }
+
+    theorem ignore_sync<M, S>(
+        h: Handler<M, S>, call: M → Value → Eval<S, Value>, stack: List<Resource<M>>, c: Completion, s: S,
+        allowed: ∀ item ∈ stack, Discardable(h, call, item),
+    ): execute(h, dispose(stack, c), s) = execute(h with { call = call }, dispose(stack, c), s) {
+        same_walk(h, call, stack.rev(), λ x member => allowed(x, Mem::reverse.mp(member)),
+            Progress::mk(false, false, c), s)
+    }
+}

@@ -1,0 +1,127 @@
+// Run up to three declarations from disposal-cases.js in source order.
+// Failures during registration bypass the body, preserving the pending
+// stack and every effect of the access that threw.
+import self::disposal_promises;
+
+namespace DisposalTrial {
+    fn enroll(g: Registration::Context<State>, a: Outer, m: Middle, z: Tail) → Eval<Registration::Active<State>, Unit> {
+        let x := match a {
+            NoOuter => Null,
+            _ => Object(1),
+        };
+        let y := match m {
+            PrimitiveValue => Number(FunctionInfo::as_number(Arity(42))),
+            _ => Object(2),
+        };
+        let _ <- Registration::add(g, SyncDispose, Initializer(x));
+        let middle: Eval<Registration::Active<State>, Unit> := match m {
+            Omitted => Eval::pure(()),
+            _ => Registration::add(g, AsyncDispose, Initializer(y)),
+        };
+        let _ <- middle;
+        match z {
+            NoTail => Eval::pure(()),
+            NullTail => Registration::add(g, AsyncDispose, Initializer(Null)),
+            UndefinedTail => Registration::add(g, AsyncDispose, Initializer(Undefined)),
+            _ => Registration::add(g, AsyncDispose, Initializer(Object(3))),
+        }
+    }
+
+    fn outcome(body: Body) → Disposal::Completion {
+        Statement::Record::mk(
+            match body {
+                ContinueBody => Normal(None),
+                GiveValue => Returning(Symbol(0)),
+                FailBody => Throwing(Symbol(0)),
+            },
+            None,
+        )
+    }
+
+    struct Ready {
+        active: Registration::Active<State>,
+        exit: Disposal::Completion,
+    }
+
+    fn ready(host: Host, a: Outer, m: Middle, z: Tail, body: Body) → Ready {
+        let rt := runtime(host, a, m, z);
+        let (r, t) := enroll(rt.context, a, m, z).run(Registration::Active::mk([], start));
+        match r {
+            Err(e) => Ready::mk(t, Disposal::raised(e)),
+            Ok(_) => Ready::mk(t with { state = note(t.state, BodyRan) }, outcome(body)),
+        }
+    }
+
+    fn drain(host: Host, a: Outer, m: Middle, z: Tail, point: Ready) → Disposal::Outcome<State> {
+        Registration::close(runtime(host, a, m, z), point.active, point.exit)
+    }
+
+    fn run(host: Host, a: Outer, m: Middle, z: Tail, body: Body) → Disposal::Outcome<State> {
+        drain(host, a, m, z, ready(host, a, m, z, body))
+    }
+
+    // The only fresh ordinary exception other than the wrapper chain
+    // is the TypeError allocated by a failing registration.
+    fn tag(v: Value) → ℕ {
+        match v {
+            Symbol(i) => i,
+            Object(i) => if i == 60 { 4 } else { 5 },
+            _ => 5,
+        }
+    }
+
+    inductive Answer {
+        Done,
+        Returned(id: ℕ),
+        Threw(labels: List<ℕ>, descriptors: Bool),
+        Malformed,
+    }
+
+    generate decidable_eq(Answer);
+
+    fn intrinsic(s: Suppressed::Store<Unit>, i: ℕ) → Bool {
+        match s.heap.heap.extra.created(i) {
+            Some(obj) => match obj.read(PrototypeName) {
+                Some(Data(Object(n))) => n == 7,
+                _ => false,
+            },
+            None => false,
+        }
+    }
+
+    fn inspect(errors: Suppressed::Store<Unit>, depth: ℕ) → Value → Answer {
+        match depth {
+            0 => λ e => Threw([tag(e)], true),
+            Succ(_) with (older) => λ e => match e {
+                Object(i) => {
+                    let h := errors.heap.heap;
+                    let x := h.own(i, Disposal::error_key);
+                    let y := h.own(i, Disposal::suppressed_key);
+                    match (x, y) {
+                        (Some(DataProperty(newer, true, false, true)), Some(DataProperty(prev, true, false, true))) =>
+                            match older(prev) {
+                                Threw(labels, ok) => Threw([tag(newer), ..labels], intrinsic(errors, i) && ok),
+                                _ => Malformed,
+                            },
+                        _ => Malformed,
+                    }
+                },
+                _ => Malformed,
+            },
+        }
+    }
+
+    fn report(o: Disposal::Outcome<State>) → Answer {
+        match o.output.effect {
+            Normal(None) => Done,
+            Returning(v) => Returned(tag(v)),
+            Throwing(v) => inspect(heap(o.state.errors), o.allocations, v),
+            _ => Malformed,
+        }
+    }
+
+    fn observe(host: Host, a: Outer, m: Middle, z: Tail, body: Body) → List<Event> × Answer {
+        let o := run(host, a, m, z, body);
+        (o.state.events.rev(), report(o))
+    }
+}

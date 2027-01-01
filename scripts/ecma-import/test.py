@@ -95,6 +95,7 @@ import typed_key_tree
 import descriptor_editions
 import disposal
 import disposal_tree
+import disposal_probes
 import registration
 import registration_tree
 import resource_tests
@@ -9601,6 +9602,90 @@ class OwnershipTests(unittest.TestCase):
                 self.assertIn("ownership_check.hthr:", rejected.stdout)
 
 
+class DisposalProbeTests(unittest.TestCase):
+    def test_trial_matrix_and_diagnostics(self):
+        p = disposal_probes
+        rows = list(p.cases())
+        self.assertEqual(len(rows), 315)
+        self.assertEqual(len({r.term() for r in rows}), len(rows))
+        self.assertEqual(len({tuple(r.input()) for r in rows}), len(rows))
+        for case in rows:
+            self.assertIn("Refl()", "\n".join(p.certificate(case)))
+        log = [["sync", 1], ["async", 2], ["body", 0], ["call", 2], ["call", 1]]
+        c = p.Case("ok", "throw", "null", "return")
+        self.assertEqual(p.predict(c), p.decode([log, ["throw", [2], True, False]]).term)
+        doubled = log[:-1] + log[-2:]
+        twice = p.decode([doubled, ["throw", [2, 2], True, False]])
+        self.assertNotEqual(p.predict(c), twice.term)
+        message = p.decode([doubled, ["throw", [2, 2], True, True]])
+        self.assertEqual(message.term, twice.term)
+        self.assertTrue(message.wrapped and message.message)
+        self.assertFalse(twice.message)
+        bare = p.Case("ok", "none", "null", "normal")
+        self.assertEqual(p.predict(bare), "([ReadSync(1), BodyRan, Called(1)], Done)")
+        self.assertIn("Threw([1, 2, 3, 0], true)", p.predict(p.Case("throw", "syncThrow", "reject", "throw")))
+        self.assertIn("Threw([1, 4], true)", p.predict(p.Case("throw", "badBackup", "throw", "throw")))
+
+    def test_decoder_rejects_malformed_observations(self):
+        for events in (None, [[0, 1]], [["sync", True]], [["call", 4]], [["body", 2]], [["other", 1]]):
+            with self.subTest(events=events), self.assertRaises(ValueError):
+                disposal_probes.decode([events, ["normal"]])
+        for answer in (None, [], ["throw", [], True, False], ["throw", [0], False, False],
+                       ["throw", [0], True, True], ["throw", [0, True], True, False],
+                       ["throw", [1, 2], 0, False], ["throw", [1, 2], True, 0],
+                       ["return", 5], ["return", False], ["normal", 0]):
+            with self.subTest(answer=answer), self.assertRaises(ValueError):
+                disposal_probes.decode([[], answer])
+
+    def test_async_shell_requires_a_result_per_input(self):
+        from unittest.mock import patch
+        p = disposal_probes
+        case = p.Case("ok", "none", "null", "normal")
+        script = []
+
+        def pending(engine, path):
+            script.append(path.read_text())
+            return ""
+
+        with patch("shell_probes.shell", pending), self.assertRaises(ValueError):
+            shell_probes.observe("engine", p.PROBE.prefix, [case], p.decode)
+        self.assertIn(".map(disposalCase)).then(", script[0])
+        with patch("shell_probes.shell", return_value="[]"), self.assertRaisesRegex(ValueError, "one result"):
+            shell_probes.observe("engine", p.PROBE.prefix, [case], p.decode)
+
+    def test_prove_differences_and_reject_false_witnesses(self):
+        p = disposal_probes
+        examples = [p.Case(*args) for args in (
+            ("ok", "throw", "null", "return"), ("throw", "syncThrow", "reject", "throw"),
+            ("ok", "none", "undefined", "normal"), ("throw", "missing", "throw", "throw"),
+            ("ok", "viaSync", "none", "return"), ("none", "primitive", "throw", "throw"),
+        )]
+        rows = [(c, p.predict(c)) for c in examples]
+        changes = [(0, "Called(2)", "Called(2), Called(2)"), (1, "[1, 2, 3, 0]", "[3, 2, 1, 0]"),
+                   (2, "Called(1)", "Called(1), ReadThen(1)"), (3, "[1, 4]", "[4, 1]"),
+                   (4, "ReadSync(2), ", ""), (5, "Threw([4], true)", "Done")]
+        wrong = [(examples[i], rows[i][1].replace(old, new)) for i, old, new in changes]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "disposal_check.hthr"
+            probe_results.equations(p.PROBE, path, rows, wrong)
+            good = probe_results.check(path)
+            self.assertEqual(good.returncode, 0, good.stdout)
+            correct = path.read_text()
+            for old, new in (("Ok(Object(34))", "Ok(Object(42))"),
+                             ("Some(Err(Symbol(2)))", "Some(Ok(Undefined))"),
+                             ("Object(100)", "Object(101)"),
+                             ("Some(2), DirectDispose(22)", "Some(1), DirectDispose(22)")):
+                self.assertIn(old, correct)
+                path.write_text(correct.replace(old, new, 1))
+                rejected = probe_results.check(path)
+                self.assertNotEqual(rejected.returncode, 0, rejected.stdout)
+                self.assertIn("Refl()", rejected.stdout)
+            probe_results.equations(p.PROBE, path, wrong)
+            rejected = probe_results.check(path)
+            self.assertNotEqual(rejected.returncode, 0, rejected.stdout)
+            self.assertEqual(rejected.stdout.count(": error:"), len(wrong), rejected.stdout)
+
+
 class ResourceTest262Tests(unittest.TestCase):
     def test_reviewed_groups_flags_and_modes(self):
         folders = shell_tests.GROUPS["disposal"]
@@ -13969,6 +14054,16 @@ class Check(unittest.TestCase):
         ):
             with self.subTest(old=old, changed=changed):
                 self.reject_mutation(DIRECTORY / "suppressed_ops.hthr", old, changed, f"suppressed_{law}.hthr")
+
+    def test_disposal_comparison_needs_the_heap_and_sync_result_rule(self):
+        for old, wrong in (
+            ("n == 7", "n == 8"),
+            ("DataProperty(newer, true, false, true)", "DataProperty(newer, true, true, true)"),
+            ("inspect(heap(o.state.errors), o.allocations,", "inspect(heap(o.state.errors), o.awaits,"),
+        ):
+            with self.subTest(old=old):
+                self.reject_mutation(DIRECTORY / "disposal_observe.hthr", old, wrong, "disposal_report.hthr")
+        self.reject_mutation(disposal.OUTPUT, "(Ok(v), AsyncDispose) =>", "(Ok(v), _) =>", "disposal_ignore.hthr")
 
     def test_registration_proofs_require_lookup_capture_and_error_order(self):
         for old, wrong, proof in (

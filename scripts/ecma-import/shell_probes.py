@@ -19,9 +19,14 @@ def observe(engine, prefix, inputs, decode):
                 for item in observe(engine, prefix, inputs[start:start + 4], decode)]
     script = Path(__file__).with_name(f"{prefix}-cases.js")
     batch = json.dumps([case.input() for case in inputs])
+    if prefix == "disposal":
+        call = (f"Promise.all({batch}.map(disposalCase)).then(rows => output(JSON.stringify(rows)), "
+                "error => output(String(error)));")
+    else:
+        call = f"output(JSON.stringify({batch}.map({prefix}Case)));"
     source = script.read_text(encoding="utf-8") + f"""
 const output = typeof print === "function" ? print : console.log;
-output(JSON.stringify({batch}.map({prefix}Case)));
+{call}
 """
     with TemporaryDirectory(dir=TARGET) as tmp:
         file = Path(tmp) / script.name

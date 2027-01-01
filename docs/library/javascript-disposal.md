@@ -40,6 +40,118 @@ Removing either `using a` or `await using c` makes the two Node versions
 call the throwing method once. Replacing `null` with `undefined` keeps
 the discrepancy. The same getter runs only once in every case.
 
+## Checking whole traces
+
+The [comparison](../../scripts/ecma-import/compare-disposal.py) tracks
+each property read, the receiver and argument count of each call, whether
+the body ran, and the final completion. A distinct symbol identifies each
+throw. On a chain of `SuppressedError` instances we also check the
+prototype and the flags on `error` and `suppressed`.
+
+```sh
+scripts/ecma-import/compare-disposal.py --engine node --engine "$QJS" --replay
+```
+
+For browsers, install `puppeteer-core` under `target/ecma/browser` and
+add `--chromium "$CHROME" --firefox "$FIREFOX"`. Each browser trial runs
+in its own frame. The command exits nonzero on a disagreement. It writes
+the checked equations and inequalities to `target/ecma/disposal_checked.hthr`.
+
+| Engine | Matching traces | At least one wrapper with an own `message`, among traces with wrappers |
+| --- | ---: | ---: |
+| Firefox 153.5.1 | 315/315 | 151/151 |
+| Node 24.22.3 | 303/315 | 155/155 |
+| Node 26.15.1 | 303/315 | 155/155 |
+| Chromium 156.0.8078.79 | 303/315 | 155/155 |
+| QuickJS 2026-06-04 | 213/315 | 0/151 |
+
+The last column is a separate diagnostic. The comparison leaves the
+presence and text of `message` open. It includes the following inputs.
+
+* 270 combinations of three first declarations, five middle behaviours,
+  six possible tails and three body exits (fall through, return or throw).
+* 18 failures during registration. The tail and body would both throw
+  if reached. Earlier registrations still have to run.
+* 27 controls that omit the middle declaration, with either no tail,
+  `await using c = null` or `await using c = undefined`.
+
+All 12 differences per V8 build have the form at the top of this page.
+The first disposer may itself throw, and the body may exit in any of
+the three ways. The duplicate call also duplicates the error in the
+final chain. Returning a rejected promise in place of the immediate
+throw eliminates the duplicate.
+
+### Can another declaration make a synchronous result observable?
+
+Every QuickJS difference was an extra read of `then` on the object
+returned by the first synchronous disposer. In the trials the getter
+logs the read and returns `undefined`. This smaller example also records
+whether the engine calls a function returned by the getter.
+
+```js
+async function thenable() {
+  const events = []
+  using x = {
+    [Symbol.dispose]() {
+      events.push("dispose")
+      return {
+        get then() {
+          events.push("get")
+          return resolve => { events.push("then"); resolve() }
+        }
+      }
+    }
+  }
+  await using y = null
+  events.push("body")
+  return events
+}
+thenable().then(console.log)
+```
+
+QuickJS reports `body, dispose, get, then` with the null declaration
+before or after `using x`. Putting the null declaration in its own
+nested block, removing it or replacing it with `await 0` gives
+`body, dispose`. Both Node versions give `body, dispose` throughout.
+
+[`ignore_sync`](../../examples/javascript/disposal_ignore.hthr) proves
+that for **any** stack and incoming completion we can replace successful
+synchronous results arbitrarily. Each call must preserve its effects
+on state and any thrown value. Calls used for asynchronous disposal
+must also preserve the returned value. The entire outcome, including
+the wait and allocation counts, stays equal.
+
+How can we check that condition? [`isolated_iff`](../../examples/javascript/disposal_isolate.hthr)
+shows that for a synchronous registration it is equivalent to equality
+of outcomes when disposing just that one entry with a normal completion
+from every initial state. `compose_tests` lifts the individual checks to
+a mixed stack. This explains why an unrelated asynchronous declaration
+cannot make the loop read `then` from a synchronous result.
+
+### What the checker verifies
+
+The [Python planner](../../scripts/ecma-import/disposal_probes.py) proposes
+the stack at body entry or registration failure, each reply and post-state
+during cleanup, and the final observation. Heather checks the stack against
+[the registration calls](../../examples/javascript/disposal_observe.hthr).
+[`witness_iff`](../../examples/javascript/disposal_witness.hthr) proves
+that such a path exists exactly when running the program satisfies the
+given predicate. Each step must agree with the handler. A proposed log
+cannot validate itself.
+
+No callback receives a partially constructed error chain. We can therefore
+keep a list of writes and read the heap once at the end.
+[`allocated`](../../examples/javascript/disposal_promises.hthr) proves
+agreement with ordinary allocation at each write.
+[`inspected`](../../examples/javascript/disposal_report.hthr) checks the
+descriptors and prototype at arbitrary depth. The run above produced
+315 equations and 114 distinct inequalities, shared across engines.
+
+The trials model the initialized values, the body completion, and the
+settlements of these particular promises. They have room for one adapted
+synchronous method. This experiment leaves parsing, lexical environments,
+and the scheduling of promise jobs outside the comparison.
+
 ## How does a method get onto the stack?
 
 ```js

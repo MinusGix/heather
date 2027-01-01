@@ -1,0 +1,114 @@
+// A compact certificate for a concrete observation can propose the
+// entire allocation chain. Check its heap and root, then use this
+// proof to inspect the actual two data descriptors and prototype.
+import self::disposal_observe;
+import self::suppressed_chain;
+import self::disposal_witness;
+
+namespace DisposalTrial {
+    theorem at_instance(
+        s: Suppressed::Store<Unit>, depth, i: ℕ, x, y: Value, tail: List<ℕ>,
+        made: Suppressed::Instance(s.heap, i, 7, x, y),
+        older: inspect(s, depth, y) = Threw(tail, true),
+    ): inspect(s, Succ(depth), Object(i)) = Threw([tag(x), ..tail], true) {
+        have shape: intrinsic(s, i) = true := { rw(intrinsic, made.object); Refl() };
+        rw(inspect, made.error, made.suppressed, shape);
+        cong_fn(
+            λ answer => match answer {
+                Threw(labels, ok) => Threw([tag(x), ..labels], true && ok),
+                _ => Malformed,
+            },
+            older,
+        )
+    }
+
+    theorem inspected(s: Suppressed::Store<Unit>, y: Value, xs: List<Value>):
+        ∀ head: Value, Suppressed::Chain(7, y, xs, s, head)
+            → inspect(s, xs.len(), head) = Threw((xs ++ [y]).map(tag), true)
+    {
+        match xs {
+            [] => λ head h => {
+                have eq: head = y := h;
+                rw(eq);
+                Refl()
+            },
+            [x, ..tail] with (ih) => λ head h => {
+                have ⟨id, prev, hit, _, made, rest⟩ := h;
+                rw(hit);
+                at_instance(s, tail.len(), id, x, prev, (tail ++ [y]).map(tag), made, ih(prev, rest))
+            },
+        }
+    }
+
+    fn nest(y: Value, xs: List<Value>) → Value × List<Disposal::Fields> {
+        match xs {
+            [] => (y, []),
+            [x, .._] with (prior) =>
+                (Object(index(prior.snd)), [Disposal::fields(x, prior.fst), ..prior.snd]),
+        }
+    }
+
+    theorem materialized(y: Value, xs: List<Value>):
+        Suppressed::nested(7, heap([]), y, xs) = (nest(y, xs).fst, heap(nest(y, xs).snd))
+    {
+        match xs {
+            [] => Refl(),
+            [x, ..tail] with (ih) => { rw(Suppressed::nested, ih, Suppressed::push, next); Refl() },
+        }
+    }
+
+    theorem readback(
+        o: Disposal::Outcome<State>, y: Value, xs: List<Value>,
+        thrown: o.output.effect = Throwing(nest(y, xs).fst),
+        log: o.state.errors = nest(y, xs).snd,
+        total: o.allocations = xs.len(),
+    ): report(o) = Threw((xs ++ [y]).map(tag), true) {
+        have proof := Suppressed::chain(7, heap([]), y, xs);
+        rw(materialized) in proof;
+        rw(report, thrown, log, total);
+        inspected(heap(nest(y, xs).snd), y, xs, nest(y, xs).fst, proof)
+    }
+
+    fn Checked(rt: Registration::Runtime<State>, point: Ready, post: Disposal::Outcome<State> → Sort) → Sort {
+        Disposal::Witness(Registration::handler(rt), Disposal::dispose(point.active.stack, point.exit),
+            point.active.state, post)
+    }
+
+    fn Failure(events: List<Event>, y: Value, xs: List<Value>, o: Disposal::Outcome<State>) → Sort {
+        o.state.events.rev() = events
+            ∧ o.output.effect = Throwing(nest(y, xs).fst)
+            ∧ o.state.errors = nest(y, xs).snd
+            ∧ o.allocations = xs.len()
+    }
+
+    theorem failed(
+        host: Host, a: Outer, m: Middle, z: Tail, b: Body, point: Ready, events: List<Event>, y: Value, xs: List<Value>,
+        initial: ready(host, a, m, z, b) = point,
+        proof: Checked(runtime(host, a, m, z), point, Failure(events, y, xs)),
+    ): observe(host, a, m, z, b) = (events, Threw((xs ++ [y]).map(tag), true)) {
+        let rt := runtime(host, a, m, z);
+        have result: Failure(events, y, xs, drain(host, a, m, z, point)) :=
+            Disposal::sound(Registration::handler(rt), Disposal::dispose(point.active.stack, point.exit),
+                point.active.state, Failure(events, y, xs), proof);
+        have ⟨path, thrown, log, total⟩ := result;
+        rw(observe, run, initial, path, readback(drain(host, a, m, z, point), y, xs, thrown, log, total));
+        Refl()
+    }
+
+    fn Success(events: List<Event>, answer: Answer, o: Disposal::Outcome<State>) → Sort {
+        o.state.events.rev() = events ∧ report(o) = answer
+    }
+
+    theorem finished(
+        host: Host, a: Outer, m: Middle, z: Tail, b: Body, point: Ready, events: List<Event>, answer: Answer,
+        initial: ready(host, a, m, z, b) = point,
+        proof: Checked(runtime(host, a, m, z), point, Success(events, answer)),
+    ): observe(host, a, m, z, b) = (events, answer) {
+        let rt := runtime(host, a, m, z);
+        have result: Success(events, answer, drain(host, a, m, z, point)) :=
+            Disposal::sound(Registration::handler(rt), Disposal::dispose(point.active.stack, point.exit),
+                point.active.state, Success(events, answer), proof);
+        rw(observe, run, initial, result.left, result.right);
+        Refl()
+    }
+}
