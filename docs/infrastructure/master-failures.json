@@ -16,5 +16,11 @@
     "date": "2027-01-01T03:41:25Z",
     "failed": 2,
     "summary": "scripts/test --release -p heather-k1-cli --test blocks -- a_block_lies_in_the_room_that_c_gives small_items_lie_packed_as_in_c failed in a clean checkout (2 of 2). See native-compiler-overflow-on-block-examples."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T07:05:22Z",
+    "failed": 1,
+    "summary": "scripts/test --release -p heather-k1-cli --test library the_rest_of_std_in_the_small_kernel failed in a clean checkout (1 of 1). The same 13 std::world proofs exceeded the 5,000,000-step budget as on perf/100x-wave-a. See small-kernel-world-budget."
   }
 ]
