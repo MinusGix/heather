@@ -999,9 +999,9 @@ namespace Keeps {
             },
             shiftIn(direction, size, d, _, e) => {
                 let sz := size.size();
-                let f := λ (a: Bits(sz.bits())) => Direction::shiftIn(a, x.snd, x.fst, direction);
+                let f := Act::doubleValue(size, direction, x.snd, x.fst);
                 let last :=
-                    λ (a: Bits(sz.bits()), none: Bool) => if none { Act::pure(()) } else { Act::effect(u.flags, Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, f(a), x.fst, Direction::lastOut(a, x.fst, direction), false, true), e) };
+                    λ (a: Bits(sz.bits()), none: Bool) => if none { Act::pure(()) } else { Act::effect(u.flags, Act::doubleFlags(size, direction, x.fst, a, f(a)), e) };
                 let t := Touched::dest(d, true);
                 have ends: (a: Bits(sz.bits()), none: Bool) → Keeps(t, last(a, none)) := λ a none => match none {
                     true => pure(()),

@@ -102,7 +102,7 @@ namespace Tell {
             bitTest => BitOps::setBitTestFlags(x),
             bitChange(op, sz, a) => op.run(x, RmwDest::mem::<sz>(Lock::unlocked, a)).bind(BitOps::setBitTestFlags),
             shiftIn(direction, size, dst, count, e) =>
-                if blt(size.bits(), x.fst) { Shift::shiftTooFar(e, direction, x.snd, count, x.fst, Ndd::inPlace(dst)) } else { Shift::shiftWithFlags(count, x.fst, λ a => Direction::shiftIn(a, x.snd, x.fst, direction), Ndd::inPlace(dst), λ a y => FlagEffect::write(Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, y, x.fst, Direction::lastOut(a, x.fst, direction), false, true), e)) },
+                if blt(size.bits(), x.fst) { Shift::shiftTooFar(e, direction, x.snd, count, x.fst, Ndd::inPlace(dst)) } else { Shift::shiftWithFlags(count, x.fst, Act::doubleValue(size, direction, x.snd, x.fst), Ndd::inPlace(dst), λ a y => FlagEffect::write(Act::doubleFlags(size, direction, x.fst, a, y), e)) },
             vector(t) => t.model(x),
         }
     }
@@ -230,6 +230,25 @@ namespace Follows {
         excludes_le(n, k, le_of_leb(far), le_of_leb(near))
     }
 
+    // Act records the count bound as a need. At greater counts no
+    // caller can meet it, independently of how the model handles them.
+    theorem within_count(
+        cx: Running, n, k: ℕ, v: View, within, beyond: Sem(Unit), x: Undefined → Act(Unit),
+        inside: From(cx, false, true, v, within, x),
+    ):
+        From(cx, false, true, v, if blt(n, k) { beyond } else { within }, λ u => Act::need(Need::holds(ble(k, n))).bind(λ _ => x(u)))
+    {
+        let goal := λ (u: Undefined) => Act::need(Need::holds(ble(k, n))).bind(λ _ => x(u));
+        have go: (far: Bool) → (far = true → blt(n, k)) → From(cx, false, true, v, if far { beyond } else { within }, goal)
+            := λ far h => match far {
+                true =>
+                    unmet(cx := cx, a := false, c := true, v, beyond, goal, λ met => too_far(n, k, h(Refl()), met.fst)),
+                false =>
+                    covered_from(cx := cx, a := false, b := true, v, within, x, goal, λ u => covers(x(u)(v), goal(u)(v), Refl(), Refl(), λ met => met.snd), inside),
+            };
+        go(_, λ h => h)
+    }
+
     // SHLD and SHRD with a known count and fill.
     theorem shift_in(
         cx: Running, direction: Direction, size: Size16Up, d: RegMem(size.size()), c: ShiftCount, e: FlagEffect, k: ℕ,
@@ -238,23 +257,14 @@ namespace Follows {
     ):
         From(cx, false, true, v, Tell::shiftIn(direction, size, d, c, e).model((k, fill)), λ u => Act::told(u, Tell::shiftIn(direction, size, d, c, e), (k, fill)))
     {
-        let f := λ (k: ℕ, a: Bits(size.bits())) => Direction::shiftIn(a, fill, k, direction);
+        let f := Act::doubleValue(size, direction, fill);
         let change :=
-            λ (k: ℕ, a, x: Bits(size.bits())) => Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, x, k, Direction::lastOut(a, k, direction), false, true);
+            Act::doubleFlags(size, direction);
         let flags := λ (k: ℕ, a, x: Bits(size.bits())) => FlagEffect::write(change(k, a, x), e);
         let does :=
             λ (u: Undefined) => Act::update(d, f(k)).bind(λ a => if beq(k, 0) { Act::pure(()) } else { Act::effect(u.flags, change(k, a, f(k, a)), e) });
-        let goal := λ (u: Undefined) => Act::told(u, Tell::shiftIn(direction, size, d, c, e), (k, fill));
         let known := Shift::shiftWithFlags(c, k, f(k), Ndd::inPlace(d), flags(k));
-        have inside: From(cx, false, true, v, known, goal) :=
-            covered_from(cx := cx, a := false, b := true, v, known, does, goal, λ u => covers(does(u)(v), goal(u)(v), Refl(), Refl(), λ met => met.snd), shift_with_flags(cx, d, c, k, f, shift_in_none(size, direction, fill), flags, λ k u a => Act::effected(u.flags, change(k, a, f(k, a)), e), λ b a => effect(cx := cx, b := b, change(k, a, f(k, a)), e), v, keeps));
-        have outside: blt(size.bits(), k) → From(cx, false, true, v, Shift::shiftTooFar(e, direction, fill, c, k, Ndd::inPlace(d)), goal) :=
-            λ far => unmet(cx := cx, a := false, c := true, v, Shift::shiftTooFar(e, direction, fill, c, k, Ndd::inPlace(d)), goal, λ met => too_far(size.bits(), k, far, met.fst));
-        have either: (far: Bool) → (far = true → blt(size.bits(), k)) → From(cx, false, true, v, if far { Shift::shiftTooFar(e, direction, fill, c, k, Ndd::inPlace(d)) } else { known }, goal) := λ far h => match far {
-            true => outside(h(Refl())),
-            false => inside,
-        };
-        either(_, λ h => h)
+        within_count(cx, size.bits(), k, v, known, Shift::shiftTooFar(e, direction, fill, c, k, Ndd::inPlace(d)), does, shift_with_flags(cx, d, c, k, f, shift_in_none(size, direction, fill), flags, λ k u a => Act::effected(u.flags, change(k, a, f(k, a)), e), λ b a => effect(cx := cx, b := b, change(k, a, f(k, a)), e), v, keeps))
     }
 
     theorem told_last(

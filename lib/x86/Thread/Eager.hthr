@@ -556,7 +556,7 @@ namespace Eager {
             bitChange(op, sz, a) =>
                 update(sz := sz, RegMem::mem(BitString::word(sz, x, a)), λ w => BtOp::apply(w, BitString::place(sz, x), op)).bind(λ w => setFlags(Act::bitTested(u.flags, w.bit(BitString::place(sz, x))))),
             shiftIn(direction, size, d, _, e) =>
-                need(Need::holds(ble(x.fst, size.bits()))).bind(λ _ => update(d, λ a => Direction::shiftIn(a, x.snd, x.fst, direction)).bind(λ a => if beq(x.fst, 0) { pure(()) } else { effect(u.flags, Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, Direction::shiftIn(a, x.snd, x.fst, direction), x.fst, Direction::lastOut(a, x.fst, direction), false, true), e) })),
+                need(Need::holds(ble(x.fst, size.bits()))).bind(λ _ => update(d, Act::doubleValue(size, direction, x.snd, x.fst)).bind(λ a => if beq(x.fst, 0) { pure(()) } else { effect(u.flags, Act::doubleFlags(size, direction, x.fst, a, Act::doubleValue(size, direction, x.snd, x.fst, a)), e) })),
             vector(t) => vecTold(t, x),
         }
     }
@@ -1267,12 +1267,12 @@ namespace Mirrors {
                 bind(update(sz := sz, RegMem::mem(BitString::word(sz, x, a)), λ w => BtOp::apply(w, BitString::place(sz, x), op)), λ w => setFlags(Act::bitTested(u.flags, w.bit(BitString::place(sz, x))))),
             shiftIn(direction, size, d, _, e) => {
                 let flags :=
-                    λ (a: Bits(size.bits())) => Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, Direction::shiftIn(a, x.snd, x.fst, direction), x.fst, Direction::lastOut(a, x.fst, direction), false, true);
+                    λ (a: Bits(size.bits())) => Act::doubleFlags(size, direction, x.fst, a, Act::doubleValue(size, direction, x.snd, x.fst, a));
                 have ends: (a: Bits(size.bits()), none: Bool) → Mirrors(_, if none { Eager::pure(()) } else { Eager::effect(u.flags, flags(a), e) }, if none { Act::pure(()) } else { Act::effect(u.flags, flags(a), e) }) := λ a none => match none {
                     true => pure(()),
                     false => effect(u.flags, flags(a), e),
                 };
-                bind(need(Need::holds(ble(x.fst, size.bits()))), λ _ => bind(update(d, λ a => Direction::shiftIn(a, x.snd, x.fst, direction)), λ a => ends(a, beq(x.fst, 0))))
+                bind(need(Need::holds(ble(x.fst, size.bits()))), λ _ => bind(update(d, Act::doubleValue(size, direction, x.snd, x.fst)), λ a => ends(a, beq(x.fst, 0))))
             },
             vector(t) => vecTold(t, x),
         }

@@ -533,6 +533,22 @@ namespace Act {
         }
     }
 
+    // A double shift fills from the other register. Execution and each
+    // proof of the recipe use the same shifted word and displaced bit.
+    fn doubleValue(
+        size: Size16Up,
+        direction: Direction,
+        fill: Bits(size.bits()),
+        k: ℕ,
+        a: Bits(size.bits()),
+    ) → Bits(size.bits()) {
+        Direction::shiftIn(a, fill, k, direction)
+    }
+
+    fn doubleFlags(size: Size16Up, direction: Direction, k: ℕ, a, x: Bits(size.bits())) → FlagChange {
+        Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, x, k, Direction::lastOut(a, k, direction), false, true)
+    }
+
     fn told(u: Undefined, t: Tell, x: t.In()) → Act(Unit) {
         match t generalizing (x) {
             reg(_, r) => writeReg(r, x),
@@ -545,7 +561,7 @@ namespace Act {
             // A count of zero keeps the flags. One above the width, which only 16-bit operands allow,
             // leaves everything undefined, and is not covered.
             shiftIn(direction, size, d, _, e) =>
-                need(Need::holds(ble(x.fst, size.bits()))).bind(λ _ => update(d, λ a => Direction::shiftIn(a, x.snd, x.fst, direction)).bind(λ a => if beq(x.fst, 0) { pure(()) } else { effect(u.flags, Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, Direction::shiftIn(a, x.snd, x.fst, direction), x.fst, Direction::lastOut(a, x.fst, direction), false, true), e) })),
+                need(Need::holds(ble(x.fst, size.bits()))).bind(λ _ => update(d, Act::doubleValue(size, direction, x.snd, x.fst)).bind(λ a => if beq(x.fst, 0) { pure(()) } else { effect(u.flags, Act::doubleFlags(size, direction, x.fst, a, Act::doubleValue(size, direction, x.snd, x.fst, a)), e) })),
             vector(t) => vecTold(t, x),
         }
     }

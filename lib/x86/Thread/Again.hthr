@@ -606,26 +606,31 @@ namespace Again {
         bind(Act::update(x, f), g, Blind::update(x, f), h)
     }
 
+    theorem double_shift(
+        direction: Direction, size: Size16Up, d: RegMem(size.size()), c: ShiftCount, e: FlagEffect,
+        x: ℕ × Bits(size.bits()),
+    ): Again(λ u => Act::told(u, Tell::shiftIn(direction, size, d, c, e), x)) {
+        let sz := size.size();
+        let f := Act::doubleValue(size, direction, x.snd, x.fst);
+        let change :=
+            λ (a: Bits(sz.bits())) => Act::doubleFlags(size, direction, x.fst, a, f(a));
+        let last :=
+            λ (none: Bool, a: Bits(sz.bits()), u: Undefined) => if none { Act::pure(()) } else { Act::effect(u.flags, change(a), e) };
+        have ends: (none: Bool, a: Bits(sz.bits())) → Again(last(none, a)) := λ none a => match none {
+            true => pure,
+            false =>
+                effect(λ _ => change(a), e, shift_flags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, f(a), x.fst, Direction::lastOut(a, x.fst, direction), λ _ => false, λ _ => true)),
+        };
+        bind(Act::need(Need::holds(ble(x.fst, size.bits()))), λ _ u => Act::update(d, f).bind(λ a => last(beq(x.fst, 0), a, u)), Blind::need(Need::holds(ble(x.fst, size.bits()))), λ _ => update(d, f, last(beq(x.fst, 0)), ends(beq(x.fst, 0))))
+    }
+
     theorem told(t: Tell, x: t.In(), saves: t.savesFlags()): Again(λ u => Act::told(u, t, x)) {
         match t {
             bitChange(op, sz, a) => {
                 let bit := λ (w: Bits(sz.bits())) => w.bit(BitString::place(sz, x));
                 update(sz := sz, RegMem::mem(BitString::word(sz, x, a)), λ w => BtOp::apply(w, BitString::place(sz, x), op), λ w u => Act::setFlags(Act::bitTested(u.flags, bit(w))), λ w => setFlags(λ u => Act::bitTested(u.flags, bit(w)), λ _ _ _ => Refl()))
             },
-            shiftIn(direction, size, d, _, e) => {
-                let sz := size.size();
-                let f := λ (a: Bits(sz.bits())) => Direction::shiftIn(a, x.snd, x.fst, direction);
-                let change :=
-                    λ (a: Bits(sz.bits())) => Shift::shiftFlags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, f(a), x.fst, Direction::lastOut(a, x.fst, direction), false, true);
-                let last :=
-                    λ (none: Bool, a: Bits(sz.bits()), u: Undefined) => if none { Act::pure(()) } else { Act::effect(u.flags, change(a), e) };
-                have ends: (none: Bool, a: Bits(sz.bits())) → Again(last(none, a)) := λ none a => match none {
-                    true => pure,
-                    false =>
-                        effect(λ _ => change(a), e, shift_flags(Direction::pick(ChipResult::shld, ChipResult::shrd, direction), a, f(a), x.fst, Direction::lastOut(a, x.fst, direction), λ _ => false, λ _ => true)),
-                };
-                bind(Act::need(Need::holds(ble(x.fst, size.bits()))), λ _ u => Act::update(d, f).bind(λ a => last(beq(x.fst, 0), a, u)), Blind::need(Need::holds(ble(x.fst, size.bits()))), λ _ => update(d, f, last(beq(x.fst, 0)), ends(beq(x.fst, 0))))
-            },
+            shiftIn(direction, size, d, c, e) => double_shift(direction, size, d, c, e, x),
             _ => impossible_ft(saves),
         }
     }
@@ -730,53 +735,76 @@ namespace Again {
         bind(Act::enter(x), λ _ u => Act::described(u, d), Blind::enter(x), λ _ => described(d, fits, saves))
     }
 
+    // Dispatch separately for the families with an execution path outside
+    // the recipe. Only in-place ALU, unary and shift operations can save the
+    // new flags early on those paths.
+    theorem move(
+        x: Move,
+        fits: Described::fit(x.recipe()), saves: Instr::move(x).savesFlags(),
+    ): Again(λ u => Act::move(u, x)) {
+        match x {
+            mov(_, _) => impossible_ft(saves),
+            extend(_, _, _, _, _) => impossible_ft(saves),
+            cwd(_) => impossible_ft(saves),
+            lea(_, _, _) => impossible_ft(saves),
+            cmovcc(_, _, _, _) => impossible_ft(saves),
+            nop => impossible_ft(saves),
+            _ => described(x.recipe(), fits, saves),
+        }
+    }
+
+    theorem arithmetic(x: Arithmetic, saves: Instr::arithmetic(x).savesFlags()): Again(λ u => Act::arithmetic(u, x)) {
+        match x {
+            alu(op, sz, d, e) => match d {
+                inPlace(p) => alu(op, sz, p, e),
+                _ => impossible_ft(saves),
+            },
+            unary(op, sz, d, e) => match d {
+                inPlace(d) => unary(op, sz, d, e),
+                _ => impossible_ft(saves),
+            },
+            adx(_, _, d, _) => match d {
+                _ => impossible_ft(saves),
+            },
+            _ => impossible_ft(saves),
+        }
+    }
+
+    theorem counted(
+        x: Shift,
+        fits: Described::fit(x.recipe()), saves: Instr::shift(x).savesFlags(),
+    ): Again(λ u => Act::shift(u, x)) {
+        match x {
+            shift(op, sz, d, c, e) => match d {
+                inPlace(d) => shift(op, sz, d, c, e),
+                _ => impossible_ft(saves),
+            },
+            shiftx(_, _, _, _, _) => impossible_ft(saves),
+            rorx(_, _, _, _) => impossible_ft(saves),
+            _ => described(x.recipe(), fits, saves),
+        }
+    }
+
+    theorem bit_ops(
+        x: BitOps,
+        fits: Described::fit(x.recipe()), saves: Instr::bitOps(x).savesFlags(),
+    ): Again(λ u => Act::bitOps(u, x)) {
+        match x {
+            scan(_, _, _, _) => impossible_ft(saves),
+            countZeros(_, _, _, _, _) => impossible_ft(saves),
+            popcnt(_, _, _, _) => impossible_ft(saves),
+            setcc(_, _) => impossible_ft(saves),
+            _ => described(x.recipe(), fits, saves),
+        }
+    }
+
     theorem instr(i: Instr, saves: i.savesFlags()): Again(λ u => Act::run(u, i)) {
         have fits: Described::fit(i.recipe()) := Instr::recipe_fits(i);
         match i {
-            move(x) => match x {
-                mov(_, _) => impossible_ft(saves),
-                extend(_, _, _, _, _) => impossible_ft(saves),
-                cwd(_) => impossible_ft(saves),
-                lea(_, _, _) => impossible_ft(saves),
-                cmovcc(_, _, _, _) => impossible_ft(saves),
-                nop => impossible_ft(saves),
-                _ => described(x.recipe(), fits, saves),
-            },
-            arithmetic(x) => match x {
-                alu(op, sz, d, e) => match d {
-                    inPlace(p) => alu(op, sz, p, e),
-                    _ => impossible_ft(saves),
-                },
-                unary(op, sz, d, e) => match d {
-                    inPlace(d) => unary(op, sz, d, e),
-                    _ => impossible_ft(saves),
-                },
-                withCarry(_, _, _) => impossible_ft(saves),
-                not(_, _) => impossible_ft(saves),
-                cmp(_, _) => impossible_ft(saves),
-                test(_, _, _) => impossible_ft(saves),
-                mul(_, _, _, _) => impossible_ft(saves),
-                imul(_, _, _, _) => impossible_ft(saves),
-                imulImm(_, _, _, _, _) => impossible_ft(saves),
-                div(_, _, _, _) => impossible_ft(saves),
-                _ => described(x.recipe(), fits, saves),
-            },
-            shift(x) => match x {
-                shift(op, sz, d, c, e) => match d {
-                    inPlace(d) => shift(op, sz, d, c, e),
-                    _ => impossible_ft(saves),
-                },
-                shiftx(_, _, _, _, _) => impossible_ft(saves),
-                rorx(_, _, _, _) => impossible_ft(saves),
-                _ => described(x.recipe(), fits, saves),
-            },
-            bitOps(x) => match x {
-                scan(_, _, _, _) => impossible_ft(saves),
-                countZeros(_, _, _, _, _) => impossible_ft(saves),
-                popcnt(_, _, _, _) => impossible_ft(saves),
-                setcc(_, _) => impossible_ft(saves),
-                _ => described(x.recipe(), fits, saves),
-            },
+            move(x) => move(x, fits, saves),
+            arithmetic(x) => arithmetic(x, saves),
+            shift(x) => counted(x, fits, saves),
+            bitOps(x) => bit_ops(x, fits, saves),
             exchange(x) => described(x.recipe(), fits, saves),
             flag(x) => described(x.recipe(), fits, saves),
             stack(_) => impossible_ft(saves),
