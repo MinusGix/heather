@@ -124,5 +124,11 @@
     "date": "2027-01-01T15:24:48Z",
     "failed": 3,
     "summary": "scripts/capped target/release/heather replay --fuel 5000000 on ground-shared-sums with inequality hypotheses generated on master (3 of 6). All three 12-doubling examples reached the limit in the small kernel. The arena replayed all 898 entries."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T16:18:08Z",
+    "failed": 1,
+    "summary": "The new growth probe for variables in a loop failed the small kernel doubling check on master (1 of 1). Going from 16 to 32 u64 variables took 2102724 and 11604030 steps, a factor of 5.5. All four declarations checked at both sizes."
   }
 ]

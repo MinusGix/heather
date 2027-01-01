@@ -4,7 +4,7 @@ status: open
 labels: [kernel,performance,sharing]
 area: kernel
 created: 2026-12-23
-updated: 2026-12-25
+updated: 2027-01-01
 ---
 
 `crates/k1` infers the type of a subterm again each time it meets it, even when it is the same node in the same
@@ -35,6 +35,14 @@ fn call_all<F: Callable<ℕ, ℕ>>(f: &mut F, n: &mut ℕ, xs: List<ℕ>) { for 
 for instance `push_all::loop_eq` and `merge#agrees`, and what rested on them, were most of the 29 that `costs_in_the_small_kernel` left unfinished. The programs there are lent nothing any more, and with that 16 are left.
 
 The other large cost in this kernel is [[proofs-in-definitions-as-theorems]].
+
+### 🔴 ALSO FAILING ON MASTER
+
+The new `variables in a loop` growth probe failed one of one doubling checks for the small kernel on
+`1ab363b1e600165c73351bb27f336e1a42542938`. At 16 and 32 mutable words, all four declarations checked.
+They took 2,102,724 and 11,604,030 steps in total. The third declaration alone grew from 1,268,554 to
+8,512,756. The corresponding totals in the fast kernel were 38,329 and 47,496. The growth test tracks
+the 5.5-fold increase separately and keeps the absolute limit on all four measures.
 
 ## Done when
 

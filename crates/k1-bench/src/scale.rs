@@ -1003,24 +1003,11 @@ pub const SCALE_CASES: &[ScaleCase] = &[
         bucket: "elab",
         unit: "var",
         imports: &["std::word", "std::core::loop"],
-        sizes: &[2, 4, 8, 16],
+        sizes: &[2, 4, 8, 16, 32, 64],
         expected_max_slope: 1.8,
         budget_us_per_unit: 2000.0,
         budget_bytes_per_unit: None,
-        source: |n| {
-            let mut s = String::from("fn run(lim: u64) → u64 {\n    let mut i: u64 := 0;\n");
-            for k in 0..n {
-                writeln!(s, "    let mut s{k}: u64 := {k};").unwrap();
-            }
-            writeln!(s, "    while i < lim decreases lim.to_nat() - i.to_nat() {{").unwrap();
-            for k in 0..n {
-                writeln!(s, "        s{k} := s{k} + i;").unwrap();
-            }
-            writeln!(s, "        i := i + 1;\n    }}").unwrap();
-            let ret = join(n, " + ", |k| format!("s{k}"));
-            writeln!(s, "    {ret}\n}}").unwrap();
-            s
-        },
+        source: super::while_state,
     },
     ScaleCase {
         name: "elab/have chain",

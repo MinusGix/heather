@@ -24,6 +24,22 @@ fn shared_sums(n: usize) -> String {
     )
 }
 
+// Each assignment adds a field to the state carried through the loop.
+fn while_state(n: usize) -> String {
+    let mut s = String::from("fn run(lim: u64) → u64 {\n    let mut i: u64 := 0;\n");
+    for k in 0..n {
+        writeln!(s, "    let mut s{k}: u64 := {k};").unwrap();
+    }
+    writeln!(s, "    while i < lim decreases lim.to_nat() - i.to_nat() {{").unwrap();
+    for k in 0..n {
+        writeln!(s, "        s{k} := s{k} + i;").unwrap();
+    }
+    writeln!(s, "        i := i + 1;\n    }}").unwrap();
+    let ret = join(n, " + ", |k| format!("s{k}"));
+    writeln!(s, "    {ret}\n}}").unwrap();
+    s
+}
+
 pub struct Case {
     pub name: &'static str,
     /// Library module that the program imports, if any.
@@ -148,4 +164,6 @@ theorem t: below(from(0, {n})) == true {{ Refl() }}")) },
     Case { import: "std/core/option.hthr", ..case("matches that change it", 10, |n| format!("fn f(o: Option<Nat>, x: Nat) → Nat {{ let mut t = x; {} t }}",
         join(n, " ", |_| "match o { Some(v) => { t := Succ(t); }, None => {} }".into()))) },
     Case { import: "std/core/loop.hthr", ..case("statements in a loop", 10, |n| format!("fn sum(xs: List<Nat>) → Nat {{ let mut s := 0; for x in xs {{ {} }} s }}", join(n, " ", |_| "s := Succ(s);".into()))) },
+    Case { import: "std/word.hthr", issue: Some(("small-kernel-repeats-shared-terms", &[2])),
+        ..case("variables in a loop", 8, while_state) },
 ];
