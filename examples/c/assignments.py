@@ -14,7 +14,7 @@ from spelling import propose, quote
 PHRASE = "Source::Init::Phrase::"
 
 
-def lines(words):
+def block(words):
     """Suggest grouping and paths. The proof has to consume the original tokens."""
     pos = 0
 
@@ -46,15 +46,16 @@ def lines(words):
             expect(b")")
         return item, str(grouped).lower()
 
-    result = []
+    result, paths = [], []
     while pos < len(words):
         root, group = atom()
         expect(b"->")
         first = name()
         rest = []
         while accept(b"."):
-            rest.append(quote(name()))
-        target = f"{PHRASE}Target::mk({quote(root)}, {group}, {quote(first)}, [{', '.join(rest)}])"
+            rest.append(name())
+        paths.append(tuple(x.decode('ascii') for x in (root, first, *rest)))
+        target = f"{PHRASE}Target::mk({quote(root)}, {group}, {quote(first)}, [{', '.join(map(quote, rest))}])"
         if accept(b"="):
             rhs, parens = atom(True)
             value = f"clear({parens})" if rhs == b"0" else f"set({quote(rhs)}, {parens})"
@@ -70,7 +71,11 @@ def lines(words):
         [
             {code}
         ]
-    }}"""
+    }}""", tuple(paths)
+
+
+def lines(words):
+    return block(words)[0]
 
 
 def enqueue(hint):

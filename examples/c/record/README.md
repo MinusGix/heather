@@ -316,6 +316,31 @@ python3 examples/c/record_edits.py examples/c/record/before.c \
   --prove C::Source::Records::Comparison::LLP64::activate_after
 ```
 
+### Resolve a field once
+
+When you supply a client, [the importer](../record_proof.py) collects
+the distinct assignment targets in both bodies. For each one it proposes
+a proof of the canonical spelling, for example `p->active.count`.
+[`c_selector`](../tactic/selector.hthr) checks the bytes, tokens and
+parse. Both files and both targets can use that theorem.
+
+Then `c_located` checks a separate placement per interface. In this
+example `p->active.count` has offset 8 and width 8 on LP64, offset 4
+and width 4 on LLP64. The same spelling cannot by itself establish
+either placement. [Tests](../record_checks.py) change the root, field,
+offset, width and kind one at a time. Each proposed proof fails.
+Other valid spellings, such as `(p) -> active.count`, can still be
+resolved directly by the [ordinary selector rule](../tactic/member.hthr).
+
+In a check of the ten objects and both bodies, the 20 caller proofs
+took 774 million reference kernel steps between them, down from
+2.97 billion when each repeated the lookup. Including all dependencies
+and the new lookup proofs, the selected replay fell from 5.67 billion
+to 3.13 billion steps. These counts measure the change to selector
+lookup alone. They came from metering declarations with
+`Draft::check_metered`. The two ordinary kernel replays check the
+exported proof independently of those measurements.
+
 ### Check the same contract on a compiled object
 
 ```sh

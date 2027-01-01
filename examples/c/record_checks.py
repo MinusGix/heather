@@ -184,11 +184,39 @@ namespace C::Source::Records::Comparison::LP64 {
     return len(cases)
 
 
+def bad_placements(out):
+    """A correct selector for head->count cannot justify the wrong location or kind."""
+    claims = [
+        ("root", "tail", "count", 8, "unsigned(4)"),
+        ("field", "head", "next", 8, "unsigned(4)"),
+        ("offset", "head", "count", 4, "unsigned(4)"),
+        ("size", "head", "count", 8, "unsigned(8)"),
+        ("kind", "head", "count", 8, 'tag(b"State")'),
+    ]
+    parts = ["""import self::comparison;
+import examples::c::tactic::selector;
+import std::data::list::list;
+
+namespace C::Source::Records::Comparison::LP64 {"""]
+    for test, base, field, at, kind in claims:
+        parts.append(f"""
+    theorem {test}: C::Tactic::Query::Located(interface, b"head->count",
+        (b"{base}", Init::Member::mk([b"{field}"], {at}, Init::Kind::{kind}))) {{
+        by c_located(query1)
+    }}""")
+    parts.append("}")
+    errors = refuses(out / "bad_placement.hthr", "\n".join(parts) + "\n", [t[0] for t in claims], marker="c_located")
+    require(all("the field has a different root or layout" in e for e in errors), errors)
+    return len(claims)
+
+
 def clients(tmp):
     """Check separately imported claims, including a use of the first in the second."""
     out = tmp / "joined"
     out.mkdir()
-    (out / "comparison.hthr").write_bytes((tmp / "nodes.hthr").read_bytes())
+    edit = change(b"head->count = n; (head)->next = (tail);")
+    text, _ = client(read(SOURCE), read(edit), {"lp64": PROPOSAL}, selectors=True)
+    (out / "comparison.hthr").write_text(text)
     first = out / "contract.inc"
     first.write_text((tmp / "members.hthr").read_text().replace("import self::nodes;\n", ""))
     second = out / "queries.inc"
@@ -244,7 +272,7 @@ namespace C::Source::Records::Comparison::LP64 {
     errors = refuses(out / "bad_fields.hthr", wrong.split("    theorem read_both")[0] + "}\n", "queries",
                      marker="c_fields")
     require("there is no instance" in errors[0], errors)
-    return 1
+    return 1 + bad_placements(out)
 
 
 def contracts(tmp):

@@ -38,7 +38,7 @@ def leaf_type(ty, model):
 
 def fields(records, tag, path=(), base=0):
     for field in records[tag]["fields"]:
-        route = (*path, symbol(field["name"]))
+        route = (*path, name(field["name"]))
         at = base + field["at"]
         kind, arg = field["type"]
         if kind == "record":
@@ -47,9 +47,13 @@ def fields(records, tag, path=(), base=0):
             yield route, at, field["type"]
 
 
+def member(route, at, ty, model):
+    return f"Init::Member::mk({vec(map(symbol, route))}, {at}, {leaf_type(ty, model)})"
+
+
 def leaves(records, tag, model):
     for route, at, ty in fields(records, tag):
-        yield f"Init::Member::mk({vec(route)}, {at}, {leaf_type(ty, model)})"
+        yield member(route, at, ty, model)
 
 
 def slot(ty, records, model):
@@ -134,7 +138,41 @@ def catalog(header, model, info):
     return "\n\n".join(parts)
 
 
-def target(header, model, info):
+def selector(path):
+    base, *rest = map(name, path)
+    return f'b"{base}->{".".join(rest)}"'
+
+
+def queries(paths):
+    """Parse each canonical spelling once, independent of model and layout."""
+    for i, path in enumerate(paths):
+        base, first, *rest = map(symbol, path)
+        target = f"Init::Phrase::Target::mk({base}, false, {first}, {vec(rest)})"
+        words = [base, 'b"->"', first]
+        for part in rest:
+            words.extend(['b"."', part])
+        pieces = vec(f'({part}, b"")' for part in words)
+        dst = f"Init::Selector::mk({base}, {vec([first, *rest])})"
+        yield f"""    theorem query{i}: ByteText::read(Init::selector, {selector(path)}) = Some({dst}) {{
+        by c_selector({target}, by c_scan({pieces}, b""))
+    }}"""
+
+
+def locations(paths, model, info):
+    """Key each checked placement by interface and exact spelling."""
+    table = {(root, *route): (at, ty)
+             for root, (kind, tag) in info["params"] if kind == "pointer"
+             for route, at, ty in fields(info["records"], tag)}
+    for i, path in enumerate(paths):
+        require(path in table, f"unknown assignment target {selector(path)}")
+        at, ty = table[path]
+        place = f"({symbol(path[0])}, {member(path[1:], at, ty, model)})"
+        yield f"""    inst fn slot{i} → C::Tactic::Query::Located(interface, {selector(path)}, {place}) {{
+        by c_located(query{i})
+    }}"""
+
+
+def target(header, model, info, paths):
     checks, roots = [], []
     for i, (tag, rec) in enumerate(info["records"].items()):
         roots.append(f"layout{i}")
@@ -142,6 +180,7 @@ def target(header, model, info):
         rw(Header::observe, closed);
         Refl()
     }}""")
+    checks.extend(locations(paths, model, info))
     checks = "\n\n".join(checks)
     return f"""namespace {model.upper()} {{
     fn model → DataModel {{ DataModel::{model} }}
@@ -182,7 +221,7 @@ def target(header, model, info):
 }}""", [PREFIX + model.upper() + "::" + k for k in [*roots, "loads", "result"]]
 
 
-def client(before, after, models):
+def client(before, after, models, *, selectors=False):
     require(before.header == after.header, "expected the same declarations, parameters and function name")
     parts = ["""import examples::c::record::observe;
 import examples::c::tactic::record;
@@ -193,11 +232,16 @@ import std::data::list::list;
 
 namespace C::Source::Records::Comparison {""",
              before.header.proof(), before.proof("Old"), after.proof("New")]
+    paths = ()
+    if selectors:
+        parts.insert(0, "import examples::c::tactic::selector;")
+        paths = tuple(dict.fromkeys(before.paths + after.paths))
+        parts.extend(queries(paths))
     roots = ["C::Source::Records::Schema::ordered", "C::Source::Records::Schema::standard",
              "C::Source::Records::Schema::exact", "C::Source::Records::Schema::same_length",
              "C::Source::Init::Location::matches", "C::Source::Typedef::Kind::bits_eq"]
     for model, info in models.items():
-        section, names = target(before.header, model, info)
+        section, names = target(before.header, model, info, paths)
         parts.append(section)
         roots.extend(names)
     require(models, "expected a data model")
