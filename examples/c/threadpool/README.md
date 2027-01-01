@@ -646,20 +646,24 @@ padding after the application's eight executed bytes.
 
 | Host OS | Host CC | Pool CC | Full arena entries | Selected entries | Arena ms | Reference s |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| Linux | GCC | GCC | 35,472 | 13,398 | 387 | 15.77 |
-| Linux | GCC | Clang | 35,472 | 13,397 | 527 | 14.97 |
-| Linux | Clang | GCC | 35,472 | 13,398 | 919 | 14.41 |
-| Linux | Clang | Clang | 35,472 | 13,397 | 468 | 19.70 |
-| Windows | GCC | GCC | 35,485 | 13,400 | 429 | 16.87 |
-| Windows | GCC | Clang | 35,477 | 13,397 | 620 | 19.58 |
-| Windows | Clang | GCC | 35,485 | 13,400 | 372 | 22.83 |
-| Windows | Clang | Clang | 35,477 | 13,397 | 995 | 19.75 |
+| Linux | GCC | GCC | 35,530 | 13,492 | 436 | 15.75 |
+| Linux | GCC | Clang | 35,530 | 13,491 | 1075 | 16.41 |
+| Linux | Clang | GCC | 35,530 | 13,492 | 568 | 16.18 |
+| Linux | Clang | Clang | 35,530 | 13,491 | 1222 | 14.33 |
+| Windows | GCC | GCC | 35,543 | 13,494 | 537 | 17.72 |
+| Windows | GCC | Clang | 35,535 | 13,491 | 913 | 15.05 |
+| Windows | Clang | GCC | 35,543 | 13,494 | 478 | 16.37 |
+| Windows | Clang | Clang | 35,535 | 13,491 | 548 | 17.68 |
 
 Both timing columns measure the selected replay under concurrent load.
-The selection contains [`Image::run`](image.hthr), `Accepted::result`,
+The selection now includes the complete parse of `delivered`. The
+[proposal](../spelling.py) supplies a split of the bytes. The
+[scanner and grammar proofs](../writes/README.md#reuse-a-parse-when-editing-a-proof)
+check this split and recover the typed store. The selection also
+contains [`Image::run`](image.hthr), `Accepted::result`,
 `Readout::null`, the [application path](../frame/immediate.hthr)
 and both [library paths](../notify/README.md#check-both-machine-exits-after-a-counter-write).
-The full arena check adds the concrete source parses, object and
+The full arena check adds the library source parses, object and
 instruction decoding, linking evidence and construction of both
 `Image` witnesses. A reference replay including the general
 `Program::run` dependency reached the 8 GiB process limit here.

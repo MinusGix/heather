@@ -17,6 +17,7 @@ import notify_assembly
 from owner import prove
 import owner_evidence
 import queue_evidence
+import spelling
 from owner_clients import load
 from pool_links import SIDES, function, report
 from queue_detach import prepare
@@ -86,11 +87,19 @@ def application(name, data):
     ns = "Client" + name
     part = footprint.part(ns, data["raw"], [item], entry["abi"])
     source = source_text("after", data["body"])
-    return footprint.IMPORTS + "\nimport examples::c::threadpool::returning;\n" + part + f"""
+    proposal = spelling.propose(data["body"])
+    return footprint.IMPORTS + """
+import examples::c::threadpool::returning;
+import examples::c::tactic::clear_handler;
+import std::core::result;
+""" + part + f"""
 namespace C::Object::Frame::{ns} {{
 {source}
+
+{proposal.declarations("after")}
+
     theorem parsed: Source::Links::Queue::Callback::Demo::Accepted(Notify::win(abi), Expanded::after) {{
-        Refl()
+        {proposal.clear()}
     }}
 
     theorem both: Delivery::Verified(abi, Expanded::after, object, Entry0::code) {{
@@ -179,7 +188,7 @@ import x86::Thread::Image;
 def roots(name):
     app = f"C::Object::Frame::Client{name}"
     return [demo.DEMO + "::Image::run", demo.DEMO + "::Readout::null", demo.DEMO + "::Accepted::result",
-            app + "::Entry0::steps",
+            app + "::parsed", app + "::Entry0::steps",
             *(f"C::Object::Notify::Observed::{name}::{side}::steps" for side in SIDES)]
 
 

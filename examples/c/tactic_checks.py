@@ -6,6 +6,7 @@ from pathlib import Path
 
 from field_checks import refuses
 from k1 import ROOT, check
+import spelling
 
 NEGATIVE = """import examples::c::tactic::effects;
 import x86::Thread::Ranges;
@@ -1309,6 +1310,28 @@ namespace C::Source::Init::Bad {
 """
 
 
+def spellings():
+    # Feed generated proposals back through Heather, including every
+    # two-byte operator, an escaped character literal and trailing gaps.
+    pieces = ["import examples::c::tactic::scan;\nimport std::core::result;\n"
+              "import std::data::list::list;\n"]
+    for i, text in enumerate((b" \t\n", b"--i->m++; x - -n\r\n", b"p[1]\t= '\\0';",
+                              b"++ += -- -> != <= >= == && || << >>", b"a-->b+=_7")):
+        hint = spelling.propose(text)
+        pieces.append(f"""namespace C::Scan{i} {{
+    namespace Expanded {{ fn src → Source::Text {{ {spelling.quote(text)} }} }}
+{hint.declarations('src')}
+}}
+""")
+    for data in (b"x\n# 2 \"f.c\"\n", b"'\x00'", b"'\x01'", b"'X'", b"\xff"):
+        try:
+            spelling.propose(data)
+        except RuntimeError:
+            continue
+        raise ValueError(f"unexpected proposal for {data!r}")
+    return "".join(pieces)
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("import examples::c::queue::insert;\n"
@@ -1334,7 +1357,8 @@ def exercise(tmp):
                               for name in ("client", "tests", "sequence", "touch", "projection"))
                       + "".join(f"import examples::c::tactic::{name};\n"
                               for name in ("compound", "callbacks", "tests", "batches", "objects", "fields", "entries",
-                                           "bytes", "containers", "widen", "returns", "frames", "outputs", "pointers")))
+                                           "bytes", "containers", "widen", "returns", "frames", "outputs", "pointers"))
+                      + spellings())
     check(source, wire=source.with_suffix(".k1"), seconds=600, arena_fuel=3_000_000_000)
     blocks = re.findall(r"theorem (\w+)[(:]", BLOCKS)
     regions = re.findall(r"theorem (\w+)\(", REGIONS)
