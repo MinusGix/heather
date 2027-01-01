@@ -168,7 +168,7 @@ source files.
 
 ```sh
 python3 examples/c/record_edits.py examples/c/record/before.c \
-  examples/c/record/after.c --out target/compiled-edit --compile all --controls
+  examples/c/record/after.c --out target/compiled-edit --compile all --require-both --controls
 ```
 
 | `--compile` | Compiler | Calling convention | Bytes through `ret` for `activate`, before / after |
@@ -178,6 +178,14 @@ python3 examples/c/record_edits.py examples/c/record/before.c \
 | `mingw-gcc` | MinGW GCC | Win64 | 23 / 23 |
 | `mingw-clang` | Clang, GNU target | Win64 | 22 / 22 |
 | `clang-msvc` | Clang, MSVC target | Win64 | 22 / 22 |
+
+For this pair the [grouped instruction rules](../decode/README.md#check-a-change-to-a-field)
+and [symbol proofs](../directory/README.md#a-name-can-fill-eight-bytes)
+cover all ten objects. Both kernels replayed 138 named results including
+20 source/object certificates, with 14,766 reachable entries, zero axioms
+and no unfinished proofs. The full arena replay checked 29,422 entries.
+In two runs the reference replay took 51 and 55 seconds. Those times
+exclude elaboration, compiler invocations and rejection tests.
 
 Repeat `--compile` with individual names to select a subset. `all`
 respects `--model`. The [builder](../record_build.py) accepts `GCC`,
@@ -232,8 +240,9 @@ requires this. Otherwise the driver reports the coverage per object.
   destination by one byte in the proposed machine updates. Heather
   rejects that displacement independently against the instructions
   and against the source. For `activate` this gives 30 rejected
-  claims in addition to the 18 layout checks. There are also 48
-  rejected changes to object metadata with identical instructions.
+  claims in addition to the 18 layout checks. There are also 58
+  rejected changes to object metadata with identical instructions,
+  including a one-bit change to the final letter of `activate`.
 
 The report records each object hash and, when building, the compiler
 and command. An existing object needs a matching definition, with no
@@ -348,18 +357,18 @@ discharge that premise.
 The rule converts a placed, decoded program and a proof of all its
 path obligations into `Eventually`. It works for every placement,
 start state and postcondition. It knows nothing about queues or C.
-With the x86 library at `127f2af6a` the arena replayed 31,919 entries
+With the directory proofs at `20c846b32` the arena replayed 32,058 entries
 in `proof/client.k1`. The 197 named results in `proof/report.json`
-select 15,027 entries in `proof/client/proof.k1`. Both kernels replayed
+select 15,058 entries in `proof/client/proof.k1`. Both kernels replayed
 that file with zero axioms, unfinished declarations or dependent gaps.
 Inspect `proof/client/slots.tsv` to see which declarations support the
 proof. The [cost breakdown](../../../issues/small-kernel-c-loops.md#the-machine-rule-for-a-complete-call)
 includes a command to measure the general x86 result separately.
 
-The 100 negative checks change one claim at a time. Eight change a
+The 110 negative checks change one claim at a time. Eight change a
 layout observation. Thirty change a code byte or displace an update
-against the path or source. Forty-eight change the file header,
-section flags or symbol binding. The last fourteen duplicate a field, use
+against the path or source. Fifty-eight change the file header,
+section flags, symbol name or binding. The last fourteen duplicate a field, use
 the wrong argument, or shift the entry into each function by one byte.
 
 ## Scope

@@ -10,7 +10,7 @@ is the entire object, including bytes outside the section.
 |---|---|---|
 | Read the directory | [Parse the header and all section rows](elf.hthr). Check the section bounds and string-table index. | [Read the header and all section rows](coff.hthr). Check the section number, file bounds and string-table length. |
 | Select code | [Prove the executable section, symbol table and both string tables](position.hthr). The grouped proof here requires no relocations targeting that section. | Check the eight-byte `.text` name and the [four flag bits](bit.hthr) for code, COMDAT, extended relocation count and execute permission. Check the relocation bounds. |
-| Identify the function | Parse all symbol entries. Check *every* offset where the name and its terminating zero match, even inside another string. Require exactly one matching function, with the requested binding, start and exact size. | [Walk the primary symbols](../object/inside.hthr), skipping auxiliary rows. Check the function type, storage class, start and a **bounded interval**. The next symbol or section end is only an upper bound. |
+| Identify the function | Parse all symbol entries. Check *every* offset where the name and its terminating zero match, even inside another string. Require exactly one matching function, with the requested binding, start and exact size. | [Check the primary symbols](search.hthr), skipping auxiliary rows. Check the function type, storage class, start and a **bounded interval**. The next symbol or section end is only an upper bound. |
 
 Both use [the same certificate](../object/lift.hthr). Check for interfering relocations, the selected bytes and their [decoding](../decode/README.md). A [call](../record/bridge.hthr) additionally requires the declared binding and zero skip at entry.
 
@@ -40,6 +40,24 @@ normalizing large constants in the reference kernel. The
 for **all flags** and the label with the earlier hexadecimal constants
 in the arena kernel.
 
+### A name can fill eight bytes
+
+Ordinary COFF puts a short name in two little-endian fields. The
+name `activate` fills all eight bytes, with no terminating zero in
+the record. [The name proof](name.hthr) uses each digit's bounds to
+recover the quotient and remainder for writing the two fields back.
+The existing reader appends a zero before looking for the end of
+the name. If the first field is zero it follows the second field
+into the string table instead. The queue initializer takes that path.
+
+[Search](search.hthr) proves the result equal to
+[`Binding::owners`](../object/inside.hthr) for every checked table,
+section, name, binding, byte range and initial auxiliary count. The
+proof accounts for all rows, including a label in the requested
+interval, multiple matching symbols, or an auxiliary count that runs
+past the end. The generator must still show that exactly one result
+remains and that its start matches the claim.
+
 The grouped ELF proof covers ordinary 64-byte section headers in
 relocatable files with no program headers or patches to the text section.
 The COFF proof handles ordinary `.text`. The existing direct reader
@@ -59,7 +77,8 @@ error fails the experiment.
 |---|---:|---:|
 | Machine, execute permission, symbol binding | 12 | 18 |
 | Code, COMDAT and extended relocation count flags | – | 18 |
-| Total for the queue experiment | 12 | 36 |
+| Last byte of the function name | 4 | 6 |
+| Total per ten-object experiment | 16 | 42 |
 
 The tests use the direct readers against the changed files. They
 would catch an omitted check even if the generator normally declines

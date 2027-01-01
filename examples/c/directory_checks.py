@@ -20,6 +20,7 @@ def changes(s):
         yield "machine", 18, 1
         yield "execute", s.directory.header[6] + section * 64 + 8, 4
         yield "binding", where + 4, 0x10
+        first = strings + struct.unpack_from("<I", data, where)[0]
     else:
         which = single(i for i, key, _, sec, kind, storage in coff_ranges.symbols(data, syms, n)
                        if sec == section and key == name and kind == 0x20 and storage in (2, 3))
@@ -28,7 +29,13 @@ def changes(s):
         yield "comdat", label + 37, 0x10
         yield "overflow", label + 39, 1
         yield "execute", label + 39, 0x20
-        yield "binding", syms + which * 18 + 16, 1
+        entry = syms + which * 18
+        yield "binding", entry + 16, 1
+        first = (strings + struct.unpack_from("<I", data, entry + 4)[0]
+                 if data[entry:entry + 4] == bytes(4) else entry)
+    # Cover the second 32-bit field when a COFF name fills all eight bytes.
+    require(name and data[first:first + len(name)] == name, "could not locate the symbol name")
+    yield "name", first + len(name) - 1, 1
 
 
 def controls(out, samples, imports):
@@ -46,7 +53,7 @@ def controls(out, samples, imports):
             copy[pos] ^= mask
             changed, bad = "file_" + kind, "wrong_" + kind + "_" + s.label
             parts.append(bytes_term(changed, copy))
-            if kind == "binding":
+            if kind in ("binding", "name"):
                 at = r["start"] + r["skip"]
                 exact = str(r["extent"] == "ELF symbol").lower()
                 claim = (f'{prefix}::tables.interval({prefix}::abi, {changed}, {sym}::name, '
