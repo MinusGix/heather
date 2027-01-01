@@ -177,6 +177,41 @@ Reverse the order and the final byte changes from `0` to `1`. This is a
 counterexample in the total machine memory model. It requires no
 assumption that the processor would grant access to that interval.
 
+### Recover one word from a stack frame
+
+Suppose the caller pushes R14, RBX and a padding word. Its epilogue
+skips the padding, restores RBX and R14, then returns. The proof knows
+the current stack pointer `sp` and has a `Home` proof `h` that the
+return address and saved words have survived the calls.
+
+```heather
+have pop_rbx: Work::Pop(own, z.mem, z.gpr.rsp + bv(8, 64), v.gpr.rbx) :=
+    by c_restore_word(frame, h, sp);
+have caller: Work::Caller(own, z.mem, v, z.gpr.rsp + bv(24, 64)) :=
+    by c_caller(frame, h, sp);
+```
+
+Each `Pop` gives read permission and an equality for the loaded word.
+`caller.top` identifies the stack pointer just before `ret` and
+`caller.target` gives the return-address load. The
+[proof](stack_word.hthr) adds offsets as natural numbers until the
+point where they are used as addresses. The word laws and the bound
+on the size of the saved area justify this even if an address wraps.
+The return instruction must still execute.
+
+Use this when only some words need to be loaded, or the epilogue
+skips a padding push. [Unwind](unwind.hthr) gives all the loads in
+reverse order in a single induction. For more general addresses and
+stores use [`c_pop` and `c_return`](restore.hthr).
+
+[Seven examples](stack_word_tests.hthr) include shadow space and
+a Windows frame with eight saved registers. Their 709 entries checked
+in 42 ms in arena and 114 ms in the reference kernel in one run.
+The [negative checks](../tactic_checks.py) try the wrong register,
+a skipped word, a one-byte error and an early return, among others.
+The [return generator](../return_assembly.py) uses the same two rules
+for the public submitter and the completion loop.
+
 ### Check relative jumps without evaluating the adder
 
 The [displacement rules](displacement.hthr) start from the byte

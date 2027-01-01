@@ -1432,6 +1432,36 @@ namespace C::Tactic::Refuse {
 """
 
 
+def shifted_pops(tmp):
+    # One new error per declaration. All goals refer to the real frame
+    # examples, each at the wrong offset or for the wrong register.
+    body = ["""import examples::c::tactic::stack_word;
+import examples::c::tactic::frames;
+import x86::Thread::Calls;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work::FrameExamples {"""]
+    tests = []
+    for name, frame, offset, reg in [("skipped", "small", 16, "rbx"), ("scratch", "small", 0, "rbx"),
+                                     ("shadow_area", "worker", 32, "rbx"), ("wrong_reg", "worker", 48, "rdi"),
+                                     ("off_by_byte", "worker", 95, "r15"), ("early", "worker", 96, None),
+                                     ("wrong_abi", "small", 56, None)]:
+        addr = "z.gpr.rsp" + (f" + bv({offset}, 64)" if offset else "")
+        goal = f"Pop(own, z.mem, {addr}, v.gpr.{reg})" if reg else f"Caller(own, z.mem, v, {addr})"
+        tactic = "c_restore_word" if reg else "c_caller"
+        body.append(f"""
+    theorem {name}(
+        own: Rights, v, z: View, h: Home(own, v, {frame}.spills(v), z.mem), sp: z.gpr.rsp = {frame}.sp(v),
+    ): {goal} {{ by {tactic}({frame}, h, sp) }}""")
+        tests.append((name, "wrong saved word" if reg else "wrong offset for return address"))
+    text = "\n".join(body) + "\n}\n"
+    errors = refuses(tmp / "bad_stack.hthr", text, [name for name, _ in tests], marker="c_restore_word")
+    for msg, (_, reason) in zip(errors, tests, strict=True):
+        if reason not in msg:
+            raise ValueError(msg)
+    return len(tests)
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("import examples::c::queue::insert;\n"
@@ -1442,6 +1472,7 @@ def exercise(tmp):
                       "import examples::c::tactic::reorder_tests;\n"
                       "import examples::c::tactic::store_tests;\n"
                       "import examples::c::tactic::displacement_tests;\n"
+                      "import examples::c::tactic::stack_word_tests;\n"
                       "import examples::c::writes::alias;\n"
                       "import examples::c::writes::change;\n"
                       "import examples::c::tactic::handler_tests;\n"
@@ -1666,6 +1697,7 @@ def exercise(tmp):
         if hint not in msg:
             raise ValueError(msg)
     count += len(branches)
+    count += shifted_pops(tmp)
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 
 

@@ -1,0 +1,91 @@
+// Locate a saved word by its byte offset above the bottom of the
+// activation. The common case sums small naturals. No subtraction
+// or two's complement conversion is needed in a client proof.
+export import self::extent;
+import std::data::list::list;
+import std::num;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    // The first push lies above all the words that follow it.
+    class Spill(xs: List<Linear>, x: Linear) {
+        offset: ℕ,
+        place: (s: Stack) → s.SavedAt(xs, Range::mk(s.save(xs).sp + bv(offset, 64), 8)),
+        value: (s: Stack) → saved(xs) <= 2^64 → s.save(xs).mem.word(64, 8, s.save(xs).sp + bv(offset, 64)) = x,
+    }
+
+    inst fn deeper({ xs: List<Linear> }, { x, y: Linear }, inst p: Spill(xs, x)) → Spill([y, ..xs], x) {
+        Spill::mk(p.offset, λ s => Inr(p.place(s.push(y))),
+            λ s room => p.value(s.push(y), le_trans(le_add_l(saved(xs), 8), room)))
+    }
+
+    inst fn pushed({ xs: List<Linear> }, { x: Linear }) → Spill([x, ..xs], x) {
+        Spill::mk(saved(xs), λ s => Inl(cong_fn(λ (a: Linear) => Range::mk(a, 8), s.push(x).all(xs))),
+            λ s room => {
+                let next := s.push(x);
+                have there: next.save(xs).mem.word(64, 8, next.save(xs).sp + bv(saved(xs), 64)) = x := {
+                    rw(next.all(xs));
+                    Bytewise::same_word(_, _, 64, 8, next.sp, next.keeps_top(xs, room)).trans(s.returns(x))
+                };
+                there
+            })
+    }
+
+    class Raised(bottom, a: Linear) {
+        bytes: ℕ,
+        at: a = bottom + bv(bytes, 64),
+    }
+
+    inst fn ground({ p: Linear }) → Raised(p, p) {
+        Raised::mk(0, Linear::plus_zero(p).symm)
+    }
+
+    inst fn raised({ p, a: Linear }, { n: ℕ }, inst d: Raised(p, a)) → Raised(p, a + bv(n, 64)) {
+        Raised::mk(d.bytes + n, cong_fn(λ (b: Linear) => b + bv(n, 64), d.at).trans(Linear::plus_plus(p, d.bytes, n)))
+    }
+
+    theorem Raised::location(
+        { bottom, a: Linear }, d: Raised(bottom, a), f: Activation, v: View,
+        origin: bottom = f.sp(v),
+        n: ℕ,
+        eq: d.bytes = f.reserve + n,
+    ): a = f.saved(v).sp + bv(n, 64) {
+        rw(d.at, eq, origin, -Linear::plus_plus, f.origin(v));
+        Refl()
+    }
+
+    struct Caller(own: Rights, m: Bytewise, v: View, a: Linear) {
+        top: a = v.gpr.rsp,
+        target: Pop(own, m, a, v.returnTo()),
+    }
+}
+
+theorem c_restore_word(
+    { own: Rights }, { v: View }, { m: Bytewise }, { bottom, a, x: Linear }, f: C::Object::Work::Activation,
+    h: C::Object::Work::Home(own, v, f.spills(v), m),
+    sp: bottom = f.sp(v),
+    inst d: C::Object::Work::Raised(bottom, a), inst p: C::Object::Work::Spill(f.spills(v), x),
+    at: OrSay(d.bytes = f.reserve + p.offset, "wrong saved word at this offset") := by compute,
+    room: C::Object::Work::saved(f.spills(v)) <= 2^64 := by decide,
+): C::Object::Work::Pop(own, m, a, x) {
+    h.restore(_, x, p.place(C::Object::Work::begin(v)), p.value(_, room)).at(a, d.location(f, v, sp, p.offset, at))
+}
+
+theorem c_caller(
+    { own: Rights }, { v: View }, { m: Bytewise }, { bottom, a: Linear }, f: C::Object::Work::Activation,
+    h: C::Object::Work::Home(own, v, f.spills(v), m),
+    sp: bottom = f.sp(v),
+    inst d: C::Object::Work::Raised(bottom, a),
+    at: OrSay(d.bytes = f.reserve + C::Object::Work::saved(f.spills(v)), "wrong offset for return address") := by compute,
+    room: C::Object::Work::saved(f.spills(v)) + 8 <= 2^64 := by decide,
+): C::Object::Work::Caller(own, m, v, a) {
+    have top := d.location(f, v, sp, C::Object::Work::saved(f.spills(v)), at).trans(
+        C::Object::Work::begin(v).all(f.spills(v))
+    );
+    C::Object::Work::Caller::mk(top, h.address(C::Object::Work::begin(v).keeps_top(f.spills(v), room)).at(a, top))
+}

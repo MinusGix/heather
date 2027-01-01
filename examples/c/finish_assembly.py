@@ -10,6 +10,7 @@ import return_assembly
 import submit_assembly as front
 
 IMPORTS = insert.IMPORTS + """import examples::c::post::resolve;
+import examples::c::tactic::stack_word;
 """
 
 
@@ -82,7 +83,7 @@ def call(name, start):
 def restore(p, name, start):
     first = p["prev"]["prev"]["first"]
     proof, steps, done = return_assembly.pops(
-        p["row"], first["pushes"], p[name][:-1])
+        p["row"], first["pushes"], p[name][:-1], "frame")
     steps.append(f"Work::Status::mk({done}, c_xor_int(z.gpr.rax))")
     return f"""
     theorem {name}: frame.Returns({start}, 0, features, lines) {{

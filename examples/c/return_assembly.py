@@ -6,7 +6,7 @@ from k1 import require
 import owner_linked
 
 
-def pops(row, pushes, body):
+def pops(row, pushes, body, activation):
     """Supply explicit checked stack loads and uses of live nonvolatile registers."""
     abi = row["abi"]
     remaining = owner_linked.preserved(row, pushes)
@@ -25,7 +25,7 @@ def pops(row, pushes, body):
         pop = re.fullmatch(r"pop\s+%(r[a-z0-9]+)", line)
         require(pop and pop[1] not in reg, "unrecognized restore")
         r = pop[1]
-        proof.append(f"have pop_{r}: Work::Pop(own, z.mem, {at}, v.gpr.{r}) := {{ rw(sp); by c_pop(h) }};")
+        proof.append(f"have pop_{r}: Work::Pop(own, z.mem, {at}, v.gpr.{r}) := by c_restore_word({activation}, h, sp);")
         reg[r] = f"pop_{r}.word"
         steps.append(f"pop_{r}.read")
         at += " + bv(8, 64)"
@@ -34,13 +34,12 @@ def pops(row, pushes, body):
     for i, r in enumerate(remaining):
         proof.append(f"have held_{r}: z.gpr.{r} = v.gpr.{r} := Work::Resident::item(stay, {i}, Refl(), Refl());")
         reg[r] = "held_" + r
-    proof.append(f"have target: Work::Pop(own, z.mem, {at}, v.returnTo()) := {{ rw(sp); by c_return(h) }};")
-    proof.append(f"have top: {at} = v.gpr.rsp := {{ rw(sp); by c_address }};")
+    proof.append(f"have caller: Work::Caller(own, z.mem, v, {at}) := by c_caller({activation}, h, sp);")
     saved = "Work::Restored::saved(" + ", ".join(reg[r] for r in owner_linked.nonvolatile("sysv")) + ")"
     extra = "Refl()" if abi == "sysv" else (
         f"Work::Restored::windows({reg['rdi']}, {reg['rsi']}, Work::Resident::vectors(stay))")
     done = f"""Work::Final::mk(
-                    HasReturned::mk(target.word, Work::Restored::plus(top), {saved}, Work::Resident::controls(stay), up),
+                    HasReturned::mk(caller.target.word, Work::Restored::plus(caller.top), {saved}, Work::Resident::controls(stay), up),
                     {extra}, Refl())"""
-    steps.extend(["target.read", "target.lands(h.call.lands)"])
+    steps.extend(["caller.target.read", "caller.target.lands(h.call.lands)"])
     return "\n            ".join(proof), steps, done

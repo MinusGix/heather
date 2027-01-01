@@ -12,6 +12,7 @@ import return_assembly
 IMPORTS = loop.IMPORTS + """import examples::c::metrics::epilogue;
 import examples::c::tactic::test;
 import examples::c::tactic::container;
+import examples::c::tactic::stack_word;
 import self::paths;
 """
 
@@ -118,17 +119,18 @@ def restore(row, name, side):
     p = parts(row)
     platform = "Target::" + row["abi"]
     frame = "Work::Observed::" + name + "::" + side + "::frame"
-    _, pushes, reserve = owner_linked.schedule(row)
+    _, pushes, _ = owner_linked.schedule(row)
     body = [z for z in row["lines"] if p["empty"] <= z["offset"] < p["ret"]]
     require(body and body[0]["hint"].startswith("add") and body[0]["hint"].endswith("%rsp"),
             "missing stack adjustment")
-    lines, steps, done = return_assembly.pops(row, pushes, body)
+    lines, steps, done = return_assembly.pops(row, pushes, body, "activation")
     steps.append(done)
     return f"""
     fn frame → Work::Prologue {{ {frame} }}
 
     theorem restore: Work::Restores({platform}, frame.spills, frame.reserve, frame.stay, loop.empty, features, lines) {{
         λ own pc v z p start sp up h stay => {{
+            let activation := Work::Activation::mk(frame.abi, frame.spills, frame.reserve, frame.stay);
             {lines}
             Program::run(own := own.using(features), base := pc, lines := lines, p, [],
                 Work::Final({platform}, v, z), loop.empty, z, start, λ us => {pair(steps)})

@@ -1,0 +1,60 @@
+import self::stack_word;
+import self::frames;
+import x86::Thread::Calls;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work::FrameExamples {
+    theorem padding(
+        own: Rights, v, z: View,
+        h: Home(own, v, small.spills(v), z.mem),
+        sp: z.gpr.rsp = small.sp(v),
+    ): Pop(own, z.mem, z.gpr.rsp + bv(8, 64), v.gpr.rbx) {
+        by c_restore_word(small, h, sp)
+    }
+
+    theorem older(
+        own: Rights, v, z: View,
+        h: Home(own, v, small.spills(v), z.mem),
+        sp: z.gpr.rsp = small.sp(v),
+    ): Pop(own, z.mem, z.gpr.rsp + bv(8, 64) + bv(8, 64), v.gpr.r14) {
+        by c_restore_word(small, h, sp)
+    }
+
+    theorem back(
+        own: Rights, v, z: View,
+        h: Home(own, v, small.spills(v), z.mem),
+        sp: z.gpr.rsp = small.sp(v),
+    ): Caller(own, z.mem, v, z.gpr.rsp + bv(8, 64) + bv(8, 64) + bv(8, 64)) {
+        by c_caller(small, h, sp)
+    }
+
+    theorem shadow(
+        own: Rights, v, z: View,
+        h: Home(own, v, large.spills(v), z.mem),
+        sp: z.gpr.rsp = large.sp(v),
+    ): Pop(own, z.mem, z.gpr.rsp + bv(32, 64), v.gpr.rbx) {
+        by c_restore_word(large, h, sp)
+    }
+
+    theorem spaced(own: Rights, v, z: View, h: Home(own, v, worker.spills(v), z.mem), sp: z.gpr.rsp = worker.sp(v)):
+        Pop(own, z.mem, z.gpr.rsp + bv(40, 64) + bv(8, 64) + bv(8, 64) + bv(8, 64) + bv(8, 64) + bv(8, 64) + bv(8, 64) + bv(8, 64), v.gpr.r15)
+    {
+        by c_restore_word(worker, h, sp)
+    }
+
+    theorem unwound(
+        own: Rights, v, z: View,
+        h: Home(own, v, worker.spills(v), z.mem),
+        sp: z.gpr.rsp = worker.sp(v),
+    ): Caller(own, z.mem, v, z.gpr.rsp + bv(104, 64)) {
+        by c_caller(worker, h, sp)
+    }
+
+    theorem top(
+        own: Rights, v, z: View,
+        h: Home(own, v, windows.spills(v), z.mem),
+        sp: z.gpr.rsp = windows.sp(v),
+    ): Caller(own, z.mem, v, z.gpr.rsp + bv(40, 64) + bv(8, 64) + bv(8, 64)) {
+        by c_caller(windows, h, sp)
+    }
+}
