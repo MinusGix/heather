@@ -1,0 +1,138 @@
+// Print the forwarding rewrite with the same child phrases on both
+// sides. The local name carries the lexical parse and the result of
+// checking a BindingIdentifier in a module import.
+import self::module_form_laws;
+import self::module_forward_checks;
+
+namespace ModuleText::Concrete {
+    struct Path {
+        specifier: Syntax::Phrase<JSString>,
+        attributes: Option<Syntax::Phrase<WithClause>>,
+    }
+
+    inductive Selection {
+        All,
+        Pick(name: Syntax::Phrase<Label>),
+    }
+
+    fn path(r: Path) → Reference {
+        Reference::mk(r.specifier.tree, r.attributes.map(λ a => a.tree))
+    }
+
+    fn choose(s: Selection) → Projection {
+        match s {
+            All => Entire,
+            Pick(k) => Member(k.tree),
+        }
+    }
+
+    fn identifier({ s: String }, id: IdentifierText::Name(s)) → Syntax::Phrase<Label> {
+        make_export_id(⟨StaticKey::Word::mk(id.result, id.fits), [s]⟩)
+    }
+
+    fn rename(x, y: Syntax::Phrase<Label>) → Syntax::Phrase<NamedExports> {
+        make_some_exports(make_one_export(make_rename_export(x, y)))
+    }
+
+    fn send(sel: Selection, label: Syntax::Phrase<Label>) → Syntax::Phrase<ExportFromClause> {
+        match sel {
+            All => make_namespace_export(label),
+            Pick(k) => make_chosen(rename(k, label)),
+        }
+    }
+
+    fn receive({ s: String }, sel: Selection, n: LocalName(s)) → Syntax::Phrase<ImportClause> {
+        let b := Syntax::make_import_name(Syntax::make_id(n.name));
+        match sel {
+            All => make_namespace_only(make_namespace_binding(b)),
+            Pick(k) => make_named_only(make_some_imports(make_one_import(make_rename_import(k, b)))),
+        }
+    }
+
+    fn forward(r: Path, sel: Selection, label: Syntax::Phrase<Label>) → Syntax::Phrase<Program> {
+        let what := send(sel, label);
+        let out := match r.attributes {
+            None => make_export_from(what, r.specifier),
+            Some(w) => make_export_with(what, r.specifier, w),
+        };
+        make_nonempty(make_items(make_one_item(make_export(out))))
+    }
+
+    fn via(
+        { s: String },
+        r: Path,
+        sel: Selection,
+        label: Syntax::Phrase<Label>,
+        n: LocalName(s),
+    ) → Syntax::Phrase<Program> {
+        let what := receive(sel, n);
+        let imp := match r.attributes {
+            None => make_import_from(what, r.specifier),
+            Some(w) => make_import_with(what, r.specifier, w),
+        };
+        let out := make_export_named(rename(identifier(n.name), label));
+        make_nonempty(make_items(make_more_items(make_one_item(make_import(imp)), make_export(out))))
+    }
+
+    theorem forwarded(r: Path, sel: Selection, label: Syntax::Phrase<Label>):
+        forward(r, sel, label).tree = direct(path(r), choose(sel), label.tree)
+    {
+        rw(forward, direct, path);
+        match (r.attributes, sel) {
+            _ => Refl(),
+        }
+    }
+
+    theorem imported(
+        { s: String }, r: Path, sel: Selection, label: Syntax::Phrase<Label>, n: LocalName(s),
+    ): via(r, sel, label, n).tree = through(path(r), choose(sel), label.tree, as_word(n)) {
+        rw(via, through, path);
+        match (r.attributes, sel) {
+            _ => Refl(),
+        }
+    }
+
+    priv theorem equal(b, c: Bool, ok: b = false ↔ c = false): b = c {
+        by ground
+    }
+
+    theorem checks(
+        { s: String }, r: Path, sel: Selection, label: Syntax::Phrase<Label>, n: LocalName(s),
+    ): name_errors(via(r, sel, label, n).tree) = name_errors(forward(r, sel, label).tree) {
+        rw(imported, forwarded);
+        have ok := through_check(path(r), choose(sel), label.tree, as_word(n));
+        equal(_, _, ⟨λ h => ok.mp(h).left, λ h => ok.mpr(⟨h, readable_local(n)⟩)⟩)
+    }
+
+    theorem rewrite({ s: String }, r: Path, id: ℕ, sel: Selection, label: Syntax::Phrase<Label>, n: LocalName(s)):
+        let a := via(r, sel, label, n).tree;
+        let b := forward(r, sel, label).tree;
+        let rows := [load(path(r), id)];
+        name_errors(a) = name_errors(b)
+            ∧ requests(a) = requests(b)
+            ∧ record(Module::re_export, a, rows) = record(Module::re_export, b, rows)
+            ∧ imports(a) ≠ imports(b)
+    {
+        let p := path(r);
+        let choice := choose(sel);
+        have ⟨u, i, _⟩ := through_entries(p, id, choice, label.tree, as_word(n));
+        have ⟨v, j, _⟩ := direct_entries(p, id, choice, label.tree);
+        have ok := checks(r, sel, label, n);
+        rw(imported, forwarded) in ok;
+        rw(imported, forwarded);
+        ⟨ok, u.trans(v.symm), same_edges(p, id, choice, label.tree, as_word(n)),
+            λ eq => cons_ne_nil(i.symm.trans(eq).trans(j))⟩
+    }
+
+    theorem comma(t: Syntax::Phrase<WithEntries>):
+        make_attributes(t, true).tree = make_attributes(t, false).tree
+            ∧ make_attributes(t, true).tokens ≠ make_attributes(t, false).tokens
+    {
+        ⟨Refl(), λ h => {
+            have eq: t.tokens ++ [",", "}"] = t.tokens ++ ["}"] := cons_inj(cons_inj(h).snd).snd;
+            have lengths := cong_fn(λ (xs: List<String>) => xs.len(), eq);
+            rw(len_append, len_append, List::len, List::len, List::len) in lengths;
+            by omega
+        }⟩
+    }
+}

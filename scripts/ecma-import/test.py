@@ -180,6 +180,7 @@ import conflict_model
 import module_error_schema
 import module_error_model
 import syntax_forms
+import module_forms
 import lexical_schema
 import unicode_id
 import unicode_updates
@@ -638,6 +639,7 @@ class Import(unittest.TestCase):
                                         entry_model.RULES, entry_model.OUTPUT, module_error_model.OUTPUT,
                                         part_model.RULES, part_model.OUTPUT,
                                         scope_model.RULES, scope_model.OUTPUT, conflict_model.OUTPUT, syntax_forms.OUTPUT,
+                                        module_forms.OUTPUT, module_forms.LAWS,
                                         identifier_model.RULES, identifier_model.OUTPUT, digit_model.OUTPUT,
                                         identifier_checks.OUTPUT, reserved_model.OUTPUT,
                                         strict_model.MODE, strict_model.RULES, strict_model.OUTPUT, asi_model.OUTPUT, early_model.OUTPUT,
@@ -1673,6 +1675,65 @@ class SourceMap(unittest.TestCase):
             changed = SNAPSHOT.replace(section, section.replace(before, after, 1))
             with self.subTest(change=before), self.assertRaises(ValueError):
                 s.source(changed)
+
+    def test_module_spelling_agrees_with_binding_and_scope_constructors(self):
+        m = module_forms
+        forms = m.lookup()
+        self.assertEqual(len(forms), 50)
+        page = catalogue.render(self.index)
+        projections = set()
+        seen = set()
+        for row in self.index["entries"]["rows"]:
+            info = row["spelling"]
+            name = f"{row['node']}[{row['index']},{row['sub']}].ModuleSource"
+            self.assertEqual(name, info["target"])
+            seen.add(name)
+            f = forms[name]
+            self.assertEqual(f.alt.rhs, row["rhs"])
+            for pos, (path, block) in zip(info["generated"], m.blocks(f), strict=True):
+                self.assertEqual(pos["file"], path.name)
+                self.assertEqual(self.generated[path].splitlines()[pos["start"]-1:pos["end"]-1], block.splitlines())
+                self.assertIn(f"{path.name}#L{pos['start']}-L{pos['end']-1}", page)
+            args = tuple((f"x{i}",) for i in range(len(f.children)))
+            tokens = f.render(args)
+            self.assertEqual([x for x in tokens if re.fullmatch("x[0-9]", x)], [x for x, in args])
+            if info["projection"]:
+                projections.add(info["projection"])
+                old = syntax_forms.lookup()[info["projection"]]
+                values = tuple(("from", *v) if n == "FromClause" else v for n, v in zip(f.children, args, strict=True))
+                self.assertEqual(old.render(values), tokens)
+                self.assertEqual(len(info["generated"]), 2)
+        self.assertEqual(seen, forms.keys())
+        self.assertEqual(projections, {key for key, f in syntax_forms.lookup().items() if f.alt.node in entry_grammar.SHAPES})
+        self.assertEqual(len(projections), 34)
+        show = explain("ImportSpecifier[1,0].ModuleSource", self.rules, CORRECTIONS, self.generated)
+        self.assertIn("Projection: ImportSpecifier[1,0].Source", show)
+        self.assertIn("module_forms.hthr:", show)
+        self.assertIn("theorem same_rename_import", show)
+
+    def test_module_spelling_preserves_punctuation_and_source_only_children(self):
+        m = module_forms
+        forms = m.lookup()
+        with_clause = forms["WithClause[1,0].ModuleSource"]
+        entries = (("type", ":", '"json"'),)
+        self.assertEqual(with_clause.render(entries), ("with", "{", *entries[0], "}"))
+        self.assertEqual(with_clause.render(entries, trailing=True), ("with", "{", *entries[0], ",", "}"))
+        self.assertEqual([k for k, f in forms.items() if f.comma], [with_clause.key])
+        rename = forms["ExportSpecifier[1,0].ModuleSource"]
+        self.assertEqual(rename.render((('"a b"',), ("y",))), ('"a b"', "as", "y"))
+        statement = forms["ExportDeclaration[0,1].ModuleSource"]
+        self.assertEqual(statement.render((("*",), ('"p"',), with_clause.render(entries))),
+                         ("export", "*", "from", '"p"', "with", "{", *entries[0], "}", ";"))
+        self.assertEqual(m.fields(statement)["literals"], [1])
+        expr = forms["ExportDeclaration[6,0].ModuleSource"]
+        self.assertEqual(expr.keep, ())
+        self.assertEqual(expr.render((("x", "+", "1"),)), ("export", "default", "x", "+", "1", ";"))
+        with self.assertRaisesRegex(ValueError, "no optional comma"):
+            rename.render((("x",), ("y",)), trailing=True)
+        with self.assertRaisesRegex(ValueError, "inconsistent module projection"):
+            m.at(replace(statement.alt, rhs="ExportFromClause"))
+        with self.assertRaisesRegex(ValueError, "mismatched syntax"):
+            m.law(replace(statement, parts=statement.parts[:-1]))
 
     def test_instantiation_receivers_parameters_and_chains(self):
         g = instantiation_grammar
@@ -15612,6 +15673,24 @@ class Check(unittest.TestCase):
             with self.subTest(change=wrong):
                 self.reject_mutation(module_error_model.OUTPUT, old, wrong, law + ".hthr")
         result = self.check("module_error_examples.hthr")
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_module_forms_must_preserve_tokens_and_projection(self):
+        for old, wrong, law in (
+            ('RenameImport(x0.tree, x1.tree), x0.tokens ++ ["as"] ++ x1.tokens',
+             'RenameImport(x0.tree, x1.tree), x1.tokens ++ ["as"] ++ x0.tokens', "module_form_laws"),
+            ('["import"] ++ x0.tokens ++ (["from"] ++ x1.tokens) ++ [";"]',
+             '["import"] ++ x0.tokens ++ x1.tokens ++ [";"]', "module_form_laws"),
+            ('ExportNamed(x0.tree), ["export"] ++ x0.tokens ++ [";"]',
+             'ExportNamed(x0.tree), ["export"] ++ x0.tokens', "module_form_laws"),
+            ("RenameExport(x0.tree, x1.tree)", "RenameExport(x1.tree, x0.tree)", "module_concrete"),
+            ('if trailing { [","] }', 'if false { [","] }', "module_concrete"),
+            ('NamespaceExport(x0.tree), ["*"] ++ ["as"]', 'NamespaceExport(x0.tree), ["*"] ++ ["from"]',
+             "module_concrete_examples"),
+        ):
+            with self.subTest(change=wrong):
+                self.reject_mutation(module_forms.OUTPUT, old, wrong, law + ".hthr")
+        result = self.check("module_concrete_examples.hthr")
         self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_date_hint_proofs_replay_in_the_reference_kernel(self):

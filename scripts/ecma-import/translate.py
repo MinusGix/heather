@@ -53,6 +53,8 @@ import early_model
 import conflict_model
 import module_error_model
 import syntax_forms
+import module_forms
+import entry_model
 import asi_schema
 import enumeration_emit
 import enumeration_model
@@ -930,6 +932,11 @@ def generate(algorithms, corrections=CORRECTIONS):
            if f.key in ("bindings", "scopes", "constants", "expressions")):
         generated[syntax_forms.OUTPUT] = (notice + "import self::phrase;\n\n"
                                           + syntax_forms.functions() + "\n")
+    if syntax_forms.OUTPUT in generated and entry_model.OUTPUT in generated:
+        generated[module_forms.OUTPUT] = (notice + "import self::module_text;\nimport self::syntax_forms;\n\n"
+                                          + module_forms.functions() + "\n")
+        generated[module_forms.LAWS] = (notice + "import self::module_forms;\nimport self::module_text_scope;\n\n"
+                                        + module_forms.laws() + "\n")
     if any(a.lexical is not None for a in updated):
         tests = lexical_model.shared(updated)
         generated[lexical_model.OUTPUT] = (notice + "import self::lexical_inputs;\n\n"
@@ -1037,6 +1044,21 @@ def explain(name, algorithms, corrections, generated):
                 label = "#" + asi_schema.INSERT
         line = 1 + generated[path].count("\n", 0, generated[path].index(body))
         return f"{label}\n\n{path.name}:{line}\n{body}"
+    if name.endswith(".ModuleSource") and name in module_forms.lookup():
+        form = module_forms.lookup()[name]
+        info = module_forms.fields(form)
+        labels = ["StringLiteral" if i in info["literals"] else
+                  "retained" if i in form.keep else "source only" for i in range(len(form.children))]
+        fields = [f"{child} ({label})" for child, label in zip(form.children, labels, strict=True)]
+        if form.comma:
+            fields.append("trailing comma (source only)")
+        parts = [f"{name}\n{form.alt.node} : {form.alt.rhs}\nChildren: {', '.join(fields) or 'none'}"]
+        if info["projection"]:
+            parts.append("Projection: " + info["projection"])
+        for path, code in module_forms.blocks(form):
+            line = 1 + generated[path].count("\n", 0, generated[path].index(code))
+            parts.append(f"{path.name}:{line}\n{code}")
+        return "\n\n".join(parts)
     if name.endswith(".Source") and name in syntax_forms.lookup():
         form = syntax_forms.lookup()[name]
         body = form.emit()

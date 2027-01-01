@@ -33,6 +33,7 @@ error checks and a runtime that connects all the operations.
 | Prove a rewrite that preserves getter effects and exceptions | [Simplifier](#a-simplifier-that-returns-its-proof) and [proofs for arbitrary operands](#proving-a-law-once) |
 | Inspect a disputed step and test a correction | [Edit a rule](#correcting-a-rule-without-forking-the-model), [loose equality](javascript-loose.md) and [edition review](#reviewing-another-edition) |
 | Check module names before linking | [Early errors and diagnostics](#which-module-name-errors-can-heather-catch) |
+| Compare a direct re-export with exporting an import | [Check a source rewrite](#can-i-remove-an-intermediate-import) |
 | Trace imports and re-exports through a module graph | [From syntax to requests](#which-requests-does-a-module-make) and [the two-path example](#when-do-two-paths-export-the-same-namespace) |
 | Follow state through several rules | [Live exports](#why-does-a-writable-export-reject-assignment), [disposal](javascript-disposal.md) and [generators](javascript-iterators.md) |
 | Compare a prediction with a real engine | [Module keys and assignments](#can-a-namespace-receive-a-write), [observable effects](#testing-observations-against-an-engine) and [web APIs](javascript-web.md) |
@@ -1844,6 +1845,59 @@ a target for every import and re-export, even the rewritten one.
 scripts/ecma-import/translate.py --show 'ModuleItemList[1,0].ModuleRequests'
 scripts/ecma-import/translate.py --show ExportEntriesForModule
 scripts/capped target/release/heather check examples/javascript/module_text_graph.hthr
+```
+
+### Can I remove an intermediate import?
+
+Consider these two **complete** modules.
+
+```js
+import { "a b" as x } from "p"
+export { x as y }
+```
+
+```js
+export { "a b" as y } from "p"
+```
+
+[`Concrete::rewrite`](../../examples/javascript/module_concrete.hthr)
+compares the two shapes for any requested name and output label, any
+specifier and optional import attributes. It covers a namespace too,
+replacing `import * as x` plus a local export with `export * as y`.
+The local comes with evidence for `BindingIdentifier` in module code.
+
+| Preserved under ES2026 | Why |
+|---|---|
+| Result of `name_errors` | The imported local passes the reference check. Both forms test the same external names and attribute keys. |
+| `ModuleRequests` | Both mention the same dependency once. |
+| Export-resolution record with that dependency loaded | `ParseModule` routes an export of this imported local to the same indirect entry. |
+
+The import lists differ. The theorem leaves out other statements that
+could observe the removed binding, and makes no claim about equivalence
+of execution. [`prior_namespace`](../../examples/javascript/module_forwarding.hthr)
+shows why the record result for namespaces is edition-specific.
+
+**From source to tree.** The [module grammar printer](../../scripts/ecma-import/module_forms.py)
+produces [50 constructors](../../examples/javascript/module_forms.hthr) for
+both tokens and trees. The optional trailing comma in `with` changes the
+tokens while leaving the attributes unchanged. `ModuleSource` retains
+both names of an import rename. `Source` retains just the local binding
+in the tree. Both print every token.
+
+[34 generated equations](../../examples/javascript/module_form_laws.hthr)
+check that projecting each overlapping module constructor gives the
+corresponding binding or scope constructor, including its tokens.
+The [worked example](../../examples/javascript/module_concrete_examples.hthr)
+checks the two printed strings with spaces between tokens and proves
+both diagnostics lists empty. The local and output identifiers are
+parsed. The quoted literals currently supply both their tokens and
+decoded values. These are grammar constructors with explicit leaves,
+so they do not yet parse general JavaScript text.
+
+```sh
+scripts/ecma-import/translate.py --show 'ImportSpecifier[1,0].ModuleSource'
+scripts/ecma-import/translate.py --show 'ImportSpecifier[1,0].Source'
+scripts/capped target/release/heather check examples/javascript/module_concrete_examples.hthr
 ```
 
 ### Which names need a binding?

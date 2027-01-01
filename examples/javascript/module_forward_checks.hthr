@@ -1,0 +1,184 @@
+// Exposing a binding directly or through a valid imported local has
+// the same name checks. Compare the two complete programs, without
+// extra statements that might use or conflict with the local.
+import self::module_forwarding;
+import self::module_name_check;
+import self::reserved_binding;
+
+namespace ModuleText {
+    fn attributes(r: Reference) → WithClause {
+        match r.attributes {
+            None => EmptyWith,
+            Some(w) => w,
+        }
+    }
+
+    fn inputs(what: Projection) → List<Label> {
+        match what {
+            Entire => [],
+            Member(k) => [k],
+        }
+    }
+
+    fn Legible(xs: List<Label>) → Sort { ∀ k ∈ xs, Spelled(k.tree) }
+
+    fn CanExpose(r: Reference, what: Projection, name: Label) → Sort {
+        Distinct(attributes(r)) ∧ Legible(inputs(what)) ∧ Spelled(name.tree)
+    }
+
+    fn CanRead(w: StaticKey::Word) → Sort { Spelled(word(w).tree) ∧ PermittedReference(word(w).tree) }
+
+    priv theorem singleton(k: JSString): NoDup([k]) { ⟨λ no => no, Triv⟩ }
+
+    priv theorem readable(k: Label, xs: List<Label>): Legible([k, ..xs]) ↔ Spelled(k.tree) ∧ Legible(xs) {
+        List::each_cons
+    }
+
+    priv theorem head(k: Label): Legible([k]) ↔ Spelled(k.tree) {
+        ⟨λ ok => ok(k, Inl(Refl())), λ yes => readable(k, []).mpr(⟨yes, λ _ no => false_elim(no)⟩)⟩
+    }
+
+    priv theorem printed(what: Projection, k: Label):
+        Legible(occurrences_export_from_clause(give(what, k))) ↔ Legible(inputs(what)) ∧ Spelled(k.tree)
+    {
+        match what {
+            Entire => ⟨λ ok => ⟨λ _ no => false_elim(no), head(k).mp(ok)⟩, λ h => head(k).mpr(h.right)⟩,
+            Member(x) => readable(x, [k]).trans(iff_and_congr(head(x).symm, head(k))),
+        }
+    }
+
+    priv theorem direct_item(r: Reference, what: Projection, name: Label):
+        Each(direct(r, what, name), ValidItem) ↔ CanExpose(r, what, name)
+    {
+        have labels := printed(what, name);
+        rw(direct, CanExpose, attributes);
+        match r.attributes {
+            _ => ⟨λ h => ⟨h.left, labels.mp(h.right.left)⟩, λ h => ⟨h.left, labels.mpr(h.right), Triv⟩⟩,
+        }
+    }
+
+    theorem direct_check(r: Reference, what: Projection, name: Label):
+        name_errors(direct(r, what, name)) = false ↔ CanExpose(r, what, name)
+    {
+        rw(validate, ValidNames, direct_item);
+        have unique: NoDup(labels(direct(r, what, name))) := {
+            rw(direct);
+            match (r.attributes, what) {
+                _ => singleton(external(name)),
+            }
+        };
+        have clean: ScopeCheck::Clean(region(direct(r, what, name))) := {
+            rw(direct);
+            match r.attributes {
+                _ => ⟨Triv, λ _ no => false_elim(no)⟩,
+            }
+        };
+        have bound: AllBound(direct(r, what, name)) := {
+            rw(direct);
+            match r.attributes {
+                _ => λ _ no => false_elim(no),
+            }
+        };
+        ⟨λ h => h.right.right.right, λ ok => ⟨clean, unique, bound, ok⟩⟩
+    }
+
+    priv theorem through_import(what: Projection, into: StaticKey::Word):
+        occurrences_import_clause(take(what, into)) = inputs(what)
+    {
+        match what {
+            _ => Refl(),
+        }
+    }
+
+    priv fn local_item(name: Label, into: StaticKey::Word) → ModuleItem {
+        Export(ExportNamed(SomeExports(OneExport(RenameExport(word(into), name)))))
+    }
+
+    priv theorem local_valid(name: Label, into: StaticKey::Word):
+        ValidItem(local_item(name, into)) ↔ Spelled(name.tree) ∧ CanRead(into)
+    {
+        let w := word(into);
+        have good: SpelledNames(local_item(name, into)) ↔ Spelled(w.tree) ∧ Spelled(name.tree) :=
+            readable(w, [name]).trans(iff_and_congr(Iff::refl, head(name)));
+        have refs: References(local_item(name, into)) ↔ PermittedReference(w.tree) := {
+            let r := w.tree;
+            have eq: referenced_named_exports(SomeExports(OneExport(RenameExport(w, name)))) = [r] := sole_ref(r);
+            rw(local_item, References, eq);
+            ⟨λ ok => ok(r, Inl(Refl())), λ yes => List::each_cons.mpr(⟨yes, λ _ no => false_elim(no)⟩)⟩
+        };
+        rw(ValidItem, good, refs);
+        ⟨λ ⟨_, ⟨a, b⟩, c⟩ => ⟨b, a, c⟩, λ ⟨b, a, c⟩ => ⟨Triv, ⟨a, b⟩, c⟩⟩
+    }
+
+    priv theorem through_items(r: Reference, what: Projection, name: Label, into: StaticKey::Word):
+        Each(through(r, what, name, into), ValidItem) ↔ CanExpose(r, what, name) ∧ CanRead(into)
+    {
+        have local := local_valid(name, into);
+        have labels: Legible(occurrences_import_clause(take(what, into))) ↔ Legible(inputs(what)) := {
+            rw(through_import);
+            Iff::refl
+        };
+        rw(through, CanExpose, attributes);
+        match r.attributes {
+            _ => ⟨
+                λ ⟨imp, out⟩ => {
+                    have ⟨a, b⟩ := local.mp(out);
+                    ⟨⟨imp.left, labels.mp(imp.right.left), a⟩, b⟩
+                },
+                λ ⟨⟨x, y, a⟩, b⟩ => ⟨⟨x, labels.mpr(y), Triv⟩, local.mpr(⟨a, b⟩)⟩,
+            ⟩,
+        }
+    }
+
+    theorem through_check(r: Reference, what: Projection, name: Label, into: StaticKey::Word):
+        name_errors(through(r, what, name, into)) = false ↔ name_errors(direct(r, what, name)) = false ∧ CanRead(into)
+    {
+        rw(direct_check, validate, ValidNames, through_items);
+        let t := through(r, what, name, into);
+        let x := StaticKey::spelling(into);
+        have unique: NoDup(labels(t)) := {
+            rw(through);
+            match r.attributes {
+                _ => singleton(external(name)),
+            }
+        };
+        have clean: ScopeCheck::Clean(region(t)) := {
+            rw(through);
+            match (r.attributes, what) {
+                _ => ⟨singleton(x), λ _ _ no => no⟩,
+            }
+        };
+        have bound: AllBound(t) := {
+            rw(through);
+            match (r.attributes, what) {
+                _ => λ k m => m,
+            }
+        };
+        ⟨λ h => h.right.right.right, λ ok => ⟨clean, unique, bound, ok⟩⟩
+    }
+
+    fn LocalName(s: String) → Sort { IdentifierUse::Bound(IdentifierUse::in_module(false, true), s) }
+
+    fn as_word({ s: String }, n: LocalName(s)) → StaticKey::Word {
+        StaticKey::Word::mk(n.name.result, n.name.fits)
+    }
+
+    theorem readable_local({ s: String }, n: LocalName(s)): CanRead(as_word(n)) {
+        let c := IdentifierUse::in_module(false, true);
+        let raw := IdentifierText::input(s);
+        let id := n.name.result;
+        have ok: IdentifierUse::allowed(c, Binding, Identifiers::units(id)) = true := {
+            rw(-IdentifierUse::selected_iff(c, Binding, raw, id), n.valid);
+            Refl()
+        };
+        rw(IdentifierUse::for_binding) in ok;
+        have yes := Bool::and_true_iff.mp(ok).left;
+        have relax: ∀ f: IdentifierUse::Facts, (! IdentifierUse::name_error(c, IdentifierUse::Role::Reference, f)) = true
+            → (! IdentifierUse::name_error(IdentifierUse::in_module(false, false), IdentifierUse::Role::Reference, f)) = true :=
+            λ f => {
+                rw(IdentifierUse::reference_error, IdentifierUse::reference_error);
+                by ground(IdentifierUse::in_module)
+            };
+        ⟨IdentifierText::accepted(n.name), relax(IdentifierUse::facts(IdentifierUse::codes(Identifiers::units(id))), yes)⟩
+    }
+}

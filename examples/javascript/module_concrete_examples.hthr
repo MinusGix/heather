@@ -1,0 +1,48 @@
+// Exact source on both sides. The two StringLiteral leaves here
+// supply their tokens and decoded values explicitly.
+import self::module_concrete;
+import self::module_diagnostics;
+
+namespace ModuleText::Concrete {
+    fn package → Path { ⟨⟨JSString::ascii("p"), ["\"p\""]⟩, None⟩ }
+
+    fn source_name → Syntax::Phrase<Label> {
+        make_export_string(⟨JSString::ascii("a b"), ["\"a b\""]⟩)
+    }
+
+    fn public_name → Syntax::Phrase<Label> {
+        let t := Identifiers::IdentifierName::Begin(Initial(Identifiers::code(121)));
+        identifier(IdentifierText::checked("y", t, Refl()))
+    }
+
+    fn internal → LocalName("x") {
+        let t := Identifiers::IdentifierName::Begin(Initial(Identifiers::code(120)));
+        ⟨IdentifierText::checked("x", t, Refl()), IdentifierUse::Route::Ordinary, Refl()⟩
+    }
+
+    theorem spelled_through: via(package, Pick(source_name), public_name, internal).source()
+        = "import { \"a b\" as x } from \"p\" ; export { x as y } ;"
+    {
+        Refl()
+    }
+
+    theorem spelled_direct: forward(package, Pick(source_name), public_name).source()
+        = "export { \"a b\" as y } from \"p\" ;"
+    {
+        Refl()
+    }
+
+    theorem spelled_namespace: forward(package, All, public_name).source()
+        = "export * as y from \"p\" ;"
+    {
+        Refl()
+    }
+
+    theorem no_faults:
+        faults(via(package, Pick(source_name), public_name, internal).tree) = []
+            ∧ faults(forward(package, Pick(source_name), public_name).tree) = []
+    {
+        rw(reported_errors, reported_errors, checks(package, Pick(source_name), public_name, internal));
+        ⟨Refl(), Refl()⟩
+    }
+}

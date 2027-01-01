@@ -20,10 +20,16 @@ namespace ModuleText {
         }
     }
 
+    fn scope_body(t: ModuleBody) → Scope::Tree(Scope::Kind::ModuleBody) {
+        match t {
+            Items(xs) => Scope::Tree::ModuleList(scope_list(xs)),
+        }
+    }
+
     fn scope(t: Program) → Scope::Tree(Scope::Kind::Module) {
         match t {
             EmptyModule => Scope::Tree::EmptyModule,
-            Nonempty(Items(xs)) => Scope::Tree::ModuleOf(Scope::Tree::ModuleList(scope_list(xs))),
+            Nonempty(body) => Scope::Tree::ModuleOf(scope_body(body)),
         }
     }
 

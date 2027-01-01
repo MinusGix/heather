@@ -1,0 +1,300 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::module_forms;
+import self::module_text_scope;
+
+namespace ModuleText::Concrete {
+    fn project_imported_default_binding(
+        p: Syntax::Phrase<ImportedDefaultBinding>,
+    ) → Syntax::Phrase<Names::ImportedDefaultBinding> {
+        ⟨binding_default(p.tree), p.tokens⟩
+    }
+
+    fn project_name_space_import(p: Syntax::Phrase<NameSpaceImport>) → Syntax::Phrase<Names::NameSpaceImport> {
+        ⟨binding_namespace(p.tree), p.tokens⟩
+    }
+
+    fn project_import_specifier(p: Syntax::Phrase<ImportSpecifier>) → Syntax::Phrase<Names::ImportSpecifier> {
+        ⟨binding_specifier(p.tree), p.tokens⟩
+    }
+
+    fn project_imports_list(p: Syntax::Phrase<ImportsList>) → Syntax::Phrase<Names::ImportsList> {
+        ⟨binding_list(p.tree), p.tokens⟩
+    }
+
+    fn project_named_imports(p: Syntax::Phrase<NamedImports>) → Syntax::Phrase<Names::NamedImports> {
+        ⟨binding_named(p.tree), p.tokens⟩
+    }
+
+    fn project_import_clause(p: Syntax::Phrase<ImportClause>) → Syntax::Phrase<Names::ImportClause> {
+        ⟨binding_clause(p.tree), p.tokens⟩
+    }
+
+    fn project_import_declaration(p: Syntax::Phrase<ImportDeclaration>) → Syntax::Phrase<Names::ImportDeclaration> {
+        ⟨binding(p.tree), p.tokens⟩
+    }
+
+    fn project_export_declaration(p: Syntax::Phrase<ExportDeclaration>) → Syntax::Phrase<Names::ExportDeclaration> {
+        ⟨binding_export(p.tree), p.tokens⟩
+    }
+
+    fn project(p: Syntax::Phrase<Program>) → Syntax::Phrase<Scope::Tree(Scope::Kind::Module)> {
+        ⟨scope(p.tree), p.tokens⟩
+    }
+
+    fn project_module_body(p: Syntax::Phrase<ModuleBody>) → Syntax::Phrase<Scope::Tree(Scope::Kind::ModuleBody)> {
+        ⟨scope_body(p.tree), p.tokens⟩
+    }
+
+    fn project_module_item_list(
+        p: Syntax::Phrase<ModuleItemList>,
+    ) → Syntax::Phrase<Scope::Tree(Scope::Kind::ModuleItemList)> {
+        ⟨scope_list(p.tree), p.tokens⟩
+    }
+
+    fn project_module_item(p: Syntax::Phrase<ModuleItem>) → Syntax::Phrase<Scope::Tree(Scope::Kind::ModuleItem)> {
+        ⟨scope_item(p.tree), p.tokens⟩
+    }
+
+    theorem same_default_binding(x0: Syntax::Phrase<Names::ImportedBinding>):
+        project_imported_default_binding(make_default_binding(x0))
+        = Syntax::make_import_default(x0)
+    {
+        Refl()
+    }
+
+    theorem same_namespace_binding(x0: Syntax::Phrase<Names::ImportedBinding>):
+        project_name_space_import(make_namespace_binding(x0))
+        = Syntax::make_namespace_alias(x0)
+    {
+        Refl()
+    }
+
+    theorem same_same_import(x0: Syntax::Phrase<Names::ImportedBinding>):
+        project_import_specifier(make_same_import(x0))
+        = Syntax::make_direct_import(x0)
+    {
+        Refl()
+    }
+
+    theorem same_rename_import(x0: Syntax::Phrase<Label>, x1: Syntax::Phrase<Names::ImportedBinding>):
+        project_import_specifier(make_rename_import(x0, x1))
+        = Syntax::make_alias_import(⟨x0.tokens⟩, x1)
+    {
+        Refl()
+    }
+
+    theorem same_one_import(x0: Syntax::Phrase<ImportSpecifier>):
+        project_imports_list(make_one_import(x0))
+        = Syntax::make_one_import(project_import_specifier(x0))
+    {
+        Refl()
+    }
+
+    theorem same_more_imports(x0: Syntax::Phrase<ImportsList>, x1: Syntax::Phrase<ImportSpecifier>):
+        project_imports_list(make_more_imports(x0, x1))
+        = Syntax::make_add_import(project_imports_list(x0), project_import_specifier(x1))
+    {
+        Refl()
+    }
+
+    theorem same_no_imports:
+        project_named_imports(make_no_imports)
+        = Syntax::make_empty_imports
+    {
+        Refl()
+    }
+
+    theorem same_some_imports(x0: Syntax::Phrase<ImportsList>):
+        project_named_imports(make_some_imports(x0))
+        = Syntax::make_some_imports(project_imports_list(x0))
+    {
+        Refl()
+    }
+
+    theorem same_comma_imports(x0: Syntax::Phrase<ImportsList>):
+        project_named_imports(make_comma_imports(x0))
+        = Syntax::make_comma_imports(project_imports_list(x0))
+    {
+        Refl()
+    }
+
+    theorem same_default_only(x0: Syntax::Phrase<ImportedDefaultBinding>):
+        project_import_clause(make_default_only(x0))
+        = Syntax::make_default_only(project_imported_default_binding(x0))
+    {
+        Refl()
+    }
+
+    theorem same_namespace_only(x0: Syntax::Phrase<NameSpaceImport>):
+        project_import_clause(make_namespace_only(x0))
+        = Syntax::make_star_only(project_name_space_import(x0))
+    {
+        Refl()
+    }
+
+    theorem same_named_only(x0: Syntax::Phrase<NamedImports>):
+        project_import_clause(make_named_only(x0))
+        = Syntax::make_named_only(project_named_imports(x0))
+    {
+        Refl()
+    }
+
+    theorem same_default_namespace(x0: Syntax::Phrase<ImportedDefaultBinding>, x1: Syntax::Phrase<NameSpaceImport>):
+        project_import_clause(make_default_namespace(x0, x1))
+        = Syntax::make_default_star(project_imported_default_binding(x0), project_name_space_import(x1))
+    {
+        Refl()
+    }
+
+    theorem same_default_named(x0: Syntax::Phrase<ImportedDefaultBinding>, x1: Syntax::Phrase<NamedImports>):
+        project_import_clause(make_default_named(x0, x1))
+        = Syntax::make_default_named(project_imported_default_binding(x0), project_named_imports(x1))
+    {
+        Refl()
+    }
+
+    theorem same_import_from(x0: Syntax::Phrase<ImportClause>, x1: Syntax::Phrase<JSString>):
+        project_import_declaration(make_import_from(x0, x1))
+        = Syntax::make_import_from(project_import_clause(x0), ⟨(["from"] ++ x1.tokens)⟩)
+    {
+        Refl()
+    }
+
+    theorem same_import_with(
+        x0: Syntax::Phrase<ImportClause>, x1: Syntax::Phrase<JSString>, x2: Syntax::Phrase<WithClause>,
+    ):
+        project_import_declaration(make_import_with(x0, x1, x2))
+        = Syntax::make_import_with(project_import_clause(x0), ⟨(["from"] ++ x1.tokens)⟩, ⟨x2.tokens⟩)
+    {
+        Refl()
+    }
+
+    theorem same_side_effect(x0: Syntax::Phrase<JSString>):
+        project_import_declaration(make_side_effect(x0))
+        = Syntax::make_side_effect(⟨x0.tokens⟩)
+    {
+        Refl()
+    }
+
+    theorem same_side_effect_with(x0: Syntax::Phrase<JSString>, x1: Syntax::Phrase<WithClause>):
+        project_import_declaration(make_side_effect_with(x0, x1))
+        = Syntax::make_side_effect_with(⟨x0.tokens⟩, ⟨x1.tokens⟩)
+    {
+        Refl()
+    }
+
+    theorem same_export_from(x0: Syntax::Phrase<ExportFromClause>, x1: Syntax::Phrase<JSString>):
+        project_export_declaration(make_export_from(x0, x1))
+        = Syntax::make_export_from(⟨x0.tokens⟩, ⟨(["from"] ++ x1.tokens)⟩)
+    {
+        Refl()
+    }
+
+    theorem same_export_with(
+        x0: Syntax::Phrase<ExportFromClause>, x1: Syntax::Phrase<JSString>, x2: Syntax::Phrase<WithClause>,
+    ):
+        project_export_declaration(make_export_with(x0, x1, x2))
+        = Syntax::make_export_with(⟨x0.tokens⟩, ⟨(["from"] ++ x1.tokens)⟩, ⟨x2.tokens⟩)
+    {
+        Refl()
+    }
+
+    theorem same_export_named(x0: Syntax::Phrase<NamedExports>):
+        project_export_declaration(make_export_named(x0))
+        = Syntax::make_export_named(⟨x0.tokens⟩)
+    {
+        Refl()
+    }
+
+    theorem same_export_var(x0: Syntax::Phrase<Names::VariableStatement>):
+        project_export_declaration(make_export_var(x0))
+        = Syntax::make_export_var(x0)
+    {
+        Refl()
+    }
+
+    theorem same_export_decl(x0: Syntax::Phrase<Names::Declaration>):
+        project_export_declaration(make_export_decl(x0))
+        = Syntax::make_export_decl(x0)
+    {
+        Refl()
+    }
+
+    theorem same_default_function(x0: Syntax::Phrase<Names::HoistableDeclaration>):
+        project_export_declaration(make_default_function(x0))
+        = Syntax::make_default_hoistable(x0)
+    {
+        Refl()
+    }
+
+    theorem same_default_class(x0: Syntax::Phrase<Names::ClassDeclaration>):
+        project_export_declaration(make_default_class(x0))
+        = Syntax::make_default_class(x0)
+    {
+        Refl()
+    }
+
+    theorem same_default_expression(x0: Syntax::Fragment(Syntax::Leaf::AssignmentExpression)):
+        project_export_declaration(make_default_expression(x0))
+        = Syntax::make_default_expression(⟨x0.tokens⟩)
+    {
+        Refl()
+    }
+
+    theorem same_import(x0: Syntax::Phrase<ImportDeclaration>):
+        project_module_item(make_import(x0))
+        = Syntax::make_import(project_import_declaration(x0))
+    {
+        Refl()
+    }
+
+    theorem same_export(x0: Syntax::Phrase<ExportDeclaration>):
+        project_module_item(make_export(x0))
+        = Syntax::make_export(project_export_declaration(x0))
+    {
+        Refl()
+    }
+
+    theorem same_local(x0: Syntax::Phrase<Scope::Tree(Scope::Kind::StatementListItem)>):
+        project_module_item(make_local(x0))
+        = Syntax::make_local(x0)
+    {
+        Refl()
+    }
+
+    theorem same_one_item(x0: Syntax::Phrase<ModuleItem>):
+        project_module_item_list(make_one_item(x0))
+        = Syntax::make_one_module_item(project_module_item(x0))
+    {
+        Refl()
+    }
+
+    theorem same_more_items(x0: Syntax::Phrase<ModuleItemList>, x1: Syntax::Phrase<ModuleItem>):
+        project_module_item_list(make_more_items(x0, x1))
+        = Syntax::make_add_module_item(project_module_item_list(x0), project_module_item(x1))
+    {
+        Refl()
+    }
+
+    theorem same_items(x0: Syntax::Phrase<ModuleItemList>):
+        project_module_body(make_items(x0))
+        = Syntax::make_module_list(project_module_item_list(x0))
+    {
+        Refl()
+    }
+
+    theorem same_empty_module:
+        project(make_empty_module)
+        = Syntax::make_empty_module
+    {
+        Refl()
+    }
+
+    theorem same_nonempty(x0: Syntax::Phrase<ModuleBody>):
+        project(make_nonempty(x0))
+        = Syntax::make_module_of(project_module_body(x0))
+    {
+        Refl()
+    }
+}

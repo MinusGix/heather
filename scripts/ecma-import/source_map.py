@@ -23,6 +23,7 @@ import conflict_model
 import module_error_schema
 import module_error_model
 import syntax_forms
+import module_forms
 import early_schema
 import iterator_schema
 import statement_model
@@ -213,6 +214,15 @@ def insertion_rules(info):
     return {**asdict(info), "terms": list(info.terms), "offending": list(info.offending)}
 
 
+def spelling(family, alt):
+    if family.key == "entries":
+        form = module_forms.at(alt)
+        return module_forms.fields(form), module_forms.blocks(form)
+    if form := syntax_forms.at(family, alt):
+        return syntax_forms.fields(form), [(syntax_forms.OUTPUT, form.emit())]
+    return None, ()
+
+
 def grammar_rows(family, updated, snapshot, upstream, generated):
     schema, model = family.grammar, family.model
     functions = model.functions([a for a in updated if a.clause in schema.METHOD])
@@ -220,11 +230,11 @@ def grammar_rows(family, updated, snapshot, upstream, generated):
     table = {"origins": upstream, "rows": []}
     for alt, sites in family.routes():
         name, position = alt.node, alt.index + 1
-        form = syntax_forms.at(family, alt)
+        form, blocks = spelling(family, alt)
         source = {}
         if form:
-            loc = coordinates(syntax_forms.OUTPUT, form.emit(), generated)
-            source = {"spelling": {**syntax_forms.fields(form), "generated": [loc]}}
+            locs = [coordinates(path, code, generated) for path, code in blocks]
+            source = {"spelling": {**form, "generated": locs}}
         # A spelling-only production has no semantic dispatcher.
         dispatch = [] if form and not sites and name not in functions else [coordinates(model.OUTPUT, functions[name], generated)]
         table["rows"].append({
@@ -424,8 +434,8 @@ def verify_upstream(index, source):
                     or row["index"] != alt.index or row["sub"] != alt.sub or row["rhs"] != alt.rhs
                     or row["methods"] != methods or row.get("lhs") != getattr(alt, "lhs", None)):
                 raise ValueError(f"wrong upstream {key} alternative: {alt}")
-            form = syntax_forms.at(family, alt)
-            if form and {k: v for k, v in row.get("spelling", {}).items() if k != "generated"} != syntax_forms.fields(form):
+            form, _ = spelling(family, alt)
+            if form and {k: v for k, v in row.get("spelling", {}).items() if k != "generated"} != form:
                 raise ValueError(f"wrong upstream {key} spelling: {alt}")
     if "lexical_errors" in index:
         checks, origins = lexical_schema.source(source)

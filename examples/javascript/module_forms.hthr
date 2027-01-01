@@ -1,0 +1,224 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::module_text;
+import self::syntax_forms;
+
+namespace ModuleText::Concrete {
+    fn make_one_attribute(
+        x0: Syntax::Phrase<StaticKey::AttributeKey>,
+        x1: Syntax::Phrase<JSString>,
+    ) → Syntax::Phrase<WithEntries> {
+        ⟨OneAttribute(x0.tree, x1.tree), x0.tokens ++ [":"] ++ x1.tokens⟩
+    }
+
+    fn make_more_attributes(
+        x0: Syntax::Phrase<StaticKey::AttributeKey>,
+        x1: Syntax::Phrase<JSString>,
+        x2: Syntax::Phrase<WithEntries>,
+    ) → Syntax::Phrase<WithEntries> {
+        ⟨MoreAttributes(x0.tree, x1.tree, x2.tree), x0.tokens ++ [":"] ++ x1.tokens ++ [","] ++ x2.tokens⟩
+    }
+
+    fn make_empty_with → Syntax::Phrase<WithClause> { ⟨EmptyWith, ["with"] ++ ["{"] ++ ["}"]⟩ }
+
+    fn make_attributes(x0: Syntax::Phrase<WithEntries>, trailing: Bool) → Syntax::Phrase<WithClause> {
+        ⟨Attributes(x0.tree), ["with"] ++ ["{"] ++ x0.tokens ++ (if trailing { [","] } else { [] }) ++ ["}"]⟩
+    }
+
+    fn make_default_binding(x0: Syntax::Phrase<Names::ImportedBinding>) → Syntax::Phrase<ImportedDefaultBinding> {
+        ⟨DefaultBinding(x0.tree), x0.tokens⟩
+    }
+
+    fn make_namespace_binding(x0: Syntax::Phrase<Names::ImportedBinding>) → Syntax::Phrase<NameSpaceImport> {
+        ⟨NamespaceBinding(x0.tree), ["*"] ++ ["as"] ++ x0.tokens⟩
+    }
+
+    fn make_same_import(x0: Syntax::Phrase<Names::ImportedBinding>) → Syntax::Phrase<ImportSpecifier> {
+        ⟨SameImport(x0.tree), x0.tokens⟩
+    }
+
+    fn make_rename_import(
+        x0: Syntax::Phrase<Label>,
+        x1: Syntax::Phrase<Names::ImportedBinding>,
+    ) → Syntax::Phrase<ImportSpecifier> {
+        ⟨RenameImport(x0.tree, x1.tree), x0.tokens ++ ["as"] ++ x1.tokens⟩
+    }
+
+    fn make_one_import(x0: Syntax::Phrase<ImportSpecifier>) → Syntax::Phrase<ImportsList> {
+        ⟨OneImport(x0.tree), x0.tokens⟩
+    }
+
+    fn make_more_imports(
+        x0: Syntax::Phrase<ImportsList>,
+        x1: Syntax::Phrase<ImportSpecifier>,
+    ) → Syntax::Phrase<ImportsList> {
+        ⟨MoreImports(x0.tree, x1.tree), x0.tokens ++ [","] ++ x1.tokens⟩
+    }
+
+    fn make_no_imports → Syntax::Phrase<NamedImports> { ⟨NoImports, ["{"] ++ ["}"]⟩ }
+
+    fn make_some_imports(x0: Syntax::Phrase<ImportsList>) → Syntax::Phrase<NamedImports> {
+        ⟨SomeImports(x0.tree), ["{"] ++ x0.tokens ++ ["}"]⟩
+    }
+
+    fn make_comma_imports(x0: Syntax::Phrase<ImportsList>) → Syntax::Phrase<NamedImports> {
+        ⟨CommaImports(x0.tree), ["{"] ++ x0.tokens ++ [","] ++ ["}"]⟩
+    }
+
+    fn make_default_only(x0: Syntax::Phrase<ImportedDefaultBinding>) → Syntax::Phrase<ImportClause> {
+        ⟨DefaultOnly(x0.tree), x0.tokens⟩
+    }
+
+    fn make_namespace_only(x0: Syntax::Phrase<NameSpaceImport>) → Syntax::Phrase<ImportClause> {
+        ⟨NamespaceOnly(x0.tree), x0.tokens⟩
+    }
+
+    fn make_named_only(x0: Syntax::Phrase<NamedImports>) → Syntax::Phrase<ImportClause> {
+        ⟨NamedOnly(x0.tree), x0.tokens⟩
+    }
+
+    fn make_default_namespace(
+        x0: Syntax::Phrase<ImportedDefaultBinding>,
+        x1: Syntax::Phrase<NameSpaceImport>,
+    ) → Syntax::Phrase<ImportClause> {
+        ⟨DefaultNamespace(x0.tree, x1.tree), x0.tokens ++ [","] ++ x1.tokens⟩
+    }
+
+    fn make_default_named(
+        x0: Syntax::Phrase<ImportedDefaultBinding>,
+        x1: Syntax::Phrase<NamedImports>,
+    ) → Syntax::Phrase<ImportClause> {
+        ⟨DefaultNamed(x0.tree, x1.tree), x0.tokens ++ [","] ++ x1.tokens⟩
+    }
+
+    fn make_export_id(x0: Syntax::Phrase<StaticKey::Word>) → Syntax::Phrase<Label> { ⟨word(x0.tree), x0.tokens⟩ }
+
+    fn make_export_string(x0: Syntax::Phrase<JSString>) → Syntax::Phrase<Label> { ⟨quoted(x0.tree), x0.tokens⟩ }
+
+    fn make_same_export(x0: Syntax::Phrase<Label>) → Syntax::Phrase<ExportSpecifier> {
+        ⟨SameExport(x0.tree), x0.tokens⟩
+    }
+
+    fn make_rename_export(x0: Syntax::Phrase<Label>, x1: Syntax::Phrase<Label>) → Syntax::Phrase<ExportSpecifier> {
+        ⟨RenameExport(x0.tree, x1.tree), x0.tokens ++ ["as"] ++ x1.tokens⟩
+    }
+
+    fn make_one_export(x0: Syntax::Phrase<ExportSpecifier>) → Syntax::Phrase<ExportsList> {
+        ⟨OneExport(x0.tree), x0.tokens⟩
+    }
+
+    fn make_more_exports(
+        x0: Syntax::Phrase<ExportsList>,
+        x1: Syntax::Phrase<ExportSpecifier>,
+    ) → Syntax::Phrase<ExportsList> {
+        ⟨MoreExports(x0.tree, x1.tree), x0.tokens ++ [","] ++ x1.tokens⟩
+    }
+
+    fn make_no_exports → Syntax::Phrase<NamedExports> { ⟨NoExports, ["{"] ++ ["}"]⟩ }
+
+    fn make_some_exports(x0: Syntax::Phrase<ExportsList>) → Syntax::Phrase<NamedExports> {
+        ⟨SomeExports(x0.tree), ["{"] ++ x0.tokens ++ ["}"]⟩
+    }
+
+    fn make_comma_exports(x0: Syntax::Phrase<ExportsList>) → Syntax::Phrase<NamedExports> {
+        ⟨CommaExports(x0.tree), ["{"] ++ x0.tokens ++ [","] ++ ["}"]⟩
+    }
+
+    fn make_star → Syntax::Phrase<ExportFromClause> { ⟨Star, ["*"]⟩ }
+
+    fn make_namespace_export(x0: Syntax::Phrase<Label>) → Syntax::Phrase<ExportFromClause> {
+        ⟨NamespaceExport(x0.tree), ["*"] ++ ["as"] ++ x0.tokens⟩
+    }
+
+    fn make_chosen(x0: Syntax::Phrase<NamedExports>) → Syntax::Phrase<ExportFromClause> { ⟨Chosen(x0.tree), x0.tokens⟩ }
+
+    fn make_import_from(
+        x0: Syntax::Phrase<ImportClause>,
+        x1: Syntax::Phrase<JSString>,
+    ) → Syntax::Phrase<ImportDeclaration> {
+        ⟨ImportFrom(x0.tree, x1.tree), ["import"] ++ x0.tokens ++ (["from"] ++ x1.tokens) ++ [";"]⟩
+    }
+
+    fn make_import_with(
+        x0: Syntax::Phrase<ImportClause>,
+        x1: Syntax::Phrase<JSString>,
+        x2: Syntax::Phrase<WithClause>,
+    ) → Syntax::Phrase<ImportDeclaration> {
+        ⟨ImportWith(x0.tree, x1.tree, x2.tree), ["import"] ++ x0.tokens ++ (["from"] ++ x1.tokens) ++ x2.tokens ++ [";"]⟩
+    }
+
+    fn make_side_effect(x0: Syntax::Phrase<JSString>) → Syntax::Phrase<ImportDeclaration> {
+        ⟨SideEffect(x0.tree), ["import"] ++ x0.tokens ++ [";"]⟩
+    }
+
+    fn make_side_effect_with(
+        x0: Syntax::Phrase<JSString>,
+        x1: Syntax::Phrase<WithClause>,
+    ) → Syntax::Phrase<ImportDeclaration> {
+        ⟨SideEffectWith(x0.tree, x1.tree), ["import"] ++ x0.tokens ++ x1.tokens ++ [";"]⟩
+    }
+
+    fn make_export_from(
+        x0: Syntax::Phrase<ExportFromClause>,
+        x1: Syntax::Phrase<JSString>,
+    ) → Syntax::Phrase<ExportDeclaration> {
+        ⟨ExportFrom(x0.tree, x1.tree), ["export"] ++ x0.tokens ++ (["from"] ++ x1.tokens) ++ [";"]⟩
+    }
+
+    fn make_export_with(
+        x0: Syntax::Phrase<ExportFromClause>,
+        x1: Syntax::Phrase<JSString>,
+        x2: Syntax::Phrase<WithClause>,
+    ) → Syntax::Phrase<ExportDeclaration> {
+        ⟨ExportWith(x0.tree, x1.tree, x2.tree), ["export"] ++ x0.tokens ++ (["from"] ++ x1.tokens) ++ x2.tokens ++ [";"]⟩
+    }
+
+    fn make_export_named(x0: Syntax::Phrase<NamedExports>) → Syntax::Phrase<ExportDeclaration> {
+        ⟨ExportNamed(x0.tree), ["export"] ++ x0.tokens ++ [";"]⟩
+    }
+
+    fn make_export_var(x0: Syntax::Phrase<Names::VariableStatement>) → Syntax::Phrase<ExportDeclaration> {
+        ⟨ExportVar(x0.tree), ["export"] ++ x0.tokens⟩
+    }
+
+    fn make_export_decl(x0: Syntax::Phrase<Names::Declaration>) → Syntax::Phrase<ExportDeclaration> {
+        ⟨ExportDecl(x0.tree), ["export"] ++ x0.tokens⟩
+    }
+
+    fn make_default_function(x0: Syntax::Phrase<Names::HoistableDeclaration>) → Syntax::Phrase<ExportDeclaration> {
+        ⟨DefaultFunction(x0.tree), ["export"] ++ ["default"] ++ x0.tokens⟩
+    }
+
+    fn make_default_class(x0: Syntax::Phrase<Names::ClassDeclaration>) → Syntax::Phrase<ExportDeclaration> {
+        ⟨DefaultClass(x0.tree), ["export"] ++ ["default"] ++ x0.tokens⟩
+    }
+
+    fn make_default_expression(
+        x0: Syntax::Fragment(Syntax::Leaf::AssignmentExpression),
+    ) → Syntax::Phrase<ExportDeclaration> {
+        ⟨DefaultExpression, ["export"] ++ ["default"] ++ x0.tokens ++ [";"]⟩
+    }
+
+    fn make_import(x0: Syntax::Phrase<ImportDeclaration>) → Syntax::Phrase<ModuleItem> { ⟨Import(x0.tree), x0.tokens⟩ }
+
+    fn make_export(x0: Syntax::Phrase<ExportDeclaration>) → Syntax::Phrase<ModuleItem> { ⟨Export(x0.tree), x0.tokens⟩ }
+
+    fn make_local(x0: Syntax::Phrase<Scope::Tree(Scope::Kind::StatementListItem)>) → Syntax::Phrase<ModuleItem> {
+        ⟨Local(x0.tree), x0.tokens⟩
+    }
+
+    fn make_one_item(x0: Syntax::Phrase<ModuleItem>) → Syntax::Phrase<ModuleItemList> { ⟨OneItem(x0.tree), x0.tokens⟩ }
+
+    fn make_more_items(
+        x0: Syntax::Phrase<ModuleItemList>,
+        x1: Syntax::Phrase<ModuleItem>,
+    ) → Syntax::Phrase<ModuleItemList> {
+        ⟨MoreItems(x0.tree, x1.tree), x0.tokens ++ x1.tokens⟩
+    }
+
+    fn make_items(x0: Syntax::Phrase<ModuleItemList>) → Syntax::Phrase<ModuleBody> { ⟨Items(x0.tree), x0.tokens⟩ }
+
+    fn make_empty_module → Syntax::Phrase<Program> { ⟨EmptyModule, []⟩ }
+
+    fn make_nonempty(x0: Syntax::Phrase<ModuleBody>) → Syntax::Phrase<Program> { ⟨Nonempty(x0.tree), x0.tokens⟩ }
+}

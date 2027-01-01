@@ -280,6 +280,8 @@ def grammar_rows(index, key, title, ops):
     yield "Dispatch links to the generated function on parsed nodes."
     if all("spelling" in row for row in parameters["rows"]):
         yield "Spelling links to a constructor for the source tokens and projected tree."
+        if key == "entries":
+            yield "A second link proves agreement with the corresponding binding or scope projection."
     yield ""
     if key == "scopes":
         top = tuple(op for op in ops if op.startswith("TopLevel"))
@@ -321,7 +323,7 @@ def grammar_table(index, parameters, ops):
                 cells.append(f"[L{n}]({source_link(index, n, rule['steps'][-1]['upstream'])})")
         cells.extend(definitions(row) if row["generated"] else ["—"])
         if source:
-            cells.extend(definitions(row["spelling"]))
+            cells.append(" · ".join(definitions(row["spelling"])))
         yield "| " + " | ".join(cells) + " |"
 
 
