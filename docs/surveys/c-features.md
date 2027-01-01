@@ -64,14 +64,16 @@ stores under Clang. A caller can use the same empty-ring postcondition.
 | Store order | [`c_schedule`](../../examples/c/tactic/README.md#move-an-increment-before-a-store) matches source updates and machine stores. [Store fusion](../../examples/c/tactic/README.md#check-two-stores-fused-into-one) accounts for a broadcast and one 16-byte write. | These are sequential effects. An intermediate or concurrent observation would require a stronger relation. |
 | Return | [`c_issue`](../../examples/c/tactic/README.md#check-a-straight-line-return) and [the program rule](../../examples/c/record/README.md#replay-every-call-with-one-program-rule) connect checked instructions to execution. | A valid ABI call, matching inputs, loaded code and CPU features, permissions and an initial memory representation. |
 | Machine permissions | [`c_named_call`](../../examples/c/tactic/named_call.hthr) checks the width and displacement of every store against named fields. [The client](../../examples/c/record/activate_call.inc) reuses the source argument for all objects. | The named bytes must be writable and clear of the return slot. The Linux gap after the enum lies outside the write set. The Windows counter occupies that space. |
-| Edit latency | [Live proof edits](../../examples/c/record/README.md#time-a-proof-edit) had medians of 63.5 ms for four source applications and 201.2 ms for one object application. Both final exports matched standalone builds byte for byte. | Warm timings for the explicit field contracts. Setup took 2.22 s and 22.45 s. A new build or changed imports require a new session. |
+| Sharing proofs across versions | [Selector parsing](../../examples/c/record/README.md#resolve-a-field-once) is shared by both data models. [`Revision::certified`](../../examples/c/record/transfer.hthr) carries a named contract over a proved edit. | Each placement is checked separately. The interface and effects must agree. |
+| Edit latency | [Named contract edits](../../examples/c/record/README.md#time-the-named-contracts) had medians of 94.7 ms for four source applications and 160.5 ms for one object application. Final exports matched standalone builds byte for byte. | Warm timings. Startup took 2.00 s and 23.90 s. See also the [explicit-offset contracts](../../examples/c/record/README.md#time-a-proof-edit). |
 
 For `activate`, five compiler choices × two source files give ten objects.
 Checking **each object against both files** gives 20 applications.
 The same count for `uv__queue_init` includes eight full-header builds
 and two Clang MSVC-target builds from the extracted definitions.
-Both kernels checked all 40 applications. The two runs also rejected
-106 and 110 changes to the claims or evidence respectively. These counts
+Both kernels checked all 40 applications. The libuv case has both
+[a ring invariant and a contract naming just the two fields](../../examples/c/record/README.md#ask-only-for-the-two-links).
+The runs rejected 106 and 116 changes respectively. These counts
 say how many instances were checked. Each return theorem quantifies
 over the permitted inputs and initial memories.
 

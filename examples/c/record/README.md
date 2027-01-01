@@ -667,6 +667,33 @@ checks the proposed effect independently of the comparison between files.
 The [machine tactic](../tactic/README.md#keep-the-return-slot-and-other-memory-intact)
 checks the bounds of every issued write.
 
+### Ask only for the two links
+
+A second proof of each of those same calls uses the
+[one-argument initializer contract](initializer.hthr). Its
+[entire field list](../queue/empty_links.hthr) is
+
+```heather
+let link := Records::Named::Change::set(Init::Input::pointer(b"uv__queue", Some(a.base(b"q"))));
+[(b"q->prev", link), (b"q->next", link)]
+```
+
+The caller does not name a layout, a size or an initial value for
+either link. `old_links` checks this specification against the first
+file. `new_links` transfers it through the revision. For each object,
+`old_call` and `new_call` prove the two source reads and corresponding
+machine values after return. The following proof works for every build.
+
+```heather
+λ own v s a m map start live q =>
+    by c_named_call(old_file, old_links(a), start, live, Triv, ⟨q, Triv⟩, q)
+```
+
+This proof checks the two logical pointer updates against fields in the
+declaration. For GCC, the separate [instruction proof](../tactic/fuse.hthr)
+combines their permissions for the vector store. The ring proof above
+gives the abstract data structure invariant.
+
 ### Replay every call with one program rule
 
 Both kernels check all 20 calls through the saved return address.
@@ -690,19 +717,21 @@ discharge that premise.
 The rule converts a placed, decoded program and a proof of all its
 path obligations into `Eventually`. It works for every placement,
 start state and postcondition. It knows nothing about queues or C.
-With the directory proofs at `20c846b32` the arena replayed 32,058 entries
-in `proof/client.k1`. The 197 named results in `proof/report.json`
-select 15,058 entries in `proof/client/proof.k1`. Both kernels replayed
+Including the field contracts, the arena replayed 32,335 entries
+in `proof/client.k1`. The 221 named results in `proof/report.json`
+select 15,323 entries in `proof/client/proof.k1`. Both kernels replayed
 that file with zero axioms, unfinished declarations or dependent gaps.
 Inspect `proof/client/slots.tsv` to see which declarations support the
 proof. The [cost breakdown](../../../issues/small-kernel-c-loops.md#the-machine-rule-for-a-complete-call)
 includes a command to measure the general x86 result separately.
 
-The 110 negative checks change one claim at a time. Eight change a
+The 116 negative checks change one claim at a time. Eight change a
 layout observation. Thirty change a code byte or displace an update
 against the path or source. Fifty-eight change the file header,
-section flags, symbol name or binding. The last fourteen duplicate a field, use
-the wrong argument, or shift the entry into each function by one byte.
+section flags, symbol name or binding. Fourteen duplicate a write, use the
+wrong argument or shift the function entry. Six change the named contract
+on the two data models by substituting null, repeating a selector or
+changing a pointer's target type while keeping its width.
 
 ## Scope
 

@@ -1,0 +1,17 @@
+// A one-argument initializer. The caller knows the address of the
+// record but supplies no initial field values.
+export import self::ready;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Named {
+    fn Initializes(t: Object::Target, src: Text, i: Call::Image, id: Text, fs: Args → Fields) → Sort(1) {
+        (own: Rights) → (v: View) → (s: Store::Space) → (a: Args) → (m: Store::Pointers::Heap)
+            → (map: Object::Transfer::Layout(s))
+            → Ready(t, src, i, map.at(a.base(id)), fs(a), s, m, map, own, v)
+                → Writable(Call::model(t), src, a, s, id)
+                → t.first(v) = map.at(a.base(id))
+                → Eventually(own, Finished(t, src, a, id, fs(a), s, m, map, v), v)
+    }
+}

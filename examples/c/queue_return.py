@@ -8,6 +8,9 @@ from record_proof import PREFIX
 IMPORTS = """import self::comparison;
 import self::objects;
 import examples::c::queue::initialized;
+import examples::c::queue::empty_links;
+import examples::c::record::transfer;
+import examples::c::tactic::named_call;
 import examples::c::tactic::effect;
 import examples::c::tactic::rights;
 import std::core::option;
@@ -23,6 +26,14 @@ def target(key):
 def source(key):
     t = target(key)
     return f"""namespace {PREFIX}{key.upper()} {{
+    theorem old_links: Links::Queue::SelfLinked(model, Old::Expanded::file) {{
+        λ a => by c_named(old.signature_of(declared), loads(a).left)
+    }}
+
+    theorem new_links: Links::Queue::SelfLinked(model, New::Expanded::file) {{
+        λ a => revision.certified(old_links(a))
+    }}
+
     theorem original: Links::Queue::Initializer(model, Old::Expanded::file) {{
         λ a => by c_implements(loads(a).left)
     }}
@@ -45,6 +56,16 @@ def instance(s):
     return f"""namespace {scope(s)} {{
     fn selected → Call::Image {{
         {image(s)}
+    }}
+
+    theorem old_call: Links::Queue::ByName({t}, Old::Expanded::file, selected) {{
+        λ own v s a m map start live q =>
+            by c_named_call(old_file, old_links(a), start, live, Triv, ⟨q, Triv⟩, q)
+    }}
+
+    theorem new_call: Links::Queue::ByName({t}, New::Expanded::file, selected) {{
+        λ own v s a m map start live q =>
+            by c_named_call(new_file, new_links(a), start, live, Triv, ⟨q, Triv⟩, q)
     }}
 
     theorem within(v: View):
@@ -81,12 +102,30 @@ def proof(models, samples):
     roots = ["C::Source::Links::Queue::Initializer::compiled"]
     for key in models:
         parts.append(source(key))
-        roots.extend(PREFIX + key.upper() + "::" + name for name in ("original", "edited", "arg"))
+        roots.extend(PREFIX + key.upper() + "::" + name for name in ("original", "edited", "arg", "old_links", "new_links"))
     for s in samples:
         parts.append(instance(s))
         roots.append(scope(s) + "::within")
-        roots.extend(scope(s) + "::" + key for key in ("before_with", "after_with", "before", "after"))
+        roots.extend(scope(s) + "::" + key for key in ("before_with", "after_with", "before", "after", "old_call", "new_call"))
     return "\n\n".join(parts) + "\n", roots
+
+
+def wrong_links(key):
+    """Same bytes, with three false postconditions on the real initializer."""
+    yield f"""namespace {PREFIX}{key.upper()} {{"""
+    for label, field, ty, val in [
+            ("null", "next", "uv__queue", "None"),
+            ("twice", "prev", "uv__queue", 'Some(a.base(b"q"))'),
+            ("type", "next", "void", 'Some(a.base(b"q"))')]:
+        yield f"""
+    theorem {label}_{key}(a: Args): Named::Certified(model, Old::Expanded::file, a, b"q", [
+        (b"q->prev", Named::Change::set(Init::Input::pointer(b"uv__queue", Some(a.base(b"q"))))),
+        (b"q->{field}", Named::Change::set(Init::Input::pointer(b"{ty}", {val})))])
+    {{
+        by c_named(old.signature_of(declared), loads(a).left)
+    }}
+"""
+    yield "}"
 
 
 def controls(out, models, samples):
@@ -94,6 +133,9 @@ def controls(out, models, samples):
     goals, expected = [], []
     for key in models:
         t = target(key)
+        parts.extend(wrong_links(key))
+        goals.extend(label + "_" + key for label in ("null", "twice", "type"))
+        expected.extend(["there is no instance"] * 3)
         goals.extend(["duplicate_" + key, "unbound_" + key])
         expected.extend(["there is no instance", "type mismatch"])
         parts.append(f"""namespace {PREFIX}{key.upper()} {{

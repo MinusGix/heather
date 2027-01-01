@@ -1,0 +1,21 @@
+// A caller's complete request for uv__queue_init. The test puts
+// prev first so it also checks access to the second half of a store
+// when the first half is the last named field.
+export import examples::c::record::initializer;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue {
+    fn empty_links(a: Records::Args) → Records::Named::Fields {
+        let link := Records::Named::Change::set(Init::Input::pointer(b"uv__queue", Some(a.base(b"q"))));
+        [(b"q->prev", link), (b"q->next", link)]
+    }
+
+    fn SelfLinked(model: DataModel, src: Text) → Sort {
+        (a: Records::Args) → Records::Named::Certified(model, src, a, b"q", empty_links(a))
+    }
+
+    fn ByName(t: Object::Target, src: Text, i: Records::Call::Image) → Sort(1) {
+        Records::Named::Initializes(t, src, i, b"q", empty_links)
+    }
+}

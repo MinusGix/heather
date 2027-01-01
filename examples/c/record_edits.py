@@ -73,7 +73,7 @@ def run(args, *, application=None, claims=None):
     data = {name: p.read_bytes() for name, p in files.items()}
     before, after = read(data["before"]), read(data["after"])
     models = inspect(before, after, MODELS if args.model == "both" else [args.model])
-    proof, roots = client(before, after, models, selectors=claims is not None)
+    proof, roots = client(before, after, models, selectors=claims is not None or application is not None)
     out.mkdir()
     source = out / "comparison.hthr"
     source.write_text(proof)
