@@ -149,7 +149,13 @@ In `e946c1eee`, four examples now have to pass the normal reference check. The [
 
 With the word-equality shortcut and the initial lane proofs, `scripts/test --library` checked 59,901 declarations and 70 tests across 1,877 files with zero hits. The audit found no near-limit declarations. Compared with `f51f8db12` on the same machine, total elaborator steps went from 1,413,080,498 to 1,246,138,839 and kernel steps from 2,210,179,475 to 1,554,614,917. This run overlapped other tests. It predates the explicit quotient proof in `2ccba9ac7`.
 
+### Wave A regression in `ground`
+
+At `fedc95fe3`, two [rewrites with a conjunction](../issues/ground-after-shallow-rewrite.md) failed after passing at the Wave A starting point `f51f8db12`. The tactic had used up its first allowance on an equation. That trial never saw the pair that would prove the goal.
+
 ### 🔴 ALSO FAILING ON MASTER
+
+On `1ab363b1e600165c73351bb27f336e1a42542938`, the two [conjunction examples](../issues/ground-after-shallow-rewrite.md) both reached the depth limit (2 of 2). Replaying the proof of `given_after_rewrite` from `f51f8db12` in the small kernel on that master exhausted 100 million steps in 1 of 894 entries. With `Succ(up(k))` in place of `up(k) + 1`, all 894 checked.
 
 The full workspace run started at `881705b8dac1` with 1,599 passes, 44 failures and 11 ignored tests. Of those 44, 43 failed by name in [CI on master at `1ab363b1e600`](https://github.com/MinusGix/heather/actions/runs/53068742953). A clean rerun at that commit reproduced the remaining failure (1 of 1 selected tests). [The same 13 world proofs](../issues/small-kernel-world-budget.md) were absent from the recorded list of unfinished declarations. Four Clippy warnings were also reproduced on master with Rust 1.100.1.
 

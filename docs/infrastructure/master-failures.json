@@ -130,5 +130,17 @@
     "date": "2027-01-01T16:18:08Z",
     "failed": 1,
     "summary": "The new growth probe for variables in a loop failed the small kernel doubling check on master (1 of 1). Going from 16 to 32 u64 variables took 2102724 and 11604030 steps, a factor of 5.5. All four declarations checked at both sizes."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T19:08:31Z",
+    "failed": 2,
+    "summary": "Both examples in ground-after-shallow-rewrite failed with an elaboration depth error (2 of 2). Checked keep and given_after_rewrite in separate files with scripts/capped target/release/heather check --root lib."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T19:13:57Z",
+    "failed": 1,
+    "summary": "scripts/capped target/release/heather replay --fuel 100000000 on the wire file for given_after_rewrite in ground-after-shallow-rewrite from the Wave A base. The small kernel reached the limit in 1 of 894 entries. Replacing up(k) + 1 with Succ(up(k)) checked all 894."
   }
 ]
