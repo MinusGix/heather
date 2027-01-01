@@ -18,6 +18,8 @@ def options(cli):
                      help="check an existing ELF or COFF object against both inputs (repeatable)")
     cli.add_argument("--opt", choices=["O1", "O2", "O3", "Os"], default="O2",
                      help="optimization level for --compile")
+    cli.add_argument("--require-both", action="store_true",
+                     help="require both kernels to check the two complete certificates for every object")
 
 
 def command(build):
@@ -62,6 +64,7 @@ def jobs(args, data, header, models):
 
 
 def prepare(args, data, header, models):
+    require(not args.require_both or args.compile or args.object, "--require-both needs --compile or --object")
     samples, objects = [], []
     for i, (path, origin) in enumerate(jobs(args, data, header, models)):
         source = "new" if origin.get("stdin") == "after" else "old"
@@ -69,7 +72,12 @@ def prepare(args, data, header, models):
         if origin["build"] in BUILDS:
             target = BUILDS[origin["build"]]
             require(s.model == ("lp64" if target == "linux" else "llp64"), "unexpected output target")
-        print(f"  {s.label} {path} {s.model} {s.row['length']} bytes, {len(s.ops)} updates", flush=True)
+        if args.require_both:
+            require(s.readers, f"{path} needs an instruction reader for complete reference replay")
+            require(s.directory, f"{path} needs a directory reader for complete reference replay")
+        coverage = "both kernels" if s.readers and s.directory else "arena only"
+        print(f"  {s.label} {path} {s.model} {s.row['length']} bytes, {len(s.ops)} updates, "
+              f"full certificates in {coverage}", flush=True)
         samples.append(s)
         objects.append(dict(**origin, label=s.label, path=str(path), model=s.model, symbol=s.row,
                             order=s.order, indexed_decode=s.readers, directory_read=bool(s.directory),

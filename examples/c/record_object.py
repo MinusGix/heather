@@ -79,7 +79,7 @@ class Sample:
             checked.extend("C::Object::" + self.original + "::" + name for name in ["assembled", "decoded"])
             if self.directory:
                 checked.append("C::Object::" + self.original + "::checked")
-                checked.extend(records + name for name in ["old_with", "new_with"])
+                checked.extend(records + name for name in ["old_with", "new_with", "old_file", "new_file"])
         if self.directory:
             checked.extend("C::Object::Lift::" + self.label + "::" + name for name in ["index", "named"])
         return checked
@@ -203,6 +203,8 @@ def sample(i, path, header, models, source):
 def proof(samples):
     parts = [imports(samples)]
     roots = ["C::Source::Records::Call::Machine::reuse", "C::Source::Records::Call::Verified::source"]
+    if any(s.readers and s.directory for s in samples):
+        roots.extend(["Program::rule", "C::Source::Records::Call::Verified::returns"])
     for s in samples:
         parts.extend([s.extraction(), s.execution(), s.connect()])
         roots.extend(s.roots)

@@ -93,8 +93,7 @@ def proof(models, samples):
     for s in samples:
         parts.append(instance(s))
         roots.append(scope(s) + "::within")
-        if s.readers and s.directory:
-            roots.extend(scope(s) + "::" + key for key in ("before_with", "after_with"))
+        roots.extend(scope(s) + "::" + key for key in ("before_with", "after_with", "before", "after"))
     return "\n\n".join(parts) + "\n", roots
 
 

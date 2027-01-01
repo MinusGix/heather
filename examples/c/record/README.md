@@ -201,6 +201,12 @@ and the corresponding machine and source updates. Look for `old_file`
 and `new_file` in `objects.hthr`. These are the two certificates to
 which `Verified::returns` applies. They use the same machine proof.
 
+Add `--require-both` to a command with `--compile` or `--object` to
+require the two full certificates for **every** object in both kernels.
+The command stops if it lacks a directory or instruction reader for
+any object, or if either replay fails. The libuv example below always
+requires this. Otherwise the driver reports the coverage per object.
+
 * The full `objects.k1` replay in the arena kernel includes lookup of
   the named function, equality to the literal object bytes, decoding,
   the two certificates and the return theorem. ELF supplies a symbol
@@ -219,7 +225,8 @@ which `Verified::returns` applies. They use the same machine proof.
   For [ordinary directories](../directory/README.md), `directory_read`
   is true. Both kernels check `index` and `named`. When both methods
   apply they also check `checked`, including the symbol interval,
-  relocation clearance and body bytes.
+  relocation clearance and body bytes. They also check `Program::rule`,
+  `Verified::returns` and that object's `old_file` and `new_file`.
   See `replay.roots` in `report.json` for the exact list.
 * `--controls` changes the claimed last byte, then moves the first
   destination by one byte in the proposed machine updates. Heather
@@ -320,33 +327,34 @@ checks the bounds of every issued write.
 
 ### Replay every call with one program rule
 
-The arena kernel replayed all 31,804 entries in `proof/client.k1`.
-Both kernels replayed the 12,772 entries for 155 selected results in
-`proof/client/proof.k1`, with zero axioms or unfinished declarations.
-These include the generic theorem joining the source and machine,
-the actual source effects, argument bindings, footprints and local
-paths. For every object the two kernels also check that the instruction
-bytes assemble to the proposed body and decode on every supported CPU.
-They check [symbol lookup](../directory/README.md) in the same
-object, including linkage, extent and relocation clearance.
+Both kernels check all 20 calls through the saved return address.
+Each result starts with a literal source file and the bytes of an
+object. The proof checks [symbol lookup](../directory/README.md),
+linkage, extent, relocation clearance, the [instruction bytes and
+decoding](../decode/README.md), and the execution path. There is no
+assumption that the compiler was correct or that the program rule holds.
 
-The distinction is visible in the proof files. For every object there
-are two ways to use the same proof.
+The generated files expose the steps separately. The `_with` results
+let a client reuse a proof for its instruction list. The final results
+discharge that premise.
 
 | In the generated files | What was checked | Kernel |
 |---|---|---|
 | `objects.hthr`, `old_with` and `new_with` | The source and object certificates for any proof of [`Program::Rule(lines)`](../object/follow.hthr) for those instructions | Both |
 | `client.hthr`, `before_with` and `after_with` | All 20 complete caller postconditions under that same rule | Both |
-| `Program::rule` | Supply the rule for arbitrary code using the library theorem [`Program::follow`](../../../lib/x86/Thread/Program.hthr) | Arena |
-| `old_file`, `new_file`, `before` and `after` | Apply that rule, leaving only the caller premises above | Arena |
+| `Program::rule` | Supply the rule for arbitrary code using the library theorem [`Program::follow`](../../../lib/x86/Thread/Program.hthr) | Both |
+| `old_file`, `new_file`, `before` and `after` | Apply that rule, leaving only the caller premises above | Both |
 
 The rule converts a placed, decoded program and a proof of all its
 path obligations into `Eventually`. It works for every placement,
 start state and postcondition. It knows nothing about queues or C.
-The [reference cost](../../../issues/small-kernel-c-loops.md#the-machine-rule-for-a-complete-call)
-is concentrated in the general x86 proof. The full arena export
-includes that proof. The selected export quantifies over the rule
-and has no axioms.
+With the x86 library at `127f2af6a` the arena replayed 31,919 entries
+in `proof/client.k1`. The 197 named results in `proof/report.json`
+select 15,027 entries in `proof/client/proof.k1`. Both kernels replayed
+that file with zero axioms, unfinished declarations or dependent gaps.
+Inspect `proof/client/slots.tsv` to see which declarations support the
+proof. The [cost breakdown](../../../issues/small-kernel-c-loops.md#the-machine-rule-for-a-complete-call)
+includes a command to measure the general x86 result separately.
 
 The 100 negative checks change one claim at a time. Eight change a
 layout observation. Thirty change a code byte or displace an update

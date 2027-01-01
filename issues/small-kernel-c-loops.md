@@ -477,14 +477,45 @@ export CPU_SECONDS=1200
 scripts/capped "$h" check --root . --cache target/k1-cache --wire-out target/rule.k1 "$src"
 scripts/capped target/release/examples/proof_slice "$src" target/rule.k1 target/rule Program::rule
 scripts/capped "$h" replay --arena --json --fuel 3000000000 target/rule/proof.k1
-scripts/capped "$h" replay --json --partial --fuel 40000000 target/rule/proof.k1
+scripts/capped "$h" replay --json --fuel 40000000 target/rule/proof.k1
 ```
 
 The initial `Program::rule` slice had 12,580 entries. The arena replay
 finished. At 40 million steps the reference kernel left 55 unfinished
-and 220 dependent. Five of those 55 are in `Thread::Low` and four in
-`Thread::Memory`. The instruction-specific work includes conversion
+and 220 dependent. Five of those 55 were in `Thread::Low` and four in
+`Thread::Memory`. The general execution rule also needs conversion
 and string proofs even though the example contains neither operation.
+
+At `127f2af6a` this component replays completely. These are single
+measurements with the release binaries and no change to either kernel.
+
+| Reference replay | Fuel per declaration | Entries | Unfinished | Dependent | Time |
+|---|---:|---:|---:|---:|---:|
+| `Program::rule` by itself | 40 million | 12,378 | 0 | 0 | 17.28 s |
+| Both orders of the initializer through return for ten objects | 250 million | 15,027 | 0 | 0 | 34.88 s |
+
+The first row uses the command above. The second uses
+[`queue_init.py`](../examples/c/record/README.md#replay-every-call-with-one-program-rule).
+Both include `Program::follow`. The arena checked the same slices.
+Both have zero axioms. The queue run also checked 100 rejected changes.
+These times exclude parsing, elaboration, exporting the proof and the
+negative tests.
+
+Three patterns removed expensive conversions in the x86 proofs.
+
+* Keep arithmetic symbolic. [Scalar and vector widths](../lib/x86/Thread/Widths.hthr)
+  and [widening moves](../lib/x86/Thread/Insn/VecRecipes.hthr) use
+  multiplication and cancellation to establish lane counts. They avoid
+  reducing division in the middle of an instruction.
+* Split a read from its consumer. [Scalar floating-point operations](../lib/x86/Thread/Insn/FloatRecipes.hthr)
+  use one continuation for three reads. The proof can compare those
+  reads while the operation on the low lane is still a variable.
+* Use equality at the current state. [`Reaches::same_prefix`](../lib/x86/Thread/Insn/StringCycle.hthr)
+  carries a continuation past a breakpoint check without reducing the
+  rest of an instruction or assuming function extensionality.
+
+This resolves the complete-call case at the budgets above. The smaller
+budgets and other clients in this issue need separate measurements.
 
 ## Done when
 
