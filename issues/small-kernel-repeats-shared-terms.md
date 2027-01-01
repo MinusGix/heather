@@ -4,7 +4,7 @@ status: open
 labels: [kernel,performance,sharing]
 area: kernel
 created: 2026-12-23
-updated: 2026-12-25
+updated: 2027-01-01
 ---
 
 `crates/k1` infers the type of a subterm again each time it meets it, even when it is the same node in the same
@@ -35,6 +35,23 @@ fn call_all<F: Callable<ℕ, ℕ>>(f: &mut F, n: &mut ℕ, xs: List<ℕ>) { for 
 for instance `push_all::loop_eq` and `merge#agrees`, and what rested on them, were most of the 29 that `costs_in_the_small_kernel` left unfinished. The programs there are lent nothing any more, and with that 16 are left.
 
 The other large cost in this kernel is [[proofs-in-definitions-as-theorems]].
+
+## File programs
+
+On clean master `1ab363b1e600165c73351bb27f336e1a42542938`, the focused
+`the_rest_of_std_in_the_small_kernel` test in `crates/k1-cli/tests/library.rs`
+checked 16,878 declarations and reported 13 names missing from the list
+at five million steps. Nine were in `std::world::multi_disk`. The other
+four were the two single-read termination proofs, the line-length loop
+equation in `open_fd`, and the paste loop equation in `open_fd_list`.
+
+A smaller example in [read_files.hthr](../lib/std/world/read_files.hthr)
+is the cleanup loop that pops readers and closes them. Its step function
+checked in 36,313 steps, while the generated equation for the same loop
+exhausted 12.5 million. The two state variables are the disk and the
+vector. This measurement leaves the reason for the gap open. For the
+individual calls, proving the word equations and the effect on the
+remaining replies separately saves repeated work.
 
 ## Done when
 
