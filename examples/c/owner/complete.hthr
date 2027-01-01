@@ -1,0 +1,107 @@
+// Return to a particular callback after a particular service event.
+// The source service, observed reply register and returned machine
+// state refer to that event, even when the service is nondeterministic.
+export import self::reply;
+import std::data::bitvec::ring;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    struct Resumed(c: Callback, bias: Linear, v, u, w, y: View) {
+        clean: Forward::Clean(u, w, y),
+        pc: y.rip = c.route.resume(bias, c.frame.next),
+        sp: y.gpr.rsp = c.frame.before(v).sp,
+    }
+
+    theorem Lock::resumed(
+        { c: Callback }, { bias, arg: Linear }, { v, u, w, y: View },
+        entry: Lock(c, bias, arg, v, u),
+        returned: Forward::Clean(u, w, y),
+    ): Resumed(c, bias, v, u, w, y) {
+        Resumed::mk(returned, returned.returned.rip.trans(entry.resume), {
+            rw(returned.returned.rsp, entry.sp, Prologue::after, Stack::push, Stack::down,
+                BitVec::add_assoc, BitVec::neg_add, BitVec::add_zero);
+            Refl()
+        })
+    }
+
+    struct Response<A, S>(k: Mutex, sp: Linear, q: Source::Relay::Context<A, S>, f: Forward::Contract(q),
+        d: Source::Relay::Definition, z, w: View) {
+        reports: Forward::Reports(q, f, d, k.kind(), w),
+        saved: k.preserved(sp, z, w),
+    }
+
+    struct Completion<A, S>(c: Callback, k: Mutex, own: Rights, bias, arg: Linear, v: View,
+        q: Source::Relay::Context<A, S>, f: Forward::Contract(q), src: Source::Text, d: Source::Relay::Definition,
+        y: View) {
+        sent: View,
+        received: View,
+        visit: Provider(c, k, own, bias, arg, v, sent),
+        input: Forward::Requires(f, k.body().abi, sent),
+        reply: HasReturned(sent, received),
+        response: Response(k, c.frame.after(v).sp, q, f, d, sent, received),
+        out: Source::Relay::Exit,
+        source: Source::Relay::Run(q, src, d, response.reports.state, out),
+        result: source.reply = k.kind().reply(received),
+        path: (k.succeeds(received) ∧ out = Source::Relay::Exit::normal ∧ Resumed(c, bias, v, visit.wrapper, received, y))
+            ∨ (Forward::value(received) ≠ 0
+                ∧ out = Source::Relay::Exit::invoke(b"abort")
+                ∧ k.failed(bias, visit.wrapper, received, y)),
+    }
+
+    theorem point(t: Target, v: View): t.pointer(v) = first(t, v) {
+        match t {
+            sysv => Refl(),
+            windows => Refl(),
+        }
+    }
+
+    theorem Provider::input<A, S>(
+        { c: Callback }, { k: Mutex }, { own: Rights }, { bias, arg: Linear }, { v, z: View },
+        p: Provider(c, k, own, bias, arg, v, z),
+        { q: Source::Relay::Context<A, S> }, { f: Forward::Contract(q) },
+        match_arg: arg = f.locate(q.arg),
+        accepted: f.accept(z),
+    ): Forward::Requires(f, k.body().abi, z) {
+        ⟨point(k.body().abi, z).trans(p.mutex.trans(match_arg)), accepted⟩
+    }
+
+    theorem Provider::observe<A, S>(
+        { c: Callback }, { k: Mutex }, { own: Rights }, { bias, arg: Linear }, { v, z, w: View },
+        p: Provider(c, k, own, bias, arg, v, z),
+        { name, src: Source::Text }, { d: Source::Relay::Definition },
+        proof: Bound(c, name, k, src, d),
+        sound: Rights::Sound(own),
+        env: Access(c, k, own, bias, v),
+        error: k.handler(own, bias),
+        { q: Source::Relay::Context<A, S> }, { f: Forward::Contract(q) },
+        input: Forward::Requires(f, k.body().abi, z),
+        back: HasReturned(z, w),
+        answer: Response(k, c.frame.after(v).sp, q, f, d, z, w),
+    ): Eventually(own, λ (y: View) => Completion(c, k, own, bias, arg, v, q, f, src, d, y), w) {
+        let u := p.wrapper;
+        let done := λ (y: View) => Completion(c, k, own, bias, arg, v, q, f, src, d, y);
+        have location: u.rip = bias + bv(k.symbol(), 64) := {
+            rw(p.locked.callee, Reloc::Route::target, proof.target);
+            Refl()
+        };
+        have permission: k.Needs(own, bias, Stack::mk(u.gpr.rsp, u.mem)) := {
+            rw(p.locked.sp, p.locked.mem);
+            env.available
+        };
+        have slot: k.preserved(u.gpr.rsp, z, w) := { rw(p.locked.sp); answer.saved };
+        Eventually::weaken(own := own, P := Decision(k, d, bias, u, w), Q := done, v := w,
+            k.finish(bias := bias, own := own, u := u, z := z, w := w, proof.proof,
+                sound, env.loaded, location, p.call, permission, error, p.visit.path, back, slot), λ y step => {
+                let run := Source::Relay::Run::mk(q := q, src := src, d := d, after := answer.reports.state, out := step.out,
+                    k.parsed(proof.proof), k.kind().reply(w), answer.reports.service, step.follows);
+                Completion::mk(z, w, p, input, back, answer, step.out, run, Refl(), match step.path {
+                    Inl(ok) => Inl(⟨ok.left, ok.right.left, p.locked.resumed(ok.right.right)⟩),
+                    Inr(bad) => Inr(bad),
+                })
+            })
+    }
+}

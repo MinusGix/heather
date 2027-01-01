@@ -1,0 +1,63 @@
+// A returning service is a proof about the point reached by the
+// executable. If it can block, use Provider::observe on a particular
+// reply instead. Neither theorem assumes that all locks succeed.
+export import self::complete;
+import std::core::option;
+import x86::Thread::Pieces;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    struct Service<A, S>(c: Callback, k: Mutex, own: Rights, bias, arg: Linear, v: View,
+        q: Source::Relay::Context<A, S>, f: Forward::Contract(q), d: Source::Relay::Definition) {
+        accept: (z: View) → Provider(c, k, own, bias, arg, v, z) → f.accept(z),
+        error: k.handler(own, bias),
+        runs: Returning::Implements(own, k.to(bias, c.frame.after(v).mem), λ z => Forward::Requires(f, k.body().abi, z),
+            λ z w => Response(k, c.frame.after(v).sp, q, f, d, z, w)),
+    }
+
+    theorem Bound::serve<A, S>(
+        { c: Callback }, { k: Mutex }, { name, src: Source::Text }, { d: Source::Relay::Definition },
+        b: Bound(c, name, k, src, d),
+        { own: Rights }, { bias, arg: Linear }, { v: View },
+        sound: Rights::Sound(own),
+        env: Access(c, k, own, bias, v),
+        { q: Source::Relay::Context<A, S> }, { f: Forward::Contract(q) },
+        service: Service(c, k, own, bias, arg, v, q, f, d),
+        location: arg = f.locate(q.arg),
+        reached: Eventually(own, Provider(c, k, own, bias, arg, v), v),
+    ): Eventually(own, λ y => Completion(c, k, own, bias, arg, v, q, f, src, d, y), v) {
+        let done := λ (y: View) => Completion(c, k, own, bias, arg, v, q, f, src, d, y);
+        let post := λ (z: View) (w: View) => Response(k, c.frame.after(v).sp, q, f, d, z, w);
+        Eventually::then(own := own, P := Provider(c, k, own, bias, arg, v), Q := done, v := v, reached, λ z p => {
+            have arg_ok := p.input(q := q, f := f, location, service.accept(z, p));
+            Eventually::then(own := own, P := Returning::Reply(post, z), Q := done, v := z,
+                service.runs(z, p.target, p.visit.ready, arg_ok),
+                λ w reply => p.observe(q := q, f := f, w := w, b, sound, env, service.error, arg_ok, reply.back, reply.outcome))
+        })
+    }
+
+    struct Spec<S> {
+        start: S,
+        service: Source::Text → Store::Address → S → Option<u32> → S → Sort,
+    }
+
+    fn Spec::at<S>(spec: Spec<S>, field: Store::Address) → Source::Relay::Context<Store::Address, S> {
+        Source::Relay::Context::mk(field, spec.start, spec.service)
+    }
+
+    struct Realization<S>(q: Source::Relay::Context<Store::Address, S>) {
+        accept: View → Sort,
+        records: S → View → Sort,
+    }
+
+    fn Realization::using<S>(
+        { q: Source::Relay::Context<Store::Address, S> },
+        r: Realization(q),
+        { space: Store::Space },
+        f: Transfer::Layout(space),
+    ) → Forward::Contract(q) {
+        Forward::Contract::mk(f.at, r.accept, r.records)
+    }
+}

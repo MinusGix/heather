@@ -1,0 +1,113 @@
+// Start with an actual reply from the provider. A tail transfer
+// returns directly to the callback. A guarded call first interprets
+// the returned status while EAX still contains the answer.
+export import self::provider;
+import std::core::option;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    namespace Mutex(k: Mutex) {
+        fn kind → Forward::Kind {
+            match k {
+                pthread(_) => Forward::Kind::status,
+                critical(_) => Forward::Kind::discard,
+            }
+        }
+
+        fn handler(own: Rights, bias: Linear) → Sort {
+            match k {
+                pthread(g) => Forward::Handle(g, own, bias),
+                critical(_) => Unit,
+            }
+        }
+
+        fn preserved(sp: Linear, z, w: View) → Sort {
+            match k {
+                pthread(_) => w.mem.Agree(z.mem, Range::mk(sp, 8)),
+                critical(_) => Unit,
+            }
+        }
+
+        fn succeeds(w: View) → Sort {
+            match k {
+                pthread(_) => Forward::value(w) = 0,
+                critical(_) => Unit,
+            }
+        }
+
+        fn failed(bias: Linear, u, w, y: View) → Sort {
+            match k {
+                pthread(g) => Forward::Failed(g, bias, u, w, y),
+                critical(_) => False,
+            }
+        }
+
+        theorem parsed(
+            { src: Source::Text }, { d: Source::Relay::Definition },
+            h: k.Checked(src, d),
+        ): Source::Relay::read(src) = Some(d) {
+            match k {
+                pthread(g) => {
+                    have proof: Forward::Guard(g, src, d, b"abort") := h;
+                    proof.parsed
+                },
+                critical(r) => {
+                    have proof: Forward::Tail(r, Forward::Mode::slot, src, d) := h;
+                    proof.parsed
+                },
+            }
+        }
+    }
+
+    struct Decision(k: Mutex, d: Source::Relay::Definition, bias: Linear, u, w, y: View) {
+        out: Source::Relay::Exit,
+        follows: Source::Relay::Follows(d.failure, k.kind().reply(w), out),
+        path: (k.succeeds(w) ∧ out = Source::Relay::Exit::normal ∧ Forward::Clean(u, w, y))
+            ∨ (Forward::value(w) ≠ 0 ∧ out = Source::Relay::Exit::invoke(b"abort") ∧ k.failed(bias, u, w, y)),
+    }
+
+    theorem Mutex::finish(
+        k: Mutex, { src: Source::Text }, { d: Source::Relay::Definition },
+        checked: k.Checked(src, d),
+        { bias: Linear }, { own: Rights }, { u, z, w: View },
+        sound: Rights::Sound(own),
+        loaded: k.body().Loaded(own, bias),
+        here: u.rip = bias + bv(k.symbol(), 64),
+        call: Called(own, u),
+        permission: k.Needs(own, bias, Stack::mk(u.gpr.rsp, u.mem)),
+        error: k.handler(own, bias),
+        sent: k.Path(bias, u, z),
+        back: HasReturned(z, w),
+        saved: k.preserved(u.gpr.rsp, z, w),
+    ): Eventually(own, Decision(k, d, bias, u, w), w) {
+        match k {
+            pthread(g) => {
+                have h: Forward::Guard(g, src, d, b"abort") := checked;
+                have a: Slots(g, own, bias, Stack::mk(u.gpr.rsp, u.mem)) := permission;
+                have start: Forward::Start(g, own, bias, u) := Forward::Start::mk(sound, loaded, here,
+                    reserve(g.reserve, own, u, a.save), a.call, a.lands);
+                let done := Decision(Mutex::pthread(g), d, bias, u, w);
+                Eventually::weaken(own := own, P := Forward::Outcome(g, bias, u, w), Q := done, v := w,
+                    h.finish(u := z, start, call, error, sent, back, saved), λ y answer => match answer {
+                        Inl(ok) => Decision::mk(Source::Relay::Exit::normal,
+                            { rw(h.guarded); Inl(⟨ok.left, Refl()⟩) }, Inl(⟨ok.left, Refl(), ok.right⟩)),
+                        Inr(stop) => Decision::mk(Source::Relay::Exit::invoke(b"abort"),
+                            { rw(h.guarded); Inr(⟨stop.left, Refl()⟩) }, Inr(⟨stop.left, Refl(), stop.right⟩)),
+                    })
+            },
+            critical(r) => {
+                have h: Forward::Tail(r, Forward::Mode::slot, src, d) := checked;
+                have at: z = u.at(Forward::Mode::slot.dest(u.mem, r.target(bias))) := sent;
+                rw(at) in back;
+                have returned: HasReturned(u, w) := HasReturned::mk(back.rip, back.rsp, back.saved, back.kept, back.up);
+                Eventually::now(w, Decision::mk(Source::Relay::Exit::normal, { rw(h.plain); Refl() },
+                    Inl(⟨(), Refl(), Forward::Clean::mk(returned, Refl())⟩)))
+            },
+        }
+    }
+}
