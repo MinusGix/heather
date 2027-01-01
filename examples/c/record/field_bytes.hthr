@@ -1,0 +1,40 @@
+// A property of the bytes of every named destination. For
+// permission and frame proofs no list of offsets is needed.
+export import self::areas;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::annotate;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Source::Records::Named {
+    fn OnFields(model: DataModel, src: Text, base: Linear, fs: Fields, P: Linear → Sort) → Sort {
+        (e: Text × Change) → e ∈ fs → (p: Place) → locate(model, src, e.fst) = Some(p)
+            → (i: Linear) → Range::mk(base + bv(p.snd.at, 64), p.snd.kind.width()).Has(i) → P(i)
+    }
+
+    theorem OnFields::ranges(
+        { model: DataModel }, { src: Text }, { base: Linear }, { fs: Fields }, { P: Linear → Sort },
+        fact: OnFields(model, src, base, fs, P),
+        { f: Interface }, { id: Text }, { rs: List<Range> },
+        declared: interface_of(model, src) = Some(f),
+        found: areas(f, id, base, fs) = Some(rs),
+    ): Object::Effect::AllBytes(P, rs) {
+        match fs generalizing (fact, rs, found) {
+            [] => {
+                have nil: Some([]) = Some(rs) := found;
+                rw(-Option::some_inj(nil));
+                Triv
+            },
+            [e, ..rest] with (more) => {
+                rw(areas) in found;
+                have ⟨p, at, guard⟩ := Option::bind_split(_, _, _, found);
+                have ⟨_, tail⟩ := Option::bind_guard_some(_, _, _, guard);
+                have ⟨later, ok, eq⟩ := Option::bind_split(_, _, _, tail);
+                rw(-Option::some_inj(eq));
+                ⟨fact(e, Inl(Refl()), p, selected(declared, at)),
+                    more(λ t h => fact(t, Inr(h)), later, ok)⟩
+            },
+        }
+    }
+}

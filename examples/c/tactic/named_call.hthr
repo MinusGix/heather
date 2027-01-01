@@ -2,7 +2,7 @@
 // the width and displacement of every compiled store against it.
 export import self::named;
 export import self::rights;
-export import examples::c::record::service;
+export import examples::c::record::ready;
 import std::core::option;
 import std::data::list::list;
 import std::data::list::equal;
@@ -48,21 +48,19 @@ theorem c_named_call(
     { fs: C::Source::Records::Named::Fields }, h: C::Source::Records::Call::Verified(t, src, file, name),
     cert: C::Source::Records::Named::Certified(C::Source::Records::Call::model(t), src, a, id, fs),
     { s: C::Store::Space }, { m: C::Store::Pointers::Heap }, { map: C::Object::Transfer::Layout(s) }, { own: Rights },
-    { v: View }, { rs: List<Range> },
-    start: C::Source::Records::Call::Entered(h.image(), rs, s, m, map, own, v),
+    { v: View },
+    start: C::Source::Records::Named::Ready(t, src, h.image(), map.at(a.base(id)), fs, s, m, map, own, v),
     live: C::Source::Records::Named::Writable(C::Source::Records::Call::model(t), src, a, s, id),
     known: C::Source::Records::Named::Initial(C::Source::Records::Call::model(t), src, a, m, fs),
     args: C::Source::Records::Call::Input::Arguments(map, h.interface, a, t, v),
-    { base: Linear }, at: base = map.at(a.base(id)),
-    grant: C::Source::Records::Named::footprint(C::Source::Records::Call::model(t), src, id, map.at(a.base(id)), fs)
-        = Some(rs),
+    { base: Linear },
+    at: base = map.at(a.base(id)),
     { regions: List<Range> },
     inst table: C::Source::Records::Named::Ranges(h.interface, id, base, fs, regions),
     inst inside: C::Tactic::Access::Block(regions, C::Object::Effect::issue(v.mem, h.machine.body(v))),
     ok: OrSay(inside.ok = true, "a machine store exceeds the named fields") := by compute,
-): Eventually(own, C::Source::Records::Named::Returned(t, src, a, fs, s, m, map, rs, v), v) {
+): Eventually(own, C::Source::Records::Named::Finished(t, src, a, id, fs, s, m, map, v), v) {
     have located := C::Source::Records::Named::exact(h.program.signature_of(h.declared), table.eq);
     rw(at) in located;
-    have same := Option::some_inj(grant.symm.trans(located));
-    C::Source::Records::Named::call(h, cert, start, live, known, args, { rw(same); inside.proof(ok) })
+    C::Source::Records::Named::apply(h, cert, start, live, known, args, located, inside.proof(ok))
 }

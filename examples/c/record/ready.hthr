@@ -1,0 +1,74 @@
+// Convert named permissions to machine rights at the call boundary.
+// Keep the computed bounds in the conclusion for concrete clients.
+export import self::service;
+export import self::field_bytes;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Named {
+    theorem OnFields::all(
+        { model: DataModel }, { src: Text }, { base: Linear }, { fs: Fields }, { P: Linear → Sort },
+        fact: OnFields(model, src, base, fs, P),
+        { id: Text }, { rs: List<Range> },
+        found: footprint(model, src, id, base, fs) = Some(rs),
+    ): Object::Effect::AllBytes(P, rs) {
+        rw(footprint) in found;
+        have ⟨f, declared, ok⟩ := Option::bind_split(_, _, _, found);
+        fact.ranges(declared, ok)
+    }
+
+    struct Ready(t: Object::Target, src: Text, i: Call::Image, base: Linear, fs: Fields,
+        s: Store::Space, m: Store::Pointers::Heap, map: Object::Transfer::Layout(s), own: Rights, v: View) {
+        sound: Rights::Sound(own),
+        loaded: i.Loaded(own, v),
+        call: Called(own, v),
+        writes: OnFields(Call::model(t), src, base, fs, λ i => own.writes(i) = true),
+        stack: OnFields(Call::model(t), src, base, fs, λ i => v.top().Has(i) → Empty),
+        memory: map.RepresentsPointers(m, v.mem),
+    }
+
+    struct Finished(t: Object::Target, src: Text, a: Args, id: Text, fs: Fields, s: Store::Space,
+        m: Store::Pointers::Heap, map: Object::Transfer::Layout(s), v, u: View) {
+        ranges: List<Range>,
+        exact: footprint(Call::model(t), src, id, map.at(a.base(id)), fs) = Some(ranges),
+        returned: Returned(t, src, a, fs, s, m, map, ranges, v, u),
+    }
+
+    theorem Finished::keeps(
+        { t: Object::Target }, { src, id: Text }, { a: Args }, { fs: Fields }, { s: Store::Space },
+        { m: Store::Pointers::Heap }, { map: Object::Transfer::Layout(s) }, { v, u: View },
+        h: Finished(t, src, a, id, fs, s, m, map, v, u),
+        { q: Range },
+        gap: OnFields(Call::model(t), src, map.at(a.base(id)), fs, λ i => q.Has(i) → Empty),
+    ): u.mem.Agree(v.mem, q) {
+        h.returned.call.preserved(q, gap.all(h.exact))
+    }
+
+    theorem apply(
+        { t: Object::Target }, { src, file, name, id: Text }, h: Call::Verified(t, src, file, name), { a: Args },
+        { fs: Fields },
+        cert: Certified(Call::model(t), src, a, id, fs),
+        { s: Store::Space }, { m: Store::Pointers::Heap }, { map: Object::Transfer::Layout(s) }, { own: Rights },
+        { v: View },
+        start: Ready(t, src, h.image(), map.at(a.base(id)), fs, s, m, map, own, v),
+        live: Writable(Call::model(t), src, a, s, id),
+        known: Initial(Call::model(t), src, a, m, fs),
+        args: Call::Input::Arguments(map, h.interface, a, t, v),
+        { rs: List<Range> },
+        found: footprint(Call::model(t), src, id, map.at(a.base(id)), fs) = Some(rs),
+        covered: Object::Effect::WithinAreas(rs, v, h.machine.body(v)),
+    ): Eventually(own, Finished(t, src, a, id, fs, s, m, map, v), v) {
+        have entry: Call::Entered(h.image(), rs, s, m, map, own, v) :=
+            Call::Entered::mk(start.sound, start.loaded, start.call, start.writes.all(found), start.stack.all(found), start.memory);
+        have back := call(h, cert, entry, live, known, args, covered);
+        Eventually::weaken(own := own, v := v,
+            P := Returned(t, src, a, fs, s, m, map, rs, v),
+            Q := Finished(t, src, a, id, fs, s, m, map, v), back,
+            λ _ done => Finished::mk(rs, found, done))
+    }
+}

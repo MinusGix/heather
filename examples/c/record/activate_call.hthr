@@ -2,7 +2,7 @@
 // description of the record. Each named interval is writable and
 // disjoint from the return word at entry.
 export import self::activate;
-export import self::service;
+export import self::ready;
 import std::core::option;
 import std::data::list::list;
 import x86::Thread::Pieces;
@@ -15,13 +15,12 @@ namespace C::Source::Records::Request {
         let model := Call::model(t);
         let k := model.long_bytes();
         (own: Rights) → (v: View) → (s: Store::Space) → (a: Args) → (m: Store::Pointers::Heap)
-            → (map: Object::Transfer::Layout(s)) → (x: BitVec(8 * k)) → (rs: List<Range>)
-            → Named::footprint(model, src, b"p", map.at(a.base(b"p")), fields(model, a, x)) = Some(rs)
-                → Call::Entered(i, rs, s, m, map, own, v)
+            → (map: Object::Transfer::Layout(s)) → (x: BitVec(8 * k))
+            → Named::Ready(t, src, i, map.at(a.base(b"p")), fields(model, a, x), s, m, map, own, v)
                 → Named::Writable(model, src, a, s, b"p")
                 → Member(model, src, a, m, b"p->active.count", Init::Input::unsigned(k, x))
                 → t.first(v) = map.at(a.base(b"p"))
                 → Call::registers(t, v).get(1) = Some(map.encode(a.pointer(b"done")))
-                → Eventually(own, Named::Returned(t, src, a, fields(model, a, x), s, m, map, rs, v), v)
+                → Eventually(own, Named::Finished(t, src, a, b"p", fields(model, a, x), s, m, map, v), v)
     }
 }
