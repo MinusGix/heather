@@ -22,6 +22,18 @@ The 1,351 files gave 46,687 declarations and 60,775 slots. Rechecking them in re
 
 To isolate it, keep the theorem and its dependencies, using the statements of opaque imports as assumptions. Remap constant slots in dependency order. This gave 37,238 bytes of K1 wire with 213 declarations, 327 slots and 21 assumptions. For a comparison on the same input, check the prefix and enable `Arena::doubts` on the final theorem. On master `1ab363b1e600165c73351bb27f336e1a42542938` this took 0.09 CPU seconds and 8 MiB including the prefix. It compared 28 types, 122 calls, 45 computed results and 8 VM results, with no unfinished comparisons.
 
-### 🔴 ALSO FAILING ON MASTER
+## Comparing the two results
+
+The VM and the ordinary evaluator can return values with a product suspended in a field. Each side computes a product with an unknown factor and the same known multiplier, here `2^64 - 1`. Forcing both products exposes two additions, each with the preceding product as an argument. Going through the arguments repeats this for every predecessor.
+
+The comparison can first ask the ordinary evaluator, with the VM disabled, whether the two applications agree. In a release build the reduced proof then passed 269 VM checks in 8 MiB. The reductions of `Native::Spread::lower_sides` and `Native::Spread::spread_four` exposed a second case. The comparison can start after the application has yielded a delayed Nat recursion. In the first of these examples the counter was already descending through `2^32 - 1`. Trying the same comparison on those recursions brought `lower_sides` down to 62 MiB and 1.23 CPU seconds in an instrumented build. It compared 1,031 VM results with no unfinished comparisons.
+
+The separate test of `what_is_remembered_holds_in_std` with the earlier fast kernel also returned `Overflow` from `Doubting::finish`. It peaked at 7,557 MiB. Recheck all three suites on the same binary.
+
+## Full native replay
+
+With both comparisons in place, a two-worker replay of the linked native declarations, including every proof, finished at 2,014 MiB peak RSS. It checked 6,694,606 types, 14,580,737 calls, 5,585,665 computed results and 1,200,508 VM results, with zero unfinished. This run included diagnostic logging and took 899 CPU seconds. It used `Doubting::add_k1` and `finish(2)` on the linked wire file. The integration test instead reads the module artifacts and runs four workers here.
+
+## 🔴 ALSO FAILING ON MASTER
 
 On that same master commit the small kernel reached its limit on the last theorem (1 of 327 entries) with both `heather replay --allow-axioms --fuel 5000000` and `--fuel 100000000`. The fast-kernel memory regression is specific to Wave A.
