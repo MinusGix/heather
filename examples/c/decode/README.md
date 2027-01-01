@@ -155,3 +155,51 @@ uses this method on covered functions and keeps the existing direct
 decoder proof for other instruction forms. Both produce the same
 `Code::RightWith` statement. See the [ten-object comparison](../record/README.md#what-the-caller-gets)
 for the separate proof that each sequence implements the source update.
+
+## Check a change to a field
+
+Import `examples::c::decode::block`. [Two five-instruction
+proofs](change_tests.hthr) use `by c_decode_block` on code from
+[the same C function](../record/before.c). The table shows where
+the platform changes what the decoder must prove.
+
+| Update | Linux GCC | Clang targeting the Microsoft ABI |
+|---|---|---|
+| Set the first field to 7 | `c7 07 07 00 00 00` | `c7 01 07 00 00 00` |
+| Increment an unsigned long | `48 83 47 08 01` adds 1 at offset 8 to a 64-bit word | `ff 41 04` increments a 32-bit word at offset 4 |
+| Store the second argument | `48 89 77 10` at offset 16 | `48 89 51 08` at offset 8 |
+| Clear a pointer | `48 c7 47 18 00 00 00 00` at offset 24 | `48 c7 41 10 00 00 00 00` at offset 16 |
+| Return | `c3` | `c3` |
+
+GCC increments the counter **first**. Whether that schedule implements
+the source requires a [separate proof](../tactic/README.md#move-an-increment-before-a-store).
+The decoder reports the instruction order it finds.
+
+For a grouped opcode, bits 3–5 of the next byte select the operation.
+[Selection](group.hthr) and the [memory operand](suffix.hthr) consume
+that byte just once. [The rules](changes.hthr) cover `C7 /0` (store a
+four-byte constant), `FF /0` and `FF /1` (increment and decrement), and
+`83 /0` and `83 /5` (add and subtract a signed byte). They accept 32-
+and 64-bit destinations, with the same addressing limits as the
+register store. A locked update needs a different proof.
+
+For small constants `by c_decode` suffices. Large unsigned values make
+direct reduction expensive in the reference kernel. To check a store
+of −1 to a 64-bit field, state its value as `bv(1, 64).neg()`, import
+`examples::c::decode::magnitude`, and use the [two lines](change_tests.hthr)
+from `C::Decode::Changes::signed`.
+
+```hthr
+rw(-Immediate::minus(64, b"\xff\xff\xff\xff", 1));
+by c_decode
+```
+
+[The proof](magnitude.hthr) reads the sign from the last byte and
+checks the magnitude using the complements of the individual bytes.
+`Immediate::plus` checks nonnegative literals. Both must agree with
+the actual input suffix. In one run, both kernels checked the two
+blocks and eleven instruction examples together. Reference replay
+took 2.70 seconds for 3,881 declarations at 16 million steps each.
+[The rejection tests](../decoder_checks.py) include the wrong operation
+in a group, reading a negative byte as positive, and treating a
+four-byte −1 as zero-extended when writing a 64-bit field.

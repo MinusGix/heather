@@ -38,7 +38,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Prove the effects of already resolved assignments | `by c_trace(by c_both(g, h), reads)` | [Mixed writes](../writes/sequence.hthr) on two bases. Supply just the scalar reads in order. |
 | Project a trace to ordinary machine stores | `by c_lower` | [Nested fields](../writes/projection.hthr) need the right displacement, width, order and encoded value. [Both ABIs](../submit/project.hthr) use the same rule. |
 | Reorder fields and project a read-modify-write | `by c_schedule(order)` | [Check the proposed order](#move-an-increment-before-a-store) for any successful run. Use `by c_emit` for the projection alone. |
-| Decode an instruction from bytes | `by c_decode` | [Checked readers](../decode/README.md#prove-a-line-from-its-bytes) for `ret` and scalar field stores, including signed offsets. |
+| Decode an instruction from bytes | `by c_decode` | [Checked readers](../decode/README.md#prove-a-line-from-its-bytes) for `ret`, field stores and [counter updates](../decode/README.md#check-a-change-to-a-field), including signed offsets and immediates. |
 | Decode a whole block under CPU feature assumptions | `by c_decode_with`, `by c_decode_block` | [GCC's four instructions](../decode/README.md#check-a-function-with-a-vector-store), including its fused store and return. |
 | Return after a sequence of updates | `by c_issue(access)` | [Win64 example](issue_tests.hthr) with an eight-byte pointer, a four-byte increment and `ret`. |
 | Keep the C heap and the protected stack in sync | `frames.traced(trace)` | [Frame proof](../writes/stack.hthr) handles all live C bytes, spills and nested return slots. The current map must keep them separate. |

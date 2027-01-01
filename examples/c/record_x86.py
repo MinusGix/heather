@@ -126,10 +126,21 @@ def has_readers(row):
         # MOVQ and PUNPCKLQDQ between registers.
         if raw[:-1] in (b"\x66\x48\x0f\x6e", b"\x66\x0f\x6c"):
             return raw[-1] >= 0xc0
-        # MOV and MOVUPS using a simple base and possibly a signed byte.
+        # Same simple addressing for MOV, MOVUPS and the grouped forms.
         if raw[:2] in (b"\x48\x89", b"\x0f\x11") and len(raw) in (3, 4):
             return raw[2] >> 6 == len(raw) - 3 and raw[2] & 7 not in (4, 5)
-        return False
+        body = raw.removeprefix(b"\x48")
+        if len(body) < 2:
+            return False
+        op, m = body[:2]
+        mode, digit = m >> 6, (m >> 3) & 7
+        if mode > 1 or m & 7 in (4, 5):
+            return False
+        # C7 /0 imm32, FF /0 or /1, 83 /0 or /5 imm8.
+        extra = len(body) - 2 - mode
+        return ((op == 0xc7 and digit == 0 and extra == 4)
+                or (op == 0xff and digit in (0, 1) and extra == 0)
+                or (op == 0x83 and digit in (0, 5) and extra == 1))
 
     return all(covered(bytes.fromhex(z["bytes"])) for z in row["lines"])
 

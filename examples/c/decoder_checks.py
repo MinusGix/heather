@@ -26,6 +26,24 @@ CLAIMS = {
     "wrong_rex": ("49893f", store()),
     "load": ("488b3f", store()),
     "segment": ("48897d08", store("rbp", 8)),
+    # Group opcode, /digit, operand width, displacement and literal.
+    "call_digit": ("ff17", "Changes::bump(UnaryOp::inc, Size::b32, Gpr::rdi, 0)"),
+    "wrong_update": ("ff0f", "Changes::bump(UnaryOp::inc, Size::b32, Gpr::rdi, 0)"),
+    "wrong_counter": ("48ff4708", "Changes::bump(UnaryOp::inc, Size::b32, Gpr::rdi, 8)"),
+    "extra_inc": ("ff0701", "Changes::bump(UnaryOp::inc, Size::b32, Gpr::rdi, 0)"),
+    "locked": ("f0ff07", "Changes::bump(UnaryOp::inc, Size::b32, Gpr::rdi, 0)"),
+    "add_digit": ("830f01", "Changes::add(AluOp::add, Size::b32, Gpr::rdi, 0, 1)"),
+    "subtraction": ("832f01", "Changes::add(AluOp::add, Size::b32, Gpr::rdi, 0, 1)"),
+    "byte_sign": ("48830780", "Changes::add(AluOp::add, Size::b64, Gpr::rdi, 0, 128)"),
+    "short_add": ("834708", "Changes::add(AluOp::add, Size::b32, Gpr::rdi, 8, 1)"),
+    "wrong_count": ("83470802", "Changes::add(AluOp::add, Size::b32, Gpr::rdi, 8, 1)"),
+    "mov_digit": ("c70f07000000", "Changes::write(Size::b32, Gpr::rdi, 0, 7)"),
+    "mov_mode": ("c74707000000", "Changes::write(Size::b32, Gpr::rdi, 0, 7)"),
+    "word_sign": ("48c707ffffffff", "Changes::write(Size::b64, Gpr::rdi, 0, 0xffffffff)"),
+    "endianness": ("c74104ff010000", "Changes::write(Size::b32, Gpr::rcx, 4, 0xff01)"),
+    "word_width": ("c70707000000", "Changes::write(Size::b64, Gpr::rdi, 0, 7)"),
+    "short_mov": ("c707070000", "Changes::write(Size::b32, Gpr::rdi, 0, 7)"),
+    "wrong_literal": ("48c7471000000000", "Changes::write(Size::b64, Gpr::rdi, 16, 1)"),
 }
 
 
@@ -75,7 +93,9 @@ namespace C::Decode::Vectors::Refuse {
 
 
 def exercise(tmp):
-    text = """import examples::c::decode::rules;
+    text = """import examples::c::decode::block;
+import examples::c::decode::change_tests;
+import x86::Syntax::General;
 import x86::Base::Bits;
 import x86::Base::Size;
 import x86::State::Regs;

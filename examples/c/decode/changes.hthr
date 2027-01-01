@@ -1,0 +1,117 @@
+// The byte list fixes the length, prefix, displacement and immediate.
+// Test the ModRM fields before accepting the proposed instruction.
+export import self::update;
+import std::core::bool;
+import std::data::list::list;
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Decode::Head;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Thread::Fetch;
+import x86::Thread::Placed;
+
+namespace C::Decode::Group::Operand {
+    fn choose(
+        a: Operand,
+        op, digit, mode: ℕ,
+        i: Instr,
+        displacement: a.m.field(6, 2) = mode → a.Delta(),
+        yes: (v: Valid(a)) → Head::regOf(a.m) = digit → AsmLine::Right(AsmLine::mk(a.raw(op), i)),
+    ) → Reads(a.raw(op)) {
+        let ok := Nat::eq_bool(a.m.field(6, 2), mode) && (Nat::eq_bool(Head::regOf(a.m), digit) && Store::valid(a.m));
+        Reads::mk(i, ok, λ h => {
+            have ⟨form, t⟩ := Bool::and_true_split(h);
+            have ⟨which, mem⟩ := Bool::and_true_split(t);
+            yes(valid(a, mem, displacement(same_sound(form))), same_sound(which))
+        })
+    }
+
+    fn put(
+        a: Operand,
+        mode: ℕ,
+        displacement: a.m.field(6, 2) = mode → a.Delta(),
+        four: a.rest.length() = 4,
+        bound: a.raw(0xC7).length() <= Head::maxLength,
+    ) → Reads(a.raw(0xC7)) {
+        choose(a, 0xC7, 0, mode, a.move(), displacement, λ ok d => word(a, ok, d, four, bound))
+    }
+
+    fn bump(
+        a: Operand,
+        mode: ℕ,
+        displacement: a.m.field(6, 2) = mode → a.Delta(),
+        none: a.rest = [],
+        bound: a.raw(0xFF).length() <= Head::maxLength,
+    ) → Reads(a.raw(0xFF)) {
+        if Nat::eq_bool(Head::regOf(a.m), 0) {
+            choose(a, 0xFF, 0, mode, a.change(UnaryOp::inc), displacement, λ ok d => one(a, ok, 0, UnaryOp::inc, inc, d, none, bound))
+        } else {
+            choose(a, 0xFF, 1, mode, a.change(UnaryOp::dec), displacement, λ ok d => one(a, ok, 1, UnaryOp::dec, dec, d, none, bound))
+        }
+    }
+
+    fn adjust_by(
+        a: Operand,
+        mode: ℕ,
+        displacement: a.m.field(6, 2) = mode → a.Delta(),
+        b: Byte,
+        tail: a.rest = [b],
+        bound: a.raw(0x83).length() <= Head::maxLength,
+    ) → Reads(a.raw(0x83)) {
+        if Nat::eq_bool(Head::regOf(a.m), 0) {
+            choose(a, 0x83, 0, mode, a.adjust(AluOp::add, b), displacement, λ ok d => by_byte(a, ok, 0, AluOp::add, add, d, b, tail, bound))
+        } else {
+            choose(a, 0x83, 5, mode, a.adjust(AluOp::sub, b), displacement, λ ok d => by_byte(a, ok, 5, AluOp::sub, sub, d, b, tail, bound))
+        }
+    }
+
+    inst fn put32({ m, a, b, c, d: Byte }) → Reads([bv(0xC7, 8), m, a, b, c, d]) {
+        put(bare(false, m, [a, b, c, d]), 0, no_byte(false, m, [a, b, c, d]), Refl(), by decide)
+    }
+
+    inst fn put32_at({ m, off, a, b, c, d: Byte }) → Reads([bv(0xC7, 8), m, off, a, b, c, d]) {
+        put(short(false, m, off, [a, b, c, d]), 1, one_byte(false, m, off, [a, b, c, d]), Refl(), by decide)
+    }
+
+    inst fn put64({ m, a, b, c, d: Byte }) → Reads([bv(0x48, 8), bv(0xC7, 8), m, a, b, c, d]) {
+        put(bare(true, m, [a, b, c, d]), 0, no_byte(true, m, [a, b, c, d]), Refl(), by decide)
+    }
+
+    inst fn put64_at({ m, off, a, b, c, d: Byte }) → Reads([bv(0x48, 8), bv(0xC7, 8), m, off, a, b, c, d]) {
+        put(short(true, m, off, [a, b, c, d]), 1, one_byte(true, m, off, [a, b, c, d]), Refl(), by decide)
+    }
+
+    inst fn bump32({ m: Byte }) → Reads([bv(0xFF, 8), m]) {
+        bump(bare(false, m, []), 0, no_byte(false, m, []), Refl(), by decide)
+    }
+
+    inst fn bump32_at({ m, off: Byte }) → Reads([bv(0xFF, 8), m, off]) {
+        bump(short(false, m, off, []), 1, one_byte(false, m, off, []), Refl(), by decide)
+    }
+
+    inst fn bump64({ m: Byte }) → Reads([bv(0x48, 8), bv(0xFF, 8), m]) {
+        bump(bare(true, m, []), 0, no_byte(true, m, []), Refl(), by decide)
+    }
+
+    inst fn bump64_at({ m, off: Byte }) → Reads([bv(0x48, 8), bv(0xFF, 8), m, off]) {
+        bump(short(true, m, off, []), 1, one_byte(true, m, off, []), Refl(), by decide)
+    }
+
+    inst fn adjust32({ m, b: Byte }) → Reads([bv(0x83, 8), m, b]) {
+        adjust_by(bare(false, m, [b]), 0, no_byte(false, m, [b]), b, Refl(), by decide)
+    }
+
+    inst fn adjust32_at({ m, off, b: Byte }) → Reads([bv(0x83, 8), m, off, b]) {
+        adjust_by(short(false, m, off, [b]), 1, one_byte(false, m, off, [b]), b, Refl(), by decide)
+    }
+
+    inst fn adjust64({ m, b: Byte }) → Reads([bv(0x48, 8), bv(0x83, 8), m, b]) {
+        adjust_by(bare(true, m, [b]), 0, no_byte(true, m, [b]), b, Refl(), by decide)
+    }
+
+    inst fn adjust64_at({ m, off, b: Byte }) → Reads([bv(0x48, 8), bv(0x83, 8), m, off, b]) {
+        adjust_by(short(true, m, off, [b]), 1, one_byte(true, m, off, [b]), b, Refl(), by decide)
+    }
+}
