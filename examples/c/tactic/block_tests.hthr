@@ -1,0 +1,26 @@
+import self::block;
+import std::core::bool;
+import std::core::option;
+
+namespace C::Store::Path::Test {
+    theorem object(s: Space, id: ℕ, block: s(id) = Some(Block::mk(4096, true))): Region(s, (id, 0), 4096, true) {
+        by c_block(4096, block)
+    }
+
+    theorem last(
+        s: Space, p: Address,
+        block: s(p.fst) = Some(Block::mk(4096, false)),
+        inside: p.snd <= 4088,
+    ): Region(s, p, 8, false) {
+        by c_block(4096, block)
+    }
+
+    theorem symbolic(
+        s: Space, p: Address, n, size: ℕ,
+        block: s(p.fst) = Some(Block::mk(BitVec::of_nat(n := 64, size), true)),
+        enough: p.snd + n <= size,
+        width: size < 2^64,
+    ): Region(s, p, n, false) {
+        by c_block(size, block)
+    }
+}

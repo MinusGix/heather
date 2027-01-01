@@ -1,0 +1,80 @@
+// Carry the other empty queue, both registration slots and the
+// count across publication and the worker's selection. All three
+// steps (insert, unlink, reset) write to the very same heap.
+export import self::programs;
+import examples::c::tactic::carry;
+import std::core::bool;
+import std::data::list::mem;
+
+namespace C::Source::Links::Queue::Callback::Demo {
+    theorem separate(win: Bool): Queue::Disjoint([pool, node(win)], [shared(win)]) {
+        λ p hit other => match other {
+            Inl(eq) => {
+                rw(eq) in hit;
+                match hit {
+                    Inl(bad) => different(ne_of_same(0, 3, Refl()), bad),
+                    Inr(tail) => match tail {
+                        Inl(bad) => different(ne_of_same(0, 2, Refl()), bad),
+                        Inr(no) => no,
+                    },
+                }
+            },
+            Inr(no) => no,
+        }
+    }
+
+    theorem fresh(win: Bool): Fresh(world(win), shared(win), node(win), []) {
+        Fresh::mk(has_node(win), different(ne_of_same(0, 2, Refl())), λ bad => bad)
+    }
+
+    theorem stack(win: Bool): Fresh(world(win), shared(win), local, [node(win)]) {
+        Fresh::mk(has_local(win), different(ne_of_same(0, 1, Refl())), λ hit => match hit {
+            Inl(bad) => different(ne_of_same(1, 2, Refl()), bad),
+            Inr(no) => no,
+        })
+    }
+
+    namespace Sources({ win: Bool }, b: Sources(win), call: Bool) {
+        theorem untouched({ p: Store::Address }, { n: ℕ }, safe: Protected(world(win), p, n)):
+            Store::Pointers::Preserves(input(win, call), b.released(call).heap, p, n)
+        {
+            have first: Store::Pointers::Preserves(input(win, call), b.posted(call).heap, p, n) :=
+                safe.bytes(b.publish(call).added.links.effect);
+            rw(b.first(call)) in first;
+            Store::Pointers::Preserves::chain(first, safe.isolate(b.removed(call)))
+        }
+
+        theorem queue: Ring(world(win), b.released(call).heap, shared(win), []) {
+            let add := b.publish(call).added.links;
+            have sep := separate(win);
+            have other: Queue::Disjoint([pool], [shared(win)]) := λ p here => match here {
+                Inl(eq) => sep(p, Inl(eq)),
+                Inr(no) => false_elim(no),
+            };
+            have step: Ring(world(win), b.posted(call).heap, shared(win), []) :=
+                add.side(layout(win), empty(win, call), other, sep(node(win), Inr(Inl(Refl()))));
+            rw(b.first(call)) in step;
+            b.removed(call).side(layout(win), step, sep)
+        }
+
+        theorem one: Store::Pointers::Scalar(b.released(call).heap, task(call).cell(win), 4, 1) {
+            by c_retain(b.untouched(call, count(win, call)), active(win, call))
+        }
+
+        theorem registered_slots: SavedSlots(win, b.released(call).heap) {
+            have keep := slots(win, call);
+            have owner: Protected(world(win), Store::offset(handle_at(win), 8), 8) :=
+                match win {
+                    false => after(false, _, _, le_of_leb(Refl())),
+                    true => after(true, _, _, le_of_leb(Refl())),
+                };
+            have cb: Protected(world(win), Store::offset(handle_at(win), path(win).saved), 8) :=
+                match win {
+                    false => after(false, _, _, le_of_leb(Refl())),
+                    true => after(true, _, _, le_of_leb(Refl())),
+                };
+            SavedSlots::mk(Store::Pointers::Preserves::chain(keep.owner, b.untouched(call, owner)),
+                Store::Pointers::Preserves::chain(keep.callback, b.untouched(call, cb)))
+        }
+    }
+}

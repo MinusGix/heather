@@ -1,0 +1,82 @@
+// Recover both queues after all writes by the submitter. Read
+// the counter as one, and retain both registered callback slots.
+export import self::initial;
+import examples::c::tactic::across;
+import std::data::bitvec::ring;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace C::Source::Links::Queue::Callback::Demo {
+    theorem ring(
+        { w: World }, { a: Store::Address }, { m: Store::Pointers::Heap },
+        live: Record(w, a, true),
+        first: Store::Pointers::Holds(m, Store::offset(a, 0), Some(a)),
+        last: Store::Pointers::Holds(m, Store::offset(a, 8), Some(a)),
+    ): Ring(w, m, a, []) {
+        have edge := Edge::mk(first, last);
+        Ring::mk(live, Triv, (λ h => h, Triv), edge, edge, Triv)
+    }
+
+    struct SavedSlots(win: Bool, m: Store::Pointers::Heap) {
+        owner: Store::Pointers::Preserves(registered(win), m, Store::offset(handle_at(win), 8), 8),
+        callback: Store::Pointers::Preserves(registered(win), m, Store::offset(handle_at(win), path(win).saved), 8),
+    }
+
+    theorem slots(win: Bool, call: Bool): SavedSlots(win, input(win, call)) {
+        match win {
+            false => SavedSlots::mk(by c_preserve, by c_preserve),
+            true => SavedSlots::mk(by c_preserve, by c_preserve),
+        }
+    }
+
+    theorem data(win: Bool, call: Bool): Store::Pointers::Holds(input(win, call), request, Some(token)) {
+        match win {
+            false => by c_pointer,
+            true => by c_pointer,
+        }
+    }
+
+    theorem active(win: Bool, call: Bool): Store::Pointers::Scalar(input(win, call), task(call).cell(win), 4, 1) {
+        have r := ready(win, call);
+        have stored := r.count(syms);
+        rw(BitVec::zero_add) in stored;
+        match win generalizing (r, stored) {
+            false => by c_across(stored, r.apart),
+            true => by c_across(stored, r.apart),
+        }
+    }
+
+    theorem empty(win: Bool, call: Bool): Ring(world(win), input(win, call), shared(win), []) {
+        match win {
+            false => ring(has_shared(false), by c_pointer, by c_pointer),
+            true => ring(has_shared(true), by c_pointer, by c_pointer),
+        }
+    }
+
+    fn locked(win: Bool, call: Bool) → State { State::mk(world(win), input(win, call)) }
+
+    theorem pool_empty(win: Bool, call: Bool): Ring(world(win), input(win, call), pool, []) {
+        match win {
+            false => ring(has_pool(false), by c_pointer, by c_pointer),
+            true => ring(has_pool(true), by c_pointer, by c_pointer),
+        }
+    }
+
+    theorem free(win: Bool): Fresh(world(win), pool, node(win), []) {
+        Fresh::mk(has_node(win), λ eq => ne_of_same(3, 2, Refl(), cong_fn(λ (a: Store::Address) => a.fst, eq)), λ bad => bad)
+    }
+
+    theorem word(win: Bool, call: Bool): Store::Pointers::Scalar(input(win, call), idle, 4, 0) {
+        match win {
+            false => by c_value,
+            true => by c_value,
+        }
+    }
+
+    theorem lock(win: Bool, call: Bool): Posting::Access(globals, task(call).node(win), locked(win, call), [], 0) {
+        Posting::Access::mk(layout(win), pool_empty(win, call), free(win),
+            by c_region(live(4, 0, 4, by omega, by omega)), idle_outside(win), word(win, call))
+    }
+}

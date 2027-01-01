@@ -1,0 +1,88 @@
+// The four queue locations are in different allocations. The
+// request's six pointers precede its node. The active count precedes
+// the loop queue. Neither argument requires a new allocation.
+export import self::sample;
+import std::core::bool;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Source::Links::Queue::Callback::Demo {
+    theorem slot(
+        { win: Bool }, { p: Store::Address },
+        r: Record(world(win), p, true),
+    ): p.fst < 4 ∧ p.snd = position(win, p.fst) {
+        have h: objects(win).world().object(p) = true := r.typed;
+        ⟨by ground(objects, h), by ground(objects, separate_blocks, h)⟩
+    }
+
+    theorem before(
+        win: Bool, a: Store::Address, n: ℕ,
+        room: a.snd + n <= position(win, a.fst),
+    ): Protected(world(win), a, n) {
+        λ p r => if same: a.fst = p.fst {
+            have at := slot(r).right;
+            rw(-same) in at;
+            Store::Separate::ordered(by omega)
+        } else {
+            Store::Separate::distinct(same)
+        }
+    }
+
+    theorem after(
+        win: Bool, a: Store::Address, n: ℕ,
+        room: position(win, a.fst) + 16 <= a.snd,
+    ): Protected(world(win), a, n) {
+        λ p r => if same: a.fst = p.fst {
+            have at := slot(r).right;
+            rw(-same) in at;
+            Store::Separate::swap(Store::Separate::ordered(by omega))
+        } else {
+            Store::Separate::distinct(same)
+        }
+    }
+
+    theorem count(win: Bool, call: Bool): Protected(world(win), task(call).cell(win), 4) {
+        match win {
+            false => before(false, _, _, le_of_leb(Refl())),
+            true => before(true, _, _, le_of_leb(Refl())),
+        }
+    }
+
+    theorem private(win: Bool, call: Bool): Posting::Private(win, task(call), world(win)) {
+        match win {
+            false =>
+                Posting::Private::mk(before(false, _, _, le_of_leb(Refl())), before(false, _, _, le_of_leb(Refl()))),
+            true => Posting::Private::mk(before(true, _, _, le_of_leb(Refl())), before(true, _, _, le_of_leb(Refl()))),
+        }
+    }
+
+    theorem idle_outside(win: Bool): Protected(world(win), idle, 4) {
+        λ p r => {
+            have bound := slot(r).left;
+            have neq: 4 ≠ p.fst := by omega;
+            Store::Separate::distinct(neq)
+        }
+    }
+
+    theorem has_pool(win: Bool): Record(world(win), pool, true) {
+        Record::mk(Refl(), live(3, 0, 16, by omega, by omega))
+    }
+
+    theorem has_local(win: Bool): Record(world(win), local, true) {
+        Record::mk(Refl(), live(1, 0, 16, by omega, by omega))
+    }
+
+    theorem has_node(win: Bool): Record(world(win), node(win), true) {
+        match win {
+            false => Record::mk(Refl(), live(2, 112, 16, by omega, by omega)),
+            true => Record::mk(Refl(), live(2, 160, 16, by omega, by omega)),
+        }
+    }
+
+    theorem has_shared(win: Bool): Record(world(win), shared(win), true) {
+        match win {
+            false => Record::mk(Refl(), live(0, 120, 16, by omega, by omega)),
+            true => Record::mk(Refl(), live(0, 192, 16, by omega, by omega)),
+        }
+    }
+}

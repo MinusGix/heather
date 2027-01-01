@@ -422,6 +422,53 @@ target/release/examples/proof_slice "$src" target/history.k1 target/history-proo
   "$v"::Visit::done "$v"::Visit::completes "$c"::Wake::absent "$c"::Wake::present "$c"::Wake::active
 ```
 
+### Construct a request from its initial bytes
+
+The example starts with two self-linked queues, a registered
+async handle, a token in `req->data` and zero active and idle
+counts. The [object map](sample.hthr) gives each live object a
+separate block with 4,096 bytes of backing storage. Types and
+field positions use the measured sizes. The requests and loops
+occupy just part of those blocks.
+
+1. [Run initialization](initial.hthr) using an already complete
+   `uv_once`. The lock reply leaves the heap unchanged.
+2. [Read back the slots](room.hthr) written before submission.
+   The actual entry stores preserve both rings, the idle count,
+   the data token and the async registration. The active count
+   becomes one.
+3. [Execute the posting code](programs.hthr) and return zero
+   with three service replies. The worker starts on the very same
+   heap. [Insertion, removal and reset](pool.hthr) preserve the
+   separate completion queue.
+4. [Run the worker](ordinary.hthr). The application work function
+   receives the original request. Use a returning service with
+   unchanged memory for work, send and the lock replies in this
+   schedule. The result includes release of the loop mutex.
+
+The client supplies checked definitions in `Sources`. The example
+builds the heap, rights, register of live objects and service
+replies. It works with both ABI layouts and with and without an
+application callback.
+
+Two changes made this example cheaper to check. [`c_block`](../tactic/block.hthr)
+uses the round trip from a natural number through an unsigned
+64-bit size. The count proof reuses [`Ready::count`](../submit/fields.hthr)
+and the zero-addition law. Direct reduction hit a 30 million
+step limit on each of those declarations. The revised proofs
+fit a 5 million per-declaration limit. Running the
+[replay commands](#run-ordinary-jobs-from-startup-to-shutdown)
+with `src=examples/c/threadpool/ordinary.hthr` and this selection
+took 1.60 s reference and 211 ms arena (2,361 entries).
+
+```sh
+d=C::Source::Links::Queue::Callback::Demo
+target/release/examples/proof_slice "$src" target/history.k1 target/history-proof \
+  "$d"::Sources::entry_run "$d"::Sources::scheduled "$d"::Sources::invoked \
+  "$d"::Sources::one "$d"::Sources::registered_slots "$d"::slots "$d"::empty \
+  "$d"::active "$d"::lock "$d"::opened "$d"::data
+```
+
 ## Check the source
 
 Keep the [owner build and its compiler environment](../README.md#replace-the-enclosing-loop-calculation-in-a-callback).

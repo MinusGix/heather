@@ -1,0 +1,73 @@
+// A single live request on a loop with no other work. The worker
+// and loop share the same allocation identities and byte heap.
+// Each allocation contains at most one admitted queue subobject.
+export import self::wakeup;
+export import examples::c::queue::witness;
+import examples::c::tactic::block;
+import std::core::bool;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Source::Links::Queue::Callback::Demo {
+    fn loop_object → Store::Address { (0, 0) }
+
+    fn local → Store::Address { (1, 0) }
+
+    fn request → Store::Address { (2, 0) }
+
+    fn pool → Store::Address { (3, 0) }
+
+    fn idle → Store::Address { (4, 0) }
+
+    fn globals → Posting::Globals { Posting::Globals::mk((5, 0), (6, 0), idle, pool, (7, 0), (8, 0)) }
+
+    fn token → Store::Address { (14, 0) }
+
+    fn finish → Store::Address { (20, 0) }
+
+    fn application → Store::Address { (21, 0) }
+
+    fn syms → Submit::Symbols { Submit::Symbols::mk((12, 0), (22, 0), (23, 0), (24, 0)) }
+
+    fn task(call: Bool) → Submit::Task {
+        Submit::Task::mk(loop_object, request, application, if call { Some(finish) } else { None })
+    }
+
+    fn blocks(bytes: u64) → Store::Space {
+        λ i => if i < 15 { Some(Store::Block::mk(bytes, true)) } else { None }
+    }
+
+    fn space → Store::Space { blocks(4096) }
+
+    fn config(win: Bool) → Worker::Heap::Config {
+        Worker::Heap::Config::mk(win, globals, (9, 0), (10, 0), (11, 0),
+            λ _ p => Store::Subobject::Range::mk((p.fst, 0), if p.fst = 2 { Notify::request_size(win) } else { 0 }))
+    }
+
+    fn shared(win: Bool) → Store::Address { Store::offset(loop_object, Worker::queue_offset(win)) }
+
+    fn node(win: Bool) → Store::Address { task(false).node(win) }
+
+    fn position(win: Bool, i: ℕ) → ℕ {
+        if i = 0 { Worker::queue_offset(win) } else { if i = 2 { node(win).snd } else { 0 } }
+    }
+
+    fn objects(win: Bool) → Objects {
+        let raw := separate_blocks(space, position(win));
+        Objects::mk(space, λ a => if a.fst < 4 { raw.typed(a) } else { false },
+            λ a b x y => raw.apart(a, b, by ground(x), by ground(y)))
+    }
+
+    fn world(win: Bool) → World { objects(win).world() }
+
+    theorem layout(win: Bool): Layout(world(win)) { objects(win).layout }
+
+    theorem allocated(bytes: u64, i: ℕ, id: i < 15): blocks(bytes)(i) = Some(Store::Block::mk(bytes, true)) {
+        by ground(blocks, id)
+    }
+
+    theorem live(i, at, len: ℕ, id: i < 15, size: at + len <= 4096): Store::Region(space, (i, at), len, true) {
+        have block: space(i) = Some(Store::Block::mk(4096, true)) := allocated(4096, i, id);
+        by c_block(4096, block, size)
+    }
+}

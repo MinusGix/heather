@@ -1,0 +1,21 @@
+// Prove permissions from a live block of a known size. Keep the
+// argument to the u64 conversion symbolic so that replay uses the
+// round-trip lemma instead of expanding the word one bit at a time.
+export import self::region;
+import std::core::bool;
+import std::core::option;
+import std::data::bitvec::nat;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_block(
+    { s: C::Store::Space }, { p: C::Store::Address }, { n: ℕ }, { write: Bool }, size: ℕ, { writable: Bool },
+    live: s(p.fst) = Some(C::Store::Block::mk(BitVec::of_nat(n := 64, size), writable)),
+    fits: OrSay(p.snd + n <= size, "region extends beyond allocation") := by omega,
+    width: OrSay(size < 2^64, "allocation size wraps in u64") := by omega,
+    granted: OrSay((write && ! writable) = false, "allocation is read-only") := by compute,
+): C::Store::Region(s, p, n, write) {
+    have count := BitVec::to_nat_of_nat(64, size, width);
+    have bound: p.snd + n <= BitVec::of_nat(n := 64, size).to_nat() := { rw(count); fits };
+    C::Store::Region::mk(C::Store::Block::mk(BitVec::of_nat(n := 64, size), writable), live, bound, granted)
+}

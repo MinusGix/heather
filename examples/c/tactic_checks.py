@@ -1197,6 +1197,34 @@ namespace C::Store::Path::Controls {
 """
 
 
+REGIONS = """import examples::c::tactic::block;
+import std::core::bool;
+import std::core::option;
+
+namespace C::Store::Path::Controls(s: Space, p: Address) {
+    theorem beyond(h: s(p.fst) = Some(Block::mk(4096, true)), at: p.snd = 4089):
+        Region(s, p, 8, false) {
+        by c_block(4096, h)
+    }
+
+    theorem read_only(h: s(p.fst) = Some(Block::mk(4096, false)), at: p.snd = 0):
+        Region(s, p, 4096, true) {
+        by c_block(4096, h)
+    }
+
+    theorem wrapped(n: ℕ, h: s(p.fst) = Some(Block::mk(BitVec::of_nat(n := 64, n), true)),
+        low: 2^64 <= n, at: p.snd = 0): Region(s, p, 1, true) {
+        by c_block(n, h)
+    }
+
+    theorem wrong_block(i: ℕ, h: s(i) = Some(Block::mk(4096, true)), at: p.snd = 0):
+        Region(s, p, 8, false) {
+        by c_block(4096, h)
+    }
+}
+"""
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("import examples::c::queue::insert;\n"
@@ -1209,6 +1237,7 @@ def exercise(tmp):
                       "import examples::c::tactic::enclosing_tests;\n"
                       "import examples::c::tactic::adjacent_tests;\n"
                       "import examples::c::tactic::blocks_tests;\n"
+                      "import examples::c::tactic::block_tests;\n"
                       "import examples::c::threadpool::iteration;\n"
                       "import examples::c::threadpool::arrival;\n"
                       "import examples::c::threadpool::limited;\n"
@@ -1222,6 +1251,12 @@ def exercise(tmp):
                                            "bytes", "containers", "widen", "returns", "frames", "outputs", "pointers")))
     check(source, wire=source.with_suffix(".k1"), seconds=600, arena_fuel=3_000_000_000)
     blocks = re.findall(r"theorem (\w+)[(:]", BLOCKS)
+    regions = re.findall(r"theorem (\w+)\(", REGIONS)
+    errors = refuses(tmp / "bad_regions.hthr", REGIONS, regions, marker="c_block")
+    hints = ("region extends beyond allocation", "allocation is read-only", "allocation size wraps", "type mismatch")
+    for msg, hint in zip(errors, hints, strict=True):
+        if hint not in msg:
+            raise ValueError(msg)
     errors = refuses(tmp / "bad_blocks.hthr", BLOCKS, blocks, marker="c_disjoint")
     hints = ["source ranges may overlap"] * 4 + ["a later write may break", "a later write may change"]
     for msg, hint in zip(errors, hints, strict=True):
@@ -1378,7 +1413,7 @@ def exercise(tmp):
             raise ValueError(msg)
     count = sum(map(len, (entries, schedule, interact, iterate, then, safe, protocol, cycles, short, steps,
                           start, bounds, enclosing, adjacent, blocks, keep, outputs, activation, depth, projection, across,
-                          assignments, traces, spans,
+                          assignments, traces, spans, regions,
                           restored, updates, names, more, answers, fields)))
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 

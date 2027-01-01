@@ -1,0 +1,72 @@
+// The entry and the two local handlers come from one verified
+// submission input. The pool's post input is the one shared with
+// the worker. The same API is used to drain the completion queue.
+export import self::room;
+export import examples::c::post::history;
+export import examples::c::queue::side;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback::Demo {
+    struct Sources(win: Bool) {
+        entry: Submit::Input,
+        thread: Worker::Input,
+        api: Routines,
+        posting: Posting::Helpers,
+        submit: Submit::Verified(entry, win),
+        worker: Worker::Verified(thread, win, api),
+        post: Posting::Verified(thread.shared, posting),
+    }
+
+    theorem different({ a, b: Store::Address }, neq: a.fst ≠ b.fst): a ≠ b {
+        λ h => neq(cong_fn(λ (x: Store::Address) => x.fst, h))
+    }
+
+    theorem ordinary(win: Bool, call: Bool): Worker::Heap::Ordinary(config(win), task(call).node(win)) {
+        ⟨different(ne_of_same(2, 9, Refl())), different(ne_of_same(2, 8, Refl()))⟩
+    }
+
+    fn initial(win: Bool) → Posting::Before(space) { Posting::Before::mk(world(win), Refl()) }
+
+    namespace Sources({ win: Bool }, b: Sources(win), call: Bool) {
+        fn publish → Posting::Published(b.thread.shared, b.posting, globals, win, task(call), syms,
+            history(b.submit, call).post(), world(win), locked(win, call), [], 0)
+        {
+            b.post.publish(opened(b.submit, call), initial(win),
+                Posting::Held::mk(λ _ _ => Refl(), λ _ _ => Refl()), private(win, call), lock(win, call))
+        }
+
+        fn posted → State { b.publish(call).added.after() }
+
+        fn log → Submission::Path {
+            Submission::Replay::log(history(b.submit, call), initial(win), b.publish(call), b.posted(call), b.posted(call))
+        }
+
+        theorem entry_run: Submission::Run(b.entry, b.thread.shared, globals, syms, space, base(win),
+            task(call).args(), b.log(call), Submit::returned(b.posted(call).heap), 3)
+        {
+            Submission::Replay::complete(history(b.submit, call), initial(win), b.publish(call), b.posted(call), b.posted(call))
+        }
+
+        fn arrival → Worker::Heap::Arrival(config(win), task(call), syms, b.thread, b.api,
+            world(win), b.posted(call).heap, [])
+        {
+            Worker::Heap::published(b.worker, b.publish(call), layout(win), private(win, call), Triv, ordinary(win, call))
+        }
+
+        theorem first: b.posted(call).heap = b.arrival(call).taken.out { b.arrival(call).taken.steps }
+
+        fn start → Worker::Heap::Startup {
+            let s := b.posted(call);
+            Worker::Heap::Startup::mk(s, Some((13, 0)), s, s, s)
+        }
+
+        fn removed → Isolated(b.api, world(win), b.arrival(call).taken.out, pool, node(win), []) {
+            let job := b.arrival(call);
+            job.front(b.start(call)).take(job.good.helpers)
+        }
+
+        fn released → State { State::mk(world(win), b.removed(call).out) }
+    }
+}

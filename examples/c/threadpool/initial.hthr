@@ -1,0 +1,90 @@
+// A registered loop, two empty queues and zero active and idle
+// counts. Use these actual bytes on both sides of uv_once.
+export import self::permission;
+import std::core::bool;
+import std::core::option;
+
+namespace C::Source::Links::Queue::Callback::Demo {
+    fn path(win: Bool) → Owner::Layout {
+        let p := Store::Subobject::Path::mk(Notify::loop_size(win), Worker::async_offset(win),
+            if win { 224 } else { 128 }, 8, Worker::mutex_offset(win), 40);
+        Owner::Layout::mk(p, 96, 8, if win { 208 } else { 96 })
+    }
+
+    fn handle_at(win: Bool) → Store::Address { Store::offset(loop_object, Worker::async_offset(win)) }
+
+    fn runtime(win: Bool) → Store::Subobject::Runtime {
+        Store::Subobject::Runtime::mk(Store::Subobject::Objects::mk(space,
+            λ p => p = loop_object, λ p => p = handle_at(win)),
+            λ _ _ p => if p = handle_at(win) { true } else { false }, λ _ _ => 25)
+    }
+
+    fn marked → Store::Pointers::Heap {
+        Store::Pointers::assign(Example::blank, request, Some(token))
+    }
+
+    fn middle(win: Bool) → Store::Pointers::Heap {
+        Store::Pointers::assign(marked, Store::offset(handle_at(win), 8), Some(loop_object))
+    }
+
+    fn registered(win: Bool) → Store::Pointers::Heap {
+        Store::Pointers::assign(middle(win), Store::offset(handle_at(win), path(win).saved), Some((25, 0)))
+    }
+
+    fn reset(m: Store::Pointers::Heap, h: Store::Address) → Store::Pointers::Heap {
+        Store::Pointers::assign(Store::Pointers::assign(m, Store::offset(h, 0), Some(h)),
+            Store::offset(h, 8), Some(h))
+    }
+
+    fn base(win: Bool) → Store::Pointers::Heap {
+        let m := reset(reset(registered(win), pool), shared(win));
+        let idle_zero := Store::Pointers::scalar(m, idle, 4, 0);
+        Store::Pointers::scalar(idle_zero, task(false).cell(win), 4, 0)
+    }
+
+    fn prepared(win: Bool, call: Bool) → Store::Pointers::Heap {
+        task(call).setup(win, syms, base(win), 0).heap
+    }
+
+    fn input(win: Bool, call: Bool) → Store::Pointers::Heap {
+        task(call).submit(win, syms, prepared(win, call)).heap
+    }
+
+    theorem whole(win: Bool): Store::Region(space, loop_object, Notify::loop_size(win), true) {
+        match win {
+            false => live(0, 0, 848, by omega, by omega),
+            true => live(0, 0, 472, by omega, by omega),
+        }
+    }
+
+    theorem room(win: Bool): Store::Region(space, request, Notify::request_size(win), true) {
+        match win {
+            false => live(2, 0, 128, by omega, by omega),
+            true => live(2, 0, 176, by omega, by omega),
+        }
+    }
+
+    theorem ready(win: Bool, call: Bool): Submit::Ready(win, space, base(win), task(call), 0) {
+        Submit::Ready::mk(room(win), whole(win), by c_value, by c_disjoint)
+    }
+
+    fn history(
+        { y: Submit::Input },
+        { win: Bool },
+        verified: Submit::Verified(y, win),
+        call: Bool,
+    ) → Submit::History(y, win, syms, task(call)) {
+        Submit::History::mk(verified, space, base(win), 0, ready(win, call), space, prepared(win, call),
+            room(win), λ _ _ => Refl())
+    }
+
+    fn once → Submit::Service {
+        λ guard init a m b u => guard = syms.guard ∧ init = syms.init ∧ b = a ∧ u = m
+    }
+
+    theorem opened(
+        { y: Submit::Input }, { win: Bool }, verified: Submit::Verified(y, win), call: Bool,
+    ): Submit::Runs(y, win, syms, task(call), once, history(verified, call)) {
+        history(verified, call).run(⟨Refl(), Refl(), Refl(), Refl()⟩)
+    }
+}

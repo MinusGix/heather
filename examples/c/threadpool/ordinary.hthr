@@ -1,0 +1,54 @@
+// Use the state left by unlock for all three provider replies up
+// to the loop lock. No task pointers or queue links are assumed.
+export import self::pool;
+import examples::c::store::view;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback::Demo {
+    theorem work_slot(win: Bool, call: Bool): Store::Region(space, Store::offset(task(call).job(win), 0), 8, true) {
+        match win {
+            false => by c_region(room(false)),
+            true => by c_region(room(true)),
+        }
+    }
+
+    namespace Sources({ win: Bool }, b: Sources(win), call: Bool) {
+        theorem home: Worker::Heap::Home(win, task(call), b.released(call)) {
+            Worker::Heap::Home::mk(room(win).readable, whole(win).readable)
+        }
+
+        theorem access: Worker::Heap::Access(config(win), b.released(call), task(call)) {
+            Worker::Heap::Access::enclosing(b.home(call).record, Refl(), Refl())
+        }
+
+        theorem grant: Worker::Heap::AccessAtLock(win, task(call), b.released(call), []) {
+            Worker::Heap::AccessAtLock::mk(b.home(call), work_slot(win, call), private(win, call), layout(win),
+                b.queue(call), fresh(win))
+        }
+
+        fn visit → Worker::Heap::Visit(config(win), task(call), syms, b.thread, b.entry, b.api, []) {
+            let s := b.released(call);
+            let unchanged := Worker::Heap::Returning::same(win, task(call), s.heap);
+            Worker::Heap::Visit::mk(world(win), b.posted(call).heap, [], b.arrival(call), b.submit, b.start(call),
+                s, Posting::Held::mk(λ _ _ => Refl(), λ _ _ => Refl()), b.access(call), s, unchanged, b.home(call),
+                s, unchanged, b.grant(call))
+        }
+
+        fn result → State { b.visit(call).result().posted() }
+
+        theorem scheduled: Worker::Heap::Observed(config(win), b.thread.load(win), b.posted(call), Some((13, 0)),
+            b.visit(call).initial().trace(config(win), b.visit(call).passed(b.result(call), b.result(call))))
+        {
+            b.visit(call).handoff(b.visit(call).result().owner, b.result(call))
+        }
+
+        theorem invoked: b.entry.dispatch(space, b.released(call).heap,
+            config(win).chars(space, task(call).job(win)), task(call).job(win)) =
+            Some(Submit::Call::mk(application, request))
+        {
+            b.visit(call).work_call
+        }
+    }
+}
