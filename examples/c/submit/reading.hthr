@@ -61,7 +61,7 @@ namespace C::Object::Submit {
     ): Read(own, c, q, offset, bias, m, h) {
         have access := Rights::reading(own := own.using(c.body.features), _, 8, bytes);
         have grant: q.lookup(own.using(c.body.features), c.pc(bias)) := {
-            rw(Middle::lookup);
+            rw(Middle::lookup, Reloc::Relative::effective_at);
             match q.method {
                 direct(_) => Triv,
                 before => access,

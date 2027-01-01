@@ -4,15 +4,29 @@
 export import self::prefix;
 export import examples::c::transfer::shuffle;
 import std::data::list::list;
+import x86::Thread::Act;
+import x86::Thread::Operands;
 import x86::Thread::Pieces;
 
 namespace C::Object::Submit {
     namespace Held(q: Held) {
-        fn owner(win: Bool) → Linear { q.request + bv(if win { 152 } else { 104 }, 64) }
+        fn owner(win: Bool) → Linear { Act::moved(q.request, bv(if win { 152 } else { 104 }, 64)) }
 
-        fn job(win: Bool) → Linear { q.request + bv(if win { 136 } else { 88 }, 64) }
+        fn job(win: Bool) → Linear { Act::moved(q.request, bv(if win { 136 } else { 88 }, 64)) }
 
-        fn callback(win: Bool) → Linear { q.request + bv(if win { 144 } else { 96 }, 64) }
+        fn callback(win: Bool) → Linear { Act::moved(q.request, bv(if win { 144 } else { 96 }, 64)) }
+
+        theorem owner_at(win: Bool): q.owner(win) = q.request + bv(if win { 152 } else { 104 }, 64) {
+            Follows::moved_sum(_, _).symm
+        }
+
+        theorem job_at(win: Bool): q.job(win) = q.request + bv(if win { 136 } else { 88 }, 64) {
+            Follows::moved_sum(_, _).symm
+        }
+
+        theorem callback_at(win: Bool): q.callback(win) = q.request + bv(if win { 144 } else { 96 }, 64) {
+            Follows::moved_sum(_, _).symm
+        }
 
         fn link(win: Bool) → Effect::Put { Effect::Put::mk(q.owner(win), 8, q.loop) }
 

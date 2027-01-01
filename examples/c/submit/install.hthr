@@ -34,7 +34,7 @@ namespace C::Object::Submit {
 
         theorem packed(win: Bool, m: Bytewise, x, y, a: Linear): q.fused(win, m, x, y)(a) = q.assign(win, m, x, y)(a) {
             have e: q.job(win) + bv(8, 64) = q.callback(win) := {
-                rw(job, Linear::plus_plus);
+                rw(job_at, callback_at, Linear::plus_plus);
                 match win {
                     false => Refl(),
                     true => Refl(),
@@ -75,6 +75,7 @@ namespace C::Object::Submit {
     theorem Params::installed(q: Params, win: Bool, m: Bytewise, x, y: Linear):
         q.held(win).assign(win, m, x, y) = Effect::apply(m, q.handlers(win, x, y))
     {
+        rw(Held::assign, Held::set, Held::owner_at, Held::job_at, Held::callback_at);
         match win {
             false => Refl(),
             true => Refl(),

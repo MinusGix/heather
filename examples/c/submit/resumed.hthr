@@ -51,7 +51,7 @@ namespace C::Object::Submit {
         {
             have held: c.prefix.held(z) = r.init.held() := r.init.registers(g, first).held;
             have loaded := Location::read(p.worker, r.read);
-            rw(Middle::memory, held, g.entry.pc, Held::result, loaded.value.trans(r.work), p.callback, r.done);
+            rw(Middle::memory, Reloc::Relative::effective_at, Reloc::Relative::effective_at, held, g.entry.pc, Held::result, loaded.value.trans(r.work), p.callback, r.done);
             have assigned := Project::params(r.init.map, j.task).installed(c.prefix.win(), z.mem,
                 r.init.map.at(j.syms.work), r.init.map.at(j.syms.done));
             cong_fn(λ (m: Bytewise) => m(a), assigned)
