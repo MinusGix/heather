@@ -41,13 +41,17 @@ the value of usually means that its name isn't listed.
    computed for one is kept.
 2. **Evaluate** (`evaluate.rs`). A call stays as written until its function is listed or
    can take a step on its argument. Every step is a conversion, so it needs no proof.
+   For a projection, try to find the constructor and take the field before evaluating
+   its siblings. For a match on a parameter, try that parameter first. If the call
+   stays, evaluate the other arguments too, so the whole call can match a rule.
 3. **Learn** (`learn.rs`). Each fact is evaluated, rewritten and taken apart. An
    equation between constructors gives one for each field, or a contradiction. `(a && b)
    == true` gives both halves. A test `beq(a, b) == true` gives `a == b` if its type
    has a `LawfulEq`. An implication is used once its condition is known. The condition can be made of `∧`, `∨`
    and `¬`: `¬(p ∧ q)` is known if `¬p` or `¬q` is.
 4. **Rewrite** (`rules.rs`). Equations replace their left side everywhere. Listed rules
-   are matched up to evaluation.
+   are matched up to evaluation. The head of a call rules out unrelated functions.
+   Rules with a variable in that position keep their place in the order of the search.
 5. **Arithmetic** (`numbers.rs`). Claims about numbers go to `omega`, the ones closest
    to the goal first. A few small numbers are tried before, since most claims that don't
    follow fail for one of those. If the claims don't suffice, `model.rs` looks for numbers that show it,
@@ -80,14 +84,17 @@ Before all that, it looks at the claims as they are written (`unopened`). If the
 `omega` can prove it from those about numbers with every call as an unknown, nothing has to be opened. So
 `f(x) < 5` and `5 <= f(x)` contradict each other without a look at `f`.
 
-Then it looks whether the listed facts contradict each other, without the context. That can be large and have nothing to
-do with them. Until then not even its types are opened.
+For a closed goal such as `0 < 8`, `ground` can try a proof before entering the context.
+Even with variables, it tries to close the goal from the listed facts without splitting
+into cases. Next it uses the claims in scope and opens fields of records mentioned
+in the goal or given facts. The full search puts back the other fields in context
+order. Even a record that the goal never mentions can hold the proof. When the
+goal itself is expensive to compute, try all the fields before computing it again.
 
-It then tries with the goal and the listed facts only, then with the whole context.
-Many contexts hold a lot that has nothing to do with the goal. For a goal without
-variables, such as `0 < 8`, it doesn't even look at the context at first.
-
-**What isn't known yet.** A listed fact can have holes of its own, as in `ground(both(_, h))`. They stand for
+**What isn't known yet.** In `f(_, by ground, h)`, the type of `h` may tell what the first
+argument is. If the goal still depends on it, the bare tactic waits. A failed search
+keeps the first dead end as terms and prints them only if a diagnostic is needed.
+A listed fact can have holes of its own, as in `ground(both(_, h))`. They stand for
 anything. A hole from around the call is different: something else will fill it, so a fact about one is an error, and
 the call is tried again later.
 

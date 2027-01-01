@@ -294,6 +294,35 @@ theorem given_numbers_first(x: ℕ, around: up(1000000) = x, h: 0 < 0): x = 7 { 
 
 theorem given_values_first(x: ℕ, around: up(1000000) = x, b: Bool, h: b = true, k: b = false): x = 7 { by ground(h, k) }
 
+// Only the selected field, half or arm should compute.
+fn expensive_dot(c: Color) → Dot { Dot { at: up(1000000), color: c, name: None } }
+
+theorem only_color(c: Color): expensive_dot(c).color = c { by ground(expensive_dot) }
+
+theorem only_first(x: ℕ): (x, up(1000000)).fst = x { by ground }
+
+theorem only_left: (false && is_small(up(1000000))) = false { by ground }
+
+// A record absent from the goal can still supply the proof on the full pass.
+struct Tagged(b: Bool) {
+    tag: ℕ,
+    yes: b = true,
+}
+
+theorem from_record(b: Bool, t: Tagged(b)): b = true { by ground }
+
+theorem given_before_context(b: Bool, h: b = true, x: ℕ, around: up(1000000) = x): (! b) = false { by ground(h) }
+
+// The goal itself may be too expensive. A contradiction in the context suffices.
+theorem impossible_context(x: ℕ, h: 0 < 0): up(1000000) = x { by ground }
+
+struct Impossible {
+    tag: ℕ,
+    bad: 0 < 0,
+}
+
+theorem impossible_field(x: ℕ, t: Impossible): up(1000000) = x { by ground }
+
 // A function can give a function. Its recursive calls got the last argument twice.
 inductive Tree {
     never,

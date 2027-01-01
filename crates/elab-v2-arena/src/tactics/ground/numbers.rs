@@ -35,8 +35,7 @@ impl Ground<'_, '_, '_> {
         let ty = self.type_of(x)?;
         if ty == Some(nat) {
             let goal = self.equal(nat, x, y)?;
-            let part = State { goal, ..s.clone() };
-            let Some(proof) = self.arithmetic(&part)? else { return Ok(false) };
+            let Some(proof) = self.arithmetic(s, goal)? else { return Ok(false) };
             out.push(Equation { ty: nat, left: x, right: y, proof });
             return Ok(true);
         }
@@ -48,7 +47,7 @@ impl Ground<'_, '_, '_> {
         let ((f, a), (g, b)) = (self.el.a.head_args(x), self.el.a.head_args(y));
         if f != g {
             // `v ++ w := t` is known, and `t` is compared with another `++`.
-            for e in s.equations.clone() {
+            for &e in &s.equations {
                 if e.right == x && !b.is_empty() && self.el.a.head_of(e.left) == g {
                     out.push(Equation { ty: e.ty, left: x, right: e.left, proof: self.turned(e.ty, e.left, e.proof)? });
                     return self.apart_in(s, e.left, y, out)
@@ -67,12 +66,12 @@ impl Ground<'_, '_, '_> {
     }
 
     /// A proof of the goal, or of Empty, from what is known about numbers.
-    pub(super) fn arithmetic(&mut self, s: &State) -> Result<Option<Local>> {
+    pub(super) fn arithmetic(&mut self, s: &State, target: Local) -> Result<Option<Local>> {
         let nat = self.el.a.put(N::Nat)?;
         let empty = self.el.a.put(N::Empty(0))?;
-        let own = self.is_number_claim(s.goal);
-        if let Some(proof) = self.constants(s.goal)? { return Ok(proof) }
-        let goal = if own { s.goal } else { empty };
+        let own = self.is_number_claim(target);
+        if let Some(proof) = self.constants(target)? { return Ok(proof) }
+        let goal = if own { target } else { empty };
         if own && let Some(proof) = self.shown_before(goal) { return Ok(Some(proof)) }
         let mut facts: Vec<Fact> = s.facts.iter().copied().filter(|f| self.is_number_claim(f.prop)).collect();
         for e in &s.equations {
@@ -86,11 +85,11 @@ impl Ground<'_, '_, '_> {
         // What is known about one number alone can already be impossible, and so
         // can a claim about none, such as `1 <= 0`.
         for i in 0..facts.len() {
-            if numbers[i].is_empty() && let Some(proof) = self.linear(s, empty, vec![facts[i]], false)? { return self.absurd(s.goal, proof).map(Some) }
+            if numbers[i].is_empty() && let Some(proof) = self.linear(s, empty, vec![facts[i]], false)? { return self.absurd(target, proof).map(Some) }
             let &[x] = &numbers[i][..] else { continue };
             let set: Vec<Fact> = facts.iter().zip(&numbers).filter(|(_, n)| n[..] == [x]).map(|(f, _)| *f).collect();
             if set.len() < 2 || set[0].prop != facts[i].prop { continue }
-            if let Some(proof) = self.linear(s, empty, set, false)? { return self.absurd(s.goal, proof).map(Some) }
+            if let Some(proof) = self.linear(s, empty, set, false)? { return self.absurd(target, proof).map(Some) }
         }
         let mut sets: Vec<(Vec<Fact>, bool)> = vec![];
         let mut taken = vec![false; facts.len()];
@@ -125,7 +124,7 @@ impl Ground<'_, '_, '_> {
             let about: Vec<Local> = set.iter().map(|f| f.prop).chain([goal]).collect();
             if let Some(proof) = self.linear(s, goal, set, true)? {
                 if own { self.keep(goal, proof)?; return Ok(Some(proof)) }
-                return self.absurd(s.goal, proof).map(Some);
+                return self.absurd(target, proof).map(Some);
             }
             if self.gap && (own || open.is_empty()) { open = if own { vec![goal] } else { about } }
         }
@@ -280,7 +279,7 @@ impl Ground<'_, '_, '_> {
     fn below(&mut self, s: &State, x: Local, limit: u64) -> Result<Option<Local>> {
         let limit = self.el.a.put(N::Lit(limit))?;
         let goal = self.operation(Known::Lt, &[x, limit])?;
-        self.proved(s, goal)
+        self.arithmetic(s, goal)
     }
 
     fn is_leaf(&self, x: Local) -> bool {
@@ -442,21 +441,16 @@ impl Ground<'_, '_, '_> {
         self.el.a.apply(f, args)
     }
 
-    /// A proof of a claim about numbers from the facts at hand.
-    fn proved(&mut self, s: &State, goal: Local) -> Result<Option<Local>> { self.arithmetic(&State { goal, ..s.clone() }) }
-
     /// A number and a proof that it is not zero.
     fn positive(&mut self, s: &State, n: u64) -> Result<(Local, Option<Local>)> {
         let (zero, n) = (self.el.a.put(N::Lit(0))?, self.el.a.put(N::Lit(n))?);
         let claim = self.operation(Known::Lt, &[zero, n])?;
-        Ok((n, self.proved(s, claim)?))
+        Ok((n, self.arithmetic(s, claim)?))
     }
 
     /// The quotient or remainder of a sum by a constant, if the parts that are
     /// no multiples of it stay below it. This reads the fields of packed bytes.
-    pub(super) fn digits(&mut self, s: &State, x: Local) -> Result<Option<Equation>> {
-        let (N::Global(id, _), args) = self.el.a.head_args(x) else { return Ok(None) };
-        let (Some(k @ (Known::Over | Known::Rest)), &[a, b]) = (self.known.get(&id).copied(), &args[..]) else { return Ok(None) };
+    pub(super) fn digits(&mut self, s: &State, x: Local, k: Known, a: Local, b: Local) -> Result<Option<Equation>> {
         let N::Lit(d @ 1..) = self.el.a.get(b) else { return Ok(None) };
         let nat = self.el.a.put(N::Nat)?;
         let (mut parts, mut rest) = (vec![], 0);
@@ -492,12 +486,12 @@ impl Ground<'_, '_, '_> {
         let quotient = self.sum(&high, rest / d)?;
         let remainder = if high.is_empty() && rest / d == 0 { a } else { self.sum(&low, rest % d)? };
         let below = self.operation(Known::Lt, &[remainder, b])?;
-        let Some(below) = self.proved(s, below)? else { return Ok(None) };
+        let Some(below) = self.arithmetic(s, below)? else { return Ok(None) };
         let product = self.operation(Known::Times, &[quotient, b])?;
         let product = self.value(product)?;
         let whole = self.operation(Known::Plus, &[product, remainder])?;
         let whole = self.equal(nat, whole, a)?;
-        let Some(whole) = self.proved(s, whole)? else { return Ok(None) };
+        let Some(whole) = self.arithmetic(s, whole)? else { return Ok(None) };
         let both = self.number_law("div_mod_unique", &[a, b, quotient, remainder, whole, below])?;
         let (over, left) = (self.operation(Known::Over, &[a, b])?, self.operation(Known::Rest, &[a, b])?);
         let (p, q) = (self.equal(nat, over, quotient)?, self.equal(nat, left, remainder)?);
@@ -526,7 +520,7 @@ impl Ground<'_, '_, '_> {
             if self.less.contains(&x) { return Ok(out) }
             self.less.push(x);
             let claim = self.operation(Known::Le, &[b, a])?;
-            let fits = self.proved(s, claim);
+            let fits = self.arithmetic(s, claim);
             self.less.pop();
             if let Some(fits) = fits? {
                 let sum = self.operation(Known::Plus, &[x, b])?;

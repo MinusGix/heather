@@ -272,7 +272,7 @@ impl Ground<'_, '_, '_> {
                     return self.el.a.apply(f, &args);
                 }
                 N::Fst(p) | N::Snd(p) => {
-                    let p = self.value(p)?;
+                    let p = if matches!(self.el.a.get(p), N::Pair(..)) { p } else { self.value(p)? };
                     let first = matches!(h, N::Fst(_));
                     if let N::Pair(_, a, b) = self.el.a.get(p) {
                         x = self.el.a.apply(if first { a } else { b }, &args)?;
@@ -291,6 +291,9 @@ impl Ground<'_, '_, '_> {
                 }
                 N::Global(..) if self.is_opaque(x) => return Ok(x),
                 N::Global(id, levels) => {
+                    // A projection or a match may discard nearly the whole
+                    // call. Normalize all arguments only if the call stays.
+                    if let Some(y) = self.selected(id, levels, &args)? { x = y; continue }
                     for a in &mut args { *a = self.value(*a)?; }
                     if let Some(x) = self.packed(id, &args)? { return Ok(x) }
                     self.blocker = None;
@@ -307,6 +310,47 @@ impl Ground<'_, '_, '_> {
             let h = self.el.a.put(h)?;
             return self.el.a.apply(h, &args);
         }
+    }
+
+    /// Take a step that only needs the record or the scrutinee. Leave
+    /// dictionaries, arithmetic and calls kept for rules to `step`.
+    fn selected(&mut self, id: u32, levels: u32, args: &[Local]) -> Result<Option<Local>> {
+        if args.is_empty() || self.kept.contains(&id) { return Ok(None) }
+        if let Some(&(family, _)) = self.el.module.observations.get(&id) {
+            let f = &self.el.module.families[&family];
+            let params = f.params.len();
+            if !f.eta || f.class || args.len() <= params { return Ok(None) }
+            let mut record = args[params];
+            // Follow short chains of constructors and lets without evaluating
+            // the fields. A neutral record still gets the usual full reduction.
+            for _ in 0..16 {
+                self.el.a.tick(self.d)?;
+                let (head, parts) = self.el.a.head_args(record);
+                match head {
+                    N::Global(ctor, _) if ctor == family + 1 => {
+                        let at = params + (id - family - 2) as usize;
+                        let Some(&field) = parts.get(at) else { return Ok(None) };
+                        return self.el.a.apply(field, &args[params + 1..]).map(Some)
+                    }
+                    N::Lam(..) if !parts.is_empty() => record = self.el.a.beta(record)?,
+                    N::Global(g, ls) if !self.kept.contains(&g) && !self.known.contains_key(&g)
+                        && (self.listed.contains(&g) || self.is_small(g)?) => {
+                        let Some(body) = self.body(g, ls)? else { break };
+                        record = self.applied(body, &parts)?;
+                    }
+                    _ => break,
+                }
+            }
+        } else if matches!(self.el.module.definitions.get(id as usize), Some(Some(_)))
+            && self.known.get(&id).is_none_or(|k| matches!(k, Known::And | Known::Or | Known::Not))
+            && let Start::Match(frame) = self.start(id, levels)?
+            && frame.domains.len() <= args.len()
+            && matches!(self.el.a.get(frame.parts[frame.at]), N::Var(_))
+            && let Entered::Stepped(y) = self.entered(id, levels, args)?
+        {
+            return Ok(Some(y))
+        }
+        Ok(None)
     }
 
     /// `x`, for a record that is made of the fields of `x`.
@@ -768,8 +812,7 @@ impl Ground<'_, '_, '_> {
 
     /// Look at a proposition: unfold names until a connective shows.
     pub(super) fn exposed(&mut self, x: Local) -> Result<Local> {
-        let sealed: Vec<u32> = self.known.iter().filter(|(_, k)| matches!(k, Known::Le | Known::Lt)).map(|(id, _)| *id).collect();
-        let y = self.el.a.expose(self.el.module, x, &|id| sealed.contains(&id), self.d)?;
+        let y = self.el.a.expose(self.el.module, x, &|id| matches!(self.known.get(&id), Some(Known::Le | Known::Lt)), self.d)?;
         self.copy(y)
     }
 }

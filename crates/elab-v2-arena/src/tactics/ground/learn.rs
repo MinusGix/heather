@@ -508,14 +508,30 @@ impl Ground<'_, '_, '_> {
     /// or tests, or a rule.
     fn law_at(&mut self, s: &State, x: Local) -> Result<Option<Equation>> {
         if !self.el.a.is_closed(x) { return Ok(None) }
-        if let N::App(..) = self.el.a.get(x) {
-            let (h, args) = self.el.a.head_args(x);
-            if let N::Global(id, _) = h && self.known.get(&id) == Some(&Known::Beq) && let [ty, test, a, b] = args[..] && a == b
-                && let Some(proof) = self.law_field("same", ty, test, &[a])?
-            {
-                return Ok(Some(Equation { ty: self.boolean, left: x, right: self.truth[1], proof }));
+        if let N::App(f, b) = self.el.a.get(x) && let N::App(g, a) = self.el.a.get(f) {
+            match self.el.a.get(g) {
+                N::Global(id, _) => if let Some(&kind) = self.known.get(&id)
+                    && let Some(e) = self.binary_law(s, x, kind, a, b)? { return Ok(Some(e)) },
+                N::App(h, test) if a == b => {
+                    if let N::App(call, ty) = self.el.a.get(h) && let N::Global(id, _) = self.el.a.get(call)
+                        && self.known.get(&id) == Some(&Known::Beq)
+                        && let Some(proof) = self.law_field("same", ty, test, &[a])?
+                    {
+                        return Ok(Some(Equation { ty: self.boolean, left: x, right: self.truth[1], proof }));
+                    }
+                }
+                _ => {}
             }
-            if let N::Global(id, _) = h && self.known.get(&id) == Some(&Known::Plus) && let [a, b] = args[..] {
+            if matches!(self.el.a.get(b), N::Refl(..)) && let Some(e) = self.told_value(s, x)? { return Ok(Some(e)) }
+        }
+        if self.rules.is_empty() { Ok(None) } else { self.rule_at(s, x) }
+    }
+
+    /// The two operands are already on the application spine. Most nodes
+    /// have no law, so don't collect an argument vector for each of them.
+    fn binary_law(&mut self, s: &State, x: Local, kind: Known, a: Local, b: Local) -> Result<Option<Equation>> {
+        match kind {
+            Known::Plus => {
                 let zero = |g: &Self, x| matches!(g.el.a.get(x), N::Zero | N::Lit(0));
                 let found = if zero(self, a) { Some((b, "Ground::zero_left")) } else if zero(self, b) { Some((a, "Ground::zero_right")) } else { None };
                 if let Some((right, law)) = found {
@@ -524,7 +540,7 @@ impl Ground<'_, '_, '_> {
                 }
             }
             // A constant factor comes first.
-            if let N::Global(id, _) = h && self.known.get(&id) == Some(&Known::Times) && let [a, b] = args[..] {
+            Known::Times => {
                 let constant = |g: &Self, x| matches!(g.el.a.get(x), N::Zero | N::Lit(_) | N::Big(_));
                 if constant(self, b) && !constant(self, a) {
                     let ty = self.el.a.put(N::Nat)?;
@@ -533,18 +549,15 @@ impl Ground<'_, '_, '_> {
                 }
             }
             // Both compute on the first bit. The second can be the known one.
-            if let N::Global(id, _) = h && let Some(k @ (Known::Or | Known::And)) = self.known.get(&id).copied()
-                && let [a, b] = args[..] && self.truth.contains(&b)
-            {
+            k @ (Known::Or | Known::And) if self.truth.contains(&b) => {
                 let right = if (b == self.truth[1]) == (k == Known::Or) { b } else { a };
                 let proof = self.call(if k == Known::Or { "Ground::or_right" } else { "Ground::and_right" }, &[a, b])?;
                 return Ok(Some(Equation { ty: self.boolean, left: x, right, proof }));
             }
+            Known::Number => return self.number_of_word(x, a, b),
+            Known::Over | Known::Rest => return self.digits(s, x, kind, a, b),
+            _ => {}
         }
-        if let Some(e) = self.told_value(s, x)? { return Ok(Some(e)) }
-        if let Some(e) = self.number_of_word(x)? { return Ok(Some(e)) }
-        if let Some(e) = self.digits(s, x)? { return Ok(Some(e)) }
-        if !self.rules.is_empty() && let Some(e) = self.rule_at(s, x)? { return Ok(Some(e)) }
         Ok(None)
     }
 
@@ -581,9 +594,7 @@ impl Ground<'_, '_, '_> {
     }
 
     /// The number of a word that was made from a number.
-    fn number_of_word(&mut self, x: Local) -> Result<Option<Equation>> {
-        let (N::Global(f, _), args) = self.el.a.head_args(x) else { return Ok(None) };
-        let (Some(Known::Number), &[width, word]) = (self.known.get(&f), &args[..]) else { return Ok(None) };
+    fn number_of_word(&mut self, x: Local, width: Local, word: Local) -> Result<Option<Equation>> {
         let (N::Global(g, _), made) = self.el.a.head_args(word) else { return Ok(None) };
         let (Some(Known::Word), &[_, n]) = (self.known.get(&g), &made[..]) else { return Ok(None) };
         let Some(law) = self.el.module.known("BitVec::to_nat_of_nat_mod") else { return Ok(None) };
@@ -688,7 +699,8 @@ impl Ground<'_, '_, '_> {
             fits = fits || self.rule_at(s, left)?.is_some_and(|e| e.right != right);
             if !fits { continue }
             s.equations.remove(i);
-            s.index = s.equations.iter().enumerate().map(|(i, e)| (e.left, i)).collect();
+            s.index.remove(&left);
+            for j in i..s.equations.len() { s.index.insert(s.equations[j].left, j); }
             s.queue.push_back(Fact { prop: self.equal(ty, left, right)?, proof });
             return Ok(true);
         }
@@ -923,21 +935,36 @@ impl Ground<'_, '_, '_> {
             if !s.facts.iter().any(|f| f.prop == prop) { s.facts.push(Fact { prop, proof }) }
             return Ok(None);
         }
-        // What the new equation touches has to be looked at again.
-        let mut facts = vec![];
-        for f in std::mem::take(&mut s.facts) {
-            if self.touches(f.prop, left)? { s.queue.push_back(f) } else { facts.push(f) }
+        // Compact in place, preserving the order in which facts are tried.
+        // Usually nothing moves, so the only index edit is the new equation.
+        let mut kept = 0;
+        for i in 0..s.facts.len() {
+            let f = s.facts[i];
+            if self.touches(f.prop, left)? {
+                s.queue.push_back(f);
+            } else {
+                if kept != i { s.facts[kept] = f; }
+                kept += 1;
+            }
         }
-        s.facts = facts;
-        let mut equations = vec![];
-        for e in std::mem::take(&mut s.equations) {
+        s.facts.truncate(kept);
+        let mut kept = 0;
+        for i in 0..s.equations.len() {
+            let e = s.equations[i];
             if self.touches(e.left, left)? || self.touches(e.right, left)? {
+                s.index.remove(&e.left);
                 s.queue.push_back(Fact { prop: self.equal(e.ty, e.left, e.right)?, proof: e.proof });
-            } else { equations.push(e) }
+            } else {
+                if kept != i {
+                    s.equations[kept] = e;
+                    s.index.insert(e.left, kept);
+                }
+                kept += 1;
+            }
         }
-        equations.push(Equation { ty, left, right, proof });
-        s.index = equations.iter().enumerate().map(|(i, e)| (e.left, i)).collect();
-        s.equations = equations;
+        s.equations.truncate(kept);
+        s.index.insert(left, kept);
+        s.equations.push(Equation { ty, left, right, proof });
         Ok(None)
     }
 
@@ -1283,7 +1310,7 @@ impl Ground<'_, '_, '_> {
             N::Unit(l) => Some(self.el.a.put(N::Triv(l))?),
             _ => match s.facts.iter().find(|f| f.prop == goal) {
                 Some(f) => Some(f.proof),
-                None if self.is_order(goal) || self.is_number_claim(goal) => { let part = State { goal, ..s.clone() }; self.arithmetic(&part)? }
+                None if self.is_order(goal) || self.is_number_claim(goal) => self.arithmetic(s, goal)?,
                 None => self.apart(s, goal)?,
             },
         };

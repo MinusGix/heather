@@ -137,6 +137,7 @@ struct Ground<'e, 'a, 'b> {
     theorems: std::cell::RefCell<HashMap<u32, bool>>,
     walks: Walks,
     rules: Vec<rules::Rule>,
+    by_head: rules::ByHead,
     /// Universes in given facts that the place where they are used tells.
     loose: bool,
     loose_levels: Vec<u32>,
@@ -487,6 +488,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let truth = [el.a.put(N::Global(no, 0))?, el.a.put(N::Global(yes, 0))?];
         let boolean = el.a.put(N::Global(boolean, 0))?;
         Ok(Self {
+            by_head: rules::ByHead::default(),
             el, d, inside: 0, context: vec![], variables: vec![], holes: vec![], places: Table::default(), fixed: HashMap::default(), typed: HashMap::default(), occurring: (Local::NAT, HashMap::default()), guarded: HashMap::default(), typed_by: HashMap::default(), in_result: HashMap::default(), atoms: Table::default(), focus: vec![], listed, names: known.iter().map(|(id, k)| (*k, *id)).collect(), known, theorems: Default::default(), walks: Walks::default(), rules: vec![], offers: vec![], sides: vec![], loose: false, loose_levels: vec![], unequal: vec![], kept: HashSet::default(), trying: vec![], unused: vec![], whole: false, shallow: false, copies: Table::default(),
             universes: HashMap::default(), lists: HashMap::default(), known_lists: HashMap::default(), bodies: HashMap::default(), starts: HashMap::default(), masks: Table::default(), rooted: Table::default(), became: HashMap::default(), became_log: vec![],
             values: Table::default(), first: HashMap::default(), passing: vec![], carrying: Table::default(), left: false, inner_places: Table::default(), small: HashMap::default(), folds: HashMap::default(), sizes: Table::default(),
@@ -566,7 +568,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         facts.retain(|f| self.is_number_claim(f.prop));
         if facts.is_empty() { return Ok(None) }
         let state = State { facts, equations: vec![], index: HashMap::default(), queue: VecDeque::new(), goal, depth: 0, said: vec![] };
-        let proof = self.arithmetic(&state)?;
+        let proof = self.arithmetic(&state, goal)?;
         self.doubts.clear();
         Ok(proof)
     }
@@ -591,13 +593,20 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
             if !self.general(f, back)? && !self.both_ways(f, back)? { given.push_back(f); self.offer(f)?; }
         }
         self.keep_rules()?;
-        if let Some(proof) = self.given_alone(given.clone(), goal)? { return self.abstracted(proof, &vars) }
-        let mut queue = self.facts_around(types)?;
+        let mut defer_fields = !self.el.again;
+        if let Some(proof) = self.given_alone(given.clone(), goal, &mut defer_fields)? { return self.abstracted(proof, &vars) }
+        // Keep record projections near the goal and given facts. A record
+        // elsewhere can still constrain them, so save its place for the
+        // full search. The mask can only add work on a collision.
+        let mut focus = if defer_fields { self.open(goal)? } else { u128::MAX };
+        for f in &given { focus |= self.open(f.prop)?; }
+        let mut later = vec![];
+        let mut queue = self.facts_around(types, focus, &mut later)?;
         queue.extend(given);
         if let Some(proof) = self.unopened(queue.iter().copied().collect(), goal)? { return self.abstracted(proof, &vars) }
         let atoms = self.stuck_parts(goal)?;
         self.focus.extend_from_slice(&atoms);
-        let state = State { facts: vec![], equations: vec![], index: HashMap::default(), queue, goal, depth: 0, said: vec![] };
+        let mut state = State { facts: vec![], equations: vec![], index: HashMap::default(), queue, goal, depth: 0, said: vec![] };
         // Most goals only need the given facts, among many that are around.
         let fuel = self.el.a.levels.fuel;
         self.near = Some(fuel - fuel / 5);
@@ -607,6 +616,20 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
             // Most of these would fail, but only after every case.
             if self.el.again && self.is_vague()? { return Err(err("ground: a fact isn't known in full")) }
             (self.splits, self.stuck) = (0, None);
+            if !later.is_empty() {
+                let mut all = VecDeque::new();
+                let mut used = 0;
+                for (at, ty, x) in later {
+                    all.extend(state.queue.drain(..at - used));
+                    used = at;
+                    self.known_fields(ty, x, 0, &mut all)?;
+                }
+                all.append(&mut state.queue);
+                state.queue = all;
+                if let Some(proof) = self.unopened(state.queue.iter().copied().collect(), goal)? {
+                    return self.abstracted(proof, &vars)
+                }
+            }
             proof = self.search("in full", state)?;
         }
         let Some(proof) = proof else {
@@ -760,25 +783,47 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         }
     }
 
-    /// A proof from the given facts alone, without cases. What is around can be large
-    /// and have nothing to do with a contradiction in them.
-    fn given_alone(&mut self, queue: VecDeque<Fact>, goal: Local) -> Result<Option<Local>> {
-        if queue.is_empty() || self.context.is_empty() { return Ok(None) }
-        if let Some(proof) = self.unopened(queue.iter().copied().collect(), goal)? { return Ok(Some(proof)) }
+    /// Try the goal with just the given facts before opening context records.
+    /// Even an open goal can compute to a product of units in a match arm.
+    fn given_alone(&mut self, queue: VecDeque<Fact>, goal: Local, defer_fields: &mut bool) -> Result<Option<Local>> {
+        if self.context.is_empty() { return Ok(None) }
+        if !queue.is_empty() && let Some(proof) = self.unopened(queue.iter().copied().collect(), goal)? { return Ok(Some(proof)) }
         let mut s = State { facts: vec![], equations: vec![], index: HashMap::default(), queue, goal, depth: 0, said: vec![] };
         let rules = self.rules.clone();
-        let bad = self.saturate(&mut s)?;
+        let proof = if let Some(bad) = self.saturate(&mut s)? {
+            Some(self.absurd(goal, bad)?)
+        } else if !self.quick_goal(goal)? {
+            *defer_fields = false;
+            None
+        } else if let Some(proof) = self.obvious(&s, goal)? {
+            Some(proof)
+        } else if s.facts.iter().any(|f| self.is_number_claim(f.prop)) {
+            let empty = self.el.a.put(N::Empty(0))?;
+            self.arithmetic(&s, empty)?.map(|bad| self.absurd(goal, bad)).transpose()?
+        } else { None };
         self.rules = rules;
-        let bad = match bad {
-            None if s.facts.iter().any(|f| self.is_number_claim(f.prop)) => {
-                s.goal = self.el.a.put(N::Empty(0))?;
-                let bad = self.arithmetic(&s)?;
-                self.doubts.clear();
-                bad
+        self.doubts.clear();
+        self.stuck = None;
+        Ok(proof)
+    }
+
+    /// Try to compute the goal before looking at the context. If that is
+    /// expensive, include all fields first. Even an unrelated record may
+    /// give a contradiction, so that the goal need never compute at all.
+    fn quick_goal(&mut self, goal: Local) -> Result<bool> {
+        let (passing, became) = (self.passing.len(), self.became_log.len());
+        let rest = self.el.a.allot(50_000);
+        let result = self.value(goal);
+        self.el.a.give_back(rest);
+        match result {
+            Ok(_) => Ok(true),
+            Err(e) if (e.message == "depth" || rest > 0 && e.message == "fuel")
+                && !self.el.a.levels.stop.as_ref().is_some_and(crate::Stop::asked) => {
+                self.leave_branch(passing, became);
+                Ok(false)
             }
-            bad => bad,
-        };
-        bad.map(|bad| self.absurd(goal, bad)).transpose()
+            Err(e) => Err(e),
+        }
     }
 
     fn search(&mut self, how: &str, state: State) -> Result<Option<Local>> {
@@ -800,7 +845,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     fn enter_context(&mut self) -> Result<VecDeque<Fact>> {
         let types = self.enter_variables()?;
-        self.facts_around(types)
+        self.facts_around(types, u128::MAX, &mut vec![])
     }
 
     /// Make our variables for those of the context. Gives their types.
@@ -816,13 +861,19 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     }
 
     /// The claims in the context. To find them, every type is opened.
-    fn facts_around(&mut self, types: Vec<Local>) -> Result<VecDeque<Fact>> {
+    fn facts_around(&mut self, types: Vec<Local>, focus: u128, later: &mut Vec<(usize, Local, Local)>) -> Result<VecDeque<Fact>> {
         let mut queue = VecDeque::new();
         let unnamed = self.el.unnamed_equations();
         for (i, ty) in types.into_iter().enumerate() {
             let x = self.context[i];
             if unnamed.contains(&i) { continue }
-            if self.claims(ty)? { queue.push_back(Fact { prop: ty, proof: x }) } else { self.known_fields(ty, x, 0, &mut queue)? }
+            if self.claims(ty)? {
+                queue.push_back(Fact { prop: ty, proof: x });
+            } else if self.variable_bit(x) & focus != 0 {
+                self.known_fields(ty, x, 0, &mut queue)?;
+            } else {
+                later.push((queue.len(), ty, x));
+            }
         }
         for i in 0..self.el.lets.len() {
             let (_, depth, value, ty) = self.el.lets[i];
@@ -1681,7 +1732,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         }
         let number = self.is_order(goal);
         if number {
-            if let Some(proof) = self.arithmetic(&s)? { return Ok(Some(proof)) }
+            if let Some(proof) = self.arithmetic(&s, goal)? { return Ok(Some(proof)) }
             let open = std::mem::take(&mut self.doubts);
             if let Some(wait) = self.small_in(&s, &open)? { return self.split(s, wait) }
         }
@@ -1697,8 +1748,8 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         if !number {
             if literal {
                 let empty = self.el.a.put(N::Empty(0))?;
-                if let Some(proof) = self.arithmetic(&State { goal: empty, ..s.clone() })? { return self.absurd(goal, proof).map(Some) }
-            } else if let Some(proof) = self.arithmetic(&s)? { return Ok(Some(proof)) }
+                if let Some(proof) = self.arithmetic(&s, empty)? { return self.absurd(goal, proof).map(Some) }
+            } else if let Some(proof) = self.arithmetic(&s, goal)? { return Ok(Some(proof)) }
             let mut open = std::mem::take(&mut self.doubts);
             open.extend(sum.iter().map(|x| x.2).filter(|&x| self.is_order(x)));
             if let Some(wait) = self.small_in(&s, &open)? { return self.split(s, wait) }
