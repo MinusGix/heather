@@ -43,7 +43,13 @@ impl Certificates {
         Self { module, kernel, ty, proof: body }
     }
 
-    fn constant(&self, name: &str) -> Expr { Const(self.module.lookup(name).unwrap(), vec![]).expr() }
+    fn constant(&self, name: &str) -> Expr {
+        // A compact import must load the helpers for both forms of a certificate.
+        if name.starts_with("BvDecide::") {
+            assert!(Module::bv_names().any(|n| n == name), "missing from bv_names: {name}");
+        }
+        Const(self.module.lookup(name).unwrap(), vec![]).expr()
+    }
 
     fn check(&mut self, proof: &Expr) -> Result<(), Error> {
         let claim = App(Lam(self.ty.clone(), Zero.expr()).expr(), proof.clone()).expr();
