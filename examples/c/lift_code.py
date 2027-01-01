@@ -37,10 +37,14 @@ def groups(rows):
         yield block
 
 
-def decode(rows, *, expose_bytes=False):
+def decode(rows, *, expose_bytes=False, propose=None):
     """Check small groups separately and join their universal decoder proofs."""
     def instruction(row):
         raw = literal(bytes.fromhex(row["bytes"]))
+        if propose is not None:
+            # The same Code::RightWith proof checks each proposed term
+            # on every supported CPU. Keep the decoder out of path proofs.
+            return f"AsmLine::mk({raw}, {propose(row)})"
         line = f"candidate(features, {raw}).get(Triv)"
         # Code.from skips instructions by their size. Expose the bytes of
         # skipped instructions without normalizing the decoder on each jump.
@@ -100,7 +104,7 @@ def location(row):
     }}"""
 
 
-def certificate(row, label, *, expose_bytes=False):
+def certificate(row, label, *, expose_bytes=False, propose=None):
     pos = row["offset"]
     body = b"".join(bytes.fromhex(item["bytes"]) for item in row["lines"])
     require(sha256(body) == row["bytes_sha256"], "different instruction bytes")
@@ -132,7 +136,7 @@ def certificate(row, label, *, expose_bytes=False):
 
     fn features → List<Feature> {{ [{", ".join("Feature::" + f for f in row["features"])}] }}
 
-{decode(row["lines"], expose_bytes=expose_bytes)}
+{decode(row["lines"], expose_bytes=expose_bytes, propose=propose)}
 
     theorem assembled: lines.bytes() = bytes {{ Refl() }}
 
@@ -163,7 +167,7 @@ def symbol(row):
     return "Fn_" + row["name"].replace("_", "__").replace(".", "_dot_")
 
 
-def unit(label, data, rows, *, expose_bytes=False):
+def unit(label, data, rows, *, expose_bytes=False, propose=None):
     target = rows[0]["target"]
     require(all(r["target"] == target and r["object_sha256"] == sha256(data) for r in rows), "mixed objects")
     terms = [f"namespace C::Object::Lift::{label} {{", f'    fn abi → Target {{ Target::{rows[0]["abi"]} }}',
@@ -175,6 +179,6 @@ def unit(label, data, rows, *, expose_bytes=False):
     elif any(r["extent"] != "NODUPLICATES contribution" for r in rows):
         terms.append(object_tables.directory(target, data))
     for row in rows:
-        terms.append(certificate(row, symbol(row), expose_bytes=expose_bytes))
+        terms.append(certificate(row, symbol(row), expose_bytes=expose_bytes, propose=propose))
     terms.append("}")
     return "\n\n".join(terms)

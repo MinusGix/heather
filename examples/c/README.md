@@ -8,6 +8,9 @@ goals, and recheck a whole proof buffer against fixed imports.
 To try a source edit, [compare two complete files](record/README.md#compare-two-files).
 Heather reads the declarations, checks Clang's layout measurements and
 proves what happens to the heap under both Linux and Windows data models.
+Add [`--compile all`](record/README.md#check-the-compiled-files) to prove
+the effect of each compiled function through its x86-64 return. Use
+`--object` to try an object you already have.
 
 Try this from the root of the checkout. You need Python 3.11 or later, Clang,
 GNU binutils and a Linux x86-64 development environment. Set `CLANG` to the

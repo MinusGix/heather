@@ -12,7 +12,9 @@ from k1 import ROOT, check, require
 from lift_libuv import save
 from rapid import slice_proof
 from read import TARGETS, invoke, sha256
+import record_build
 from record_layout import proposal
+import record_object
 from record_proof import MODELS, client, observed, symbol
 from record_text import read
 
@@ -73,21 +75,36 @@ def run(args):
     proof, roots = client(before, after, models)
     out.mkdir()
     source = out / "comparison.hthr"
-    wire = source.with_suffix(".k1")
     source.write_text(proof)
-    full = check(source, wire=wire, seconds=600, arena_fuel=3_000_000_000)
-    replay = slice_proof(source, wire, roots, allow_partial=False)
+    generated = {source: proof}
+    samples, objects = record_build.prepare(args, data, before.header.name, models)
+    main = source
+    if samples:
+        main = out / "objects.hthr"
+        code, paths = record_object.proof(samples)
+        main.write_text(code)
+        generated[main] = code
+        roots.extend(paths)
+    wire = main.with_suffix(".k1")
+    full = check(main, wire=wire, seconds=900, arena_fuel=3_000_000_000)
+    replay = slice_proof(main, wire, roots, allow_partial=False, ref_fuel=250_000_000)
     rejected = controls(out, models) if args.controls else []
-    require(data == {name: p.read_bytes() for name, p in files.items()} and source.read_text() == proof,
+    if samples and args.controls:
+        rejected.extend(record_object.controls(out, samples))
+    record_build.unchanged(samples, objects)
+    require(data == {name: p.read_bytes() for name, p in files.items()}
+            and all(path.read_text() == text for path, text in generated.items()),
             "changed input or generated proof")
     clang = os.environ.get("CLANG", "clang")
     report = dict(inputs={k: sha256(v) for k, v in data.items()}, models=models,
                   clang=invoke([clang, "--version"]).decode().splitlines()[0],
                   targets={m: [TARGETS[t] for t in MODELS[m]] for m in models},
                   source_sha256=sha256(proof.encode()), wire_sha256=sha256(wire.read_bytes()),
-                  full=full, replay=replay, rejected=rejected)
+                  entry=main.name, generated={p.name: sha256(t.encode()) for p, t in generated.items()},
+                  full=full, replay=replay, rejected=rejected, objects=objects)
     save(out / "report.json", report)
-    print(f"Checked {before.header.name} on {', '.join(models)} in both kernels. See {out / 'report.json'}.")
+    print(f"Checked {before.header.name} on {', '.join(models)}. Full proof in the arena kernel, "
+          f"{len(roots)} selected theorems in both kernels. See {out / 'report.json'}.")
 
 
 def main():
@@ -96,7 +113,8 @@ def main():
     cli.add_argument("after", type=Path)
     cli.add_argument("--out", required=True, type=Path, help="a fresh directory in the checkout")
     cli.add_argument("--model", choices=["both", *MODELS], default="both")
-    cli.add_argument("--controls", action="store_true", help="also try changing each layout result")
+    cli.add_argument("--controls", action="store_true", help="also change layouts and any object claims")
+    record_build.options(cli)
     try:
         run(cli.parse_args())
     except (OSError, RuntimeError, KeyError, ValueError, IndexError, subprocess.SubprocessError) as exc:

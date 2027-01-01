@@ -1,0 +1,178 @@
+"""Generate a certificate tying each named object to both complete files."""
+
+from dataclasses import dataclass, replace
+
+from check import literal
+from field_checks import refuses
+from k1 import require
+import lift_code
+from record_proof import PREFIX, symbol
+import record_x86
+
+IMPORTS = """import self::comparison;
+import examples::c::record::bridge;
+import examples::c::tactic::emit;
+import examples::c::tactic::issue;
+import std::data::bitvec::resize;
+import x86::Base::Address;
+import x86::State::Regs;
+import x86::Syntax::Instr;
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+import x86::Thread::Asm;
+import x86::Thread::Act;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+"""
+
+
+def terms(ops):
+    return "[\n            " + ",\n            ".join(ops) + "]"
+
+
+@dataclass
+class Sample:
+    label: str
+    model: str
+    row: dict
+    data: bytes
+    source: str
+    ops: list
+    order: list
+    arguments: list
+
+    @property
+    def original(self):
+        return f"Lift::{self.label}::{lift_code.symbol(self.row)}"
+
+    @property
+    def abi(self):
+        return "Target::" + self.row["abi"]
+
+    @property
+    def roots(self):
+        records = PREFIX + self.model.upper() + "::" + self.label + "::"
+        return [records + "agrees", records + "fits", "C::Object::Effect::" + self.label + "::path"]
+
+    def extraction(self):
+        instructions = {z["offset"]: u.instruction() for z, u in zip(self.row["lines"][:-1], self.ops, strict=True)}
+        instructions[self.row["lines"][-1]["offset"]] = "Asm::ret"
+        return lift_code.unit(self.label, self.data, [self.row], propose=lambda z: instructions[z["offset"]])
+
+    def execution(self):
+        orig = self.original
+        return f"""namespace C::Object::Effect::{self.label} {{
+    fn body(v: View) → List<Update> {{
+        {terms(u.machine() for u in self.ops)}
+    }}
+
+    theorem path: Path({self.abi}, {orig}::lines, body) {{
+        λ own pc v a us => by c_issue(a)
+    }}
+
+    fn checked → Procedure({self.abi}, Lift::{self.label}::object, {orig}::name, body) {{
+        Procedure::mk({orig}::site, {self.row["offset"]}, {orig}::lines, {orig}::checked, path)
+    }}
+}}"""
+
+    def match(self, title, body):
+        rewrite = ", ".join("h." + i * "right." + "left" for i in self.arguments)
+        return f"""    theorem {title}(s: Store::Space, map: Object::Transfer::Layout(s), a: Args, v: View,
+        h: Call::Input::Arguments(map, interface, a, Object::{self.abi}, v)):
+        map.Models({self.source}.actions(a), {body}(v))
+    {{
+        rw({body}, {rewrite});
+        by c_schedule(order(a))
+    }}"""
+
+    def connect(self):
+        native = f"Object::Effect::{self.label}"
+        target = f"Object::{self.abi}"
+        obj = f"Object::Lift::{self.label}::object"
+
+        def certify(prog):
+            which = "left" if prog == "old" else "right"
+            code = "built" if self.source == prog else f"built.reuse(λ a => same(a).{which})"
+            return f"""    theorem {prog}_file: Call::Verified({target}, {prog.title()}::Expanded::file,
+        {obj}, {symbol(self.row["name"])})
+    {{
+        Call::Verified::mk(decls, interface, declared, Refl(), {prog}, {code})
+    }}"""
+
+        return f"""namespace {PREFIX}{self.model.upper()}::{self.label} {{
+    fn order(a: Args) → Actions {{
+        {terms(self.order)}
+    }}
+
+    theorem fits: interface.params.len() <= Call::limit({target}) {{ by decide }}
+
+{self.match("agrees", native + "::body")}
+
+    fn built → Call::Machine({target}, {obj}, interface, {self.source}.actions) {{
+        Call::Machine::mk(fits, {native}::body, {native}::checked, agrees)
+    }}
+
+{certify("old")}
+
+{certify("new")}
+}}"""
+
+    def negative(self):
+        # Change the first displacement in the proposed update list.
+        # Keep the source order, bytes and decoded instructions intact.
+        wrong = [replace(self.ops[0], at=self.ops[0].at + 1), *self.ops[1:]]
+        bad = f"Object::Effect::{self.label}::displaced"
+        orig = self.original
+        start, n = self.row["offset"], self.row["length"]
+        data = bytearray(self.data[start:start+n])
+        data[-1] ^= 1
+        goals = [f"{key}_{self.label}" for key in ("wrong_bytes", "wrong_path", "wrong_order")]
+        return f"""namespace C::Object::Effect::{self.label} {{
+    fn displaced(v: View) → List<Update> {{
+        {terms(u.machine() for u in wrong)}
+    }}
+
+    theorem {goals[0]}: Lift::{self.label}::object.slice({start}, {orig}::bytes.len()) = Some({literal(data)}) {{
+        rw({orig}::contents);
+        Refl()
+    }}
+
+    theorem {goals[1]}: Path({self.abi}, {orig}::lines, displaced) {{
+        λ own pc v a us => by c_issue(a)
+    }}
+}}
+namespace {PREFIX}{self.model.upper()}::{self.label} {{
+{self.match(goals[2], bad)}
+}}""", goals
+
+
+def sample(i, path, name, models, source):
+    row, data = record_x86.function(path, name)
+    model = "lp64" if row["abi"] == "sysv" else "llp64"
+    require(model in models, f"{path} needs --model {model} or both")
+    return Sample(f"Object{i}", model, row, data, source, *record_x86.proposal(row, models[model]))
+
+
+def proof(samples):
+    parts = [lift_code.imports([s.row for s in samples]), IMPORTS]
+    roots = ["C::Source::Records::Call::Machine::reuse", "C::Source::Records::Call::Verified::source"]
+    for s in samples:
+        parts.extend([s.extraction(), s.execution(), s.connect()])
+        roots.extend(s.roots)
+    return "\n\n".join(parts) + "\n", roots
+
+
+def controls(out, samples):
+    parts = ["import self::objects;", lift_code.imports([s.row for s in samples]), IMPORTS]
+    goals = []
+    for s in samples:
+        text, names = s.negative()
+        parts.append(text)
+        goals.extend(names)
+    errors = refuses(out / "wrong_objects.hthr", "\n\n".join(parts) + "\n", goals, "c_issue", "c_schedule")
+    for i in range(0, len(errors), 3):
+        contents, path, order = errors[i:i+3]
+        require("proves an equality only when" in contents and "type mismatch" in path
+                and "different field displacement" in order, errors[i:i+3])
+    print("  rejected", len(goals), "incorrect object, path and source claims", flush=True)
+    return goals

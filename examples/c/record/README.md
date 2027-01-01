@@ -157,6 +157,70 @@ relates the fields to the actual store order. The
 handles the instructions. A second application of `c_reorder` can
 justify the source edit without rerunning the instruction proof.
 
+## Check the compiled files
+
+Use the [same build](#compare-two-files) with GNU binutils and the
+compilers you want to test. This invocation builds both files at `-O2`
+with five toolchains and checks each of the ten objects against **both**
+source files.
+
+```sh
+python3 examples/c/record_edits.py examples/c/record/before.c \
+  examples/c/record/after.c --out target/compiled-edit --compile all --controls
+```
+
+| `--compile` | Compiler | Calling convention | Bytes through `ret` for `activate`, before / after |
+|---|---|---|---:|
+| `linux-gcc` | GCC | SysV | 24 / 24 |
+| `linux-clang` | Clang | SysV | 23 / 23 |
+| `mingw-gcc` | MinGW GCC | Win64 | 23 / 23 |
+| `mingw-clang` | Clang, GNU target | Win64 | 22 / 22 |
+| `clang-msvc` | Clang, MSVC target | Win64 | 22 / 22 |
+
+Repeat `--compile` with individual names to select a subset. `all`
+respects `--model`. The [builder](../record_build.py) accepts `GCC`,
+`MINGW_CC`, `CLANG` and `--opt O1`, `O2`, `O3` or `Os`. The lengths above
+are observations. A different compiler can produce a different schedule,
+length or unsupported instruction. To start from existing objects,
+provide one or more paths even if their build history is unknown.
+
+```sh
+python3 examples/c/record_edits.py examples/c/record/before.c \
+  examples/c/record/after.c --out target/existing-edit \
+  --object target/compiled-edit/linux-gcc-before.o \
+  --object target/compiled-edit/mingw-clang-after.o
+```
+
+The [instruction reader](../record_x86.py) proposes a straight line
+of argument-relative stores or unit increments and decrements, followed
+by `ret`. The [generator](../record_object.py) supplies each instruction
+and the corresponding machine and source updates. Look for `old_file`
+and `new_file` in `objects.hthr`. These are the two certificates to
+which `Verified::returns` applies. They use the same machine proof.
+
+* The full `objects.k1` replay in the arena kernel includes lookup of
+  the named function, equality to the literal object bytes, decoding,
+  the two certificates and the return theorem. ELF supplies a symbol
+  size. For ordinary COFF the checked interval ends at `ret` within
+  a symbol bound. For example, nine bytes after the MinGW GCC return
+  were outside the proof.
+* Both kernels check `objects/proof.k1`. The selected theorems cover
+  the source comparison, calling convention capacity, field schedules,
+  instruction paths, `Machine::reuse` and `Verified::source`. The
+  expensive object tables, decoding and final application are outside
+  that replay. See `replay.roots` in `report.json` for the exact list.
+* `--controls` changes the claimed last byte, then moves the first
+  destination by one byte in the proposed machine updates. Heather
+  rejects that displacement independently against the instructions
+  and against the source. For `activate` this gives 30 rejected
+  claims in addition to the 18 layout checks.
+
+The report records each object hash and, when building, the compiler
+and command. An existing object needs a matching definition, with no
+fixups in the checked instructions. The theorem concerns those bytes
+under the stated load and call conditions. It cannot establish which
+compiler or source text produced them.
+
 ## Scope
 
 * Select LP64 or LLP64 with natural alignment, four-byte enums and

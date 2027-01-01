@@ -1,0 +1,132 @@
+"""Propose typed update order and machine instructions for a register-only leaf.
+
+Every term here is a hint. Code::RightWith checks decoding, c_issue checks
+the instruction path and c_schedule checks the order and field assignments.
+"""
+
+from dataclasses import dataclass
+import re
+
+from k1 import require
+import lift_input
+from record_proof import fields, symbol
+
+REGS = {
+    "sysv": ("rdi", "rsi", "rdx", "rcx", "r8", "r9"),
+    "windows": ("rcx", "rdx", "r8", "r9"),
+}
+LOW = {"edi": "rdi", "esi": "rsi", "edx": "rdx", "ecx": "rcx", "r8d": "r8", "r9d": "r9"}
+POINTER = {"callback", "opaque", "pointer"}
+WIDTH = {"l": 4, "q": 8}
+ADDRESS = re.compile(r"(0x[0-9a-f]+)?\(%([a-z0-9]+)\)")
+
+
+def function(path, name):
+    """Use ELF st_size. COFF has only an upper bound, so stop at RET."""
+    row, data = lift_input.read(path, name)
+    require(row["binding"] == "external" and not row["features"], "expected an ordinary external function")
+    if row["extent"] == "bounded interval" and row["abi"] == "windows":
+        for line in row["lines"]:
+            if line["hint"] == "ret":
+                n = line["offset"] + len(bytes.fromhex(line["bytes"]))
+                if n != row["length"]:
+                    row, again = lift_input.read(path, name, length=n)
+                    require(again == data, "object changed while checking the COFF extent")
+                break
+    require(row["lines"] and row["lines"][-1]["hint"] == "ret", "expected a final ret")
+    return row, data
+
+
+@dataclass(frozen=True)
+class Update:
+    op: str
+    base: str
+    at: int
+    width: int
+    # The source operand is a register, an immediate, or absent on INC/DEC.
+    value: str | int | None
+
+    def instruction(self):
+        size = f"Size::b{self.width * 8}"
+        addr = f"Asm::after(Gpr::{self.base}, {self.at})"
+        if self.op in ("inc", "dec"):
+            return (f"Instr::arithmetic(Arithmetic::unary(UnaryOp::{self.op}, {size}, "
+                    f"Ndd::inPlace(RmwDest::mem(Lock::unlocked, {addr})), FlagEffect::set))")
+        if isinstance(self.value, str):
+            return f"Asm::store({size}, {addr}, Gpr::{self.value})"
+        arg = f"RegImm::imm(bv({self.value}, {self.width * 8}))"
+        if self.op in ("add", "sub"):
+            return (f"Instr::arithmetic(Arithmetic::alu(AluOp::{self.op}, {size}, "
+                    f"Ndd::inPlace(RmwOperands::mem(Lock::unlocked, {addr}, {arg})), FlagEffect::set))")
+        return f"Instr::move(Move::mov({size}, TwoOperands::mem({addr}, {arg})))"
+
+    def machine(self):
+        addr = f"Act::moved(v.gpr.{self.base}, bv({self.at}, 64))"
+        if self.op != "mov":
+            up = "true" if self.op in ("inc", "add") else "false"
+            return f"Effect::Update::adjust({addr}, {self.width}, {up})"
+        value = self.value
+        if isinstance(value, str):
+            value = f"v.gpr.{value}" + (".resize(32)" if self.width == 4 else "")
+        return f"Effect::Update::write(Effect::Put::mk({addr}, {self.width}, {value}))"
+
+    def action(self, params, records):
+        key, (role, tag) = params[self.base]
+        require(role == "pointer", f"destination {key} is not a record pointer")
+        addr = f"Store::offset(a.base({symbol(key)}), {self.at})"
+        if self.op != "mov":
+            up = "true" if self.op in ("inc", "add") else "false"
+            return f"Store::Writes::bump({addr}, {self.width}, {up})"
+        kind = [ty[0] for _, at, ty in fields(records, tag) if at == self.at]
+        require(len(kind) == 1, f"no unique field at offset {self.at} from {key}")
+        pointer = kind[0] in POINTER
+        if isinstance(self.value, str):
+            arg, (ty, _) = params[self.value]
+            k = symbol(arg)
+            if pointer:
+                rhs = f"Some(a.base({k}))" if ty == "pointer" else f"a.pointer({k})"
+            else:
+                rhs = f"a.words({k}).resize({self.width * 8})"
+        else:
+            require(not pointer or self.value == 0, "non-null pointer immediate")
+            rhs = "None" if pointer else self.value
+        put = f"ptr({addr}, {rhs})" if pointer else f"word({addr}, {self.width}, {rhs})"
+        return f"Store::Writes::set(Store::Writes::{put})"
+
+
+def update(hint):
+    op, *args = hint.split()
+    require(len(args) == 1, f"unexpected instruction {hint}")
+    value, _, dst = args[0].rpartition(",")
+    addr = ADDRESS.fullmatch(dst)
+    require(addr, f"expected an argument-relative store at {hint}")
+    at, base = int(addr[1] or "0", 0), addr[2]
+    if op == "mov" and value.startswith("%"):
+        reg = value[1:]
+        return Update(op, base, at, 4 if reg in LOW else 8, LOW.get(reg, reg))
+    require(op[-1] in WIDTH, f"unsupported instruction {hint}")
+    op, n = op[:-1], WIDTH[op[-1]]
+    if op in ("inc", "dec") and not value:
+        return Update(op, base, at, n, None)
+    require(re.fullmatch(r"\$0x[0-9a-f]+", value), f"expected an immediate at {hint}")
+    x = int(value[1:], 0)
+    require((op in ("add", "sub") and x == 1) or (op == "mov" and x < 2**31),
+            f"unsupported immediate or operation at {hint}")
+    return Update(op, base, at, n, x)
+
+
+def proposal(row, info):
+    regs = REGS[row["abi"]]
+    require(len(info["params"]) <= len(regs), "expected register arguments only")
+    params = dict(zip(regs, info["params"]))
+    ops = []
+    for line in row["lines"][:-1]:
+        u = update(line["hint"])
+        require(u.base in params and (not isinstance(u.value, str) or u.value in params),
+                f"expected an argument register in {line['hint']}")
+        ops.append(u)
+    require(ops, "expected at least one field update")
+    order = [u.action(params, info["records"]) for u in ops]
+    used = {reg for u in ops for reg in (u.base, u.value) if isinstance(reg, str)}
+    arguments = [i for i, reg in enumerate(regs) if reg in used]
+    return ops, order, arguments

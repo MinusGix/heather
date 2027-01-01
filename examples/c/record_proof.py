@@ -36,15 +36,20 @@ def leaf_type(ty, model):
     return f"Init::Kind::pointer({symbol(arg)})"
 
 
-def leaves(records, tag, model, path=(), base=0):
+def fields(records, tag, path=(), base=0):
     for field in records[tag]["fields"]:
         route = (*path, symbol(field["name"]))
         at = base + field["at"]
         kind, arg = field["type"]
         if kind == "record":
-            yield from leaves(records, arg, model, route, at)
+            yield from fields(records, arg, route, at)
         else:
-            yield f"Init::Member::mk({vec(route)}, {at}, {leaf_type(field['type'], model)})"
+            yield route, at, field["type"]
+
+
+def leaves(records, tag, model):
+    for route, at, ty in fields(records, tag):
+        yield f"Init::Member::mk({vec(route)}, {at}, {leaf_type(ty, model)})"
 
 
 def slot(ty, records, model):
