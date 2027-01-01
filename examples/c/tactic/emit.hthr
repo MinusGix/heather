@@ -1,0 +1,81 @@
+// Match a machine store or a read-modify-write before executing it.
+// The address search is shared with c_lower. No counter value,
+// heap or trace of a successful run is needed to construct the proof.
+export import self::lower;
+export import self::reorder;
+export import examples::c::writes::simulation;
+import std::core::bool;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Pieces;
+
+namespace C::Object::Transfer::Layout {
+    class Emits(s: Store::Space, map: Layout(s), xs: List<Store::Writes::Action>, ys: List<Effect::Update>) {
+        ok: Bool,
+        proof: ok = true → map.program(xs) = ys,
+    }
+
+    namespace Emits({ s: Store::Space }, { map: Layout(s) }) {
+        inst fn empty → Emits(s, map, [], []) { Emits::mk(true, λ _ => Refl()) }
+
+        namespace More({ xs: List<Store::Writes::Action> }, { ys: List<Effect::Update> }) {
+            theorem step(
+                { x: Store::Writes::Action }, { y: Effect::Update },
+                one: map.instruction(x) = y,
+                tail: map.program(xs) = ys,
+            ): map.program([x, ..xs]) = [y, ..ys] {
+                rw(-one, -tail);
+                Refl()
+            }
+
+            inst fn store(
+                { p: Store::Address },
+                { v: Store::Writes::Value },
+                { y: Effect::Put },
+                inst d: Projects(s, map, [Store::Writes::Put::mk(p, v)], [y]),
+                inst rest: Emits(s, map, xs, ys),
+            ) → Emits(s, map, [Store::Writes::Action::mk(p, Store::Writes::Op::set(v)), ..xs],
+                [Effect::Update::write(y), ..ys])
+            {
+                Emits::mk(d.ok && rest.ok, λ yes => {
+                    have ⟨here, there⟩ := Bool::and_true_split(yes);
+                    step(cong_fn(Effect::Update::write, cong_head(y, d.proof(here))), rest.proof(there))
+                })
+            }
+
+            inst fn arithmetic(
+                { p: Store::Address },
+                { n: ℕ },
+                { up: Bool },
+                { a: Linear },
+                inst d: Place(s, map, p, a),
+                inst rest: Emits(s, map, xs, ys),
+            ) → Emits(s, map, [Store::Writes::bump(p, n, up), ..xs], [Effect::Update::adjust(a, n, up), ..ys]) {
+                Emits::mk(d.ok && rest.ok, λ yes => {
+                    have ⟨here, there⟩ := Bool::and_true_split(yes);
+                    step(cong_fn(λ addr => Effect::Update::adjust(addr, n, up), d.proof(here)), rest.proof(there))
+                })
+            }
+        }
+    }
+}
+
+theorem c_emit(
+    { s: C::Store::Space }, { map: C::Object::Transfer::Layout(s) }, { xs: List<C::Store::Writes::Action> },
+    { ys: List<C::Object::Effect::Update> }, inst p: C::Object::Transfer::Layout::Emits(s, map, xs, ys),
+    exact: OrSay(p.ok = true, "different field displacement in the machine program") := by compute,
+): map.program(xs) = ys {
+    p.proof(exact)
+}
+
+theorem c_schedule(
+    { s: C::Store::Space }, { map: C::Object::Transfer::Layout(s) }, { xs: List<C::Store::Writes::Action> },
+    { ys: List<C::Object::Effect::Update> }, order: List<C::Store::Writes::Action>,
+    inst eq: C::Tactic::Permutation::Solution(C::Store::Writes::laws, xs, order),
+    inst p: C::Object::Transfer::Layout::Emits(s, map, order, ys),
+    apart: OrSay(eq.ok = true, "cannot move a write across a possibly overlapping field") := by compute,
+    exact: OrSay(p.ok = true, "different field displacement in the machine program") := by compute,
+): map.Models(xs, ys) {
+    map.models(c_reorder(order := eq, ok := apart).left, c_emit(p := p, exact := exact))
+}

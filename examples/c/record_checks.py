@@ -35,6 +35,37 @@ def proof(a, b):
     return client(read(a), read(b), {"lp64": PROPOSAL})[0]
 
 
+def schedule(tmp):
+    cases = [
+        ("displaced", "p", "p", "map.at(p) + bv(4, 64)", "4", "true", "different field displacement"),
+        ("width", "p", "p", "map.at(p) + bv(8, 64)", "8", "true", "there is no instance"),
+        ("direction", "p", "p", "map.at(p) + bv(8, 64)", "4", "false", "there is no instance"),
+        ("overlap", "p", "offset(p, 8)", "map.at(p) + bv(8, 64)", "4", "true", "possibly overlapping"),
+        ("alias", "q", "p", "map.at(q) + bv(8, 64)", "4", "true", "possibly overlapping"),
+    ]
+    sections = ["""import examples::c::tactic::emit;
+import std::data::list::list;
+import x86::Thread::Pieces;
+
+namespace C::Store::Writes::BadOrder {"""]
+    for name, base, dst, address, width, up, _ in cases:
+        post = f"bump(offset({base}, 8), 4, true)"
+        first = f"set(word({dst}, 4, 7))"
+        sections.append(f"""
+    theorem {name}({{ s: Space }}, map: Object::Transfer::Layout(s), p, q: Address):
+        map.Models([{first}, {post}], [
+            Object::Effect::Update::adjust({address}, {width}, {up}),
+            Object::Effect::Update::write(Object::Effect::Put::mk(map.at({dst}), 4, 7))])
+    {{
+        by c_schedule([{post}, {first}])
+    }}""")
+    sections.append("}\n")
+    errors = refuses(tmp / "bad_order.hthr", "\n".join(sections), [row[0] for row in cases], marker="c_schedule")
+    for row, error in zip(cases, errors, strict=True):
+        require(row[-1] in error, error)
+    return len(cases)
+
+
 def exercise(tmp):
     edit = change(b"head->count = n; (head)->next = (tail);")
     positive = proof(SOURCE, edit)
@@ -72,4 +103,4 @@ def exercise(tmp):
 """
         errors = refuses(tmp / f"{goal}.hthr", code, goal, marker="c_record_body")
         require(f"assignment {position}" in errors[0], errors)
-    return len(cases) + len(invalid)
+    return len(cases) + len(invalid) + schedule(tmp)

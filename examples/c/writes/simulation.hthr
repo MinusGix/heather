@@ -1,0 +1,30 @@
+// The compiler may choose a different ordering. Require a simulation
+// on the typed heap first, then project the chosen order. This keeps
+// pointer identity and the success domain in the proof.
+export import self::dynamic;
+export import self::correspond;
+export import self::transport;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Pieces;
+
+namespace C::Object::Transfer::Layout({ s: Store::Space }, map: Layout(s)) {
+    fn Models(src: List<Store::Writes::Action>, body: List<Effect::Update>) → Sort {
+        (m: Store::Pointers::Heap) → (out: Store::Pointers::Heap) → (raw: Bytewise)
+            → map.RepresentsPointers(m, raw)
+                → Store::Writes::execute(s, m, src) = Some(out)
+                → map.RepresentsPointers(out, Effect::update(raw, body))
+    }
+
+    theorem models(
+        { src, order: List<Store::Writes::Action> }, { body: List<Effect::Update> },
+        ok: Store::Writes::Simulates(src, order),
+        emitted: map.program(order) = body,
+    ): map.Models(src, body) {
+        λ m out raw rep done => {
+            have ⟨other, run, same⟩ := ok(s, m, m, out, λ _ => Refl(), done);
+            rw(-emitted);
+            same.flip.represented(map := map, map.simulate(rep, run))
+        }
+    }
+}

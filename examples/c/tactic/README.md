@@ -37,6 +37,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Parse and prove a straight-line block from C text | `by c_init(by c_writes(g), ⟨by c_reload(old), Triv⟩)` | [Four statements](../writes/README.md) use a typed field table. Each unsigned update needs the old value where the read occurs. |
 | Prove the effects of already resolved assignments | `by c_trace(by c_both(g, h), reads)` | [Mixed writes](../writes/sequence.hthr) on two bases. Supply just the scalar reads in order. |
 | Project a trace to ordinary machine stores | `by c_lower` | [Nested fields](../writes/projection.hthr) need the right displacement, width, order and encoded value. [Both ABIs](../submit/project.hthr) use the same rule. |
+| Reorder fields and project a read-modify-write | `by c_schedule(order)` | [Check the proposed order](#move-an-increment-before-a-store) for any successful run. Use `by c_emit` for the projection alone. |
 | Keep the C heap and the protected stack in sync | `frames.traced(trace)` | [Frame proof](../writes/stack.hthr) handles all live C bytes, spills and nested return slots. The current map must keep them separate. |
 | Infer how far a block writes | `by c_span`, `by c_writes(g)` | [Exact prefix](../writes/tests.hthr) for one base or a sufficient writable region. |
 | Check destinations across several objects | `by c_both(g, h)`, `by c_grants(rooms)` | [Access checks](grants.hthr) allow aliasing. Disjointness is a separate obligation. |
@@ -178,6 +179,36 @@ address `−1` writes `1` at address zero. A second store clears that byte.
 Reverse the order and the final byte changes from `0` to `1`. This is a
 counterexample in the total machine memory model. It requires no
 assumption that the processor would grant access to that interval.
+
+### Move an increment before a store
+
+GCC at `-O2` moved the increment of `active.count` before the store of
+`BUSY` in [activate](../record/before.c). The LP64 counter is at offset 8.
+In [this example](emit_tests.hthr), `typed` is the source order, `order`
+is the order proposed by the compiler and `body` gives the updates at
+64-bit machine addresses.
+
+```heather
+theorem moved: map.Models(typed(p, q), body(map.at(p), map.encode(q))) {
+    by c_schedule(order(p, q))
+}
+```
+
+[`c_schedule`](emit.hthr) checks each crossing on the typed heap, then
+matches each operation to its machine address, width and value.
+[`issue`](../writes/dynamic.hthr) gets the old value of a counter from
+the bytes at that step. The [simulation](../writes/simulation.hthr)
+works for any successful source execution and any representation of
+the initial heap. The resulting bytes represent the original final
+heap, including fields outside the update. No caller needs to supply
+the old counter or prove a separate invariant for each intermediate heap.
+
+`repeated` in the same file first stores a value, then decrements and
+increments it. Overlap in program order is fine. [The rejection
+tests](../record_checks.py) try to move an update across a store to
+the same field or a possible alias. Other tests change just an offset,
+width or direction. Decoding, machine permissions and the return path
+are separate obligations.
 
 ### Recover one word from a stack frame
 

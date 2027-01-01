@@ -1,0 +1,95 @@
+// Project actions before knowing any of the values that the program
+// will read. Each arithmetic instruction reads the bytes left by all
+// previous instructions, including a possible write to the same field.
+import examples::c::field::layout::{ C::Field::raw };
+export import self::observes;
+export import self::lower;
+import examples::c::tactic::region;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Pieces;
+
+namespace C::Object {
+    namespace Effect {
+        inductive Update {
+            write(x: Put),
+            adjust(at: Linear, n: ℕ, up: Bool),
+        }
+
+        fn Update::emit(u: Update, m: Bytewise) → Put {
+            match u {
+                write(x) => x,
+                adjust(a, n, up) =>
+                    Put::mk(a, n, Store::Writes::change(m.word(8 * n, n, a), up)),
+            }
+        }
+
+        fn issue(m: Bytewise, code: List<Update>) → List<Put> {
+            match code generalizing (m) {
+                [] => [],
+                [u, .._] with (more) => {
+                    let x := u.emit(m);
+                    [x, ..more(x.in_mem(m))]
+                },
+            }
+        }
+
+        fn update(m: Bytewise, code: List<Update>) → Bytewise { apply(m, issue(m, code)) }
+    }
+
+    namespace Transfer::Layout({ s: Store::Space }, map: Layout(s)) {
+        fn instruction(x: Store::Writes::Action) → Effect::Update {
+            match x.op {
+                set(v) => Effect::Update::write(map.field(x.dst, v)),
+                adjust(n, up) => Effect::Update::adjust(map.at(x.dst), n, up),
+            }
+        }
+
+        fn program(xs: List<Store::Writes::Action>) → List<Effect::Update> {
+            xs.map(map.instruction)
+        }
+
+        theorem emitted(
+            { m: Store::Pointers::Heap }, { raw: Bytewise },
+            rep: map.RepresentsPointers(m, raw),
+            { x: Store::Writes::Action }, { v: Store::Writes::Value },
+            h: Store::Writes::First(s, m, x, v),
+        ): map.instruction(x).emit(raw) = map.field(x.dst, v) {
+            have live := h.grant;
+            have value := h.read;
+            rw(instruction);
+            match x.op generalizing (live, value) {
+                set(a) => { rw(-Option::some_inj(value)); Refl() },
+                adjust(n, up) => {
+                    rw(Store::Writes::Op::eval) in value;
+                    have ⟨a, got, equal⟩ := Option::bind_split(_, _, _, value);
+                    have load :=
+                        Field::raw(map, m, raw, rep, x.dst, n, Store::Path::permission(live, false, Refl()), a, got);
+                    rw(Effect::Update::emit, load, -Option::some_inj(equal));
+                    Refl()
+                },
+            }
+        }
+
+        theorem simulate(
+            { m, out: Store::Pointers::Heap }, { raw: Bytewise },
+            rep: map.RepresentsPointers(m, raw),
+            { xs: List<Store::Writes::Action> },
+            done: Store::Writes::execute(s, m, xs) = Some(out),
+        ): map.RepresentsPointers(out, Effect::update(raw, map.program(xs))) {
+            match xs generalizing (m, raw, rep, done) {
+                [] => { rw(-Option::some_inj(done)); rep },
+                [x, ..tail] with (later) => {
+                    have ⟨v, h, rest⟩ := Store::Writes::first(done);
+                    have g := h.grant;
+                    rw(-h.width) in g;
+                    have advanced := later(v.put(m, x.dst), map.field(x.dst, v).in_mem(raw),
+                        map.field_effect(rep, x.dst, v, g), rest);
+                    have step: map.program([x, ..tail]) = [map.instruction(x), ..map.program(tail)] := Refl();
+                    rw(step, Effect::update, Effect::issue, map.emitted(rep, h));
+                    advanced
+                },
+            }
+        }
+    }
+}

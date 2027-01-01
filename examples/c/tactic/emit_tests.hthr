@@ -1,0 +1,42 @@
+import self::emit;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Pieces;
+
+namespace C::Store::Writes::Emission {
+    fn typed(p: Address, q: Pointer) → List<Action> {
+        [set(word(p, 4, 7)), bump(offset(offset(p, 8), 0), 8, true),
+            set(ptr(offset(p, 16), q)), set(ptr(offset(p, 24), None))]
+    }
+
+    fn order(p: Address, q: Pointer) → List<Action> {
+        [bump(offset(offset(p, 8), 0), 8, true), set(word(p, 4, 7)),
+            set(ptr(offset(p, 16), q)), set(ptr(offset(p, 24), None))]
+    }
+
+    fn body(a, b: Linear) → List<Object::Effect::Update> {
+        [Object::Effect::Update::adjust(a + bv(8, 64), 8, true),
+            Object::Effect::Update::write(Object::Effect::Put::mk(a, 4, 7)),
+            Object::Effect::Update::write(Object::Effect::Put::mk(a + bv(16, 64), 8, b)),
+            Object::Effect::Update::write(Object::Effect::Put::mk(a + bv(24, 64), 8, 0))]
+    }
+
+    namespace Test({ s: Space }, map: Object::Transfer::Layout(s), p: Address, q: Pointer) {
+        theorem emit: map.program(order(p, q)) = body(map.at(p), map.encode(q)) {
+            by c_emit
+        }
+
+        theorem moved: map.Models(typed(p, q), body(map.at(p), map.encode(q))) {
+            by c_schedule(order(p, q))
+        }
+    }
+
+    theorem repeated({ s: Space }, map: Object::Transfer::Layout(s), p: Address, n: u32):
+        map.Models([set(word(p, 4, n)), bump(p, 4, false), bump(p, 4, true)],
+            [Object::Effect::Update::write(Object::Effect::Put::mk(map.at(p), 4, n)),
+                Object::Effect::Update::adjust(map.at(p), 4, false),
+                Object::Effect::Update::adjust(map.at(p), 4, true)])
+    {
+        by c_schedule([set(word(p, 4, n)), bump(p, 4, false), bump(p, 4, true)])
+    }
+}
