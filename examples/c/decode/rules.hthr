@@ -1,6 +1,8 @@
 // Select a reader from the bytes alone. A separate equality checks
 // the user's proposed instruction against the one it actually reads.
 export import self::store;
+import self::magnitude;
+import std::data::bitvec::resize;
 export import self::ret;
 import std::core::bool;
 import std::core::option;
@@ -29,9 +31,9 @@ namespace C::Decode {
     inst fn near_return → Reads(b"\xc3") { Reads::mk(Asm::ret, true, λ _ => Return::right) }
 
     namespace Store {
-        fn base(m: Byte) → Gpr { Gpr::ofNumber(Head::rmOf(m) + h.b) }
+        fn target(f: Form, m: Byte) → Gpr { Gpr::ofNumber(Head::rmOf(m) + f.head().b) }
 
-        fn src(m: Byte) → Gpr { Gpr::ofNumber(Head::regOf(m) + h.r) }
+        fn src(f: Form, m: Byte) → Gpr { Gpr::ofNumber(Head::regOf(m) + f.head().r) }
 
         fn plain_seg(r: Gpr) → Bool { ! (beq(Some(r), Some(Gpr::rsp)) || beq(Some(r), Some(Gpr::rbp))) }
 
@@ -40,41 +42,106 @@ namespace C::Decode {
             Refl()
         }
 
-        fn valid(m: Byte) → Bool {
-            (! direct(m)) && (plain_seg(base(m)) && ((! beq(Head::rmOf(m), 4))
-                && ((! (beq(Head::modOf(m), 0) && beq(m.field(0, 3), 5))) && blt(Head::regOf(m) + h.r, 16))))
+        fn allowed(f: Form, m: Byte) → Bool {
+            (! direct(m)) && (plain_seg(target(f, m)) && ((! beq(Head::rmOf(m), 4))
+                && ((! (beq(Head::modOf(m), 0) && beq(m.field(0, 3), 5))) && blt(Head::regOf(m) + f.head().r, 16))))
+        }
+
+        // The immediate and unary groups have no register extensions.
+        fn base(m: Byte) → Gpr { target(legacy.form, m) }
+
+        fn valid(m: Byte) → Bool { allowed(legacy.form, m) }
+
+        class Distance(m: Byte, bs: List<Byte>) {
+            disp: Bits(64),
+            mode: ℕ,
+            fits: (rex: Option<Byte>) → bytes(rex, m, bs).length() <= Head::maxLength,
+            proof: (f: Form) → m.field(6, 2) = mode → offset(f, m, bs, disp),
+        }
+
+        inst fn bare({ m: Byte }) → Distance(m, []) {
+            Distance::mk(
+                bv(0, 64),
+                0,
+                λ r => match r {
+                    _ => by decide,
+                },
+                λ f mode d =>
+                    no_disp(loaded(plain(d, f.head()), m), m, [], Refl(), mode),
+            )
+        }
+
+        inst fn short({ m, b: Byte }) → Distance(m, [b]) {
+            let disp := Bits::sext(64, b);
+            Distance::mk(
+                disp,
+                1,
+                λ r => match r {
+                    _ => by decide,
+                },
+                λ f mode d =>
+                    short_disp(loaded(plain(d, f.head()), m), m, b, [], disp, Refl(), mode, BitVec::mul_one(disp)),
+            )
+        }
+
+        theorem signed_disp(
+            f: Form, m: Byte, bs: List<Byte>,
+            mode: m.field(6, 2) = 2, count: bs.length() = 4,
+        ): offset(f, m, bs, Immediate::literal(64, bs)) {
+            have eq: Bits::sext(64, Bits::ofBytes(32, bs)) = Immediate::literal(64, bs) :=
+                BitVec::resize_self(64, Bits::sext(64, Bits::ofBytes(32, bs))).symm.trans(Immediate::word(Size::b64, bs, count));
+            rw(-eq);
+            λ d => {
+                have h := word_disp(loaded(plain(d, f.head()), m), m, bs, [], Refl(), mode, count);
+                rw(append_nil) in h;
+                h
+            }
+        }
+
+        inst fn long({ m, a, b, c, e: Byte }) → Distance(m, [a, b, c, e]) {
+            let ds := [a, b, c, e];
+            Distance::mk(
+                Immediate::literal(64, ds),
+                2,
+                λ r => match r {
+                    _ => by decide,
+                },
+                λ f mode => signed_disp(f, m, ds, mode, Refl()),
+            )
         }
 
         fn make(
-            m: Byte,
-            bs: List<Byte>,
-            code: ℕ,
-            disp: Bits(64),
-            size: bytes(m, bs).length() <= Head::maxLength,
-            delta: m.field(6, 2) = code → offset(m, bs, disp),
-        ) → Reads(bytes(m, bs)) {
-            let i := Asm::store(Size::b64, addr(base(m), disp), src(m));
-            Reads::mk(i, Nat::eq_bool(m.field(6, 2), code) && valid(m), λ yes => {
+            { rex: Option<Byte> },
+            { m: Byte },
+            { bs: List<Byte> },
+            enc: Encoding(rex),
+            x: Distance(m, bs),
+        ) → Reads(bytes(rex, m, bs)) {
+            let f := enc.form;
+            let i := Asm::store(f.width().size(), addr(target(f, m), x.disp), src(f, m));
+            Reads::mk(i, Nat::eq_bool(m.field(6, 2), x.mode) && allowed(f, m), λ yes => {
                 have ⟨form, rest⟩ := Bool::and_true_split(yes);
                 have ⟨mem, a⟩ := Bool::and_true_split(rest);
                 have ⟨ds, b⟩ := Bool::and_true_split(a);
                 have ⟨simple, c⟩ := Bool::and_true_split(b);
                 have ⟨present, bound⟩ := Bool::and_true_split(c);
-                right(m, bs, base(m), src(m), disp, delta(same_sound(form)), size,
-                    Bool::not_true_split(mem), data(base(m), ds), Bool::not_true_split(simple), Refl(),
+                right(f, enc, Refl(), m, bs, target(f, m), src(f, m), x.disp, x.proof(f, same_sound(form)), x.fits(rex),
+                    Bool::not_true_split(mem), data(target(f, m), ds), Bool::not_true_split(simple), Refl(),
                     Bool::not_true_split(present), bound, Refl())
             })
         }
 
-        inst fn bare({ m: Byte }) → Reads([bv(0x48, 8), bv(0x89, 8), m]) {
-            make(m, [], 0, bv(0, 64), by decide, λ mode d =>
-                no_disp(loaded(plain(d, h), m), m, [], Refl(), mode))
+        inst fn unprefixed({ m: Byte }, { bs: List<Byte> }, inst x: Distance(m, bs)) → Reads([bv(0x89, 8), m, ..bs]) {
+            make(legacy, x)
         }
 
-        inst fn short({ m, b: Byte }) → Reads([bv(0x48, 8), bv(0x89, 8), m, b]) {
-            let disp := Bits::sext(64, b);
-            make(m, [b], 1, disp, by decide, λ mode d =>
-                short_disp(loaded(plain(d, h), m), m, b, [], disp, Refl(), mode, BitVec::mul_one(disp)))
+        inst fn prefixed(
+            { r, m: Byte },
+            { bs: List<Byte> },
+            inst p: Encoding(Some(r)),
+            inst x: Distance(m, bs),
+        ) → Reads([r, bv(0x89, 8), m, ..bs]) {
+            make(p, x)
         }
     }
 }

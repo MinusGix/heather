@@ -1,4 +1,5 @@
 import self::block;
+import self::magnitude;
 import x86::Config::Feature;
 import x86::Thread::Path;
 import x86::Base::Bits;
@@ -44,6 +45,65 @@ namespace C::Decode::Demo {
     theorem neg:
         AsmLine::Right(AsmLine::mk(b"\x48\x89\x51\xf8",
             Asm::store(Size::b64, addr(Gpr::rcx, bv(0, 64) - bv(8, 64)), Gpr::rdx)))
+    {
+        by c_decode
+    }
+
+    theorem narrow: AsmLine::Right(AsmLine::mk(b"\x89\x37", Asm::store(Size::b32, Asm::after(Gpr::rdi, 0), Gpr::rsi))) {
+        by c_decode
+    }
+
+    theorem neutral:
+        AsmLine::Right(AsmLine::mk(b"\x40\x89\x37", Asm::store(Size::b32, Asm::after(Gpr::rdi, 0), Gpr::rsi)))
+    {
+        by c_decode
+    }
+
+    theorem base_high:
+        AsmLine::Right(AsmLine::mk(b"\x41\x89\x30", Asm::store(Size::b32, Asm::after(Gpr::r8, 0), Gpr::rsi)))
+    {
+        by c_decode
+    }
+
+    theorem third:
+        AsmLine::Right(AsmLine::mk(b"\x44\x89\x41\x04", Asm::store(Size::b32, Asm::after(Gpr::rcx, 4), Gpr::r8)))
+    {
+        by c_decode
+    }
+
+    theorem two_high:
+        AsmLine::Right(AsmLine::mk(b"\x45\x89\x48\x10", Asm::store(Size::b32, Asm::after(Gpr::r8, 16), Gpr::r9)))
+    {
+        by c_decode
+    }
+
+    theorem far:
+        AsmLine::Right(AsmLine::mk(b"\x48\x89\x97\x88\x00\x00\x00", Asm::store(Size::b64, Asm::after(Gpr::rdi, 136), Gpr::rdx)))
+    {
+        by c_decode
+    }
+
+    theorem wide_base:
+        AsmLine::Right(AsmLine::mk(b"\x49\x89\x1f", Asm::store(Size::b64, Asm::after(Gpr::r15, 0), Gpr::rbx)))
+    {
+        by c_decode
+    }
+
+    theorem fourth:
+        AsmLine::Right(AsmLine::mk(b"\x4c\x89\x49\x08", Asm::store(Size::b64, Asm::after(Gpr::rcx, 8), Gpr::r9)))
+    {
+        by c_decode
+    }
+
+    theorem far_below:
+        AsmLine::Right(AsmLine::mk(b"\x4d\x89\x88\xfc\xfe\xff\xff", Asm::store(Size::b64, addr(Gpr::r8, bv(260, 64).neg()), Gpr::r9)))
+    {
+        rw(-Immediate::minus(64, b"\xfc\xfe\xff\xff", 260));
+        by c_decode
+    }
+
+    theorem modrm_89:
+        AsmLine::Right(AsmLine::mk(b"\x89\x89\x00\x01\x00\x00", Asm::store(Size::b32, Asm::after(Gpr::rcx, 256), Gpr::rcx)))
     {
         by c_decode
     }

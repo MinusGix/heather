@@ -4,8 +4,8 @@ from field_checks import refuses
 from k1 import require
 
 
-def store(base="rdi", offset=0, source="rdi"):
-    return f"Asm::store(Size::b64, Asm::after(Gpr::{base}, {offset}), Gpr::{source})"
+def store(base="rdi", offset=0, source="rdi", width=64):
+    return f"Asm::store(Size::b{width}, Asm::after(Gpr::{base}, {offset}), Gpr::{source})"
 
 
 # Include both false results and valid instructions outside the tactic.
@@ -22,8 +22,20 @@ CLAIMS = {
     "changed_base": ("48893f", store("rcx")),
     "changed_source": ("48893f", store(source="rcx")),
     "changed_distance": ("48897f08", store(offset=16)),
-    "wrong_width": ("48893f", store().replace("b64", "b32")),
+    "wrong_width": ("48893f", store(width=32)),
     "wrong_rex": ("49893f", store()),
+    "legacy_width": ("8937", store(source="rsi")),
+    "lost_r": ("44894104", store("rcx", 4, "rax", 32)),
+    "lost_b": ("45894810", store("rax", 16, "r9", 32)),
+    "swapped_extended": ("4d8908", store("r9", 0, "r8")),
+    "changed_w": ("4c894908", store("rcx", 8, "r9", 32)),
+    "reg_mode": ("4589c8", store("r8", 0, "r9", 32)),
+    "wrong_far": ("48899788000000", store("rdi", 128, "rdx")),
+    "far_sign": ("4d8988fcfeffff", store("r8", 4294967036, "r9")),
+    "far_short": ("488997880000", store("rdi", 136, "rdx")),
+    "far_extra": ("4889978800000000", store("rdi", 136, "rdx")),
+    "short_as_far": ("48895720000000", store("rdi", 32, "rdx")),
+    "far_as_short": ("48899720", store("rdi", 32, "rdx")),
     "load": ("488b3f", store()),
     "segment": ("48897d08", store("rbp", 8)),
     # Group opcode, /digit, operand width, displacement and literal.

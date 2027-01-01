@@ -1,5 +1,6 @@
-// REX.W MOV to a base register with a separately checked displacement.
+// Decode MOV from a register to a memory destination in long mode.
 // The source register and the base need not be the same.
+export import self::rex;
 export import self::finish;
 export import self::operands;
 import std::core::option;
@@ -25,8 +26,6 @@ import x86::Thread::Fetch;
 import x86::Thread::Placed;
 
 namespace C::Decode::Store {
-    fn h → Head { Head::empty with { opcode = bv(0x89, 8), rex = true, w = true } }
-
     fn reader → DecodeM(Instr) {
         DecodeM::pure(Instr::move(Move::mov((<- DecodeM::opSizeOrByte), (<- Field::rmOperands(Field::regSource)))))
     }
@@ -35,54 +34,75 @@ namespace C::Decode::Store {
 
     theorem rows: matching(0, 0x89, Decoder::lines) = proposed { Refl() }
 
-    theorem first(d: Dialect): search(plain(d, h)) = check(plain(d, h), reader) {
-        unconditional(d, h, 0, 0x89, proposed, reader, Refl(), Refl(), rows, Refl())
+    theorem first(d: Dialect, f: Form): search(plain(d, f.head())) = check(plain(d, f.head()), reader) {
+        unconditional(d, f.head(), 0, 0x89, proposed, reader, Refl(), Refl(), rows, Refl())
     }
 
-    fn bytes(m: Byte, bs: List<Byte>) → List<Byte> { [bv(0x48, 8), bv(0x89, 8), m, ..bs] }
+    theorem operand_size(cpu: CpuModel, apx: Bool, f: Form, bs: List<Byte>):
+        Address::run(DecodeM::opSizeOrByte, plain(platform(cpu, apx), f.head()), bs) =
+        Some(((f.width().size(), plain(platform(cpu, apx), f.head())), bs))
+    {
+        match f {
+            mk(rex, wide, r, b) => match wide {
+                _ => Refl(),
+            },
+        }
+    }
 
     theorem statement(
-        cpu: CpuModel, apx: Bool, m: Byte, bs: List<Byte>, a: Address, r: Gpr, t: DecodeState,
-        store: Address::run(Field::rmOperands(sz = Size::b64, Field::regSource), plain(platform(cpu, apx), h), [m, ..bs]) =
-            Some(((TwoOperands::mem(a, RegImm::reg(Reg::low(Size::b64, r))), t), [])),
+        { rex: Option<Byte> }, f: Form, cpu: CpuModel, apx: Bool, m: Byte, bs: List<Byte>, a: Address, r: Gpr,
+        t: DecodeState, enc: Encoding(rex),
+        form: enc.form = f,
+        store: Address::run(Field::rmOperands(sz = f.width().size(), Field::regSource), plain(platform(cpu, apx), f.head()), [m, ..bs]) =
+            Some(((TwoOperands::mem(a, RegImm::reg(Reg::low(f.width().size(), r))), t), [])),
         clear: t.unused = [], len: t.head.isLongScalar() = false,
-        size: bytes(m, bs).length() <= Head::maxLength,
-    ): Encodable::decodeBytes(platform(cpu, apx), bytes(m, bs)) = Some(Asm::store(Size::b64, a, r)) {
+        size: bytes(rex, m, bs).length() <= Head::maxLength,
+    ): Encodable::decodeBytes(platform(cpu, apx), bytes(rex, m, bs)) = Some(Asm::store(f.width().size(), a, r)) {
         let d := platform(cpu, apx);
-        let s := plain(d, h);
-        let i := Asm::store(Size::b64, a, r);
+        let s := plain(d, f.head());
+        let i := Asm::store(f.width().size(), a, r);
         have done: Address::run(reader, s, [m, ..bs]) = Some(((i, t), [])) := {
-            rw(reader, step(quad(s, [m, ..bs], Refl(), Refl(), Refl())), step(store));
+            rw(reader, step(operand_size(cpu, apx, f, [m, ..bs])), step(store));
             Refl()
         };
-        have tail := single(s, t, reader, [m, ..bs], i, first(d), done, clear, Refl(), Refl(), Refl(), len);
-        accepted(d, bytes(m, bs), i, h, [m, ..bs], size, Refl(),
-            after(d, h, [m, ..bs], i, Refl(), ⟨Refl(), Refl()⟩, tail))
+        have tail := single(s, t, reader, [m, ..bs], i, first(d, f), done, clear, Refl(), Refl(), Refl(), len);
+        have parsed := enc.parse(cpu, apx, m, bs);
+        rw(form) in parsed;
+        accepted(d, bytes(rex, m, bs), i, f.head(), [m, ..bs], size, parsed,
+            after(d, f.head(), [m, ..bs], i, Refl(), ⟨Refl(), Refl()⟩, tail))
     }
 
-    fn offset(m: Byte, bs: List<Byte>, disp: Bits(64)) → Sort {
-        (d: Dialect) → Address::run(DecodeM::displacement(false, 32), loaded(plain(d, h), m), bs) =
-            Some(((disp, loaded(plain(d, h), m)), []))
+    fn offset(f: Form, m: Byte, bs: List<Byte>, disp: Bits(64)) → Sort {
+        (d: Dialect) → Address::run(DecodeM::displacement(false, 32), loaded(plain(d, f.head()), m), bs) =
+            Some(((disp, loaded(plain(d, f.head()), m)), []))
     }
 
     theorem right(
+        { rex: Option<Byte> }, f: Form, enc: Encoding(rex),
+        form: enc.form = f,
         m: Byte, bs: List<Byte>, base, src: Gpr, disp: Bits(64),
-        delta: offset(m, bs, disp),
-        size: bytes(m, bs).length() <= Head::maxLength,
+        delta: offset(f, m, bs, disp),
+        size: bytes(rex, m, bs).length() <= Head::maxLength,
         mem: direct(m) = false, data: DecodeM::usualSeg(Some(base)) = Seg::ds, simple: beq(Head::rmOf(m), 4) = false,
-        reg: Gpr::ofNumber(m.field(0, 3) + h.b) = base,
-        present: (beq(Head::modOf(m), 0) && beq(m.field(0, 3), 5)) = false, bound: blt(Head::regOf(m) + h.r, 16) = true,
-        from: Gpr::ofNumber(Head::regOf(m) + h.r) = src,
-    ): AsmLine::Right(AsmLine::mk(bytes(m, bs), Asm::store(Size::b64, addr(base, disp), src))) {
-        AsmLine::Right::mk(by decide, λ cpu apx => {
-            let d := platform(cpu, apx);
-            let s := plain(d, h);
-            let t := end_mem(s, m, disp);
-            have read := by_base(s, m, bs, [], base, disp, mem, Refl(), data, Refl(), Refl(), Refl(),
-                simple, reg, present, delta(d));
-            have rhs := source(t, m, [], src, Refl(), bound, from);
-            have store := destination(s, t, m, bs, [], addr(base, disp), src, Refl(), mem, read, rhs);
-            statement(cpu, apx, m, bs, addr(base, disp), src, t, store, Refl(), Refl(), size)
-        })
+        reg: Gpr::ofNumber(m.field(0, 3) + f.head().b) = base,
+        present: (beq(Head::modOf(m), 0) && beq(m.field(0, 3), 5)) = false,
+        bound: blt(Head::regOf(m) + f.head().r, 16) = true,
+        from: Gpr::ofNumber(Head::regOf(m) + f.head().r) = src,
+    ): AsmLine::Right(AsmLine::mk(bytes(rex, m, bs), Asm::store(f.width().size(), addr(base, disp), src))) {
+        AsmLine::Right::mk(
+            match rex {
+                _ => by decide,
+            },
+            λ cpu apx => {
+                let d := platform(cpu, apx);
+                let s := plain(d, f.head());
+                let t := end_mem(s, m, disp);
+                have read := by_base(s, m, bs, [], base, disp, mem, Refl(), data, Refl(), Refl(), Refl(),
+                    simple, reg, present, delta(d));
+                have rhs := source(f.width(), t, m, [], src, Refl(), bound, from);
+                have store := destination(f.width(), s, t, m, bs, [], addr(base, disp), src, Refl(), mem, read, rhs);
+                statement(f, cpu, apx, m, bs, addr(base, disp), src, t, enc, form, store, Refl(), Refl(), size)
+            },
+        )
     }
 }

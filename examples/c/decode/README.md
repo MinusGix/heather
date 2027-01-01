@@ -58,22 +58,22 @@ theorem sys8:
 ```
 
 The [rules](rules.hthr) work from the bytes. They infer the instruction,
-then require it to equal the one in the goal. For `48 89`, the source
-comes from bits 3–5 of the ModRM byte and the base from bits 0–2.
-Bits 6–7 select either no displacement or a sign-extended byte. These
-rules handle ordinary data-segment addresses. Stack addresses, SIB
-bytes, RIP-relative addressing, register destinations and four-byte
-displacements need other rules.
+then require it to equal the one in the goal. For `89`, bits 3–5
+of the ModRM byte give the low bits of the source register, and bits
+0–2 those of the base. Bits 6–7 select no displacement, a signed byte
+or a signed four-byte displacement. The address uses the data segment.
+Stack addresses, SIB bytes, RIP-relative addressing and register
+destinations need other rules.
 
 * [Reads](reads.hthr) distinguish loading the ModRM byte from reusing
   the cached value. A [base](base.hthr) proof builds the address,
   including the segment, and returns the unread suffix.
-* [Operands](operands.hthr) picks the 64-bit width and checks the source
+* [Operands](operands.hthr) takes the width from the header and checks the source
   register against the extended-register limit. [The store](store.hthr)
   uses the actual two-opcode `88–89` line. [The last step](finish.hthr)
   proves no unused prefix fields or extra bytes survive and checks
   both vendor alternatives.
-* [Seven proofs](demo.hthr) cover `ret`, both queue fields on System V
+* The [initial examples](demo.hthr) cover `ret`, both queue fields on System V
   and Win64, and stores with distinct registers at +16 and −8.
   [Negative tests](../decoder_checks.py) change the width, direction,
   registers, length, REX prefix and displacement. They also exercise
@@ -89,6 +89,33 @@ The seven proofs together took about 1.15 seconds in the reference
 kernel and 80 ms in the arena kernel in one local run (3,475 reachable
 slots, 16 million steps available per declaration). These times exclude
 elaboration, slicing and execution of the instructions.
+
+## Decode an argument store
+
+[The prefix proof](rex.hthr) reads the header for each allowed
+combination of W, R and B. W selects 64 bits instead of 32, R adds
+eight to the number of the source register and B adds eight to the
+base. The same [rule](rules.hthr) handles the unprefixed form.
+
+| Bytes | Source | Destination |
+| --- | --- | --- |
+| `89 37` | ESI | [RDI] |
+| `44 89 41 04` | R8D | [RCX + 4] |
+| `4c 89 49 08` | R9 | [RCX + 8] |
+| `48 89 97 88 00 00 00` | RDX | [RDI + 136] |
+| `4d 89 88 fc fe ff ff` | R9 | [R8 − 260] |
+
+The last two rows share the [signed four-byte reader](base.hthr) with
+immediate operands. The four bytes for −260 also exercise sign extension
+to a 64-bit address. [The example](demo.hthr) uses
+`Immediate::minus` to establish the magnitude before invoking `c_decode`.
+Changing the mode to use a one-byte displacement leaves three spare bytes
+and [fails](../decoder_checks.py), even when all three are zero.
+
+The 17 individual instructions and the block proof together replayed
+in both kernels at 16 million reference steps per declaration. The
+reference kernel checked 3,774 entries in 3.27 seconds on this checkout.
+This measures decoding, excluding instruction execution.
 
 ## Look up an escaped opcode
 
@@ -180,8 +207,8 @@ For a grouped opcode, bits 3–5 of the next byte select the operation.
 that byte just once. [The rules](changes.hthr) cover `C7 /0` (store a
 four-byte constant), `FF /0` and `FF /1` (increment and decrement), and
 `83 /0` and `83 /5` (add and subtract a signed byte). They accept 32-
-and 64-bit destinations, with the same addressing limits as the
-register store. A locked update needs a different proof.
+and 64-bit destinations with an unextended base register and either
+no displacement or a one-byte displacement. A locked update needs a different proof.
 
 For small constants `by c_decode` suffices. Large unsigned values make
 direct reduction expensive in the reference kernel. To check a store

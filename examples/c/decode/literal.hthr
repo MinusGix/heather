@@ -78,14 +78,10 @@ namespace C::Decode::Group {
         s: DecodeState, sz: Size, bs: List<Byte>,
         enough: Nat::min(sz.bits(), 32) = 32, count: bs.length() = 4,
     ): Address::run(Field::fullImm(sz = sz), s, bs) = Some(((RegImm::imm(literal(sz, bs)), s), [])) {
-        have bytes: Parser::bytes(4).feed(bs) = Some((bs, [])) := {
-            have h := Parser::feed_bytes(bs, []);
-            rw(append_nil, count) in h;
-            h
-        };
         have lit: Address::run(Field::signedFor(sz), s, bs) = Some(((Bits::sext(64, Bits::ofBytes(32, bs)), s), [])) := {
-            have units: 32 / 8 = 4 := div_mod_unique(8, 4, 0, Refl(), by decide).left;
-            rw(Field::signedFor, enough, Address::run_parse, Parser::signed, units, Parser::feed_bind, bytes, Option::bind_ret_l);
+            have signed := signed_word(bs, [], count);
+            rw(append_nil) in signed;
+            rw(Field::signedFor, enough, Address::run_parse, signed);
             Refl()
         };
         have arg: Address::run(Field::imm(sz), s, bs) = Some(((literal(sz, bs), s), [])) :=

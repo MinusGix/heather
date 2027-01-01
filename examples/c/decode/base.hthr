@@ -3,6 +3,7 @@
 export import self::reads;
 import std::core::option;
 import std::data::list::list;
+import std::num;
 import std::tactic::ground;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -103,6 +104,27 @@ namespace C::Decode {
         value: Bits::sext(64, d) * Bits::ofNat(64, DecodeM::dispScale(s.head, s.tuple)) = disp,
     ): Address::run(DecodeM::displacement(false, 32), s, [d, ..bs]) = Some(((disp, s), bs)) {
         rw(Address::run_displacement(s, [d, ..bs], m, full, false, 32), mode, Address::signed8, Option::map, value);
+        Refl()
+    }
+
+    theorem signed_word(bs, rest: List<Byte>, count: bs.length() = 4):
+        Parser::signed(32).feed(bs ++ rest) = Some((Bits::sext(64, Bits::ofBytes(32, bs)), rest))
+    {
+        have bytes := Parser::feed_bytes(bs, rest);
+        rw(count) in bytes;
+        have units: 32 / 8 = 4 := div_mod_unique(8, 4, 0, Refl(), by decide).left;
+        rw(Parser::signed, units, Parser::feed_bind, bytes, Option::bind_ret_l);
+        Refl()
+    }
+
+    theorem word_disp(
+        s: DecodeState, m: Byte, bs, rest: List<Byte>,
+        full: s.head.modrm = Some(m),
+        mode: m.field(6, 2) = 2, count: bs.length() = 4,
+    ): Address::run(DecodeM::displacement(false, 32), s, bs ++ rest) =
+        Some(((Bits::sext(64, Bits::ofBytes(32, bs)), s), rest))
+    {
+        rw(Address::run_displacement(s, bs ++ rest, m, full, false, 32), mode, signed_word(bs, rest, count));
         Refl()
     }
 

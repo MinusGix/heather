@@ -126,8 +126,11 @@ def has_readers(row):
         # MOVQ and PUNPCKLQDQ between registers.
         if raw[:-1] in (b"\x66\x48\x0f\x6e", b"\x66\x0f\x6c"):
             return raw[-1] >= 0xc0
-        # Same simple addressing for MOV, MOVUPS and the grouped forms.
-        if raw[:2] in (b"\x48\x89", b"\x0f\x11") and len(raw) in (3, 4):
+        # Register MOV stores, including extended argument registers.
+        mov = raw[1:] if raw and raw[0] & 0xf2 == 0x40 else raw
+        if mov.startswith(b"\x89") and len(mov) in (2, 3, 6):
+            return mov[1] >> 6 == {2: 0, 3: 1, 6: 2}[len(mov)] and mov[1] & 7 not in (4, 5)
+        if raw[:2] == b"\x0f\x11" and len(raw) in (3, 4):
             return raw[2] >> 6 == len(raw) - 3 and raw[2] & 7 not in (4, 5)
         body = raw.removeprefix(b"\x48")
         if len(body) < 2:

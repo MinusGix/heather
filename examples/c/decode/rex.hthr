@@ -1,0 +1,77 @@
+// MOV r/m, reg in long mode. W chooses the operand width, R
+// extends the source and B extends the base. No SIB or REX.X.
+import self::table;
+import std::core::option;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Config::Config;
+import x86::Decode::Head;
+import x86::Decode::Parser;
+import x86::Proofs::Encode::Feed;
+
+namespace C::Decode::Store {
+    struct Form {
+        rex: Bool,
+        wide: Bool,
+        r: ℕ,
+        b: ℕ,
+    }
+
+    fn Form::head(f: Form) → Head {
+        Head::empty with { opcode = bv(0x89, 8), rex = f.rex, w = f.wide, r = f.r, b = f.b }
+    }
+
+    fn Form::width(f: Form) → Size16Up { if f.wide { Size16Up::b64 } else { Size16Up::b32 } }
+
+    fn bytes(rex: Option<Byte>, m: Byte, bs: List<Byte>) → List<Byte> {
+        let tail := [bv(0x89, 8), m, ..bs];
+        match rex {
+            None => tail,
+            Some(c) => [c, ..tail],
+        }
+    }
+
+    class Encoding(rex: Option<Byte>) {
+        form: Form,
+        parse: (cpu: CpuModel, apx: Bool, m: Byte, bs: List<Byte>) →
+            Head::parse(platform(cpu, apx), Head::maxLength, Head::empty).feed(bytes(rex, m, bs)) = Some((form.head(), [m, ..bs])),
+    }
+
+    inst fn legacy → Encoding(None) {
+        Encoding::mk(Form::mk(false, false, 0, 0), λ _ _ _ _ => Refl())
+    }
+
+    inst fn rex → Encoding(Some(bv(0x40, 8))) {
+        Encoding::mk(Form::mk(true, false, 0, 0), λ _ _ _ _ => Refl())
+    }
+
+    inst fn rex_b → Encoding(Some(bv(0x41, 8))) {
+        Encoding::mk(Form::mk(true, false, 0, 8), λ _ _ _ _ => Refl())
+    }
+
+    inst fn rex_r → Encoding(Some(bv(0x44, 8))) {
+        Encoding::mk(Form::mk(true, false, 8, 0), λ _ _ _ _ => Refl())
+    }
+
+    inst fn rex_r_b → Encoding(Some(bv(0x45, 8))) {
+        Encoding::mk(Form::mk(true, false, 8, 8), λ _ _ _ _ => Refl())
+    }
+
+    inst fn rex_w → Encoding(Some(bv(0x48, 8))) {
+        Encoding::mk(Form::mk(true, true, 0, 0), λ _ _ _ _ => Refl())
+    }
+
+    inst fn rex_w_b → Encoding(Some(bv(0x49, 8))) {
+        Encoding::mk(Form::mk(true, true, 0, 8), λ _ _ _ _ => Refl())
+    }
+
+    inst fn rex_w_r → Encoding(Some(bv(0x4C, 8))) {
+        Encoding::mk(Form::mk(true, true, 8, 0), λ _ _ _ _ => Refl())
+    }
+
+    inst fn rex_w_r_b → Encoding(Some(bv(0x4D, 8))) {
+        Encoding::mk(Form::mk(true, true, 8, 8), λ _ _ _ _ => Refl())
+    }
+}
