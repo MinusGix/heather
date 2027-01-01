@@ -127,4 +127,22 @@ a wrong field, a store with read-only permissions, a wrong stored value
 and a set direction flag. The failed proof must point at the actual
 claim about the return. No control executes those bytes.
 
+### Reuse a proof for two instructions
+
+For `movq $constant, displacement(first argument)` followed by `ret`,
+[`Immediate::leads`](../../examples/c/frame/immediate.hthr) checks the
+write, read of the return word, final memory and ABI for both RDI and RCX.
+The theorem works with a symbolic value and displacement. A caller still
+has to prove that the bytes of the named function decode that way.
+For example, the assembler encodes `movq $-1, 24(%rdi)` with four immediate
+bytes. Both the claim that it writes `0x00000000ffffffff` and the claim
+that it writes at offset 16 fail at `decoded`. The accepted claim writes
+eight bytes of `ff` at offset 24.
+
+[`Routine::Leads`](../../examples/c/object/routine.hthr) separates the
+obligations of one instruction path from the general `Program::run`
+theorem. This lets the two kernels replay a short path on its own.
+The complete certificate requires the symbol, decoder and placement
+proofs before applying the execution theorem.
+
 [Reproduction and use](../../examples/c/README.md#check-returns-and-memory-access)

@@ -127,6 +127,7 @@ def candidate(disassembly, abi, start, size, *, limit=32):
 
 IMPORTS = """// Each run has to typecheck for a symbolic initial state.
 import examples::c::frame::machine;
+import examples::c::frame::immediate;
 import examples::c::object::directory;
 import std::core::option;
 import std::data::bytes;
@@ -166,9 +167,38 @@ def setter(name, plan, extra):
 }}"""
 
 
+def immediate(i, name, offset, plan, abi):
+    """The disassembly suggests a value. Decoding must independently agree, including sign extension."""
+    if not 0 <= plan.write < 2**64:
+        raise Unsupported("store outside the 64-bit range")
+    return f"""namespace Entry{i} {{
+    fn input → Input {{ Immediate::input({plan.delta}) }}
+    fn value(v: View) → Linear {{ bv({plan.write}, 64) }}
+    fn store → List<Byte> {{ {literal(plan.lines[0])} }}
+    fn code → Code {{ Immediate::code(abi, {plan.delta}, bv({plan.write}, 64), store) }}
+
+{object_tables.leaf(name, offset, "code.bytes()", shared_coff=abi == "windows")}
+
+    theorem decoded: Code::RightWith(input.features, code) {{
+        Code::right_with([], code, Code::decoded(code, Refl(), λ _ _ => Refl(), λ _ _ => Refl()))
+    }}
+
+    theorem steps: Setter::Leads(abi, input, value, code) {{
+        Immediate::leads(abi, {plan.delta}, bv({plan.write}, 64), store)
+    }}
+
+    theorem accepted: Setter(abi, object, b"{name}", input, value, code) {{
+        Setter::certify(present, decoded, le_of_leb(Refl()), steps)
+    }}
+}}"""
+
+
 def function(i, name, offset, plan, abi="sysv"):
     if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", name):
         raise Unsupported("other symbol spelling")
+    if (plan.size == 8 and not plan.cmov and isinstance(plan.write, int)
+            and len(plan.lines) == 2 and plan.lines[1] == b"\xc3"):
+        return immediate(i, name, offset, plan, abi)
     features = "[Feature::cmov]" if plan.cmov else "[]"
     decoder = ("Code::encoded(input.features, code, Refl())" if plan.cmov else
                "Code::right_with([], code, Code::decoded(code, Refl(), λ _ _ => Refl(), λ _ _ => Refl()))")

@@ -19,6 +19,7 @@ def controls(out):
         "field": "mov 8(%rdi), %rax",
         "saved": "mov %rdi, %rbx",
         "write": "mov %rsi, 8(%rdi)",
+        "negative": "movq $-1, 24(%rdi)",
         "direction": "std",
     }
     source = out / "frame.s"
@@ -37,14 +38,14 @@ def controls(out):
         return name, start, plan
 
     good = out / "different.hthr"
-    good.write_text(fp.IMPORTS + "\n" + fp.part("Good", data, [entry(k) for k in ("a", "b", "field", "write")]))
+    good.write_text(fp.IMPORTS + "\n" + fp.part("Good", data, [entry(k) for k in ("a", "b", "field", "write", "negative")]))
     check(good, wire=good.with_suffix(".k1"), seconds=1500, arena_fuel=3_000_000_000)
-    print("Checked two different returns, an eight-byte read and an eight-byte write.", flush=True)
+    print("Checked two different returns, an eight-byte read and both kinds of eight-byte write.", flush=True)
 
-    def negative(label, row, marker):
+    def negative(label, row, marker, theorem="returns"):
         text = fp.IMPORTS + "\n" + fp.part("Bad", data, [row])
-        refuses(out / (label + ".hthr"), text, "returns", marker=marker)
-        print("Refused", label, "at returns", flush=True)
+        refuses(out / (label + ".hthr"), text, theorem, marker=marker)
+        print("Refused", label, "at", theorem, flush=True)
 
     negative("callee_saved", entry("saved"), "Refl()")
     name, pc, plan = entry("field")
@@ -57,3 +58,9 @@ def controls(out):
     negative("unpermitted_store", (name, pc, replace(setter, write=None)), "Rights::reading")
     negative("wrong_value", (name, pc, replace(setter, write="rdx")), "input.landing")
     negative("direction_flag", entry("direction"), "g.up")
+
+    # A disassembler hint alone cannot choose the value or displacement of movq.
+    name, pc, sign = entry("negative")
+    require((sign.size, sign.delta, sign.write) == (8, 24, 2**64 - 1), sign)
+    for key, wrong in [("zero_extended", replace(sign, write=2**32 - 1)), ("off_by_word", replace(sign, delta=16))]:
+        negative(key, (name, pc, wrong), "Refl()", "decoded")

@@ -1,0 +1,30 @@
+// One entry, arbitrary placement and a postcondition relating both
+// views. Check the instruction path separately from Program::run so
+// each new object can replay just its own symbol and obligations.
+export import self::program;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Fetch;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Routine {
+    fn Leads(code: Code, access: Rights → View → Sort, exit: View → View → Sort) → Sort {
+        (own: Rights) → (pc: Linear) → (v: View) → access(own, v)
+            → Program::Leads(own, pc, code, [], exit(v), 0, v)
+    }
+
+    fn Executes(code: Code, access: Rights → View → Sort, exit: View → View → Sort) → Sort(1) {
+        (own: Rights) → (pc: Linear) → (v: View) → Program(own, pc, code)
+            → v.rip = pc
+            → access(own, v)
+            → Eventually(own, exit(v), v)
+    }
+
+    theorem execute(
+        { code: Code }, { access: Rights → View → Sort }, { exit: View → View → Sort },
+        path: Leads(code, access, exit),
+    ): Executes(code, access, exit) {
+        λ own pc v p start a => Program::run(own := own, base := pc, lines := code, p, [], exit(v), 0, v,
+            start.trans(Linear::plus_zero(pc).symm), path(own, pc, v, a))
+    }
+}

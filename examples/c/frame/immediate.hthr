@@ -1,0 +1,80 @@
+// A shape for a store of an immediate followed by a return.
+// Separate the proof of the action from the decoding obligation
+// for each particular instruction, including sign extension.
+export import self::writes;
+export import examples::c::object::routine;
+import std::data::list::list;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Base::Address;
+import x86::State::Regs;
+import x86::Thread::Asm;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Frame::Setter {
+    struct Access(t: Target, q: Input, own: Rights, v: View) {
+        call: Called(own, v),
+        field: own.Writes(q.block(t, v)),
+        apart: q.block(t, v).Apart(v.top()),
+    }
+
+    fn Leads(t: Target, q: Input, value: q.Value(), code: Code) → Sort {
+        Routine::Leads(code, Access(t, q), λ v => q.Written(t, v, value(v)))
+    }
+
+    theorem certify(
+        { t: Target }, { file, name: List<Byte> }, { q: Input }, { value: q.Value() }, { code: Code },
+        present: Leaf(t, file, name, code.bytes()),
+        decoded: Code::RightWith(q.features, code),
+        small: q.size <= 2 ^ 64,
+        path: Leads(t, q, value, code),
+    ): Setter(t, file, name, q, value, code) {
+        have run := Routine::execute(code := code, access := Access(t, q),
+            exit := λ v => q.Written(t, v, value(v)), path);
+        Setter::mk(present, decoded, small,
+            λ own v p g field apart => run(own, v.rip, v, p, Refl(), Access::mk(g, field, apart)))
+    }
+}
+
+namespace C::Object::Frame::Immediate {
+    fn input(d: ℕ) → Input { Input::mk(d, 8, []) }
+
+    fn code(t: Target, d: ℕ, x: Linear, bytes: List<Byte>) → Code {
+        let arg := match t {
+            sysv => Gpr::rdi,
+            windows => Gpr::rcx,
+        };
+        let move := Move::mov(Size::b64, TwoOperands::mem(Asm::after(arg, d), RegImm::imm(x)));
+        [AsmLine::mk(bytes, Instr::move(move)), asm([0xc3], Asm::ret)]
+    }
+
+    theorem leads(t: Target, d: ℕ, x: Linear, bytes: List<Byte>):
+        Setter::Leads(t, input(d), λ _ => x, code(t, d, x, bytes))
+    {
+        match t {
+            sysv => {
+                let abi := Target::sysv;
+                λ own pc v a us =>
+                    (Rights::writing(input(d).block(abi, v).start, 8, a.field),
+                        (Rights::reading(v.gpr.rsp, 8, a.call.readable),
+                            (input(d).landing(abi, v, x, a.apart, a.call.lands),
+                                Input::Written::mk(HasReturned::mk(input(d).back(abi, v, x, a.apart),
+                                    Refl(), Refl(), Refl(), a.call.up), Refl(), Refl(), Triv))))
+            },
+            windows => {
+                let abi := Target::windows;
+                λ own pc v a us =>
+                    (Rights::writing(input(d).block(abi, v).start, 8, a.field),
+                        (Rights::reading(v.gpr.rsp, 8, a.call.readable),
+                            (input(d).landing(abi, v, x, a.apart, a.call.lands),
+                                Input::Written::mk(HasReturned::mk(input(d).back(abi, v, x, a.apart),
+                                    Refl(), Refl(), Refl(), a.call.up), Refl(), Refl(), ⟨Refl(), Refl()⟩))))
+            },
+        }
+    }
+}
