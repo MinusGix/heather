@@ -48,6 +48,32 @@ in either orientation and skips writes to other fields. The
 [negative tests](../tactic_checks.py) drop each essential distinction
 or supply a fact about two unrelated roles.
 
+## Take a job and mark it as executing
+
+The worker calls `remove(q)` and then `init(q)` while holding the
+pool mutex. For a ring with sentinel `h` and order `[q, ..xs]`, use
+`have d := good.isolate(layout, ring);`. The same verified helpers
+give different answers at the two intermediate heaps.
+
+| Projection | What the call or proof establishes |
+| --- | --- |
+| [`good.look(layout, ring)`](look.hthr) | The queue is nonempty. Its head is `q`. The next node compares equal to `h` exactly when `xs` is empty. |
+| [`d.take`](take.hthr) | `remove(q)` links the neighbors. The old links in `q` are still present. |
+| [`d.linked`](isolate.hthr) | `empty(q)` returns false even if `q` was the last job. |
+| `d.reset`, `d.single`, `d.executing` | `init(q)` sets both links to `q`. Now `empty(q)` returns true. |
+| `d.rest`, `d.free` | The order at `h` is `xs`. The removed node is outside that ring. |
+| [`d.requeue(good, layout)`](side.hthr) | Appending the removed node gives `xs ++ [q]`, as needed for a deferred slow-work marker. |
+| `d.side`, `Appended::side` | The [frame rule](across.hthr) preserves a second ring in the same heap when its sentinel and nodes are disjoint from the affected records. |
+
+This is the first test in libuv's cancellation condition
+`!uv__queue_empty(&w->wq) && w->work != NULL`. The intermediate
+observation explains the second write. It does not assume that a
+concurrent canceller can observe it under the lock. The five theorem
+roots for inspection, isolation, requeue and the two frame proofs
+replayed in both kernels (459 entries, 19 ms arena and 63 ms
+reference on one run). The full imports replayed in the arena
+(6,191 entries). Both checks used zero axioms.
+
 ## Try all five-statement orders
 
 Build [the edit client](../tactic/README.md#edit-a-proof) for `--time`.

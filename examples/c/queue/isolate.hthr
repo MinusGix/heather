@@ -1,0 +1,49 @@
+// The worker detaches its first node before releasing the pool mutex.
+// A canceller distinguishes the two successive states by inspecting
+// that node with the same queue helper used for the sentinel.
+export import self::across;
+export import self::take;
+import std::core::option;
+import std::core::result;
+import std::data::list::mem;
+
+namespace C::Source::Links::Queue {
+    fn alone(a: Store::Address) → Names { roles(a, a, a, a) }
+
+    struct Isolated(api: Routines, w: World, m: Store::Pointers::Heap, h, a: Store::Address, xs: Nodes) {
+        take: Taken(api, w, m, h, a, xs),
+        linked: api.empty.eval(w.memory(), [Some(a)], take.out) = Ok(false),
+        out: Store::Pointers::Heap,
+        reset: api.init.run(w.memory(), [Some(a)], take.out) = Ok(out),
+        effect: Effect(w, alone(a), take.out, out, self_links(0)),
+        rest: Ring(w, out, h, xs),
+        free: Fresh(w, h, a, xs),
+        single: Ring(w, out, a, []),
+        executing: api.empty.eval(w.memory(), [Some(a)], out) = Ok(true),
+    }
+
+    theorem Verified::isolate(
+        { api: Routines },
+        v: Verified(api),
+        { w: World }, { m: Store::Pointers::Heap }, { h, a: Store::Address }, { xs: Nodes },
+        layout: Layout(w),
+        r: Ring(w, m, h, [a, ..xs]),
+    ): Isolated(api, w, m, h, a, xs) {
+        have p := v.take(layout, r);
+        have next := later(r);
+        have old: Facts(not_empty, w, roles(a, xs.head_or(h), a, a), p.out) :=
+            Facts::mk(Triv, ⟨r.nodes.left.read, next.left.read, Triv⟩, ⟨layout.next, Triv⟩,
+                ⟨next.right.left, Triv⟩, ⟨p.next, Triv⟩);
+        have fresh := Fresh::mk(r.nodes.left, away(r.unique.fst, Inl(Refl())), r.unique.snd.fst);
+        have ready: Facts(vacant, w, alone(a), p.out) :=
+            Facts::mk(⟨r.nodes.left, Triv⟩, Triv, ⟨layout.next, layout.prev, Triv⟩, Triv, Triv);
+        have q := v.init(w, _, p.out, ready);
+        have rest := p.rest.across(layout, q.effect, λ x hit => {
+            have diff := reversed(fresh.new, hit);
+            ⟨diff, diff, Triv⟩
+        });
+        have node := cleared(r.nodes.left, Edge::mk(q.effect.values.left, q.effect.values.right.left));
+        Isolated::mk(p, v.no(w, _, p.out, old), q.out, q.run, q.effect,
+            rest, fresh, node, v.stop(layout, node))
+    }
+}

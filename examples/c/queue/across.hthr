@@ -1,0 +1,41 @@
+// A queue can share a heap with other queues. Its order depends
+// only on the two link fields at its nodes, including the sentinel.
+export import self::append;
+export import examples::c::links::lifetime;
+import std::data::list::mem;
+
+namespace C::Source::Links::Queue {
+    theorem front_node(h: Store::Address, xs: Nodes): xs.head_or(h) ∈ [h, ..xs] {
+        match xs {
+            [] => Inl(Refl()),
+            [_, .._] => Inr(Inl(Refl())),
+        }
+    }
+
+    namespace Ring({ w: World }, { m, out: Store::Pointers::Heap },
+        { h: Store::Address }, { xs: Nodes }, r: Ring(w, m, h, xs)) {
+        theorem retains(
+            keep: (p, q: Store::Address) → p ∈ [h, ..xs] → q ∈ [h, ..xs] → Edge(m, p, q) → Edge(out, p, q),
+        ): Ring(w, out, h, xs) {
+            have path := transport(r.unique, r.chain, λ p q hp hq _ => keep(p, q, hp, Inr(hq)));
+            have back := keep(_, _, tail_node(h, xs), Inl(Refl()), r.back);
+            match xs {
+                [] => Ring::mk(r.head, r.nodes, r.unique, back, back, Triv),
+                [_, .._] => Ring::mk(r.head, r.nodes, r.unique, path.left, back, path.right),
+            }
+        }
+
+        theorem across(
+            layout: Layout(w),
+            { env: Names }, { post: Trace },
+            step: Effect(w, env, m, out, post),
+            apart: (p: Store::Address) → p ∈ [h, ..xs] → Each(post, λ e => p ≠ env(e.base)),
+        ): Ring(w, out, h, xs) {
+            have all: Each([h, ..xs], λ p => Record(w, p, true)) := ⟨r.head, r.nodes⟩;
+            retains(r, λ p q hp hq edge => Edge::mk(
+                step.untouched(all.at(hp), layout.next, Each::transform(apart(p, hp), λ _ _ no => Inr(no)), edge.next),
+                step.untouched(all.at(hq), layout.prev, Each::transform(apart(q, hq), λ _ _ no => Inr(no)), edge.prev),
+            ))
+        }
+    }
+}

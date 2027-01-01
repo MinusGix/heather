@@ -1,0 +1,41 @@
+// Check the second conjunct of the worker's wait condition using
+// the link in the first node. Comparing with the sentinel decides
+// whether this node is the only one in the ring.
+export import self::take;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::Links::Queue {
+    struct Seen(api: Routines, w: World, m: Store::Pointers::Heap, h, a: Store::Address, xs: Nodes) {
+        more: api.empty.eval(w.memory(), [Some(h)], m) = Ok(false),
+        first: api.head.eval(w.memory(), [Some(h)], m) = Ok(Some(a)),
+        following: api.next.eval(w.memory(), [Some(a)], m) = Ok(Some(xs.head_or(h))),
+        only: w.memory().same(Some(xs.head_or(h)), Some(h)) = Ok(xs.is_nil()),
+    }
+
+    theorem same_address(w: World, h: Store::Address): w.memory().same(Some(h), Some(h)) = Ok(true) {
+        by ground(World::memory)
+    }
+
+    theorem Verified::look(
+        { api: Routines },
+        v: Verified(api),
+        { w: World }, { m: Store::Pointers::Heap }, { h, a: Store::Address }, { xs: Nodes },
+        layout: Layout(w),
+        r: Ring(w, m, h, [a, ..xs]),
+    ): Seen(api, w, m, h, a, xs) {
+        have p := v.take(layout, r);
+        have next := later(r);
+        have read: Facts(read_next, w, roles(a, xs.head_or(h), a, a), m) :=
+            Facts::mk(Triv, ⟨r.nodes.left.read, next.left.read, Triv⟩, ⟨layout.next, Triv⟩,
+                Triv, ⟨next.right.right.next, Triv⟩);
+        have only: w.memory().same(Some(xs.head_or(h)), Some(h)) = Ok(xs.is_nil()) := match xs {
+            [] => same_address(w, h),
+            [b, .._] => unequal(w, b, h, reversed(r.unique.fst, Inr(Inl(Refl())))),
+        };
+        Seen::mk(p.more, p.first, v.next(w, _, m, read), only)
+    }
+}

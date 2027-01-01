@@ -1,0 +1,56 @@
+// The ready queue and the slow queue live in one heap. Separation
+// is required between members of the two rings, not between the
+// allocation blocks containing them.
+export import self::isolate;
+export import self::insert;
+import std::data::list::list;
+import std::data::list::mem;
+
+namespace C::Source::Links::Queue {
+    fn Disjoint(xs, ys: Nodes) → Sort { (p: Store::Address) → p ∈ xs → p ∉ ys }
+
+    theorem Disjoint::flip({ xs, ys: Nodes }, d: Disjoint(xs, ys)): Disjoint(ys, xs) {
+        λ p right left => d(p, left, right)
+    }
+
+    theorem Isolated::side(
+        { api: Routines }, { w: World }, { m: Store::Pointers::Heap }, { h, a, k: Store::Address }, { xs, ys: Nodes },
+        done: Isolated(api, w, m, h, a, xs),
+        layout: Layout(w),
+        side: Ring(w, m, k, ys),
+        apart: Disjoint([h, a, ..xs], [k, ..ys]),
+    ): Ring(w, done.out, k, ys) {
+        have last := front_node(h, xs);
+        have some: xs.head_or(h) ∈ [h, a, ..xs] := match last {
+            Inl(eq) => Inl(eq),
+            Inr(hit) => Inr(Inr(hit)),
+        };
+        have rest := side.across(layout, done.take.effect, λ p hit =>
+            ⟨reversed(apart(h, Inl(Refl())), hit), reversed(apart(_, some), hit), Triv⟩);
+        rest.across(layout, done.effect, λ p hit => {
+            have other := reversed(apart(a, Inr(Inl(Refl()))), hit);
+            ⟨other, other, Triv⟩
+        })
+    }
+
+    theorem Appended::side(
+        { c: Code }, { w: World }, { m: Store::Pointers::Heap }, { h, a, k: Store::Address }, { xs, ys: Nodes },
+        done: Appended(w, m, h, a, xs, c),
+        layout: Layout(w),
+        side: Ring(w, m, k, ys),
+        apart: Disjoint([h, ..xs], [k, ..ys]),
+        outside: a ∉ [k, ..ys],
+    ): Ring(w, done.out, k, ys) {
+        side.across(layout, done.effect, λ p hit =>
+            ⟨reversed(apart(_, tail_node(h, xs)), hit), reversed(outside, hit),
+                reversed(outside, hit), reversed(apart(h, Inl(Refl())), hit), Triv⟩)
+    }
+
+    theorem Isolated::requeue(
+        { api: Routines }, { w: World }, { m: Store::Pointers::Heap }, { h, a: Store::Address }, { xs: Nodes },
+        done: Isolated(api, w, m, h, a, xs),
+        proof: Verified(api), layout: Layout(w),
+    ): Appended(w, done.out, h, a, xs, api.insert_tail) {
+        append_tail(proof.back, layout, done.rest, done.free)
+    }
+}
