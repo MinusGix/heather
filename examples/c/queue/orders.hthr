@@ -1,0 +1,85 @@
+// The negative claims come from running the concrete memory on a
+// live singleton. A symbolic refusal would be insufficient.
+export import self::witness;
+export import examples::c::links::select;
+import std::core::result;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Source::Links::Queue {
+    fn candidate(l: Library, id, text: Text) → Option<Code> {
+        let d <- read(l.layout, l.definitions, text);
+        Library::mk(l.layout, [d]).procedure(id, false, [false, false])
+    }
+
+    namespace Example {
+        inductive Outcome {
+            uninitialized,
+            changed,
+            intact,
+            other,
+        }
+
+        fn inspect(result: Result<Store::Pointers::Heap, Issue>) → Outcome {
+            match result {
+                Err(Issue::fragments(1, at)) => if at = (1, 0) ∨ at = (1, 8) {
+                    Outcome::uninitialized
+                } else {
+                    Outcome::other
+                },
+                Err(_) => Outcome::other,
+                Ok(m) => if Store::Pointers::fetch(m, Store::offset(dest, 0)) = Some(Some(node))
+                    ∧ Store::Pointers::fetch(m, Store::offset(dest, 8)) = Some(Some(node)) {
+                        Outcome::intact
+                    } else {
+                        Outcome::changed
+                    },
+            }
+        }
+
+        fn observe(c: Code) → Outcome {
+            inspect(c.run(objects.world().memory(), [Some(head), Some(dest)], heap))
+        }
+
+        theorem intact(
+            { c, d: Code },
+            good: Movement(c),
+            ok: Equivalent(objects.world(), [Some(head), Some(dest)], heap, c, d),
+        ): observe(d) = Outcome::intact {
+            have original := good.run(objects.layout, ring, free);
+            have same := ok.compare(original.run, ok.second);
+            have first := same.read(original.result.front.next);
+            have last := same.read(original.result.back.prev);
+            have a: Store::Pointers::fetch(ok.right, Store::offset(dest, 0)) = Some(Some(node)) :=
+                Store::Pointers::fetch_iff(_, _, _).mpr(first);
+            have b: Store::Pointers::fetch(ok.right, Store::offset(dest, 8)) = Some(Some(node)) :=
+                Store::Pointers::fetch_iff(_, _, _).mpr(last);
+            rw(observe, ok.second, inspect, a, b);
+            Refl()
+        }
+
+        fn Correct(c, d: Code) → Sort {
+            (w: World) → (m: Store::Pointers::Heap) → (h, n: Store::Address) → (xs: Nodes) →
+                Layout(w)
+                    → Ring(w, m, h, xs)
+                    → Fresh(w, h, n, xs)
+                    → Equivalent(w, [Some(h), Some(n)], m, c, d)
+        }
+
+        theorem all({ c, d: Code }, edit: Same(c, d)): Correct(c, d) {
+            λ w m h n xs layout r fresh => edit.all(layout, r, fresh)
+        }
+
+        theorem rejected({ c, d: Code }, good: Movement(c), bad: observe(d) ≠ Outcome::intact): ¬Correct(c, d) {
+            λ ok => bad(intact(good, ok(_, _, _, _, _, objects.layout, ring, free)))
+        }
+
+        theorem early({ c, d: Code }, good: Movement(c), bad: observe(d) = Outcome::uninitialized): ¬Correct(c, d) {
+            rejected(good, λ h => by ground(bad, h))
+        }
+
+        theorem wrong({ c, d: Code }, good: Movement(c), bad: observe(d) = Outcome::changed): ¬Correct(c, d) {
+            rejected(good, λ h => by ground(bad, h))
+        }
+    }
+}
