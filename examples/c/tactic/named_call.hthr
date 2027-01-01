@@ -1,0 +1,68 @@
+// Resolve the named write set at an argument register and check
+// the width and displacement of every compiled store against it.
+export import self::named;
+export import self::rights;
+export import examples::c::record::service;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::equal;
+import std::core::equality;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Named {
+    class Ranges(f: Interface, id: Text, base: Linear, fs: Fields, rs: List<Range>) {
+        eq: areas(f, id, base, fs) = Some(rs),
+    }
+
+    inst fn none({ f: Interface }, { id: Text }, { base: Linear }) → Ranges(f, id, base, [], []) {
+        Ranges::mk(Refl())
+    }
+
+    inst fn one_more(
+        { f: Interface },
+        { id: Text },
+        { base: Linear },
+        { q: Text },
+        { c: Change },
+        { fs: Fields },
+        { rs: List<Range> },
+        { slot: Init::Member },
+        inst found: Tactic::Query::Found(f.select(q), (id, slot)),
+        inst rest: Ranges(f, id, base, fs, rs),
+    ) → Ranges(f, id, base, [(q, c), ..fs], [Range::mk(base + bv(slot.at, 64), slot.kind.width()), ..rs]) {
+        Ranges::mk({
+            have same := Reflects::eq_true(_, same_lists(id, id), Refl());
+            rw(areas, found.eq, Option::bind_ret_l, Option::bind_guard(same), rest.eq);
+            Refl()
+        })
+    }
+}
+
+theorem c_named_call(
+    { t: C::Object::Target }, { src, file, name, id: C::Source::Text }, { a: C::Source::Records::Args },
+    { fs: C::Source::Records::Named::Fields }, h: C::Source::Records::Call::Verified(t, src, file, name),
+    cert: C::Source::Records::Named::Certified(C::Source::Records::Call::model(t), src, a, id, fs),
+    { s: C::Store::Space }, { m: C::Store::Pointers::Heap }, { map: C::Object::Transfer::Layout(s) }, { own: Rights },
+    { v: View }, { rs: List<Range> },
+    start: C::Source::Records::Call::Entered(h.image(), rs, s, m, map, own, v),
+    live: C::Source::Records::Named::Writable(C::Source::Records::Call::model(t), src, a, s, id),
+    known: C::Source::Records::Named::Initial(C::Source::Records::Call::model(t), src, a, m, fs),
+    args: C::Source::Records::Call::Input::Arguments(map, h.interface, a, t, v),
+    { base: Linear }, at: base = map.at(a.base(id)),
+    grant: C::Source::Records::Named::footprint(C::Source::Records::Call::model(t), src, id, map.at(a.base(id)), fs)
+        = Some(rs),
+    { regions: List<Range> },
+    inst table: C::Source::Records::Named::Ranges(h.interface, id, base, fs, regions),
+    inst inside: C::Tactic::Access::Block(regions, C::Object::Effect::issue(v.mem, h.machine.body(v))),
+    ok: OrSay(inside.ok = true, "a machine store exceeds the named fields") := by compute,
+): Eventually(own, C::Source::Records::Named::Returned(t, src, a, fs, s, m, map, rs, v), v) {
+    have located := C::Source::Records::Named::exact(h.program.signature_of(h.declared), table.eq);
+    rw(at) in located;
+    have same := Option::some_inj(grant.symm.trans(located));
+    C::Source::Records::Named::call(h, cert, start, live, known, args, { rw(same); inside.proof(ok) })
+}

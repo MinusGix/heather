@@ -1,0 +1,39 @@
+// The caller grants exactly the named ranges. A concrete placement
+// supplies the address of the selected root. Other roots require
+// separate rights, even if the caller knows they happen to alias.
+export import self::certified;
+export import self::readback;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::equal;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Source::Records::Named {
+    fn areas(f: Interface, id: Text, base: Linear, fs: Fields) → Option<List<Range>> {
+        match fs {
+            [] => Some([]),
+            [e, .._] with (later) => {
+                let at <- f.select(e.fst);
+                <- Option::guard(at.fst == id);
+                let more <- later;
+                Some([Range::mk(base + bv(at.snd.at, 64), at.snd.kind.width()), ..more])
+            },
+        }
+    }
+
+    fn footprint(model: DataModel, src, id: Text, base: Linear, fs: Fields) → Option<List<Range>> {
+        let f <- interface_of(model, src);
+        areas(f, id, base, fs)
+    }
+
+    theorem exact(
+        { model: DataModel }, { src, id: Text }, { f: Interface }, { base: Linear }, { fs: Fields },
+        { rs: List<Range> },
+        declared: interface_of(model, src) = Some(f),
+        found: areas(f, id, base, fs) = Some(rs),
+    ): footprint(model, src, id, base, fs) = Some(rs) {
+        rw(footprint, declared, Option::bind_ret_l);
+        found
+    }
+}

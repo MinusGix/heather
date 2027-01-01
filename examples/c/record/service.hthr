@@ -1,0 +1,38 @@
+// A named contract survives a change of object or store order.
+// Each postcondition is a typed C read and a machine word.
+export import self::areas;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Named {
+    struct Returned(t: Object::Target, src: Text, a: Args, fs: Fields, s: Store::Space,
+        m: Store::Pointers::Heap, map: Object::Transfer::Layout(s), rs: List<Range>, v, u: View) {
+        changes: Changes,
+        resolved: Resolves(Call::model(t), src, a, fs, changes),
+        call: Call::Fulfilled(t, src, a, changes, s, m, map, rs, v, u),
+        fields: Each(after(fs), Observed(Call::model(t), src, a, call.source.out, s, map, u.mem)),
+    }
+
+    theorem call(
+        { t: Object::Target }, { src, file, name, id: Text }, h: Call::Verified(t, src, file, name), { a: Args },
+        { fs: Fields },
+        cert: Certified(Call::model(t), src, a, id, fs),
+        { s: Store::Space }, { m: Store::Pointers::Heap }, { map: Object::Transfer::Layout(s) }, { own: Rights },
+        { v: View }, { rs: List<Range> },
+        start: Call::Entered(h.image(), rs, s, m, map, own, v),
+        live: Writable(Call::model(t), src, a, s, id),
+        known: Initial(Call::model(t), src, a, m, fs),
+        args: Call::Input::Arguments(map, h.interface, a, t, v),
+        covered: Object::Effect::WithinAreas(rs, v, h.machine.body(v)),
+    ): Eventually(own, Returned(t, src, a, fs, s, m, map, rs, v), v) {
+        have result :=
+            h.fulfill(cert.contract, start, cert.grants(s, live), cert.resolved.inputs(known), args, covered);
+        Eventually::weaken(own := own, v := v,
+            P := Call::Fulfilled(t, src, a, cert.changes, s, m, map, rs, v),
+            Q := Returned(t, src, a, fs, s, m, map, rs, v), result,
+            λ _ back => Returned::mk(cert.changes, cert.resolved, back, Projects::both(cert.resolved.projects, back)))
+    }
+}
