@@ -79,3 +79,44 @@ including a duplicated store, exchanging two function pointers, losing the
 Windows clear, moving the callback slot and changing the queue member.
 An equivalent extra store can still change an **ordered trace**. A
 separate equivalence argument could accept that change.
+
+## Follow the worker into the application
+
+Use the same owner build as above.
+
+```sh
+python3 examples/c/worker_links.py target/uv-owner --out target/uv-worker --controls
+```
+
+At entry to `uv__queue_work` the first argument points at the job. The
+application worker is exactly 16 bytes earlier in both layouts. Recovering
+the request takes a different displacement. In each row below,
+`a` is the original job address. The [proof](machine.hthr) derives
+the readable slot and the enclosing argument from the C calculation.
+
+| Pool object | First argument | New argument | Transfer | Interval including padding |
+| --- | --- | --- | --- | ---: |
+| Linux GCC | RDI | `a − 88` | Load `[a − 16]` into RAX and jump through RAX | 13 bytes |
+| Linux Clang | RDI | `a − 88` | Save `a` in RAX and jump through `[RAX − 16]` | 10 bytes |
+| Windows GCC | RCX | `a − 136` | Load `[a − 16]` into RAX and jump through RAX | 32 bytes |
+| Windows Clang | RCX | `a − 136` | Save `a` in RAX and jump through `[RAX − 16]` | 16 bytes |
+
+Open `WindowsClangGcc/linked.hthr`. The first compiler built the host
+and the second built the thread pool. Each `path` uses `by c_jump(a)`
+on the actual final state of instruction execution. The two proposed
+paths and all the decoding, section, ABI and symbol facts must check.
+The [tail-call rule](../relay/indirect.hthr) preserves the old return
+address, stack, memory and saved state. If the application returns in
+accordance with that ABI, it returns to the original caller.
+
+All eight pairs passed arena replay. The 16 symbol intervals were
+identical in bytes within each pair. With a Windows Clang pool the
+entry moved forward by 16 bytes in both host builds. Each link uses
+its own address. We rejected 128 alterations across the pairs. One
+keeps the instructions unchanged but asks for an enclosing argument
+eight bytes too far forward. This fails at the argument proof even
+though the jump target and loaded function pointer are still right.
+
+This result starts at worker entry. It requires delivery of the right
+job, a readable live callback slot and a valid application target. No
+assumption about the worker's side effects follows from the tail jump.
