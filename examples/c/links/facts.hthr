@@ -1,0 +1,68 @@
+// All the inputs of the symbolic tactic are here. In particular a
+// client can omit the contents of a destination that is overwritten
+// before any read. The world still checks its type and write permission.
+export import self::symbols;
+export import self::fields;
+import std::data::list::mem;
+import std::core::bool;
+import std::core::option;
+
+namespace C::Source::Links {
+    fn Names → Sort { ℕ → Store::Address }
+
+    fn Each<A>(xs: List<A>, p: A → Sort) → Sort {
+        match xs {
+            [] => Unit,
+            [x, .._] with (rest) => p(x) ∧ rest,
+        }
+    }
+
+    theorem Each::at<A>({ xs: List<A> }, { p: A → Sort }, h: Each(xs, p), { a: A }, inside: a ∈ xs): p(a) {
+        match xs {
+            [] => match inside {},
+            [x, .._] with (ih) => match inside {
+                Inl(same) => { rw(same); h.left },
+                Inr(more) => ih(h.right, more),
+            },
+        }
+    }
+
+    fn address(env: Names, a: ℕ) → Store::Pointer { Some(env(a)) }
+
+    fn slot(env: Names, a, i: ℕ) → Store::Address { Store::offset(env(a), i) }
+
+    fn Has(env: Names, m: Store::Pointers::Heap, e: Link) → Sort {
+        Store::Pointers::Holds(m, slot(env, e.base, e.field), address(env, e.target))
+    }
+
+    fn install(env: Names, m: Store::Pointers::Heap, changes: Trace) → Store::Pointers::Heap {
+        match changes {
+            [] => m,
+            [e, .._] with (rest) => Store::Pointers::assign(rest, slot(env, e.base, e.field), address(env, e.target)),
+        }
+    }
+
+    struct Facts(t: Table, w: World, env: Names, m: Store::Pointers::Heap) {
+        writable: Each(t.writable, λ a => Record(w, env(a), true)),
+        readonly: Each(t.readonly, λ a => Record(w, env(a), false)),
+        fields: Each(t.fields, λ i => Field(w, i)),
+        apart: Each(t.apart, λ ab => env(ab.fst) ≠ env(ab.snd)),
+        initial: Each(t.initial, λ e => Has(env, m, e)),
+    }
+
+    namespace Facts({ t: Table }, { w: World }, { env: Names }, { m: Store::Pointers::Heap }, h: Facts(t, w, env, m)) {
+        theorem readable({ a: ℕ }, valid: a ∈ t.writable ∨ a ∈ t.readonly): Record(w, env(a), false) {
+            match valid {
+                Inl(write) => h.writable.at(write).read,
+                Inr(read) => h.readonly.at(read),
+            }
+        }
+
+        theorem distinct({ a, b: ℕ }, diff: (a, b) ∈ t.apart ∨ (b, a) ∈ t.apart): env(a) ≠ env(b) {
+            match diff {
+                Inl(forward) => h.apart.at(forward),
+                Inr(back) => λ eq => h.apart.at(back)(eq.symm),
+            }
+        }
+    }
+}

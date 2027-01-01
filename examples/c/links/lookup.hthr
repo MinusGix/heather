@@ -1,0 +1,74 @@
+export import self::facts;
+import std::core::result;
+import std::core::bool;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::Links {
+    theorem seeded(
+        { env: Names }, { m: Store::Pointers::Heap }, { cells: List<Link> },
+        initial: Each(cells, λ e => Has(env, m, e)),
+        a, i, b: ℕ,
+        got: seed(cells, a, i) = Ok(b),
+    ): Store::Pointers::Holds(m, slot(env, a, i), address(env, b)) {
+        match cells {
+            [] => by ground(seed, got),
+            [e, .._] with (ih) => {
+                if hit: a = e.base ∧ i = e.field {
+                    have value: e.target = b := by ground(seed, hit, got);
+                    rw(hit.left, hit.right, -value);
+                    initial.left
+                } else {
+                    ih(initial.right, by ground(seed, got, hit))
+                }
+            },
+        }
+    }
+
+    namespace Facts({ t: Table }, { w: World }, { env: Names }, { m: Store::Pointers::Heap }, h: Facts(t, w, env, m)) {
+        theorem distant(
+            { a, i, b, j: ℕ },
+            r: Record(w, env(a), false), f: Field(w, i),
+            valid: b ∈ t.writable ∧ j ∈ t.fields,
+            away: t.distant(a, i, b, j) = true,
+        ): Store::Apart(slot(env, a, i), slot(env, b, j), 8) {
+            have s := h.writable.at(valid.left);
+            have g := h.fields.at(valid.right);
+            if same: i = j {
+                if apart: (a, b) ∈ t.apart ∨ (b, a) ∈ t.apart {
+                    separate(r, s, f, g, Inr(h.distinct(apart)))
+                } else {
+                    by ground(Table::distant, away, same, apart)
+                }
+            } else {
+                separate(r, s, f, g, Inl(same))
+            }
+        }
+
+        theorem lookup(
+            changes: Trace, a, i, b: ℕ,
+            r: Record(w, env(a), false), f: Field(w, i),
+            got: t.lookup(changes, a, i) = Ok(b),
+        ): Store::Pointers::Holds(install(env, m, changes), slot(env, a, i), address(env, b)) {
+            match changes {
+                [] => seeded(h.initial, a, i, b, got),
+                [e, ..rest] with (ih) => {
+                    if hit: a = e.base ∧ i = e.field {
+                        have value: e.target = b := by ground(Table::lookup, hit, got);
+                        rw(hit.left, hit.right, -value);
+                        Store::Pointers::placed(_, _, _)
+                    } else {
+                        if valid: e.base ∈ t.writable ∧ e.field ∈ t.fields {
+                            have away: t.distant(a, i, e.base, e.field) = true :=
+                                by ground(Table::lookup, got, hit, valid);
+                            have old := ih(by ground(Table::lookup, got, hit, valid, away));
+                            Store::Pointers::preserves(_, _, _, _, _, h.distant(r, f, valid, away), old)
+                        } else {
+                            by ground(Table::lookup, got, hit, valid)
+                        }
+                    }
+                },
+            }
+        }
+    }
+}

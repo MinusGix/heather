@@ -1,0 +1,99 @@
+export import self::lookup;
+export import self::simulation;
+import std::core::result;
+import std::core::option;
+import std::core::bool;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::Links {
+    theorem unequal(w: World, p, q: Store::Address, ne: p ≠ q): w.memory().same(Some(p), Some(q)) = Ok(false) {
+        match p {
+            (_, _) => match q {
+                (_, _) => by ground(World::memory, ne),
+            },
+        }
+    }
+
+    namespace Facts({ t: Table }, { w: World }, { env: Names }, { m: Store::Pointers::Heap }, h: Facts(t, w, env, m)) {
+        theorem accepted(s, a, b: ℕ, good: t.accepts(s, a) = Ok(b)): a = b ∧ Record(w, env(b), false) {
+            if valid: a ∈ t.writable ∨ a ∈ t.readonly {
+                have eq: a = b := by ground(Table::accepts, good, valid);
+                ⟨eq, { rw(-eq); h.readable(valid) }⟩
+            } else {
+                by ground(Table::accepts, good, valid)
+            }
+        }
+
+        theorem check(s, a: ℕ): Maps(λ b => address(env, b), t.accepts(s, a), w.checked(s, address(env, a))) {
+            λ b ok => {
+                have value := h.accepted(s, a, b, ok);
+                rw(value.left);
+                value.right.check(s)
+            }
+        }
+
+        theorem read(changes: Trace, s, a, i: ℕ):
+            Maps(λ b => address(env, b), t.read(changes, s, a, i), w.load(install(env, m, changes), s, address(env, a), i))
+        {
+            λ b ok => {
+                if valid: (a ∈ t.writable ∨ a ∈ t.readonly) ∧ i ∈ t.fields {
+                    have step: Result::bind(t.lookup(changes, a, i), λ v => t.accepts(s, v)) = Ok(b)
+                        := by ground(Table::read, ok, valid);
+                    match key: t.lookup(changes, a, i) {
+                        Err(_) => by ground(key, step, Result::bind),
+                        Ok(v) => {
+                            have good: t.accepts(s, v) = Ok(b) := step;
+                            have target := h.accepted(s, v, b, good);
+                            have r := h.readable(valid.left);
+                            have f := h.fields.at(valid.right);
+                            have value :=
+                                h.lookup(changes, a, i, b, r, f, key.trans(cong_fn(λ x => Ok(x), target.left)));
+                            load(s, r, f, value, target.right)
+                        },
+                    }
+                } else {
+                    by ground(Table::read, ok, valid)
+                }
+            }
+        }
+
+        theorem write(changes: Trace, s, a, i, b: ℕ):
+            Maps(λ log => install(env, m, log), t.write(changes, s, a, i, b),
+                w.memory().write(install(env, m, changes), s, address(env, a), i, address(env, b)))
+        {
+            λ out ok => {
+                if valid: a ∈ t.writable ∧ i ∈ t.fields {
+                    have eq: out = [Link::mk(a, i, b), ..changes] := by ground(Table::write, ok, valid);
+                    have dst := h.writable.at(valid.left).locate(s, h.fields.at(valid.right));
+                    rw(eq, World::memory, address, dst);
+                    Refl()
+                } else {
+                    by ground(Table::write, ok, valid)
+                }
+            }
+        }
+
+        theorem same(a, b: ℕ):
+            Maps(λ (x: Bool) => x, t.equal(a, b), w.memory().same(address(env, a), address(env, b)))
+        {
+            λ x ok => {
+                if eq: a = b {
+                    have bit: x = true := by ground(Table::equal, ok, eq);
+                    by ground(World::memory, bit, eq)
+                } else if diff: (a, b) ∈ t.apart ∨ (b, a) ∈ t.apart {
+                    have bit: x = false := by ground(Table::equal, ok, eq, diff);
+                    have apart := h.distinct(diff);
+                    rw(bit);
+                    unequal(w, _, _, apart)
+                } else {
+                    by ground(Table::equal, ok, eq, diff)
+                }
+            }
+        }
+
+        theorem simulation: Simulation(t.memory(), w.memory()) {
+            Simulation::mk(λ a => address(env, a), λ changes => install(env, m, changes), h.check, h.read, h.write, h.same)
+        }
+    }
+}

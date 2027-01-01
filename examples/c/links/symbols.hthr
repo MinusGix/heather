@@ -1,0 +1,87 @@
+// Symbols stand for non-null record pointers. Symbol identity proves
+// equality. Different names alone say nothing about the addresses.
+// Initial facts describe the same snapshot. Stores are newest first.
+export import self::program;
+import std::data::list::mem;
+import std::data::list::equal;
+import std::core::bool;
+import std::core::result;
+import std::core::option;
+
+namespace C::Source::Links {
+    struct Link {
+        base: ℕ,
+        field: ℕ,
+        target: ℕ,
+    }
+
+    fn Trace → Sort { List<Link> }
+
+    struct Table {
+        writable: List<ℕ>,
+        readonly: List<ℕ>,
+        fields: List<ℕ>,
+        apart: List<ℕ × ℕ>,
+        initial: List<Link>,
+    }
+
+    fn seed(cells: List<Link>, a, i: ℕ) → Result<ℕ, Issue> {
+        match cells {
+            [] => Err(Issue::unknown(a, i)),
+            [e, ..tail] => if a = e.base ∧ i = e.field { Ok(e.target) } else { seed(tail, a, i) },
+        }
+    }
+
+    namespace Table(t: Table) {
+        fn accepts(slot, a: ℕ) → Result<ℕ, Issue> {
+            if a ∈ t.writable ∨ a ∈ t.readonly { Ok(a) } else { Err(Issue::argument(slot)) }
+        }
+
+        fn equal(a, b: ℕ) → Result<Bool, Issue> {
+            if a = b { Ok(true) } else if (a, b) ∈ t.apart ∨ (b, a) ∈ t.apart { Ok(false) } else { Err(Issue::alias(a, b)) }
+        }
+
+        fn distant(a, i, b, j: ℕ) → Bool {
+            if i = j { if (a, b) ∈ t.apart ∨ (b, a) ∈ t.apart { true } else { false } } else { true }
+        }
+
+        // Stop at the first write that might hit the queried slot.
+        // There is no permission to search past an unknown alias.
+        fn lookup(changes: Trace, a, i: ℕ) → Result<ℕ, Issue> {
+            match changes {
+                [] => seed(t.initial, a, i),
+                [e, ..rest] => if a = e.base ∧ i = e.field {
+                    Ok(e.target)
+                } else if e.base ∈ t.writable ∧ e.field ∈ t.fields {
+                    if t.distant(a, i, e.base, e.field) {
+                        t.lookup(rest, a, i)
+                    } else {
+                        Err(Issue::alias(a, e.base))
+                    }
+                } else {
+                    Err(Issue::unknown(e.base, e.field))
+                },
+            }
+        }
+
+        fn read(changes: Trace, slot, a, i: ℕ) → Result<ℕ, Issue> {
+            if (a ∈ t.writable ∨ a ∈ t.readonly) ∧ i ∈ t.fields {
+                Result::bind(t.lookup(changes, a, i), λ b => t.accepts(slot, b))
+            } else {
+                Err(Issue::unknown(a, i))
+            }
+        }
+
+        fn write(changes: Trace, slot, a, i, b: ℕ) → Result<Trace, Issue> {
+            if a ∈ t.writable ∧ i ∈ t.fields {
+                Ok([Link::mk(a, i, b), ..changes])
+            } else {
+                Err(Issue::member(slot, i))
+            }
+        }
+
+        fn memory → Memory<ℕ, Trace> {
+            Memory::mk(t.accepts, t.read, t.write, t.equal)
+        }
+    }
+}
