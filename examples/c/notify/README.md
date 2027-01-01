@@ -90,3 +90,21 @@ alternates eight different theorems with five intentional errors.
 request numbers, the count of accepted entries, recovery immediately
 after a failure and the exact bytes of the final export. Open and
 first-check costs are reported separately from the timed edits.
+
+## Check the numbers from a real run
+
+First run [the native client](../queue/README.md#enqueue-from-a-completion-callback).
+Keep its raw output. Generate a combined proof **with** `--executions`
+so that the local handler is checked against the same measurement link.
+
+```sh
+python3 examples/c/notify_pair.py target/uv-queues target/uv-owner target/uv-locks \
+  --executions target/uv-completions --out target/uv-observed-pair --controls
+python3 examples/c/notify_clients.py target/uv-observed-pair target/uv-completions \
+  --out target/uv-observed-clients --rounds 3
+```
+
+In each directory `client.hthr` contains the last repaired proof.
+The [driver](../notify_clients.py) uses all cancellation masks,
+checks that their readings agree and tries 18 postconditions and
+12 intentional errors per round. See the [results and assumptions](../../../docs/surveys/c-libuv-return.md#check-observed-readings-against-the-linked-proof).

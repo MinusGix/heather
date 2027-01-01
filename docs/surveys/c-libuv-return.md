@@ -157,6 +157,44 @@ other image or predict one extra job. All 200 failed. Only the final
 repaired buffer was exported. In each of eight sessions its K1 export
 matched a freshly checked and replayed proof byte for byte.
 
+## Check observed readings against the linked proof
+
+The [second editing experiment](../../examples/c/notify_clients.py)
+uses the actual local `uv__queue_done` in each image. The driver reads
+the raw observations above, checks all 64 masks per starting state
+and specializes [the caller's proof](../../examples/c/tactic/readback.hthr)
+to the observed numbers. The masks give the same predictions, so each
+side needs only nine cases. Four are six-job batches. Four use the
+resulting counters as inputs to the singleton. One checks the empty
+call after reset. The theorem is conditional on the stated heap,
+the application and provider contracts and the batch length.
+
+| Host | Pool | Entries including the client | Open (s) | First (s) | Warm median (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Linux GCC | GCC | 34,849 | 51.43 | 2.13 | 34.3 |
+| Linux GCC | Clang | 34,801 | 46.29 | 2.13 | 32.3 |
+| Linux Clang | GCC | 34,649 | 48.03 | 2.70 | 36.3 |
+| Linux Clang | Clang | 34,601 | 54.04 | 2.59 | 36.8 |
+| Windows GCC | GCC | 34,603 | 67.27 | 3.24 | 61.6 |
+| Windows GCC | Clang | 34,587 | 52.96 | 3.29 | 49.9 |
+| Windows Clang | GCC | 34,539 | 62.19 | 2.57 | 55.5 |
+| Windows Clang | Clang | 34,523 | 55.20 | 2.43 | 40.4 |
+
+The 18 postconditions per pair ran for three rounds. Across **432**
+accepted edits the median was **40.4 ms**, the nearest-rank 95th
+percentile **76.3 ms** and the maximum **505 ms**. The median open
+and initial check were **53.5 s** and **2.58 s**. Other proofs were
+running on the same machine. These numbers describe this run and
+give no ranking of the compilers.
+
+We interleaved 12 wrong readings per pair per round, including
+off-by-one, wrong timeout and reset errors. All **288** were rejected
+by `c_readback`. Each correction succeeded. The eight final exports
+matched their separately checked and arena-replayed proofs byte for
+byte. The check compares what a caller observed with a prediction of
+a conditional theorem. It leaves open whether the native test harness
+itself meets every hypothesis of the theorem.
+
 ## Checks that connect the layers
 
 The drivers test each boundary independently. A rejected proposal
@@ -170,6 +208,7 @@ missing import counts as an experiment failure.
 | [Return path](../../examples/c/queue_metrics.py) | Guard, timeout, amount, reload, stack restoration or return | 192 |
 | [Handler source](../../examples/c/notify_source.py) | Owner recovery, equality test, call, decrement, union and measurements | 164 |
 | [Handler instructions](../../examples/c/notify_links.py) | Displacements, branch, tail jump, return, ABI, binding or entry | 144 |
+| [Combined link](../../examples/c/notify_pair.py) | Different object, section index or section placement for either local completion | 48 |
 
 The handler check starts at a local symbol with zero skipped bytes.
 The native client is a **different link**. In all 16 comparisons the
