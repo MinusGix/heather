@@ -20,7 +20,11 @@ For the 177 binaries in common with the [GitHub run at 1ab363b1e600](https://git
 
 `HEATHER_TEST_JOBS` is an upper bound. The runner reserves 8 GiB of available memory after accounting for the previous peak of the next binary and how much those already running could grow. The last six binaries in the next run had previous peaks of 4.2 to 6.1 GiB each. With less than 16 GiB available the runner could start only one at a time, even with three jobs requested. The limit on a single binary is separate. A single run of `remembered.rs` exceeded its previous peak by over 5 GiB during the [replay regression](native-remembered-memory.md).
 
-The set of tests run can be the same while the amount of work changes. In the first run `run_calls_the_compiled_function` stopped at the first of 18 calls, `main::sum []`, with an overflow. After the compiler could finish that proof, the test reached the recursive factorial and the function taking a list index. Each new function requires a different proved runner. Repeating a function with different arguments can reuse it.
+The set of tests run can be the same while the amount of work changes. In the first run `run_calls_the_compiled_function` stopped at the first of 18 calls, `main::sum []`, with an overflow. After the compiler could finish that proof, the test reached the recursive factorial, the function taking a list index and all the error cases. Each new function requires a different proved runner. Repeating a function with different arguments can reuse it.
+
+For the whole of [projects.rs](../crates/k1-cli/tests/projects.rs) the earlier run took 501 CPU seconds and failed five tests. The next run with the checker through `fedc95fe3` took 3,620 CPU seconds and passed all 11. It ran for 2,938 seconds on a busy machine. Each invocation starts a new compiler process, even with the library cached.
+
+There is parallelism inside each binary too. During `race.rs` the host reported five CPUs to Python, so `scripts/race` started five builds concurrently. Another test in the binary was checking the timing proofs at the same time. The cgroup quota allowed four CPUs across all the binaries.
 
 Keep the sources fixed during measurements. On the second run, Rust edits during the suite caused a rebuild in the documentation tests. That command used 1,898 CPU seconds compared with 13.6 in the first run. The time for the initial build is reported separately.
 
