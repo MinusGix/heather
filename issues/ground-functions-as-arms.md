@@ -65,3 +65,5 @@ With `match xs generalizing (x) { Nil => x, Cons(_, _) with (c) => c(x) }` and `
   `alternating(3, up(1000000), x)` both return `x`. Both proofs exhausted the depth limit at `1ab363b1e600`.
   They check when the evaluator first steps the match and then applies the arguments to the result. The CLI test
   `a_recursive_arm_uses_its_own_arguments` also asks for the other argument and expects a refusal.
+- 2027-01-01: Recursing on a list of length two or three instead of on a number gave the same two failures at
+  `1ab363b1e600`. For a plain tree the induction hypotheses follow all the constructor fields, in field order.

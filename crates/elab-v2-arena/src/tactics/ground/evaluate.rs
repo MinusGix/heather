@@ -250,11 +250,23 @@ impl Ground<'_, '_, '_> {
         let N::Rec(rec, _) = frame.head else { unreachable!() };
         let family = self.el.module.recursors[&rec];
         let Some(value) = self.made(family, on)? else { return Ok(Entered::Stuck(on)) };
-        let (N::Global(ctor, _), fields) = self.el.a.head_args(value) else { return Ok(Entered::Unknown) };
+        let (N::Global(ctor, _), mut fields) = self.el.a.head_args(value) else { return Ok(Entered::Unknown) };
         let f = &self.el.module.families[&family];
-        if !f.has_constructor(ctor) || !f.simple_children(ctor).is_empty() { return Ok(Entered::Unknown) }
+        if !f.has_constructor(ctor) { return Ok(Entered::Unknown) }
         // The branches come before the indices and the value.
         let (params, branch) = (self.el.module.modes_of(family).len(), f.branch(ctor, frame.at));
+        let (arity, children) = f.contents((ctor - f.first_ctor()) as usize);
+        if fields.len() != params + arity { return Ok(Entered::Unknown) }
+        if !children.is_empty() {
+            // A plain recursor takes one induction hypothesis per recursive
+            // field, after all the fields and in constructor order.
+            if !f.is_plain() { return Ok(Entered::Unknown) }
+            let Some(fold) = self.fold(id, levels, args.len())? else { return Ok(Entered::Unknown) };
+            for i in children {
+                let Some(ih) = self.recalled(id, levels, &fold, args, fields[params + i])? else { return Ok(Entered::Unknown) };
+                fields.push(ih);
+            }
+        }
         self.arm_value(&frame, args, frame.parts[branch], &fields[params..])
     }
 

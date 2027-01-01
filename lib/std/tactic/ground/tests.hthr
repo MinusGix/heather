@@ -312,6 +312,17 @@ theorem only_even(x: ℕ): alternating(2, x, up(1000000)) = x { by ground(altern
 
 theorem only_odd(x: ℕ): alternating(3, up(1000000), x) = x { by ground(alternating, up) }
 
+fn alternate(xs: List<ℕ>) → ℕ → ℕ → ℕ {
+    match xs {
+        Nil => λ a _ => a,
+        Cons(_, _) with (ih) => λ a b => ih(b, a),
+    }
+}
+
+theorem even_list(x: ℕ): alternate([0, 1], x, up(1000000)) = x { by ground(alternate, up) }
+
+theorem odd_list(x: ℕ): alternate([0, 1, 2], up(1000000), x) = x { by ground(alternate, up) }
+
 theorem only_left: (false && is_small(up(1000000))) = false { by ground }
 
 // A record absent from the goal can still supply the proof on the full pass.
@@ -352,6 +363,19 @@ fn Holds(t: Tree) → ℕ → Sort {
 theorem left_never(t: Tree, n: ℕ, h: Holds(both(never, t))(n)): Holds(t)(n) { by ground(h) }
 
 theorem both_three(n: ℕ, h: Holds(both(three, both(three, never)))(n)): n = 3 { by ground(h) }
+
+// The hypotheses for the two subtrees occur in field order.
+fn select(t: Tree) → ℕ → ℕ → ℕ {
+    match t {
+        never => λ x _ => x,
+        three => λ _ y => y,
+        both(_, _) with (l, r) => λ x y => l(x, r(y, x)),
+    }
+}
+
+theorem first_branch(x, y: ℕ): select(both(never, three), x, y) = x { by ground(select) }
+
+theorem second_branch(x, y: ℕ): select(both(three, never), x, y) = y { by ground(select) }
 
 // # What an `∃` speaks of
 
