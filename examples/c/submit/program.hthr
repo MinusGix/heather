@@ -1,0 +1,76 @@
+// A successful parse yields symbolic assignments, not a hand-coded
+// heap transformer. These proposed normal forms are checked against
+// the input before use. The completion shares the same header bytes.
+export import self::read;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Submit {
+    struct Program {
+        win: Bool,
+        k: Constants,
+        setup: Code,
+        publish: Code,
+        handler: Worker,
+    }
+
+    fn field(at: ℕ, op: Init::Operand<Arg>) → Init::Instruction<Base, Arg> {
+        Init::Instruction::mk(Base::request, at, op)
+    }
+
+    fn setup(win: Bool, k: Constants) → Code {
+        let f := Notify::fields(win);
+        let extra := if win { [field(64, Init::Operand::scalar(8, 0))] } else { [] };
+        [field(8, Init::Operand::scalar(4, k.work)), ..extra] ++ [
+            Init::Instruction::mk(Base::loop, f.count, Init::Operand::adjust(4, true)),
+            field(f.owner, Init::Operand::pointer(Arg::owner)),
+            field(f.owner + 8, Init::Operand::pointer(Arg::worker)),
+            field(f.callback, Init::Operand::pointer(Arg::after)),
+        ]
+    }
+
+    fn publish → Code {
+        [Init::Instruction::mk(Base::job, 16, Init::Operand::pointer(Arg::owner)),
+            Init::Instruction::mk(Base::job, 0, Init::Operand::pointer(Arg::work)),
+            Init::Instruction::mk(Base::job, 8, Init::Operand::pointer(Arg::done))]
+    }
+
+    fn program(win: Bool) → Program {
+        Program::mk(win, constants(win), setup(win, constants(win)), publish, worker(win))
+    }
+
+    struct Input {
+        header: Header,
+        submit: Text,
+        enqueue: Text,
+        work: Text,
+        done: Text,
+    }
+
+    fn Input::completion(x: Input) → Notify::Input {
+        Notify::Input::mk(x.header.decls, x.done, x.header.values.take(19))
+    }
+
+    fn Input::read(x: Input) → Option<Program> {
+        let (win, k) <- x.header.read();
+        let outer <- ByteText::read(submit(win, k), x.submit);
+        let inner <- ByteText::read(enqueue, x.enqueue);
+        let handler <- ByteText::read(work(win), x.work);
+        let _ <- x.completion().read();
+        Some(Program::mk(win, k, outer, inner, handler))
+    }
+
+    struct Verified(x: Input, win: Bool) {
+        header: x.header.read() = Some((win, constants(win))),
+        outer: ByteText::read(submit(win, constants(win)), x.submit) = Some(setup(win, constants(win))),
+        inner: ByteText::read(enqueue, x.enqueue) = Some(publish),
+        worker: ByteText::read(work(win), x.work) = Some(worker(win)),
+        completion: Notify::Verified(x.completion(), win),
+    }
+
+    theorem Verified::read({ x: Input }, { win: Bool }, v: Verified(x, win)): x.read() = Some(program(win)) {
+        rw(Input::read, v.header, Option::bind_ret_l, v.outer, Option::bind_ret_l, v.inner, Option::bind_ret_l,
+            v.worker, Option::bind_ret_l, v.completion.read);
+        Refl()
+    }
+}

@@ -1,0 +1,101 @@
+// Parse each complete function. Names of parameters and locals come
+// from the definition. Only the two calls at the boundaries have
+// fixed interfaces. Every store in between goes through Init.
+export import self::layout;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::equal;
+
+namespace C::Source::Submit {
+    fn registration → Parser<Text, List<Init::Statement>> {
+        let first <- Expanded::once(Init::block);
+        let next <- Expanded::once(Init::block);
+        Parser::pure(first ++ next)
+    }
+
+    fn checked(c: Init::Scope<Base, Arg>, xs: List<Init::Statement>) → Parser<Text, Code> {
+        match c.compile(xs) {
+            Some(code) => Parser::pure(code),
+            None => Parser::fail("assignments to declared members with compatible types"),
+        }
+    }
+
+    fn submit(win: Bool, k: Constants) → Parser<Text, Code> {
+        let l <- Strings::match_words([b"int", b"uv_queue_work", b"(", b"uv_loop_t", b"*"]).then(name(standard));
+        let r <- Strings::match_words([b",", b"uv_work_t", b"*"]).then(name(standard));
+        let w <- Strings::match_words([b",", b"uv_work_cb"]).then(name(standard));
+        let a <- Strings::match_words([b",", b"uv_after_work_cb"]).then(name(standard));
+        let _ <- Strings::match_words([b")", b"{"]);
+        if Links::distinct([l, r, w, a, b"uv_loop_t", b"uv_work_t", b"uv_work_cb", b"uv_after_work_cb",
+            b"UV_EINVAL", b"UV_WORK", b"uv__work_submit", b"UV__WORK_CPU", b"uv__queue_work", b"uv__queue_done"]) {
+            let _ <- Expanded::return_if_null([w], [b"UV_EINVAL"]);
+            let init <- Expanded::once(registration);
+            let fields <- Init::block;
+            let _ <- Strings::match_words([b"uv__work_submit", b"(", l, b",", b"&", r, b"->", b"work_req", b",",
+                b"UV__WORK_CPU", b",", b"uv__queue_work", b",", b"uv__queue_done", b")", b";", b"return", b"0", b";", b"}"]);
+            checked(Init::Scope::mk([request(r, win), loop(l, win)], [
+                (b"UV_WORK", Init::Input::tag(b"uv_req_type", k.work)),
+                (l, Init::Input::pointer(b"uv_loop_t", Arg::owner)),
+                (w, Init::Input::pointer(b"uv_work_cb", Arg::worker)),
+                (a, Init::Input::pointer(b"uv_after_work_cb", Arg::after)),
+            ]), init ++ fields)
+        } else {
+            Parser::fail("distinct unshadowed work parameters")
+        }
+    }
+
+    fn callback(status: Bool) → Parser<Text, Text> {
+        let id <- Strings::match_words([b",", b"void", b"(", b"*"]).then(name(standard));
+        let p <- Strings::match_words([b")", b"(", b"struct", b"uv__work", b"*"]).then(name(standard));
+        let _ <- if status {
+            let s <- Strings::match_words([b",", b"int"]).then(name(standard));
+            if p == s { Parser::fail("distinct callback arguments") } else { Parser::pure(()) }
+        } else {
+            Parser::pure(())
+        };
+        symbol(b")").then(Parser::pure(id))
+    }
+
+    fn enqueue → Parser<Text, Code> {
+        let l <- Strings::match_words([b"void", b"uv__work_submit", b"(", b"uv_loop_t", b"*"]).then(name(standard));
+        let p <- Strings::match_words([b",", b"struct", b"uv__work", b"*"]).then(name(standard));
+        let k <- Strings::match_words([b",", b"enum", b"uv__work_kind"]).then(name(standard));
+        let work <- callback(false);
+        let done <- callback(true);
+        if Links::distinct([l, p, k, work, done, b"uv_once", b"once", b"init_once", b"post"]) {
+            let _ <- Strings::match_words([b")", b"{", b"uv_once", b"(", b"&", b"once", b",", b"init_once", b")", b";"]);
+            let fields <- Init::block;
+            let _ <- Strings::match_words([b"post", b"(", b"&", p, b"->", b"wq", b",", k, b")", b";", b"}"]);
+            checked(Init::Scope::mk([job(p)], [
+                (l, Init::Input::pointer(b"uv_loop_t", Arg::owner)),
+                (work, Init::Input::pointer(b"work", Arg::work)),
+                (done, Init::Input::pointer(b"done", Arg::done)),
+            ]), fields)
+        } else {
+            Parser::fail("distinct unshadowed submit parameters")
+        }
+    }
+
+    struct Worker {
+        embedded: ℕ,
+        callback: ℕ,
+    }
+
+    fn worker(win: Bool) → Worker {
+        let f := Notify::fields(win);
+        Worker::mk(f.embedded, f.owner + 8)
+    }
+
+    fn work(win: Bool) → Parser<Text, Worker> {
+        let p <- Strings::match_words([b"static", b"void", b"uv__queue_work", b"(", b"struct", b"uv__work", b"*"])
+            .then(name(standard));
+        let r <- Strings::match_words([b")", b"{", b"uv_work_t", b"*"]).then(name(standard));
+        if Links::distinct([p, r, b"uv_work_t", b"__builtin_offsetof"]) {
+            let _ <- symbol(b"=").then(Expanded::containing([b"uv_work_t"], b"work_req", p));
+            let _ <- Strings::match_words([b";", r, b"->", b"work_cb", b"(", r, b")", b";", b"}"]);
+            Parser::pure(worker(win))
+        } else {
+            Parser::fail("distinct unshadowed job and request")
+        }
+    }
+}

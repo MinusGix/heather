@@ -1,0 +1,108 @@
+// Both code paths use the very same declaration record as the
+// completion reader. The request tag and work kind are implicit
+// enum successors. UV_EINVAL is a negated int, not the host errno.
+export import examples::c::notify::read;
+export import examples::c::enums::declaration;
+export import examples::c::dispatch::constants;
+export import examples::c::writes::execute;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::equal;
+
+namespace C::Source::Submit {
+    struct Header {
+        decls: Notify::Header,
+        tags: Text,
+        kinds: Text,
+        invalid: Text,
+        values: List<ℕ>,
+    }
+
+    struct Constants {
+        work: u32,
+        cpu: u32,
+        slow: u32,
+        invalid: u32,
+    }
+
+    fn constants(win: Bool) → Constants {
+        Constants::mk(7, 0, 2, if win { 0 - 4071 } else { 0 - 22 })
+    }
+
+    fn table(win: Bool, k: Constants) → List<ℕ> {
+        Notify::table(win) ++ [4, k.work.to_nat(), k.invalid.to_nat(), 4, k.cpu.to_nat(), k.slow.to_nat(),
+            0, 16, 8, 8, 8, 16, 8, if win { 64 } else { 0 }, if win { 8 } else { 0 }]
+    }
+
+    fn kinds → Parser<Text, List<Text>> {
+        let _ <- Strings::match_words([b"enum", b"uv__work_kind", b"{"]);
+        let ids <- name(standard).separated(symbol(b","));
+        let _ <- Strings::match_words([b"}", b";"]);
+        if EnumTest::distinct(ids) { Parser::pure(ids) } else { Parser::fail("distinct enumerators") }
+    }
+
+    fn read_code(ids: List<Text>, id: Text) → Option<u32> {
+        <- Option::guard(ids.len() <= 2147483648);
+        let n <- EnumTest::index(ids, id);
+        Some(BitVec::of_nat(n))
+    }
+
+    fn Header::read(h: Header) → Option<Bool × Constants> {
+        let win <- h.decls.read();
+        let tags <- whole_text(EnumTest::enumeration(b"uv_req_type"), h.tags);
+        let labels <- whole_text(kinds, h.kinds);
+        let (id, value) <- whole_text(Dispatch::enumerator.before(symbol(b",")), h.invalid);
+        <- Option::guard(id == b"UV_EINVAL" && EnumTest::distinct([id, ..tags ++ labels]));
+        let work <- read_code(tags, b"UV_WORK");
+        let cpu <- read_code(labels, b"UV__WORK_CPU");
+        let slow <- read_code(labels, b"UV__WORK_SLOW_IO");
+        let k := Constants::mk(work, cpu, slow, value);
+        <- Option::guard(h.values == table(win, k));
+        Some((win, k))
+    }
+
+    inductive Base {
+        request,
+        loop,
+        job,
+    }
+
+    inductive Arg {
+        owner,
+        worker,
+        after,
+        work,
+        done,
+    }
+
+    fn Code → Sort { List<Init::Instruction<Base, Arg>> }
+
+    fn request(id: Text, win: Bool) → Init::Root<Base> {
+        let f := Notify::fields(win);
+        let extra := if win {
+            [Init::Member::mk([b"u", b"io", b"overlapped", b"Internal"], 64, Init::Kind::unsigned(8))]
+        } else {
+            []
+        };
+        Init::Root::mk(id, Base::request, Notify::request_size(win), [
+            Init::Member::mk([b"type"], 8, Init::Kind::tag(b"uv_req_type")),
+            Init::Member::mk([b"loop"], f.owner, Init::Kind::pointer(b"uv_loop_t")),
+            Init::Member::mk([b"work_cb"], f.owner + 8, Init::Kind::pointer(b"uv_work_cb")),
+            Init::Member::mk([b"after_work_cb"], f.callback, Init::Kind::pointer(b"uv_after_work_cb")),
+            ..extra
+        ])
+    }
+
+    fn loop(id: Text, win: Bool) → Init::Root<Base> {
+        Init::Root::mk(id, Base::loop, Notify::loop_size(win),
+            [Init::Member::mk([b"active_reqs", b"count"], Notify::fields(win).count, Init::Kind::unsigned(4))])
+    }
+
+    fn job(id: Text) → Init::Root<Base> {
+        Init::Root::mk(id, Base::job, 40, [
+            Init::Member::mk([b"work"], 0, Init::Kind::pointer(b"work")),
+            Init::Member::mk([b"done"], 8, Init::Kind::pointer(b"done")),
+            Init::Member::mk([b"loop"], 16, Init::Kind::pointer(b"uv_loop_t")),
+        ])
+    }
+}

@@ -56,10 +56,11 @@ def select(data):
                 submit=definition(rb"^int uv_queue_work\("))
 
 
-def collect(clients, out):
+def collect(clients, out, *, select_spans=select, keys=KEYS, probe_for=None):
     shots = {}
     for b in json.loads((clients / "receipt.json").read_bytes())["builds"]:
         key = b["platform"] + "_" + b["compiler"]
+        probe = PROBE if probe_for is None else probe_for(b["platform"])
         unit = b["units"]["pool"]
         report = {}
         src = clients / b["platform"] / b["compiler"] / "pool"
@@ -67,15 +68,15 @@ def collect(clients, out):
             data = (src / (version + ".i")).read_bytes()
             require(sha256(data) == record["input_sha256"] and digest(Path(record["object"])) == record["object_sha256"],
                     "changed translation unit")
-            spans = select(data)
+            spans = select_spans(data)
             chunks = {k: data[slice(*span)] for k, span in spans.items()}
             dest = out / key / version
             dest.mkdir(parents=True)
-            table = observations(dest, dict(unit, build=dict(directory=str(ROOT))), data, PROBE, len(KEYS))
-            values = dict(zip(KEYS, table["values"], strict=True))
+            table = observations(dest, dict(unit, build=dict(directory=str(ROOT))), data, probe, len(keys))
+            values = dict(zip(keys, table["values"], strict=True))
             raw = (dest / "measured.bin").read_bytes()
-            require(raw.startswith(struct.pack(f"<{len(KEYS)}Q", *values.values()))
-                    and digest(dest / "measured.i") == sha256(data + PROBE) == table["input_sha256"]
+            require(raw.startswith(struct.pack(f"<{len(keys)}Q", *values.values()))
+                    and digest(dest / "measured.i") == sha256(data + probe) == table["input_sha256"]
                     and digest(dest / "measured.o") == table["object_sha256"], "changed probe")
             if version == "original":
                 parts, layout = chunks, values
