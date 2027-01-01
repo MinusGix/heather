@@ -268,6 +268,18 @@ fn paste_dynamic_open_fd_list_with_defer_and_drain() {
     assert_eq!(out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(String::from_utf8_lossy(&out.stdout), "a1\tb1\tc1\na2\tb2\t\n\tb3\t\n");
 
+    // Two leading empty files, a blank line and a final line without a
+    // newline. The all-EOF round must leave no trailing tabs.
+    at.write("empty.txt", "");
+    at.write("lines.txt", "\nlast");
+    let delayed = Command::new(at.0.join("paste"))
+        .args(["empty.txt", "empty.txt", "lines.txt", "empty.txt"])
+        .current_dir(&at.0)
+        .output()
+        .unwrap();
+    assert_eq!(delayed.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&delayed.stderr));
+    assert_eq!(delayed.stdout, b"\t\t\t\n\t\tlast\t\n");
+
     // 0 files -> empty stdout, exit 0.
     let empty_out = Command::new(at.0.join("paste"))
         .current_dir(&at.0)
