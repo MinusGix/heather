@@ -12,6 +12,7 @@ functions with no verdict.
 | Question | First place to look |
 | --- | --- |
 | What can I feed it? | [Inputs and parsing](#inputs-and-parsing) |
+| How does one C field become a machine guarantee? | [Follow a field update through the stack](#follow-a-field-update-through-the-stack) |
 | What does it mean? | [Integers and expressions](#integers-and-expressions) · [Statements and execution](#statements-and-execution) · [Objects and memory](#objects-and-memory) |
 | How can I replace one piece? | [Calls and replacement](#calls-and-replacement) |
 | How far can I follow one real call? | [Submission through return](../../examples/c/post/README.md#what-a-caller-can-rely-on) · [completion loop](c-libuv-return.md) · [application contract](../../examples/c/notify/README.md) |
@@ -38,6 +39,46 @@ All CPU examples here are x86-64. Linux means System V. The hosted Windows
 runs use MinGW-w64 GCC and Clang's GNU Windows target under Wine. The
 separate `clang-cl` cases use an MSVC target and LLD. We have no run with
 Microsoft's `cl.exe` and full SDK.
+
+## Follow a field update through the stack
+
+The [two versions of `activate`](../../examples/c/record/README.md)
+make the example small enough to read. One updates a nested counter
+before installing a callback. The other installs the callback first.
+For a real library case, [`uv__queue_init`](../../examples/c/record/README.md#check-libuvs-queue-initializer)
+becomes a vector store under the tested GCC builds and two scalar
+stores under Clang. A caller can use the same empty-ring postcondition.
+
+| Layer | What Heather checks | What you supply or still need |
+| --- | --- | --- |
+| Input file | [`c_scan` and `c_record`](../../examples/c/record/README.md#read-the-whole-source-file) account for the tokens, whitespace, declarations, signature and body. | A preprocessed translation unit in a restricted grammar. Extraction of spans from a larger header is external. |
+| Declaration scope | [Catalog](../../examples/c/record/catalog.hthr) and [interface](../../examples/c/record/function.hthr) resolve aliases, explicit enum constants, record tags, pointer targets and parameter names. | One `void` function, at least one record pointer and a small set of declarators. |
+| Natural record layout | [Schema](../../examples/c/record/schema.hthr) and [observer](../../examples/c/record/observe.hthr) check nested members, padding, total size and alignment against Clang's proposed measurements. | Choose LP64 or LLP64. This path excludes packing, bit-fields and unions. |
+| Name to location | [One resolver](../../examples/c/writes/resolve.hthr) selects the base and full path, checks width, alignment and fit for assignment and [readback](../../examples/c/record/member.hthr). | A four- or eight-byte scalar leaf. An enum retains its tag. Function pointers and data pointers can have equal widths and different types. |
+| Execution | [Actions](../../examples/c/writes/actions.hthr) read the old value for unsigned `++` and `--` and store the result at the field width. Ordinary assignments can initialize storage. | A live writable region and initialized bytes for fields that are read. The model tracks pointer fragments. |
+| Replacing the source | [`Revision::result`](../../examples/c/record/edit.hthr) preserves success, failure and every cell, even with arbitrary modeled actions before and after. | The declarations and parameters must agree. The exchange proof rejects possible interference. |
+| Stating just the effect | [`c_named`](../../examples/c/tactic/named.hthr) derives the changes, initial reads and size obligation from [a list of C selectors](../../examples/c/record/activate.hthr). | List the complete set of independent effects on one record. No offsets or proposed instruction order are needed. |
+| Querying the result | [`c_member` and `c_fields`](../../examples/c/record/README.md#ask-for-fields-by-their-c-names) select a subset in the caller's order. [`Observed`](../../examples/c/record/readback.hthr) relates the final typed reads to machine words. | Supply a checked field contract. Untouched fields need an initial value and a frame proof. |
+| Function in an object | [ELF64 and COFF directory proofs](../../examples/c/directory/README.md) check the executable section, symbol and binding, entry offset, bounds, relocations and literal bytes. | The driver proposes the interval. Ordinary COFF often provides only an upper bound. Padding after `ret` is excluded. |
+| Instruction selection | [`c_decode`](../../examples/c/decode/README.md) checks ordinary and escaped opcodes, prefixes, group digits, memory operands and immediates for covered blocks. [1,739 index offsets](../../examples/c/decode/README.md#look-up-an-escaped-opcode) are checked hints. | Unsupported instructions require another proof. The supplied x86 semantics determine the instruction behavior. |
+| Store order | [`c_schedule`](../../examples/c/tactic/README.md#move-an-increment-before-a-store) matches source updates and machine stores. [Store fusion](../../examples/c/tactic/README.md#check-two-stores-fused-into-one) accounts for a broadcast and one 16-byte write. | These are sequential effects. An intermediate or concurrent observation would require a stronger relation. |
+| Return | [`c_issue`](../../examples/c/tactic/README.md#check-a-straight-line-return) and [the program rule](../../examples/c/record/README.md#replay-every-call-with-one-program-rule) connect checked instructions to execution. | A valid ABI call, matching inputs, loaded code and CPU features, permissions and an initial memory representation. |
+| Machine permissions | [`c_named_call`](../../examples/c/tactic/named_call.hthr) checks the width and displacement of every store against named fields. [The client](../../examples/c/record/activate_call.inc) reuses the source argument for all objects. | The named bytes must be writable and clear of the return slot. The Linux gap after the enum lies outside the write set. The Windows counter occupies that space. |
+| Edit latency | [Live proof edits](../../examples/c/record/README.md#time-a-proof-edit) had medians of 63.5 ms for four source applications and 201.2 ms for one object application. Both final exports matched standalone builds byte for byte. | Warm timings for the explicit field contracts. Setup took 2.22 s and 22.45 s. A new build or changed imports require a new session. |
+
+For `activate`, five compiler choices × two source files give ten objects.
+Checking **each object against both files** gives 20 applications.
+The same count for `uv__queue_init` includes eight full-header builds
+and two Clang MSVC-target builds from the extracted definitions.
+Both kernels checked all 40 applications. The two runs also rejected
+106 and 110 changes to the claims or evidence respectively. These counts
+say how many instances were checked. Each return theorem quantifies
+over the permitted inputs and initial memories.
+
+For a longer control-flow example, follow the
+[libuv submission edit](../../examples/c/submit/README.md#check-each-replacement-all-the-way-to-return).
+The local paths, linked return proof and assumptions about external
+services have [different coverage](../../examples/c/submit/README.md#replay-the-local-paths-of-each-replacement).
 
 ## Coverage
 
@@ -294,7 +335,8 @@ tests. The proof column describes the separate universal or conditional claim.
 | --- | --- | --- |
 | Check a recompiled change through the native return | [48 linked entries](../../examples/c/submit/README.md#check-each-replacement-all-the-way-to-return) · [generic proof](../../examples/c/post/revision.hthr) | All six orders on both platforms with both host compilers. Relate two source traces to one return, given the call contracts. The concrete image proofs replay in arena. The generic proof replays in both kernels. |
 | Reorder stores inside a compiled library | [All six libuv orderings](../../examples/c/submit/README.md#check-all-six-orders) · [theorem](../../examples/c/submit/replaced.hthr) | Share five edit proofs across GCC and Clang on two systems. Preserve failure, publication and dispatch under the original service contract. Compare the two object intervals separately. |
-| Check an edit from two files | [Driver and example](../../examples/c/writes/README.md#compare-two-files) | Produce a proof for arbitrary parameter values, addresses and memory. Symbolic 32-bit and 64-bit integer inputs, pointer values, constants and nested fields. | Supplied layout and ordinary, sequenced accesses. Reordering is a sufficient test for equivalence. |
+| Compare two C blocks with a shared field table | [Driver and example](../../examples/c/writes/README.md#compare-two-files) | The reordering proof covers symbolic 32- and 64-bit arguments, pointers, constants and nested fields for arbitrary addresses and memory, given a layout and sequenced accesses. |
+| Compare two complete files and use a named contract | [Import the declarations](../../examples/c/record/README.md#compare-two-files) · [proof](../../examples/c/record/README.md#write-a-contract-with-no-offsets) · [compiled objects](../../examples/c/record/README.md#check-the-same-contract-on-a-compiled-object) | Infer the field table from each file. Prove a postcondition from C selectors. Check displacements and store widths in each object against those same names. |
 | Compare two C blocks from their bytes | [`c_equivalent`](../../examples/c/writes/README.md#replace-a-block-and-compare-every-cell) · [alias counterexample](../../examples/c/writes/alias.hthr) | Reverse four independent stores. Both kernels checked success on exactly the same heaps and agreement at every typed cell. Two names sharing one address can make a reversal invalid. |
 | Reuse a block for different heaps | [`c_resolve` and `c_compiled`](../../examples/c/writes/README.md#check-the-four-writes-many-times) | For the *same* four-write postcondition, standalone reference replay took 335.34 s by direct reduction and 4.05 s with inferred instructions. Arena replay took 46 and 72 ms respectively. Both include the C parser. |
 | Prove assignments from C text in one line | [`c_init`](../../examples/c/writes/client.hthr) · [proof rules](../../examples/c/tactic/README.md) | Read text once and use `c_trace` for larger clients. On a concrete parser test both kernels accepted 684 entries. Arena replay took 72 ms. Reference replay took 675 seconds with a raised reduction budget. |

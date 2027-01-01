@@ -267,6 +267,101 @@ theorem. `--object` needs no such declaration if the symbol is
 already present. In either case the machine proof covers a call
 to the selected body. Inlined copies need their own checks.
 
+## Write a contract with no offsets
+
+For a complete single-record update you can start here. List each
+effect once in [`Request::fields`](activate.hthr). The specification
+chooses the names and values. The declaration supplies the layout.
+For instance, these two entries have different input requirements.
+
+```heather
+(b"p->active.count", Named::Change::adjust(model.long_bytes(), true, x)),
+(b"p->notify", Named::Change::set(Init::Input::pointer(b"void(void)", a.pointer(b"done")))),
+```
+
+Only the counter needs an old value. The [initial reads](initial.hthr)
+take it from the exact member selected by the parser. A member on
+another object cannot supply the input. The [final reads](final.hthr)
+include the counter increased by one at the target width, the callback
+argument, status 7 and a null data pointer.
+
+[One proof](activate.inc) for the original body is
+
+```heather
+theorem activate_before: Request::Activates(model, Old::Expanded::file) {
+    λ a x => by c_named(old.signature_of(declared), loads(a).left)
+}
+```
+
+[`c_named`](../tactic/named.hthr) resolves each selector and checks
+its type. [`Resolves`](named.hthr) pairs **every** entry with one
+typed change in order. `c_contract` then proves that the actual
+program implements those changes, even if independent writes were
+scheduled differently. The rule also proves that one writable record
+of the [declared size](writable.hthr) covers all these updates.
+[`Request::execute`](activate.hthr) requires that region and one
+initialized field. It gives a successful execution of the file and
+the specified reads on the resulting heap.
+
+To try it with the two files on both data models, use the
+[build instructions](#compare-two-files) and run
+
+```sh
+python3 examples/c/record_edits.py examples/c/record/before.c \
+  examples/c/record/after.c --out target/named-source \
+  --client examples/c/record/activate.inc \
+  --prove C::Source::Records::Comparison::LP64::activate_before \
+  --prove C::Source::Records::Comparison::LP64::activate_after \
+  --prove C::Source::Records::Comparison::LLP64::activate_before \
+  --prove C::Source::Records::Comparison::LLP64::activate_after
+```
+
+### Check the same contract on a compiled object
+
+```sh
+python3 examples/c/record_edits.py examples/c/record/before.c \
+  examples/c/record/after.c --out target/named-calls \
+  --compile all --require-both --controls \
+  --client examples/c/record/activate.inc \
+  --client examples/c/record/activate_imports.inc \
+  --each-object examples/c/record/activate_call.inc \
+  --prove-each before --prove-each after
+```
+
+The [caller theorem](activate_call.hthr) refers to the same list
+of changes and uses the same live record and initialized counter.
+The first argument must address that record, and the second must
+encode `done`. [`Ready`](ready.hthr) states the usual conditions on
+the loaded code, stack, permissions and memory representation.
+Its extra write permission and stack separation concern just the
+[bytes of the named fields](field_bytes.hthr). They need no hand-written
+list of addresses.
+
+```heather
+theorem before: Request::ByName(target, Old::Expanded::file, selected) {
+    λ own v s a m map x start live init p done =>
+        by c_named_call(old_file, activate_before(a, x), start, live, ⟨init, Triv⟩,
+            ⟨p, Option::some_inj(done), Triv⟩, p)
+}
+```
+
+[`c_named_call`](../tactic/named_call.hthr) proves that the complete
+list of writable ranges exists. It checks that every actual machine
+store fits inside one of them. The [return](service.hthr) relates
+all four typed source values to the final machine words. It retains
+the full [heap and ABI guarantees](fulfill.hthr). Use `Finished::keeps`
+to read any machine range separate from all the named fields.
+No callback runs in this function.
+
+In the ten-object experiment the arena checked 29,799 entries. The
+[20 applications](activate_call.inc) were among 158 roots selecting
+15,108 entries. Both kernels checked those with zero axioms, unfinished
+declarations or dependent gaps. The [object controls](#check-the-compiled-files)
+rejected 106 changes. These proofs assume the actual argument and
+loading conditions above. The operator `adjust` here describes one
+unsigned increment or decrement. Multiple writes to the same field
+need a sequential postcondition.
+
 ## State a caller's contract once
 
 Suppose a caller knows only the old count `x`. After `activate(p, done)`,
