@@ -574,3 +574,110 @@ scripts/ecma-import/translate.py --uses GeneratorYield
 scripts/ecma-import/translate.py --uses GeneratorResume
 scripts/capped target/release/heather check --root examples/javascript examples/javascript/generator_reached.hthr
 ```
+
+## Iterating a string
+
+One `next()` call can consume two code units. A lone surrogate
+survives the same operation unchanged.
+
+```js
+const s = "\uD83D\uDE80\uD800a"
+const it = s[Symbol.iterator]()
+const a = it.next()
+const b = it.next()
+const c = it.next()
+const end = it.next()
+console.log([a.value, b.value, c.value, end.done])  // ["🚀", "\uD800", "a", true]
+```
+
+The [reader](../../scripts/ecma-import/string_iteration.py) follows
+the seven calls in the source. The [generated body](../../examples/javascript/string_iterator.hthr)
+saves the converted string and starts at offset zero. Its loop test
+supplies the bound required by `CodePointAt`. After reading the half-open
+substring it saves the *next* offset in a continuation. Recomputing the
+length from the same immutable string gives the original length on
+every resume.
+
+For an object receiver, conversion itself can run user code.
+[`capture_once`](../../examples/javascript/string_capture.hthr) compares
+two complete executions for any number of calls. After a successful
+conversion, using the original receiver is equivalent to starting with
+the resulting primitive string in the **post-conversion heap**. This
+includes changes to the next allocation index. `capture_failure`
+preserves the exception and the heap from a failed conversion.
+`no_string` checks the three direct TypeError cases.
+
+### From the first call to the final heap
+
+1. [`UTF16::slice`](../../examples/javascript/string_piece.hthr) uses
+   the stride from [indexed reads](javascript-indices.md) and the
+   code point round trip. The prefix of the remaining code units is
+   exactly the encoding of the current code point.
+2. [`remaining`](../../examples/javascript/string_yields.hthr) inducts
+   over the code points. It relates each saved position to the
+   corresponding suffix of the original string. The proof includes
+   the transition from suspended yield back into the loop.
+3. [`Client::deliver`](../../examples/javascript/generator_delivered.hthr)
+   works for any modeled branded iterator offering a finite sequence.
+   It calls the actual `next` method, allocates a different ordinary
+   object at every step, restores the caller and leaves earlier objects
+   intact. [`readback`](../../examples/javascript/generator_readback.hthr)
+   inspects the returned identities after **all** calls, including
+   the final one. It checks the prototype, key order, both data
+   properties and their attributes.
+4. [`Client::string_trace`](../../examples/javascript/string_trace.hthr)
+   gives one string per code point followed by a fresh object with
+   `value` set to `undefined` and `done` set to `true`.
+   [`string_effects`](../../examples/javascript/string_effects.hthr)
+   counts exactly two allocations beyond the number of code points,
+   including the iterator. Another call still allocates a fresh done
+   object.
+5. [`Client::string_round_trip`](../../examples/javascript/string_round_trip.hthr)
+   reconstructs every original code unit from this trace. Its decoder
+   rejects malformed results, a throw and a missing or misplaced end.
+
+These laws assume a heap with a free tail, the intrinsic methods, and
+no interference between calls. They cover arbitrary JavaScript strings.
+They make no claim about splitting text into grapheme clusters.
+
+[`Client::second_string`](../../examples/javascript/string_message.hthr)
+gives a concrete route to [the empty message](#the-empty-message)
+for every nonempty string. Call the iterator method above
+and resume its result twice. The first call suspends the closure.
+The second supplies `Ok(None)` to the yield. Sending
+`Ok(Some(Undefined))` in its place would leave both the returned
+value and the entire heap unchanged.
+
+### Comparing the editions
+
+In ES2025, `RequireObjectCoercible` returns the input and the closure
+ends with `undefined`. ES2026 checks the receiver and keeps the original
+input for `ToString`. The closure ends with `~unused~`. Retaining both
+end values lets the review locate the point where their distinction
+disappears. Normal generator completion creates the same done result
+for either. The [review](../../scripts/ecma-import/string_iteration.py)
+proves the coercion comparison for every receiver and a step comparison
+at every offset with the same activation. On a primitive string it also
+proves equality of the two traces all the way through completion.
+The heaps can contain different stored code. The draft reuses the
+receiver variable for the converted string and agrees directly.
+
+### Checking the objects in engines
+
+```sh
+scripts/ecma-import/translate.py --show 'String.prototype[Symbol.iterator]'
+scripts/capped target/release/heather check --root examples/javascript examples/javascript/string_effects.hthr
+scripts/ecma-import/compare-string-iterators.py --engine node --test262 target/ecma/test262 --replay
+```
+
+The [fixture](../../scripts/ecma-import/stringiter-cases.js) holds on
+to every result. It uses `charCodeAt` to read the chunks independently
+of the iterator. The [certificates](../../examples/javascript/string_certificates.hthr)
+check the proposed grouping, the number of calls and the results of
+the actual model. The 114 inputs cover every sequence of up to three
+units from a four-element alphabet, boundary values and longer strings.
+All 798 observations agreed in the same seven engines as the
+[generator comparison](#comparing-generator-results). The five shells
+passed 380 Test262 runs, 110 of them for `String.prototype[Symbol.iterator]`
+and `%StringIteratorPrototype%.next`. The rest check `codePointAt` and
+`fromCodePoint`.

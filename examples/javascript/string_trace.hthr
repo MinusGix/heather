@@ -1,0 +1,73 @@
+// From String.prototype[Symbol.iterator] to the actual result objects.
+// Keep the closure parameter for the cross-edition proof.
+import self::string_yields;
+import self::generator_consume;
+
+namespace Generator {
+    fn letters(text: JSString) → List<Value> { chunks(UTF16::points(text.value)) }
+
+    fn StringCall<X> → Sort { Eval<Heap<ℕ, X>, ℕ> }
+
+    fn Client::open_text<X>(c: Client<ℕ, X>, sym: ℕ, fmt: DecimalFormat, proto: ℕ, text: JSString) → StringCall<X> {
+        string_iterator(c.vm(), sym, fmt, proto, Str(text))
+    }
+
+    fn Client::new_text<X>(c: Client<ℕ, X>, s: Heap<ℕ, X>, proto: ℕ, body: Code<ℕ>) → Heap<ℕ, X> {
+        prepared(s, body, Some(c.method(StringIterator).brand), proto, None)
+    }
+
+    theorem Client::primitive<X>(c: Client<ℕ, X>, sym: ℕ, fmt: DecimalFormat, proto: ℕ, text: JSString):
+        c.open_text(sym, fmt, proto, text) = create<ℕ, X>(string_body(text), Some(c.method(StringIterator).brand), proto, None)
+    {
+        Refl()
+    }
+
+    theorem Client::text_results<X>(
+        c: Client<ℕ, X>, make: StringCall<X>, s: Heap<ℕ, X>, text: JSString, proto: ℕ, body: Code<ℕ>, e: NormalEnd,
+        made: make.run(s) = create<ℕ, X>(body, Some(c.method(StringIterator).brand), proto, None).run(s),
+        emits: Emits(text, body, e),
+        ok: Ready(s),
+    ): let t := c.new_text(s, proto, body);
+        let g := started(c, s, StringIterator, body);
+        let xs := letters(text);
+        Delivered(t, s.heap.extra.next, g, xs, c.realm.object_proto, c.consume(StringIterator, make, Succ(xs.len()), s))
+    {
+        let g := started(c, s, StringIterator, body);
+        have yields := from_start(text, body, e, g, emits, Refl(), Refl());
+        c.consume_fresh(StringIterator, make, s, body, proto, letters(text), made, yields, ok)
+    }
+
+    // A caller needs only a number of calls to make. It gets no
+    // advance access to the sequence it is going to observe.
+    fn Client::watch<X>(c: Client<ℕ, X>, make: StringCall<X>, n: ℕ, s: Heap<ℕ, X>) → List<Sample> {
+        let run := c.consume(StringIterator, make, n, s);
+        readback(run.snd, c.realm.object_proto, run.fst, Succ(s.heap.extra.next))
+    }
+
+    theorem letter_count(text: JSString): letters(text).len() = UTF16::points(text.value).len() {
+        len_map(UTF16::points(text.value), λ x => Str(UTF16::piece(x)))
+    }
+
+    theorem Client::read_text<X>(
+        c: Client<ℕ, X>, make: StringCall<X>, s: Heap<ℕ, X>, text: JSString, proto: ℕ, body: Code<ℕ>, e: NormalEnd,
+        made: make.run(s) = create<ℕ, X>(body, Some(c.method(StringIterator).brand), proto, None).run(s),
+        emits: Emits(text, body, e),
+        ok: Ready(s),
+    ): c.watch(make, Succ(UTF16::points(text.value).len()), s) = samples(letters(text)) {
+        let t := c.new_text(s, proto, body);
+        let g := started(c, s, StringIterator, body);
+        let run := c.consume(StringIterator, make, Succ(letters(text).len()), s);
+        have delivered := c.text_results(make, s, text, proto, body, e, made, emits, ok);
+        rw(-letter_count(text));
+        Delivered::observed(t, s.heap.extra.next, g, letters(text), c.realm.object_proto, run, delivered)
+    }
+
+    theorem Client::string_trace<X>(
+        c: Client<ℕ, X>, s: Heap<ℕ, X>, sym: ℕ, fmt: DecimalFormat, proto: ℕ, text: JSString,
+        ok: Ready(s),
+    ): c.watch(c.open_text(sym, fmt, proto, text), Succ(UTF16::points(text.value).len()), s) = samples(letters(text)) {
+        let make := c.open_text(sym, fmt, proto, text);
+        have made := cong_fn(λ (m: StringCall<X>) => m.run(s), c.primitive(sym, fmt, proto, text));
+        c.read_text(make, s, text, proto, string_body(text), UnusedResult, made, string_emits(text), ok)
+    }
+}

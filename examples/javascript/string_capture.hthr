@@ -1,0 +1,54 @@
+// Coerce once, before any allocation by CreateIteratorFromClosure.
+// For an object receiver the conversion can call user code. The
+// generator starts in the resulting store, at its new allocation index.
+import self::string_round_trip;
+import self::bind_assoc;
+
+namespace Generator {
+    fn capture_string<S>(vm: Calls<S>, sym: ℕ, fmt: DecimalFormat, x: Value) → Eval<S, JSString> {
+        let _ <- vm.require_object_coercible(x);
+        vm.to_string(sym, fmt, x)
+    }
+
+    theorem string_stages<X>(
+        vm: Calls<Heap<ℕ, X>>, sym: ℕ, fmt: DecimalFormat, proto: ℕ, x: Value, s: Heap<ℕ, X>,
+    ): string_iterator(vm, sym, fmt, proto, x).run(s) =
+        capture_string(vm, sym, fmt, x).bind(λ t => string_from<X>(t, proto)).run(s)
+    {
+        rw(string_iterator, capture_string);
+        Eval::bind_assoc(vm.require_object_coercible(x), λ _ => vm.to_string(sym, fmt, x), λ t => string_from<X>(t, proto), s)
+    }
+
+    theorem capture_failure<X>(
+        vm: Calls<Heap<ℕ, X>>, sym: ℕ, fmt: DecimalFormat, proto: ℕ, x, e: Value, s, t: Heap<ℕ, X>,
+        failed: capture_string(vm, sym, fmt, x).run(s) = (Err(e), t),
+    ): string_iterator(vm, sym, fmt, proto, x).run(s) = (Err(e), t) {
+        rw(string_stages, Eval::bind, failed);
+        Refl()
+    }
+
+    theorem capture_once<X>(
+        c: Client<ℕ, X>, vm: Calls<Heap<ℕ, X>>, sym: ℕ, fmt: DecimalFormat, proto: ℕ, x: Value, s, t: Heap<ℕ, X>,
+        text: JSString, n: ℕ,
+        captured: capture_string(vm, sym, fmt, x).run(s) = (Ok(text), t),
+    ): c.consume(StringIterator, string_iterator(vm, sym, fmt, proto, x), n, s)
+        = c.consume(StringIterator, c.open_text(sym, fmt, proto, text), n, t)
+    {
+        have made: string_iterator(vm, sym, fmt, proto, x).run(s) = string_from<X>(text, proto).run(t) := {
+            rw(string_stages, Eval::bind, captured);
+            Refl()
+        };
+        have direct: c.open_text(sym, fmt, proto, text) = string_from<X>(text, proto) := Refl();
+        let same := made.trans(cong_fn(λ (m: StringCall<X>) => m.run(t), direct.symm));
+        c.consume_same(StringIterator, n, string_iterator(vm, sym, fmt, proto, x), c.open_text(sym, fmt, proto, text),
+            s, t, same)
+    }
+
+    theorem no_string<X>(vm: Calls<Heap<ℕ, X>>, sym: ℕ, fmt: DecimalFormat, proto: ℕ, id: ℕ):
+        string_iterator(vm, sym, fmt, proto, Undefined) = vm.ops.error(TypeError)
+            ∧ string_iterator(vm, sym, fmt, proto, Null) = vm.ops.error(TypeError)
+            ∧ string_iterator(vm, sym, fmt, proto, Symbol(id)) = vm.ops.error(TypeError)
+    {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+}

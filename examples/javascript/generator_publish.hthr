@@ -36,7 +36,7 @@ namespace Generator {
     }
 
     theorem Client::finished<Q, X>(
-        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, v: Value,
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, v: NormalEnd,
         room: Dictionary::Space(s),
     ): c.run(activate(s, id, g), End(Ok(v)), s) =
         (Ok(Object(s.heap.extra.next)), c.publish(s, id, g, Completed, Undefined, true))

@@ -1,6 +1,7 @@
 """Independent constructor and resumption equations from ESMeta."""
 import generator_schema as schema
 import generator_resume_tree
+import string_iteration_tree
 from arguments_tree import intrinsic
 from structured import require
 from tree_patterns import assign, bit, field, guard, let, node, op, pair, predicate, project, read, returns, steps, throw, variable
@@ -142,6 +143,8 @@ YIELD_PROOF = """namespace Generator {
 }"""
 
 def witness(rule, body, prose):
+    if rule.clause == schema.STRING:
+        return string_iteration_tree.witness(body, prose)
     if rule.clause == schema.YIELD:
         require(prose == [YIELD_CONTEXT, YIELD_RESTORED], "unexpected prose in GeneratorYield")
         project(body, yielding())
@@ -208,7 +211,7 @@ def witness(rule, body, prose):
     return f"""namespace Generator {{
     theorem esmeta_capture_list(xs: List<Value>): list_body(xs).capture = xs {{ Refl() }}
 
-    theorem esmeta_end_list(xs: List<Value>): list_body(xs).step([]) = End(Completion::normal(Undefined)) {{ Refl() }}
+    theorem esmeta_end_list(xs: List<Value>): list_body(xs).step([]) = End(Completion::normal(EndValue(Undefined))) {{ Refl() }}
 
     theorem esmeta_yield_list(xs, rest: List<Value>, item: Value):
         list_body(xs).step([item, ..rest]) = YieldValue(item, {x['flag']}, λ reply => match reply {{

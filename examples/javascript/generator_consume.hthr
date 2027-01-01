@@ -1,0 +1,50 @@
+// Start with the actual constructor call. If conversion fails, it
+// returns the abrupt completion without invoking next.
+import self::generator_readback;
+import self::generator_reached;
+
+namespace Generator {
+    fn Client::consume<Q, X>(
+        c: Client<Q, X>,
+        which: IteratorKind,
+        make: Eval<Heap<Q, X>, ℕ>,
+        calls: ℕ,
+        s: Heap<Q, X>,
+    ) → (Output × Heap<Q, X>) {
+        let (r, t) := make.run(s);
+        match r {
+            Err(e) => ([Err(e)], t),
+            Ok(id) => c.pulls(which, id, calls, t),
+        }
+    }
+
+    theorem Client::consume_same<Q, X>(
+        c: Client<Q, X>, which: IteratorKind, calls: ℕ, a, b: Eval<Heap<Q, X>, ℕ>, s, t: Heap<Q, X>,
+        same: a.run(s) = b.run(t),
+    ): c.consume(which, a, calls, s) = c.consume(which, b, calls, t) {
+        rw(consume, same);
+        Refl()
+    }
+
+    theorem Client::consume_fresh<Q, X>(
+        c: Client<Q, X>, which: IteratorKind, make: Eval<Heap<Q, X>, ℕ>, s: Heap<Q, X>, body: Code<Q>, proto: ℕ,
+        xs: List<Value>,
+        made: make.run(s) = create<Q, X>(body, Some(c.method(which).brand), proto, None).run(s),
+        yields: Offers(xs, started(c, s, which, body)),
+        ok: Ready(s),
+    ): let t := prepared(s, body, Some(c.method(which).brand), proto, None);
+        let g := started(c, s, which, body);
+        Delivered(t, s.heap.extra.next, g, xs, c.realm.object_proto, c.consume(which, make, Succ(xs.len()), s))
+    {
+        let b := Some(c.method(which).brand);
+        let t := prepared(s, body, b, proto, None);
+        let g := started(c, s, which, body);
+        let id := s.heap.extra.next;
+        have more: id < Succ(id) := by omega;
+        have here := new_slots(s, body, b, proto, None);
+        have room := creation_ready(s, body, b, proto, None, ok);
+        have active: Installed(c, which, t, id, g) := Installed::mk(room, more, here.right.right.left, Refl());
+        rw(consume, made, created);
+        c.deliver(which, id, xs, t, g, active, yields)
+    }
+}

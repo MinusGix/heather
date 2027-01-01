@@ -23,7 +23,7 @@ namespace Generator {
         }
     }
 
-    fn Results<X>(s: ListHeap<X>, proto: ℕ, xs: List<Value>) → ℕ → Sort {
+    fn Results<Q, X>(s: Heap<Q, X>, proto: ℕ, xs: List<Value>) → ℕ → Sort {
         match xs {
             [] => λ i => ResultAt(s, i, proto, Undefined, true),
             [v, .._] with (later) => λ i => ResultAt(s, i, proto, v, false) ∧ later(Succ(i)),

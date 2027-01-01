@@ -1,0 +1,106 @@
+// Connect the captured closure to the independent scan from
+// StringToCodePoints. The 2025 and 2026 algorithms differ only
+// at the ordinary end of this loop.
+import self::string_piece;
+import self::generator_readback;
+
+namespace Generator {
+    fn skip_to(j: ℕ) → Resume<ℕ> {
+        λ reply => match reply {
+            Err(e) => Err(e),
+            Ok(_) => Ok(j),
+        }
+    }
+
+    fn Emits(text: JSString, body: Code<ℕ>, e: NormalEnd) → Sort {
+        body.capture = 0 ∧ ∀ i: ℕ, body.step(i) = if h: i < text.value.len() {
+            let j := i + UTF16::at_index(text, i, h).count;
+            YieldValue(Str(substring(text, i, j)), false, skip_to(j))
+        } else {
+            End(Ok(e))
+        }
+    }
+
+    theorem string_emits(text: JSString): Emits(text, string_body(text), UnusedResult) {
+        ⟨Refl(), λ _ => Refl()⟩
+    }
+
+    fn chunks(cs: List<JSCodePoint>) → List<Value> { cs.map(λ c => Str(UTF16::piece(c))) }
+
+    theorem at_end(
+        t: JSString, body: Code<ℕ>, e: NormalEnd, i: ℕ,
+        valid: Emits(t, body, e),
+        last: UTF16::suffix(t, i) = [],
+    ): body.step(i) = End(Ok(e)) {
+        rw(valid.right(i));
+        if h: i < t.value.len() {
+            rw(UTF16::next(t, i, h)) in last;
+            false_elim(nil_ne_cons(last.symm))
+        } else {
+            Refl()
+        }
+    }
+
+    theorem at_point(
+        t: JSString, body: Code<ℕ>, e: NormalEnd, i: ℕ, c: JSCodePoint, cs: List<JSCodePoint>,
+        valid: Emits(t, body, e),
+        rest: UTF16::suffix(t, i) = [c, ..cs],
+    ): let j := i + UTF16::encode(c).len();
+        body.step(i) = YieldValue(Str(UTF16::piece(c)), false, skip_to(j))
+            ∧ UTF16::suffix(t, j) = cs
+    {
+        rw(valid.right(i));
+        if h: i < t.value.len() {
+            rw(UTF16::next(t, i, h)) in rest;
+            have head := cons_inj(rest).fst;
+            have tail := cons_inj(rest).snd;
+            rw(head) in tail;
+            rw(UTF16::slice(t, i, h), -UTF16::stride(t, i, h), head);
+            ⟨Refl(), tail⟩
+        } else {
+            rw(UTF16::stop(t, i, h)) in rest;
+            false_elim(nil_ne_cons(rest))
+        }
+    }
+
+    theorem remaining(
+        text: JSString, body: Code<ℕ>, end: NormalEnd, cs: List<JSCodePoint>,
+        valid: Emits(text, body, end),
+    ): ∀ i: ℕ, ∀ g: Slots<ℕ>, g.body = body
+        → g.request(None) = RunStep(body.step(i))
+        → UTF16::suffix(text, i) = cs
+        → Offers(chunks(cs), g)
+    {
+        match cs {
+            [] => λ i g code action rest => {
+                have last := at_end(text, body, end, i, valid, rest);
+                rw(last) in action;
+                ⟨end, action⟩
+            },
+            [c, ..tail] with (ih) => λ i g code action rest => {
+                let j := i + UTF16::encode(c).len();
+                let k := skip_to(j);
+                let next := g with { phase = SuspendedYield(k) };
+                have step := at_point(text, body, end, i, c, tail, valid, rest);
+                rw(step.left) in action;
+                have request: RunStep(g.body.step(j)) = RunStep(body.step(j)) := { rw(code); Refl() };
+                have offered := ih(j, next, code, request, step.right);
+                ⟨k, action, offered⟩
+            },
+        }
+    }
+
+    theorem from_start(
+        text: JSString, body: Code<ℕ>, end: NormalEnd, g: Slots<ℕ>,
+        valid: Emits(text, body, end),
+        code: g.body = body,
+        fresh: g.phase = SuspendedStart,
+    ): Offers(chunks(UTF16::points(text.value)), g) {
+        have action: g.request(None) = RunStep(body.step(0)) := {
+            rw(Slots::request, Slots::transfer, fresh, code, valid.left);
+            Refl()
+        };
+        have suffix: UTF16::suffix(text, 0) = UTF16::points(text.value) := { rw(UTF16::suffix, drop_zero); Refl() };
+        remaining(text, body, end, _, valid, 0, g, code, action, suffix)
+    }
+}

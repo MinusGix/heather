@@ -729,6 +729,11 @@ def audit(algorithm, calls, arities):
             generator_schema.RETURN: [Call("ReturnCompletion", 1, ""), Call("GeneratorResumeAbrupt", 3, "?")],
             generator_schema.THROW: [Call("ThrowCompletion", 1, ""), Call("GeneratorResumeAbrupt", 3, "?")],
             generator_schema.KIND: [],
+            generator_schema.STRING: [
+                Call("RequireObjectCoercible", 1, "?"), Call("ToString", 1, "?"), Call("CodePointAt", 2, ""),
+                Call("GeneratorYield", 1, "?"), Call("CreateIteratorResultObject", 2, ""),
+                Call("NormalCompletion", 1, ""), Call("CreateIteratorFromClosure", 3, ""),
+            ],
             generator_schema.YIELD: [Call("GetGeneratorKind", 0, ""), Call("NormalCompletion", 1, "")],
             **{key: [Call("GeneratorResume", 3, "?")] for key in generator_schema.BRANDED},
             generator_schema.CREATE: [Call("OrdinaryObjectCreate", 2, ""), Call("GeneratorStart", 2, "")],

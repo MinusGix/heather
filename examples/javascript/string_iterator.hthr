@@ -1,0 +1,41 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::generator_substring;
+
+// ECMA-262 #sec-string.prototype-%symbol.iterator%
+namespace Generator {
+    fn string_step(text: JSString, position: ℕ) → Instruction<ℕ> {
+        let len := text.value.len();
+        if inside: position < len {
+            let cp := UTF16::at_index(text, position, inside);
+            let next := position + cp.count;
+            let item := substring(text, position, next);
+            YieldValue(Str(item), false, λ reply => match reply {
+                Err(e) => Err(e),
+                Ok(_) => Ok(next),
+            })
+        } else {
+            End(Completion::normal(UnusedResult))
+        }
+    }
+
+    fn string_body(text: JSString) → Code<ℕ> {
+        Code::mk(0, string_step(text))
+    }
+
+    fn string_from<X>(text: JSString, proto: ℕ) → Eval<Heap<ℕ, X>, ℕ> {
+        create(string_body(text), Some(JSString::ascii("%StringIteratorPrototype%")), proto, None)
+    }
+
+    fn string_iterator<X>(
+        vm: Calls<Heap<ℕ, X>>,
+        symbol: ℕ,
+        digits: DecimalFormat,
+        proto: ℕ,
+        receiver: Value,
+    ) → Eval<Heap<ℕ, X>, ℕ> {
+        let _ <- vm.require_object_coercible(receiver);
+        let text <- vm.to_string(symbol, digits, receiver);
+        string_from(text, proto)
+    }
+}

@@ -1,0 +1,65 @@
+// A public path to the discrepancy in GeneratorYield's result type.
+// No arbitrary branded closure or supplied initial generator is needed.
+import self::string_capture;
+
+namespace Generator {
+    fn Client::first_string<X>(
+        c: Client<ℕ, X>,
+        sym: ℕ,
+        fmt: DecimalFormat,
+        proto: ℕ,
+        text: JSString,
+    ) → Eval<Heap<ℕ, X>, Value> {
+        let id <- c.open_text(sym, fmt, proto, text);
+        c.string_next(Object(id))
+    }
+
+    theorem string_first_yield(text: JSString, nonempty: 0 < text.value.len()):
+        let cp := UTF16::at_index(text, 0, nonempty);
+        string_body(text).step(0) = YieldValue(Str(UTF16::piece(cp.code)), false, skip_to(0 + cp.count))
+    {
+        rw(string_emits(text).right(0));
+        if h: 0 < text.value.len() {
+            rw(UTF16::slice(text, 0, h));
+            Refl()
+        } else {
+            false_elim(h(nonempty))
+        }
+    }
+
+    theorem Client::second_string<X>(
+        c: Client<ℕ, X>, s: Heap<ℕ, X>, sym: ℕ, fmt: DecimalFormat, proto: ℕ, text: JSString,
+        nonempty: 0 < text.value.len(),
+        ok: Ready(s),
+    ): let id := s.heap.extra.next;
+        let run := c.first_string(sym, fmt, proto, text).run(s);
+        let k := skip_to(0 + UTF16::at_index(text, 0, nonempty).count);
+        let g := started(c, s, StringIterator, string_body(text)) with { phase = SuspendedYield(k) };
+        run.fst = Ok(Object(Succ(id)))
+            ∧ world(run.snd).generators(id) = Some(g)
+            ∧ g.transfer(None) = ToYield(k, Ok(None))
+            ∧ advertised(Ok(None)) = false
+            ∧ c.string_next(Object(id)).run(run.snd) = c.run(activate(run.snd, id, g), g.continue_with(k, Ok(None)), run.snd)
+            ∧ c.string_next(Object(id)).run(run.snd)
+        = c.normal_resume(Object(id), Some(Undefined), g.brand).run(run.snd)
+    {
+        let body := string_body(text);
+        let id := s.heap.extra.next;
+        let cp := UTF16::at_index(text, 0, nonempty);
+        let v := Str(UTF16::piece(cp.code));
+        let k := skip_to(0 + cp.count);
+        let t := paused(c, StringIterator, s, proto, body, v, k);
+        let g := started(c, s, StringIterator, body) with { phase = SuspendedYield(k) };
+        have start := string_first_yield(text, nonempty);
+        have first := reached(c, StringIterator, s, proto, body, v, k, start, ok);
+        have got := first.right.left;
+        have entry: c.first_string(sym, fmt, proto, text).run(s) = (Ok(Object(Succ(id))), t) := {
+            rw(first_string, c.primitive(sym, fmt, proto, text));
+            first.left
+        };
+        have actual := outside_signature(c, StringIterator, t, id, g, k, got, Refl(), Refl());
+        have same := discarded(c, StringIterator, t, id, g, k, got, Refl(), Refl(), Refl());
+        rw(entry);
+        ⟨Refl(), got, actual.left, actual.right.left, actual.right.right, same⟩
+    }
+}

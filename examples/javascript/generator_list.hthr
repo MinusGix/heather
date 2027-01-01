@@ -29,7 +29,7 @@ namespace Generator {
 
     theorem captured(xs: List<Value>): list_body(xs).capture = xs { Refl() }
 
-    theorem finished(xs: List<Value>): list_body(xs).step([]) = End(Ok(Undefined)) { Refl() }
+    theorem finished(xs: List<Value>): list_body(xs).step([]) = End(Ok(EndValue(Undefined))) { Refl() }
 
     theorem suspended(xs, tail: List<Value>, v: Value):
         list_body(xs).step([v, ..tail]) = YieldValue(v, false, continue_list(tail))

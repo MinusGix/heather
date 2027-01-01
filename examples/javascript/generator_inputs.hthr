@@ -11,7 +11,14 @@ namespace Generator {
         Raised(e: Value),
     }
 
-    fn Reply → Sort { Result<Value, Exit> }
+    // GeneratorStart discards the payload of an ordinary fall-through.
+    // Retain the distinction until then, including the ~unused~ enum.
+    inductive NormalEnd {
+        EndValue(v: Value),
+        UnusedResult,
+    }
+
+    fn Reply → Sort { Result<NormalEnd, Exit> }
 
     // A public next() sends Some(Undefined). An internal resume
     // of a branded built-in iterator may send ~empty~ (None).

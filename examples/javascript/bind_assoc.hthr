@@ -1,0 +1,13 @@
+// Reassociate three effectful steps while retaining the store at
+// the first abrupt completion. Keep their implementations abstract.
+import self::evaluation;
+
+theorem Eval::bind_assoc<S, A, B, C>(first: Eval<S, A>, second: A → Eval<S, B>, third: B → Eval<S, C>, s: S):
+    first.bind(λ a => second(a).bind(third)).run(s) = first.bind(second).bind(third).run(s)
+{
+    rw(Eval::bind);
+    match out: first.run(s) {
+        (Ok(_), _) => Refl(),
+        (Err(_), _) => Refl(),
+    }
+}

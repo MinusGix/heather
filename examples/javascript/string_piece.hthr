@@ -1,0 +1,34 @@
+// The substring selected by CodePointAt is exactly the encoding of
+// one code point. JSCodePoint includes lone surrogate code points.
+import self::string_iterator;
+import self::access_laws;
+
+namespace UTF16 {
+    fn piece(c: JSCodePoint) → JSString {
+        apply JSString::units(encode(c));
+        rw(encode);
+        if bmp: c.value <= 0xffff { by omega } else { by omega }
+    }
+
+    theorem prefix_of_suffix(
+        s: JSString, i: ℕ, c: JSCodePoint, cs: List<JSCodePoint>,
+        parts: suffix(s, i) = [c, ..cs],
+    ): Generator::substring(s, i, i + encode(c).len()) = piece(c) {
+        have split: encode_all(suffix(s, i)) = s.value.drop(i) := round_trip(s.value.drop(i));
+        rw(parts, encode_all) in split;
+        apply project_inj;
+        have same: s.value.drop(i).take((i + encode(c).len()) - i) = encode(c) := {
+            rw(window_width, -split);
+            take_append_len(encode(c), encode_all(cs))
+        };
+        same
+    }
+
+    theorem slice(s: JSString, i: ℕ, inside: i < s.value.len()):
+        let cp := at_index(s, i, inside);
+        Generator::substring(s, i, i + cp.count) = piece(cp.code)
+    {
+        rw(-stride(s, i, inside));
+        prefix_of_suffix(s, i, _, _, next(s, i, inside))
+    }
+}

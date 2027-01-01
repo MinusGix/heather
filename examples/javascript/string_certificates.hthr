@@ -1,0 +1,102 @@
+// A checked partition of a concrete UTF-16 input. The witness
+// includes the number of next calls and the exact result values.
+import self::string_round_trip;
+import self::unicode_observations;
+
+namespace Generator {
+    fn Partition(xs: List<CodeUnit>, low: Bool, n: ℕ, out: List<Sample>) → Sort {
+        UTF16::continues(xs.head()) = low
+            ∧ Succ(UTF16::points(xs).len()) = n
+            ∧ samples(chunks(UTF16::points(xs))) = out
+    }
+
+    theorem no_units: Partition([], false, 1, [SeenValue(Undefined, true)]) { ⟨Refl(), Refl(), Refl()⟩ }
+
+    fn item(xs: List<CodeUnit>, ok: ∥xs.len() < 2 ^ 53∥ := by omega) → Sample {
+        SeenValue(Str(JSString::units(xs, ok)), false)
+    }
+
+    theorem prepend_one(
+        x: CodeUnit, { xs: List<CodeUnit> }, { next: Bool }, { n: ℕ }, { out: List<Sample> }, low: Bool,
+        trail: UTF16::trail(x) = low,
+        no: ¬UTF16::joins(x, xs.head()),
+        tail: Partition(xs, next, n, out),
+    ): Partition([x, ..xs], low, Succ(n), [item([x]), ..out]) {
+        have same: UTF16::piece(UTF16::point(x)) = JSString::units([x]) := {
+            apply project_inj;
+            UTF16::encode_point(x)
+        };
+        have points: UTF16::points([x, ..xs]) = [UTF16::point(x), ..UTF16::points(xs)] := {
+            rw(UTF16::points, UTF16::single(x, xs, no));
+            Refl()
+        };
+        rw(Partition, points);
+        ⟨trail, next_eq(tail.right.left), cong_cons(cong_fn(λ s => SeenValue(Str(s), false), same), tail.right.right)⟩
+    }
+
+    theorem plain_unit(
+        x: CodeUnit,
+        outside: x.value < 0xd800 ∨ 0xe000 <= x.value,
+        { xs: List<CodeUnit> }, { next: Bool }, { n: ℕ }, { out: List<Sample> },
+        tail: Partition(xs, next, n, out),
+    ): Partition([x, ..xs], false, Succ(n), [item([x]), ..out]) {
+        have h: ¬UTF16::lead(x) := λ e => { have bounds := UTF16::lead_iff(x).mp(e); by omega };
+        have l: ¬UTF16::trail(x) := λ e => { have bounds := UTF16::trail_iff(x).mp(e); by omega };
+        prepend_one(x, false, Bool::eq_false_of_not_true(l), by ground(UTF16::joins), tail)
+    }
+
+    theorem lead_only(
+        x: CodeUnit,
+        left: 0xd800 <= x.value, right: x.value < 0xdc00,
+        { xs: List<CodeUnit> }, { n: ℕ }, { out: List<Sample> },
+        tail: Partition(xs, false, n, out),
+    ): Partition([x, ..xs], false, Succ(n), [item([x]), ..out]) {
+        have h := UTF16::lead_iff(x).mpr(⟨left, right⟩);
+        have no: ¬UTF16::joins(x, xs.head()) := { rw(UTF16::joins, tail.left); by ground };
+        prepend_one(x, false, Bool::eq_false_of_not_true(UTF16::disjoint(x, h)), no, tail)
+    }
+
+    theorem trail_only(
+        x: CodeUnit,
+        left: 0xdc00 <= x.value, right: x.value < 0xe000,
+        { xs: List<CodeUnit> }, { next: Bool }, { n: ℕ }, { out: List<Sample> },
+        tail: Partition(xs, next, n, out),
+    ): Partition([x, ..xs], true, Succ(n), [item([x]), ..out]) {
+        have yes := UTF16::trail_iff(x).mpr(⟨left, right⟩);
+        have h: ¬UTF16::lead(x) := λ a => UTF16::disjoint(x, a, yes);
+        prepend_one(x, true, yes, by ground(UTF16::joins), tail)
+    }
+
+    theorem unit_pair(
+        x, y: CodeUnit,
+        a: 0xd800 <= x.value, b: x.value < 0xdc00, d: 0xdc00 <= y.value, e: y.value < 0xe000,
+        { xs: List<CodeUnit> }, { next: Bool }, { n: ℕ }, { out: List<Sample> },
+        tail: Partition(xs, next, n, out),
+    ): Partition([x, y, ..xs], false, Succ(n), [item([x, y]), ..out]) {
+        have h := UTF16::lead_iff(x).mpr(⟨a, b⟩);
+        have l := UTF16::trail_iff(y).mpr(⟨d, e⟩);
+        have same: UTF16::piece(UTF16::pair(x, y, h, l)) = JSString::units([x, y]) := {
+            apply project_inj;
+            UTF16::encode_pair(x, y, h, l)
+        };
+        have points: UTF16::points([x, y, ..xs]) = [UTF16::pair(x, y, h, l), ..UTF16::points(xs)] := {
+            rw(UTF16::points, UTF16::double(x, y, xs, h, l));
+            Refl()
+        };
+        rw(Partition, points);
+        ⟨Bool::eq_false_of_not_true(UTF16::disjoint(x, h)), next_eq(tail.right.left),
+            cong_cons(cong_fn(λ s => SeenValue(Str(s), false), same), tail.right.right)⟩
+    }
+
+    theorem certified_trace<X>(
+        c: Client<ℕ, X>, s: Heap<ℕ, X>, sym: ℕ, fmt: DecimalFormat, proto: ℕ,
+        ok: Ready(s),
+        { xs: List<CodeUnit> }, { low: Bool }, { n: ℕ }, { out: List<Sample> },
+        parts: Partition(xs, low, n, out),
+        fits: ∥xs.len() < 2 ^ 53∥ := by omega,
+    ): c.watch(c.open_text(sym, fmt, proto, JSString::units(xs, fits)), n, s) = out {
+        have trace := c.string_trace(s, sym, fmt, proto, JSString::units(xs, fits), ok);
+        rw(-parts.right.left);
+        trace.trans(parts.right.right)
+    }
+}

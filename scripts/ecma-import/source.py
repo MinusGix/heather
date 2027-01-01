@@ -35,7 +35,7 @@ import closure_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "3c380554b189c08914cbe1f93909375c12b85cfd59ad5379930d7307b5c11c52"
+SNAPSHOT_SHA256 = "1d8d0249f2247604df4a778c31a263354c4fc6adf6cc0197cba30c7eb573f082"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -620,6 +620,7 @@ BUILTINS = DIRECTORY / "builtin_creation.hthr"
 ARGUMENT_OBJECTS = DIRECTORY / "arguments_creation.hthr"
 ITERATORS = DIRECTORY / "iterators.hthr"
 GENERATORS = DIRECTORY / "generators.hthr"
+STRING_ITERATOR = DIRECTORY / "string_iterator.hthr"
 GENERATOR_YIELD = DIRECTORY / "generator_yield.hthr"
 GENERATOR_METHODS = DIRECTORY / "generator_methods.hthr"
 ARGUMENT_METHODS = DIRECTORY / "arguments_methods.hthr"

@@ -320,6 +320,7 @@
     "sec-string.prototype.towellformed": 36306,
     "sec-string.prototype.valueof": 36393,
     "sec-thisstringvalue": 36400,
+    "sec-string.prototype-%symbol.iterator%": 36419,
     "sec-%stringiteratorprototype%.next": 36469,
     "sec-array.prototype.at": 40020,
     "sec-get-%typedarray%.prototype.buffer": 41852,

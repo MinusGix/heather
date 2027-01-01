@@ -1,0 +1,97 @@
+// A finite sequence of yields for an iterator whose next method
+// sends ~empty~. The final payload is deliberately existential here.
+// Its irrelevance to a caller follows from Client::finished.
+import self::generator_results;
+import self::generator_message;
+import self::generator_inspect;
+
+namespace Generator {
+    fn Offers<Q>(xs: List<Value>) → Slots<Q> → Sort {
+        match xs {
+            [] => λ g => ∃ e: NormalEnd, g.request(None) = RunStep(End(Ok(e))),
+            [v, .._] with (rest) => λ g => ∃ k: Resume<Q>,
+                g.request(None) = RunStep(YieldValue(v, false, k))
+                    ∧ rest(g with { phase = SuspendedYield(k) }),
+        }
+    }
+
+    fn Output → Sort { List<Result<Value, Value>> }
+
+    // Call next n times, holding on to the returned objects. No
+    // assumption about their identity, contents or freshness here.
+    fn Client::pulls<Q, X>(c: Client<Q, X>, which: IteratorKind, id: ℕ, n: ℕ, s: Heap<Q, X>) → (Output × Heap<Q, X>) {
+        match n generalizing (s) {
+            0 => ([], s),
+            Succ(_) with (more) => {
+                let (r, t) := c.builtin_next(which, Object(id)).run(s);
+                let (rest, u) := more(t);
+                ([r, ..rest], u)
+            },
+        }
+    }
+
+    fn objects(n, base: ℕ) → Output {
+        match n generalizing (base) {
+            0 => [],
+            Succ(_) with (more) => [Ok(Object(base)), ..more(Succ(base))],
+        }
+    }
+
+    struct Delivered<Q, X>(
+        s: Heap<Q, X>, id: ℕ, g: Slots<Q>, xs: List<Value>, proto: ℕ, run: Output × Heap<Q, X>,
+    ) {
+        output: run.fst = objects(Succ(xs.len()), s.heap.extra.next),
+        results: Results(run.snd, proto, xs, s.heap.extra.next),
+        ok: Ready(run.snd),
+        count: run.snd.heap.extra.next = s.heap.extra.next + xs.len() + 1,
+        done: world(run.snd).generators(id) = Some(g with { phase = Completed }),
+        stack: world(run.snd).stack = (world(s).stack with { suspended = false }),
+        others: ∀ i: ℕ, i ≠ id → world(run.snd).generators(i) = world(s).generators(i),
+        keep: ∀ i: ℕ, i < s.heap.extra.next → Keeps(s, run.snd, i),
+    }
+
+    struct Installed<Q, X>(c: Client<Q, X>, which: IteratorKind, s: Heap<Q, X>, id: ℕ, g: Slots<Q>) {
+        ok: Ready(s),
+        prior: id < s.heap.extra.next,
+        found: world(s).generators(id) = Some(g),
+        brand: g.brand = Some(c.method(which).brand),
+    }
+
+    fn attach<Q, X>(r: Result<Value, Value>, out: Output × Heap<Q, X>) → (Output × Heap<Q, X>) {
+        ([r, ..out.fst], out.snd)
+    }
+
+    theorem Client::first_pull<Q, X>(
+        c: Client<Q, X>, which: IteratorKind, id: ℕ, n: ℕ, s: Heap<Q, X>, t: Heap<Q, X>,
+        step: c.builtin_next(which, Object(id)).run(s) = (Ok(Object(s.heap.extra.next)), t),
+    ): c.pulls(which, id, Succ(n), s) = attach(Ok(Object(s.heap.extra.next)), c.pulls(which, id, n, t)) {
+        rw(pulls, step);
+        Refl()
+    }
+
+    theorem Client::act<Q, X>(
+        c: Client<Q, X>, which: IteratorKind, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, op: Instruction<Q>,
+        active: Installed(c, which, s, id, g),
+        next: g.request(None) = RunStep(op),
+    ): c.builtin_next(which, Object(id)).run(s) = c.run(activate(s, id, g), op, s) {
+        rw(c.internal_step(which, s, id, g, active.found, active.brand), resume, next);
+        Refl()
+    }
+
+    theorem Client::last_pull<Q, X>(
+        c: Client<Q, X>, which: IteratorKind, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, e: NormalEnd,
+        active: Installed(c, which, s, id, g),
+        end: g.request(None) = RunStep(End(Ok(e))),
+    ): Delivered(s, id, g, [], c.realm.object_proto, c.pulls(which, id, 1, s)) {
+        let t := c.publish(s, id, g, Completed, Undefined, true);
+        have call := c.act(which, s, id, g, End(Ok(e)), active, end);
+        have step := call.trans(c.finished(s, id, g, e, active.ok.room));
+        have size: Succ(s.heap.extra.next) = s.heap.extra.next + 0 + 1 := by omega;
+        rw(c.first_pull(which, id, 0, s, t, step));
+        Delivered::mk(Refl(), fresh_result(c, s, id, g, Completed, Undefined, true, active.ok, active.prior),
+            c.still_ready(s, id, g, Completed, Undefined, true, active.ok, active.prior), size,
+            c.current(s, id, g, Completed, Undefined, true), Refl(),
+            λ j diff => other_generator(s, id, g, Completed, j, diff),
+            λ j before => c.kept(s, id, g, Completed, Undefined, true, j, before))
+    }
+}

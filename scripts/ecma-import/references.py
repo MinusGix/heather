@@ -115,7 +115,10 @@ class Reader:
 
     def bind(self, expr, depth=0, *, anchor=None):
         prefix = f'[id="{anchor}"] ' if anchor else ""
-        name, = self.match(re.escape(prefix) + r"Let (" + PARAMETER.pattern + ") be " + re.escape(expr + "."), depth)
+        return self.bind_between(prefix + "Let ", " be " + expr + ".", depth)
+
+    def bind_between(self, before, after, depth=0):
+        name, = self.match(re.escape(before) + "(" + PARAMETER.pattern + ")" + re.escape(after), depth)
         if name in self.bound:
             raise ValueError(f"step {self.index}: duplicate binding {name}")
         self.bound.add(name)

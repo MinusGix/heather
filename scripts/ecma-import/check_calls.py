@@ -157,7 +157,7 @@ CONSTANTS = {
     "~string~": "StringTag", "~number~": "NumberTag", "~symbol~": "SymbolTag",
     "%Symbol.toPrimitive%": "Symbol", "%Symbol.unscopables%": "Symbol",
     "%Symbol.iterator%": "Symbol", "%Array.prototype.values%": "Function", "%ThrowTypeError%": "Function",
-    "%Iterator.prototype%": "Object",
+    "%Iterator.prototype%": "Object", "%StringIteratorPrototype%": "Object", "~unused~": "Unused",
     "%Object.prototype%": "Object", **dict.fromkeys(instantiation_model.INTRINSICS, "Object"),
     "~non-lexical-this~": "ThisKind",
     "*this* value": "Value", "the *this* value": "Value", "the running execution context's LexicalEnvironment": "Environment",
@@ -353,7 +353,8 @@ def initial(rule, catalog):
         return {name: ty for (name, _), ty in zip(rule.parameters, decl.inputs, strict=True)}
     if rule.production:
         return {}
-    if rule.clause in generator_schema.PROTOTYPE or rule.clause in (IS_VIEW, DEFINE_REFLECT, DEFINE_OBJECT, LOOKUP_REFLECT, LOOKUP_OBJECT,
+    if rule.clause in generator_schema.PROTOTYPE or rule.clause in (generator_schema.STRING,
+                        IS_VIEW, DEFINE_REFLECT, DEFINE_OBJECT, LOOKUP_REFLECT, LOOKUP_OBJECT,
                         OBJECT_HAS_OWN, PROTO_HAS_OWN, IS_ENUMERABLE,
                         DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE, OWN_NAMES, OWN_SYMBOLS, REFLECT_KEYS,
                         OBJECT_ENTRIES, OBJECT_KEYS, OBJECT_VALUES) or rule.clause in REFLECT_METHODS or rule.clause in (TYPED_ACCESSORS | VIEW_ACCESSORS | VIEW_METHODS | COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | MATH_BUILTINS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (

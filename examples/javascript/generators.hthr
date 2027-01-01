@@ -65,7 +65,7 @@ namespace Generator {
     fn list_body(items: List<Value>) → Code<List<Value>> {
         apply Code::mk(items);
         λ rest => match rest {
-            [] => End(Completion::normal(Undefined)),
+            [] => End(Completion::normal(EndValue(Undefined))),
             [v, ..tail] => YieldValue(v, false, λ reply => match reply {
                 Err(exit) => Err(exit),
                 Ok(_) => Ok(tail),

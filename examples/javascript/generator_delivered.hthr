@@ -1,0 +1,69 @@
+// An iterator can put a continuation in its own slot at each yield.
+// Later invocations must preserve all results retained by the caller.
+import self::generator_stream;
+
+namespace Generator {
+    theorem Client::waiting<Q, X>(
+        c: Client<Q, X>, which: IteratorKind, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, v: Value, k: Resume<Q>,
+        active: Installed(c, which, s, id, g),
+    ): let p := SuspendedYield(k);
+        Installed(c, which, c.publish(s, id, g, p, v, false), id, g with { phase = p })
+    {
+        let p := SuspendedYield(k);
+        have prior := active.prior;
+        have lower: id < Succ(s.heap.extra.next) := by omega;
+        Installed::mk(c.still_ready(s, id, g, p, v, false, active.ok, prior), lower,
+            c.current(s, id, g, p, v, false), active.brand)
+    }
+
+    theorem Client::earlier<Q, X>(
+        c: Client<Q, X>, which: IteratorKind, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, v: Value, k: Resume<Q>,
+        xs: List<Value>, out: Output × Heap<Q, X>,
+        active: Installed(c, which, s, id, g),
+        later: Delivered(c.publish(s, id, g, SuspendedYield(k), v, false), id,
+            g with { phase = SuspendedYield(k) }, xs, c.realm.object_proto, out),
+    ): Delivered(s, id, g, [v, ..xs], c.realm.object_proto, attach(Ok(Object(s.heap.extra.next)), out)) {
+        let p := SuspendedYield(k);
+        let t := c.publish(s, id, g, p, v, false);
+        let j := s.heap.extra.next;
+        have before: j < Succ(j) := by omega;
+        have new := fresh_result(c, s, id, g, p, v, false, active.ok, active.prior);
+        have old := carry(t, out.snd, j, c.realm.object_proto, v, false, new, later.keep(j, before));
+        have size: out.snd.heap.extra.next = Succ(j) + xs.len() + 1 := later.count;
+        have count: out.snd.heap.extra.next = j + Succ(xs.len()) + 1 := by omega;
+        have output := cong_fn(λ (rs: Output) => [Ok(Object(j)), ..rs], later.output);
+        apply Delivered::mk(output, ⟨old, later.results⟩, later.ok, count, later.done, later.stack,
+            λ i diff => later.others(i, diff).trans(other_generator(s, id, g, p, i, diff)));
+        λ i prior => {
+            have early: i < Succ(j) := by omega;
+            have a := c.kept(s, id, g, p, v, false, i, prior);
+            have b := later.keep(i, early);
+            ⟨KeyLog::Same::chain(s, t, out.snd, i, a.left, b.left), b.right.trans(a.right)⟩
+        }
+    }
+
+    theorem Client::deliver<Q, X>(c: Client<Q, X>, which: IteratorKind, id: ℕ, xs: List<Value>):
+        ∀ s: Heap<Q, X>, ∀ g: Slots<Q>, Installed(c, which, s, id, g)
+            → Offers(xs, g)
+            → Delivered(s, id, g, xs, c.realm.object_proto, c.pulls(which, id, Succ(xs.len()), s))
+    {
+        match xs {
+            [] => λ s g active offered => {
+                let ⟨e, end⟩ := offered;
+                c.last_pull(which, s, id, g, e, active, end)
+            },
+            [v, ..rest] with (ih) => λ s g active offered => {
+                let ⟨k, action, more⟩ := offered;
+                let p := SuspendedYield(k);
+                let t := c.publish(s, id, g, p, v, false);
+                let h := g with { phase = p };
+                have clear := c.waiting(which, s, id, g, v, k, active);
+                have tail := ih(t, h, clear, more);
+                have call := c.act(which, s, id, g, YieldValue(v, false, k), active, action);
+                have built := call.trans(c.yielded(s, id, g, v, false, k, active.ok.room));
+                rw(len_cons, c.first_pull(which, id, Succ(rest.len()), s, t, built));
+                c.earlier(which, s, id, g, v, k, rest, _, active, tail)
+            },
+        }
+    }
+}

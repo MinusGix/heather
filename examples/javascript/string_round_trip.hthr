@@ -1,0 +1,43 @@
+// A partial inverse on observed results. A throw, non-string,
+// misplaced done flag or absent terminal record is a real failure.
+import self::string_trace;
+
+namespace Generator {
+    fn reassemble(trace: List<Sample>) → Option<List<CodeUnit>> {
+        match trace {
+            [] => None,
+            [item, ..rest] with (more) => match item {
+                SeenValue(Undefined, true) => match rest {
+                    [] => Some([]),
+                    _ => None,
+                },
+                SeenValue(Str(text), false) => match more {
+                    None => None,
+                    Some(xs) => Some(text.value ++ xs),
+                },
+                _ => None,
+            },
+        }
+    }
+
+    theorem join_pieces(cs: List<JSCodePoint>): reassemble(samples(chunks(cs))) = Some(UTF16::encode_all(cs)) {
+        match cs {
+            [] => Refl(),
+            [c, ..tail] with (ih) => {
+                have step: reassemble([SeenValue(Str(UTF16::piece(c)), false), ..samples(chunks(tail))])
+                    = Some(UTF16::encode(c) ++ UTF16::encode_all(tail)) := { rw(reassemble, ih); Refl() };
+                step
+            },
+        }
+    }
+
+    theorem Client::string_round_trip<X>(
+        c: Client<ℕ, X>, s: Heap<ℕ, X>, sym: ℕ, fmt: DecimalFormat, proto: ℕ, text: JSString,
+        ok: Ready(s),
+    ): let n := Succ(UTF16::points(text.value).len());
+        reassemble(c.watch(c.open_text(sym, fmt, proto, text), n, s)) = Some(text.value)
+    {
+        rw(c.string_trace(s, sym, fmt, proto, text, ok), letters, join_pieces, UTF16::round_trip);
+        Refl()
+    }
+}

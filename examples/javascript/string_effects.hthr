@@ -1,0 +1,39 @@
+// Count one iterator, one object per code point, and the final
+// result. A further call returns another fresh done object.
+import self::string_message;
+
+namespace Generator {
+    theorem Client::string_effects<X>(
+        c: Client<ℕ, X>, s: Heap<ℕ, X>, sym: ℕ, fmt: DecimalFormat, proto: ℕ, text: JSString,
+        ok: Ready(s),
+    ): let length := UTF16::points(text.value).len();
+        let id := s.heap.extra.next;
+        let make := c.open_text(sym, fmt, proto, text);
+        let run := c.consume(StringIterator, make, Succ(length), s);
+        let g := started(c, s, StringIterator, string_body(text)) with { phase = Completed };
+        run.snd.heap.extra.next = id + length + 2
+            ∧ world(run.snd).generators(id) = Some(g)
+            ∧ world(run.snd).stack = (world(s).stack with { suspended = false })
+            ∧ c.string_next(Object(id)).run(run.snd) =
+        (Ok(Object(run.snd.heap.extra.next)), Iteration::placed(run.snd, c.realm.object_proto, Undefined, true))
+    {
+        let id := s.heap.extra.next;
+        let make := c.open_text(sym, fmt, proto, text);
+        let run := c.consume(StringIterator, make, Succ(letters(text).len()), s);
+        let t := run.snd;
+        let g := started(c, s, StringIterator, string_body(text)) with { phase = Completed };
+        have made := cong_fn(λ (m: StringCall<X>) => m.run(s), c.primitive(sym, fmt, proto, text));
+        have post :=
+            c.text_results(make, s, text, proto, string_body(text), UnusedResult, made, string_emits(text), ok);
+        have raw: t.heap.extra.next = Succ(id) + letters(text).len() + 1 := post.count;
+        have count: t.heap.extra.next = id + letters(text).len() + 2 := by omega;
+        have call := c.internal_step(StringIterator, t, id, g, post.done, Refl());
+        have done: c.result(Undefined, true).map(Object).run(t) =
+            (Ok(Object(t.heap.extra.next)), Iteration::placed(t, c.realm.object_proto, Undefined, true)) := {
+                rw(Eval::map, Eval::bind, c.object(t, Undefined, true, post.ok.room));
+                Refl()
+            };
+        rw(-letter_count(text));
+        ⟨count, post.done, post.stack, call.trans(done)⟩
+    }
+}

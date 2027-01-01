@@ -1,0 +1,44 @@
+// Read each returned identity in order, from one heap after all the
+// calls. A forged answer, missing key or stale object fails inspect.
+import self::generator_delivered;
+
+namespace Generator {
+    fn readback<Q, X>(s: Heap<Q, X>, proto: ℕ, out: Output, base: ℕ) → List<Sample> {
+        match out generalizing (base) {
+            [] => [],
+            [r, .._] with (more) => [generator_inspect::Generator::inspect(s, proto, base, r), ..more(Succ(base))],
+        }
+    }
+
+    fn samples(xs: List<Value>) → List<Sample> {
+        match xs {
+            [] => [SeenValue(Undefined, true)],
+            [v, .._] with (more) => [SeenValue(v, false), ..more],
+        }
+    }
+
+    theorem read_results<Q, X>(s: Heap<Q, X>, proto: ℕ, xs: List<Value>):
+        ∀ base: ℕ, Results(s, proto, xs, base)
+            → readback(s, proto, objects(Succ(xs.len()), base), base) = samples(xs)
+    {
+        match xs {
+            [] => λ base ok => {
+                have end := inspected(s, base, proto, Undefined, true, ok);
+                cong_fn(λ a => [a], end)
+            },
+            [v, ..rest] with (ih) => λ base ok => {
+                have first := inspected(s, base, proto, v, false, ok.left);
+                have later := ih(Succ(base), ok.right);
+                cong_cons(first, later)
+            },
+        }
+    }
+
+    theorem Delivered::observed<Q, X>(
+        s: Heap<Q, X>, id: ℕ, g: Slots<Q>, xs: List<Value>, proto: ℕ, run: Output × Heap<Q, X>,
+        ok: Delivered(s, id, g, xs, proto, run),
+    ): readback(run.snd, proto, run.fst, s.heap.extra.next) = samples(xs) {
+        rw(ok.output);
+        read_results(run.snd, proto, xs, s.heap.extra.next, ok.results)
+    }
+}

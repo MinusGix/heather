@@ -46,6 +46,7 @@ import block_model
 import arguments_methods
 import arguments_model
 import generator_model
+import string_iteration
 import generator_schema
 import iterator_model
 import iterator_schema
@@ -305,6 +306,7 @@ import arguments_methods;
 import iterators;
 import generators;
 import generator_methods;
+import string_iterator;
 import promotion;
 import super_access;
 import conversions;
@@ -377,6 +379,7 @@ import references;"""]
         parts.append(f"// The three safe integer notes match the {edition}.\nimport note_laws;")
     headers = HEADERS
     if digest == ES2025:
+        parts.append("import string_trace;\nimport generator_fields::{Generator::inspect};")
         text = expand_coercible(expand_table(text))
         # The projection to the two lists is the same on shared inputs.
         headers = {k: v for k, v in HEADERS.items() if k not in ADDED}
@@ -557,6 +560,12 @@ import references;"""]
             rule = resolved
         if rule.clause == PROMOTE:
             parts.append(promotion_model.compare(rule))
+            continue
+        if rule.clause == generator_schema.STRING and digest == ES2025:
+            parts.append(string_iteration.compare(rule, earlier=True))
+            if restrictions is not None:
+                restrictions.append("String iteration agrees on coercion and capture, then per offset at the same "
+                                    "activation and heap. On strings, all observed results agree through completion.")
             continue
         if rule.clause in generator_schema.HEADERS:
             parts.append(generator_model.compare(rule, text))

@@ -1,0 +1,15 @@
+// Use a half-open slice of the original UTF-16 string. No scalar-value
+// conversion or replacement is performed on an unpaired surrogate.
+import self::generator_methods;
+import self::well_formed;
+import self::cursor;
+import std::data::list::window;
+
+namespace Generator {
+    fn substring(s: JSString, i, j: ℕ) → JSString {
+        apply JSString::units(s.value.window(i, j));
+        have bound := s.valid;
+        rw(List::window);
+        by omega
+    }
+}

@@ -8,25 +8,18 @@ import re
 import generator_schema as schema
 import generator_resume
 import generator_yield
+import string_iteration
 from iterator_model import Plan
 from references import Reader, bit
-from source import PARAMETER
 
 
 RESULTS = {
     **generator_resume.RESULTS,
+    **string_iteration.RESULTS,
     "GetGeneratorKind": "GeneratorKind", "GeneratorYield": "Value|Empty", "CreateIteratorResultObject": "IteratorResult",
     "NormalCompletion": "NormalCompletion", "CreateIteratorFromClosure": "Generator",
     "OrdinaryObjectCreate": "Object", "GeneratorStart": "Unused", "RequireInternalSlot": "Unused",
 }
-
-
-def fresh(r, before, after, depth=0):
-    var, = r.match(re.escape(before) + "(" + PARAMETER.pattern + ")" + re.escape(after), depth)
-    if var in r.bound:
-        raise ValueError(f"step {r.index}: duplicate binding {var}")
-    r.bound.add(var)
-    return var
 
 
 def create(r):
@@ -76,9 +69,9 @@ def create(r):
 
 def list_record(r):
     items = r.names["_list_"]
-    closure = fresh(r, "Let ", f" be a new Abstract Closure with no parameters that captures {items} "
-                    "and performs the following steps when called:")
-    item = fresh(r, "For each element ", f" of {items}, do", 1)
+    closure = r.bind_between("Let ", f" be a new Abstract Closure with no parameters that captures {items} "
+                             "and performs the following steps when called:")
+    item = r.bind_between("For each element ", f" of {items}, do", 1)
     flag, = r.match(re.escape(f"Perform ? GeneratorYield(CreateIteratorResultObject({item}, ")
                     + r"(\*(?:true|false)\*)\)\)\.", 2)
     r.expect("Return NormalCompletion(*undefined*).", 1)
@@ -90,7 +83,7 @@ def list_record(r):
     fn list_body(items: List<Value>) → Code<List<Value>> {
         apply Code::mk(items);
         λ rest => match rest {
-            [] => End(Completion::normal(Undefined)),
+            [] => End(Completion::normal(EndValue(Undefined))),
             [v, ..tail] => YieldValue(v, @flag, λ reply => match reply {
                 Err(exit) => Err(exit),
                 Ok(_) => Ok(tail),
@@ -157,6 +150,8 @@ def kind(r):
 
 
 def read(rule):
+    if rule.clause == schema.STRING:
+        return string_iteration.read(rule)
     if rule.clause == schema.YIELD:
         return generator_yield.read(rule)
     if rule.clause in schema.METHODS:
@@ -168,6 +163,8 @@ def read(rule):
 
 
 def compare(rule, text=None):
+    if rule.clause == schema.STRING:
+        return string_iteration.compare(rule)
     if rule.clause == schema.YIELD:
         return generator_yield.compare(rule, text)
     if rule.clause in schema.METHODS:

@@ -10,6 +10,7 @@ ABRUPT = "sec-generatorresumeabrupt"
 NEXT = "sec-generator.prototype.next"
 RETURN = "sec-generator.prototype.return"
 THROW = "sec-generator.prototype.throw"
+STRING = "sec-string.prototype-%symbol.iterator%"
 YIELD = "sec-generatoryield"
 BRANDED = {f"sec-%{kind.lower()}iteratorprototype%.next": kind for kind in ("String", "Map", "Set")}
 PROTOTYPE = {
@@ -31,6 +32,7 @@ METHODS = {
 }
 HEADERS = {
     **METHODS,
+    STRING: "String.prototype [ %Symbol.iterator% ] ( )",
     YIELD: ("GeneratorYield ( _iteratorResult_: an Object that conforms to the IteratorResult interface, "
             "): either a normal completion containing an ECMAScript language value or an abrupt completion"),
     VALIDATE: ("GeneratorValidate ( _generator_: an ECMAScript language value, _generatorBrand_: a String or ~empty~, "

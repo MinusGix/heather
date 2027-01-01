@@ -49,7 +49,9 @@ import generator_tree
 import generator_resume
 import generator_resume_tree
 import generator_yield
-from source import GENERATOR_METHODS, GENERATOR_YIELD, GENERATORS, ITERATORS
+import string_iteration
+import string_iteration_tree
+from source import GENERATOR_METHODS, GENERATOR_YIELD, GENERATORS, ITERATORS, STRING_ITERATOR
 import builtin_schema
 import builtin_tree
 import closure_schema
@@ -170,6 +172,7 @@ import arguments_predictions
 import arguments_probes
 import iterator_probes
 import generator_probes
+import string_iterator_probes
 import ownership_cases
 import ownership_probes
 import enumeration_probes
@@ -568,7 +571,7 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, GENERATOR_METHODS, GENERATOR_YIELD, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, GENERATOR_METHODS, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
@@ -589,7 +592,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 669)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 670)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -653,8 +656,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (683, 2953))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (670, 2894, 123))
+        self.assertEqual((full["blocks"], full["steps"]), (684, 2967))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (671, 2908, 123))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1485,6 +1488,53 @@ class SourceMap(unittest.TestCase):
             changed = json.loads(raw.replace(old, wrong, 1))
             with self.assertRaises(ValueError):
                 promotion_tree.witness(r, changed, [assertion])
+
+    def test_string_iterator_reads_the_captured_loop(self):
+        r = self.named["String.prototype[Symbol.iterator]"]
+        self.assertEqual(destination(r), STRING_ITERATOR)
+        verify({STRING_ITERATOR: self.generated[STRING_ITERATOR]})
+        sites = check_rule(r, self.interfaces)
+        (cp, args), = sites[(4, 3, 1)][1]
+        self.assertEqual((cp.name, [x["inferred"] for x in args["arguments"]]), ("CodePointAt", ["String", "Index"]))
+        (_, resume), (_, result) = sites[(4, 3, 5)][1]
+        self.assertEqual((resume["declared_result"], resume["result"]), ("Value", "Value|Empty"))
+        self.assertEqual(result["arguments"][0]["inferred"], "String")
+        self.assertEqual(sites[(4, 4)][1][0][1]["arguments"][0]["inferred"], "Unused")
+        for i in range(len(r.steps)):
+            with self.subTest(missing=i + 1), self.assertRaises(ValueError):
+                emit(replace(r, steps=r.steps[:i] + r.steps[i + 1:]))
+        for i, old, new in (
+            (2, "? Require", "! Require"), (3, "_O_", "_s_"), (4, "captures _s_", "captures _O_"),
+            (5, "_len_", "_s_"), (6, "0", "1"), (7, "&lt;", "&le;"), (8, "_position_", "_len_"),
+            (9, "_cp_.[[CodeUnitCount]]", "1"), (10, "to _nextIndex_", "to _len_"),
+            (11, "_nextIndex_", "_position_"), (12, "_resultString_", "_s_"),
+            (12, "? GeneratorYield", "! GeneratorYield"), (13, "~unused~", "*undefined*"),
+            (14, "_closure_", "_s_"), (14, "StringIteratorPrototype", "MapIteratorPrototype"),
+        ):
+            steps = list(r.steps)
+            self.assertIn(old, steps[i - 1])
+            steps[i - 1] = steps[i - 1].replace(old, new)
+            with self.subTest(step=i, old=old), self.assertRaises(ValueError):
+                emit(replace(r, steps=tuple(steps)))
+        renamed = replace(r, steps=tuple(s.replace("_position_", "_offset_") for s in r.steps))
+        self.assertEqual(generator_model.read(renamed).code, generator_model.read(r).code)
+        changed = replace(r, steps=tuple(s.replace("*false*", "*true*") for s in r.steps))
+        self.assertIn("YieldValue(Str(item), true", generator_model.read(changed).code)
+        self.assertIn("YieldValue(Str(item), true", string_iteration.compare(changed))
+
+    def test_string_iterator_tree_checks_the_substring_and_effects(self):
+        rule = self.named["String.prototype[Symbol.iterator]"]
+        raw = json.dumps(string_iteration_tree.pattern(), default=lambda c: c.cases[-1][0])
+        audit(rule, scan(json.loads(raw)), {})
+        for flag, expected in (("FalseLiteral", "false"), ("TrueLiteral", "true")):
+            proof = generator_tree.witness(rule, json.loads(raw.replace("FalseLiteral", flag)), [])
+            self.assertIn("YieldValue(Str(substring(text, i, j)), " + expected, proof)
+        for old, new in (("captured", "params"), ("LessThan", "LessThanOrEqual"), ("CodeUnitCount", "CodePoint"),
+                         ("from", "to"), ('"check": true', '"check": false'), ("unused", "empty"),
+                         ("StringIteratorPrototype", "IteratorPrototype")):
+            self.assertIn(old, raw)
+            with self.subTest(changed=old), self.assertRaises(ValueError):
+                generator_tree.witness(rule, json.loads(raw.replace(old, new, 1)), [])
 
     def test_generator_yield_returns_the_resumed_record(self):
         r = self.named["GeneratorYield"]
@@ -6720,8 +6770,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 669, "steps": 2894, "tests": 846, "assertions": 123, "calls": 1166,
-            "propagate": 456, "normal": 88, "captured": 7, "saved": 13, "refinements": 125, "from_assertions": 8, "suppressed": 7,
+            "rules": 670, "steps": 2908, "tests": 847, "assertions": 123, "calls": 1173,
+            "propagate": 459, "normal": 88, "captured": 7, "saved": 13, "refinements": 125, "from_assertions": 8, "suppressed": 7,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -8780,6 +8830,46 @@ class DirectiveTests(unittest.TestCase):
         self.assertNotIn("instanceof SyntaxError", script)
         with self.assertRaisesRegex(ValueError, "negative"):
             test_source(runtime.replace("throw", "return"), False)
+
+
+class StringIteratorTests(unittest.TestCase):
+    def test_retained_results_and_call_counts(self):
+        p = string_iterator_probes
+        inputs = list(p.cases())
+        self.assertEqual(len(inputs), 114)
+        self.assertEqual(len({case.term() for case in inputs}), 114)
+        self.assertEqual(len({json.dumps(case.input()) for case in inputs}), 114)
+        for text, chunks in (((), []), ((0xd800, 0xd800, 0xdc00), [[0xd800], [0xd800, 0xdc00]]),
+                             ((0xd800, 0xdc00, 0xdfff), [[0xd800, 0xdc00], [0xdfff]]),
+                             ((0x61, 0x301), [[0x61], [0x301]])):
+            case = p.Case(text)
+            self.assertEqual(case.calls(), len(chunks) + 1)
+            rows = [["Result", xs, False] for xs in chunks] + [["Result", "Undefined", True]]
+            self.assertEqual(p.predict(case), p.decode(rows))
+        self.assertNotEqual(p.decode([["Result", [], False]]), p.decode([["Result", "Undefined", False]]))
+        self.assertIn("UnexpectedResult", p.decode([["Wrong"]]))
+        for bad in (None, [], [True], [["Result", ["0"], False]], [["Result", [True], True]],
+                    [["Result", [65536], False]], [["Result", [-1], False]], [["Result", "Undefined", 1]]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                p.decode(bad)
+
+    def test_partition_requires_exact_values_and_count(self):
+        p = string_iterator_probes
+        pair, lone = p.Case((0xd800, 0xdc00)), p.Case((0xdc00,))
+        rows = [(c, p.predict(c)) for c in (pair, lone, p.Case(()))]
+        wrong = [(pair, p.decode([["Result", [0xd800], False], ["Result", "Undefined", True]])),
+                 (lone, p.decode([["Result", [0xfffd], False], ["Result", "Undefined", True]]))]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "stringiter_test.hthr"
+            probe_results.equations(p.PROBE, path, rows, wrong)
+            result = probe_results.check(path)
+            self.assertEqual(result.returncode, 0, result.stdout)
+            source = path.read_text()
+            self.assertIn(", 2, s) =", source)
+            path.write_text(source.replace(", 2, s) =", ", 3, s) =", 1))
+            self.assertIn(": error:", probe_results.check(path).stdout)
+            probe_results.equations(p.PROBE, path, wrong)
+            self.assertIn(": error:", probe_results.check(path).stdout)
 
 
 class GeneratorTests(unittest.TestCase):
@@ -12275,6 +12365,22 @@ class Check(unittest.TestCase):
         ):
             with self.subTest(change=old):
                 self.reject_mutation(PROMOTION, old, wrong, "promotion_laws.hthr")
+
+    def test_string_iterator_must_step_by_code_points(self):
+        for old, wrong, law in (
+            ("vm.require_object_coercible(receiver)", "Eval::pure(())", "string_capture"),
+            ("vm.to_string(symbol, digits, receiver)", "vm.to_string(symbol, digits, Null)", "string_trace"),
+            ("vm.to_string(symbol, digits, receiver)", "vm.to_string(proto, digits, receiver)", "string_capture"),
+            ("position + cp.count", "position + 1", "string_yields"),
+            ("substring(text, position, next)", "substring(text, next, next)", "string_yields"),
+            ("YieldValue(Str(item), false", "YieldValue(Str(item), true", "string_yields"),
+            ("Ok(_) => Ok(next)", "Ok(_) => Ok(position)", "string_yields"),
+            ("Err(e) => Err(e)", "Err(_) => Ok(next)", "string_yields"),
+            ("normal(UnusedResult)", "normal(EndValue(Undefined))", "string_yields"),
+            ("%StringIteratorPrototype%", "%MapIteratorPrototype%", "string_trace"),
+        ):
+            with self.subTest(change=old):
+                self.reject_mutation(STRING_ITERATOR, old, wrong, law + ".hthr")
 
     def test_generator_yield_and_branded_calls_need_the_right_message(self):
         for file, old, wrong, law in (
