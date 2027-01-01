@@ -1,0 +1,176 @@
+// Simulation of a code fragment. The source runs for *all* ways to distribute
+// future replies. Its call depth may depend on those replies. A single run of
+// the lowered code chooses an exit and a distribution for the calls it made.
+// For every continuation, the given source run has that very exit and values.
+import std::core;
+import std::num::nat;
+import std::word;
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::read;
+import native::channels;
+import native::owning::op;
+import native::owning::written;
+import native::owning::memory;
+import native::owning::memory_says;
+import native::owning::file_code;
+import self::raw_runs;
+import self::in_step;
+import self::file_trace;
+import self::file_values;
+import self::file_frame;
+import self::file_spend;
+import self::file_places;
+import self::file_come;
+import self::file_args;
+import self::file_flow;
+import self::file_join;
+import self::control_right;
+import self::scopes_drawn;
+import self::control_says;
+import native::owning::outline;
+
+namespace Native::Owning::InFiles {
+    fn Depth → Sort { Streams → ℕ }
+
+    // Lexicographic induction on remaining Linux replies, then on a single
+    // source run. When the distribution changes we have used a reply.
+    fn Smaller(n, k: ℕ, d: Disk, depth: Depth) → Sort {
+        d.answers.len() < n ∨ ((d.answers.len() = n) × (depth(quiet) < k))
+    }
+
+    theorem smaller_after(
+        { d, e: Disk }, { pre: Streams → Streams }, { depth: Depth }, { n, k: ℕ },
+        was: Smaller(n, k, d, depth),
+        path: Travel(d, e, pre),
+    ): Smaller(n, k, e, λ s => depth(pre(s))) {
+        match progresses(path) {
+            Inl(less) => Inl(match was {
+                Inl(low) => by omega,
+                Inr(tie) => { have eq := tie.fst; by omega },
+            }),
+            Inr(same_) => {
+                have eq := same_.fst;
+                match was {
+                    Inl(low) => Inl(by omega),
+                    Inr(tie) => Inr((eq.trans(tie.fst), { rw(same_.snd); tie.snd })),
+                }
+            },
+        }
+    }
+
+    struct Translation {
+        p: Program,
+        q: Program,
+        plans: FilePlans,
+        replies_: ℕ,
+        depth: ℕ,
+    }
+
+    fn source(p: Program, k: ℕ) → Does { RunsToOn(channel_foreign, p, k) }
+
+    struct Before(K: Translation, ts: Scope, ls: List<List<ℕ>>, now: FileNow) {
+        d: Disk,
+        a: Shapes,
+        e: Streams → Env(ts),
+        t: Table<Value>,
+        depth: Depth,
+        small: Smaller(K.replies_, K.depth, d, depth),
+        fit: Fits(a, now.ours),
+        labels: Labels(ls, ts.size),
+        ready: (s: Streams) → Ready(d, s, a, now, ts.size, e(s).vals, t),
+    }
+
+    fn WithDisk(d: Disk, xs: List<Atom>) → List<Value> { [disk(d), ..flats(xs)] }
+
+    struct Matches(d: Disk, s: Streams, j: ℕ, xs: List<Atom>, r: ℕ × List<Value>) {
+        way: r.fst = j,
+        values: Hold(d, s, xs)(r.snd),
+    }
+
+    fn Agrees(outs: Ways, r: Streams → Left(outs), d: Disk, pre: Streams → Streams, j: ℕ, xs: List<Atom>) → Sort {
+        (s: Streams) → Matches(d, s, j, xs, InHeap::returned(outs)(r(pre(s))))
+    }
+
+    struct Done(
+        K: Translation, outs: Ways, ts: Scope, ls: List<List<ℕ>>, now: FileNow, raw: Raw, b: Before(K, ts, ls, now),
+        r: Streams → Left(outs),
+    ) {
+        d: Disk,
+        pre: Streams → Streams,
+        j: ℕ,
+        xs: List<Atom>,
+        goes: InHeap::RawGoes(Returns(K.q), raw)(b.t, j, WithDisk(d, xs)),
+        exit_: Exit(b.d, d, pre, b.a, now.ours, ls, j, xs),
+        same_: Agrees(outs, r, d, pre, j, xs),
+    }
+
+    fn Simulates(K: Translation, outs: Ways, ts: Scope, c: Code(outs, ts)) → Sort {
+        (ls: List<List<ℕ>>) → (now: FileNow) → (raw: Raw) →
+            lower_code(K.plans, outs, ts, c)(ls, now) = Some(raw)
+                → (b: Before(K, ts, ls, now)) → (r: Streams → Left(outs)) →
+            ((s: Streams) → Native::Goes(source(K.p, b.depth(s)), outs, ts, c)(b.e(s), r(s)))
+                → Done(K, outs, ts, ls, now, raw, b, r)
+    }
+
+    theorem matches_at(
+        { d: Disk }, { s: Streams }, { j: ℕ }, { xs: List<Atom> }, r: ℕ × List<Value>, vs: List<Value>,
+        eq: r = (j, vs),
+        h: Hold(d, s, xs)(vs),
+    ): Matches(d, s, j, xs, r) {
+        rw(eq);
+        Matches::mk(Refl(), h)
+    }
+
+    theorem held_types(
+        { d: Disk }, { s: Streams }, { xs: List<Atom> }, us: List<Ty>, v: Vals(us),
+        h: Hold(d, s, xs)(InHeap::listed(us)(v)),
+    ): kinds(xs) = us {
+        Eq::trans(hold_kinds(d, s, xs, InHeap::listed(us)(v), h).symm, InHeap::types_listed(us, v))
+    }
+
+    theorem push_ready(
+        { d: Disk }, { s: Streams }, { xs: List<Atom> }, { a: Shapes }, { now: FileNow }, { ts: Scope }, e: Env(ts),
+        { t: Table<Value> }, us: List<Ty>, v: Vals(us),
+        ready: Ready(d, s, a, now, ts.size, e.vals, t),
+        h: Hold(d, s, xs)(InHeap::listed(us)(v)),
+    ): Ready(d, s, put_shapes(xs)(ts.size, a), come(us)(ts.size, now), Table::push_all(us)(ts).size,
+        push_vals(us)(ts, e, v).vals, Table::push_all(flats(xs))(t))
+    {
+        have eq := held_types(us, v, h);
+        have len: us.len() = xs.len() := Eq::trans(cong_fn(λ (ts: List<Ty>) => ts.len(), eq.symm), len_map(xs, kind));
+        have is := come_values(d, s, xs, a, now, ts.size, e.vals, t, InHeap::listed(us)(v), ready, h);
+        rw(InHeap::pushed_vals(us, ts, e, v), Outline::scope_size(us, ts), len);
+        carry(λ (ws: List<Ty>) => Ready(d, s, put_shapes(xs)(ts.size, a), come(ws)(ts.size, now), ts.size + xs.len(),
+            Table::push_all(InHeap::listed(us)(v))(e.vals), Table::push_all(flats(xs))(t)), _, _, eq, is)
+    }
+
+    fn advance(
+        { K: Translation },
+        { ts: Scope },
+        { ls: List<List<ℕ>> },
+        { now: FileNow },
+        b: Before(K, ts, ls, now),
+        { d: Disk },
+        { pre: Streams → Streams },
+        { keeps: List<ℕ> },
+        { xs: List<Atom> },
+        us: List<Ty>,
+        vs: Streams → Vals(us),
+        flow: Flow(b.d, d, pre, b.a, now.ours, keeps, xs),
+        held: (s: Streams) → Hold(d, s, xs)(InHeap::listed(us)(vs(s))),
+    ) → Before(K, Table::push_all(us)(ts), ls, behind(now, keeps, ts.size, us)) {
+        let eq := held_types(us, vs(quiet), held(quiet));
+        Before::mk(d, put_shapes(xs)(ts.size, b.a), λ s => push_vals(us)(ts, b.e(pre(s)), vs(s)),
+            Table::push_all(WithDisk(d, xs))(b.t), λ s => b.depth(pre(s)),
+            smaller_after(b.small, flow.path),
+            behind_fits(now, flow, b.ready(quiet).low, b.fit, eq),
+            labels_more(b.labels, { rw(Outline::scope_size(us, ts)); by omega }),
+            λ s => push_ready(b.e(pre(s)), us, vs(s), accept_disk(s, b.ready(pre(s)), flow), held(s)))
+    }
+}

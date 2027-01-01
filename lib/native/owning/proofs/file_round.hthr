@@ -1,0 +1,138 @@
+// How to follow a loop when its source run depends on the remaining replies.
+// Consuming a reply can select a longer source run. Between replies we take
+// steps down the very same proof of Rounds.
+import std::core;
+import std::num::nat;
+import std::word;
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::read;
+import native::channels;
+import native::owning::op;
+import native::owning::written;
+import native::owning::memory;
+import native::owning::memory_says;
+import native::owning::file_code;
+import self::raw_runs;
+import self::in_step;
+import self::file_trace;
+import self::file_values;
+import self::file_frame;
+import self::file_spend;
+import self::file_places;
+import self::file_come;
+import self::file_args;
+import self::file_flow;
+import self::file_join;
+import self::control_right;
+import self::scopes_drawn;
+import self::control_says;
+import native::owning::outline;
+import self::file_says;
+import self::file_basic;
+import self::file_block;
+
+namespace Native::Owning::InFiles {
+    theorem by_size(P: ℕ → Sort, step: (n: ℕ) → ((m: ℕ) → m < n → P(m)) → P(n)): (n: ℕ) → P(n) {
+        have below: (n: ℕ) → (m: ℕ) → m < n → P(m) := λ n => match n {
+            0 => λ m low => false_elim(lt_irrefl(m, by omega)),
+            n + 1 with (ih) => λ m low => step(m, λ k lt => ih(k, by omega)),
+        };
+        λ n => step(n, below(n))
+    }
+
+    fn Earlier(m, j, n, k: ℕ) → Sort { m < n ∨ ((m = n) × (j < k)) }
+
+    theorem by_two(
+        P: ℕ → ℕ → Sort,
+        step: (n, k: ℕ) → ((m, j: ℕ) → Earlier(m, j, n, k) → P(m, j)) → P(n, k),
+    ): (n, k: ℕ) → P(n, k) {
+        by_size(λ n => (k: ℕ) → P(n, k), λ n outer =>
+            by_size(λ k => P(n, k), λ k inner => step(n, k, λ m j low => match low {
+                Inl(lt) => outer(m, lt, j),
+                Inr(tie) => { rw(tie.fst); inner(j, tie.snd) },
+            })))
+    }
+
+    theorem earlier_step(
+        { d, e: Disk }, { pre: Streams → Streams },
+        path: Travel(d, e, pre),
+        f, g: Depth,
+        less: (s: Streams) → g(s) < f(pre(s)),
+    ): Earlier(e.answers.len(), g(quiet), d.answers.len(), f(quiet)) {
+        match progresses(path) {
+            Inl(used) => Inl(used),
+            Inr(same_) => {
+                have eq: pre(quiet) = quiet := cong_fn(λ (p: Streams → Streams) => p(quiet), same_.snd);
+                Inr((same_.fst, carry(λ n => g(quiet) < n, _, _, cong_fn(f, eq), less(quiet))))
+            },
+        }
+    }
+
+    fn rounds_left<S, R>({ run: S → S ∨ R → Sort }, { v: S }, { r: R }, h: Rounds<S, R>(run, v, r)) → ℕ {
+        match h {
+            last(_, _, _) => 0,
+            next(_, _, _, _, _) with (ih) => Succ(ih),
+        }
+    }
+
+    fn MoreRounds<S, R>(run: S → S ∨ R → Sort, r: R, n: ℕ, v: S) → Sort {
+        ∃ h: Rounds<S, R>(run, v, r), rounds_left(h) < n
+    }
+
+    theorem unroll<S, R>(run: S → S ∨ R → Sort, v: S, r: R, h: Rounds<S, R>(run, v, r)):
+        ∃ x: S ∨ R, run(v, x) × After(x, λ u => MoreRounds(run, r, rounds_left(h), u), r)
+    {
+        match h {
+            last(_, r, one) => ⟨Inr(r), (one, Refl())⟩,
+            next(_, u, _, one, rest) => ⟨Inl(u), (one, ⟨rest, { rw(rounds_left); by omega }⟩)⟩,
+        }
+    }
+
+    fn round_at(
+        { K: Translation },
+        { ts: Scope },
+        { ls: List<List<ℕ>> },
+        { now: FileNow },
+        b: Before(K, ts, ls, now),
+        outs: Ways,
+        us: List<Ty>,
+        body: Code([us, ..outs], Table::push_all(us)(ts)),
+        s: Streams,
+    ) → Vals(us) → Vals(us) ∨ Left(outs) → Sort {
+        λ v x => Native::Goes(source(K.p, b.depth(s)), [us, ..outs], Table::push_all(us)(ts), body)(push_vals(us)(ts, b.e(s), v), x)
+    }
+
+    // All the rounds before this one are summarized by a Flow.
+    struct Turning(
+        K: Translation, outs: Ways, ts: Scope, ls: List<List<ℕ>>, now: FileNow,
+        b: Before(K, ts, ls, now), r: Streams → Left(outs), us: List<Ty>,
+        body: Code([us, ..outs], Table::push_all(us)(ts)), keeps: List<ℕ>,
+    ) {
+        d: Disk,
+        pre: Streams → Streams,
+        xs: List<Atom>,
+        v: Streams → Vals(us),
+        flow: Flow(b.d, d, pre, b.a, now.ours, keeps, xs),
+        held: (s: Streams) → Hold(d, s, xs)(InHeap::listed(us)(v(s))),
+        runs: (s: Streams) → Rounds::<Vals(us), Left(outs)>(round_at(b, outs, us, body, pre(s)), v(s), r(pre(s))),
+    }
+
+    struct Finished(
+        K: Translation, outs: Ways, ts: Scope, ls: List<List<ℕ>>, now: FileNow,
+        b: Before(K, ts, ls, now), r: Streams → Left(outs), raw: Raw, initial: List<Value>,
+    ) {
+        d: Disk,
+        pre: Streams → Streams,
+        j: ℕ,
+        xs: List<Atom>,
+        goes: Rounds::<List<Value>, ℕ × List<Value>>(InHeap::OneRound(InHeap::RawGoes(Returns(K.q), raw), b.t), initial, (j, WithDisk(d, xs))),
+        exit_: Exit(b.d, d, pre, b.a, now.ours, ls, j, xs),
+        same_: Agrees(outs, r, d, pre, j, xs),
+    }
+}

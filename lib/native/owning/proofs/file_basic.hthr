@@ -1,0 +1,177 @@
+// The direct cases of the simulation. Jumps spend their file values,
+// operations only see ordinary values, and branches make one common choice.
+import std::core;
+import std::num::nat;
+import std::word;
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::read;
+import native::channels;
+import native::owning::op;
+import native::owning::written;
+import native::owning::memory;
+import native::owning::memory_says;
+import native::owning::file_code;
+import self::raw_runs;
+import self::in_step;
+import self::file_trace;
+import self::file_values;
+import self::file_frame;
+import self::file_spend;
+import self::file_places;
+import self::file_come;
+import self::file_args;
+import self::file_flow;
+import self::file_join;
+import self::control_right;
+import self::scopes_drawn;
+import self::control_says;
+import native::owning::outline;
+import self::file_says;
+
+namespace Native::Owning::InFiles {
+    theorem jump_right(
+        K: Translation, outs: Ways, ts: Scope, us: List<Ty>, l: In<List<Ty>>(outs, us), ps: Native::Places(ts, us),
+    ): Simulates(K, outs, ts, Code::jump(outs, ts, us, l, ps)) {
+        λ ls now raw is b r h => {
+            let spend := Option::bind_split(_, _, _, is);
+            let check := Option::bind_split(_, _, _, spend.proof.right);
+            let find := Option::map_split(_, _, _, check.proof.right);
+            let ns := InHeap::number_in(us, ps);
+            let j := Outline::label_number(outs, us, l);
+            let split := split_all(b.a, file_args(us)(ns), now.ours, spend.witness, spend.proof.left);
+            let found := λ (s: Streams) => read_files(b.e(s), b.ready(s), us, ps, split.here);
+            let one := cut_files(found(quiet), split);
+            rw(find.proof.right.symm);
+            Done::mk(b.d, λ s => s, j, ns.map(b.a),
+                (Refl(), InHeap::vals_cons(b.ready(quiet).there, found(quiet).mapped(find.witness, find.proof.left))),
+                exit_to(cut_flow(b.d, one), check.proof.left),
+                λ s => {
+                    let v := Native::read(us, b.e(s))(ps);
+                    have eq: leave(outs, us, l)(v) = r(s) := h(s);
+                    have back :=
+                        Eq::trans(cong_fn(InHeap::returned(outs), eq.symm), InHeap::label_says(outs, us, l, v));
+                    matches_at(_, _, back, found(s).held)
+                })
+        }
+    }
+
+    theorem guard_ok<A>(bad: Bool, next: Option<A>, v: A):
+        Bool::select(bad, None, next) = Some(v) → (bad = false) × (next = Some(v))
+    {
+        match bad {
+            true => λ no => Option::none_ne_some(no),
+            false => λ is => (Refl(), is),
+        }
+    }
+
+    theorem older_exit(
+        { d, e: Disk }, { pre: Streams → Streams }, { a, a1: Shapes }, { ours: List<ℕ> }, { n: ℕ },
+        { ls: List<List<ℕ>> }, { j: ℕ }, { xs: List<Atom> },
+        old: Older(a, a1, n),
+        low: Below(ours, n),
+        r: Exit(d, e, pre, a1, ours, ls, j, xs),
+    ): Exit(d, e, pre, a, ours, ls, j, xs) {
+        have kept: Below(r.keeps, n) := λ x m => low(x, r.flow.kept(x, m));
+        Exit::mk(r.keeps, r.which, Flow::mk(r.flow.path, r.flow.kept,
+            λ i => { rw(old_weight(old, i, ours, low).symm, old_weight(old, i, r.keeps, kept).symm); r.flow.budget(i) },
+            λ i => { rw(old_weight(old, i, ours, low).symm, old_weight(old, i, r.keeps, kept).symm); r.flow.frame(i) }))
+    }
+
+    fn next_place(now: FileNow, n: ℕ) → FileNow {
+        FileNow::mk(Succ(now.size), now.disk, now.ours, put_where(now.places, n, FileWhere::here(now.size)))
+    }
+
+    fn operation(
+        { K: Translation },
+        { ts: Scope },
+        { ls: List<List<ℕ>> },
+        { now: FileNow },
+        b: Before(K, ts, ls, now),
+        u: Ty,
+        v: Streams → Val(u),
+        same_: (s: Streams) → v(s) = v(quiet),
+        plain: is_file_ty(u) = false,
+    ) → Before(K, ts.push(u), ls, next_place(now, ts.size)) {
+        let w := Value::mk(u, v(quiet));
+        let x := Atom::plain(w, plain);
+        let low := b.ready(quiet).low;
+        have size: ts.push(u).size = Succ(ts.size) := InHeap::next_is(ts.size);
+        Before::mk(b.d, put_shape(b.a, ts.size, x), λ s => Native::push(b.e(s), v(s)), b.t.push(w), b.depth, b.small,
+            λ i => { rw(old_weight(old_shape(b.a, ts.size, x), i, now.ours, low)); b.fit(i) },
+            labels_more(b.labels, by omega),
+            λ s => {
+                have here: Holds(b.d, s, x, Value::mk(u, v(s))) := cong_fn(λ (v: Val(u)) => Value::mk(u, v), same_(s));
+                rw(size);
+                one_more(b.ready(s), x, Value::mk(u, v(s)), here, FileWhere::here(now.size), b.t.push(w), Succ(now.size), false,
+                    InHeap::grows_one(b.t, w), push_size(b.ready(s).size, w), ⟨w, (Refl(), put_place(b.ready(s).size, w))⟩)
+            })
+    }
+
+    theorem set_right(
+        K: Translation, outs: Ways, ts: Scope, o: Native::Op, ps: Native::Places(ts, native::op::Native::takes(o)),
+        rest: Code(outs, ts.push(native::op::Native::gives(o))),
+        ih: Simulates(K, outs, ts.push(native::op::Native::gives(o)), rest),
+    ): Simulates(K, outs, ts, Code::set(outs, ts, o, ps, rest)) {
+        λ ls now raw is b r h => {
+            let us := native::op::Native::takes(o);
+            let u := native::op::Native::gives(o);
+            let ok := guard_ok(has_file_tys(us) || is_file_ty(u), _, _, is);
+            let plain := Bool::or_false_parts(has_file_tys(us), is_file_ty(u), ok.fst);
+            let args := Option::bind_split(_, _, _, ok.snd);
+            let step := Option::map_split(_, _, _, args.proof.right);
+            let seen :=
+                λ (s: Streams) => plain_args(b.ready(s), us, ps, args.witness, plain.left, args.proof.left, e = b.e(s));
+            let v := λ (s: Streams) => Native::read(us, b.e(s))(ps);
+            let value := λ (s: Streams) => native::op::Native::compute(o)(v(s));
+            have same_: (s: Streams) → value(s) = value(quiet) := λ s =>
+                cong_fn(native::op::Native::compute(o), InHeap::listed_inj(us, v(s), v(quiet), Option::some_inj(seen(s).symm.trans(seen(quiet)))));
+            let next := operation(b, u, value, same_, plain.right);
+            let end_ := ih(ls, next_place(now, ts.size), step.witness, step.proof.left, next, r, λ s => h(s).snd);
+            let old := old_shape(b.a, ts.size, Atom::plain(Value::mk(u, value(quiet)), plain.right));
+            rw(step.proof.right.symm);
+            Done::mk(end_.d, end_.pre, end_.j, end_.xs, ⟨v(quiet), ((seen(quiet), h(quiet).fst), end_.goes)⟩,
+                older_exit(old, b.ready(quiet).low, end_.exit_), end_.same_)
+        }
+    }
+
+    theorem branch_right(
+        K: Translation, outs: Ways, ts: Scope, c: Native::Place(ts, Ty::bit), yes, no: Code(outs, ts),
+        first: Simulates(K, outs, ts, yes),
+        second: Simulates(K, outs, ts, no),
+    ): Simulates(K, outs, ts, Code::branch(outs, ts, c, yes, no)) {
+        λ ls now raw is b r h => {
+            let at_ := Option::bind_split(_, _, _, is);
+            let one := Option::bind_split(_, _, _, at_.proof.right);
+            let two := Option::map_split(_, _, _, one.proof.right);
+            let bit := λ (s: Streams) => Native::look(b.e(s), c);
+            let seen :=
+                λ (s: Streams) => plain_at(b.ready(s), c.n, Value::mk(Ty::bit, bit(s)), look_held(b.e(s), c), Refl(), at_.witness, at_.proof.left);
+            have same_: (s: Streams) → bit(s) = bit(quiet) := λ s =>
+                Value::inj(Ty::bit, bit(s), bit(quiet), Option::some_inj(seen(s).symm.trans(seen(quiet))));
+            let take := λ (s: Streams, test: Bool) =>
+                Taken(test, Native::Goes(source(K.p, b.depth(s)), outs, ts, yes)(b.e(s), r(s)),
+                    Native::Goes(source(K.p, b.depth(s)), outs, ts, no)(b.e(s), r(s)));
+            rw(two.proof.right.symm);
+            match test: bit(quiet) {
+                true => {
+                    let end_ := first(ls, now, one.witness, one.proof.left, b, r, λ s =>
+                        carry(λ q => take(s, q), _, _, same_(s).trans(test), h(s)));
+                    have there := Eq::trans(seen(quiet), cong_fn(λ (q: Bool) => Some(Value::mk(Ty::bit, q)), test));
+                    Done::mk(end_.d, end_.pre, end_.j, end_.xs, ⟨true, (there, end_.goes)⟩, end_.exit_, end_.same_)
+                },
+                false => {
+                    let end_ := second(ls, now, two.witness, two.proof.left, b, r, λ s =>
+                        carry(λ q => take(s, q), _, _, same_(s).trans(test), h(s)));
+                    have there := Eq::trans(seen(quiet), cong_fn(λ (q: Bool) => Some(Value::mk(Ty::bit, q)), test));
+                    Done::mk(end_.d, end_.pre, end_.j, end_.xs, ⟨false, (there, end_.goes)⟩, end_.exit_, end_.same_)
+                },
+            }
+        }
+    }
+}

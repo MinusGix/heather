@@ -1,0 +1,172 @@
+// How the set of live streams changes between a code fragment and one
+// of its exits. 'keeps' lives across the fragment, 'sent' travels to the
+// destination, and together they fit in what the fragment started with.
+import std::core;
+import std::num::nat;
+import std::word;
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::read;
+import native::channels;
+import native::owning::op;
+import native::owning::written;
+import native::owning::memory;
+import native::owning::memory_says;
+import native::owning::file_code;
+import self::raw_runs;
+import self::in_step;
+import self::file_trace;
+import self::file_values;
+import self::file_frame;
+import self::file_spend;
+import self::file_places;
+import self::file_come;
+import self::file_args;
+
+namespace Native::Owning::InFiles {
+    struct Flow(d, e: Disk, pre: Streams → Streams, a: Shapes, ours, keeps: List<ℕ>, sent: List<Atom>) {
+        path: Travel(d, e, pre),
+        kept: Within(keeps, ours),
+        budget: (i: ℕ) → count(sent, i) + weight(a, keeps, i) <= weight(a, ours, i),
+        frame: (i: ℕ) → (weight(a, ours, i) = 0 ∨ 0 < weight(a, keeps, i)) → Still(d, e, pre, i),
+    }
+
+    struct Exit(d, e: Disk, pre: Streams → Streams, a: Shapes, ours: List<ℕ>, ls: List<List<ℕ>>, j: ℕ, sent: List<Atom>) {
+        keeps: List<ℕ>,
+        which: ls.get(j) = Some(keeps),
+        flow: Flow(d, e, pre, a, ours, keeps, sent),
+    }
+
+    // What a call hands to its callee, or a jump to its continuation.
+    struct Cut(a: Shapes, ours, left_: List<ℕ>, xs: List<Atom>) {
+        kept: Within(left_, ours),
+        sum: (i: ℕ) → count(xs, i) + weight(a, left_, i) = weight(a, ours, i),
+    }
+
+    theorem cut_files(
+        { d: Disk }, { s: Streams }, { a: Shapes }, { now: FileNow }, { t: Table<Value> }, { us: List<Ty> },
+        { ns: List<ℕ> }, { vs: List<Value> }, { rest: List<ℕ> },
+        f: Found(d, s, a, now, t, us, ns, vs),
+        one: Split(a, now.ours, file_args(us)(ns), rest),
+    ): Cut(a, now.ours, rest, ns.map(a)) {
+        Cut::mk(one.left, λ i => { rw(f.sum(i).symm); one.sum(i) })
+    }
+
+    theorem cut_apart(
+        { a: Shapes }, { ours, left_: List<ℕ> }, { xs: List<Atom> },
+        fits: Fits(a, ours),
+        c: Cut(a, ours, left_, xs),
+    ): Apart(xs) {
+        λ i => {
+            have eq := c.sum(i);
+            have le := fits(i);
+            by omega
+        }
+    }
+
+    theorem cut_flow(
+        d: Disk, { a: Shapes }, { ours, left_: List<ℕ> }, { xs: List<Atom> },
+        c: Cut(a, ours, left_, xs),
+    ): Flow(d, d, λ s => s, a, ours, left_, xs) {
+        Flow::mk(Travel::stay(d), c.kept, λ i => { have eq := c.sum(i); by omega }, λ _ _ _ => Refl())
+    }
+
+    theorem after_call(
+        { d, e: Disk }, { pre: Streams → Streams }, { a: Shapes }, { ours, left_: List<ℕ> }, { xs, ys: List<Atom> },
+        fits: Fits(a, ours),
+        c: Cut(a, ours, left_, xs),
+        r: Change(d, e, pre, xs, ys),
+    ): Flow(d, e, pre, a, ours, left_, ys) {
+        Flow::mk(
+            r.path,
+            c.kept,
+            λ i => {
+                have eq := c.sum(i);
+                have le := r.fewer(i);
+                by omega
+            },
+            λ i h => r.frame(i, {
+                have eq := c.sum(i);
+                have le := fits(i);
+                match h {
+                    Inl(none_) => by omega,
+                    Inr(some_) => by omega,
+                }
+            }),
+        )
+    }
+
+    theorem subset_weight(a: Shapes, i: ℕ, ys: List<ℕ>, xs: List<ℕ>):
+        Within(xs, ys) → 0 < weight(a, xs, i) → 0 < weight(a, ys, i)
+    {
+        match xs {
+            [] => λ _ h => false_elim(lt_irrefl(0, h)),
+            [v, ..xs] with (ih) => λ w h => {
+                have pos: 0 < owns(a(v), i) + weight(a, xs, i) := h;
+                if some_: 0 < owns(a(v), i) {
+                    have le := member_weight(a, v, i, ys, w(v, Inl(Refl())));
+                    by omega
+                } else {
+                    ih(λ j m => w(j, Inr(m)), by omega)
+                }
+            },
+        }
+    }
+
+    theorem exit_to(
+        { d, e: Disk }, { pre: Streams → Streams }, { a: Shapes }, { ours, left_: List<ℕ> }, { xs: List<Atom> },
+        { ls: List<List<ℕ>> }, { j: ℕ },
+        f: Flow(d, e, pre, a, ours, left_, xs),
+        check: check_label(ls, j, left_) = Some(()),
+    ): Exit(d, e, pre, a, ours, ls, j, xs) {
+        let get := Option::bind_split(_, _, _, check);
+        let spend := Option::map_split(_, _, _, get.proof.right);
+        let split := split_all(a, get.witness, left_, spend.witness, spend.proof.left);
+        Exit::mk(get.witness, get.proof.left, Flow::mk(
+            f.path,
+            λ x m => f.kept(x, split.here(x, m)),
+            λ i => {
+                have eq := split.sum(i);
+                have le := f.budget(i);
+                by omega
+            },
+            λ i h => f.frame(i, match h {
+                Inl(no) => Inl(no),
+                Inr(pos) => Inr(subset_weight(a, i, left_, get.witness, split.here, pos)),
+            }),
+        ))
+    }
+
+    // Moving past the disk result does not change the mapping of earlier places.
+    fn behind_disk(now: FileNow, keeps: List<ℕ>) → FileNow {
+        FileNow::mk(Succ(now.size), now.size, keeps, now.places)
+    }
+
+    fn behind(now: FileNow, keeps: List<ℕ>, n: ℕ, us: List<Ty>) → FileNow {
+        come(us)(n, behind_disk(now, keeps))
+    }
+
+    theorem accept_disk(
+        { d, e: Disk }, { pre: Streams → Streams }, { a: Shapes }, { now: FileNow }, { n: ℕ }, { vs, t: Table<Value> },
+        { keeps: List<ℕ> }, { xs: List<Atom> }, s: Streams,
+        h: Ready(d, pre(s), a, now, n, vs, t),
+        f: Flow(d, e, pre, a, now.ours, keeps, xs),
+    ): Ready(e, s, a, behind_disk(now, keeps), n, vs, t.push(disk(e))) {
+        Ready::mk(h.old, push_size(h.size, disk(e)), put_place(h.size, disk(e)), λ x m => h.low(x, f.kept(x, m)),
+            λ x v at_ live => {
+                let one := h.at_(x, v, at_, λ file => f.kept(x, live(file)));
+                have eq := holds_kind(d, pre(s), a(x), v, one.fst);
+                let still := λ (i: ℕ, pos: 0 < owns(a(x), i)) => {
+                    have file := Eq::trans(cong_fn(is_file_ty, eq), used_file(a(x), i, pos));
+                    have le := member_weight(a, x, i, keeps, live(file));
+                    f.frame(i, Inr(by omega))
+                };
+                (atom_still(d, e, pre, s, a(x), v, still, one.fst), placed_grows(InHeap::grows_one(t, disk(e)), now.places(x), a(x), one.snd))
+            })
+    }
+}

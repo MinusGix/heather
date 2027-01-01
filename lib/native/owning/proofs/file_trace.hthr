@@ -1,0 +1,101 @@
+// Splitting a single Linux disk transcript. Stream zero is the pool. Opening slot n
+// gives it stream n+1. No replies are guessed. A step gives the next Linux reply to
+// just the stream that asked, and an exhausted disk makes *every* stream wait.
+//
+// Work backwards on the replies and forwards on the requests. The map 'before'
+// says which replies each stream must start with for any continuation of the run.
+// This lets two parts compose even when the second chooses a file using data from
+// the first. No equality of functions from pointwise equalities is needed.
+import std::core;
+import std::num::nat;
+import std::data::list::list;
+import std::world::thing;
+
+namespace Native::Owning::InFiles {
+    fn Disk → Sort { std::world::thing::Thing }
+
+    fn Streams → Sort { ℕ → List<Linux::Reply> }
+
+    fn quiet → Streams { λ _ => [] }
+
+    fn waiting(answers: List<Linux::Reply>, s: Streams) → Streams {
+        match answers {
+            [] => quiet,
+            [_, .._] => s,
+        }
+    }
+
+    fn replies(d: Thing, s: Streams) → Streams { waiting(d.answers, s) }
+
+    fn before_ask(d: Thing, i: ℕ) → Streams → Streams {
+        match d.answers {
+            [] => λ s => s,
+            [a, ..rest] => λ s j => if j = i { [a, ..waiting(rest, s)(j)] } else { waiting(rest, s)(j) },
+        }
+    }
+
+    // The disk after the calls, together with their distribution over streams.
+    inductive Travel: Thing → Thing → (Streams → Streams) → Sort {
+        stay(d: Thing): Travel(d, d, λ s => s),
+        ask(d: Thing, i: ℕ, r: Linux::Request): Travel(d, Thing::ask(d, r).snd, before_ask(d, i)),
+        both(d, e, f: Thing, a, b: Streams → Streams, first: Travel(d, e, a), second: Travel(e, f, b)):
+            Travel(d, f, λ s => a(b(s))),
+    }
+
+    fn Still(d, e: Thing, pre: Streams → Streams, i: ℕ) → Sort {
+        (s: Streams) → replies(d, pre(s))(i) = replies(e, s)(i)
+    }
+
+    theorem still_others(
+        d: Thing, i: ℕ, r: Linux::Request, j: ℕ,
+        ne: ¬(j = i),
+    ): Still(d, Thing::ask(d, r).snd, before_ask(d, i), j) {
+        match d {
+            mk(answers, _) => match answers {
+                [] => λ _ => Refl(),
+                [_, .._] => λ s => if yes: j = i { false_elim(ne(yes)) } else { Refl() },
+            },
+        }
+    }
+
+    theorem asked_stream(
+        d: Thing, i: ℕ, r: Linux::Request, asked: List<Linux::Request>, s: Streams,
+    ): Thing::ask(Thing::mk(replies(d, before_ask(d, i)(s))(i), asked), r) =
+        (Thing::ask(d, r).fst, Thing::mk(replies(Thing::ask(d, r).snd, s)(i), asked ++ [r]))
+    {
+        match d {
+            mk(answers, _) => match answers {
+                [] => Refl(),
+                [_, .._] => if yes: i = i { Refl() } else { false_elim(yes(Refl())) },
+            },
+        }
+    }
+
+    // If a call did not use a reply, even the continuation is unchanged. This
+    // second case lets the proof use the source run's recursion and loop bounds.
+    fn Progress(d, e: Thing, pre: Streams → Streams) → Sort {
+        (e.answers.len() < d.answers.len()) ∨ ((e.answers.len() = d.answers.len()) × (pre = (λ s => s)))
+    }
+
+    theorem progresses({ d, e: Thing }, { pre: Streams → Streams }, h: Travel(d, e, pre)): Progress(d, e, pre) {
+        match h {
+            stay(_) => Inr((Refl(), Refl())),
+            ask(d, _, _) => match d {
+                mk(answers, _) => match answers {
+                    [] => Inr((Refl(), Refl())),
+                    [_, .._] => Inl(by omega),
+                },
+            },
+            both(d, e, f, a, b, _, _) with (one, two) => match one {
+                Inl(less) => match two {
+                    Inl(less_) => Inl(by omega),
+                    Inr(same_) => { have eq := same_.fst; Inl(by omega) },
+                },
+                Inr(same_) => match two {
+                    Inl(less) => { have eq := same_.fst; Inl(by omega) },
+                    Inr(also) => Inr((also.fst.trans(same_.fst), { rw(same_.snd, also.snd); Refl() })),
+                },
+            },
+        }
+    }
+}

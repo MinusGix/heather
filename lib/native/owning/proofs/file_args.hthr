@@ -1,0 +1,230 @@
+// Looking up arguments. The same lowered arguments work with every choice of
+// future replies. Reading the table does not change anything. Spending the
+// file arguments accounts for exactly the owners transferred by a call.
+import std::core;
+import std::num::nat;
+import std::word;
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::read;
+import native::channels;
+import native::owning::op;
+import native::owning::written;
+import native::owning::memory;
+import native::owning::memory_says;
+import native::owning::file_code;
+import self::raw_runs;
+import self::in_step;
+import self::file_trace;
+import self::file_values;
+import self::file_frame;
+import self::file_spend;
+import self::file_places;
+import self::file_come;
+
+namespace Native::Owning::InFiles {
+    theorem flat_plain(
+        d: Disk, s: Streams, v: Value,
+        ordinary: is_file_ty(v.ty) = false,
+        a: Atom,
+    ): Holds(d, s, a, v) → flat(a) = [v] {
+        match a {
+            plain(w, _) => λ is => cong_fn(λ (x: Value) => [x], Eq::symm(is)),
+            pool(_, _) =>
+                λ is => impossible_tf(Eq::trans(cong_fn(λ (v: Value) => is_file_ty(v.ty), Eq::symm(is.proof.fst)), ordinary)),
+            channel(_) =>
+                λ is => impossible_tf(Eq::trans(cong_fn(λ (v: Value) => is_file_ty(v.ty), Eq::symm(is)), ordinary)),
+            block(_) =>
+                λ is => impossible_tf(Eq::trans(cong_fn(λ (v: Value) => is_file_ty(v.ty), Eq::symm(is)), ordinary)),
+        }
+    }
+
+    theorem used_file(a: Atom, i: ℕ): 0 < owns(a, i) → is_file_ty(kind(a)) = true {
+        match a {
+            plain(_, _) => λ no => false_elim(lt_irrefl(0, no)),
+            pool(_, _) => λ _ => Refl(),
+            channel(_) => λ _ => Refl(),
+            block(_) => λ _ => Refl(),
+        }
+    }
+
+    theorem at_here(
+        { t: Table<Value> }, { a: Atom }, { p: ℕ → FileWhere }, { x, j: ℕ },
+        pos: Placed(t, p(x), a),
+        here: find_here(p, x) = Some(j),
+    ): ∃ v: Value, (flat(a) = [v]) × (t.get(j) = Some(v)) {
+        have eq: p(x) = FileWhere::here(j) := {
+            have same_: (match p(x) {
+                erased => None,
+                here(k) => Some(k),
+            }) = Some(j) := here;
+            match p(x) generalizing (same_) {
+                erased => Option::none_ne_some(same_),
+                here(_) => cong_fn(FileWhere::here, Option::some_inj(same_)),
+            }
+        };
+        carry(λ (w: FileWhere) => Placed(t, w, a), _, _, eq, pos)
+    }
+
+    theorem at_erased(
+        { t: Table<Value> }, { a: Atom }, { p: ℕ → FileWhere }, { x: ℕ },
+        pos: Placed(t, p(x), a),
+        erased: find_erased(p, x) = Some(()),
+    ): flat(a) = [] {
+        have eq: p(x) = FileWhere::erased := {
+            have same_: (match p(x) {
+                erased => Some(()),
+                here(_) => None,
+            }) = Some(()) := erased;
+            match p(x) generalizing (same_) {
+                erased => Refl(),
+                here(_) => Option::none_ne_some(same_),
+            }
+        };
+        carry(λ (w: FileWhere) => Placed(t, w, a), _, _, eq, pos)
+    }
+
+    theorem plain_at(
+        { d: Disk }, { s: Streams }, { a: Shapes }, { now: FileNow }, { n: ℕ }, { vs, t: Table<Value> },
+        h: Ready(d, s, a, now, n, vs, t),
+        x: ℕ, v: Value,
+        at_: vs.get(x) = Some(v),
+        ordinary: is_file_ty(v.ty) = false,
+        j: ℕ,
+        here: find_here(now.places, x) = Some(j),
+    ): t.get(j) = Some(v) {
+        let is := h.at_(x, v, at_, λ yes => impossible_tf(yes.symm.trans(ordinary)));
+        let there := at_here(is.snd, here);
+        have eq := cons_inj(there.proof.fst.symm.trans(flat_plain(d, s, v, ordinary, a(x), is.fst))).fst;
+        Eq::trans(there.proof.snd, cong_fn(Some::<Value>, eq))
+    }
+
+    theorem plain_args(
+        { d: Disk }, { s: Streams }, { a: Shapes }, { now: FileNow }, { ts: Scope }, { e: Env(ts) },
+        { t: Table<Value> },
+        h: Ready(d, s, a, now, ts.size, e.vals, t),
+        us: List<Ty>,
+    ):
+        (ps: Native::Places(ts, us))
+            → (js: List<ℕ>)
+            → has_file_tys(us) = false
+            → find_all_here(now.places, InHeap::number_in(us, ps)) = Some(js)
+            → InHeap::vals_at(t, js) = Some(InHeap::listed(us)(Native::read(us, e)(ps)))
+    {
+        match us {
+            [] => λ _ js _ found => {
+                have eq: [] = js := Option::some_inj(found);
+                rw(eq.symm);
+                Refl()
+            },
+            [u, ..us] with (ih) => λ ps js ord found => {
+                let both := Bool::or_false_parts(is_file_ty(u), has_file_tys(us), ord);
+                let head := Option::bind_split(_, _, _, found);
+                let rest := Option::map_split(_, _, _, head.proof.right);
+                rw(rest.proof.right.symm);
+                let v := Value::mk(u, Native::look(e, ps.fst));
+                InHeap::vals_cons(plain_at(h, ps.fst.n, v, look_held(e, ps.fst), both.left, head.witness, head.proof.left),
+                    ih(ps.snd, rest.witness, both.right, rest.proof.left))
+            },
+        }
+    }
+
+    theorem move_args(
+        t: Table<Value>, p: ℕ → FileWhere, x: ℕ, a: Atom,
+        pos: Placed(t, p(x), a),
+        f: Option<List<ℕ>>, vs: List<Value>,
+        more: (ks: List<ℕ>) → f = Some(ks) → InHeap::vals_at(t, ks) = Some(vs),
+        js: List<ℕ>, erased: Bool,
+    ): (match erased {
+        true => find_erased(p, x).bind(λ _ => f),
+        false => find_here(p, x).bind(λ n => f.map(λ ns => [n, ..ns])),
+    }) = Some(js) → InHeap::vals_at(t, js) = Some(flat(a) ++ vs) {
+        match erased {
+            true => λ found => {
+                let first := Option::bind_split(_, _, _, found);
+                rw(at_erased(pos, first.proof.left));
+                more(js, first.proof.right)
+            },
+            false => λ found => {
+                let first := Option::bind_split(_, _, _, found);
+                let rest := Option::map_split(_, _, _, first.proof.right);
+                let there := at_here(pos, first.proof.left);
+                rw(rest.proof.right.symm, there.proof.fst);
+                InHeap::vals_cons(there.proof.snd, more(rest.witness, rest.proof.left))
+            },
+        }
+    }
+
+    theorem live_head(x: ℕ, xs: List<ℕ>, live: Bool): live = true → Member(x, add_live(x, xs, live)) {
+        λ is => { rw(is); Inl(Refl()) }
+    }
+
+    theorem live_tail(x: ℕ, xs: List<ℕ>, live: Bool): Within(xs, add_live(x, xs, live)) {
+        match live {
+            false => λ _ m => m,
+            true => λ _ m => Inr(m),
+        }
+    }
+
+    theorem arg_weight(a: Shapes, x: ℕ, u: Ty, eq: u = kind(a(x)), xs: List<ℕ>, i: ℕ):
+        weight(a, add_live(x, xs, is_file_ty(u)), i) = owns(a(x), i) + weight(a, xs, i)
+    {
+        match is_: is_file_ty(u) {
+            true => Refl(),
+            false => {
+                have zero: owns(a(x), i) = 0 := {
+                    if yes: 0 < owns(a(x), i) {
+                        false_elim(impossible_tf(used_file(a(x), i, yes).symm.trans(cong_fn(is_file_ty, eq.symm)).trans(is_)))
+                    } else {
+                        by omega
+                    }
+                };
+                rw(zero);
+                by omega
+            },
+        }
+    }
+
+    struct Found(d: Disk, s: Streams, a: Shapes, now: FileNow, t: Table<Value>, us: List<Ty>, ns: List<ℕ>, vs: List<Value>) {
+        held: Hold(d, s, ns.map(a))(vs),
+        sum: (i: ℕ) → weight(a, file_args(us)(ns), i) = count(ns.map(a), i),
+        mapped: (js: List<ℕ>) → find_kept(now.places, us)(ns) = Some(js) → InHeap::vals_at(t, js) = Some(flats(ns.map(a))),
+    }
+
+    theorem read_files(
+        { d: Disk }, { s: Streams }, { a: Shapes }, { now: FileNow }, { ts: Scope }, e: Env(ts), { t: Table<Value> },
+        h: Ready(d, s, a, now, ts.size, e.vals, t),
+        us: List<Ty>,
+    ):
+        (ps: Native::Places(ts, us))
+            → Within(file_args(us)(InHeap::number_in(us, ps)), now.ours)
+            → Found(d, s, a, now, t, us, InHeap::number_in(us, ps), InHeap::listed(us)(Native::read(us, e)(ps)))
+    {
+        match us {
+            [] => λ ps _ => Found::mk(Refl(), λ _ => Refl(), λ js is => {
+                have eq: [] = js := Option::some_inj(is);
+                rw(eq.symm);
+                Refl()
+            }),
+            [u, ..us] with (ih) => λ ps w => {
+                let xs := InHeap::number_in(us, ps.snd);
+                let x := ps.fst.n;
+                let vs := file_args(us)(xs);
+                let v := Value::mk(u, Native::look(e, ps.fst));
+                let head := h.at_(x, v, look_held(e, ps.fst), λ live => w(x, live_head(x, vs, is_file_ty(u), live)));
+                let tail := ih(ps.snd, λ y p => w(y, live_tail(x, vs, is_file_ty(u), y, p)));
+                let eq := holds_kind(d, s, a(x), v, head.fst);
+                Found::mk(
+                    (head.fst, tail.held),
+                    λ i => Eq::trans(arg_weight(a, x, u, eq, vs, i), cong_fn(λ (n: ℕ) => owns(a(x), i) + n, tail.sum(i))),
+                    λ js => move_args(t, now.places, x, a(x), head.snd, find_kept(now.places, us)(xs), flats(xs.map(a)), tail.mapped, js, is_erased_ty(u)),
+                )
+            },
+        }
+    }
+}

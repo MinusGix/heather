@@ -1,0 +1,153 @@
+// Control flow joins. The first fragment either reaches its local label
+// with new values, or leaves the enclosing fragment directly. In both
+// cases every source run on the chosen streams has made that same choice.
+import std::core;
+import std::num::nat;
+import std::word;
+import std::data::list::list;
+import native::table;
+import native::value;
+import native::scope;
+import native::op;
+import native::code;
+import native::program;
+import native::read;
+import native::channels;
+import native::owning::op;
+import native::owning::written;
+import native::owning::memory;
+import native::owning::memory_says;
+import native::owning::file_code;
+import self::raw_runs;
+import self::in_step;
+import self::file_trace;
+import self::file_values;
+import self::file_frame;
+import self::file_spend;
+import self::file_places;
+import self::file_come;
+import self::file_args;
+import self::file_flow;
+import self::file_join;
+import self::control_right;
+import self::scopes_drawn;
+import self::control_says;
+import native::owning::outline;
+import self::file_says;
+import self::file_basic;
+
+namespace Native::Owning::InFiles {
+    fn add_before(
+        { K: Translation },
+        { ts: Scope },
+        { ls: List<List<ℕ>> },
+        { now: FileNow },
+        b: Before(K, ts, ls, now),
+        keeps: List<ℕ>,
+        low: Below(keeps, ts.size),
+    ) → Before(K, ts, [keeps, ..ls], now) {
+        Before::mk(b.d, b.a, b.e, b.t, b.depth, b.small, b.fit, add_label(b.labels, low), b.ready)
+    }
+
+    theorem first_way(
+        { d: Disk }, { s: Streams }, { j: ℕ }, { xs: List<Atom> }, { outs: Ways }, { us: List<Ty> },
+        x: Vals(us) ∨ Left(outs),
+        h: Matches(d, s, j, xs, InHeap::returned([us, ..outs])(x)),
+        way: j = 0,
+    ): ∃ v: Vals(us), (x = Inl(v)) × Hold(d, s, xs)(InHeap::listed(us)(v)) {
+        let r := InHeap::returned([us, ..outs])(x);
+        let one := InHeap::way_first(x, r.snd, Pair::ext(_, _, h.way.trans(way), Refl()), us = us, outs = outs);
+        ⟨one.witness, (one.proof.fst, carry(Hold(d, s, xs), _, _, one.proof.snd.symm, h.values))⟩
+    }
+
+    theorem later_way(
+        { d: Disk }, { s: Streams }, { j, k: ℕ }, { xs: List<Atom> }, { outs: Ways }, { us: List<Ty> },
+        x: Vals(us) ∨ Left(outs),
+        h: Matches(d, s, j, xs, InHeap::returned([us, ..outs])(x)),
+        way: j = Succ(k),
+    ): ∃ y: Left(outs), (x = Inr(y)) × Matches(d, s, k, xs, InHeap::returned(outs)(y)) {
+        let r := InHeap::returned([us, ..outs])(x);
+        let one := InHeap::way_later(x, k, r.snd, Pair::ext(_, _, h.way.trans(way), Refl()), us = us, outs = outs);
+        ⟨one.witness, (one.proof.fst, matches_at(_, _, one.proof.snd, h.values))⟩
+    }
+
+    theorem on_left<V, R>(x: V ∨ R, then_: V → Sort, r: R, h: After(x, then_, r), v: V, eq: x = Inl(v)): then_(v) {
+        carry(λ y => After(y, then_, r), _, _, eq, h)
+    }
+
+    theorem on_right<V, R>(x: V ∨ R, then_: V → Sort, r: R, h: After(x, then_, r), y: R, eq: x = Inr(y)): y = r {
+        carry(λ z => After(z, then_, r), _, _, eq, h)
+    }
+
+    theorem at_zero(
+        { d, e: Disk }, { pre: Streams → Streams }, { a: Shapes }, { ours, keeps: List<ℕ> }, { xs: List<Atom> },
+        { ls: List<List<ℕ>> }, { j: ℕ },
+        r: Exit(d, e, pre, a, ours, [keeps, ..ls], j, xs),
+        way: j = 0,
+    ): Flow(d, e, pre, a, ours, keeps, xs) {
+        exit_head(carry(λ k => Exit(d, e, pre, a, ours, [keeps, ..ls], k, xs), _, _, way, r))
+    }
+
+    theorem at_succ(
+        { d, e: Disk }, { pre: Streams → Streams }, { a: Shapes }, { ours, keeps: List<ℕ> }, { xs: List<Atom> },
+        { ls: List<List<ℕ>> }, { j, k: ℕ },
+        r: Exit(d, e, pre, a, ours, [keeps, ..ls], j, xs),
+        way: j = Succ(k),
+    ): Exit(d, e, pre, a, ours, ls, k, xs) {
+        exit_tail(carry(λ l => Exit(d, e, pre, a, ours, [keeps, ..ls], l, xs), _, _, way, r))
+    }
+
+    theorem block_right(
+        K: Translation, outs: Ways, ts: Scope, us: List<Ty>, first: Code([us, ..outs], ts),
+        then_: Code(outs, Table::push_all(us)(ts)),
+        left: Simulates(K, [us, ..outs], ts, first),
+        right: Simulates(K, outs, Table::push_all(us)(ts), then_),
+    ): Simulates(K, outs, ts, Code::block(outs, ts, us, first, then_)) {
+        λ ls now raw is b r h => {
+            let ts1 := Table::push_all(us)(ts);
+            let can := reaches_label(outs, ts1, then_);
+            let keep := λ (v: ℕ) => InHeap::mentions(v, outs, ts1, then_) || kept_by_reachable(ls, can, v);
+            let kept := filter_ours(now.ours, keep);
+            let low := b.ready(quiet).low;
+            let b1 := add_before(b, kept, λ x m => low(x, filtered(now.ours, keep, x, m)));
+            let start := Option::bind_split(_, _, _, is);
+            let end_ := Option::map_split(_, _, _, start.proof.right);
+            let x := λ (s: Streams) => h(s).witness;
+            let a := left([kept, ..ls], now, start.witness, start.proof.left, b1, x, λ s => h(s).proof.fst);
+            let then_at := λ (s: Streams, v: Vals(us)) =>
+                Native::Goes(source(K.p, b.depth(s)), outs, ts1, then_)(push_vals(us)(ts, b.e(s), v), r(s));
+            rw(end_.proof.right.symm);
+            match way: a.j {
+                0 => {
+                    let flow := at_zero(a.exit_, way);
+                    let one := λ (s: Streams) => first_way(x(a.pre(s)), a.same_(s), way, us = us, outs = outs);
+                    let v := λ (s: Streams) => one(s).witness;
+                    let held := λ (s: Streams) => one(s).proof.snd;
+                    let b2 := advance(b, us, v, flow, held);
+                    let r2 := λ (s: Streams) => r(a.pre(s));
+                    let rest := λ (s: Streams) => on_left(x(a.pre(s)), λ u => then_at(a.pre(s), u), r2(s),
+                        h(a.pre(s)).proof.snd, v(s), one(s).proof.fst);
+                    let c := right(ls, behind(now, kept, ts.size, us), end_.witness, end_.proof.left, b2, r2, rest);
+                    let both := join_exit(now, low, b.labels, held_types(us, v(quiet), held(quiet)), flow, c.exit_);
+                    let ran :=
+                        carry(λ (j: ℕ) => InHeap::RawGoes(Returns(K.q), start.witness)(b.t, j, WithDisk(a.d, a.xs)), a.j, _, way, a.goes);
+                    Done::mk(c.d, λ s => a.pre(c.pre(s)), c.j, c.xs, ⟨0, ⟨WithDisk(a.d, a.xs), (ran, c.goes)⟩⟩, both, c.same_)
+                },
+                k + 1 => {
+                    let ran :=
+                        carry(λ (j: ℕ) => InHeap::RawGoes(Returns(K.q), start.witness)(b.t, j, WithDisk(a.d, a.xs)), a.j, _, way, a.goes);
+                    Done::mk(a.d, a.pre, k, a.xs,
+                        ⟨Succ(k), ⟨WithDisk(a.d, a.xs), (ran, (Refl(), Refl()))⟩⟩,
+                        at_succ(a.exit_, way),
+                        λ s => {
+                            let t := a.pre(s);
+                            let y := later_way(x(t), a.same_(s), way, us = us, outs = outs);
+                            let eq :=
+                                on_right(x(t), λ v => then_at(t, v), r(t), h(t).proof.snd, y.witness, y.proof.fst);
+                            carry(λ z => Matches(a.d, s, k, a.xs, InHeap::returned(outs)(z)), _, _, eq, y.proof.snd)
+                        })
+                },
+            }
+        }
+    }
+}
