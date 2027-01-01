@@ -10762,7 +10762,9 @@ class AssignmentTests(unittest.TestCase):
         self.assertEqual(modes("flags: [generated]"), [False, True])
         with self.assertRaisesRegex(ValueError, "flags"):
             modes("flags: [module]")
-        with self.assertRaisesRegex(ValueError, "negative"):
+        with self.assertRaisesRegex(ValueError, "unrecognized negative"):
+            test_source("negative:\n  phase: runtime\n  type: RangeError", False)
+        with self.assertRaisesRegex(ValueError, "unreviewed global SyntaxError"):
             test_source("negative:\n  phase: runtime\n  type: SyntaxError", False)
         with TemporaryDirectory(dir=TARGET) as tmp:
             root = Path(tmp)
