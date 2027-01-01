@@ -1,0 +1,64 @@
+// Lift a displacement-based tail call to a typed field. Two offsets
+// matter. The input is the address of an embedded member, and the
+// target is a pointer slot in the enclosing object.
+export import self::indirect;
+export import examples::c::transfer::nullable;
+export import examples::c::tactic::container;
+import std::core::option;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Indirect {
+    struct Destination(own: Rights, t: Target, d: Shape, s: Store::Space, map: Transfer::Layout(s),
+        f, base: Store::Address, v, u: View) {
+        path: Tail(t, d, v, u),
+        called: Called(own, u),
+        entry: u.rip = map.at(f),
+        first: Work::first(t, u) = map.at(base),
+        valid: u.rip ≠ 0,
+    }
+
+    struct Image(own: Rights, t: Target, d: Shape, s: Store::Space, map: Transfer::Layout(s),
+        m: Store::Pointers::Heap, bytes: Store::Subobject::Range, arg, base: Store::Address,
+        off: ℕ, f: Store::Address, v: View) {
+        place: d.member = off + d.distance,
+        allowed: Store::Subobject::Source(bytes, arg, d.member, base),
+        live: Store::Region(s, Store::offset(base, off), 8, false),
+        stored: Store::Pointers::Holds(m, Store::offset(base, off), Some(f)),
+        call: Called(own, v),
+        read: own.Reads(Range::mk(map.at(Store::offset(base, off)), 8)),
+        valid: map.Callable(Some(f)),
+        memory: map.RepresentsPointers(m, v.mem),
+        first: Work::first(t, v) = map.at(arg),
+    }
+
+    namespace Image({ own: Rights }, { t: Target }, { d: Shape }, { s: Store::Space }, { map: Transfer::Layout(s) },
+        { m: Store::Pointers::Heap }, { bytes: Store::Subobject::Range }, { arg, base: Store::Address },
+        { off: ℕ }, { f: Store::Address }, { v: View }, g: Image(own, t, d, s, map, m, bytes, arg, base, off, f, v)) {
+        theorem slot: d.slot(t, v) = map.at(Store::offset(base, off)) {
+            rw(Shape::slot, g.first);
+            c_sibling(g.allowed, offset := g.place)
+        }
+
+        theorem parent: d.base(t, v) = map.at(base) {
+            rw(Shape::base, g.first);
+            c_container(g.allowed, offset := Refl())
+        }
+
+        theorem target: d.callee(t, v) = map.at(f) {
+            rw(Shape::callee, g.slot);
+            map.read_pointer(m, v.mem, _, Some(f), g.live, g.memory, g.stored)
+        }
+
+        theorem access: Access(own, t, d, v) {
+            Access::mk({ rw(g.slot); g.read }, { rw(g.target); g.valid(f, Refl()).right })
+        }
+
+        theorem destination({ u: View }, tail: Tail(t, d, v, u)): Destination(own, t, d, s, map, f, base, v, u) {
+            have pc := tail.rip.trans(g.target);
+            Destination::mk(tail, tail.called(g.call), pc, tail.arg.trans(g.parent), { rw(pc); g.valid(f, Refl()).left })
+        }
+    }
+}

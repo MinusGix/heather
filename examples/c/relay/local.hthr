@@ -1,0 +1,63 @@
+// An entire local symbol implementing a tail call by the given
+// displacements. Decoding, link placement and loading stay separate.
+export import self::member;
+export import examples::c::object::reference;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Indirect {
+    struct Local(name: List<u8>, t: Target, d: Shape, b: Reloc::Body) {
+        platform: b.abi = t,
+        symbol: b.r.binding = Binding::local,
+        start: b.r.skip = 0,
+        basic: b.features = [],
+        decoded: b.Of(name),
+        machine: Executes(t, d, b.lines),
+    }
+
+    namespace Local({ name: List<u8> }, { t: Target }, { d: Shape }, { b: Reloc::Body }, h: Local(name, t, d, b)) {
+        theorem program(
+            { own: Rights }, { bias: Linear },
+            sound: Rights::Sound(own),
+            loaded: b.Loaded(own, bias),
+        ): Program(own, bias + b.r.pc, b.lines) {
+            h.decoded.from_object(own := own, bias := bias, sound,
+                { rw(h.basic); λ _ wrong => impossible_ft(wrong) }, loaded)
+        }
+
+        theorem run(
+            { own: Rights }, { bias: Linear }, { s: Store::Space }, { map: Transfer::Layout(s) },
+            { m: Store::Pointers::Heap }, { bytes: Store::Subobject::Range }, { arg, base: Store::Address }, { off: ℕ },
+            { f: Store::Address }, { v: View },
+            sound: Rights::Sound(own),
+            loaded: b.Loaded(own, bias),
+            entry: v.rip = bias + b.r.pc,
+            g: Image(own, t, d, s, map, m, bytes, arg, base, off, f, v),
+        ): Eventually(own, Destination(own, t, d, s, map, f, base, v), v) {
+            have pg := h.program(own := own, bias := bias, sound, loaded);
+            have step := h.machine(own, bias + b.r.pc, v, pg, entry, g.access);
+            Eventually::weaken(own := own, P := Tail(t, d, v), v := v,
+                Q := Destination(own, t, d, s, map, f, base, v), step, λ _ done => g.destination(done))
+        }
+    }
+}
+
+theorem c_indirect(
+    { name: List<u8> }, { t: C::Object::Target }, { d: C::Object::Indirect::Shape }, { b: C::Object::Reloc::Body },
+    { code: Code },
+    decoded: b.Of(name),
+    path: C::Object::Indirect::Executes(t, d, code),
+    exact: code = b.lines,
+    abi: OrSay(b.abi = t, "the tail call uses another ABI") := by compute,
+    local: OrSay(b.r.binding = C::Object::Binding::local, "expected a local function") := by compute,
+    start: OrSay(b.r.skip = 0, "the body omits its entry") := by compute,
+    basic: OrSay(b.features = [], "the tail call needs an extra CPU feature") := by compute,
+): C::Object::Indirect::Local(name, t, d, b) {
+    rw(exact) in path;
+    C::Object::Indirect::Local::mk(abi, local, start, basic, decoded, path)
+}

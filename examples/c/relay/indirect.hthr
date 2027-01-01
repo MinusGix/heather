@@ -1,0 +1,80 @@
+// A one-argument indirect tail call through an enclosing record.
+// The ABI argument initially points at an embedded member. The
+// callback receives the base. A separate load followed by jmp *reg
+// and a memory-indirect jump can both implement this contract.
+export import examples::c::owner::prologue;
+export import examples::c::object::returning;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Indirect {
+    struct Shape {
+        member: ℕ,
+        distance: ℕ,
+    }
+
+    namespace Shape(d: Shape) {
+        fn base(t: Target, v: View) → Linear { Work::first(t, v) + bv(d.member, 64).neg() }
+
+        fn slot(t: Target, v: View) → Linear { Work::first(t, v) + bv(d.distance, 64).neg() }
+
+        fn callee(t: Target, v: View) → Linear { v.mem.word(64, 8, d.slot(t, v)) }
+    }
+
+    struct Access(own: Rights, t: Target, d: Shape, v: View) {
+        read: own.Reads(Range::mk(d.slot(t, v), 8)),
+        low: d.callee(t, v).to_nat() < 2^47,
+    }
+
+    theorem Access::met(
+        { own: Rights }, { t: Target }, { d: Shape }, { v: View },
+        a: Access(own, t, d, v),
+    ): Need::Met(own, Need::reads(d.slot(t, v), 8)) {
+        Rights::reading(_, 8, a.read)
+    }
+
+    struct Tail(t: Target, d: Shape, v, u: View) {
+        rip: u.rip = d.callee(t, v),
+        arg: Work::first(t, u) = d.base(t, v),
+        stack: u.gpr.rsp = v.gpr.rsp,
+        saved: u.saved() = v.saved(),
+        kept: u.kept = v.kept,
+        extra: Work::extra(t, u) = Work::extra(t, v),
+        up: u.flags.df = v.flags.df,
+        memory: u.mem = v.mem,
+    }
+
+    fn Executes(t: Target, d: Shape, code: Code) → Sort(1) {
+        (own: Rights) → (pc: Linear) → (v: View) → Program(own, pc, code)
+            → v.rip = pc
+            → Access(own, t, d, v)
+            → Eventually(own, Tail(t, d, v), v)
+    }
+
+    namespace Tail({ t: Target }, { d: Shape }, { v, u: View }, path: Tail(t, d, v, u)) {
+        theorem back: u.returnTo() = v.returnTo() { rw(View::returnTo, path.stack, path.memory); Refl() }
+
+        theorem called({ own: Rights }, caller: Called(own, v)): Called(own, u) {
+            Called::mk({ rw(View::top, path.stack); caller.readable },
+                { rw(path.back); caller.lands }, path.up.trans(caller.up))
+        }
+
+        theorem returned({ z: View }, back: HasReturned(u, z)): HasReturned(v, z) {
+            HasReturned::mk(back.rip.trans(path.back), { rw(back.rsp, path.stack); Refl() },
+                back.saved.trans(path.saved), back.kept.trans(path.kept), back.up)
+        }
+
+        theorem preserved(
+            { z: View },
+            h: Work::extra(t, z) = Work::extra(t, u),
+        ): Work::extra(t, z) = Work::extra(t, v) {
+            h.trans(path.extra)
+        }
+    }
+}

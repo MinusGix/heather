@@ -1,0 +1,26 @@
+// The goal comes from running an actual instruction sequence. Permit
+// a single pointer read and a transfer to that word. Check the other
+// registers and memory in the final symbolic view by reduction.
+export import examples::c::relay::indirect;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+theorem c_jump(
+    { own: Rights }, { t: C::Object::Target }, { d: C::Object::Indirect::Shape }, { v: View },
+    a: C::Object::Indirect::Access(own, t, d, v),
+    { u: View },
+    dest: OrSay(u.rip = d.callee(t, v), "jump through a different pointer") := by compute,
+    arg: OrSay(C::Object::Work::first(t, u) = d.base(t, v), "wrong enclosing argument") := by compute,
+    stack: OrSay(u.gpr.rsp = v.gpr.rsp, "stack pointer changed") := by compute,
+    saved: OrSay(u.saved() = v.saved(), "a saved register changed") := by compute,
+    kept: OrSay(u.kept = v.kept, "other preserved state changed") := by compute,
+    extra: OrSay(C::Object::Work::extra(t, u) = C::Object::Work::extra(t, v), "ABI register changed") := by compute,
+    up: OrSay(u.flags.df = v.flags.df, "direction flag changed") := by compute,
+    mem: OrSay(u.mem = v.mem, "the transfer modified memory") := by compute,
+): Needing(own, [Need::reads(d.slot(t, v), 8), Need::lands(d.callee(t, v))], C::Object::Indirect::Tail(t, d, v, u)) {
+    (a.met, (a.low, C::Object::Indirect::Tail::mk(dest, arg, stack, saved, kept, extra, up, mem)))
+}

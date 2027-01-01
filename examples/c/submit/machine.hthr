@@ -1,0 +1,71 @@
+// Bridge the parsed request worker to the generic tail-call rule.
+// Linux and Windows put the job at different offsets. In both layouts
+// the callback pointer is sixteen bytes before the job.
+export import self::history;
+export import examples::c::relay::local;
+export import examples::c::notify::image;
+import std::core::option;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    fn worker(t: Target) → Source::Submit::Worker { Source::Submit::worker(Notify::win(t)) }
+
+    fn shape(t: Target) → Indirect::Shape { Indirect::Shape::mk(worker(t).embedded, 16) }
+
+    theorem distance(t: Target): shape(t).member = worker(t).callback + shape(t).distance {
+        match t {
+            sysv => Refl(),
+            windows => Refl(),
+        }
+    }
+
+    struct Checked(x: Source::Submit::Input, t: Target, b: Reloc::Body) {
+        parsed: Source::Submit::Verified(x, Notify::win(t)),
+        code: Indirect::Local(b"uv__queue_work", t, shape(t), b),
+    }
+
+    struct Image(own: Rights, t: Target, s: Store::Space, map: Transfer::Layout(s),
+        m: Store::Pointers::Heap, bytes: Store::Subobject::Range, w: Store::Address,
+        event: Source::Submit::Call, v: View) {
+        ready: Source::Submit::Callable(Notify::win(t), s, m, bytes, w, event),
+        call: Called(own, v),
+        slot: own.Reads(Range::mk(map.at(Store::offset(event.request, worker(t).callback)), 8)),
+        valid: map.Callable(Some(event.callee)),
+        memory: map.RepresentsPointers(m, v.mem),
+        first: Work::first(t, v) = map.at(w),
+    }
+
+    struct Entered(x: Source::Submit::Input, own: Rights, t: Target, s: Store::Space, map: Transfer::Layout(s),
+        m: Store::Pointers::Heap, bytes: Store::Subobject::Range, w: Store::Address,
+        event: Source::Submit::Call, v, u: View) {
+        source: x.dispatch(s, m, bytes, w) = Some(event),
+        machine: Indirect::Destination(own, t, shape(t), s, map, event.callee, event.request, v, u),
+        memory: map.RepresentsPointers(m, u.mem),
+    }
+
+    theorem Checked::run(
+        { x: Source::Submit::Input }, { t: Target }, { b: Reloc::Body },
+        h: Checked(x, t, b),
+        { own: Rights }, { bias: Linear }, { s: Store::Space }, { map: Transfer::Layout(s) },
+        { m: Store::Pointers::Heap }, { bytes: Store::Subobject::Range }, { w: Store::Address },
+        { event: Source::Submit::Call }, { v: View },
+        sound: Rights::Sound(own),
+        loaded: b.Loaded(own, bias),
+        entry: v.rip = bias + b.r.pc,
+        g: Image(own, t, s, map, m, bytes, w, event, v),
+    ): Eventually(own, Entered(x, own, t, s, map, m, bytes, w, event, v), v) {
+        have image: Indirect::Image(own, t, shape(t), s, map, m, bytes, w,
+            event.request, worker(t).callback, event.callee, v) :=
+            Indirect::Image::mk(distance(t), g.ready.allowed, g.ready.live, g.ready.stored,
+                g.call, g.slot, g.valid, g.memory, g.first);
+        have run := h.code.run(own := own, bias := bias, sound, loaded, entry, image);
+        Eventually::weaken(own := own, v := v,
+            P := Indirect::Destination(own, t, shape(t), s, map, event.callee, event.request, v),
+            Q := Entered(x, own, t, s, map, m, bytes, w, event, v),
+            run, λ _ end => Entered::mk(g.ready.invoke(h.parsed), end, { rw(end.path.memory); g.memory }))
+    }
+}
