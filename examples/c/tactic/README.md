@@ -62,6 +62,9 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Check a whole file | `by c_record_header(h := decls)`, `by c_record(checked, scanned)`, `by c_record_body(w)` | [Compare two C files](../record/README.md#compare-two-files) using their declarations, parameter types and bodies on LP64 and LLP64. |
 | Reorder resolved actions | `by c_reorder` | [Repeated increments](reorder_tests.hthr) require separation only for the fields that actually cross. |
 | Prove a loaded function implements a specification | `by c_implements(loads(a).left)` | [Queue initialization](../queue/initialize.hthr) proves the same empty-ring postcondition for both store orders. |
+| Describe the final fields in any independent order | `by c_contract(loads(a).left)` | [Caller proof](#state-what-a-caller-can-read) relates two stores, one callback assignment and a counter to the loaded file. |
+| Observe those fields after return | `by c_fulfill(…)` | [Machine call](fulfill.hthr) uses a source region, initial values, ABI arguments and machine permissions. |
+| Protect a byte range in either heap | `by c_misses`, `by c_avoid` | [Padding](../record/request.hthr) lies outside the source fields and the machine write grants. |
 | Reorder machine writes | `by c_stores` | [Mixed widths, repeated stores and address wrap](store_tests.hthr). Compare every byte after two lists of fixed writes. |
 | Resolve all statements once | `by c_resolve(scanned)` or `by c_assignments(lines, scanned)` | [Two ways to check a block](../writes/README.md#check-the-four-writes-many-times) derive or check the typed instructions. |
 | Reuse that result on any heap | `by c_compiled(checked, by c_writes(g), ⟨by c_reload(old), Triv⟩)` | [Inferred plan](../writes/inferred.hthr) checks the resulting writes without running the parser during instance search. |
@@ -213,6 +216,45 @@ and give `Implements::effect` a trace that checks the reads as well.
 The [compiler-free tests](../record_checks.py) use a second function
 with a pointer and a four-byte count. They also try to omit a write,
 duplicate a write, substitute a different pointer and widen the count.
+
+### State what a caller can read
+
+[`Contract`](../record/contract.hthr) joins the source proof to an
+independence proof. Describe each final field by one `FieldChange`.
+A `store` needs no initial value. A `counter` needs its old value.
+`by c_contract(loads(a).left)` checks all pairs for overlap and
+matches the changes to the parsed actions in any provably equivalent
+order. The [source client](../record/contract.inc) changes `left` to
+`right` to check the replacement. `Contract::establish` gives a run,
+a heap equality and all final reads.
+
+[`c_fulfill`](fulfill.hthr) connects that contract to a verified
+object. Here is the [caller](../record/request.inc) for the old file.
+
+```heather
+theorem before: Request::Returns(target, Old::Expanded::file, selected) {
+    λ own v s a m map x start live init p done =>
+        Request::deliver(p, done, by c_fulfill(old_file, by c_contract(loads(a).left), start, live, ⟨init, Triv⟩,
+            ⟨p, Option::some_inj(done), Triv⟩))
+}
+```
+
+* `start` includes the actual code, write ranges, call and memory
+  relation. `live` supplies one source region. The tactic checks the
+  span of the fields and containment of **every machine store**.
+* `init` gives the old counter. `p` and `done` bind the registers.
+  [`deliver`](../record/request.hthr) reads the updated words from
+  the postcondition while hiding the machine schedule.
+* The two heaps have different frame rules. `h.source.keeps(by
+  c_misses)` uses the final source fields. `h.preserved(_, by c_avoid)`
+  uses the machine grants. [`padding`](../record/request.hthr) does
+  both for the four-byte hole after the LP64 enum. The [controls](../record_checks.py)
+  try the same claim on LLP64, violate each boundary by one byte,
+  and repeat the very same destination in the parsed and claimed
+  lists. Even a perfect match of lists needs disjointness.
+
+[Run the two clients](../record/README.md#state-a-callers-contract-once)
+on both C files and all ten objects.
 
 ### Move an increment before a store
 

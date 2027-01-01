@@ -267,6 +267,100 @@ theorem. `--object` needs no such declaration if the symbol is
 already present. In either case the machine proof covers a call
 to the selected body. Inlined copies need their own checks.
 
+## State a caller's contract once
+
+Suppose a caller knows only the old count `x`. After `activate(p, done)`,
+can it read all four fields? Does the gap after the enum change? Can it
+depend on this when it replaces the old C body with the new one?
+
+Start with the [field list](request_fields.hthr). Its widths depend on
+the target. The order is the caller's choice. The [two source
+proofs](contract.inc) use the parser and resolver for both files.
+Adding a claim does not require modifying the importer.
+
+```sh
+python3 examples/c/record_edits.py examples/c/record/before.c \
+  examples/c/record/after.c --out target/activate-source \
+  --client examples/c/record/contract.inc \
+  --prove C::Source::Records::Comparison::linux \
+  --prove C::Source::Records::Comparison::windows
+```
+
+Next add the [return statement in Heather](request.hthr). The
+[client](client.inc) imports it. The [two proofs](request.inc) see
+the selected ABI as `target`, the exact code interval and features as
+`selected`, and the two checked certificates as `old_file` and
+`new_file`. This works for all five compiler choices above.
+
+```sh
+python3 examples/c/record_edits.py examples/c/record/before.c \
+  examples/c/record/after.c --out target/activate-calls --compile all \
+  --require-both --controls --client examples/c/record/client.inc \
+  --each-object examples/c/record/request.inc --prove-each before --prove-each after
+```
+
+| What the caller supplies | What the proof gives back |
+|---|---|
+| A live writable `Request` with the counter initialized to `x` | Successful evaluation of the selected file and the resulting typed heap. The other three fields can be uninitialized. |
+| Pointer to that record and `done` in the two ABI argument registers | Status 7, count `x + 1` modulo 2⁶⁴ on Linux or 2³² on Windows, the original second argument in `notify` and zero in `data`. This includes a null callback. |
+| Sound permissions, loaded instructions, a valid call, and an initial byte representation of the heap | A machine execution through return, the ABI preservation facts and a representation of the new heap. |
+| Write rights on the enum and on the counter through the end of the record, clear of the return slot | Memory outside those two ranges agrees with the input. On Linux bytes 4 through 7 keep their contents in both heaps. On Windows those bytes hold the counter. |
+
+The initial conditions are quantified in `Request::Returns`.
+[`c_contract` and `c_fulfill`](../tactic/README.md#state-what-a-caller-can-read)
+discharge the layout, schedule, store and range obligations. The
+postcondition reads the memory in the **return state**. Nothing here
+executes a callback or establishes that an arbitrary callback is safe.
+
+`--client` supplies imports and declarations once. Give `--prove` a full
+declaration name. `--each-object` supplies declarations within each
+object's namespace. Give `--prove-each` a local name. Both selections
+are repeatable. Inspect `client.hthr` and `client.roots` in `report.json`.
+The driver checks that the requested roots belong to the client module,
+includes them in the two kernel replays, and records the input hashes.
+Read the statements too. A root can be any client declaration.
+
+### Time a proof edit
+
+Build the [edit command](../tactic/README.md#edit-a-proof) and use the
+two directories above. Each session loads its fixed dependencies once.
+The source session needs no machine model.
+
+```sh
+cargo build --release -p heather-k1-modules --example proof_edit
+python3 examples/c/record_trials.py target/activate-source --out target/try-source
+python3 examples/c/record_trials.py target/activate-calls --out target/try-calls
+```
+
+[The experiment](../record_trials.py) times checks after one warm-up.
+Each edit replaces all declarations in the client. The time covers
+elaboration and arena checking. Startup, file I/O, export, negative
+controls and the reference replay are separate. Both sessions end by
+resubmitting the whole original client and comparing its export **byte
+for byte** with the standalone proof.
+
+One run with the release binaries gave the following wall times.
+Other checks were running on the same machine.
+
+| Edit | Shared entries | Startup | Successful edits | Median per edit | Rejections | Final repair |
+|---|---:|---:|---:|---:|---:|---:|
+| One order of all four field claims for both files on both models | 7,080 | 2.22 s | 24 | 63.5 ms | 12 | 85.7 ms |
+| One file and one compiled object through return | 29,634 | 22.45 s | 20 | 201.2 ms | 50 | 1.34 s |
+
+The source controls change one of the four values, omit the last change
+or repeat the first. Each runs on both models. The machine controls
+shift the entry, shorten the interval, supply the other file's
+certificate, use the wrong register proof or omit the initialized
+counter. Each runs on every object. The repair restores **all** claims
+in the original client, including both files for all ten objects in
+the second run.
+
+The two kernels also checked the 48 combined source theorems (96 file
+applications) in `orders/proof.k1` and the 20 machine applications
+in the original `client/proof.k1`. The second replay selected 15,008
+entries. These measurements concern edits to a contract or a proof.
+Changing C or object bytes requires rechecking the affected imports.
+
 ## Check libuv's queue initializer
 
 Run at the repository root with a fresh output directory. Set `LIBUV` to
