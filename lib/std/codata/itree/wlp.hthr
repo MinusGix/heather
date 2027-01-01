@@ -1,0 +1,135 @@
+// Weakest liberal preconditions for open computations. Every
+// visible call must meet its obligations, even if it never gets
+// an answer. Only valid answers require a continuation proof.
+// No assertion of progress is implicit in a postcondition.
+export import self::core;
+export import self::trace;
+export import self::sim;
+import std::core::logic;
+
+fn Trace::Meets<R>(E: Events, ct: Contract(E), P: R → Sort, tr: Trace<R>(E)) → Sort {
+    Trace::Valid(E, ct, tr) → Trace::Owes(E, ct, tr) ∧ ((r: R) → Trace::ReturnsWith(E, tr, r) → P(r))
+}
+
+fn ITree::Wlp<R>(E: Events, ct: Contract(E), t: ITree<R>(E), P: R → Sort) → Sort {
+    match t {
+        Ret(r) => P(r),
+        Tau(_) with (next) => next,
+        Vis(c, _) with (next) => ct.owes(c) ∧ ((a: E.Resp(c)) → ct.valid(c, a) → next(a)),
+        Cut => Unit,
+    }
+}
+
+theorem Trace::meets_end<R>(E: Events, ct: Contract(E), P: R → Sort): Meets(E, ct, P, TEnd) {
+    λ _ => ⟨Triv, λ _ h => false_elim(h)⟩
+}
+
+theorem ITree::wlp_trace<R>(E: Events, ct: Contract(E), t: ITree<R>(E), P: R → Sort):
+    Wlp(E, ct, t, P) → (tr: Trace<R>(E)) → IsTrace(E, t, tr) → Trace::Meets(E, ct, P, tr)
+{
+    match t {
+        Ret(x) => λ h tr (it: RetTrace<R>(E, x, tr)) => match it {
+            Stopped(at) => tree_subst(tree_flip(at), λ y _ => Trace::Meets(E, ct, P, y), Trace::meets_end(E, ct, P)),
+            TraceReturned(at) => tree_subst(tree_flip(at), λ y _ => Trace::Meets(E, ct, P, y),
+                λ _ => ⟨Triv, λ _ eq => tree_subst(eq, λ r _ => P(r), h)⟩),
+        },
+        Tau(_) with (next) => next,
+        Vis(c, k) with (next) => λ h tr (it: VisTrace<R>(E, c, tr, λ a s => IsTrace(E, k(a), s))) => match it {
+            Prefix(at) => tree_subst(tree_flip(at), λ y _ => Trace::Meets(E, ct, P, y), Trace::meets_end(E, ct, P)),
+            TracePending(at) => tree_subst(tree_flip(at), λ y _ => Trace::Meets(E, ct, P, y),
+                λ _ => ⟨h.left, λ _ bad => false_elim(bad)⟩),
+            Answered(a, s, at, sub) => tree_subst(tree_flip(at), λ y _ => Trace::Meets(E, ct, P, y), λ valid => {
+                have after := next(a, h.right(a, valid.left), s, sub, valid.right);
+                ⟨⟨h.left, after.left⟩, after.right⟩
+            }),
+        },
+        Cut => λ _ tr it => tree_subst(tree_flip(CutTrace::ended(E, tr, it)),
+            λ y _ => Trace::Meets(E, ct, P, y), Trace::meets_end(E, ct, P)),
+    }
+}
+
+// Conversely, testing every finite observation suffices. The pending
+// trace supplies the call obligation even for an empty response type.
+theorem ITree::wlp_of_traces<R>(E: Events, ct: Contract(E), t: ITree<R>(E), P: R → Sort):
+    ((tr: Trace<R>(E)) → IsTrace(E, t, tr) → Trace::Meets(E, ct, P, tr)) → Wlp(E, ct, t, P)
+{
+    match t {
+        Ret(x) => λ h => h(TRet(x), TraceReturned(Refl()), Triv).right(x, Refl()),
+        Tau(_) with (next) => next,
+        Vis(c, _) with (next) => λ h =>
+            ⟨h(TCall(c), TracePending(Refl()), Triv).left, λ a v => next(a, λ s sub w => {
+                have after := h(TAns(c, a, s), Answered(a, s, Refl(), sub), ⟨v, w⟩);
+                ⟨after.left.right, after.right⟩
+            })⟩,
+        Cut => λ _ => Triv,
+    }
+}
+
+theorem ITree::wlp_below<R>(
+    E: Events, ct: Contract(E), t, u: ITree<R>(E), P: R → Sort,
+    below: Below(E, t, u),
+    h: Wlp(E, ct, u, P),
+): Wlp(E, ct, t, P) {
+    wlp_of_traces(E, ct, t, P, λ tr it => wlp_trace(E, ct, u, P, h, tr, IsTrace::of_below(E, t, u, tr, below, it)))
+}
+
+theorem ITree::wlp_mono<R>(
+    E: Events, ct: Contract(E), t: ITree<R>(E), P, Q: R → Sort,
+    step: (r: R) → P(r) → Q(r),
+): Wlp(E, ct, t, P) → Wlp(E, ct, t, Q) {
+    match t {
+        Ret(r) => step(r),
+        Tau(_) with (next) => next,
+        Vis(_, _) with (next) => λ h => ⟨h.left, λ a v => next(a, h.right(a, v))⟩,
+        Cut => λ _ => Triv,
+    }
+}
+
+theorem ITree::wlp_bind<A, B>(
+    E: Events, ct: Contract(E), t: ITree<A>(E), k: A → ITree<B>(E), P: A → Sort, Q: B → Sort,
+    then: (a: A) → P(a) → Wlp(E, ct, k(a), Q),
+): Wlp(E, ct, t, P) → Wlp(E, ct, bind(E, t, k), Q) {
+    match t {
+        Ret(a) => then(a),
+        Tau(_) with (next) => next,
+        Vis(_, _) with (next) => λ h => ⟨h.left, λ a v => next(a, h.right(a, v))⟩,
+        Cut => λ _ => Triv,
+    }
+}
+
+fn Program::Wlp<R>(E: Events, ct: Contract(E), p: Program<R>(E), P: R → Sort) → Sort {
+    (n: ℕ) → ITree::Wlp(E, ct, p.at(n), P)
+}
+
+theorem Program::wlp_trace<R>(
+    E: Events, ct: Contract(E), p: Program<R>(E), P: R → Sort,
+    h: Wlp(E, ct, p, P),
+    tr: Trace<R>(E),
+    c: Produces(E, p, tr),
+): Trace::Meets(E, ct, P, tr) {
+    ITree::wlp_trace(E, ct, p.at(c.n), P, h(c.n), tr, c.h)
+}
+
+theorem Program::wlp_of_traces<R>(
+    E: Events, ct: Contract(E), p: Program<R>(E), P: R → Sort,
+    h: (tr: Trace<R>(E)) → Produces(E, p, tr) → Trace::Meets(E, ct, P, tr),
+): Wlp(E, ct, p, P) {
+    λ n => ITree::wlp_of_traces(E, ct, p.at(n), P, λ tr it => h(tr, Converges::mk(n, it)))
+}
+
+// Any implementation that refines the original inherits its proof.
+theorem Program::wlp_refines<R>(
+    E: Events, ct: Contract(E), p, q: Program<R>(E), P: R → Sort,
+    refines: Refines(E, p, q),
+    h: Wlp(E, ct, q, P),
+): Wlp(E, ct, p, P) {
+    wlp_of_traces(E, ct, p, P, λ tr c => wlp_trace(E, ct, q, P, h, tr, refines(tr, c)))
+}
+
+theorem Program::wlp_bind<A, B>(
+    E: Events, ct: Contract(E), p: Program<A>(E), q: A → Program<B>(E), P: A → Sort, Q: B → Sort,
+    first: Wlp(E, ct, p, P),
+    then: (a: A) → P(a) → Wlp(E, ct, q(a), Q),
+): Wlp(E, ct, bind(E, p, q), Q) {
+    λ n => ITree::wlp_bind(E, ct, p.at(n), λ a => q(a).at(n), P, Q, λ a h => then(a, h, n), first(n))
+}

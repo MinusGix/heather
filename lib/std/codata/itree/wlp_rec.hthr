@@ -1,0 +1,44 @@
+// Rules for reasoning at a single unfolding. External events
+// preserve the available depth. An internal call uses one layer.
+export import self::wlp;
+export import self::composition;
+import std::core::logic;
+
+namespace ITree {
+    theorem wlp_lift<A, B>(
+        D, E: Events, ct: Contract(E), f: (d: D.Cmd) → ITree<D.Resp(d)>(D.sum(E)), n: ℕ, t: ITree<A>(E),
+        k: A → ITree<B>(D.sum(E)), P: A → Sort, Q: B → Sort,
+        after: (a: A) → P(a) → Wlp(E, ct, mrec(D, E, f, Succ(n), k(a)), Q),
+    ): Wlp(E, ct, t, P)
+        → Wlp(E, ct, mrec(D, E, f, Succ(n), bind(D.sum(E),
+            translate(E, D.sum(E), EventMap::right(D, E), t), k)), Q)
+    {
+        match t {
+            Ret(a) => after(a),
+            Tau(_) with (ih) => ih,
+            Vis(_, _) with (ih) => λ h => ⟨h.left, λ a v => ih(a, h.right(a, v))⟩,
+            Cut => λ _ => Triv,
+        }
+    }
+
+    theorem wlp_mrec_bind<A: Sort, B: Sort>(
+        D, E: Events, ct: Contract(E), f: (d: D.Cmd) → ITree<D.Resp(d)>(D.sum(E)), n: ℕ, t: ITree<A>(D.sum(E)),
+        k: A → ITree<B>(D.sum(E)), P: A → Sort, Q: B → Sort,
+        first: Wlp(E, ct, mrec(D, E, f, n, t), P),
+        after: (a: A) → P(a) → Wlp(E, ct, mrec(D, E, f, n, k(a)), Q),
+    ): Wlp(E, ct, mrec(D, E, f, n, bind(D.sum(E), t, k)), Q) {
+        have bound := Sequence::bounds(D, E, f, k, n, n, t);
+        have both := wlp_bind(E, ct, mrec(D, E, f, n, t), λ a => mrec(D, E, f, n, k(a)), P, Q, after, first);
+        wlp_below(E, ct, Sequence::together(D, E, f, k, n, t), Sequence::apart(D, E, f, k, n, n, t),
+            Q, bound.left, both)
+    }
+
+    theorem wlp_recur(
+        D, E: Events, ct: Contract(E), f: (d: D.Cmd) → ITree<D.Resp(d)>(D.sum(E)), n: ℕ, d: D.Cmd, P: D.Resp(d) → Sort,
+        h: Wlp(E, ct, rec_at(D, E, f, n, d), P),
+    ): Wlp(E, ct, mrec(D, E, f, Succ(n), trigger(D.sum(E), Inl(d))), P) {
+        let call := mrec(D, E, f, Succ(n), trigger(D.sum(E), Inl(d)));
+        let step := Tau(rec_at(D, E, f, n, d));
+        wlp_below(E, ct, call, step, P, below_of_same(E, call, step, mrec_tail(D, E, f, n, d)), h)
+    }
+}
