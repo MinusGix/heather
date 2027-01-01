@@ -44,6 +44,8 @@ On `1ab363b1e600165c73351bb27f336e1a42542938` both checks failed (2 of 2) with a
 
 On that same master, `scripts/capped target/release/heather replay --fuel 100000000` reached the limit in 1 of 894 entries of the file for `given_after_rewrite` from `f51f8db12`. Replacing `up(k) + 1` with `Succ(up(k))` let the small kernel check all 894 entries. This second limit occurs in a proof that uses `4096` for `up(4096)` in the projections of the pair.
 
+With `1000000` in place of `4096` in the second example and `pair: up(1000000) = y ∧ (y = up(1000000) ∧ y = z)`, the checker on `1ab363b1e600165c73351bb27f336e1a42542938` reached its elaboration depth limit (1 of 1). The middle equation adds a cycle to the path.
+
 ## Wave A regression
 
 Both checked at `f51f8db12`. The limit on retrying expensive rewrites at `fedc95fe3` again led to two depth errors. The initial rewrite attempt has only the equation, so running out of fuel there says little about what a conjunction can prove.

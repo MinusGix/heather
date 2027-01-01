@@ -16,6 +16,14 @@ On this cloud host (4 CPU quota, 5 visible CPUs, 16 GiB), the full run at `88170
 
 For the 177 binaries in common with the [GitHub run at 1ab363b1e600](https://github.com/MinusGix/heather/actions/runs/53068742953), the sums were 25,346 CPU seconds here and 5,979 there. The checker, library and CLI tests had the same sources. GitHub ran parts on different machines, two binaries at a time on each. Rust versions, load, cache state and parallelism can differ. The ratio cannot isolate CPU speed. An earlier [breakdown of structural costs](../docs/infrastructure/structural-costs.md) also points to opening the library for each program.
 
+## Why the last few tests can take longer
+
+`HEATHER_TEST_JOBS` is an upper bound. The runner reserves 8 GiB of available memory after accounting for the previous peak of the next binary and how much those already running could grow. The last six binaries in the next run had previous peaks of 4.2 to 6.1 GiB each. With less than 16 GiB available the runner could start only one at a time, even with three jobs requested. The limit on a single binary is separate. A single run of `remembered.rs` exceeded its previous peak by over 5 GiB during the [replay regression](native-remembered-memory.md).
+
+The set of tests run can be the same while the amount of work changes. In the first run `run_calls_the_compiled_function` stopped at the first of 18 calls, `main::sum []`, with an overflow. After the compiler could finish that proof, the test reached the recursive factorial and the function taking a list index. Each new function requires a different proved runner. Repeating a function with different arguments can reuse it.
+
+Keep the sources fixed during measurements. On the second run, Rust edits during the suite caused a rebuild in the documentation tests. That command used 1,898 CPU seconds compared with 13.6 in the first run. The time for the initial build is reported separately.
+
 ## Small reproduction
 
 From a fresh directory outside the checkout, with `root` set to the absolute path to the checkout that ran the tests, write

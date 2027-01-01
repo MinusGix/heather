@@ -166,5 +166,11 @@
     "date": "2027-01-01T21:56:18Z",
     "failed": 1,
     "summary": "The small kernel reached the limit on Native::Spread::halves_lanes (1 of 327 entries) in a reduced replay at both 5,000,000 and 100,000,000 steps per declaration. The fast kernel on master rechecked all its remembered results. See native-remembered-memory."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T22:10:29Z",
+    "failed": 1,
+    "summary": "A nested conjunction with an equality cycle around up(1000000) failed at the elaboration depth limit (1 of 1) with scripts/capped target/release/heather check --root lib. See ground-after-shallow-rewrite."
   }
 ]
