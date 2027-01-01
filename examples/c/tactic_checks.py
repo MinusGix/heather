@@ -1563,6 +1563,8 @@ def exercise(tmp):
                       "import examples::c::decode::change_tests;\n"
                       "import examples::c::decode::demo;\n"
                       "import examples::c::decode::sse_tests;\n"
+                      "import examples::c::record::request;\n"
+                      "import examples::c::tactic::fulfill;\n"
                       "import examples::c::tactic::issue_tests;\n"
                       "import examples::c::tactic::fuse_tests;\n"
                       "import examples::c::tactic::store_tests;\n"

@@ -125,6 +125,66 @@ namespace C::Source::Records::Comparison::LP64 {
     return len(cases)
 
 
+def contracts(tmp):
+    text = """import examples::c::record::request;
+import examples::c::tactic::contract;
+import examples::c::tactic::avoid;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::BadContracts {
+    fn repeated(a: Args) → Changes {
+        let p := a.base(b"p");
+        let set := Store::Writes::FieldChange::store(Store::Writes::word(p, 4, 7));
+        [set, set]
+    }
+
+    theorem duplicate(model: DataModel, file: Text, a: Args,
+        parsed: load(model, file, a) = Some(steps(repeated(a)))):
+        Contract(model, file, a, repeated(a))
+    {
+        by c_contract(parsed)
+    }
+
+    theorem count(a: Args, x: BitVec(32)):
+        Store::Writes::Misses(Store::offset(a.base(b"p"), 4), 4, outputs(Request::changes(4, a, x)))
+    {
+        by c_misses
+    }
+
+    theorem before(a: Args, x: BitVec(64)):
+        Store::Writes::Misses(Store::offset(a.base(b"p"), 3), 4, outputs(Request::changes(8, a, x)))
+    {
+        by c_misses
+    }
+
+    theorem windows(v: View):
+        Object::Effect::Avoid(Request::ranges(Object::Target::windows, v),
+            Range::mk(Object::Target::windows.first(v) + bv(4, 64), 4))
+    {
+        by c_avoid
+    }
+
+    theorem past(v: View):
+        Object::Effect::Avoid(Request::ranges(Object::Target::sysv, v),
+            Range::mk(Object::Target::sysv.first(v) + bv(4, 64), 5))
+    {
+        by c_avoid
+    }
+}
+"""
+    names = ["duplicate", "count", "before", "windows", "past"]
+    errors = refuses(tmp / "bad_contracts.hthr", text, names, marker="c_contract")
+    hints = (["the contract names overlapping fields"] + ["may intersect a changed field"] * 2
+             + ["a writable range may overlap"] * 2)
+    for hint, error in zip(hints, errors, strict=True):
+        require(hint in error, error)
+    return len(names)
+
+
 def exercise(tmp):
     edit = change(b"head->count = n; (head)->next = (tail);")
     positive = proof(SOURCE, edit)
@@ -162,4 +222,4 @@ def exercise(tmp):
 """
         errors = refuses(tmp / f"{goal}.hthr", code, goal, marker="c_record_body")
         require(f"assignment {position}" in errors[0], errors)
-    return len(cases) + len(invalid) + schedule(tmp) + linkage(tmp) + effects(tmp)
+    return len(cases) + len(invalid) + schedule(tmp) + linkage(tmp) + effects(tmp) + contracts(tmp)
