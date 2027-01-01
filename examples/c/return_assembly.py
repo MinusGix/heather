@@ -34,7 +34,7 @@ def pops(row, pushes, body, activation):
     for i, r in enumerate(remaining):
         proof.append(f"have held_{r}: z.gpr.{r} = v.gpr.{r} := Work::Resident::item(stay, {i}, Refl(), Refl());")
         reg[r] = "held_" + r
-    proof.append(f"have caller: Work::Caller(own, z.mem, v, {at}) := by c_caller({activation}, h, sp);")
+    proof.append(f"have caller: Work::CallerWord(own, z.mem, v, {at}) := by c_caller({activation}, h, sp);")
     saved = "Work::Restored::saved(" + ", ".join(reg[r] for r in owner_linked.nonvolatile("sysv")) + ")"
     extra = "Refl()" if abi == "sysv" else (
         f"Work::Restored::windows({reg['rdi']}, {reg['rsi']}, Work::Resident::vectors(stay))")

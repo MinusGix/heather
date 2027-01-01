@@ -1,0 +1,47 @@
+// Separate the test from the conditional jump. The reported
+// destination refers to the input word even if the continuation
+// observes only ZF. High register bits have no bearing on this test.
+import self::via;
+import self::zero_flag;
+import examples::c::object::checkpoint;
+import std::data::bitvec::resize;
+import std::data::list::list;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Gate {
+    fn code → Code {
+        [AsmLine::mk(b"\x85\xff", Asm::test(Size::b32, Gpr::rdi, Gpr::rdi)),
+            AsmLine::mk(b"\x75\x01", Asm::jcc(Cond::notEqual, bv(1, 64))),
+            AsmLine::mk(b"\xc3", Asm::ret), AsmLine::mk(b"\xc3", Asm::ret)]
+    }
+
+    fn input(v: View) → u32 { v.gpr.rdi.resize(32) }
+
+    fn start(own: Rights, pc: Linear, z: View) → Sort { Unit }
+
+    fn flag(pc: Linear, z, w: View) → Sort { Tactic::ZeroFlag(32, input(z), w.flags.zf) }
+
+    fn exit(pc: Linear, z, w: View) → Sort {
+        (input(z) ≠ 0 ∧ w.rip = pc + bv(5, 64)) ∨ (input(z) = 0 ∧ w.rip = pc + bv(4, 64))
+    }
+
+    theorem test: Routine::Segment(code, [], 0, [2], start, Routine::Checkpoint(2, flag)) {
+        λ _ _ z _ _ => Routine::Checkpoint::mk(Refl(), c_test_zero(input(z)))
+    }
+
+    theorem branch: Routine::Next(code, [], 2, [4, 5], start, flag, exit) {
+        λ _ _ _ _ _ h _ => by c_via(5, by c_forward,
+            (λ jump => Inl(⟨h.taken(jump), Refl()⟩), λ stay => Inr(⟨h.skipped(stay), Refl()⟩)))
+    }
+
+    theorem run(
+        own: Rights, v: View,
+        p: Program(own.using([]), v.rip, code),
+    ): Eventually(own.using([]), exit(v.rip, v), v) {
+        Routine::across(test, branch, own, v.rip, v, p, Linear::plus_zero(v.rip).symm, Triv)
+    }
+}

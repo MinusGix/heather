@@ -24,7 +24,7 @@ namespace C::Object::Work::FrameExamples {
         own: Rights, v, z: View,
         h: Home(own, v, small.spills(v), z.mem),
         sp: z.gpr.rsp = small.sp(v),
-    ): Caller(own, z.mem, v, z.gpr.rsp + bv(8, 64) + bv(8, 64) + bv(8, 64)) {
+    ): CallerWord(own, z.mem, v, z.gpr.rsp + bv(8, 64) + bv(8, 64) + bv(8, 64)) {
         by c_caller(small, h, sp)
     }
 
@@ -46,7 +46,7 @@ namespace C::Object::Work::FrameExamples {
         own: Rights, v, z: View,
         h: Home(own, v, worker.spills(v), z.mem),
         sp: z.gpr.rsp = worker.sp(v),
-    ): Caller(own, z.mem, v, z.gpr.rsp + bv(104, 64)) {
+    ): CallerWord(own, z.mem, v, z.gpr.rsp + bv(104, 64)) {
         by c_caller(worker, h, sp)
     }
 
@@ -54,7 +54,7 @@ namespace C::Object::Work::FrameExamples {
         own: Rights, v, z: View,
         h: Home(own, v, windows.spills(v), z.mem),
         sp: z.gpr.rsp = windows.sp(v),
-    ): Caller(own, z.mem, v, z.gpr.rsp + bv(40, 64) + bv(8, 64) + bv(8, 64)) {
+    ): CallerWord(own, z.mem, v, z.gpr.rsp + bv(40, 64) + bv(8, 64) + bv(8, 64)) {
         by c_caller(windows, h, sp)
     }
 }

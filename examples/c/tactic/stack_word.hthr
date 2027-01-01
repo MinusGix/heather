@@ -59,7 +59,7 @@ namespace C::Object::Work {
         Refl()
     }
 
-    struct Caller(own: Rights, m: Bytewise, v: View, a: Linear) {
+    struct CallerWord(own: Rights, m: Bytewise, v: View, a: Linear) {
         top: a = v.gpr.rsp,
         target: Pop(own, m, a, v.returnTo()),
     }
@@ -83,9 +83,9 @@ theorem c_caller(
     inst d: C::Object::Work::Raised(bottom, a),
     at: OrSay(d.bytes = f.reserve + C::Object::Work::saved(f.spills(v)), "wrong offset for return address") := by compute,
     room: C::Object::Work::saved(f.spills(v)) + 8 <= 2^64 := by decide,
-): C::Object::Work::Caller(own, m, v, a) {
+): C::Object::Work::CallerWord(own, m, v, a) {
     have top := d.location(f, v, sp, C::Object::Work::saved(f.spills(v)), at).trans(
         C::Object::Work::begin(v).all(f.spills(v))
     );
-    C::Object::Work::Caller::mk(top, h.address(C::Object::Work::begin(v).keeps_top(f.spills(v), room)).at(a, top))
+    C::Object::Work::CallerWord::mk(top, h.address(C::Object::Work::begin(v).keeps_top(f.spills(v), room)).at(a, top))
 }

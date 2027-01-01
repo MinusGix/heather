@@ -188,7 +188,7 @@ return address and saved words have survived the calls.
 ```heather
 have pop_rbx: Work::Pop(own, z.mem, z.gpr.rsp + bv(8, 64), v.gpr.rbx) :=
     by c_restore_word(frame, h, sp);
-have caller: Work::Caller(own, z.mem, v, z.gpr.rsp + bv(24, 64)) :=
+have caller: Work::CallerWord(own, z.mem, v, z.gpr.rsp + bv(24, 64)) :=
     by c_caller(frame, h, sp);
 ```
 
@@ -267,6 +267,37 @@ When a block stops immediately **before** a direct call, use
 [The rule](site.hthr) checks the instruction at the claimed offset,
 its length and its destination. Linking the call to a named symbol
 and proving a response are separate obligations.
+
+### Carry a branch condition across a block boundary
+
+The [six-byte example](flag_tests.hthr) tests EDI, then branches to
+one of two returns. We want to know **which input** makes the branch
+jump. The high half of RDI is immaterial. Split the proof at byte two,
+where TEST has set the flags and JNE has yet to read them.
+
+```heather
+theorem test: Routine::Segment(code, [], 0, [2], start, Routine::Checkpoint(2, flag)) {
+    λ _ _ z _ _ => Routine::Checkpoint::mk(Refl(), c_test_zero(input(z)))
+}
+
+theorem branch: Routine::Next(code, [], 2, [4, 5], start, flag, exit) {
+    λ _ _ _ _ _ h _ => by c_via(5, by c_forward,
+        (λ jump => Inl(⟨h.taken(jump), Refl()⟩), λ stay => Inr(⟨h.skipped(stay), Refl()⟩)))
+}
+```
+
+[ZeroFlag](zero_flag.hthr) names the word and the actual bit. Its
+`zero` and `nonzero` proofs handle JE. Use `taken` and `skipped` for
+JNE. Use `c_compare_zero(n)` for a comparison against zero, or
+`c_test_eax(n)` after a 32-bit load clears the upper half.
+
+[Routine::across](../object/checkpoint.hthr) composes the two blocks
+with `Eventually::then`. The first must establish both the PC and
+the intermediate facts. The second must work for **every** state
+satisfying those facts under the original entry conditions. It
+cannot assume unmentioned registers kept their values. The same
+rule can carry a [packed vector](../submit/packed.hthr) into a store
+or [an idle count](../post/gate.hthr) into the wake-up decision.
 
 ### Read a negative integer in EAX
 

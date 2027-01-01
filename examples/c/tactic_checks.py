@@ -1470,6 +1470,39 @@ namespace C::Object::Routes {
 """
 
 
+FLAGS = """import examples::c::tactic::flag_tests;
+import examples::c::tactic::zero_flag;
+import examples::c::object::checkpoint;
+import std::data::bitvec::resize;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Gate {
+    theorem wrong_operand(x, y: u32): Tactic::ZeroFlag(32, y, beq(x & x, bv(0, 32))) {
+        c_test_zero(x)
+    }
+    theorem full_width(x: u64): Tactic::ZeroFlag(64, x, beq(x.resize(32) & x.resize(32), bv(0, 32))) {
+        c_test_zero(x)
+    }
+    theorem threshold(x: u32): Tactic::ZeroFlag(32, x, beq(x - bv(1, 32), bv(0, 32))) {
+        c_compare_zero(x)
+    }
+    theorem flipped(x: u32, b: Bool, h: Tactic::ZeroFlag(32, x, b), branch: b.not() = true): x = 0 {
+        h.skipped(branch)
+    }
+    theorem stale(x: u32, b, old: Bool, h: Tactic::ZeroFlag(32, x, b), branch: old = true): x = 0 {
+        h.zero(branch)
+    }
+    theorem wrong_pc: Routine::Segment(code, [], 0, [2], start, Routine::Checkpoint(3, flag)) {
+        λ _ _ z _ _ => Routine::Checkpoint::mk(Refl(), c_test_zero(input(z)))
+    }
+    theorem earlier: Routine::Next(code, [], 1, [4, 5], start, flag, exit) { branch }
+}
+"""
+
+
 def shifted_pops(tmp):
     # One new error per declaration. All goals refer to the real frame
     # examples, each at the wrong offset or for the wrong register.
@@ -1485,7 +1518,7 @@ namespace C::Object::Work::FrameExamples {"""]
                                      ("off_by_byte", "worker", 95, "r15"), ("early", "worker", 96, None),
                                      ("wrong_abi", "small", 56, None)]:
         addr = "z.gpr.rsp" + (f" + bv({offset}, 64)" if offset else "")
-        goal = f"Pop(own, z.mem, {addr}, v.gpr.{reg})" if reg else f"Caller(own, z.mem, v, {addr})"
+        goal = f"Pop(own, z.mem, {addr}, v.gpr.{reg})" if reg else f"CallerWord(own, z.mem, v, {addr})"
         tactic = "c_restore_word" if reg else "c_caller"
         body.append(f"""
     theorem {name}(
@@ -1512,6 +1545,7 @@ def exercise(tmp):
                       "import examples::c::tactic::displacement_tests;\n"
                       "import examples::c::tactic::immediate_tests;\n"
                       "import examples::c::tactic::via_tests;\n"
+                      "import examples::c::tactic::flag_tests;\n"
                       "import examples::c::tactic::stack_word_tests;\n"
                       "import examples::c::writes::alias;\n"
                       "import examples::c::writes::change;\n"
@@ -1745,6 +1779,13 @@ def exercise(tmp):
         if hint not in msg:
             raise ValueError(msg)
     count += len(routes)
+    flags = re.findall(r"theorem (\w+)[(:]", FLAGS)
+    errors = refuses(tmp / "bad_flags.hthr", FLAGS, flags, marker="type mismatch")
+    hints = ["type mismatch"] * 5 + ["`Refl()` proves an equality", "type mismatch"]
+    for msg, hint in zip(errors, hints, strict=True):
+        if hint not in msg:
+            raise ValueError(msg)
+    count += len(flags)
     count += shifted_pops(tmp)
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 
