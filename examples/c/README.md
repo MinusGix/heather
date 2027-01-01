@@ -868,6 +868,27 @@ fixed, then compares its full export byte for byte against the fresh
 proof replayed above. The receipt separates setup, first check and
 repeat samples. Changing the imports requires a fresh session.
 
+### Continue from a lock reply
+
+Import `examples::c::owner::finished` alongside the checked pair.
+The result depends on what the provider promises.
+
+| What you have | What you can prove |
+| --- | --- |
+| An entry reached by `providers.reaches` and a particular service reply | [`Provider::observe`](owner/complete.hthr) follows that reply through the wrapper. The postcondition names the same service state, register value and source outcome. |
+| A returning implementation for each reached provider | [`Extension::run`](owner/finished.hthr) starts both machine paths at their respective callback entries. The service specification receives the same C field address in both executions. Each contract maps it through its own live layout. |
+| A provider that gives only successful replies | `Completion::resumed` proves each path resumes at the byte after its callback's lock call, with the pre-call stack pointer and the memory left by the provider. |
+| A provider that determines its reply and final state at the given input | `Completion::compare` proves the two replies, resulting service states and source exits agree. This also allows a deterministic error. |
+
+On Linux the provider must preserve the outer return word. The
+error code is taken before Clang's `pop rax`. The failure path ends
+at the named handler. On Windows there is no integer status from
+`EnterCriticalSection` and no second return to simulate. The common
+`HasReturned` contract covers RBX, RBP and R12–R15. A continuation
+using other Windows nonvolatile registers needs those facts too.
+The [source comparison rules](relay/answers.hthr) can be used
+independently of the two executables or any termination claim.
+
 ### Check an object you already have
 
 Use the output of `--load` with an existing x86-64 ELF or COFF object.

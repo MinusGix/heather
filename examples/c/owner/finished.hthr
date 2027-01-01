@@ -1,0 +1,70 @@
+// Two compilations can record the same service observation without
+// sharing machine addresses. Derive agreement on the observable exit
+// from the provider relation, or use its weaker success condition.
+export import self::serve;
+export import examples::c::relay::answers;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    theorem Completion::resumed<A, S>(
+        { c: Callback }, { k: Mutex }, { own: Rights }, { bias, arg: Linear }, { v, y: View },
+        { q: Source::Relay::Context<A, S> }, { f: Forward::Contract(q) }, { src: Source::Text },
+        { d: Source::Relay::Definition }, a: Completion(c, k, own, bias, arg, v, q, f, src, d, y),
+        success: q.Succeeds(d.call),
+    ): Resumed(c, bias, v, a.visit.wrapper, a.received, y) {
+        match a.path {
+            Inl(ok) => ok.right.right,
+            Inr(err) =>
+                false_elim(Source::Relay::different(b"abort", err.right.left.symm.trans(a.source.normal(success)))),
+        }
+    }
+
+    theorem Completion::compare<A, S>(
+        { q: Source::Relay::Context<A, S> }, { f, j: Forward::Contract(q) }, { src: Source::Text },
+        { d: Source::Relay::Definition }, { c, e: Callback }, { k, m: Mutex }, { left, right: Rights },
+        { i, a, b, h: Linear }, { v, y, w, z: View }, before: Completion(c, k, left, i, a, v, q, f, src, d, y),
+        after: Completion(e, m, right, b, h, w, q, j, src, d, z),
+        single: q.Functional(d.call),
+    ):
+        k.kind().reply(before.received) = m.kind().reply(after.received)
+            ∧ before.response.reports.state = after.response.reports.state
+            ∧ before.out = after.out
+    {
+        let same := before.source.compare(after.source, single);
+        ⟨before.result.symm.trans(same.left).trans(after.result), same.right⟩
+    }
+
+    theorem Extension::run<S>(
+        { x: Source::Owner::Slices }, { s: Source::Owner::Site }, { values: List<ℕ> }, { l: Source::Owner::Layout },
+        { old, new: Chain }, { k, m: Mutex }, { src: Source::Text }, { d: Source::Relay::Definition },
+        p: Extension(x, s, values, l, old, new, k, m, src, d),
+        { t: Store::Subobject::Runtime }, { a, h: Store::Address }, { now: Store::Pointers::Heap },
+        stable: Store::Subobject::Stable(t, s, l, a, h, now),
+        { f, j: Transfer::Layout(t.objects.space) }, { i, b: Linear }, { left, right: Rights },
+        { v, u, z, y, w, r: View },
+        before: Handoff(old, s, l, t, f, a, h, i, left, v, z, w),
+        after: Handoff(new, s, l, t, j, a, h, b, right, u, y, r),
+        one: Access(old.work, k, left, i, w),
+        two: Access(new.work, m, right, b, r),
+        spec: Spec<S>, first, second: Realization(spec.at(Store::offset(a, l.path.target))),
+        lock: Service(old.work, k, left, i, f.at(Store::offset(a, l.path.target)), w,
+            spec.at(Store::offset(a, l.path.target)), first.using(f), d),
+        other: Service(new.work, m, right, b, j.at(Store::offset(a, l.path.target)), r,
+            spec.at(Store::offset(a, l.path.target)), second.using(j), d),
+    ):
+        Store::Subobject::Entry(x, s, l, t, a, h, now)
+            ∧ Eventually(left, λ end => Completion(old.work, k, left, i, f.at(Store::offset(a, l.path.target)), w,
+                spec.at(Store::offset(a, l.path.target)), first.using(f), src, d, end), w)
+            ∧ Eventually(right, λ end => Completion(new.work, m, right, b, j.at(Store::offset(a, l.path.target)), r,
+                spec.at(Store::offset(a, l.path.target)), second.using(j), src, d, end), r)
+    {
+        let arrivals := p.reaches(stable, before, after, one, two);
+        ⟨arrivals.left,
+            p.before.serve(before.notified.sound, one, lock, Refl(), arrivals.right.left),
+            p.after.serve(after.notified.sound, two, other, Refl(), arrivals.right.right)⟩
+    }
+}
