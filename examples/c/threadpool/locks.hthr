@@ -1,0 +1,61 @@
+// Abstract the two locks mentioned in worker's deadlock comment.
+// The loop mutex is the mutex of the job's own loop. A provider
+// for wait atomically releases the pool mutex and blocks, then
+// reacquires it before returning to the same abstract state.
+export import self::worker;
+export import examples::c::control::protocol;
+export import examples::c::tactic::protocol;
+import std::core::equality;
+import std::core::bool;
+import std::core::logic;
+import std::data::list::list;
+
+namespace C::Source::Worker {
+    generate decidable_eq(Mutex);
+
+    inductive Held {
+        neither,
+        one(m: Mutex),
+    }
+
+    generate decidable_eq(Held);
+
+    fn global → Held { Held::one(Mutex::pool) }
+
+    fn local → Held { Held::one(Mutex::loop) }
+
+    fn requires(a: Action) → Held {
+        match a {
+            name_thread => Held::neither,
+            post => Held::neither,
+            clear_argument => Held::neither,
+            lock(_) => Held::neither,
+            unlock(m) => Held::one(m),
+            recover => Held::neither,
+            work => Held::neither,
+            clear_work => local,
+            append(Item::completed) => local,
+            send => local,
+            _ => global,
+        }
+    }
+
+    fn leaves(a: Action) → Held {
+        match a {
+            lock(m) => Held::one(m),
+            unlock(_) => Held::neither,
+            _ => requires(a),
+        }
+    }
+
+    fn policy → Control::Protocol<Action, Held> { Control::Protocol::mk(requires, leaves, global) }
+
+    theorem order<S, F>(
+        { e: Events }, { ops: Control::Machine<Action, Test, S, F>(e) }, { ct: Contract(e) }, { held: Held → S → Sort },
+        law: Control::Follows(e, ops, ct, policy, held),
+        s: S,
+        free: held(Held::neither, s),
+    ): worker.Safe(ops.logical(), ct, s, Control::Post::procedure(held(Held::neither))) {
+        by c_protocol(law, free, [global, global])
+    }
+}

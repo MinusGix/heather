@@ -1,0 +1,25 @@
+// Two judgments suffice to check a structured protocol. Each
+// primitive must implement its transition, and the order of those
+// transitions must work for both answers to every test.
+export import examples::c::control::certify;
+import std::core::bool;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_protocol<A, Q, S, F, L>(
+    { e: Events }, { ops: C::Source::Control::Machine<A, Q, S, F>(e) }, { ct: Contract(e) },
+    { policy: C::Source::Control::Protocol<A, L> }, { holds: L → S → Sort },
+    { c: C::Source::Control::Stmt<A, C::Source::Control::Logic<Q>> }, { start, end: L }, { s: S },
+    law: C::Source::Control::Follows(e, ops, ct, policy, holds),
+    initial: holds(start, s),
+    hints: List<L>, inst d: DecEq<L>,
+    count: OrSay(hints.len() = c.loops(), "supply one state per loop in source order") := by compute,
+    order: OrSay(C::Source::Control::Flow::check(d, policy, c)(hints,
+        C::Source::Control::Accepts::procedure(d, end), start) = true,
+        "a path violates the protocol or ends in the wrong state") := by compute,
+): c.Safe(ops.logical(), ct, s, C::Source::Control::Post::procedure(holds(end))) {
+    C::Source::Control::Certify::check(d, law, c, hints, C::Source::Control::Accepts::procedure(d, end),
+        C::Source::Control::Post::procedure(holds(end)),
+        C::Source::Control::Sound::procedure(d, holds, end), start, order, s, initial)
+}

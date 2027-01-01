@@ -1,0 +1,62 @@
+// Lift a protocol on abstract states to control flow over an
+// arbitrary machine. A primitive may change the entire concrete
+// state as long as it implements its local transition. Every
+// primitive test preserves the state in which testing is legal.
+export import self::preserves;
+import std::core::bool;
+import std::core::result;
+
+namespace C::Source::Control {
+    struct Protocol<A, L> {
+        before: A → L,
+        after: A → L,
+        testing: L,
+    }
+
+    struct Follows<A, Q, S, F, L>(
+        e: Events, ops: Machine<A, Q, S, F>(e), ct: Contract(e), policy: Protocol<A, L>, holds: L → S → Sort,
+    ) {
+        act: (a: A) → (s: S) → holds(policy.before(a), s)
+            → ops.action(ct, a, s, holds(policy.after(a))),
+        test: (q: Q) → (s: S) → holds(policy.testing, s)
+            → Maintains(ct, holds(policy.testing), ops.test(q, s)),
+    }
+
+    namespace Follows<A, Q, S, F, L>(
+        { e: Events }, { ops: Machine<A, Q, S, F>(e) }, { ct: Contract(e) },
+        { policy: Protocol<A, L> }, { holds: L → S → Sort },
+        law: Follows(e, ops, ct, policy, holds),
+    ) {
+        theorem move(
+            a: A, s: S,
+            h: holds(policy.before(a), s),
+            { p: S → Sort },
+            next: (v: S) → holds(policy.after(a), v) → p(v),
+        ): ops.logical().action(ct, a, s, p) {
+            let t := ops.act(a, s);
+            let q := holds(policy.after(a));
+            ITree::wlp_mono(e, ct, t, λ r => succeeds(q, r), λ r => succeeds(p, r),
+                λ r => succeeds_mono(q, p, next, r), law.act(a, s, h))
+        }
+
+        theorem fork(
+            q: Logic<Q>, s: S,
+            h: holds(policy.testing, s),
+            { yes, no: S → Sort },
+            left: (v: S) → holds(policy.testing, v) → yes(v),
+            right: (v: S) → holds(policy.testing, v) → no(v),
+        ): ops.logical().condition(ct, q, s, yes, no) {
+            let keep := holds(policy.testing);
+            let pred := λ (a: Bool × S) => keep(a.snd);
+            let post := λ (a: Bool × S) => decide(yes, no, a);
+            have cases: (a: Bool × S) → pred(a) → post(a) :=
+                λ a => match a {
+                    (true, v) => left(v),
+                    (false, v) => right(v),
+                };
+            have all := q.preserves(ct, ops.test, keep, law.test, s, h);
+            ITree::wlp_mono(e, ct, q.run(ops.test)(s), λ r => succeeds(pred, r), λ r => succeeds(post, r),
+                λ r => succeeds_mono(pred, post, cases, r), all)
+        }
+    }
+}

@@ -1,0 +1,76 @@
+// Check a finite protocol against the syntax. Work backwards
+// from each possible exit, merging branches by conjunction. Each
+// loop gets a proposed state at its header, in lexical order.
+export import self::protocol;
+export import self::obligations;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Control {
+    struct Accepts<L> {
+        normal: L → Bool,
+        returned: L → Bool,
+        breaking: L → Bool,
+        continuing: L → Bool,
+    }
+
+    fn Accepts::procedure<L>(d: DecEq<L>, end: L) → Accepts<L> {
+        let done := λ (x: L) => d.eq_bit(x, end);
+        Accepts::mk(done, done, λ _ => false, λ _ => false)
+    }
+
+    namespace Flow<A, L>(d: DecEq<L>, p: Protocol<A, L>) {
+        fn act(a: A, k: L → Bool, x: L) → Bool {
+            d.eq_bit(x, p.before(a)) && k(p.after(a))
+        }
+
+        // Either answer must be safe. There is no assumption that a
+        // particular value of an external test is ever returned.
+        fn test(yes, no: L → Bool, x: L) → Bool {
+            d.eq_bit(x, p.testing) && (yes(p.testing) && no(p.testing))
+        }
+
+        fn enter<Q>(c: Cycle<A, Q>, body: L → Bool, post: Accepts<L>, x: L) → Bool {
+            match c {
+                before(Some(_), _) => test(d, p, body, post.normal, x),
+                _ => body(x),
+            }
+        }
+
+        fn advance<Q>(c: Cycle<A, Q>, top: L, post: Accepts<L>, x: L) → Bool {
+            let next := λ (v: L) => d.eq_bit(v, top);
+            match c {
+                before(_, Some(a)) => act(d, p, a, next, x),
+                before(_, None) => next(x),
+                after(_) => test(d, p, next, post.normal, x),
+            }
+        }
+
+        fn inside<Q>(c: Cycle<A, Q>, top: L, post: Accepts<L>) → Accepts<L> {
+            let next := λ (v: L) => advance(d, p, c, top, post, v);
+            Accepts::mk(next, post.returned, post.normal, next)
+        }
+
+        fn check<Q>(c: Stmt<A, Q>) → List<L> → Accepts<L> → L → Bool {
+            match c {
+                skip => λ _ post => post.normal,
+                leave => λ _ post => post.returned,
+                stop => λ _ post => post.breaking,
+                next => λ _ post => post.continuing,
+                act(a) => λ _ post => act(d, p, a, post.normal),
+                branch(_, c, _) with (l, r) => λ hints post =>
+                    test(d, p, l(hints, post), r(hints.drop(c.loops()), post)),
+                seq(c, _) with (l, r) => λ hints post =>
+                    l(hints, post with { normal = r(hints.drop(c.loops()), post) }),
+                loop(spec, _) with (inner) => λ hints post x => match hints {
+                    [] => false,
+                    [top, ..more] => {
+                        let body := inner(more, inside(d, p, spec, top, post));
+                        d.eq_bit(x, top) && enter(d, p, spec, body, post, top)
+                    },
+                },
+            }
+        }
+    }
+}

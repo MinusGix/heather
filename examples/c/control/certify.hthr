@@ -1,0 +1,148 @@
+// Relate a Boolean protocol check to the actual interaction tree.
+// The tracked state may be only one part of a much larger heap.
+export import self::flow;
+import std::core::bool;
+import std::core::logic;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Control {
+    fn Covers<L, S>(holds: L → S → Sort, accept: L → Bool, good: S → Sort) → Sort {
+        (x: L) → accept(x) = true → (s: S) → holds(x, s) → good(s)
+    }
+
+    struct Sound<L, S>(holds: L → S → Sort, test: Accepts<L>, post: Post<S>) {
+        normal: Covers(holds, test.normal, post.normal),
+        returned: Covers(holds, test.returned, post.returned),
+        breaking: Covers(holds, test.breaking, post.breaking),
+        continuing: Covers(holds, test.continuing, post.continuing),
+    }
+
+    theorem covers_eq<L, S>(d: DecEq<L>, holds: L → S → Sort, y: L): Covers(holds, λ x => d.eq_bit(x, y), holds(y)) {
+        λ x eq s h => tree_subst(d.yes(x, y, eq), λ a _ => holds(a, s), h)
+    }
+
+    theorem Sound::procedure<L, S>(d: DecEq<L>, holds: L → S → Sort, y: L):
+        Sound(holds, Accepts::procedure(d, y), Post::procedure(holds(y)))
+    {
+        let finish := covers_eq(d, holds, y);
+        Sound::mk(finish, finish, λ _ eq => impossible_ft(eq), λ _ eq => impossible_ft(eq))
+    }
+}
+
+namespace C::Source::Control::Certify<A, Q, S, F, L>(
+    d: DecEq<L>, { e: Events }, { ops: Machine<A, Q, S, F>(e) }, { ct: Contract(e) },
+    { p: Protocol<A, L> }, { holds: L → S → Sort }, law: Follows(e, ops, ct, p, holds),
+) {
+    theorem act(a: A, k: L → Bool, next: S → Sort, ok: Covers(holds, k, next)):
+        Covers(holds, Flow::act(d, p, a, k), λ s => ops.logical().action(ct, a, s, next))
+    {
+        λ x yes s h => {
+            have parts := Bool::and_true_parts(d.eq_bit(x, p.before(a)), k(p.after(a)), yes);
+            have start := covers_eq(d, holds, p.before(a), x, parts.left, s, h);
+            law.move(a, s, start, ok(p.after(a), parts.right))
+        }
+    }
+
+    theorem test(
+        q: Logic<Q>, l, r: L → Bool, yes, no: S → Sort,
+        left: Covers(holds, l, yes),
+        right: Covers(holds, r, no),
+    ): Covers(holds, Flow::test(d, p, l, r), λ s => ops.logical().condition(ct, q, s, yes, no)) {
+        λ x good s h => {
+            let z := p.testing;
+            have parts := Bool::and_true_parts(d.eq_bit(x, z), l(z) && r(z), good);
+            have start := covers_eq(d, holds, z, x, parts.left, s, h);
+            have both := Bool::and_true_parts(l(z), r(z), parts.right);
+            law.fork(q, s, start, left(z, both.left), right(z, both.right))
+        }
+    }
+
+    theorem enter(
+        c: Cycle<A, Logic<Q>>, after: Accepts<L>, post: Post<S>,
+        sound: Sound(holds, after, post),
+        body: L → Bool, run: S → Sort,
+        inner: Covers(holds, body, run),
+    ):
+        Covers(holds, Flow::enter(d, p, c, body, after),
+            λ s => Proof::start(ops.logical(), ct, c, run, post, s))
+    {
+        match c {
+            before(Some(q), _) => test(d, law, q, body, after.normal, run, post.normal, inner, sound.normal),
+            _ => inner,
+        }
+    }
+
+    theorem advance(c: Cycle<A, Logic<Q>>, top: L, after: Accepts<L>, post: Post<S>, sound: Sound(holds, after, post)):
+        Covers(holds, Flow::advance(d, p, c, top, after),
+            λ s => Proof::advance(ops.logical(), ct, c, holds(top), post, s))
+    {
+        let next := λ (v: L) => d.eq_bit(v, top);
+        have again := covers_eq(d, holds, top);
+        match c {
+            before(_, Some(a)) => act(d, law, a, next, holds(top), again),
+            before(_, None) => again,
+            after(q) => test(d, law, q, next, after.normal, holds(top), post.normal, again, sound.normal),
+        }
+    }
+
+    theorem inside(c: Cycle<A, Logic<Q>>, top: L, after: Accepts<L>, post: Post<S>, sound: Sound(holds, after, post)):
+        Sound(holds, Flow::inside(d, p, c, top, after), Proof::inside(ops.logical(), ct, c, holds(top), post))
+    {
+        have more := advance(d, law, c, top, after, post, sound);
+        Sound::mk(more, sound.returned, sound.normal, more)
+    }
+
+    theorem check(c: Stmt<A, Logic<Q>>):
+        (hints: List<L>) → (after: Accepts<L>) → (post: Post<S>) → Sound(holds, after, post)
+            → Covers(holds, Flow::check(d, p, c)(hints, after),
+                λ s => c.Safe(ops.logical(), ct, s, post))
+    {
+        let m := ops.logical();
+        match c {
+            skip => λ _ _ post sound x ok s h =>
+                Proof::immediate(m, ct, Exit::normal(s), post, sound.normal(x, ok, s, h)),
+            leave => λ _ _ post sound x ok s h =>
+                Proof::immediate(m, ct, Exit::returned(s), post, sound.returned(x, ok, s, h)),
+            stop => λ _ _ post sound x ok s h =>
+                Proof::immediate(m, ct, Exit::breaking(s), post, sound.breaking(x, ok, s, h)),
+            next => λ _ _ post sound x ok s h =>
+                Proof::immediate(m, ct, Exit::continuing(s), post, sound.continuing(x, ok, s, h)),
+            act(a) => λ _ after post sound x ok s h => Proof::action(m, ct, a, s, post,
+                act(d, law, a, after.normal, post.normal, sound.normal, x, ok, s, h)),
+            branch(q, c, t) with (l, r) => λ hints after post sound x ok s h => {
+                let more := hints.drop(c.loops());
+                let yes := λ (v: S) => c.Safe(m, ct, v, post);
+                let no := λ (v: S) => t.Safe(m, ct, v, post);
+                have pass := test(d, law, q, Flow::check(d, p, c)(hints, after),
+                    Flow::check(d, p, t)(more, after), yes, no,
+                    l(hints, after, post, sound), r(more, after, post, sound), x, ok, s, h);
+                Proof::branch(m, ct, q, c, t, s, post, yes, no, pass, λ _ safe => safe, λ _ safe => safe)
+            },
+            seq(c, t) with (l, r) => λ hints after post sound x ok s h => {
+                let more := hints.drop(c.loops());
+                let mid := λ (v: S) => t.Safe(m, ct, v, post);
+                let right := Flow::check(d, p, t)(more, after);
+                let test := after with { normal = right };
+                let want := post with { normal = mid };
+                have join: Sound(holds, test, want) :=
+                    Sound::mk(r(more, after, post, sound), sound.returned, sound.breaking, sound.continuing);
+                Proof::sequence(m, ct, c, t, s, post, mid, l(hints, test, want, join, x, ok, s, h), λ _ safe => safe)
+            },
+            loop(spec, t) with (inner) => λ hints after post sound x => match hints {
+                [] => λ bad => impossible_ft(bad),
+                [top, ..more] => λ ok s h => {
+                    let within := Flow::inside(d, p, spec, top, after);
+                    let goal := Proof::inside(m, ct, spec, holds(top), post);
+                    let body := Flow::check(d, p, t)(more, within);
+                    let run := λ (v: S) => t.Safe(m, ct, v, goal);
+                    have parts := Bool::and_true_parts(d.eq_bit(x, top), Flow::enter(d, p, spec, body, after, top), ok);
+                    have first := covers_eq(d, holds, top, x, parts.left, s, h);
+                    have pass := inner(more, within, goal, inside(d, law, spec, top, after, post, sound));
+                    have start := enter(d, law, spec, after, post, sound, body, run, pass, top, parts.right);
+                    Proof::invariant(m, ct, spec, t, holds(top), run, post, start, λ _ safe => safe, s, first)
+                },
+            },
+        }
+    }
+}
