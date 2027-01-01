@@ -1,0 +1,121 @@
+// Only the second object can request fallback. Its getter always
+// captures x before doing any read, including in the fallback arm.
+import self::declaration_callbacks;
+
+namespace DeclarationTrial {
+    fn before_get(c: Case, s: State) → State {
+        match c.mode {
+            Fallback => note(NoAsync, s),
+            _ => s,
+        }
+    }
+
+    fn found(host: Host, c: Case) → Registration::Method {
+        match c.mode {
+            Fallback => AdaptDispose(Registration::adapter(host.realm, 12)),
+            _ => DirectDispose(12),
+        }
+    }
+
+    fn context(host: Host, c: Case) → Registration::Context<State> {
+        Registration::Context::mk(vm(host, c), host.realm, Registration::Symbols::mk(0, 1, by omega))
+    }
+
+    theorem first(host: Host, c: Case, s: State):
+        Registration::Selected(context(host, c), 1, c.kind(), Some(DirectDispose(11)), s, note(Lookup(1), s))
+    {
+        apply Registration::direct_choice;
+        match c {
+            Case::mk(m, _, _, _) => match m {
+                _ => ⟨Refl(), Refl()⟩,
+            },
+        }
+    }
+
+    theorem selected(
+        host: Host, c: Case, s, u: State,
+        hit: capture(host, c.read).run(before_get(c, s)) = (Ok(Object(12)), u),
+    ): Registration::Selected(context(host, c), 2, c.kind(), Some(found(host, c)), s, u) {
+        match c {
+            Case::mk(m, _, _, _) => match m {
+                Sync => Inr(⟨12, ⟨hit, Refl()⟩, Refl()⟩),
+                Async => Inl(⟨12, ⟨hit, Refl()⟩, Refl()⟩),
+                Fallback => Inr(⟨note(NoAsync, s), Inr(Refl()), Inr(⟨12, ⟨hit, Refl()⟩, Refl()⟩)⟩),
+            },
+        }
+    }
+
+    theorem throws(
+        host: Host, c: Case, s: State, ex: Value, u: State,
+        bad: capture(host, c.read).run(before_get(c, s)) = (Err(ex), u),
+    ): Registration::get(context(host, c), Object(2), c.kind()).run(s) = (Err(ex), u) {
+        match c {
+            Case::mk(m, a, r, z) => match m {
+                Sync =>
+                    Registration::first_throws(context(host, Case::mk(Sync, a, r, z)), 2, SyncDispose, s, ex, u, bad),
+                Async =>
+                    Registration::first_throws(context(host, Case::mk(Async, a, r, z)), 2, AsyncDispose, s, ex, u, bad),
+                Fallback =>
+                    Registration::failed_backup(context(host, Case::mk(Fallback, a, r, z)), 2, s, note(NoAsync, s), ex, u, Inr(Refl()), bad),
+            },
+        }
+    }
+
+    fn entered(c: Case, s: State) → State {
+        let t := before_get(c, s);
+        note(Lookup(2), t with { objects = t.objects with { captured = Some(t.lexical) } })
+    }
+
+    theorem early(
+        host: Host, c: Case, s: State, env: DeclarativeEnvironment, word: Names::BindingIdentifier,
+        body: watch(host, c.read) = live(host).read_name(word),
+        hit: entered(c, s).records(entered(c, s).lexical) = Some(env),
+        pending: env.entries(Names::spelling(word)) = BlockInit::pending(true),
+    ):
+        let error := allocate(ReferenceError, entered(c, s));
+        Registration::get(context(host, c), Object(2), c.kind()).run(s) = (Err(Object(error.fst)), error.snd)
+    {
+        let t := entered(c, s);
+        let error := allocate(ReferenceError, t);
+        have bad: watch(host, c.read).run(t) = (Err(Object(error.fst)), error.snd) := {
+            rw(body);
+            live(host).read_pending(word, t, env, Immutable(true), hit, pending)
+        };
+        throws(host, c, s, Object(error.fst), error.snd, bad)
+    }
+
+    theorem earlier(
+        host: Host, c: Case, s: State, v: Value,
+        reads: c.read = Earlier,
+        hit: live(host).read_name(a).run(entered(c, s)) = (Ok(v), entered(c, s)),
+    ):
+        Registration::Selected(context(host, c), 2, c.kind(), Some(found(host, c)), s, note(Got(seen(Ok(v))), entered(c, s)))
+    {
+        apply selected;
+        have read: watch(host, c.read).run(entered(c, s)) =
+            (Ok(Object(12)), note(Got(seen(Ok(v))), entered(c, s))) := { rw(reads, watch, hit); Refl() };
+        read
+    }
+
+    // When there is no first resource the spelling a resolves in
+    // the enclosing record. The inner record still shadows x.
+    theorem outside(
+        host: Host, s: State, env: DeclarativeEnvironment,
+        current: s.lexical = 1,
+        hit: s.records(1) = Some(env),
+        missing: env.entries(Names::spelling(a)) = None, parent: s.records(0) = Some(outer),
+    ): live(host).read_name(a).run(s) = (Ok(Symbol(10)), s) {
+        let d := live(host);
+        let key := Names::spelling(a);
+        let mode := BindingMode::Immutable(true);
+        have search: [d.here(s), ..d.outer(s)] = [d.methods(1), d.methods(0)] := {
+            rw(Statement::Live::here, current, hit, live, current);
+            Refl()
+        };
+        have no: env.has_binding(key) = false := by rw(DeclarativeEnvironment::has_binding, missing);
+        have miss := d.contains(1, key, s, env, hit);
+        rw(no) in miss;
+        have cell: outer.entries(key) = Some(LocalBinding::mk(mode, Some(Symbol(10)))) := Refl();
+        d.after_misses(a, s, s, [d.methods(1)], [], 0, outer, mode, Symbol(10), search, ⟨s, miss, Refl()⟩, parent, cell)
+    }
+}

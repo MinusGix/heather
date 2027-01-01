@@ -46,6 +46,17 @@ namespace Registration {
         Refl()
     }
 
+    theorem failed_backup<S>(
+        g: Context<S>, obj: ℕ, s, t: S, ex: Value, u: S,
+        miss: Missing(g.vm, obj, g.keys.async_dispose, s, t),
+        bad: g.vm.ops.get(obj, SymbolKey(g.keys.dispose), Object(obj)).run(t) = (Err(ex), u),
+    ): get(g, Object(obj), AsyncDispose).run(s) = (Err(ex), u) {
+        have no := missing_iff(g.vm, obj, g.keys.async_dispose, s, t).mpr(miss);
+        have err := g.vm.lookup_throws(Object(obj), SymbolKey(g.keys.dispose), ex, t, u, bad);
+        rw(fallback(g, obj, s, t, no), Eval::map, Eval::bind, lookup, err);
+        Refl()
+    }
+
     theorem second_iff<S>(g: Context<S>, obj: ℕ, r: Option<Method>, s, t: S):
         lookup(g.vm, obj, g.keys.dispose).map(adapted(g.rt)).run(s) = (Ok(r), t) ↔ Fallback(g, obj, r, s, t)
     {

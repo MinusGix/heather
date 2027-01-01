@@ -1,0 +1,90 @@
+// Reading a live binding may cross arbitrary object environments.
+// A successful search uses the store left by all the earlier misses.
+import self::live_lookup;
+import self::declaration_self;
+
+namespace Statement {
+    fn Live::read_name<S, A>(d: Live<S, A>, word: Names::BindingIdentifier) → Eval<Running<S, A>, Value> {
+        let ref <- Declaration::use_name(d.site(), word);
+        let read <- d.ops.get_value(Located(ref));
+        Eval::pure(read.value)
+    }
+}
+
+namespace Statement::Live {
+    theorem read_through<S, A>(
+        d: Live<S, A>, word: Names::BindingIdentifier, s, t: Running<S, A>,
+        ref: RefRecord<Running<S, A>, PropertyName<Running<S, A>>>,
+        found: Binding::resolve(d.site().running(s), Names::spelling(word), Omitted, d.code, d.global).run(s) = (Ok(ref), t),
+    ): d.read_name(word).run(s) = d.ops.get_value(Located(ref)).bind(λ r => Eval::pure(r.value)).run(t) {
+        have selected := trans(Declaration::spelling(d.site(), word, s), found);
+        let read := λ (r: RefRecord<Running<S, A>, PropertyName<Running<S, A>>>) =>
+            d.ops.get_value(Located(r)).bind(λ v => Eval::pure(v.value));
+        rw(read_name, Eval::bind_ok(selected, read));
+        Refl()
+    }
+
+    theorem read_at<S, A>(
+        d: Live<S, A>, word: Names::BindingIdentifier, s: Running<S, A>, env: DeclarativeEnvironment,
+        hit: s.records(s.lexical) = Some(env),
+        yes: env.has_binding(Names::spelling(word)) = true,
+    ):
+        let ref: RefRecord<Running<S, A>, PropertyName<Running<S, A>>> :=
+        Binding(d.methods(s.lexical), Names::spelling(word), Strict::is_strict(d.code));
+        d.read_name(word).run(s) = d.ops.get_value(Located(ref)).bind(λ r => Eval::pure(r.value)).run(s)
+    {
+        let ref: RefRecord<Running<S, A>, PropertyName<Running<S, A>>> :=
+            Binding(d.methods(s.lexical), Names::spelling(word), Strict::is_strict(d.code));
+        d.read_through(word, s, s, ref, d.selected(Names::spelling(word), s, env, hit, yes))
+    }
+
+    theorem read_pending<S, A>(
+        d: Live<S, A>, word: Names::BindingIdentifier, s: Running<S, A>, env: DeclarativeEnvironment, mode: BindingMode,
+        hit: s.records(s.lexical) = Some(env),
+        pending: env.entries(Names::spelling(word)) = Some(LocalBinding::mk(mode, None)),
+    ): d.read_name(word).run(s) = d.ops.error(ReferenceError).run(s) {
+        let x := Names::spelling(word);
+        let strict := Strict::is_strict(d.code);
+        have yes := env.waiting(x, mode, strict, Undefined, pending).left;
+        have no := d.unreadable(s.lexical, x, strict, s, env, mode, hit, pending);
+        rw(d.read_at(word, s, env, hit, yes), Eval::bind, no);
+        Refl()
+    }
+
+    theorem read_filled<S, A>(
+        d: Live<S, A>, word: Names::BindingIdentifier, s: Running<S, A>, env: DeclarativeEnvironment, mode: BindingMode,
+        v: Value,
+        hit: s.records(s.lexical) = Some(env),
+        filled: env.entries(Names::spelling(word)) = Some(LocalBinding::mk(mode, Some(v))),
+    ): d.read_name(word).run(s) = (Ok(v), s) {
+        let x := Names::spelling(word);
+        let strict := Strict::is_strict(d.code);
+        have yes: env.has_binding(x) = true := by rw(DeclarativeEnvironment::has_binding, filled);
+        have read := d.read_value(s.lexical, x, strict, s, env, v, hit, env.read(x, mode, strict, v, filled));
+        rw(d.read_at(word, s, env, hit, yes), Eval::bind, read);
+        Refl()
+    }
+
+    theorem after_misses<S, A>(
+        d: Live<S, A>, word: Names::BindingIdentifier, s, t: Running<S, A>,
+        prefix, suffix: List<EnvironmentMethods<Running<S, A>>>, id: ℕ, env: DeclarativeEnvironment, mode: BindingMode,
+        v: Value,
+        search: [d.here(s), ..d.outer(s)] = prefix ++ [d.methods(id), ..suffix],
+        skipped: Binding::Misses(Names::spelling(word), prefix, s, t),
+        hit: t.records(id) = Some(env),
+        filled: env.entries(Names::spelling(word)) = Some(LocalBinding::mk(mode, Some(v))),
+    ): d.read_name(word).run(s) = (Ok(v), t) {
+        let x := Names::spelling(word);
+        let strict := Strict::is_strict(d.code);
+        let ref: RefRecord<Running<S, A>, PropertyName<Running<S, A>>> := Binding(d.methods(id), x, strict);
+        have yes: env.has_binding(x) = true := by rw(DeclarativeEnvironment::has_binding, filled);
+        have present := d.contains(id, x, t, env, hit);
+        rw(yes) in present;
+        have found := Binding::resolve_iff(d.site().running(s), x, Omitted, d.code, d.global, s, (Ok(ref), t)).mpr(
+            Inr(⟨prefix, d.methods(id), suffix, t, t, search, skipped, Inl(⟨present, Refl()⟩)⟩)
+        );
+        have read := d.read_value(id, x, strict, t, env, v, hit, env.read(x, mode, strict, v, filled));
+        rw(d.read_through(word, s, t, ref, found), Eval::bind, read);
+        Refl()
+    }
+}

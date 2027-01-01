@@ -1,0 +1,151 @@
+// The object literals have fixed identities 1 and 2, and their
+// methods have identities 11 and 12. An absent async method on 2
+// exercises the promise adapter around a synchronous disposer.
+import self::declaration_trial;
+
+namespace DeclarationTrial {
+    fn watch(host: Host, read: Read) → Eval<State, Value> {
+        let d := live(host);
+        let method := Value::Object(12);
+        match read {
+            SelfRead => d.read_name(x),
+            Forward => d.read_name(z),
+            Earlier => Eval::mk(λ s => {
+                let r := d.read_name(a).run(s);
+                match r.fst {
+                    Ok(_) => (Ok(method), note(Got(seen(r.fst)), r.snd)),
+                    Err(e) => (Err(e), r.snd),
+                }
+            }),
+            AtCall => Eval::pure(method),
+        }
+    }
+
+    fn capture(host: Host, read: Read) → Eval<State, Value> {
+        Eval::mk(λ s => {
+            let t := s with { objects = s.objects with { captured = Some(s.lexical) } };
+            watch(host, read).run(note(Lookup(2), t))
+        })
+    }
+
+    fn get(host: Host, c: Case, obj: ℕ, key: PropertyKey, receiver: Value) → Eval<State, Value> {
+        if receiver != Object(obj) {
+            return wrong;
+        }
+        let first := match c.mode {
+            Sync => 0,
+            _ => 1,
+        };
+        if obj == 1 && key == SymbolKey(first) {
+            return Eval::mk(λ s => (Ok(Object(11)), note(Lookup(1), s)));
+        }
+        if obj == 2 {
+            return match c.mode {
+                Fallback => {
+                    if key == SymbolKey(1) {
+                        return Eval::mk(λ s => (Ok(Undefined), note(NoAsync, s)));
+                    }
+                    if key == SymbolKey(0) { capture(host, c.read) } else { wrong }
+                },
+                _ => if key == SymbolKey(first) { capture(host, c.read) } else { wrong },
+            };
+        }
+        wrong
+    }
+
+    fn result(action: Action, i: ℕ) → Result<Value, Value> {
+        match action {
+            Finish => Ok(Undefined),
+            Throw => Err(Symbol(i)),
+            Reject => Ok(Object(30 + i)),
+        }
+    }
+
+    // Reading the lexical identifier in the method makes a premature
+    // call or a call in the outer environment observable.
+    fn release(
+        host: Host,
+        word: Names::BindingIdentifier,
+        i: ℕ,
+        action: Action,
+        receiver: Value,
+    ) → Eval<State, Value> {
+        Eval::mk(λ s => {
+            let r := live(host).read_name(word).run(s);
+            match r.fst {
+                Ok(v) => if v == receiver && v == Object(i) {
+                    (result(action, i), note(Call(i), r.snd))
+                } else {
+                    wrong.run(r.snd)
+                },
+                Err(e) => (Err(e), note(Wrong, r.snd)),
+            }
+        })
+    }
+
+    fn lift<A>(action: Eval<DisposalTrial::State, A>) → Eval<State, A> {
+        Eval::mk(λ s => {
+            let r := action.run(s.objects.trial);
+            (r.fst, s with { objects = s.objects with { trial = r.snd } })
+        })
+    }
+
+    fn call(host: Host, c: Case, id: ℕ, receiver: Value, args: List<Value>) → Eval<State, Value> {
+        if id == 50 || id == 51 {
+            return lift(DisposalTrial::call(NoOuter, Omitted, NoTail, id, receiver, args));
+        }
+        if args.len() != 0 {
+            return wrong;
+        }
+        if id == 11 {
+            return match c.first {
+                None => wrong,
+                Some(action) => release(host, a, 1, action, receiver),
+            };
+        }
+        if id == 12 {
+            return release(host, x, 2, c.last, receiver);
+        }
+        wrong
+    }
+
+    fn vm(host: Host, c: Case) → Calls<State> {
+        let ops := live(host).ops with { get = get(host, c) };
+        let callable := λ (i: ℕ) => i == 11 || i == 12 || i == 50 || i == 51;
+        Calls::mk(ops, callable, λ i _ => call(host, c, i))
+    }
+
+    fn promise(host: Host, c: Case) → Registration::New(vm(host, c)) {
+        λ realm s => {
+            let cap: Registration::Capability<State>(vm(host, c)) :=
+                Registration::Capability::mk(34, 50, 51, λ _ => ⟨Undefined, Refl()⟩, λ _ _ => ⟨Undefined, Refl()⟩);
+            let trial := s.objects.trial;
+            let t := trial with { realm = Some(realm), promise = None };
+            (cap, match trial.realm {
+                None => s with { objects = s.objects with { trial = t } },
+                Some(_) => note(Wrong, s),
+            })
+        }
+    }
+
+    fn settle(v: Value) → Eval<State, Value> {
+        if v == Undefined {
+            return Eval::pure(Undefined);
+        }
+        if v == Object(31) {
+            return Eval::mk(λ s => (Err(Symbol(1)), s));
+        }
+        if v == Object(32) {
+            return Eval::mk(λ s => (Err(Symbol(2)), s));
+        }
+        if v == Object(34) {
+            return lift(DisposalTrial::settle(Omitted, NoTail, v));
+        }
+        wrong
+    }
+
+    fn suppress(fields: Disposal::Fields, s: State) → ℕ × State {
+        let r := DisposalTrial::suppress(fields, s.objects.trial);
+        (r.fst, s with { objects = s.objects with { trial = r.snd } })
+    }
+}

@@ -1,0 +1,139 @@
+// Each comparison runs a strict dynamic function. The outer names
+// hold the same sentinel. A getter closes over the inner x, which
+// can be inspected again after the enclosing block has already exited.
+import self::live_suppression;
+import self::disposal_observe;
+
+namespace DeclarationTrial {
+    inductive Read {
+        SelfRead,
+        Forward,
+        Earlier,
+        AtCall,
+    }
+
+    inductive Action {
+        Finish,
+        Throw,
+        Reject,
+    }
+
+    inductive Mode {
+        Sync,
+        Async,
+        Fallback,
+    }
+
+    struct Case {
+        mode: Mode,
+        first: Option<Action>,
+        read: Read,
+        last: Action,
+    }
+
+    fn Case::kind(c: Case) → Disposal::Kind {
+        match c.mode {
+            Sync => SyncDispose,
+            _ => AsyncDispose,
+        }
+    }
+
+    inductive Seen {
+        Outside,
+        First,
+        Second,
+        Waiting,
+        SameError,
+        Unexpected,
+    }
+
+    inductive Event {
+        Lookup(i: ℕ),
+        NoAsync,
+        Got(value: Seen),
+        Call(i: ℕ),
+        Wrong,
+    }
+
+    struct Observation {
+        events: List<Event>,
+        exit: DisposalTrial::Answer,
+        outer: Seen,
+        captured: Seen,
+    }
+
+    generate decidable_eq(Seen);
+
+    generate decidable_eq(Event);
+
+    generate decidable_eq(Observation);
+
+    struct Trace {
+        events: List<Event>,
+        captured: Option<ℕ>,
+        trial: DisposalTrial::State,
+    }
+
+    fn State → Sort { Statement::Level<Trace> }
+
+    // Leave all unrelated object operations, calls outside their
+    // domains and function instantiation arbitrary.
+    struct Host {
+        block: Statement::LocalBlock<Trace, Registration::Stack>,
+        realm: Builtin::Runtime,
+    }
+
+    fn a → Names::BindingIdentifier { Id(JSString::ascii("a")) }
+
+    fn x → Names::BindingIdentifier { Id(JSString::ascii("x")) }
+
+    fn z → Names::BindingIdentifier { Id(JSString::ascii("z")) }
+
+    fn outer → DeclarativeEnvironment {
+        let cell := Some(LocalBinding::mk(Immutable(true), Some(Symbol(10))));
+        let env := DeclarativeEnvironment::new(None);
+        let init := env.replace_entry(Names::spelling(a), cell).replace_entry(Names::spelling(x), cell);
+        init.replace_entry(Names::spelling(z), cell)
+    }
+
+    fn start → State {
+        Statement::Running::mk(0, None, 1, λ i => if i == 0 { Some(outer) } else { None },
+            λ _ => [], Trace::mk([], None, DisposalTrial::start))
+    }
+
+    fn note(event: Event, s: State) → State {
+        s with { objects = s.objects with { events = [event, ..s.objects.events] } }
+    }
+
+    fn wrong → Eval<State, Value> {
+        Eval::mk(λ s => (Err(Symbol(9)), note(Wrong, s)))
+    }
+
+    fn allocate(kind: Allocation, s: State) → ℕ × State {
+        let n := s.objects.trial.fresh;
+        let trial := s.objects.trial with { fresh = Succ(n) };
+        let t := s with { objects = s.objects with { trial = trial } };
+        (n, match kind {
+            ReferenceError => t,
+            _ => note(Wrong, t),
+        })
+    }
+
+    fn seen(r: Result<Value, Value>) → Seen {
+        match r {
+            Ok(Symbol(i)) => if i == 10 { Outside } else { Unexpected },
+            Ok(Object(i)) => if i == 1 { First } else { if i == 2 { Second } else { Unexpected } },
+            _ => Unexpected,
+        }
+    }
+
+    fn code → Strict::Code { DynamicCode(Some([Strict::literal("\"use strict\""), OtherStatement])) }
+
+    fn live(host: Host) → Statement::Live<Trace, Registration::Stack> {
+        let d := host.block.live;
+        let current := d with { code = code, ops = d.ops with { allocate = allocate } };
+        current with { outer = λ s => if s.lexical == 0 { [] } else { [current.methods(0)] } }
+    }
+
+    theorem strict: Strict::is_strict(code) = true { Refl() }
+}

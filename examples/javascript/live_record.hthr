@@ -32,29 +32,39 @@ namespace Statement {
         outer: Running<S, A> → List<EnvironmentMethods<Running<S, A>>>,
     }
 
-    fn Live::call_at<S, A, T>(
-        d: Live<S, A>,
+    fn call_at<S, A, T>(
+        fallback: EnvironmentMethods<Running<S, A>>,
         id: ℕ,
         invoke: DeclarativeEnvironment → Running<S, A> → Result<T, Value> × Running<S, A>,
         external: EnvironmentMethods<Running<S, A>> → Eval<Running<S, A>, T>,
     ) → Eval<Running<S, A>, T> {
         Eval::mk(λ s => match s.records(id) {
             Some(env) => invoke(env, s),
-            None => external(d.external(id)).run(s),
+            None => external(fallback).run(s),
         })
     }
 
-    fn Live::methods<S, A>(d: Live<S, A>, id: ℕ) → EnvironmentMethods<Running<S, A>> {
+    // Selecting a record method cannot depend on the rest of the
+    // resolution chain, even if the reference outlives that chain.
+    fn record_methods<S, A>(
+        ops: PropertyOps<Running<S, A>>,
+        outside: OutsideBindingDomain<Running<S, A>>,
+        fallback: EnvironmentMethods<Running<S, A>>,
+        id: ℕ,
+    ) → EnvironmentMethods<Running<S, A>> {
         let save := replace_record<S, A>(id);
-        let outside := d.outside(id);
         EnvironmentMethods::mk(
-            λ name => d.call_at(id, λ env s => (Ok(env.has_binding(name)), s), λ m => m.has_binding(name)),
-            λ name v => d.call_at(id, λ env => env.begin_here(save, outside, name, v), λ m => m.initialize_binding(name, v)),
-            λ name b => d.call_at(id, λ env => env.get_here(d.ops, outside, name, b), λ m => m.get_binding_value(name, b)),
-            λ name v b => d.call_at(id, λ env => env.put_here(save, d.ops, name, v, b), λ m => m.set_mutable_binding(name, v, b)),
-            λ name => d.call_at(id, λ env => env.remove_here(save, outside, name), λ m => m.delete_binding(name)),
+            λ name => call_at(fallback, id, λ env s => (Ok(env.has_binding(name)), s), λ m => m.has_binding(name)),
+            λ name v => call_at(fallback, id, λ env => env.begin_here(save, outside, name, v), λ m => m.initialize_binding(name, v)),
+            λ name b => call_at(fallback, id, λ env => env.get_here(ops, outside, name, b), λ m => m.get_binding_value(name, b)),
+            λ name v b => call_at(fallback, id, λ env => env.put_here(save, ops, name, v, b), λ m => m.set_mutable_binding(name, v, b)),
+            λ name => call_at(fallback, id, λ env => env.remove_here(save, outside, name), λ m => m.delete_binding(name)),
             Some(id),
         )
+    }
+
+    fn Live::methods<S, A>(d: Live<S, A>, id: ℕ) → EnvironmentMethods<Running<S, A>> {
+        record_methods(d.ops, d.outside(id), d.external(id), id)
     }
 
     fn Live::here<S, A>(d: Live<S, A>, s: Running<S, A>) → EnvironmentMethods<Running<S, A>> {
@@ -73,8 +83,8 @@ namespace Statement {
         external: EnvironmentMethods<Running<S, A>> → Eval<Running<S, A>, T>, s: Running<S, A>,
         env: DeclarativeEnvironment,
         hit: s.records(id) = Some(env),
-    ): d.call_at(id, invoke, external).run(s) = invoke(env, s) {
-        rw(Live::call_at, hit);
+    ): call_at(d.external(id), id, invoke, external).run(s) = invoke(env, s) {
+        rw(call_at, hit);
         Refl()
     }
 }

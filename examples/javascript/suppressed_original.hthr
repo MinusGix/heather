@@ -1,0 +1,36 @@
+// A callback can save an exception for an identity comparison.
+// Stop after the requested number of wrappers, even when the original
+// exception happens to be another SuppressedError object.
+import self::suppressed_chain;
+
+namespace Suppressed {
+    fn original<X>(s: Store<X>, depth: ℕ) → Value → Option<Value> {
+        match depth {
+            0 => Some,
+            Succ(_) with (prior) => λ e => match e {
+                Object(i) => match s.heap.heap.own(i, Disposal::suppressed_key) {
+                    Some(DataProperty(v, true, false, true)) => prior(v),
+                    _ => None,
+                },
+                _ => None,
+            },
+        }
+    }
+
+    theorem at_depth<X>(proto: ℕ, s: Store<X>, y: Value, xs: List<Value>):
+        ∀ head: Value, Chain(proto, y, xs, s, head) → original(s, xs.len(), head) = Some(y)
+    {
+        match xs {
+            [] => λ head h => {
+                have same: head = y := h;
+                rw(same);
+                Refl()
+            },
+            [_, ..tail] with (ih) => λ head h => {
+                have ⟨id, prev, hit, _, made, rest⟩ := h;
+                rw(hit, List::len, original, made.suppressed);
+                ih(prev, rest)
+            },
+        }
+    }
+}

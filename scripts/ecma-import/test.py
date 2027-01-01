@@ -100,6 +100,7 @@ import disposal_tree
 import resource_declaration
 import resource_declaration_tree
 import disposal_probes
+import declaration_probes
 import registration
 import registration_tree
 import resource_tests
@@ -9865,6 +9866,69 @@ class OwnershipTests(unittest.TestCase):
                 rejected = probe_results.check(path)
                 self.assertNotEqual(rejected.returncode, 0, rejected.stdout)
                 self.assertIn("ownership_check.hthr:", rejected.stdout)
+
+
+class DeclarationProbeTests(unittest.TestCase):
+    def test_matrix_covers_lookup_close_and_escaped_read(self):
+        p = declaration_probes
+        rows = list(p.cases())
+        self.assertEqual(len(rows), 74)
+        self.assertEqual(len({r.term() for r in rows}), len(rows))
+        self.assertEqual(len({tuple(r.input()) for r in rows}), len(rows))
+        for case in rows:
+            self.assertIn("verified(", "\n".join(p.certificate(case)))
+        outer = p.Case("sync", "absent", "earlier", "finish")
+        self.assertEqual(p.predict(outer), p.decode([["get-2", "read-outer", "call-2"], [], "outer", "x"]))
+        earlier = p.Case("async", "reject", "earlier", "throw")
+        self.assertEqual(p.predict(earlier), p.decode([
+            ["get-1", "get-2", "read-a", "call-2", "call-1"], [["a", "x"], True], "outer", "x"]))
+        early = p.Case("fallback", "throw", "forward", "finish")
+        self.assertEqual(p.predict(early), p.decode([
+            ["get-1", "missing", "get-2", "call-1"], [["a", "tdz"], True], "outer", "tdz"]))
+
+    def test_reject_incomplete_or_untyped_declaration_results(self):
+        for row in (None, [], [[], [], "outer"], [[], [], "outer", None],
+                    [["get"], [], "outer", "x"], [[False], [], "outer", "x"],
+                    [[], [["tdz"], False], "outer", "x"], [[], [["other"], 1], "a", "x"],
+                    [[], [[], True], "outer", "x"], [[], [["a", "x"], "yes"], "outer", "x"],
+                    [[], [["x", 0], True], "outer", "x"], [[], [], 0, "tdz"]):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                declaration_probes.decode(row)
+
+    def test_checks_each_getter_and_the_live_closure_in_the_kernel(self):
+        p = declaration_probes
+        examples = [p.Case(*args) for args in (
+            ("sync", "absent", "self", "finish"), ("sync", "absent", "earlier", "throw"),
+            ("async", "finish", "call", "reject"), ("async", "reject", "forward", "finish"),
+            ("fallback", "throw", "earlier", "throw"), ("fallback", "absent", "call", "finish"),
+            ("fallback", "throw", "self", "finish"),
+        )]
+        rows = [(c, p.predict(c)) for c in examples]
+        edits = [("Outside, Waiting", "Outside, Second"), ("Got(Outside)", "Got(First)"),
+                 ("Call(2)", "Call(2), Call(2)"), ("[1, 4]", "[4, 1]"),
+                 ("NoAsync, ", ""), ("Outside, Second", "Second, Outside"), ("Waiting", "SameError")]
+        wrong = [(c, answer.replace(old, new)) for (c, answer), (old, new) in zip(rows, edits, strict=True)]
+        self.assertTrue(all(good != bad for good, bad in zip(rows, wrong, strict=True)))
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "declaration_check.hthr"
+            probe_results.equations(p.PROBE, path, rows, wrong)
+            good = probe_results.check(path)
+            self.assertEqual(good.returncode, 0, good.stdout)
+            correct = path.read_text()
+            for old, new in (("reserve(seed, x)", "reserve(seed, a)"),
+                             ("written(initial, a, 1)", "written(initial, a, 2)"),
+                             ("Some(Err(Symbol(2)))", "Some(Ok(Undefined))"),
+                             ("Ok(Object(34))", "Ok(Object(32))")):
+                with self.subTest(witness=old):
+                    self.assertIn(old, correct)
+                    path.write_text(correct.replace(old, new, 1))
+                    rejected = probe_results.check(path)
+                    self.assertNotEqual(rejected.returncode, 0, rejected.stdout)
+                    self.assertIn(path.name + ":", rejected.stdout)
+            probe_results.equations(p.PROBE, path, wrong)
+            rejected = probe_results.check(path)
+            self.assertNotEqual(rejected.returncode, 0, rejected.stdout)
+            self.assertEqual(rejected.stdout.count(": error:"), len(wrong), rejected.stdout)
 
 
 class DisposalProbeTests(unittest.TestCase):

@@ -247,6 +247,67 @@ tracks a `null` or `undefined` binding through initialization. There
 is no method to invoke. `await using` still pauses before restoring
 the outer environment.
 
+## What does the closure see after cleanup?
+
+```js
+function retain() {
+  const x = "outer"
+  let read
+  try {
+    using x = {
+      get [Symbol.dispose]() {
+        read = () => x
+        return x
+      }
+    }
+  } catch (error) {
+    return [x, read, error]
+  }
+}
+const [outer, read, first] = retain()
+try { read() } catch (second) {
+  console.log(outer, second instanceof ReferenceError, second !== first)
+}
+```
+
+This prints `outer true true`. The second read creates a fresh `ReferenceError`.
+The captured binding is still waiting because registration failed. Try
+changing `return x` in the getter to `return function () {}`. To observe
+the normal exit as well, add `return [x, read]` after the catch. Now
+`read()` returns the resource object, even after it has been disposed.
+
+```sh
+scripts/ecma-import/compare-declaration.py --engine node --replay
+```
+
+The [fixture](../../scripts/ecma-import/declaration-cases.js) compares
+74 programs per engine. It varies the earlier resource, the getter
+body and the disposer results. It includes `using`, `await using`, and
+async lookup with a synchronous fallback. Getters record the receiver
+and methods check both `this` and the empty argument list. One case
+reads `a` with no inner declaration. [`after_misses`](../../examples/javascript/live_read.hthr)
+uses the state left by the search to find that outer binding.
+
+The [model](../../examples/javascript/declaration_observe.hthr) runs
+a list of one to three bindings. The [certificate](../../scripts/ecma-import/declaration_probes.py)
+proposes the record at entry, the state at each comma and every call,
+settlement and error allocation. [`evaluated`](../../examples/javascript/resource_paths.hthr)
+checks the registration path for lists of any length. [`verified`](../../examples/javascript/declaration_witness.hthr)
+passes the resulting stack and completion to the disposal proof.
+[`inspected`](../../examples/javascript/declaration_report.hthr) reads
+both bindings and checks the stored error descriptors and prototype.
+[`at_depth`](../../examples/javascript/suppressed_original.hthr) recovers
+the first exception by reading `suppressed` once per wrapper, so the
+identity comparison still works when cleanup also failed.
+
+Node 24.22.3, Node 26.15.1, Chromium 156.0.8078.79, Firefox 153.5.1
+and QuickJS 2026-06-04 matched all 74 predictions each. The engines
+provide observations. Heather proves each prediction independently
+of how many engines agreed. The comparison starts with fixed object
+identities and a parsed binding list. It models these particular
+callbacks, closure reads and promise settlements. It does not measure
+the timing of jobs between awaits.
+
 ## How does a method get onto the stack?
 
 ```js
@@ -700,13 +761,19 @@ and with `await using` and `async [Symbol.asyncDispose]() { await 0; await 0; co
 The browsers loaded the two texts as modules using Blob URLs.
 
 The draft [binding rule](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L21845-L21860)
-registers the resource before binding initialization.
-[ExecuteModule](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L29022-L29052)
-disposes the environment's stack after evaluation. With top-level await,
-[AsyncBlockStart](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L25411)
-handles the exit. These steps do not branch on whether `r` is exported.
-The example tests that boundary in engines. The loop theorem begins
-with a stack and makes no claim about module linking.
+registers the resource before binding initialization. Without top-level
+await, [ExecuteModule](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L29022-L29052)
+disposes the module environment's stack after evaluation.
+
+With top-level await, the same method passes a parse node to
+[AsyncBlockStart](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L52474-L52510).
+[Module evaluation](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L29418-L29444)
+and the async closure have no explicit disposal step before settlement.
+That leaves a discrepancy at this revision with the lifetime described
+for [Disposable](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L49977)
+and [AsyncDisposable](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L50010).
+Neither execution path tests whether `r` is exported. The loop theorem
+begins with a stack and makes no claim about module linking.
 
 ### Test262 checks
 

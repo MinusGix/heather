@@ -5,7 +5,7 @@ import self::live_cleanup;
 import self::registration_wrap;
 
 namespace Registration {
-    theorem direct<S>(
+    theorem direct_choice<S>(
         g: Context<S>, obj: ℕ, kind: Disposal::Kind, id: ℕ, s, t: S,
         hit: Found(g.vm, obj, first_key(g.keys, kind), id, s, t),
     ): Selected(g, obj, kind, Some(DirectDispose(id)), s, t) {
@@ -72,7 +72,7 @@ namespace Statement::UsingPair {
         let g := p.b.g;
         let m := Registration::Method::DirectDispose(id);
         let d := cleanup(g, h);
-        have picked := Registration::direct(g, p.first, p.kind, id, p.opened(s), p.opened(s), hit);
+        have picked := Registration::direct_choice(g, p.first, p.kind, id, p.opened(s), p.opened(s), hit);
         have ⟨u, reads, proof⟩ := p.self_read(m, d, k, s, picked);
         let next := λ (c: Record<Value>) (t: Level<S>) => k(c, t with { lexical = s.lexical });
         let w := p.at_call(m, s, u);

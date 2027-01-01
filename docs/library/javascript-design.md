@@ -1962,7 +1962,10 @@ connects the stack to `GetMethod`. A fallback to a synchronous method
 always contributes a method-result await, even when that method throws.
 The [engine comparison](javascript-disposal.md#checking-whole-traces)
 checks registration, method calls and the final exception chain on 315
-inputs. `compose_tests` lifts tests of individual synchronous registrations
+inputs. A [second comparison](javascript-disposal.md#what-does-the-closure-see-after-cleanup)
+runs 74 more with live bindings. It checks the values seen by the getter,
+the methods, the caller and a closure that escaped the block.
+`compose_tests` lifts tests of individual synchronous registrations
 to a theorem about an arbitrary mixed stack.
 [Reading the final heap](javascript-disposal.md#which-order-do-the-errors-come-back-in)
 recovers the errors of a sequence of throwing callbacks in registration

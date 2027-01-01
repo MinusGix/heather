@@ -1,0 +1,78 @@
+// The release functions check their receiver by reading the binding
+// while the block is still current. These lemmas also apply when the
+// other binding or a previous getter has just thrown.
+import self::declaration_observe;
+
+namespace DeclarationTrial {
+    theorem invoke_first(
+        host: Host, c: Case, s: State, env: DeclarativeEnvironment, action: Action,
+        present: c.first = Some(action),
+        hit: s.records(s.lexical) = Some(env),
+        cell: env.entries(Names::spelling(a)) = Some(LocalBinding::mk(Immutable(true), Some(Object(1)))),
+    ): handler(host, c).call(DirectDispose(11), Object(1)).run(s) = (result(action, 1), note(Call(1), s)) {
+        have read := live(host).read_filled(a, s, env, Immutable(true), Object(1), hit, cell);
+        have called: release(host, a, 1, action, Object(1)).run(s) = (result(action, 1), note(Call(1), s)) := {
+            rw(release, read);
+            Refl()
+        };
+        have direct: call(host, c, 11, Object(1), []).run(s) = (result(action, 1), note(Call(1), s)) := {
+            rw(call, present);
+            called
+        };
+        direct
+    }
+
+    theorem invoke_last(
+        host: Host, c: Case, s: State, env: DeclarativeEnvironment,
+        hit: s.records(s.lexical) = Some(env),
+        cell: env.entries(Names::spelling(x)) = Some(LocalBinding::mk(Immutable(true), Some(Object(2)))),
+    ): handler(host, c).call(DirectDispose(12), Object(2)).run(s) = (result(c.last, 2), note(Call(2), s)) {
+        have read := live(host).read_filled(x, s, env, Immutable(true), Object(2), hit, cell);
+        have called: release(host, x, 2, c.last, Object(2)).run(s) = (result(c.last, 2), note(Call(2), s)) := {
+            rw(release, read);
+            Refl()
+        };
+        called
+    }
+
+    fn adapted(s: State, trial: DisposalTrial::State) → State {
+        s with { objects = s.objects with { trial = trial } }
+    }
+
+    // At most one adapter is needed in the fixture. Its resolver pair
+    // belongs to a new capability with promise identity 34.
+    theorem via(
+        host: Host, c: Case, s: State, env: DeclarativeEnvironment,
+        fresh: s.objects.trial.realm = None,
+        hit: s.records(s.lexical) = Some(env),
+        cell: env.entries(Names::spelling(x)) = Some(LocalBinding::mk(Immutable(true), Some(Object(2)))),
+        answer: Result<Value, Value>,
+        body: result(c.last, 2) = answer,
+    ):
+        let m := Registration::Method::AdaptDispose(Registration::adapter(host.realm, 12));
+        let settled := match answer {
+            Ok(_) => Result::Ok<Value, Value>(Undefined),
+            Err(e) => Err(e),
+        };
+        handler(host, c).call(m, Object(2)).run(s) =
+        (Ok(Object(34)), adapted(note(Call(2), s), s.objects.trial with {
+            realm = Some(host.realm.current), promise = Some(settled),
+        }))
+    {
+        let f := Registration::adapter(host.realm, 12);
+        let g := vm(host, c);
+        let make := promise(host, c);
+        let cap := make(f.realm, s).fst;
+        let t := adapted(s, s.objects.trial with { realm = Some(host.realm.current), promise = None });
+        have new: make(f.realm, s) = (cap, t) := { rw(promise, fresh); Refl() };
+        let u := note(Call(2), t);
+        have called: g.call(Object(f.code), Object(2), None).run(t) = (answer, u) := {
+            rw(body.symm);
+            invoke_last(host, c, t, env, hit, cell)
+        };
+        match answer {
+            Ok(v) => Registration::resolved(g, make, f, Object(2), cap, s, t, u, v, new, called),
+            Err(e) => Registration::rejected(g, make, f, Object(2), cap, s, t, u, e, new, called),
+        }
+    }
+}

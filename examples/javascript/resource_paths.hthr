@@ -1,0 +1,110 @@
+// A path through a resource list records the states at commas.
+// None means successful registration and initialization. Some(c)
+// records the completion that escaped, including the skipped suffix.
+import self::live_resources;
+
+namespace Declaration {
+    fn AtExit<S, R>(action: Step<S, R>, s: S, out: Option<Statement::Record<Value>>, t: S) → Sort {
+        match out {
+            None => Delivers(action, s, Unused, t),
+            Some(c) => Escapes(action, s, c, t),
+        }
+    }
+
+    fn ResourcePath<S, R>(
+        q: Site<S>,
+        mode: Mode<S>,
+        xs: ResourceList,
+    ) → Inputs<S, R>(xs.syntax()) → S → Option<Statement::Record<Value>> → S → Sort {
+        match xs {
+            FirstResource(x) => λ rhs => AtExit(draft_value_binding(q, x, rhs, mode)),
+            MoreResources(_, x) with (prior) => λ data s out t =>
+                (∃ u: S, prior(data.fst, s, None, u) ∧ AtExit(draft_value_binding(q, x, data.snd, mode), u, out, t))
+                    ∨ ∃ c: Statement::Record<Value>, out = Some(c) ∧ prior(data.fst, s, Some(c), t),
+        }
+    }
+
+    theorem linked<S, R>(
+        list, last: Step<S, R>, s, u: S, out: Option<Statement::Record<Value>>, t: S,
+        done: Delivers(list, s, Unused, u),
+        reached: AtExit(last, u, out, t),
+    ): AtExit(comma_binding(list, last), s, out, t) {
+        match out {
+            None => ordered(list, last, Unused, Unused, s, u, t, done, reached),
+            Some(c) => stops(list, last, Unused, s, u, c, t, done, reached),
+        }
+    }
+
+    theorem traced<S, R>(q: Site<S>, mode: Mode<S>, xs: ResourceList):
+        ∀ data: Inputs<S, R>(xs.syntax()), ∀ s: S, ∀ out: Option<Statement::Record<Value>>, ∀ t: S,
+        ResourcePath<S, R>(q, mode, xs, data, s, out, t) → AtExit(groups<S, R>(q, xs.syntax(), data, mode), s, out, t)
+    {
+        match xs {
+            FirstResource(_) => λ _ _ _ _ h => h,
+            MoreResources(ys, x) with (ih) => λ data s out t h => {
+                let list := groups<S, R>(q, ys.syntax(), data.fst, mode);
+                let last := draft_value_binding<S, R>(q, x, data.snd, mode);
+                match h {
+                    Inl(here) => {
+                        have ⟨u, prior, reached⟩ := here;
+                        linked(list, last, s, u, out, t, ih(data.fst, s, None, u, prior), reached)
+                    },
+                    Inr(skipped) => {
+                        have ⟨c, same, prior⟩ := skipped;
+                        rw(same);
+                        skips(list, last, s, c, t, ih(data.fst, s, Some(c), t, prior))
+                    },
+                }
+            },
+        }
+    }
+
+    fn completion(out: Option<Statement::Record<Value>>) → Statement::Record<Value> {
+        match out {
+            None => Statement::Record::mk(Normal(None), None),
+            Some(c) => c,
+        }
+    }
+
+    theorem conclude<S, R>(
+        g: Registration::Ledger<S>, kind: Disposal::Kind, q: Site<S>, xs: ResourceList, data: Inputs<S, R>(xs.syntax()),
+        valid: ∥Lexical::valid(Const, xs.syntax())∥, k: Exit<S, R>, s: S, out: Option<Statement::Record<Value>>, t: S,
+        path: ResourcePath<S, R>(q, Using(g, kind), xs, data, s, out, t),
+    ): use_resources(g, kind, q, xs, data, valid, k, s) = k(completion(out), t) {
+        have end := traced<S, R>(q, Using(g, kind), xs, data, s, out, t, path);
+        rw(use_resources, supplied_kind);
+        let done := λ (_: Token) => k(Statement::Record::mk(Normal(None), None));
+        match out {
+            None => end(done, k),
+            Some(_) => end(done, k),
+        }
+    }
+}
+
+namespace Statement::ResourceBlock {
+    fn Path<S, R>(
+        b: ResourceBlock<S>,
+        kind: Disposal::Kind,
+        xs: Declaration::ResourceList,
+        data: Declaration::Inputs<Level<S>, R>(xs.syntax()),
+        s: Level<S>,
+        out: Option<Record<Value>>,
+        t: Level<S>,
+    ) → Sort {
+        Declaration::ResourcePath<Level<S>, R>(b.block.live.site(), Using(ledger(b.g), kind), xs, data, s, out, t)
+    }
+
+    theorem evaluated<S, R>(
+        b: ResourceBlock<S>, kind: Disposal::Kind, xs: Declaration::ResourceList,
+        data: Declaration::Inputs<Level<S>, R>(xs.syntax()), valid: ∥Lexical::valid(Const, xs.syntax())∥,
+        d: Driver<S, R>, k: Declaration::Exit<Level<S>, R>, s, u: Level<S>, out: Option<Record<Value>>, t: Level<S>,
+        entry: b.start(xs, valid, s) = u,
+        steps: Path<S, R>(b, kind, xs, data, u, out, t),
+    ): b.run<S, R>(kind, xs, data, valid, d, k, s)
+        = dispose_at(d, s, k, Declaration::completion(out), t)
+    {
+        have at_entry: Path<S, R>(b, kind, xs, data, b.start(xs, valid, s), out, t) := { rw(entry); steps };
+        Declaration::conclude(ledger(b.g), kind, b.block.live.site(), xs, data, valid, dispose_at(d, s, k),
+            b.start(xs, valid, s), out, t, at_entry)
+    }
+}

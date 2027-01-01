@@ -1,0 +1,112 @@
+// Check proposed intermediate states against the actual algorithms.
+// A path through registration feeds the saved stack, completion and
+// final store to the independent witness for the disposal loop.
+import self::declaration_report;
+import self::declaration_release;
+import self::resource_paths;
+
+namespace DeclarationTrial {
+    fn Path(host: Host, c: Case, s: State, out: Option<Disposal::Completion>, t: State) → Sort {
+        let p := plan(c);
+        Statement::ResourceBlock::Path<Trace, Observation>(block(host, c), c.kind(), p.xs, p.args, s, out, t)
+    }
+
+    fn ready(host: Host, c: Case) → State {
+        let p := plan(c);
+        block(host, c).start(p.xs, p.valid, start)
+    }
+
+    fn Last(expected: Observation, o: Disposal::Outcome<State>) → Sort {
+        End(o.output, o.state with { lexical = start.lexical }, expected)
+    }
+
+    fn Checked(host: Host, c: Case, out: Option<Disposal::Completion>, t: State, expected: Observation) → Sort {
+        let program := Disposal::dispose(t.slots(start.next), Declaration::completion(out));
+        Disposal::Witness(handler(host, c), program, t, Last(expected))
+    }
+
+    theorem verified(
+        host: Host, c: Case, s: State, out: Option<Disposal::Completion>, t: State, expected: Observation,
+        entry: ready(host, c) = s,
+        steps: Path(host, c, s, out, t),
+        disposed: Checked(host, c, out, t, expected),
+    ): observe(host, c) = Some(expected) {
+        let p := plan(c);
+        let b := block(host, c);
+        have run := Statement::ResourceBlock::evaluated<Trace, Observation>(b, c.kind(), p.xs, p.args, p.valid,
+            driver(host, c), observe_exit(host), start, s, out, t, entry, steps);
+        let saved := t.slots(start.next);
+        let program := Disposal::dispose(saved, Declaration::completion(out));
+        let h := handler(host, c);
+        let k := λ (r: Disposal::Completion) (u: State) => observe_exit(host, r, u with { lexical = start.lexical });
+        have post := Disposal::sound(h, program, t, Last(expected), disposed);
+        let o := Disposal::execute(h, program, t);
+        have report := inspected(host, o.output, o.state with { lexical = start.lexical }, expected, post);
+        trans(run, trans(Disposal::agrees(h, k, program, t), report))
+    }
+
+    fn reserve(env: DeclarativeEnvironment, word: Names::BindingIdentifier) → DeclarativeEnvironment {
+        env.replace_entry(Names::spelling(word), BlockInit::pending(true))
+    }
+
+    fn seed → DeclarativeEnvironment { DeclarativeEnvironment::new(Some(0)) }
+
+    fn fresh(env: DeclarativeEnvironment) → State {
+        Statement::install(start, BlockInit::State::mk(env, start.objects), [])
+    }
+
+    fn action(host: Host, c: Case, word: Names::BindingIdentifier, obj: ℕ) → Declaration::Step<State, Observation> {
+        let b := block(host, c);
+        let mode := Declaration::Mode::Using(Statement::ledger(b.g), c.kind());
+        Declaration::draft_value_binding(b.block.live.site(), word, input(Object(obj)), mode)
+    }
+
+    fn written(env: DeclarativeEnvironment, word: Names::BindingIdentifier, obj: ℕ) → DeclarativeEnvironment {
+        env.replace_entry(Names::spelling(word), Some(LocalBinding::mk(Immutable(true), Some(Object(obj)))))
+    }
+
+    fn pushed(
+        c: Case,
+        word: Names::BindingIdentifier,
+        obj: ℕ,
+        s: State,
+        env: DeclarativeEnvironment,
+        m: Registration::Method,
+        u: State,
+    ) → State {
+        Statement::ResourceBlock::captured(s.lexical, env, word, obj, c.kind(), m, s.slots(s.lexical), u)
+    }
+
+    theorem accepted(
+        host: Host, c: Case, word: Names::BindingIdentifier, obj: ℕ, s: State, env: DeclarativeEnvironment,
+        m: Registration::Method, u: State,
+        hit: s.records(s.lexical) = Some(env),
+        pending: env.entries(Names::spelling(word)) = BlockInit::pending(true),
+        got: Registration::Selected(context(host, c), obj, c.kind(), Some(m), s, u),
+        kept: u.records(s.lexical) = Some(env),
+    ): Declaration::Delivers(action(host, c, word, obj), s, Unused, pushed(c, word, obj, s, env, m, u)) {
+        let b := block(host, c);
+        have reached := Statement::ResourceBlock::reached_now<Trace, Observation>(
+            b, c.kind(), word, Object(obj), s, env, hit, pending,
+        );
+        b.acquired(c.kind(), word, s.lexical, obj, input(Object(obj)), m, s, s, u, env, reached, got, kept, pending)
+    }
+
+    theorem failed(
+        host: Host, c: Case, word: Names::BindingIdentifier, obj: ℕ, s: State, env: DeclarativeEnvironment, ex: Value,
+        u: State,
+        hit: s.records(s.lexical) = Some(env),
+        pending: env.entries(Names::spelling(word)) = BlockInit::pending(true),
+        bad: Registration::get(context(host, c), Object(obj), c.kind()).run(s) = (Err(ex), u),
+    ):
+        Declaration::Escapes(action(host, c, word, obj), s, Disposal::raised(ex),
+            Statement::save_stack(u, s.lexical, s.slots(s.lexical)))
+    {
+        let b := block(host, c);
+        let site := b.place(c.kind(), word, s.lexical);
+        have reached := Statement::ResourceBlock::reached_now<Trace, Observation>(
+            b, c.kind(), word, Object(obj), s, env, hit, pending,
+        );
+        site.getter_throws(input(Object(obj)), s, obj, s, u, ex, reached, bad)
+    }
+}

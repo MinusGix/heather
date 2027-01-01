@@ -57,16 +57,24 @@ namespace DisposalTrial {
         }
     }
 
+    // Inspect the stored fields and prototype for any suppression
+    // log, independently of the program that produced the log.
+    theorem read_log(y: Value, xs: List<Value>):
+        inspect(heap(nest(y, xs).snd), xs.len(), nest(y, xs).fst) = Threw((xs ++ [y]).map(tag), true)
+    {
+        have proof := Suppressed::chain(7, heap([]), y, xs);
+        rw(materialized) in proof;
+        inspected(heap(nest(y, xs).snd), y, xs, nest(y, xs).fst, proof)
+    }
+
     theorem readback(
         o: Disposal::Outcome<State>, y: Value, xs: List<Value>,
         thrown: o.output.effect = Throwing(nest(y, xs).fst),
         log: o.state.errors = nest(y, xs).snd,
         total: o.allocations = xs.len(),
     ): report(o) = Threw((xs ++ [y]).map(tag), true) {
-        have proof := Suppressed::chain(7, heap([]), y, xs);
-        rw(materialized) in proof;
         rw(report, thrown, log, total);
-        inspected(heap(nest(y, xs).snd), y, xs, nest(y, xs).fst, proof)
+        read_log(y, xs)
     }
 
     fn Checked(rt: Registration::Runtime<State>, point: Ready, post: Disposal::Outcome<State> → Sort) → Sort {

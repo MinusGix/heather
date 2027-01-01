@@ -1,0 +1,107 @@
+// Evaluate one list, exit through the real resource block and inspect
+// both x bindings. The scheduled promises in these cases have known
+// settlements. This projection does not observe intervening jobs.
+import self::declaration_lookup;
+import self::suppressed_original;
+
+namespace DeclarationTrial {
+    fn block(host: Host, c: Case) → Statement::ResourceBlock<Trace> {
+        let g := context(host, c);
+        let d := live(host) with { ops = g.vm.ops };
+        Statement::ResourceBlock::mk(host.block with { live = d }, g, Refl())
+    }
+
+    fn handler(host: Host, c: Case) → Disposal::Handler<Registration::Method, State> {
+        let call := Registration::invoke(vm(host, c), promise(host, c));
+        Disposal::Handler::mk(call, settle, λ s => s, suppress)
+    }
+
+    fn driver(host: Host, c: Case) → Statement::Driver<Trace, Observation> {
+        Disposal::immediate_driver(handler(host, c))
+    }
+
+    fn answer(c: Disposal::Completion, t: DisposalTrial::State) → DisposalTrial::Answer {
+        match c.effect {
+            Normal(None) => Done,
+            Returning(v) => Returned(DisposalTrial::tag(v)),
+            Throwing(v) => DisposalTrial::inspect(DisposalTrial::heap(t.errors), t.errors.len(), v),
+            _ => Malformed,
+        }
+    }
+
+    fn original(c: Disposal::Completion, t: DisposalTrial::State) → Option<Value> {
+        match c.effect {
+            Throwing(v) => Suppressed::original(DisposalTrial::heap(t.errors), t.errors.len(), v),
+            _ => None,
+        }
+    }
+
+    fn reused(prior: Option<Value>, id: ℕ) → Bool {
+        match prior {
+            Some(Object(i)) => id == i,
+            _ => false,
+        }
+    }
+
+    fn retained(c: Disposal::Completion, t: DisposalTrial::State, r: Result<Value, Value>) → Seen {
+        match r {
+            Err(Object(i)) => if reused(original(c, t), i) { SameError } else { Waiting },
+            _ => seen(r),
+        }
+    }
+
+    fn observe_exit(host: Host, c: Disposal::Completion, s: State) → Option<Observation> {
+        let d := live(host);
+        let outside := d.read_name(x).run(s);
+        match outside.snd.objects.captured {
+            None => None,
+            Some(id) => {
+                let saved := d.read_name(x).run(outside.snd with { lexical = id });
+                let o := saved.snd.objects;
+                match o.trial.events {
+                    [] =>
+                        Some(Observation::mk(o.events.rev(), answer(c, o.trial), seen(outside.fst), retained(c, s.objects.trial, saved.fst))),
+                    _ => None,
+                }
+            },
+        }
+    }
+
+    struct Plan {
+        xs: Declaration::ResourceList,
+        args: Declaration::Inputs<State, Observation>(xs.syntax()),
+        valid: ∥Lexical::valid(Const, xs.syntax())∥,
+    }
+
+    fn input(v: Value) → Declaration::Initializer<State, Observation> {
+        Declaration::immediate(v)
+    }
+
+    theorem just_x: Lexical::valid(Const, OneBinding(LexInit(x))) = true { Refl() }
+
+    theorem left_right: Lexical::valid(Const, Declaration::pair(a, x)) = true { Refl() }
+
+    theorem right_tail: Lexical::valid(Const, Declaration::pair(x, z)) = true { Refl() }
+
+    theorem all_three: Lexical::valid(Const, AddBinding(Declaration::pair(a, x), LexInit(z))) = true { Refl() }
+
+    fn plan(c: Case) → Plan {
+        let left := input(Object(1));
+        let right := input(Object(2));
+        let tail := input(Null);
+        let just := Declaration::ResourceList::FirstResource(x);
+        let both := Declaration::ResourceList::MoreResources(FirstResource(a), x);
+        match (c.first, c.read) {
+            (None, Forward) => Plan::mk(MoreResources(just, z), (right, tail), right_tail),
+            (None, _) => Plan::mk(just, right, just_x),
+            (_, Forward) => Plan::mk(MoreResources(both, z), ((left, right), tail), all_three),
+            _ => Plan::mk(both, (left, right), left_right),
+        }
+    }
+
+    fn observe(host: Host, c: Case) → Option<Observation> {
+        let p := plan(c);
+        let b := block(host, c);
+        b.run<Trace, Observation>(c.kind(), p.xs, p.args, p.valid, driver(host, c), observe_exit(host), start)
+    }
+}

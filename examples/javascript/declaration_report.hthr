@@ -1,0 +1,100 @@
+// The closure and the caller read the same spelling in two different
+// records. Certify the final cells and reuse the general lookup laws.
+import self::declaration_observe;
+import self::disposal_report;
+
+namespace DeclarationTrial {
+    fn Report(c: Disposal::Completion, t: DisposalTrial::State, answer: DisposalTrial::Answer) → Sort {
+        match answer {
+            Done => c.effect = Normal(None),
+            Threw(labels, true) =>
+                ∃ y: Value, ∃ xs: List<Value>,
+                c.effect = Throwing(DisposalTrial::nest(y, xs).fst)
+                    ∧ t.errors = DisposalTrial::nest(y, xs).snd
+                    ∧ t.errors.len() = xs.len()
+                    ∧ (xs ++ [y]).map(DisposalTrial::tag) = labels
+                    ∧ reused(Some(y), t.fresh) = false,
+            _ => Empty,
+        }
+    }
+
+    theorem reported(
+        c: Disposal::Completion, t: DisposalTrial::State, result: DisposalTrial::Answer,
+        r: Report(c, t, result),
+    ): answer(c, t) = result ∧ reused(original(c, t), t.fresh) = false {
+        match result {
+            Done => { rw(answer, original, r); ⟨Refl(), Refl()⟩ },
+            Returned(_) => false_elim(r),
+            Malformed => false_elim(r),
+            Threw(labels, shape) => match shape {
+                false => false_elim(r),
+                true => {
+                    have ⟨y, xs, thrown, log, total, same, fresh⟩ := r;
+                    let heap := DisposalTrial::heap(DisposalTrial::nest(y, xs).snd);
+                    have chain := Suppressed::chain(7, DisposalTrial::heap([]), y, xs);
+                    rw(DisposalTrial::materialized) in chain;
+                    have old := Suppressed::at_depth(7, heap, y, xs, DisposalTrial::nest(y, xs).fst, chain);
+                    rw(answer, original, thrown, total, log, same.symm, old);
+                    ⟨DisposalTrial::read_log(y, xs), fresh⟩
+                },
+            },
+        }
+    }
+
+    fn Captured(env: DeclarativeEnvironment, saved: Seen) → Sort {
+        let entry := env.entries(Names::spelling(x));
+        (entry = BlockInit::pending(true) ∧ saved = Waiting)
+            ∨ (entry = Some(LocalBinding::mk(Immutable(true), Some(Object(2)))) ∧ saved = Second)
+    }
+
+    fn End(c: Disposal::Completion, s: State, expected: Observation) → Sort {
+        s.lexical = 0
+            ∧ s.records(0) = Some(outer)
+            ∧ s.objects.captured = Some(1)
+            ∧ s.objects.trial.events = []
+            ∧ s.objects.events.rev() = expected.events
+            ∧ Report(c, s.objects.trial, expected.exit)
+            ∧ expected.outer = Outside
+            ∧ ∃ env: DeclarativeEnvironment, s.records(1) = Some(env) ∧ Captured(env, expected.captured)
+    }
+
+    theorem inspected(
+        host: Host, c: Disposal::Completion, s: State, expected: Observation,
+        proof: End(c, s, expected),
+    ): observe_exit(host, c, s) = Some(expected) {
+        have ⟨current, parent, captured, ok, path, result, outside, env, hit, stored⟩ := proof;
+        let d := live(host);
+        let mode := BindingMode::Immutable(true);
+        have header: s.records(s.lexical) = Some(outer) := { rw(current); parent };
+        have cell: outer.entries(Names::spelling(x)) = Some(LocalBinding::mk(mode, Some(Symbol(10)))) := Refl();
+        have restored := d.read_filled(x, s, outer, mode, Symbol(10), header, cell);
+        let u := s with { lexical = 1 };
+        have ⟨answered, separate⟩ := reported(c, s.objects.trial, expected.exit, result);
+        have outer_ok: seen(Ok(Symbol(10))) = expected.outer := outside.symm;
+        rw(observe_exit, restored, captured);
+        match stored {
+            Inl(no) => {
+                have pending := d.read_pending(x, u, env, mode, hit, no.left);
+                rw(pending);
+                have e: d.ops.error<State, Value>(ReferenceError).run(u) =
+                    (Err(Object(u.objects.trial.fresh)),
+                        u with { objects = u.objects with { trial = u.objects.trial with { fresh = Succ(u.objects.trial.fresh) } } }) :=
+                    Refl();
+                have inner_ok: retained(c, s.objects.trial, Err(Object(s.objects.trial.fresh))) = expected.captured := {
+                    rw(retained, separate);
+                    no.right.symm
+                };
+                have fresh: answer(c, s.objects.trial with { fresh = Succ(s.objects.trial.fresh) }) =
+                    expected.exit := answered;
+                rw(e, inner_ok, fresh, ok, path, outer_ok);
+                Refl()
+            },
+            Inr(yes) => {
+                have read := d.read_filled(x, u, env, mode, Object(2), hit, yes.left);
+                have inner_ok: retained(c, s.objects.trial, Ok(Object(2))) = expected.captured := yes.right.symm;
+                rw(read, inner_ok, ok, path, answered, outer_ok);
+                Refl()
+            },
+        }
+    }
+}
