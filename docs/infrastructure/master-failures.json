@@ -1,1 +1,8 @@
-[]
+[
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T03:09:24Z",
+    "failed": 1,
+    "summary": "scripts/test --release -p heather-k1-cli --test diagnostics a_let_is_computed_once failed in a clean checkout (1 of 1). The kernel runs out of steps on fibonacci in crates/k1-cli/tests/lets.hthr at line 34. See kernel-remembers-values-by-their-variables."
+  }
+]

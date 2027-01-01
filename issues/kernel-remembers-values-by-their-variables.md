@@ -4,7 +4,7 @@ status: open
 labels: [k1,performance,kernel,sharing]
 area: kernel
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2027-01-01
 ---
 
 ```heather
@@ -68,6 +68,10 @@ It is [question 104](../docs/questions.md), since it changes the trusted kernel.
 No proof of the library fails with it. The largest loss is `MulRow::works`, from 7.3 to 7.7 M.
 
 **In time, nothing of this can be seen.** In turns with today's kernel, and from an empty cache, `std` takes 101.8 s of CPU instead of 104.8 (4 runs each), and `native` 189.4 instead of 182.1 (3 runs each). Single runs differ by 5 to 10 %. So the reason for it isn't speed. It is that the pass can go, and that no `let` can multiply the work anymore, whatever stands around it.
+
+## 🔴 ALSO FAILING ON MASTER
+
+On 2027-01-01, `scripts/test --release -p heather-k1-cli --test diagnostics a_let_is_computed_once` failed in a clean checkout of `master` at `1ab363b1e600` (1 failure in 1 test). The kernel exhausted its step budget on `fibonacci` at [lets.hthr line 34](../crates/k1-cli/tests/lets.hthr#L34). The same proof fails before and after the first Wave A1 changes. Check where sharing is lost on the current evaluator before applying the earlier measurements above.
 
 ## Done when
 
