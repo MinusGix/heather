@@ -7191,6 +7191,52 @@ impl Checker<'_> {
 mod tests {
     use super::*;
 
+    // Run the compiled code directly. Falling back to the ordinary
+    // evaluator could hide a bad capture by still giving the right answer.
+    fn run_nat(call: &k1::Expr, limits: (usize, usize), gas: u64) -> (Option<u64>, u64, usize) {
+        let mut db = Arena::new(true);
+        db.doubts = Some(Default::default());
+        let e = db.import(call).unwrap();
+        let code = Compiler::compile_root(&db, e).ok().unwrap();
+        assert_eq!((code.chunks[0].cap_count, code.chunks[0].arity), (0, 0));
+        let mut c = db.checker(0, Fuel::new(gas));
+        let t = c.delay(e, c.vm.env()).unwrap();
+        let unit = c.vm.vm_rt.push_anon_unit(Arc::new(code)).ok().unwrap();
+        let root = c.vm.vm_rt.alloc_thunk(VmThunk::Chunk {
+            unit, chunk: 0, ls: 0, cap_off: 0, cap_len: 0,
+        }).ok().unwrap();
+        let result = match c.vm_eval_root(root, true, limits) {
+            Ok(v) => v,
+            Err(VmErr::Hard(Error::Fuel)) => return (None, c.f.remaining(), 0),
+            _ => panic!("unexpected VM exit"),
+        };
+        let fuel = c.f.remaining();
+        let steps = c.vm.vm_rt.tail_steps;
+        let v = c.readback_val(result, &mut Default::default()).ok().unwrap();
+        let Val::Lit(Num::Small(n)) = c.vm.val(v) else { panic!("expected a small number") };
+        c.vm_recheck(t, c.vm.thunk_src(t), true, v);
+        assert_eq!(c.db.doubts.as_ref().unwrap().vm_checks, 1);
+        (Some(n), fuel, steps)
+    }
+
+    #[test]
+    fn the_argument_of_a_tail_call_can_use_the_hypothesis_again() {
+        use k1::Node::*;
+        let n = Nat.expr();
+        let delay = |b| Lam(n.clone(), b).expr();
+        let state = Pi(n.clone(), n.clone()).expr();
+        // F(k+1, a) = F(k, F(k, a+1)). The inner call needs the real F(k).
+        let arg = App(Var(1).expr(), Succ(Var(0).expr()).expr()).expr();
+        let step = delay(Lam(state.clone(), delay(App(Var(1).expr(), arg).expr())).expr());
+        let fold = ElimNat(delay(state), delay(Var(0).expr()), step, NatLit(8).expr()).expr();
+        let call = App(fold, NatLit(1).expr()).expr();
+        let limits = (PERSIST_HEAP_WATERMARK, PERSIST_THUNK_WATERMARK);
+        let (answer, _, steps) = run_nat(&call, limits, 1_000_000);
+        assert_eq!(steps, 0);
+        assert_eq!(answer, Some(256));
+        assert_eq!(k1::Env::default().def_eq(0, &call, &NatLit(256).expr(), 1_000_000), Ok(true));
+    }
+
     #[test]
     fn tail_calls_spend_the_same_fuel_with_tiny_collection_thresholds() {
         use k1::Node::*;
@@ -7202,34 +7248,11 @@ mod tests {
         let step = delay(Lam(state.clone(), delay(App(Var(1).expr(), arg).expr())).expr());
         let fold = ElimNat(delay(state), delay(Var(0).expr()), step, NatLit(8).expr()).expr();
         let call = App(fold, NatLit(3).expr()).expr();
-        let run = |limits, gas| {
-            let mut db = Arena::new(true);
-            db.doubts = Some(Default::default());
-            let e = db.import(&call).unwrap();
-            let code = Compiler::compile_root(&db, e).ok().unwrap();
-            assert_eq!((code.chunks[0].cap_count, code.chunks[0].arity), (0, 0));
-            let mut c = db.checker(0, Fuel::new(gas));
-            let t = c.delay(e, c.vm.env()).unwrap();
-            let unit = c.vm.vm_rt.push_anon_unit(Arc::new(code)).ok().unwrap();
-            let root = c.vm.vm_rt.alloc_thunk(VmThunk::Chunk {
-                unit, chunk: 0, ls: 0, cap_off: 0, cap_len: 0,
-            }).ok().unwrap();
-            let result = match c.vm_eval_root(root, true, limits) {
-                Ok(v) => v,
-                Err(VmErr::Hard(Error::Fuel)) => return (None, c.f.remaining(), 0),
-                _ => panic!("unexpected VM exit"),
-            };
-            let fuel = c.f.remaining();
-            let steps = c.vm.vm_rt.tail_steps;
-            let v = c.readback_val(result, &mut Default::default()).ok().unwrap();
-            assert!(matches!(c.vm.val(v), Val::Lit(Num::Small(31))));
-            c.vm_recheck(t, c.vm.thunk_src(t), true, v);
-            assert_eq!(c.db.doubts.as_ref().unwrap().vm_checks, 1);
-            (Some(31), fuel, steps)
-        };
+        let run = |limits, gas| run_nat(&call, limits, gas);
         let usual = (PERSIST_HEAP_WATERMARK, PERSIST_THUNK_WATERMARK);
         let tiny = (32, 4);
-        let (_, left, steps) = run(usual, 1_000_000);
+        let (answer, left, steps) = run(usual, 1_000_000);
+        assert_eq!(answer, Some(31));
         assert_eq!(steps, 8);
         assert_eq!(run(tiny, 1_000_000).2, 0);
         let need = 1_000_000 - left;
