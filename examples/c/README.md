@@ -883,6 +883,10 @@ fixed, then compares its full export byte for byte against the fresh
 proof replayed above. The receipt separates setup, first check and
 repeat samples. Changing the imports requires a fresh session.
 
+To follow the successful path through the inline queue code, the
+unlock wrapper and the first loop test, use the
+[queue experiment](queue/README.md#check-the-instructions-between-lock-and-unlock).
+
 ### Continue from a lock reply
 
 Import `examples::c::owner::finished` alongside the checked pair.

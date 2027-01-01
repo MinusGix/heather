@@ -20,9 +20,10 @@ from relay_inputs import collect, programs
 from relay_proof import LOCK, guarded, imports, obj, tail
 
 SIDES = dict(original="Before", changed="After")
+UNLOCK = "uv_mutex_unlock"
 
 
-def get_inputs(clients, experiment):
+def get_inputs(clients, experiment, *, include_unlock=False):
     """Use the host thread implementation in each callback's own executable."""
     client_hash, pairs = owner_evidence.collect(clients)
     wrapper_hash, wrappers = collect(experiment)
@@ -40,18 +41,24 @@ def get_inputs(clients, experiment):
     require(set(hosts) == {p["name"] for p in pairs}, "wrong host/compiler matrix")
     for pair in pairs:
         data, r = source[hosts[pair["name"]]]
-        definition = r["source"]["functions"][LOCK]
+        definitions = r["source"]["functions"]
         path = Path(r["source"]["object"])
-        pair.update(thread=data, definition=definition)
+        pair.update(thread=data, definition=definitions[LOCK])
+        requested = {"mutex": LOCK}
+        if include_unlock:
+            pair["release"] = definitions[UNLOCK]
+            requested["unlock"] = UNLOCK
         for variant in SIDES:
             chosen = pair["programs"][variant]
             link = chosen["pool"]["linked"]
-            rows = programs(path, Path(link["image"]), Path(link["map"]), [LOCK])[LOCK]
-            require(all(z["object_sha256"] == r["source"]["object_sha256"]
-                        and z["linked"]["sha256"] == link["sha256"]
-                        and z["linked"]["map_sha256"] == link["map_sha256"] for z in rows),
-                    "mismatched thread object, image or link map")
-            chosen["mutex"] = rows
+            bodies = programs(path, Path(link["image"]), Path(link["map"]), requested.values())
+            for key, symbol in requested.items():
+                rows = bodies[symbol]
+                require(all(z["object_sha256"] == r["source"]["object_sha256"]
+                            and z["linked"]["sha256"] == link["sha256"]
+                            and z["linked"]["map_sha256"] == link["map_sha256"] for z in rows),
+                        f"{symbol} has a mismatched thread object, image or link map")
+                chosen[key] = rows
     return (client_hash, wrapper_hash), pairs
 
 
@@ -59,13 +66,13 @@ def namespace(name, side):
     return f"C::Object::Forward::Observed::{name}::{side}"
 
 
-def library(pair, version):
-    rows = pair["programs"][version]["mutex"]
+def library(pair, version, *, release=False):
+    rows = pair["programs"][version]["unlock" if release else "mutex"]
     name = pair["name"]
     side = SIDES[version]
-    ns = namespace(name, side)
-    label = name + "_" + side + "_Mutex"
-    data, definition = pair["thread"], pair["definition"]
+    ns = namespace(name, side) + ("::Unlock" if release else "")
+    label = name + "_" + side + ("_Unlock" if release else "_Mutex")
+    data, definition = pair["thread"], pair["release" if release else "definition"]
     if rows[0]["abi"] == "sysv":
         code = guarded(label, ns, rows, data, definition)
     else:
@@ -177,12 +184,12 @@ namespace C::Object::Work::Observed::{name} {{
     return goals
 
 
-def timed(dest, rounds, proof):
+def timed(dest, rounds, proof, stem="providers"):
     """Recheck just the client. Compare an independently exported proof of the same text."""
     from rapid import session
     from statistics import median
 
-    buf = dest / "providers.hthr"
+    buf = dest / (stem + ".hthr")
     trial = session(buf, [buf] * (rounds + 1))
     entries = proof["arena"]["entries"]
     rows = trial.pop("buffers")

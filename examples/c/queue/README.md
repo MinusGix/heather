@@ -95,3 +95,30 @@ In the **first** callback it queues and cancels another job. Later
 callbacks check that this new singleton remains in the shared queue
 while the detached batch drains. Each callback frees its own request.
 See [results and limits](../../../docs/surveys/c-libuv-queue.md#work-arriving-during-a-callback).
+
+## Check the instructions between lock and unlock
+
+Use the same inputs as [the provider check](../README.md#continue-from-registration-to-the-lock-provider)
+plus `uv-queues` above. These commands expect the full eight pairs of
+links. Use fresh output directories.
+
+```sh
+python3 examples/c/queue_detach.py target/uv-queues target/uv-owner target/uv-locks \
+  --out target/uv-detach --controls
+python3 examples/c/queue_agreement.py target/uv-detach --out target/uv-agreement
+```
+
+Build [proof_edit](../tactic/README.md#edit-a-proof) and add `--rounds 15`
+to either command to measure the cost of repeatedly checking its client.
+The first checks both bindings and the composition. The second keeps
+those fixed and checks one use of the theorem. Both export and compare
+the complete proof in a separate session.
+
+For example, open `WindowsGccClang/assembly.hthr`. Each version imports
+the decoded bytes from the same executable as the registration. Look
+for `transfer`, then the two applications of [`c_release`](../tactic/release.hthr)
+in `detach.hthr`. The [second driver](../queue_agreement.py) reuses
+that directory's checked modules in its own output. Its `agreement.hthr`
+is a complete example of using [`Pair::agreement`](../detach/end.hthr).
+See the [experiment](../../../docs/surveys/c-libuv-detach.md) for
+assumptions, timings and the boundary between machine and source results.

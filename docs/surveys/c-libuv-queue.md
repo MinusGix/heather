@@ -143,8 +143,10 @@ uses two word stores. For a nonempty ring it uses six. One delicate
 load reads `first->prev` after writing `last->next`. Those two nodes
 can coincide. [The load proof](../../examples/c/detach/loads.hthr)
 works on either side of the write to `n->next` and keeps the singleton
-case. Both kernels replayed the 878-entry argument. Executing the
-instructions and checking their permissions is a separate obligation.
+case. Both kernels replayed the 878-entry argument. The
+[instruction and provider checks](c-libuv-detach.md) also take the
+registered callback through those stores and the unlock reply, to
+the first test of the detached queue, in all 16 links.
 
 ## Work arriving during a callback
 
