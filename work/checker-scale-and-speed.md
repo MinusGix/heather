@@ -149,11 +149,15 @@ In `e946c1eee`, four examples now have to pass the normal reference check. The [
 
 With the word-equality shortcut and the initial lane proofs, `scripts/test --library` checked 59,901 declarations and 70 tests across 1,877 files with zero hits. The audit found no near-limit declarations. Compared with `f51f8db12` on the same machine, total elaborator steps went from 1,413,080,498 to 1,246,138,839 and kernel steps from 2,210,179,475 to 1,554,614,917. This run overlapped other tests. It predates the explicit quotient proof in `2ccba9ac7`.
 
-### Wave A regression in `ground`
+### Regressions during Wave A
 
 At `fedc95fe3`, two [rewrites with a conjunction](../issues/ground-after-shallow-rewrite.md) failed after passing at the Wave A starting point `f51f8db12`. The tactic had used up its first allowance on an equation. That trial never saw the pair that would prove the goal.
 
+At `fedc95fe3`, checking a [shared bit-vector sum](../issues/bv-shared-sum.md) with 12 doublings took 346,315 fast-kernel steps. Checking the identical proof with the fast kernel from `1ab363b1e600` took 15,025. Both kernels accepted the proof.
+
 ### 🔴 ALSO FAILING ON MASTER
+
+With the reference kernel at `1ab363b1e600165c73351bb27f336e1a42542938`, [repeated doubling](../issues/bv-shared-sum.md) exceeded the 5,000,000-step per-proof allowance in 7 of 7 cases. The branch at `fedc95fe3` exceeded it in 6 of 7. All passed the usual fast check on both branches.
 
 On `1ab363b1e600165c73351bb27f336e1a42542938`, the two [conjunction examples](../issues/ground-after-shallow-rewrite.md) both reached the depth limit (2 of 2). Replaying the proof of `given_after_rewrite` from `f51f8db12` in the small kernel on that master exhausted 100 million steps in 1 of 894 entries. With `Succ(up(k))` in place of `up(k) + 1`, all 894 checked.
 

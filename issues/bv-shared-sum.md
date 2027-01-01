@@ -1,0 +1,37 @@
+---
+title: Checking a shared sum of words can repeat both halves
+status: open
+labels: [bitvec,solver,tactics,perf]
+area: tactics
+milestone: [none]
+created: 2027-01-01
+updated: 2027-01-01
+---
+
+## Reproduce
+
+Check with `scripts/capped target/release/heather check --root lib --profile target/doubles.json --wire-out target/doubles.k1 target/doubles.hthr`. This example doubles four times.
+
+```hthr
+import std::tactic::bv_decide;
+
+fn twice(x: BitVec(32)) → BitVec(32) { x.add(x) }
+
+theorem double_4(x: BitVec(32)): twice(twice(twice(twice(x)))) = BitVec::mul(BitVec::of_nat(16), x) {
+    by bv_decide
+}
+```
+
+Compare 1, 2, 4, 6, 8, 10 and 12 calls, with the literal on the right set to the corresponding power of two. At 8, 10 and 12 calls `fedc95fe3` took 15,847, 58,889 and 230,955 elaboration steps. The doubling term has one new application each time. The wire declarations for these three proofs have 2,698, 2,752 and 2,806 bytes.
+
+## Wave A regression
+
+Fast checking took 28,559, 92,654 and 345,769 steps at 8, 10 and 12. With the same wire declarations and the same reduced import set the fast kernel at `1ab363b1e600` used 12,493, 13,759 and 15,025 steps. The Wave A checker used 29,101, 93,198 and 346,315. Reversing the experiment also reproduced the growth. The Wave A checker took 346,441 steps on the 12-call proof generated on master.
+
+## 🔴 ALSO FAILING ON MASTER
+
+At `1ab363b1e600165c73351bb27f336e1a42542938`, all seven examples passed normal checking. Elaboration took 15,849, 58,891 and 230,957 steps at 8, 10 and 12. The reference checker at the 5,000,000-step budget used for individual std declarations reached its limit on 7 of 7 proofs. For this measurement, load imported theorem statements and check the definitions, then use `Env::check_metered` separately for each proof. At `fedc95fe3` it reached the same limit on 6 of 7.
+
+## Experiments
+
+Factoring by a lemma that adds the coefficients in ℕ kept each of those seven examples within 49,000 small-kernel steps, but four larger examples with 16, 20, 24 and 32 calls reached the budget. Even a short proof can do too much work on a coefficient given as a large literal.

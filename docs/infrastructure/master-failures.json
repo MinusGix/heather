@@ -142,5 +142,11 @@
     "date": "2027-01-01T19:13:57Z",
     "failed": 1,
     "summary": "scripts/capped target/release/heather replay --fuel 100000000 on the wire file for given_after_rewrite in ground-after-shallow-rewrite from the Wave A base. The small kernel reached the limit in 1 of 894 entries. Replacing up(k) + 1 with Succ(up(k)) checked all 894."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T20:06:03Z",
+    "failed": 7,
+    "summary": "All 7 repeated-doubling proofs in bv-shared-sum reached the small kernel's 5,000,000-step per-proof budget used for std. All passed ordinary checking. The isolated replay used Env::check_metered after checking imported definitions and supplying imported theorem statements."
   }
 ]
