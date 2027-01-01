@@ -1,6 +1,6 @@
 # Loading and proving real C in Heather
 
-Investigation, 31 December 2026. The [example](../../examples/c/README.md)
+Investigation, updated 1 January 2027. The [example](../../examples/c/README.md)
 is runnable. The [proposal](../../work/design-c.md) leaves the priority of
 [replacing Linux code](../../work/linux-replacement.md) unchanged.
 
@@ -11,6 +11,9 @@ from real builds, with one example and a limitation for each feature.
 | If you want to… | Start here |
 | --- | --- |
 | Pick a language version | [Profiles](#which-c-to-target) and [compiler acceptance](#what-worked-on-unchanged-sources) |
+| Prove a recurring obligation quickly | [Tactic guide](../../examples/c/tactic/README.md), [proof edit sessions](../../examples/c/tactic/README.md#edit-a-proof) and [checks on identical goals](../../examples/c/tactic/README.md#measure-the-same-statement-two-ways) |
+| Follow registration through a later callback | [Caller and initializer](../../examples/c/README.md#start-at-the-call-that-registers-the-callback), [the lock body](../../examples/c/README.md#prove-the-wrapper-called-by-the-callback) and [the linked provider](../../examples/c/README.md#continue-from-registration-to-the-lock-provider) |
+| Decide whether equal bytes suffice | [A pointer representation experiment](c-pointer-bytes.md) and [the exact source domain](../../examples/c/representation/eval.hthr) |
 | Use an existing semantics | [CompCert and Rocq](#what-to-reuse), [Cerberus and CN](#an-executable-comparison-for-the-difficult-cases) and [other systems](#other-targets-worth-borrowing-from) |
 | Import or replace a function | [The short example](../../examples/c/README.md#load-a-function), [carry a proof through a source edit](#a-different-loop-and-a-real-counterexample), [how many bytes are required](#when-do-the-searches-have-a-result), [the build](#getting-from-a-checkout-to-a-theorem) and [the replacement rule](#what-a-replacement-theorem-should-mean) |
 | Check many functions without a source proof for each | [Automatic checks of returns and memory access](c-frames.md), [every candidate](c-frames.csv) |
@@ -581,6 +584,13 @@ duplicated at indices 1 and 2, and `UB046_array_pointer_outside` for the
 swapped guard on the empty input. The last case was only interpreted.
 Exhaustion here is over choices in a particular execution. It gives no
 universal result over lengths or memory contents.
+
+The [pointer byte experiment](c-pointer-bytes.md) keeps both the
+numeric address and the byte written to memory fixed. Changing how a
+byte passes through a conversion can still change the result. We
+compared five settings, inspected the memory actions and separately
+ran the emitted Core procedure with controlled changes to isolate the
+conversion and wrapping behavior.
 
 [Cerberus's license](https://github.com/rems-project/cerberus/blob/master/LICENSE)
 is BSD-2-Clause with [exceptions](https://github.com/rems-project/cerberus/blob/master/THIRD_PARTY_FILES.md).
