@@ -1,0 +1,118 @@
+// Recursion respects structural equality in both the family of
+// procedure bodies and the open computation that calls them.
+// Continuations need only agree at each answer.
+import self::core;
+import self::trace;
+
+namespace ITree {
+    fn Handler<R>(D, E: Events) → Sort {
+        (d: D.Cmd) → (D.Resp(d) → ITree<R>(D.sum(E))) → ITree<R>(E)
+    }
+
+    fn Compatible<R>(D, E: Events, f, g: Handler<R>(D, E)) → Sort {
+        (d: D.Cmd) → (k, l: D.Resp(d) → ITree<R>(D.sum(E)))
+            → ((a: D.Resp(d)) → Same(D.sum(E), k(a), l(a)))
+                → Same(E, f(d, k), g(d, l))
+    }
+
+    // Splitting the command refines the domain of the continuations.
+    theorem same_mrec_vis<R>(D, E: Events, f, g: Handler<R>(D, E), agree: Compatible(D, E, f, g), c: D.Cmd ∨ E.Cmd):
+        (k, l: D.sum(E).Resp(c) → ITree<R>(D.sum(E)))
+            → (x, y: D.sum(E).Resp(c) → ITree<R>(E))
+            → ((a: D.sum(E).Resp(c)) → Same(D.sum(E), k(a), l(a)))
+            → ((a: D.sum(E).Resp(c)) → Same(E, x(a), y(a)))
+            → Same(E, mrec_vis(D, E, f, c, k, x), mrec_vis(D, E, g, c, l, y))
+    {
+        match c {
+            Inl(d) => λ k l x y h _ => agree(d, k, l, h),
+            Inr(_) => λ k l x y _ h => SameVis::mk(y, Refl(), h),
+        }
+    }
+
+    theorem same_mrec_layer<R>(
+        D, E: Events, f, g: Handler<R>(D, E),
+        agree: Compatible(D, E, f, g),
+        t, u: ITree<R>(D.sum(E)),
+        same: Same(D.sum(E), t, u),
+    ): Same(E, mrec_layer(D, E, f, t), mrec_layer(D, E, g, u)) {
+        match t generalizing (u, same) {
+            Ret(r) => tree_cong(λ x => mrec_layer(D, E, g, x), same),
+            Tau(t) with (ih) => {
+                let h: SameTau<R>(D.sum(E), u, λ v => Same(D.sum(E), t, v)) := same;
+                SameTau::mk(mrec_layer(D, E, g, h.t), tree_cong(λ x => mrec_layer(D, E, g, x), h.at),
+                    ih(h.t, h.sub))
+            },
+            Vis(c, k) with (ih) => {
+                let h: SameVis<R>(D.sum(E), c, u, λ a v => Same(D.sum(E), k(a), v)) := same;
+                rw(h.at);
+                same_mrec_vis(D, E, f, g, agree, c, k, h.k,
+                    λ a => mrec_layer(D, E, f, k(a)), λ a => mrec_layer(D, E, g, h.k(a)),
+                    h.sub, λ a => ih(a, h.k(a), h.sub(a)))
+            },
+            Cut => tree_cong(λ x => mrec_layer(D, E, g, x), same),
+        }
+    }
+
+    theorem same_mrec<R>(
+        D, E: Events, f, g: (d: D.Cmd) → ITree<D.Resp(d)>(D.sum(E)),
+        bodies: (d: D.Cmd) → Same(D.sum(E), f(d), g(d)),
+        n: ℕ, t, u: ITree<R>(D.sum(E)),
+        same: Same(D.sum(E), t, u),
+    ): Same(E, mrec(D, E, f, n, t), mrec(D, E, g, n, u)) {
+        match n generalizing (t, u, same) {
+            0 => Refl(),
+            m + 1 with (ih) => {
+                let left: Handler<R>(D, E) := λ d k => Tau(mrec(D, E, f, m, bind(D.sum(E), f(d), k)));
+                let right: Handler<R>(D, E) := λ d k => Tau(mrec(D, E, g, m, bind(D.sum(E), g(d), k)));
+                have agree: Compatible(D, E, left, right) := λ d k l cont => {
+                    let a := bind(D.sum(E), f(d), k);
+                    let b := bind(D.sum(E), g(d), l);
+                    have next := same_bind(D.sum(E), f(d), g(d), k, l, bodies(d), cont);
+                    SameTau::mk(mrec(D, E, g, m, b), Refl(), ih(a, b, next))
+                };
+                same_mrec_layer(D, E, left, right, agree, t, u, same)
+            },
+        }
+    }
+
+    // The continuation of a tail call returns the result unchanged.
+    // Removing that bind is valid at every depth, including zero.
+    theorem mrec_tail(D, E: Events, f: (d: D.Cmd) → ITree<D.Resp(d)>(D.sum(E)), n: ℕ, d: D.Cmd):
+        Same(E, mrec(D, E, f, Succ(n), trigger(D.sum(E), Inl(d))), Tau(rec_at(D, E, f, n, d)))
+    {
+        let h := bind_ret_r(D.sum(E), f(d));
+        SameTau::mk(rec_at(D, E, f, n, d), Refl(),
+            same_mrec(D, E, f, f, λ x => same_refl(D.sum(E), f(x)), n,
+                bind(D.sum(E), f(d), λ v => Ret(v)), f(d), h))
+    }
+}
+
+// Go around the back edge once. These two rules work for any
+// finite observation, including a pending external call.
+theorem IsTrace::recur(
+    D, E: Events, f: (d: D.Cmd) → ITree<D.Resp(d)>(D.sum(E)), n: ℕ, d: D.Cmd, tr: Trace<D.Resp(d)>(E),
+    h: IsTrace(E, ITree::rec_at(D, E, f, n, d), tr),
+): IsTrace(E, ITree::mrec(D, E, f, Succ(n), ITree::trigger(D.sum(E), Inl(d))), tr) {
+    let call := ITree::mrec(D, E, f, Succ(n), ITree::trigger(D.sum(E), Inl(d)));
+    let step := Tau(ITree::rec_at(D, E, f, n, d));
+    IsTrace::of_same(E, step, call, tr, ITree::same_sym(E, call, step, ITree::mrec_tail(D, E, f, n, d)), h)
+}
+
+theorem IsTrace::resume(
+    D, E: Events, f: (d: D.Cmd) → ITree<D.Resp(d)>(D.sum(E)), n: ℕ, d: D.Cmd, tr: Trace<D.Resp(d)>(E),
+    h: IsTrace(E, ITree::mrec(D, E, f, Succ(n), ITree::trigger(D.sum(E), Inl(d))), tr),
+): IsTrace(E, ITree::rec_at(D, E, f, n, d), tr) {
+    let call := ITree::mrec(D, E, f, Succ(n), ITree::trigger(D.sum(E), Inl(d)));
+    let step := Tau(ITree::rec_at(D, E, f, n, d));
+    IsTrace::of_same(E, call, step, tr, ITree::mrec_tail(D, E, f, n, d), h)
+}
+
+theorem Program::refines_rec(
+    D, E: Events, f, g: (d: D.Cmd) → ITree<D.Resp(d)>(D.sum(E)),
+    bodies: (d: D.Cmd) → ITree::Same(D.sum(E), f(d), g(d)),
+    d: D.Cmd,
+): Program::Refines(E, Program::rec(D, E, f, d), Program::rec(D, E, g, d)) {
+    λ tr x => Converges::mk(x.n, IsTrace::of_same(E, ITree::rec_at(D, E, f, x.n, d),
+        ITree::rec_at(D, E, g, x.n, d), tr, ITree::same_mrec(D, E, f, g, bodies, x.n,
+            f(d), g(d), bodies(d)), x.h))
+}
