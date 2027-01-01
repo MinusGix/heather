@@ -1,0 +1,123 @@
+// User-mode runs disable DR7's four slots. Prove each query empty once, then
+// carry the rest of the instruction through unchanged. This file is ours.
+import std::core::bool;
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Config::Choice::{ Choice };
+import x86::Cycle;
+import x86::Init::Basic;
+import x86::Machine::Prog;
+import x86::Sem::Breakpoint;
+import x86::Sem::Sem;
+import x86::State::Debug;
+import x86::State::Regs;
+import x86::Std::BitVec;
+import x86::Std::List;
+import x86::Thread::View;
+
+namespace UserDebug {
+    theorem step<A, B>(
+        env: Env, r: Regs, m: Sem(A), x: A,
+        h: m(env, r) = Prog::ret((x, r)),
+        k: A → Sem(B),
+    ): m.bind(k)(env, r) = k(x)(env, r) {
+        cong_fn(λ (p: Prog<A × Regs>) => p.bind(λ y => k(y.fst, env, y.snd)), h)
+    }
+
+    theorem regs<A>(env: Env, r: Regs, k: Regs → Sem(A)): Sem::regs.bind(k)(env, r) = k(r)(env, r) { Refl() }
+
+    theorem memory(q: Regs, env: Env): Breakpoint::breakpoints(BreakpointKind::memory)(env, Regs::asUser(q)) =
+        Prog::ret(([], Regs::asUser(q)))
+    {
+        Refl()
+    }
+
+    theorem code(q: Regs, env: Env): Breakpoint::breakpoints(BreakpointKind::code)(env, Regs::asUser(q)) =
+        Prog::ret(([], Regs::asUser(q)))
+    {
+        Refl()
+    }
+
+    theorem port(q: Regs, env: Env): Breakpoint::breakpoints(BreakpointKind::port)(env, Regs::asUser(q)) =
+        Prog::ret(([], Regs::asUser(q)))
+    {
+        Refl()
+    }
+
+    theorem inactive(q: Regs, env: Env): Breakpoint::activeBreakpoints(env, Regs::asUser(q)) =
+        Prog::ret((ActiveBreakpoints::mk([], [], []), Regs::asUser(q)))
+    {
+        rw(Breakpoint::activeBreakpoints, regs, step(env, Regs::asUser(q), Breakpoint::breakpoints(BreakpointKind::memory), [], memory(q, env)), step(env, Regs::asUser(q), Breakpoint::breakpoints(BreakpointKind::port), [], port(q, env)));
+        Refl()
+    }
+
+    // Disabled ports contribute no doubtful hits for either setting of CR4.DE.
+    theorem no_code(q: Regs): Regs::asUser(q).debug.watching(BreakpointKind::code) = [] { Refl() }
+
+    theorem no_ports(q: Regs): Regs::asUser(q).debug.watching(BreakpointKind::port) = [] { Refl() }
+
+    theorem empty(c: Bool): (if c { ([]: List<ℕ>) } else { [] }) = [] {
+        match c {
+            _ => Refl(),
+        }
+    }
+
+    theorem clear(q: Regs, env: Env): Breakpoint::dropUndefined(bv(0, 4))(env, Regs::asUser(q)) =
+        Prog::ret((bv(0, 4), Regs::asUser(q)))
+    {
+        rw(Breakpoint::dropUndefined, regs, no_code(q), no_ports(q), empty);
+        Refl()
+    }
+
+    theorem no_hits(q: Regs, env: Env): Breakpoint::codeHits(env, Regs::asUser(q)) =
+        Prog::ret((bv(0, 4), Regs::asUser(q)))
+    {
+        rw(Breakpoint::codeHits, regs, step(env, Regs::asUser(q), Breakpoint::breakpoints(BreakpointKind::code), [], code(q, env)));
+        clear(q, env)
+    }
+
+    theorem unwatched(q: Regs, env: Env, d: Choice, m: Sem(Unit)):
+        Breakpoint::watchingAccesses(d, m)(env, Regs::asUser(q)) = m(env, Regs::asUser(q))
+    {
+        rw(Breakpoint::watchingAccesses, step(env, Regs::asUser(q), Breakpoint::activeBreakpoints, ActiveBreakpoints::mk([], [], []), inactive(q, env)));
+        Refl()
+    }
+
+    theorem no_fault(q: Regs, env: Env): Breakpoint::codeBreakpoint(env, Regs::asUser(q)) =
+        Prog::ret(((), Regs::asUser(q)))
+    {
+        rw(Breakpoint::codeBreakpoint, step(env, Regs::asUser(q), Breakpoint::codeHits, bv(0, 4), no_hits(q, env)));
+        Refl()
+    }
+
+    // Isolate the interrupt-shadow test. Keeping the continuation abstract
+    // avoids replaying codeBreakpoint while reducing the guard.
+    fn on_code(k: Sem(Unit)) → Sem(Unit) {
+        let r <- Sem::regs;
+        if beq(r.interruptShadow, InterruptShadow::movSs) {
+            Sem::whenShown(Choice::breakpointAfterMovSs, k)
+        } else {
+            <- Breakpoint::memoryBreakpoint;
+            k
+        }
+    }
+
+    theorem checks: Breakpoint::checkBreakpoints = on_code(Breakpoint::codeBreakpoint) { Refl() }
+
+    theorem direct(q: Regs, env: Env, k: Sem(Unit)): on_code(k)(env, Regs::asUser(q)) = k(env, Regs::asUser(q)) {
+        Refl()
+    }
+
+    theorem check(q: Regs, env: Env): Breakpoint::checkBreakpoints(env, Regs::asUser(q)) =
+        Prog::ret(((), Regs::asUser(q)))
+    {
+        cong_fn(λ (m: Sem(Unit)) => m(env, Regs::asUser(q)), checks).trans(direct(q, env, Breakpoint::codeBreakpoint)).trans(no_fault(q, env))
+    }
+
+    theorem before(q, p: Regs, env: Env): Cycle::beforeFetch(Regs::asUser(p))(env, Regs::asUser(q)) =
+        Prog::ret(((), Regs::asUser(q)))
+    {
+        check(q, env)
+    }
+}

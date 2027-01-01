@@ -66,6 +66,7 @@ import x86::Thread::Fetch;
 import x86::Thread::Insn::Run;
 import x86::Thread::Steps::{ Steps };
 import x86::Thread::Update;
+import x86::Thread::UserDebug;
 
 namespace View {
     // The views after the instruction at `v`: one for each choice of what it leaves undefined.
@@ -81,22 +82,11 @@ namespace View {
     }
 }
 
-theorem by_de(
-    P: Regs → Sort,
-    h: (c: Bool, q: Regs) → P(Regs::asUser(q with { cr4 = q.cr4 with { de = c } })),
-    q: Regs,
-): P(Regs::asUser(q)) {
-    h(q.cr4.de, q)
-}
-
 namespace Follows {
     theorem before_fetch(cx: Running, q: Regs):
         Follows(cx, false, false, Cycle::beforeFetch(Regs::asUser(q)), λ _ => Act::pure(()))
     {
-        nothing(cx, b := false, Cycle::beforeFetch(Regs::asUser(q)), λ env => by_de(λ r => Cycle::beforeFetch(Regs::asUser(q))(env, r) = Prog::ret(((), r)), λ c q' => match c {
-            true => Refl(),
-            false => Refl(),
-        }))
+        nothing(cx, b := false, Cycle::beforeFetch(Regs::asUser(q)), λ env q' => UserDebug::before(q', q, env))
     }
 
     fn dialect(cx: Running, q: Regs) → Dialect {
@@ -122,10 +112,7 @@ namespace Follows {
     theorem unwatched_tree(d: Choice, m: Sem(Unit), env: Env):
         (q: Regs) → Breakpoint::watchingAccesses(d, m)(env, Regs::asUser(q)) = m(env, Regs::asUser(q))
     {
-        by_de(λ r => Breakpoint::watchingAccesses(d, m)(env, r) = m(env, r), λ c q => match c {
-            true => Refl(),
-            false => Refl(),
-        })
+        λ q => UserDebug::unwatched(q, env, d, m)
     }
 
     // The same code, said another way for a user's registers.
