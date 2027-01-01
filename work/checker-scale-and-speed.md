@@ -149,11 +149,17 @@ In `e946c1eee`, four examples now have to pass the normal reference check. The [
 
 With the word-equality shortcut and the initial lane proofs, `scripts/test --library` checked 59,901 declarations and 70 tests across 1,877 files with zero hits. The audit found no near-limit declarations. Compared with `f51f8db12` on the same machine, total elaborator steps went from 1,413,080,498 to 1,246,138,839 and kernel steps from 2,210,179,475 to 1,554,614,917. This run overlapped other tests. It predates the explicit quotient proof in `2ccba9ac7`.
 
+### Choosing an arm before comparing applications
+
+In `d80957a85`, the fast kernel takes one step of a match on a known constructor without recursive fields. This can avoid comparing unused cases and computing a shared result. Checking identical wire proofs for `Native::begins_system_below` and `Native::main_ok_system_below` took 11,148,002 kernel steps before the change and 11,704 after it. Six additional tests of the same property on individual functions took 23,462,874 and 5,004.
+
+The corresponding `scripts/perf why` trace for `Native::main_ok_system_below` in `lib/native/machine/main/elf.hthr` went from 6,421,331 elaborator steps and 15,271,596 kernel steps to 130,527 and 66,964 for the proof. The latter run also checked the statement twice (1,149 and 141 steps each). The [comparison tests](../crates/k1-arena/tests/agree.rs) ask both kernels to distinguish the arms, fields, indices and arguments applied to the result.
+
 ### Regressions during Wave A
 
-At `fedc95fe3`, two [rewrites with a conjunction](../issues/ground-after-shallow-rewrite.md) failed after passing at the Wave A starting point `f51f8db12`. The tactic had used up its first allowance on an equation. That trial never saw the pair that would prove the goal.
+At `fedc95fe3`, two [rewrites with a conjunction](../issues/ground-after-shallow-rewrite.md) failed after passing at the Wave A starting point `f51f8db12`. The tactic had used up its first allowance on an equation. That trial never saw the pair that would prove the goal. Both pass again after `bb05242f2`.
 
-At `fedc95fe3`, checking a [shared bit-vector sum](../issues/bv-shared-sum.md) with 12 doublings took 346,315 fast-kernel steps. Checking the identical proof with the fast kernel from `1ab363b1e600` took 15,025. Both kernels accepted the proof.
+At `fedc95fe3`, checking a [shared bit-vector sum](../issues/bv-shared-sum.md) with 12 doublings took 346,315 fast-kernel steps. Checking the identical proof with the fast kernel from `1ab363b1e600` took 15,025. With `bc033af81` the same proof took 13,571. The [tree test](../crates/k1-arena/tests/vm.rs) checks the cost at depth 12 and asks both kernels about calls at two different positions.
 
 ### 🔴 ALSO FAILING ON MASTER
 
