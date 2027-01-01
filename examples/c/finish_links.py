@@ -69,10 +69,9 @@ def controls(folder, name, build, rows):
         # Keep the bytes and call destination intact. Pass the saved
         # mutex in place of the condition variable at the signal.
         title = f"wrong_{side}_arg"
-        tests[title] = "wrong pointer argument"
+        tests[title] = "`c_argument` refuses this: unexpected address calculation"
         parts.append("    fn swapped → Work::Unary { Work::Unary::mk(leave.signal.edge, Work::Argument::retained) }")
-        parts.append(asm.call("signal", "edit.wake").replace("theorem signal:", f"theorem {title}:")
-                     .replace("leave.signal", "swapped"))
+        parts.append(asm.passing(p, "signal", "edit.wake", "swapped", title))
         parts.append("}")
     errors = refuses(folder / "negative.hthr", "\n".join(parts) + "\n", list(tests))
     for (name, expected), message in zip(tests.items(), errors, strict=True):

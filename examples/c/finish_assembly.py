@@ -67,17 +67,21 @@ def end_block(row, p):
 """
 
 
-def call(p, name, start):
-    k = "leave." + name
+def passing(p, name, start, k, title):
     term = front.via(k + ".edge.delta", "by c_unary(h.fst, h.snd, arg := by c_argument)")
     return f"""
-    theorem {name}_path: Routine::Segment(lines, features, {start}, [{k}.edge.delta],
+    theorem {title}: Routine::Segment(lines, features, {start}, [{k}.edge.delta],
         λ own pc z => (z.flags.df = false) × Returning::At(own, {k}.edge, pc, z.gpr.rsp),
         Work::Passing(frame, middle.keep(), {k}))
     {{
         λ own pc z h us => {front.redirects(p[name], term)}
     }}
+"""
 
+
+def call(p, name, start):
+    k = "leave." + name
+    return passing(p, name, start, k, name + "_path") + f"""
     theorem {name}: {k}.Runs(frame, middle.keep(), {start}, features, lines) {{
         λ own pc z program here up room => Routine::continue_at({name}_path, own, pc, z, program, here, (up, room))
     }}
