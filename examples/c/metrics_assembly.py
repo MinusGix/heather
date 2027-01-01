@@ -7,6 +7,7 @@ import owner_linked
 from k1 import require
 from owner_linked import pair
 import queue_assembly as asm
+import return_assembly
 
 IMPORTS = loop.IMPORTS + """import examples::c::metrics::epilogue;
 import examples::c::tactic::test;
@@ -118,36 +119,11 @@ def restore(row, name, side):
     platform = "Target::" + row["abi"]
     frame = "Work::Observed::" + name + "::" + side + "::frame"
     _, pushes, reserve = owner_linked.schedule(row)
-    remaining = owner_linked.preserved(row, pushes)
     body = [z for z in row["lines"] if p["empty"] <= z["offset"] < p["ret"]]
     require(body and body[0]["hint"].startswith("add") and body[0]["hint"].endswith("%rsp"),
             "missing stack adjustment")
-    reg = {}
-    proof, steps = [], []
-    at = f"z.gpr.rsp + bv({reserve}, 64)"
-    for z in body[1:]:
-        pop = re.fullmatch(r"pop\s+%(r[a-z0-9]+)", z["hint"])
-        require(pop and pop[1] not in reg, "unrecognized restore")
-        r = pop[1]
-        proof.append(f"have pop_{r}: Work::Pop(own, z.mem, {at}, v.gpr.{r}) := {{ rw(sp); by c_pop(h) }};")
-        reg[r] = f"pop_{r}.word"
-        steps.append(f"pop_{r}.read")
-        at += " + bv(8, 64)"
-    require(sorted([*reg, *remaining]) == sorted(owner_linked.nonvolatile(row["abi"])),
-            "register not accounted for")
-    for i, r in enumerate(remaining):
-        proof.append(f"have held_{r}: z.gpr.{r} = v.gpr.{r} := Work::Resident::item(stay, {i}, Refl(), Refl());")
-        reg[r] = "held_" + r
-    proof.append(f"have target: Work::Pop(own, z.mem, {at}, v.returnTo()) := {{ rw(sp); by c_return(h) }};")
-    proof.append(f"have top: {at} = v.gpr.rsp := {{ rw(sp); by c_address }};")
-    saved = "Work::Restored::saved(" + ", ".join(reg[r] for r in owner_linked.nonvolatile("sysv")) + ")"
-    extra = "Refl()" if row["abi"] == "sysv" else (
-        f"Work::Restored::windows({reg['rdi']}, {reg['rsi']}, Work::Resident::vectors(stay))")
-    done = f"""Work::Final::mk(
-                    HasReturned::mk(target.word, Work::Restored::plus(top), {saved}, Work::Resident::controls(stay), up),
-                    {extra}, Refl())"""
-    steps.extend(["target.read", "target.lands(h.call.lands)", done])
-    lines = "\n            ".join(proof)
+    lines, steps, done = return_assembly.pops(row, pushes, body)
+    steps.append(done)
     return f"""
     fn frame → Work::Prologue {{ {frame} }}
 
