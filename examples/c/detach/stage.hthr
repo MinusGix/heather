@@ -1,0 +1,80 @@
+// A machine entry and a source batch refer to the same mutex even
+// when the layout or stack changes between linked images.
+export import self::pair;
+export import self::stack;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Detach {
+    struct Task {
+        owner: Store::Address,
+        local: Store::Address,
+        batch: Source::Links::Queue::Callback::Batch,
+        jobs: Source::Links::Queue::Nodes,
+    }
+
+    fn Task::place(t: Task, s: SourceCode) → Source::Links::Queue::Callback::Place {
+        s.profile.at(s.layout, t.owner, t.local)
+    }
+
+    struct Scene {
+        own: Rights,
+        bias: Linear,
+        arg: Linear,
+        v: View,
+    }
+
+    struct Installed(a: Version, e: Scene) {
+        sound: Rights::Sound(e.own),
+        loaded: a.path.work.route.body.Loaded(e.own, e.bias),
+        cpu: CPU::Supports(a.path.work.route.body.features, e.own),
+        slot: e.own.Writes(a.path.work.frame.before(e.v).slot()),
+        entry: e.v.gpr.rsp.resize(4) = bv(8, 4),
+    }
+
+    struct Held(s: SourceCode, a: Version, e: Scene, t: Task, m: Source::Links::Queue::State,
+        map: Transfer::Layout(m.world.space), y: View) {
+        input: Source::Links::Queue::Callback::Locked(t.place(s), t.batch, m, t.jobs),
+        rep: map.RepresentsPointers(m.heap, y.mem),
+        mutex: map.at(t.place(s).mutex) = e.arg,
+        home: map.at(t.local) = a.path.work.frame.before(e.v).sp + bv(Work::home(a.path.work.route.body.abi), 64),
+        access: Access(e.own, Source::Links::Queue::ends(map, t.place(s).shared, t.local, t.jobs)),
+    }
+
+    namespace Held({ s: SourceCode }, { a: Version }, { e: Scene }, { t: Task },
+        { m: Source::Links::Queue::State }, { map: Transfer::Layout(m.world.space) }, { y: View },
+        held: Held(s, a, e, t, m, map, y),
+        { x: Source::Owner::Input }, impl: Implementation(s, x, a)) {
+        theorem offset: map.at(t.place(s).shared) + bv(16, 64) = e.arg {
+            have same: map.at(Store::offset(t.owner, s.profile.head)) + bv(16, 64)
+                = map.at(Store::offset(t.owner, s.layout.path.target)) := {
+                    rw(map.index, map.index, Linear::plus_plus, impl.read.layout.adjacent);
+                    Refl()
+                };
+            same.trans(held.mutex)
+        }
+
+        fn move → Source::Links::Queue::Moved(m.world, m.heap, t.place(s).shared,
+            t.local, t.jobs, s.api.move)
+        {
+            impl.read.verified.move.run(held.input.layout, held.input.source, held.input.fresh)
+        }
+
+        fn next → Source::Links::Queue::State {
+            Source::Links::Queue::State::mk(m.world, held.move(impl).out)
+        }
+
+        theorem run(
+            installed: Installed(a, e), start: Start(a.path.work, e.bias, e.arg, e.v, y),
+        ): Eventually(e.own, Done(a.leave.block, a.path.work, e.bias, e.arg, e.v, y,
+            m.world.space, map, t.local, held.move(impl).out), y)
+        {
+            held.move(impl).run_block(held.input.layout, held.input.source, held.input.fresh, impl.enter,
+                impl.leave.entry.checked, start, held.rep, held.offset(impl), held.home,
+                installed.sound, installed.loaded, installed.cpu, held.access)
+        }
+    }
+}

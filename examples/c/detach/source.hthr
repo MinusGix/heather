@@ -1,0 +1,55 @@
+// Feed the actual post-unlock state into the source loop. There is
+// no second exchange with a possibly nondeterministic service.
+export import self::client;
+import std::data::list::list;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Detach {
+    fn Site::Matches(j: Site, t: Task, p: Protocol) → Sort {
+        p.lock.start.world.space(t.owner.fst) = j.runtime.objects.space(t.owner.fst)
+    }
+
+    fn Both(
+        s: SourceCode,
+        j: Site,
+        t: Task,
+        p: Protocol,
+        m, out: Source::Links::Queue::State,
+        events: List<Source::Links::Queue::Callback::Event>,
+    ) → Sort {
+        let start := j.at(s, t);
+        let env := p.api(s, t);
+        s.part.execute(s.library, s.x.input(s.x.original), s.site, s.layout, s.profile, start, env, m, out, events)
+            ∧ s.part.execute(s.library, s.x.input(s.x.replacement), s.site, s.layout, s.profile, start, env, m, out, events)
+    }
+
+    namespace Outcome({ s: SourceCode }, { a: Version }, { e: Scene }, { t: Task }, { p: Protocol },
+        { w: View }, done: Outcome(s, a, e, t, p, w),
+        read: s.Parsed(), { j: Site }, entry: j.Entry(s, t), live: j.Matches(t, p)) {
+        theorem source(
+            { out: Source::Links::Queue::State }, { events: List<Source::Links::Queue::Callback::Event> },
+            loop: Source::Links::Queue::Loop(s.api, t.batch.context.dispatch(s.profile.cancelled, p.invoke),
+                t.local, done.result.n, out, 0, events),
+        ): Both(s, j, t, p, done.m, out, events) {
+            let v := j.at(s, t);
+            let env := p.api(s, t);
+            have body: Source::Links::Queue::Callback::Continue(s.api, s.site, s.layout, s.profile,
+                t.owner, v, env, done.m, out, events) :=
+                ⟨⟨done.name, done.acquired⟩, done.stable.trans(live),
+                    done.moved.out, done.result.n, done.moved.run, done.result.released, loop⟩;
+            ⟨read.before(entry, t.local, env, done.m, out, events).mpr(body),
+                read.after(entry, t.local, env, done.m, out, events).mpr(body)⟩
+        }
+
+        theorem finish(
+            calls: Source::Links::Queue::Callback::Returns(t.batch, t.local, s.profile.cancelled, p.invoke),
+            fits: t.jobs.len() <= 2147483647,
+        ): ∃ out: Source::Links::Queue::State, Both(s, j, t, p, done.m, out, t.jobs.map(t.batch.expect(s.profile.cancelled)))
+            ∧ Source::Links::Queue::Ready(t.local, t.batch.pending, out, [])
+        {
+            have ⟨final_state, executed, drained⟩ := calls.service(s.api).completes(read.verified,
+                done.result.n, t.jobs, 0, done.result.loop.ready, by omega);
+            ⟨final_state, done.source(read, entry, live, executed), drained⟩
+        }
+    }
+}

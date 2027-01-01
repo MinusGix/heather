@@ -1,0 +1,56 @@
+// Public rule for a source pair. Both binaries reach the first loop
+// test. From each such state the two *source* continuations can drain
+// the same batch, in order, under the supplied callback contract.
+export import self::source;
+import std::data::list::list;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Detach {
+    struct Drain(s: SourceCode, j: Site, t: Task, p: Protocol) {
+        stable: Store::Subobject::Stable(j.runtime, s.site, s.layout, t.owner, j.handle, j.heap),
+        live: j.Matches(t, p),
+        fits: t.jobs.len() <= 2147483647,
+        calls: Source::Links::Queue::Callback::Returns(t.batch, t.local, s.profile.cancelled, p.invoke),
+    }
+
+    struct Continuation(s: SourceCode, a: Version, e: Scene, j: Site, t: Task, p: Protocol, w: View) {
+        machine: Outcome(s, a, e, t, p, w),
+        out: Source::Links::Queue::State,
+        source: Both(s, j, t, p, machine.m, out, t.jobs.map(t.batch.expect(s.profile.cancelled))),
+        empty: Source::Links::Queue::Ready(t.local, t.batch.pending, out, []),
+    }
+
+    namespace Client({ s: SourceCode }, { a: Version }, { j: Site }, { t: Task }, { p: Protocol },
+        client: Client(s, a, j, t, p)) {
+        fn continues → Sort(1) {
+            Eventually(client.own, Continuation(s, a, client.scene(), j, t, p), client.v)
+        }
+
+        theorem continue_from(
+            read: s.Parsed(), entry: j.Entry(s, t), ready: Drain(s, j, t, p), got: client.reaches(),
+        ): client.continues() {
+            Eventually::weaken(own := client.own, P := Outcome(s, a, client.scene(), t, p),
+                Q := Continuation(s, a, client.scene(), j, t, p), v := client.v, got,
+                λ w step => {
+                    have ⟨final_state, both, empty_list⟩ :=
+                        step.finish(read, entry, ready.live, ready.calls, ready.fits);
+                    Continuation::mk(step, final_state, both, empty_list)
+                })
+        }
+    }
+
+    fn Agreement(s: SourceCode, a, b: Version) → Sort(1) {
+        (j: Site) → (t: Task) → (p: Protocol) → Drain(s, j, t, p)
+            → (first: Client(s, a, j, t, p)) → (second: Client(s, b, j, t, p))
+            → j.Entry(s, t) ∧ first.continues() ∧ second.continues()
+    }
+
+    theorem Pair::agreement({ s: SourceCode }, { a, b: Version }, pair: Pair(s, a, b)): Agreement(s, a, b) {
+        λ j t p ready first second => {
+            let run := pair.run(ready.stable, first, second);
+            ⟨run.left, first.continue_from(pair.read, run.left, ready, run.right.left),
+                second.continue_from(pair.read, run.left, ready, run.right.right)⟩
+        }
+    }
+}

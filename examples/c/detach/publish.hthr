@@ -1,0 +1,73 @@
+// Keep the event that the release service actually reported. Admission
+// to the removal loop requires an ordinary return and a protected batch.
+export import self::contract;
+import std::core::option;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Detach {
+    struct LoopStart(a: Version, e: Scene, t: Task, n: Source::Links::Queue::State, w: View) {
+        image: Image(a, e, t, n, w.mem),
+        pc: w.rip = a.path.work.route.pc(e.bias) + bv(a.leave.block.stop + 5, 64),
+        sp: w.gpr.rsp = a.path.work.frame.before(e.v).sp,
+        cursor: a.leave.block.cursor(a.path.work.route.body.abi, w) = image.map.at(t.local),
+        up: w.flags.df = false,
+        ready: Source::Links::Queue::Ready(t.local, t.batch.pending, n, t.jobs),
+    }
+
+    struct Published(s: SourceCode, a: Version, e: Scene, t: Task, sync: Sync,
+        m: Source::Links::Queue::State, w: View) {
+        n: Source::Links::Queue::State,
+        released: s.unlock.normal(sync)(t.place(s).mutex, m, n),
+        loop: LoopStart(a, e, t, n, w),
+    }
+
+    namespace Held({ s: SourceCode }, { a: Version }, { e: Scene }, { t: Task },
+        { m: Source::Links::Queue::State }, { map: Transfer::Layout(m.world.space) }, { y: View },
+        held: Held(s, a, e, t, m, map, y),
+        { x: Source::Owner::Input }, impl: Implementation(s, x, a),
+        { sync: Sync },
+        ok: t.release(s, sync, held.next(impl)).Succeeds(s.unlock.defn.call),
+        keeps: Source::Links::Queue::Callback::Publish(t.place(s), t.batch, s.unlock.normal(sync)),
+        { z: View },
+        reached: Done(a.leave.block, a.path.work, e.bias, e.arg, e.v, y,
+            m.world.space, map, t.local, held.move(impl).out, z)) {
+        theorem publish(
+            { w: View },
+            reply: Reply(a.leave, e.own, e.bias, e.arg, z, t.release(s, sync, held.next(impl)),
+                offered(s, a, e, t, sync, held.next(impl), map, z), s.unlock.text, s.unlock.defn, w),
+        ): Published(s, a, e, t, sync, held.next(impl), w) {
+            let n := reply.answer.reports.state;
+            have back := reply.resumed(ok);
+            have normal: s.unlock.normal(sync)(t.place(s).mutex, held.next(impl), n) := {
+                have r := reply.source;
+                rw(r.normal(ok)) in r;
+                r
+            };
+            have img: Image(a, e, t, n, w.mem) := { rw(back.memory); reply.answer.reports.seen };
+            have ready := keeps.keeps(held.next(impl), t.jobs, held.input.detach(held.move(impl)), n, normal);
+            have local: a.leave.block.cursor(a.path.work.route.body.abi, w) = map.at(t.local) := {
+                have saved := back.cursor;
+                rw(-impl.leave.abi) in saved;
+                saved.trans(reached.cursor)
+            };
+            Published::mk(n, normal, LoopStart::mk(img, back.pc.trans(impl.leave.entry.next(e.bias)),
+                back.sp.trans(reached.sp), local.trans(held.home).trans(img.home.symm), back.up, ready))
+        }
+
+        theorem call(
+            installed: Installed(a, e), up: y.flags.df = false,
+            service: Supply(s, a, e, t, sync, held.next(impl), map, z),
+        ): Eventually(e.own, Published(s, a, e, t, sync, held.next(impl)), z) {
+            have send := impl.leave.send(reached, installed.sound, installed.loaded, installed.slot, up, service.ready);
+            have served := impl.leave.serve(installed.sound, service.ready, service.provide(reached.mem),
+                held.mutex.symm, send);
+            Eventually::weaken(own := e.own, P := λ w => Reply(a.leave, e.own, e.bias, e.arg, z,
+                t.release(s, sync, held.next(impl)), offered(s, a, e, t, sync, held.next(impl), map, z),
+                s.unlock.text, s.unlock.defn, w), Q := Published(s, a, e, t, sync, held.next(impl)), v := z,
+                served, λ w r => held.publish(impl, ok, keeps, reached, r))
+        }
+    }
+}

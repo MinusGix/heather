@@ -1,0 +1,68 @@
+// Both executions may have unrelated stacks, addresses, permissions,
+// compiler choices and service replies. Each gets the same source
+// relation at the requested identity and its own post-release heap.
+export import self::flow;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Detach {
+    struct Site {
+        runtime: Store::Subobject::Runtime,
+        handle: Store::Address,
+        heap: Store::Pointers::Heap,
+    }
+
+    fn Site::at(j: Site, s: SourceCode, t: Task) → Source::Links::Queue::Callback::Start {
+        Source::Links::Queue::Callback::start(j.runtime, s.layout, t.owner, j.handle, j.heap, t.local)
+    }
+
+    struct Client(s: SourceCode, a: Version, j: Site, t: Task, p: Protocol) {
+        map: Transfer::Layout(j.runtime.objects.space),
+        bias: Linear,
+        own: Rights,
+        start: View,
+        registered: View,
+        v: View,
+        calls: Work::Handoff(a.path, s.site, s.layout, j.runtime, map, t.owner, j.handle,
+            bias, own, start, registered, v),
+        access: Work::Access(a.path.work, a.acquire, own, bias, v),
+        cpu: CPU::Supports(a.path.work.route.body.features, own),
+        entry: v.gpr.rsp.resize(4) = bv(8, 4),
+        model: Work::Realization(p.ask(s, t)),
+        lock: Work::Service(a.path.work, a.acquire, own, bias, map.at(t.place(s).mutex), v,
+            p.ask(s, t), model.using(map), s.lock.defn),
+        valid: Valid(s, a, Scene::mk(own, bias, map.at(t.place(s).mutex), v), t, p, model.using(map)),
+    }
+
+    namespace Client({ s: SourceCode }, { a: Version }, { j: Site }, { t: Task }, { p: Protocol },
+        client: Client(s, a, j, t, p)) {
+        fn scene → Scene { Scene::mk(client.own, client.bias, client.map.at(t.place(s).mutex), client.v) }
+
+        theorem installed: Installed(a, client.scene()) {
+            let r := client.calls.notified;
+            Installed::mk(r.sound, r.loaded, client.cpu, r.ready.call, client.entry)
+        }
+
+        fn reaches → Sort(1) {
+            Eventually(client.own, Outcome(s, a, client.scene(), t, p), client.v)
+        }
+    }
+
+    fn Site::Entry(j: Site, s: SourceCode, t: Task) → Sort {
+        Store::Subobject::Entry(s.x, s.site, s.layout, j.runtime, t.owner, j.handle, j.heap)
+    }
+
+    theorem Pair::run(
+        { s: SourceCode }, { a, b: Version },
+        pair: Pair(s, a, b),
+        { j: Site }, { t: Task }, { p: Protocol },
+        stable: Store::Subobject::Stable(j.runtime, s.site, s.layout, t.owner, j.handle, j.heap),
+        first: Client(s, a, j, t, p), second: Client(s, b, j, t, p),
+    ): j.Entry(s, t) ∧ first.reaches() ∧ second.reaches() {
+        have both := pair.earlier.run(stable, first.calls, second.calls, first.access, second.access,
+            p.lock, first.model, second.model, first.lock, second.lock);
+        ⟨both.left, pair.before.run(first.installed, first.valid, both.right.left),
+            pair.after.run(second.installed, second.valid, both.right.right)⟩
+    }
+}

@@ -1,0 +1,110 @@
+// Compose the two external observations and the exact intervening
+// machine execution. The completion, including its heap, is an output.
+export import self::publish;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Detach {
+    struct Protocol {
+        lock: Work::Spec<Source::Links::Queue::State>,
+        invoke: Source::Links::Queue::Callback::Action,
+    }
+
+    namespace Protocol(p: Protocol) {
+        fn api(s: SourceCode, t: Task) → Source::Links::Queue::Callback::Services {
+            Source::Links::Queue::Callback::Services::mk(
+                λ _ name ptr n => name = s.lock.defn.id ∧ s.lock.normal(p.lock.service)(ptr, p.lock.start, n),
+                s.unlock.normal(p.lock.service), t.batch.context, p.invoke,
+            )
+        }
+
+        fn ask(s: SourceCode, t: Task) → Source::Relay::Context<Store::Address, Source::Links::Queue::State> {
+            p.lock.at(t.place(s).mutex)
+        }
+    }
+
+    struct Duties(s: SourceCode, a: Version, e: Scene, t: Task, p: Protocol,
+        m: Source::Links::Queue::State, y: View) {
+        map: Transfer::Layout(m.world.space),
+        held: Held(s, a, e, t, m, map, y),
+        stable: m.world.space(t.owner.fst) = p.lock.start.world.space(t.owner.fst),
+        ok: (out: Store::Pointers::Heap)
+            → s.api.move.run(m.world.memory(), [Some(t.place(s).shared), Some(t.local)], m.heap) = Ok(out)
+                → t.release(s, p.lock.service, Source::Links::Queue::State::mk(m.world, out)).Succeeds(s.unlock.defn.call),
+        supply: (out: Store::Pointers::Heap)
+            → s.api.move.run(m.world.memory(), [Some(t.place(s).shared), Some(t.local)], m.heap) = Ok(out)
+                → (z: View) → Done(a.leave.block, a.path.work, e.bias, e.arg, e.v, y, m.world.space, map, t.local, out, z)
+                    → Supply(s, a, e, t, p.lock.service, Source::Links::Queue::State::mk(m.world, out), map, z),
+    }
+
+    struct Outcome(s: SourceCode, a: Version, e: Scene, t: Task, p: Protocol, w: View) {
+        m: Source::Links::Queue::State,
+        acquired: s.lock.normal(p.lock.service)(t.place(s).mutex, p.lock.start, m),
+        name: s.site.lock = s.lock.defn.id,
+        stable: m.world.space(t.owner.fst) = p.lock.start.world.space(t.owner.fst),
+        input: Source::Links::Queue::Callback::Locked(t.place(s), t.batch, m, t.jobs),
+        moved: Source::Links::Queue::Moved(m.world, m.heap, t.place(s).shared, t.local, t.jobs, s.api.move),
+        result: Published(s, a, e, t, p.lock.service, Source::Links::Queue::State::mk(m.world, moved.out), w),
+    }
+
+    fn Acquired(
+        s: SourceCode,
+        a: Version,
+        e: Scene,
+        t: Task,
+        p: Protocol,
+        f: Forward::Contract(p.ask(s, t)),
+        y: View,
+    ) → Sort {
+        Work::Completion(a.path.work, a.acquire, e.own, e.bias, e.arg, e.v, p.ask(s, t), f,
+            s.lock.text, s.lock.defn, y)
+    }
+
+    struct Valid(s: SourceCode, a: Version, e: Scene, t: Task, p: Protocol, f: Forward::Contract(p.ask(s, t))) {
+        ok: p.ask(s, t).Succeeds(s.lock.defn.call),
+        ready: (y: View) → (lock: Acquired(s, a, e, t, p, f, y))
+            → Duties(s, a, e, t, p, lock.response.reports.state, y),
+        keeps: Source::Links::Queue::Callback::Publish(t.place(s), t.batch, s.unlock.normal(p.lock.service)),
+    }
+
+    namespace Implementation({ s: SourceCode }, { x: Source::Owner::Input }, { a: Version },
+        impl: Implementation(s, x, a), { e: Scene }, { t: Task }, { p: Protocol },
+        { f: Forward::Contract(p.ask(s, t)) }, installed: Installed(a, e), valid: Valid(s, a, e, t, p, f)) {
+        theorem acquired(
+            { y: View },
+            lock: Acquired(s, a, e, t, p, f, y),
+        ): Eventually(e.own, Outcome(s, a, e, t, p), y) {
+            let m := lock.response.reports.state;
+            let d := valid.ready(y, lock);
+            let r := d.held.move(impl);
+            have normal: s.lock.normal(p.lock.service)(t.place(s).mutex, p.lock.start, m) := {
+                have read := lock.source;
+                rw(read.normal(valid.ok)) in read;
+                read
+            };
+            have back := lock.resumed(valid.ok);
+            have start := resume(lock.visit.locked, back, installed.entry);
+            let goal := Outcome(s, a, e, t, p);
+            let reached := Done(a.leave.block, a.path.work, e.bias, e.arg, e.v, y,
+                m.world.space, d.map, t.local, r.out);
+            Eventually::then(own := e.own, P := reached, Q := goal, v := y,
+                d.held.run(impl, installed, start), λ z done => {
+                    have run := d.held.call(impl, d.ok(r.out, r.run), valid.keeps, done, installed,
+                        back.clean.returned.up, d.supply(r.out, r.run, z, done));
+                    Eventually::weaken(own := e.own, P := Published(s, a, e, t, p.lock.service, d.held.next(impl)),
+                        Q := goal, v := z, run, λ w out =>
+                        Outcome::mk(m, normal, impl.lock.same, d.stable, d.held.input, r, out))
+                })
+        }
+
+        theorem run(
+            locks: Eventually(e.own, Acquired(s, a, e, t, p, f), e.v),
+        ): Eventually(e.own, Outcome(s, a, e, t, p), e.v) {
+            Eventually::then(own := e.own, P := Acquired(s, a, e, t, p, f),
+                Q := Outcome(s, a, e, t, p), v := e.v, locks, λ y lock => impl.acquired(installed, valid, lock))
+        }
+    }
+}

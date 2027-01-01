@@ -1,0 +1,78 @@
+// The unlock observed by the C caller is the normal outcome of the
+// selected wrapper. Its service starts in exactly the post-move heap.
+export import self::stage;
+import std::core::option;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Rules;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Detach {
+    fn Sync → Sort(1) {
+        Source::Text
+            → Store::Address
+            → Source::Links::Queue::State
+            → Option<u32>
+            → Source::Links::Queue::State
+            → Sort
+    }
+
+    fn Wrapper::normal(w: Wrapper, sync: Sync) → Source::Links::Queue::Callback::Unlock {
+        λ p m n => Source::Relay::Run(Source::Relay::Context::mk(p, m, sync), w.text,
+            w.defn, n, Source::Relay::Exit::normal)
+    }
+
+    fn Task::release(
+        t: Task,
+        s: SourceCode,
+        sync: Sync,
+        m: Source::Links::Queue::State,
+    ) → Source::Relay::Context<Store::Address, Source::Links::Queue::State> {
+        Source::Relay::Context::mk(t.place(s).mutex, m, sync)
+    }
+
+    // A fresh allocation can get a new address. The callback's own
+    // sentinel still occupies its original stack slot.
+    struct Image(a: Version, e: Scene, t: Task, m: Source::Links::Queue::State, mem: Bytewise) {
+        map: Transfer::Layout(m.world.space),
+        rep: map.RepresentsPointers(m.heap, mem),
+        home: map.at(t.local) = a.path.work.frame.before(e.v).sp + bv(Work::home(a.path.work.route.body.abi), 64),
+    }
+
+    fn offered(
+        s: SourceCode,
+        a: Version,
+        e: Scene,
+        t: Task,
+        sync: Sync,
+        m: Source::Links::Queue::State,
+        map: Transfer::Layout(m.world.space),
+        z: View,
+    ) → Forward::Contract(t.release(s, sync, m)) {
+        Forward::Contract::mk(map.at,
+            λ v => Sent(a.leave, e.own, e.bias, e.arg, z, v) ∧ map.RepresentsPointers(m.heap, v.mem),
+            λ n w => Image(a, e, t, n, w.mem))
+    }
+
+    struct Supply(s: SourceCode, a: Version, e: Scene, t: Task, sync: Sync,
+        m: Source::Links::Queue::State, map: Transfer::Layout(m.world.space), z: View) {
+        clear: Clear(m.world.space, map, m.heap, a.leave.release, z.gpr.rsp),
+        ready: Available(a.leave, e.own, e.bias, z),
+        error: a.leave.release.handler(e.own, e.bias),
+        runs: Returning::Implements(e.own, a.leave.release.to(e.bias, a.leave.stack(e.bias, z).mem),
+            λ v => Forward::Requires(offered(s, a, e, t, sync, m, map, z), a.leave.release.body().abi, v),
+            λ v w => Work::Response(a.leave.release, a.leave.stack(e.bias, z).sp,
+                t.release(s, sync, m), offered(s, a, e, t, sync, m, map, z), s.unlock.defn, v, w)),
+    }
+
+    theorem Supply::provide(
+        { s: SourceCode }, { a: Version }, { e: Scene }, { t: Task }, { sync: Sync },
+        { m: Source::Links::Queue::State }, { map: Transfer::Layout(m.world.space) }, { z: View },
+        p: Supply(s, a, e, t, sync, m, map, z),
+        mem: map.RepresentsPointers(m.heap, z.mem),
+    ): Service(a.leave, e.own, e.bias, e.arg, z, t.release(s, sync, m),
+        offered(s, a, e, t, sync, m, map, z), s.unlock.defn)
+    {
+        Service::mk(λ v call => ⟨call, call.preserved(mem, p.clear)⟩, p.error, p.runs)
+    }
+}

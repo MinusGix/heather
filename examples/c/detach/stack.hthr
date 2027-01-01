@@ -1,0 +1,102 @@
+// An ordinary call writes its return address. A pthread wrapper can
+// also save a register and call its provider. Keep just these words
+// disjoint from the bytes currently represented by the C heap.
+export import self::provider;
+import std::core::option;
+import std::data::bitvec::shift_nat;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Calls;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Transfer::Layout({ space: Store::Space }, map: Layout(space)) {
+    fn Clear(mem: Store::Pointers::Heap, r: Range) → Sort {
+        (p: Store::Address) → Live(space, p) → (x: Byte)
+            → Store::Pointers::project(map.encode, mem, p) = Some(x)
+                → ¬r.Has(map.at(p))
+    }
+
+    theorem scratch(
+        { mem: Store::Pointers::Heap }, { m: Bytewise },
+        rep: map.RepresentsPointers(mem, m),
+        { a: Linear },
+        clear: map.Clear(mem, Range::mk(a, 8)),
+        value: Linear,
+    ): map.RepresentsPointers(mem, m.write(8, a, value)) {
+        λ p live x byte => {
+            have off: blt(Bits::toNat(map.at(p) - a), 8) = false :=
+                Decide::bit_of_not(Nat::le_decide, clear(p, live, x, byte));
+            Bytewise::write_out(m, 8, a, value, map.at(p), off).trans(rep(p, live, x, byte))
+        }
+    }
+}
+
+namespace C::Object::Detach {
+    fn Scratch(
+        { space: Store::Space },
+        map: Transfer::Layout(space),
+        heap: Store::Pointers::Heap,
+        k: Work::Mutex,
+        sp: Linear,
+    ) → Sort {
+        match k {
+            pthread(g) => (g.reserve = Forward::Reserve::push → map.Clear(heap, Range::mk(Returning::down(sp), 8)))
+                ∧ map.Clear(heap, Range::mk(Returning::down(Returning::down(sp)), 8)),
+            critical(_) => Unit,
+        }
+    }
+
+    theorem save(
+        { space: Store::Space }, { map: Transfer::Layout(space) }, { heap: Store::Pointers::Heap }, { u: View },
+        rep: map.RepresentsPointers(heap, u.mem),
+        k: Forward::Reserve,
+        room: k = Forward::Reserve::push → map.Clear(heap, Range::mk(Forward::local(u), 8)),
+    ): map.RepresentsPointers(heap, k.memory(u)) {
+        match k {
+            adjust => rep,
+            push => map.scratch(rep, room(Refl()), u.gpr.rax),
+        }
+    }
+
+    theorem preserve(
+        { space: Store::Space }, { map: Transfer::Layout(space) }, { heap: Store::Pointers::Heap }, { u: View },
+        rep: map.RepresentsPointers(heap, u.mem),
+        k: Work::Mutex,
+        room: Scratch(map, heap, k, u.gpr.rsp),
+        { bias: Linear }, { v: View },
+        path: k.Path(bias, u, v),
+    ): map.RepresentsPointers(heap, v.mem) {
+        match k {
+            pthread(g) => {
+                have e: Forward::Entered(g, bias, u, v) := path;
+                rw(e.same.memory);
+                map.scratch(save(u := u, rep, g.reserve, room.left), room.right, g.main.e.resume(u.rip))
+            },
+            critical(r) => {
+                have e: v = u.at(Forward::Mode::slot.dest(u.mem, r.target(bias))) := path;
+                rw(e);
+                rep
+            },
+        }
+    }
+
+    struct Clear(space: Store::Space, map: Transfer::Layout(space), heap: Store::Pointers::Heap,
+        k: Work::Mutex, sp: Linear) {
+        call: map.Clear(heap, Range::mk(Returning::down(sp), 8)),
+        inside: Scratch(map, heap, k, Returning::down(sp)),
+    }
+
+    theorem Sent::preserved(
+        { f: Release }, { own: Rights }, { bias, arg: Linear }, { z, v: View },
+        e: Sent(f, own, bias, arg, z, v),
+        { space: Store::Space }, { map: Transfer::Layout(space) }, { heap: Store::Pointers::Heap },
+        rep: map.RepresentsPointers(heap, z.mem),
+        clear: Clear(space, map, heap, f.release, z.gpr.rsp),
+    ): map.RepresentsPointers(heap, v.mem) {
+        have before: map.RepresentsPointers(heap, e.wrapper.mem) := {
+            rw(e.entered.mem);
+            map.scratch(rep, clear.call, f.route.resume(bias, 5))
+        };
+        preserve(u := e.wrapper, bias := bias, before, f.release, { rw(e.entered.sp); clear.inside }, e.visit.path)
+    }
+}
