@@ -4,15 +4,6 @@
 import self::live_pair;
 
 namespace Disposal {
-    theorem drive_call<M, S, R>(
-        d: Driver<M, S, R>, m: M, v: Value, rest: Result<Value, Value> → Program<M>, k: Statement::Next<S, R>, s, t: S,
-        result: Result<Value, Value>,
-        call: d.call(m, v).run(s) = (result, t),
-    ): interpret(d, InvokeDispose(m, v, rest), k, s) = interpret(d, rest(result), k, t) {
-        rw(interpret, call);
-        Refl()
-    }
-
     theorem throw_direct<M, S, R>(
         d: Driver<M, S, R>, kind: Kind, m: M, obj: ℕ, k: Statement::Next<S, R>, s, t: S, newer, older: Value,
         call: d.call(m, Object(obj)).run(s) = (Err(newer), t),

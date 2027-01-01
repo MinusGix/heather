@@ -18,6 +18,19 @@ namespace Async {
         Waiting(normal(signal), rt.frames.enter(parent, rt.register(id, h, t)), id, h, resume_handler(rt.frames, h, next))
     }
 
+    theorem handoff<S, F>(
+        rt: Runtime<S, F>, p: Protocol, x: Value, next: Code<S, F>, id: ℕ, s, t: S,
+        valid: accepts(p, p.signal) = true,
+        got: promise_resolve(rt.promises, rt.promises.intrinsic, x).run(s) = (Ok(id), t),
+    ): wait(rt, p, x, next, s) = Some(λ parent => pending(rt, rt.frames.current(s), next, p.signal, id, parent, t)) {
+        have send: ∀ h: Handlers<F>, ∀ u: S,
+            caller(rt.frames, p, p.signal, id, h, next, u)
+            = Some(λ saved => Waiting(normal(p.signal), rt.frames.enter(saved, u), id, h, resume_handler(rt.frames, h, next)))
+            := λ h u => { rw(caller, valid); Refl() };
+        rw(wait, got, send);
+        Refl()
+    }
+
     theorem yield_step<S, F>(
         rt: Runtime<S, F>, p: Protocol, ctx: F, x: Value, next: Code<S, F>, id: ℕ, s, t: S,
         valid: accepts(p, p.signal) = true,
@@ -25,11 +38,7 @@ namespace Async {
     ): suspended(rt.frames, ctx, λ _ => wait(rt, p, x, next), normal(None), s)
         = pending(rt, ctx, next, p.signal, id, rt.frames.current(s), t)
     {
-        have send: ∀ h: Handlers<F>, ∀ u: S,
-            caller(rt.frames, p, p.signal, id, h, next, u)
-            = Some(λ saved => Waiting(normal(p.signal), rt.frames.enter(saved, u), id, h, resume_handler(rt.frames, h, next)))
-            := λ h u => { rw(caller, valid); Refl() };
-        rw(suspended, wait, got, rt.frames.selected, send);
+        rw(suspended, handoff(rt, p, x, next, id, rt.frames.enter(ctx, s), t, valid, got), rt.frames.selected);
         Refl()
     }
 

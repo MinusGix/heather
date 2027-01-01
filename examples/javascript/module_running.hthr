@@ -1,0 +1,92 @@
+// Project a running execution context to the two environment fields
+// used by binding evaluation. Global effects and all retained records
+// stay in the store, even on a change of caller.
+import self::module_pause;
+import self::live_capture;
+import self::module_items;
+
+namespace Module {
+    struct Frame {
+        lexical: ℕ,
+        private_env: Option<ℕ>,
+    }
+
+    fn take<S>(s: Statement::Level<S>) → Frame { Frame::mk(s.lexical, s.private_env) }
+
+    fn enter<S>(f: Frame, s: Statement::Level<S>) → Statement::Level<S> {
+        s with { lexical = f.lexical, private_env = f.private_env }
+    }
+
+    fn frames<S> → Async::Frames<Statement::Level<S>, Frame> {
+        Async::Frames::mk(take, enter, λ _ _ => Refl(), λ _ => Refl(), λ _ _ _ => Refl())
+    }
+
+    fn State<S> → Sort { Statement::Level<S> }
+
+    fn Reply<S> → Sort { Frame → Async::Turn<State<S>, Frame> }
+
+    struct Host<S> {
+        declarations: Statement::ResourceBlock<S>,
+        intrinsic: ℕ,
+        branded: ℕ → State<S> → Bool,
+        other_constructor: ℕ → Eval<State<S>, Async::Capability>,
+        register: ℕ → Async::Handlers<Frame> → State<S> → State<S>,
+        make: Registration::New(declarations.g.vm),
+        allocate: Disposal::Fields → State<S> → (ℕ × State<S>),
+    }
+
+    // Use the same NewPromiseCapability(%Promise%) as the synchronous
+    // disposal adapter. It proves that Resolve(undefined) cannot throw.
+    fn create<S>(h: Host<S>, ctor: ℕ) → Eval<State<S>, Async::Capability> {
+        if ctor == h.intrinsic {
+            Eval::mk(λ s => {
+                let (c, t) := h.make(h.declarations.g.rt.current, s);
+                (Ok(Async::Capability::mk(c.promise, c.resolve, c.reject)), t)
+            })
+        } else {
+            h.other_constructor(ctor)
+        }
+    }
+
+    fn running<S>(h: Host<S>) → Async::Runtime<State<S>, Frame> {
+        let g := h.declarations.g;
+        let p := Async::Promises::mk(g.vm, h.intrinsic, h.branded, create(h));
+        Async::Runtime::mk(frames, p, g.rt, h.register)
+    }
+
+    fn runtime<S>(h: Host<S>) → Runtime<State<S>, Frame> {
+        Runtime::mk(Async::Cleanup::mk(running(h), h.make, h.allocate), λ id s => s.slots(id))
+    }
+
+    fn linked<S>(id: ℕ, async: Bool, body: Async::Run<State<S>, Frame>) → Linked<State<S>, Frame> {
+        Linked::mk(Frame::mk(id, None), id, async, body)
+    }
+
+    theorem restored<S>(s, t: State<S>):
+        let out := enter(take(s), t);
+        out.lexical = s.lexical
+            ∧ out.private_env = s.private_env
+            ∧ out.records = t.records
+            ∧ out.slots = t.slots
+            ∧ out.objects = t.objects
+            ∧ out.next = t.next
+    {
+        ⟨Refl(), Refl(), Refl(), Refl(), Refl(), Refl()⟩
+    }
+
+    theorem must_wait<S>(h: Host<S>, s: State<S>):
+        let p := running(h).promises;
+        ∃ id: ℕ, ∃ t: State<S>, Async::promise_resolve(p, p.intrinsic, Undefined).run(s) = (Ok(id), t)
+    {
+        let p := running(h).promises;
+        let fresh := h.make(h.declarations.g.rt.current, s);
+        let c := fresh.fst;
+        let cap := Async::Capability::mk(c.promise, c.resolve, c.reject);
+        have made: create(h, h.intrinsic).run(s) = (Ok(cap), fresh.snd)
+            := { rw(create, same_self); Refl() };
+        let call := p.vm.call(Object(c.resolve), Undefined, Some([Undefined])).run(fresh.snd);
+        have ⟨x, ok⟩ := c.resolves(fresh.snd);
+        have called: call = (Ok(x), call.snd) := { rw(-ok); Refl() };
+        ⟨c.promise, call.snd, Async::barrier(p, s, fresh.snd, call.snd, cap, x, made, called)⟩
+    }
+}

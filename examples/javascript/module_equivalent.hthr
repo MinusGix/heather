@@ -1,0 +1,172 @@
+// Compare every finite history of caller states and reaction inputs.
+// A waiting event contains the promise and both registered handlers.
+// No equality or extensionality axiom for continuations is needed.
+import self::module_exit_laws;
+import self::module_exports;
+
+namespace Module {
+    inductive Event<S, F> {
+        Fault,
+        Done(sent: Statement::Record<Async::Payload>, state: S),
+        Pending(sent: Statement::Record<Async::Payload>, state: S, id: ℕ, handlers: Async::Handlers<F>),
+    }
+
+    fn History<S> → Sort { List<Result<Value, Value> × S> }
+
+    fn observe<S, F>(steps: History<S>) → Async::Turn<S, F> → Event<S, F> {
+        match steps {
+            [] => λ t => match t {
+                FailedPremise => Fault,
+                Completed(c, u) => Done(c, u),
+                Waiting(c, u, id, h, _) => Pending(c, u, id, h),
+            },
+            [msg, .._] with (tail) => λ t => match t {
+                FailedPremise => Fault,
+                Completed(c, u) => Done(c, u),
+                Waiting(_, _, _, _, resume) => tail(resume(msg.fst, msg.snd)),
+            },
+        }
+    }
+
+    fn Same<S, F>(t, u: Async::Turn<S, F>) → Sort {
+        ∀ path: History<S>, observe(path, t) = observe(path, u)
+    }
+
+    fn Related<S, F>(x, y: Async::Answer<S, F>) → Sort {
+        ∀ parent: F, Same(output(parent, x), output(parent, y))
+    }
+
+    fn Equivalent<S, F>(a, b: Report<S, F>) → Sort {
+        a.result = b.result ∧ Same(a.transfer, b.transfer)
+    }
+
+    theorem reflexive<S, F>(a: Report<S, F>): Equivalent(a, a) { ⟨Refl(), λ _ => Refl()⟩ }
+
+    fn read_async<S, F>(event: Event<S, F>) → Option<Declaration::Token> {
+        match event {
+            Fault => None,
+            Done(c, _) => Async::check(c),
+            Pending(c, _, _, _) => Async::check(c),
+        }
+    }
+
+    theorem read_first<S, F>(t: Async::Turn<S, F>): Async::returned(t) = read_async(observe([], t)) {
+        match t {
+            _ => Refl(),
+        }
+    }
+
+    theorem async_agreement<S, F>(t, u: Async::Turn<S, F>, same: Same(t, u)): Equivalent(report(t), report(u)) {
+        have hit := same([]);
+        have accepted: Async::returned(t) = Async::returned(u) := { rw(read_first(t), read_first(u), hit); Refl() };
+        have agree: report(t).result = report(u).result := { rw(report, accepted); Refl() };
+        ⟨agree, same⟩
+    }
+
+    fn read_sync<S, F>(event: Event<S, F>) → Option<Result<Declaration::Token, Value>> {
+        match event {
+            Done(c, _) => match c.effect {
+                Normal(Some(UnusedReply)) => Some(Ok(Unused)),
+                Throwing(Language(e)) => Some(Err(e)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    theorem sync_view<S, F>(g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>, s: S):
+        synchronous(g, p, m, s).result = read_sync(observe([], synchronous(g, p, m, s).transfer))
+    {
+        have inspect: ∀ t: Async::Turn<S, F>, outcome(t) = read_sync(observe([], t)) := λ t => match t {
+            _ => Refl(),
+        };
+        inspect(synchronous(g, p, m, s).transfer)
+    }
+
+    fn SameBody<S, F>(a, b: Async::Run<S, F>) → Sort {
+        ∀ k: Async::Code<S, F>, ∀ s: S, Related(a(k, s), b(k, s))
+    }
+
+    theorem sync_agreement<S, F>(
+        g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>, x, y: Async::Run<S, F>, s: S,
+        eq: SameBody(x, y),
+    ): Equivalent(synchronous(g, p, m with { body = x }, s), synchronous(g, p, m with { body = y }, s)) {
+        let a := m with { body = x };
+        let b := m with { body = y };
+        let f := g.cleanup.rt.frames;
+        have same: Same(synchronous(g, p, a, s).transfer, synchronous(g, p, b, s).transfer) :=
+            eq(after(g, p, m, exit(f)), f.enter(m.context, s), f.current(s));
+        have agree: synchronous(g, p, a, s).result = synchronous(g, p, b, s).result := {
+            rw(sync_view(g, p, a, s), sync_view(g, p, b, s), same([]));
+            Refl()
+        };
+        ⟨agree, same⟩
+    }
+
+    theorem interchange<S, F>(
+        rule: Launch, g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>, cap: Option<Async::Capability>,
+        x, y: Async::Run<S, F>, s: S,
+        eq: SameBody(x, y),
+    ): Equivalent(execute(rule, g, p, m with { body = x }, cap, s), execute(rule, g, p, m with { body = y }, cap, s)) {
+        let rt := g.cleanup.rt;
+        let f := rt.frames;
+        let t := f.enter(m.context, s);
+        rw(execute);
+        match m.has_tla {
+            false => match cap {
+                None => sync_agreement(g, p, m, x, y, s, eq),
+                Some(_) => reflexive(invalid),
+            },
+            true => match cap {
+                None => reflexive(invalid),
+                Some(c) => {
+                    let k := Async::settle(rt, c);
+                    match rule {
+                        UseParseNode => async_agreement(_, _, eq(k, t, f.current(s))),
+                        UseCleanupClosure => async_agreement(_, _, eq(after(g, p, m, k), t, f.current(s))),
+                    }
+                },
+            },
+        }
+    }
+
+    theorem export_before_last<S, F>(
+        rule: Launch, g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>, cap: Option<Async::Capability>,
+        before, last: Async::Run<S, F>, s: S,
+        ok: Statement::Respects(Related, before),
+    ):
+        let x := Statement::module_body(Statement::module_sequence(
+            Statement::module_sequence(before, Declaration::export_names), last,
+        ));
+        let y := Statement::module_body(Statement::module_sequence(before, last));
+        Equivalent(execute(rule, g, p, m with { body = x }, cap, s), execute(rule, g, p, m with { body = y }, cap, s))
+    {
+        apply interchange(rule, g, p, m, cap, _, _, s);
+        λ k t => {
+            rw(Statement::module_body);
+            apply Statement::before_last(Related, before, last, _, t, _, ok);
+            λ _ _ _ => Refl()
+        }
+    }
+
+    // Earlier awaits are allowed. The two continuations need agree
+    // only where the module actually exits, including on throws.
+    fn LeavesEmpty<S, F>(g: Runtime<S, F>, m: Linked<S, F>, s: S) → Sort {
+        ∀ k, l: Async::Code<S, F>,
+            (∀ c: Statement::Record<Value>, ∀ t: S, g.read(m.environment, t) = [] → Related(k(c, t), l(c, t)))
+                → Related(m.body(k, s), m.body(l, s))
+    }
+
+    theorem empty_agreement<S, F>(
+        g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>, cap: Async::Capability, s: S,
+        tla: m.has_tla = true,
+        empty: LeavesEmpty(g, m, g.cleanup.rt.frames.enter(m.context, s)),
+    ): Equivalent(execute(proposed, g, p, m, Some(cap), s), execute(as_written, g, p, m, Some(cap), s)) {
+        let rt := g.cleanup.rt;
+        let k := Async::settle(rt, cap);
+        rw(corrected(g, p, m, cap, s, tla), literal(g, p, m, cap, s, tla));
+        apply async_agreement;
+        apply empty(after(g, p, m, k), k, _, rt.frames.current(s));
+        λ c t hit => { rw(after, hit); λ _ _ => Refl() }
+    }
+}

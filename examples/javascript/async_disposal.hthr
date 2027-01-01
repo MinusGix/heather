@@ -1,0 +1,43 @@
+// Supply the two sorts of await in DisposeResources with the actual
+// control transfer. A ! wait has no throw continuation. A captured
+// wait can receive either a rejection or an immediate resolution error.
+import self::async_context;
+import self::registration_wrap;
+import self::disposal_driver;
+import self::disposal;
+
+namespace Async {
+    struct Cleanup<S, F> {
+        rt: Runtime<S, F>,
+        make: Registration::New(rt.promises.vm),
+        allocate: Disposal::Fields → S → (ℕ × S),
+    }
+
+    fn captured<S, F>(k: Result<Value, Value> → S → Answer<S, F>) → Code<S, F> {
+        λ c s => match c.effect {
+            Normal(Some(v)) => k(Ok(v), s),
+            Throwing(e) => k(Err(e), s),
+            _ => None,
+        }
+    }
+
+    fn insist<S, F>(k: S → Answer<S, F>) → Code<S, F> {
+        λ c s => match c.effect {
+            Normal(_) => k(s),
+            _ => None,
+        }
+    }
+
+    fn driver<S, F>(a: Cleanup<S, F>, p: Protocol) → Disposal::Driver<Registration::Method, S, Answer<S, F>> {
+        Disposal::Driver::mk(
+            Registration::invoke(a.rt.promises.vm, a.make),
+            λ v k => wait(a.rt, p, v, captured(k)),
+            λ k => wait(a.rt, p, Undefined, insist(k)),
+            a.allocate,
+        )
+    }
+
+    fn clean<S, F>(a: Cleanup<S, F>, p: Protocol, stack: Registration::Stack, c: Disposal::Completion) → Run<S, F> {
+        Disposal::interpret(driver(a, p), Disposal::dispose(stack, c))
+    }
+}

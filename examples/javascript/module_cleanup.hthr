@@ -1,0 +1,71 @@
+// A synchronous resource can fail in either kind of module.
+// No promise is awaited for a direct synchronous disposer.
+import self::module_exit_laws;
+import self::disposal_order;
+
+namespace Module {
+    fn one(method: Registration::Method, receiver: ℕ) → Registration::Stack {
+        [Registered(SyncDispose, Some(receiver), method)]
+    }
+
+    fn call<S, F>(g: Runtime<S, F>, method: Registration::Method, receiver: ℕ) → Eval<S, Value> {
+        Registration::invoke(g.cleanup.rt.promises.vm, g.cleanup.make, method, Object(receiver))
+    }
+
+    theorem direct<S, F>(g: Runtime<S, F>, id, receiver: ℕ, valid: ∥g.cleanup.rt.promises.vm.has_call(id)∥):
+        call(g, DirectDispose(id), receiver) = g.cleanup.rt.promises.vm.invoke(id, valid, Object(receiver), [])
+    {
+        Registration::dispatch(g.cleanup.rt.promises.vm, g.cleanup.make, id, Object(receiver), valid)
+    }
+
+    theorem one_call<S, F>(
+        g: Runtime<S, F>, p: Async::Protocol, method: Registration::Method, receiver: ℕ, c: Disposal::Completion,
+        k: Async::Code<S, F>, t: S,
+    ):
+        let actual := call(g, method, receiver).run(t);
+        let rest :=
+        Disposal::save(Disposal::finish<Registration::Method>, Disposal::Progress::mk(false, false, c), actual.fst);
+        Async::clean(g.cleanup, p, one(method, receiver), c, k, t) =
+        Disposal::interpret(Async::driver(g.cleanup, p), rest, k, actual.snd)
+    {
+        let d := Async::driver(g.cleanup, p);
+        let a := call(g, method, receiver).run(t);
+        have same: d.call(method, Object(receiver)).run(t) = (a.fst, a.snd) := Refl();
+        have expose: Disposal::dispose(one(method, receiver), c) = Disposal::invoke(Disposal::finish,
+            Disposal::Progress::mk(false, false, c), SyncDispose, method, Some(receiver)) := Refl();
+        rw(Async::clean, expose, Disposal::invoke, Disposal::drive_call(d, method, Object(receiver), _, k, t, a.snd, a.fst, same));
+        match a.fst {
+            _ => Refl(),
+        }
+    }
+
+    theorem one_return<S, F>(
+        g: Runtime<S, F>, p: Async::Protocol, method: Registration::Method, receiver: ℕ, c: Disposal::Completion,
+        k: Async::Code<S, F>, t, u: S, v: Value,
+        ok: call(g, method, receiver).run(t) = (Ok(v), u),
+    ): Async::clean(g.cleanup, p, one(method, receiver), c, k, t) = k(c, u) {
+        rw(one_call, ok);
+        Refl()
+    }
+
+    theorem one_failure<S, F>(
+        g: Runtime<S, F>, p: Async::Protocol, method: Registration::Method, receiver: ℕ, x: Option<Value>,
+        k: Async::Code<S, F>, t, u: S, e: Value,
+        failed: call(g, method, receiver).run(t) = (Err(e), u),
+    ): Async::clean(g.cleanup, p, one(method, receiver), Async::normal(x), k, t) = k(Async::thrown(e), u) {
+        rw(one_call, failed);
+        Refl()
+    }
+
+    theorem both_fail<S, F>(
+        g: Runtime<S, F>, p: Async::Protocol, method: Registration::Method, receiver: ℕ, k: Async::Code<S, F>, t, u: S,
+        newer, older: Value,
+        failed: call(g, method, receiver).run(t) = (Err(newer), u),
+    ):
+        let a := g.cleanup.allocate(Disposal::fields(newer, older), u);
+        Async::clean(g.cleanup, p, one(method, receiver), Async::thrown(older), k, t) = k(Async::thrown(Object(a.fst)), a.snd)
+    {
+        rw(one_call, failed);
+        Refl()
+    }
+}

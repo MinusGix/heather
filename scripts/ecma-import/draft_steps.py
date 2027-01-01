@@ -67,12 +67,16 @@ def arguments(parser):
     report.add_argument("--source-map", action="store_true", help="print the step index as JSON")
 
 
-def report(args, raw, snapshot, text, generated, index, summary):
+def check_locations(raw, index):
     if raw is not None:
         lines = raw.decode().splitlines()
         for rule in index["rules"]:
             for step in rule["steps"]:
                 require(lines[step["upstream"] - 1].endswith(step["text"]), "wrong spec.html location")
+
+
+def report(args, raw, snapshot, text, generated, index, summary):
+    check_locations(raw, index)
     trace = explain(index, args.show or None) if args.show is not None else None
     for path, contents in {snapshot: text, **generated}.items():
         if args.write:

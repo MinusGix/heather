@@ -45,6 +45,10 @@ class Proposal:
         return ("\n" + text).replace("\n" + before, "\n" + after, 1)[1:]
 
 
+# Closed without merge. Only the ExecuteModule hunk is applied.
+MODULE = Proposal(4007, "53e9e105b9d3981525834ba03764176889b7640f",
+                  "94eff661b232742d9cfc7824c72c6f03df62f84cab239b15f10a2f7ae8a2761f")
+
 RACES = Proposal(4021, "fd13c6a9ab8c472e498c2d016acdfa3515367cff",
                  "ba77edd5f07728e0ae00cb4b0c51ad371c570713dd05c633c4a298c6fad1fedb")
 

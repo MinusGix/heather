@@ -1,0 +1,96 @@
+// Translated from tc39/ecma262@db75a09a00ea648ad4e66657162e7b43f21922f8, spec.html.
+// © Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/module_exit.py --write.
+import self::module_exit_inputs;
+
+namespace Module {
+    fn new_environment(outer: ℕ) → Environment {
+        Environment::mk(DeclarativeEnvironment::mk(Some(outer), λ _ => None), λ _ => None, [])
+    }
+
+    // The revised launch uses only the spec.html hunk from the closed,
+    // unmerged tc39/ecma262#4007. Both paths use the pinned draft for
+    // registration, disposal and async control.
+    fn as_written → Launch { UseParseNode }
+
+    fn proposed → Launch { UseCleanupClosure }
+
+    // The environment handle belongs to the module. Read its resource
+    // stack after Evaluation, including on an abrupt completion.
+    fn cleanup<S, F>(g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>) → Async::Run<S, F> {
+        λ k => m.body(λ c t => Async::clean(g.cleanup, p, g.read(m.environment, t), c, k, t))
+    }
+
+    fn launch<S, F>(rule: Launch, g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>) → Async::Body<S, F> {
+        match rule {
+            UseParseNode => Parsed(m.body),
+            UseCleanupClosure => Closure(λ _ => cleanup(g, p, m)),
+        }
+    }
+
+    fn asynchronous<S, F>(
+        rule: Launch,
+        g: Runtime<S, F>,
+        p: Async::Protocol,
+        m: Linked<S, F>,
+        cap: Async::Capability,
+        s: S,
+    ) → Report<S, F> {
+        let first := Async::start(g.cleanup.rt, cap, launch(rule, g, p, m), m.context, s);
+        let result: Option<Result<Declaration::Token, Value>> := match first.result {
+            Some(Unused) => Some(Ok(Unused)),
+            _ => None,
+        };
+        Report::mk(first.transfer, result)
+    }
+
+    fn exit<S, F>(f: Async::Frames<S, F>) → Async::Code<S, F> {
+        λ c t => match c.effect {
+            Normal(_) => Some(λ saved => Completed(Async::normal(Some(UnusedReply)), f.enter(saved, t))),
+            Throwing(e) =>
+                Some(λ saved => Completed(Statement::Record::mk(Throwing(Language(e)), c.target), f.enter(saved, t))),
+            _ => None,
+        }
+    }
+
+    fn outcome<S, F>(t: Async::Turn<S, F>) → Option<Result<Declaration::Token, Value>> {
+        match t {
+            Completed(c, _) => match c.effect {
+                Normal(Some(UnusedReply)) => Some(Ok(Unused)),
+                Throwing(Language(e)) => Some(Err(e)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn synchronous<S, F>(g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>, s: S) → Report<S, F> {
+        let f := g.cleanup.rt.frames;
+        let parent := f.current(s);
+        let t: Async::Turn<S, F> := match cleanup(g, p, m, exit(f), f.enter(m.context, s)) {
+            None => FailedPremise,
+            Some(back) => back(parent),
+        };
+        Report::mk(t, outcome(t))
+    }
+
+    fn execute<S, F>(
+        rule: Launch,
+        g: Runtime<S, F>,
+        p: Async::Protocol,
+        m: Linked<S, F>,
+        cap: Option<Async::Capability>,
+        s: S,
+    ) → Report<S, F> {
+        if ! m.has_tla {
+            match cap {
+                None => synchronous(g, p, m, s),
+                Some(_) => invalid,
+            }
+        } else {
+            match cap {
+                Some(c) => asynchronous(rule, g, p, m, c, s),
+                None => invalid,
+            }
+        }
+    }
+}

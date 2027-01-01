@@ -1,0 +1,123 @@
+// A single await using binding initialized to null has no method.
+// Its EmptyAsync record still forces a wait at module exit under #4007.
+import self::module_contrast;
+import self::async_callbacks;
+
+namespace Module {
+    theorem barrier<S, F>(
+        a: Async::Cleanup<S, F>, p: Async::Protocol, c: Disposal::Completion, k: Async::Code<S, F>, t: S,
+    ): Async::clean(a, p, [EmptyAsync], c, k, t) = Async::wait(a.rt, p, Undefined, Async::insist(k(c)), t) {
+        Refl()
+    }
+
+    fn continue_exit<S, F>(
+        rt: Async::Runtime<S, F>,
+        cap: Async::Capability,
+        c: Disposal::Completion,
+    ) → Async::Code<S, F> {
+        Async::insist(Async::settle(rt, cap, c))
+    }
+
+    theorem before_wait<S, F>(
+        g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>, cap: Async::Capability, c: Disposal::Completion, s, t: S,
+        tla: m.has_tla = true,
+        done: Reaches(m.body, g.cleanup.rt.frames.enter(m.context, s), c, t),
+        empty_async: g.read(m.environment, t) = [EmptyAsync],
+    ):
+        let rt := g.cleanup.rt;
+        execute(proposed, g, p, m, Some(cap), s) =
+        report(output(rt.frames.current(s), Async::wait(rt, p, Undefined, continue_exit(rt, cap, c), t)))
+    {
+        let k := Async::settle(g.cleanup.rt, cap);
+        rw(corrected(g, p, m, cap, s, tla), done(after(g, p, m, k)), after, empty_async);
+        Refl()
+    }
+
+    theorem sent_wait<S, F>(
+        rt: Async::Runtime<S, F>, p: Async::Protocol, x: Value, k: Async::Code<S, F>, parent: F, t, u: S, id: ℕ,
+        allowed: Async::accepts(p, p.signal) = true,
+        got: Async::promise_resolve(rt.promises, rt.promises.intrinsic, x).run(t) = (Ok(id), u),
+    ): output(parent, Async::wait(rt, p, x, k, t)) =
+        Async::pending(rt, rt.frames.current(t), k, p.signal, id, parent, u)
+    {
+        rw(Async::handoff(rt, p, x, k, id, t, u, allowed, got));
+        Refl()
+    }
+
+    fn paused<S, F>(
+        rt: Async::Runtime<S, F>,
+        cap: Async::Capability,
+        c: Disposal::Completion,
+        signal: Option<Async::Payload>,
+        s, t, u: S,
+        id: ℕ,
+    ) → Async::Turn<S, F> {
+        let f := rt.frames;
+        Async::pending(rt, f.current(t), continue_exit(rt, cap, c), signal, id, f.current(s), u)
+    }
+
+    theorem separate_repairs<S, F>(
+        g: Runtime<S, F>, m: Linked<S, F>, cap: Async::Capability, c: Disposal::Completion, s, t, u: S, id: ℕ,
+        tla: m.has_tla = true,
+        done: Reaches(m.body, g.cleanup.rt.frames.enter(m.context, s), c, t),
+        empty_async: g.read(m.environment, t) = [EmptyAsync],
+        got: {
+            let p := g.cleanup.rt.promises;
+            Async::promise_resolve(p, p.intrinsic, Undefined).run(t) = (Ok(id), u)
+        },
+    ):
+        let rt := g.cleanup.rt;
+        execute(proposed, g, Async::draft, m, Some(cap), s)
+        = Report::mk(paused(rt, cap, c, None, s, t, u, id), None)
+            ∧ execute(proposed, g, Async::amended, m, Some(cap), s)
+        = Report::mk(paused(rt, cap, c, Some(UnusedReply), s, t, u, id), Some(Ok(Unused)))
+    {
+        let rt := g.cleanup.rt;
+        let next := continue_exit(rt, cap, c);
+        let parent := rt.frames.current(s);
+        rw(before_wait(g, Async::draft, m, cap, c, s, t, tla, done, empty_async),
+            before_wait(g, Async::amended, m, cap, c, s, t, tla, done, empty_async),
+            sent_wait(rt, Async::draft, Undefined, next, parent, t, u, id, Refl(), got),
+            sent_wait(rt, Async::amended, Undefined, next, parent, t, u, id, Refl(), got));
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem all_four<S, F>(
+        g: Runtime<S, F>, m: Linked<S, F>, cap: Async::Capability, x: Option<Value>, s, t, u, v: S, id: ℕ,
+        answer: Value,
+        tla: m.has_tla = true,
+        done: Reaches(m.body, g.cleanup.rt.frames.enter(m.context, s), Async::normal(x), t),
+        empty_async: g.read(m.environment, t) = [EmptyAsync],
+        got: {
+            let p := g.cleanup.rt.promises;
+            Async::promise_resolve(p, p.intrinsic, Undefined).run(t) = (Ok(id), u)
+        },
+        resolved: g.cleanup.rt.promises.vm.call(Object(cap.resolve), Undefined, Some([Undefined])).run(
+            g.cleanup.rt.frames.enter(g.cleanup.rt.frames.current(s), t)
+        ) = (Ok(answer), v),
+    ):
+        let rt := g.cleanup.rt;
+        let immediate := normal_exit(rt.frames, rt.frames.current(s), v);
+        let c := Async::normal(x);
+        execute(as_written, g, Async::draft, m, Some(cap), s) = immediate
+            ∧ execute(as_written, g, Async::amended, m, Some(cap), s) = immediate
+            ∧ execute(proposed, g, Async::draft, m, Some(cap), s)
+        = Report::mk(paused(rt, cap, c, None, s, t, u, id), None)
+            ∧ execute(proposed, g, Async::amended, m, Some(cap), s)
+        = Report::mk(paused(rt, cap, c, Some(UnusedReply), s, t, u, id), Some(Ok(Unused)))
+    {
+        ⟨resolves(g, Async::draft, m, cap, x, answer, s, t, v, tla, done, resolved),
+            resolves(g, Async::amended, m, cap, x, answer, s, t, v, tla, done, resolved),
+            separate_repairs(g, m, cap, Async::normal(x), s, t, u, id, tla, done, empty_async, got)⟩
+    }
+
+    theorem barrier_fulfilled<S, F>(
+        rt: Async::Runtime<S, F>, cap: Async::Capability, x: Option<Value>, s, t, u: S, id: ℕ, job, final: S,
+        answer: Value,
+        called: rt.promises.vm.call(Object(cap.resolve), Undefined, Some([Undefined])).run(job) = (Ok(answer), final),
+    ): Async::callback(paused(rt, cap, Async::normal(x), Some(UnusedReply), s, t, u, id), Ok(Undefined), job)
+        = Async::delivered(rt, rt.frames.current(job), final)
+    {
+        Async::final_fulfill(rt, cap, rt.frames.current(t), rt.frames.current(s), Some(UnusedReply), id, u, job, final, Undefined, answer, called)
+    }
+}

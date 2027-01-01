@@ -101,6 +101,8 @@ import disposal_tree
 import draft_steps
 import async_context
 import async_tree
+import module_exit
+import module_exit_tree
 import resource_declaration
 import resource_declaration_tree
 import disposal_probes
@@ -10538,6 +10540,105 @@ class DisposalSourceTests(unittest.TestCase):
                 disposal.translate(bad, [wrong, reject])
 
 
+class ModuleExitTests(unittest.TestCase):
+    def test_module_patch_and_provenance(self):
+        a = module_exit
+        text = a.snapshot()
+        files, draft, candidate = a.translate(text)
+        self.assertEqual(files, {p: p.read_text() for p in (a.OUTPUT, a.PROPOSAL)})
+        self.assertEqual(a.lower(text), a.Plan("false", "UseParseNode"))
+        self.assertEqual(a.lower(files[a.PROPOSAL]), a.Plan("false", "UseCleanupClosure"))
+        self.assertEqual((draft["revision"], candidate["revision"]), (a.draft.REVISION, a.MODULE.head))
+        for index, n, line, fn in ((draft, 21, 29049, "as_written"), (candidate, 24, 29262, "proposed")):
+            source = (DIRECTORY / index["source"]).read_text().splitlines()
+            steps = [s for r in index["rules"] for s in r["steps"]]
+            self.assertEqual(len(steps), n)
+            for step in steps:
+                left, right = step["columns"]
+                self.assertEqual(source[step["line"] - 1][left - 1:right - 1], step["text"])
+                generated = step["generated"]
+                name = generated["name"].removeprefix("Module::")
+                self.assertIn("fn " + name, files[a.OUTPUT].splitlines()[generated["line"] - 1])
+            changed, = [s for s in steps if s["upstream"] == line]
+            self.assertEqual((changed["path"], changed["generated"]["name"]), ((4, 2), "Module::" + fn))
+        self.assertIn("4.2.2  Return ? DisposeResources", draft_steps.explain(candidate, "ExecuteModule"))
+        self.assertNotIn("4.2.2", draft_steps.explain(draft, "ExecuteModule"))
+        with self.assertRaisesRegex(ValueError, "changed"):
+            a.MODULE.sides(a.MODULE.path.read_bytes().replace(b"DisposeResources", b"Dispose"))
+        for changed in (text + text, files[a.PROPOSAL], text.replace("[[HasTLA]]", "[[Async]]")):
+            with self.assertRaises(ValueError):
+                a.proposal(changed)
+        with self.assertRaisesRegex(ValueError, "expected spec.html"):
+            a.check_patch(text.encode(), files[a.PROPOSAL].encode())
+
+    def test_module_exit_checks_receiver_context_and_both_disposals(self):
+        a = module_exit
+        text = a.snapshot()
+        for page in (text, a.proposal(text)):
+            renamed = page
+            for local in ("module", "capability", "result", "env", "envRecord", "outerEnv", "moduleContext", "closure"):
+                renamed = renamed.replace(f"_{local}_", f"_{local}2_")
+            self.assertEqual(a.lower(page), a.lower(renamed))
+            self.assertEqual(a.lower(page.replace("is *false*", "is *true*")).sync, "true")
+            for rule in a.rules(page):
+                for i in range(len(rule.steps)):
+                    lines = page.splitlines(keepends=True)
+                    del lines[rule.line(i) - 1]
+                    with self.subTest(step=i, rule=rule.name), self.assertRaises(ValueError):
+                        a.lower("".join(lines))
+            for old, new in (
+                ("a Global Environment Record", "an Environment Record"),
+                ("_envRecord_.[[OuterEnv]]", "_envRecord_.[[Environment]]"),
+                ("a new empty List", "an empty List"),
+                ("a Source Text Module Record", "a Cyclic Module Record"),
+                ("Record _module_", "Record _capability_"),
+                ("optional _capability_", "_capability_"),
+                ("has been linked", "has been parsed"),
+                ("_capability_ is not present", "_capability_ is present"),
+                ("Push _moduleContext_", "Push _module_"),
+                ("_env_.[[DisposableResourceStack]]", "_module_.[[DisposableResourceStack]]"),
+                ("to Completion(DisposeResources", "to ? Completion(DisposeResources"),
+                ("Suspend _moduleContext_", "Suspend _env_"),
+                ("Return ? _result_", "Return ! _result_"),
+                ("AsyncBlockStart(_capability_", "AsyncBlockStart(_module_"),
+            ):
+                self.assertIn(old, page)
+                with self.subTest(old=old), self.assertRaises(ValueError):
+                    a.lower(page.replace(old, new, 1))
+        for old, new in (
+            ("captures _module_", "captures _moduleContext_"),
+            ("Return ? DisposeResources", "Return ! DisposeResources"),
+            ("_module_.[[Environment]].[[DisposableResourceStack]]", "_env_.[[DisposableResourceStack]]"),
+            ("_closure_, _moduleContext_", "_module_.[[ECMAScriptCode]], _moduleContext_"),
+            ("with no parameters", "with parameters (_arg_)"),
+        ):
+            self.assertIn(old, page)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                a.lower(page.replace(old, new, 1))
+
+    def test_module_exit_independent_branches(self):
+        tree = module_exit_tree
+        for closure, tag in [(False, "UseParseNode"), (True, "UseCleanupClosure")]:
+            body = tree.execute(closure)
+            condition = body["BlockStep"]["block"]["StepBlock"]["steps"][2]["SubStep"]["step"]["IfStep"]["cond"]
+            condition["IsAreCondition"]["right"] = [tree_patterns.FALSE]
+            obj = {"head": tree.header(), "body": body}
+            raw = json.dumps(obj)
+            self.assertEqual(tree.plan(obj), ("false", tag))
+            for old, wrong in (
+                ("Optional", "Normal"), ("Source Text Module", "Cyclic Module"), ("has been linked", "is new"),
+                ('"name": "HasTLA"', '"name": "Context"'), ('"remove": true', '"remove": false'),
+                ("ResumeTopContextStep", "PushContextStep"), ("AsyncBlockStart", "AsyncFunctionStart"),
+                ('"check": true', '"check": false'), ("DisposableResourceStack", "Environment"),
+            ):
+                self.assertIn(old, raw)
+                with self.subTest(old=old), self.assertRaises(ValueError):
+                    tree.plan(json.loads(raw.replace(old, wrong)))
+            if closure:
+                with self.assertRaises(ValueError):
+                    tree.plan(json.loads(raw.replace('"captured"', '"unbound"')))
+
+
 class AsyncTests(unittest.TestCase):
     def test_pinned_async_source_and_alternate_protocol(self):
         a = async_context
@@ -15015,6 +15116,36 @@ class Check(unittest.TestCase):
         probe.write_text(raw)
         checked = self.check(probe.name)
         self.assertEqual(checked.returncode, 0, checked.stdout)
+
+    def test_exit_proofs_require_cleanup_at_the_module_and_correct_settlement(self):
+        for old, wrong, proof in (
+            ("Some(outer)", "None", "module_exit_laws"),
+            ("! m.has_tla", "m.has_tla", "module_exit_laws"),
+            ("UseParseNode }", "UseCleanupClosure }", "module_exit_laws"),
+            ("UseCleanupClosure }", "UseParseNode }", "module_exit_laws"),
+            ("g.read(m.environment, t)", "g.read(0, t)", "module_exit_laws"),
+            ("m.body(λ c t => Async::clean(g.cleanup, p, g.read(m.environment, t), c, k, t))",
+             "m.body(k)", "module_exit_laws"),
+            ("Some(c) => asynchronous(rule, g, p, m, c, s)", "Some(c) => synchronous(g, p, m, s)", "module_exit_laws"),
+            ("f.enter(m.context, s)", "s", "module_contrast"),
+            ("cleanup(g, p, m, exit(f)", "m.body(exit(f)", "module_contrast"),
+            ("back(parent)", "back(m.context)", "module_contrast"),
+            ("Some(Err(e))", "Some(Ok(Unused))", "module_contrast"),
+        ):
+            with self.subTest(old=old):
+                self.reject_mutation(module_exit.OUTPUT, old, wrong, proof + ".hthr")
+        for old, wrong, proof in (
+            ("Undefined, insist(k)", "Null, insist(k)", "module_pause"),
+            ("Throwing(e) => k(Err(e), s)", "Throwing(e) => k(Ok(e), s)", "module_await"),
+            ("Normal(Some(v)) => k(Ok(v), s)", "Normal(Some(v)) => k(Err(v), s)", "module_await"),
+            ("Normal(_) => k(s)", "Normal(_) => None", "module_pause"),
+            ("p, v, captured(k)", "p, Undefined, captured(k)", "module_await"),
+        ):
+            with self.subTest(old=old):
+                self.reject_mutation(DIRECTORY / "async_disposal.hthr", old, wrong, proof + ".hthr")
+        for name in ("module_null", "module_registration", "module_await"):
+            result = self.check(name + ".hthr")
+            self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_async_proofs_detect_reordered_or_lost_transfers(self):
         for old, wrong, proof in (

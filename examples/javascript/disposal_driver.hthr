@@ -26,4 +26,13 @@ namespace Disposal {
             },
         }
     }
+
+    theorem drive_call<M, S, R>(
+        d: Driver<M, S, R>, m: M, v: Value, rest: Result<Value, Value> → Program<M>, k: Statement::Next<S, R>, s, t: S,
+        result: Result<Value, Value>,
+        call: d.call(m, v).run(s) = (result, t),
+    ): interpret(d, InvokeDispose(m, v, rest), k, s) = interpret(d, rest(result), k, t) {
+        rw(interpret, call);
+        Refl()
+    }
 }

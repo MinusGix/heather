@@ -1,0 +1,44 @@
+// ExecuteModule starts with an already linked Source Text Module.
+// The premise excludes linking failures and partially instantiated
+// records. The body evaluates the module's ECMAScriptCode.
+import self::async_disposal;
+
+namespace Module {
+    struct Indirection {
+        module_id: ℕ,
+        name: JSString,
+    }
+
+    struct Environment {
+        local: DeclarativeEnvironment,
+        imports: JSString → Option<Indirection>,
+        resources: Registration::Stack,
+    }
+
+    struct Linked<S, F> {
+        context: F,
+        environment: ℕ,
+        has_tla: Bool,
+        body: Async::Run<S, F>,
+    }
+
+    struct Runtime<S, F> {
+        cleanup: Async::Cleanup<S, F>,
+        read: ℕ → S → Registration::Stack,
+    }
+
+    // The method itself can throw on the synchronous path. On the
+    // asynchronous path a body throw goes to Reject. Keep the first
+    // transfer even if the draft fails a check there.
+    struct Report<S, F> {
+        transfer: Async::Turn<S, F>,
+        result: Option<Result<Declaration::Token, Value>>,
+    }
+
+    fn invalid<S, F> → Report<S, F> { Report::mk(FailedPremise, None) }
+
+    inductive Launch {
+        UseParseNode,
+        UseCleanupClosure,
+    }
+}

@@ -1,0 +1,57 @@
+// The hypothesis of export_before_last holds even when the earlier
+// item suspends. A later callback may use a different store and caller.
+import self::module_equivalent;
+
+namespace Module {
+    theorem resume_agreement<S, F>(
+        f: Async::Frames<S, F>, h: Async::Handlers<F>, k, l: Async::Code<S, F>,
+        ok: Statement::Related(Related, k, l),
+        a: Result<Value, Value>, s: S,
+    ): Same(Async::resume_handler(f, h, k, a, s), Async::resume_handler(f, h, l, a, s)) {
+        match a {
+            Ok(x) => ok(h.fulfilled.code.input(x), f.enter(h.fulfilled.code.context, s), f.current(s)),
+            Err(e) => ok(h.rejected.code.input(e), f.enter(h.rejected.code.context, s), f.current(s)),
+        }
+    }
+
+    theorem parent_agreement<S, F>(
+        f: Async::Frames<S, F>, p: Async::Protocol, id: ℕ, h: Async::Handlers<F>, s: S, k, l: Async::Code<S, F>,
+        ok: Statement::Related(Related, k, l),
+    ): Related(Async::caller(f, p, p.signal, id, h, k, s), Async::caller(f, p, p.signal, id, h, l, s)) {
+        rw(Async::caller);
+        match Async::accepts(p, p.signal) {
+            false => λ _ _ => Refl(),
+            true => λ parent path => match path {
+                [] => Refl(),
+                [msg, ..tail] => resume_agreement(f, h, k, l, ok, msg.fst, msg.snd, tail),
+            },
+        }
+    }
+
+    theorem wait_respects<S, F>(
+        rt: Async::Runtime<S, F>, p: Async::Protocol, x: Value,
+    ): Statement::Respects(Related, Async::wait(rt, p, x)) {
+        λ k l ok s => {
+            rw(Async::wait);
+            match Async::promise_resolve(rt.promises, rt.promises.intrinsic, x).run(s) {
+                (Err(e), t) => ok(Async::thrown(e), t),
+                (Ok(id), t) => {
+                    let h := Async::handlers(rt.builtins, rt.frames.current(s));
+                    parent_agreement(rt.frames, p, id, h, rt.register(id, h, t), k, l, ok)
+                },
+            }
+        }
+    }
+
+    theorem expression_respects<S, F>(
+        rt: Async::Runtime<S, F>, p: Async::Protocol, ref: Target<S, PropertyName<S>>,
+    ): Statement::Respects(Related, Async::expression(rt, p, λ pass _ => pass(ref))) {
+        λ k l ok s => {
+            rw(Async::expression, Declaration::propagate);
+            match rt.promises.vm.ops.get_value(ref).run(s) {
+                (Err(e), t) => ok(Async::thrown(e), t),
+                (Ok(x), t) => wait_respects(rt, p, x.value, k, l, ok, t),
+            }
+        }
+    }
+}

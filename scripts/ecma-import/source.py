@@ -1403,7 +1403,8 @@ def tally(bodies):
     return counts
 
 
-def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earlier=False, syntax=None):
+def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earlier=False, syntax=None,
+                    receivers=RECEIVERS):
     syntax_headers = SDO_HEADERS if syntax is None else syntax
     if headers.keys() & VIEW_METHODS.keys():
         builtin_arguments(snapshot)
@@ -1481,7 +1482,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
         if clause == FORMAT:
             format_description(text, params)
         receiver = ""
-        if clause in RECEIVERS:
+        if clause in receivers:
             # The receiver is bound by a separate "for" entry in the
             # method header, never by an argument of the call.
             bound = re.findall(r"<dt>for</dt>\s*<dd>([^<]*)</dd>", text)
@@ -1489,8 +1490,8 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
             opening = rf'<emu-clause id="{re.escape(clause)}" (?:oldids="[^"\n]+" )?type="{kind} method">'
             if (not re.match(opening, text.lstrip())
                     or text.count("<dt>for</dt>") != 1 or len(bound) != 1
-                    or not re.fullmatch(RECEIVERS[clause] + " " + PARAMETER.pattern, bound[0])):
-                raise ValueError(f"{clause}: expected {RECEIVERS[clause]} receiver")
+                    or not re.fullmatch(receivers[clause] + " " + PARAMETER.pattern, bound[0])):
+                raise ValueError(f"{clause}: expected {receivers[clause]} receiver")
             receiver = bound[0].split()[-1]
             if receiver in names:
                 raise ValueError(f"{clause}: duplicate binding {receiver}")

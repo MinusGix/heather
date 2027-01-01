@@ -1,0 +1,119 @@
+// Awaiting a method result differs from the mandatory barrier.
+// Either a synchronous resolution error or a later rejection must
+// flow into the pending completion before the capability is called.
+import self::module_pause;
+
+namespace Module {
+    fn async_one(method: Registration::Method, receiver: ℕ) → Registration::Stack {
+        [Registered(AsyncDispose, Some(receiver), method)]
+    }
+
+    fn resume_disposal<S, F>(
+        g: Runtime<S, F>,
+        p: Async::Protocol,
+        c: Disposal::Completion,
+        k: Async::Code<S, F>,
+    ) → Async::Code<S, F> {
+        Async::captured(λ result => Disposal::interpret(Async::driver(g.cleanup, p),
+            Disposal::save(Disposal::finish, Disposal::Progress::mk(false, true, c), result), k))
+    }
+
+    theorem await_result<S, F>(
+        g: Runtime<S, F>, p: Async::Protocol, m: Registration::Method, obj: ℕ, c: Disposal::Completion,
+        k: Async::Code<S, F>, s, t: S, x: Value,
+        returned: call(g, m, obj).run(s) = (Ok(x), t),
+    ): Async::clean(g.cleanup, p, async_one(m, obj), c, k, s)
+        = Async::wait(g.cleanup.rt, p, x, resume_disposal(g, p, c, k), t)
+    {
+        let d := Async::driver(g.cleanup, p);
+        have unfold: Disposal::dispose(async_one(m, obj), c) = Disposal::invoke(Disposal::finish,
+            Disposal::Progress::mk(false, false, c), AsyncDispose, m, Some(obj)) := Refl();
+        rw(Async::clean, unfold, Disposal::invoke,
+            Disposal::drive_call(d, m, Object(obj), _, k, s, t, Ok(x), returned));
+        Refl()
+    }
+
+    theorem skip_wait<S, F>(
+        g: Runtime<S, F>, p: Async::Protocol, m: Registration::Method, obj: ℕ, v: Option<Value>, k: Async::Code<S, F>,
+        s, t: S, e: Value,
+        failed: call(g, m, obj).run(s) = (Err(e), t),
+    ): Async::clean(g.cleanup, p, async_one(m, obj), Async::normal(v), k, s) = k(Async::thrown(e), t) {
+        let d := Async::driver(g.cleanup, p);
+        let c := Async::normal(v);
+        have unfold: Disposal::dispose(async_one(m, obj), c) = Disposal::invoke(Disposal::finish,
+            Disposal::Progress::mk(false, false, c), AsyncDispose, m, Some(obj)) := Refl();
+        rw(Async::clean, unfold, Disposal::invoke,
+            Disposal::drive_call(d, m, Object(obj), _, k, s, t, Err(e), failed));
+        Refl()
+    }
+
+    theorem fulfilled<S, F>(
+        g: Runtime<S, F>, p: Async::Protocol, c: Disposal::Completion, k: Async::Code<S, F>, x: Value, s: S,
+    ): resume_disposal(g, p, c, k, Async::normal(Some(x)), s) = k(c, s) {
+        Refl()
+    }
+
+    theorem rejected<S, F>(
+        g: Runtime<S, F>, p: Async::Protocol, v: Option<Value>, k: Async::Code<S, F>, e: Value, s: S,
+    ): resume_disposal(g, p, Async::normal(v), k, Async::thrown(e), s) = k(Async::thrown(e), s) {
+        Refl()
+    }
+
+    theorem suppress_rejection<S, F>(
+        g: Runtime<S, F>, p: Async::Protocol, newer, older: Value, k: Async::Code<S, F>, s: S,
+    ):
+        let a := g.cleanup.allocate(Disposal::fields(newer, older), s);
+        resume_disposal(g, p, Async::thrown(older), k, Async::thrown(newer), s)
+        = k(Async::thrown(Object(a.fst)), a.snd)
+    {
+        Refl()
+    }
+
+    theorem method_rejection<S, F>(
+        g: Runtime<S, F>, p: Async::Protocol, cap: Async::Capability, ctx, parent: F, v: Option<Value>, id: ℕ,
+        t, job, final: S, e, answer: Value,
+        called: g.cleanup.rt.promises.vm.call(Object(cap.reject), Undefined, Some([e])).run(job) = (Ok(answer), final),
+    ):
+        let rt := g.cleanup.rt;
+        let k := resume_disposal(g, p, Async::normal(v), Async::settle(rt, cap));
+        Async::callback(Async::pending(rt, ctx, k, p.signal, id, parent, t), Err(e), job)
+        = Async::delivered(rt, rt.frames.current(job), final)
+    {
+        Async::final_reject(g.cleanup.rt, cap, ctx, parent, p.signal, id, t, job, final, e, answer, called)
+    }
+
+    // The same reply would violate the ! marker on Await(undefined).
+    theorem barrier_rejection<S, F>(
+        rt: Async::Runtime<S, F>, cap: Async::Capability, c: Disposal::Completion, s, t, u: S, id: ℕ, job: S, e: Value,
+    ): Async::callback(paused(rt, cap, c, Some(UnusedReply), s, t, u, id), Err(e), job)
+        = Some(Async::Step::mk(FailedPremise, None))
+    {
+        Refl()
+    }
+
+    theorem starts_wait<S, F>(
+        g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>, cap: Async::Capability, c: Disposal::Completion,
+        method: Registration::Method, obj: ℕ, s, t, u, w: S, x: Value, id: ℕ,
+        tla: m.has_tla = true,
+        body: Reaches(m.body, g.cleanup.rt.frames.enter(m.context, s), c, t),
+        stack: g.read(m.environment, t) = async_one(method, obj),
+        returned: call(g, method, obj).run(t) = (Ok(x), u),
+        allowed: Async::accepts(p, p.signal) = true,
+        got: {
+            let a := g.cleanup.rt.promises;
+            Async::promise_resolve(a, a.intrinsic, x).run(u) = (Ok(id), w)
+        },
+    ):
+        let rt := g.cleanup.rt;
+        let next := resume_disposal(g, p, c, Async::settle(rt, cap));
+        execute(proposed, g, p, m, Some(cap), s)
+        = report(Async::pending(rt, rt.frames.current(u), next, p.signal, id, rt.frames.current(s), w))
+    {
+        let rt := g.cleanup.rt;
+        let k := Async::settle(rt, cap);
+        rw(corrected(g, p, m, cap, s, tla), body(after(g, p, m, k)), after, stack,
+            await_result(g, p, method, obj, c, k, t, u, x, returned),
+            sent_wait(rt, p, x, resume_disposal(g, p, c, k), rt.frames.current(s), u, w, id, allowed, got));
+        Refl()
+    }
+}

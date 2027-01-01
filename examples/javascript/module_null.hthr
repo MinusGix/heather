@@ -1,0 +1,56 @@
+// Specialize the four-way comparison to an actual declaration.
+// No assumption about the stack after evaluation or the success
+// of an await remains. Only the linked, waiting cell is an input.
+import self::module_using;
+import self::async_safe;
+
+namespace Module {
+    fn null_declaration<S>(
+        h: Host<S>,
+        id: ℕ,
+        word: Names::BindingIdentifier,
+        v: Value,
+        valid: ∥Lexical::valid(Const, OneBinding(LexInit(word)))∥,
+    ) → Linked<State<S>, Frame> {
+        linked(id, true, declaration(h, AsyncDispose, word, v, valid))
+    }
+
+    theorem null_module<S>(
+        h: Host<S>, id: ℕ, word: Names::BindingIdentifier, x: Value,
+        valid: ∥Lexical::valid(Const, OneBinding(LexInit(word)))∥,
+        capability: Registration::Capability<State<S>>(h.declarations.g.vm), s: State<S>, env: DeclarativeEnvironment,
+        empty: x = Null ∨ x = Undefined,
+        hit: s.records(id) = Some(env),
+        pending: env.entries(Names::spelling(word)) = BlockInit::pending(true),
+        blank: s.slots(id) = [],
+    ):
+        let rt := running(h);
+        let cap := Async::intrinsic(rt, capability);
+        let m := null_declaration(h, id, word, x, valid);
+        let g := runtime(h);
+        let t := initialized(enter(m.context, s), env, word, x, [EmptyAsync]);
+        let c := Async::normal(Some(Undefined));
+        ∃ promise: ℕ, ∃ u, v: State<S>,
+        execute(as_written, g, Async::draft, m, Some(cap), s) = normal_exit(rt.frames, take(s), v)
+            ∧ execute(as_written, g, Async::amended, m, Some(cap), s) = normal_exit(rt.frames, take(s), v)
+            ∧ execute(proposed, g, Async::draft, m, Some(cap), s)
+        = Report::mk(paused(rt, cap, c, None, s, t, u, promise), None)
+            ∧ execute(proposed, g, Async::amended, m, Some(cap), s)
+        = Report::mk(paused(rt, cap, c, Some(UnusedReply), s, t, u, promise), Some(Ok(Unused)))
+    {
+        let rt := running(h);
+        let cap := Async::intrinsic(rt, capability);
+        let m := null_declaration(h, id, word, x, valid);
+        let entry := enter(m.context, s);
+        let t := initialized(entry, env, word, x, [EmptyAsync]);
+        have ready := null_effect(h, word, x, valid, entry, env, empty, hit, pending, blank);
+        have ⟨promise, u, got⟩ := must_wait(h, t);
+        let active := enter(take(s), t);
+        let answer := h.declarations.g.vm.call(Object(cap.resolve), Undefined, Some([Undefined])).run(active);
+        have ⟨v, ok⟩ := capability.resolves(active);
+        have called: answer = (Ok(v), answer.snd) := { rw(-ok); Refl() };
+        ⟨promise, u, answer.snd,
+            all_four(runtime(h), m, cap, Some(Undefined), s, t, u, answer.snd, promise, v, Refl(), ready.left,
+                ready.right.left, got, called)⟩
+    }
+}

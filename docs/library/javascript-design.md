@@ -1960,6 +1960,12 @@ Run `scripts/ecma-import/async_context.py --amended --show Await` to
 see exactly which transfer changes. The `--source-map` view includes
 the original signature and the proposed type of `RunCallerContext`.
 
+The same [module exit translation](javascript-disposal.md#which-corrections-does-an-empty-resource-need)
+runs with both protocols. It reads the draft and applies the exact
+`spec.html` change from [#4007](https://github.com/tc39/ecma262/pull/4007)
+for comparison. Run `scripts/ecma-import/module_exit.py --proposal --show ExecuteModule`
+to locate the extra call. The pull request was closed without merging.
+
 ### Reviewing another edition
 
 To test a candidate before changing the pin, run
@@ -3190,8 +3196,9 @@ connects the translated `try` rule to a yielding cleanup. Translate the
 child statements and implement catch binding and restoration. Connect
 [module items](#does-a-named-export-change-evaluation) to the
 instantiated environment, including indirect reads by an importer.
-Check the [draft's module exit paths](javascript-disposal.md#does-exporting-a-binding-change-disposal)
-against the [async control rules](javascript-disposal.md#two-checks-at-one-transfer).
+Connect [module exit](javascript-disposal.md#does-exporting-a-binding-change-disposal)
+to import reads in the retained module environment. Track instantiation,
+the computation of `[[HasTLA]]` and the scheduling of dependencies.
 Extend `PerformPromiseThen` through reaction registration and enqueueing.
 Extend the [block rule](javascript-disposal.md#when-does-a-block-restore-its-caller) to a
 callback that can itself diverge and relate the result to a small-step

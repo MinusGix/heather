@@ -899,8 +899,101 @@ and [AsyncDisposable](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66
 Neither execution path tests whether `r` is exported. The
 [named export proof](javascript-design.md#does-a-named-export-change-evaluation)
 checks the local names and evaluation of the items after linking.
-The loop theorem begins with a stack. Neither theorem covers the
-choice of exit path.
+[`named_using`](../../examples/javascript/module_registration.hthr)
+continues through the choice of exit path, including cleanup, settlement
+and any subsequent waits.
+
+Keep the linked environment, caller and final item fixed. Insert
+`export { r }` between a single `using` or `await using` declaration
+and that item. For an already evaluated initializer, registration can
+call a getter, mutate the store or throw. The two runs have the same
+method result, and [the same observations](../../examples/javascript/module_equivalent.hthr)
+after every finite sequence of reaction inputs. Those observations
+include the store and, at each pause, the promise and handlers. Even
+the state and caller supplied by a later job can vary along the path.
+The more general `export_before_last` requires a continuation property
+of the prefix. [Await expressions](../../examples/javascript/module_reactions.hthr)
+satisfy it too. The proof allows the last item to suspend or fail.
+
+This comparison holds the linking result fixed. It makes no claim
+about a consumer asking for a name that exists in only one version,
+or the evaluation order of the dependency graph.
+
+### Which corrections does an empty resource need?
+
+The [draft](../../examples/javascript/module-exit-draft.html) and the
+[comparison](../../examples/javascript/module-exit-4007.html) share
+the synchronous exit. In [tc39/ecma262#4007](https://github.com/tc39/ecma262/pull/4007)
+the asynchronous branch passes a closure capturing the module.
+After evaluation, even on a throw, it reads the module environment's
+resource stack and passes the completion to `DisposeResources`. That
+change was closed without merging. See also
+[tc39/ecma262#4039](https://github.com/tc39/ecma262/issues/4039).
+
+Take a linked module with a single statement.
+
+```js
+await using r = null
+```
+
+[`null_module`](../../examples/javascript/module_null.hthr) starts with
+a valid name, its uninitialized cell, an empty stack and an intrinsic
+capability. It follows the binding through registration, initialization
+and module evaluation. It derives the `EmptyAsync` record and the
+successful resolution of `undefined` for the mandatory wait. The same
+proof works for the value `undefined`. Here are the first transfers.
+
+| Module exit | Await protocol | What the caller sees |
+| --- | --- | --- |
+| Draft | Draft | Resolve called immediately, `~unused~` |
+| Draft | Amended | Resolve called immediately, `~unused~` |
+| #4007 | Draft | Paused with `~empty~`, failed internal check |
+| #4007 | Amended | Paused with `~unused~`, check passes |
+
+[`barrier_fulfilled`](../../examples/javascript/module_pause.hthr) shows
+when a callback can call Resolve in the fourth row. A rejection there
+would violate `! Await(undefined)`. Awaiting a disposer result has a
+different rule. [`starts_wait` and `method_rejection`](../../examples/javascript/module_await.hthr)
+follow a successful call into a wait, then pass a rejection to Reject
+if the body completed normally. A direct throw skips the wait. If
+both body and cleanup fail, the later error takes precedence and the
+earlier one becomes its suppressed error. [`sync_throw` and `reject_suppressed`](../../examples/javascript/module_contrast.hthr)
+also distinguish a throw to the synchronous caller from a call to a
+promise capability.
+
+[`skips_stack`](../../examples/javascript/module_exit_laws.hthr) lets
+us replace the exit stack reader by *any* function on the draft's
+top-level await path with the body fixed. `unchanged_sync` proves
+the two texts agree on all synchronous modules. `empty_agreement`
+gives a sufficient condition on a suspending body too. It must respect
+continuations that agree whenever the stack is empty at exit.
+
+```sh
+scripts/ecma-import/module_exit.py --show ExecuteModule
+scripts/ecma-import/module_exit.py --proposal --show ExecuteModule
+scripts/ecma-import/module_exit.py --draft "$DRAFT" --check-pr "$BASE" "$HEAD"
+scripts/ecma-import/module_exit_tree.py "$EXTRACT" --proposal "$PR_EXTRACT" --replay
+scripts/capped target/release/heather check --root examples/javascript examples/javascript/module_null.hthr
+scripts/capped target/release/heather check --root examples/javascript examples/javascript/module_registration.hthr
+```
+
+The [importer](../../scripts/ecma-import/module_exit.py) checks the
+two clauses against the [base](https://github.com/tc39/ecma262/blob/40ce6f206b5669e69bf010a38267ae24a2843404/spec.html#L29235)
+before applying the [single hunk](../../examples/javascript/tc39-4007.patch).
+`BASE` and `HEAD` are the full `spec.html` files from that base and the
+[head](https://github.com/tc39/ecma262/blob/53e9e105b9d3981525834ba03764176889b7640f/spec.html#L29235).
+`--check-pr` verifies both digests and compares the entire patched
+file. Only `ExecuteModule` changes in the comparison. Registration,
+disposal and async control still use the draft pin. Use `--write` to
+regenerate [the model](../../examples/javascript/module_exit.hthr).
+
+The [tree reader](../../scripts/ecma-import/module_exit_tree.py) takes
+`logs/extract` at the draft and PR head. It checks 21 and 24 numbered
+steps including `NewModuleEnvironment`. The linking assertion is an
+exact prose match in each tree. Both Rust kernels replayed the 13
+equations. All 16 well-typed mutations failed client proofs. The
+inputs still include linking and instantiation, `[[HasTLA]]`, host
+calls and the choice of which jobs run.
 
 ### Test262 checks
 

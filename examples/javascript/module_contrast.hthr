@@ -1,0 +1,107 @@
+// The same failing method throws to a synchronous caller, is never
+// reached on the literal TLA path and rejects in the proposed closure.
+import self::module_cleanup;
+
+namespace Module {
+    fn threw<S, F>(f: Async::Frames<S, F>, parent: F, e: Value, t: S) → Report<S, F> {
+        let c := Statement::Record::mk(Throwing(Async::Language(e)), None);
+        Report::mk(Completed(c, f.enter(parent, t)), Some(Err(e)))
+    }
+
+    fn normal_exit<S, F>(f: Async::Frames<S, F>, parent: F, t: S) → Report<S, F> {
+        Report::mk(Async::finished(f, parent, t), Some(Ok(Unused)))
+    }
+
+    theorem sync_throw<S, F>(
+        rule: Launch, g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>, s, t, u: S, x: Option<Value>,
+        method: Registration::Method, receiver: ℕ, e: Value,
+        plain: m.has_tla = false,
+        body: Reaches(m.body, g.cleanup.rt.frames.enter(m.context, s), Async::normal(x), t),
+        stack: g.read(m.environment, t) = one(method, receiver),
+        failed: call(g, method, receiver).run(t) = (Err(e), u),
+    ): execute(rule, g, p, m, None, s) = threw(g.cleanup.rt.frames, g.cleanup.rt.frames.current(s), e, u) {
+        let k := exit(g.cleanup.rt.frames);
+        rw(execute, plain, synchronous, cleanup, body(after(g, p, m, k)), after, stack,
+            one_failure(g, p, method, receiver, x, k, t, u, e, failed));
+        Refl()
+    }
+
+    theorem sync_return<S, F>(
+        rule: Launch, g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>, s, t, u: S, x: Option<Value>,
+        method: Registration::Method, receiver: ℕ, v: Value,
+        plain: m.has_tla = false,
+        body: Reaches(m.body, g.cleanup.rt.frames.enter(m.context, s), Async::normal(x), t),
+        stack: g.read(m.environment, t) = one(method, receiver),
+        ok: call(g, method, receiver).run(t) = (Ok(v), u),
+    ): execute(rule, g, p, m, None, s) = normal_exit(g.cleanup.rt.frames, g.cleanup.rt.frames.current(s), u) {
+        let k := exit(g.cleanup.rt.frames);
+        rw(execute, plain, synchronous, cleanup, body(after(g, p, m, k)), after, stack,
+            one_return(g, p, method, receiver, Async::normal(x), k, t, u, v, ok));
+        Refl()
+    }
+
+    theorem resolves<S, F>(
+        g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>, cap: Async::Capability, x: Option<Value>, answer: Value,
+        s, t, u: S,
+        tla: m.has_tla = true,
+        body: Reaches(m.body, g.cleanup.rt.frames.enter(m.context, s), Async::normal(x), t),
+        resolved: g.cleanup.rt.promises.vm.call(Object(cap.resolve), Undefined, Some([Undefined])).run(
+            g.cleanup.rt.frames.enter(g.cleanup.rt.frames.current(s), t)
+        ) = (Ok(answer), u),
+    ):
+        execute(as_written, g, p, m, Some(cap), s) = normal_exit(g.cleanup.rt.frames, g.cleanup.rt.frames.current(s), u)
+    {
+        let rt := g.cleanup.rt;
+        let parent := rt.frames.current(s);
+        have sent: output(parent, Async::settle(rt, cap, Async::normal(x), t)) = Async::finished(rt.frames, parent, u)
+            := Async::sent(rt, parent, cap.resolve, Undefined, answer, t, u, resolved);
+        rw(literal(g, p, m, cap, s, tla), body(Async::settle(rt, cap)), sent);
+        Refl()
+    }
+
+    theorem rejects<S, F>(
+        g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>, cap: Async::Capability, x: Option<Value>,
+        method: Registration::Method, receiver: ℕ, e, answer: Value, s, t, u, v: S,
+        tla: m.has_tla = true,
+        body: Reaches(m.body, g.cleanup.rt.frames.enter(m.context, s), Async::normal(x), t),
+        stack: g.read(m.environment, t) = one(method, receiver),
+        failed: call(g, method, receiver).run(t) = (Err(e), u),
+        rejected: g.cleanup.rt.promises.vm.call(Object(cap.reject), Undefined, Some([e])).run(
+            g.cleanup.rt.frames.enter(g.cleanup.rt.frames.current(s), u)
+        ) = (Ok(answer), v),
+    ): execute(proposed, g, p, m, Some(cap), s) = normal_exit(g.cleanup.rt.frames, g.cleanup.rt.frames.current(s), v) {
+        let rt := g.cleanup.rt;
+        let parent := rt.frames.current(s);
+        let k := Async::settle(rt, cap);
+        have sent: output(parent, k(Async::thrown(e), u)) = Async::finished(rt.frames, parent, v)
+            := Async::sent(rt, parent, cap.reject, e, answer, u, v, rejected);
+        rw(corrected(g, p, m, cap, s, tla), body(after(g, p, m, k)), after, stack,
+            one_failure(g, p, method, receiver, x, k, t, u, e, failed), sent);
+        Refl()
+    }
+
+    theorem reject_suppressed<S, F>(
+        g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>, cap: Async::Capability, method: Registration::Method,
+        receiver: ℕ, newer, older, answer: Value, s, t, u, v: S,
+        tla: m.has_tla = true,
+        body: Reaches(m.body, g.cleanup.rt.frames.enter(m.context, s), Async::thrown(older), t),
+        stack: g.read(m.environment, t) = one(method, receiver),
+        failed: call(g, method, receiver).run(t) = (Err(newer), u),
+        rejected: {
+            let a := g.cleanup.allocate(Disposal::fields(newer, older), u);
+            g.cleanup.rt.promises.vm.call(Object(cap.reject), Undefined, Some([Object(a.fst)])).run(
+                g.cleanup.rt.frames.enter(g.cleanup.rt.frames.current(s), a.snd)
+            ) = (Ok(answer), v)
+        },
+    ): execute(proposed, g, p, m, Some(cap), s) = normal_exit(g.cleanup.rt.frames, g.cleanup.rt.frames.current(s), v) {
+        let rt := g.cleanup.rt;
+        let parent := rt.frames.current(s);
+        let k := Async::settle(rt, cap);
+        let a := g.cleanup.allocate(Disposal::fields(newer, older), u);
+        have sent: output(parent, k(Async::thrown(Object(a.fst)), a.snd)) = Async::finished(rt.frames, parent, v)
+            := Async::sent(rt, parent, cap.reject, Object(a.fst), answer, a.snd, v, rejected);
+        rw(corrected(g, p, m, cap, s, tla), body(after(g, p, m, k)), after, stack,
+            both_fail(g, p, method, receiver, k, t, u, newer, older, failed), sent);
+        Refl()
+    }
+}

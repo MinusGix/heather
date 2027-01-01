@@ -1,0 +1,49 @@
+<!-- Excerpts from tc39/ecma262@db75a09a00ea648ad4e66657162e7b43f21922f8, spec.html. © Ecma International. See LICENSE-ECMA. -->
+
+      <emu-clause id="sec-newmoduleenvironment" type="abstract operation">
+        <h1>
+          NewModuleEnvironment (
+            _outerEnv_: a Global Environment Record,
+          ): a Module Environment Record
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Let _envRecord_ be a new Module Environment Record containing no bindings.
+          1. Set _envRecord_.[[OuterEnv]] to _outerEnv_.
+          1. Set _envRecord_.[[DisposableResourceStack]] to a new empty List.
+          1. Return _envRecord_.
+        </emu-alg>
+      </emu-clause>
+
+          <emu-clause id="sec-source-text-module-record-execute-module" type="concrete method">
+            <h1>
+              ExecuteModule (
+                optional _capability_: a PromiseCapability Record,
+              ): either a normal completion containing ~unused~ or a throw completion
+            </h1>
+            <dl class="header">
+              <dt>for</dt>
+              <dd>a Source Text Module Record _module_</dd>
+            </dl>
+
+            <emu-alg>
+              1. Assert: _module_ has been linked and declarations in its module environment have been instantiated.
+              1. Let _moduleContext_ be _module_.[[Context]].
+              1. If _module_.[[HasTLA]] is *false*, then
+                1. Assert: _capability_ is not present.
+                1. Let _env_ be _module_.[[Environment]].
+                1. Suspend the running execution context.
+                1. Push _moduleContext_ onto the execution context stack; _moduleContext_ is now the running execution context.
+                1. Let _result_ be Completion(Evaluation of _module_.[[ECMAScriptCode]]).
+                1. Set _result_ to Completion(DisposeResources(_env_.[[DisposableResourceStack]], _result_)).
+                1. Suspend _moduleContext_ and remove it from the execution context stack.
+                1. Resume the context that is now on the top of the execution context stack as the running execution context.
+                1. If _result_ is an abrupt completion, then
+                  1. Return ? _result_.
+              1. Else,
+                1. Assert: _capability_ is a PromiseCapability Record.
+                1. Perform AsyncBlockStart(_capability_, _module_.[[ECMAScriptCode]], _moduleContext_).
+              1. Return ~unused~.
+            </emu-alg>
+          </emu-clause>

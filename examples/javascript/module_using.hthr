@@ -1,0 +1,106 @@
+// A single top-level using declaration. The module is already
+// instantiated, so the original name must refer to a waiting cell.
+import self::module_running;
+
+namespace Module {
+    fn declaration<S>(
+        h: Host<S>,
+        kind: Disposal::Kind,
+        word: Names::BindingIdentifier,
+        v: Value,
+        valid: ∥Lexical::valid(Const, OneBinding(LexInit(word)))∥,
+    ) → Async::Run<State<S>, Frame> {
+        let b := h.declarations;
+        Statement::module_body(Declaration::use_resources(Statement::ledger(b.g), kind, b.block.live.site(),
+            FirstResource(word), Declaration::immediate<State<S>, Reply<S>>(v), valid))
+    }
+
+    theorem written<S>(
+        h: Host<S>, kind: Disposal::Kind, word: Names::BindingIdentifier, v: Value,
+        valid: ∥Lexical::valid(Const, OneBinding(LexInit(word)))∥, s, t: State<S>,
+        finished: Declaration::Delivers(h.declarations.place(kind, word, s.lexical).action(
+            Declaration::immediate<State<S>, Reply<S>>(v)
+        ), s, Unused, t),
+    ): Reaches(declaration(h, kind, word, v, valid), s, Async::normal(Some(Undefined)), t) {
+        λ k => {
+            let a := h.declarations.place(kind, word, s.lexical);
+            let rhs := Declaration::immediate<State<S>, Reply<S>>(v);
+            rw(declaration, Statement::module_body, Declaration::use_one(a, rhs, valid, _, s), finished(_, _));
+            Refl()
+        }
+    }
+
+    fn initialized<S>(
+        s: State<S>,
+        env: DeclarativeEnvironment,
+        word: Names::BindingIdentifier,
+        v: Value,
+        stack: Registration::Stack,
+    ) → State<S> {
+        let filled := Statement::ResourceBlock::filled(s.lexical, env, Names::spelling(word), v, s);
+        Statement::save_stack(filled, s.lexical, stack)
+    }
+
+    theorem null_effect<S>(
+        h: Host<S>, word: Names::BindingIdentifier, v: Value, valid: ∥Lexical::valid(Const, OneBinding(LexInit(word)))∥,
+        s: State<S>, env: DeclarativeEnvironment,
+        empty: v = Null ∨ v = Undefined,
+        hit: s.records(s.lexical) = Some(env),
+        pending: env.entries(Names::spelling(word)) = BlockInit::pending(true),
+        blank: s.slots(s.lexical) = [],
+    ):
+        let t := initialized(s, env, word, v, [EmptyAsync]);
+        Reaches(declaration(h, AsyncDispose, word, v, valid), s, Async::normal(Some(Undefined)), t)
+            ∧ t.slots(s.lexical) = [EmptyAsync]
+            ∧ t.records(s.lexical) = Some(env.replace_entry(Names::spelling(word),
+                Some(LocalBinding::mk(Immutable(true), Some(v)))))
+    {
+        let b := h.declarations;
+        let id := s.lexical;
+        let a := b.place(AsyncDispose, word, id);
+        let rhs := Declaration::immediate<State<S>, Reply<S>>(v);
+        let name := Names::spelling(word);
+        have arrived :=
+            Statement::ResourceBlock::reached_now<S, Reply<S>>(b, AsyncDispose, word, v, s, env, hit, pending);
+        have before := a.null_input(rhs, s, v, s, arrived, empty);
+        rw(blank) in before;
+        let stack: Registration::Stack := [EmptyAsync];
+        let ready := Statement::save_stack(s, id, stack);
+        let filled := Statement::ResourceBlock::filled(id, env, name, v, s);
+        let out := Statement::save_stack(filled, id, stack);
+        have write := b.block.live.write_here(id, name, v, ready, env, Immutable(true), hit, pending);
+        have done := a.written(rhs, s, v, ready, out, before, write);
+        ⟨written(h, AsyncDispose, word, v, valid, s, out, done), Statement::saved(filled, id, stack),
+            Statement::stored_record(id, _, s)⟩
+    }
+
+    theorem sync_effect<S>(
+        h: Host<S>, word: Names::BindingIdentifier, obj: ℕ, valid: ∥Lexical::valid(Const, OneBinding(LexInit(word)))∥,
+        s, t: State<S>, method: Registration::Method, env, latest: DeclarativeEnvironment,
+        hit: s.records(s.lexical) = Some(env),
+        pending: env.entries(Names::spelling(word)) = BlockInit::pending(true),
+        blank: s.slots(s.lexical) = [],
+        selected: Registration::Selected(h.declarations.g, obj, SyncDispose, Some(method), s, t),
+        kept: t.records(s.lexical) = Some(latest),
+        waiting: latest.entries(Names::spelling(word)) = BlockInit::pending(true),
+    ):
+        let u := Statement::ResourceBlock::captured(s.lexical, latest, word, obj, SyncDispose, method, [], t);
+        Reaches(declaration(h, SyncDispose, word, Object(obj), valid), s, Async::normal(Some(Undefined)), u)
+            ∧ u.slots(s.lexical) = one(method, obj)
+            ∧ u.records(s.lexical) = Some(latest.replace_entry(Names::spelling(word),
+                Some(LocalBinding::mk(Immutable(true), Some(Object(obj))))))
+    {
+        let b := h.declarations;
+        let id := s.lexical;
+        let rhs := Declaration::immediate<State<S>, Reply<S>>(Object(obj));
+        have arrived :=
+            Statement::ResourceBlock::reached_now<S, Reply<S>>(b, SyncDispose, word, Object(obj), s, env, hit, pending);
+        have done :=
+            b.acquired(SyncDispose, word, id, obj, rhs, method, s, s, t, latest, arrived, selected, kept, waiting);
+        rw(blank) in done;
+        let filled := Statement::ResourceBlock::filled(id, latest, Names::spelling(word), Object(obj), t);
+        let u := Statement::save_stack(filled, id, one(method, obj));
+        ⟨written(h, SyncDispose, word, Object(obj), valid, s, u, done), Statement::saved(filled, id, one(method, obj)),
+            Statement::stored_record(id, _, t)⟩
+    }
+}

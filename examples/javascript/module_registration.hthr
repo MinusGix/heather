@@ -1,0 +1,91 @@
+// A getter may throw or change the store before initialization.
+// Both continuations see exactly the same effects up to that point.
+import self::module_reactions;
+import self::declaration_using;
+import self::live_write;
+
+namespace Module {
+    theorem after_add<S, F>(
+        reg, write: Eval<S, Unit>, s: S, k, l: Async::Code<S, F>,
+        ok: Statement::Related(Related, k, l),
+    ):
+        Related(
+            Declaration::propagate(reg, λ _ => Declaration::propagate(write, λ _ => k(Async::normal(None)), k), k, s),
+            Declaration::propagate(reg, λ _ => Declaration::propagate(write, λ _ => l(Async::normal(None)), l), l, s),
+        )
+    {
+        rw(Declaration::propagate);
+        match reg.run(s) {
+            (Err(e), t) => ok(Async::thrown(e), t),
+            (Ok(_), t) => {
+                rw(Declaration::propagate);
+                match write.run(t) {
+                    (Err(e), u) => ok(Async::thrown(e), u),
+                    (Ok(_), u) => ok(Async::normal(None), u),
+                }
+            },
+        }
+    }
+
+    fn single<S, F>(
+        q: Declaration::Site<S>,
+        g: Registration::Ledger<S>,
+        kind: Disposal::Kind,
+        word: Names::BindingIdentifier,
+        x: Value,
+    ) → Async::Run<S, F> {
+        Declaration::using_list(g, kind, Declaration::draft_value_binding(q, word, Declaration::immediate(x)))
+    }
+
+    theorem single_respects<S, F>(
+        q: Declaration::Site<S>, g: Registration::Ledger<S>, kind: Disposal::Kind, word: Names::BindingIdentifier,
+        x: Value,
+    ): Statement::Respects(Related, single<S, F>(q, g, kind, word, x)) {
+        λ k l ok s => {
+            let name := Names::spelling(word);
+            rw(single, Declaration::supplied_kind, Declaration::supplied_kind, Declaration::draft_value_binding, Declaration::insist);
+            match Binding::resolve(q.running(s), name, Omitted, q.code, q.global).run(s) {
+                (Err(_), _) => λ _ _ => Refl(),
+                (Ok(ref), t) => match ref {
+                    Binding(base, key, _) => match base.declarative {
+                        None => λ _ _ => Refl(),
+                        Some(id) => {
+                            let add := Registration::add(g.ctx, kind, Registration::Input::Initializer(x));
+                            after_add(g.at_handle(id, add), base.initialize_binding(key, x), t, k, l, ok)
+                        },
+                    },
+                    _ => λ _ _ => Refl(),
+                },
+            }
+        }
+    }
+
+    // The last item can itself suspend, call into another module or
+    // fail. Only the prefix needs the continuation law.
+    theorem named_using<S, F>(
+        rule: Launch, g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>, cap: Option<Async::Capability>,
+        q: Declaration::Site<S>, ledger: Registration::Ledger<S>, kind: Disposal::Kind, word: Names::BindingIdentifier,
+        x: Value, last: Async::Run<S, F>, s: S,
+    ):
+        let item := single<S, F>(q, ledger, kind, word, x);
+        let exported := Statement::module_sequence(item, Declaration::export_names);
+        let with_name := Statement::module_body(Statement::module_sequence(exported, last));
+        let local := Statement::module_body(Statement::module_sequence(item, last));
+        Equivalent(execute(rule, g, p, m with { body = with_name }, cap, s),
+            execute(rule, g, p, m with { body = local }, cap, s))
+    {
+        export_before_last(rule, g, p, m, cap, single(q, ledger, kind, word, x), last, s,
+            single_respects(q, ledger, kind, word, x))
+    }
+
+    theorem wait_then_use<S, F>(
+        rt: Async::Runtime<S, F>, p: Async::Protocol, ref: Target<S, PropertyName<S>>, q: Declaration::Site<S>,
+        ledger: Registration::Ledger<S>, kind: Disposal::Kind, word: Names::BindingIdentifier, x: Value,
+    ):
+        let first := Async::expression(rt, p, λ pass _ => pass(ref));
+        Statement::Respects(Related, Statement::module_sequence(first, single(q, ledger, kind, word, x)))
+    {
+        Statement::sequence_respects(Related, _, _, expression_respects(rt, p, ref),
+            single_respects(q, ledger, kind, word, x))
+    }
+}

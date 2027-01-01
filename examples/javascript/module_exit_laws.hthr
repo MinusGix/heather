@@ -1,0 +1,103 @@
+// Outcomes on the two paths of ExecuteModule. Nothing here assumes
+// that a linked module with HasTLA must actually suspend.
+import self::module_exit;
+import self::async_laws;
+
+namespace Module {
+    theorem empty_environment(outer: ℕ, key: JSString):
+        let env := new_environment(outer);
+        env.local = DeclarativeEnvironment::new(Some(outer))
+            ∧ env.local.entries(key) = None
+            ∧ env.imports(key) = None
+            ∧ env.resources = []
+    {
+        ⟨Refl(), Refl(), Refl(), Refl()⟩
+    }
+
+    theorem capability_required<S, F>(
+        rule: Launch, g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>, c: Async::Capability, s: S,
+    ):
+        execute(rule, g, p, m with { has_tla = true }, None, s) = invalid
+            ∧ execute(rule, g, p, m with { has_tla = false }, Some(c), s) = invalid
+    {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem unchanged_sync<S, F>(
+        g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>, cap: Option<Async::Capability>, s: S,
+        plain: m.has_tla = false,
+    ): execute(as_written, g, p, m, cap, s) = execute(proposed, g, p, m, cap, s) {
+        rw(execute, plain);
+        Refl()
+    }
+
+    fn Reaches<S, F>(body: Async::Run<S, F>, s: S, c: Statement::Record<Value>, t: S) → Sort {
+        ∀ k: Async::Code<S, F>, body(k, s) = k(c, t)
+    }
+
+    fn output<S, F>(parent: F, answer: Async::Answer<S, F>) → Async::Turn<S, F> {
+        match answer {
+            None => FailedPremise,
+            Some(back) => back(parent),
+        }
+    }
+
+    fn report<S, F>(t: Async::Turn<S, F>) → Report<S, F> {
+        Report::mk(t, match Async::returned(t) {
+            Some(Unused) => Some(Ok(Unused)),
+            _ => None,
+        })
+    }
+
+    fn after<S, F>(g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>, k: Async::Code<S, F>) → Async::Code<S, F> {
+        λ c t => Async::clean(g.cleanup, p, g.read(m.environment, t), c, k, t)
+    }
+
+    theorem literal<S, F>(
+        g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>, cap: Async::Capability, s: S,
+        tla: m.has_tla = true,
+    ):
+        let rt := g.cleanup.rt;
+        let f := rt.frames;
+        execute(as_written, g, p, m, Some(cap), s)
+        = report(output(f.current(s), m.body(Async::settle(rt, cap), f.enter(m.context, s))))
+    {
+        rw(execute, tla);
+        Refl()
+    }
+
+    theorem corrected<S, F>(
+        g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>, cap: Async::Capability, s: S,
+        tla: m.has_tla = true,
+    ):
+        let rt := g.cleanup.rt;
+        let f := rt.frames;
+        execute(proposed, g, p, m, Some(cap), s)
+        = report(output(f.current(s), m.body(after(g, p, m, Async::settle(rt, cap)), f.enter(m.context, s))))
+    {
+        rw(execute, tla);
+        Refl()
+    }
+
+    theorem no_resources<S, F>(
+        g: Runtime<S, F>, p: Async::Protocol, m: Linked<S, F>, cap: Async::Capability, s, t: S,
+        c: Statement::Record<Value>,
+        tla: m.has_tla = true,
+        done: Reaches(m.body, g.cleanup.rt.frames.enter(m.context, s), c, t),
+        empty: g.read(m.environment, t) = [],
+    ): execute(proposed, g, p, m, Some(cap), s) = execute(as_written, g, p, m, Some(cap), s) {
+        let k := Async::settle(g.cleanup.rt, cap);
+        rw(corrected(g, p, m, cap, s, tla), literal(g, p, m, cap, s, tla), done(k),
+            done(after(g, p, m, k)), after, empty);
+        Refl()
+    }
+
+    theorem skips_stack<S, F>(
+        g: Runtime<S, F>, p, q: Async::Protocol, m: Linked<S, F>, cap: Async::Capability, s: S,
+        read: ℕ → S → Registration::Stack,
+        tla: m.has_tla = true,
+    ): execute(as_written, g, p, m, Some(cap), s) = execute(as_written, g with { read = read }, q, m, Some(cap), s) {
+        rw(execute, tla);
+        Refl()
+    }
+}
