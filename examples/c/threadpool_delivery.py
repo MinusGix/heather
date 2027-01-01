@@ -31,6 +31,13 @@ def compile_client(cc, flags, source, caller):
     return dict(expanded=sha256(data), span=[start, end], application=sha256(data[start:end]))
 
 
+def check_trace(image, lines):
+    require(len(lines) == 128, f"incomplete run of {image}")
+    for i, line in enumerate(lines):
+        expected = f"{i + 1} {i % 2} 0 {'null' if i % 2 else 'token'}"
+        require(line == expected, f"{image} got {line}, expected {expected}")
+
+
 def observe(cc, image, mapping, platform, caller):
     row = load(caller, "delivered", image, mapping)
     require(row["object_sha256"] == digest(caller) and row["linked"]["sha256"] == digest(image)
@@ -40,10 +47,8 @@ def observe(cc, image, mapping, platform, caller):
     proc = subprocess.run([*cc.runner, image], capture_output=True, text=True,
                           timeout=90, env=dict(os.environ, UV_THREADPOOL_SIZE="1"))
     lines = proc.stdout.splitlines()
-    require(proc.returncode == 0 and len(lines) == 128, (proc.returncode, proc.stderr, lines[-1:]))
-    for i, line in enumerate(lines):
-        expected = f"{i + 1} {i % 2} 0 {'null' if i % 2 else 'token'}"
-        require(line == expected, f"{image} got {line}, expected {expected}")
+    require(proc.returncode == 0, (proc.returncode, proc.stderr, lines[-1:]))
+    check_trace(image, lines)
     trace = image.with_suffix(".trace")
     trace.write_text(proc.stdout)
     print(platform, cc.name, image.stem, len(lines), "returns", *lines[:2], flush=True)

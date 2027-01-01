@@ -117,7 +117,7 @@ def controls(folder, key, pairs):
     return list(tests)
 
 
-def run(args):
+def collect(args):
     stamp, results, pairs = queue_evidence.collect(args.queues, args.clients)
     args.out.mkdir()
     tmp = args.out / "jobs"
@@ -127,6 +127,11 @@ def run(args):
     builds = match_pairs(pairs, items)
     for p in pairs:
         require(builds[p["name"]] == queue_callback.key_for(p, jobs), "different threadpool inputs")
+    return stamp, results, pairs, jobs, items, builds
+
+
+def run(args):
+    stamp, results, pairs, jobs, items, builds = collect(args)
     path = args.out / "receipt.json"
     report = dict(status="checking", experiment=stamp, pairs=builds, jobs=queue_callback.report(jobs),
                   inputs={k: v["report"] for k, v in items.items()}, proofs={})

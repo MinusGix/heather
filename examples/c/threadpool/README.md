@@ -626,6 +626,53 @@ target/release/examples/proof_slice "$src" target/history.k1 target/history-proo
   C::Object::Delivery::Verified::finish
 ```
 
+### Check the two symbols in every returning executable
+
+Use the run directory above. This includes the application object
+and the actual executables whose traces recorded those 2,048 returns.
+
+```sh
+python3 examples/c/threadpool_image.py target/uv-queues target/uv-owner target/uv-delivery \
+  --out target/uv-images --controls --replay
+```
+
+[The driver](../threadpool_image.py) rechecks the trace, input hashes,
+map and symbol measurements. It reads the expanded `delivered` body
+and the application object separately. In each pair's `linked.hthr`,
+`Before::joined` and `After::joined` each bind the source proof, the
+local `uv__queue_done` and the application's `delivered`. The two
+symbols in a program use one load bias. A COFF interval can include
+padding after the application's eight executed bytes.
+
+| Host OS | Host CC | Pool CC | Full arena entries | Selected entries | Arena ms | Reference s |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Linux | GCC | GCC | 35,472 | 13,398 | 387 | 15.77 |
+| Linux | GCC | Clang | 35,472 | 13,397 | 527 | 14.97 |
+| Linux | Clang | GCC | 35,472 | 13,398 | 919 | 14.41 |
+| Linux | Clang | Clang | 35,472 | 13,397 | 468 | 19.70 |
+| Windows | GCC | GCC | 35,485 | 13,400 | 429 | 16.87 |
+| Windows | GCC | Clang | 35,477 | 13,397 | 620 | 19.58 |
+| Windows | Clang | GCC | 35,485 | 13,400 | 372 | 22.83 |
+| Windows | Clang | Clang | 35,477 | 13,397 | 995 | 19.75 |
+
+Both timing columns measure the selected replay under concurrent load.
+The selection contains [`Image::run`](image.hthr), `Accepted::result`,
+`Readout::null`, the [application path](../frame/immediate.hthr)
+and both [library paths](../notify/README.md#check-both-machine-exits-after-a-counter-write).
+The full arena check adds the concrete source parses, object and
+instruction decoding, linking evidence and construction of both
+`Image` witnesses. A reference replay including the general
+`Program::run` dependency reached the 8 GiB process limit here.
+
+Per row, four altered C claims dropped or duplicated the store,
+wrote another field or used the status parameter as a pointer.
+Six altered linked intervals changed the base register, immediate
+or final `ret` in each version. All 80 claims failed at their stated
+goals. The file and trace measurements come from the runner. The
+machine theorem starts with the loaded code, permissions, call
+frame and entry heap described above. The observation after
+`uv_run` is a separate native test.
+
 ## Check the source
 
 Keep the [owner build and its compiler environment](../README.md#replace-the-enclosing-loop-calculation-in-a-callback).
