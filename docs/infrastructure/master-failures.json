@@ -94,5 +94,11 @@
     "date": "2027-01-01T14:06:21Z",
     "failed": 1,
     "summary": "A full scripts/test run on this clean checkout exited 137 after 88 of 178 commands. Since 35 tests had already failed, the wrapper printed ordinary suite totals and the sentinel classified a partial run as complete. One additional offline runner test exercised the unmodified scripts/test and scripts/sentinel with simulated exits after a failed binary. Both 137 and 143 were misclassified. This reporting problem is separate from the test failures."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T22:44:57Z",
+    "failed": 1,
+    "summary": "Timed editor probe with the source and byte position from crates/k1-cli/tests/lsp.rs, a_loop_shows_what_it_keeps. Two heather/goal requests to the debug CLI at the default 30 s timeout took 31.273 s and 32.545 s and returned a context missing the loop invariant. The query for the proof completed in 24.694 s and showed the invariant. The suite test itself passed on master. This is an extra probe outside the suite count."
   }
 ]
