@@ -1,0 +1,124 @@
+// Exercise layout, type identity and declaration order independently
+// of parsing. The same interface tests run on both integer models.
+import self::function;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Records::Checks {
+    fn alias → Item { Item::alias(Binding::mk(b"counter_t", Spec::words([b"unsigned", b"long"]))) }
+
+    fn count → Binding { Binding::mk(b"count", Spec::named(b"counter_t", false)) }
+
+    fn counters → Item { Item::structure(b"Counters", [count]) }
+
+    fn request → Item {
+        Item::structure(b"Request", [
+            Binding::mk(b"status", Spec::enumeration(b"state")),
+            Binding::mk(b"active", Spec::structure(b"Counters", false)),
+            Binding::mk(b"notify", Spec::named(b"callback", false)),
+            Binding::mk(b"data", Spec::opaque),
+        ])
+    }
+
+    fn items → List<Item> {
+        [alias, Item::callback(b"callback"), Item::enumeration(b"state", [(b"BUSY", 7)]), counters, request]
+    }
+
+    fn parameters → Signature {
+        Signature::mk(b"activate", [Binding::mk(b"p", Spec::structure(b"Request", true)),
+            Binding::mk(b"done", Spec::named(b"callback", false))])
+    }
+
+    fn roots(m: DataModel) → Option<List<Init::Root<Text>>> {
+        let f <- Translation::mk(items, parameters, []).declare(m);
+        Some(f.roots())
+    }
+
+    fn expected(n, stride: ℕ) → Init::Root<Text> {
+        Init::Root::mk(b"p", b"p", stride, [
+            Init::Member::mk([b"status"], 0, Init::Kind::tag(b"state")),
+            Init::Member::mk([b"active", b"count"], n, Init::Kind::unsigned(n)),
+            Init::Member::mk([b"notify"], 2 * n, Init::Kind::pointer(b"void(void)")),
+            Init::Member::mk([b"data"], 2 * n + 8, Init::Kind::pointer(b"void")),
+        ])
+    }
+
+    fn schema(n: ℕ) → Schema {
+        Schema::mk([
+            (b"status", Slot::scalar(Record::Kind::integer(4, false), Init::Kind::tag(b"state"))),
+            (b"active", Slot::mk(Record::Kind::embedded(b"Counters", Record::Shape::mk(n, n)),
+                [Init::Member::mk([b"count"], 0, Init::Kind::unsigned(n))])),
+            (b"notify", Slot::scalar(Record::Kind::pointer, Init::Kind::pointer(b"void(void)"))),
+            (b"data", Slot::scalar(Record::Kind::pointer, Init::Kind::pointer(b"void"))),
+        ])
+    }
+
+    fn first(n: ℕ) → Catalog {
+        let cs := Schema::mk([(b"count", Slot::scalar(Record::Kind::integer(n, false), Init::Kind::unsigned(n)))]);
+        Catalog::mk([b"Counters"], [(b"Counters", cs)], [b"state"],
+            [(b"callback", Type::callback), (b"counter_t", Type::unsigned(Typedef::Kind::ulong))], [(b"BUSY", (b"state", 7))])
+    }
+
+    fn built(n: ℕ) → Catalog {
+        let c := first(n);
+        c with { tags = [b"Request", ..c.tags], records = [(b"Request", schema(n)), ..c.records] }
+    }
+
+    fn prefix → List<Item> {
+        [alias, Item::callback(b"callback"), Item::enumeration(b"state", [(b"BUSY", 7)]), counters]
+    }
+
+    theorem start_lp: collect(DataModel::lp64, prefix) = Some(first(8)) { Refl() }
+
+    theorem start_llp: collect(DataModel::llp64, prefix) = Some(first(4)) { Refl() }
+
+    theorem lp: collect(DataModel::lp64, items) = Some(built(8)) { advance(start_lp, request).trans(Refl()) }
+
+    theorem llp: collect(DataModel::llp64, items) = Some(built(4)) { advance(start_llp, request).trans(Refl()) }
+
+    theorem linux: roots(DataModel::lp64) = Some([expected(8, 32)]) { rw(roots, Translation::declare, lp); Refl() }
+
+    theorem windows: roots(DataModel::llp64) = Some([expected(4, 24)]) { rw(roots, Translation::declare, llp); Refl() }
+
+    fn node → Item { Item::alias(Binding::mk(b"node", Spec::structure(b"node", false))) }
+
+    fn next(pointer: Bool) → Item {
+        Item::structure(b"node", [Binding::mk(b"next", Spec::named(b"node", pointer))])
+    }
+
+    theorem self_pointer: collect(DataModel::lp64, [node, next(true)]).is_some() = true { Refl() }
+
+    theorem incomplete: collect(DataModel::lp64, [node, next(false)]) = None { Refl() }
+
+    theorem forward_only: collect(DataModel::lp64,
+        [Item::forward(b"Counters"), Item::structure(b"Request", [Binding::mk(b"active", Spec::structure(b"Counters", false))])]) = None
+    {
+        Refl()
+    }
+
+    theorem duplicate_definition: collect(DataModel::lp64, [alias, counters, counters]) = None { Refl() }
+
+    theorem duplicate_enum: collect(DataModel::lp64,
+        [Item::enumeration(b"state", [(b"IDLE", 0), (b"IDLE", 1)])]) = None
+    {
+        Refl()
+    }
+
+    theorem changed_width: collect(DataModel::llp64,
+        [Item::alias(Binding::mk(b"uint64_t", Spec::words([b"unsigned", b"long"])))]) = None
+    {
+        Refl()
+    }
+
+    theorem missing_alias: collect(DataModel::llp64, [counters, alias]) = None { Refl() }
+
+    theorem duplicate: collect(DataModel::lp64, [alias, Item::structure(b"Counters", [count, count])]) = None { Refl() }
+
+    theorem tag_conflict: collect(DataModel::lp64, [node, Item::enumeration(b"node", [(b"N", 1)])]) = None { Refl() }
+
+    theorem ordinary_conflict:
+        collect(DataModel::lp64, [alias, Item::enumeration(b"color", [(b"counter_t", 1)])]) = None
+    {
+        Refl()
+    }
+}

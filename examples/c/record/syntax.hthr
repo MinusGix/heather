@@ -1,0 +1,99 @@
+// Small, complete translation units for ordinary field assignments.
+// Preserve type specifiers and the order of declarations. In particular
+// the spelling "unsigned long" has no width until we choose a data model.
+export import examples::c::source::typedef;
+export import examples::c::flags::source;
+export import examples::c::writes::syntax;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Records {
+    inductive Spec {
+        words(parts: List<Text>),
+        structure(tag: Text, pointer: Bool),
+        named(id: Text, pointer: Bool),
+        enumeration(tag: Text),
+        opaque,
+    }
+
+    struct Binding {
+        name: Text,
+        spec: Spec,
+    }
+
+    inductive Item {
+        forward(tag: Text),
+        structure(tag: Text, fields: List<Binding>),
+        enumeration(tag: Text, values: Flag::Constants),
+        alias(binding: Binding),
+        callback(id: Text),
+    }
+
+    struct Signature {
+        name: Text,
+        params: List<Binding>,
+    }
+
+    struct Translation {
+        declarations: List<Item>,
+        function: Signature,
+        body: List<Init::Statement>,
+    }
+
+    fn spec → Parser<Text, Spec> {
+        let named := name([]).bind(λ id => symbol(b"*").optional().map(λ p => Spec::named(id, p.is_some())));
+        let record := symbol(b"struct").then(name([])).bind(λ tag =>
+            symbol(b"*").optional().map(λ p => Spec::structure(tag, p.is_some())));
+        let integer := Parser::one_of(Typedef::specifier, "an integer specifier").some().map(Spec::words);
+        let enumeration := symbol(b"enum").then(name([])).map(Spec::enumeration);
+        let opaque := symbol(b"void").then(symbol(b"*")).map(λ _ => Spec::opaque);
+        record.or(enumeration).or(opaque).or(integer).or(named)
+    }
+
+    fn binding → Parser<Text, Binding> {
+        let ty <- spec;
+        let id <- name([]);
+        Parser::pure(Binding::mk(id, ty))
+    }
+
+    fn structure → Parser<Text, Item> {
+        let tag <- symbol(b"struct").then(name([]));
+        let fields := symbol(b"{").then(binding.before(symbol(b";")).some()).before(symbol(b"}"));
+        fields.optional().map(λ fs => match fs {
+            None => Item::forward(tag),
+            Some(xs) => Item::structure(tag, xs),
+        })
+    }
+
+    fn enumeration → Parser<Text, Item> {
+        let tag <- symbol(b"enum").then(name([]));
+        let values <- symbol(b"{").then(Flag::enumerator.separated(symbol(b","))).before(symbol(b"}"));
+        Parser::pure(Item::enumeration(tag, values))
+    }
+
+    fn typedef_item → Parser<Text, Item> {
+        let head := symbol(b"void").then(symbol(b"(")).then(symbol(b"*")).attempt();
+        let callback := head.then(name([])).before(symbol(b")")).before(symbol(b"(")).before(symbol(b"void"))
+            .before(symbol(b")")).map(Item::callback);
+        symbol(b"typedef").then(callback.or(binding.map(Item::alias)))
+    }
+
+    fn item → Parser<Text, Item> {
+        structure.or(enumeration).or(typedef_item).before(symbol(b";"))
+    }
+
+    fn signature → Parser<Text, Signature> {
+        let id <- symbol(b"void").then(name(standard)).before(symbol(b"("));
+        let ps <- binding.separated(symbol(b",")).before(symbol(b")"));
+        Parser::pure(Signature::mk(id, ps))
+    }
+
+    fn translation → Parser<Text, Translation> {
+        let items <- item.many();
+        let f <- signature.before(symbol(b"{"));
+        let updates <- Init::block.before(symbol(b"}"));
+        Parser::pure(Translation::mk(items, f, updates))
+    }
+
+    fn parse(text: Text) → Option<Translation> { ByteText::read(translation, text) }
+}

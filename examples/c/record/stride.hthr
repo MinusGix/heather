@@ -1,0 +1,51 @@
+// The proof checker can spend more work reducing a single remainder
+// than reading the surrounding declaration. Use the padding countdown
+// during reduction and prove the result equal to ordinary C placement.
+export import self::layout;
+import examples::c::tactic::padding;
+import native::c_abi::layout;
+import std::num::nat;
+
+namespace C::Record::Stride {
+    fn rounded(n, d: ℕ) → ℕ { if d <= 1 { n } else { n + Store::Padding::bytes(n, d) } }
+
+    theorem exact(n, d: ℕ): rounded(n, d) = Native::CAbi::align_up(n, d) {
+        rw(rounded);
+        if small: d <= 1 {
+            Refl()
+        } else {
+            have pos: 0 < d := by omega;
+            let p := Store::Padding::bytes(n, d);
+            let a := Native::CAbi::align_up(n, d);
+            have ⟨lt, aligned⟩ := Store::Padding::fits(n, d, pos);
+            have hi: a <= n + p := Native::CAbi::align_up_le_multiple(n, d, n + p, pos, le_add_l(n, p), aligned);
+            have start: n <= a := Native::CAbi::align_up_ge(n, d);
+            have same := Native::CAbi::align_up_multiple(n, d, pos);
+            le_antisym(le_of_dvd_of_lt_add(n + p, a, d, pos, aligned, same, by omega), hi)
+        }
+    }
+
+    fn compute(fs: Fields, cursor, alignment: ℕ) → Layout {
+        match fs {
+            [] => Layout::mk(Shape::mk(rounded(cursor, alignment), alignment), []),
+            [f, ..rest] => {
+                let shape := f.snd.shape();
+                let at := rounded(cursor, shape.align);
+                let tail := compute(rest, at + shape.size, Nat::max(alignment, shape.align));
+                Layout::mk(tail.shape, [Member::mk(f.fst, f.snd, at), ..tail.members])
+            },
+        }
+    }
+
+    theorem placement(fs: Fields, n, d: ℕ): compute(fs, n, d) = place(fs, n, d) {
+        match fs generalizing (n, d) {
+            [] => { rw(compute, place, exact); Refl() },
+            [f, ..rest] with (ih) => {
+                let s := f.snd.shape();
+                let at := Native::CAbi::align_up(n, s.align);
+                rw(compute, place, exact, ih(at + s.size, Nat::max(d, s.align)));
+                Refl()
+            },
+        }
+    }
+}

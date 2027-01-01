@@ -1,0 +1,122 @@
+// Reuse the ordinary record layout for whole objects. Preserve
+// the names and types of the leaves when embedding a smaller record.
+// A pointer contributes one leaf even when its target is incomplete.
+export import self::syntax;
+export import self::ordered;
+export import self::stride;
+export import examples::c::writes::resolve;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::flatten;
+import native::c_abi::layout;
+import std::num::nat;
+
+namespace C::Source::Typedef {
+    fn Kind::bytes(k: Kind, m: DataModel) → ℕ {
+        match k {
+            uchar => 1,
+            ushort => 2,
+            uint => 4,
+            ulong => m.long_bytes(),
+            ullong => 8,
+        }
+    }
+
+    theorem Kind::bits_eq(k: Kind, m: DataModel): k.bits(m) = 8 * k.bytes(m) {
+        match k {
+            uchar => Refl(),
+            ushort => Refl(),
+            uint => Refl(),
+            ulong => Refl(),
+            ullong => Refl(),
+        }
+    }
+}
+
+namespace C::Source::Records {
+    inductive Type {
+        unsigned(k: Typedef::Kind),
+        enumeration(tag: Text),
+        record(tag: Text),
+        pointer(tag: Text),
+        opaque,
+        callback,
+    }
+
+    struct Slot {
+        kind: Record::Kind,
+        leaves: List<Init::Member>,
+    }
+
+    fn Slot::scalar(kind: Record::Kind, ty: Init::Kind) → Slot {
+        Slot::mk(kind, [Init::Member::mk([], 0, ty)])
+    }
+
+    // Neither spelling can be a C tag. The single function type in
+    // this grammar is void (*)(void), including aliases of that type.
+    fn Type::direct(t: Type, model: DataModel) → Option<Init::Kind> {
+        match t {
+            unsigned(k) => Some(Init::Kind::unsigned(k.bytes(model))),
+            enumeration(id) => Some(Init::Kind::tag(id)),
+            record(_) => None,
+            pointer(tag) => Some(Init::Kind::pointer(tag)),
+            opaque => Some(Init::Kind::pointer(b"void")),
+            callback => Some(Init::Kind::pointer(b"void(void)")),
+        }
+    }
+
+    // Record::place needs the storage type. Keep the nominal enum
+    // in the leaf so a same-width unsigned input cannot stand in for it.
+    fn physical(k: Init::Kind) → Record::Kind {
+        match k {
+            pointer(_) => Record::Kind::pointer,
+            tag(_) => Record::Kind::integer(4, false),
+            unsigned(n) => Record::Kind::integer(n, false),
+        }
+    }
+
+    fn declared(m: Record::Member) → Text × Record::Kind { (m.name, m.kind) }
+
+    theorem placed(fs: Record::Fields, lo, alignment: ℕ): Record::place(fs, lo, alignment).members.map(declared) = fs {
+        match fs generalizing (lo, alignment) {
+            [] => Refl(),
+            [f, ..rest] with (ih) => {
+                let s := f.snd.shape();
+                let at := Native::CAbi::align_up(lo, s.align);
+                cong_fn(λ (xs: Record::Fields) => [f, ..xs], ih(at + s.size, Nat::max(alignment, s.align)))
+            },
+        }
+    }
+
+    struct Schema {
+        slots: List<Text × Slot>,
+    }
+
+    namespace Schema(s: Schema) {
+        fn fields → Record::Fields { s.slots.map(λ p => (p.fst, p.snd.kind)) }
+
+        fn layout → Record::Layout { Record::Stride::compute(s.fields(), 0, 1) }
+
+        theorem standard: s.layout() = Record::layout(s.fields()) { Record::Stride::placement(s.fields(), 0, 1) }
+
+        theorem ordered: Record::Fits(s.layout(), 0, 1) { rw(s.standard); Record::ordered(s.fields()) }
+
+        theorem exact: s.layout().members.map(declared) = s.fields() { rw(s.standard); placed(s.fields(), 0, 1) }
+
+        theorem same_length: s.layout().members.len() = s.slots.len() {
+            len_map(s.layout().members, declared).symm.trans(cong_fn(λ (fs: Record::Fields) => fs.len(), s.exact))
+                .trans(len_map(s.slots, λ p => (p.fst, p.snd.kind)))
+        }
+
+        fn members → List<Init::Member> {
+            s.layout().members.zip(s.slots).flat_map(λ p => p.snd.snd.leaves.map(λ leaf =>
+                Init::Member::mk([p.fst.name, ..leaf.path], p.fst.offset + leaf.at, leaf.kind)))
+        }
+
+        fn embedded(id: Text) → Slot {
+            Slot::mk(Record::Kind::embedded(id, s.layout().shape), s.members())
+        }
+
+        fn root(id: Text) → Init::Root<Text> { Init::Root::mk(id, id, s.layout().shape.size, s.members()) }
+    }
+}

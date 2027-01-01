@@ -1,0 +1,81 @@
+// Build the assignment scope from the function's own parameters.
+// A record pointer used as a value denotes the same address used
+// for dereferences. Opaque pointers and callbacks may be null.
+export import self::catalog;
+export import examples::c::writes::execute;
+import examples::c::source::bindings;
+import std::core::option;
+import std::data::bitvec::resize;
+import std::data::list::list;
+import std::data::list::flatten;
+import std::data::list::traverse;
+
+namespace C::Source::Records {
+    struct Parameter {
+        name: Text,
+        ty: Type,
+        kind: Init::Kind,
+        roots: List<Init::Root<Text>>,
+    }
+
+    struct Interface {
+        name: Text,
+        params: List<Parameter>,
+        constants: List<Text × (Text × u32)>,
+    }
+
+    fn Catalog::parameter(c: Catalog, m: DataModel, p: Binding) → Option<Parameter> {
+        <- Option::guard(c.vacant(p.name));
+        let t <- c.resolve(p.spec);
+        let kind <- t.direct(m);
+        match t {
+            pointer(tag) => {
+                let s <- find(c.records, tag);
+                Some(Parameter::mk(p.name, t, kind, [s.root(p.name)]))
+            },
+            _ => Some(Parameter::mk(p.name, t, kind, [])),
+        }
+    }
+
+    fn Catalog::interface(c: Catalog, m: DataModel, f: Signature) → Option<Interface> {
+        <- Option::guard(c.vacant(f.name) && distinct([f.name, ..f.params.map(λ p => p.name)]));
+        let ps <- f.params.traverse_option(c.parameter(m));
+        <- Option::guard(ps.any(λ p => p.roots.get(0).is_some()));
+        Some(Interface::mk(f.name, ps, c.constants))
+    }
+
+    fn Translation::declare(t: Translation, m: DataModel) → Option<Interface> {
+        let c <- collect(m, t.declarations);
+        c.interface(m, t.function)
+    }
+
+    fn Words → Sort { Text → u64 }
+
+    struct Args {
+        base: Text → Store::Address,
+        pointer: Text → Store::Pointer,
+        words: Words,
+    }
+
+    fn Parameter::input(p: Parameter, words: Words) → Text × Init::Input<Text> {
+        (p.name, match p.kind {
+            pointer(tag) => Init::Input::pointer(tag, p.name),
+            tag(id) => Init::Input::tag(id, words(p.name).resize(32)),
+            unsigned(n) => Init::Input::unsigned(n, words(p.name).resize(8 * n)),
+        })
+    }
+
+    namespace Interface(f: Interface) {
+        fn roots → List<Init::Root<Text>> { f.params.flat_map(λ p => p.roots) }
+
+        fn scope(words: Words) → Init::Scope<Text, Text> {
+            let constants := f.constants.map(λ p => (p.fst, Init::Input::tag(p.snd.fst, p.snd.snd)));
+            Init::Scope::mk(f.roots(), f.params.map(λ p => p.input(words)) ++ constants)
+        }
+
+        fn env(a: Args) → Init::Env<Text, Text> {
+            Init::Env::mk(a.base, λ key =>
+                if f.roots().any(λ r => r.id == key) { Some(a.base(key)) } else { a.pointer(key) })
+        }
+    }
+}

@@ -1,0 +1,134 @@
+// In C the ordinary identifiers and the tag names occupy separate
+// name spaces. A typedef binds a type, including its nominal target.
+// A forward declaration permits pointers but cannot supply a size.
+export import self::schema;
+import examples::c::source::bindings;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::traverse;
+
+namespace C::Source::Records {
+    struct Catalog {
+        tags: List<Text>,
+        records: List<Text × Schema>,
+        enums: List<Text>,
+        aliases: List<Text × Type>,
+        constants: List<Text × (Text × u32)>,
+    }
+
+    fn empty → Catalog { Catalog::mk([], [], [], [], []) }
+
+    fn find<A>(entries: List<Text × A>, id: Text) → Option<A> {
+        match entries {
+            [] => None,
+            [p, .._] with (rest) => if id == p.fst { Some(p.snd) } else { rest },
+        }
+    }
+
+    namespace Catalog(c: Catalog) {
+        fn vacant(id: Text) → Bool { find(c.aliases, id).is_none() && find(c.constants, id).is_none() }
+
+        fn tag(id: Text) → Bool { c.tags.any(λ t => t == id) }
+
+        fn enum_tag(id: Text) → Bool { c.enums.any(λ t => t == id) }
+
+        fn forward(id: Text) → Option<Catalog> {
+            <- Option::guard(! c.enum_tag(id));
+            Some(if c.tag(id) { c } else { c with { tags = [id, ..c.tags] } })
+        }
+
+        fn resolve(spec: Spec) → Option<Type> {
+            match spec {
+                words(parts) => Typedef::unsigned(parts).map(Type::unsigned),
+                structure(id, p) =>
+                    if c.tag(id) { Some(if p { Type::pointer(id) } else { Type::record(id) }) } else { None },
+                named(id, p) => {
+                    let t <- find(c.aliases, id);
+                    if p {
+                        match t {
+                            record(tag) => Some(Type::pointer(tag)),
+                            _ => None,
+                        }
+                    } else {
+                        Some(t)
+                    }
+                },
+                enumeration(id) => if c.enum_tag(id) { Some(Type::enumeration(id)) } else { None },
+                opaque => Some(Type::opaque),
+            }
+        }
+
+        fn slot(m: DataModel, ty: Type) → Option<Slot> {
+            match ty {
+                record(id) => find(c.records, id).map(λ s => s.embedded(id)),
+                _ => ty.direct(m).map(λ t => Slot::scalar(physical(t), t)),
+            }
+        }
+
+        fn field(m: DataModel, field: Binding) → Option<Text × Slot> {
+            let ty <- c.resolve(field.spec);
+            let part <- c.slot(m, ty);
+            Some((field.name, part))
+        }
+
+        fn define(m: DataModel, tag: Text, fields: List<Binding>) → Option<Catalog> {
+            let scope <- c.forward(tag);
+            <- Option::guard(find(c.records, tag).is_none() && fields.get(0).is_some()
+                && distinct(fields.map(λ f => f.name)));
+            let slots <- fields.traverse_option(scope.field(m));
+            Some(scope with { records = [(tag, Schema::mk(slots)), ..c.records] })
+        }
+
+        fn constants_of(id: Text, values: Flag::Constants) → Option<Catalog> {
+            <- Option::guard(! c.tag(id) && ! c.enum_tag(id) && values.get(0).is_some()
+                && distinct(values.map(λ p => p.fst)) && values.all(λ p => c.vacant(p.fst)));
+            let constants := values.map(λ p => (p.fst, (id, p.snd)));
+            Some(c with { enums = [id, ..c.enums], constants = constants ++ c.constants })
+        }
+
+        fn alias(m: DataModel, name: Text, ty: Type) → Option<Catalog> {
+            <- Option::guard(c.vacant(name));
+            <- Option::guard(match width(standard, name) {
+                None => true,
+                Some(bits) => match ty {
+                    unsigned(k) => k.bits(m) == bits,
+                    _ => false,
+                },
+            });
+            Some(c with { aliases = [(name, ty), ..c.aliases] })
+        }
+
+        fn add(m: DataModel, item: Item) → Option<Catalog> {
+            match item {
+                forward(tag) => c.forward(tag),
+                structure(tag, fields) => c.define(m, tag, fields),
+                enumeration(tag, values) => c.constants_of(tag, values),
+                callback(id) => c.alias(m, id, Type::callback),
+                alias(b) => {
+                    let scope <- match b.spec {
+                        structure(tag, _) => c.forward(tag),
+                        _ => Some(c),
+                    };
+                    let ty <- scope.resolve(b.spec);
+                    scope.alias(m, b.name, ty)
+                },
+            }
+        }
+    }
+
+    fn collect(m: DataModel, items: List<Item>) → Option<Catalog> {
+        items.foldl(λ current item => current.bind(λ c => c.add(m, item)), Some(empty))
+    }
+
+    // A large header can be checked one declaration at a time.
+    // Once a prefix has been checked we can reuse its catalog.
+    theorem advance(
+        { m: DataModel }, { items: List<Item> }, { c: Catalog },
+        prev: collect(m, items) = Some(c),
+        i: Item,
+    ): collect(m, items ++ [i]) = c.add(m, i) {
+        rw(collect) in prev;
+        rw(collect, foldl_append, prev);
+        Refl()
+    }
+}
