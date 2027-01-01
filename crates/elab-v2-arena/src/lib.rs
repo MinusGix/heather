@@ -1003,9 +1003,19 @@ impl<'a> Elab<'a, '_> {
         // An open argument can also produce equations outside fits_goal,
         // e.g. when filling a function hole with a lambda. Bound the
         // comparison itself so the remaining arguments can refine its type.
-        const ARG_FIT_TRIAL: usize = 250_000;
-        let trial = self.again && !self.module.forward.get() && self.a.levels.fuel > ARG_FIT_TRIAL * 2;
-        let kept = trial.then(|| self.a.allot(ARG_FIT_TRIAL));
+        let trial = self.again && !self.module.forward.get();
+        // Two open sides are particularly expensive to compare under a
+        // lambda, or across an equality while arguments are still pending.
+        // With a known side, or matching global heads, the same walk can
+        // determine many arguments, so give it the full trial.
+        let limit = if trial && self.a.about[x.index()].holes && self.a.about[y.index()].holes {
+            match (self.a.head_of(x), self.a.head_of(y)) {
+                (Lam(..), _) | (_, Lam(..)) => 20_000,
+                (Id(..), Id(..)) | (SEq(..), SEq(..)) if !self.late.is_empty() => 50_000,
+                _ => 250_000,
+            }
+        } else { 250_000 };
+        let kept = (trial && self.a.levels.fuel > limit * 2).then(|| self.a.allot(limit));
         let mut result = self.a.attempt(self.module, x, y, true);
         if let Some(kept) = kept {
             self.a.give_back(kept);
