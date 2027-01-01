@@ -34,7 +34,7 @@ def session(template, paths, out=None):
     return dict(imports=int(shared), startup_us=int(setup), buffers=values)
 
 
-def slice_proof(path, wire, roots, allow_partial):
+def slice_proof(path, wire, roots, allow_partial, *, ref_fuel=200_000_000):
     dst = path.with_suffix("")
     subprocess.run(["scripts/capped", EXAMPLES / "proof_slice", path, wire, dst, *roots],
                    check=True, env={**os.environ, "CPU_SECONDS": "600"})
@@ -43,7 +43,7 @@ def slice_proof(path, wire, roots, allow_partial):
         names = [row["declaration"] for row in csv.DictReader(table, delimiter="\t")]
     require(set(roots) <= set(names), roots)
     record = dict(roots=roots, bytes=proof.stat().st_size, sha256=digest(proof))
-    for mode, args in [("arena", ["--arena", "--fuel", "3000000000"]), ("ref", ["--fuel", "200000000"])]:
+    for mode, args in [("arena", ["--arena", "--fuel", "3000000000"]), ("ref", ["--fuel", str(ref_fuel)])]:
         if mode == "ref" and allow_partial:
             args.append("--partial")
         checked = json.loads(heather("replay", "--json", *args, proof, capture=True, seconds=600))
@@ -70,7 +70,31 @@ def examples():
         yield kind, {kind: client(file)}
 
 
-def timed_buffers(dest, clients, rounds):
+def assignments():
+    """Hold the imported facts and the exact heap theorem fixed across all three buffers."""
+    head = """import examples::c::writes::inferred;
+import examples::c::tactic::compiled;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Init::Test {
+"""
+    clients = {}
+    statement = None
+    for key, module, goal in [("direct", "client", "init"), ("explicit", "reuse", "reused"),
+                              ("derived", "inferred", "inferred")]:
+        source = (HERE / "writes" / f"{module}.hthr").read_text()
+        start = f"    theorem {goal}("
+        require(source.count(start) == 1, goal)
+        proof = source.split(start)[1].split("\n    }")[0]
+        claim, body = proof.split(" {\n", 1)
+        require((statement is None or claim == statement) and "by c_" in body, goal)
+        statement = claim
+        clients[key] = head + "    theorem experiment(" + proof + "\n    }\n}\n"
+    return clients
+
+
+def timed_buffers(dest, clients, rounds, *, ref_fuel=200_000_000):
     paths = {}
     template = dest / "imports.hthr"
     for name, text in clients.items():
@@ -79,10 +103,13 @@ def timed_buffers(dest, clients, rounds):
         template.write_text(head)
         paths[name] = dest / f"{name}.hthr"
         paths[name].write_text(text)
-    # No export during timing. Set aside the first sample per variant. Alternate
-    # order so neither implementation always goes first in a measured round.
+    # No export during timing. Set aside the first sample per variant. Rotate
+    # order so no implementation always goes first in a measured round.
     order = list(paths)
-    sequence = order + [k for i in range(rounds) for k in (order if i % 2 else order[::-1])]
+    sequence = list(order)
+    for i in range(rounds):
+        shift = (i + 1) % len(order)
+        sequence.extend(order[shift:] + order[:shift])
     trial = session(template, [paths[k] for k in sequence])
     client = {}
     for key, row in zip(sequence, trial.pop("buffers"), strict=True):
@@ -106,7 +133,7 @@ def timed_buffers(dest, clients, rounds):
         require(export.read_bytes() == wire.read_bytes(), f"wire mismatch {key}")
         require(full["arena"]["entries"] == trial["imports"] + client[key]["slots"], key)
         client[key].update(full, sha256=digest(path), wire_sha256=digest(wire),
-                           slice=slice_proof(path, wire, roots, key == "bits"))
+                           slice=slice_proof(path, wire, roots, key == "bits", ref_fuel=ref_fuel))
     return dict(trial, clients=client)
 
 
@@ -136,15 +163,20 @@ def main():
     parser.add_argument("--out", required=True, type=Path, help="new directory in the checkout")
     parser.add_argument("--rounds", type=int, default=9)
     parser.add_argument("--byte-study", type=Path, help="also check all distinct optimized pairs in this run")
+    parser.add_argument("--assignments-only", action="store_true",
+                        help="compare the three field proofs, including the slow direct reference replay")
     args = parser.parse_args()
     require(Path.cwd() == ROOT and args.out.resolve().is_relative_to(ROOT), "run inside the checkout root")
     require(args.rounds > 0, "positive rounds required")
     args.out.mkdir()
     record = {}
-    for name, clients in examples():
+    studies = [("assignments", assignments())] if args.assignments_only else examples()
+    for name, clients in studies:
         dest = args.out / name
         dest.mkdir()
-        record[name] = timed_buffers(dest, clients, args.rounds)
+        fuel = 4_500_000_000 if args.assignments_only else 200_000_000
+        record[name] = timed_buffers(dest, clients, args.rounds, ref_fuel=fuel)
+        record[name]["ref_fuel"] = fuel
     if args.byte_study:
         dst = args.out / "pairs"
         dst.mkdir()

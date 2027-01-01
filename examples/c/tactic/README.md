@@ -263,6 +263,37 @@ Saving the library as checked data moved the median for a complete edit
 from 1,167 to 104 ms. All 120 edits still went through the C reader.
 The [reproduction commands](../queue/README.md) include both variants.
 
+### Repeat a four-store proof
+
+```sh
+python3 examples/c/rapid.py --assignments-only --out target/c-assignment-times --rounds 21
+```
+
+This compares three proofs of the [same heap equation](../writes/README.md#check-the-four-writes-many-times).
+All open the same 6,616 imported entries, once in 2.09 s. The theorem
+name, hypotheses, source bytes and postcondition stay fixed. The driver
+rotates the order, discards one warm-up per proof and checks the **whole
+edited theorem** each time. The first column excludes proof export.
+
+| Proof | Median edit (range) | Selected entries | Arena replay | Reference replay |
+| --- | ---: | ---: | ---: | ---: |
+| [Direct](../writes/client.hthr) `c_init` | 75.4 ms (69.3–81.8) | 678 | 133 ms | 263.54 s |
+| [Checked plan](../writes/reuse.hthr) `c_assignments` | 15.4 ms (13.6–18.2) | 810 | 72 ms | 3.77 s |
+| [Inferred plan](../writes/inferred.hthr) `c_resolve` | 20.2 ms (17.9–23.2) | 813 | 85 ms | 3.75 s |
+
+After the timing pass, each export matched a fresh check byte for
+byte. Both kernels replayed the selected proof from scratch, including
+its parser dependencies. Reference replay allowed 4.5 billion steps
+per declaration. The direct proof can take several minutes.
+
+The two shorter edits share a checked parse of the fixed source. They
+still prove permissions, the intervening read and the exact heap
+effect for arbitrary bindings. Editing the C itself needs a fresh
+parse. Replay columns are single samples on a shared machine. Another
+run gave 46, 81 and 72 ms in arena and 335.34, 4.42 and 4.05 s in the
+reference kernel. The order of the arena results varied. The large
+reference cost comes from reducing the parser in the direct proof.
+
 ## What a call needs
 
 In [the two small entry proofs](entries.hthr), `c_unary` sees the
