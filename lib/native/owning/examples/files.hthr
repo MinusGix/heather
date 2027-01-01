@@ -126,6 +126,17 @@ namespace Native::Owning::InFiles::Examples {
 
     fn called_pop → NativeOn(vec_match_use_v) { by read }
 
+    // Rewriting the error introduces another match before the caller
+    // can use the updated pool.
+    fn mapped_open(pool: &mut FilePool, page: List<u8>) → Result<u64, u64> {
+        let f := try_open(&mut pool, page).map_err(λ e => e + 1)?;
+        Ok(pool.close(f.ch, f.fd))
+    }
+
+    fn mapped_open::native → NativeOn(mapped_open) { by read }
+
+    theorem ok_mapped_open: ok(mapped_open::native) = true { Refl() }
+
     fn called_open → NativeOn(open_two_try) { by read }
 
     theorem ok_pop: ok(pop::native) = true { Refl() }

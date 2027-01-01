@@ -199,10 +199,10 @@ impl Reader<'_, '_, '_> {
             fields.push((on.head, on.motive));
             on = inner;
         }
-        if fields.is_empty() {
-            let nowhere = match self.choice(whole)? { Some((_, ctors)) => self.has_no_place(&ctors)?, None => self.is_nowhere(whole)? };
-            if !nowhere { return Ok(None) }
-        }
+        // Even when each arm fits alone, their union may have no place
+        // (a file exists only in Ok). Keep the next match, e.g. the one
+        // after map_err, under the arm that also knows the updated disk.
+        if fields.is_empty() && !self.is_nowhere(whole)? { return Ok(None) }
         let on_motive = self.t.whnf(on.motive)?;
         let N::Lam(from, mut m_body) = self.t.el.a.get(on_motive) else { return Ok(None) };
         let mut extra_doms = vec![];
