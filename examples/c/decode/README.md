@@ -78,7 +78,7 @@ displacements need other rules.
   [Negative tests](../decoder_checks.py) change the width, direction,
   registers, length, REX prefix and displacement. They also exercise
   valid addressing modes outside the rules. Run them together with
-  the other C tactics via `python3 examples/c/tactic_checks.py`.
+  the other [C tactics](../tactic/README.md#check-the-tactics) via `python3 examples/c/tactic_checks.py`.
 
 Two changes mattered for reference replay. Selecting a concrete store
 reader by reduction exhausted 32 million steps. Proving the same

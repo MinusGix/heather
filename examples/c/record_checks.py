@@ -1,8 +1,12 @@
 """Exercise the file-to-file tactic independently of a C compiler."""
 
+import argparse
+
 from field_checks import refuses
 from k1 import check, require
-from record_proof import client
+from rapid import slice_proof
+import record_client
+from record_proof import PREFIX, client
 from record_text import read
 
 SOURCE = b"""typedef struct Node Node;
@@ -180,6 +184,69 @@ namespace C::Source::Records::Comparison::LP64 {
     return len(cases)
 
 
+def clients(tmp):
+    """Check separately imported claims, including a use of the first in the second."""
+    out = tmp / "joined"
+    out.mkdir()
+    (out / "comparison.hthr").write_bytes((tmp / "nodes.hthr").read_bytes())
+    first = out / "contract.inc"
+    first.write_text((tmp / "members.hthr").read_text().replace("import self::nodes;\n", ""))
+    second = out / "queries.inc"
+    second.write_text("""import examples::c::tactic::select;
+import std::core::option;
+import std::data::list::list;
+import std::data::bitvec::resize;
+
+namespace C::Source::Records::Comparison::LP64 {
+    fn expected(a: Args) → Questions {
+        [
+            (b"head->count", Init::Input::unsigned(4, a.words(b"n").resize(32))),
+            (b"head->next", Init::Input::pointer(b"Node", Some(a.base(b"tail"))))
+        ]
+    }
+
+    theorem queries(a: Args): Projects(model, New::Expanded::file, a, changes(a), expected(a)) {
+        by c_fields(new.signature_of(declared))
+    }
+
+    theorem read_both(a: Args, s: Store::Space, m: Store::Pointers::Heap,
+        h: Established(model, New::Expanded::file, a, changes(a), s, m)):
+        Each(expected(a), Member(model, New::Expanded::file, a, h.out))
+    {
+        Projects::read(queries(a), h)
+    }
+}
+""")
+    cli = argparse.ArgumentParser()
+    record_client.options(cli)
+    roots = [PREFIX + "LP64::" + goal for goal in ("checked_fields", "read_both")]
+    args = cli.parse_args(["--client", str(first), "--client", str(second), "--prove", roots[0], "--prove", roots[1]])
+    claims = record_client.read(args)
+    modules, selected = claims.proof([])
+    require(selected == roots and len(modules) == 2, modules)
+    for name, code in modules.items():
+        (out / name).write_text(code)
+    source = out / "client.hthr"
+    wire = source.with_suffix(".k1")
+    check(source, wire=wire, arena_fuel=3_000_000_000)
+    # A real, checked dependency is present in this file. It must
+    # still be rejected when requested as a local client result.
+    foreign = PREFIX + "LP64::loads"
+    slice_proof(source, wire, [*roots, foreign], allow_partial=False, ref_fuel=250_000_000)
+    require(claims.report(out, modules, selected)["roots"] == roots, roots)
+    try:
+        claims.report(out, modules, [*selected, foreign])
+    except RuntimeError as exc:
+        require("expected client declarations" in str(exc) and foreign in str(exc), str(exc))
+    else:
+        raise RuntimeError("accepted an imported declaration as a client result")
+    wrong = modules["client.hthr"].replace('b"Node"', 'b"void"')
+    errors = refuses(out / "bad_fields.hthr", wrong.split("    theorem read_both")[0] + "}\n", "queries",
+                     marker="c_fields")
+    require("there is no instance" in errors[0], errors)
+    return 1
+
+
 def contracts(tmp):
     text = """import examples::c::record::request;
 import examples::c::tactic::contract;
@@ -277,4 +344,4 @@ def exercise(tmp):
 """
         errors = refuses(tmp / f"{goal}.hthr", code, goal, marker="c_record_body")
         require(f"assignment {position}" in errors[0], errors)
-    return len(cases) + len(invalid) + schedule(tmp) + linkage(tmp) + effects(tmp) + contracts(tmp) + members(tmp)
+    return len(cases) + len(invalid) + schedule(tmp) + linkage(tmp) + effects(tmp) + contracts(tmp) + members(tmp) + clients(tmp)

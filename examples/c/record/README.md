@@ -312,13 +312,89 @@ discharge the layout, schedule, store and range obligations. The
 postcondition reads the memory in the **return state**. Nothing here
 executes a callback or establishes that an arbitrary callback is safe.
 
-`--client` supplies imports and declarations once. Give `--prove` a full
+`--client` supplies common imports and declarations. Give `--prove` a full
 declaration name. `--each-object` supplies declarations within each
 object's namespace. Give `--prove-each` a local name. Both selections
 are repeatable. Inspect `client.hthr` and `client.roots` in `report.json`.
-The driver checks that the requested roots belong to the client module,
+The driver checks that the requested roots belong to the supplied client modules,
 includes them in the two kernel replays, and records the input hashes.
 Read the statements too. A root can be any client declaration.
+
+### Ask for fields by their C names
+
+A caller can ask for the expressions it intends to read. For example,
+the [same list](request_names.hthr) works on both layouts, even though
+each pointer is at a different offset. Here `k` is the target's size
+of `unsigned long` in bytes.
+
+```heather
+fn questions(k: ℕ, a: Args, x: BitVec(8 * k)) → Questions {
+    [
+        (b"p->active.count", Init::Input::unsigned(k, x + 1)),
+        (b"p->notify", Init::Input::pointer(b"void(void)", a.pointer(b"done"))),
+        (b"p->status", Init::Input::tag(b"state", 7)),
+        (b"p->data", Init::Input::pointer(b"void", None)),
+    ]
+}
+```
+
+The [four proofs](names.inc) each take one line. For example,
+
+```heather
+theorem names_before: Request::Selects(model, Old::Expanded::file) {
+    λ a x => by c_fields(old.signature_of(declared))
+}
+```
+
+[`c_fields`](../tactic/select.hthr) checks the selectors against the
+file's own declared interface. It proves that every requested location,
+type and value occurs in the field contract. The [same resolver](../writes/resolve.hthr)
+checks names on assignment targets and reads, including nested fields.
+The underlying contract still needs its own proof, here `c_contract`.
+[`Projects::read`](projections.hthr) turns this selection and a
+successful contract into all the typed reads on the source heap.
+
+To reuse the [previous return proof](request.inc), add the following
+[step](answer.inc) for each object.
+
+```heather
+theorem read_before: Request::Ensures(target, selected, Request::Answer(target, Old::Expanded::file)) {
+    Request::answer(names_before, before)
+}
+```
+
+[`Request::answer`](request_answer.hthr) keeps all the earlier
+guarantees. For each query, [`Observed`](readback.hthr) ties the
+typed value in the final C heap to the word read from the final
+machine memory at the mapped address. The pointer case uses the same
+allocation map as the call, including its null encoding.
+
+```sh
+python3 examples/c/record_edits.py examples/c/record/before.c \
+  examples/c/record/after.c --out target/activate-names --compile all \
+  --require-both --controls --client examples/c/record/names.inc \
+  --client examples/c/record/readback_imports.inc \
+  --each-object examples/c/record/request.inc \
+  --each-object examples/c/record/answer.inc \
+  --prove-each read_before --prove-each read_after
+```
+
+Each `--client` gets its own module. The last one imports the earlier
+ones and includes the `--each-object` bodies in order. Here the list
+proofs live in `claims1.hthr`. Both kernels checked the 20 answers
+among 158 selected roots and 15,096 reachable entries, including the
+proofs for both source files and all ten objects. The full arena
+replay checked 29,763 entries. All three replays had zero axioms,
+unfinished declarations or dependent gaps.
+
+[Compiler-free checks](../record_checks.py) also use two roots of
+the same type. They distinguish `head->next` from `tail->next`, reject
+a different pointer target and catch an enum substituted for a
+four-byte unsigned field. To see a single query in isolation, try
+[`c_member`](../tactic/member.hthr) with the signature and the
+established source contract. A read can be a subset of the contract.
+Reads of an untouched member need a fact about its initial contents
+and a preservation proof.
 
 ### Time a proof edit
 

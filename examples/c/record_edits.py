@@ -87,10 +87,16 @@ def run(args, *, application=None, claims=None):
         generated[main] = code
         roots.extend(paths)
     if application or claims:
-        code, extra = application.proof(models, samples) if application else claims.proof(samples)
+        if application:
+            code, extra = application.proof(models, samples)
+            modules = {"client.hthr": code}
+        else:
+            modules, extra = claims.proof(samples)
+        for name, code in modules.items():
+            path = out / name
+            path.write_text(code)
+            generated[path] = code
         main = out / "client.hthr"
-        main.write_text(code)
-        generated[main] = code
         roots.extend(extra)
     wire = main.with_suffix(".k1")
     full = check(main, wire=wire, seconds=900, arena_fuel=3_000_000_000)
@@ -112,7 +118,7 @@ def run(args, *, application=None, claims=None):
                   entry=main.name, generated={p.name: sha256(t.encode()) for p, t in generated.items()},
                   full=full, replay=replay, rejected=rejected, objects=objects)
     if claims:
-        report["client"] = claims.report(out, extra)
+        report["client"] = claims.report(out, modules, extra)
     save(out / "report.json", report)
     print(f"Checked {before.header.name} on {', '.join(models)}. Full proof in the arena kernel, "
           f"{len(roots)} selected theorems in both kernels. See {out / 'report.json'}.")

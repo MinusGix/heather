@@ -63,6 +63,8 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Reorder resolved actions | `by c_reorder` | [Repeated increments](reorder_tests.hthr) require separation only for the fields that actually cross. |
 | Prove a loaded function implements a specification | `by c_implements(loads(a).left)` | [Queue initialization](../queue/initialize.hthr) proves the same empty-ring postcondition for both store orders. |
 | Describe the final fields in any independent order | `by c_contract(loads(a).left)` | [Caller proof](#state-what-a-caller-can-read) relates two stores, one callback assignment and a counter to the loaded file. |
+| Read a field by its C name | `by c_member(declared, h)` | [A single query](member.hthr) checks the complete selector, scalar kind and value against the file and final source heap. |
+| Select a list of fields once for every build | `by c_fields(old.signature_of(declared))` | [Named readback](../record/README.md#ask-for-fields-by-their-c-names) checks individual claims against the contract and carries them to any verified return. |
 | Observe those fields after return | `by c_fulfill(…)` | [Machine call](fulfill.hthr) uses a source region, initial values, ABI arguments and machine permissions. |
 | Protect a byte range in either heap | `by c_misses`, `by c_avoid` | [Padding](../record/request.hthr) lies outside the source fields and the machine write grants. |
 | Reorder machine writes | `by c_stores` | [Mixed widths, repeated stores and address wrap](store_tests.hthr). Compare every byte after two lists of fixed writes. |
@@ -529,6 +531,19 @@ On Windows, `c_tail` checks the instruction that reads an import slot.
 The destination depends on what the loader put in memory. To continue
 past either kind of transfer, supply a contract for that actual provider.
 The code can reach the provider even when the provider never returns.
+
+## Check the tactics
+
+From the checkout root, run the positive examples and deliberate
+mistakes. The two-client test uses `proof_slice` to check that
+selections come from the supplied client modules, even when an
+imported theorem with a valid proof is also present.
+
+```sh
+cargo build --release -p heather-k1-cli
+cargo build --release -p heather-k1-modules --example proof_slice
+python3 examples/c/tactic_checks.py
+```
 
 ## Edit a proof
 

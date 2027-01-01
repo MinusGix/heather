@@ -255,6 +255,6 @@ and the identity of each pointer input. This is sequential reasoning
 with no hidden calls, volatile accesses, atomics or racing writes.
 
 Run `python3 examples/c/tactic_checks.py` after setting up
-[the C checks](../README.md). Try replacing the callback with a pointer
+[the proof tools](../tactic/README.md#check-the-tactics). Try replacing the callback with a pointer
 of another type, or write one byte of the count before reusing the
 initial value. The regression suite requires both proofs to fail.
