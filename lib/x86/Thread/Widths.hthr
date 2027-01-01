@@ -1,0 +1,62 @@
+// The same width facts for the instruction proofs and the eager evaluator.
+// The transfer policy is separate. This file is ours.
+import std::num;
+import x86::Base::Size;
+import x86::Syntax::VecShape;
+import x86::Thread::Spans;
+
+namespace Eager {
+    // Scalar widths are known when decoding the instruction. Keep
+    // division out of every symbolic load, store and stack update.
+    fn byteCount(sz: Size) → ℕ {
+        match sz {
+            b8 => 1,
+            b16 => 2,
+            b32 => 4,
+            b64 => 8,
+        }
+    }
+
+    theorem byte_count(sz: Size): byteCount(sz) = sz.bytes() {
+        have bits: byteCount(sz) * 8 + 0 = sz.bits() := match sz {
+            b8 => Refl(),
+            b16 => Refl(),
+            b32 => Refl(),
+            b64 => Refl(),
+        };
+        div_mod_unique(8, byteCount(sz), 0, bits, by omega).left.symm
+    }
+
+    // Vector transfers also have a decoded width. Keep the same
+    // load policy for each span, including unsupported byte loads.
+    fn vectorBytes(l: Length) → ℕ {
+        match l {
+            v128 => 16,
+            v256 => 32,
+            v512 => 64,
+        }
+    }
+
+    theorem vector_bytes(l: Length): vectorBytes(l) = l.bits() / 8 {
+        have bits: vectorBytes(l) * 8 + 0 = l.bits() := match l {
+            v128 => Refl(),
+            v256 => Refl(),
+            v512 => Refl(),
+        };
+        div_mod_unique(8, vectorBytes(l), 0, bits, by omega).left.symm
+    }
+
+    fn spanBytes(w: Span) → ℕ {
+        match w {
+            vec(l) => vectorBytes(l),
+            low(sz) => byteCount(sz),
+        }
+    }
+
+    theorem span_bytes(w: Span): spanBytes(w) = w.bits() / 8 {
+        match w {
+            vec(l) => vector_bytes(l),
+            low(sz) => byte_count(sz),
+        }
+    }
+}

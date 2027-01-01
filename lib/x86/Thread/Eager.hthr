@@ -38,6 +38,7 @@ import x86::Thread::Recipe;
 import x86::Thread::InstrRecipe;
 import x86::Thread::VecRecipe;
 import x86::Thread::Spans;
+export import x86::Thread::Widths;
 import x86::Thread::VecSteps;
 import x86::Config::Feature;
 import x86::Thread::Tree;
@@ -227,27 +228,6 @@ namespace Eager {
         }
     }
 
-    // Scalar widths are known when decoding the instruction. Keep
-    // division out of every symbolic load, store and stack update.
-    fn byteCount(sz: Size) → ℕ {
-        match sz {
-            b8 => 1,
-            b16 => 2,
-            b32 => 4,
-            b64 => 8,
-        }
-    }
-
-    theorem byte_count(sz: Size): byteCount(sz) = sz.bytes() {
-        have bits: byteCount(sz) * 8 + 0 = sz.bits() := match sz {
-            b8 => Refl(),
-            b16 => Refl(),
-            b32 => Refl(),
-            b64 => Refl(),
-        };
-        div_mod_unique(8, byteCount(sz), 0, bits, by omega).left.symm
-    }
-
     fn load(sz: Size, la: Linear) → Eager(Bits(sz.bits())) {
         λ s => match s {
             State::mk(rax', rcx', rdx', rbx', rsp', rbp', rsi', rdi', r8', r9', r10', r11', r12', r13', r14', r15', flags', rip', mem', vec', kept') =>
@@ -402,39 +382,6 @@ namespace Eager {
             [] => pure(()),
             [r, ..rest] =>
                 part(Span::vec(Length::v128), r).bind(λ x => setVec(Encoding::vex, Length::v128, r, x).bind(λ _ => clearUpper(rest))),
-        }
-    }
-
-    // Vector transfers also have a decoded width. Keep the same
-    // load policy for each span, including unsupported byte loads.
-    fn vectorBytes(l: Length) → ℕ {
-        match l {
-            v128 => 16,
-            v256 => 32,
-            v512 => 64,
-        }
-    }
-
-    theorem vector_bytes(l: Length): vectorBytes(l) = l.bits() / 8 {
-        have bits: vectorBytes(l) * 8 + 0 = l.bits() := match l {
-            v128 => Refl(),
-            v256 => Refl(),
-            v512 => Refl(),
-        };
-        div_mod_unique(8, vectorBytes(l), 0, bits, by omega).left.symm
-    }
-
-    fn spanBytes(w: Span) → ℕ {
-        match w {
-            vec(l) => vectorBytes(l),
-            low(sz) => byteCount(sz),
-        }
-    }
-
-    theorem span_bytes(w: Span): spanBytes(w) = w.bits() / 8 {
-        match w {
-            vec(l) => vector_bytes(l),
-            low(sz) => byte_count(sz),
         }
     }
 

@@ -35,6 +35,7 @@ import x86::Thread::Follows;
 import x86::Thread::LoadStore;
 import x86::Thread::Locate;
 import x86::Thread::Low;
+import x86::Thread::Widths;
 import x86::Thread::Machine::Lists;
 import x86::Thread::Operands;
 import x86::Thread::Pieces;
@@ -176,18 +177,21 @@ namespace InHalf {
 }
 
 theorem eight_bytes(sz: Size): sz.bits() = 8 * sz.bytes() {
+    rw(-Eager::byte_count(sz));
     match sz {
         _ => Refl(),
     }
 }
 
 theorem some_bytes(sz: Size): 0 < sz.bytes() {
+    rw(-Eager::byte_count(sz));
     match sz {
         _ => le_of_leb(Refl()),
     }
 }
 
 theorem few_bytes(sz: Size): sz.bytes() <= 4096 {
+    rw(-Eager::byte_count(sz));
     match sz {
         _ => le_of_leb(Refl()),
     }
@@ -216,6 +220,13 @@ namespace Act {
 }
 
 namespace Follows {
+    priv theorem room: 2 ^ 47 + 4096 <= 2 ^ 64 {
+        have page: 4096 <= 2 ^ 47 := pow_le_pow_r(2, 12, 47, by decide, by decide);
+        have bound := add_le_mono_l(2 ^ 47, 4096, 2 ^ 47, page);
+        rw(-pow_two_succ_add(47)) in bound;
+        le_trans(bound, pow_le_pow_r(2, 48, 64, by decide, by decide))
+    }
+
     theorem allowed(
         cx: Running, kind: AccessKind, la: Linear, n: ℕ,
         some: 0 < n, wide: n <= 4096,
@@ -229,7 +240,7 @@ namespace Follows {
         };
         have first: cx.own.Permits(kind, la) :=
             eq_subst_r(λ (a: Linear) => cx.own.Permits(kind, a), Linear::plus_zero(la), each(0, some));
-        Allows(fits = fits_low(_, n, 2 ^ 47, 4096, 2 ^ 64, cx.low(kind, la, first), wide, le_of_leb(Refl())), each = each)
+        Allows(fits = fits_low(_, n, 2 ^ 47, 4096, 2 ^ 64, cx.low(kind, la, first), wide, room), each = each)
     }
 
     theorem in_half(
