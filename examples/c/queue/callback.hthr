@@ -1,0 +1,100 @@
+// Continue in the scope that bound the owner and mutex. This fragment
+// stops at the closing brace of the drain loop, before metrics updates.
+export import self::interface;
+export import examples::c::owner::layout;
+import std::core::option;
+import std::data::list::equal;
+
+namespace C::Source::Links::Queue::Callback {
+    // This enumerator can be in the middle of an enum. Keep the name and
+    // check both spellings of a negated int from the expanded headers.
+    fn cancelled → Parser<Text, u32> {
+        let _ <- Strings::match_words([b"UV_ECANCELED", b"="]);
+        let n := Parser::recognize(Strings::small, "an int constant");
+        let x <- grouped(symbol(b"-").then(grouped(n).or(n))).before(symbol(b","));
+        if x == 0 {
+            Parser::fail("a negative error number")
+        } else {
+            Parser::pure((0: u32) - x.resize(32))
+        }
+    }
+
+    fn callback_field(tag, member: Text, status: Bool) → Parser<Text, Unit> {
+        let first <- Strings::match_words([b"void", b"(", b"*", member, b")", b"(", b"struct", tag, b"*"]).then(name(standard));
+        let _ <- if status {
+            let second <- Strings::match_words([b",", b"int"]).then(name(standard));
+            if second == first { Parser::fail("distinct parameter names") } else { Parser::pure(()) }
+        } else {
+            Parser::pure(())
+        };
+        Strings::match_words([b")", b";"])
+    }
+
+    fn record(loop, tag: Text) → Parser<Text, Unit> {
+        let _ <- Strings::match_words([b"struct", b"uv__work", b"{"]);
+        let _ <- callback_field(b"uv__work", b"work", false);
+        let _ <- callback_field(b"uv__work", b"done", true);
+        Strings::match_words([b"struct", loop, b"*", b"loop", b";", b"struct", tag, b"wq", b";", b"}", b";"])
+    }
+
+    fn transfer(a: Owner::Opening, n: Owner::Names) → Parser<Text, Unit> {
+        Strings::match_words([b"uv__queue_move", b"(", b"&", a.root, b"->", b"wq", b",", b"&", a.head, b")", b";",
+            b"uv_mutex_unlock", b"(", b"&", a.root, b"->", n.mutex, b")", b";"])
+    }
+
+    fn take(a: Owner::Opening) → Parser<Text, Unit> {
+        Strings::match_words([a.count, b"=", b"0", b";", b"while", b"(", b"!", b"uv__queue_empty", b"(",
+            b"&", a.head, b")", b")", b"{", a.ptr, b"=", b"uv__queue_head", b"(", b"&", a.head, b")", b";",
+            b"uv__queue_remove", b"(", a.ptr, b")", b";"])
+    }
+
+    fn dispatch(a: Owner::Opening) → Parser<Text, Unit> {
+        let _ <- Strings::match_words([a.w, b"=", b"(", b"(", b"struct", a.work_tag, b"*", b")", b"(",
+            b"(", b"char", b"*", b")", b"(", a.ptr, b")", b"-", b"__builtin_offsetof", b"(",
+            b"struct", a.work_tag, b",", b"wq", b")", b")", b")", b";"]);
+        Strings::match_words([a.err, b"=", b"(", a.w, b"->", b"work", b"==", b"uv__cancelled", b")", b"?",
+            b"UV_ECANCELED", b":", b"0", b";", a.w, b"->", b"done", b"(", a.w, b",", a.err, b")", b";",
+            a.count, b"++", b";", b"}"])
+    }
+
+    fn block(s: Owner::Site, tag: Text) → Parser<Text, Owner::Stop> {
+        let a <- s.names.opening(s.reg);
+        if a.tag == tag && a.work_tag == b"uv__work" && a.stop.lock == b"uv_mutex_lock"
+            && Links::distinct([a.handle, a.w, a.root, a.ptr, a.head, a.err, a.count, s.reg.work,
+                s.reg.init, a.stop.lock, s.names.outer, s.names.inner, s.names.base, s.names.lock, s.names.callback,
+                b"uv__queue_move", b"uv_mutex_unlock", b"uv__queue_empty", b"uv__queue_head",
+                b"uv__queue_remove", b"uv__cancelled", b"UV_ECANCELED"]) {
+                transfer(a, s.names).then(take(a)).then(dispatch(a)).map(λ _ => a.stop)
+            } else {
+                Parser::fail("queue and work declarations with unshadowed names")
+            }
+    }
+
+    struct Section {
+        member: Text,
+        job: Text,
+        error: Text,
+        rest: Text,
+    }
+
+    struct Plan {
+        stop: Owner::Stop,
+        code: u32,
+        api: Routines,
+    }
+
+    // Concatenate the original bytes before scanning. The caller cannot
+    // splice tokens across the boundary or substitute a new prefix.
+    fn Section::read(f: Section, lib: Library, s: Owner::Site, x: Owner::Input) → Option<Plan> {
+        let loop <- whole_text(Owner::record, x.header.outer);
+        let tag := lib.layout.tag;
+        <- Option::guard(loop.snd == s.names.outer && Links::distinct([loop.fst, tag, b"uv__work"])
+            && s.names.member != b"wq" && s.names.mutex != b"wq");
+        let _ <- whole_text(Strings::match_words([b"struct", tag, b"wq", b";"]), f.member);
+        let _ <- whole_text(record(loop.fst, tag), f.job);
+        let error <- whole_text(cancelled, f.error);
+        let stop <- whole_text(block(s, tag), x.body ++ f.rest);
+        let api <- routines(lib);
+        Some(Plan::mk(stop, error, api))
+    }
+}

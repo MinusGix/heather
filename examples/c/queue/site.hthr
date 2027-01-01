@@ -1,0 +1,43 @@
+// Bind both source versions to the same helper definitions, concrete
+// profile and lock. Every layout fact comes from the selected builds.
+export import self::callback;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback {
+    struct Profile {
+        head: ℕ,
+        cancelled: u32,
+    }
+
+    namespace Profile(p: Profile) {
+        fn table(l: Owner::Layout) → List<ℕ> {
+            [16, 8, 0, 8, p.head, l.path.size, l.path.target, l.path.member, 8, 8,
+                40, 8, 0, 8, 16, 24, 8, 8, 4, p.cancelled.to_nat()]
+        }
+
+        fn plan(s: Owner::Site, api: Routines, method: Store::Subobject::Method) → Plan {
+            Plan::mk(Owner::Stop::mk(method, s.lock), p.cancelled, api)
+        }
+    }
+
+    struct Places(p: Profile, l: Owner::Layout, values: List<ℕ>) {
+        measured: values = p.table(l),
+        adjacent: p.head + 16 = l.path.target,
+        aligned: p.head % 8 = 0,
+        separate: l.path.target + l.path.length <= l.path.member,
+        negative: 2147483648 <= p.cancelled.to_nat(),
+    }
+
+    struct Study(
+        x: Owner::Slices, s: Owner::Site, old: List<ℕ>, l: Owner::Layout,
+        f: Section, lib: Library, api: Routines, p: Profile, values: List<ℕ>,
+    ) {
+        owner: Owner::Edit(x, s, old, l),
+        shape: lib.layout = Shape::mk(b"uv__queue", [b"next", b"prev"]),
+        first: f.read(lib, s, x.input(x.original)) = Some(p.plan(s, api, Store::Subobject::Method::subtract)),
+        last: f.read(lib, s, x.input(x.replacement)) = Some(p.plan(s, api, Store::Subobject::Method::stored)),
+        verified: Verified(api),
+        layout: Places(p, l, values),
+    }
+}
