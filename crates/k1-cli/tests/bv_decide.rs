@@ -91,6 +91,15 @@ fn different_shifts_can_disagree() {
 }
 
 #[test]
+fn rewriting_part_of_a_goal_still_leaves_the_rest_to_prove() {
+    let example = "bv_decide: the goal can be false, for example with";
+    refused("rewritten", &[
+        ("theorem sum(x, y, z: BitVec(8)): x.add(y.add(z)) == z.add(y.add(z))", &[example]),
+        ("theorem bit(x, y: BitVec(8)): x.add(y).sub(y).eq_bit(x) == false", &[example]),
+    ]);
+}
+
+#[test]
 fn a_proof_that_is_too_long_says_so() {
     refused("long", &[(
         "theorem a(x, k: BitVec(96)): x.shift_right(k.to_nat()).shift_left(k.to_nat()).shift_right(k.to_nat()) == x.shift_right(k.to_nat())",

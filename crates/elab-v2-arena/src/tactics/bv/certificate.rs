@@ -146,6 +146,12 @@ impl Needed {
 impl Front<'_, '_, '_> {
     pub(super) fn finish(mut self, goal: Local, judged: read::Judged, skipped: &[String]) -> Result<Local> {
         let claim = self.bit(judged.bit)?;
+        if let Some(words) = judged.words && let Some(proof) = self.rewritten_goal(words)? {
+            // Reading the goal and its hypotheses created holes for the circuit.
+            // Settle them even when the proof uses no wires.
+            self.number_all(None)?;
+            return Ok(proof);
+        }
         // The first line says that the goal is false.
         let denied = self.circuit.wire(Wire::Inverted(claim.wire));
         let none = self.nothing();
@@ -160,7 +166,7 @@ impl Front<'_, '_, '_> {
         };
         let needed = self.needed(&refutation, claim)?;
         let (half, runs) = needed.renumber(&mut refutation, self.circuit.stride);
-        self.number_all(&needed)?;
+        self.number_all(Some(&needed))?;
         let w = self.wire(denied)?;
         let first = self.call("BvDecide::says_true", &[w])?;
         let first = self.el.a.zonk(first)?;
@@ -222,16 +228,18 @@ impl Front<'_, '_, '_> {
     }
 
     /// Settle the numbers of the families and bits, and what each stands for.
-    fn number_all(&mut self, needed: &Needed) -> Result<()> {
+    fn number_all(&mut self, needed: Option<&Needed>) -> Result<()> {
         let mut rows = vec![];
-        for (i, j) in needed.families[1..].iter().enumerate() {
+        for i in 0..self.families.len() {
+            let j = needed.and_then(|n| n.families[i + 1]);
             // The number of an unused family doesn't matter.
             let index = self.small(j.unwrap_or(0))?;
             self.el.a.attempt(self.el.module, self.families[i].index, index, false)?;
             if j.is_some() { rows.push(self.families[i].row) }
         }
         let mut pooled = vec![];
-        for (i, k) in needed.pool.iter().enumerate() {
+        for i in 0..self.pool.len() {
+            let k = needed.and_then(|n| n.pool[i]);
             let index = self.small(k.unwrap_or(0))?;
             self.el.a.attempt(self.el.module, self.pool[i].1, index, false)?;
             if k.is_some() { pooled.push(self.pool[i].0) }

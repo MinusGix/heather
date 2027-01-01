@@ -209,6 +209,13 @@ right shift the operation on the two sign bits gives the sign of the result.
 Counts and operations have to match before rewriting. With an unreadable
 count, the original shifted words can still be compared using hypotheses.
 
+For a goal `x = y` about words, the reader keeps the equalities it used to
+simplify each side. If they give `x = z` and `y = z`, the proof is just
+transitivity and symmetry. One rewrite can suffice, as can reflexivity.
+In these cases the tactic skips the solver and leaves the circuit out of
+the proof. Two words sharing a wire still need evidence that the wire
+carries each of them. A shared wire alone never justifies this step.
+
 ### Slots in a clause
 
 Each family of wires has the same stride. For example, the upper bits of a

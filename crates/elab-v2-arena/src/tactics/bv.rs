@@ -73,6 +73,8 @@ struct Front<'e, 'a, 'b> {
     /// The values of the variables, filled in once all are known.
     value: Local,
     words: HashMap<Local, Carried>,
+    /// When reading x gave a simpler word y, keep y and the proof of x = y.
+    rewrites: HashMap<Local, (Local, Local)>,
     bits: HashMap<Local, Carried>,
     numbers: HashMap<Local, Option<read::Number>>,
     /// The order of the parts of a sum: that in which they were first seen.
@@ -150,7 +152,7 @@ const LIBRARY: &[&str] = &[
     "BvDecide::borrow_row", "BvDecide::both_hold", "BvDecide::carries", "BvDecide::carries_are",
     "BvDecide::carry_at", "BvDecide::carry_line", "BvDecide::carry_out_is", "BvDecide::carry_row",
     "BvDecide::carry_start", "BvDecide::choice_line", "BvDecide::choice_number", "BvDecide::choose",
-    "BvDecide::combines", "BvDecide::complement_is", "BvDecide::concat_is", "BvDecide::conclude_packed",
+    "BvDecide::combines", "BvDecide::common_result", "BvDecide::complement_is", "BvDecide::concat_is", "BvDecide::conclude_packed",
     "BvDecide::cons_is", "BvDecide::difference_number", "BvDecide::divide", "BvDecide::drop_low_is", "BvDecide::either",
     "BvDecide::equal_bits", "BvDecide::equal_bools", "BvDecide::equal_is", "BvDecide::equal_numbers",
     "BvDecide::equal_words", "BvDecide::fact_line", "BvDecide::false_bit",
@@ -237,7 +239,7 @@ impl<'e, 'a, 'b> Front<'e, 'a, 'b> {
         let mut circuit = Circuit::default();
         circuit.family();
         Ok(Self {
-            el, d, circuit, families: vec![], pool: vec![], lines: vec![], value, words: HashMap::default(),
+            el, d, circuit, families: vec![], pool: vec![], lines: vec![], value, words: HashMap::default(), rewrites: HashMap::default(),
             bits: HashMap::default(), numbers: HashMap::default(), parts: HashMap::default(), places: vec![], shared: HashMap::default(), atoms: vec![], refused: None, bool_type, zero,
             globals: HashMap::default(), ops, wire_terms: HashMap::default(), nodes: HashMap::default(),
             copies: HashMap::default(),
