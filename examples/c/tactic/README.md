@@ -118,7 +118,19 @@ request number, number of new slots and microseconds for the whole edit.
 An error rejects that request and the session continues. End input to
 finish. A session with any rejected requests exits unsuccessfully.
 Use `--out NEW_DIRECTORY` after the template to also export a complete
-standalone `.k1` file for each accepted request.
+standalone `.k1` file for each accepted request. With
+`--out NEW_DIRECTORY --only PATH` the editor still checks every request,
+but only saves accepted submissions of that exact path. Request numbers
+include rejected and unsaved edits. For example, an editor can send two
+drafts and a final buffer using one set of imports.
+
+```sh
+target/release/examples/proof_edit examples/c/tactic/objects.hthr \
+    --out target/saved --only final.hthr draft1.hthr draft2.hthr final.hthr
+```
+
+If the last check succeeds this writes `target/saved/3.k1`, even if
+one of the drafts failed. The exit status still records the failure.
 
 The [edit session](../../../crates/k1-modules/src/lazy/edits.rs) pins the
 imports and checks their linked proof in the arena kernel once. Each

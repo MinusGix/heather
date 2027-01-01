@@ -1,7 +1,9 @@
 //! Edit a single non-exporting module with a fixed set of imports.
-//! Usage: proof_edit TEMPLATE.hthr [--out NEW_DIR] [BUFFER.hthr ...]
+//! Usage: proof_edit TEMPLATE.hthr [--out NEW_DIR [--only PATH]] [BUFFER.hthr ...]
 //! With no buffers on the command line, read one path per line from stdin.
 //! Specify --out to also save standalone proof files in request order.
+//! With --only, export only submissions of that path. An editor can
+//! check many buffers and then save a repaired proof in the same session.
 use heather_k1::{nesting, wire};
 use heather_k1_modules::{EditSession, files, open_files};
 use std::{env, fs, io::{self, BufRead, Write}, path::Path, process::ExitCode, time::Instant};
@@ -24,11 +26,17 @@ fn check(session: &mut EditSession<'_>, path: &str, out: Option<&Path>, i: usize
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
     let Some((name, rest)) = args.split_first() else {
-        return Err("expected TEMPLATE.hthr [--out NEW_DIR] [BUFFER.hthr ...]".into())
+        return Err("expected TEMPLATE.hthr [--out NEW_DIR [--only PATH]] [BUFFER.hthr ...]".into())
     };
     let (out, paths) = match rest {
         [flag, dir, paths @ ..] if flag == "--out" => (Some(Path::new(dir)), paths),
         [flag] if flag == "--out" => return Err("expected a new directory after --out".into()),
+        paths => (None, paths),
+    };
+    let (only, paths) = match paths {
+        [flag, ..] if flag == "--only" && out.is_none() => return Err("--only requires --out".into()),
+        [flag, path, paths @ ..] if flag == "--only" => (Some(path.as_str()), paths),
+        [flag] if flag == "--only" => return Err("expected a buffer path after --only".into()),
         paths => (None, paths),
     };
     let start = Instant::now();
@@ -49,7 +57,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         let mut failed = 0;
         let mut visit = |path: &str| -> io::Result<()> {
             count += 1;
-            match check(session, path, out, count) {
+            let save = out.filter(|_| only.is_none_or(|name| name == path));
+            match check(session, path, save, count) {
                 Ok((n, micros)) => writeln!(stdout, "checked\t{count}\t{n}\t{micros}")?,
                 Err(error) => {
                     failed += 1;
