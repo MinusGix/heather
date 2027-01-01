@@ -95,6 +95,34 @@ among 54,800 inputs. Both experiments used x86-64 GCC and Clang at
 `-O3 -std=gnu11 -fno-strict-aliasing`, Linux and MinGW-w64 under Wine.
 A run on a native MSVC toolchain remains open.
 
+## Work arriving during a callback
+
+The [client](../../examples/c/queue/completions.c) uses `uv_queue_work`
+and `uv_cancel`. A single worker processes uncancelled jobs in submission
+order. We cancel a chosen subset in reverse order before that worker can
+start. The client reads every link in the shared queue and checks that
+the cancelled jobs precede completed jobs in the resulting batch. It
+then verifies the identities, order, execution counts, status values and
+work pointers seen during dispatch.
+
+The first callback adds a seventh job and cancels it immediately. The
+next five still see that job alone on the shared queue. Only the seventh
+callback sees the queue empty again. Each callback frees its own request.
+Each of the 16 links tried every subset of six jobs.
+
+| x86-64 target | Host × threadpool × owner choice | Batches | Status 0 | Cancelled | Error value |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Linux | 2 × 2 × 2 | 512 | 1,536 | 2,048 | −125 |
+| MinGW-w64 under Wine | 2 × 2 × 2 | 512 | 1,536 | 2,048 | −4081 |
+
+These are **7,168 application callbacks**, excluding the two control
+requests per batch. The [driver](../../examples/c/queue_completions.py)
+relinks the original objects with this main. The experiment exercises
+one controlled schedule. It explains why the traversal proof has a
+condition on the remaining detached queue and allows the shared queue
+to change. It supplies no general guarantee about worker interleavings.
+[Reproduce](../../examples/c/queue/README.md#enqueue-from-a-completion-callback).
+
 ## Reuse the parsed library
 
 The [proposal generator](../../examples/c/link_proposal.py) uses Clang's

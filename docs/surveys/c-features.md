@@ -220,6 +220,7 @@ tests. The proof column describes the separate universal or conditional claim.
 | [Removing a lock check](../../examples/c/README.md#prove-the-wrapper-called-by-the-callback) | Losing an error check can be invisible in ordinary locking and change the outcome for an error-checking mutex. | Real Linux relock reported `EDEADLK`. The original aborted, the edited wrapper returned. 28 altered proof claims rejected. |
 | [Calling the right wrapper](../../examples/c/README.md#continue-from-registration-to-the-lock-provider) | A valid proof of another link's identically named wrapper can miss the actual destination. | The callback edit moved the wrapper in three of four Windows pairs, by 64, 16 and 16 bytes. |
 | [Moving the work queue](c-libuv-queue.md) | The proposed edit preserves all bytes on every ring. A different emptiness test works exactly when the length differs from one. | 28 disagreements on 54,800 inputs, exactly the singleton choices. |
+| [Enqueuing from a callback](c-libuv-queue.md#work-arriving-during-a-callback) | The traversal contract protects the remaining detached list. The application can free the current job and change the shared queue. | 7,168 callbacks across 16 new links, including 4,096 cancellations. A new job waited for its own batch every time. |
 | [Reordering the edit](c-libuv-queue.md#all-120-orders) | 16 correct orders, 90 with premature reads, 14 with incorrect links. | 1,644,000 comparisons across four builds. The 90 orders with premature reads were never executed. |
 
 ## Tools and trust

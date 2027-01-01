@@ -1,0 +1,140 @@
+/* Exercise the real completion callbacks. One worker, two loops. The
+ * control loop holds the worker before and after each batch so no
+ * timing assumptions or sleeps determine the cancellation outcome. */
+#include <stdio.h>
+#include <stdlib.h>
+#include "uv.h"
+
+#define CHECK(test) do { if (!(test)) failed(#test, __LINE__); } while (0)
+
+enum { count = 6 };
+static uv_loop_t client, control;
+static uv_sem_t waiting, release;
+static int order[count + 1], emitted, normal, cancelled, batches;
+
+struct job {
+    uv_work_t req;
+    int id, cancel, ran;
+};
+static struct job *jobs[count + 1];
+
+static void failed(const char *test, int line) {
+    fprintf(stderr, "line %d failed %s\n", line, test);
+    fflush(stderr);
+    _Exit(1);
+}
+
+static void hold(uv_work_t *r) {
+    CHECK(r->loop == &control);
+    uv_sem_post(&waiting);
+    uv_sem_wait(&release);
+}
+
+static void work(uv_work_t *r) {
+    struct job *j = r->data;
+    j->ran++;
+}
+
+static void submit(int id, int cancel);
+
+/* Test the shared sentinel while the original batch is being drained.
+ * A new item queued by the first callback must stay in that sentinel
+ * until all remaining callbacks in the original batch have returned. */
+static void shared(int pending) {
+    CHECK(uv_mutex_trylock(&client.wq_mutex) == 0);
+    struct uv__queue *h = &client.wq;
+    struct uv__queue *expected = pending ? &jobs[count]->req.work_req.wq : h;
+    CHECK(h->next == expected && h->prev == expected);
+    CHECK(expected->next == h && expected->prev == h);
+    uv_mutex_unlock(&client.wq_mutex);
+}
+
+static void done(uv_work_t *r, int status) {
+    struct job *j = r->data;
+    CHECK(r->loop == &client && r == &j->req);
+    CHECK(emitted <= count && j->id == order[emitted]);
+    CHECK(j == jobs[j->id] && j->ran == !j->cancel);
+    CHECK(status == (j->cancel ? UV_ECANCELED : 0));
+    CHECK((r->work_req.work != NULL) == j->cancel);
+    if (j->cancel)
+        cancelled++;
+    else
+        normal++;
+    shared(emitted > 0 && emitted < count);
+    if (emitted == 0) {
+        submit(count, 1);
+        CHECK(uv_cancel((uv_req_t *) &jobs[count]->req) == 0);
+        shared(1);
+    }
+    emitted++;
+    jobs[j->id] = NULL;
+    free(j);
+}
+
+static void submit(int id, int cancel) {
+    CHECK(!jobs[id]);
+    struct job *j = jobs[id] = calloc(1, sizeof(*j));
+    CHECK(j);
+    j->id = id;
+    j->cancel = cancel;
+    j->req.data = j;
+    CHECK(uv_queue_work(&client, &j->req, work, done) == 0);
+}
+
+static void batch(unsigned mask) {
+    uv_work_t before, after;
+    int next = 0;
+    emitted = 0;
+    CHECK(uv_queue_work(&control, &before, hold, NULL) == 0);
+    uv_sem_wait(&waiting);
+    for (int i = 0; i < count; i++)
+        submit(i, (mask >> i) & 1);
+    for (int i = count - 1; i >= 0; i--) {
+        if (jobs[i]->cancel) {
+            CHECK(uv_cancel((uv_req_t *) &jobs[i]->req) == 0);
+            order[next++] = i;
+        }
+    }
+    for (int i = 0; i < count; i++)
+        if (!jobs[i]->cancel)
+            order[next++] = i;
+    order[next] = count;
+    CHECK(uv_queue_work(&control, &after, hold, NULL) == 0);
+    uv_sem_post(&release);
+    uv_sem_wait(&waiting);
+
+    /* Compare all links to known live addresses before letting the
+     * event loop run. Cancellation order differs from submission order. */
+    uv_mutex_lock(&client.wq_mutex);
+    struct uv__queue *h = &client.wq;
+    struct uv__queue *last = h;
+    for (int i = 0; i < count; i++) {
+        struct uv__queue *q = &jobs[order[i]]->req.work_req.wq;
+        CHECK(last->next == q && q->prev == last);
+        last = q;
+    }
+    CHECK(last->next == h && h->prev == last);
+    uv_mutex_unlock(&client.wq_mutex);
+
+    CHECK(uv_run(&client, UV_RUN_DEFAULT) == 0);
+    CHECK(emitted == count + 1);
+    for (int i = 0; i <= count; i++)
+        CHECK(!jobs[i]);
+    shared(0);
+    uv_sem_post(&release);
+    CHECK(uv_run(&control, UV_RUN_DEFAULT) == 0);
+    batches++;
+}
+
+int main(void) {
+    CHECK(uv_loop_init(&client) == 0 && uv_loop_init(&control) == 0);
+    CHECK(uv_sem_init(&waiting, 0) == 0 && uv_sem_init(&release, 0) == 0);
+    for (unsigned mask = 0; mask < (1u << count); mask++)
+        batch(mask);
+    uv_sem_destroy(&release);
+    uv_sem_destroy(&waiting);
+    CHECK(uv_loop_close(&control) == 0 && uv_loop_close(&client) == 0);
+    printf("batches %d normal %d cancelled %d status %d\n",
+           batches, normal, cancelled, UV_ECANCELED);
+    return 0;
+}

@@ -51,3 +51,27 @@ The differences between [a symbolic refusal](../links/symbols.hthr),
 [a concrete read failure](orders.hthr) and [a completed call that changes
 the result](edits.hthr) matter. Only the last two refute a universal
 claim about defined, equivalent execution on all valid inputs.
+
+## Enqueue from a completion callback
+
+Use the same build and [owner inputs](../README.md#replace-the-enclosing-loop-calculation-in-a-callback).
+The [driver](../queue_completions.py) links a new main with the observed
+objects. It sets `UV_THREADPOOL_SIZE=1` in each child before startup.
+
+```sh
+python3 examples/c/queue_completions.py "$LIBUV" target/uv-owner target/uv-linux \
+  --windows target/uv-win --sysroot /usr/x86_64-w64-mingw32 \
+  --out target/uv-completions
+```
+
+Omit `--windows` and `--sysroot` for Linux alone. [The client](completions.c)
+uses a second event loop and two semaphores to hold the worker first
+before any test job starts and then after all six reach the completion
+queue. It checks all 64 choices of jobs to cancel. The cancellations
+are issued in reverse order. It reads the actual ring before running the
+client loop and checks the order and status of every callback.
+
+In the **first** callback it queues and cancels another job. Later
+callbacks check that this new singleton remains in the shared queue
+while the detached batch drains. Each callback frees its own request.
+See [results and limits](../../../docs/surveys/c-libuv-queue.md#work-arriving-during-a-callback).
