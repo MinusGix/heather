@@ -42,6 +42,8 @@ At `1ab363b1e600165c73351bb27f336e1a42542938`, run `scripts/capped target/releas
 
 * For division, take `u` to be one fewer doubling than `f(x)`. At each of 4, 8 and 12 doublings try `f(x) / 2 = u`, `f(x) % 2 = 0` and `(f(x) + 1) % 2 = 1`. Three of the nine reached 5 million steps, all at 12. The arena checked all 901 entries.
 
+* For `f(x) ≤ f(y)` given `x ≤ y`, the strict version given `x < y`, and the first given `x ≤ z` and `z ≤ y`, 3 of 6 reached 5 million steps. All three checked at 4 doublings and hit the limit at 12. The arena checked all 898 entries.
+
 ## Done when
 
 Collect the unknowns of a shared sum once and keep sharing throughout the search for a counterexample. Each use must still contribute its value. Check the growth in steps and include the false inequality with an extra doubling on the left.
