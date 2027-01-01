@@ -1,0 +1,55 @@
+// The linked body and both exits, together with a checked change to
+// the source. Code proofs and provider assumptions stay separate.
+export import self::alternative;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct Revision(r: Pool, e: Exit, cond: Reloc::Bss, text: Source::Text, code: Source::Submit::Code) {
+        entry: CheckedPool(r),
+        exit: CheckedExit(r, e, cond),
+        edit: Source::Submit::Edit(text, code),
+    }
+
+    namespace Revision(
+        { r: Pool }, { e: Exit }, { cond: Reloc::Bss }, { text: Source::Text }, { code: Source::Submit::Code },
+        p: Revision(r, e, cond, text, code),
+    ) {
+        theorem reject(
+            { own: Rights }, { bias: Linear }, { v: View },
+            loaded: Loaded(own, r.entry, bias, v),
+            syms: Source::Submit::Symbols, { s: Store::Space }, { map: Transfer::Layout(s) },
+            { m: Store::Pointers::Heap }, loop, req, cb: Store::Pointer,
+            args: r.entry.prefix.input(v) = Params::mk(map.encode(loop), map.encode(req), 0, map.encode(cb)),
+            rep: map.RepresentsPointers(m, v.mem),
+            spills: Work::begin(v).Writes(own, r.entry.prefix.before(v)),
+            free: (area: Range) → Work::begin(v).SavedAt(r.entry.prefix.before(v), area) → map.Excludes(area),
+        ): Eventually(own, Rejection(r.outer.change(text), r.entry, syms, s, map, m, loop, req, cb, v), v) {
+            have path := p.entry.start.entry.reject(loaded, syms, loop, req, cb, args, rep, spills, free);
+            Eventually::weaken(own := own, v := v, P := Rejection(r.outer, r.entry, syms, s, map, m, loop, req, cb, v),
+                Q := Rejection(r.outer.change(text), r.entry, syms, s, map, m, loop, req, cb, v),
+                path, λ _ h => h.changed(p.entry.start.entry.parsed, p.edit))
+        }
+
+        namespace Call(j: Request, live: j.admitted(r.entry), g: Source::Posting::Globals) {
+            fn client → Client(r) { Client::mk(p.entry, j, live, g) }
+
+            theorem execute(
+                { init: Source::Submit::Service },
+                once: Initializer(r.outer, r.entry, r.handlers, j, init),
+                wake: e.signal.edge.target(j.bias).to_nat() < 2^47, skip: e.quiet.edge.target(j.bias).to_nat() < 2^47,
+                after: e.sent.edge.target(j.bias).to_nat() < 2^47, lock: Acquire(client(p, j, live, g), init, cond),
+                signal: Provider(client(p, j, live, g), e.signal, Source::Posting::Service::signal),
+                quiet: Provider(client(p, j, live, g), e.quiet, Source::Posting::Service::unlock),
+                sent: Provider(client(p, j, live, g), e.sent, Source::Posting::Service::unlock),
+            ): Eventually(j.own, Alternative(r, client(p, j, live, g), init, e, text, code), j.v) {
+                client(p, j, live, g).changed(p.edit, once,
+                    Services::mk(cond, p.exit, wake, skip, after, signal, quiet, sent), lock)
+            }
+        }
+    }
+}

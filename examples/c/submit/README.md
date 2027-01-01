@@ -343,6 +343,34 @@ includes the two certificates, one for the source edit and one for
 the instructions. The check says nothing about a binary with no
 instruction certificate.
 
+### One return for both source programs
+
+[`Revision`](../post/revision.hthr) combines three certificates for
+one link. The first checks the original public entry, job installation
+and insertion. The second checks the two branches after insertion.
+The third proves the edit to the helper.
+
+* With a null worker, `reject` preserves the error, unchanged heap
+  and native return. No provider is called.
+* On an admitted request, `Call::execute` gives a **single** native
+  execution and [two source traces](../post/alternative.hthr).
+  The traces use the same initializer reply. At the lock call, the
+  edited trace supplies its own heap and we prove pointwise agreement.
+  From the lock reply on, the two traces share the insertion, optional
+  signal, unlock, returned heap and result. This includes the case
+  where the queue changed while this submitter waited.
+
+This [trace proof](../post/changed.hthr) keeps the actual lock reply.
+One cannot assume that a service sensitive to the representation of
+a heap function makes the same choice on two pointwise equal heaps.
+The theorem uses the executions of the four providers supplied at
+their actual machine states. It gives no unconditional termination
+or scheduling guarantee.
+
+The generic success and rejection proofs replayed together in both
+kernels, 12,516 entries with zero axioms. Concrete source and image
+certificates have separate checks.
+
 ## Follow the worker into the application
 
 Use the same owner build as above.

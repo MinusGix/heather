@@ -29,6 +29,25 @@ namespace C::Source::Submission {
         Trace::mapped_return(calls, _, done, Ok(Posting::Frame::mk(q, out)), moved)
     }
 
+    // A witness for this exact source can supply either an
+    // original or a changed continuation at the initializer.
+    theorem resume(
+        { x: Submit::Input }, { y: Posting::Input }, { g: Posting::Globals }, { syms: Submit::Symbols },
+        { space: Store::Space }, { m: Store::Pointers::Heap }, { args: Submit::Args }, { o: Submit::Once },
+        a: Posting::State, { job: Submit::Post }, { body: Posting::Tree<Posting::Frame> }, { tr: Posting::Path },
+        first: x.enter(syms, space, m, args) = Some(Submit::Stage::once(o)),
+        next: o.resume(a.world.space, a.heap) = Some(job),
+        entry: y.start(g, o.program.k, a.world, job) = Some(body),
+        proof: IsTrace(Posting::calls, body, tr),
+    ): IsTrace(calls, run(x, y, g, syms, space, m, args),
+        TAns(Inl(request(o, space)), a, embed(tr)))
+    {
+        rw(run, first);
+        have go: after(y, g, o, a) = include(body) := { rw(after, next, entry); Refl() };
+        have sub: IsTrace(calls, after(y, g, o, a), embed(tr)) := { rw(go); embedded(proof) };
+        Answered(a, embed(tr), Refl(), sub)
+    }
+
     namespace Replay(
         { x: Submit::Input }, { win: Bool }, { syms: Submit::Symbols }, { t: Submit::Task },
         h: Submit::History(x, win, syms, t), w: Posting::Before(h.current),
@@ -45,16 +64,12 @@ namespace C::Source::Submission {
             { tr: Posting::Path },
             proof: IsTrace(Posting::calls, body, tr),
         ): IsTrace(calls, run(x, y, g, syms, h.start, h.before, t.args()), start(h, w, tr)) {
-            rw(run, h.start_call);
-            have resume: h.once().resume(answer(h, w).world.space, answer(h, w).heap) = Some(h.post()) := {
+            have next: h.once().resume(answer(h, w).world.space, answer(h, w).heap) = Some(h.post()) := {
                 have eq: answer(h, w).world.space = h.current := w.same;
                 rw(eq);
                 h.submit
             };
-            have post: y.start(g, h.once().program.k, answer(h, w).world, h.post()) = Some(body) := entry;
-            have go: after(y, g, h.once(), answer(h, w)) = include(body) := { rw(after, resume, post); Refl() };
-            have sub: IsTrace(calls, after(y, g, h.once(), answer(h, w)), embed(tr)) := { rw(go); embedded(proof) };
-            Answered(answer(h, w), embed(tr), Refl(), sub)
+            resume(answer(h, w), h.start_call, next, entry, proof)
         }
     }
 }

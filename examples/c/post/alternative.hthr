@@ -1,0 +1,59 @@
+// One native return is a witness for both source programs. The
+// initializer and lock replies are the ones supplied by the original
+// execution, including any changes to the ready list under contention.
+export import self::changed;
+export import self::result;
+import std::core::option;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    theorem Rejection::changed(
+        { x: Source::Submit::Input }, { c: Front }, { syms: Source::Submit::Symbols }, { s: Store::Space },
+        { map: Transfer::Layout(s) }, { m: Store::Pointers::Heap }, { l, r, cb: Store::Pointer }, { v, u: View },
+        h: Rejection(x, c, syms, s, map, m, l, r, cb, v, u),
+        { win: Bool },
+        original: Source::Submit::Verified(x, win),
+        { text: Source::Text }, { code: Source::Submit::Code },
+        edit: Source::Submit::Edit(text, code),
+    ): Rejection(x.change(text), c, syms, s, map, m, l, r, cb, v, u) {
+        Rejection::mk({ rw(edit.enter(original), h.source); Refl() }, h.machine, h.same)
+    }
+
+    struct Alternative(r: Pool, j: Client(r), init: Source::Submit::Service, e: Exit,
+        text: Source::Text, code: Source::Submit::Code, u: View) {
+        original: VerifiedReturn(r, j, init, e, u),
+        post: Source::Submit::Post,
+        source: Source::Submit::Replaced(r.outer, r.entry.prefix.win(), j.job.syms, j.job.task, init,
+            original.calls.setup(), text, code, post),
+        result: Realizes(r.outer.change(text), r.inner, j.globals, j.job.syms, j.job.space, j.job.before,
+            j.job.task.args(), Source::Submission::Change::log(source, original.calls.decided.locked.before,
+                original.calls.decided.locked.source, original.calls.end.next, original.calls.end.released.out()),
+            original.calls.value(), original.calls.count(), r.entry.prefix.frame.abi, j.job.v, u),
+    }
+
+    theorem VerifiedReturn::changed(
+        { r: Pool }, { j: Client(r) }, { init: Source::Submit::Service }, { e: Exit }, { u: View },
+        h: VerifiedReturn(r, j, init, e, u),
+        { text: Source::Text }, { code: Source::Submit::Code },
+        edit: Source::Submit::Edit(text, code),
+    ): Alternative(r, j, init, e, text, code, u) {
+        have ⟨out, same⟩ := edit.replace(h.calls.setup(), service := init, h.calls.decided.hit.source.once);
+        have run := Source::Submission::Change::complete(same, h.calls.decided.locked.before,
+            h.calls.decided.locked.source, h.calls.end.next, h.calls.end.released.out(), j.checked.post);
+        Alternative::mk(h, out, same, Realizes::mk(run, h.correct.result, h.correct.space,
+            h.correct.map, h.correct.memory, h.correct.back, h.correct.extra))
+    }
+
+    theorem Client::changed(
+        { r: Pool }, j: Client(r), { text: Source::Text }, { code: Source::Submit::Code },
+        edit: Source::Submit::Edit(text, code),
+        { init: Source::Submit::Service },
+        once: Initializer(r.outer, r.entry, r.handlers, j.job, init),
+        { e: Exit }, b: Services(r, j, e),
+        lock: Acquire(j, init, b.cond),
+    ): Eventually(j.job.own, Alternative(r, j, init, e, text, code), j.job.v) {
+        Eventually::weaken(own := j.job.own, v := j.job.v, P := VerifiedReturn(r, j, init, e),
+            Q := Alternative(r, j, init, e, text, code), j.execute(once, b, lock), λ _ h => h.changed(edit))
+    }
+}

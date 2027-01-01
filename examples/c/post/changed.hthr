@@ -1,0 +1,36 @@
+// Keep the lock's actual reply and the entire suffix of the
+// interaction. The call itself names the edited heap, which is
+// pointwise equal to the old one. No extensionality axiom is needed.
+export import self::history;
+export import examples::c::submit::replaced;
+import std::core::option;
+import std::core::result;
+
+namespace C::Source::Submission::Change(
+    { x: Submit::Input }, { win: Bool }, { syms: Submit::Symbols }, { t: Submit::Task },
+    { service: Submit::Service }, { h: Submit::History(x, win, syms, t) },
+    { text: Text }, { code: Submit::Code }, { job: Submit::Post },
+    r: Submit::Replaced(x, win, syms, t, service, h, text, code, job),
+    w: Posting::Before(h.current), { y: Posting::Input }, { api: Posting::Helpers }, { g: Posting::Globals },
+    { s: Posting::State }, { xs: Links::Queue::Nodes }, { n: u32 },
+    p: Posting::Published(y, api, g, win, t, syms, h.post(), w.world, s, xs, n),
+    sent, out: Posting::State,
+) {
+    fn log → Path {
+        Replay::start(h, w, p.added.path(Links::Queue::State::mk(w.world, job.heap), sent, out))
+    }
+
+    theorem complete(good: Posting::Verified(y, api)): Run(x.change(text), y, g, syms, h.start, h.before, t.args(),
+        log(r, w, p, sent, out), Submit::returned(out.heap), if Posting::waiting(n) { 4 } else { 3 })
+    {
+        have next: h.once().change(code).resume(Replay::answer(h, w).world.space, h.initialized) = Some(job) := {
+            have eq: Replay::answer(h, w).world.space = h.current := w.same;
+            rw(eq);
+            r.next
+        };
+        have entry := g.cpu(good, win, w.world, job, r.post.kind.symm.trans(r.original.cpu));
+        have trace := p.added.complete(w.world, job, r.post.node.symm.trans(r.original.node), sent, out);
+        Run::posted(p.added, Links::Queue::State::mk(w.world, job.heap), sent, out,
+            resume(Replay::answer(h, w), r.entry, next, entry, trace))
+    }
+}

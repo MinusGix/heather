@@ -53,6 +53,28 @@ namespace C::Source::Submission {
         Run::mk({ rw(invalid(ok, y, g, syms, s, m, l, r, cb)); by c_interact }, Refl(), Refl())
     }
 
+    theorem Run::posted(
+        { x: Submit::Input }, { y: Posting::Input }, { g: Posting::Globals }, { syms: Submit::Symbols },
+        { space: Store::Space }, { m: Store::Pointers::Heap }, { args: Submit::Args }, { init: InitCall },
+        { reply: Posting::State }, { api: Posting::Helpers }, { q: Store::Address }, { s: Posting::State },
+        { xs: Links::Queue::Nodes }, { n: u32 }, a: Posting::Added(api, g, q, s, xs, n),
+        before, sent, out: Posting::State,
+        valid: IsTrace(calls, run(x, y, g, syms, space, m, args),
+            TAns(Inl(init), reply, embed(a.path(before, sent, out)))),
+    ): Run(x, y, g, syms, space, m, args, TAns(Inl(init), reply, embed(a.path(before, sent, out))),
+        Submit::returned(out.heap), if Posting::waiting(n) { 4 } else { 3 })
+    {
+        have count: Trace::len(calls, TAns(Inl(init), reply, embed(a.path(before, sent, out)))) =
+            Succ(Trace::len(calls, embed(a.path(before, sent, out)))) := Refl();
+        Run::mk(valid, result(a.returns(before, sent, out)), {
+            rw(count, a.len(before, sent, out));
+            match Posting::waiting(n) {
+                true => Refl(),
+                false => Refl(),
+            }
+        })
+    }
+
     namespace Replay(
         { x: Submit::Input }, { win: Bool }, { syms: Submit::Symbols }, { t: Submit::Task },
         h: Submit::History(x, win, syms, t), w: Posting::Before(h.current),
@@ -68,16 +90,8 @@ namespace C::Source::Submission {
         theorem complete: Run(x, y, g, syms, h.start, h.before, t.args(),
             log(h, w, p, sent, out), Submit::returned(out.heap), if Posting::waiting(n) { 4 } else { 3 })
         {
-            let before := Links::Queue::State::mk(w.world, h.post().heap);
-            have count: Trace::len(calls, log(h, w, p, sent, out)) =
-                Succ(Trace::len(calls, embed(p.added.path(before, sent, out)))) := Refl();
-            Run::mk(lift(h, w, p.entry, p.trace(sent, out)), result(p.added.returns(before, sent, out)), {
-                rw(count, p.added.len(before, sent, out));
-                match Posting::waiting(n) {
-                    true => Refl(),
-                    false => Refl(),
-                }
-            })
+            Run::posted(p.added, Links::Queue::State::mk(w.world, h.post().heap), sent, out,
+                lift(h, w, p.entry, p.trace(sent, out)))
         }
     }
 }
