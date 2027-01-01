@@ -1,0 +1,55 @@
+// Read a definition directly into a proof. Missing input, a wrong
+// header, a missing function or a different return kind has no value.
+// The caller never supplies a fallback program.
+export import self::parser;
+import std::core::option;
+import std::core::bool;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Source::Links {
+    fn checked<A>(
+        x: Option<A>,
+        ok: OrSay(x.is_some() = true, "expected a successful C parse or lookup") := by compute,
+    ) → A {
+        x.get(Bool::is_true_of_eq(x.is_some(), ok))
+    }
+
+    theorem checked_eq<A>(x: Option<A>, ok: x.is_some() = true): x = Some(checked(x, ok)) {
+        match x {
+            None => impossible_ft(ok),
+            Some(_) => Refl(),
+        }
+    }
+
+    namespace Library(l: Library) {
+        fn resolve(id: Text, local: Bool, qualifiers: List<Bool>) → Option<Body> {
+            let d <- l.definitions.find(λ f => f.id == id);
+            if d.local = local ∧ d.params.map(λ p => p.readonly) = qualifiers { Some(d.body) } else { None }
+        }
+
+        fn procedure(id: Text, local: Bool, qualifiers: List<Bool>) → Option<Code> {
+            let body <- l.resolve(id, local, qualifiers);
+            match body {
+                change(c) => Some(c),
+                _ => None,
+            }
+        }
+
+        fn condition(id: Text, local: Bool, qualifiers: List<Bool>) → Option<Test> {
+            let body <- l.resolve(id, local, qualifiers);
+            match body {
+                predicate(t) => Some(t),
+                _ => None,
+            }
+        }
+
+        fn pointer(id: Text, local: Bool, qualifiers: List<Bool>) → Option<Value> {
+            let body <- l.resolve(id, local, qualifiers);
+            match body {
+                pointer(p) => Some(p),
+                _ => None,
+            }
+        }
+    }
+}

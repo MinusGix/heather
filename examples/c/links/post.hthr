@@ -1,0 +1,137 @@
+// A summary fixes the final values of a finite set of fields.
+// It also guarantees that every other byte retains its old value.
+// The order used to state the summary need not be the order of stores.
+export import self::equivalent;
+import std::core::bool;
+import std::core::result;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::Links {
+    fn Table::confirms(t: Table, state, requested: Trace) → Bool {
+        match requested {
+            [] => true,
+            [e, .._] with (rest) => if e.base ∈ t.writable ∧ e.field ∈ t.fields {
+                common(t.lookup(state, e.base, e.field), Ok(e.target)) && rest
+            } else {
+                false
+            },
+        }
+    }
+
+    fn Table::summary(t: Table, c: Code, xs: List<ℕ>, post: Trace) → Bool {
+        t.agrees(c.run(t.memory(), xs, []), Ok(post)) && t.confirms(post, post)
+    }
+
+    fn Located(w: World, env: Names, e: Link) → Sort {
+        Record(w, env(e.base), true) ∧ Field(w, e.field)
+    }
+
+    fn Other(env: Names, p: Store::Address, i: ℕ, e: Link) → Sort {
+        i ≠ e.field ∨ p ≠ env(e.base)
+    }
+
+    fn Off(env: Names, post: Trace, b: Store::Address) → Sort {
+        Each(post, λ e => Store::Outside(slot(env, e.base, e.field), 8, b))
+    }
+
+    struct Effect(w: World, env: Names, m, out: Store::Pointers::Heap, post: Trace) {
+        located: Each(post, λ e => Located(w, env, e)),
+        values: Each(post, λ e => Has(env, out, e)),
+        frame: (b: Store::Address) → Off(env, post, b) → out(b) = m(b),
+    }
+
+    struct Executes(w: World, env: Names, m: Store::Pointers::Heap, c: Code, xs: List<ℕ>, post: Trace) {
+        out: Store::Pointers::Heap,
+        run: c.run(w.memory(), arguments(env, xs), m) = Ok(out),
+        effect: Effect(w, env, m, out, post),
+    }
+
+    theorem outside(
+        env: Names, m: Store::Pointers::Heap, post: Trace, b: Store::Address,
+        off: Off(env, post, b),
+    ): install(env, m, post)(b) = m(b) {
+        match post {
+            [] => Refl(),
+            [e, ..rest] with (ih) => Store::Pointers::frame(install(env, m, rest), slot(env, e.base, e.field),
+                address(env, e.target), b, off.left).trans(ih(off.right)),
+        }
+    }
+
+    theorem exclude(
+        { w: World }, { env: Names }, { post: Trace }, { p: Store::Address }, { i: ℕ }, { write: Bool },
+        rs: Each(post, λ e => Located(w, env, e)),
+        r: Record(w, p, write),
+        f: Field(w, i),
+        disjoint: Each(post, λ e => Other(env, p, i, e)),
+        k: ℕ,
+        inside: k < 8,
+    ): Off(env, post, Store::offset(Store::offset(p, i), k)) {
+        match post {
+            [] => Triv,
+            [_, .._] with (ih) => ⟨separate(r, rs.left.left, f, rs.left.right, disjoint.left)(k, inside),
+                ih(rs.right, disjoint.right)⟩,
+        }
+    }
+
+    theorem Effect::untouched(
+        { w: World }, { env: Names }, { m, out: Store::Pointers::Heap }, { post: Trace },
+        eff: Effect(w, env, m, out, post),
+        { p: Store::Address }, { i: ℕ }, { write: Bool },
+        r: Record(w, p, write),
+        f: Field(w, i),
+        disjoint: Each(post, λ e => Other(env, p, i, e)),
+        { q: Store::Pointer },
+        old: Store::Pointers::Holds(m, Store::offset(p, i), q),
+    ): Store::Pointers::Holds(out, Store::offset(p, i), q) {
+        λ k inside => eff.frame(_, exclude(eff.located, r, f, disjoint, k, inside)).trans(old(k, inside))
+    }
+
+    namespace Facts({ t: Table }, { w: World }, { env: Names }, { m: Store::Pointers::Heap }, h: Facts(t, w, env, m)) {
+        theorem confirms(
+            state, post: Trace, out: Store::Pointers::Heap,
+            same: Agree(out, install(env, m, state)),
+            ok: t.confirms(state, post) = true,
+        ): Each(post, λ e => Located(w, env, e)) ∧ Each(post, λ e => Has(env, out, e)) {
+            match post {
+                [] => ⟨Triv, Triv⟩,
+                [e, ..rest] with (ih) => {
+                    if valid: e.base ∈ t.writable ∧ e.field ∈ t.fields {
+                        have r := h.writable.at(valid.left);
+                        have f := h.fields.at(valid.right);
+                        have test: common(t.lookup(state, e.base, e.field), Ok(e.target)) = true :=
+                            by ground(Table::confirms, ok, valid);
+                        have got: t.lookup(state, e.base, e.field) = Ok(e.target) := match matched(_, _, test) {
+                            ⟨_, left, right⟩ => left.trans(right.symm),
+                        };
+                        have value := h.lookup(state, e.base, e.field, e.target, r.read, f, got);
+                        have final: Has(env, out, e) := λ k inside => same(_).trans(value(k, inside));
+                        have more := ih(by ground(Table::confirms, ok, valid));
+                        ⟨⟨⟨r, f⟩, more.left⟩, ⟨final, more.right⟩⟩
+                    } else {
+                        by ground(Table::confirms, ok, valid)
+                    }
+                },
+            }
+        }
+
+        theorem executes(
+            c: Code, xs: List<ℕ>, post: Trace,
+            ok: t.summary(c, xs, post) = true,
+        ): Executes(w, env, m, c, xs, post) {
+            have facts := Bool::and_true_iff.mp(ok);
+            match t.evidence(_, _, facts.left) {
+                ⟨x, y, run, eq, l, r⟩ => {
+                    have same: Agree(install(env, m, x), install(env, m, post)) := {
+                        have key: post = y := by ground(eq);
+                        rw(key);
+                        h.compare(x, y, l, r)
+                    };
+                    have ends := h.confirms(post, post, _, same, facts.right);
+                    Executes::mk(install(env, m, x), h.run(c, xs, x, run), Effect::mk(ends.left, ends.right,
+                        λ b off => same(b).trans(outside(env, m, post, b, off))))
+                },
+            }
+        }
+    }
+}

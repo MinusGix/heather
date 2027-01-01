@@ -1,6 +1,7 @@
 // Small replay clients. No separation between objects 0 and 1 is
 // assumed. Different fields suffice to exchange the two writes.
 import self::links;
+import self::link_post;
 import std::core::bool;
 import std::core::result;
 import std::data::list::list;
@@ -45,6 +46,12 @@ namespace C::Source::Links::Examples {
         Equivalent(w, arguments(env, [0, 1]), m, Code::seq(first, second), Code::seq(second, first))
     {
         by c_links_same(empty, [0, 1])
+    }
+
+    theorem after(w: World, env: Names, m: Store::Pointers::Heap, empty: Facts(blank, w, env, m)):
+        Executes(w, env, m, Code::seq(first, second), [0, 1], [Link::mk(0, 0, 1), Link::mk(1, 8, 0)])
+    {
+        by c_links_post(empty)
     }
 
     theorem unknown_alias: input.lookup([Link::mk(0, 0, 1)], 1, 0) = Err(Issue::alias(1, 0)) {

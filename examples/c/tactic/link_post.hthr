@@ -1,0 +1,16 @@
+// A postcondition names the final values and bounds the changed bytes.
+// For example, the same six fields describe two different queue moves.
+export import examples::c::links::post;
+import std::core::bool;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_links_post(
+    { t: C::Source::Links::Table }, { w: C::Source::Links::World }, { env: C::Source::Links::Names },
+    { m: C::Store::Pointers::Heap }, { c: C::Source::Links::Code }, { xs: List<ℕ> }, { post: C::Source::Links::Trace },
+    h: C::Source::Links::Facts(t, w, env, m),
+    proof: OrSay(t.summary(c, xs, post) = true, "could not establish final pointer fields and frame") := by compute,
+): C::Source::Links::Executes(w, env, m, c, xs, post) {
+    h.executes(c, xs, post, proof)
+}
