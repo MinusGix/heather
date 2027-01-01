@@ -39,10 +39,45 @@ python3 examples/c/metrics_source.py target/uv-queues target/uv-owner \
 python3 examples/c/notify_source.py target/uv-owner \
   --out target/uv-notify-source --controls
 python3 examples/c/notify_links.py target/uv-owner \
-  --out target/uv-notify-links --controls
+  --out target/uv-notify-links --controls --replay-paths
 python3 examples/c/queue_metrics.py target/uv-queues target/uv-owner target/uv-locks \
   --out target/uv-return --controls
 ```
+
+## Check both machine exits after a counter write
+
+The optional `--replay-paths` step uses the [proof selection
+tool](../../../crates/k1-modules/examples/proof_slice.rs). In each build
+it selects the two `steps` theorems from the original and edited links.
+Both kernels replay the obligations for the concrete instruction paths,
+including the register and memory requirements on **both** exits.
+The complete object, decode, link and execution proofs run in arena.
+
+The path proof in each generated module is one line.
+
+```heather
+λ own pc v a us => by c_notify(a)
+```
+
+Here `a` supplies [access](raw.hthr) to the owner, count, callback slot
+and return word. [The rule](../tactic/notify.hthr) tests the word loaded
+**after** the decrement. Zero takes the return and a nonzero word takes
+the tail jump. Both paths have to preserve the caller's registers, stack
+and all memory outside the count. The jump also has to present the right
+request and status. It works with GCC's LEA and Clang's ADD even when the
+compiler moves the argument adjustment across the branch.
+
+For a quick replay, [prove addresses equal](operands.hthr) before
+comparing loaded words. That keeps the kernel from expanding a word
+into byte reads through the preceding write. A four-build selection
+with one instruction path per compiler and ABI checked 3,642 entries
+in 143 ms in arena and 2.79 s in reference. These times exclude building,
+elaborating, extracting and checking the object files.
+
+One control changes only the proposed request adjustment by eight bytes
+and asks for the path proof without a decode premise. This reaches
+`c_notify` and must fail with `wrong request pointer`. The other controls
+check the actual byte decoding, linkage, ABI and function entry.
 
 ## Read the combined proof
 

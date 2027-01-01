@@ -24,6 +24,7 @@ def object_module(name, rows):
 
 EXTRA = """import examples::c::job::bundle;
 import examples::c::tactic::jump;
+import examples::c::tactic::notify;
 import examples::c::tactic::completion;
 """
 

@@ -7,12 +7,11 @@ import owner_linked
 
 import dequeue_assembly
 from k1 import require
-from owner_linked import pair
 import queue_assembly as asm
 
 IMPORTS = """import examples::c::notify::raw;
 import examples::c::object::targets;
-import examples::c::tactic::test;
+import examples::c::tactic::notify;
 import std::core::option;
 import std::data::list::list;
 import x86::Base::Address;
@@ -63,19 +62,16 @@ def normalize(z):
 
 def execution(row):
     t = "Target::" + row["abi"]
-    skip = ("Inl(Skipped::mk(c_zero(z), HasReturned::mk(a.back, Refl(), Refl(), Refl(), a.call.up), "
-            "Refl(), Refl()))")
-    tail = "Inr(Tail::mk(c_nonzero(nz), " + ", ".join(["Refl()"] * 9) + "))"
-    done = "λ z => " + pair(["a.pop", "a.lands", skip])
-    call = "λ nz => " + pair(["a.low(c_nonzero(nz))", tail])
-    path = pair(["a.read", "a.get", "a.put", "a.test", done, call])
     return f"""
+    theorem steps: Leads({t}, lines) {{
+        λ own pc v a us => by c_notify(a)
+    }}
+
     theorem path: Executes({t}, lines) {{
-        λ own pc v p start a => Program::run(own := own, base := pc, lines := lines,
-            p, [], Exit({t}, v), 0, v, start.trans(Linear::plus_zero(pc).symm),
-            λ us => {path})
+        execute(steps)
     }}
 """
+
 
 def object_module(name, rows):
     parts = [lift_code.imports(list(rows.values()))]

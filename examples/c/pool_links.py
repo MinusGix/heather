@@ -134,7 +134,7 @@ class PoolFunction:
         cli.add_argument("--controls", action="store_true")
         if self.path_roots:
             cli.add_argument("--replay-paths", action="store_true",
-                             help="also extract the worker paths and replay them in both kernels (needs proof_slice)")
+                             help="also extract the instruction paths and replay them in both kernels (needs proof_slice)")
         else:
             cli.set_defaults(replay_paths=False)
         args = cli.parse_args()

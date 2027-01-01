@@ -38,6 +38,22 @@ import self::linked;
             goal = f"bad_{side}_{key}"
             names.append(goal)
             pieces.append(f"    theorem {goal}: Lift::candidate([], {raw}).get(Triv).instr = {changed} {{ Refl() }}")
+        # Let the path checker see a different instruction. Keep the
+        # branch, memory and status intact but adjust the argument by
+        # one word too little, in either the LEA or the ADD.
+        distance = 88 if row["abi"] == "sysv" else 136
+        before = f"bv({distance}, 64).neg()"
+        code = ",\n        ".join(f'AsmLine::mk({literal(bytes.fromhex(z["bytes"]))}, {term})' for z, term in lines)
+        require(code.count(before) == 1, "ambiguous request adjustment")
+        goal = f"bad_{side}_request"
+        names.append(goal)
+        pieces.append(f"""
+    fn shifted → Code {{ [
+        {code.replace(before, f"bv({distance - 8}, 64).neg()")},
+    ] }}
+    theorem {goal}: Leads({t}, shifted) {{
+        λ own pc v a us => by c_notify(a)
+    }}""")
         # Even granting a decode of a different body would not establish
         # the binding obligations. Exercise those checks separately.
         for key, change in [("abi", "abi = " + other), ("static", "r = body.r with { binding = Binding::external }"),
@@ -52,12 +68,18 @@ import self::linked;
     }}""")
         pieces.append("}")
     refuses(folder / "negative.hthr", "\n".join(pieces) + "\n", names,
-            "the completion uses another ABI", "expected a local completion handler", "the body omits its entry")
+            "the completion uses another ABI", "expected a local completion handler", "the body omits its entry",
+            "wrong request pointer")
     print("  rejected", len(names), "changes to entry, ABI and instructions", flush=True)
     return names
 
 
-completion = PoolFunction("uv__queue_done", "notify", notify_inputs.collect, notify_source.propose, asm, controls)
+def path_roots(name, rows):
+    return [f"C::Object::Notify::Observed::{name}::{side}::steps" for side in rows]
+
+
+completion = PoolFunction("uv__queue_done", "notify", notify_inputs.collect, notify_source.propose, asm, controls,
+                          path_roots=path_roots)
 
 
 if __name__ == "__main__":

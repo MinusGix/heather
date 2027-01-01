@@ -1,0 +1,58 @@
+// Follow TEST and the conditional transfer in the completion path.
+// Both machine exits are inferred from the path obligations. The
+// target word is read after the counter write, even on the RET path.
+export import examples::c::notify::operands;
+import self::test;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Act;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Notify::Operands {
+    fn branches(own: Rights, t: Target, v, u, w: View) → Sort {
+        let job := Work::first(t, v);
+        let a := cell(v.mem, job);
+        let back := changed(t, v).word(64, 8, v.gpr.rsp);
+        Needing(own, [Need::reads(parent(job), 8), Need::reads(a, 4), Need::writes(a, 4), Need::reads(field(job), 8)],
+            Sigma(λ (_: tested(t, v) → Needing(own, [Need::reads(v.gpr.rsp, 8), Need::lands(back)], Exit(t, v, u))) =>
+                tested(t, v) = false → Needing(own, [Need::lands(address(t, v))], Exit(t, v, w))))
+    }
+}
+
+theorem c_notify(
+    { own: Rights }, { t: C::Object::Target }, { v: View },
+    a: C::Object::Notify::Access(own, t, v),
+    { u, w: View },
+    pc: OrSay(u.rip = C::Object::Notify::Operands::changed(t, v).word(64, 8, v.gpr.rsp), "wrong return address") := by compute,
+    sp: OrSay(u.gpr.rsp = v.gpr.rsp + bv(8, 64), "wrong return stack pointer") := by compute,
+    saved: OrSay(u.saved() = v.saved(), "the return clobbers a saved register") := by compute,
+    kept: OrSay(u.kept = v.kept, "the return changes preserved state") := by compute,
+    up: OrSay(u.flags.df = v.flags.df, "the return changes the direction flag") := by compute,
+    extra: OrSay(C::Object::Work::extra(t, u) = C::Object::Work::extra(t, v), "the return clobbers an ABI register") := by compute,
+    mem: OrSay(u.mem = C::Object::Notify::Operands::changed(t, v), "wrong return memory") := by compute,
+    jump: OrSay(w.rip = C::Object::Notify::Operands::address(t, v), "jump through another pointer") := by compute,
+    arg: OrSay(C::Object::Work::first(t, w) = C::Object::Notify::base(t, C::Object::Work::first(t, v)), "wrong request pointer") := by compute,
+    status: OrSay(C::Object::Dequeue::second(t, w) = C::Object::Dequeue::second(t, v), "wrong completion status") := by compute,
+    stack: OrSay(w.gpr.rsp = v.gpr.rsp, "tail call changes the stack pointer") := by compute,
+    save: OrSay(w.saved() = v.saved(), "tail call clobbers a saved register") := by compute,
+    rest: OrSay(w.kept = v.kept, "tail call changes preserved state") := by compute,
+    abi: OrSay(C::Object::Work::extra(t, w) = C::Object::Work::extra(t, v), "tail call clobbers an ABI register") := by compute,
+    df: OrSay(w.flags.df = v.flags.df, "tail call changes the direction flag") := by compute,
+    memory: OrSay(w.mem = C::Object::Notify::Operands::changed(t, v), "wrong tail call memory") := by compute,
+): C::Object::Notify::Operands::branches(own, t, v, u, w) {
+    rw(C::Object::Notify::Operands::branches, C::Object::Notify::Operands::cell_same, C::Object::Notify::Operands::root_same, C::Object::Notify::Operands::seen_same, C::Object::Notify::Operands::changed_same,
+        C::Object::Notify::Operands::address_same, C::Object::Notify::Operands::tested, C::Object::Notify::Operands::address_same);
+    rw(C::Object::Notify::Operands::changed_same) in pc;
+    have write := C::Object::Notify::Operands::changed_same(t, v);
+    (a.read, (a.get, (a.put, (a.test, (
+        λ z => (a.pop, (a.lands, Inl(C::Object::Notify::Skipped::mk(c_zero(z),
+            HasReturned::mk(Eq::trans(pc, a.back), sp, saved, kept, Eq::trans(up, a.call.up)), extra, Eq::trans(mem, write))))),
+        λ nz => (a.low(c_nonzero(nz)), Inr(C::Object::Notify::Tail::mk(c_nonzero(nz),
+            Eq::trans(jump, C::Object::Notify::Operands::address_same(t, v)), arg, status, stack, save, rest, abi, df, Eq::trans(memory, write)))),
+    )))))
+}

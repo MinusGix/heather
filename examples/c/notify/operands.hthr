@@ -1,0 +1,48 @@
+// Keep the instruction's effective address until after the load.
+// Equating the addresses is cheap. Expanding a loaded word to compare
+// its individual bytes can repeat every preceding memory operation.
+export import self::raw;
+import x86::Thread::Act;
+import x86::Thread::Operands;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Notify::Operands {
+    fn parent(w: Linear) → Linear { Act::moved(w, bv(24, 64).neg()) }
+
+    fn field(w: Linear) → Linear { Act::moved(w, bv(8, 64).neg()) }
+
+    fn cell(m: Bytewise, w: Linear) → Linear { Act::moved(m.word(64, 8, parent(w)), bv(32, 64)) }
+
+    fn changed(t: Target, v: View) → Bytewise {
+        let a := cell(v.mem, Work::first(t, v));
+        v.mem.write(4, a, v.mem.word(32, 4, a) - bv(1, 32))
+    }
+
+    fn address(t: Target, v: View) → Linear { changed(t, v).word(64, 8, field(Work::first(t, v))) }
+
+    theorem root_same(w: Linear): parent(w) = owner(w) {
+        Follows::moved_sum(w, bv(24, 64).neg()).symm
+    }
+
+    theorem seen_same(w: Linear): field(w) = slot(w) {
+        Follows::moved_sum(w, bv(8, 64).neg()).symm
+    }
+
+    theorem cell_same(m: Bytewise, w: Linear): cell(m, w) = count(m, w) {
+        rw(cell, root_same);
+        Follows::moved_sum(m.word(64, 8, owner(w)), bv(32, 64)).symm
+    }
+
+    theorem changed_same(t: Target, v: View): changed(t, v) = post(t, v) { rw(changed, cell_same); Refl() }
+
+    theorem address_same(t: Target, v: View): address(t, v) = target(t, v) {
+        rw(address, changed_same, seen_same);
+        Refl()
+    }
+
+    fn tested(t: Target, v: View) → Bool {
+        let x := address(t, v);
+        beq(x & x, bv(0, 64))
+    }
+}

@@ -1,15 +1,14 @@
 // Raw x86 contract. Use the handler word actually read after
 // the decrement. In particular do not commute the read backwards
 // until the C layout and separation have been established.
+export import examples::c::object::routine;
 export import examples::c::dequeue::raw;
 import std::data::bitvec::ring;
-import std::data::list::list;
 import x86::Thread::Calls;
 import x86::Thread::Pieces;
 import x86::Thread::Ranges;
 import x86::Thread::Tree;
 import x86::Thread::View::{ View };
-import x86::Thread::Steps::{ Eventually };
 
 namespace C::Object::Notify {
     fn owner(w: Linear) → Linear { w + bv(24, 64).neg() }
@@ -88,9 +87,14 @@ namespace C::Object::Notify {
     fn Exit(t: Target, v, w: View) → Sort { Skipped(t, v, w) ∨ Tail(t, v, w) }
 
     fn Executes(t: Target, code: Code) → Sort(1) {
-        (own: Rights) → (pc: Linear) → (v: View) → Program(own, pc, code)
-            → v.rip = pc
-            → Access(own, t, v)
-            → Eventually(own, Exit(t, v), v)
+        Routine::Executes(code, λ own => Access(own, t), Exit(t))
+    }
+
+    fn Leads(t: Target, code: Code) → Sort {
+        Routine::Leads(code, λ own => Access(own, t), Exit(t))
+    }
+
+    theorem execute({ t: Target }, { code: Code }, path: Leads(t, code)): Executes(t, code) {
+        Routine::execute(code := code, access := λ own => Access(own, t), exit := Exit(t), path)
     }
 }
