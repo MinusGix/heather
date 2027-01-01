@@ -148,6 +148,11 @@ case. Both kernels replayed the 878-entry argument. The
 registered callback through those stores and the unlock reply, to
 the first test of the detached queue, in all 16 links.
 
+[The follow-up](c-libuv-return.md) checks the machine loop from
+there through the metric updates and the actual return. A second
+proof opens the internal `uv__queue_done` handler, including the
+case where the application supplied a null callback.
+
 ## Work arriving during a callback
 
 The [client](../../examples/c/queue/completions.c) uses `uv_queue_work`

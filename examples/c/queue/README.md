@@ -125,3 +125,5 @@ assumptions, timings and the boundary between machine and source results.
 
 The [loop proof](../dequeue/README.md) continues through the compiled
 removals and calls. It reuses the `uv-detach` inputs above.
+[The return proof](../notify/README.md) goes on to check the actual
+request handler, metric updates and epilogue.

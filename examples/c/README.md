@@ -886,6 +886,9 @@ repeat samples. Changing the imports requires a fresh session.
 To follow the successful path through the inline queue code, the
 unlock wrapper and the first loop test, use the
 [queue experiment](queue/README.md#check-the-instructions-between-lock-and-unlock).
+To continue through all the removals, the request completion, the
+optional counter updates and the return to the caller, see
+[the combined checks](notify/README.md).
 
 ### Continue from a lock reply
 

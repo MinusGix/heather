@@ -70,6 +70,12 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Compute a sequence of link updates | `by c_links(fact, [0, 1])` | [Execute](links.hthr) returns the exact heap with the latest write first. |
 | Remove redundant writes or exchange stores | `by c_links_same(fact, [0, 1])` | [Compare](links.hthr) checks both runs and every location either run changes. |
 | Describe the effects independently of store order | `by c_links_post(fact)` | [Postcondition](link_post.hthr) proves the final fields and preserves every other byte. |
+| Test a nullable function pointer | `by c_deref(live, old)`, `by c_optional(live, old)` | [Callback field](../notify/eval.hthr) still needs initialized pointer fragments after the update. |
+| Connect a completion to code | `by c_completion(parsed, decoded, path, exact)` | [Completion](completion.hthr) requires the real local entry, ABI and CPU features. |
+| Place two symbols in one text section | `by c_same_section` | [Shared section](same_section.hthr) checks the actual object and placement. A matching name is insufficient. |
+| Protect a caller during nested calls | `by c_stack` | [All spills](stack.hthr) and the caller’s return slot must be disjoint from the new call. |
+| Restore from the actual frame | `by c_pop(home)`, `by c_return(home)` | [Positions](restore.hthr) are computed from the push history and current stack address. |
+| Request an ABI postcondition | `by c_abi(back.reply, back.extra)` | [Caller](../queue_metrics_clients.py) projects PC, stack, flags and nonvolatile registers. No rule for a volatile result. |
 
 Try [the five examples](link_tests.hthr). The two names may stand for
 one object. Two stores to **different fields** still commute. A read
@@ -80,6 +86,14 @@ write through an unknown alias.
 An equality of bits does not settle whether a pointer assembled from
 those bits is usable. The [pointer representation example](../representation/eval.hthr)
 makes that extra step explicit.
+
+**Writing a tactic.** When the entire result is evidence, declare its
+type as a [`prop struct`](../../../docs/language/proofs-from-scope-design.md).
+[`SameSection`](../object/same_section.hthr) is a small example. Its four
+fields are equalities. With this declaration `by c_same_section` gets
+both bodies from the goal and each default proof checks a different
+equality. Ordinary records, including data such as the chosen instruction
+sequence, still require an explicit term.
 
 ### Combine the rules
 

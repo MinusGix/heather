@@ -8,6 +8,7 @@ including any changes permitted during the unlock service.
 
 [Run it](../../examples/c/queue/README.md#check-the-instructions-between-lock-and-unlock)
 · [Queue semantics](c-libuv-queue.md)
+· [Continue from unlock to return](c-libuv-return.md)
 · [Linked functions](c-libuv-linked.md)
 
 ## What a client gets

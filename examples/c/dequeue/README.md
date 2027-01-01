@@ -87,3 +87,6 @@ accepts. The [permissions](permit.hthr) allow a callback to free
 its current request while the source [rest rule](../queue/visit.hthr)
 protects all pending jobs. A client must prove the service contract
 for its actual callbacks.
+
+[Continue through return](../notify/README.md) to provide the linked
+`uv__queue_done` service and discharge the counter and stack obligations.
