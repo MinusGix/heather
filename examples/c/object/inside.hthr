@@ -65,6 +65,20 @@ namespace C::Object {
     }
 
     namespace Tables(d: Tables) {
+        fn elf_interval(
+            symbols: List<Elf::Raw::Sym>,
+            positions: List<ℕ>,
+            binding: Binding,
+            start, at, n: ℕ,
+            exact: Bool,
+        ) → Option<Bool> {
+            let s <- Symbol::single(symbols.fold_filter(λ x => positions.any(λ i => i == x.st_name)));
+            Some((s.bind() == binding.elf()) && (s.sym_type() == Elf::Raw::STT_FUNC)
+                        && (s.st_shndx == d.index) && (s.st_value == start) && (at + n <= start + s.st_size)
+                    && (! exact || ((start == at) && (n == s.st_size)))
+                && (start + s.st_size <= d.size))
+        }
+
         // An ordinary COFF symbol gives no size, so only request an
         // exact function extent on ELF. The address is section relative.
         fn interval(t: Target, file, name: List<u8>, binding: Binding, start, at, n: ℕ, exact: Bool) → Option<Bool> {
@@ -74,12 +88,7 @@ namespace C::Object {
                 sysv => {
                     let table := Elf::Raw::Shdr::mk(0, Elf::Raw::SHT_SYMTAB, 0, 0, d.syms, d.count * 24, 0, 0, 8, 24);
                     let symbols <- Elf::Raw::parse_symtab(file, table);
-                    let positions := Names::points(strings, name, 0);
-                    let s <- Symbol::single(symbols.fold_filter(λ x => positions.any(λ i => i == x.st_name)));
-                    Some((s.bind() == binding.elf()) && (s.sym_type() == Elf::Raw::STT_FUNC)
-                                && (s.st_shndx == d.index) && (s.st_value == start) && (at + n <= start + s.st_size)
-                            && (! exact || ((start == at) && (n == s.st_size)))
-                        && (start + s.st_size <= d.size))
+                    d.elf_interval(symbols, Names::points(strings, name, 0), binding, start, at, n, exact)
                 },
                 windows => {
                     let rows <- Bytes::read_rows(Coff::symbol, d.count)(file.drop(d.syms));

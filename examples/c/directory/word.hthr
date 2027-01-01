@@ -1,0 +1,44 @@
+// Check a proposed little-endian field without normalizing a large
+// integer. The byte list is checked against the original parser input.
+import std::core::bool;
+import std::core::option;
+import std::data::bitvec::nat;
+import std::data::bytes;
+import std::data::list::list;
+import std::num::nat;
+import std::word;
+
+namespace C::Object::Directory {
+    fn pack(xs: List<ℕ>) → List<u8> { xs.map(λ x => BitVec::of_nat(x, n := 8)) }
+
+    fn valid(xs: List<ℕ>) → Bool {
+        match xs {
+            [] => true,
+            [x, ..tail] => Nat::le_bool(Succ(x), 256) && valid(tail),
+        }
+    }
+
+    fn value(xs: List<ℕ>) → ℕ {
+        match xs {
+            [] => 0,
+            [x, ..tail] => x + value(tail) * 256,
+        }
+    }
+
+    theorem read(xs: List<ℕ>, rest: List<u8>, ok: valid(xs) = true):
+        Bytes::read_le(xs.len())(pack(xs) ++ rest) = Some((value(xs), rest))
+    {
+        match xs generalizing (ok) {
+            [] => Refl(),
+            [x, ..tail] with (ih) => {
+                have ⟨first, later⟩ := Bool::and_true_split(ok);
+                have byte := BitVec::to_nat_of_nat(8, x, le_of_leb(first));
+                have same: value(tail) * 256 + BitVec::of_nat(x, n := 8).to_nat() = value([x, ..tail]) := {
+                    rw(byte, add_comm);
+                    Refl()
+                };
+                Bytes::bind_some(ih(later)).trans(cong_fn(λ y => Some((y, rest)), same))
+            },
+        }
+    }
+}

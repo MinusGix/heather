@@ -29,8 +29,7 @@ namespace C::Object {
     }
 
     namespace Tables {
-        fn elf_section(file: List<u8>, i, label_size: ℕ) → Option<Tables> {
-            let e <- Elf::Raw::parse_elf(file);
+        fn elf_directory(e: Elf::Raw::RawElf, i, label_size: ℕ) → Option<Tables> {
             <- Option::guard(e.is_relocatable() && (e.header.e_machine == Elf::Raw::EM_X86_64));
             let text <- e.shdrs.get(i);
             let labels <- e.shdrs.get(e.header.e_shstrndx);
@@ -56,6 +55,11 @@ namespace C::Object {
             };
             Some(Tables::mk(i, labels.sh_offset + text.sh_name, text.sh_offset, text.sh_size, tab.sh_offset, tab.sh_size / 24,
                 names.sh_offset, names.sh_size, info.fst, info.snd))
+        }
+
+        fn elf_section(file: List<u8>, i, label_size: ℕ) → Option<Tables> {
+            let e <- Elf::Raw::parse_elf(file);
+            elf_directory(e, i, label_size)
         }
 
         fn elf(file: List<u8>, i: ℕ) → Option<Tables> { elf_section(file, i, 6) }

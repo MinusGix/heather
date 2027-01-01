@@ -1,0 +1,63 @@
+// Replay the named section and interval checks using the actual
+// parser results. The string pool and the set of matching offsets
+// are checked separately, including names starting inside a string.
+export import self::elf;
+export import examples::c::object::inside;
+import native::elf::parse;
+import std::core::bool;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::window;
+import std::num::nat;
+import std::word;
+
+namespace C::Object::Directory::Elf64 {
+    theorem directory(
+        file: List<u8>, e: Elf::Raw::RawElf, d: Tables,
+        file_ok: Elf::Raw::parse_elf(file) = Some(e),
+        index_ok: Tables::elf_directory(e, d.index, 6) = Some(d),
+    ): Tables::read(Target::sysv, file, d.index) = Some(d) {
+        rw(Tables::read, Tables::elf, Tables::elf_section, file_ok, Option::bind_ret_l);
+        index_ok
+    }
+
+    theorem position(
+        file, name: List<u8>, d: Tables, binding: Binding, start, at, n: ℕ, exact: Bool, strings: List<u8>,
+        symbols: List<Elf::Raw::Sym>, positions: List<ℕ>,
+        room: ((0 < name.len()) && (0 < n) && (start <= at) && (at + n <= d.size)) = true,
+        pool: file.slice(d.names, d.limit) = Some(strings),
+        symtab: Elf::Raw::parse_symtab(file, table(d.syms, d.count)) = Some(symbols),
+        at_name: Names::points(strings, name, 0) = positions,
+        fits: d.elf_interval(symbols, positions, binding, start, at, n, exact) = Some(true),
+    ): d.interval(Target::sysv, file, name, binding, start, at, n, exact) = Some(true) {
+        rw(table) in symtab;
+        rw(Tables::interval, room, Option::bind_ret_l, pool, Option::bind_ret_l, symtab, Option::bind_ret_l, at_name);
+        fits
+    }
+
+    theorem text(
+        e: Elf::Raw::RawElf, i: ℕ, code, labels, tab, names: Elf::Raw::Shdr, count: ℕ,
+        kind: (e.is_relocatable() && (e.header.e_machine == Elf::Raw::EM_X86_64)) = true,
+        get_code: e.shdrs.get(i) = Some(code),
+        get_labels: e.shdrs.get(e.header.e_shstrndx) = Some(labels),
+        labels_ok: ((0 < e.header.e_shstrndx) && (labels.sh_type == Elf::Raw::SHT_STRTAB)
+            && (code.sh_name + 6 <= labels.sh_size)) = true,
+        code_ok: ((0 < i) && (code.sh_type == Elf::Raw::SHT_PROGBITS)
+            && (code.sh_flags == 6) && (code.sh_addr == 0)) = true,
+        unique: Symbol::single(e.shdrs.fold_filter(λ s => s.sh_type == Elf::Raw::SHT_SYMTAB)) = Some(tab),
+        get_names: e.shdrs.get(tab.sh_link) = Some(names),
+        layout: ((names.sh_type == Elf::Raw::SHT_STRTAB) && (tab.sh_entsize == 24)) = true,
+        size: tab.sh_size = count * 24,
+        clear: e.shdrs.fold_filter(λ s => ((s.sh_type == 9) || (s.sh_type == Elf::Raw::SHT_RELA))
+            && (s.sh_info == i)) = [],
+    ): Tables::elf_directory(e, i, 6) = Some(Tables::mk(i, labels.sh_offset + code.sh_name, code.sh_offset,
+        code.sh_size, tab.sh_offset, count, names.sh_offset, names.sh_size, 0, 0))
+    {
+        have ⟨length, rem⟩ := div_mod_unique(n := tab.sh_size, 24, count, 0, by omega, by decide);
+        rw(Tables::elf_directory, kind, Option::bind_ret_l, get_code, Option::bind_ret_l,
+            get_labels, Option::bind_ret_l, labels_ok, Option::bind_ret_l, code_ok, Option::bind_ret_l,
+            unique, Option::bind_ret_l, get_names, Option::bind_ret_l, layout, rem, Option::bind_ret_l, clear, length);
+        Refl()
+    }
+}

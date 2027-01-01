@@ -1,0 +1,70 @@
+// One list per column. Both the byte count and the range of every
+// proposed byte are checked. No padding is inferred from the values.
+export import self::word;
+import std::core::bool;
+import std::core::option;
+import std::data::bitvec::nat;
+import std::data::bytes;
+import std::data::list::list;
+import std::num::nat;
+import std::word;
+
+namespace C::Object::Directory {
+    fn Fields(ws: List<ℕ>) → Sort {
+        match ws {
+            [] => Unit,
+            [_, .._] with (rest) => List<ℕ> × rest,
+        }
+    }
+
+    fn payload(ws: List<ℕ>) → Fields(ws) → List<u8> {
+        match ws {
+            [] => λ _ => [],
+            [_, .._] with (rest) => λ r => pack(r.fst) ++ rest(r.snd),
+        }
+    }
+
+    fn row(ws: List<ℕ>) → Fields(ws) → Bytes::Row(ws) {
+        match ws {
+            [] => λ _ => (),
+            [_, .._] with (rest) => λ r => (value(r.fst), rest(r.snd)),
+        }
+    }
+
+    fn ready(ws: List<ℕ>) → Fields(ws) → Bool {
+        match ws {
+            [] => λ _ => true,
+            [w, .._] with (rest) => λ r => (Nat::eq_bool(r.fst.len(), w) && valid(r.fst)) && rest(r.snd),
+        }
+    }
+
+    theorem column(
+        w: ℕ, xs: List<ℕ>, rest: List<u8>,
+        match_width: Nat::eq_bool(xs.len(), w) = true,
+        ok: valid(xs) = true,
+    ): Bytes::read_le(w)(pack(xs) ++ rest) = Some((value(xs), rest)) {
+        rw(same_sound(match_width).symm);
+        read(xs, rest, ok)
+    }
+
+    theorem checked(ws: List<ℕ>):
+        (r: Fields(ws), rest: List<u8>)
+            → ready(ws, r) = true
+            → Bytes::read_row(ws)(payload(ws, r) ++ rest) = Some((row(ws, r), rest))
+    {
+        match ws {
+            [] => λ r rest ok => Refl(),
+            [w, ..ws] with (ih) => λ r rest ok => {
+                have ⟨first, later⟩ := Bool::and_true_split(ok);
+                have ⟨size, good⟩ := Bool::and_true_split(first);
+                let suffix := payload(ws, r.snd) ++ rest;
+                have a := column(w, r.fst, suffix, size, good);
+                have b := ih(r.snd, rest, later);
+                cong_fn(λ bs => Bytes::read_row([w, ..ws])(bs),
+                    append_assoc(pack(r.fst), payload(ws, r.snd), rest)).trans(
+                    Bytes::bind_some(a).trans(Bytes::bind_some(b))
+                )
+            },
+        }
+    }
+}

@@ -1,0 +1,74 @@
+// The same checked fields serve both ordinary and zero-padding
+// strided tables. The actual count is part of each proof.
+export import self::row;
+import native::elf::parse;
+import std::core::bool;
+import std::core::option;
+import std::data::bitvec::nat;
+import std::data::bytes;
+import std::data::list::list;
+import std::num::nat;
+import std::word;
+
+namespace C::Object::Directory::Block(ws: List<ℕ>) {
+    fn data(rs: List<Fields(ws)>) → List<u8> {
+        match rs {
+            [] => [],
+            [r, .._] with (ih) => payload(ws, r) ++ ih,
+        }
+    }
+
+    fn good(rs: List<Fields(ws)>) → Bool {
+        match rs {
+            [] => true,
+            [r, .._] with (ih) => ready(ws, r) && ih,
+        }
+    }
+
+    fn rows(rs: List<Fields(ws)>) → List<Bytes::Row(ws)> { rs.map(row(ws)) }
+
+    theorem read_rows(rs: List<Fields(ws)>, rest: List<u8>, ok: good(ws, rs) = true):
+        Bytes::read_rows(ws, rs.len())(data(ws, rs) ++ rest) = Some(rows(ws, rs))
+    {
+        match rs generalizing (ok) {
+            [] => Refl(),
+            [r, ..rs] with (ih) => {
+                have ⟨first, more⟩ := Bool::and_true_split(ok);
+                have here := checked(ws, r, data(ws, rs) ++ rest, first);
+                cong_fn(λ bs => Bytes::read_rows(ws, Succ(rs.len()))(bs),
+                    append_assoc(payload(ws, r), data(ws, rs), rest)).trans(
+                    Bytes::bind_some(here).trans(Bytes::bind_some(ih(more)))
+                )
+            },
+        }
+    }
+
+    theorem strided(n: ℕ, bs: List<u8>): Elf::Raw::read_strided_rows(ws, 0, n)(bs) = Bytes::read_rows(ws, n)(bs) {
+        match n generalizing (bs) {
+            0 => Refl(),
+            _ + 1 with (ih) => {
+                rw(Elf::Raw::read_strided_rows, Bytes::read_rows);
+                Option::bind_ext(_, _, λ x => { rw(ih(x.snd.drop(0)), drop_zero); Refl() }, Bytes::read_row(ws)(bs))
+            },
+        }
+    }
+
+    theorem at_offset(
+        file: List<u8>, start, n: ℕ, rs: List<Fields(ws)>, rest: List<u8>,
+        ok: good(ws, rs) = true,
+        count: rs.len() = n,
+        bytes: file.drop(start) = data(ws, rs) ++ rest,
+    ): Bytes::read_rows(ws, n)(file.drop(start)) = Some(rows(ws, rs)) {
+        rw(count.symm, bytes);
+        read_rows(ws, rs, rest, ok)
+    }
+
+    theorem exact(
+        file: List<u8>, start, n: ℕ, rs: List<Fields(ws)>, rest: List<u8>,
+        ok: good(ws, rs) = true,
+        count: rs.len() = n,
+        bytes: file.drop(start) = data(ws, rs) ++ rest,
+    ): Elf::Raw::read_strided_rows(ws, 0, n)(file.drop(start)) = Some(rows(ws, rs)) {
+        strided(ws, n, file.drop(start)).trans(at_offset(ws, file, start, n, rs, rest, ok, count, bytes))
+    }
+}
