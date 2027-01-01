@@ -101,7 +101,9 @@ The kernel may take 100 million steps for a declaration that has a certificate. 
 about two seconds, and it is the limit saved modules already had. Steps are counted, so
 a proof that passes once always passes.
 
-Kernel steps, in millions, by width:
+The original measurements below predate clause sharing and the bytecode VM.
+The [carry and shift measurements](../../issues/bv-decide-literal-cost.md)
+track the effect of those changes. The table gives millions of kernel steps.
 
 | Goal | 8 | 16 | 32 | 64 |
 | --- | --- | --- | --- | --- |
@@ -161,12 +163,18 @@ single use back into lists of hints. If this would take too much space or save
 no references, it uses the original steps. Both layouts run through the same
 Heather checker.
 
-Two limits of the kernel shaped this:
+The certificate mentions no variable from the goal. What the circuit's
+variables stand for comes in at the end. That lets the kernel share a checked
+clause at all its uses. For short derivations the [writer](../../crates/elab-v2-arena/src/tactics/bv/certificate.rs)
+uses `Given(outcome(...))` to pass the result of a step directly to later
+steps. A damaged derivation still has to pass the same `learn` check.
 
-- It shares work only between **closed** terms. The certificate therefore mentions no
-  variable from the goal. What the circuit's variables stand for comes in at the end.
-- A saved term may be 4,000 levels deep. Trees keep even long refutations far below
-  that.
+A saved term may be 4,000 levels deep. Direct references along a long
+chain could exceed that limit. The writer estimates the depth contributed
+by each step and its tree of hints. Above 640 it puts that step and all
+its dependents in a balanced tree. An `Earlier` reference counts only
+steps in this tree. Independent short derivations can still be shared
+directly.
 
 ### Gates cover whole words
 

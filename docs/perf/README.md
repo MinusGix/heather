@@ -26,12 +26,13 @@ The [work card](../../work/checker-scale-and-speed.md#evidence) records the firs
 
 ## Wave A2 (`bv_decide`) Starting Pointers
 
-The `bv_decide` research subagent was stopped early to conserve session quota, so there is no standalone A2 blueprint yet. Start here:
+The [certificate design](../tactics/bv-decide-design.md) explains how the solver shares intermediate clauses and how the kernel checks each hint. The [width sweep](../../issues/bv-decide-literal-cost.md) compares kernel steps on the same proofs. The traces below predate these changes.
 
 - Key files:
   - `lib/std/tactic/bv_decide.hthr`
   - `lib/std/tactic/bv/clause.hthr`
-  - `crates/elab-v2-arena/src/tactics/bv/mod.rs`
+  - `crates/sat/src/circuit/share.rs`
+  - `crates/elab-v2-arena/src/tactics/bv.rs`
   - `crates/elab-v2-arena/src/tactics/bv/read.rs`
   - `crates/elab-v2-arena/src/tactics/bv/certificate.rs`
   - `issues/bv-decide-literal-cost.md`

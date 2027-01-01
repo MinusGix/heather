@@ -60,6 +60,15 @@ fn goals_that_cannot_be_read_say_why() {
 }
 
 #[test]
+fn a_long_carry_chain_checks_with_the_usual_limits() {
+    let source = "import std::tactic::bv_decide;
+theorem carries(x: BitVec(256)): BitVec::neg(x) == BitVec::add(BitVec::complement(x), BitVec::of_nat(1)) { by bv_decide }
+";
+    let (ok, report) = check("carries", &[source.into()]).remove(0);
+    assert!(ok, "{report}");
+}
+
+#[test]
 fn a_proof_that_is_too_long_says_so() {
     refused("long", &[(
         "theorem a(x, y, k: BitVec(64)): BitVec::shift_left(BitVec::bxor(x, y), BitVec::to_nat(k)) == BitVec::bxor(BitVec::shift_left(x, BitVec::to_nat(k)), BitVec::shift_left(y, BitVec::to_nat(k)))",

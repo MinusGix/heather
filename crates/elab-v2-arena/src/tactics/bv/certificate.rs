@@ -34,6 +34,25 @@ fn way_to(j: usize, i: usize, count: usize) -> Vec<bool> {
     way
 }
 
+/// A short chain can give the next step its checked clause directly.
+/// Long chains stay in the balanced tree, where following a reference
+/// costs a lookup but does not add the whole chain to the term's depth.
+fn tree_steps(r: &Refutation) -> Vec<bool> {
+    const MAX_DEPTH: usize = 640;
+    let given = r.given.len();
+    let mut depths = Vec::with_capacity(r.learned.len());
+    for step in &r.learned {
+        let parents = step.hints.iter().map(|h| h.0).chain([step.last]);
+        let before = parents.filter_map(|p| p.checked_sub(given)).map(|i| depths[i]).max().unwrap_or(0);
+        // At most two applications per level of Both, plus the paths
+        // through outcome, Step, Hint and Given. Leave room for the
+        // statements, gates and enclosing declaration.
+        let levels = step.hints.len().max(1).next_power_of_two().ilog2() as usize;
+        depths.push(before + 8 + 3 * levels);
+    }
+    depths.into_iter().map(|d| d > MAX_DEPTH).collect()
+}
+
 /// The families, bits and lines that a refutation needs, with new numbers.
 /// Everything else would only make each clause longer.
 struct Needed { families: Vec<Option<u32>>, pool: Vec<Option<u32>>, lines: Vec<usize>, stride: u32, vars: u32 }
@@ -210,14 +229,25 @@ impl Front<'_, '_, '_> {
             args.push(other);
             clauses.push(self.call("BvDecide::instance", &args)?);
         }
-        let given = clauses.len();
+        // When a single gate is false, there is nothing to learn.
+        if r.learned.is_empty() { return Ok(*clauses.last().unwrap()) }
+        enum Source { Given(Local), Earlier(usize) }
+        let in_tree = tree_steps(r);
+        let count = in_tree.iter().filter(|&&b| b).count();
+        let mut sources: Vec<_> = clauses.into_iter().map(Source::Given).collect();
         let mut literals: HashMap<Literal, Local> = HashMap::default();
-        let mut steps = vec![];
-        for (i, step) in r.learned.iter().enumerate() {
+        let mut steps = Vec::with_capacity(count);
+        for (step, keep) in r.learned.iter().zip(in_tree) {
             let source = |el: &mut Self, c: usize| -> Result<Local> {
-                if c < given { return el.call("BvDecide::Given", &[problem, clauses[c]]) }
+                let at = match sources[c] {
+                    Source::Given(clause) => return el.call("BvDecide::Given", &[problem, clause]),
+                    Source::Earlier(i) => i,
+                };
+                // Once a chain crosses the limit all its descendants
+                // are in the tree as well, so the path is in scope.
+                debug_assert!(keep && at < steps.len());
                 let mut way = el.call("BvDecide::Here", &[])?;
-                for first in way_to(c - given, i, r.learned.len()).into_iter().rev() {
+                for first in way_to(at, steps.len(), count).into_iter().rev() {
                     way = el.call(if first { "BvDecide::First" } else { "BvDecide::Second" }, &[way])?;
                 }
                 el.call("BvDecide::Earlier", &[problem, way])
@@ -239,10 +269,16 @@ impl Front<'_, '_, '_> {
             let hints = if hints.is_empty() { self.call("BvDecide::NoHint", &[problem])? }
                 else { self.tree("BvDecide::Both", problem, &hints)? };
             let args = [problem, self.set_of(&step.clause, half as usize)?, hints, source(self, step.last)?];
-            steps.push(self.call("BvDecide::Step", &args)?);
+            let step = self.call("BvDecide::Step", &args)?;
+            if keep {
+                sources.push(Source::Earlier(steps.len()));
+                steps.push(step);
+            } else {
+                let clause = self.call("BvDecide::outcome", &[problem, other, step])?;
+                sources.push(Source::Given(clause));
+            }
         }
-        // When a single gate is false, there is nothing to learn.
-        if steps.is_empty() { return Ok(clauses[given - 1]) }
+        if let Some(&Source::Given(last)) = sources.last() { return Ok(last) }
         let steps = self.tree("BvDecide::Then", problem, &steps)?;
         self.call("BvDecide::outcome", &[problem, other, steps])
     }

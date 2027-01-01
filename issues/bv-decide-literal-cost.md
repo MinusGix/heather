@@ -1,6 +1,6 @@
 ---
 title: "bv_decide: shifts by an unknown amount at 64 bits"
-status: open
+status: closed
 labels: [bitvec,solver,tactics,perf]
 area: tactics
 created: 2026-11-17
@@ -38,3 +38,23 @@ In a clean checkout of `master` at `1ab363b1e600`, the 256-bit carry proof faile
 import std::tactic::bv_decide;
 theorem carries_256(x: BitVec(256)): BitVec::neg(x) == BitVec::add(BitVec::complement(x), BitVec::of_nat(1)) { by bv_decide }
 ```
+
+## Wave A measurements
+
+Measured on 2027-01-01 with a release checker and the usual kernel limit. The solver shares intermediate clauses. Short chains pass the checked result directly to the next step. Longer chains keep tree references. The VM also evaluates more of the computation inside a binder.
+
+Kernel steps for `neg(x) == complement(x) + 1` in the same checkout and environment follow.
+
+| Width | Before (`f51f8db12`) | Wave A |
+| ---: | ---: | ---: |
+| 16 | 1,059,871 | 339,202 |
+| 32 | 2,364,390 | 620,366 |
+| 64 | 6,483,027 | 1,440,071 |
+| 96 | 19,759,461 | 4,078,307 |
+| 128 | 47,058,076 | 9,901,760 |
+| 192 | 77,251,996 | 12,540,407 |
+| 256 | ran out of fuel | 63,118,483 |
+
+The two 64-bit versions of `x >> k <= x` took 2,093,909 steps for an arbitrary word `k` and 2,094,244 with `k < 64`. The earlier checker also accepted those two cases at 4,310,711 and 4,311,046 steps. A proof with several variable shifts can still exceed the budget. The CLI tests cover both that diagnostic and the 256-bit carry.
+
+Run the check above with `--profile` and change the width as needed. For the shift use `theorem shift(x, k: BitVec(64)): BitVec::unsigned_le(BitVec::shift_right(x, BitVec::to_nat(k)), x) { by bv_decide }` and optionally add `h: BitVec::unsigned_lt(k, BitVec::of_nat(64))`. The damage test in `crates/k1-corpus/tests/bv_certificates.rs` checks both kinds of reference.

@@ -78,6 +78,22 @@ impl Certificates {
         go(&self.proof, &mut HashMap::from_iter([(old.clone(), new.clone())]))
     }
 
+    /// Add one more step to the small proof. It learns the empty clause
+    /// from the previous step via the tree, as a long chain would.
+    fn refer_to_the_last_step(&self) -> Expr {
+        let conclusion = self.uses(&self.constant("BvDecide::conclude")).pop().unwrap();
+        let last = conclusion.spine().1[7].clone();
+        let (head, args) = last.spine();
+        assert_eq!(head, &self.constant("BvDecide::outcome"));
+        let [problem, other, step] = args.as_slice() else { panic!("expected a learned clause") };
+        let way = self.constant("BvDecide::First").app(self.constant("BvDecide::Here"));
+        let earlier = self.constant("BvDecide::Earlier").apps([problem.clone(), way]);
+        let none = self.constant("BvDecide::NoHint").app(problem.clone());
+        let again = self.constant("BvDecide::Step").apps([problem.clone(), NatLit(0).expr(), none, earlier]);
+        let both = self.constant("BvDecide::Then").apps([problem.clone(), step.clone(), again]);
+        self.replaced(&last, &head.apps([problem.clone(), other.clone(), both]))
+    }
+
     /// Damage each use of `head`. Every time, the last clause no longer comes
     /// out empty, so the kernel refuses to take it for the empty one.
     fn damage(&mut self, head: &str, change: impl Fn(&Self, &[Expr]) -> Expr) {
@@ -103,8 +119,10 @@ fn damaged_certificates_are_refused() {
             let set = match &*args[1] { NatLit(n) => n ^ 1, _ => 1 };
             c.constant("BvDecide::Step").apps([args[0].clone(), NatLit(set).expr(), args[2].clone(), args[3].clone()])
         });
-        // Point to another clause.
-        c.damage("BvDecide::First", |c, args| c.constant("BvDecide::Second").app(args[0].clone()));
+        // Replace a directly shared clause with the fallback clause.
+        let results = c.uses(&c.constant("BvDecide::outcome"));
+        assert!(results.len() > 1);
+        c.damage("BvDecide::outcome", |_, args| args[1].clone());
         // Say that a clause makes the opposite literal true.
         c.damage("BvDecide::yes", |c, args| c.constant("BvDecide::no").apps(args.iter().cloned()));
         c.damage("BvDecide::no", |c, args| c.constant("BvDecide::yes").apps(args.iter().cloned()));
@@ -113,5 +131,10 @@ fn damaged_certificates_are_refused() {
             let [no, yes] = ["false", "true"].map(|b| c.constant(b));
             c.constant("BvDecide::Says").app(if args[0] == yes { no } else { yes })
         });
+        // The same proof with a tree reference. Point it at another clause.
+        let longer = c.refer_to_the_last_step();
+        assert_eq!(c.check(&longer), Ok(()));
+        c.proof = longer;
+        c.damage("BvDecide::First", |c, args| c.constant("BvDecide::Second").app(args[0].clone()));
     }).unwrap().join().unwrap();
 }
