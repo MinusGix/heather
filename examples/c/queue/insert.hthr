@@ -1,0 +1,48 @@
+// Turn the four field postcondition for insert_tail into an ordered
+// queue theorem. The old tail may be the sentinel. The new node may
+// have arbitrary prior contents, including uninitialized links.
+export import self::append;
+export import self::operations;
+import examples::c::tactic::link_keep;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+import std::data::list::mem;
+
+namespace C::Source::Links::Queue {
+    fn rear(h, n: Store::Address, xs: Nodes) → Names { roles(h, n, tail(h, xs), h) }
+
+    struct Appended(w: World, m: Store::Pointers::Heap, h, n: Store::Address, xs: Nodes, c: Code) {
+        out: Store::Pointers::Heap,
+        run: c.run(w.memory(), [Some(h), Some(n)], m) = Ok(out),
+        effect: Effect(w, rear(h, n, xs), m, out, at_tail),
+        result: Ring(w, out, h, xs ++ [n]),
+    }
+
+    theorem append_tail(
+        { c: Code },
+        good: on(insert(false), c, [0, 1], at_tail),
+        { w: World }, { m: Store::Pointers::Heap }, { h, n: Store::Address }, { xs: Nodes },
+        layout: Layout(w),
+        r: Ring(w, m, h, xs),
+        free: Fresh(w, h, n, xs),
+    ): Appended(w, m, h, n, xs, c) {
+        have all: Each([h, ..xs], λ a => Record(w, a, true)) := ⟨r.head, r.nodes⟩;
+        have inputs: Facts(insert(false), w, rear(h, n, xs), m) :=
+            Facts::mk(⟨r.head, free.node, all.at(tail_node(h, xs)), Triv⟩, Triv,
+                ⟨layout.next, layout.prev, Triv⟩, ⟨free.other, away(free.new, tail_node(h, xs)), Triv⟩,
+                ⟨r.back.prev, Triv⟩);
+        have done := good(w, rear(h, n, xs), m, inputs);
+        have step := done.effect;
+        have path: Chain(done.out, h, xs) := transport(r.unique, r.chain, λ p q hp hq before edge =>
+            Edge::mk(
+                c_links_keep(step, all.at(hp), layout.next, edge.next, And::mk(before, away(free.new, hp))),
+                c_links_keep(step, r.nodes.at(hq), layout.prev, edge.prev,
+                    And::mk(away(r.unique.fst, hq), away(free.outside, hq))),
+            ));
+        have ⟨forward, backward, first, last, _⟩ := step.values;
+        Appended::mk(done.out, done.run, step,
+            close(r.head, r.nodes, r.unique, free, path, Edge::mk(forward, backward), Edge::mk(first, last)))
+    }
+}

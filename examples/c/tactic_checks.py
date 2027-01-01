@@ -568,9 +568,39 @@ namespace C::Object::Effect::Refuse {
 """
 
 
+KEEP = """import examples::c::queue::insert;
+import examples::c::tactic::link_keep;
+import std::core::bool;
+import std::core::option;
+
+namespace C::Source::Links::Queue::Refuse(
+    { w: World }, { m, out: Store::Pointers::Heap }, { h, n, p, t: Store::Address },
+    step: Effect(w, roles(h, n, t, h), m, out, at_tail),
+    r: Record(w, p, true), layout: Layout(w), old: Edge(m, p, p),
+) {
+    theorem sentinel(a: p ≠ n, b: p ≠ t): Store::Pointers::Holds(out, Store::offset(p, 8), Some(p)) {
+        c_links_keep(step, r, layout.prev, old.prev, And::mk(a, b))
+    }
+
+    theorem tail(a: p ≠ n, b: h ≠ p): Store::Pointers::Holds(out, Store::offset(p, 0), Some(p)) {
+        c_links_keep(step, r, layout.next, old.next, And::mk(b, a))
+    }
+
+    theorem fresh(a: p ≠ t, b: h ≠ p): Store::Pointers::Holds(out, Store::offset(p, 0), Some(p)) {
+        c_links_keep(step, r, layout.next, old.next, And::mk(a, b))
+    }
+
+    theorem symbols(a: t ≠ n): Store::Pointers::Holds(out, Store::offset(p, 8), Some(p)) {
+        c_links_keep(step, r, layout.prev, old.prev, a)
+    }
+}
+"""
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
-    source.write_text("".join(f"import examples::c::writes::{name};\n"
+    source.write_text("import examples::c::queue::insert;\n"
+                      + "".join(f"import examples::c::writes::{name};\n"
                               for name in ("client", "tests", "sequence", "touch", "projection"))
                       + "".join(f"import examples::c::tactic::{name};\n"
                               for name in ("compound", "callbacks", "tests", "batches", "objects", "fields",
@@ -634,7 +664,11 @@ def exercise(tmp):
     if not all(message.endswith(("a machine store exceeds its writable region", "machine store exceeds region",
                                  "machine load exceeds region", "machine access exceeds region")) for message in errors):
         raise ValueError(errors)
-    count = sum(map(len, (outputs, activation, projection, across, assignments, traces, spans,
+    keep = re.findall(r"theorem (\w+)\(", KEEP)
+    errors = refuses(tmp / "bad_keep.hthr", KEEP, keep, marker="a written link may alias")
+    if not all("a written link may alias" in message for message in errors):
+        raise ValueError(errors)
+    count = sum(map(len, (keep, outputs, activation, projection, across, assignments, traces, spans,
                           restored, updates, names, more, answers, fields)))
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 

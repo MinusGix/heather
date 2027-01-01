@@ -25,6 +25,29 @@ the ring postconditions. `identical` compares all final cells. `exact`
 characterizes the changed test. `difference`, `minimal` and `missing`
 specialize the claims to actual finite heaps.
 
+## Append to an arbitrary ring
+
+Given a verified library `good: Verified(api)`, the call
+`append_tail(good.back, layout, ring, fresh)` proves that running
+`api.insert_tail` on the sentinel and the new node succeeds. Project
+`.result` to obtain the ring for `xs ++ [n]`. Project `.effect`
+to reuse the four final links and the frame in a machine proof.
+No bound on the number of existing jobs is required.
+
+The [proof](insert.hthr) cuts the ring between the old tail and
+the sentinel. It preserves all the edges along the resulting chain
+and [closes it](append.hthr) via the new node. For the empty ring
+the old tail *is* the sentinel. Requiring all the symbolic roles to
+be distinct would lose this case.
+
+On an old edge `p → q` the next field of `p` survives because
+`p` is neither the old tail nor the new node. The previous field
+of `q` survives because `q` is neither the sentinel nor the new
+node. [`c_links_keep`](../tactic/link_keep.hthr) finds these facts
+in either orientation and skips writes to other fields. The
+[negative tests](../tactic_checks.py) drop each essential distinction
+or supply a fact about two unrelated roles.
+
 ## Try all five-statement orders
 
 Build [the edit client](../tactic/README.md#edit-a-proof) for `--time`.

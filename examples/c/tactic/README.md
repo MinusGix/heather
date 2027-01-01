@@ -87,6 +87,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Compute a sequence of link updates | `by c_links(fact, [0, 1])` | [Execute](links.hthr) returns the exact heap with the latest write first. |
 | Remove redundant writes or exchange stores | `by c_links_same(fact, [0, 1])` | [Compare](links.hthr) checks both runs and every location either run changes. |
 | Describe the effects independently of store order | `by c_links_post(fact)` | [Postcondition](link_post.hthr) proves the final fields and preserves every other byte. |
+| Keep an existing pointer across a link effect | `c_links_keep(step, record, field, old, facts)` | [Keep](link_keep.hthr) chooses a different field or finds a record inequality in the supplied facts. [Queue insertion](../queue/README.md#append-to-an-arbitrary-ring) needs two inequalities per direction. |
 | Place two symbols in one text section | `by c_same_section` | [Shared section](same_section.hthr) checks the actual object and placement. A matching name is insufficient. |
 | Protect a caller during nested calls | `by c_stack` | [All spills](stack.hthr) and the caller’s return slot must be disjoint from the new call. |
 | Check a frame for repeated calls | `by c_activation(v)` | [Linux and Windows](frames.hthr) prove stack alignment modulo 16, room for the home area and separation of both the next return slot and home area from all saved words. The stores still need permissions. |

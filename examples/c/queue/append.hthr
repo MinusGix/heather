@@ -1,0 +1,92 @@
+// A circle cut just after its last node is a chain plus one
+// closing edge. Appending one element preserves every edge in
+// that chain, even when the old chain has no edges.
+export import self::bindings;
+import std::core::fintype;
+import std::data::list::list;
+import std::data::list::mem;
+
+namespace C::Source::Links::Queue {
+    theorem Ring::chain(
+        { w: World }, { m: Store::Pointers::Heap }, { h: Store::Address }, { xs: Nodes },
+        r: Ring(w, m, h, xs),
+    ): Chain(m, h, xs) {
+        match xs {
+            [] => Triv,
+            [_, .._] => ⟨r.front, r.inner⟩,
+        }
+    }
+
+    theorem extend(
+        { m: Store::Pointers::Heap }, { a, n: Store::Address }, { xs: Nodes },
+        before: Chain(m, a, xs),
+        last: Edge(m, tail(a, xs), n),
+    ): Chain(m, a, xs ++ [n]) {
+        match xs generalizing (a, before, last) {
+            [] => ⟨last, Triv⟩,
+            [x, .._] with (ih) => ⟨before.left, ih(x, before.right, last)⟩,
+        }
+    }
+
+    theorem new_tail(h, n: Store::Address, xs: Nodes): tail(h, xs ++ [n]) = n {
+        match xs generalizing (h) {
+            [] => Refl(),
+            [x, .._] with (ih) => ih(x),
+        }
+    }
+
+    theorem end_record(
+        { w: World }, { n: Store::Address }, { xs: Nodes },
+        old: Each(xs, λ p => Record(w, p, true)),
+        fresh: Record(w, n, true),
+    ): Each(xs ++ [n], λ p => Record(w, p, true)) {
+        match xs generalizing (old) {
+            [] => ⟨fresh, Triv⟩,
+            [_, .._] with (ih) => ⟨old.left, ih(old.right)⟩,
+        }
+    }
+
+    theorem Fresh::new({ w: World }, { h, n: Store::Address }, { xs: Nodes }, f: Fresh(w, h, n, xs)): n ∉ [h, ..xs] {
+        λ hit => match hit {
+            Inl(eq) => f.other(eq.symm),
+            Inr(more) => f.outside(more),
+        }
+    }
+
+    theorem Fresh::unique(
+        { w: World }, { h, n: Store::Address }, { xs: Nodes },
+        f: Fresh(w, h, n, xs),
+        old: NoDup([h, ..xs]),
+    ): NoDup([h, ..xs ++ [n]]) {
+        nodup_append(
+            [h, ..xs],
+            [n],
+            λ p prior hit => match hit {
+                Inl(e) => f.new(mem_move(e, prior)),
+                Inr(no) => no,
+            },
+            old,
+            (λ no => no, Triv),
+        )
+    }
+
+    theorem close(
+        { w: World }, { m: Store::Pointers::Heap }, { h, n: Store::Address }, { xs: Nodes },
+        head: Record(w, h, true),
+        nodes: Each(xs, λ p => Record(w, p, true)),
+        unique: NoDup([h, ..xs]),
+        free: Fresh(w, h, n, xs),
+        path: Chain(m, h, xs),
+        last: Edge(m, tail(h, xs), n),
+        back: Edge(m, n, h),
+    ): Ring(w, m, h, xs ++ [n]) {
+        have front := extend(path, last);
+        have rear: Edge(m, tail(h, xs ++ [n]), h) := { rw(new_tail); back };
+        have present := end_record(nodes, free.node);
+        have once := free.unique(unique);
+        match xs {
+            [] => Ring::mk(head, present, once, front.left, rear, front.right),
+            [_, .._] => Ring::mk(head, present, once, front.left, rear, front.right),
+        }
+    }
+}

@@ -1,0 +1,81 @@
+// Frame a pointer through a checked set of final fields. For each
+// entry, find an explicit inequality (in either orientation) among the
+// supplied facts or prove the two field offsets differ. A pair of
+// different symbolic role numbers does not establish separation.
+export import examples::c::links::post;
+import std::core::bool;
+import std::num::nat;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Source::Links::Keep {
+    class Reason(s: Sort, p, q: Store::Address) {
+        proof: s → p ≠ q,
+    }
+
+    inst fn direct({ p, q: Store::Address }) → Reason(p ≠ q, p, q) { Reason::mk(λ h => h) }
+
+    inst fn reverse({ p, q: Store::Address }) → Reason(q ≠ p, p, q) { Reason::mk(λ h eq => h(eq.symm)) }
+
+    inst fn right({ p, q: Store::Address }, { s, t: Sort }, inst h: Reason(t, p, q)) → Reason(s ∧ t, p, q) {
+        Reason::mk(λ pair => h.proof(pair.right))
+    }
+
+    inst fn left({ p, q: Store::Address }, { s, t: Sort }, inst h: Reason(s, p, q)) → Reason(s ∧ t, p, q) {
+        Reason::mk(λ pair => h.proof(pair.left))
+    }
+
+    class Clear(env: Names, xs: Trace, s: Sort, p: Store::Address, i: ℕ) {
+        safe: Bool,
+        proof: safe = true → s → Each(xs, λ e => Other(env, p, i, e)),
+    }
+
+    inst fn end({ env: Names }, { s: Sort }, { p: Store::Address }, { i: ℕ }) → Clear(env, [], s, p, i) {
+        Clear::mk(true, λ _ _ => Triv)
+    }
+
+    inst fn field(
+        { env: Names },
+        { e: Link },
+        { xs: Trace },
+        { s: Sort },
+        { p: Store::Address },
+        { i: ℕ },
+        inst later: Clear(env, xs, s, p, i),
+    ) → Clear(env, [e, ..xs], s, p, i) {
+        Clear::mk(Bool::not(Nat::eq_bool(i, e.field)) && later.safe, λ ok facts => {
+            have ⟨skip, rest⟩ := Bool::and_true_split(ok);
+            ⟨Inl(ne_of_same(i, e.field, Bool::not_true_split(skip))), later.proof(rest, facts)⟩
+        })
+    }
+
+    inst fn node(
+        { env: Names },
+        { e: Link },
+        { xs: Trace },
+        { s: Sort },
+        { p: Store::Address },
+        { i: ℕ },
+        inst d: Reason(s, p, env(e.base)),
+        inst later: Clear(env, xs, s, p, i),
+    ) → Clear(env, [e, ..xs], s, p, i) {
+        Clear::mk(later.safe, λ ok facts => ⟨Inr(d.proof(facts)), later.proof(ok, facts)⟩)
+    }
+}
+
+theorem c_links_keep(
+    { w: C::Source::Links::World }, { env: C::Source::Links::Names }, { m, out: C::Store::Pointers::Heap },
+    { post: C::Source::Links::Trace },
+    step: C::Source::Links::Effect(w, env, m, out, post),
+    { p: C::Store::Address }, { i: ℕ }, { write: Bool },
+    r: C::Source::Links::Record(w, p, write),
+    f: C::Source::Links::Field(w, i),
+    { q: C::Store::Pointer },
+    old: C::Store::Pointers::Holds(m, C::Store::offset(p, i), q),
+    { s: Sort },
+    facts: s,
+    inst h: C::Source::Links::Keep::Clear(env, post, s, p, i),
+    ok: OrSay(h.safe = true, "a written link may alias the field being preserved") := by compute,
+): C::Store::Pointers::Holds(out, C::Store::offset(p, i), q) {
+    step.untouched(r, f, h.proof(ok, facts), old)
+}
