@@ -1,0 +1,93 @@
+// The code reads work and done from two negative displacements
+// relative to the address of the removed node. The C proof must
+// justify the enclosing job and the two live pointer fields.
+export import self::links;
+export import examples::c::tactic::container;
+import std::core::option;
+import std::data::bitvec::ring;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Object::Dequeue {
+    fn parent(node: Linear) → Linear { node + bv(24, 64).neg() }
+
+    fn field(node: Linear) → Linear { node + bv(16, 64).neg() }
+
+    fn status(work, marker: Linear, code: u32) → u32 {
+        if work = marker { code } else { 0 }
+    }
+}
+
+namespace C::Source::Links::Queue::Callback {
+    // Function identities may live outside the space of data objects.
+    // Only the marker has to compare distinctly from other workers.
+    struct Symbols(k: Context, space: Store::Space, map: Object::Transfer::Layout(space), marker: Linear) {
+        located: map.at(k.marker) = marker,
+        nonnull: map.encode(None) ≠ marker,
+        different: (f: Store::Address) → k.worker(f) → map.at(f) = marker → f = k.marker,
+    }
+
+    theorem Symbols::identify(
+        { k: Context }, { space: Store::Space }, { map: Object::Transfer::Layout(space) }, { marker: Linear },
+        names: Symbols(k, space, map, marker),
+        ptr: Store::Pointer,
+        worker: (f: Store::Address) → ptr = Some(f) → k.worker(f),
+    ): map.encode(ptr) = marker ↔ ptr = Some(k.marker) {
+        ⟨
+            λ e => match ptr {
+                None => false_elim(names.nonnull(e)),
+                Some(f) => cong_fn(λ a => Some(a), names.different(f, worker(f, Refl()), e)),
+            },
+            λ eq => { rw(eq); names.located },
+        ⟩
+    }
+
+    namespace Contents({ k: Context }, { w: World }, { m: Store::Pointers::Heap }, { q: Store::Address },
+        { j: Job }, job: Contents(k, w, m, q, j), { map: Object::Transfer::Layout(w.space) }) {
+        theorem owner: Object::Dequeue::parent(map.at(q)) = map.at(j.address) {
+            by c_container(job.allowed)
+        }
+
+        theorem done_at: Object::Dequeue::field(map.at(q)) = map.at(Store::offset(j.address, 8)) {
+            by c_sibling(job.allowed)
+        }
+
+        theorem callee({ bytes: Bytewise }, rep: map.RepresentsPointers(m, bytes)):
+            bytes.word(64, 8, Object::Dequeue::field(map.at(q))) = map.at(j.done)
+        {
+            rw(job.done_at(map := map));
+            map.read_pointer(m, bytes, _, Some(j.done), job.valid.bytes.part(8, 8, le_of_leb(Refl())), rep, job.done)
+        }
+
+        theorem work_at({ bytes: Bytewise }, rep: map.RepresentsPointers(m, bytes)):
+            bytes.word(64, 8, Object::Dequeue::parent(map.at(q))) = map.encode(j.work)
+        {
+            have ptr := map.read_pointer(m, bytes, _, j.work,
+                job.valid.bytes.part(0, 8, le_of_leb(Refl())), rep, job.work);
+            rw(map.at_field) in ptr;
+            rw(job.owner(map := map));
+            ptr
+        }
+
+        theorem status(
+            { bytes: Bytewise },
+            rep: map.RepresentsPointers(m, bytes),
+            { marker: Linear },
+            names: Symbols(k, w.space, map, marker),
+            code: u32,
+        ): Object::Dequeue::status(bytes.word(64, 8, Object::Dequeue::parent(map.at(q))), marker, code)
+            = j.event(k, code).status
+        {
+            have same := names.identify(j.work, job.valid.work);
+            rw(Object::Dequeue::status, job.work_at(rep), Job::event);
+            if yes: j.work = Some(k.marker) {
+                rw(Condition::taken(same.mpr(yes)));
+                Refl()
+            } else {
+                have no: map.encode(j.work) ≠ marker := λ e => yes(same.mp(e));
+                rw(Condition::skipped(no));
+                Refl()
+            }
+        }
+    }
+}

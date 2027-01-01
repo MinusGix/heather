@@ -139,6 +139,37 @@ namespace C::Store::Path::Refuse {
 """
 
 
+MEMBERS = """import examples::c::tactic::container;
+import x86::Thread::Pieces;
+
+namespace C::Store::Subobject::Refuse {
+    theorem inside(p: Linear): (p + bv(24, 64)) - bv(8, 64) = p + bv(8, 64) { by c_address }
+
+    theorem unrelated(p, q: Linear): p + bv(8, 64) = q + bv(8, 64) { by c_address }
+
+    namespace Entry(s: Space, map: Object::Transfer::Layout(s), r: Range, q, a: Address) {
+        theorem job(allowed: Source(r, q, 24, a)):
+            map.at(q) + bv(16, 64).neg() = map.at(a)
+        {
+            by c_container(allowed)
+        }
+
+        theorem wrong_field(allowed: Source(r, q, 24, a)):
+            map.at(q) + bv(16, 64).neg() = map.at(offset(a, 16))
+        {
+            by c_sibling(allowed)
+        }
+
+        theorem wrong_abi(allowed: Source(r, q, 248, a)):
+            map.at(q) + bv(40, 64).neg() = map.at(offset(a, 136))
+        {
+            by c_sibling(allowed)
+        }
+    }
+}
+"""
+
+
 WORDS = """import examples::c::tactic::normalize;
 import std::tactic::bv_decide;
 
@@ -161,7 +192,7 @@ namespace C::Source::Scalar::Refuse {
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("".join(f"import examples::c::tactic::{name};\n"
-                              for name in ("tests", "batches", "objects", "fields", "bytes")))
+                              for name in ("tests", "batches", "objects", "fields", "bytes", "containers")))
     check(source, wire=source.with_suffix(".k1"), seconds=600, arena_fuel=3_000_000_000)
     names = re.findall(r"theorem (\w+)\(", NEGATIVE)
     refuses(tmp / "tactic_failures.hthr", NEGATIVE, names, "cannot separate byte ranges",
@@ -178,7 +209,12 @@ def exercise(tmp):
     answers = re.findall(r"theorem (\w+):", WORDS)
     refuses(tmp / "bad_bytes.hthr", WORDS, answers, ".bits.resize(8) == i", ".defined",
             "the goal can be false", "there is no instance", marker="c_byte")
-    print(f"Rejected {len(names) + len(more) + len(answers)} false or unsupported proofs", flush=True)
+    fields = re.findall(r"theorem (\w+)\(", MEMBERS)
+    refuses(tmp / "bad_members.hthr", MEMBERS, fields, "unequal offsets from the common base",
+            "there is no instance", "displacement misses the enclosing object",
+            "displacement misses the selected field", marker="c_sibling")
+    count = len(names) + len(more) + len(answers) + len(fields)
+    print(f"Rejected {count} false or unsupported proofs", flush=True)
 
 
 if __name__ == "__main__":

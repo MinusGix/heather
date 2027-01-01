@@ -1,0 +1,72 @@
+// One intrusive-list removal. The second read of node->prev happens
+// after prev->next was changed. Its value survives even for a singleton.
+export import examples::c::detach::bridge;
+export import examples::c::queue::visit;
+import std::core::option;
+import std::data::list::mem;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Object::Dequeue {
+    struct Links {
+        head: Linear,
+        node: Linear,
+        next: Linear,
+    }
+
+    namespace Links(d: Links) {
+        fn first(m: Bytewise) → Bytewise { m.write(8, d.head, d.next) }
+
+        fn result(m: Bytewise) → Bytewise { d.first(m).write(8, d.next + bv(8, 64), d.head) }
+    }
+
+    struct Reads(d: Links, m: Bytewise) {
+        next: m.word(64, 8, d.node) = d.next,
+        prev: m.word(64, 8, d.node + bv(8, 64)) = d.head,
+        again: d.first(m).word(64, 8, d.node + bv(8, 64)) = d.head,
+    }
+
+    theorem read(
+        d: Links, m: Bytewise,
+        next: m.word(64, 8, d.node) = d.next,
+        prev: m.word(64, 8, d.node + bv(8, 64)) = d.head,
+        inst clear: Tactic::Apart(d.head, 8, d.node + bv(8, 64), 8),
+    ): Reads(d, m) {
+        let cell := d.node + bv(8, 64);
+        have same: d.first(m).Agree(m, Range::mk(cell, 8)) := by c_frame;
+        Reads::mk(next, prev, Bytewise::same_word(_, _, 64, 8, cell, same).trans(prev))
+    }
+}
+
+namespace C::Source::Links::Queue {
+    fn positions(
+        { space: Store::Space },
+        map: Object::Transfer::Layout(space),
+        h, a: Store::Address,
+        xs: Nodes,
+    ) → Object::Dequeue::Links {
+        Object::Dequeue::Links::mk(map.at(h), map.at(a), map.at(xs.head_or(h)))
+    }
+
+    theorem Ring::observe(
+        { w: World }, { m: Store::Pointers::Heap }, { h, a: Store::Address }, { xs: Nodes },
+        r: Ring(w, m, h, [a, ..xs]),
+        layout: Layout(w),
+        { map: Object::Transfer::Layout(w.space) }, { bytes: Bytewise },
+        rep: map.RepresentsPointers(m, bytes),
+    ): Object::Dequeue::Reads(positions(map, h, a, xs), bytes) {
+        let item := r.nodes.left;
+        Object::Dequeue::read(positions(map, h, a, xs), bytes,
+            item.word(layout.next, later(r).right.right.next, rep),
+            item.word(layout.prev, r.front.prev, rep),
+            clear := r.head.apart(item, layout.next, layout.prev, Inl(by omega), map))
+    }
+
+    theorem Taken::compiled(
+        { api: Routines }, { w: World }, { m: Store::Pointers::Heap }, { h, a: Store::Address }, { xs: Nodes },
+        taken: Taken(api, w, m, h, a, xs), { map: Object::Transfer::Layout(w.space) }, { bytes: Bytewise },
+        rep: map.RepresentsPointers(m, bytes),
+    ): map.RepresentsPointers(taken.out, positions(map, h, a, xs).result(bytes)) {
+        by c_link_schedule(taken.effect, rep, [prev(2, 1), next(1, 2)])
+    }
+}

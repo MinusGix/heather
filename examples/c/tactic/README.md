@@ -41,6 +41,9 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Check a concrete size quotient | `by c_quotient(0)` | [Vector lanes](../detach/packed.hthr). Supply the remainder as the argument. For `131 / 64 = 2` use `by c_quotient(3)`. These are natural number sizes. |
 | Alignment and no wrap | `by c_aligned(h)`, `by c_extent(h)` | [Linux and Windows offsets](fields.hthr). The alignment must divide the word modulus. The extent needs a bound on the containing object. |
 | Transfer disjointness in **both** directions | `l.separated(r, w)` | [Live layout](layout.hthr) requires both regions, and the map is injective only on live bytes. |
+| Fold offsets around one machine base | `by c_address` | [Concrete displacements](containers.hthr). This equality is between machine words. |
+| Recover the containing object | `by c_container(allowed)` | [Job recovery](../dequeue/job.hthr) uses the byte range allowed by the source model. |
+| Find an earlier field from an embedded pointer | `by c_sibling(allowed)` | [Job callback](../dequeue/job.hthr) at byte 8 from a node at byte 24. A load still needs its live region and contents. |
 | Two machine ranges are apart | `by c_apart` | [Offsets and stack](tests.hthr) use modular 64-bit addresses. |
 | A machine update preserves a range, or a load recovers a value | `by c_frame`, `by c_load` | [Write chains](tests.hthr) and [batches](batches.hthr). An unknown destination requires evidence. |
 | A list of effects misses a range | `by c_away` | [Queue insertion](batches.hthr) with an explicit premise for the link through another pointer. |
@@ -52,6 +55,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Pass the original argument by a tail jump | `by c_tail(program, disp)` | [Transfer](routes.hthr) checks a direct jump or an indirect jump via a Windows import slot, including the C definition. |
 | Call a provider and check its status | `by c_guard(program, Cold::program, by c_call(definition.call), by c_call(b"abort"))` | [Guard](guard.hthr) checks both exits. Use `program` twice when the handler is in the same symbol. |
 | Connect a work callback to its actual lock wrapper | `by c_mutex(transfer)` | [Binding](mutex.hthr) checks the provider, type name, calling convention, linked address and presence of a return site. |
+| Connect the next call to its unlock wrapper | `by c_release(transfer, wrapper)` | [Release](release.hthr) checks the callback edge, selected wrapper body, argument type, platform provider, ABI and destination. |
 | Follow a chain such as `x->next->prev` | `by c_links_value(fact, [0, 1])` | [Read](links.hthr) uses a table of live objects, fields and initial links. The list assigns the two arguments. |
 | Decide a pointer comparison | `by c_links_test(fact, [0, 1])` | [Test](links.hthr) needs equality or separation for the names it compares. |
 | Compute a sequence of link updates | `by c_links(fact, [0, 1])` | [Execute](links.hthr) returns the exact heap with the latest write first. |
@@ -69,6 +73,16 @@ those bits is usable. The [pointer representation example](../representation/eva
 makes that extra step explicit.
 
 ### Combine the rules
+
+In [dequeue/links.hthr](../dequeue/links.hthr), `c_frame` proves a
+reloaded link still points to the sentinel. `c_link_schedule` then
+accounts for both stores, including the singleton case. In
+[dequeue/job.hthr](../dequeue/job.hthr), write the displacement as
+`bv(16, 64).neg()`. The field tactic proves the small equation
+`24 = 8 + 16`. This keeps the reference checker from having to evaluate
+arithmetic on a natural number near 2⁶⁴. The C rule separately needs
+permission to go back 24 bytes. Reaching the same integer address
+alone gives no such permission.
 
 The [wrapper experiment](../README.md#prove-the-wrapper-called-by-the-callback)
 uses the same two calls for ten Linux functions. GCC places the failing

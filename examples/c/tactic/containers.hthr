@@ -1,0 +1,24 @@
+// The callback starts with the async handle, both hosts place the
+// mutex forty bytes before it. The same rule finds the job fields.
+import self::container;
+import x86::Thread::Pieces;
+
+namespace C::Store::Subobject::Examples {
+    theorem folded(p: Linear): (p + bv(16, 64)) + bv(8, 64) = p + bv(24, 64) { by c_address }
+
+    theorem back(p: Linear): (p + bv(24, 64)) - bv(16, 64) = p + bv(8, 64) { by c_address }
+
+    namespace Example(s: Space, map: Object::Transfer::Layout(s), r: Range, q, a: Address) {
+        theorem linux(allowed: Source(r, q, 176, a)): map.at(q) + bv(40, 64).neg() = map.at(offset(a, 136)) {
+            by c_sibling(allowed)
+        }
+
+        theorem windows(allowed: Source(r, q, 248, a)): map.at(q) + bv(40, 64).neg() = map.at(offset(a, 208)) {
+            by c_sibling(allowed)
+        }
+
+        theorem job(allowed: Source(r, q, 24, a)): map.at(q) + bv(24, 64).neg() = map.at(a) {
+            by c_container(allowed)
+        }
+    }
+}

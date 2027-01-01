@@ -55,8 +55,12 @@ def refuses(path, text, goal, *evidence, marker="Refl()"):
             and all(int(line) in region for line, region in zip(errors, ranges))
             and result.stderr.count(": error:") == len(ranges) and marker in result.stderr
             and "out of steps" not in result.stderr and "exceeded its limit" not in result.stderr, result.stderr)
+    # Some pretty printers retain the string delimiters around the
+    # literal parts of an OrSay message, e.g. ("field offset ")12.
+    # Match the entire message, including its interpolated quantities.
+    plain = re.sub(r'\("([^"\n]*)"\)', r'\1', result.stderr)
     for part in evidence:
-        require(part in result.stderr, result.stderr)
+        require(part in result.stderr or part in plain, result.stderr)
 
 
 def linked(root, left, right):

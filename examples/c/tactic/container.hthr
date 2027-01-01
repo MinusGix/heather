@@ -1,0 +1,42 @@
+// Relate a machine displacement to an allowed enclosing-object
+// calculation. A numeric difference alone grants no right to form
+// the corresponding C pointer. A sibling load also needs its region.
+export import examples::c::transfer::locations;
+export import examples::c::pointer::subobject;
+export import self::address;
+import std::data::bitvec::ring;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Pieces;
+
+theorem c_address(
+    { x, y: Linear }, inst p: C::Tactic::Offsets(x, y),
+    equal: OrSay(p.left = p.right, "unequal offsets from the common base") := by compute,
+): x = y {
+    p.first.trans(cong_fn(λ k => p.base + k, equal)).trans(p.last.symm)
+}
+
+// Keep displacements in signed form. Checking a small equation of
+// field offsets suffices even if the resulting machine address wraps.
+theorem c_container(
+    { space: C::Store::Space }, { map: C::Object::Transfer::Layout(space) }, { r: C::Store::Subobject::Range },
+    { q, a: C::Store::Address }, { n, d: ℕ },
+    allowed: C::Store::Subobject::Source(r, q, n, a),
+    offset: OrSay((n = d), "displacement misses the enclosing object") := by compute,
+): map.at(q) + bv(d, 64).neg() = map.at(a) {
+    have eq: n = d := offset;
+    rw(-allowed.member, map.index, eq, BitVec::add_assoc, BitVec::add_neg, Linear::plus_zero);
+    Refl()
+}
+
+theorem c_sibling(
+    { space: C::Store::Space }, { map: C::Object::Transfer::Layout(space) }, { r: C::Store::Subobject::Range },
+    { q, a: C::Store::Address }, { n, j, d: ℕ },
+    allowed: C::Store::Subobject::Source(r, q, n, a),
+    offset: OrSay((n = j + d), "displacement misses the selected field") := by compute,
+): map.at(q) + bv(d, 64).neg() = map.at(C::Store::offset(a, j)) {
+    have eq: n = j + d := offset;
+    rw(-allowed.member, map.index, map.index, eq, -Linear::plus_plus,
+        BitVec::add_assoc, BitVec::add_neg, Linear::plus_zero);
+    Refl()
+}
