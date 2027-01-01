@@ -41,6 +41,20 @@ namespace C::Object::Effect::Example {
         by c_footprint
     }
 
+    // Both stores are inside a range starting at the second field.
+    theorem later(v: View): WithinAreas([Range::mk(v.gpr.rcx + bv(4, 64), 12)], v, body(v)) {
+        by c_footprint
+    }
+
+    theorem padding(p, q: Linear):
+        Covered([Range::mk(p, 4), Range::mk(p + bv(8, 64), 24)], [
+            Put::mk(p, 4, 7), Put::mk(p + bv(8, 64), 8, q), Put::mk(p + bv(16, 64), 8, q),
+            Put::mk(p + bv(24, 64), 8, q),
+        ])
+    {
+        by c_footprint
+    }
+
     theorem path: Path(Target::windows, code, body) {
         λ own pc v a us => by c_issue(a)
     }

@@ -5,6 +5,7 @@ export import self::address;
 export import examples::c::transfer::footprint;
 import std::core::bool;
 import std::data::list::list;
+import std::num::nat;
 import std::tactic::say;
 import std::text::string;
 import x86::Thread::Pieces;
@@ -34,6 +35,19 @@ namespace C::Tactic::Access {
 
     inst fn field({ a, b: Linear }, { n: ℕ }, inst d: Distance(a, b)) → Distance(a, b + bv(n, 64)) {
         Distance::mk(d.start + n, { rw(-Linear::plus_plus(a, d.start, n), d.here); Refl() })
+    }
+
+    // For a grant inside a record, subtract the two field offsets
+    // before extending the distance. Going back to the record base
+    // first can cross the end of the machine address space.
+    inst fn between({ base: Linear }, { i, j: ℕ }) → Distance(base + bv(i, 64), base + bv(j, 64)) {
+        if fits: i <= j {
+            Distance::mk(j - i, Linear::plus_plus(base, i, j - i).trans(
+                cong_fn(λ (n: ℕ) => base + bv(n, 64), le_add(i, j, fits))
+            ))
+        } else {
+            relative(d := Offsets::mk(base, bv(i, 64), bv(j, 64), Refl(), Refl()))
+        }
     }
 
     inst fn self({ a: Linear }) → Distance(a, a) {

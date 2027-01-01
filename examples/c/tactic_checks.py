@@ -548,6 +548,14 @@ namespace C::Object::Effect::Refuse {
         Covered([Range::mk(a, 15)], [Put::mk(a, 8, a), Put::mk(a + bv(8, 64), 8, a)])
     { by c_footprint }
 
+    theorem touches_gap(a: Linear):
+        Covered([Range::mk(a, 4), Range::mk(a + bv(8, 64), 24)], [Put::mk(a + bv(7, 64), 8, a)])
+    { by c_footprint }
+
+    theorem end_of_second(a: Linear):
+        Covered([Range::mk(a, 4), Range::mk(a + bv(8, 64), 23)], [Put::mk(a + bv(24, 64), 8, a)])
+    { by c_footprint }
+
     theorem unrelated(a, b: Linear):
         Covered([Range::mk(a, 16)], [Put::mk(b + bv(8, 64), 8, a)])
     { by c_footprint }
