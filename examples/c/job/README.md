@@ -119,6 +119,45 @@ submitter calculation. With lock schedules included, a 12,557-entry
 extraction passed at 50 million steps per declaration in 3.93 s
 reference and 300 ms arena. The full imports passed in the arena.
 
+### Check the combined input on all eight links
+
+Build `proof_slice` as below and use a fresh output directory.
+
+```sh
+python3 examples/c/job_paths.py target/uv-owner --out target/uv-paths --controls --replay-paths
+```
+
+[The driver](../job_paths.py) reads both preprocessed units per
+compiler profile. It verifies that the measured layouts and the
+selected source ranges agree across the replacement. The [combined
+module](../job_paths_assembly.py) binds each worker to the submission
+in the same unit. Each row below covers **both** images.
+
+| OS | Host | Pool | Full arena entries | Extracted entries | Arena ms | Reference s |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Linux | GCC | GCC | 35,940 | 12,948 | 318 | 4.90 |
+| Linux | GCC | Clang | 35,884 | 12,947 | 297 | 5.61 |
+| Linux | Clang | GCC | 35,940 | 12,948 | 306 | 4.56 |
+| Linux | Clang | Clang | 35,884 | 12,947 | 337 | 5.85 |
+| Windows | GCC | GCC | 35,962 | 12,950 | 327 | 4.60 |
+| Windows | GCC | Clang | 35,892 | 12,947 | 355 | 5.56 |
+| Windows | Clang | GCC | 35,962 | 12,950 | 291 | 5.67 |
+| Windows | Clang | Clang | 35,892 | 12,947 | 399 | 4.97 |
+
+Times cover just replay of the extraction. It contains both
+local work handler instruction paths plus the general selection,
+schedule, post identity, pointer and queue theorems. The full
+arena check additionally covers the source parses, object checks
+and per-image connections. Every check here used zero axioms.
+
+All 48 changes failed at the intended claim. One control adds a
+space to the end of `post`. The proof for `worker` alone still
+passes, as [`other_post`](bound.hthr) establishes for any replacement
+of those bytes. The requirement that the two proofs use the same
+input rejects this substitution. The other two checks per image
+select the opposite ABI and substitute the empty test for the
+tail insertion helper.
+
 ## Replay just the handoff
 
 The shared proof uses the checked handlers through their contracts.

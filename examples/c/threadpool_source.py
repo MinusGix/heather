@@ -44,11 +44,11 @@ def judgment(name, text):
     return s
 
 
-def definitions(key, item):
+def definitions(key, item, *, include_edits=True):
     texts = "\n".join(source_text(k, item["parts"][k]) for k in [*METHODS, *inputs.INPUT])
     methods = ", ".join("Expanded::" + k for k in METHODS)
     args = ", ".join("Expanded::" + k for k in inputs.INPUT)
-    variants = edits.changes(item["parts"]["thread"])
+    variants = edits.changes(item["parts"]["thread"]) if include_edits else {}
     paths = "".join(judgment(k, text) for k, text in variants.items())
     values = [item["report"]["layout"][k] for k in inputs.EXTRA]
     return f"""
@@ -81,11 +81,12 @@ def definitions(key, item):
 """
 
 
-def propose(items):
-    return ("import examples::c::threadpool::checked;\nimport examples::c::threadpool::broken;\n"
-            "import examples::c::threadpool::judge;\n"
+def propose(items, *, include_edits=True):
+    variants = ("import examples::c::threadpool::broken;\nimport examples::c::threadpool::judge;\n"
+                if include_edits else "")
+    return ("import examples::c::threadpool::checked;\n" + variants
             + post_source.propose(items) + NS + "\n"
-            + "\n".join(definitions(key, item) for key, item in items.items()) + "}\n")
+            + "\n".join(definitions(key, item, include_edits=include_edits) for key, item in items.items()) + "}\n")
 
 
 def controls(out, key, item):
