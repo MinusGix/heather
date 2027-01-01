@@ -1,0 +1,67 @@
+// Tie the source reply to the native continuation. Code addresses
+// are resolved in this image. No access to the old heap or its layout
+// is reused to justify the stores in the resumed machine state.
+export import self::service;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct Restart(c: Front, d: Publish, j: Request, service: Source::Submit::Service, u, z: View) {
+        init: Initialized(c, j, service, u, z),
+        work: d.work(c, j.bias) = init.map.at(j.syms.work),
+        done: d.done(c, j.bias) = init.map.at(j.syms.done),
+        read: d.location.Available(c, d.middle, j.own, j.bias, z.mem, init.held()),
+        low: d.middle.lock.target(j.bias).to_nat() < 2^47,
+    }
+
+    namespace Restart({ c: Front }, { d: Publish }, { j: Request }, { service: Source::Submit::Service },
+        { u, z: View }, r: Restart(c, d, j, service, u, z),
+        { x: Source::Submit::Input }, p: CheckedPost(x, c, d), g: j.admitted(c), first: j.once(x, c, u)) {
+        theorem at: Returning::At(j.own, d.middle.lock, j.v.rip, z.gpr.rsp) {
+            have reg := r.init.registers(g, first);
+            rw(reg.stack);
+            Returning::At::mk(g.slot, { rw(g.entry.pc, p.target); r.low }, p.back(g.entry))
+        }
+
+        theorem allowed: Continue(j.own.using(c.body.features), c.prefix, d.middle, j.v.rip, z) {
+            have reg := r.init.registers(g, first);
+            have loaded := Location::read(p.worker, r.read);
+            have held: c.prefix.held(z) = r.init.held() := reg.held;
+            have room: j.own.using(c.body.features).Writes(Range::mk(r.init.held().request,
+                Source::Notify::request_size(c.prefix.win()))) := {
+                have pos: r.init.held().request = j.map.at(j.task.request) := r.init.request;
+                rw(pos);
+                g.request
+            };
+            have next := r.at(p, g, first);
+            Continue::mk(reg.pc, reg.up, { rw(g.entry.pc); loaded.grant },
+                { rw(held); r.init.held().stores(c.prefix.win(), room) },
+                Returning::At::mk(next.slot, next.destination, next.back))
+        }
+
+        theorem values(a: Linear): d.middle.memory(c.prefix, j.v.rip, z)(a) =
+            Effect::apply(z.mem, Project::params(r.init.map, j.task).handlers(
+                c.prefix.win(), r.init.map.at(j.syms.work), r.init.map.at(j.syms.done),
+            ))(a)
+        {
+            have held: c.prefix.held(z) = r.init.held() := r.init.registers(g, first).held;
+            have loaded := Location::read(p.worker, r.read);
+            rw(Middle::memory, held, g.entry.pc, Held::result, loaded.value.trans(r.work), p.callback, r.done);
+            have assigned := Project::params(r.init.map, j.task).installed(c.prefix.win(), z.mem,
+                r.init.map.at(j.syms.work), r.init.map.at(j.syms.done));
+            cong_fn(λ (m: Bytewise) => m(a), assigned)
+        }
+
+        theorem installed: Work::Frames(j.own, j.v, c.prefix.frame.spills(j.v), r.init.space, r.init.map,
+            r.init.history(p.entry, g).post().heap, d.middle.memory(c.prefix, j.v.rip, z))
+        {
+            have after := Project::installed(j.syms, r.init.live, r.init.frames);
+            after.same(r.values(p, g, first))
+        }
+    }
+}

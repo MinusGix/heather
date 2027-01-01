@@ -1,0 +1,77 @@
+// A direct address requires no extra read. For a constant slot
+// we need its eight readable bytes at resumption, separated from
+// the owner write if that write precedes the load.
+export import self::publish;
+import std::core::bool;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Tree;
+import x86::Thread::Ranges;
+
+namespace C::Object::Submit {
+    fn Location::Available(l: Location, c: Front, q: Middle, own: Rights, bias: Linear, m: Bytewise, h: Held) → Sort {
+        match l {
+            code => Unit,
+            slot(data, _, f) => {
+                let region := Range::mk(bias + data.address(), 8);
+                own.Reads(region)
+                    ∧ f.Installed(c.body.abi, bias, m)
+                    ∧ (q.method = Method::after → Range::mk(h.owner(c.prefix.win()), 8).Apart(region))
+            },
+        }
+    }
+
+    struct Read(own: Rights, c: Front, q: Middle, offset: ℕ, bias: Linear, m: Bytewise, h: Held) {
+        grant: q.lookup(own.using(c.body.features), c.pc(bias)),
+        value: h.read(c.prefix.win(), m, q.method, q.work.at(c.pc(bias))) = bias + c.body.local(offset),
+    }
+
+    theorem from_slot(
+        { own: Rights }, { c: Front }, { q: Middle }, { offset: ℕ }, { bias: Linear }, { m: Bytewise }, { h: Held },
+        indirect: q.method.indirect() = true,
+        bytes: own.Reads(Range::mk(q.work.at(c.pc(bias)), 8)),
+        value: m.word(64, 8, q.work.at(c.pc(bias))) = bias + c.body.local(offset),
+        apart: q.method = Method::after
+            → Range::mk(h.owner(c.prefix.win()), 8).Apart(Range::mk(q.work.at(c.pc(bias)), 8)),
+    ): Read(own, c, q, offset, bias, m, h) {
+        have access := Rights::reading(own := own.using(c.body.features), _, 8, bytes);
+        have grant: q.lookup(own.using(c.body.features), c.pc(bias)) := {
+            rw(Middle::lookup);
+            match q.method {
+                immediate => Triv,
+                before => access,
+                after => access,
+            }
+        };
+        Read::mk(grant, {
+            rw(Held::read);
+            match eq: q.method generalizing (indirect) {
+                immediate => false_elim(impossible_ft(indirect)),
+                before => value,
+                after => {
+                    have same := Bytewise::write_elsewhere(m, 8, h.owner(c.prefix.win()), h.loop, _, apart(eq));
+                    Bytewise::same_word(_, m, 64, 8, q.work.at(c.pc(bias)), same).trans(value)
+                },
+            }
+        })
+    }
+
+    theorem Location::read(
+        { l: Location }, { c: Front }, { q: Middle }, { offset: ℕ },
+        binds: l.Binds(c, q, offset),
+        { own: Rights }, { bias: Linear }, { m: Bytewise }, { h: Held },
+        g: l.Available(c, q, own, bias, m, h),
+    ): Read(own, c, q, offset, bias, m, h) {
+        match l generalizing (binds, g) {
+            code => Read::mk({ rw(Middle::lookup, binds.left); Triv }, {
+                rw(Held::read, binds.left);
+                binds.right.at(bias)
+            }),
+            slot(data, ref, f) => {
+                have reached: q.work.at(c.pc(bias)) = bias + data.address() := binds.right.object.at(bias);
+                from_slot(binds.left, { rw(reached); g.left }, binds.right.value(g.right.left),
+                    λ eq => { rw(reached); g.right.right(eq) })
+            },
+        }
+    }
+}

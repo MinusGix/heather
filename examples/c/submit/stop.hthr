@@ -1,0 +1,99 @@
+// The next nested call is at the linked lock, with the lock's
+// native address in the first argument register. Keep the node for
+// the subsequent queue insertion and all six installed pointer facts.
+export import self::resumed;
+import std::data::bitvec::ring;
+import std::data::bitvec::resize;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct AtLock(x: Source::Submit::Input, c: Front, d: Publish, p: CheckedPost(x, c, d),
+        j: Request, g: j.admitted(c), service: Source::Submit::Service, w: View) {
+        u: View,
+        z: View,
+        first: j.once(x, c, u),
+        restart: Restart(c, d, j, service, u, z),
+        source: Source::Submit::Runs(x, c.prefix.win(), j.syms, j.task, service, restart.init.history(p.entry, g)),
+        call: Returning::Enter(d.middle.lock, j.v.rip, c.prefix.frame.sp(j.v), d.middle.memory(c.prefix, j.v.rip, z), w),
+        pc: w.rip = d.middle.lock.target(j.bias),
+        caller: Called(j.own, w),
+        arg: c.prefix.input(w).loop = d.guard(j.bias),
+        aligned: w.gpr.rsp.resize(4) = j.v.gpr.rsp.resize(4),
+        ticket: d.middle.held(c.prefix.frame.abi, j.v.rip, w) = Ticket::mk(
+            restart.init.map.at(restart.init.history(p.entry, g).post().node), d.guard(j.bias),
+        ),
+        stable: c.prefix.frame.stable(j.v, w),
+        frames: Work::Frames(j.own, j.v, c.prefix.frame.spills(j.v), restart.init.space, restart.init.map,
+            restart.init.history(p.entry, g).post().heap, w.mem),
+    }
+
+    namespace Restart({ c: Front }, { d: Publish }, { j: Request }, { service: Source::Submit::Service },
+        { u, z: View }, r: Restart(c, d, j, service, u, z),
+        { x: Source::Submit::Input }, p: CheckedPost(x, c, d), g: j.admitted(c), first: j.once(x, c, u)) {
+        theorem node: c.prefix.held(z).node = r.init.map.at(r.init.history(p.entry, g).post().node) {
+            have held: c.prefix.held(z) = r.init.held() := r.init.registers(g, first).held;
+            have eq := r.init.source(p.entry, g).node;
+            rw(held, eq, Source::Submit::Task::job, r.init.map.index, r.init.map.index, Linear::plus_plus);
+            rw(Initialized::held, Params::held);
+            match c.prefix.win() {
+                false => Refl(),
+                true => Refl(),
+            }
+        }
+
+        theorem arrived(
+            { w: View },
+            end: Locking(c.prefix, d.middle, j.v.rip, z, w),
+        ): AtLock(x, c, d, p, j, g, service, w) {
+            have reg := r.init.registers(g, first);
+            have call := end.call;
+            rw(reg.stack) in call;
+            have mutex: d.middle.mutex.at(j.v.rip) = d.guard(j.bias) := { rw(g.entry.pc); p.guard(j.bias) };
+            have frame := p.entry.frame(j.v);
+            have last := end.stable;
+            have before := reg.stable;
+            rw(Work::Activation::stable) in last;
+            rw(Work::Activation::stable) in before;
+            AtLock::mk(u, z, first, r, r.init.source(p.entry, g), call,
+                { rw(call.pc, g.entry.pc); p.target(j.bias) }, end.call.called(r.at(p, g, first)),
+                end.first.trans(mutex), { rw(call.stack); frame.alignment },
+                { rw(end.ticket, r.node(p, g, first), mutex); Refl() },
+                last.trans(before), frame.nested(r.installed(p, g, first), r.init.free, call))
+        }
+
+        theorem continue_at: Eventually(j.own, AtLock(x, c, d, p, j, g, service), z) {
+            have path := p.run(g.entry, r.allowed(p, g, first));
+            Eventually::weaken(own := j.own, v := z, P := Locking(c.prefix, d.middle, j.v.rip, z),
+                Q := AtLock(x, c, d, p, j, g, service), path, λ _ ends => r.arrived(p, g, first, ends))
+        }
+    }
+
+    // For each actual call, provide an execution of the initializer
+    // and the correspondence between its result and the post-call
+    // memory. Divergence does not satisfy this hypothesis.
+    fn Initializer(
+        x: Source::Submit::Input,
+        c: Front,
+        d: Publish,
+        j: Request,
+        service: Source::Submit::Service,
+    ) → Sort(1) {
+        (u: View) → j.once(x, c, u) → Eventually(j.own, Restart(c, d, j, service, u), u)
+    }
+
+    theorem CheckedPost::through(
+        { x: Source::Submit::Input }, { c: Front }, { d: Publish }, p: CheckedPost(x, c, d), { j: Request },
+        g: j.admitted(c), { service: Source::Submit::Service },
+        init: Initializer(x, c, d, j, service),
+    ): Eventually(j.own, AtLock(x, c, d, p, j, g, service), j.v) {
+        Eventually::then(own := j.own, P := j.once(x, c), Q := AtLock(x, c, d, p, j, g, service), v := j.v,
+            p.entry.start(g), λ u first => Eventually::then(own := j.own, P := Restart(c, d, j, service, u),
+                Q := AtLock(x, c, d, p, j, g, service), v := u,
+                init(u, first), λ _ r => r.continue_at(p, g, first)))
+    }
+}

@@ -1,0 +1,84 @@
+// A returning initializer is a service boundary. The result names
+// its own heap and allocation map. Reuse only the two argument
+// addresses still held by the caller and the three required fields.
+export import self::start;
+export import self::reading;
+export import examples::c::tactic::callee;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Ranges;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct Request {
+        own: Rights,
+        bias: Linear,
+        space: Store::Space,
+        map: Transfer::Layout(space),
+        before: Store::Pointers::Heap,
+        task: Source::Submit::Task,
+        count: u32,
+        syms: Source::Submit::Symbols,
+        v: View,
+    }
+
+    namespace Request(j: Request) {
+        fn admitted(c: Front) → Sort {
+            Admit(j.own, c, j.bias, j.space, j.map, j.before, j.task, j.count, j.syms, j.v)
+        }
+
+        fn once(x: Source::Submit::Input, c: Front, u: View) → Sort {
+            OnceAt(x, j.own, c, j.bias, j.space, j.map, j.before, j.task, j.count, j.syms, j.v, u)
+        }
+
+        fn setup(c: Front) → Source::Submit::Once { j.task.setup(c.prefix.win(), j.syms, j.before, j.count) }
+    }
+
+    struct Initialized(c: Front, j: Request, service: Source::Submit::Service, u, z: View) {
+        back: HasReturned(u, z),
+        more: Work::extra(c.prefix.frame.abi, z) = Work::extra(c.prefix.frame.abi, u),
+        space: Store::Space,
+        map: Transfer::Layout(space),
+        heap: Store::Pointers::Heap,
+        reply: service(j.syms.guard, j.syms.init, j.space, j.setup(c).heap, space, heap),
+        request: map.at(j.task.request) = j.map.at(j.task.request),
+        loop: map.at(j.task.loop) = j.map.at(j.task.loop),
+        live: Store::Region(space, j.task.request, Source::Notify::request_size(c.prefix.win()), true),
+        kept: Store::Pointers::Preserves(j.setup(c).heap, heap, j.task.prefix(c.prefix.win()), 24),
+        frames: Work::Frames(j.own, j.v, c.prefix.frame.spills(j.v), space, map, heap, z.mem),
+        free: map.Excludes(c.prefix.frame.slot(j.v)),
+    }
+
+    namespace Initialized({ c: Front }, { j: Request }, { service: Source::Submit::Service },
+        { u, z: View }, r: Initialized(c, j, service, u, z)) {
+        fn held → Held { Project::params(r.map, j.task).held(c.prefix.win()) }
+
+        theorem same: r.held() = Project::params(j.map, j.task).held(c.prefix.win()) {
+            rw(held, Params::held, Project::params, r.request, r.loop);
+            Refl()
+        }
+
+        theorem registers({ x: Source::Submit::Input }, g: j.admitted(c), first: j.once(x, c, u)):
+            Work::Resumption(c.prefix.frame, c.prefix.once, j.v, z, c.prefix.saved, r.held())
+        {
+            rw(r.same, -g.args);
+            by c_callee(first.init.call, first.init.stable, first.init.held, r.back, r.more)
+        }
+
+        fn history(
+            { x: Source::Submit::Input },
+            p: Public(x, c),
+            g: j.admitted(c),
+        ) → Source::Submit::History(x, c.prefix.win(), j.syms, j.task) {
+            Source::Submit::History::mk(p.parsed, j.space, j.before, j.count, g.ready, r.space, r.heap, r.live, r.kept)
+        }
+
+        theorem source({ x: Source::Submit::Input }, p: Public(x, c), g: j.admitted(c)):
+            Source::Submit::Runs(x, c.prefix.win(), j.syms, j.task, service, r.history(p, g))
+        {
+            r.history(p, g).run(service := service, r.reply)
+        }
+    }
+}

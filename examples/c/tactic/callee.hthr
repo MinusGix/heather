@@ -1,0 +1,31 @@
+// Resume a nested call. Keep arbitrary decoded values in the
+// nonvolatile registers and vectors, together with the obligations
+// for the caller's eventual epilogue. The heap needs its own proof.
+export import self::activation;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    struct Resumption<A>(f: Activation, edge: Reloc::Edge, v, z: View, fields: Saved → Other → A, value: A) {
+        pc: z.rip = edge.resume(v.rip),
+        stack: z.gpr.rsp = f.sp(v),
+        up: z.flags.df = false,
+        held: fields(z.saved(), extra(f.abi, z)) = value,
+        stable: f.stable(v, z),
+    }
+}
+
+theorem c_callee<A>(
+    { f: C::Object::Work::Activation }, { edge: C::Object::Reloc::Edge }, { v, u, z: View },
+    { fields: Saved → C::Object::Work::Other → A }, { value: A }, { m: Bytewise },
+    enter: C::Object::Returning::Enter(edge, v.rip, f.sp(v), m, u),
+    kept: f.stable(v, u),
+    held: fields(u.saved(), C::Object::Work::extra(f.abi, u)) = value,
+    back: HasReturned(u, z),
+    more: C::Object::Work::extra(f.abi, z) = C::Object::Work::extra(f.abi, u),
+): C::Object::Work::Resumption(f, edge, v, z, fields, value) {
+    have after := enter.resume(back);
+    have saved := C::Object::Work::keep(f.stay, back.saved, more, back.kept);
+    C::Object::Work::Resumption::mk(after.pc, after.stack, after.up, { rw(back.saved, more); held }, saved.trans(kept))
+}
