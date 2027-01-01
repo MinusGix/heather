@@ -268,6 +268,7 @@ namespace Native::Owning::InHeap {
             set(_, _, o, xs, _) with (rest) => match o generalizing (xs) {
                 owning(o) => match o generalizing (xs) {
                     write_block(w) => [xs.fst.n, ..rest],
+                    clear_block(_) => [xs.fst.n, ..rest],
                     _ => rest,
                 },
                 _ => rest,
@@ -383,6 +384,7 @@ namespace Native::Owning::InHeap {
             owning(o) => match o {
                 take_block(_) => true,
                 write_block(_) => true,
+                clear_block(_) => true,
                 _ => rest,
             },
             _ => rest,
