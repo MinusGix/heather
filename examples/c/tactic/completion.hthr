@@ -1,0 +1,22 @@
+// An assembly proposal can use shorter instruction terms, provided
+// they are equal to the complete decoded code. No caller may supply
+// a different symbol, a nonzero starting offset or another ABI.
+export import examples::c::notify::checked;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_completion(
+    { x: C::Source::Notify::Input }, { t: C::Object::Target }, { b: C::Object::Reloc::Body }, { code: Code },
+    parsed: C::Source::Notify::Verified(x, C::Object::Notify::win(t)),
+    decoded: b.Of(b"uv__queue_done"),
+    path: C::Object::Notify::Executes(t, code),
+    exact: code = b.lines,
+    abi: OrSay(b.abi = t, "the completion uses another ABI") := by compute,
+    local: OrSay(b.r.binding = C::Object::Binding::local, "expected a local completion handler") := by compute,
+    start: OrSay(b.r.skip = 0, "the body omits its entry") := by compute,
+    basic: OrSay(b.features = [], "the completion needs an extra CPU feature") := by compute,
+): C::Object::Notify::Checked(x, t, b) {
+    rw(exact) in path;
+    C::Object::Notify::Checked::mk(parsed, abi, local, start, basic, decoded, path)
+}
