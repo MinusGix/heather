@@ -985,6 +985,16 @@ def exercise(tmp):
     refuses(tmp / "bad_activation.hthr", ACTIVATION, activation, "insufficient caller home space",
             "call violates stack alignment", "return slot may overlap the caller",
             "home area may overlap the caller", marker="c_activation")
+    depth_source = (ACTIVATION.replace("tactic::activation", "tactic::extent")
+                    .replace("Fits(", "FrameLayout(").replace("c_activation", "c_stack_layout"))
+    errors = refuses(tmp / "bad_layout.hthr", depth_source, activation,
+                     "insufficient caller home space", "call violates stack alignment",
+                     "frame exceeds the address space", marker="c_stack_layout")
+    for msg, hint in zip(errors, ("insufficient caller home space", "call violates stack alignment",
+                                 "frame exceeds the address space", "frame exceeds the address space"), strict=True):
+        if hint not in msg:
+            raise ValueError(msg)
+    depth = list(activation)
     outputs = re.findall(r"theorem (\w+)\(", OUTPUTS)
     errors = refuses(tmp / "bad_outputs.hthr", OUTPUTS, outputs, "machine store exceeds region",
                      "machine load exceeds region", "machine access exceeds region", marker="a machine store exceeds")
@@ -1032,7 +1042,7 @@ def exercise(tmp):
         if hint not in msg:
             raise ValueError(msg)
     count = sum(map(len, (entries, schedule, interact, iterate, then, safe, protocol, keep, outputs,
-                          activation, projection, across,
+                          activation, depth, projection, across,
                           assignments, traces, spans,
                           restored, updates, names, more, answers, fields)))
     print(f"Rejected {count} false or unsupported proofs", flush=True)

@@ -1,0 +1,149 @@
+// Reason about a whole region of the stack in byte offsets from
+// its low end. Allow arbitrary machine addresses and wrapping. Only
+// the total extent has to fit in the address space.
+export import self::activation;
+import std::core::logic;
+import std::data::bitvec::nat;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    theorem same_displacement(a, x, y: Linear, eq: a + x = a + y): x = y {
+        have after: x + a = y + a := BitVec::add_comm(x, a).trans(eq).trans(BitVec::add_comm(a, y));
+        have h := cong_fn(λ (i: Linear) => i - a, after);
+        rw(BitVec::add_sub_cancel, BitVec::add_sub_cancel) in h;
+        h
+    }
+
+    theorem intervals(
+        a, b: Linear, n, d, m: ℕ,
+        start: a + bv(d, 64) = b,
+        fits: n <= d,
+        total: d + m <= 2 ^ 64,
+    ): Range::mk(a, n).Apart(Range::mk(b, m)) {
+        λ x first second => {
+            let i := (x - a).to_nat();
+            let j := (x - b).to_nat();
+            have left: i < n := first;
+            have right: j < m := second;
+            have e: a + bv(i, 64) = a + bv(d + j, 64) := {
+                rw(-Linear::plus_plus(a, d, j), start);
+                Linear::reach(a, x).trans(Linear::reach(b, x).symm)
+            };
+            have same: i = d + j := {
+                have hi := BitVec::to_nat_of_nat(64, i, by omega);
+                have hj := BitVec::to_nat_of_nat(64, d + j, by omega);
+                hi.symm.trans(cong_fn(λ (v: Linear) => v.to_nat(), same_displacement(a, _, _, e))).trans(hj)
+            };
+            by omega
+        }
+    }
+
+    namespace Stack(s: Stack) {
+        theorem higher(
+            xs: List<Linear>, d, n: ℕ,
+            bound: saved(xs) + d + n <= 2^64,
+        ): s.Away(Range::mk(s.sp + bv(d, 64), n), xs) {
+            match xs generalizing (s, d, bound) {
+                [] => Triv,
+                [x, ..tail] with (ih) => {
+                    have room: saved(tail) + 8 + d + n <= 2^64 := bound;
+                    have next: s.push(x).sp + bv(8 + d, 64) = s.sp + bv(d, 64) := {
+                        rw(-Linear::plus_plus, s.one(x));
+                        Refl()
+                    };
+                    have rest := ih(s.push(x), 8 + d, by omega);
+                    rw(next) in rest;
+                    ⟨intervals(s.down(), _, 8, 8 + d, n, next, by omega, by omega), rest⟩
+                },
+            }
+        }
+
+        theorem keeps_top(xs: List<Linear>, bound: saved(xs) + 8 <= 2^64):
+            s.save(xs).mem.Agree(s.mem, Range::mk(s.sp, 8))
+        {
+            have clear := s.higher(xs, 0, 8, by omega);
+            rw(Linear::plus_zero) in clear;
+            s.keeps(_, xs, clear)
+        }
+
+        theorem lower(
+            xs: List<Linear>, a: Linear, n, d: ℕ,
+            base: a + bv(d, 64) = s.save(xs).sp,
+            fits: n <= d,
+            total: d + saved(xs) + 8 <= 2^64,
+        ): (r: Range) → s.SavedAt(xs, r) → Range::mk(a, n).Apart(r) {
+            match xs generalizing (s, base, total) {
+                [] => λ _ bad => false_elim(bad),
+                [x, ..tail] with (ih) => λ r slot => {
+                    have room: d + (saved(tail) + 8) + 8 <= 2^64 := total;
+                    have eq: a + bv(d, 64) = s.push(x).save(tail).sp := base;
+                    have which: (r = s.slot()) ∨ s.push(x).SavedAt(tail, r) := slot;
+                    or_elim(
+                        which,
+                        λ h => {
+                            have next: a + bv(d + saved(tail), 64) = s.down() := {
+                                rw(-Linear::plus_plus, eq);
+                                s.push(x).all(tail)
+                            };
+                            rw(h);
+                            intervals(a, s.down(), n, d + saved(tail), 8, next, by omega, by omega)
+                        },
+                        ih(s.push(x), eq, by omega, r),
+                    )
+                },
+            }
+        }
+    }
+
+    theorem below_frame(
+        v: View, xs: List<Linear>, a: Linear, n, d: ℕ,
+        origin: a + bv(d, 64) = begin(v).save(xs).sp,
+        fits: n <= d,
+        total: d + saved(xs) + 8 <= 2^64,
+    ): Separate(v, xs, Range::mk(a, n)) {
+        have next: a + bv(d + saved(xs), 64) = v.gpr.rsp := { rw(-Linear::plus_plus, origin); begin(v).all(xs) };
+        check_saves(intervals(a, v.gpr.rsp, n, d + saved(xs), 8, next, by omega, total),
+            begin(v).lower(xs, a, n, d, origin, fits, total))
+    }
+
+    struct FrameLayout(f: Activation, v: View) {
+        fits: Fits(f, v),
+        total: f.depth(v) + 8 <= 2^64,
+    }
+
+    theorem FrameLayout::length({ f: Activation }, { v: View }, h: FrameLayout(f, v)): saved(f.spills(v)) + 8 <= 2^64 {
+        have room: 8 + f.reserve + saved(f.spills(v)) + 8 <= 2^64 := h.total;
+        by omega
+    }
+
+    theorem layout(
+        f: Activation, v: View,
+        space: home(f.abi) <= f.reserve,
+        aligned: bv(f.depth(v), 64).resize(4) = bv(0, 4),
+        total: f.depth(v) + 8 <= 2^64,
+    ): FrameLayout(f, v) {
+        let xs := f.spills(v);
+        have room: 8 + f.reserve + saved(xs) + 8 <= 2^64 := total;
+        have origin: Returning::down(f.sp(v)) + bv(8 + f.reserve, 64) = f.saved(v).sp := {
+            rw(-Linear::plus_plus, Returning::down, BitVec::add_assoc(f.sp(v), bv(8, 64).neg(), bv(8, 64)), BitVec::neg_add, BitVec::add_zero);
+            f.origin(v)
+        };
+        FrameLayout::mk(Fits::mk(space, aligned,
+            below_frame(v, xs, Returning::down(f.sp(v)), 8, 8 + f.reserve, origin, by omega, room),
+            below_frame(v, xs, f.sp(v), home(f.abi), f.reserve, f.origin(v), space, by omega)), total)
+    }
+}
+
+theorem c_stack_layout(
+    { f: C::Object::Work::Activation }, v: View,
+    space: OrSay(Nat::le_bool(C::Object::Work::home(f.abi), f.reserve) = true, "insufficient caller home space") := by compute,
+    total: OrSay(f.depth(v) + 8 <= 2^64, "frame exceeds the address space") := by omega,
+    aligned: OrSay(bv(f.depth(v), 64).resize(4) = bv(0, 4), "call violates stack alignment") := by compute,
+): C::Object::Work::FrameLayout(f, v) {
+    C::Object::Work::layout(f, v, le_of_leb(space), aligned, total)
+}

@@ -1,6 +1,6 @@
-// Three different frame layouts preserve alignment. The third word
-// in the Linux caller may itself be a scratch register.
-import self::activation;
+// Frame layouts that preserve alignment, including a scratch push
+// on Linux and all eight saved integer registers on Windows.
+import self::unwind;
 import std::data::list::list;
 import x86::Thread::Calls;
 import x86::Thread::View::{ View };
@@ -19,4 +19,28 @@ namespace C::Object::Work::FrameExamples {
     theorem full(v: View): Fits(large, v) { by c_activation(v) }
 
     theorem reserved(v: View): Fits(windows, v) { by c_activation(v) }
+
+    fn worker → Activation {
+        Activation::mk(Target::windows, λ v => [
+            v.gpr.r15, v.gpr.r14, v.gpr.r13, v.gpr.r12, v.gpr.rbp, v.gpr.rdi, v.gpr.rsi, v.gpr.rbx,
+        ], 40, λ _ _ => [])
+    }
+
+    theorem checked(v: View): FrameLayout(worker, v) { by c_stack_layout(v) }
+
+    theorem loads(own: Rights, v, z: View, h: Home(own, v, worker.spills(v), z.mem), sp: z.gpr.rsp = worker.sp(v)):
+        Unwind(own, z.mem, v, z.gpr.rsp + bv(40, 64), [
+            v.gpr.rbx, v.gpr.rsi, v.gpr.rdi, v.gpr.rbp, v.gpr.r12, v.gpr.r13, v.gpr.r14, v.gpr.r15,
+        ])
+    {
+        checked(v).restore(h, sp)
+    }
+
+    theorem second(
+        own: Rights, v, z: View,
+        h: Home(own, v, worker.spills(v), z.mem),
+        sp: z.gpr.rsp = worker.sp(v),
+    ): Pop(own, z.mem, z.gpr.rsp + bv(40, 64) + bv(8, 64), v.gpr.rsi) {
+        loads(own, v, z, h, sp).right.left
+    }
 }

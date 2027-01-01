@@ -1,0 +1,66 @@
+// One induction for all stack loads in a restoring epilogue. At
+// the bottom of the list the original caller's return address is
+// still present. A tail call can leave it there for its callee.
+export import self::extent;
+import std::core::logic;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    fn Unwind(own: Rights, m: Bytewise, v: View, a: Linear, words: List<Linear>) → Sort {
+        match words generalizing (a) {
+            [] => (a = v.gpr.rsp) ∧ Pop(own, m, a, v.returnTo()),
+            [x, .._] with (rest) => Pop(own, m, a, x) ∧ rest(a + bv(8, 64)),
+        }
+    }
+
+    theorem Stack::unwind(
+        s: Stack, own: Rights, m: Bytewise, v: View, xs, older: List<Linear>,
+        bound: saved(xs) + 8 <= 2^64,
+        writes: s.Writes(own, xs),
+        intact: (r: Range) → s.SavedAt(xs, r) → m.Agree(s.save(xs).mem, r),
+        before: Unwind(own, m, v, s.sp, older),
+    ): Unwind(own, m, v, s.save(xs).sp, rev_acc(xs, older)) {
+        match xs generalizing (s, older, bound, writes, intact, before) {
+            [] => before,
+            [x, ..tail] with (ih) => {
+                let t := s.push(x);
+                have room: saved(tail) + 8 + 8 <= 2^64 := bound;
+                have fits: saved(tail) + 8 <= 2^64 := by omega;
+                have now: m.Agree(t.save(tail).mem, s.slot()) := intact(s.slot(), Inl(Refl()));
+                have saved_word: m.word(64, 8, t.sp) = x :=
+                    Bytewise::same_word(m, _, 64, 8, t.sp, now).trans(
+                        Bytewise::same_word(_, _, 64, 8, t.sp, t.keeps_top(tail, fits))
+                    ).trans(s.returns(x));
+                have pop: Pop(own, m, t.sp, x) := Pop::mk(λ j h => Inr(writes.left(j, h)), saved_word);
+                have rest: Unwind(own, m, v, t.sp + bv(8, 64), older) := { rw(s.one(x)); before };
+                ih(t, [x, ..older], fits, writes.right, λ r h => intact(r, Inr(h)), ⟨pop, rest⟩)
+            },
+        }
+    }
+
+    theorem Home::unwind(
+        { own: Rights }, { v: View }, { xs: List<Linear> }, { m: Bytewise },
+        h: Home(own, v, xs, m),
+        bound: saved(xs) + 8 <= 2^64,
+    ): Unwind(own, m, v, begin(v).save(xs).sp, rev_fast(xs)) {
+        have back := h.address(begin(v).keeps_top(xs, bound));
+        begin(v).unwind(own, m, v, xs, [], bound, h.pushes, λ r cell => h.intact(r, Inr(cell)), ⟨Refl(), back⟩)
+    }
+
+    theorem FrameLayout::restore(
+        { f: Activation }, { v: View },
+        ok: FrameLayout(f, v),
+        { own: Rights }, { m: Bytewise },
+        h: Home(own, v, f.spills(v), m),
+        { a: Linear },
+        at: a = f.sp(v),
+    ): Unwind(own, m, v, a + bv(f.reserve, 64), rev_fast(f.spills(v))) {
+        rw(at, f.origin(v));
+        h.unwind(ok.length)
+    }
+}
