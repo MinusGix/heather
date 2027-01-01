@@ -579,6 +579,53 @@ They have real scheduling and a visit counter for instrumentation.
 The source example allows a specific schedule and models the work
 service as preserving its heap.
 
+### Return to the caller of the linked completion handler
+
+The source theorem determines a heap **before** the decrement
+from the original submission and the moves on the two threads.
+[`ready_job`](dispatching.hthr) recovers the owner, request,
+active count and optional handler there. [`Checked::deliver`](actual.hthr)
+uses that state to start a checked execution at the local
+`uv__queue_done` symbol.
+
+| From | To | What follows |
+| --- | --- | --- |
+| Entry with the embedded job and status zero | Indirect jump or return | [The completion code](../notify/checked.hthr) unregisters the request, then reloads the actual function pointer. |
+| Null pointer | Original caller | [`resume`](invoke.hthr) needs no application code or grant to write `data`. |
+| Non-null pointer | Application entry | The request, status, code address and the caller's saved return address follow from the [jump proof](../notify/route.hthr). |
+| Application entry | Original caller | [`Verified::finish`](returning.hthr) writes eight zero bytes. It relates the whole resulting memory to the source heap, including untouched fields. The return restores the stack, saved registers and Windows nonvolatile vector lanes. |
+| Either return | [`Readout`](readout.hthr) | Read a four-byte zero at the count address. Read zero or the address of the live token at the request. If the token address is nonzero, a zero value here is equivalent to a callback being present. |
+
+[The application reader](../writes/handler.hthr) consumes the
+entire expanded function. It binds the first parameter in a
+typed assignment block and requires a separate unused integer
+parameter. [`Accepted::result`](application.hthr) relates running
+that full definition to the single-statement rule used by the
+source proof.
+
+[`Image::run`](image.hthr) uses the same load bias for both symbols.
+It assumes sound code and data permissions, the loaded intervals,
+a valid call frame and a representation of the derived source
+heap at entry to the completion handler. It checks the two local
+functions through return to the event-loop code. The earlier
+source executions still use the specified service replies.
+There is no assumption that the two compiler builds give a
+symbol the same address.
+
+A selection containing `Checked::deliver`, `Verified::finish`,
+`Readout::null` and `Accepted::result` replayed 12,944 entries
+in both kernels (358 ms arena and 12.03 s reference). Use the
+[replay commands](#run-ordinary-jobs-from-startup-to-shutdown)
+with `src=examples/c/threadpool/actual.hthr`, this selection and
+`--fuel 200000000` for both replays.
+
+```sh
+d=C::Source::Links::Queue::Callback::Demo
+target/release/examples/proof_slice "$src" target/history.k1 target/history-proof \
+  "$d"::Checked::deliver "$d"::Readout::null "$d"::Accepted::result \
+  C::Object::Delivery::Verified::finish
+```
+
 ## Check the source
 
 Keep the [owner build and its compiler environment](../README.md#replace-the-enclosing-loop-calculation-in-a-callback).

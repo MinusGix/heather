@@ -1,0 +1,58 @@
+// At the actual indirect jump of uv__queue_done the worker has
+// finished and the count is already decremented. The application
+// returns directly to the caller of uv__queue_done.
+export import self::application;
+export import self::setter;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Delivery {
+    struct Verified(t: Target, text: Source::Text, file: List<Byte>, code: Code) {
+        source: Source::Links::Queue::Callback::Demo::Accepted(Notify::win(t), text),
+        object: Frame::Setter(t, file, b"delivered", slot, λ _ => 0, code),
+    }
+
+    struct Return(
+        t: Target, text: Source::Text, s: Store::Space, map: Transfer::Layout(s),
+        m: Store::Pointers::Heap, call: Source::Notify::Call, v, u, z: View,
+    ) {
+        source: Source::Links::Queue::Callback::Demo::handler(Notify::win(t)).run(text, s, m, call.request, call.status)
+            = Some(Store::Pointers::assign(m, call.request, None)),
+        change: slot.Written(t, u, 0, z),
+        memory: map.RepresentsPointers(Store::Pointers::assign(m, call.request, None), z.mem),
+        data: z.mem.word(64, 8, map.at(call.request)) = 0,
+        caller: HasReturned(v, z),
+        abi: Work::extra(t, z) = Work::extra(t, v),
+    }
+
+    theorem Verified::finish(
+        { t: Target }, { text: Source::Text }, { file: List<Byte> }, { code: Code },
+        proof: Verified(t, text, file, code),
+        { own: Rights }, { s: Store::Space }, { map: Transfer::Layout(s) }, { m: Store::Pointers::Heap },
+        { call: Source::Notify::Call }, { v, u: View }, at: Notify::At(own, t, s, map, v, call, u),
+        sound: Rights::Sound(own),
+        loaded: own.Holds(map.at(call.address), code.bytes()),
+        live: Store::Region(s, call.request, 8, true),
+        represented: map.RepresentsPointers(m, u.mem),
+        grant: own.Writes(Range::mk(map.at(call.request), 8)),
+        safe: Range::mk(map.at(call.request), 8).Apart(u.top()),
+    ): Eventually(own, Return(t, text, s, map, m, call, v, u), u) {
+        have address := first(t, u).trans(at.first);
+        have same: slot.block(t, u) = Range::mk(map.at(call.request), 8) :=
+            cong_fn(λ a => Range::mk(a, 8), address);
+        have ran := run(own := own, u := u, proof.object, sound, { rw(at.entry); loaded }, at.called,
+            { rw(same); grant }, { rw(same); safe });
+        have after := map.write_pointer(m, u.mem, call.request, None, live, represented);
+        Eventually::weaken(own := own, P := slot.Written(t, u, 0), v := u,
+            Q := Return(t, text, s, map, m, call, v, u), ran, λ z wrote =>
+            Return::mk(proof.source.exec(s, m, call.request, call.status, live), wrote,
+                { rw(wrote.memory, Frame::Input::store, address); after },
+                { rw(-address); wrote.readback(le_of_leb(Refl())) }, at.returned(wrote.back), at.extra(extra(wrote))))
+    }
+}

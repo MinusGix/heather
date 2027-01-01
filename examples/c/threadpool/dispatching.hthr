@@ -1,0 +1,46 @@
+// The heap on entry to uv__queue_done is already determined by
+// the request we submitted. Recover the object and count from
+// precisely the state after removal from the loop-local queue.
+export import self::application;
+import examples::c::tactic::region;
+import std::core::bool;
+import std::core::option;
+
+namespace C::Source::Links::Queue::Callback::Demo {
+    fn bytes(win, call: Bool) → Store::Subobject::Range {
+        config(win).chars(space, task(call).job(win))
+    }
+
+    theorem pointer_slot: Store::Region(space, request, 8, true) {
+        by c_region(room(false))
+    }
+
+    theorem counter(win, call: Bool): Store::Region(space, task(call).cell(win), 4, false) {
+        match win {
+            false => by c_region(whole(false)),
+            true => by c_region(whole(true)),
+        }
+    }
+
+    namespace Checked({ win: Bool }, c: Checked(win), call: Bool) {
+        fn dispatched → Store::Pointers::Heap {
+            let v := c.wake(call).study.verified;
+            c.b.relay(call).pickup().local(v).take(v).out
+        }
+
+        theorem ready_job: Notify::Ready(Notify::fields(win), space, c.dispatched(call),
+            bytes(win, call), task(call).job(win), task(call).record(1))
+        {
+            let v := c.wake(call).study.verified;
+            let head := c.b.relay(call).pickup().local(v);
+            have job := head.removed(head.take(v));
+            job.read.registered(job.fields, c.p.cancelled).data
+        }
+
+        theorem charged_heap: task(call).record(1).unregister(Notify::fields(win), c.dispatched(call)) =
+            c.charged(call).heap
+        {
+            Refl()
+        }
+    }
+}

@@ -1,0 +1,71 @@
+// Compare a complete preprocessed handler to the operation
+// used in the two-thread proof. The body is compiled with its own
+// argument names before comparison.
+export import self::receipt;
+export import examples::c::writes::handler;
+import examples::c::tactic::trace;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback::Demo {
+    fn handler(win: Bool) → Init::Handler {
+        Init::Handler::mk(b"delivered", b"uv_work_t", Notify::request_size(win),
+            [Init::Member::mk([b"data"], 0, Init::Kind::pointer(b"void"))])
+    }
+
+    fn clear → List<Init::Instruction<Unit, Unit>> {
+        [Init::Instruction::mk(Triv, 0, Init::Operand::null)]
+    }
+
+    fn Accepted(win: Bool, text: Text) → Sort {
+        handler(win).read(text) = Some(clear)
+    }
+
+    theorem block(win: Bool): scope(win).read(clear_data) = Some(clear) {
+        match win {
+            false => Refl(),
+            true => Refl(),
+        }
+    }
+
+    namespace Accepted(
+        { win: Bool }, { text: Text }, h: Accepted(win, text),
+    ) {
+        theorem exec(
+            s: Store::Space, m: Store::Pointers::Heap, arg: Store::Address, status: u32,
+            live: Store::Region(s, arg, 8, true),
+        ): handler(win).run(text, s, m, arg, status) = Some(Store::Pointers::assign(m, arg, None)) {
+            have body: handler(win).read(text) = Some(clear) := h;
+            have slot: Store::Region(s, Store::offset(arg, 0), 8, true) := { rw(Store::zero_offset); live };
+            have plan: Store::Writes::trace(s, m, binding(arg).actions(clear)) =
+                Some([Store::Writes::ptr(Store::offset(arg, 0), None)]) := by c_trace(⟨slot, Triv⟩, Triv);
+            rw(Store::zero_offset) in plan;
+            rw(Init::Handler::run, body, Option::bind_ret_l);
+            Store::Writes::commit(plan)
+        }
+
+        theorem same(s: Store::Space, m: Store::Pointers::Heap, arg: Store::Address, status: u32):
+            handler(win).run(text, s, m, arg, status) = binding(arg).eval(s, m, scope(win), clear_data)
+        {
+            have body: handler(win).read(text) = Some(clear) := h;
+            rw(Init::Handler::run, Init::Env::eval, body, block(win));
+            Refl()
+        }
+
+        theorem effect(s: State, status: u32, out: State):
+            (out.world = s.world ∧ handler(win).run(text, s.world.space, s.heap, request, status) = Some(out.heap))
+                ↔ app(win, s, Notify::Call::mk(finish, request, status), out)
+        {
+            rw(h.same(s.world.space, s.heap, request, status));
+            ⟨λ left => ⟨Refl(), left⟩, λ right => right.right⟩
+        }
+
+        theorem result(c: Checked(win), out: State):
+            (out.world = c.charged(true).world ∧ handler(win).run(text, c.charged(true).world.space,
+                c.charged(true).heap, request, 0) = Some(out.heap)) ↔ out = c.output(true)
+        {
+            h.effect(c.charged(true), 0, out).trans(c.effect(out))
+        }
+    }
+}

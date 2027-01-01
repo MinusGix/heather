@@ -1,0 +1,50 @@
+// Return from a pointer setter reached by a tail jump. Decode the
+// complete setter symbol, place it in the caller's code image and
+// carry the exact byte change back to the original caller.
+export import examples::c::frame::writes;
+export import examples::c::notify::route;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Object::Delivery {
+    fn slot → Frame::Input { Frame::Input::mk(0, 8, []) }
+
+    theorem first(t: Target, v: View): slot.block(t, v).start = Work::first(t, v) {
+        match t {
+            sysv => Refl(),
+            windows => Refl(),
+        }
+    }
+
+    theorem extra(
+        { t: Target }, { u, z: View },
+        written: slot.Written(t, u, 0, z),
+    ): Work::extra(t, z) = Work::extra(t, u) {
+        match t generalizing (written) {
+            sysv => Refl(),
+            windows => {
+                have kept: z.gpr.rdi = u.gpr.rdi ∧ z.gpr.rsi = u.gpr.rsi := written.extra;
+                rw(Work::extra, Work::vectors, kept.left, kept.right, written.vectors);
+                Refl()
+            },
+        }
+    }
+
+    theorem run(
+        { own: Rights }, { t: Target }, { file, name: List<Byte> }, { code: Code }, { u: View },
+        checked: Frame::Setter(t, file, name, slot, λ _ => 0, code),
+        sound: Rights::Sound(own),
+        loaded: own.Holds(u.rip, code.bytes()),
+        call: Called(own, u),
+        write: own.Writes(slot.block(t, u)),
+        apart: slot.block(t, u).Apart(u.top()),
+    ): Eventually(own, slot.Written(t, u, 0), u) {
+        checked.run(own, u, CPU::basic(own, sound, u.rip, code, checked.decoded, loaded), call, write, apart)
+    }
+}

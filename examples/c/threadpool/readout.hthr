@@ -1,0 +1,68 @@
+// One observable test on the two returned fields. A null pointer
+// is encoded by zero. Distinguishing a retained live token also
+// needs the external address assignment to keep that token nonnull.
+export import self::returning;
+export import self::dispatching;
+import examples::c::store::view;
+import std::core::bool;
+import std::core::option;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Source::Links::Queue::Callback::Demo {
+    struct Readout(win, call: Bool, map: Object::Transfer::Layout(space), m: Bytewise) {
+        count: m.word(32, 4, map.at(task(call).cell(win))) = 0,
+        data: m.word(64, 8, map.at(request)) = if call { 0 } else { map.at(token) },
+    }
+
+    theorem Readout::null(
+        { win, call: Bool }, { map: Object::Transfer::Layout(space) }, { m: Bytewise },
+        got: Readout(win, call, map, m),
+        valid: map.at(token) ≠ 0,
+    ): m.word(64, 8, map.at(request)) = 0 ↔ call = true {
+        rw(got.data);
+        match call {
+            false => ⟨λ h => false_elim(valid(h)), λ h => impossible_ft(h)⟩,
+            true => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+        }
+    }
+
+    theorem Receipt::inspect(
+        { win, call: Bool }, { c: Checked(win) },
+        receipt: Receipt(win, c, call),
+        { map: Object::Transfer::Layout(space) }, { m: Bytewise },
+        rep: map.RepresentsPointers(c.output(call).heap, m),
+    ): Readout(win, call, map, m) {
+        have n := map.read_scalar(rep, counter(win, call), receipt.active);
+        have p := map.read_pointer(_, m, request, _, pointer_slot.readable, rep, receipt.data);
+        Readout::mk(n, {
+            rw(p);
+            match call {
+                false => Refl(),
+                true => Refl(),
+            }
+        })
+    }
+
+    struct Returned(t: Object::Target, c: Checked(Object::Notify::win(t)), call: Bool,
+        map: Object::Transfer::Layout(space), v, z: View) {
+        source: Receipt(Object::Notify::win(t), c, call),
+        reply: HasReturned(v, z),
+        abi: Object::Work::extra(t, z) = Object::Work::extra(t, v),
+        memory: map.RepresentsPointers(c.output(call).heap, z.mem),
+        read: Readout(Object::Notify::win(t), call, map, z.mem),
+    }
+
+    theorem clear_stack(
+        { map: Object::Transfer::Layout(space) }, { r: Range },
+        free: Object::Dequeue::Unused(map, r),
+    ): Range::mk(map.at(request), 8).Apart(r) {
+        λ a there here => {
+            let i := Bits::toNat(a - map.at(request));
+            have live := Object::Transfer::live_at(pointer_slot, i, there);
+            free(_, live, { rw(map.recover(request, a)); here })
+        }
+    }
+}

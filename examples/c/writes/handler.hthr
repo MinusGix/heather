@@ -1,0 +1,53 @@
+// A whole callback with a pointer parameter and an unused int.
+// Reuse the assignment reader for the body. Bind the parsed
+// parameter name to the object, never a caller-chosen free name.
+export import self::execute;
+import examples::c::links::declaration;
+import examples::c::strings::header;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Init {
+    struct Handler {
+        id: Text,
+        record: Text,
+        size: ℕ,
+        fields: List<Member>,
+    }
+
+    namespace Handler(f: Handler) {
+        fn scope(arg: Text) → Scope<Unit, Unit> {
+            Scope::mk([Root::mk(arg, Triv, f.size, f.fields)], [])
+        }
+
+        fn syntax → Parser<Text, Text × List<Statement>> {
+            let _ <- Strings::match_words([b"void", f.id, b"(", f.record, b"*"]);
+            let arg <- name(standard);
+            let status <- Strings::match_words([b",", b"int"]).then(name(standard));
+            let _ <- Strings::match_words([b")", b"{"]);
+            if Links::distinct([f.id, f.record, arg, status]) {
+                let body <- block.before(symbol(b"}"));
+                Parser::pure((arg, body))
+            } else {
+                Parser::fail("distinct callback, type and parameter names")
+            }
+        }
+
+        fn read(text: Text) → Option<List<Instruction<Unit, Unit>>> {
+            let def <- ByteText::read(f.syntax(), text);
+            f.scope(def.fst).compile(def.snd)
+        }
+
+        fn run(
+            text: Text,
+            s: Store::Space,
+            m: Store::Pointers::Heap,
+            p: Store::Address,
+            status: u32,
+        ) → Option<Store::Pointers::Heap> {
+            let code <- f.read(text);
+            let env: Env<Unit, Unit> := Env::mk(λ _ => p, λ _ => None);
+            env.run(s, m, code)
+        }
+    }
+}

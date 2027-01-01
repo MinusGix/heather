@@ -1,0 +1,75 @@
+// Split at the machine's exit from uv__queue_done. The caller
+// lends no application code or write permission on the null path.
+export import self::readout;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Pieces;
+import x86::Thread::Path;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Source::Links::Queue::Callback::Demo {
+    struct Mounted(own: Rights, t: Object::Target, map: Object::Transfer::Layout(space)) {
+        text: Text,
+        file: List<Byte>,
+        code: x86::Thread::Path::Code,
+        checked: Object::Delivery::Verified(t, text, file, code),
+        loaded: own.Holds(map.at(finish), code.bytes()),
+        grant: own.Writes(Range::mk(map.at(request), 8)),
+    }
+
+    namespace Checked(
+        { t: Object::Target }, c: Checked(Object::Notify::win(t)),
+        { own: Rights }, { map: Object::Transfer::Layout(space) }, { v, u: View },
+    ) {
+        theorem invoke(
+            at: Object::Notify::At(own, t, space, map, v, Notify::Call::mk(finish, request, 0), u),
+            sound: Rights::Sound(own), mounted: Mounted(own, t, map),
+            represented: map.RepresentsPointers(c.charged(true).heap, u.mem),
+            free: Object::Dequeue::Unused(map, v.top()),
+        ): Eventually(own, Returned(t, c, true, map, v), u) {
+            have safe := clear_stack(free);
+            have ran := mounted.checked.finish(at, sound, mounted.loaded, pointer_slot, represented, mounted.grant,
+                { rw(View::top, at.tail.sp); safe });
+            have source := c.run(true);
+            Eventually::weaken(own := own, v := u, Q := Returned(t, c, true, map, v), ran, λ z answer =>
+                Returned::mk(source, answer.caller, answer.abi, answer.memory, source.inspect(answer.memory)))
+        }
+
+        theorem resume(
+            call: Bool,
+            sound: Rights::Sound(own),
+            service: call = true → Mounted(own, t, map),
+            free: Object::Dequeue::Unused(map, v.top()),
+            route: Object::Notify::Route(own, t, map, v, delivered(task(call)), u),
+            represented: map.RepresentsPointers(c.charged(call).heap, u.mem),
+        ): Eventually(own, Returned(t, c, call, map, v), u) {
+            match call generalizing (service, route, represented) {
+                false => match route {
+                    Inl(done) => {
+                        have source := c.run(false);
+                        Eventually::now(u, Returned::mk(source, done.right.replied, done.right.extra,
+                            represented, source.inspect(represented)))
+                    },
+                    Inr(more) => {
+                        have ⟨_, present, _⟩ := more;
+                        Option::none_ne_some(present)
+                    },
+                },
+                true => match route {
+                    Inl(done) => Option::none_ne_some(done.left.symm),
+                    Inr(more) => {
+                        have ⟨arg, present, jump⟩ := more;
+                        have exact: Notify::Call::mk(finish, request, 0) = arg := Option::some_inj(present);
+                        rw(-exact) in jump;
+                        c.invoke(jump, sound, service(Refl()), represented, free)
+                    },
+                },
+            }
+        }
+    }
+}

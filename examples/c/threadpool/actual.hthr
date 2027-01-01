@@ -1,0 +1,34 @@
+// Start at the selected completion symbol. Use the original
+// submission input and the actual heap after removing the job.
+// No caller-supplied callback pointer, count or return value.
+export import self::invoke;
+export import examples::c::notify::checked;
+import std::core::bool;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Source::Links::Queue::Callback::Demo {
+    theorem Checked::deliver(
+        { t: Object::Target }, c: Checked(Object::Notify::win(t)), call: Bool, { b: Object::Reloc::Body },
+        { own: Rights }, { bias: Linear }, { map: Object::Transfer::Layout(space) }, { v: View },
+        lib: Object::Notify::Checked(c.b.entry.completion(), t, b),
+        sound: Rights::Sound(own),
+        loaded: b.Loaded(own, bias),
+        entry: v.rip = bias + b.r.pc,
+        called: Called(own, v),
+        free: Object::Dequeue::Unused(map, v.top()),
+        access: Object::Notify::Grants(own, t, space, map, task(call).record(1)),
+        arg: Object::Work::first(t, v) = map.at(task(call).job(Object::Notify::win(t))),
+        status: Object::Dequeue::second(t, v) = 0,
+        image: map.RepresentsPointers(c.dispatched(call), v.mem),
+        service: call = true → Mounted(own, t, map),
+    ): Eventually(own, Returned(t, c, call, map, v), v) {
+        have before := Object::Notify::Image::mk(c.ready_job(call), image, arg);
+        have step := lib.run(sound, loaded, entry, called, free, access, before, status);
+        Eventually::then(own := own, v := v, Q := Returned(t, c, call, map, v), step,
+            λ u exit => c.resume(call, sound, service, free, exit.route, exit.effect))
+    }
+}

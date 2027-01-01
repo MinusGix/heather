@@ -1,0 +1,57 @@
+// Pin both symbols to the same load bias. COFF intervals can
+// include extra bytes after ret. Only the proven prefix runs.
+export import self::actual;
+import std::core::bool;
+import std::data::list::list;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Source::Links::Queue::Callback::Demo {
+    struct Image(t: Object::Target, c: Checked(Object::Notify::win(t)), b: Object::Reloc::Body,
+        pc: Linear, linked: List<Byte>, text: Text, file: List<Byte>) {
+        library: Object::Notify::Checked(c.b.entry.completion(), t, b),
+        code: x86::Thread::Path::Code,
+        padding: List<Byte>,
+        callback: Object::Delivery::Verified(t, text, file, code),
+        exact: linked = code.bytes() ++ padding,
+    }
+
+    struct Client(own: Rights, map: Object::Transfer::Layout(space), pc: Linear, linked: List<Byte>) {
+        address: map.at(finish) = pc,
+        loaded: own.Holds(pc, linked),
+        grant: own.Writes(Range::mk(map.at(request), 8)),
+    }
+
+    namespace Image(
+        { t: Object::Target }, { c: Checked(Object::Notify::win(t)) }, { b: Object::Reloc::Body },
+        { pc: Linear }, { linked: List<Byte> }, { text: Text }, { file: List<Byte> },
+        h: Image(t, c, b, pc, linked, text, file),
+        { own: Rights }, { map: Object::Transfer::Layout(space) }, { bias: Linear },
+    ) {
+        theorem mount(p: Client(own, map, bias + pc, linked)): Mounted(own, t, map) {
+            have all := p.loaded;
+            rw(h.exact) in all;
+            Mounted::mk(text, file, h.code, h.callback,
+                { rw(p.address); own.holds_both(bias + pc, h.code.bytes(), h.padding, all).fst }, p.grant)
+        }
+
+        theorem run(
+            call: Bool, { v: View },
+            sound: Rights::Sound(own), loaded: b.Loaded(own, bias), entry: v.rip = bias + b.r.pc,
+            called: Called(own, v), free: Object::Dequeue::Unused(map, v.top()),
+            access: Object::Notify::Grants(own, t, space, map, task(call).record(1)),
+            arg: Object::Work::first(t, v) = map.at(task(call).job(Object::Notify::win(t))),
+            status: Object::Dequeue::second(t, v) = 0,
+            heap: map.RepresentsPointers(c.dispatched(call), v.mem),
+            service: call = true → Client(own, map, bias + pc, linked),
+        ): Eventually(own, Returned(t, c, call, map, v), v) {
+            c.deliver(call, h.library, sound, loaded, entry, called, free, access, arg, status, heap,
+                λ yes => h.mount(service(yes)))
+        }
+    }
+}
