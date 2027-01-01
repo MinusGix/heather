@@ -1,0 +1,67 @@
+// Give the source body a useful specification on arbitrary heaps. Keep the
+// trace separate so the same specification works for a read-modify-write.
+export import self::edit;
+export import examples::c::writes::reads;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Store::Writes {
+    theorem assignments(
+        { s: Space }, { xs: List<Put> }, m: Pointers::Heap,
+        live: Grants(s, xs),
+    ): trace(s, m, xs.map(set)) = Some(xs) {
+        match xs generalizing (m, live) {
+            [] => Refl(),
+            [x, ..rest] with (ih) => {
+                have more := ih(x.value.put(m, x.dst), live.right);
+                match x generalizing (live, more) {
+                    mk(dst, v) => prepend(s, m, dst, Op::set(v), rest.map(set), v, rest,
+                        Pointers::granted(live.left), Refl(), more),
+                }
+            },
+        }
+    }
+}
+
+namespace C::Source::Records {
+    struct Implements(model: DataModel, src: Text, a: Args, spec: Actions) {
+        body: Actions,
+        loaded: load(model, src, a) = Some(body),
+        same: Store::Writes::Equivalent(spec, body),
+    }
+
+    fn Assigns(model: DataModel, src: Text, a: Args, xs: List<Store::Writes::Put>) → Sort {
+        Implements(model, src, a, xs.map(Store::Writes::set))
+    }
+
+    fn Produces(
+        model: DataModel,
+        src: Text,
+        a: Args,
+        s: Store::Space,
+        m: Store::Pointers::Heap,
+        xs: List<Store::Writes::Put>,
+    ) → Sort {
+        ∃ out: Store::Pointers::Heap, run(model, src, a, [], [], s, m) = Some(out)
+            ∧ Store::Pointers::Equal(Store::Writes::apply(m, xs), out)
+    }
+
+    theorem Implements::effect(
+        { model: DataModel }, { src: Text }, { a: Args }, { spec: Actions },
+        h: Implements(model, src, a, spec),
+        { s: Store::Space }, { m: Store::Pointers::Heap }, { xs: List<Store::Writes::Put> },
+        trace: Store::Writes::trace(s, m, spec) = Some(xs),
+    ): Produces(model, src, a, s, m, xs) {
+        rw(Produces, run, h.loaded, Option::bind_ret_l, append_nil);
+        h.same.left(s, m, m, Store::Writes::apply(m, xs), λ _ => Refl(), Store::Writes::commit(trace))
+    }
+
+    theorem Assigns::writes(
+        { model: DataModel }, { src: Text }, { a: Args }, { xs: List<Store::Writes::Put> },
+        h: Assigns(model, src, a, xs),
+        { s: Store::Space }, m: Store::Pointers::Heap,
+        live: Store::Writes::Grants(s, xs),
+    ): Produces(model, src, a, s, m, xs) {
+        Implements::effect(h, Store::Writes::assignments(m, live))
+    }
+}

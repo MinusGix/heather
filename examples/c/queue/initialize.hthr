@@ -1,0 +1,50 @@
+// No assumption on the old pointer cells. The new head is a singleton
+// cycle even when the destination held uninitialized or stale data.
+export import self::movement;
+export import examples::c::record::effect;
+import examples::c::tactic::across;
+import examples::c::tactic::cells;
+import examples::c::tactic::span;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Store::Writes {
+    fn self_links(h: Address) → List<Put> {
+        [ptr(offset(h, 0), Some(h)), ptr(offset(h, 8), Some(h))]
+    }
+}
+
+namespace C::Source::Links::Queue {
+    fn Initializer(model: DataModel, src: Text) → Sort {
+        (a: Records::Args) → Records::Assigns(model, src, a, Store::Writes::self_links(a.base(b"q")))
+    }
+
+    fn Outside(m, out: Store::Pointers::Heap, h: Store::Address) → Sort {
+        (p: Store::Address) → (n: ℕ) → Store::Separate(p, n, h, 16) → Store::Pointers::Preserves(m, out, p, n)
+    }
+
+    struct Initialized(model: DataModel, src: Text, a: Records::Args, w: World, m: Store::Pointers::Heap) {
+        out: Store::Pointers::Heap,
+        run: Records::run(model, src, a, [], [], w.space, m) = Some(out),
+        ring: Ring(w, out, a.base(b"q"), []),
+        outside: Outside(m, out, a.base(b"q")),
+    }
+
+    theorem Initializer::run(
+        { model: DataModel }, { src: Text },
+        f: Initializer(model, src),
+        a: Records::Args, { w: World }, m: Store::Pointers::Heap,
+        l: Layout(w),
+        r: Record(w, a.base(b"q"), true),
+    ): Initialized(model, src, a, w, m) {
+        let h := a.base(b"q");
+        have room: Store::Region(w.space, h, 16, true) := { rw(-l.size); r.live };
+        have ⟨out, done, same⟩ := Records::Assigns::writes(f(a), s := w.space, m, by c_writes(room));
+        have edge: Edge(Store::Writes::apply(m, Store::Writes::self_links(h)), h, h) :=
+            Edge::mk(by c_pointer, by c_pointer);
+        have frame: Outside(m, Store::Writes::apply(m, Store::Writes::self_links(h)), h) :=
+            λ _ _ gap => by c_beyond(gap);
+        Initialized::mk(out, done, cleared(r, Edge::mk(same.holds(edge.next), same.holds(edge.prev))),
+            λ p n gap i small => same.region(p, n, i, small).trans(frame(p, n, gap, i, small)))
+    }
+}

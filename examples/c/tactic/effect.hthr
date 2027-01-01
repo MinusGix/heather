@@ -1,0 +1,17 @@
+// Infer a source specification from the loaded program and the goal.
+// Reordering is allowed only where the crossing proof succeeds.
+export import examples::c::record::effect;
+export import self::reorder;
+import std::core::option;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_implements(
+    { model: C::DataModel }, { src: C::Source::Text }, { a: C::Source::Records::Args },
+    { spec, body: C::Source::Records::Actions },
+    loaded: C::Source::Records::load(model, src, a) = Some(body),
+    inst order: C::Tactic::Permutation::Solution(C::Store::Writes::laws, spec, body),
+    ok: OrSay(order.ok = true, "cannot move a write across a possibly overlapping field") := by compute,
+): C::Source::Records::Implements(model, src, a, spec) {
+    C::Source::Records::Implements::mk(body, loaded, order.proof(ok))
+}

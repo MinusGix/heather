@@ -83,6 +83,48 @@ def linkage(tmp):
     return 3
 
 
+def effects(tmp):
+    imports = """import self::nodes;
+import examples::c::tactic::effect;
+import examples::c::tactic::span;
+import std::core::option;
+import std::data::list::list;
+import std::data::bitvec::resize;
+
+namespace C::Source::Records::Comparison::LP64 {
+"""
+    link = 'Store::Writes::ptr(Store::offset(a.base(b"head"), 0), Some(a.base(b"tail")))'
+    count = 'Store::Writes::word(Store::offset(a.base(b"head"), 8), 4, a.words(b"n").resize(32))'
+
+    def claim(name, updates, original=True):
+        src, side = ("Old", "left") if original else ("New", "right")
+        return f"""
+    theorem {name}(a: Args): Assigns(model, {src}::Expanded::file, a, [{updates}]) {{
+        by c_implements(loads(a).{side})
+    }}
+"""
+
+    writes = link + ", " + count
+    good = claim("first", writes) + claim("second", writes, False) + f"""
+    theorem run_second(a: Args, s: Store::Space, m: Store::Pointers::Heap,
+        live: Store::Region(s, a.base(b"head"), 16, true)):
+        Produces(model, New::Expanded::file, a, s, m, [{writes}])
+    {{
+        Assigns::writes(second(a), m, by c_writes(live))
+    }}
+"""
+    path = tmp / "effects.hthr"
+    path.write_text(imports + good + "}\n")
+    check(path)
+    cases = dict(lost=link, duplicate=link + ", " + link,
+                 wrong_argument=writes.replace('b"tail"', 'b"head"'),
+                 wrong_width=writes.replace("4, a.words", "8, a.words").replace("resize(32)", "resize(64)"))
+    bad = "".join(claim(name, updates) for name, updates in cases.items())
+    errors = refuses(tmp / "bad_effects.hthr", imports + bad + "}\n", list(cases), marker="c_implements")
+    require(all("there is no instance" in e for e in errors), errors)
+    return len(cases)
+
+
 def exercise(tmp):
     edit = change(b"head->count = n; (head)->next = (tail);")
     positive = proof(SOURCE, edit)
@@ -120,4 +162,4 @@ def exercise(tmp):
 """
         errors = refuses(tmp / f"{goal}.hthr", code, goal, marker="c_record_body")
         require(f"assignment {position}" in errors[0], errors)
-    return len(cases) + len(invalid) + schedule(tmp) + linkage(tmp)
+    return len(cases) + len(invalid) + schedule(tmp) + linkage(tmp) + effects(tmp)

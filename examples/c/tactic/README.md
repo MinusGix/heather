@@ -58,6 +58,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Compare two edits of a block | `by c_equivalent(checked, after)` | [Four writes](../writes/README.md#replace-a-block-and-compare-every-cell) preserve the success domain and every typed cell. |
 | Check a whole file | `by c_record_header(h := decls)`, `by c_record(checked, scanned)`, `by c_record_body(w)` | [Compare two C files](../record/README.md#compare-two-files) using their declarations, parameter types and bodies on LP64 and LLP64. |
 | Reorder resolved actions | `by c_reorder` | [Repeated increments](reorder_tests.hthr) require separation only for the fields that actually cross. |
+| Prove a loaded function implements a specification | `by c_implements(loads(a).left)` | [Queue initialization](../queue/initialize.hthr) proves the same empty-ring postcondition for both store orders. |
 | Reorder machine writes | `by c_stores` | [Mixed widths, repeated stores and address wrap](store_tests.hthr). Compare every byte after two lists of fixed writes. |
 | Resolve all statements once | `by c_resolve(scanned)` or `by c_assignments(lines, scanned)` | [Two ways to check a block](../writes/README.md#check-the-four-writes-many-times) derive or check the typed instructions. |
 | Reuse that result on any heap | `by c_compiled(checked, by c_writes(g), ⟨by c_reload(old), Triv⟩)` | [Inferred plan](../writes/inferred.hthr) checks the resulting writes without running the parser during instance search. |
@@ -180,6 +181,35 @@ address `−1` writes `1` at address zero. A second store clears that byte.
 Reverse the order and the final byte changes from `0` to `1`. This is a
 counterexample in the total machine memory model. It requires no
 assumption that the processor would grant access to that interval.
+
+### Prove a useful postcondition for both files
+
+Use [`c_implements`](effect.hthr) to start from the actual load equation
+in a [file comparison](../record/README.md#compare-two-files). For
+example, `uv__queue_init` should leave two self-pointers. Write this
+specification once, independently of the order of the stores.
+
+```heather
+theorem original: Links::Queue::Initializer(model, Old::Expanded::file) {
+    λ a => by c_implements(loads(a).left)
+}
+
+theorem edited: Links::Queue::Initializer(model, New::Expanded::file) {
+    λ a => by c_implements(loads(a).right)
+}
+```
+
+[`Initializer`](../queue/initialize.hthr) specifies two typed pointer
+assignments. [`Assigns::writes`](../record/effect.hthr) turns a grant for
+the writes into a successful run from any heap with the specified result
+at **every** address. `Initializer::run` then proves an empty ring and
+preservation of every separate region. The old cells need no initial
+values. For an increment, specify a list of actions with `Implements`
+and give `Implements::effect` a trace that checks the reads as well.
+
+The [compiler-free tests](../record_checks.py) use a second function
+with a pointer and a four-byte count. They also try to omit a write,
+duplicate a write, substitute a different pointer and widen the count.
 
 ### Move an increment before a store
 
