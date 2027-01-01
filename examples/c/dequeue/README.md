@@ -30,6 +30,30 @@ metrics updates. For a different compiler or register allocation,
 extend [the proposer](../dequeue_assembly.py) and recheck the code
 against the instruction decoder and the object symbol tables.
 
+## Change the client
+
+Build [proof_edit](../tactic/README.md#edit-a-proof), then use
+the linked proof above. This command takes a fresh output directory.
+
+```sh
+python3 examples/c/queue_loop_clients.py target/uv-loops \
+  --out target/uv-loop-clients --rounds 5
+```
+
+The [driver](../queue_loop_clients.py) checks seven different claims
+under one theorem name. For example, it switches from reaching unlock
+in both versions to describing all calls in the replacement. Three
+mistakes interrupt every round. The editor must reject using the
+other link's proof, starting the counter at one and starting at
+registration instead of callback entry. Each edit immediately
+following an error is its repair.
+
+The receipt separates opening the imports, the first accepted check,
+the seven sets of edit times and the rejection counts. An independent
+session exports the final client after a rejected buffer. Its bytes
+must match the complete proof from a separate fresh check and arena
+replay. No rejected buffer can produce a file.
+
 ## Read a proof from the middle
 
 1. [`Trace`](trace.hthr) describes execution from the first test to
