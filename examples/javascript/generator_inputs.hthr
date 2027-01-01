@@ -13,7 +13,11 @@ namespace Generator {
 
     fn Reply → Sort { Result<Value, Exit> }
 
-    fn Resume<Q> → Sort { Reply → Result<Q, Exit> }
+    // A public next() sends Some(Undefined). An internal resume
+    // of a branded built-in iterator may send ~empty~ (None).
+    fn Message → Sort { Result<Option<Value>, Exit> }
+
+    fn Resume<Q> → Sort { Message → Result<Q, Exit> }
 
     // The instruction requests creation of a real result object before
     // suspension. End includes an implicit return and both abrupt cases.

@@ -5,6 +5,19 @@ import self::generator_list;
 import self::iterator_read;
 
 namespace Generator {
+    inductive Step<Q> {
+        Reentrant,
+        AlreadyDone,
+        RunStep(op: Instruction<Q>),
+    }
+
+    fn Slots::continue_with<Q>(g: Slots<Q>, resume: Resume<Q>, message: Message) → Instruction<Q> {
+        match resume(message) {
+            Err(e) => End(Err(e)),
+            Ok(q) => g.body.step(q),
+        }
+    }
+
     struct Client<Q, X> {
         realm: Intrinsics,
         other: Calls<Heap<Q, X>>,

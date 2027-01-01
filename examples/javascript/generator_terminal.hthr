@@ -1,0 +1,77 @@
+// Terminal messages leave every generator and context in place. A normal
+// result allocates one ordinary object. A throw allocates nothing.
+import self::generator_drive;
+import self::generator_cell;
+
+namespace Generator {
+    fn Exit::answer(e: Exit, i: ℕ) → Result<Value, Value> {
+        match e {
+            Returned(_) => Ok(Object(i)),
+            Raised(x) => Err(x),
+        }
+    }
+
+    fn Exit::cost(e: Exit) → ℕ {
+        match e {
+            Returned(_) => 1,
+            Raised(_) => 0,
+        }
+    }
+
+    fn Visible<Q, X>(s: Heap<Q, X>, i, proto: ℕ, e: Exit) → Sort {
+        match e {
+            Returned(v) => ResultAt(s, i, proto, v, true),
+            Raised(_) => Unit,
+        }
+    }
+
+    struct Unchanged<Q, X>(s, t: Heap<Q, X>, n: ℕ) {
+        room: Ready(t),
+        count: t.heap.extra.next = s.heap.extra.next + n,
+        stable: world(t) = world(s),
+        keep: ∀ j: ℕ, j < s.heap.extra.next → Keeps(s, t, j),
+    }
+
+    theorem stationary<Q, X>(s: Heap<Q, X>, ok: Ready(s)): Unchanged(s, s, 0) {
+        Unchanged::mk(ok, by omega, Refl(), λ j _ => ⟨KeyLog::same(s, j), Refl()⟩)
+    }
+
+    theorem combined<Q, X>(
+        s, t, u: Heap<Q, X>, m, n: ℕ,
+        a: Unchanged(s, t, m),
+        b: Unchanged(t, u, n),
+    ): Unchanged(s, u, m + n) {
+        have first := a.count;
+        have last := b.count;
+        apply Unchanged::mk(b.room, by omega, b.stable.trans(a.stable));
+        λ j before => {
+            have p := a.keep(j, before);
+            have q := b.keep(j, by omega);
+            ⟨KeyLog::Same::chain(s, t, u, j, p.left, q.left), q.right.trans(p.right)⟩
+        }
+    }
+
+    theorem Client::one_exit<Q, X>(c: Client<Q, X>, s: Heap<Q, X>, e: Exit, ok: Ready(s)): let i := s.heap.extra.next;
+        let t := c.terminal(s, e);
+        t.fst = e.answer(i) ∧ Unchanged(s, t.snd, e.cost()) ∧ Visible(t.snd, i, c.realm.object_proto, e)
+    {
+        match e {
+            Raised(_) => ⟨Refl(), stationary(s, ok), ()⟩,
+            Returned(v) => {
+                let proto := c.realm.object_proto;
+                let t := Iteration::placed(s, proto, v, true);
+                have ready: Ready(t) := {
+                    apply Ready::mk(Iteration::available(s, proto, v, true, ok.room));
+                    λ j h => {
+                        have le: Succ(s.heap.extra.next) <= j := h;
+                        ok.vacant(j, by omega)
+                    }
+                };
+                have size: Succ(s.heap.extra.next) = s.heap.extra.next + 1 := by omega;
+                have same: Unchanged(s, t, 1) := Unchanged::mk(ready, size, Refl(),
+                    λ j h => Iteration::untouched(s, proto, v, true, j, h));
+                ⟨Refl(), same, allocated(s, proto, v, true, ok.room)⟩
+            },
+        }
+    }
+}

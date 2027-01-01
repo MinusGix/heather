@@ -22,6 +22,8 @@ import conflict_model
 import syntax_forms
 import early_schema
 import iterator_schema
+import generator_model
+import generator_schema
 import iterator_model
 from call_sites import local_marker
 import early_model
@@ -48,11 +50,15 @@ def arguments(site):
 
 
 def saved_uses(rule):
-    if rule.clause not in iterator_schema.HEADERS:
+    if rule.clause in generator_schema.HEADERS:
+        plan = generator_model.read(rule)
+    elif rule.clause in iterator_schema.HEADERS:
+        plan = iterator_model.read(rule)
+    else:
         return {}
     paths = [path for path, _ in numbered(rule)]
     result = {}
-    for i, link in iterator_model.read(rule).unwrap.items():
+    for i, link in plan.unwrap.items():
         match = local_marker(rule.steps[i - 1])
         item = {"marker": match["marker"], "name": link.name, "text": match[0][:-1],
                 "parameter": 0 in link.origins, "origins": [paths[j - 1] for j in link.origins if j]}

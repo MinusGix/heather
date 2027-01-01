@@ -1,0 +1,58 @@
+// The first two calls each publish a distinct readable result. The
+// third either throws or allocates the terminal iterator result.
+import self::generator_cleanup;
+
+namespace Generator {
+    fn Instance::working(f: Instance) → Phase<Pending> { SuspendedYield(f.program.defer()) }
+
+    fn Instance::cleaning(f: Instance, middle: Command) → Phase<Pending> {
+        SuspendedYield(release(f.program.pending(middle)))
+    }
+
+    fn Instance::first<X>(f: Instance, c: Client<Pending, X>, s: Heap<Pending, X>) → Heap<Pending, X> {
+        c.publish(s, f.id, f.at(SuspendedStart), f.working(), f.program.work, false)
+    }
+
+    fn Instance::second<X>(
+        f: Instance,
+        c: Client<Pending, X>,
+        s: Heap<Pending, X>,
+        middle: Command,
+    ) → Heap<Pending, X> {
+        c.publish(s, f.id, f.at(f.working()), f.cleaning(middle), f.program.cleanup, false)
+    }
+
+    fn Instance::ended<X>(f: Instance, s: Heap<Pending, X>, middle: Command) → Heap<Pending, X> {
+        moved(s, f.id, f.at(f.cleaning(middle)), Completed)
+    }
+
+    theorem Instance::work<X>(
+        f: Instance, c: Client<Pending, X>, s: Heap<Pending, X>, initial: Value,
+        here: Located(f, s, SuspendedStart),
+    ): c.send(Object(f.id), Send(initial)).run(s) = (Ok(Object(s.heap.extra.next)), f.first(c, s)) {
+        let g := f.at(SuspendedStart);
+        have begin := c.starting(s, f.id, g, initial, here.found, Refl(), Refl());
+        begin.trans(c.yielded(s, f.id, g, f.program.work, false, f.program.defer(), here.room.room))
+    }
+
+    theorem Instance::cleanup<X>(
+        f: Instance, c: Client<Pending, X>, s: Heap<Pending, X>, middle: Command,
+        here: Located(f, s, f.working()),
+    ): c.send(Object(f.id), middle).run(s) = (Ok(Object(s.heap.extra.next)), f.second(c, s, middle)) {
+        let g := f.at(f.working());
+        let q := f.program;
+        have resumed := c.at_yield(s, f.id, g, middle, q.defer(), here.found, Refl(), Refl());
+        rw(Slots::continue_with, q.deferred(middle)) in resumed;
+        resumed.trans(c.yielded(s, f.id, g, q.cleanup, false, release(q.pending(middle)), here.room.room))
+    }
+
+    theorem Instance::finish<X>(
+        f: Instance, c: Client<Pending, X>, s: Heap<Pending, X>, middle, last: Command,
+        here: Located(f, s, f.cleaning(middle)),
+    ): c.send(Object(f.id), last).run(s) = c.terminal(f.ended(s, middle), f.program.final(middle, last)) {
+        let g := f.at(f.cleaning(middle));
+        let q := f.program;
+        c.propagated(s, f.id, g, last, release(q.pending(middle)), q.final(middle, last), here.found, Refl(),
+            Refl(), q.released(middle, last), here.room.room)
+    }
+}

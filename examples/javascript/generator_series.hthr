@@ -1,0 +1,107 @@
+// A caller observes every outcome, catching throws and continuing.
+// The expected stream mentions neither the body nor the generator.
+import self::generator_terminal;
+
+namespace Generator {
+    fn result_count(ds: List<Command>) → ℕ {
+        match ds {
+            [] => 0,
+            [d, .._] with (rest) => d.after().cost() + rest,
+        }
+    }
+
+    fn replies(ds: List<Command>) → ℕ → List<Result<Value, Value>> {
+        match ds {
+            [] => λ _ => [],
+            [d, .._] with (rest) => λ i => [d.after().answer(i), ..rest(i + d.after().cost())],
+        }
+    }
+
+    fn Objects<Q, X>(s: Heap<Q, X>, proto: ℕ, ds: List<Command>) → ℕ → Sort {
+        match ds {
+            [] => λ _ => Unit,
+            [d, .._] with (rest) => λ i => Visible(s, i, proto, d.after()) ∧ rest(i + d.after().cost()),
+        }
+    }
+
+    fn Batch<Q, X> → Sort { List<Result<Value, Value>> × Heap<Q, X> }
+
+    fn prepend<Q, X>(v: Result<Value, Value>, rest: Batch<Q, X>) → Batch<Q, X> {
+        ([v, ..rest.fst], rest.snd)
+    }
+
+    fn Client::series<Q, X>(c: Client<Q, X>, id: ℕ, ds: List<Command>) → Heap<Q, X> → Batch<Q, X> {
+        match ds {
+            [] => λ s => ([], s),
+            [d, .._] with (rest) => λ s => {
+                let first := c.send(Object(id), d).run(s);
+                prepend(first.fst, rest(first.snd))
+            },
+        }
+    }
+
+    theorem preserved<Q, X>(
+        s, t: Heap<Q, X>, i, proto, n: ℕ, e: Exit,
+        a: Unchanged(s, t, n),
+        prior: i + e.cost() = s.heap.extra.next,
+        visible: Visible(s, i, proto, e),
+    ): Visible(t, i, proto, e) {
+        match e {
+            Raised(_) => (),
+            Returned(v) => {
+                have eq: i + 1 = s.heap.extra.next := prior;
+                carry(s, t, i, proto, v, true, visible, a.keep(i, by omega))
+            },
+        }
+    }
+
+    struct Observed<Q, X>(s: Heap<Q, X>, run: Batch<Q, X>, proto: ℕ, ds: List<Command>) {
+        results: run.fst = replies(ds, s.heap.extra.next),
+        frame: Unchanged(s, run.snd, result_count(ds)),
+        history: Objects(run.snd, proto, ds, s.heap.extra.next),
+    }
+
+    theorem Client::another<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, d: Command, ds: List<Command>, tail: Batch<Q, X>,
+        ok: Ready(s),
+        later: Observed(c.terminal(s, d.after()).snd, tail, c.realm.object_proto, ds),
+    ): Observed(s, prepend(c.terminal(s, d.after()).fst, tail), c.realm.object_proto, [d, ..ds]) {
+        let i := s.heap.extra.next;
+        let e := d.after();
+        let r := c.terminal(s, e);
+        have first := c.one_exit(s, e, ok);
+        have same := first.right.left;
+        have sizes: r.snd.heap.extra.next = i + e.cost() := same.count;
+        have replies_match: tail.fst = replies(ds, i + e.cost()) := { rw(sizes.symm); later.results };
+        have items: Objects(tail.snd, c.realm.object_proto, ds, i + e.cost()) := { rw(sizes.symm); later.history };
+        have item := preserved(r.snd, tail.snd, i, c.realm.object_proto, result_count(ds), e, later.frame,
+            sizes.symm, first.right.right);
+        have outputs: [r.fst, ..tail.fst] = [e.answer(i), ..replies(ds, i + e.cost())] := {
+            rw(first.left, replies_match);
+            Refl()
+        };
+        Observed::mk(outputs, combined(s, r.snd, tail.snd, e.cost(), result_count(ds), same, later.frame), ⟨item, items⟩)
+    }
+
+    theorem Client::permanent<Q, X>(
+        c: Client<Q, X>, id: ℕ, g: Slots<Q>, ds: List<Command>,
+        brand: g.brand = None, phase: g.phase = Completed,
+    ): ∀ s: Heap<Q, X>, Ready(s)
+        → world(s).generators(id) = Some(g)
+        → Observed(s, c.series(id, ds, s), c.realm.object_proto, ds)
+    {
+        match ds {
+            [] => λ s ok _ => Observed::mk(Refl(), stationary(s, ok), ()),
+            [d, ..tail] with (ih) => λ s ok found => {
+                let t := c.terminal(s, d.after()).snd;
+                have one := c.one_exit(s, d.after(), ok);
+                have same: world(t) = world(s) := one.right.left.stable;
+                have next: world(t).generators(id) = Some(g) := { rw(same); found };
+                have rest := ih(t, one.right.left.room, next);
+                have answer := c.past_end(s, id, g, d, found, brand, phase, ok.room);
+                rw(series, answer);
+                c.another(s, d, tail, c.series(id, tail, t), ok, rest)
+            },
+        }
+    }
+}

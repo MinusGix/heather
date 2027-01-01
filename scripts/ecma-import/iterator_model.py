@@ -316,7 +316,7 @@ READERS = {
 }
 
 
-def check_links(rule, plan):
+def check_links(rule, plan, *, parameter="_completion_", resumed=None):
     # The reader checks the control flow. Check the review links
     # against those exact bindings and the actual capture sites too.
     lines = rule.steps
@@ -329,10 +329,15 @@ def check_links(rule, plan):
                 or not link.origins):
             raise ValueError("wrong saved completion or marker")
         for j in link.origins:
-            if j == 0 and (link.name, "_completion_") in rule.parameters:
+            if j == 0 and (link.name, parameter) in rule.parameters:
                 continue
             if not 0 < j < i:
                 raise ValueError("invalid saved completion origin")
+            # A resume step binds the result returned by the suspended
+            # computation. Its full syntax and scope are checked by the
+            # generator reader before it supplies this binding.
+            if resumed == (j, link.name):
+                continue
             assignment = lines[j - 1].lstrip().removeprefix("1. ")
             if (not assignment.startswith((f"Let {link.name} be Completion(", f"Set {link.name} to Completion("))
                     or not any(c.captured for c in calls(assignment))):

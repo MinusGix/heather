@@ -94,8 +94,9 @@ MEMBERS = {
     "Index": {"Radix", "OtherIndex"}, "FunctionLength": {"Radix", "OtherIndex", "PositiveInfinity"},
     "IntegerOrInfinity": {"Radix", "OtherIndex", "NegativeInteger", "PositiveInfinity", "NegativeInfinity"},
     "Object": OBJECTS, "Function": {"PlainFunction", "BuiltinFunction", "CallableProxy"}, "Proxy": {"NonCallableProxy", "CallableProxy"},
-    # The selected NormalCompletion calls take a value or ~unused~.
-    "NonCompletion": LANGUAGE | {"Unused"},
+    # GeneratorResume also sends the internal empty sentinel. It is
+    # distinct from undefined, which is an ordinary language value.
+    "NonCompletion": LANGUAGE | {"Unused", "Empty"},
     "Value": LANGUAGE, "NonNumber": LANGUAGE - {"Number"},
     "Primitive": LANGUAGE - OBJECTS, "Stringable": LANGUAGE - OBJECTS - {"Symbol"},
     "List<Value>": {"List<Value>", "List<Key>", "List<String>"}, "List<Key>": {"List<Key>", "List<String>"},
@@ -210,6 +211,8 @@ def argument(text, expected, variables, catalog):
 
 def slot_type(owner, field):
     # Key and Value are also used by other record types.
+    if owner == "ReturnCompletion|ThrowCompletion" and field == "Value":
+        return owner, "Value"
     if owner == "Iterator" and field in ("Iterator", "NextMethod", "Done"):
         return owner, {"Iterator": "Object", "NextMethod": "Value", "Done": "Boolean"}[field]
     if owner == "Descriptor" and field in ("Enumerable", "Configurable", "Writable"):
@@ -350,7 +353,7 @@ def initial(rule, catalog):
         return {name: ty for (name, _), ty in zip(rule.parameters, decl.inputs, strict=True)}
     if rule.production:
         return {}
-    if rule.clause in (IS_VIEW, DEFINE_REFLECT, DEFINE_OBJECT, LOOKUP_REFLECT, LOOKUP_OBJECT,
+    if rule.clause in generator_schema.PROTOTYPE or rule.clause in (IS_VIEW, DEFINE_REFLECT, DEFINE_OBJECT, LOOKUP_REFLECT, LOOKUP_OBJECT,
                         OBJECT_HAS_OWN, PROTO_HAS_OWN, IS_ENUMERABLE,
                         DEFINE_PROPERTIES, GET_DESCRIPTORS, OBJECT_CREATE, OWN_NAMES, OWN_SYMBOLS, REFLECT_KEYS,
                         OBJECT_ENTRIES, OBJECT_KEYS, OBJECT_VALUES) or rule.clause in REFLECT_METHODS or rule.clause in (TYPED_ACCESSORS | VIEW_ACCESSORS | VIEW_METHODS | COLLECTION_BUILTINS | STRING_BUILTINS | INDEX_BUILTINS | PREDICATE_HEADERS | MATH_BUILTINS | UNBOX_BUILTINS | CONSTRUCTOR_HEADERS) or rule.name in (
@@ -1060,7 +1063,8 @@ def check_bytes(rule, catalog):
 
 def check_rule(rule, catalog):
     """Visit both branches, including the effects of early return and throw."""
-    if rule.clause not in iterator_schema.HEADERS and any(local_marker(line) for line in rule.steps):
+    if (rule.clause not in iterator_schema.HEADERS and rule.clause not in generator_schema.HEADERS
+            and any(local_marker(line) for line in rule.steps)):
         raise ValueError(f"{rule.label}: unchecked saved completion")
     if rule.clause in REFLECT_METHODS:
         reflect_model.read(rule)

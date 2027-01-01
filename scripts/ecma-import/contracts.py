@@ -23,7 +23,7 @@ from call_sites import calls
 from source import DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "006776b02b6dbded29ce783af7b921fe08dd881f0b6e901909ac9b0f0601125e"
+PIN = "71f88e15821d981915ed882d4088cd85e59336e616a3c1c6dc61828a1ab89ee3"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -134,6 +134,8 @@ def pinned(path=PATH):
 # discharge a refinement (e.g. a Value passed to Number::equal).
 TYPES = {
     builtin_schema.BEHAVIOUR: "BuiltinBehaviour", "a built-in function object": "BuiltinFunction",
+    "an ECMAScript language value or ~empty~": "Value|Empty",
+    "a return completion or a throw completion": "ReturnCompletion|ThrowCompletion",
     "a Completion Record": "Completion", "an Iterator Record": "Iterator",
     "an Object that conforms to the IteratorResult interface": "IteratorResult",
     "one of ~suspended-start~, ~suspended-yield~, or ~completed~": "ValidatedState",
@@ -279,7 +281,11 @@ def contract(name, kind, clause, header):
     checked = re.fullmatch(r"either a normal completion containing (.*?),? or (?:a throw|an abrupt) completion", out)
     if not checked and (clause in INTERNAL_RECEIVERS or clause in DECLARATIVE_METHODS):
         checked = re.fullmatch(r"a normal completion containing (.+)", out)
-    if out == "a throw completion":
+    if (name, out) in (("ReturnCompletion", "a return completion"), ("ThrowCompletion", "a throw completion")):
+        # A constructor supplies the record itself to its caller. Throwing
+        # happens when the caller propagates it with ReturnIfAbrupt.
+        result, completion = name, False
+    elif out == "a throw completion":
         result, completion = "Never", True
     elif name in ("IteratorClose", "IteratorCloseAll") and out == "a Completion Record":
         # Preserve normal values, transfers of control and throws alike.

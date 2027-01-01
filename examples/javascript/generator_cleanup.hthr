@@ -1,0 +1,108 @@
+// A program for try { yield work; return fallback } finally { yield cleanup }.
+// Scope and expression evaluation have already supplied the three values.
+// A normal resume of the second yield keeps the pending completion.
+// A return or throw from that yield replaces it.
+import self::generator_cancel;
+
+namespace Generator {
+    fn Exit::after(e: Exit, msg: Message) → Exit {
+        match msg {
+            Ok(_) => e,
+            Err(other) => other,
+        }
+    }
+
+    struct Cleanup {
+        work: Value,
+        cleanup: Value,
+        fallback: Value,
+    }
+
+    fn Pending → Sort { Option<Exit> }
+
+    fn Cleanup::defer(q: Cleanup) → Resume<Pending> {
+        λ msg => Ok(Some(Returned(q.fallback).after(msg)))
+    }
+
+    fn release(e: Exit) → Resume<Pending> {
+        λ msg => Err(e.after(msg))
+    }
+
+    fn Cleanup::body(q: Cleanup) → Code<Pending> {
+        apply Code::mk(None);
+        λ pc => match pc {
+            None => YieldValue(q.work, false, q.defer()),
+            Some(e) => YieldValue(q.cleanup, false, release(e)),
+        }
+    }
+
+    fn Cleanup::pending(q: Cleanup, d: Command) → Exit {
+        match d {
+            Send(_) => Returned(q.fallback),
+            Stop(v) => Returned(v),
+            Inject(e) => Raised(e),
+        }
+    }
+
+    fn Cleanup::final(q: Cleanup, middle, last: Command) → Exit {
+        match last {
+            Send(_) => q.pending(middle),
+            Stop(v) => Returned(v),
+            Inject(e) => Raised(e),
+        }
+    }
+
+    theorem Cleanup::deferred(q: Cleanup, middle: Command): q.defer()(middle.message()) = Ok(Some(q.pending(middle))) {
+        match middle {
+            _ => Refl(),
+        }
+    }
+
+    theorem Cleanup::released(q: Cleanup, middle, last: Command):
+        release(q.pending(middle))(last.message()) = Err(q.final(middle, last))
+    {
+        match last {
+            _ => Refl(),
+        }
+    }
+
+    struct Instance {
+        id: ℕ,
+        caller: Context,
+        program: Cleanup,
+    }
+
+    fn Cleanup::instance<X>(q: Cleanup, s: Heap<Pending, X>) → Instance {
+        Instance::mk(s.heap.extra.next, world(s).stack.top, q)
+    }
+
+    fn Instance::at(f: Instance, p: Phase<Pending>) → Slots<Pending> {
+        saved(f.caller, f.id, f.program.body(), None) with { phase = p }
+    }
+
+    struct Located<X>(f: Instance, s: Heap<Pending, X>, p: Phase<Pending>) {
+        room: Ready(s),
+        prior: f.id < s.heap.extra.next,
+        found: world(s).generators(f.id) = Some(f.at(p)),
+    }
+
+    theorem Cleanup::installed<X>(q: Cleanup, s: Heap<Pending, X>, proto: ℕ, ok: Ready(s)):
+        Located(q.instance(s), prepared(s, q.body(), None, proto, None), SuspendedStart)
+    {
+        have built := creation_ready(s, q.body(), None, proto, None, ok);
+        have slots := new_slots(s, q.body(), None, proto, None);
+        have fresh: s.heap.extra.next < Succ(s.heap.extra.next) := by omega;
+        Located::mk(built, fresh, slots.right.right.left)
+    }
+
+    theorem Instance::advance<X>(
+        f: Instance, c: Client<Pending, X>, s: Heap<Pending, X>, p, next: Phase<Pending>, value: Value,
+        cur: Located(f, s, p),
+    ): Located(f, c.publish(s, f.id, f.at(p), next, value, false), next) {
+        let g := f.at(p);
+        have ok := c.still_ready(s, f.id, g, next, value, false, cur.room, cur.prior);
+        have prior := cur.prior;
+        have later: f.id < Succ(s.heap.extra.next) := by omega;
+        Located::mk(ok, later, c.current(s, f.id, g, next, value, false))
+    }
+}

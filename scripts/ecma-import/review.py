@@ -304,6 +304,7 @@ import arguments_creation;
 import arguments_methods;
 import iterators;
 import generators;
+import generator_methods;
 import promotion;
 import super_access;
 import conversions;
@@ -558,7 +559,7 @@ import references;"""]
             parts.append(promotion_model.compare(rule))
             continue
         if rule.clause in generator_schema.HEADERS:
-            parts.append(generator_model.compare(rule))
+            parts.append(generator_model.compare(rule, text))
             continue
         if rule.clause in iterator_schema.HEADERS:
             parts.append(iterator_model.compare(rule))

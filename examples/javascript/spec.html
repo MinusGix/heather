@@ -457,6 +457,32 @@
         </emu-alg>
       </emu-clause>
 
+      <emu-clause id="sec-throwcompletion" type="abstract operation">
+        <h1>
+          ThrowCompletion (
+            _value_: an ECMAScript language value,
+          ): a throw completion
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Return Completion Record { [[Type]]: ~throw~, [[Value]]: _value_, [[Target]]: ~empty~ }.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-returncompletion" type="abstract operation">
+        <h1>
+          ReturnCompletion (
+            _value_: an ECMAScript language value,
+          ): a return completion
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Return Completion Record { [[Type]]: ~return~, [[Value]]: _value_, [[Target]]: ~empty~ }.
+        </emu-alg>
+      </emu-clause>
+
       <emu-clause id="sec-ispropertyreference" type="abstract operation" oldids="ao-ispropertyreference">
         <h1>
           IsPropertyReference (
@@ -9688,6 +9714,33 @@
         </emu-alg>
       </emu-clause>
 
+      <emu-clause id="sec-generator.prototype.next" type="built-in function">
+        <h1>%GeneratorPrototype%.next ( _value_ )</h1>
+        <emu-alg>
+          1. Return ? GeneratorResume(*this* value, _value_, ~empty~).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-generator.prototype.return" type="built-in function">
+        <h1>%GeneratorPrototype%.return ( _value_ )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _g_ be the *this* value.
+          1. Let _C_ be ReturnCompletion(_value_).
+          1. Return ? GeneratorResumeAbrupt(_g_, _C_, ~empty~).
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-generator.prototype.throw" type="built-in function">
+        <h1>%GeneratorPrototype%.throw ( _exception_ )</h1>
+        <p>This method performs the following steps when called:</p>
+        <emu-alg>
+          1. Let _g_ be the *this* value.
+          1. Let _C_ be ThrowCompletion(_exception_).
+          1. Return ? GeneratorResumeAbrupt(_g_, _C_, ~empty~).
+        </emu-alg>
+      </emu-clause>
+
       <emu-clause id="sec-generatorvalidate" type="abstract operation">
         <h1>
           GeneratorValidate (
@@ -9705,6 +9758,63 @@
           1. Let _state_ be _generator_.[[GeneratorState]].
           1. If _state_ is ~executing~, throw a *TypeError* exception.
           1. Return _state_.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-generatorresume" type="abstract operation">
+        <h1>
+          GeneratorResume (
+            _generator_: an ECMAScript language value,
+            _value_: an ECMAScript language value or ~empty~,
+            _generatorBrand_: a String or ~empty~,
+          ): either a normal completion containing an ECMAScript language value or a throw completion
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Let _state_ be ? GeneratorValidate(_generator_, _generatorBrand_).
+          1. If _state_ is ~completed~, return CreateIteratorResultObject(*undefined*, *true*).
+          1. Assert: _state_ is either ~suspended-start~ or ~suspended-yield~.
+          1. Let _genContext_ be _generator_.[[GeneratorContext]].
+          1. Let _methodContext_ be the running execution context.
+          1. Suspend _methodContext_.
+          1. Set _generator_.[[GeneratorState]] to ~executing~.
+          1. Push _genContext_ onto the execution context stack; _genContext_ is now the running execution context.
+          1. <emu-meta effects="user-code">Resume the suspended evaluation of _genContext_</emu-meta> using NormalCompletion(_value_) as the result of the operation that suspended it. Let _result_ be the value returned by the resumed computation.
+          1. Assert: When we return here, _genContext_ has already been removed from the execution context stack and _methodContext_ is the currently running execution context.
+          1. Return ? _result_.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-generatorresumeabrupt" type="abstract operation">
+        <h1>
+          GeneratorResumeAbrupt (
+            _generator_: an ECMAScript language value,
+            _abruptCompletion_: a return completion or a throw completion,
+            _generatorBrand_: a String or ~empty~,
+          ): either a normal completion containing an ECMAScript language value or a throw completion
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Let _state_ be ? GeneratorValidate(_generator_, _generatorBrand_).
+          1. If _state_ is ~suspended-start~, then
+            1. Set _generator_.[[GeneratorState]] to ~completed~.
+            1. NOTE: Once a generator enters the ~completed~ state it never leaves it and its associated execution context is never resumed. Any execution state associated with _generator_ can be discarded at this point.
+            1. Set _state_ to ~completed~.
+          1. If _state_ is ~completed~, then
+            1. If _abruptCompletion_ is a return completion, then
+              1. Return CreateIteratorResultObject(_abruptCompletion_.[[Value]], *true*).
+            1. Return ? _abruptCompletion_.
+          1. Assert: _state_ is ~suspended-yield~.
+          1. Let _genContext_ be _generator_.[[GeneratorContext]].
+          1. Let _methodContext_ be the running execution context.
+          1. Suspend _methodContext_.
+          1. Set _generator_.[[GeneratorState]] to ~executing~.
+          1. Push _genContext_ onto the execution context stack; _genContext_ is now the running execution context.
+          1. <emu-meta effects="user-code">Resume the suspended evaluation of _genContext_</emu-meta> using _abruptCompletion_ as the result of the operation that suspended it. Let _result_ be the Completion Record returned by the resumed computation.
+          1. Assert: When we return here, _genContext_ has already been removed from the execution context stack and _methodContext_ is the currently running execution context.
+          1. Return ? _result_.
         </emu-alg>
       </emu-clause>
 

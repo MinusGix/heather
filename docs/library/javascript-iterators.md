@@ -295,7 +295,7 @@ describes the resulting heap and record.
 
 For **any finite list of ECMAScript values**, start in a heap with
 space for fresh objects and no generator entries at or above the
-next free identity. [`empty_ready`](../../examples/javascript/generator_effects.hthr)
+next free identity. [`empty_ready`](../../examples/javascript/generator_cell.hthr)
 constructs such a heap. Write `m` for the list length and `n` for
 the number of available polls.
 
@@ -398,3 +398,84 @@ the empty string.
   a synchronous or asynchronous generator using the running context
   and the async slot test. The three [kind laws](../../examples/javascript/generator_busy.hthr)
   check each case. Running asynchronous bodies remains separate work.
+
+## When return yields again
+
+What should `it.return(7)` do if the generator has a `finally` block
+that itself yields? A caller has to be prepared for `done: false`.
+
+```js
+function* job() {
+  try { yield "work"; return 42 }
+  finally { yield "cleanup" }
+}
+const it = job()
+it.next(88)   // { value: "work", done: false }
+it.return(7)  // { value: "cleanup", done: false }
+it.next(99)   // { value: 7, done: true }
+```
+
+Run that sequence again, replacing the last call with `it.throw(9)`.
+The exception `9` replaces the pending return. In the other direction,
+`it.throw(7)` as the second call and `it.return(9)` as the third call
+give a successful result containing `9`. These are all nine choices of
+method for the last two calls. Each entry describes the third outcome.
+
+| Second call | Third call `next(x)` | Third call `return(y)` | Third call `throw(z)` |
+| --- | --- | --- | --- |
+| `next(a)` | Return 42 | Return y | Throw z |
+| `return(b)` | Return b | Return y | Throw z |
+| `throw(c)` | Throw c | Return y | Throw z |
+
+### Reading the proof
+
+1. [`Client::received`](../../examples/javascript/generator_command.hthr)
+   runs any of the three [translated methods](../../examples/javascript/generator_methods.hthr)
+   on an unbranded generator. The entry point passes a normal, return
+   or throw completion. Return and throw records carry a value and
+   have a fixed empty target. An internal normal message can carry
+   `~empty~`. The built-in `next()` passes `undefined`.
+2. [`starting` and `at_yield`](../../examples/javascript/generator_drive.hthr)
+   separate the first call, which discards the incoming value, from
+   later calls, which pass a message to the saved continuation.
+   [`before_start`](../../examples/javascript/generator_cancel.hthr)
+   proves that an initial `return` or `throw` completes the generator
+   without starting the body. Neither yield runs in that case.
+3. The [example body](../../examples/javascript/generator_cleanup.hthr)
+   uses a continuation to remember the pending exit across the cleanup
+   yield. The three values are arbitrary. [`Cleanup::exact`](../../examples/javascript/generator_sequence.hthr)
+   composes creation and three invocations in the actual store. The
+   caller catches the third exception, if any.
+4. [`Cleanup::outcome`](../../examples/javascript/generator_outcome.hthr)
+   locates the two earlier results in the final heap. Each keeps
+   its prototype, ordered pair of keys, exact item and false flag,
+   even when the third call throws. A final return creates one more
+   result with the true flag. Including the generator, the run
+   allocates four objects on return and three on throw.
+5. After completion, [`permanent`](../../examples/javascript/generator_series.hthr)
+   covers any finite list of subsequent commands. The caller catches
+   throws and keeps going. Each `next` returns `undefined`, each
+   `return` returns the supplied value and each `throw` throws the
+   supplied exception. All successful calls create distinct done
+   results. Every earlier object is preserved, and the context stack
+   and generator entries stay unchanged.
+
+```sh
+scripts/ecma-import/translate.py --show GeneratorResumeAbrupt
+scripts/capped target/release/heather check --root examples/javascript examples/javascript/generator_outcome.hthr
+```
+
+The [source reader](../../scripts/ecma-import/generator_resume.py)
+distinguishes the resume result in step 12 of `GeneratorResumeAbrupt`
+from the incoming parameter in step 3.2. The [ESMeta reader](../../scripts/ecma-import/generator_resume_tree.py)
+checks the saved context, the message, the nested steps and the exact
+assertion about the caller. The draft puts the context switch in
+`RunSuspendedContext`. Before comparing the two editions the importer
+checks the whole helper, including the return of the resumed completion.
+
+The methods here are the built-in bodies after argument binding.
+Arbitrary method lookup, generator function declaration and execution
+of source text are outside the table. The example encodes the two yields
+and the control flow of `finally` directly in Heather. The proofs of
+message delivery and permanent completion work for any body in this
+synchronous instruction language.

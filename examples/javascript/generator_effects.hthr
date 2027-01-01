@@ -1,6 +1,7 @@
 // Count the allocations and locate the completed generator. Completion
 // is permanent even though another next call can allocate a fresh result.
 import self::generator_pause;
+import self::generator_cell;
 
 namespace Generator {
     struct Post<X>(s, t: ListHeap<X>, id: ℕ, g: ListSlots, xs: List<Value>) {
@@ -43,19 +44,6 @@ namespace Generator {
         have post := effects(c, id, xs, open_list(s, c.realm, xs), initial(s, xs), begin(s, c.realm, xs, ok));
         have size: c.end_state(s, xs).store.heap.extra.next = Succ(id) + xs.len() + 1 := post.count;
         by omega
-    }
-
-    fn empty<X>(first: ℕ, top: Context, x: X) → ListHeap<X> {
-        let w := World::mk<List<Value>, X>(Stack::mk(top, [], false), λ _ => None, x);
-        KeyLog::empty(CreationHeap::start(first, w))
-    }
-
-    theorem empty_ready<X>(first: ℕ, top: Context, x: X): Ready(empty(first, top, x)) {
-        let w := world(empty(first, top, x));
-        have room: Dictionary::Space(empty(first, top, x)) :=
-            Dictionary::Space::mk(KeyLog::initial(CreationHeap::start(first, w)), CreationHeap::initial(first, w),
-                λ _ _ => Refl(), λ _ _ _ => Refl(), λ _ _ => Refl());
-        Ready::mk(room, λ _ _ => Refl())
     }
 
     theorem again<X>(c: ListClient<X>, s: ListHeap<X>, xs: List<Value>, ok: Ready(s)):

@@ -6,12 +6,14 @@ its result object before handing control back to the caller.
 import re
 
 import generator_schema as schema
+import generator_resume
 from iterator_model import Plan
 from references import Reader, bit
 from source import PARAMETER
 
 
 RESULTS = {
+    **generator_resume.RESULTS,
     "GeneratorYield": "Value", "CreateIteratorResultObject": "IteratorResult",
     "NormalCompletion": "NormalCompletion", "CreateIteratorFromClosure": "Generator",
     "OrdinaryObjectCreate": "Object", "GeneratorStart": "Unused", "RequireInternalSlot": "Unused",
@@ -154,13 +156,17 @@ def kind(r):
 
 
 def read(rule):
+    if rule.clause in schema.METHODS:
+        return generator_resume.read(rule)
     r = Reader(rule)
     plan = {schema.LIST: list_record, schema.CREATE: create, schema.VALIDATE: validate, schema.KIND: kind}[rule.clause](r)
     r.finish()
     return plan
 
 
-def compare(rule):
+def compare(rule, text=None):
+    if rule.clause in schema.METHODS:
+        return generator_resume.compare(rule, text)
     code = read(rule).code
     if rule.clause == schema.CREATE:
         name, params, args = ("create", "<Q, X>(body: Generator::Code<Q>, b: Option<JSString>, p: ℕ, slots: Option<List<SlotName>>)",

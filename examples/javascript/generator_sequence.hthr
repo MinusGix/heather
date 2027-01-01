@@ -1,0 +1,104 @@
+// Record two successful yields, then observe whether the third call
+// returns or throws. Failure before either yield short-circuits the run.
+import self::generator_turns;
+
+namespace Generator {
+    struct Report {
+        first: Value,
+        second: Value,
+        last: Result<Value, Value>,
+    }
+
+    fn report<X>(a, b: ℕ, last: Result<Value, Value> × Heap<Pending, X>) → (Result<Report, Value> × Heap<Pending, X>) {
+        (Ok(Report::mk(Object(a), Object(b), last.fst)), last.snd)
+    }
+
+    fn Client::last_call<X>(
+        c: Client<Pending, X>,
+        id: ℕ,
+        last: Command,
+        a, b: Value,
+    ) → Eval<Heap<Pending, X>, Report> {
+        apply Eval::mk;
+        λ s => {
+            let (out, t) := c.send(Object(id), last).run(s);
+            (Ok(Report::mk(a, b, out)), t)
+        }
+    }
+
+    fn Client::remaining<X>(
+        c: Client<Pending, X>,
+        id: ℕ,
+        middle, last: Command,
+        a: Value,
+    ) → Eval<Heap<Pending, X>, Report> {
+        c.send(Object(id), middle).bind(c.last_call(id, last, a))
+    }
+
+    fn Client::three<X>(
+        c: Client<Pending, X>,
+        id: ℕ,
+        initial: Value,
+        middle, last: Command,
+    ) → Eval<Heap<Pending, X>, Report> {
+        c.send(Object(id), Send(initial)).bind(c.remaining(id, middle, last))
+    }
+
+    fn Cleanup::run<X>(
+        q: Cleanup,
+        c: Client<Pending, X>,
+        proto: ℕ,
+        initial: Value,
+        middle, last: Command,
+    ) → Eval<Heap<Pending, X>, Report> {
+        let id <- create<Pending, X>(q.body(), None, proto, None);
+        c.three(id, initial, middle, last)
+    }
+
+    fn Instance::exit_state<X>(
+        f: Instance,
+        c: Client<Pending, X>,
+        s: Heap<Pending, X>,
+        middle: Command,
+    ) → Heap<Pending, X> {
+        f.ended(f.second(c, f.first(c, s), middle), middle)
+    }
+
+    theorem Instance::sequence<X>(
+        f: Instance, c: Client<Pending, X>, s: Heap<Pending, X>, initial: Value, middle, last: Command,
+        here: Located(f, s, SuspendedStart),
+    ): c.three(f.id, initial, middle, last).run(s) =
+        report(s.heap.extra.next, Succ(s.heap.extra.next),
+            c.terminal(f.exit_state(c, s, middle), f.program.final(middle, last)))
+    {
+        let t := f.first(c, s);
+        let u := f.second(c, t, middle);
+        have next := f.advance(c, s, SuspendedStart, f.working(), f.program.work, here);
+        have waiting := f.advance(c, t, f.working(), f.cleaning(middle), f.program.cleanup, next);
+        have one := f.work(c, s, initial, here);
+        have two := f.cleanup(c, t, middle, next);
+        have three := f.finish(c, u, middle, last, waiting);
+        let a := Object(s.heap.extra.next);
+        let b := Object(t.heap.extra.next);
+        have first: c.three(f.id, initial, middle, last).run(s) = c.remaining(f.id, middle, last, a).run(t) :=
+            { rw(Client::three, Eval::bind, one); Refl() };
+        have second: c.remaining(f.id, middle, last, a).run(t) = c.last_call(f.id, last, a, b).run(u) :=
+            { rw(Client::remaining, Eval::bind, two); Refl() };
+        rw(first, second, Client::last_call, three);
+        Refl()
+    }
+
+    theorem Cleanup::exact<X>(
+        q: Cleanup, c: Client<Pending, X>, s: Heap<Pending, X>, proto: ℕ, initial: Value, middle, last: Command,
+        ok: Ready(s),
+    ):
+        let id := s.heap.extra.next;
+        let entered := prepared(s, q.body(), None, proto, None);
+        let done := q.instance(s).exit_state(c, entered, middle);
+        q.run(c, proto, initial, middle, last).run(s) =
+        report(Succ(id), Succ(Succ(id)), c.terminal(done, q.final(middle, last)))
+    {
+        rw(run, Eval::bind, created);
+        q.instance(s).sequence(c, prepared(s, q.body(), None, proto, None), initial, middle, last, q.installed(s, proto, ok))
+    }
+}

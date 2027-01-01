@@ -1,0 +1,76 @@
+// What reaches a generator after validation. Only a suspended yield
+// observes the incoming message. A start ignores the first next value.
+import self::generator_command;
+
+namespace Generator {
+    theorem Client::starting<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, v: Value,
+        found: world(s).generators(id) = Some(g),
+        brand: g.brand = None, start: g.phase = SuspendedStart,
+    ): c.send(Object(id), Send(v)).run(s) = c.run(activate(s, id, g), g.body.step(g.body.capture), s) {
+        rw(c.received(s, id, g, Send(v), found, brand), Command::message, reply, resume, Slots::request, start);
+        Refl()
+    }
+
+    theorem Client::at_yield<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, d: Command, k: Resume<Q>,
+        found: world(s).generators(id) = Some(g),
+        brand: g.brand = None,
+        waiting: g.phase = SuspendedYield(k),
+    ): c.send(Object(id), d).run(s) = c.run(activate(s, id, g), g.continue_with(k, d.message()), s) {
+        rw(c.received(s, id, g, d, found, brand));
+        match d {
+            Send(v) => { rw(Command::message, reply, resume, Slots::request, waiting); Refl() },
+            Stop(v) => { rw(Command::message, reply, interrupt, waiting); Refl() },
+            Inject(e) => { rw(Command::message, reply, interrupt, waiting); Refl() },
+        }
+    }
+
+    fn Command::after(d: Command) → Exit {
+        match d {
+            Send(_) => Returned(Undefined),
+            Stop(v) => Returned(v),
+            Inject(e) => Raised(e),
+        }
+    }
+
+    fn Exit::command(e: Exit) → Command {
+        match e {
+            Returned(v) => Stop(v),
+            Raised(x) => Inject(x),
+        }
+    }
+
+    fn Client::terminal<Q, X>(c: Client<Q, X>, s: Heap<Q, X>, e: Exit) → (Result<Value, Value> × Heap<Q, X>) {
+        match e {
+            Returned(v) => (Ok(Object(s.heap.extra.next)), Iteration::placed(s, c.realm.object_proto, v, true)),
+            Raised(x) => (Err(x), s),
+        }
+    }
+
+    theorem Client::terminal_result<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, e: Exit,
+        room: Dictionary::Space(s),
+    ): c.finish_exit(e).run(s) = c.terminal(s, e) {
+        match e {
+            Returned(v) => { rw(finish_exit, Eval::map, Eval::bind, c.object(s, v, true, room)); Refl() },
+            Raised(_) => Refl(),
+        }
+    }
+
+    theorem Client::past_end<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, d: Command,
+        found: world(s).generators(id) = Some(g),
+        brand: g.brand = None, phase: g.phase = Completed, room: Dictionary::Space(s),
+    ): c.send(Object(id), d).run(s) = c.terminal(s, d.after()) {
+        rw(c.received(s, id, g, d, found, brand));
+        match d {
+            Send(v) => {
+                rw(Command::message, reply, resume, Slots::request, phase);
+                c.terminal_result(s, Returned(Undefined), room)
+            },
+            Stop(v) => { rw(Command::message, reply, interrupt, phase); c.terminal_result(s, Returned(v), room) },
+            Inject(e) => { rw(Command::message, reply, interrupt, phase); c.terminal_result(s, Raised(e), room) },
+        }
+    }
+}

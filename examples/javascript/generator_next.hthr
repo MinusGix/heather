@@ -1,43 +1,11 @@
 // The private record uses an empty brand. Each next call goes through
 // the ordinary Call operation with the record's iterator as receiver.
 // A completed generator still creates a new object on every next.
-import self::generator_execute;
+import self::generator_methods;
 import self::generator_accepted;
 import self::call_laws;
 
 namespace Generator {
-    inductive Step<Q> {
-        Reentrant,
-        AlreadyDone,
-        RunStep(op: Instruction<Q>),
-    }
-
-    fn Slots::request<Q>(g: Slots<Q>, sent: Value) → Step<Q> {
-        match g.phase {
-            Executing => Reentrant,
-            Completed => AlreadyDone,
-            SuspendedStart => RunStep(g.body.step(g.body.capture)),
-            SuspendedYield(k) => match k(Ok(sent)) {
-                Err(e) => RunStep(End(Err(e))),
-                Ok(q) => RunStep(g.body.step(q)),
-            },
-        }
-    }
-
-    fn Client::resume<Q, X>(
-        c: Client<Q, X>,
-        id: ℕ,
-        g: Slots<Q>,
-        sent: Value,
-        s: Heap<Q, X>,
-    ) → (Result<Value, Value> × Heap<Q, X>) {
-        match g.request(sent) {
-            Reentrant => c.properties().error(TypeError).run(s),
-            AlreadyDone => c.result(Undefined, true).map(Object).run(s),
-            RunStep(op) => c.run(activate(s, id, g), op, s),
-        }
-    }
-
     fn argument(args: List<Value>) → Value {
         match args {
             [] => Undefined,
@@ -46,9 +14,7 @@ namespace Generator {
     }
 
     fn Client::next<Q, X>(c: Client<Q, X>, receiver: Value, args: List<Value>) → Eval<Heap<Q, X>, Value> {
-        apply Eval::mk;
-        λ s => validate(c.properties(), world(s).fields(), receiver, None).bind(λ r =>
-            Eval::mk(λ t => c.resume(r.id, r.slots, argument(args), t))).run(s)
+        c.next_value(receiver, argument(args))
     }
 
     fn Client::invoke<Q, X>(c: Client<Q, X>, fnc: ℕ, receiver: Value, args: List<Value>) → Eval<Heap<Q, X>, Value> {

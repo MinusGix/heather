@@ -13,7 +13,7 @@ namespace Generator {
         found: world(s).generators(id) = Some(g),
         brand: g.brand = None,
         code: g.body.step = list_body([]).step,
-        action: g.request(Undefined) = RunStep(list_body([]).step(remaining)),
+        action: g.request(Some(Undefined)) = RunStep(list_body([]).step(remaining)),
     }
 
     fn initial<X>(s: ListHeap<X>, items: List<Value>) → ListSlots {

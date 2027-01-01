@@ -102,7 +102,7 @@ import iterator_schema
 import iterator_model
 import generator_schema
 import generator_model
-from source import GENERATORS, ITERATORS
+from source import GENERATOR_METHODS, GENERATORS, ITERATORS
 import builtin_model
 import builtin_schema
 import closure_model
@@ -748,7 +748,7 @@ def destination(algorithm):
     if algorithm.clause in (IS_CTOR, PROMOTE):
         return PROMOTION
     if algorithm.clause in generator_schema.HEADERS:
-        return GENERATORS
+        return GENERATOR_METHODS if algorithm.clause in generator_schema.METHODS else GENERATORS
     if algorithm.clause in iterator_schema.HEADERS:
         return ITERATORS
     if algorithm.clause in arguments_schema.INTERNAL:
@@ -779,6 +779,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),
               (PROMOTION, "promotion_inputs"), (BUILTINS, "builtin_inputs"), (ARGUMENT_OBJECTS, "arguments_inputs"),
               (ARGUMENT_METHODS, "arguments_runtime"), (ITERATORS, "iterator_inputs"), (GENERATORS, "generator_fields"),
+              (GENERATOR_METHODS, "generator_execute"),
               (CLOSURES, "closure_inputs"), (REALMS, "realm_data"), (CREATION, "creation_data"), (CONSTRUCTORS, "constructor_data"), (BIGINT_CONVERSIONS, "order"),
               (BIGINT_ARITHMETIC, "values"), (BIGINT_PARTIAL, "records"), (BIGINT_SHIFTS, "values"),
               (BIGINT_BITWISE, "bigint_bits_kernel"), (BIGINT_TEXT, "radix_data"),

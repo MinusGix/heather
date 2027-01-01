@@ -1,0 +1,69 @@
+// Inspect both yields at once after the caller has left the generator.
+// The same result predicate is used by the list round trip and here.
+import self::generator_sequence;
+import self::generator_series;
+
+namespace Generator {
+    struct PairAt<X>(q: Cleanup, s: Heap<Pending, X>, first, proto: ℕ) {
+        work: ResultAt(s, first, proto, q.work, false),
+        cleanup: ResultAt(s, Succ(first), proto, q.cleanup, false),
+    }
+
+    theorem Instance::both<X>(
+        f: Instance, c: Client<Pending, X>, s: Heap<Pending, X>, middle: Command,
+        here: Located(f, s, SuspendedStart),
+    ): let u := f.second(c, f.first(c, s), middle);
+        PairAt(f.program, u, s.heap.extra.next, c.realm.object_proto)
+    {
+        let q := f.program;
+        let g := f.at(SuspendedStart);
+        let t := f.first(c, s);
+        let h := f.at(f.working());
+        let k := f.cleaning(middle);
+        let u := f.second(c, t, middle);
+        let i := s.heap.extra.next;
+        have prior: i < Succ(i) := by omega;
+        have a := fresh_result(c, s, f.id, g, f.working(), q.work, false, here.room, here.prior);
+        have next := f.advance(c, s, SuspendedStart, f.working(), q.work, here);
+        have b := fresh_result(c, t, f.id, h, k, q.cleanup, false, next.room, next.prior);
+        have kept := c.kept(t, f.id, h, k, q.cleanup, false, i, prior);
+        PairAt::mk(carry(t, u, i, c.realm.object_proto, q.work, false, a, kept), b)
+    }
+
+    theorem on_return<X>(
+        q: Cleanup, s: Heap<Pending, X>, first, proto: ℕ, id: ℕ, g: Slots<Pending>,
+        pair: PairAt(q, s, first, proto),
+    ): PairAt(q, moved(s, id, g, Completed), first, proto) {
+        let a := pair.work;
+        let b := pair.cleanup;
+        PairAt::mk(ResultAt::mk(a.base, a.order, a.item, a.flag), ResultAt::mk(b.base, b.order, b.item, b.flag))
+    }
+
+    theorem pair_kept<X>(
+        q: Cleanup, s, t: Heap<Pending, X>, first, proto, n: ℕ,
+        pair: PairAt(q, s, first, proto),
+        frame: Unchanged(s, t, n),
+        before: Succ(first) < s.heap.extra.next,
+    ): PairAt(q, t, first, proto) {
+        PairAt::mk(carry(s, t, first, proto, q.work, false, pair.work, frame.keep(first, by omega)),
+            carry(s, t, Succ(first), proto, q.cleanup, false, pair.cleanup, frame.keep(Succ(first), before)))
+    }
+
+    theorem Instance::closed<X>(
+        f: Instance, c: Client<Pending, X>, s: Heap<Pending, X>, middle: Command,
+        here: Located(f, s, SuspendedStart),
+    ): let t := f.exit_state(c, s, middle);
+        Ready(t)
+            ∧ world(t).generators(f.id) = Some(f.at(Completed))
+            ∧ PairAt(f.program, t, s.heap.extra.next, c.realm.object_proto)
+    {
+        let one := f.first(c, s);
+        let two := f.second(c, one, middle);
+        let p := f.cleaning(middle);
+        let g := f.at(p);
+        have a := f.advance(c, s, SuspendedStart, f.working(), f.program.work, here);
+        have b := f.advance(c, one, f.working(), p, f.program.cleanup, a);
+        ⟨moved_ready(two, f.id, g, Completed, b.room, b.prior), resumed(two, f.id, g, Completed),
+            on_return(f.program, two, s.heap.extra.next, c.realm.object_proto, f.id, g, f.both(c, s, middle, here))⟩
+    }
+}

@@ -1,0 +1,114 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::generator_execute;
+
+// ECMA-262 #sec-returncompletion
+namespace Generator {
+    fn returned(value: Value) → Exit { Returned(value) }
+}
+
+// ECMA-262 #sec-throwcompletion
+namespace Generator {
+    fn thrown(value: Value) → Exit { Raised(value) }
+}
+
+// ECMA-262 #sec-generatorresume
+namespace Generator {
+    fn Slots::request<Q>(g: Slots<Q>, sent: Option<Value>) → Step<Q> {
+        match g.phase {
+            Executing => Reentrant,
+            Completed => AlreadyDone,
+            SuspendedStart => RunStep(g.body.step(g.body.capture)),
+            SuspendedYield(k) => RunStep(g.continue_with(k, Completion::normal(sent))),
+        }
+    }
+
+    fn Client::resume<Q, X>(
+        c: Client<Q, X>,
+        id: ℕ,
+        g: Slots<Q>,
+        sent: Option<Value>,
+        s: Heap<Q, X>,
+    ) → (Result<Value, Value> × Heap<Q, X>) {
+        match g.request(sent) {
+            Reentrant => c.properties().error(TypeError).run(s),
+            AlreadyDone => c.result(Undefined, true).map(Object).run(s),
+            RunStep(op) => c.run(activate(s, id, g), op, s),
+        }
+    }
+
+    fn Client::normal_resume<Q, X>(
+        c: Client<Q, X>,
+        receiver: Value,
+        sent: Option<Value>,
+        brand: Option<JSString>,
+    ) → Eval<Heap<Q, X>, Value> {
+        apply Eval::mk;
+        λ s => validate(c.properties(), world(s).fields(), receiver, brand).bind(λ r =>
+            Eval::mk(λ t => c.resume(r.id, r.slots, sent, t))).run(s)
+    }
+}
+
+// ECMA-262 #sec-generatorresumeabrupt
+namespace Generator {
+    fn Client::finish_exit<Q, X>(c: Client<Q, X>, exit: Exit) → Eval<Heap<Q, X>, Value> {
+        match exit {
+            Returned(v) => c.result(v, true).map(Object),
+            Raised(e) => Iteration::resume(Err(e)),
+        }
+    }
+
+    fn cancel<Q, X>(s: Heap<Q, X>, id: ℕ, g: Slots<Q>) → Heap<Q, X> {
+        let w := world(s);
+        update(s, w.save(id, g with { phase = Completed }, w.stack))
+    }
+
+    fn Client::interrupt<Q, X>(
+        c: Client<Q, X>,
+        id: ℕ,
+        g: Slots<Q>,
+        exit: Exit,
+        s: Heap<Q, X>,
+    ) → (Result<Value, Value> × Heap<Q, X>) {
+        match g.phase {
+            Executing => c.properties().error(TypeError).run(s),
+            SuspendedStart => c.finish_exit(exit).run(cancel(s, id, g)),
+            Completed => c.finish_exit(exit).run(s),
+            SuspendedYield(k) => c.run(activate(s, id, g), g.continue_with(k, Err(exit)), s),
+        }
+    }
+
+    fn Client::abrupt<Q, X>(
+        c: Client<Q, X>,
+        receiver: Value,
+        exit: Exit,
+        brand: Option<JSString>,
+    ) → Eval<Heap<Q, X>, Value> {
+        apply Eval::mk;
+        λ s => validate(c.properties(), world(s).fields(), receiver, brand).bind(λ r =>
+            Eval::mk(λ t => c.interrupt(r.id, r.slots, exit, t))).run(s)
+    }
+}
+
+// ECMA-262 #sec-generator.prototype.next
+namespace Generator {
+    fn Client::next_value<Q, X>(c: Client<Q, X>, receiver, value: Value) → Eval<Heap<Q, X>, Value> {
+        c.normal_resume(receiver, Some(value), None)
+    }
+}
+
+// ECMA-262 #sec-generator.prototype.return
+namespace Generator {
+    fn Client::return_value<Q, X>(c: Client<Q, X>, receiver, value: Value) → Eval<Heap<Q, X>, Value> {
+        let exit := returned(value);
+        c.abrupt(receiver, exit, None)
+    }
+}
+
+// ECMA-262 #sec-generator.prototype.throw
+namespace Generator {
+    fn Client::throw_value<Q, X>(c: Client<Q, X>, receiver, value: Value) → Eval<Heap<Q, X>, Value> {
+        let exit := thrown(value);
+        c.abrupt(receiver, exit, None)
+    }
+}

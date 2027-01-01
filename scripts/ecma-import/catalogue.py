@@ -7,7 +7,7 @@ from source_map import address, arguments
 PATH = DIRECTORY / "README.md"
 GUIDE = ROOT / "docs/library/javascript-design.md"
 HEADING = "| Leading word after a step annotation | Selected | Full file | What still needs work |"
-FORMS = ("Let", "If", "Return", "Set", "Append", "Remove", "Store", "Perform", "Assert", "Else", "For and Repeat")
+FORMS = ("Let", "If", "Return", "Set", "Append", "Remove", "Store", "Perform", "Assert", "Else", "Suspend", "For and Repeat")
 
 
 def inventory_table(page, selected, full=None):

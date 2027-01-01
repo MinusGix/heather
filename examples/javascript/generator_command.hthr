@@ -1,0 +1,76 @@
+// The three intrinsic methods, with arguments after ordinary built-in
+// parameter binding. A missing argument thus arrives as undefined.
+import self::generator_busy;
+import self::generator_publish;
+
+namespace Generator {
+    inductive Command {
+        Send(v: Value),
+        Stop(v: Value),
+        Inject(e: Value),
+    }
+
+    fn Command::message(d: Command) → Message {
+        match d {
+            Send(v) => Ok(Some(v)),
+            Stop(v) => Err(Returned(v)),
+            Inject(e) => Err(Raised(e)),
+        }
+    }
+
+    fn Client::send<Q, X>(c: Client<Q, X>, receiver: Value, d: Command) → Eval<Heap<Q, X>, Value> {
+        match d {
+            Send(v) => c.next_value(receiver, v),
+            Stop(v) => c.return_value(receiver, v),
+            Inject(e) => c.throw_value(receiver, e),
+        }
+    }
+
+    fn Client::reply<Q, X>(
+        c: Client<Q, X>,
+        id: ℕ,
+        g: Slots<Q>,
+        msg: Message,
+        s: Heap<Q, X>,
+    ) → (Result<Value, Value> × Heap<Q, X>) {
+        match msg {
+            Ok(v) => c.resume(id, g, v, s),
+            Err(e) => c.interrupt(id, g, e, s),
+        }
+    }
+
+    theorem Client::abrupt_entry<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, e: Exit, b: Option<JSString>,
+        found: world(s).generators(id) = Some(g),
+        brand: g.brand = b,
+    ): c.abrupt(Object(id), e, b).run(s) = c.interrupt(id, g, e, s) {
+        let k := λ (r: Checked<Q>) => Eval::mk(λ t => c.interrupt(r.id, r.slots, e, t));
+        have busy: g.phase = Executing → c.interrupt(id, g, e, s) = c.properties().error(TypeError).run(s) :=
+            λ active => { rw(interrupt, active); Refl() };
+        rw(abrupt);
+        world(s).guarded(c.properties(), id, g, b, k, s, found, brand, busy)
+    }
+
+    theorem Client::received<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, d: Command,
+        found: world(s).generators(id) = Some(g),
+        brand: g.brand = None,
+    ): c.send(Object(id), d).run(s) = c.reply(id, g, d.message(), s) {
+        match d {
+            Send(v) => c.normal_entry(s, id, g, Some(v), None, found, brand),
+            Stop(v) => c.abrupt_entry(s, id, g, Returned(v), None, found, brand),
+            Inject(e) => c.abrupt_entry(s, id, g, Raised(e), None, found, brand),
+        }
+    }
+
+    theorem Client::reject_command<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, receiver: Value, d: Command, why: Rejection,
+        no: classify(world(s).fields(), receiver, None) = Err(why),
+    ): c.send(receiver, d).run(s) = c.properties().error(TypeError).run(s) {
+        match d {
+            Send(v) => { rw(send, next_value, normal_resume, verdict, no); Refl() },
+            Stop(v) => { rw(send, return_value, abrupt, verdict, no); Refl() },
+            Inject(e) => { rw(send, throw_value, abrupt, verdict, no); Refl() },
+        }
+    }
+}

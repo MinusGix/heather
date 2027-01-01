@@ -1,5 +1,6 @@
 """Independent constructor and resumption equations from ESMeta."""
 import generator_schema as schema
+import generator_resume_tree
 from arguments_tree import intrinsic
 from structured import require
 from tree_patterns import assign, bit, field, guard, let, node, op, pair, predicate, project, read, returns, steps, throw, variable
@@ -93,6 +94,8 @@ def kind():
 
 
 def witness(rule, body, prose):
+    if rule.clause in schema.METHODS:
+        return generator_resume_tree.witness(rule, body, prose)
     if rule.clause == schema.VALIDATE:
         require(not prose, "unexpected validation prose")
         cases = project(body, validate())

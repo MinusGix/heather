@@ -20,7 +20,7 @@ namespace Generator {
         Refl()
     }
 
-    fn continue_list(xs: List<Value>, sent: Reply) → Result<List<Value>, Exit> {
+    fn continue_list(xs: List<Value>, sent: Message) → Result<List<Value>, Exit> {
         match sent {
             Ok(_) => Ok(xs),
             Err(e) => Err(e),

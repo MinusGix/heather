@@ -1,0 +1,55 @@
+// A return or throw before the first next completes the generator
+// without evaluating an instruction. The same message at a yield
+// goes to the saved continuation, which can yield again.
+import self::generator_drive;
+
+namespace Generator {
+    theorem cancelled<Q, X>(s: Heap<Q, X>, id: ℕ, g: Slots<Q>):
+        world(cancel(s, id, g)).generators(id) = Some(g with { phase = Completed })
+    {
+        world(s).here(id, g with { phase = Completed }, world(s).stack)
+    }
+
+    theorem cancel_space<Q, X>(
+        s: Heap<Q, X>, id: ℕ, g: Slots<Q>,
+        room: Dictionary::Space(s),
+    ): Dictionary::Space(cancel(s, id, g)) {
+        Dictionary::Space::mk(room.valid, room.fresh, room.open, room.empty, room.unused)
+    }
+
+    theorem Client::before_start<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, e: Exit,
+        found: world(s).generators(id) = Some(g),
+        brand: g.brand = None, phase: g.phase = SuspendedStart, room: Dictionary::Space(s),
+    ): c.send(Object(id), e.command()).run(s) = c.terminal(cancel(s, id, g), e) {
+        rw(c.received(s, id, g, e.command(), found, brand));
+        have match_exit: e.command().message() = Err(e) := by ground(Exit::command, Command::message);
+        rw(match_exit, reply, interrupt, phase);
+        c.terminal_result(cancel(s, id, g), e, cancel_space(s, id, g, room))
+    }
+
+    theorem Client::exit_turn<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, e: Exit,
+        room: Dictionary::Space(s),
+    ): c.run(activate(s, id, g), End(Err(e)), s) = c.terminal(moved(s, id, g, Completed), e) {
+        let t := moved(s, id, g, Completed);
+        have ready: Dictionary::Space(t) :=
+            Dictionary::Space::mk(room.valid, room.fresh, room.open, room.empty, room.unused);
+        match e {
+            Returned(v) => c.terminal_result(t, Returned(v), ready),
+            Raised(x) => Refl(),
+        }
+    }
+
+    theorem Client::propagated<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, d: Command, k: Resume<Q>, e: Exit,
+        found: world(s).generators(id) = Some(g),
+        brand: g.brand = None,
+        waiting: g.phase = SuspendedYield(k),
+        forward: k(d.message()) = Err(e),
+        room: Dictionary::Space(s),
+    ): c.send(Object(id), d).run(s) = c.terminal(moved(s, id, g, Completed), e) {
+        rw(c.at_yield(s, id, g, d, k, found, brand, waiting), Slots::continue_with, forward);
+        c.exit_turn(s, id, g, e, room)
+    }
+}

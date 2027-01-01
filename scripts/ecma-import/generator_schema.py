@@ -3,7 +3,31 @@ LIST = "sec-createlistiteratorRecord"
 CREATE = "sec-createiteratorfromclosure"
 VALIDATE = "sec-generatorvalidate"
 KIND = "sec-getgeneratorkind"
+RETURN_COMPLETION = "sec-returncompletion"
+THROW_COMPLETION = "sec-throwcompletion"
+RESUME = "sec-generatorresume"
+ABRUPT = "sec-generatorresumeabrupt"
+NEXT = "sec-generator.prototype.next"
+RETURN = "sec-generator.prototype.return"
+THROW = "sec-generator.prototype.throw"
+PROTOTYPE = {
+    NEXT: "%GeneratorPrototype%.next ( _value_ )",
+    RETURN: "%GeneratorPrototype%.return ( _value_ )",
+    THROW: "%GeneratorPrototype%.throw ( _exception_ )",
+}
+METHODS = {
+    RETURN_COMPLETION: "ReturnCompletion ( _value_: an ECMAScript language value, ): a return completion",
+    THROW_COMPLETION: "ThrowCompletion ( _value_: an ECMAScript language value, ): a throw completion",
+    RESUME: ("GeneratorResume ( _generator_: an ECMAScript language value, "
+             "_value_: an ECMAScript language value or ~empty~, _generatorBrand_: a String or ~empty~, "
+             "): either a normal completion containing an ECMAScript language value or a throw completion"),
+    ABRUPT: ("GeneratorResumeAbrupt ( _generator_: an ECMAScript language value, "
+             "_abruptCompletion_: a return completion or a throw completion, _generatorBrand_: a String or ~empty~, "
+             "): either a normal completion containing an ECMAScript language value or a throw completion"),
+    **PROTOTYPE,
+}
 HEADERS = {
+    **METHODS,
     VALIDATE: ("GeneratorValidate ( _generator_: an ECMAScript language value, _generatorBrand_: a String or ~empty~, "
                "): either a normal completion containing one of ~suspended-start~, ~suspended-yield~, or ~completed~, "
                "or a throw completion"),

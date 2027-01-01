@@ -9,7 +9,7 @@ namespace Generator {
     ): c.vm().call(Object(c.realm.next_method), receiver, Some(args)).run(s) =
         c.properties().error(TypeError).run(s)
     {
-        rw(c.dispatch(receiver, args), next, verdict, no);
+        rw(c.dispatch(receiver, args), next, next_value, normal_resume, verdict, no);
         Refl()
     }
 

@@ -1,0 +1,54 @@
+// The generator and the iterator it supplies share the ordinary heap.
+// Inspect published results after later writes using the same frame law.
+import self::generator_publish;
+
+namespace Generator {
+    fn empty<Q, X>(first: ℕ, top: Context, x: X) → Heap<Q, X> {
+        let w := World::mk<Q, X>(Stack::mk(top, [], false), λ _ => None, x);
+        KeyLog::empty(CreationHeap::start(first, w))
+    }
+
+    theorem empty_ready<Q, X>(first: ℕ, top: Context, x: X): Ready(empty<Q, X>(first, top, x)) {
+        let w := world(empty<Q, X>(first, top, x));
+        have room: Dictionary::Space(empty<Q, X>(first, top, x)) :=
+            Dictionary::Space::mk(KeyLog::initial(CreationHeap::start(first, w)), CreationHeap::initial(first, w),
+                λ _ _ => Refl(), λ _ _ _ => Refl(), λ _ _ => Refl());
+        Ready::mk(room, λ _ _ => Refl())
+    }
+
+    struct ResultAt<Q, X>(s: Heap<Q, X>, i: ℕ, proto: ℕ, v: Value, d: Bool) {
+        base: s.heap.extra.created(i) = Some(CreationHeap::ready(Some(proto), [])),
+        order: s.created(i) = [Iteration::value_key, Iteration::done_key],
+        item: s.heap.own(i, Iteration::value_key) = Some(Iteration::entry(v)),
+        flag: s.heap.own(i, Iteration::done_key) = Some(Iteration::entry(Boolean(d))),
+    }
+
+    theorem allocated<Q, X>(s: Heap<Q, X>, proto: ℕ, v: Value, d: Bool, room: Dictionary::Space(s)):
+        ResultAt(Iteration::placed(s, proto, v, d), s.heap.extra.next, proto, v, d)
+    {
+        have both := Iteration::cells(s, proto, v, d);
+        ResultAt::mk(Iteration::identity(s, proto, v, d).right, Iteration::order(s, proto, v, d, room),
+            both.left, both.right)
+    }
+
+    theorem fresh_result<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, p: Phase<Q>, v: Value, d: Bool,
+        ok: Ready(s),
+        before: id < s.heap.extra.next,
+    ): ResultAt(c.publish(s, id, g, p, v, d), s.heap.extra.next, c.realm.object_proto, v, d) {
+        allocated(moved(s, id, g, p), c.realm.object_proto, v, d, moved_ready(s, id, g, p, ok, before).room)
+    }
+
+    fn Keeps<Q, X>(s, t: Heap<Q, X>, i: ℕ) → Sort {
+        KeyLog::Same(s, t, i) ∧ t.heap.extra.created(i) = s.heap.extra.created(i)
+    }
+
+    theorem carry<Q, X>(
+        s, t: Heap<Q, X>, i, proto: ℕ, v: Value, d: Bool,
+        old: ResultAt(s, i, proto, v, d),
+        same: Keeps(s, t, i),
+    ): ResultAt(t, i, proto, v, d) {
+        ResultAt::mk(same.right.trans(old.base), same.left.order.trans(old.order),
+            same.left.cells(Iteration::value_key).trans(old.item), same.left.cells(Iteration::done_key).trans(old.flag))
+    }
+}

@@ -49,38 +49,37 @@ namespace Generator {
     }
 
     theorem Client::busy<Q, X>(
-        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, sent: Value,
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, sent: Option<Value>,
         phase: g.phase = Executing,
     ): c.resume(id, g, sent, s) = c.properties().error(TypeError).run(s) {
         rw(resume, Slots::request, phase);
         Refl()
     }
 
-    theorem Client::allow<Q, X>(
-        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, sent: Value,
+    theorem Client::normal_entry<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, sent: Option<Value>, b: Option<JSString>,
         found: world(s).generators(id) = Some(g),
-        brand: g.brand = None,
-    ): validate(c.properties(), world(s).fields(), Object(id), None).bind(λ r =>
-        Eval::mk(λ t => c.resume(r.id, r.slots, sent, t))).run(s) = c.resume(id, g, sent, s)
-    {
+        brand: g.brand = b,
+    ): c.normal_resume(Object(id), sent, b).run(s) = c.resume(id, g, sent, s) {
         let k := λ (r: Checked<Q>) => Eval::mk(λ t => c.resume(r.id, r.slots, sent, t));
-        world(s).guarded(c.properties(), id, g, None, k, s, found, brand, c.busy(s, id, g, sent))
+        rw(normal_resume);
+        world(s).guarded(c.properties(), id, g, b, k, s, found, brand, c.busy(s, id, g, sent))
     }
 
     theorem Client::allowed<Q, X>(
         c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, args: List<Value>,
         found: world(s).generators(id) = Some(g),
         brand: g.brand = None,
-    ): c.next(Object(id), args).run(s) = c.resume(id, g, argument(args), s) {
-        rw(next);
-        c.allow(s, id, g, argument(args), found, brand)
+    ): c.next(Object(id), args).run(s) = c.resume(id, g, Some(argument(args)), s) {
+        rw(next, next_value);
+        c.normal_entry(s, id, g, Some(argument(args)), None, found, brand)
     }
 
     theorem Client::at_generator<Q, X>(
         c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>,
         found: world(s).generators(id) = Some(g),
         brand: g.brand = None,
-    ): c.vm().call(Object(c.realm.next_method), Object(id), None).run(s) = c.resume(id, g, Undefined, s) {
+    ): c.vm().call(Object(c.realm.next_method), Object(id), None).run(s) = c.resume(id, g, Some(Undefined), s) {
         have use := c.vm().absent_arguments(Object(c.realm.next_method), Object(id)).trans(c.dispatch(Object(id), []));
         let eq := cong_fn(λ (action: Eval<Heap<Q, X>, Value>) => action.run(s), use);
         have step := c.allowed(s, id, g, [], found, brand);
@@ -93,7 +92,7 @@ namespace Generator {
         c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, op: Instruction<Q>,
         found: world(s).generators(id) = Some(g),
         brand: g.brand = None,
-        ready: g.request(Undefined) = RunStep(op),
+        ready: g.request(Some(Undefined)) = RunStep(op),
     ): c.vm().call(Object(c.realm.next_method), Object(id), None).run(s) = c.run(activate(s, id, g), op, s) {
         rw(c.at_generator(s, id, g, found, brand), resume, ready);
         Refl()

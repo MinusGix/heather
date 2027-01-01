@@ -1,0 +1,72 @@
+// An observation of the actual three-call run, including the final heap.
+// A throw is caught by the caller on the last call, so we retain the two
+// earlier objects even in that case.
+import self::generator_pair;
+
+namespace Generator {
+    fn Exit::report_at(e: Exit, first: ℕ) → Report {
+        Report::mk(Object(first), Object(Succ(first)), e.answer(Succ(Succ(first))))
+    }
+
+    struct Outcome<X>(
+        f: Instance, proto: ℕ, e: Exit, run: Result<Report, Value> × Heap<Pending, X>,
+    ) {
+        calls: run.fst = Ok(e.report_at(Succ(f.id))),
+        ready: Ready(run.snd),
+        completed: world(run.snd).generators(f.id) = Some(f.at(Completed)),
+        count: run.snd.heap.extra.next = f.id + 3 + e.cost(),
+        yields: PairAt(f.program, run.snd, Succ(f.id), proto),
+        last: Visible(run.snd, f.id + 3, proto, e),
+    }
+
+    theorem Instance::reported<X>(
+        f: Instance, c: Client<Pending, X>, t: Heap<Pending, X>, e: Exit,
+        ok: Ready(t),
+        closed: world(t).generators(f.id) = Some(f.at(Completed)),
+        pair: PairAt(f.program, t, Succ(f.id), c.realm.object_proto),
+        count: t.heap.extra.next = Succ(Succ(Succ(f.id))),
+    ): Outcome(f, c.realm.object_proto, e, report(Succ(f.id), Succ(Succ(f.id)), c.terminal(t, e))) {
+        let out := c.terminal(t, e);
+        have one := c.one_exit(t, e, ok);
+        have same := one.right.left;
+        have eq: t.heap.extra.next = f.id + 3 := by omega;
+        have n := same.count;
+        have size: out.snd.heap.extra.next = f.id + 3 + e.cost() := by omega;
+        have answer: out.fst = e.answer(Succ(Succ(Succ(f.id)))) := { rw(count.symm); one.left };
+        have done: world(out.snd).generators(f.id) = Some(f.at(Completed)) := { rw(same.stable); closed };
+        have last: Visible(out.snd, f.id + 3, c.realm.object_proto, e) := { rw(eq.symm); one.right.right };
+        have older: Succ(Succ(f.id)) < t.heap.extra.next := by omega;
+        have first := pair_kept(f.program, t, out.snd, Succ(f.id), c.realm.object_proto, e.cost(), pair, same, older);
+        have observed: report(Succ(f.id), Succ(Succ(f.id)), out).fst = Ok(e.report_at(Succ(f.id))) := {
+            rw(report, answer);
+            Refl()
+        };
+        Outcome::mk(observed, same.room, done, size, first, last)
+    }
+
+    theorem Cleanup::outcome<X>(
+        q: Cleanup, c: Client<Pending, X>, s: Heap<Pending, X>, proto: ℕ, initial: Value, middle, last: Command,
+        ok: Ready(s),
+    ):
+        Outcome(q.instance(s), c.realm.object_proto, q.final(middle, last), q.run(c, proto, initial, middle, last).run(s))
+    {
+        let f := q.instance(s);
+        let start := prepared(s, q.body(), None, proto, None);
+        let t := f.exit_state(c, start, middle);
+        have before := f.closed(c, start, middle, q.installed(s, proto, ok));
+        rw(q.exact(c, s, proto, initial, middle, last, ok));
+        f.reported(c, t, q.final(middle, last), before.left, before.right.left, before.right.right, Refl())
+    }
+
+    theorem Cleanup::then_more<X>(
+        q: Cleanup, c: Client<Pending, X>, s: Heap<Pending, X>, proto: ℕ, initial: Value, middle, last: Command,
+        ds: List<Command>,
+        ok: Ready(s),
+    ): let t := q.run(c, proto, initial, middle, last).run(s).snd;
+        Observed(t, c.series(s.heap.extra.next, ds, t), c.realm.object_proto, ds)
+    {
+        let t := q.run(c, proto, initial, middle, last).run(s).snd;
+        have done := q.outcome(c, s, proto, initial, middle, last, ok);
+        c.permanent(s.heap.extra.next, q.instance(s).at(Completed), ds, Refl(), Refl(), t, done.ready, done.completed)
+    }
+}

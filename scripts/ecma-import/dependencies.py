@@ -145,6 +145,8 @@ def entry_names(head):
             path = unwrap(path, kind)["base"]
             break
     name = builtin_path(path).replace(" [ %Symbol.", "[Symbol.").replace("% ]", "]")
+    if name.startswith("GeneratorPrototype."):
+        name = "%GeneratorPrototype%." + name.removeprefix("GeneratorPrototype.")
     if name.startswith("TypedArray.prototype."):
         name = "%TypedArray%." + name.removeprefix("TypedArray.")
     # Keep the abstract operation Set and the constructor INTRINSICS.Set
@@ -192,6 +194,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
                 base = "%TypedArray%." + base.removeprefix("TypedArray.")
             return "get " + base
         name = builtin_path(op["path"])
+        if name.startswith("GeneratorPrototype."):
+            name = "%GeneratorPrototype%." + name.removeprefix("GeneratorPrototype.")
         if not params:
             return name + " ( )"
         if optional == 0:
@@ -218,7 +222,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         name = operation_name(head)
     require(name and not op.get("isHostDefined"), "expected a defined operation")
     def parameter_type(p):
-        if (name in ("GeneratorValidate", "CreateIteratorFromClosure") and p["name"] == "generatorBrand"
+        if (name in ("GeneratorValidate", "CreateIteratorFromClosure", "GeneratorResume", "GeneratorResumeAbrupt")
+                and p["name"] == "generatorBrand"
                 and p["ty"] == "~empty~ or a String"):
             return "a String or ~empty~"
         if name in ("MakeDataViewWithBufferWitnessRecord", "IsViewOutOfBounds", "GetViewByteLength"):
@@ -710,6 +715,14 @@ def audit(algorithm, calls, arities):
     elif algorithm.clause in generator_schema.HEADERS:
         sites = {
             generator_schema.VALIDATE: [Call("RequireInternalSlot", 2, "?")] * 2,
+            generator_schema.THROW_COMPLETION: [],
+            generator_schema.RETURN_COMPLETION: [],
+            generator_schema.RESUME: [Call("GeneratorValidate", 2, "?"), Call("CreateIteratorResultObject", 2, ""),
+                                      Call("NormalCompletion", 1, "")],
+            generator_schema.ABRUPT: [Call("GeneratorValidate", 2, "?"), Call("CreateIteratorResultObject", 2, "")],
+            generator_schema.NEXT: [Call("GeneratorResume", 3, "?")],
+            generator_schema.RETURN: [Call("ReturnCompletion", 1, ""), Call("GeneratorResumeAbrupt", 3, "?")],
+            generator_schema.THROW: [Call("ThrowCompletion", 1, ""), Call("GeneratorResumeAbrupt", 3, "?")],
             generator_schema.KIND: [],
             generator_schema.CREATE: [Call("OrdinaryObjectCreate", 2, ""), Call("GeneratorStart", 2, "")],
             generator_schema.LIST: [Call("GeneratorYield", 1, "?"), Call("CreateIteratorResultObject", 2, ""),
