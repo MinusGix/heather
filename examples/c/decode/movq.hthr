@@ -1,0 +1,114 @@
+// 66 REX.W 0F 6E has MMX and 32-bit alternatives before MOVQ.
+// Check their guards in order on the input processor.
+export import self::variants;
+export import self::vector;
+import std::core::option;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Decode::DecodeM;
+import x86::Decode::Decoder;
+import x86::Decode::Encodable;
+import x86::Decode::Field::{ Field::encoding, Field::vecReg, Field::gprMem };
+import x86::Decode::Head::{ Head, Dialect, Head::empty, Head::regOf, Head::rmOf, MandatoryPrefix };
+import x86::Decode::Line;
+import x86::Proofs::Encode::Address;
+import x86::State::Regs;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Thread::Features;
+import x86::Thread::Fetch;
+import x86::Thread::Placed;
+
+namespace C::Decode::Movq {
+    fn h → Head { Head::empty with { prefix66 = true, rex = true, w = true, map = 1, opcode = bv(0x6E, 8) } }
+
+    fn reader → DecodeM(Instr) {
+        DecodeM::pure(Instr::simdMove(SimdMove::movFromInt((<- Field::encoding), Size16Up::b64,
+            (<- Field::vecReg), (<- Field::gprMem))))
+    }
+
+    fn choices → Choices { escaped(h, 0x6E) }
+
+    fn mmx → List<When> { checks(MandatoryPrefix::np, Feature::mmx) }
+
+    fn sized(w: WBit) → List<When> { [When::w(w), ..checks(MandatoryPrefix::p66, Feature::sse2)] }
+
+    fn variant → Variant { legacy(sized(WBit::size64)) }
+
+    theorem first: guards(choices) = Some(mmx) { Refl() }
+
+    theorem second: guards(choices.tail()) = Some(sized(WBit::size32)) { Refl() }
+
+    theorem third: choices.tail().tail().head_opt() = Some((variant, reader)) { Refl() }
+
+    theorem found(cpu: CpuModel, apx: Bool, bs: List<Byte>, has: cpu.has(Feature::sse2)):
+        Address::run(Decoder::allHold(variant.conditions), plain(platform(cpu, apx), h), bs) =
+        Some(((true, plain(platform(cpu, apx), h)), bs))
+    {
+        let s := plain(platform(cpu, apx), h);
+        let suffix := checks(MandatoryPrefix::p66, Feature::sse2);
+        have rest: Address::run(Decoder::allHold(suffix), s, bs) = Some(((true, s), bs)) :=
+            feature(s, bs, Feature::sse2, has);
+        accepts_guard(When::w(WBit::size64), suffix, s, s, bs, bs, Refl()).trans(rest)
+    }
+
+    theorem select(
+        cpu: CpuModel, apx: Bool, m: Byte,
+        has: cpu.has(Feature::sse2),
+        i: Instr, t: DecodeState,
+        done: Address::run(reader, plain(platform(cpu, apx), h), [m]) = Some(((i, t), [])),
+        clear: t.unused = [],
+    ): Address::run(Decoder::firstFit(choices), plain(platform(cpu, apx), h), [m]) = Some(((i, t), [])) {
+        let s := plain(platform(cpu, apx), h);
+        have a := skip(choices, mmx, s, s, [m], [m], first, Refl());
+        have b := skip(choices.tail(), sized(WBit::size32), s, s, [m], [m], second, Refl());
+        have c :=
+            pick(choices.tail().tail(), variant, reader, s, s, t, [m], [m], i, third, found(cpu, apx, [m], has), done, clear);
+        a.trans(b.trans(c))
+    }
+
+    fn dst(m: Byte) → VReg { Bits::ofNat(5, (Head::regOf(m) + h.r) % 32) }
+
+    fn src(m: Byte) → Gpr { Gpr::ofNumber(Head::rmOf(m) + h.b) }
+
+    fn instr(m: Byte) → Instr {
+        Instr::simdMove(SimdMove::movFromInt(Encoding::legacy, Size16Up::b64, dst(m), GprMem::reg(src(m))))
+    }
+
+    theorem read(
+        d: Dialect, m: Byte,
+        register: direct(m) = true, bound: blt(Head::rmOf(m) + h.b, 16) = true,
+    ): Address::run(reader, plain(d, h), [m]) = Some(((instr(m), loaded(plain(d, h), m)), [])) {
+        let s := plain(d, h);
+        let t := loaded(s, m);
+        have enc: Address::run(Field::encoding, s, [m]) = Some(((Encoding::legacy, s), [m])) := Refl();
+        have x := vector_reg(s, t, m, [m], [], dst(m), load(s, m, [], Refl()), Refl(), Refl());
+        have y := vector_src(t, m, [], src(m), Refl(), register, Refl(), bound, Refl());
+        rw(reader, step(enc), step(x), step(y));
+        Refl()
+    }
+
+    fn bytes(m: Byte) → List<Byte> { [bv(0x66, 8), bv(0x48, 8), bv(0x0F, 8), bv(0x6E, 8), m] }
+
+    theorem right(
+        fs: List<Feature>, m: Byte,
+        yes: fs.contains(Feature::sse2), register: direct(m) = true, bound: blt(Head::rmOf(m) + h.b, 16) = true,
+    ): AsmLine::RightWith(fs, AsmLine::mk(bytes(m), instr(m))) {
+        AsmLine::RightWith::mk(by decide, λ cpu apx all => {
+            let d := platform(cpu, apx);
+            let s := plain(d, h);
+            let t := loaded(s, m);
+            have done := select(cpu, apx, m, all(Feature::sse2, yes), instr(m), t, read(d, m, register, bound), Refl());
+            have tail := second_map(s, t, 0x6E, [m], instr(m), Refl(), Refl(), done, Refl(), Refl(), Refl(), Refl());
+            accepted(d, bytes(m), instr(m), h, [m], by decide, Refl(),
+                after(d, h, [m], instr(m), Refl(), ⟨Refl(), Refl()⟩, tail))
+        })
+    }
+}

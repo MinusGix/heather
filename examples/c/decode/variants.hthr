@@ -1,0 +1,96 @@
+// Work down the actual candidate list. A rejected variant contributes
+// only its conditions. The winning variant must also supply its reader.
+export import self::choose;
+import self::maps;
+import std::core::option;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Config::Feature;
+import x86::Decode::DecodeM;
+import x86::Decode::Decoder;
+import x86::Decode::Head::{ MandatoryPrefix };
+import x86::Decode::Line;
+import x86::Decode::Parser;
+import x86::Proofs::Encode::Address;
+import x86::Std::List;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+
+namespace C::Decode {
+    fn guards(xs: Choices) → Option<List<When>> {
+        match xs {
+            [] => None,
+            [(v, _), .._] => Some(v.conditions),
+        }
+    }
+
+    theorem skip(
+        xs: Choices, cs: List<When>, s, u: DecodeState, bs, rest: List<Byte>,
+        front: guards(xs) = Some(cs),
+        no: Address::run(Decoder::allHold(cs), s, bs) = Some(((false, u), rest)),
+    ): Address::run(Decoder::firstFit(xs), s, bs) = Address::run(Decoder::firstFit(xs.tail()), u, rest) {
+        match xs generalizing (front) {
+            [] => Option::none_ne_some(front),
+            [(v, m), ..more] => {
+                have eq: v.conditions = cs := Option::some_inj(front);
+                pass(v, m, more, s, u, bs, rest, { rw(eq); no })
+            },
+        }
+    }
+
+    theorem pick(
+        xs: Choices, v: Variant, m: DecodeM(Instr), s, u, t: DecodeState, bs, rest: List<Byte>, i: Instr,
+        front: xs.head_opt() = Some((v, m)),
+        yes: Address::run(Decoder::allHold(v.conditions), s, bs) = Some(((true, u), rest)),
+        done: Address::run(m, u with { tuple = v.tuple }, rest) = Some(((i, t), [])),
+        clear: t.unused = [],
+    ): Address::run(Decoder::firstFit(xs), s, bs) = Some(((i, t), [])) {
+        match xs generalizing (front) {
+            [] => Option::none_ne_some(front),
+            [x, ..more] => {
+                have eq: x = (v, m) := Option::some_inj(front);
+                rw(eq);
+                take(v, m, more, s, u, t, bs, rest, i, yes, done, clear)
+            },
+        }
+    }
+
+    fn checks(p: MandatoryPrefix, f: Feature) → List<When> {
+        [When::mandatory(p), When::w(WBit::wig), When::lengthIn([Length::v128]), When::has(f)]
+    }
+
+    fn legacy(cs: List<When>) → Variant {
+        Variant(encoding = Encoding::legacy, conditions = cs, tuple = TupleType::unscaled)
+    }
+
+    fn escaped(h: Head, op: ℕ) → Choices { options(h, Index::routes(0x0F, op)) }
+
+    theorem second_map(
+        s, t: DecodeState, op: ℕ, bs: List<Byte>, i: Instr,
+        k: escape(s.head) = 0x0F,
+        y: s.head.opcode.to_nat() = op,
+        done: Address::run(Decoder::firstFit(escaped(s.head, op)), s, bs) = Some(((i, t), [])),
+        evex: s.head.evexB = false, off: Decoder::withoutPrefix(s) = Parser::invalid,
+        other: Decoder::onSomeIntel(s) = Parser::invalid, len: t.head.isLongScalar() = false,
+    ): body(s).feed(bs) = Some((i, [])) {
+        have low: op < 256 := { rw(y.symm); BitVec::to_nat_lt_pow(s.head.opcode) };
+        sequence(s, t, 0x0F, op, Index::routes(0x0F, op), escaped(s.head, op), bs, i,
+            k, y, Index::routes_eq(0x0F, op, low), Refl(), done, evex, off, other, len)
+    }
+
+    theorem accepts_guard(
+        c: When, cs: List<When>, s, t: DecodeState, bs, rest: List<Byte>,
+        yes: Address::run(c.holds(), s, bs) = Some(((true, t), rest)),
+    ): Address::run(Decoder::allHold([c, ..cs]), s, bs) = Address::run(Decoder::allHold(cs), t, rest) {
+        rw(Decoder::allHold, step(yes));
+        Refl()
+    }
+
+    theorem rejects_guard(
+        c: When, cs: List<When>, s, t: DecodeState, bs, rest: List<Byte>,
+        no: Address::run(c.holds(), s, bs) = Some(((false, t), rest)),
+    ): Address::run(Decoder::allHold([c, ..cs]), s, bs) = Some(((false, t), rest)) {
+        rw(Decoder::allHold, step(no));
+        Refl()
+    }
+}

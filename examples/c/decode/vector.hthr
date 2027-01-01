@@ -1,0 +1,98 @@
+// Legacy vector register numbers. Keep separate lemmas for the
+// instruction that first reads ModRM and for a cached operand.
+export import self::operands;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Config::Quirk;
+import x86::Decode::DecodeM;
+import x86::Decode::Field;
+import x86::Decode::Head::{ Head::regOf, Head::rmOf };
+import x86::Proofs::Encode::Address;
+import x86::State::Regs;
+import x86::Std::Nat;
+import x86::Syntax::Operand;
+
+namespace C::Decode {
+    fn vec_number(m: Byte, s: DecodeState) → ℕ { (Head::regOf(m) + s.head.r) % 32 }
+
+    theorem vector_reg(
+        s, t: DecodeState, m: Byte, bs, rest: List<Byte>, x: VReg,
+        first: Address::run(DecodeM::modrm, s, bs) = Some(((m, t), rest)),
+        normal: t.head.rex2 = false,
+        reg: Bits::ofNat(5, vec_number(m, t)) = x,
+    ): Address::run(Field::vecReg, s, bs) = Some(((x, t), rest)) {
+        let n := Head::regOf(m) + t.head.r;
+        have number: Address::run(Field::regNumber, s, bs) = Some(((n, t), rest)) := {
+            rw(Field::regNumber, step(first), step(Address::run_head(t, rest)));
+            Refl()
+        };
+        have reduced: Address::run({ DecodeM::pure((<- Field::regNumber) % (if (<- DecodeM::head).rex2 { 16 } else { 32 })) }, s, bs)
+            = Some(((vec_number(m, t), t), rest)) := {
+                rw(step(number), step(Address::run_head(t, rest)), normal);
+                Refl()
+            };
+        rw(Field::vecReg, Field::vec, step(reduced), reg);
+        Refl()
+    }
+
+    theorem scalar_reg(
+        s: DecodeState, m: Byte, bs: List<Byte>,
+        full: s.head.modrm = Some(m),
+        direct_reg: direct(m) = true,
+    ): Address::run(Field::registerOnly(Field::rmNumber), s, bs) = Some(((Head::rmOf(m) + s.head.b, s), bs)) {
+        rw(Field::registerOnly, step(cached(s, m, bs, full)), direct_reg,
+            step(Address::run_pure(s, bs, ())), Field::rmNumber, step(Address::run_modrm(s, bs, m, full)),
+            step(Address::run_head(s, bs)));
+        Refl()
+    }
+
+    theorem vector_src(
+        s: DecodeState, m: Byte, bs: List<Byte>, r: Gpr,
+        full: s.head.modrm = Some(m),
+        direct_reg: direct(m) = true, legacy: s.head.encoding = Encoding::legacy,
+        bound: blt(Head::rmOf(m) + s.head.b, 16) = true,
+        src: Gpr::ofNumber(Head::rmOf(m) + s.head.b) = r,
+    ): Address::run(Field::gprMem, s, bs) = Some(((GprMem::reg(r), s), bs)) {
+        have read := gpr(s, bs, Field::registerOnly(Field::rmNumber), _,
+            scalar_reg(s, m, bs, full, direct_reg), bound);
+        have off: (beq(r, Gpr::rsp) && beq(s.head.encoding, Encoding::evex)) = false := {
+            rw(legacy);
+            Bool::and_false_r(_)
+        };
+        have each: Address::run(DecodeM::amd, s, bs) = Some(((s.dialect.cpu.hasQuirk(Quirk::amdEncodings), s), bs)) :=
+            Refl();
+        rw(Field::gprMem, DecodeM::regOrMem, step(cached(s, m, bs, full)), direct_reg, Field::vectorGpr,
+            step(read), step(Address::run_head(s, bs)), src, off, step(each));
+        Refl()
+    }
+
+    theorem vector_rm(
+        s: DecodeState, m: Byte, bs: List<Byte>, v: VReg,
+        full: s.head.modrm = Some(m),
+        reg: direct(m) = true, tag: s.head.encoding = Encoding::legacy,
+        src: Bits::ofNat(5, ((Head::rmOf(m) + s.head.b) % 16) + 0) = v,
+    ): Address::run(Field::vecRm, s, bs) = Some(((v, s), bs)) {
+        let n := Head::rmOf(m) + s.head.b;
+        have number: Address::run(Field::rmNumber, s, bs) = Some(((n, s), bs)) := {
+            rw(Field::rmNumber, step(Address::run_modrm(s, bs, m, full)), step(Address::run_head(s, bs)));
+            Refl()
+        };
+        have reduced: Address::run(
+            Field::registerOnly({
+                let h <- DecodeM::head;
+                DecodeM::pure(((<- Field::rmNumber) % 16) + (if beq(h.encoding, Encoding::evex) { 2 * h.x } else { 0 }))
+            }),
+            s,
+            bs,
+        ) = Some((((n % 16) + 0, s), bs)) := {
+            rw(Field::registerOnly, step(cached(s, m, bs, full)), reg,
+                step(Address::run_pure(s, bs, ())), step(Address::run_head(s, bs)), step(number), tag);
+            Refl()
+        };
+        rw(Field::vecRm, Field::vec, step(reduced), src);
+        Refl()
+    }
+}

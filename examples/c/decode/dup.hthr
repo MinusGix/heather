@@ -1,0 +1,108 @@
+// Legacy PUNPCKLQDQ with two XMM operands. GCC uses equal
+// register numbers to duplicate the pointer in the low lane.
+export import self::variants;
+export import self::vector;
+import std::core::option;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Decode::DecodeM;
+import x86::Decode::Decoder;
+import x86::Decode::Encodable;
+import x86::Decode::Field::{ Field::orMmx, Field::packed, Field::vecSource, Field::byEncoding, Field::vecMem, Field::isMmx };
+import x86::Decode::Head::{ Head, Dialect, Head::empty, Head::regOf, Head::rmOf, MandatoryPrefix };
+import x86::Decode::Line;
+import x86::Proofs::Encode::Address;
+import x86::State::Regs;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Syntax::Simd;
+import x86::Thread::Features;
+import x86::Thread::Fetch;
+import x86::Thread::Placed;
+
+namespace C::Decode::Duplicate {
+    fn h → Head { Head::empty with { prefix66 = true, map = 1, opcode = bv(0x6C, 8) } }
+
+    fn reader → DecodeM(Instr) {
+        DecodeM::pure(Instr::simdShuffle(SimdShuffle::unpck(Half::low, Lane::b64, (<- Field::orMmx(Field::packed(Field::vecSource))))))
+    }
+
+    fn choices → Choices { escaped(h, 0x6C) }
+
+    fn v → Variant { legacy(checks(MandatoryPrefix::p66, Feature::sse2)) }
+
+    theorem variant: choices.head_opt() = Some((v, reader)) { Refl() }
+
+    fn dst(m: Byte) → VReg { Bits::ofNat(5, (Head::regOf(m) + h.r) % 32) }
+
+    fn src(m: Byte) → VReg { Bits::ofNat(5, ((Head::rmOf(m) + h.b) % 16) + 0) }
+
+    fn pair(m: Byte) → Packed<VecSource> { Packed::legacy(dst(m), VecMem::reg(src(m))) }
+
+    fn instr(m: Byte) → Instr {
+        Instr::simdShuffle(SimdShuffle::unpck(Half::low, Lane::b64, OrMmx::vec(pair(m))))
+    }
+
+    fn saved(d: Dialect, m: Byte) → DecodeState { loaded(plain(d, h), m) }
+
+    theorem right_reg(d: Dialect, m: Byte, register: direct(m) = true):
+        Address::run(Field::vecMem, saved(d, m), []) = Some(((VecMem::reg(src(m)), saved(d, m)), []))
+    {
+        let t := saved(d, m);
+        have right := vector_rm(t, m, [], src(m), Refl(), register, Refl(), Refl());
+        rw(Field::vecMem, DecodeM::regOrMem, step(cached(t, m, [], Refl())), register, step(right));
+        Refl()
+    }
+
+    theorem packed(d: Dialect, m: Byte, register: direct(m) = true):
+        Address::run(Field::packed(Field::vecSource), plain(d, h), [m]) =
+        Some(((pair(m), saved(d, m)), []))
+    {
+        let s := plain(d, h);
+        have left := vector_reg(s, saved(d, m), m, [m], [], dst(m), load(s, m, [], Refl()), Refl(), Refl());
+        rw(Field::packed, Field::byEncoding, step(Address::run_head(s, [m])), step(left), step(right_reg(d, m, register)));
+        Refl()
+    }
+
+    theorem operands(d: Dialect, m: Byte, register: direct(m) = true):
+        Address::run(Field::orMmx(Field::packed(Field::vecSource)), plain(d, h), [m]) =
+        Some(((OrMmx::vec(pair(m)), saved(d, m)), []))
+    {
+        have xmm: Address::run(Field::isMmx, plain(d, h), [m]) = Some(((false, plain(d, h)), [m])) := Refl();
+        rw(Field::orMmx, step(xmm), step(packed(d, m, register)));
+        Refl()
+    }
+
+    theorem read(d: Dialect, m: Byte, register: direct(m) = true):
+        Address::run(reader, plain(d, h), [m]) = Some(((instr(m), saved(d, m)), []))
+    {
+        rw(reader, step(operands(d, m, register)));
+        Refl()
+    }
+
+    fn bytes(m: Byte) → List<Byte> { [bv(0x66, 8), bv(0x0f, 8), bv(0x6c, 8), m] }
+
+    theorem right(
+        fs: List<Feature>, m: Byte,
+        yes: fs.contains(Feature::sse2), register: direct(m) = true,
+    ): AsmLine::RightWith(fs, AsmLine::mk(bytes(m), instr(m))) {
+        AsmLine::RightWith::mk(by decide, λ cpu apx has => {
+            let d := platform(cpu, apx);
+            let s := plain(d, h);
+            let t := saved(d, m);
+            have ok: Address::run(Decoder::allHold(v.conditions), s, [m]) = Some(((true, s), [m])) :=
+                feature(s, [m], Feature::sse2, has(Feature::sse2, yes));
+            have done :=
+                pick(choices, v, reader, s, s, t, [m], [m], instr(m), variant, ok, read(d, m, register), Refl());
+            have rest := second_map(s, t, 0x6C, [m], instr(m), Refl(), Refl(), done, Refl(), Refl(), Refl(), Refl());
+            accepted(d, bytes(m), instr(m), h, [m], by decide, Refl(),
+                after(d, h, [m], instr(m), Refl(), ⟨Refl(), Refl()⟩, rest))
+        })
+    }
+}
