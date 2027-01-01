@@ -120,6 +120,7 @@ import resolve_model
 import parse_module_model
 import parse_module_tree
 import module_probes
+import namespace_probes
 import resolve_tree
 import module_exit_tree
 import resource_declaration
@@ -10978,6 +10979,118 @@ class OwnershipTests(unittest.TestCase):
                 rejected = probe_results.check(path)
                 self.assertNotEqual(rejected.returncode, 0, rejected.stdout)
                 self.assertIn("ownership_check.hthr:", rejected.stdout)
+
+
+class NamespaceProbeTests(unittest.TestCase):
+    def test_namespace_inputs_cover_each_stage_and_write_direction(self):
+        p = namespace_probes
+        samples = list(p.cases())
+        self.assertEqual(len(samples), 543)
+        self.assertEqual(len({json.dumps(c.input()) for c in samples}), len(samples))
+        self.assertEqual(len({c.term() for c in samples}), len(samples))
+        self.assertEqual(len(set(p.edits())), 42)
+        for c in samples:
+            if isinstance(c, p.Order):
+                self.assertEqual(len(set(c.names)), len(c.names))
+                self.assertEqual(p.predict(c), p.predict(p.Order(c.names[::-1])))
+                continue
+            if c.key == "x" and c.phase == "uninitialized":
+                if c.method in ("Get", "Own", "Define", "Receive", "Super"):
+                    self.assertEqual(p.predict(c), "Raised(ReferenceError)")
+                if c.method in ("Set", "SetHere", "Delete"):
+                    self.assertEqual(p.predict(c), "Normal(Boolean(false))")
+        for phase in p.PHASES[1:]:
+            value = (("value", phase),)
+            self.assertEqual(p.predict(p.Case(phase, "Receive", "x", value)), "Normal(Boolean(true))")
+            self.assertEqual(p.predict(p.Case(phase, "SetHere", "x")), "Normal(Boolean(false))")
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            for c in (samples[0], samples[-1]):
+                *prefix, body = c.input()
+                self.assertEqual(c.install(Path(tmp)), [*prefix, None, f"./{Path(tmp).name}/self.mjs"])
+                self.assertEqual((Path(tmp) / "self.mjs").read_text(), body)
+
+    def test_namespace_observations_keep_descriptors_and_key_order(self):
+        p = namespace_probes
+        for bad in (None, "syntax", [], ["value", "0"], ["data", "+0", True, True, 0], ["throw", "Error"],
+                    ["data", "nan", False], ["keys", [None]], ["keys", ["bad"]], ["ordered", [1]], ["absent"]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                p.decode(bad)
+        self.assertNotEqual(p.decode(["value", "-0"]), p.decode(["value", "+0"]))
+        self.assertNotEqual(p.decode(["missing"]), p.decode(["value", "undef"]))
+        self.assertNotEqual(p.decode(["ordered", ["tag"]]), p.decode(["ordered", [None]]))
+        self.assertEqual(re.findall(r"unit\((\d+),", p.text_term("\U00010000")), ["55296", "56320"])
+        for a, b in (("x", "x"), ("b", "a")):
+            with self.assertRaises(ValueError):
+                p.before(a, b)
+        self.assertEqual(p.predict(p.Order(("2", "10"))), p.decode(["ordered", ["10", "2", None]]))
+        self.assertEqual(p.predict(p.Order(("\ue000", "\U00010000"))),
+                         p.decode(["ordered", ["\U00010000", "\ue000", None]]))
+        rows = [(p.Order(xs), p.decode(["ordered", ["2", "10", None]])) for xs in (("2", "10"), ("10", "2"))]
+        summary = list(p.summarize(rows))
+        self.assertIn("2 differences for Order", summary[0])
+        self.assertIn('expected OwnKeys(["10", "2", tag]), got OwnKeys(["2", "10", tag])', summary[1])
+        self.assertEqual(len(list(p.summarize(rows, True))), 2)
+        for wrong in ({"get": "undef", "writable": False}, {"set": "yes"}, {"other": "undef"}):
+            with self.assertRaises(ValueError):
+                p.descriptor(wrong)
+        inputs = [p.Case("nan", "Has", "x"), p.Order(("x",)), p.Order(("s", "x"))]
+        finished = [p.predict(c) for c in inputs]
+        p.validate(inputs, {"test": finished})
+        for index in range(len(inputs)):
+            with self.assertRaises(ValueError):
+                p.validate(inputs, {"test": finished[:index] + [p.decode(["syntax"])] + finished[index + 1:]})
+        with self.assertRaises(ValueError):
+            p.validate(inputs[2:], {"test": [None]})
+
+    def test_namespace_equations_reject_conflicting_read_write_and_order(self):
+        p = namespace_probes
+        samples = [
+            (p.Case("uninitialized", "Own", "x"), ["missing"]),
+            (p.Case("uninitialized", "Define", "x"), ["value", "yes"]),
+            (p.Case("uninitialized", "Super", "x", (("value", "+0"),)), ["throw", "TypeError"]),
+            (p.Case("uninitialized", "Setter", "x", (("value", "+0"),)), ["throw", "ReferenceError"]),
+            (p.Case("-0", "Define", "x", (("value", "+0"),)), ["value", "yes"]),
+            (p.Case("nan", "Receive", "x", (("value", "nan"),)), ["value", "no"]),
+            (p.Case("undef", "Set", "x"), ["value", "yes"]),
+            (p.Case("undef", "Own", "s"), ["data", "self", False, True, False]),
+            (p.Case("undef", "Own", "tag"), ["data", "label", True, False, False]),
+            (p.Case("undef", "Delete", "other"), ["value", "no"]),
+            (p.Case("undef", "Keys"), ["keys", ["x", "s", "tag"]]),
+            (p.Case("undef", "KeepParent"), ["value", "no"]),
+            (p.Order(("10", "2")), ["ordered", ["2", "10", None]]),
+        ]
+        right = [(c, p.predict(c)) for c, _ in samples]
+        wrong = [(c, p.decode(answer)) for c, answer in samples]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "namespace_results.hthr"
+            probe_results.equations(p.PROBE, path, right, wrong)
+            good = probe_results.check(path)
+            self.assertEqual(good.returncode, 0, good.stdout)
+            probe_results.equations(p.PROBE, path, wrong)
+            bad = probe_results.check(path)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertEqual(bad.stdout.count("`Refl()` proves an equality only"), len(wrong) - 1, bad.stdout)
+            self.assertIn("certify_keys(", bad.stdout)
+            self.assertIn(f"{len(wrong)} errors in 1 file", bad.stdout)
+
+    def test_pinned_namespace_tests_retain_entry_point_names(self):
+        from unittest.mock import patch
+        self.assertEqual(set(shell_tests.GROUPS["namespaces"]), set(shell_tests.NAMESPACES))
+        self.assertTrue(set(shell_tests.NAMESPACES) <= shell_tests.PINS.keys() & shell_tests.LABELS.keys())
+        source = "/*---\nflags: [module]\n---*/\nimport * as m from './self.js';\nexport * from './a_FIXTURE.js';"
+        fixtures = {"a_FIXTURE.js": "export * as n from './b_FIXTURE.js';;\n",
+                    "b_FIXTURE.js": "export * from './self.js';\n"}
+        self.assertEqual(resource_tests.fixtures({"self.js": source, **fixtures}), set(fixtures))
+        with TemporaryDirectory(dir=TARGET) as tmp, patch("resource_tests.subprocess.run") as run:
+            for bad in ("../self.js", "a_FIXTURE.js", "file", 'x".js'):
+                with self.assertRaises(ValueError):
+                    resource_tests.run_module("engine", tmp, True, source, "", None, fixtures, entry=bad)
+            run.assert_not_called()
+            run.return_value = subprocess.CompletedProcess([], 0, "import complete\n", "")
+            self.assertIsNone(resource_tests.run_module("engine", tmp, True, source, "", None, fixtures, entry="self.js"))
+            for k, text in {"self.js": source, **fixtures}.items():
+                self.assertEqual((Path(tmp) / "modules" / k).read_text(), text)
+            self.assertIn('import("./modules/self.js")', Path(run.call_args.args[0][1]).read_text())
 
 
 class ModuleProbeTests(unittest.TestCase):

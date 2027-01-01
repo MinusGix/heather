@@ -1,0 +1,293 @@
+// A strict super assignment starts its search at the prototype of the
+// home object. The receiver stays the constructor's initialized this.
+import self::module_live_exports;
+import self::super_laws;
+import self::define_specialization;
+
+namespace Module {
+    fn class_write<S>(ctx: SuperContext<S>, ops: PropertyOps<S>, name: JSString, value: Value) → Eval<S, Value> {
+        let ref <- ctx.named(ops, name, ClassCode);
+        ops.simple_assign(Single(ref.left(), false), Expression(Operand::literal(value)))
+    }
+
+    theorem super_write<S>(
+        ctx: SuperContext<S>, ops: PropertyOps<S>, name: JSString, value, receiver: Value, s: S, base: ℕ,
+        ready: ctx.scope(s).current().binding = Some(Initialized(receiver)),
+        parent: ctx.scope(s).current().get_super_base(ctx.parent(s)) = Object(base),
+    ):
+        class_write(ctx, ops, name, value).run(s)
+        = ops.save(base, StringKey(name), receiver, true, value).run(s)
+    {
+        have key: ctx.named(ops, name, ClassCode).run(s) =
+            (Ok(Property::mk(Object(base), Key(StringKey(name)), true, Some(receiver))), s) := {
+                have eq: ctx.named(ops, name, ClassCode).run(s) =
+                    (Ok(ctx.make(receiver, Key(StringKey(name)), true, s)), s) := {
+                        rw(SuperContext::named, Eval::bind, ctx.initialized(ops, receiver, s, ready));
+                        Refl()
+                    };
+                rw(eq, SuperContext::make, parent);
+                Refl()
+            };
+        rw(class_write, Eval::bind, key);
+        ops.simple_key(base, Key(StringKey(name)), true, Some(receiver), Expression(Operand::literal(value)), s)
+    }
+
+    // This is the final data branch of an ordinary prototype walk
+    // that found no property. OrdinarySet will ask the receiver.
+    fn at_end<S>(vm: Ordinary<S>, key: PropertyKey, value: Value, id: ℕ) → Eval<S, Bool> {
+        vm.set_with_own_descriptor(key, value, Object(id), None, Eval::pure(None))
+    }
+
+    theorem ordinary_at_end<S>(vm: Ordinary<S>, key: PropertyKey, value: Value, id: ℕ):
+        at_end(vm, key, value, id) = {
+            let existing <- vm.own(id, key);
+            match existing {
+                None => vm.define(id, key, NewData(value, true, true, true)),
+                Some(DataProperty(_, w, _, _)) =>
+                    if ! w { Eval::pure(false) } else { vm.define(id, key, ValueOnly(value)) },
+                _ => Eval::pure(false),
+            }
+        }
+    {
+        Refl()
+    }
+
+    // A projection from the end of OrdinarySetWithOwnDescriptor to
+    // namespace effects. The second lookup starts from the heap left
+    // by the first, even when the definition is refused.
+    fn receiver_set<A>(
+        net: Network,
+        v: NamespaceRef,
+        envs: Table<A>,
+        h: NamespaceHeap,
+        key: PropertyKey,
+        value: Value,
+    ) → Access<Bool> {
+        match v.own(net, envs, h, key) {
+            AccessThrow(e, t) => AccessThrow(e, t),
+            AccessInvalid(issue) => AccessInvalid(issue),
+            AccessOk(existing, t) => match existing {
+                None => v.define(net, envs, t, key, NewData(value, true, true, true).describe()),
+                Some(DataProperty(_, true, _, _)) => v.define(net, envs, t, key, ValueOnly(value).describe()),
+                _ => AccessOk(false, t),
+            },
+        }
+    }
+
+    // A larger runtime can store the namespace heap together with
+    // its other state. It allocates a thrown object at the point of
+    // failure. No implementation can satisfy a diagnostic result.
+    fn Delivers<S, B>(
+        ops: PropertyOps<S>,
+        states: NamespaceHeap → S,
+        answer: Result<B, Value> × S,
+        r: Access<B>,
+    ) → Sort {
+        match r {
+            AccessOk(x, t) => answer = (Ok(x), states(t)),
+            AccessThrow(e, t) => answer = ops.error(e).run(states(t)),
+            AccessInvalid(_) => Empty,
+        }
+    }
+
+    fn Receives<S, A>(
+        ops: PropertyOps<S>,
+        vm: Ordinary<S>,
+        states: NamespaceHeap → S,
+        net: Network,
+        v: NamespaceRef,
+        envs: Table<A>,
+        h: NamespaceHeap,
+        key: PropertyKey,
+    ) → Sort {
+        Delivers(ops, states, vm.own(v.id, key).run(states(h)), v.own(net, envs, h, key))
+            ∧ ∀ desc: Option<OwnProperty>, ∀ t: NamespaceHeap, v.own(net, envs, h, key) = AccessOk(desc, t)
+                → ∀ d: DataChange, Delivers(ops, states,
+                    vm.define(v.id, key, d).run(states(t)), v.define(net, envs, t, key, d.describe()))
+    }
+
+    theorem receiver_agrees<S, A>(
+        ops: PropertyOps<S>, vm: Ordinary<S>, states: NamespaceHeap → S, net: Network, v: NamespaceRef, envs: Table<A>,
+        h: NamespaceHeap, key: PropertyKey, value: Value,
+        methods: Receives(ops, vm, states, net, v, envs, h, key),
+    ): Delivers(ops, states, at_end(vm, key, value, v.id).run(states(h)), receiver_set(net, v, envs, h, key, value)) {
+        have ⟨read, define⟩ := methods;
+        rw(ordinary_at_end, Eval::bind, receiver_set);
+        rw(Delivers) in read;
+        match lookup: v.own(net, envs, h, key) generalizing (read) {
+            AccessInvalid(_) => false_elim(read),
+            AccessThrow(e, t) => { rw(read); Refl() },
+            AccessOk(desc, t) => {
+                rw(read);
+                have change := define(desc, t, lookup);
+                match desc {
+                    None => change(NewData(value, true, true, true)),
+                    Some(DataProperty(_, true, _, _)) => change(ValueOnly(value)),
+                    _ => Refl(),
+                }
+            },
+        }
+    }
+
+    fn strict_write(value: Value, result: Access<Bool>) → Access<Value> {
+        match result {
+            AccessOk(true, t) => AccessOk(value, t),
+            AccessOk(false, t) => AccessThrow(TypeError, t),
+            AccessThrow(e, t) => AccessThrow(e, t),
+            AccessInvalid(issue) => AccessInvalid(issue),
+        }
+    }
+
+    theorem strict_agrees<S>(
+        ops: PropertyOps<S>, states: NamespaceHeap → S, s: S, base: ℕ, key: PropertyKey, receiver, value: Value,
+        result: Access<Bool>,
+        step: Delivers(ops, states, ops.set(base, key, value, receiver).run(s), result),
+    ): Delivers(ops, states, ops.save(base, key, receiver, true, value).run(s), strict_write(value, result)) {
+        rw(PropertyOps::save, Eval::bind);
+        rw(Delivers) in step;
+        match result generalizing (step) {
+            AccessInvalid(_) => false_elim(step),
+            AccessThrow(_, _) => { rw(step); Refl() },
+            AccessOk(b, _) => {
+                rw(step);
+                match b {
+                    _ => Refl(),
+                }
+            },
+        }
+    }
+
+    // Peel the actual ordinary methods one prototype at a time.
+    theorem no_property<S>(vm: Ordinary<S>, key: PropertyKey, value: Value, id: ℕ, s: S, parents: List<ℕ>):
+        ∀ base: ℕ, (∀ i ∈ [base, ..parents], vm.own(i, key).run(s) = (Ok(None), s))
+            → vm.set(base, key, value, Object(id), Eval::pure(vm.chain(parents))).run(s)
+        = at_end(vm, key, value, id).run(s)
+    {
+        match parents {
+            [] => λ base missing => { rw(Ordinary::set, Eval::bind, missing(base, Inl(Refl()))); Refl() },
+            [i, ..rest] with (ih) => λ base missing => {
+                rw(Ordinary::set, Eval::bind, missing(base, Inl(Refl())));
+                ih(i, λ j member => missing(j, Inr(member)))
+            },
+        }
+    }
+
+    theorem super_receiver<S, A>(
+        ctx: SuperContext<S>, ops: PropertyOps<S>, vm: Ordinary<S>, states: NamespaceHeap → S, net: Network,
+        v: NamespaceRef, envs: Table<A>, h: NamespaceHeap, name: JSString, value: Value, base: ℕ,
+        ready: ctx.scope(states(h)).current().binding = Some(Initialized(Object(v.id))),
+        parent: ctx.scope(states(h)).current().get_super_base(ctx.parent(states(h))) = Object(base),
+        parents: List<ℕ>,
+        chain: ops.set(base, StringKey(name), value, Object(v.id)).run(states(h)) =
+            vm.set(base, StringKey(name), value, Object(v.id), Eval::pure(vm.chain(parents))).run(states(h)),
+        missing: ∀ i ∈ [base, ..parents], vm.own(i, StringKey(name)).run(states(h)) = (Ok(None), states(h)),
+        methods: Receives(ops, vm, states, net, v, envs, h, StringKey(name)),
+    ):
+        Delivers(ops, states, class_write(ctx, ops, name, value).run(states(h)),
+            strict_write(value, receiver_set(net, v, envs, h, StringKey(name), value)))
+    {
+        rw(super_write(ctx, ops, name, value, Object(v.id), states(h), base, ready, parent));
+        apply strict_agrees;
+        rw(chain, no_property(vm, StringKey(name), value, v.id, states(h), parents, base, missing));
+        receiver_agrees(ops, vm, states, net, v, envs, h, StringKey(name), value, methods)
+    }
+
+    theorem uninitialized_receiver<S, A>(
+        net: Network, v: NamespaceRef,
+        exact: Listed(net, v),
+        key: JSString, m: ℕ, name: JSString, after: List<Query>,
+        found: lookup_name(net, v.obj.owner, key) = ResolvedExport(Success(Resolved::mk(m, DirectName(name))), after),
+        h: NamespaceHeap, g: Links, s: Store<S, A>, env: DeclarativeEnvironment, mode: BindingMode,
+        owner: s.records(g.handle(m)) = Some(env),
+        plain: g.names(g.handle(m), name) = None,
+        hit: env.entries(name) = Some(LocalBinding::mk(mode, None)),
+        value: Value,
+    ):
+        let step := receiver_set(net, v, table(g, s), h, StringKey(key), value);
+        step = AccessThrow(ReferenceError, h)
+            ∧ strict_write(value, step) = AccessThrow(ReferenceError, h)
+    {
+        have ⟨_, _, _, _, own, _⟩ := temporal_dead_zone(net, v, exact, key, m, name, after, found, h, Object(v.id),
+            g, s, env, mode, owner, plain, hit, value_edit(value));
+        rw(receiver_set, own);
+        ⟨Refl(), Refl()⟩
+    }
+
+    // The inherited setter branch makes no assumption about the
+    // receiver's descriptor. A setter can run arbitrary effects.
+    fn at_setter<S>(
+        vm: Ordinary<S>,
+        key: PropertyKey,
+        receiver, value: Value,
+        setter: ℕ,
+        prototype: Eval<S, Option<InternalMethods<S>>>,
+    ) → Eval<S, Bool> {
+        vm.set_with_own_descriptor(key, value, receiver, Some(AccessorProperty(None, Some(setter), false, true)),
+            prototype)
+    }
+
+    fn setter_result(r: Result<Value, Value>, value: Value) → Result<Value, Value> {
+        match r {
+            Ok(_) => Ok(value),
+            Err(e) => Err(e),
+        }
+    }
+
+    theorem super_setter<S>(
+        ctx: SuperContext<S>, ops: PropertyOps<S>, vm: Ordinary<S>, s: S, name: JSString, receiver, value: Value,
+        base, setter: ℕ, prototype: Eval<S, Option<InternalMethods<S>>>,
+        ready: ctx.scope(s).current().binding = Some(Initialized(receiver)),
+        parent: ctx.scope(s).current().get_super_base(ctx.parent(s)) = Object(base),
+        method: ops.set(base, StringKey(name), value, receiver).run(s)
+            = vm.set(base, StringKey(name), value, receiver, prototype).run(s),
+        found: vm.own(base, StringKey(name)).run(s) =
+            (Ok(Some(AccessorProperty(None, Some(setter), false, true))), s),
+    ):
+        let call := vm.call(setter, receiver, [value]).run(s);
+        class_write(ctx, ops, name, value).run(s) = (setter_result(call.fst, value), call.snd)
+    {
+        have enter: ops.set(base, StringKey(name), value, receiver).run(s)
+            = at_setter(vm, StringKey(name), receiver, value, setter, prototype).run(s) := {
+                rw(method, Ordinary::set, Eval::bind, found);
+                Refl()
+            };
+        rw(super_write(ctx, ops, name, value, receiver, s, base, ready, parent), PropertyOps::save, Eval::bind, enter);
+        rw(at_setter, Ordinary::set_with_own_descriptor, Eval::bind);
+        match vm.call(setter, receiver, [value]).run(s).fst {
+            _ => Refl(),
+        }
+    }
+
+    // A direct export remains read-only through the namespace, yet
+    // OrdinarySet can successfully feed it back its own value. The
+    // first and second descriptor lookups observe the same cell.
+    theorem receiver_value<A>(
+        net: Network, v: NamespaceRef, envs: Table<A>, h: NamespaceHeap, name: JSString,
+        hit: name ∈ v.obj.exports,
+        old, value: Value,
+        read: v.get(net, envs, h, StringKey(name), Object(v.id)) = AccessOk(old, h),
+    ):
+        let k := StringKey(name);
+        let result := receiver_set(net, v, envs, h, k, value);
+        result = AccessOk(value.same_value(old), h)
+            ∧ (result = AccessOk(true, h) ↔ value = old)
+            ∧ namespace_set(k, value, Object(v.id)) = false
+    {
+        have ⟨own, define⟩ := observes(net, v, name, hit, envs, h, Object(v.id), value_edit(value), old, h, read);
+        have eq: receiver_set(net, v, envs, h, StringKey(name), value) = AccessOk(value.same_value(old), h) := {
+            rw(receiver_set, own);
+            define
+        };
+        ⟨
+            eq,
+            ⟨
+                λ yes => {
+                    have same: AccessOk(value.same_value(old), h) = AccessOk(true, h) := eq.symm.trans(yes);
+                    value_only(old, value).mp(by ground(same))
+                },
+                λ same => { have yes: value.same_value(old) = true := value.object_is_iff(old).mpr(same); by rw(eq, yes) },
+            ⟩,
+            Refl(),
+        ⟩
+    }
+}

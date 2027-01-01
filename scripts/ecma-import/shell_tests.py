@@ -473,7 +473,12 @@ SYNTAX = {
     "test/language/asi": "d60f743abb705ecf13308285cce19f4197bbbfa78d5e6ba4f77e20957fd7ac06",
     "test/language/line-terminators": "c419f5cfd8493af4721c6257cb12f4aac1c732f074243a87ceceb354e6e398a9",
 }
+NAMESPACES = {
+    "test/language/module-code/namespace": "c115df1b4867785d8647000a8c76afbc6a2e5a55539fcf3e979c0b1748db2a64",
+    "test/language/module-code/namespace/internals": "a40aacd5590194c53e5d47a5cf8dc23c6a70cd28358897b79a7c3e32bc83cb66",
+}
 PINS = {
+    **NAMESPACES,
     **{p: pin for p, (pin, _) in resource_tests.RESOURCES.items()},
     GENERATOR_ENTRY: "36240ab2026f98734bbcd5027b8ad0d6716a11d75e02ab358f48ffa32a0b6846",
     ITERATOR_LOOPS: "53d5b224cb9dd35c0f5fb0d75f77d0cf05d386fddce2e14463971c6aa77d73cf",
@@ -608,7 +613,9 @@ LABELS.update({p: p.removeprefix("test/").removeprefix("language/") for p in res
 LABELS[GENERATOR_ENTRY] = "generator default parameters and prototype"
 LABELS[ITERATOR_LOOPS] = "for-of iterator protocol"
 LABELS["test/language/statements"] = "declaration properties"
-GROUPS = {"ownership": tuple(OWNERSHIP), "arguments": tuple(ARGUMENT_GROUPS), "iterators": (ITERATOR_LOOPS,),
+LABELS.update({folder: folder.removeprefix("test/language/module-code/") for folder in NAMESPACES})
+GROUPS = {"namespaces": tuple(NAMESPACES), "ownership": tuple(OWNERSHIP),
+          "arguments": tuple(ARGUMENT_GROUPS), "iterators": (ITERATOR_LOOPS,),
           "disposal": tuple(resource_tests.RESOURCES),
           "disposal-builtins": tuple(p for p in resource_tests.RESOURCES if p.startswith("test/built-ins/")),
           "generators": tuple(GENERATOR_GROUPS), "generatorEntry": (GENERATOR_ENTRY,),
@@ -1004,15 +1011,21 @@ def run_group(engine, folder, scripts, tests):
         uses_buffers = folder in VIEWS or folder in ("test/built-ins/Object/defineProperty", "test/built-ins/Object/defineProperties")
         features = view_capabilities(engine, directory) if uses_buffers else {}
         hook = script_hook(engine, directory, node) if any("$262.evalScript(" in t for t in tests.values()) else None
-        resources = folder in resource_tests.RESOURCES
-        fixtures = resource_tests.fixtures(tests) if resources else set()
+        modules = folder in resource_tests.RESOURCES or folder in NAMESPACES
+        fixtures = resource_tests.fixtures(tests) if modules else set()
         for name, source in tests.items():
             if name in fixtures:
                 continue
-            if resources and resource_tests.module(source):
+            positive = modules and resource_tests.module(source)
+            if folder in NAMESPACES and not positive:
+                raise ValueError(f"expected a namespace module in {name}")
+            if positive:
                 extra = includes(source, scripts, folder)
-                error = resource_tests.run_module(engine, directory, node, source, harness + extra,
-                                                  scripts.get(DONE), {k: tests[k] for k in fixtures})
+                # A missing import must never pick up a previous test's entry point.
+                with TemporaryDirectory(dir=directory) as graph:
+                    error = resource_tests.run_module(engine, graph, node, source, harness + extra,
+                                                      scripts.get(DONE), {k: tests[k] for k in fixtures},
+                                                      entry=name if folder in NAMESPACES else "case.mjs")
                 count += 1
                 if error:
                     failed[name, error].append("module")

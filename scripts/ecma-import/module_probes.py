@@ -53,6 +53,12 @@ class Case:
             ["root", 'export * from "./a.mjs"\nexport * from "./b.mjs"'],
         ]]
 
+    def install(self, child):
+        name, graph = self.input()
+        for label, body in graph:
+            (child / f"{label}.mjs").write_text(body + "\n", encoding="utf-8")
+        return [name, {k: f"./{child.name}/{k}.mjs" for k in ("root", "p")}]
+
 
 def cases(old=False):
     forms = [Form(item, via) for item, via in product(ITEMS, (False, True))]
@@ -84,16 +90,13 @@ def observe(engine, prefix, inputs, decoder):
         for index, case in enumerate(inputs):
             child = directory / str(index)
             child.mkdir()
-            name, graph = case.input()
-            for label, body in graph:
-                (child / f"{label}.mjs").write_text(body + "\n", encoding="utf-8")
-            urls.append([name, {k: f"./{index}/{k}.mjs" for k in ("root", "p")}])
+            urls.append(case.install(child))
         script = directory / "driver.js"
         script.write_text(fixture + f"""
 const output = typeof print === "function" ? print : console.log;
 (async () => {{
   const results = [];
-  for (const entry of {json.dumps(urls)}) results.push(await modulesCase(entry));
+  for (const entry of {json.dumps(urls)}) results.push(await {prefix}Case(entry));
   output(JSON.stringify(results));
 }})().catch(error => output(String(error)));
 """, encoding="utf-8")

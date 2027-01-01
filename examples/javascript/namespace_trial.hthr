@@ -1,0 +1,203 @@
+// Real module fixture in namespaces-cases.js. Export a mutable x and
+// a reference s to its own namespace. The request label denotes the
+// module's URL. Only the projected local cell can be a direct target.
+import self::module_access;
+import self::namespace_super;
+import self::module_canonical;
+
+namespace Module::NamespaceTrial {
+    fn x → JSString { JSString::units([CodeUnit::literal(120)]) }
+
+    fn self_name → JSString { JSString::units([CodeUnit::literal(115)]) }
+
+    fn missing → JSString { JSString::units([CodeUnit::literal(121)]) }
+
+    fn label → Value { Str(JSString::ascii("Module")) }
+
+    fn tag → PropertyKey { SymbolKey(0) }
+
+    fn source → Source {
+        let row := Loaded::mk(self_name, [], 0);
+        let named := LocalExport::mk(x, x);
+        let alias := ReExport::mk(self_name, row.request(), NamespaceImport);
+        Source::mk(Exports::mk([named], [alias], []), [row])
+    }
+
+    fn net → Network {
+        Network::mk(λ i => if i == 0 { Some(TextModule(source)) } else { None }, [0], λ _ => Evaluating)
+    }
+
+    fn obj → NamespaceObject { namespace_object(0, [x, self_name]) }
+
+    fn view → NamespaceRef { NamespaceRef::mk(1, obj, 0, label, Refl()) }
+
+    fn heap → NamespaceHeap { installed_namespace(NamespaceHeap::empty(1), 0, obj) }
+
+    theorem generated:
+        get_module_namespace(net, 0, NamespaceHeap::empty(1)) = Ok((view.id, heap))
+            ∧ heap.objects(view.id) = Some(view.obj)
+            ∧ get_module_namespace(net, 0, heap) = Ok((view.id, heap))
+    {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    fn tables(current: Option<Value>) → Table<Unit> {
+        let cell := LocalBinding::mk(Mutable(false), current);
+        let env := DeclarativeEnvironment::mk(None, λ name => if name == x { Some(cell) } else { None });
+        λ i => if i == 0 { Some(Environment::mk(env, λ _ => None, ())) } else { None }
+    }
+
+    inductive Observation {
+        Normal(value: Value),
+        Descriptor(value: Value, writable, enumerable, configurable: Bool),
+        Missing,
+        OwnKeys(keys: List<PropertyKey>),
+        Raised(error: Allocation),
+        Invalid,
+    }
+
+    generate decidable_eq(Observation);
+
+    fn finish<A>(r: Access<A>, render: A → Observation) → Observation {
+        match r {
+            AccessOk(v, _) => render(v),
+            AccessThrow(e, _) => Raised(e),
+            AccessInvalid(_) => Invalid,
+        }
+    }
+
+    fn descriptor(d: Option<OwnProperty>) → Observation {
+        match d {
+            None => Missing,
+            Some(DataProperty(v, w, e, c)) => Descriptor(v, w, e, c),
+            Some(AccessorProperty(_, _, _, _)) => Invalid,
+        }
+    }
+
+    inductive Action {
+        Get(key: PropertyKey),
+        Own(key: PropertyKey),
+        Has(key: PropertyKey),
+        Delete(key: PropertyKey),
+        Set(key: PropertyKey, value: Value, foreign: Bool),
+        Receive(key: PropertyKey, value: Value),
+        Super(value: Value),
+        Setter(value: Value),
+        Define(key: PropertyKey, d: PropertyDescriptor),
+        Keys,
+        Parent,
+        SetParent(id: Option<ℕ>),
+        Extensible,
+        Prevent,
+    }
+
+    fn observe(current: Option<Value>, action: Action) → Observation {
+        let envs := tables(current);
+        let receiver := Object(2);
+        match action {
+            Get(k) => finish(view.get(net, envs, heap, k, receiver), Normal),
+            Own(k) => finish(view.own(net, envs, heap, k), descriptor),
+            Has(k) => Normal(Boolean(view.has(k))),
+            Delete(k) => Normal(Boolean(view.delete(k))),
+            Set(k, y, foreign) =>
+                Normal(Boolean(namespace_set(k, y, if foreign { receiver } else { Object(view.id) }))),
+            Receive(k, y) => finish(receiver_set(net, view, envs, heap, k, y), λ b => Normal(Boolean(b))),
+            Super(y) => finish(strict_write(y, receiver_set(net, view, envs, heap, StringKey(x), y)), Normal),
+            Setter(y) => match setter_result(Ok(Undefined), y) {
+                Ok(z) => Normal(z),
+                Err(_) => Invalid,
+            },
+            Define(k, d) => finish(view.define(net, envs, heap, k, d), λ yes => Normal(Boolean(yes))),
+            Keys => OwnKeys(view.keys()),
+            Parent => Normal(prototype_value(namespace_prototype)),
+            SetParent(id) => match namespace_set_prototype<Unit>(view.id, id).run(()).fst {
+                Ok(yes) => Normal(Boolean(yes)),
+                Err(_) => Invalid,
+            },
+            Extensible => Normal(Boolean(namespace_extensible)),
+            Prevent => Normal(Boolean(namespace_prevent_extensions)),
+        }
+    }
+
+    // The additional fixtures export one local binding under several
+    // distinct string names. All are resolvable before the initializer.
+    fn ordered(names: List<JSString>) → Observation {
+        let ns := NamespaceRef::mk(1, namespace_object(0, names), 0, label, Refl());
+        OwnKeys(ns.keys())
+    }
+
+    theorem order_independent(xs, ys: List<JSString>, same: Perm(JSString, xs, ys)): ordered(xs) = ordered(ys) {
+        have a := List::perm_sort_by(xs, JSString::sort_key);
+        have b := List::perm_sort_by(ys, JSString::sort_key);
+        have eq := same_keys(xs.sort_by(JSString::sort_key), ys.sort_by(JSString::sort_key),
+            List::sorted_sort_by(xs, JSString::sort_key), List::sorted_sort_by(ys, JSString::sort_key),
+            Perm::trans(_, _, _, Perm::sym(a), Perm::trans(_, _, _, same, b)));
+        have shape: ∀ keys: List<JSString>, ordered(keys) = OwnKeys(
+            keys.sort_by(JSString::sort_key).map(λ k => StringKey(k)) ++ [tag]
+        ) := λ _ => Refl();
+        by rw(shape(xs), shape(ys), eq)
+    }
+
+    theorem cycle(current: Option<Value>):
+        observe(current, Get(StringKey(self_name))) = Normal(Object(view.id))
+            ∧ observe(current, Get(StringKey(x))) = match current {
+                None => Raised(ReferenceError),
+                Some(y) => Normal(y),
+            }
+            ∧ observe(current, Keys) = OwnKeys([StringKey(self_name), StringKey(x), tag])
+    {
+        ⟨
+            Refl(),
+            match current {
+                _ => Refl(),
+            },
+            Refl(),
+        ⟩
+    }
+
+    // Resolve the conversion from 65536 to 2^16 once for every
+    // generated name, independently of the supplied certificate.
+    fn unit(n: ℕ, fits: ∥n < 65536∥) → CodeUnit { CodeUnit::literal(n, fits) }
+
+    // Certify a proposal by permutation and adjacent comparisons.
+    // This avoids running the structural natural number comparator on
+    // surrogate code units in a closed normalization proof.
+    priv theorem prepend<A, K: Order>(
+        key: A → K, a, b: A, rest: List<A>,
+        first: key(a) < key(b),
+        later: SortedBy(key, [b, ..rest]),
+    ): SortedBy(key, [a, b, ..rest]) {
+        ⟨λ y m => K.le_trans(K.le_of_lt(first), SortedBy::head_le(later, m)), later⟩
+    }
+
+    theorem next_key(
+        a, b: JSString, rest: List<JSString>,
+        first: a.sort_key() < b.sort_key(),
+        later: SortedBy(JSString::sort_key, [b, ..rest]),
+    ): SortedBy(JSString::sort_key, [a, b, ..rest]) {
+        prepend(JSString::sort_key, a, b, rest, first, later)
+    }
+
+    theorem last_key(a: JSString): SortedBy(JSString::sort_key, [a]) {
+        ⟨λ _ m => false_elim(m), Triv⟩
+    }
+
+    theorem certify_keys(
+        xs, ys: List<JSString>,
+        same: Perm(JSString, xs, ys),
+        sorted: SortedBy(JSString::sort_key, ys),
+    ): ordered(xs) = OwnKeys(ys.map(λ k => StringKey(k)) ++ [tag]) {
+        have a := List::perm_sort_by(xs, JSString::sort_key);
+        have eq := same_keys(xs.sort_by(JSString::sort_key), ys, List::sorted_sort_by(xs, JSString::sort_key),
+            sorted, Perm::trans(_, _, _, Perm::sym(a), same));
+        have shape: ordered(xs) = OwnKeys(xs.sort_by(JSString::sort_key).map(λ k => StringKey(k)) ++ [tag]) := Refl();
+        by rw(shape, eq)
+    }
+
+    theorem position(
+        x: JSString, left, right, tail: List<JSString>,
+        remaining: Perm(JSString, tail, left ++ right),
+    ): Perm(JSString, [x, ..tail], left ++ [x, ..right]) {
+        Perm::trans(_, _, _, Perm::cons(x, _, _, remaining), Perm::middle(x, left, right))
+    }
+}

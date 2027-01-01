@@ -20,6 +20,32 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
+## What can I use today?
+
+Heather can check laws about **selected JavaScript operations**. The
+starting point is a specification rule or a typed piece of syntax.
+Running an arbitrary JavaScript file still requires a parser, early
+error checks and a runtime that connects all the operations.
+
+| To do this | Start here |
+|---|---|
+| Follow one rule from ECMA-262 into Heather | [Show `??`](#try-it), then [find its calls](#which-rule-made-this-call) |
+| Prove a rewrite that preserves getter effects and exceptions | [Simplifier](#a-simplifier-that-returns-its-proof) and [proofs for arbitrary operands](#proving-a-law-once) |
+| Inspect a disputed step and test a correction | [Edit a rule](#correcting-a-rule-without-forking-the-model), [loose equality](javascript-loose.md) and [edition review](#reviewing-another-edition) |
+| Follow state through several rules | [Live exports](#why-does-a-writable-export-reject-assignment), [disposal](javascript-disposal.md) and [generators](javascript-iterators.md) |
+| Compare a prediction with a real engine | [Module keys and assignments](#can-a-namespace-receive-a-write), [observable effects](#testing-observations-against-an-engine) and [web APIs](javascript-web.md) |
+| Add coverage | [Supported forms](#how-far-can-the-automation-go), [missing operations](#finding-missing-operations) and [priorities](#features-to-build-in-dependency-order) |
+
+**What a proof says.** The importer checks the pinned source and turns
+recognized steps into definitions. [Handwritten models](#what-we-write-by-hand)
+supply data representations and effects. Some operations still take a
+callback or a hypothesis. The kernel checks the proof against those
+definitions and assumptions. The correspondence to English, the projection
+from a real program to the model and the observation harness all need
+separate review. A disagreement with an engine is a case to investigate.
+
+## Examples by topic
+
 The [generated index](../../examples/javascript/README.md) links all 730 algorithms to
 source lines in the pinned standard and to the definitions and proofs
 they generate. The experiment uses the
@@ -1926,8 +1952,91 @@ all eleven namespace internal methods. Its proofs use three boundaries.
 ```sh
 scripts/ecma-import/translate.py --show 'ModuleNamespaceExoticObject.[[Get]]'
 scripts/ecma-import/translate.py --uses GetModuleNamespace
-scripts/capped target/release/heather check --root examples/javascript examples/javascript/module_live_exports.hthr
+target/release/heather check --root examples/javascript examples/javascript/module_live_exports.hthr
 ```
+
+### Can a namespace receive a write?
+
+A namespace can serve as the receiver of an ordinary write. Suppose
+`ns` exports `x` and the ordinary object has no `x` anywhere on its
+prototype chain. Try the same value in two different positions.
+
+```js
+Reflect.set(ns, "x", -0, {})  // false
+Reflect.set({}, "x", -0, ns)  // depends on the live binding
+```
+
+| Binding of `x` | First call | Second call | Strict `super.x = -0` with `this` equal to `ns` |
+|---|---|---|---|
+| Before initialization | `false` | throws `ReferenceError` | throws `ReferenceError` |
+| Holds `-0` | `false` | `true` | returns `-0` |
+| Holds `+0` | `false` | `false` | throws `TypeError` |
+
+The first call goes straight to the namespace's set method. The second
+starts an ordinary prototype walk. After the last miss it asks `ns` for
+a descriptor. A writable data descriptor leads to a definition request
+with only the value field. [`receiver_value`](../../examples/javascript/namespace_super.hthr)
+proves that for an exported name whose read leaves the heap unchanged,
+this request succeeds precisely for the current value. No cell changes.
+[`uninitialized_receiver`](../../examples/javascript/namespace_super.hthr)
+shows why a premature read throws before strict assignment can turn a
+refusal into a `TypeError`.
+
+For the last column, a base constructor returns the namespace and a
+derived constructor executes the assignment after `super()`. The proof
+`super_receiver` follows the saved receiver, the ordinary prototype
+walk and the read and definition at its end. It requires the indicated
+chain, effect-free misses and agreement between the runtime's methods
+and the namespace model at the states they actually reach. With a
+setter on the base, `super_setter` goes directly to a call with `ns`
+as receiver. Even an uninitialized export leaves this path open.
+
+The [fixture](../../scripts/ecma-import/namespaces-cases.js) imports
+its own namespace. A fresh module instance per action observes an
+uninitialized binding, `-0`, `+0`, `NaN` or `undefined`. The [model](../../examples/javascript/namespace_trial.hthr)
+starts from the corresponding binding table. It checks creation, reuse
+and the self-reference. The fixture supplies the timing of initialization,
+the constructor setup and the effects of the logging setter.
+
+A second family of fixtures tries string literal export names in both
+declaration orders. For `export { x as "2", x as "10" }` the namespace
+must list `"10"`, then `"2"`, then `Symbol.toStringTag`. This follows
+from the UTF-16 order of the **strings**. The model starts from distinct
+resolvable names. `certify_keys` checks a permutation and adjacent
+comparisons. `order_independent` proves the result for every permutation,
+including names with a common prefix or a surrogate pair.
+
+| Engine | Matches | Set on namespace | Ordinary receiver or super | Definitions | Key order |
+|---|---:|---:|---:|---:|---:|
+| Node 24.22.3 | 504/543 | 8 | 17 | 0 | 14 |
+| Node 26.15.1 | 512/543 | 0 | 17 | 0 | 14 |
+| QuickJS 2025-04-26 | 432/514 | 9 | 17 | 56 | unsupported |
+| QuickJS 2026-06-04 | 455/543 | 9 | 9 | 56 | 14 |
+| SpiderMonkey 128.14.0 | 543/543 | 0 | 0 | 0 | 0 |
+| Chromium 156.0.8078.79 | 529/543 | 0 | 0 | 0 | 14 |
+| Firefox 153.5.1 | 543/543 | 0 | 0 | 0 | 0 |
+
+The last four columns count differences. QuickJS 2025 rejected all
+29 quoted-name modules, including the one-name control. The two QuickJS
+versions disagreed on all 42 attempts to define `x` before initialization
+and on 14 attempts to define the self-reference. The [comparison](../../scripts/ecma-import/compare-namespaces.py)
+checks an equality for every prediction and an inequality for every
+distinct alternative, including 96 in this run. It exits unsuccessfully
+on differences. Use `--details` for each input.
+
+```sh
+scripts/ecma-import/compare-namespaces.py --engine node --replay
+scripts/ecma-import/shell_tests.py target/ecma/test262 --group namespaces --engine node
+```
+
+The second command takes a [pinned Test262 checkout](https://github.com/tc39/test262/tree/3bdf15a6e251c469fea90cc613486b84272785a7).
+It preserves the entry module's filename so that self-imports see the
+same instance. Both Node versions and the older QuickJS passed 37 of
+38 tests. Each threw `TypeError` where
+[`super-access-to-tdz-binding.js`](https://github.com/tc39/test262/blob/3bdf15a6e251c469fea90cc613486b84272785a7/test/language/module-code/namespace/internals/super-access-to-tdz-binding.js)
+requires `ReferenceError`. The newer QuickJS and SpiderMonkey passed all
+38. The optional `--test262` argument to the comparison runs this group
+on each selected shell.
 
 ### Can resolution find a name missing from the list?
 

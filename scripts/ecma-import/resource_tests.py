@@ -1,4 +1,4 @@
-"""Positive Test262 modules for explicit resource management.
+"""Pinned Test262 modules for explicit resource management and namespaces.
 
 The hash on a folder includes imported fixtures. Test scripts, module
 entry points and the sources imported by those modules have different
@@ -104,9 +104,9 @@ RESOURCES = {
 def fixtures(tests):
     files = {name for name in tests if name.endswith("_FIXTURE.js")}
     imports = {name for source in tests.values() for name in
-               re.findall(r"^import .+ from '\./([\w.-]+_FIXTURE\.js)';$", source, re.M)}
+               re.findall(r"^(?:import|export) .+ from '\./([\w.-]+_FIXTURE\.js)';+$", source, re.M)}
     if files != imports:
-        raise ValueError("missing or unreferenced resource module fixture")
+        raise ValueError("missing or unreferenced module fixture")
     return files
 
 
@@ -119,9 +119,13 @@ def module(source):
     return True
 
 
-def run_module(engine, directory, node, source, harness, done, imports):
+def run_module(engine, directory, node, source, harness, done, imports, *, entry="case.mjs"):
     # Load the original text as an actual module. Static imports have
     # to see the complete evaluation, including the fixture's disposal.
+    # A namespace test can import itself or receive a re-export from
+    # a cyclic fixture. Its entry point must keep the original basename.
+    if not re.fullmatch(r"[\w.-]+\.m?js", entry) or entry in imports:
+        raise ValueError("unexpected module entry name")
     modules = Path(directory) / "modules"
     modules.mkdir(exist_ok=True)
     (modules / "package.json").write_text('{"type":"module"}\n', encoding="utf-8")
@@ -129,24 +133,24 @@ def run_module(engine, directory, node, source, harness, done, imports):
         if not re.fullmatch(r"[\w.-]+_FIXTURE\.js", name):
             raise ValueError("unexpected module fixture name")
         (modules / name).write_text(code, encoding="utf-8")
-    (modules / "case.mjs").write_text(source, encoding="utf-8")
+    (modules / entry).write_text(source, encoding="utf-8")
     signals = ["import complete"]
     if "$DONE(" in source:
         if not done:
             raise ValueError("missing pinned async completion handler")
         harness += done
         signals.insert(0, "Test262:AsyncTestComplete")
-    driver = Path(directory) / "resource-driver.js"
+    driver = Path(directory) / "module-driver.js"
     prelude = "globalThis.print = text => console.log(text);\n" if node else ""
-    driver.write_text(prelude + harness + """
-import("./modules/case.mjs").then(
+    driver.write_text(prelude + harness + f"""
+import("./modules/{entry}").then(
   () => print("import complete"),
   e => print("import failed: " + String(e))
 );
 """, encoding="utf-8")
     run = subprocess.run([engine, str(driver)], capture_output=True, text=True, timeout=20)
     if run.returncode < 0:
-        raise ValueError(f"{engine} received signal {-run.returncode} running a resource module")
+        raise ValueError(f"{engine} received signal {-run.returncode} running a test module")
     if run.returncode:
         return f"exit {run.returncode}: {(run.stderr or run.stdout)[-600:].strip()}"
     if run.stdout.strip().splitlines() != signals:
