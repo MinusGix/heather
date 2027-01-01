@@ -1,0 +1,46 @@
+export import self::bindings;
+import std::core::option;
+import std::data::list::mem;
+
+namespace C::Source::Links::Queue {
+    theorem preserved(
+        { w: World }, { m, out: Store::Pointers::Heap }, { h, n, a: Store::Address }, { xs: Nodes },
+        r: Ring(w, m, h, [a, ..xs]),
+        layout: Layout(w),
+        free: Fresh(w, h, n, [a, ..xs]),
+        step: Effect(w, roles(h, n, a, tail(a, xs)), m, out, moved),
+    ): Interior(out, [a, ..xs]) {
+        transport(r.unique.snd, r.inner, λ p q hp hq before edge => {
+            have all: q ∈ [a, ..xs] := Inr(hq);
+            have left := r.nodes.at(hp);
+            have right := r.nodes.at(all);
+            have ph: p ≠ h := λ eq => away(r.unique.fst, hp)(eq.symm);
+            have pn: p ≠ n := λ eq => away(free.outside, hp)(eq.symm);
+            have qh: q ≠ h := λ eq => away(r.unique.fst, all)(eq.symm);
+            have qn: q ≠ n := λ eq => away(free.outside, all)(eq.symm);
+            have qa: q ≠ a := λ eq => away(r.unique.snd.fst, hq)(eq.symm);
+            have diff: 0 ≠ (8: ℕ) := by omega;
+            have other: 8 ≠ (0: ℕ) := by omega;
+            Edge::mk(
+                step.untouched(left, layout.next,
+                    ⟨Inr(ph), Inl(diff), Inr(pn), Inl(diff), Inr(before), Inl(diff), Triv⟩, edge.next),
+                step.untouched(right, layout.prev,
+                    ⟨Inl(other), Inr(qh), Inl(other), Inr(qa), Inl(other), Inr(qn), Triv⟩, edge.prev),
+            )
+        })
+    }
+
+    theorem self_edge(
+        { w: World }, { m, out: Store::Pointers::Heap }, { h, n, f, l: Store::Address },
+        layout: Layout(w),
+        r: Record(w, h, true),
+        other: h ≠ n,
+        step: Effect(w, roles(h, n, f, l), m, out, self_links(1)),
+        old: Edge(m, h, h),
+    ): Edge(out, h, h) {
+        Edge::mk(
+            step.untouched(r, layout.next, ⟨Inr(other), Inr(other), Triv⟩, old.next),
+            step.untouched(r, layout.prev, ⟨Inr(other), Inr(other), Triv⟩, old.prev),
+        )
+    }
+}

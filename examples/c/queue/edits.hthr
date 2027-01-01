@@ -1,0 +1,80 @@
+export import self::movement;
+export import examples::c::links::adapt;
+import std::core::option;
+import std::core::result;
+import std::data::list::mem;
+
+namespace C::Source::Links::Queue {
+    theorem Same::replace({ c, d: Code }, edit: Same(c, d), good: Movement(c)): Movement(d) {
+        Movement::mk(
+            λ w env m h => good.none(w, env, m, h).replace(edit.none(w, env, m, h)),
+            λ w env m h => good.some(w, env, m, h).replace(edit.some(w, env, m, h)),
+        )
+    }
+
+    theorem Same::all(
+        { c, d: Code },
+        edit: Same(c, d),
+        { w: World }, { m: Store::Pointers::Heap }, { h, n: Store::Address }, { xs: Nodes },
+        layout: Layout(w),
+        r: Ring(w, m, h, xs),
+        free: Fresh(w, h, n, xs),
+    ): Equivalent(w, [Some(h), Some(n)], m, c, d) {
+        match xs {
+            [] => edit.none(w, _, m, r.vacant(layout, free)),
+            [_, .._] => edit.some(w, _, m, full(r, layout, free)),
+        }
+    }
+
+    struct Difference(w: World, m: Store::Pointers::Heap, h, n, a: Store::Address, c, d: Code) {
+        before: Moved(w, m, h, n, [a], c),
+        after: Executes(w, roles(h, n, a, a), m, d, [0, 1], self_links(1)),
+        old_next: Store::Pointers::Holds(before.out, Store::offset(n, 0), Some(a)),
+        new_next: Store::Pointers::Holds(after.out, Store::offset(n, 0), Some(n)),
+        different: a ≠ n,
+    }
+
+    theorem Difference::refutes(
+        { w: World }, { m: Store::Pointers::Heap }, { h, n, a: Store::Address }, { c, d: Code },
+        hit: Difference(w, m, h, n, a, c, d),
+    ): ¬Equivalent(w, [Some(h), Some(n)], m, c, d) {
+        λ eq => {
+            have same := eq.compare(hit.before.run, hit.after.run);
+            have both := Store::Pointers::unique(same.read(hit.old_next), hit.new_next);
+            hit.different(Option::some_inj(both))
+        }
+    }
+
+    theorem CompareEnds::fails(
+        { c, d: Code },
+        edit: CompareEnds(c, d),
+        good: Movement(c),
+        { w: World }, { m: Store::Pointers::Heap }, { h, n, a: Store::Address },
+        layout: Layout(w),
+        r: Ring(w, m, h, [a]),
+        free: Fresh(w, h, n, [a]),
+    ): Difference(w, m, h, n, a, c, d) {
+        have old := good.run(layout, r, free);
+        have new := edit.one(w, _, m, one(r, layout, free));
+        Difference::mk(old, new, old.result.front.next, new.effect.values.left, λ eq => free.outside(Inl(eq.symm)))
+    }
+
+    theorem CompareEnds::exact(
+        { c, d: Code },
+        edit: CompareEnds(c, d),
+        good: Movement(c),
+        { w: World }, { m: Store::Pointers::Heap }, { h, n: Store::Address }, { xs: Nodes },
+        layout: Layout(w),
+        r: Ring(w, m, h, xs),
+        free: Fresh(w, h, n, xs),
+    ): Equivalent(w, [Some(h), Some(n)], m, c, d) ↔ xs.len() ≠ 1 {
+        match xs {
+            [] => ⟨λ _ => by omega, λ _ => edit.none(w, _, m, r.both(layout, free))⟩,
+            [a, ..rest] => match rest {
+                [] => ⟨λ eq => false_elim(edit.fails(good, layout, r, free).refutes(eq)),
+                    λ no => false_elim(no(Refl()))⟩,
+                [_, .._] => ⟨λ _ => by omega, λ _ => edit.more(w, _, m, many(r, layout, free))⟩,
+            },
+        }
+    }
+}

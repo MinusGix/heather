@@ -1,0 +1,88 @@
+// A concrete doubly linked cycle. The order is a logical list of
+// addresses with no repeats and no sentinel. Every adjacent pair,
+// including both edges at the sentinel, has both of its pointer
+// representations in the given heap.
+export import self::contracts;
+import std::core::fintype;
+import std::core::option;
+import std::data::list::mem;
+
+namespace C::Source::Links::Queue {
+    fn Nodes → Sort { List<Store::Address> }
+
+    struct Layout(w: World) {
+        size: w.size = 16,
+        next: Field(w, 0),
+        prev: Field(w, 8),
+    }
+
+    struct Edge(m: Store::Pointers::Heap, a, b: Store::Address) {
+        next: Store::Pointers::Holds(m, Store::offset(a, 0), Some(b)),
+        prev: Store::Pointers::Holds(m, Store::offset(b, 8), Some(a)),
+    }
+
+    fn tail(a: Store::Address, xs: Nodes) → Store::Address {
+        match xs generalizing (a) {
+            [] => a,
+            [x, .._] with (rest) => rest(x),
+        }
+    }
+
+    theorem tail_node(a: Store::Address, xs: Nodes): tail(a, xs) ∈ [a, ..xs] {
+        match xs generalizing (a) {
+            [] => Inl(Refl()),
+            [x, .._] with (ih) => Inr(ih(x)),
+        }
+    }
+
+    fn Chain(m: Store::Pointers::Heap, a: Store::Address, xs: Nodes) → Sort {
+        match xs generalizing (a) {
+            [] => Unit,
+            [x, .._] with (rest) => Edge(m, a, x) ∧ rest(x),
+        }
+    }
+
+    fn Interior(m: Store::Pointers::Heap, xs: Nodes) → Sort {
+        match xs {
+            [] => Unit,
+            [a, ..rest] => Chain(m, a, rest),
+        }
+    }
+
+    struct Ring(w: World, m: Store::Pointers::Heap, h: Store::Address, xs: Nodes) {
+        head: Record(w, h, true),
+        nodes: Each(xs, λ x => Record(w, x, true)),
+        unique: NoDup([h, ..xs]),
+        front: Edge(m, h, xs.head_or(h)),
+        back: Edge(m, tail(h, xs), h),
+        inner: Interior(m, xs),
+    }
+
+    struct Fresh(w: World, h, n: Store::Address, xs: Nodes) {
+        node: Record(w, n, true),
+        other: h ≠ n,
+        outside: n ∉ xs,
+    }
+
+    // Only the last node's next and the first node's prev can
+    // change on a move. Every internal edge skips both destinations.
+    theorem transport(
+        { m, out: Store::Pointers::Heap }, { a: Store::Address }, { xs: Nodes },
+        unique: NoDup([a, ..xs]),
+        old: Chain(m, a, xs),
+        keep: (p, q: Store::Address) → p ∈ [a, ..xs]
+            → q ∈ xs
+            → p ≠ tail(a, xs)
+            → Edge(m, p, q)
+            → Edge(out, p, q),
+    ): Chain(out, a, xs) {
+        match xs generalizing (a) {
+            [] => Triv,
+            [x, ..rest] with (ih) => {
+                have away: a ≠ tail(x, rest) := λ eq => unique.fst(mem_move(eq.symm, tail_node(x, rest)));
+                ⟨keep(a, x, Inl(Refl()), Inl(Refl()), away, old.left),
+                    ih(x, unique.snd, old.right, λ p q hp hq => keep(p, q, Inr(hp), Inr(hq)))⟩
+            },
+        }
+    }
+}

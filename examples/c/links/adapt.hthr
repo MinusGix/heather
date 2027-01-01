@@ -1,0 +1,55 @@
+// Substitute an implementation in a caller's proof without assuming
+// extensional equality of functions. Only the relevant loads and frame
+// have to cross the pointwise equality of heaps.
+export import self::post;
+import std::core::option_result;
+
+namespace C::Source::Links {
+    theorem Agree::read(
+        { x, y: Store::Pointers::Heap },
+        same: Agree(x, y),
+        { p: Store::Address }, { q: Store::Pointer },
+        old: Store::Pointers::Holds(x, p, q),
+    ): Store::Pointers::Holds(y, p, q) {
+        λ i ok => same(_).symm.trans(old(i, ok))
+    }
+
+    theorem Agree::copy(
+        { x, y: Store::Pointers::Heap },
+        same: Agree(x, y),
+        { env: Names }, { post: Trace },
+        facts: Each(post, λ e => Has(env, x, e)),
+    ): Each(post, λ e => Has(env, y, e)) {
+        match post {
+            [] => Triv,
+            [_, .._] with (ih) => ⟨same.read(facts.left), ih(facts.right)⟩,
+        }
+    }
+
+    theorem Effect::transfer(
+        { w: World }, { env: Names }, { m, x, y: Store::Pointers::Heap }, { post: Trace },
+        old: Effect(w, env, m, x, post),
+        same: Agree(x, y),
+    ): Effect(w, env, m, y, post) {
+        Effect::mk(old.located, same.copy(old.values), λ b off => same(b).symm.trans(old.frame(b, off)))
+    }
+
+    theorem Equivalent::compare(
+        { w: World }, { xs: List<Store::Pointer> }, { m: Store::Pointers::Heap }, { c, d: Code },
+        e: Equivalent(w, xs, m, c, d),
+        { x, y: Store::Pointers::Heap },
+        first: c.run(w.memory(), xs, m) = Ok(x),
+        second: d.run(w.memory(), xs, m) = Ok(y),
+    ): Agree(x, y) {
+        rw(Result::ok_inj(first.symm.trans(e.first)), Result::ok_inj(second.symm.trans(e.second)));
+        e.same
+    }
+
+    theorem Executes::replace(
+        { w: World }, { env: Names }, { m: Store::Pointers::Heap }, { c, d: Code }, { xs: List<ℕ> }, { post: Trace },
+        old: Executes(w, env, m, c, xs, post),
+        edit: Equivalent(w, arguments(env, xs), m, c, d),
+    ): Executes(w, env, m, d, xs, post) {
+        Executes::mk(edit.right, edit.second, old.effect.transfer(edit.compare(old.run, edit.second)))
+    }
+}

@@ -1,0 +1,72 @@
+export import self::ring;
+import std::core::option;
+import std::data::list::mem;
+
+namespace C::Source::Links::Queue {
+    // This is a valuation of four names, not a partition of the
+    // heap. No procedure can use a name outside its table.
+    fn roles(h, n, f, l: Store::Address) → Names {
+        λ i => match i {
+            0 => h,
+            1 => n,
+            2 => f,
+            _ => l,
+        }
+    }
+
+    theorem away({ xs: Nodes }, { x, y: Store::Address }, miss: x ∉ xs, hit: y ∈ xs): x ≠ y {
+        λ eq => miss(mem_move(eq.symm, hit))
+    }
+
+    namespace Ring(
+        { w: World }, { m: Store::Pointers::Heap }, { h, n: Store::Address },
+        r: Ring(w, m, h, []), layout: Layout(w), free: Fresh(w, h, n, []),
+    ) {
+        theorem vacant: Facts(empty, w, roles(h, n, h, n), m) {
+            Facts::mk(⟨r.head, free.node, Triv⟩, Triv, ⟨layout.next, layout.prev, Triv⟩,
+                ⟨free.other, Triv⟩, ⟨r.front.next, Triv⟩)
+        }
+
+        theorem both: Facts(both_empty, w, roles(h, n, h, n), m) {
+            Facts::mk(⟨r.head, free.node, Triv⟩, Triv, ⟨layout.next, layout.prev, Triv⟩,
+                ⟨free.other, Triv⟩, ⟨r.front.next, r.front.prev, Triv⟩)
+        }
+    }
+
+    theorem one(
+        { w: World }, { m: Store::Pointers::Heap }, { h, n, a: Store::Address },
+        r: Ring(w, m, h, [a]),
+        layout: Layout(w),
+        free: Fresh(w, h, n, [a]),
+    ): Facts(singleton, w, roles(h, n, a, a), m) {
+        have here: a ∈ [a] := Inl(Refl());
+        Facts::mk(⟨r.head, free.node, r.nodes.left, Triv⟩, Triv, ⟨layout.next, layout.prev, Triv⟩,
+            ⟨free.other, away(r.unique.fst, here), away(free.outside, here), Triv⟩,
+            ⟨r.front.next, r.back.prev, Triv⟩)
+    }
+
+    theorem full(
+        { w: World }, { m: Store::Pointers::Heap }, { h, n, a: Store::Address }, { xs: Nodes },
+        r: Ring(w, m, h, [a, ..xs]),
+        layout: Layout(w),
+        free: Fresh(w, h, n, [a, ..xs]),
+    ): Facts(occupied, w, roles(h, n, a, tail(a, xs)), m) {
+        have first: a ∈ [a, ..xs] := Inl(Refl());
+        have last := tail_node(a, xs);
+        Facts::mk(⟨r.head, free.node, r.nodes.left, r.nodes.at(last), Triv⟩, Triv, ⟨layout.next, layout.prev, Triv⟩,
+            ⟨free.other, away(r.unique.fst, first), away(r.unique.fst, last),
+                away(free.outside, first), away(free.outside, last), Triv⟩,
+            ⟨r.front.next, r.back.prev, r.front.prev, Triv⟩)
+    }
+
+    theorem many(
+        { w: World }, { m: Store::Pointers::Heap }, { h, n, a, b: Store::Address }, { xs: Nodes },
+        r: Ring(w, m, h, [a, b, ..xs]),
+        layout: Layout(w),
+        free: Fresh(w, h, n, [a, b, ..xs]),
+    ): Facts(several, w, roles(h, n, a, tail(b, xs)), m) {
+        have known := full(r, layout, free);
+        have apart := away(r.unique.snd.fst, tail_node(b, xs));
+        Facts::mk(known.writable, known.readonly, known.fields, ⟨apart, known.apart⟩, known.initial)
+    }
+}

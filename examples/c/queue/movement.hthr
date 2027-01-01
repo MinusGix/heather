@@ -1,0 +1,71 @@
+// The full order survives, including the repeated endpoint of a
+// singleton. The postcondition also exposes a byte-level frame.
+export import self::keep;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue {
+    fn bindings(h, n: Store::Address, xs: Nodes) → Names {
+        match xs {
+            [] => roles(h, n, h, n),
+            [a, ..rest] => roles(h, n, a, tail(a, rest)),
+        }
+    }
+
+    fn touched(xs: Nodes) → Trace {
+        match xs {
+            [] => self_links(1),
+            _ => moved,
+        }
+    }
+
+    struct Moved(
+        w: World, m: Store::Pointers::Heap, h, n: Store::Address, xs: Nodes, c: Code,
+    ) {
+        out: Store::Pointers::Heap,
+        run: c.run(w.memory(), [Some(h), Some(n)], m) = Ok(out),
+        effect: Effect(w, bindings(h, n, xs), m, out, touched(xs)),
+        cleared: Ring(w, out, h, []),
+        result: Ring(w, out, n, xs),
+    }
+
+    theorem cleared(
+        { w: World }, { m: Store::Pointers::Heap }, { h: Store::Address },
+        r: Record(w, h, true),
+        e: Edge(m, h, h),
+    ): Ring(w, m, h, []) {
+        Ring::mk(r, Triv, (λ bad => bad, Triv), e, e, Triv)
+    }
+
+    theorem Movement::run(
+        { c: Code },
+        good: Movement(c),
+        { w: World }, { m: Store::Pointers::Heap }, { h, n: Store::Address }, { xs: Nodes },
+        layout: Layout(w),
+        r: Ring(w, m, h, xs),
+        free: Fresh(w, h, n, xs),
+    ): Moved(w, m, h, n, xs, c) {
+        match xs {
+            [] => {
+                have done := good.none(w, _, m, r.vacant(layout, free));
+                have kept := self_edge(layout, r.head, free.other, done.effect, r.front);
+                have values := done.effect.values;
+                have made: Edge(done.out, n, n) := Edge::mk(values.left, values.right.left);
+                Moved::mk(done.out, done.run, done.effect, cleared(r.head, kept), cleared(free.node, made))
+            },
+            [a, ..rest] => {
+                have done := good.some(w, _, m, full(r, layout, free));
+                have values := done.effect.values;
+                have old: Edge(done.out, h, h) := Edge::mk(values.left, values.right.left);
+                have front := values.right.right;
+                have back := front.right.right;
+                have kept := preserved(r, layout, free, done.effect);
+                have made: Ring(w, done.out, n, [a, ..rest]) :=
+                    Ring::mk(free.node, r.nodes, (free.outside, r.unique.snd), Edge::mk(front.left, front.right.left),
+                        Edge::mk(back.left, back.right.left), kept);
+                Moved::mk(done.out, done.run, done.effect, cleared(r.head, old), made)
+            },
+        }
+    }
+}
