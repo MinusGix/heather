@@ -1,0 +1,96 @@
+// One witness suffices for two *known* subjects. No fixed finite list
+// suffices for all subjects. Pick two distinct symbol identities outside
+// the frozen values reported by that list.
+import self::ownership_separate;
+
+namespace Ownership {
+    struct Test {
+        key: PropertyKey,
+        proposal: Proposal,
+        legal: Allowed(proposal),
+    }
+
+    fn frozen(i: ℕ) → Subject {
+        Subject::mk(false, Some(DataProperty(Symbol(i), false, false, false)))
+    }
+
+    fn index(g: ProxyGet::Invariant) → ℕ {
+        match g {
+            FrozenData(_, Symbol(i)) => Succ(i),
+            _ => 0,
+        }
+    }
+
+    fn bound(r: Test) → ℕ {
+        index(ProxyGet::invariant(false, r.proposal.map(PropertyDescriptor::complete)))
+    }
+
+    fn limit(tests: List<Test>) → ℕ {
+        match tests {
+            [] => 0,
+            [r, .._] with (rest) => bound(r) + rest,
+        }
+    }
+
+    fn check(b: Base, t: Subject, r: Test) → Observation {
+        trial(b, r.key, t, r.proposal)
+    }
+
+    theorem outside(i: ℕ, r: Test, large: bound(r) <= i): admits(frozen(i), r.proposal) = false {
+        match eq: admits(frozen(i), r.proposal) {
+            false => Refl(),
+            true => {
+                have same := ProxyGet::exact(false, frozen(i).old, r.proposal.map(PropertyDescriptor::complete)).mp(eq);
+                have too_big: bound(r) = Succ(i) := cong_fn(index, same);
+                by omega
+            },
+        }
+    }
+
+    theorem invisible(b: Base, i: ℕ, r: Test, large: bound(r) <= i): check(b, frozen(i), r) = prediction(None) {
+        by rw(check, assess(b, r.key, frozen(i), r.proposal, r.legal), outside(i, r, large))
+    }
+
+    theorem indistinguishable(b: Base, tests: List<Test>):
+        ∀ i, j: ℕ, limit(tests) <= i
+            → limit(tests) <= j
+            → tests.map(check(b, frozen(i))) = tests.map(check(b, frozen(j)))
+    {
+        match tests {
+            [] => λ _ _ _ _ => Refl(),
+            [r, ..rs] with (ih) => λ i j hi hj => {
+                have x: bound(r) + limit(rs) <= i := hi;
+                have y: bound(r) + limit(rs) <= j := hj;
+                have left := invisible(b, i, r, by omega);
+                have right := invisible(b, j, r, by omega);
+                have more := ih(i, j, by omega, by omega);
+                by rw(List::map, left, right, more)
+            },
+        }
+    }
+
+    theorem distinct(b: Base, k: PropertyKey, i: ℕ):
+        ¬agrees(b, k, frozen(i), frozen(Succ(i)), separator(frozen(i), frozen(Succ(i))))
+    {
+        λ same => {
+            have tests := single_test(b, k, frozen(i), frozen(Succ(i)), ⟨(), ()⟩, ⟨(), ()⟩);
+            have clash: Succ(i) = Succ(Succ(i)) := cong_fn(λ z => index(z.fst), tests.mp(same));
+            by omega
+        }
+    }
+
+    theorem no_finite_suite(b: Base, k: PropertyKey, tests: List<Test>):
+        ∃ x, y: Subject, valid(x)
+            ∧ valid(y)
+            ∧ (∀ other: Base, tests.map(check(other, x)) = tests.map(check(other, y)))
+            ∧ ¬Equivalent(x, y)
+    {
+        let i := limit(tests);
+        let x := frozen(i);
+        let y := frozen(Succ(i));
+        have first: valid(x) := ⟨(), ()⟩;
+        have second: valid(y) := ⟨(), ()⟩;
+        have suite := λ (other: Base) => indistinguishable(other, tests, i, Succ(i), by omega, by omega);
+        ⟨x, y, first, second, suite, λ same => distinct(b, k, i)(complete(b, k, x, y, first, second).mpr(same))⟩
+    }
+}

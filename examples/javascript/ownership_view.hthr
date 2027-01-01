@@ -1,0 +1,80 @@
+// Query the same starting state independently through five public
+// entry points. For a returned object inspect all six own field cells,
+// including their writable, enumerable and configurable attributes.
+import self::ownership_verdict;
+
+namespace Ownership {
+    inductive View {
+        Returned(value: Value),
+        Displayed(cells: List<ProxyGet::Cell>),
+        Threw(ex: Value, allocated: List<Allocation>),
+    }
+
+    generate decidable_eq(View);
+
+    struct Observation {
+        own: View,
+        prototype: View,
+        visible: View,
+        object: View,
+        reflect: View,
+    }
+
+    generate decidable_eq(Observation);
+
+    fn order → List<DescriptorKey> {
+        [ValueKey, WritableKey, GetterKey, SetterKey, EnumerableKey, ConfigurableKey]
+    }
+
+    fn predicate(r: Result<Bool, Value> × Heap) → View {
+        match r.fst {
+            Ok(flag) => Returned(Boolean(flag)),
+            Err(ex) => Threw(ex, r.snd.extra.ambient),
+        }
+    }
+
+    fn snapshot(r: Result<Value, Value> × Heap) → View {
+        match r.fst {
+            Ok(Object(i)) => Displayed(order.map(λ k => r.snd.own(i, k.key()))),
+            Ok(v) => Returned(v),
+            Err(ex) => Threw(ex, r.snd.extra.ambient),
+        }
+    }
+
+    fn observe(b: Base, s: Script) → Observation {
+        let vm := base(b, s).vm;
+        let m := method(b, s);
+        let t := Object(9);
+        let k := s.key.value();
+        let h := start(s);
+        let f := factory(b, s);
+        Observation::mk(
+            predicate(vm.object_has_own(0, b.digits, t, k, m).run(h)),
+            predicate(vm.prototype_has_own_property(0, b.digits, t, k, m).run(h)),
+            predicate(vm.property_is_enumerable(0, b.digits, t, k, m).run(h)),
+            snapshot(vm.object_get_own_property_descriptor(0, b.digits, t, k, m, f).run(h)),
+            snapshot(vm.reflect_get_own_property_descriptor(0, b.digits, t, k, m, f).run(h)),
+        )
+    }
+
+    fn shown(p: ProxyGet::Cell) → View {
+        match p {
+            None => Returned(Undefined),
+            Some(prop) => Displayed(order.map(prop.describe().rendered)),
+        }
+    }
+
+    fn prediction(v: Verdict) → Observation {
+        match v {
+            None => {
+                let e := Threw(Object(10), [TypeError]);
+                Observation::mk(e, e, e, e, e)
+            },
+            Some(p) => {
+                let present := Returned(Boolean(p.is_some()));
+                let enumerable := Returned(Boolean(OwnLookup::enumerable(p)));
+                Observation::mk(present, present, enumerable, shown(p), shown(p))
+            },
+        }
+    }
+}

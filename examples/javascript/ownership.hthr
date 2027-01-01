@@ -1,0 +1,124 @@
+// A single layer of Proxy dispatch over ordinary objects. The trap
+// either hides the property or returns an ordinary object containing the
+// *partial* descriptor. Addresses 0–4 are Object.prototype, target,
+// handler, descriptor and trap. 5 and 6 are callable for accessor tests.
+// 7 and 8 are values, 9 is the proxy, 10 is the first fresh identity.
+import self::proxy_get_public;
+import self::display_read;
+import self::lookup_laws;
+import self::proxy_laws;
+
+namespace Ownership {
+    fn Heap → Sort { Display::Heap<List<Allocation>> }
+
+    struct Base {
+        host: Host,
+        digits: DecimalFormat,
+        other: Accessor<CreationHeap<List<Allocation>>>,
+    }
+
+    inductive Action {
+        Dead,
+        AbsentTrap,
+        NullTrap,
+        NonCallable,
+        PrimitiveResult,
+        Hide,
+        Report(d: PropertyDescriptor),
+    }
+
+    struct Script {
+        key: PropertyKey,
+        open: Bool,
+        old: Option<OwnProperty>,
+        action: Action,
+    }
+
+    fn callable(i: ℕ) → Bool { i == 4 || i == 5 || i == 6 }
+
+    fn Legal(a: Action) → Sort {
+        match a {
+            Report(d) => d.Legal(callable),
+            _ => Unit,
+        }
+    }
+
+    fn trap → PropertyKey { StringKey(JSString::ascii("getOwnPropertyDescriptor")) }
+
+    fn handler(a: Action) → Option<OwnProperty> {
+        match a {
+            AbsentTrap => None,
+            NullTrap => Some(DataProperty(Null, true, true, true)),
+            NonCallable => Some(DataProperty(Object(7), true, true, true)),
+            _ => Some(DataProperty(Object(4), true, true, true)),
+        }
+    }
+
+    fn fields(a: Action, k: PropertyKey) → Option<OwnProperty> {
+        match a {
+            Report(d) => DescriptorEntry::place(d.entries(), 3, ObjectHeap::empty(())).own(3, k),
+            _ => None,
+        }
+    }
+
+    fn cells(s: Script, id: ℕ, k: PropertyKey) → Option<OwnProperty> {
+        match id {
+            1 => if k == s.key { s.old } else { None },
+            2 => if k == trap { handler(s.action) } else { None },
+            3 => fields(s.action, k),
+            _ => None,
+        }
+    }
+
+    fn before(s: Script) → Heap {
+        ObjectHeap::mk(cells(s), λ i => if i == 1 { s.open } else { true }, Prototypes::empty,
+            CreationHeap::start(10, []))
+    }
+
+    fn site(s: Script) → Display::Site(before(s), 0) {
+        Display::Site::mk(CreationHeap::initial(10, []), λ _ _ _ bad => by ground(before, Prototypes::empty),
+            by decide)
+    }
+
+    fn start(s: Script) → Heap { Display::reserve(before(s), 0, site(s)) }
+
+    fn allocate(kind: Allocation, h: Heap) → ℕ × Heap {
+        let st := h.extra;
+        let after := st with { next = Succ(st.next), ambient = [kind, ..st.ambient] };
+        (st.next, h with { extra = after })
+    }
+
+    fn answer(a: Action) → Value {
+        match a {
+            Report(_) => Object(3),
+            PrimitiveResult => Null,
+            _ => Undefined,
+        }
+    }
+
+    fn call(b: Base, s: Script, i: ℕ, receiver: Value, args: List<Value>) → Eval<Heap, Value> {
+        if i == 4 { Eval::pure(answer(s.action)) } else { b.other(i, receiver, args) }
+    }
+
+    fn base(b: Base, s: Script) → ProxyGet::Context<Heap> {
+        let vm := Calls::mk(ObjectHeap::properties(call(b, s), allocate), callable, λ i _ => call(b, s, i));
+        ProxyGet::Context::mk(vm, b.host, Extensibility::ordinary, ObjectHeap::lookup_method)
+    }
+
+    fn link → ProxyLink { ProxyLink::mk(1, 2) }
+
+    fn status(a: Action) → ProxyStatus {
+        match a {
+            Dead => Revoked,
+            _ => Live(link),
+        }
+    }
+
+    fn layer(s: Script) → ProxyGet::Layer<Heap> { ProxyGet::Layer::mk(9, λ _ => status(s.action)) }
+
+    fn method(b: Base, s: Script) → OwnLookup<Heap> { ProxyGet::extend(base(b, s), layer(s)).method }
+
+    fn factory(b: Base, s: Script) → DescriptorFactory<Heap> {
+        Display::factory(0, call(b, s))
+    }
+}

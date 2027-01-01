@@ -1,0 +1,85 @@
+// Static observations through constant getOwnPropertyDescriptor traps.
+// Extensibility can differ between subjects. In addition to the class
+// of possible present reports, record whether the trap may hide the key.
+import self::ownership_observation;
+
+namespace Ownership {
+    struct Subject {
+        open: Bool,
+        old: ProxyGet::Cell,
+    }
+
+    fn Proposal → Sort { Option<PropertyDescriptor> }
+
+    fn constant_action(proposal: Proposal) → Action {
+        match proposal {
+            None => Hide,
+            Some(d) => Report(d),
+        }
+    }
+
+    fn Allowed(proposal: Proposal) → Sort { Legal(constant_action(proposal)) }
+
+    fn valid(t: Subject) → Sort {
+        match t.old {
+            None => Unit,
+            Some(p) => p.describe().Legal(callable),
+        }
+    }
+
+    fn label(t: Subject) → ProxyGet::Invariant { ProxyGet::invariant(t.open, t.old) }
+
+    fn admits(t: Subject, p: Proposal) → Bool {
+        ProxyGet::permits(t.open, t.old, p.map(PropertyDescriptor::complete))
+    }
+
+    fn signature(t: Subject) → ProxyGet::Invariant × Bool { (label(t), admits(t, None)) }
+
+    fn trial(b: Base, k: PropertyKey, t: Subject, p: Proposal) → Observation {
+        observe(b, Script::mk(k, t.open, t.old, constant_action(p)))
+    }
+
+    fn projected(p: Proposal, ok: Bool) → Observation {
+        prediction(if ok { Some(p.map(PropertyDescriptor::complete)) } else { None })
+    }
+
+    theorem assess(
+        b: Base, k: PropertyKey, t: Subject, p: Proposal,
+        legal: Allowed(p),
+    ): trial(b, k, t, p) = projected(p, admits(t, p)) {
+        match p generalizing (legal) {
+            _ => evaluate(b, Script::mk(k, t.open, t.old, constant_action(p)), legal),
+        }
+    }
+
+    theorem present_class(p: OwnProperty, a, b: Bool):
+        ProxyGet::invariant(a, Some(p)) = ProxyGet::invariant(b, Some(p))
+    {
+        Refl()
+    }
+
+    theorem same_permission(
+        x, y: Subject, p: Proposal,
+        same: signature(x) = signature(y),
+    ): admits(x, p) = admits(y, p) {
+        have classes: label(x) = label(y) := cong_fn(λ z => z.fst, same);
+        match p {
+            None => cong_fn(λ z => z.snd, same),
+            Some(d) => {
+                rw(label) in classes;
+                rw(admits, Option::map, ProxyGet::classify, ProxyGet::classify, classes, present_class(d.complete(), x.open, y.open));
+                Refl()
+            },
+        }
+    }
+
+    fn Equivalent(x, y: Subject) → Sort {
+        ∀ b: Base, ∀ k: PropertyKey, ∀ p: Proposal, Allowed(p) → trial(b, k, x, p) = trial(b, k, y, p)
+    }
+
+    theorem sufficient(x, y: Subject, same: signature(x) = signature(y)): Equivalent(x, y) {
+        λ b k p legal =>
+            assess(b, k, x, p, legal).trans(cong_fn(projected(p), same_permission(x, y, p, same)))
+            .trans(assess(b, k, y, p, legal).symm)
+    }
+}

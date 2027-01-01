@@ -215,6 +215,12 @@ BIGINT_OPERATORS = {
         ("unary-minus", "966395b4b4a02425910736c8aa2f1d5285601d2d481408cca3c905c68b711dcc"),
     )
 }
+OWNERSHIP = {
+    "test/built-ins/Proxy/getOwnPropertyDescriptor": "9e193e508b9f8c55db453d5972866b779654b7ae2ff014ac6dfe81c551d6ae8a",
+    "test/built-ins/Object/hasOwn": "41fdab7a88aafaf15d3d9ec0b7bb52613d181344c6b4a06dfb5039172f86ca4b",
+    "test/built-ins/Object/prototype/hasOwnProperty": "20b44cc667398709927b7e618f6f43bd28766d0d8ad6a3a9cfa15b87e8285c98",
+    "test/built-ins/Object/prototype/propertyIsEnumerable": "6163a13943769c46d5f0d991d70901f7484ec2995ca4ecf4e4f11ee9da4d64be",
+}
 BLOCK = {
     "test/language/statements/switch": "d4eb9db7233c88a418133c24ccf304484b214ed26c7941ae3cd1daa5c5555354",
     "test/language/statements": "57e140cfd7dd5561cc435b0590b9287a2b6ef7c3cc5fb21c4091f82287f63f5a",
@@ -333,6 +339,8 @@ SELECT = {
 DONE = "doneprintHandle.js"
 TYPED_HELPERS = ("detachArrayBuffer.js", "propertyHelper.js", "testTypedArray.js")
 HELPERS = {
+    "test/built-ins/Proxy/getOwnPropertyDescriptor": ("propertyHelper.js",),
+    **dict.fromkeys((p for p in OWNERSHIP if "/Object/" in p), ("propertyHelper.js", "isConstructor.js")),
     **dict.fromkeys(BLOCK.keys() - {"test/language/statements/switch"}, ("propertyHelper.js",)),
     "test/annexB/language/global-code": ("fnGlobalObject.js", "propertyHelper.js"),
     **{folder: ("propertyHelper.js", "compareArray.js") if folder.endswith("/dstr") else ("propertyHelper.js",)
@@ -438,6 +446,7 @@ PINS = {
     **LEXICAL,
     **SCOPE,
     **LOCALS,
+    **OWNERSHIP,
     **BLOCK,
     **PARAMETERS,
     **SYNTAX,
@@ -543,7 +552,7 @@ LABELS = {LT: "<", GT: ">", LE: "<=", GE: ">=",
           DATE: "Date.prototype[Symbol.toPrimitive]", ACCESS: "property accessors",
           DELETE: "delete", WITH: "with", SUPER: "super property", IN: "in", ELEMENTS: "class elements",
           NONEXTENSIBLE: "Stage 3 nonextensible-applies-to-private"}
-DESCRIPTOR_FOLDERS = PUBLIC_DEFINE.keys() | PUBLIC_LOOKUP.keys() | BATCH.keys() | OWN_KEYS.keys() | ENUMERATION.keys() | PROXY_KEYS.keys() | OWN_DESCRIPTORS.keys()
+DESCRIPTOR_FOLDERS = PUBLIC_DEFINE.keys() | PUBLIC_LOOKUP.keys() | BATCH.keys() | OWN_KEYS.keys() | ENUMERATION.keys() | PROXY_KEYS.keys() | OWN_DESCRIPTORS.keys() | OWNERSHIP.keys()
 LABELS.update({folder: folder.removeprefix("test/built-ins/").replace("/", ".") for folder in PINS
                if folder in VIEWS or folder in REFLECT_METHODS or folder in DESCRIPTOR_FOLDERS
                or folder.startswith(("test/built-ins/Map/", "test/built-ins/Set/", "test/built-ins/Number/",
@@ -559,7 +568,8 @@ LABELS["test/language/eval-code/direct"] = "direct eval bindings"
 LABELS["test/language/expressions"] = "function expression names"
 LABELS.update({p: p.removeprefix("test/").removeprefix("language/") for p in BLOCK})
 LABELS["test/language/statements"] = "declaration properties"
-GROUPS = {"block": ("test/language/statements/block", *BLOCK),
+GROUPS = {"ownership": tuple(OWNERSHIP),
+          "block": ("test/language/statements/block", *BLOCK),
           "locals": tuple(LOCALS), "scope": tuple(SCOPE), "identifiers": tuple(IDENTIFIERS), "lexical": tuple(LEXICAL),
           "directives": tuple(SYNTAX), "reflect": tuple(REFLECT_METHODS), "typed-own": tuple(TYPED_OWN),
           "typed-define": tuple(TYPED_DEFINE), "public-define": tuple(PUBLIC_DEFINE),

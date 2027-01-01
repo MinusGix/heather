@@ -1,0 +1,73 @@
+// The handler and descriptor are read through ordinary Get. In
+// particular an absent attribute is not a present undefined field.
+import self::ownership;
+
+namespace Ownership {
+    theorem target(b: Base, s: Script): base(b, s).method(1, s.key).run(start(s)) = (Ok(s.old), start(s)) {
+        have cell: start(s).own(1, s.key) = cells(s, 1, s.key) := Refl();
+        have read := start(s).observe(1, s.key);
+        rw(cell, cells, Reflects::eq_true(_, PropertyKey.eq_reflects(s.key, s.key), Refl())) in read;
+        read
+    }
+
+    theorem extent(b: Base, s: Script): base(b, s).ext.is_extensible(1).run(start(s)) = (Ok(s.open), start(s)) {
+        Refl()
+    }
+
+    theorem attribute(
+        s: Script, d: PropertyDescriptor,
+        using: s.action = Report(d),
+        k: DescriptorKey,
+    ): start(s).find(3, k.key()) = d.rendered(k) {
+        have cell: start(s).own(3, k.key()) = fields(s.action, k.key()) := Refl();
+        have view := d.at_name(ObjectHeap::empty(()), 3, k, Refl());
+        rw(using) in cell;
+        have f := cell.trans(view);
+        rw(ObjectHeap::find, ObjectHeap::first, f);
+        match d.rendered(k) {
+            _ => Refl(),
+        }
+    }
+
+    theorem converted(
+        b: Base, s: Script, d: PropertyDescriptor,
+        using: s.action = Report(d),
+        ok: d.Legal(callable),
+    ): base(b, s).vm.to_property_descriptor(b.host, Object(3)).run(start(s)) = (Ok(d), start(s)) {
+        apply d.read_back(base(b, s).vm, b.host, 3, start(s), ok);
+        λ k => start(s).data_read(call(b, s), allocate, 3, k, k.expose(d), attribute(s, d, using, k))
+    }
+
+    fn trap_value(a: Action) → Value {
+        match a {
+            AbsentTrap => Undefined,
+            NullTrap => Null,
+            NonCallable => Object(7),
+            _ => Object(4),
+        }
+    }
+
+    theorem trap_read(b: Base, s: Script):
+        base(b, s).vm.ops.get_v(Object(2), trap).run(start(s)) = (Ok(trap_value(s.action)), start(s))
+    {
+        have cell: start(s).own(2, trap) = handler(s.action) := Refl();
+        have read := start(s).get_find(call(b, s), 2, trap, Object(2));
+        rw(ObjectHeap::find, ObjectHeap::first, cell) in read;
+        match s.action generalizing (read) {
+            _ => read,
+        }
+    }
+
+    theorem lookup(b: Base, s: Script):
+        ProxyGet::lookup(base(b, s), link).run(start(s)) =
+        base(b, s).vm.resolve(trap_value(s.action), start(s))
+    {
+        base(b, s).vm.method_result(Object(2), trap, trap_value(s.action), start(s), start(s), trap_read(b, s))
+    }
+
+    theorem invoke(b: Base, s: Script):
+        ProxyGet::invoke(base(b, s), link, s.key, 4).run(start(s)) = (Ok(answer(s.action)), start(s))
+    {
+        Refl()
+    }
+}

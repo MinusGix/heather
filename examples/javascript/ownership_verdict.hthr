@@ -1,0 +1,98 @@
+// An outer None denotes a TypeError. A successful report of absence
+// has a distinct representation, Some(None).
+import self::ownership_route;
+
+namespace Ownership {
+    fn Verdict → Sort { Option<ProxyGet::Cell> }
+
+    fn permit(open: Bool, old, p: ProxyGet::Cell) → Verdict {
+        if ProxyGet::permits(open, old, p) { Some(p) } else { None }
+    }
+
+    fn decide_case(s: Script, a: Action) → Verdict {
+        match a {
+            NullTrap => Some(s.old),
+            AbsentTrap => Some(s.old),
+            Hide => permit(s.open, s.old, None),
+            Report(d) => permit(s.open, s.old, Some(d.complete())),
+            _ => None,
+        }
+    }
+
+    fn result(b: Base, s: Script, decision: Verdict) → Run {
+        match decision {
+            Some(p) => (Ok(p), start(s)),
+            None => fail(b, s),
+        }
+    }
+
+    theorem finish(b: Base, s: Script, p: ProxyGet::Cell):
+        ProxyGet::finish(base(b, s).vm.ops, s.open, s.old, p).run(start(s)) =
+        result(b, s, permit(s.open, s.old, p))
+    {
+        rw(ProxyGet::finish, permit);
+        match ProxyGet::permits(s.open, s.old, p) {
+            _ => Refl(),
+        }
+    }
+
+    theorem missing(b: Base, s: Script, p: ProxyGet::Cell):
+        ProxyGet::missing(base(b, s).vm.ops, base(b, s).ext, 1, p).run(start(s)) =
+        result(b, s, permit(s.open, p, None))
+    {
+        match p {
+            None => Refl(),
+            Some(d) => {
+                rw(ProxyGet::missing, permit, ProxyGet::permits);
+                match d.configurable() {
+                    false => Refl(),
+                    true => {
+                        rw(Eval::bind, extent(b, s));
+                        match observed: s.open {
+                            _ => by rw(observed),
+                        }
+                    },
+                }
+            },
+        }
+    }
+
+    theorem hidden(b: Base, s: Script): route(b, s, Hide) = result(b, s, decide_case(s, Hide)) {
+        let c := base(b, s);
+        have read := Eval::bind_ok(e = c.method(1, s.key), s = start(s), target(b, s),
+            ProxyGet::missing(c.vm.ops, c.ext, 1));
+        read.trans(missing(b, s, s.old))
+    }
+
+    theorem reported(
+        b: Base, s: Script, d: PropertyDescriptor,
+        using: s.action = Report(d),
+        ok: d.Legal(callable),
+    ): route(b, s, Report(d)) = result(b, s, decide_case(s, Report(d))) {
+        let c := base(b, s);
+        let h := start(s);
+        have read := Eval::bind_ok(e = c.method(1, s.key), s = h, target(b, s),
+            ProxyGet::present(c.vm, c.host, c.ext, 1, 3));
+        have got := ProxyGet::convert_at(c, 1, 3, s.old, s.open, h, h, h, d, extent(b, s),
+            converted(b, s, d, using, ok));
+        read.trans(got).trans(finish(b, s, Some(d.complete())))
+    }
+
+    theorem checked(
+        b: Base, s: Script, a: Action,
+        using: s.action = a,
+        ok: Legal(a),
+    ): route(b, s, a) = result(b, s, decide_case(s, a)) {
+        match a generalizing (using, ok) {
+            Hide => hidden(b, s),
+            Report(d) => reported(b, s, d, using, ok),
+            _ => Refl(),
+        }
+    }
+
+    theorem exact(b: Base, s: Script, ok: Legal(s.action)):
+        method(b, s)(9, s.key).run(start(s)) = result(b, s, decide_case(s, s.action))
+    {
+        invoked(b, s).trans(checked(b, s, s.action, Refl(), ok))
+    }
+}

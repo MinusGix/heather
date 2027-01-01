@@ -1,0 +1,50 @@
+// Discharge the operational part once, for arbitrary values and keys.
+// Each engine case still has to prove the permissions and five results.
+import self::ownership_display;
+
+namespace Ownership {
+    theorem success(
+        b: Base, s: Script, p: ProxyGet::Cell,
+        found: method(b, s)(9, s.key).run(start(s)) = (Ok(p), start(s)),
+    ): observe(b, s) = prediction(Some(p)) {
+        let vm := base(b, s).vm;
+        let m := method(b, s);
+        let h := start(s);
+        have proved := OwnLookup::results(m, vm, 0, b.digits, 9, s.key, h, h, p, found);
+        rw(OwnLookup::Results, OwnLookup::Outcomes) in proved;
+        have ⟨a, b1, c⟩ := proved;
+        have same := vm.lookup_agreement(0, b.digits, 9, s.key.value(), m, factory(b, s), h);
+        by rw(observe, a, b1, c, same, reflect(b, s, p, found))
+    }
+
+    theorem failed(
+        b: Base, s: Script,
+        error: method(b, s)(9, s.key).run(start(s)) = fail(b, s),
+    ): observe(b, s) = prediction(None) {
+        let vm := base(b, s).vm;
+        let m := method(b, s);
+        let h := start(s);
+        let t := allocate(TypeError, h).snd;
+        have proved := OwnLookup::throws(m, vm, 0, b.digits, 9, s.key, h, t, Object(10), error);
+        rw(OwnLookup::Throws, OwnLookup::Outcomes) in proved;
+        have ⟨a, b1, c⟩ := proved;
+        have same := vm.lookup_agreement(0, b.digits, 9, s.key.value(), m, factory(b, s), h);
+        have raised := vm.lookup_error(0, b.digits, 9, s.key.value(), m, factory(b, s), h, h, t,
+            s.key, Object(10), key(b, s), error);
+        by rw(observe, a, b1, c, same, raised)
+    }
+
+    theorem resolved(
+        b: Base, s: Script, v: Verdict,
+        actual: method(b, s)(9, s.key).run(start(s)) = result(b, s, v),
+    ): observe(b, s) = prediction(v) {
+        match v generalizing (actual) {
+            None => failed(b, s, actual),
+            Some(p) => success(b, s, p, actual),
+        }
+    }
+
+    theorem evaluate(b: Base, s: Script, ok: Legal(s.action)): observe(b, s) = prediction(decide_case(s, s.action)) {
+        resolved(b, s, decide_case(s, s.action), exact(b, s, ok))
+    }
+}

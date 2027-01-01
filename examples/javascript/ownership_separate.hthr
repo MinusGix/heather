@@ -1,0 +1,92 @@
+// To compare two known subjects, one selected call on each suffices.
+// If they differ on absence, hide the key. Otherwise copy an admissible
+// descriptor from either side. The two targets can differ in openness.
+import self::ownership_witness;
+
+namespace Ownership {
+    fn test(x, y: Subject) → Proposal {
+        if available(x) { witness(x) } else { witness(y) }
+    }
+
+    theorem test_allowed(x, y: Subject, first: valid(x), second: valid(y)): Allowed(test(x, y)) {
+        rw(test);
+        match available(x) {
+            true => legal_witness(x, first),
+            false => legal_witness(y, second),
+        }
+    }
+
+    theorem closed_empty(t: Subject, none: available(t) = false): label(t) = ProxyGet::Invariant::Absent {
+        rw(available) in none;
+        rw(label);
+        match t.old generalizing (none) {
+            None => by ground(ProxyGet::invariant),
+            Some(_) => by ground,
+        }
+    }
+
+    theorem present(x, y: Subject, same: admits(x, test(x, y)) = admits(y, test(x, y))): label(x) = label(y) {
+        rw(test) in same;
+        match hx: available(x) {
+            true => {
+                shared(x, y, hx, same)
+            },
+            false => {
+                match hy: available(y) {
+                    true => shared(y, x, hy, same.symm).symm,
+                    false => closed_empty(x, hx).trans(closed_empty(y, hy).symm),
+                }
+            },
+        }
+    }
+
+    fn same_absence(x, y: Subject) → Bool { admits(x, None) == admits(y, None) }
+
+    fn separator(x, y: Subject) → Proposal {
+        if same_absence(x, y) { test(x, y) } else { None }
+    }
+
+    theorem usable(x, y: Subject, first: valid(x), second: valid(y)): Allowed(separator(x, y)) {
+        rw(separator);
+        match same_absence(x, y) {
+            true => test_allowed(x, y, first, second),
+            false => (),
+        }
+    }
+
+    theorem necessary(
+        x, y: Subject,
+        same: admits(x, separator(x, y)) = admits(y, separator(x, y)),
+    ): signature(x) = signature(y) {
+        rw(separator) in same;
+        match eq: same_absence(x, y) {
+            true => {
+                have hidden := reflects_true_iff(_, Bool.eq_reflects(admits(x, None), admits(y, None))).mp(eq);
+                by rw(signature, present(x, y, same), hidden)
+            },
+            false => {
+                have impossible: admits(x, None) = admits(y, None) := same;
+                have must := Reflects::eq_true(_, Bool.eq_reflects(admits(x, None), admits(y, None)), impossible);
+                have contradiction: true = false := must.symm.trans(eq);
+                by ground
+            },
+        }
+    }
+
+    theorem single_test(
+        b: Base, k: PropertyKey, x, y: Subject,
+        first: valid(x), second: valid(y),
+    ): agrees(b, k, x, y, separator(x, y)) ↔ signature(x) = signature(y) {
+        have legal := usable(x, y, first, second);
+        ⟨λ one => necessary(x, y, same_test(b, k, x, y, separator(x, y), legal, one)),
+            λ same => cong_fn(λ (v: Observation) => v.own, sufficient(x, y, same, b, k, separator(x, y), legal))⟩
+    }
+
+    theorem complete(
+        b: Base, k: PropertyKey, x, y: Subject,
+        first: valid(x), second: valid(y),
+    ): agrees(b, k, x, y, separator(x, y)) ↔ Equivalent(x, y) {
+        ⟨λ one => sufficient(x, y, single_test(b, k, x, y, first, second).mp(one)),
+            λ all => cong_fn(λ (v: Observation) => v.own, all(b, k, separator(x, y), usable(x, y, first, second)))⟩
+    }
+}

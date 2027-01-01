@@ -144,6 +144,8 @@ import lookup_probes
 import selfdefine_probes
 import keyorder_probes
 import ownkey_probes
+import ownership_cases
+import ownership_probes
 import enumeration_probes
 import directive_probes
 import parameter_probes
@@ -7794,6 +7796,85 @@ class DirectiveTests(unittest.TestCase):
         self.assertNotIn("instanceof SyntaxError", script)
         with self.assertRaisesRegex(ValueError, "negative"):
             test_source(runtime.replace("throw", "return"), False)
+
+
+class OwnershipTests(unittest.TestCase):
+    def test_matrix_and_pins(self):
+        c, p = ownership_cases, ownership_probes
+        rows = c.cases()
+        self.assertEqual(len(rows), 541)
+        self.assertEqual(len({json.dumps(x.input()) for x in rows}), len(rows))
+        self.assertEqual(len({x.term() for x in rows}), len(rows))
+        self.assertEqual(sum(p.outcome(x) == "TypeError" for x in rows), 407)
+        self.assertEqual(sum(p.outcome(x) is None for x in rows), 12)
+        for x in rows:
+            self.assertIn("Observation::mk(", p.predict(x))
+        folders = shell_tests.GROUPS["ownership"]
+        self.assertEqual(len(set(folders)), 4)
+        self.assertTrue(set(folders) <= shell_tests.PINS.keys() & shell_tests.DESCRIPTOR_FOLDERS)
+        self.assertTrue(set(folders) <= shell_tests.HELPERS.keys() & shell_tests.LABELS.keys())
+
+    def test_identity_and_partial_descriptors(self):
+        c, p = ownership_cases, ownership_probes
+        for x, y in (("pos", "neg"), ("nan", "undef"), ("s", "t"), ("a", "b"), (False, "nil")):
+            trial = c.Case("symbol", True, c.data(x), c.data(y))
+            self.assertEqual(p.answer(trial), ["TypeError"] * 5)
+            self.assertEqual(p.outcome(replace(trial, action=c.data(x))), c.data(x))
+        old = c.accessor("first", "second")
+        for change in (c.Fields(get="first"), c.Fields(set="second"), c.accessor("second", "first")):
+            self.assertEqual(p.outcome(c.Case("word", False, old, change)), "TypeError")
+        self.assertNotEqual(c.Fields().term(), c.Fields(val="undef").term())
+        self.assertNotEqual(c.Fields().complete(), c.Fields(get="undef").complete())
+        self.assertNotEqual(c.Fields(get="undef").term(), c.Fields(set="undef").term())
+        with self.assertRaises(ValueError):
+            c.Fields(val="undef", set="undef")
+        with self.assertRaises(ValueError):
+            c.Case("word", True, c.Fields(), "Hide")
+        with self.assertRaises(ValueError):
+            c.Fields(set="b")
+
+    def test_decoder_preserves_all_five_results_and_field_flags(self):
+        c, p = ownership_cases, ownership_probes
+        row = p.answer(c.Case("word", True, None, c.Fields(val="s", configurable=True)))
+        expected = p.decode(row)
+        for i in range(5):
+            changed = row[:]
+            changed[i] = "TypeError"
+            self.assertNotEqual(p.decode(changed), expected)
+        for side in (3, 4):
+            for change in (None, ["accessor", "first", "second", True, True],
+                           ["s", False, True, True], ["s", True, False, True],
+                           ["s", True, True, False], ["t", True, True, True]):
+                changed = row[:]
+                changed[side] = [change, *row[side][1:]]
+                self.assertNotEqual(p.decode(changed), expected)
+        for bad in (row[:-1], [1, *row[1:]], [*row[:4], row[4][:-1]], [*row[:4], "undefined"],
+                    [*row[:4], [["third", True, True, True], *row[4][1:]]],
+                    [*row[:4], [["a", True, True, 1], *row[4][1:]]]):
+            with self.assertRaises(ValueError):
+                p.decode(bad)
+
+    def test_kernel_checks_each_observation_and_disagreement(self):
+        c, p = ownership_cases, ownership_probes
+        frozen = c.Case("symbol", False, c.data("pos"), c.data("neg"))
+        same = c.Case("symbol", False, c.data("nan"), c.data("nan"))
+        method = c.Case("word", True, c.accessor("first", "undef"), c.Fields(get="first"))
+        show = c.Case("word", True, None, c.Fields(val=True, configurable=True))
+        rows = [(x, p.predict(x)) for x in (frozen, same, method, show)]
+        wrong = p.answer(show)
+        wrong[4] = [[True, False, True, True], *wrong[4][1:]]
+        different = [(show, p.decode(wrong)), (same, p.predict(frozen)),
+                     (frozen, p.predict(replace(frozen, old=c.data("neg"))))]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "ownership_check.hthr"
+            probe_results.equations(p.PROBE, path, rows, different)
+            good = probe_results.check(path)
+            self.assertEqual(good.returncode, 0, good.stdout)
+            for predictions, differences in ((different, []), (rows, [rows[0]])):
+                probe_results.equations(p.PROBE, path, predictions, differences)
+                rejected = probe_results.check(path)
+                self.assertNotEqual(rejected.returncode, 0, rejected.stdout)
+                self.assertIn("ownership_check.hthr:", rejected.stdout)
 
 
 class DescriptorTests(unittest.TestCase):

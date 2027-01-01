@@ -1,0 +1,83 @@
+// Use a single present report as a witness for a target class.
+// For a missing key on an open target use a configurable data property.
+// A missing key on a closed target accepts no present report.
+import self::ownership_signature;
+import self::descriptor_laws;
+
+namespace Ownership {
+    fn returns(v: View) → Bool {
+        match v {
+            Threw(_, _) => false,
+            _ => true,
+        }
+    }
+
+    theorem recognize(p: Proposal, ok: Bool): returns(projected(p, ok).own) = ok {
+        match ok {
+            _ => Refl(),
+        }
+    }
+
+    theorem detect(
+        b: Base, k: PropertyKey, t: Subject, p: Proposal,
+        legal: Allowed(p),
+    ): returns(trial(b, k, t, p).own) = admits(t, p) {
+        by rw(assess(b, k, t, p, legal), recognize)
+    }
+
+    fn agrees(b: Base, k: PropertyKey, x, y: Subject, p: Proposal) → Sort {
+        trial(b, k, x, p).own = trial(b, k, y, p).own
+    }
+
+    theorem same_test(
+        b: Base, k: PropertyKey, x, y: Subject, p: Proposal,
+        legal: Allowed(p),
+        same: agrees(b, k, x, y, p),
+    ): admits(x, p) = admits(y, p) {
+        detect(b, k, x, p, legal).symm.trans(cong_fn(returns, same)).trans(detect(b, k, y, p, legal))
+    }
+
+    fn chosen(t: Subject) → OwnProperty {
+        t.old.unwrap_or(DataProperty(Undefined, false, false, true))
+    }
+
+    fn witness(t: Subject) → Proposal { Some(chosen(t).describe()) }
+
+    fn available(t: Subject) → Bool { t.open || t.old.is_some() }
+
+    theorem legal_witness(t: Subject, ok: valid(t)): Allowed(witness(t)) {
+        rw(valid) in ok;
+        rw(witness, chosen);
+        match t.old generalizing (ok) {
+            None => ⟨(), ()⟩,
+            Some(p) => ok,
+        }
+    }
+
+    theorem accepts(t: Subject, can: available(t)): admits(t, witness(t)) = true {
+        rw(available) in can;
+        rw(admits, witness, Option::map, OwnProperty::round_trip, chosen);
+        match t.old generalizing (can) {
+            None => by ground(ProxyGet::permits),
+            Some(p) => ProxyGet::identity(t.open, Some(p)),
+        }
+    }
+
+    theorem identifies(
+        t: Subject, p: OwnProperty,
+        matches: admits(t, Some(p.describe())) = true,
+    ): label(t) = ProxyGet::invariant(true, Some(p)) {
+        rw(admits, Option::map, OwnProperty::round_trip) in matches;
+        have eq := ProxyGet::exact(t.open, t.old, Some(p)).mp(matches);
+        eq.symm.trans(present_class(p, t.open, true))
+    }
+
+    theorem shared(
+        x, y: Subject,
+        can: available(x),
+        same: admits(x, witness(x)) = admits(y, witness(x)),
+    ): label(x) = label(y) {
+        have pass := accepts(x, can);
+        identifies(x, chosen(x), pass).trans(identifies(y, chosen(x), same.symm.trans(pass)).symm)
+    }
+}

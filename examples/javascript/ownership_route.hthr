@@ -1,0 +1,46 @@
+// Factor out the common prefix. A non-callable method fails earlier
+// than a callable method returning a primitive. Neither reads the target.
+import self::ownership_input;
+
+namespace Ownership {
+    fn Run → Sort { Result<ProxyGet::Cell, Value> × Heap }
+
+    fn fail(b: Base, s: Script) → Run { base(b, s).vm.ops.error(TypeError).run(start(s)) }
+
+    fn route(b: Base, s: Script, a: Action) → Run {
+        match a {
+            Dead => fail(b, s),
+            NonCallable => fail(b, s),
+            NullTrap => (Ok(s.old), start(s)),
+            AbsentTrap => (Ok(s.old), start(s)),
+            _ => ProxyGet::process(base(b, s), link, s.key, answer(a)).run(start(s)),
+        }
+    }
+
+    theorem prefix(
+        b: Base, s: Script, a: Action,
+        got: ProxyGet::lookup(base(b, s), link).run(start(s)) = base(b, s).vm.resolve(trap_value(a), start(s)),
+        called: ProxyGet::invoke(base(b, s), link, s.key, 4).run(start(s)) = (Ok(answer(a)), start(s)),
+    ): ProxyGet::own(base(b, s), status(a), s.key).run(start(s)) = route(b, s, a) {
+        let c := base(b, s);
+        let h := start(s);
+        have use: base(b, s).vm.resolve(Object(4), h) = (Ok(Some(4)), h) := Refl();
+        match a generalizing (got, called) {
+            Dead => ProxyGet::revoked(c, s.key, h),
+            NonCallable => {
+                have step := ProxyGet::live(base(b, s), link, s.key, start(s));
+                rw(Eval::bind, got) in step;
+                step
+            },
+            NullTrap => ProxyGet::delegate(c, link, s.key, h, h, got).trans(target(b, s)),
+            AbsentTrap => ProxyGet::delegate(c, link, s.key, h, h, got).trans(target(b, s)),
+            _ => ProxyGet::reply(c, link, s.key, 4, answer(a), h, h, h, got.trans(use), called),
+        }
+    }
+
+    theorem invoked(b: Base, s: Script): method(b, s)(9, s.key).run(start(s)) = route(b, s, s.action) {
+        ProxyGet::read_here(base(b, s), layer(s), s.key, start(s)).trans(
+            prefix(b, s, s.action, lookup(b, s), invoke(b, s))
+        )
+    }
+}

@@ -1,0 +1,56 @@
+// Read the freshly allocated object produced by FromPropertyDescriptor.
+// This checks the public wrappers, including all field writes.
+import self::ownership_view;
+
+namespace Ownership {
+    fn published(s: Script, d: PropertyDescriptor) → Heap {
+        Display::result(before(s), 0, site(s), d)
+    }
+
+    theorem attributes(s: Script, d: PropertyDescriptor, keys: List<DescriptorKey>):
+        keys.map(λ k => published(s, d).own(10, k.key())) = keys.map(d.rendered)
+    {
+        match keys {
+            [] => Refl(),
+            [k, ..ks] with (ih) => {
+                have field: published(s, d).own(10, k.key()) = d.rendered(k) :=
+                    Display::fields(before(s), 0, site(s), d, k);
+                by rw(List::map, field, ih)
+            },
+        }
+    }
+
+    theorem created(b: Base, s: Script, p: ProxyGet::Cell):
+        snapshot(factory(b, s).from_property_descriptor(base(b, s).vm.ops, p.map(OwnProperty::describe))
+            .run(start(s))) = shown(p)
+    {
+        match p {
+            None => Refl(),
+            Some(old) => {
+                let d := old.describe();
+                have actual := Display::run(before(s), 0, site(s), d, call(b, s), base(b, s).vm.ops);
+                have fields := attributes(s, d, order);
+                cong_fn(snapshot, actual).trans(cong_fn(View::Displayed, fields))
+            },
+        }
+    }
+
+    theorem key(b: Base, s: Script):
+        base(b, s).vm.to_property_key(0, b.digits, s.key.value()).run(start(s)) = (Ok(s.key), start(s))
+    {
+        by rw(Calls::key_identity)
+    }
+
+    theorem reflect(
+        b: Base, s: Script, p: ProxyGet::Cell,
+        found: method(b, s)(9, s.key).run(start(s)) = (Ok(p), start(s)),
+    ):
+        snapshot(base(b, s).vm.reflect_get_own_property_descriptor(0, b.digits, Object(9), s.key.value(),
+            method(b, s), factory(b, s)).run(start(s))) = shown(p)
+    {
+        let h := start(s);
+        have read := base(b, s).vm.lookup_property(0, b.digits, 9, s.key.value(), method(b, s),
+            factory(b, s), h, h, h, s.key, p, key(b, s), found);
+        cong_fn(snapshot, read).trans(created(b, s, p))
+    }
+}

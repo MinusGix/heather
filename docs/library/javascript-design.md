@@ -661,6 +661,10 @@ separates the scopes of two identically named query results. The
 the call arguments, conditional returns, assertion and six error sites.
 [`writable_assertion`](../../examples/javascript/proxy_get_laws.hthr)
 derives the field assertion from compatibility with a locked property.
+[Five public APIs](javascript-descriptors.md#can-the-trap-change-a-frozen-value)
+use the same target and trap in 541 checked cases. The separate
+[constant-trap theorem](javascript-descriptors.md#how-many-traps-can-distinguish-two-targets)
+constructs a distinguishing reply for any two distinguishable subjects.
 [An effectful getter](javascript-descriptors.md#can-a-getter-invalidate-the-answer)
 shows why this guarantee is about the observation made during the call.
 

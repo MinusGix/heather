@@ -415,6 +415,131 @@ side effects before and after the read, including a trap revoking a
 proxy. The model uses finite overlays. Calls into user code and the
 initial method table are parameters.
 
+## Can the trap change a frozen value?
+
+Try changing just the sign of zero.
+
+```js
+const target = Object.defineProperty({}, "x", {value: +0})
+const proxy = new Proxy(target, {
+  getOwnPropertyDescriptor() { return {value: -0} }
+})
+Object.getOwnPropertyDescriptor(proxy, "x") // throws TypeError
+```
+
+The two values compare equal under `===`. Here the rule uses
+[`SameValue`](../../examples/javascript/equality.hthr), which distinguishes
+the zeros and equates `NaN` with itself. The target created above is
+extensible. Its `x` property is non-configurable and non-writable.
+
+```sh
+scripts/ecma-import/compare-ownership.py --engine node --replay
+scripts/ecma-import/compare-ownership.py --engine node --test262 "$TEST262"
+```
+
+The [fixture](../../scripts/ecma-import/ownership-cases.js) runs five
+queries against the same stable cells. The [model](../../examples/javascript/ownership.hthr)
+starts each operation in the initial heap. Accessor identities can be
+read but calling either stored accessor in the fixture is an error.
+A callable trap returns a constant. It can return an object with omitted
+fields, so a reported descriptor can differ from its completion. There
+are separate cases for revocation, absent or null traps, non-callable
+methods, a primitive result and a report of absence.
+
+- `Object.hasOwn`, `hasOwnProperty` and `propertyIsEnumerable` return
+  Booleans or throw.
+- `Object.getOwnPropertyDescriptor` and `Reflect.getOwnPropertyDescriptor`
+  each throw, return `undefined` or return an object. The comparison
+  reads the six possible own fields on that object. It compares values
+  and the attributes of the field cells themselves. It omits key order
+  and the identity of the fresh result object.
+
+[`Ownership::evaluate`](../../examples/javascript/ownership_observation.hthr)
+reduces the five public calls to a permission check. It uses
+[ordinary reads and descriptor conversion](../../examples/javascript/ownership_input.hthr),
+[trap dispatch](../../examples/javascript/ownership_route.hthr),
+[the target checks](../../examples/javascript/ownership_verdict.hthr) and
+[construction of the public results](../../examples/javascript/ownership_display.hthr).
+The [Python predictor](../../scripts/ecma-import/ownership_probes.py)
+suggests answers. Heather checks the equations and an inequality for
+each distinct disagreement. `--replay` checks the generated proof bundle
+in both Rust kernels. The model covers these operations. It assumes the
+fixture's initial cells, the encoding of identities and the observations
+made by the host.
+
+The [541 cases](../../scripts/ecma-import/ownership_cases.py) have 407
+throws, 12 reports of absence and 122 present properties. The following
+counts are for the tested builds. One case counts as agreement only if
+all five results agree.
+
+| Runtime | Cases matching Heather |
+| --- | ---: |
+| Node 24.22.3 and 26.15.1 | 541 each |
+| SpiderMonkey 128.14.0 | 541 |
+| Chromium 156.0.8078.79 and Firefox 153.5.1 | 541 each |
+| QuickJS 2025-04-26 | 498 |
+| QuickJS 2026-06-04 | 541 |
+
+On 17 inputs the older QuickJS accepted a different frozen value,
+including the example above. On 26 it accepted different accessor
+identities on non-configurable properties. All 43 results were
+reproducible in the standalone shell and the realm host. The command
+exits unsuccessfully on a proved mismatch. Inspect
+`target/ecma/ownership_checked.hthr` for the equations and inequalities.
+
+The [pinned Test262 group](../../scripts/ecma-import/shell_tests.py) adds
+21 proxy files, 62 for `Object.hasOwn`, 63 for `hasOwnProperty` and 16 for
+`propertyIsEnumerable`. Both Node versions, SpiderMonkey and both QuickJS
+versions passed 324 runs over 162 files each. For QuickJS the two
+cross-realm tests require the [realm host](../../scripts/ecma-import/qjs-realms.c).
+The stock shell reports four unsupported runs. These tests execute in
+the engines separately from the proof comparison.
+
+## How many traps can distinguish two targets?
+
+Consider two possible states of one target key. Each state specifies an
+ordinary own property or absence, and whether the target is extensible.
+The handler returns a **constant**, either `undefined` or a legal partial
+descriptor object with plain data fields. The trap does not inspect the
+target. We compare normal results and exceptions, including the six
+field cells above.
+
+[`Ownership::complete`](../../examples/javascript/ownership_separate.hthr)
+says that agreement on **one selected `Object.hasOwn` call per side** is
+equivalent to agreement of **all five operations for every such reply**.
+The choice uses the two candidate states. It does not rely on knowing
+which one a call will encounter.
+
+1. If just one can hide the key, return `undefined`. The selected call
+   returns `false` there and throws on the other.
+2. Otherwise choose a side that can report a present property. Copy its
+   actual descriptor. For an absent key on an extensible target choose
+   a configurable data property. Either reply yields `true` on that side.
+   The other accepts it exactly when both have the same class from the
+   table above. If neither can report a present property they are both
+   absent on closed targets and already agree.
+
+The [classification](../../examples/javascript/ownership_signature.hthr)
+adds one bit to the table, whether the key can be hidden. For example,
+a non-extensible target can still have a configurable own property.
+A trap can change its reported value but must report its presence.
+[The witness proof](../../examples/javascript/ownership_witness.hthr)
+uses only the normal return versus throw of the selected call.
+
+**Can we choose a finite suite in advance?**
+[`no_finite_suite`](../../examples/javascript/ownership_finite.hthr)
+takes any list of legal constant replies and their keys. It computes a
+bound above the symbol identities in their frozen data reports, then
+constructs two locked properties whose values are distinct symbols
+outside that range. Every listed test throws on both, even when
+observing all five APIs. A reply copying the first property separates
+them. This uses the model's unbounded supply of symbol identities.
+
+Both results concern this family of constant handlers. A handler can
+also inspect or change the target, delegate to it, or run getters while
+the returned object is being converted. [The next example](#can-a-getter-invalidate-the-answer)
+uses that last possibility.
+
 ## Can a getter invalidate the answer?
 
 The snapshot matters even with a single proxy. Run these three calls in
