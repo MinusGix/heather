@@ -93,6 +93,38 @@ def report(jobs):
     return builds
 
 
+def concrete(pairs):
+    result = ["""import examples::c::queue::sample_test;
+import self::callback;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback::Measured {
+"""]
+    for pair in pairs:
+        name = pair["name"]
+        layout = "Owner::Measured::" + name + "::layout"
+        result.append(f"""
+    namespace {name} {{
+        theorem heap:Sample::Inputs(profile, {layout}) {{
+            Sample::Inputs::mk(by compute, le_of_leb(Refl()), le_of_leb(Refl()))
+        }}
+
+        theorem exact(out: State, events: List<Event>,
+            ran:part.execute(Observed::lib, src.input(src.original), {SITE}, {layout}, profile,
+                Sample::initial({layout}, profile), Sample::services({layout}), Sample::locked(profile, {layout}), out, events)):
+            events = Sample::trace(profile)
+        {{
+            Sample::only(study, heap, ran)
+        }}
+
+        theorem completed:Sample::Completed(src, {SITE}, {layout}, part, Observed::lib, profile) {{
+            Sample::test(study, Refl(), heap)
+        }}
+    }}
+""")
+    return "\n".join(result) + "}\n"
+
+
 def controls(dest, pair, results, jobs):
     """Change one token or layout observation at a time, holding the contract fixed."""
     label = pair["name"]
@@ -151,7 +183,7 @@ def run(args):
                    pairs={p["name"]: key_for(p, jobs) for p in pairs}, proofs={})
     save(path, receipt)
     for name, text in [("owner", owner_source.proposal(pairs)), ("library", queue_proof.propose(results)),
-                       ("callback", propose(results, pairs, jobs))]:
+                       ("callback", propose(results, pairs, jobs)), ("sample", concrete(pairs))]:
         receipt["proofs"][name] = prove(args.out, name, text)
         save(path, receipt)
     if args.controls:

@@ -1,0 +1,114 @@
+// A finite source heap to check inhabitation and the meaning of a
+// callback trace. Select a cancelled job and a completed job with two
+// distinct done functions. Their addresses and the loop are live data.
+// Function identities use separate blocks with no data permissions.
+export import self::result;
+export import self::witness;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace C::Source::Links::Queue::Callback::Sample {
+    fn owner → Store::Address { (0, 0) }
+
+    fn local → Store::Address { (1, 0) }
+
+    fn marker → Store::Address { (4, 0) }
+
+    fn first → Job { Job::mk((2, 0), Some(marker), (5, 0)) }
+
+    fn second → Job { Job::mk((3, 0), None, (6, 0)) }
+
+    fn nodes → Nodes { [first.node(), second.node()] }
+
+    fn jobs(q: Store::Address) → Job { if q.fst = 2 { first } else { second } }
+
+    fn trace(p: Profile) → List<Event> {
+        [Event::mk(first.done, first.address, p.cancelled), Event::mk(second.done, second.address, 0)]
+    }
+
+    fn space → Store::Space { λ i => if i < 4 { Some(Store::Block::mk(4096, true)) } else { None } }
+
+    fn handle(l: Owner::Layout) → Store::Address { Store::offset(owner, l.path.member) }
+
+    fn runtime(l: Owner::Layout) → Store::Subobject::Runtime {
+        Store::Subobject::Runtime::mk(Store::Subobject::Objects::mk(space, λ a => a = owner, λ h => h = handle(l)),
+            λ _ _ h => if h = handle(l) { true } else { false }, λ _ _ => 7)
+    }
+
+    fn context → Context {
+        Context::mk(marker, λ f => f = marker, λ f => f = first.done ∨ f = second.done,
+            λ s a => (a.fst = 2 ∨ a.fst = 3) ∧ a.snd = 0,
+            λ s q => Store::Subobject::Range::mk((q.fst, 0), 40))
+    }
+
+    fn objects(p: Profile) → Objects {
+        separate_blocks(space, λ i => if i = 0 { p.head } else { if i = 1 { 0 } else { 24 } })
+    }
+
+    fn shared(p: Profile) → Store::Address { Store::offset(owner, p.head) }
+
+    fn put(m: Store::Pointers::Heap, j: Job) → Store::Pointers::Heap {
+        Store::Pointers::assign(Store::Pointers::assign(m, Store::offset(j.address, 0), j.work),
+            Store::offset(j.address, 8), Some(j.done))
+    }
+
+    fn prepared(p: Profile) → Store::Pointers::Heap {
+        install(roles(shared(p), local, first.node(), second.node()),
+            put(put(Example::blank, first), second), [next(0, 2), prev(2, 0), next(2, 3), prev(3, 2), next(3, 0), prev(0, 3)])
+    }
+
+    fn middle(p: Profile, l: Owner::Layout) → Store::Pointers::Heap {
+        Store::Pointers::assign(prepared(p), Store::offset(handle(l), l.write), Some(owner))
+    }
+
+    fn heap(p: Profile, l: Owner::Layout) → Store::Pointers::Heap {
+        Store::Pointers::assign(middle(p, l), Store::offset(handle(l), l.saved), Some((7, 0)))
+    }
+
+    fn locked(p: Profile, l: Owner::Layout) → State { State::mk(objects(p).world(), heap(p, l)) }
+
+    fn services(l: Owner::Layout) → Services {
+        let mutex := Store::offset(owner, l.path.target);
+        Services::mk(λ v name arg s => name = b"uv_mutex_lock" ∧ arg = mutex ∧ v.heap = s.heap,
+            λ arg s t => arg = mutex ∧ s = t, context, release)
+    }
+
+    theorem dedicated: Dedicated(context, local) {
+        Dedicated::mk(
+            λ s a typed => {
+                have yes: a.fst = 2 ∨ a.fst = 3 := typed.left;
+                by ground(local, yes)
+            },
+            λ s a b x y same => {
+                have ax: a.snd = 0 := x.right;
+                have by0: b.snd = 0 := y.right;
+                match a {
+                    (_, _) => match b {
+                        (_, _) => by ground(ax, by0, same),
+                    },
+                }
+            },
+            λ s a id x _ => x,
+            λ s q id _ => Refl(),
+        )
+    }
+
+    theorem block(i: ℕ, bound: i < 4): space(i) = Some(Store::Block::mk(4096, true)) {
+        by ground(space, bound)
+    }
+
+    theorem present(
+        l: Owner::Layout, p: Profile, s: Owner::Site,
+        profile: Owner::Checked(l), small: l.path.size <= 4096,
+    ): Store::Subobject::Registration(runtime(l), s, l, owner, handle(l), heap(p, l)) {
+        have whole: Store::Region(space, owner, l.path.size, true) :=
+            Store::Region::mk(Store::Block::mk(4096, true), block(0, by omega), by omega, Refl());
+        have valid: Store::Region(space, owner, l.path.size, false) :=
+            Store::Region::mk(whole.block, whole.live, whole.fits, Refl());
+        Store::Subobject::Registration::mk(Refl(), Refl(), valid, Refl(),
+            whole.part(l.path.member, l.path.width, profile.fits.child),
+            by ground(Store::Subobject::Runtime::allowed, runtime), Refl(), prepared(p), middle(p, l),
+            λ i _ => Refl(), λ i _ => Refl(), λ i _ => Refl())
+    }
+}

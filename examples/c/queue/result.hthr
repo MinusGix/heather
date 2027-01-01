@@ -1,0 +1,53 @@
+// Connect the general loop rule to the real selected definitions. Its
+// premise names the jobs in the shared queue when acquisition succeeds.
+export import self::replace;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue::Callback {
+    fn Services::batch(env: Services, jobs: Store::Address → Job) → Batch { Batch::mk(env.context, jobs) }
+
+    namespace Study(
+        { x: Owner::Slices }, { s: Owner::Site }, { old: List<ℕ> }, { l: Owner::Layout },
+        { f: Section }, { lib: Library }, { api: Routines }, { p: Profile }, { values: List<ℕ> },
+        study: Study(x, s, old, l, f, lib, api, p, values),
+        { t: Store::Subobject::Runtime }, { a, h: Store::Address }, { mem: Store::Pointers::Heap },
+        entry: Store::Subobject::Entry(x, s, l, t, a, h, mem),
+        { env: Services }, { local: Store::Address }, { locked: State },
+        { jobs: Store::Address → Job }, { xs: Nodes },
+        input: Locked(p.at(l, a, local), env.batch(jobs), locked, xs),
+    ) {
+        theorem order(
+            open: Publish(p.at(l, a, local), env.batch(jobs), env.unlock),
+            calls: Preserves(env.batch(jobs), local, p.cancelled, env.invoke),
+            { out: State }, { trace: List<Event> },
+            run: f.execute(lib, x.input(x.original), s, l, p, start(t, l, a, h, mem, local), env, locked, out, trace),
+        ):
+            trace = xs.map(env.batch(jobs).expect(p.cancelled))
+                ∧ xs.len() <= 2147483647
+                ∧ Ready(local, env.batch(jobs).pending, out, [])
+        {
+            let step := study.before(entry, local, env, locked, out, trace).mp(run);
+            input.order(study.verified, open, calls, step.right.right)
+        }
+
+        theorem complete(
+            held: env.acquire(start(t, l, a, h, mem, local), s.lock, Store::offset(a, l.path.target), locked),
+            alive: locked.world.space(a.fst) = t.objects.space(a.fst),
+            open: Unlocks(p.at(l, a, local), env.batch(jobs), env.unlock),
+            calls: Returns(env.batch(jobs), local, p.cancelled, env.invoke), fits: xs.len() <= 2147483647,
+        ): ∃ out: State,
+            f.execute(lib, x.input(x.original), s, l, p, start(t, l, a, h, mem, local), env, locked, out,
+                xs.map(env.batch(jobs).expect(p.cancelled)))
+                ∧ f.execute(lib, x.input(x.replacement), s, l, p, start(t, l, a, h, mem, local), env, locked, out,
+                    xs.map(env.batch(jobs).expect(p.cancelled)))
+                ∧ Ready(local, env.batch(jobs).pending, out, [])
+        {
+            have ⟨out, run, end⟩ := input.completes(study.verified, open, calls, fits);
+            let trace := xs.map(env.batch(jobs).expect(p.cancelled));
+            have same: Continue(api, s, l, p, a, start(t, l, a, h, mem, local), env, locked, out, trace) :=
+                ⟨held, alive, run⟩;
+            ⟨out, study.before(entry, local, env, locked, out, trace).mpr(same),
+                study.after(entry, local, env, locked, out, trace).mpr(same), end⟩
+        }
+    }
+}

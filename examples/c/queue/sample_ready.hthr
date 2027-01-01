@@ -1,0 +1,100 @@
+export import self::sample;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace C::Source::Links::Queue::Callback::Sample {
+    // The concrete layout still varies by compiler target. Compute only
+    // the ten loads, not a traversal with a fuel bound.
+    fn fetch(m: Store::Pointers::Heap, a: Store::Address, i: ℕ) → Option<Store::Pointer> {
+        Store::Pointers::fetch(m, Store::offset(a, i))
+    }
+
+    fn fields(p: Profile, l: Owner::Layout) → List<Option<Store::Pointer>> {
+        let m := heap(p, l);
+        [fetch(m, shared(p), 0), fetch(m, shared(p), 8),
+            fetch(m, first.node(), 0), fetch(m, first.node(), 8),
+            fetch(m, second.node(), 0), fetch(m, second.node(), 8),
+            fetch(m, first.address, 0), fetch(m, first.address, 8),
+            fetch(m, second.address, 0), fetch(m, second.address, 8)]
+    }
+
+    fn observed(p: Profile) → List<Option<Store::Pointer>> {
+        [Some(Some(first.node())), Some(Some(second.node())),
+            Some(Some(second.node())), Some(Some(shared(p))),
+            Some(Some(shared(p))), Some(Some(first.node())),
+            Some(first.work), Some(Some(first.done)), Some(second.work), Some(Some(second.done))]
+    }
+
+    struct Inputs(p: Profile, l: Owner::Layout) {
+        bytes: fields(p, l) = observed(p),
+        fits: l.path.size <= 4096,
+        room: shared(p).snd + 16 <= 4096,
+    }
+
+    theorem outside(p: Profile, i: ℕ, job: i = 2 ∨ i = 3): Protected(objects(p).world(), (i, 0), 24) {
+        λ q r => if same: i = q.fst {
+            have offset: q.snd = (if q.fst = 0 { p.head } else { if q.fst = 1 { 0 } else { 24 } }) :=
+                by ground(objects, separate_blocks, r.typed);
+            have slot: q.snd = 24 := by ground(offset, same, job);
+            Store::Separate::ordered(by omega)
+        } else {
+            Store::Separate::distinct(same)
+        }
+    }
+
+    theorem live(
+        p: Profile, a: Store::Address,
+        id: a.fst < 4, fits: a.snd + 16 <= 4096,
+        slot: objects(p).world().object(a) = true,
+    ): Record(objects(p).world(), a, true) {
+        Record::mk(slot, Store::Region::mk(Store::Block::mk(4096, true), block(_, id), fits, Refl()))
+    }
+
+    theorem batch(p: Profile, l: Owner::Layout, f: Inputs(p, l)):
+        Locked(p.at(l, owner, local), services(l).batch(jobs), locked(p, l), nodes)
+    {
+        let w := objects(p).world();
+        let m := heap(p, l);
+        have part: (i: ℕ) → fields(p, l).get(i) = observed(p).get(i) :=
+            λ i => cong_fn(λ (a: List<Option<Store::Pointer>>) => a.get(i), f.bytes);
+        have field: (i: ℕ) → (a: Store::Address) → (k: ℕ) → (v: Store::Pointer)
+            → fields(p, l).get(i) = Some(fetch(m, a, k))
+                → observed(p).get(i) = Some(Some(v))
+                → Store::Pointers::Holds(m, Store::offset(a, k), v) :=
+            λ i a k v left right => Store::Pointers::fetch_iff(_, _, _).mp(
+                Option::some_inj(left.symm.trans(part(i).trans(right)))
+            );
+        have head :=
+            live(p, shared(p), by omega, f.room, by ground(objects, Objects::world, separate_blocks, shared, owner, Store::offset));
+        have one := live(p, first.node(), by omega, by omega, Refl());
+        have two := live(p, second.node(), by omega, by omega, Refl());
+        have unique: NoDup([shared(p), first.node(), second.node()]) :=
+            (λ bad => by ground(shared, owner, Store::offset, Job::node, first, second, bad),
+                (λ bad => by ground(first, second, Job::node, Store::offset, bad), (λ bad => bad, Triv)));
+        have ring: Ring(w, m, shared(p), nodes) := Ring::mk(head, ⟨one, two, Triv⟩, unique,
+            Edge::mk(field(0, _, _, _, Refl(), Refl()), field(3, _, _, _, Refl(), Refl())),
+            Edge::mk(field(4, _, _, _, Refl(), Refl()), field(1, _, _, _, Refl(), Refl())),
+            ⟨Edge::mk(field(2, first.node(), 0, Some(second.node()), Refl(), Refl()),
+                field(5, second.node(), 8, Some(first.node()), Refl(), Refl())), Triv⟩);
+        have dest := live(p, local, by omega, by omega, Refl());
+        have fresh: Fresh(w, shared(p), local, nodes) := Fresh::mk(dest,
+            by ground(shared, Store::offset, owner, local),
+            λ bad => by ground(nodes, first, second, Job::node, Store::offset, local, bad));
+        have x: Contents(context, w, m, first.node(), first) :=
+            Contents::mk(Valid::mk(Refl(), ⟨Inl(Refl()), Refl()⟩,
+                Store::Region::mk(Store::Block::mk(4096, true), block(2, by omega), by omega, Refl()),
+                λ x h => Option::some_inj(h).symm, Refl(), Inl(Refl())),
+                Store::Subobject::Source::mk(Refl(), by omega, by omega, Refl()), outside(p, 2, Inl(Refl())),
+                field(6, first.address, 0, first.work, Refl(), Refl()),
+                field(7, first.address, 8, Some(first.done), Refl(), Refl()));
+        have y: Contents(context, w, m, second.node(), second) :=
+            Contents::mk(Valid::mk(Refl(), ⟨Inr(Refl()), Refl()⟩,
+                Store::Region::mk(Store::Block::mk(4096, true), block(3, by omega), by omega, Refl()),
+                λ x h => by ground(second, h), Refl(), Inr(Refl())),
+                Store::Subobject::Source::mk(Refl(), by omega, by omega, Refl()), outside(p, 3, Inr(Refl())),
+                field(8, second.address, 0, second.work, Refl(), Refl()),
+                field(9, second.address, 8, Some(second.done), Refl(), Refl()));
+        Locked::mk(objects(p).layout, ring, fresh, ⟨x, y, Triv⟩)
+    }
+}

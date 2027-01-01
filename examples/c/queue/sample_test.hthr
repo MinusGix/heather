@@ -1,0 +1,75 @@
+// Feed the same concrete registration and work batch to both parsed
+// callbacks. The environment releases the job named in each actual
+// event. A wrong callee, pointer, status or release invalidates the claim.
+export import self::sample_ready;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace C::Source::Links::Queue::Callback::Sample {
+    fn initial(l: Owner::Layout, p: Profile) → Start {
+        start(runtime(l), l, owner, handle(l), heap(p, l), local)
+    }
+
+    struct Completed(
+        x: Owner::Slices, s: Owner::Site, l: Owner::Layout,
+        f: Section, lib: Library, p: Profile,
+    ) {
+        out: State,
+        before: f.execute(lib, x.input(x.original), s, l, p, initial(l, p), services(l), locked(p, l), out, trace(p)),
+        after: f.execute(lib, x.input(x.replacement), s, l, p, initial(l, p), services(l), locked(p, l), out, trace(p)),
+        empty: Ring(out.world, out.heap, local, []),
+        gone: out.world.space(2) = None,
+        other: out.world.space(3) = None,
+        remains: Released(space, out.world.space, trace(p)),
+    }
+
+    theorem opens(l: Owner::Layout, p: Profile):
+        Unlocks(p.at(l, owner, local), services(l).batch(jobs), services(l).unlock)
+    {
+        Unlocks::mk(
+            Publish::mk(λ a xs detached t done => {
+                have same: a = t := done.right;
+                rw(-same);
+                detached.batch
+            }),
+            λ a xs detached => ⟨a, Refl(), Refl()⟩,
+        )
+    }
+
+    theorem only(
+        { x: Owner::Slices }, { s: Owner::Site }, { old: List<ℕ> }, { l: Owner::Layout }, { f: Section },
+        { lib: Library }, { api: Routines }, { p: Profile }, { values: List<ℕ> },
+        study: Study(x, s, old, l, f, lib, api, p, values),
+        input: Inputs(p, l), { out: State }, { actual: List<Event> },
+        run: f.execute(lib, x.input(x.original), s, l, p, initial(l, p), services(l), locked(p, l), out, actual),
+    ): actual = trace(p) {
+        let entry := Store::Subobject::enter(study.owner, present(l, p, s, study.owner.checked, input.fits));
+        let action := releasing(services(l).batch(jobs), local, p.cancelled, dedicated);
+        study.order(env := services(l), jobs := jobs, local := local, entry, batch(p, l, input),
+            opens(l, p).publish, action.preserves, run).left
+    }
+
+    theorem test(
+        { x: Owner::Slices }, { s: Owner::Site }, { old: List<ℕ> }, { l: Owner::Layout }, { f: Section },
+        { lib: Library }, { api: Routines }, { p: Profile }, { values: List<ℕ> },
+        study: Study(x, s, old, l, f, lib, api, p, values),
+        name: s.lock = b"uv_mutex_lock",
+        input: Inputs(p, l),
+    ): Completed(x, s, l, f, lib, p) {
+        let reg := present(l, p, s, study.owner.checked, input.fits);
+        let entry := Store::Subobject::enter(study.owner, reg);
+        let env := services(l);
+        let b := env.batch(jobs);
+        let open := opens(l, p);
+        have ⟨out, left, right, clean⟩ := study.complete(env := env, jobs := jobs, local := local,
+            entry, batch(p, l, input), ⟨name, Refl(), Refl()⟩, Refl(), open,
+            releasing(b, local, p.cancelled, dedicated), by omega);
+        let common := study.before(entry, local, env, locked(p, l), out, trace(p)).mp(left);
+        have ⟨m, t, moved, unlock, loop⟩ := common.right.right;
+        have same: State::mk(objects(p).world(), m) = t := unlock.right;
+        rw(-same) in loop;
+        have freed := disposed(loop);
+        Completed::mk(out, left, right, clean.queue, freed.dead(2, Inl(Refl())), freed.dead(3, Inr(Inl(Refl()))), freed)
+    }
+}
