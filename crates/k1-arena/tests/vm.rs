@@ -736,6 +736,23 @@ fn vm_words_widths_and_gate_memo() {
     assert_eq!(same(&mut db, &z, &lit(0)), Ok(true));
     assert!(db.doubts.as_ref().unwrap().vm_checks > checks);
 
+    // The gate used to check that a clause is covered. A shared high
+    // limb cancels, but an unmatched one must survive the same gate.
+    let checks = db.doubts.as_ref().unwrap().vm_checks;
+    let difference = lam(con(bit), lam(con(bit), bit_rec.apps([lam(con(bit), con(bit)), b0.clone(), bit_not(v(0)), v(1)])));
+    let uncovered = |a, b| {
+        let word = |x| con(of_nat).apps([lit(129), x]);
+        con(to_nat).apps([lit(129), con(zip).apps([lit(129), difference.clone(), word(a), word(b)])])
+    };
+    let a = NatBig(vec![5, 1]).expr();
+    let b = NatBig(vec![1, 3]).expr();
+    assert_eq!(same(&mut db, &uncovered(a.clone(), a.clone()), &lit(0)), Ok(true));
+    assert_eq!(same(&mut db, &uncovered(a.clone(), b), &lit(4)), Ok(true));
+    let rem = uncovered(a, lit(1));
+    assert_eq!(same(&mut db, &rem, &NatBig(vec![4, 1]).expr()), Ok(true));
+    assert_eq!(same(&mut db, &rem, &lit(4)), Ok(false));
+    assert!(db.doubts.as_ref().unwrap().vm_checks > checks);
+
     // Unpacked `cons`-chain word packing (`WholeWord`): `to_nat 2 (cons 1 1 (cons 0 1 nil)) = 3`.
     let manual_w = cons.apps([lit(1), b1.clone(), cons.apps([lit(0), b1.clone(), nil.clone()])]);
     assert_eq!(same(&mut db, &con(to_nat).apps([lit(2), manual_w]), &lit(3)), Ok(true));

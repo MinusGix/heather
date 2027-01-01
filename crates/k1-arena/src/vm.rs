@@ -847,8 +847,11 @@ impl VmRuntime {
     fn zip_cases(&self, a: VmVal, b: VmVal, width: u32) -> u8 {
         let (x, y) = (self.word_digits(a), self.word_digits(b));
         let (x, y) = (x.get(&self.heap), y.get(&self.heap));
-        let mut cases = 0;
-        for i in 0..width.div_ceil(64) as usize {
+        let n = width.div_ceil(64) as usize;
+        let end = x.len().max(y.len()).min(n);
+        // Omitted high limbs contribute precisely the input (false, false).
+        let mut cases = u8::from(end < n);
+        for i in 0..end {
             let mask = u64::MAX >> (64 - (width as usize - 64 * i).min(64));
             cases |= gate_cases(x.get(i).copied().unwrap_or(0), y.get(i).copied().unwrap_or(0), mask);
             if cases == 15 { break }
@@ -864,9 +867,28 @@ impl VmRuntime {
             return self.make_word_u64(family, wt, width, apply_gate_u64(table, x, y));
         }
         if width <= 64 { return Err(VmErr::Bail) }
-        self.wide_word(family, width, width.div_ceil(64) as usize, |src, dst| {
+        let (a, b) = (x.get(&self.heap), y.get(&self.heap));
+        // Above the shorter operand a gate can only see 00 and one
+        // of 10 or 01. When 00 maps to zero the table tells us how
+        // much of the longer operand can contribute. Fuel still covers
+        // the full declared width.
+        let mut len = match table & 0b111 {
+            0 => a.len().min(b.len()),
+            2 => a.len(),
+            4 => b.len(),
+            6 => a.len().max(b.len()),
+            _ => width.div_ceil(64) as usize,
+        };
+        // In a coverage check a & !b is usually zero. Trim it before
+        // reserving space, including the case where b has fewer limbs.
+        if table == 2 {
+            while len > 0 && a[len - 1] & !b.get(len - 1).copied().unwrap_or(0) == 0 { len -= 1; }
+        }
+        self.wide_word(family, width, len, |src, dst| {
             let (x, y) = (x.get(src), y.get(src));
-            for (i, z) in dst.iter_mut().enumerate() {
+            let common = x.len().min(y.len()).min(dst.len());
+            for i in 0..common { dst[i] = apply_gate_u64(table, x[i], y[i]); }
+            for (i, z) in dst.iter_mut().enumerate().skip(common) {
                 *z = apply_gate_u64(table, x.get(i).copied().unwrap_or(0), y.get(i).copied().unwrap_or(0));
             }
         })
@@ -7125,6 +7147,9 @@ mod tests {
                 (&[u64::MAX, u64::MAX, u64::MAX, u64::MAX, 1], &[0]),
                 (&[0b0011, 0, 9], &[0b0101, 3]),
                 (&[3, 0], &[0, 1, 1, 0, 1]),
+                (&[0, 1], &[0, 3, 0, 0, 1]),
+                (&[1, 2, 4], &[1, 2, 4]),
+                (&[1, 0, 4], &[1, 0, 2, 1]),
             ] {
                 let a = rt.make_word_limbs(3, wt, width, x).ok().unwrap();
                 let b = rt.make_word_limbs(3, wt, width, y).ok().unwrap();
