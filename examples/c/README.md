@@ -713,12 +713,11 @@ the replacement, the pointer must be represented in memory and the
 entry pushes must miss that slot. Section placement, symbol resolution
 and loading are external inputs.
 
-The extra controls ask for ten false claims on **each** callback.
+The extra controls ask for twelve false claims on **each** callback.
 They change the lock name, return offset, displacement, relocation
-index, symbol, destination, saved register, frame size, mutex offset
-and either the member or load offset. They leave the measured code
-alone. Checking the rest of the callback, the lock and the scheduler
-would need more specifications.
+index, symbol, destination, saved register, frame size, mutex offset,
+either the member or load offset, and each of the two register values
+needed after the call. They leave the measured code alone.
 
 ### Start at the call that registers the callback
 
@@ -884,8 +883,13 @@ On Linux the provider must preserve the outer return word. The
 error code is taken before Clang's `pop rax`. The failure path ends
 at the named handler. On Windows there is no integer status from
 `EnterCriticalSection` and no second return to simulate. The common
-`HasReturned` contract covers RBX, RBP and R12–R15. A continuation
-using other Windows nonvolatile registers needs those facts too.
+`HasReturned` contract covers RBX, RBP and R12–R15. The Windows
+[reply contract](owner/reply.hthr) also requires RDI and RSI to
+survive. The [callback proof](owner/linked.hthr) checks that its
+saved base plus the mutex displacement and a second register both
+give the lock argument. [A successful return](owner/complete.hthr)
+preserves these two expressions. A Linux continuation cannot rely on
+RDI or RSI surviving the call.
 The [source comparison rules](relay/answers.hthr) can be used
 independently of the two executables or any termination claim.
 

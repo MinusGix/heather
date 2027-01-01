@@ -4,12 +4,27 @@
 export import self::stack;
 export import self::entry;
 import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Calls;
 import x86::Thread::Fetch;
 import x86::Thread::Pieces;
 import x86::Thread::Ranges;
 import x86::Thread::View::{ View };
 
 namespace C::Object::Work {
+    // These registers are volatile on System V. A caller may use
+    // their saved values across a service call only on Windows.
+    struct Other {
+        rdi: Linear,
+        rsi: Linear,
+    }
+
+    fn extra(t: Target, v: View) → Other {
+        match t {
+            sysv => Other::mk(bv(0, 64), bv(0, 64)),
+            windows => Other::mk(v.gpr.rdi, v.gpr.rsi),
+        }
+    }
+
     struct Prologue {
         abi: Target,
         method: Store::Subobject::Method,
@@ -17,6 +32,7 @@ namespace C::Object::Work {
         reserve: ℕ,
         next: ℕ,
         delta: ℕ,
+        carry: Saved → Other → Linear × Linear,
     }
 
     fn first(t: Target, v: View) → Linear {
@@ -27,6 +43,8 @@ namespace C::Object::Work {
     }
 
     namespace Prologue(b: Prologue) {
+        fn retained(t: Target, v: View) → Linear × Linear { b.carry(v.saved(), extra(t, v)) }
+
         fn before(v: View) → Stack { begin(v).save(b.spills(v)).reserve(b.reserve) }
 
         fn resume(v: View) → Linear { v.rip + bv(b.next, 64) }
@@ -58,6 +76,7 @@ namespace C::Object::Work {
         sp: w.gpr.rsp = b.after(v).sp,
         mem: w.mem = b.after(v).mem,
         up: w.flags.df = v.flags.df,
+        retained: b.retained(b.abi, w) = (b.address(k, v), b.address(k, v)),
     }
 
     theorem Arrived::returns(

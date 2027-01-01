@@ -136,11 +136,25 @@ namespace C::Source::Owner {
         lock: Text,
     }
 
+    // Retain bindings so a larger reader can continue in this scope.
+    struct Opening {
+        stop: Stop,
+        handle: Text,
+        work_tag: Text,
+        w: Text,
+        root: Text,
+        tag: Text,
+        ptr: Text,
+        head: Text,
+        err: Text,
+        count: Text,
+    }
+
     // The local declarations preceding the calculation introduce no
     // initializers. Check both uses of the chosen owner variable.
-    fn Names::prefix(n: Names, r: Registration) → Parser<Text, Stop> {
+    fn Names::opening(n: Names, r: Registration) → Parser<Text, Opening> {
         let handle <- Strings::match_words([b"void", r.work, b"(", n.inner, b"*"]).then(name(standard));
-        let _ <- Strings::match_words([b")", b"{", b"struct"]).then(name(standard));
+        let work_tag <- Strings::match_words([b")", b"{", b"struct"]).then(name(standard));
         let w <- field([b"*"]);
         let root <- field([n.outer, b"*"]);
         let tag <- symbol(b"struct").then(name(standard));
@@ -153,11 +167,13 @@ namespace C::Source::Owner {
         let _ <- Strings::match_words([b"(", b"&", root, b"->", n.mutex, b")", b";"]);
         if distinct([handle, w, root, ptr, head, err, count, n.outer, n.inner,
             n.lock, n.base, n.callback, r.work, r.init, callee, b"__builtin_offsetof"]) {
-            Parser::pure(Stop::mk(method, callee))
+            Parser::pure(Opening::mk(Stop::mk(method, callee), handle, work_tag, w, root, tag, ptr, head, err, count))
         } else {
             Parser::fail("distinct local names")
         }
     }
+
+    fn Names::prefix(n: Names, r: Registration) → Parser<Text, Stop> { n.opening(r).map(λ a => a.stop) }
 
     struct Input {
         header: Header,

@@ -14,18 +14,25 @@ namespace C::Object::Work {
         clean: Forward::Clean(u, w, y),
         pc: y.rip = c.route.resume(bias, c.frame.next),
         sp: y.gpr.rsp = c.frame.before(v).sp,
+        retained: c.frame.retained(c.route.body.abi, y) = c.frame.retained(c.route.body.abi, u),
     }
 
     theorem Lock::resumed(
         { c: Callback }, { bias, arg: Linear }, { v, u, w, y: View },
         entry: Lock(c, bias, arg, v, u),
         returned: Forward::Clean(u, w, y),
+        other: extra(c.route.body.abi, y) = extra(c.route.body.abi, u),
     ): Resumed(c, bias, v, u, w, y) {
-        Resumed::mk(returned, returned.returned.rip.trans(entry.resume), {
-            rw(returned.returned.rsp, entry.sp, Prologue::after, Stack::push, Stack::down,
-                BitVec::add_assoc, BitVec::neg_add, BitVec::add_zero);
-            Refl()
-        })
+        Resumed::mk(
+            returned,
+            returned.returned.rip.trans(entry.resume),
+            {
+                rw(returned.returned.rsp, entry.sp, Prologue::after, Stack::push, Stack::down,
+                    BitVec::add_assoc, BitVec::neg_add, BitVec::add_zero);
+                Refl()
+            },
+            { rw(Prologue::retained, returned.returned.saved, other); Refl() },
+        )
     }
 
     struct Response<A, S>(k: Mutex, sp: Linear, q: Source::Relay::Context<A, S>, f: Forward::Contract(q),
@@ -99,7 +106,8 @@ namespace C::Object::Work {
                 let run := Source::Relay::Run::mk(q := q, src := src, d := d, after := answer.reports.state, out := step.out,
                     k.parsed(proof.proof), k.kind().reply(w), answer.reports.service, step.follows);
                 Completion::mk(z, w, p, input, back, answer, step.out, run, Refl(), match step.path {
-                    Inl(ok) => Inl(⟨ok.left, ok.right.left, p.locked.resumed(ok.right.right)⟩),
+                    Inl(ok) => Inl(⟨ok.left, ok.right.left,
+                        p.locked.resumed(ok.right.right.left, { rw(proof.abi); ok.right.right.right })⟩),
                     Inr(bad) => Inr(bad),
                 })
             })

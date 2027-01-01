@@ -29,7 +29,7 @@ namespace C::Object::Work {
         fn preserved(sp: Linear, z, w: View) → Sort {
             match k {
                 pthread(_) => w.mem.Agree(z.mem, Range::mk(sp, 8)),
-                critical(_) => Unit,
+                critical(_) => extra(Target::windows, w) = extra(Target::windows, z),
             }
         }
 
@@ -67,7 +67,10 @@ namespace C::Object::Work {
     struct Decision(k: Mutex, d: Source::Relay::Definition, bias: Linear, u, w, y: View) {
         out: Source::Relay::Exit,
         follows: Source::Relay::Follows(d.failure, k.kind().reply(w), out),
-        path: (k.succeeds(w) ∧ out = Source::Relay::Exit::normal ∧ Forward::Clean(u, w, y))
+        path: (k.succeeds(w)
+            ∧ out = Source::Relay::Exit::normal
+            ∧ Forward::Clean(u, w, y)
+            ∧ extra(k.body().abi, y) = extra(k.body().abi, u))
             ∨ (Forward::value(w) ≠ 0 ∧ out = Source::Relay::Exit::invoke(b"abort") ∧ k.failed(bias, u, w, y)),
     }
 
@@ -95,7 +98,8 @@ namespace C::Object::Work {
                 Eventually::weaken(own := own, P := Forward::Outcome(g, bias, u, w), Q := done, v := w,
                     h.finish(u := z, start, call, error, sent, back, saved), λ y answer => match answer {
                         Inl(ok) => Decision::mk(Source::Relay::Exit::normal,
-                            { rw(h.guarded); Inl(⟨ok.left, Refl()⟩) }, Inl(⟨ok.left, Refl(), ok.right⟩)),
+                            { rw(h.guarded); Inl(⟨ok.left, Refl()⟩) },
+                            Inl(⟨ok.left, Refl(), ok.right, { rw(Mutex::body, h.abi); Refl() }⟩)),
                         Inr(stop) => Decision::mk(Source::Relay::Exit::invoke(b"abort"),
                             { rw(h.guarded); Inr(⟨stop.left, Refl()⟩) }, Inr(⟨stop.left, Refl(), stop.right⟩)),
                     })
@@ -104,9 +108,10 @@ namespace C::Object::Work {
                 have h: Forward::Tail(r, Forward::Mode::slot, src, d) := checked;
                 have at: z = u.at(Forward::Mode::slot.dest(u.mem, r.target(bias))) := sent;
                 rw(at) in back;
+                rw(at) in saved;
                 have returned: HasReturned(u, w) := HasReturned::mk(back.rip, back.rsp, back.saved, back.kept, back.up);
                 Eventually::now(w, Decision::mk(Source::Relay::Exit::normal, { rw(h.plain); Refl() },
-                    Inl(⟨(), Refl(), Forward::Clean::mk(returned, Refl())⟩)))
+                    Inl(⟨(), Refl(), Forward::Clean::mk(returned, Refl()), { rw(Mutex::body, h.abi); saved }⟩)))
             },
         }
     }

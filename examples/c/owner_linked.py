@@ -109,6 +109,23 @@ def schedule(row):
     return lines, pushes, reserve[0]
 
 
+def carried(row):
+    """Propose the base and mutex held across the lock, both verified by Runs."""
+    lines, _, _ = schedule(row)
+    register = "rdi" if row["abi"] == "sysv" else "rcx"
+    args = [a[1] for z in lines if (a := re.fullmatch(r"mov\s+%(\w+),%" + register, z["hint"]))]
+    ref = re.search(r"\(%(\w+)\)", row["lines"][len(lines)]["hint"])
+    require(ref and len(args) == 1, "expected a saved base and a register argument")
+    return ref[1], args[0]
+
+
+def projection(register):
+    if register in {"rdi", "rsi"}:
+        return "extra." + register
+    require(register in {"rbx", "rbp", "r12", "r13", "r14", "r15"}, "volatile register")
+    return "saved." + register
+
+
 def prefix(name, row, version):
     image = checked(row)
     lines, pushes, reserve = schedule(row)
@@ -116,6 +133,8 @@ def prefix(name, row, version):
     dest, sym, index = callee(row, image, "uv_mutex_lock", end - 4)
     delta = row["targets"][0]
     changed = version == "changed"
+    base, mutex = map(projection, carried(row))
+    disp = "bv(path.target, 64)" if changed else "(bv(path.target, 64) - bv(path.member, 64))"
     side = "After" if changed else "Before"
     label = name + side
     ns = f"Source::Owner::Measured::{name}"
@@ -126,7 +145,7 @@ def prefix(name, row, version):
     if changed:
         req.append("Rights::reading(frame.slot(path, v), 8, q.read(Refl()))")
     req.extend(["Rights::writing(frame.before(v).down(), 8, q.call)", "q.lands",
-                "Arrived::mk(Refl(), Refl(), Refl(), Refl(), Refl())"])
+                "Arrived::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl())"])
     return f"""{object_code(row, label)}
 
 namespace C::Object::Work::Observed::{name}::{side} {{
@@ -140,7 +159,8 @@ namespace C::Object::Work::Observed::{name}::{side} {{
 
     fn frame → Prologue {{
         Prologue::mk(Target::{row["abi"]}, Store::Subobject::Method::{method},
-            λ v => [{", ".join(pushes)}], {reserve}, {end}, {delta})
+            λ v => [{", ".join(pushes)}], {reserve}, {end}, {delta},
+            λ saved extra => ({base} + {disp}, {mutex}))
     }}
 
     fn instance → Callback {{ Callback::mk(route, frame) }}
@@ -224,11 +244,21 @@ def corrupt(p, version):
 
     fn longer → Prologue {{ frame with {{ reserve = {reserve + 16} }} }}
 
+    fn lost_base → Prologue {{
+        frame with {{ carry = λ a b => (a.r13, frame.carry(a, b).snd) }}
+    }}
+
+    fn lost_lock → Prologue {{
+        frame with {{ carry = λ a b => (frame.carry(a, b).fst, a.r13) }}
+    }}
+
     fn field → Store::Subobject::Path {{ path with {{ target = path.target + 8 }} }}
 
     fn moved → Store::Subobject::Path {{ path with {{ back = path.back + 8 }} }}
 """)
     reject("run", "register", [("frame", "swapped")])
+    reject("run", "base", [("frame", "lost_base")])
+    reject("run", "retained", [("frame", "lost_lock")])
     reject("run", "reserve", [("frame", "longer")])
     reject("run", "mutex", [("path", "field")])
     if version == "changed":
@@ -261,4 +291,4 @@ def report(row):
                 instructions=len(row["lines"]), fields=len(row["relocation"]["fields"]),
                 call=pos, destination=dest, symbol=sym, field=index, prefix=len(lines),
                 registers=[s.removeprefix("v.gpr.") for s in regs], reserve=reserve,
-                depth=8 * (len(regs) + 1) + reserve)
+                carried=list(carried(row)), depth=8 * (len(regs) + 1) + reserve)
