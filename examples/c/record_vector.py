@@ -1,6 +1,8 @@
 """Propose one packed write, then prove RET from the state at that boundary."""
 
 IMPORTS = """import examples::c::tactic::wide;
+import examples::c::writes::report_ret;
+import x86::Thread::Act::{ Need };
 import x86::Syntax::LaneSize;
 import x86::Syntax::Simd;
 import x86::Syntax::VecShape;
@@ -30,14 +32,13 @@ def checked(s):
 
 {issue(s, "issue", "body")}
 
-    theorem first: Cut::First({orig}::features, {orig}::lines, body, {offset}, stage) {{
-        λ o pc v a us => (issue(o.using({orig}::features), v, a).write, ⟨Refl(), Refl()⟩)
+    fn due(v: View) → List<Need> {{
+        [Need::writes(store(v).address, 16), Need::uses(Feature::sse2), Need::uses(Feature::sse2),
+            Need::uses(Feature::sse2)]
     }}
 
-    theorem last: Cut::Last({s.abi}, {orig}::features, {orig}::lines, body, {offset}, stage) {{
-        λ o pc v w a s us => issue(o.using({orig}::features), v, a).resume(s, Refl())
-    }}
-
-    theorem path(run: Program::Rule({orig}::lines)): Execution({s.abi}, {orig}::features, {orig}::lines, body) {{
-        Cut::execute(first, last, run)
+    theorem placed(v: View, us: ℕ → Undefined):
+        Straight::prefix({orig}::lines, v, us, 3) =
+            Some(Straight::returning_at(v.rip, {offset}, due(v), stage(v))) {{
+        Refl()
     }}"""

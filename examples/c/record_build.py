@@ -5,6 +5,7 @@ from pathlib import Path
 
 from k1 import require
 from read import TARGETS, invoke, sha256
+import record_access
 import record_object
 
 BUILDS = {"linux-gcc": "linux", "linux-clang": "linux", "mingw-gcc": "mingw",
@@ -81,7 +82,7 @@ def prepare(args, data, header, models):
         samples.append(s)
         objects.append(dict(**origin, label=s.label, path=str(path), model=s.model, symbol=s.row,
                             order=s.order, indexed_decode=s.readers, directory_read=bool(s.directory),
-                            path_roots=s.roots))
+                            accesses=record_access.trace(s), path_roots=s.roots))
     return samples, objects
 
 

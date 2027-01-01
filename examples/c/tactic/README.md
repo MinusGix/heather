@@ -41,6 +41,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Decode an instruction from bytes | `by c_decode` | [Checked readers](../decode/README.md#prove-a-line-from-its-bytes) for `ret`, field stores and [counter updates](../decode/README.md#check-a-change-to-a-field), including signed offsets and immediates. |
 | Decode a whole block under CPU feature assumptions | `by c_decode_with`, `by c_decode_block` | [GCC's four instructions](../decode/README.md#check-a-function-with-a-vector-store), including its fused store and return. |
 | Return after a sequence of updates | `by c_issue(access)` | [Win64 example](issue_tests.hthr) with an eight-byte pointer, a four-byte increment and `ret`. |
+| Check an ordered list of x86 data accesses | `λ us => by c_requests(us)` | [A real vector store and a counter](../record/README.md#check-every-data-access). Check each direction, address and width, including the final stack read. |
 | Keep the C heap and the protected stack in sync | `frames.traced(trace)` | [Frame proof](../writes/stack.hthr) handles all live C bytes, spills and nested return slots. The current map must keep them separate. |
 | Infer how far a block writes | `by c_span`, `by c_writes(g)` | [Exact prefix](../writes/tests.hthr) for one base or a sufficient writable region. |
 | Check destinations across several objects | `by c_both(g, h)`, `by c_grants(rooms)` | [Access checks](grants.hthr) allow aliasing. Disjointness is a separate obligation. |
@@ -382,6 +383,11 @@ The machine asks to write sixteen bytes in one instruction.
   for the actual code. The first reaches the byte before `ret` with
   the specified memory and registers. The second checks the return
   from any state satisfying that claim.
+* For an [ordered access trace](../record/README.md#check-every-data-access),
+  the generator saves the entire [prefix](../object/straight_prefix.hthr)
+  through the store. [`Straight::finish`](../writes/report_ret.hthr)
+  proves the final stack read and jump once for an arbitrary intermediate
+  state. This keeps the vector computation out of the return proof.
 
 Here is the [test with two different input registers](fuse_tests.hthr).
 This one starts the pair at offset eight. The generator also uses

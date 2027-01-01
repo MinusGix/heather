@@ -181,11 +181,9 @@ python3 examples/c/record_edits.py examples/c/record/before.c \
 
 For this pair the [grouped instruction rules](../decode/README.md#check-a-change-to-a-field)
 and [symbol proofs](../directory/README.md#a-name-can-fill-eight-bytes)
-cover all ten objects. Both kernels replayed 138 named results including
-20 source/object certificates, with 14,766 reachable entries, zero axioms
-and no unfinished proofs. The full arena replay checked 29,422 entries.
-In two runs the reference replay took 51 and 55 seconds. Those times
-exclude elaboration, compiler invocations and rejection tests.
+cover all ten objects. Both kernels replayed 158 named results including
+20 source/object certificates, with 14,828 reachable entries, zero axioms
+and no unfinished proofs. The full arena replay checked 29,490 entries.
 
 Repeat `--compile` with individual names to select a subset. `all`
 respects `--model`. The [builder](../record_build.py) accepts `GCC`,
@@ -225,8 +223,10 @@ requires this. Otherwise the driver reports the coverage per object.
   the source comparison, calling convention capacity, field schedules,
   instruction paths, `Machine::reuse` and `Verified::source`. For a
   [fused store](../tactic/README.md#check-two-stores-fused-into-one)
-  look for `first` through the vector write and `last` for the return.
-  `Cut::execute` joins them using the [program rule](#replay-every-call-with-one-program-rule). On functions
+  look for `placed` through the vector write and
+  [`Straight::finish`](../writes/report_ret.hthr) for the return.
+  The [program rule](#replay-every-call-with-one-program-rule)
+  supplies execution from the checked path. On functions
   covered by [the block tactic](../decode/README.md#check-a-function-with-a-vector-store),
   `indexed_decode` is true and both kernels check the `assembled` and
   `decoded` theorems. Other instructions keep their direct arena proof.
@@ -249,6 +249,44 @@ and command. An existing object needs a matching definition, with no
 fixups in the checked instructions. The theorem concerns those bytes
 under the stated load and call conditions. It cannot establish which
 compiler or source text produced them.
+
+### Check every data access
+
+Each object's `accesses` in [the report](../record_build.py) lists
+the direction, entry register, byte displacement and byte width of each
+data request in order. The list is a [proposal](../record_access.py).
+Use the `requests` theorem in `objects.hthr` for the checked statement.
+For example, these were the results for the original files at `-O2`.
+`R8(+8)` means an eight-byte read at offset eight from the first argument
+(`rdi` on SysV, `rcx` on Win64). Every row ends with one more read,
+`R8(rsp)`, for the return address.
+
+| Source and ABI | GCC | Clang |
+|---|---|---|
+| `activate`, SysV | R8(+8), W8(+8), W4(+0), W8(+16), W8(+24) | W4(+0), R8(+8), W8(+8), W8(+16), W8(+24) |
+| `activate`, Win64 | R4(+4), W4(+4), W4(+0), W8(+8), W8(+16) | W4(+0), R4(+4), W4(+4), W8(+8), W8(+16) |
+| [`uv__queue_init`](#ask-only-for-the-two-links), both | W16(+0) | W8(+0), W8(+8) |
+
+GCC lifted the increment above the status assignment. The change of
+`unsigned long` width on Windows moves that increment by four bytes.
+Swapping the two pointer assignments in the queue source reverses
+Clang's stores and leaves GCC's one vector write unchanged.
+
+[`c_requests`](../tactic/requests.hthr) computes a
+[straight-line execution](../object/straight.hthr) using the x86 library's
+instruction semantics for every stream of undefined values. It checks
+[the data projection](../object/requests.hthr), including the return
+read. The [path theorem](../object/accounted.hthr) keeps the full
+obligations, including instruction features and the landing address.
+The generated [`report`](../writes/reported.hthr) supplies the execution
+used by the source-to-object certificate.
+
+These are architectural memory requests in this semantics. The proof
+says nothing about cache lines, speculative loads, bus transactions or
+atomicity. It permits different orders and widths in different builds.
+The 20 objects rejected 100 altered traces. Examples include hiding a
+counter read, changing a displacement or width, swapping two operations
+and describing one vector store as two scalar stores.
 
 ### Local functions
 
@@ -386,18 +424,18 @@ theorem before: Request::ByName(target, Old::Expanded::file, selected) {
 ```
 
 [`c_named_call`](../tactic/named_call.hthr) proves that the complete
-list of writable ranges exists. It checks that every actual machine
-store fits inside one of them. The [return](service.hthr) relates
+list of writable ranges exists. It checks that every logical update
+fits inside one of them. The [return](service.hthr) relates
 all four typed source values to the final machine words. It retains
 the full [heap and ABI guarantees](fulfill.hthr). Use `Finished::keeps`
 to read any machine range separate from all the named fields.
 No callback runs in this function.
 
-In the ten-object experiment the arena checked 29,827 entries. The
-[20 applications](activate_call.inc) were among 158 roots selecting
-15,134 entries. Both kernels checked those with zero axioms, unfinished
+In the ten-object experiment the arena checked 29,901 entries. The
+[20 applications](activate_call.inc) were among 178 roots selecting
+15,195 entries. Both kernels checked those with zero axioms, unfinished
 declarations or dependent gaps. The [object controls](#check-the-compiled-files)
-rejected 106 changes. These proofs assume the actual argument and
+rejected 156 changes. These proofs assume the actual argument and
 loading conditions above. The operator `adjust` here describes one
 unsigned increment or decrement. Multiple writes to the same field
 need a sequential postcondition.
@@ -717,17 +755,18 @@ discharge that premise.
 The rule converts a placed, decoded program and a proof of all its
 path obligations into `Eventually`. It works for every placement,
 start state and postcondition. It knows nothing about queues or C.
-Including the field contracts, the arena replayed 32,335 entries
-in `proof/client.k1`. The 221 named results in `proof/report.json`
-select 15,323 entries in `proof/client/proof.k1`. Both kernels replayed
+Including the field contracts, the arena replayed 32,417 entries
+in `proof/client.k1`. The 237 named results in `proof/report.json`
+select 15,380 entries in `proof/client/proof.k1`. Both kernels replayed
 that file with zero axioms, unfinished declarations or dependent gaps.
 Inspect `proof/client/slots.tsv` to see which declarations support the
 proof. The [cost breakdown](../../../issues/small-kernel-c-loops.md#the-machine-rule-for-a-complete-call)
 includes a command to measure the general x86 result separately.
 
-The 116 negative checks change one claim at a time. Eight change a
+The 166 negative checks change one claim at a time. Eight change a
 layout observation. Thirty change a code byte or displace an update
-against the path or source. Fifty-eight change the file header,
+against the path or source. Fifty alter the data trace.
+Fifty-eight change the file header,
 section flags, symbol name or binding. Fourteen duplicate a write, use the
 wrong argument or shift the function entry. Six change the named contract
 on the two data models by substituting null, repeating a selector or

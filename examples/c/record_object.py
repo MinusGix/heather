@@ -11,11 +11,14 @@ from field_checks import refuses
 from k1 import require
 import lift_code
 from record_proof import PREFIX, symbol
+import record_access
 import record_vector
 import record_x86
 
 IMPORTS = """import self::comparison;
 import examples::c::record::bridge;
+import examples::c::tactic::requests;
+import examples::c::writes::reported;
 import examples::c::tactic::emit;
 import examples::c::tactic::issue;
 import std::data::bitvec::resize;
@@ -27,6 +30,7 @@ import x86::Syntax::Operand;
 import x86::Thread::Asm;
 import x86::Thread::Act;
 import x86::Thread::Pieces;
+import x86::Thread::Ranges;
 import x86::Thread::View::{ View };
 """
 
@@ -73,7 +77,7 @@ class Sample:
     @property
     def roots(self):
         records = PREFIX + self.model.upper() + "::" + self.label + "::"
-        paths = ["first", "last"] if self.vector else ["path"]
+        paths = ["requests", "report", "placed" if self.vector else "path"]
         checked = [records + "agrees", records + "fits", *(f"C::Object::Effect::{self.label}::{p}" for p in paths)]
         if self.readers:
             checked.extend("C::Object::" + self.original + "::" + name for name in ["assembled", "decoded"])
@@ -103,7 +107,6 @@ class Sample:
 
     def execution(self):
         orig = self.original
-        proof = "path" if self.vector else f"path.using({orig}::features).execute"
         return f"""namespace C::Object::Effect::{self.label} {{
     fn body(v: View) → List<Update> {{
         {terms(u.machine() for u in self.ops)}
@@ -111,8 +114,10 @@ class Sample:
 
 {record_vector.checked(self) if self.vector else self.claim("path", "body")}
 
+{record_access.report(self)}
+
     fn checked(run: Program::Rule({orig}::lines)) → Procedure({self.abi}, Lift::{self.label}::object, {orig}::name, body) {{
-        Procedure::mk({orig}::site, {self.row["offset"]}, {orig}::lines, {orig}::features, {orig}::checked, {proof}(run))
+        Procedure::mk({orig}::site, {self.row["offset"]}, {orig}::lines, {orig}::features, {orig}::checked, report.execute(run))
     }}
 }}"""
 
@@ -225,4 +230,5 @@ def controls(out, samples):
         require("proves an equality only when" in contents and expected in path
                 and "different field displacement" in order, errors[i:i+3])
     print("  rejected", len(goals), "incorrect object, path and source claims", flush=True)
+    goals.extend(record_access.controls(out, samples, imports(samples)))
     return goals + directory_checks.controls(out, samples, imports(samples))
