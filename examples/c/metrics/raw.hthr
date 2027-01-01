@@ -1,0 +1,136 @@
+// Prove the instruction paths in two short pieces. The update
+// path consumes the pointer value *reloaded* after the first store.
+// Its permission for the second store is conditional on the timeout.
+export import self::guard;
+import examples::c::tactic::test;
+import std::core::condition;
+import std::data::bitvec::resize;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Compare;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Metrics {
+    struct Change {
+        slot: Linear,
+        value: Linear,
+        direction: Dequeue::Direction,
+    }
+
+    namespace Change(c: Change) {
+        fn field(m: Bytewise, offset: ℕ) → Linear { m.word(64, 8, c.slot) + bv(offset, 64) }
+
+        fn put(m: Bytewise, offset: ℕ) → Bytewise {
+            let a := c.field(m, offset);
+            m.write(8, a, c.direction.apply(m.word(64, 8, a), c.value))
+        }
+
+        fn time(m: Bytewise) → u32 { m.word(32, 4, c.field(m, 192)) }
+
+        fn result(m: Bytewise) → Bytewise {
+            let n := c.put(m, 16);
+            if c.time(n) = 0 { c.put(n, 24) } else { n }
+        }
+    }
+
+    struct Access(own: Rights, c: Change, m: Bytewise) {
+        slot: own.Reads(Range::mk(c.slot, 8)),
+        first: own.Writes(Range::mk(c.field(m, 16), 8)),
+        time: own.Reads(Range::mk(c.field(c.put(m, 16), 192), 4)),
+        last: c.time(c.put(m, 16)) = 0 → own.Writes(Range::mk(c.field(c.put(m, 16), 24), 8)),
+    }
+
+    namespace Access({ own: Rights }, { c: Change }, { m: Bytewise }, a: Access(own, c, m)) {
+        theorem read: Need::Met(own, Need::reads(c.slot, 8)) { Rights::reading(_, 8, a.slot) }
+
+        theorem get: Need::Met(own, Need::reads(c.field(m, 16), 8)) {
+            Rights::reading(_, 8, λ p h => Inr(a.first(p, h)))
+        }
+
+        theorem set: Need::Met(own, Need::writes(c.field(m, 16), 8)) {
+            Rights::writing(_, 8, a.first)
+        }
+
+        theorem test: Need::Met(own, Need::reads(c.field(c.put(m, 16), 192), 4)) {
+            Rights::reading(_, 4, a.time)
+        }
+
+        theorem load(z: c.time(c.put(m, 16)) = 0): Need::Met(own, Need::reads(c.field(c.put(m, 16), 24), 8)) {
+            Rights::reading(_, 8, λ p h => Inr(a.last(z, p, h)))
+        }
+
+        theorem write(z: c.time(c.put(m, 16)) = 0): Need::Met(own, Need::writes(c.field(c.put(m, 16), 24), 8)) {
+            Rights::writing(_, 8, a.last(z))
+        }
+    }
+
+    struct Same(t: Target, v, w: View) {
+        sp: w.gpr.rsp = v.gpr.rsp,
+        up: w.flags.df = v.flags.df,
+        saved: w.saved() = v.saved(),
+        other: Work::extra(t, w) = Work::extra(t, v),
+    }
+
+    struct Arrived(t: Target, pc: Linear, v: View, mem: Bytewise, w: View) {
+        pc: w.rip = pc,
+        same: Same(t, v, w),
+        memory: w.mem = mem,
+    }
+
+    struct Path {
+        update: ℕ,
+        pointer: View → Linear,
+    }
+
+    namespace Path(b: Path) {
+        fn action(f: Dequeue::Plan, t: Target, v: View) → Change {
+            Change::mk(b.pointer(v), f.values(t, v).counter, f.direction)
+        }
+
+        fn choice(f: Dequeue::Plan, t: Target, pc: Linear, v, w: View) → Sort {
+            f.direction.single(f.final(t, v)) ∧ Arrived(t, pc + bv(f.empty, 64), v, v.mem, w)
+                ∨ ¬f.direction.single(f.final(t, v)) ∧ Arrived(t, pc + bv(b.update, 64), v, v.mem, w)
+        }
+
+        fn Guards(f: Dequeue::Plan, t: Target, features: List<Feature>, lines: Code) → Sort(1) {
+            (own: Rights) → (pc: Linear) → (v: View) → Program(own.using(features), pc, lines)
+                → v.rip = pc + bv(f.exit, 64)
+                → Eventually(own.using(features), b.choice(f, t, pc, v), v)
+        }
+
+        fn Stores(f: Dequeue::Plan, t: Target, features: List<Feature>, lines: Code) → Sort(1) {
+            (own: Rights) → (pc: Linear) → (v: View) → Program(own.using(features), pc, lines)
+                → v.rip = pc + bv(b.update, 64)
+                → Access(own.using(features), b.action(f, t, v), v.mem)
+                → Eventually(own.using(features), Arrived(t, pc + bv(f.empty, 64), v,
+                    b.action(f, t, v).result(v.mem)), v)
+        }
+    }
+
+    theorem gcc_yes(
+        x: u32,
+        ok: beq(x.resize(64).resize(32) & x.resize(64).resize(32), bv(0, 32)).not() = false,
+    ): x = 0 {
+        rw(BitVec::resize_round_trip(32, 64, le_of_leb(Refl()), x)) in ok;
+        c_zero(Compare::negated(_, false, ok))
+    }
+
+    theorem gcc_no(x: u32, ok: beq(x.resize(64).resize(32) & x.resize(64).resize(32), bv(0, 32)).not() = true): x ≠ 0 {
+        rw(BitVec::resize_round_trip(32, 64, le_of_leb(Refl()), x)) in ok;
+        c_nonzero(Compare::negated(_, true, ok))
+    }
+
+    theorem taken(c: Change, m: Bytewise, eq: c.time(c.put(m, 16)) = 0): c.put(c.put(m, 16), 24) = c.result(m) {
+        rw(Change::result, Condition::taken(eq));
+        Refl()
+    }
+
+    theorem skipped(c: Change, m: Bytewise, ne: c.time(c.put(m, 16)) ≠ 0): c.put(m, 16) = c.result(m) {
+        rw(Change::result, Condition::skipped(ne));
+        Refl()
+    }
+}

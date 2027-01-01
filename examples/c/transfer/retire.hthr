@@ -1,0 +1,34 @@
+// Revoke all offsets of a dedicated allocation at the end of its
+// lifetime. A fixed base map remains injective on the smaller domain.
+// Even fragments of a stale pointer may remain in live memory. This
+// theorem conveys no permission to dereference that pointer.
+export import examples::c::pointer::layout;
+export import examples::c::store::lifetime;
+import std::core::option;
+import std::tactic::ground;
+import x86::Thread::Pieces;
+
+namespace C::Object::Transfer {
+    theorem earlier(s: Store::Space, id: ℕ, a: Store::Address, live: Live(Store::end_lifetime(s, id), a)): Live(s, a) {
+        have ⟨b, present, inside⟩ := live;
+        if same: a.fst = id {
+            rw(same, Store::dead) in present;
+            by ground(present)
+        } else {
+            ⟨b, Store::remains(s, id, a.fst, same).symm.trans(present), inside⟩
+        }
+    }
+
+    namespace Layout({ s: Store::Space }, map: Layout(s)) {
+        fn retire(id: ℕ) → Layout(Store::end_lifetime(s, id)) {
+            Layout::mk(map.base, λ a b x y => map.distinct(a, b, earlier(s, id, a, x), earlier(s, id, b, y)))
+        }
+
+        theorem retired(
+            id: ℕ, { m: Store::Pointers::Heap }, { mem: Bytewise },
+            rep: map.RepresentsPointers(m, mem),
+        ): map.retire(id).RepresentsPointers(m, mem) {
+            λ p live b got => rep(p, earlier(s, id, p, live), b, got)
+        }
+    }
+}

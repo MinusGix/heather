@@ -1,0 +1,92 @@
+// From either compiled loop exit to the common epilogue. Short
+// batches have no heap obligation. Longer ones only need the
+// post-callback contents and permissions, on the current layout.
+export import self::bind;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Metrics {
+    namespace At({ r: Dequeue::Run }, { g: Guard }, { m: Source::Links::Queue::State }, { k: ℕ }, { v: View },
+        at: At(r, g, m, Succ(k), v), live: Dequeue::Live(r),
+        { b: Path }, checked: Verified(r.source, r.version, r.plan, b)) {
+        theorem perform(
+            more: 0 < k,
+            { w: View },
+            passed: Arrived(r.abi(), r.pc() + bv(b.update, 64), v, v.mem, w),
+        ): Eventually(r.own(), at.goal, w) {
+            let p := at.done.point;
+            let map := p.image.map;
+            let c := b.action(r.plan, r.abi(), w);
+            have ⟨mutex, t, ready, room⟩ := at.access(by omega);
+            have image: map.RepresentsPointers(m.heap, w.mem) := { rw(passed.memory); p.image.rep };
+            have good := at.correct(checked, passed.same, mutex);
+            have rights := room.access(good, ready, image);
+            have use: Access(r.limited(), c, w.mem) := Access::mk(rights.slot, rights.first, rights.time, rights.last);
+            have path := checked.stores(r.own(), r.pc(), w, live.program, passed.pc, use);
+            let stop := Arrived(r.abi(), r.pc() + bv(r.plan.empty, 64), w, c.result(w.mem));
+            have count: Succ(k) = k + 1 := by omega;
+            have fits := at.fits;
+            rw(count) in fits;
+            Eventually::weaken(own := r.own(), P := stop, Q := at.goal, v := w,
+                live.full(path), λ u next => {
+                    have done := ready.run(k, more, fits);
+                    rw(-count) in done;
+                    Result::mk(t.finish(m.heap, k), done,
+                        { rw(next.memory); Matches::Loaded::result(good, ready, image) },
+                        next.pc, passed.same.then(next.same), {
+                            rw(next.memory, -passed.memory);
+                            room.keeps(good, ready, image)
+                        })
+                })
+        }
+
+        theorem enter: Eventually(r.own(), at.goal, v) {
+            have start: v.rip = r.pc() + bv(r.plan.exit, 64) := at.done.pc;
+            have counted: r.plan.final(r.abi(), v) = r.plan.direction.value(Succ(k)) := at.done.count;
+            have path := checked.guard(r.own(), r.pc(), v, live.program, start);
+            have counted_once: r.plan.direction.single(r.plan.final(r.abi(), v)) ↔ k = 0 := ⟨
+                λ single => {
+                    if zero: k = 0 {
+                        zero
+                    } else {
+                        have prior := at.fits;
+                        have fits: k + 1 < 2 ^ 31 := by omega;
+                        have count: Succ(k) = k + 1 := by omega;
+                        rw(counted, count) in single;
+                        false_elim(r.plan.direction.longer(k, by omega, fits, single))
+                    }
+                },
+                λ zero => { rw(counted, zero); r.plan.direction.one },
+            ⟩;
+            Eventually::then(own := r.own(), P := b.choice(r.plan, r.abi(), r.pc(), v), Q := at.goal, v := v,
+                live.full(path), λ w choice => match choice {
+                    Inl(end) => {
+                        have small := counted_once.mp(end.left);
+                        Eventually::now(w, at.skip(by omega, end.right))
+                    },
+                    Inr(go) => {
+                        have different: k ≠ 0 := λ zero => go.left(counted_once.mpr(zero));
+                        at.perform(live, checked, by omega, go.right)
+                    },
+                })
+        }
+    }
+
+    theorem At::settle(
+        { r: Dequeue::Run }, { g: Guard }, { m: Source::Links::Queue::State }, { n: ℕ }, { v: View },
+        at: At(r, g, m, n, v),
+        live: Dequeue::Live(r),
+        { b: Path },
+        checked: Verified(r.source, r.version, r.plan, b),
+    ): Eventually(r.own(), at.goal, v) {
+        match n {
+            0 => Eventually::now(v, at.skip(by omega, Arrived::mk(at.done.pc,
+                Same::mk(Refl(), Refl(), Refl(), Refl()), Refl()))),
+            _ + 1 => at.enter(live, checked),
+        }
+    }
+}

@@ -1,0 +1,117 @@
+// Each proof is about one checked callback body. The displacement is
+// measured from the same mutex address at which the lock was taken.
+export import self::room;
+export import examples::c::dequeue::point;
+import std::data::list::list;
+import std::data::bitvec::ring;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Metrics {
+    struct Paths(b: Path, f: Dequeue::Plan, t: Target, mutex: ℕ, features: List<Feature>, lines: Code) {
+        address: (v: View) → b.pointer(v) = f.base(t, v) - bv(mutex, 64) + bv(40, 64),
+        guard: b.Guards(f, t, features, lines),
+        stores: b.Stores(f, t, features, lines),
+    }
+
+    fn Verified(s: Detach::SourceCode, a: Detach::Version, f: Dequeue::Plan, b: Path) → Sort(1) {
+        let code := a.path.work.route.body;
+        Paths(b, f, code.abi, s.layout.path.target, code.features, code.lines)
+    }
+
+    theorem verified(
+        s: Detach::SourceCode, a: Detach::Version, f: Dequeue::Plan, b: Path, lines: Code,
+        p: Paths(b, f, a.path.work.route.body.abi, s.layout.path.target, a.path.work.route.body.features, lines),
+        exact: lines = a.path.work.route.body.lines,
+    ): Verified(s, a, f, b) {
+        rw(exact) in p;
+        p
+    }
+
+    fn NeedUpdates(
+        r: Dequeue::Run,
+        g: Guard,
+        m: Source::Links::Queue::State,
+        map: Transfer::Layout(m.world.space),
+        n: ℕ,
+    ) → Sort {
+        1 < n → map.at(r.task.place(r.source).mutex) = r.scene.arg
+            ∧ ∃ t: Source::Metrics::Sample, Source::Metrics::Ready(m.world.space, m.heap, r.task.owner, t)
+                ∧ Room(r.own(), g, m.world.space, map, r.task.owner, t)
+    }
+
+    struct At(r: Dequeue::Run, g: Guard, m: Source::Links::Queue::State, n: ℕ, v: View) {
+        done: Dequeue::End(r, m, n, v),
+        fits: n <= 2147483647,
+        access: NeedUpdates(r, g, m, done.point.image.map, n),
+    }
+
+    struct Result(r: Dequeue::Run, g: Guard, m: Source::Links::Queue::State, n: ℕ, v: View,
+        at: At(r, g, m, n, v), w: View) {
+        heap: Store::Pointers::Heap,
+        updated: Source::Metrics::ordinary.run(m.world.space, m.heap, r.task.owner, n) = Some(heap),
+        rep: at.done.point.image.map.RepresentsPointers(heap, w.mem),
+        pc: w.rip = r.pc() + bv(r.plan.empty, 64),
+        same: Same(r.abi(), v, w),
+        safe: Keeps(g, v.mem, w.mem),
+    }
+
+    theorem Same::then({ t: Target }, { v, w, u: View }, a: Same(t, v, w), b: Same(t, w, u)): Same(t, v, u) {
+        Same::mk(b.sp.trans(a.sp), b.up.trans(a.up), b.saved.trans(a.saved), b.other.trans(a.other))
+    }
+
+    namespace At({ r: Dequeue::Run }, { g: Guard }, { m: Source::Links::Queue::State }, { n: ℕ }, { v: View },
+        at: At(r, g, m, n, v)) {
+        fn goal(w: View) → Sort { Result(r, g, m, n, v, at, w) }
+
+        theorem skip(
+            small: n <= 1,
+            { w: View },
+            same: Arrived(r.abi(), r.pc() + bv(r.plan.empty, 64), v, v.mem, w),
+        ): at.goal(w) {
+            Result::mk(m.heap, Source::Metrics::skip(_, _, _, _, small),
+                { rw(same.memory); at.done.point.image.rep }, same.pc, same.same, λ _ _ a _ => Detach::word(same.memory, a))
+        }
+    }
+
+    namespace At({ r: Dequeue::Run }, { g: Guard }, { m: Source::Links::Queue::State }, { k: ℕ }, { v: View },
+        at: At(r, g, m, Succ(k), v),
+        { b: Path }, checked: Verified(r.source, r.version, r.plan, b)) {
+        theorem pointer(
+            { w: View },
+            same: Same(r.abi(), v, w), mutex: at.done.point.image.map.at(r.task.place(r.source).mutex) = r.scene.arg,
+        ): b.pointer(w) = at.done.point.image.map.at(Source::Metrics::slot(r.task.owner)) {
+            let map := at.done.point.image.map;
+            have base: r.plan.base(r.abi(), w) = r.scene.arg := {
+                rw(Dequeue::Plan::base, same.saved, same.other);
+                at.done.point.base
+            };
+            have owner: map.at(r.task.owner) + bv(r.source.layout.path.target, 64) = r.scene.arg :=
+                map.index(r.task.owner, r.source.layout.path.target).symm.trans(mutex);
+            have address: b.pointer(w) = r.plan.base(r.abi(), w) - bv(r.source.layout.path.target, 64) + bv(40, 64) :=
+                checked.address(w);
+            rw(address, base, -owner, BitVec::add_sub_cancel);
+            map.index(r.task.owner, 40).symm
+        }
+
+        theorem correct(
+            { w: View },
+            same: Same(r.abi(), v, w), mutex: at.done.point.image.map.at(r.task.place(r.source).mutex) = r.scene.arg,
+        ): Matches(m.world.space, at.done.point.image.map, r.task.owner, b.action(r.plan, r.abi(), w), k) {
+            have counter: r.plan.values(r.abi(), w).counter = r.stored(Succ(k)) := {
+                rw(Dequeue::Plan::values, same.saved, same.other);
+                at.done.stored
+            };
+            Matches::mk(at.pointer(checked, same, mutex), λ x => {
+                rw(Path::action, counter);
+                have eq: Succ(k) = k + 1 := by omega;
+                have pred: Succ(k).pred() = k := Refl();
+                rw(Dequeue::Run::stored, pred, eq);
+                r.plan.direction.delta(k, x)
+            })
+        }
+    }
+}

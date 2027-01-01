@@ -1,0 +1,94 @@
+// At the last back edge GCC compares the new int with one.
+// Clang tests the low half of one minus the new count. Both
+// compilers use the previous count as a *64-bit* increment, with
+// opposite signs. Keep these two uses of the value distinct.
+export import examples::c::dequeue::test;
+import examples::c::tactic::test;
+import std::data::bitvec::ring;
+import std::data::bitvec::bounds;
+import std::num::nat;
+import std::data::bitvec::resize;
+import std::data::bitvec::sresize;
+import x86::Thread::Pieces;
+import x86::Thread::Compare;
+
+namespace C::Object::Dequeue::Direction(d: Direction) {
+    fn single(x: Linear) → Sort {
+        match d {
+            ascending => x = bv(1, 64),
+            descending => x.resize(32) = bv(0, 32),
+        }
+    }
+
+    fn apply(x, inc: Linear) → Linear {
+        match d {
+            ascending => x + inc,
+            descending => x - inc,
+        }
+    }
+}
+
+namespace C::Object::Dequeue {
+    theorem negative(k: ℕ): Direction::descending.value(k + 1) = bv(k, 64).neg() {
+        have succ: bv(k + 1, 64) = bv(k, 64) + bv(1, 64) := BitVec::of_nat_add(64, k, 1);
+        rw(Direction::value, succ, BitVec::add_comm(bv(k, 64), bv(1, 64)));
+        BitVec::eq_neg_of_add(_, _, {
+            rw(BitVec::sub_eq_add_neg, BitVec::add_comm(bv(1, 64), _), BitVec::add_assoc,
+                BitVec::neg_add);
+            Refl()
+        })
+    }
+}
+
+namespace C::Object::Dequeue::Direction(d: Direction) {
+    theorem delta(k: ℕ, x: Linear): d.apply(x, d.stored(d.value(k), d.value(k + 1))) = x + bv(k, 64) {
+        match d {
+            ascending => Refl(),
+            descending => { rw(negative(k), stored, apply, BitVec::sub_eq_add_neg, BitVec::neg_neg); Refl() },
+        }
+    }
+
+    theorem one: d.single(d.value(1)) {
+        match d {
+            ascending => Refl(),
+            descending => { rw(value, BitVec::sub_eq_add_neg, BitVec::add_neg); Refl() },
+        }
+    }
+
+    theorem longer(k: ℕ, more: 0 < k, fits: k + 1 < 2 ^ 31): ¬d.single(d.value(k + 1)) {
+        match d {
+            ascending => λ same => {
+                have room: k + 1 < 2 ^ 64 := lt_of_lt_of_le(fits, pow_le_pow_r(2, 31, 64, by omega, by omega));
+                have small: 1 < 2 ^ 64 := lt_of_lt_of_le(lt_two_pow(1), pow_le_pow_r(2, 1, 64, by omega, by omega));
+                have eq := BitVec::of_nat_inj(64, k + 1, 1, room, small, same);
+                by omega
+            },
+            descending => λ same => {
+                have zero: Direction::descending.value(k + 1).resize(32) = bv(0, 32) := same;
+                rw(negative(k), BitVec::resize_neg(32, 64, le_of_leb(Refl()), bv(k, 64)),
+                    BitVec::of_nat_narrowed(32, 64, le_of_leb(Refl()), k)) in zero;
+                have low: bv(k, 32) = bv(0, 32) := {
+                    have add := BitVec::neg_add(bv(k, 32));
+                    rw(zero, BitVec::zero_add) in add;
+                    add
+                };
+                have wider := pow_le_pow_r(2, 31, 32, le_of_leb(Refl()), le_of_leb(Refl()));
+                have eq := BitVec::of_nat_inj(32, k, 0,
+                    lt_of_lt_of_le(lt_trans(by omega, fits), wider), pow_pos(2, 32, le_of_leb(Refl())), low);
+                by omega
+            },
+        }
+    }
+}
+
+namespace C::Object::Metrics {
+    theorem first(x: u32, yes: beq(x - bv(1, 32), bv(0, 32))): x.sresize(64) = bv(1, 64) {
+        rw(Compare::equal(_, _, yes));
+        Refl()
+    }
+
+    theorem many(x: u32, no: beq(x - bv(1, 32), bv(0, 32)) = false): x.sresize(64) ≠ bv(1, 64) {
+        λ eq => Compare::unequal(x, bv(1, 32), no,
+            BitVec::sresize_inj(x, bv(1, 32), 64, le_of_leb(Refl()), eq))
+    }
+}

@@ -1,0 +1,72 @@
+// The stack can be described by a family of protected ranges.
+// The permission and separation for events_waiting are only used
+// when a zero timeout is actually observed after the first write.
+export import self::image;
+export import examples::c::transfer::retire;
+import std::core::condition;
+import std::core::option;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Object::Metrics {
+    fn Guard → Sort(1) { Range → Sort }
+
+    fn Keeps(guard: Guard, old, mem: Bytewise) → Sort {
+        (r: Range) → guard(r) → mem.Agree(old, r)
+    }
+
+    struct Space(own: Rights, guard: Guard, a: Linear) {
+        writes: own.Writes(Range::mk(a, 8)),
+        safe: (r: Range) → guard(r) → Range::mk(a, 8).Apart(r),
+    }
+
+    struct Room(own: Rights, guard: Guard, s: Store::Space, map: Transfer::Layout(s),
+        owner: Store::Address, t: Source::Metrics::Sample) {
+        slot: own.Reads(Range::mk(map.at(Source::Metrics::slot(owner)), 8)),
+        first: Space(own, guard, map.at(Store::offset(t.base, 16))),
+        time: own.Reads(Range::mk(map.at(Store::offset(t.base, 192)), 4)),
+        last: t.timeout = 0 → Space(own, guard, map.at(Store::offset(t.base, 24))),
+    }
+
+    theorem Space::store(
+        { own: Rights }, { guard: Guard }, { c: Change }, { mem: Bytewise }, { i: ℕ },
+        p: Space(own, guard, c.field(mem, i)),
+    ): Keeps(guard, mem, c.put(mem, i)) {
+        λ r h => Bytewise::write_elsewhere(mem, 8, c.field(mem, i),
+            c.direction.apply(mem.word(64, 8, c.field(mem, i)), c.value), r, p.safe(r, h))
+    }
+
+    namespace Room(
+        { own: Rights }, { guard: Guard }, { s: Store::Space }, { map: Transfer::Layout(s) },
+        { owner: Store::Address }, { t: Source::Metrics::Sample },
+        room: Room(own, guard, s, map, owner, t),
+        { c: Change }, { k: ℕ }, ok: Matches(s, map, owner, c, k), { m: Store::Pointers::Heap }, { mem: Bytewise },
+        ready: Source::Metrics::Ready(s, m, owner, t), rep: map.RepresentsPointers(m, mem),
+    ) {
+        theorem initial: Space(own, guard, c.field(mem, 16)) {
+            rw(ok.locate(ready.access, rep, ready.root, 16));
+            room.first
+        }
+
+        theorem final(zero: c.time(c.put(mem, 16)) = 0): Space(own, guard, c.field(c.put(mem, 16), 24)) {
+            rw(Matches::Loaded::second(ok, ready, rep, 24));
+            room.last(Matches::Loaded::time(ok, ready, rep).symm.trans(zero))
+        }
+
+        theorem access: Access(own, c, mem) {
+            Access::mk({ rw(ok.address); room.slot }, room.initial(ok, ready, rep).writes,
+                { rw(Matches::Loaded::second(ok, ready, rep, 192)); room.time },
+                λ zero => room.final(ok, ready, rep, zero).writes)
+        }
+
+        theorem keeps: Keeps(guard, mem, c.result(mem)) {
+            have before := Space::store(c := c, mem := mem, i := 16, room.initial(ok, ready, rep));
+            if zero: c.time(c.put(mem, 16)) = 0 {
+                have after := Space::store(c := c, mem := c.put(mem, 16), i := 24, room.final(ok, ready, rep, zero));
+                λ r h a member => after(r, h, a, member).trans(before(r, h, a, member))
+            } else {
+                before
+            }
+        }
+    }
+}

@@ -1,0 +1,91 @@
+// Relate a pointer-based machine operation to an update of an
+// unsigned C field. The second use of this rule is on the *new*
+// source and machine heaps, so reloading the pointer is justified.
+export import self::raw;
+export import self::post;
+export import examples::c::update::heap;
+import examples::c::store::view;
+import std::core::option;
+import std::core::condition;
+import std::data::bitvec::ring;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Object::Transfer::Layout({ s: Store::Space }, map: Layout(s)) {
+    theorem read_scalar(
+        { m: Store::Pointers::Heap }, { mem: Bytewise }, { a: Store::Address }, { n: ℕ }, { x: BitVec(8 * n) },
+        rep: map.RepresentsPointers(m, mem),
+        live: Store::Region(s, a, n, false),
+        data: Store::Pointers::Scalar(m, a, n, x),
+    ): mem.word(8 * n, n, map.at(a)) = x {
+        have bytes := Store::Pointers::Scalar::digits(data, map.encode);
+        have value := map.little(_, mem, rep, a, n, x.to_nat(), live,
+            Store::read_digits(_, a, n, x.to_nat(), BitVec::to_nat_lt_pow(x), bytes));
+        cong_fn(λ i => BitVec::of_nat(i, n := 8 * n), value).trans(BitVec::of_nat_to_nat(x))
+    }
+}
+
+namespace C::Object::Metrics {
+    struct Matches(s: Store::Space, map: Transfer::Layout(s), owner: Store::Address, c: Change, k: ℕ) {
+        address: c.slot = map.at(Source::Metrics::slot(owner)),
+        delta: (x: Linear) → c.direction.apply(x, c.value) = x + bv(k, 64),
+    }
+
+    namespace Matches({ s: Store::Space }, { map: Transfer::Layout(s) }, { owner: Store::Address },
+        { c: Change }, { k: ℕ }, ok: Matches(s, map, owner, c, k)) {
+        theorem locate(
+            { m: Store::Pointers::Heap }, { mem: Bytewise }, { p: Store::Address },
+            live: Store::Pointers::Through(s, Source::Metrics::slot(owner), p, 196, true),
+            rep: map.RepresentsPointers(m, mem),
+            root: Store::Pointers::Holds(m, Source::Metrics::slot(owner), Some(p)),
+            i: ℕ,
+        ): c.field(mem, i) = map.at(Store::offset(p, i)) {
+            have word: mem.word(64, 8, map.at(Source::Metrics::slot(owner))) = map.at(p) :=
+                map.read_pointer(m, mem, _, Some(p), live.live, rep, root);
+            rw(Change::field, ok.address, word, map.index);
+            Refl()
+        }
+
+        theorem store(
+            { m: Store::Pointers::Heap }, { mem: Bytewise }, { p: Store::Address }, { x: Linear },
+            live: Store::Pointers::Through(s, Source::Metrics::slot(owner), p, 196, true),
+            rep: map.RepresentsPointers(m, mem),
+            root: Store::Pointers::Holds(m, Source::Metrics::slot(owner), Some(p)),
+            i: ℕ,
+            fits: i + 8 <= 196,
+            data: Store::Pointers::Scalar(m, Store::offset(p, i), 8, x),
+        ): map.RepresentsPointers(Store::Pointers::scalar(m, Store::offset(p, i), 8, x + bv(k, 64)), c.put(mem, i)) {
+            have cell := live.object.part(i, 8, fits);
+            have old := map.read_scalar(rep, cell.readable, data);
+            rw(Change::put, ok.locate(live, rep, root, i), old, ok.delta(x));
+            map.write_scalar(m, mem, Store::offset(p, i), 8, x + bv(k, 64), cell, rep)
+        }
+
+        namespace Loaded({ m: Store::Pointers::Heap }, { mem: Bytewise }, { t: Source::Metrics::Sample },
+            ready: Source::Metrics::Ready(s, m, owner, t), rep: map.RepresentsPointers(m, mem)) {
+            theorem next: map.RepresentsPointers(t.first(m, k), c.put(mem, 16)) {
+                ok.store(ready.access, rep, ready.root, 16, by omega, ready.count)
+            }
+
+            theorem second(i: ℕ): c.field(c.put(mem, 16), i) = map.at(Store::offset(t.base, i)) {
+                ok.locate(ready.access, next(ok, ready, rep), ready.again(k), i)
+            }
+
+            theorem time: c.time(c.put(mem, 16)) = t.timeout {
+                have same: Store::Pointers::Scalar(t.first(m, k), Store::offset(t.base, 192), 4, t.timeout) :=
+                    by c_reload(ready.time);
+                rw(Change::time, second(ok, ready, rep, 192));
+                map.read_scalar(next(ok, ready, rep), ready.access.object.part(192, 4, by omega).readable, same)
+            }
+
+            theorem result: map.RepresentsPointers(t.finish(m, k), c.result(mem)) {
+                rw(Change::result, time(ok, ready, rep), Source::Metrics::Sample::finish);
+                if zero: t.timeout = 0 {
+                    ok.store(ready.access, next(ok, ready, rep), ready.again(k), 24, by omega, by c_reload(ready.second(zero)))
+                } else {
+                    next(ok, ready, rep)
+                }
+            }
+        }
+    }
+}
