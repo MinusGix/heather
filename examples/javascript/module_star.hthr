@@ -1,0 +1,111 @@
+// Equations for the star loop. The second lookup starts where
+// the first one stopped, even when the first one returned null.
+import self::module_paths;
+import self::module_conflicts;
+
+namespace Module {
+    theorem star_dispatch(
+        next: Resolver, s: Source, q: Query, seen: List<Query>,
+        absent: s.exports.locals.find_by(λ x => x.external, q.name) = None,
+        none: s.exports.indirect.find_by(λ x => x.external, q.name) = None,
+        key: q.name ≠ default_name,
+    ):
+        search_entries(next, s, q, seen) =
+        scan_stars(next, s.loaded, q.name, s.exports.stars, seen, NoExport)
+    {
+        have diff := Reflects::eq_false(_, JSString.eq_reflects(q.name, default_name), key);
+        rw(search_entries, absent, none, diff);
+        Refl()
+    }
+
+    theorem follow_namespace(
+        next: Resolver, rows: List<Loaded>, r: Request, id: ℕ, key: JSString, seen: List<Query>,
+        loaded: get_imported_module(rows, r) = Some(id),
+    ):
+        follow_export(next, rows, ReExport::mk(key, r, NamespaceImport), seen) =
+        ResolvedExport(Success(Resolved::mk(id, NamespaceName)), seen)
+    {
+        rw(follow_export, loaded);
+        Refl()
+    }
+
+    theorem first_conflict(
+        next: Resolver, rows: List<Loaded>, name: JSString, r: Request, rest: List<Request>, id: ℕ,
+        seen, after: List<Query>, prior: Resolution,
+        loaded: get_imported_module(rows, r) = Some(id),
+        call: next(Query::mk(id, name), seen) = ResolvedExport(Ambiguous, after),
+    ): scan_stars(next, rows, name, [r, ..rest], seen, prior) = ResolvedExport(Ambiguous, after) {
+        rw(scan_stars, loaded, call);
+        Refl()
+    }
+
+    theorem star_miss(
+        next: Resolver, rows: List<Loaded>, name: JSString, r: Request, rest: List<Request>, id: ℕ,
+        seen, after: List<Query>,
+        loaded: get_imported_module(rows, r) = Some(id),
+        call: next(Query::mk(id, name), seen) = ResolvedExport(NoExport, after),
+    ):
+        scan_stars(next, rows, name, [r, ..rest], seen, NoExport) =
+        scan_stars(next, rows, name, rest, after, NoExport)
+    {
+        rw(scan_stars, loaded, call);
+        Refl()
+    }
+
+    theorem star_hit(
+        next: Resolver, rows: List<Loaded>, name: JSString, r: Request, rest: List<Request>, id: ℕ,
+        seen, after: List<Query>, x: Resolved,
+        loaded: get_imported_module(rows, r) = Some(id),
+        call: next(Query::mk(id, name), seen) = ResolvedExport(Success(x), after),
+    ):
+        scan_stars(next, rows, name, [r, ..rest], seen, NoExport) =
+        scan_stars(next, rows, name, rest, after, Success(x))
+    {
+        rw(scan_stars, loaded, call);
+        Refl()
+    }
+
+    theorem star_last(
+        next: Resolver, rows: List<Loaded>, name: JSString, r: Request, id: ℕ, seen, after: List<Query>,
+        prior, part: Resolution,
+        loaded: get_imported_module(rows, r) = Some(id),
+        call: next(Query::mk(id, name), seen) = ResolvedExport(part, after),
+    ): scan_stars(next, rows, name, [r], seen, prior) = ResolvedExport(combine(prior, part), after) {
+        rw(scan_stars, loaded, call);
+        match combine(prior, part) {
+            _ => Refl(),
+        }
+    }
+
+    theorem diamond(
+        next: Resolver, rows: List<Loaded>, name: JSString, a, b: Request, i, j: ℕ, start, middle, finish: List<Query>,
+        x, y: Resolved,
+        first: get_imported_module(rows, a) = Some(i),
+        second: get_imported_module(rows, b) = Some(j),
+        left: next(Query::mk(i, name), start) = ResolvedExport(Success(x), middle),
+        right: next(Query::mk(j, name), middle) = ResolvedExport(Success(y), finish),
+    ):
+        let run := scan_stars(next, rows, name, [a, b], start, NoExport);
+        (x = y → run = ResolvedExport(Success(x), finish))
+            ∧ (x ≠ y → run = ResolvedExport(Ambiguous, finish))
+    {
+        have both := star_hit(next, rows, name, a, [b], i, start, middle, x, first, left).trans(
+            star_last(next, rows, name, b, j, middle, finish, Success(x), Success(y), second, right)
+        );
+        ⟨λ same => { rw(both, same_target(x, y, same)); Refl() },
+            λ apart => { rw(both, conflict(x, y, apart)); Refl() }⟩
+    }
+
+    theorem revisit_leaf(
+        next: Resolver, rows: List<Loaded>, name: JSString, a, b: Request, i, j: ℕ, start, middle, finish: List<Query>,
+        x: Resolved,
+        first: get_imported_module(rows, a) = Some(i),
+        second: get_imported_module(rows, b) = Some(j),
+        left: next(Query::mk(i, name), start) = ResolvedExport(Success(x), middle),
+        right: next(Query::mk(j, name), middle) = ResolvedExport(NoExport, finish),
+    ): scan_stars(next, rows, name, [a, b], start, NoExport) = ResolvedExport(Success(x), finish) {
+        star_hit(next, rows, name, a, [b], i, start, middle, x, first, left).trans(
+            star_last(next, rows, name, b, j, middle, finish, Success(x), NoExport, second, right)
+        )
+    }
+}

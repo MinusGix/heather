@@ -284,6 +284,8 @@
     "sec-module-semantics-static-semantics-early-errors": 26301,
     "sec-importedlocalnames": 26345,
     "sec-ModuleRequestsEqual": 26494,
+    "sec-resolveexport": 28516,
+    "sec-smr-resolveexport": 28821,
     "sec-GetImportedModule": 28887,
     "sec-module-semantics-runtime-semantics-evaluation": 29050,
     "sec-exports-runtime-semantics-evaluation": 29623,
@@ -3269,6 +3271,12 @@
       "kind": "method",
       "line": 10307,
       "header": "WithBaseObject ( ): an Object or *undefined*"
+    },
+    "ResolveExport": {
+      "clause": "table-abstract-methods-of-module-records",
+      "kind": "method",
+      "line": 26706,
+      "header": "ResolveExport ( _exportName_: a String, optional _resolveSet_: a List of Records with fields [[Module]] (a Module Record) and [[ExportName]] (a String), ): a ResolvedBinding Record, *null*, or ~ambiguous~"
     }
   }
 }

@@ -1,0 +1,38 @@
+// Resolution supplies the specific export fact needed by
+// CreateImportBinding. The table invariant is local to each producer,
+// independent of its incoming edges and the query used to reach it.
+import self::module_origin;
+import self::module_read;
+
+namespace Module {
+    fn Realizes<A, S>(g: Graph, tables: S → Table<A>) → Sort {
+        ∀ id: ℕ, ∀ record: Record, g(id) = Some(record)
+            → ∀ s: S, ∀ env: Environment<A>, tables(s)(id) = Some(env)
+                → ∀ key: JSString, Declares(record, key) → Direct(env, key)
+    }
+
+    theorem direct_target<A, S>(
+        g: Graph, tables: S → Table<A>,
+        state: Realizes(g, tables),
+        depth: ℕ, start: Query, id: ℕ, key: JSString, after: List<Query>,
+        ok: resolve_export(g, depth, start, []) = ResolvedExport(Success(Resolved::mk(id, DirectName(key))), after),
+    ): DirectWhenReady(tables, id, key) {
+        have ⟨record, loaded, binding⟩ := owner_of_resolution(g, depth, start, [], after, id, key, ok);
+        λ s env ready => state(id, record, loaded, s, env, ready, key, binding)
+    }
+
+    theorem resolve_and_read<A, S>(
+        g: Graph, tables: S → Table<A>, state: Realizes(g, tables), depth: ℕ, start: Query, id: ℕ, key: JSString,
+        after: List<Query>,
+        ok: resolve_export(g, depth, start, []) = ResolvedExport(Success(Resolved::mk(id, DirectName(key))), after),
+        env: Environment<A>, name: JSString, free: Vacant(env, name),
+    ):
+        let ready := direct_target(g, tables, state, depth, start, id, key, after, ok);
+        let updated := create_import_binding(env, name, id, key, tables, free, ready);
+        Alias(updated, name, id, key) ∧ ∀ s: S, OneHop(tables(s), updated, name)
+    {
+        have available := direct_target(g, tables, state, depth, start, id, key, after, ok);
+        ⟨installed(env, name, id, key, tables, free, available).left,
+            import_terminates(env, name, id, key, tables, free, available)⟩
+    }
+}

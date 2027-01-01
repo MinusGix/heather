@@ -25,10 +25,11 @@ from call_sites import calls
 from source import MODULE_METHODS, DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "e9740d8e565a63b83b58563162577d5a9687ade53c30dfc2f5e8b2a1e6af8705"
+PIN = "f74aef46b10e697da0da6d02362ea5ee208cea4974c484a444516f7e00a0c63b"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
+MODULES = "table-abstract-methods-of-module-records"
 
 
 # CodePoint delegates to HexDigits by the chain production rule.
@@ -56,6 +57,7 @@ def needed(algorithms):
         syntax.add(generator_schema.METHOD)
     # Even uncalled concrete methods must refine their abstract contracts.
     methods = {r.header.partition(" (")[0] for r in algorithms if r.clause in DECLARATIVE_METHODS or r.clause in MODULE_METHODS}
+    methods.update(r.header.partition(" (")[0] for r in algorithms if r.clause in module_schema.METHODS)
     return (named | targets | syntax | methods) - local
 
 
@@ -89,7 +91,7 @@ def capture(raw, algorithms):
             name, sep, _ = header.partition(" (")
             if sep and name in selected:
                 register(name, kind, attrs["id"], match.start(2), header)
-    for table in (ORDINARY, CALLABLE, ENVIRONMENTS):
+    for table in (ORDINARY, CALLABLE, ENVIRONMENTS, MODULES):
         matches = list(re.finditer(rf'<emu-table id="{table}"[^>]*>(.*?)</emu-table>', text, re.S))
         if len(matches) != 1:
             raise ValueError(f"expected one #{table}")
@@ -100,7 +102,7 @@ def capture(raw, algorithms):
                 continue
             if len(cells) != 3:
                 raise ValueError(f"{table}: unexpected method table")
-            if table == ENVIRONMENTS:
+            if table in (ENVIRONMENTS, MODULES):
                 header = cells[0]
                 name = header.partition(" (")[0]
             else:
@@ -208,6 +210,7 @@ TYPES = {
     "a Module Environment Record": "ModuleEnvironment", "a Module Record": "Module",
     "a List of ImportEntry Records": "List<ImportEntry>", "a Cyclic Module Record": "CyclicModule",
     "a ModuleRequest Record": "ModuleRequest",
+    module_schema.VISITED: "List<ResolvePair>", module_schema.RESOLUTION: "ResolvedBinding|Null|Ambiguous",
     "a ModuleRequest Record or a LoadedModuleRequest Record": "ModuleRequest|LoadedModuleRequest",
     "an Environment Record": "Environment", "an Environment Record or *null*": "Environment|Null",
     "an Environment Record or *undefined*": "Environment|Undefined",
@@ -286,7 +289,7 @@ def contract(name, kind, clause, header):
             if not sep or not PARAMETER.fullmatch(param):
                 raise ValueError(f"{name}: invalid parameter {arg}")
             inputs.append(TYPES[ty])
-    receiver = {"method": "Environment", "syntax": "Node"}.get(kind, "")
+    receiver = {"method": "Module" if clause == MODULES else "Environment", "syntax": "Node"}.get(kind, "")
     if name == "StringNumericValue":
         if kind != "syntax" or clause != "sec-runtime-semantics-stringnumericvalue":
             raise ValueError("expected the numeric value of StringNumericLiteral")
@@ -357,6 +360,16 @@ def catalog(data, algorithms):
                         or not set(specific.result.split("|")) <= allows):
                     raise ValueError(f"{rule.name}: incompatible {owner.lower()} method declaration")
                 result[rule.name] = Contract("method", owner + "Environment", specific.inputs,
+                                             specific.required, specific.result, specific.completion, rule.clause)
+            elif rule.clause in module_schema.METHODS:
+                method = rule.header.partition(" (")[0]
+                specific = contract(method, "method", rule.clause, rule.header)
+                expected = result[method]
+                if (expected.kind != "method" or expected.clause != MODULES or expected.receiver != "Module"
+                        or specific.inputs != expected.inputs or specific.required != expected.required
+                        or specific.result != expected.result or specific.completion != expected.completion):
+                    raise ValueError(f"{rule.name}: incompatible module method declaration")
+                result[rule.name] = Contract("method", module_schema.RECORDS[rule.clause], specific.inputs,
                                              specific.required, specific.result, specific.completion, rule.clause)
             elif rule.receiver:
                 # The current concrete method declarations even retain the

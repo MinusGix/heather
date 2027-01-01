@@ -37,7 +37,7 @@ import module_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "b6195292ebc13e487d8f53948e10275459bd7721b5f01d077e1325424e9b17bd"
+SNAPSHOT_SHA256 = "d5591af9e925edc92cf9c9545f7af447cf2fc67f0e17545d95618729d28ed35b"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -51,6 +51,7 @@ BINDING_ACCESS = DIRECTORY / "binding_access.hthr"
 DECLARATIVE = DIRECTORY / "declarative.hthr"
 MODULE_BINDINGS = DIRECTORY / "module_bindings.hthr"
 MODULE_REQUESTS = DIRECTORY / "module_requests.hthr"
+MODULE_RESOLUTION = DIRECTORY / "module_resolution.hthr"
 BLOCK_CODE = DIRECTORY / "block_instantiation.hthr"
 BLOCK_INIT = "sec-blockdeclarationinstantiation"
 SUPER_ACCESS = DIRECTORY / "super_access.hthr"
@@ -801,7 +802,7 @@ FUNCTION_METHODS = {
 }
 RECEIVERS = {**dict.fromkeys(METHOD_HEADERS, "an Object Environment Record"),
              **dict.fromkeys(DECLARATIVE_METHODS, "a Declarative Environment Record"),
-             **dict.fromkeys(MODULE_METHODS, "a Module Environment Record"),
+             **dict.fromkeys(MODULE_METHODS, "a Module Environment Record"), **module_schema.RECEIVERS,
              **dict.fromkeys(FUNCTION_METHODS, "a Function Environment Record"), **INTERNAL_RECEIVERS}
 THIS_HEADERS = {
     **FUNCTION_METHODS,
@@ -887,6 +888,7 @@ HEADERS = {
     **DECLARATIVE_HEADERS,
     **MODULE_HEADERS,
     **module_schema.REQUESTS,
+    **module_schema.METHODS,
     BLOCK_INIT: "BlockDeclarationInstantiation ( _code_: a Parse Node, _env_: a Declarative Environment Record, ): ~unused~",
     **THIS_HEADERS,
     MAKE_SUPER: ("MakeSuperPropertyReference ( _actualThis_: an ECMAScript language value, "
@@ -1037,6 +1039,7 @@ class Algorithm:
     conflicts: tuple[conflict_schema.Checks, ...] = ()
     layout: closure_schema.Layout | None = None
     request_records: tuple[module_schema.Record, ...] = ()
+    module_edition: str = "release"
     semicolons: asi_schema.Rules | None = None
     early: tuple[tuple[early_schema.Site, tuple[early_schema.Rule, ...]], ...] = ()
 
@@ -1075,6 +1078,8 @@ class Algorithm:
             return "DeclarativeEnvironmentRecord." + name
         if self.clause in MODULE_METHODS:
             return "ModuleEnvironmentRecord." + name
+        if self.clause in module_schema.METHODS:
+            return module_schema.RECORDS[self.clause] + "Record." + name
         if self.clause in INTERNAL_RECEIVERS:
             owner = ["Array"] if self.clause == ARRAY_DEFINE else INTERNAL_RECEIVERS[self.clause].split()[1:]
             return "".join(part[0].upper() + part[1:] for part in owner) + "." + name
@@ -1382,6 +1387,7 @@ def extract(full_source: bytes):
     excerpt = [v for k, v in parts.items() if k not in nested]
     excerpt.append(table(text, FUNCTION_TABLE))
     excerpt.extend(table(text, name) for name in module_schema.TABLES)
+    excerpt.append(table(text, module_schema.EXPORTS))
     excerpt.append(table(text, element_table.TABLE))
     excerpt.extend((descriptor_schema.classification(text), table(text, descriptor_schema.TABLE)))
     excerpt.append(key_schema.definitions(text))
@@ -1429,6 +1435,7 @@ def tally(bodies):
 def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earlier=False, syntax=None,
                     receivers=RECEIVERS, draft_namespace=False):
     syntax_headers = SDO_HEADERS if syntax is None else syntax
+    module_edition = "earlier" if earlier else "draft" if draft_namespace else "release"
     if headers.keys() & VIEW_METHODS.keys():
         builtin_arguments(snapshot)
     if builtin_schema.CREATE in headers:
@@ -1485,6 +1492,8 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
         class_fields(snapshot)
     layout = closure_schema.layout(rows(snapshot, FUNCTION_TABLE, 3)) if closure_schema.CREATE in headers else None
     requests = ()
+    if headers.keys() & module_schema.METHODS.keys():
+        module_schema.exports(rows(snapshot, module_schema.EXPORTS, 3), draft=draft_namespace)
     if headers.keys() & module_schema.REQUESTS.keys():
         requests = module_schema.layout(lambda name: rows(snapshot, name, 3), draft=draft_namespace)
     algorithms = []
@@ -1568,6 +1577,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
                                          early=early if clause == strict_schema.IS_STRICT else (),
                                          layout=layout if clause == closure_schema.CREATE else None,
                                          request_records=requests if clause in module_schema.REQUESTS else (),
+                                         module_edition=module_edition if clause in module_schema.METHODS else "release",
                                          conflicts=conflicts if clause == strict_schema.IS_STRICT else (),
                                          restrictions=restrictions if production.startswith("Identifier : ") else None,
                                          lexical=lexical if clause == constant_grammar.CLAUSE

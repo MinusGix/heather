@@ -12,6 +12,7 @@ import sys
 from probe_results import check_bundle
 
 import draft
+import module_schema
 import fixed_width
 import width_notes
 from structured import require
@@ -256,6 +257,12 @@ theorem {alias}_pattern_agrees<S>(
 {{
     Refl()
 }}""")
+    elif rule.clause == module_schema.RESOLVE and name == "Module::same_binding_name":
+        parts.append(f"""theorem {alias}_agrees(a, b: Module::BindingName): {alias}(a, b) = {name}(a, b) {{
+    match (a, b) {{
+        _ => Refl(),
+    }}
+}}""")
     elif rule.name == "Number.isFinite":
         # The single finite-Number test in the draft replaces two early exits.
         parts.append(f"""theorem {alias}_agrees(value: Value): {alias}(value) = {name}(value) {{
@@ -305,6 +312,7 @@ import binding_access;
 import declarative;
 import module_bindings;
 import module_requests;
+import module_resolution;
 import block_instantiation;
 import function_creation;
 import builtin_creation;
@@ -395,6 +403,12 @@ import references;"""]
         # The projection to the two lists is the same on shared inputs.
         headers = {k: v for k, v in HEADERS.items() if k not in ADDED}
         headers = descriptor_model.earlier_headers(headers)
+        headers[module_schema.SYNTHETIC] = module_schema.OLD_SYNTHETIC
+        note = ("Synthetic ResolveExport in ES2025 takes only the name. Compare its answer on that input "
+                "and thread the untouched visit list through the adapter.")
+        if restrictions is not None:
+            restrictions.append(note)
+        parts.append("// " + note)
         headers[builtin_schema.CREATE] = headers[builtin_schema.CREATE].replace("optional _async_: a Boolean, ", "")
         headers["sec-requireobjectcoercible"] = "RequireObjectCoercible ( " + ARGUMENT + VALUE_RESULT
         headers[INITIALIZE] = headers[INITIALIZE].replace(" or a built-in function object", "")

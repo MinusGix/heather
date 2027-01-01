@@ -62,3 +62,28 @@ def records(layout):
     blocks.extend(record.block() for record in layout)
     blocks.append("""    fn Loaded::request(row: Loaded) → Request { Request::mk(row.specifier, row.attributes) }""")
     return "namespace Module {\n" + "\n\n".join(blocks) + "\n}"
+
+# Method calls use the abstract Module Record interface. Concrete
+# definitions retain their receiver, even when two signatures agree.
+RESOLVE = "sec-resolveexport"
+SYNTHETIC = "sec-smr-resolveexport"
+VISITED = "a List of Records with fields [[Module]] (a Module Record) and [[ExportName]] (a String)"
+RESOLUTION = "a ResolvedBinding Record, *null*, or ~ambiguous~"
+RESOLVE_HEADER = f"ResolveExport ( _exportName_: a String, optional _resolveSet_: {VISITED}, ): {RESOLUTION}"
+OLD_SYNTHETIC = "ResolveExport ( _exportName_: a String, ): a ResolvedBinding Record or *null*"
+METHODS = {RESOLVE: RESOLVE_HEADER, SYNTHETIC: RESOLVE_HEADER}
+RECEIVERS = {RESOLVE: "a Source Text Module Record", SYNTHETIC: "a Synthetic Module Record"}
+RECORDS = {RESOLVE: "SourceTextModule", SYNTHETIC: "SyntheticModule"}
+EXPORTS = "table-exportentry-records"
+
+
+def exports(rows, *, draft):
+    namespace = "~namespace~" if draft else "~all~"
+    expected = [
+        ["[[ExportName]]", "a String or *null*"],
+        ["[[ModuleRequest]]", "a ModuleRequest Record or *null*"],
+        ["[[ImportName]]", f"a String, *null*, {namespace}, or ~all-but-default~"],
+        ["[[LocalName]]", "a String or *null*"],
+    ]
+    if rows != expected:
+        raise ValueError(f"{EXPORTS}: unexpected fields for ExportEntry")

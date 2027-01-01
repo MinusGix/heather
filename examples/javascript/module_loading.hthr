@@ -1,0 +1,124 @@
+// Successful loading means the unique GetImportedModule lookup is
+// available at every edge. Only an indirect name or star needs
+// another ResolveExport call. Namespace requests terminate here.
+import self::module_frontier;
+
+namespace Module {
+    fn Leads(world: List<Query>, rows: List<Loaded>, e: ReExport) → Sort {
+        ∃ id: ℕ, get_imported_module(rows, e.request) = Some(id) ∧ match e.import_name {
+            NamespaceImport => Unit,
+            NamedImport(name) => Query::mk(id, name) ∈ world,
+        }
+    }
+
+    fn StarLeads(world: List<Query>, rows: List<Loaded>, key: JSString, r: Request) → Sort {
+        ∃ id: ℕ, get_imported_module(rows, r) = Some(id) ∧ Query::mk(id, key) ∈ world
+    }
+
+    fn Linked(world: List<Query>, key: JSString, s: Source) → Sort {
+        (∀ e ∈ s.exports.indirect, Leads(world, s.loaded, e))
+            ∧ (∀ r ∈ s.exports.stars, StarLeads(world, s.loaded, key, r))
+    }
+
+    fn Closed(g: Graph, world: List<Query>) → Sort {
+        ∀ q ∈ world, ∃ record: Record, g(q.module_id) = Some(record) ∧ match record {
+            TextModule(s) => Linked(world, q.name, s),
+            SyntheticModule(_) => Unit,
+        }
+    }
+
+    theorem stable_indirect(
+        world, seen: List<Query>, f, h: Resolver, rows: List<Loaded>, e: ReExport,
+        calls: StableCalls(world, seen, f, h),
+        edge: Leads(world, rows, e),
+    ): Stable(seen, follow_export(f, rows, e, seen), follow_export(h, rows, e, seen)) {
+        have ⟨id, one, ready⟩ := edge;
+        rw(follow_export, one);
+        match e.import_name generalizing (ready) {
+            NamespaceImport => stable_result(seen, Success(Resolved::mk(id, NamespaceName))),
+            NamedImport(key) => calls(Query::mk(id, key), ready, seen, λ _ m => m),
+        }
+    }
+
+    theorem stable_stars(world: List<Query>, f, h: Resolver, rows: List<Loaded>, key: JSString, stars: List<Request>):
+        (∀ r ∈ stars, StarLeads(world, rows, key, r))
+            → ∀ seen: List<Query>, StableCalls(world, seen, f, h)
+                → ∀ prior: Resolution, Stable(seen,
+                    scan_stars(f, rows, key, stars, seen, prior),
+                    scan_stars(h, rows, key, stars, seen, prior))
+    {
+        match stars {
+            [] => λ _ seen _ prior => stable_result(seen, prior),
+            [r, ..rest] with (ih) => λ edges seen calls prior => {
+                have ⟨id, one, hit⟩ := edges(r, Inl(Refl()));
+                have ⟨part, after, grew, left, right⟩ := calls(Query::mk(id, key), hit, seen, λ _ m => m);
+                have later := calls_later(world, seen, after, f, h, calls, grew);
+                have more := ih(λ s m => edges(s, Inr(m)), after, later);
+                rw(scan_stars, one, left, right);
+                apply stable_earlier(seen, after, _, _, grew);
+                match combine(prior, part) {
+                    Ambiguous => stable_result(after, Ambiguous),
+                    NoExport => more(NoExport),
+                    Success(t) => more(Success(t)),
+                }
+            },
+        }
+    }
+
+    theorem stable_entries(
+        world, seen: List<Query>, f, h: Resolver, s: Source, q: Query,
+        calls: StableCalls(world, seen, f, h),
+        edges: Linked(world, q.name, s),
+    ): Stable(seen, search_entries(f, s, q, seen), search_entries(h, s, q, seen)) {
+        rw(search_entries);
+        match s.exports.locals.find_by(λ x => x.external, q.name) {
+            Some(e) => stable_result(seen, Success(Resolved::mk(q.module_id, DirectName(e.local_name)))),
+            None => match p: s.exports.indirect.find_by(λ x => x.external, q.name) {
+                Some(e) => stable_indirect(world, seen, f, h, s.loaded, e, calls,
+                    edges.left(e, List::find_by_sound(p).left)),
+                None => match JSString.eq_bit(q.name, default_name) {
+                    true => stable_result(seen, NoExport),
+                    false => stable_stars(world, f, h, s.loaded, q.name, s.exports.stars,
+                        edges.right, seen, calls, NoExport),
+                },
+            },
+        }
+    }
+
+    theorem stable_text(
+        world, seen: List<Query>, f, h: Resolver, s: Source, q: Query,
+        more: ¬(q ∈ seen) → StableCalls(world, seen ++ [q], f, h),
+        edges: Linked(world, q.name, s),
+    ): Stable(seen, text_resolve(f, s, q, seen), text_resolve(h, s, q, seen)) {
+        rw(text_resolve);
+        match b: seen.any(λ r => q.module_id == r.module_id && q.name == r.name) {
+            true => stable_result(seen, NoExport),
+            false => stable_earlier(seen, seen ++ [q], _, _, advance_path(seen, q),
+                stable_entries(world, seen ++ [q], f, h, s, q, more(not_seen(q, seen, b)), edges)),
+        }
+    }
+
+    theorem stable_synthetic(names: List<JSString>, q: Query, seen: List<Query>):
+        Stable(seen, synthetic_resolve(names, q, seen), synthetic_resolve(names, q, seen))
+    {
+        rw(synthetic_resolve);
+        match names.any(λ n => n == q.name) {
+            true => stable_result(seen, Success(Resolved::mk(q.module_id, DirectName(q.name)))),
+            false => stable_result(seen, NoExport),
+        }
+    }
+
+    theorem stable_dispatch(
+        g: Graph, world, seen: List<Query>, f, h: Resolver, q: Query,
+        closed: Closed(g, world),
+        hit: q ∈ world,
+        more: ¬(q ∈ seen) → StableCalls(world, seen ++ [q], f, h),
+    ): Stable(seen, dispatch(g, f, q, seen), dispatch(g, h, q, seen)) {
+        have ⟨record, loaded, edges⟩ := closed(q, hit);
+        rw(dispatch, loaded);
+        match record generalizing (edges) {
+            SyntheticModule(xs) => stable_synthetic(xs, q, seen),
+            TextModule(s) => stable_text(world, seen, f, h, s, q, more, edges),
+        }
+    }
+}

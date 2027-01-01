@@ -189,7 +189,7 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
             optional = 2 if path.startswith("DataView.prototype.set") else 1
             require(len(params) == optional + 1, "expected optional byte order")
     for i, p in enumerate(params):
-        if kind == "AbstractOperationHead" and optional is None and p["kind"] == {"Optional": {}}:
+        if kind in ("AbstractOperationHead", "ConcreteMethodHead") and optional is None and p["kind"] == {"Optional": {}}:
             optional = i
         expected = "Optional" if optional is not None and i >= optional else "Normal"
         require(p["kind"] == {expected: {}}, "unexpected parameter kind")
@@ -308,6 +308,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     args = "".join(("optional " if optional is not None and i >= optional else "") + f"_{p['name']}_: {parameter_type(p)}, "
                    for i, p in enumerate(params))
     result = op["retTy"]
+    if name == "ResolveExport" and result == "a Resolved Binding Record, ~ambiguous~, or *null*":
+        result = "a ResolvedBinding Record, *null*, or ~ambiguous~"
     if name == "GetGeneratorKind" and result == "~async~, ~non-generator~, or ~sync~":
         result = "~non-generator~, ~sync~, or ~async~"
     if name in ("Completion", "IteratorClose", "IteratorCloseAll", "UpdateEmpty") and result == "completion record":
@@ -703,6 +705,11 @@ def audit(algorithm, calls, arities):
                 and calls.methods == {"!CreateImmutableBinding": 1, "!CreateMutableBinding": 2, "!HasBinding": 1,
                                       "!InitializeBinding": 2, "!SetMutableBinding": 1},
                 "unexpected calls in block declaration instantiation")
+    if algorithm.name == "SourceTextModuleRecord.ResolveExport":
+        syntax.add("InvokeMethodExpression")
+        require(calls.other == {"InvokeMethodExpression": 2} and calls.methods == {"ResolveExport": 2}
+                and calls.named == [Call("GetImportedModule", 2, "")] * 2,
+                "expected two loaded lookups and two recursive resolutions")
     if algorithm.name == "ModuleEnvironmentRecord.GetBindingValue":
         syntax.add("InvokeMethodExpression")
         require(calls.other["InvokeMethodExpression"] == 1 and calls.methods == {"?GetBindingValue": 1},

@@ -8178,6 +8178,87 @@
           </emu-alg>
         </emu-clause>
 
+          <emu-clause id="sec-resolveexport" type="concrete method">
+            <h1>
+              ResolveExport (
+                _exportName_: a String,
+                optional _resolveSet_: a List of Records with fields [[Module]] (a Module Record) and [[ExportName]] (a String),
+              ): a ResolvedBinding Record, *null*, or ~ambiguous~
+            </h1>
+            <dl class="header">
+              <dt>for</dt>
+              <dd>a Source Text Module Record _module_</dd>
+
+              <dt>description</dt>
+              <dd>
+                <p>ResolveExport attempts to resolve an imported binding to the actual defining module and local binding name. The defining module may be the module represented by the Module Record this method was invoked on or some other module that is imported by that module. The parameter _resolveSet_ is used to detect unresolved circular import/export paths. If a pair consisting of specific Module Record and _exportName_ is reached that is already in _resolveSet_, an import circularity has been encountered. Before recursively calling ResolveExport, a pair consisting of _module_ and _exportName_ is added to _resolveSet_.</p>
+                <p>If a defining module is found, a ResolvedBinding Record { [[Module]], [[BindingName]] } is returned. This record identifies the resolved binding of the originally requested export, unless this is the export of a namespace with no local binding. In this case, [[BindingName]] will be set to ~namespace~. If no definition was found or the request is found to be circular, *null* is returned. If the request is found to be ambiguous, ~ambiguous~ is returned.</p>
+              </dd>
+            </dl>
+
+            <emu-alg>
+              1. Assert: _module_.[[Status]] is not ~new~.
+              1. If _resolveSet_ is not present, set _resolveSet_ to a new empty List.
+              1. For each Record { [[Module]], [[ExportName]] } _r_ of _resolveSet_, do
+                1. If _module_ and _r_.[[Module]] are the same Module Record and _exportName_ is _r_.[[ExportName]], then
+                  1. Assert: This is a circular import request.
+                  1. Return *null*.
+              1. Append the Record { [[Module]]: _module_, [[ExportName]]: _exportName_ } to _resolveSet_.
+              1. For each ExportEntry Record _e_ of _module_.[[LocalExportEntries]], do
+                1. If _e_.[[ExportName]] is _exportName_, then
+                  1. Assert: _module_ provides the direct binding for this export.
+                  1. Return ResolvedBinding Record { [[Module]]: _module_, [[BindingName]]: _e_.[[LocalName]] }.
+              1. For each ExportEntry Record _e_ of _module_.[[IndirectExportEntries]], do
+                1. If _e_.[[ExportName]] is _exportName_, then
+                  1. Assert: _e_.[[ModuleRequest]] is not *null*.
+                  1. Let _importedModule_ be GetImportedModule(_module_, _e_.[[ModuleRequest]]).
+                  1. If _e_.[[ImportName]] is ~all~, then
+                    1. Assert: _module_ does not provide the direct binding for this export.
+                    1. Return ResolvedBinding Record { [[Module]]: _importedModule_, [[BindingName]]: ~namespace~ }.
+                  1. Assert: _module_ imports a specific binding for this export.
+                  1. Assert: _e_.[[ImportName]] is a String.
+                  1. Return _importedModule_.ResolveExport(_e_.[[ImportName]], _resolveSet_).
+              1. If _exportName_ is *"default"*, then
+                1. Assert: A `default` export was not explicitly defined by this module.
+                1. Return *null*.
+                1. NOTE: A `default` export cannot be provided by an `export * from "mod"` declaration.
+              1. Let _starResolution_ be *null*.
+              1. For each ExportEntry Record _e_ of _module_.[[StarExportEntries]], do
+                1. Assert: _e_.[[ModuleRequest]] is not *null*.
+                1. Let _importedModule_ be GetImportedModule(_module_, _e_.[[ModuleRequest]]).
+                1. Let _resolution_ be _importedModule_.ResolveExport(_exportName_, _resolveSet_).
+                1. If _resolution_ is ~ambiguous~, return ~ambiguous~.
+                1. If _resolution_ is not *null*, then
+                  1. Assert: _resolution_ is a ResolvedBinding Record.
+                  1. If _starResolution_ is *null*, then
+                    1. Set _starResolution_ to _resolution_.
+                  1. [id="step-resolveexport-conflict"] Else,
+                    1. Assert: There is more than one `*` export that includes the requested name.
+                    1. If _resolution_.[[Module]] and _starResolution_.[[Module]] are not the same Module Record, return ~ambiguous~.
+                    1. If _resolution_.[[BindingName]] is not _starResolution_.[[BindingName]], return ~ambiguous~.
+              1. Return _starResolution_.
+            </emu-alg>
+          </emu-clause>
+
+          <emu-clause id="sec-smr-resolveexport" type="concrete method">
+            <h1>
+              ResolveExport (
+                _exportName_: a String,
+                optional _resolveSet_: a List of Records with fields [[Module]] (a Module Record) and [[ExportName]] (a String),
+              ): a ResolvedBinding Record, *null*, or ~ambiguous~
+            </h1>
+            <dl class="header">
+              <dt>for</dt>
+              <dd>a Synthetic Module Record _module_</dd>
+            </dl>
+
+            <emu-alg>
+              1. NOTE: This implementation of ResolveExport does not use _resolveSet_.
+              1. If _module_.[[ExportNames]] does not contain _exportName_, return *null*.
+              1. Return ResolvedBinding Record { [[Module]]: _module_, [[BindingName]]: _exportName_ }.
+            </emu-alg>
+          </emu-clause>
+
       <emu-clause id="sec-GetImportedModule" type="abstract operation">
         <h1>
           GetImportedModule (
@@ -10894,6 +10975,68 @@
               </td>
               <td>
                 The name that is used to locally access the imported value from within the importing module.
+              </td>
+            </tr>
+          </table>
+        </emu-table>
+
+        <emu-table id="table-exportentry-records" caption="ExportEntry Record Fields" oldids="table-41">
+          <table>
+            <thead>
+              <tr>
+                <th>
+                  Field Name
+                </th>
+                <th>
+                  Value Type
+                </th>
+                <th>
+                  Meaning
+                </th>
+              </tr>
+            </thead>
+            <tr>
+              <td>
+                [[ExportName]]
+              </td>
+              <td>
+                a String or *null*
+              </td>
+              <td>
+                The name used to export this binding by this module.
+              </td>
+            </tr>
+            <tr>
+              <td>
+                [[ModuleRequest]]
+              </td>
+              <td>
+                a ModuleRequest Record or *null*
+              </td>
+              <td>
+                The ModuleRequest Record representing the |ModuleSpecifier| and import attributes of the |ExportDeclaration|. *null* if the |ExportDeclaration| does not have a |ModuleSpecifier|.
+              </td>
+            </tr>
+            <tr>
+              <td>
+                [[ImportName]]
+              </td>
+              <td>
+                a String, *null*, ~all~, or ~all-but-default~
+              </td>
+              <td>
+                The name under which the desired binding is exported by the module identified by [[ModuleRequest]]. *null* if the |ExportDeclaration| does not have a |ModuleSpecifier|. ~all~ is used for `export * as ns from "mod"` declarations. ~all-but-default~ is used for `export * from "mod"` declarations.
+              </td>
+            </tr>
+            <tr>
+              <td>
+                [[LocalName]]
+              </td>
+              <td>
+                a String or *null*
+              </td>
+              <td>
+                The name that is used to locally access the exported value from within the importing module. *null* if the exported value is not locally accessible from within the module.
               </td>
             </tr>
           </table>

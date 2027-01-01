@@ -1,0 +1,187 @@
+// A self-reference is only a cycle at the same name. The helper
+// equations keep the complete visit order in the result.
+import self::module_frontier;
+import self::module_loaded;
+
+namespace Module {
+    theorem text_step(
+        g: Graph, d: ℕ, q: Query, s: Source, seen: List<Query>,
+        src: g(q.module_id) = Some(TextModule(s)),
+    ): resolve_export(g, d, q, seen) = text_resolve(child(g, d), s, q, seen) {
+        rw(layer, dispatch, src);
+        Refl()
+    }
+
+    theorem repeated(
+        g: Graph, d: ℕ, q: Query, s: Source, seen: List<Query>,
+        src: g(q.module_id) = Some(TextModule(s)),
+        hit: q ∈ seen,
+    ): resolve_export(g, d, q, seen) = ResolvedExport(NoExport, seen) {
+        rw(text_step(g, d, q, s, seen, src), text_resolve, seen_self(q, seen, hit));
+        Refl()
+    }
+
+    theorem unseen(
+        g: Graph, d: ℕ, q: Query, s: Source, seen: List<Query>,
+        src: g(q.module_id) = Some(TextModule(s)),
+        fresh: seen.any(same_query(q)) = false,
+    ): resolve_export(g, d, q, seen) = search_entries(child(g, d), s, q, seen ++ [q]) {
+        rw(text_step(g, d, q, s, seen, src), text_resolve, fresh);
+        Refl()
+    }
+
+    theorem local_result(
+        next: Resolver, s: Source, q: Query, seen: List<Query>, e: LocalExport,
+        found: s.exports.locals.find_by(λ x => x.external, q.name) = Some(e),
+    ):
+        search_entries(next, s, q, seen) =
+        ResolvedExport(Success(Resolved::mk(q.module_id, DirectName(e.local_name))), seen)
+    {
+        rw(search_entries, found);
+        Refl()
+    }
+
+    theorem indirect_result(
+        next: Resolver, s: Source, q: Query, seen: List<Query>, e: ReExport,
+        absent: s.exports.locals.find_by(λ x => x.external, q.name) = None,
+        found: s.exports.indirect.find_by(λ x => x.external, q.name) = Some(e),
+    ): search_entries(next, s, q, seen) = follow_export(next, s.loaded, e, seen) {
+        rw(search_entries, absent, found);
+        Refl()
+    }
+
+    theorem no_default(
+        next: Resolver, s: Source, id: ℕ, seen: List<Query>,
+        absent: s.exports.locals.find_by(λ x => x.external, default_name) = None,
+        none: s.exports.indirect.find_by(λ x => x.external, default_name) = None,
+    ): search_entries(next, s, Query::mk(id, default_name), seen) = ResolvedExport(NoExport, seen) {
+        have name := Reflects::eq_true(_, JSString.eq_reflects(default_name, default_name), Refl());
+        rw(search_entries, absent, none, name);
+        Refl()
+    }
+
+    theorem find_single<A>(x: A, key: A → JSString): [x].find_by(key, key(x)) = Some(x) {
+        rw(List::find_by);
+        if h: key(x) = key(x) { Refl() } else { false_elim(h(Refl())) }
+    }
+
+    theorem skip_single<A>(
+        x: A, key: A → JSString, name: JSString,
+        apart: key(x) ≠ name,
+    ): [x].find_by(key, name) = None {
+        rw(List::find_by);
+        if h: key(x) = name { false_elim(apart(h)) } else { Refl() }
+    }
+
+    fn redirect(r: Loaded, name, other: JSString, locals: List<LocalExport>) → Source {
+        let e := ReExport::mk(name, r.request(), NamedImport(other));
+        Source::mk(Exports::mk(locals, [e], []), [r])
+    }
+
+    theorem follow_named(next: Resolver, r: Loaded, name, other: JSString, seen: List<Query>):
+        follow_export(next, [r], ReExport::mk(name, r.request(), NamedImport(other)), seen) =
+        next(Query::mk(r.module_id, other), seen)
+    {
+        rw(follow_export, just_loaded);
+        Refl()
+    }
+
+    theorem redirect_step(
+        g: Graph, d, id: ℕ, r: Loaded, name, other: JSString, locals: List<LocalExport>,
+        source: g(id) = Some(TextModule(redirect(r, name, other, locals))),
+        absent: locals.find_by(λ x => x.external, name) = None,
+    ): resolve(g, d, id, name) = child(g, d, Query::mk(r.module_id, other), [Query::mk(id, name)]) {
+        let q := Query::mk(id, name);
+        let s := redirect(r, name, other, locals);
+        let e := ReExport::mk(name, r.request(), NamedImport(other));
+        unseen(g, d, q, s, [], source, Refl()).trans(
+            indirect_result(child(g, d), s, q, [q], e, absent, find_single(e, λ x => x.external))
+        ).trans(follow_named(child(g, d), r, name, other, [q]))
+    }
+
+    // export { x } from "./self.mjs"
+    theorem self_cycle(
+        g: Graph, d: ℕ, r: Loaded, x: JSString,
+        self: g(r.module_id) = Some(TextModule(redirect(r, x, x, []))),
+    ):
+        resolve(g, 0, r.module_id, x) = NoDepth
+            ∧ resolve(g, Succ(d), r.module_id, x) = ResolvedExport(NoExport, [Query::mk(r.module_id, x)])
+    {
+        let q := Query::mk(r.module_id, x);
+        ⟨redirect_step(g, 0, r.module_id, r, x, x, [], self, Refl()),
+            redirect_step(g, Succ(d), r.module_id, r, x, x, [], self, Refl()).trans(
+                repeated(g, d, q, redirect(r, x, x, []), [q], self, Inl(Refl()))
+            )⟩
+    }
+
+    theorem fresh_name(id: ℕ, x, y: JSString, apart: y ≠ x):
+        [Query::mk(id, x)].any(same_query(Query::mk(id, y))) = false
+    {
+        have no := Reflects::eq_false(_, JSString.eq_reflects(y, x), apart);
+        have same := Reflects::eq_true(_, same_reflects(id, id), Refl());
+        rw(List::any, same_query, same, no);
+        Refl()
+    }
+
+    // export { y as x } from "./self.mjs"
+    // export { local as y }
+    theorem self_rename(
+        g: Graph, d: ℕ, r: Loaded, x, y, local: JSString,
+        apart: y ≠ x,
+        self: g(r.module_id) = Some(TextModule(redirect(r, x, y, [LocalExport::mk(y, local)]))),
+    ):
+        resolve(g, Succ(d), r.module_id, x) =
+        ResolvedExport(Success(Resolved::mk(r.module_id, DirectName(local))),
+            [Query::mk(r.module_id, x), Query::mk(r.module_id, y)])
+    {
+        let q := Query::mk(r.module_id, x);
+        let t := Query::mk(r.module_id, y);
+        let e := LocalExport::mk(y, local);
+        let s := redirect(r, x, y, [e]);
+        have first := redirect_step(g, Succ(d), r.module_id, r, x, y, [e], self,
+            skip_single(e, λ z => z.external, x, apart));
+        first.trans(unseen(g, d, t, s, [q], self, fresh_name(r.module_id, x, y, apart))).trans(
+            local_result(child(g, d), s, t, [q, t], e, find_single(e, λ z => z.external))
+        )
+    }
+
+    theorem unavailable(
+        g: Graph, d: ℕ, q: Query, seen: List<Query>,
+        empty: g(q.module_id) = None,
+    ): resolve_export(g, d, q, seen) = InvalidGraph {
+        rw(layer, dispatch, empty);
+        Refl()
+    }
+
+    // The Synthetic Module method ignores even a list that contains q.
+    theorem synthetic_step(
+        g: Graph, d: ℕ, q: Query, names: List<JSString>, seen: List<Query>,
+        src: g(q.module_id) = Some(SyntheticModule(names)),
+    ):
+        resolve_export(g, d, q, seen) =
+        if names.any(λ x => x == q.name) {
+            ResolvedExport(Success(Resolved::mk(q.module_id, DirectName(q.name))), seen)
+        } else {
+            ResolvedExport(NoExport, seen)
+        }
+    {
+        rw(layer, dispatch, src);
+        Refl()
+    }
+
+    theorem synthetic_hit(
+        g: Graph, d: ℕ, q: Query, names: List<JSString>, seen: List<Query>,
+        src: g(q.module_id) = Some(SyntheticModule(names)),
+        exported: q.name ∈ names,
+    ):
+        resolve_export(g, d, q, seen) =
+        ResolvedExport(Success(Resolved::mk(q.module_id, DirectName(q.name))), seen)
+    {
+        have test: names.any(λ x => x == q.name) = true := List::any_iff.mpr(⟨q.name, exported,
+            Reflects::eq_true(_, JSString.eq_reflects(q.name, q.name), Refl())⟩);
+        rw(synthetic_step(g, d, q, names, seen, src), test);
+        Refl()
+    }
+
+    theorem default_key: default_name = JSString::ascii("default") { Refl() }
+}

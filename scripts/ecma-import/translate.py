@@ -97,6 +97,7 @@ import declarative
 import module_model
 import module_schema
 import request_model
+import resolve_model
 import block_model
 import arguments_model
 import arguments_methods
@@ -115,7 +116,7 @@ import closure_model
 import closure_schema
 import promotion_model
 from source import ARGUMENT_METHODS, ARGUMENT_OBJECTS, BUILTINS, CLOSURES, PROMOTION, PROMOTE, IS_CTOR
-from source import MODULE_REQUESTS, MODULE_BINDINGS, MODULE_HEADERS, DECLARATIVE, DECLARATIVE_HEADERS, BLOCK_CODE, BLOCK_INIT
+from source import MODULE_RESOLUTION, MODULE_REQUESTS, MODULE_BINDINGS, MODULE_HEADERS, DECLARATIVE, DECLARATIVE_HEADERS, BLOCK_CODE, BLOCK_INIT
 from conversions import conversion
 from extensibility import extensibility
 from instances import instance_operation
@@ -621,6 +622,8 @@ def emit(algorithm):
             return declarative.emit(algorithm), None
         if algorithm.clause in MODULE_HEADERS:
             return module_model.emit(algorithm), None
+        if algorithm.clause in module_schema.METHODS:
+            return resolve_model.emit(algorithm), None
         if algorithm.clause in module_schema.REQUESTS:
             return request_model.emit(algorithm), None
         if algorithm.clause in ACCESS_HEADERS:
@@ -794,6 +797,8 @@ def destination(algorithm):
         return MODULE_BINDINGS
     if algorithm.clause in module_schema.REQUESTS:
         return MODULE_REQUESTS
+    if algorithm.clause in module_schema.METHODS:
+        return MODULE_RESOLUTION
     if algorithm.clause in ACCESS_HEADERS:
         return BINDING_ACCESS
     if algorithm.clause in BINDING_HEADERS:
@@ -808,7 +813,7 @@ def generate(algorithms, corrections=CORRECTIONS):
     files = {path: [notice + "import self::" + module + ";"] for path, module in
              ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"),
               (DECLARATIVE, "declarative_inputs"), (MODULE_BINDINGS, "module_record_inputs"),
-              (MODULE_REQUESTS, "values"), (BLOCK_CODE, "block_inputs"),
+              (MODULE_REQUESTS, "values"), (MODULE_RESOLUTION, "module_graph"), (BLOCK_CODE, "block_inputs"),
               (BINDINGS, "algorithms"), (BINDING_ACCESS, "binding_access_inputs"),
               (CONVERSIONS, "coercion"), (NUMBER_OPERATIONS, "number_data"),
               (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),

@@ -1,0 +1,77 @@
+// ExportEntry shapes *after* ParseModule partitions its lists.
+// An indirect namespace entry has an explicit export name. A star
+// entry has only a request and never re-exports default implicitly.
+import self::module_requests;
+import std::data::list::keyed;
+
+namespace Module {
+    struct LocalExport {
+        external: JSString,
+        local_name: JSString,
+    }
+
+    struct ReExport {
+        external: JSString,
+        request: Request,
+        import_name: ImportName,
+    }
+
+    struct Exports {
+        locals: List<LocalExport>,
+        indirect: List<ReExport>,
+        stars: List<Request>,
+    }
+
+    struct Source {
+        exports: Exports,
+        loaded: List<Loaded>,
+    }
+
+    // This graph contains the two concrete Module Record kinds in
+    // ECMA-262. The host chooses the identities. No lookup on a new
+    // or unavailable module can yield a spec result.
+    inductive Record {
+        TextModule(source: Source),
+        SyntheticModule(export_names: List<JSString>),
+    }
+
+    fn Graph → Sort { ℕ → Option<Record> }
+
+    struct Query {
+        module_id: ℕ,
+        name: JSString,
+    }
+
+    inductive BindingName {
+        DirectName(name: JSString),
+        NamespaceName,
+    }
+
+    struct Resolved {
+        module_id: ℕ,
+        binding: BindingName,
+    }
+
+    inductive Resolution {
+        NoExport,
+        Ambiguous,
+        Success(binding: Resolved),
+    }
+
+    // Keep failed assertions and exhausted recursion outside Resolution.
+    // The mutable resolveSet list is threaded through recursive calls.
+    inductive Search {
+        InvalidGraph,
+        NoDepth,
+        ResolvedExport(answer: Resolution, visited: List<Query>),
+    }
+
+    fn Resolver → Sort { Query → List<Query> → Search }
+
+    fn recurse(body: Resolver → Resolver, depth: ℕ) → Resolver {
+        match depth {
+            Zero => body(λ _ _ => NoDepth),
+            Succ(_) with (next) => body(next),
+        }
+    }
+}

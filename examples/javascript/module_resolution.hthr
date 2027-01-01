@@ -1,0 +1,116 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::module_graph;
+
+// ECMA-262 #sec-resolveexport
+fn Module::same_binding_name(a, b: Module::BindingName) → Bool {
+    match (a, b) {
+        (NamespaceName, NamespaceName) => true,
+        (DirectName(x), DirectName(y)) => x == y,
+        _ => false,
+    }
+}
+
+fn Module::combine(prior, part: Module::Resolution) → Module::Resolution {
+    match part {
+        Ambiguous => Ambiguous,
+        NoExport => prior,
+        Success(x) => match prior {
+            NoExport => Success(x),
+            Ambiguous => Ambiguous,
+            Success(y) => {
+                if x.module_id == y.module_id && Module::same_binding_name(x.binding, y.binding) {
+                    Success(y)
+                } else {
+                    Ambiguous
+                }
+            },
+        },
+    }
+}
+
+fn Module::scan_stars(
+    next: Module::Resolver,
+    loaded: List<Module::Loaded>,
+    name: JSString,
+    stars: List<Module::Request>,
+) → List<Module::Query> → Module::Resolution → Module::Search {
+    match stars {
+        [] => λ seen prior => ResolvedExport(prior, seen),
+        [request, .._] with (more) => λ seen prior => match Module::get_imported_module(loaded, request) {
+            None => InvalidGraph,
+            Some(id) => match next(Module::Query::mk(id, name), seen) {
+                InvalidGraph => InvalidGraph,
+                NoDepth => NoDepth,
+                ResolvedExport(part, after) => match Module::combine(prior, part) {
+                    Ambiguous => ResolvedExport(Ambiguous, after),
+                    NoExport => more(after, NoExport),
+                    Success(r) => more(after, Success(r)),
+                },
+            },
+        },
+    }
+}
+
+fn Module::follow_export(
+    next: Module::Resolver,
+    loaded: List<Module::Loaded>,
+    entry: Module::ReExport,
+    seen: List<Module::Query>,
+) → Module::Search {
+    match Module::get_imported_module(loaded, entry.request) {
+        None => InvalidGraph,
+        Some(id) => match entry.import_name {
+            NamespaceImport => ResolvedExport(Success(Module::Resolved::mk(id, NamespaceName)), seen),
+            NamedImport(key) => next(Module::Query::mk(id, key), seen),
+        },
+    }
+}
+
+fn Module::default_name → JSString { JSString::ascii("default") }
+
+fn Module::search_entries(
+    next: Module::Resolver,
+    source: Module::Source,
+    query: Module::Query,
+    seen: List<Module::Query>,
+) → Module::Search {
+    let exports := source.exports;
+    match exports.locals.find_by(λ x => x.external, query.name) {
+        Some(e) => ResolvedExport(
+            Success(Module::Resolved::mk(query.module_id, DirectName(e.local_name))), seen,
+        ),
+        None => match exports.indirect.find_by(λ x => x.external, query.name) {
+            Some(e) => Module::follow_export(next, source.loaded, e, seen),
+            None => {
+                if query.name == Module::default_name {
+                    ResolvedExport(NoExport, seen)
+                } else {
+                    Module::scan_stars(next, source.loaded, query.name, exports.stars, seen, NoExport)
+                }
+            },
+        },
+    }
+}
+
+fn Module::text_resolve(
+    next: Module::Resolver,
+    source: Module::Source,
+    query: Module::Query,
+    seen: List<Module::Query>,
+) → Module::Search {
+    if seen.any(λ r => query.module_id == r.module_id && query.name == r.name) {
+        ResolvedExport(NoExport, seen)
+    } else {
+        Module::search_entries(next, source, query, seen ++ [query])
+    }
+}
+
+// ECMA-262 #sec-smr-resolveexport
+fn Module::synthetic_resolve(names: List<JSString>, query: Module::Query, seen: List<Module::Query>) → Module::Search {
+    if names.any(λ name => name == query.name) {
+        ResolvedExport(Success(Module::Resolved::mk(query.module_id, DirectName(query.name))), seen)
+    } else {
+        ResolvedExport(NoExport, seen)
+    }
+}

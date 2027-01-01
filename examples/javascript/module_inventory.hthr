@@ -1,0 +1,170 @@
+// A star call keeps the current name. A named re-export can only
+// change it to a name recorded in an indirect ExportEntry.
+import self::module_bound;
+import std::data::list::flatten;
+
+namespace Module {
+    fn edge_name(e: ReExport) → List<JSString> {
+        match e.import_name {
+            NamedImport(key) => [key],
+            NamespaceImport => [],
+        }
+    }
+
+    fn targets(g: Graph, id: ℕ) → List<JSString> {
+        match g(id) {
+            Some(TextModule(s)) => s.exports.indirect.flat_map(edge_name),
+            _ => [],
+        }
+    }
+
+    fn possible(g: Graph, ids: List<ℕ>, first: JSString) → List<JSString> {
+        [first, ..ids.flat_map(targets(g))]
+    }
+
+    fn queries(ids: List<ℕ>, names: List<JSString>) → List<Query> {
+        ids.flat_map(λ id => names.map(λ name => Query::mk(id, name)))
+    }
+
+    fn inventory(g: Graph, ids: List<ℕ>, first: JSString) → List<Query> {
+        queries(ids, possible(g, ids, first))
+    }
+
+    theorem query_in(
+        ids: List<ℕ>, names: List<JSString>, id: ℕ, name: JSString,
+        known: id ∈ ids,
+        found: name ∈ names,
+    ): Query::mk(id, name) ∈ queries(ids, names) {
+        List::mem_flat_map.mpr(⟨id, known, Mem::map.mpr(⟨name, found, Refl()⟩)⟩)
+    }
+
+    theorem query_parts(
+        ids: List<ℕ>, names: List<JSString>, q: Query,
+        hit: q ∈ queries(ids, names),
+    ): q.module_id ∈ ids ∧ q.name ∈ names {
+        have ⟨id, known, row⟩ := List::mem_flat_map.mp(hit);
+        have ⟨name, present, eq⟩ := Mem::map.mp(row);
+        rw(-eq);
+        ⟨known, present⟩
+    }
+
+    theorem starts(g: Graph, ids: List<ℕ>, q: Query, hit: q.module_id ∈ ids): q ∈ inventory(g, ids, q.name) {
+        match q generalizing (hit) {
+            Query::mk(id, name) => query_in(ids, possible(g, ids, name), id, name, hit, Inl(Refl())),
+        }
+    }
+
+    theorem reachable_name(
+        g: Graph, ids: List<ℕ>, first: JSString, q: Query,
+        known: q.module_id ∈ ids,
+        s: Source,
+        loaded: g(q.module_id) = Some(TextModule(s)),
+        e: ReExport,
+        inside: e ∈ s.exports.indirect,
+        key: JSString,
+        hit: key ∈ edge_name(e),
+    ): key ∈ possible(g, ids, first) {
+        have there: key ∈ targets(g, q.module_id) := { rw(targets, loaded); List::mem_flat_map.mpr(⟨e, inside, hit⟩) };
+        Inr(List::mem_flat_map.mpr(⟨q.module_id, known, there⟩))
+    }
+
+    fn LoadedRequest(ids: List<ℕ>, rows: List<Loaded>, r: Request) → Sort {
+        ∃ id ∈ ids, get_imported_module(rows, r) = Some(id)
+    }
+
+    fn Complete(ids: List<ℕ>, s: Source) → Sort {
+        (∀ e ∈ s.exports.indirect, LoadedRequest(ids, s.loaded, e.request))
+            ∧ (∀ r ∈ s.exports.stars, LoadedRequest(ids, s.loaded, r))
+    }
+
+    fn LoadedGraph(g: Graph, ids: List<ℕ>) → Sort {
+        ∀ id ∈ ids, ∃ record: Record, g(id) = Some(record) ∧ match record {
+            TextModule(s) => Complete(ids, s),
+            SyntheticModule(_) => Unit,
+        }
+    }
+
+    theorem loaded_edges(
+        g: Graph, ids: List<ℕ>, first: JSString, q: Query, s: Source,
+        hit: q ∈ inventory(g, ids, first),
+        loaded: g(q.module_id) = Some(TextModule(s)),
+        complete: Complete(ids, s),
+    ): Linked(inventory(g, ids, first), q.name, s) {
+        let names := possible(g, ids, first);
+        have ⟨known, named⟩ := query_parts(ids, names, q, hit);
+        ⟨
+            λ e m => {
+                have ⟨id, target, found⟩ := complete.left(e, m);
+                have accounted := reachable_name(g, ids, first, q, known, s, loaded, e, m);
+                ⟨id, found, ?linked⟩;
+                ?linked := {
+                    rw(edge_name) in accounted;
+                    match e.import_name generalizing (accounted) {
+                        NamespaceImport => Triv,
+                        NamedImport(key) => query_in(ids, names, id, key, target, accounted(key, Inl(Refl()))),
+                    }
+                };
+            },
+            λ r m => {
+                have ⟨id, target, found⟩ := complete.right(r, m);
+                ⟨id, found, query_in(ids, names, id, q.name, target, named)⟩
+            },
+        ⟩
+    }
+
+    theorem finite_closed(
+        g: Graph, ids: List<ℕ>,
+        valid: LoadedGraph(g, ids),
+        first: JSString,
+    ): Closed(g, inventory(g, ids, first)) {
+        λ q hit => {
+            have known := query_parts(ids, possible(g, ids, first), q, hit).left;
+            have ⟨record, loaded, complete⟩ := valid(q.module_id, known);
+            ⟨record, loaded, ?ok⟩;
+            ?ok := match record generalizing (loaded, complete) {
+                TextModule(s) => loaded_edges(g, ids, first, q, s, hit, loaded, complete),
+                SyntheticModule(_) => Triv,
+            };
+        }
+    }
+
+    fn resolve_loaded(g: Graph, ids: List<ℕ>, q: Query) → Search {
+        resolve_export(g, inventory(g, ids, q.name).len(), q, [])
+    }
+
+    theorem finite_stable(
+        g: Graph, ids: List<ℕ>,
+        valid: LoadedGraph(g, ids),
+        q: Query,
+        member: q.module_id ∈ ids,
+        seen: List<Query>, depth: ℕ,
+        enough_depth: inventory(g, ids, q.name).len() <= depth,
+    ):
+        Stable(seen, resolve_export(g, inventory(g, ids, q.name).len(), q, seen),
+            resolve_export(g, depth, q, seen))
+    {
+        bounded(g, inventory(g, ids, q.name), finite_closed(g, ids, valid, q.name),
+            q, starts(g, ids, q, member), seen, depth, enough_depth)
+    }
+
+    theorem terminates(g: Graph, ids: List<ℕ>, valid: LoadedGraph(g, ids), q: Query, member: q.module_id ∈ ids):
+        ∃ answer: Resolution, ∃ after: List<Query>, resolve_loaded(g, ids, q) = ResolvedExport(answer, after)
+    {
+        let d := inventory(g, ids, q.name).len();
+        have ⟨answer, path, _, result, _⟩ := finite_stable(g, ids, valid, q, member, [], d, by omega);
+        ⟨answer, path, result⟩
+    }
+
+    theorem list_independent(
+        g: Graph, ids, other: List<ℕ>, q: Query,
+        xs: LoadedGraph(g, ids),
+        ys: LoadedGraph(g, other),
+        left: q.module_id ∈ ids,
+        right: q.module_id ∈ other,
+    ): resolve_loaded(g, ids, q) = resolve_loaded(g, other, q) {
+        let d := inventory(g, ids, q.name).len() + inventory(g, other, q.name).len();
+        have ⟨_, _, _, a, b⟩ := finite_stable(g, ids, xs, q, left, [], d, by omega);
+        have ⟨_, _, _, c, e⟩ := finite_stable(g, other, ys, q, right, [], d, by omega);
+        a.trans(b.symm).trans(e).trans(c.symm)
+    }
+}

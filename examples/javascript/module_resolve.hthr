@@ -1,0 +1,32 @@
+// A missing graph entry reports an invalid invocation. Both kinds
+// use the same module identity space.
+import self::module_resolution;
+
+namespace Module {
+    fn dispatch(g: Graph, next: Resolver, q: Query, visited: List<Query>) → Search {
+        match g(q.module_id) {
+            None => InvalidGraph,
+            Some(TextModule(s)) => text_resolve(next, s, q, visited),
+            Some(SyntheticModule(xs)) => synthetic_resolve(xs, q, visited),
+        }
+    }
+
+    fn resolve_export(g: Graph, depth: ℕ) → Resolver { recurse(dispatch(g), depth) }
+
+    fn child(g: Graph, depth: ℕ) → Resolver {
+        match depth {
+            Zero => λ _ _ => NoDepth,
+            Succ(n) => resolve_export(g, n),
+        }
+    }
+
+    theorem layer(g: Graph, d: ℕ): resolve_export(g, d) = dispatch(g, child(g, d)) {
+        match d {
+            _ => Refl(),
+        }
+    }
+
+    fn resolve(g: Graph, depth, id: ℕ, name: JSString) → Search {
+        resolve_export(g, depth, Query::mk(id, name), [])
+    }
+}

@@ -1,0 +1,177 @@
+// A resolved *string* binding is local to its final Module Record.
+// In particular, it cannot be the intermediate name of a re-export.
+import self::module_conflicts;
+
+namespace Module {
+    fn Declares(record: Record, key: JSString) → Sort {
+        match record {
+            TextModule(s) => ∃ e ∈ s.exports.locals, e.local_name = key,
+            SyntheticModule(xs) => key ∈ xs,
+        }
+    }
+
+    fn Owner(g: Graph, id: ℕ, key: JSString) → Sort {
+        ∃ record: Record, g(id) = Some(record) ∧ Declares(record, key)
+    }
+
+    fn Origin(g: Graph, answer: Resolution) → Sort {
+        match answer {
+            Success(r) => match r.binding {
+                DirectName(name) => Owner(g, r.module_id, name),
+                NamespaceName => Unit,
+            },
+            _ => Unit,
+        }
+    }
+
+    fn Rooted(g: Graph, run: Search) → Sort {
+        match run {
+            ResolvedExport(answer, _) => Origin(g, answer),
+            _ => Unit,
+        }
+    }
+
+    fn Reports(g: Graph, f: Resolver) → Sort {
+        ∀ q: Query, ∀ path: List<Query>, Rooted(g, f(q, path))
+    }
+
+    theorem merged(g: Graph, prior, part: Resolution):
+        Origin(g, prior) → Origin(g, part) → Origin(g, combine(prior, part))
+    {
+        match (prior, part) {
+            (Success(x), Success(y)) => λ left _ => {
+                rw(two_paths);
+                match agrees(y, x) {
+                    true => left,
+                    false => Triv,
+                }
+            },
+            (NoExport, _) => λ _ right => { rw(neutral(_).right); right },
+            (_, NoExport) => λ left _ => { rw(neutral(_).left); left },
+            _ => λ _ _ => Triv,
+        }
+    }
+
+    theorem origin_stars(
+        g: Graph, next: Resolver,
+        step: Reports(g, next),
+        loaded: List<Loaded>, key: JSString, stars: List<Request>,
+    ): ∀ seen: List<Query>, ∀ prior: Resolution, Origin(g, prior)
+        → Rooted(g, scan_stars(next, loaded, key, stars, seen, prior))
+    {
+        match stars {
+            [] => λ _ _ initial => initial,
+            [request, ..rest] with (ih) => λ path prior initial => {
+                rw(scan_stars);
+                match Module::get_imported_module(loaded, request) {
+                    None => Triv,
+                    Some(id) => {
+                        let q := Query::mk(id, key);
+                        have ok := step(q, path);
+                        match next(q, path) generalizing (ok) {
+                            NoDepth => Triv,
+                            InvalidGraph => Triv,
+                            ResolvedExport(part, after) => {
+                                have both := merged(g, prior, part, initial, ok);
+                                match combine(prior, part) generalizing (both) {
+                                    Ambiguous => Triv,
+                                    NoExport => ih(after, NoExport, both),
+                                    Success(x) => ih(after, Success(x), both),
+                                }
+                            },
+                        }
+                    },
+                }
+            },
+        }
+    }
+
+    theorem origin_indirect(
+        g: Graph, next: Resolver,
+        step: Reports(g, next),
+        loaded: List<Loaded>, e: ReExport, seen: List<Query>,
+    ): Rooted(g, follow_export(next, loaded, e, seen)) {
+        rw(follow_export);
+        match get_imported_module(loaded, e.request) {
+            None => Triv,
+            Some(id) => match e.import_name {
+                NamespaceImport => Triv,
+                NamedImport(key) => step(Query::mk(id, key), seen),
+            },
+        }
+    }
+
+    theorem origin_entries(
+        g: Graph, next: Resolver,
+        step: Reports(g, next),
+        s: Source, q: Query, seen: List<Query>,
+        loaded: g(q.module_id) = Some(TextModule(s)),
+    ): Rooted(g, search_entries(next, s, q, seen)) {
+        rw(search_entries);
+        match h: s.exports.locals.find_by(λ x => x.external, q.name) {
+            Some(e) => ⟨TextModule(s), loaded, e, List::find_by_sound(h).left, Refl()⟩,
+            None => match s.exports.indirect.find_by(λ x => x.external, q.name) {
+                Some(e) => origin_indirect(g, next, step, s.loaded, e, seen),
+                None => match JSString.eq_bit(q.name, default_name) {
+                    true => Triv,
+                    false => origin_stars(g, next, step, s.loaded, q.name, s.exports.stars, seen, NoExport, Triv),
+                },
+            },
+        }
+    }
+
+    theorem origin_synthetic(
+        g: Graph, xs: List<JSString>, q: Query, seen: List<Query>,
+        loaded: g(q.module_id) = Some(SyntheticModule(xs)),
+    ): Rooted(g, synthetic_resolve(xs, q, seen)) {
+        rw(synthetic_resolve);
+        match h: xs.any(λ name => name == q.name) {
+            true => {
+                have ⟨key, m, yes⟩ := List::any_iff.mp(h);
+                have eq := JSString.eq_reflects(key, q.name).left(yes);
+                ⟨SyntheticModule(xs), loaded, mem_move(eq, m)⟩
+            },
+            false => Triv,
+        }
+    }
+
+    theorem origin_text(
+        g: Graph, next: Resolver,
+        step: Reports(g, next),
+        s: Source, q: Query, seen: List<Query>,
+        loaded: g(q.module_id) = Some(TextModule(s)),
+    ): Rooted(g, text_resolve(next, s, q, seen)) {
+        rw(text_resolve);
+        match seen.any(λ r => q.module_id == r.module_id && q.name == r.name) {
+            true => Triv,
+            false => origin_entries(g, next, step, s, q, seen ++ [q], loaded),
+        }
+    }
+
+    theorem origin_dispatch(g: Graph, next: Resolver, step: Reports(g, next)): Reports(g, dispatch(g, next)) {
+        λ q seen => {
+            rw(dispatch);
+            match h: g(q.module_id) {
+                None => Triv,
+                Some(TextModule(s)) => origin_text(g, next, step, s, q, seen, h),
+                Some(SyntheticModule(xs)) => origin_synthetic(g, xs, q, seen, h),
+            }
+        }
+    }
+
+    theorem reports(g: Graph, depth: ℕ): Reports(g, resolve_export(g, depth)) {
+        match depth {
+            Zero => origin_dispatch(g, λ _ _ => NoDepth, λ _ _ => Triv),
+            Succ(n) with (ih) => origin_dispatch(g, resolve_export(g, n), ih),
+        }
+    }
+
+    theorem owner_of_resolution(
+        g: Graph, depth: ℕ, q: Query, before, after: List<Query>, id: ℕ, key: JSString,
+        ok: resolve_export(g, depth, q, before) = ResolvedExport(Success(Resolved::mk(id, DirectName(key))), after),
+    ): Owner(g, id, key) {
+        have h := reports(g, depth, q, before);
+        rw(ok) in h;
+        h
+    }
+}

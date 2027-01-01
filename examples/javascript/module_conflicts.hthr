@@ -1,0 +1,163 @@
+// A star resolution summarizes the set of bindings seen so far.
+// NoExport means zero, Success exactly one, Ambiguous at least two.
+import self::module_resolve;
+
+namespace Module {
+    fn key_of(x: BindingName) → Option<JSString> {
+        match x {
+            DirectName(k) => Some(k),
+            NamespaceName => None,
+        }
+    }
+
+    theorem name_test(x, y: BindingName): same_binding_name(x, y) = true ↔ x = y {
+        match (x, y) {
+            (DirectName(a), DirectName(b)) => {
+                have test := reflects_true_iff(_, JSString.eq_reflects(a, b));
+                ⟨λ h => cong_fn(DirectName, test.mp(h)), λ h => test.mpr(Option::some_inj(cong_fn(key_of, h)))⟩
+            },
+            (NamespaceName, NamespaceName) => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+            (DirectName(a), NamespaceName) =>
+                ⟨λ h => impossible_ft(h), λ h => false_elim(Option::none_ne_some(cong_fn(key_of, h.symm)))⟩,
+            (NamespaceName, DirectName(b)) =>
+                ⟨λ h => impossible_ft(h), λ h => false_elim(Option::none_ne_some(cong_fn(key_of, h)))⟩,
+        }
+    }
+
+    fn agrees(a, b: Resolved) → Bool {
+        a.module_id == b.module_id && same_binding_name(a.binding, b.binding)
+    }
+
+    theorem unpack_binding(a: Resolved): Resolved::mk(a.module_id, a.binding) = a {
+        match a {
+            _ => Refl(),
+        }
+    }
+
+    theorem agreement(a, b: Resolved): agrees(a, b) = true ↔ a = b {
+        ⟨
+            λ h => {
+                have ⟨same, eq⟩ := Bool::and_true_iff.mp(h);
+                have name := name_test(a.binding, b.binding).mp(eq);
+                have id := same_reflects(a.module_id, b.module_id).left(same);
+                rw(-unpack_binding(a), -unpack_binding(b), name, id);
+                Refl()
+            },
+            λ h => {
+                rw(h);
+                Bool::and_true_iff.mpr(⟨Reflects::eq_true(_, same_reflects(b.module_id, b.module_id), Refl()),
+                    name_test(b.binding, b.binding).mpr(Refl())⟩)
+            },
+        ⟩
+    }
+
+    theorem two_paths(x, y: Resolved): combine(Success(x), Success(y)) =
+        if agrees(y, x) { Success(x) } else { Ambiguous }
+    {
+        Refl()
+    }
+
+    theorem same_target(x, y: Resolved, same: x = y): combine(Success(x), Success(y)) = Success(x) {
+        rw(two_paths, agreement(y, x).mpr(same.symm));
+        Refl()
+    }
+
+    theorem conflict(x, y: Resolved, apart: x ≠ y): combine(Success(x), Success(y)) = Ambiguous {
+        have diff := Bool::eq_false_of_not_true(λ h => apart(agreement(y, x).mp(h).symm));
+        rw(two_paths, diff);
+        Refl()
+    }
+
+    // A probe asks whether all bindings found so far fit one
+    // candidate. None permits no bindings and distinguishes the empty
+    // search from a singleton, even without a second binding to test.
+    fn Fits(answer: Resolution, candidate: Option<Resolved>) → Sort {
+        match answer {
+            NoExport => Unit,
+            Ambiguous => Empty,
+            Success(x) => Some(x) = candidate,
+        }
+    }
+
+    theorem split(prior, part: Resolution, test: Option<Resolved>):
+        Fits(combine(prior, part), test) ↔ Fits(prior, test) ∧ Fits(part, test)
+    {
+        match (prior, part) {
+            (Success(x), Success(y)) => match e: agrees(y, x) {
+                true => {
+                    have same := agreement(y, x).mp(e);
+                    rw(same_target(x, y, same.symm), same);
+                    ⟨λ ok => ⟨ok, ok⟩, λ both => both.left⟩
+                },
+                false => {
+                    have apart: x ≠ y := λ eq => impossible_ft(e.symm.trans(agreement(y, x).mpr(eq.symm)));
+                    rw(conflict(x, y, apart));
+                    ⟨λ no => false_elim(no), λ ok => {
+                        have l: Some(x) = test := ok.left;
+                        have r: Some(y) = test := ok.right;
+                        apart(Option::some_inj(l.trans(r.symm)))
+                    }⟩
+                },
+            },
+            _ => by ground(combine, Fits),
+        }
+    }
+
+    theorem fits_ext(a, b: Resolution, equal: ∀ test: Option<Resolved>, Fits(a, test) ↔ Fits(b, test)): a = b {
+        have both: ∀ a, b: Resolution, (∀ t: Option<Resolved>, Fits(a, t) ↔ Fits(b, t)) → a = b :=
+            λ a b => match (a, b) {
+                (Success(x), Success(y)) => λ h =>
+                    cong_fn(Success, Option::some_inj(h(Some(y)).mpr(Refl()))),
+                (Success(x), Ambiguous) => λ h => false_elim(h(Some(x)).mp(Refl())),
+                (Ambiguous, Success(y)) => λ h => false_elim(h(Some(y)).mpr(Refl())),
+                _ => λ h => by ground(h(None), Fits),
+            };
+        both(a, b, equal)
+    }
+
+    theorem neutral(a: Resolution): combine(a, NoExport) = a ∧ combine(NoExport, a) = a {
+        match a {
+            _ => ⟨Refl(), Refl()⟩,
+        }
+    }
+
+    theorem absorbing(a: Resolution): combine(a, Ambiguous) = Ambiguous ∧ combine(Ambiguous, a) = Ambiguous {
+        match a {
+            _ => ⟨Refl(), Refl()⟩,
+        }
+    }
+
+    theorem duplicate(a: Resolution): combine(a, a) = a {
+        fits_ext(_, _, λ t => split(a, a, t).trans(⟨λ h => h.left, λ h => ⟨h, h⟩⟩))
+    }
+
+    theorem commute(a, b: Resolution): combine(a, b) = combine(b, a) {
+        fits_ext(_, _, λ t => {
+            have ab := split(a, b, t);
+            have ba := split(b, a, t);
+            ⟨λ h => ba.mpr(⟨ab.mp(h).right, ab.mp(h).left⟩),
+                λ h => ab.mpr(⟨ba.mp(h).right, ba.mp(h).left⟩)⟩
+        })
+    }
+
+    theorem associate(a, b, c: Resolution): combine(combine(a, b), c) = combine(a, combine(b, c)) {
+        fits_ext(_, _, λ t => {
+            have ab := split(a, b, t);
+            have bc := split(b, c, t);
+            have left := split(combine(a, b), c, t);
+            have right := split(a, combine(b, c), t);
+            ⟨
+                λ h => {
+                    have ⟨first, hc⟩ := left.mp(h);
+                    have ⟨ha, hb⟩ := ab.mp(first);
+                    right.mpr(⟨ha, bc.mpr(⟨hb, hc⟩)⟩)
+                },
+                λ h => {
+                    have ⟨ha, last⟩ := right.mp(h);
+                    have ⟨hb, hc⟩ := bc.mp(last);
+                    left.mpr(⟨ab.mpr(⟨ha, hb⟩), hc⟩)
+                },
+            ⟩
+        })
+    }
+}

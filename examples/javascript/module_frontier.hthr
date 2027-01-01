@@ -1,0 +1,107 @@
+// A finite list of possible (module, name) pairs. It need not be
+// minimal or duplicate-free. A recursive call may remove its own
+// pair from the unvisited list, even when a sibling visited more.
+import self::module_resolve;
+import std::core::fintype_card;
+
+namespace Module {
+    fn Tracks(world, seen, pending: List<Query>) → Sort {
+        ∀ q ∈ world, q ∈ seen ∨ q ∈ pending
+    }
+
+    theorem initially(world, seen: List<Query>): Tracks(world, seen, world) {
+        λ _ hit => Inr(hit)
+    }
+
+    theorem advance_path(seen: List<Query>, q: Query): Included(seen, seen ++ [q]) {
+        λ _ m => Mem::left(m)
+    }
+
+    theorem still_tracked(
+        world, seen, pending, later: List<Query>,
+        current: Tracks(world, seen, pending),
+        more: Included(seen, later),
+    ): Tracks(world, later, pending) {
+        λ x m => match current(x, m) {
+            Inl(old) => Inl(more(x, old)),
+            Inr(remaining) => Inr(remaining),
+        }
+    }
+
+    theorem remembered(
+        world, seen, pending: List<Query>, q: Query,
+        current: Tracks(world, seen, pending),
+        pick: Removal<Query>(q, pending),
+    ): Tracks(world, seen ++ [q], pick.rest) {
+        λ x m => match current(x, m) {
+            Inl(old) => Inl(Mem::left(old)),
+            Inr(todo) => {
+                rw(pick.before) in todo;
+                match Mem::append.mp(todo) {
+                    Inl(first) => Inr({ rw(pick.after); Mem::left(first) }),
+                    Inr(Inl(hit)) => Inl(Mem::right(Inl(hit))),
+                    Inr(Inr(later)) => Inr({ rw(pick.after); Mem::right(later) }),
+                }
+            },
+        }
+    }
+
+    fn same_query(q, r: Query) → Bool {
+        q.module_id == r.module_id && q.name == r.name
+    }
+
+    theorem seen_self(q: Query, seen: List<Query>, m: q ∈ seen): seen.any(same_query(q)) = true {
+        have id := Reflects::eq_true(_, same_reflects(q.module_id, q.module_id), Refl());
+        have key := Reflects::eq_true(_, JSString.eq_reflects(q.name, q.name), Refl());
+        List::any_iff.mpr(⟨q, m, Bool::and_true_iff.mpr(⟨id, key⟩)⟩)
+    }
+
+    theorem not_seen(q: Query, seen: List<Query>, skipped: seen.any(same_query(q)) = false): ¬(q ∈ seen) {
+        λ m => impossible_ft(skipped.symm.trans(seen_self(q, seen, m)))
+    }
+
+    theorem pending_pair(
+        world, seen, pending: List<Query>, q: Query,
+        inside: q ∈ world,
+        current: Tracks(world, seen, pending),
+        fresh: ¬(q ∈ seen),
+    ): q ∈ pending {
+        match current(q, inside) {
+            Inl(h) => false_elim(fresh(h)),
+            Inr(h) => h,
+        }
+    }
+
+    fn Stable(before: List<Query>, shallow, deep: Search) → Sort {
+        ∃ answer: Resolution, ∃ after: List<Query>, Included(before, after)
+            ∧ shallow = ResolvedExport(answer, after)
+            ∧ deep = ResolvedExport(answer, after)
+    }
+
+    theorem stable_result(before: List<Query>, answer: Resolution):
+        Stable(before, ResolvedExport(answer, before), ResolvedExport(answer, before))
+    {
+        ⟨answer, before, λ _ m => m, Refl(), Refl()⟩
+    }
+
+    theorem stable_earlier(
+        before, later: List<Query>, a, b: Search,
+        include: Included(before, later),
+        stable: Stable(later, a, b),
+    ): Stable(before, a, b) {
+        have ⟨answer, after, extends, left, right⟩ := stable;
+        ⟨answer, after, λ q m => extends(q, include(q, m)), left, right⟩
+    }
+
+    fn StableCalls(world, before: List<Query>, f, h: Resolver) → Sort {
+        ∀ q ∈ world, ∀ seen: List<Query>, Included(before, seen) → Stable(seen, f(q, seen), h(q, seen))
+    }
+
+    theorem calls_later(
+        world, before, now: List<Query>, f, h: Resolver,
+        calls: StableCalls(world, before, f, h),
+        grew: Included(before, now),
+    ): StableCalls(world, now, f, h) {
+        λ q hit seen further => calls(q, hit, seen, λ r m => further(r, grew(r, m)))
+    }
+}

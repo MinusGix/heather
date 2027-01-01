@@ -32,6 +32,7 @@ import declarative
 import module_model
 import module_schema
 import request_model
+import resolve_model
 import block_model
 import arguments_methods
 import arguments_model
@@ -111,6 +112,8 @@ MEMBERS = {
     "ListDomain": {"AllTag", "PropertyKeyTag"},
     "Hint": {"StringTag", "NumberTag"}, "KeyKind": {"StringTag", "SymbolTag"},
     "Key": {"String", "Symbol"}, "Reference": {"Reference", "SuperReference"}, "Node": NODES,
+    "Module": {"Module", "CyclicModule", "SourceTextModule", "SyntheticModule"},
+    "CyclicModule": {"CyclicModule", "SourceTextModule"},
     "Environment": {"Environment", "FunctionEnvironment", "ObjectEnvironment", "DeclarativeEnvironment", "ModuleEnvironment"},
 }
 PRIMITIVE_DATA = {kind + "Data": kind for kind in PRIMITIVES}
@@ -218,6 +221,10 @@ def argument(text, expected, variables, catalog):
 
 
 def slot_type(owner, field):
+    if owner == "RequestedExport" and field == "ModuleRequest":
+        return owner, "ModuleRequest"
+    if owner == "NamedReExport" and field == "ImportName":
+        return owner, "String"
     # Key and Value are also used by other record types.
     if owner in ("ReturnCompletion|ThrowCompletion", "ThrowCompletion") and field == "Value":
         return owner, "Value"
@@ -388,6 +395,8 @@ def initial(rule, catalog):
         bindings[rule.receiver] = "DeclarativeEnvironment"
     elif rule.clause in MODULE_METHODS:
         bindings[rule.receiver] = "ModuleEnvironment"
+    elif rule.clause in module_schema.METHODS:
+        bindings[rule.receiver] = module_schema.RECORDS[rule.clause]
     elif rule.receiver:
         bindings[rule.receiver] = "FunctionEnvironment" if rule.clause in FUNCTION_METHODS else "ObjectEnvironment"
     return bindings
@@ -1318,6 +1327,9 @@ def check_rule(rule, catalog):
         binding_model.access(rule)
     if rule.name == "InitializeBinding":
         binding_model.binding(rule)
+    if rule.clause in module_schema.METHODS:
+        plan = resolve_model.read(rule)
+        return check_typed(rule, catalog, {}, before=plan.before if plan else None)
     if rule.clause in module_schema.REQUESTS:
         step = request_model.read(rule)
         return check_typed(rule, catalog, step if rule.clause == module_schema.IMPORTED else {})
