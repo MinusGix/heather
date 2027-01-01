@@ -1102,13 +1102,8 @@ namespace Keeps {
     }
 
     fn quotient(u: Undefined, sign: Sign, sz: Size, e: FlagEffect, high, low, b: Bits(sz.bits())) → Act(Unit) {
-        let a := high.append(low);
-        let dividend := sign.magnitude((2 * sz.bits()) + 1, a);
-        let divisor := sign.magnitude((2 * sz.bits()) + 1, b);
-        let quotient :=
-            Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend.div_nat(divisor));
-        let remainder := Scalar::negateIf(Sign::negative(a, sign), dividend.mod_nat(divisor));
-        Act::need(Need::holds(! (beq(b.to_nat(), 0) || sign.overflows(sz.bits(), quotient)))).bind(λ _ => Act::writeGpr(sz, Gpr::rax, Bits::zext(sz.bits(), quotient)).bind(λ _ => Act::writeReg(Arithmetic::upperHalf(sz), Bits::zext(sz.bits(), remainder)).bind(λ _ => Act::effect(u.flags, FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(sz.bits() + sz.bits(), b)]), e))))
+        let result := Division::compute(sign, sz, high, low, b);
+        Act::need(Need::holds(! result.fault)).bind(λ _ => Act::writeGpr(sz, Gpr::rax, result.quotient).bind(λ _ => Act::writeReg(Arithmetic::upperHalf(sz), result.remainder).bind(λ _ => Act::effect(u.flags, result.flags, e))))
     }
 
     theorem quotient_keeps(
@@ -1117,13 +1112,8 @@ namespace Keeps {
         h': t.Writes(Touched::reg(Arithmetic::upperHalf(sz))),
         k: t.flags,
     ): Keeps(t, quotient(u, sign, sz, e, high, low, b)) {
-        let a := high.append(low);
-        let dividend := sign.magnitude((2 * sz.bits()) + 1, a);
-        let divisor := sign.magnitude((2 * sz.bits()) + 1, b);
-        let quotient :=
-            Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend.div_nat(divisor));
-        let remainder := Scalar::negateIf(Sign::negative(a, sign), dividend.mod_nat(divisor));
-        λ v => writeBoth(sz, Bits::zext(sz.bits(), quotient), Bits::zext(sz.bits(), remainder), u.flags, FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(sz.bits() + sz.bits(), b)]), e, h, h', k)(v)
+        let result := Division::compute(sign, sz, high, low, b);
+        λ v => writeBoth(sz, result.quotient, result.remainder, u.flags, result.flags, e, h, h', k)(v)
     }
 
     theorem div(
@@ -1180,10 +1170,10 @@ namespace Keeps {
             withCarry(op, sz, d) => match d {
                 inPlace(p) => {
                     let last :=
-                        λ (f: Flags, b, a: Bits(sz.bits())) => Act::setFlags(λ f' => CarryOp::flags(a, b, CarryOp::apply(f.cf, a, b, op), f', op));
+                        λ (f: Flags, b, a: Bits(sz.bits())) => Act::setFlags(Act::carryFlags(op, sz, f.cf, b, a));
                     let rest :=
-                        λ (f: Flags, b: Bits(sz.bits())) => Act::update(Act::target(p), λ a => CarryOp::apply(f.cf, a, b, op)).bind(last(f, b));
-                    bind(Act::flags, λ f => Act::source(p).bind(rest(f)), flags, λ f => bind(Act::source(p), rest(f), source(p), λ b => bind(Act::update(Act::target(p), λ a => CarryOp::apply(f.cf, a, b, op)), last(f, b), update(Act::target(p), λ a => CarryOp::apply(f.cf, a, b, op), Touched::dest_reaches(Act::target(p), true)), λ a => setFlags(λ f' => CarryOp::flags(a, b, CarryOp::apply(f.cf, a, b, op), f', op), Touched::dest_flags(Act::target(p), true)))))
+                        λ (f: Flags, b: Bits(sz.bits())) => Act::update(Act::target(p), Act::carryValue(op, sz, f.cf, b)).bind(last(f, b));
+                    bind(Act::flags, λ f => Act::source(p).bind(rest(f)), flags, λ f => bind(Act::source(p), rest(f), source(p), λ b => bind(Act::update(Act::target(p), Act::carryValue(op, sz, f.cf, b)), last(f, b), update(Act::target(p), Act::carryValue(op, sz, f.cf, b), Touched::dest_reaches(Act::target(p), true)), λ a => setFlags(Act::carryFlags(op, sz, f.cf, b, a), Touched::dest_flags(Act::target(p), true)))))
                 },
                 _ => never(()),
             },

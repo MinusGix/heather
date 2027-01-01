@@ -57,16 +57,24 @@ import x86::Thread::View::{ View };
 import x86::Thread::Insn::Common;
 
 namespace Follows {
+    // After setting the flags the model returns a word and writes it.
+    // Prove the handoff once without evaluating how the word was computed.
+    theorem flags_then_write(cx: Running, sz: Size, dst: Gpr, low: Bits(sz.bits()), change: FlagChange, e: FlagEffect):
+        Follows(cx, false, false, FlagEffect::write(change, e).bind(λ _ => Sem::pure(low)).bind(λ x => ReadWrite::writeGpr(sz, dst, x)), λ u => Act::effect(u.flags, change, e).bind(λ _ => Act::writeGpr(sz, dst, low)))
+    {
+        let known := λ (u: Undefined) => Act::effect(u.flags, change, e).bind(λ _ => Act::pure(low));
+        have first: Follows(cx, false, false, FlagEffect::write(change, e).bind(λ _ => Sem::pure(low)), known) :=
+            then_known(cx := cx, a := false, b := false, c := false, FlagEffect::write(change, e), λ _ => Sem::pure(low), λ u => Act::effect(u.flags, change, e), λ _ => Act::pure(low), effect(cx := cx, b := false, change, e), λ _ => pure(cx := cx, b := false, low));
+        covered(cx := cx, a := false, b := false, FlagEffect::write(change, e).bind(λ _ => Sem::pure(low)).bind(λ x => ReadWrite::writeGpr(sz, dst, x)), λ u => known(u).bind(Act::writeGpr(sz, dst)), λ u => Act::effect(u.flags, change, e).bind(λ _ => Act::writeGpr(sz, dst, low)), λ u v => covers(known(u).bind(Act::writeGpr(sz, dst))(v), Act::effect(u.flags, change, e).bind(λ _ => Act::writeGpr(sz, dst, low))(v), Refl(), Refl(), λ met => met), then_known(cx := cx, a := false, b := false, c := false, FlagEffect::write(change, e).bind(λ _ => Sem::pure(low)), λ x => ReadWrite::writeGpr(sz, dst, x), known, Act::writeGpr(sz, dst), first, λ x => write_gpr(cx := cx, b := false, sz, dst, x)))
+    }
+
     theorem low_product(cx: Running, sz: Size, dst: Gpr, a, b: Bits(sz.bits()), e: FlagEffect):
         Follows(cx, false, false, Arithmetic::lowProduct(e, a, b).bind(λ x => ReadWrite::writeGpr(sz, dst, x)), λ u => Act::lowProduct(u, sz, dst, a, b, e))
     {
         let product := Sign::signed.product(a, b);
         let change := Arithmetic::productFlags(ChipResult::imul, a, b, Sign::signed.overflows(sz.bits(), product));
         let low := product.slice(0, sz.bits());
-        let known := λ (u: Undefined) => Act::effect(u.flags, change, e).bind(λ _ => Act::pure(low));
-        have first: Follows(cx, false, false, Arithmetic::lowProduct(e, a, b), known) :=
-            then_known(cx := cx, a := false, b := false, c := false, FlagEffect::write(change, e), λ _ => Sem::pure(low), λ u => Act::effect(u.flags, change, e), λ _ => Act::pure(low), effect(cx := cx, b := false, change, e), λ _ => pure(cx := cx, b := false, low));
-        covered(cx := cx, a := false, b := false, Arithmetic::lowProduct(e, a, b).bind(λ x => ReadWrite::writeGpr(sz, dst, x)), λ u => known(u).bind(Act::writeGpr(sz, dst)), λ u => Act::lowProduct(u, sz, dst, a, b, e), λ u v => covers(known(u).bind(Act::writeGpr(sz, dst))(v), Act::lowProduct(u, sz, dst, a, b, e)(v), Refl(), Refl(), λ met => met), then_known(cx := cx, a := false, b := false, c := false, Arithmetic::lowProduct(e, a, b), λ x => ReadWrite::writeGpr(sz, dst, x), known, Act::writeGpr(sz, dst), first, λ x => write_gpr(cx := cx, b := false, sz, dst, x)))
+        flags_then_write(cx, sz, dst, low, change, e)
     }
 
     theorem imul(cx: Running, size: Size16Up, dst: Gpr, src: RegMem(size.size()), e: FlagEffect):
@@ -118,25 +126,43 @@ namespace Follows {
         }
     }
 
+    // Exclude divide errors before either output is written.
+    theorem division_writes(
+        cx: Running, sz: Size, e: FlagEffect, fault: Bool, q, r: Bits(sz.bits()), change: FlagChange,
+    ):
+        Follows(cx, false, false, Sem::raiseIf(fault, Exception::divideError).bind(λ _ => ReadWrite::writeGpr(sz, Gpr::rax, q).bind(λ _ => ReadWrite::writeReg(Arithmetic::upperHalf(sz), r).bind(λ _ => FlagEffect::write(change, e)))),
+            λ u => Act::need(Need::holds(! fault)).bind(λ _ => Act::writeGpr(sz, Gpr::rax, q).bind(λ _ => Act::writeReg(Arithmetic::upperHalf(sz), r).bind(λ _ => Act::effect(u.flags, change, e)))))
+    {
+        then(cx := cx, a := false, b := false, c := false, Sem::raiseIf(fault, Exception::divideError),
+            λ _ => ReadWrite::writeGpr(sz, Gpr::rax, q).bind(λ _ => ReadWrite::writeReg(Arithmetic::upperHalf(sz), r).bind(λ _ => FlagEffect::write(change, e))),
+            Act::need(Need::holds(! fault)),
+            λ _ u => Act::writeGpr(sz, Gpr::rax, q).bind(λ _ => Act::writeReg(Arithmetic::upperHalf(sz), r).bind(λ _ => Act::effect(u.flags, change, e))),
+            raise_if(cx := cx, b := false, fault, Exception::divideError),
+            λ _ => write_halves(cx, sz, q, r, change, e))
+    }
+
+    // Read the two halves of the dividend, then the divisor. An operand
+    // may alias an output register, so take all three values before writing.
+    theorem dividend(
+        cx: Running, sz: Size, src: RegMem(sz), code: (h, l, b: Bits(sz.bits())) → Sem(Unit),
+        does: (h, l, b: Bits(sz.bits())) → Undefined → Act(Unit),
+        known: (h, l, b: Bits(sz.bits())) → Follows(cx, false, false, code(h, l, b), does(h, l, b)),
+    ):
+        Follows(cx, false, false, ReadWrite::readReg(Arithmetic::upperHalf(sz)).bind(λ h => ReadWrite::readGpr(sz, Gpr::rax).bind(λ l => src.read().bind(λ b => code(h, l, b)))), λ u => Act::readReg(Arithmetic::upperHalf(sz)).bind(λ h => Act::readGpr(sz, Gpr::rax).bind(λ l => Act::readRegMem(src).bind(λ b => does(h, l, b, u)))))
+    {
+        then(cx := cx, a := false, b := false, c := false, ReadWrite::readReg(Arithmetic::upperHalf(sz)), λ h => ReadWrite::readGpr(sz, Gpr::rax).bind(λ l => src.read().bind(λ b => code(h, l, b))), Act::readReg(Arithmetic::upperHalf(sz)), λ h u => Act::readGpr(sz, Gpr::rax).bind(λ l => Act::readRegMem(src).bind(λ b => does(h, l, b, u))), read_reg(cx := cx, b := false, Arithmetic::upperHalf(sz)), λ h => then(cx := cx, a := false, b := false, c := false, ReadWrite::readGpr(sz, Gpr::rax), λ l => src.read().bind(λ b => code(h, l, b)), Act::readGpr(sz, Gpr::rax), λ l u => Act::readRegMem(src).bind(λ b => does(h, l, b, u)), read_gpr(cx := cx, b := false, sz, Gpr::rax), λ l => then(cx := cx, a := false, b := false, c := false, src.read(), λ b => code(h, l, b), Act::readRegMem(src), λ b u => does(h, l, b, u), read_reg_mem(cx, src), λ b => known(h, l, b))))
+    }
+
     theorem div(cx: Running, sign: Sign, sz: Size, src: RegMem(sz), e: FlagEffect):
         Follows(cx, false, false, Arithmetic::div(sign, sz, src, e).run(), λ u => Act::arithmetic(u, Arithmetic::div(sign, sz, src, e)))
     {
-        let n := sz.bits();
-        let up := Arithmetic::upperHalf(sz);
-        let all := λ (high, low: Bits(n)) => high.append(low);
-        let quotient :=
-            λ (h, l, b: Bits(n)) => Scalar::negateIf(bne(Sign::negative(all(h, l), sign), Sign::negative(b, sign)), sign.magnitude((2 * n) + 1, all(h, l)).div_nat(sign.magnitude((2 * n) + 1, b)));
-        let remainder :=
-            λ (h, l, b: Bits(n)) => Scalar::negateIf(Sign::negative(all(h, l), sign), sign.magnitude((2 * n) + 1, all(h, l)).mod_nat(sign.magnitude((2 * n) + 1, b)));
-        let bad := λ (h, l, b: Bits(n)) => beq(b.to_nat(), 0) || sign.overflows(n, quotient(h, l, b));
-        let change :=
-            λ (h, l, b: Bits(n)) => FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [all(h, l), Bits::zext(n + n, b)]);
+        let result := Division::compute(sign, sz);
         let code :=
-            λ (h, l, b: Bits(n)) => ReadWrite::writeGpr(sz, Gpr::rax, Bits::zext(n, quotient(h, l, b))).bind(λ _ => ReadWrite::writeReg(up, Bits::zext(n, remainder(h, l, b))).bind(λ _ => FlagEffect::write(change(h, l, b), e)));
+            λ (result: Division(sz)) => Sem::raiseIf(result.fault, Exception::divideError).bind(λ _ => ReadWrite::writeGpr(sz, Gpr::rax, result.quotient).bind(λ _ => ReadWrite::writeReg(Arithmetic::upperHalf(sz), result.remainder).bind(λ _ => FlagEffect::write(result.flags, e))));
         let does :=
-            λ (h, l, b: Bits(n)) => λ (u: Undefined) => Act::writeGpr(sz, Gpr::rax, Bits::zext(n, quotient(h, l, b))).bind(λ _ => Act::writeReg(up, Bits::zext(n, remainder(h, l, b))).bind(λ _ => Act::effect(u.flags, change(h, l, b), e)));
-        have known: (h, l, b: Bits(n)) → Follows(cx, false, false, Sem::raiseIf(bad(h, l, b), Exception::divideError).bind(λ _ => code(h, l, b)), λ u => Act::need(Need::holds(! bad(h, l, b))).bind(λ _ => does(h, l, b)(u))) :=
-            λ h l b => then(cx := cx, a := false, b := false, c := false, Sem::raiseIf(bad(h, l, b), Exception::divideError), λ _ => code(h, l, b), Act::need(Need::holds(! bad(h, l, b))), λ _ u => does(h, l, b)(u), raise_if(cx := cx, b := false, bad(h, l, b), Exception::divideError), λ _ => write_halves(cx, sz, Bits::zext(n, quotient(h, l, b)), Bits::zext(n, remainder(h, l, b)), change(h, l, b), e));
-        then(cx := cx, a := false, b := false, c := false, ReadWrite::readReg(up), λ h => ReadWrite::readGpr(sz, Gpr::rax).bind(λ l => src.read().bind(λ b => Sem::raiseIf(bad(h, l, b), Exception::divideError).bind(λ _ => code(h, l, b)))), Act::readReg(up), λ h u => Act::readGpr(sz, Gpr::rax).bind(λ l => Act::readRegMem(src).bind(λ b => Act::need(Need::holds(! bad(h, l, b))).bind(λ _ => does(h, l, b)(u)))), read_reg(cx := cx, b := false, up), λ h => then(cx := cx, a := false, b := false, c := false, ReadWrite::readGpr(sz, Gpr::rax), λ l => src.read().bind(λ b => Sem::raiseIf(bad(h, l, b), Exception::divideError).bind(λ _ => code(h, l, b))), Act::readGpr(sz, Gpr::rax), λ l u => Act::readRegMem(src).bind(λ b => Act::need(Need::holds(! bad(h, l, b))).bind(λ _ => does(h, l, b)(u))), read_gpr(cx := cx, b := false, sz, Gpr::rax), λ l => then(cx := cx, a := false, b := false, c := false, src.read(), λ b => Sem::raiseIf(bad(h, l, b), Exception::divideError).bind(λ _ => code(h, l, b)), Act::readRegMem(src), λ b u => Act::need(Need::holds(! bad(h, l, b))).bind(λ _ => does(h, l, b)(u)), read_reg_mem(cx, src), λ b => known(h, l, b))))
+            λ (result: Division(sz), u: Undefined) => Act::need(Need::holds(! result.fault)).bind(λ _ => Act::writeGpr(sz, Gpr::rax, result.quotient).bind(λ _ => Act::writeReg(Arithmetic::upperHalf(sz), result.remainder).bind(λ _ => Act::effect(u.flags, result.flags, e))));
+        have pair: (r: Division(sz)) → Follows(cx, false, false, code(r), does(r)) :=
+            λ r => division_writes(cx, sz, e, r.fault, r.quotient, r.remainder, r.flags);
+        dividend(cx, sz, src, λ h l b => code(result(h, l, b)), λ h l b => does(result(h, l, b)), λ h l b => pair(result(h, l, b)))
     }
 }

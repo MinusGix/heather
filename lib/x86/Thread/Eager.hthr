@@ -625,8 +625,8 @@ namespace Eager {
         match i {
             alu(op, _, inPlace(p), e) =>
                 source(p).bind(λ b => update(Act::target(p), λ a => AluOp::apply(a, b, op)).bind(λ a => effect(u.flags, AluOp::flags(a, b, AluOp::apply(a, b, op), op), e))),
-            withCarry(op, _, inPlace(p)) =>
-                flags.bind(λ f => source(p).bind(λ b => update(Act::target(p), λ a => CarryOp::apply(f.cf, a, b, op)).bind(λ a => setFlags(λ f' => CarryOp::flags(a, b, CarryOp::apply(f.cf, a, b, op), f', op))))),
+            withCarry(op, sz, inPlace(p)) =>
+                flags.bind(λ f => source(p).bind(λ b => update(Act::target(p), Act::carryValue(op, sz, f.cf, b)).bind(λ a => setFlags(Act::carryFlags(op, sz, f.cf, b, a))))),
             unary(op, _, inPlace(d), e) =>
                 unlocked(d).bind(λ d => update(d, λ a => UnaryOp::apply(a, op)).bind(λ a => effect(u.flags, FlagChange::exact(λ f => UnaryOp::flags(a, UnaryOp::apply(a, op), f, op)), e))),
             not(_, inPlace(d)) => unlocked(d).bind(λ d => update(d, λ a => a.complement()).bind(λ _ => pure(()))),
@@ -643,13 +643,8 @@ namespace Eager {
             imulImm(size, dst, src, factor, e) =>
                 readRegMem(src).bind(λ a => lowProduct(u, size.size(), dst, a, factor, e)),
             div(sign, size, src, e) => readReg(Arithmetic::upperHalf(size)).bind(λ high => readGpr(size, Gpr::rax).bind(λ low => readRegMem(src).bind(λ b => {
-                let a := high.append(low);
-                let dividend := sign.magnitude((2 * size.bits()) + 1, a);
-                let divisor := sign.magnitude((2 * size.bits()) + 1, b);
-                let quotient :=
-                    Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend.div_nat(divisor));
-                let remainder := Scalar::negateIf(Sign::negative(a, sign), dividend.mod_nat(divisor));
-                need(Need::holds(! (beq(b.to_nat(), 0) || sign.overflows(size.bits(), quotient)))).bind(λ _ => writeGpr(size, Gpr::rax, Bits::zext(size.bits(), quotient)).bind(λ _ => writeReg(Arithmetic::upperHalf(size), Bits::zext(size.bits(), remainder)).bind(λ _ => effect(u.flags, FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(size.bits() + size.bits(), b)]), e))))
+                let result := Division::compute(sign, size, high, low, b);
+                need(Need::holds(! result.fault)).bind(λ _ => writeGpr(size, Gpr::rax, result.quotient).bind(λ _ => writeReg(Arithmetic::upperHalf(size), result.remainder).bind(λ _ => effect(u.flags, result.flags, e))))
             }))),
             _ => described(u, i.recipe()),
         }
@@ -1344,13 +1339,8 @@ namespace Mirrors {
         Mirrors(_, Eager::arithmetic(u, Arithmetic::div(sign, sz, src, e)), Act::arithmetic(u, Arithmetic::div(sign, sz, src, e)))
     {
         let both := bind(readReg(Arithmetic::upperHalf(sz)), λ high => bind(readGpr(sz, Gpr::rax), λ low => bind(readRegMem(src), λ b => {
-            let a := high.append(low);
-            let dividend := sign.magnitude((2 * sz.bits()) + 1, a);
-            let divisor := sign.magnitude((2 * sz.bits()) + 1, b);
-            let quotient :=
-                Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend.div_nat(divisor));
-            let remainder := Scalar::negateIf(Sign::negative(a, sign), dividend.mod_nat(divisor));
-            bind(need(Need::holds(! (beq(b.to_nat(), 0) || sign.overflows(sz.bits(), quotient)))), λ _ => bind(writeGpr(sz, Gpr::rax, Bits::zext(sz.bits(), quotient)), λ _ => bind(writeReg(Arithmetic::upperHalf(sz), Bits::zext(sz.bits(), remainder)), λ _ => effect(u.flags, FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(sz.bits() + sz.bits(), b)]), e))))
+            let result := Division::compute(sign, sz, high, low, b);
+            bind(need(Need::holds(! result.fault)), λ _ => bind(writeGpr(sz, Gpr::rax, result.quotient), λ _ => bind(writeReg(Arithmetic::upperHalf(sz), result.remainder), λ _ => effect(u.flags, result.flags, e))))
         })));
         both
     }
@@ -1368,7 +1358,7 @@ namespace Mirrors {
             withCarry(op, sz, d) => match d {
                 inPlace(p) => {
                     let both :=
-                        bind(flags, λ f => bind(source(p), λ b => bind(update(Act::target(p), λ a => CarryOp::apply(f.cf, a, b, op)), λ a => setFlags(λ f' => CarryOp::flags(a, b, CarryOp::apply(f.cf, a, b, op), f', op)))));
+                        bind(flags, λ f => bind(source(p), λ b => bind(update(Act::target(p), Act::carryValue(op, sz, f.cf, b)), λ a => setFlags(Act::carryFlags(op, sz, f.cf, b, a)))));
                     both
                 },
                 _ => never(()),

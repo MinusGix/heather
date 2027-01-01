@@ -79,19 +79,30 @@ namespace Follows {
         }
     }
 
+    // Read the input carry once, then update the target and its flags
+    // using the same old value. The source can be a register or memory.
+    theorem update_from_carry(
+        cx: Running, sz: Size, f: Bool → Bits(sz.bits()) → Bits(sz.bits()) → Bits(sz.bits()),
+        g: Bool → Bits(sz.bits()) → Bits(sz.bits()) → Flags → Flags, t: RegMem(sz), code: Sem(Bits(sz.bits())),
+        x: Act(Bits(sz.bits())),
+        first: Follows(cx, false, false, code, λ _ => x),
+    ):
+        Follows(cx, false, true, Sem::regs.bind(λ r => code.bind(λ b => RegMem::rmwDest(Lock::unlocked, t).modify(f(r.flags.cf, b)).bind(λ a => Registers::setFlags(g(r.flags.cf, b, a))))), λ _ => Act::flags.bind(λ f' => x.bind(λ b => Act::update(t, f(f'.cf, b)).bind(λ a => Act::setFlags(g(f'.cf, b, a))))))
+    {
+        have go: (c: Bool) → Follows(cx, false, true, code.bind(λ b => RegMem::rmwDest(Lock::unlocked, t).modify(f(c, b)).bind(λ a => Registers::setFlags(g(c, b, a)))), λ _ => x.bind(λ b => Act::update(t, f(c, b)).bind(λ a => Act::setFlags(g(c, b, a))))) :=
+            λ c => then(cx := cx, a := false, b := false, c := true, code, λ b => RegMem::rmwDest(Lock::unlocked, t).modify(f(c, b)).bind(λ a => Registers::setFlags(g(c, b, a))), x, λ b _ => Act::update(t, f(c, b)).bind(λ a => Act::setFlags(g(c, b, a))), first, λ b => then(cx := cx, a := false, b := true, c := true, RegMem::rmwDest(Lock::unlocked, t).modify(f(c, b)), λ a => Registers::setFlags(g(c, b, a)), Act::update(t, f(c, b)), λ a _ => Act::setFlags(g(c, b, a)), modify(cx, t, f(c, b)), λ a => set_flags(cx := cx, b := true, g(c, b, a))));
+        λ v => with_flags(cx := cx, a := false, c := true, λ f' => code.bind(λ b => RegMem::rmwDest(Lock::unlocked, t).modify(f(f'.cf, b)).bind(λ a => Registers::setFlags(g(f'.cf, b, a)))), λ f' _ => x.bind(λ b => Act::update(t, f(f'.cf, b)).bind(λ a => Act::setFlags(g(f'.cf, b, a)))), v, go(v.flags.cf)(v))
+    }
+
     theorem with_carry(cx: Running, op: CarryOp, sz: Size, p: RmwOperands(sz)):
         Follows(cx, false, true, Arithmetic::withCarry(op, sz, Ndd::inPlace(p)).run(), λ u => Act::arithmetic(u, Arithmetic::withCarry(op, sz, Ndd::inPlace(p))))
     {
-        let f := λ (c: Bool, b, a: Bits(sz.bits())) => CarryOp::apply(c, a, b, op);
-        let g := λ (c: Bool, b, a: Bits(sz.bits())) => λ (f': Flags) => CarryOp::flags(a, b, f(c, b, a), f', op);
-        have go: (t: RegMem(sz), code: Sem(Bits(sz.bits())), x: Act(Bits(sz.bits()))) → Follows(cx, false, false, code, λ _ => x) → (c: Bool) → Follows(cx, false, true, code.bind(λ b => RegMem::rmwDest(Lock::unlocked, t).modify(f(c, b)).bind(λ a => Registers::setFlags(g(c, b, a)))), λ _ => x.bind(λ b => Act::update(t, f(c, b)).bind(λ a => Act::setFlags(g(c, b, a))))) :=
-            λ t code x first c => then(cx := cx, a := false, b := false, c := true, code, λ b => RegMem::rmwDest(Lock::unlocked, t).modify(f(c, b)).bind(λ a => Registers::setFlags(g(c, b, a))), x, λ b _ => Act::update(t, f(c, b)).bind(λ a => Act::setFlags(g(c, b, a))), first, λ b => then(cx := cx, a := false, b := true, c := true, RegMem::rmwDest(Lock::unlocked, t).modify(f(c, b)), λ a => Registers::setFlags(g(c, b, a)), Act::update(t, f(c, b)), λ a _ => Act::setFlags(g(c, b, a)), modify(cx, t, f(c, b)), λ a => set_flags(cx := cx, b := true, g(c, b, a))));
-        have at: (t: RegMem(sz), code: Sem(Bits(sz.bits())), x: Act(Bits(sz.bits()))) → Follows(cx, false, false, code, λ _ => x) → Follows(cx, false, true, Sem::regs.bind(λ r => code.bind(λ b => RegMem::rmwDest(Lock::unlocked, t).modify(f(r.flags.cf, b)).bind(λ a => Registers::setFlags(g(r.flags.cf, b, a))))), λ _ => Act::flags.bind(λ f' => x.bind(λ b => Act::update(t, f(f'.cf, b)).bind(λ a => Act::setFlags(g(f'.cf, b, a)))))) :=
-            λ t code x first v => with_flags(cx := cx, a := false, c := true, λ f' => code.bind(λ b => RegMem::rmwDest(Lock::unlocked, t).modify(f(f'.cf, b)).bind(λ a => Registers::setFlags(g(f'.cf, b, a)))), λ f' _ => x.bind(λ b => Act::update(t, f(f'.cf, b)).bind(λ a => Act::setFlags(g(f'.cf, b, a)))), v, go(t, code, x, first, v.flags.cf)(v));
         match p {
-            reg(r, s) => at(RegMem::reg(r), s.read(), Act::readRegMemImm(s), read_reg_mem_imm(cx, s)),
+            reg(r, s) =>
+                update_from_carry(cx, sz, Act::carryValue(op, sz), Act::carryFlags(op, sz), RegMem::reg(r), s.read(), Act::readRegMemImm(s), read_reg_mem_imm(cx, s)),
             mem(lock, a, s) => match lock {
-                unlocked => at(RegMem::mem(a), s.read(), Act::readRegImm(s), read_reg_imm(cx, s)),
+                unlocked =>
+                    update_from_carry(cx, sz, Act::carryValue(op, sz), Act::carryFlags(op, sz), RegMem::mem(a), s.read(), Act::readRegImm(s), read_reg_imm(cx, s)),
                 locked =>
                     λ v => unmet(cx := cx, a := false, c := true, v, Arithmetic::withCarry(op, sz, Ndd::inPlace(RmwOperands::mem(Lock::locked, a, s))).run(), λ u => Act::arithmetic(u, Arithmetic::withCarry(op, sz, Ndd::inPlace(RmwOperands::mem(Lock::locked, a, s)))), λ met => met.fst),
             },

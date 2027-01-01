@@ -116,6 +116,30 @@ namespace Bytewise {
     }
 }
 
+// The check uses the full quotient before truncating either result.
+// The input is the two-register dividend followed by the divisor.
+record Division(sz: Size) {
+    fault: Bool,
+    quotient: Bits(sz.bits()),
+    remainder: Bits(sz.bits()),
+    flags: FlagChange,
+}
+
+fn Division::compute(sign: Sign, sz: Size, high, low, b: Bits(sz.bits())) → Division(sz) {
+    let a := high.append(low);
+    let dividend := sign.magnitude((2 * sz.bits()) + 1, a);
+    let divisor := sign.magnitude((2 * sz.bits()) + 1, b);
+    let quotient :=
+        Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend.div_nat(divisor));
+    let remainder := Scalar::negateIf(Sign::negative(a, sign), dividend.mod_nat(divisor));
+    Division(
+        fault = beq(b.to_nat(), 0) || sign.overflows(sz.bits(), quotient),
+        quotient = Bits::zext(sz.bits(), quotient),
+        remainder = Bits::zext(sz.bits(), remainder),
+        flags = FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(sz.bits() + sz.bits(), b)]),
+    )
+}
+
 namespace Act {
     fn pure<α>(a: α) → Act(α) { λ v => Outcome(value = a, view = v, needs = []) }
 
@@ -627,6 +651,16 @@ namespace Act {
         }
     }
 
+    // The incoming carry and source select an update of the old word.
+    // Computing the flags uses the same result.
+    fn carryValue(op: CarryOp, sz: Size, c: Bool, b, a: Bits(sz.bits())) → Bits(sz.bits()) {
+        CarryOp::apply(c, a, b, op)
+    }
+
+    fn carryFlags(op: CarryOp, sz: Size, c: Bool, b, a: Bits(sz.bits()), f: Flags) → Flags {
+        CarryOp::flags(a, b, carryValue(op, sz, c, b, a), f, op)
+    }
+
     // The low half of a signed product.
     fn lowProduct(u: Undefined, size: Size, dst: Gpr, a, b: Bits(size.bits()), e: FlagEffect) → Act(Unit) {
         let product := Sign::signed.product(a, b);
@@ -637,8 +671,8 @@ namespace Act {
         match i {
             alu(op, _, inPlace(p), e) =>
                 source(p).bind(λ b => update(target(p), λ a => AluOp::apply(a, b, op)).bind(λ a => effect(u.flags, AluOp::flags(a, b, AluOp::apply(a, b, op), op), e))),
-            withCarry(op, _, inPlace(p)) =>
-                flags.bind(λ f => source(p).bind(λ b => update(target(p), λ a => CarryOp::apply(f.cf, a, b, op)).bind(λ a => setFlags(λ f' => CarryOp::flags(a, b, CarryOp::apply(f.cf, a, b, op), f', op))))),
+            withCarry(op, sz, inPlace(p)) =>
+                flags.bind(λ f => source(p).bind(λ b => update(target(p), Act::carryValue(op, sz, f.cf, b)).bind(λ a => setFlags(Act::carryFlags(op, sz, f.cf, b, a))))),
             unary(op, _, inPlace(d), e) =>
                 unlocked(d).bind(λ d => update(d, λ a => UnaryOp::apply(a, op)).bind(λ a => effect(u.flags, FlagChange::exact(λ f => UnaryOp::flags(a, UnaryOp::apply(a, op), f, op)), e))),
             not(_, inPlace(d)) => unlocked(d).bind(λ d => update(d, λ a => a.complement()).bind(λ _ => pure(()))),
@@ -655,13 +689,8 @@ namespace Act {
             imulImm(size, dst, src, factor, e) =>
                 readRegMem(src).bind(λ a => lowProduct(u, size.size(), dst, a, factor, e)),
             div(sign, size, src, e) => readReg(Arithmetic::upperHalf(size)).bind(λ high => readGpr(size, Gpr::rax).bind(λ low => readRegMem(src).bind(λ b => {
-                let a := high.append(low);
-                let dividend := sign.magnitude((2 * size.bits()) + 1, a);
-                let divisor := sign.magnitude((2 * size.bits()) + 1, b);
-                let quotient :=
-                    Scalar::negateIf(bne(Sign::negative(a, sign), Sign::negative(b, sign)), dividend.div_nat(divisor));
-                let remainder := Scalar::negateIf(Sign::negative(a, sign), dividend.mod_nat(divisor));
-                need(Need::holds(! (beq(b.to_nat(), 0) || sign.overflows(size.bits(), quotient)))).bind(λ _ => writeGpr(size, Gpr::rax, Bits::zext(size.bits(), quotient)).bind(λ _ => writeReg(Arithmetic::upperHalf(size), Bits::zext(size.bits(), remainder)).bind(λ _ => effect(u.flags, FlagChange::undefinedFlags(Sign::pick(ChipResult::div, ChipResult::idiv, sign), [a, Bits::zext(size.bits() + size.bits(), b)]), e))))
+                let result := Division::compute(sign, size, high, low, b);
+                need(Need::holds(! result.fault)).bind(λ _ => writeGpr(size, Gpr::rax, result.quotient).bind(λ _ => writeReg(Arithmetic::upperHalf(size), result.remainder).bind(λ _ => effect(u.flags, result.flags, e))))
             }))),
             _ => described(u, i.recipe()),
         }
