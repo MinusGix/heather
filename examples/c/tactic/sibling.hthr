@@ -1,0 +1,87 @@
+// A direct tail call must present the original caller's return
+// address and preserved state. We can compose the tail service's
+// actual return even though the forwarding function has no RET.
+export import self::restore;
+export import self::argument;
+import std::core::bool;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    struct Sibling(t: Target, v, u: View) {
+        stack: u.gpr.rsp = v.gpr.rsp,
+        address: u.returnTo() = v.returnTo(),
+        saved: u.saved() = v.saved(),
+        extra: Work::extra(t, u) = Work::extra(t, v),
+        kept: u.kept = v.kept,
+        up: u.flags.df = false,
+    }
+
+    namespace Sibling({ t: Target }, { v, u: View }, h: Sibling(t, v, u)) {
+        theorem called({ own: Rights }, c: Called(own, v)): Called(own, u) {
+            Called::mk({ rw(View::top, h.stack); c.readable }, { rw(h.address); c.lands }, h.up)
+        }
+
+        theorem back({ z: View }, ret: HasReturned(u, z)): HasReturned(v, z) {
+            HasReturned::mk(ret.rip.trans(h.address), { rw(ret.rsp, h.stack); Refl() },
+                ret.saved.trans(h.saved), ret.kept.trans(h.kept), ret.up)
+        }
+
+        theorem final({ z, w: View }, ret: Final(t, u, z, w)): Final(t, v, z, w) {
+            Final::mk(h.back(ret.returned), ret.extra.trans(h.extra), ret.memory)
+        }
+    }
+
+    struct Forwarded(f: Activation, source: Carry, k: Unary, pc: Linear, v, z, u: View) {
+        target: u.rip = k.edge.relative(pc),
+        pointer: first(f.abi, u) = k.arg.value(pc, f.held(source, pc, z)),
+        memory: u.mem = z.mem,
+        caller: Sibling(f.abi, v, u),
+    }
+
+    // Extra information at an ordinary call, for a second argument
+    // source that lives across its return in a nonvolatile register.
+    struct PassingWith(f: Activation, source, keep: Carry, k: Unary, pc: Linear, z, u: View) {
+        passing: Passing(f, source, k, pc, z, u),
+        held: f.held(keep, pc, u) = f.held(keep, pc, z),
+    }
+}
+
+theorem c_keep_call(
+    { own: Rights }, { f: C::Object::Work::Activation }, { source, keep: C::Object::Work::Carry },
+    { k: C::Object::Work::Unary }, { pc: Linear }, { z, u: View },
+    call: Needing(own, [Need::writes(C::Object::Returning::down(z.gpr.rsp), 8), Need::lands(k.edge.relative(pc))],
+        C::Object::Work::Passing(f, source, k, pc, z, u)),
+    held: OrSay(f.held(keep, pc, u) = f.held(keep, pc, z), "second live value changed") := by compute,
+): Needing(own, [Need::writes(C::Object::Returning::down(z.gpr.rsp), 8), Need::lands(k.edge.relative(pc))],
+    C::Object::Work::PassingWith(f, source, keep, k, pc, z, u))
+{
+    (call.fst, (call.snd.fst, C::Object::Work::PassingWith::mk(call.snd.snd, held)))
+}
+
+theorem c_tail_call(
+    { f: C::Object::Work::Activation }, { source: C::Object::Work::Carry }, { k: C::Object::Work::Unary },
+    { pc: Linear }, { v, z, u: View },
+    up: z.flags.df = false,
+    stack: u.gpr.rsp = v.gpr.rsp,
+    back: u.returnTo() = v.returnTo(),
+    saved: u.saved() = v.saved(),
+    extra: C::Object::Work::extra(f.abi, u) = C::Object::Work::extra(f.abi, v),
+    control: u.kept = v.kept,
+    target: OrSay(u.rip = k.edge.relative(pc), "wrong tail target") := by compute,
+    arg: OrSay(C::Object::Work::first(f.abi, u) = k.arg.value(pc, f.held(source, pc, z)),
+        "wrong tail pointer") := by compute,
+    mem: OrSay(u.mem = z.mem, "unexpected write in epilogue") := by compute,
+    df: OrSay(u.flags.df = z.flags.df, "direction flag changed") := by compute,
+): C::Object::Work::Forwarded(f, source, k, pc, v, z, u) {
+    have same: u.flags.df = z.flags.df := df;
+    C::Object::Work::Forwarded::mk(target, arg, mem,
+        C::Object::Work::Sibling::mk(stack, back, saved, extra, control, same.trans(up)))
+}

@@ -1,0 +1,58 @@
+// A named transfer can appear anywhere inside a function. Keep
+// both the relocation on the unlinked instruction and a decoded
+// instruction at the same boundary in the executable.
+export import self::route;
+export import examples::c::relay::program;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::window;
+import x86::Thread::Fetch;
+import x86::Thread::Asm;
+
+namespace C::Object::Reloc {
+    inductive Transfer {
+        call,
+        tail,
+    }
+
+    fn Transfer::opcode(k: Transfer) → Byte {
+        match k {
+            call => 0xe8,
+            tail => 0xe9,
+        }
+    }
+
+    fn Transfer::line(k: Transfer, d: ℕ) → AsmLine {
+        match k {
+            call => Relay::call(d),
+            tail => Relay::jump(d),
+        }
+    }
+
+    struct External(r: Route, caller: List<Byte>, k: Transfer, name: List<Byte>, disp: ℕ) {
+        within: InBody(r.body, caller, r.part),
+        before: r.body.r.before.slice(r.part.offset, 5) = Some([k.opcode(), 0, 0, 0, 0]),
+        reference: Reference(r.body, name, call_use(r.body.abi), r.part.offset + 1, r.dest, r.sym, r.index),
+        linked: r.part.code = [k.line(disp)],
+        address: bv(r.part.fragment.pc + (5 + disp), 64) = bv(r.dest, 64),
+    }
+
+    namespace External(
+        { caller: List<Byte> }, { r: Route }, { k: Transfer }, { name: List<Byte> }, { d: ℕ },
+        h: External(r, caller, k, name, d),
+    ) {
+        theorem lands(bias: Linear, rip: Linear, at: rip = r.pc(bias)): rip + bv(5, 64) + bv(d, 64) = r.target(bias) {
+            r.part.fragment.relative(bias, rip, 5, d, r.dest, at, h.address)
+        }
+
+        theorem program(
+            { own: Rights }, { bias: Linear },
+            sound: Rights::Sound(own),
+            loaded: r.body.Loaded(own, bias),
+        ): Program(own, r.pc(bias), [k.line(d)]) {
+            have p := h.within.program(own := own, bias := bias, sound, loaded);
+            rw(h.linked) in p;
+            p
+        }
+    }
+}

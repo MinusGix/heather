@@ -1,0 +1,29 @@
+// Match an imported function inside a checked piece. The same
+// check works for a direct call or a sibling jump after an epilogue.
+export import examples::c::object::external;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::window;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_external(
+    { r: C::Object::Reloc::Route }, { caller: List<Byte> }, { k: C::Object::Reloc::Transfer }, { name: List<Byte> },
+    { d: ℕ },
+    inside: C::Object::Reloc::InBody(r.body, caller, r.part),
+    raw: OrSay(r.body.r.before.slice(r.part.offset, 5) = Some([k.opcode(), 0, 0, 0, 0]),
+        "different unlinked instruction") := by compute,
+    callee: OrSay(C::Object::Reloc::undefined(r.body.abi, r.body.file, r.body.r, r.sym) = Some(name),
+        "wrong external function") := by compute,
+    record: OrSay(r.body.r.rows.get(r.index) = Some(C::Object::Reloc::Field::mk(
+        r.body.r.index() + (r.part.offset + 1), r.sym, C::Object::Reloc::call_use(r.body.abi),
+        C::Object::Reloc::addition(r.body.abi),
+    )), "wrong relocation on external transfer") := by compute,
+    target: OrSay(r.body.book(r.sym, C::Object::Reloc::call_use(r.body.abi)) = Some(bv(r.dest, 64)),
+        "wrong address for external symbol") := by compute,
+    linked: OrSay(r.part.code = [k.line(d)], "different linked instruction") := by compute,
+    lands: OrSay(bv(r.part.fragment.pc + (5 + d), 64) = bv(r.dest, 64),
+        "external transfer misses destination") := by compute,
+): C::Object::Reloc::External(r, caller, k, name, d) {
+    C::Object::Reloc::External::mk(inside, raw, C::Object::Reloc::Reference::mk(callee, record, target), linked, lands)
+}

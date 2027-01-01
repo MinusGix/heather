@@ -1,0 +1,75 @@
+// One direct call, then a restoring epilogue and a tail jump.
+// The two arguments can come from different live registers, or
+// either can be formed by a PC-relative address computation.
+export import self::sibling;
+import std::core::bool;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Program;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    struct Handover {
+        frame: Activation,
+        leading: Unary,
+        trailing: Unary,
+        source: Carry,
+        keep: Carry,
+    }
+
+    namespace Handover(k: Handover) {
+        fn opening(pc: Linear, z, u: View) → Sort {
+            PassingWith(k.frame, k.source, k.keep, k.leading, pc, z, u)
+        }
+
+        fn closing(pc: Linear, v, z, u: View) → Sort {
+            Forwarded(k.frame, k.keep, k.trailing, pc, v, z, u)
+        }
+
+        fn Calls(code: Code) → Sort {
+            (own: Rights) → (pc: Linear) → (z: View) → z.flags.df = false
+                → Returning::At(own, k.leading.edge, pc, z.gpr.rsp)
+                → Program::Leads(own, pc, code, [k.leading.edge.delta], k.opening(pc, z), 0, z.at(pc + bv(0, 64)))
+        }
+
+        fn Jumps(code: Code) → Sort {
+            (own: Rights) → (pc: Linear) → (v, z: View) → z.gpr.rsp = k.frame.sp(v)
+                → z.flags.df = false
+                → Home(own, v, k.frame.spills(v), z.mem)
+                → k.frame.stable(v, z)
+                → k.trailing.edge.relative(pc).to_nat() < 2 ^ 47
+                → Program::Leads(own, pc, code, [k.trailing.edge.delta], k.closing(pc, v, z),
+                    k.leading.edge.next, z.at(k.leading.edge.resume(pc)))
+        }
+
+        theorem call(
+            { own: Rights }, { pc: Linear }, { code: Code }, { z: View },
+            path: k.Calls(code),
+            p: Program(own, pc, code),
+            here: z.rip = pc,
+            up: z.flags.df = false,
+            room: Returning::At(own, k.leading.edge, pc, z.gpr.rsp),
+        ): Eventually(own, k.opening(pc, z), z) {
+            c_resume(own := own, base := pc, lines := code, p, [k.leading.edge.delta], k.opening(pc, z), 0, z,
+                here.trans(Linear::plus_zero(pc).symm), path(own, pc, z, up, room))
+        }
+
+        theorem jump(
+            { own: Rights }, { pc: Linear }, { code: Code }, { v, z: View },
+            path: k.Jumps(code),
+            p: Program(own, pc, code),
+            here: z.rip = k.leading.edge.resume(pc),
+            sp: z.gpr.rsp = k.frame.sp(v),
+            up: z.flags.df = false,
+            home: Home(own, v, k.frame.spills(v), z.mem),
+            stable: k.frame.stable(v, z),
+            lands: k.trailing.edge.relative(pc).to_nat() < 2 ^ 47,
+        ): Eventually(own, k.closing(pc, v, z), z) {
+            c_resume(own := own, base := pc, lines := code, p, [k.trailing.edge.delta], k.closing(pc, v, z),
+                k.leading.edge.next, z, here, path(own, pc, v, z, sp, up, home, stable, lands))
+        }
+    }
+}
