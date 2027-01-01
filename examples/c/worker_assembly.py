@@ -54,6 +54,25 @@ def object_module(name, rows):
     return "\n".join(parts) + "\n"
 
 
+def definition(row, label, namespace, source, parsed):
+    require(all(normalize(z) for z in row["lines"]), "unrecognized worker instruction")
+    terms = asm.code_blocks(row, label, normalize).replace("concat(", "Detach::concat(")
+    return f"""
+namespace {namespace} {{
+{owner_linked.body(row, label)}
+
+{terms}
+
+{execution(row)}
+
+    theorem verified: Checked({source}, Target::{row['abi']}, body) {{
+        Checked::mk({parsed},
+            by c_indirect(Lift::{label}::{asm.symbol(row)}::checked, path, exact))
+    }}
+}}
+"""
+
+
 def machine(name, build, rows):
     parts = [IMPORTS, """import examples::c::detach::step;
 import self::submit;
@@ -61,20 +80,7 @@ import self::objects;
 """]
     for side, row in rows.items():
         label = "Worker" + name + side
-        require(all(normalize(z) for z in row["lines"]), "unrecognized worker instruction")
-        terms = asm.code_blocks(row, label, normalize).replace("concat(", "Detach::concat(")
-        parts.append(f"""
-namespace C::Object::Submit::Observed::{name}::{side} {{
-{owner_linked.body(row, label)}
-
-{terms}
-
-{execution(row)}
-
-    theorem verified: Checked(Source::Submit::Observed::{build}::source, Target::{row['abi']}, body) {{
-        Checked::mk(Source::Submit::Observed::{build}::parsed,
-            by c_indirect(Lift::{label}::{asm.symbol(row)}::checked, path, exact))
-    }}
-}}
-""")
+        ns = f"C::Object::Submit::Observed::{name}::{side}"
+        src = f"Source::Submit::Observed::{build}"
+        parts.append(definition(row, label, ns, src + "::source", src + "::parsed"))
     return "\n".join(parts)
