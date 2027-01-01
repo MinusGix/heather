@@ -90,6 +90,10 @@ def local_marker(line):
 
 
 def calls(line):
+    # Contains is an infix syntax-directed operation. The terminal
+    # argument is a grammar symbol, distinct from a String literal.
+    if m := re.fullmatch(rf"\s*1\. Let {VAR} be ({VAR}) Contains (`[a-z]+`)\.", line):
+        return [Site("Contains", "syntax", m[1], (m[2],), "", m.start(1), m.end(2))]
     if "(" in line and (math_only(line) or mathematical_return(line) or mathematical_guard(line)
                         or mathematical_step(line) or mathematical_shift(line) or math_step(line) or rounding_step(line)):
         return []

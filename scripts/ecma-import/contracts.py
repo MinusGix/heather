@@ -25,7 +25,7 @@ from call_sites import calls
 from source import MODULE_METHODS, DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "f74aef46b10e697da0da6d02362ea5ee208cea4974c484a444516f7e00a0c63b"
+PIN = "bbb58e6c593d3d88dfcf594a208c84e4b5225c1933d8a9dac87d76a4b0fc946e"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -40,8 +40,8 @@ LEXICAL_MV = {
 
 
 def node_type(name):
-    # CodePoint also names the semantic type returned by the SDO.
-    return "CodePointNode" if name == "CodePoint" else name
+    # Keep grammar goals separate from code points and Module Records.
+    return name + "Node" if name in ("CodePoint", "Module") else name
 
 
 def needed(algorithms):
@@ -210,6 +210,9 @@ TYPES = {
     "a Module Environment Record": "ModuleEnvironment", "a Module Record": "Module",
     "a List of ImportEntry Records": "List<ImportEntry>", "a Cyclic Module Record": "CyclicModule",
     "a ModuleRequest Record": "ModuleRequest",
+    "a List of ModuleRequest Records": "List<ModuleRequest>", "a List of ExportEntry Records": "List<ExportEntry>",
+    "ECMAScript source text": "CodePoints", "anything": "Any", "a grammar symbol": "GrammarSymbol",
+    "a Source Text Module Record or a non-empty List of *SyntaxError* objects": "SourceTextModule|SyntaxErrors",
     module_schema.VISITED: "List<ResolvePair>", module_schema.RESOLUTION: "ResolvedBinding|Null|Ambiguous",
     "a ModuleRequest Record or a LoadedModuleRequest Record": "ModuleRequest|LoadedModuleRequest",
     "an Environment Record": "Environment", "an Environment Record or *null*": "Environment|Null",

@@ -257,6 +257,25 @@ theorem {alias}_pattern_agrees<S>(
 {{
     Refl()
 }}""")
+    elif rule.clause == module_schema.PARSE and name == "Module::re_export":
+        if rule.module_edition == "earlier":
+            parts.append(f"theorem {alias}_earlier: {alias} = Module::prior_export {{ Refl() }}")
+        else:
+            parts.append(f"""theorem {alias}_agrees(e: Module::LocalExport, i: Module::ImportEntry):
+    {alias}(e, i) = {name}(e, i)
+{{
+    rw({alias}, {name});
+    match i.import_name {{
+        _ => Refl(),
+    }}
+}}""")
+    elif rule.clause == module_schema.PARSE and name == "Module::new_record" and rule.module_edition == "earlier":
+        parts.append(f"""theorem {alias}_earlier<B, R, H>(
+    realm: R, host: H, body: B, requests: List<Module::Request>, imports: List<Module::ImportEntry>,
+    exports: Module::Exports, tla: Bool,
+): {alias}(realm, host, body, requests, imports, exports, tla) =
+    ({name}(realm, host, body, requests, imports, exports, tla) with {{ dfs_index = Some(EmptyField) }})
+{{ Refl() }}""")
     elif rule.clause == module_schema.RESOLVE and name == "Module::same_binding_name":
         parts.append(f"""theorem {alias}_agrees(a, b: Module::BindingName): {alias}(a, b) = {name}(a, b) {{
     match (a, b) {{
@@ -313,6 +332,7 @@ import declarative;
 import module_bindings;
 import module_requests;
 import module_resolution;
+import module_partitions;
 import block_instantiation;
 import function_creation;
 import builtin_creation;
@@ -397,6 +417,13 @@ import references;"""]
         verify({safe_notes.OUTPUT: safe_notes.generate(old, new)})
         parts.append(f"// The three safe integer notes match the {edition}.\nimport note_laws;")
     headers = HEADERS
+    if digest == draft.SPEC_SHA256:
+        headers = {**headers, module_schema.PARSE: module_schema.DRAFT_PARSE_HEADER}
+        note = ("Compare ParseModule on sequences of Unicode code points. The draft also takes a String "
+                "and uses one marker for all namespace imports.")
+        if restrictions is not None:
+            restrictions.append(note)
+        parts.append("// " + note)
     if digest == ES2025:
         parts.append("import string_trace;\nimport generator_fields::{Generator::inspect};")
         text = expand_coercible(expand_table(text))
@@ -542,6 +569,12 @@ import references;"""]
         for fix in corrections:
             if rule.key == (fix.clause, fix.production) or (rule.clause == DATE and fix.clause == draft.VALIDATE):
                 parts.append(f"// Correction: {fix.reason}\n// - {fix.before}\n// + {fix.after}")
+        if rule.clause == module_schema.PARSE and digest == ES2025:
+            note = ("ES2025 ParseModule keeps imported namespaces local and sets DFSIndex to ~empty~. "
+                    "Both changes are checked against that edition.")
+            if changes is not None:
+                changes.append(note)
+            parts.append("// " + note)
         if digest == ES2025 and rule.clause in DIGIT_HEADERS:
             # Every preceding true arm returns, so the remaining path
             # reaches each following test only when the earlier tests fail.
@@ -834,7 +867,9 @@ def review(candidate, diff, *, replay=False):
     count = len(rules) - len(changes) - len(restrictions) - len(absent) - len(inlined)
     scope = f" Restricted comparisons passed for {len(restrictions)} more." if restrictions else ""
     if changes:
-        scope += f" {len(changes)} changed bodies match the draft."
+        edition = "ES2025" if absent else "the draft"
+        scope += (f" 1 changed body matches {edition}." if len(changes) == 1
+                  else f" {len(changes)} changed bodies match {edition}.")
     print(f"{count} translated bodies agree.{scope} Review the surrounding text separately.")
 
 

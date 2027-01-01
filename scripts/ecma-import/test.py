@@ -68,7 +68,7 @@ import block_model
 import block_tree
 import binding_access_tree
 import declarative_tree
-from source import MODULE_RESOLUTION, MODULE_REQUESTS, MODULE_BINDINGS, MODULE_HEADERS, MODULE_METHODS, MODULE_VALUE, CREATE_IMPORT
+from source import MODULE_PARSE, MODULE_RESOLUTION, MODULE_REQUESTS, MODULE_BINDINGS, MODULE_HEADERS, MODULE_METHODS, MODULE_VALUE, CREATE_IMPORT
 from source import BINDING_ACCESS, BLOCK_CODE, BLOCK_INIT, DECLARATIVE, DECLARATIVE_HEADERS, DECLARATIVE_METHODS, NEW_DECLARATIVE
 import visit_model
 import unicode_probes
@@ -109,6 +109,9 @@ import module_schema
 import request_model
 import request_tree
 import resolve_model
+import parse_module_model
+import parse_module_tree
+import module_probes
 import resolve_tree
 import module_exit_tree
 import resource_declaration
@@ -602,7 +605,7 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BINDING_ACCESS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, STATEMENTS, STATEMENT_BLOCKS, DECLARATION_STEPS, GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, MODULE_BINDINGS, MODULE_REQUESTS, MODULE_RESOLUTION, COLLECTIONS, VISITS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BINDING_ACCESS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, STATEMENTS, STATEMENT_BLOCKS, DECLARATION_STEPS, GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, MODULE_BINDINGS, MODULE_REQUESTS, MODULE_RESOLUTION, MODULE_PARSE, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
@@ -623,7 +626,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 712)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 713)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -693,8 +696,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (726, 3173))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (713, 3114, 148))
+        self.assertEqual((full["blocks"], full["steps"]), (727, 3202))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (714, 3143, 149))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -3375,6 +3378,136 @@ class SourceMap(unittest.TestCase):
         for target, expression in (("_a_", "_b_"), ("_a_.[[Base]]", "_b_.[[Base]]"), ("_base_", "_b_.[[Base]]")):
             with self.assertRaisesRegex(ValueError, "related bindings"):
                 a.copy().assign(target, expression, self.interfaces, (3,), new=False)
+
+    def test_parse_module_inputs_and_calls(self):
+        from check_calls import argument
+        rule = self.named["ParseModule"]
+        self.assertEqual(destination(rule), MODULE_PARSE)
+        self.assertEqual(len(rule.steps), 29)
+        verify({MODULE_PARSE: self.generated[MODULE_PARSE]})
+        contract = self.interfaces[rule.name]
+        self.assertEqual(contract.inputs, ("CodePoints", "Realm", "Any"))
+        self.assertEqual(contract.result, "SourceTextModule|SyntaxErrors")
+        self.assertEqual(self.interfaces["Contains"].inputs, ("GrammarSymbol",))
+        self.assertEqual(self.interfaces["ModuleRequests"].result, "List<ModuleRequest>")
+        self.assertEqual(self.interfaces["ExportEntries"].result, "List<ExportEntry>")
+        self.assertEqual(self.interfaces["ImportEntries"].result, "List<ImportEntry>")
+        checked = check_rule(rule, self.interfaces)
+        sites = [(path, site.name) for path, (_, entries) in checked.items() for site, _ in entries]
+        self.assertEqual(sites, [((1,), "ParseText"), ((3,), "ModuleRequests"), ((4,), "ImportEntries"),
+                                 ((5,), "ImportedLocalNames"), ((9,), "ExportEntries"), ((11,), "Contains")])
+        _, [(parse, info)] = checked[(1,)]
+        self.assertEqual(parse.args, ("_sourceText_", "|Module|"))
+        self.assertEqual([a["inferred"] for a in info["arguments"]], ["CodePoints", "GrammarGoal"])
+        for step in (3, 4, 9, 11):
+            raw, [(call, info)] = checked[(step,)]
+            self.assertEqual((call.base, info["receiver"]["inferred"]), ("_body_", "ModuleNode"))
+            self.assertIn(f"ParseModule step {step} ", source_map.uses(self.index, call.name))
+        self.assertEqual(call.args, ("`await`",))
+        self.assertEqual(info["arguments"][0]["inferred"], "GrammarSymbol")
+        raw = rule.steps[-2]
+        self.assertEqual(raw[call.start:call.end], "_body_ Contains `await`")
+        for actual, needed in (("ModuleNode", "Module"), ("Module", "Node"), ("SourceTextModule", "Node"),
+                               ("String", "GrammarSymbol"), ("CodePoints", "GrammarGoal")):
+            with self.subTest(actual=actual), self.assertRaises(ValueError):
+                argument("_expr_", needed, {"_expr_": actual}, self.interfaces)
+
+    def test_parse_module_reader(self):
+        rule = self.named["ParseModule"]
+        for i in range(len(rule.steps)):
+            shortened = rule.steps[:i] + rule.steps[i + 1:]
+            with self.subTest(removed=i + 1), self.assertRaises(ValueError):
+                emit(replace(rule, steps=shortened))
+        for n, old, new in (
+            (1, "|Module|", "|Script|"), (2, "return _body_", "return _realm_"),
+            (3, "_body_", "_realm_"), (4, "ImportEntries", "ExportEntries"),
+            (5, "_importEntries_", "_requestedModules_"), (6, "_indirectExportEntries_", "_body_"),
+            (8, "a new empty List", "_requestedModules_"), (9, "_body_", "_hostDefined_"),
+            (10, "_exportEntries_", "_importEntries_"), (11, "ModuleRequest", "ExportName"),
+            (12, "does not contain", "contains"), (13, "_localExportEntries_", "_starExportEntries_"),
+            (15, "step-resolveexport-conflict", "other"), (16, "_ee_.[[LocalName]]", "_ee_.[[ExportName]]"),
+            (17, "~namespace-object~", "~namespace~"), (19, "~all~", "~all-but-default~"),
+            (19, "_ee_.[[ExportName]]", "_ie_.[[LocalName]]"), (22, "_ie_.[[ImportName]]", "_ee_.[[ImportName]]"),
+            (23, "~all-but-default~", "~all~"), (24, "ExportName", "LocalName"),
+            (25, "_starExportEntries_", "_localExportEntries_"), (27, "_indirectExportEntries_", "_localExportEntries_"),
+            (28, "`await`", "`yield`"), (29, "_async_", "_body_"), (29, "~new~", "~linked~"),
+            (29, "_localExportEntries_", "_indirectExportEntries_"), (29, "[[LoadedModules]]: « »", "[[LoadedModules]]: _requestedModules_"),
+        ):
+            lines = list(rule.steps)
+            self.assertIn(old, lines[n - 1])
+            lines[n - 1] = lines[n - 1].replace(old, new)
+            changed = replace(rule, steps=tuple(lines))
+            with self.subTest(step=n, change=new):
+                with self.assertRaises(ValueError):
+                    emit(changed)
+                with self.assertRaises(ValueError):
+                    check_rule(changed, self.interfaces)
+        fields = parse_module_model.read(rule).initial
+        self.assertEqual(len(fields), 22)
+        self.assertNotIn("DFSIndex", fields)
+        for key in fields:
+            last = rule.steps[-1].replace(f"[[{key}]]", "[[Unknown]]")
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                emit(replace(rule, steps=(*rule.steps[:-1], last)))
+
+    def test_parse_module_editions(self):
+        m = module_schema
+        rule = self.named["ParseModule"]
+        lines = list(rule.steps)
+        lines[18] = "        1. Append _ee_ to _localExportEntries_."
+        local = replace(rule, steps=tuple(lines))
+        self.assertIn("NamespaceImport => LocalEntry(e)", parse_module_model.emit(local))
+        self.assertNotIn("NamespaceImport => LocalEntry(e)", parse_module_model.emit(rule))
+        del lines[14]
+        lines[-1] = lines[-1].replace("[[DFSAncestorIndex]]", "[[DFSIndex]]: ~empty~, [[DFSAncestorIndex]]")
+        earlier = replace(rule, steps=tuple(lines), module_edition="earlier")
+        self.assertIn("Some(EmptyField)", parse_module_model.emit(earlier))
+        with self.assertRaises(ValueError):
+            parse_module_model.read(replace(earlier, steps=(*lines[:-1], rule.steps[-1])))
+        lines = list(rule.steps)
+        lines[16:22] = [lines[21][2:]]
+        lines = [line.replace("_ee_", "_exportEntry_").replace("_ie_", "_importEntry_") for line in lines]
+        draft = replace(rule, header=m.DRAFT_PARSE_HEADER, steps=tuple(lines), module_edition="draft")
+        self.assertEqual(parse_module_model.read(draft).namespace, "shared")
+        self.assertIn("e.external, i.request, i.import_name", parse_module_model.emit(draft))
+        with self.assertRaises(ValueError):
+            parse_module_model.emit(replace(draft, module_edition="release"))
+        for old, new in (("_body_", "_ast_"), ("_importEntries_", "_imports_"), ("_ee_", "_entry_"),
+                         ("_ie_", "_binding_"), ("_async_", "_hasAwait_")):
+            renamed = replace(rule, steps=tuple(line.replace(old, new) for line in rule.steps))
+            self.assertEqual(emit(rule), emit(renamed))
+            check_rule(renamed, self.interfaces)
+
+    def test_parse_module_tree(self):
+        p = parse_module_tree
+        rule = self.named["ParseModule"]
+
+        def tree(i):
+            return json.dumps(p.tree(), default=lambda choice: choice.cases[i][0])
+
+        raw = tree(0)
+        body = json.loads(raw)
+        sites = []
+        checked = scan(body, sites=sites)
+        compare_calls(rule, sites)
+        audit(rule, checked, {"ImportedLocalNames": 1})
+        self.assertEqual(checked.prose, [p.SEARCH])
+        evidence = p.witness(body, checked.prose)
+        self.assertIn("theorem parse_module_record", evidence)
+        self.assertNotIn("NamespaceImport => LocalEntry(e)", evidence)
+        self.assertIn("NamespaceImport => LocalEntry(e)", p.witness(json.loads(tree(1)), checked.prose))
+        for old, wrong in (
+            ('"Module"', '"Script"'), ("List of Errors", "List of Strings"), ("exportEntries", "importEntries"),
+            ("ContainsCondition", "TypeCheckCondition"), ("all-but-default", "all"),
+            ("namespace-object", "namespace"), ("ExportName", "ImportName"), ("LoadedModules", "RequestedModules"),
+            ('"Contains"', '"ContainsArguments"'), ("await", "yield"), ("HasTLA", "HasAwait"), ("DFSAncestorIndex", "DFSIndex"),
+            ("AsyncParentModules", "PendingAsyncDependencies"), ("isNewUsed", "old"),
+        ):
+            self.assertIn(old, raw)
+            with self.subTest(change=old), self.assertRaises(ValueError):
+                p.witness(json.loads(raw.replace(old, wrong, 1)), checked.prose)
+        with self.assertRaises(ValueError):
+            p.witness(body, [])
 
     def test_resolve_export_interfaces(self):
         rules = [r for r in self.rules if r.clause in module_schema.METHODS]
@@ -8004,7 +8137,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 712, "steps": 3114, "tests": 904, "assertions": 148, "calls": 1260,
+            "rules": 713, "steps": 3143, "tests": 910, "assertions": 149, "calls": 1266,
             "propagate": 495, "normal": 94, "captured": 20, "saved": 17, "refinements": 128, "from_assertions": 11, "suppressed": 7,
         })
         lines = SNAPSHOT.splitlines()
@@ -8072,7 +8205,7 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 67)
+        self.assertEqual(len(data["interfaces"]), 71)
         self.assertIn("BindingClassDeclarationEvaluation", data["interfaces"])
         cls = self.interfaces["BindingClassDeclarationEvaluation"]
         self.assertEqual((cls.kind, cls.receiver, cls.inputs, cls.result, cls.completion),
@@ -10454,6 +10587,60 @@ class OwnershipTests(unittest.TestCase):
                 rejected = probe_results.check(path)
                 self.assertNotEqual(rejected.returncode, 0, rejected.stdout)
                 self.assertIn("ownership_check.hthr:", rejected.stdout)
+
+
+class ModuleProbeTests(unittest.TestCase):
+    def test_both_editions_use_identical_graphs(self):
+        p = module_probes
+        before, after = p.cases(True), p.cases()
+        self.assertEqual(len(after), 144)
+        self.assertEqual(len({json.dumps(row.input()) for row in after}), 144)
+        self.assertEqual(len({row.term() for row in before + after}), 288)
+        self.assertEqual([row.input() for row in before], [row.input() for row in after])
+        differences = [(a.left.via, a.right.via) for a, b in zip(before, after, strict=True)
+                       if p.predict(a) != p.predict(b)]
+        self.assertEqual(differences, [(False, True), (True, False), (True, True)])
+        for case in after:
+            name, pairs = case.input()
+            self.assertEqual([key for key, _ in pairs], ["p", "q", "a", "b", "root"])
+            graph = dict(pairs)
+            self.assertEqual(graph["p"], graph["q"])
+            self.assertEqual(graph["root"], 'export * from "./a.mjs"\nexport * from "./b.mjs"')
+            self.assertIn('from "./p.mjs"', graph["a"])
+            self.assertIn('from "./p.mjs"' if case.shared else 'from "./q.mjs"', graph["b"])
+            for label, form in (("a", case.left), ("b", case.right)):
+                self.assertIn("as " + name, graph[label])
+                self.assertEqual("import " in graph[label], form.via)
+            if case.default or not case.shared:
+                self.assertEqual(p.predict(case), p.decode("absent"))
+
+    def test_decode_checks_values_and_namespaces(self):
+        p = module_probes
+        for bad in (None, False, 42, {}, [], "present", "wrong namespace"):
+            with self.assertRaises(ValueError):
+                p.decode(bad)
+        for answer in p.ANSWERS:
+            self.assertEqual(p.decode(answer), p.ANSWERS[answer])
+
+    def test_module_graph_equations_reject_false_results(self):
+        p = module_probes
+        samples = []
+        for old in (False, True):
+            for x, y, shared, default in (("*", "*", True, False), ("*", "*", False, False),
+                                          ("x", "y", True, False), ("x", "x", True, False),
+                                          ("y", "y", True, True)):
+                samples.append(p.Case(p.Form(x, True), p.Form(y, False), shared, default, old))
+        rows = [(c, p.predict(c)) for c in samples]
+        wrong = [(c, p.decode("number" if r == p.decode("absent") else "absent")) for c, r in rows]
+        with TemporaryDirectory(dir=TARGET) as tmp:
+            path = Path(tmp) / "module_results.hthr"
+            probe_results.equations(p.probe(False), path, rows, wrong)
+            good = probe_results.check(path)
+            self.assertEqual(good.returncode, 0, good.stdout)
+            probe_results.equations(p.probe(False), path, wrong)
+            bad = probe_results.check(path)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertEqual(bad.stdout.count("`Refl()` proves an equality only"), len(wrong), bad.stdout)
 
 
 class DeclarationProbeTests(unittest.TestCase):
@@ -15570,6 +15757,32 @@ class Check(unittest.TestCase):
         probe.write_text(raw)
         checked = self.check(probe.name)
         self.assertEqual(checked.returncode, 0, checked.stdout)
+
+    def test_parse_module_proofs_trace_the_export_and_the_body(self):
+        for old, wrong, law in (
+            ("e.external, i.request, NamespaceImport", "i.local_name, i.request, NamespaceImport", "module_partitions"),
+            ("e.external, i.request, NamedImport(key)", "e.external, i.request, NamedImport(i.local_name)", "module_partitions"),
+            ("false => LocalEntry(e)", "false => StarEntry(Module::Request::mk(e.local_name, []))", "module_partitions"),
+            ("IndirectEntry(e) => IndirectEntry(e)", "IndirectEntry(e) => StarEntry(e.request)", "module_classification"),
+            ("[x, ..tail.locals]", "tail.locals ++ [x]", "module_partitions"),
+            ("[x, ..tail.indirect]", "tail.indirect ++ [x]", "module_partitions"),
+            ("[r, ..tail.stars]", "tail.stars ++ [r]", "module_partitions"),
+            ("Module::partition_using(Module::re_export, imports, entries)",
+             "Module::partition_using(Module::re_export, [], entries)", "module_partitions"),
+            ("Err(errors) => Err(errors)", "Err(errors) => Err(errors with { more = [] })", "module_construction"),
+            ("        NewStatus,", "        EmptyField,", "module_construction"),
+            ("        UnsetField,", "        EmptyField,", "module_construction"),
+            ("        None,", "        Some(EmptyField),", "module_construction"),
+            ("grammar.contains_await(body)", "false", "module_construction"),
+            ("grammar.requests(body)", "[]", "module_construction"),
+            ("grammar.imports(body)", "[]", "module_construction"),
+            ("grammar.exports(body)", "[]", "module_construction"),
+        ):
+            with self.subTest(change=old):
+                self.reject_mutation(MODULE_PARSE, old, wrong, law + ".hthr")
+        for name in ("module_probe", "module_classification", "module_construction"):
+            result = self.check(name + ".hthr")
+            self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_export_resolution_uses_the_actual_target_and_visited_pairs(self):
         for old, wrong, witness in (

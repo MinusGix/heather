@@ -1,0 +1,80 @@
+// Two star exports. Every leaf declares x and y as separate cells
+// with the same value. Distinguish the namespace object from a value.
+// Request labels in this closed graph stand for local module URLs.
+import self::module_diamond;
+
+namespace Module::Trial {
+    inductive Item {
+        All,
+        X,
+        Y,
+    }
+
+    struct Form {
+        item: Item,
+        via: Bool,
+    }
+
+    fn key(item: Item) → ImportName {
+        match item {
+            All => NamespaceImport,
+            X => NamedImport(JSString::ascii("x")),
+            Y => NamedImport(JSString::ascii("y")),
+        }
+    }
+
+    fn forwarded(old: Bool, f: Form, r: Loaded, name: JSString) → Source {
+        if f.via {
+            via_import(if old { prior_export } else { re_export }, r, key(f.item), JSString::ascii("n"), name)
+        } else {
+            via_request(r, key(f.item), name)
+        }
+    }
+
+    fn leaf → Source {
+        let x := JSString::ascii("x");
+        let y := JSString::ascii("y");
+        let entries := [LocalEntry(LocalExport::mk(x, x)), LocalEntry(LocalExport::mk(y, y))];
+        Source::mk(partition([], entries), [])
+    }
+
+    fn edges → Edges {
+        let a := Loaded::mk(JSString::ascii("a"), [], 1);
+        let b := Loaded::mk(JSString::ascii("b"), [], 2);
+        Edges::mk(a.request(), b.request(), [a, b])
+    }
+
+    fn graph(old: Bool, l, r: Form, shared: Bool, name: JSString) → Graph {
+        let p := Loaded::mk(JSString::ascii("p"), [], 3);
+        let q := Loaded::mk(JSString::ascii("q"), [], 4);
+        λ i => match i {
+            0 => Some(TextModule(root(edges))),
+            1 => Some(TextModule(forwarded(old, l, p, name))),
+            2 => Some(TextModule(forwarded(old, r, if shared { p } else { q }, name))),
+            3 => Some(TextModule(leaf)),
+            4 => Some(TextModule(leaf)),
+            _ => None,
+        }
+    }
+
+    // Outer None rejects an incomplete run. Inner None means absent,
+    // false a value, true the namespace of the left-hand dependency.
+    fn visible(s: Search) → Option<Option<Bool>> {
+        match s {
+            ResolvedExport(answer, _) => match answer {
+                NoExport => Some(None),
+                Ambiguous => Some(None),
+                Success(a) => match a.binding {
+                    DirectName(_) => if a.module_id == 3 { Some(Some(false)) } else { None },
+                    NamespaceName => if a.module_id == 3 { Some(Some(true)) } else { None },
+                },
+            },
+            _ => None,
+        }
+    }
+
+    fn observe(old: Bool, l, r: Form, shared, use_default: Bool) → Option<Option<Bool>> {
+        let name := if use_default { default_name } else { JSString::ascii("z") };
+        visible(resolve(graph(old, l, r, shared, name), 2, 0, name))
+    }
+}

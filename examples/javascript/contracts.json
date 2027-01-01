@@ -284,6 +284,7 @@
     "sec-module-semantics-static-semantics-early-errors": 26301,
     "sec-importedlocalnames": 26345,
     "sec-ModuleRequestsEqual": 26494,
+    "sec-parsemodule": 28422,
     "sec-resolveexport": 28516,
     "sec-smr-resolveexport": 28821,
     "sec-GetImportedModule": 28887,
@@ -2990,6 +2991,12 @@
       "line": 9328,
       "header": "NamedEvaluation ( _name_: a property key or a Private Name, ): either a normal completion containing a function object or an abrupt completion"
     },
+    "Contains": {
+      "clause": "sec-static-semantics-contains",
+      "kind": "syntax",
+      "line": 9389,
+      "header": "Contains ( _symbol_: a grammar symbol, ): a Boolean"
+    },
     "InstantiateFunctionObject": {
       "clause": "sec-runtime-semantics-instantiatefunctionobject",
       "kind": "syntax",
@@ -3145,6 +3152,24 @@
       "kind": "syntax",
       "line": 25363,
       "header": "InstantiateAsyncFunctionObject ( _env_: an Environment Record, _privateEnv_: a PrivateEnvironment Record or *null*, ): an ECMAScript function object"
+    },
+    "ModuleRequests": {
+      "clause": "sec-static-semantics-modulerequests",
+      "kind": "syntax",
+      "line": 26521,
+      "header": "ModuleRequests ( ): a List of ModuleRequest Records"
+    },
+    "ImportEntries": {
+      "clause": "sec-static-semantics-importentries",
+      "kind": "syntax",
+      "line": 29153,
+      "header": "ImportEntries ( ): a List of ImportEntry Records"
+    },
+    "ExportEntries": {
+      "clause": "sec-static-semantics-exportentries",
+      "kind": "syntax",
+      "line": 29473,
+      "header": "ExportEntries ( ): a List of ExportEntry Records"
     },
     "[[GetPrototypeOf]]": {
       "clause": "table-essential-internal-methods",

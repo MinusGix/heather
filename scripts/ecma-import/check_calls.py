@@ -33,6 +33,7 @@ import module_model
 import module_schema
 import request_model
 import resolve_model
+import parse_module_model
 import block_model
 import arguments_methods
 import arguments_model
@@ -88,13 +89,14 @@ from source import (ARRAY_AT, BIGINT, BITWISE_LOOP, WIDTH_HEADERS, NUMBER_WIDTH_
 # when reasoning about the successful edge of either test.
 OBJECTS = {"PlainObject", "IteratorResult", "Generator", "Arguments", "Array", "DataView", "TypedArray", "ArrayBuffer", "PlainFunction", "BuiltinFunction", "NonCallableProxy", "CallableProxy"}
 LANGUAGE = {"Undefined", "Null", "Boolean", "String", "Symbol", "Number", "BigInt"} | OBJECTS
-NODES = set(strict_schema.SHAPES) | {n for f in syntax_families.FAMILIES for n in f.grammar.SHAPES}
+NODES = {node_type(n) for n in strict_schema.SHAPES}
+NODES |= {node_type(n) for f in syntax_families.FAMILIES for n in f.grammar.SHAPES}
 NODES |= {node_type(n) for n in identifier_model.LEAVES} | {
     "AssignmentExpression", "Initializer", "Expression", "BitwiseORExpression",
     "CoalesceExpressionHead", "EqualityExpression", "LeftHandSideExpression", "LogicalANDExpression",
     "LogicalORExpression", "RelationalExpression", "ShortCircuitExpression", "UnaryExpression",
     "SuperProperty", "AssignmentPattern", "StringNumericLiteral", "StringIntegerLiteral",
-    "ShiftExpression", "MemberExpression", "CallExpression",
+    "ShiftExpression", "MemberExpression", "CallExpression", "ModuleNode",
 }
 MEMBERS = {
     "ReadOrder": {"SeqCst", "Unordered"},
@@ -158,6 +160,7 @@ CONSTANTS = {
     **dict.fromkeys(bitwise_model.TOKENS, "BitwiseOperator"),
     **{"[[" + k + "]]": "SlotName" for k in SLOT_NAMES},
     "*+0*<sub>𝔽</sub>": "Number", "*-0*<sub>𝔽</sub>": "Number",
+    "`await`": "GrammarSymbol",
     "the empty String": "String", "a new empty List": "List<CodePoint>",
     "0": "Index", "1": "Index", "~empty~": "Empty",
     "|StringNumericLiteral|": "GrammarGoal", "|StringIntegerLiteral|": "GrammarGoal",
@@ -205,7 +208,10 @@ class ArgumentMismatch(ValueError):
 
 
 def argument(text, expected, variables, catalog):
-    inferred = expected if text == "« »" and expected.startswith("List<") else infer(text, variables, catalog)
+    if expected == "GrammarGoal" and text == "|Module|":
+        inferred = "GrammarGoal"
+    else:
+        inferred = expected if text == "« »" and expected.startswith("List<") else infer(text, variables, catalog)
     candidates, required = members(inferred), members(expected)
     if not candidates & required:
         # The enclosing call is visited before its operands. An unmarked
@@ -1327,6 +1333,8 @@ def check_rule(rule, catalog):
         binding_model.access(rule)
     if rule.name == "InitializeBinding":
         binding_model.binding(rule)
+    if rule.clause == module_schema.PARSE:
+        return check_typed(rule, catalog, {}, before=parse_module_model.read(rule).before)
     if rule.clause in module_schema.METHODS:
         plan = resolve_model.read(rule)
         return check_typed(rule, catalog, {}, before=plan.before if plan else None)

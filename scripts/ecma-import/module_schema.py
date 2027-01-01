@@ -75,6 +75,11 @@ METHODS = {RESOLVE: RESOLVE_HEADER, SYNTHETIC: RESOLVE_HEADER}
 RECEIVERS = {RESOLVE: "a Source Text Module Record", SYNTHETIC: "a Synthetic Module Record"}
 RECORDS = {RESOLVE: "SourceTextModule", SYNTHETIC: "SyntheticModule"}
 EXPORTS = "table-exportentry-records"
+PARSE = "sec-parsemodule"
+PARSE_HEADER = ("ParseModule ( _sourceText_: ECMAScript source text, _realm_: a Realm Record, _hostDefined_: anything, "
+                "): a Source Text Module Record or a non-empty List of *SyntaxError* objects")
+
+DRAFT_PARSE_HEADER = PARSE_HEADER.replace("ECMAScript source text", "a String or a sequence of Unicode code points")
 
 
 def exports(rows, *, draft):

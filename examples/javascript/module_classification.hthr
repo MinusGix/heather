@@ -1,0 +1,179 @@
+// Read the partition in either direction. Every item in a bucket
+// came from one source entry, and every entry reaches its bucket.
+import self::module_partitions;
+
+namespace Module {
+    fn contains_entry(t: Exports, e: ExportEntry) → Sort {
+        match e {
+            LocalEntry(x) => x ∈ t.locals,
+            IndirectEntry(x) => x ∈ t.indirect,
+            StarEntry(r) => r ∈ t.stars,
+        }
+    }
+
+    theorem here(t: Exports, x: ExportEntry): contains_entry(add_front(x, t), x) {
+        match x {
+            _ => Inl(Refl()),
+        }
+    }
+
+    theorem later(t: Exports, x, e: ExportEntry): contains_entry(t, e) → contains_entry(add_front(x, t), e) {
+        match (x, e) {
+            (LocalEntry(_), LocalEntry(_)) => λ m => Inr(m),
+            (IndirectEntry(_), IndirectEntry(_)) => λ m => Inr(m),
+            (StarEntry(_), StarEntry(_)) => λ m => Inr(m),
+            _ => λ m => m,
+        }
+    }
+
+    theorem from_front(t: Exports, x, e: ExportEntry):
+        contains_entry(add_front(x, t), e) → e = x ∨ contains_entry(t, e)
+    {
+        match (x, e) {
+            (LocalEntry(_), LocalEntry(_)) => λ m => match m {
+                Inl(same) => Inl(cong_fn(LocalEntry, same)),
+                Inr(rest) => Inr(rest),
+            },
+            (IndirectEntry(_), IndirectEntry(_)) => λ m => match m {
+                Inl(same) => Inl(cong_fn(IndirectEntry, same)),
+                Inr(rest) => Inr(rest),
+            },
+            (StarEntry(_), StarEntry(_)) => λ m => match m {
+                Inl(same) => Inl(cong_fn(StarEntry, same)),
+                Inr(rest) => Inr(rest),
+            },
+            _ => λ m => Inr(m),
+        }
+    }
+
+    theorem accounted(f: Rewrite, xs: List<ImportEntry>, es: List<ExportEntry>, e: ExportEntry):
+        contains_entry(partition_using(f, xs, es), e) ↔ ∃ x ∈ es, prepare_entry(f, xs, x) = e
+    {
+        match es {
+            [] => match e {
+                _ => ⟨λ m => false_elim(m), λ ⟨_, m, _⟩ => false_elim(m)⟩,
+            },
+            [x, ..rest] with (ih) => {
+                let tail := partition_using(f, xs, rest);
+                let next := prepare_entry(f, xs, x);
+                rw(partition_cons);
+                ⟨
+                    λ m => match from_front(tail, next, e, m) {
+                        Inl(same) => ⟨x, Inl(Refl()), same.symm⟩,
+                        Inr(other) => { have ⟨p, at, eq⟩ := ih.mp(other); ⟨p, Inr(at), eq⟩ },
+                    },
+                    λ ⟨p, at, eq⟩ => {
+                        match at {
+                            Inl(same) => { rw(-eq, same); here(tail, next) },
+                            Inr(other) => later(tail, next, e, ih.mpr(⟨p, other, eq⟩)),
+                        }
+                    },
+                ⟩
+            },
+        }
+    }
+
+    fn Traced(xs: List<ImportEntry>, source, result: ExportEntry) → Sort {
+        match result {
+            LocalEntry(l) => source = LocalEntry(l) ∧ l.local_name ∉ imported_local_names(xs),
+            StarEntry(r) => source = StarEntry(r),
+            IndirectEntry(b) => source = IndirectEntry(b)
+                ∨ ∃ l: LocalExport, ∃ i ∈ xs, source = LocalEntry(l)
+                    ∧ i.local_name = l.local_name
+                    ∧ b = ReExport::mk(l.external, i.request, i.import_name),
+        }
+    }
+
+    theorem trace_entry(xs: List<ImportEntry>, e: ExportEntry): Traced(xs, e, prepare_entry(re_export, xs, e)) {
+        match e {
+            StarEntry(_) => Refl(),
+            IndirectEntry(_) => Inl(Refl()),
+            LocalEntry(l) => {
+                rw(prepare_entry);
+                match hit: imported(xs, l.local_name) {
+                    false => {
+                        have local: Traced(xs, LocalEntry(l), LocalEntry(l)) := ⟨Refl(), λ m =>
+                            impossible_ft(hit.symm.trans(imported_iff(xs, l.local_name).mpr(
+                                local_names(xs, l.local_name).mp(m)
+                            )))⟩;
+                        local
+                    },
+                    true => {
+                        let i := lookup_import(xs, l.local_name, hit);
+                        have pick := List::find_by_sound(chosen(xs, l.local_name, hit));
+                        have trace: Traced(xs, LocalEntry(l), re_export(l, i)) := {
+                            rw(re_export_as_written);
+                            Inr(⟨l, i, pick.left, Refl(), pick.right, Refl()⟩)
+                        };
+                        trace
+                    },
+                }
+            },
+        }
+    }
+
+    theorem traced(
+        xs: List<ImportEntry>, es: List<ExportEntry>, e: ExportEntry,
+        present: contains_entry(partition(xs, es), e),
+    ): ∃ x ∈ es, Traced(xs, x, e) {
+        have ⟨x, m, hit⟩ := accounted(re_export, xs, es, e).mp(present);
+        ⟨x, m, { rw(-hit); trace_entry(xs, x) }⟩
+    }
+
+    theorem stays_local(xs: List<ImportEntry>, es: List<ExportEntry>, l: LocalExport):
+        l ∈ partition(xs, es).locals ↔ LocalEntry(l) ∈ es ∧ l.local_name ∉ imported_local_names(xs)
+    {
+        ⟨
+            λ hit => {
+                have ⟨source, member, why⟩ := traced(xs, es, LocalEntry(l), hit);
+                ⟨{ rw(-why.left); member }, why.right⟩
+            },
+            λ ⟨member, free⟩ =>
+                accounted(re_export, xs, es, LocalEntry(l)).mpr(
+                    ⟨LocalEntry(l), member, unimported(re_export, xs, l, free)⟩
+                ),
+        ⟩
+    }
+
+    theorem stays_star(
+        xs: List<ImportEntry>, es: List<ExportEntry>, r: Request,
+    ): r ∈ partition(xs, es).stars ↔ StarEntry(r) ∈ es {
+        ⟨
+            λ hit => {
+                have ⟨source, member, why⟩ := traced(xs, es, StarEntry(r), hit);
+                have eq: source = StarEntry(r) := why;
+                rw(-eq);
+                member
+            },
+            λ member => accounted(re_export, xs, es, StarEntry(r)).mpr(⟨StarEntry(r), member, Refl()⟩),
+        ⟩
+    }
+
+    theorem becomes_indirect(
+        xs: List<ImportEntry>, es: List<ExportEntry>, b: ReExport,
+        unique: NoDup(imported_local_names(xs)),
+    ):
+        b ∈ partition(xs, es).indirect
+            ↔ IndirectEntry(b) ∈ es ∨ ∃ l: LocalExport, ∃ i ∈ xs, LocalEntry(l) ∈ es
+                ∧ i.local_name = l.local_name
+                ∧ b = ReExport::mk(l.external, i.request, i.import_name)
+    {
+        have reverse := accounted(re_export, xs, es, IndirectEntry(b)).mpr;
+        ⟨
+            λ hit => {
+                have ⟨source, member, why⟩ := traced(xs, es, IndirectEntry(b), hit);
+                match why {
+                    Inl(eq) => Inl({ rw(-eq); member }),
+                    Inr(⟨l, i, m, eq, key, binding⟩) => Inr(⟨l, i, m, { rw(-eq); member }, key, binding⟩),
+                }
+            },
+            λ h => match h {
+                Inl(m) => reverse(⟨IndirectEntry(b), m, Refl()⟩),
+                Inr(⟨l, i, m, source, key, binding⟩) => reverse(⟨LocalEntry(l), source, {
+                    rw(imported_as(re_export, xs, l, i, unique, m, key), re_export_as_written, binding);
+                    Refl()
+                }⟩),
+            },
+        ⟩
+    }
+}

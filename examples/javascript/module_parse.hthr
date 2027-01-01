@@ -1,0 +1,96 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::module_syntax;
+
+// ECMA-262 #sec-parsemodule
+fn Module::re_export(e: Module::LocalExport, i: Module::ImportEntry) → Module::ExportEntry {
+    match i.import_name {
+        NamespaceImport => IndirectEntry(Module::ReExport::mk(e.external, i.request, NamespaceImport)),
+        NamedImport(key) => IndirectEntry(Module::ReExport::mk(e.external, i.request, NamedImport(key))),
+    }
+}
+
+fn Module::prepare_entry(
+    through: Module::Rewrite,
+    imports: List<Module::ImportEntry>,
+    entry: Module::ExportEntry,
+) → Module::ExportEntry {
+    match entry {
+        LocalEntry(e) => match hit: Module::imported(imports, e.local_name) {
+            false => LocalEntry(e),
+            true => through(e, Module::lookup_import(imports, e.local_name, hit)),
+        },
+        IndirectEntry(e) => IndirectEntry(e),
+        StarEntry(request) => StarEntry(request),
+    }
+}
+
+fn Module::partition_using(
+    through: Module::Rewrite,
+    imports: List<Module::ImportEntry>,
+    entries: List<Module::ExportEntry>,
+) → Module::Exports {
+    match entries {
+        [] => Module::Exports::mk([], [], []),
+        [e, ..more] with (tail) => match Module::prepare_entry(through, imports, e) {
+            LocalEntry(x) => tail with { locals = [x, ..tail.locals] },
+            IndirectEntry(x) => tail with { indirect = [x, ..tail.indirect] },
+            StarEntry(r) => tail with { stars = [r, ..tail.stars] },
+        },
+    }
+}
+
+fn Module::partition(imports: List<Module::ImportEntry>, entries: List<Module::ExportEntry>) → Module::Exports {
+    Module::partition_using(Module::re_export, imports, entries)
+}
+
+fn Module::new_record<B, R, H>(
+    realm: R,
+    host: H,
+    body: B,
+    requests: List<Module::Request>,
+    imports: List<Module::ImportEntry>,
+    exports: Module::Exports,
+    tla: Bool,
+) → Module::NewModule<B, R, H> {
+    Module::NewModule::mk(
+        realm,
+        EmptyField,
+        EmptyField,
+        EmptyField,
+        tla,
+        UnsetField,
+        EmptyField,
+        [],
+        EmptyField,
+        NewStatus,
+        EmptyField,
+        host,
+        body,
+        EmptyField,
+        EmptyField,
+        requests,
+        [],
+        imports,
+        exports,
+        None,
+        EmptyField,
+    )
+}
+
+fn Module::parse_module<B, E, R, H>(
+    grammar: Module::Grammar<B, E>,
+    text: List<JSCodePoint>,
+    realm: R,
+    host: H,
+) → Result<Module::NewModule<B, R, H>, Module::Errors<E>> {
+    match grammar.parse_text(text) {
+        Err(errors) => Err(errors),
+        Ok(body) => {
+            let requests := grammar.requests(body);
+            let imports := grammar.imports(body);
+            let exports := Module::partition(imports, grammar.exports(body));
+            Ok(Module::new_record(realm, host, body, requests, imports, exports, grammar.contains_await(body)))
+        },
+    }
+}

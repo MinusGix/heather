@@ -1,0 +1,119 @@
+// ES2025 kept an imported namespace in the exporting module.
+// review.py proves this equation from that edition's ParseModule.
+import self::module_parse;
+
+namespace Module {
+    fn prior_export(e: LocalExport, i: ImportEntry) → ExportEntry {
+        match i.import_name {
+            NamespaceImport => LocalEntry(e),
+            NamedImport(key) => IndirectEntry(ReExport::mk(e.external, i.request, NamedImport(key))),
+        }
+    }
+
+    theorem re_export_as_written(e: LocalExport, i: ImportEntry):
+        re_export(e, i) = IndirectEntry(ReExport::mk(e.external, i.request, i.import_name))
+    {
+        rw(re_export);
+        match i.import_name {
+            _ => Refl(),
+        }
+    }
+
+    theorem unimported(
+        through: Rewrite, xs: List<ImportEntry>, e: LocalExport,
+        missing: e.local_name ∉ imported_local_names(xs),
+    ): prepare_entry(through, xs, LocalEntry(e)) = LocalEntry(e) {
+        rw(prepare_entry);
+        match hit: imported(xs, e.local_name) {
+            false => Refl(),
+            true => false_elim(missing(local_names(xs, e.local_name).mpr(imported_iff(xs, e.local_name).mp(hit)))),
+        }
+    }
+
+    theorem imported_as(
+        through: Rewrite, xs: List<ImportEntry>, e: LocalExport, i: ImportEntry,
+        unique: NoDup(imported_local_names(xs)),
+        member: i ∈ xs,
+        key: i.local_name = e.local_name,
+    ): prepare_entry(through, xs, LocalEntry(e)) = through(e, i) {
+        have exists := imported_iff(xs, e.local_name).mpr(⟨i, member, key⟩);
+        rw(prepare_entry);
+        match hit: imported(xs, e.local_name) {
+            false => impossible_ft(hit.symm.trans(exists)),
+            true => cong_args(through, Refl(), only_import(xs, i, e.local_name, unique, member, key, hit)),
+        }
+    }
+
+    fn add_front(e: ExportEntry, t: Exports) → Exports {
+        match e {
+            LocalEntry(x) => t with { locals = [x, ..t.locals] },
+            IndirectEntry(x) => t with { indirect = [x, ..t.indirect] },
+            StarEntry(r) => t with { stars = [r, ..t.stars] },
+        }
+    }
+
+    fn add_back(t: Exports, e: ExportEntry) → Exports {
+        match e {
+            LocalEntry(x) => t with { locals = t.locals ++ [x] },
+            IndirectEntry(x) => t with { indirect = t.indirect ++ [x] },
+            StarEntry(r) => t with { stars = t.stars ++ [r] },
+        }
+    }
+
+    theorem add_both(x, y: ExportEntry, t: Exports): add_front(x, add_back(t, y)) = add_back(add_front(x, t), y) {
+        match (x, y) {
+            _ => Refl(),
+        }
+    }
+
+    theorem partition_cons(f: Rewrite, xs: List<ImportEntry>, e: ExportEntry, es: List<ExportEntry>):
+        partition_using(f, xs, [e, ..es]) = add_front(prepare_entry(f, xs, e), partition_using(f, xs, es))
+    {
+        Refl()
+    }
+
+    theorem partition_snoc(f: Rewrite, xs: List<ImportEntry>, es: List<ExportEntry>, e: ExportEntry):
+        partition_using(f, xs, es ++ [e]) = add_back(partition_using(f, xs, es), prepare_entry(f, xs, e))
+    {
+        match es {
+            [] => {
+                rw(partition_cons);
+                match prepare_entry(f, xs, e) {
+                    _ => Refl(),
+                }
+            },
+            [p, ..more] with (ih) => {
+                rw(List::append, partition_cons, partition_cons, ih);
+                add_both(prepare_entry(f, xs, p), prepare_entry(f, xs, e), partition_using(f, xs, more))
+            },
+        }
+    }
+
+    // Run the append steps left to right as written in ParseModule.
+    fn visit_entries(f: Rewrite, xs: List<ImportEntry>, es: List<ExportEntry>) → Exports → Exports {
+        match es {
+            [] => λ acc => acc,
+            [e, ..more] with (next) => λ acc => next(add_back(acc, prepare_entry(f, xs, e))),
+        }
+    }
+
+    theorem after_prefix(f: Rewrite, xs: List<ImportEntry>, es: List<ExportEntry>):
+        ∀ prefix: List<ExportEntry>,
+        visit_entries(f, xs, es, partition_using(f, xs, prefix)) = partition_using(f, xs, prefix ++ es)
+    {
+        match es {
+            [] => λ prefix => { rw(append_nil(prefix)); Refl() },
+            [e, ..more] with (ih) => λ prefix => {
+                rw(visit_entries, -partition_snoc(f, xs, prefix, e));
+                have step := ih(prefix ++ [e]);
+                step.trans(cong_fn(λ ys => partition_using(f, xs, ys), append_assoc(prefix, [e], more)))
+            },
+        }
+    }
+
+    theorem as_appended(xs: List<ImportEntry>, es: List<ExportEntry>):
+        partition(xs, es) = visit_entries(re_export, xs, es, Exports::mk([], [], []))
+    {
+        after_prefix(re_export, xs, es, []).symm
+    }
+}

@@ -1,0 +1,117 @@
+// Syntax-directed calls are parameters. ParseText is specialized to
+// Module and Contains to the terminal await. Both share the same body.
+import self::module_graph;
+import self::string_types;
+import self::module_match;
+
+namespace Module {
+    // Raw ExportEntries distinguish source forms before import lookup.
+    inductive ExportEntry {
+        LocalEntry(binding: LocalExport),
+        IndirectEntry(binding: ReExport),
+        StarEntry(request: Request),
+    }
+
+    fn Rewrite → Sort { LocalExport → ImportEntry → ExportEntry }
+
+    struct Errors<E> {
+        first: E,
+        more: List<E>,
+    }
+
+    struct Grammar<B, E> {
+        parse_text: List<JSCodePoint> → Result<B, Errors<E>>,
+        requests: B → List<Request>,
+        imports: B → List<ImportEntry>,
+        exports: B → List<ExportEntry>,
+        contains_await: B → Bool,
+    }
+
+    // Keep the initialization markers observable. The 2025 edition
+    // still has a DFSIndex field. Later editions omit it completely.
+    inductive Initial {
+        EmptyField,
+        UnsetField,
+        NewStatus,
+    }
+
+    struct NewModule<B, R, H> {
+        realm: R,
+        environment: Initial,
+        namespace_slot: Initial,
+        cycle_root: Initial,
+        has_tla: Bool,
+        async_order: Initial,
+        top_level_capability: Initial,
+        async_parents: List<ℕ>,
+        pending_dependencies: Initial,
+        status: Initial,
+        evaluation_error: Initial,
+        host_defined: H,
+        body: B,
+        context: Initial,
+        import_meta: Initial,
+        requested: List<Request>,
+        loaded: List<Loaded>,
+        imports: List<ImportEntry>,
+        exports: Exports,
+        dfs_index: Option<Initial>,
+        dfs_ancestor: Initial,
+    }
+
+    fn imported(xs: List<ImportEntry>, name: JSString) → Bool {
+        imported_local_names(xs).any(λ n => n == name)
+    }
+
+    theorem imported_iff(xs: List<ImportEntry>, name: JSString):
+        imported(xs, name) = true ↔ ∃ e ∈ xs, e.local_name = name
+    {
+        ⟨
+            λ h => {
+                have ⟨n, hit, yes⟩ := List::any_iff.mp(h);
+                have eq := JSString.eq_reflects(n, name).left(yes);
+                local_names(xs, name).mp({ rw(-eq); hit })
+            },
+            λ h => List::any_iff.mpr(⟨name, local_names(xs, name).mpr(h),
+                Reflects::eq_true(_, JSString.eq_reflects(name, name), Refl())⟩),
+        ⟩
+    }
+
+    theorem impossible_lookup(
+        xs: List<ImportEntry>, name: JSString,
+        hit: imported(xs, name) = true,
+        miss: xs.find_by(λ e => e.local_name, name) = None,
+    ): False {
+        have ⟨e, member, same⟩ := imported_iff(xs, name).mp(hit);
+        List::find_by_none_iff.mp(miss, e, member, same)
+    }
+
+    fn lookup_import(xs: List<ImportEntry>, name: JSString, hit: imported(xs, name) = true) → ImportEntry {
+        match h: xs.find_by(λ e => e.local_name, name) {
+            None => false_elim(impossible_lookup(xs, name, hit, h)),
+            Some(e) => e,
+        }
+    }
+
+    theorem chosen(xs: List<ImportEntry>, name: JSString, hit: imported(xs, name) = true):
+        xs.find_by(λ e => e.local_name, name) = Some(lookup_import(xs, name, hit))
+    {
+        rw(lookup_import);
+        match h: xs.find_by(λ e => e.local_name, name) {
+            None => false_elim(impossible_lookup(xs, name, hit, h)),
+            Some(_) => Refl(),
+        }
+    }
+
+    theorem only_import(
+        xs: List<ImportEntry>, e: ImportEntry, name: JSString,
+        unique: NoDup(imported_local_names(xs)),
+        member: e ∈ xs,
+        key: e.local_name = name,
+        hit: imported(xs, name) = true,
+    ): lookup_import(xs, name, hit) = e {
+        have found: xs.find_by(λ x => x.local_name, name) = Some(e) :=
+            List::find_by_some_iff(UniqueKeys::nodup_keys.mpr(unique)).mpr(⟨member, key⟩);
+        Option::some_inj(chosen(xs, name, hit).symm.trans(found))
+    }
+}

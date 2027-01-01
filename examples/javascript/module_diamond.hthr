@@ -1,0 +1,128 @@
+// Module 0 uses export * twice, via modules 1 and 2. Each path
+// exposes a namespace, either directly or via a local import.
+import self::module_namespace;
+
+namespace Module {
+    inductive Spelling {
+        Explicit,
+        Via(local: JSString),
+    }
+
+    fn via_namespace(old: Bool, r: Loaded, x: JSString, spelling: Spelling) → Source {
+        match spelling {
+            Explicit => via_request(r, NamespaceImport, x),
+            Via(local) => via_import(if old { prior_export } else { re_export }, r, NamespaceImport, local, x),
+        }
+    }
+
+    fn points_to(old: Bool, id: ℕ, r: Loaded, spelling: Spelling) → Resolved {
+        match (old, spelling) {
+            (true, Via(local)) => Resolved::mk(id, DirectName(local)),
+            _ => Resolved::mk(r.module_id, NamespaceName),
+        }
+    }
+
+    theorem namespace_path(
+        g: Graph, d, id: ℕ, old: Bool, r: Loaded, x: JSString, spelling: Spelling, seen: List<Query>,
+        src: g(id) = Some(TextModule(via_namespace(old, r, x, spelling))),
+        fresh: seen.any(same_query(Query::mk(id, x))) = false,
+    ):
+        resolve_export(g, d, Query::mk(id, x), seen) =
+        ResolvedExport(Success(points_to(old, id, r, spelling)), seen ++ [Query::mk(id, x)])
+    {
+        match spelling generalizing (src) {
+            Explicit => match old generalizing (src) {
+                _ => namespace_target(g, d, id, r, x, seen, src, fresh),
+            },
+            Via(local) => match old generalizing (src) {
+                true => namespace_cell(g, d, id, r, local, x, seen, src, fresh),
+                false => namespace_target(g, d, id, r, x, seen,
+                    src.trans(cong_fn(λ s => Some(TextModule(s)), same_source(r, NamespaceImport, local, x))), fresh),
+            },
+        }
+    }
+
+    struct Edges {
+        a: Request,
+        b: Request,
+        rows: List<Loaded>,
+    }
+
+    fn root(edges: Edges) → Source {
+        Source::mk(partition([], [StarEntry(edges.a), StarEntry(edges.b)]), edges.rows)
+    }
+
+    struct LinkedPair(g: Graph, edges: Edges, old: Bool, lhs, rhs: Loaded, x: JSString, l, r: Spelling) {
+        top: g(0) = Some(TextModule(root(edges))),
+        left: g(1) = Some(TextModule(via_namespace(old, lhs, x, l))),
+        right: g(2) = Some(TextModule(via_namespace(old, rhs, x, r))),
+        first: get_imported_module(edges.rows, edges.a) = Some(1),
+        second: get_imported_module(edges.rows, edges.b) = Some(2),
+        named: x ≠ default_name,
+    }
+
+    fn visits(x: JSString) → List<Query> { [Query::mk(0, x), Query::mk(1, x), Query::mk(2, x)] }
+
+    theorem two_namespaces(
+        g: Graph, edges: Edges, old: Bool, lhs, rhs: Loaded, x: JSString, l, r: Spelling, d: ℕ,
+        links: LinkedPair(g, edges, old, lhs, rhs, x, l, r),
+    ):
+        resolve(g, Succ(d), 0, x) =
+        ResolvedExport(combine(Success(points_to(old, 1, lhs, l)), Success(points_to(old, 2, rhs, r))), visits(x))
+    {
+        let start := Query::mk(0, x);
+        let one := [start];
+        let two := [start, Query::mk(1, x)];
+        let s := root(edges);
+        let next := resolve_export(g, d);
+        let first := unseen(g, Succ(d), start, s, [], links.top, Refl());
+        let loop := star_dispatch(next, s, start, one, Refl(), Refl(), links.named);
+        let a := namespace_path(g, d, 1, old, lhs, x, l, one, links.left, Refl());
+        let b := namespace_path(g, d, 2, old, rhs, x, r, two, links.right, Refl());
+        let hit := star_hit(next, edges.rows, x, edges.a, [edges.b], 1, one, two, _, links.first, a);
+        let last := star_last(next, edges.rows, x, edges.b, 2, two, visits(x),
+            Success(points_to(old, 1, lhs, l)), Success(points_to(old, 2, rhs, r)), links.second, b);
+        first.trans(loop).trans(hit).trans(last)
+    }
+
+    theorem one_namespace(
+        g: Graph, edges: Edges, lhs, rhs: Loaded, x: JSString, l, r: Spelling, d: ℕ,
+        links: LinkedPair(g, edges, false, lhs, rhs, x, l, r),
+        same: lhs.module_id = rhs.module_id,
+    ): resolve(g, Succ(d), 0, x) = ResolvedExport(Success(Resolved::mk(lhs.module_id, NamespaceName)), visits(x)) {
+        let a := Resolved::mk(lhs.module_id, NamespaceName);
+        let b := Resolved::mk(rhs.module_id, NamespaceName);
+        have agree: a = b := cong_fn(λ i => Resolved::mk(i, NamespaceName), same);
+        have left: points_to(false, 1, lhs, l) = a := match l {
+            _ => Refl(),
+        };
+        have right: points_to(false, 2, rhs, r) = b := match r {
+            _ => Refl(),
+        };
+        rw(two_namespaces(g, edges, false, lhs, rhs, x, l, r, d, links), left, right, same_target(a, b, agree));
+        Refl()
+    }
+
+    theorem old_mixed(
+        g: Graph, edges: Edges, lhs, rhs: Loaded, x, local: JSString, d: ℕ,
+        links: LinkedPair(g, edges, true, lhs, rhs, x, Via(local), Explicit),
+    ): resolve(g, Succ(d), 0, x) = ResolvedExport(Ambiguous, visits(x)) {
+        let a := Resolved::mk(1, DirectName(local));
+        let b := Resolved::mk(rhs.module_id, NamespaceName);
+        have apart: a ≠ b := λ eq => Option::none_ne_some(
+            cong_fn(λ (v: Resolved) => key_of(v.binding), eq.symm)
+        );
+        have clash := conflict(a, b, apart);
+        two_namespaces(g, edges, true, lhs, rhs, x, Via(local), Explicit, d, links).trans(
+            cong_fn(λ ans => ResolvedExport(ans, visits(x)), clash)
+        )
+    }
+
+    theorem old_two_imports(
+        g: Graph, edges: Edges, lhs, rhs: Loaded, x, a, b: JSString, d: ℕ,
+        links: LinkedPair(g, edges, true, lhs, rhs, x, Via(a), Via(b)),
+    ): resolve(g, Succ(d), 0, x) = ResolvedExport(Ambiguous, visits(x)) {
+        rw(two_namespaces(g, edges, true, lhs, rhs, x, Via(a), Via(b), d, links));
+        Refl()
+    }
+}

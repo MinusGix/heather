@@ -1,0 +1,90 @@
+// Compare "import * as n ...; export { n as x }" with
+// "export * as x from ...". The two need not use the same specifier.
+import self::module_partitions;
+import self::module_star;
+
+namespace Module {
+    fn via_import(f: Rewrite, r: Loaded, imported_name: ImportName, local, x: JSString) → Source {
+        let i := ImportEntry::mk(r.request(), imported_name, local);
+        let es := partition_using(f, [i], [LocalEntry(LocalExport::mk(x, local))]);
+        Source::mk(es, [r])
+    }
+
+    fn via_request(r: Loaded, imported_name: ImportName, x: JSString) → Source {
+        let e := IndirectEntry(ReExport::mk(x, r.request(), imported_name));
+        Source::mk(partition([], [e]), [r])
+    }
+
+    theorem through_import(f: Rewrite, r: Loaded, imported_name: ImportName, local, x: JSString):
+        let l := LocalExport::mk(x, local);
+        let i := ImportEntry::mk(r.request(), imported_name, local);
+        via_import(f, r, imported_name, local, x) =
+        Source::mk(add_front(f(l, i), Exports::mk([], [], [])), [r])
+    {
+        let l := LocalExport::mk(x, local);
+        let i := ImportEntry::mk(r.request(), imported_name, local);
+        have one: NoDup(imported_local_names([i])) := ⟨λ bad => bad, Triv⟩;
+        have same := imported_as(f, [i], l, i, one, Inl(Refl()), Refl());
+        rw(via_import, partition_cons, same);
+        Refl()
+    }
+
+    theorem same_source(r: Loaded, imported_name: ImportName, local, x: JSString):
+        via_import(re_export, r, imported_name, local, x) = via_request(r, imported_name, x)
+    {
+        rw(through_import, re_export_as_written);
+        Refl()
+    }
+
+    theorem prior_string(r: Loaded, name, local, x: JSString):
+        via_import(prior_export, r, NamedImport(name), local, x) = via_request(r, NamedImport(name), x)
+    {
+        rw(through_import);
+        Refl()
+    }
+
+    theorem prior_namespace(r: Loaded, local, x: JSString):
+        via_import(prior_export, r, NamespaceImport, local, x) =
+        Source::mk(Exports::mk([LocalExport::mk(x, local)], [], []), [r])
+    {
+        rw(through_import);
+        Refl()
+    }
+
+    theorem namespace_target(
+        g: Graph, d, id: ℕ, r: Loaded, x: JSString, seen: List<Query>,
+        src: g(id) = Some(TextModule(via_request(r, NamespaceImport, x))),
+        fresh: seen.any(same_query(Query::mk(id, x))) = false,
+    ):
+        resolve_export(g, d, Query::mk(id, x), seen) =
+        ResolvedExport(Success(Resolved::mk(r.module_id, NamespaceName)), seen ++ [Query::mk(id, x)])
+    {
+        let q := Query::mk(id, x);
+        let s := via_request(r, NamespaceImport, x);
+        let e := ReExport::mk(x, r.request(), NamespaceImport);
+        let next := child(g, d);
+        have first := unseen(g, d, q, s, seen, src, fresh);
+        first.trans(indirect_result(next, s, q, seen ++ [q], e, Refl(), find_single(e, λ t => t.external))).trans(
+            follow_namespace(next, [r], r.request(), r.module_id, x, seen ++ [q], just_loaded(r))
+        )
+    }
+
+    theorem namespace_cell(
+        g: Graph, d, id: ℕ, r: Loaded, local, x: JSString, seen: List<Query>,
+        src: g(id) = Some(TextModule(via_import(prior_export, r, NamespaceImport, local, x))),
+        fresh: seen.any(same_query(Query::mk(id, x))) = false,
+    ):
+        resolve_export(g, d, Query::mk(id, x), seen) =
+        ResolvedExport(Success(Resolved::mk(id, DirectName(local))), seen ++ [Query::mk(id, x)])
+    {
+        let q := Query::mk(id, x);
+        let l := LocalExport::mk(x, local);
+        let s := Source::mk(Exports::mk([l], [], []), [r]);
+        have old: g(id) = Some(TextModule(s)) := src.trans(
+            cong_fn(λ t => Some(TextModule(t)), prior_namespace(r, local, x))
+        );
+        unseen(g, d, q, s, seen, old, fresh).trans(
+            local_result(child(g, d), s, q, seen ++ [q], l, find_single(l, λ t => t.external))
+        )
+    }
+}

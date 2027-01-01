@@ -1,0 +1,112 @@
+// Connect a returned record to the graph used by ResolveExport.
+// Loading supplies the host's records, leaving the exports in place.
+import self::module_classification;
+import self::module_direct;
+
+namespace Module {
+    theorem parse_errors<B, E, R, H>(
+        grammar: Grammar<B, E>, source: List<JSCodePoint>, realm: R, host: H, errors: Errors<E>,
+        failed: grammar.parse_text(source) = Err(errors),
+    ): parse_module(grammar, source, realm, host) = Err(errors) {
+        rw(parse_module, failed);
+        Refl()
+    }
+
+    theorem parse_body<B, E, R, H>(
+        grammar: Grammar<B, E>, source: List<JSCodePoint>, realm: R, host: H, body: B,
+        parsed: grammar.parse_text(source) = Ok(body),
+    ):
+        parse_module(grammar, source, realm, host) =
+        Ok(NewModule::mk(
+            realm, EmptyField, EmptyField, EmptyField, grammar.contains_await(body), UnsetField, EmptyField, [],
+            EmptyField, NewStatus, EmptyField, host, body, EmptyField, EmptyField, grammar.requests(body), [],
+            grammar.imports(body), partition(grammar.imports(body), grammar.exports(body)), None, EmptyField,
+        ))
+    {
+        rw(parse_module, parsed);
+        Refl()
+    }
+
+    fn loaded_source<B, R, H>(m: NewModule<B, R, H>, rows: List<Loaded>) → Source {
+        Source::mk(m.exports, rows)
+    }
+
+    theorem loaded_exports<B, E, R, H>(
+        grammar: Grammar<B, E>, source: List<JSCodePoint>, realm: R, host: H, m: NewModule<B, R, H>, rows: List<Loaded>,
+        built: parse_module(grammar, source, realm, host) = Ok(m),
+    ): loaded_source(m, rows) =
+        Source::mk(partition(grammar.imports(m.body), grammar.exports(m.body)), rows)
+    {
+        match result: grammar.parse_text(source) {
+            Err(errors) =>
+                false_elim(Result::ok_ne_err(built.symm.trans(parse_errors(grammar, source, realm, host, errors, result)))),
+            Ok(body) => {
+                have eq := Result::ok_inj(built.symm.trans(parse_body(grammar, source, realm, host, body, result)));
+                rw(eq);
+                Refl()
+            },
+        }
+    }
+
+    // A source form without a request must be explained either by
+    // an import or by a local declaration. This is a premise on the
+    // syntax-directed results, independent of the resolution graph.
+    fn Explained(xs: List<ImportEntry>, es: List<ExportEntry>, bound: List<JSString>) → Sort {
+        ∀ l: LocalExport, LocalEntry(l) ∈ es → l.local_name ∈ imported_local_names(xs) ∨ l.local_name ∈ bound
+    }
+
+    fn DirectCells<A>(env: Environment<A>, names: List<JSString>) → Sort {
+        ∀ key ∈ names, Direct(env, key)
+    }
+
+    theorem local_binding(
+        xs: List<ImportEntry>, es: List<ExportEntry>, bound: List<JSString>,
+        valid: Explained(xs, es, bound),
+        l: LocalExport,
+        hit: l ∈ partition(xs, es).locals,
+    ): l.local_name ∈ bound {
+        have ⟨member, not_imported⟩ := stays_local(xs, es, l).mp(hit);
+        match valid(l, member) {
+            Inl(linked) => false_elim(not_imported(linked)),
+            Inr(local) => local,
+        }
+    }
+
+    fn FromDeclarations<A>(record: Record, env: Environment<A>) → Sort {
+        match record {
+            SyntheticModule(names) => DirectCells(env, names),
+            TextModule(s) => ∃ xs: List<ImportEntry>, ∃ es: List<ExportEntry>, ∃ bound: List<JSString>,
+                s.exports = partition(xs, es) ∧ Explained(xs, es, bound) ∧ DirectCells(env, bound),
+        }
+    }
+
+    theorem from_parse<A, B, E, R, H>(
+        grammar: Grammar<B, E>, source: List<JSCodePoint>, realm: R, host: H, m: NewModule<B, R, H>, rows: List<Loaded>,
+        built: parse_module(grammar, source, realm, host) = Ok(m),
+        env: Environment<A>, bound: List<JSString>,
+        valid: Explained(grammar.imports(m.body), grammar.exports(m.body), bound),
+        cells: DirectCells(env, bound),
+    ): FromDeclarations(TextModule(loaded_source(m, rows)), env) {
+        rw(loaded_exports(grammar, source, realm, host, m, rows, built));
+        ⟨grammar.imports(m.body), grammar.exports(m.body), bound, Refl(), valid, cells⟩
+    }
+
+    theorem realizes_declarations<A, S>(
+        g: Graph, tables: S → Table<A>,
+        ready: ∀ id: ℕ, ∀ record: Record, g(id) = Some(record) → ∀ s: S, ∀ env: Environment<A>,
+        tables(s)(id) = Some(env) → FromDeclarations(record, env),
+    ): Realizes(g, tables) {
+        λ id record available s env given key => {
+            have built := ready(id, record, available, s, env, given);
+            match record generalizing (built) {
+                SyntheticModule(_) => λ member => built(key, member),
+                TextModule(src) => λ ⟨l, hit, eq⟩ => {
+                    have ⟨xs, es, names, shape, valid, direct⟩ := built;
+                    have local: l ∈ partition(xs, es).locals := { rw(-shape); hit };
+                    rw(-eq);
+                    direct(l.local_name, local_binding(xs, es, names, valid, l, local))
+                },
+            }
+        }
+    }
+}

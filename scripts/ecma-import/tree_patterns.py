@@ -127,9 +127,9 @@ def predicate(expr, name, negative=False):
     return node("PredicateCondition", expr=expr, negation=negative, op=node(name))
 
 
-def guard(cond, positive, negative=None):
+def guard(cond, positive, negative=None, *, comma=True):
     return node("IfStep", cond=cond, thenStep=positive, elseStep=negative,
-                elseConfig=node("ElseConfig", newLine=True, keyword="else", comma=True))
+                elseConfig=node("ElseConfig", newLine=True, keyword="else", comma=comma))
 
 
 def let(var, expr):

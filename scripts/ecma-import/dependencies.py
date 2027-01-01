@@ -705,6 +705,12 @@ def audit(algorithm, calls, arities):
                 and calls.methods == {"!CreateImmutableBinding": 1, "!CreateMutableBinding": 2, "!HasBinding": 1,
                                       "!InitializeBinding": 2, "!SetMutableBinding": 1},
                 "unexpected calls in block declaration instantiation")
+    if algorithm.name == "ParseModule":
+        extra["ParseText"] = ("", 2)
+        syntax.update(("ModuleRequests", "ImportEntries", "ExportEntries", "Contains"))
+        require(calls.named == [Call("ParseText", 2, ""), Call("ImportedLocalNames", 1, "")]
+                and calls.other == dict.fromkeys(syntax, 1) and not calls.methods,
+                "expected Module parse, requests, imports, local names, exports and await test")
     if algorithm.name == "SourceTextModuleRecord.ResolveExport":
         syntax.add("InvokeMethodExpression")
         require(calls.other == {"InvokeMethodExpression": 2} and calls.methods == {"ResolveExport": 2}
