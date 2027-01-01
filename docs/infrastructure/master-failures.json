@@ -76,5 +76,17 @@
     "date": "2027-01-01T13:06:40Z",
     "failed": 2,
     "summary": "scripts/capped target/release/heather check --root lib on two extensions of elab/decreases wf recursion in a clean checkout (2 of 2). At 96 arms omega hit its limit. At 128 arms the parser refused the nesting before elaboration. See repeated-decrease-below-guards."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T13:45:59Z",
+    "failed": 2,
+    "summary": "scripts/capped target/release/heather check --root lib on pair-field-by-elimination in a clean checkout, 2 of 3 failures. Both a tuple and Pair::mk rejected a field with a type defined by J. The control passed."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T13:46:49Z",
+    "failed": 2,
+    "summary": "scripts/capped target/release/heather check --root lib on pair-field-by-elimination in a clean checkout, 2 of 2 failures. Fields whose types use ElimEmpty and ElimSEmpty both gave expected type."
   }
 ]
