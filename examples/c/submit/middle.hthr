@@ -1,0 +1,77 @@
+// Resume from the first call and stop on entry to the lock. The
+// continuation reads its own registers and memory. It can use either
+// load order, and either scalar or packed stores.
+export import self::install;
+export import examples::c::object::features;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct Ticket {
+        node: Linear,
+        mutex: Linear,
+    }
+
+    struct Middle {
+        method: Method,
+        work: Reloc::Relative,
+        done: Reloc::Relative,
+        mutex: Reloc::Relative,
+        lock: Reloc::Edge,
+        saved: Linear → Saved → Work::Other → Ticket,
+    }
+
+    namespace Middle(q: Middle) {
+        fn held(t: Target, pc: Linear, u: View) → Ticket {
+            q.saved(q.mutex.at(pc), u.saved(), Work::extra(t, u))
+        }
+
+        fn memory(b: Prefix, pc: Linear, z: View) → Bytewise {
+            b.held(z).install(b.win(), z.mem, q.method, q.work.at(pc), q.done.at(pc))
+        }
+
+        fn lookup(own: Rights, pc: Linear) → Sort {
+            match q.method {
+                immediate => Unit,
+                before => Need::Met(own, Need::reads(q.work.at(pc), 8)),
+                after => Need::Met(own, Need::reads(q.work.at(pc), 8)),
+            }
+        }
+    }
+
+    struct Continue(own: Rights, b: Prefix, q: Middle, pc: Linear, z: View) {
+        here: z.rip = b.once.resume(pc),
+        up: z.flags.df = false,
+        read: q.lookup(own, pc),
+        room: Stores(own, b.win(), b.held(z)),
+        next: Returning::At(own, q.lock, pc, z.gpr.rsp),
+    }
+
+    struct Locking(b: Prefix, q: Middle, pc: Linear, z, u: View) {
+        call: Returning::Enter(q.lock, pc, z.gpr.rsp, q.memory(b, pc, z), u),
+        first: b.input(u).loop = q.mutex.at(pc),
+        ticket: q.held(b.frame.abi, pc, u) = Ticket::mk(b.held(z).node, q.mutex.at(pc)),
+        stable: b.frame.stable(z, u),
+    }
+
+    fn Middle::Runs(q: Middle, b: Prefix, features: List<Feature>, code: Code) → Sort(1) {
+        (own: Rights) → (pc: Linear) → (z: View) → Program(own.using(features), pc, code)
+            → Continue(own.using(features), b, q, pc, z)
+            → Eventually(own.using(features), Locking(b, q, pc, z), z)
+    }
+
+    theorem Middle::exact(
+        { q: Middle }, { b: Prefix }, { features: List<Feature> }, { code: Code },
+        proof: q.Runs(b, features, code),
+        { lines: Code },
+        eq: code = lines,
+    ): q.Runs(b, features, lines) {
+        rw(-eq);
+        proof
+    }
+}

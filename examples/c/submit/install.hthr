@@ -1,0 +1,106 @@
+// Store the two internal callbacks into the embedded work item.
+// The first pointer may be read before or after the owner store.
+// A single 16-byte machine store is compared to two source effects
+// pointwise, including the bytes outside the selected request.
+export import self::prefix;
+export import examples::c::detach::packed;
+export import examples::c::tactic::access;
+import std::core::option;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Tree;
+import x86::Thread::Ranges;
+
+namespace C::Object::Submit {
+    inductive Method {
+        immediate,
+        before,
+        after,
+    }
+
+    namespace Held(q: Held) {
+        fn owner(win: Bool) → Linear { q.request + bv(if win { 152 } else { 104 }, 64) }
+
+        fn job(win: Bool) → Linear { q.request + bv(if win { 136 } else { 88 }, 64) }
+
+        fn callback(win: Bool) → Linear { q.request + bv(if win { 144 } else { 96 }, 64) }
+
+        fn set(win: Bool, m: Bytewise) → Bytewise { m.write(8, q.owner(win), q.loop) }
+
+        fn assign(win: Bool, m: Bytewise, x, y: Linear) → Bytewise {
+            q.set(win, m).write(8, q.job(win), x).write(8, q.callback(win), y)
+        }
+
+        fn fused(win: Bool, m: Bytewise, x, y: Linear) → Bytewise {
+            q.set(win, m).write(16, q.job(win), Install::Machine::Lanes32::pair(x, y))
+        }
+
+        theorem packed(win: Bool, m: Bytewise, x, y, a: Linear): q.fused(win, m, x, y)(a) = q.assign(win, m, x, y)(a) {
+            have e: q.job(win) + bv(8, 64) = q.callback(win) := {
+                rw(job, Linear::plus_plus);
+                match win {
+                    false => Refl(),
+                    true => Refl(),
+                }
+            };
+            have p := Install::Machine::Lanes32::stores(q.set(win, m), q.job(win), x, y, a);
+            rw(e) in p;
+            p
+        }
+
+        fn read(win: Bool, m: Bytewise, method: Method, at: Linear) → Linear {
+            match method {
+                immediate => at,
+                before => m.word(64, 8, at),
+                after => q.set(win, m).word(64, 8, at),
+            }
+        }
+
+        fn install(win: Bool, m: Bytewise, method: Method, at, y: Linear) → Bytewise {
+            match method {
+                immediate => q.assign(win, m, at, y),
+                before => q.fused(win, m, m.word(64, 8, at), y),
+                after => q.fused(win, m, q.set(win, m).word(64, 8, at), y),
+            }
+        }
+
+        theorem result(win: Bool, m: Bytewise, method: Method, at, y, a: Linear):
+            q.install(win, m, method, at, y)(a) = q.assign(win, m, q.read(win, m, method, at), y)(a)
+        {
+            match method {
+                immediate => Refl(),
+                before => q.packed(win, m, _, y, a),
+                after => q.packed(win, m, _, y, a),
+            }
+        }
+    }
+
+    theorem Params::installed(q: Params, win: Bool, m: Bytewise, x, y: Linear):
+        q.held(win).assign(win, m, x, y) = Effect::apply(m, q.handlers(win, x, y))
+    {
+        match win {
+            false => Refl(),
+            true => Refl(),
+        }
+    }
+
+    // The two blocks require the same writable region in both
+    // instruction schedules, regardless of the individual words.
+    struct Stores(own: Rights, win: Bool, q: Held) {
+        owner: Need::Met(own, Need::writes(q.owner(win), 8)),
+        first: Need::Met(own, Need::writes(q.job(win), 8)),
+        last: Need::Met(own, Need::writes(q.callback(win), 8)),
+        both: Need::Met(own, Need::writes(q.job(win), 16)),
+    }
+
+    theorem Held::stores(
+        { own: Rights }, q: Held, win: Bool,
+        room: own.Writes(Range::mk(q.request, Source::Notify::request_size(win))),
+    ): Stores(own, win, q) {
+        match win generalizing (room) {
+            false => Stores::mk(by c_write(room), by c_write(room), by c_write(room), by c_write(room)),
+            true => Stores::mk(by c_write(room), by c_write(room), by c_write(room), by c_write(room)),
+        }
+    }
+}

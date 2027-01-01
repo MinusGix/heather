@@ -1,0 +1,96 @@
+// Both compilers install the same two handlers. The work pointer
+// may come from a data slot. The completion pointer is computed
+// directly. The lock call and its argument have separate bindings.
+export import self::middle;
+export import self::front;
+export import examples::c::tactic::constant;
+export import examples::c::object::limited;
+import std::data::bitvec::ring;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    fn Method::indirect(m: Method) → Bool {
+        match m {
+            immediate => false,
+            before => true,
+            after => true,
+        }
+    }
+
+    inductive Location {
+        code,
+        slot(data: Reloc::Constant, ref: Reloc::Access, fix: Reloc::Fix),
+    }
+
+    fn Location::Binds(l: Location, c: Front, q: Middle, worker: ℕ) → Sort {
+        match l {
+            code => q.method = Method::immediate ∧ Reloc::InText(c.body, q.work, b"uv__queue_work", worker),
+            slot(data, ref, fix) => q.method.indirect() = true
+                ∧ Reloc::LinkedConstant(c.body, q.work, b"uv__queue_work", data, ref, worker, fix),
+        }
+    }
+
+    struct Publish {
+        middle: Middle,
+        mutex: Reloc::Bss,
+        ref: Reloc::Access,
+        worker: ℕ,
+        completion: ℕ,
+        location: Location,
+    }
+
+    namespace Publish(d: Publish) {
+        fn guard(bias: Linear) → Linear { bias + d.mutex.address() }
+
+        fn work(c: Front, bias: Linear) → Linear { bias + c.body.local(d.worker) }
+
+        fn done(c: Front, bias: Linear) → Linear { bias + c.body.local(d.completion) }
+    }
+
+    struct CheckedPost(x: Source::Submit::Input, c: Front, d: Publish) {
+        entry: Public(x, c),
+        lock: Reloc::Named(c.body, c.part(), d.middle.lock, b"uv_mutex_lock"),
+        returns: Lift::boundary(c.body.lines, d.middle.lock.next) = true,
+        mutex: Reloc::InBss(c.body, d.middle.mutex, b"mutex", d.mutex, 0, d.ref),
+        worker: d.location.Binds(c, d.middle, d.worker),
+        done: Reloc::InText(c.body, d.middle.done, b"uv__queue_done", d.completion),
+        machine: d.middle.Runs(c.prefix, c.body.features, c.body.lines),
+    }
+
+    namespace CheckedPost({ x: Source::Submit::Input }, { c: Front }, { d: Publish }, h: CheckedPost(x, c, d)) {
+        theorem target(bias: Linear): d.middle.lock.relative(c.pc(bias)) = d.middle.lock.target(bias) {
+            h.lock.address(bias, { rw(Front::pc, h.entry.whole.address); Refl() })
+        }
+
+        theorem guard(bias: Linear): d.middle.mutex.at(c.pc(bias)) = d.guard(bias) {
+            have eq := h.mutex.at(bias);
+            rw(Linear::plus_zero) in eq;
+            eq
+        }
+
+        theorem callback(bias: Linear): d.middle.done.at(c.pc(bias)) = d.done(c, bias) { h.done.at(bias) }
+
+        theorem back(
+            { own: Rights }, { bias: Linear }, { v: View },
+            g: Loaded(own, c, bias, v),
+        ): d.middle.lock.resume(v.rip).to_nat() < 2^47 {
+            have p := h.entry.program(g);
+            p.lands(d.middle.lock.next, Lift::clear(own, d.middle.lock.resume(v.rip),
+                c.body.lines.from(d.middle.lock.next), h.returns))
+        }
+
+        theorem run(
+            { own: Rights }, { bias: Linear }, { v, z: View },
+            g: Loaded(own, c, bias, v),
+            go: Continue(own.using(c.body.features), c.prefix, d.middle, v.rip, z),
+        ): Eventually(own, Locking(c.prefix, d.middle, v.rip, z), z) {
+            Reloc::Body::run(b := c.body, name := b"uv_queue_work", h.entry.whole.decoded,
+                own := own, bias := bias, g.sound, g.code, g.cpu, λ p =>
+                h.machine(own, v.rip, z, { rw(g.pc); p }, go))
+        }
+    }
+}

@@ -1,0 +1,25 @@
+// Normalize RIP at the start of a resumed block. If the very
+// first instruction uses RIP-relative addressing, symbolic execution
+// otherwise mentions the callee's actual exit register until the
+// first step. Require an equality from the call or branch proof.
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Ends;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Program;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+theorem c_resume(
+    { own: Rights }, { base: Linear }, { lines: Code },
+    p: Program(own, base, lines),
+    stops: List<ℕ>, Q: Views, k: ℕ, v: View,
+    here: v.rip = base + bv(k, 64),
+    h: Program::Leads(own, base, lines, stops, Q, k, v.at(base + bv(k, 64))),
+): Eventually(own, Q, v) {
+    have eq: v.at(base + bv(k, 64)) = v := { rw(-here); Refl() };
+    rw(eq) in h;
+    Program::run(own := own, base := base, lines := lines, p, stops, Q, k, v, here, h)
+}
