@@ -787,7 +787,7 @@ namespace Native {
             p: k.to_nat() = i,
         ):
             std::data::list::words::put_at(xs, i, Some(x), h) =
-            ch_write_block(xs, k, x.fst, x.snd, by omega)
+            ch_write_block(xs, k, x.fst, x.snd, along(λ n => ∥n < xs.len()∥, p.symm, h))
         {
             cong_fn(λ n => xs.replace(n, Some(x)), p.symm)
         }

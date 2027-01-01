@@ -37,7 +37,7 @@ namespace SplitDisk::Examples {
 
     theorem signal_then_short_read: {
         let mut f := ReadFile::mk(4, ch(1, [reply(-4), Linux::Reply::mk(2, b"ab")]));
-        let mut page := b"....";
+        let mut page: Text := b"....";
         let n := f.read_into(&mut page);
         (n, page.take(2), f.ch.thing.asked) = (Ok(2), b"ab", [Linux::Request::read(4, 4), Linux::Request::read(4, 4)])
     } { Refl() }
@@ -47,7 +47,7 @@ namespace SplitDisk::Examples {
     theorem copy_to_full: {
         let mut src := ReadFile::mk(3, ch(0, [Linux::Reply::mk(2, b"ab"), reply(0)]));
         let mut dst := WriteFile::mk(4, ch(1, [reply(1), reply(-28)]));
-        let mut page := b"....";
+        let mut page: Text := b"....";
         let sent := src.copy_to(&mut page, &mut dst);
         (sent, page.take(2), src.ch.thing.answers, dst.ch.thing.asked) =
             (Err(Error::full), b"ab", [reply(0)], [Linux::Request::write(4, b"ab"), Linux::Request::write(4, b"b")])
@@ -56,20 +56,20 @@ namespace SplitDisk::Examples {
     theorem no_scratch_page: {
         let mut src := ReadFile::mk(3, ch(0, [reply(0)]));
         let mut dst := WriteFile::mk(4, ch(1, []));
-        let mut page := b"";
+        let mut page: Text := b"";
         let sent := src.copy_to(&mut page, &mut dst);
         (sent, src.ch.thing.asked, dst.ch.thing.asked) = (Err(Error::no_sense), [], [])
     } { Refl() }
 
     theorem bad_reply: {
         let mut f := ReadFile::mk(4, ch(0, [reply(5)]));
-        let mut page := b"....";
+        let mut page: Text := b"....";
         f.read_into(&mut page) = Err(Error::impossible)
     } { Refl() }
 
     theorem stays_in_bounds: {
         let mut f := ReadFile::mk(4, ch(0, []));
-        let mut page := b"....";
+        let mut page: Text := b"....";
         let n := f.read_at(3, 2, &mut page);
         (n, page, f.ch.thing.asked) = (Err(Error::no_sense), b"....", [])
     } { Refl() }
