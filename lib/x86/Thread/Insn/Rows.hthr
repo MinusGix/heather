@@ -187,11 +187,6 @@ theorem count_whole(d, k, r, c: ℕ, h: d + (k + r) = c): (d + k) + r = c { by o
 theorem count_since(d0, g, d, k: ℕ, h: d0 + g = d): g + k <= d + k { by omega }
 
 namespace Strings {
-    fn tested(sz: Size, distance: Bits(64), below, rest: ℕ) → Bool {
-        let bytes: ℕ → Bits(64) := λ count => Bits::ofNat(64, Nat::min(128, count * sz.bytes()));
-        (distance + bytes(below)).ult(bytes(below) + bytes(rest))
-    }
-
     // `d` of `c` elements are done, `g` of them since the instruction was fetched. An address that the
     // model takes for one that the instruction writes is one.
     theorem reaches_only(

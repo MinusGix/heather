@@ -247,27 +247,47 @@ namespace List {
 namespace Strings {
     fn count(q: Regs) → ℕ { Bits::zext(64, q.gpr.get(Gpr::rcx)).to_nat() }
 
-    // The model's test whether the byte `distance` after target `k` is one that the instruction has
-    // written or will write. It began with the registers `start`.
-    fn reaches(start, q: Regs, sz: Size, k: ℕ, distance: Bits(64)) → Bool {
-        let left := count(q) - k;
-        let below := count(start) - left;
+    fn tested(sz: Size, distance: Bits(64), below, rest: ℕ) → Bool {
         let bytes: ℕ → Bits(64) := λ count => Bits::ofNat(64, Nat::min(128, count * sz.bytes()));
-        (distance + bytes(below)).ult(bytes(below) + bytes(count(start) - below))
+        (distance + bytes(below)).ult(bytes(below) + bytes(rest))
+    }
+
+    // The range test counts bytes in both directions from the current
+    // target, up to the model's limit of 128 bytes on each side.
+    fn targetRange(sz: Size, total, left: ℕ, distance: Bits(64), down: Bool) → Bool {
+        let below := if down { left - 1 } else { total - left };
+        tested(sz, distance, below, total - below)
+    }
+
+    fn reaches(start, q: Regs, sz: Size, k: ℕ, distance: Bits(64)) → Bool {
+        targetRange(sz, count(start), count(q) - k, distance, false)
+    }
+
+    // Obtain the initial and remaining counts before applying the range
+    // test. Neither reading RCX nor reading DF changes the registers.
+    fn withCounts(s: StringInstr, k: ℕ, test: ℕ → ℕ → Bool → Bool) → Sem(Bool) {
+        let all := Bits::zext(s.addressSize.bits(), (<- Sem::startRegs).gpr.get(Gpr::rcx)).to_nat();
+        let left := (<- s.remaining()) - k;
+        Sem::pure(test(all, left, (<- Sem::regs).flags.df))
+    }
+
+    theorem with_counts(op: StringOp, sz: Size, k: ℕ, test: ℕ → ℕ → Bool → Bool, env: Env, q: Regs):
+        withCounts(wide(op, sz), k, test)(env, q) = Prog::ret((test(count(env.start), count(q) - k, q.flags.df), q))
+    {
+        Refl()
+    }
+
+    theorem target_shape(s: StringInstr, k: ℕ, distance: Bits(64)):
+        s.isTarget(k, distance) = withCounts(s, k, λ total left down => targetRange(s.size, total, left, distance, down))
+    {
+        Refl()
     }
 
     theorem is_target(op: StringOp, sz: Size, env: Env, q: Regs, up: q.flags.df = false, k: ℕ, distance: Bits(64)):
         wide(op, sz).isTarget(k, distance)(env, Regs::asUser(q)) = Prog::ret((reaches(env.start, q, sz, k, distance), Regs::asUser(q)))
     {
-        let left := count(q) - k;
-        let bytes: ℕ → Bits(64) := λ count => Bits::ofNat(64, Nat::min(128, count * sz.bytes()));
-        cong_fn(
-            λ (df: Bool) => {
-                let below := if df { left - 1 } else { count(env.start) - left };
-                Prog::ret(((distance + bytes(below)).ult(bytes(below) + bytes(count(env.start) - below)), Regs::asUser(q)))
-            },
-            up,
-        )
+        rw(target_shape, with_counts);
+        cong_fn(λ b => Prog::ret((targetRange(sz, count(env.start), count(q) - k, distance, b), Regs::asUser(q))), up)
     }
 
     fn job(q: Regs, sz: Size, word: ℕ → Bits(sz.bits())) → Job(sz.bits()) {
