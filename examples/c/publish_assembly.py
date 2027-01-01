@@ -71,7 +71,7 @@ def descriptor(row, p):
     fn middle → Middle {{
         Middle::mk(Method::{p['method']}, {front.relative(p['work'])}, {front.relative(p['done'])},
             {front.relative(p['mutex'])}, {front.edge(row, p['call'], 'uv_mutex_lock')},
-            λ addr saved extra => Ticket::mk({node}, {mutex}))
+            λ addr saved extra => Ticket::mk(prefix.saved(saved, extra).request, {node}, {mutex}))
     }}
 """
 

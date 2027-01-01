@@ -25,7 +25,8 @@ namespace C::Object::Submit {
         arg: c.prefix.input(w).loop = d.guard(j.bias),
         aligned: w.gpr.rsp.resize(4) = j.v.gpr.rsp.resize(4),
         ticket: d.middle.held(c.prefix.frame.abi, j.v.rip, w) = Ticket::mk(
-            restart.init.map.at(restart.init.history(p.entry, g).post().node), d.guard(j.bias),
+            restart.init.map.at(j.task.request), restart.init.map.at(restart.init.history(p.entry, g).post().node),
+            d.guard(j.bias),
         ),
         stable: c.prefix.frame.stable(j.v, w),
         frames: Work::Frames(j.own, j.v, c.prefix.frame.spills(j.v), restart.init.space, restart.init.map,
@@ -62,7 +63,7 @@ namespace C::Object::Submit {
             AtLock::mk(u, z, first, r, r.init.source(p.entry, g), call,
                 { rw(call.pc, g.entry.pc); p.target(j.bias) }, end.call.called(r.at(p, g, first)),
                 end.first.trans(mutex), { rw(call.stack); frame.alignment },
-                { rw(end.ticket, r.node(p, g, first), mutex); Refl() },
+                { rw(end.ticket, r.node(p, g, first), mutex, Prefix::held, reg.held); Refl() },
                 last.trans(before), frame.nested(r.installed(p, g, first), r.init.free, call))
         }
 

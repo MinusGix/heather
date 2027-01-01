@@ -13,6 +13,7 @@ import x86::Thread::View::{ View };
 
 namespace C::Object::Submit {
     struct Ticket {
+        request: Linear,
         node: Linear,
         mutex: Linear,
     }
@@ -55,7 +56,7 @@ namespace C::Object::Submit {
     struct Locking(b: Prefix, q: Middle, pc: Linear, z, u: View) {
         call: Returning::Enter(q.lock, pc, z.gpr.rsp, q.memory(b, pc, z), u),
         first: b.input(u).loop = q.mutex.at(pc),
-        ticket: q.held(b.frame.abi, pc, u) = Ticket::mk(b.held(z).node, q.mutex.at(pc)),
+        ticket: q.held(b.frame.abi, pc, u) = Ticket::mk(b.held(z).request, b.held(z).node, q.mutex.at(pc)),
         stable: b.frame.stable(z, u),
     }
 

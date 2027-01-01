@@ -162,8 +162,11 @@ separation from the loop store. The [lane proof](install.hthr) gives
 pointwise agreement with the two pointer writes in the C model.
 
 At entry to `uv_mutex_lock` we have the named mutex as its argument,
-the queue node held for later use and a machine heap representing the
-C result. This point precedes acquisition of the lock. The initializer's
+the enclosing request and the queue node in preserved registers, and
+a machine heap representing the C result. Both addresses matter. The
+inlined queue stores use displacements from the request, then store
+the node pointer through the old tail. This point precedes acquisition
+of the lock. The initializer's
 execution is still a contract. Over sixteen links these continuations
 add 136 instruction positions to the preceding 340. The eight paired
 checks reject another 184 changes, including swapping a handler, using
