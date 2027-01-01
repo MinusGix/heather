@@ -3,7 +3,7 @@
 import std::core::bool::{ impossible_ft, impossible_tf, Bool };
 import std::core::loop::{ chain, flip };
 import std::num;
-import std::tactic::bv_decide;
+import std::data::bitvec;
 import x86::Base::Bits;
 import x86::Base::Size;
 import x86::Init::Basic;
@@ -14,31 +14,91 @@ import x86::Thread::Arith;
 import x86::Thread::Machine::Lists::{ self_nat };
 import x86::Thread::Bytes;
 import x86::Thread::Pieces;
+import x86::Thread::ShiftMask;
 import x86::Thread::Tree;
+import x86::Thread::Widths;
 import x86::Thread::Words;
 
 namespace BitString {
     // Which byte of its word holds bit `k`.
     fn inside(sz: Size, k: Bits(64)) → Bits(64) { (k >> 3) & (Bits::ofNat(64, sz.bytes()) - bv(1, 64)) }
 
-    theorem split(sz: Size, k: Bits(64)):
-        k.sshiftRight(3) & bv(1, 64).neg() = (k.sshiftRight(3) & Bits::ofNat(64, sz.bytes()).neg()) + inside(sz, k)
-    {
+    // One, two, four and eight bytes require zero to three index bits.
+    fn places(sz: Size) → ℕ {
         match sz {
-            _ => by bv_decide,
+            b8 => 0,
+            b16 => 1,
+            b32 => 2,
+            b64 => 3,
         }
+    }
+
+    theorem limit(sz: Size): places(sz) <= 3 {
+        match sz {
+            _ => by decide,
+        }
+    }
+
+    theorem span(sz: Size): 2 ^ places(sz) = sz.bytes() {
+        have v: 2 ^ places(sz) = Eager::byteCount(sz) := match sz {
+            _ => Refl(),
+        };
+        v.trans(Eager::byte_count(sz))
+    }
+
+    theorem positive(sz: Size): 0 < sz.bytes() {
+        rw(Eager::byte_count(sz).symm);
+        match sz {
+            _ => by decide,
+        }
+    }
+
+    theorem width(sz: Size): sz.bits() = 8 * sz.bytes() {
+        rw(Eager::byte_count(sz).symm);
+        match sz {
+            _ => Refl(),
+        }
+    }
+
+    theorem mask(sz: Size): Bits::ofNat(64, sz.bytes()) - bv(1, 64) = BitVec::low_mask(places(sz)) {
+        rw(span(sz).symm);
+        let m := BitVec::low_mask(places(sz), n := 64);
+        cong_fn(λ x => x - bv(1, 64), ShiftMask::mask_plus_one(64, places(sz)).symm).trans(BitVec::add_sub_cancel(m, bv(1, 64)))
+    }
+
+    theorem word_mask(sz: Size): Bits::ofNat(64, sz.bytes()).neg() = BitVec::low_mask(places(sz)).complement() {
+        rw(span(sz).symm);
+        ShiftMask::neg_mask(64, places(sz))
+    }
+
+    theorem inside_value(sz: Size, k: Bits(64)): inside(sz, k).to_nat() = (k.to_nat() / 8) % sz.bytes() {
+        rw(inside, mask, BitVec::to_nat_band_low_mask, span);
+        cong_fn(λ (x: ℕ) => x % sz.bytes(), BitVec::to_nat_shift_right(64, k, 3))
     }
 
     theorem inside_small(sz: Size, k: Bits(64)): blt(inside(sz, k).to_nat(), sz.bytes()) {
-        match sz {
-            _ => by bv_decide,
-        }
+        rw(inside_value);
+        leb_true(mod_lt(k.to_nat() / 8, sz.bytes(), positive(sz)))
     }
 
     theorem place_split(sz: Size, k: Bits(64)): k.to_nat() % sz.bits() = 8 * inside(sz, k).to_nat() + k.to_nat() % 8 {
-        match sz {
-            _ => by bv_decide,
-        }
+        rw(width, inside_value);
+        rw(mul_comm(8, (k.to_nat() / 8) % sz.bytes()));
+        div_mul_parts(k.to_nat(), 8, sz.bytes(), by decide, positive(sz)).right
+    }
+
+    // Negative indices use an arithmetic shift for the word address. The
+    // selector stays unsigned because it sees only the next few low bits.
+    theorem split(sz: Size, k: Bits(64)):
+        k.sshiftRight(3) & bv(1, 64).neg() = (k.sshiftRight(3) & Bits::ofNat(64, sz.bytes()).neg()) + inside(sz, k)
+    {
+        let x := k.sshiftRight(3);
+        let y := BitVec::low_mask(places(sz), n := 64);
+        have fits: 3 + places(sz) <= 64 := { let h := limit(sz); by omega };
+        have eq: inside(sz, k) = x & y :=
+            { rw(inside, mask); ShiftMask::masked_shift(64, k, 3, places(sz), fits).symm };
+        rw(eq, word_mask, ShiftMask::neg_one(64));
+        BitVec::band_all_ones_r(64, x).trans(ShiftMask::rejoin(64, x, y))
     }
 }
 

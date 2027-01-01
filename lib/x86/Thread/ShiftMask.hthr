@@ -1,0 +1,83 @@
+// Separating a signed displacement from an unsigned index, for any width.
+// This file is ours.
+import std::core::bool;
+import std::data::bitvec;
+import std::num;
+import x86::Std::BitVec;
+
+namespace ShiftMask {
+    // The k-bit all-ones word, resized to n bits, increments to 2^k modulo 2^n.
+    theorem mask_plus_one(n, k: ℕ): BitVec::low_mask(k, n := n) + bv(1, n) = bv(2 ^ k, n) {
+        let ones := BitVec::all_ones(n := k);
+        have low: BitVec::low_mask(k, n := n) = ones.resize(n) :=
+            BitVec::ext_bit_at(λ i h => {
+                rw(BitVec::bit_at_low_mask(n, k, i, h), BitVec::bit_at_resize(ones, n, i, h));
+                match lt_or_ge(i, k) {
+                    Inl(l) => leb_true(l).trans(BitVec::bit_at_all_ones(k, i, l).symm),
+                    Inr(g) => leb_false(n := Succ(i), m := k, by omega).trans(BitVec::bit_at_ge(k, ones, i, g).symm),
+                }
+            });
+        rw(low, BitVec::resize_eq_of_nat_to_nat);
+        BitVec::of_nat_add(n, ones.to_nat(), 1).symm.trans(cong_fn(λ x => bv(x, n), BitVec::to_nat_all_ones(k)))
+    }
+
+    theorem neg_mask(n, k: ℕ): bv(2 ^ k, n).neg() = BitVec::low_mask(k, n := n).complement() {
+        rw(mask_plus_one(n, k).symm);
+        BitVec::complement_eq_neg(BitVec::low_mask(k, n := n)).symm
+    }
+
+    theorem neg_one(n: ℕ): bv(1, n).neg() = BitVec::all_ones {
+        have empty: BitVec::low_mask(0, n := n).complement() = BitVec::all_ones :=
+            BitVec::ext_bit_at(λ i h => {
+                rw(BitVec::bit_at_complement(n, BitVec::low_mask(0), i, h), BitVec::bit_at_low_mask(n, 0, i, h), BitVec::bit_at_all_ones(n, i, h));
+                Refl()
+            });
+        neg_mask(n, 0).trans(empty)
+    }
+
+    theorem arithmetic_bit(n: ℕ, x: BitVec(n), i: ℕ, h: Succ(i) < n):
+        x.arithmetic_shift_right_one().bit_at(i) = x.bit_at(Succ(i))
+    {
+        let f := λ (j: ℕ) => Bool::select(Nat::le_bool(n, Succ(j)), x.sign_bit(), x.bit_at(Succ(j)));
+        have b: f(i) = x.bit_at(Succ(i)) :=
+            cong_fn(λ c => Bool::select(c, x.sign_bit(), x.bit_at(Succ(i))), leb_false(h));
+        BitVec::bit_at_tabulate(n, f, i, by omega).trans(b)
+    }
+
+    theorem below_sign(n: ℕ, x: BitVec(n), d, i: ℕ, h: d + i < n):
+        x.arithmetic_shift_right(d).bit_at(i) = x.bit_at(d + i)
+    {
+        match d generalizing (i, h) {
+            0 => Refl(),
+            k + 1 with (ih) => {
+                have add: k + Succ(i) = Succ(k) + i := by omega;
+                arithmetic_bit(n, x.arithmetic_shift_right(k), i, by omega).trans(ih(Succ(i), by omega)).trans(cong_fn(λ j => x.bit_at(j), add))
+            },
+        }
+    }
+
+    // Neither the mask nor any selected input bit reaches the sign extension.
+    theorem masked_shift(n: ℕ, x: BitVec(n), d, k: ℕ, h: d + k <= n):
+        x.arithmetic_shift_right(d).band(BitVec::low_mask(k)) = x.shift_right(d).band(BitVec::low_mask(k))
+    {
+        BitVec::ext_bit_at(λ i hi => {
+            rw(BitVec::bit_at_band, BitVec::bit_at_band, BitVec::bit_at_low_mask(n, k, i, hi));
+            match lt_or_ge(i, k) {
+                Inl(l) => { rw(below_sign(n, x, d, i, by omega), BitVec::bit_at_shift_right); Refl() },
+                Inr(g) => {
+                    rw(leb_false(n := Succ(i), m := k, by omega), Bool::and_false_r, Bool::and_false_r);
+                    Refl()
+                },
+            }
+        })
+    }
+
+    // The masked fields have no carry between them.
+    theorem rejoin(n: ℕ, x, y: BitVec(n)): x = x.band(y.complement()) + x.band(y) {
+        let a := x.band(y);
+        let b := x.band(y.complement());
+        have e: b.to_nat() + a.to_nat() = x.to_nat() :=
+            add_comm(b.to_nat(), a.to_nat()).trans(BitVec::to_nat_band_add_complement(n, x, y));
+        BitVec::to_nat_inj(BitVec::to_nat_add_mod(b, a).trans(cong_fn(λ j => j % 2^n, e)).trans(mod_of_lt(x.to_nat(), 2^n, BitVec::to_nat_lt_pow(x))).symm)
+    }
+}
