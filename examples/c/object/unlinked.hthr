@@ -1,0 +1,33 @@
+// Recover an external name using the relocation row and its
+// original symbol table. Neither the load bias nor the linker's
+// chosen address for that symbol enters this calculation.
+export import self::reference;
+export import self::bss;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Object::Reloc {
+    fn Body::import_at(b: Body, index: ℕ) → Option<List<Byte>> {
+        let row <- b.r.rows.get(index);
+        undefined(b.abi, b.file, b.r, row.symbol)
+    }
+
+    theorem Reference::unlinked(
+        { b: Body }, { name: List<Byte> }, { via: Use }, { at, dest, sym, index: ℕ },
+        h: Reference(b, name, via, at, dest, sym, index),
+    ): b.import_at(index) = Some(name) {
+        rw(Body::import_at, h.field, Option::bind_ret_l);
+        h.name
+    }
+
+    theorem InBss::unique(
+        { b: Body }, { r, t: Relative }, { name, other: List<Byte> }, { g: Bss }, { member: ℕ }, { a, z: Access },
+        h: InBss(b, r, name, g, member, a),
+        k: InBss(b, t, other, g, member, z),
+        same: z.symbol = a.symbol,
+    ): name = other {
+        have eq := k.item;
+        rw(same) in eq;
+        Option::some_inj(h.item.symm.trans(eq))
+    }
+}

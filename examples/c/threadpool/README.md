@@ -260,3 +260,79 @@ the first call's [stack rule](../tactic/preserved.hthr),
 in 43 ms in the arena and 139 ms in the reference kernel. The
 [general execution proof](../../../issues/small-kernel-c-loops.md#a-direct-call-followed-by-a-tail-jump)
 has a larger set of dependencies.
+
+## Check both shutdown orders in the linked worker
+
+Use the three directories produced above. Leave the original and
+edited binaries in place until validation finishes. This step reads
+them and checks proofs without executing the edited workers.
+
+```sh
+python3 examples/c/threadpool_links.py target/uv-owner target/uv-worker \
+  target/uv-worker-links --out target/uv-stop --controls --replay-paths
+```
+
+In each directory name the host compiler comes first, then the
+worker compiler. In `LinuxGccClang/shutdown.hthr`, for example,
+`agrees` connects the parsed source order to the static objects,
+called symbol and tail target in the indicated Clang worker. The
+host executable came from the GCC build. `image_positions` gives
+the complete list of differing byte offsets, counted from zero.
+
+| OS | Host | Worker | Changed bytes before link | After link | Instructions per path | Full arena entries | Entries in both kernels | Arena ms | Reference ms |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Linux | GCC | GCC | 14 | 19 | 11 | 34,492 | 3,806 | 93 | 2,864 |
+| Linux | GCC | Clang | 0 | 6 | 11 | 30,711 | 3,805 | 108 | 2,796 |
+| Linux | Clang | GCC | 14 | 19 | 11 | 34,492 | 3,806 | 93 | 3,318 |
+| Linux | Clang | Clang | 0 | 6 | 11 | 30,711 | 3,805 | 195 | 2,263 |
+| Windows | GCC | GCC | 4 | 6 | 13 | 34,496 | 3,808 | 91 | 2,668 |
+| Windows | GCC | Clang | 0 | 6 | 13 | 30,715 | 3,807 | 80 | 2,130 |
+| Windows | Clang | GCC | 4 | 8 | 13 | 34,496 | 3,808 | 103 | 2,838 |
+| Windows | Clang | Clang | 0 | 6 | 13 | 30,715 | 3,807 | 79 | 2,967 |
+
+Each time covers the six local proofs (`layout`, `call` and
+`jump` for each order) and their dependencies in one run.
+The full arena column also includes C parsing, object reading,
+relocations, the agreement proof and the byte comparison. All
+replays in the table finished with no axioms or skipped entries.
+The [general rule](identify.hthr) for reading the order from
+the two relocation rows also replayed separately in both kernels
+(5,518 entries, 143 ms arena, 2.57 s reference).
+
+For the Linux GCC host with the Clang worker the two unlinked
+function intervals are equal. After linking, offsets **595, 600,
+601, 607, 626 and 627** differ. Bytes in the displacement of
+each `lea` change, as do bytes in the `call` and `jmp`. The
+[comparison proof](../object/difference.hthr) covers the entire
+interval, including all unchanged positions.
+
+* `no_classifier` proves that **any function** of just the unlinked
+  instruction bytes must miss at least one order on these inputs.
+  The proof applies to each Clang row.
+* `order` reads the original [relocation rows and symbol table](../object/unlinked.hthr)
+  at the two indices certified by `agrees`. It identifies both
+  orders without the final service addresses. This uses a known
+  pair of sites. Discovering them still uses a proposal.
+* `objects_distinct` excludes naming either static argument as
+  the other at the same item, member and source symbol. On Linux
+  GCC the mutex address is retained. On Windows GCC both addresses
+  are retained. Both Clang workers form both addresses in the
+  checked paths. A retained address is an entry premise.
+
+The [negative tests](../threadpool_controls.py) changed a single
+claim at a time. All 304 failed at the proposed declaration.
+
+| Change | Rejections |
+| --- | ---: |
+| External name, opcode, relocation row, destination or linked displacement | 160 |
+| Static name, relocation field or address calculation for the object | 96 |
+| Actual argument to the first call or final jump | 32 |
+| Source order | 16 |
+
+Sixteen Linux static-name tests produced only `K1 rejected
+declaration`. The positive `objects_distinct` theorem independently
+rules out those names. The [driver](../threadpool_links.py)
+checks the proposal and file hashes, rechecks the input histories
+and records the individual diagnostics and both replay results.
+The checks do not cover the branch into the shutdown block, the
+whole worker frame setup or the implementation of either service.

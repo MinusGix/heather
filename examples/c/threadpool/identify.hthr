@@ -1,0 +1,87 @@
+// Which observation of the compiled object identifies the source
+// order? The two reference indices are a proposal. Their connection
+// to the actual CALL and JMP is part of Agreement.
+export import self::shutdown;
+export import examples::c::object::unlinked;
+import std::core::bool;
+import std::core::logic;
+import std::core::option;
+import std::data::list::equal;
+import std::data::list::list;
+
+namespace C::Object::Pool {
+    fn Order → Sort { Source::Worker::Monitor::Order }
+
+    fn inspect(b: Reloc::Body, i, j: ℕ) → Option<Order> {
+        let a <- b.import_at(i);
+        let z <- b.import_at(j);
+        if a == b"uv_cond_signal" && z == b"uv_mutex_unlock" {
+            Some(Source::Worker::Monitor::Order::original)
+        } else if a == b"uv_mutex_unlock" && z == b"uv_cond_signal" {
+            Some(Source::Worker::Monitor::Order::late)
+        } else {
+            None
+        }
+    }
+
+    fn Shutdown::observed(d: Shutdown) → Option<Order> {
+        inspect(d.body, d.path.leading.edge.index, d.path.trailing.edge.index)
+    }
+
+    theorem Agreement::identify({ d: Shutdown }, proof: Agreement(d)): d.observed() = Some(d.order) {
+        have first := proof.machine.target.call.reference.unlinked;
+        have last := proof.machine.tail.named.reference.unlinked;
+        rw(Shutdown::observed, inspect, first, Option::bind_ret_l, last, Option::bind_ret_l);
+        rw(Shutdown::first, Shutdown::last);
+        match d.order {
+            original => Refl(),
+            late => Refl(),
+        }
+    }
+
+    // Keep the static item and source symbol fixed. Even changing
+    // the addressing expression cannot give that item the other name.
+    fn Excludes(
+        { b: Reloc::Body },
+        { p: Reloc::Piece },
+        { a: Work::Argument },
+        { name: List<Byte> },
+        { g: Reloc::Bss },
+        h: Work::StaticArg(b, p, a, name, g),
+        other: List<Byte>,
+    ) → Sort {
+        (t: Reloc::Relative) → (z: Reloc::Access) → z.symbol = h.field.symbol
+            → Reloc::InBss(b, t, other, g, 0, z)
+            → Empty
+    }
+
+    theorem Agreement::arguments({ d: Shutdown }, proof: Agreement(d)):
+        Excludes(proof.machine.first, d.last().data) ∧ Excludes(proof.machine.second, d.first().data)
+    {
+        have different: d.first().data ≠ d.last().data := λ eq => {
+            have diff := cong_fn(λ (name: List<Byte>) => Nat::eq_bool(name.len(), 4), eq);
+            rw(Shutdown::first, Shutdown::last) in diff;
+            match d.order {
+                original => impossible_tf(diff),
+                late => impossible_ft(diff),
+            }
+        };
+        ⟨λ _ _ same wrong => different(proof.machine.first.object.unique(wrong, same)),
+            λ _ _ same wrong => different(proof.machine.second.object.unique(wrong, same).symm)⟩
+    }
+
+    // The impossibility result is about the raw worker interval
+    // alone. It applies to any signature computed only from it.
+    theorem ambiguous(
+        x, y: Shutdown,
+        same: x.body.r.before = y.body.r.before,
+        left: x.order = Source::Worker::Monitor::Order::original, right: y.order = Source::Worker::Monitor::Order::late,
+        guess: List<Byte> → Option<Order>,
+        first: guess(x.body.r.before) = Some(x.order),
+        last: guess(y.body.r.before) = Some(y.order),
+    ): Empty {
+        have eq := Option::some_inj(first.symm.trans(cong_fn(guess, same)).trans(last));
+        rw(left, right) in eq;
+        impossible_tf(cong_fn(λ (o: Order) => o.choose(true, false), eq))
+    }
+}
