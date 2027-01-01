@@ -65,6 +65,42 @@ The rule rejects a missing write even if another write appears twice.
 It also rejects stores outside the proven field set. Repetition alone
 is allowed for these ordinary, nonvolatile fields.
 
+## From public entry to the idle test
+
+```sh
+python3 examples/c/post_links.py target/uv-owner --out target/uv-insert --controls
+```
+
+Open `WindowsGccClang/linked.hthr`. GCC built the host, Clang the
+pool. Compare `Before::decision` and `After::decision`. Each uses
+one linked body for the [earlier calls](../submit/README.md#follow-the-initializer-return-to-the-mutex)
+and [the actual insertion](binding.hthr). On the return from the
+lock, Heather relates the saved request to the saved queue node
+at offset 112 on Linux and 160 on Windows. It then checks each
+reference to `wq` and the counter against the loaded image.
+
+| Pool build | Instructions from lock return through branch | Count loaded | Offset when zero | Offset when nonzero |
+| --- | ---: | --- | ---: | ---: |
+| Linux GCC | 9 | Before store 4 | 154 | 176 |
+| Linux Clang | 8 | After store 4 | 161 | 149 |
+| Windows GCC | 9 | Before store 4 | 183 | 208 |
+| Windows Clang | 8 | After store 4 | 192 | 180 |
+
+Offsets are decimal bytes from `uv_queue_work`. Each row held in
+four links, across both host compilers and both versions.
+[`Client::through`](outcome.hthr) proves which offset is reached
+using the count on acquisition, even if the queue changed while
+the submitter waited. The proof needs the [lock contract](reply.hthr)
+and permissions for the live fields.
+
+All eight pairs replayed in the arena kernel. This adds 136
+instruction positions to the earlier 476 across 16 links. The
+216 negative checks include giving the counter read the relocation
+of the final queue store. Windows Clang's two COFF symbol numbers
+differ, so the wrong symbol fails immediately. The other three
+builds use one section symbol. The relocation field check catches
+the substitution there.
+
 ## Checks and limits
 
 * The shared proposition connecting submission to the list, fields

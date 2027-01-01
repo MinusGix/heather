@@ -1,6 +1,7 @@
 """Instruction proposals for the compiled removal loop of uv__work_done."""
 
 from pathlib import Path
+import re
 import struct
 
 import coff_ranges
@@ -41,8 +42,11 @@ def parts(row):
 
 
 def reg32(arg):
-    by = {"%ebx": "rbx", "%ecx": "rcx", "%edx": "rdx", "%esi": "rsi", "%ebp": "rbp", "%r14d": "r14", "%edi": "rdi"}
-    return "Gpr::" + by[arg]
+    if re.fullmatch(r"%e(?:[abcd]x|[sd]i|[sb]p)", arg):
+        return "Gpr::r" + arg[2:]
+    if re.fullmatch(r"%r(?:[89]|1[0-5])d", arg):
+        return "Gpr::" + arg[1:-1]
+    raise ValueError(f"unknown 32-bit register {arg}")
 
 
 def before(base, n):
