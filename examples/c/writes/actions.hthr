@@ -1,0 +1,130 @@
+// Single-threaded, sequenced assignments and discarded postfix
+// increments or decrements of unsigned fields. Access is checked before
+// reading the old value, and each read sees all preceding writes.
+export import self::block;
+export import examples::c::pointer::compound;
+import std::core::option;
+import std::data::list::list;
+import std::data::bitvec::ring;
+
+namespace C::Store::Writes {
+    inductive Op {
+        set(v: Value),
+        adjust(n: ℕ, up: Bool),
+    }
+
+    fn change({ n: ℕ }, x: BitVec(n), up: Bool) → BitVec(n) {
+        if up { x + 1 } else { x - 1 }
+    }
+
+    namespace Op(o: Op) {
+        fn width → ℕ {
+            match o {
+                set(v) => v.width(),
+                adjust(n, _) => n,
+            }
+        }
+
+        fn eval(m: Pointers::Heap, a: Address) → Option<Value> {
+            match o {
+                set(v) => Some(v),
+                adjust(n, up) => {
+                    let x <- integer(Field::plain(m), a, n);
+                    Some(Value::scalar(n, change(x, up)))
+                },
+            }
+        }
+
+        theorem size(m: Pointers::Heap, a: Address, v: Value, h: o.eval(m, a) = Some(v)): v.width() = o.width() {
+            match o generalizing (h) {
+                set(x) => { rw(-Option::some_inj(h)); Refl() },
+                adjust(n, up) => {
+                    rw(eval) in h;
+                    have ⟨x, old, eq⟩ := Option::bind_split(_, _, _, h);
+                    rw(-Option::some_inj(eq));
+                    Refl()
+                },
+            }
+        }
+    }
+
+    struct Action {
+        dst: Address,
+        op: Op,
+    }
+
+    fn set(x: Put) → Action { Action::mk(x.dst, Op::set(x.value)) }
+
+    fn bump(a: Address, n: ℕ, up: Bool) → Action { Action::mk(a, Op::adjust(n, up)) }
+
+    fn trace(s: Space, m: Pointers::Heap, code: List<Action>) → Option<List<Put>> {
+        match code generalizing (m) {
+            [] => Some([]),
+            [cmd, .._] with (rest) => {
+                let _ <- Pointers::grant(s, cmd.dst, cmd.op.width(), true);
+                let v <- cmd.op.eval(m, cmd.dst);
+                let tail <- rest(v.put(m, cmd.dst));
+                Some([Put::mk(cmd.dst, v), ..tail])
+            },
+        }
+    }
+
+    theorem prepend(
+        s: Space, m: Pointers::Heap, p: Address, op: Op, code: List<Action>, v: Value, xs: List<Put>,
+        live: Pointers::grant(s, p, op.width(), true) = Some(p),
+        value: op.eval(m, p) = Some(v),
+        tail: trace(s, v.put(m, p), code) = Some(xs),
+    ): trace(s, m, [Action::mk(p, op), ..code]) = Some([Put::mk(p, v), ..xs]) {
+        rw(trace, live, Option::bind_ret_l, value, Option::bind_ret_l);
+        have more: Option::bind(trace(s, v.put(m, p), code),
+            λ more => Some([Put::mk(p, v), ..more])) = Some([Put::mk(p, v), ..xs]) := { rw(tail); Refl() };
+        more
+    }
+
+    fn execute(s: Space, m: Pointers::Heap, code: List<Action>) → Option<Pointers::Heap> {
+        let writes <- trace(s, m, code);
+        Some(apply(m, writes))
+    }
+
+    theorem commit(
+        { s: Space }, { m: Pointers::Heap }, { code: List<Action> }, { xs: List<Put> },
+        ok: trace(s, m, code) = Some(xs),
+    ): execute(s, m, code) = Some(apply(m, xs)) {
+        rw(execute, ok);
+        Refl()
+    }
+
+    theorem accessible(
+        s: Space, p: Address, n: ℕ, dst: Address,
+        ok: Pointers::grant(s, p, n, true) = Some(dst),
+    ): Region(s, p, n, true) {
+        rw(Pointers::grant) in ok;
+        match access: Bulk::range(s, Some(p), 0, n, true) {
+            Err(f) => Option::none_ne_some(ok),
+            Ok(q) => {
+                have ⟨eq, live⟩ := Bulk::valid(s, Some(p), 0, n, true, q).mp(access);
+                rw(Option::some_inj(eq));
+                live
+            },
+        }
+    }
+
+    theorem permits(
+        s: Space, m: Pointers::Heap, code: List<Action>, xs: List<Put>,
+        ok: trace(s, m, code) = Some(xs),
+    ): Grants(s, xs) {
+        match code generalizing (m, xs, ok) {
+            [] => { rw(-Option::some_inj(ok)); Triv },
+            [cmd, ..more] with (later) => {
+                rw(trace) in ok;
+                have ⟨dst, live, step⟩ := Option::bind_split(_, _, _, ok);
+                have ⟨v, val, rest⟩ := Option::bind_split(_, _, _, step);
+                have ⟨out, tail, packed⟩ := Option::bind_split(_, _, _, rest);
+                rw(-Option::some_inj(packed));
+                have g := accessible(s, cmd.dst, cmd.op.width(), dst, live);
+                rw(-cmd.op.size(m, cmd.dst, v, val)) in g;
+                ⟨g, later(v.put(m, cmd.dst), out, tail)⟩
+            },
+        }
+    }
+}

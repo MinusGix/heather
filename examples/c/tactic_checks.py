@@ -246,6 +246,60 @@ namespace C::Store::Pointers::Refuse {
 """
 
 
+TRACES = """import examples::c::writes::sequence;
+import examples::c::tactic::trace;
+import examples::c::tactic::grants;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Store::Writes::Invalid {
+    theorem short(s: Space, p, q: Address, g: Region(s, p, 72, true), h: Region(s, q, 35, true)):
+        Grants(s, Test::effect(p, q, 0)) { by c_both(g, h) }
+
+    theorem stray(s: Space, p, q, r: Address, g: Region(s, p, 128, true), h: Region(s, q, 848, true)):
+        Grants(s, Test::effect(p, r, 0)) { by c_both(g, h) }
+
+    theorem swapped(s: Space, p, q: Address, g: Region(s, p, 72, true), h: Region(s, q, 36, true)):
+        Grants(s, Test::effect(q, p, 0)) { by c_both(g, h) }
+
+    theorem alias(s: Space, m: Pointers::Heap, p, q: Address, x: u32,
+        g: Region(s, p, 128, true), h: Region(s, q, 848, true), old: Pointers::Scalar(m, offset(q, 32), 4, x)):
+        trace(s, m, Test::block(p, q)) = Some(Test::effect(p, q, x))
+    {
+        by c_trace(by c_both(g, h), ⟨by c_reload(old), Triv⟩)
+    }
+
+    theorem byte(s: Space, m: Pointers::Heap, p: Address, x: u32,
+        g: Region(s, p, 4, true), old: Pointers::Scalar(m, p, 4, x)):
+        trace(s, m, [set(word(offset(p, 3), 1, 9)), bump(p, 4, true)])
+        = Some([word(offset(p, 3), 1, 9), word(p, 4, x + 1)])
+    {
+        by c_trace(by c_writes(g), ⟨by c_reload(old), Triv⟩)
+    }
+
+    theorem prestate(s: Space, m: Pointers::Heap, p: Address, x: u32,
+        g: Region(s, p, 4, true), old: Pointers::Scalar(m, p, 4, x)):
+        trace(s, m, [bump(p, 4, true), bump(p, 4, true)]) = Some([word(p, 4, x + 1), word(p, 4, x + 1)])
+    {
+        by c_trace(by c_writes(g), ⟨old, by c_reload(old), Triv⟩)
+    }
+
+    theorem direction(s: Space, m: Pointers::Heap, p: Address, x: u32,
+        g: Region(s, p, 4, true), old: Pointers::Scalar(m, p, 4, x)):
+        trace(s, m, [bump(p, 4, false)]) = Some([word(p, 4, x + 1)])
+    {
+        by c_trace(by c_writes(g), ⟨old, Triv⟩)
+    }
+
+    theorem order(s: Space, m: Pointers::Heap, p: Address, g: Region(s, p, 8, true)):
+        trace(s, m, [set(ptr(p, None)), set(word(p, 4, 0))]) = Some([word(p, 4, 0), ptr(p, None)])
+    {
+        by c_trace(by c_writes(g), Triv)
+    }
+}
+"""
+
+
 SPANS = """import examples::c::tactic::span;
 import examples::c::tactic::cells;
 import std::core::option;
@@ -342,7 +396,8 @@ namespace C::Source::Scalar::Refuse {
 
 def exercise(tmp):
     source = tmp / "tactics.hthr"
-    source.write_text("import examples::c::writes::tests;\n" + "".join(f"import examples::c::tactic::{name};\n"
+    source.write_text("import examples::c::writes::tests;\nimport examples::c::writes::sequence;\n"
+                      + "".join(f"import examples::c::tactic::{name};\n"
                               for name in ("compound", "callbacks", "tests", "batches", "objects", "fields",
                                            "bytes", "containers", "widen", "returns")))
     check(source, wire=source.with_suffix(".k1"), seconds=600, arena_fuel=3_000_000_000)
@@ -380,7 +435,10 @@ def exercise(tmp):
             "the fields end at byte offset 112", "there is no instance", "type mismatch",
             "a later write may break the pointer", "a later write may change the scalar",
             "source fragments may have changed", marker="c_writes")
-    count = len(spans) + len(restored) + len(updates) + len(names) + len(more) + len(answers) + len(fields)
+    traces = re.findall(r"theorem (\w+)\(", TRACES)
+    refuses(tmp / "bad_traces.hthr", TRACES, traces, "a field exceeds its writable object",
+            "there is no instance", "a write may change the scalar copy", marker="c_trace")
+    count = len(traces) + len(spans) + len(restored) + len(updates) + len(names) + len(more) + len(answers) + len(fields)
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 
 

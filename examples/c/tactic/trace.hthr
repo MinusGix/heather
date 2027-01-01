@@ -1,0 +1,61 @@
+// Match the ordered updates, checking read-modify-write operands
+// in the heap at the point of use. Field permissions are separate
+// so a block may write several objects, including aliased ones.
+export import self::span;
+export import examples::c::writes::actions;
+export import self::compound;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Store::Writes {
+    class Plan(m: Pointers::Heap, code: List<Action>, xs: List<Put>) {
+        reads: Sort,
+        proof: (s: Space) → Grants(s, xs) → reads → trace(s, m, code) = Some(xs),
+    }
+
+    inst fn nil({ m: Pointers::Heap }) → Plan(m, [], []) {
+        Plan::mk(Unit, λ _ _ _ => Refl())
+    }
+
+    inst fn store(
+        { m: Pointers::Heap },
+        { p: Address },
+        { v: Value },
+        { code: List<Action> },
+        { xs: List<Put> },
+        inst more: Plan(v.put(m, p), code, xs),
+    ) → Plan(m, [Action::mk(p, Op::set(v)), ..code], [Put::mk(p, v), ..xs]) {
+        Plan::mk(more.reads, λ s live known =>
+            prepend(s, m, p, Op::set(v), code, v, xs, Pointers::granted(live.left), Refl(),
+                more.proof(s, live.right, known)))
+    }
+
+    inst fn post(
+        { m: Pointers::Heap },
+        { p: Address },
+        { n: ℕ },
+        { x: BitVec(8 * n) },
+        { up: Bool },
+        { code: List<Action> },
+        { xs: List<Put> },
+        inst more: Plan(Pointers::scalar(m, p, n, change(x, up)), code, xs),
+    ) → Plan(m, [bump(p, n, up), ..code], [word(p, n, change(x, up)), ..xs]) {
+        Plan::mk(Pointers::Scalar(m, p, n, x) ∧ more.reads, λ s live known => {
+            have value: Op::adjust(n, up).eval(m, p) = Some(Value::scalar(n, change(x, up))) := {
+                rw(Op::eval, Pointers::Scalar::plain_integer(known.left));
+                Refl()
+            };
+            prepend(s, m, p, Op::adjust(n, up), code, Value::scalar(n, change(x, up)), xs,
+                Pointers::granted(live.left), value, more.proof(s, live.right, known.right))
+        })
+    }
+}
+
+theorem c_trace(
+    { s: C::Store::Space }, { m: C::Store::Pointers::Heap }, { code: List<C::Store::Writes::Action> },
+    { xs: List<C::Store::Writes::Put> }, inst plan: C::Store::Writes::Plan(m, code, xs),
+    live: C::Store::Writes::Grants(s, xs),
+    reads: plan.reads,
+): C::Store::Writes::trace(s, m, code) = Some(xs) {
+    plan.proof(s, live, reads)
+}

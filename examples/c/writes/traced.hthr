@@ -1,0 +1,32 @@
+// A checked execution determines an ordered list of concrete writes.
+// Its projection agrees with the source heap at all represented cells.
+export import self::actions;
+export import self::lower;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Pieces;
+
+namespace C::Object::Transfer::Layout({ s: Store::Space }, map: Layout(s)) {
+    theorem traced(
+        { m: Store::Pointers::Heap }, { raw: Bytewise },
+        rep: map.RepresentsPointers(m, raw),
+        { code: List<Store::Writes::Action> }, { xs: List<Store::Writes::Put> },
+        ok: Store::Writes::trace(s, m, code) = Some(xs),
+    ): map.RepresentsPointers(Store::Writes::apply(m, xs), Effect::apply(raw, map.lower(xs))) {
+        map.block(rep, Store::Writes::permits(s, m, code, xs, ok))
+    }
+
+    theorem execution(
+        { m, out: Store::Pointers::Heap }, { raw: Bytewise },
+        rep: map.RepresentsPointers(m, raw),
+        { code: List<Store::Writes::Action> },
+        ok: Store::Writes::execute(s, m, code) = Some(out),
+    ): ∃ xs: List<Store::Writes::Put>, Store::Writes::trace(s, m, code) = Some(xs)
+        ∧ map.RepresentsPointers(out, Effect::apply(raw, map.lower(xs)))
+    {
+        rw(Store::Writes::execute) in ok;
+        have ⟨xs, steps, eq⟩ := Option::bind_split(_, _, _, ok);
+        rw(-Option::some_inj(eq));
+        ⟨xs, steps, map.traced(rep, steps)⟩
+    }
+}

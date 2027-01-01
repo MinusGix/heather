@@ -1,0 +1,84 @@
+// Pick a grant for each destination from a caller's list of objects.
+// This checks accessibility only. Two grants can overlap and do not
+// prove that a read is independent of a previous write.
+export import self::span;
+export import examples::c::pointer::subobject;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Store::Writes {
+    fn Rooms(s: Space, rs: List<Subobject::Range>) → Sort {
+        match rs {
+            [] => Unit,
+            [r, .._] with (tail) => Region(s, r.origin, r.bytes, true) ∧ tail,
+        }
+    }
+
+    class Available(rs: List<Subobject::Range>, p: Address, n: ℕ) {
+        ok: Bool,
+        proof: ok = true → (s: Space) → Rooms(s, rs) → Region(s, p, n, true),
+    }
+
+    inst fn first(
+        { r: Subobject::Range },
+        { rs: List<Subobject::Range> },
+        { p: Address },
+        { n: ℕ },
+        inst a: Path::At(r.origin, p),
+    ) → Available([r, ..rs], p, n) {
+        Available::mk(a.covered(r.bytes, n, true, true), λ yes _ given => a.part(given.left, yes))
+    }
+
+    inst fn skip(
+        { r: Subobject::Range },
+        { rs: List<Subobject::Range> },
+        { p: Address },
+        { n: ℕ },
+        inst later: Available(rs, p, n),
+    ) → Available([r, ..rs], p, n) {
+        Available::mk(later.ok, λ yes s given => later.proof(yes, s, given.right))
+    }
+
+    class Covered(rs: List<Subobject::Range>, xs: List<Put>) {
+        ok: Bool,
+        proof: ok = true → (s: Space) → Rooms(s, rs) → Grants(s, xs),
+    }
+
+    inst fn empty({ rs: List<Subobject::Range> }) → Covered(rs, []) {
+        Covered::mk(true, λ _ _ _ => Triv)
+    }
+
+    inst fn add(
+        { rs: List<Subobject::Range> },
+        { x: Put },
+        { xs: List<Put> },
+        inst here: Available(rs, x.dst, x.value.width()),
+        inst later: Covered(rs, xs),
+    ) → Covered(rs, [x, ..xs]) {
+        Covered::mk(here.ok && later.ok, λ yes s given => {
+            have ⟨head, tail⟩ := Bool::and_true_split(yes);
+            ⟨here.proof(head, s, given), later.proof(tail, s, given)⟩
+        })
+    }
+}
+
+theorem c_grants(
+    { s: C::Store::Space }, { rs: List<C::Store::Subobject::Range> },
+    given: C::Store::Writes::Rooms(s, rs),
+    { xs: List<C::Store::Writes::Put> }, inst r: C::Store::Writes::Covered(rs, xs),
+    ok: OrSay(r.ok = true, "a field exceeds its writable object") := by compute,
+): C::Store::Writes::Grants(s, xs) {
+    r.proof(ok, s, given)
+}
+
+theorem c_both(
+    { s: C::Store::Space }, { p, q: C::Store::Address }, { a, b: ℕ },
+    left: C::Store::Region(s, p, a, true),
+    right: C::Store::Region(s, q, b, true),
+    { xs: List<C::Store::Writes::Put> },
+    inst r: C::Store::Writes::Covered([C::Store::Subobject::Range::mk(p, a), C::Store::Subobject::Range::mk(q, b)], xs),
+    ok: OrSay(r.ok = true, "a field exceeds its writable object") := by compute,
+): C::Store::Writes::Grants(s, xs) {
+    r.proof(ok, s, ⟨left, right, Triv⟩)
+}

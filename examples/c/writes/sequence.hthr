@@ -1,0 +1,48 @@
+import examples::c::tactic::grants;
+import examples::c::tactic::trace;
+import self::traced;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Store::Writes::Test {
+    fn block(p, q: Address) → List<Action> {
+        [set(word(offset(p, 8), 4, 7)), bump(offset(q, 32), 4, true), set(ptr(offset(p, 64), Some(q)))]
+    }
+
+    fn effect(p, q: Address, x: u32) → List<Put> {
+        [word(offset(p, 8), 4, 7), word(offset(q, 32), 4, x + 1), ptr(offset(p, 64), Some(q))]
+    }
+
+    theorem mixed(
+        s: Space, m: Pointers::Heap, p, q: Address, x: u32,
+        left: Region(s, p, 128, true),
+        right: Region(s, q, 848, true),
+        inst clear: Path::Clear(offset(q, 32), 4, offset(p, 8), 4),
+        old: Pointers::Scalar(m, offset(q, 32), 4, x),
+    ): trace(s, m, block(p, q)) = Some(effect(p, q, x)) {
+        by c_trace(by c_both(left, right), ⟨by c_reload(old), Triv⟩)
+    }
+
+    theorem wrapping(
+        s: Space, m: Pointers::Heap, p: Address,
+        g: Region(s, p, 4, true),
+    ): trace(s, m, [set(word(p, 4, 0)), bump(p, 4, false), bump(p, 4, true)])
+        = Some([word(p, 4, 0), word(p, 4, change((0: u32), false)), word(p, 4, change(change((0: u32), false), true))])
+    {
+        by c_trace(by c_writes(g), ⟨by c_value, by c_value, Triv⟩)
+    }
+
+    theorem several(
+        s: Space, p, q, r: Address, loop: Pointer,
+        g: Rooms(s, [Subobject::Range::mk(p, 8), Subobject::Range::mk(q, 36), Subobject::Range::mk(r, 24)]),
+    ): Grants(s, [word(offset(q, 32), 4, 12), ptr(offset(r, 16), loop), ptr(p, None)]) {
+        by c_grants(g)
+    }
+
+    theorem overwrite(s: Space, m: Pointers::Heap, p: Address, x: u32, grant: Region(s, p, 8, true)):
+        trace(s, m, [set(word(p, 4, x)), set(word(offset(p, 4), 4, 1)), bump(p, 4, true)])
+        = Some([word(p, 4, x), word(offset(p, 4), 4, 1), word(p, 4, x + 1)])
+    {
+        by c_trace(by c_writes(grant), ⟨by c_value, Triv⟩)
+    }
+}
