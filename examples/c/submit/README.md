@@ -194,6 +194,52 @@ the object that produced them. The comparison covers just the
 public entry. Even the matches leave open the meaning of an
 indirect reference through constant data.
 
+### Check each replacement all the way to return
+
+Use the source and link results above. From the Heather root run
+
+```sh
+python3 examples/c/order_links.py target/uv-owner target/uv-orders \
+  target/uv-order-links --out target/uv-order-proofs --controls
+```
+
+Open `LinuxGccClang/linked.hthr` in the output. At the end of
+`order_210`, `certificate` combines the proofs for that exact entry,
+both exits and the changed source. Follow `decision` for the null check,
+initialization, job writes and insertion. Follow `exit` for the optional
+signal, unlock and return. In `post.hthr`, `order_210::checked` proves
+that the new text parses to the proposed store sequence and has the
+same effect. [One return for both source programs](#one-return-for-both-source-programs)
+explains how to use the resulting `Revision` and which calls need
+a provider.
+
+| Pool build | Linked entries | Instructions on checked paths | Padding NOPs | Entries in each arena replay |
+| --- | ---: | ---: | ---: | ---: |
+| Linux GCC | 12 | 624 | 12 | 35,658 |
+| Linux Clang | 12 | 528 | 0 | 35,500 |
+| Windows GCC | 12 | 588 | 24 | 35,676 |
+| Windows Clang | 12 | 576 | 12 | 35,524 |
+
+Each row includes both hosts and all six orders. The counts include
+the original once per host. They count each instruction offset once
+per linked entry, even when the two paths join. The eight arena replays
+checked **48 certificates** with zero axioms. Together they account
+for 10,536 bytes, 2,316 instructions on paths and 48 padding NOPs.
+These are static proofs. No edited executable needs to run.
+
+With `--controls` each group tries changes to stores, constant data,
+relocations and call targets. It also substitutes the next valid
+source certificate cyclically while keeping the claimed text and
+lowered program fixed. This is a type error even when the six binaries
+agree byte for byte. Equivalence of effects does not establish which
+text was parsed.
+
+The [driver](../order_links.py) rechecks the translation unit, object,
+map and image against the saved inputs. This association is external
+evidence. Heather checks the program against the specification. The
+same binary can correctly implement several source programs. Neither
+check proves which compiler invocation produced a file.
+
 ## What survives each boundary?
 
 | Point | Derived | Required from the caller or environment |
