@@ -528,20 +528,33 @@ impl Elab<'_, '_> {
         self.known_call(LOOP, "Loop::run", &[given])
     }
 
+    /// A local constructor can have different parameters or fields.
+    /// Constructor modes record the parameters only. In the type
+    /// (A : Sort u) → (B : Sort v) → A → B → Pair A B, each field
+    /// refers to the second most recent binder.
+    fn ordinary_pair(&self, id: u32, ty: E) -> bool {
+        let [u, v] = self.module.modes_of(id) else { return false };
+        if u.mode != Mode::Implicit || v.mode != Mode::Implicit { return false }
+        let Pi(a, ty) = self.a.get(ty) else { return false };
+        let Pi(b, ty) = self.a.get(ty) else { return false };
+        let Pi(first, ty) = self.a.get(ty) else { return false };
+        let Pi(second, _) = self.a.get(ty) else { return false };
+        matches!((self.a.get(a), self.a.get(b)), (Sort(_), Sort(_)))
+            && matches!((self.a.get(first), self.a.get(second)), (Var(1), Var(1)))
+    }
+
     /// The two field types are known. Inferring the second one again
     /// costs a walk over the rest of the state at every pair.
     pub(super) fn paired(&mut self, a: Typed, b: Typed) -> Result<Typed> {
-        // A program without imports can declare a different constructor.
         let id = self.library(PAIR, "Pair::mk")?;
-        let ordinary = matches!(self.module.modes.get(&id).map(|m| &m[..]), Some([u, v, x, y])
-            if u.mode == Mode::Implicit && v.mode == Mode::Implicit && x.mode == Mode::Explicit && y.mode == Mode::Explicit);
-        if !ordinary || self.a.about[a.1.index()].holes || self.a.about[b.1.index()].holes {
-            return self.known_call(PAIR, "Pair::mk", &[a, b])
+        let head = self.global(id, None)?;
+        if self.a.about[a.1.index()].holes || self.a.about[b.1.index()].holes || !self.ordinary_pair(id, head.1) {
+            return self.apply_library(id, head, &[a, b], &[], false)
         }
         let (u, v) = (self.carrier_level(a.1, 0)?, self.carrier_level(b.1, 0)?);
         let left = (a.1, self.a.put(Sort(u))?);
         let right = (b.1, self.a.put(Sort(v))?);
-        self.library_call(PAIR, "Pair::mk", &[left, right, a, b], true)
+        self.apply_library(id, head, &[left, right, a, b], &[], true)
     }
 
     fn cons(&mut self, list: E, a: E, rest: E) -> Result<E> {

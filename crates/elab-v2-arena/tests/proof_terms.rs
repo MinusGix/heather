@@ -91,6 +91,14 @@ fn a_local_pair_can_share_one_type_parameter() {
 }
 
 #[test]
+fn a_local_pair_can_take_its_field_types_in_reverse_order() {
+    accept("struct Pair<A, B> { fst: B, snd: A }
+        inductive D { here }
+        fn p(a: Nat, b: D) -> Pair<D, Nat> { let pair := (a, b); pair }
+        theorem t: p(1, D::here).fst == 1 { Refl() }");
+}
+
+#[test]
 fn a_pair_can_hold_a_value_whose_type_depends_on_a_path() {
     let args = "n: Nat, eq: n == 0, x: J(λ (m: Nat, p: n == m) => Type, Nat, eq)";
     for pair in ["(x, 7)", "Pair::mk(x, 7)"] {

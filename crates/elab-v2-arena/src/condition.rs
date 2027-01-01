@@ -312,7 +312,11 @@ impl Elab<'_, '_> {
 
     fn library_call_with(&mut self, home: &str, name: &str, given: &[(E, E)], named: &[(&str, (E, E))], all: bool) -> Result<(E, E)> {
         let id = self.library(home, name)?;
-        let (mut x, mut t) = self.global(id, None)?;
+        let head = self.global(id, None)?;
+        self.apply_library(id, head, given, named, all)
+    }
+
+    pub(super) fn apply_library(&mut self, id: u32, (mut x, mut t): (E, E), given: &[(E, E)], named: &[(&str, (E, E))], all: bool) -> Result<(E, E)> {
         let modes = self.module.modes.get(&id);
         // Each domain sees the arguments before it. Substitute those
         // together when we reach the domain, leaving later ones alone.
