@@ -1,6 +1,6 @@
 ---
 title: Thirteen std::world proofs exceed the small-kernel replay budget
-status: open
+status: closed
 labels: [kernel,performance,testing]
 area: kernel
 milestone: [none]
@@ -27,3 +27,21 @@ The test checked 16,878 declarations with a budget of 5,000,000 steps apiece. Of
 ## Done when
 
 The test passes at the current budget without adding names to the list. Check the terms emitted for the loop equations and the shared definitions that the other proofs unfold. Leave the independent small kernel intact.
+
+## Resolution on Wave A
+
+On 2027-01-01 the same release test passed (1 of 1). The budget and the list stayed unchanged. No change to `crates/k1` was needed.
+
+- `1de7ace82` factors the answers for zero and failed requests. `copy_preserves` keeps a property of the reader over each read, including both ways the copy can fail. Applying it to tickets lets the proof reason about the two closes separately.
+- `030369fc6` reuses the inferred equation for a word range with an early exit. `fc0670138` moves reading one byte and pasting one column out of their respective loop bodies.
+
+These step counts come from replaying the linked declarations one at a time in `k1::Env`.
+
+| Declaration | Steps |
+| --- | ---: |
+| `SplitDisk::copy_preserves_ticket` | 1,398 |
+| `SplitDisk::copy_two_open_files_conserves` | 4,547,389 |
+| `SplitDisk::Example::open_step_ok` | 1,055,181 |
+| `SplitDisk::Example::demo_spec` | 635,932 |
+| `StandardDisk::read_raw_line_len::loop_eq` | 40,856 |
+| `OpenFdList::paste_round::loop_eq` | 34,131 |
