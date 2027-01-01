@@ -3,6 +3,7 @@
 // fits in one word and fills the caller's buffer. A buffered reader borrows
 // the disk's input page until close, leaving its name page available.
 import self::channel;
+import self::copy;
 import self::disk;
 import self::error;
 import self::files;
@@ -276,6 +277,20 @@ namespace ReadFile {
 
     fn read_into(self: &mut ReadFile, page: &mut Text) → Result<u64, Error> {
         self.read_at(0, BitVec::of_nat(page.len()), &mut page)
+    }
+
+    // Stream the rest of this file through a caller-supplied scratch
+    // page. Returning the page and the updated channel on error matters
+    // just as much as on reaching the end of the file.
+    fn copy_to<W: Write>(self: &mut ReadFile, page: &mut Text, out: &mut W) → Result<Unit, Error> {
+        if page = b"" {
+            return Err(Error::no_sense);
+        }
+        let mut src := Input::new(File::mk(FilePage::mk(self.fd, self.ch, page)));
+        let result := copy(&mut src, &mut out);
+        self.ch := src.inner.raw.ch;
+        page := src.inner.raw.page;
+        result.map_err(CopyError::why)
     }
 
     // Read through the next newline without reading ahead on this file.

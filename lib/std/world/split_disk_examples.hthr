@@ -42,6 +42,25 @@ namespace SplitDisk::Examples {
         (n, page.take(2), f.ch.thing.asked) = (Ok(2), b"ab", [Linux::Request::read(4, 4), Linux::Request::read(4, 4)])
     } { Refl() }
 
+    // A failing sink must not roll the source back to the start of
+    // the piece it just read, or lose the updated scratch page.
+    theorem copy_to_full: {
+        let mut src := ReadFile::mk(3, ch(0, [Linux::Reply::mk(2, b"ab"), reply(0)]));
+        let mut dst := WriteFile::mk(4, ch(1, [reply(1), reply(-28)]));
+        let mut page := b"....";
+        let sent := src.copy_to(&mut page, &mut dst);
+        (sent, page.take(2), src.ch.thing.answers, dst.ch.thing.asked) =
+            (Err(Error::full), b"ab", [reply(0)], [Linux::Request::write(4, b"ab"), Linux::Request::write(4, b"b")])
+    } { Refl() }
+
+    theorem no_scratch_page: {
+        let mut src := ReadFile::mk(3, ch(0, [reply(0)]));
+        let mut dst := WriteFile::mk(4, ch(1, []));
+        let mut page := b"";
+        let sent := src.copy_to(&mut page, &mut dst);
+        (sent, src.ch.thing.asked, dst.ch.thing.asked) = (Err(Error::no_sense), [], [])
+    } { Refl() }
+
     theorem bad_reply: {
         let mut f := ReadFile::mk(4, ch(0, [reply(5)]));
         let mut page := b"....";
@@ -115,6 +134,28 @@ namespace SplitDisk::Examples {
             Ok(r) => {
                 let (second, busy) := SplitDisk::open_buffered(d, b"other");
                 (d.buffer, second, busy.pool.next) = (b"", Err(Error::too_many), 2)
+            },
+        }
+    } { Refl() }
+
+    // A descriptor number can be reused as soon as close returns.
+    // Opening it again gets a different stream and the page back.
+    theorem reused_number: {
+        let control := Thing::mk([reply(3), reply(0), reply(3)], []);
+        let d := SplitDisk::new(FilePool::mk(control, 0, replies), List::replicate(4096, 0), b"....");
+        let (first, d) := SplitDisk::open_buffered(d, b"in");
+        match first {
+            Err(_) => Empty,
+            Ok(r) => {
+                let d := SplitDisk::close_buffered(d, r);
+                let (second, d) := SplitDisk::open_buffered(d, b"another");
+                match second {
+                    Err(_) => Empty,
+                    Ok(f) => {
+                        let raw := f.input.inner.raw;
+                        (raw.fd, raw.ch.slot, raw.page, d.pool.next) = (3, 1, b"....", 2)
+                    },
+                }
             },
         }
     } { Refl() }
