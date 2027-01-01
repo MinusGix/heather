@@ -510,6 +510,79 @@ pub const SCALE_CASES: &[ScaleCase] = &[
         },
     },
     ScaleCase {
+        name: "ground/postponed match args",
+        bucket: "tactics",
+        unit: "ctor",
+        imports: &["std::word", "std::tactic::ground"],
+        sizes: &[4, 8, 16, 32],
+        expected_max_slope: 1.35,
+        budget_us_per_unit: 300.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            // Like Outline::step_right, only the argument after both proofs
+            // identifies the constructor. Each arm has a large context.
+            let ctors = join(n, ", ", |i| format!("K{i}(w: u64)"));
+            let arms = join(n, ", ", |i| format!("K{i}(_) => Unit"));
+            let fields = join(n, ", ", |i| format!("f{i}: x = x"));
+            let hyps = join(n, ", ", |i| format!("h{i}: x = x"));
+            format!(
+                "inductive Op {{ {ctors} }}\n\
+                 fn valid(o: Op) → Sort {{ match o {{ {arms} }} }}\n\
+                 struct Ctx(x: u64) {{ {fields} }}\n\
+                 theorem use_ok(o: Op, p: valid(o), q: valid(o), e: o = o): Unit {{ () }}\n\
+                 theorem t(x: u64, c: Ctx(x), {hyps}, o: Op, e: o = o): Unit {{\n\
+                 \x20   match o {{ _ => use_ok(_, by ground, by ground, e) }}\n\
+                 }}\n"
+            )
+        },
+    },
+    ScaleCase {
+        name: "ground/wide record projection",
+        bucket: "tactics",
+        unit: "field",
+        imports: &["std::word", "std::tactic::ground", "std::data::list::mem"],
+        sizes: &[4, 8, 16, 32],
+        expected_max_slope: 1.35,
+        budget_us_per_unit: 400.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            // Projecting f0 needs neither the list searches nor the proofs about them.
+            let fields = join(n, ", ", |i| format!("f{i}: Bool"));
+            let rest = join(n - 1, ", ", |i| format!("f{}: xs.any(λ x => x == {i})", i + 1));
+            let claims = join(n - 1, ", ", |i| format!("p{i}: build(xs, b).f{} = false", i + 1));
+            format!(
+                "struct Head {{ {fields} }}\n\
+                 fn build(xs: List<u64>, b: Bool) → Head {{ Head {{ f0: b, {rest} }} }}\n\
+                 struct Ctx(xs: List<u64>, b: Bool) {{ {claims} }}\n\
+                 theorem t(xs: List<u64>, b: Bool, c: Ctx(xs, b), h: b = true): build(xs, b).f0 = true {{\n\
+                 \x20   by ground(h, build, List::any)\n\
+                 }}\n"
+            )
+        },
+    },
+    ScaleCase {
+        name: "ground/rules in wide context",
+        bucket: "tactics",
+        unit: "eq",
+        imports: &["std::word", "std::tactic::ground"],
+        sizes: &[8, 16, 32, 64],
+        expected_max_slope: 1.45,
+        budget_us_per_unit: 400.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            // Only the chain matters. None of the quantified rules fits a link.
+            let vars = join(n, ", ", |i| format!("a{i}"));
+            let hyps = join(n, ", ", |i| format!("h{i}: g({i}) = y({i})"));
+            let links = join(n, ", ", |i| format!("e{i}: a{i} = a{}", i + 1));
+            let given = join(n, ", ", |i| format!("e{i}"));
+            let rules = join(4, ", ", |i| format!("r{i}: ∀ z: Nat, k{i}(z) = z"));
+            format!(
+                "theorem t(f, g, y, k0, k1, k2, k3: Nat → Nat, {rules}, {vars}, a{n}: Nat,\n\
+                 \x20   {hyps}, {links}): f(a0) = f(a{n}) {{ by ground(r0, r1, r2, r3, {given}) }}\n"
+            )
+        },
+    },
+    ScaleCase {
         name: "tactics/positivity quotients",
         bucket: "tactics",
         unit: "div",
