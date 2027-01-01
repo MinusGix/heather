@@ -8,33 +8,14 @@ import std::data::list::list;
 import std::tactic::say;
 import std::text::string;
 
-namespace C::Store::Writes {
-    class Expanded(xs, ys: List<Action>) {
-        eq: xs = ys,
-    }
-
-    inst fn end → Expanded([], []) { Expanded::mk(Refl()) }
-
-    inst fn expose(
-        { x: Action },
-        { xs, ys: List<Action> },
-        inst rest: Expanded(xs, ys),
-    ) → Expanded([x, ..xs], [x, ..ys]) {
-        Expanded::mk(cong_fn(λ more => [x, ..more], rest.eq))
-    }
-}
-
 theorem c_equivalent<A, P, B, Q>(
     { e: C::Source::Init::Env<A, P> }, { a: C::Source::Init::Scope<A, P> }, { before: C::Source::Text },
     { xs: List<C::Source::Init::Instruction<A, P>> }, { f: C::Source::Init::Env<B, Q> },
     { b: C::Source::Init::Scope<B, Q> }, { after: C::Source::Text }, { ys: List<C::Source::Init::Instruction<B, Q>> },
     left: a.read(before) = Some(xs),
     right: b.read(after) = Some(ys),
-    { us, vs: List<C::Store::Writes::Action> },
-    inst first: C::Store::Writes::Expanded(e.actions(xs), us),
-    inst second: C::Store::Writes::Expanded(f.actions(ys), vs),
-    inst order: C::Tactic::Permutation::Arrange(C::Store::Writes::laws, us, vs),
+    inst order: C::Tactic::Permutation::Solution(C::Store::Writes::laws, e.actions(xs), f.actions(ys)),
     ok: OrSay(order.ok = true, "cannot move a write across a possibly overlapping field") := by compute,
 ): C::Source::Init::Interchangeable(e, a, before, f, b, after) {
-    C::Source::Init::replace(left, right, { rw(first.eq, second.eq); order.proof(ok) })
+    C::Source::Init::replace(left, right, order.proof(ok))
 }

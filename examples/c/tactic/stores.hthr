@@ -24,7 +24,7 @@ namespace C::Object::Effect {
 
 theorem c_stores(
     { xs, ys: List<C::Object::Effect::Put> },
-    inst order: C::Tactic::Permutation::Arrange(C::Object::Effect::laws, xs, ys),
+    inst order: C::Tactic::Permutation::Solution(C::Object::Effect::laws, xs, ys),
     ok: OrSay(order.ok = true, "cannot move a machine store across overlapping bytes") := by compute,
 ): C::Object::Effect::Same(xs, ys) {
     order.proof(ok)

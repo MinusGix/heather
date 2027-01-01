@@ -22,7 +22,7 @@ namespace C::Store::Writes {
 
 theorem c_reorder(
     { xs, ys: List<C::Store::Writes::Action> },
-    inst order: C::Tactic::Permutation::Arrange(C::Store::Writes::laws, xs, ys),
+    inst order: C::Tactic::Permutation::Solution(C::Store::Writes::laws, xs, ys),
     ok: OrSay(order.ok = true, "cannot move a write across a possibly overlapping field") := by compute,
 ): C::Store::Writes::Equivalent(xs, ys) {
     order.proof(ok)

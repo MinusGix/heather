@@ -74,4 +74,31 @@ namespace C::Tactic::Permutation {
             l.chain(xs, [y, ..zs], [y, ..ys], pick.proof(a), l.add(y, zs, ys, rest.proof(b)))
         })
     }
+
+    // Normalize the list structure separately on both sides so
+    // either side may be a computed plan with symbolic values.
+    class Expanded<A>(xs, ys: List<A>) {
+        eq: xs = ys,
+    }
+
+    inst fn end<A> → Expanded<A>([], []) { Expanded::mk(Refl()) }
+
+    inst fn expose<A>({ x: A }, { xs, ys: List<A> }, inst rest: Expanded(xs, ys)) → Expanded([x, ..xs], [x, ..ys]) {
+        Expanded::mk(cong_fn(λ more => [x, ..more], rest.eq))
+    }
+
+    class Solution<A>(l: Laws<A>, xs, ys: List<A>) {
+        ok: Bool,
+        proof: ok = true → l.eq(xs, ys),
+    }
+
+    inst fn solve<A>(
+        { l: Laws<A> },
+        { xs, ys, us, vs: List<A> },
+        inst first: Expanded(xs, us),
+        inst second: Expanded(ys, vs),
+        inst order: Arrange(l, us, vs),
+    ) → Solution(l, xs, ys) {
+        Solution::mk(order.ok, λ yes => { rw(first.eq, second.eq); order.proof(yes) })
+    }
 }
