@@ -383,6 +383,11 @@ Both `heather run f args…` (single-function execution) and `heather build` / `
 in the same order for each of the output and the errors, and then for its end with the status that `main` returns (for `--pie`, quantified over every valid page-aligned ASLR load bias `bias`). It rests on the points above and not on Rust code. What the theorem doesn't say
 is in which order it asks the output and the errors, since `main` has them as two values that know nothing of each other.
 
+**A program with a split disk** gets separate reply streams for opens and closes and for each open file.
+[The file pass](../lib/native/owning/program_with_files.hthr) proves that a single [schedule](../lib/native/owning/proofs/file_replay.hthr) gives both the Linux disk transcript and the replies on those streams. Each read, write or close uses an issued channel that has yet to be returned. The pool records the requests of each returned channel separately, even if the next file uses the same descriptor. The disk capability permits both reads and writes. Opening a destination can truncate an existing file. The theorem makes no assumption that different paths name different files.
+
+The [resource checker](../lib/native/resource/native_bridge_sound.hthr) checks how callers transfer handles and return them to their owner. The contract names the registered acquisition, release and container operations it relies on as `[presumed] resource-primitive`. Those assumptions concern the operations' ownership signatures. The generated code for them still goes through the compiler's proof.
+
 **A program with a vector** has `main` as if there were memory without end, and a computer has not. So its theorem (`MadeSo` / `MadePieSo` / `MadeSoWithNotes` / `MadePieSoWithNotes` in [`promised.hthr`](../lib/native/promised.hthr)) says that the program does something that keeps a promise: what `main` says. Or Linux refused to give more memory, and then all that it wrote is a beginning of that,
 then `out of memory`, and the status 71 ([the promise in full](native/program-memory.md#a-program-that-says-nothing-about-memory)). One thing more is assumed for it than for the others: that Linux gives memory as documented (`mmap`, below).
 
