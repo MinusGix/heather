@@ -30,6 +30,8 @@ import bindings as binding_model
 import declaration_model
 import declarative
 import module_model
+import module_schema
+import request_model
 import block_model
 import arguments_methods
 import arguments_model
@@ -1316,6 +1318,9 @@ def check_rule(rule, catalog):
         binding_model.access(rule)
     if rule.name == "InitializeBinding":
         binding_model.binding(rule)
+    if rule.clause in module_schema.REQUESTS:
+        step = request_model.read(rule)
+        return check_typed(rule, catalog, step if rule.clause == module_schema.IMPORTED else {})
     if rule.clause in MODULE_HEADERS:
         step = module_model.read(rule)
         return check_typed(rule, catalog, {}, before=step.before if step else None)

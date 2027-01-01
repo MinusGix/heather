@@ -33,10 +33,11 @@ import generator_schema
 import statement_schema
 import builtin_schema
 import closure_schema
+import module_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "25f19b867f77e57a31c61c843f78de8ac02180ddbee4749429b26da94f8b7189"
+SNAPSHOT_SHA256 = "b6195292ebc13e487d8f53948e10275459bd7721b5f01d077e1325424e9b17bd"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -49,6 +50,7 @@ BINDINGS = DIRECTORY / "bindings.hthr"
 BINDING_ACCESS = DIRECTORY / "binding_access.hthr"
 DECLARATIVE = DIRECTORY / "declarative.hthr"
 MODULE_BINDINGS = DIRECTORY / "module_bindings.hthr"
+MODULE_REQUESTS = DIRECTORY / "module_requests.hthr"
 BLOCK_CODE = DIRECTORY / "block_instantiation.hthr"
 BLOCK_INIT = "sec-blockdeclarationinstantiation"
 SUPER_ACCESS = DIRECTORY / "super_access.hthr"
@@ -884,6 +886,7 @@ HEADERS = {
     **ACCESS_HEADERS,
     **DECLARATIVE_HEADERS,
     **MODULE_HEADERS,
+    **module_schema.REQUESTS,
     BLOCK_INIT: "BlockDeclarationInstantiation ( _code_: a Parse Node, _env_: a Declarative Environment Record, ): ~unused~",
     **THIS_HEADERS,
     MAKE_SUPER: ("MakeSuperPropertyReference ( _actualThis_: an ECMAScript language value, "
@@ -1033,6 +1036,7 @@ class Algorithm:
     lexical: lexical_schema.Rules | None = None
     conflicts: tuple[conflict_schema.Checks, ...] = ()
     layout: closure_schema.Layout | None = None
+    request_records: tuple[module_schema.Record, ...] = ()
     semicolons: asi_schema.Rules | None = None
     early: tuple[tuple[early_schema.Site, tuple[early_schema.Rule, ...]], ...] = ()
 
@@ -1377,6 +1381,7 @@ def extract(full_source: bytes):
     nested = {child for children in CHILDREN.values() for child in children}
     excerpt = [v for k, v in parts.items() if k not in nested]
     excerpt.append(table(text, FUNCTION_TABLE))
+    excerpt.extend(table(text, name) for name in module_schema.TABLES)
     excerpt.append(table(text, element_table.TABLE))
     excerpt.extend((descriptor_schema.classification(text), table(text, descriptor_schema.TABLE)))
     excerpt.append(key_schema.definitions(text))
@@ -1422,7 +1427,7 @@ def tally(bodies):
 
 
 def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earlier=False, syntax=None,
-                    receivers=RECEIVERS):
+                    receivers=RECEIVERS, draft_namespace=False):
     syntax_headers = SDO_HEADERS if syntax is None else syntax
     if headers.keys() & VIEW_METHODS.keys():
         builtin_arguments(snapshot)
@@ -1479,6 +1484,9 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
     if headers.keys() & CLASS_HEADERS.keys():
         class_fields(snapshot)
     layout = closure_schema.layout(rows(snapshot, FUNCTION_TABLE, 3)) if closure_schema.CREATE in headers else None
+    requests = ()
+    if headers.keys() & module_schema.REQUESTS.keys():
+        requests = module_schema.layout(lambda name: rows(snapshot, name, 3), draft=draft_namespace)
     algorithms = []
     for clause in wanted:
         text = parts[clause]
@@ -1497,9 +1505,9 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
         if len(names) != len(set(names)) or PARAMETER.sub("_", actual) != PARAMETER.sub("_", contract):
             raise ValueError(f"{clause}: unexpected signature")
         params = tuple(zip(names, PARAMETER.findall(contract), strict=True))
-        if clause == CREATE_IMPORT and not text.lstrip().startswith(
-                f'<emu-clause id="{CREATE_IMPORT}" type="abstract operation">'):
-            raise ValueError("expected CreateImportBinding abstract operation")
+        if clause == CREATE_IMPORT or clause in module_schema.REQUESTS:
+            if not text.lstrip().startswith(f'<emu-clause id="{clause}" type="abstract operation">'):
+                raise ValueError(f"expected {contract.removeprefix('Static Semantics: ').split()[0]} abstract operation")
         if clause == FORMAT:
             format_description(text, params)
         receiver = ""
@@ -1559,6 +1567,7 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
                                          semicolons=semicolons if clause == strict_schema.IS_STRICT else None,
                                          early=early if clause == strict_schema.IS_STRICT else (),
                                          layout=layout if clause == closure_schema.CREATE else None,
+                                         request_records=requests if clause in module_schema.REQUESTS else (),
                                          conflicts=conflicts if clause == strict_schema.IS_STRICT else (),
                                          restrictions=restrictions if production.startswith("Identifier : ") else None,
                                          lexical=lexical if clause == constant_grammar.CLAUSE

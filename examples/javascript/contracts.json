@@ -282,6 +282,9 @@
     "sec-scripts-static-semantics-early-errors": 26005,
     "sec-scriptisstrict": 26039,
     "sec-module-semantics-static-semantics-early-errors": 26301,
+    "sec-importedlocalnames": 26345,
+    "sec-ModuleRequestsEqual": 26494,
+    "sec-GetImportedModule": 28887,
     "sec-module-semantics-runtime-semantics-evaluation": 29050,
     "sec-exports-runtime-semantics-evaluation": 29623,
     "sec-object.create": 30585,
@@ -437,7 +440,11 @@
     "sec-reflect.set": 51495
   },
   "tables": {
-    "table-the-typedarray-constructors": 41474
+    "table-the-typedarray-constructors": 41474,
+    "table-importattribute-fields": 26456,
+    "table-modulerequest-fields": 26367,
+    "table-loadedmodulerequest-fields": 26406,
+    "table-importentry-record-fields": 28025
   },
   "parameter_grammar": {
     "BindingElement": [

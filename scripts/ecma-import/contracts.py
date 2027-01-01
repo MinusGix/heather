@@ -9,6 +9,7 @@ import json
 import re
 
 import element_table
+import module_schema
 import generator_schema
 import syntax_families
 import digit_schema
@@ -24,7 +25,7 @@ from call_sites import calls
 from source import MODULE_METHODS, DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "416893c4f958bba03d500652c175a014f22c90cc0f9fff9de14484f2c4fbcf28"
+PIN = "e9740d8e565a63b83b58563162577d5a9687ade53c30dfc2f5e8b2a1e6af8705"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -109,9 +110,10 @@ def capture(raw, algorithms):
     if missing := selected - result.keys():
         raise ValueError(f"missing call contracts: {sorted(missing)}")
     origins = {key: 1 + text.count("\n", 0, text.index(body)) for key, body in clauses(text).items()}
-    elements = source_table(text, element_table.TABLE)
+    tables = {name: 1 + text.count("\n", 0, text.index(source_table(text, name)))
+              for name in (element_table.TABLE, *module_schema.TABLES)}
     output = {"revision": REVISION, "notice": "© 2026 Ecma International. See LICENSE-ECMA.",
-              "origins": origins, "tables": {element_table.TABLE: 1 + text.count("\n", 0, text.index(elements))},
+              "origins": origins, "tables": tables,
               **{f.table: f.grammar.source(text)[1] for f in syntax_families.FAMILIES},
               "lexical_errors": lexical_schema.source(text)[1],
               "digits": digit_schema.source(text)[1],
@@ -204,6 +206,9 @@ TYPES = {
     "~lexical-this~ or ~non-lexical-this~": "ThisKind",
     "a Declarative Environment Record": "DeclarativeEnvironment", "*false*": "Boolean", "*true*": "Boolean",
     "a Module Environment Record": "ModuleEnvironment", "a Module Record": "Module",
+    "a List of ImportEntry Records": "List<ImportEntry>", "a Cyclic Module Record": "CyclicModule",
+    "a ModuleRequest Record": "ModuleRequest",
+    "a ModuleRequest Record or a LoadedModuleRequest Record": "ModuleRequest|LoadedModuleRequest",
     "an Environment Record": "Environment", "an Environment Record or *null*": "Environment|Null",
     "an Environment Record or *undefined*": "Environment|Undefined",
     "a PrivateEnvironment Record or *null*": "PrivateEnvironment|Null", "an ECMAScript function object": "PlainFunction",

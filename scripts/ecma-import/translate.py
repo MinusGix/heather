@@ -95,6 +95,8 @@ from assignment import RIGHT, assignment
 from bindings import access, binding
 import declarative
 import module_model
+import module_schema
+import request_model
 import block_model
 import arguments_model
 import arguments_methods
@@ -113,7 +115,7 @@ import closure_model
 import closure_schema
 import promotion_model
 from source import ARGUMENT_METHODS, ARGUMENT_OBJECTS, BUILTINS, CLOSURES, PROMOTION, PROMOTE, IS_CTOR
-from source import MODULE_BINDINGS, MODULE_HEADERS, DECLARATIVE, DECLARATIVE_HEADERS, BLOCK_CODE, BLOCK_INIT
+from source import MODULE_REQUESTS, MODULE_BINDINGS, MODULE_HEADERS, DECLARATIVE, DECLARATIVE_HEADERS, BLOCK_CODE, BLOCK_INIT
 from conversions import conversion
 from extensibility import extensibility
 from instances import instance_operation
@@ -619,6 +621,8 @@ def emit(algorithm):
             return declarative.emit(algorithm), None
         if algorithm.clause in MODULE_HEADERS:
             return module_model.emit(algorithm), None
+        if algorithm.clause in module_schema.REQUESTS:
+            return request_model.emit(algorithm), None
         if algorithm.clause in ACCESS_HEADERS:
             return access(algorithm), None
         if algorithm.clause in BINDING_HEADERS:
@@ -788,6 +792,8 @@ def destination(algorithm):
         return DECLARATIVE
     if algorithm.clause in MODULE_HEADERS:
         return MODULE_BINDINGS
+    if algorithm.clause in module_schema.REQUESTS:
+        return MODULE_REQUESTS
     if algorithm.clause in ACCESS_HEADERS:
         return BINDING_ACCESS
     if algorithm.clause in BINDING_HEADERS:
@@ -802,7 +808,7 @@ def generate(algorithms, corrections=CORRECTIONS):
     files = {path: [notice + "import self::" + module + ";"] for path, module in
              ((OUTPUT, "references"), (ORDINARY, "descriptors"), (REFERENCES, "records"),
               (DECLARATIVE, "declarative_inputs"), (MODULE_BINDINGS, "module_record_inputs"),
-              (BLOCK_CODE, "block_inputs"),
+              (MODULE_REQUESTS, "values"), (BLOCK_CODE, "block_inputs"),
               (BINDINGS, "algorithms"), (BINDING_ACCESS, "binding_access_inputs"),
               (CONVERSIONS, "coercion"), (NUMBER_OPERATIONS, "number_data"),
               (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),
@@ -844,6 +850,11 @@ def generate(algorithms, corrections=CORRECTIONS):
     files[BIGINT_PARTIAL][0] += "\nimport self::truncation;"
     files[BIGINT_CONVERSIONS][0] += "\nimport self::integral_number;"
     files[WELL_FORMED][0] += "\nimport self::repair_laws;"
+    requests = {a.request_records for a in algorithms if a.clause in module_schema.REQUESTS}
+    if requests:
+        if len(requests) != 1:
+            raise ValueError("inconsistent module request tables")
+        files[MODULE_REQUESTS].append(module_schema.records(requests.pop()))
     tables = {a.elements for a in algorithms if a.clause in ELEMENT_TABLE_USERS}
     if tables:
         if len(tables) != 1:
@@ -947,6 +958,13 @@ def snippets(algorithm, original):
 
 
 def explain(name, algorithms, corrections, generated):
+    if name == "ModuleRequestRecords":
+        definitions, = {a.request_records for a in algorithms if a.clause in module_schema.REQUESTS}
+        body = module_schema.records(definitions)
+        line = 1 + generated[MODULE_REQUESTS].count("\n", 0, generated[MODULE_REQUESTS].index(body))
+        sources = [f"#{k}  " + ", ".join(f"[[{field}]] {ty}" for field, ty in fields)
+                   for k, (_, fields) in module_schema.TABLES.items()]
+        return "\n".join(sources) + f"\n\n{MODULE_REQUESTS.name}:{line}\n{body}"
     if name in ("IdentifierRestrictions", "IdentifierCharacters", "DigitValues", "ParameterEarlyErrors",
                 "AutomaticSemicolonInsertion", "LexicalEarlyErrors", "ScopeEarlyErrors"):
         if name == "LexicalEarlyErrors":

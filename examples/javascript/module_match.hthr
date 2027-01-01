@@ -1,0 +1,155 @@
+// Request equality first compares lengths, then checks membership
+// in just one direction. Import attributes compare by *both* fields.
+import self::module_requests;
+import std::core::perm;
+
+namespace Module {
+    theorem local_names(entries: List<ImportEntry>, name: JSString):
+        name ∈ imported_local_names(entries) ↔ ∃ e ∈ entries, e.local_name = name
+    {
+        Mem::map
+    }
+
+    theorem attribute_eq(a, b: Attribute): (a.key == b.key && a.value == b.value) = true ↔ a = b {
+        ⟨
+            λ h => {
+                have pair := Bool::and_true_iff.mp(h);
+                have k := JSString.eq_reflects(a.key, b.key).left(pair.left);
+                have v := JSString.eq_reflects(a.value, b.value).left(pair.right);
+                have parts: ∀ a: Attribute, Attribute::mk(a.key, a.value) = a :=
+                    λ q => match q {
+                        _ => Refl(),
+                    };
+                rw(-parts(a), -parts(b), k, v);
+                Refl()
+            },
+            λ e => {
+                rw(e);
+                Bool::and_true_iff.mpr(⟨Reflects::eq_true(_, JSString.eq_reflects(b.key, b.key), Refl()),
+                    Reflects::eq_true(_, JSString.eq_reflects(b.value, b.value), Refl())⟩)
+            },
+        ⟩
+    }
+
+    fn covers(xs, ys: List<Attribute>) → Bool {
+        xs.all(λ a => ys.any(λ b => a.key == b.key && a.value == b.value))
+    }
+
+    theorem coverage(xs, ys: List<Attribute>): covers(xs, ys) = true ↔ Included(xs, ys) {
+        ⟨
+            λ h a m => {
+                have ⟨b, n, eq⟩ := List::any_iff.mp(List::all_iff.mp(h, a, m));
+                mem_move(attribute_eq(a, b).mp(eq).symm, n)
+            },
+            λ s => List::all_iff.mpr(λ a m => List::any_iff.mpr(⟨a, s(a, m), attribute_eq(a, a).mpr(Refl())⟩)),
+        ⟩
+    }
+
+    theorem guards(x, y, z: Bool):
+        (if x { if y { if z { true } else { false } } else { false } } else { false }) = true
+            ↔ x = true ∧ y = true ∧ z = true
+    {
+        match (x, y, z) {
+            _ => by ground,
+        }
+    }
+
+    theorem match_iff(x, y: Request):
+        requests_equal(x, y) = true
+            ↔ x.specifier = y.specifier ∧ x.attributes.len() = y.attributes.len() ∧ Included(x.attributes, y.attributes)
+    {
+        guards(x.specifier == y.specifier, x.attributes.len() == y.attributes.len(), covers(x.attributes, y.attributes)).trans(
+            iff_and_congr(reflects_true_iff(_, JSString.eq_reflects(x.specifier, y.specifier)),
+                iff_and_congr(reflects_true_iff(_, same_reflects(x.attributes.len(), y.attributes.len())),
+                    coverage(x.attributes, y.attributes)))
+        )
+    }
+
+    fn Equivalent(x, y: Request) → Sort {
+        x.specifier = y.specifier ∧ Perm(Attribute, x.attributes, y.attributes)
+    }
+
+    theorem accepts_permutation(x, y: Request, p: Equivalent(x, y)): requests_equal(x, y) = true {
+        match_iff(x, y).mpr(⟨p.left, Perm::len(_, _, p.right), λ _ => Perm::mem(p.right)⟩)
+    }
+
+    theorem self_match(x: Request): requests_equal(x, x) = true {
+        accepts_permutation(x, x, ⟨Refl(), Perm::refl(x.attributes)⟩)
+    }
+
+    // Only the left list needs unique attributes. Membership in one
+    // direction plus equal size then forces even the right list to be a permutation.
+    theorem permutation(x, y: Request, distinct: NoDup(x.attributes)): requests_equal(x, y) = true ↔ Equivalent(x, y) {
+        ⟨
+            λ h => {
+                have ⟨same, size, sub⟩ := match_iff(x, y).mp(h);
+                ⟨same, rearrange_perm(_, _, perm_of_size(x.attributes, y.attributes, distinct, sub, size))⟩
+            },
+            accepts_permutation(x, y),
+        ⟩
+    }
+
+    fn UniqueKeys(x: Request) → Sort { NoDup(x.attributes.map(λ a => a.key)) }
+
+    theorem key_condition(xs: List<Attribute>): NoDup(xs.map(λ a => a.key)) → NoDup(xs) {
+        match xs {
+            [] => λ _ => Triv,
+            [a, ..rest] with (ih) => λ h => ⟨λ m => h.fst(mem_map(a, rest, λ v => v.key, m)), ih(h.snd)⟩,
+        }
+    }
+
+    theorem unique_keys(x, y: Request, keys: UniqueKeys(x)): requests_equal(x, y) = true ↔ Equivalent(x, y) {
+        permutation(x, y, key_condition(x.attributes, keys))
+    }
+
+    theorem reverse_match(
+        x, y: Request,
+        unique: UniqueKeys(x),
+        ok: requests_equal(x, y) = true,
+    ): requests_equal(y, x) = true {
+        have same := unique_keys(x, y, unique).mp(ok);
+        accepts_permutation(y, x, ⟨same.left.symm, Perm::sym(same.right)⟩)
+    }
+
+    // This is a counterexample on records outside the unique-key
+    // domain, not a JavaScript program with duplicate import attributes.
+    theorem duplicate_pair(s: JSString, a, b: Attribute, apart: ¬(b = a)):
+        let x := Request::mk(s, [a, a]);
+        let y := Request::mk(s, [a, b]);
+        requests_equal(x, y) = true ∧ requests_equal(y, x) = false
+    {
+        let x := Request::mk(s, [a, a]);
+        let y := Request::mk(s, [a, b]);
+        have sub: Included([a, a], [a, b]) := λ z m => match m {
+            Inl(e) => Inl(e),
+            Inr(Inl(e)) => Inl(e),
+            Inr(Inr(no)) => false_elim(no),
+        };
+        ⟨match_iff(x, y).mpr(⟨Refl(), Refl(), sub⟩), Bool::eq_false_of_not_true(λ h => {
+            have included := match_iff(y, x).mp(h).right.right;
+            match included(b, Inr(Inl(Refl()))) {
+                Inl(e) => apart(e),
+                Inr(Inl(e)) => apart(e),
+                Inr(Inr(no)) => no,
+            }
+        })⟩
+    }
+
+    theorem exchange(
+        x, y, z: Request,
+        p: Equivalent(y, z),
+        matches: requests_equal(x, y) = true,
+    ): requests_equal(x, z) = true {
+        have ⟨same, size, sub⟩ := match_iff(x, y).mp(matches);
+        match_iff(x, z).mpr(⟨same.trans(p.left), size.trans(Perm::len(_, _, p.right)),
+            λ a m => Perm::mem(p.right, sub(a, m))⟩)
+    }
+
+    theorem reorder(x, y, z: Request, p: Equivalent(y, z)): requests_equal(x, y) = requests_equal(x, z) {
+        match h: requests_equal(x, y) {
+            true => exchange(x, y, z, p, h).symm,
+            false => Bool::eq_false_of_not_true(λ e =>
+                impossible_ft(h.symm.trans(exchange(x, z, y, ⟨p.left.symm, Perm::sym(p.right)⟩, e)))).symm,
+        }
+    }
+}

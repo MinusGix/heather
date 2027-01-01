@@ -35,6 +35,8 @@ from source import PROMOTE
 import binding_access_tree
 import declarative_tree
 import module_tree
+import module_schema
+import request_tree
 from source import BLOCK_INIT, DECLARATIVE_HEADERS, MODULE_HEADERS
 import number_width_tree
 import radix_tree
@@ -182,6 +184,7 @@ def compare(directory, roots, *, strict=False, replay=False):
     receivers = []
     local_bindings = []
     module_bindings = []
+    requests = []
     accesses = []
     block_proofs = []
     arguments = []
@@ -249,6 +252,13 @@ def compare(directory, roots, *, strict=False, replay=False):
                     structured.insert(0, site.identity)
                     table_calls[name] = [Call(site.name, len(site.args), site.marker)]
                     print(f"{name}: checked IsStrict of the current production as exact prose")
+            if algorithm.clause in module_schema.REQUESTS:
+                requests.append(request_tree.witness(algorithm, parsed["body"], calls.prose))
+                if algorithm.clause == module_schema.IMPORTED:
+                    site, = source_calls("1. " + request_tree.SEARCH[0])
+                    structured.append(site.identity)
+                    table_calls[name] = [Call(site.name, len(site.args), site.marker)]
+                    print(f"{name}: checked the search and its assertion as prose, including {site.name}")
             if algorithm.clause == BITWISE_LOOP:
                 # The three calls inside the loop precede the three
                 # structured calls used to compute the final sign.
@@ -354,6 +364,9 @@ def compare(directory, roots, *, strict=False, replay=False):
                 if algorithm.clause == BLOCK_INIT:
                     block_proofs.append(block_tree.witness(algorithm, parsed["body"], calls.prose))
                     print(f"{name}: checked {len(calls.prose)} unparsed block fragments against the source")
+                    values += 1
+                    continue
+                if algorithm.clause in module_schema.REQUESTS:
                     values += 1
                     continue
                 if algorithm.clause in MODULE_HEADERS:
@@ -605,8 +618,8 @@ def compare(directory, roots, *, strict=False, replay=False):
     imports = "import contexts;\nimport super_access;\nimport property_access;\nimport loose;\nimport order;\n\n"
     imports += "import number_predicates;\nimport unbox;\nimport bigint_mod;\nimport bigint_arithmetic;\nimport bigint_partial;\nimport bigint_shifts;\nimport bigint_shift_floor;\nimport bigint_bitwise;\nimport number_width_laws;\nimport math_round_laws;\nimport math_float_laws;\nimport clamp_laws;\nimport radix_method;\nimport typed_array;\nimport raw_codec;\nimport array_buffer;\nimport allocation_laws;\nimport read_latest;\nimport two_observed;\nimport memory_determined;\nimport memory_restrict;\nimport view_getters;\nimport view_methods;\nimport typed_getters;\nimport typed_creation;\nimport typed_elements;\nimport typed_methods;\nimport typed_own;\nimport descriptor_kind;\nimport define_property;\nimport public_define;\nimport public_lookup;\nimport define_properties;\nimport all_descriptors;\nimport property_keys;\nimport array_operations;\nimport key_arrays;\nimport enumeration;\nimport function_properties;\nimport array_like;\nimport proxy_keys;\nimport proxy_lookup;\nimport reflect;\n\n"
     imports += "".join(f"import {f.model.OUTPUT.stem};\n" for f in syntax_families.FAMILIES)
-    imports += "import promotion;\nimport builtin_creation;\nimport arguments_creation;\nimport arguments_methods;\nimport iterators;\nimport generators;\nimport generator_methods;\nimport generator_body;\nimport statements;\nimport statement_blocks;\nimport declaration_steps;\nimport binding_access;\nimport string_iterator;\nimport function_creation;\nimport block_instantiation;\nimport declarative;\nimport module_bindings;\nimport strict_assumption;\n\n"
-    path.write_text(imports + "\n\n".join(properties + evaluations + proofs + directives + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views + local_bindings + module_bindings + accesses + block_proofs + creations + builtins + arguments + exotic + iterators + generators + generator_bodies + statements + promotions) + "\n", encoding="utf-8")
+    imports += "import promotion;\nimport builtin_creation;\nimport arguments_creation;\nimport arguments_methods;\nimport iterators;\nimport generators;\nimport generator_methods;\nimport generator_body;\nimport statements;\nimport statement_blocks;\nimport declaration_steps;\nimport binding_access;\nimport string_iterator;\nimport function_creation;\nimport block_instantiation;\nimport declarative;\nimport module_bindings;\nimport module_requests;\nimport strict_assumption;\n\n"
+    path.write_text(imports + "\n\n".join(properties + evaluations + proofs + directives + predicates + receivers + widths + numbers + rounding + radix + arithmetic + elements + buffers + views + typed_views + local_bindings + module_bindings + requests + accesses + block_proofs + creations + builtins + arguments + exotic + iterators + generators + generator_bodies + statements + promotions) + "\n", encoding="utf-8")
     check_bundle(path, replay)
     print(f"{len(evaluations)} structured Evaluation bodies provably agree with the generated operators.")
     print(f"{len(properties)} property operations agree with independent projections.")
@@ -620,6 +633,7 @@ def compare(directory, roots, *, strict=False, replay=False):
     print(f"{len(block_proofs)} block instantiation algorithm agrees with the tree projection.")
     print(f"{len(local_bindings)} declarative operations agree with the tree projections.")
     print(f"{len(module_bindings)} module binding operations agree with the tree projections.")
+    print(f"{len(requests)} module request operations agree with the tree projections.")
     print(f"{len(arithmetic)} BigInt and digit methods agree with independent expression trees.")
     print(f"{len(radix)} BigInt formatting rules checked, including one unparsed representation step.")
     print(f"{len(typed_views)} buffer and TypedArray operations agree with the tree projections.")

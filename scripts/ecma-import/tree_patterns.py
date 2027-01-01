@@ -92,6 +92,10 @@ def method(marker, var, slot, *args, effects=False):
     return abrupt(marker, node("InvokeMethodExpression", access=ref(var, slot), args=list(args), tag=tag))
 
 
+def for_each(ty, var, expr, *steps_in_loop):
+    return node("ForEachStep", ty=ty, variable=variable(var), expr=expr, forward=True, body=steps(*steps_in_loop))
+
+
 def pair(left, right, negative=False):
     return node("IsAreCondition", left=[left], right=[right], negation=negative)
 
@@ -145,9 +149,12 @@ def throw(label):
     return node("ThrowStep", name=name)
 
 
-def steps(*items, anchors=None):
+def steps(*items, anchors=None, declared=None):
     entries = []
     for i, step in enumerate(items):
         tag = node("Directive", name="id", values=[anchors[i]]) if anchors and i in anchors else None
+        if declared and i in declared:
+            require(tag is None, "two directives on one step")
+            tag = node("Directive", name="declared", values=[declared[i]])
         entries.append(node("SubStep", directive=tag, step=step))
     return node("BlockStep", block=node("StepBlock", steps=entries))

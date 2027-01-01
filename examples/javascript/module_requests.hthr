@@ -1,0 +1,68 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::values;
+
+namespace Module {
+    inductive ImportName {
+        NamedImport(name: JSString),
+        NamespaceImport,
+    }
+
+    // ECMA-262 #table-importattribute-fields
+    struct Attribute {
+        key: JSString,
+        value: JSString,
+    }
+
+    // ECMA-262 #table-modulerequest-fields
+    struct Request {
+        specifier: JSString,
+        attributes: List<Attribute>,
+    }
+
+    // ECMA-262 #table-loadedmodulerequest-fields
+    struct Loaded {
+        specifier: JSString,
+        attributes: List<Attribute>,
+        module_id: ℕ,
+    }
+
+    // ECMA-262 #table-importentry-record-fields
+    struct ImportEntry {
+        request: Request,
+        import_name: ImportName,
+        local_name: JSString,
+    }
+
+    fn Loaded::request(row: Loaded) → Request { Request::mk(row.specifier, row.attributes) }
+}
+
+// ECMA-262 #sec-importedlocalnames
+fn Module::imported_local_names(entries: List<Module::ImportEntry>) → List<JSString> {
+    entries.map(λ entry => entry.local_name)
+}
+
+// ECMA-262 #sec-ModuleRequestsEqual
+fn Module::requests_equal(left, right: Module::Request) → Bool {
+    if left.specifier == right.specifier {
+        if left.attributes.len() == right.attributes.len() {
+            if left.attributes.all(λ l => right.attributes.any(λ r => l.key == r.key && l.value == r.value)) {
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    } else {
+        false
+    }
+}
+
+// ECMA-262 #sec-GetImportedModule
+fn Module::get_imported_module(loaded: List<Module::Loaded>, request: Module::Request) → Option<ℕ> {
+    match loaded.filter(λ row => Module::requests_equal(row.request(), request)) {
+        [record] => Some(record.module_id),
+        _ => None,
+    }
+}

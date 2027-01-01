@@ -3,6 +3,7 @@ from dataclasses import asdict
 import json
 
 import element_table
+import module_schema
 import element_model
 import syntax_families
 import digit_schema
@@ -30,7 +31,7 @@ import iterator_model
 from call_sites import local_marker
 import early_model
 from check_calls import check_rule, check_site
-from source import TYPED_ARRAY, table as source_table
+from source import MODULE_REQUESTS, TYPED_ARRAY, table as source_table
 from contracts import catalog
 from source import RECEIVERS, REVISION, SNAPSHOT, clauses, correct, locate_edits, numbered
 
@@ -206,6 +207,34 @@ def grammar_rows(family, updated, snapshot, upstream, generated):
     return table
 
 
+def request_positions(body, table):
+    lines = [line.strip() for line in body.splitlines()]
+    for name, ty in module_schema.TABLES[table][1]:
+        field = f"[[{name}]]"
+        if lines.count(field) != 1:
+            raise ValueError(f"{table}: expected one {field}")
+        line = lines.index(field)
+        if lines[line + 1:line + 4] != ["</td>", "<td>", ty]:
+            raise ValueError(f"{table}: expected type {ty} for {field}")
+        yield field, ty, line
+
+
+def request_records(snapshot, updated, tables, generated):
+    records, = {a.request_records for a in updated if a.clause in module_schema.REQUESTS}
+    result = []
+    for record in records:
+        body = source_table(snapshot, record.table)
+        line = 1 + snapshot.count("\n", 0, snapshot.index(body))
+        loc = coordinates(MODULE_REQUESTS, record.block(), generated)
+        fields = []
+        rows = zip(request_positions(body, record.table), record.fields, strict=True)
+        for i, ((source, ty, offset), (member, target)) in enumerate(rows):
+            fields.append({"name": source, "type": ty, "line": line + offset, "upstream": tables[record.table] + offset,
+                           "member": member, "target": target, "generated": loc["start"] + 2 + i})
+        result.append({"table": record.table, "name": record.name, "fields": fields, "generated": loc})
+    return result
+
+
 def build(snapshot, declarations, algorithms, corrections, generated, snippets):
     """Keep the step path and line of the original even when a fix changes a column."""
     lines = snapshot.splitlines()
@@ -335,6 +364,7 @@ def build(snapshot, declarations, algorithms, corrections, generated, snippets):
             "node": node, "index": i, "line": here[node][1 + i], "upstream": upstream[node][1 + i], **site,
         })
     return {"revision": REVISION, "source": SNAPSHOT.name, "stats": stats(rules), "elements": elements,
+            "module_requests": request_records(snapshot, updated, interface_index["tables"], generated),
             **grammars, "digits": digits, "identifier_characters": characters,
             "identifier_restrictions": restrictions, "lexical_errors": lexical, "scope_errors": scope,
             "strictness": strictness, "semicolons": semicolons, "early_errors": early,
@@ -418,6 +448,15 @@ def verify_upstream(index, source):
             expected = {"node": node, "index": i, "upstream": upstream[node][1 + i], **site}
             if {k: v for k, v in row.items() if k != "line"} != expected:
                 raise ValueError(f"wrong upstream strictness target for {node}")
+    if "module_requests" in index:
+        for table, record in zip(module_schema.TABLES, index["module_requests"], strict=True):
+            if record["table"] != table:
+                raise ValueError(f"wrong module request table: {table}")
+            body = source_table(source, table)
+            start = 1 + source.count("\n", 0, source.index(body))
+            for row, (field, ty, offset) in zip(record["fields"], request_positions(body, table), strict=True):
+                if (row["name"], row["type"], row["upstream"]) != (field, ty, start + offset):
+                    raise ValueError(f"wrong upstream {field} in {table}")
     if "elements" in index:
         body = source_table(source, element_table.TABLE)
         start = 1 + source.count("\n", 0, source.index(body))

@@ -304,6 +304,7 @@ import bindings;
 import binding_access;
 import declarative;
 import module_bindings;
+import module_requests;
 import block_instantiation;
 import function_creation;
 import builtin_creation;
@@ -432,7 +433,8 @@ import references;"""]
         # Five release cases now span two syntax-directed operations.
         del productions[statement_schema.LEXICAL]
     aligned = instantiation_grammar.align(text)
-    rules = read_algorithms(aligned, headers=headers, productions=productions, earlier=digest == ES2025)
+    rules = read_algorithms(aligned, headers=headers, productions=productions, earlier=digest == ES2025,
+                            draft_namespace=digest == draft.SPEC_SHA256)
     view_plans = {r.clause: view_model.read(r, earlier=digest == ES2025).plan
                   for r in rules if r.clause in view_editions.HEADERS}
     view_editions.callers(view_plans)

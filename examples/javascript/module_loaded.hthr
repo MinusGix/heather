@@ -1,0 +1,148 @@
+// None is failure of the successful-loading assertion. It is neither
+// an unresolvable export nor a JavaScript throw.
+import self::module_match;
+
+namespace Module {
+    fn matching(records: List<Loaded>, q: Request) → List<Loaded> {
+        records.filter(λ row => requests_equal(row.request(), q))
+    }
+
+    fn sole(records: List<Loaded>) → Option<ℕ> {
+        match records {
+            [row] => Some(row.module_id),
+            _ => None,
+        }
+    }
+
+    theorem searched(records: List<Loaded>, q: Request): get_imported_module(records, q) = sole(matching(records, q)) {
+        Refl()
+    }
+
+    theorem found(
+        records: List<Loaded>, q: Request, row: Loaded,
+        ok: matching(records, q) = [row],
+    ): get_imported_module(records, q) = Some(row.module_id) {
+        rw(searched, ok);
+        Refl()
+    }
+
+    theorem missing(
+        records: List<Loaded>, q: Request,
+        miss: matching(records, q) = [],
+    ): get_imported_module(records, q) = None {
+        rw(searched, miss);
+        Refl()
+    }
+
+    theorem multiple(
+        records: List<Loaded>, q: Request, x, y: Loaded, more: List<Loaded>,
+        repeated: matching(records, q) = [x, y, ..more],
+    ): get_imported_module(records, q) = None {
+        rw(searched, repeated);
+        Refl()
+    }
+
+    theorem reordered(records: List<Loaded>, p, q: Request, same: Equivalent(p, q)):
+        get_imported_module(records, p) = get_imported_module(records, q)
+    {
+        have reordered: matching(records, p) = matching(records, q) :=
+            filter_cong_mem(records, λ row => requests_equal(row.request(), p),
+                λ row => requests_equal(row.request(), q), λ r _ => reorder(r.request(), p, q, same));
+        rw(searched(records, p), searched(records, q), reordered);
+        Refl()
+    }
+
+    theorem sole_iff(records: List<Loaded>, id: ℕ):
+        sole(records) = Some(id) ↔ ∃ row: Loaded, records = [row] ∧ row.module_id = id
+    {
+        match records {
+            [] => ⟨λ h => by ground(h, sole), λ ⟨_, h, _⟩ => by ground(h, sole)⟩,
+            [row] => ⟨λ h => ⟨row, Refl(), by ground(h, sole)⟩, λ ⟨r, same, eq⟩ => by ground(same, eq, sole)⟩,
+            [_, _, .._] => ⟨λ h => by ground(h, sole), λ ⟨_, h, _⟩ => by ground(h)⟩,
+        }
+    }
+
+    theorem exactly_one(records: List<Loaded>, q: Request, id: ℕ):
+        get_imported_module(records, q) = Some(id) ↔ ∃ row: Loaded, matching(records, q) = [row] ∧ row.module_id = id
+    {
+        sole_iff(matching(records, q), id)
+    }
+
+    theorem singleton_perm<A>(x: A, ys: List<A>, p: Perm(A, [x], ys)): ys = [x] {
+        have size := Perm::len([x], ys, p);
+        have present := Perm::mem(p, mem_head(x, []));
+        match ys generalizing (size, present) {
+            [] => false_elim(present),
+            [y] => by ground(present),
+            [_, _, .._] => by ground(size, List::len),
+        }
+    }
+
+    theorem shuffled_one(
+        xs, ys: List<Loaded>, q: Request,
+        p: Perm(Loaded, xs, ys),
+        row: Loaded,
+        single: matching(xs, q) = [row],
+    ): matching(ys, q) = [row] {
+        have same: Perm(Loaded, matching(xs, q), matching(ys, q)) :=
+            Perm::filter(xs, λ row => requests_equal(row.request(), q), ys, p);
+        apply singleton_perm(row, matching(ys, q));
+        rw(-single);
+        same
+    }
+
+    theorem shuffled(xs, ys: List<Loaded>, q: Request, p: Perm(Loaded, xs, ys), id: ℕ):
+        get_imported_module(xs, q) = Some(id) ↔ get_imported_module(ys, q) = Some(id)
+    {
+        ⟨
+            λ h => {
+                have ⟨row, one, eq⟩ := exactly_one(xs, q, id).mp(h);
+                exactly_one(ys, q, id).mpr(⟨row, shuffled_one(xs, ys, q, p, row, one), eq⟩)
+            },
+            λ h => {
+                have ⟨row, one, eq⟩ := exactly_one(ys, q, id).mp(h);
+                exactly_one(xs, q, id).mpr(⟨row, shuffled_one(ys, xs, q, Perm::sym(p), row, one), eq⟩)
+            },
+        ⟩
+    }
+
+    theorem identifies(
+        records: List<Loaded>, q: Request, id: ℕ,
+        keys: ∀ r ∈ records, UniqueKeys(r.request()),
+        loaded: get_imported_module(records, q) = Some(id),
+    ): ∃ r ∈ records, Equivalent(r.request(), q) ∧ r.module_id = id {
+        have ⟨row, one, eq⟩ := exactly_one(records, q, id).mp(loaded);
+        have m: row ∈ matching(records, q) := { rw(one); mem_head(row, []) };
+        have ⟨present, yes⟩ := Mem::filter.mp(m);
+        ⟨row, present, unique_keys(row.request(), q, keys(row, present)).mp(yes), eq⟩
+    }
+
+    theorem just_loaded(r: Loaded): get_imported_module([r], r.request()) = Some(r.module_id) {
+        apply found([r], r.request(), r);
+        rw(matching, List::filter, self_match);
+        Refl()
+    }
+
+    // The spec counts records, not distinct module identities.
+    theorem loaded_twice(r: Loaded): get_imported_module([r, r], r.request()) = None {
+        apply multiple([r, r], r.request(), r, r, []);
+        rw(matching, List::filter, self_match);
+        Refl()
+    }
+
+    theorem equivalent_loads(
+        r, other: Loaded,
+        same: Equivalent(r.request(), other.request()),
+    ): get_imported_module([r, other], r.request()) = None {
+        have second := accepts_permutation(other.request(), r.request(), ⟨same.left.symm, Perm::sym(same.right)⟩);
+        apply multiple([r, other], r.request(), r, other, []);
+        rw(matching, List::filter, self_match, second);
+        Refl()
+    }
+
+    theorem project_request(s: JSString, attrs: List<Attribute>, id: ℕ):
+        Loaded::mk(s, attrs, id).request() = Request::mk(s, attrs)
+    {
+        Refl()
+    }
+}

@@ -68,7 +68,7 @@ import block_model
 import block_tree
 import binding_access_tree
 import declarative_tree
-from source import MODULE_BINDINGS, MODULE_HEADERS, MODULE_METHODS, MODULE_VALUE, CREATE_IMPORT
+from source import MODULE_REQUESTS, MODULE_BINDINGS, MODULE_HEADERS, MODULE_METHODS, MODULE_VALUE, CREATE_IMPORT
 from source import BINDING_ACCESS, BLOCK_CODE, BLOCK_INIT, DECLARATIVE, DECLARATIVE_HEADERS, DECLARATIVE_METHODS, NEW_DECLARATIVE
 import visit_model
 import unicode_probes
@@ -105,6 +105,9 @@ import async_tree
 import module_exit
 import module_model
 import module_tree
+import module_schema
+import request_model
+import request_tree
 import module_exit_tree
 import resource_declaration
 import resource_declaration_tree
@@ -597,7 +600,7 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BINDING_ACCESS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, STATEMENTS, STATEMENT_BLOCKS, DECLARATION_STEPS, GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, MODULE_BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BINDING_ACCESS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, STATEMENTS, STATEMENT_BLOCKS, DECLARATION_STEPS, GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, MODULE_BINDINGS, MODULE_REQUESTS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
@@ -618,7 +621,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 707)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 710)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -688,8 +691,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (721, 3113))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (708, 3054, 136))
+        self.assertEqual((full["blocks"], full["steps"]), (724, 3130))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (711, 3071, 137))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -3370,6 +3373,148 @@ class SourceMap(unittest.TestCase):
         for target, expression in (("_a_", "_b_"), ("_a_.[[Base]]", "_b_.[[Base]]"), ("_base_", "_b_.[[Base]]")):
             with self.assertRaisesRegex(ValueError, "related bindings"):
                 a.copy().assign(target, expression, self.interfaces, (3,), new=False)
+
+    def test_module_request_contracts(self):
+        rs = [r for r in self.rules if r.clause in module_schema.REQUESTS]
+        self.assertEqual([r.clause for r in rs], list(module_schema.REQUESTS))
+        self.assertEqual([len(r.steps) for r in rs], [4, 9, 4])
+        verify({MODULE_REQUESTS: self.generated[MODULE_REQUESTS]})
+        for r in rs:
+            self.assertEqual(destination(r), MODULE_REQUESTS)
+            self.assertIn(r.clause, explain(r.name, self.rules, CORRECTIONS, self.generated))
+        self.assertEqual(self.interfaces["ImportedLocalNames"].inputs, ("List<ImportEntry>",))
+        self.assertEqual(self.interfaces["GetImportedModule"].inputs, ("CyclicModule", "ModuleRequest"))
+        self.assertEqual(self.interfaces["ModuleRequestsEqual"].inputs, ("ModuleRequest|LoadedModuleRequest",) * 2)
+        (_, [(site, info)]) = check_rule(self.named["GetImportedModule"], self.interfaces)[(1,)]
+        self.assertEqual((site.name, site.args), ("ModuleRequestsEqual", ("_r_", "_request_")))
+        self.assertEqual([arg["inferred"] for arg in info["arguments"]], ["LoadedModuleRequest", "ModuleRequest"])
+        self.assertIn("GetImportedModule step 1 ", source_map.uses(self.index, "ModuleRequestsEqual"))
+
+    def test_module_request_records(self):
+        group = self.index["module_requests"]
+        self.assertEqual([r["table"] for r in group], list(module_schema.TABLES))
+        self.assertEqual([len(r["fields"]) for r in group], [2, 2, 3, 3])
+        text = SNAPSHOT.splitlines()
+        code = self.generated[MODULE_REQUESTS].splitlines()
+        view = explain("ModuleRequestRecords", self.rules, CORRECTIONS, self.generated)
+        for record in group:
+            table = record["table"]
+            self.assertIn("#" + table, view)
+            self.assertEqual(record["generated"]["file"], MODULE_REQUESTS.name)
+            for field in record["fields"]:
+                self.assertEqual(text[field["line"] - 1].strip(), field["name"])
+                self.assertEqual(text[field["line"] + 2].strip(), field["type"])
+                self.assertEqual(code[field["generated"] - 1].strip(), f'{field["member"]}: {field["target"]},')
+                self.assertIn(field["name"] + " " + field["type"], view)
+            body = source_map.source_table(SNAPSHOT, table)
+            for old in (record["fields"][0]["name"], record["fields"][-1]["type"]):
+                changed = SNAPSHOT.replace(body, body.replace(old, "different"))
+                with self.subTest(table=table, old=old), self.assertRaisesRegex(ValueError, table):
+                    read_algorithms(changed, headers=module_schema.REQUESTS, productions={})
+        rs = [r for r in self.rules if r.clause in module_schema.REQUESTS]
+        with self.assertRaisesRegex(ValueError, "inconsistent module request tables"):
+            generate([replace(rs[0], request_records=()), *rs[1:]], ())
+
+    def test_module_request_names_are_lexical(self):
+        text = SNAPSHOT.replace("a String or ~namespace-object~", "a String or ~namespace~")
+        with self.assertRaisesRegex(ValueError, "table-importentry-record-fields"):
+            read_algorithms(text, headers=module_schema.REQUESTS, productions={})
+        for a, b in (("left", "x"), ("right", "y"), ("leftAttrs", "xs"), ("leftAttrsCount", "n"),
+                     ("i", "importEntry"), ("l", "xAttr"), ("r", "row"), ("request", "req")):
+            text = text.replace(f"_{a}_", f"_{b}_")
+        text = text.replace('[declared="r"]', '[declared="row"]')
+        rs = read_algorithms(text, headers=module_schema.REQUESTS, productions={}, draft_namespace=True)
+        self.assertEqual(generate(rs, ())[MODULE_REQUESTS], self.generated[MODULE_REQUESTS])
+        for r in rs:
+            check_rule(r, self.interfaces)
+        marker = f'id="{module_schema.IMPORTED}" type="abstract operation"'
+        with self.assertRaisesRegex(ValueError, "expected GetImportedModule abstract operation"):
+            read_algorithms(SNAPSHOT.replace(marker, marker.replace("abstract operation", "concrete method")),
+                            headers=module_schema.REQUESTS, productions={})
+
+    def test_module_request_steps(self):
+        for rule in self.rules:
+            if rule.clause in module_schema.REQUESTS:
+                for i in range(len(rule.steps)):
+                    with self.subTest(rule=rule.name, cut=i + 1), self.assertRaises(ValueError):
+                        emit(replace(rule, steps=rule.steps[:i] + rule.steps[i + 1:]))
+        for name, index, old, new in (
+            ("ImportedLocalNames", 2, "_importEntries_", "_localNames_"),
+            ("ImportedLocalNames", 3, "LocalName", "ImportName"),
+            ("ModuleRequestsEqual", 1, "_left_", "_right_"),
+            ("ModuleRequestsEqual", 3, "_right_", "_left_"),
+            ("ModuleRequestsEqual", 4, "_leftAttrs_", "_rightAttrs_"),
+            ("ModuleRequestsEqual", 6, "≠", "="),
+            ("ModuleRequestsEqual", 7, "_leftAttrs_", "_rightAttrs_"),
+            ("ModuleRequestsEqual", 8, "[[Key]]", "[[Value]]"),
+            ("ModuleRequestsEqual", 8, "_r_.[[Value]]", "_l_.[[Value]]"),
+            ("ModuleRequestsEqual", 8, "_r_", "_l_"),
+            ("GetImportedModule", 1, 'declared="r"', 'declared="other"'),
+            ("GetImportedModule", 1, "_r_, _request_", "_request_, _r_"),
+            ("GetImportedModule", 1, "_records_", "_r_"),
+            ("GetImportedModule", 1, "_r_", "_request_"),
+            ("GetImportedModule", 2, "exactly one", "at least one"),
+            ("GetImportedModule", 3, "sole", "first"),
+            ("GetImportedModule", 4, "[[Module]]", "[[Specifier]]"),
+        ):
+            rule = self.named[name]
+            lines = list(rule.steps)
+            self.assertIn(old, lines[index - 1])
+            lines[index - 1] = lines[index - 1].replace(old, new)
+            changed = replace(rule, steps=tuple(lines))
+            with self.subTest(name=name, step=index, wrong=new):
+                with self.assertRaises(ValueError):
+                    emit(changed)
+                with self.assertRaises(ValueError):
+                    check_rule(changed, self.interfaces)
+        eq = self.named["ModuleRequestsEqual"]
+        for index in (0, 5, 7, 8):
+            lines = list(eq.steps)
+            lines[index] = lines[index].replace("*true*", "*false*") if index == 8 else lines[index].replace("*false*", "*true*")
+            changed = replace(eq, steps=tuple(lines))
+            self.assertNotEqual(request_model.emit(eq), request_model.emit(changed))
+
+    def test_module_request_trees(self):
+        tree = request_tree
+        eq = tree.equality()
+        entries = eq["BlockStep"]["block"]["StepBlock"]["steps"]
+        for i in (0, 5, 6):
+            branch = entries[i]["SubStep"]["step"]
+            if i == 6:
+                branch = branch["ForEachStep"]["body"]["BlockStep"]["block"]["StepBlock"]["steps"][0]["SubStep"]["step"]
+            branch["IfStep"]["thenStep"]["ReturnStep"]["expr"] = tree_patterns.FALSE
+        entries[7]["SubStep"]["step"]["ReturnStep"]["expr"] = tree_patterns.TRUE
+        rule = self.named["ModuleRequestsEqual"]
+        good = tree.witness(rule, eq, [])
+        entries[7]["SubStep"]["step"]["ReturnStep"]["expr"] = tree_patterns.FALSE
+        self.assertNotEqual(tree.witness(rule, eq, []), good)
+        for name, pattern, edits in (
+            ("ImportedLocalNames", tree.names(), (
+                ("LocalName", "ImportName"), ('"forward": true', '"forward": false'), ("AppendStep", "PrependStep"),
+            )),
+            ("ModuleRequestsEqual", eq, (
+                ("Specifier", "Attributes"), ("leftAttrsCount", "rightAttrsCount"), ("NEq", "Eq"),
+                ("And", "Or"), ("Value", "Key"), ('"negation": true', '"negation": false'),
+                ("SuchThat", "Expr"), ('"name": "l"', '"name": "r"'),
+            )),
+            ("GetImportedModule", tree.search(), (
+                ("declared", "discard"), ("SoleElementExpression", "FirstExpression"),
+                ("_r_, _request_", "_request_, _r_"), ("exactly one", "at most one"),
+                ('"name": "Module"', '"name": "Specifier"'),
+            )),
+        ):
+            r = self.named[name]
+            raw = json.dumps(pattern)
+            prose = scan(pattern).prose
+            tree.witness(r, pattern, prose)
+            if prose:
+                with self.assertRaises(ValueError):
+                    tree.witness(r, pattern, prose[1:])
+            for old, wrong in edits:
+                self.assertIn(old, raw)
+                broken = json.loads(raw.replace(old, wrong))
+                with self.subTest(name=name, old=old), self.assertRaises(ValueError):
+                    tree.witness(r, broken, scan(broken).prose)
 
     def test_module_binding_contracts(self):
         rules = [r for r in self.rules if r.clause in MODULE_HEADERS]
@@ -7703,7 +7848,7 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 707, "steps": 3054, "tests": 877, "assertions": 136, "calls": 1255,
+            "rules": 710, "steps": 3071, "tests": 881, "assertions": 137, "calls": 1256,
             "propagate": 495, "normal": 94, "captured": 20, "saved": 17, "refinements": 128, "from_assertions": 11, "suppressed": 7,
         })
         lines = SNAPSHOT.splitlines()
@@ -15269,6 +15414,33 @@ class Check(unittest.TestCase):
         probe.write_text(raw)
         checked = self.check(probe.name)
         self.assertEqual(checked.returncode, 0, checked.stdout)
+
+    def test_module_requests_require_one_matching_loaded_record(self):
+        for old, wrong in (
+            ("entry.local_name", "entry.request.specifier"),
+            ("left.specifier == right.specifier", "left.specifier == left.specifier"),
+            ("right.attributes.len()", "left.attributes.len()"),
+            ("left.attributes.all", "left.attributes.any"),
+            ("right.attributes.any", "right.attributes.all"),
+            ("l.key == r.key", "l.key == l.key"),
+            ("l.value == r.value", "l.value == r.key"),
+            ("r.key && l.value", "r.key || l.value"),
+            ("                true", "                false"),
+            ("                false", "                true"),
+        ):
+            with self.subTest(changed=old):
+                self.reject_mutation(MODULE_REQUESTS, old, wrong, "module_match.hthr")
+        for old, wrong in (
+            ("row.specifier, row.attributes", "row.specifier, []"),
+            ("row.request(), request", "request, row.request()"),
+            ("[record] =>", "[record, .._] =>"),
+            ("Some(record.module_id)", "Some(0)"),
+            ("_ => None", "_ => Some(0)"),
+        ):
+            with self.subTest(changed=old):
+                self.reject_mutation(MODULE_REQUESTS, old, wrong, "module_loaded.hthr")
+        result = self.check("module_loaded.hthr")
+        self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_imports_are_live_and_only_the_original_is_writable(self):
         for old, wrong in (

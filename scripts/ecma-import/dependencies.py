@@ -230,6 +230,13 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         name = operation_name(head)
     require(name and not op.get("isHostDefined"), "expected a defined operation")
     def parameter_type(p):
+        if name == "ImportedLocalNames" and p["ty"] == "a List of Import Entry Records":
+            return "a List of ImportEntry Records"
+        if name == "GetImportedModule" and p["ty"] == "a Module Request Record":
+            return "a ModuleRequest Record"
+        if (name == "ModuleRequestsEqual"
+                and p["ty"] == "a Loaded Module Request Record or a Module Request Record"):
+            return "a ModuleRequest Record or a LoadedModuleRequest Record"
         if (name == "GeneratorStart" and p["name"] == "generatorBody"
                 and p["ty"] == "an Abstract Closure or a |FunctionBody| Parse Node"):
             return "a |FunctionBody| Parse Node or an Abstract Closure"
@@ -338,7 +345,9 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     if name == "GetSuperBase" and result == "an Object, *undefined*, or *null*":
         result = "an Object, *null*, or *undefined*"
     # AbstractOperationHead omits the Static Semantics prefix.
-    static = any(h.startswith(f"Static Semantics: {name} (") for h in (*UTF16_HEADERS.values(), *POINT_HEADERS.values(), strict_schema.IS_HEADER))
+    static = name == "ImportedLocalNames" or any(h.startswith(f"Static Semantics: {name} (")
+                                               for h in (*UTF16_HEADERS.values(), *POINT_HEADERS.values(),
+                                                         strict_schema.IS_HEADER))
     return ("Static Semantics: " if static else "") + f"{name} ( {args}): {result}"
 
 
