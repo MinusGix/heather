@@ -1123,6 +1123,22 @@ impl Arena {
                 let (head, before) = self.head_args(f);
                 self.compare_argument(module, head, before.len(), (x, y), d, defer).map(|()| None)
             }
+            // When only the right endpoints call the same function,
+            // try its arguments before unfolding the left endpoints. A
+            // failed argument comparison rolls back its assignments.
+            (Id(ta, l, r), Id(tb, x, y)) | (SEq(ta, l, r), SEq(tb, x, y))
+                if self.eager && !self.trying && r != y
+                    && (self.about[l.index()].holes || self.about[x.index()].holes)
+                    && (self.about[r.index()].holes || self.about[y.index()].holes)
+                    && matches!((self.head_of(r), self.head_of(y)), (Global(i, _), Global(j, _)) if i == j)
+                    && matches!((self.head_of(l), self.head_of(x)), (Global(i, _), Global(j, _)) if i != j) =>
+            {
+                self.compare(module, ta, tb, d + 1, defer)?;
+                let agreed = self.agree_by_arguments(module, r, y, d + 1, defer)?;
+                self.compare(module, l, x, d + 1, defer)?;
+                if !agreed { self.compare(module, r, y, d + 1, defer)?; }
+                Ok(None)
+            }
             (x, y) if x.tag() == y.tag() && x.children().len() != 0 => {
                 for (a, b) in x.children().zip(y.children()) { self.compare(module, a, b, d + 1, defer)?; }
                 Ok(None)

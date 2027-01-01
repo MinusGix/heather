@@ -165,7 +165,7 @@ impl Elab<'_, '_> {
             el.equate(step.claim, to)?;
             Ok(step.proof)
         };
-        let capped = (self.cap_fit.is_some() || self.capped_arg) && self.a.levels.fuel > TURN_TRIAL * 2;
+        let capped = (self.cap_fit.is_some() || self.again) && self.a.levels.fuel > TURN_TRIAL * 2;
         let found = if capped {
             self.tried_bounded(TURN_TRIAL, try_turn)?
         } else {

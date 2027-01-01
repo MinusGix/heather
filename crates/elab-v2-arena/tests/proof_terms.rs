@@ -31,6 +31,30 @@ fn a_later_part_fills_a_hole() {
 }
 
 #[test]
+fn either_endpoint_can_determine_the_argument() {
+    let defs = "
+        fn zero_at(n: Nat) -> Nat { 0 }
+        fn split_at(n: Nat) -> Nat { match n { 0 => 0, _ + 1 => 0 } }
+        fn also_split(n: Nat) -> Nat { split_at(n) }
+        fn also_zero(n: Nat) -> Nat { 0 }
+        theorem from_left(n: Nat): split_at(n) == zero_at(n) {
+            match n { 0 => Refl(), _ + 1 => Refl() }
+        }
+        theorem from_right(n: Nat): zero_at(n) == split_at(n) {
+            match n { 0 => Refl(), _ + 1 => Refl() }
+        }";
+    // The right endpoint identifies n in the first call. In the second,
+    // matching the arguments of zero_at suggests 3, which must be undone.
+    accept(&format!("{defs}
+        theorem informative(n: Nat): also_zero(3) == split_at(n) {{ from_right(_) }}
+        theorem recover(n: Nat): also_split(n) == zero_at(3) {{ from_left(_) }}"));
+    let bad = format!("{defs}
+        theorem wrong(n: Nat): also_split(n) == zero_at(3) {{ from_left(3) }}");
+    let e = Module::default().extend_with(&parse_file(&bad), drop).unwrap_err();
+    assert_eq!(e.message, "K1 rejected declaration");
+}
+
+#[test]
 fn a_hole_for_a_type_knows_its_universe() {
     accept("fn any(A: Sort, a: A) -> Nat { 0 }
         fn use_it<A>(a: A) -> Nat { any(_, a) }");
