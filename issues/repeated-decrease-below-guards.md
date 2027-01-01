@@ -1,6 +1,6 @@
 ---
-title: Proving the same recursive call decreases runs out of fuel at 32 branches
-status: closed
+title: Repeating the same decrease proof under many guards exhausts omega
+status: open
 labels: [perf,omega,decreases]
 area: tactics
 milestone: [none]
@@ -23,3 +23,7 @@ The checker accepts the 32-arm function without raising the limits, still reject
 When the first arithmetic guard proves the strict decrease, its certificate can be reused under every later guard. If that attempt fails, the solver discards it and tries the rest of the context. No budget changed.
 
 All 13 tests in `scripts/test --release -p heather-k1-cli --test recursion` passed, including the generated equation of the 32-arm definition, the case where only the last guard suffices and a refusal for an unchanged argument. The 16-arm benchmark took 96,211 elaborator steps and 68,224 kernel steps, down from 316,180 and 1,349,123 in this workspace. Its wire size fell from 213,274 to 38,939 bytes. These measurements include the changes to the equation builder and the VM.
+
+## 🔴 ALSO FAILING ON MASTER
+
+The same generator with 64 arms fails on the final call in a clean checkout of `master` at `1ab363b1e600165c73351bb27f336e1a42542938` (1 of 1). On the branch, 48 arms check and 64 still fail after the first improvement. Check the larger case and ensure that no proof can cross a change to a guard it uses.

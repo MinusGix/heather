@@ -58,5 +58,11 @@
     "date": "2027-01-01T11:47:59Z",
     "failed": 2,
     "summary": "scripts/capped target/release/heather check --root lib on the list versions of the alternating examples in ground-functions-as-arms failed in a clean checkout (2 of 2) with the same depth limit."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T12:08:58Z",
+    "failed": 1,
+    "summary": "scripts/capped target/release/heather check --root lib on the 64-arm extension of elab/decreases wf recursion failed in a clean checkout (1 of 1). The last call reached the omega limit. See repeated-decrease-below-guards."
   }
 ]
