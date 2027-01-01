@@ -1,30 +1,6 @@
 // Looking up arguments. The same lowered arguments work with every choice of
 // future replies. Reading the table does not change anything. Spending the
 // file arguments accounts for exactly the owners transferred by a call.
-import std::core;
-import std::num::nat;
-import std::word;
-import std::data::list::list;
-import native::table;
-import native::value;
-import native::scope;
-import native::op;
-import native::code;
-import native::program;
-import native::read;
-import native::channels;
-import native::owning::op;
-import native::owning::written;
-import native::owning::memory;
-import native::owning::memory_says;
-import native::owning::file_code;
-import self::raw_runs;
-import self::in_step;
-import self::file_trace;
-import self::file_values;
-import self::file_frame;
-import self::file_spend;
-import self::file_places;
 import self::file_come;
 
 namespace Native::Owning::InFiles {

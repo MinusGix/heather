@@ -2,7 +2,6 @@
 import self::file_control;
 import self::file_rules;
 import self::step_right;
-import native::move;
 
 namespace Native::Owning::InFiles {
     fn NewCode(

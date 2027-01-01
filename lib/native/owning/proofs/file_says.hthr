@@ -2,38 +2,9 @@
 // future replies. Its call depth may depend on those replies. A single run of
 // the lowered code chooses an exit and a distribution for the calls it made.
 // For every continuation, the given source run has that very exit and values.
-import std::core;
-import std::num::nat;
-import std::word;
-import std::data::list::list;
-import native::table;
-import native::value;
-import native::scope;
-import native::op;
-import native::code;
-import native::program;
-import native::read;
-import native::channels;
-import native::owning::op;
-import native::owning::written;
-import native::owning::memory;
-import native::owning::memory_says;
-import native::owning::file_code;
-import self::raw_runs;
-import self::in_step;
-import self::file_trace;
-import self::file_values;
-import self::file_frame;
-import self::file_spend;
-import self::file_places;
-import self::file_come;
-import self::file_args;
-import self::file_flow;
 import self::file_join;
 import self::control_right;
 import self::scopes_drawn;
-import self::control_says;
-import native::owning::outline;
 
 namespace Native::Owning::InFiles {
     fn Depth → Sort { Streams → ℕ }

@@ -1,39 +1,7 @@
 // Closing consumes a channel and asks control. Writing asks just the
 // channel and returns its updated state. Both preserve the returned word.
-import std::core;
-import std::num::nat;
-import std::word;
-import std::data::bitvec::core;
-import std::data::bitvec::nat;
-import std::data::list::list;
-import std::data::list::words;
-import std::world::thing;
-import std::world::channel;
-import std::world::text;
-import native::table;
-import native::value;
-import native::scope;
-import native::op;
-import native::code;
-import native::program;
-import native::given;
-import native::channels;
-import native::owning::op;
-import native::owning::written;
-import native::owning::memory_says;
-import native::owning::file_code;
-import self::raw_runs;
-import self::in_step;
-import self::file_trace;
-import self::file_values;
-import self::file_frame;
-import self::file_says;
-import self::file_handlers;
-import self::file_decode;
-import self::file_come;
-import self::file_ask;
 import self::file_syscall;
-import self::file_open;
+import self::file_decode;
 
 namespace Native::Owning::InFiles {
     fn released(p: FilePool, c: FileChannel, r: Linux::Request, ok: Bool) → FilePool {
@@ -157,11 +125,6 @@ namespace Native::Owning::InFiles {
                     Matches::mk(Refl(), (cong_fn(result, w), (⟨after, (Refl(), pool_)⟩, Refl())))
                 }))
         }
-    }
-
-    fn after_file(ch: FileChannel, r: Linux::Request, ok: Bool) → Linux::Reply × FileChannel {
-        let a := answer(ch.thing, r, ok);
-        (a.fst, FileChannel::mk(ch.slot, a.snd))
     }
 
     fn written(ch: FileChannel, fd: u64, text: Text) → Left([[w64_, ch_ty]]) {

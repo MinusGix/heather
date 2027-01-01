@@ -2,15 +2,6 @@
 // values are fixed. Only the replies of live streams can vary with the
 // continuation. The disk records their requests and the histories of
 // returned channels.
-import std::core;
-import std::num::nat;
-import std::word;
-import std::data::list::list;
-import std::world::thing;
-import std::world::channel;
-import native::value;
-import native::channels;
-import native::owning::op;
 import native::owning::file_code;
 import self::file_trace;
 

@@ -1,9 +1,5 @@
 // Charging each argument and each live place to the caller's streams. Using
 // remove_one also counts repetitions, including two aliases in the same call.
-import std::core;
-import std::num::nat;
-import std::data::list::list;
-import native::owning::file_code;
 import self::file_values;
 
 namespace Native::Owning::InFiles {

@@ -1,61 +1,9 @@
 // Both kinds of open split the current slot out of the pool. The slot
 // advances even on error, independently of whether Linux was asked.
-import std::core;
-import std::num::nat;
-import std::word;
-import std::data::bitvec::core;
-import std::data::bitvec::nat;
-import std::data::list::list;
-import std::data::list::words;
-import std::world::thing;
-import std::world::channel;
-import std::world::text;
-import native::table;
-import native::value;
-import native::scope;
-import native::op;
-import native::code;
-import native::program;
-import native::given;
-import native::channels;
-import native::owning::op;
-import native::owning::written;
-import native::owning::memory_says;
-import native::owning::file_code;
-import self::raw_runs;
-import self::in_step;
-import self::file_trace;
-import self::file_values;
-import self::file_frame;
-import self::file_says;
-import self::file_handlers;
-import self::file_decode;
-import self::file_come;
-import self::file_ask;
 import self::file_syscall;
+import self::file_decode;
 
 namespace Native::Owning::InFiles {
-    theorem cons_shape({ xs, ys, zs: List<Atom> }, { b: Atom }, one: xs = [b, ..ys], rest: ys = zs): xs = [b, ..zs] {
-        Eq::trans(one, cong_fn(λ (xs: List<Atom>) => [b, ..xs], rest))
-    }
-
-    theorem layout_as(
-        { d: Disk }, { t: Table<Value> }, { now: FileNow }, { kept: List<ℕ> }, { xs, ys: List<Atom> },
-        layout: Layout(d, now, t, kept, xs),
-        eq: xs = ys,
-    ): Layout(d, now, t, kept, ys) {
-        carry(λ zs => Layout(d, now, t, kept, zs), _, _, eq, layout)
-    }
-
-    theorem emitted_as(
-        { q: Program }, { d: Disk }, { t: Table<Value> }, { l: ℕ }, { xs, ys: List<Atom> }, { raw: Raw }, { os: Ways },
-        { r: Streams → Left(os) },
-        eq: xs = ys,
-        ran: Emitted(q, d, t, l, ys, raw, os, r),
-    ): Emitted(q, d, t, l, xs, raw, os, r) {
-        carry(λ zs => Emitted(q, d, t, l, zs, raw, os, r), _, _, eq.symm, ran)
-    }
-
     fn OpenArgs → Sort { Vals([pool_ty, buf8_]) }
 
     fn OpenBack → Sort { Left([[w64_, ch_ty, pool_ty]]) }

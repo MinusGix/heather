@@ -6,13 +6,6 @@
 // says which replies each stream must start with for any continuation of the run.
 // This lets two parts compose even when the second chooses a file using data from
 // the first. No equality of functions from pointwise equalities is needed.
-import std::core;
-import std::num::nat;
-import std::data::list::list;
-import std::word;
-import std::data::bitvec::nat;
-import std::world::thing;
-import std::world::text;
 import std::world::channel;
 
 namespace Native::Owning::InFiles {

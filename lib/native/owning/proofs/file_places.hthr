@@ -1,14 +1,6 @@
 // The correspondence between the two tables of values. The source table
 // depends on future replies. Every ordinary place and every live file place
 // has a fixed shape, and its runtime words are already in the target table.
-import std::core;
-import std::num::nat;
-import std::data::list::list;
-import native::table;
-import native::value;
-import native::owning::file_code;
-import self::file_trace;
-import self::file_values;
 import self::file_frame;
 import self::file_spend;
 import self::in_step;

@@ -1,42 +1,11 @@
 // The short snippets used by the disk handlers. All of the arguments
 // after the disk have already been mapped by find_kept.
-import std::core;
-import std::num::nat;
-import std::word;
-import std::data::bitvec::core;
-import std::data::bitvec::nat;
-import std::data::list::list;
-import std::data::list::words;
-import std::world::thing;
-import std::world::channel;
-import std::world::text;
-import native::table;
-import native::value;
-import native::scope;
-import native::op;
-import native::code;
-import native::program;
 import native::given;
-import native::channels;
-import native::owning::op;
-import native::owning::written;
-import native::owning::memory_says;
-import native::owning::file_code;
-import self::raw_runs;
-import self::in_step;
-import self::file_trace;
-import self::file_values;
-import self::file_frame;
-import self::file_says;
 import self::file_handlers;
-import self::file_decode;
-import self::file_come;
 import self::file_ask;
 
 namespace Native::Owning::InFiles {
     fn Free(q: Program) → Sort { (k: LinuxCall) → Leaves(q, Given::asks(k)) }
-
-    fn result(w: u64) → Value { Value::mk(w64_, w) }
 
     fn buffer(p: Text) → Value { Value::mk(buf8_, p) }
 

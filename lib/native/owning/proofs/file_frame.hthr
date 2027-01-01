@@ -1,17 +1,6 @@
 // An atom kept by the caller is still the same atom on return. In particular
 // a call on one file cannot take a reply from any other live file.
-import std::core;
-import std::num::nat;
-import std::word;
-import std::data::list::list;
-import std::world::thing;
-import std::world::channel;
-import native::value;
-import native::channels;
-import native::owning::op;
-import native::owning::file_code;
 import native::owning::memory_says;
-import self::file_trace;
 import self::file_values;
 
 namespace Native::Owning::InFiles {
