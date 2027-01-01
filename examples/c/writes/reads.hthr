@@ -1,0 +1,12 @@
+// A later typed read observes all fragments of the same value.
+export import self::agreement;
+
+namespace C::Store::Pointers::Equal({ m, n: Heap }, same: Equal(m, n)) {
+    theorem holds({ p: Address }, { v: Pointer }, old: Holds(m, p, v)): Holds(n, p, v) {
+        λ i h => same(offset(p, i)).symm.trans(old(i, h))
+    }
+
+    theorem scalar({ p: Address }, { k: ℕ }, { v: BitVec(8 * k) }, old: Scalar(m, p, k, v)): Scalar(n, p, k, v) {
+        λ i h => same(offset(p, i)).symm.trans(old(i, h))
+    }
+}

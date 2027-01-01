@@ -1,0 +1,16 @@
+// Transfer the complete memory postcondition in both directions.
+// Code for the replacement needs its own check if recompiled.
+export import self::replaced;
+export import examples::c::writes::transport;
+
+namespace C::Source::Submit::Replaced(
+    { x: Input }, { win: Bool }, { syms: Symbols }, { t: Task }, { service: Service },
+    { h: History(x, win, syms, t) }, { text: Text }, { code: Code }, { out: Post },
+    r: Replaced(x, win, syms, t, service, h, text, code, out),
+) {
+    theorem machine(map: Object::Transfer::Layout(h.current), raw: Bytewise):
+        map.RepresentsPointers(h.post().heap, raw) ↔ map.RepresentsPointers(out.heap, raw)
+    {
+        ⟨λ old => r.post.cells.represented(old), λ new => r.post.cells.flip.represented(new)⟩
+    }
+}

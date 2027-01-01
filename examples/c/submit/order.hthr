@@ -1,0 +1,64 @@
+// Compare the next observable call for arbitrary initializer
+// replies, including replies which leave no writable request.
+export import self::edit;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Submit {
+    struct SamePost(a, b: Post) {
+        node: a.node = b.node,
+        kind: a.kind = b.kind,
+        cells: Store::Pointers::Equal(a.heap, b.heap),
+    }
+
+    fn Agrees(a, b: Option<Post>) → Sort {
+        match a {
+            None => b = None,
+            Some(x) => ∃ y: Post, b = Some(y) ∧ SamePost(x, y),
+        }
+    }
+
+    theorem resumed(
+        loc: Option<Store::Address>, kind: u32, a, b: Option<Store::Pointers::Heap>,
+        same: Store::Writes::SameOutcome(a, b),
+    ): Agrees(
+        a.bind(λ m => loc.bind(λ x => Some(Post::mk(x, kind, m)))),
+        b.bind(λ m => loc.bind(λ x => Some(Post::mk(x, kind, m)))),
+    )
+    {
+        match a generalizing (same) {
+            None => { rw(same.failed.mp(Refl())); Refl() },
+            Some(m) => match b generalizing (same) {
+                None => Option::none_ne_some(same.failed.mpr(Refl()).symm),
+                Some(n) => match loc {
+                    None => Refl(),
+                    Some(x) =>
+                        ⟨Post::mk(x, kind, n), Refl(), SamePost::mk(Refl(), Refl(), same.cells(m, n, Refl(), Refl()))⟩,
+                },
+            },
+        }
+    }
+
+    namespace Edit({ text: Text }, { code: Code }, d: Edit(text, code)) {
+        theorem resume(
+            o: Once,
+            known: o.program.publish = publish,
+            s: Store::Space, m, n: Store::Pointers::Heap,
+            same: Store::Pointers::Equal(m, n),
+        ): Agrees(o.resume(s, m), o.change(code).resume(s, n)) {
+            let e := o.task.env(o.program.win, o.syms);
+            have runs := d.same(e).result(s, same);
+            rw(Once::resume, known);
+            resumed(Store::Pointers::grant(s, Store::offset(o.task.job(o.program.win), 24), 16, false),
+                o.program.k.cpu, e.run(s, m, publish), e.run(s, n, code), runs)
+        }
+
+        theorem next({ x: Input }, { win: Bool }, { syms: Symbols }, { t: Task }, h: History(x, win, syms, t)):
+            ∃ out: Post, h.once().change(code).resume(h.current, h.initialized) = Some(out) ∧ SamePost(h.post(), out)
+        {
+            have step := d.resume(h.once(), Refl(), h.current, h.initialized, h.initialized, λ _ => Refl());
+            rw(h.submit) in step;
+            step
+        }
+    }
+}

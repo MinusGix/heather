@@ -1,0 +1,14 @@
+// Carry an existing representation across pointwise agreement.
+// No assumption that a source allocation starts at its machine address.
+export import self::reads;
+export import examples::c::pointer::layout;
+import std::core::option;
+
+namespace C::Store::Pointers::Equal({ m, n: Heap }, same: Equal(m, n)) {
+    theorem represented(
+        { s: Space }, { map: Object::Transfer::Layout(s) }, { raw: Bytewise },
+        old: map.RepresentsPointers(m, raw),
+    ): map.RepresentsPointers(n, raw) {
+        λ p live x read => old(p, live, x, { rw(project, same(p)); read })
+    }
+}

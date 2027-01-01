@@ -1,0 +1,87 @@
+// Replace exactly the definition of uv__work_submit. Keep every
+// other input byte and recheck the entire replacement function.
+export import self::history;
+export import examples::c::writes::replacing;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Submit {
+    fn Input::change(x: Input, text: Text) → Input { x with { enqueue = text } }
+
+    fn Program::change(p: Program, code: Code) → Program { p with { publish = code } }
+
+    fn Once::change(o: Once, code: Code) → Once { o with { program = o.program.change(code) } }
+
+    fn Stage::change(stage: Stage, code: Code) → Stage {
+        match stage {
+            exit(r) => Stage::exit(r),
+            once(o) => Stage::once(o.change(code)),
+        }
+    }
+
+    struct Edit(text: Text, code: Code) {
+        parsed: ByteText::read(enqueue, text) = Some(code),
+        same: (e: Init::Env<Base, Arg>) → Store::Writes::Equivalent(e.actions(publish), e.actions(code)),
+    }
+
+    theorem Once::next(
+        p: Program, code: Code, syms: Symbols, t: Task, written: Option<Store::Pointers::Heap>,
+        access: Option<Store::Address>,
+    ):
+        written.bind(λ h => access.bind(λ _ => Some(Stage::once(Once::mk(p.change(code), syms, t, h)))))
+        = written.bind(λ h => access.bind(λ _ => Some(Stage::once(Once::mk(p, syms, t, h))))).map(λ r => r.change(code))
+    {
+        match written {
+            None => Refl(),
+            Some(_) => match access {
+                None => Refl(),
+                Some(_) => Refl(),
+            },
+        }
+    }
+
+    theorem Program::changed(
+        p: Program, code: Code, syms: Symbols, s: Store::Space, m: Store::Pointers::Heap, a: Args,
+    ): p.change(code).start(syms, s, m, a) = p.start(syms, s, m, a).map(λ r => r.change(code)) {
+        rw(Program::start);
+        match worker: a.worker {
+            None => Refl(),
+            Some(w) => match request: a.request {
+                None => Refl(),
+                Some(r) => match loop: a.loop {
+                    None => Refl(),
+                    Some(l) => {
+                        let t := Task::mk(l, r, w, a.after);
+                        Once::next(p, code, syms, t, t.env(p.win, syms).run(s, m, p.setup),
+                            Store::Pointers::grant(s, t.job(p.win), 40, false))
+                    },
+                },
+            },
+        }
+    }
+
+    namespace Edit(
+        { text: Text }, { code: Code }, d: Edit(text, code),
+        { x: Input }, { win: Bool }, v: Verified(x, win),
+    ) {
+        theorem read: x.change(text).read() = Some(program(win).change(code)) {
+            rw(Input::read, Input::change, v.header, Option::bind_ret_l, v.outer, Option::bind_ret_l,
+                d.parsed, Option::bind_ret_l, v.worker, Option::bind_ret_l, v.completion.read);
+            Refl()
+        }
+
+        theorem dispatch(
+            s: Store::Space, m: Store::Pointers::Heap, bytes: Store::Subobject::Range, w: Store::Address,
+        ): x.change(text).dispatch(s, m, bytes, w) = x.dispatch(s, m, bytes, w) {
+            rw(Input::dispatch, d.read(v), v.read);
+            Refl()
+        }
+
+        theorem enter(syms: Symbols, s: Store::Space, m: Store::Pointers::Heap, a: Args):
+            x.change(text).enter(syms, s, m, a) = x.enter(syms, s, m, a).map(λ r => r.change(code))
+        {
+            rw(Input::enter, d.read(v), v.read, Option::bind_ret_l);
+            program(win).changed(code, syms, s, m, a)
+        }
+    }
+}

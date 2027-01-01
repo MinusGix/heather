@@ -91,6 +91,29 @@ including an altered queue address, a duplicate callback parameter
 and an interchange of two stores. Even disjoint writes in the reverse
 order would need a proof of equivalence to this ordered plan.
 
+## Replace the stores between calls
+
+An [edit](edit.hthr) has two obligations. Read the **whole new definition**
+of `uv__work_submit` from its bytes, then prove [equivalence](../writes/replacing.hthr)
+of its assignments in every environment. The second goal can use
+[`c_reorder`](../tactic/reorder.hthr). Both obligations apply to the same
+instruction list. A proof about an independently supplied replacement
+list would miss errors in the source.
+
+| Observation | What the theorem preserves | What the caller supplies |
+| --- | --- | --- |
+| [Enter](edit.hthr) | Failure, early return or the same `uv_once` with only its continuation changed | Verified original, any arguments and heap |
+| [Resume](order.hthr) | Both fail or both call `post` with the same node, kind and contents at **every** address | Same new allocation map and pointwise equal heaps, even if no longer writable |
+| [Publish](replaced.hthr) | Count increment, initializer arguments, reply and all six pointer slots | Successful original history and a reply from the chosen service |
+| [Dispatch](replaced.hthr) | Application worker and original request | Live request, protected 24-byte prefix and permission to recover the enclosing request |
+| [Represent](stability.hthr) | Exactly the same machine memories represent either source heap at `post` | Original allocation layout and a candidate byte memory |
+
+These are ordinary nonvolatile stores with no intervening event. The
+model gives another thread no observation between stores. This rule
+cannot justify racing accesses or moving an operation through a call.
+The representation theorem can reuse a postcondition for existing
+machine code. Recompiling the edit calls for a separate code check.
+
 ## What survives each boundary?
 
 | Point | Derived | Required from the caller or environment |

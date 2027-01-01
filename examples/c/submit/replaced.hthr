@@ -1,0 +1,59 @@
+// Keep the original history, the exact initializer call and its
+// actual reply. Observe the installation in the edited heap.
+export import self::order;
+export import examples::c::writes::reads;
+import std::core::option;
+
+namespace C::Source::Submit {
+    theorem Installed::copy(
+        { win: Bool }, { syms: Symbols }, { t: Task }, { m, n: Store::Pointers::Heap },
+        old: Installed(win, syms, m, t),
+        eq: Store::Pointers::Equal(m, n),
+    ): Installed(win, syms, n, t) {
+        Installed::mk(Bound::mk(eq.holds(old.bound.owner), eq.holds(old.bound.worker), eq.holds(old.bound.after)),
+            eq.holds(old.owner), eq.holds(old.work), eq.holds(old.done))
+    }
+
+    struct Replaced(
+        x: Input, win: Bool, syms: Symbols, t: Task, service: Service, h: History(x, win, syms, t),
+        text: Text, code: Code, out: Post,
+    ) {
+        checked: Edit(text, code),
+        original: Runs(x, win, syms, t, service, h),
+        entry: x.change(text).enter(syms, h.start, h.before, t.args()) = Some(Stage::once(h.once().change(code))),
+        guard: h.once().change(code).call() = (syms.guard, syms.init),
+        count: Store::Pointers::Scalar(h.once().change(code).heap, t.cell(win), 4, h.count + 1),
+        once: service(syms.guard, syms.init, h.start, h.once().change(code).heap, h.current, h.initialized),
+        next: h.once().change(code).resume(h.current, h.initialized) = Some(out),
+        post: SamePost(h.post(), out),
+        fields: Installed(win, syms, out.heap, t),
+    }
+
+    theorem Edit::replace(
+        { text: Text }, { code: Code },
+        d: Edit(text, code),
+        { x: Input }, { win: Bool }, { syms: Symbols }, { t: Task }, h: History(x, win, syms, t), { service: Service },
+        reply: h.reply(service),
+    ): ∃ out: Post, Replaced(x, win, syms, t, service, h, text, code, out) {
+        have ⟨out, next, same⟩ := d.next(h);
+        ⟨out, Replaced::mk(d, h.run(reply),
+            { rw(d.enter(h.parsed), h.start_call); Refl() },
+            Refl(), h.counted, reply, next, same, h.loaded.copy(same.cells))⟩
+    }
+
+    namespace Replaced(
+        { x: Input }, { win: Bool }, { syms: Symbols }, { t: Task }, { service: Service },
+        { h: History(x, win, syms, t) }, { text: Text }, { code: Code }, { out: Post },
+        r: Replaced(x, win, syms, t, service, h, text, code, out),
+    ) {
+        theorem application(
+            { s: Store::Space }, { m: Store::Pointers::Heap }, { bytes: Store::Subobject::Range },
+            frame: Store::Pointers::Preserves(out.heap, m, t.prefix(win), 24),
+            room: Store::Region(s, t.request, Notify::request_size(win), false),
+            allowed: Store::Subobject::Source(bytes, t.job(win), worker(win).embedded, t.request),
+        ): x.change(text).dispatch(s, m, bytes, t.job(win)) = Some(Call::mk(t.worker, t.request)) {
+            rw(r.checked.dispatch(h.parsed));
+            r.fields.bound.kept(frame).callable(room, allowed).invoke(h.parsed)
+        }
+    }
+}
