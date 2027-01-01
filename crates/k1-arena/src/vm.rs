@@ -422,6 +422,8 @@ const DEF_FAST: u32 = u32::MAX - 1;
 /// memoized calls survive across sibling `def_eq` forces.
 #[derive(Default)]
 pub(super) struct VmRuntime {
+    #[cfg(test)]
+    tail_steps: usize,
     /// Units referenced during this transaction (`unit_idx -> Arc<CompiledUnit>`).
     units: Vec<Arc<CompiledUnit>>,
     /// Adaptive memo state per unit (`UNIT_MEMO_OFF`, `1..=limit` probing, `UNIT_MEMO_ACTIVE`).
@@ -4568,6 +4570,14 @@ impl Checker<'_> {
                         } else {
                             self.vm.vm_rt.conts.push(VmCont::ReturnFrame(frame));
                         }
+                        if argc == 1 && mode == NatMode::General && target.tag() == TAG_NAT_SMALL
+                            && let Some(v) = self.tail_nat(target.payload(), base_v, step, extra[0], (next_heap, next_thunk))?
+                        {
+                            self.vm.vm_rt.scratch_extra = extra;
+                            self.vm.vm_rt.scratch_caps = caps;
+                            force_target = Some(v);
+                            break;
+                        }
                         for &a in extra.iter().rev() {
                             self.vm.vm_rt.conts.push(VmCont::ApplyArg(a));
                         }
@@ -5565,6 +5575,67 @@ impl Checker<'_> {
             }
         }
         Ok(())
+    }
+
+    /// For base = λ a. a and step = λ k ih a. ih (body k a), only
+    /// the delayed argument of each tail call survives. For `n = 2`
+    /// this builds `body 0 (body 1 acc)`, with both applications lazy.
+    /// The argument may also capture the step's environment, never ih.
+    fn tail_nat(&mut self, n: u64, base: VmVal, step: VmVal, mut acc: VmVal, limits: (usize, usize)) -> VmResult<Option<VmVal>> {
+        let rt = &mut self.vm.vm_rt;
+        if !(8..=MAX_VM_FRAMES as u64).contains(&n) || base.tag() != TAG_CLOSURE || step.tag() != TAG_CLOSURE {
+            return Ok(None)
+        }
+        let (b, ix, _, applied, _) = base.closure(&rt.heap);
+        let unit = &rt.units[b as usize];
+        let c = &unit.chunks[ix as usize];
+        if applied != 0 || c.arity != 1 || !matches!(
+            &unit.code[c.code_start as usize..][..c.code_len as usize],
+            [VmOp::LoadSlot(s), VmOp::Force, VmOp::Return] if *s == c.cap_count
+        ) { return Ok(None) }
+
+        let (unit, ix, ls, applied, env) = step.closure(&rt.heap);
+        let code = rt.units[unit as usize].clone();
+        let c = &code.chunks[ix as usize];
+        if applied != 0 || c.arity != 3 { return Ok(None) }
+        let [VmOp::LoadSlot(ih), VmOp::Force, VmOp::MakeThunk(chunk), VmOp::Apply { argc: 1, tail: true }, VmOp::Return] =
+            &code.code[c.code_start as usize..][..c.code_len as usize] else { return Ok(None) };
+        let k = usize::from(c.cap_count);
+        if usize::from(*ih) != k + 1 { return Ok(None) }
+        let chunk = *chunk;
+        let body = &code.chunks[chunk as usize];
+        let caps = &body.cap_from_parent;
+        if caps.iter().any(|&s| usize::from(s) == k + 1 || usize::from(s) > k + 2) { return Ok(None) }
+
+        // Three unit charges per iteration: apply the step, force its ih,
+        // apply the result. Use the ordinary path if any can fail, or if
+        // the new thunks might cross a collection point.
+        let count = n as usize;
+        if self.f.remaining() < n * 3
+            || count > limits.1.min(MAX_VM_THUNKS).saturating_sub(rt.thunks.len())
+            || count.saturating_mul(caps.len()) > limits.0.min(MAX_VM_HEAP).saturating_sub(rt.heap.len())
+        { return Ok(None) }
+        self.f.charge(count * 3)?;
+        let cap_len = body.cap_count;
+        for i in (0..n).rev() {
+            let cap_off = rt.heap.len() as u32;
+            for &s in caps {
+                let word = match usize::from(s) {
+                    slot if slot < k => rt.heap[env.start + slot],
+                    slot if slot == k => VmVal::nat_small(i).0,
+                    _ => acc.0,
+                };
+                rt.heap.push(word);
+            }
+            acc = rt.alloc_thunk(VmThunk::Chunk { unit, chunk, cap_len, ls, cap_off })?;
+        }
+        if n >= 64 {
+            self.db.unary_nat_steps += n - 63;
+            self.db.unary_nat_max_lit = self.db.unary_nat_max_lit.max(n);
+        }
+        #[cfg(test)]
+        { rt.tail_steps += count; }
+        Ok(Some(acc))
     }
 
     fn fire_switch_nat(
@@ -7119,6 +7190,56 @@ impl Checker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tail_calls_spend_the_same_fuel_with_tiny_collection_thresholds() {
+        use k1::Node::*;
+        let n = Nat.expr();
+        let delay = |b| Lam(n.clone(), b).expr();
+        let plus = |a, b| ElimNat(delay(n.clone()), b, delay(delay(Succ(Var(0).expr()).expr())), a).expr();
+        let state = Pi(n.clone(), n.clone()).expr();
+        let arg = plus(Var(2).expr(), Var(0).expr());
+        let step = delay(Lam(state.clone(), delay(App(Var(1).expr(), arg).expr())).expr());
+        let fold = ElimNat(delay(state), delay(Var(0).expr()), step, NatLit(8).expr()).expr();
+        let call = App(fold, NatLit(3).expr()).expr();
+        let run = |limits, gas| {
+            let mut db = Arena::new(true);
+            db.doubts = Some(Default::default());
+            let e = db.import(&call).unwrap();
+            let code = Compiler::compile_root(&db, e).ok().unwrap();
+            assert_eq!((code.chunks[0].cap_count, code.chunks[0].arity), (0, 0));
+            let mut c = db.checker(0, Fuel::new(gas));
+            let t = c.delay(e, c.vm.env()).unwrap();
+            let unit = c.vm.vm_rt.push_anon_unit(Arc::new(code)).ok().unwrap();
+            let root = c.vm.vm_rt.alloc_thunk(VmThunk::Chunk {
+                unit, chunk: 0, ls: 0, cap_off: 0, cap_len: 0,
+            }).ok().unwrap();
+            let result = match c.vm_eval_root(root, true, limits) {
+                Ok(v) => v,
+                Err(VmErr::Hard(Error::Fuel)) => return (None, c.f.remaining(), 0),
+                _ => panic!("unexpected VM exit"),
+            };
+            let fuel = c.f.remaining();
+            let steps = c.vm.vm_rt.tail_steps;
+            let v = c.readback_val(result, &mut Default::default()).ok().unwrap();
+            assert!(matches!(c.vm.val(v), Val::Lit(Num::Small(31))));
+            c.vm_recheck(t, c.vm.thunk_src(t), true, v);
+            assert_eq!(c.db.doubts.as_ref().unwrap().vm_checks, 1);
+            (Some(31), fuel, steps)
+        };
+        let usual = (PERSIST_HEAP_WATERMARK, PERSIST_THUNK_WATERMARK);
+        let tiny = (32, 4);
+        let (_, left, steps) = run(usual, 1_000_000);
+        assert_eq!(steps, 8);
+        assert_eq!(run(tiny, 1_000_000).2, 0);
+        let need = 1_000_000 - left;
+        for gas in [10, 20, need - 1, need, need + 1, 1_000_000] {
+            let (answer, rest, _) = run(usual, gas);
+            let (other, rest_of_other, _) = run(tiny, gas);
+            assert_eq!((answer, rest), (other, rest_of_other));
+            assert_eq!(answer.is_some(), gas >= need);
+        }
+    }
 
     #[test]
     fn queried_spines_built_by_nbe_keep_their_environment() {

@@ -1371,4 +1371,35 @@ fn vm_gather_collapses_bare_plus_chain_in_place() {
     assert!(db.doubts.as_ref().unwrap().vm_checks > 0);
 }
 
-
+/// A tail call can use the predecessor and the previous accumulator.
+/// Changing the base, or using the recursive function again in the
+/// argument, must keep the full recursor.
+#[test]
+fn a_tail_call_keeps_the_index_and_the_recursive_argument() {
+    let state = pi(nat(), nat());
+    let motive = lam(nat(), state.clone());
+    let make = |base, body, n| {
+        let step = lam(nat(), lam(state.clone(), lam(nat(), v(1).apps([body]))));
+        let fold = elim_nat(motive.clone(), lam(nat(), base), step, lit(n));
+        fold.apps([lit(1)])
+    };
+    let body = add_expr(v(2), add_expr(v(0), v(0)));
+    let plain = make(v(0), body.clone(), 8);
+    let extra = make(succ(v(0)), body, 8);
+    let repeated = make(v(0), v(1).apps([succ(v(0))]), 8);
+    let captured = make(v(0), add_expr(v(3), add_expr(v(2), v(0))), 64);
+    let captured = lam(nat(), captured).apps([lit(3)]);
+    let expected = (0..8).rev().fold(1, |a, i| 2 * a + i);
+    for (call, answer) in [(plain, expected), (extra, expected + 1), (repeated, 256), (captured, 2209)] {
+        let body = def(nat(), call);
+        let statement = |x| theorem(id_eq(nat(), con(0), lit(x)), refl(nat(), lit(x)));
+        let mut db = check_parity_with_doubts(&[body.clone(), statement(answer)], true);
+        let wrong = statement(answer + 1);
+        let mut small = Env::default();
+        small.add(&body, GAS).unwrap();
+        let refusal = small.add(&wrong, GAS).unwrap_err();
+        assert_eq!(refusal, k1::Error::Mismatch);
+        assert_eq!(insert(&mut db, &wrong, GAS).unwrap_err(), refusal);
+        assert_eq!(db.doubts.unwrap().unfinished, 0);
+    }
+}
