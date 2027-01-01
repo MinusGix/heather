@@ -72,6 +72,13 @@ In [extern_c.rs](../crates/k1-cli/tests/extern_c.rs), the build of
 `extern_c_links_and_runs_pure_and_readonly_abi_types`. The other seven
 tests passed.
 
+In [front_door.rs](../crates/k1-cli/tests/front_door.rs),
+`documented_commands_work` reported the same overflow on a callee of
+`sum` for [the getting started command](../book/src/getting-started.md)
+`heather run main::sum 10,20,12`. Of the 15 tests in this binary, another
+one hit the kernel step limit on two [search table proofs](let-table-kernel-steps.md).
+The other 13 passed.
+
 ## Done when
 
 `scripts/test -p heather-k1-cli --test blocks` builds and runs all three
@@ -80,4 +87,5 @@ examples and their C callers with the normal kernel limits.
 program with a contract and a note. The `cross_arch` test runs the
 validator on the AArch64 and RISC-V samples. The `elf_corpus` validator
 and the programs in all four executable test files compile with their proofs.
-The pure and read-only C examples link and run.
+The pure and read-only C examples link and run, and the getting started
+example prints the sum.

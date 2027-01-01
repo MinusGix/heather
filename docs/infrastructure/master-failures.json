@@ -76,5 +76,11 @@
     "date": "2027-01-01T08:55:23Z",
     "failed": 1,
     "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/extern_c.rs. One of eight failed. The compiler reported Overflow on calc in ext_math.hthr during extern_c_links_and_runs_pure_and_readonly_abi_types (issues/native-blocks-compiler-overflow.md)."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T09:21:50Z",
+    "failed": 2,
+    "summary": "scripts/test on a clean checkout, crates/k1-cli/tests/front_door.rs. Two of 15 failed. documented_commands_work reported Overflow in a callee of sum. working_examples_check exhausted kernel steps on first_found and closed in examples/compiler-sketch/search.hthr (issues/native-blocks-compiler-overflow.md and issues/let-table-kernel-steps.md)."
   }
 ]
