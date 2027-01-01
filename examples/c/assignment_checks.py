@@ -1,7 +1,10 @@
 """Exercise generated grammar proofs, including errors beyond the lexical layer."""
 
+import json
+
 from field_checks import refuses
-from k1 import check, require
+import field_edits
+from k1 import HERE, check, require
 from assignments import client
 
 # Parameter names differ from libuv. Each callback prototype has its
@@ -61,6 +64,56 @@ def order(tmp):
     return len(errors)
 
 
+def edits(tmp):
+    demo = HERE / "writes"
+    left, right = [(demo / f"{side}.inc").read_bytes() for side in ("before", "after")]
+    table = (demo / "layout.json").read_bytes()
+    extra = json.dumps({
+        "objects": {"p": {"size": 24, "fields": {
+            "l": {"at": 0, "unsigned": 4}, "r": {"at": 4, "unsigned": 4},
+            "sum": {"at": 8, "unsigned": 8}, "handle": {"at": 16, "pointer": "callback"}}}},
+        "inputs": {"a": {"unsigned": 4}, "b": {"unsigned": 4}, "n": {"unsigned": 8}, "f": {"pointer": "callback"}},
+    })
+    original = b"p->l=a; p->r=b; p->sum=n; p->handle=f; p->l++; p->sum--;"
+    replacement = b"p->sum=n; p->sum--; p->handle=f; p->l=a; p->l++; p->r=b;"
+    example = field_edits.client(left, right, table)
+    symbolic = field_edits.client(original, replacement, extra)
+    head, ns = example.split("namespace ", 1)
+    path = tmp / "edits.hthr"
+    path.write_text(head + "namespace " + ns + "\nnamespace " +
+                    symbolic.split("namespace ", 1)[1].replace("::Edit {", "::Symbolic {"))
+    check(path, wire=path.with_suffix(".k1"), seconds=300, arena_fuel=3_000_000_000)
+
+    # Every table error must stop before code generation.
+    for bad in (table.replace(b'"size": 24', b'"size": 24, "size": 0'),
+                table.replace(b'"unsigned": 4', b'"unsigned": 1'),
+                table.replace(b'"value": 7', b'"value": 4294967296'),
+                table.replace(b'"pointer": "callback"', b'"pointer": "callback", "value": 0'),
+                table.replace(b'"status"', b'"a..b"')):
+        require(table != bad, "changed test fixture")
+        try:
+            field_edits.layout(bad)
+        except RuntimeError:
+            continue
+        raise ValueError("accepted malformed field table")
+
+    problems = []
+    for label, change in [
+        ("updated_too_early", replacement.replace(b"p->l=a; p->l++;", b"p->l++; p->l=a;")),
+        ("different_variable", replacement.replace(b"p->r=b;", b"p->r=a;")),
+        ("wrong_direction", replacement.replace(b"p->sum--;", b"p->sum++;")),
+        ("dropped", replacement.replace(b"p->handle=f;", b"")),
+    ]:
+        src = field_edits.client(original, change, extra).split("namespace ", 1)[1]
+        src = src.replace("::Edit {", f"::Edit_{label} {{").replace("theorem preserves(", f"theorem {label}(")
+        problems.append((label, "namespace " + src))
+    errors = refuses(tmp / "wrong_edits.hthr", head + "\n".join(s for _, s in problems),
+                     [label for label, _ in problems], marker="c_equivalent")
+    for e, hint in zip(errors, ["possibly overlapping"] + ["there is no instance"] * 3, strict=True):
+        require(hint in e, e)
+    return len(errors)
+
+
 def exercise(tmp):
     block = b" (p)->v.f=(x);\np->data = (0);\tp->count--;\n"
     cases = [client(block, name="Fields"), client(ENQUEUE, True, name="Renamed")]
@@ -108,4 +161,4 @@ def exercise(tmp):
     # Change only the grouping hint, leaving the bytes and scan proof intact.
     changed = cases[0].split("    theorem resolve")[0].replace('b"p", true', 'b"p", false') + "}\n"
     refuses(tmp / "bad_group.hthr", changed, "parsed", "do not match the token list", marker="c_read_block")
-    return len(failures) + 1 + order(tmp)
+    return len(failures) + 1 + order(tmp) + edits(tmp)

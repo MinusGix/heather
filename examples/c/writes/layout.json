@@ -1,0 +1,17 @@
+{
+  "objects": {
+    "p": {
+      "size": 24,
+      "fields": {
+        "status":       {"at": 0,  "tag": "state"},
+        "active.count": {"at": 4,  "unsigned": 4},
+        "notify":       {"at": 8,  "pointer": "callback"},
+        "data":         {"at": 16, "pointer": "void"}
+      }
+    }
+  },
+  "inputs": {
+    "BUSY": {"tag": "state", "value": 7},
+    "done": {"pointer": "callback"}
+  }
+}

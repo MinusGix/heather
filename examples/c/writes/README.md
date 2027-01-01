@@ -200,6 +200,36 @@ calls. Rejection means the rule could not justify an edit. It need
 not imply a counterexample. For example, two overlapping stores of
 the same value can require a different proof.
 
+### Compare two files
+
+```sh
+python3 examples/c/field_edits.py examples/c/writes/before.inc \
+  examples/c/writes/after.inc examples/c/writes/layout.json --out target/c-edit
+```
+
+The [driver](../field_edits.py) reads [before](before.inc), [after](after.inc)
+and a [field table](layout.json). It generates the two parses and
+the `preserves` theorem in `target/c-edit/comparison.hthr`, then checks
+the theorem and all its dependencies in both kernels. The accompanying
+`report.json` includes input digests and replay results. For this
+example both kernels checked 759 entries in 73 ms and 5.88 s respectively.
+
+The JSON table is a **layout assumption**. Use byte offsets and object
+sizes for the target build. The model supports four- and eight-byte
+unsigned fields, four-byte enum tags and eight-byte pointers. Use a
+dotted key for a nested selector. The type name on a tag or pointer
+must match its input. A numeric input with `value` denotes a constant.
+Without it the theorem quantifies over every value of that width.
+Pointer arguments can be null. The object addresses and pointer
+values remain symbolic and can alias.
+
+Try moving a write before the read it depends on or changing an input
+name. An unresolved field fails at `resolved`. An unproved swap or
+different operation fails at `preserves`. [The regression tests](../assignment_checks.py)
+include six assignments with symbolic integers of both widths. They
+also change the order of two dependent operations, substitute a
+different variable, reverse an increment and remove a write.
+
 ## How much follows from that proof?
 
 | Result | Read the proof | What still needs checking |
