@@ -81,22 +81,34 @@ namespace SplitDisk {
         }
     }
 
+    // The pool still allocates a slot if the name page is too short.
+    priv theorem short_page(disk: SplitDisk): {
+        let slot := disk.pool.next;
+        let channel := FileChannel::mk(slot, disk.pool.files(slot));
+        let after := disk with { pool = disk.pool with { next = Succ(slot) } };
+        Answer::Less(left, disk, (opened(Answer::of(-22), channel), after))
+    } { rw(Answer::invalid_argument); () }
+
+    priv theorem less_read(disk: SplitDisk): Answer::Less(left, disk, ask(false, disk)) {
+        rw(ask, FilePool::open);
+        match Nat::le_bool(4096, disk.page.len()) {
+            true => less_opened(disk, _, _, _, Thing::asked_less(disk.pool.control, _)),
+            false => short_page(disk),
+        }
+    }
+
+    priv theorem less_write(disk: SplitDisk): Answer::Less(left, disk, ask(true, disk)) {
+        rw(ask, FilePool::open_write);
+        match Nat::le_bool(4096, disk.page.len()) {
+            true => less_opened(disk, _, _, _, Thing::asked_less(disk.pool.control, _)),
+            false => short_page(disk),
+        }
+    }
+
     theorem less(write: Bool, disk: SplitDisk): Answer::Less(left, disk, ask(write, disk)) {
         match write {
-            false => {
-                rw(ask, FilePool::open);
-                match Nat::le_bool(4096, disk.page.len()) {
-                    true => less_opened(disk, _, _, _, Thing::asked_less(disk.pool.control, _)),
-                    false => (),
-                }
-            },
-            true => {
-                rw(ask, FilePool::open_write);
-                match Nat::le_bool(4096, disk.page.len()) {
-                    true => less_opened(disk, _, _, _, Thing::asked_less(disk.pool.control, _)),
-                    false => (),
-                }
-            },
+            false => less_read(disk),
+            true => less_write(disk),
         }
     }
 
@@ -171,7 +183,7 @@ namespace WriteFile {
         match Nat::le_bool(3, file.fd.to_nat()) {
             true =>
                 Answer::less_inside(thing = λ (f: WriteFile) => f.ch.thing, from = file, _, _, Thing::asked_less(file.ch.thing, _)),
-            false => (),
+            false => Answer::refused(signals, file, file),
         }
     }
 }
@@ -208,7 +220,7 @@ namespace FilePage {
             match Nat::le_bool(3, file.fd.to_nat()) {
                 true =>
                     Answer::less_inside(thing = λ (f: FilePage) => f.ch.thing, from = file, _, _, Thing::asked_less(file.ch.thing, _)),
-                false => (),
+                false => Answer::refused(left, file, file),
             }
         } else {
             ()
@@ -220,38 +232,18 @@ namespace FilePage {
         StandardInput::given(got, self.page)
     }
 
-    theorem end(from: FilePage, page: Text, after: FilePage):
-        Received::Less(left, from, (StandardInput::given(Answer::did(0), page), after))
-    {
-        match page {
-            [] => (),
-            [_, .._] => (),
-        }
-    }
-
     // A signal or a nonempty piece consumes one of this file's replies.
     theorem less(file: FilePage): Received::Less(left, file, receive(file)) {
         rw(receive, ask, FileChannel::read, FileChannel::read_into);
         match Nat::le_bool(3, file.fd.to_nat()) {
-            false => (),
-            true => match file {
-                FilePage::mk(fd, FileChannel::mk(n, Thing::mk(answers, asked)), page) => match answers {
-                    [] => end(_, _, _),
-                    [a, ..rest] => {
-                        let from := FilePage::mk(fd, FileChannel::mk(n, Thing::mk([a, ..rest], asked)), page);
-                        let most: u64 := BitVec::of_nat(page.len());
-                        let reply := Thing::mk(rest, asked ++ [Linux::Request::read(fd, most.to_nat())]);
-                        let after := FilePage::mk(fd, FileChannel::mk(n, reply),
-                            Linux::in_part(page, (0: u64).to_nat(), most.to_nat(), a.bytes));
-                        have any: ∀ answer: Answer<Text>, Received::Less(left, from, (answer, after)) := λ answer => match answer {
-                            Answer::did([]) => (),
-                            Answer::did([_, .._]) => le_refl(Succ(rest.len())),
-                            Answer::interrupted => le_refl(Succ(rest.len())),
-                            Answer::failed(_) => (),
-                        };
-                        any(StandardInput::given(Answer::of(a.word), after.page))
-                    },
-                },
+            false => Received::refused(left, file, file.page, file),
+            true => {
+                let most: u64 := BitVec::of_nat(file.page.len());
+                let request := Linux::Request::read(file.fd, most.to_nat());
+                let got := Thing::ask(file.ch.thing, request);
+                let page := Linux::in_part(file.page, (0: u64).to_nat(), most.to_nat(), got.fst.bytes);
+                let after := file with { ch = file.ch with { thing = got.snd }, page = page };
+                StandardInput::progress(left, file, after, page, got.fst.word, Thing::progress(file.ch.thing, request))
             },
         }
     }

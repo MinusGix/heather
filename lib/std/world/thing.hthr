@@ -104,4 +104,16 @@ namespace Thing {
             },
         }
     }
+
+    // An empty stream answers zero. Otherwise the call consumes one reply.
+    theorem progress(thing: Thing, r: Linux::Request):
+        ask(thing, r).fst.word = BitVec::of_nat(0) ∨ ask(thing, r).snd.answers.len() < thing.answers.len()
+    {
+        match thing {
+            Thing::mk(answers, asked) => match answers {
+                [] => Inl(Refl()),
+                [_, ..rest] => Inr(le_refl(Succ(rest.len()))),
+            },
+        }
+    }
 }

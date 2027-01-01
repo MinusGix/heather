@@ -41,6 +41,26 @@ fn Answer::Less<F, A>(left: F → ℕ, from: F, got: Answer<A> × F) → Sort {
     }
 }
 
+// An interrupted call always consumes one answer.
+theorem Answer::progress<F>(
+    left: F → ℕ, from, after: F, word: u64,
+    once: word = 0 ∨ left(after) < left(from),
+): Answer::Less(left, from, (Answer::of(word), after)) {
+    match once {
+        Inl(zero) => {
+            have empty: Answer::Less(left, from, (Answer::of(0), after)) := { rw(Answer::of_zero); () };
+            eq_subst_l(λ (w: u64) => Answer::Less(left, from, (Answer::of(w), after)), zero, empty)
+        },
+        Inr(less) => {
+            have any: ∀ a: Answer<u64>, Answer::Less(left, from, (a, after)) := λ a => match a {
+                Answer::interrupted => less,
+                _ => (),
+            };
+            any(Answer::of(word))
+        },
+    }
+}
+
 // What one call gives, with the reason why it can be made again.
 inductive Went<F, A>(left: F → ℕ, from: F) {
     did(a: A, after: F),

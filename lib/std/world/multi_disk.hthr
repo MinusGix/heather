@@ -1,6 +1,9 @@
 // Multi-file disk abstractions lifting `StandardDisk`'s single-handle (`busy: Bool`) bottleneck,
 // verified with ghost ticket-set PCM accounting (`std::algebra::pcm_ticket`).
 //
+// This is a model for proving ticket conservation. Native programs import
+// `std::world::split_disk` for linear files and a Linux entry point.
+//
 // Provides both patterns analyzed in `docs/language/handles-and-tokens-design.md`:
 // - Pattern A (`MultiDisk` + inspectable `FileHandle { fd: u64, ticket: ℕ }`):
 //   token-owned handles that callers can inspect/log while passing `&mut MultiDisk` on operations,
@@ -78,7 +81,7 @@ namespace MultiDisk {
         match Nat::le_bool(4096, disk.page.len()) {
             true =>
                 Answer::less_inside(thing = λ (disk: MultiDisk) => disk.raw.thing, from = disk, _, _, Thing::asked_less(disk.raw.thing, _)),
-            false => (),
+            false => Answer::refused(left, disk, disk),
         }
     }
 
@@ -125,23 +128,18 @@ namespace MultiDisk {
     }
 
     priv theorem ask_preserves_tickets(d: MultiDisk): Insist(SameTickets, d, ask(d)) {
+        have any: ∀ raw: LinuxDisk, ∀ a: Answer<u64>, Insist(SameTickets, d, (a, d with { raw = raw })) :=
+            λ raw a => match a {
+                Answer::did(_) => ⟨Refl(), Refl()⟩,
+                Answer::interrupted => λ _ h => h,
+                Answer::failed(_) => ⟨Refl(), Refl()⟩,
+            };
         rw(ask, LinuxDisk::open);
         match Nat::le_bool(4096, d.page.len()) {
-            false => ⟨Refl(), Refl()⟩,
+            false => any(d.raw, Answer::of(LinuxDisk::wrong)),
             true => {
                 let got := Thing::ask(d.raw.thing, Linux::Request::open(Linux::name_in(d.page)));
-                let after := MultiDisk {
-                    raw: LinuxDisk { thing: got.snd },
-                    page: d.page,
-                    next_ticket: d.next_ticket,
-                    open_tickets: d.open_tickets,
-                };
-                have any: ∀ a: Answer<u64>, Insist(SameTickets, d, (a, after)) := λ a => match a {
-                    Answer::did(_) => ⟨Refl(), Refl()⟩,
-                    Answer::interrupted => λ _ h => h,
-                    Answer::failed(_) => ⟨Refl(), Refl()⟩,
-                };
-                any(Answer::of(got.fst.word))
+                any(LinuxDisk::mk(got.snd), Answer::of(got.fst.word))
             },
         }
     }
@@ -327,42 +325,20 @@ namespace SplitFile {
     theorem end(from: SplitFile, page: Text, after: SplitFile):
         Received::Less(left, from, (StandardInput::given(Answer::did(0), page), after))
     {
-        match page {
-            [] => (),
-            [_, .._] => (),
-        }
+        StandardInput::no_bytes(left, from, page, after)
     }
 
     theorem less(file: SplitFile): Received::Less(left, file, receive(file)) {
         rw(receive, LinuxDisk::read, LinuxDisk::read_into);
         match Nat::le_bool(3, file.number.to_nat()) {
-            false => (),
-            true => match file {
-                SplitFile::mk(LinuxDisk::mk(Thing::mk(answers, asked)), number, page, ticket) => match answers {
-                    [] => end(_, _, _),
-                    [a, ..rest] => {
-                        let from := SplitFile {
-                            raw: LinuxDisk { thing: Thing { answers: [a, ..rest], asked: asked } },
-                            number: number,
-                            page: page,
-                            ticket: ticket,
-                        };
-                        let most: u64 := BitVec::of_nat(page.len());
-                        let after := SplitFile {
-                            raw: LinuxDisk { thing: Thing { answers: rest, asked: asked ++ [Linux::Request::read(number, most.to_nat())] } },
-                            number: number,
-                            page: Linux::in_part(page, (0: u64).to_nat(), most.to_nat(), a.bytes),
-                            ticket: ticket,
-                        };
-                        have any: ∀ answer: Answer<Text>, Received::Less(left, from, (answer, after)) := λ answer => match answer {
-                            Answer::did([]) => (),
-                            Answer::did([_, .._]) => le_refl(Succ(rest.len())),
-                            Answer::interrupted => le_refl(Succ(rest.len())),
-                            Answer::failed(_) => (),
-                        };
-                        any(StandardInput::given(Answer::of(a.word), after.page))
-                    },
-                },
+            false => Received::refused(left, file, file.page, file),
+            true => {
+                let most: u64 := BitVec::of_nat(file.page.len());
+                let request := Linux::Request::read(file.number, most.to_nat());
+                let got := Thing::ask(file.raw.thing, request);
+                let page := Linux::in_part(file.page, (0: u64).to_nat(), most.to_nat(), got.fst.bytes);
+                let after := file with { raw = file.raw with { thing = got.snd }, page = page };
+                StandardInput::progress(left, file, after, page, got.fst.word, Thing::progress(file.raw.thing, request))
             },
         }
     }
@@ -416,7 +392,7 @@ namespace SplitDisk {
         match Nat::le_bool(4096, disk.page.len()) {
             true =>
                 Answer::less_inside(thing = λ (disk: SplitDisk) => disk.raw.thing, from = disk, _, _, Thing::asked_less(disk.raw.thing, _)),
-            false => (),
+            false => Answer::refused(left, disk, disk),
         }
     }
 
@@ -462,24 +438,18 @@ namespace SplitDisk {
     }
 
     priv theorem ask_preserves_tickets(d: SplitDisk): Insist(SameTickets, d, ask(d)) {
+        have any: ∀ raw: LinuxDisk, ∀ a: Answer<u64>, Insist(SameTickets, d, (a, d with { raw = raw })) :=
+            λ raw a => match a {
+                Answer::did(_) => ⟨Refl(), Refl()⟩,
+                Answer::interrupted => λ _ h => h,
+                Answer::failed(_) => ⟨Refl(), Refl()⟩,
+            };
         rw(ask, LinuxDisk::open);
         match Nat::le_bool(4096, d.page.len()) {
-            false => ⟨Refl(), Refl()⟩,
+            false => any(d.raw, Answer::of(LinuxDisk::wrong)),
             true => {
                 let got := Thing::ask(d.raw.thing, Linux::Request::open(Linux::name_in(d.page)));
-                let after := SplitDisk {
-                    raw: LinuxDisk { thing: got.snd },
-                    page: d.page,
-                    next_ticket: d.next_ticket,
-                    open_tickets: d.open_tickets,
-                    file_answers: d.file_answers,
-                };
-                have any: ∀ a: Answer<u64>, Insist(SameTickets, d, (a, after)) := λ a => match a {
-                    Answer::did(_) => ⟨Refl(), Refl()⟩,
-                    Answer::interrupted => λ _ h => h,
-                    Answer::failed(_) => ⟨Refl(), Refl()⟩,
-                };
-                any(Answer::of(got.fst.word))
+                any(LinuxDisk::mk(got.snd), Answer::of(got.fst.word))
             },
         }
     }

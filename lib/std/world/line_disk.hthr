@@ -100,18 +100,21 @@ namespace Filling {
     theorem asks_once(thing: Thing, r: Linux::Request):
         Once(thing.left(), Thing::ask(thing, r).snd.left(), Answer::of(Thing::ask(thing, r).fst.word))
     {
-        match thing {
-            Thing::mk(answers, asked) => match answers {
-                [] => Inl(Refl()),
-                [a, ..rest] => {
-                    have less: rest.len() < [a, ..rest].len() := le_refl(Succ(rest.len()));
-                    have any: ∀ answer: Answer<u64>, Once([a, ..rest].len(), rest.len(), answer) := λ answer => match answer {
-                        Answer::did(_) => Inr(less),
-                        Answer::interrupted => less,
-                        Answer::failed(_) => (),
-                    };
-                    any(Answer::of(a.word))
-                },
+        let answer := Thing::ask(thing, r);
+        let before := thing.left();
+        let after := answer.snd.left();
+        match Thing::progress(thing, r) {
+            Inl(zero) => {
+                have end: Once(before, after, Answer::of(0)) := { rw(Answer::of_zero); Inl(Refl()) };
+                eq_subst_l(λ (w: u64) => Once(before, after, Answer::of(w)), zero, end)
+            },
+            Inr(less) => {
+                have any: ∀ a: Answer<u64>, Once(before, after, a) := λ a => match a {
+                    Answer::did(_) => Inr(less),
+                    Answer::interrupted => less,
+                    Answer::failed(_) => (),
+                };
+                any(Answer::of(answer.fst.word))
             },
         }
     }
@@ -144,6 +147,11 @@ namespace Filling {
         }
     }
 
+    priv theorem refused(file: Filling, most: u64): Received::Less(left, file, came(file, most, Answer::of(-22))) {
+        rw(Answer::invalid_argument);
+        ()
+    }
+
     theorem less(file: Filling): Received::Less(left, file, receive(file)) {
         let all: u64 := BitVec::of_nat(file.page.len());
         rw(receive);
@@ -152,7 +160,7 @@ namespace Filling {
             if there: 3 <= file.number.to_nat() {
                 came_less(file, _, at_once(all - file.used), _, asks_once(file.raw.thing, _))
             } else {
-                ()
+                refused(file, at_once(all - file.used))
             }
         } else {
             ()

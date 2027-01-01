@@ -101,24 +101,30 @@ namespace LinuxDisk {
     }
 }
 
+// LinuxDisk and FilePool both reject invalid arguments with EINVAL.
+// A rejected call never consumes a reply and never retries.
+theorem Answer::invalid_argument: Answer::of(-22) = Answer::failed(Error::no_sense) {
+    Answer::of_error(22, by omega, by omega, λ eq => by omega)
+}
+
+theorem Answer::refused<F>(left: F → ℕ, from, after: F): Answer::Less(left, from, (Answer::of(-22), after)) {
+    rw(Answer::invalid_argument);
+    ()
+}
+
+theorem Received::refused<F>(left: F → ℕ, from: F, page: Text, after: F):
+    Received::Less(left, from, (StandardInput::given(Answer::of(-22), page), after))
+{
+    rw(Answer::invalid_argument);
+    ()
+}
+
 // Each answer is given once, so signals can't go on for ever.
 theorem Thing::asked_less(thing: Thing, r: Linux::Request):
     Answer::Less(Thing::left, thing, (Answer::of(Thing::ask(thing, r).fst.word), Thing::ask(thing, r).snd))
 {
-    match thing {
-        Thing::mk(answers, asked) => match answers {
-            [] => (),
-            [answer, ..rest] => {
-                let before := Thing { answers: [answer, ..rest], asked: asked };
-                let after := Thing { answers: rest, asked: asked ++ [r] };
-                have any: ∀ a: Answer<u64>, Answer::Less(Thing::left, before, (a, after)) := λ a => match a {
-                    Answer::interrupted => le_refl(Succ(rest.len())),
-                    _ => (),
-                };
-                any(Answer::of(answer.word))
-            },
-        },
-    }
+    let got := Thing::ask(thing, r);
+    Answer::progress(Thing::left, thing, got.snd, got.fst.word, Thing::progress(thing, r))
 }
 
 // # The disk
@@ -168,7 +174,7 @@ namespace StandardDisk {
         match Nat::le_bool(4096, disk.page.len()) {
             true =>
                 Answer::less_inside(thing = λ (disk: StandardDisk) => disk.raw.thing, from = disk, _, _, Thing::asked_less(disk.raw.thing, _)),
-            false => (),
+            false => Answer::refused(left, disk, disk),
         }
     }
 
@@ -231,38 +237,21 @@ namespace OpenedFile {
     theorem end(from: OpenedFile, page: Text, after: OpenedFile):
         Received::Less(left, from, (StandardInput::given(Answer::did(0), page), after))
     {
-        match page {
-            [] => (),
-            [_, .._] => (),
-        }
+        StandardInput::no_bytes(left, from, page, after)
     }
 
     // The answers end. If there is none left, that is the end of the file.
     theorem less(file: OpenedFile): Received::Less(left, file, receive(file)) {
         rw(receive, LinuxDisk::read, LinuxDisk::read_into);
         match Nat::le_bool(3, file.number.to_nat()) {
-            false => (),
-            true => match file {
-                OpenedFile::mk(number, LinuxDisk::mk(Thing::mk(answers, asked)), page) => match answers {
-                    [] => end(_, _, _),
-                    [a, ..rest] => {
-                        let from :=
-                            OpenedFile { raw: LinuxDisk { thing: Thing { answers: [a, ..rest], asked: asked } }, number: number, page: page };
-                        let most: u64 := BitVec::of_nat(page.len());
-                        let after := OpenedFile {
-                            raw: LinuxDisk { thing: Thing { answers: rest, asked: asked ++ [Linux::Request::read(number, most.to_nat())] } },
-                            number: number,
-                            page: Linux::in_part(page, (0: u64).to_nat(), most.to_nat(), a.bytes),
-                        };
-                        have any: ∀ answer: Answer<Text>, Received::Less(left, from, (answer, after)) := λ answer => match answer {
-                            Answer::did([]) => (),
-                            Answer::did([_, .._]) => le_refl(Succ(rest.len())),
-                            Answer::interrupted => le_refl(Succ(rest.len())),
-                            Answer::failed(_) => (),
-                        };
-                        any(StandardInput::given(Answer::of(a.word), after.page))
-                    },
-                },
+            false => Received::refused(left, file, file.page, file),
+            true => {
+                let most: u64 := BitVec::of_nat(file.page.len());
+                let request := Linux::Request::read(file.number, most.to_nat());
+                let got := Thing::ask(file.raw.thing, request);
+                let page := Linux::in_part(file.page, (0: u64).to_nat(), most.to_nat(), got.fst.bytes);
+                let after := file with { raw = file.raw with { thing = got.snd }, page = page };
+                StandardInput::progress(left, file, after, page, got.fst.word, Thing::progress(file.raw.thing, request))
             },
         }
     }

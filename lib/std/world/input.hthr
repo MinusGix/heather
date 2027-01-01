@@ -42,7 +42,8 @@ namespace StandardInput {
 
     fn left(input: StandardInput) → ℕ { input.thing.answers.len() }
 
-    theorem end(from: StandardInput, page: Text, after: StandardInput):
+    // Zero bytes end a read from any page, including a file's page.
+    theorem no_bytes<F>(left: F → ℕ, from: F, page: Text, after: F):
         Received::Less(left, from, (given(Answer::did(0), page), after))
     {
         match page {
@@ -51,26 +52,41 @@ namespace StandardInput {
         }
     }
 
-    // The answers end. If there is none left, that is the end of the input.
-    theorem fewer(input: StandardInput): Received::Less(left, input, receive(input)) {
-        match input {
-            StandardInput::mk(thing, page) => match thing {
-                Thing::mk(answers, asked) => match answers {
-                    [] => end(_, Linux::in_buffer([], page.len()), _),
-                    [a, ..rest] => {
-                        let from := StandardInput { thing: Thing { answers: [a, ..rest], asked: asked }, page: page };
-                        let after := receive(from).snd;
-                        have any: ∀ answer: Answer<Text>, Received::Less(left, from, (answer, after)) := λ answer => match answer {
-                            Answer::did([]) => (),
-                            Answer::did([_, .._]) => le_refl(Succ(rest.len())),
-                            Answer::interrupted => le_refl(Succ(rest.len())),
-                            Answer::failed(_) => (),
-                        };
-                        any(receive(from).fst)
-                    },
-                },
+    theorem end(from: StandardInput, page: Text, after: StandardInput):
+        Received::Less(left, from, (given(Answer::did(0), page), after))
+    {
+        no_bytes(left, from, page, after)
+    }
+
+    // Either we reached the end or the call used up a reply.
+    theorem progress<F>(
+        left: F → ℕ, from, after: F, page: Text, word: u64,
+        once: word = 0 ∨ left(after) < left(from),
+    ): Received::Less(left, from, (given(Answer::of(word), page), after)) {
+        match once {
+            Inl(zero) => {
+                have empty: Received::Less(left, from, (given(Answer::of(0), page), after)) := {
+                    rw(Answer::of_zero);
+                    no_bytes(left, from, page, after)
+                };
+                eq_subst_l(λ (w: u64) => Received::Less(left, from, (given(Answer::of(w), page), after)), zero, empty)
+            },
+            Inr(less) => {
+                have any: ∀ answer: Answer<Text>, Received::Less(left, from, (answer, after)) := λ answer => match answer {
+                    Answer::did([]) => (),
+                    Answer::did([_, .._]) => less,
+                    Answer::interrupted => less,
+                    Answer::failed(_) => (),
+                };
+                any(given(Answer::of(word), page))
             },
         }
+    }
+
+    theorem fewer(input: StandardInput): Received::Less(left, input, receive(input)) {
+        let got := fill(input);
+        progress(left, input, got.snd, got.snd.page, got.fst,
+            Thing::progress(input.thing, Linux::Request::read(0, input.page.len())))
     }
 }
 
