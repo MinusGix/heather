@@ -206,8 +206,12 @@ impl Module {
     pub fn reference_batch(&self, start: usize, batch: &[Checked]) -> k::Result<Vec<k::Decl>> {
         let mut id = u32::try_from(start).map_err(|_| k::Error::Overflow)?;
         let mut out = Vec::with_capacity(batch.len());
+        // A loop and the proof of its equation often have the same
+        // body in both declarations. Preserve that sharing as on the wire.
+        let db = self.db.borrow();
+        let mut reference = Reference { export: db.exporter() };
         for decl in batch {
-            let exported = self.reference_input(decl, self.arity(id))?;
+            let exported = reference.input(decl, self.arity(id))?;
             id = id.checked_add(u32::try_from(decl.width()).map_err(|_| k::Error::Overflow)?)
                 .filter(|&n| n as usize <= self.len()).ok_or(k::Error::InvalidBlock)?;
             out.push(exported);
@@ -216,23 +220,36 @@ impl Module {
     }
 
     pub(super) fn reference_input(&self, decl: &Checked, univ_params: u16) -> k::Result<k::Decl> {
+        Reference { export: self.db.borrow().exporter() }.input(decl, univ_params)
+    }
+}
+
+struct Reference<F> { export: F }
+
+impl<F: FnMut(K) -> k::Result<k::Expr>> Reference<F> {
+    fn list(&mut self, xs: &[K]) -> k::Result<Vec<k::Expr>> {
+        xs.iter().copied().map(&mut self.export).collect()
+    }
+
+    fn fields(&mut self, fs: &[k1_arena::check::FieldDecl]) -> k::Result<Vec<k::FieldDecl>> {
         use k1_arena::check::FieldDecl;
-        let export = |x| self.db.borrow().export(x);
-        let list = |xs: &[K]| xs.iter().copied().map(export).collect::<k::Result<Vec<_>>>();
-        let fields = |fs: &[FieldDecl]| fs.iter().map(|f| Ok(match f {
-            FieldDecl::Plain(t) => k::FieldDecl::Plain(export(*t)?),
+        fs.iter().map(|f| Ok(match f {
+            FieldDecl::Plain(t) => k::FieldDecl::Plain((self.export)(*t)?),
             FieldDecl::Rec { member, tele, indices } => k::FieldDecl::Rec {
-                member: *member, tele: list(tele)?, indices: list(indices)?,
+                member: *member, tele: self.list(tele)?, indices: self.list(indices)?,
             },
-        })).collect::<k::Result<Vec<_>>>();
+        })).collect()
+    }
+
+    fn input(&mut self, decl: &Checked, univ_params: u16) -> k::Result<k::Decl> {
         Ok(match decl {
-            Checked::Term(CheckedTerm { decl: Decl::Axiom(t), .. }) => k::Decl::Axiom { univ_params, ty: export(*t)? },
+            Checked::Term(CheckedTerm { decl: Decl::Axiom(t), .. }) => k::Decl::Axiom { univ_params, ty: (self.export)(*t)? },
             Checked::Term(CheckedTerm { decl: d @ (Decl::Def(t,b) | Decl::Theorem(t,b)), .. }) => k::Decl::Def {
-                univ_params, ty: export(*t)?, body: export(*b)?, reducible: matches!(d, Decl::Def(..)),
+                univ_params, ty: (self.export)(*t)?, body: (self.export)(*b)?, reducible: matches!(d, Decl::Def(..)),
             },
             Checked::Coind(b) => k::Decl::CoInd(k::CoIndDecl {
-                univ_params: b.univ_params, params: list(&b.params)?, indices: list(&b.indices)?,
-                sort: b.sort.clone(), fields: fields(&b.fields)?,
+                univ_params: b.univ_params, params: self.list(&b.params)?, indices: self.list(&b.indices)?,
+                sort: b.sort.clone(), fields: self.fields(&b.fields)?,
             }),
             Checked::Block(b) => {
                 let mut members = vec![];
@@ -240,13 +257,29 @@ impl Module {
                     let mut ctors = vec![];
                     for c in &m.ctors {
                         ctors.push(k::CtorDecl {
-                            fields: fields(&c.fields)?, result_indices: list(&c.result_indices)?,
+                            fields: self.fields(&c.fields)?, result_indices: self.list(&c.result_indices)?,
                         });
                     }
-                    members.push(k::IndDecl { indices: list(&m.indices)?, sort: m.sort.clone(), ctors });
+                    members.push(k::IndDecl { indices: self.list(&m.indices)?, sort: m.sort.clone(), ctors });
                 }
-                k::Decl::IndBlock(k::IndBlock { eta: b.eta, univ_params: b.univ_params, params: list(&b.params)?, members })
+                k::Decl::IndBlock(k::IndBlock { eta: b.eta, univ_params: b.univ_params, params: self.list(&b.params)?, members })
             }
         })
     }
+}
+
+#[test]
+fn exporting_a_batch_preserves_sharing_without_changing_the_wire() {
+    let mut m = Module::with_interning(true);
+    let mut batch = Vec::new();
+    let source = "fn f(n: Nat) → Nat { Succ(n) } fn g(n: Nat) → Nat { Succ(n) }";
+    m.extend_with(&s::parse_file(source), |d| batch.push(d)).unwrap();
+    let together = m.reference_batch(0, &batch).unwrap();
+    let separate: Vec<_> = batch.iter().map(|d| m.reference_input(d, 0).unwrap()).collect();
+    assert_eq!(k::wire::encode(&together).unwrap(), k::wire::encode(&separate).unwrap());
+    let [k::Decl::Def { body: f, .. }, k::Decl::Def { body: g, .. }] = together.as_slice() else { panic!() };
+    assert!(std::ptr::eq(&**f, &**g));
+    let mut small = k::Env::default();
+    for d in &together { small.add(d, 100_000).unwrap(); }
+    k1_arena::check_decls_doubting(&together, 1).unwrap();
 }

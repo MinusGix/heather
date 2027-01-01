@@ -164,6 +164,5 @@ theorem t: below(from(0, {n})) == true {{ Refl() }}")) },
     Case { import: "std/core/option.hthr", ..case("matches that change it", 10, |n| format!("fn f(o: Option<Nat>, x: Nat) → Nat {{ let mut t = x; {} t }}",
         join(n, " ", |_| "match o { Some(v) => { t := Succ(t); }, None => {} }".into()))) },
     Case { import: "std/core/loop.hthr", ..case("statements in a loop", 10, |n| format!("fn sum(xs: List<Nat>) → Nat {{ let mut s := 0; for x in xs {{ {} }} s }}", join(n, " ", |_| "s := Succ(s);".into()))) },
-    Case { import: "std/word.hthr", issue: Some(("small-kernel-repeats-shared-terms", &[2])),
-        ..case("variables in a loop", 8, while_state) },
+    Case { import: "std/word.hthr", ..case("variables in a loop", 8, while_state) },
 ];

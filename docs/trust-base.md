@@ -231,6 +231,7 @@ what you trust, and every one belongs in this table.
 
 | Shortcut | Stands for | Why we believe it | Status |
 | --- | --- | --- | --- |
+| Sharing exported subterms across declarations in a [batch](../crates/k1-arena/src/convert.rs) | rebuilding the same K1 expression at each root | Each exporter borrows one immutable arena. A validated ID names the same node and children throughout that borrow. Rewinding or replacing the arena requires a new exporter. [Tests](../crates/k1-arena/src/tests.rs) check reuse after rewind and replay a valid and an invalid proof in both kernels. The [bridge test](../crates/elab-v2-arena/src/bridge.rs) compares the bytes with separate exports. | in use |
 | Numbers stored as binary values, of any size | that many successors of zero | the small kernel stores them too, but only adds or takes away 1 | in use |
 | Holding `1000 + x` as "1000 successors, then `x`" | the same successors, one at a time | code review, and tests with unknown `x` | in use |
 | Adding a known number in one go | addition's own steps | the step is matched exactly: it adds one successor and does nothing else | in use |

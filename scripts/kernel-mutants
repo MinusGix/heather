@@ -89,6 +89,7 @@ CHOSEN = [(SAME, *c) for c in [
     ("arena", "a binder forgets the far variables", BITS, "free |= child.free >> tag.binds(i);"),
     ("arena", "a variable from 64 on takes the bit of a near one", BIT, "1 << (a[0] & 63)"),
     ("arena", "a variable from 64 on has no bit", BIT, "1u64.checked_shl(a[0]).unwrap_or(0)"),
+    ("convert", "export reuses the preceding root", "built.get(&root)", "built.get(&ExprId(root.0.saturating_sub(1)))"),
     # Bytecode VM (`vm.rs`) soundness invariants.
     ("vm", "VM forgets the environment of an open term", "self.enter_ast(expr, env,", "self.enter_ast(expr, self.vm.root(self.vm.env_ls(env)),"),
     ("vm/collect", "VM loses the saved value on a bail", "copy.cell(original);", "*original = VmThunk::BlackHole;"),
