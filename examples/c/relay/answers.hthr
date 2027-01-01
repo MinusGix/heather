@@ -1,0 +1,72 @@
+// Facts about the observations of a pointer wrapper. The handler
+// depends on the reply, even when a service has several transitions.
+export import self::eval;
+import std::core::option;
+
+namespace C::Source::Relay {
+    theorem Follows::unique(
+        { h: Option<Text> }, { r: Option<u32> }, { x, y: Exit },
+        a: Follows(h, r, x),
+        b: Follows(h, r, y),
+    ): x = y {
+        match h {
+            None => {
+                have left: x = Exit::normal := a;
+                have right: y = Exit::normal := b;
+                left.trans(right.symm)
+            },
+            Some(f) => match r {
+                None => false_elim(a),
+                Some(k) => match a {
+                    Inl(ok) => match b {
+                        Inl(other) => ok.right.trans(other.right.symm),
+                        Inr(err) => false_elim(err.left(ok.left)),
+                    },
+                    Inr(err) => match b {
+                        Inl(ok) => false_elim(err.left(ok.left)),
+                        Inr(other) => err.right.trans(other.right.symm),
+                    },
+                },
+            },
+        }
+    }
+
+    // At this argument and starting state, not globally. No existence
+    // or termination is required.
+    fn Context::Functional<A, S>(q: Context<A, S>, f: Text) → Sort {
+        (a, b: Option<u32>) → (s, t: S) → q.Call(f, a, s) → q.Call(f, b, t) → (a = b ∧ s = t)
+    }
+
+    theorem Run::agrees<A, S>(
+        { q: Context<A, S> }, { src: Text }, { d: Definition }, { s, t: S }, { x, y: Exit }, a: Run(q, src, d, s, x),
+        b: Run(q, src, d, t, y),
+        same: a.reply = b.reply,
+    ): x = y {
+        have e := a.next;
+        rw(same) in e;
+        Follows::unique(e, b.next)
+    }
+
+    theorem Run::compare<A, S>(
+        { q: Context<A, S> }, { src: Text }, { d: Definition }, { s, t: S }, { x, y: Exit }, a: Run(q, src, d, s, x),
+        b: Run(q, src, d, t, y),
+        single: q.Functional(d.call),
+    ): a.reply = b.reply ∧ s = t ∧ x = y {
+        let both := single(a.reply, b.reply, s, t, a.called, b.called);
+        ⟨both.left, both.right, a.agrees(b, both.left)⟩
+    }
+
+    theorem Run::normal<A, S>(
+        { q: Context<A, S> }, { src: Text }, { d: Definition }, { s: S }, { x: Exit },
+        a: Run(q, src, d, s, x),
+        success: q.Succeeds(d.call),
+    ): x = Exit::normal {
+        have decision := a.next;
+        have finish: (h: Option<Text>) → d.failure = h → x = Exit::normal :=
+            λ h eq => match h {
+                None => { rw(eq) in decision; decision },
+                Some(f) => guarded(q, d, f, eq, a.reply, a.called, decision, success),
+            };
+        finish(d.failure, Refl())
+    }
+}
