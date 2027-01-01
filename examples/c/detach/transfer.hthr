@@ -37,6 +37,8 @@ namespace C::Object::Detach {
         sp: z.gpr.rsp = c.frame.before(v).sp,
         up: z.flags.df = y.flags.df,
         cursor: b.cursor(c.route.body.abi, z) = map.at(local),
+        owner: c.frame.retained(c.route.body.abi, z).fst = arg,
+        bytes: (p: Linear) → z.mem(p) = b.slots(y).inspect(y.mem).result(y.mem)(p),
         mem: map.RepresentsPointers(out, z.mem),
     }
 }
@@ -84,6 +86,12 @@ namespace C::Source::Links::Queue {
                     p.sp.trans(start.sp),
                     p.up,
                     { rw(-link.abi, p.cursor); start.local(checked, link.abi).trans(home.symm) },
+                    {
+                        have kept := p.owner;
+                        rw(link.abi, start.saved) in kept;
+                        kept
+                    },
+                    λ a => (p.mem(a)),
                     map.transport(out, λ _ => Refl(), same),
                 )
             })

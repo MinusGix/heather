@@ -1,0 +1,93 @@
+// The final theorem for the callback loop. The client picks the
+// representation to maintain between calls. Each link can have
+// its own invariant and its own implementation of those calls.
+export import self::first;
+import std::data::list::list;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Dequeue {
+    struct Batch(s: Detach::SourceCode, j: Detach::Site, t: Detach::Task, p: Detach::Protocol) {
+        stable: Store::Subobject::Stable(j.runtime, s.site, s.layout, t.owner, j.handle, j.heap),
+        live: j.Matches(t, p),
+        fits: t.jobs.len() <= 2147483647,
+    }
+
+    struct Client(s: Detach::SourceCode, a: Detach::Version, f: Plan, j: Detach::Site, t: Detach::Task, p: Detach::Protocol) {
+        caller: Detach::Client(s, a, j, t, p),
+        inv: Invariant,
+        allow: Run::mk(s, a, f, caller.scene(), t, p).admits(inv),
+        calls: Service(Run::mk(s, a, f, caller.scene(), t, p), inv),
+    }
+
+    fn Run::detached(r: Run, v: View) → Sort {
+        Detach::Outcome(r.source, r.version, r.scene, r.task, r.protocol, v)
+    }
+
+    struct Result(r: Run, inv: Invariant, j: Detach::Site, w: View) {
+        v: View,
+        prefix: r.detached(v),
+        loop: Completed(r, inv, prefix.result.n, r.task.jobs, 0, w),
+        both: Detach::Both(r.source, j, r.task, r.protocol, prefix.m, loop.out, r.task.jobs.map(r.event)),
+    }
+
+    struct Execution(r: Run, inv: Invariant, j: Detach::Site) {
+        live: Live(r),
+        prefix: Eventually(r.own(), r.detached, r.scene.v),
+        calls: (v: View) → (done: r.detached(v)) → Trace(r, inv, done.result.n, r.task.jobs, 0, v),
+        reaches: Eventually(r.own(), Result(r, inv, j), r.scene.v),
+    }
+
+    namespace Client({ s: Detach::SourceCode }, { a: Detach::Version }, { f: Plan },
+        { j: Detach::Site }, { t: Detach::Task }, { p: Detach::Protocol }, client: Client(s, a, f, j, t, p)) {
+        fn run → Run { Run::mk(s, a, f, client.caller.scene(), t, p) }
+
+        fn executed → Sort(1) { Execution(client.run(), client.inv, j) }
+
+        theorem follow(
+            { x: Source::Owner::Input },
+            impl: Detach::Implementation(s, x, a), verified: Verified(s, a, f), entry: j.Entry(s, t),
+            batch: Batch(s, j, t, p), prefix: client.caller.reaches(),
+        ): client.executed() {
+            let r := client.run();
+            let inv := client.inv;
+            let live := launch(r := r, impl, verified, client.caller.installed);
+            have calls: (v: View) → (done: r.detached(v)) → Trace(r, inv, done.result.n, t.jobs, 0, v) :=
+                λ v done => start(live, inv := inv, client.allow, client.calls, batch.fits, done.result.loop);
+            let goal := Result(r, inv, j);
+            Execution::mk(live, prefix, calls, Eventually::then(own := r.own(), P := r.detached,
+                Q := goal, v := r.scene.v, prefix, λ v done => {
+                    let m := done.result.n;
+                    have fits: 0 + t.jobs.len() <= 2147483647 := { rw(add_left_zero); batch.fits };
+                    have path := flatten(r := r, inv := inv, impl.read, m, t.jobs, 0, v, fits, calls(v, done));
+                    Eventually::weaken(own := r.own(), P := Completed(r, inv, m, t.jobs, 0),
+                        Q := goal, v := v, path, λ w ran =>
+                        Result::mk(v, done, ran, Detach::Outcome::source(done,
+                            impl.read, entry, batch.live, ran.loop)))
+                }))
+        }
+    }
+
+    struct Linked(s: Detach::SourceCode, a, b: Detach::Version, f, g: Plan) {
+        pair: Detach::Pair(s, a, b),
+        before: Verified(s, a, f),
+        after: Verified(s, b, g),
+    }
+
+    fn Agreement(s: Detach::SourceCode, a, b: Detach::Version, f, g: Plan) → Sort(1) {
+        (j: Detach::Site) → (t: Detach::Task) → (p: Detach::Protocol) → Batch(s, j, t, p)
+            → (first: Client(s, a, f, j, t, p)) → (second: Client(s, b, g, j, t, p))
+            → j.Entry(s, t) ∧ first.executed() ∧ second.executed()
+    }
+
+    theorem Linked::agreement(
+        { s: Detach::SourceCode }, { a, b: Detach::Version }, { f, g: Plan },
+        l: Linked(s, a, b, f, g),
+    ): Agreement(s, a, b, f, g) {
+        λ j t p batch first second => {
+            have out := l.pair.run(batch.stable, first.caller, second.caller);
+            ⟨out.left, first.follow(l.pair.before, l.before, out.left, batch, out.right.left),
+                second.follow(l.pair.after, l.after, out.left, batch, out.right.right)⟩
+        }
+    }
+}

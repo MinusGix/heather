@@ -74,7 +74,7 @@ def block(row):
     prefix = displacement(row)
     head, rear = [f"v.gpr.{base} + bv({(prefix + i) % (1 << 64)}, 64)" for i in (0, 8)]
     other = "v.gpr.rsp + bv(40, 64)" if windows else "v.gpr.rsp + bv(8, 64)"
-    finish = "Passed::mk(Refl(), Refl(), Refl(), Refl(), Refl(), "
+    finish = "Passed::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), "
     early = str(vector).lower()
     if vector:
         fast = ([] if windows else ["aligned"]) + ["Rights::writing(_, 16, a.perm.stack)", finish + "a.packed(yes))"]

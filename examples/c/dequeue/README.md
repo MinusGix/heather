@@ -5,6 +5,31 @@ checks for cancellation and calls `w->done(w, err)`. The source,
 [detached batch](../../../docs/surveys/c-libuv-detach.md) and the
 [compiled loop](../dequeue_assembly.py) share the same function input.
 
+## Check a pair
+
+Start with the [queue build and unlock checks](../queue/README.md#check-the-instructions-between-lock-and-unlock).
+Use the same `uv-owner` directory and a fresh output directory. The
+proof queries cover all eight host and thread-pool compiler pairs.
+
+```sh
+python3 examples/c/queue_dequeue.py target/uv-detach target/uv-owner \
+  --out target/uv-loops --controls
+```
+
+Read `LinuxGccGcc/dequeue.hthr` for an example. The two Linux policies
+can be different. `checked` joins the registration and release proof
+to both loop paths. `loops` applies [`Linked::agreement`](client.hthr).
+Each client gets the route to the actual unlock reply, a machine
+trace of the calls from there, and a final machine state related to
+both C runs. They share a sequence of events. Callback effects on
+the rest of memory may differ between runs.
+
+The service contracts and the notification handoff are hypotheses.
+The theorem stops at the suffix after the loop, before the optional
+metrics updates. For a different compiler or register allocation,
+extend [the proposer](../dequeue_assembly.py) and recheck the code
+against the instruction decoder and the object symbol tables.
+
 ## Read a proof from the middle
 
 1. [`Trace`](trace.hthr) describes execution from the first test to

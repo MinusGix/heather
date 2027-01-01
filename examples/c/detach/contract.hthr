@@ -39,6 +39,11 @@ namespace C::Object::Detach {
         home: map.at(t.local) = a.path.work.frame.before(e.v).sp + bv(Work::home(a.path.work.route.body.abi), 64),
     }
 
+    struct Released(a: Version, e: Scene, t: Task, m: Source::Links::Queue::State, mem: Bytewise) {
+        image: Image(a, e, t, m, mem),
+        post: e.post(m, image.map, mem),
+    }
+
     fn offered(
         s: SourceCode,
         a: Version,
@@ -51,7 +56,7 @@ namespace C::Object::Detach {
     ) → Forward::Contract(t.release(s, sync, m)) {
         Forward::Contract::mk(map.at,
             λ v => Sent(a.leave, e.own, e.bias, e.arg, z, v) ∧ map.RepresentsPointers(m.heap, v.mem),
-            λ n w => Image(a, e, t, n, w.mem))
+            λ n w => Released(a, e, t, n, w.mem))
     }
 
     struct Supply(s: SourceCode, a: Version, e: Scene, t: Task, sync: Sync,

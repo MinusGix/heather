@@ -10,9 +10,11 @@ import x86::Thread::View::{ View };
 namespace C::Object::Detach {
     struct LoopStart(a: Version, e: Scene, t: Task, n: Source::Links::Queue::State, w: View) {
         image: Image(a, e, t, n, w.mem),
+        post: e.post(n, image.map, w.mem),
         pc: w.rip = a.path.work.route.pc(e.bias) + bv(a.leave.block.stop + 5, 64),
         sp: w.gpr.rsp = a.path.work.frame.before(e.v).sp,
         cursor: a.leave.block.cursor(a.path.work.route.body.abi, w) = image.map.at(t.local),
+        owner: a.path.work.frame.retained(a.path.work.route.body.abi, w).fst = e.arg,
         up: w.flags.df = false,
         ready: Source::Links::Queue::Ready(t.local, t.batch.pending, n, t.jobs),
     }
@@ -46,15 +48,22 @@ namespace C::Object::Detach {
                 rw(r.normal(ok)) in r;
                 r
             };
-            have img: Image(a, e, t, n, w.mem) := { rw(back.memory); reply.answer.reports.seen };
+            have released: Released(a, e, t, n, w.mem) := { rw(back.memory); reply.answer.reports.seen };
+            let img := released.image;
             have ready := keeps.keeps(held.next(impl), t.jobs, held.input.detach(held.move(impl)), n, normal);
             have local: a.leave.block.cursor(a.path.work.route.body.abi, w) = map.at(t.local) := {
                 have saved := back.cursor;
                 rw(-impl.leave.abi) in saved;
                 saved.trans(reached.cursor)
             };
-            Published::mk(n, normal, LoopStart::mk(img, back.pc.trans(impl.leave.entry.next(e.bias)),
-                back.sp.trans(reached.sp), local.trans(held.home).trans(img.home.symm), back.up, ready))
+            have owner: a.path.work.frame.retained(a.path.work.route.body.abi, w).fst = e.arg := {
+                have other := back.other;
+                rw(-impl.leave.abi) in other;
+                rw(Work::Prologue::retained, back.saved, other);
+                reached.owner
+            };
+            Published::mk(n, normal, LoopStart::mk(img, released.post, back.pc.trans(impl.leave.entry.next(e.bias)),
+                back.sp.trans(reached.sp), local.trans(held.home).trans(img.home.symm), owner, back.up, ready))
         }
 
         theorem call(

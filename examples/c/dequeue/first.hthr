@@ -1,0 +1,57 @@
+// A release provider can restrict its output to the particular
+// maps and states supported by the next service. No second unlock
+// is performed to establish the loop invariant.
+export import self::flat;
+import std::data::list::list;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Dequeue {
+    fn Run::admits(r: Run, inv: Invariant) → Sort {
+        (m: Source::Links::Queue::State) → (map: Transfer::Layout(m.world.space)) → (mem: Bytewise)
+            → r.scene.post(m, map, mem)
+                → r.ready(m, r.task.jobs)
+                → Permit(r, m.world.space, map, r.task.jobs) ∧ inv(m, map, r.task.jobs, 0, mem)
+    }
+
+    theorem begin(
+        { r: Run }, { inv: Invariant },
+        live: Live(r),
+        allow: r.admits(inv),
+        { m: Source::Links::Queue::State }, { v: View },
+        entry: Detach::LoopStart(r.version, r.scene, r.task, m, v),
+    ): At(r, inv, m, r.task.jobs, 0, v) {
+        let given := allow(m, entry.image.map, v.mem, entry.post, entry.ready);
+        let p := Point::mk(r := r, m := m, xs := r.task.jobs, v := v,
+            entry.image, given.left, entry.ready, entry.sp, entry.up, live.verified.same(v).trans(entry.owner));
+        have first := live.verified.paths.first(r.own(), r.scene.bias, v, live.program, entry.pc, p.access);
+        rw(entry.cursor, entry.image.home) in first;
+        At::mk(p, given.right, Check::mk((), live.full(first)))
+    }
+
+    // The C loop counts from zero. Each transition consumes a job,
+    // so its safety bound coincides with the size of the batch.
+    theorem start(
+        { r: Run }, { inv: Invariant },
+        live: Live(r),
+        allow: r.admits(inv),
+        service: Service(r, inv),
+        fits: r.task.jobs.len() <= 2147483647,
+        { m: Source::Links::Queue::State }, { v: View },
+        entry: Detach::LoopStart(r.version, r.scene, r.task, m, v),
+    ): Trace(r, inv, m, r.task.jobs, 0, v) {
+        trace(live, service, m, r.task.jobs, 0, v, begin(live, allow, entry), by omega)
+    }
+
+    theorem drain(
+        { r: Run }, { inv: Invariant },
+        live: Live(r),
+        allow: r.admits(inv),
+        service: Service(r, inv),
+        fits: r.task.jobs.len() <= 2147483647,
+        { m: Source::Links::Queue::State }, { v: View },
+        entry: Detach::LoopStart(r.version, r.scene, r.task, m, v),
+    ): Eventually(r.own(), Completed(r, inv, m, r.task.jobs, 0), v) {
+        flatten(r := r, inv := inv, live.read, m, r.task.jobs, 0, v, by omega, start(live, allow, service, fits, entry))
+    }
+}

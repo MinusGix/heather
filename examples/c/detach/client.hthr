@@ -32,12 +32,13 @@ namespace C::Object::Detach {
         model: Work::Realization(p.ask(s, t)),
         lock: Work::Service(a.path.work, a.acquire, own, bias, map.at(t.place(s).mutex), v,
             p.ask(s, t), model.using(map), s.lock.defn),
-        valid: Valid(s, a, Scene::mk(own, bias, map.at(t.place(s).mutex), v), t, p, model.using(map)),
+        post: Post,
+        valid: Valid(s, a, Scene::mk(own, bias, map.at(t.place(s).mutex), v, post), t, p, model.using(map)),
     }
 
     namespace Client({ s: SourceCode }, { a: Version }, { j: Site }, { t: Task }, { p: Protocol },
         client: Client(s, a, j, t, p)) {
-        fn scene → Scene { Scene::mk(client.own, client.bias, client.map.at(t.place(s).mutex), client.v) }
+        fn scene → Scene { Scene::mk(client.own, client.bias, client.map.at(t.place(s).mutex), client.v, client.post) }
 
         theorem installed: Installed(a, client.scene()) {
             let r := client.calls.notified;

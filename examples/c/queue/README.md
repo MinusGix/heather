@@ -122,3 +122,6 @@ that directory's checked modules in its own output. Its `agreement.hthr`
 is a complete example of using [`Pair::agreement`](../detach/end.hthr).
 See the [experiment](../../../docs/surveys/c-libuv-detach.md) for
 assumptions, timings and the boundary between machine and source results.
+
+The [loop proof](../dequeue/README.md) continues through the compiled
+removals and calls. It reuses the `uv-detach` inputs above.

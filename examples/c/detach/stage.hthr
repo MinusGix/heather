@@ -20,11 +20,19 @@ namespace C::Object::Detach {
         s.profile.at(s.layout, t.owner, t.local)
     }
 
+    // Each client chooses a postcondition on the release service.
+    // This can constrain the returned address map and preserve
+    // facts about memory outside the heap, such as stack saves.
+    fn Post → Sort(1) {
+        (m: Source::Links::Queue::State) → Transfer::Layout(m.world.space) → Bytewise → Sort
+    }
+
     struct Scene {
         own: Rights,
         bias: Linear,
         arg: Linear,
         v: View,
+        post: Post,
     }
 
     struct Installed(a: Version, e: Scene) {

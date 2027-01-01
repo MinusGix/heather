@@ -27,6 +27,9 @@ The conclusion does not depend on replaying a nondeterministic unlock
 to get a more convenient state. [`Outcome::source`](../../examples/c/detach/source.hthr)
 also accepts a particular loop execution, which lets a subsequent proof
 supply the calls it observed.
+The [machine loop proof](../../examples/c/dequeue/README.md)
+does this by recording each visit to a completion function together
+with the heap it actually receives on return.
 
 ## Checking the real link
 
@@ -45,7 +48,7 @@ notification contract remain outside the instruction proof.
 
 ## Rechecking both bindings and the composition
 
-Each row checks one **pair** of links. The first compiler builds the
+Each row checks one **pair** of links at `1b8ab2d92`. The first compiler builds the
 host, the second builds the thread pool. Setup opens the fixed
 dependencies once. The first and median times are costs of checking a
 module with eight entries in that session. The median is over 15
