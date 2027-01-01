@@ -42,7 +42,8 @@ const TAG_CTOR: u64 = 7;        // payload = heap idx: [id | (argc << 32), ls, a
 const TAG_PAIR: u64 = 8;        // payload = heap idx: [ty, fst, snd]
 const TAG_CLOSURE: u64 = 9;     // payload = heap idx: [unit_idx | (chunk << 32), ls | (applied << 32), cap_len, caps...]
 const TAG_THUNK: u64 = 10;      // payload = thunk_idx
-const TAG_PLUS: u64 = 11;       // payload = heap idx: [nat_val, rest_val]
+const TAG_PLUS: u64 = 11;       // payload = heap idx: [nat_val, rest_val | PLUS_EXACT]
+const PLUS_EXACT: u64 = u64::MAX;
 const TAG_NODE: u64 = 12;       // payload = heap idx: [tag | (arity << 32), kids...]
 const TAG_PAP: u64 = 13;        // payload = heap idx: [id | (argc << 32), ls, args...]
 const TAG_BIND: u64 = 14;       // payload = heap idx: [tag | (unit_idx << 32), chunk | (ls << 32), dom_val, cap_len, caps...]
@@ -792,7 +793,8 @@ impl VmRuntime {
             TAG_ATOM if (v.payload() >> 32) as u32 == Zero as u32 => Some((VmVal::nat_small(0), None)),
             TAG_PLUS => {
                 let off = v.payload() as usize;
-                Some((VmVal(self.heap[off]), Some(VmVal(self.heap[off + 1]))))
+                let rv = self.heap[off + 1];
+                Some((VmVal(self.heap[off]), (rv != PLUS_EXACT).then_some(VmVal(rv))))
             }
             _ => None,
         }
@@ -826,6 +828,10 @@ impl VmRuntime {
             TAG_NAT_SMALL => v.payload() == 0,
             TAG_ATOM => (v.payload() >> 32) as u32 == Zero as u32,
             TAG_NAT_BIG => self.heap[v.payload() as usize] == 0,
+            TAG_PLUS => {
+                let off = v.payload() as usize;
+                self.heap[off + 1] == PLUS_EXACT && self.nat_is_zero(VmVal(self.heap[off]))
+            }
             _ => false,
         }
     }
@@ -843,6 +849,14 @@ impl VmRuntime {
                     _ => None,
                 }
             }
+            TAG_PLUS => {
+                let off = v.payload() as usize;
+                if self.heap[off + 1] == PLUS_EXACT {
+                    self.nat_as_u64(VmVal(self.heap[off]))
+                } else {
+                    None
+                }
+            }
             _ => None,
         }
     }
@@ -855,6 +869,14 @@ impl VmRuntime {
                 let off = v.payload() as usize;
                 let len = self.heap[off] as usize;
                 self.heap[off + 1..off + 1 + len].to_vec()
+            }
+            TAG_PLUS => {
+                let off = v.payload() as usize;
+                if self.heap[off + 1] == PLUS_EXACT {
+                    self.nat_limbs(VmVal(self.heap[off]))
+                } else {
+                    vec![]
+                }
             }
             _ => vec![],
         }
@@ -5268,6 +5290,9 @@ impl Checker<'_> {
                 self.vm.vm_rt.conts.push(VmCont::TotalNat { acc: next_acc, orig: rest });
                 *force_target = Some(rest);
             }
+            Some((m, None)) if self.vm.vm_rt.nat_is_zero(acc) => {
+                *cur_val = Some(m);
+            }
             _ if self.vm.vm_rt.nat_is_zero(acc) => {
                 *cur_val = Some(v);
             }
@@ -5405,11 +5430,12 @@ impl Checker<'_> {
     }
 
     /// Gather already-evaluated `Plus` chains (matching `value.rs::gathered`) without
-    /// forcing any unevaluated thunks, and memoize the collapsed value back into `orig`.
+    /// forcing any unevaluated thunks, and memoize the collapsed value back into `orig` / `v`.
     fn gather_vm_nat(&mut self, v: VmVal, orig: VmVal) -> VmResult<Option<(VmVal, Option<VmVal>)>> {
-        let Some((mut acc, mut rest)) = self.vm.vm_rt.split_nat(v) else {
+        let Some((first, mut rest)) = self.vm.vm_rt.split_nat(v) else {
             return Ok(None);
         };
+        let mut acc = first;
         let mut collapsed = false;
         while let Some(r) = rest {
             let next_v = match r.tag() {
@@ -5426,9 +5452,16 @@ impl Checker<'_> {
             rest = next_rest;
             collapsed = true;
         }
-        if collapsed && orig.tag() == TAG_THUNK {
-            let joined = self.vm_nat_join(acc, rest)?;
-            self.vm.vm_rt.thunks[orig.payload() as usize] = VmThunk::Done(joined);
+        if collapsed && !self.vm_nat_cmp(acc, first)?.is_eq() {
+            if orig.tag() == TAG_THUNK {
+                let joined = self.vm_nat_join(acc, rest)?;
+                self.vm.vm_rt.thunks[orig.payload() as usize] = VmThunk::Done(joined);
+            }
+            if v.tag() == TAG_PLUS {
+                let off = v.payload() as usize;
+                self.vm.vm_rt.heap[off] = acc.0;
+                self.vm.vm_rt.heap[off + 1] = rest.map_or(PLUS_EXACT, |r| r.0);
+            }
         }
         Ok(Some((acc, rest)))
     }
@@ -5520,9 +5553,9 @@ impl Checker<'_> {
                         }
                     }
                     (Want::Number, Op::Word(family, word_op)) => {
-                        if matches!(self.vm.vm_rt.split_nat(arg), Some((_, None))) {
-                            self.vm.vm_rt.cont_args[args_off as usize + at] = arg.0;
-                            if step == 0 && self.vm.vm_rt.nat_is_zero(arg) {
+                        if let Some((n, None)) = self.vm.vm_rt.split_nat(arg) {
+                            self.vm.vm_rt.cont_args[args_off as usize + at] = n.0;
+                            if step == 0 && self.vm.vm_rt.nat_is_zero(n) {
                                 return self.finish_fast_op(id, Op::Word(family, word_op), args_off, active_frame, cur_val, force_target);
                             }
                             step += 1;
@@ -5546,7 +5579,7 @@ impl Checker<'_> {
                                 || !matches!(op, Op::Mul | Op::DivMod)
                                 || matches!(self.vm.vm_rt.split_nat(VmVal(self.vm.vm_rt.cont_args[args_off as usize])), Some((_, None))))
                         {
-                            self.vm.vm_rt.cont_args[args_off as usize + at] = arg.0;
+                            self.vm.vm_rt.cont_args[args_off as usize + at] = n.0;
                             step += 1;
                             continue;
                         }
@@ -5590,7 +5623,14 @@ impl Checker<'_> {
         if let Op::Word(family, word_op) = op {
             let Some(&wt) = self.db.words.get(&family) else { return Err(VmErr::Bail) };
             let ok = match want {
-                Want::Number => matches!(self.vm.vm_rt.split_nat(v), Some((_, None))),
+                Want::Number => {
+                    if let Some((n, None)) = self.vm.vm_rt.split_nat(v) {
+                        self.vm.vm_rt.cont_args[args_off as usize + at] = n.0;
+                        true
+                    } else {
+                        false
+                    }
+                }
                 Want::Word => self.vm.vm_rt.word_meta(v).is_some_and(|(f, _)| f == family),
                 Want::Bit => v.tag() == TAG_NULLARY && (v.payload() as u32 == wt.bit + 1 || v.payload() as u32 == wt.bit + 2),
             };
@@ -5636,7 +5676,10 @@ impl Checker<'_> {
             Some((n, None)) if self.vm.vm_rt.nat_is_zero(n) && (step == 0 || !matches!(op, Op::Mul | Op::Pow)) => {
                 self.unfold_fast_op(id, op.arity(), args_off, active_frame, cur_val)
             }
-            Some((_, None)) => self.step_fast_op(id, op, args_off, step + 1, active_frame, cur_val, force_target),
+            Some((n, None)) => {
+                self.vm.vm_rt.cont_args[args_off as usize + at] = n.0;
+                self.step_fast_op(id, op, args_off, step + 1, active_frame, cur_val, force_target)
+            }
             Some((n, Some(_))) if matches!(op, Op::DivMod | Op::Mul) && step == 0 && !self.vm.vm_rt.nat_is_zero(n) => {
                 self.step_fast_op(id, op, args_off, step + 1, active_frame, cur_val, force_target)
             }
@@ -6412,14 +6455,20 @@ impl Checker<'_> {
                         TAG_PLUS => {
                             let off = v.payload() as usize;
                             let nv = VmVal(self.vm.vm_rt.heap[off]);
-                            let rv = VmVal(self.vm.vm_rt.heap[off + 1]);
+                            let rv_raw = self.vm.vm_rt.heap[off + 1];
                             let num = match self.vm.vm_rt.nat_as_u64(nv) {
                                 Some(k) => Num::Small(k),
                                 None => self.vm.number(self.vm.vm_rt.nat_limbs(nv))?,
                             };
-                            tasks.push(RbTask::Finish(RbFinish::CacheVal(v.0)));
-                            tasks.push(RbTask::Finish(RbFinish::Plus(num)));
-                            tasks.push(RbTask::Thunk(rv));
+                            if rv_raw == PLUS_EXACT {
+                                let lit = self.vm.value(Val::Lit(num))?;
+                                self.vm.vm_rt.val_rb_v.insert(v.0, lit);
+                                v_stack.push(lit);
+                            } else {
+                                tasks.push(RbTask::Finish(RbFinish::CacheVal(v.0)));
+                                tasks.push(RbTask::Finish(RbFinish::Plus(num)));
+                                tasks.push(RbTask::Thunk(VmVal(rv_raw)));
+                            }
                         }
                         TAG_NODE => {
                             let off = v.payload() as usize;

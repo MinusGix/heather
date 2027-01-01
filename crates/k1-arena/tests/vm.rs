@@ -1018,3 +1018,85 @@ fn vm_stuck_mul_readback_unfolds_def() {
     let db = check_parity_with_doubts(&[add_def, mul_def, ax, wrap, wrap_pred, thm1, thm2, thm3], true);
     assert!(db.shortcut(1), "mul should be recognized as Op::Mul");
 }
+
+/// Regression for `growth`'s `numbers of a range`: bare `TAG_PLUS` chains built
+/// by `MakeSucc` must collapse in place in `gather_vm_nat` so repeated
+/// `PairedStep` comparisons stay linear rather than re-walking `O(n^2)` chains,
+/// while preserving `whnf(Succ(0)) == Succ(0)` parity.
+#[test]
+fn vm_gather_collapses_bare_plus_chain_in_place() {
+    // 0: sub (PairedStep)
+    let sub_step = lam(
+        nat(),
+        lam(
+            pi(nat(), nat()),
+            lam(
+                nat(),
+                elim_nat(lam(nat(), nat()), succ(v(2)), lam(nat(), lam(nat(), v(3).app(v(1)))), v(0)),
+            ),
+        ),
+    );
+    let sub_def = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(nat(), elim_nat(lam(nat(), pi(nat(), nat())), lam(nat(), lit(0)), sub_step, v(0))),
+    );
+    // 1: add (SuccStep)
+    let add_def = def(pi(nat(), pi(nat(), nat())), lam(nat(), lam(nat(), add_expr(v(1), v(0)))));
+    // 2: mul (Op::Mul)
+    let mul_def = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(nat(), lam(nat(), elim_nat(lam(nat(), nat()), lit(0), lam(nat(), lam(nat(), con(1).apps([v(2), v(0)]))), v(1)))),
+    );
+    // 3: `walk (n x : Nat) : Nat := match n generalizing x { 0 => 0, S m => add (add (add (sub x 500) (sub x 500)) (mul x 3)) (walk m (Succ x)) }`
+    // Evaluating `sub x 500` first collapses bare `TAG_PLUS` chain `x` in place via `PLUS_EXACT`;
+    // `mul x 3` then consumes that collapsed `TAG_PLUS` through `Op::Mul` (verifying `step_fast_op`/`nat_*` unwrap `PLUS_EXACT`).
+    let walk_def = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(
+            nat(),
+            elim_nat(
+                lam(nat(), pi(nat(), nat())),
+                lam(nat(), lit(0)),
+                lam(
+                    nat(),
+                    lam(
+                        pi(nat(), nat()),
+                        lam(
+                            nat(),
+                            con(1).apps([
+                                con(1).apps([
+                                    con(1).apps([con(0).apps([v(0), lit(500)]), con(0).apps([v(0), lit(500)])]),
+                                    con(2).apps([v(0), lit(3)]),
+                                ]),
+                                v(1).app(succ(v(0))),
+                            ]),
+                        ),
+                    ),
+                ),
+                v(0),
+            ),
+        ),
+    );
+    let mut db = check_parity_with_doubts(&[sub_def, add_def, mul_def, walk_def], false);
+    assert!(db.shortcut(2), "mul should be recognized as Op::Mul");
+    // `whnf(Succ(0))` must still quote as `Succ(0)`.
+    let mut f0 = k1::Fuel::new(GAS);
+    assert_eq!(db.evaluate(0, &[], &succ(lit(0)), &mut f0).unwrap(), succ(lit(0)));
+    // Linear fuel scaling between n=100 and n=200 (would be ~4x without in-place TAG_PLUS collapse)
+    // and exact sum `3 * (0 + 1 + ... + (n-1))`.
+    let mut f1 = k1::Fuel::new(GAS);
+    let lhs1 = con(3).apps([lit(100), lit(0)]);
+    assert_eq!(db.agree(0, &[], &lhs1, &lit(3 * 99 * 100 / 2), &mut f1), Ok(true));
+    let spent_100 = GAS - f1.remaining();
+    let mut f2 = k1::Fuel::new(GAS);
+    let lhs2 = con(3).apps([lit(200), lit(0)]);
+    assert_eq!(db.agree(0, &[], &lhs2, &lit(3 * 199 * 200 / 2), &mut f2), Ok(true));
+    let spent_200 = GAS - f2.remaining();
+    assert!(
+        spent_200 * 10 <= spent_100 * 24,
+        "expected linear scaling across TAG_PLUS chain, got {spent_100} -> {spent_200}",
+    );
+    assert!(db.doubts.as_ref().unwrap().vm_checks > 0);
+}
+
+
