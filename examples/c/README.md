@@ -826,6 +826,48 @@ lookup can fail with a generic kernel rejection instead of the
 short diagnostic. The OS implementations, blocking behavior, thread
 interleavings and loader bindings remain external.
 
+### Continue from registration to the lock provider
+
+Use the [ordinary queue links](#replace-the-enclosing-loop-calculation-in-a-callback)
+and the [wrapper run](#prove-the-wrapper-called-by-the-callback) built
+from the same inventories.
+
+```sh
+python3 examples/c/owner_provider.py target/uv-owner target/uv-locks \
+  --out target/uv-providers --controls
+```
+
+[The driver](owner_provider.py) takes the host's audited `thread.c`
+object and locates the lock in **each queue executable**. It checks
+the hashes of the actual image and map against the callback's. The
+standalone mutex experiment supplies source and object evidence. Its
+link addresses would be wrong here.
+
+In `WindowsGccClang/providers.hthr` the [binding tactic](tactic/mutex.hthr)
+applies twice, once to each linked version of the callback. The main
+claim is `C::Object::Work::Observed::WindowsGccClang::providers`.
+It imports `registration.hthr` and `locks.hthr` from the same directory.
+The C edit moved `uv_mutex_lock` by 64 bytes in this pair. Substituting
+the previous version's proof still gives a valid wrapper with the right
+name and calling convention. It fails at the call destination.
+
+Apply `providers.registration.install` to derive the two registrations.
+Supply the [handoff](owner/handoff.hthr) and [access conditions](owner/provider.hthr)
+at the actual notification, then apply `providers.reaches`. In both
+executions the provider receives the address of the **same live C field**,
+mapped separately in each link. The proof records a readable return
+word with an ordinary continuation, stack alignment relative to callback
+entry, and a clear direction flag. On Linux the endpoint is the resolved
+call target for `pthread_mutex_lock`, typically a PLT entry. On Windows
+it is the current contents of the `EnterCriticalSection` import slot.
+Success, scheduling and mutual exclusion require additional contracts.
+
+To time edits, build [proof_edit](tactic/README.md#edit-a-proof) and
+add `--rounds 15`. The driver times the small module with the other two
+fixed, then compares its full export byte for byte against the fresh
+proof replayed above. The receipt separates setup, first check and
+repeat samples. Changing the imports requires a fresh session.
+
 ### Check an object you already have
 
 Use the output of `--load` with an existing x86-64 ELF or COFF object.
