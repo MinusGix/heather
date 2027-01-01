@@ -27,7 +27,10 @@ returned `Overflow` before writing the ELF or contract.
 
 The single test in [`cross_arch.rs`](../crates/k1-cli/tests/cross_arch.rs)
 failed at the export of `Elf::Raw::validate_elf64_deep_u64` in
-`lib/native/elf/parse.hthr`, with the same compiler message. The diagnostic
+`lib/native/elf/parse.hthr`, with the same compiler message. One of three
+tests in [elf_corpus.rs](../crates/k1-cli/tests/elf_corpus.rs) failed
+there too, `proved_native_elf64_validator_hillclimbs_corpus_and_live_toolchains`.
+The diagnostic
 does not identify which operation overflowed. The independent file-channel
 pass is absent on this commit.
 
