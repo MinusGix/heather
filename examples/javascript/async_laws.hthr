@@ -1,0 +1,141 @@
+// tc39/ecma262#3435. Arbitrary promise identity, resolver effects,
+// continuation and callers. No promise job has to run for the first
+// suspension to expose both the signature and assertion mismatch.
+import self::async_context;
+import self::promise_laws;
+
+namespace Async {
+    fn pending<S, F>(
+        rt: Runtime<S, F>,
+        ctx: F,
+        next: Code<S, F>,
+        signal: Option<Payload>,
+        id: ℕ,
+        parent: F,
+        t: S,
+    ) → Turn<S, F> {
+        let h := handlers(rt.builtins, ctx);
+        Waiting(normal(signal), rt.frames.enter(parent, rt.register(id, h, t)), id, h, resume_handler(rt.frames, h, next))
+    }
+
+    theorem yield_step<S, F>(
+        rt: Runtime<S, F>, p: Protocol, ctx: F, x: Value, next: Code<S, F>, id: ℕ, s, t: S,
+        valid: accepts(p, p.signal) = true,
+        got: promise_resolve(rt.promises, rt.promises.intrinsic, x).run(rt.frames.enter(ctx, s)) = (Ok(id), t),
+    ): suspended(rt.frames, ctx, λ _ => wait(rt, p, x, next), normal(None), s)
+        = pending(rt, ctx, next, p.signal, id, rt.frames.current(s), t)
+    {
+        have send: ∀ h: Handlers<F>, ∀ u: S,
+            caller(rt.frames, p, p.signal, id, h, next, u)
+            = Some(λ saved => Waiting(normal(p.signal), rt.frames.enter(saved, u), id, h, resume_handler(rt.frames, h, next)))
+            := λ h u => { rw(caller, valid); Refl() };
+        rw(suspended, wait, got, rt.frames.selected, send);
+        Refl()
+    }
+
+    theorem draft_mismatch<S, F>(
+        rt: Runtime<S, F>, cap: Capability, ctx: F, x: Value, id: ℕ, s, t: S,
+        got: promise_resolve(rt.promises, rt.promises.intrinsic, x).run(rt.frames.enter(ctx, s)) = (Ok(id), t),
+    ):
+        let y := start(rt, cap, Parsed(wait(rt, draft, x)), ctx, s);
+        y.transfer = pending(rt, ctx, settle(rt, cap), None, id, rt.frames.current(s), t)
+            ∧ conforms(normal(None)) = false
+            ∧ y.result = None
+    {
+        have step := yield_step(rt, draft, ctx, x, settle(rt, cap), id, s, t, Refl(), got);
+        rw(start, step);
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    theorem repaired<S, F>(
+        rt: Runtime<S, F>, cap: Capability, ctx: F, x: Value, id: ℕ, s, t: S,
+        got: promise_resolve(rt.promises, rt.promises.intrinsic, x).run(rt.frames.enter(ctx, s)) = (Ok(id), t),
+    ):
+        let y := start(rt, cap, Parsed(wait(rt, amended, x)), ctx, s);
+        y.transfer = pending(rt, ctx, settle(rt, cap), Some(UnusedReply), id, rt.frames.current(s), t)
+            ∧ conforms(normal(Some(UnusedReply))) = true
+            ∧ y.result = Some(Unused)
+    {
+        have step := yield_step(rt, amended, ctx, x, settle(rt, cap), id, s, t, Refl(), got);
+        rw(start, step);
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    // Changing only the step in Await would violate the parameter
+    // type of RunCallerContext before reaching the caller.
+    theorem signature_matters<S, F>(f: Frames<S, F>, id: ℕ, h: Handlers<F>, next: Code<S, F>, s: S):
+        caller(f, draft, amended.signal, id, h, next, s) = None
+            ∧ check(normal(draft.signal)) = None
+            ∧ check(normal(Some(Language(Undefined)))) = None
+    {
+        ⟨Refl(), Refl(), Refl()⟩
+    }
+
+    fn finished<S, F>(f: Frames<S, F>, parent: F, u: S) → Turn<S, F> {
+        Completed(normal(Some(UnusedReply)), f.enter(parent, u))
+    }
+
+    theorem sent<S, F>(
+        rt: Runtime<S, F>, parent: F, id: ℕ, x, v: Value, t, u: S,
+        called: rt.promises.vm.call(Object(id), Undefined, Some([x])).run(rt.frames.enter(parent, t)) = (Ok(v), u),
+    ): notify(rt, id, x, t, parent) = finished(rt.frames, parent, u) {
+        rw(notify, called);
+        Refl()
+    }
+
+    theorem no_suspension<S, F>(
+        rt: Runtime<S, F>, cap: Capability, p: Protocol, ctx: F, x, e, v: Value, s, t, u: S,
+        failed: promise_resolve(rt.promises, rt.promises.intrinsic, x).run(rt.frames.enter(ctx, s)) = (Err(e), t),
+        called: rt.promises.vm.call(Object(cap.reject), Undefined, Some([e])).run(rt.frames.enter(rt.frames.current(s), t)) = (Ok(v), u),
+    ): start(rt, cap, Parsed(wait(rt, p, x)), ctx, s)
+        = Step::mk(finished(rt.frames, rt.frames.current(s), u), Some(Unused))
+    {
+        have stop := sent(rt, rt.frames.current(s), cap.reject, e, v, t, u, called);
+        have direct: wait(rt, p, x, settle(rt, cap), rt.frames.enter(ctx, s)) = Some(notify(rt, cap.reject, e, t))
+            := { rw(wait, failed); Refl() };
+        rw(start, suspended, closure, direct, stop);
+        Refl()
+    }
+
+    theorem constructor_throw<S, F>(
+        rt: Runtime<S, F>, cap: Capability, p: Protocol, ctx: F, id: ℕ, e, v: Value, s, t, u: S,
+        brand: rt.promises.state_slot(id, rt.frames.enter(ctx, s)) = true,
+        failed: rt.promises.vm.ops.get_object(id, ctor_key).run(rt.frames.enter(ctx, s)) = (Err(e), t),
+        called: rt.promises.vm.call(Object(cap.reject), Undefined, Some([e])).run(rt.frames.enter(rt.frames.current(s), t)) = (Ok(v), u),
+    ): start(rt, cap, Parsed(wait(rt, p, Object(id))), ctx, s)
+        = Step::mk(finished(rt.frames, rt.frames.current(s), u), Some(Unused))
+    {
+        no_suspension(rt, cap, p, ctx, Object(id), e, v, s, t, u,
+            read_failed(rt.promises, rt.promises.intrinsic, id, e, rt.frames.enter(ctx, s), t, brand, failed), called)
+    }
+
+    theorem using_closure<S, F>(rt: Runtime<S, F>, cap: Capability, ctx: F, s: S, body: Run<S, F>):
+        start(rt, cap, Closure(λ _ => body), ctx, s) = start(rt, cap, Parsed(body), ctx, s)
+    {
+        Refl()
+    }
+
+    theorem explicit_return<S, F>(
+        rt: Runtime<S, F>, cap: Capability, ctx: F, x, answer: Value, s, t: S,
+        call: rt.promises.vm.call(Object(cap.resolve), Undefined, Some([x])).run(s) = (Ok(answer), t),
+    ):
+        let body: Run<S, F> := λ k => k(Statement::Record::mk(Returning(x), None));
+        start(rt, cap, Parsed(body), ctx, s) = Step::mk(finished(rt.frames, rt.frames.current(s), t), Some(Unused))
+    {
+        let parent := rt.frames.current(s);
+        have done := sent(rt, parent, cap.resolve, x, answer, rt.frames.enter(ctx, s), t,
+            { rw(rt.frames.last, rt.frames.same); call });
+        have ran: suspended(rt.frames, ctx, settle(rt, cap), Statement::Record::mk(Returning(x), None), s)
+            = finished(rt.frames, parent, t) := done;
+        rw(start, ran);
+        Refl()
+    }
+
+    theorem failed_call<S, F>(
+        rt: Runtime<S, F>, id: ℕ, parent: F, x, e: Value, s, t: S,
+        bad: rt.promises.vm.call(Object(id), Undefined, Some([x])).run(rt.frames.enter(parent, s)) = (Err(e), t),
+    ): notify(rt, id, x, s, parent) = FailedPremise {
+        rw(notify, bad);
+        Refl()
+    }
+}

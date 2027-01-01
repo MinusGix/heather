@@ -1,0 +1,66 @@
+// PromiseResolve can complete abruptly before a single reaction exists.
+import self::promise_resolve;
+
+namespace Async {
+    theorem read_failed<S>(
+        p: Promises<S>, ctor, id: ℕ, e: Value, s, t: S,
+        brand: p.state_slot(id, s) = true,
+        failed: p.vm.ops.get_object(id, ctor_key).run(s) = (Err(e), t),
+    ): promise_resolve(p, ctor, Object(id)).run(s) = (Err(e), t) {
+        have yes: is_promise(p, Object(id), s) = true := brand;
+        rw(promise_resolve, yes, Eval::bind, failed);
+        Refl()
+    }
+
+    theorem reuse<S>(
+        p: Promises<S>, ctor, id: ℕ, s, t: S,
+        brand: p.state_slot(id, s) = true,
+        same: p.vm.ops.get_object(id, ctor_key).run(s) = (Ok(Object(ctor)), t),
+    ): promise_resolve(p, ctor, Object(id)).run(s) = (Ok(id), t) {
+        have yes: is_promise(p, Object(id), s) = true := brand;
+        have self: Value::same_value(Object(ctor), Object(ctor)) = true :=
+            Value::object_is_iff(Object(ctor), Object(ctor)).mpr(Refl());
+        rw(promise_resolve, yes, Eval::bind, same, self);
+        Refl()
+    }
+
+    theorem another<S>(
+        p: Promises<S>, ctor, id: ℕ, s, t: S, v: Value,
+        brand: p.state_slot(id, s) = true,
+        read: p.vm.ops.get_object(id, ctor_key).run(s) = (Ok(v), t),
+        different: v.same_value(Object(ctor)) = false,
+    ): promise_resolve(p, ctor, Object(id)).run(s) = fresh(p, ctor, Object(id)).run(t) {
+        have yes: is_promise(p, Object(id), s) = true := brand;
+        rw(promise_resolve, yes, Eval::bind, read, different);
+        Refl()
+    }
+
+    theorem allocate<S>(
+        p: Promises<S>, ctor: ℕ, x: Value, s, t: S, cap: Capability,
+        made: p.create(ctor).run(s) = (Ok(cap), t),
+    ): fresh(p, ctor, x).run(s) = p.vm.call(Object(cap.resolve), Undefined, Some([x])).map(λ _ => cap.promise).run(t) {
+        rw(fresh, Eval::bind, made);
+        Refl()
+    }
+
+    theorem constructor_key: ctor_key = StringKey(JSString::ascii("constructor")) { Refl() }
+
+    theorem primitive<S>(p: Promises<S>, ctor: ℕ, x: Value, s: S):
+        is_promise(p, x, s) = false → promise_resolve(p, ctor, x).run(s) = fresh(p, ctor, x).run(s)
+    {
+        match x {
+            Object(id) => λ no => { rw(promise_resolve, no); Refl() },
+            _ => λ _ => Refl(),
+        }
+    }
+
+    theorem barrier<S>(
+        p: Promises<S>, s, t, u: S, cap: Capability, v: Value,
+        made: p.create(p.intrinsic).run(s) = (Ok(cap), t),
+        called: p.vm.call(Object(cap.resolve), Undefined, Some([Undefined])).run(t) = (Ok(v), u),
+    ): promise_resolve(p, p.intrinsic, Undefined).run(s) = (Ok(cap.promise), u) {
+        have fresh := allocate(p, p.intrinsic, Undefined, s, t, cap, made);
+        rw(primitive(p, p.intrinsic, Undefined, s, Refl()), fresh, Eval::map, Eval::bind, called);
+        Refl()
+    }
+}

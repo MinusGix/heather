@@ -2,13 +2,13 @@
 """Translate registration, method selection and resource disposal at the draft pin."""
 import argparse
 from dataclasses import dataclass
-import json
-from pathlib import Path
 import re
 import sys
 
 import declarative
 import draft
+import draft_steps
+from draft_steps import address, explain
 import registration
 import resource_declaration
 import statement_model
@@ -250,10 +250,6 @@ def target(rule):
     return TARGETS[rule.clause]
 
 
-def address(path):
-    return ".".join(map(str, path))
-
-
 def translate(text, corrections=CORRECTIONS):
     check_records(text)
     loop, = read_algorithms(text, headers=HEADERS, productions={})
@@ -278,78 +274,19 @@ def translate(text, corrections=CORRECTIONS):
     for file, comments in notes.items():
         generated[file] = "".join(comments) + generated[file]
 
-    sections = clauses(text, ORIGINS)
-    lines = text.splitlines()
-    rules = []
-    for rule in original:
-        offset = ORIGINS[rule.clause] - (1 + text.count("\n", 0, text.index(sections[rule.clause])))
-        file, namespace, targets = target(rule)
-        code = generated[file].splitlines()
-        steps = []
-        for i, (path, raw) in enumerate(numbered(rule)):
-            n = rule.line(i)
-            require(lines[n - 1].endswith(raw), f"{rule.label} {path}: wrong source line")
-            start = 1 + len(lines[n - 1]) - len(raw)
-            prefix = max((p for p in targets if p == path[:len(p)]), key=len)
-            name = targets[prefix]
-            line, = [k for k, s in enumerate(code, 1) if re.match(rf"    fn {name}\b", s)]
-            step = {"path": path, "line": n, "upstream": n + offset,
-                    "columns": (start, start + len(raw)), "text": raw,
-                    "generated": {"file": file.name, "line": line, "name": f"{namespace}::{name}"}}
-            if fix := edits.get((rule.key, i)):
-                step.update(corrected=fix.after, reason=fix.reason)
-            steps.append(step)
-        rules.append({"name": rule.name, "clause": rule.clause, "production": rule.production,
-                      "header": rule.header, "steps": steps})
-    return generated, {"revision": draft.REVISION, "source": SNAPSHOT.name, "rules": rules}
-
-
-def explain(index, name=None):
-    lines = []
-    for rule in index["rules"]:
-        if name is not None and name != rule["name"]:
-            continue
-        lines.append(f"{rule['name']} from tc39/ecma262@{index['revision']}")
-        for step in rule["steps"]:
-            pos = f"{index['source']}:{step['line']}  spec.html:{step['upstream']}"
-            lines.append(f"{pos}  {address(step['path'])}  {step['text'].strip()[3:]}")
-            if "corrected" in step:
-                lines.extend([f"  + {step['corrected'].strip()[3:]}", f"    {step['reason']}"])
-            out = step["generated"]
-            lines.append(f"  {out['file']}:{out['line']}  {out['name']}")
-    require(lines, f"unknown operation {name}")
-    return "\n".join(lines)
+    index = draft_steps.index(text, SNAPSHOT, draft.REVISION, ORIGINS, original, edits, generated, target)
+    return generated, index
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--draft", type=Path, help="spec.html at the draft pin")
-    parser.add_argument("--write", action="store_true")
-    report = parser.add_mutually_exclusive_group()
-    report.add_argument("--show", nargs="?", const="", metavar="RULE",
-                        help="follow one operation or all numbered steps to their definitions")
-    report.add_argument("--source-map", action="store_true", help="print the step index as JSON")
+    draft_steps.arguments(parser)
     args = parser.parse_args()
     raw = args.draft.read_bytes() if args.draft else None
     text = snapshot(raw)
-    generated, index = translate(text)
-    if raw is not None:
-        lines = raw.decode().splitlines()
-        for rule in index["rules"]:
-            for step in rule["steps"]:
-                require(lines[step["upstream"] - 1].endswith(step["text"]), "wrong spec.html location")
-    trace = explain(index, args.show or None) if args.show is not None else None
-    for path, contents in {SNAPSHOT: text, **generated}.items():
-        if args.write:
-            path.write_text(contents, encoding="utf-8")
-        else:
-            require(path.read_bytes() == contents.encode(), f"{path.name} is stale, review and regenerate with --write")
-    if trace:
-        print(trace)
-    elif args.source_map:
-        print(json.dumps(index, ensure_ascii=False, indent=2))
-    else:
-        print(f"Checked declarations, registration, block exit, the promise shorthand, DisposeResources and the record shapes at {draft.REVISION}.")
+    summary = ("Checked declarations, registration, block exit, the promise shorthand, "
+               f"DisposeResources and the record shapes at {draft.REVISION}.")
+    draft_steps.report(args, raw, SNAPSHOT, text, *translate(text), summary)
 
 
 if __name__ == "__main__":

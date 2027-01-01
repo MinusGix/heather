@@ -1,0 +1,154 @@
+// Inspect the entire tree of future reactions, without choosing a
+// scheduler. Quantify over the caller and state of each callback.
+import self::async_callbacks;
+
+namespace Async {
+    fn Restores<S, F>(f: Frames<S, F>, t: Turn<S, F>) → F → Sort {
+        match t {
+            FailedPremise => λ _ => False,
+            Completed(c, s) => λ parent => c = normal(Some(UnusedReply)) ∧ f.current(s) = parent,
+            Waiting(c, s, _, _, _) with (ih) => λ parent =>
+                c = normal(Some(UnusedReply))
+                    ∧ f.current(s) = parent
+                    ∧ ∀ a: Result<Value, Value>, ∀ u: S, ih(a, u, f.current(u)),
+        }
+    }
+
+    fn Total<S, F>(f: Frames<S, F>, a: Answer<S, F>) → Sort {
+        match a {
+            None => False,
+            Some(back) => ∀ parent: F, Restores(f, back(parent), parent),
+        }
+    }
+
+    theorem resume_safe<S, F>(
+        f: Frames<S, F>, ctx: F, code: Code<S, F>, c: Statement::Record<Value>, s: S,
+        ok: Total(f, code(c, f.enter(ctx, s))),
+    ): Restores(f, suspended(f, ctx, code, c, s), f.current(s)) {
+        rw(suspended);
+        match code(c, f.enter(ctx, s)) {
+            None => false_elim(ok),
+            Some(back) => ok(f.current(s)),
+        }
+    }
+
+    theorem checked<S, F>(f: Frames<S, F>, t: Turn<S, F>, parent: F):
+        Restores(f, t, parent) → returned(t) = Some(Unused)
+    {
+        match t {
+            FailedPremise => λ bad => false_elim(bad),
+            Completed(c, s) => λ h => { rw(returned, h.left); Refl() },
+            Waiting(c, s, id, p, k) => λ h => { rw(returned, h.left); Refl() },
+        }
+    }
+
+    fn Accepts<S, F>(f: Frames<S, F>, k: Code<S, F>) → Sort {
+        (∀ x: Option<Value>, ∀ s: S, Total(f, k(normal(x), s)))
+            ∧ (∀ e: Value, ∀ s: S, Total(f, k(thrown(e), s)))
+    }
+
+    theorem handler_safe<S, F>(
+        rt: Runtime<S, F>, ctx: F, k: Code<S, F>, a: Result<Value, Value>, s: S,
+        ok: Accepts(rt.frames, k),
+    ): Restores(rt.frames, resume_handler(rt.frames, handlers(rt.builtins, ctx), k, a, s), rt.frames.current(s)) {
+        let u := rt.frames.enter(ctx, s);
+        match a {
+            Ok(x) => resume_safe(rt.frames, ctx, k, normal(Some(x)), s, ok.left(Some(x), u)),
+            Err(e) => resume_safe(rt.frames, ctx, k, thrown(e), s, ok.right(e, u)),
+        }
+    }
+
+    theorem wait_safe<S, F>(
+        rt: Runtime<S, F>, x: Value, k: Code<S, F>, s: S,
+        ok: Accepts(rt.frames, k),
+    ): Total(rt.frames, wait(rt, amended, x, k, s)) {
+        let ctx := rt.frames.current(s);
+        rw(wait);
+        match promise_resolve(rt.promises, rt.promises.intrinsic, x).run(s) {
+            (Err(e), t) => ok.right(e, t),
+            (Ok(id), t) => λ parent => {
+                let u := rt.register(id, handlers(rt.builtins, ctx), t);
+                ⟨Refl(), rt.frames.selected(parent, u), λ a state => handler_safe(rt, ctx, k, a, state, ok)⟩
+            },
+        }
+    }
+
+    fn intrinsic<S, F>(rt: Runtime<S, F>, c: Registration::Capability<S>(rt.promises.vm)) → Capability {
+        Capability::mk(c.promise, c.resolve, c.reject)
+    }
+
+    theorem notify_safe<S, F>(
+        rt: Runtime<S, F>, id: ℕ, x: Value, s: S,
+        always: ∀ t: S, ∃ v: Value, rt.promises.vm.call(Object(id), Undefined, Some([x])).run(t).fst = Ok(v),
+    ): Total(rt.frames, Some(notify(rt, id, x, s))) {
+        λ parent => {
+            let t := rt.frames.enter(parent, s);
+            let a := rt.promises.vm.call(Object(id), Undefined, Some([x])).run(t);
+            have ⟨v, ok⟩ := always(t);
+            have pair: a = (Ok(v), a.snd) := { rw(-ok); Refl() };
+            have done := sent(rt, parent, id, x, v, s, a.snd, pair);
+            rw(done);
+            ⟨Refl(), rt.frames.selected(parent, a.snd)⟩
+        }
+    }
+
+    theorem intrinsic_safe<S, F>(
+        rt: Runtime<S, F>, c: Registration::Capability<S>(rt.promises.vm),
+    ): Accepts(rt.frames, settle(rt, intrinsic(rt, c))) {
+        ⟨λ _ s => notify_safe(rt, c.resolve, Undefined, s, c.resolves),
+            λ e s => notify_safe(rt, c.reject, e, s, c.rejects(e))⟩
+    }
+
+    fn Safe<S, F>(f: Frames<S, F>, body: Run<S, F>) → Sort {
+        ∀ k: Code<S, F>, Accepts(f, k) → ∀ s: S, Total(f, body(k, s))
+    }
+
+    theorem checked_start<S, F>(
+        rt: Runtime<S, F>, cap: Registration::Capability<S>(rt.promises.vm), ctx: F, body: Run<S, F>, s: S,
+        ok: Safe(rt.frames, body),
+    ):
+        let y := start(rt, intrinsic(rt, cap), Parsed(body), ctx, s);
+        y.result = Some(Unused) ∧ Restores(rt.frames, y.transfer, rt.frames.current(s))
+    {
+        let c := intrinsic(rt, cap);
+        have safe := resume_safe(rt.frames, ctx, closure(rt, c, Parsed(body)), normal(None), s,
+            ok(settle(rt, c), intrinsic_safe(rt, cap), rt.frames.enter(ctx, s)));
+        ⟨checked(rt.frames, _, rt.frames.current(s), safe), safe⟩
+    }
+
+    theorem expression_safe<S, F>(rt: Runtime<S, F>, target: Target<S, PropertyName<S>>):
+        Safe(rt.frames, expression(rt, amended, λ pass _ => pass(target)))
+    {
+        λ k ok s => {
+            rw(expression, Declaration::propagate);
+            match rt.promises.vm.ops.get_value(target).run(s) {
+                (Err(e), t) => ok.right(e, t),
+                (Ok(got), t) => wait_safe(rt, got.value, k, t, ok),
+            }
+        }
+    }
+
+    theorem reaction_restores<S, F>(
+        f: Frames<S, F>, parent: F, t: Turn<S, F>, a: Result<Value, Value>, s: S,
+        y: Step<S, F, Statement::Record<Value>>,
+    ):
+        Restores(f, t, parent)
+            → callback(t, a, s) = Some(y)
+            → y.result = Some(normal(Some(Undefined))) ∧ Restores(f, y.transfer, f.current(s))
+    {
+        match t {
+            FailedPremise => λ bad _ => false_elim(bad),
+            Completed(_, _) => λ _ h => false_elim(Option::none_ne_some(h)),
+            Waiting(_, _, _, _, resume) => λ ok h => {
+                have rest: Restores(f, resume(a, s), f.current(s)) := ok.right.right(a, s);
+                rw(callback) in h;
+                rw(-Option::some_inj(h));
+                match resume(a, s) {
+                    FailedPremise => false_elim(rest),
+                    Completed(_, _) => ⟨Refl(), rest⟩,
+                    Waiting(_, _, _, _, _) => ⟨Refl(), rest⟩,
+                }
+            },
+        }
+    }
+}

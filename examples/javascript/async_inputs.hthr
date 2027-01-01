@@ -1,0 +1,85 @@
+// One delimited transfer at a time. F is an execution context handle
+// or the context fields projected by a client. S also includes shared
+// effects. Restoring a caller does not roll those effects back.
+import self::registration_inputs;
+import self::declaration_inputs;
+
+namespace Async {
+    struct Frames<S, F> {
+        current: S → F,
+        enter: F → S → S,
+        selected: ∀ f: F, ∀ s: S, current(enter(f, s)) = f,
+        same: ∀ s: S, enter(current(s), s) = s,
+        last: ∀ f, g: F, ∀ s: S, enter(f, enter(g, s)) = enter(f, s),
+    }
+
+    // None in Normal is ~empty~. Both ~unused~ and the ECMAScript
+    // value undefined are present, and they occupy different cases.
+    inductive Payload {
+        Language(value: Value),
+        UnusedReply,
+    }
+
+    struct Protocol {
+        accepts_unused: Bool,
+        signal: Option<Payload>,
+    }
+
+    struct Capability {
+        promise: ℕ,
+        resolve: ℕ,
+        reject: ℕ,
+    }
+
+    struct Promises<S> {
+        vm: Calls<S>,
+        intrinsic: ℕ,
+        state_slot: ℕ → S → Bool,
+        create: ℕ → Eval<S, Capability>,
+    }
+
+    struct Handler<F> {
+        context: F,
+        input: Value → Statement::Record<Value>,
+    }
+
+    struct Handlers<F> {
+        fulfilled: Builtin::Product<Handler<F>>,
+        rejected: Builtin::Product<Handler<F>>,
+    }
+
+    // The promise system registers both freshly created built-ins.
+    // A host can run a saved reaction later, with a new caller and
+    // the then-current store. There is no liveness assumption.
+    struct Runtime<S, F> {
+        frames: Frames<S, F>,
+        promises: Promises<S>,
+        builtins: Builtin::Runtime,
+        register: ℕ → Handlers<F> → S → S,
+    }
+
+    inductive Turn<S, F> {
+        FailedPremise,
+        Completed(sent: Statement::Record<Payload>, state: S),
+        Waiting(sent: Statement::Record<Payload>, state: S, promise: ℕ, handlers: Handlers<F>,
+            resume: Result<Value, Value> → S → Turn<S, F>),
+    }
+
+    fn Answer<S, F> → Sort { Option<F → Turn<S, F>> }
+
+    fn Run<S, F> → Sort { Statement::Run<S, Answer<S, F>> }
+
+    fn Code<S, F> → Sort { Statement::Next<S, Answer<S, F>> }
+
+    inductive Body<S, F> {
+        Parsed(evaluate: Run<S, F>),
+        Closure(apply: Unit → Run<S, F>),
+    }
+
+    // Keep even a failed check available for inspection. There is
+    // no continuation for an assertion failure in ECMAScript.
+    struct Step<S, F, A> {
+        transfer: Turn<S, F>,
+        result: Option<A>,
+    }
+}

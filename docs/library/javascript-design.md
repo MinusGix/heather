@@ -1953,6 +1953,13 @@ and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
 703-rule count covers the released algorithms only.
 
+The [first async suspension](javascript-disposal.md#what-does-the-first-await-send-back)
+needs a change to a parameter type as well as a numbered step. The
+draft reader keeps both versions in the same Heather namespace.
+Run `scripts/ecma-import/async_context.py --amended --show Await` to
+see exactly which transfer changes. The `--source-map` view includes
+the original signature and the proposed type of `RunCallerContext`.
+
 ### Reviewing another edition
 
 To test a candidate before changing the pin, run
@@ -3183,7 +3190,9 @@ connects the translated `try` rule to a yielding cleanup. Translate the
 child statements and implement catch binding and restoration. Connect
 [module items](#does-a-named-export-change-evaluation) to the
 instantiated environment, including indirect reads by an importer.
-Check the [draft's module exit paths](javascript-disposal.md#does-exporting-a-binding-change-disposal).
+Check the [draft's module exit paths](javascript-disposal.md#does-exporting-a-binding-change-disposal)
+against the [async control rules](javascript-disposal.md#two-checks-at-one-transfer).
+Extend `PerformPromiseThen` through reaction registration and enqueueing.
 Extend the [block rule](javascript-disposal.md#when-does-a-block-restore-its-caller) to a
 callback that can itself diverge and relate the result to a small-step
 semantics for nested JavaScript calls.

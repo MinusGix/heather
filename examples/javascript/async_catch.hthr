@@ -1,0 +1,50 @@
+// Which state does a catch clause see? A constructor getter can
+// throw in the current turn. A rejection reaches the same handler
+// on the reaction's turn, with all intervening effects.
+import self::async_items;
+
+namespace Async {
+    fn catching<S, F>(rt: Runtime<S, F>, p: Protocol, x: Value, handle: Value → Run<S, F>) → Run<S, F> {
+        Statement::try_catch(expression(rt, p, λ pass _ => pass(Immediate(x))), handle)
+    }
+
+    fn finish_catch<S, F>(k: Code<S, F>) → Code<S, F> {
+        λ c s => k(c.update_empty(Some(Undefined)), s)
+    }
+
+    theorem immediate_catch<S, F>(
+        rt: Runtime<S, F>, p: Protocol, id: ℕ, handle: Value → Run<S, F>, k: Code<S, F>, s, t: S, e: Value,
+        brand: rt.promises.state_slot(id, s) = true,
+        failed: rt.promises.vm.ops.get_object(id, ctor_key).run(s) = (Err(e), t),
+    ): catching(rt, p, Object(id), handle, k, s) = handle(e, finish_catch(k), t) {
+        have error := read_failed(rt.promises, rt.promises.intrinsic, id, e, s, t, brand, failed);
+        rw(catching, immediate, Statement::try_catch, wait, error);
+        Refl()
+    }
+
+    fn caught<S, F>(handle: Value → Run<S, F>, k: Code<S, F>) → Code<S, F> {
+        λ c t => match c.effect {
+            Throwing(e) => handle(e, finish_catch(k), t),
+            _ => finish_catch(k, c, t),
+        }
+    }
+
+    theorem delayed_catch<S, F>(rt: Runtime<S, F>, ctx: F, handle: Value → Run<S, F>, k: Code<S, F>, e: Value, s: S):
+        resume_handler(rt.frames, handlers(rt.builtins, ctx), caught(handle, k), Err(e), s) =
+        match handle(e, finish_catch(k), rt.frames.enter(ctx, s)) {
+            None => FailedPremise,
+            Some(back) => back(rt.frames.current(s)),
+        }
+    {
+        Refl()
+    }
+
+    theorem before_reaction<S, F>(
+        rt: Runtime<S, F>, ctx: F, handle: Value → Run<S, F>, x: Value, k: Code<S, F>, id: ℕ, s, t: S,
+        got: promise_resolve(rt.promises, rt.promises.intrinsic, x).run(rt.frames.enter(ctx, s)) = (Ok(id), t),
+    ): suspended(rt.frames, ctx, λ _ => catching(rt, amended, x, handle, k), normal(None), s)
+        = pending(rt, ctx, caught(handle, k), Some(UnusedReply), id, rt.frames.current(s), t)
+    {
+        yield_step(rt, amended, ctx, x, caught(handle, k), id, s, t, Refl(), got)
+    }
+}

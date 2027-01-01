@@ -1,0 +1,200 @@
+<!-- Excerpts from tc39/ecma262@db75a09a00ea648ad4e66657162e7b43f21922f8, spec.html. © Ecma International. See LICENSE-ECMA. -->
+
+      <emu-clause id="sec-normalcompletion" type="abstract operation">
+        <h1>
+          NormalCompletion (
+            _value_: any value except a Completion Record,
+          ): a normal completion
+        </h1>
+        <dl class="header">
+          <dt>skip return checks</dt>
+          <dd>true</dd>
+        </dl>
+        <emu-alg>
+          1. Return Completion Record { [[Type]]: ~normal~, [[Value]]: _value_, [[Target]]: ~empty~ }.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-throwcompletion" type="abstract operation">
+        <h1>
+          ThrowCompletion (
+            _value_: an ECMAScript language value,
+          ): a throw completion
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Return Completion Record { [[Type]]: ~throw~, [[Value]]: _value_, [[Target]]: ~empty~ }.
+        </emu-alg>
+      </emu-clause>
+
+    <emu-clause id="sec-runsuspendedcontext" type="abstract operation">
+      <h1>
+        RunSuspendedContext (
+          _context_: an execution context,
+          _completionRecord_: a Completion Record,
+        ): either a normal completion containing either an ECMAScript language value or ~unused~, or an abrupt completion
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It resumes _context_ (passing it _completionRecord_ as the resumption value), and waits for the result.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _callerContext_ be the running execution context.
+        1. Suspend _callerContext_.
+        1. Push _context_ onto the execution context stack; _context_ is now the running execution context.
+        1. <emu-meta effects="user-code">Resume the suspended evaluation of _context_</emu-meta> passing _completionRecord_ as the result of the operation that suspended it. Let _result_ be the Completion Record passed by the resumed computation.
+        1. Assert: When we reach this step, _context_ has already been removed from the execution context stack and _callerContext_ is the running execution context again.
+        1. Return Completion(_result_).
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-runcallercontext" type="abstract operation">
+      <h1>
+        RunCallerContext (
+          _value_: an ECMAScript language value or ~empty~,
+        ): a Completion Record
+      </h1>
+      <dl class="header">
+        <dt>description</dt>
+        <dd>It resumes the caller context (passing it _value_ as the resumption value), and waits for the result, if any.</dd>
+      </dl>
+      <emu-alg>
+        1. Let _genContext_ be the running execution context.
+        1. Remove _genContext_ from the execution context stack and restore the execution context that is at the top of the execution context stack as the running execution context.
+        1. Let _callerContext_ be the running execution context.
+        1. Resume _callerContext_, passing NormalCompletion(_value_).
+        1. NOTE: The above step transfers control to _callerContext_ and pauses. The only way for it to un-pause and have control proceed to the subsequent steps in this algorithm is for _genContext_ to be resumed again, which might never happen.
+        1. Assert: _genContext_ is the running execution context.
+        1. Let _result_ be the Completion Record with which _genContext_ was just resumed.
+        1. Return Completion(_result_).
+      </emu-alg>
+    </emu-clause>
+
+    <emu-clause id="sec-async-function-definitions-runtime-semantics-evaluation" type="sdo">
+      <h1>Runtime Semantics: Evaluation</h1>
+      <emu-grammar>
+        AsyncFunctionExpression :
+          `async` `function` BindingIdentifier? `(` FormalParameters `)` `{` AsyncFunctionBody `}`
+      </emu-grammar>
+      <emu-alg>
+        1. Return InstantiateAsyncFunctionExpression of |AsyncFunctionExpression|.
+      </emu-alg>
+      <emu-grammar>
+        UnaryExpression : CoverAwaitExpressionAndAwaitUsingDeclarationHead
+      </emu-grammar>
+      <emu-alg>
+        1. Let _expr_ be the |AwaitExpression| that is covered by |CoverAwaitExpressionAndAwaitUsingDeclarationHead|.
+        1. Return ? Evaluation of _expr_.
+      </emu-alg>
+      <emu-grammar>
+        AwaitExpression : `await` UnaryExpression
+      </emu-grammar>
+      <emu-alg>
+        1. Let _exprRef_ be ? Evaluation of |UnaryExpression|.
+        1. Let _value_ be ? GetValue(_exprRef_).
+        1. Return ? Await(_value_).
+      </emu-alg>
+    </emu-clause>
+
+      <emu-clause id="sec-ispromise" type="abstract operation">
+        <h1>
+          IsPromise (
+            _arg_: an ECMAScript language value,
+          ): a Boolean
+        </h1>
+        <dl class="header">
+          <dt>description</dt>
+          <dd>It checks for the promise brand on an object.</dd>
+        </dl>
+        <emu-alg>
+          1. If _arg_ is not an Object, return *false*.
+          1. If _arg_ does not have a [[PromiseState]] internal slot, return *false*.
+          1. Return *true*.
+        </emu-alg>
+      </emu-clause>
+
+        <emu-clause id="sec-promise-resolve" type="abstract operation">
+          <h1>
+            PromiseResolve (
+              _ctor_: an Object,
+              _resolution_: an ECMAScript language value,
+            ): either a normal completion containing an Object or a throw completion
+          </h1>
+          <dl class="header">
+            <dt>description</dt>
+            <dd>It returns either a new promise resolved with _resolution_, or _resolution_ itself if it is a promise whose *"constructor"* property is _ctor_.</dd>
+          </dl>
+          <emu-alg>
+            1. If IsPromise(_resolution_) is *true*, then
+              1. Let _resolutionCtor_ be ? Get(_resolution_, *"constructor"*).
+              1. If SameValue(_resolutionCtor_, _ctor_) is *true*, return _resolution_.
+            1. Let _promiseCapability_ be ? NewPromiseCapability(_ctor_).
+            1. Perform ? Call(_promiseCapability_.[[Resolve]], *undefined*, « _resolution_ »).
+            1. Return _promiseCapability_.[[Promise]].
+          </emu-alg>
+        </emu-clause>
+
+      <emu-clause id="sec-asyncblockstart" type="abstract operation">
+        <h1>
+          AsyncBlockStart (
+            _promiseCapability_: a PromiseCapability Record,
+            _asyncBody_: a Parse Node or an Abstract Closure with no parameters,
+            _asyncContext_: an execution context,
+          ): ~unused~
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Let _closure_ be a new Abstract Closure with no parameters that captures _promiseCapability_ and _asyncBody_ and performs the following steps when called:
+            1. Let _acAsyncContext_ be the running execution context.
+            1. If _asyncBody_ is a Parse Node, then
+              1. Let _result_ be Completion(Evaluation of _asyncBody_).
+            1. Else,
+              1. Assert: _asyncBody_ is an Abstract Closure with no parameters.
+              1. Let _result_ be Completion(_asyncBody_()).
+            1. Assert: If we return here, the async function either threw an exception or performed an implicit or explicit return; all awaiting is done.
+            1. Remove _acAsyncContext_ from the execution context stack and restore the execution context that is at the top of the execution context stack as the running execution context.
+            1. If _result_ is a normal completion, then
+              1. Perform ! Call(_promiseCapability_.[[Resolve]], *undefined*, « *undefined* »).
+            1. Else if _result_ is a return completion, then
+              1. Perform ! <emu-meta effects="user-code">Call(_promiseCapability_.[[Resolve]], *undefined*, « _result_.[[Value]] »)</emu-meta>.
+            1. Else,
+              1. Assert: _result_ is a throw completion.
+              1. Perform ! Call(_promiseCapability_.[[Reject]], *undefined*, « _result_.[[Value]] »).
+            1. Let _callerContext_ be the running execution context.
+            1. [id="step-asyncblockstart-return-undefined"] Resume _callerContext_, passing NormalCompletion(~unused~).
+            1. Assert: This step is never reached.
+          1. Set the code evaluation state of _asyncContext_ such that when evaluation is resumed for that execution context, _closure_ will be called with no arguments.
+          1. Let _result_ be ! RunSuspendedContext(_asyncContext_, NormalCompletion(~empty~)).
+          1. Assert: _result_ is ~unused~.
+          1. NOTE: The possible sources of _result_ values are Await or, if the async function doesn't await anything, step <emu-xref href="#step-asyncblockstart-return-undefined"></emu-xref> above.
+          1. Return ~unused~.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="await" oldids="await-fulfilled,await-rejected" type="abstract operation">
+        <h1>
+          Await (
+            _arg_: an ECMAScript language value,
+          ): either a normal completion containing either an ECMAScript language value or ~empty~, or a throw completion
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Let _asyncContext_ be the running execution context.
+          1. Let _promise_ be ? PromiseResolve(%Promise%, _arg_).
+          1. Let _fulfilledClosure_ be a new Abstract Closure with parameters (_value_) that captures _asyncContext_ and performs the following steps when called:
+            1. Perform Completion(RunSuspendedContext(_asyncContext_, NormalCompletion(_value_))).
+            1. NOTE: The Completion Record returned by RunSuspendedContext is intentionally ignored.
+            1. Return NormalCompletion(*undefined*).
+          1. Let _onFulfilled_ be CreateBuiltinFunction(_fulfilledClosure_, 1, *""*, « »).
+          1. Let _rejectedClosure_ be a new Abstract Closure with parameters (_reason_) that captures _asyncContext_ and performs the following steps when called:
+            1. Perform Completion(RunSuspendedContext(_asyncContext_, ThrowCompletion(_reason_))).
+            1. NOTE: The Completion Record returned by RunSuspendedContext is intentionally ignored.
+            1. Return NormalCompletion(*undefined*).
+          1. Let _onRejected_ be CreateBuiltinFunction(_rejectedClosure_, 1, *""*, « »).
+          1. Perform PerformPromiseThen(_promise_, _onFulfilled_, _onRejected_).
+          1. Return ? RunCallerContext(~empty~).
+        </emu-alg>
+      </emu-clause>

@@ -1,0 +1,102 @@
+// Compose the control transfer law with the translated ModuleItemList
+// and ModuleBody. A successful export item may inherit an earlier value.
+import self::async_safe;
+import self::module_exports;
+
+namespace Async {
+    theorem sequence_safe<S, F>(
+        f: Frames<S, F>, a, b: Run<S, F>,
+        first: Safe(f, a),
+        last: Safe(f, b),
+    ): Safe(f, Statement::module_sequence(a, b)) {
+        λ k ok s => {
+            rw(Statement::module_sequence, Statement::sequence);
+            apply first(_, _, s);
+            ⟨
+                λ x t => {
+                    apply last(λ c u => k(c.update_empty(x), u), _, t);
+                    ⟨
+                        λ y u => match y {
+                            None => ok.left(x, u),
+                            Some(v) => ok.left(Some(v), u),
+                        },
+                        ok.right,
+                    ⟩
+                },
+                ok.right,
+            ⟩
+        }
+    }
+
+    theorem module_safe<S, F>(
+        f: Frames<S, F>, items: Run<S, F>,
+        safe: Safe(f, items),
+    ): Safe(f, Statement::module_body(items)) {
+        λ k ok s => {
+            rw(Statement::module_body);
+            apply safe(_, _, s);
+            ⟨
+                λ x t => match x {
+                    None => ok.left(Some(Undefined), t),
+                    Some(v) => ok.left(Some(v), t),
+                },
+                ok.right,
+            ⟩
+        }
+    }
+
+    fn item<S, F>(rt: Runtime<S, F>, x: Target<S, PropertyName<S>>) → Run<S, F> {
+        expression(rt, amended, λ pass _ => pass(x))
+    }
+
+    // ModuleItemList is left-recursive. Consume the newest item first
+    // while building the tree, then evaluate the prefix first.
+    fn prefix<S, F>(
+        rt: Runtime<S, F>,
+        first: Target<S, PropertyName<S>>,
+        newest: List<Target<S, PropertyName<S>>>,
+    ) → Run<S, F> {
+        match newest {
+            [] => item(rt, first),
+            [x, .._] with (before) => Statement::module_sequence(before, item(rt, x)),
+        }
+    }
+
+    theorem prefix_safe<S, F>(
+        rt: Runtime<S, F>, first: Target<S, PropertyName<S>>, newest: List<Target<S, PropertyName<S>>>,
+    ): Safe(rt.frames, prefix(rt, first, newest)) {
+        match newest {
+            [] => expression_safe(rt, first),
+            [x, ..tail] with (ih) =>
+                sequence_safe(rt.frames, prefix(rt, first, tail), item(rt, x), ih, expression_safe(rt, x)),
+        }
+    }
+
+    fn awaits<S, F>(
+        rt: Runtime<S, F>,
+        first: Target<S, PropertyName<S>>,
+        rest: List<Target<S, PropertyName<S>>>,
+    ) → Run<S, F> {
+        Statement::module_body(Statement::module_sequence(prefix(rt, first, rest.rev()), Declaration::export_names))
+    }
+
+    theorem source_order<S, F>(rt: Runtime<S, F>, a, b, c: Target<S, PropertyName<S>>):
+        prefix(rt, a, [b, c].rev()) =
+        Statement::module_sequence(Statement::module_sequence(item(rt, a), item(rt, b)), item(rt, c))
+    {
+        Refl()
+    }
+
+    theorem all_reactions<S, F>(
+        rt: Runtime<S, F>, cap: Registration::Capability<S>(rt.promises.vm), ctx: F, s: S,
+        first: Target<S, PropertyName<S>>, rest: List<Target<S, PropertyName<S>>>,
+    ):
+        let y := start(rt, intrinsic(rt, cap), Parsed(awaits(rt, first, rest)), ctx, s);
+        y.result = Some(Unused) ∧ Restores(rt.frames, y.transfer, rt.frames.current(s))
+    {
+        let p := prefix(rt, first, rest.rev());
+        have safe := sequence_safe(rt.frames, p, Declaration::export_names, prefix_safe(rt, first, rest.rev()),
+            λ _ ok => ok.left(None));
+        checked_start(rt, cap, ctx, awaits(rt, first, rest), s, module_safe(rt.frames, _, safe))
+    }
+}

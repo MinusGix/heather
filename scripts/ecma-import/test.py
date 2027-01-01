@@ -98,6 +98,9 @@ import typed_key_tree
 import descriptor_editions
 import disposal
 import disposal_tree
+import draft_steps
+import async_context
+import async_tree
 import resource_declaration
 import resource_declaration_tree
 import disposal_probes
@@ -10535,6 +10538,139 @@ class DisposalSourceTests(unittest.TestCase):
                 disposal.translate(bad, [wrong, reject])
 
 
+class AsyncTests(unittest.TestCase):
+    def test_pinned_async_source_and_alternate_protocol(self):
+        a = async_context
+        text = a.snapshot()
+        output, index = a.translate(text)
+        amended, diff = a.translate(text, amended=True)
+        self.assertEqual(output, {path: path.read_text() for path in (a.OUTPUT, a.RESOLUTION)})
+        self.assertEqual(output, amended)
+        self.assertEqual(len(index["rules"]), 10)
+        steps = [step for r in index["rules"] for step in r["steps"]]
+        self.assertEqual(len(steps), 68)
+        for step in steps:
+            self.assertNotIn("corrected", step)
+            left, right = step["columns"]
+            self.assertEqual(text.splitlines()[step["line"] - 1][left - 1:right - 1], step["text"])
+            generated = step["generated"]
+            line = (DIRECTORY / generated["file"]).read_text().splitlines()[generated["line"] - 1]
+            self.assertIn("fn " + generated["name"].split("::")[-1], line)
+        self.assertFalse(any("signature" in r for r in index["rules"]))
+        signature, = [r for r in diff["rules"] if "signature" in r]
+        self.assertEqual(signature["name"], "RunCallerContext")
+        self.assertIn(a.WIDEN, signature["signature"]["after"])
+        sent, = [s for r in diff["rules"] for s in r["steps"] if "corrected" in s]
+        self.assertEqual((sent["path"], sent["upstream"], sent["corrected"]), ((8,), 52534, a.EDIT.after))
+        trace = draft_steps.explain(diff)
+        self.assertIn("Async::amended", trace)
+        self.assertEqual(trace.count(a.REASON), 2)
+        with self.assertRaisesRegex(ValueError, "expected spec.html"):
+            a.snapshot(text.encode())
+        with self.assertRaisesRegex(ValueError, "stale"):
+            a.translate(text.replace(a.EDIT.before, a.EDIT.after))
+
+    def test_async_names_and_captures(self):
+        a = async_context
+        text = a.snapshot()
+        renamed = text
+        for name in ("arg", "value", "resolution", "resolutionCtor", "promiseCapability", "asyncBody",
+                     "genContext", "closure", "result", "onRejected", "asyncContext", "reason", "rejectedClosure"):
+            renamed = renamed.replace(f"_{name}_", f"_{name}2_")
+        self.assertEqual(a.translate(text)[0], a.translate(renamed)[0])
+        for old, new in (
+            ("as the result of the operation", "as the input of the operation"),
+            ("Suspend _callerContext_", "Suspend _context_"),
+            ("_value_: an ECMAScript language value or ~empty~", "_value_: an ECMAScript language value"),
+            ("Resume _callerContext_, passing NormalCompletion(_value_)", "Resume _genContext_, passing NormalCompletion(_value_)"),
+            ("_arg_ does not have", "_arg_ has"),
+            ("? Get(_resolution_", "! Get(_resolution_"),
+            ("SameValue(_resolutionCtor_, _ctor_)", "SameValue(_resolutionCtor_, _resolution_)"),
+            ("« _resolution_ »", "« _ctor_ »"),
+            ("captures _promiseCapability_ and _asyncBody_", "captures _promiseCapability_ and _asyncContext_"),
+            ("Completion(_asyncBody_())", "Completion(_asyncBody_(_result_))"),
+            ("Let _result_ be Completion(_asyncBody_())", "Let _other_ be Completion(_asyncBody_())"),
+            ("Remove _acAsyncContext_", "Remove _asyncContext_"),
+            ("is a throw completion.", "is a return completion."),
+            ("! RunSuspendedContext", "? RunSuspendedContext"),
+            ("_result_ is ~unused~.", "_result_ is ~empty~."),
+            ("? PromiseResolve", "! PromiseResolve"),
+            ("(_reason_) that captures", "(_asyncContext_) that captures"),
+            ("ThrowCompletion(_reason_)", "ThrowCompletion(_value_)"),
+            ("_rejectedClosure_, 1", "_rejectedClosure_, 0"),
+            ("_onFulfilled_, _onRejected_)", "_onFulfilled_, _onFulfilled_)"),
+            ("? Evaluation of |UnaryExpression|", "! Evaluation of |UnaryExpression|"),
+            ("? GetValue(_exprRef_)", "? GetValue(_value_)"),
+            ("Return ? Await(_value_)", "Return Await(_value_)"),
+        ):
+            self.assertIn(old, text)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                a.translate(text.replace(old, new, 1))
+
+    def test_async_all_steps_are_consumed(self):
+        a = async_context
+        text = a.snapshot()
+        for rule in a.rules(text):
+            for i in range(len(rule.steps)):
+                lines = text.splitlines(keepends=True)
+                del lines[rule.line(i) - 1]
+                with self.subTest(rule=rule.label, i=i), self.assertRaises(ValueError):
+                    a.translate("".join(lines))
+
+    def test_async_trees_check_captures_arguments_and_transfers(self):
+        picks = {"implicit": "resolve", "explicit": "resolve", "failure": "reject",
+                 "onFulfilled": "Normal", "onRejected": "Throw", "handoff": "None"}
+
+        def fill(p):
+            if isinstance(p, tree_patterns.Choice):
+                value, = [entry for entry, result in p.cases if result == picks[p.label]]
+                return value
+            if isinstance(p, dict):
+                return {k: fill(v) for k, v in p.items()}
+            if isinstance(p, list):
+                return list(map(fill, p))
+            return p
+
+        observations = {}
+        for name, pattern in async_tree.PATTERNS.items():
+            observations.update(tree_patterns.project(fill(pattern()), pattern()))
+        self.assertEqual(picks, observations)
+        witness = async_tree.equations(observations)
+        self.assertIn("cap.reject, e", witness)
+        self.assertIn("normal(Some(x))", witness)
+        for pattern, old, wrong in (
+            (async_tree.start, '"check": false', '"check": true'),
+            (async_tree.start, "step-asyncblockstart-return-undefined", "moved"),
+            (async_tree.start, "never reached", "reached"),
+            (async_tree.suspended, '"remove": false', '"remove": true'),
+            (async_tree.caller, "NormalCompletion(_value_)", "NormalCompletion(~unused~)"),
+            (async_tree.brand, "PromiseState", "PromiseResult"),
+            (async_tree.resolve, '"constructor"', '"then"'),
+            (async_tree.wait, "asyncContext", "other"),
+            (async_tree.wait, '"n": 1', '"n": 2'),
+            (async_tree.wait, "PerformPromiseThen", "Call"),
+            (async_tree.expression, "GetValue", "Get"),
+            (async_tree.cover, "AwaitExpression", "UnaryExpression"),
+        ):
+            raw = json.dumps(fill(pattern()))
+            self.assertIn(old, raw)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                tree_patterns.project(json.loads(raw.replace(old, wrong, 1)), pattern())
+        raw = json.dumps(fill(async_tree.wait())).replace('"name": "empty"', '"name": "unused"')
+        changed = tree_patterns.project(json.loads(raw), async_tree.wait())
+        self.assertEqual(changed["handoff"], "Some(UnusedReply)")
+        self.assertNotEqual(witness, async_tree.equations({**observations, **changed}))
+
+    def test_async_reader_preserves_variations(self):
+        a = async_context
+        text = a.snapshot()
+        copied = a.translate(text.replace('_onFulfilled_, _onRejected_)', '_onRejected_, _onFulfilled_)')
+                             .replace('[[Reject]]', '[[Resolve]]').replace('*"constructor"*', '*"other"*'))[0]
+        for code in ("λ v => thrown(v)", "λ e => normal(Some(e))", "notify(rt, cap.resolve, e, t)"):
+            self.assertIn(code, copied[a.OUTPUT])
+        self.assertIn('ascii("other")', copied[a.RESOLUTION])
+
+
 class DisposalTests(unittest.TestCase):
     def test_pinned_disposal_and_local_names(self):
         text = disposal.snapshot()
@@ -14879,6 +15015,36 @@ class Check(unittest.TestCase):
         probe.write_text(raw)
         checked = self.check(probe.name)
         self.assertEqual(checked.returncode, 0, checked.stdout)
+
+    def test_async_proofs_detect_reordered_or_lost_transfers(self):
+        for old, wrong, proof in (
+            ("resume(caller)", "resume(ctx)", "laws"),
+            ("f.enter(ctx, s)", "s", "laws"),
+            ("Protocol::mk(false, None)", "Protocol::mk(true, Some(UnusedReply))", "laws"),
+            ("p.accepts_unused", "true", "laws"),
+            ("Normal(None) => false", "Normal(None) => true", "laws"),
+            ("next(thrown(e), t)", "next(thrown(e), s)", "laws"),
+            ("f.enter(saved, s)", "s", "laws"),
+            ("rt.frames.enter(saved, t)", "t", "laws"),
+            ("rt.frames.enter(saved, u)", "u", "laws"),
+            ("λ e => thrown(e)", "λ e => normal(Some(e))", "callbacks"),
+            ("λ v => normal(Some(v))", "λ v => normal(Some(Undefined))", "callbacks"),
+            ("Some(normal(Some(Undefined)))", "Some(normal(None))", "callbacks"),
+            ("cap.resolve, Undefined, t", "cap.reject, Undefined, t", "callbacks"),
+            ("cap.resolve, v, t", "cap.resolve, Undefined, t", "laws"),
+            ("(Err(_), _) => FailedPremise", "(Err(_), _) => Completed(normal(Some(UnusedReply)), t)", "laws"),
+            ("promises.vm.ops.get_value(ref)", "promises.vm.ops.get_value(Immediate(Undefined))", "callbacks"),
+        ):
+            with self.subTest(old=old):
+                self.reject_mutation(async_context.OUTPUT, old, wrong, f"async_{proof}.hthr")
+        for old, wrong in (("p.state_slot(id, s)", "false"),
+                           ('ascii("constructor")', 'ascii("other")'),
+                           ("Eval::pure(id)", "Eval::pure(ctor)"),
+                           ("Object(cap.resolve)", "Object(cap.reject)")):
+            with self.subTest(old=old):
+                self.reject_mutation(async_context.RESOLUTION, old, wrong, "promise_laws.hthr")
+        result = self.check("async_items.hthr")
+        self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_registration_proofs_require_lookup_capture_and_error_order(self):
         for old, wrong, proof in (

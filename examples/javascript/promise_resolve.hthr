@@ -1,0 +1,32 @@
+// Translated from tc39/ecma262@db75a09a00ea648ad4e66657162e7b43f21922f8, spec.html.
+// © Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/async_context.py --write.
+import self::async_inputs;
+
+namespace Async {
+    fn is_promise<S>(p: Promises<S>, x: Value, s: S) → Bool {
+        match x {
+            Object(id) => p.state_slot(id, s),
+            _ => false,
+        }
+    }
+
+    fn fresh<S>(p: Promises<S>, ctor: ℕ, x: Value) → Eval<S, ℕ> {
+        let cap <- p.create(ctor);
+        let _ <- p.vm.call(Object(cap.resolve), Undefined, Some([x]));
+        Eval::pure(cap.promise)
+    }
+
+    fn ctor_key → PropertyKey { StringKey(JSString::ascii("constructor")) }
+
+    fn promise_resolve<S>(p: Promises<S>, ctor: ℕ, x: Value) → Eval<S, ℕ> {
+        Eval::mk(λ s => match x {
+            Object(id) => if is_promise(p, x, s) {
+                p.vm.ops.get_object(id, ctor_key).bind(λ y =>
+                    if y.same_value(Object(ctor)) { Eval::pure(id) } else { fresh(p, ctor, x) }).run(s)
+            } else {
+                fresh(p, ctor, x).run(s)
+            },
+            _ => fresh(p, ctor, x).run(s),
+        })
+    }
+}

@@ -1,0 +1,71 @@
+// A reaction runs with a new caller. Even a fulfilled await that
+// produces an object resolves a normally completed body with undefined.
+import self::async_laws;
+
+namespace Async {
+    theorem immediate<S, F>(rt: Runtime<S, F>, p: Protocol, x: Value):
+        expression(rt, p, λ pass _ => pass(Immediate(x))) = wait(rt, p, x)
+    {
+        Refl()
+    }
+
+    theorem lost_reference<S, F>(
+        rt: Runtime<S, F>, p: Protocol, ref: Target<S, PropertyName<S>>, k: Code<S, F>, s, t: S, e: Value,
+        failed: rt.promises.vm.ops.get_value(ref).run(s) = (Err(e), t),
+    ): expression(rt, p, λ pass _ => pass(ref), k, s) = k(thrown(e), t) {
+        rw(expression, Declaration::propagate, failed);
+        Refl()
+    }
+
+    theorem fulfilled<S, F>(
+        rt: Runtime<S, F>, ctx: F, k: Code<S, F>, v: Value, s: S,
+    ): resume_handler(rt.frames, handlers(rt.builtins, ctx), k, Ok(v), s)
+        = suspended(rt.frames, ctx, k, normal(Some(v)), s)
+    {
+        Refl()
+    }
+
+    theorem rejected<S, F>(
+        rt: Runtime<S, F>, ctx: F, k: Code<S, F>, e: Value, s: S,
+    ): resume_handler(rt.frames, handlers(rt.builtins, ctx), k, Err(e), s)
+        = suspended(rt.frames, ctx, k, thrown(e), s)
+    {
+        Refl()
+    }
+
+    fn delivered<S, F>(rt: Runtime<S, F>, caller: F, t: S) → Option<Step<S, F, Statement::Record<Value>>> {
+        Some(Step::mk(finished(rt.frames, caller, t), Some(normal(Some(Undefined)))))
+    }
+
+    theorem final_fulfill<S, F>(
+        rt: Runtime<S, F>, cap: Capability, ctx, parent: F, signal: Option<Payload>, id: ℕ, t, s, u: S, x, v: Value,
+        called: rt.promises.vm.call(Object(cap.resolve), Undefined, Some([Undefined])).run(s) = (Ok(v), u),
+    ): callback(pending(rt, ctx, settle(rt, cap), signal, id, parent, t), Ok(x), s)
+        = delivered(rt, rt.frames.current(s), u)
+    {
+        have effect: rt.frames.enter(rt.frames.current(s), rt.frames.enter(ctx, s)) = s
+            := { rw(rt.frames.last, rt.frames.same); Refl() };
+        have done := sent(rt, rt.frames.current(s), cap.resolve, Undefined, v, rt.frames.enter(ctx, s), u,
+            { rw(effect); called });
+        have resumed: resume_handler(rt.frames, handlers(rt.builtins, ctx), settle(rt, cap), Ok(x), s)
+            = finished(rt.frames, rt.frames.current(s), u) := done;
+        rw(pending, callback, resumed);
+        Refl()
+    }
+
+    theorem final_reject<S, F>(
+        rt: Runtime<S, F>, cap: Capability, ctx, parent: F, signal: Option<Payload>, id: ℕ, t, s, u: S, e, v: Value,
+        called: rt.promises.vm.call(Object(cap.reject), Undefined, Some([e])).run(s) = (Ok(v), u),
+    ): callback(pending(rt, ctx, settle(rt, cap), signal, id, parent, t), Err(e), s)
+        = delivered(rt, rt.frames.current(s), u)
+    {
+        have effect: rt.frames.enter(rt.frames.current(s), rt.frames.enter(ctx, s)) = s
+            := { rw(rt.frames.last, rt.frames.same); Refl() };
+        have done := sent(rt, rt.frames.current(s), cap.reject, e, v, rt.frames.enter(ctx, s), u,
+            { rw(effect); called });
+        have resumed: resume_handler(rt.frames, handlers(rt.builtins, ctx), settle(rt, cap), Err(e), s)
+            = finished(rt.frames, rt.frames.current(s), u) := done;
+        rw(pending, callback, resumed);
+        Refl()
+    }
+}

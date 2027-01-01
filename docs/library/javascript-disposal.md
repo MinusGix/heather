@@ -730,9 +730,133 @@ scripts/capped target/release/heather check --root examples/javascript examples/
 scripts/capped target/release/heather check --root examples/javascript examples/javascript/suppressed_enumeration.hthr
 ```
 
+## What does the first await send back?
+
+There are two ways for `await x` to reach a catch clause. A throwing
+`constructor` getter on a branded promise can get there before the
+caller continues. A rejection gets there later, on a reaction job.
+The following code uses the same exception in both cases.
+
+```js
+async function compare() {
+  const trace = []
+  const token = {}
+  const bad = Promise.resolve(1)
+  Object.defineProperty(bad, "constructor", {
+    get() { trace.push("get"); throw token }
+  })
+  async function run(x) {
+    try {
+      await x
+    } catch (e) {
+      if (e !== token) throw e
+      trace.push("caught")
+    }
+  }
+  const first = run(bad)
+  trace.push("caller")
+  try {
+    await first
+  } catch (e) {
+    if (e !== token) throw e
+    trace.push("outer")
+  }
+  const second = run(Promise.reject(token))
+  trace.push("caller")
+  await second
+  return trace.join(" ")
+}
+compare().then(x => console.log(x), e => console.log("uncaught", e))
+```
+
+| Engine | Trace |
+| --- | --- |
+| Node 24.22.3 and 26.15.1, Chromium 156.0.8078.79, SpiderMonkey 128.14, Firefox 153.5.1 | `get caught caller caller caught` |
+| QuickJS 2026-06-04 | `get caller outer caller caught` |
+| QuickJS 2025-04-26 | Exited reporting a possibly unhandled rejection |
+
+[PromiseResolve](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html#L51177-L51198)
+first checks the promise brand. The `? Get` can throw. In this case
+`Await` never installs either reaction. [`immediate_catch`](../../examples/javascript/async_catch.hthr)
+places the original exception and the getter's final state at the
+entrance to the handler. Without the catch, [`constructor_throw`](../../examples/javascript/async_laws.hthr)
+runs the rejection function in the caller before `AsyncBlockStart` returns.
+
+In the second case, `PromiseResolve` reuses the promise. [`before_reaction`
+and `delayed_catch`](../../examples/javascript/async_catch.hthr) first
+yield control, then run that same handler with the state at resumption.
+The engine table records direct observations. The proofs quantify over
+the getter, the handler and the intervening effects. They leave the
+outer JavaScript driver and choice of jobs to the host.
+
+### Two checks at one transfer
+
+The [draft](../../examples/javascript/async-draft.html) has a separate,
+internal problem at an actual suspension. Follow
+[tc39/ecma262#3435](https://github.com/tc39/ecma262/issues/3435) in
+the source map. Here `~empty~` is an absent payload. `~unused~` is a
+present specification value. JavaScript `undefined` is a third case.
+
+| Boundary | Pinned draft | Local experiment |
+| --- | --- | --- |
+| `Await` step 8 calls `RunCallerContext` | `~empty~` | `~unused~` |
+| Parameter permits that input | Yes | Yes, after widening its type |
+| `RunSuspendedContext` permits the returned normal completion | No | Yes |
+| `AsyncBlockStart` step 4 sees `~unused~` | No | Yes |
+
+[`draft_mismatch`](../../examples/javascript/async_laws.hthr) exhibits
+the actual transfer and failed assertion for any successful resolution
+of a directly awaited value. A failed assertion has no ECMAScript throw
+to catch. `signature_matters` checks why changing just the last step of
+`Await` would fail earlier. `repaired` checks the two edits together.
+The initial `NormalCompletion(~empty~)` sent *into* the nullary body
+and the public `undefined` returned by either reaction remain unchanged.
+The experiment is local. No engine observation can identify this
+internal marker.
+
+[`all_reactions`](../../examples/javascript/async_items.hthr) covers
+an arbitrary nonempty sequence of awaited value or reference operands,
+followed by a named export in a linked module. It uses the corrected
+protocol and requires both capability calls to return normally on the
+arguments they receive. Each pause and each final return restores the
+current caller. [`reaction_restores`](../../examples/javascript/async_safe.hthr)
+lets the next caller have a different context and store, with no
+assumption that a pending job ever runs.
+
+```sh
+scripts/ecma-import/async_context.py --draft "$DRAFT" --show Await
+scripts/ecma-import/async_context.py --amended --show RunCallerContext
+scripts/ecma-import/async_context.py --amended --source-map
+scripts/capped target/release/heather check --root examples/javascript examples/javascript/async_catch.hthr
+scripts/ecma-import/async_tree.py "$EXTRACT" --replay
+```
+
+`DRAFT` is the complete `spec.html` at `db75a09a`. Omit `--draft` to
+use the checked-in extract. Both commands check both definitions.
+`--amended` selects the comparison view of the index. The [reader](../../scripts/ecma-import/async_context.py)
+uses the existing step correction machinery and separately checks
+the original parameter type. Use `--write` to refresh
+[async control](../../examples/javascript/async_context.hthr) and
+[promise resolution](../../examples/javascript/promise_resolve.hthr).
+
+`EXTRACT` is `logs/extract` at the same pin. The [second reader](../../scripts/ecma-import/async_tree.py)
+compares ten rules and 68 numbered steps. Seven `YetExpression` nodes
+carry exact prose for transfers or assertions. ESMeta also erases the
+nullary restriction in the type of the async body. The primary reader
+checks it at both sites. Both Rust kernels accepted the 16 independent
+equations on the unedited rules. All 20 type-correct mutations to the
+generated definitions broke a client proof.
+
+[Inputs](../../examples/javascript/async_inputs.hthr) still supply
+`NewPromiseCapability`, the promise state slot, effects of
+`PerformPromiseThen`, and the host's execution of reactions. Built-in
+creation, `GetValue`, `Get`, `Call`, the brand test, promise resolution,
+the transferred completions, and the two invocation paths through
+`AsyncBlockStart` use checked definitions.
+
 ## Does exporting a binding change disposal?
 
-Two files isolate a second disagreement. The importer can observe a live
+Two files isolate another disagreement. The importer can observe a live
 binding after evaluation of its dependency. During evaluation `before`
 is still zero.
 
