@@ -1,0 +1,65 @@
+// Recover the entire set of protected stack words from the push
+// history. A nested call or a Windows home area has to miss *all*
+// the saved words, including the original caller's return address.
+export import self::restore;
+import std::core::bool;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    fn Separate(v: View, xs: List<Linear>, area: Range) → Sort {
+        (r: Range) → protects(v, xs, r) → area.Apart(r)
+    }
+
+    class Misses(s: Stack, xs: List<Linear>, a: Linear, n: ℕ) {
+        safe: Bool,
+        proof: safe = true → (r: Range) → s.SavedAt(xs, r) → Range::mk(a, n).Apart(r),
+    }
+
+    inst fn no_saves({ s: Stack }, { a: Linear }, { n: ℕ }) → Misses(s, [], a, n) {
+        Misses::mk(true, λ _ _ bad => false_elim(bad))
+    }
+
+    inst fn one_more(
+        { s: Stack },
+        { xs: List<Linear> },
+        { x, a: Linear },
+        { n: ℕ },
+        inst here: Tactic::Check(a, n, s.down(), 8),
+        inst next: Misses(s.push(x), xs, a, n),
+    ) → Misses(s, [x, ..xs], a, n) {
+        Misses::mk(here.safe && next.safe, λ ok r slot => {
+            have ⟨left, right⟩ := Bool::and_true_split(ok);
+            have either: r = s.slot() ∨ s.push(x).SavedAt(xs, r) := slot;
+            match either {
+                Inl(eq) => { rw(eq); here.proof(left) },
+                Inr(more) => next.proof(right, r, more),
+            }
+        })
+    }
+
+    theorem check_saves(
+        { v: View }, { xs: List<Linear> }, { a: Linear }, { n: ℕ },
+        pc: Range::mk(a, n).Apart(v.top()),
+        rest: (r: Range) → begin(v).SavedAt(xs, r) → Range::mk(a, n).Apart(r),
+    ): Separate(v, xs, Range::mk(a, n)) {
+        λ r cover => match cover {
+            Inl(eq) => { rw(eq); pc },
+            Inr(slot) => rest(r, slot),
+        }
+    }
+}
+
+theorem c_stack(
+    { v: View }, { xs: List<Linear> }, { a: Linear }, { n: ℕ }, inst pc: C::Tactic::Check(a, n, v.gpr.rsp, 8),
+    inst rest: C::Object::Work::Misses(C::Object::Work::begin(v), xs, a, n),
+    caller: OrSay(pc.safe = true, "may overlap caller's return address") := by compute,
+    saved: OrSay(rest.safe = true, "may overlap a saved register") := by compute,
+): C::Object::Work::Separate(v, xs, Range::mk(a, n)) {
+    C::Object::Work::check_saves(pc.proof(caller), rest.proof(saved))
+}

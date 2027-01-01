@@ -1,0 +1,91 @@
+// Lift an ordinary user invariant to one that also tracks the saved
+// stack. A service still supplies its own reply and can move or free
+// objects. It owes a frame only for the caller's saved words.
+export import self::pushed;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Metrics {
+    fn track(r: Dequeue::Run, inv: Dequeue::Invariant) → Dequeue::Invariant {
+        λ m map xs n mem => inv(m, map, xs, n, mem) ∧ Home(r, mem) ∧ Separate(r, map)
+    }
+
+    struct Reply(r: Dequeue::Run, inv: Dequeue::Invariant, m: Source::Links::Queue::State, q: Store::Address,
+        xs: Source::Links::Queue::Nodes, n: ℕ, u, w: View) {
+        answer: Dequeue::Answer(r, inv, m, q, xs, n, u, w),
+        keeps: Keeps(guard(r), u.mem, w.mem),
+        free: Separate(r, answer.image.map),
+    }
+
+    struct Handlers(r: Dequeue::Run, inv: Dequeue::Invariant) {
+        protects: Source::Links::Queue::Callback::Preserves(r.task.batch, r.task.local, r.status(), r.protocol.invoke),
+        runs: (m: Source::Links::Queue::State) → (q: Store::Address) → (xs: Source::Links::Queue::Nodes)
+            → (n: ℕ) → (u: View) → (call: Dequeue::Visit(r, inv, m, q, xs, n, u))
+            → Home(r, u.mem)
+                → Separate(r, call.prep.point.image.map)
+                → Eventually(r.own(), Reply(r, inv, Dequeue::changed(m, call.take.out), q, xs, n, u), u),
+    }
+
+    theorem Handlers::lift(
+        { r: Dequeue::Run }, { inv: Dequeue::Invariant },
+        h: Handlers(r, inv),
+        nested: Nested(r),
+    ): Dequeue::Service(r, track(r, inv)) {
+        Dequeue::Service::mk(h.protects, λ m q xs n u visit => {
+            have ⟨known, before, free⟩ := visit.known;
+            have pushed := Pushed::pushed(visit.prep, before, free, nested, visit.entered);
+            let call := Dequeue::Visit::mk(r := r, inv := inv, m := m, q := q, xs := xs, n := n, u := u,
+                visit.v, visit.prep, known, visit.take, visit.entered, visit.sent);
+            let current := Dequeue::changed(m, visit.take.out);
+            Eventually::weaken(own := r.own(), P := Reply(r, inv, current, q, xs, n, u),
+                Q := Dequeue::Answer(r, track(r, inv), current, q, xs, n, u), v := u,
+                h.runs(m, q, xs, n, u, call, pushed, free), λ w out => {
+                    let a := out.answer;
+                    Dequeue::Answer::mk(a.returned, a.other, a.out, a.action, a.image, a.permit,
+                        ⟨a.known, Work::Home::after(pushed, out.keeps), out.free⟩)
+                })
+        })
+    }
+
+    // The user supplies ordinary machine permissions. Separation of
+    // both possible stores follows from the live C object grant.
+    struct Grants(r: Dequeue::Run, m: Source::Links::Queue::State, map: Transfer::Layout(m.world.space)) {
+        same: map.at(r.task.place(r.source).mutex) = r.scene.arg,
+        sample: Source::Metrics::Sample,
+        ready: Source::Metrics::Ready(m.world.space, m.heap, r.task.owner, sample),
+        pointer: r.own().Reads(Range::mk(map.at(Source::Metrics::slot(r.task.owner)), 8)),
+        count: r.own().Writes(Range::mk(map.at(Store::offset(sample.base, 16)), 8)),
+        timeout: r.own().Reads(Range::mk(map.at(Store::offset(sample.base, 192)), 4)),
+        waiting: sample.timeout = 0 → r.own().Writes(Range::mk(map.at(Store::offset(sample.base, 24)), 8)),
+    }
+
+    theorem Grants::room(
+        { r: Dequeue::Run }, { m: Source::Links::Queue::State }, { map: Transfer::Layout(m.world.space) },
+        g: Grants(r, m, map),
+        free: Separate(r, map),
+    ): Room(r.own(), guard(r), m.world.space, map, r.task.owner, g.sample) {
+        have region := g.ready.access.object;
+        Room::mk(g.pointer, Space::mk(g.count, Work::Private::region(free, region.part(16, 8, by omega))),
+            g.timeout, λ zero => Space::mk(g.waiting(zero), Work::Private::region(free, region.part(24, 8, by omega))))
+    }
+
+    fn Enough(r: Dequeue::Run, inv: Dequeue::Invariant) → Sort {
+        (m: Source::Links::Queue::State) → (map: Transfer::Layout(m.world.space)) → (n: ℕ) → (mem: Bytewise)
+            → inv(m, map, [], n, mem)
+                → 1 < n
+                → Grants(r, m, map)
+    }
+
+    theorem needed(
+        { r: Dequeue::Run }, { inv: Dequeue::Invariant },
+        counters: Enough(r, inv),
+    ): Needed(r, track(r, inv)) {
+        λ m map n mem held => ⟨held.right.left, λ many => {
+            let g := counters(m, map, n, mem, held.left, many);
+            ⟨g.same, g.sample, g.ready, g.room(held.right.right)⟩
+        }⟩
+    }
+}

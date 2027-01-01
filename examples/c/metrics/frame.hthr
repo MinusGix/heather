@@ -1,0 +1,75 @@
+// A reusable interface for clients of the checked callback. The
+// application's own invariant no longer has to mention the stack.
+// At unlock it supplies the initial grants. Each handler need only
+// preserve the protected words of the particular call it received.
+export import self::client;
+export import self::invariant;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Metrics {
+    fn Below(c: Work::Callback) → Sort {
+        (v: View) → Work::Separate(v, c.frame.spills(v), c.frame.before(v).slot())
+    }
+
+    fn open_frame(r: Dequeue::Run) → Sort {
+        (m: Source::Links::Queue::State) → (map: Transfer::Layout(m.world.space)) → (mem: Bytewise)
+            → r.scene.post(m, map, mem)
+                → Separate(r, map) ∧ Keeps(guard(r), Work::begin(r.scene.v).save(spills(r)).mem, mem)
+    }
+
+    struct Client(s: Detach::SourceCode, a: Detach::Version, f: Dequeue::Plan, j: Detach::Site,
+        t: Detach::Task, p: Detach::Protocol) {
+        prefix: Detach::Client(s, a, j, t, p),
+        called: Called(prefix.own, prefix.v),
+        at_unlock: open_frame(Dequeue::Run::mk(s, a, f, prefix.scene(), t, p)),
+        inv: Dequeue::Invariant,
+        allow: Dequeue::Run::mk(s, a, f, prefix.scene(), t, p).admits(inv),
+        handlers: Handlers(Dequeue::Run::mk(s, a, f, prefix.scene(), t, p), inv),
+        counters: Enough(Dequeue::Run::mk(s, a, f, prefix.scene(), t, p), inv),
+    }
+
+    namespace Client({ s: Detach::SourceCode }, { a: Detach::Version }, { f: Dequeue::Plan },
+        { j: Detach::Site }, { t: Detach::Task }, { p: Detach::Protocol }, c: Client(s, a, f, j, t, p)) {
+        fn run → Dequeue::Run { Dequeue::Run::mk(s, a, f, c.prefix.scene(), t, p) }
+
+        theorem start: c.run().admits(track(c.run(), c.inv)) {
+            λ m map mem from ready => {
+                have ⟨allowed, known⟩ := c.allow(m, map, mem, from, ready);
+                have ⟨free, saved⟩ := c.at_unlock(m, map, mem, from);
+                ⟨allowed, known, Work::Home::mk(c.called, c.prefix.calls.notified.ready.spills, saved), free⟩
+            }
+        }
+
+        fn client(below: Below(a.path.work)) → Dequeue::Client(s, a, f, j, t, p) {
+            Dequeue::Client::mk(c.prefix, track(c.run(), c.inv), c.start, c.handlers.lift(below(c.prefix.v)))
+        }
+
+        fn reaches(last: Source::Metrics::Input) → Sort(1) {
+            Runs(c.run(), track(c.run(), c.inv), j, last)
+        }
+    }
+
+    fn Framed(
+        s: Detach::SourceCode,
+        a, b: Detach::Version,
+        f, g: Dequeue::Plan,
+        last: Source::Metrics::Input,
+    ) → Sort(1) {
+        (j: Detach::Site) → (t: Detach::Task) → (p: Detach::Protocol) → Dequeue::Batch(s, j, t, p)
+            → (first: Client(s, a, f, j, t, p)) → (second: Client(s, b, g, j, t, p))
+            → j.Entry(s, t) ∧ first.reaches(last) ∧ second.reaches(last)
+    }
+
+    theorem Linked::frame(
+        { s: Detach::SourceCode }, { a, b: Detach::Version }, { f, g: Dequeue::Plan }, { last: Source::Metrics::Input },
+        l: Linked(s, a, b, f, g, last),
+        left: Below(a.path.work), right: Below(b.path.work),
+    ): Framed(s, a, b, f, g, last) {
+        λ j t p batch first second =>
+            l.agreement(j, t, p, batch, first.client(left), second.client(right), needed(first.counters), needed(second.counters))
+    }
+}

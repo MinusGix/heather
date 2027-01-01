@@ -1,0 +1,53 @@
+// Check that dequeue's two writes and the indirect CALL leave the
+// outer frame intact. The next node can be the local sentinel. The
+// proof uses only its current grant and does not read a released job.
+export import self::finish;
+export import examples::c::owner::private;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Metrics {
+    fn Home(r: Dequeue::Run, mem: Bytewise) → Sort {
+        Work::Home(r.own(), r.scene.v, spills(r), mem)
+    }
+
+    fn Separate(r: Dequeue::Run, { space: Store::Space }, map: Transfer::Layout(space)) → Sort {
+        Work::Private(r.scene.v, spills(r), map)
+    }
+
+    fn Nested(r: Dequeue::Run) → Sort { Work::Separate(r.scene.v, spills(r), r.ret()) }
+
+    namespace Pushed({ r: Dequeue::Run }, { m: Source::Links::Queue::State }, { q: Store::Address },
+        { xs: Source::Links::Queue::Nodes }, { n: ℕ }, { v: View },
+        p: Dequeue::Prepared(r, m, q, xs, n, v), before: Home(r, v.mem), free: Separate(r, p.point.image.map)) {
+        theorem removed: Home(r, Dequeue::remove(v.mem, v.gpr.rax)) {
+            let ring := p.point.ready.queue;
+            let map := p.point.image.map;
+            let h := r.task.local;
+            let next := xs.head_or(h);
+            let d := Source::Links::Queue::positions(map, h, q, xs);
+            have enough: 8 + 8 <= m.world.size := p.point.ready.layout.prev.bound;
+            have first: Work::Separate(r.scene.v, spills(r), Range::mk(map.at(h), 8)) := {
+                have at := Work::Private::field(free, ring.head.live, 0, 8, by omega);
+                rw(Linear::plus_zero) in at;
+                at
+            };
+            have second := Work::Private::field(free, Source::Links::Queue::later(ring).left.live, 8, 8, enough);
+            have head: Home(r, d.first(v.mem)) := Work::Home::write(before, map.at(next), first);
+            have links: Home(r, d.result(v.mem)) := Work::Home::write(head, map.at(h), second);
+            rw(p.item, p.reads.effect);
+            links
+        }
+
+        theorem pushed(
+            nested: Nested(r),
+            { u: View },
+            sent: Dequeue::Enter(r.plan, r.abi(), r.pc(), v, u),
+        ): Home(r, u.mem) {
+            rw(sent.memory, p.point.sp);
+            Work::Home::write(removed(p, before, free), r.back(), nested)
+        }
+    }
+}

@@ -1,0 +1,49 @@
+// A single separation fact about a memory map suffices for every
+// live object field, even ones allocated by a callback. In particular
+// this requires no pointer equality test against the saved values.
+export import examples::c::tactic::stack;
+export import examples::c::transfer::locations;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Work {
+    fn Private(v: View, xs: List<Linear>, { space: Store::Space }, map: Transfer::Layout(space)) → Sort {
+        (r: Range) → protects(v, xs, r) → (p: Store::Address) → Transfer::Live(space, p) → ¬r.Has(map.at(p))
+    }
+
+    namespace Private({ v: View }, { xs: List<Linear> }, { space: Store::Space }, { map: Transfer::Layout(space) },
+        away: Private(v, xs, map)) {
+        theorem region(
+            { p: Store::Address }, { n: ℕ }, { w: Bool },
+            grant: Store::Region(space, p, n, w),
+        ): Separate(v, xs, Range::mk(map.at(p), n)) {
+            λ r saved a there here => {
+                let i := Bits::toNat(a - map.at(p));
+                have live := Transfer::live_at(grant, i, there);
+                have at: map.at(Store::offset(p, i)) = a := map.recover(p, a);
+                away(r, saved, _, live, { rw(at); here })
+            }
+        }
+
+        theorem field(
+            { p: Store::Address }, { n: ℕ }, { w: Bool },
+            grant: Store::Region(space, p, n, w),
+            off, size: ℕ,
+            fits: off + size <= n,
+        ): Separate(v, xs, Range::mk(map.at(p) + bv(off, 64), size)) {
+            λ r saved a there => region(away, grant, r, saved, a, Range::part(_, n, off, size, fits, a, there))
+        }
+    }
+
+    namespace Home({ own: Rights }, { v: View }, { xs: List<Linear> }, { m: Bytewise }, h: Home(own, v, xs, m)) {
+        theorem write(
+            { a: Linear }, { n, w: ℕ }, x: Bits(w),
+            safe: Separate(v, xs, Range::mk(a, n)),
+        ): Home(own, v, xs, m.write(n, a, x)) {
+            h.after(λ r saved => Bytewise::write_elsewhere(m, n, a, x, r, safe(r, saved)))
+        }
+    }
+}
