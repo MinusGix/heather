@@ -371,6 +371,38 @@ fn apply_gate_u64(out_bits: u8, a: u64, b: u64) -> u64 {
     r
 }
 
+/// Little-endian limbs in a register, the VM heap, or a borrowed slice.
+/// A heap index names the length just before the limbs. The view only
+/// lives for one instruction, never across a collection.
+#[derive(Clone, Copy)]
+enum Digits<'src> {
+    One(u64),
+    Stored(usize),
+    Slice(&'src [u64]),
+}
+
+impl Digits<'_> {
+    #[inline]
+    fn get<'a>(&'a self, heap: &'a [u64]) -> &'a [u64] {
+        match self {
+            Self::One(0) => &[],
+            Self::Slice(xs) => xs,
+            Self::One(x) => std::slice::from_ref(x),
+            Self::Stored(off) => &heap[off + 1..off + 1 + heap[*off] as usize],
+        }
+    }
+}
+
+/// Bit i is set if and only if a position in the mask has input pair i.
+/// Unused high bits must not make a lazy gate evaluate another case.
+#[inline]
+fn gate_cases(a: u64, b: u64, mask: u64) -> u8 {
+    u8::from(!a & !b & mask != 0)
+        | (u8::from(a & !b & mask != 0) << 1)
+        | (u8::from(!a & b & mask != 0) << 2)
+        | (u8::from(a & b & mask != 0) << 3)
+}
+
 const DEF_UNLOADED: u32 = u32::MAX;
 const DEF_FAST: u32 = u32::MAX - 1;
 
@@ -412,7 +444,7 @@ pub(super) struct VmRuntime {
     ls_memo: HashMap<(Ls, u32, u16), Ls>,
     /// Memoized 2-bit truth tables `(known_mask, out_bits)` for closed `WordOp::Zip` gates, persisted per transaction.
     gate_memo: HashMap<GateKey, (u8, u8)>,
-    /// Intern table for `TAG_NAT_BIG` limbs so equal big integers share identical `VmVal` handles.
+    /// Intern naturals longer than two limbs for the call and division caches.
     big_nat_intern: HashMap<Box<[u64]>, VmVal>,
     /// Memo table for multi-limb `Nat::divmod` results (`(a.0, b.0) -> (q, r)`).
     divmod_memo: HashMap<(u64, u64), (VmVal, VmVal)>,
@@ -646,42 +678,48 @@ impl VmRuntime {
         if n <= PAYLOAD_MASK {
             Ok(VmVal::nat_small(n))
         } else {
-            let slice = [n];
-            if let Some(&v) = self.big_nat_intern.get(&slice[..]) {
-                return Ok(v);
-            }
             let off = self.alloc_heap(&[1, n])?;
-            let v = VmVal::new(TAG_NAT_BIG, u64::from(off));
-            if self.big_nat_intern.len() < MAX_BIG_NAT_INTERN {
-                self.big_nat_intern.insert(Box::from(slice), v);
-            }
-            Ok(v)
+            Ok(VmVal::new(TAG_NAT_BIG, u64::from(off)))
         }
     }
 
+    #[inline]
+    fn make_nat_u128(&mut self, n: u128) -> VmResult<VmVal> {
+        let hi = (n >> 64) as u64;
+        if hi == 0 { return self.make_nat_u64(n as u64) }
+        let off = self.alloc_heap(&[2, n as u64, hi])?;
+        Ok(VmVal::new(TAG_NAT_BIG, u64::from(off)))
+    }
+
     fn make_nat_limbs(&mut self, limbs: &[u64]) -> VmResult<VmVal> {
+        self.make_nat_digits(Digits::Slice(limbs))
+    }
+
+    fn make_nat_digits(&mut self, digits: Digits<'_>) -> VmResult<VmVal> {
+        let limbs = digits.get(&self.heap);
         let mut len = limbs.len();
         while len > 0 && limbs[len - 1] == 0 { len -= 1; }
         match len {
-            0 => Ok(VmVal::nat_small(0)),
-            1 => self.make_nat_u64(limbs[0]),
-            _ => {
-                if len > (1 << 14) { return Err(VmErr::Hard(Error::Overflow)); }
-                let slice = &limbs[..len];
-                if let Some(&v) = self.big_nat_intern.get(slice) {
-                    return Ok(v);
-                }
-                let off = self.heap.len();
-                if off + 1 + len > MAX_VM_HEAP { return Err(VmErr::Hard(Error::Overflow)); }
-                self.heap.push(len as u64);
-                self.heap.extend_from_slice(slice);
-                let v = VmVal::new(TAG_NAT_BIG, off as u64);
-                if self.big_nat_intern.len() < MAX_BIG_NAT_INTERN {
-                    self.big_nat_intern.insert(Box::from(slice), v);
-                }
-                Ok(v)
-            }
+            0 => return Ok(VmVal::nat_small(0)),
+            1 => return self.make_nat_u64(limbs[0]),
+            2 => return self.make_nat_u128(u128::from(limbs[0]) | (u128::from(limbs[1]) << 64)),
+            _ => {}
         }
+        if len > (1 << 14) { return Err(VmErr::Hard(Error::Overflow)); }
+        if let Some(&v) = self.big_nat_intern.get(&limbs[..len]) { return Ok(v) }
+        let off = self.heap.len();
+        if off + 1 + len > MAX_VM_HEAP { return Err(VmErr::Hard(Error::Overflow)); }
+        self.heap.push(len as u64);
+        match digits {
+            Digits::Stored(i) => self.heap.extend_from_within(i + 1..i + 1 + len),
+            Digits::Slice(xs) => self.heap.extend_from_slice(&xs[..len]),
+            Digits::One(_) => unreachable!(),
+        }
+        let v = VmVal::new(TAG_NAT_BIG, off as u64);
+        if self.big_nat_intern.len() < MAX_BIG_NAT_INTERN {
+            self.big_nat_intern.insert(Box::from(&self.heap[off + 1..]), v);
+        }
+        Ok(v)
     }
 
     #[inline]
@@ -715,14 +753,23 @@ impl VmRuntime {
             let b = limbs.first().copied().unwrap_or(0);
             return self.make_word_u64(family, wt, width, b);
         }
+        self.wide_word(family, width, limbs.len(), |_, dst| dst.copy_from_slice(&limbs[..dst.len()]))
+    }
+
+    /// Reserve the result once and fill it from the disjoint input area.
+    /// The final mask and trimming are common to all wide word operations.
+    fn wide_word(
+        &mut self, family: u32, width: u32, len: usize, fill: impl FnOnce(&[u64], &mut [u64]),
+    ) -> VmResult<VmVal> {
+        debug_assert!(width > 64);
         let want_limbs = width.div_ceil(64) as usize;
-        let mut len = limbs.len().min(want_limbs);
+        let mut len = len.min(want_limbs);
         let off = self.heap.len();
         if off + 2 + len > MAX_VM_HEAP { return Err(VmErr::Hard(Error::Overflow)); }
-        let meta = u64::from(family) | (u64::from(width) << 32);
-        self.heap.push(meta);
-        self.heap.push(0); // placeholder for normalized len
-        self.heap.extend_from_slice(&limbs[..len]);
+        self.heap.resize(off + 2 + len, 0);
+        let (src, out) = self.heap.split_at_mut(off);
+        out[0] = u64::from(family) | (u64::from(width) << 32);
+        fill(src, &mut out[2..]);
         // Mask top limb if needed.
         let rem = width % 64;
         if rem != 0 && len == want_limbs {
@@ -772,23 +819,46 @@ impl VmRuntime {
         }
     }
 
-    fn word_limbs(&self, v: VmVal) -> Vec<u64> {
+    #[inline]
+    fn word_digits(&self, v: VmVal) -> Digits<'static> {
         match v.tag() {
-            TAG_WORD_INLINE => {
-                let b = v.payload() & INLINE_WORD_BITS_MASK;
-                if b == 0 { vec![] } else { vec![b] }
-            }
-            TAG_WORD64 => {
-                let b = self.heap[v.payload() as usize + 1];
-                if b == 0 { vec![] } else { vec![b] }
-            }
-            TAG_WORD_BIG => {
-                let off = v.payload() as usize;
-                let len = self.heap[off + 1] as usize;
-                self.heap[off + 2..off + 2 + len].to_vec()
-            }
-            _ => vec![],
+            TAG_WORD_INLINE => Digits::One(v.payload() & INLINE_WORD_BITS_MASK),
+            TAG_WORD64 => Digits::One(self.heap[v.payload() as usize + 1]),
+            TAG_WORD_BIG => Digits::Stored(v.payload() as usize + 1),
+            _ => unreachable!("expected a packed word"),
         }
+    }
+
+    fn word_limbs(&self, v: VmVal) -> Vec<u64> {
+        self.word_digits(v).get(&self.heap).to_vec()
+    }
+
+    fn zip_cases(&self, a: VmVal, b: VmVal, width: u32) -> u8 {
+        let (x, y) = (self.word_digits(a), self.word_digits(b));
+        let (x, y) = (x.get(&self.heap), y.get(&self.heap));
+        let mut cases = 0;
+        for i in 0..width.div_ceil(64) as usize {
+            let mask = u64::MAX >> (64 - (width as usize - 64 * i).min(64));
+            cases |= gate_cases(x.get(i).copied().unwrap_or(0), y.get(i).copied().unwrap_or(0), mask);
+            if cases == 15 { break }
+        }
+        cases
+    }
+
+    fn zip_word(
+        &mut self, family: u32, wt: WordType, width: u32, a: VmVal, b: VmVal, table: u8,
+    ) -> VmResult<VmVal> {
+        let (x, y) = (self.word_digits(a), self.word_digits(b));
+        if let (Digits::One(x), Digits::One(y)) = (x, y) {
+            return self.make_word_u64(family, wt, width, apply_gate_u64(table, x, y));
+        }
+        if width <= 64 { return Err(VmErr::Bail) }
+        self.wide_word(family, width, width.div_ceil(64) as usize, |src, dst| {
+            let (x, y) = (x.get(src), y.get(src));
+            for (i, z) in dst.iter_mut().enumerate() {
+                *z = apply_gate_u64(table, x.get(i).copied().unwrap_or(0), y.get(i).copied().unwrap_or(0));
+            }
+        })
     }
 
     #[inline]
@@ -881,25 +951,30 @@ impl VmRuntime {
         }
     }
 
-    fn nat_limbs(&self, v: VmVal) -> Vec<u64> {
+    #[inline]
+    fn nat_digits(&self, v: VmVal) -> Digits<'static> {
         match v.tag() {
-            TAG_NAT_SMALL => match v.payload() { 0 => vec![], n => vec![n] },
-            TAG_ATOM if (v.payload() >> 32) as u32 == Zero as u32 => vec![],
-            TAG_NAT_BIG => {
-                let off = v.payload() as usize;
-                let len = self.heap[off] as usize;
-                self.heap[off + 1..off + 1 + len].to_vec()
+            TAG_NAT_SMALL => Digits::One(v.payload()),
+            TAG_ATOM if (v.payload() >> 32) as u32 == Zero as u32 => Digits::One(0),
+            TAG_NAT_BIG => Digits::Stored(v.payload() as usize),
+            TAG_PLUS if self.heap[v.payload() as usize + 1] == PLUS_EXACT => {
+                self.nat_digits(VmVal(self.heap[v.payload() as usize]))
             }
-            TAG_PLUS => {
-                let off = v.payload() as usize;
-                if self.heap[off + 1] == PLUS_EXACT {
-                    self.nat_limbs(VmVal(self.heap[off]))
-                } else {
-                    vec![]
-                }
-            }
-            _ => vec![],
+            _ => unreachable!("expected an exact natural"),
         }
+    }
+
+    fn nat_limbs(&self, v: VmVal) -> Vec<u64> {
+        self.nat_digits(v).get(&self.heap).to_vec()
+    }
+
+    fn word_from_nat(&mut self, family: u32, wt: WordType, width: u32, n: VmVal) -> VmResult<VmVal> {
+        let source = self.nat_digits(n);
+        let xs = source.get(&self.heap);
+        if width <= 64 {
+            return self.make_word_u64(family, wt, width, xs.first().copied().unwrap_or(0));
+        }
+        self.wide_word(family, width, xs.len(), |heap, dst| dst.copy_from_slice(&source.get(heap)[..dst.len()]))
     }
 
     #[inline]
@@ -3871,14 +3946,13 @@ impl Checker<'_> {
                                 Op::Mul => {
                                     let a0 = rt.unwrap_done(rt.stack[base]);
                                     let a1 = rt.unwrap_done(rt.stack[base + 1]);
-                                    if a0.tag() == TAG_NAT_SMALL && a1.tag() == TAG_NAT_SMALL {
-                                        let (x, y) = (a0.payload(), a1.payload());
-                                        if x != 0 && let Some(p) = x.checked_mul(y) {
-                                            let res = rt.make_nat_u64(p)?;
-                                            rt.stack.truncate(base);
-                                            rt.stack.push(res);
-                                            continue;
-                                        }
+                                    if let (Some(x), Some(y)) = (rt.nat_as_u64(a0), rt.nat_as_u64(a1)) && x != 0 {
+                                        let p = u128::from(x) * u128::from(y);
+                                        if p > u128::from(u64::MAX) { self.f.tick()?; }
+                                        let res = rt.make_nat_u128(p)?;
+                                        rt.stack.truncate(base);
+                                        rt.stack.push(res);
+                                        continue;
                                     }
                                 }
                                 Op::Word(family, word_op) => {
@@ -3892,31 +3966,21 @@ impl Checker<'_> {
                                                         rt.stack.truncate(base);
                                                         rt.stack.push(res);
                                                         continue;
-                                                    } else if w <= 64 {
-                                                        let a1 = rt.unwrap_done(rt.stack[base + 1]);
-                                                        let bits_opt = match a1.tag() {
-                                                            TAG_NAT_SMALL => Some(a1.payload()),
-                                                            TAG_ATOM if (a1.payload() >> 32) as u32 == Zero as u32 => Some(0),
-                                                            TAG_NAT_BIG => {
-                                                                let off = a1.payload() as usize;
-                                                                Some(if rt.heap[off] == 0 { 0 } else { rt.heap[off + 1] })
-                                                            }
-                                                            _ => None,
-                                                        };
-                                                        if let Some(bits) = bits_opt {
-                                                            if w >= 16 { self.f.charge(w as usize / 16)?; }
-                                                            let res = rt.make_word_u64(family, wt, w, bits)?;
-                                                            rt.stack.truncate(base);
-                                                            rt.stack.push(res);
-                                                            continue;
-                                                        }
+                                                    }
+                                                    let a1 = rt.unwrap_done(rt.stack[base + 1]);
+                                                    if let Some((n, None)) = rt.split_nat(a1) {
+                                                        self.f.charge(w as usize / 16)?;
+                                                        let res = rt.word_from_nat(family, wt, w, n)?;
+                                                        rt.stack.truncate(base);
+                                                        rt.stack.push(res);
+                                                        continue;
                                                     }
                                                 }
                                             }
                                             WordOp::ToNat => {
                                                 let wa = rt.unwrap_done(rt.stack[base + 1]);
-                                                if let Some((f, _, bits)) = rt.word_u64(wa) && f == family {
-                                                    let res = rt.make_nat_u64(bits)?;
+                                                if let Some((f, _)) = rt.word_meta(wa) && f == family {
+                                                    let res = rt.make_nat_digits(rt.word_digits(wa))?;
                                                     rt.stack.truncate(base);
                                                     rt.stack.push(res);
                                                     continue;
@@ -4027,7 +4091,7 @@ impl Checker<'_> {
                                             }
                                             WordOp::Zip => {
                                                 let wa = rt.unwrap_done(rt.stack[base + 2]);
-                                                if let Some((f, n, a)) = rt.word_u64(wa) && f == family {
+                                                if let Some((f, n)) = rt.word_meta(wa) && f == family {
                                                     if n == 0 {
                                                         let res = rt.make_word_u64(family, wt, 0, 0)?;
                                                         rt.stack.truncate(base);
@@ -4035,25 +4099,17 @@ impl Checker<'_> {
                                                         continue;
                                                     }
                                                     let wb = rt.unwrap_done(rt.stack[base + 3]);
-                                                    if let Some((fb, _, b)) = rt.word_u64(wb) && fb == family {
-                                                        let gate = rt.stack[base + 1];
-                                                        if let Some(gkey) = rt.gate_key(self.db, family, gate)
-                                                            && let Some(&(known_mask, out_bits)) = rt.gate_memo.get(&gkey)
-                                                        {
-                                                            let m = if n == 64 { !0u64 } else { (1u64 << n) - 1 };
-                                                            let mut mc = 0u8;
-                                                            if ((!a & !b) & m) != 0 { mc |= 1; }
-                                                            if ((a & !b) & m) != 0 { mc |= 2; }
-                                                            if ((!a & b) & m) != 0 { mc |= 4; }
-                                                            if ((a & b) & m) != 0 { mc |= 8; }
-                                                            if (known_mask & mc) == mc {
-                                                                if n >= 64 { self.f.charge(2)?; }
-                                                                let r = apply_gate_u64(out_bits, a, b);
-                                                                let res = rt.make_word_u64(family, wt, n, r)?;
-                                                                rt.stack.truncate(base);
-                                                                rt.stack.push(res);
-                                                                continue;
-                                                            }
+                                                    if rt.word_meta(wb) == Some((family, n))
+                                                        && let Some(gkey) = rt.gate_key(self.db, family, rt.stack[base + 1])
+                                                        && let Some(&(known_mask, out_bits)) = rt.gate_memo.get(&gkey)
+                                                    {
+                                                        let mc = if known_mask == 15 { 15 } else { rt.zip_cases(wa, wb, n) };
+                                                        if (known_mask & mc) == mc {
+                                                            self.f.charge(2 * (n as usize / 64))?;
+                                                            let res = rt.zip_word(family, wt, n, wa, wb, out_bits)?;
+                                                            rt.stack.truncate(base);
+                                                            rt.stack.push(res);
+                                                            continue;
                                                         }
                                                     }
                                                 }
@@ -6047,23 +6103,11 @@ impl Checker<'_> {
                 return Ok(());
             }
             let a1 = arg(&self.vm.vm_rt, 1);
-            if n <= 64 {
-                let bits = match a1.tag() {
-                    TAG_NAT_SMALL => a1.payload(),
-                    TAG_ATOM if (a1.payload() >> 32) as u32 == Zero as u32 => 0,
-                    TAG_NAT_BIG => {
-                        let off = a1.payload() as usize;
-                        if self.vm.vm_rt.heap[off] == 0 { 0 } else { self.vm.vm_rt.heap[off + 1] }
-                    }
-                    _ => return self.unfold_fast_op(id, 2, args_off, active_frame, cur_val),
-                };
-                self.vm.vm_rt.cont_args.truncate(args_off as usize);
-                *cur_val = Some(self.vm.vm_rt.make_word_u64(family, wt, n, bits)?);
-            } else {
-                let limbs = self.vm.vm_rt.nat_limbs(a1);
-                self.vm.vm_rt.cont_args.truncate(args_off as usize);
-                *cur_val = Some(self.vm.vm_rt.make_word_limbs(family, wt, n, &limbs)?);
-            }
+            let Some((x, None)) = self.vm.vm_rt.split_nat(a1) else {
+                return self.unfold_fast_op(id, 2, args_off, active_frame, cur_val);
+            };
+            self.vm.vm_rt.cont_args.truncate(args_off as usize);
+            *cur_val = Some(self.vm.vm_rt.word_from_nat(family, wt, n, x)?);
             return Ok(());
         }
         let first_idx = word_op.wants()[0].0;
@@ -6075,12 +6119,8 @@ impl Checker<'_> {
             WordOp::OfNat => unreachable!(),
             WordOp::ToNat => {
                 self.vm.vm_rt.cont_args.truncate(args_off as usize);
-                if let Some((_, _, bits)) = self.vm.vm_rt.word_u64(wa) {
-                    *cur_val = Some(self.vm.vm_rt.make_nat_u64(bits)?);
-                } else {
-                    let limbs = self.vm.vm_rt.word_limbs(wa);
-                    *cur_val = Some(self.vm.vm_rt.make_nat_limbs(&limbs)?);
-                }
+                let rt = &mut self.vm.vm_rt;
+                *cur_val = Some(rt.make_nat_digits(rt.word_digits(wa))?);
             }
             WordOp::Get => {
                 let b = if n == 0 {
@@ -6169,40 +6209,13 @@ impl Checker<'_> {
             WordOp::Zip => {
                 let wb = arg(&self.vm.vm_rt, 3);
                 self.f.charge(n as usize / 64)?;
-                // Compute which of the 4 input bit pairs `(a, b)` actually occur!
-                let mask_cases = if let (Some((_, _, a)), Some((_, _, b))) = (self.vm.vm_rt.word_u64(wa), self.vm.vm_rt.word_u64(wb)) {
-                    let m = if n == 64 { !0u64 } else { (1u64 << n) - 1 };
-                    let mut mc = 0u8;
-                    if ((!a & !b) & m) != 0 { mc |= 1; }
-                    if ((a & !b) & m) != 0 { mc |= 2; }
-                    if ((!a & b) & m) != 0 { mc |= 4; }
-                    if ((a & b) & m) != 0 { mc |= 8; }
-                    mc
-                } else {
-                    let la = self.vm.vm_rt.word_limbs(wa);
-                    let lb = self.vm.vm_rt.word_limbs(wb);
-                    let want = n.div_ceil(64) as usize;
-                    let mut mc = 0u8;
-                    for i in 0..want {
-                        let a = la.get(i).copied().unwrap_or(0);
-                        let b = lb.get(i).copied().unwrap_or(0);
-                        let m = if (i + 1) * 64 <= n as usize { !0u64 } else { (1u64 << (n as usize - i * 64)) - 1 };
-                        if ((!a & !b) & m) != 0 { mc |= 1; }
-                        if ((a & !b) & m) != 0 { mc |= 2; }
-                        if ((!a & b) & m) != 0 { mc |= 4; }
-                        if ((a & b) & m) != 0 { mc |= 8; }
-                        if mc == 0xf { break; }
-                    }
-                    mc
-                };
-                let (missing_cases, init_out) = if self.count.is_none()
-                    && let Some(gkey) = self.vm.vm_rt.gate_key(self.db, family, arg(&self.vm.vm_rt, 1))
-                    && let Some(&(known_mask, cached_out)) = self.vm.vm_rt.gate_memo.get(&gkey)
+                let rt = &self.vm.vm_rt;
+                let (known, init_out) = if self.count.is_none()
+                    && let Some(key) = rt.gate_key(self.db, family, arg(rt, 1))
                 {
-                    (mask_cases & !known_mask, cached_out & mask_cases)
-                } else {
-                    (mask_cases, 0)
-                };
+                    rt.gate_memo.get(&key).copied().unwrap_or_default()
+                } else { (0, 0) };
+                let missing_cases = if known == 15 { 0 } else { rt.zip_cases(wa, wb, n) & !known };
                 self.launch_next_zip_case(id, family, args_off, 0, missing_cases, init_out, cur_val, force_target)?;
             }
             WordOp::Scan { .. } if n == 0 => {
@@ -6310,21 +6323,7 @@ impl Checker<'_> {
         self.vm.vm_rt.cont_args.truncate(args_off as usize);
         let (_, n) = self.vm.vm_rt.word_meta(wa).ok_or(VmErr::Hard(Error::InvalidBlock))?;
         self.f.charge(n as usize / 64)?;
-        if let (Some((_, _, a)), Some((_, _, b))) = (self.vm.vm_rt.word_u64(wa), self.vm.vm_rt.word_u64(wb)) {
-            let r = apply_gate_u64(out_bits, a, b);
-            *cur_val = Some(self.vm.vm_rt.make_word_u64(family, wt, n, r)?);
-        } else {
-            let la = self.vm.vm_rt.word_limbs(wa);
-            let lb = self.vm.vm_rt.word_limbs(wb);
-            let want = n.div_ceil(64) as usize;
-            let mut res = vec![0u64; want];
-            for (i, dst) in res.iter_mut().enumerate() {
-                let a = la.get(i).copied().unwrap_or(0);
-                let b = lb.get(i).copied().unwrap_or(0);
-                *dst = apply_gate_u64(out_bits, a, b);
-            }
-            *cur_val = Some(self.vm.vm_rt.make_word_limbs(family, wt, n, &res)?);
-        }
+        *cur_val = Some(self.vm.vm_rt.zip_word(family, wt, n, wa, wb, out_bits)?);
         Ok(())
     }
 
@@ -6371,21 +6370,25 @@ impl Checker<'_> {
         if let (Some(x), Some(y)) = (self.vm.vm_rt.nat_as_u64(a), self.vm.vm_rt.nat_as_u64(b)) {
             return Ok(x.cmp(&y));
         }
-        let (la, lb) = (self.vm.vm_rt.nat_limbs(a), self.vm.vm_rt.nat_limbs(b));
+        let rt = &self.vm.vm_rt;
+        let (x, y) = (rt.nat_digits(a), rt.nat_digits(b));
+        let (la, lb) = (x.get(&rt.heap), y.get(&rt.heap));
         self.f.charge(la.len() + lb.len())?;
-        Ok(crate::nat::cmp(&la, &lb))
+        Ok(crate::nat::cmp(la, lb))
     }
 
     fn vm_nat_add(&mut self, a: VmVal, b: VmVal) -> VmResult<VmVal> {
-        if let (Some(x), Some(y)) = (self.vm.vm_rt.nat_as_u64(a), self.vm.vm_rt.nat_as_u64(b))
-            && let Some(s) = x.checked_add(y)
-        {
-            return self.vm.vm_rt.make_nat_u64(s);
+        if let (Some(x), Some(y)) = (self.vm.vm_rt.nat_as_u64(a), self.vm.vm_rt.nat_as_u64(b)) {
+            let s = u128::from(x) + u128::from(y);
+            if s > u128::from(u64::MAX) { self.f.charge(2)?; }
+            return self.vm.vm_rt.make_nat_u128(s);
         }
-        let (la, lb) = (self.vm.vm_rt.nat_limbs(a), self.vm.vm_rt.nat_limbs(b));
+        let rt = &self.vm.vm_rt;
+        let (x, y) = (rt.nat_digits(a), rt.nat_digits(b));
+        let (la, lb) = (x.get(&rt.heap), y.get(&rt.heap));
         if la.len() + lb.len() > (1 << 14) + 1 { return Err(VmErr::Hard(Error::Overflow)); }
         self.f.charge(la.len() + lb.len())?;
-        self.vm.vm_rt.make_nat_limbs(&crate::nat::add(&la, &lb))
+        self.vm.vm_rt.make_nat_limbs(&crate::nat::add(la, lb))
     }
 
     fn vm_nat_sub_one(&mut self, a: VmVal) -> VmResult<VmVal> {
@@ -6399,22 +6402,26 @@ impl Checker<'_> {
         if let (Some(x), Some(y)) = (self.vm.vm_rt.nat_as_u64(a), self.vm.vm_rt.nat_as_u64(b)) {
             return x.checked_sub(y).ok_or(VmErr::Hard(Error::InvalidBlock)).and_then(|v| self.vm.vm_rt.make_nat_u64(v));
         }
-        let (la, lb) = (self.vm.vm_rt.nat_limbs(a), self.vm.vm_rt.nat_limbs(b));
+        let rt = &self.vm.vm_rt;
+        let (x, y) = (rt.nat_digits(a), rt.nat_digits(b));
+        let (la, lb) = (x.get(&rt.heap), y.get(&rt.heap));
         self.f.charge(la.len() + lb.len())?;
-        let d = crate::nat::sub(&la, &lb).ok_or(VmErr::Hard(Error::InvalidBlock))?;
+        let d = crate::nat::sub(la, lb).ok_or(VmErr::Hard(Error::InvalidBlock))?;
         self.vm.vm_rt.make_nat_limbs(&d)
     }
 
     fn vm_nat_mul(&mut self, a: VmVal, b: VmVal) -> VmResult<VmVal> {
-        if let (Some(x), Some(y)) = (self.vm.vm_rt.nat_as_u64(a), self.vm.vm_rt.nat_as_u64(b))
-            && let Some(p) = x.checked_mul(y)
-        {
-            return self.vm.vm_rt.make_nat_u64(p);
+        if let (Some(x), Some(y)) = (self.vm.vm_rt.nat_as_u64(a), self.vm.vm_rt.nat_as_u64(b)) {
+            let p = u128::from(x) * u128::from(y);
+            if p > u128::from(u64::MAX) { self.f.tick()?; }
+            return self.vm.vm_rt.make_nat_u128(p);
         }
-        let (la, lb) = (self.vm.vm_rt.nat_limbs(a), self.vm.vm_rt.nat_limbs(b));
+        let rt = &self.vm.vm_rt;
+        let (x, y) = (rt.nat_digits(a), rt.nat_digits(b));
+        let (la, lb) = (x.get(&rt.heap), y.get(&rt.heap));
         if la.len() + lb.len() > (1 << 14) + 1 { return Err(VmErr::Hard(Error::Overflow)); }
         self.f.charge(la.len() * lb.len())?;
-        self.vm.vm_rt.make_nat_limbs(&crate::nat::mul(&la, &lb))
+        self.vm.vm_rt.make_nat_limbs(&crate::nat::mul(la, lb))
     }
 
     fn vm_nat_divmod(&mut self, a: VmVal, b: VmVal) -> VmResult<(VmVal, VmVal)> {
@@ -6424,10 +6431,12 @@ impl Checker<'_> {
         if let Some(&res) = self.vm.vm_rt.divmod_memo.get(&(a.0, b.0)) {
             return Ok(res);
         }
-        let (la, lb) = (self.vm.vm_rt.nat_limbs(a), self.vm.vm_rt.nat_limbs(b));
+        let rt = &self.vm.vm_rt;
+        let (x, y) = (rt.nat_digits(a), rt.nat_digits(b));
+        let (la, lb) = (x.get(&rt.heap), y.get(&rt.heap));
         self.f.charge(la.len() * lb.len())?;
         if lb.len() > 1 { self.f.charge(3 * la.len() * lb.len())?; }
-        let (q, r) = crate::nat::divide(&la, &lb).ok_or(VmErr::Hard(Error::InvalidBlock))?;
+        let (q, r) = crate::nat::divide(la, lb).ok_or(VmErr::Hard(Error::InvalidBlock))?;
         let res = (self.vm.vm_rt.make_nat_limbs(&q)?, self.vm.vm_rt.make_nat_limbs(&r)?);
         if self.vm.vm_rt.divmod_memo.len() < MAX_DIVMOD_MEMO {
             self.vm.vm_rt.divmod_memo.insert((a.0, b.0), res);
@@ -6442,6 +6451,10 @@ impl Checker<'_> {
         };
         if self.vm.vm_rt.nat_as_u64(a) == Some(2) {
             if exp < 64 { return self.vm.vm_rt.make_nat_u64(1u64 << exp); }
+            if exp < 128 {
+                self.f.charge(2)?;
+                return self.vm.vm_rt.make_nat_u128(1u128 << exp);
+            }
             let Some(words) = (exp / 64).checked_add(1).and_then(|w| usize::try_from(w).ok()).filter(|&w| w <= (1 << 14)) else {
                 return Err(VmErr::Hard(Error::Overflow));
             };
@@ -7053,6 +7066,38 @@ impl Checker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_gate_inputs_present_inside_the_width_are_needed() {
+        let mut rt = VmRuntime::default();
+        let wt = WordType { nil: 0, cons: 1, bit: 2, of_nat: None };
+        for width in [1, 48, 49, 63, 64, 65, 127, 128, 129, 257] {
+            for (x, y) in [
+                (&[0][..], &[0][..]),
+                (&[u64::MAX, u64::MAX, u64::MAX, u64::MAX, 1], &[0]),
+                (&[0b0011, 0, 9], &[0b0101, 3]),
+                (&[3, 0], &[0, 1, 1, 0, 1]),
+            ] {
+                let a = rt.make_word_limbs(3, wt, width, x).ok().unwrap();
+                let b = rt.make_word_limbs(3, wt, width, y).ok().unwrap();
+                let mut cases = 0;
+                for table in 0..16 {
+                    let z = rt.zip_word(3, wt, width, a, b, table).ok().unwrap();
+                    let mut expected = vec![0u64; width.div_ceil(64) as usize];
+                    for i in 0..width as usize {
+                        let bit = |xs: &[u64]| (xs.get(i / 64).copied().unwrap_or(0) >> (i % 64)) & 1;
+                        let pair = bit(x) + 2 * bit(y);
+                        cases |= 1 << pair;
+                        if table & (1 << pair) != 0 { expected[i / 64] |= 1 << (i % 64); }
+                    }
+                    while expected.last() == Some(&0) { expected.pop(); }
+                    assert_eq!(rt.word_meta(z), Some((3, width)));
+                    assert_eq!(rt.word_limbs(z), expected, "{width} bits, table {table}");
+                }
+                assert_eq!(rt.zip_cases(a, b, width), cases, "{width} bits");
+            }
+        }
+    }
 
     #[test]
     fn captures_across_the_mask_boundary() {

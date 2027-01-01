@@ -82,6 +82,14 @@ fn vm_nat_arithmetic_and_paired_countdown_parity() {
     let big_rhs = con(2).apps([lit(2), lit(70)]);
     assert_eq!(same(&mut db, &big_lhs, &big_rhs), Ok(true));
     assert_eq!(same(&mut db, &big_lhs, &con(2).apps([lit(2), lit(69)])), Ok(false));
+
+    // Two single-limb inputs can produce a carry or a full second limb.
+    let square = con(1).apps([lit(u64::MAX), lit(u64::MAX)]);
+    assert_eq!(same(&mut db, &square, &NatBig(vec![1, u64::MAX - 1]).expr()), Ok(true));
+    assert_eq!(same(&mut db, &square, &lit(1)), Ok(false));
+    let sum = con(0).apps([lit(u64::MAX), lit(1)]);
+    assert_eq!(same(&mut db, &sum, &NatBig(vec![0, 1]).expr()), Ok(true));
+    assert_eq!(same(&mut db, &sum, &lit(0)), Ok(false));
 }
 
 /// Regression for `fire_paired_second` when `n2 == 0 && m2 == 0 && rest_y.is_none()`
@@ -710,6 +718,23 @@ fn vm_words_widths_and_gate_memo() {
     let b70 = add_expr(con(big_pow).app(lit(69)), lit(3));
     let expect70 = add_expr(con(big_pow).app(lit(69)), add_expr(con(big_pow).app(lit(68)), lit(7)));
     assert_eq!(same(&mut db, &con(mix).apps([lit(70), a70, b70]), &expect70), Ok(true));
+
+    // Mask high bits before zipping. A missing limb of a shorter input
+    // is zero even when the other operand has two more limbs.
+    let checks = db.doubts.as_ref().unwrap().vm_checks;
+    let x = NatBig(vec![2, 3, u64::MAX]).expr();
+    for (width, expected) in [
+        (65, NatBig(vec![7, 1]).expr()),
+        (128, NatBig(vec![7, 3]).expr()),
+        (129, NatBig(vec![7, 3, 1]).expr()),
+    ] {
+        let z = con(mix).apps([lit(width), x.clone(), lit(5)]);
+        assert_eq!(same(&mut db, &z, &expected), Ok(true));
+        assert_eq!(same(&mut db, &z, &lit(7)), Ok(false));
+    }
+    let z = con(mix).apps([lit(65), NatBig(vec![0, 2]).expr(), lit(0)]);
+    assert_eq!(same(&mut db, &z, &lit(0)), Ok(true));
+    assert!(db.doubts.as_ref().unwrap().vm_checks > checks);
 
     // Unpacked `cons`-chain word packing (`WholeWord`): `to_nat 2 (cons 1 1 (cons 0 1 nil)) = 3`.
     let manual_w = cons.apps([lit(1), b1.clone(), cons.apps([lit(0), b1.clone(), nil.clone()])]);
