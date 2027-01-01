@@ -10,5 +10,11 @@
     "date": "2027-01-01T03:26:34Z",
     "failed": 1,
     "summary": "scripts/test --lints failed with Rust 1.100.1 in a clean checkout. Four distinct Clippy warnings in k1-arena/src/calls.rs and k1-cli/src/inspect/elf.rs. See clippy-kernel-calls-and-elf-inspection."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T03:41:25Z",
+    "failed": 2,
+    "summary": "scripts/test --release -p heather-k1-cli --test blocks -- a_block_lies_in_the_room_that_c_gives small_items_lie_packed_as_in_c failed in a clean checkout (2 of 2). See native-compiler-overflow-on-block-examples."
   }
 ]
