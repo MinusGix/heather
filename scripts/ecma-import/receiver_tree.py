@@ -1,6 +1,6 @@
 """Independent ESMeta receiver semantics, including a failed slot read."""
 from dependencies import operation_name, signature
-from source import DECLARATIVE_METHODS, PRIMITIVES, UNBOX_BUILTINS
+from source import MODULE_METHODS, DECLARATIVE_METHODS, PRIMITIVES, UNBOX_BUILTINS
 from structured import block, checked, operation, reference, require, unwrap, variable
 
 
@@ -13,7 +13,7 @@ def matches(rule, candidates):
     # the full signature, even if there is only one body candidate.
     # Several record kinds answer these methods with a bare false or
     # undefined. Select the concrete method and receiver together.
-    if rule.clause in DECLARATIVE_METHODS:
+    if rule.clause in DECLARATIVE_METHODS or rule.clause in MODULE_METHODS:
         return [(name, obj) for name, obj in candidates if operation_name(obj["head"]) == rule.name]
     if "::" in rule.name:
         return [(name, obj) for name, obj in candidates

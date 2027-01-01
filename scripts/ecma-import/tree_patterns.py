@@ -96,6 +96,21 @@ def pair(left, right, negative=False):
     return node("IsAreCondition", left=[left], right=[right], negation=negative)
 
 
+def assertion(condition):
+    return node("AssertStep", cond=condition)
+
+
+def prose(text, check=False):
+    expr = node("YetExpression", str=text, block=None)
+    if check:
+        return assertion(node("ExpressionCondition", expr=expr))
+    return node("YetStep", expr=expr)
+
+
+def has_binding(env, name, negative=False):
+    return node("HasBindingCondition", ref=variable(env), negation=negative, binding=read(name))
+
+
 def binary(left, name, right):
     return node("BinaryCondition", left=left, op=node(name), right=right)
 

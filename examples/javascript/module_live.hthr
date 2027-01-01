@@ -1,0 +1,108 @@
+// An import contains a module identity and a name. The module's handle
+// need not equal its identity. A missing record at that handle means
+// [[Environment]] is still empty. The link map is fixed after linking.
+import self::module_read;
+import self::live_lookup;
+
+namespace Module {
+    struct Links {
+        handle: ℕ → ℕ,
+        names: ℕ → JSString → Option<Indirection>,
+    }
+
+    fn Store<S, A> → Sort { Statement::Running<S, A> }
+
+    fn record<S, A>(g: Links, s: Store<S, A>, id: ℕ, env: DeclarativeEnvironment) → Environment<A> {
+        Environment::mk(env, g.names(id), s.slots(id))
+    }
+
+    fn table<S, A>(g: Links, s: Store<S, A>) → Table<A> {
+        λ m => {
+            let id := g.handle(m);
+            match s.records(id) {
+                None => None,
+                Some(local) => Some(record(g, s, id, local)),
+            }
+        }
+    }
+
+    fn has<A>(env: Environment<A>, name: JSString) → Bool {
+        match env.imports(name) {
+            Some(_) => true,
+            None => env.local.has_binding(name),
+        }
+    }
+
+    // The inherited SetMutableBinding sees an initialized immutable
+    // binding. It never follows the link or asks for the target value.
+    fn set_import<X>(ops: PropertyOps<X>, strict: Bool) → Eval<X, Unit> {
+        if strict { ops.error(TypeError) } else { Eval::pure(()) }
+    }
+
+    fn realize<X>(
+        ops: PropertyOps<X>,
+        outside: OutsideBindingDomain<X>,
+        name: JSString,
+        strict: Bool,
+        result: Read,
+        s: X,
+    ) → Result<Value, Value> × X {
+        match result {
+            Answer(Ok(v)) => (Ok(v), s),
+            Answer(Err(e)) => ops.error(e).run(s),
+            _ => outside.read(name, strict).run(s),
+        }
+    }
+
+    fn read<S, A>(
+        g: Links,
+        d: Statement::Live<S, A>,
+        id: ℕ,
+        name: JSString,
+        strict: Bool,
+        env: DeclarativeEnvironment,
+        s: Store<S, A>,
+    ) → Result<Value, Value> × Store<S, A> {
+        let result := get_binding_value(table(g, s), 1, record(g, s, id, env), name, strict);
+        realize(d.ops, d.outside(id), name, strict, result, s)
+    }
+
+    fn assign<S, A>(
+        g: Links,
+        d: Statement::Live<S, A>,
+        id: ℕ,
+        key: JSString,
+        v: Value,
+        strict: Bool,
+        env: DeclarativeEnvironment,
+        s: Store<S, A>,
+    ) → Result<Unit, Value> × Store<S, A> {
+        match g.names(id, key) {
+            None => env.put_here(Statement::replace_record(id), d.ops, key, v, strict, s),
+            Some(_) => set_import(d.ops, strict).run(s),
+        }
+    }
+
+    // The specification never uses DeleteBinding on a Module
+    // Environment Record. Invalid operations stay outside the domain
+    // of the interpreter, just as for Live::methods.
+    fn methods<S, A>(g: Links, d: Statement::Live<S, A>, id: ℕ) → EnvironmentMethods<Store<S, A>> {
+        let external := d.external(id);
+        let bad := d.outside(id);
+        EnvironmentMethods::mk(
+            λ n => Statement::call_at(external, id, λ env s => (Ok(has(record(g, s, id, env), n)), s), λ m => m.has_binding(n)),
+            λ n v => match g.names(id, n) {
+                None => d.methods(id).initialize_binding(n, v),
+                Some(_) => bad.initialize(n, v),
+            },
+            λ n b => Statement::call_at(external, id, read(g, d, id, n, b), λ m => m.get_binding_value(n, b)),
+            λ n v b => Statement::call_at(external, id, assign(g, d, id, n, v, b), λ m => m.set_mutable_binding(n, v, b)),
+            bad.erase,
+            Some(id),
+        )
+    }
+
+    fn site<S, A>(g: Links, d: Statement::Live<S, A>) → Declaration::Site<Store<S, A>> {
+        Declaration::Site::mk(λ s => Binding::Chain::mk(methods(g, d, s.lexical), d.outer(s)), ModuleCode, d.global, d.ops)
+    }
+}

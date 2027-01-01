@@ -1,0 +1,53 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::module_record_inputs;
+
+// ECMA-262 #sec-module-environment-records-getbindingvalue-n-s
+fn Module::get_binding_value<A>(table: Module::Table<A>, depth: ℕ) → Module::Getter<A> {
+    Module::follow(
+        λ next env name strict => {
+            if strict {
+                match env.imports(name) {
+                    Some(link) => match env.local.entries(name) {
+                        Some(_) => Outside,
+                        None => match table(link.module_id) {
+                            None => Answer(Err(ReferenceError)),
+                            Some(target) => next(target, link.name, true),
+                        },
+                    },
+                    None => match env.local.entries(name) {
+                        None => Outside,
+                        Some(cell) => Answer(match cell.value {
+                            None => Err(ReferenceError),
+                            Some(v) => Ok(v),
+                        }),
+                    },
+                }
+            } else {
+                Outside
+            }
+        },
+        depth,
+    )
+}
+
+// ECMA-262 #sec-module-environment-records-hasthisbinding
+fn Module::has_this_binding<A>(env: Module::Environment<A>) → Bool { true }
+
+// ECMA-262 #sec-module-environment-records-getthisbinding
+fn Module::get_this_binding<A>(env: Module::Environment<A>) → Value { Undefined }
+
+// ECMA-262 #sec-createimportbinding
+fn Module::create_import_binding<A, S>(
+    env: Module::Environment<A>,
+    name: JSString,
+    id: ℕ,
+    target: JSString,
+    tables: S → Module::Table<A>,
+    vacant: Module::Vacant(env, name),
+    ready: Module::DirectWhenReady(tables, id, target),
+) → Module::Environment<A> {
+    env with {
+        imports = λ key => if key == name { Some(Module::Indirection::mk(id, target)) } else { env.imports(key) },
+    }
+}

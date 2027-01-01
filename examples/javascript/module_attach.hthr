@@ -1,0 +1,78 @@
+// Install the immutable binding in the importer's link map. Read
+// the target through its own record handle in each future state.
+import self::module_update;
+
+namespace Module {
+    fn attach(g: Links, id: ℕ, entries: JSString → Option<Indirection>) → Links {
+        g with { names = λ j => if j == id { entries } else { g.names(j) } }
+    }
+
+    theorem alias_installed<S, A, U>(
+        g: Links, s: Store<S, A>, id: ℕ, key: JSString, m: ℕ, name: JSString, local: DeclarativeEnvironment,
+        future: U → Table<A>,
+        found: s.records(id) = Some(local),
+        free: Vacant(record(g, s, id, local), key), ready: DirectWhenReady(future, m, name),
+    ):
+        let env := create_import_binding(record(g, s, id, local), key, m, name, future, free, ready);
+        let h := attach(g, id, env.imports);
+        Imported(h, s, id, key, m, name)
+            ∧ h.handle = g.handle
+            ∧ (∀ j: ℕ, j ≠ id → h.names(j) = g.names(j))
+            ∧ (∀ other: JSString, other ≠ key → h.names(id, other) = g.names(id, other))
+    {
+        let current := record(g, s, id, local);
+        let env := create_import_binding(current, key, m, name, future, free, ready);
+        let h := attach(g, id, env.imports);
+        have set: h.names(id) = env.imports := by rw(attach, same_self);
+        have alias := installed(current, key, m, name, future, free, ready).left;
+        have added: Imported(h, s, id, key, m, name) := {
+            apply Exists::mk(local);
+            apply And::mk(found);
+            apply And::mk(free.left);
+            rw(record, set);
+            alias.right
+        };
+        ⟨added, Refl(), λ j diff => by rw(attach, Reflects::eq_false(_, same_reflects(j, id), diff)),
+            λ other diff => { rw(set); unaffected(current, key, other, m, name, future, free, ready, diff) }⟩
+    }
+
+    theorem keeps_target<S, A>(
+        g: Links, s: Store<S, A>, id, m: ℕ, entries: JSString → Option<Indirection>,
+        apart: g.handle(m) ≠ id,
+    ): table(attach(g, id, entries), s, m) = table(g, s, m) {
+        have held: attach(g, id, entries).names(g.handle(m)) = g.names(g.handle(m)) :=
+            by rw(attach, Reflects::eq_false(_, same_reflects(g.handle(m), id), apart));
+        have same: attach(g, id, entries).handle = g.handle := Refl();
+        rw(table, same);
+        match s.records(g.handle(m)) {
+            None => Refl(),
+            Some(local) => cong_fn(λ x => Some(Environment::mk(local, x, s.slots(g.handle(m)))), held),
+        }
+    }
+
+    theorem link_and_follow<S, A, U>(
+        g: Links, s: Store<S, A>, id: ℕ, key: JSString, m: ℕ, name: JSString, local: DeclarativeEnvironment,
+        states: U → Store<S, A>,
+        apart: g.handle(m) ≠ id,
+        found: s.records(id) = Some(local),
+        free: Vacant(record(g, s, id, local), key), ready: DirectWhenReady(λ u => table(g, states(u)), m, name),
+    ):
+        let env :=
+        create_import_binding(record(g, s, id, local), key, m, name, λ u => table(g, states(u)), free, ready);
+        let h := attach(g, id, env.imports);
+        Imported(h, s, id, key, m, name)
+            ∧ ∀ u: U, OneHop(table(h, states(u)), env, key)
+    {
+        let current := record(g, s, id, local);
+        let future: U → Table<A> := λ u => table(g, states(u));
+        let env := create_import_binding(current, key, m, name, future, free, ready);
+        let h := attach(g, id, env.imports);
+        have next: DirectWhenReady(λ u => table(h, states(u)), m, name) := λ u owner hit => {
+            rw(keeps_target(g, states(u), id, m, env.imports, apart)) in hit;
+            ready(u, owner, hit)
+        };
+        have alias := installed(current, key, m, name, future, free, ready).left;
+        ⟨alias_installed(g, s, id, key, m, name, local, future, found, free, ready).left,
+            λ u => one_hop(env, key, m, name, λ i => table(h, states(i)), u, alias, next)⟩
+    }
+}

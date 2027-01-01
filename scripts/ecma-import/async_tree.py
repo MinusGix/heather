@@ -11,6 +11,7 @@ import async_context as source
 from probe_results import OUT, check_bundle
 from structured import evaluation_production, require, unwrap
 import tree_patterns as t
+from tree_patterns import assertion, prose
 
 LANGUAGE = "an ECMAScript language value"
 CONTEXT = "an Execution Context"
@@ -56,17 +57,6 @@ def items(*args):
 
 def remove(name):
     return t.node("RemoveContextStep", context=t.variable(name), restoreTarget=t.node("StackTop"))
-
-
-def assertion(condition):
-    return t.node("AssertStep", cond=condition)
-
-
-def prose(text, check=False):
-    expr = t.node("YetExpression", str=text, block=None)
-    if check:
-        return assertion(t.node("ExpressionCondition", expr=expr))
-    return t.node("YetStep", expr=expr)
 
 
 def record(name):

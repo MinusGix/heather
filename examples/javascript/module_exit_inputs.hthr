@@ -2,19 +2,9 @@
 // The premise excludes linking failures and partially instantiated
 // records. The body evaluates the module's ECMAScriptCode.
 import self::async_disposal;
+import self::module_record_inputs;
 
 namespace Module {
-    struct Indirection {
-        module_id: ℕ,
-        name: JSString,
-    }
-
-    struct Environment {
-        local: DeclarativeEnvironment,
-        imports: JSString → Option<Indirection>,
-        resources: Registration::Stack,
-    }
-
     struct Linked<S, F> {
         context: F,
         environment: ℕ,

@@ -1,0 +1,82 @@
+// Give the call a precise effect at the module right before return.
+// Its body assigns a literal value to the resolved identifier and
+// implicitly returns undefined. No arithmetic assumption is needed.
+import self::module_counter;
+
+namespace Module {
+    fn assign_name<X>(q: Declaration::Site<X>, word: Names::BindingIdentifier, v: Value) → Eval<X, Value> {
+        let lhs: LeftHand<X, Target<X, PropertyName<X>>> :=
+            LeftHand::mk(Declaration::use_name(q, word).map(Located), Some(Names::spelling(word)));
+        q.ops.simple_assign(Single(lhs, false), Expression(Operand::literal(v)))
+    }
+
+    theorem assign_resolved<X>(
+        q: Declaration::Site<X>, word: Names::BindingIdentifier, v: Value, s: X, base: EnvironmentMethods<X>,
+        hit: {
+            let x := Names::spelling(word);
+            Binding::resolve(q.running(s), x, Omitted, q.code, q.global).run(s) = (Ok(Binding(base, x, true)), s)
+        },
+    ):
+        assign_name(q, word, v).run(s) = {
+            <- q.ops.put_value(Located(Binding(base, Names::spelling(word), true)), v);
+            Eval::pure(v)
+        }.run(s)
+    {
+        rw(assign_name, PropertyOps::simple_assign, Eval::bind, Eval::map, Eval::bind, Declaration::spelling, hit);
+        Refl()
+    }
+
+    theorem assign_import<S, A>(
+        g: Links, d: Statement::Live<S, A>, word: Names::BindingIdentifier, v: Value, s: Store<S, A>,
+        env: DeclarativeEnvironment, link: Indirection,
+        found: s.records(s.lexical) = Some(env),
+        alias: g.names(s.lexical, Names::spelling(word)) = Some(link),
+    ): assign_name(site(g, d), word, v).run(s) = d.ops.error(TypeError).run(s) {
+        let key := Names::spelling(word);
+        have hit := select_import(g, d, s, env, key, link, found, alias);
+        rw(assign_resolved(site(g, d), word, v, s, methods(g, d, s.lexical), hit), Eval::bind, write_alias(g, d, s, s.lexical, key, env, link, v, found, alias));
+        Refl()
+    }
+}
+
+namespace Module::Counter {
+    fn dispose<S>(c: Counter, g: Links, h: Host<S>, new: Value) → Eval<State<S>, Value> {
+        <- assign_name(site(g, h.declarations.block.live), c.count, new);
+        Eval::pure(Undefined)
+    }
+
+    theorem implicit_return<X>(
+        action: Eval<X, Value>, write: Eval<X, Unit>, s, t: X, v: Value,
+        assignment: action.run(s) = {
+            <- write;
+            Eval::pure(v)
+        }.run(s),
+        done: write.run(s) = (Ok(()), t),
+    ): {
+        <- action;
+        Eval::pure(Undefined)
+    }.run(s) = (Ok(Undefined), t) {
+        rw(Eval::bind, assignment, Eval::bind, done);
+        Refl()
+    }
+
+    theorem writes<S>(
+        c: Counter, g: Links, h: Host<S>, s: State<S>, env: DeclarativeEnvironment, old, new: Value,
+        owner: s.records(s.lexical) = Some(env),
+        plain: g.names(s.lexical, Names::spelling(c.count)) = None,
+        hit: env.entries(Names::spelling(c.count)) = Some(LocalBinding::mk(Mutable(false), Some(old))),
+    ):
+        let e := fill(env, c.count, Mutable(false), new);
+        c.dispose(g, h, new).run(s) = (Ok(Undefined), Statement::replace_record(s.lexical, e, s))
+    {
+        let d := h.declarations.block.live;
+        let key := Names::spelling(c.count);
+        let cell := LocalBinding::mk(Mutable(false), Some(old));
+        have found := select_direct(g, d, s, env, key, cell, owner, plain, hit);
+        let ref := reference(g, d, s.lexical, key);
+        let action := assign_name(site(g, d), c.count, new);
+        implicit_return(action, d.ops.put_value(ref, new), s, _, new,
+            assign_resolved(site(g, d), c.count, new, s, methods(g, d, s.lexical), found),
+            write_original(g, d, s, s.lexical, key, env, old, new, owner, plain, hit))
+    }
+}

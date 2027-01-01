@@ -303,6 +303,7 @@ import property_access;
 import bindings;
 import binding_access;
 import declarative;
+import module_bindings;
 import block_instantiation;
 import function_creation;
 import builtin_creation;

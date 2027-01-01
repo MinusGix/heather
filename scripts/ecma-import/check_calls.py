@@ -29,6 +29,7 @@ import function_model
 import bindings as binding_model
 import declaration_model
 import declarative
+import module_model
 import block_model
 import arguments_methods
 import arguments_model
@@ -45,7 +46,7 @@ import closure_model
 import closure_schema
 import promotion_model
 from source import PROMOTE
-from source import ACCESS_HEADERS, BLOCK_INIT, DECLARATIVE_HEADERS, DECLARATIVE_METHODS
+from source import ACCESS_HEADERS, BLOCK_INIT, DECLARATIVE_HEADERS, DECLARATIVE_METHODS, MODULE_HEADERS, MODULE_METHODS
 import syntax_families
 import instantiation_grammar
 import instantiation_model
@@ -108,7 +109,7 @@ MEMBERS = {
     "ListDomain": {"AllTag", "PropertyKeyTag"},
     "Hint": {"StringTag", "NumberTag"}, "KeyKind": {"StringTag", "SymbolTag"},
     "Key": {"String", "Symbol"}, "Reference": {"Reference", "SuperReference"}, "Node": NODES,
-    "Environment": {"Environment", "FunctionEnvironment", "ObjectEnvironment", "DeclarativeEnvironment"},
+    "Environment": {"Environment", "FunctionEnvironment", "ObjectEnvironment", "DeclarativeEnvironment", "ModuleEnvironment"},
 }
 PRIMITIVE_DATA = {kind + "Data": kind for kind in PRIMITIVES}
 DATA_SLOTS = {"MapData": "List<MapEntry>", "SetData": "List<SetCell>"}
@@ -383,6 +384,8 @@ def initial(rule, catalog):
         bindings[rule.receiver] = TYPES[INTERNAL_RECEIVERS[rule.clause]]
     elif rule.clause in DECLARATIVE_METHODS:
         bindings[rule.receiver] = "DeclarativeEnvironment"
+    elif rule.clause in MODULE_METHODS:
+        bindings[rule.receiver] = "ModuleEnvironment"
     elif rule.receiver:
         bindings[rule.receiver] = "FunctionEnvironment" if rule.clause in FUNCTION_METHODS else "ObjectEnvironment"
     return bindings
@@ -1313,6 +1316,9 @@ def check_rule(rule, catalog):
         binding_model.access(rule)
     if rule.name == "InitializeBinding":
         binding_model.binding(rule)
+    if rule.clause in MODULE_HEADERS:
+        step = module_model.read(rule)
+        return check_typed(rule, catalog, {}, before=step.before if step else None)
     if rule.clause in DECLARATIVE_HEADERS:
         declarative.read(rule)
         return check_typed(rule, catalog, {})

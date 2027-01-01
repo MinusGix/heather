@@ -1,0 +1,60 @@
+// Assignment through the original mutable binding changes the next
+// GetValue on an already resolved import. Assignment through the
+// import itself fails, even if both spellings happen to be identical.
+import self::module_import;
+
+namespace Module {
+    theorem preserved<S, A>(
+        g: Links, s, t: Store<S, A>, id: ℕ, key: JSString, m: ℕ, name: JSString,
+        imported: Imported(g, s, id, key, m, name),
+        kept: t.records(id) = s.records(id),
+    ): Imported(g, t, id, key, m, name) {
+        have ⟨local, found, alias⟩ := imported;
+        ⟨local, kept.trans(found), alias⟩
+    }
+
+    theorem write_original<S, A>(
+        g: Links, d: Statement::Live<S, A>, s: Store<S, A>, id: ℕ, key: JSString, env: DeclarativeEnvironment,
+        old, v: Value,
+        hit: s.records(id) = Some(env),
+        plain: g.names(id, key) = None,
+        found: env.entries(key) = Some(LocalBinding::mk(Mutable(false), Some(old))),
+    ):
+        let next := env.replace_entry(key, Some(LocalBinding::mk(Mutable(false), Some(v))));
+        d.ops.put_value(reference(g, d, id, key), v).run(s) = (Ok(()), Statement::replace_record(id, next, s))
+    {
+        rw(put_now(g, d, s, id, key, env, v, hit), assign, plain, DeclarativeEnvironment::put_here, env.changed(key, false, true, old, v, found));
+        Refl()
+    }
+
+    theorem live_import<S, A>(
+        g: Links, d: Statement::Live<S, A>, s: Store<S, A>, id: ℕ, key: JSString, m: ℕ, name: JSString,
+        env: DeclarativeEnvironment, old, v: Value,
+        imported: Imported(g, s, id, key, m, name),
+        apart: id ≠ g.handle(m),
+        owner: s.records(g.handle(m)) = Some(env),
+        plain: g.names(g.handle(m), name) = None,
+        hit: env.entries(name) = Some(LocalBinding::mk(Mutable(false), Some(old))),
+    ):
+        let ref := reference(g, d, id, key);
+        let target := reference(g, d, g.handle(m), name);
+        let next := env.replace_entry(name, Some(LocalBinding::mk(Mutable(false), Some(v))));
+        let t := Statement::replace_record(g.handle(m), next, s);
+        d.ops.get_value(ref).run(s) = (Ok(result(g, d, id, key, old)), s)
+            ∧ d.ops.put_value(ref, v).run(s) = d.ops.error(TypeError).run(s)
+            ∧ d.ops.put_value(target, v).run(s) = (Ok(()), t)
+            ∧ d.ops.get_value(ref).run(t) = (Ok(result(g, d, id, key, v)), t)
+    {
+        let next := env.replace_entry(name, Some(LocalBinding::mk(Mutable(false), Some(v))));
+        let t := Statement::replace_record(g.handle(m), next, s);
+        have kept := Statement::other_record(g.handle(m), id, next, s, apart);
+        have still := preserved(g, s, t, id, key, m, name, imported, kept);
+        have before :=
+            after_initialization(g, d, s, id, key, m, name, env, Mutable(false), old, imported, owner, plain, hit);
+        have ⟨local, found, alias⟩ := imported;
+        ⟨before, write_alias(g, d, s, id, key, local, Indirection::mk(m, name), v, found, alias.right),
+            write_original(g, d, s, g.handle(m), name, env, old, v, owner, plain, hit),
+            after_initialization(g, d, t, id, key, m, name, next, Mutable(false), v, still,
+                Statement::stored_record(g.handle(m), next, s), plain, env.stored(name, _))⟩
+    }
+}

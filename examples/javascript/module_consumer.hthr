@@ -1,0 +1,139 @@
+// Named imports in a consumer. Run the identifier evaluations in
+// order. The two values need not be Numbers or even primitive.
+import self::module_counter_exit;
+
+namespace Module {
+    fn read_import<X>(q: Declaration::Site<X>, key: JSString) → Eval<X, Value> {
+        let ref <- Declaration::reference_name(q, key);
+        let got <- q.ops.get_value(Located(ref));
+        Eval::pure(got.value)
+    }
+
+    theorem read_resolved<X>(
+        q: Declaration::Site<X>, key: JSString, base: EnvironmentMethods<X>, s: X, v: Value,
+        chosen: Binding::resolve(q.running(s), key, Omitted, q.code, q.global).run(s) =
+            (Ok(Binding(base, key, true)), s),
+        got: q.ops.get_value(Located(Binding(base, key, true))).run(s) =
+            (Ok(ReadBack::mk(v, Located(Binding(base, key, true)))), s),
+    ): read_import(q, key).run(s) = (Ok(v), s) {
+        have value: {
+            let r <- q.ops.get_value(Located(Binding(base, key, true)));
+            Eval::pure(r.value)
+        }.run(s) = (Ok(v), s) := { rw(Eval::bind, got); Refl() };
+        rw(read_import, Eval::bind, Declaration::reference_name, chosen);
+        value
+    }
+
+    theorem read_current<S, A>(
+        g: Links, d: Statement::Live<S, A>, s: Store<S, A>, key: JSString, m: ℕ, name: JSString,
+        env: DeclarativeEnvironment, mode: BindingMode, v: Value,
+        imported: Imported(g, s, s.lexical, key, m, name),
+        owner: s.records(g.handle(m)) = Some(env),
+        plain: g.names(g.handle(m), name) = None,
+        hit: env.entries(name) = Some(LocalBinding::mk(mode, Some(v))),
+    ): read_import(site(g, d), key).run(s) = (Ok(v), s) {
+        have read := after_initialization(g, d, s, s.lexical, key, m, name, env, mode, v, imported, owner, plain, hit);
+        have ⟨local, found, alias⟩ := imported;
+        let link := Indirection::mk(m, name);
+        have chosen := select_import(g, d, s, local, key, link, found, alias.right);
+        read_resolved(site(g, d), key, methods(g, d, s.lexical), s, v, chosen, read)
+    }
+
+    fn read_both<X>(q: Declaration::Site<X>, saved, current: JSString) → Eval<X, Value × Value> {
+        let a <- read_import(q, saved);
+        let b <- read_import(q, current);
+        Eval::pure((a, b))
+    }
+
+    theorem pair_read<X>(
+        q: Declaration::Site<X>, saved, current: JSString, s: X, old, new: Value,
+        first: read_import(q, saved).run(s) = (Ok(old), s),
+        second: read_import(q, current).run(s) = (Ok(new), s),
+    ): read_both(q, saved, current).run(s) = (Ok((old, new)), s) {
+        have pair: {
+            let v <- read_import(q, current);
+            Eval::pure((old, v))
+        }.run(s) = (Ok((old, new)), s) := { rw(Eval::bind, second); Refl() };
+        rw(read_both, Eval::bind, first);
+        pair
+    }
+}
+
+namespace Module::Counter {
+    theorem reads_after_exit<S>(
+        c: Counter, g: Links, h: Host<S>, s: State<S>, m: ℕ, env: DeclarativeEnvironment, old, new: Value, obj: ℕ,
+        method: Registration::Method, saved, current: JSString,
+        local: c.Locals(g, g.handle(m)),
+        apart: s.lexical ≠ g.handle(m),
+        saved_link: Imported(g, s, s.lexical, saved, m, Names::spelling(c.before)),
+        count_link: Imported(g, s, s.lexical, current, m, Names::spelling(c.count)),
+    ):
+        let t := c.outside(s, g.handle(m), env, old, new, obj, method);
+        read_both(site(g, h.declarations.block.live), saved, current).run(t) = (Ok((old, new)), t)
+    {
+        let d := h.declarations.block.live;
+        let id := g.handle(m);
+        let x := Names::spelling(c.count);
+        let y := Names::spelling(c.before);
+        let t := c.outside(s, id, env, old, new, obj, method);
+        let snap := c.snapshot(env, old, obj);
+        let changed := fill(snap, c.count, Mutable(false), new);
+        let entry := enter(Frame::mk(id, None), s);
+        let body := c.evaluated(entry, env, old, obj, method);
+        have stored: t.records(id) = Some(changed) := Statement::stored_record(id, changed, body);
+        have kept := c.retains(s, id, s.lexical, env, old, new, obj, method, apart).left;
+        have saved_alias := preserved(g, s, t, s.lexical, saved, m, y, saved_link, kept);
+        have current_alias := preserved(g, s, t, s.lexical, current, m, x, count_link, kept);
+        let cell := Some(LocalBinding::mk(Mutable(false), Some(new)));
+        have earlier := snap.frame(x, y, cell, c.next).trans(c.snapshot_values(env, old, obj).right);
+        have first := read_current(g, d, t, saved, m, y, changed, Immutable(true), old, saved_alias,
+            stored, local.right.right, earlier);
+        have second := read_current(g, d, t, current, m, x, changed, Mutable(false), new, current_alias,
+            stored, local.left, snap.stored(x, cell));
+        pair_read(site(g, d), saved, current, t, old, new, first, second)
+    }
+
+    // The diagnostic is defined only when the synchronous call
+    // returns successfully. Keep GetValue's effects in its result.
+    fn consume<S>(
+        g: Links,
+        h: Host<S>,
+        saved, current: JSString,
+        report: Report<State<S>, Frame>,
+    ) → Option<Result<Value × Value, Value> × State<S>> {
+        match report.result {
+            Some(Ok(Unused)) => match report.transfer {
+                Completed(_, t) => Some(read_both(site(g, h.declarations.block.live), saved, current).run(t)),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    theorem observed<S>(
+        c: Counter, g: Links, h: Host<S>, s: State<S>, m: ℕ, env: DeclarativeEnvironment, old, new: Value, obj: ℕ,
+        method: Registration::Method, saved, current: JSString,
+        found: s.records(g.handle(m)) = Some(env),
+        local: c.Locals(g, g.handle(m)),
+        pending: c.Waiting(env),
+        blank: s.slots(g.handle(m)) = [],
+        chosen: c.Selects(h, s, g.handle(m), env, old, obj, method),
+        called: c.Calls(g, h, s, g.handle(m), env, old, new, obj, method),
+        apart: s.lexical ≠ g.handle(m),
+        saved_link: Imported(g, s, s.lexical, saved, m, Names::spelling(c.before)),
+        count_link: Imported(g, s, s.lexical, current, m, Names::spelling(c.count)),
+    ):
+        let t := c.outside(s, g.handle(m), env, old, new, obj, method);
+        ∀ rule: Launch, ∀ p: Async::Protocol, ∀ export_r: Bool,
+        consume(g, h, saved, current,
+            execute(rule, runtime(h), p, linked(g.handle(m), false, c.body(g, h, old, obj, export_r)), None, s))
+        = Some((Ok((old, new)), t))
+    {
+        λ rule p export_r => {
+            rw(c.runs(g, h, s, g.handle(m), env, old, new, obj, method, p, rule, export_r,
+                found, local, pending, blank, chosen, called));
+            cong_fn(Some, c.reads_after_exit(g, h, s, m, env, old, new, obj, method,
+                saved, current, local, apart, saved_link, count_link))
+        }
+    }
+}

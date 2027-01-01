@@ -1,0 +1,168 @@
+// The local and indirect cases of GetBindingValue. Stay within the
+// asserted domain and expose invalid calls separately from throws.
+import self::module_bindings;
+import self::declarative_laws;
+
+namespace Module {
+    theorem module_this<A>(env: Environment<A>): has_this_binding(env) = true ∧ get_this_binding(env) = Undefined {
+        ⟨Refl(), Refl()⟩
+    }
+
+    theorem strict_only<A>(
+        table: Table<A>, env: Environment<A>, name: JSString, depth: ℕ,
+    ): get_binding_value(table, depth, env, name, false) = Outside {
+        match depth {
+            _ => Refl(),
+        }
+    }
+
+    theorem vacant_read<A>(
+        table: Table<A>, env: Environment<A>, name: JSString, depth: ℕ,
+        free: Vacant(env, name),
+    ): get_binding_value(table, depth, env, name, true) = Outside {
+        match depth {
+            _ => { rw(get_binding_value, follow, free.right, free.left); Refl() },
+        }
+    }
+
+    fn content(cell: LocalBinding) → Result<Value, Allocation> {
+        match cell.value {
+            None => Err(ReferenceError),
+            Some(v) => Ok(v),
+        }
+    }
+
+    theorem direct_read<A>(
+        table: Table<A>, env: Environment<A>, name: JSString, depth: ℕ, cell: LocalBinding,
+        plain: env.imports(name) = None,
+        found: env.local.entries(name) = Some(cell),
+    ): get_binding_value(table, depth, env, name, true) = Answer(content(cell)) {
+        match depth {
+            _ => { rw(get_binding_value, follow, plain, found); Refl() },
+        }
+    }
+
+    theorem local_read<A>(
+        table: Table<A>, env: Environment<A>, name: JSString, depth: ℕ, cell: LocalBinding,
+        plain: env.imports(name) = None,
+        found: env.local.entries(name) = Some(cell),
+    ): get_binding_value(table, depth, env, name, true) = Answer(env.local.get_binding_value(name, true, cell, found)) {
+        direct_read(table, env, name, depth, cell, plain, found)
+    }
+
+    fn Alias<A>(env: Environment<A>, name: JSString, id: ℕ, target: JSString) → Sort {
+        env.local.entries(name) = None ∧ env.imports(name) = Some(Indirection::mk(id, target))
+    }
+
+    theorem absent_read<A>(
+        table: Table<A>, env: Environment<A>, name: JSString, depth: ℕ, id: ℕ, target: JSString,
+        alias: Alias(env, name, id, target),
+        absent: table(id) = None,
+    ): get_binding_value(table, depth, env, name, true) = Answer(Err(ReferenceError)) {
+        match depth {
+            _ => { rw(get_binding_value, follow, alias.right, alias.left, absent); Refl() },
+        }
+    }
+
+    theorem recursive_read<A>(
+        table: Table<A>, env: Environment<A>, name: JSString, depth: ℕ, id: ℕ, target: JSString, owner: Environment<A>,
+        alias: Alias(env, name, id, target),
+        ready: table(id) = Some(owner),
+    ): get_binding_value(table, Succ(depth), env, name, true) =
+        get_binding_value(table, depth, owner, target, true)
+    {
+        rw(get_binding_value, follow, alias.right, alias.left, ready);
+        Refl()
+    }
+
+    theorem need_one<A>(
+        table: Table<A>, env: Environment<A>, name: JSString, id: ℕ, target: JSString, owner: Environment<A>,
+        alias: Alias(env, name, id, target),
+        ready: table(id) = Some(owner),
+    ): get_binding_value(table, 0, env, name, true) = SuspendedRead {
+        rw(get_binding_value, follow, alias.right, alias.left, ready);
+        Refl()
+    }
+
+    theorem aliased_cell<A>(
+        table: Table<A>, env: Environment<A>, name: JSString, depth: ℕ, id: ℕ, target: JSString, owner: Environment<A>,
+        cell: LocalBinding,
+        alias: Alias(env, name, id, target),
+        ready: table(id) = Some(owner),
+        plain: owner.imports(target) = None,
+        found: owner.local.entries(target) = Some(cell),
+    ): get_binding_value(table, Succ(depth), env, name, true) = Answer(content(cell)) {
+        recursive_read(table, env, name, depth, id, target, owner, alias, ready).trans(
+            direct_read(table, owner, target, depth, cell, plain, found)
+        )
+    }
+
+    theorem installed<A, S>(
+        env: Environment<A>, name: JSString, id: ℕ, target: JSString, tables: S → Table<A>, vacant: Vacant(env, name),
+        ready: DirectWhenReady(tables, id, target),
+    ):
+        let e := create_import_binding(env, name, id, target, tables, vacant, ready);
+        Alias(e, name, id, target) ∧ e.local = env.local ∧ e.resources = env.resources
+    {
+        have same := Reflects::eq_true(_, JSString.eq_reflects(name, name), Refl());
+        have entry: create_import_binding(env, name, id, target, tables, vacant, ready).imports(name) =
+            Some(Indirection::mk(id, target)) := by rw(create_import_binding, same);
+        ⟨⟨vacant.left, entry⟩, Refl(), Refl()⟩
+    }
+
+    theorem unaffected<A, S>(
+        env: Environment<A>, name, other: JSString, id: ℕ, target: JSString, tables: S → Table<A>,
+        vacant: Vacant(env, name), ready: DirectWhenReady(tables, id, target),
+        apart: ¬(other = name),
+    ): create_import_binding(env, name, id, target, tables, vacant, ready).imports(other) = env.imports(other) {
+        have diff := Reflects::eq_false(_, JSString.eq_reflects(other, name), apart);
+        rw(create_import_binding, diff);
+        Refl()
+    }
+
+    fn OneHop<A>(table: Table<A>, env: Environment<A>, name: JSString) → Sort {
+        ∃ result: Result<Value, Allocation>, ∀ n: ℕ,
+            get_binding_value(table, Succ(n), env, name, true) = Answer(result)
+    }
+
+    theorem one_hop<A, S>(
+        env: Environment<A>, name: JSString, id: ℕ, target: JSString, tables: S → Table<A>, s: S,
+        alias: Alias(env, name, id, target),
+        ready: DirectWhenReady(tables, id, target),
+    ): OneHop(tables(s), env, name) {
+        let table := tables(s);
+        have cases: ∀ current: Option<Environment<A>>, table(id) = current → OneHop(table, env, name) :=
+            λ current => match current {
+                None => λ absent =>
+                    ⟨Err(ReferenceError), λ n => absent_read(table, env, name, Succ(n), id, target, alias, absent)⟩,
+                Some(owner) => λ hit => {
+                    have ⟨plain, cell, found⟩ := ready(s, owner, hit);
+                    ⟨content(cell), λ n => aliased_cell(table, env, name, n, id, target, owner, cell,
+                        alias, hit, plain, found)⟩
+                },
+            };
+        cases(table(id), Refl())
+    }
+
+    theorem import_terminates<A, S>(
+        env: Environment<A>, name: JSString, id: ℕ, target: JSString, tables: S → Table<A>, vacant: Vacant(env, name),
+        ready: DirectWhenReady(tables, id, target),
+    ):
+        let e := create_import_binding(env, name, id, target, tables, vacant, ready);
+        ∀ s: S, OneHop(tables(s), e, name)
+    {
+        let e := create_import_binding(env, name, id, target, tables, vacant, ready);
+        have alias := installed(env, name, id, target, tables, vacant, ready).left;
+        λ s => one_hop(e, name, id, target, tables, s, alias, ready)
+    }
+
+    theorem conflicting_cells<A>(
+        table: Table<A>, env: Environment<A>, name: JSString, depth: ℕ, link: Indirection, cell: LocalBinding,
+        indirect: env.imports(name) = Some(link),
+        direct: env.local.entries(name) = Some(cell),
+    ): get_binding_value(table, depth, env, name, true) = Outside {
+        match depth {
+            _ => { rw(get_binding_value, follow, indirect, direct); Refl() },
+        }
+    }
+}

@@ -919,6 +919,65 @@ This comparison holds the linking result fixed. It makes no claim
 about a consumer asking for a name that exists in only one version,
 or the evaluation order of the dependency graph.
 
+### What does the importer see after cleanup?
+
+Change the method to an assignment and use two named imports. This
+removes arithmetic and the module namespace object from the question.
+
+```js
+// resource.mjs
+export let count = 0
+using r = { [Symbol.dispose]() { count = 1 } }
+export { r }
+export const before = count
+```
+
+```js
+// main.mjs
+import { before as saved, count as current } from "./resource.mjs"
+console.log([saved, current])
+```
+
+[`Counter::observed`](../../examples/javascript/module_consumer.hthr)
+proves the result is **`[0, 1]` in both versions**, with or without
+`export { r }`. More generally, if the initializer yields `old` and
+the method assigns `new`, the pair is `[old, new]`. Neither value has
+to be a Number. Both versions also leave the same store.
+
+1. The [program](../../examples/javascript/module_program.hthr)
+   evaluates `export let count` and a single `using` declaration via
+   the [draft binding rules](../../examples/javascript/module_export_item.hthr).
+   A successful, effect-free method lookup registers the method with
+   `r`'s object as its receiver.
+2. The optional named export precedes the initializer `count` in
+   `export const before = count`. [`evaluate`](../../examples/javascript/module_counter.hthr)
+   proves both cells contain `old` at the end of evaluation.
+3. [`runs`](../../examples/javascript/module_counter_exit.hthr)
+   uses `ExecuteModule` to call the registered method and restore the
+   caller. Its `Calls` premise identifies the effect of that call with
+   [`count = new`](../../examples/javascript/module_counter_write.hthr)
+   followed by an implicit return. The proof runs `ResolveBinding`,
+   simple assignment and `PutValue` and derives the updated cell.
+4. The consumer [resolves both aliases](javascript-design.md#how-many-links-can-an-import-read-follow)
+   in the restored context. Its two calls to `GetValue` follow the
+   links to the retained record in that state.
+
+The theorem begins with linked records, the producer's three waiting
+cells, a fresh stack and the consumer's two links. It covers the
+synchronous path with either launch rule. The host supplies object
+creation, lookup and call behavior. The consumer observation starts
+after a normal module return. This leaves linking, method compilation
+and graph scheduling outside the proof.
+
+We ran these texts using the same engines as in the table above.
+Firefox printed `[0, 1]` in both cases. Both Node versions and Chromium
+printed `[0, 0]` with the named export of `r` and `[0, 1]` without it.
+QuickJS rejected that export and printed `[0, 1]` without it. The
+same split appeared in the two `await using` variants. The asynchronous
+observations require separate reasoning about module exit and jobs.
+Twenty-four well-typed changes to import lookup, assignment, the
+declaration order and the producer failed client proofs.
+
 ### Which corrections does an empty resource need?
 
 The [draft](../../examples/javascript/module-exit-draft.html) and the

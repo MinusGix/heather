@@ -4350,6 +4350,82 @@
           </emu-alg>
         </emu-clause>
 
+        <emu-clause id="sec-module-environment-records-getbindingvalue-n-s" type="concrete method">
+          <h1>
+            GetBindingValue (
+              _N_: a String,
+              _S_: a Boolean,
+            ): either a normal completion containing an ECMAScript language value or a throw completion
+          </h1>
+          <dl class="header">
+            <dt>for</dt>
+            <dd>a Module Environment Record _envRec_</dd>
+
+            <dt>description</dt>
+            <dd>It returns the value of its bound identifier whose name is _N_. However, if the binding is an indirect binding the value of the target binding is returned. If the binding exists but is uninitialized a *ReferenceError* is thrown.</dd>
+          </dl>
+          <emu-alg>
+            1. Assert: _S_ is *true*.
+            1. Assert: _envRec_ has a binding for _N_.
+            1. If the binding for _N_ is an indirect binding, then
+              1. Let _M_ and _N2_ be the indirection values provided when this binding for _N_ was created.
+              1. Let _targetEnv_ be _M_.[[Environment]].
+              1. If _targetEnv_ is ~empty~, throw a *ReferenceError* exception.
+              1. Return ? <emu-meta effects="user-code">_targetEnv_.GetBindingValue(_N2_, *true*)</emu-meta>.
+            1. If the binding for _N_ in _envRec_ is an uninitialized binding, throw a *ReferenceError* exception.
+            1. Return the value currently bound to _N_ in _envRec_.
+          </emu-alg>
+          <emu-note>
+            <p>_S_ will always be *true* because a |Module| is always strict mode code.</p>
+          </emu-note>
+        </emu-clause>
+
+        <emu-clause id="sec-module-environment-records-hasthisbinding" type="concrete method">
+          <h1>HasThisBinding ( ): *true*</h1>
+          <dl class="header">
+            <dt>for</dt>
+            <dd>a Module Environment Record _envRec_</dd>
+          </dl>
+          <emu-alg>
+            1. Return *true*.
+          </emu-alg>
+          <emu-note>
+            <p>Module Environment Records always provide a `this` binding.</p>
+          </emu-note>
+        </emu-clause>
+
+        <emu-clause id="sec-module-environment-records-getthisbinding" type="concrete method">
+          <h1>GetThisBinding ( ): a normal completion containing *undefined*</h1>
+          <dl class="header">
+            <dt>for</dt>
+            <dd>a Module Environment Record _envRec_</dd>
+          </dl>
+          <emu-alg>
+            1. Return *undefined*.
+          </emu-alg>
+        </emu-clause>
+
+        <emu-clause id="sec-createimportbinding" type="abstract operation">
+          <h1>
+            CreateImportBinding (
+              _envRec_: a Module Environment Record,
+              _N_: a String,
+              _M_: a Module Record,
+              _N2_: a String,
+            ): ~unused~
+          </h1>
+          <dl class="header">
+            <dt>description</dt>
+            <dd>It creates a new initialized immutable indirect binding for the name _N_. A binding must not already exist in _envRec_ for _N_. _N2_ is the name of a binding that exists in _M_'s Module Environment Record. Accesses to the value of the new binding will indirectly access the bound value of the target binding.</dd>
+          </dl>
+          <emu-alg>
+            1. Assert: _envRec_ does not already have a binding for _N_.
+            1. Assert: When _M_.[[Environment]] is instantiated, it will have a direct binding for _N2_.
+            1. Create an immutable indirect binding in _envRec_ for _N_ that references _M_ and _N2_ as its target binding and record that the binding is initialized.
+            1. Return ~unused~.
+          </emu-alg>
+        </emu-clause>
+
       <emu-clause id="sec-getidentifierreference" type="abstract operation">
         <h1>
           GetIdentifierReference (

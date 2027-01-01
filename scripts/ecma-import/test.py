@@ -68,6 +68,7 @@ import block_model
 import block_tree
 import binding_access_tree
 import declarative_tree
+from source import MODULE_BINDINGS, MODULE_HEADERS, MODULE_METHODS, MODULE_VALUE, CREATE_IMPORT
 from source import BINDING_ACCESS, BLOCK_CODE, BLOCK_INIT, DECLARATIVE, DECLARATIVE_HEADERS, DECLARATIVE_METHODS, NEW_DECLARATIVE
 import visit_model
 import unicode_probes
@@ -102,6 +103,8 @@ import draft_steps
 import async_context
 import async_tree
 import module_exit
+import module_model
+import module_tree
 import module_exit_tree
 import resource_declaration
 import resource_declaration_tree
@@ -594,7 +597,7 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BINDING_ACCESS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, STATEMENTS, STATEMENT_BLOCKS, DECLARATION_STEPS, GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BINDING_ACCESS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, STATEMENTS, STATEMENT_BLOCKS, DECLARATION_STEPS, GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, MODULE_BINDINGS, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
@@ -615,7 +618,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 703)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 707)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -685,8 +688,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (717, 3098))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (704, 3039, 132))
+        self.assertEqual((full["blocks"], full["steps"]), (721, 3113))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (708, 3054, 136))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -3367,6 +3370,156 @@ class SourceMap(unittest.TestCase):
         for target, expression in (("_a_", "_b_"), ("_a_.[[Base]]", "_b_.[[Base]]"), ("_base_", "_b_.[[Base]]")):
             with self.assertRaisesRegex(ValueError, "related bindings"):
                 a.copy().assign(target, expression, self.interfaces, (3,), new=False)
+
+    def test_module_binding_contracts(self):
+        rules = [r for r in self.rules if r.clause in MODULE_HEADERS]
+        self.assertEqual({r.clause for r in rules}, MODULE_HEADERS.keys())
+        self.assertEqual(sum(len(r.steps) for r in rules), 15)
+        verify({MODULE_BINDINGS: self.generated[MODULE_BINDINGS]})
+        for rule in rules:
+            self.assertEqual(destination(rule), MODULE_BINDINGS)
+            view = explain(rule.name, self.rules, CORRECTIONS, self.generated)
+            self.assertIn(rule.clause, view)
+            if rule.clause in MODULE_METHODS:
+                self.assertIn("for a Module Environment Record", view)
+                self.assertEqual(self.interfaces[rule.name].receiver, "ModuleEnvironment")
+        get = self.named["ModuleEnvironmentRecord.GetBindingValue"]
+        self.assertEqual(self.interfaces["ModuleEnvironmentRecord.GetThisBinding"].result, "Undefined")
+        self.assertEqual(self.interfaces["CreateImportBinding"].inputs, ("ModuleEnvironment", "String", "Module", "String"))
+        (_, [(site, data)]) = check_rule(get, self.interfaces)[(3, 4)]
+        self.assertEqual((site.marker, site.args), ("?", ("_N2_", "*true*")))
+        self.assertEqual(data["receiver"], {"text": "_targetEnv_", "inferred": "ModuleEnvironment",
+                                            "expected": "Environment", "refine": False})
+        self.assertIn(get.name + " step 3.4 ", source_map.uses(self.index, "GetBindingValue"))
+        self.assertIn("a Module Environment Record: " + get.name, source_map.uses(self.index, "GetBindingValue"))
+        for old, new in (("an ECMAScript language value", "a String"), ("a throw completion", "an unused token")):
+            data = json.loads(self.declarations)
+            item = data["interfaces"]["GetThisBinding"]
+            self.assertIn(old, item["header"])
+            item["header"] = item["header"].replace(old, new)
+            with self.assertRaises(ValueError):
+                contracts.catalog(json.dumps(data), self.rules)
+
+    def test_module_binding_reader_rejects_changed_links_and_states(self):
+        rules = {r.clause: r for r in self.rules if r.clause in MODULE_HEADERS}
+        for rule in rules.values():
+            for i in range(len(rule.steps)):
+                cut = replace(rule, steps=rule.steps[:i] + rule.steps[i + 1:])
+                with self.subTest(name=rule.name, removed=i + 1), self.assertRaises(ValueError):
+                    emit(cut)
+        for clause, number, old, new in (
+            (MODULE_VALUE, 1, "*true*", "*false*"),
+            (MODULE_VALUE, 2, "_envRec_", "_M_"),
+            (MODULE_VALUE, 3, "an indirect binding", "a direct binding"),
+            (MODULE_VALUE, 4, "_N2_", "_N_"),
+            (MODULE_VALUE, 4, "_M_", "_N2_"),
+            (MODULE_VALUE, 5, "_M_", "_envRec_"),
+            (MODULE_VALUE, 5, "_targetEnv_", "_N2_"),
+            (MODULE_VALUE, 6, "~empty~", "*undefined*"),
+            (MODULE_VALUE, 7, "Return ?", "Return !"),
+            (MODULE_VALUE, 7, "_targetEnv_", "_envRec_"),
+            (MODULE_VALUE, 7, "_N2_", "_N_"),
+            (MODULE_VALUE, 7, "*true*", "*false*"),
+            (MODULE_VALUE, 8, "an uninitialized", "an initialized"),
+            (MODULE_VALUE, 9, "_N_", "_N2_"),
+            (CREATE_IMPORT, 1, "does not already have", "has"),
+            (CREATE_IMPORT, 2, "direct binding", "indirect binding"),
+            (CREATE_IMPORT, 2, "_N2_", "_N_"),
+            (CREATE_IMPORT, 3, "immutable", "mutable"),
+            (CREATE_IMPORT, 3, "_N2_", "_N_"),
+            (CREATE_IMPORT, 3, "is initialized", "is uninitialized"),
+        ):
+            r = rules[clause]
+            lines = list(r.steps)
+            self.assertIn(old, lines[number - 1])
+            lines[number - 1] = lines[number - 1].replace(old, new)
+            wrong = replace(r, steps=tuple(lines))
+            with self.subTest(name=r.name, step=number, replacement=new):
+                with self.assertRaises(ValueError):
+                    emit(wrong)
+                with self.assertRaises(ValueError):
+                    check_rule(wrong, self.interfaces)
+        marker = f'id="{CREATE_IMPORT}" type="abstract operation"'
+        self.assertIn(marker, SNAPSHOT)
+        with self.assertRaisesRegex(ValueError, "expected CreateImportBinding abstract operation"):
+            read_algorithms(SNAPSHOT.replace(marker, f'id="{CREATE_IMPORT}" type="concrete method"'))
+        changed = SNAPSHOT.replace("a Module Environment Record _envRec_", "a Function Environment Record _envRec_", 1)
+        with self.assertRaisesRegex(ValueError, "expected a Module Environment Record receiver"):
+            read_algorithms(changed)
+
+    def test_module_binding_editions(self):
+        text = "\n".join(clauses(SNAPSHOT, MODULE_HEADERS).values())
+        call = "_targetEnv_.GetBindingValue"
+        args = "(_N2_, *true*)"
+        start, end = '<emu-meta effects="user-code">', '</emu-meta>'
+        current = start + call + args + end
+        self.assertEqual(text.count(current), 1)
+        for replacement in (start + call + end + args, call + args):
+            page = text.replace(current, replacement)
+            for old in ("envRec", "N", "S", "M", "N2", "targetEnv"):
+                page = page.replace(f"_{old}_", f"_{old}3_")
+            rules = read_algorithms(page, headers=MODULE_HEADERS, productions={})
+            self.assertEqual(generate(rules, ())[MODULE_BINDINGS], self.generated[MODULE_BINDINGS])
+            for rule in rules:
+                check_rule(rule, self.interfaces)
+        for index, translated in ((5, "Answer(Err(TypeError))"), (7, "None => Err(TypeError)")):
+            rule = self.named["ModuleEnvironmentRecord.GetBindingValue"]
+            lines = list(rule.steps)
+            lines[index] = lines[index].replace("ReferenceError", "TypeError")
+            self.assertIn(translated, module_model.emit(replace(rule, steps=tuple(lines))))
+
+    def test_module_method_annotation_keeps_arguments_and_span(self):
+        meta = '<emu-meta effects="user-code">'
+        call, args = "_targetEnv_.GetBindingValue", "(_N2_, *true*)"
+        for fragment in (meta + call + "</emu-meta>" + args, meta + call + args + "</emu-meta>", call + args):
+            line = "  1. Return ? " + fragment + "."
+            site, = calls(line)
+            self.assertEqual(site.identity, ("method", "GetBindingValue", "?", 2))
+            self.assertEqual((site.base, site.args), ("_targetEnv_", ("_N2_", "*true*")))
+            self.assertEqual(line[site.start:site.end], (fragment.removeprefix(meta)).removesuffix("</emu-meta>"))
+        for changed in (call + "</emu-meta>" + args, meta + call + "</emu-meta>" + args + "</emu-meta>",
+                        meta + "GetBindingValue</emu-meta>" + args):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                calls("  1. Return ? " + changed + ".")
+
+    def test_module_environment_tree(self):
+        tree = module_tree
+        get = self.named["ModuleEnvironmentRecord.GetBindingValue"]
+        body = tree.lookup()
+        branch = body["BlockStep"]["block"]["StepBlock"]["steps"][2]["SubStep"]["step"]["IfStep"]
+        inner = branch["thenStep"]["BlockStep"]["block"]["StepBlock"]["steps"]
+        error = inner[2]["SubStep"]["step"]["IfStep"]["thenStep"]["ThrowStep"]
+        error["name"] = "ReferenceError"
+        structured = []
+        checked = scan(body, sites=structured)
+        compare_calls(get, structured)
+        audit(get, checked, {})
+        self.assertEqual(checked.prose, tree.READ)
+        self.assertIn("Answer(Err(ReferenceError))", tree.witness(get, body, checked.prose))
+        error["name"] = "TypeError"
+        self.assertIn("Answer(Err(TypeError))", tree.witness(get, body, checked.prose))
+        for rule, obj, prose, edits in (
+            (get, body, tree.READ, (
+                ("HasBindingCondition", "IsAreCondition"), ("TrueLiteral", "FalseLiteral"),
+                ("an indirect binding", "a direct binding"), ('"name": "Environment"', '"name": "Namespace"'),
+                ('"name": "empty"', '"name": "unused"'), ("TypeError", "SyntaxError"),
+                ('"name": "targetEnv"', '"name": "envRec"'), ('"check": true', '"check": false'),
+                ('"name": "N2"', '"name": "N"'), ('"name": "GetBindingValue"', '"name": "SetMutableBinding"'),
+                ("AfterCall", "None"), ("an uninitialized binding", "an initialized binding"),
+            )),
+            (self.named["CreateImportBinding"], tree.create(), tree.CREATE, (
+                ('"negation": true', '"negation": false'), ("a direct binding", "an indirect binding"),
+                ("_M_ and _N2_", "_M_ and _N_"), ("immutable", "mutable"), ("unused", "empty"),
+            )),
+        ):
+            raw = json.dumps(obj)
+            tree.witness(rule, obj, prose)
+            with self.assertRaises(ValueError):
+                tree.witness(rule, obj, prose[1:])
+            for old, wrong in edits:
+                self.assertIn(old, raw)
+                with self.subTest(edit=old), self.assertRaises(ValueError):
+                    tree.witness(rule, json.loads(raw.replace(old, wrong)), prose)
 
     def test_local_binding_contracts_and_call_sites(self):
         rules = [r for r in self.rules if r.clause in DECLARATIVE_HEADERS]
@@ -7550,8 +7703,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 703, "steps": 3039, "tests": 870, "assertions": 132, "calls": 1254,
-            "propagate": 494, "normal": 94, "captured": 20, "saved": 17, "refinements": 128, "from_assertions": 11, "suppressed": 7,
+            "rules": 707, "steps": 3054, "tests": 877, "assertions": 136, "calls": 1255,
+            "propagate": 495, "normal": 94, "captured": 20, "saved": 17, "refinements": 128, "from_assertions": 11, "suppressed": 7,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -15116,6 +15269,47 @@ class Check(unittest.TestCase):
         probe.write_text(raw)
         checked = self.check(probe.name)
         self.assertEqual(checked.returncode, 0, checked.stdout)
+
+    def test_imports_are_live_and_only_the_original_is_writable(self):
+        for old, wrong in (
+            ("if strict {", "if ! strict {"),
+            ("Some(_) => Outside", "Some(_) => Answer(Ok(Undefined))"),
+            ("table(link.module_id)", "table(0)"),
+            ("Answer(Err(ReferenceError))", "Answer(Err(TypeError))"),
+            ("next(target, link.name, true)", "next(env, link.name, true)"),
+            ("next(target, link.name, true)", "next(target, name, true)"),
+            ("next(target, link.name, true)", "next(target, link.name, false)"),
+            ("None => Err(ReferenceError)", "None => Ok(Undefined)"),
+            ("Some(v) => Ok(v)", "Some(v) => Ok(Undefined)"),
+            ("Bool { true }", "Bool { false }"),
+            ("Value { Undefined }", "Value { Null }"),
+            ("Indirection::mk(id, target)", "Indirection::mk(id, name)"),
+            ("Indirection::mk(id, target)", "Indirection::mk(0, target)"),
+            ("else { env.imports(key) }", "else { None }"),
+        ):
+            with self.subTest(old=old, wrong=wrong):
+                self.reject_mutation(MODULE_BINDINGS, old, wrong, "module_read.hthr")
+        for old, wrong, proof in (
+            ("let id := g.handle(m)", "let id := m", "module_import"),
+            ("ops.error(TypeError)", "ops.error(ReferenceError)", "module_reference"),
+            ("table(g, s), 1, record", "table(g, s), 0, record", "module_reference"),
+            ("Answer(Ok(v)) => (Ok(v), s)", "Answer(Ok(v)) => (Ok(Undefined), s)", "module_reference"),
+            ("ModuleCode, d.global", "GlobalCode([]), d.global", "module_reference"),
+        ):
+            with self.subTest(old=old):
+                self.reject_mutation(DIRECTORY / "module_live.hthr", old, wrong, proof + ".hthr")
+        for old, wrong in (
+            ("immediate(old)", "immediate(Undefined)"),
+            ("if yes { Statement::module_sequence(prefix, Declaration::export_names) }",
+             "if yes { Declaration::export_names }"),
+            ("Declaration::load(q, c.count)", "Declaration::load(q, c.resource)"),
+            ("module_sequence(first, use)", "module_sequence(use, first)"),
+            ("listing(export_r, prefix), last", "last, listing(export_r, prefix)"),
+        ):
+            with self.subTest(old=old):
+                self.reject_mutation(DIRECTORY / "module_program.hthr", old, wrong, "module_counter.hthr")
+        result = self.check("module_consumer.hthr")
+        self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_exit_proofs_require_cleanup_at_the_module_and_correct_settlement(self):
         for old, wrong, proof in (

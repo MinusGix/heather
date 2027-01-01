@@ -1,0 +1,171 @@
+// ResolveBinding chooses the importer's own Environment Record.
+// GetValue follows the link later, in the store then current.
+import self::module_live;
+
+namespace Module {
+    fn reference<S, A>(
+        g: Links,
+        d: Statement::Live<S, A>,
+        id: ℕ,
+        key: JSString,
+    ) → Target<Store<S, A>, PropertyName<Store<S, A>>> {
+        Located(Binding(methods(g, d, id), key, true))
+    }
+
+    fn result<S, A>(
+        g: Links,
+        d: Statement::Live<S, A>,
+        id: ℕ,
+        key: JSString,
+        v: Value,
+    ) → ReadBack<Target<Store<S, A>, PropertyKey>> {
+        ReadBack::mk(v, Located(Binding(methods(g, d, id), key, true)))
+    }
+
+    theorem head_resolution<X>(
+        m: EnvironmentMethods<X>, outer: List<EnvironmentMethods<X>>, key: JSString, global: X → ℕ, s: X,
+        present: m.has_binding(key).run(s) = (Ok(true), s),
+    ): Binding::resolve(Binding::Chain::mk(m, outer), key, Omitted, ModuleCode, global).run(s) =
+        (Ok(Binding(m, key, true)), s)
+    {
+        RefRecord::here(m, outer, key, true, global, s, s, present)
+    }
+
+    theorem select_name<S, A>(
+        g: Links, d: Statement::Live<S, A>, s: Store<S, A>, here: DeclarativeEnvironment, key: JSString,
+        hit: s.records(s.lexical) = Some(here),
+        yes: has(record(g, s, s.lexical, here), key) = true,
+    ):
+        let q := site(g, d);
+        Binding::resolve(q.running(s), key, Omitted, q.code, q.global).run(s)
+        = (Ok(Binding(methods(g, d, s.lexical), key, true)), s)
+    {
+        let m := methods(g, d, s.lexical);
+        have present: m.has_binding(key).run(s) = (Ok(true), s) := {
+            let focus := record(g, s, s.lexical, here);
+            have found: m.has_binding(key).run(s) = (Ok(has(focus, key)), s) :=
+                d.on_record(s.lexical, λ e t => (Ok(has(record(g, t, s.lexical, e), key)), t),
+                    λ base => base.has_binding(key), s, here, hit);
+            rw(found, yes);
+            Refl()
+        };
+        head_resolution(m, d.outer(s), key, d.global, s, present)
+    }
+
+    theorem select_import<S, A>(
+        g: Links, d: Statement::Live<S, A>, s: Store<S, A>, here: DeclarativeEnvironment, key: JSString,
+        link: Indirection,
+        hit: s.records(s.lexical) = Some(here),
+        indirect: g.names(s.lexical, key) = Some(link),
+    ):
+        let q := site(g, d);
+        Binding::resolve(q.running(s), key, Omitted, q.code, q.global).run(s)
+        = (Ok(Binding(methods(g, d, s.lexical), key, true)), s)
+    {
+        apply select_name(g, d, s, here, key, hit);
+        rw(has, record, indirect);
+        Refl()
+    }
+
+    theorem select_direct<S, A>(
+        g: Links, d: Statement::Live<S, A>, s: Store<S, A>, env: DeclarativeEnvironment, name: JSString,
+        cell: LocalBinding,
+        hit: s.records(s.lexical) = Some(env),
+        plain: g.names(s.lexical, name) = None,
+        found: env.entries(name) = Some(cell),
+    ):
+        let q := site(g, d);
+        Binding::resolve(q.running(s), name, Omitted, q.code, q.global).run(s)
+        = (Ok(Binding(methods(g, d, s.lexical), name, true)), s)
+    {
+        apply select_name(g, d, s, env, name, hit);
+        have yes: env.has_binding(name) = true := by rw(DeclarativeEnvironment::has_binding, found);
+        rw(has, record, plain);
+        yes
+    }
+
+    theorem initialize_direct<S, A>(
+        g: Links, d: Statement::Live<S, A>, s: Store<S, A>, id: ℕ, name: JSString, env: DeclarativeEnvironment,
+        mode: BindingMode, v: Value,
+        hit: s.records(id) = Some(env),
+        plain: g.names(id, name) = None,
+        pending: env.entries(name) = Some(LocalBinding::mk(mode, None)),
+    ):
+        let filled := env.initialize_binding(name, v, mode, pending);
+        methods(g, d, id).initialize_binding(name, v).run(s) = (Ok(()), Statement::replace_record(id, filled, s))
+    {
+        have action: methods(g, d, id).initialize_binding(name, v) = match g.names(id, name) {
+            None => d.methods(id).initialize_binding(name, v),
+            Some(_) => d.outside(id).initialize(name, v),
+        } := Refl();
+        rw(action, plain);
+        d.write_here(id, name, v, s, env, mode, hit, pending)
+    }
+
+    theorem read_now<S, A>(
+        g: Links, d: Statement::Live<S, A>, s: Store<S, A>, id: ℕ, key: JSString, env: DeclarativeEnvironment,
+        hit: s.records(id) = Some(env),
+    ): methods(g, d, id).get_binding_value(key, true).run(s) = read(g, d, id, key, true, env, s) {
+        d.on_record(id, read(g, d, id, key, true), λ m => m.get_binding_value(key, true), s, env, hit)
+    }
+
+    theorem read_ok<S, A>(
+        g: Links, d: Statement::Live<S, A>, s: Store<S, A>, id: ℕ, key: JSString, env: DeclarativeEnvironment, v: Value,
+        hit: s.records(id) = Some(env),
+        ok: get_binding_value(table(g, s), 1, record(g, s, id, env), key, true) = Answer(Ok(v)),
+    ): d.ops.get_value(reference(g, d, id, key)).run(s) = (Ok(result(g, d, id, key, v)), s) {
+        have got: methods(g, d, id).get_binding_value(key, true).run(s) = (Ok(v), s) := {
+            rw(read_now(g, d, s, id, key, env, hit), read, ok);
+            Refl()
+        };
+        rw(reference, PropertyOps::get_value, Eval::bind, got);
+        Refl()
+    }
+
+    theorem read_error<S, A>(
+        g: Links, d: Statement::Live<S, A>, s: Store<S, A>, id: ℕ, key: JSString, env: DeclarativeEnvironment,
+        hit: s.records(id) = Some(env),
+        error: get_binding_value(table(g, s), 1, record(g, s, id, env), key, true) = Answer(Err(ReferenceError)),
+    ): d.ops.get_value(reference(g, d, id, key)).run(s) = d.ops.error(ReferenceError).run(s) {
+        have failed: methods(g, d, id).get_binding_value(key, true).run(s)
+            = d.ops.error<Store<S, A>, Value>(ReferenceError).run(s) := {
+                rw(read_now(g, d, s, id, key, env, hit), read, error);
+                Refl()
+            };
+        rw(reference, PropertyOps::get_value, Eval::bind, failed);
+        Refl()
+    }
+
+    theorem immutable_write<X>(
+        ops: PropertyOps<X>, env: DeclarativeEnvironment, key: JSString, old, v: Value, b: Bool, s: X,
+        found: env.entries(key) = Some(LocalBinding::mk(Immutable(false), Some(old))),
+    ): set_import(ops, b).run(s) = match env.set_mutable_binding(key, v, b) {
+        Err(e) => ops.error(e).run(s),
+        Ok(_) => (Ok(()), s),
+    } {
+        rw(env.fixed(key, false, b, old, v, found));
+        match b {
+            _ => Refl(),
+        }
+    }
+
+    theorem put_now<S, A>(
+        g: Links, d: Statement::Live<S, A>, s: Store<S, A>, id: ℕ, key: JSString, env: DeclarativeEnvironment, v: Value,
+        hit: s.records(id) = Some(env),
+    ): d.ops.put_value(reference(g, d, id, key), v).run(s) = assign(g, d, id, key, v, true, env, s) {
+        d.on_record(id, assign(g, d, id, key, v, true), λ m => m.set_mutable_binding(key, v, true), s, env, hit)
+    }
+
+    // An assignment to the alias fails even when reading it would
+    // fail differently. Neither the target nor its current value is
+    // required in this theorem.
+    theorem write_alias<S, A>(
+        g: Links, d: Statement::Live<S, A>, s: Store<S, A>, id: ℕ, key: JSString, env: DeclarativeEnvironment,
+        link: Indirection, v: Value,
+        hit: s.records(id) = Some(env),
+        indirect: g.names(id, key) = Some(link),
+    ): d.ops.put_value(reference(g, d, id, key), v).run(s) = d.ops.error(TypeError).run(s) {
+        rw(put_now(g, d, s, id, key, env, v, hit), assign, indirect);
+        Refl()
+    }
+}

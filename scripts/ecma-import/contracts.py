@@ -21,10 +21,10 @@ import early_schema
 import builtin_schema
 import conflict_schema
 from call_sites import calls
-from source import DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
+from source import MODULE_METHODS, DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "592444274ea5b7c606fe1c88c2bf3fa03e5ab1aa132bfe7cd917b5f6c33b5a23"
+PIN = "416893c4f958bba03d500652c175a014f22c90cc0f9fff9de14484f2c4fbcf28"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -54,7 +54,7 @@ def needed(algorithms):
     if any(r.clause == generator_schema.BODY for r in algorithms):
         syntax.add(generator_schema.METHOD)
     # Even uncalled concrete methods must refine their abstract contracts.
-    methods = {r.header.partition(" (")[0] for r in algorithms if r.clause in DECLARATIVE_METHODS}
+    methods = {r.header.partition(" (")[0] for r in algorithms if r.clause in DECLARATIVE_METHODS or r.clause in MODULE_METHODS}
     return (named | targets | syntax | methods) - local
 
 
@@ -202,7 +202,8 @@ TYPES = {
     "a Property Descriptor": "Descriptor", "a List of ECMAScript language values": "List<Value>",
     "a Script Record, a Module Record, or *null*": "Script|Module|Null",
     "~lexical-this~ or ~non-lexical-this~": "ThisKind",
-    "a Declarative Environment Record": "DeclarativeEnvironment", "*false*": "Boolean",
+    "a Declarative Environment Record": "DeclarativeEnvironment", "*false*": "Boolean", "*true*": "Boolean",
+    "a Module Environment Record": "ModuleEnvironment", "a Module Record": "Module",
     "an Environment Record": "Environment", "an Environment Record or *null*": "Environment|Null",
     "an Environment Record or *undefined*": "Environment|Undefined",
     "a PrivateEnvironment Record or *null*": "PrivateEnvironment|Null", "an ECMAScript function object": "PlainFunction",
@@ -286,7 +287,7 @@ def contract(name, kind, clause, header):
             raise ValueError("expected the numeric value of StringNumericLiteral")
         receiver = "StringNumericLiteral"
     checked = re.fullmatch(r"either a normal completion containing (.*?),? or (?:a throw|an abrupt) completion", out)
-    if not checked and (clause in INTERNAL_RECEIVERS or clause in DECLARATIVE_METHODS):
+    if not checked and (clause in INTERNAL_RECEIVERS or clause in DECLARATIVE_METHODS or clause in MODULE_METHODS):
         checked = re.fullmatch(r"a normal completion containing (.+)", out)
     if (name, out) in (("ReturnCompletion", "a return completion"), ("ThrowCompletion", "a throw completion")):
         # A constructor supplies the record itself to its caller. Throwing
@@ -335,18 +336,22 @@ def catalog(data, algorithms):
                     raise ValueError(f"{rule.name}: incompatible internal method declaration")
                 result[rule.name] = Contract("method", TYPES[INTERNAL_RECEIVERS[rule.clause]], specific.inputs,
                                              specific.required, specific.result, True, rule.clause)
-            elif rule.clause in DECLARATIVE_METHODS:
+            elif rule.clause in DECLARATIVE_METHODS or rule.clause in MODULE_METHODS:
+                owner = "Module" if rule.clause in MODULE_METHODS else "Declarative"
                 method = rule.header.partition(" (")[0]
                 specific = contract(method, "method", rule.clause, rule.header)
                 expected = result[method]
                 # A normal-only method refines the possibility of a throw.
-                # WithBaseObject returns only undefined on this receiver.
+                # WithBaseObject and the module GetThisBinding return undefined.
+                allows = set(expected.result.split("|"))
+                if "Value" in allows:
+                    allows.add("Undefined")
                 if (expected.kind != "method" or expected.clause != ENVIRONMENTS
                         or specific.inputs != expected.inputs or specific.required != expected.required
                         or specific.completion != expected.completion
-                        or not set(specific.result.split("|")) <= set(expected.result.split("|"))):
-                    raise ValueError(f"{rule.name}: incompatible declarative method declaration")
-                result[rule.name] = Contract("method", "DeclarativeEnvironment", specific.inputs,
+                        or not set(specific.result.split("|")) <= allows):
+                    raise ValueError(f"{rule.name}: incompatible {owner.lower()} method declaration")
+                result[rule.name] = Contract("method", owner + "Environment", specific.inputs,
                                              specific.required, specific.result, specific.completion, rule.clause)
             elif rule.receiver:
                 # The current concrete method declarations even retain the

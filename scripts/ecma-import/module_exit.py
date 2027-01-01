@@ -134,7 +134,7 @@ def render(original, candidate):
 import self::module_exit_inputs;
 
 namespace Module {{
-    fn new_environment(outer: ℕ) → Environment {{
+    fn new_environment(outer: ℕ) → Environment<Registration::Stack> {{
         Environment::mk(DeclarativeEnvironment::mk(Some(outer), λ _ => None), λ _ => None, [])
     }}
 

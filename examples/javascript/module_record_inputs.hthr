@@ -1,0 +1,52 @@
+// Locals and imports occupy disjoint parts of the same name space.
+// A is the untouched payload of the record, including the resource
+// stack in the draft. An import has no writable or uninitialized form.
+import self::declarative;
+
+namespace Module {
+    struct Indirection {
+        module_id: ℕ,
+        name: JSString,
+    }
+
+    struct Environment<A> {
+        local: DeclarativeEnvironment,
+        imports: JSString → Option<Indirection>,
+        resources: A,
+    }
+
+    fn Table<A> → Sort { ℕ → Option<Environment<A>> }
+
+    fn Vacant<A>(env: Environment<A>, name: JSString) → Sort {
+        env.local.entries(name) = None ∧ env.imports(name) = None
+    }
+
+    fn Direct<A>(env: Environment<A>, name: JSString) → Sort {
+        env.imports(name) = None ∧ ∃ cell: LocalBinding, env.local.entries(name) = Some(cell)
+    }
+
+    // Instantiation can occur after the import is created. Quantify over
+    // the legal future states, allowing the environment to be absent.
+    fn DirectWhenReady<A, S>(tables: S → Table<A>, id: ℕ, name: JSString) → Sort {
+        ∀ s: S, ∀ env: Environment<A>, tables(s)(id) = Some(env) → Direct(env, name)
+    }
+
+    // Outside marks an invalid invocation. SuspendedRead marks a call
+    // beyond the given recursion depth. Neither is an ECMAScript throw.
+    inductive Read {
+        Outside,
+        SuspendedRead,
+        Answer(result: Result<Value, Allocation>),
+    }
+
+    fn Getter<A> → Sort { Environment<A> → JSString → Bool → Read }
+
+    // Depth counts recursive calls. A direct binding needs zero. A
+    // legal import needs at most one even in a cyclic dependency graph.
+    fn follow<A>(body: Getter<A> → Getter<A>, depth: ℕ) → Getter<A> {
+        match depth {
+            Zero => body(λ _ _ _ => SuspendedRead),
+            Succ(_) with (more) => body(more),
+        }
+    }
+}

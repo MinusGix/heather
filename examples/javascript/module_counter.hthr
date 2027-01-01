@@ -1,0 +1,99 @@
+// Evaluate the three declarations and the optional named export.
+// At this point both count and before still contain the old value.
+import self::module_program;
+
+namespace Module::Counter {
+    theorem listed<S, F>(
+        yes: Bool, prefix: Async::Run<S, F>, s, t: S,
+        done: Reaches(prefix, s, Async::normal(None), t),
+    ): Reaches(listing(yes, prefix), s, Async::normal(None), t) {
+        match yes {
+            false => done,
+            true => reaches_pair(prefix, Declaration::export_names, s, t, t, done, λ _ => Refl()),
+        }
+    }
+
+    theorem count_preserved(c: Counter, env: DeclarativeEnvironment, old: Value, obj: ℕ):
+        c.acquire(env, old, obj).entries(Names::spelling(c.count)) = Some(LocalBinding::mk(Mutable(false), Some(old)))
+    {
+        let x := Names::spelling(c.count);
+        let r := Names::spelling(c.resource);
+        let binding := Some(LocalBinding::mk(Immutable(true), Some(Object(obj))));
+        c.start(env, old).frame(r, x, binding, c.first).trans(env.stored(x, _))
+    }
+
+    theorem snapshot_values(c: Counter, env: DeclarativeEnvironment, old: Value, obj: ℕ):
+        let e := c.snapshot(env, old, obj);
+        e.entries(Names::spelling(c.count)) = Some(LocalBinding::mk(Mutable(false), Some(old)))
+            ∧ e.entries(Names::spelling(c.before)) = Some(LocalBinding::mk(Immutable(true), Some(old)))
+    {
+        let x := Names::spelling(c.count);
+        let y := Names::spelling(c.before);
+        let a := c.acquire(env, old, obj);
+        let binding := Some(LocalBinding::mk(Immutable(true), Some(old)));
+        have keep := a.frame(y, x, binding, λ eq => c.next(eq.symm));
+        ⟨keep.trans(c.count_preserved(env, old, obj)), a.stored(y, binding)⟩
+    }
+
+    theorem before_pending(c: Counter, env: DeclarativeEnvironment, old: Value, obj: ℕ, ready: c.Waiting(env)):
+        c.acquire(env, old, obj).entries(Names::spelling(c.before)) = BlockInit::pending(true)
+    {
+        let x := Names::spelling(c.count);
+        let r := Names::spelling(c.resource);
+        let y := Names::spelling(c.before);
+        let a := Some(LocalBinding::mk(Mutable(false), Some(old)));
+        let b := Some(LocalBinding::mk(Immutable(true), Some(Object(obj))));
+        c.start(env, old).frame(r, y, b, c.last).trans(env.frame(x, y, a, c.next).trans(ready.right.right))
+    }
+
+    theorem evaluate<S>(
+        c: Counter, g: Links, h: Host<S>, old: Value, obj: ℕ, export_r: Bool, method: Registration::Method, s: State<S>,
+        env: DeclarativeEnvironment,
+        hit: s.records(s.lexical) = Some(env),
+        locals: c.Locals(g, s.lexical),
+        pending: c.Waiting(env),
+        blank: s.slots(s.lexical) = [],
+        selected: {
+            let t := c.counted(s, env, old);
+            Registration::Selected(h.declarations.g, obj, SyncDispose, Some(method), t, t)
+        },
+    ):
+        let u := c.evaluated(s, env, old, obj, method);
+        Reaches(c.body(g, h, old, obj, export_r), s, Async::normal(Some(Undefined)), u)
+            ∧ u.slots(s.lexical) = one(method, obj)
+            ∧ u.records(s.lexical) = Some(c.snapshot(env, old, obj))
+    {
+        let d := h.declarations.block.live;
+        let q := site(g, d);
+        let id := s.lexical;
+        let x := Names::spelling(c.count);
+        let r := Names::spelling(c.resource);
+        let y := Names::spelling(c.before);
+        let rhs := Declaration::immediate<State<S>, Reply<S>>(old);
+        let start := c.start(env, old);
+        let t := c.counted(s, env, old);
+        let a := c.acquire(env, old, obj);
+        let w := c.registered(s, env, old, obj, method);
+        let u := c.evaluated(s, env, old, obj, method);
+        have first := item_written(g, d, c.count, rhs, s, env, Mutable(false), old, hit, locals.left,
+            pending.left, Declaration::evaluates(d.ops, x, old, s));
+        have waiting: start.entries(r) = BlockInit::pending(true) := {
+            let cell := Some(LocalBinding::mk(Mutable(false), Some(old)));
+            env.frame(x, r, cell, λ eq => c.first(eq.symm)).trans(pending.right.left)
+        };
+        have use := item_acquired(g, h, c.resource, obj, c.valid, method, t, start,
+            Statement::stored_record(id, start, s), locals.right.left, waiting, blank, selected);
+        have made: w.records(id) = Some(a) := Statement::stored_record(id, a, t);
+        let init := Declaration::Initializer::Ordinary(Declaration::load<State<S>, Reply<S>>(q, c.count));
+        have loaded := load_direct<S, Registration::Stack, Reply<S>>(g, d, c.count, y, w, a, Mutable(false), old,
+            made, locals.left, c.count_preserved(env, old, obj));
+        have last := item_written(g, d, c.before, init, w, a, Immutable(true), old, made, locals.right.right,
+            c.before_pending(env, old, obj, pending), loaded);
+        let pair :=
+            Statement::module_sequence(export_item(q, c.count, rhs), using_item(g, h, c.resource, obj, c.valid));
+        have prefix := listed(export_r, pair, s, w, reaches_pair(_, _, s, t, w, first, use));
+        have all := reaches_pair(listing(export_r, pair), export_item(q, c.before, init), s, w, u, prefix, last);
+        ⟨reaches_body(_, s, u, all), Statement::saved(Statement::replace_record(id, a, t), id, one(method, obj)),
+            Statement::stored_record(id, c.snapshot(env, old, obj), w)⟩
+    }
+}

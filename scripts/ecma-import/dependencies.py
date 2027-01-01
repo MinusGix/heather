@@ -694,6 +694,10 @@ def audit(algorithm, calls, arities):
                 and calls.methods == {"!CreateImmutableBinding": 1, "!CreateMutableBinding": 2, "!HasBinding": 1,
                                       "!InitializeBinding": 2, "!SetMutableBinding": 1},
                 "unexpected calls in block declaration instantiation")
+    if algorithm.name == "ModuleEnvironmentRecord.GetBindingValue":
+        syntax.add("InvokeMethodExpression")
+        require(calls.other["InvokeMethodExpression"] == 1 and calls.methods == {"?GetBindingValue": 1},
+                "expected a checked read of the target binding")
     if algorithm.name == "DeclarativeEnvironmentRecord.SetMutableBinding":
         syntax.add("InvokeMethodExpression")
         require(calls.other["InvokeMethodExpression"] == 2

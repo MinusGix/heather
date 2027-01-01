@@ -36,7 +36,7 @@ import closure_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "6be9b8894d889b5af1ee89064fcafab08e24dc9d1128630f1cbdb01aa7433fc4"
+SNAPSHOT_SHA256 = "25f19b867f77e57a31c61c843f78de8ac02180ddbee4749429b26da94f8b7189"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -48,6 +48,7 @@ REFERENCES = DIRECTORY / "references.hthr"
 BINDINGS = DIRECTORY / "bindings.hthr"
 BINDING_ACCESS = DIRECTORY / "binding_access.hthr"
 DECLARATIVE = DIRECTORY / "declarative.hthr"
+MODULE_BINDINGS = DIRECTORY / "module_bindings.hthr"
 BLOCK_CODE = DIRECTORY / "block_instantiation.hthr"
 BLOCK_INIT = "sec-blockdeclarationinstantiation"
 SUPER_ACCESS = DIRECTORY / "super_access.hthr"
@@ -777,6 +778,19 @@ DECLARATIVE_HEADERS = {
     NEW_DECLARATIVE: ("NewDeclarativeEnvironment ( _E_: an Environment Record or *null*, "
                       "): a Declarative Environment Record"),
 }
+MODULE_RECORD = "sec-module-environment-records-"
+MODULE_VALUE = MODULE_RECORD + "getbindingvalue-n-s"
+CREATE_IMPORT = "sec-createimportbinding"
+MODULE_METHODS = {
+    MODULE_VALUE: METHOD_HEADERS[OBJECT_RECORD + "getbindingvalue-n-s"],
+    MODULE_RECORD + "hasthisbinding": "HasThisBinding ( ): *true*",
+    MODULE_RECORD + "getthisbinding": "GetThisBinding ( ): a normal completion containing *undefined*",
+}
+MODULE_HEADERS = {
+    **MODULE_METHODS,
+    CREATE_IMPORT: ("CreateImportBinding ( _envRec_: a Module Environment Record, _N_: a String, "
+                    "_M_: a Module Record, _N2_: a String, ): ~unused~"),
+}
 FUNCTION_RECORD = "sec-function-environment-records-"
 FUNCTION_METHODS = {
     FUNCTION_RECORD + "hasthisbinding": "HasThisBinding ( ): a Boolean",
@@ -785,6 +799,7 @@ FUNCTION_METHODS = {
 }
 RECEIVERS = {**dict.fromkeys(METHOD_HEADERS, "an Object Environment Record"),
              **dict.fromkeys(DECLARATIVE_METHODS, "a Declarative Environment Record"),
+             **dict.fromkeys(MODULE_METHODS, "a Module Environment Record"),
              **dict.fromkeys(FUNCTION_METHODS, "a Function Environment Record"), **INTERNAL_RECEIVERS}
 THIS_HEADERS = {
     **FUNCTION_METHODS,
@@ -868,6 +883,7 @@ HEADERS = {
     **BINDING_HEADERS,
     **ACCESS_HEADERS,
     **DECLARATIVE_HEADERS,
+    **MODULE_HEADERS,
     BLOCK_INIT: "BlockDeclarationInstantiation ( _code_: a Parse Node, _env_: a Declarative Environment Record, ): ~unused~",
     **THIS_HEADERS,
     MAKE_SUPER: ("MakeSuperPropertyReference ( _actualThis_: an ECMAScript language value, "
@@ -1053,6 +1069,8 @@ class Algorithm:
         name = self.header.removeprefix("Static Semantics: ").partition(" (")[0]
         if self.clause in DECLARATIVE_METHODS:
             return "DeclarativeEnvironmentRecord." + name
+        if self.clause in MODULE_METHODS:
+            return "ModuleEnvironmentRecord." + name
         if self.clause in INTERNAL_RECEIVERS:
             owner = ["Array"] if self.clause == ARRAY_DEFINE else INTERNAL_RECEIVERS[self.clause].split()[1:]
             return "".join(part[0].upper() + part[1:] for part in owner) + "." + name
@@ -1479,6 +1497,9 @@ def read_algorithms(snapshot, *, headers=HEADERS, productions=PRODUCTIONS, earli
         if len(names) != len(set(names)) or PARAMETER.sub("_", actual) != PARAMETER.sub("_", contract):
             raise ValueError(f"{clause}: unexpected signature")
         params = tuple(zip(names, PARAMETER.findall(contract), strict=True))
+        if clause == CREATE_IMPORT and not text.lstrip().startswith(
+                f'<emu-clause id="{CREATE_IMPORT}" type="abstract operation">'):
+            raise ValueError("expected CreateImportBinding abstract operation")
         if clause == FORMAT:
             format_description(text, params)
         receiver = ""

@@ -1,0 +1,108 @@
+// Drive the very same body through ExecuteModule and read the two
+// exports after the caller is restored. The disposer does count = new.
+import self::module_counter_write;
+
+namespace Module::Counter {
+    fn complete<S>(
+        c: Counter,
+        s: State<S>,
+        env: DeclarativeEnvironment,
+        old, new: Value,
+        obj: ℕ,
+        method: Registration::Method,
+    ) → State<S> {
+        let e := fill(c.snapshot(env, old, obj), c.count, Mutable(false), new);
+        Statement::replace_record(s.lexical, e, c.evaluated(s, env, old, obj, method))
+    }
+
+    fn outside<S>(
+        c: Counter,
+        s: State<S>,
+        id: ℕ,
+        env: DeclarativeEnvironment,
+        old, new: Value,
+        obj: ℕ,
+        method: Registration::Method,
+    ) → State<S> {
+        let entry := enter(Frame::mk(id, None), s);
+        enter(take(s), c.complete(entry, env, old, new, obj, method))
+    }
+
+    fn Selects<S>(
+        c: Counter,
+        h: Host<S>,
+        s: State<S>,
+        id: ℕ,
+        env: DeclarativeEnvironment,
+        old: Value,
+        obj: ℕ,
+        method: Registration::Method,
+    ) → Sort {
+        let entry := enter(Frame::mk(id, None), s);
+        let t := c.counted(entry, env, old);
+        Registration::Selected(h.declarations.g, obj, SyncDispose, Some(method), t, t)
+    }
+
+    fn Calls<S>(
+        c: Counter,
+        g: Links,
+        h: Host<S>,
+        s: State<S>,
+        id: ℕ,
+        env: DeclarativeEnvironment,
+        old, new: Value,
+        obj: ℕ,
+        method: Registration::Method,
+    ) → Sort {
+        let entry := enter(Frame::mk(id, None), s);
+        let u := c.evaluated(entry, env, old, obj, method);
+        call(runtime(h), method, obj).run(u) = c.dispose(g, h, new).run(u)
+    }
+
+    theorem runs<S>(
+        c: Counter, g: Links, h: Host<S>, s: State<S>, id: ℕ, env: DeclarativeEnvironment, old, new: Value, obj: ℕ,
+        method: Registration::Method, p: Async::Protocol, rule: Launch, export_r: Bool,
+        found: s.records(id) = Some(env),
+        local: c.Locals(g, id),
+        pending: c.Waiting(env),
+        blank: s.slots(id) = [],
+        chosen: c.Selects(h, s, id, env, old, obj, method),
+        called: c.Calls(g, h, s, id, env, old, new, obj, method),
+    ):
+        let module := linked(id, false, c.body(g, h, old, obj, export_r));
+        let t := c.outside(s, id, env, old, new, obj, method);
+        execute(rule, runtime(h), p, module, None, s) = Report::mk(Completed(Async::normal(Some(UnusedReply)), t), Some(Ok(Unused)))
+    {
+        let module := linked(id, false, c.body(g, h, old, obj, export_r));
+        let entry := enter(Frame::mk(id, None), s);
+        let u := c.evaluated(entry, env, old, obj, method);
+        let done := c.complete(entry, env, old, new, obj, method);
+        have eval := c.evaluate(g, h, old, obj, export_r, method, entry, env, found, local, pending, blank, chosen);
+        have write := c.writes(g, h, u, c.snapshot(env, old, obj), old, new,
+            eval.right.right, local.left, c.snapshot_values(env, old, obj).left);
+        have effect: call(runtime(h), method, obj).run(u) = c.dispose(g, h, new).run(u) := called;
+        sync_return(rule, runtime(h), p, module, s, u, done, Some(Undefined), method, obj, Undefined,
+            Refl(), eval.left, eval.right.left, effect.trans(write))
+    }
+
+    theorem retains<S>(
+        c: Counter, s: State<S>, id, other: ℕ, env: DeclarativeEnvironment, old, new: Value, obj: ℕ,
+        method: Registration::Method,
+        apart: other ≠ id,
+    ):
+        let t := c.outside(s, id, env, old, new, obj, method);
+        t.records(other) = s.records(other) ∧ t.lexical = s.lexical ∧ t.private_env = s.private_env
+    {
+        let entry := enter(Frame::mk(id, None), s);
+        let b := c.counted(entry, env, old);
+        let a := c.registered(entry, env, old, obj, method);
+        let end := c.evaluated(entry, env, old, obj, method);
+        let snap := c.snapshot(env, old, obj);
+        let changed := fill(snap, c.count, Mutable(false), new);
+        have first := Statement::other_record(id, other, c.start(env, old), entry, apart);
+        have middle := Statement::other_record(id, other, c.acquire(env, old, obj), b, apart);
+        have last := Statement::other_record(id, other, snap, a, apart);
+        have exit := Statement::other_record(id, other, changed, end, apart);
+        ⟨exit.trans(last).trans(middle).trans(first), Refl(), Refl()⟩
+    }
+}

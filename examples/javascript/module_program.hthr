@@ -1,0 +1,83 @@
+// A linked module that exports a mutable count and a snapshot.
+// The named export of r is optional. The three declarations start
+// with distinct uninitialized cells in the same module record.
+import self::module_export_item;
+
+namespace Module {
+    struct Counter {
+        count: Names::BindingIdentifier,
+        resource: Names::BindingIdentifier,
+        before: Names::BindingIdentifier,
+        valid: ∥Lexical::valid(Const, OneBinding(LexInit(resource)))∥,
+        first: Names::spelling(count) ≠ Names::spelling(resource),
+        next: Names::spelling(before) ≠ Names::spelling(count),
+        last: Names::spelling(before) ≠ Names::spelling(resource),
+    }
+}
+
+namespace Module::Counter {
+    fn Locals(c: Counter, g: Links, id: ℕ) → Sort {
+        g.names(id, Names::spelling(c.count)) = None
+            ∧ g.names(id, Names::spelling(c.resource)) = None
+            ∧ g.names(id, Names::spelling(c.before)) = None
+    }
+
+    fn Waiting(c: Counter, env: DeclarativeEnvironment) → Sort {
+        env.entries(Names::spelling(c.count)) = Some(LocalBinding::mk(Mutable(false), None))
+            ∧ env.entries(Names::spelling(c.resource)) = BlockInit::pending(true)
+            ∧ env.entries(Names::spelling(c.before)) = BlockInit::pending(true)
+    }
+
+    fn start(c: Counter, env: DeclarativeEnvironment, old: Value) → DeclarativeEnvironment {
+        fill(env, c.count, Mutable(false), old)
+    }
+
+    fn acquire(c: Counter, env: DeclarativeEnvironment, old: Value, obj: ℕ) → DeclarativeEnvironment {
+        fill(c.start(env, old), c.resource, Immutable(true), Object(obj))
+    }
+
+    fn snapshot(c: Counter, env: DeclarativeEnvironment, old: Value, obj: ℕ) → DeclarativeEnvironment {
+        fill(c.acquire(env, old, obj), c.before, Immutable(true), old)
+    }
+
+    fn counted<S>(c: Counter, s: State<S>, env: DeclarativeEnvironment, old: Value) → State<S> {
+        Statement::replace_record(s.lexical, c.start(env, old), s)
+    }
+
+    fn registered<S>(
+        c: Counter,
+        s: State<S>,
+        env: DeclarativeEnvironment,
+        old: Value,
+        obj: ℕ,
+        method: Registration::Method,
+    ) → State<S> {
+        Statement::ResourceBlock::captured(s.lexical, c.start(env, old), c.resource, obj, SyncDispose, method, [],
+            c.counted(s, env, old))
+    }
+
+    fn evaluated<S>(
+        c: Counter,
+        s: State<S>,
+        env: DeclarativeEnvironment,
+        old: Value,
+        obj: ℕ,
+        method: Registration::Method,
+    ) → State<S> {
+        Statement::replace_record(s.lexical, c.snapshot(env, old, obj), c.registered(s, env, old, obj, method))
+    }
+
+    fn listing<S, F>(yes: Bool, prefix: Async::Run<S, F>) → Async::Run<S, F> {
+        if yes { Statement::module_sequence(prefix, Declaration::export_names) } else { prefix }
+    }
+
+    fn body<S>(c: Counter, g: Links, h: Host<S>, old: Value, obj: ℕ, export_r: Bool) → Async::Run<State<S>, Frame> {
+        let q := site(g, h.declarations.block.live);
+        let first := export_item<State<S>, Reply<S>>(q, c.count, Declaration::immediate(old));
+        let use := using_item(g, h, c.resource, obj, c.valid);
+        let last :=
+            export_item<State<S>, Reply<S>>(q, c.before, Declaration::Initializer::Ordinary(Declaration::load(q, c.count)));
+        let prefix := Statement::module_sequence(first, use);
+        Statement::module_body(Statement::module_sequence(listing(export_r, prefix), last))
+    }
+}

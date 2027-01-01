@@ -1,0 +1,156 @@
+// The value of a source binding can initialize a second, distinct
+// export. Read the source with ResolveBinding followed by GetValue.
+import self::module_attach;
+import self::module_running;
+
+namespace Module {
+    fn finish_item<S, R>(
+        base: EnvironmentMethods<S>,
+        key: JSString,
+        k: Declaration::Exit<S, R>,
+    ) → Declaration::Pass<S, Value, R> {
+        λ v => Declaration::propagate(base.initialize_binding(key, v), λ _ => k(Async::normal(None)), k)
+    }
+
+    fn export_item<S, R>(
+        q: Declaration::Site<S>,
+        word: Names::BindingIdentifier,
+        rhs: Declaration::Initializer<S, R>,
+    ) → Statement::Run<S, Option<R>> {
+        Declaration::export_declaration(Declaration::draft_lexical(Declaration::draft_value_binding(q, word, rhs)))
+    }
+
+    theorem item_destination<S, R>(
+        q: Declaration::Site<S>, word: Names::BindingIdentifier, rhs: Declaration::Initializer<S, R>, s: S,
+        base: EnvironmentMethods<S>, k: Declaration::Exit<S, R>,
+        hit: Binding::resolve(q.running(s), Names::spelling(word), Omitted, q.code, q.global).run(s)
+            = (Ok(Binding(base, Names::spelling(word), true)), s),
+    ):
+        let key := Names::spelling(word);
+        export_item(q, word, rhs, k, s) = Declaration::produce(q.ops, key, rhs, finish_item(base, key, k), k, s)
+    {
+        rw(export_item, Declaration::export_declaration, Declaration::draft_lexical,
+            Declaration::draft_value_binding, Declaration::insist, hit);
+        match rhs {
+            _ => Refl(),
+        }
+    }
+
+    fn fill(
+        env: DeclarativeEnvironment,
+        word: Names::BindingIdentifier,
+        mode: BindingMode,
+        v: Value,
+    ) → DeclarativeEnvironment {
+        env.replace_entry(Names::spelling(word), Some(LocalBinding::mk(mode, Some(v))))
+    }
+
+    theorem item_written<S>(
+        g: Links, d: Statement::Live<S, Registration::Stack>, word: Names::BindingIdentifier,
+        rhs: Declaration::Initializer<State<S>, Reply<S>>, s: State<S>, env: DeclarativeEnvironment, mode: BindingMode,
+        v: Value,
+        found: s.records(s.lexical) = Some(env),
+        plain: g.names(s.lexical, Names::spelling(word)) = None,
+        pending: env.entries(Names::spelling(word)) = Some(LocalBinding::mk(mode, None)),
+        produced: Declaration::Delivers(Declaration::produce(d.ops, Names::spelling(word), rhs), s, v, s),
+    ):
+        let t := Statement::replace_record(s.lexical, fill(env, word, mode, v), s);
+        Reaches(export_item(site(g, d), word, rhs), s, Async::normal(None), t)
+    {
+        let key := Names::spelling(word);
+        let base := methods(g, d, s.lexical);
+        have ready := select_direct(g, d, s, env, key, LocalBinding::mk(mode, None), found, plain, pending);
+        have written := initialize_direct(g, d, s, s.lexical, key, env, mode, v, found, plain, pending);
+        λ k => {
+            rw(item_destination(site(g, d), word, rhs, s, base, k, ready),
+                produced(finish_item(base, key, k), k), finish_item, Declaration::propagate, written);
+            Refl()
+        }
+    }
+
+    theorem load_direct<S, A, R>(
+        g: Links, d: Statement::Live<S, A>, word: Names::BindingIdentifier, dest: JSString, s: Store<S, A>,
+        env: DeclarativeEnvironment, mode: BindingMode, v: Value,
+        hit: s.records(s.lexical) = Some(env),
+        plain: g.names(s.lexical, Names::spelling(word)) = None,
+        ready: env.entries(Names::spelling(word)) = Some(LocalBinding::mk(mode, Some(v))),
+    ):
+        let expr := Declaration::load<Store<S, A>, R>(site(g, d), word);
+        Declaration::Delivers(Declaration::produce(d.ops, dest, Declaration::Initializer::Ordinary(expr)), s, v, s)
+    {
+        let key := Names::spelling(word);
+        let cell := LocalBinding::mk(mode, Some(v));
+        let expr := Declaration::load<Store<S, A>, R>(site(g, d), word);
+        let ref := reference(g, d, s.lexical, key);
+        have found := select_direct(g, d, s, env, key, cell, hit, plain, ready);
+        have got: Declaration::Delivers(expr, s, ref, s) := {
+            apply Declaration::delivers;
+            rw(Eval::map, Eval::bind, Declaration::spelling, found);
+            Refl()
+        };
+        have read := read_ok(g, d, s, s.lexical, key, env, v, hit,
+            direct_read(table(g, s), record(g, s, s.lexical, env), key, 1, cell, plain, ready));
+        Declaration::read(d.ops, dest, expr, s, ref, s, result(g, d, s.lexical, key, v), s, got, read)
+    }
+
+    fn using_item<S>(
+        g: Links,
+        h: Host<S>,
+        word: Names::BindingIdentifier,
+        obj: ℕ,
+        valid: ∥Lexical::valid(Const, OneBinding(LexInit(word)))∥,
+    ) → Async::Run<State<S>, Frame> {
+        let b := h.declarations;
+        Declaration::use_resources(Statement::ledger(b.g), SyncDispose, site(g, b.block.live), FirstResource(word),
+            Declaration::immediate<State<S>, Reply<S>>(Object(obj)), valid)
+    }
+
+    theorem item_acquired<S>(
+        g: Links, h: Host<S>, word: Names::BindingIdentifier, obj: ℕ,
+        valid: ∥Lexical::valid(Const, OneBinding(LexInit(word)))∥, method: Registration::Method, s: State<S>,
+        env: DeclarativeEnvironment,
+        hit: s.records(s.lexical) = Some(env),
+        plain: g.names(s.lexical, Names::spelling(word)) = None,
+        pending: env.entries(Names::spelling(word)) = BlockInit::pending(true),
+        blank: s.slots(s.lexical) = [],
+        selected: Registration::Selected(h.declarations.g, obj, SyncDispose, Some(method), s, s),
+    ):
+        let t := Statement::ResourceBlock::captured(s.lexical, env, word, obj, SyncDispose, method, [], s);
+        Reaches(using_item(g, h, word, obj, valid), s, Async::normal(None), t)
+    {
+        let b := h.declarations;
+        let d := b.block.live;
+        let q := site(g, d);
+        let id := s.lexical;
+        let key := Names::spelling(word);
+        let rhs := Declaration::immediate<State<S>, Reply<S>>(Object(obj));
+        let base := methods(g, d, id);
+        let a := Declaration::ResourceSite::mk(b.g, SyncDispose, q, word, base, id);
+        let ready := Statement::save_stack(s, id, one(method, obj));
+        let t := Statement::ResourceBlock::captured(id, env, word, obj, SyncDispose, method, [], s);
+        have found := select_direct(g, d, s, env, key, LocalBinding::mk(Immutable(true), None), hit, plain, pending);
+        have produced := Declaration::evaluates<State<S>, Reply<S>>(d.ops, key, Object(obj), s);
+        have reached := Declaration::reached_at(b.g, SyncDispose, q, word, base, id, rhs, s, Object(obj), s,
+            Refl(), found, produced);
+        have before := a.selected(rhs, s, obj, s, s, method, reached, selected);
+        rw(blank) in before;
+        have write := initialize_direct(g, d, ready, id, key, env, Immutable(true), Object(obj), hit, plain, pending);
+        have done := a.written(rhs, s, Object(obj), ready, t, before, write);
+        λ k => { rw(using_item, Declaration::use_one(a, rhs, valid, k, s), done(_, k)); Refl() }
+    }
+
+    theorem reaches_pair<S, F>(
+        a, b: Async::Run<S, F>, s, t, u: S,
+        first: Reaches(a, s, Async::normal(None), t),
+        second: Reaches(b, t, Async::normal(None), u),
+    ): Reaches(Statement::module_sequence(a, b), s, Async::normal(None), u) {
+        λ k => { rw(Statement::module_sequence, Statement::sequence, first(_)); second(λ c => k(c.update_empty(None))) }
+    }
+
+    theorem reaches_body<S, F>(
+        items: Async::Run<S, F>, s, t: S,
+        ready: Reaches(items, s, Async::normal(None), t),
+    ): Reaches(Statement::module_body(items), s, Async::normal(Some(Undefined)), t) {
+        λ k => { rw(Statement::module_body, ready(_)); Refl() }
+    }
+}

@@ -1,0 +1,80 @@
+// All three outcomes use the same reference to the importing record.
+// An empty target environment and an uninitialized direct binding
+// throw in GetValue, after resolution of the import has succeeded.
+import self::module_reference;
+
+namespace Module {
+    fn Imported<S, A>(g: Links, s: Store<S, A>, id: ℕ, key: JSString, m: ℕ, name: JSString) → Sort {
+        ∃ local: DeclarativeEnvironment, s.records(id) = Some(local) ∧ Alias(record(g, s, id, local), key, m, name)
+    }
+
+    theorem before_instantiation<S, A>(
+        g: Links, d: Statement::Live<S, A>, s: Store<S, A>, id: ℕ, key: JSString, m: ℕ, name: JSString,
+        imported: Imported(g, s, id, key, m, name),
+        absent: s.records(g.handle(m)) = None,
+    ): d.ops.get_value(reference(g, d, id, key)).run(s) = d.ops.error(ReferenceError).run(s) {
+        have ⟨local, found, alias⟩ := imported;
+        apply read_error(g, d, s, id, key, local, found);
+        apply absent_read(table(g, s), _, key, 1, m, name, alias);
+        rw(table, absent);
+        Refl()
+    }
+
+    theorem target_read<S, A>(
+        g: Links, s: Store<S, A>, id: ℕ, local: DeclarativeEnvironment, key: JSString, m: ℕ, name: JSString,
+        env: DeclarativeEnvironment, cell: LocalBinding,
+        alias: Alias(record(g, s, id, local), key, m, name),
+        owner: s.records(g.handle(m)) = Some(env),
+        plain: g.names(g.handle(m), name) = None,
+        hit: env.entries(name) = Some(cell),
+    ): get_binding_value(table(g, s), 1, record(g, s, id, local), key, true) = Answer(content(cell)) {
+        let e := record(g, s, g.handle(m), env);
+        have found: table(g, s, m) = Some(e) := by rw(table, owner);
+        aliased_cell(table(g, s), _, key, 0, m, name, e, cell, alias, found, plain, hit)
+    }
+
+    theorem before_initialization<S, A>(
+        g: Links, d: Statement::Live<S, A>, s: Store<S, A>, id: ℕ, key: JSString, m: ℕ, name: JSString,
+        env: DeclarativeEnvironment, mode: BindingMode,
+        imported: Imported(g, s, id, key, m, name),
+        owner: s.records(g.handle(m)) = Some(env),
+        plain: g.names(g.handle(m), name) = None,
+        hit: env.entries(name) = Some(LocalBinding::mk(mode, None)),
+    ): d.ops.get_value(reference(g, d, id, key)).run(s) = d.ops.error(ReferenceError).run(s) {
+        have ⟨local, found, alias⟩ := imported;
+        read_error(g, d, s, id, key, local, found,
+            target_read(g, s, id, local, key, m, name, env, LocalBinding::mk(mode, None), alias, owner, plain, hit))
+    }
+
+    theorem after_initialization<S, A>(
+        g: Links, d: Statement::Live<S, A>, s: Store<S, A>, id: ℕ, key: JSString, m: ℕ, name: JSString,
+        env: DeclarativeEnvironment, mode: BindingMode, v: Value,
+        imported: Imported(g, s, id, key, m, name),
+        owner: s.records(g.handle(m)) = Some(env),
+        plain: g.names(g.handle(m), name) = None,
+        hit: env.entries(name) = Some(LocalBinding::mk(mode, Some(v))),
+    ): d.ops.get_value(reference(g, d, id, key)).run(s) = (Ok(result(g, d, id, key, v)), s) {
+        have ⟨local, found, alias⟩ := imported;
+        read_ok(g, d, s, id, key, local, v, found,
+            target_read(g, s, id, local, key, m, name, env, LocalBinding::mk(mode, Some(v)), alias, owner, plain, hit))
+    }
+
+    theorem read_and_write<S, A>(
+        g: Links, d: Statement::Live<S, A>, s: Store<S, A>, key: JSString, m: ℕ, name: JSString, v: Value,
+        imported: Imported(g, s, s.lexical, key, m, name),
+        absent: s.records(g.handle(m)) = None,
+    ):
+        let q := site(g, d);
+        let ref := reference(g, d, s.lexical, key);
+        Binding::resolve(q.running(s), key, Omitted, q.code, q.global).run(s)
+        = (Ok(Binding(methods(g, d, s.lexical), key, true)), s)
+            ∧ d.ops.get_value(ref).run(s) = d.ops.error(ReferenceError).run(s)
+            ∧ d.ops.put_value(ref, v).run(s) = d.ops.error(TypeError).run(s)
+    {
+        have ⟨local, found, alias⟩ := imported;
+        let link := Indirection::mk(m, name);
+        ⟨select_import(g, d, s, local, key, link, found, alias.right),
+            before_instantiation(g, d, s, s.lexical, key, m, name, ⟨local, found, alias⟩, absent),
+            write_alias(g, d, s, s.lexical, key, local, link, v, found, alias.right)⟩
+    }
+}

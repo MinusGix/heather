@@ -18,10 +18,11 @@ from unicode_steps import math_only
 
 # A marker applies to the immediate call only. Preserve the original
 # columns, including any effects annotations, until reporting.
-PREFIX = r'(?P<marker>[?!] )?(?:<emu-meta (?:suppress-)?effects="user-code">)?'
+PREFIX = r'(?P<marker>[?!] )?(?P<effect><emu-meta (?:suppress-)?effects="user-code">)?'
 VAR = PARAMETER.pattern
 DIRECT = re.compile(PREFIX + rf'(?:(?P<base>{VAR})\.)?'
-                    rf'(?P<name>{VAR}|[A-Za-z][A-Za-z0-9]*(?:::[a-zA-Z]+)?|\[\[[A-Za-z]+\]\])\(')
+                    rf'(?P<name>{VAR}|[A-Za-z][A-Za-z0-9]*(?:::[a-zA-Z]+)?|\[\[[A-Za-z]+\]\])'
+                    r'(?P<early></emu-meta>)?\(')
 SYNTAX = re.compile(PREFIX + r"(?P<name>[A-Z][a-zA-Z]+) of "
                     rf"(?P<base>(?:the (?:first|second|derived) )?\|[A-Za-z][A-Za-z0-9]*\||{VAR})"
                     rf"(?: with (?:argument (?P<arg>{VAR}(?:\.\[\[[A-Za-z]+\]\])?|\*\"[A-Za-z]+\"\*)|arguments (?P<first>{VAR}) and (?P<second>{VAR})))?")
@@ -141,6 +142,12 @@ def calls(line):
             else:
                 openings.add(match.end() - 1)
                 args, end = arguments(line, match.end())
+                # In ES2025 the effect annotation on a method can end
+                # just before the argument list. Keep the original span
+                # so source columns and the ? marker stay attached.
+                if match["early"] and (not base or match["effect"] != '<emu-meta effects="user-code">'
+                                       or line.startswith("</emu-meta>", end)):
+                    raise ValueError("unexpected closing method annotation")
                 # The upper bound on the string loop is a mathematical
                 # minimum. Its arguments are checked by the loop reader.
                 if name == "min" and not base and not marker and re.fullmatch(
