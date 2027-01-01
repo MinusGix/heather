@@ -1070,6 +1070,54 @@ namespace C::Source::Control::Straight::Refuse(
 """
 
 
+START = """import examples::c::tactic::start_tests;
+import std::core::bool;
+
+namespace C::Source::Control::Prefix::Test(
+    rest: Stmt<Bool, Bool>, tr: Trace<ResultOf<ℕ, ℕ>>(calls), h: run(rest, 3, tr),
+) {
+    theorem first: run(begin(rest), 0, TAns(1, 1, TAns(2, 3, tr))) {
+        by c_start(h)
+    }
+
+    theorem stale: run(begin(rest), 0, TAns(0, 2, TAns(2, 3, tr))) {
+        by c_start(h)
+    }
+
+    theorem no_update: run(begin(rest), 0, TAns(0, 1, TAns(1, 3, tr))) {
+        by c_start(h)
+    }
+
+    theorem last: run(begin(rest), 0, TAns(0, 1, TAns(2, 2, tr))) {
+        by c_start(h)
+    }
+
+    theorem missing: run(begin(rest), 0, TAns(0, 1, tr)) {
+        by c_start(h)
+    }
+
+    theorem extra: run(begin(rest), 0, TAns(0, 1, TAns(2, 3, TAns(3, 4, tr)))) {
+        by c_start(h)
+    }
+
+    theorem other(alt: Stmt<Bool, Bool>): run(begin(alt), 0, TAns(0, 1, TAns(2, 3, tr))) {
+        by c_start(h)
+    }
+}
+"""
+
+
+SUBRANGE = """import examples::c::tactic::subrange;
+
+namespace C::Store::Pointers({ m, u: Heap }, p: Address, h: Preserves(m, u, offset(p, 8), 24)) {
+    theorem before: Preserves(m, u, offset(p, 7), 8) { by c_subrange(h) }
+    theorem after: Preserves(m, u, offset(p, 25), 8) { by c_subrange(h) }
+    theorem wider: Preserves(m, u, offset(p, 8), 25) { by c_subrange(h) }
+    theorem unrelated(q: Address): Preserves(m, u, offset(q, 8), 8) { by c_subrange(h) }
+}
+"""
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("import examples::c::queue::insert;\n"
@@ -1078,6 +1126,9 @@ def exercise(tmp):
                       "import examples::c::threadpool::guards;\n"
                       "import examples::c::tactic::short_tests;\n"
                       "import examples::c::tactic::steps_tests;\n"
+                      "import examples::c::tactic::start_tests;\n"
+                      "import examples::c::threadpool::join;\n"
+                      "import examples::c::threadpool::limited;\n"
                       "import examples::c::threadpool::choose;\n"
                       "import examples::c::control::sequels;\n"
                       "import examples::c::control::universal;\n"
@@ -1199,6 +1250,16 @@ def exercise(tmp):
         hint = "proves an equality only" if name in ("skipped", "breaks", "wrong") else "type mismatch"
         if hint not in msg:
             raise ValueError(msg)
+    start = re.findall(r"theorem (\w+)[(:]", START)
+    errors = refuses(tmp / "bad_start.hthr", START, start, marker="c_start")
+    if not all("there is no instance" in msg and "Prefix::Steps" in msg for msg in errors):
+        raise ValueError(errors)
+    bounds = re.findall(r"theorem (\w+)[(:]", SUBRANGE)
+    errors = refuses(tmp / "bad_subrange.hthr", SUBRANGE, bounds, marker="c_subrange")
+    hints = ("subrange begins before", "subrange ends beyond", "subrange ends beyond", "there is no instance")
+    for msg, hint in zip(errors, hints, strict=True):
+        if hint not in msg:
+            raise ValueError(msg)
     schedule = re.findall(r"theorem (\w+):", LINK_FRAMES)
     errors = refuses(tmp / "bad_frames.hthr", LINK_FRAMES, schedule, marker="required link stores")
     for msg, hint in zip(errors, ("required link stores", "required link stores", "outside the proven"), strict=True):
@@ -1213,7 +1274,7 @@ def exercise(tmp):
         if hint not in msg:
             raise ValueError(msg)
     count = sum(map(len, (entries, schedule, interact, iterate, then, safe, protocol, cycles, short, steps,
-                          keep, outputs, activation, depth, projection, across,
+                          start, bounds, keep, outputs, activation, depth, projection, across,
                           assignments, traces, spans,
                           restored, updates, names, more, answers, fields)))
     print(f"Rejected {count} false or unsupported proofs", flush=True)

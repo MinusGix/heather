@@ -84,7 +84,9 @@ These are conditional entry proofs. They do not guarantee a worker
 will run, describe arbitrary application effects or enforce an order
 between the two deliveries. The [pending fields](../submit/pending.hthr)
 survive a write clearing the worker, even though the [two fields
-needed to launch](visit.hthr) need no longer hold. For the distinct
+needed to launch](../submit/visit.hthr) need no longer hold. The
+[publication proof](visit.hthr) and the [source-level worker](../threadpool/join.hthr)
+use the same waiting relation. For the distinct
 loop-side proof of removal and actual dispatch, see the
 [completion path](../notify/README.md).
 

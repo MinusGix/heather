@@ -176,6 +176,34 @@ The [rules for calls and updates](../control/in_loop.hthr) keep the
 actual remaining code, continuation and recursion depth. A proof
 may stop at a call or continue with a reply and a different state.
 
+### Connect the selected job to the submitter
+
+[`Front::invoke`](join.hthr) accepts a verified pool worker,
+the verified body of `uv__queue_work` and a previously installed
+request at the head of a queue. The remaining jobs can be arbitrary.
+
+| Interval | Required fact | Who supplies it |
+| --- | --- | --- |
+| Enqueue to pool lock reply | The internal work pointer and the application's callback survive | Caller, via [`Waiting`](../submit/visit.hthr) |
+| Removal and queue initialization | Neither update changes those bytes | [Proved](protected.hthr) from the queue effects and the two private regions |
+| Unlock call to unlock reply | Both pointers still survive | Provider contract, open to changes elsewhere |
+| Reads after unlock | The request is live and both backwards displacements are allowed | Caller, in the current allocation map |
+| Dispatch | The pool calls `syms.work` on the job. Its handler selects `t.worker` with `t.request` | The two conclusions of [`Invoked`](join.hthr) |
+
+[`c_subrange`](../tactic/subrange.hthr) narrows each 24-byte region
+protected by submission to the single 8-byte pointer needed now.
+The proof does not require the entire queue, heap or allocation map
+to survive a call. It ends before execution of application code.
+
+The startup proof is `by c_start(h)`, where `h` proves the loop
+observation after the initial lock. The [tactic](../tactic/start.hthr)
+follows only calls to the environment and silent transitions in
+one unfolded layer. It leaves recursive calls to the proof of the
+suffix. This avoids repeatedly reducing the recursive interpreter.
+On one run the four worker results above and both [prefix tests](../tactic/start_tests.hthr)
+replayed together in 645 ms reference and 84 ms arena (1,543 entries).
+The full imports passed arena replay (8,940 entries).
+
 ## Check the source
 
 Keep the [owner build and its compiler environment](../README.md#replace-the-enclosing-loop-calculation-in-a-callback).

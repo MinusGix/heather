@@ -1,41 +1,26 @@
-// The pool calls the internal worker. That worker loads the
-// application's worker from a different place. Preserve just
-// these two pointers between enqueue and dispatch.
+// The source-level waiting relation is independent of the machine
+// model. Specialize it to the two slots and ABI of this publication.
 export import self::publish;
-import examples::c::tactic::carry;
+export import examples::c::submit::visit;
 import std::core::option;
 
-namespace C::Source::Submit {
-    struct Waiting(win: Bool, t: Task, m, out: Store::Pointers::Heap) {
-        internal: Store::Pointers::Preserves(m, out, Store::offset(t.job(win), 0), 8),
-        application: Store::Pointers::Preserves(m, out, Store::offset(t.request, worker(win).callback), 8),
+namespace C::Object::Job::Publication(
+    { r: Submit::Pool }, { worker, done: Reloc::Body }, p: Publication(r, worker, done),
+    { m: Store::Pointers::Heap },
+    held: Source::Submit::Waiting(r.entry.prefix.win(), p.task, p.state.heap, m),
+) {
+    theorem visit: Source::Submit::Dispatch(r.entry.prefix.win(), p.task, p.syms, m) {
+        p.fields.visit(held)
     }
 
-    struct Dispatch(win: Bool, t: Task, syms: Symbols, m: Store::Pointers::Heap) {
-        internal: Store::Pointers::Holds(m, Store::offset(t.job(win), 0), Some(syms.work)),
-        application: Store::Pointers::Holds(m, Store::offset(t.request, worker(win).callback), Some(t.worker)),
-    }
-
-    theorem Installed::visit(
-        { win: Bool }, { t: Task }, { syms: Symbols }, { m, out: Store::Pointers::Heap },
-        p: Installed(win, syms, m, t),
-        held: Waiting(win, t, m, out),
-    ): Dispatch(win, t, syms, out) {
-        Dispatch::mk(by c_carry(held.internal, p.work), by c_carry(held.application, p.bound.worker))
-    }
-
-    theorem Dispatch::callable(
-        { win: Bool }, { t: Task }, { syms: Symbols }, { m: Store::Pointers::Heap },
-        d: Dispatch(win, t, syms, m),
+    theorem dispatch(
         { s: Store::Space }, { bytes: Store::Subobject::Range },
-        room: Store::Region(s, t.request, Notify::request_size(win), false),
-        allowed: Store::Subobject::Source(bytes, t.job(win), worker(win).embedded, t.request),
-    ): Callable(win, s, m, bytes, t.job(win), Call::mk(t.worker, t.request)) {
-        have slot: Store::Region(s, Store::offset(t.request, worker(win).callback), 8, false) :=
-            match win generalizing (room) {
-                false => by c_region(room),
-                true => by c_region(room),
-            };
-        Callable::mk(allowed, slot, d.application)
+        live: Store::Region(s, p.task.request, Source::Notify::request_size(r.entry.prefix.win()), false),
+        member: Store::Subobject::Source(bytes, p.task.job(r.entry.prefix.win()),
+            Source::Submit::worker(r.entry.prefix.win()).embedded, p.task.request),
+    ): r.outer.dispatch(s, m, bytes, p.task.job(r.entry.prefix.win())) =
+        Some(Source::Submit::Call::mk(p.task.worker, p.task.request))
+    {
+        visit(p, held).callable(live, member).invoke(p.handlers.work.parsed)
     }
 }

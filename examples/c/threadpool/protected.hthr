@@ -1,0 +1,42 @@
+// Installation preserves two groups of three pointers. Only one
+// slot from each is needed up to the call of the user's worker.
+export import examples::c::post::handlers;
+export import examples::c::submit::visit;
+export import examples::c::queue::isolate;
+import examples::c::tactic::subrange;
+
+namespace C::Source::Submit {
+    theorem Waiting::same(win: Bool, t: Task, m: Store::Pointers::Heap): Waiting(win, t, m, m) {
+        Waiting::mk(λ _ _ => Refl(), λ _ _ => Refl())
+    }
+
+    theorem Waiting::then(
+        { win: Bool }, { t: Task }, { m, u, out: Store::Pointers::Heap },
+        a: Waiting(win, t, m, u),
+        b: Waiting(win, t, u, out),
+    ): Waiting(win, t, m, out) {
+        Waiting::mk(Store::Pointers::Preserves::chain(a.internal, b.internal),
+            Store::Pointers::Preserves::chain(a.application, b.application))
+    }
+}
+
+namespace C::Source::Posting {
+    theorem Held::worker(
+        { win: Bool }, { t: Submit::Task }, { m, out: Store::Pointers::Heap },
+        h: Held(win, t, m, out),
+    ): Submit::Waiting(win, t, m, out) {
+        match win generalizing (h) {
+            false => Submit::Waiting::mk(by c_subrange(h.handlers), by c_subrange(h.application)),
+            true => Submit::Waiting::mk(by c_subrange(h.handlers), by c_subrange(h.application)),
+        }
+    }
+
+    theorem Private::take(
+        { win: Bool }, { t: Submit::Task }, { w: Links::World }, { m: Store::Pointers::Heap },
+        { api: Links::Queue::Routines }, { a, h: Store::Address }, { xs: Links::Queue::Nodes },
+        keep: Private(win, t, w),
+        d: Links::Queue::Isolated(api, w, m, h, a, xs),
+    ): Submit::Waiting(win, t, m, d.out) {
+        keep.keep(d.take.effect).worker.then(keep.keep(d.effect).worker)
+    }
+}

@@ -1,0 +1,53 @@
+// Prefix search works inside one layer. This keeps the recursive
+// interpreter and its depth out of the instance search.
+export import examples::c::control::cycle;
+
+namespace C::Source::Control::Prefix {
+    class Steps<R>(
+        d, e: Events, t: ITree<R>(d.sum(e)), tr: Trace<R>(e), u: ITree<R>(d.sum(e)), tail: Trace<R>(e),
+    ) {
+        extend: (body: (x: d.Cmd) → ITree<d.Resp(x)>(d.sum(e))) → (n: ℕ) →
+            IsTrace(e, ITree::mrec(d, e, body, Succ(n), u), tail)
+                → IsTrace(e, ITree::mrec(d, e, body, Succ(n), t), tr),
+    }
+
+    inst fn end<R>(
+        { d, e: Events },
+        { u: ITree<R>(d.sum(e)) },
+        { tail: Trace<R>(e) },
+    ) → Steps<R>(d, e, u, tail, u, tail) {
+        Steps::mk(λ _ _ h => h)
+    }
+
+    inst fn pause<R>(
+        { d, e: Events },
+        { t, u: ITree<R>(d.sum(e)) },
+        { tr, tail: Trace<R>(e) },
+        inst p: Steps<R>(d, e, t, tr, u, tail),
+    ) → Steps<R>(d, e, Tau(t), tr, u, tail) {
+        Steps::mk(p.extend)
+    }
+
+    inst fn reply<R>(
+        { d, e: Events },
+        { c: e.Cmd },
+        { k: e.Resp(c) → ITree<R>(d.sum(e)) },
+        { r: e.Resp(c) },
+        { tr, tail: Trace<R>(e) },
+        { u: ITree<R>(d.sum(e)) },
+        inst p: Steps<R>(d, e, k(r), tr, u, tail),
+    ) → Steps<R>(d, e, Vis(Inr(c), k), TAns(c, r, tr), u, tail) {
+        Steps::mk(λ body n h => Answered(r, tr, Refl(), p.extend(body, n, h)))
+    }
+}
+
+theorem c_start<A, Q, S, F>(
+    { e: Events }, { ops: C::Source::Control::Machine<A, Q, S, F>(e) }, { c, rest: C::Source::Control::Stmt<A, Q> },
+    { s, t: S }, { tr, tail: Trace<C::Source::Control::ResultOf<S, F>>(e) },
+    h: Program::Produces(e, rest.program(ops, t), tail),
+    inst p: C::Source::Control::Prefix::Steps(C::Source::Control::back<A, Q, S, F>, e, c.layer(ops)(s), tr, rest.layer(ops)(t), tail),
+): Program::Produces(e, c.program(ops, s), tr) {
+    let u := rest.program(ops, t);
+    have later := IsTrace::of_below(e, u.at(h.n), u.at(Succ(h.n)), tail, u.grows(h.n), h.h);
+    Converges::mk(Succ(h.n), p.extend(λ x => x.fst.layer(ops)(x.snd), h.n, later))
+}

@@ -1,0 +1,83 @@
+// Connect a published pair of callback pointers to two source
+// reads. The worker selects an ordinary node under the pool lock.
+// The application receives its enclosing request after that lock
+// has been released. All permissions for those reads are current.
+export import self::protected;
+export import self::boot;
+import examples::c::tactic::region;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Worker::Heap {
+    struct Front(g: Config, start: Startup, t: Submit::Task) {
+        rest: Links::Queue::Nodes,
+        layout: Links::Queue::Layout(start.locked.world),
+        ring: Pool(g, start.acquired(), [t.node(g.win), ..rest]),
+        ordinary: t.node(g.win) ≠ g.base.message,
+        active: t.node(g.win) ≠ g.exit,
+        private: Posting::Private(g.win, t, start.locked.world),
+    }
+
+    struct Access(g: Config, s: Posting::State, t: Submit::Task) {
+        live: Store::Region(s.world.space, t.request, Notify::request_size(g.win), false),
+        node: Store::Subobject::Source(g.chars(s.world.space, t.node(g.win)), t.node(g.win), 24, t.job(g.win)),
+        job: Store::Subobject::Source(g.chars(s.world.space, t.job(g.win)), t.job(g.win),
+            Submit::worker(g.win).embedded, t.request),
+    }
+
+    theorem work_slot(
+        win: Bool, { t: Submit::Task }, { space: Store::Space },
+        live: Store::Region(space, t.request, Notify::request_size(win), false),
+    ): Store::Region(space, Store::offset(t.job(win), 0), 8, false) {
+        match win generalizing (live) {
+            false => by c_region(live),
+            true => by c_region(live),
+        }
+    }
+
+    namespace Front(
+        { g: Config }, { start: Startup }, { t: Submit::Task },
+        front: Front(g, start, t),
+        { api: Links::Queue::Routines }, v: Links::Queue::Verified(api),
+    ) {
+        fn take → Links::Queue::Isolated(api, start.locked.world, start.locked.heap, g.base.pool,
+            t.node(g.win), front.rest)
+        {
+            v.isolate(front.layout, front.ring)
+        }
+
+        fn selected → Frame { start.acquired().regular(t.node(g.win), front.take(v).out) }
+
+        theorem during: Submit::Waiting(g.win, t, start.locked.heap, front.take(v).out) {
+            front.private.take(front.take(v))
+        }
+    }
+
+    struct Invoked(g: Config, start: Startup, t: Submit::Task, syms: Submit::Symbols,
+        x: Input, y: Submit::Input, m: Store::Pointers::Heap, s: Posting::State, f: Frame) {
+        kept: Submit::Waiting(g.win, t, m, s.heap),
+        internal: Observed(g, x.load(g.win), start.before, start.arg,
+            start.trace(g, invocation(g, f, s, t.job(g.win), syms.work))),
+        user: y.dispatch(s.world.space, s.heap, g.chars(s.world.space, t.job(g.win)), t.job(g.win)) =
+            Some(Submit::Call::mk(t.worker, t.request)),
+    }
+
+    theorem Front::invoke(
+        { g: Config }, { start: Startup }, { t: Submit::Task }, front: Front(g, start, t),
+        { api: Links::Queue::Routines }, { x: Input }, { y: Submit::Input }, { syms: Submit::Symbols },
+        good: Verified(x, g.win, api),
+        handler: Submit::Verified(y, g.win),
+        { m: Store::Pointers::Heap }, { s: Posting::State },
+        installed: Submit::Installed(g.win, syms, m, t),
+        waiting: Submit::Waiting(g.win, t, m, start.locked.heap),
+        unlock: Submit::Waiting(g.win, t, front.take(good.helpers).out, s.heap),
+        access: Access(g, s, t),
+    ): Invoked(g, start, t, syms, x, y, m, s, front.selected(good.helpers)) {
+        have kept := waiting.then(front.during(good.helpers)).then(unlock);
+        have stored := installed.visit(kept);
+        have field := work_slot(g.win, t := t, access.live);
+        have slot := Slot::mk(g := g, s := s, access.node, field, stored.internal);
+        have offer := worker_call(g, good, start, front.layout, front.ring, front.active, front.ordinary, slot);
+        Invoked::mk(kept, offer, stored.callable(access.live, access.job).invoke(handler))
+    }
+}

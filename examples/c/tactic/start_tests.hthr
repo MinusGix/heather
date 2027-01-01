@@ -1,0 +1,43 @@
+// The value returned by the first call determines the second request.
+// The second reply supplies the state at an arbitrary statement.
+export import self::start;
+import examples::c::control::prefix;
+import std::core::bool;
+import std::core::result;
+
+namespace C::Source::Control::Prefix::Test {
+    fn calls → Events { Events::mk(ℕ, λ _ => ℕ) }
+
+    fn machine → Machine<Bool, Bool, ℕ, ℕ>(calls) {
+        Machine::mk(λ ask s => if ask { Vis(s, λ r => Ret(Ok(r))) } else { Tau(Ret(Ok(Succ(s)))) },
+            λ q s => Ret(Ok((q, s))))
+    }
+
+    fn begin(rest: Stmt<Bool, Bool>) → Stmt<Bool, Bool> {
+        Stmt::seq(Stmt::act(true), Stmt::seq(Stmt::act(false), Stmt::seq(Stmt::act(true), rest)))
+    }
+
+    fn run(code: Stmt<Bool, Bool>, s: ℕ, tr: Trace<ResultOf<ℕ, ℕ>>(calls)) → Sort {
+        Program::Produces(calls, code.program(machine, s), tr)
+    }
+
+    theorem checked(
+        rest: Stmt<Bool, Bool>, s, x, y: ℕ, tr: Trace<ResultOf<ℕ, ℕ>>(calls),
+        h: run(rest, y, tr),
+    ): run(begin(rest), s, TAns(s, x, TAns(Succ(x), y, tr))) {
+        by c_start(h)
+    }
+
+    theorem symbolic(
+        { e: Events }, { c: e.Cmd }, { k: e.Resp(c) → ITree<Result<ℕ, ℕ>>(e) }, a: Machine<Bool, Bool, ℕ, ℕ>(e),
+        rest: Stmt<Bool, Bool>, s, t, u: ℕ, r: e.Resp(c), tr: Trace<ResultOf<ℕ, ℕ>>(e),
+        call: a.act(true, s) = Vis(c, k),
+        reply: k(r) = Ret(Ok(t)),
+        edit: a.act(false, t) = Ret(Ok(u)),
+        h: Program::Produces(e, rest.program(a, u), tr),
+    ):
+        Program::Produces(e, Stmt::seq(Stmt::act(true), Stmt::seq(Stmt::act(false), rest)).program(a, s), TAns(c, r, tr))
+    {
+        answer(call, reply, silent(t := u, edit, h))
+    }
+}

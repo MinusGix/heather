@@ -42,6 +42,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Restrict a separation fact to two fields | `by c_within(apart)` | [Two subranges](../writes/touch.hthr) must each stay within their own side of the original fact. |
 | Keep a range or scalar across an object's writes | `by c_beyond(apart)`, `by c_across(old, apart)` | [Write footprint](across.hthr) computes the furthest byte affected, including nested offsets. Distinct allocation identities are optional. |
 | Carry values through a call | `by c_carry(frame, pointer)`, `by c_retain(frame, scalar)` | [Preservation](carry.hthr) uses the range protected by the call's contract. Check the new allocation map separately. |
+| Keep a smaller part of a protected range | `by c_subrange(kept)` | [Narrow two 24-byte regions to two 8-byte slots](../threadpool/protected.hthr). Derive both endpoints from nested offsets in the same object. |
 | Two object ranges are separate | `by c_disjoint` | [Both orders](objects.hthr) from offsets or a supplied `Clear` witness for independent bases. |
 | Follow the last store to a typed slot | `by c_pointer`, `by c_value` | [Mixed stores](objects.hthr) distinguish pointer fragments and integer bytes. |
 | Recover an older pointer through intervening writes and snapshot copies | `by c_follow(prior)` | [Owner example](objects.hthr) starts from a proof of the old slot. |
@@ -81,6 +82,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Prove safety under a service contract | `by c_safe([inv], proof)` | [Generate obligations](../control/README.md#prove-a-property-for-every-allowed-reply) for every allowed reply. Supply one invariant per loop, in source order. Use `[]` for a straight-line block. |
 | Check a finite protocol for every path | `by c_protocol(law, free, [global, global])` | [Worker example](../threadpool/locks.hthr). Prove how the primitive calls and tests affect the state, give the initial fact and one proposed state per loop. The [checker](../control/certify.hthr) covers both arms and all exits. |
 | Continue an induction through calls and replies | `by c_prepend(tail)` | [Worker histories](../threadpool/paths.hthr). Prove a prefix that reaches both the exact continuation tree and the exact trace of the supplied suffix. |
+| Run up to an already proved statement | `by c_start(h)` | [Startup](../threadpool/boot.hthr) and [tests](start_tests.hthr). Follow calls, replies and silent work within one layer, then reuse the suffix at a sufficient recursive depth. |
 | Go around a loop again | `by c_again(h)` | The [induction step](again.hthr) consumes the proposed trace up to another invocation at the same state. `h` supplies the remaining execution. |
 | Wait inside an outer loop | `by c_nested(h)` | [The wait proof](../threadpool/schedule.hthr) retains both continuations, including the outer step. The inner loop must lead the body of an unguarded outer loop. |
 | Split an iteration at shared code | `by c_again_at(h, code, state, trace)` | Supply the remaining statement, state and trace at a [join point](again.hthr). Both sides are checked. |

@@ -1,0 +1,15 @@
+// Narrow a preserved byte interval to any subrange of the same
+// object. Useful when successive calls need different fields.
+export import self::carry;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_subrange(
+    { m, u: C::Store::Pointers::Heap }, { p, q: C::Store::Address }, { k, n: ℕ },
+    kept: C::Store::Pointers::Preserves(m, u, p, k),
+    inst a: C::Store::Path::Pair(p, q),
+    lo: OrSay(a.a <= a.b, "subrange begins before the preserved bytes") := by omega,
+    hi: OrSay(a.b + n <= a.a + k, "subrange ends beyond the preserved bytes") := by omega,
+): C::Store::Pointers::Preserves(m, u, q, n) {
+    C::Store::Pointers::Preserves::field(kept, a, lo, hi)
+}

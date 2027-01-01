@@ -40,7 +40,7 @@ namespace C::Object::Job {
         same: d.map.at(p.syms.work) = p.map.at(p.syms.work),
     ) {
         theorem worker_entry: v.rip = p.bias + worker.r.pc {
-            have stored := p.fields.visit(held);
+            have stored := p.visit(held);
             have at := same.trans(p.work);
             have live := job_live(r.entry.prefix.win(), p.task, d.live);
             rw(d.rip);
@@ -54,7 +54,7 @@ namespace C::Object::Job {
         ): Eventually(own, Submit::Entered(r.outer, own, r.entry.prefix.frame.abi, d.space, d.map, d.heap, d.bytes,
             p.task.job(r.entry.prefix.win()), Source::Submit::Call::mk(p.task.worker, p.task.request), v), v)
         {
-            have ready := p.fields.visit(held).callable(d.live, d.member);
+            have ready := p.visit(held).callable(d.live, d.member);
             p.handlers.work.run(own := own, bias := p.bias, sound, loaded, worker_entry(p, d, held, same),
                 Submit::Image::mk(ready, d.call, read, valid, d.image, d.arg))
         }

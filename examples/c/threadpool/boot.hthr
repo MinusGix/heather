@@ -1,7 +1,7 @@
 // Startup and the first acquired state of an actual worker.
 // The name, post and lock can each return different heaps.
 export import self::offer;
-import examples::c::control::prefix;
+import examples::c::tactic::start;
 import std::core::option;
 import std::core::result;
 import std::data::list::list;
@@ -25,15 +25,12 @@ namespace C::Source::Worker::Heap {
         }
 
         theorem boot(
-            { g: Config }, { api: Links::Queue::Routines }, { tr: Path },
-            h: Runs(g, api, serve, start.acquired(), tr),
-        ): Runs(g, api, worker, entry(start.before, start.arg), start.trace(g, tr)) {
-            let arg := λ (s: Posting::State) => entry(s, start.arg);
-            let clear := λ (s: Posting::State) => entry(s, None);
-            Control::Prefix::answer(k := λ x => Ret(Ok(arg(x))), Refl(), Refl(),
-                Control::Prefix::answer(k := λ x => Ret(Ok(arg(x))), Refl(), Refl(),
-                    Control::Prefix::silent(t := clear(start.posted), Refl(),
-                        Control::Prefix::answer(k := λ x => Ret(Ok(clear(x))), Refl(), Refl(), h))))
+            { g: Config }, { api: Links::Queue::Routines }, { tr: Path }, { rest: Code },
+            h: Runs(g, api, rest, start.acquired(), tr),
+        ): Runs(g, api, block([act(Action::name_thread), act(Action::post), act(Action::clear_argument),
+            act(Action::lock(Mutex::pool)), rest]), entry(start.before, start.arg), start.trace(g, tr))
+        {
+            by c_start(h)
         }
     }
 
