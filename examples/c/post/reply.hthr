@@ -1,0 +1,79 @@
+// A concrete lock may wait while other threads change the pool.
+// The state on acquisition, rather than the state on entry to the
+// lock, determines both the old tail and the number of idle threads.
+export import self::room;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct Client(r: Pool) {
+        checked: CheckedPool(r),
+        job: Request,
+        admitted: job.admitted(r.entry),
+        globals: Source::Posting::Globals,
+    }
+
+    namespace Client({ r: Pool }, j: Client(r)) {
+        fn lock(init: Source::Submit::Service, w: View) → Sort {
+            AtLock(r.outer, r.entry, r.handlers, j.checked.start, j.job, j.admitted, init, w)
+        }
+
+        fn node → Store::Address { j.job.task.node(r.entry.prefix.win()) }
+    }
+
+    struct Acquired(
+        r: Pool, j: Client(r), init: Source::Submit::Service, w: View, h: j.lock(init, w), z: View,
+    ) {
+        back: HasReturned(w, z),
+        more: Work::extra(r.entry.prefix.frame.abi, z) = Work::extra(r.entry.prefix.frame.abi, w),
+        before: Source::Posting::Before(h.restart.init.space),
+        mutex: r.handlers.guard(j.job.bias) = h.restart.init.map.at(j.globals.mutex),
+        state: Source::Posting::State,
+        map: Transfer::Layout(state.world.space),
+        request: map.at(j.job.task.request) = h.restart.init.map.at(j.job.task.request),
+        pool: j.job.bias + r.head.address() = map.at(j.globals.pool),
+        idle: j.job.bias + r.idle.address() = map.at(j.globals.idle),
+        fields: Source::Posting::Held(r.entry.prefix.win(), j.job.task,
+            h.restart.init.history(j.checked.start.entry, j.admitted).post().heap, state.heap),
+        separate: Source::Posting::Private(r.entry.prefix.win(), j.job.task, state.world),
+        xs: Source::Links::Queue::Nodes,
+        n: u32,
+        access: Source::Posting::Access(j.globals, j.node(), state, xs, n),
+        frames: Work::Frames(j.job.own, j.job.v, r.entry.prefix.frame.spills(j.job.v), state.world.space, map,
+            state.heap, z.mem),
+        rights: External(j.job.own, Source::Posting::places(w := state.world, map, j.globals, j.node(), xs)),
+    }
+
+    namespace Acquired(
+        { r: Pool }, { j: Client(r) }, { init: Source::Submit::Service }, { w: View }, { h: j.lock(init, w) },
+        { z: View }, a: Acquired(r, j, init, w, h, z),
+    ) {
+        fn places → Posting::Places {
+            Source::Posting::places(w := a.state.world, a.map, j.globals, j.node(), a.xs)
+        }
+
+        theorem locked_argument: r.entry.prefix.input(w).loop = h.restart.init.map.at(j.globals.mutex) {
+            h.arg.trans(a.mutex)
+        }
+
+        theorem source: Source::Posting::Published(r.inner, r.api, j.globals, r.entry.prefix.win(), j.job.task,
+            j.job.syms, h.restart.init.history(j.checked.start.entry, j.admitted).post(),
+            a.before.world, a.state, a.xs, a.n)
+        {
+            j.checked.post.publish(h.source, a.before, a.fields, a.separate, a.access)
+        }
+
+        theorem registers: Work::Resumption(r.entry.prefix.frame, r.handlers.middle.lock, j.job.v, z,
+            r.handlers.middle.saved(r.handlers.middle.mutex.at(j.job.v.rip)),
+            Ticket::mk(h.restart.init.map.at(j.job.task.request), h.restart.init.map.at(j.node()),
+                r.handlers.guard(j.job.bias)))
+        {
+            have held := h.ticket;
+            rw(h.source.node) in held;
+            by c_callee(h.call, h.stable, held, a.back, a.more)
+        }
+    }
+}

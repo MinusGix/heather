@@ -1,0 +1,65 @@
+// One decoded and placed symbol, shared by entry, the two handlers,
+// and the critical section. Check the read and write of wq->prev
+// independently, including each instruction's relocation field.
+export import self::locations;
+export import self::handlers;
+export import examples::c::submit::stop;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct Pool {
+        outer: Source::Submit::Input,
+        inner: Source::Posting::Input,
+        api: Source::Posting::Helpers,
+        entry: Front,
+        handlers: Publish,
+        edit: Edit,
+        head: Reloc::Bss,
+        idle: Reloc::Bss,
+        base: Reloc::Access,
+        load: Reloc::Access,
+        store: Reloc::Access,
+        count: Reloc::Access,
+    }
+
+    struct CheckedPool(r: Pool) {
+        start: CheckedPost(r.outer, r.entry, r.handlers),
+        post: Source::Posting::Verified(r.inner, r.api),
+        head: Reloc::InBss(r.entry.body, r.edit.pool, b"wq", r.head, 0, r.base),
+        load: Reloc::InBss(r.entry.body, r.edit.get, b"wq", r.head, 8, r.load),
+        store: Reloc::InBss(r.entry.body, r.edit.set, b"wq", r.head, 8, r.store),
+        idle: Reloc::InBss(r.entry.body, r.edit.idle, b"idle_threads", r.idle, 0, r.count),
+        skip: Lift::boundary(r.entry.body.lines, r.edit.skip) = true,
+        wake: Lift::boundary(r.entry.body.lines, r.edit.wake) = true,
+        machine: r.edit.Runs(r.entry.prefix, r.handlers.middle, r.entry.body.features, r.entry.body.lines),
+    }
+
+    namespace CheckedPool({ r: Pool }, p: CheckedPool(r)) {
+        theorem address(bias: Linear): r.edit.pool.at(r.entry.pc(bias)) = bias + r.head.address() {
+            have eq := p.head.at(bias);
+            rw(Linear::plus_zero) in eq;
+            eq
+        }
+
+        theorem counter(bias: Linear): r.edit.idle.at(r.entry.pc(bias)) = bias + r.idle.address() {
+            have eq := p.idle.at(bias);
+            rw(Linear::plus_zero) in eq;
+            eq
+        }
+
+        theorem run(
+            { own: Rights }, { bias: Linear }, { v, z: View },
+            g: Loaded(own, r.entry, bias, v),
+            go: Inserting(own.using(r.entry.body.features), r.entry.prefix, r.handlers.middle, r.edit, v.rip, z),
+        ): Eventually(own, Chosen(r.entry.prefix, r.handlers.middle, r.edit, v.rip, z), z) {
+            Reloc::Body::run(b := r.entry.body, name := b"uv_queue_work", p.start.entry.whole.decoded,
+                own := own, bias := bias, g.sound, g.code, g.cpu, λ program =>
+                p.machine(own, v.rip, z, { rw(g.pc); program }, go))
+        }
+    }
+}

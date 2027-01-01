@@ -1,0 +1,70 @@
+// Bridge the saved request address to the enclosing layout and
+// independently bridge the saved pointer to the same node. The
+// two register values must still agree after the lock reply.
+export import self::reply;
+import std::data::bitvec::ring;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    theorem mapped_node(
+        { s: Store::Space }, map: Transfer::Layout(s), t: Source::Submit::Task, win: Bool,
+    ): map.at(t.node(win)) = map.at(t.request) + bv(if win { 160 } else { 112 }, 64) {
+        rw(Source::Submit::Task::node, Source::Submit::Task::job, map.index, map.index, Linear::plus_plus);
+        match win {
+            false => Refl(),
+            true => Refl(),
+        }
+    }
+
+    namespace Acquired(
+        { r: Pool }, { j: Client(r) }, { init: Source::Submit::Service }, { w: View }, { h: j.lock(init, w) },
+        { z: View }, a: Acquired(r, j, init, w, h, z),
+    ) {
+        theorem ticket:
+            r.handlers.middle.held(r.entry.prefix.frame.abi, j.job.v.rip, z) =
+            Ticket::mk(a.map.at(j.job.task.request), a.map.at(j.node()), r.handlers.guard(j.job.bias))
+        {
+            rw(Middle::held, a.registers.held, Client::node, mapped_node, mapped_node, a.request);
+            Refl()
+        }
+
+        theorem located: Locations(r.entry.prefix, r.handlers.middle, r.edit, j.job.v.rip, z, a.places()) {
+            have at := j.admitted.entry.pc;
+            have slot: j.job.bias + r.head.address() + bv(8, 64) = a.places().pool + bv(8, 64) := {
+                rw(a.pool);
+                Refl()
+            };
+            Locations::mk({ rw(at); j.checked.address(j.job.bias).trans(a.pool) },
+                { rw(at); j.checked.load.at(j.job.bias).trans(slot) },
+                { rw(at); j.checked.store.at(j.job.bias).trans(slot) },
+                { rw(at); j.checked.counter(j.job.bias).trans(a.idle) },
+                { rw(a.ticket); Refl() },
+                { rw(a.ticket); mapped_node(a.map, j.job.task, r.entry.prefix.win()).symm },
+                {
+                    have node: a.places().node = a.map.at(j.job.task.request)
+                        + bv(if r.entry.prefix.win() { 160 } else { 112 }, 64) :=
+                        mapped_node(a.map, j.job.task, r.entry.prefix.win());
+                    rw(a.ticket, Ticket::prev, node, Linear::plus_plus);
+                    match r.entry.prefix.win() {
+                        true => Refl(),
+                        false => Refl(),
+                    }
+                })
+        }
+
+        theorem loaded: Posting::Loads(a.places(), z.mem, a.n) {
+            a.access.loads(a.source.added, a.frames)
+        }
+
+        theorem granted: Inserting(j.job.own.using(r.entry.body.features), r.entry.prefix, r.handlers.middle,
+            r.edit, j.job.v.rip, z)
+        {
+            have addr: a.map.at(j.job.task.request) = j.job.map.at(j.job.task.request) :=
+                a.request.trans(h.restart.init.request);
+            a.located.permit(a.loaded, External::mk(a.rights.end, a.rights.tail, a.rights.count),
+                { rw(a.ticket, addr); j.admitted.request }, a.registers.pc, a.registers.up)
+        }
+    }
+}

@@ -1,0 +1,92 @@
+// Describe the raw instructions up to the branch on idle_threads.
+// Keep the two static addresses for wq->prev separate. Keep the
+// destination based on the request separate from the node value.
+// The link and layout proofs must justify both coincidences.
+export import examples::c::submit::middle;
+export import examples::c::metrics::raw;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Compare;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::Tree;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct Edit {
+        early: Bool,
+        pool: Reloc::Relative,
+        get: Reloc::Relative,
+        set: Reloc::Relative,
+        idle: Reloc::Relative,
+        wake: ℕ,
+        skip: ℕ,
+    }
+
+    namespace Ticket(t: Ticket) {
+        fn next(win: Bool) → Linear { t.request + bv(if win { 160 } else { 112 }, 64) }
+
+        fn prev(win: Bool) → Linear { t.request + bv(if win { 168 } else { 120 }, 64) }
+    }
+
+    namespace Edit(k: Edit, b: Prefix, d: Middle, pc: Linear, z: View) {
+        fn first → Bytewise {
+            z.mem.write(8, d.held(b.frame.abi, pc, z).next(b.win()), k.pool.at(pc))
+        }
+
+        fn tail → Linear { k.first(b, d, pc, z).word(64, 8, k.get.at(pc)) }
+
+        fn three → Bytewise {
+            let t := d.held(b.frame.abi, pc, z);
+            let last := k.tail(b, d, pc, z);
+            k.first(b, d, pc, z).write(8, t.prev(b.win()), last).write(8, last, t.node)
+        }
+
+        fn final → Bytewise {
+            k.three(b, d, pc, z).write(8, k.set.at(pc), d.held(b.frame.abi, pc, z).node)
+        }
+
+        fn count → u32 {
+            let m := if k.early { k.three(b, d, pc, z) } else { k.final(b, d, pc, z) };
+            m.word(32, 4, k.idle.at(pc))
+        }
+    }
+
+    struct Inserting(own: Rights, b: Prefix, d: Middle, k: Edit, pc: Linear, z: View) {
+        here: z.rip = d.lock.resume(pc),
+        up: z.flags.df = false,
+        next: Need::Met(own, Need::writes(d.held(b.frame.abi, pc, z).next(b.win()), 8)),
+        read: Need::Met(own, Need::reads(k.get.at(pc), 8)),
+        prev: Need::Met(own, Need::writes(d.held(b.frame.abi, pc, z).prev(b.win()), 8)),
+        last: Need::Met(own, Need::writes(k.tail(b, d, pc, z), 8)),
+        set: Need::Met(own, Need::writes(k.set.at(pc), 8)),
+        idle: Need::Met(own, Need::reads(k.idle.at(pc), 4)),
+    }
+
+    struct Chosen(b: Prefix, d: Middle, k: Edit, pc: Linear, z, v: View) {
+        memory: v.mem = k.final(b, d, pc, z),
+        sp: v.gpr.rsp = z.gpr.rsp,
+        up: v.flags.df = false,
+        ticket: d.held(b.frame.abi, pc, v) = d.held(b.frame.abi, pc, z),
+        stable: b.frame.stable(z, v),
+        decision: (k.count(b, d, pc, z) = 0 ∧ v.rip = pc + bv(k.skip, 64))
+            ∨ (k.count(b, d, pc, z) ≠ 0 ∧ v.rip = pc + bv(k.wake, 64)),
+    }
+
+    fn Edit::Runs(k: Edit, b: Prefix, d: Middle, features: List<Feature>, code: Code) → Sort(1) {
+        (own: Rights) → (pc: Linear) → (z: View) → Program(own.using(features), pc, code)
+            → Inserting(own.using(features), b, d, k, pc, z)
+            → Eventually(own.using(features), Chosen(b, d, k, pc, z), z)
+    }
+
+    theorem Edit::exact(
+        { k: Edit }, { b: Prefix }, { d: Middle }, { features: List<Feature> }, { code: Code },
+        proof: k.Runs(b, d, features, code),
+        { lines: Code },
+        eq: code = lines,
+    ): k.Runs(b, d, features, lines) {
+        rw(-eq);
+        proof
+    }
+}

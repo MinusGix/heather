@@ -1,0 +1,45 @@
+// Only the two old link fields can require additional writable
+// memory. The new node's fields lie in the request that the caller
+// already granted. Reading wq->prev follows from its write grant.
+export import self::binding;
+import examples::c::tactic::access;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    struct External(own: Rights, a: Posting::Places) {
+        end: own.Writes(Range::mk(a.pool + bv(8, 64), 8)),
+        tail: own.Writes(Range::mk(a.last, 8)),
+        count: own.Reads(Range::mk(a.idle, 4)),
+    }
+
+    theorem Locations::permit(
+        { b: Prefix }, { d: Middle }, { k: Edit }, { pc: Linear }, { z: View }, { a: Posting::Places },
+        at: Locations(b, d, k, pc, z, a),
+        { n: u32 },
+        loads: Posting::Loads(a, z.mem, n),
+        { own: Rights },
+        room: External(own, a),
+        req: own.Writes(Range::mk(d.held(b.frame.abi, pc, z).request, Source::Notify::request_size(b.win()))),
+        here: z.rip = d.lock.resume(pc),
+        up: z.flags.df = false,
+    ): Inserting(own, b, d, k, pc, z) {
+        let t := d.held(b.frame.abi, pc, z);
+        have next: Need::Met(own, Need::writes(t.next(b.win()), 8)) := match b.win() generalizing (req) {
+            false => by c_write(req),
+            true => by c_write(req),
+        };
+        have prev: Need::Met(own, Need::writes(t.prev(b.win()), 8)) := match b.win() generalizing (req) {
+            false => by c_write(req),
+            true => by c_write(req),
+        };
+        Inserting::mk(here, up, next,
+            { rw(at.get); Rights::reading(_, _, λ x hx => Inr(room.end(x, hx))) }, prev,
+            { rw(at.tail(loads)); Rights::writing(_, _, room.tail) },
+            { rw(at.set); Rights::writing(_, _, room.end) },
+            { rw(at.idle); Rights::reading(_, _, room.count) })
+    }
+}

@@ -1,0 +1,90 @@
+// Run the public entry, resume both calls, perform the four linked
+// stores and observe the actual successor of the conditional jump.
+export import self::placed;
+import std::core::bool;
+import std::data::bitvec::nat;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::Submit {
+    fn Edit::destination(k: Edit, n: u32) → ℕ {
+        if Source::Posting::waiting(n) { k.wake } else { k.skip }
+    }
+
+    theorem Edit::when_idle(k: Edit, { n: u32 }, nonzero: n ≠ 0): k.destination(n) = k.wake {
+        have no: n.eq_bit(0) = false :=
+            Bool::eq_false_of_not_true(λ yes => nonzero(BitVec::eq_of_eq_bit(32, n, 0, yes)));
+        have same: Source::Posting::waiting(n) = Bool::not(n.eq_bit(0)) := Refl();
+        rw(destination, same, no);
+        Refl()
+    }
+
+    struct Decided(r: Pool, j: Client(r), init: Source::Submit::Service, v: View) {
+        w: View,
+        hit: j.lock(init, w),
+        z: View,
+        locked: Acquired(r, j, init, w, hit, z),
+        pc: v.rip = j.job.v.rip + bv(r.edit.destination(locked.n), 64),
+        stack: v.gpr.rsp = r.entry.prefix.frame.sp(j.job.v),
+        up: v.flags.df = false,
+        stable: r.entry.prefix.frame.stable(j.job.v, v),
+        ticket: r.handlers.middle.held(r.entry.prefix.frame.abi, j.job.v.rip, v) =
+            Ticket::mk(locked.map.at(j.job.task.request), locked.map.at(j.node()), r.handlers.guard(j.job.bias)),
+        frames: Work::Frames(j.job.own, j.job.v, r.entry.prefix.frame.spills(j.job.v), locked.state.world.space,
+            locked.map, locked.source.added.after().heap, v.mem),
+    }
+
+    namespace Acquired(
+        { r: Pool }, { j: Client(r) }, { init: Source::Submit::Service }, { w: View }, { h: j.lock(init, w) },
+        { z: View }, a: Acquired(r, j, init, w, h, z),
+    ) {
+        theorem position(
+            { v: View },
+            exit: Chosen(r.entry.prefix, r.handlers.middle, r.edit, j.job.v.rip, z, v),
+        ): v.rip = j.job.v.rip + bv(r.edit.destination(a.n), 64) {
+            have choose := exit.decision;
+            rw(a.located.count(a.loaded)) in choose;
+            match choose {
+                Inl(no) => { rw(no.left); no.right },
+                Inr(yes) => { rw(r.edit.when_idle(yes.left)); yes.right },
+            }
+        }
+
+        theorem at_branch(
+            { v: View },
+            exit: Chosen(r.entry.prefix, r.handlers.middle, r.edit, j.job.v.rip, z, v),
+        ): Decided(r, j, init, v) {
+            have stable := exit.stable;
+            have before := a.registers.stable;
+            rw(Work::Activation::stable) in stable;
+            rw(Work::Activation::stable) in before;
+            Decided::mk(w, h, z, a, a.position(exit), exit.sp.trans(a.registers.stack), exit.up,
+                stable.trans(before), exit.ticket.trans(a.ticket),
+                { rw(exit.memory, a.located.final(a.loaded)); a.source.added.compiled(a.frames) })
+        }
+
+        theorem branch: Eventually(j.job.own, Decided(r, j, init), z) {
+            Eventually::weaken(own := j.job.own, v := z,
+                P := Chosen(r.entry.prefix, r.handlers.middle, r.edit, j.job.v.rip, z), Q := Decided(r, j, init),
+                j.checked.run(j.admitted.entry, a.granted), λ _ done => a.at_branch(done))
+        }
+    }
+
+    fn LockProvider({ r: Pool }, j: Client(r), init: Source::Submit::Service) → Sort(1) {
+        (w: View) → (h: j.lock(init, w)) → Eventually(j.job.own, Acquired(r, j, init, w, h), w)
+    }
+
+    theorem Client::through(
+        { r: Pool }, j: Client(r), { init: Source::Submit::Service },
+        once: Initializer(r.outer, r.entry, r.handlers, j.job, init),
+        lock: LockProvider(j, init),
+    ): Eventually(j.job.own, Decided(r, j, init), j.job.v) {
+        Eventually::then(own := j.job.own, P := j.lock(init), Q := Decided(r, j, init), v := j.job.v,
+            j.checked.start.through(j.admitted, once), λ w hit =>
+            Eventually::then(own := j.job.own, P := Acquired(r, j, init, w, hit), Q := Decided(r, j, init), v := w,
+                lock(w, hit), λ _ a => a.branch))
+    }
+}
