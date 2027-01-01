@@ -1,0 +1,48 @@
+import self::rules;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::State::Regs;
+import x86::Thread::Asm;
+import x86::Thread::Fetch;
+import x86::Thread::Placed;
+
+namespace C::Decode::Demo {
+    theorem ret: AsmLine::Right(AsmLine::mk(b"\xc3", Asm::ret)) { by c_decode }
+
+    theorem win0:
+        AsmLine::Right(AsmLine::mk(b"\x48\x89\x09", Asm::store(Size::b64, Asm::after(Gpr::rcx, 0), Gpr::rcx)))
+    {
+        by c_decode
+    }
+
+    theorem win8:
+        AsmLine::Right(AsmLine::mk(b"\x48\x89\x49\x08", Asm::store(Size::b64, Asm::after(Gpr::rcx, 8), Gpr::rcx)))
+    {
+        by c_decode
+    }
+
+    theorem sys0:
+        AsmLine::Right(AsmLine::mk(b"\x48\x89\x3f", Asm::store(Size::b64, Asm::after(Gpr::rdi, 0), Gpr::rdi)))
+    {
+        by c_decode
+    }
+
+    theorem sys8:
+        AsmLine::Right(AsmLine::mk(b"\x48\x89\x7f\x08", Asm::store(Size::b64, Asm::after(Gpr::rdi, 8), Gpr::rdi)))
+    {
+        by c_decode
+    }
+
+    theorem arg:
+        AsmLine::Right(AsmLine::mk(b"\x48\x89\x57\x10", Asm::store(Size::b64, Asm::after(Gpr::rdi, 16), Gpr::rdx)))
+    {
+        by c_decode
+    }
+
+    theorem neg:
+        AsmLine::Right(AsmLine::mk(b"\x48\x89\x51\xf8",
+            Asm::store(Size::b64, addr(Gpr::rcx, bv(0, 64) - bv(8, 64)), Gpr::rdx)))
+    {
+        by c_decode
+    }
+}

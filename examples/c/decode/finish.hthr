@@ -4,31 +4,18 @@ export import self::table;
 export import self::reads;
 import std::core::option;
 import std::data::list::list;
-import std::tactic::ground;
 import x86::Base::Bits;
-import x86::Base::Prelude;
-import x86::Base::Size;
+import x86::Config::Choice;
 import x86::Decode::DecodeM;
-import x86::Decode::Head::{ Head, Dialect, Head::empty, Head::modOf, Head::regOf, Head::rmOf, Dialect::is64Bit };
+import x86::Decode::Decoder;
+import x86::Decode::Head::{ Head, Dialect };
+import x86::Decode::Line;
 import x86::Decode::Parser;
 import x86::Proofs::Encode::Address;
 import x86::Proofs::Encode::Feed;
-import x86::State::Mode;
-import x86::Std::Nat;
-import x86::Config::Choice;
-import x86::Config::Config;
-import x86::Decode::Decoder;
-import x86::Decode::Encodable;
-import x86::Decode::Field;
-import x86::Decode::Line;
 import x86::Proofs::Encode::Sound;
-import x86::State::Regs;
-import x86::Syntax::General;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
-import x86::Thread::Asm;
-import x86::Thread::Fetch;
-import x86::Thread::Placed;
 
 namespace C::Decode {
     fn check(s: DecodeState, m: DecodeM(Instr)) → Parser<Instr × DecodeState> {

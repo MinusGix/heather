@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 import assignment_checks
+import decoder_checks
 import record_checks
 from field_checks import refuses
 from k1 import ROOT, check
@@ -1551,6 +1552,7 @@ def exercise(tmp):
                       "import examples::c::source::scan_tests;\n"
                       "import examples::c::tactic::reorder_tests;\n"
                       "import examples::c::tactic::emit_tests;\n"
+                      "import examples::c::decode::demo;\n"
                       "import examples::c::tactic::issue_tests;\n"
                       "import examples::c::tactic::fuse_tests;\n"
                       "import examples::c::tactic::store_tests;\n"
@@ -1799,7 +1801,7 @@ def exercise(tmp):
         if hint not in msg:
             raise ValueError(msg)
     count += len(flags)
-    count += shifted_pops(tmp)
+    count += shifted_pops(tmp) + decoder_checks.exercise(tmp)
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 
 
