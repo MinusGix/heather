@@ -1,6 +1,6 @@
 ---
 title: ground unfolds a recursive function wrongly when its arms are functions
-status: open
+status: closed
 labels: [ground,tactics]
 area: tactics
 milestone: [none]
@@ -71,3 +71,8 @@ With `match xs generalizing (x) { Nil => x, Cons(_, _) with (c) => c(x) }` and `
   nested number match (`both_zero`, `only_second_zero`), the missing slot (`never_written`) and the given
   equation on a list (`given_call`). Both kernels checked these four declarations. The request to name the
   tactic on a kernel refusal remains open.
+- 2027-01-01: On the diagnostic pass the elaborator now checks the closed statement of a finished
+  `ground` proof before asking the kernel to check its body. A type mismatch in the latter names
+  `ground`. An unfinished goal, an ill-typed statement or a resource limit leaves the original
+  diagnostic alone. The unit test covers a correct proof, a bad goal and a bad proof.
+  All 65 elaborator unit tests and all 35 CLI diagnostic tests passed.

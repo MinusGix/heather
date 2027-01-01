@@ -123,6 +123,12 @@ Only the kernel. `ground` builds an ordinary proof out of `J`, recursors and the
 theorems in `lib/std/tactic/ground.hthr`, and the kernel has no rule for it. A bug makes
 a proof fail. It can't make a false claim pass.
 
+When explaining a refusal, the elaborator checks the goal with its surrounding
+binders, then checks the proof against that goal. If the goal checks and the
+proof has the wrong type, the diagnostic names `ground`. A limit on the
+kernel or an unfinished goal gives no reason to blame the tactic. Successful
+declarations skip this extra check.
+
 ## Limits
 
 - It does no induction. Use a recursive theorem, and list the call for the smaller value.

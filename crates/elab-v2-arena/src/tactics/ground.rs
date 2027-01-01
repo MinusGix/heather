@@ -239,6 +239,31 @@ struct Ground<'e, 'a, 'b> {
     stuck: Option<Stuck>,
 }
 
+/// Identify a rejected proof only when the statement itself checks.
+/// A resource limit or an unfinished context gives no such evidence.
+fn check_ground_proof(env: &dyn heather_k1_tactics::KernelEnv, levels: u16, ty: E, body: E) -> Result<()> {
+    if !env.infer(levels, &ty, GAS).is_ok_and(|t| matches!(*t, Sort(_))) { return Ok(()) }
+    let proof = k::Decl::Def { univ_params: levels, ty, body, reducible: false };
+    if let Err(k::Error::Mismatch | k::Error::Expected(_)) = env.check_decl(&proof, GAS) {
+        let mut e = err(crate::error::REJECTED);
+        e.shown = Some("the kernel rejected the proof returned by `ground`".into());
+        return Err(e)
+    }
+    Ok(())
+}
+
+#[test]
+fn ground_reports_a_rejected_proof_only_for_a_checked_goal() {
+    let env = k::Draft::default();
+    let goal = Id(Nat.expr(), Zero.expr(), Zero.expr()).expr();
+    let proof = Refl(Nat.expr(), Zero.expr()).expr();
+    check_ground_proof(&env, 0, goal.clone(), proof).unwrap();
+    check_ground_proof(&env, 0, Zero.expr(), Zero.expr()).unwrap();
+    let error = check_ground_proof(&env, 0, goal, Zero.expr()).unwrap_err();
+    assert_eq!(error.message, crate::error::REJECTED);
+    assert_eq!(error.shown.as_deref(), Some("the kernel rejected the proof returned by `ground`"));
+}
+
 impl Elab<'_, '_> {
     pub(super) fn ground(&mut self, args: &[Node<Arg>], goal: Local, d: usize) -> Result<Local> {
         // The call gets another try once its goal is known.
@@ -293,6 +318,21 @@ impl Elab<'_, '_> {
             Some(body) => ground.run_then(goal, &facts, body),
             None => ground.run(goal, &facts),
         })
+    }
+
+    /// Only on the diagnostic pass after a refusal. A goal still waiting
+    /// for a solution need not have a kernel term yet.
+    #[cold]
+    pub(super) fn explain_ground(&mut self, proof: Local, goal: Local) -> Result<()> {
+        let saved = self.a.aside();
+        let terms = (|| -> Result<_> {
+            let (goal, proof) = (self.kernel_term(goal)?, self.kernel_term(proof)?);
+            let (ctx, levels) = self.tactic_ctx(&goal, std::slice::from_ref(&proof))?;
+            Ok((levels, bind(&ctx, goal, false), bind(&ctx, proof, true)))
+        })();
+        self.a.end_aside(saved);
+        if let Ok((levels, ty, body)) = terms { check_ground_proof(self.module, levels, ty, body)?; }
+        Ok(())
     }
 
     fn unknown_goal(&mut self, goal: Local) -> Box<Error> {

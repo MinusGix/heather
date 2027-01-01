@@ -167,7 +167,11 @@ impl Elab<'_, '_> {
             "apply" => return self.apply_tactic(args, goal, d),
             "bv_decide" => return self.bv_decide(args, goal, d),
             "compute" => return self.compute(args, goal, d),
-            "ground" => return self.ground(args, goal, d),
+            "ground" => {
+                let proof = self.ground(args, goal, d)?;
+                if self.module.explaining { self.explain_ground(proof, goal)?; }
+                return Ok(proof)
+            }
             "read" => return self.read(args, goal, d),
             "rule" => return self.optimizer_rules(args, goal, d),
             "rules" => return self.every_rule(args, d),
@@ -366,7 +370,9 @@ impl Elab<'_, '_> {
         if let X::Call(h, args) = &self.ast[block].kind && let X::Path(p) = &self.ast[*h].kind
             && let [n] = p.as_slice() && self.ast[n.kind] == "ground" && self.unbound(*h, "ground")
         {
-            return self.ground_at(args, d)
+            let (proof, goal) = self.ground_at(args, d)?;
+            if self.module.explaining { self.explain_ground(proof, goal)?; }
+            return Ok((proof, goal))
         }
         Err("tactic needs an expected type".into())
     }
