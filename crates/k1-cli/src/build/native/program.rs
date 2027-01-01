@@ -463,9 +463,19 @@ fn anew(workspace: &Workspace, main: &Export<'_>, questions: &dyn Fn(&Choice) ->
         let functions = [function];
         questions.compile_all(client, exports, &functions, &mut code).map_err(|e| {
             let e = e.to_string();
-            // The page of the disk goes with an opened file, and so does what Linux will answer.
-            let open = shape.lent.iter().any(|k| matches!(k, Lent::Disk | Lent::Lines)) && e.contains("a buffer as it was before it changed");
-            io::Error::other(if open { format!("{e}.\nAre two files open at once, or is one not closed? `disk.close(file)` gives the disk back what the file took with it") } else { e })
+            // StandardDisk lends its page to the reader and holds an empty
+            // constant in its place. Trying another open before the first
+            // close can therefore fail the check on writes to constants.
+            let busy = shape.lent.contains(&Lent::Disk) && e.contains("it writes to a table of constants")
+                && questions.resource_doc.borrow().as_ref().is_some_and(|doc|
+                    doc.primitives.iter().any(|p| p == "std::world::disk::StandardDisk::open"));
+            let old = shape.lent.iter().any(|k| matches!(k, Lent::Disk | Lent::Lines))
+                && e.contains("a buffer as it was before it changed");
+            io::Error::other(if busy {
+                format!("{e}.\nIf one file is already open, `StandardDisk` has lent it the page. Use `disk.close(file)` before the next open, or use `SplitDisk` for several files.")
+            } else if old {
+                format!("{e}.\nAre two files open at once, or is one not closed? `disk.close(file)` gives the disk back what the file took with it")
+            } else { e })
         })?;
         let [function] = &functions;
         let names: Vec<_> = shape.lent.iter().map(|k| k.written()).collect();

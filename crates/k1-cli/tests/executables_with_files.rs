@@ -57,9 +57,16 @@ fn a_program_shows_files_by_their_names() {
     let full = fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
     assert_eq!(start(full.into()).status.code(), Some(1));
 
-    // One that isn't closed, and two at once.
+    // The linear checker catches both a file left live at the end of a
+    // block and a second acquisition whose success value is discarded.
     let start = &SHOWS[..SHOWS.find("fn print_file").unwrap()];
-    for (second, closes) in [("0", ""), ("match disk.open(b\"roses\") { Ok(_) => 0, Err(_) => 7 }", "disk.close(file);")] {
+    for (second, closes, expected) in [
+        ("0", "", ["linear resource", "is leaked leaving this block"]),
+        ("match disk.open(b\"roses\") { Ok(_) => 0, Err(_) => 7 }", "disk.close(file);", ["linear resource", "cannot be discarded"]),
+        // Both handles have a close, but the first still owns the only page.
+        ("match disk.open(b\"roses\") { Ok(g) => { disk.close(g); 0 }, Err(_) => 7 }",
+         "disk.close(file);", ["`StandardDisk` has lent it the page", "use `SplitDisk`"]),
+    ] {
         at.write("open.hthr", &format!("{start}fn main(out: &mut Output, disk: &mut StandardDisk) → u8 {{
     match disk.open(b\"violets\") {{
         Ok(opened) => {{
@@ -73,7 +80,7 @@ fn a_program_shows_files_by_their_names() {
     }}
 }}\n"));
         let (good, said) = at.heather(&["build", "open.hthr"]);
-        assert!(!good && said.contains("Are two files open at once, or is one not closed?"), "{said}");
+        assert!(!good && expected.into_iter().all(|part| said.contains(part)), "{said}");
     }
 }
 
