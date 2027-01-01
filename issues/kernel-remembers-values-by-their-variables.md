@@ -73,6 +73,12 @@ No proof of the library fails with it. The largest loss is `MulRow::works`, from
 
 On 2027-01-01, `scripts/test --release -p heather-k1-cli --test diagnostics a_let_is_computed_once` failed in a clean checkout of `master` at `1ab363b1e600` (1 failure in 1 test). The kernel exhausted its step budget on `fibonacci` at [lets.hthr line 34](../crates/k1-cli/tests/lets.hthr#L34). The same proof fails before and after the first Wave A1 changes. Check where sharing is lost on the current evaluator before applying the earlier measurements above.
 
+## Wave A4, 2027-01-01
+
+The bytecode compiler flattened `kept` into a function of three arguments. When `power` supplied only the first, the VM made a closure without a place to keep `rows`. Even inside a returned lambda the invariant search could select the prefix `get(rows)` of a call to `get(rows, i)`. The emitted call takes both arguments together and never reads the prefix.
+
+Compiling the remaining lambda in the environment of the supplied arguments and looking inside flattened calls brings `fibonacci` to 68,365 kernel steps. The focused CLI test now passes. The [VM parity tests](../crates/k1-arena/tests/vm.rs) cover both paths, a changed input and a skipped argument. This repairs the VM regression. The separate question of the elaborator pass and the full comparison below remains open.
+
 ## Done when
 
 - The kernel does this, and the pass in the elaborator is gone, with `lets.hthr` checked as it stands.

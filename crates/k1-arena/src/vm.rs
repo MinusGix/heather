@@ -1801,6 +1801,19 @@ impl<'a> Compiler<'a> {
             }
             match n.tag {
                 Pi | Sigma | Id | SEq => {}
+                App => {
+                    // The emitter flattens calls. For `get(rows, i)`, a
+                    // shared slot for the prefix `get(rows)` would never
+                    // be read. Look for an invariant in `rows` itself.
+                    let mut head = e;
+                    while self.db.node(head).tag == App {
+                        if todo.len() >= 512 { break }
+                        let call = self.db.node(head);
+                        todo.push((E(call.operands[1]), rel_depth));
+                        head = E(call.operands[0]);
+                    }
+                    if self.db.node(head).tag != App { todo.push((head, rel_depth)); }
+                }
                 Lam => {
                     todo.push((E(n.operands[1]), rel_depth + 1));
                 }
@@ -2922,16 +2935,17 @@ impl Checker<'_> {
         }
     }
 
+    fn open_unit(&mut self, e: E) -> VmResult<u32> {
+        if let Some(&idx) = self.vm.vm_rt.anon_open_ids.get(&e) { return Ok(idx) }
+        let unit = self.db.compile_open_cached(e, 0)?;
+        let idx = self.vm.vm_rt.push_anon_unit(unit)?;
+        self.vm.vm_rt.anon_open_ids.insert(e, idx);
+        Ok(idx)
+    }
+
     /// Lift an open `Src::Term(e, env)` into a compiled chunk thunk capturing `env` entries.
     fn lift_open_term(&mut self, e: E, env: N, ls: Ls) -> VmResult<VmVal> {
-        let unit_idx = if let Some(&idx) = self.vm.vm_rt.anon_open_ids.get(&e) {
-            idx
-        } else {
-            let unit = self.db.compile_open_cached(e, 0)?;
-            let idx = self.vm.vm_rt.push_anon_unit(unit)?;
-            self.vm.vm_rt.anon_open_ids.insert(e, idx);
-            idx
-        };
+        let unit_idx = self.open_unit(e)?;
         let cap_len = self.vm.vm_rt.units[unit_idx as usize].chunks[0].cap_count;
         let cap_off = self.vm.vm_rt.heap.len();
         if cap_off + usize::from(cap_len) > MAX_VM_HEAP {
@@ -3180,14 +3194,7 @@ impl Checker<'_> {
                             VmThunk::LazyAst { unit, spec, ls, cap_off } => {
                                 self.f.tick()?;
                                 let expr = self.vm.vm_rt.units[unit as usize].lazy_specs[spec as usize].expr;
-                                let open_unit = if let Some(&u) = self.vm.vm_rt.anon_open_ids.get(&expr) {
-                                    u
-                                } else {
-                                    let compiled = self.db.compile_open_cached(expr, 0)?;
-                                    let u = self.vm.vm_rt.push_anon_unit(compiled)?;
-                                    self.vm.vm_rt.anon_open_ids.insert(expr, u);
-                                    u
-                                };
+                                let open_unit = self.open_unit(expr)?;
                                 let mut caps = std::mem::take(&mut self.vm.vm_rt.scratch_caps);
                                 caps.clear();
                                 {
@@ -4850,11 +4857,46 @@ impl Checker<'_> {
                 self.vm.vm_rt.conts.push(VmCont::ApplyArg(a));
             }
             *active_frame = Some(self.push_chunk_frame_slice(unit_idx, 0, ls, &[], &args[..arity])?);
+        } else if let Some(frame) = self.partial_frame(unit_idx, ls, args)? {
+            *active_frame = Some(frame);
         } else {
             let cl = self.vm.vm_rt.make_closure(unit_idx, 0, ls, args.len() as u16, args)?;
             *cur_val = Some(cl);
         }
         Ok(())
+    }
+
+    /// A definition compiled as one multi-argument function may be called in
+    /// stages. Compile the remaining lambda in the environment of this call
+    /// so its invariant thunks are shared by all uses of the resulting closure.
+    /// They stay lazy, even if the closure is never applied.
+    fn partial_frame(&mut self, unit: u32, ls: Ls, args: &[VmVal]) -> VmResult<Option<VmFrame>> {
+        if args.is_empty() { return Ok(None) }
+        let mut e = self.vm.vm_rt.units[unit as usize].chunks[0].orig_expr;
+        for _ in args {
+            let n = self.db.node(e);
+            if n.tag != Lam { return Ok(None) }
+            e = E(n.operands[1]);
+        }
+        let n = self.db.node(e);
+        if n.tag != Lam || n.loose_bvars == 0 { return Ok(None) }
+        let open = match self.open_unit(e) {
+            Ok(idx) => idx,
+            Err(VmErr::Bail) => return Ok(None),
+            Err(err) => return Err(err),
+        };
+        let ch = &self.vm.vm_rt.units[open as usize].chunks[0];
+        if ch.shared_count == 0 { return Ok(None) }
+        // Index zero in the residual expression names the last argument
+        // supplied. Keep gaps in the variable indices, and the original levels.
+        let mut caps = std::mem::take(&mut self.vm.vm_rt.scratch_caps);
+        caps.clear();
+        for &i in &ch.cap_db {
+            caps.push(*args.iter().rev().nth(usize::from(i)).ok_or(VmErr::Bail)?);
+        }
+        let frame = self.push_chunk_frame_slice(open, 0, ls, &caps, &[]);
+        self.vm.vm_rt.scratch_caps = caps;
+        frame.map(Some)
     }
 
     /// Apply a WHNF value `f` to one lazy argument `arg`.

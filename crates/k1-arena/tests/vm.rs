@@ -324,6 +324,60 @@ fn vm_laziness_opaque_and_sharing() {
     assert_eq!(same(&mut db, &con(0).apps([con(3), lit(1)]), &lit(7)), Ok(false));
 }
 
+/// A partial application keeps the part of a calculation that depends
+/// only on the arguments already supplied. Like the rows in `lets.hthr`,
+/// these two entries must be computed once per round.
+#[test]
+fn a_partial_application_shares_its_table() {
+    let fun = pi(nat(), nat());
+    let add = def(pi(nat(), fun.clone()), lam(nat(), lam(nat(), add_expr(v(1), v(0)))));
+    // row(0)(i) = i, row(n + 1) = keep(row(n)).
+    let step = lam(nat(), lam(fun.clone(), con(1).app(v(0))));
+    let row = def(pi(nat(), fun.clone()), lam(nat(), elim_nat(lam(nat(), fun.clone()), lam(nat(), v(0)), step, v(0))));
+    let at = |n, i| con(2).apps([lit(n), lit(i)]);
+    let small = theorem(id_eq(nat(), at(4, 2), lit(17)), refl(nat(), lit(17)));
+    // keep(f)(i) = i + (f(0) + f(1)), then the same sum with the
+    // table in the first argument of a call inside a returned lambda.
+    let table = con(0).apps([v(1).app(lit(0)), v(1).app(lit(1))]);
+    let partial = lam(nat(), con(0).apps([v(0), table.clone()]));
+    let returned = lam(fun.clone(), v(0)).app(lam(nat(), con(0).apps([table, v(0)])));
+    for body in [partial, returned] {
+        let keep = def(pi(fun.clone(), fun.clone()), lam(fun.clone(), body));
+        let mut db = check_parity_with_doubts(&[add.clone(), keep, row.clone(), small.clone()], true);
+        let checks = db.doubts.as_ref().unwrap().vm_checks;
+        assert_eq!(same(&mut db, &at(24, 0), &lit((1 << 24) - 1)), Ok(true));
+        assert_eq!(same(&mut db, &at(24, 1), &lit((1 << 24) - 1)), Ok(false));
+        let doubts = db.doubts.unwrap();
+        assert!(doubts.vm_checks > checks);
+        assert_eq!(doubts.unfinished, 0);
+    }
+}
+
+/// The residual function uses its first and third captures in different
+/// positions. The gap must neither renumber them nor force its argument.
+#[test]
+fn partial_captures_keep_their_indices() {
+    let fun = pi(nat(), nat());
+    let add = def(pi(nat(), fun.clone()), lam(nat(), lam(nat(), add_expr(v(1), v(0)))));
+    // keep(a, _, b)(i) = (a + a) + (b + i).
+    let body = con(0).apps([con(0).apps([v(3), v(3)]), con(0).apps([v(1), v(0)])]);
+    let keep = def(
+        pi(nat(), pi(nat(), pi(nat(), fun.clone()))),
+        lam(nat(), lam(nat(), lam(nat(), lam(nat(), body)))),
+    );
+    let use_at = def(pi(fun.clone(), nat()), lam(fun, v(0).app(lit(3))));
+    let skipped = elim_nat(lam(nat(), nat()), lit(1), lam(nat(), lam(nat(), add_expr(v(0), v(0)))), lit(1000));
+    let at = |a, b| con(2).app(con(1).apps([lit(a), skipped.clone(), lit(b)]));
+    let check = theorem(id_eq(nat(), at(5, 7), lit(20)), refl(nat(), lit(20)));
+    let mut db = check_parity_with_doubts(&[add, keep, use_at, check], true);
+    let checks = db.doubts.as_ref().unwrap().vm_checks;
+    assert_eq!(same(&mut db, &at(7, 5), &lit(20)), Ok(false));
+    assert_eq!(same(&mut db, &at(7, 5), &lit(22)), Ok(true));
+    let doubts = db.doubts.unwrap();
+    assert!(doubts.vm_checks > checks);
+    assert_eq!(doubts.unfinished, 0);
+}
+
 /// Machine words (`BitVec`): inline (<=48), 64-bit (`TAG_WORD64`), >64-bit (`TAG_WORD_BIG`),
 /// width-0 short-circuit, `FastCall`, `WordOp::Zip` `gate_memo` across distinct gates, and `WholeWord` packing.
 #[test]
