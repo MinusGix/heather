@@ -44,6 +44,10 @@ import iterator_schema
 import iterator_model
 import iterator_tree
 import generator_schema
+import statement_schema
+import statement_model
+import statement_tree
+from source import STATEMENTS
 import generator_start
 import generator_model
 import generator_tree
@@ -573,7 +577,7 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, STATEMENTS, GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, STRING_ITERATOR, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
@@ -594,7 +598,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 672)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 676)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -623,6 +627,9 @@ class Import(unittest.TestCase):
                     self.assertNotIn("traversal.hthr:", view)
                 elif algorithm.name == "delete":
                     self.assertIn("fn PropertyOps::delete", view)
+                    self.assertNotIn("traversal.hthr:", view)
+                elif output == STATEMENTS:
+                    self.assertIn(f"fn {statement_model.read(algorithm).name}<", view)
                     self.assertNotIn("traversal.hthr:", view)
                 elif output == GENERATOR_BODY:
                     self.assertIn("fn Entry::evaluate_generator_body", view)
@@ -661,8 +668,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (686, 2999))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (673, 2940, 127))
+        self.assertEqual((full["blocks"], full["steps"]), (690, 3016))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (677, 2957, 128))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1540,6 +1547,82 @@ class SourceMap(unittest.TestCase):
             self.assertIn(old, raw)
             with self.subTest(changed=old), self.assertRaises(ValueError):
                 generator_tree.witness(rule, json.loads(raw.replace(old, new, 1)), [])
+
+    def test_handlers_capture_only_their_own_completions(self):
+        rules = [r for r in self.rules if r.clause in statement_schema.HEADERS]
+        self.assertEqual({r.name for r in rules}, {"UpdateEmpty", "try_catch", "try_finally", "try_catch_finally"})
+        self.assertEqual({destination(r) for r in rules}, {STATEMENTS})
+        verify({STATEMENTS: self.generated[STATEMENTS]})
+        saved = source_map.saved_uses(self.named["UpdateEmpty"])
+        self.assertEqual(saved[1]["text"], "? _completionRecord_")
+        self.assertTrue(saved[1]["parameter"])
+        for r in rules:
+            for i in range(len(r.steps)):
+                with self.subTest(rule=r.name, step=i + 1), self.assertRaises(ValueError):
+                    emit(replace(r, steps=r.steps[:i] + r.steps[i + 1:]))
+        rule = self.named["try_catch_finally"]
+        checked = check_rule(rule, self.interfaces)
+        sites = [(s, data) for _, pairs in checked.values() for s, data in pairs]
+        self.assertEqual([s.base for s, data in sites if data.get("captured")], ["|Block|", "|Catch|", "|Finally|"])
+        caught, = [(s, data) for s, data in sites if s.name == "CatchClauseEvaluation"]
+        self.assertEqual(caught[0].args, ("_B_.[[Value]]",))
+        self.assertEqual(caught[1]["arguments"][0]["inferred"], "Value")
+        self.assertEqual([(s.name, s.marker) for s, _ in sites if s.marker], [("UpdateEmpty", "?")])
+        for op, edit in (("Evaluation", {"completion": False}), ("Completion", {"result": "Value"}),
+                         ("CatchClauseEvaluation", {"inputs": ("Completion",)}),
+                         ("UpdateEmpty", {"completion": False})):
+            catalog = {**self.interfaces, op: replace(self.interfaces[op], **edit)}
+            with self.subTest(op=op), self.assertRaises(ValueError):
+                check_rule(rule, catalog)
+
+    def test_try_statement_tracks_the_reaching_result_and_the_label(self):
+        r = self.named["try_catch_finally"]
+        renamed = replace(r, steps=tuple(line.replace("_B_", "_block_").replace("_C_", "_caught_") for line in r.steps))
+        self.assertEqual(emit(renamed), emit(r))
+        self.assertEqual(statement_model.compare(renamed), statement_model.compare(r))
+        check_rule(renamed, self.interfaces)
+        for name, step, old, new in (
+            ("UpdateEmpty", 1, "a return", "a normal"), ("UpdateEmpty", 2, "return ?", "return !"),
+            ("UpdateEmpty", 3, "_value_", "*undefined*"), ("UpdateEmpty", 3, "_completionRecord_.[[Target]]", "~empty~"),
+            ("try_catch", 2, "[[Value]]", "[[Target]]"), ("try_catch", 3, "_C_", "_B_"),
+            ("try_finally", 3, "normal", "abrupt"), ("try_finally", 4, "_F_", "_B_"),
+            ("try_catch_finally", 2, "throw", "return"), ("try_catch_finally", 2, "_B_.", "_C_."),
+            ("try_catch_finally", 4, "|Finally|", "|Block|"), ("try_catch_finally", 5, "_C_", "_B_"),
+            ("try_catch_finally", 6, "*undefined*", "~empty~"), ("try_catch_finally", 6, "? ", ""),
+        ):
+            rule = self.named[name]
+            lines = list(rule.steps)
+            self.assertIn(old, lines[step - 1])
+            lines[step - 1] = lines[step - 1].replace(old, new)
+            with self.subTest(name=name, step=step, old=old), self.assertRaises(ValueError):
+                emit(replace(rule, steps=tuple(lines)))
+
+    def test_statement_tree_checks_handler_arguments_and_production(self):
+        tree, t = statement_tree, tree_patterns
+        grammar = "TryStatement :\n  `try` Block Catch\n  `try` Block Finally\n  `try` Block Catch Finally\n"
+        target = t.node("Target", lhsName="TryStatement", idx=2, subIdx=0)
+        head = t.node("SyntaxDirectedOperationHead", target=target, methodName="Evaluation", isStatic=False,
+                      withParams=[], retTy="unknown")
+        rule = self.named["try_catch_finally"]
+        obj = {"head": head, "body": tree.attempt(True, True)}
+        audit(rule, scan(obj["body"]), {"Completion": 1})
+        self.assertIn("tree_try_catch_finally", tree.witness(rule, obj, grammar, []))
+        with self.assertRaises(ValueError):
+            tree.witness(rule, obj, grammar, ["unparsed"])
+        raw = json.dumps(obj)
+        for a, b in (('"idx": 2', '"idx": 0'), ('"subIdx": 0', '"subIdx": false'), ('"withParams": []', '"withParams": null'),
+                     ("Throw", "Return"), ("CatchClauseEvaluation", "Evaluation"),
+                     ('"Value"', '"Target"'), ('"C"', '"B"'), ("Normal", "Throw"), ("UndefinedLiteral", "NullLiteral")):
+            self.assertIn(a, raw)
+            with self.subTest(a=a), self.assertRaises(ValueError):
+                tree.witness(rule, json.loads(raw.replace(a, b, 1)), grammar, [])
+        op = self.named["UpdateEmpty"]
+        raw = json.dumps({"body": tree.update()})
+        self.assertIn("tree_update", tree.witness(op, json.loads(raw), grammar, []))
+        for a, b in (("Imply", "And"), ("empty", "unused"), ("Target", "Value"), ('"check": true', '"check": false')):
+            self.assertIn(a, raw)
+            with self.subTest(a=a), self.assertRaises(ValueError):
+                tree.witness(op, json.loads(raw.replace(a, b, 1)), grammar, [])
 
     def test_generator_body_links_the_parameters_call_and_child(self):
         r = self.named["EvaluateGeneratorBody"]
@@ -6952,8 +7035,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 672, "steps": 2940, "tests": 854, "assertions": 127, "calls": 1183,
-            "propagate": 461, "normal": 88, "captured": 9, "saved": 14, "refinements": 125, "from_assertions": 8, "suppressed": 7,
+            "rules": 676, "steps": 2957, "tests": 860, "assertions": 128, "calls": 1200,
+            "propagate": 464, "normal": 88, "captured": 16, "saved": 15, "refinements": 125, "from_assertions": 8, "suppressed": 7,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -7020,7 +7103,7 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 63)
+        self.assertEqual(len(data["interfaces"]), 64)
         start, suspend = (self.interfaces[name] for name in ("GeneratorStart", "GeneratorYield"))
         self.assertEqual((start.inputs, start.result, start.completion),
                          (("Generator", "FunctionBody|Closure0"), "Unused", False))
@@ -12608,6 +12691,19 @@ class Check(unittest.TestCase):
         ):
             with self.subTest(change=old):
                 self.reject_mutation(PROMOTION, old, wrong, "promotion_laws.hthr")
+
+    def test_statements_preserve_target_final_state_and_earlier_throw(self):
+        for old, wrong, proof in (
+            ("effect = Breaking(value)", "effect = Continuing(value)", "statement_payload"),
+            ("effect = Continuing(value)", "effect = Continuing(value), target = None", "statement_payload"),
+            ("Normal(None) => c with", "Normal(_) => c with", "statement_payload"),
+            ("handle(x, finish, t)", "handle(Undefined, finish, t)", "statement_finally"),
+            ("handle(x, clean, t)", "handle(x, clean, s)", "statement_finally"),
+            ("block(clean, s)", "block(finish, s)", "statement_finally"),
+            ("_ => clean(b, t)", "_ => clean(b, s)", "statement_finally"),
+        ):
+            with self.subTest(old=old):
+                self.reject_mutation(STATEMENTS, old, wrong, proof + ".hthr")
 
     def test_generator_parameter_depends_on_default_write_and_lookup_time(self):
         for old, wrong, law in (

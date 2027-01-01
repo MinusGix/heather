@@ -22,6 +22,8 @@ import conflict_model
 import syntax_forms
 import early_schema
 import iterator_schema
+import statement_model
+import statement_schema
 import generator_model
 import generator_schema
 import iterator_model
@@ -52,6 +54,8 @@ def arguments(site):
 def saved_uses(rule):
     if rule.clause in generator_schema.HEADERS:
         plan = generator_model.read(rule)
+    elif rule.clause in statement_schema.HEADERS:
+        plan = statement_model.read(rule)
     elif rule.clause in iterator_schema.HEADERS:
         plan = iterator_model.read(rule)
     else:

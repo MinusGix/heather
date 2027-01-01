@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 import syntax_families
 import arguments_schema
 import generator_schema
+import statement_schema
 import iterator_schema
 import builtin_schema
 import instantiation_grammar
@@ -291,7 +292,7 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
             return "an ECMAScript function object or a built-in function object"
         if name == "OrdinaryFunctionCreate" and p["ty"] == "a Private Environment Record or *null*":
             return "a PrivateEnvironment Record or *null*"
-        if name in ("Completion", "IteratorClose", "IteratorCloseAll") and p["ty"] == "completion record":
+        if name in ("Completion", "IteratorClose", "IteratorCloseAll", "UpdateEmpty") and p["ty"] == "completion record":
             return "a Completion Record"
         if name == "ResolvePrivateIdentifier" and p["ty"] == "a Private Environment Record":
             return "a PrivateEnvironment Record"
@@ -302,7 +303,7 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     result = op["retTy"]
     if name == "GetGeneratorKind" and result == "~async~, ~non-generator~, or ~sync~":
         result = "~non-generator~, ~sync~, or ~async~"
-    if name in ("Completion", "IteratorClose", "IteratorCloseAll") and result == "completion record":
+    if name in ("Completion", "IteratorClose", "IteratorCloseAll", "UpdateEmpty") and result == "completion record":
         result = "a Completion Record"
     if name == "CreateUnmappedArgumentsObject" and result == "an Ordinary Object":
         result = "an ordinary object"
@@ -389,6 +390,15 @@ def audit(algorithm, calls, arities):
     elif family := syntax_families.BY_CLAUSE.get(algorithm.clause):
         syntax.update(family.grammar.OPS)
         syntax.update(family.other_calls)
+    elif algorithm.clause == statement_schema.TRY:
+        count = 1 + int(" Finally" in algorithm.production)
+        expected = {"Evaluation": count}
+        if " Catch" in algorithm.production:
+            expected["CatchClauseEvaluation"] = 1
+        syntax.update(expected)
+        names = [Call("Completion", 1, "")] * sum(expected.values()) + [Call("UpdateEmpty", 2, "?")]
+        require(calls.other == expected and calls.named == names, "expected captured statement calls and ? UpdateEmpty")
+        extra["UpdateEmpty"] = ("?", 2)
     elif algorithm.production and algorithm.clause != generator_schema.BODY:
         extra["GetValue"] = ("?", 1)
         syntax.add("?Evaluation")

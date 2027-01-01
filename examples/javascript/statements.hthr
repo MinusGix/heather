@@ -1,0 +1,70 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::statement_inputs;
+
+// ECMA-262 #sec-updateempty
+namespace Statement {
+    fn Record::update_empty<A>(c: Record<A>, value: Option<A>) → Record<A> {
+        match c.effect {
+            Normal(None) => c with { effect = Normal(value) },
+            Breaking(None) => c with { effect = Breaking(value) },
+            Continuing(None) => c with { effect = Continuing(value) },
+            _ => c,
+        }
+    }
+}
+
+// ECMA-262 #sec-try-statement-runtime-semantics-evaluation
+// TryStatement : `try` Block Catch
+namespace Statement {
+    fn try_catch<S, R>(block: Run<S, R>, handle: Value → Run<S, R>) → Run<S, R> {
+        λ k s => {
+            let finish := λ (c: Record<Value>) (t: S) => k(c.update_empty(Some(Undefined)), t);
+            let caught := λ (b: Record<Value>) (t: S) => match b.effect {
+                Throwing(x) => handle(x, finish, t),
+                _ => finish(b, t),
+            };
+            block(caught, s)
+        }
+    }
+}
+
+// ECMA-262 #sec-try-statement-runtime-semantics-evaluation
+// TryStatement : `try` Block Finally
+namespace Statement {
+    fn try_finally<S, R>(block: Run<S, R>, cleanup: Run<S, R>) → Run<S, R> {
+        λ k s => {
+            let finish := λ (c: Record<Value>) (t: S) => k(c.update_empty(Some(Undefined)), t);
+            let clean := λ (c: Record<Value>) (t: S) => cleanup(
+                λ f u => match f.effect {
+                    Normal(_) => finish(c, u),
+                    _ => finish(f, u),
+                },
+                t,
+            );
+            block(clean, s)
+        }
+    }
+}
+
+// ECMA-262 #sec-try-statement-runtime-semantics-evaluation
+// TryStatement : `try` Block Catch Finally
+namespace Statement {
+    fn try_catch_finally<S, R>(block: Run<S, R>, handle: Value → Run<S, R>, cleanup: Run<S, R>) → Run<S, R> {
+        λ k s => {
+            let finish := λ (c: Record<Value>) (t: S) => k(c.update_empty(Some(Undefined)), t);
+            let clean := λ (c: Record<Value>) (t: S) => cleanup(
+                λ f u => match f.effect {
+                    Normal(_) => finish(c, u),
+                    _ => finish(f, u),
+                },
+                t,
+            );
+            let caught := λ (b: Record<Value>) (t: S) => match b.effect {
+                Throwing(x) => handle(x, clean, t),
+                _ => clean(b, t),
+            };
+            block(caught, s)
+        }
+    }
+}

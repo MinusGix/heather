@@ -30,12 +30,13 @@ import conflict_schema
 import arguments_schema
 import iterator_schema
 import generator_schema
+import statement_schema
 import builtin_schema
 import closure_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "a9c06f3077f8891d42a0235e64ad25c1e284f6853297afc82c7eae98452dc481"
+SNAPSHOT_SHA256 = "9be9b8234a4c098a3f5969c793f82f41acf6a9aebd4e0d826469cf9292d9abda"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"
@@ -623,6 +624,7 @@ GENERATORS = DIRECTORY / "generators.hthr"
 STRING_ITERATOR = DIRECTORY / "string_iterator.hthr"
 GENERATOR_START = DIRECTORY / "generator_start.hthr"
 GENERATOR_BODY = DIRECTORY / "generator_body.hthr"
+STATEMENTS = DIRECTORY / "statements.hthr"
 GENERATOR_YIELD = DIRECTORY / "generator_yield.hthr"
 GENERATOR_METHODS = DIRECTORY / "generator_methods.hthr"
 ARGUMENT_METHODS = DIRECTORY / "arguments_methods.hthr"
@@ -819,6 +821,7 @@ HEADERS = {
     **arguments_schema.INTERNAL,
     **iterator_schema.HEADERS,
     **generator_schema.OPERATIONS,
+    **statement_schema.OPERATIONS,
     IS_CTOR: "IsConstructor ( _argument_: an ECMAScript language value, ): a Boolean",
     PROMOTE: ("MakeConstructor ( _F_: an ECMAScript function object or a built-in function object, "
               "optional _writablePrototype_: a Boolean, optional _prototype_: an Object, ): ~unused~"),
@@ -908,9 +911,11 @@ PRODUCTIONS = {
     **{clause: family.grammar.PRODUCTIONS[clause] for clause, family in syntax_families.BY_CLAUSE.items()},
     **strict_schema.PRODUCTIONS,
     generator_schema.BODY: {generator_schema.PRODUCTION: generator_schema.METHOD},
+    **statement_schema.PRODUCTIONS,
 }
 SDO_HEADERS = {clause: family.grammar.HEADERS[clause] for clause, family in syntax_families.BY_CLAUSE.items()}
 SDO_HEADERS.update(strict_schema.HEADERS)
+SDO_HEADERS.update(statement_schema.SYNTAX)
 SDO_HEADERS[generator_schema.BODY] = generator_schema.BODY_HEADER
 
 

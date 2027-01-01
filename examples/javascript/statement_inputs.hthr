@@ -1,0 +1,25 @@
+// ECMA-262 §6.2.4. Keep the target independent of the result payload.
+// None represents ~empty~. A return or a throw always has a value.
+// A can include specification values as well as ECMAScript values.
+import self::values;
+
+namespace Statement {
+    inductive Effect<A> {
+        Normal(value: Option<A>),
+        Breaking(value: Option<A>),
+        Continuing(value: Option<A>),
+        Returning(value: A),
+        Throwing(value: A),
+    }
+
+    struct Record<A> {
+        effect: Effect<A>,
+        target: Option<JSString>,
+    }
+
+    // The continuation receives the entire completion, even on a throw.
+    // R can be a final answer or a suspension holding that continuation.
+    fn Next<S, R> → Sort { Record<Value> → S → R }
+
+    fn Run<S, R> → Sort { Next<S, R> → S → R }
+}

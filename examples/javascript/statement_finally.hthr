@@ -1,0 +1,82 @@
+// A normal finally value is ignored. An abrupt finally replaces the
+// entire pending completion before the empty-value check.
+import self::statement_payload;
+
+namespace Statement {
+    fn filled(c: Record<Value>) → Record<Value> { c.update_empty(Some(Undefined)) }
+
+    fn select(prior, final: Record<Value>) → Record<Value> {
+        match final.effect {
+            Normal(_) => prior,
+            _ => final,
+        }
+    }
+
+    theorem twice(c: Record<Value>): filled(filled(c)) = filled(c) {
+        rw(filled, c.combine(Some(Undefined), Some(Undefined)));
+        Refl()
+    }
+
+    theorem prefill(c, f: Record<Value>): filled(select(filled(c), f)) = filled(select(c, f)) {
+        rw(select);
+        match f.effect {
+            Normal(_) => twice(c),
+            _ => Refl(),
+        }
+    }
+
+    // An ordinary state transition is one way to implement a block.
+    fn Step<S> → Sort { S → (Record<Value> × S) }
+
+    fn run<S, R>(action: Step<S>) → Run<S, R> {
+        λ k s => {
+            let out := action(s);
+            k(out.fst, out.snd)
+        }
+    }
+
+    theorem finally_result<S, R>(block, cleanup: Step<S>, k: Next<S, R>, s: S):
+        let b := block(s);
+        let f := cleanup(b.snd);
+        try_finally(run(block), run(cleanup), k, s) = k(filled(select(b.fst, f.fst)), f.snd)
+    {
+        rw(try_finally, run, select);
+        match cleanup(block(s).snd).fst.effect {
+            _ => Refl(),
+        }
+    }
+
+    fn caught<S>(handler: Value → Step<S>, out: Record<Value> × S) → Record<Value> × S {
+        match out.fst.effect {
+            Throwing(x) => handler(x, out.snd),
+            _ => out,
+        }
+    }
+
+    theorem catch_result<S, R>(block: Step<S>, handler: Value → Step<S>, k: Next<S, R>, s: S):
+        let c := caught(handler, block(s));
+        try_catch(run(block), λ x => run(handler(x)), k, s) = k(filled(c.fst), c.snd)
+    {
+        rw(try_catch, run, caught);
+        match block(s).fst.effect {
+            _ => Refl(),
+        }
+    }
+
+    theorem combined_result<S, R>(block: Step<S>, handler: Value → Step<S>, cleanup: Step<S>, k: Next<S, R>, s: S):
+        let c := caught(handler, block(s));
+        let f := cleanup(c.snd);
+        try_catch_finally(run(block), λ x => run(handler(x)), run(cleanup), k, s) =
+        k(filled(select(c.fst, f.fst)), f.snd)
+    {
+        rw(try_catch_finally, run, caught, select);
+        match block(s).fst.effect {
+            Throwing(e) => match cleanup(handler(e, block(s).snd).snd).fst.effect {
+                _ => Refl(),
+            },
+            _ => match cleanup(block(s).snd).fst.effect {
+                _ => Refl(),
+            },
+        }
+    }
+}

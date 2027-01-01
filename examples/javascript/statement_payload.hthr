@@ -1,0 +1,77 @@
+// The first present value wins, including ECMAScript undefined.
+// Both steps preserve the incoming control transfer and its target.
+import self::statements;
+
+namespace Statement {
+    inductive Kind {
+        NormalKind,
+        BreakKind,
+        ContinueKind,
+        ReturnKind,
+        ThrowKind,
+    }
+
+    fn Record::kind<A>(c: Record<A>) → Kind {
+        match c.effect {
+            Normal(_) => NormalKind,
+            Breaking(_) => BreakKind,
+            Continuing(_) => ContinueKind,
+            Returning(_) => ReturnKind,
+            Throwing(_) => ThrowKind,
+        }
+    }
+
+    fn Record::payload<A>(c: Record<A>) → Option<A> {
+        match c.effect {
+            Normal(x) => x,
+            Breaking(x) => x,
+            Continuing(x) => x,
+            Returning(x) => Some(x),
+            Throwing(x) => Some(x),
+        }
+    }
+
+    fn prefer<A>(x, y: Option<A>) → Option<A> {
+        match x {
+            None => y,
+            Some(_) => x,
+        }
+    }
+
+    theorem Record::transfer<A>(c: Record<A>, v: Option<A>):
+        let new := c.update_empty(v);
+        new.kind() = c.kind() ∧ new.target = c.target ∧ new.payload() = prefer(c.payload(), v)
+    {
+        rw(update_empty, kind, payload);
+        match c.effect {
+            Normal(x) => match x {
+                _ => ⟨Refl(), Refl(), Refl()⟩,
+            },
+            Breaking(x) => match x {
+                _ => ⟨Refl(), Refl(), Refl()⟩,
+            },
+            Continuing(x) => match x {
+                _ => ⟨Refl(), Refl(), Refl()⟩,
+            },
+            _ => ⟨Refl(), Refl(), Refl()⟩,
+        }
+    }
+
+    theorem Record::combine<A>(c: Record<A>, x, y: Option<A>):
+        c.update_empty(x).update_empty(y) = c.update_empty(prefer(x, y))
+    {
+        rw(update_empty);
+        match c.effect {
+            Normal(v) => match (v, x) {
+                _ => Refl(),
+            },
+            Breaking(v) => match (v, x) {
+                _ => Refl(),
+            },
+            Continuing(v) => match (v, x) {
+                _ => Refl(),
+            },
+            _ => Refl(),
+        }
+    }
+}

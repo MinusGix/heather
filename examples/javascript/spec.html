@@ -483,6 +483,22 @@
         </emu-alg>
       </emu-clause>
 
+      <emu-clause id="sec-updateempty" type="abstract operation">
+        <h1>
+          UpdateEmpty (
+            _completionRecord_: a Completion Record,
+            _value_: any value except a Completion Record,
+          ): a Completion Record
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Assert: If _completionRecord_ is either a return completion or a throw completion, then _completionRecord_.[[Value]] is not ~empty~.
+          1. If _completionRecord_.[[Value]] is not ~empty~, return ? _completionRecord_.
+          1. Return Completion Record { [[Type]]: _completionRecord_.[[Type]], [[Value]]: _value_, [[Target]]: _completionRecord_.[[Target]] }.
+        </emu-alg>
+      </emu-clause>
+
       <emu-clause id="sec-ispropertyreference" type="abstract operation" oldids="ao-ispropertyreference">
         <h1>
           IsPropertyReference (
@@ -6908,6 +6924,33 @@
           It is a Syntax Error if any element of the BoundNames of |CatchParameter| also occurs in the VarDeclaredNames of |Block|<span normative-optional>, unless |CatchParameter| is <emu-grammar>CatchParameter : BindingIdentifier</emu-grammar> and the host is a web browser or otherwise supports <emu-xref href="#sec-variablestatements-in-catch-blocks" title></emu-xref></span>.
         </li>
       </ul>
+    </emu-clause>
+
+    <emu-clause id="sec-try-statement-runtime-semantics-evaluation" type="sdo">
+      <h1>Runtime Semantics: Evaluation</h1>
+      <emu-grammar>TryStatement : `try` Block Catch</emu-grammar>
+      <emu-alg>
+        1. Let _B_ be Completion(Evaluation of |Block|).
+        1. If _B_ is a throw completion, let _C_ be Completion(CatchClauseEvaluation of |Catch| with argument _B_.[[Value]]).
+        1. Else, let _C_ be _B_.
+        1. Return ? UpdateEmpty(_C_, *undefined*).
+      </emu-alg>
+      <emu-grammar>TryStatement : `try` Block Finally</emu-grammar>
+      <emu-alg>
+        1. Let _B_ be Completion(Evaluation of |Block|).
+        1. Let _F_ be Completion(Evaluation of |Finally|).
+        1. If _F_ is a normal completion, set _F_ to _B_.
+        1. Return ? UpdateEmpty(_F_, *undefined*).
+      </emu-alg>
+      <emu-grammar>TryStatement : `try` Block Catch Finally</emu-grammar>
+      <emu-alg>
+        1. Let _B_ be Completion(Evaluation of |Block|).
+        1. If _B_ is a throw completion, let _C_ be Completion(CatchClauseEvaluation of |Catch| with argument _B_.[[Value]]).
+        1. Else, let _C_ be _B_.
+        1. Let _F_ be Completion(Evaluation of |Finally|).
+        1. If _F_ is a normal completion, set _F_ to _C_.
+        1. Return ? UpdateEmpty(_F_, *undefined*).
+      </emu-alg>
     </emu-clause>
 
     <emu-clause id="sec-parameter-lists-static-semantics-early-errors">

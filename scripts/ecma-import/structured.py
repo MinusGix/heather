@@ -62,11 +62,11 @@ def substeps(body, *, anchors=False):
 def evaluation_production(head, grammar):
     """Resolve ESMeta's numeric alternative against the grammar from the same extraction."""
     op = unwrap(head, "SyntaxDirectedOperationHead")
-    require(op["methodName"] == "Evaluation" and op["isStatic"] is False and not op["withParams"]
+    require(op["methodName"] == "Evaluation" and op["isStatic"] is False and op["withParams"] == []
             and op["retTy"] == "unknown", "unexpected Evaluation header")
     target = unwrap(op["target"], "Target")
     lhs, index = target["lhsName"], target["idx"]
-    require(target["subIdx"] == 0, "unexpected optional symbols in production")
+    require(type(target["subIdx"]) is int and target["subIdx"] == 0, "unexpected optional symbols in production")
     headers = re.findall(rf"^{re.escape(lhs)}(?:\[\w+(?:, \w+)*\])? :\n((?:  [^\n]+\n)+)",
                          grammar, re.MULTILINE)
     require(len(headers) == 1, f"missing or ambiguous grammar for {lhs}")

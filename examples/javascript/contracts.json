@@ -31,6 +31,7 @@
     "sec-normalcompletion": 4294,
     "sec-throwcompletion": 4309,
     "sec-returncompletion": 4322,
+    "sec-updateempty": 4335,
     "sec-ispropertyreference": 4391,
     "sec-isunresolvablereference": 4406,
     "sec-issuperreference": 4420,
@@ -243,6 +244,7 @@
     "sec-for-in-and-for-of-statements-static-semantics-early-errors": 22181,
     "sec-switch-statement-static-semantics-early-errors": 22859,
     "sec-try-statement-static-semantics-early-errors": 23160,
+    "sec-try-statement-runtime-semantics-evaluation": 23208,
     "sec-parameter-lists-static-semantics-early-errors": 23291,
     "sec-static-semantics-containsexpression": 23310,
     "sec-static-semantics-issimpleparameterlist": 23417,
@@ -3041,6 +3043,12 @@
       "kind": "syntax",
       "line": 21024,
       "header": "DestructuringAssignmentEvaluation ( _value_: an ECMAScript language value, ): either a normal completion containing ~unused~ or an abrupt completion"
+    },
+    "CatchClauseEvaluation": {
+      "clause": "sec-runtime-semantics-catchclauseevaluation",
+      "kind": "syntax",
+      "line": 23177,
+      "header": "CatchClauseEvaluation ( _thrownValue_: an ECMAScript language value, ): either a normal completion containing either an ECMAScript language value or ~empty~, or an abrupt completion"
     },
     "ContainsExpression": {
       "clause": "sec-static-semantics-containsexpression",

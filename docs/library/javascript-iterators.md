@@ -905,3 +905,75 @@ Node 24.22.3 failed both runs of
 [`generator-created-after-decl-inst.js`](https://github.com/tc39/test262/blob/3bdf15a6e251c469fea90cc613486b84272785a7/test/language/statements/generators/generator-created-after-decl-inst.js),
 which uses `null` and checks the first generator. It passed the other
 38 runs. The other four shells passed all 40 runs each.
+
+## What survives finally?
+
+```js
+function run(trace) {
+  try { throw 1 }
+  catch (x) { return x + 1 }
+  finally { trace.push(3) }
+}
+const trace = []
+const result = run(trace)  // 2
+trace                      // [3]
+```
+
+A normal cleanup keeps the pending return and leaves its own changes
+to the store. Replacing `trace.push(3)` by `return 3` changes the
+function result to 3. A `throw` in the cleanup likewise takes priority.
+The `catch` applies to exceptions from the protected block alone.
+
+The [statement reader](../../scripts/ecma-import/statement_model.py)
+translates every alternative of [`TryStatement`](https://tc39.es/ecma262/#sec-try-statement-runtime-semantics-evaluation).
+It follows the binding of the pending completion through the throwing
+branch, the join with the other branch and the possible replacement by
+a cleanup. The [call index](../../scripts/ecma-import/source_map.py)
+checks the `[[Value]]` read as an argument to `CatchClauseEvaluation`.
+Its receiver is the exception's completion record at that step.
+The [tree reader](../../scripts/ecma-import/statement_tree.py)
+resolves ESMeta's numeric alternative against the grammar, then checks the
+child calls, their markers, the conditional assignments and the final
+`UpdateEmpty` on each path.
+
+[`Record<A>`](../../examples/javascript/statement_inputs.hthr) keeps the
+target label independently of the kind and payload. Empty and present
+values are possible for a normal completion, a break or a continue.
+Returns and throws always carry a value. In particular `Some(Undefined)`
+is distinct from `None`. [`Record::transfer`](../../examples/javascript/statement_payload.hthr)
+shows how `UpdateEmpty` chooses the first present value, preserving the
+kind and target. `Record::combine` shows why filling twice with
+`undefined` has the same effect as filling once.
+
+### When is nesting equivalent?
+
+The [generated rules](../../examples/javascript/statements.hthr) accept
+a continuation. Each child supplies a whole completion and its resulting
+state when it finishes. A yield can save that continuation for later.
+[`combined_result`](../../examples/javascript/statement_finally.hthr)
+gives the full answer for ordinary state transitions. It includes
+labelled transfers from any of the three children.
+
+```js
+try { B() } catch (e) { C(e) } finally { F() }
+try { try { B() } catch (e) { C(e) } } finally { F() }
+```
+
+[`same_result`](../../examples/javascript/statement_nested.hthr)
+proves the equivalence at the level of the three child computations.
+Nesting runs `UpdateEmpty` once more before starting the cleanup.
+The cleanup sees the same state and cannot read the pending completion.
+If it completes normally, `Record::combine` removes the extra fill.
+If it completes abruptly, its own completion replaces both alternatives.
+
+`nested` states the more general version for a chosen relation on
+observations. Each action must preserve that relation when given two
+continuations that agree pointwise. `run_respects` proves the condition
+for **every** ordinary state transition. `catch_respects` and
+`finally_respects` let us compose such actions. This proof requires
+no axiom of function extensionality.
+
+These laws assume the same block, handler and cleanup computations in
+both programs. The importer checks the interface of `CatchClauseEvaluation`.
+Construction of the catch environment, binding the parameter and restoring
+the outer environment are still supplied by that child computation.

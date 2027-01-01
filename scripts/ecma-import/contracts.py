@@ -24,7 +24,7 @@ from call_sites import calls
 from source import DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "b63b4a68e2ae71b3d558a4dfe34bbdda5e4405af31ab41860514d119cb6453fb"
+PIN = "df30f2eb54ceb3529d91e1d78961048ba0170429f072d0670dc0f9ab9f3fee51"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -138,6 +138,7 @@ def pinned(path=PATH):
 TYPES = {
     builtin_schema.BEHAVIOUR: "BuiltinBehaviour", "a built-in function object": "BuiltinFunction",
     "an ECMAScript language value or ~empty~": "Value|Empty",
+    "either an ECMAScript language value or ~empty~": "Value|Empty",
     "a return completion or a throw completion": "ReturnCompletion|ThrowCompletion",
     "a throw completion or a return completion": "ReturnCompletion|ThrowCompletion",
     "a Completion Record": "Completion", "an Iterator Record": "Iterator",
@@ -292,7 +293,7 @@ def contract(name, kind, clause, header):
         result, completion = name, False
     elif out == "a throw completion":
         result, completion = "Never", True
-    elif name in ("IteratorClose", "IteratorCloseAll") and out == "a Completion Record":
+    elif name in ("IteratorClose", "IteratorCloseAll", "UpdateEmpty") and out == "a Completion Record":
         # Preserve normal values, transfers of control and throws alike.
         result, completion = "Completion", True
     elif name == "Evaluation" and out == "a Completion Record":

@@ -33,6 +33,8 @@ import arguments_model
 import arguments_schema
 import generator_schema
 import generator_model
+import statement_model
+import statement_schema
 import iterator_schema
 import iterator_model
 import builtin_model
@@ -211,7 +213,7 @@ def argument(text, expected, variables, catalog):
 
 def slot_type(owner, field):
     # Key and Value are also used by other record types.
-    if owner == "ReturnCompletion|ThrowCompletion" and field == "Value":
+    if owner in ("ReturnCompletion|ThrowCompletion", "ThrowCompletion") and field == "Value":
         return owner, "Value"
     if owner == "Iterator" and field in ("Iterator", "NextMethod", "Done"):
         return owner, {"Iterator": "Object", "NextMethod": "Value", "Done": "Boolean"}[field]
@@ -278,10 +280,6 @@ def infer(expr, variables, catalog):
         if expr not in variables:
             raise ValueError(f"unbound name {expr}")
         return variables[expr]
-    if m := re.fullmatch(r"(.+)\.\[\[(\w+)\]\]", expr):
-        receiver, result = slot_type(infer(m[1], variables, catalog), m[2])
-        argument(m[1], receiver, variables, catalog)
-        return result
     if m := re.fullmatch(r"(?:(?:the (?:first|second|derived)|this) )?\|([A-Za-z][A-Za-z0-9]*)\|", expr):
         if node_type(m[1]) not in NODES:
             raise ValueError(f"unknown parse node {m[1]}")
@@ -340,6 +338,12 @@ def infer(expr, variables, catalog):
             # captured. A ? or ! on the call extracts the payload.
             op = catalog[site.interface]
             return "Completion" if op.completion and not site.marker else op.result
+    # A trailing slot may belong to the argument of an enclosing
+    # syntax-directed call. First prefer a call covering the whole text.
+    if m := re.fullmatch(r"(.+)\.\[\[(\w+)\]\]", expr):
+        receiver, result = slot_type(infer(m[1], variables, catalog), m[2])
+        argument(m[1], receiver, variables, catalog)
+        return result
     raise ValueError(f"no interface type for {expr!r}")
 
 
@@ -1080,6 +1084,33 @@ def check_bytes(rule, catalog):
     return checked
 
 
+def check_statement(rule, catalog):
+    plan = statement_model.read(rule)
+    update = Contract("operation", "", ("Completion", "NonCompletion"), 2, "Completion", True, statement_schema.UPDATE)
+    if catalog["UpdateEmpty"] != update:
+        raise ValueError("expected UpdateEmpty to propagate a whole completion")
+    if rule.clause == statement_schema.UPDATE:
+        return check_typed(rule, catalog, {})
+    evaluation = catalog["Evaluation"]
+    caught = catalog["CatchClauseEvaluation"]
+    if evaluation != Contract("syntax", "Node", (), 0, "Reference|Value", True, "sec-evaluation"):
+        raise ValueError("unexpected Evaluation signature")
+    if caught != Contract("syntax", "Node", ("Value",), 1, "Value|Empty", True,
+                          "sec-runtime-semantics-catchclauseevaluation"):
+        raise ValueError("unexpected CatchClauseEvaluation signature")
+    # Here Evaluation is applied only to statement nodes. Its result
+    # includes returns and labelled jumps, all captured by Completion.
+    local = {**catalog, "Evaluation": Contract("syntax", "Block|Finally", (), 0, "Completion", True, evaluation.clause),
+             "CatchClauseEvaluation": Contract("syntax", "Catch", caught.inputs, 1, caught.result, True, caught.clause)}
+    checked = check_typed(rule, local, {}, plan.after, plan.before)
+    for _, sites in checked.values():
+        for site, data in sites:
+            result = "Value|Empty" if site.name == "CatchClauseEvaluation" else "Completion"
+            if data["result"] != result or data.get("receiver", {}).get("refine"):
+                raise ValueError(f"unexpected statement contract for {site.name}")
+    return checked
+
+
 def check_start(rule, catalog):
     """The two body operations both supply a whole completion to the epilogue."""
     plan = generator_model.read(rule)
@@ -1107,6 +1138,8 @@ def check_start(rule, catalog):
 
 def check_rule(rule, catalog):
     """Visit both branches, including the effects of early return and throw."""
+    if rule.clause in statement_schema.HEADERS:
+        return check_statement(rule, catalog)
     if (rule.clause not in iterator_schema.HEADERS and rule.clause not in generator_schema.HEADERS
             and any(local_marker(line) for line in rule.steps)):
         raise ValueError(f"{rule.label}: unchecked saved completion")

@@ -1,0 +1,102 @@
+// try { B } catch (e) { C } finally { F } and
+// try { try { B } catch (e) { C } } finally { F }.
+// No function extensionality. State which observation relation each
+// action preserves when supplied pointwise related continuations.
+import self::statement_finally;
+
+namespace Statement {
+    fn Related<S, R>(rel: R → R → Sort, k, l: Next<S, R>) → Sort {
+        ∀ c: Record<Value>, ∀ s: S, rel(k(c, s), l(c, s))
+    }
+
+    fn Respects<S, R>(rel: R → R → Sort, action: Run<S, R>) → Sort {
+        ∀ k, l: Next<S, R>, Related(rel, k, l) → ∀ s: S, rel(action(k, s), action(l, s))
+    }
+
+    theorem run_respects<S, R>(rel: R → R → Sort, block: Step<S>): Respects(rel, run(block)) {
+        λ k l h s => h(block(s).fst, block(s).snd)
+    }
+
+    theorem nested<S, R>(
+        rel: R → R → Sort, body: Run<S, R>, handle: Value → Run<S, R>, cleanup: Run<S, R>, k, l: Next<S, R>, s: S,
+        b: Respects(rel, body),
+        h: ∀ e: Value, Respects(rel, handle(e)),
+        f: Respects(rel, cleanup),
+        done: Related(rel, k, l),
+    ): rel(try_catch_finally(body, handle, cleanup, k, s), try_finally(try_catch(body, handle), cleanup, l, s)) {
+        let left := λ (c: Record<Value>) (t: S) => cleanup(
+            λ end u => match end.effect {
+                Normal(_) => k(filled(c), u),
+                _ => k(filled(end), u),
+            },
+            t,
+        );
+        let right := λ (c: Record<Value>) (t: S) => cleanup(
+            λ end u => match end.effect {
+                Normal(_) => l(filled(filled(c)), u),
+                _ => l(filled(end), u),
+            },
+            t,
+        );
+        have clean: Related(rel, left, right) := λ c t => {
+            apply f(_, _, _, t);
+            λ end u => match end.effect {
+                Normal(_) => { rw(twice); done(filled(c), u) },
+                _ => done(filled(end), u),
+            }
+        };
+        rw(try_catch_finally, try_finally, try_catch);
+        apply b(_, _, _, s);
+        λ c t => match c.effect {
+            Throwing(e) => h(e, left, right, clean, t),
+            _ => clean(c, t),
+        }
+    }
+
+    theorem same_result<S, R>(body: Step<S>, handle: Value → Step<S>, cleanup: Step<S>, k: Next<S, R>, s: S):
+        let b := run<S, R>(body);
+        let h := λ (x: Value) => run<S, R>(handle(x));
+        let f := run<S, R>(cleanup);
+        try_catch_finally(b, h, f, k, s) = try_finally(try_catch(b, h), f, k, s)
+    {
+        let eq := λ (x, y: R) => x = y;
+        nested(eq, run(body), λ x => run(handle(x)), run(cleanup), k, k, s,
+            run_respects(eq, body), λ e => run_respects(eq, handle(e)), run_respects(eq, cleanup), λ _ _ => Refl())
+    }
+
+    theorem catch_respects<S, R>(
+        rel: R → R → Sort, body: Run<S, R>, handle: Value → Run<S, R>,
+        b: Respects(rel, body),
+        h: ∀ e: Value, Respects(rel, handle(e)),
+    ): Respects(rel, try_catch(body, handle)) {
+        λ k l done s => {
+            rw(try_catch);
+            apply b(_, _, _, s);
+            λ c t => match c.effect {
+                Throwing(e) => {
+                    apply h(e, _, _, _, t);
+                    λ result u => done(filled(result), u)
+                },
+                _ => done(filled(c), t),
+            }
+        }
+    }
+
+    theorem finally_respects<S, R>(
+        rel: R → R → Sort, body, cleanup: Run<S, R>,
+        b: Respects(rel, body),
+        f: Respects(rel, cleanup),
+    ): Respects(rel, try_finally(body, cleanup)) {
+        λ k l done s => {
+            rw(try_finally);
+            apply b(_, _, _, s);
+            λ prior t => {
+                apply f(_, _, _, t);
+                λ final u => match final.effect {
+                    Normal(_) => done(filled(prior), u),
+                    _ => done(filled(final), u),
+                }
+            }
+        }
+    }
+}

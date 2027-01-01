@@ -102,6 +102,9 @@ import iterator_schema
 import iterator_model
 import generator_schema
 import generator_model
+import statement_model
+import statement_schema
+from source import STATEMENTS
 from source import GENERATOR_BODY, GENERATOR_METHODS, GENERATOR_START, GENERATOR_YIELD, GENERATORS, ITERATORS, STRING_ITERATOR
 import builtin_model
 import builtin_schema
@@ -478,6 +481,8 @@ def emit(algorithm):
             return strict_model.definition(algorithm), None
         if algorithm.clause in REALM_HEADERS:
             return realm_model.operation(algorithm), None
+        if algorithm.clause in statement_schema.HEADERS:
+            return statement_model.read(algorithm).code, None
         if algorithm.clause in generator_schema.HEADERS:
             return generator_model.read(algorithm).code, None
         if algorithm.clause in iterator_schema.HEADERS:
@@ -747,6 +752,8 @@ def destination(algorithm):
         return REFERENCES
     if algorithm.clause in (IS_CTOR, PROMOTE):
         return PROMOTION
+    if algorithm.clause in statement_schema.HEADERS:
+        return STATEMENTS
     if algorithm.clause in generator_schema.HEADERS:
         if algorithm.clause == generator_schema.BODY:
             return GENERATOR_BODY
@@ -787,7 +794,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),
               (PROMOTION, "promotion_inputs"), (BUILTINS, "builtin_inputs"), (ARGUMENT_OBJECTS, "arguments_inputs"),
               (ARGUMENT_METHODS, "arguments_runtime"), (ITERATORS, "iterator_inputs"), (GENERATORS, "generator_start"),
-              (GENERATOR_BODY, "generator_call"),
+              (GENERATOR_BODY, "generator_call"), (STATEMENTS, "statement_inputs"),
               (GENERATOR_START, "generator_activation"), (GENERATOR_YIELD, "generator_list"), (GENERATOR_METHODS, "generator_execute"),
               (STRING_ITERATOR, "generator_substring"),
               (CLOSURES, "closure_inputs"), (REALMS, "realm_data"), (CREATION, "creation_data"), (CONSTRUCTORS, "constructor_data"), (BIGINT_CONVERSIONS, "order"),
