@@ -111,14 +111,12 @@ namespace Follows {
         Shift::shiftWithFlags(c, k, λ a => ShiftOp::apply(a, k, op), Ndd::inPlace(d), λ a x => ShiftOp::loose(sz.bits(), k, op).bind(λ l => FlagEffect::write(shiftChange(sz, op, k, c.isDirect(Ndd::inPlace(d)), a, x, l), e)))
     }
 
-    fn shiftDoes(op: ShiftOp, sz: Size, d: RegMem(sz), c: ShiftCount, e: FlagEffect, k: ℕ, u: Undefined) → Act(Unit) {
-        Act::update(d, λ a => ShiftOp::apply(a, k, op)).bind(λ a => if beq(k, 0) { Act::pure(()) } else { Act::effect(u.flags, shiftChange(sz, op, k, c.isDirect(Ndd::inPlace(d)), a, ShiftOp::apply(a, k, op), Act::loose(u, sz.bits(), k, op)), e) })
-    }
-
     theorem shift_known(
         cx: Running, op: ShiftOp, sz: Size, d: RegMem(sz), c: ShiftCount, e: FlagEffect, k: ℕ, v: View,
-        keeps: (u: Undefined) → Persists(cx, shiftDoes(op, sz, d, c, e, k, u)(v).view.flags),
-    ): From(cx, false, true, v, shiftBody(op, sz, d, c, e, k), shiftDoes(op, sz, d, c, e, k)) {
+        keeps: (u: Undefined) → Persists(cx, Act::shiftBy(op, sz, d, c.isDirect(Ndd::inPlace(d)), e, k, u)(v).view.flags),
+    ):
+        From(cx, false, true, v, shiftBody(op, sz, d, c, e, k), Act::shiftBy(op, sz, d, c.isDirect(Ndd::inPlace(d)), e, k))
+    {
         let f := λ (k: ℕ, a: Bits(sz.bits())) => ShiftOp::apply(a, k, op);
         let direct := c.isDirect(Ndd::inPlace(d));
         let flags :=
@@ -128,34 +126,48 @@ namespace Follows {
         shift_with_flags(cx, d, c, k, f, shift_none(sz, op), flags, g, λ b a => shift_flags(cx, b := b, sz, op, k, direct, a, f(k, a), e), v, keeps)
     }
 
+    // The instruction decodes its input before dispatching. Act can pass
+    // the decoded value directly. The pure step adds no needs.
+    theorem step_map<A, B, C>(
+        { cx: Running }, { a, b, c: Bool }, code: Sem(B), f: B → Sem(C), x: Act(A), g: A → B, y: B → Undefined → Act(C),
+        v: View,
+        first: From(cx, a, b, v, code, λ _ => x.bind(λ t => Act::pure(g(t)))),
+        next: From(cx, b, c, x(v).view, f(g(x(v).value)), y(g(x(v).value))),
+    ): From(cx, a, c, v, code.bind(f), λ u => x.bind(λ t => y(g(t), u))) {
+        let t := x.bind(λ i => Act::pure(g(i)));
+        let long := λ (u: Undefined) => t.bind(λ j => y(j, u));
+        let goal := λ (u: Undefined) => x.bind(λ i => y(g(i), u));
+        covered_from(
+            cx := cx,
+            a := a,
+            b := c,
+            v,
+            code.bind(f),
+            long,
+            goal,
+            λ u => covers(long(u)(v), goal(u)(v), Refl(), Refl(), λ met => {
+                let rest := y(g(x(v).value), u, x(v).view).needs;
+                let needs := each_append(x(v).needs, rest, met);
+                each_join(x(v).needs ++ [], rest, each_nil(x(v).needs, needs.fst), needs.snd)
+            }),
+            step(cx := cx, a := a, b := b, c := c, code, f, t, y, v, first, next),
+        )
+    }
+
+    theorem read_masked(cx: Running, sz: Size, c: ShiftCount, v: View):
+        From(cx, false, false, v, c.masked(sz), λ _ => Act::count(c).bind(λ x => Act::pure(Act::shiftCount(sz, x))))
+    {
+        let mask := Act::shiftCount(sz);
+        then(cx := cx, a := false, b := false, c := false, c.read(), λ x => Sem::pure(mask(x)), Act::count(c), λ x _ => Act::pure(mask(x)), count(cx, c), λ x => pure(cx := cx, b := false, mask(x)))(v)
+    }
+
     theorem shift_masked(
         cx: Running, op: ShiftOp, sz: Size, d: RegMem(sz), c: ShiftCount, e: FlagEffect, v: View,
         keeps: (u: Undefined) → Persists(cx, Act::shift(u, Shift::shift(op, sz, Ndd::inPlace(d), c, e))(v).view.flags),
     ):
         From(cx, false, true, v, Shift::shift(op, sz, Ndd::inPlace(d), c, e).run(), λ u => Act::shift(u, Shift::shift(op, sz, Ndd::inPlace(d), c, e)))
     {
-        let mask := λ (x: Bits(8)) => x.field(0, Scalar::countBits(sz));
-        let masked := Act::count(c).bind(λ x => Act::pure(mask(x)));
-        let long := λ (u: Undefined) => masked.bind(λ k => shiftDoes(op, sz, d, c, e, k, u));
-        let goal := λ (u: Undefined) => Act::shift(u, Shift::shift(op, sz, Ndd::inPlace(d), c, e));
-        let k := masked(v).value;
-        let v' := masked(v).view;
-        have first: From(cx, false, false, v, c.masked(sz), λ _ => masked) :=
-            then(cx := cx, a := false, b := false, c := false, c.read(), λ x => Sem::pure(mask(x)), Act::count(c), λ x _ => Act::pure(mask(x)), count(cx, c), λ x => pure(cx := cx, b := false, mask(x)))(v);
-        covered_from(
-            cx := cx,
-            a := false,
-            b := true,
-            v,
-            Shift::shift(op, sz, Ndd::inPlace(d), c, e).run(),
-            long,
-            goal,
-            λ u => covers(long(u)(v), goal(u)(v), Refl(), Refl(), λ met => {
-                let needs := each_append(Act::count(c)(v).needs, shiftDoes(op, sz, d, c, e, k, u)(v').needs, met);
-                each_join(Act::count(c)(v).needs ++ [], shiftDoes(op, sz, d, c, e, k, u)(v').needs, each_nil(Act::count(c)(v).needs, needs.fst), needs.snd)
-            }),
-            step(cx := cx, a := false, b := false, c := true, c.masked(sz), shiftBody(op, sz, d, c, e), masked, λ k u => shiftDoes(op, sz, d, c, e, k, u), v, first, shift_known(cx, op, sz, d, c, e, k, v', keeps)),
-        )
+        step_map(cx := cx, a := false, b := false, c := true, c.masked(sz), shiftBody(op, sz, d, c, e), Act::count(c), Act::shiftCount(sz), Act::shiftBy(op, sz, d, c.isDirect(Ndd::inPlace(d)), e), v, read_masked(cx, sz, c, v), shift_known(cx, op, sz, d, c, e, Act::shiftCount(sz, Act::count(c)(v).value), Act::count(c)(v).view, keeps))
     }
 
     theorem shiftx(cx: Running, plain: PlainShift, size: Size32Up, dst: Gpr, src: RegMem(size.size()), c: Gpr):

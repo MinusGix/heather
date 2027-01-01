@@ -1222,28 +1222,33 @@ namespace Keeps {
         }
     }
 
+    theorem shifted(
+        u: Undefined, op: ShiftOp, sz: Size, d: RegMem(sz), direct: Bool, e: FlagEffect, k: ℕ, a: Bits(sz.bits()),
+        none: Bool,
+    ): Keeps(Touched::dest(d, true), Act::shifted(op, sz, direct, e, k, a, none, u)) {
+        match none {
+            true => pure(()),
+            false => effect(u.flags, _, e, Touched::dest_flags(d, true)),
+        }
+    }
+
+    theorem shift_by(
+        u: Undefined, op: ShiftOp, sz: Size, d: RegMem(sz), direct: Bool, e: FlagEffect, k: ℕ,
+    ): Keeps(Touched::dest(d, true), Act::shiftBy(op, sz, d, direct, e, k, u)) {
+        let f := λ (a: Bits(sz.bits())) => ShiftOp::apply(a, k, op);
+        bind(Act::update(d, f), λ a => Act::shifted(op, sz, direct, e, k, a, beq(k, 0), u), update(d, f, Touched::dest_reaches(d, true)), λ a => shifted(u, op, sz, d, direct, e, k, a, beq(k, 0)))
+    }
+
+    theorem in_place_shift(u: Undefined, op: ShiftOp, sz: Size, d: RegMem(sz), c: ShiftCount, e: FlagEffect):
+        Keeps(Touched::dest(d, true), Act::shift(u, Shift::shift(op, sz, Ndd::inPlace(d), c, e)))
+    {
+        bind(Act::count(c), λ x => Act::shiftBy(op, sz, d, c.isDirect(Ndd::inPlace(d)), e, Act::shiftCount(sz, x), u), count(c), λ x => shift_by(u, op, sz, d, c.isDirect(Ndd::inPlace(d)), e, Act::shiftCount(sz, x)))
+    }
+
     theorem shift(u: Undefined, i: Shift): Keeps(Instr::shift(i).touches(), Act::shift(u, i)) {
         match i {
             shift(op, sz, d, c, e) => match d {
-                inPlace(d) => {
-                    let mask := λ (c': Bits(8)) => c'.field(0, Scalar::countBits(sz));
-                    let last := λ (k: ℕ, a: Bits(sz.bits()), none: Bool) => if none {
-                        Act::pure(())
-                    } else {
-                        let x := ShiftOp::apply(a, k, op);
-                        Act::effect(u.flags, ShiftOp::flags(a, x, k, ShiftOp::carry(a, x, k, op), c.isDirect(Ndd::inPlace(d)), Act::loose(u, sz.bits(), k, op), op), e)
-                    };
-                    let rest :=
-                        λ (k: ℕ) => Act::update(d, λ a => ShiftOp::apply(a, k, op)).bind(λ a => last(k, a, beq(k, 0)));
-                    let t := Touched::dest(d, true);
-                    have ends: (k: ℕ, a: Bits(sz.bits()), none: Bool) → Keeps(t, last(k, a, none)) := λ k a none => match none {
-                        true => pure(()),
-                        false => effect(u.flags, _, e, Touched::dest_flags(d, true)),
-                    };
-                    have rests: (k: ℕ) → Keeps(t, rest(k)) :=
-                        λ k => bind(Act::update(d, λ a => ShiftOp::apply(a, k, op)), λ a => last(k, a, beq(k, 0)), update(d, λ a => ShiftOp::apply(a, k, op), Touched::dest_reaches(d, true)), λ a => ends(k, a, beq(k, 0)));
-                    bind(Act::count(c), λ c' => rest(mask(c')), count(c), λ c' => rests(mask(c')))
-                },
+                inPlace(d) => in_place_shift(u, op, sz, d, c, e),
                 _ => never(()),
             },
             shiftx(plain, size, dst, src, c) => {

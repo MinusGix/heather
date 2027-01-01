@@ -574,28 +574,9 @@ namespace Again {
         bind(Act::unlocked(d), λ d u => Act::update(d, λ a => UnaryOp::apply(a, op)).bind(λ a => Act::effect(u.flags, change(a), e)), Blind::unlocked(d), λ d => bind(Act::update(d, λ a => UnaryOp::apply(a, op)), λ a u => Act::effect(u.flags, change(a), e), Blind::update(d, λ a => UnaryOp::apply(a, op)), λ a => effect(λ _ => change(a), e, unary_flags(a, UnaryOp::apply(a, op), op))))
     }
 
-    // The flags of a shift by `k`; none if it is zero.
-    fn shifted(
-        op: ShiftOp,
-        sz: Size,
-        direct: Bool,
-        e: FlagEffect,
-        k: ℕ,
-        a: Bits(sz.bits()),
-        none: Bool,
-        u: Undefined,
-    ) → Act(Unit) {
-        if none {
-            Act::pure(())
-        } else {
-            let x := ShiftOp::apply(a, k, op);
-            Act::effect(u.flags, ShiftOp::flags(a, x, k, ShiftOp::carry(a, x, k, op), direct, Act::loose(u, sz.bits(), k, op), op), e)
-        }
-    }
-
     theorem shifted_again(
         op: ShiftOp, sz: Size, direct: Bool, e: FlagEffect, k: ℕ, a: Bits(sz.bits()), none: Bool,
-    ): Again(shifted(op, sz, direct, e, k, a, none)) {
+    ): Again(Act::shifted(op, sz, direct, e, k, a, none)) {
         match none {
             true => pure,
             false =>
@@ -603,20 +584,16 @@ namespace Again {
         }
     }
 
-    fn shiftBy(op: ShiftOp, sz: Size, d: RegMem(sz), direct: Bool, e: FlagEffect, k: ℕ, u: Undefined) → Act(Unit) {
-        Act::update(d, λ a => ShiftOp::apply(a, k, op)).bind(λ a => shifted(op, sz, direct, e, k, a, beq(k, 0), u))
-    }
-
     theorem shift_by(
         op: ShiftOp, sz: Size, d: RegMem(sz), direct: Bool, e: FlagEffect, k: ℕ,
-    ): Again(shiftBy(op, sz, d, direct, e, k)) {
-        bind(Act::update(d, λ a => ShiftOp::apply(a, k, op)), λ a => shifted(op, sz, direct, e, k, a, beq(k, 0)), Blind::update(d, λ a => ShiftOp::apply(a, k, op)), λ a => shifted_again(op, sz, direct, e, k, a, beq(k, 0)))
+    ): Again(Act::shiftBy(op, sz, d, direct, e, k)) {
+        bind(Act::update(d, λ a => ShiftOp::apply(a, k, op)), λ a => Act::shifted(op, sz, direct, e, k, a, beq(k, 0)), Blind::update(d, λ a => ShiftOp::apply(a, k, op)), λ a => shifted_again(op, sz, direct, e, k, a, beq(k, 0)))
     }
 
     theorem shift(op: ShiftOp, sz: Size, d: RegMem(sz), c: ShiftCount, e: FlagEffect):
         Again(λ u => Act::shift(u, Shift::shift(op, sz, Ndd::inPlace(d), c, e)))
     {
-        bind(Act::count(c), λ c' => shiftBy(op, sz, d, c.isDirect(Ndd::inPlace(d)), e, c'.field(0, Scalar::countBits(sz))), Blind::count(c), λ c' => shift_by(op, sz, d, c.isDirect(Ndd::inPlace(d)), e, c'.field(0, Scalar::countBits(sz))))
+        bind(Act::count(c), λ c' => Act::shiftBy(op, sz, d, c.isDirect(Ndd::inPlace(d)), e, Act::shiftCount(sz, c')), Blind::count(c), λ c' => shift_by(op, sz, d, c.isDirect(Ndd::inPlace(d)), e, Act::shiftCount(sz, c')))
     }
 }
 

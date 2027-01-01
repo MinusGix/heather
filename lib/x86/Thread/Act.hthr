@@ -659,18 +659,36 @@ namespace Act {
         }
     }
 
-    // A shift by zero keeps the flags. After a longer shift some flags are undefined.
+    // The flags of a shift by `k`; none if it is zero.
+    fn shifted(
+        op: ShiftOp,
+        sz: Size,
+        direct: Bool,
+        e: FlagEffect,
+        k: ℕ,
+        a: Bits(sz.bits()),
+        none: Bool,
+        u: Undefined,
+    ) → Act(Unit) {
+        if none {
+            pure(())
+        } else {
+            let x := ShiftOp::apply(a, k, op);
+            effect(u.flags, ShiftOp::flags(a, x, k, ShiftOp::carry(a, x, k, op), direct, loose(u, sz.bits(), k, op), op), e)
+        }
+    }
+
+    fn shiftBy(op: ShiftOp, sz: Size, d: RegMem(sz), direct: Bool, e: FlagEffect, k: ℕ, u: Undefined) → Act(Unit) {
+        update(d, λ a => ShiftOp::apply(a, k, op)).bind(λ a => shifted(op, sz, direct, e, k, a, beq(k, 0), u))
+    }
+
+    fn shiftCount(sz: Size, x: Bits(8)) → ℕ { x.field(0, Scalar::countBits(sz)) }
+
+    // Decode and mask the count once, before updating the destination.
     fn shift(u: Undefined, i: Shift) → Act(Unit) {
         match i {
-            shift(op, size, inPlace(d), c, e) => count(c).bind(λ c' => {
-                let k := c'.field(0, Scalar::countBits(size));
-                update(d, λ a => ShiftOp::apply(a, k, op)).bind(λ a => if beq(k, 0) {
-                    pure(())
-                } else {
-                    let x := ShiftOp::apply(a, k, op);
-                    effect(u.flags, ShiftOp::flags(a, x, k, ShiftOp::carry(a, x, k, op), c.isDirect(Ndd::inPlace(d)), loose(u, size.bits(), k, op), op), e)
-                })
-            }),
+            shift(op, size, inPlace(d), c, e) =>
+                count(c).bind(λ c' => shiftBy(op, size, d, c.isDirect(Ndd::inPlace(d)), e, shiftCount(size, c'), u)),
             shiftx(plain, size, dst, src, c) =>
                 gpr(c).bind(λ c => readRegMem(src).bind(λ x => writeGpr(size.size(), dst, ShiftOp::apply(x, c.field(0, Scalar::countBits(size.size())), plain.op())))),
             rorx(size, dst, src, c) =>
