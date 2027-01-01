@@ -33,6 +33,21 @@ HEATHER_LIB_DIR="$root/lib" "$root/scripts/capped" "$root/target/debug/heather" 
 
 At the code used for the Wave A run through `fedc95fe3`, a hit took 4.95 CPU seconds (3.86 user and 1.09 system). A build with `--timings` took 42 CPU seconds and 903 MiB peak RSS. That option bypasses the finished build in `compile::once` but still uses the module cache. Its largest entries involved reading the cache and planning imports. Phases on different threads overlap. The box was busy, so compare again when idle before estimating savings. In particular, even a hit constructs the first set of questions, discovers its files and computes an identity from their contents.
 
+## Import discovery
+
+On the repeated build above, `strace -f -c -e trace=statx` counted 108,953 metadata queries. Five paths accounted for 100,065 of them. The library's `x86` directory was queried 51,236 times, `self` and `self.hthr` 17,292 times each, `std` 10,593 times and `native` 3,652 times.
+
+`Roots::holding` checks which of two roots has the first component of an import. When a library file imports another, both choices are the library. Also, the check for a missing standard library only needs to consult the file system if the library is missing. Neither change caches whether a project has a local file.
+
+In separate measurements of one discovery pass, a single worker found the same paths, texts, module names, import order and entry and library flags before and after. The counts below are calls to `statx`.
+
+| Roots of the import search | Files | Before | After |
+| --- | ---: | ---: | ---: |
+| The entry file and `native::{native, forms, copies, machine::names}` | 624 | 21,944 | 632 |
+| Those files and the 16 modules in [PROGRAM](../crates/k1-cli/src/build/native/program.rs) | 1,028 | 52,263 | 1,117 |
+
+These counts measure redundant lookups. The second case took 2.14 and 2.41 CPU seconds respectively in a single pair on a busy host. System time fell from 0.50 to 0.25 seconds. Measure a complete build on an idle machine before estimating elapsed time saved.
+
 ## Next check
 
 Compare one and two test binaries with one and four test threads on the same machine, separating hits from builds after a change. Measure file discovery, import planning and reading cached modules. Preserve the existing proof, execution, replay, error and resource checks, and test edits that invalidate an answer. Account for nested workers in `scripts/race` and the compiler. The suite monitor also spent a quarter of a CPU scanning unrelated processes on this host. That part was addressed in `b52b7c6eb`.

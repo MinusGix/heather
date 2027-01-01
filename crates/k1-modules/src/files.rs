@@ -91,7 +91,9 @@ impl Roots {
     fn holding(&self, from: &Path, names: &[&str]) -> &Path {
         let own = self.of(from);
         match &self.library {
-            Ok(library) if !has(own, names[0]) && has(library, names[0]) => library,
+            // A library file can only import from the library. Looking up
+            // each first component on disk would choose the same folder.
+            Ok(library) if own != library && !has(own, names[0]) && has(library, names[0]) => library,
             _ => own,
         }
     }
@@ -229,7 +231,7 @@ fn resolve_import_cached(roots: &Roots, path: &Path, names: &[&str], cache: Opti
     target.extend(rest);
     target.set_extension("hthr");
     let fail = |reason: String| format!("cannot import {} ({}): {reason}", names.join("::"), target.display());
-    if names[0] == "std" && !target.is_file() && let Err(missing) = &roots.library && !missing.is_empty() {
+    if names[0] == "std" && let Err(missing) = &roots.library && !missing.is_empty() && !target.is_file() {
         return Err(format!("cannot import {}: {missing}", names.join("::")));
     }
     let resolved = canonical_cached(&target, cache).map_err(|e| fail(match e.kind() {

@@ -26,6 +26,33 @@ impl Drop for Cache {
     fn drop(&mut self) { fs::remove_dir_all(&self.0).unwrap() }
 }
 
+#[test]
+fn an_import_starts_in_the_folder_of_its_author() {
+    use heather_k1_modules::files::Roots;
+    let home = Cache::new();
+    let dir = home.0.canonicalize().unwrap();
+    let (project, lib) = (dir.join("src"), dir.join("lib"));
+    for root in [&project, &lib] {
+        fs::create_dir_all(root.join("std")).unwrap();
+        fs::write(root.join("std/value.hthr"), "").unwrap();
+    }
+    let roots = Roots::new(&project, &Ok(lib.clone())).unwrap();
+    let resolve = |from, names: &[&str]| roots.resolve_import_path(from, names).unwrap();
+    let main = project.join("main.hthr");
+    let caller = lib.join("std/uses.hthr");
+    assert_eq!(resolve(&main, &["std", "value"]), project.join("std/value.hthr"));
+    assert_eq!(resolve(&caller, &["std", "value"]), lib.join("std/value.hthr"));
+    assert_eq!(resolve(&caller, &["self", "value"]), lib.join("std/value.hthr"));
+    // A library module is visible to the project until it has its own.
+    fs::write(lib.join("extra.hthr"), "").unwrap();
+    assert_eq!(resolve(&main, &["extra"]), lib.join("extra.hthr"));
+    fs::write(project.join("extra.hthr"), "").unwrap();
+    assert_eq!(resolve(&main, &["extra"]), project.join("extra.hthr"));
+    let missing = Roots::new(&project, &Err("no library".into())).unwrap();
+    assert_eq!(missing.resolve_import_path(&main, &["std", "value"]).unwrap(), project.join("std/value.hthr"));
+    assert_eq!(missing.resolve_import_path(&main, &["std", "missing"]).unwrap_err(), "cannot import std::missing: no library");
+}
+
 const CORE: &str = "
     fn step(x: Nat) -> Nat { x }
     theorem witness(): 1 == 1 { Refl(1) }
