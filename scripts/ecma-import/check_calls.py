@@ -1092,9 +1092,14 @@ def check_statement(rule, catalog):
     if rule.clause == statement_schema.UPDATE:
         return check_typed(rule, catalog, {})
     evaluation = catalog["Evaluation"]
-    caught = catalog["CatchClauseEvaluation"]
     if evaluation != Contract("syntax", "Node", (), 0, "Reference|Value", True, "sec-evaluation"):
         raise ValueError("unexpected Evaluation signature")
+    if rule.clause in (statement_schema.BLOCK, statement_schema.EMPTY):
+        # ? extracts the normal value (possibly ~empty~) of the left
+        # child. Completion captures the full result of the right child.
+        slot = Contract("syntax", "StatementList|StatementListItem", (), 0, "Value|Empty", True, evaluation.clause)
+        return check_typed(rule, {**catalog, "Evaluation": slot}, {}, plan.after, plan.before)
+    caught = catalog["CatchClauseEvaluation"]
     if caught != Contract("syntax", "Node", ("Value",), 1, "Value|Empty", True,
                           "sec-runtime-semantics-catchclauseevaluation"):
         raise ValueError("unexpected CatchClauseEvaluation signature")

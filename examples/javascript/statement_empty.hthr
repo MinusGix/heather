@@ -1,0 +1,74 @@
+// An empty statement and an empty block have the same completion.
+// At the beginning of a statement list they cannot affect a later item.
+// At the end they preserve the value of an earlier expression.
+import self::statement_sequence;
+
+namespace Statement {
+    theorem blank<S, R>: empty_statement<S, R> = empty_block<S, R> { Refl() }
+
+    theorem before<S, R>(
+        rel: R → R → Sort, item: Run<S, R>, k, l: Next<S, R>, s: S,
+        step: Respects(rel, item),
+        done: Related(rel, k, l),
+    ): rel(sequence(empty_statement, item, k, s), item(l, s)) {
+        apply step(λ c t => k(c.update_empty(None), t), l, _, s);
+        λ c t => { rw(keep_empty); done(c, t) }
+    }
+
+    theorem skip_after<S, R>(
+        rel: R → R → Sort, item: Run<S, R>, k, l: Next<S, R>, s: S,
+        step: Respects(rel, item),
+        done: Related(rel, k, l),
+    ):
+        rel(sequence(item, empty_block, k, s), item(
+            λ c t => match c.effect {
+                Normal(o) => l(Record::mk(Normal(o), None), t),
+                _ => l(c, t),
+            },
+            s,
+        ))
+    {
+        apply step(follow(empty_block, k), _, _, s);
+        λ c t => {
+            rw(follow);
+            match c.effect {
+                Normal(o) => done(Record::mk(Normal(o), None), t),
+                _ => done(c, t),
+            }
+        }
+    }
+
+    fn atom<S, R>(o: Option<Value>) → Run<S, R> {
+        λ k s => k(Record::mk(Normal(o), None), s)
+    }
+
+    fn holes<S, R>(n: ℕ) → Run<S, R> → Run<S, R> {
+        match n {
+            0 => λ a => a,
+            Succ(_) with (more) => λ a => more(sequence(a, empty_statement)),
+        }
+    }
+
+    theorem tail_value<S, R>(n: ℕ, o: Option<Value>, k: Next<S, R>, s: S):
+        holes(n, atom(o), k, s) = k(Record::mk(Normal(o), None), s)
+    {
+        match n {
+            0 => Refl(),
+            Succ(_) with (ih) => ih,
+        }
+    }
+
+    theorem replace_value<S, R>(earlier: Option<Value>, v: Value, k: Next<S, R>, s: S):
+        sequence(atom(earlier), atom(Some(v)), k, s) = k(Record::mk(Normal(Some(v)), None), s)
+    {
+        Refl()
+    }
+
+    theorem undefined_is_present<S>(s: S):
+        let k := λ (c: Record<Value>) (_: S) => c.payload();
+        sequence(atom(Some(Null)), empty_block, k, s) ≠ sequence(atom(Some(Null)), atom(Some(Undefined)), k, s)
+    {
+        have apart: Some(Null) ≠ Some(Undefined) := by decide;
+        apart
+    }
+}

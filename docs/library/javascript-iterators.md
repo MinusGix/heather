@@ -1030,6 +1030,47 @@ scripts/capped target/release/heather check --root examples/javascript examples/
 python3 scripts/ecma-import/test.py Check.test_compiling_suspensions_preserves_exit_and_every_resume
 ```
 
-This is a compiler for finite suspension trees. The example builds its
-child actions from supplied values. Parsing source text, evaluating those
-expressions and deriving their sequencing from the grammar are separate tasks.
+The compiler takes finite suspension trees. The example constructs the
+two yields and return from supplied values. The [list rule](#why-does-an-empty-block-keep-a-value)
+sequences the first yield and return. Parsing source text and evaluating
+the three expressions remain separate tasks.
+
+## Why does an empty block keep a value?
+
+```js
+eval("1;;;;")       // 1
+eval("1;{}")        // 1
+eval("null;{}")     // null
+eval("null;void 0") // undefined
+```
+
+The last two snippets differ by a single completion. Evaluating `{}`
+produces a normal completion with `~empty~`. Evaluating `void 0`
+produces a normal completion with a **present** value, `undefined`.
+The [generated StatementList rule](../../examples/javascript/statements.hthr)
+propagates an abrupt prefix immediately. For a normal prefix, it captures
+the next item and calls `UpdateEmpty` with the prefix's payload. This
+also works for labelled jumps.
+
+[`tail_value`](../../examples/javascript/statement_empty.hthr) proves
+that any number of trailing semicolons keeps the preceding payload.
+`undefined_is_present` distinguishes the last two cases above, given
+the expression results. These are laws of statement evaluation. The
+model here starts after parsing and excludes the outer `eval` call.
+
+[`stop`](../../examples/javascript/statement_sequence.hthr) permits
+an arbitrary later computation. Even a computation that could suspend
+never starts after a transfer. `labelled` follows `break` through the
+fill, including its original label and the second child's final state.
+`associative` permits regrouping three computations that respect the
+chosen observation relation. When two consecutive items are empty,
+`Record::combine` ensures they carry the same earlier value under both
+groupings. `group_steps` gives equality for arbitrary ordinary state
+transitions.
+
+The two source bodies for `{}` and `;` consist of the identical step
+`Return ~empty~.` The [ESMeta reader](../../scripts/ecma-import/statement_tree.py)
+checks the grammar's left-hand side, alternative and optional statement
+list before selecting a body. Zero means absent and one means present
+for a single optional nonterminal. A second optional symbol needs an
+explicit rule for the ordering of those bits.

@@ -20,7 +20,7 @@ both directions of the general claim. For necessity, give the two operators
 a right operand that throws. If just one reads it, one result is a value
 and the other is a throw.
 
-The [generated index](../../examples/javascript/README.md) links all 676 algorithms to
+The [generated index](../../examples/javascript/README.md) links all 679 algorithms to
 source lines in the pinned standard and to the definitions and proofs
 they generate. The experiment uses the
 [2026 edition of ECMA-262](https://github.com/tc39/ecma262/tree/0248456c758431e4bb8e5d26333ff1865123c9cd).
@@ -222,11 +222,11 @@ invalidates both uses. The guard in the array definition method
 supplies the same fact independently.
 
 The [call checker](../../scripts/ecma-import/check_calls.py) visits
-the 2,957 numbered steps and indexes 732 conditions and 128 assertions.
+the 2,962 numbered steps and indexes 732 conditions and 128 assertions.
 It checks the kind of call, receiver, arity including optional arguments,
-input types and completion markers at 1,200 sites. Of these calls 464
+input types and completion markers at 1,204 sites. Of these calls 466
 propagate an abrupt completion with `?`. The 88 `!` sites each require an
-individual explanation of normal completion. Sixteen calls are saved by
+individual explanation of normal completion. Seventeen calls are saved by
 `Completion`. The [iterator index](javascript-iterators.md#follow-one-saved-result)
 tracks fifteen reads of saved results, including two `!` reads
 justified by an earlier throw test and return. Three `?` reads in the
@@ -1749,7 +1749,7 @@ adds an alternative set of rules from a Stage 3 proposal. Run
 `scripts/ecma-import/nonextensible.py --edits` to see the deletions
 and insertions next to their generated definitions. Its separate
 namespace lets a theorem quantify over both versions at once. The
-676-rule count covers the released algorithms only.
+679-rule count covers the released algorithms only.
 
 ### Reviewing another edition
 
@@ -1780,7 +1780,7 @@ same dependency. Changing the test for a non-configurable proxy key
 breaks the comparison at `classify`.
 
 Comparing the selected clauses caught several changes in [a later draft](https://github.com/tc39/ecma262/blob/db75a09a00ea648ad4e66657162e7b43f21922f8/spec.html).
-Of 415 shared clauses, 297 changed. Several variables were renamed,
+Of 417 shared clauses, 298 changed. Several variables were renamed,
 including the parameter of `ToBoolean`. In `CreateListFromArrayLike`,
 `~all~` became `~any~`. The heading determines the accepted spelling
 in the body. The comparison checks the default and the mode that
@@ -1791,7 +1791,7 @@ The reader accepts `[[Getter]]` and `[[Setter]]` as the new spellings of
 the accessor fields. For private elements these names must agree with
 the field table of that edition. The draft already uses both corrected
 steps of loose equality and folds the finiteness check into the mixed
-numeric guard. Of the 673 surviving rules, 666 agreed directly, including the additional
+numeric guard. Of the 676 surviving rules, 669 agreed directly, including the additional
 definitions for loop iteration, hint strings and the pure part of
 `ToString`. Changing `null` to `+0` in the test above breaks the
 agreement proof for `??`.
@@ -1917,7 +1917,7 @@ mode and the error class on the coercing path. That last change leaves
 the Date call unaffected and still fails the helper comparison.
 
 Going back to [ECMAScript 2025](https://github.com/tc39/ecma262/blob/84b38ad852ff426795fa29cebc06949027336c64/spec.html)
-changed 205 of the 414 clauses present in both editions. The two Map
+changed 205 of the 416 clauses present in both editions. The two Map
 insertion methods, `IteratorCloseAll` and `IsGrowableSharedArrayBuffer`
 have no earlier body. The review tool reports their
 absence only for this exact digest. The following changes deserve particular care.
@@ -2014,7 +2014,7 @@ absence only for this exact digest. The following changes deserve particular car
   completion. Conversion agrees for arbitrary receivers before storage
   of the different closures.
 
-The review reports 660 direct comparisons after corrections and twelve
+The review reports 663 direct comparisons after corrections and twelve
 qualified ones.
 
 The result compares **translations**. It cannot validate the translator
@@ -2066,16 +2066,16 @@ by merged [#3806](https://github.com/tc39/ecma262/pull/3806).
 
 The full-file inventory counts 2,218 `emu-alg` blocks after omitting
 blocks marked `example`, and 14,170 numbered lines. The selection covers
-677 blocks and 2,957 lines. The extra block is inside the String row
+680 blocks and 2,962 lines. The extra block is inside the String row
 of `ToBigInt`. Block, line, production and operation counts
 differ. A single line can contain an entire conditional return. These
 counts describe the input syntax and say nothing about conformance.
 
 | Leading word after a step annotation | Selected | Full file | What still needs work |
 |---|---:|---:|---|
-| Let | 862 | 4,836 | Type inference for records, closures and more result kinds |
+| Let | 864 | 4,836 | Type inference for records, closures and more result kinds |
 | If | 705 | 2,935 | Generalize the refinements and branch joins |
-| Return | 761 | 2,599 | Completion Records, including empty values |
+| Return | 764 | 2,599 | Completion Records, including empty values |
 | Set | 158 | 947 | Generalize local updates and Reference Record edits to internal slots |
 | Append | 24 | 146 | Model list identity across aliased references |
 | Remove | 7 | 32 | Extend own-property removal to list and record operations |
@@ -2095,9 +2095,9 @@ rules and counts internal steps. Those totals use different units from the
 source inventory.
 
 The [comparison](../../scripts/ecma-import/compare-esmeta.py) matched
-the primary source body for each of our 676 rules. ESMeta 0.7.3
-covers 1,188 source calls with structured nodes. Expanding the grammar
-alternatives adds 113 comparisons, giving 1,301 across all targets.
+the primary source body for each of our 679 rules. ESMeta 0.7.3
+covers 1,192 source calls with structured nodes. Expanding the grammar
+alternatives adds 113 comparisons, giving 1,305 across all targets.
 The [call reader](../../scripts/ecma-import/call_sites.py) computes these counts
 before inserting any recovered calls. It lists the twelve calls absent
 from the invocation trees and checks that grammar alternatives sharing
@@ -2446,7 +2446,7 @@ the reference just bound. It takes the branch tests, calls and operand
 positions from the tree. The original source lines identify which rule
 to compare. They do not supply this second translation's control flow.
 
-The comparison writes `target/ecma/esmeta.hthr` and checks 34 Evaluation
+The comparison writes `target/ecma/esmeta.hthr` and checks 37 Evaluation
 theorems alongside the proofs for operations and methods. Three compare
 the continuations for [`try` statements](javascript-iterators.md#when-is-nesting-equivalent).
 [Four](../../scripts/ecma-import/order_tree.py) check the relational operators,
@@ -2529,7 +2529,7 @@ scripts/ecma-import/compare-esmeta.py "$EXTRACT" --plan DeclarationPart --plan I
 
 ### Finding missing operations
 
-The [call audit](../../scripts/ecma-import/dependencies.py) found 1,200 call
+The [call audit](../../scripts/ecma-import/dependencies.py) found 1,204 call
 sites in the selected algorithms, including the conversion table. Each `forEach` rule adds a brand check,
 a callability check and a callback invocation. The earlier selection included 21 calls to
 modeled value algorithms.
@@ -2551,6 +2551,9 @@ calls, a dispatch on `BoundNames` and a method on the private map.
 The five mapped methods add 21. All five ask `HasOwnProperty` about the
 private map. Three branches delete a private property, one after a
 successful public deletion and two after a successful definition.
+The [statement list](javascript-iterators.md#why-does-an-empty-block-keep-a-value)
+adds four calls. It propagates abrupt evaluation of the prefix and
+captures evaluation of the item before applying `UpdateEmpty`.
 The three `try` forms add 17 calls. Each of seven child evaluations is
 wrapped in `Completion` and each path ends in `? UpdateEmpty`.
 The [iterator operations](javascript-iterators.md) add 66 calls. They
@@ -2714,7 +2717,7 @@ Use `--show IdentifierCharacters` for the literal grammar and the two
 [escape early errors](../../examples/javascript/README.md#identifier-characters).
 Each predicate applies `IdentifierCodePoint` before checking a Unicode
 property or a literal character. These two references are separate
-from the 1,200 calls inside algorithm blocks. Source comparisons check
+from the 1,204 calls inside algorithm blocks. Source comparisons check
 the predicates with the Unicode version held fixed. Run
 `scripts/ecma-import/unicode_id.py --point U+2118` to see the
 property interval containing a code point and a Heather proof term.

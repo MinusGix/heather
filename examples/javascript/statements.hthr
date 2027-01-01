@@ -14,6 +14,32 @@ namespace Statement {
     }
 }
 
+// ECMA-262 #sec-block-runtime-semantics-evaluation
+// Block : `{` `}`
+namespace Statement {
+    fn empty_block<S, R> → Run<S, R> { λ k s => k(Record::mk(Normal(None), None), s) }
+}
+
+// ECMA-262 #sec-block-runtime-semantics-evaluation
+// StatementList : StatementList StatementListItem
+namespace Statement {
+    fn sequence<S, R>(prefix, item: Run<S, R>) → Run<S, R> {
+        λ k s => prefix(
+            λ prior t => match prior.effect {
+                Normal(x) => item(λ c u => k(c.update_empty(x), u), t),
+                _ => k(prior, t),
+            },
+            s,
+        )
+    }
+}
+
+// ECMA-262 #sec-empty-statement-runtime-semantics-evaluation
+// EmptyStatement : `;`
+namespace Statement {
+    fn empty_statement<S, R> → Run<S, R> { λ k s => k(Record::mk(Normal(None), None), s) }
+}
+
 // ECMA-262 #sec-try-statement-runtime-semantics-evaluation
 // TryStatement : `try` Block Catch
 namespace Statement {

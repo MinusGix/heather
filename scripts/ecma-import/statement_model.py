@@ -42,11 +42,49 @@ def update(rule):
     return plan
 
 
+def empty(rule):
+    r = Reader(rule)
+    r.expect("Return ~empty~.")
+    r.finish()
+    return Plan(rule.name, f"""namespace Statement {{
+    fn {rule.name}<S, R> → Run<S, R> {{ λ k s => k(Record::mk(Normal(None), None), s) }}
+}}""")
+
+
+def sequence(rule):
+    r = Reader(rule)
+    left = r.bind("? Evaluation of |StatementList|")
+    after = {r.index: {left: "Value|Empty"}}
+    right = r.bind("Completion(Evaluation of |StatementListItem|)")
+    after[r.index] = {right: "Completion"}
+    r.expect(f"Return ? UpdateEmpty({right}, {left}).")
+    r.finish()
+    plan = Plan(rule.name, """namespace Statement {
+    fn sequence<S, R>(prefix, item: Run<S, R>) → Run<S, R> {
+        λ k s => prefix(
+            λ prior t => match prior.effect {
+                Normal(x) => item(λ c u => k(c.update_empty(x), u), t),
+                _ => k(prior, t),
+            },
+            s,
+        )
+    }
+}""", after)
+    check_links(rule, plan)
+    return plan
+
+
 def read(rule):
     if rule.key == (schema.UPDATE, ""):
         return update(rule)
-    if rule.clause != schema.TRY or rule.production not in schema.PRODUCTIONS[schema.TRY]:
-        raise ValueError("expected a try statement or UpdateEmpty")
+    if rule.production not in schema.PRODUCTIONS.get(rule.clause, {}):
+        raise ValueError("expected a statement or UpdateEmpty")
+    if rule.name in ("empty_block", "empty_statement"):
+        return empty(rule)
+    if rule.name == "sequence":
+        return sequence(rule)
+    if rule.clause != schema.TRY:
+        raise ValueError(f"unsupported statement {rule.production}")
     handler = " Catch" in rule.production
     cleanup = rule.production.endswith(" Finally")
     r = Reader(rule)

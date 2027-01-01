@@ -1,0 +1,140 @@
+// Rebracketing lists preserves the first abrupt completion. On the
+// normal path an empty item inherits the last nonempty payload.
+import self::statement_nested;
+
+namespace Statement {
+    fn follow<S, R>(item: Run<S, R>, k: Next<S, R>) → Next<S, R> {
+        λ c t => match c.effect {
+            Normal(o) => item(λ d u => k(d.update_empty(o), u), t),
+            _ => k(c, t),
+        }
+    }
+
+    theorem sequence_respects<S, R>(
+        rel: R → R → Sort, a, b: Run<S, R>,
+        first: Respects(rel, a),
+        second: Respects(rel, b),
+    ): Respects(rel, sequence(a, b)) {
+        λ k l done s => {
+            apply first(follow(b, k), follow(b, l), _, s);
+            λ prior t => {
+                rw(follow);
+                match prior.effect {
+                    Normal(o) => {
+                        apply second(_, _, _, t);
+                        λ c u => done(c.update_empty(o), u)
+                    },
+                    _ => done(prior, t),
+                }
+            }
+        }
+    }
+
+    theorem carry<S, R>(
+        rel: R → R → Sort, b: Run<S, R>, k, l: Next<S, R>,
+        step: Respects(rel, b),
+        done: Related(rel, k, l),
+        x: Option<Value>, prior: Record<Value>, t: S,
+    ): rel(follow(b, k, prior.update_empty(x), t), follow(b, λ d u => l(d.update_empty(x), u), prior, t)) {
+        have feeds: ∀ y: Option<Value>, rel(b(λ c u => k(c.update_empty(prefer(y, x)), u), t),
+            b(λ c u => l(c.update_empty(y).update_empty(x), u), t)) := λ y => {
+            apply step(_, _, _, t);
+            λ c u => { rw(c.combine(y, x)); done(c.update_empty(prefer(y, x)), u) }
+        };
+        rw(follow, Record::update_empty);
+        match prior.effect {
+            Normal(y) => match y {
+                _ => feeds(y),
+            },
+            Breaking(y) => match y {
+                _ => done(prior.update_empty(x), t),
+            },
+            Continuing(y) => match y {
+                _ => done(prior.update_empty(x), t),
+            },
+            _ => done(prior, t),
+        }
+    }
+
+    theorem associative<S, R>(
+        rel: R → R → Sort, a, b, c: Run<S, R>, k, l: Next<S, R>, s: S,
+        first: Respects(rel, a),
+        second: Respects(rel, b),
+        third: Respects(rel, c),
+        done: Related(rel, k, l),
+    ): rel(sequence(sequence(a, b), c, k, s), sequence(a, sequence(b, c), l, s)) {
+        apply first(follow(b, follow(c, k)), follow(sequence(b, c), l), _, s);
+        λ prior t => {
+            rw(follow, follow);
+            match prior.effect {
+                Normal(x) => {
+                    apply second(_, _, _, t);
+                    λ p u => carry(rel, c, k, l, third, done, x, p, u)
+                },
+                _ => done(prior, t),
+            }
+        }
+    }
+
+    theorem group_steps<S, R>(a, b, c: Step<S>, k: Next<S, R>, s: S):
+        sequence(sequence(run(a), run(b)), run(c), k, s) = sequence(run(a), sequence(run(b), run(c)), k, s)
+    {
+        let eq := λ (x, y: R) => x = y;
+        associative(eq, run(a), run(b), run(c), k, k, s,
+            run_respects(eq, a), run_respects(eq, b), run_respects(eq, c), λ _ _ => Refl())
+    }
+
+    theorem keep_empty<A>(c: Record<A>): c.update_empty(None) = c {
+        match c {
+            mk(e, _) => match e {
+                Normal(x) => match x {
+                    _ => Refl(),
+                },
+                Breaking(x) => match x {
+                    _ => Refl(),
+                },
+                Continuing(x) => match x {
+                    _ => Refl(),
+                },
+                _ => Refl(),
+            },
+        }
+    }
+
+    theorem steps_result<S, R>(a, b: Step<S>, k: Next<S, R>, s: S):
+        let p := a(s).fst;
+        let t := a(s).snd;
+        let q := b(t).fst;
+        let u := b(t).snd;
+        sequence(run(a), run(b), k, s) = match p.effect {
+            Normal(o) => k(q.update_empty(o), u),
+            _ => k(p, t),
+        }
+    {
+        rw(sequence, run);
+        match a(s).fst.effect {
+            _ => Refl(),
+        }
+    }
+
+    theorem stop<S, R>(
+        p: Record<Value>, t: S, later: Run<S, R>, k: Next<S, R>, s: S,
+        exit: p.kind() ≠ NormalKind,
+    ): sequence(run(λ _ => (p, t)), later, k, s) = k(p, t) {
+        rw(sequence, run);
+        rw(Record::kind) in exit;
+        match p.effect {
+            Normal(_) => false_elim(exit(Refl())),
+            _ => Refl(),
+        }
+    }
+
+    theorem labelled<S, R>(name: JSString, x: Value, t, u: S, k: Next<S, R>, s: S):
+        let jump := Record::mk<Value>(Breaking(None), Some(name));
+        let first := Record::mk(Normal(Some(x)), None);
+        sequence(run(λ _ => (first, t)), run(λ _ => (jump, u)), k, s) =
+        k(Record::mk(Breaking(Some(x)), Some(name)), u)
+    {
+        Refl()
+    }
+}

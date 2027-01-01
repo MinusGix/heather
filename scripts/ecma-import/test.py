@@ -598,7 +598,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 676)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 679)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -668,8 +668,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (690, 3016))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (677, 2957, 128))
+        self.assertEqual((full["blocks"], full["steps"]), (694, 3028))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (680, 2962, 128))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1548,9 +1548,71 @@ class SourceMap(unittest.TestCase):
             with self.subTest(changed=old), self.assertRaises(ValueError):
                 generator_tree.witness(rule, json.loads(raw.replace(old, new, 1)), [])
 
+    def test_sequence_propagates_prefix_captures_item_and_refuses_transposition(self):
+        r = self.named["sequence"]
+        checked = check_rule(r, self.interfaces)
+        sites = [(s, data) for _, pairs in checked.values() for s, data in pairs]
+        self.assertEqual([(s.base, s.marker, s.captured) for s, _ in sites if s.name == "Evaluation"],
+                         [("|StatementList|", "?", False), ("|StatementListItem|", "", True)])
+        self.assertEqual([d["result"] for s, d in sites if s.name == "Evaluation"], ["Value|Empty"] * 2)
+        end, = [d for s, d in sites if s.name == "UpdateEmpty"]
+        self.assertEqual([a["inferred"] for a in end["arguments"]], ["Completion", "Value|Empty"])
+        renamed = replace(r, steps=tuple(s.replace("_sl_", "_prefix_").replace("_s_", "_item_") for s in r.steps))
+        self.assertEqual(emit(renamed), emit(r))
+        self.assertEqual(statement_model.compare(r), statement_model.compare(renamed))
+        check_rule(renamed, self.interfaces)
+        for i, old, wrong in ((0, "?", "!"), (0, "|StatementList|", "|StatementListItem|"),
+                              (1, "Completion(", "? "), (1, "|StatementListItem|", "|StatementList|"),
+                              (2, "? UpdateEmpty", "UpdateEmpty"), (2, "_s_, _sl_", "_sl_, _s_"),
+                              (2, "_sl_", "*undefined*")):
+            steps = list(r.steps)
+            self.assertIn(old, steps[i])
+            steps[i] = steps[i].replace(old, wrong)
+            with self.subTest(step=i, before=old), self.assertRaises(ValueError):
+                emit(replace(r, steps=tuple(steps)))
+        for name in ("empty_block", "empty_statement"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                emit(replace(self.named[name], steps=("1. Return *undefined*.",)))
+
+    def test_empty_block_is_the_absent_optional_statement_list(self):
+        tree, t = statement_tree, tree_patterns
+        grammar = ("Block[Yield, Await] :\n  `{` StatementList[?Yield, ?Await]? `}`\n\n"
+                   "EmptyStatement :\n  `;`\n\nStatementList :\n  StatementListItem\n  StatementList StatementListItem\n")
+
+        def parsed(lhs, alt, sub, body):
+            target = t.node("Target", lhsName=lhs, idx=alt, subIdx=sub)
+            head = t.node("SyntaxDirectedOperationHead", target=target, methodName="Evaluation", isStatic=False,
+                          withParams=[], retTy="unknown")
+            return {"head": head, "body": body}
+
+        body = t.steps(t.returns(t.node("EnumLiteral", name="empty")))
+        block = parsed("Block", 0, 0, body)
+        semi = parsed("EmptyStatement", 0, 0, body)
+        r = self.named["empty_block"]
+        self.assertIn("tree_empty_block", tree.witness(r, block, grammar, []))
+        self.assertEqual(tree.matches(r, [("a", semi), ("b", block)], grammar), [("b", block)])
+        for sub in (1, 2, False, -1):
+            with self.subTest(sub=sub), self.assertRaises(ValueError):
+                tree.witness(r, parsed("Block", 0, sub, body), grammar, [])
+        for wrong in (grammar.replace("StatementList[?Yield, ?Await]?", "StatementList"),
+                      grammar.replace("StatementList[?Yield, ?Await]?", "First? Second?")):
+            with self.assertRaises(ValueError):
+                tree.witness(r, block, wrong, [])
+        seq = self.named["sequence"]
+        obj = parsed("StatementList", 1, 0, tree.sequence())
+        self.assertIn("tree_sequence", tree.witness(seq, obj, grammar, []))
+        raw = json.dumps(obj)
+        for old, wrong in (('"check": true', '"check": false'), ('"Completion"', '"UpdateEmpty"'),
+                           ('"StatementListItem"', '"StatementList"'), ('"sl"', '"s"')):
+            self.assertIn(old, raw)
+            with self.subTest(before=old), self.assertRaises(ValueError):
+                tree.witness(seq, json.loads(raw.replace(old, wrong, 1)), grammar, [])
+
     def test_handlers_capture_only_their_own_completions(self):
         rules = [r for r in self.rules if r.clause in statement_schema.HEADERS]
-        self.assertEqual({r.name for r in rules}, {"UpdateEmpty", "try_catch", "try_finally", "try_catch_finally"})
+        self.assertEqual({r.name for r in rules}, {
+            "UpdateEmpty", "empty_block", "sequence", "empty_statement", "try_catch", "try_finally", "try_catch_finally",
+        })
         self.assertEqual({destination(r) for r in rules}, {STATEMENTS})
         verify({STATEMENTS: self.generated[STATEMENTS]})
         saved = source_map.saved_uses(self.named["UpdateEmpty"])
@@ -7035,8 +7097,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 676, "steps": 2957, "tests": 860, "assertions": 128, "calls": 1200,
-            "propagate": 464, "normal": 88, "captured": 16, "saved": 15, "refinements": 125, "from_assertions": 8, "suppressed": 7,
+            "rules": 679, "steps": 2962, "tests": 860, "assertions": 128, "calls": 1204,
+            "propagate": 466, "normal": 88, "captured": 17, "saved": 15, "refinements": 125, "from_assertions": 8, "suppressed": 7,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -12706,6 +12768,18 @@ class Check(unittest.TestCase):
         ):
             with self.subTest(file=file, change=old):
                 self.reject_mutation(DIRECTORY / f"generator_{file}.hthr", old, wrong, f"generator_{proof}.hthr")
+
+    def test_statement_list_proofs_need_both_states_and_the_original_payload(self):
+        for old, wrong, law in (
+            ("item(λ c u => k(c.update_empty(x), u), t)", "item(λ c u => k(c.update_empty(x), u), s)", "sequence"),
+            ("c.update_empty(x), u", "c.update_empty(x), t", "sequence"),
+            ("c.update_empty(x), u", "c.update_empty(None), u", "sequence"),
+            ("_ => k(prior, t)", "_ => item(k, t)", "sequence"),
+            ("fn empty_statement<S, R> → Run<S, R> { λ k s => k(Record::mk(Normal(None)",
+             "fn empty_statement<S, R> → Run<S, R> { λ k s => k(Record::mk(Normal(Some(Undefined))", "empty"),
+        ):
+            with self.subTest(before=old):
+                self.reject_mutation(STATEMENTS, old, wrong, f"statement_{law}.hthr")
 
     def test_statements_preserve_target_final_state_and_earlier_throw(self):
         for old, wrong, proof in (

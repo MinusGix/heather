@@ -390,6 +390,15 @@ def audit(algorithm, calls, arities):
     elif family := syntax_families.BY_CLAUSE.get(algorithm.clause):
         syntax.update(family.grammar.OPS)
         syntax.update(family.other_calls)
+    elif algorithm.clause in (statement_schema.BLOCK, statement_schema.EMPTY):
+        if algorithm.name == "sequence":
+            syntax.update({"Evaluation", "?Evaluation"})
+            expected = [Call("Completion", 1, ""), Call("UpdateEmpty", 2, "?")]
+            require(calls.other == {"?Evaluation": 1, "Evaluation": 1} and calls.named == expected,
+                    "expected a checked prefix, a captured item and ? UpdateEmpty")
+            extra["UpdateEmpty"] = ("?", 2)
+        else:
+            require(not calls.other and not calls.named, "unexpected call in empty statement or block")
     elif algorithm.clause == statement_schema.TRY:
         count = 1 + int(" Finally" in algorithm.production)
         expected = {"Evaluation": count}

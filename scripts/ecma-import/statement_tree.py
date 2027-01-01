@@ -17,11 +17,15 @@ def update():
     )
 
 
-def child(symbol, name="Evaluation", *args):
+def evaluate(symbol, name="Evaluation", *args):
     base = node("NonterminalLiteral", ordinal=None, name=symbol, flags=[], hasArticle=False)
     call = node("InvokeSyntaxDirectedOperationExpression", base=base, name=name, args=list(args),
                 prefix=None, tag=node("None"))
-    return op("Completion", call)
+    return call
+
+
+def child(symbol, name="Evaluation", *args):
+    return op("Completion", evaluate(symbol, name, *args))
 
 
 def attempt(catch, cleanup):
@@ -38,6 +42,38 @@ def attempt(catch, cleanup):
     return steps(*items, returns(op("? UpdateEmpty", prior, node("UndefinedLiteral"))))
 
 
+def matches(rule, candidates, grammar):
+    # A block with no statements and a semicolon have the very same
+    # algorithm. Match the grammar target even when the body is unique.
+    lhs = rule.production.split(" : ")[0]
+    found = []
+    for name, parsed in candidates:
+        head = parsed["head"].get("SyntaxDirectedOperationHead", {})
+        if (head.get("methodName") == "Evaluation"
+                and head.get("target", {}).get("Target", {}).get("lhsName") == lhs
+                and evaluation_production(parsed["head"], grammar) == rule.production):
+            found.append((name, parsed))
+    return found
+
+
+def sequence():
+    return steps(
+        let("sl", abrupt("?", evaluate("StatementList"))),
+        let("s", child("StatementListItem")),
+        returns(op("? UpdateEmpty", read("s"), read("sl"))),
+    )
+
+
+SEQUENCE = """namespace Statement {
+    theorem tree_sequence<S, R>(a, b: Run<S, R>, k: Next<S, R>, s: S):
+        sequence(a, b, k, s) = a(λ c t => match c.effect {
+            Normal(o) => b(λ d u => k(d.update_empty(o), u), t),
+            _ => k(c, t),
+        }, s)
+    { Refl() }
+}"""
+
+
 def witness(rule, parsed, grammar, prose):
     require(not prose, "unparsed completion steps")
     if rule.clause == schema.UPDATE:
@@ -45,6 +81,16 @@ def witness(rule, parsed, grammar, prose):
         return UPDATE
     production = evaluation_production(parsed["head"], grammar)
     require(production == rule.production, "different statement target")
+    if production in ("Block : `{` `}`", "EmptyStatement : `;`"):
+        project(parsed["body"], steps(returns(node("EnumLiteral", name="empty"))))
+        return f"""namespace Statement {{
+    theorem tree_{rule.name}<S, R>(k: Next<S, R>, s: S):
+        {rule.name}<S, R>(k, s) = k(Record::mk(Normal(None), None), s)
+    {{ Refl() }}
+}}"""
+    if production == "StatementList : StatementList StatementListItem":
+        project(parsed["body"], sequence())
+        return SEQUENCE
     symbols = production.split(" : ")[1].split()
     require(symbols[:2] == ["`try`", "Block"] and symbols[2:] in (["Catch"], ["Finally"], ["Catch", "Finally"]),
             "unsupported try production")

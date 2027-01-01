@@ -216,7 +216,9 @@ def compare(directory, roots, *, strict=False, replay=False):
                 prose = syntax_body(algorithm, name, parsed)
                 directives.append(strict_tree.witness(algorithm, name, parsed["body"], prose))
             continue
-        matches = receiver_tree.matches(algorithm, by_steps[raw(algorithm)])
+        candidates = by_steps[raw(algorithm)]
+        matches = (statement_tree.matches(algorithm, candidates, grammar) if algorithm.clause in statement_schema.SYNTAX
+                   else receiver_tree.matches(algorithm, candidates))
         if len(matches) != 1:
             raise ValueError(f"{algorithm.label}: {len(matches)} matches in ESMeta")
         name, parsed = matches[0]
@@ -250,7 +252,7 @@ def compare(directory, roots, *, strict=False, replay=False):
             sites.update(calls.other)
             if algorithm.clause == generator_schema.BODY:
                 generator_bodies.append(generator_tree.body_witness(algorithm, name, parsed, calls.prose))
-            elif algorithm.clause == statement_schema.TRY:
+            elif algorithm.clause in statement_schema.SYNTAX:
                 evaluations.append(statement_tree.witness(algorithm, parsed, grammar, calls.prose))
             elif algorithm.production:
                 if algorithm.clause == TYPEOF:

@@ -66,7 +66,8 @@ def evaluation_production(head, grammar):
             and op["retTy"] == "unknown", "unexpected Evaluation header")
     target = unwrap(op["target"], "Target")
     lhs, index = target["lhsName"], target["idx"]
-    require(type(target["subIdx"]) is int and target["subIdx"] == 0, "unexpected optional symbols in production")
+    sub = target["subIdx"]
+    require(type(sub) is int and sub >= 0, "unexpected optional symbols in production")
     headers = re.findall(rf"^{re.escape(lhs)}(?:\[\w+(?:, \w+)*\])? :\n((?:  [^\n]+\n)+)",
                          grammar, re.MULTILINE)
     require(len(headers) == 1, f"missing or ambiguous grammar for {lhs}")
@@ -75,7 +76,15 @@ def evaluation_production(head, grammar):
     # Evaluation headers in ecmarkup omit the grammar parameters. Compare
     # the full sequence of terminals and nonterminals in their notation.
     rhs = re.sub(r"(?<=\w)\[[?+~]\w+(?:, [?+~]\w+)*\]", "", alternatives[index].strip())
-    return f"{lhs} : {rhs}"
+    # A single optional nonterminal has absence and presence variants.
+    # Do not guess bit ordering for a production with several optionals.
+    parts = rhs.split()
+    optional = [i for i, part in enumerate(parts) if re.fullmatch(r"\w+\?", part)]
+    require(len(optional) <= 1 and sub <= len(optional), "unexpected optional symbols in production")
+    if optional:
+        i = optional[0]
+        parts[i:i + 1] = [parts[i][:-1]] if sub else []
+    return f"{lhs} : {' '.join(parts)}"
 
 
 def witness(algorithm, parsed, grammar):
