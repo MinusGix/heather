@@ -1,0 +1,97 @@
+// Structured C statements with open effects. A test, including
+// the final false test, may modify state or call a function.
+// A for initializer executes before the loop, exactly once.
+export import self::eval;
+export import std::codata::itree::trace;
+import std::core::option;
+import std::core::result;
+
+namespace C::Source::Control {
+    inductive Cycle<A, Q> {
+        before(test: Option<Q>, step: Option<A>),
+        after(test: Q),
+    }
+
+    inductive Stmt<A, Q> {
+        skip,
+        act(a: A),
+        leave,
+        stop,
+        next,
+        seq(x, y: Stmt<A, Q>),
+        branch(q: Q, yes, no: Stmt<A, Q>),
+        loop(c: Cycle<A, Q>, body: Stmt<A, Q>),
+    }
+
+    // Only normal fallthrough can enter the following statement.
+    // The nearest enclosing loop consumes a break or continue.
+    inductive Exit<S> {
+        normal(s: S),
+        returned(s: S),
+        breaking(s: S),
+        continuing(s: S),
+    }
+
+    fn ResultOf<S, F> → Sort { Result<Exit<S>, F> }
+
+    fn flow<S, F>({ e: Events }, s: S) → ITree<ResultOf<S, F>>(e) { Ret(Ok(Exit::normal(s))) }
+
+    fn follow<S, F>(e: Events, x: Exit<S>, k: S → ITree<ResultOf<S, F>>(e)) → ITree<ResultOf<S, F>>(e) {
+        match x {
+            normal(s) => k(s),
+            _ => Ret(Ok(x)),
+        }
+    }
+
+    fn choose<Q, S, F>(
+        { e: Events },
+        test: Q → S → ITree<Result<Bool × S, F>>(e),
+        q: Q,
+        s: S,
+        yes, no: S → ITree<ResultOf<S, F>>(e),
+    ) → ITree<ResultOf<S, F>>(e) {
+        accept(e, test(q, s), λ p => if p.fst { yes(p.snd) } else { no(p.snd) })
+    }
+
+    fn Cycle::enter<A, Q, S, F>(
+        c: Cycle<A, Q>,
+        { e: Events },
+        ops: Machine<A, Q, S, F>(e),
+        s: S,
+        body: S → ITree<ResultOf<S, F>>(e),
+    ) → ITree<ResultOf<S, F>>(e) {
+        match c {
+            before(Some(q), _) => choose(ops.test, q, s, body, λ v => flow(v)),
+            _ => body(s),
+        }
+    }
+
+    fn Cycle::advance<A, Q, S, F>(
+        c: Cycle<A, Q>,
+        { e: Events },
+        ops: Machine<A, Q, S, F>(e),
+        s: S,
+        again: S → ITree<ResultOf<S, F>>(e),
+    ) → ITree<ResultOf<S, F>>(e) {
+        match c {
+            before(_, Some(a)) => accept(e, ops.act(a, s), again),
+            before(_, None) => again(s),
+            after(q) => choose(ops.test, q, s, again, λ v => flow(v)),
+        }
+    }
+
+    fn Cycle::finish<A, Q, S, F>(
+        c: Cycle<A, Q>,
+        { e: Events },
+        ops: Machine<A, Q, S, F>(e),
+        out: Exit<S>,
+        again: S → ITree<ResultOf<S, F>>(e),
+    ) → ITree<ResultOf<S, F>>(e) {
+        match out {
+            normal(s) => c.advance(ops, s, again),
+            continuing(s) => c.advance(ops, s, again),
+            breaking(s) => flow(s),
+            returned(s) => Ret(Ok(Exit::returned(s))),
+        }
+    }
+}

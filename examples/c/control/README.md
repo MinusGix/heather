@@ -53,3 +53,66 @@ callees or state the corresponding service assumptions. The four open
 path proofs and the rule required 75 entries in a dependency slice.
 Both kernels replayed them in under 20 ms here. This excludes parsing,
 type checking, slicing and process startup.
+
+## Check a loop
+
+The [loop reader](loops.hthr) accepts nested blocks, `while`,
+`do ... while` and the expression form of `for`. The initializer,
+test and update can be absent independently. The reader rejects
+`break` or `continue` outside a loop. It uses the same interface for
+tests and actions as the smaller reader above. A client supplies
+the C expression grammar it actually interprets.
+
+```c
+for (commit(); first(); commit()) {
+    if (second()) continue;
+    else break;
+    bad();
+}
+commit();
+```
+
+In [the checked example](again.hthr) the initializer increments the
+state. After true replies from both functions, the update increments
+the state supplied by `second`. A false reply to the next test leaves
+its state for the final `commit`.
+
+```heather
+theorem continued(x, y, z, w: ℕ): Program::Produces(calls, counted.program(machine, x),
+    TAns((true, x + 1), (true, y), TAns((false, y), (true, z),
+        TAns((true, z + 1), (false, w), TRet(Ok(Exit::normal(w + 1)))))))
+{
+    by c_iterate(2)
+}
+```
+
+The 2 gives enough depth for this observation. [`c_iterate`](../tactic/iterate.hthr)
+uses `c_interact` and supplies the witness for `Program::Produces`.
+Reducing it to 1 in this proof reaches a cut before the last test.
+The program itself has no iteration limit. A pending call is a valid
+observation. An empty prefix cannot close the tactic.
+
+| Statement | What runs next |
+| --- | --- |
+| `break` | The statement after the nearest loop, without its update or retest |
+| `continue` | The `for` update and then the guard, or the guard of a `while` or `do` loop |
+| `return;` | No enclosing update, test or following statement |
+| A failing action or test | Propagate its error including through enclosing loops |
+
+The [interpreter](cycle.hthr) represents each back edge as a recursive
+call. Ordinary C calls remain visible to the environment. The
+[inductive proofs](forever.hthr) cover any finite list of true
+answers followed by a false one for `while (first()) commit();`,
+and rule out every return from `for (;;) continue;`. They use
+[two rules](../../../lib/std/codata/itree/recursive.hthr) to add or
+remove a tail call while preserving an observation. Neither proof
+requires a compiler or a scheduler model.
+
+The execution proofs above, the nested cases in `again.hthr`,
+the two inductions, the tactic and `Program::refines_rec` together
+used 185 entries in a slice. They replayed in 90 ms in the arena
+kernel and 465 ms in the reference kernel here. This excludes
+the reader proofs and time spent preparing the slice. Adding the five
+positive source readings gave 471 entries. The arena kernel replayed
+all of them in 62 ms. The reference kernel [reached the fuel limit](../../../issues/small-kernel-c-loops.md#separate-reading-a-loop-from-running-it)
+on exactly those five with a budget of 350 million per declaration.

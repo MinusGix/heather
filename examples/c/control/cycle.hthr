@@ -1,0 +1,52 @@
+// Loop back edges are recursive calls in the standard interaction
+// tree library. All other calls go to the environment. Re-entering
+// a loop runs its test again with the state from the last iteration.
+export import self::repeat;
+import std::core::result;
+
+namespace C::Source::Control {
+    fn back<A, Q, S, F> → Events { Events::mk(Stmt<A, Q> × S, λ _ => ResultOf<S, F>) }
+
+    fn Machine::lift<A, Q, S, F>(
+        { e: Events },
+        ops: Machine<A, Q, S, F>(e),
+        d: Events,
+    ) → Machine<A, Q, S, F>(d.sum(e)) {
+        let rename := EventMap::right(d, e);
+        Machine::mk(λ a s => ITree::translate(e, d.sum(e), rename, ops.act(a, s)),
+            λ q s => ITree::translate(e, d.sum(e), rename, ops.test(q, s)))
+    }
+
+    fn Stmt::layer<A, Q, S, F>(
+        c: Stmt<A, Q>,
+        { e: Events },
+        ops: Machine<A, Q, S, F>(e),
+    ) → S → ITree<ResultOf<S, F>>(back<A, Q, S, F>.sum(e)) {
+        let d := back<A, Q, S, F>;
+        let both := d.sum(e);
+        let m := ops.lift(d);
+        match c {
+            skip => λ s => flow(s),
+            act(a) => λ s => accept(both, m.act(a, s), λ v => flow(v)),
+            leave => λ s => Ret(Ok(Exit::returned(s))),
+            stop => λ s => Ret(Ok(Exit::breaking(s))),
+            next => λ s => Ret(Ok(Exit::continuing(s))),
+            seq(_, _) with (first, later) => λ s => accept(both, first(s), λ out => follow(both, out, later)),
+            branch(q, _, _) with (yes, no) => λ s => choose(m.test, q, s, yes, no),
+            loop(spec, body) with (inside) => {
+                let again: S → ITree<ResultOf<S, F>>(both) :=
+                    λ s => ITree::trigger(both, Inl((Stmt::loop(spec, body), s)));
+                λ s => spec.enter(m, s, λ v => accept(both, inside(v), λ out => spec.finish(m, out, again)))
+            },
+        }
+    }
+
+    fn Stmt::program<A, Q, S, F>(
+        c: Stmt<A, Q>,
+        { e: Events },
+        ops: Machine<A, Q, S, F>(e),
+        s: S,
+    ) → Program<ResultOf<S, F>>(e) {
+        Program::rec(back<A, Q, S, F>, e, λ d => d.fst.layer(ops)(d.snd), (c, s))
+    }
+}

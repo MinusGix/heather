@@ -1,0 +1,103 @@
+// Blocks, conditionals, while, do and the expression form of for.
+// Reuse the non-loop reader for actions and returns. An atom in a
+// for header consumes an expression without its separator.
+export import self::cycle;
+export import self::syntax;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Control {
+    fn Code::stmt<A, Q>(c: Code<A, Q>) → Stmt<A, Q> {
+        match c {
+            skip => Stmt::skip,
+            act(a) => Stmt::act(a),
+            leave => Stmt::leave,
+            seq(_, _) with (x, y) => Stmt::seq(x, y),
+            branch(q, _, _) with (yes, no) => Stmt::branch(q, yes, no),
+        }
+    }
+
+    namespace Stmt {
+        fn sequence<A, Q>(xs: List<Stmt<A, Q>>) → Stmt<A, Q> {
+            match xs {
+                [] => skip,
+                [x, ..tail] with (rest) => match tail {
+                    [] => x,
+                    _ => seq(x, rest),
+                },
+            }
+        }
+
+        fn compound<A, Q>(inner: Parser<Text, Stmt<A, Q>>) → Parser<Text, Stmt<A, Q>> {
+            symbol(b"{").then(inner.many()).before(symbol(b"}")).map(sequence)
+        }
+
+        fn scoped<A, Q>(s: Stmt<A, Q>, inside: Bool) → Bool {
+            match s generalizing (inside) {
+                stop => inside,
+                next => inside,
+                seq(_, _) with (x, y) => x(inside) && y(inside),
+                branch(_, _, _) with (yes, no) => yes(inside) && no(inside),
+                loop(_, _) with (body) => body(true),
+                _ => true,
+            }
+        }
+
+        fn for_loop<A, Q>(init: Option<A>, guard: Option<Q>, step: Option<A>, body: Stmt<A, Q>) → Stmt<A, Q> {
+            let rest := loop(Cycle::before(guard, step), body);
+            match init {
+                None => rest,
+                Some(a) => seq(act(a), rest),
+            }
+        }
+
+        fn read<A, Q>(atom: Parser<Text, A>, test: Parser<Text, Q>, depth: ℕ) → Parser<Text, Stmt<A, Q>> {
+            let simple := symbol(b"break").then(symbol(b";")).map(λ _ => Stmt::stop<A, Q>)
+                .or(symbol(b"continue").then(symbol(b";")).map(λ _ => Stmt::next<A, Q>))
+                .or(statement(atom, test, 0).map(Code::stmt));
+            match depth {
+                0 => simple,
+                _ + 1 with (inner) => {
+                    let conditional := {
+                        let t <- symbol(b"if").then(grouped(test));
+                        let yes <- inner;
+                        let no <- symbol(b"else").then(inner).optional();
+                        Parser::pure(Stmt::branch(t, yes, no.unwrap_or(Stmt::skip)))
+                    };
+                    let pre := {
+                        let t <- symbol(b"while").then(grouped(test));
+                        inner.map(λ body => Stmt::loop(Cycle::before(Some(t), None), body))
+                    };
+                    let post := {
+                        let body <- symbol(b"do").then(inner);
+                        let t <- symbol(b"while").then(grouped(test)).before(symbol(b";"));
+                        Parser::pure(Stmt::loop(Cycle::after(t), body))
+                    };
+                    let counted := {
+                        let init <- symbol(b"for").then(symbol(b"(")).then(atom.optional()).before(symbol(b";"));
+                        let guard <- test.optional().before(symbol(b";"));
+                        let step <- atom.optional().before(symbol(b")"));
+                        inner.map(for_loop(init, guard, step))
+                    };
+                    conditional.or(pre).or(post).or(counted).or(compound(inner)).or(simple)
+                },
+            }
+        }
+
+        fn depth(words: List<Text>) → ℕ {
+            words.filter(λ t => t == b"if" || t == b"{" || t == b"while" || t == b"for" || t == b"do").len()
+        }
+
+        fn whole<A, Q>(atom: Parser<Text, A>, test: Parser<Text, Q>, src: Text) → Option<Stmt<A, Q>> {
+            match tokens.whole(src) {
+                Err(_) => None,
+                Ok(words) => match compound(read(atom, test, depth(words))).whole(words) {
+                    Err(_) => None,
+                    Ok(c) => if c.scoped(false) { Some(c) } else { None },
+                },
+            }
+        }
+    }
+}

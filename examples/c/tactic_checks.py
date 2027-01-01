@@ -642,6 +642,66 @@ namespace C::Source::Control::Test {
 """
 
 
+ITERATE = """import examples::c::control::tests;
+import examples::c::control::again;
+import examples::c::control::forever;
+import examples::c::control::loops;
+import examples::c::tactic::iterate;
+import std::core::result;
+import std::core::bool;
+
+namespace C::Source::Control::Test {
+    theorem no_progress(x: ℕ): Program::Produces(calls, spin.program(machine, x), TEnd) {
+        by c_iterate(2)
+    }
+
+    theorem escaped(x: ℕ): Program::Produces(calls, spin.program(machine, x), TRet(Ok(Exit::normal(x)))) {
+        by c_iterate(2)
+    }
+
+    theorem too_soon(x, y: ℕ): Program::Produces(calls, wait.program(machine, x),
+        TAns((true, x), (true, y), TCall((true, y + 1))))
+    {
+        by c_iterate(1)
+    }
+
+    theorem stale_test(x, y: ℕ): Program::Produces(calls, wait.program(machine, x),
+        TAns((true, x), (false, y), TRet(Ok(Exit::normal(x)))))
+    {
+        by c_iterate(1)
+    }
+
+    theorem missed_init(x: ℕ): Program::Produces(calls, counted.program(machine, x), TCall((true, x))) {
+        by c_iterate(1)
+    }
+
+    theorem missed_step(x, y, z: ℕ): Program::Produces(calls, counted.program(machine, x),
+        TAns((true, x + 1), (true, y), TAns((false, y), (true, z), TCall((true, z)))))
+    {
+        by c_iterate(2)
+    }
+
+    theorem extra_step(x, y, z: ℕ): Program::Produces(calls, counted.program(machine, x),
+        TAns((true, x + 1), (true, y), TAns((false, y), (false, z), TRet(Ok(Exit::normal(z + 2))))))
+    {
+        by c_iterate(2)
+    }
+
+    theorem outer_break(x, y: ℕ): Program::Produces(calls, nested.program(machine, x),
+        TAns((true, x), (true, y), TRet(Ok(Exit::returned(y)))))
+    {
+        by c_iterate(2)
+    }
+
+    theorem missed_error(x, y: ℕ): Program::Produces(calls, double.program(machine, x),
+        TAns((true, x), (false, y), TRet(Ok(Exit::normal(y)))))
+    {
+        by c_iterate(2)
+    }
+}
+"""
+
+
 LINK_FRAMES = """import examples::c::post::words;
 import examples::c::tactic::link_frames;
 import std::data::list::list;
@@ -717,7 +777,7 @@ def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("import examples::c::queue::insert;\n"
                       "import examples::c::post::loads;\n"
-                      "import examples::c::control::tests;\n"
+                      "import examples::c::control::forever;\n"
                       + "".join(f"import examples::c::writes::{name};\n"
                               for name in ("client", "tests", "sequence", "touch", "projection"))
                       + "".join(f"import examples::c::tactic::{name};\n"
@@ -790,6 +850,10 @@ def exercise(tmp):
     errors = refuses(tmp / "bad_interact.hthr", INTERACT, interact, marker="there is no instance")
     if not all("there is no instance" in message for message in errors):
         raise ValueError(errors)
+    iterate = re.findall(r"theorem (\w+)\(", ITERATE)
+    errors = refuses(tmp / "bad_loops.hthr", ITERATE, iterate, marker="there is no instance")
+    if not all("there is no instance" in message for message in errors):
+        raise ValueError(errors)
     schedule = re.findall(r"theorem (\w+):", LINK_FRAMES)
     errors = refuses(tmp / "bad_frames.hthr", LINK_FRAMES, schedule, marker="required link stores")
     for msg, hint in zip(errors, ("required link stores", "required link stores", "outside the proven"), strict=True):
@@ -803,7 +867,7 @@ def exercise(tmp):
     for msg, hint in zip(errors, hints, strict=True):
         if hint not in msg:
             raise ValueError(msg)
-    count = sum(map(len, (entries, schedule, interact, keep, outputs, activation, projection, across, assignments, traces, spans,
+    count = sum(map(len, (entries, schedule, interact, iterate, keep, outputs, activation, projection, across, assignments, traces, spans,
                           restored, updates, names, more, answers, fields)))
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 

@@ -73,6 +73,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Select all the code at a symbol | `by c_whole(checked)` | [Selection](routes.hthr) checks the start and the entire decoded interval, including any trailing padding. |
 | Call an imported symbol | `by c_call(b"abort")` | [Call](routes.hthr) checks the instruction, name, symbol index, relocation and resolved destination. |
 | Follow concrete replies through a C block | `by c_interact` | [Interaction trees](../control/README.md) check the exact command, argument, answer and continuation up to a pending call or a return. |
+| Follow replies across loop iterations | `by c_iterate(2)` | [Choose enough depth](../control/README.md#check-a-loop) to cover this observation. The program has no fixed bound. A cut cannot prove a return or a pending call. |
 | Recover a value held across a returning call | `by c_callee(call, stable, held, back, more)` | [Callee](callee.hthr) uses the ABI and a proof that the value depends only on preserved registers. [Example](../submit/service.hthr). |
 | Call a function taking one pointer | `λ us => by c_unary(up, room)` | [Call](unary.hthr) checks a path with one return-address write, one direct call, the argument, a live pointer and the caller's preserved state. [Resolve](argument.hthr) distinguishes a retained pointer from a fresh symbol reference. |
 | Return zero with `xor eax, eax` | `c_xor_int(z.gpr.rax)` | The [status proof](status.hthr) checks a 32-bit result after zero extension. The caller also needs the final ABI and memory proof. |

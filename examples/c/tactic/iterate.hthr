@@ -1,0 +1,11 @@
+// Select enough unfoldings of a recursive program to witness an
+// exact observation. Neither the conclusion nor the program carries
+// a fixed limit. Reaching a cut cannot discharge a return or call.
+export import self::interact;
+
+theorem c_iterate<R>(
+    { e: Events }, { p: Program<R>(e) }, { tr: Trace<R>(e) }, n: ℕ,
+    inst path: C::Tactic::Interaction::Path(e, p.at(n), tr),
+): Program::Produces(e, p, tr) {
+    Converges::mk(n, path.proof)
+}

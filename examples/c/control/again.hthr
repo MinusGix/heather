@@ -1,0 +1,108 @@
+// Exercise the interaction between loop control and effects.
+// In this machine every condition asks the caller for both a
+// boolean result and the new state. A commit increments that state.
+import self::tests;
+import self::loops;
+import examples::c::tactic::iterate;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Control::Test {
+    fn block(src: Text) → Option<Stmt<Op, Bool>> {
+        let args := symbol(b"(").then(symbol(b")"));
+        let test := symbol(b"first").map(λ _ => true).or(symbol(b"second").map(λ _ => false)).before(args);
+        let cmd :=
+            symbol(b"commit").then(args).map(λ _ => Op::commit).or(symbol(b"bad").then(args).map(λ _ => Op::invalid));
+        Stmt::whole(cmd, test, src)
+    }
+
+    fn counted → Stmt<Op, Bool> {
+        let inner := Stmt::branch<Op, Bool>(false, Stmt::next, Stmt::stop);
+        Stmt::seq(Stmt::for_loop(Some(Op::commit), Some(true), Some(Op::commit),
+            Stmt::seq(inner, Stmt::act(Op::invalid))), Stmt::act(Op::commit))
+    }
+
+    theorem header:
+        block(b"{for(commit();first();commit()){if(second())continue;else break;bad();}commit();}") = Some(counted)
+    {
+        Refl()
+    }
+
+    theorem continued(x, y, z, w: ℕ): Program::Produces(calls, counted.program(machine, x),
+        TAns((true, x + 1), (true, y), TAns((false, y), (true, z),
+            TAns((true, z + 1), (false, w), TRet(Ok(Exit::normal(w + 1)))))))
+    {
+        by c_iterate(2)
+    }
+
+    theorem stopped(x, y, z: ℕ): Program::Produces(calls, counted.program(machine, x),
+        TAns((true, x + 1), (true, y), TAns((false, y), (false, z), TRet(Ok(Exit::normal(z + 1))))))
+    {
+        by c_iterate(1)
+    }
+
+    fn nested → Stmt<Op, Bool> {
+        let inner := Stmt::loop<Op, Bool>(Cycle::before(Some(true), None), Stmt::stop);
+        let outer := Stmt::loop(Cycle::after(false), Stmt::seq(inner,
+            Stmt::seq(Stmt::act(Op::commit), Stmt::seq(Stmt::next, Stmt::act(Op::invalid)))));
+        Stmt::seq(outer, Stmt::leave)
+    }
+
+    theorem nested_source:
+        block(b"{do{while(first())break;commit();continue;bad();}while(second());return;}") = Some(nested)
+    {
+        Refl()
+    }
+
+    // break skips the inner retest. continue enters the post-test.
+    theorem two_passes(a, b, c, d, e: ℕ): Program::Produces(calls, nested.program(machine, a),
+        TAns((true, a), (true, b), TAns((false, b + 1), (true, c),
+            TAns((true, c), (false, d), TAns((false, d + 1), (false, e), TRet(Ok(Exit::returned(e))))))))
+    {
+        by c_iterate(2)
+    }
+
+    fn double → Stmt<Op, Bool> {
+        let inner := Stmt::loop<Op, Bool>(Cycle::before(Some(true), None),
+            Stmt::branch(false, Stmt::leave, Stmt::next));
+        Stmt::for_loop(None, None, None, Stmt::seq(inner, Stmt::act(Op::invalid)))
+    }
+
+    theorem double_source:
+        block(b"{for(;;){while(first()){if(second()) return;else continue;} bad();}}") = Some(double)
+    {
+        Refl()
+    }
+
+    theorem escapes(a, b, c, d, e: ℕ): Program::Produces(calls, double.program(machine, a),
+        TAns((true, a), (true, b), TAns((false, b), (false, c),
+            TAns((true, c), (true, d), TAns((false, d), (true, e), TRet(Ok(Exit::returned(e))))))))
+    {
+        by c_iterate(2)
+    }
+
+    theorem failed(a, b, c, d: ℕ): Program::Produces(calls, double.program(machine, a),
+        TAns((true, a), (true, b), TAns((false, b), (false, c),
+            TAns((true, c), (false, d), TRet(Err(d))))))
+    {
+        by c_iterate(2)
+    }
+
+    theorem unfinished(a, b, c: ℕ): Program::Produces(calls, double.program(machine, a),
+        TAns((true, a), (true, b), TAns((false, b), (false, c), TCall((true, c)))))
+    {
+        by c_iterate(2)
+    }
+
+    theorem stray_break: block(b"{if(first())break;}") = None { Refl() }
+
+    theorem stray_next: block(b"{while(first()); continue;}") = None { Refl() }
+
+    theorem short_header: block(b"{for(;) ;}") = None { Refl() }
+
+    theorem no_terminator: block(b"{do;while(first())}") = None { Refl() }
+
+    theorem after_block: block(b"{for(;;);} return;") = None { Refl() }
+}

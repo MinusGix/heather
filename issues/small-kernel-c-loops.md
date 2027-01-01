@@ -299,6 +299,48 @@ permission and the one-instruction path all finished within the
 same per-declaration budget. The unmodified `width` test remains
 a reproducer for the underlying cost of division.
 
+## Separate reading a loop from running it
+
+The [loop examples](../examples/c/control/README.md#check-a-loop)
+make a small compiler-free reproducer. Build the release CLI and
+`cargo build --release -p heather-k1-modules --example proof_slice`.
+
+```sh
+src=examples/c/control/forever.hthr
+h=target/release/heather
+"$h" check --root . --cache target/k1-cache --wire-out target/loops.k1 "$src"
+test_ns=C::Source::Control::Test
+set -- IsTrace::recur IsTrace::resume Program::refines_rec c_iterate
+for t in continued stopped two_passes escapes failed unfinished all_waits diverges
+do
+    set -- "$@" "$test_ns::$t"
+done
+target/release/examples/proof_slice "$src" target/loops.k1 target/paths "$@"
+for t in header nested_source double_source wait_source spin_source
+do
+    set -- "$@" "$test_ns::$t"
+done
+target/release/examples/proof_slice "$src" target/loops.k1 target/read-and-run "$@"
+for i in paths read-and-run
+do
+    "$h" replay --arena --json --fuel 350000000 target/"$i"/proof.k1
+    "$h" replay --json --fuel 350000000 target/"$i"/proof.k1
+done
+```
+
+The 185 execution entries replayed in both kernels within 0.5 s
+each. With all five reader equations added, arena replay finished
+all 471 entries in 62 ms. The reference kernel ran for 86 s and hit
+the limit on those five, including `{for(;;)continue;}`. Keep the
+byte input fixed when comparing parser and execution costs.
+
+Splitting the last case at its nine literal tokens gives four tests.
+At 55 million per declaration, `tokens.whole` on the bytes and
+`Stmt::compound(Stmt::read(cmd, test, 2)).whole` on the token list
+both reached the limit independently. Computing the depth from the
+list and checking `spin.scoped(false)` finished. This uses the two
+expression parsers in `Test::block` unchanged.
+
 ## Done when
 
 Compare the conversion costs on the first unfinished goals. Determine how

@@ -1,0 +1,60 @@
+// Quantify over actual replies, including all changes to memory.
+// This file uses one loop unfolding per iteration and one for the
+// final test, without choosing a fixed bound for the program.
+import self::again;
+import self::tests;
+import self::loops;
+import examples::c::tactic::iterate;
+import std::codata::itree::recursive;
+import std::core::logic;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Control::Test {
+    fn wait → Stmt<Op, Bool> { Stmt::loop(Cycle::before(Some(true), None), Stmt::act(Op::commit)) }
+
+    theorem wait_source: block(b"{while(first()) commit();}") = Some(wait) { Refl() }
+
+    fn replies(x: ℕ, ys: List<ℕ>, end: ℕ) → Trace<ResultOf<ℕ, ℕ>>(calls) {
+        match ys generalizing (x) {
+            [] => TAns((true, x), (false, end), TRet(Ok(Exit::normal(end)))),
+            [y, ..tail] with (ih) => TAns((true, x), (true, y), ih(y + 1)),
+        }
+    }
+
+    fn edge → Events { back<Op, Bool, ℕ, ℕ> }
+
+    fn unfold(p: edge.Cmd) → ITree<edge.Resp(p)>(edge.sum(calls)) { p.fst.layer(machine)(p.snd) }
+
+    theorem all_waits(x: ℕ, ys: List<ℕ>, end: ℕ):
+        Program::Produces(calls, wait.program(machine, x), replies(x, ys, end))
+    {
+        match ys generalizing (x) {
+            [] => by c_iterate(1),
+            [y, ..tail] with (ih) => {
+                let prior := ih(y + 1);
+                let tr := replies(y + 1, tail, end);
+                have h := IsTrace::recur(edge, calls, unfold, prior.n, (wait, y + 1), tr, prior.h);
+                Converges::mk(Succ(prior.n), Answered((true, y), tr, Refl(), h))
+            },
+        }
+    }
+
+    fn spin → Stmt<Op, Bool> { Stmt::for_loop(None, None, None, Stmt::next) }
+
+    theorem spin_source: block(b"{for(;;)continue;}") = Some(spin) { Refl() }
+
+    theorem no_return(x, n: ℕ, r: ResultOf<ℕ, ℕ>): IsTrace(calls, spin.program(machine, x).at(n), TRet(r)) → Empty {
+        match n {
+            0 => λ h => tree_subst(CutTrace::ended<ResultOf<ℕ, ℕ>>(calls, TRet(r), h),
+                λ tr _ => Trace::is_ret(calls, tr), Triv),
+            m + 1 with (ih) => λ h => ih(IsTrace::resume(edge, calls, unfold, m, (spin, x), TRet(r), h)),
+        }
+    }
+
+    theorem diverges(x: ℕ): Program::Diverges(calls, spin.program(machine, x)) {
+        λ r h => no_return(x, h.n, r, h.h)
+    }
+}
