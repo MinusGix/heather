@@ -1,0 +1,99 @@
+// Decode all fragments, including the provenance and the index in
+// the stored pointer. Some(None) is a successful load of null. None
+// means this slot has no complete typed representation.
+export import self::overlap;
+import std::core::bool;
+import std::core::option;
+import std::tactic::ground;
+
+namespace C::Store::Pointers {
+    fn fragment(c: Cell, p: Pointer, i: ℕ) → Bool {
+        match c {
+            part(q, j) => if (p, i) = (q, j) { true } else { false },
+            _ => false,
+        }
+    }
+
+    theorem fragment_iff(c: Cell, p: Pointer, i: ℕ): fragment(c, p, i) = true ↔ c = Cell::part(p, i) {
+        match c {
+            byte(_) => ⟨λ h => by ground(h), λ h => by ground(h)⟩,
+            unknown => ⟨λ h => by ground(h), λ h => by ground(h)⟩,
+            part(q, j) => {
+                if h: (p, i) = (q, j) {
+                    have a: p = q := cong_fn(λ (pair: Pointer × ℕ) => pair.fst, h);
+                    have b: i = j := cong_fn(λ (pair: Pointer × ℕ) => pair.snd, h);
+                    ⟨λ _ => { rw(a, b); Refl() }, λ _ => by ground(fragment, h)⟩
+                } else {
+                    ⟨λ e => by ground(fragment, h, e), λ e => by ground(e, h)⟩
+                }
+            },
+        }
+    }
+
+    fn intact(m: Heap, a: Address, p: Pointer, n: ℕ) → Bool {
+        match n {
+            0 => true,
+            i + 1 => intact(m, a, p, i) && fragment(m(offset(a, i)), p, i),
+        }
+    }
+
+    theorem intact_iff(m: Heap, a: Address, p: Pointer, n: ℕ):
+        intact(m, a, p, n) = true ↔ ((i: ℕ) → i < n → m(offset(a, i)) = Cell::part(p, i))
+    {
+        match n {
+            0 => ⟨λ _ i h => false_elim(by omega), λ _ => Refl()⟩,
+            k + 1 with (ih) => {
+                let next := fragment_iff(m(offset(a, k)), p, k);
+                ⟨
+                    λ checked i h => {
+                        have parts :=
+                            Bool::and_true_split(a := intact(m, a, p, k), b := fragment(m(offset(a, k)), p, k), checked);
+                        if before: i < k {
+                            ih.mp(parts.left, i, before)
+                        } else {
+                            have eq: i = k := by omega;
+                            rw(eq);
+                            next.mp(parts.right)
+                        }
+                    },
+                    λ stored => Bool::and_true_of(_, _, ih.mpr(λ i smaller => stored(i, by omega)), next.mpr(stored(k, by omega))),
+                ⟩
+            },
+        }
+    }
+
+    fn from_first(m: Heap, a: Address, c: Cell) → Option<Pointer> {
+        match c {
+            part(p, _) => if intact(m, a, p, 8) { Some(p) } else { None },
+            _ => None,
+        }
+    }
+
+    fn fetch(m: Heap, a: Address) → Option<Pointer> { from_first(m, a, m(a)) }
+
+    theorem sound(m: Heap, a: Address, c: Cell, p: Pointer, h: from_first(m, a, c) = Some(p)): Holds(m, a, p) {
+        match c {
+            byte(_) => by ground(h),
+            unknown => by ground(h),
+            part(q, _) => {
+                if ok: intact(m, a, q, 8) {
+                    have eq: q = p := by ground(from_first, ok, h);
+                    rw(-eq);
+                    intact_iff(m, a, q, 8).mp(ok)
+                } else {
+                    by ground(from_first, ok, h)
+                }
+            },
+        }
+    }
+
+    theorem fetch_iff(m: Heap, a: Address, p: Pointer): fetch(m, a) = Some(p) ↔ Holds(m, a, p) {
+        ⟨sound(m, a, m(a), p), λ stored => {
+            have first := stored(0, by omega);
+            rw(zero_offset) in first;
+            have ok := intact_iff(m, a, p, 8).mpr(stored);
+            rw(fetch, first, from_first, ok);
+            Refl()
+        }⟩
+    }
+}
