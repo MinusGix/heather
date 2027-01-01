@@ -9688,6 +9688,39 @@
         </emu-alg>
       </emu-clause>
 
+      <emu-clause id="sec-generatorvalidate" type="abstract operation">
+        <h1>
+          GeneratorValidate (
+            _generator_: an ECMAScript language value,
+            _generatorBrand_: a String or ~empty~,
+          ): either a normal completion containing one of ~suspended-start~, ~suspended-yield~, or ~completed~, or a throw completion
+        </h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Perform ? RequireInternalSlot(_generator_, [[GeneratorState]]).
+          1. Perform ? RequireInternalSlot(_generator_, [[GeneratorBrand]]).
+          1. If _generator_.[[GeneratorBrand]] is not _generatorBrand_, throw a *TypeError* exception.
+          1. Assert: _generator_ has a [[GeneratorContext]] internal slot.
+          1. Let _state_ be _generator_.[[GeneratorState]].
+          1. If _state_ is ~executing~, throw a *TypeError* exception.
+          1. Return _state_.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-getgeneratorkind" type="abstract operation">
+        <h1>GetGeneratorKind ( ): ~non-generator~, ~sync~, or ~async~</h1>
+        <dl class="header">
+        </dl>
+        <emu-alg>
+          1. Let _genContext_ be the running execution context.
+          1. If _genContext_ does not have a Generator component, return ~non-generator~.
+          1. Let _generator_ be the Generator component of _genContext_.
+          1. If _generator_ has an [[AsyncGeneratorState]] internal slot, return ~async~.
+          1. Return ~sync~.
+        </emu-alg>
+      </emu-clause>
+
       <emu-clause id="sec-createiteratorfromclosure" type="abstract operation">
         <h1>
           CreateIteratorFromClosure (

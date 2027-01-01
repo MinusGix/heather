@@ -2,15 +2,15 @@
 import generator_schema as schema
 from arguments_tree import intrinsic
 from structured import require
-from tree_patterns import assign, bit, field, guard, let, node, op, predicate, project, read, returns, steps, variable
+from tree_patterns import assign, bit, field, guard, let, node, op, pair, predicate, project, read, returns, steps, throw, variable
 
 
 SUSPEND = "If _callerContext_ is not already suspended, suspend _callerContext_."
 
 
-def component(var, name, *, possessive=False):
+def component(var, name, *, possessive=False, postfix=False):
     form = node("Apo", desc=None) if possessive else node("Of")
-    return node("Access", base=variable(var), name=name, kind=node("Component", hasPostfix=False), form=form)
+    return node("Access", base=variable(var), name=name, kind=node("Component", hasPostfix=postfix), form=form)
 
 
 def create():
@@ -60,7 +60,74 @@ def list_record():
                                     intrinsic("Iterator", "prototype"))), returns(record))
 
 
+NO_GENERATOR = "If _genContext_ does not have a Generator component, return ~non-generator~."
+
+
+def internal_slot(name, key):
+    return node("HasFieldCondition", ref=variable(name), negation=False, field=[field(key)],
+                form=node("InternalSlot"), tyOpt=None)
+
+
+def validate():
+    def require_slot(key):
+        return node("PerformStep", expr=op("? RequireInternalSlot", read("generator"), field(key)))
+
+    return steps(
+        require_slot("GeneratorState"), require_slot("GeneratorBrand"),
+        guard(pair(read("generator", "GeneratorBrand"), read("generatorBrand"), True), throw("mismatch")),
+        node("AssertStep", cond=internal_slot("generator", "GeneratorContext")),
+        let("state", read("generator", "GeneratorState")),
+        guard(pair(read("state"), node("EnumLiteral", name="executing")), throw("busy")),
+        returns(read("state")),
+    )
+
+
+def kind():
+    return steps(
+        let("genContext", node("ReferenceExpression", ref=node("RunningExecutionContext"))),
+        node("YetStep", expr=node("YetExpression", str=NO_GENERATOR, block=None)),
+        let("generator", node("ReferenceExpression", ref=component("genContext", "Generator", postfix=True))),
+        guard(internal_slot("generator", "AsyncGeneratorState"), returns(node("EnumLiteral", name="async"))),
+        returns(node("EnumLiteral", name="sync")),
+    )
+
+
 def witness(rule, body, prose):
+    if rule.clause == schema.VALIDATE:
+        require(not prose, "unexpected validation prose")
+        cases = project(body, validate())
+        return f"""namespace Generator {{
+    theorem esmeta_validate<S, Q>(ops: PropertyOps<S>, f: Fields<Q>, x: Value, b: Option<JSString>):
+        validate(ops, f, x, b) =
+        ops.require_internal_slot(x, f.state, λ i has => has(i)).bind(λ _ =>
+            inspect(ops, x, f.brand).bind(λ pair => {{
+                let (id, g) := pair;
+                if g.brand == b {{
+                    match g.phase {{
+                        Executing => ops.error({cases["busy"]}),
+                        _ => Eval::pure(Checked::mk(id, g)),
+                    }}
+                }} else {{
+                    ops.error({cases["mismatch"]})
+                }}
+            }}))
+    {{
+        Refl()
+    }}
+}}"""
+    if rule.clause == schema.KIND:
+        require(prose == [NO_GENERATOR], "unexpected generator component test")
+        project(body, kind())
+        return """namespace Generator {
+    theorem esmeta_kind(ctx: Context, has: ℕ → Bool): kind(ctx, has) =
+        match ctx.generator {
+            None => NotGenerator,
+            Some(id) => if has(id) { Asynchronous } else { Synchronous },
+        }
+    {
+        Refl()
+    }
+}"""
     if rule.clause == schema.CREATE:
         require(prose == [SUSPEND], "unexpected context suspension prose")
         project(body, create())

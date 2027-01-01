@@ -1,0 +1,91 @@
+// Try a nested next against the heap while the generator is running.
+// The allocation of the TypeError is the only effect of the nested call.
+import self::generator_transfer;
+
+namespace Generator {
+    theorem Client::rejected<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, receiver: Value, args: List<Value>, why: Rejection,
+        no: classify(world(s).fields(), receiver, None) = Err(why),
+    ): c.vm().call(Object(c.realm.next_method), receiver, Some(args)).run(s) =
+        c.properties().error(TypeError).run(s)
+    {
+        rw(c.dispatch(receiver, args), next, verdict, no);
+        Refl()
+    }
+
+    theorem active<Q, X>(s: Heap<Q, X>, id: ℕ, g: Slots<Q>):
+        world(activate(s, id, g).enter(s)).generators(id) = Some(g with { phase = Executing })
+    {
+        world(s).here(id, g with { phase = Executing }, activate(s, id, g).frame.running())
+    }
+
+    theorem Client::reentrant<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, args: List<Value>,
+        empty: g.brand = None,
+    ):
+        let t := activate(s, id, g).enter(s);
+        c.vm().call(Object(c.realm.next_method), Object(id), Some(args)).run(t) = c.properties().error(TypeError).run(t)
+    {
+        let t := activate(s, id, g).enter(s);
+        apply c.rejected(t, Object(id), args, Busy);
+        rw(classify, World::fields, active, empty);
+        Refl()
+    }
+
+    theorem Client::branded<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, b: JSString, args: List<Value>,
+        found: world(s).generators(id) = Some(g),
+        brand: g.brand = Some(b),
+    ): c.vm().call(Object(c.realm.next_method), Object(id), Some(args)).run(s) =
+        c.properties().error(TypeError).run(s)
+    {
+        apply c.rejected(s, Object(id), args, WrongBrand);
+        rw(classify, World::fields, found, brand);
+        Refl()
+    }
+
+    theorem Client::missing<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, args: List<Value>,
+        absent: world(s).generators(id) = None,
+    ): c.vm().call(Object(c.realm.next_method), Object(id), Some(args)).run(s) =
+        c.properties().error(TypeError).run(s)
+    {
+        apply c.rejected(s, Object(id), args, MissingState);
+        rw(classify, World::fields, absent);
+        Refl()
+    }
+
+    theorem synchronous<Q, X>(
+        s: Heap<Q, X>, id: ℕ, g: Slots<Q>, has_async: ℕ → Bool,
+        own: g.context.generator = Some(id),
+        sync: has_async(id) = false,
+    ): kind(world(activate(s, id, g).enter(s)).stack.top, has_async) = Synchronous {
+        have which: kind(g.context, has_async) = Synchronous := { rw(kind, own, sync); Refl() };
+        which
+    }
+
+    theorem Client::no_reentry<Q, X>(c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, args: List<Value>):
+        let t := activate(s, id, g).enter(s);
+        c.vm().call(Object(c.realm.next_method), Object(id), Some(args)).run(t) = c.properties().error(TypeError).run(t)
+    {
+        let t := activate(s, id, g).enter(s);
+        match name: g.brand {
+            None => c.reentrant(s, id, g, args, name),
+            Some(b) => c.branded(t, id, g with { phase = Executing }, b, args, active(s, id, g), name),
+        }
+    }
+
+    theorem no_generator(ctx: Context, has: ℕ → Bool, plain: ctx.generator = None): kind(ctx, has) = NotGenerator {
+        rw(kind, plain);
+        Refl()
+    }
+
+    theorem asynchronous(
+        ctx: Context, has: ℕ → Bool, id: ℕ,
+        own: ctx.generator = Some(id),
+        async: has(id) = true,
+    ): kind(ctx, has) = Asynchronous {
+        rw(kind, own, async);
+        Refl()
+    }
+}

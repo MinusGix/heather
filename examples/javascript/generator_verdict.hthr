@@ -1,0 +1,69 @@
+// GeneratorValidate exposes one TypeError to JavaScript for five
+// different rejection paths. Keep the reasons separate for proofs.
+import self::generators;
+
+namespace Generator {
+    inductive Rejection {
+        BadReceiver,
+        MissingState,
+        MissingBrand,
+        WrongBrand,
+        Busy,
+    }
+
+    fn inspect_phase<Q>(id: ℕ, g: Slots<Q>) → Result<Checked<Q>, Rejection> {
+        match g.phase {
+            SuspendedStart => Ok(Checked::mk(id, g)),
+            SuspendedYield(_) => Ok(Checked::mk(id, g)),
+            Completed => Ok(Checked::mk(id, g)),
+            Executing => Err(Busy),
+        }
+    }
+
+    fn classify<Q>(view: Fields<Q>, obj: Value, brand: Option<JSString>) → Result<Checked<Q>, Rejection> {
+        match obj {
+            Object(id) => if view.state(id) {
+                match view.brand(id) {
+                    None => Err(MissingBrand),
+                    Some(g) => if g.brand == brand { inspect_phase(id, g) } else { Err(WrongBrand) },
+                }
+            } else {
+                Err(MissingState)
+            },
+            _ => Err(BadReceiver),
+        }
+    }
+
+    fn answer<S, Q>(ops: PropertyOps<S>, result: Result<Checked<Q>, Rejection>) → Eval<S, Checked<Q>> {
+        match result {
+            Ok(g) => Eval::pure(g),
+            Err(_) => ops.error(TypeError),
+        }
+    }
+
+    theorem verdict<S, Q>(
+        ops: PropertyOps<S>, view: Fields<Q>, obj: Value, b: Option<JSString>,
+    ): validate(ops, view, obj, b) = answer(ops, classify(view, obj, b)) {
+        match obj {
+            Object(i) => match state: view.state(i) {
+                false => { rw(validate, PropertyOps::require_internal_slot, PropertyOps::checked_slot, state); Refl() },
+                true => {
+                    rw(validate, PropertyOps::require_internal_slot, PropertyOps::checked_slot, state);
+                    match slot: view.brand(i) {
+                        None => { rw(inspect, slot); Refl() },
+                        Some(g) => {
+                            rw(inspect, slot, Eval::map, Eval::pure_bind, Eval::pure_bind, Eval::pure_bind);
+                            match (g.brand == b: Bool) {
+                                false => Refl(),
+                                true => match g.phase {
+                                    _ => Refl(),
+                                },
+                            }
+                        },
+                    }
+                },
+            },
+            _ => Refl(),
+        }
+    }
+}

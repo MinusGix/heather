@@ -778,7 +778,7 @@ def generate(algorithms, corrections=CORRECTIONS):
               (BINDINGS, "algorithms"), (CONVERSIONS, "coercion"), (NUMBER_OPERATIONS, "number_data"),
               (SUPER_ACCESS, "super_scope"), (LOOSE_OPERATIONS, "loose_data"), (LOOSE_UNFOLD, "loose_spec"),
               (PROMOTION, "promotion_inputs"), (BUILTINS, "builtin_inputs"), (ARGUMENT_OBJECTS, "arguments_inputs"),
-              (ARGUMENT_METHODS, "arguments_runtime"), (ITERATORS, "iterator_inputs"), (GENERATORS, "generator_inputs"),
+              (ARGUMENT_METHODS, "arguments_runtime"), (ITERATORS, "iterator_inputs"), (GENERATORS, "generator_fields"),
               (CLOSURES, "closure_inputs"), (REALMS, "realm_data"), (CREATION, "creation_data"), (CONSTRUCTORS, "constructor_data"), (BIGINT_CONVERSIONS, "order"),
               (BIGINT_ARITHMETIC, "values"), (BIGINT_PARTIAL, "records"), (BIGINT_SHIFTS, "values"),
               (BIGINT_BITWISE, "bigint_bits_kernel"), (BIGINT_TEXT, "radix_data"),

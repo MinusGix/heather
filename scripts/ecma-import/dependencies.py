@@ -218,6 +218,9 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
         name = operation_name(head)
     require(name and not op.get("isHostDefined"), "expected a defined operation")
     def parameter_type(p):
+        if (name in ("GeneratorValidate", "CreateIteratorFromClosure") and p["name"] == "generatorBrand"
+                and p["ty"] == "~empty~ or a String"):
+            return "a String or ~empty~"
         if name in ("MakeDataViewWithBufferWitnessRecord", "IsViewOutOfBounds", "GetViewByteLength"):
             if p["ty"] in ("a Data View", "a Data View With Buffer Witness Record"):
                 return p["ty"].replace("Data View", "DataView")
@@ -282,6 +285,8 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
     args = "".join(("optional " if optional is not None and i >= optional else "") + f"_{p['name']}_: {parameter_type(p)}, "
                    for i, p in enumerate(params))
     result = op["retTy"]
+    if name == "GetGeneratorKind" and result == "~async~, ~non-generator~, or ~sync~":
+        result = "~non-generator~, ~sync~, or ~async~"
     if name in ("Completion", "IteratorClose", "IteratorCloseAll") and result == "completion record":
         result = "a Completion Record"
     if name == "CreateUnmappedArgumentsObject" and result == "an Ordinary Object":
@@ -326,8 +331,7 @@ def check_header(algorithm, header, *, strict=False):
     if header == algorithm.header:
         return None
     if (not strict and algorithm.clause == generator_schema.CREATE
-            and header == algorithm.header.replace("an Abstract Closure with no parameters", "an Abstract Closure")
-                                          .replace("a String or ~empty~", "~empty~ or a String")):
+            and header == algorithm.header.replace("an Abstract Closure with no parameters", "an Abstract Closure")):
         return "ESMeta omits the number of parameters. Keeping a nullary closure and checking its empty parameter list."
     if (not strict and algorithm.name in ("ArrayCreate", "ArrayBufferByteLength", "GetRawBytesFromSharedBlock",
                                           "GetValueFromBuffer", "SetValueInBuffer", "GetViewByteLength",
@@ -705,6 +709,8 @@ def audit(algorithm, calls, arities):
         checks = {site.name for site in sites}
     elif algorithm.clause in generator_schema.HEADERS:
         sites = {
+            generator_schema.VALIDATE: [Call("RequireInternalSlot", 2, "?")] * 2,
+            generator_schema.KIND: [],
             generator_schema.CREATE: [Call("OrdinaryObjectCreate", 2, ""), Call("GeneratorStart", 2, "")],
             generator_schema.LIST: [Call("GeneratorYield", 1, "?"), Call("CreateIteratorResultObject", 2, ""),
                                     Call("NormalCompletion", 1, ""), Call("CreateIteratorFromClosure", 3, "")],

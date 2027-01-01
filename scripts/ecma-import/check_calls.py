@@ -139,7 +139,8 @@ SLOTS = {
     "HomeObject": ("Function", "Object|Undefined"),
 }
 SLOT_NAMES = set(DATA_SLOTS) | set(PRIMITIVE_DATA) | {"PrivateElements", "Extensible", "Prototype", "ParameterMap", "DataView",
-                                                                     "TypedArrayName", "ArrayBufferData"}
+                                                                     "TypedArrayName", "ArrayBufferData",
+                                                                     "GeneratorState", "GeneratorBrand"}
 CONSTANTS = {
     **{f"~{tag}~": "ArrayElement" for tag in element_table.TAGS},
     "~seq-cst~": "SeqCst", "~unordered~": "Unordered",

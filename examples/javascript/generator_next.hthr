@@ -2,6 +2,7 @@
 // the ordinary Call operation with the record's iterator as receiver.
 // A completed generator still creates a new object on every next.
 import self::generator_execute;
+import self::generator_accepted;
 import self::call_laws;
 
 namespace Generator {
@@ -37,25 +38,17 @@ namespace Generator {
         }
     }
 
-    fn Client::next<Q, X>(c: Client<Q, X>, receiver: Value, args: List<Value>) → Eval<Heap<Q, X>, Value> {
-        let sent := match args {
+    fn argument(args: List<Value>) → Value {
+        match args {
             [] => Undefined,
             [v, .._] => v,
-        };
-        apply Eval::mk;
-        λ s => {
-            let invalid := c.properties().error(TypeError);
-            match receiver {
-                Object(id) => match world(s).generators(id) {
-                    None => invalid.run(s),
-                    Some(g) => match g.brand {
-                        Some(_) => invalid.run(s),
-                        None => c.resume(id, g, sent, s),
-                    },
-                },
-                _ => invalid.run(s),
-            }
         }
+    }
+
+    fn Client::next<Q, X>(c: Client<Q, X>, receiver: Value, args: List<Value>) → Eval<Heap<Q, X>, Value> {
+        apply Eval::mk;
+        λ s => validate(c.properties(), world(s).fields(), receiver, None).bind(λ r =>
+            Eval::mk(λ t => c.resume(r.id, r.slots, argument(args), t))).run(s)
     }
 
     fn Client::invoke<Q, X>(c: Client<Q, X>, fnc: ℕ, receiver: Value, args: List<Value>) → Eval<Heap<Q, X>, Value> {

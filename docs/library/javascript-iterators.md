@@ -349,3 +349,52 @@ The client provides the intrinsic identities and the behavior of other
 calls. This proof concerns the private list closure. General generator
 function bodies, `yield*`, asynchronous generators and public array
 iterators need further semantics.
+
+## When next can run
+
+Can a generator call its own `next` while it is running? Try this in
+a JavaScript console.
+
+```js
+function* once() {
+  try { it.next() }
+  catch (err) { yield err.name }
+  return 42
+}
+const it = once()
+it.next()  // { value: "TypeError", done: false }
+it.next()  // { value: 42, done: true }
+```
+
+The first call enters the body. The nested call encounters a generator
+whose state is `executing`. The body catches its own failed attempt and
+continues. The formal result below concerns the nested call. The example
+also uses JavaScript function syntax and a catch handler.
+
+[`accepted_iff`](../../examples/javascript/generator_accepted.hthr)
+characterizes **every successful validation**. The receiver must be
+the object identified by the result, both slot tests must succeed,
+the stored brand must equal the supplied brand, and the generator
+must be suspended or completed. Success leaves the entire store
+unchanged. The type of the retained slots supplies the context required
+by the assertion. The empty brand differs from every string, including
+the empty string.
+
+- [`inspect_slot`](../../examples/javascript/generator_fields.hthr)
+  recovers `RequireInternalSlot` when the caller ignores the value
+  read from the second slot. The two checks work on independent inputs,
+  even for a receiver with a state slot and no brand slot.
+- [`verdict`](../../examples/javascript/generator_verdict.hthr) separates
+  a primitive receiver, a missing state, a missing brand, a wrong brand
+  and a running generator. Each rejection runs exactly the supplied
+  `TypeError` allocation, including its effects.
+- [`Client::no_reentry`](../../examples/javascript/generator_busy.hthr)
+  applies to the heap after entering a generator. For any brand and
+  argument list, even through `Call`, a nested `next` fails. A nonempty
+  brand fails before the state test. A matching empty brand reaches it.
+  [`Client::allowed`](../../examples/javascript/generator_dispatch.hthr)
+  links validation to the existing round trip.
+- `GetGeneratorKind` distinguishes a missing Generator component from
+  a synchronous or asynchronous generator using the running context
+  and the async slot test. The three [kind laws](../../examples/javascript/generator_busy.hthr)
+  check each case. Running asynchronous bodies remains separate work.

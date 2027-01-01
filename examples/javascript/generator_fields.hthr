@@ -1,0 +1,54 @@
+// A GeneratorState check and a GeneratorBrand check are distinct.
+// Only a receiver passing both carries the typed generator context.
+// This view also describes foreign objects with just one of the slots.
+import self::generator_inputs;
+import self::keyed;
+
+namespace Generator {
+    struct Fields<Q> {
+        state: ℕ → Bool,
+        brand: ℕ → Option<Slots<Q>>,
+    }
+
+    fn World::fields<Q, X>(w: World<Q, X>) → Fields<Q> {
+        Fields::mk(λ i => w.generators(i).is_some(), w.generators)
+    }
+
+    struct Checked<Q> {
+        id: ℕ,
+        slots: Slots<Q>,
+    }
+
+    inductive Kind {
+        NotGenerator,
+        Synchronous,
+        Asynchronous,
+    }
+
+    // Retain the value found by the second RequireInternalSlot.
+    // Erasure recovers the generated operation, including its effects.
+    fn inspect<S, A>(ops: PropertyOps<S>, obj: Value, read: ℕ → Option<A>) → Eval<S, ℕ × A> {
+        match obj {
+            Object(id) => match read(id) {
+                Some(value) => Eval::pure((id, value)),
+                None => ops.error(TypeError),
+            },
+            _ => ops.error(TypeError),
+        }
+    }
+
+    fn present<A>(id: ℕ, read: ℕ → Option<A>) → Bool { read(id).is_some() }
+
+    theorem inspect_slot<S, A>(ops: PropertyOps<S>, obj: Value, read: ℕ → Option<A>):
+        inspect(ops, obj, read).map(λ _ => ()) = ops.require_internal_slot(obj, read, present)
+    {
+        match obj {
+            Object(id) => match found: read(id) {
+                None => { rw(PropertyOps::require_internal_slot, PropertyOps::checked_slot, present, found); Refl() },
+                Some(v) =>
+                    { rw(PropertyOps::require_internal_slot, PropertyOps::checked_slot, present, found); Refl() },
+            },
+            _ => Refl(),
+        }
+    }
+}

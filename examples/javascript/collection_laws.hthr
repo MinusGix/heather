@@ -1,8 +1,6 @@
 // Observable results and final heaps of the generated keyed operations.
 import self::collection_search;
 
-theorem Eval::pure_bind<S, A, B>(v: A, f: A → Eval<S, B>): Eval::pure(v).bind(f) = f(v) { Refl() }
-
 namespace Collections {
     theorem read_own<S>(s: Collections<S>, id: ℕ, xs: Rows<Value>): s.put_map(id, xs).maps(id) = xs {
         rw(put_map);

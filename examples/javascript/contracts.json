@@ -393,6 +393,8 @@
     "sec-dataview.prototype.setuint8": 46375,
     "sec-dataview.prototype.setuint16": 46384,
     "sec-dataview.prototype.setuint32": 46394,
+    "sec-generatorvalidate": 50601,
+    "sec-getgeneratorkind": 50678,
     "sec-createiteratorfromclosure": 50730,
     "sec-reflect.defineproperty": 51404,
     "sec-reflect.deleteproperty": 51415,

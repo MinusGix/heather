@@ -1,0 +1,100 @@
+// Necessary and sufficient conditions for validation. An executing
+// generator cannot be resumed even if the receiver and brand agree.
+import self::generator_verdict;
+
+namespace Generator {
+    fn idle<Q>(phase: Phase<Q>) → Bool {
+        match phase {
+            Executing => false,
+            _ => true,
+        }
+    }
+
+    struct Accepted<Q>(view: Fields<Q>, obj: Value, b: Option<JSString>, r: Checked<Q>) {
+        receiver: obj = Object(r.id),
+        state: view.state(r.id) = true,
+        brand_slot: view.brand(r.id) = Some(r.slots),
+        brand: r.slots.brand = b,
+        safe: idle(r.slots.phase) = true,
+    }
+
+    theorem admit<Q>(
+        view: Fields<Q>, obj: Value, b: Option<JSString>, r: Checked<Q>,
+        ok: Accepted(view, obj, b, r),
+    ): classify(view, obj, b) = Ok(r) {
+        have same := Reflects::eq_true(_, Option<JSString>.eq_reflects(r.slots.brand, b), ok.brand);
+        rw(ok.receiver, classify, ok.state, ok.brand_slot, same, inspect_phase);
+        have good := ok.safe;
+        match phase: r.slots.phase {
+            Executing => by ground(good),
+            _ => Refl(),
+        }
+    }
+
+    fn Admitted<S: Sort, Q: Sort>(
+        view: Fields<Q>,
+        obj: Value,
+        b: Option<JSString>,
+        s: S,
+        out: Result<Checked<Q>, Value> × S,
+    ) → Sort {
+        match out {
+            (Ok(r), t) => Accepted(view, obj, b, r) ∧ s = t,
+            (Err(_), _) => Unit,
+        }
+    }
+
+    priv theorem identified<S: Sort, Q: Sort>(
+        ops: PropertyOps<S>, view: Fields<Q>, b: Option<JSString>, s: S, id: ℕ, g: Slots<Q>,
+        state: view.state(id) = true,
+        brand: view.brand(id) = Some(g),
+    ): Admitted(view, Object(id), b, s,
+        answer(ops, if g.brand == b { inspect_phase(id, g) } else { Err(WrongBrand) }).run(s))
+    {
+        match same: (g.brand == b: Bool) {
+            false => (),
+            true => {
+                have eq := Option<JSString>.eq_reflects(g.brand, b).left(same);
+                have ready: idle(g.phase) = true → Accepted(view, Object(id), b, Checked::mk(id, g)) ∧ s = s :=
+                    λ safe => ⟨Accepted::mk(Refl(), state, brand, eq, safe), Refl()⟩;
+                rw(inspect_phase);
+                match phase: g.phase {
+                    Executing => (),
+                    _ => ready(Refl()),
+                }
+            },
+        }
+    }
+
+    theorem explain<S: Sort, Q: Sort>(
+        ops: PropertyOps<S>, view: Fields<Q>, obj: Value, b: Option<JSString>, s: S,
+    ): Admitted(view, obj, b, s, validate(ops, view, obj, b).run(s)) {
+        rw(verdict);
+        match obj {
+            Object(id) => {
+                rw(classify);
+                match state: view.state(id) {
+                    false => (),
+                    true => match brand: view.brand(id) {
+                        None => (),
+                        Some(g) => identified(ops, view, b, s, id, g, state, brand),
+                    },
+                }
+            },
+            _ => (),
+        }
+    }
+
+    theorem accepted_iff<S: Sort, Q: Sort>(
+        ops: PropertyOps<S>, view: Fields<Q>, obj: Value, b: Option<JSString>, r: Checked<Q>, s, t: S,
+    ): validate(ops, view, obj, b).run(s) = (Ok(r), t) ↔ Accepted(view, obj, b, r) ∧ s = t {
+        ⟨
+            λ done => {
+                have facts := explain(ops, view, obj, b, s);
+                rw(done) in facts;
+                facts
+            },
+            λ facts => { rw(verdict, admit(view, obj, b, r, facts.left), facts.right); Refl() },
+        ⟩
+    }
+}

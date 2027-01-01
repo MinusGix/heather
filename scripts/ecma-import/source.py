@@ -35,7 +35,7 @@ import closure_schema
 
 REVISION = "0248456c758431e4bb8e5d26333ff1865123c9cd"  # tc39/ecma262, es2026
 SPEC_SHA256 = "ce7bc30174061fd8d212270b81cf6511661180c1e174f6911d10ced0581527b0"
-SNAPSHOT_SHA256 = "810074b21e0e7d7bb4b36dff7b4bfbe1f89b0e1e8b0f60ceb9c53c1733e95cfa"
+SNAPSHOT_SHA256 = "333877e8e3cef3bb482073720a2f1cabf2b672101a24d7a631b72b31081b6caa"
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")).resolve()
 DIRECTORY = ROOT / "examples/javascript"

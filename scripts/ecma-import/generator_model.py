@@ -14,7 +14,7 @@ from source import PARAMETER
 RESULTS = {
     "GeneratorYield": "Value", "CreateIteratorResultObject": "IteratorResult",
     "NormalCompletion": "NormalCompletion", "CreateIteratorFromClosure": "Generator",
-    "OrdinaryObjectCreate": "Object", "GeneratorStart": "Unused",
+    "OrdinaryObjectCreate": "Object", "GeneratorStart": "Unused", "RequireInternalSlot": "Unused",
 }
 
 
@@ -104,9 +104,58 @@ def list_record(r):
                 {1: {closure: "Closure0"}, 2: {item: "Value"}})
 
 
+def validate(r):
+    obj, brand = r.names["_generator_"], r.names["_generatorBrand_"]
+    r.expect(f"Perform ? RequireInternalSlot({obj}, [[GeneratorState]]).")
+    r.expect(f"Perform ? RequireInternalSlot({obj}, [[GeneratorBrand]]).")
+    r.expect(f"If {obj}.[[GeneratorBrand]] is not {brand}, throw a *TypeError* exception.")
+    # ES2025 adds "also" to the assertion.
+    r.match(re.escape(f"Assert: {obj} ") + r"(?:also )?has a \[\[GeneratorContext\]\] internal slot\.")
+    state = r.bind(f"{obj}.[[GeneratorState]]")
+    r.expect(f"If {state} is ~executing~, throw a *TypeError* exception.")
+    r.expect(f"Return {state}.")
+    return Plan("""namespace Generator {
+    fn validate<S, Q>(
+        ops: PropertyOps<S>,
+        view: Fields<Q>,
+        obj: Value,
+        brand: Option<JSString>,
+    ) → Eval<S, Checked<Q>> {
+        let _ <- ops.require_internal_slot(obj, view.state, λ i has => has(i));
+        let found <- inspect(ops, obj, view.brand);
+        let (id, g) := found;
+        if g.brand == brand {
+            match g.phase {
+                Executing => ops.error(TypeError),
+                _ => Eval::pure(Checked::mk(id, g)),
+            }
+        } else {
+            ops.error(TypeError)
+        }
+    }
+}""", {})
+
+
+def kind(r):
+    ctx = r.bind("the running execution context")
+    r.expect(f"If {ctx} does not have a Generator component, return ~non-generator~.")
+    obj = r.bind(f"the Generator component of {ctx}")
+    r.expect(f"If {obj} has an [[AsyncGeneratorState]] internal slot, return ~async~.")
+    # ES2025 spells out the else after the early return.
+    r.match(r"(?:Else, return|Return) ~sync~\.")
+    return Plan("""namespace Generator {
+    fn kind(ctx: Context, has_async_state: ℕ → Bool) → Kind {
+        match ctx.generator {
+            None => NotGenerator,
+            Some(i) => if has_async_state(i) { Asynchronous } else { Synchronous },
+        }
+    }
+}""", {})
+
+
 def read(rule):
     r = Reader(rule)
-    plan = {schema.LIST: list_record, schema.CREATE: create}[rule.clause](r)
+    plan = {schema.LIST: list_record, schema.CREATE: create, schema.VALIDATE: validate, schema.KIND: kind}[rule.clause](r)
     r.finish()
     return plan
 
@@ -117,6 +166,13 @@ def compare(rule):
         name, params, args = ("create", "<Q, X>(body: Generator::Code<Q>, b: Option<JSString>, p: ℕ, slots: Option<List<SlotName>>)",
                               "<Q, X>(body, b, p, slots)")
         local = "create"
+    elif rule.clause == schema.VALIDATE:
+        name = local = "validate"
+        params = "<S, Q>(ops: PropertyOps<S>, f: Generator::Fields<Q>, obj: Value, brand: Option<JSString>)"
+        args = "(ops, f, obj, brand)"
+    elif rule.clause == schema.KIND:
+        name = local = "kind"
+        params, args = "(ctx: Generator::Context, has: ℕ → Bool)", "(ctx, has)"
     else:
         name, params, args = ("list_record", "<X>(rt: Generator::Intrinsics, xs: List<Value>)", "<X>(rt, xs)")
         local = "list_body|list_record"

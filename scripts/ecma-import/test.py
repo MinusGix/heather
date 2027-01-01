@@ -585,7 +585,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 656)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 658)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -649,8 +649,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (670, 2890))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (657, 2831, 115))
+        self.assertEqual((full["blocks"], full["steps"]), (672, 2902))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (659, 2843, 116))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1482,6 +1482,61 @@ class SourceMap(unittest.TestCase):
             with self.assertRaises(ValueError):
                 promotion_tree.witness(r, changed, [assertion])
 
+    def test_generator_validation_tracks_both_slots_and_context(self):
+        tree, t = generator_tree, tree_patterns
+        validate = self.named["GeneratorValidate"]
+        kind = self.named["GetGeneratorKind"]
+        self.assertEqual([(c.name, c.marker, c.args[-1]) for line in validate.steps for c in calls(line)],
+                         [("RequireInternalSlot", "?", "[[GeneratorState]]"),
+                          ("RequireInternalSlot", "?", "[[GeneratorBrand]]")])
+        for r in (validate, kind):
+            check_rule(r, self.interfaces)
+            for i in range(len(r.steps)):
+                with self.subTest(op=r.name, missing=i + 1), self.assertRaises(ValueError):
+                    emit(replace(r, steps=r.steps[:i] + r.steps[i + 1:]))
+        for r, i, old, new in (
+            (validate, 1, "[[GeneratorState]]", "[[GeneratorBrand]]"),
+            (validate, 2, "? RequireInternalSlot", "! RequireInternalSlot"),
+            (validate, 3, "is not", "is"),
+            (validate, 4, "GeneratorContext", "GeneratorState"),
+            (validate, 5, "GeneratorState", "GeneratorContext"),
+            (validate, 6, "~executing~", "~completed~"),
+            (validate, 7, "_state_", "_generator_"),
+            (kind, 2, "does not have", "has"),
+            (kind, 4, "AsyncGeneratorState", "GeneratorState"),
+            (kind, 5, "~sync~", "~async~"),
+        ):
+            lines = list(r.steps)
+            self.assertIn(old, lines[i - 1])
+            lines[i - 1] = lines[i - 1].replace(old, new)
+            with self.subTest(op=r.name, changed=i), self.assertRaises(ValueError):
+                emit(replace(r, steps=tuple(lines)))
+        def check(key):
+            return t.node("PerformStep", expr=t.op("? RequireInternalSlot", t.read("generator"), t.field(key)))
+        error = t.node("ThrowStep", name="TypeError")
+        body = t.steps(check("GeneratorState"), check("GeneratorBrand"),
+                       t.guard(t.pair(t.read("generator", "GeneratorBrand"), t.read("generatorBrand"), True), error),
+                       t.node("AssertStep", cond=tree.internal_slot("generator", "GeneratorContext")),
+                       t.let("state", t.read("generator", "GeneratorState")),
+                       t.guard(t.pair(t.read("state"), t.node("EnumLiteral", name="executing")), error),
+                       t.returns(t.read("state")))
+        audit(validate, scan(body), {})
+        self.assertIn("esmeta_validate", tree.witness(validate, body, []))
+        raw = json.dumps(body)
+        swapped = raw.replace("TypeError", "RangeError", 1)
+        self.assertEqual(tree.witness(validate, json.loads(swapped), []).count("error(RangeError)"), 1)
+        for old, new in (("GeneratorBrand", "GeneratorState"), ('"negation": true', '"negation": false'),
+                         ("GeneratorContext", "GeneratorState"), ("executing", "suspended-yield")):
+            self.assertIn(old, raw)
+            with self.assertRaises(ValueError):
+                tree.witness(validate, json.loads(raw.replace(old, new)), [])
+        self.assertIn("esmeta_kind", tree.witness(kind, tree.kind(), [tree.NO_GENERATOR]))
+        with self.assertRaises(ValueError):
+            tree.witness(kind, tree.kind(), [])
+        with self.assertRaises(ValueError):
+            tree.witness(kind, json.loads(json.dumps(tree.kind()).replace("AsyncGeneratorState", "GeneratorState")),
+                         [tree.NO_GENERATOR])
+
     def test_generator_closure_scope_and_calls(self):
         create, record = (self.named[n] for n in ("CreateIteratorFromClosure", "CreateListIteratorRecord"))
         verify({GENERATORS: self.generated[GENERATORS]})
@@ -1495,7 +1550,7 @@ class SourceMap(unittest.TestCase):
             expr = f"Set the {name} of _ctx_ to ? Get(_o_, _key_)."
             self.assertEqual([(c.name, c.marker) for c in calls(expr)], [("Get", "?")])
             self.assertEqual([c.name for c in calls(f"Let _v_ be the {name} of _ctx_.")], [name])
-        broad = create.header.replace(" with no parameters", "").replace("a String or ~empty~", "~empty~ or a String")
+        broad = create.header.replace(" with no parameters", "")
         self.assertIn("nullary", check_header(create, broad))
         with self.assertRaises(ValueError):
             check_header(create, broad, strict=True)
@@ -6450,8 +6505,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 656, "steps": 2831, "tests": 830, "assertions": 115, "calls": 1149,
-            "propagate": 446, "normal": 88, "captured": 7, "saved": 10, "refinements": 125, "from_assertions": 8, "suppressed": 4,
+            "rules": 658, "steps": 2843, "tests": 835, "assertions": 116, "calls": 1151,
+            "propagate": 448, "normal": 88, "captured": 7, "saved": 10, "refinements": 125, "from_assertions": 8, "suppressed": 4,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -11949,6 +12004,17 @@ class Check(unittest.TestCase):
         ):
             with self.subTest(change=old):
                 self.reject_mutation(PROMOTION, old, wrong, "promotion_laws.hthr")
+
+    def test_generator_validation_proofs_depend_on_both_guards(self):
+        for before, after, law in (
+            ("λ i has => has(i)", "λ i has => true", "generator_verdict"),
+            ("g.brand == brand", "g.brand == None", "generator_verdict"),
+            ("Executing => ops.error(TypeError)", "Executing => ops.error(RangeError)", "generator_verdict"),
+            ("None => NotGenerator", "None => Synchronous", "generator_busy"),
+            ("if has_async_state(i)", "if !has_async_state(i)", "generator_busy"),
+        ):
+            with self.subTest(change=before):
+                self.reject_mutation(GENERATORS, before, after, law + ".hthr")
 
     def test_generator_laws_reject_dropped_items_and_corrupted_context(self):
         for before, after, law in (

@@ -3,15 +3,90 @@
 import self::generator_next;
 
 namespace Generator {
+    theorem World::known<Q, X>(
+        w: World<Q, X>, id: ℕ, g: Slots<Q>, b: Option<JSString>,
+        found: w.generators(id) = Some(g),
+        brand: g.brand = b,
+    ): classify(w.fields(), Object(id), b) = inspect_phase(id, g) {
+        have yes := Reflects::eq_true(_, Option<JSString>.eq_reflects(g.brand, b), brand);
+        rw(classify, fields, found, yes);
+        Refl()
+    }
+
+    theorem checked_phase<S, Q, A>(
+        ops: PropertyOps<S>, id: ℕ, g: Slots<Q>, k: Checked<Q> → Eval<S, A>,
+    ): answer(ops, inspect_phase(id, g)).bind(k) =
+        if idle(g.phase) { k(Checked::mk(id, g)) } else { ops.error(TypeError) }
+    {
+        rw(inspect_phase);
+        match g.phase {
+            _ => Refl(),
+        }
+    }
+
+    theorem World::checked<S, Q, X, A>(
+        w: World<Q, X>, ops: PropertyOps<S>, id: ℕ, g: Slots<Q>, b: Option<JSString>, k: Checked<Q> → Eval<S, A>,
+        found: w.generators(id) = Some(g),
+        brand: g.brand = b,
+    ): validate(ops, w.fields(), Object(id), b).bind(k) =
+        if idle(g.phase) { k(Checked::mk(id, g)) } else { ops.error(TypeError) }
+    {
+        rw(verdict, w.known(id, g, b, found, brand), checked_phase);
+        Refl()
+    }
+
+    theorem World::guarded<S, Q, X, A>(
+        w: World<Q, X>, ops: PropertyOps<S>, id: ℕ, g: Slots<Q>, b: Option<JSString>, k: Checked<Q> → Eval<S, A>, s: S,
+        found: w.generators(id) = Some(g),
+        brand: g.brand = b,
+        busy: g.phase = Executing → k(Checked::mk(id, g)).run(s) = ops.error(TypeError).run(s),
+    ): validate(ops, w.fields(), Object(id), b).bind(k).run(s) = k(Checked::mk(id, g)).run(s) {
+        rw(w.checked(ops, id, g, b, k, found, brand));
+        match phase: g.phase {
+            Executing => busy(Refl()).symm,
+            _ => Refl(),
+        }
+    }
+
+    theorem Client::busy<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, sent: Value,
+        phase: g.phase = Executing,
+    ): c.resume(id, g, sent, s) = c.properties().error(TypeError).run(s) {
+        rw(resume, Slots::request, phase);
+        Refl()
+    }
+
+    theorem Client::allow<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, sent: Value,
+        found: world(s).generators(id) = Some(g),
+        brand: g.brand = None,
+    ): validate(c.properties(), world(s).fields(), Object(id), None).bind(λ r =>
+        Eval::mk(λ t => c.resume(r.id, r.slots, sent, t))).run(s) = c.resume(id, g, sent, s)
+    {
+        let k := λ (r: Checked<Q>) => Eval::mk(λ t => c.resume(r.id, r.slots, sent, t));
+        world(s).guarded(c.properties(), id, g, None, k, s, found, brand, c.busy(s, id, g, sent))
+    }
+
+    theorem Client::allowed<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, args: List<Value>,
+        found: world(s).generators(id) = Some(g),
+        brand: g.brand = None,
+    ): c.next(Object(id), args).run(s) = c.resume(id, g, argument(args), s) {
+        rw(next);
+        c.allow(s, id, g, argument(args), found, brand)
+    }
+
     theorem Client::at_generator<Q, X>(
         c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>,
         found: world(s).generators(id) = Some(g),
         brand: g.brand = None,
     ): c.vm().call(Object(c.realm.next_method), Object(id), None).run(s) = c.resume(id, g, Undefined, s) {
-        have use: c.vm().call(Object(c.realm.next_method), Object(id), None) = c.next(Object(id), []) :=
-            c.dispatch(Object(id), []);
-        rw(use, next, found, brand);
-        Refl()
+        have use := c.vm().absent_arguments(Object(c.realm.next_method), Object(id)).trans(c.dispatch(Object(id), []));
+        let eq := cong_fn(λ (action: Eval<Heap<Q, X>, Value>) => action.run(s), use);
+        have step := c.allowed(s, id, g, [], found, brand);
+        have empty: argument([]) = Undefined := Refl();
+        rw(empty) in step;
+        eq.trans(step)
     }
 
     theorem Client::run_step<Q, X>(

@@ -1,6 +1,38 @@
 // Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
 // © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
-import self::generator_inputs;
+import self::generator_fields;
+
+// ECMA-262 #sec-generatorvalidate
+namespace Generator {
+    fn validate<S, Q>(
+        ops: PropertyOps<S>,
+        view: Fields<Q>,
+        obj: Value,
+        brand: Option<JSString>,
+    ) → Eval<S, Checked<Q>> {
+        let _ <- ops.require_internal_slot(obj, view.state, λ i has => has(i));
+        let found <- inspect(ops, obj, view.brand);
+        let (id, g) := found;
+        if g.brand == brand {
+            match g.phase {
+                Executing => ops.error(TypeError),
+                _ => Eval::pure(Checked::mk(id, g)),
+            }
+        } else {
+            ops.error(TypeError)
+        }
+    }
+}
+
+// ECMA-262 #sec-getgeneratorkind
+namespace Generator {
+    fn kind(ctx: Context, has_async_state: ℕ → Bool) → Kind {
+        match ctx.generator {
+            None => NotGenerator,
+            Some(i) => if has_async_state(i) { Asynchronous } else { Synchronous },
+        }
+    }
+}
 
 // ECMA-262 #sec-createiteratorfromclosure
 namespace Generator {

@@ -145,6 +145,8 @@ theorem Eval::bind_err<S, A, B>(
     Refl()
 }
 
+theorem Eval::pure_bind<S, A, B>(v: A, f: A → Eval<S, B>): Eval::pure(v).bind(f) = f(v) { Refl() }
+
 theorem Eval::bind_pure<S, A>(e: Eval<S, A>, st: S): e.bind(Eval::pure).run(st) = e.run(st) {
     by ground(Eval::bind, Eval::pure)
 }
