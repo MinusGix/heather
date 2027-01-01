@@ -3901,18 +3901,22 @@ class SourceMap(unittest.TestCase):
             self.assertEqual(different, replace(info, **{field: "&&"}))
             self.assertNotEqual(strict_model.mode(info), strict_model.mode(different))
 
-    def test_is_strict_flows_to_all_six_public_references(self):
+    def test_is_strict_flows_to_creation_lookup_and_all_six_public_references(self):
         calls = [(r["name"], c) for r in self.index["rules"] for step in r["steps"]
                  for c in step["calls"] if c["name"] == "IsStrict"]
-        self.assertEqual(len(calls), 7)
-        self.assertEqual(sum(name == "OrdinaryFunctionCreate" for name, _ in calls), 1)
+        self.assertCountEqual([name for name, _ in calls], [
+            "OrdinaryFunctionCreate", "ResolveBinding", "member[]", "member.", "call[]", "call.", "super[]", "super.",
+        ])
         self.assertEqual(self.generated[CLOSURES].count("let strict := Strict::is_strict(q.body.code);"), 1)
         self.assertEqual(self.generated[PROPERTY_ACCESS].count("let strict := Strict::is_strict(code);"), 4)
         self.assertEqual(self.generated[SUPER_ACCESS].count("let strict := Strict::is_strict(code);"), 2)
         self.assertEqual(self.interfaces["IsStrict"].clause, strict_schema.IS_STRICT)
         for name, call in calls:
             self.assertEqual(call["marker"], "")
-            signature = "Strict::is_strict(q.body.code)" if name == "OrdinaryFunctionCreate" else "code: Strict::Code"
+            signature = {
+                "OrdinaryFunctionCreate": "Strict::is_strict(q.body.code)",
+                "ResolveBinding": "Strict::is_strict(node)",
+            }.get(name, "code: Strict::Code")
             self.assertIn(signature, emit(self.named[name])[0])
         selected = {a.name for a in self.rules if strict_model.selected(a)}
         sites = [c["name"] for r in self.index["rules"] if r["name"] in selected
