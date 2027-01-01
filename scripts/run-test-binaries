@@ -26,6 +26,7 @@ lines read as they do under cargo. Exit status: 0, 101 when tests failed, or
 """
 
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -120,27 +121,49 @@ def commands(scratch, part=None):
     return jobs
 
 
+def live_pids(group=Path("/sys/fs/cgroup")):
+    """Live processes in a container with a single read-only cgroup, if available."""
+    try:
+        if not (os.statvfs(group).f_flag & os.ST_RDONLY):
+            return None
+        # cgroup.procs omits zombies. Only use the list if it includes us
+        # and there is no subgroup in which a child could be running.
+        members = set((group / "cgroup.procs").read_text().split())
+        if str(os.getpid()) not in members:
+            return None
+        if "nr_descendants 0" in (group / "cgroup.stat").read_text().splitlines():
+            return members
+    except OSError:
+        pass
+    return None
+
+
 def processes(dead=None):
     """Each process's children, and its resident bytes."""
     children, resident, still_dead = {}, {}, set()
     # A long build under a PID 1 that doesn't reap children can leave
-    # thousands of defunct processes. Such an orphan cannot have children
-    # or belong to a job. Remember it while the same /proc entry exists.
-    with os.scandir("/proc") as entries:
+    # thousands of defunct processes. Sample just the live ones if we can.
+    # On interruption always take a full snapshot.
+    members = live_pids() if dead is not None else None
+    source = os.scandir("/proc") if members is None else nullcontext(Path("/proc", pid) for pid in members)
+    with source as entries:
         for entry in entries:
             if not entry.name.isdigit():
                 continue
             try:
-                key = entry.name, entry.inode()
-                if dead is not None and key in dead:
+                key = (entry.name, entry.inode()) if members is None else None
+                if key is not None and dead is not None and key in dead:
                     still_dead.add(key)
                     continue
                 stat = Path(entry, "stat").read_text()
             except OSError:
                 continue
             fields = stat[stat.rindex(")") + 2:].split()
+            # An orphan zombie has no children. Remember it only while
+            # the same /proc entry exists.
             if fields[0] == "Z" and fields[1] == "1":
-                still_dead.add(key)
+                if key is not None:
+                    still_dead.add(key)
                 continue
             pid = int(entry.name)
             children.setdefault(int(fields[1]), []).append(pid)
@@ -164,9 +187,13 @@ def available():
             return int(line.split()[1]) * 1024
 
 
-def fits(job, running):
+def next_job(waiting, running):
+    if not running:
+        return waiting[0]
+    # Compare the candidates with the same sample of available memory.
     growth = sum(max(0, other["need"] - other["now"]) for other in running)
-    return available() - growth - job["need"] >= RESERVE
+    free = available() - growth - RESERVE
+    return next((job for job in waiting if job["need"] <= free), None)
 
 
 def signal_groups(running, sig):
@@ -232,7 +259,7 @@ def run(waiting, width, times):
         while waiting or running:
             while waiting and len(running) < width:
                 # A smaller binary may go ahead of one that does not fit yet.
-                job = next((job for job in waiting if not running or fits(job, running)), None)
+                job = next_job(waiting, running)
                 if job is None:
                     break
                 waiting.remove(job)

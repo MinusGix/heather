@@ -123,6 +123,40 @@ class Runner(unittest.TestCase):
             matrix = re.search(r"^ +part: \[(.*)\]$", Path(".github/workflows/web.yml").read_text(), re.M)[1]
             self.assertEqual(matrix.split(", "), list(runner.PARTS))
 
+    def test_live_pids_require_one_read_only_group_containing_the_runner(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(runner.os, "statvfs") as mount:
+            group = Path(d)
+            mount.return_value.f_flag = os.ST_RDONLY
+            self.assertIsNone(runner.live_pids(group))
+            (group / "cgroup.stat").write_text("nr_descendants 0\nnr_dying_descendants 0\n")
+            me, other = str(os.getpid()), str(os.getpid() + 1)
+            (group / "cgroup.procs").write_text(f"{other}\n")
+            self.assertIsNone(runner.live_pids(group))
+            (group / "cgroup.procs").write_text(f"{other}\n{me}\n{other}\n")
+            self.assertEqual(runner.live_pids(group), {me, other})
+            (group / "cgroup.stat").write_text("nr_descendants 1\nnr_dying_descendants 0\n")
+            self.assertIsNone(runner.live_pids(group))
+            (group / "cgroup.stat").write_text("nr_descendants 0\n")
+            mount.return_value.f_flag = 0
+            self.assertIsNone(runner.live_pids(group))
+
+    def test_sampling_a_live_group_does_not_walk_proc(self):
+        me = os.getpid()
+        with patch.object(runner, "live_pids", return_value={str(me)}), patch.object(runner.os, "scandir") as scan:
+            children, rss = runner.processes(set())
+            self.assertIn(me, children[os.getppid()])
+            self.assertGreater(rss[me], 0)
+            scan.assert_not_called()
+            runner.processes()
+            scan.assert_called_once_with("/proc")
+
+    def test_one_memory_read_per_choice(self):
+        waiting = [dict(need=4), dict(need=3), dict(need=2)]
+        with patch.object(runner, "available", return_value=runner.RESERVE + 5) as read:
+            self.assertIs(runner.next_job(waiting, []), waiting[0])
+            self.assertIs(runner.next_job(waiting, [dict(need=7, now=4)]), waiting[2])
+            read.assert_called_once_with()
+
     def test_orphans_are_read_once_until_the_pid_is_reused(self):
         with tempfile.TemporaryDirectory() as d:
             def add(pid, state, parent, pages):
@@ -136,7 +170,7 @@ class Runner(unittest.TestCase):
             add(14, "Z", 13, 0)
             scan = os.scandir
             dead = set()
-            with patch.object(runner.os, "scandir", lambda _: scan(d)):
+            with patch.object(runner, "live_pids", return_value=None), patch.object(runner.os, "scandir", lambda _: scan(d)):
                 children, rss = runner.processes(dead)
                 self.assertEqual(children, {1: [13], 13: [14]})
                 self.assertEqual(rss, {13: 5 * runner.PAGE, 14: 0})
