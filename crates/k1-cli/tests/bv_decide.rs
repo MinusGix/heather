@@ -69,9 +69,31 @@ theorem carries(x: BitVec(256)): BitVec::neg(x) == BitVec::add(BitVec::complemen
 }
 
 #[test]
+fn bitwise_operations_commute_with_a_common_shift() {
+    let source = format!("{WORDS}{}", "
+theorem left(x, y, k: BitVec(64)): BitVec::shift_left(BitVec::bxor(x, y), BitVec::to_nat(k)) == BitVec::bxor(BitVec::shift_left(x, BitVec::to_nat(k)), BitVec::shift_left(y, BitVec::to_nat(k))) { by bv_decide }
+theorem right(x, y: BitVec(17), k: BitVec(6)): x.shift_right(k.to_nat()).band(y.shift_right(k.to_nat())) == x.band(y).shift_right(k.to_nat()) { by bv_decide }
+theorem signed(x, y: BitVec(32), k: BitVec(6)): x.arithmetic_shift_right(k.to_nat()).bor(y.arithmetic_shift_right(k.to_nat())) == x.bor(y).arithmetic_shift_right(k.to_nat()) { by bv_decide }
+theorem atoms(x, y: BitVec(8), k: Nat, h: x.shift_left(k) == y.shift_left(k)): x.shift_left(k).bxor(y.shift_left(k)) == BitVec::zero { by bv_decide }
+");
+    let (ok, report) = check("shifts", &[source]).remove(0);
+    assert!(ok, "{report}");
+}
+
+#[test]
+fn different_shifts_can_disagree() {
+    let example = "bv_decide: the goal can be false, for example with";
+    refused("different-shifts", &[
+        ("theorem counts(x, y, i, j: BitVec(8)): x.shift_left(i.to_nat()).bxor(y.shift_left(j.to_nat())) == x.bxor(y).shift_left(i.to_nat())", &[example]),
+        ("theorem directions(x, y, k: BitVec(8)): x.shift_left(k.to_nat()).bxor(y.shift_right(k.to_nat())) == x.bxor(y).shift_left(k.to_nat())", &[example]),
+        ("theorem signs(x, y, k: BitVec(8)): x.shift_right(k.to_nat()).bxor(y.arithmetic_shift_right(k.to_nat())) == x.bxor(y).shift_right(k.to_nat())", &[example]),
+    ]);
+}
+
+#[test]
 fn a_proof_that_is_too_long_says_so() {
     refused("long", &[(
-        "theorem a(x, y, k: BitVec(64)): BitVec::shift_left(BitVec::bxor(x, y), BitVec::to_nat(k)) == BitVec::bxor(BitVec::shift_left(x, BitVec::to_nat(k)), BitVec::shift_left(y, BitVec::to_nat(k)))",
+        "theorem a(x, k: BitVec(96)): x.shift_right(k.to_nat()).shift_left(k.to_nat()).shift_right(k.to_nat()) == x.shift_right(k.to_nat())",
         &["the kernel ran out of steps", "The tactic found a proof, but it is too long.", "For `bv_decide`, try smaller words"],
     )]);
 }

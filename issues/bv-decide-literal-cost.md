@@ -12,8 +12,8 @@ A proof by `bv_decide` is a long list of steps, and the kernel follows each hint
 kernel steps for a small claim and about a thousand at 1,700 variables, because a clause is one long word with two bits
 for each variable, combined 64 bits at a time.
 
-The limit that people meet is shifts by an unknown amount. `(x >> y) <= x` with `y < 32` passes for 32 bits
-(27 million steps). For 64 bits it needs more than 100 million.
+One early limit was shifts by an unknown amount. `(x >> y) <= x` with `y < 32` passed for 32 bits
+(27 million steps). At 64 bits it needed more than 100 million. See the measurements below for the current costs.
 
 The width alone does it too. `neg(x) == complement(x) + 1`, in millions of kernel steps:
 
@@ -60,3 +60,9 @@ On a long proof the solver can try the high positions of each line first. It use
 The two 64-bit versions of `x >> k <= x` took 1,843,429 steps for an arbitrary word `k` and 1,843,439 with `k < 64`. The earlier checker also accepted those two cases at 4,310,711 and 4,311,046 steps. A proof with several variable shifts can still exceed the budget. The CLI tests cover both that diagnostic and the 256-bit carry.
 
 Run the check above with `--profile` and change the width as needed. For the shift use `theorem shift(x, k: BitVec(64)): BitVec::unsigned_le(BitVec::shift_right(x, BitVec::to_nat(k)), x) { by bv_decide }` and optionally add `h: BitVec::unsigned_lt(k, BitVec::of_nat(64))`. The damage test in `crates/k1-corpus/tests/bv_certificates.rs` checks both kinds of reference.
+
+### Sharing a shift
+
+The [CLI tests](../crates/k1-cli/tests/bv_decide.rs) used to expect `(x ^ y) << k == (x << k) ^ (y << k)` to run out of steps for three 64-bit words. A second search reduced the number of propagation hints from 330,654 to 195,916, still too many. Moving the common shift outside the bitwise operation took the proof down to 5,605 kernel steps. This also works for AND and OR, including signed right shifts. In the width sweep all nine combinations checked at 1, 7, 8, 32, 64, 128 and 256 bits with an 8-bit count.
+
+Three consecutive shifts can still be expensive. For `((x >> k) << k) >> k == x >> k` with both words 64 bits wide the successful check took 41,431,059 kernel steps. At 96 bits the checker still reports that it found a proof too long to check. The CLI test exercises that error and keeps the original 64-bit XOR example as a success case.

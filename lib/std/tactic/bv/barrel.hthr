@@ -14,6 +14,83 @@ import std::tactic::bv::wiring;
 import std::tactic::bv::word;
 
 namespace BvDecide {
+    // Bitwise operations that preserve zero commute with a common shift.
+    // For a signed shift the two sign bits give the sign of the result.
+    theorem zip_left(n: ℕ, f: Bool → Bool → Bool, pad: f(false, false) = false, x, y: BitVec(n), k: ℕ):
+        BitVec::zip_with(f, x.shift_left(k), y.shift_left(k)) = BitVec::zip_with(f, x, y).shift_left(k)
+    {
+        BitVec::ext_bit_at(λ i h => {
+            let a := BitVec::bit_at_zip(n, f, x.shift_left(k), y.shift_left(k), i, h);
+            let w := BitVec::zip_with(f, x, y);
+            match lt_or_ge(i, k) {
+                Inl(p) => {
+                    let b := BitVec::bit_at_shift_left_lt(n, x, k, i, h, p);
+                    let c := BitVec::bit_at_shift_left_lt(n, y, k, i, h, p);
+                    let d := BitVec::bit_at_shift_left_lt(n, w, k, i, h, p);
+                    by rw(a, b, c, d, pad)
+                },
+                Inr(p) => {
+                    let b := BitVec::bit_at_shift_left_ge(n, x, k, i, h, p);
+                    let c := BitVec::bit_at_shift_left_ge(n, y, k, i, h, p);
+                    let d := BitVec::bit_at_shift_left_ge(n, w, k, i, h, p);
+                    let e := BitVec::bit_at_zip_total(n, f, pad, x, y, (i - k));
+                    by rw(a, b, c, d, e)
+                },
+            }
+        })
+    }
+
+    theorem zip_right(n: ℕ, f: Bool → Bool → Bool, pad: f(false, false) = false, x, y: BitVec(n), k: ℕ):
+        BitVec::zip_with(f, x.shift_right(k), y.shift_right(k)) = BitVec::zip_with(f, x, y).shift_right(k)
+    {
+        BitVec::ext_bit_at(λ i h => {
+            let a := BitVec::bit_at_zip(n, f, x.shift_right(k), y.shift_right(k), i, h);
+            let b := BitVec::bit_at_shift_right(n, x, k, i);
+            let c := BitVec::bit_at_shift_right(n, y, k, i);
+            let d := BitVec::bit_at_shift_right(n, BitVec::zip_with(f, x, y), k, i);
+            let e := BitVec::bit_at_zip_total(n, f, pad, x, y, k + i);
+            by rw(a, b, c, d, e)
+        })
+    }
+
+    theorem zip_or_sign(
+        n: ℕ, f: Bool → Bool → Bool,
+        pad: f(false, false) = false,
+        x, y: BitVec(n), i: ℕ,
+    ): f(or_sign(n, x, i), or_sign(n, y, i)) = or_sign(n, BitVec::zip_with(f, x, y), i) {
+        let w := BitVec::zip_with(f, x, y);
+        match lt_or_ge(i, n) {
+            Inl(h) => {
+                let a := or_sign_inside(n, x, i, h);
+                let b := or_sign_inside(n, y, i, h);
+                let c := or_sign_inside(n, w, i, h);
+                let d := BitVec::bit_at_zip(n, f, x, y, i, h);
+                by rw(a, b, c, d)
+            },
+            Inr(h) => {
+                let a := or_sign_past(n, x, i, h);
+                let b := or_sign_past(n, y, i, h);
+                let c := or_sign_past(n, w, i, h);
+                have d: w.sign_bit() = f(x.sign_bit(), y.sign_bit()) :=
+                    BitVec::bit_at_zip_total(n, f, pad, x, y, n.pred());
+                by rw(a, b, c, d)
+            },
+        }
+    }
+
+    theorem zip_signed(n: ℕ, f: Bool → Bool → Bool, pad: f(false, false) = false, x, y: BitVec(n), k: ℕ):
+        BitVec::zip_with(f, x.arithmetic_shift_right(k), y.arithmetic_shift_right(k)) = BitVec::zip_with(f, x, y).arithmetic_shift_right(k)
+    {
+        BitVec::ext_bit_at(λ i h => {
+            let a := BitVec::bit_at_zip(n, f, x.arithmetic_shift_right(k), y.arithmetic_shift_right(k), i, h);
+            let b := signed_shift_bit(n, x, k, i, h);
+            let c := signed_shift_bit(n, y, k, i, h);
+            let d := signed_shift_bit(n, BitVec::zip_with(f, x, y), k, i, h);
+            let e := zip_or_sign(n, f, pad, x, y, k + i);
+            by rw(a, b, c, d, e)
+        })
+    }
+
     // Every shift repeats a shift by one.
     fn again(n: ℕ, f: BitVec(n) → BitVec(n), x: BitVec(n), count: ℕ) → BitVec(n) {
         match count {

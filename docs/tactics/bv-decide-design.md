@@ -201,6 +201,14 @@ slicing and fixed shifts cost nothing at all.
 Each operation has one theorem saying that its line holds. The clauses of a line are
 computed from the truth table, and the kernel confirms that each follows.
 
+When both inputs to `band`, `bor` or `bxor` shift by the same word in the
+same direction, the tactic can shift the result once. The [proofs in
+`barrel.hthr`](../../lib/std/tactic/bv/barrel.hthr) compare bits at each
+position. All three operations send two zero bits to zero. For an arithmetic
+right shift the operation on the two sign bits gives the sign of the result.
+Counts and operations have to match before rewriting. With an unreadable
+count, the original shifted words can still be compared using hypotheses.
+
 ### Slots in a clause
 
 Each family of wires has the same stride. For example, the upper bits of a
@@ -239,7 +247,7 @@ branches of the map and checks that the kernel rejects the resulting proof.
 
 ## Open
 
-- Several unknown shifts in one 64-bit goal
+- Several shifts that cannot share a single variable shift
   ([issue](../../issues/bv-decide-literal-cost.md)).
 - Products of two unknown words
   ([issue](../../issues/bv-decide-multiplication-split.md)).

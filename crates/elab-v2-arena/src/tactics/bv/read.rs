@@ -182,6 +182,32 @@ impl Front<'_, '_, '_> {
         self.shared.insert((op, n, a.1.wire, b.1.wire), Shared { inputs: [a, b], output });
     }
 
+    /// Shift once after a bitwise operation on two words shifted the same way.
+    /// The copied terms share nodes, so the two comparisons check the count
+    /// and the shift (including its width). Fixed shifts already cost no gates.
+    fn common_shift(&mut self, width: Local, word: Local, f: Local, a: Local, b: Local) -> Result<Option<(Local, Local)>> {
+        let (N::App(left, k), N::App(right, j)) = (self.el.a.get(a), self.el.a.get(b)) else { return Ok(None) };
+        if k != j { return Ok(None) }
+        let (N::App(shift, x), N::App(other, y)) = (self.el.a.get(left), self.el.a.get(right)) else { return Ok(None) };
+        if shift != other { return Ok(None) }
+        let N::App(head, _) = self.el.a.get(shift) else { return Ok(None) };
+        let N::Global(id, _) = self.el.a.get(head) else { return Ok(None) };
+        let lemma = match self.ops.get(&id) {
+            Some(Op::ShiftLeft) => "BvDecide::zip_left",
+            Some(Op::ShiftRight) => "BvDecide::zip_right",
+            Some(Op::SignedShift) => "BvDecide::zip_signed",
+            _ => return Ok(None),
+        };
+        // With an unreadable count the two shifts may be atoms in hypotheses.
+        if self.known_small(k)?.is_some() || self.numeral(k)?.is_none() { return Ok(None) }
+        let zipped = self.el.a.apply(word, &[x, y])?;
+        let out = self.el.a.apply(shift, &[zipped, k])?;
+        let no = self.bool(false)?;
+        let pad = self.el.a.put(N::Refl(self.bool_type, no))?;
+        let equal = self.call(lemma, &[width, f, pad, x, y, k])?;
+        Ok(Some((out, equal)))
+    }
+
     fn operation(&mut self, op: Option<Op>, x: Local, args: &[Local], n: u32) -> Result<Carried> {
         let v = self.value;
         if n == 0 { return Ok(Carried { wire: self.nothing(), proof: self.call("BvDecide::no_width", &[v, x])? }) }
@@ -191,13 +217,16 @@ impl Front<'_, '_, '_> {
         }
         Ok(match (op, args) {
             (Some(op @ (Op::Band | Op::Bor | Op::Bxor)), &[_, a, b]) => {
-                let (wa, wb) = (self.word(a, n)?, self.word(b, n)?);
                 let (kind, f, word, turn) = match op {
                     Op::Band => (Kind::And, "Bool::and", "BitVec::band", "BvDecide::turn_and"),
                     Op::Bor => (Kind::Or, "Bool::or", "BitVec::bor", "BvDecide::turn_or"),
                     _ => (Kind::Xor, "Bool::xor", "BitVec::bxor", "BvDecide::turn_xor"),
                 };
                 let (f, word, turn) = (self.global(f)?, self.call(word, &[width])?, self.global(turn)?);
+                if let Some((y, equal)) = self.common_shift(width, word, f, a, b)? {
+                    return self.equal_to(x, y, n, equal);
+                }
+                let (wa, wb) = (self.word(a, n)?, self.word(b, n)?);
                 let turn = self.call("BvDecide::turn_zip", &[width, f, turn])?;
                 if let Some(z) = self.known_word(op, n, word, Some(turn), (a, wa), (b, wb))? { return Ok(z) }
                 let z = self.new_word(n, x)?;

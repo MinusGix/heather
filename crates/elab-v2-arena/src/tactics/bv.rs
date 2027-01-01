@@ -175,7 +175,8 @@ const LIBRARY: &[&str] = &[
     "BvDecide::turn_and", "BvDecide::turn_mul", "BvDecide::turn_or", "BvDecide::turn_xor", "BvDecide::turn_zip",
     "BvDecide::variable", "BvDecide::wide", "BvDecide::wide_number", "BvDecide::wide_same", "BvDecide::wires_agree",
     "BvDecide::word_is", "BvDecide::word_of_number", "BvDecide::word_of_product", "BvDecide::word_of_same",
-    "BvDecide::word_of_sum", "BvDecide::word_value", "BvDecide::yes", "BvDecide::zero_is", "BvDecide::zip_line",
+    "BvDecide::word_of_sum", "BvDecide::word_value", "BvDecide::yes", "BvDecide::zero_is",
+    "BvDecide::zip_left", "BvDecide::zip_line", "BvDecide::zip_right", "BvDecide::zip_signed",
     "Bool", "BitVec",
 ];
 
