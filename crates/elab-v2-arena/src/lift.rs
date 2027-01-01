@@ -45,6 +45,10 @@ pub(crate) struct Lifter {
     levels: Vec<LevelId>,
     /// Exact dedup cache avoiding expensive `db.export` tree allocations.
     cache: LiftCache,
+    /// A lone lift needs no equality key. Normalize it on the first lookup.
+    first_lift: Option<(K, K, u32)>,
+    /// The family table is fixed throughout one declaration.
+    has_linear: Option<bool>,
     /// Types of extra declarations not yet committed to `module.db` (loops and
     /// earlier lifted theorems of this root).
     extra_types: HashMap<u32, K>,
@@ -119,6 +123,8 @@ impl Lifter {
             univ_params,
             levels,
             cache: HashMap::default(),
+            first_lift: None,
+            has_linear: None,
             extra_types: HashMap::default(),
             lifted_ids: HashSet::default(),
             non_irr_ids: HashSet::default(),
@@ -185,12 +191,14 @@ impl Lifter {
         eq_ty: K,
         eq_proof: K,
     ) -> Result<(K, K)> {
-        if self.cache.is_empty() { return Ok((eq_ty, eq_proof)) }
+        if self.lifted_ids.is_empty() { return Ok((eq_ty, eq_proof)) }
         let _phase = trace::phase_of("elab", "lift");
         let mut db = module.db.borrow_mut();
         self.begin("", false, true);
+        // Both walks are reuse-only under the same binders. The equation
+        // and its proof share the loop body and its parameter types.
         let eq_ty = self.walk(module, &mut db, eq_ty)?;
-        self.begin("", false, true);
+        debug_assert!(self.ctx.is_empty() && self.scope_id == 0);
         let eq_proof = self.walk(module, &mut db, eq_proof)?;
         Ok((eq_ty, eq_proof))
     }
@@ -208,7 +216,7 @@ impl Lifter {
         let _phase = trace::phase_of("elab", "lift");
         let mut db = module.db.borrow_mut();
         self.loop_entries.clear();
-        if self.had_non_irr_loop_lift && !self.cache.is_empty() {
+        if self.had_non_irr_loop_lift && !self.lifted_ids.is_empty() {
             // Tactics (such as `by omega`) that ran after a loop may have copied
             // the unlifted loop term into their certificates; rewrite those copies
             // via exact cache hits so they stay definitionally equal to the lifted loop.
@@ -500,7 +508,7 @@ impl Lifter {
     /// mode (or reuse when `!self.create`). Skips pure type DAGs like deeply
     /// nested `ElimNat` motives in O(1) without pushing binders.
     fn has_irr_target(&mut self, module: &Module, db: &KDb, expr: K) -> bool {
-        let has_cache = !self.cache.is_empty();
+        let has_cache = !self.lifted_ids.is_empty();
         let key = (expr, self.in_loop, has_cache);
         if let Some(&cached) = self.irr_target_memo.get(&key) {
             return cached;
@@ -550,7 +558,7 @@ impl Lifter {
         if self.create && !self.has_irr_target(module, db, expr) {
             return Ok(expr);
         }
-        if !self.create && self.cache.is_empty() {
+        if !self.create && self.lifted_ids.is_empty() {
             return Ok(expr);
         }
         let prev_irr = std::mem::replace(&mut self.only_irrelevant, true);
@@ -670,7 +678,7 @@ impl Lifter {
                 if self.in_loop || !self.create {
                     let sq_ty = db.make(Tag::Squash, &[ty2]).map_err(|_| "arena overflow")?;
                     self.try_lift_or_walk(module, db, expr2, sq_ty, None, true, true)?
-                } else if !self.cache.is_empty() {
+                } else if !self.lifted_ids.is_empty() {
                     let prev_create = std::mem::replace(&mut self.create, false);
                     let sq_ty = db.make(Tag::Squash, &[ty2]).map_err(|_| "arena overflow")?;
                     let res = self.try_lift_or_walk(module, db, expr2, sq_ty, None, true, true);
@@ -857,6 +865,11 @@ impl Lifter {
         inside_squash: bool,
     ) -> Result<K> {
         let ctor_family = module.built_by(fn_id).and_then(|fam_id| module.families.get(&fam_id));
+        // Outside loops, records and squashes, only the shapes of the
+        // domains and the binder dependencies affect the walk. Substituting
+        // an earlier argument cannot make the codomain mention this binder.
+        let plain = !self.in_loop && !inside_squash && ctor_family.is_none()
+            && fixed_domains(db, cur_ty, args.len());
         let mut raw_ty = cur_ty;
         let mut changed = false;
         let mut new_args = Vec::with_capacity(args.len());
@@ -872,7 +885,9 @@ impl Lifter {
                 continue;
             };
             let [dom, cod] = kids2(pnode);
-            let raw_pos = if let Some(rnode) = db.view(raw_ty).filter(|n| n.tag == Tag::Pi) {
+            let raw_pos = if plain {
+                PropPos::Concrete
+            } else if let Some(rnode) = db.view(raw_ty).filter(|n| n.tag == Tag::Pi) {
                 let [raw_dom, raw_cod] = kids2(rnode);
                 raw_ty = raw_cod;
                 raw_prop_pos(db, raw_dom, idx, ctor_family)
@@ -925,7 +940,7 @@ impl Lifter {
             if new_arg != arg { changed = true; }
             new_args.push(new_arg);
             if idx + 1 < args.len() {
-                if db.view(cod).is_some_and(|n| n.loose_bvars == 0) {
+                if plain || db.view(cod).is_some_and(|n| n.loose_bvars == 0) {
                     cur_ty = cod;
                 } else {
                     let mut fuel = k::Fuel::new(GAS);
@@ -961,7 +976,7 @@ impl Lifter {
         // Never lift a `Unit`-typed runtime statement (e.g. `unpin_buf(g);`, a linear consumer
         // returning `Unit`, or a `Unit`-returning `extern C fn`) into an opaque proof theorem.
         if db.view(dom).is_some_and(|n| n.tag == Tag::Unit)
-            && mentions_unit_effect(module, db, arg)
+            && mentions_unit_effect(module, db, arg, *self.has_linear.get_or_insert_with(|| module.families.values().any(|f| f.linear)))
         {
             return self.walk(module, db, arg);
         }
@@ -974,7 +989,7 @@ impl Lifter {
         if let Some(anode) = db.view(arg) && anode.tag == Tag::MkSquash {
             let [sq_ty, sq_body] = kids2(anode);
             let sq_ty2 = self.walk_type(module, db, sq_ty)?;
-            if (self.create || !self.cache.is_empty()) && !self.is_trivial(module, db, sq_body) {
+            if (self.create || !self.lifted_ids.is_empty()) && !self.is_trivial(module, db, sq_body) {
                 let (head, args) = unwind_app(db, sq_body);
                 if !args.is_empty()
                     && let Some(hnode) = db.view(head)
@@ -1013,7 +1028,7 @@ impl Lifter {
         }
         // First reuse any already-lifted theorems mentioned inside `arg` so that
         // e.g. `less` sees lifted theorems from `P`, `test`, and `after` consistently.
-        if self.create && !self.cache.is_empty() {
+        if self.create && !self.lifted_ids.is_empty() {
             let prev_create = std::mem::replace(&mut self.create, false);
             arg = self.walk(module, db, arg)?;
             self.create = prev_create;
@@ -1052,6 +1067,10 @@ impl Lifter {
         hint: Option<&str>,
         irrelevant_site: bool,
     ) -> Result<Option<K>> {
+        // Lifts created only for an irrelevant position cannot supply a
+        // relevant argument, even by matching a loop pattern.
+        let need_non_irr = !self.create && !irrelevant_site;
+        if need_non_irr && self.non_irr_ids.is_empty() { return Ok(None) }
         if self.is_trivial(module, db, arg) {
             return Ok(None);
         }
@@ -1138,33 +1157,31 @@ impl Lifter {
             }
         }
 
-        let norm_ty = self.norm_for_key(module, db, lifted_ty);
-        let norm_body = self.norm_for_key(module, db, lifted_body);
-        let cache_key = if db.is_interned() {
-            (norm_ty.index() as u64, norm_body.index() as u64)
-        } else {
-            (db.structural_hash(norm_ty).unwrap_or(0), db.structural_hash(norm_body).unwrap_or(0))
-        };
-
-        // In reuse-only mode at a non-irrelevant site, only reuse theorems that
-        // were actually lifted or reused at a non-irrelevant site during creation
-        // so `MkSquash`-only lifts never leak into non-irrelevant positions.
-        let need_non_irr = !self.create && !irrelevant_site;
-        let hit = self.cache.get(&cache_key).and_then(|bucket| {
-            bucket.iter().find_map(|&(prev_ty, prev_body, thm_id)| {
-                if need_non_irr && !self.non_irr_ids.contains(&thm_id) {
-                    return None;
-                }
-                (db.equal(prev_ty, norm_ty) && db.equal(prev_body, norm_body)).then_some(thm_id)
-            })
-        });
-        if let Some(thm_id) = hit {
-            if self.create && !irrelevant_site {
-                self.non_irr_ids.insert(thm_id);
-            }
-            let call = self.apply_kept(db, thm_id, &kept)?;
-            return Ok(Some(call));
+        if let Some((ty, body, id)) = self.first_lift.take() {
+            let (key, ty, body) = self.key(module, db, ty, body);
+            self.cache.entry(key).or_default().push((ty, body, id));
         }
+        let normalized = if self.cache.is_empty() {
+            None
+        } else {
+            let (cache_key, norm_ty, norm_body) = self.key(module, db, lifted_ty, lifted_body);
+            let hit = self.cache.get(&cache_key).and_then(|bucket| {
+                bucket.iter().find_map(|&(prev_ty, prev_body, thm_id)| {
+                    if need_non_irr && !self.non_irr_ids.contains(&thm_id) {
+                        return None;
+                    }
+                    (db.equal(prev_ty, norm_ty) && db.equal(prev_body, norm_body)).then_some(thm_id)
+                })
+            });
+            if let Some(thm_id) = hit {
+                if self.create && !irrelevant_site {
+                    self.non_irr_ids.insert(thm_id);
+                }
+                let call = self.apply_kept(db, thm_id, &kept)?;
+                return Ok(Some(call));
+            }
+            Some((cache_key, norm_ty, norm_body))
+        };
 
         // In reuse-only mode (`loop_eq`), also try first-order pattern matching
         // against theorems lifted from the loop body (handles `Condition::yes`
@@ -1188,7 +1205,11 @@ impl Lifter {
         let thm_id = self.next_id;
         self.next_id += 1;
         let name = self.fresh_name(hint);
-        self.cache.entry(cache_key).or_default().push((norm_ty, norm_body, thm_id));
+        if let Some((key, ty, body)) = normalized {
+            self.cache.entry(key).or_default().push((ty, body, thm_id));
+        } else {
+            self.first_lift = Some((lifted_ty, lifted_body, thm_id));
+        }
         self.extra_types.insert(thm_id, lifted_ty);
         self.lifted_ids.insert(thm_id);
         if !irrelevant_site {
@@ -1205,11 +1226,22 @@ impl Lifter {
         Ok(Some(call))
     }
 
+    fn key(&mut self, module: &Module, db: &mut KDb, ty: K, body: K) -> ((u64, u64), K, K) {
+        let norm_ty = self.norm_for_key(module, db, ty);
+        let norm_body = self.norm_for_key(module, db, body);
+        let cache_key = if db.is_interned() {
+            (norm_ty.index() as u64, norm_body.index() as u64)
+        } else {
+            (db.structural_hash(norm_ty).unwrap_or(0), db.structural_hash(norm_body).unwrap_or(0))
+        };
+        (cache_key, norm_ty, norm_body)
+    }
+
     fn clean_dead(&mut self, db: &mut KDb, expr: K) -> K {
         if let Some(&cached) = self.clean_memo.get(&expr) {
             return cached;
         }
-        let cleaned = beta_drop_dead(db, expr);
+        let cleaned = beta_drop_dead(db, expr, &mut self.clean_memo);
         self.clean_memo.insert(expr, cleaned);
         self.clean_memo.insert(cleaned, cleaned);
         cleaned
@@ -1219,7 +1251,7 @@ impl Lifter {
         if let Some(&cached) = self.norm_memo.get(&expr) {
             return cached;
         }
-        let norm = norm_for_key_uncached(module, db, expr);
+        let norm = normalize(module, db, expr, &mut self.norm_memo);
         self.norm_memo.insert(expr, norm);
         self.norm_memo.insert(norm, norm);
         norm
@@ -1342,6 +1374,24 @@ fn depends_on(db: &KDb, root: K, target: u32) -> bool {
     false
 }
 
+/// Substitution must expose neither another parameter nor a different
+/// result tag in a domain. For instance, instantiating A in (x : A) or
+/// (f : Nat → A) might make the argument a proof or a type.
+fn fixed_domains(db: &KDb, mut ty: K, count: usize) -> bool {
+    for _ in 0..count {
+        let Some(n) = db.view(ty).filter(|n| n.tag == Tag::Pi) else { return false };
+        let [mut dom, rest] = kids2(n);
+        ty = rest;
+        for depth in 0..32 {
+            let Some(d) = db.view(dom) else { return false };
+            if d.tag == Tag::Var && d.operands[0] >= depth { return false }
+            if d.tag != Tag::Pi { break }
+            dom = kids2(d)[1];
+        }
+    }
+    true
+}
+
 /// Whether `dom` is a type/predicate/motive (peeling `Pi`s reaches `Sort`).
 fn is_type_domain(db: &KDb, mut dom: K) -> bool {
     for _ in 0..32 {
@@ -1371,8 +1421,7 @@ fn is_irrelevant_type(db: &KDb, mut ty: K) -> bool {
 /// Whether `root` (of type `Unit`) references an `extern C fn`, an Option B `resource_sig`
 /// function, or a function taking a `linear` family (which must remain in runtime code rather
 /// than being lifted into an opaque proof theorem).
-fn mentions_unit_effect(module: &Module, db: &KDb, root: K) -> bool {
-    let has_linear = module.families.values().any(|f| f.linear);
+fn mentions_unit_effect(module: &Module, db: &KDb, root: K, has_linear: bool) -> bool {
     if module.registrations.extern_c.is_empty() && module.resource_sigs.is_empty() && !has_linear {
         return false;
     }
@@ -1447,7 +1496,8 @@ fn raw_prop_pos(db: &KDb, mut raw_dom: K, idx: usize, ctor_family: Option<&nomin
             break;
         }
     }
-    let (head, _) = unwind_app(db, raw_dom);
+    let mut head = raw_dom;
+    while let Some(a) = db.view(head) && a.tag == Tag::App { head = kids2(a)[0]; }
     let Some(hnode) = db.view(head) else { return PropPos::Concrete };
     if hnode.tag != Tag::Var { return PropPos::Concrete }
     let v = hnode.operands[0];
@@ -1962,7 +2012,7 @@ fn unshift_if_independent(db: &mut KDb, term: K, depth: u32) -> Result<Option<K>
 
 /// Reduce beta redexes and direct record-constructor projections for cache key
 /// deduplication so equivalent class dictionaries reuse the same lifted theorem.
-fn norm_for_key_uncached(module: &Module, db: &mut KDb, root: K) -> K {
+fn normalize(module: &Module, db: &mut KDb, root: K, memo: &mut HashMap<K, K>) -> K {
     fn go(module: &Module, db: &mut KDb, id: K, budget: &mut usize, memo: &mut HashMap<K, K>) -> K {
         let Some(node) = db.view(id) else { return id };
         if node.tag.arity() == 0 { return id }
@@ -2035,11 +2085,11 @@ fn norm_for_key_uncached(module: &Module, db: &mut KDb, root: K) -> K {
                 if changed { db.make(tag, &new_kids[..n]).unwrap_or(id) } else { id }
             }
         };
-        memo.insert(id, out);
+        if *budget != 0 { memo.insert(id, out); }
         out
     }
     let mut budget = 4096;
-    go(module, db, root, &mut budget, &mut HashMap::default())
+    go(module, db, root, &mut budget, memo)
 }
 
 fn close_over_kept(db: &mut KDb, ctx: &[K], arg: K, dom: K, kept: &[usize]) -> Result<(K, K, K, K)> {
@@ -2076,7 +2126,7 @@ fn close_over_kept(db: &mut KDb, ctx: &[K], arg: K, dom: K, kept: &[usize]) -> R
 /// Reduce dead-variable beta redexes `(λ x => body)(v)` where `x` is unused in
 /// `body` and `v` is a `Var` (e.g. `(λ A at => ...)(A, at)` from class
 /// projections), without disturbing live beta redexes or `after_lets` blocks.
-fn beta_drop_dead(db: &mut KDb, root: K) -> K {
+fn beta_drop_dead(db: &mut KDb, root: K, memo: &mut HashMap<K, K>) -> K {
     fn go(db: &mut KDb, id: K, budget: &mut usize, memo: &mut HashMap<K, K>) -> K {
         let Some(node) = db.view(id) else { return id };
         if node.tag.arity() == 0 { return id }
@@ -2130,9 +2180,9 @@ fn beta_drop_dead(db: &mut KDb, root: K) -> K {
                 if changed { db.make(tag, &new_kids[..n]).unwrap_or(id) } else { id }
             }
         };
-        memo.insert(id, out);
+        if *budget != 0 { memo.insert(id, out); }
         out
     }
     let mut budget = 4096;
-    go(db, root, &mut budget, &mut HashMap::default())
+    go(db, root, &mut budget, memo)
 }
