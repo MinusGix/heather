@@ -1,6 +1,6 @@
 ---
 title: Speed up checking 100×–1000× via unified data design and fast scaling microbenchmarks
-reviewed: 2026-12-31
+reviewed: 2027-01-01
 ---
 ## Done when
 Checking the full library (`lib/`, ~1,860–1,866 files / ~28.3 MB) runs in seconds rather than ~734 CPU-seconds, warm and incremental edits stay sub-second, `let`-chain exponential blowups and accidental unary `Nat` countdowns are structurally prevented (with loud diagnostics whenever unary reduction or hidden fuel burns occur), and every architectural layer is guarded by a sub-10-second scaling and cost-per-unit microbenchmark suite.
@@ -50,9 +50,26 @@ Checking the full library (`lib/`, ~1,860–1,866 files / ~28.3 MB) runs in seco
 - **Merged to `master` (`1ab363b1`, 1,877 files / 59,821 decls + 70 tests, incl. resource/linear commits `a40cdbc7..718dfee3`)**: clean cold `372.52 s` worker CPU (`96.34 s` wall, `37.55 s` longest chain, `~408 ms` warm) vs `1.49 s` parse (250× gap), split evenly across four pillars: **Kernel `112.33 s` (30.2%, 2.21B steps @ 46.1 ns/step)**, **Elaborator `110.24 s` (29.6%, 1.41B steps @ 120.2 ns/step)**, **Cross-Module & Cache `81.32 s` (21.8%, 2.74M imports across 1,877 arenas)**, and **Tactics `70.65 s` (19.0%)**.
 - Full data-design blueprint, Phase 5 results, and 4-pillar Waves A–D path to 100×–1000× (`~3–6 CPU-s` cold / `~1–2 s` wall / `~15–30 ms` warm) live in [performance-architecture.md §10](../docs/performance-architecture.md#10-path-to-100-1000-four-pillar-data-design-architecture-waves-ad).
 
+- **Wave A1, first pass on `perf/100x-wave-a`**. The branch baseline was `6c3d8eedb`, with the same checker as `master` at `1ab363b1`. The three added cases in `881705b8d` also run on that checker. In five alternating pairs, elaboration steps per unit at the largest size were stable.
+
+  | Scale case | Size | Before | After |
+  | --- | ---: | ---: | ---: |
+  | `ground/postponed match args` | 32 constructors | 5,807 | 2,089 |
+  | `ground/wide record projection` | 32 fields | 2,070 | 1,523 |
+  | `ground/rules in wide context` | 64 equations | 714 | 471 |
+
+  - In `operations_drawn`, `ground` calls dropped from 160 to 80. The library profiles put `Native::Owning::Outline::step_right` at 994,605 → 244,424 elaboration steps. In separate `scripts/perf why` traces, 52 discarded attempts (93–94% of the original time) fell to zero. The final diagnostic still shows the goal and hypotheses when inference fails.
+  - `Reads::maskField` fell from 6.78M to 3.46M elaboration steps, `Head::withSeg` from 4.20M to 2.11M and `Sound::spent` from 6.78M to 4.77M. Watch for extra work in the early search. `Reads::one_lost` rose from 38k to 140k steps and `Rows::featured` from 1.70M to 1.94M.
+  - The updated checker accepted 59,831 declarations and 70 tests in 1,877 files, with 83 cache hits and no module restarts or rejected cache entries. Builds ran concurrently and the baseline had no hits. Repeat the cold timing comparison on an idle machine before claiming a change to the 27.94 s baseline.
+  - The release tests passed for `heather-elab-v2-arena --lib --test tactics` (114/114) and `heather-k1-cli --test ground` (11/11). Fast-kernel replay of `lib/std/tactic/ground/tests.hthr` finished all 1,548 entries with zero axioms. The two existing `omega` benchmark limits were unchanged at 64 bounds in the linear chain and 32 terms in division and remainder.
+
+### 🔴 ALSO FAILING ON MASTER
+
+The branch passed 34 of 35 CLI diagnostics. In a clean checkout of `master` at `1ab363b1e600`, the focused rerun failed 1 of 1 tests. [The Fibonacci example](../issues/kernel-remembers-values-by-their-variables.md) in `a_let_is_computed_once` exhausted the kernel budget on both. Separately, reference-kernel replay hit its default limit on the same two [listed exceptions](../crates/k1-cli/tests/unfinished/std.txt), `large_constants` and `numbers_multiply` (2 of 1,532 entries on that master and 2 of 1,548 on the branch).
+
 ## Remaining
 - **Wave A — Algorithmic Cliffs (`372 s → ~220 s`)**:
-  - **A1 (`tactic:ground`, 27.94 s)**: eliminate `2.1 µs/step` non-step Rust loop (`Native::Owning::Outline::step_right` `2.25 s`, `x86::Proofs::Encode::{Sound,Complete}` `4.88 s`) via union-find congruence + demand-driven projection saturation.
+  - **A1 (`tactic:ground`, 27.94 s at baseline)**. Measure what still dominates `x86::Proofs::Encode` after deferral and field selection. Replace repeated scans of facts and equations with a proof-producing equality graph and watch lists. Preserve the order of proofs and undo branch-local updates on backtracking. Check rule matching, witness search and arithmetic on the residual profile before adding more caches.
   - **A2 (`bv_decide` sparse/windowed LRAT, ~35–45 s of `kernel:declarations`)**: replace `O(vars)` dense bit-vector clauses in `lib/std/tactic/bv_decide.hthr` + `tactics/bv/certificate.rs` ([[bv-decide-literal-cost]]; `bytes_sum` 50M steps, `compare_recipe_right` 47M, `from_start_is` 33M, `turned_compare` 31M, `Utf8::write_read` 25.5M).
   - **A3 (`elab:lift` 9.71 s + `decreases` `QUAD` + top `[NEAR-GAS!]` cliffs)**: 1-bit `has_proof` skip in `lift.rs`, fix `decreases` (`303 ms`, `104k steps/arm`, `QUAD`), clear top `[NEAR-GAS!]` cliffs (`product64` 17.9M, `begins_system_below` 16.9M, `Aes::cipher_by` 11.5M, `PcmProof::step_op_sound` 1.10 s).
   - **A4 (`vm.rs` open-term & hot-loop upgrades)**: `Src::Node` / neutral vars under binders (`!ctx.is_empty()`), batched fuel checks at loop/call headers, unboxed `Nat`/`BitVec`/`Bool` loops.
@@ -76,9 +93,12 @@ Checking the full library (`lib/`, ~1,860–1,866 files / ~28.3 MB) runs in seco
 - [ ] Phase 6: Self-hosted verified VM/evaluator in Heather (`lib/k1/vm/`) compiled via `lib/native`
 
 ## Resume
-Active branch `perf/100x-wave-a` branched from `master` (`1ab363b1`). Start from the saved research blueprints and live `scripts/perf why` traces in [docs/perf/README.md](../docs/perf/README.md) ([A1 ground](../docs/perf/wave-a1-ground-blueprint.md), [A3 lift/decreases/NEAR-GAS](../docs/perf/wave-a3-lift-decreases-neargas-blueprint.md), [A4 vm & Wave B world slab](../docs/perf/wave-a4-vm-and-wave-b-world-slab-blueprint.md)) alongside [performance-architecture.md §10](../docs/performance-architecture.md#10-path-to-100-1000-four-pillar-data-design-architecture-waves-ad). Run the ~12-second 63-benchmark breadth scoreboard (`cargo build --release -p heather-k1-bench && MEMORY_GIB=16 CPU_SECONDS=120 scripts/capped target/release/heather-k1-bench --suite micro,scale,projects --table --limit 250`) and profile audit (`scripts/perf audit target/library-profile.json`).
+Continue A1 on `perf/100x-wave-a` from the [ground design](../docs/tactics/ground-design.md) and [A1 blueprint](../docs/perf/wave-a1-ground-blueprint.md). The [original traces and remaining blueprints](../docs/perf/README.md) refer to `master` at `1ab363b1`. Use `scripts/perf audit target/library-profile.json` after a cold library check. Compare `scripts/perf why Sound::spent lib/x86/Proofs/Encode/Sound.hthr` with `scripts/perf why Native::Owning::Outline::step_right lib/native/owning/proofs/operations_drawn.hthr`.
+
+Build with `cargo build --release -p heather-k1-bench`. Run `MEMORY_GIB=16 CPU_SECONDS=180 scripts/capped target/release/heather-k1-bench --suite scale --only ground/ --table --limit 8000` to reach the largest inputs on both versions. For the 66-case scoreboard use `--suite micro,scale,projects --table --limit 250` instead.
 
 ## Handoff
+- A1 has deferred bare calls and lazy diagnostics (`b4ce615ec`), a bounded first evaluation, selective fields and projections, and rule indexing (`28d95c74c`). Equation insertion still scans facts and equations. In `scripts/perf why Reads::one_lost lib/x86/Proofs/Encode/Reads.hthr --all`, most arms spend about 4,000 steps before a 120-step search. Check whether `lost(s)` rules out the arm before computing the two `Slots::one` records. Compare with `Rows::featured`, where the first evaluation can use its entire 50k allowance. A2–A4 remain open.
 - Phase 5 merged cleanly to `master` (`1ab363b1`, pushed to `origin/master`), verified with `defer_and_resources` (10/10) and clean cold `scripts/test --library` (`1,877` files / `59,821` decls, 0 errors).
 - Active workstream: executing the 4-pillar 100×–1000× roadmap (Waves A → D) on `perf/100x-wave-a`. Detailed line-numbered blueprints for A1, A3, A4/Wave B, A2 starting pointers, and live `scripts/perf why` traces are committed in [docs/perf/README.md](../docs/perf/README.md).
 - Keep `crates/k1` untouched as the small offline auditor (`heather replay`), and update [trust-base.md](../docs/trust-base.md) alongside any kernel shortcut or cache-format change.

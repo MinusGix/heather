@@ -12,6 +12,8 @@ This folder preserves the verbatim research blueprints produced by the Wave A–
 
 ## Blueprints
 
+The [work card](../../work/checker-scale-and-speed.md#evidence) records the first A1 results, regressions to investigate and the commands to repeat the measurements. The blueprints and traces below describe the starting point.
+
 1. **Wave A1 — `tactic:ground` non-step loops (`27.94 s` → `~4–7 s`)**
    - [wave-a1-ground-blueprint.md](wave-a1-ground-blueprint.md)
    - Concrete line-numbered plan: eliminate discarded `Printer::meanings()` inside `aside()` on postponed `report_goal`/`Ground::fail()`, lazy eta record projections, trail-based union-find + watch-list propagation, head-indexed rule matching, and 3 new `scale.rs` microbenchmarks.
