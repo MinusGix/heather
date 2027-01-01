@@ -11,7 +11,7 @@ from typing import Callable
 from k1 import ROOT, require, verify_replay
 from lift_libuv import digest, save
 from linked_image import Image
-from notify_source import match_pairs
+from pool_source import match_pairs
 from owner import prove
 from owner_clients import load
 from owner_evidence import collect

@@ -1,16 +1,10 @@
 #!/usr/bin/env python3
 """Prove the expanded libuv completion from its embedded argument through the optional call."""
 
-import argparse
-from pathlib import Path
-import subprocess
-
 from field_checks import refuses
-from k1 import ROOT, require, verify_replay
-from lift_libuv import save
+from k1 import require
 import notify_inputs as inputs
-from owner import prove
-from owner_evidence import collect
+import pool_source
 from read import source_text
 
 INTRO = """import examples::c::notify::read;
@@ -109,54 +103,5 @@ def controls(out, key, item):
     return names
 
 
-def match_pairs(pairs, items):
-    result = {}
-    for p in pairs:
-        match, = [key for key, row in items.items() if all(
-            row["report"][k]["object"] == r["pool"]["object_sha256"] for k, r in p["programs"].items()
-        )]
-        result[p["name"]] = match
-    require(set(result.values()) == set(items), "unexpected request compilers")
-    return result
-
-
-def run(args):
-    stamp, pairs = collect(args.clients)
-    args.out.mkdir()
-    items = inputs.collect(args.clients, args.out)
-    builds = match_pairs(pairs, items)
-    path = args.out / "receipt.json"
-    record = dict(status="checking", clients=stamp, builds={k: v["report"] for k, v in items.items()},
-                  pairs=builds, refused={})
-    save(path, record)
-    record["proof"] = prove(args.out, "notify", propose(items))
-    save(path, record)
-    if args.controls:
-        for key, item in items.items():
-            record["refused"][key] = controls(args.out, key, item)
-            save(path, record)
-    require((stamp, pairs) == collect(args.clients), "changed inputs")
-    verify_replay(args.out, "notify", record["proof"])
-    record["status"] = "checked"
-    save(path, record)
-    print("Checked", path, flush=True)
-
-
-def main():
-    cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("clients", type=Path, help="trusted owner_clients.py results")
-    cli.add_argument("--out", type=Path, required=True)
-    cli.add_argument("--controls", action="store_true")
-    args = cli.parse_args()
-    args.out = args.out.resolve()
-    args.clients = args.clients.resolve()
-    if Path.cwd() != ROOT or not args.out.is_relative_to(ROOT) or args.out.exists():
-        cli.error("run at the checkout root with a fresh output directory")
-    try:
-        run(args)
-    except (OSError, ValueError, RuntimeError, KeyError, subprocess.CalledProcessError) as exc:
-        cli.exit(1, f"{exc}\n")
-
-
 if __name__ == "__main__":
-    main()
+    pool_source.main(__doc__, "notify", inputs.collect, propose, controls)
