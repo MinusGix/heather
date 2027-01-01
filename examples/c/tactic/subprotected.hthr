@@ -1,0 +1,28 @@
+// Shrink a private region to the bytes of a particular field.
+// The common base need not itself be a queue record.
+export import examples::c::queue::retain;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Store::Path {
+    theorem Pair::distance({ p, q: Address }, d: Pair(p, q), inside: d.a <= d.b): offset(p, d.b - d.a) = q {
+        have eq: d.a + (d.b - d.a) = d.b := by omega;
+        have field := further(d.left, d.b - d.a);
+        rw(eq) in field;
+        field.trans(d.right.symm)
+    }
+}
+
+theorem c_subprotected(
+    { w: C::Source::Links::World }, { p, q: C::Store::Address }, { k, n: ℕ },
+    private: C::Source::Links::Protected(w, p, k),
+    inst d: C::Store::Path::Pair(p, q),
+    lo: OrSay(d.a <= d.b, "field starts before the private range") := by omega,
+    hi: OrSay(d.b + n <= d.a + k, "field ends beyond the private range") := by omega,
+): C::Source::Links::Protected(w, q, n) {
+    have low: d.a <= d.b := lo;
+    have high: d.b + n <= d.a + k := hi;
+    have small := private.part(d.b - d.a, n, by omega);
+    rw(d.distance(low)) in small;
+    small
+}

@@ -1,0 +1,57 @@
+// The head is the exit sentinel. The worker signals, then unlocks.
+// It does not unlink the sentinel before either operation.
+export import self::boot;
+import examples::c::tactic::steps;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Worker::Heap {
+    struct Closing(g: Config, f: Frame) {
+        rest: Links::Queue::Nodes,
+        layout: Links::Queue::Layout(f.state.world),
+        queue: Pool(g, f, [g.exit, ..rest]),
+        distinct: g.exit ≠ g.base.message,
+        signaled: Posting::State,
+        unlocked: Posting::State,
+    }
+
+    fn Closing::path({ g: Config }, { f: Frame }, e: Closing(g, f)) → Path {
+        TAns(Call::mk(Service::signal(g.base.cond), f.state), e.signaled,
+            TAns(Call::mk(Service::unlock(g.base.mutex), e.signaled), e.unlocked,
+                TRet(Ok(Control::Exit::normal(f.chosen(g.exit).reply(e.unlocked))))))
+    }
+
+    theorem Config::exit_test(g: Config, api: Links::Queue::Routines, f: Frame):
+        g.ask(api, Test::exit, f.chosen(g.exit)) = Ret(Ok((true, f.chosen(g.exit))))
+    {
+        rw(ask, test, Frame::matches, Frame::selected, Frame::chosen, Result::bind_ret_l,
+            Links::Queue::same_address(f.state.world, g.exit));
+        Refl()
+    }
+
+    theorem Closing::finish({ g: Config }, { f: Frame }, e: Closing(g, f), api: Links::Queue::Routines, rest: Code):
+        Here(g, api, 0, Control::Stmt::seq(guard(Test::exit, shutdown), rest), f.chosen(g.exit), e.path())
+    {
+        have yes: g.machine(api).logical().test(Control::Logic::atom(Test::exit), f.chosen(g.exit)) =
+            Ret(Ok((true, f.chosen(g.exit)))) := g.exit_test(api, f);
+        rw(Here, Control::At, Control::checkpoint, Control::Stmt::layer, guard,
+            Control::Stmt::layer, Control::choose, Control::Machine::lift, yes);
+        Answered(e.signaled, _, Refl(), Answered(e.unlocked, _, Refl(), TraceReturned(Refl())))
+    }
+
+    theorem Closing::run(
+        { g: Config }, { f: Frame }, e: Closing(g, f), { api: Links::Queue::Routines },
+        v: Links::Queue::Verified(api),
+    ): Runs(g, api, serve, f, e.path()) {
+        let rest :=
+            block([act(Action::remove), act(Action::init), act(Action::mark(false)), guard(Test::slow, select_slow), dispatch]);
+        let stop := Control::Stmt::seq(guard(Test::exit, shutdown), rest);
+        let q := f.chosen(g.exit);
+        have ready := Decide::ordinary(g, f, v, e.layout, e.queue, e.distinct);
+        have take := f.choose(api := api, v.look(e.layout, e.queue).first);
+        have step: iteration.layer(g.machine(api).logical())(f) = stop.layer(g.machine(api).logical())(q) :=
+            by c_steps([f, q], ⟨ready, cong_fn(Ret, take), Refl()⟩);
+        Control::At::start(Control::At::reach(step, e.finish(api, rest)))
+    }
+}

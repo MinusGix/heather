@@ -1,0 +1,95 @@
+// Run from pool unlock to the pending send on the loop's async
+// handle. The callback and both locks can supply different heaps.
+export import self::place;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Worker::Heap {
+    fn notification(win: Bool, t: Submit::Task, s: Posting::State) → Call {
+        Call::mk(Service::send(Store::offset(t.loop, async_offset(win))), s)
+    }
+
+    fn events(
+        g: Config,
+        f: Frame,
+        t: Submit::Task,
+        op: Store::Address,
+        released, ran, locked: Posting::State,
+        tail: Path,
+    ) → Path {
+        TAns(Call::mk(Service::unlock(g.base.mutex), f.state), released,
+            TAns(Call::mk(Service::work(op, t.job(g.win)), released), ran,
+                TAns(Call::mk(Service::lock(Store::offset(t.loop, mutex_offset(g.win))), ran), locked, tail)))
+    }
+
+    fn on_loop(f: Frame, w: Store::Address, s: Posting::State) → Frame { f.found(w).reply(s) }
+
+    fn signal_loop → Code {
+        block([act(Action::send), act(Action::unlock(Mutex::loop)), act(Action::lock(Mutex::pool)),
+            guard(Test::was_slow, act(Action::change(Counter::running, false)))])
+    }
+
+    namespace Deposit(
+        { g: Config }, { api: Links::Queue::Routines }, { t: Submit::Task }, { s: Posting::State },
+        { xs: Links::Queue::Nodes }, d: Deposit(api, g.win, t, s, xs),
+    ) {
+        theorem updates(
+            f: Frame,
+            locked: Locked(g.win, t, s, xs),
+            { rest: Code }, { n: ℕ }, { tr: Path },
+            tail: Here(g, api, n, rest, on_loop(f, t.job(g.win), d.posted()), tr),
+        ): Here(g, api, n,
+            Control::Stmt::seq(act(Action::clear_work), Control::Stmt::seq(act(Action::append(Item::completed)), rest)),
+            on_loop(f, t.job(g.win), s), tr)
+        {
+            let w := t.job(g.win);
+            let at := on_loop(f, w, s);
+            let changed := at.written(clear(g.win, t, s.heap));
+            have wipe := at.clear_work(w := w, Refl(), locked.work);
+            have append := changed.append_done(g := g, api := api, t := t, Refl(), locked.owner.cleared, d.step.run);
+            Control::At::silent(t := changed, cong_fn(Ret, wipe),
+                Control::At::silent(t := changed.written(d.step.out), cong_fn(Ret, append), tail))
+        }
+
+        theorem through(
+            f: Frame, { op: Store::Address }, { released, ran: Posting::State },
+            selected: f.q = Some(Some(t.node(g.win))),
+            slot: Slot(g, released, t.node(g.win), t.job(g.win), op),
+            returned: Owned(g.win, ran, t), locked: Locked(g.win, t, s, xs),
+            { rest: Code }, { n: ℕ }, { tr: Path },
+            tail: Here(g, api, n, rest, on_loop(f, t.job(g.win), d.posted()), tr),
+        ): Here(g, api, n,
+            block([act(Action::unlock(Mutex::pool)), act(Action::recover), act(Action::work),
+                act(Action::lock(Mutex::loop)), act(Action::clear_work), act(Action::append(Item::completed)), rest]),
+            f, events(g, f, t, op, released, ran, s, tr))
+        {
+            let w := t.job(g.win);
+            let u := f.reply(released);
+            let v := u.found(w);
+            let done := v.reply(ran);
+            have recover := u.recover_job(g, selected, slot.member);
+            have call := g.invoke(api, v, v.callback_loaded(Refl(), slot.live, slot.value));
+            have lock := g.lock_loop(done, t := t, Refl(), returned, api);
+            Control::At::answer(k := f.reply, Refl(),
+                Control::At::silent(t := v, cong_fn(Ret, recover),
+                    Control::At::answer(k := v.reply, call,
+                        Control::At::answer(k := done.reply, lock, d.updates(f, locked, tail)))))
+        }
+
+        theorem send(
+            f: Frame, { op: Store::Address }, { released, ran: Posting::State },
+            selected: f.q = Some(Some(t.node(g.win))),
+            slot: Slot(g, released, t.node(g.win), t.job(g.win), op),
+            returned: Owned(g.win, ran, t), locked: Locked(g.win, t, s, xs),
+        ): Here(g, api, 0, dispatch, f, events(g, f, t, op, released, ran, s,
+            TCall(notification(g.win, t, d.posted()))))
+        {
+            let at := on_loop(f, t.job(g.win), d.posted());
+            have call := g.notify(at, t := t, Refl(), d.owner, api);
+            have seen: Here(g, api, 0, signal_loop, at, TCall(notification(g.win, t, d.posted()))) :=
+                Control::At::offer(call);
+            d.through(f, selected, slot, returned, locked, seen)
+        }
+    }
+}

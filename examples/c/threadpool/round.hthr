@@ -1,0 +1,59 @@
+// A single ordinary iteration from one pool lock acquisition to
+// the next. The client supplies observations at external calls,
+// not the outcomes of queue operations or branch decisions.
+export import self::iteration;
+export import self::closing;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Worker::Heap {
+    struct Round(g: Config, f: Frame, t: Submit::Task) {
+        jobs: Links::Queue::Nodes,
+        layout: Links::Queue::Layout(f.state.world),
+        ready: Pool(g, f, [t.node(g.win), ..jobs]),
+        active: t.node(g.win) ≠ g.exit,
+        ordinary: t.node(g.win) ≠ g.base.message,
+        released: Posting::State,
+        op: Store::Address,
+        slot: Slot(g, released, t.node(g.win), t.job(g.win), op),
+        ran: Posting::State,
+        returned: Owned(g.win, ran, t),
+        locked: Posting::State,
+        prior: Links::Queue::Nodes,
+        room: Locked(g.win, t, locked, prior),
+        replies: Replies(g.win, t),
+    }
+
+    namespace Round(
+        { g: Config }, { f: Frame }, { t: Submit::Task }, r: Round(g, f, t),
+        { api: Links::Queue::Routines }, v: Links::Queue::Verified(api),
+    ) {
+        fn take → Links::Queue::Isolated(api, f.state.world, f.state.heap, g.base.pool, t.node(g.win), r.jobs) {
+            v.isolate(r.layout, r.ready)
+        }
+
+        fn selected → Frame { f.regular(t.node(g.win), r.take(v).out) }
+
+        fn result → Deposit(api, g.win, t, r.locked, r.prior) { r.room.deposit(v) }
+
+        fn offered → Path {
+            events(g, r.selected(v), t, r.op, r.released, r.ran, r.locked, TCall(notification(g.win, t, r.result(v).posted())))
+        }
+
+        theorem send: Runs(g, api, serve, f, r.offered(v)) {
+            Regular::follow(g, f, v, r.layout, r.ready, r.active, r.ordinary, r.take(v),
+                r.result(v).send(r.selected(v), Refl(), r.slot, r.returned, r.room))
+        }
+
+        fn resumed → Frame { on_loop(r.selected(v), t.job(g.win), r.replies.next) }
+
+        fn path(tail: Path) → Path {
+            events(g, r.selected(v), t, r.op, r.released, r.ran, r.locked, r.replies.path(g := g, r.result(v).posted(), tail))
+        }
+
+        theorem then({ tr: Path }, tail: Runs(g, api, serve, r.resumed(v), tr)): Runs(g, api, serve, f, r.path(v, tr)) {
+            have step := r.result(v).repeat(r.selected(v), Refl(), Refl(), r.slot, r.returned, r.room, r.replies, tail);
+            Regular::follow(g, f, v, r.layout, r.ready, r.active, r.ordinary, r.take(v), step)
+        }
+    }
+}

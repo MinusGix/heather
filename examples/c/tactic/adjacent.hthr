@@ -1,0 +1,16 @@
+// These offsets are measured in the immediate enclosing object.
+// Its position in a larger allocation can be symbolic.
+export import self::cells;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_adjacent(
+    { m: C::Store::Pointers::Heap }, { p: C::Store::Address }, { i, j, n: ℕ }, { v: C::Store::Pointer },
+    ok: OrSay((Nat::le_bool(i + n, j) || Nat::le_bool(j + 8, i)) = true,
+        "pointer store may overlap the protected bytes") := by compute,
+):
+    C::Store::Pointers::Preserves(m, C::Store::Pointers::assign(m, C::Store::offset(p, j), v), C::Store::offset(p, i), n)
+{
+    have sep := C::Store::Path::apart(p, i, j, n, 8, ok);
+    λ k hi => C::Store::Pointers::frame(m, C::Store::offset(p, j), v, C::Store::offset(C::Store::offset(p, i), k), sep(k, hi))
+}

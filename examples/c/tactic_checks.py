@@ -1144,6 +1144,34 @@ namespace C::Store::Subobject(p: Address, r: Range) {
 """
 
 
+ADJACENT = """import examples::c::tactic::adjacent;
+import examples::c::tactic::subprotected;
+import std::core::option;
+
+namespace C::Store::Pointers(m: Heap, p: Address, n: ℕ) {
+    theorem overlap: Preserves(m, assign(m, offset(offset(p, n), 0), None), offset(offset(p, n), 7), 8) {
+        by c_adjacent
+    }
+
+    theorem crossed: Preserves(m, assign(m, offset(offset(p, n), 8), None), offset(offset(p, n), 0), 9) {
+        by c_adjacent
+    }
+
+    theorem same_word: Preserves(m, assign(m, offset(offset(p, n), 8), None), offset(offset(p, n), 8), 8) {
+        by c_adjacent
+    }
+}
+
+namespace C::Source::Links(w: World, p: Store::Address, h: Protected(w, Store::offset(p, 8), 24)) {
+    theorem below: Protected(w, Store::offset(p, 7), 8) { by c_subprotected(h) }
+
+    theorem above: Protected(w, Store::offset(p, 25), 8) { by c_subprotected(h) }
+
+    theorem switched(q: Store::Address): Protected(w, Store::offset(q, 8), 8) { by c_subprotected(h) }
+}
+"""
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("import examples::c::queue::insert;\n"
@@ -1154,6 +1182,8 @@ def exercise(tmp):
                       "import examples::c::tactic::steps_tests;\n"
                       "import examples::c::tactic::start_tests;\n"
                       "import examples::c::tactic::enclosing_tests;\n"
+                      "import examples::c::tactic::adjacent_tests;\n"
+                      "import examples::c::threadpool::iteration;\n"
                       "import examples::c::threadpool::arrival;\n"
                       "import examples::c::threadpool::limited;\n"
                       "import examples::c::threadpool::choose;\n"
@@ -1294,6 +1324,13 @@ def exercise(tmp):
     for msg, hint in zip(errors, hints, strict=True):
         if hint not in msg:
             raise ValueError(msg)
+    adjacent = re.findall(r"theorem (\w+)[(:]", ADJACENT)
+    errors = refuses(tmp / "bad_adjacent.hthr", ADJACENT, adjacent, marker="c_adjacent")
+    hints = (["pointer store may overlap"] * 3 +
+             ["field starts before", "field ends beyond", "there is no instance"])
+    for msg, hint in zip(errors, hints, strict=True):
+        if hint not in msg:
+            raise ValueError(msg)
     schedule = re.findall(r"theorem (\w+):", LINK_FRAMES)
     errors = refuses(tmp / "bad_frames.hthr", LINK_FRAMES, schedule, marker="required link stores")
     for msg, hint in zip(errors, ("required link stores", "required link stores", "outside the proven"), strict=True):
@@ -1308,7 +1345,7 @@ def exercise(tmp):
         if hint not in msg:
             raise ValueError(msg)
     count = sum(map(len, (entries, schedule, interact, iterate, then, safe, protocol, cycles, short, steps,
-                          start, bounds, enclosing, keep, outputs, activation, depth, projection, across,
+                          start, bounds, enclosing, adjacent, keep, outputs, activation, depth, projection, across,
                           assignments, traces, spans,
                           restored, updates, names, more, answers, fields)))
     print(f"Rejected {count} false or unsupported proofs", flush=True)

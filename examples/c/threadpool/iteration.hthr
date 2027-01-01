@@ -1,0 +1,72 @@
+// A successful send returns. The unlock reads w->loop again,
+// and the pool lock may return a new queue. Resume the real loop
+// on that state with all remaining local variables intact.
+export import self::completed;
+export import examples::c::control::return_to;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Worker::Heap {
+    struct Replies(win: Bool, t: Submit::Task) {
+        sent: Posting::State,
+        owner: Owned(win, sent, t),
+        released: Posting::State,
+        next: Posting::State,
+    }
+
+    fn Replies::path(
+        { g: Config },
+        { t: Submit::Task },
+        r: Replies(g.win, t),
+        before: Posting::State,
+        tail: Path,
+    ) → Path {
+        TAns(notification(g.win, t, before), r.sent,
+            TAns(Call::mk(Service::unlock(Store::offset(t.loop, mutex_offset(g.win))), r.sent), r.released,
+                TAns(Call::mk(Service::lock(g.base.mutex), r.released), r.next, tail)))
+    }
+
+    theorem normal_flag(
+        g: Config, api: Links::Queue::Routines, f: Frame,
+        ordinary: f.slow = Some(false),
+    ): g.ask(api, Test::was_slow, f) = Ret(Ok((false, f))) {
+        rw(Config::ask, Config::test, ordinary);
+        Refl()
+    }
+
+    theorem reenter(
+        g: Config, { api: Links::Queue::Routines }, { t: Submit::Task }, f: Frame,
+        ordinary: f.slow = Some(false),
+        job: f.job = Some(t.job(g.win)),
+        owner: Owned(g.win, f.state, t),
+        r: Replies(g.win, t), { tr: Path }, tail: Runs(g, api, serve, f.reply(r.next), tr),
+    ): Here(g, api, tail.n, signal_loop, f, r.path(g := g, f.state, tr)) {
+        let sent := f.reply(r.sent);
+        let unlocked := f.reply(r.released);
+        let next := f.reply(r.next);
+        let dec := guard(Test::was_slow, act(Action::change(Counter::running, false)));
+        have off := normal_flag(g, api, next, ordinary);
+        have back: Here(g, api, tail.n, dec, next, tr) := Control::At::resume(off, tail);
+        have call := g.notify(f, job, owner, api);
+        have free := g.unlock_loop(sent, job, r.owner, api);
+        Control::At::answer(k := f.reply, call, Control::At::answer(k := sent.reply, free,
+            Control::At::answer(k := unlocked.reply, Refl(), back)))
+    }
+
+    theorem Deposit::repeat(
+        { g: Config }, { api: Links::Queue::Routines }, { t: Submit::Task }, { s: Posting::State },
+        { xs: Links::Queue::Nodes }, d: Deposit(api, g.win, t, s, xs), f: Frame, { op: Store::Address },
+        { released, ran: Posting::State },
+        selected: f.q = Some(Some(t.node(g.win))),
+        ordinary: f.slow = Some(false),
+        slot: Slot(g, released, t.node(g.win), t.job(g.win), op),
+        returned: Owned(g.win, ran, t),
+        locked: Locked(g.win, t, s, xs),
+        r: Replies(g.win, t), { tr: Path }, tail: Runs(g, api, serve, on_loop(f, t.job(g.win), r.next), tr),
+    ): Here(g, api, tail.n, dispatch, f, events(g, f, t, op, released, ran, s, r.path(g := g, d.posted(), tr))) {
+        let at := on_loop(f, t.job(g.win), d.posted());
+        have after := reenter(g, at, ordinary, Refl(), d.owner, r, tail);
+        d.through(f, selected, slot, returned, locked, after)
+    }
+}

@@ -43,6 +43,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Keep a range or scalar across an object's writes | `by c_beyond(apart)`, `by c_across(old, apart)` | [Write footprint](across.hthr) computes the furthest byte affected, including nested offsets. Distinct allocation identities are optional. |
 | Carry values through a call | `by c_carry(frame, pointer)`, `by c_retain(frame, scalar)` | [Preservation](carry.hthr) uses the range protected by the call's contract. Check the new allocation map separately. |
 | Keep a smaller part of a protected range | `by c_subrange(kept)` | [Narrow two 24-byte regions to two 8-byte slots](../threadpool/protected.hthr). Derive both endpoints from nested offsets in the same object. |
+| Prove a field is separate from all admitted queue nodes | `by c_subprotected(private)` | [Completion fields](../threadpool/deposit.hthr). Use the enclosing private region's separation proof. |
 | Two object ranges are separate | `by c_disjoint` | [Both orders](objects.hthr) from offsets or a supplied `Clear` witness for independent bases. |
 | Follow the last store to a typed slot | `by c_pointer`, `by c_value` | [Mixed stores](objects.hthr) distinguish pointer fragments and integer bytes. |
 | Recover an older pointer through intervening writes and snapshot copies | `by c_follow(prior)` | [Owner example](objects.hthr) starts from a proof of the old slot. |
@@ -54,6 +55,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Load a field through a pointer slot | `by c_field_load(access, root, data)` | [Compound operations](compound.hthr) needs current permissions for both objects, the pointer fragments, and initialized field bytes. |
 | Perform an unsigned read-modify-write | `by c_rmw(access, root, data)` | [Counter update](../metrics/eval.hthr) evaluates the destination once. The operator comes from the goal. Prove the C promotions and any signed bounds separately. |
 | Preserve an untouched region | `by c_preserve` | [Frame](objects.hthr) accounts for the entire width. |
+| Keep a neighbor across a pointer store | `by c_adjacent` | [A symbolic base offset](adjacent_tests.hthr). Only the two positions relative to the immediate container need to compute. |
 | Keep a job field through any number of link updates | `by c_keep_field(c.prefix, eff, c.done)` | [Callback](../queue/job.hthr) needs a prefix disjoint from all admitted link records. |
 | Realize a link effect with reordered machine-word stores | `by c_link_schedule(proof.effect, rep, compiled)` | [Two or six stores](../detach/schedule.hthr), newest first. Checks both inclusions of final field assignments. The machine loads and access rights need separate proofs. |
 | Keep the caller's stack across a link effect | `by c_link_frames(a.links.effect, frame, writes)` | [Frame rule](link_frames.hthr) reuses the field locations to protect saved registers and the return address. [Four stores](../post/words.hthr). |

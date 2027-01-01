@@ -1,0 +1,62 @@
+// The same separation evidence works in both directions. Queue
+// edits preserve the private region. A store in that region
+// preserves every edge in a live queue.
+export import self::across;
+export import examples::c::links::protected;
+import std::data::list::mem;
+
+namespace C::Source::Links {
+    namespace Protected(
+        { w: World }, { a: Store::Address }, { n: ℕ }, private: Protected(w, a, n),
+    ) {
+        theorem part(i, size: ℕ, fits: i + size <= n): Protected(w, Store::offset(a, i), size) {
+            λ q live j inside k field eq =>
+                private(q, live, i + j, by omega, k, field, Store::offset_add(a, i, j).symm.trans(eq))
+        }
+
+        theorem start(size: ℕ, fits: size <= n): Protected(w, a, size) {
+            λ q live i inside => private(q, live, i, by omega)
+        }
+
+        theorem edge(
+            { m, out: Store::Pointers::Heap },
+            frame: (b: Store::Address) → Store::Outside(a, n, b) → out(b) = m(b),
+            { p: Store::Address }, { i: ℕ }, { v: Store::Pointer },
+            rec: Record(w, p, true), field: Field(w, i),
+            old: Store::Pointers::Holds(m, Store::offset(p, i), v),
+        ): Store::Pointers::Holds(out, Store::offset(p, i), v) {
+            have bound := field.bound;
+            have sep := Store::Separate::swap(private(p, rec));
+            λ j inside => {
+                have free := sep(i + j, by omega);
+                rw(-Store::offset_add(p, i, j)) in free;
+                frame(_, free).trans(old(j, inside))
+            }
+        }
+    }
+
+    namespace Queue(
+        { w: World }, { h: Store::Address }, { xs: Nodes }, { m: Store::Pointers::Heap },
+        r: Ring(w, m, h, xs), layout: Layout(w),
+    ) {
+        theorem Ring::framed(
+            { a: Store::Address }, { n: ℕ }, { out: Store::Pointers::Heap },
+            private: Protected(w, a, n),
+            frame: (b: Store::Address) → Store::Outside(a, n, b) → out(b) = m(b),
+        ): Ring(w, out, h, xs) {
+            have all: Each([h, ..xs], λ p => Record(w, p, true)) := ⟨r.head, r.nodes⟩;
+            r.retains(λ p q hp hq edge => Edge::mk(
+                private.edge(frame, all.at(hp), layout.next, edge.next),
+                private.edge(frame, all.at(hq), layout.prev, edge.prev),
+            ))
+        }
+
+        theorem Ring::assign(
+            { a: Store::Address },
+            private: Protected(w, a, 8),
+            v: Store::Pointer,
+        ): Ring(w, Store::Pointers::assign(m, a, v), h, xs) {
+            r.framed(layout, private, Store::Pointers::frame(m, a, v))
+        }
+    }
+}

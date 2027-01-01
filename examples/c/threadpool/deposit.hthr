@@ -1,0 +1,78 @@
+// From loop lock acquisition through the two memory updates.
+// The queue tail can be the sentinel or an arbitrary earlier job.
+// No assumption on the incoming value of the work slot is needed.
+export import self::owner;
+import examples::c::tactic::subprotected;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Posting {
+    theorem Private::completion(
+        { win: Bool }, { t: Submit::Task }, { w: Links::World },
+        h: Private(win, t, w),
+    ): Submit::Protected(w, win, t) {
+        match win generalizing (h) {
+            false => Submit::Protected::mk(h.application.start(8, by omega),
+                by c_subprotected(h.application), h.handlers.part(8, 8, by omega)),
+            true => Submit::Protected::mk(h.application.start(8, by omega),
+                by c_subprotected(h.application), h.handlers.part(8, 8, by omega)),
+        }
+    }
+}
+
+namespace C::Source::Worker::Heap {
+    fn ready(win: Bool, t: Submit::Task) → Store::Address { Store::offset(t.loop, queue_offset(win)) }
+
+    struct Locked(win: Bool, t: Submit::Task, s: Posting::State, xs: Links::Queue::Nodes) {
+        owner: Owned(win, s, t),
+        work: Store::Region(s.world.space, Store::offset(t.job(win), 0), 8, true),
+        private: Posting::Private(win, t, s.world),
+        layout: Links::Queue::Layout(s.world),
+        ring: Links::Queue::Ring(s.world, s.heap, ready(win, t), xs),
+        fresh: Links::Queue::Fresh(s.world, ready(win, t), t.node(win), xs),
+    }
+
+    struct Deposit(
+        api: Links::Queue::Routines, win: Bool, t: Submit::Task, s: Posting::State, xs: Links::Queue::Nodes,
+    ) {
+        step: Links::Queue::Appended(s.world, clear(win, t, s.heap), ready(win, t), t.node(win), xs, api.insert_tail),
+        owner: Owned(win, replace(s, step.out), t),
+        null: Store::Pointers::Holds(step.out, Store::offset(t.job(win), 0), None),
+        held: Submit::Keeps(win, t, s.heap, step.out),
+    }
+
+    theorem Locked::deposit(
+        { win: Bool }, { t: Submit::Task }, { s: Posting::State }, { xs: Links::Queue::Nodes },
+        h: Locked(win, t, s, xs),
+        { api: Links::Queue::Routines },
+        v: Links::Queue::Verified(api),
+    ): Deposit(api, win, t, s, xs) {
+        have work := h.private.handlers.part(0, 8, by omega);
+        have queue := h.ring.assign(h.layout, work, None);
+        have add := Links::Queue::append_tail(v.back, h.layout, queue, h.fresh);
+        have owner := h.owner.cleared.after_links(h.private, add.effect);
+        have nil := Store::Pointers::placed(s.heap, Store::offset(t.job(win), 0), None);
+        have slot := h.private.handlers.field(add.effect, nil, by omega);
+        have kept := Submit::Keeps::worker(win, t, s.heap, None).then(h.private.completion.links(add.effect));
+        Deposit::mk(add, owner, slot, kept)
+    }
+
+    namespace Deposit(
+        { api: Links::Queue::Routines }, { win: Bool }, { t: Submit::Task }, { s: Posting::State }, { xs: Links::Queue::Nodes },
+        d: Deposit(api, win, t, s, xs),
+    ) {
+        fn posted → Posting::State { replace(s, d.step.out) }
+
+        theorem order: Links::Queue::Ring(s.world, d.step.out, ready(win, t), xs ++ [t.node(win)]) {
+            d.step.result
+        }
+
+        theorem pending(
+            { done: Store::Address },
+            before: Submit::Pending(win, done, s.heap, t),
+        ): Submit::Pending(win, done, d.posted().heap, t) {
+            before.later(d.held)
+        }
+    }
+}

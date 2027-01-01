@@ -1,0 +1,50 @@
+// A client gives the tasks and witnesses for the state at each
+// external boundary. Compute the interaction, including the final
+// shutdown, rather than asking the client to supply the trace.
+export import self::round;
+import std::core::logic;
+import std::data::list::list;
+
+namespace C::Source::Worker::Heap {
+    namespace History(g: Config, { api: Links::Queue::Routines }, v: Links::Queue::Verified(api)) {
+        fn Steps(xs: List<Submit::Task>, f: Frame) → Sort {
+            match xs generalizing (f) {
+                [] => Closing(g, f),
+                [t, .._] with (rest) => ∃ r: Round(g, f, t), rest(r.resumed(v)),
+            }
+        }
+
+        fn path(xs: List<Submit::Task>, f: Frame, h: Steps(g, v, xs, f)) → Path {
+            match xs generalizing (f, h) {
+                [] => Closing::path(h),
+                [_, .._] with (rest) => {
+                    let r := h.witness;
+                    let more := h.proof;
+                    r.path(v, rest(r.resumed(v), more))
+                },
+            }
+        }
+
+        theorem run(
+            xs: List<Submit::Task>, f: Frame, h: Steps(g, v, xs, f),
+        ): Runs(g, api, serve, f, path(g, v, xs, f, h)) {
+            match xs generalizing (f, h) {
+                [] => Closing::run(h, v),
+                [_, .._] with (ih) => {
+                    let r := h.witness;
+                    let more := h.proof;
+                    r.then(v, ih(r.resumed(v), more))
+                },
+            }
+        }
+    }
+
+    theorem execute(
+        { g: Config }, { x: Input }, { api: Links::Queue::Routines }, good: Verified(x, g.win, api), start: Startup,
+        xs: List<Submit::Task>, h: History::Steps(g, good.helpers, xs, start.acquired()),
+    ): Observed(g, x.load(g.win), start.before, start.arg,
+        start.trace(g, History::path(g, good.helpers, xs, start.acquired(), h)))
+    {
+        loaded(good, start.boot(History::run(g, good.helpers, xs, start.acquired(), h)))
+    }
+}

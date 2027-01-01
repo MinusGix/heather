@@ -1,0 +1,57 @@
+// The worker clears work before looking up the queue head.
+// Establish the outcome in the interpreter using the actual
+// insert_tail call in the heap after that first write.
+export import self::deposit;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Worker::Heap {
+    namespace Frame(f: Frame) {
+        theorem clear_work(
+            { w: Store::Address },
+            job: f.job = Some(w), live: Store::Region(f.state.world.space, Store::offset(w, 0), 8, true),
+        ): f.clear() = Ok(f.written(Store::Pointers::assign(f.state.heap, Store::offset(w, 0), None))) {
+            rw(clear, current, job, Result::bind_ret_l, f.range_valid(live));
+            Refl()
+        }
+
+        theorem append_done(
+            { g: Config }, { api: Links::Queue::Routines }, { t: Submit::Task }, { m: Store::Pointers::Heap },
+            job: f.job = Some(t.job(g.win)),
+            owner: Owned(g.win, f.state, t),
+            run: api.insert_tail.run(f.state.world.memory(), [Some(ready(g.win, t)), Some(t.node(g.win))], f.state.heap) = Ok(m),
+        ): f.append(g, api, Item::completed) = Ok(f.written(m)) {
+            rw(append, f.loop_field(job, owner, owner.queue), Result::bind_ret_l, current, job, Result::bind_ret_l, update, run);
+            Refl()
+        }
+    }
+
+    namespace Config(g: Config, f: Frame, { t: Submit::Task },
+        job: f.job = Some(t.job(g.win)), h: Owned(g.win, f.state, t)) {
+        theorem mutex_read: g.mutex(f, Mutex::loop) = Ok(Store::offset(t.loop, mutex_offset(g.win))) {
+            f.loop_field(job, h, h.mutex)
+        }
+
+        theorem lock_loop(api: Links::Queue::Routines): g.act(api, Action::lock(Mutex::loop), f) =
+            Vis(Call::mk(Service::lock(Store::offset(t.loop, mutex_offset(g.win))), f.state), λ s => Ret(Ok(f.reply(s))))
+        {
+            rw(act, g.mutex_read(f, job, h));
+            Refl()
+        }
+
+        theorem unlock_loop(api: Links::Queue::Routines): g.act(api, Action::unlock(Mutex::loop), f) =
+            Vis(Call::mk(Service::unlock(Store::offset(t.loop, mutex_offset(g.win))), f.state), λ s => Ret(Ok(f.reply(s))))
+        {
+            rw(act, g.mutex_read(f, job, h));
+            Refl()
+        }
+
+        theorem notify(api: Links::Queue::Routines): g.act(api, Action::send, f) =
+            Vis(Call::mk(Service::send(Store::offset(t.loop, async_offset(g.win))), f.state), λ s => Ret(Ok(f.reply(s))))
+        {
+            rw(act, f.loop_field(job, h, h.async));
+            Refl()
+        }
+    }
+}

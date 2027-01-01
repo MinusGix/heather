@@ -1,0 +1,17 @@
+import self::adjacent;
+import std::core::option;
+
+namespace C::Store::Pointers {
+    theorem symbolic_field(m: Heap, a: Address, n: ℕ):
+        Preserves(m, assign(m, offset(offset(a, n), 0), None),
+            offset(offset(a, n), 16), 8)
+    {
+        by c_adjacent
+    }
+
+    theorem touching(m: Heap, a: Address, n: ℕ, value: Pointer):
+        Preserves(m, assign(m, offset(offset(a, n), 8), value), offset(offset(a, n), 0), 8)
+    {
+        by c_adjacent
+    }
+}

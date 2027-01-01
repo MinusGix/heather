@@ -241,6 +241,65 @@ proofs plus three [range tests](../tactic/enclosing_tests.hthr)
 replayed together in 825 ms reference and 73 ms arena (1,659
 entries). The full imports passed arena replay (8,896 entries).
 
+## Run ordinary jobs from startup to shutdown
+
+[`Heap::execute`](history.hthr) takes a checked source, the startup
+replies, a list of tasks and evidence for those tasks in order.
+Heather computes the full interaction, including the heaps at the
+call sites. The length is arbitrary. The empty list shuts down after
+the initial pool lock. These are possible executions under the
+specified replies. An application is free to give a different
+reply, or never return.
+
+| At this point | Client provides | Heather checks |
+| --- | --- | --- |
+| Pool lock returns | A ready ring with the expected ordinary job at its head | The wait guard, head read, sentinel test, removal, reset and slow flag |
+| Pool unlock returns | Permission to recover the job and its current work slot | The actual indirect call with the recovered job |
+| Work returns | A readable loop pointer in the job and the loop's current region | Which mutex is acquired |
+| Loop lock returns | Permission to write `work`, current loop pointer, private fields, loop queue and a fresh job node | The clear followed by the append. The new order is `prior ++ [node]`. The work pointer stays null. |
+| About to send | No new reply required | The address of the async handle from the post-append heap |
+| Send returns | The loop pointer still identifies this loop in the new heap | The second mutex lookup and unlock |
+| Loop unlock and pool lock return | The two replies, including the next ready queue | Re-entry with the updated frame. An ordinary job skips the slow counter decrement. |
+| Exit sentinel reaches the head | A distinct slow marker and replies to signal and unlock | [Signal, release, break](closing.hthr) without removing the sentinel |
+
+Several facts keep the proof local.
+
+* [`Owned`](owner.hthr) concerns the loop field of the nested job
+  at offset 16. A pointer in the outer request alone cannot
+  justify the access. Each service can replace the heap.
+* [`Ring::framed`](../queue/retain.hthr) runs the separation
+  argument in the opposite direction. A write in a private
+  region cannot affect the queue. After the append, the same
+  separation keeps the cleared work slot and the completion
+  fields intact. See [`Locked::deposit`](deposit.hthr).
+* [`Round::send`](round.hthr) stops with the async call pending.
+  [`Round::then`](round.hthr) handles a returning send. The
+  [loop rule](../control/return_to.hthr) takes the next iteration's
+  state and proof of its remaining interaction. The user does
+  not choose an interpreter depth.
+
+The history accepts an observed work slot for each ordinary task.
+To identify it with an earlier submission use the [publication
+proof](../job/README.md#from-the-submitted-queue-to-application-code).
+The lock monitor separately covers waits, slow jobs and rescheduling.
+The heap history here excludes those cases.
+
+The extraction below replayed in 762 ms reference and 85 ms arena
+(1,465 entries). Full imports including the two extra field tests
+passed arena replay (8,961 entries). Run from the repository root after
+building Heather and [`proof_slice`](../README.md#replay-one-named-theorem).
+
+```sh
+h=target/release/heather
+src=examples/c/threadpool/history.hthr
+"$h" check --root . --cache target/k1-cache --wire-out target/history.k1 --json "$src"
+target/release/examples/proof_slice "$src" target/history.k1 target/history-proof \
+  C::Source::Worker::Heap::execute C::Source::Worker::Heap::Round::send \
+  C::Source::Worker::Heap::Deposit::order C::Source::Worker::Heap::Deposit::pending
+"$h" replay --arena --json --fuel 5000000 target/history-proof/proof.k1
+"$h" replay --json --fuel 5000000 target/history-proof/proof.k1
+```
+
 ## Check the source
 
 Keep the [owner build and its compiler environment](../README.md#replace-the-enclosing-loop-calculation-in-a-callback).

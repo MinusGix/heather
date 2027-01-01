@@ -1,0 +1,83 @@
+// The worker follows the loop pointer in uv__work after every
+// external call. The request also has a loop field. Its contents
+// alone say nothing about the pointer actually read here.
+export import self::join;
+export import examples::c::queue::retain;
+import examples::c::tactic::region;
+import examples::c::tactic::adjacent;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+
+namespace C::Source::Worker::Heap {
+    struct Owned(win: Bool, s: Posting::State, t: Submit::Task) {
+        slot: Store::Region(s.world.space, Store::offset(t.job(win), 16), 8, false),
+        pointer: Store::Pointers::Holds(s.heap, Store::offset(t.job(win), 16), Some(t.loop)),
+        loop: Store::Region(s.world.space, t.loop, Notify::loop_size(win), false),
+    }
+
+    fn clear(win: Bool, t: Submit::Task, m: Store::Pointers::Heap) → Store::Pointers::Heap {
+        Store::Pointers::assign(m, Store::offset(t.job(win), 0), None)
+    }
+
+    fn replace(s: Posting::State, m: Store::Pointers::Heap) → Posting::State {
+        Links::Queue::State::mk(s.world, m)
+    }
+
+    namespace Owned({ win: Bool }, { s: Posting::State }, { t: Submit::Task }, have_loop: Owned(win, s, t)) {
+        theorem mutex: Store::Region(s.world.space, Store::offset(t.loop, mutex_offset(win)), 40, false) {
+            match win generalizing (have_loop) {
+                false => by c_region(have_loop.loop),
+                true => by c_region(have_loop.loop),
+            }
+        }
+
+        theorem queue: Store::Region(s.world.space, Store::offset(t.loop, queue_offset(win)), 16, false) {
+            match win generalizing (have_loop) {
+                false => by c_region(have_loop.loop),
+                true => by c_region(have_loop.loop),
+            }
+        }
+
+        theorem async: Store::Region(s.world.space, Store::offset(t.loop, async_offset(win)), async_size(win), false) {
+            match win generalizing (have_loop) {
+                false => by c_region(have_loop.loop),
+                true => by c_region(have_loop.loop),
+            }
+        }
+
+        theorem cleared: Owned(win, replace(s, clear(win, t, s.heap)), t) {
+            have kept: Store::Pointers::Preserves(s.heap, clear(win, t, s.heap), Store::offset(t.job(win), 16), 8) :=
+                by c_adjacent;
+            Owned::mk(have_loop.slot, by c_carry(kept, have_loop.pointer), have_loop.loop)
+        }
+
+        theorem after_links(
+            protected: Posting::Private(win, t, s.world),
+            { out: Store::Pointers::Heap }, { env: Links::Names }, { changes: Links::Trace },
+            writes: Links::Effect(s.world, env, s.heap, out, changes),
+        ): Owned(win, replace(s, out), t) {
+            Owned::mk(have_loop.slot, protected.handlers.field(writes, have_loop.pointer, by omega), have_loop.loop)
+        }
+    }
+
+    namespace Frame(f: Frame) {
+        theorem range_valid(
+            { p: Store::Address }, { n: ℕ }, { write: Bool },
+            live: Store::Region(f.state.world.space, p, n, write),
+        ): f.range(p, n, write) = Ok(p) {
+            rw(range, Store::Bulk::valid(f.state.world.space, Some(p), 0, n, write, p).mpr(⟨Refl(), live⟩));
+            Refl()
+        }
+
+        theorem loop_field(
+            { win: Bool }, { t: Submit::Task }, { i, n: ℕ },
+            job: f.job = Some(t.job(win)),
+            h: Owned(win, f.state, t),
+            live: Store::Region(f.state.world.space, Store::offset(t.loop, i), n, false),
+        ): f.member(i, n) = Ok(Store::offset(t.loop, i)) {
+            rw(member, current, job, Result::bind_ret_l, f.read_pointer(h.slot, h.pointer), Result::bind_ret_l);
+            f.range_valid(live)
+        }
+    }
+}

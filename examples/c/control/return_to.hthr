@@ -1,0 +1,34 @@
+// Finish an iteration at a new state. The next observation starts
+// with the guard again. A successful suffix may use any recursive
+// depth, including a depth that depends on the new state.
+export import self::in_loop;
+import std::core::option;
+import std::core::result;
+import std::codata::itree::recursive;
+
+namespace C::Source::Control::At<A, Q, S, F>(
+    { e: Events }, { ops: Machine<A, Q, S, F>(e) }, { test: Option<Q> }, { body, rest: Stmt<A, Q> },
+    { s, t: S }, { tr: Trace<ResultOf<S, F>>(e) },
+) {
+    theorem retry(
+        { out: Exit<S> },
+        first: rest.layer(ops)(s) = Ret(Ok(out)), returns: out = Exit::normal(t) ∨ out = Exit::continuing(t),
+        tail: Program::Produces(e, Stmt::loop(Cycle::before(test, None), body).program(ops, t), tr),
+    ): At(ops, tail.n, Cycle::before(test, None), body, rest, s, tr) {
+        let d := back<A, Q, S, F>;
+        let loop := Stmt::loop(Cycle::before(test, None), body);
+        have next := IsTrace::recur(d, e, λ x => x.fst.layer(ops)(x.snd), tail.n, (loop, t), tr, tail.h);
+        rw(At, checkpoint, first);
+        match returns {
+            Inl(eq) => { rw(eq); next },
+            Inr(eq) => { rw(eq); next },
+        }
+    }
+
+    theorem resume(
+        pass: Straight::pass(ops, rest, s, t),
+        tail: Program::Produces(e, Stmt::loop(Cycle::before(test, None), body).program(ops, t), tr),
+    ): At(ops, tail.n, Cycle::before(test, None), body, rest, s, tr) {
+        retry(Straight::normal(ops, rest, s, t, pass), Inl(Refl()), tail)
+    }
+}
