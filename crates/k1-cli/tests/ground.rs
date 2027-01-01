@@ -71,6 +71,19 @@ fn a_conjunction_can_finish_a_rewrite_that_ran_out_of_fuel() {
 }
 
 #[test]
+fn a_path_through_nested_conjunctions_leaves_its_endpoints_alone() {
+    let source = format!("{HEAD}
+        fn up(n: ℕ) → ℕ {{ match n {{ 0 => 0, k + 1 => up(k) + 1 }} }}
+        fn one_less(n: ℕ) → ℕ {{ match n {{ 0 => 0, Succ(k) => k }} }}
+        theorem t(x, y, z, w: ℕ, e: one_less(x) = up(1000000),
+            pair: up(1000000) = y ∧ (y = up(1000000) ∧ y = z), around: up(1000000) = w): one_less(x) = z {{
+            by ground(up, e, pair)
+        }}\n");
+    let results = check("nested_conjunction", &[source]);
+    assert!(results[0].0, "{}", results[0].1);
+}
+
+#[test]
 fn equality_paths_use_only_connected_endpoints() {
     // A cycle, edges in both directions and two common applications.
     // Dropping the bridge leaves the endpoints in different components.

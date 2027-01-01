@@ -46,6 +46,8 @@ On that same master, `scripts/capped target/release/heather replay --fuel 100000
 
 With `1000000` in place of `4096` in the second example and `pair: up(1000000) = y ∧ (y = up(1000000) ∧ y = z)`, the checker on `1ab363b1e600165c73351bb27f336e1a42542938` reached its elaboration depth limit (1 of 1). The middle equation adds a cycle to the path.
 
+A different case has no path to the goal. In the second example keep `4096`, replace `y = z` by `y = x` and set `around: up(0) = w`. The assumptions contradict each other, since they say that 4096 is its own predecessor. Master `1ab363b1e600165c73351bb27f336e1a42542938` and Wave A produced identical wire bytes. On master `scripts/capped target/release/heather replay --fuel 5000000` left one entry out of 894 unfinished, the proof of the contradiction. The shortcut below only proves goals connected by the equations.
+
 ## Wave A regression
 
 Both checked at `f51f8db12`. The limit on retrying expensive rewrites at `fedc95fe3` again led to two depth errors. The initial rewrite attempt has only the equation, so running out of fuel there says little about what a conjunction can prove.
@@ -55,3 +57,7 @@ Both checked at `f51f8db12`. The limit on retrying expensive rewrites at `fedc95
 After an exhausted trial, `ground` now compares the number of concrete equations it tried with the number of facts available for the next search. With the additional fact both examples check again. The fast kernel replayed both files, 894 entries apiece. The small kernel replayed all of `keep`. The proof of `given_after_rewrite` still has the same bytes as at `f51f8db12`, including the costly projection.
 
 All 18 tests passed with `scripts/test --release -p heather-k1-cli --test ground`. The regression test also removes `y = z` and checks that the tactic refuses the resulting goal.
+
+## Following a path through the pair
+
+Reading the equations in the conjunction before reducing their endpoints lets the [equality graph](../crates/elab-v2-arena/src/tactics/ground/links.rs) build the proof directly. For `given_after_rewrite`, elaboration fell from 135,325 to 411 steps, fast checking from 17,063 to 359 and the wire declaration from 860 to 648 bytes. With `up(1000000)` in the path it took 405 and 355 steps respectively. The small kernel used 560 steps for the theorem at either size, and 768 for the nested cycle. It replayed all 894 entries in each of the three files at five million steps. Replacing the last equation by `y = y` still gave `ground: can't prove`.

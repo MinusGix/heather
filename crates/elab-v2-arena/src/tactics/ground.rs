@@ -778,6 +778,7 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
         let count = concrete.len();
         let kept_fuel = self.el.a.allot(SHALLOW_FUEL);
         let attempt = (|| -> Result<Option<Local>> {
+            if entered.len() > count && let Some(p) = self.through_pairs(entered, goal)? { return Ok(Some(p)) }
             let mut s = State { facts: vec![], equations: vec![], index: HashMap::default(), queue: concrete, goal, depth: 0, said: vec![] };
             let mut moves: Vec<(Local, Local)> = vec![];
             let proof = loop {

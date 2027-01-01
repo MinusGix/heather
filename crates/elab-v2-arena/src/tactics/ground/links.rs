@@ -15,6 +15,34 @@ impl Edge {
 type Edges = HashMap<(Local, Local), Vec<Edge>>;
 
 impl Ground<'_, '_, '_> {
+    /// Read the equations in supplied conjunctions before reducing either
+    /// endpoint. Asking whether each field is a claim can already compute
+    /// the large term that links two equations.
+    pub(super) fn through_pairs(&mut self, entered: &[(Fact, bool, bool)], goal: Local) -> Result<Option<Local>> {
+        let Some(and) = self.el.module.names.imported("std::core::logic", "And") else { return Ok(None) };
+        let Some(family) = self.el.module.families.get(&and) else { return Ok(None) };
+        if !family.eta || family.params.len() != 2 || family.contents(0).0 != 2 { return Ok(None) }
+        let mut facts: Vec<_> = entered.iter().filter_map(|&(f, _, closed)| closed.then_some(f)).collect();
+        let mut seen = self.walks.start();
+        let mut i = 0;
+        while i < facts.len() {
+            let Fact { prop, proof } = facts[i];
+            i += 1;
+            if prop == goal { return Ok(Some(proof)) }
+            let N::App(f, b) = self.el.a.get(prop) else { continue };
+            let N::App(h, a) = self.el.a.get(f) else { continue };
+            let N::Global(id, levels) = self.el.a.get(h) else { continue };
+            if id != and || !seen.insert(prop) { continue }
+            self.el.a.tick(self.d)?;
+            for (field, prop) in [(and + 2, a), (and + 3, b)] {
+                let g = self.el.a.put(N::Global(field, levels))?;
+                let proof = self.el.a.apply(g, &[a, b, proof])?;
+                facts.push(Fact { prop, proof });
+            }
+        }
+        self.linked(&facts, goal)
+    }
+
     pub(super) fn linked(&mut self, facts: &[Fact], goal: Local) -> Result<Option<Local>> {
         let N::Id(result, left, right) = self.el.a.get(goal) else { return Ok(None) };
         if left == right || facts.len() < 2 { return Ok(None) }

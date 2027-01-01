@@ -79,7 +79,10 @@ the value of usually means that its name isn't listed.
    and turns the whole proof once. For `f(a) = f(b)` with `f` a local function
    of fixed result type, one `J` lifts a path from `a` to `b`. Dependent
    applications go through the usual rewriting. The graph belongs only to
-   that set of facts.
+   that set of facts. When a supplied conjunction can complete a path,
+   project its two fields before reducing either endpoint. For example,
+   given `a = f(1000000)` and `f(1000000) = b ∧ b = c`, the proof of
+   `a = c` needs no evaluation of `f`. Visit each conjunction at most once.
 4. **Rewrite** (`rules.rs`). Equations replace their left side everywhere. Listed rules
    are matched up to evaluation. The head of a call rules out unrelated functions.
    Rules with a variable in that position keep their place in the order of the search.

@@ -172,5 +172,11 @@
     "date": "2027-01-01T22:10:29Z",
     "failed": 1,
     "summary": "A nested conjunction with an equality cycle around up(1000000) failed at the elaboration depth limit (1 of 1) with scripts/capped target/release/heather check --root lib. See ground-after-shallow-rewrite."
+  },
+  {
+    "commit": "1ab363b1e600165c73351bb27f336e1a42542938",
+    "date": "2027-01-01T22:58:42Z",
+    "failed": 1,
+    "summary": "A contradiction involving one_less(x) = up(4096) and up(4096) = y ∧ y = x reached the small kernel's limit in 1 of 894 entries with scripts/capped target/release/heather replay --fuel 5000000. See ground-after-shallow-rewrite."
   }
 ]
