@@ -102,15 +102,45 @@ class Runner(unittest.TestCase):
             matrix = re.search(r"^ +part: \[(.*)\]$", Path(".github/workflows/web.yml").read_text(), re.M)[1]
             self.assertEqual(matrix.split(", "), list(runner.PARTS))
 
+    def test_orphans_are_read_once_until_the_pid_is_reused(self):
+        with tempfile.TemporaryDirectory() as d:
+            def add(pid, state, parent, pages):
+                entry = Path(d, str(pid))
+                entry.mkdir(exist_ok=True)
+                row = f"{pid} (program) {state} {parent} " + "0 " * 19 + str(pages)
+                (entry / "stat").write_text(row)
+
+            add(12, "Z", 1, 0)
+            add(13, "S", 1, 5)
+            add(14, "Z", 13, 0)
+            scan = os.scandir
+            dead = set()
+            with patch.object(runner.os, "scandir", lambda _: scan(d)):
+                children, rss = runner.processes(dead)
+                self.assertEqual(children, {1: [13], 13: [14]})
+                self.assertEqual(rss, {13: 5 * runner.PAGE, 14: 0})
+                self.assertEqual(len(dead), 1)
+                # The orphan's stat file is never opened again. Other
+                # processes are still sampled on each pass.
+                Path(d, "12/stat").write_text("not a stat record")
+                add(13, "S", 1, 7)
+                self.assertEqual(runner.processes(dead)[1][13], 7 * runner.PAGE)
+                Path(d, "12").rename(Path(d, "gone"))
+                add(12, "S", 13, 4)
+                children, rss = runner.processes(dead)
+                self.assertEqual(set(runner.tree(13, children)), {12, 13, 14})
+                self.assertEqual(rss[12], 4 * runner.PAGE)
+                self.assertFalse(dead)
+
     def test_interrupt_stops_what_is_running(self):
         with tempfile.TemporaryDirectory() as d:
             began = time.time()
             real, first = runner.processes, [KeyboardInterrupt]
 
-            def processes():
+            def processes(*args):
                 if first:
                     raise first.pop()
-                return real()
+                return real(*args)
 
             out = io.StringIO()
             with patch.object(runner, "processes", processes), contextlib.redirect_stdout(out):

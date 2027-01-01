@@ -120,17 +120,34 @@ def commands(scratch, part=None):
     return jobs
 
 
-def processes():
+def processes(dead=None):
     """Each process's children, and its resident bytes."""
-    children, resident = {}, {}
-    for pid in filter(str.isdigit, os.listdir("/proc")):
-        try:
-            stat = Path("/proc", pid, "stat").read_text()
-        except OSError:
-            continue
-        fields = stat[stat.rindex(")") + 2:].split()
-        children.setdefault(int(fields[1]), []).append(int(pid))
-        resident[int(pid)] = int(fields[21]) * PAGE
+    children, resident, still_dead = {}, {}, set()
+    # A long build under a PID 1 that doesn't reap children can leave
+    # thousands of defunct processes. Such an orphan cannot have children
+    # or belong to a job. Remember it while the same /proc entry exists.
+    with os.scandir("/proc") as entries:
+        for entry in entries:
+            if not entry.name.isdigit():
+                continue
+            try:
+                key = entry.name, entry.inode()
+                if dead is not None and key in dead:
+                    still_dead.add(key)
+                    continue
+                stat = Path(entry, "stat").read_text()
+            except OSError:
+                continue
+            fields = stat[stat.rindex(")") + 2:].split()
+            if fields[0] == "Z" and fields[1] == "1":
+                still_dead.add(key)
+                continue
+            pid = int(entry.name)
+            children.setdefault(int(fields[1]), []).append(pid)
+            resident[pid] = int(fields[21]) * PAGE
+    if dead is not None:
+        dead.clear()
+        dead.update(still_dead)
     return children, resident
 
 
@@ -193,6 +210,7 @@ def run(waiting, width, times):
     waiting.sort(key=lambda job: -job["seconds"])
     total = len(waiting)
     running, done = [], []
+    dead = set()
     try:
         while waiting or running:
             while waiting and len(running) < width:
@@ -208,7 +226,7 @@ def run(waiting, width, times):
                     stdout=job["output"], stderr=subprocess.STDOUT)
                 running.append(job)
             time.sleep(0.1)
-            children, resident = processes()
+            children, resident = processes(dead)
             for job in list(running):
                 job["now"] = sum(resident.get(pid, 0) for pid in tree(job["process"].pid, children))
                 job["peak"] = max(job["peak"], job["now"])
