@@ -194,6 +194,38 @@ fn then_and_at_respect_dependent_types_and_bars() {
     ]);
 }
 
+#[test]
+fn a_shared_sum_still_counts_both_addends() {
+    let sum = |x, n| format!("{}{x}{}", "twice(".repeat(n), ")".repeat(n));
+    let src = |a, b| format!(
+        "{HEAD}fn twice(x: ℕ) → ℕ {{ x + x }}\n\
+         theorem t(x: ℕ): {a} ≤ {b} {{ by ground(twice) }}\n"
+    );
+    let results = check("sums", &[src(sum("x", 8), sum("x + 1", 8)), src(sum("x", 5), sum("x", 4))]);
+    assert!(results[0].0, "{}", results[0].1);
+    assert!(!results[1].0 && results[1].1.contains("ground: can't prove"), "{}", results[1].1);
+}
+
+#[test]
+fn the_step_for_repeated_calls_must_hold_for_arbitrary_inputs() {
+    let prefix = "fn twice(x: ℕ) → ℕ { x + x }
+        fn stop(x: ℕ) → ℕ { 0 }";
+    let src = |goal| format!("{HEAD}{prefix}\ntheorem t(x, y: ℕ): {goal} {{ by ground(twice, stop) }}\n");
+    let results = check("repeated", &[
+        src("twice(twice(x)) < twice(twice(x + 1))"),
+        src("x ≤ twice(twice(x))"),
+        src("(twice(twice(twice(x))) + twice(twice(twice(y))) + 3) % 4 = 3"),
+        // The base comparison is false. Opening the calls can still prove the goal.
+        src("stop(stop(x + 1)) ≤ stop(stop(x))"),
+        format!("{HEAD}{prefix}\ntheorem t(x, y: ℕ, h: x < y): twice(twice(x)) < twice(twice(y)) {{ by ground(h, twice) }}\n"),
+        src("stop(stop(x)) < stop(stop(x + 1))"),
+        src("x ≤ stop(stop(x))"),
+        src("(twice(twice(twice(x))) + 1) % 4 = 2"),
+    ]);
+    for (ok, text) in &results[..5] { assert!(*ok, "{text}") }
+    for (ok, text) in &results[5..] { assert!(!ok && text.contains("ground: can't prove"), "{text}") }
+}
+
 /// Failing `linear(..., more = false)` must not poison `linear(..., more = true)` in `ground`.
 #[test]
 fn numbers_more_false_does_not_poison_more_true() {

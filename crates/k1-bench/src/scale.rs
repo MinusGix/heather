@@ -602,6 +602,17 @@ pub const SCALE_CASES: &[ScaleCase] = &[
         },
     },
     ScaleCase {
+        name: "ground/shared sums",
+        bucket: "tactics",
+        unit: "double",
+        imports: &["std::num::nat", "std::tactic::ground"],
+        sizes: &[2, 4, 8, 12, 16, 24, 32],
+        expected_max_slope: 1.45,
+        budget_us_per_unit: 500.0,
+        budget_bytes_per_unit: None,
+        source: super::shared_sums,
+    },
+    ScaleCase {
         name: "tactics/positivity quotients",
         bucket: "tactics",
         unit: "div",

@@ -20,6 +20,7 @@ mod lemmas;
 mod links;
 mod model;
 mod numbers;
+mod order;
 mod rules;
 mod watches;
 mod witness;
@@ -615,14 +616,17 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
 
     /// A proof from the claims as they stand, with every call as an unknown.
     /// Two of them often contradict each other, and opening the calls would
-    /// hide that behind many cases. A failure costs next to nothing.
+    /// hide that behind many cases. Only then try one layer of repeated calls.
     fn unopened(&mut self, mut facts: Vec<Fact>, goal: Local) -> Result<Option<Local>> {
         if let Some(f) = facts.iter().find(|f| f.prop == goal) { return Ok(Some(f.proof)) }
         if let Some(proof) = self.linked(&facts, goal)? { return Ok(Some(proof)) }
         facts.retain(|f| self.is_number_claim(f.prop));
         if facts.is_empty() { return Ok(None) }
         let state = State { facts, equations: vec![], index: HashMap::default(), queue: VecDeque::new(), goal, depth: 0, said: vec![] };
-        let proof = self.arithmetic(&state, goal)?;
+        let mut proof = self.arithmetic(&state, goal)?;
+        if proof.is_none() && !self.listed.is_empty() && self.is_order(goal) {
+            proof = self.quick(|g| g.repeated_arithmetic(&state))?;
+        }
         self.doubts.clear();
         Ok(proof)
     }
@@ -858,6 +862,8 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
             return Ok(None)
         }
         let mut s = State { facts: vec![], equations: vec![], index: HashMap::default(), queue: queue.clone(), goal, depth: 0, said: vec![] };
+        if queue.is_empty() && !self.listed.is_empty() && self.is_order(goal)
+            && let Some(proof) = self.quick(|g| g.repeated_arithmetic(&s))? { return Ok(Some(proof)) }
         let rules = self.rules.clone();
         let proof = if let Some(bad) = self.saturate(&mut s)? {
             Some(self.absurd(goal, bad)?)
@@ -880,16 +886,26 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     /// expensive, include all fields first. Even an unrelated record may
     /// give a contradiction, so that the goal need never compute at all.
     fn quick_goal(&mut self, goal: Local) -> Result<bool> {
+        self.quick(|g| g.value(goal).map(Some)).map(|v| v.is_some())
+    }
+
+    fn quick(&mut self, run: impl FnOnce(&mut Self) -> Result<Option<Local>>) -> Result<Option<Local>> {
         let (passing, became) = (self.passing.len(), self.became_log.len());
         let rest = self.el.a.allot(50_000);
-        let result = self.value(goal);
+        let result = run(self);
         self.el.a.give_back(rest);
         match result {
-            Ok(_) => Ok(true),
+            Ok(Some(proof)) => Ok(Some(proof)),
+            Ok(None) => {
+                self.doubts.clear();
+                if self.passing.len() != passing || self.became_log.len() != became { self.leave_branch(passing, became) }
+                Ok(None)
+            }
             Err(e) if (e.message == "depth" || rest > 0 && e.message == "fuel")
                 && !self.el.a.levels.stop.as_ref().is_some_and(crate::Stop::asked) => {
+                self.doubts.clear();
                 self.leave_branch(passing, became);
-                Ok(false)
+                Ok(None)
             }
             Err(e) => Err(e),
         }
@@ -2025,11 +2041,15 @@ impl<'e, 'a, 'b> Ground<'e, 'a, 'b> {
     }
 
     fn binding(&mut self, binders: &[(Local, Local)], body: Local) -> Result<Local> {
+        self.bind_as(binders, body, N::Lam)
+    }
+
+    fn bind_as(&mut self, binders: &[(Local, Local)], body: Local, bind: fn(Local, Local) -> N) -> Result<Local> {
         let vars: Vec<Local> = binders.iter().map(|b| b.0).collect();
         let mut body = self.abstracted(body, &vars)?;
         for (i, &(_, ty)) in binders.iter().enumerate().rev() {
             let ty = self.abstracted(ty, &vars[..i])?;
-            body = self.el.a.put(N::Lam(ty, body))?;
+            body = self.el.a.put(bind(ty, body))?;
         }
         Ok(body)
     }

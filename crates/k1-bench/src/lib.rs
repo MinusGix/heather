@@ -14,6 +14,16 @@ fn join(n: usize, sep: &str, f: impl Fn(usize) -> String) -> String {
     (0..n).map(f).collect::<Vec<_>>().join(sep)
 }
 
+// Sharing is essential when reading the sums and when trying a value for x.
+fn shared_sums(n: usize) -> String {
+    let repeated = |x| format!("{}{x}{}", "twice(".repeat(n), ")".repeat(n));
+    format!(
+        "fn twice(x: ℕ) → ℕ {{ x + x }}\n\
+         theorem t(x: ℕ): {} ≤ {} {{ by ground(twice) }}\n",
+        repeated("x"), repeated("x + 1")
+    )
+}
+
 pub struct Case {
     pub name: &'static str,
     /// Library module that the program imports, if any.
@@ -90,6 +100,7 @@ theorem past(x: [ℕ; 4], i: ℕ, low: i < 4): {0}(next(x))[i] = {0}(x[i] + 1) {
     // The two facts contradict each other, whatever `f` says.
     Case { import: "std/tactic/ground.hthr", ..case("ground, calls", 2, |n| format!("fn f({}: Bool) → Nat {{ {} }}\ntheorem t({0}: Bool, h: f({0}) < 5, k: 5 <= f({0})): Empty {{ by ground(h, k, f) }}",
         join(n, ", ", |i| format!("b{i}")), join(n, " + ", |i| format!("(if b{i} {{ {} }} else {{ 0 }})", i + 1)))) },
+    Case { import: "std/tactic/ground.hthr", ..case("ground, shared sums", 3, shared_sums) },
     // The type of `s` is only known once the whole call is read.
     Case { import: "std/tactic/ground.hthr", ..case("ground, a hole around it", 4, |n| format!("record Has(m: Nat) {{ {} }}\ntheorem t(m: Nat, a: Has(m)): Has(m) {{ Has({}) }}",
         join(n, ", ", |i| format!("f{i}: Nat::eq_bool(m, {i}) == true → {i} < {}", i + 1)), join(n, ", ", |i| format!("f{i} = λ s => a.f{i}(by ground(s))")))) },

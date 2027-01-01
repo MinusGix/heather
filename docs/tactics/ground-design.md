@@ -82,7 +82,24 @@ the value of usually means that its name isn't listed.
 5. **Arithmetic** (`numbers.rs`). Claims about numbers go to `omega`, the ones closest
    to the goal first. A few small numbers are tried before, since most claims that don't
    follow fail for one of those. If the claims don't suffice, `model.rs` looks for numbers that show it,
-   and tries those again in the next branch.
+   and tries those again in the next branch. When a sum occurs twice,
+   collecting its unknowns visits the sum only once. Each side of a claim
+   keeps its arithmetic in dependency order. A trial value for `x` in
+   `twice(twice(x))` needs two additions even when `twice(x)` means `x + x`.
+   The same sharing holds when estimating the effect of changing `x`.
+   To divide a sum by a constant, pass its coefficient to both children.
+   Visit parents first, so the weight of a shared part includes every use.
+
+   Repeated calls can also cost the small kernel a tree of conversions.
+   Before opening them, `order.rs` tries a proof for arbitrary numbers.
+   For example, to compare two nests of `twice`, prove the inequality
+   between the inputs, then prove once that `x ≤ y` implies
+   `twice(x) ≤ twice(y)`. Bind that proof at its folded type and use it
+   at every layer. A strict comparison needs a proof of the strict step.
+   For division, try keeping just enough of each summand to prove the
+   claim, as in `twice(twice(u)) % 4 = 0` for every `u`. These attempts
+   share the allowance for a quick calculation. Failure leaves the usual
+   search available.
 6. **Find witnesses** (`witness.rs`). See below.
 7. **Split.** What remains waits for a value: the `b` in `if b { … }`. `ground` picks
    the one closest to the goal, with the fewest cases, that most depends on, and
