@@ -1,0 +1,74 @@
+// Remove and reset just a prefix of the queue. Keep every operation
+// in the evidence so callers can prove what survives between heaps.
+export import self::isolate;
+import std::core::logic;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Links::Queue {
+    fn Selected(
+        api: Routines,
+        w: World,
+        h: Store::Address,
+        before, after: Nodes,
+        m, out: Store::Pointers::Heap,
+    ) → Sort {
+        match before generalizing (m) {
+            [] => m = out,
+            [a, ..xs] with (rest) => ∃ d: Isolated(api, w, m, h, a, xs ++ after), rest(d.out),
+        }
+    }
+
+    struct Advanced(api: Routines, w: World, h: Store::Address, before, after: Nodes, m: Store::Pointers::Heap) {
+        out: Store::Pointers::Heap,
+        steps: Selected(api, w, h, before, after, m, out),
+        rest: Ring(w, out, h, after),
+    }
+
+    theorem Verified::advance(
+        { api: Routines },
+        v: Verified(api),
+        { w: World }, { h: Store::Address }, before: Nodes, { after: Nodes }, { m: Store::Pointers::Heap },
+        layout: Layout(w),
+        r: Ring(w, m, h, before ++ after),
+    ): Advanced(api, w, h, before, after, m) {
+        match before generalizing (m, r) {
+            [] => Advanced::mk(m, Refl(), r),
+            [a, ..xs] with (ih) => {
+                have d := v.isolate(layout, r);
+                have rest := ih(d.out, d.rest);
+                Advanced::mk(rest.out, Exists::mk(d, rest.steps), rest.rest)
+            },
+        }
+    }
+
+    theorem Isolated::unique(
+        { api: Routines }, { w: World }, { m: Store::Pointers::Heap }, { h, a: Store::Address }, { xs: Nodes },
+        d, other: Isolated(api, w, m, h, a, xs),
+    ): d.out = other.out {
+        have removed := Result::ok_inj(d.take.removed_ok.symm.trans(other.take.removed_ok));
+        have reset := d.reset;
+        rw(removed) in reset;
+        Result::ok_inj(reset.symm.trans(other.reset))
+    }
+
+    theorem Selected::unique(
+        { api: Routines }, { w: World }, { h: Store::Address }, { before, after: Nodes },
+        { m, u, v: Store::Pointers::Heap },
+        left: Selected(api, w, h, before, after, m, u),
+        right: Selected(api, w, h, before, after, m, v),
+    ): u = v {
+        match before generalizing (m, left, right) {
+            [] => {
+                have a: m = u := left;
+                a.symm.trans(right)
+            },
+            [_, .._] with (ih) => {
+                have ⟨d, next⟩ := left;
+                have ⟨other, rest⟩ := right;
+                rw(d.unique(other)) in next;
+                ih(other.out, next, rest)
+            },
+        }
+    }
+}

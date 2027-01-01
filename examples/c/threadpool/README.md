@@ -204,6 +204,43 @@ On one run the four worker results above and both [prefix tests](../tactic/start
 replayed together in 645 ms reference and 84 ms arena (1,543 entries).
 The full imports passed arena replay (8,940 entries).
 
+### When does the published job reach the head?
+
+[`published`](arrival.hthr) starts with the actual list from the
+[submitter](../post/handlers.hthr), `xs ++ [t.node(win)]`. If all
+these jobs are ordinary, there is a sequence of lock acquisitions
+that brings the new job to the head. It includes the case where
+the submitter found the queue empty.
+
+1. [Select each earlier node](../queue/advance.hthr) in order. The
+   proof records both the removal and the reset for each selection.
+2. [Follow the loaded worker](ahead.hthr) to the unlock call at
+   each of those heaps. The reply to the initial lock in each
+   observation supplies the preceding worker's output heap.
+3. [Invoke the new job](arrival.hthr) from the resulting singleton
+   ring. Its own unlock may change memory, subject to preservation
+   of the two slots and permission for the subsequent reads.
+
+These are separate worker observations, not a scheduling theorem.
+They cover a sequence without intervening heap changes between
+earlier selections. A slow marker or shutdown sentinel requires
+different control flow. For arbitrary intervening changes use
+`Front::invoke` at a separately established front.
+
+For a policy granting the whole request at each conversion,
+[`Access::enclosing`](starting.hthr) discharges both pointer
+calculations. Both start with the **current** allocation map.
+The node and job are at offsets 112 and 88 on Linux, 160 and 136
+on Windows. A policy limited to the node itself fails at the
+first subtraction on both layouts. The [source tactic](../tactic/enclosing.hthr)
+also allows a one-past pointer for subtraction. It gives no
+permission to dereference that pointer.
+
+The publication, invocation, enclosing-range and queue uniqueness
+proofs plus three [range tests](../tactic/enclosing_tests.hthr)
+replayed together in 825 ms reference and 73 ms arena (1,659
+entries). The full imports passed arena replay (8,896 entries).
+
 ## Check the source
 
 Keep the [owner build and its compiler environment](../README.md#replace-the-enclosing-loop-calculation-in-a-callback).

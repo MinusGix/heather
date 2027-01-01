@@ -1,0 +1,95 @@
+// A snapshot with several earlier jobs. Model the critical sections
+// of workers that take those jobs in order. Each observation ends
+// at the unlock call. The release and later effects are external.
+export import self::starting;
+export import examples::c::queue::advance;
+import std::core::logic;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Posting {
+    theorem Private::ahead(
+        { win: Bool }, { t: Submit::Task }, { w: Links::World },
+        private: Private(win, t, w),
+        { api: Links::Queue::Routines }, { h: Store::Address }, { xs, tail: Links::Queue::Nodes },
+        { m, out: Store::Pointers::Heap },
+        steps: Links::Queue::Selected(api, w, h, xs, tail, m, out),
+    ): Submit::Waiting(win, t, m, out) {
+        match xs generalizing (m, steps) {
+            [] => {
+                have eq: m = out := steps;
+                rw(eq);
+                Submit::Waiting::same(win, t, out)
+            },
+            [_, .._] with (ih) => {
+                have ⟨d, later⟩ := steps;
+                private.take(d).then(ih(d.out, later))
+            },
+        }
+    }
+}
+
+namespace C::Source::Worker::Heap {
+    fn at_lock(start: Startup, w: Links::World, m: Store::Pointers::Heap) → Startup {
+        start with { locked = Links::Queue::State::mk(w, m) }
+    }
+
+    fn Ordinary(g: Config, a: Store::Address) → Sort {
+        a ≠ g.exit ∧ a ≠ g.base.message
+    }
+
+    fn release(g: Config, w: Links::World, out: Store::Pointers::Heap) → Path {
+        TCall(Call::mk(Service::unlock(g.base.mutex), Links::Queue::State::mk(w, out)))
+    }
+
+    fn Offers(
+        g: Config,
+        x: Input,
+        api: Links::Queue::Routines,
+        w: Links::World,
+        xs, tail: Links::Queue::Nodes,
+        m, out: Store::Pointers::Heap,
+    ) → Sort {
+        match xs generalizing (m) {
+            [] => m = out,
+            [a, ..more] with (later) => ∃ d: Links::Queue::Isolated(api, w, m, g.base.pool, a, more ++ tail),
+                ((start: Startup) → Observed(g, x.load(g.win), start.before, start.arg, at_lock(start, w, m).trace(g, release(g, w, d.out))))
+                    ∧ later(d.out),
+        }
+    }
+
+    theorem unlocked(g: Config, { api: Links::Queue::Routines }, f: Frame):
+        Here(g, api, 0, dispatch, f, release(g, f.state.world, f.state.heap))
+    {
+        Control::At::offer(Refl())
+    }
+
+    theorem ahead(
+        { g: Config }, { x: Input }, { api: Links::Queue::Routines },
+        good: Verified(x, g.win, api),
+        { w: Links::World }, { xs, tail: Links::Queue::Nodes }, { m, out: Store::Pointers::Heap },
+        layout: Links::Queue::Layout(w),
+        ring: Links::Queue::Ring(w, m, g.base.pool, xs ++ tail),
+        ordinary: Links::Each(xs, Ordinary(g)),
+        steps: Links::Queue::Selected(api, w, g.base.pool, xs, tail, m, out),
+    ): Offers(g, x, api, w, xs, tail, m, out) {
+        match xs generalizing (m, ring, ordinary, steps) {
+            [] => steps,
+            [a, ..more] with (ih) => {
+                have ⟨d, later⟩ := steps;
+                have rest := ih(d.out, d.rest, ordinary.right, later);
+                Exists::mk(d, ⟨
+                    λ start => {
+                        let at := at_lock(start, w, m);
+                        let f := at.acquired();
+                        have stop := unlocked(g, api := api, f.regular(a, d.out));
+                        have taken := Regular::follow(g, f, good.helpers, layout, ring,
+                            ordinary.left.left, ordinary.left.right, d, stop);
+                        loaded(good, at.boot(taken))
+                    },
+                    rest,
+                ⟩)
+            },
+        }
+    }
+}

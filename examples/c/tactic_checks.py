@@ -1118,6 +1118,32 @@ namespace C::Store::Pointers({ m, u: Heap }, p: Address, h: Preserves(m, u, offs
 """
 
 
+ENCLOSING = """import examples::c::tactic::enclosing;
+
+namespace C::Store::Subobject(p: Address, r: Range) {
+    theorem before(h: r = Range::mk(offset(p, 16), 16)): Source(r, offset(p, 24), 24, p) {
+        by c_enclosing(h)
+    }
+
+    theorem outside(h: r = Range::mk(p, 23)): Source(r, offset(p, 24), 24, p) {
+        by c_enclosing(h)
+    }
+
+    theorem shifted(h: r = Range::mk(p, 128)): Source(r, offset(p, 113), 24, offset(p, 88)) {
+        by c_enclosing(h)
+    }
+
+    theorem stale(h: r = Range::mk(p, 128)): Source(r, offset(p, 112), 16, offset(p, 88)) {
+        by c_enclosing(h)
+    }
+
+    theorem other(q: Address, h: r = Range::mk(p, 128)): Source(r, offset(q, 112), 24, offset(q, 88)) {
+        by c_enclosing(h)
+    }
+}
+"""
+
+
 def exercise(tmp):
     source = tmp / "tactics.hthr"
     source.write_text("import examples::c::queue::insert;\n"
@@ -1127,7 +1153,8 @@ def exercise(tmp):
                       "import examples::c::tactic::short_tests;\n"
                       "import examples::c::tactic::steps_tests;\n"
                       "import examples::c::tactic::start_tests;\n"
-                      "import examples::c::threadpool::join;\n"
+                      "import examples::c::tactic::enclosing_tests;\n"
+                      "import examples::c::threadpool::arrival;\n"
                       "import examples::c::threadpool::limited;\n"
                       "import examples::c::threadpool::choose;\n"
                       "import examples::c::control::sequels;\n"
@@ -1260,6 +1287,13 @@ def exercise(tmp):
     for msg, hint in zip(errors, hints, strict=True):
         if hint not in msg:
             raise ValueError(msg)
+    enclosing = re.findall(r"theorem (\w+)\(", ENCLOSING)
+    errors = refuses(tmp / "bad_enclosing.hthr", ENCLOSING, enclosing, marker="c_enclosing")
+    hints = ("container starts before", "member lies beyond", "incorrect offset of the member",
+             "incorrect offset of the member", "there is no instance")
+    for msg, hint in zip(errors, hints, strict=True):
+        if hint not in msg:
+            raise ValueError(msg)
     schedule = re.findall(r"theorem (\w+):", LINK_FRAMES)
     errors = refuses(tmp / "bad_frames.hthr", LINK_FRAMES, schedule, marker="required link stores")
     for msg, hint in zip(errors, ("required link stores", "required link stores", "outside the proven"), strict=True):
@@ -1274,7 +1308,7 @@ def exercise(tmp):
         if hint not in msg:
             raise ValueError(msg)
     count = sum(map(len, (entries, schedule, interact, iterate, then, safe, protocol, cycles, short, steps,
-                          start, bounds, keep, outputs, activation, depth, projection, across,
+                          start, bounds, enclosing, keep, outputs, activation, depth, projection, across,
                           assignments, traces, spans,
                           restored, updates, names, more, answers, fields)))
     print(f"Rejected {count} false or unsupported proofs", flush=True)

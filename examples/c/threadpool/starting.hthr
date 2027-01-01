@@ -1,0 +1,43 @@
+// Two container_of computations take place on the way from the
+// queue node to uv_work_t. The range at the second conversion
+// is granted by the pointer policy again, not inferred from the
+// success of the first conversion.
+export import self::join;
+import examples::c::tactic::enclosing;
+import std::core::bool;
+import std::data::list::list;
+
+namespace C::Source::Worker::Heap {
+    fn request(t: Submit::Task, win: Bool) → Store::Subobject::Range {
+        Store::Subobject::Range::mk(t.request, Notify::request_size(win))
+    }
+
+    theorem node_range(
+        t: Submit::Task, win: Bool, { r: Store::Subobject::Range },
+        range: r = request(t, win),
+    ): Store::Subobject::Source(r, t.node(win), 24, t.job(win)) {
+        match win generalizing (range) {
+            false => by c_enclosing(range),
+            true => by c_enclosing(range),
+        }
+    }
+
+    theorem job_range(
+        t: Submit::Task, win: Bool, { r: Store::Subobject::Range },
+        range: r = request(t, win),
+    ): Store::Subobject::Source(r, t.job(win), Submit::worker(win).embedded, t.request) {
+        match win generalizing (range) {
+            false => by c_enclosing(range),
+            true => by c_enclosing(range),
+        }
+    }
+
+    theorem Access::enclosing(
+        { g: Config }, { s: Posting::State }, { t: Submit::Task },
+        live: Store::Region(s.world.space, t.request, Notify::request_size(g.win), false),
+        node: g.chars(s.world.space, t.node(g.win)) = request(t, g.win),
+        job: g.chars(s.world.space, t.job(g.win)) = request(t, g.win),
+    ): Access(g, s, t) {
+        Access::mk(live, node_range(t, g.win, node), job_range(t, g.win, job))
+    }
+}

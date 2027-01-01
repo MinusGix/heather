@@ -63,7 +63,8 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Transfer disjointness in **both** directions | `l.separated(r, w)` | [Live layout](layout.hthr) requires both regions, and the map is injective only on live bytes. |
 | Fold offsets around one machine base | `by c_address` | [Concrete displacements](containers.hthr). This equality is between machine words. |
 | Sign-extend a nonnegative value | `by c_sign_extend(small)` | [Promotion and widening](widen.hthr). The input must fit strictly below the sign bit. Keep the power of two symbolic for fast reference replay. |
-| Recover the containing object | `by c_container(allowed)` | [Job recovery](../dequeue/job.hthr) uses the byte range allowed by the source model. |
+| Prove a source-level `container_of` step | `by c_enclosing(range)` | [Nested offsets and one-past case](enclosing_tests.hthr). Check the origin, both bounds and the exact member displacement under the supplied pointer policy. |
+| Relate the machine displacement to that step | `by c_container(allowed)` | [Job recovery](../dequeue/job.hthr) uses the byte range allowed by the source model. |
 | Find an earlier field from an embedded pointer | `by c_sibling(allowed)` | [Job callback](../dequeue/job.hthr) at byte 8 from a node at byte 24. A load still needs its live region and contents. |
 | Two machine ranges are apart | `by c_apart` | [Offsets and stack](tests.hthr) use modular 64-bit addresses. |
 | A machine update preserves a range, or a load recovers a value | `by c_frame`, `by c_load` | [Write chains](tests.hthr) and [batches](batches.hthr). An unknown destination requires evidence. |

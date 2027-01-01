@@ -1,0 +1,21 @@
+import self::enclosing;
+
+namespace C::Store::Subobject {
+    theorem nested(p: Address, r: Range, h: r = Range::mk(p, 128)): Source(r, offset(p, 112), 24, offset(p, 88)) {
+        by c_enclosing(h)
+    }
+
+    theorem boundary(
+        p: Address, r: Range,
+        h: r = Range::mk(offset(p, 4), 12),
+    ): Source(r, offset(p, 16), 12, offset(p, 4)) {
+        by c_enclosing(h)
+    }
+
+    theorem interior(
+        p: Address, n: ℕ, r: Range,
+        h: r = Range::mk(p, n + 16),
+    ): Source(r, offset(offset(p, n), 8), 8, offset(p, n)) {
+        by c_enclosing(h)
+    }
+}

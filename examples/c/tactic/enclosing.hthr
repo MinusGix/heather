@@ -1,0 +1,40 @@
+// Form an enclosing pointer only inside the supplied character
+// range, with the precise offset of this member. A separate read
+// permission is required before inspecting the resulting pointer.
+export import self::separate;
+export import examples::c::pointer::subobject;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Store {
+    theorem Path::Pair::equal({ p, q: Address }, f: Pair(p, q), h: f.a = f.b): p = q {
+        f.left.trans(cong_fn(λ k => offset(f.base, k), h).trans(f.right.symm))
+    }
+
+    theorem Subobject::inside(
+        { r: Range }, { base, a, p: Address }, { size, n: ℕ },
+        range: r = Range::mk(base, size),
+        f: Path::Pair(base, a),
+        low: f.a <= f.b,
+        high: f.b + n <= f.a + size,
+        member: offset(a, n) = p,
+    ): Source(r, p, n, a) {
+        have same: a.fst = f.base.fst := cong_fn(λ (x: Address) => x.fst, f.right);
+        have left: base.snd = f.base.snd + f.a := cong_fn(λ (x: Address) => x.snd, f.left);
+        have right: a.snd = f.base.snd + f.b := cong_fn(λ (x: Address) => x.snd, f.right);
+        have id: base.fst = f.base.fst := cong_fn(λ (x: Address) => x.fst, f.left);
+        rw(range);
+        Source::mk(same.trans(id.symm), by omega, by omega, member)
+    }
+}
+
+theorem c_enclosing(
+    { r: C::Store::Subobject::Range }, { base, a, p: C::Store::Address }, { size, n: ℕ },
+    range: r = C::Store::Subobject::Range::mk(base, size),
+    inst frame: C::Store::Path::Pair(base, a), inst member: C::Store::Path::Pair(C::Store::offset(a, n), p),
+    low: OrSay(frame.a <= frame.b, "container starts before the character range") := by omega,
+    high: OrSay(frame.b + n <= frame.a + size, "member lies beyond the character range") := by omega,
+    same: OrSay(member.a = member.b, "incorrect offset of the member") := by omega,
+): C::Store::Subobject::Source(r, p, n, a) {
+    C::Store::Subobject::inside(range, frame, low, high, member.equal(same))
+}

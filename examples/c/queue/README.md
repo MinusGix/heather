@@ -74,6 +74,16 @@ replayed in both kernels (459 entries, 19 ms arena and 63 ms
 reference on one run). The full imports replayed in the arena
 (6,191 entries). Both checks used zero axioms.
 
+## Select only the jobs ahead of a request
+
+[`v.advance(xs, layout, ring)`](advance.hthr) accepts a ring
+containing `xs ++ tail`. Its result contains a witness to each
+`head`, `remove` and `init` in order, and a ring on exactly `tail`.
+`Selected::unique` proves that these transitions leave the same
+heap for any two witnesses with the same inputs. This is for
+queue operations with no other writes in between. The [worker
+application](../threadpool/arrival.hthr) uses a singleton tail.
+
 ## Try all five-statement orders
 
 Build [the edit client](../tactic/README.md#edit-a-proof) for `--time`.

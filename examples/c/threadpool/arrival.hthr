@@ -1,0 +1,75 @@
+// Select a newly published job after any number of earlier ordinary
+// jobs. The constructors do not assume a scheduler or a fairness
+// guarantee. They exhibit a sequence of lock replies, with no
+// intervening changes to the selected heaps.
+export import self::ahead;
+import std::data::list::list;
+
+namespace C::Source::Worker::Heap {
+    struct Arrival(
+        g: Config, t: Submit::Task, syms: Submit::Symbols, x: Input, api: Links::Queue::Routines,
+        w: Links::World, m: Store::Pointers::Heap, xs: Links::Queue::Nodes,
+    ) {
+        good: Verified(x, g.win, api),
+        layout: Links::Queue::Layout(w),
+        private: Posting::Private(g.win, t, w),
+        ordinary: Ordinary(g, t.node(g.win)),
+        fields: Submit::Installed(g.win, syms, m, t),
+        taken: Links::Queue::Advanced(api, w, g.base.pool, xs, [t.node(g.win)], m),
+        offers: Offers(g, x, api, w, xs, [t.node(g.win)], m, taken.out),
+        waiting: Submit::Waiting(g.win, t, m, taken.out),
+    }
+
+    theorem arrive(
+        { g: Config }, { t: Submit::Task }, { syms: Submit::Symbols }, { x: Input }, { api: Links::Queue::Routines },
+        { w: Links::World }, { m: Store::Pointers::Heap }, { xs: Links::Queue::Nodes },
+        good: Verified(x, g.win, api),
+        layout: Links::Queue::Layout(w),
+        private: Posting::Private(g.win, t, w),
+        earlier: Links::Each(xs, Ordinary(g)),
+        ordinary: Ordinary(g, t.node(g.win)),
+        order: Links::Queue::Ring(w, m, g.base.pool, xs ++ [t.node(g.win)]),
+        fields: Submit::Installed(g.win, syms, m, t),
+    ): Arrival(g, t, syms, x, api, w, m, xs) {
+        have d := good.helpers.advance(xs, layout, order);
+        have seen := ahead(good, layout, order, earlier, d.steps);
+        Arrival::mk(good, layout, private, ordinary, fields, d, seen, private.ahead(d.steps))
+    }
+
+    theorem published(
+        { g: Config }, { t: Submit::Task }, { syms: Submit::Symbols }, { x: Input }, { api: Links::Queue::Routines },
+        { v: Posting::Helpers }, { w: Links::World }, { j: Submit::Post }, { s: Posting::State },
+        { xs: Links::Queue::Nodes }, { n: u32 },
+        good: Verified(x, g.win, api),
+        p: Posting::Published(x.shared, v, g.base, g.win, t, syms, j, w, s, xs, n),
+        layout: Links::Queue::Layout(s.world),
+        private: Posting::Private(g.win, t, s.world),
+        earlier: Links::Each(xs, Ordinary(g)),
+        ordinary: Ordinary(g, t.node(g.win)),
+    ): Arrival(g, t, syms, x, api, s.world, p.added.after().heap, xs) {
+        arrive(good, layout, private, earlier, ordinary, p.order, p.fields)
+    }
+
+    namespace Arrival(
+        { g: Config }, { t: Submit::Task }, { syms: Submit::Symbols }, { x: Input }, { api: Links::Queue::Routines },
+        { w: Links::World }, { m: Store::Pointers::Heap }, { xs: Links::Queue::Nodes },
+        d: Arrival(g, t, syms, x, api, w, m, xs), start: Startup,
+    ) {
+        fn entry → Startup { at_lock(start, w, d.taken.out) }
+
+        fn front → Front(g, d.entry(start), t) {
+            Front::mk([], d.layout, d.taken.rest, d.ordinary.right, d.ordinary.left, d.private)
+        }
+
+        fn selected → Frame { d.front(start).selected(d.good.helpers) }
+
+        theorem invoke(
+            { y: Submit::Input },
+            handler: Submit::Verified(y, g.win),
+            { s: Posting::State },
+            unlock: Submit::Waiting(g.win, t, d.selected(start).state.heap, s.heap), access: Access(g, s, t),
+        ): Invoked(g, d.entry(start), t, syms, x, y, m, s, d.selected(start)) {
+            d.front(start).invoke(d.good, handler, d.fields, d.waiting, unlock, access)
+        }
+    }
+}
