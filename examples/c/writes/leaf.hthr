@@ -33,13 +33,23 @@ namespace C::Object::Effect {
         site: Lift::Site,
         start: ℕ,
         lines: Code,
-        location: Lift::Checked(t, file, name, site, start, [], lines),
+        features: List<Feature>,
+        location: Lift::Checked(t, file, name, site, start, features, lines),
         path: Path(t, lines, body),
     }
 
     namespace Procedure({ t: Target }, { file, name: List<Byte> }, { body: Body }, h: Procedure(t, file, name, body)) {
+        // A checked interval can begin inside a symbol. Calling the
+        // definition by name requires a separate proof of entry.
+        fn Entry(binding: Binding) → Sort {
+            match h.site {
+                text(b, _, skip, _) => b = binding ∧ skip = 0,
+                packaged(_) => binding = Binding::external,
+            }
+        }
+
         fn Loaded(own: Rights, v: View) → Sort {
-            own.Holds(v.rip, file.drop(h.start).take(h.lines.bytes().len()))
+            CPU::Supports(h.features, own) ∧ own.Holds(v.rip, file.drop(h.start).take(h.lines.bytes().len()))
         }
 
         theorem run(
@@ -48,7 +58,7 @@ namespace C::Object::Effect {
             loaded: h.Loaded(own, v),
             input: Access(own, v, body(v)),
         ): Eventually(own, Returned(t, v, body(v)), v) {
-            have placed := h.location.program(own := own, base := v.rip, sound, λ _ f => impossible_ft(f), loaded);
+            have placed := h.location.program(own := own, base := v.rip, sound, loaded.left, loaded.right);
             Routine::execute(code := h.lines, access := λ r w => Access(r, w, body(w)),
                 exit := λ w => Returned(t, w, body(w)), h.path)(own, v.rip, v, placed, Refl(), input)
         }

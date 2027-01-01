@@ -77,7 +77,7 @@ def run(args):
     source = out / "comparison.hthr"
     source.write_text(proof)
     generated = {source: proof}
-    samples, objects = record_build.prepare(args, data, before.header.name, models)
+    samples, objects = record_build.prepare(args, data, before.header, models)
     main = source
     if samples:
         main = out / "objects.hthr"

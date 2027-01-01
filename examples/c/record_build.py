@@ -38,24 +38,34 @@ def selected(keys, models):
     return keys
 
 
-def jobs(args, data, models):
+def retained(header):
+    """Keep a local definition addressable without editing its text or body."""
+    if not header.local:
+        return b""
+    name = header.name.encode("ascii")
+    return b"\nvoid (*const record_keep_" + name + b")" + header.arguments + b" = " + name + b";\n"
+
+
+def jobs(args, data, header, models):
     for key in selected(args.compile, models):
         cc = command(key)
         compiler = invoke([cc[0], "--version"]).decode().splitlines()[0]
         for side, raw in data.items():
             path = args.out / f"{key}-{side}.o"
             argv = [*cc, "-std=c17", "-pedantic-errors", "-" + args.opt, "-c", "-x", "c", "-", "-o", str(path)]
-            invoke(argv, raw)
-            yield path, dict(build=key, compiler=compiler, command=argv, stdin=side)
+            suffix = retained(header)
+            invoke(argv, raw + suffix)
+            yield path, dict(build=key, compiler=compiler, command=argv, stdin=side,
+                             suffix=suffix.decode("ascii"), input_sha256=sha256(raw + suffix))
     for path in args.object:
         yield path, dict(build="existing")
 
 
-def prepare(args, data, name, models):
+def prepare(args, data, header, models):
     samples, objects = [], []
-    for i, (path, origin) in enumerate(jobs(args, data, models)):
+    for i, (path, origin) in enumerate(jobs(args, data, header, models)):
         source = "new" if origin.get("stdin") == "after" else "old"
-        s = record_object.sample(i, path, name, models, source)
+        s = record_object.sample(i, path, header, models, source)
         if origin["build"] in BUILDS:
             target = BUILDS[origin["build"]]
             require(s.model == ("lp64" if target == "linux" else "llp64"), "unexpected output target")

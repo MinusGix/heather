@@ -52,7 +52,8 @@ namespace C::Source::Records {
             let f := h.signature;
             have begin: item.many().Reads(declarations.words(h.items), h.items, (start_of(f) ++ instructions(xs)) ++ []) := {
                 rw(append_nil);
-                header(h.items, checked.items)
+                rw(start_of, prototype, append_assoc, append_assoc);
+                header(h.items, checked.items, stop(f.spec))
             };
             have args: signature.before(symbol(b"{")).Reads(start_of(f), f, instructions(xs) ++ []) :=
                 Parser::before_reads(u := prototype(f), v := [b"{"], function(f, checked.signature), Parser::exact_reads);

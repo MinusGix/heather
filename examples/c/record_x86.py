@@ -21,10 +21,13 @@ WIDTH = {"l": 4, "q": 8}
 ADDRESS = re.compile(r"(0x[0-9a-f]+)?\(%([a-z0-9]+)\)")
 
 
-def function(path, name):
+def function(path, header):
     """Use ELF st_size. COFF has only an upper bound, so stop at RET."""
+    name = header.name
     row, data = lift_input.read(path, name)
-    require(row["binding"] == "external" and not row["features"], "expected an ordinary external function")
+    binding = "local" if header.local else "external"
+    require(row["binding"] == binding, f"expected {binding} linkage for {name}")
+    require(not row["features"], "expected scalar instructions")
     if row["extent"] == "bounded interval" and row["abi"] == "windows":
         for line in row["lines"]:
             if line["hint"] == "ret":

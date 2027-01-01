@@ -36,6 +36,13 @@ namespace C::Source::Records::Call {
         })
     }
 
+    fn binding(k: FunctionSpec) → Object::Binding {
+        match k {
+            ordinary => Object::Binding::external,
+            _ => Object::Binding::local,
+        }
+    }
+
     struct Verified(t: Object::Target, src, file, name: Text) {
         header: Header,
         interface: Interface,
@@ -43,6 +50,7 @@ namespace C::Source::Records::Call {
         named: interface.name = name,
         program: Program(src, header, interface),
         machine: Machine(t, file, interface, program.actions),
+        entry: machine.code.Entry(binding(header.signature.spec)),
     }
 
     struct Completed(t: Object::Target, v: View, ops: Object::Effect::Body,

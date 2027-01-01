@@ -71,7 +71,7 @@ class Sample:
     }}
 
     fn checked → Procedure({self.abi}, Lift::{self.label}::object, {orig}::name, body) {{
-        Procedure::mk({orig}::site, {self.row["offset"]}, {orig}::lines, {orig}::checked, path)
+        Procedure::mk({orig}::site, {self.row["offset"]}, {orig}::lines, {orig}::features, {orig}::checked, path)
     }}
 }}"""
 
@@ -93,10 +93,11 @@ class Sample:
         def certify(prog):
             which = "left" if prog == "old" else "right"
             code = "built" if self.source == prog else f"built.reuse(λ a => same(a).{which})"
+            entry = "Refl()" if self.row["extent"] == "NODUPLICATES contribution" else "⟨Refl(), Refl()⟩"
             return f"""    theorem {prog}_file: Call::Verified({target}, {prog.title()}::Expanded::file,
         {obj}, {symbol(self.row["name"])})
     {{
-        Call::Verified::mk(decls, interface, declared, Refl(), {prog}, {code})
+        Call::Verified::mk(decls, interface, declared, Refl(), {prog}, {code}, {entry})
     }}"""
 
         return f"""namespace {PREFIX}{self.model.upper()}::{self.label} {{
@@ -146,8 +147,8 @@ namespace {PREFIX}{self.model.upper()}::{self.label} {{
 }}""", goals
 
 
-def sample(i, path, name, models, source):
-    row, data = record_x86.function(path, name)
+def sample(i, path, header, models, source):
+    row, data = record_x86.function(path, header)
     model = "lp64" if row["abi"] == "sysv" else "llp64"
     require(model in models, f"{path} needs --model {model} or both")
     return Sample(f"Object{i}", model, row, data, source, *record_x86.proposal(row, models[model]))

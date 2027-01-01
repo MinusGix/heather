@@ -84,6 +84,12 @@ class Header:
     items: tuple[Declaration, ...]
     name: str
     signature: str
+    spec: str
+    arguments: bytes
+
+    @property
+    def local(self):
+        return self.spec != "ordinary"
 
     def proof(self):
         clauses = "\n".join(f"    fn d{i} → Item {{ {item.item} }}" for i, item in enumerate(self.items))
@@ -126,7 +132,7 @@ def read(data):
     require(not any(t in (b"#", b"%", b"?", b"\\") for t in tokens), "expected preprocessed C")
     pos = 0
     items = []
-    while pos < len(tokens) and tokens[pos] != b"void":
+    while pos < len(tokens) and tokens[pos] not in (b"void", b"static", b"inline"):
         start = pos
         if tokens[pos + 2:pos + 3] == [b"{"]:
             pos = tokens.index(b"}", pos + 3) + 1
@@ -136,11 +142,17 @@ def read(data):
         require(start < pos, "empty declaration")
         items.append(declaration(tokens[start:pos]))
         pos += 1
-    unit = tokens[pos:]
+    end = tokens.index(b"void", pos)
+    specifiers = {(): "ordinary", (b"static",): "local", (b"static", b"inline"): "static_inline",
+                  (b"inline", b"static"): "inline_static"}
+    spec = specifiers.get(tuple(tokens[pos:end]))
+    require(spec, "expected void, static void, static inline void or inline static void")
+    unit = tokens[end:]
     require(len(unit) > 6 and unit[0] == b"void" and unit[2] == b"(" and unit[-1] == b"}",
             "expected one complete void function")
     brace = unit.index(b"{")
     require(unit[brace - 1] == b")", "expected ')' after parameters")
     params = vec(map(binding, split(unit[3:brace - 1], b",")))
-    head = Header(tuple(items), unit[1].decode("ascii"), f"Signature::mk({ident(unit[1])}, {params})")
+    signature = f"Signature::mk(FunctionSpec::{spec}, {ident(unit[1])}, {params})"
+    head = Header(tuple(items), unit[1].decode("ascii"), signature, spec, b" ".join(unit[2:brace]))
     return File(data, spelling, head, lines(unit[brace + 1:-1]))

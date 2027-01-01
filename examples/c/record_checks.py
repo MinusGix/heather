@@ -66,6 +66,23 @@ namespace C::Store::Writes::BadOrder {"""]
     return len(cases)
 
 
+def linkage(tmp):
+    for spelling in (b"static", b"static inline", b"inline static"):
+        tag = spelling.decode("ascii").replace(" ", "_")
+        src = SOURCE.replace(b"void link_nodes", spelling + b" void link_nodes")
+        text = proof(src, src)
+        path = tmp / f"{tag}.hthr"
+        path.write_text(text)
+        check(path)
+        # Keep the token stream but lie about the definition in its header.
+        claim = text.split("    namespace New {", 1)[0] + "}\n"
+        spec = read(src).header.spec
+        wrong = claim.replace("FunctionSpec::" + spec, "FunctionSpec::ordinary")
+        errors = refuses(tmp / f"wrong_{tag}.hthr", wrong, "parsed", marker="c_record")
+        require("different declarations, signature or body" in errors[0], errors)
+    return 3
+
+
 def exercise(tmp):
     edit = change(b"head->count = n; (head)->next = (tail);")
     positive = proof(SOURCE, edit)
@@ -103,4 +120,4 @@ def exercise(tmp):
 """
         errors = refuses(tmp / f"{goal}.hthr", code, goal, marker="c_record_body")
         require(f"assignment {position}" in errors[0], errors)
-    return len(cases) + len(invalid) + schedule(tmp)
+    return len(cases) + len(invalid) + schedule(tmp) + linkage(tmp)

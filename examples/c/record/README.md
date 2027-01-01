@@ -138,8 +138,10 @@ RDX, R8 and R9. These are the limits of this rule. A narrow parameter
 constrains the low bits. The same record pointer supplies an address
 and the value that the function can copy.
 
-The [machine certificate](bridge.hthr) connects the name of the
-declared function to the symbol in the object. `Verified::returns`
+The [machine certificate](bridge.hthr) connects the name and
+linkage of the declared function to the symbol in the object.
+`Procedure::Entry` requires the first instruction at that symbol,
+with no skipped bytes. `Verified::returns`
 starts with a successful interpretation of the complete source file.
 Give it an initial byte memory representing the source heap, the
 register arguments, a valid call, the loaded bytes and the required
@@ -220,6 +222,23 @@ and command. An existing object needs a matching definition, with no
 fixups in the checked instructions. The theorem concerns those bytes
 under the stated load and call conditions. It cannot establish which
 compiler or source text produced them.
+
+### Local functions
+
+`static void`, `static inline void` and `inline static void` require
+a **local** symbol. The parser retains the exact specifiers and both
+files must use the same spelling. A plain `void` requires an external
+symbol. The `inline` hint makes no promise about what a particular
+optimizer will do at a call site.
+
+An unused local function may vanish from the object. To keep a
+callable copy, `--compile` appends a file-scope constant pointer to
+it. The report gives that declaration in `suffix` and the hash of
+the full compiler input in `input_sha256`. The source proof reads
+the two original files. The extra declaration is outside the source
+theorem. `--object` needs no such declaration if the symbol is
+already present. In either case the machine proof covers a call
+to the selected body. Inlined copies need their own checks.
 
 ## Scope
 

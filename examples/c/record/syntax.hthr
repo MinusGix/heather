@@ -29,7 +29,17 @@ namespace C::Source::Records {
         callback(id: Text),
     }
 
+    // These forms determine the linkage. Retain their exact spelling
+    // so that the shared proofs can also check a file from a header.
+    inductive FunctionSpec {
+        ordinary,
+        local,
+        static_inline,
+        inline_static,
+    }
+
     struct Signature {
+        spec: FunctionSpec,
         name: Text,
         params: List<Binding>,
     }
@@ -107,10 +117,18 @@ namespace C::Source::Records {
         structure.or(enumeration).or(typedef_item).before(symbol(b";"))
     }
 
+    fn function_spec → Parser<Text, FunctionSpec> {
+        let local := symbol(b"static").then(symbol(b"inline").optional()).map(λ x =>
+            if x.is_some() { FunctionSpec::static_inline } else { FunctionSpec::local });
+        let hint := symbol(b"inline").then(symbol(b"static")).map(λ _ => FunctionSpec::inline_static);
+        local.or(hint).or(Parser::pure(FunctionSpec::ordinary))
+    }
+
     fn signature → Parser<Text, Signature> {
+        let storage <- function_spec;
         let id <- symbol(b"void").then(name(standard)).before(symbol(b"("));
         let ps <- binding.separated(symbol(b",")).before(symbol(b")"));
-        Parser::pure(Signature::mk(id, ps))
+        Parser::pure(Signature::mk(storage, id, ps))
     }
 
     fn translation → Parser<Text, Translation> {

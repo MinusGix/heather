@@ -1,5 +1,5 @@
 // Join the checked forms at the common semicolon. No declaration
-// starts with the void that introduces the function definition.
+// starts with void, static or inline in this grammar.
 export import self::tags;
 export import self::aliases;
 import std::core::bool;
@@ -65,13 +65,28 @@ namespace C::Source::Records::Phrase {
         λ i _ empty => cons_ne_nil(append_nil_parts(clause(i), [b";"], empty).snd)
     }
 
+    theorem boundary(
+        { x: Text }, { more: List<Text> },
+        a: (x == b"struct": Bool) = false, b: (x == b"enum": Bool) = false, c: (x == b"typedef": Bool) = false,
+    ): item.Refuses([x, ..more]) {
+        Parser::bind_refuses(Parser::or_refuses(
+            not_tagged(a, b), Parser::bind_refuses(Parser::exact_refuses(λ ok => impossible_ft(c.symm.trans(ok)))),
+        ))
+    }
+
+    theorem stop(k: FunctionSpec, { more: List<Text> }): item.Refuses(specifiers(k) ++ [b"void", ..more]) {
+        match k {
+            ordinary => boundary(Refl(), Refl(), Refl()),
+            local => boundary(Refl(), Refl(), Refl()),
+            static_inline => boundary(Refl(), Refl(), Refl()),
+            inline_static => boundary(Refl(), Refl(), Refl()),
+        }
+    }
+
     theorem header(
         xs: List<Item>, { more: List<Text> },
-        ok: declarations.ready(xs),
-    ): item.many().Reads(declarations.words(xs), xs, [b"void", ..more]) {
-        have no: item.Refuses([b"void", ..more]) := Parser::bind_refuses(Parser::or_refuses(
-            not_tagged(Refl(), Refl()), Parser::bind_refuses(Parser::exact_refuses(λ h => impossible_ft(h))),
-        ));
+        ok: declarations.ready(xs), no: item.Refuses(more),
+    ): item.many().Reads(declarations.words(xs), xs, more) {
         have all := declarations.many(complete, moves, xs, ok, no);
         have eq: declarations.values(xs) = xs := map_id(xs);
         rw(eq) in all;

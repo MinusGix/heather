@@ -3,6 +3,7 @@
 export import self::specs;
 export import examples::c::writes::phrases;
 import std::core::bool;
+import std::core::option;
 import std::data::list::list;
 import std::tactic::ground;
 
@@ -60,19 +61,56 @@ namespace C::Source::Records::Phrase {
         read
     }
 
-    fn prototype(f: Signature) → List<Text> {
+    fn specifiers(k: FunctionSpec) → List<Text> {
+        match k {
+            ordinary => [],
+            local => [b"static"],
+            static_inline => [b"static", b"inline"],
+            inline_static => [b"inline", b"static"],
+        }
+    }
+
+    theorem specifiers_read(k: FunctionSpec, { more: List<Text> }):
+        function_spec.Reads(specifiers(k), k, [b"void", ..more])
+    {
+        match k {
+            ordinary => Parser::or_second(Parser::or_refuses(
+                Parser::bind_refuses(Parser::bind_refuses(Parser::exact_refuses(λ h => impossible_ft(h)))),
+                Parser::bind_refuses(Parser::bind_refuses(Parser::exact_refuses(λ h => impossible_ft(h)))),
+            ),
+                Parser::pure_reads),
+            local => Parser::or_first(Parser::or_first(Parser::last_reads(a := None,
+                Parser::then_reads(u := [b"static"], v := [], Parser::exact_reads,
+                    Parser::or_second(Parser::bind_refuses(Parser::exact_refuses(λ h => impossible_ft(h))),
+                        Parser::pure_reads))))),
+            static_inline => Parser::or_first(Parser::or_first(Parser::last_reads(a := Some(b"inline"),
+                Parser::then_reads(u := [b"static"], v := [b"inline"], Parser::exact_reads,
+                    Parser::or_first(Parser::last_reads(Parser::exact_reads)))))),
+            inline_static => Parser::or_first(Parser::or_second(
+                Parser::bind_refuses(Parser::bind_refuses(Parser::exact_refuses(λ h => impossible_ft(h)))),
+                Parser::last_reads(a := b"static", Parser::then_reads(u := [b"inline"], v := [b"static"],
+                    Parser::exact_reads, Parser::exact_reads)),
+            )),
+        }
+    }
+
+    fn declarator(f: Signature) → List<Text> {
         [b"void", f.name, b"(", ..names.joined(b",", f.params) ++ [b")"]]
     }
+
+    fn prototype(f: Signature) → List<Text> { specifiers(f.spec) ++ declarator(f) }
 
     fn accepts(f: Signature) → Bool { Init::Phrase::allowed(f.name) && names.begins(f.params) }
 
     theorem function(f: Signature, { more: List<Text> }, ok: accepts(f)): signature.Reads(prototype(f), f, more) {
         have ⟨legal, nonempty⟩ := Bool::and_true_split(ok);
-        Parser::bind_reads(u := [b"void", f.name, b"("], v := names.joined(b",", f.params) ++ [b")"], a := f.name,
-            Parser::before_reads(u := [b"void", f.name], v := [b"("],
-                Parser::then_reads(u := [b"void"], v := [f.name], Parser::exact_reads, Init::Phrase::named(legal)),
-                Parser::exact_reads),
-            Parser::last_reads(a := f.params, Parser::before_reads(u := names.joined(b",", f.params), v := [b")"],
-                params(f.params, nonempty), Parser::exact_reads)))
+        Parser::bind_reads(u := specifiers(f.spec), v := declarator(f), a := f.spec,
+            specifiers_read(f.spec),
+            Parser::bind_reads(u := [b"void", f.name, b"("], v := names.joined(b",", f.params) ++ [b")"], a := f.name,
+                Parser::before_reads(u := [b"void", f.name], v := [b"("],
+                    Parser::then_reads(u := [b"void"], v := [f.name], Parser::exact_reads, Init::Phrase::named(legal)),
+                    Parser::exact_reads),
+                Parser::last_reads(a := f.params, Parser::before_reads(u := names.joined(b",", f.params), v := [b")"],
+                    params(f.params, nonempty), Parser::exact_reads))))
     }
 }
