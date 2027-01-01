@@ -385,6 +385,9 @@ def check_site(rule, site, variables, catalog):
     if decl.completion != (bool(site.marker) or site.captured):
         raise ValueError(f"wrong completion marker for {site.name}")
     data = {"name": site.interface, "kind": site.kind, "marker": site.marker, "result": decl.result}
+    if decl.declared_result:
+        data["declared_result"] = decl.declared_result
+        data["result_evidence"] = "generator_message.hthr / Generator::outside_signature"
     if site.captured:
         data["captured"] = True
     normal = NORMAL.get((rule.name, site.name))
@@ -976,6 +979,13 @@ def check_typed(rule, catalog, local_types, after=None, before=None):
         sites = []
         for site in calls(raw):
             data = check_site(rule, site, variables, catalog)
+            if raw[:site.start].endswith(NO_USER_CODE):
+                kind = generator_schema.BRANDED.get(rule.clause)
+                if (not kind or site.name != "GeneratorResume" or site.marker != "?"
+                        or site.args != ("*this* value", "~empty~", f'*"%{kind}IteratorPrototype%"*')):
+                    raise ValueError(f"{rule.label}: unchecked suppression of user code")
+                data["no_user_code"] = "generator_quiet.hthr / Client::quiet"
+                data["brand"] = f"%{kind}IteratorPrototype%"
             if any(arg["refine"] for arg in data["arguments"]):
                 raise ValueError(f"{rule.label}: unchecked argument of {site.name}")
             if "normal" in data and (site.name in ("CreateDataPropertyOrThrow", "ToUint32")

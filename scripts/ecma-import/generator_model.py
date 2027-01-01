@@ -7,6 +7,7 @@ import re
 
 import generator_schema as schema
 import generator_resume
+import generator_yield
 from iterator_model import Plan
 from references import Reader, bit
 from source import PARAMETER
@@ -14,7 +15,7 @@ from source import PARAMETER
 
 RESULTS = {
     **generator_resume.RESULTS,
-    "GeneratorYield": "Value", "CreateIteratorResultObject": "IteratorResult",
+    "GetGeneratorKind": "GeneratorKind", "GeneratorYield": "Value|Empty", "CreateIteratorResultObject": "IteratorResult",
     "NormalCompletion": "NormalCompletion", "CreateIteratorFromClosure": "Generator",
     "OrdinaryObjectCreate": "Object", "GeneratorStart": "Unused", "RequireInternalSlot": "Unused",
 }
@@ -156,6 +157,8 @@ def kind(r):
 
 
 def read(rule):
+    if rule.clause == schema.YIELD:
+        return generator_yield.read(rule)
     if rule.clause in schema.METHODS:
         return generator_resume.read(rule)
     r = Reader(rule)
@@ -165,6 +168,8 @@ def read(rule):
 
 
 def compare(rule, text=None):
+    if rule.clause == schema.YIELD:
+        return generator_yield.compare(rule, text)
     if rule.clause in schema.METHODS:
         return generator_resume.compare(rule, text)
     code = read(rule).code

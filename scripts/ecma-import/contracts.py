@@ -9,6 +9,7 @@ import json
 import re
 
 import element_table
+import generator_schema
 import syntax_families
 import digit_schema
 import identifier_characters
@@ -23,7 +24,7 @@ from call_sites import calls
 from source import DECLARATIVE_METHODS, DIRECTORY, RAW_WRITE, INTEGER_MV, INTERNAL_RECEIVERS, INTEGER_RANGE, PARAMETER, POINT_INFO, REVISION, SIZE_NUMBER, SPEC_SHA256, clauses, table as source_table
 
 PATH = DIRECTORY / "contracts.json"
-PIN = "71f88e15821d981915ed882d4088cd85e59336e616a3c1c6dc61828a1ab89ee3"
+PIN = "cdc9640d7ea62260ddbd1ba3a6378c42b70fb456e59559bad7b4e7216e2e8f90"
 ORDINARY = "table-essential-internal-methods"
 CALLABLE = "table-additional-essential-internal-methods-of-function-objects"
 ENVIRONMENTS = "table-abstract-methods-of-environment-records"
@@ -235,6 +236,7 @@ class Contract:
     result: str
     completion: bool
     clause: str
+    declared_result: str = ""
 
 
 def contract(name, kind, clause, header):
@@ -296,6 +298,13 @@ def contract(name, kind, clause, header):
         result, completion = "Reference|Value", True
     else:
         result, completion = TYPES[checked[1] if checked else out], bool(checked)
+    if clause == generator_schema.YIELD:
+        # A resumed GeneratorYield returns its message. The String, Map
+        # and Set iterators send ~empty~. Keep the declaration visible
+        # beside the wider domain used for checking callers.
+        if (name, result, completion, inputs, optional) != ("GeneratorYield", "Value", True, ["IteratorResult"], 0):
+            raise ValueError("review the GeneratorYield normal result against the new signature")
+        return Contract(kind, receiver, tuple(inputs), 1, "Value|Empty", True, clause, result)
     return Contract(kind, receiver, tuple(inputs), len(inputs) - optional, result, completion, clause)
 
 

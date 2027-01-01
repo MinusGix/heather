@@ -93,7 +93,59 @@ def kind():
     )
 
 
+YIELD_CONTEXT = "_genContext_ is the execution context of a generator"
+YIELD_RESTORED = "If control reaches here, then _genContext_ is the running execution context again"
+
+
+def yielding():
+    def assertion(text):
+        return node("AssertStep", cond=node("ExpressionCondition", expr=node("YetExpression", str=text, block=None)))
+    running = node("ReferenceExpression", ref=node("RunningExecutionContext"))
+    base = component("genContext", "Generator", postfix=True)
+    inner = steps(assertion(YIELD_RESTORED), returns(read("resumptionValue")))
+    body = inner["BlockStep"]["block"]["StepBlock"]["steps"]
+    return steps(
+        let("genContext", running),
+        assertion(YIELD_CONTEXT),
+        let("generator", node("ReferenceExpression", ref=node("ValueOf", base=base))),
+        node("AssertStep", cond=pair(op("GetGeneratorKind"), node("EnumLiteral", name="sync"))),
+        assign("generator", node("EnumLiteral", name="suspended-yield"), "GeneratorState"),
+        node("RemoveContextStep", context=variable("genContext"), restoreTarget=node("StackTop")),
+        let("callerContext", running),
+        node("ResumeStep", callerContext=variable("callerContext"), argument=op("NormalCompletion", read("iteratorResult")),
+             generatorContext=variable("genContext"), param=variable("resumptionValue"), steps=body),
+    )
+
+
+YIELD_PROOF = """namespace Generator {
+    theorem esmeta_yield_domain<Q>(a: Activation<Q>, f: ℕ → Bool):
+        a.synchronous(f) = (a.frame.top.generator = Some(a.id) ∧ kind(a.frame.top, f) = Synchronous)
+    {
+        Refl()
+    }
+
+    theorem esmeta_give<Q, X>(a: Activation<Q>, s: Heap<Q, X>, i: ℕ, k: Resume<Q>):
+        a.give(s, i, k) =
+        (Ok(Object(i)), update(s, world(s).save(a.id, a.g with { phase = SuspendedYield(k) }, a.frame.restore())))
+    {
+        Refl()
+    }
+
+    theorem esmeta_yield_reply<Q>(g: Slots<Q>, k: Resume<Q>, m: Message):
+        g.continue_with(k, m) = match k(m) {
+            Ok(next) => g.body.step(next),
+            Err(exit) => End(Err(exit)),
+        }
+    {
+        Refl()
+    }
+}"""
+
 def witness(rule, body, prose):
+    if rule.clause == schema.YIELD:
+        require(prose == [YIELD_CONTEXT, YIELD_RESTORED], "unexpected prose in GeneratorYield")
+        project(body, yielding())
+        return YIELD_PROOF
     if rule.clause in schema.METHODS:
         return generator_resume_tree.witness(rule, body, prose)
     if rule.clause == schema.VALIDATE:

@@ -1,0 +1,107 @@
+// The published GeneratorYield result admits either an ECMAScript
+// language value or an abrupt completion. A normal ~empty~ satisfies
+// neither alternative. Retain that distinction at the actual hand-off.
+import self::generator_quiet;
+
+namespace Generator {
+    fn advertised(m: Message) → Bool {
+        match m {
+            Err(_) => true,
+            Ok(Some(_)) => true,
+            Ok(None) => false,
+        }
+    }
+
+    theorem missing_iff(m: Message): advertised(m) = false ↔ m = Ok(None) {
+        match m {
+            Ok(None) => ⟨λ _ => Refl(), λ _ => Refl()⟩,
+            _ => by ground(advertised),
+        }
+    }
+
+    theorem public_reply<Q>(g: Slots<Q>, k: Resume<Q>, v: Value, waiting: g.phase = SuspendedYield(k)):
+        g.transfer(Some(v)) = ToYield(k, Ok(Some(v))) ∧ advertised(Ok(Some(v))) = true
+    {
+        rw(Slots::transfer, waiting);
+        ⟨Refl(), Refl()⟩
+    }
+
+    inductive IteratorKind {
+        StringIterator,
+        MapIterator,
+        SetIterator,
+    }
+
+    // Keep the equation beside the intrinsic it describes. Eliminating
+    // this structure need not expand the heap interpreter at all.
+    struct Method<Q, X>(c: Client<Q, X>) {
+        brand: JSString,
+        call: Value → Eval<Heap<Q, X>, Value>,
+        entry: ∀ x: Value, call(x) = c.normal_resume(x, None, Some(brand)),
+    }
+
+    fn Client::string_method<Q, X>(c: Client<Q, X>) → Method(c) {
+        Method::mk(JSString::ascii("%StringIteratorPrototype%"), c.string_next, λ _ => Refl())
+    }
+
+    fn Client::map_method<Q, X>(c: Client<Q, X>) → Method(c) {
+        Method::mk(JSString::ascii("%MapIteratorPrototype%"), c.map_next, λ _ => Refl())
+    }
+
+    fn Client::set_method<Q, X>(c: Client<Q, X>) → Method(c) {
+        Method::mk(JSString::ascii("%SetIteratorPrototype%"), c.set_next, λ _ => Refl())
+    }
+
+    fn Client::method<Q, X>(c: Client<Q, X>, which: IteratorKind) → Method(c) {
+        match which {
+            StringIterator => c.string_method(),
+            MapIterator => c.map_method(),
+            SetIterator => c.set_method(),
+        }
+    }
+
+    fn Client::builtin_next<Q, X>(c: Client<Q, X>, which: IteratorKind, receiver: Value) → Eval<Heap<Q, X>, Value> {
+        c.method(which).call(receiver)
+    }
+
+    theorem Client::internal_reply<Q, X>(c: Client<Q, X>, which: IteratorKind, receiver: Value):
+        c.builtin_next(which, receiver) = c.normal_resume(receiver, None, Some(c.method(which).brand))
+    {
+        c.method(which).entry(receiver)
+    }
+
+    theorem Client::internal_step<Q, X>(
+        c: Client<Q, X>, which: IteratorKind, s: Heap<Q, X>, i: ℕ, g: Slots<Q>,
+        found: world(s).generators(i) = Some(g),
+        brand: g.brand = Some(c.method(which).brand),
+    ): c.builtin_next(which, Object(i)).run(s) = c.resume(i, g, None, s) {
+        rw(c.internal_reply(which, Object(i)));
+        c.normal_entry(s, i, g, None, Some(c.method(which).brand), found, brand)
+    }
+
+    // A suspended context again has the same Generator component at
+    // reentry. Its old caller can have left in the meantime.
+    theorem yield_context<Q, X>(
+        s: Heap<Q, X>, i: ℕ, g: Slots<Q>, async_slot: ℕ → Bool,
+        self_id: g.context.generator = Some(i),
+        sync: async_slot(i) = false,
+    ): activate(s, i, g).synchronous(async_slot) ∧ world(activate(s, i, g).enter(s)).stack.top = g.context {
+        ⟨⟨self_id, synchronous(s, i, g, async_slot, self_id, sync)⟩, Refl()⟩
+    }
+
+    theorem outside_signature<Q, X>(
+        c: Client<Q, X>, which: IteratorKind, s: Heap<Q, X>, i: ℕ, g: Slots<Q>, k: Resume<Q>,
+        found: world(s).generators(i) = Some(g),
+        brand: g.brand = Some(c.method(which).brand),
+        waiting: g.phase = SuspendedYield(k),
+    ):
+        g.transfer(None) = ToYield(k, Ok(None))
+            ∧ advertised(Ok(None)) = false
+            ∧ c.builtin_next(which, Object(i)).run(s) = c.run(activate(s, i, g), g.continue_with(k, Ok(None)), s)
+    {
+        have message: g.transfer(None) = ToYield(k, Ok(None)) := { rw(Slots::transfer, waiting); Refl() };
+        have actual := c.internal_step(which, s, i, g, found, brand);
+        rw(Client::resume, Slots::request, message) in actual;
+        ⟨message, Refl(), actual⟩
+    }
+}

@@ -8519,6 +8519,13 @@
         </emu-clause>
       </emu-clause>
 
+        <emu-clause id="sec-%stringiteratorprototype%.next" type="built-in function">
+          <h1>%StringIteratorPrototype%.next ( )</h1>
+          <emu-alg>
+            1. Return ? <emu-meta suppress-effects="user-code">GeneratorResume(*this* value, ~empty~, *"%StringIteratorPrototype%"*)</emu-meta>.
+          </emu-alg>
+        </emu-clause>
+
       <emu-clause id="sec-array.prototype.at" type="built-in function">
         <h1>Array.prototype.at ( _index_ )</h1>
         <emu-alg>
@@ -8828,6 +8835,13 @@
         </emu-alg>
       </emu-clause>
 
+        <emu-clause id="sec-%mapiteratorprototype%.next" type="built-in function">
+          <h1>%MapIteratorPrototype%.next ( )</h1>
+          <emu-alg>
+            1. Return ? <emu-meta suppress-effects="user-code">GeneratorResume(*this* value, ~empty~, *"%MapIteratorPrototype%"*)</emu-meta>.
+          </emu-alg>
+        </emu-clause>
+
       <emu-clause id="sec-setdatahas" type="abstract operation">
         <h1>
           SetDataHas (
@@ -8981,6 +8995,13 @@
           1. Return 𝔽(_size_).
         </emu-alg>
       </emu-clause>
+
+        <emu-clause id="sec-%setiteratorprototype%.next" type="built-in function">
+          <h1>%SetIteratorPrototype%.next ( )</h1>
+          <emu-alg>
+            1. Return ? <emu-meta suppress-effects="user-code">GeneratorResume(*this* value, ~empty~, *"%SetIteratorPrototype%"*)</emu-meta>.
+          </emu-alg>
+        </emu-clause>
 
     <emu-clause id="sec-canonicalizekeyedcollectionkey" type="abstract operation">
       <h1>
@@ -9828,6 +9849,30 @@
           1. Let _generator_ be the Generator component of _genContext_.
           1. If _generator_ has an [[AsyncGeneratorState]] internal slot, return ~async~.
           1. Return ~sync~.
+        </emu-alg>
+      </emu-clause>
+
+      <emu-clause id="sec-generatoryield" type="abstract operation">
+        <h1>
+          GeneratorYield (
+            _iteratorResult_: an Object that conforms to the IteratorResult interface,
+          ): either a normal completion containing an ECMAScript language value or an abrupt completion
+        </h1>
+        <dl class="header">
+          <dt>skip return checks</dt>
+          <dd>true</dd>
+        </dl>
+        <emu-alg>
+          1. Let _genContext_ be the running execution context.
+          1. Assert: _genContext_ is the execution context of a generator.
+          1. Let _generator_ be the value of the Generator component of _genContext_.
+          1. Assert: GetGeneratorKind() is ~sync~.
+          1. Set _generator_.[[GeneratorState]] to ~suspended-yield~.
+          1. Remove _genContext_ from the execution context stack and restore the execution context that is at the top of the execution context stack as the running execution context.
+          1. Let _callerContext_ be the running execution context.
+          1. Resume _callerContext_ passing NormalCompletion(_iteratorResult_). If _genContext_ is ever resumed again, let _resumptionValue_ be the Completion Record with which it is resumed.
+          1. Assert: If control reaches here, then _genContext_ is the running execution context again.
+          1. Return _resumptionValue_.
         </emu-alg>
       </emu-clause>
 

@@ -14,12 +14,19 @@ namespace Generator {
 
 // ECMA-262 #sec-generatorresume
 namespace Generator {
-    fn Slots::request<Q>(g: Slots<Q>, sent: Option<Value>) → Step<Q> {
+    fn Slots::transfer<Q>(g: Slots<Q>, sent: Option<Value>) → Transfer<Q> {
         match g.phase {
-            Executing => Reentrant,
-            Completed => AlreadyDone,
-            SuspendedStart => RunStep(g.body.step(g.body.capture)),
-            SuspendedYield(k) => RunStep(g.continue_with(k, Completion::normal(sent))),
+            Executing => Immediate(Reentrant),
+            Completed => Immediate(AlreadyDone),
+            SuspendedStart => Immediate(RunStep(g.body.step(g.body.capture))),
+            SuspendedYield(k) => ToYield(k, Completion::normal(sent)),
+        }
+    }
+
+    fn Slots::request<Q>(g: Slots<Q>, sent: Option<Value>) → Step<Q> {
+        match g.transfer(sent) {
+            Immediate(step) => step,
+            ToYield(k, reply) => RunStep(g.continue_with(k, reply)),
         }
     }
 
@@ -87,6 +94,27 @@ namespace Generator {
         apply Eval::mk;
         λ s => validate(c.properties(), world(s).fields(), receiver, brand).bind(λ r =>
             Eval::mk(λ t => c.interrupt(r.id, r.slots, exit, t))).run(s)
+    }
+}
+
+// ECMA-262 #sec-%stringiteratorprototype%.next
+namespace Generator {
+    fn Client::string_next<Q, X>(c: Client<Q, X>, receiver: Value) → Eval<Heap<Q, X>, Value> {
+        c.normal_resume(receiver, None, Some(JSString::ascii("%StringIteratorPrototype%")))
+    }
+}
+
+// ECMA-262 #sec-%mapiteratorprototype%.next
+namespace Generator {
+    fn Client::map_next<Q, X>(c: Client<Q, X>, receiver: Value) → Eval<Heap<Q, X>, Value> {
+        c.normal_resume(receiver, None, Some(JSString::ascii("%MapIteratorPrototype%")))
+    }
+}
+
+// ECMA-262 #sec-%setiteratorprototype%.next
+namespace Generator {
+    fn Client::set_next<Q, X>(c: Client<Q, X>, receiver: Value) → Eval<Heap<Q, X>, Value> {
+        c.normal_resume(receiver, None, Some(JSString::ascii("%SetIteratorPrototype%")))
     }
 }
 

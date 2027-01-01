@@ -48,7 +48,8 @@ import generator_model
 import generator_tree
 import generator_resume
 import generator_resume_tree
-from source import GENERATOR_METHODS, GENERATORS, ITERATORS
+import generator_yield
+from source import GENERATOR_METHODS, GENERATOR_YIELD, GENERATORS, ITERATORS
 import builtin_schema
 import builtin_tree
 import closure_schema
@@ -567,7 +568,7 @@ class Web(unittest.TestCase):
 class Import(unittest.TestCase):
     def test_exact_regeneration(self):
         model = generate(read_algorithms(SNAPSHOT), CORRECTIONS)
-        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, GENERATOR_METHODS, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
+        self.assertEqual(model.keys(), {OUTPUT, TRAVERSAL, ORDINARY, REFERENCES, BINDINGS, BLOCK_CODE, CLOSURES, BUILTINS, ARGUMENT_OBJECTS, ARGUMENT_METHODS, ITERATORS, GENERATORS, GENERATOR_METHODS, GENERATOR_YIELD, PROMOTION, DECLARATIVE, COLLECTIONS, VISITS, CONVERSIONS,
                                         EXTENSIBILITY, INSTANCES, LOOSE_OPERATIONS, LOOSE_UNFOLD, NUMBER_OPERATIONS, ORDER,
                                         PRIVATE_ELEMENTS, PRIVATE_LOOKUP, PROPERTY_ACCESS, SUPER_ACCESS,
                                         CODE_POINTS, ENCODING, WELL_FORMED, POSITION, STRING_ACCESS, LENGTHS, PREDICATES, REALMS, CREATION, CONSTRUCTORS, BIGINT_CONVERSIONS, BIGINT_ARITHMETIC, BIGINT_PARTIAL, BIGINT_SHIFTS, BIGINT_BITWISE, BIGINT_WIDTH, NUMBER_WIDTH, MATH_ROUND, TYPED_ARRAY, RAW_BYTES, BUFFER, VIEW_WITNESS, VIEW_GETTERS, VIEW_IO, VIEW_BUILTINS,
@@ -588,7 +589,7 @@ class Import(unittest.TestCase):
         verify(model)
         with self.assertRaisesRegex(ValueError, "traversal.hthr is stale"):
             verify({**model, TRAVERSAL: model[TRAVERSAL] + "\n"})
-        self.assertEqual(len(read_algorithms(SNAPSHOT)), 665)
+        self.assertEqual(len(read_algorithms(SNAPSHOT)), 669)
         self.assertIn("fn Calls::loosely_equal", model[LOOSE_OPERATIONS])
 
     def test_wrong_revision(self):
@@ -652,8 +653,8 @@ class Import(unittest.TestCase):
     def test_inventory_distinguishes_excluded_productions_and_examples(self):
         full = inventory(SNAPSHOT + "<emu-alg example>\n1. Let _x_ be 0.\n</emu-alg>")
         selected = tally(["\n".join(b) for a in read_algorithms(SNAPSHOT) for b in a.bodies()])
-        self.assertEqual((full["blocks"], full["steps"]), (679, 2940))
-        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (666, 2881, 120))
+        self.assertEqual((full["blocks"], full["steps"]), (683, 2953))
+        self.assertEqual((selected["blocks"], selected["steps"], selected["Assert"]), (670, 2894, 123))
         guide = catalogue.GUIDE.read_text(encoding="utf-8")
         self.assertEqual(catalogue.inventory_table(guide, selected), guide)
         # Updating from the excerpt must preserve the second column of counts.
@@ -1484,6 +1485,102 @@ class SourceMap(unittest.TestCase):
             changed = json.loads(raw.replace(old, wrong, 1))
             with self.assertRaises(ValueError):
                 promotion_tree.witness(r, changed, [assertion])
+
+    def test_generator_yield_returns_the_resumed_record(self):
+        r = self.named["GeneratorYield"]
+        self.assertEqual(destination(r), GENERATOR_YIELD)
+        verify({GENERATOR_YIELD: self.generated[GENERATOR_YIELD]})
+        for i in range(len(r.steps)):
+            with self.subTest(missing=i + 1), self.assertRaises(ValueError):
+                emit(replace(r, steps=r.steps[:i] + r.steps[i + 1:]))
+        for i, old, new in (
+            (3, "Generator component", "Function component"),
+            (4, "~sync~", "~async~"),
+            (5, "~suspended-yield~", "~completed~"),
+            (6, "_genContext_", "_generator_"),
+            (8, "NormalCompletion(_iteratorResult_)", "_iteratorResult_"),
+            (8, "_resumptionValue_", "_callerContext_"),
+            (9, "_genContext_", "_callerContext_"),
+            (10, "_resumptionValue_", "_iteratorResult_"),
+        ):
+            lines = list(r.steps)
+            self.assertIn(old, lines[i - 1])
+            lines[i - 1] = lines[i - 1].replace(old, new)
+            with self.subTest(changed=i, old=old), self.assertRaises(ValueError):
+                emit(replace(r, steps=tuple(lines)))
+        tree = generator_tree
+        model, comments = tree.yielding(), [tree.YIELD_CONTEXT, tree.YIELD_RESTORED]
+        audit(r, scan(model), {})
+        self.assertIn("esmeta_yield_reply", tree.witness(r, model, comments))
+        with self.assertRaises(ValueError):
+            tree.witness(r, model, comments[::-1])
+        raw = json.dumps(model)
+        for old, new in (("StackTop", "Caller"), ("suspended-yield", "executing"),
+                         ("NormalCompletion", "Completion"), ("resumptionValue", "iteratorResult"),
+                         ("genContext", "callerContext")):
+            self.assertIn(old, raw)
+            with self.assertRaises(ValueError):
+                tree.witness(r, json.loads(raw.replace(old, new)), comments)
+        record = self.named["CreateListIteratorRecord"]
+        sites = check_rule(record, self.interfaces)
+        data, = [data for _, rows in sites.values() for site, data in rows if site.name == "GeneratorYield"]
+        self.assertEqual((data["declared_result"], data["result"]), ("Value", "Value|Empty"))
+        self.assertIn("Generator::outside_signature", source_map.uses(self.index, "GeneratorYield"))
+        changed = dict(self.interfaces, GeneratorYield=replace(self.interfaces["GeneratorYield"], result="Value"))
+        with self.assertRaisesRegex(ValueError, "unexpected iterator contract"):
+            check_rule(record, changed)
+
+    def test_branded_next_requires_the_internal_empty_value(self):
+        self.assertEqual(set(generator_schema.BRANDED.values()), {"String", "Map", "Set"})
+        for kind in generator_schema.BRANDED.values():
+            brand = f"%{kind}IteratorPrototype%"
+            r = self.named[brand + ".next"]
+            (site, data), = check_rule(r, self.interfaces)[(1,)][1]
+            self.assertEqual((site.marker, site.args), ("?", ("*this* value", "~empty~", f'*"{brand}"*')))
+            self.assertEqual(data["brand"], brand)
+            self.assertIn("Client::quiet", data["no_user_code"])
+            for old, new in ((brand, "%IteratorPrototype%"), ("~empty~", "*undefined*"),
+                             ("suppress-effects", "effects"), ("? ", "! ")):
+                line, = r.steps
+                self.assertIn(old, line)
+                with self.subTest(old=old), self.assertRaises(ValueError):
+                    check_rule(replace(r, steps=(line.replace(old, new),)), self.interfaces)
+            t = generator_resume_tree
+            model = t.branded(kind)
+            audit(r, scan(model), {})
+            self.assertIn(f"esmeta_{kind.lower()}_next", t.witness(r, model, []))
+            raw = json.dumps(model)
+            for old, new in ((brand, "%IteratorPrototype%"), ("empty", "undefined"),
+                             ("suppress-effects", "effects"), ("true", "false")):
+                self.assertIn(old, raw)
+                with self.subTest(old=old), self.assertRaises(ValueError):
+                    t.witness(r, json.loads(raw.replace(old, new)), [])
+        self.assertEqual(source_map.uses(self.index, "GeneratorResume").count("Client::quiet"), 3)
+
+    def test_yield_review_checks_the_draft_caller(self):
+        text = f"""<emu-clause id="{generator_yield.CALLER}" type="abstract operation">
+  <h1>{generator_yield.HEADER}</h1>
+  <emu-alg>
+    1. Let _gen_ be the running execution context.
+    1. Remove _gen_ from the execution context stack and restore the execution context that is at the top of the execution context stack as the running execution context.
+    1. Let _caller_ be the running execution context.
+    1. Resume _caller_, passing NormalCompletion(_value_).
+    1. NOTE: The above step transfers control to _caller_ and pauses. The only way for it to un-pause and have control proceed to the subsequent steps in this algorithm is for _gen_ to be resumed again, which might never happen.
+    1. Assert: _gen_ is the running execution context.
+    1. Let _result_ be the Completion Record with which _gen_ was just resumed.
+    1. Return Completion(_result_).
+  </emu-alg>
+</emu-clause>"""
+        r = self.named["GeneratorYield"]
+        draft = replace(r, steps=r.steps[:5] + ("1. Return ? RunCallerContext(_iteratorResult_).",))
+        self.assertEqual(generator_yield.read(draft, text).code, generator_yield.read(r).code)
+        for old, new in (("Remove _gen_", "Remove _caller_"), ("Resume _caller_", "Resume _gen_"),
+                         ("NormalCompletion(_value_)", "NormalCompletion(~empty~)"),
+                         ("Completion(_result_)", "Completion(_value_)")):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                generator_yield.read(draft, text.replace(old, new))
+        with self.assertRaises(ValueError):
+            generator_yield.read(draft)
 
     def test_generator_resume_sources_and_messages(self):
         g = generator_schema
@@ -6623,8 +6720,8 @@ class SourceMap(unittest.TestCase):
 
     def test_every_location_points_at_its_text(self):
         self.assertEqual(self.index["stats"], {
-            "rules": 665, "steps": 2881, "tests": 843, "assertions": 120, "calls": 1161,
-            "propagate": 453, "normal": 88, "captured": 7, "saved": 13, "refinements": 125, "from_assertions": 8, "suppressed": 4,
+            "rules": 669, "steps": 2894, "tests": 846, "assertions": 123, "calls": 1166,
+            "propagate": 456, "normal": 88, "captured": 7, "saved": 13, "refinements": 125, "from_assertions": 8, "suppressed": 7,
         })
         lines = SNAPSHOT.splitlines()
         generated = {p.name: text.splitlines() for p, text in self.generated.items()}
@@ -6691,12 +6788,12 @@ class SourceMap(unittest.TestCase):
 
     def test_interfaces_and_pins(self):
         data = json.loads(self.declarations)
-        self.assertEqual(len(data["interfaces"]), 63)
+        self.assertEqual(len(data["interfaces"]), 62)
         start, suspend = (self.interfaces[name] for name in ("GeneratorStart", "GeneratorYield"))
         self.assertEqual((start.inputs, start.result, start.completion),
                          (("Generator", "FunctionBody|Closure0"), "Unused", False))
-        self.assertEqual((suspend.inputs, suspend.result, suspend.completion),
-                         (("IteratorResult",), "Value", True))
+        self.assertEqual((suspend.inputs, suspend.declared_result, suspend.result, suspend.completion),
+                         (("IteratorResult",), "Value", "Value|Empty", True))
         for op in scope_grammar.OPS:
             contract = self.interfaces[op]
             result = "List<String>" if op.endswith("Names") else "List<Node>"
@@ -12179,9 +12276,21 @@ class Check(unittest.TestCase):
             with self.subTest(change=old):
                 self.reject_mutation(PROMOTION, old, wrong, "promotion_laws.hthr")
 
+    def test_generator_yield_and_branded_calls_need_the_right_message(self):
+        for file, old, wrong, law in (
+            (GENERATOR_YIELD, "SuspendedYield(k)", "Completed", "generator_publish"),
+            (GENERATOR_YIELD, "Completion::normal(Object(result))", "Completion::normal(Undefined)", "generator_publish"),
+            (GENERATOR_YIELD, "g.body.step(q)", "g.body.step(g.body.capture)", "generator_turns"),
+            (GENERATOR_METHODS, 'None, Some(JSString::ascii("%StringIteratorPrototype%"))',
+             'Some(Undefined), Some(JSString::ascii("%StringIteratorPrototype%"))', "generator_message"),
+            (GENERATOR_METHODS, "%MapIteratorPrototype%", "%SetIteratorPrototype%", "generator_message"),
+        ):
+            with self.subTest(change=old):
+                self.reject_mutation(file, old, wrong, law + ".hthr")
+
     def test_generator_resume_proofs_depend_on_messages_and_state(self):
         for old, wrong, law in (
-            ("g.continue_with(k, Completion::normal(sent))", "g.continue_with(k, Ok(None))", "generator_drive"),
+            ("ToYield(k, Completion::normal(sent))", "ToYield(k, Ok(None))", "generator_drive"),
             ("g.continue_with(k, Err(exit))", "g.continue_with(k, Ok(None))", "generator_drive"),
             ("c.result(Undefined, true)", "c.result(Undefined, false)", "generator_drive"),
             ("c.result(v, true)", "c.result(v, false)", "generator_drive"),

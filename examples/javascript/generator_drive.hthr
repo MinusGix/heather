@@ -8,7 +8,7 @@ namespace Generator {
         found: world(s).generators(id) = Some(g),
         brand: g.brand = None, start: g.phase = SuspendedStart,
     ): c.send(Object(id), Send(v)).run(s) = c.run(activate(s, id, g), g.body.step(g.body.capture), s) {
-        rw(c.received(s, id, g, Send(v), found, brand), Command::message, reply, resume, Slots::request, start);
+        rw(c.received(s, id, g, Send(v), found, brand), Command::message, reply, resume, Slots::request, Slots::transfer, start);
         Refl()
     }
 
@@ -20,7 +20,7 @@ namespace Generator {
     ): c.send(Object(id), d).run(s) = c.run(activate(s, id, g), g.continue_with(k, d.message()), s) {
         rw(c.received(s, id, g, d, found, brand));
         match d {
-            Send(v) => { rw(Command::message, reply, resume, Slots::request, waiting); Refl() },
+            Send(v) => { rw(Command::message, reply, resume, Slots::request, Slots::transfer, waiting); Refl() },
             Stop(v) => { rw(Command::message, reply, interrupt, waiting); Refl() },
             Inject(e) => { rw(Command::message, reply, interrupt, waiting); Refl() },
         }
@@ -66,7 +66,7 @@ namespace Generator {
         rw(c.received(s, id, g, d, found, brand));
         match d {
             Send(v) => {
-                rw(Command::message, reply, resume, Slots::request, phase);
+                rw(Command::message, reply, resume, Slots::request, Slots::transfer, phase);
                 c.terminal_result(s, Returned(Undefined), room)
             },
             Stop(v) => { rw(Command::message, reply, interrupt, phase); c.terminal_result(s, Returned(v), room) },

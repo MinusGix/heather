@@ -1,72 +1,8 @@
-// Synchronous generators whose bodies only create result objects,
-// yield, return or throw. The caller and the generator alternate as
-// the running context. No callback runs between these instructions.
-import self::generator_list;
-import self::iterator_read;
+// Allocate in the running generator before handing its result to the
+// caller. Failure there unwinds the generator without suspending.
+import self::generator_yield;
 
 namespace Generator {
-    inductive Step<Q> {
-        Reentrant,
-        AlreadyDone,
-        RunStep(op: Instruction<Q>),
-    }
-
-    fn Slots::continue_with<Q>(g: Slots<Q>, resume: Resume<Q>, message: Message) → Instruction<Q> {
-        match resume(message) {
-            Err(e) => End(Err(e)),
-            Ok(q) => g.body.step(q),
-        }
-    }
-
-    struct Client<Q, X> {
-        realm: Intrinsics,
-        other: Calls<Heap<Q, X>>,
-    }
-
-    fn Client::access<Q, X>(c: Client<Q, X>) → KeyLog::Hook<CreationHeap<World<Q, X>>> {
-        λ i receiver args => c.other.call(Object(i), receiver, Some(args))
-    }
-
-    fn Client::properties<Q, X>(c: Client<Q, X>) → PropertyOps<Heap<Q, X>> {
-        KeyLog::properties(c.access(), c.other.ops.allocate)
-    }
-
-    fn Client::result<Q, X>(c: Client<Q, X>, v: Value, d: Bool) → Eval<Heap<Q, X>, ℕ> {
-        Iteration::result_object(Dictionary::factory(c.realm.object_proto, c.access()), c.properties(), v, d)
-    }
-
-    // GeneratorStart turns a normal fall-through into undefined.
-    // An explicit return supplies its own value. A throw bypasses
-    // result allocation altogether.
-    fn Client::complete<Q, X>(c: Client<Q, X>, outcome: Reply) → Eval<Heap<Q, X>, Value> {
-        match outcome {
-            Ok(_) => c.result(Undefined, true).map(Object),
-            Err(Returned(v)) => c.result(v, true).map(Object),
-            Err(Raised(e)) => Iteration::resume(Err(e)),
-        }
-    }
-
-    struct Activation<Q> {
-        id: ℕ,
-        g: Slots<Q>,
-        frame: Pushed,
-    }
-
-    fn activate<Q, X>(s: Heap<Q, X>, id: ℕ, g: Slots<Q>) → Activation<Q> {
-        let caller := world(s).stack.suspend();
-        Activation::mk(id, g, caller.push(g.context, Refl()))
-    }
-
-    fn Activation::enter<Q, X>(a: Activation<Q>, s: Heap<Q, X>) → Heap<Q, X> {
-        let g := a.g with { phase = Executing };
-        update(s, world(s).save(a.id, g, a.frame.running()))
-    }
-
-    fn Activation::leave<Q, X>(a: Activation<Q>, s: Heap<Q, X>, phase: Phase<Q>) → Heap<Q, X> {
-        let g := a.g with { phase = phase };
-        update(s, world(s).save(a.id, g, a.frame.restore()))
-    }
-
     fn Client::run<Q, X>(
         c: Client<Q, X>,
         a: Activation<Q>,
@@ -79,7 +15,7 @@ namespace Generator {
             YieldValue(v, d, k) => {
                 let (result, after) := c.result(v, d).run(active);
                 match result {
-                    Ok(id) => (Ok(Object(id)), a.leave(after, SuspendedYield(k))),
+                    Ok(id) => a.give(after, id, k),
                     Err(e) => (Err(e), a.leave(after, Completed)),
                 }
             },

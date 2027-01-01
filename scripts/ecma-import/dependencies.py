@@ -128,6 +128,13 @@ def builtin_path(path):
     return builtin_path(access["base"]) + "." + access["name"]
 
 
+def intrinsic(name):
+    base, sep, method = name.partition(".")
+    if sep and base in {"GeneratorPrototype", *(f"{k}IteratorPrototype" for k in generator_schema.BRANDED.values())}:
+        return f"%{base}%.{method}"
+    return name
+
+
 def entry_names(head):
     """Extra roots for the planner. A built-in is never an abstract call target."""
     if "InternalMethodHead" in head:
@@ -145,8 +152,7 @@ def entry_names(head):
             path = unwrap(path, kind)["base"]
             break
     name = builtin_path(path).replace(" [ %Symbol.", "[Symbol.").replace("% ]", "]")
-    if name.startswith("GeneratorPrototype."):
-        name = "%GeneratorPrototype%." + name.removeprefix("GeneratorPrototype.")
+    name = intrinsic(name)
     if name.startswith("TypedArray.prototype."):
         name = "%TypedArray%." + name.removeprefix("TypedArray.")
     # Keep the abstract operation Set and the constructor INTRINSICS.Set
@@ -194,8 +200,7 @@ def signature(head, receiver="", receiver_type="an Object Environment Record"):
                 base = "%TypedArray%." + base.removeprefix("TypedArray.")
             return "get " + base
         name = builtin_path(op["path"])
-        if name.startswith("GeneratorPrototype."):
-            name = "%GeneratorPrototype%." + name.removeprefix("GeneratorPrototype.")
+        name = intrinsic(name)
         if not params:
             return name + " ( )"
         if optional == 0:
@@ -724,6 +729,8 @@ def audit(algorithm, calls, arities):
             generator_schema.RETURN: [Call("ReturnCompletion", 1, ""), Call("GeneratorResumeAbrupt", 3, "?")],
             generator_schema.THROW: [Call("ThrowCompletion", 1, ""), Call("GeneratorResumeAbrupt", 3, "?")],
             generator_schema.KIND: [],
+            generator_schema.YIELD: [Call("GetGeneratorKind", 0, ""), Call("NormalCompletion", 1, "")],
+            **{key: [Call("GeneratorResume", 3, "?")] for key in generator_schema.BRANDED},
             generator_schema.CREATE: [Call("OrdinaryObjectCreate", 2, ""), Call("GeneratorStart", 2, "")],
             generator_schema.LIST: [Call("GeneratorYield", 1, "?"), Call("CreateIteratorResultObject", 2, ""),
                                     Call("NormalCompletion", 1, ""), Call("CreateIteratorFromClosure", 3, "")],

@@ -30,6 +30,14 @@ def normal_method():
     return steps(returns(op("? GeneratorResume", node("ThisLiteral", hasArticle=False), read("value"), tag("empty"))))
 
 
+def branded(kind):
+    target = node("StringLiteral", s=f"%{kind}IteratorPrototype%", form=node("SyntaxLiteral"))
+    call = node("InvokeAbstractOperationExpression", name="GeneratorResume",
+                args=[node("ThisLiteral", hasArticle=False), tag("empty"), target],
+                tag=node("AfterCall", c="suppress-effects"))
+    return steps(returns(abrupt("?", call)))
+
+
 def context_switch(message, result):
     proof = node("AssertStep", cond=node("ExpressionCondition", expr=node("YetExpression", str=RESTORED, block=None)))
     continuation = steps(proof, returns(abrupt("?", read("result"))))
@@ -88,6 +96,17 @@ def witness(rule, body, prose):
         return f"""namespace Generator {{
     theorem esmeta_{name}(v: Value): {name}(v) = {op_name}(v) {{ Refl() }}
 }}"""
+    if key in schema.BRANDED:
+        kind = schema.BRANDED[key]
+        project(body, branded(kind))
+        name = kind.lower() + "_next"
+        return f"""namespace Generator {{
+    theorem esmeta_{name}<Q, X>(c: Client<Q, X>, x: Value):
+        c.{name}(x) = c.normal_resume(x, None, Some(JSString::ascii("%{kind}IteratorPrototype%")))
+    {{
+        Refl()
+    }}
+}}"""
     if key == schema.NEXT:
         project(body, normal_method())
         name, call = "next_value", "normal_resume(x, Some(v), None)"
@@ -106,12 +125,21 @@ def witness(rule, body, prose):
 
 
 NORMAL = """namespace Generator {
+    theorem esmeta_transfer<Q>(g: Slots<Q>, v: Option<Value>):
+        g.transfer(v) = match g.phase {
+            Completed => Immediate(AlreadyDone),
+            Executing => Immediate(Reentrant),
+            SuspendedStart => Immediate(RunStep(g.body.step(g.body.capture))),
+            SuspendedYield(k) => ToYield(k, Ok(v)),
+        }
+    {
+        Refl()
+    }
+
     theorem esmeta_request<Q>(g: Slots<Q>, v: Option<Value>):
-        g.request(v) = match g.phase {
-            Completed => AlreadyDone,
-            Executing => Reentrant,
-            SuspendedStart => RunStep(g.body.step(g.body.capture)),
-            SuspendedYield(k) => RunStep(g.continue_with(k, Ok(v))),
+        g.request(v) = match g.transfer(v) {
+            ToYield(k, msg) => RunStep(g.continue_with(k, msg)),
+            Immediate(step) => step,
         }
     {
         Refl()

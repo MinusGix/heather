@@ -140,10 +140,24 @@ def next_value(r):
 }""")
 
 
+def branded(r, kind):
+    brand = f"%{kind}IteratorPrototype%"
+    r.expect('Return ? <emu-meta suppress-effects="user-code">'
+             f'GeneratorResume(*this* value, ~empty~, *"{brand}"*)</emu-meta>.')
+    return Plan(f"""namespace Generator {{
+    fn Client::{kind.lower()}_next<Q, X>(c: Client<Q, X>, receiver: Value) → Eval<Heap<Q, X>, Value> {{
+        c.normal_resume(receiver, None, Some(JSString::ascii("{brand}")))
+    }}
+}}""")
+
+
 def read(rule, candidate=None):
     r = Reader(rule)
     if rule.clause in (schema.RESUME, schema.ABRUPT):
         plan = resume(rule, r, candidate)
+    elif rule.clause in schema.BRANDED:
+        plan = branded(r, schema.BRANDED[rule.clause])
+        check_links(rule, plan)
     else:
         plan = {
             schema.RETURN_COMPLETION: lambda: construct(r, "returned", "return", "Returned"),
@@ -158,12 +172,19 @@ def read(rule, candidate=None):
 
 
 NORMAL = """namespace Generator {
-    fn Slots::request<Q>(g: Slots<Q>, sent: Option<Value>) → Step<Q> {
+    fn Slots::transfer<Q>(g: Slots<Q>, sent: Option<Value>) → Transfer<Q> {
         match g.phase {
-            Executing => Reentrant,
-            Completed => AlreadyDone,
-            SuspendedStart => RunStep(g.body.step(g.body.capture)),
-            SuspendedYield(k) => RunStep(g.continue_with(k, Completion::normal(sent))),
+            Executing => Immediate(Reentrant),
+            Completed => Immediate(AlreadyDone),
+            SuspendedStart => Immediate(RunStep(g.body.step(g.body.capture))),
+            SuspendedYield(k) => ToYield(k, Completion::normal(sent)),
+        }
+    }
+
+    fn Slots::request<Q>(g: Slots<Q>, sent: Option<Value>) → Step<Q> {
+        match g.transfer(sent) {
+            Immediate(step) => step,
+            ToYield(k, reply) => RunStep(g.continue_with(k, reply)),
         }
     }
 
@@ -258,7 +279,7 @@ def compare(rule, text):
         if rule.clause == schema.RESUME:
             proof = dispatch_proof(True)
             name = "normal_resume"
-            local = "request|resume|normal_resume"
+            local = "transfer|request|resume|normal_resume"
             sig += "v: Option<Value>, brand: Option<JSString>)"
             args = "c, x, v, brand"
         elif rule.clause == schema.ABRUPT:
@@ -267,6 +288,10 @@ def compare(rule, text):
             local = "finish_exit|cancel|interrupt|abrupt"
             sig += "e: Generator::Exit, brand: Option<JSString>)"
             args = "c, x, e, brand"
+        elif rule.clause in schema.BRANDED:
+            name = local = schema.BRANDED[rule.clause].lower() + "_next"
+            sig = sig.removesuffix(", ") + ")"
+            args = "c, x"
         else:
             name = local = {schema.NEXT: "next_value", schema.RETURN: "return_value",
                             schema.THROW: "throw_value"}[rule.clause]

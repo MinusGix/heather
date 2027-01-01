@@ -475,8 +475,11 @@ def uses(index, name):
                     evidence = ", ".join(map(address, call["normal_from"]))
                     detail = f" by {evidence}" if evidence else ""
                     result.append(f"    !  {call['normal']}{detail}")
+                if "declared_result" in call:
+                    result.append(f"    declared {call['declared_result']}, checked {call['result']}  "
+                                  f"{call['result_evidence']}")
                 if "no_user_code" in call:
-                    evidence = ", ".join(map(address, call["primitive_from"]))
+                    evidence = call.get("brand") or ", ".join(map(address, call["primitive_from"]))
                     result.append(f"    no user code  {call['no_user_code']} by {evidence}")
     for family in syntax_families.FAMILIES:
         key = family.key

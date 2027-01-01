@@ -518,3 +518,59 @@ the [61 Test262 scripts](https://github.com/tc39/test262/tree/3bdf15a6e251c469fe
 in both ordinary and strict mode. All 610 runs passed. Some scripts
 exercise other language features, including nested `catch` blocks.
 They check the engines directly.
+
+## The empty message
+
+A normal completion need not contain a JavaScript value. In particular
+`~empty~` differs from `undefined`. This matters at the boundary between
+three published algorithms.
+
+1. [`%StringIteratorPrototype%.next`](https://tc39.es/ecma262/2026/#sec-%25stringiteratorprototype%25.next)
+   sends `~empty~` with the string iterator brand. The Map and Set
+   methods do the same with their respective brands. The ordinary
+   `%GeneratorPrototype%.next` sends its argument, which defaults
+   to `undefined`.
+2. [`GeneratorResume`](https://tc39.es/ecma262/2026/#sec-generatorresume)
+   accepts a language value or `~empty~`. It wraps that input with
+   `NormalCompletion` and passes the record to the suspended context.
+3. [`GeneratorYield`](https://tc39.es/ecma262/2026/#sec-generatoryield)
+   returns exactly that record when resumed. Its heading permits
+   a normal result containing a language value or an abrupt completion.
+   A normal record containing `~empty~` fits neither alternative.
+
+The [translation](../../examples/javascript/generator_yield.hthr)
+saves a continuation when it returns the iterator result to the caller.
+Only a later resumption supplies the record that will reach the body.
+[`outside_signature`](../../examples/javascript/generator_message.hthr)
+exhibits the precise message on this path.
+[`reached` and `on_second_call`](../../examples/javascript/generator_reached.hthr)
+begin with an arbitrary ready heap. Create a branded iterator from any
+closure whose first instruction yields. The first call returns a fresh
+result object and the second passes `Ok(None)` to the waiting yield.
+The [empty heap](../../examples/javascript/generator_cell.hthr) and
+[nonempty list closure](../../examples/javascript/generator_list.hthr)
+supply concrete inputs. This construction uses `CreateIteratorFromClosure`
+directly, with an explicit brand.
+
+The original text is preserved. The [contract reader](../../scripts/ecma-import/contracts.py)
+records the published normal result `Value` and checks callers against
+`Value|Empty`. It stops for review if the signature changes. This is a
+local widening of the result type, separate from the two numbered-step
+corrections. Changing the message to `undefined` instead would preserve
+the final outcome and store for a continuation that discards the normal
+value, by [`discarded`](../../examples/javascript/generator_reached.hthr).
+That explains why an engine test of the resulting iteration can miss
+this discrepancy.
+
+The three `next` clauses also suppress the user-code effect.
+[`Client::quiet`](../../examples/javascript/generator_quiet.hthr)
+lets us replace all external hooks except the error allocator, for
+any receiver in a heap with fresh space. It covers the synchronous
+instruction language in this model. A richer instruction language
+with arbitrary calls would need stronger invariants on branded bodies.
+
+```sh
+scripts/ecma-import/translate.py --uses GeneratorYield
+scripts/ecma-import/translate.py --uses GeneratorResume
+scripts/capped target/release/heather check --root examples/javascript examples/javascript/generator_reached.hthr
+```

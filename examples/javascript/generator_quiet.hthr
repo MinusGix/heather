@@ -1,0 +1,62 @@
+// Suppressing user-code effects is justified for the synchronous
+// instruction language. Replace every external method and property
+// hook, keeping only the allocator used for TypeError.
+import self::generator_cancel;
+
+namespace Generator {
+    fn Client::replace_hooks<Q, X>(c: Client<Q, X>, hooks: Calls<Heap<Q, X>>) → Client<Q, X> {
+        let ops := hooks.ops with { allocate = c.other.ops.allocate };
+        c with { other = hooks with { ops = ops } }
+    }
+
+    theorem Client::quiet_instruction<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, op: Instruction<Q>, hooks: Calls<Heap<Q, X>>,
+        room: Dictionary::Space(s),
+    ): let a := activate(s, id, g);
+        c.run(a, op, s) = c.replace_hooks(hooks).run(a, op, s)
+    {
+        let other := c.replace_hooks(hooks);
+        match op {
+            YieldValue(v, d, k) =>
+                c.yielded(s, id, g, v, d, k, room).trans(other.yielded(s, id, g, v, d, k, room).symm),
+            End(Ok(v)) => c.finished(s, id, g, v, room).trans(other.finished(s, id, g, v, room).symm),
+            End(Err(e)) => {
+                let t := moved(s, id, g, Completed);
+                have same: c.terminal(t, e) = other.terminal(t, e) := match e {
+                    _ => Refl(),
+                };
+                c.exit_turn(s, id, g, e, room).trans(same).trans(other.exit_turn(s, id, g, e, room).symm)
+            },
+        }
+    }
+
+    theorem Client::quiet_resume<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, id: ℕ, g: Slots<Q>, sent: Option<Value>, hooks: Calls<Heap<Q, X>>,
+        room: Dictionary::Space(s),
+    ): c.resume(id, g, sent, s) = c.replace_hooks(hooks).resume(id, g, sent, s) {
+        let other := c.replace_hooks(hooks);
+        rw(resume);
+        match g.request(sent) {
+            Reentrant => Refl(),
+            AlreadyDone => {
+                rw(Eval::map, Eval::bind, c.object(s, Undefined, true, room), other.object(s, Undefined, true, room));
+                Refl()
+            },
+            RunStep(op) => c.quiet_instruction(s, id, g, op, hooks, room),
+        }
+    }
+
+    theorem Client::quiet<Q, X>(
+        c: Client<Q, X>, s: Heap<Q, X>, receiver: Value, sent: Option<Value>, brand: Option<JSString>,
+        hooks: Calls<Heap<Q, X>>,
+        room: Dictionary::Space(s),
+    ): c.normal_resume(receiver, sent, brand).run(s) =
+        c.replace_hooks(hooks).normal_resume(receiver, sent, brand).run(s)
+    {
+        rw(normal_resume, verdict, verdict);
+        match classify(world(s).fields(), receiver, brand) {
+            Err(_) => Refl(),
+            Ok(r) => c.quiet_resume(s, r.id, r.slots, sent, hooks, room),
+        }
+    }
+}

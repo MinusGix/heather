@@ -1,0 +1,27 @@
+// Translated from tc39/ecma262@0248456c758431e4bb8e5d26333ff1865123c9cd, spec.html.
+// © 2026 Ecma International. See LICENSE-ECMA. Regenerate with scripts/ecma-import/translate.py --write.
+import self::generator_activation;
+
+// ECMA-262 #sec-generatoryield
+namespace Generator {
+    fn Activation::synchronous<Q>(a: Activation<Q>, async_slot: ℕ → Bool) → Sort {
+        a.frame.top.generator = Some(a.id) ∧ kind(a.frame.top, async_slot) = Synchronous
+    }
+
+    fn Activation::give<Q, X>(
+        a: Activation<Q>,
+        s: Heap<Q, X>,
+        result: ℕ,
+        k: Resume<Q>,
+    ) → (Result<Value, Value> × Heap<Q, X>) {
+        let t := a.leave(s, SuspendedYield(k));
+        (Completion::normal(Object(result)), t)
+    }
+
+    fn Slots::continue_with<Q>(g: Slots<Q>, resume: Resume<Q>, message: Message) → Instruction<Q> {
+        match resume(message) {
+            Err(e) => End(Err(e)),
+            Ok(q) => g.body.step(q),
+        }
+    }
+}

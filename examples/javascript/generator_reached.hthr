@@ -1,0 +1,99 @@
+// Establish reachability from CreateIteratorFromClosure and one
+// successful yield. No initial generator entry is assumed.
+import self::generator_message;
+
+namespace Generator {
+    fn issued<Q, X>(c: Client<Q, X>, which: IteratorKind, proto: ℕ, body: Code<Q>) → Eval<Heap<Q, X>, Value> {
+        let i <- create<Q, X>(body, Some(c.method(which).brand), proto, None);
+        c.builtin_next(which, Object(i))
+    }
+
+    fn started<Q, X>(c: Client<Q, X>, s: Heap<Q, X>, which: IteratorKind, body: Code<Q>) → Slots<Q> {
+        saved(world(s).stack.top, s.heap.extra.next, body, Some(c.method(which).brand))
+    }
+
+    fn paused<Q, X>(
+        c: Client<Q, X>,
+        which: IteratorKind,
+        s: Heap<Q, X>,
+        proto: ℕ,
+        body: Code<Q>,
+        v: Value,
+        k: Resume<Q>,
+    ) → Heap<Q, X> {
+        let t := prepared(s, body, Some(c.method(which).brand), proto, None);
+        c.publish(t, s.heap.extra.next, started(c, s, which, body), SuspendedYield(k), v, false)
+    }
+
+    theorem reached<Q, X>(
+        c: Client<Q, X>, which: IteratorKind, s: Heap<Q, X>, proto: ℕ, body: Code<Q>, v: Value, k: Resume<Q>,
+        start: body.step(body.capture) = YieldValue(v, false, k),
+        ok: Ready(s),
+    ): let i := s.heap.extra.next;
+        let t := paused(c, which, s, proto, body, v, k);
+        let g := started(c, s, which, body) with { phase = SuspendedYield(k) };
+        issued(c, which, proto, body).run(s) = (Ok(Object(Succ(i))), t)
+            ∧ world(t).generators(i) = Some(g)
+            ∧ world(t).stack = (world(s).stack with { suspended = false })
+    {
+        let b := Some(c.method(which).brand);
+        let i := s.heap.extra.next;
+        let t := prepared(s, body, b, proto, None);
+        let g := started(c, s, which, body);
+        have here := new_slots(s, body, b, proto, None);
+        have room := creation_ready(s, body, b, proto, None, ok);
+        have step := c.internal_step(which, t, i, g, here.right.right.left, Refl());
+        have action: g.request(None) = RunStep(YieldValue(v, false, k)) := { rw(start.symm); Refl() };
+        rw(Client::resume, action) in step;
+        have first: issued(c, which, proto, body).run(s) =
+            (Ok(Object(Succ(i))), paused(c, which, s, proto, body, v, k)) := {
+                rw(issued, Eval::bind, created);
+                step.trans(c.yielded(t, i, g, v, false, k, room.room))
+            };
+        ⟨first, c.current(t, i, g, SuspendedYield(k), v, false), Refl()⟩
+    }
+
+    theorem on_second_call<Q, X>(
+        c: Client<Q, X>, which: IteratorKind, s: Heap<Q, X>, proto: ℕ, body: Code<Q>, v: Value, k: Resume<Q>,
+        start: body.step(body.capture) = YieldValue(v, false, k),
+        ok: Ready(s),
+    ): let i := s.heap.extra.next;
+        let t := issued(c, which, proto, body).run(s).snd;
+        let g := started(c, s, which, body) with { phase = SuspendedYield(k) };
+        g.transfer(None) = ToYield(k, Ok(None))
+            ∧ advertised(Ok(None)) = false
+            ∧ c.builtin_next(which, Object(i)).run(t) = c.run(activate(t, i, g), g.continue_with(k, Ok(None)), t)
+    {
+        let first := reached(c, which, s, proto, body, v, k, start, ok);
+        let t := paused(c, which, s, proto, body, v, k);
+        let g := started(c, s, which, body) with { phase = SuspendedYield(k) };
+        rw(first.left);
+        outside_signature(c, which, t, s.heap.extra.next, g, k, first.right.left, Refl(), Refl())
+    }
+
+    // If the continuation discards a normal value (the source says
+    // Perform), repairing the message instead of the signature has
+    // the same externally observable result on this branch.
+    theorem discarded<Q, X>(
+        c: Client<Q, X>, which: IteratorKind, s: Heap<Q, X>, i: ℕ, g: Slots<Q>, k: Resume<Q>,
+        found: world(s).generators(i) = Some(g),
+        brand: g.brand = Some(c.method(which).brand),
+        waiting: g.phase = SuspendedYield(k),
+        ignore: k(Ok(None)) = k(Ok(Some(Undefined))),
+    ): c.builtin_next(which, Object(i)).run(s) =
+        c.normal_resume(Object(i), Some(Undefined), Some(c.method(which).brand)).run(s)
+    {
+        have actual := outside_signature(c, which, s, i, g, k, found, brand, waiting);
+        have change := c.normal_entry(s, i, g, Some(Undefined), Some(c.method(which).brand), found, brand);
+        have selection: g.request(Some(Undefined)) = RunStep(g.continue_with(k, Ok(Some(Undefined)))) := {
+            rw(Slots::request, public_reply(g, k, Undefined, waiting).left);
+            Refl()
+        };
+        have same: g.continue_with(k, Ok(None)) = g.continue_with(k, Ok(Some(Undefined))) := {
+            rw(Slots::continue_with, ignore);
+            Refl()
+        };
+        rw(actual.right.right, same, change, Client::resume, selection);
+        Refl()
+    }
+}
