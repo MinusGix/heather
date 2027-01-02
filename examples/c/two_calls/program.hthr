@@ -1,0 +1,111 @@
+// Forms emitted for a call with four integer-class parameters followed
+// by a tail call on the third parameter. Both displacements stay symbolic.
+export import examples::c::caller::program;
+export import examples::c::relay::program;
+export import examples::c::tactic::callee;
+export import examples::c::tactic::unwind;
+import std::data::list::list;
+import x86::Base::Size;
+import x86::State::Regs;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Thread::Asm;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::View::{ View };
+
+namespace C::Object::TwoCalls {
+    inductive Form {
+        sysv,
+        win_bx,
+        win_si,
+    }
+
+    namespace Form(k: Form) {
+        fn abi → Target {
+            match k {
+                sysv => Target::sysv,
+                _ => Target::windows,
+            }
+        }
+
+        fn slot(v: View) → Linear {
+            match k {
+                win_si => v.gpr.rsi,
+                _ => v.gpr.rbx,
+            }
+        }
+
+        fn argument(v: View) → Linear {
+            match k {
+                sysv => v.gpr.rdx,
+                _ => v.gpr.r8,
+            }
+        }
+
+        fn held(s: Saved, o: Work::Other) → Linear {
+            match k {
+                win_si => o.rsi,
+                _ => s.rbx,
+            }
+        }
+
+        fn resume → ℕ {
+            match k {
+                sysv => 9,
+                _ => 13,
+            }
+        }
+
+        fn size → ℕ {
+            match k {
+                sysv => 18,
+                _ => 26,
+            }
+        }
+
+        fn code(a, b: ℕ) → Code {
+            let reserve := asm([0x48, 0x83, 0xec, 32], Relay::adjust_stack(AluOp::sub, 32));
+            let release := asm([0x48, 0x83, 0xc4, 32], Relay::adjust_stack(AluOp::add, 32));
+            let push := asm([0x53], Caller::push(Gpr::rbx));
+            let pop := asm([0x5b], Caller::pop(Gpr::rbx));
+            let call := Relay::call(a);
+            let tail := Relay::jump(b);
+            match k {
+                sysv => [
+                    push, asm([0x48, 0x89, 0xd3], Asm::mov(Size::b64, Gpr::rbx, Gpr::rdx)), call,
+                    asm([0x48, 0x89, 0xdf], Asm::mov(Size::b64, Gpr::rdi, Gpr::rbx)), pop, tail,
+                ],
+                win_bx => [
+                    push, reserve, asm([0x4c, 0x89, 0xc3], Asm::mov(Size::b64, Gpr::rbx, Gpr::r8)), call,
+                    asm([0x48, 0x89, 0xd9], Asm::mov(Size::b64, Gpr::rcx, Gpr::rbx)), release, pop, tail,
+                ],
+                win_si => [
+                    asm([0x56], Caller::push(Gpr::rsi)), reserve,
+                    asm([0x4c, 0x89, 0xc6], Asm::mov(Size::b64, Gpr::rsi, Gpr::r8)), call,
+                    asm([0x48, 0x89, 0xf1], Asm::mov(Size::b64, Gpr::rcx, Gpr::rsi)), release,
+                    asm([0x5e], Caller::pop(Gpr::rsi)), tail,
+                ],
+            }
+        }
+
+        fn keep(s: Saved, o: Work::Other) → List<Linear> {
+            let rest := [s.rbp, s.r12, s.r13, s.r14, s.r15];
+            match k {
+                sysv => rest,
+                win_bx => [o.rdi, o.rsi, ..rest],
+                win_si => [o.rdi, s.rbx, ..rest],
+            }
+        }
+
+        fn frame → Work::Activation {
+            Work::Activation::mk(k.abi(), λ v => [k.slot(v)], Work::home(k.abi()), k.keep)
+        }
+
+        theorem layout(v: View): Work::FrameLayout(k.frame(), v) {
+            match k {
+                _ => by c_stack_layout(v),
+            }
+        }
+    }
+}

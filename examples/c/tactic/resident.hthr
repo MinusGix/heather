@@ -1,0 +1,30 @@
+// Recover a register equation from the projection of nonvolatile
+// state saved by a caller. Both sides must be at the same list index.
+export import examples::c::owner::nonvolatile;
+import std::data::list::list;
+
+namespace C::Object::Work {
+    class SameSlot(xs, ys: List<Linear>, x, y: Linear) {
+        proof: xs = ys → x = y,
+    }
+
+    inst fn further(
+        { xs, ys: List<Linear> },
+        { a, b, x, y: Linear },
+        inst p: SameSlot(xs, ys, x, y),
+    ) → SameSlot([a, ..xs], [b, ..ys], x, y) {
+        SameSlot::mk(λ eq => p.proof(cons_inj(eq).snd))
+    }
+
+    inst fn slot_zero({ xs, ys: List<Linear> }, { x, y: Linear }) → SameSlot([x, ..xs], [y, ..ys], x, y) {
+        SameSlot::mk(λ eq => cons_inj(eq).fst)
+    }
+}
+
+theorem c_resident(
+    { left, right: C::Object::Work::Resident }, { x, y: Linear },
+    stable: left = right,
+    inst at: C::Object::Work::SameSlot(left.regs, right.regs, x, y),
+): x = y {
+    at.proof(cong_fn(λ (s: C::Object::Work::Resident) => s.regs, stable))
+}

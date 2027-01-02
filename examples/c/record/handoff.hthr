@@ -57,6 +57,35 @@ namespace C::Source::Records::Named {
                 → Eventually(own, Joined(t, first, second, left, right, saved, s, m, map, own, v), v)
     }
 
+    // Expose the exact second entry to the caller's continuation.
+    // Its stack and nonvolatile registers can establish an outer return.
+    theorem Chain::resume(
+        { t: Object::Target }, { first, second: Invocation }, { left, right: Binary }, { saved: Questions },
+        chain: Chain(Call::model(t), first, second, saved),
+        end: Runs(t, second, right),
+        { s: Store::Space }, { m: Store::Pointers::Heap }, { map: Object::Transfer::Layout(s) }, { own: Rights },
+        { v, u, w: View },
+        live: Writable(Call::model(t), first.src, first.args, s, first.id),
+        before: Ran(t, first, left, s, m, map, v, u),
+        between: Reentered(t, second, right, s, map, own, u, w),
+        { Q: View → Sort },
+        next: (z: View) → Ran(t, second, right, s, before.source().out, map, w, z)
+            → Joined(t, first, second, left, right, saved, s, m, map, own, v, z)
+            → Eventually(own, Q, z),
+    ): Eventually(own, Q, w) {
+        have grant := chain.follows.shared.writable(live);
+        have known := chain.follows.inputs(before.source().out, before.source().fields);
+        have ready := between.memory(before.memory);
+        have back := between.ready.execute(end, ready, grant, known);
+        Eventually::then(own := own, v := w,
+            P := Ran(t, second, right, s, before.source().out, map, w), Q := Q, back,
+            λ z after => next(z, after, Joined::mk(u, w, before, between, after,
+                Each::map(P := Inherited(Call::model(t), first, second), chain.survives,
+                    λ _ _ h => h.unchanged.observed(
+                        h.supplied.value(before.source().out, before.source().fields), grant, after.result,
+                    )))))
+    }
+
     theorem Chain::join(
         { t: Object::Target }, { first, second: Invocation }, { left, right: Binary }, { saved: Questions },
         chain: Chain(Call::model(t), first, second, saved),
@@ -65,22 +94,11 @@ namespace C::Source::Records::Named {
     ): Together(t, first, second, left, right, saved) {
         λ s m map own v entry memory live init bridge => {
             let goal := Joined(t, first, second, left, right, saved, s, m, map, own, v);
-            have grant := chain.follows.shared.writable(live);
             Eventually::then(own := own, v := v, P := Ran(t, first, left, s, m, map, v), Q := goal,
                 entry.execute(begin, memory, live, init), λ u before => {
-                    have known := chain.follows.inputs(before.source().out, before.source().fields);
                     Eventually::then(own := own, v := u, P := Reentered(t, second, right, s, map, own, u), Q := goal,
-                        bridge(u, before), λ w between => {
-                            have ready := between.memory(before.memory);
-                            have back := between.ready.execute(end, ready, grant, known);
-                            Eventually::weaken(own := own, v := w,
-                                P := Ran(t, second, right, s, before.source().out, map, w), Q := goal, back,
-                                λ _ after => Joined::mk(u, w, before, between, after,
-                                    Each::map(P := Inherited(Call::model(t), first, second), chain.survives,
-                                        λ _ _ h => h.unchanged.observed(
-                                            h.supplied.value(before.source().out, before.source().fields), grant, after.result,
-                                        ))))
-                        })
+                        bridge(u, before), λ _ between =>
+                        chain.resume(end, live, before, between, Q := goal, λ z _ h => Eventually::now(z, h)))
                 })
         }
     }

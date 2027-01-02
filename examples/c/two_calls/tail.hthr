@@ -1,0 +1,53 @@
+// Direct jump to the second function. No instruction between the
+// first return and the second entry writes memory.
+export import self::restore;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Program;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::TwoCalls {
+    struct Forwarded(r: Routine, v, z, u: View) {
+        pc: u.rip = r.last.relative(v.rip),
+        argument: r.form.abi().first(u) = r.form.argument(v),
+        memory: u.mem = z.mem,
+        outer: Work::Sibling(r.form.abi(), v, u),
+    }
+
+    theorem Leaving::jump(
+        { r: Routine }, { v, z, w: View },
+        h: Leaving(r.form, v, z, w),
+    ): Forwarded(r, v, z, w.at(r.last.relative(v.rip))) {
+        have arg: r.form.abi().first(w.at(r.last.relative(v.rip))) = r.form.argument(v) := {
+            have no_change: (t: Target) → t.first(w.at(r.last.relative(v.rip))) = t.first(w) :=
+                λ t => match t {
+                    _ => Refl(),
+                };
+            no_change(r.form.abi()).trans(h.argument)
+        };
+        have same: (t: Target) → Work::extra(t, w.at(r.last.relative(v.rip))) = Work::extra(t, w) :=
+            λ t => match t {
+                _ => Refl(),
+            };
+        Forwarded::mk(Refl(), arg, h.memory, Work::Sibling::mk(h.outer.stack, h.outer.address,
+            h.outer.saved, same(r.form.abi()).trans(h.outer.extra), h.outer.kept, h.outer.up))
+    }
+
+    theorem Routine::forward(
+        r: Routine, { own: Rights }, v, z: View,
+        p: Program(own, v.rip, r.form.code(r.a, r.b)),
+        lands: r.last.relative(v.rip).to_nat() < 2^47,
+        resume: Work::Resumption(r.form.frame(), r.first, v, z, r.form.held, r.form.argument(v)),
+        h: Work::Home(own, v, r.form.frame().spills(v), z.mem),
+    ): Eventually(own, Forwarded(r, v, z), z) {
+        have at: z.rip = v.rip + bv(r.form.resume(), 64) := { rw(-r.resume); resume.pc };
+        let goal := Forwarded(r, v, z);
+        Eventually::then(own := own, v := z, P := Leaving(r.form, v, z), Q := goal,
+            restore(r.form, r.a, r.b, v, z, p, at, resume.stack, resume.up, h, resume.stable, resume.held),
+            λ w out => r.tail.step(own := own, base := v.rip, p, w, { rw(Reloc::Edge::origin, r.finish); out.pc },
+                lands, Q := goal, Leaving::jump(r := r, out)))
+    }
+}

@@ -1,0 +1,68 @@
+// Restore the caller's nonvolatile state before the tail jump.
+// The stack proof recovers both the saved register and the outer PC.
+export import self::enter;
+export import examples::c::tactic::sibling;
+import examples::c::tactic::resident;
+import examples::c::metrics::epilogue;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Program;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::TwoCalls {
+    struct Leaving(k: Form, v, z, w: View) {
+        pc: w.rip = v.rip + bv(k.size() - 5, 64),
+        argument: k.abi().first(w) = k.argument(v),
+        memory: w.mem = z.mem,
+        outer: Work::Sibling(k.abi(), v, w),
+    }
+
+    theorem restore(
+        { own: Rights }, k: Form, a, b: ℕ, v, z: View,
+        p: Program(own, v.rip, k.code(a, b)),
+        at: z.rip = v.rip + bv(k.resume(), 64),
+        sp: z.gpr.rsp = k.frame().sp(v),
+        up: z.flags.df = false,
+        h: Work::Home(own, v, k.frame().spills(v), z.mem),
+        stay: k.frame().stable(v, z),
+        held: k.held(z.saved(), Work::extra(k.abi(), z)) = k.argument(v),
+    ): Eventually(own, Leaving(k, v, z), z) {
+        have unwind := k.layout(v).restore(h, sp);
+        match k {
+            sysv => {
+                have stack: Work::Unwind(own, z.mem, v, z.gpr.rsp, [v.gpr.rbx]) :=
+                    { rw(Linear::plus_zero(z.gpr.rsp)) in unwind; unwind };
+                Program::run(own := own, base := v.rip, lines := Form::sysv.code(a, b), p,
+                    [13], Leaving(Form::sysv, v, z), 9, z, at, λ _ => (stack.left.read,
+                        Leaving::mk(Refl(), held, Refl(), Work::Sibling::mk(stack.right.left, stack.right.right.word,
+                            Work::Restored::saved(stack.left.word, by c_resident(stay), by c_resident(stay),
+                                by c_resident(stay), by c_resident(stay), by c_resident(stay)),
+                            Refl(),
+                            Work::Resident::controls(stay), up))))
+            },
+            win_bx => {
+                have stack: Work::Unwind(own, z.mem, v, z.gpr.rsp + bv(32, 64), [v.gpr.rbx]) := unwind;
+                Program::run(own := own, base := v.rip, lines := Form::win_bx.code(a, b), p,
+                    [21], Leaving(Form::win_bx, v, z), 13, z, at, λ _ => (stack.left.read,
+                        Leaving::mk(Refl(), held, Refl(), Work::Sibling::mk(stack.right.left, stack.right.right.word,
+                            Work::Restored::saved(stack.left.word, by c_resident(stay), by c_resident(stay),
+                                by c_resident(stay), by c_resident(stay), by c_resident(stay)),
+                            Work::Restored::windows(by c_resident(stay), by c_resident(stay), Work::Resident::vectors(stay)),
+                            Work::Resident::controls(stay), up))))
+            },
+            win_si => {
+                have stack: Work::Unwind(own, z.mem, v, z.gpr.rsp + bv(32, 64), [v.gpr.rsi]) := unwind;
+                Program::run(own := own, base := v.rip, lines := Form::win_si.code(a, b), p,
+                    [21], Leaving(Form::win_si, v, z), 13, z, at, λ _ => (stack.left.read,
+                        Leaving::mk(Refl(), held, Refl(), Work::Sibling::mk(stack.right.left, stack.right.right.word,
+                            Work::Restored::saved(by c_resident(stay), by c_resident(stay), by c_resident(stay),
+                                by c_resident(stay), by c_resident(stay), by c_resident(stay)),
+                            Work::Restored::windows(by c_resident(stay), stack.left.word, Work::Resident::vectors(stay)),
+                            Work::Resident::controls(stay), up))))
+            },
+        }
+    }
+}

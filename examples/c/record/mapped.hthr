@@ -1,0 +1,107 @@
+// Every byte in a checked field footprint belongs to a live C
+// allocation. Use a property of live addresses for all the fields.
+export import self::field_bytes;
+export import self::untouched;
+import std::core::option;
+import std::data::list::annotate;
+import std::data::list::equal;
+import std::data::list::list;
+import std::data::list::mem;
+import std::data::list::forall2;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Store::Writes {
+    theorem Grants::region(
+        { s: Space }, { xs: List<Put> },
+        live: Grants(s, xs),
+        { p: Put },
+        at: p ∈ xs,
+    ): Region(s, p.dst, p.value.width(), true) {
+        match xs generalizing (live, at) {
+            [] => match at {},
+            [y, .._] with (rest) => match at {
+                Inl(same) => { rw(same); live.left },
+                Inr(later) => rest(live.right, later),
+            },
+        }
+    }
+}
+
+namespace C::Source::Records::Named {
+    theorem selected_root(
+        { f: Interface }, { id: Text }, { base: Linear }, { fs: Fields }, { rs: List<Range> },
+        found: areas(f, id, base, fs) = Some(rs),
+        { e: Text × Change },
+        used: e ∈ fs,
+        { p: Place },
+        at: f.select(e.fst) = Some(p),
+    ): p.fst = id {
+        match fs generalizing (rs, found, used) {
+            [] => match used {},
+            [x, .._] with (more) => {
+                rw(areas) in found;
+                have ⟨q, here, guard⟩ := Option::bind_split(_, _, _, found);
+                have ⟨ok, tail⟩ := Option::bind_guard_some(_, _, _, guard);
+                match used {
+                    Inl(first) => {
+                        rw(-first) in here;
+                        rw(Option::some_inj(at.symm.trans(here)));
+                        same_lists(q.fst, id).left(ok)
+                    },
+                    Inr(rest) => {
+                        have ⟨_, later, _⟩ := Option::bind_split(_, _, _, tail);
+                        more(_, later, rest)
+                    },
+                }
+            },
+        }
+    }
+
+    theorem Certified::region(
+        { model: DataModel }, { src, id: Text }, { a: Args }, { fs: Fields },
+        cert: Certified(model, src, a, id, fs),
+        { s: Store::Space },
+        live: Writable(model, src, a, s, id),
+        { e: Text × Change },
+        used: e ∈ fs,
+        { p: Place },
+        at: locate(model, src, e.fst) = Some(p),
+    ): Store::Region(s, address(a, p), p.snd.kind.width(), true) {
+        have all: Resolves(model, src, a, fs, cert.changes) := cert.resolved;
+        have ⟨x, included, bound⟩ := Forall2::mem_left(all, used);
+        have value := cong_fn(Store::Writes::FieldChange::result, bound.effect).trans(e.snd.writes(a, bound.place));
+        have granted := cert.grants(s, live).region(Mem::map.mpr(⟨x, included, value⟩));
+        rw(Option::some_inj(at.symm.trans(bound.found)), bound.typed);
+        rw(destination, width) in granted;
+        granted
+    }
+
+    theorem Certified::mapped(
+        { model: DataModel }, { src, id: Text }, { a: Args }, { fs: Fields },
+        cert: Certified(model, src, a, id, fs),
+        { s: Store::Space },
+        live: Writable(model, src, a, s, id),
+        { map: Object::Transfer::Layout(s) }, { rs: List<Range> },
+        found: footprint(model, src, id, map.at(a.base(id)), fs) = Some(rs),
+        P: Linear → Sort,
+        property: (p: Store::Address) → Object::Transfer::Live(s, p) → P(map.at(p)),
+    ): OnFields(model, src, map.at(a.base(id)), fs, P) {
+        rw(footprint) in found;
+        have ⟨f, sig, exact⟩ := Option::bind_split(_, _, _, found);
+        λ e used p at i inside => {
+            have region := cert.region(live, used, at);
+            rw(locate, sig, Option::bind_ret_l) in at;
+            have same := selected_root(exact, used, at);
+            have eq: map.at(address(a, p)) = map.at(a.base(id)) + bv(p.snd.at, 64) := {
+                rw(address, same);
+                map.index(a.base(id), p.snd.at)
+            };
+            rw(-eq) in inside;
+            have point := Object::Transfer::live_at(region, Bits::toNat(i - map.at(address(a, p))), inside);
+            have result := property(_, point);
+            rw(map.recover) in result;
+            result
+        }
+    }
+}

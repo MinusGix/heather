@@ -1,0 +1,42 @@
+// Save one nonvolatile register and keep the incoming argument list
+// intact. Only the direction flag must already be clear.
+export import self::program;
+export import self::jump;
+export import examples::c::record::arguments;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Program;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::TwoCalls {
+    struct Prepared(k: Form, v, w: View) {
+        site: w.rip = v.rip + bv(k.resume() - 5, 64),
+        sp: w.gpr.rsp = k.frame().sp(v),
+        memory: w.mem = k.frame().saved(v).mem,
+        stable: k.frame().stable(v, w),
+        held: k.held(w.saved(), Work::extra(k.abi(), w)) = k.argument(v),
+        args: Source::Records::Call::registers(k.abi(), w) = Source::Records::Call::registers(k.abi(), v),
+        up: w.flags.df = v.flags.df,
+    }
+
+    theorem prepare(
+        { own: Rights }, k: Form, a, b: ℕ, v: View,
+        p: Program(own, v.rip, k.code(a, b)),
+        save: Work::begin(v).Writes(own, k.frame().spills(v)),
+    ): Eventually(own, Prepared(k, v), v) {
+        match k {
+            sysv => Program::run(own := own, base := v.rip, lines := Form::sysv.code(a, b), p,
+                [4], Prepared(Form::sysv, v), 0, v, Linear::plus_zero(v.rip).symm,
+                λ _ => (save.left, Prepared::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))),
+            win_bx => Program::run(own := own, base := v.rip, lines := Form::win_bx.code(a, b), p,
+                [8], Prepared(Form::win_bx, v), 0, v, Linear::plus_zero(v.rip).symm,
+                λ _ => (save.left, Prepared::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))),
+            win_si => Program::run(own := own, base := v.rip, lines := Form::win_si.code(a, b), p,
+                [8], Prepared(Form::win_si, v), 0, v, Linear::plus_zero(v.rip).symm,
+                λ _ => (save.left, Prepared::mk(Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl()))),
+        }
+    }
+}

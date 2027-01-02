@@ -1,0 +1,61 @@
+// Run the first direct call, including the write of the return PC.
+// Keep the relation to the original argument registers for C binding.
+export import self::prepare;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Program;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Object::TwoCalls {
+    struct Routine {
+        form: Form,
+        a: ℕ,
+        b: ℕ,
+        first: Reloc::Edge,
+        last: Reloc::Edge,
+        resume: first.next = form.resume(),
+        finish: last.next = form.size(),
+        call: Reloc::Site(form.code(a, b), first),
+        tail: Reloc::TailSite(form.code(a, b), last),
+    }
+
+    struct Entered(k: Form, edge: Reloc::Edge, v, u: View) {
+        at: Returning::Enter(edge, v.rip, k.frame().sp(v), k.frame().saved(v).mem, u),
+        stable: k.frame().stable(v, u),
+        held: k.held(u.saved(), Work::extra(k.abi(), u)) = k.argument(v),
+        args: Source::Records::Call::registers(k.abi(), u) = Source::Records::Call::registers(k.abi(), v),
+    }
+
+    theorem Prepared::enter(
+        { k: Form }, { v, w: View },
+        h: Prepared(k, v, w),
+        e: Reloc::Edge,
+        up: v.flags.df = false,
+    ): Entered(k, e, v, e.arrive(v.rip, w)) {
+        have step: Returning::Enter(e, v.rip, k.frame().sp(v), k.frame().saved(v).mem, e.arrive(v.rip, w)) :=
+            Returning::Enter::mk(Refl(), { rw(Reloc::Edge::arrive, View::called, View::pushed, View::down, h.sp); Refl() },
+                { rw(Reloc::Edge::arrive, View::called, View::pushed, View::down, h.sp, h.memory); Refl() }, h.up.trans(up));
+        match k {
+            _ => Entered::mk(step, h.stable, h.held, h.args),
+        }
+    }
+
+    theorem Routine::enter(
+        r: Routine, { own: Rights }, v: View,
+        p: Program(own, v.rip, r.form.code(r.a, r.b)),
+        up: v.flags.df = false,
+        save: Work::begin(v).Writes(own, r.form.frame().spills(v)),
+        room: Returning::At(own, r.first, v.rip, r.form.frame().sp(v)),
+    ): Eventually(own, Entered(r.form, r.first, v), v) {
+        let goal := Entered(r.form, r.first, v);
+        Eventually::then(own := own, v := v, P := Prepared(r.form, v), Q := goal,
+            prepare(r.form, r.a, r.b, v, p, save), λ w h =>
+            r.call.step(own := own, base := v.rip, p, w,
+                { rw(Reloc::Edge::origin, r.resume); h.site },
+                { rw(View::down, h.sp); room.slot }, room.destination, Q := goal, h.enter(r.first, up)))
+    }
+}
