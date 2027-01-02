@@ -1,6 +1,7 @@
 """Generate one proof for each triple of caller and callee builds."""
 
 IMPORTS = """import self::chain;
+import self::pairs;
 import self::caller;
 import self::images;
 import self::relocated;

@@ -151,8 +151,8 @@ class Plan:
             run{left}({self.first.args}), run{right}({self.use}))
     }}""", name
 
-    def emit(self, left, right):
-        sections = [self.source()]
+    def emit(self, left, right, imported):
+        sections = [f"namespace {self.name} {{" if imported else self.source()]
         goals = ["share", "chain", "execute"]
         pairs = []
         for group, before in [(left, True), (right, False)]:
@@ -171,16 +171,20 @@ class Plan:
         return "\n\n".join(sections) + "\n}", [self.name + "::" + name for name in goals], info
 
 
-def proof(plans, first, second):
+def proof(plans, first, second, *, imported=False):
     require({s.model for s in first} == {s.model for s in second}, "each object needs a partner with the same ABI")
     sections = [SOURCE]
+    if imported:
+        sections.append("import self::chain;")
     roots = ["C::Source::Records::Named::Chain::execute"]
     if first:
         sections.append(MACHINE)
         roots.extend(["C::Source::Records::Named::Chain::join", "C::Source::Records::Named::Joined::source"])
     checked = {}
     for key, p in plans.items():
-        code, names, checked[key] = p.emit([s for s in first if s.model == key], [s for s in second if s.model == key])
+        left = [s for s in first if s.model == key]
+        right = [s for s in second if s.model == key]
+        code, names, checked[key] = p.emit(left, right, imported)
         sections.append(code)
         roots.extend(names)
     return "\n\n".join(sections) + "\n", roots, checked

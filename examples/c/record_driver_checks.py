@@ -12,6 +12,7 @@ from record_text import declarations
 from spelling import propose, quote
 
 HEADER = """import self::chain;
+import self::pairs;
 import examples::c::tactic::placed;
 import examples::c::decode::block;
 import std::data::list::list;

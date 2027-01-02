@@ -88,11 +88,18 @@ def run(args):
     generated = {}
     left, source, one = first.generate(args, "first", 0, generated)
     right, target, two = second.generate(args, "second", len(left), generated, queries)
-    text, goals, effects = chain.proof(plans, left, right)
+    # Keep the C caller independent of machine imports. A subsequent
+    # source question reuses exactly this proof, even on a large build.
+    split = bool(driver and (args.compile or args.caller_object))
+    text, goals, effects = chain.proof(plans, left, right, imported=split)
     roots = list(dict.fromkeys(source + target + goals))
     main = out / "chain.hthr"
-    main.write_text(text)
-    generated[main] = text
+    generated[main] = chain.proof(plans, [], [])[0] if split else text
+    main.write_text(generated[main])
+    if split:
+        pairs = out / "pairs.hthr"
+        pairs.write_text(text)
+        generated[pairs] = text
     details = {}
     if driver:
         main, extra, details["driver"], items = record_driver.build(args, driver, plans, one, two, generated)
