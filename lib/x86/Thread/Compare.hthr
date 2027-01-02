@@ -1,6 +1,6 @@
 // Facts about words that programs need: what a condition says after CMP, and a few identities. This
 // file is ours.
-import std::core::bool::{ impossible_tf };
+import std::core::bool;
 import std::data::bitvec;
 import std::num;
 import std::tactic;
@@ -8,6 +8,7 @@ import x86::Arith::Scalar;
 import x86::Base::Bits;
 import x86::Init::Basic;
 import x86::Std::BitVec;
+import x86::Std::Nat;
 import x86::Thread::Machine::Lists::{ self_nat };
 
 namespace Compare {
@@ -37,17 +38,109 @@ namespace Compare {
         Bits::msb(((a.complement()) & b) | (((a.complement()) | b) & (a - b)))
     }
 
+    // At a single bit the difference determines the borrow out,
+    // given the two input bits. Apply this at the last subtraction.
+    priv fn flag(a, b, diff: Bool) → Bool { (! a && b) || ((! a || b) && diff) }
+
+    priv theorem digit(a, b, c: Bool): flag(a, b, BitVec::sum_bit(a, b, c)) = BitVec::borrow_next(a, b, c) {
+        match a {
+            false => match b {
+                false => match c {
+                    false => Refl(),
+                    true => Refl(),
+                },
+                true => match c {
+                    false => Refl(),
+                    true => Refl(),
+                },
+            },
+            true => match b {
+                false => match c {
+                    false => Refl(),
+                    true => Refl(),
+                },
+                true => match c {
+                    false => Refl(),
+                    true => Refl(),
+                },
+            },
+        }
+    }
+
+    priv theorem last_borrow(k: ℕ, x, y: BitVec(Succ(k)), c: Bool):
+        flag(x.bit_at(k), y.bit_at(k), x.sub_bits(y, c).bit_at(k)) = x.borrow_out(y, c)
+    {
+        match k generalizing (x, y, c) {
+            0 => {
+                rw(-BitVec::cons_head_tail(x), -BitVec::cons_head_tail(y), BitVec::zero_width(x.tail_bits()));
+                digit(x.head_bit(), y.head_bit(), c)
+            },
+            j + 1 with (ih) => {
+                rw(-BitVec::cons_head_tail(x), -BitVec::cons_head_tail(y));
+                ih(x.tail_bits(), y.tail_bits(), BitVec::borrow_next(x.head_bit(), y.head_bit(), c))
+            },
+        }
+    }
+
+    priv theorem high_flag(n: ℕ, x, y, d: BitVec(n), k: ℕ, bit: k < n):
+        ((x.complement() & y) | ((x.complement() | y) & d)).bit_at(k) = flag(x.bit_at(k), y.bit_at(k), d.bit_at(k))
+    {
+        rw(flag, BitVec::bit_at_bor, BitVec::bit_at_band, BitVec::bit_at_band, BitVec::bit_at_bor, BitVec::bit_at_complement(n, x, k, bit));
+        Refl()
+    }
+
+    theorem borrow_below(k: ℕ, x, y: Bits(Succ(k))): borrow(x, y) = blt(x.to_nat(), y.to_nat()) {
+        have h: borrow(x, y) = x.borrow_sub_bit(y) :=
+            high_flag(Succ(k), x, y, x - y, k, le_refl(Succ(k))).trans(last_borrow(k, x, y, false));
+        have exact := BitVec::borrow_sub_bit_true_iff(Succ(k), x, y);
+        rw(h);
+        if lt: x.to_nat() < y.to_nat() {
+            exact.mpr(lt).trans(leb_true(lt).symm)
+        } else {
+            have no: x.borrow_sub_bit(y) = false := Bool::eq_false_of_not_true(λ yes => lt(exact.mp(yes)));
+            no.trans(Decide::bit_of_not(Nat::le_decide, lt).symm)
+        }
+    }
+
+    theorem flags_le(k: ℕ, x, y: Bits(Succ(k))):
+        (borrow(x, y) || beq(x - y, bv(0, Succ(k)))) = ble(x.to_nat(), y.to_nat())
+    {
+        rw(borrow_below(k, x, y));
+        if lt: x.to_nat() < y.to_nat() {
+            have lhs: blt(x.to_nat(), y.to_nat()) = true := leb_true(lt);
+            rw(lhs);
+            leb_true(le_of_lt(lt)).symm
+        } else {
+            have lhs: blt(x.to_nat(), y.to_nat()) = false := Decide::bit_of_not(Nat::le_decide, lt);
+            rw(lhs);
+            if le: x.to_nat() <= y.to_nat() {
+                have same := BitVec::to_nat_inj(le_antisym(le, le_of_not_lt(_, _, lt)), x := x, y := y);
+                rw(same, BitVec::sub_eq_add_neg(y, y), BitVec::add_neg(y), same_zero);
+                leb_true(le_refl(y.to_nat())).symm
+            } else {
+                have not_equal: beq(x - y, bv(0, Succ(k))) = false :=
+                    Bool::eq_false_of_not_true(λ h => {
+                        have same := equal(x, y, h);
+                        rw(same) in le;
+                        le(le_refl(_))
+                    });
+                rw(not_equal);
+                Decide::bit_of_not(Nat::le_decide, le).symm
+            }
+        }
+    }
+
     // JB and JAE: the carry says which is smaller, without signs.
-    theorem below64(a, b: Bits(64)): borrow(a, b) = blt(a.to_nat(), b.to_nat()) { by bv_decide }
+    theorem below64(a, b: Bits(64)): borrow(a, b) = blt(a.to_nat(), b.to_nat()) { borrow_below(63, a, b) }
 
     // The flags of a comparison say `below` or `equal`.
     theorem up_to64(a, b: Bits(64)): (borrow(a, b) || beq(a - b, bv(0, 64))) = ble(a.to_nat(), b.to_nat()) {
-        by bv_decide
+        flags_le(63, a, b)
     }
 
-    theorem below32(a, b: Bits(32)): borrow(a, b) = blt(a.to_nat(), b.to_nat()) { by bv_decide }
+    theorem below32(a, b: Bits(32)): borrow(a, b) = blt(a.to_nat(), b.to_nat()) { borrow_below(31, a, b) }
 
-    theorem below8(a, b: Bits(8)): borrow(a, b) = blt(a.to_nat(), b.to_nat()) { by bv_decide }
+    theorem below8(a, b: Bits(8)): borrow(a, b) = blt(a.to_nat(), b.to_nat()) { borrow_below(7, a, b) }
 }
 
 namespace Bits {

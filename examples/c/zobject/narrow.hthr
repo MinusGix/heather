@@ -7,19 +7,23 @@ import std::word;
 import std::data::bitvec::resize;
 
 namespace C::ZObject::Windows {
-    fn maximum → u64 { 4294967295 }
+    fn maximum → u64 { BitVec::all_ones(n := 32).resize(64) }
+
+    theorem top: maximum.to_nat() = Source::Limit::maximum(32) {
+        BitVec::resize_to_nat(32, 64, by omega, BitVec::all_ones).trans(Source::Limit::last(32))
+    }
 
     fn clip(x: u64) → u64 {
-        if ! Nat::le_bool(x.to_nat(), 4294967295) { maximum } else { x }
+        if ! Nat::le_bool(x.to_nat(), maximum.to_nat()) { maximum } else { x }
     }
+
+    theorem room(a, b, w: ℕ, lo: a < 2 ^ w, hi: b < 2 ^ w): a + b < 2 ^ Succ(w) { rw(pow_two_succ_add(w)); by omega }
 
     theorem fits(n: u32): Bound::formula(n.to_nat()) < 2 ^ 64 {
         have small := BitVec::to_nat_lt_pow(n);
-        have a := div_lt_of_lt_mul(n.to_nat(), 4096, 2 ^ 20, small);
-        have b := div_lt_of_lt_mul(n.to_nat(), 16384, 2 ^ 18, small);
-        have c := div_lt_of_lt_mul(n.to_nat(), 33554432, 2 ^ 7, small);
-        rw(Bound::formula, Bound::overhead);
-        by omega
+        have more := Bound::space(n.to_nat(), 30, small, by omega);
+        have sum := room(n.to_nat(), Bound::overhead(n.to_nat()), 32, small, more);
+        lt_of_lt_of_le(sum, pow_le_pow_r(2, 33, 64, by omega, by omega))
     }
 
     theorem sum(n: u32): Bound::wrapped(n.resize(64)).to_nat() = Bound::formula(n.to_nat()) {
@@ -34,22 +38,20 @@ namespace C::ZObject::Windows {
         Bound::exact(m, ok).trans(same)
     }
 
-    theorem minimum(x: u64): clip(x).to_nat() = Nat::min(4294967295, x.to_nat()) {
-        rw(clip);
-        match h: Nat::le_bool(x.to_nat(), 4294967295) {
-            true => min_eq_r(4294967295, x.to_nat(), le_of_leb(h)).symm,
+    theorem minimum(x: u64): clip(x).to_nat() = Nat::min(Source::Limit::maximum(32), x.to_nat()) {
+        rw(clip, top);
+        match h: Nat::le_bool(x.to_nat(), Source::Limit::maximum(32)) {
+            true => min_eq_r(Source::Limit::maximum(32), x.to_nat(), le_of_leb(h)).symm,
             false => {
-                have more: ¬(x.to_nat() <= 4294967295) := not_le_of_leb(h);
-                have at_least: 4294967295 <= x.to_nat() := by omega;
-                min_eq_l(4294967295, x.to_nat(), at_least).symm
+                have more: ¬(x.to_nat() <= Source::Limit::maximum(32)) := not_le_of_leb(h);
+                have at_least: Source::Limit::maximum(32) <= x.to_nat() := by omega;
+                top.trans(min_eq_l(Source::Limit::maximum(32), x.to_nat(), at_least).symm)
             },
         }
     }
 
     theorem value(n: u32): clip(Bound::wrapped(n.resize(64))) = Bound::narrow(n).resize(64) {
-        have hi := min_le_l(4294967295, Bound::formula(n.to_nat()));
-        have low: Bound::narrow(n).to_nat() = Nat::min(4294967295, Bound::formula(n.to_nat())) :=
-            BitVec::to_nat_of_nat(32, Nat::min(4294967295, Bound::formula(n.to_nat())), by omega);
+        have low := Saturation::value(32, Bound::formula(n.to_nat()));
         have sized := BitVec::resize_to_nat(32, 64, by omega, Bound::narrow(n));
         have eq := minimum(Bound::wrapped(n.resize(64)));
         rw(sum(n)) in eq;

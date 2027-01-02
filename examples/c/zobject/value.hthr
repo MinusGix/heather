@@ -13,11 +13,11 @@ import x86::Std::Nat;
 
 namespace C::ZObject {
     fn by_carry(n, sum: u64) → u64 {
-        if Compare::borrow(sum, n) { 18446744073709551615 } else { sum }
+        if Compare::borrow(sum, n) { BitVec::all_ones } else { sum }
     }
 
     fn by_no_carry(n, sum: u64) → u64 {
-        if ! Compare::borrow(sum, n) { sum } else { 18446744073709551615 }
+        if ! Compare::borrow(sum, n) { sum } else { BitVec::all_ones }
     }
 
     theorem same_test(n, sum: u64): by_no_carry(n, sum) = by_carry(n, sum) {
@@ -35,13 +35,13 @@ namespace C::ZObject {
         let args: Args(f.sig) := (n, ());
         let w := Bound::wrapped(n);
         have branch := Bound::decision(n, w);
-        have sum: f.Reaches(args, Bound::at_pc(1, w)) := f.ran(args, 1);
+        have sum := Bound::calculated(n);
         have test: Compare::borrow(w, n) = w.unsigned_lt_bit(n) := Compare::below64(w, n);
         have result: f.Ends(args, Ok(by_carry(n, w))) := {
             rw(by_carry, test);
             match h: w.unsigned_lt_bit(n) {
                 true => {
-                    sum.step(_, branch).step(State::stopped(Ok(18446744073709551615)))
+                    sum.step(_, branch).step(State::stopped(Ok(BitVec::all_ones)))
                 },
                 false => {
                     sum.step(_, branch).step(State::stopped(Ok(w)))
