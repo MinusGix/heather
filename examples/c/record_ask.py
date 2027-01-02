@@ -5,13 +5,11 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
-import sys
 from time import perf_counter_ns
 
-from k1 import ROOT, check, require, verify_replay
+from k1 import ROOT, require, verify_replay
 from lift_libuv import digest, save
-from proof_session import Session
-from rapid import slice_proof
+from proof_session import Session, check_selected, confirm, questions
 import record_chain_questions
 from record_proof import PREFIX
 import record_questions
@@ -116,11 +114,7 @@ def imports(folder, source_only):
     verify_replay(folder, entry[:-5], dict(report["full"], sha256=report["generated"][entry],
                                           wire_sha256=report["wire_sha256"]))
     replay = report["replay"]
-    require(digest(folder / entry[:-5] / "proof.k1") == replay["sha256"], "changed proof selection")
-    for mode in ("arena", "ref"):
-        r = replay[mode]
-        require(r["mode"] == mode and r["entries"] == replay["arena"]["entries"] > 0
-                and not (r["axioms"] or r["unfinished"] or r["dependent"]), f"incomplete {mode} replay")
+    check_selected(folder, entry[:-5], replay)
     inputs, modules, symbols, contexts = plan(report, set(replay["roots"]), source_only)
     hashes = {name: report["generated"][name] for name in modules}
     require(all(digest(folder / name) == value for name, value in hashes.items()), "changed import")
@@ -136,19 +130,6 @@ def unchanged(folder, out, info):
         require(digest(out / name) == digest(folder / name) == want, f"changed module {name}")
     for label, item in info["objects"].items():
         require(digest(Path(item["path"])) == item["sha256"], f"changed {label} object")
-
-
-def questions(lines):
-    if lines:
-        yield from lines
-    else:
-        while True:
-            try:
-                line = input("ask> " if sys.stdin.isatty() else "")
-            except EOFError:
-                return
-            if line.strip():
-                yield line.strip()
 
 
 def explanation(error):
@@ -239,12 +220,7 @@ def run(folder, out, lines, source_only):
     path, rows, names, timing, export = edit(out, lines, contexts, info)
     result = dict(inputs=info, timing=timing, questions=rows)
     if names:
-        wire = path.with_suffix(".k1")
-        standalone = check(path, wire=wire, seconds=900, arena_fuel=3_000_000_000)
-        require(wire.read_bytes() == export.read_bytes(), "editor and standalone proofs differ")
-        result.update(source_sha256=digest(path), wire_sha256=digest(wire), full=standalone,
-                      replay=slice_proof(path, wire, names, allow_partial=False, ref_fuel=250_000_000))
-        print(f"Identical exports. Both kernels checked {len(names)} claims.", flush=True)
+        result.update(confirm(path, export, names, 250_000_000))
     unchanged(folder, out, info)
     for row in rows:
         for snapshot in row.get("replacements", {}).values():

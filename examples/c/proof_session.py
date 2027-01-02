@@ -2,9 +2,42 @@
 
 import os
 import subprocess
+import sys
 
-from k1 import require
-from rapid import EXAMPLES
+from k1 import check, require
+from lift_libuv import digest
+from rapid import EXAMPLES, slice_proof
+
+
+def questions(lines):
+    if lines:
+        yield from lines
+    else:
+        while True:
+            try:
+                line = input("ask> " if sys.stdin.isatty() else "")
+            except EOFError:
+                return
+            if line.strip():
+                yield line.strip()
+
+
+def check_selected(folder, entry, replay):
+    require(digest(folder / entry / "proof.k1") == replay["sha256"], "changed proof selection")
+    for mode in ("arena", "ref"):
+        r = replay[mode]
+        require(r["mode"] == mode and r["entries"] == replay["arena"]["entries"] > 0
+                and not (r["axioms"] or r["unfinished"] or r["dependent"]), f"incomplete {mode} replay")
+
+
+def confirm(path, export, names, ref_fuel):
+    """Rebuild in a new process, compare the entire export and replay all named results."""
+    wire = path.with_suffix(".k1")
+    standalone = check(path, wire=wire, seconds=900, arena_fuel=3_000_000_000)
+    require(wire.read_bytes() == export.read_bytes(), "editor and standalone proofs differ")
+    replay = slice_proof(path, wire, names, allow_partial=False, ref_fuel=ref_fuel)
+    print(f"Identical exports. Both kernels checked {len(names)} claims.", flush=True)
+    return dict(source_sha256=digest(path), wire_sha256=digest(wire), full=standalone, replay=replay)
 
 
 class Session:
