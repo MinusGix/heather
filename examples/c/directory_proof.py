@@ -16,6 +16,22 @@ def csv(values):
     return ", ".join(map(str, values))
 
 
+def quoted(key, data):
+    """Keep the literal file and name only short runs of bytes.
+
+    During a drop or a field comparison the reference kernel can share
+    each named part. The parser still takes one list including padding.
+    """
+    step = 64
+    if len(data) <= step:
+        return bytes_term(key, data)
+    parts = {f"{key}_{i}": data[i:i + step] for i in range(0, len(data), step)}
+    text = [bytes_term(name, block) for name, block in parts.items()]
+    joined = " ++\n        ".join(parts)
+    text.append(f"    fn {key} → List<Byte> {{\n        {joined}\n    }}")
+    return "\n".join(text)
+
+
 def fields(data, widths):
     require(len(data) == sum(widths), "incomplete directory row")
     parts = []
@@ -40,16 +56,46 @@ SECTION = [4, 4, 8, 8, 8, 8, 4, 4, 8, 8]
 SYMBOL = [4, 1, 1, 2, 8, 8]
 
 
+class Directory:
+    def file(self):
+        return quoted("object", self.data)
+
+    def patches(self):
+        """Read the shared relocation table once, including unselected code."""
+        start, count = self.tables[-2:]
+        if not count:
+            return ""
+        ws, widths = self.patch_format
+        end = start + count * sum(widths)
+        return f"""
+
+    fn patches → List<Directory::Fields({ws})> {{
+        {rows(self.data, start, widths, count)}
+    }}
+
+    theorem patches_read: Bytes::read_rows({ws}, tables.changes)(object.drop(tables.rel)) =
+        Some(Directory::Block::rows({ws}, patches)) {{
+        Directory::Block::at_offset({ws}, object, tables.rel, tables.changes, patches,
+            {tail(self.data, end)}, Refl(), Refl(), Refl())
+    }}"""
+
+    def clear(self):
+        return "rw(Tables::clear, patches_read, Option::bind_ret_l); Refl()" if self.tables[-1] else "Refl()"
+
+
 @dataclass
-class Elf:
+class Elf(Directory):
     data: bytes
     header: list
     sections: list
     tables: tuple
 
     imports = """import examples::c::directory::position;
+import examples::c::directory::candidates;
 import native::elf::parse;
+import std::data::bytes;
 """
+    patch_format = "Elf::Raw::rela_widths", [8, 4, 4, 8]
 
     @classmethod
     def inspect(cls, data):
@@ -125,7 +171,7 @@ import native::elf::parse;
         Directory::Elf64::table_rows(object, {syms}, {n}, symbols, Refl(), symbols_read)
     }}
 
-{bytes_term("strings", self.data[strings:strings+size])}
+{quoted("strings", self.data[strings:strings+size])}
 
     fn tables → Object::Tables {{ Object::Tables::mk({csv(self.tables)}) }}
 
@@ -150,10 +196,21 @@ import native::elf::parse;
         found = [j for j in range(len(pool)) if pool.startswith(key, j)]
         offsets = csv(found)
         sym = object_tables.single(s for i in range(self.tables[5]) if (s := self.symbol(i))[0] in found)
-        return f"""
+        require(len(key) > 1, "empty symbol name")
+        codes = " ++\n        ".join("[" + csv(pool[i:i + 64]) + "]" for i in range(0, len(pool), 64))
+        search = f"""    fn codes → List<ℕ> {{
+        {codes}
+    }}
+
+    theorem offsets: Names::points(strings, name, 0) = [{offsets}] {{
+        Directory::offsets(strings, name, codes, {key[0]}, [{offsets}], Refl(), Refl(), Refl(), by decide, Refl())
+    }}
+
+"""
+        return search, f"""
         Directory::Elf64::position(object, name, tables, Binding::{row["binding"]}, {start}, {at},
             bytes.len(), {exact}, strings, Directory::Elf64::symbols(symbols), [{offsets}],
-            Refl(), Refl(), table_read, Refl(),
+            Refl(), Refl(), table_read, offsets,
             Directory::Elf64::function(tables, Directory::Elf64::symbols(symbols), [{offsets}],
                 Binding::{row["binding"]}, {start}, {at}, bytes.len(), {exact},
                 Elf::Raw::Sym::mk({csv(sym)}), Refl(), Refl(), Refl()))
@@ -178,13 +235,14 @@ def digit(x, i):
 
 
 @dataclass
-class Coff:
+class Coff(Directory):
     data: bytes
     tables: tuple
 
     imports = """import examples::c::directory::search;
 import std::data::bytes;
 """
+    patch_format = "Coff::relocation", [4, 4, 2]
 
     def declarations(self):
         i, pos, start, size, syms, n, strings, limit, rel, changes = self.tables
@@ -223,7 +281,7 @@ import std::data::bytes;
             object.drop({strings}), good_symbols, Refl(), Refl())
     }}
 
-{bytes_term("strings", self.data[strings:strings+limit])}
+{quoted("strings", self.data[strings:strings+limit])}
 
     theorem flags_ok: Coff::regular_code({little(flags)}) = true {{
         Directory::executable({csv(flags)}, by decide, by decide, by decide,
@@ -248,7 +306,7 @@ import std::data::bytes;
         # No function size in an ordinary COFF symbol. The existing
         # search checks auxiliary records and the next symbol boundary.
         start, at = row["start"], row["start"] + row["skip"]
-        return f"""
+        return "", f"""
         Directory::Win64::position(object, name, tables, Binding::{row["binding"]}, {start}, {at},
             bytes.len(), strings, symbols, Refl(), Refl(), table_read, good_symbols, Refl())
     """
@@ -259,7 +317,10 @@ def for_object(row, data):
         return None
     if row["target"] == "linux":
         elf = Elf.inspect(data)
-        if elf.header[10] == 0 and elf.header[11] == 64 and elf.sections and elf.tables[-2:] == (0, 0):
+        # A different function can have relocations in the same .text
+        # section. with_patches checks the directory and Tables.clear
+        # still has to prove every patch misses the selected interval.
+        if elf.header[10] == 0 and elf.header[11] == 64 and elf.sections:
             return elf
     else:
         return Coff(data, object_tables.coff(data))

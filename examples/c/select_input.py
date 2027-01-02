@@ -38,26 +38,32 @@ class Pair:
         return self.info["contract"]["name"]
 
 
-def propose(path, name, key, opt, std):
+def propose(path, name, key, opt, std, *, includes=(), sysroot=None, no_inline=False):
     """Both routes supply byte ranges and typedef lines to the same checked C reader."""
     target = BUILDS[key]
-    cc = [*command(key), "-std=" + std, "-" + opt]
+    flags = ["-" + opt]
+    if no_inline:
+        flags.append("-fno-inline")
+    paths = ["-I" + str(d.resolve(strict=True)) for d in includes]
+    if sysroot:
+        paths.append("--sysroot=" + str(sysroot.resolve(strict=True)))
+    cc = [*command(key), "-std=" + std, *flags]
     if target == "windows":
         cc.append("-ffreestanding")
-    probe = [*cc, "-dM", "-E", "-x", "c", "-"]
+    probe = [*cc, *paths, "-dM", "-E", "-x", "c", "-"]
     measured = profile(read.invoke(probe, b""))
     require(measured == (target, std), f"requested {target} {std}, measured {measured}")
     info = {"compiler": read.invoke([cc[0], "--version"]).decode().splitlines()[0], "probe": probe}
     if key.endswith("-gcc"):
         # Preserve line markers. The -aux-info catalogue identifies main-file definitions.
-        cpp = [*cc, "-E", "-x", "c", str(path)]
-        build = Compilation(Path.cwd(), 0, cc + ["-c", str(path)], cpp, probe)
+        cpp = [*cc, *paths, "-E", "-x", "c", str(path)]
+        build = Compilation(Path.cwd(), 0, cc + paths + ["-c", str(path)], cpp, probe)
         expanded, detail, _ = gcc_load.selected(path, build, target, std, name, info)
         detail.update(mode="function", imports=[], dependencies={})
         bodies = None
     else:
         with tempfile.TemporaryFile() as dump:
-            tree, expanded = read.translation_unit(path, target, std, ["-" + opt], receipt=info, dump=dump)
+            tree, expanded = read.translation_unit(path, target, std, flags + paths, receipt=info, dump=dump)
             reader = read.Reader(tree, target, type_source=expanded, digits=True)
             detail, bodies = read.program_proposal(reader, name, expanded)
         if detail["dependencies"]:
@@ -66,11 +72,13 @@ def propose(path, name, key, opt, std):
     return cc, expanded, info, bodies
 
 
-def prepare(index, key, path, name, proposed, folder, opt="O2", std="c17", existing=None):
+def prepare(index, key, path, name, proposed, folder, opt="O2", std="c17", existing=None,
+            *, includes=(), sysroot=None, no_inline=False):
     """Compile the exact bytes just read. Never infer correctness from compiler identity."""
     path = path.resolve(strict=True)
     source = path.read_bytes()
-    cc, expanded, info, bodies = propose(path, name, key, opt, std)
+    cc, expanded, info, bodies = propose(path, name, key, opt, std, includes=includes,
+                                         sysroot=sysroot, no_inline=no_inline)
     require(source == path.read_bytes() and read.sha256(source) == info["source_sha256"],
             f"source changed during preprocessing: {path}")
     folder.mkdir()
@@ -79,7 +87,7 @@ def prepare(index, key, path, name, proposed, folder, opt="O2", std="c17", exist
     local = info.get("storage") == "static"
     dst = folder / "input.o"
     if existing is None:
-        if local:
+        if local and not no_inline:
             if key.endswith("-gcc"):
                 cc.append("-fkeep-inline-functions" if info.get("inline") else "-fkeep-static-functions")
             else:

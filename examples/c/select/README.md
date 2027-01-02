@@ -62,6 +62,47 @@ not load an operating system. The request list is about the modeled
 instruction path, excluding instruction fetches and microarchitectural
 activity.
 
+## Check two functions from one file
+
+In [CN's `rmap.c`](https://github.com/rems-project/cn/blob/79e22b503af135b02c69395ba4f50cd586a218b0/runtime/libcn/src/cn-executable/rmap.c#L189-L195),
+`min_k` and `max_k` are local inline functions on the 64-bit `rmap_key_t`.
+Point `CN` at that checkout and `MINGW_ROOT` at your x86-64 MinGW sysroot.
+The commands compile the complete translation unit. `-fno-inline` keeps
+these called helpers available for inspection. This says nothing about
+what happens to the inlined copies in a default build.
+
+```sh
+lib="$CN/runtime/libcn"
+for name in min_k max_k
+do
+  python3 examples/c/select_objects.py "$lib/src/cn-executable/rmap.c" "$name" \
+    -I "$lib/include" --no-inline --controls --compile linux-gcc --compile linux-clang \
+    --out "target/cn-linux-$name"
+  python3 examples/c/select_objects.py "$lib/src/cn-executable/rmap.c" "$name" \
+    -I "$lib/include" --no-inline --controls --compile mingw-gcc --compile mingw-clang \
+    --sysroot "$MINGW_ROOT" --out "target/cn-mingw-$name"
+done
+```
+
+The two invocations for each profile produced identical object hashes.
+Here are the observed **file offsets**, in bytes. Each returning sequence
+was 11 bytes. Clang put the larger-key function first. The proof uses
+the symbol table to find each function independently of the order.
+
+| Profile | File size | `.text` relocations | `min_k` offset | `max_k` offset | Conditional moves for min / max |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Linux GCC 14.2 | 13,440 | 20 | 400 | 416 | CMOVBE / CMOVAE |
+| Linux Clang 22.1.8 | 12,592 | 69 | 3,184 | 3,168 | CMOVB / CMOVA |
+| MinGW GCC 14 | 8,640 | 49 | 652 | 668 | CMOVBE / CMOVAE |
+| MinGW Clang 22.1.8 | 9,324 | 140 | 3,604 | 3,588 | CMOVB / CMOVA |
+
+Both kernels checked the six conclusions for each of eight function and
+object combinations. All 72 controls were rejected, including the two
+[relocation overlaps](../directory/README.md#a-leaf-in-a-larger-translation-unit)
+per combination. The source proof starts at the expanded definition and
+its typedefs. This check covers those two functions, leaving their callers,
+the preprocessor, the compiler and the rest of the range map outside the claim.
+
 ## Check a saved object
 
 ```sh

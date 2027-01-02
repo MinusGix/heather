@@ -9,7 +9,7 @@ is the entire object, including bytes outside the section.
 | Step | ELF64 | Ordinary x86-64 COFF |
 |---|---|---|
 | Read the directory | [Parse the header and all section rows](elf.hthr). Check the section bounds and string-table index. | [Read the header and all section rows](coff.hthr). Check the section number, file bounds and string-table length. |
-| Select code | [Prove the executable section, symbol table and both string tables](position.hthr). The grouped proof here requires no relocations targeting that section. | Check the eight-byte `.text` name and the [four flag bits](bit.hthr) for code, COMDAT, extended relocation count and execute permission. Check the relocation bounds. |
+| Select code | [Prove the executable section, symbol table and both string tables](position.hthr). Read the associated relocation table when present. | Check the eight-byte `.text` name and the [four flag bits](bit.hthr) for code, COMDAT, extended relocation count and execute permission. Check the relocation bounds. |
 | Identify the function | Parse all symbol entries. Check *every* offset where the name and its terminating zero match, even inside another string. Require exactly one matching function, with the requested binding, start and exact size. | [Check the primary symbols](search.hthr), skipping auxiliary rows. Check the function type, storage class, start and a **bounded interval**. The next symbol or section end is only an upper bound. |
 
 Both use [the same certificate](../object/lift.hthr). Check for interfering relocations, the selected bytes and their [decoding](../decode/README.md). A [call](../record/bridge.hthr) additionally requires the declared binding and zero skip at entry.
@@ -21,6 +21,24 @@ readers. `index` still concludes `Tables::read(abi, object, tables.index)
 `contents` ties the instruction bytes to the object. `checked` joins
 those facts with the actual instruction list. Look in `replay.roots`
 and `slots.tsv` for what the second kernel checked.
+
+## A leaf in a larger translation unit
+
+Other functions in the same `.text` can contain calls and data references.
+For [CN's range map](../select/README.md#check-two-functions-from-one-file),
+`patches_read` reads every relocation row from the quoted file. The
+[range check](../object/leaf.hthr) requires every supported four-byte patch
+to lie outside the chosen interval, with an additional 15-byte margin
+before an ELF REX_GOTPCRELX patch for instruction rewriting. It rejects
+unrecognized relocation kinds. The controls try to claim that one byte
+at the beginning of the first patch and at the end of the last is clear.
+
+For a longer string table, [the search proof](candidates.hthr) checks the
+first octet at **every** offset, then compares the complete name including
+its terminator at each candidate. It proves equality to `Names::points`.
+An ELF name may start inside a longer name. Starting only after NUL bytes
+would miss suffixes and could hide a duplicate. The grouping of the
+file into named pieces of 64 bytes changes neither the table nor its offsets.
 
 ## Keep the checks small
 

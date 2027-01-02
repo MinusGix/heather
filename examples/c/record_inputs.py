@@ -17,6 +17,7 @@ import examples::c::tactic::placed;
 import examples::c::decode::block;
 import examples::c::directory::file;
 import examples::c::directory::external;
+import examples::c::directory::candidates;
 import examples::c::directory::imports;
 import examples::c::directory::dynamic;
 import native::elf::parse;
@@ -117,8 +118,8 @@ def declarations(ns, raw, labels, r, after, linux):
     targets = r.first, r.last
     values = csv(f'Reloc::Value::mk({edge.symbol}, Reloc::Use::{row["via"]}, {edge.dest})'
                  for edge, row in zip(targets, entries, strict=True))
-    pos = obj.position(dict(name=labels[0], binding="external", start=0, skip=0,
-                            extent="ELF symbol" if linux else "COFF interval"))
+    search, pos = obj.position(dict(name=labels[0], binding="external", start=0, skip=0,
+                                    extent="ELF symbol" if linux else "COFF interval"))
     key = "sysv" if linux else "windows"
     exact = str(linux).lower()
     label, left, right = (literal(s.encode("ascii")) for s in labels)
@@ -157,7 +158,7 @@ def declarations(ns, raw, labels, r, after, linux):
             {r.entry}, before, [], before, bytes, records)
     }}
 
-    theorem position: tables.interval(abi, object, name, Binding::external, 0, 0, {n}, {exact})
+{search}    theorem position: tables.interval(abi, object, name, Binding::external, 0, 0, {n}, {exact})
         = Some(true) {{ {pos} }}
     theorem extracted: Reloc::fields(abi, tables, object, 0, {n}, []) = Some(records) {{
         {fields}

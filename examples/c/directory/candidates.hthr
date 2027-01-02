@@ -1,0 +1,73 @@
+// Compare the first byte numerically at every offset. The full
+// NUL-terminated comparison, including suffixes of other symbols,
+// still runs at every possible match.
+export import self::word;
+export import examples::c::object::names;
+import std::core::bool;
+import std::core::condition;
+import std::core::option;
+import std::data::bitvec::nat;
+import std::data::bytes;
+import std::data::list::equal;
+import std::data::list::list;
+import std::num::nat;
+import std::word;
+
+namespace C::Object::Directory {
+    fn candidates(xs: List<ℕ>, key: List<u8>, first, at: ℕ) → List<ℕ> {
+        match xs generalizing (at) {
+            [] => [],
+            [x, ..tail] with (ih) => {
+                let rest := ih(at + 1);
+                if first = x {
+                    if Bytes::read_cstr(pack([x, ..tail])) = Some(key) { [at, ..rest] } else { rest }
+                } else {
+                    rest
+                }
+            },
+        }
+    }
+
+    theorem locate(
+        xs: List<ℕ>, key: List<u8>, first, at: ℕ,
+        ok: valid(xs) = true,
+        lead: key.get(0) = Some(BitVec::of_nat(first)),
+        small: first < 256,
+    ): Names::points(pack(xs), key, at) = candidates(xs, key, first, at) {
+        match xs generalizing (ok, at) {
+            [] => Refl(),
+            [x, ..tail] with (ih) => {
+                have ⟨digit, more⟩ := Bool::and_true_split(ok);
+                let b := BitVec::of_nat(x, n := 8);
+                have rest := ih(at + 1, more);
+                have unpack: pack([x, ..tail]) = [b, ..pack(tail)] := Refl();
+                rw(unpack, Names::points, candidates, rest);
+                if same: first = x {
+                    have equal: key.get(0) = Some(b) := { rw(lead, same); Refl() };
+                    rw(Condition::taken(equal));
+                    Refl()
+                } else {
+                    have miss: ¬key.get(0) = Some(b) := λ hit => {
+                        have equal := Option::some_inj(lead.symm.trans(hit));
+                        same(BitVec::to_nat_of_nat(8, first, small).symm.trans(
+                            cong_fn(λ (v: u8) => v.to_nat(), equal)
+                        ).trans(BitVec::to_nat_of_nat(8, x, le_of_leb(digit))))
+                    };
+                    Condition::skipped(miss)
+                }
+            },
+        }
+    }
+
+    theorem offsets(
+        pool, key: List<u8>, xs: List<ℕ>, first: ℕ, positions: List<ℕ>,
+        ok: valid(xs) = true,
+        same: pack(xs) = pool,
+        lead: key.get(0) = Some(BitVec::of_nat(first)),
+        small: first < 256,
+        found: candidates(xs, key, first, 0) = positions,
+    ): Names::points(pool, key, 0) = positions {
+        rw(-same);
+        locate(xs, key, first, 0, ok, lead, small).trans(found)
+    }
+}

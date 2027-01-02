@@ -42,7 +42,8 @@ def run(args):
     pairs, folders = [], []
     for i, (key, path) in enumerate(inputs):
         folder = out / (key if path is None else f"saved-{i}-{key}")
-        p = prepare(i, key, args.input, args.function, args.prove_as, folder, args.opt, args.std, path)
+        p = prepare(i, key, args.input, args.function, args.prove_as, folder, args.opt, args.std, path,
+                    includes=args.include, sysroot=args.sysroot, no_inline=args.no_inline)
         print(f"{folder.name}  {p.contract}  u{p.bits}  {p.row['length']} bytes", flush=True)
         pairs.append(p)
         folders.append(folder)
@@ -76,6 +77,9 @@ def main():
     cli.add_argument("--object", type=saved_object, action="append", default=[], metavar="PROFILE=PATH",
                      help="use this preprocessor and an existing object, without compiling (repeatable)")
     cli.add_argument("--std", default="c17", choices=DIALECTS)
+    cli.add_argument("-I", "--include", type=Path, action="append", default=[], help="header directory (repeatable)")
+    cli.add_argument("--sysroot", type=Path, help="system headers for this target")
+    cli.add_argument("--no-inline", action="store_true", help="pass -fno-inline to keep called helpers separate")
     cli.add_argument("--opt", default="O2", choices=["O1", "O2", "O3", "Os"])
     cli.add_argument("--out", type=Path, required=True, help="a new directory in this checkout")
     cli.add_argument("--controls", action="store_true", help="also test false claims about every object")

@@ -93,15 +93,16 @@ def location(row, directory):
         return f"""    fn site → Site {{ Site::packaged({row["section"]}) }}
 
     theorem found: site.found(abi, object, name, {pos}, bytes.len()) {{ ⟨Refl(), Refl()⟩ }}"""
-    proof = directory.position(row) if directory else " Refl() "
+    search, proof = directory.position(row) if directory else ("", " Refl() ")
+    clear = directory.clear() if directory else "Refl()"
     binding = "Binding::" + row["binding"]
     exact = str(row["extent"] == "ELF symbol").lower()
     return f"""    fn site → Site {{ Site::text({binding}, {start}, {skip}, {exact}) }}
 
-    theorem position: tables.interval(abi, object, name, {binding}, {start}, {start + skip},
+{search}    theorem position: tables.interval(abi, object, name, {binding}, {start}, {start + skip},
         bytes.len(), {exact}) = Some(true) {{{proof}}}
 
-    theorem untouched: tables.clear(abi, object, {start + skip}, bytes.len()) = Some(true) {{ Refl() }}
+    theorem untouched: tables.clear(abi, object, {start + skip}, bytes.len()) = Some(true) {{ {clear} }}
 
     theorem found: site.found(abi, object, name, {pos}, bytes.len()) {{
         Span::mk(tables, index, named, position, untouched, Refl())
@@ -174,14 +175,15 @@ def symbol(row):
 def unit(label, data, rows, *, expose_bytes=False, propose=None, decode_block=False, directory=None):
     target = rows[0]["target"]
     require(all(r["target"] == target and r["object_sha256"] == sha256(data) for r in rows), "mixed objects")
+    require(directory is None or directory.data == data, "directory from a different object")
     terms = [f"namespace C::Object::Lift::{label} {{", f'    fn abi → Target {{ Target::{rows[0]["abi"]} }}',
-             bytes_term("object", data)]
+             directory.file() if directory else bytes_term("object", data)]
     if any("relocation" in r for r in rows):
         require(all("relocation" in r for r in rows), "mixed link modes")
         terms.extend(relocate_code.sections(rows, data))
         terms.append(relocate_code.values(rows))
     elif any(r["extent"] != "NODUPLICATES contribution" for r in rows):
-        terms.append(directory.declarations() if directory else object_tables.directory(target, data))
+        terms.append(directory.declarations() + directory.patches() if directory else object_tables.directory(target, data))
     for row in rows:
         terms.append(certificate(row, symbol(row), expose_bytes=expose_bytes, propose=propose,
                                  decode_block=decode_block, directory=directory))
