@@ -1,0 +1,27 @@
+// A selector for an unmodified member. Reuse the same plan that
+// checks an effect by name. Offsets are computed in the chosen model.
+export import self::named;
+export import examples::c::record::untouched;
+import std::core::option;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_untouched(
+    { model: C::DataModel }, { src, id, q: C::Source::Text }, { f: C::Source::Records::Interface },
+    { a: C::Source::Records::Args }, { fs: C::Source::Records::Named::Fields },
+    sig: C::Source::Records::interface_of(model, src) = Some(f),
+    { root: C::Source::Init::Root<C::Source::Text> }, { p: C::Source::Records::Place },
+    { xs: C::Source::Records::Changes },
+    inst obj: C::Tactic::Query::Found(f.root(id), root),
+    inst query: C::Tactic::Query::Located(f, q, p),
+    inst pos: C::Store::Path::At(a.base(root.base), C::Source::Records::Named::address(a, p)),
+    inst plan: C::Source::Records::Named::Plan(f, a, fs, xs),
+    inst clear: C::Store::Writes::ClearOf(C::Source::Records::Named::address(a, p), p.snd.kind.width(), C::Source::Records::outputs(xs)),
+    room: OrSay(pos.covered(root.size, p.snd.kind.width(), true, true) = true, "the preserved field extends past the record") := by compute,
+    free: OrSay(clear.ok = true, "the function can write this field") := by compute,
+): C::Source::Records::Named::Untouched(model, src, a, id, fs, q) {
+    have found := C::Source::Records::Named::identifies(sig, obj.eq);
+    C::Source::Records::Named::Untouched::mk(p, C::Source::Records::selected(sig, query.eq),
+        λ _ live => pos.part(live.at(found), room),
+        λ _ bound => { rw(bound.unique(plan.proof(model, src, sig))); clear.proof(free) })
+}

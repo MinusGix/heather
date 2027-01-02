@@ -14,10 +14,25 @@ namespace C::Source::Records::Named {
         contract: Contract(model, src, a, changes),
     }
 
+    fn Frame(model: DataModel, src: Text, a: Args, fs: Fields, m, out: Store::Pointers::Heap) → Sort {
+        (p: Store::Address) → (n: ℕ) →
+            ((xs: Changes) → Resolves(model, src, a, fs, xs) → Store::Writes::Misses(p, n, outputs(xs)))
+                → Store::Pointers::Preserves(m, out, p, n)
+    }
+
+    theorem Resolves::frame(
+        { model: DataModel }, { src: Text }, { a: Args }, { fs: Fields }, { xs: Changes },
+        resolved: Resolves(model, src, a, fs, xs),
+        { s: Store::Space }, { m: Store::Pointers::Heap }, result: Established(model, src, a, xs, s, m),
+    ): Frame(model, src, a, fs, m, result.out) {
+        λ _ _ clear => result.keeps(clear(xs, resolved))
+    }
+
     struct Done(model: DataModel, src: Text, a: Args, s: Store::Space, m: Store::Pointers::Heap, fs: Fields) {
         out: Store::Pointers::Heap,
         success: run(model, src, a, [], [], s, m) = Some(out),
         fields: Final(model, src, a, out, fs),
+        frame: Frame(model, src, a, fs, m, out),
     }
 
     namespace Certified({ model: DataModel }, { src: Text }, { a: Args }, { id: Text }, { fs: Fields },
@@ -34,7 +49,7 @@ namespace C::Source::Records::Named {
             live: Writable(model, src, a, s, id), init: Initial(model, src, a, m, fs),
         ): Done(model, src, a, s, m, fs) {
             have h := cert.establish(live, init);
-            Done::mk(h.out, h.success, cert.resolved.projects.read(h))
+            Done::mk(h.out, h.success, cert.resolved.projects.read(h), cert.resolved.frame(h))
         }
     }
 }

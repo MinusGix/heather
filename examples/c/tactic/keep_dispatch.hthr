@@ -1,0 +1,55 @@
+// Turn a single proof of noninterference into a rule for every
+// call of this particular object. Retain the decoded access trace.
+export import self::keep_return;
+export import examples::c::record::dispatch;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Named {
+    struct KeepsAt(t: Object::Target, src: Text, image: Call::Image, code: x86::Thread::Path::Code,
+        a: Args, id: Text, fs: Fields, v: View, xs: List<Object::Straight::Access>, query: Text,
+        s: Store::Space, map: Object::Transfer::Layout(s)) {
+        call: AtCall(t, src, image, code, a, id, fs, v, xs, s, map),
+        returns: (own: Rights) → (m: Store::Pointers::Heap)
+            → Ready(t, src, image, map.at(a.base(id)), fs, s, m, map, own, v)
+                → Writable(Call::model(t), src, a, s, id)
+                → Initial(Call::model(t), src, a, m, fs)
+                → (x: Reading) → Member(Call::model(t), src, a, m, query, x)
+                    → Eventually(own, ReadBack(t, src, a, id, fs, s, m, map, v, query, x), v),
+    }
+
+    fn Keeps(
+        t: Object::Target,
+        src: Text,
+        image: Call::Image,
+        code: x86::Thread::Path::Code,
+        a: Args,
+        id: Text,
+        fs: Fields,
+        v: View,
+        xs: List<Object::Straight::Access>,
+        query: Text,
+    ) → Sort(1) {
+        (s: Store::Space) → (map: Object::Transfer::Layout(s)) → (f: Interface)
+            → interface_of(Call::model(t), src) = Some(f)
+                → Call::Input::Arguments(map, f, a, t, v)
+                → KeepsAt(t, src, image, code, a, id, fs, v, xs, query, s, map)
+    }
+
+    theorem keeps(
+        { t: Object::Target }, { src, id, q: Text }, { image: Call::Image }, { code: x86::Thread::Path::Code },
+        { a: Args }, { fs: Fields }, { v: View }, { xs: List<Object::Straight::Access> },
+        gap: Untouched(Call::model(t), src, a, id, fs, q),
+        dispatch: Dispatch(t, src, image, code, a, id, fs, v, xs),
+    ): Keeps(t, src, image, code, a, id, fs, v, xs, q) {
+        λ s map f sig args => {
+            have call := dispatch(s, map, f, sig, args);
+            KeepsAt::mk(call, λ own m start live init _ prior =>
+                c_keep_return(gap, prior, live, call.returns(own, m, start, live, init)))
+        }
+    }
+}

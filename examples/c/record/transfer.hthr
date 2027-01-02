@@ -1,9 +1,20 @@
 // A checked replacement preserves the interface and the meaning
 // of every selector. Transfer a contract without searching for a
 // second permutation of its effects.
-export import self::certified;
+export import self::untouched;
 import std::core::option;
 import std::data::list::forall2;
+
+theorem C::Source::Records::Named::Resolves::rebind(
+    { model: DataModel }, { src, dst: Text }, { a: Args }, { fs: Fields }, { xs: Changes },
+    h: Resolves(model, src, a, fs, xs),
+    same: interface_of(model, src) = interface_of(model, dst),
+): Resolves(model, dst, a, fs, xs) {
+    Forall2::mono(R := Binds(model, src, a), S := Binds(model, dst, a), h, λ e _ b => {
+        have at: locate(model, src, e.fst) = locate(model, dst, e.fst) := { rw(locate, same); Refl() };
+        Binds::mk(b.place, at.symm.trans(b.found), b.typed, b.effect)
+    })
+}
 
 namespace C::Source::Records::Revision({ model: DataModel }, { src, dst: Text }, r: Revision(model, src, dst)) {
     theorem signature: interface_of(model, src) = interface_of(model, dst) {
@@ -30,8 +41,7 @@ namespace C::Source::Records::Revision({ model: DataModel }, { src, dst: Text },
         { a: Args }, { fs: Named::Fields }, { xs: Changes },
         h: Named::Resolves(model, src, a, fs, xs),
     ): Named::Resolves(model, dst, a, fs, xs) {
-        Forall2::mono(R := Named::Binds(model, src, a), S := Named::Binds(model, dst, a), h,
-            λ e _ b => Named::Binds::mk(b.place, r.at(e.fst).symm.trans(b.found), b.typed, b.effect))
+        h.rebind(r.signature)
     }
 
     theorem object(id: Text): Named::object(model, src, id) = Named::object(model, dst, id) {
@@ -46,6 +56,15 @@ namespace C::Source::Records::Revision({ model: DataModel }, { src, dst: Text },
         Named::Certified::mk(h.changes, r.resolves(h.resolved),
             λ s w => h.grants(s, Named::Writable::mk(w.root, r.object(id).trans(w.found), w.region)),
             r.contract(h.contract))
+    }
+
+    theorem untouched(
+        { a: Args }, { id, q: Text }, { fs: Named::Fields },
+        h: Named::Untouched(model, src, a, id, fs, q),
+    ): Named::Untouched(model, dst, a, id, fs, q) {
+        Named::Untouched::mk(h.place, r.at(q).symm.trans(h.found),
+            λ s w => h.valid(s, Named::Writable::mk(w.root, r.object(id).trans(w.found), w.region)),
+            λ xs resolved => h.away(xs, resolved.rebind(r.signature.symm)))
     }
 
     theorem both(

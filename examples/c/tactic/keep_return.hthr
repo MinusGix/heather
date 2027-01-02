@@ -1,0 +1,41 @@
+// Preserve a member through return. The source proof uses the exact
+// update list. Its value determines the word in the returned memory.
+export import self::untouched;
+export import self::read_result;
+import std::core::option;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Named {
+    theorem Untouched::observed(
+        { t: Object::Target }, { src, id, q: Text }, { a: Args }, { fs: Fields },
+        gap: Untouched(Call::model(t), src, a, id, fs, q),
+        { s: Store::Space }, { m: Store::Pointers::Heap }, { x: Reading },
+        prior: Member(Call::model(t), src, a, m, q, x),
+        live: Writable(Call::model(t), src, a, s, id),
+        { map: Object::Transfer::Layout(s) }, { v, u: View }, h: Finished(t, src, a, id, fs, s, m, map, v, u),
+    ): Observed(Call::model(t), src, a, h.returned.call.source.out, s, map, u.mem, q, x) {
+        have frame := h.returned.resolved.frame(h.returned.call.source);
+        have final := gap.read(prior, frame);
+        have located := Option::some_inj(final.selected.symm.trans(gap.found));
+        have grant := gap.valid(s, live);
+        rw(-located, final.typed, -width(a, final.place, x), -destination(a, final.place, x)) in grant;
+        Observed::mk(final, map.value(h.returned.call.memory, field(a, final.place, x), grant, final.value))
+    }
+}
+
+theorem c_keep_return(
+    { t: C::Object::Target }, { src, id, q: C::Source::Text }, { a: C::Source::Records::Args },
+    { fs: C::Source::Records::Named::Fields }, { x: C::Source::Records::Reading }, { s: C::Store::Space },
+    { m: C::Store::Pointers::Heap }, { map: C::Object::Transfer::Layout(s) }, { v: View }, { own: Rights },
+    gap: C::Source::Records::Named::Untouched(C::Source::Records::Call::model(t), src, a, id, fs, q),
+    prior: C::Source::Records::Member(C::Source::Records::Call::model(t), src, a, m, q, x),
+    live: C::Source::Records::Named::Writable(C::Source::Records::Call::model(t), src, a, s, id),
+    back: Eventually(own, C::Source::Records::Named::Finished(t, src, a, id, fs, s, m, map, v), v),
+): Eventually(own, C::Source::Records::Named::ReadBack(t, src, a, id, fs, s, m, map, v, q, x), v) {
+    Eventually::weaken(own := own, v := v,
+        P := C::Source::Records::Named::Finished(t, src, a, id, fs, s, m, map, v),
+        Q := C::Source::Records::Named::ReadBack(t, src, a, id, fs, s, m, map, v, q, x), back,
+        λ _ h => C::Source::Records::Named::ReadBack::mk(h, gap.observed(prior, live, h)))
+}

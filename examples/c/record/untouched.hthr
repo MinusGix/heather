@@ -1,0 +1,65 @@
+// Distinct parameter names need not denote different objects. Resolve
+// every name before comparing the query's bytes with the write set.
+export import self::certified;
+import std::core::option;
+import std::data::list::forall2;
+import std::data::list::list;
+
+namespace C::Source::Records::Named {
+    theorem Resolves::unique(
+        { model: DataModel }, { src: Text }, { a: Args }, { fs: Fields }, { xs, ys: Changes },
+        h: Resolves(model, src, a, fs, xs),
+        k: Resolves(model, src, a, fs, ys),
+    ): xs = ys {
+        Forall2::eq_iff.mp(Forall2::trans(T := λ x y => x = y, Forall2::symm(h), k,
+            λ _ e _ p q => {
+                have same := Option::some_inj(p.found.symm.trans(q.found));
+                p.effect.trans(cong_fn(λ place => e.snd.lower(a, place), same)).trans(q.effect.symm)
+            }))
+    }
+
+    fn address(a: Args, p: Place) → Store::Address { Store::offset(a.base(p.fst), p.snd.at) }
+
+    struct Untouched(model: DataModel, src: Text, a: Args, id: Text, fs: Fields, q: Text) {
+        place: Place,
+        found: locate(model, src, q) = Some(place),
+        valid: (s: Store::Space) → Writable(model, src, a, s, id)
+            → Store::Region(s, address(a, place), place.snd.kind.width(), true),
+        away: (xs: Changes) → Resolves(model, src, a, fs, xs)
+            → Store::Writes::Misses(address(a, place), place.snd.kind.width(), outputs(xs)),
+    }
+
+    theorem destination(a: Args, p: Place, x: Reading): field(a, p, x).dst = address(a, p) {
+        match x {
+            _ => Refl(),
+        }
+    }
+
+    theorem width(a: Args, p: Place, x: Reading): field(a, p, x).value.width() = kind(x).width() {
+        match x {
+            _ => Refl(),
+        }
+    }
+
+    namespace Untouched({ model: DataModel }, { src, id, q: Text }, { a: Args }, { fs: Fields },
+        gap: Untouched(model, src, a, id, fs, q)) {
+        theorem read(
+            { m, out: Store::Pointers::Heap }, { x: Reading },
+            prior: Member(model, src, a, m, q, x),
+            frame: Frame(model, src, a, fs, m, out),
+        ): Member(model, src, a, out, q, x) {
+            have same := Option::some_inj(prior.selected.symm.trans(gap.found));
+            have miss := frame(_, _, gap.away);
+            rw(-same, prior.typed, -width(a, prior.place, x), -destination(a, prior.place, x)) in miss;
+            Member::mk(prior.place, prior.selected, prior.typed, field(a, prior.place, x).kept(prior.value, miss))
+        }
+
+        theorem source(
+            { s: Store::Space }, { m: Store::Pointers::Heap }, { x: Reading },
+            prior: Member(model, src, a, m, q, x),
+            h: Done(model, src, a, s, m, fs),
+        ): Member(model, src, a, h.out, q, x) {
+            gap.read(prior, h.frame)
+        }
+    }
+}
