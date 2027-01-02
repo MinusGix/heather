@@ -13,6 +13,7 @@ from rapid import slice_proof
 from read import TARGETS, invoke, sha256
 import record_build
 import record_chain_proof as chain
+import record_driver
 from record_edits import inspect
 import record_infer
 import record_object
@@ -76,8 +77,10 @@ def run(args):
     require(Path.cwd() == ROOT and out.resolve().is_relative_to(ROOT) and not out.exists(),
             "run at the checkout root with a fresh output directory")
     keys = MODELS if args.model == "both" else [args.model]
+    require(not args.controls or args.caller, "--controls needs --caller")
     first, second = (Unit.load(p, keys) for p in (args.first, args.second))
     plans = plan(first, second)
+    driver = record_driver.checked_input(args, first, second, plans) if args.caller else None
     queries = tuple(dict.fromkeys(route for p in plans.values() for _, route in p.kept))
     out.mkdir()
     generated = {}
@@ -88,18 +91,26 @@ def run(args):
     main = out / "chain.hthr"
     main.write_text(text)
     generated[main] = text
+    details = {}
+    if driver:
+        main, extra, details["driver"], items = record_driver.build(args, driver, plans, one, two, generated)
+        roots.extend(extra)
     wire = main.with_suffix(".k1")
     full = check(main, wire=wire, seconds=1200, arena_fuel=3_000_000_000)
     replay = slice_proof(main, wire, roots, allow_partial=False, ref_fuel=250_000_000)
+    if args.controls:
+        record_driver.controls(out, details["driver"], plans, items)
     for unit, samples, report in [(first, left, one), (second, right, two)]:
         require(unit.path.read_bytes() == unit.file.data, f"changed {unit.path}")
         record_build.unchanged(samples, report["objects"])
+    if driver:
+        record_driver.unchanged(args.caller, details["driver"])
     require(all(p.read_text() == data for p, data in generated.items()), "changed generated proof")
     clang = invoke([os.environ.get("CLANG", "clang"), "--version"]).decode().splitlines()[0]
     save(out / "report.json", dict(first=one, second=two, clang=clang, effects=effects,
         targets={m: [TARGETS[t] for t in MODELS[m]] for m in keys}, full=full, replay=replay,
         generated={str(p.relative_to(out)): sha256(t.encode()) for p, t in generated.items()},
-        wire_sha256=sha256(wire.read_bytes())))
+        wire_sha256=sha256(wire.read_bytes()), **details))
     print(f"Checked {one['function']} then {two['function']} on the same record.")
     for model, info in effects.items():
         print(f"  {model}  {info['first']} and {info['second']} denote the same address")
@@ -108,7 +119,10 @@ def run(args):
         for field in info["saved"]:
             print(f"    {field} retains the first call's value")
         print(f"    {len(info['pairs'])} compiled pairs")
-    if left:
+    if driver:
+        links = details["driver"]["libraries"]
+        print(f"Checked the outer return from {details['driver']['function']} in {len(links)} linked text regions.")
+    elif left:
         print("The compiled caller must enter the second function and preserve live bytes between calls.")
     print(f"Both kernels checked {len(roots)} named results. See {out / 'report.json'}.")
 
@@ -119,6 +133,9 @@ def main():
         cli.add_argument(side, type=Path)
         cli.add_argument(f"--{side}-object", type=Path, action="append", default=[],
                          help=f"existing ELF or COFF object for the {side} function (repeatable)")
+    cli.add_argument("--caller", type=Path,
+                     help="compile a forwarding caller and check each linked text region")
+    cli.add_argument("--controls", action="store_true", help="try changed addresses and bytes with --caller")
     cli.add_argument("--out", required=True, type=Path, help="a fresh directory in this checkout")
     cli.add_argument("--model", choices=["both", *MODELS], default="both")
     record_build.compiler_options(cli)

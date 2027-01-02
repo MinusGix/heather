@@ -1,0 +1,80 @@
+"""Generate one proof for each triple of caller and callee builds."""
+
+from check import literal
+
+IMPORTS = """import self::chain;
+import examples::c::tactic::placed;
+import examples::c::decode::block;
+import std::data::list::list;
+import x86::Thread::Path;
+import x86::Thread::Placed;"""
+
+
+def params(plan):
+    key = plan.model.upper()
+    abi = "sysv" if plan.model == "lp64" else "windows"
+    return f"""    fn parameters({plan.bind}) → Named::Parameters(Object::Target::{abi},
+        first({plan.first.args}), second({plan.use}))
+    {{
+        Named::Parameters::mk(_, _, First::{key}::old.signature_of(First::{key}::declared),
+            Second::{key}::old.signature_of(Second::{key}::declared),
+            λ s map v u args same moved => by c_forward_record(args, same, moved))
+    }}"""
+
+
+def edge(x):
+    return f"Object::Reloc::Edge::mk({x.next}, {x.delta}, {x.dest}, {x.symbol}, {x.index})"
+
+
+def routine(name, r):
+    a, b = r.first.disp, r.last.disp
+    return f"""    fn {name} → Object::TwoCalls::Routine {{
+        Object::TwoCalls::Routine::mk(Object::TwoCalls::Form::{r.form}, {a}, {b},
+            {edge(r.first)}, {edge(r.last)}, Refl(), Refl(),
+            by c_site(bv({a}, 64), by c_forward), by c_tail_site(bv({b}, 64), by c_forward))
+    }}
+
+    theorem {name}_decoded: Code::RightWith([], {name}.form.code({name}.a, {name}.b)) {{
+        by c_decode_block
+    }}"""
+
+
+def block(plan, name, image, r, caller, left, right):
+    args = plan.first.args
+    e = r.entry
+    return f"""    namespace {name} {{
+        fn text → Object::Fragment {{
+            Object::Fragment::mk({image["start"]}, {literal(bytes.fromhex(image["text"]))})
+        }}
+
+        theorem placed: Object::TwoCalls::Placed({caller}, text, {e}, bin{left}.body(), bin{right}.body()) {{
+            by c_placed({caller}_decoded)
+        }}
+
+        theorem linked({plan.bind}, same: {plan.same}):
+            Named::Linked({caller}, text, {e}, first({args}), second({plan.use}),
+                bin{left}, bin{right}, saved({args}), parameters({plan.use}))
+        {{
+            by c_linked(placed, chain({plan.use}, same), run{left}({args}), run{right}({plan.use}))
+        }}
+    }}"""
+
+
+def proof(plans, items):
+    sections = [IMPORTS]
+    roots = ["c_placed", "c_linked"]
+    for key, plan in plans.items():
+        seen = {}
+        body = [params(plan)]
+        for model, i, im, r, left, right in items:
+            if model != key:
+                continue
+            if r not in seen:
+                seen[r] = "caller" + str(len(seen))
+                body.append(routine(seen[r], r))
+            name = f"Image{i}"
+            body.append(block(plan, name, im, r, seen[r], left, right))
+            roots.append(plan.name + "::" + name + "::linked")
+        if seen:
+            sections.append(f"namespace {plan.name} {{\n" + "\n\n".join(body) + "\n}")
+    return "\n\n".join(sections) + "\n", roots

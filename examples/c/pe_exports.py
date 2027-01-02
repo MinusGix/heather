@@ -29,7 +29,7 @@ class Region:
         return f"Section::mk({self.rva}, {self.size}, {self.offset}, {self.raw})"
 
 
-def read_image(data):
+def read_image(data, expected=EXPORTS):
     def get(fmt, offset):
         return struct.unpack_from("<" + fmt, data, offset)
 
@@ -47,7 +47,7 @@ def read_image(data):
         return rva - ro.rva + ro.offset
 
     n, m, eat, names, ords = get("IIIII", pos(directory) + 20)
-    require(n == m == len(EXPORTS), "expected the four named exports")
+    require(n == m == len(expected), f"expected {len(expected)} named exports")
     entries = {}
     for j in range(m):
         ptr, = get("I", pos(names) + 4 * j)
@@ -56,7 +56,7 @@ def read_image(data):
         require(i < n, "ordinal outside the export table")
         addr, = get("I", pos(eat) + 4 * i)
         entries[name] = addr
-    require(list(entries) == sorted(EXPORTS), entries)
+    require(list(entries) == sorted(expected) and len(entries) == n, entries)
     header = f"Image::mk({text.term()}, {ro.term()}, {directory}, {size})"
     return header, entries, text, pos(ords)
 

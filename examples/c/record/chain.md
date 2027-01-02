@@ -105,7 +105,9 @@ and all live allocation bytes unchanged. This allows changes to stack
 space outside those allocations. The result includes both returns,
 the surviving machine words and a projection back to the source
 outcome. The two-object command leaves the intervening instructions
-as a premise. Its inputs do not include a caller.
+as a premise. To discharge it for the packet example,
+[supply the caller](../two_calls/README.md#link-the-three-files).
+The conclusion then includes the return to `deliver`'s caller.
 
 ## Scope and tests
 

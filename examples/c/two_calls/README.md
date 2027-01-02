@@ -39,6 +39,88 @@ The proof uses the particular instruction forms in [program.hthr](program.hthr).
 It makes no claim about exception unwinding, a generic calling convention
 or all possible compiler schedules.
 
+## Link the three files
+
+Run from the repository root after the [record setup](../record/README.md#check-the-compiled-files).
+The Linux link uses `ld.lld` and the Windows link uses `lld-link`.
+Set `LD_LLD` and `LLD_LINK` for versioned executables. Start with one
+`--compile linux-gcc` for a smaller experiment.
+
+```sh
+p=examples/c/record/packet
+out=target/packet-linked
+python3 examples/c/record_chain.py "$p/before.c" "$p/advance.c" \
+  --caller "$p/deliver.c" --compile all --controls --out "$out"
+```
+
+The [caller](../record/packet/deliver.c) passes all four parameters to
+[`describe`](../record/packet/before.c), then passes its third argument
+alone to [`advance`](../record/packet/advance.c). The result is the
+original `kind` and `data` and the supplied `length` plus one, modulo
+2⁶⁴ or 2³². See [field widths and locations](../record/chain.md).
+Choose one definition per file with common declarations. Use ordinary
+external functions and repeat the two prototypes exactly. The caller
+has the first function's parameters and the second takes just the
+record pointer. The two functions may give the pointer different names.
+
+The [builder](../record_driver.py) varies all three compilers independently
+within an ABI. LLD binds local calls in the Linux shared object. The
+Windows DLLs have no entry point and export all three functions. The
+Windows choices are MinGW GCC, MinGW Clang and Clang targeting the MSVC
+ABI. None of these runs uses Microsoft's `cl.exe`.
+
+| Target | Triples | Distinct files | Caller forms | Returns observed | Rejected changes |
+| --- | ---: | ---: | --- | ---: | ---: |
+| Linux | 8 | 8 | 8 use RBX | 768 | 48 |
+| Windows | 27 | 8 | 9 use RBX, 18 use RSI | 2,592 | 162 |
+
+Look in `report.json` under `driver.libraries` for the three object IDs,
+link command, file hash, text bytes, export addresses, relocations and
+name of the theorem. In `driver.hthr` the proof for each library uses
+the same [two tactics](../tactic/placed.hthr).
+
+```hthr
+by c_placed(caller0_decoded)
+by c_linked(placed, chain(a, b, same), runObject0(a), runObject5(a, b))
+```
+
+A [negative check](../record_driver_checks.py) changes either
+displacement, either destination or the first byte of either callee.
+Each case has to fail at its own declaration with the expected reason.
+The experiment built all 35 links twice and enabled
+the 210 negative checks on the second run. All 35 library hashes and the full and
+selected proof files agreed between builds. Both kernels checked
+224 named results with 15,988 entries and zero gaps or axioms. The
+arena checked all 34,225 entries. Reference replay used a limit of
+250 million steps per declaration.
+
+At this stage Python checks the caller's source tokens, [reads the
+library directory](../record_link.py) and compares both object
+relocations with the linked bytes. The formal theorem takes the
+resulting text, entry and addresses as its inputs. Heather checks both
+callee files and objects, the actual linked slices, the caller decode
+and execution, and the final return. ELF and PE loaders remain outside
+the proof.
+
+### Call the exports
+
+Use the [packet test](../record/packet/observe.c) with these freshly
+built libraries. On a Linux host, run the Windows half with Wine.
+
+```sh
+gcc -std=c17 -O2 "$p/observe.c" -ldl -o "$out/packet"
+"$out/packet" "$out"/link*/driver.so
+x86_64-w64-mingw32-gcc -std=c17 -O2 "$p/observe.c" -o "$out/packet.exe"
+wine "$out/packet.exe" "$out"/link*/driver.dll
+```
+
+Each library runs 96 times. Four kinds, six lengths and four pointer
+values include unsigned wraparound, null, a self pointer and a pointer
+to a neighboring record. The three fields start with different values.
+The harness checks the result and both neighbors after every return.
+The execution sample is finite. The heap and argument proofs quantify
+over all inputs satisfying the stated hypotheses.
+
 ## Replay cost
 
 The direct [call-site rule](../object/call_step.hthr) uses `Mirrors::push`

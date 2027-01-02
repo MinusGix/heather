@@ -41,6 +41,8 @@ several claims against the same files and objects.
 To [pass the result to a second C function](chain.md), use
 `record_chain.py`. It checks the shared record, the values read by
 the next function and which earlier writes survive its return.
+Add [`--caller`](../two_calls/README.md#link-the-three-files) to link
+and execute the forwarding instructions in the proof as well.
 
 Start with a preprocessed C function in the [supported fragment](#scope).
 For example, [`describe`](packet/before.c) stores its arguments into
