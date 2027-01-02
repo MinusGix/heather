@@ -264,6 +264,76 @@ with `replace first examples/c/record/packet/after.c`. This compares
 the full C results and proves that memory at the existing machine
 return also represents the edited result.
 
+## Compare two linked versions
+
+Keep the same caller and compile the [original](../record/packet/before.c)
+and [reordered](../record/packet/after.c) definitions separately. Can the
+two builds use different compilers, place their code at different
+addresses and still return with the same C memory?
+
+```sh
+p=examples/c/record/packet
+for version in before after
+do
+  python3 examples/c/record_chain.py "$p/$version.c" "$p/advance.c" \
+    --caller "$p/deliver.c" --compile all --out "target/link-$version"
+done
+python3 examples/c/record_pair.py target/link-before target/link-after \
+  --controls --out target/link-comparison
+```
+
+The last command works on [saved builds](#check-a-saved-build) too.
+It checks the receipts and input hashes. It copies the generated
+modules to two directories, renaming private declarations of the
+second build and checking the quoted literals for equality before
+and after renaming. It rechecks both sets of proofs together. Read
+`pairs.hthr` and its two `all` theorems.
+
+| Layout | Original links | Revised links | Pairs proved |
+| --- | ---: | ---: | ---: |
+| LP64, Linux x86-64 | 8 | 8 | 64 |
+| LLP64, Windows x64 | 27 | 27 | 729 |
+
+Each side independently chooses its caller, first callee and second
+callee from the supported compilers. These counts include different
+builds that produced identical bytes. An inductive type indexes the
+links on each side. Theorems quantify over both indices and all
+argument values. The work to construct the two families grows with
+the **sum** of their sizes. There is no code-generation loop emitting
+793 proofs.
+
+1. [`Artifact`](artifact.hthr) carries the actual input object, linked
+   image, placements, two certified callees and proof of the whole
+   build. Each execution has its own machine entry conditions, including
+   the load bias, stack, permissions, address map and representation of
+   the initial C heap.
+2. [`Edits::same`](paired.hthr) uses `c_reorder` proofs of the two
+   revisions. When the input heaps agree pointwise on the same allocation
+   space, both C evaluations fail together or their results agree at
+   **every cell**. The second call gets the output of the first. Neither
+   a second fresh heap nor a second unconstrained pointer is an input.
+3. [`Edits::pair`](paired.hthr) uses the two machine entry proofs. It
+   yields two `Eventually` results. For any two exits satisfying their
+   respective postconditions, the C heaps represented on return agree.
+   Pointers in those heaps may have different machine encodings.
+   This does not equate all registers, traces, padding or stack contents.
+   Comparing Linux and Windows to each other would need a separate
+   relation for layout and integer width.
+
+The two-kernel replay selected 18,809 entries with zero gaps or axioms.
+The arena checked 37,369 entries in total. `--controls` separately
+changes the first argument environment, the forwarded pointer and
+the caller file on each layout. For a stronger negative case, remove
+`p->data = data;` and check the new program on its own. This remains a
+valid program. Comparing it to the original fails at `first_revision`
+on both layouts. The [live prompt](../record/ask.md#prove-three-facts-at-one-return)
+can instead prove `keep p->data` there.
+
+In a separate execution check of the two full build sets, every
+like-for-like rebuild changed the linked bytes inside `describe`.
+The caller and `advance` objects remained identical. The export test
+below observed 3,360 returns per set on Linux and Wine.
+
 ## Call the exports
 
 Use the [packet test](../record/packet/observe.c) with these freshly
