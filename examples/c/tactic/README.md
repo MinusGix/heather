@@ -76,6 +76,8 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | Transfer a named contract to a replacement | `revision.certified(activate_before(a, x))` | [Reuse](../record/transfer.hthr) requires both a shared interface and equivalent effects. [Try every order](../record/README.md#time-the-named-contracts). |
 | Locate a record pointer argument | `by c_parameter(args)` | [Parameter names and ABI order](position.hthr) distinguish two pointers with the same type. Requires a register argument and a record root in the checked interface. |
 | Pass a record to a unary function | `by c_forward_record(args, same, moved)` | [Forward](forward_record.hthr) checks the incoming parameter, the shared address and the outgoing interface. The register equation can come from a complete [caller](../two_calls/drive.hthr). |
+| Find a two-call routine and both callees in one text region | `by c_placed(decoded)` | [Placement](placed.hthr) compares the three byte strings at the claimed addresses and checks both destinations and the resume offset. |
+| Prove the outer return from one loaded region | `by c_linked(placed, chain, left, right)` | [Link](placed.hthr) combines a source chain, the two object proofs and the caller. [Start and postcondition](../two_calls/README.md#load-the-three-functions-together) spell out the assumptions and results. |
 | Check the return and the exact data accesses together | `by c_dispatch(old_file, contract, observed.requests(v))` | [Dispatch](../record/dispatch.hthr) locates the object by the parameter name, [checks both byte sets](coverage.hthr), and carries the caller's frame through the return. |
 | Prove a return with the same named contract | `by c_named_call(…)` | [Machine caller](../record/README.md#check-the-same-contract-on-a-compiled-object) grants the named bytes and protects the return slot. |
 | Describe the final fields in any independent order | `by c_contract(loads(a).left)` | [Caller proof](#state-what-a-caller-can-read) relates two stores, one callback assignment and a counter to the loaded file. |
@@ -567,6 +569,9 @@ as [Program::run](../../../lib/x86/Thread/Program.hthr).
 
 When a block stops immediately **before** a direct call, use
 `by c_site(bv(4, 64), by c_forward)` for a displacement of four.
+The corresponding [tail-jump proof](tail_site.hthr) is
+`by c_tail_site(bv(4, 64), by c_forward)`. The two rules check
+different control transfers even with identical displacement bytes.
 [The rule](site.hthr) checks the instruction at the claimed offset,
 its length and its destination. Linking the call to a named symbol
 and proving a response are separate obligations.

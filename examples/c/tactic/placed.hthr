@@ -1,0 +1,68 @@
+// Check one loaded region against the caller and the two callee bodies.
+// A correct branch encoding alone does not establish its destination.
+export import examples::c::two_calls::library;
+export import self::tail_site;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::window;
+import std::num::nat;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Image;
+import x86::Thread::Path;
+import x86::Thread::Placed;
+
+namespace C::Object::Fragment {
+    fn extract(text, part: Fragment) → Option<List<Byte>> {
+        if Nat::le_bool(text.pc, part.pc) {
+            text.raw.slice(part.pc - text.pc, part.raw.len())
+        } else {
+            None
+        }
+    }
+
+    theorem extracted({ text, part: Fragment }, read: text.extract(part) = Some(part.raw)): text.Part(part) {
+        match lt_or_ge(part.pc, text.pc) {
+            Inl(h) => {
+                have bad: text.extract(part) = None := { rw(extract, leb_false(h)) };
+                false_elim(Option::none_ne_some(bad.symm.trans(read)))
+            },
+            Inr(h) => {
+                have yes := leb_true(h);
+                have found: text.extract(part) = text.raw.slice(part.pc - text.pc, part.raw.len()) :=
+                    { rw(extract, yes) };
+                Part::mk(yes, found.symm.trans(read))
+            },
+        }
+    }
+}
+
+theorem c_placed(
+    { r: C::Object::TwoCalls::Routine }, { text: C::Object::Fragment }, { entry: ℕ }, { left, right: List<Byte> },
+    decode: Code::RightWith([], r.form.code(r.a, r.b)),
+    call: OrSay(entry + r.first.delta = r.first.dest, "wrong address for the call") := by compute,
+    tail: OrSay(entry + r.last.delta = r.last.dest, "wrong address for the tail jump") := by compute,
+    resume: OrSay(r.first.next <= r.caller(entry).raw.len(), "resume outside caller") := by decide,
+    caller: OrSay(text.extract(r.caller(entry)) = Some(r.caller(entry).raw),
+        "caller does not match text") := by compute,
+    begin: OrSay(text.extract(C::Object::Fragment::mk(r.first.dest, left)) = Some(left),
+        "first callee does not match text") := by compute,
+    end: OrSay(text.extract(C::Object::Fragment::mk(r.last.dest, right)) = Some(right),
+        "second callee does not match text") := by compute,
+): C::Object::TwoCalls::Placed(r, text, entry, left, right) {
+    C::Object::TwoCalls::Placed::mk(decode, C::Object::Fragment::extracted(caller), resume,
+        C::Object::Fragment::extracted(begin), C::Object::Fragment::extracted(end), call, tail)
+}
+
+theorem c_linked(
+    { r: C::Object::TwoCalls::Routine }, { text: C::Object::Fragment }, { entry: ℕ },
+    { first, second: C::Source::Records::Named::Invocation }, { left, right: C::Source::Records::Named::Binary },
+    { saved: C::Source::Records::Questions }, { p: C::Source::Records::Named::Parameters(r.form.abi(), first, second) },
+    layout: C::Object::TwoCalls::Placed(r, text, entry, left.body(), right.body()),
+    chain: C::Source::Records::Named::Chain(C::Source::Records::Call::model(r.form.abi()), first, second, saved),
+    begin: C::Source::Records::Named::Runs(r.form.abi(), first, left),
+    end: C::Source::Records::Named::Runs(r.form.abi(), second, right),
+): C::Source::Records::Named::Linked(r, text, entry, first, second, left, right, saved, p) {
+    have d := chain.drive(r := r, left := left, right := right, p, begin, end);
+    C::Source::Records::Named::Driver::load(d, layout)
+}
