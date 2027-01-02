@@ -132,6 +132,40 @@ These times exclude the final export and replay. Both kernels checked
 the dependencies of all 111 claims in 17,278 entries. The editor and
 standalone exports matched byte for byte.
 
+### Prove three facts at one return
+
+Inside a forwarding caller question, use `&&` between the facts.
+
+```sh
+python3 examples/c/record_ask.py target/packet-linked --out target/delivery \
+  --ask 'p->kind == kind && p->length == length + 1 && p->data == data'
+```
+
+This proves a single conjunction per layout or build. In the source
+proof all three fields refer to the same final heap. For a machine
+proof, [`Provides::both`](../two_calls/combine.hthr) applies the
+component proofs to **one** joined execution. `Built::provides` then
+derives a single outer return on which all three facts hold. No
+determinism or agreement between separate return witnesses is assumed.
+
+| Query session | Open | Three facts together | Accepted questions | Rejected | Claims | Entries in both kernels |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Two layouts, `--source-only` | 5.28 s | 160 ms | 4 | 3 | 8 | 1,662 |
+| Two layouts and 35 builds | 62.95 s | 515 ms | 4 | 3 | 148 | 17,349 |
+| Omit the `data` store, two layouts and two builds | 50.36 s | 758 ms | 4 | 2 | 16 | 16,116 |
+
+Each session also checked the three fields separately, after the
+failed questions. All three combined exports matched fresh checks.
+The machine shared four cores with other checks. These are individual
+measurements of time to a warm editor reply. Startup and the two
+independent kernel replays are separate costs.
+
+The last row used Linux GCC and Windows Clang with the MSVC ABI.
+The prompt accepted `p->kind == kind && keep p->data && p->length == length + 1`.
+It rejected a claim with the wrong sign and one requiring the incoming
+`data` argument in the record. An unsuccessful clause prevents the whole
+conjunction from becoming an exported theorem.
+
 ## What to do with a failed question
 
 Try `p->active.count == old + 2`, `keep p->status`, then a correct

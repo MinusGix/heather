@@ -103,7 +103,8 @@ def questions(tmp):
     ctx = Caller(Context.load("lp64", first["contracts"]["lp64"], ()), "packet", ())
     top = header(False)
     good, roots = top, []
-    for i, q in enumerate(("p->length == length + 1", "p->kind == kind", "keep p->data")):
+    for i, q in enumerate(("p->length == length + 1", "p->kind == kind", "keep p->data",
+                           "p->kind == kind && keep p->data && p->length == length + 1")):
         body, goals = buffer(q, i, [ctx])
         good += body
         roots.extend(goals)

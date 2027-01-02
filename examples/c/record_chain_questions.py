@@ -24,9 +24,25 @@ import std::core::option;
 """
     if compiled:
         imports += """import self::driver;
-import examples::c::two_calls::property;
+import examples::c::two_calls::combine;
 """
     return imports + "\n"
+
+
+def conjunction(facts, combine):
+    result = facts[-1]
+    for fact in reversed(facts[:-1]):
+        result = combine(fact, result)
+    return result
+
+
+@dataclass(frozen=True)
+class Clause:
+    resolution: str
+    result: str
+    source: str
+    post: str
+    proof: str
 
 
 @dataclass(frozen=True)
@@ -36,11 +52,14 @@ class Caller:
     images: tuple[int, ...]
 
     @property
+    def abi(self):
+        return "Object::Target::" + ("sysv" if self.first.model == "lp64" else "windows")
+
+    @property
     def scope(self):
         return PREFIX + "Chain::" + self.first.model.upper()
 
-    def question(self, q, number):
-        key = f"Ask{number}"
+    def clause(self, q, key):
         scope = self.scope + "::" + key
         one = self.first
         a = one.args
@@ -58,22 +77,25 @@ class Caller:
         other = symbol(self.other)
         general = (f"m, Named::Invocation::mk(src, a, {one.root}, {fs}),\n"
                    f"            Named::Invocation::mk(dst, argument(a), {other}, second({a}, argument(a)).fields)")
+        known = f"{key}::resolved({a})"
         if q.want:
             claim = f"{q.field}, {q.want}"
             typ = f"Named::Prediction({pair}, saved({a}), {claim})"
             solve = "by c_predict_chain(one, same)"
-            pre = ""
-            conclusion = f"Named::Answered({model}, first({a}), m, {ret}.run.second.out, {claim})"
-            rule, args, prop = "answer", "init", "Value"
+            result = f"Named::Answered({model}, first({a}), m, {ret}.run.second.out, {claim})"
+            source = f"{known}.source(init, {ret})"
+            post = f"Forward::Value({model}, first({a}), {claim})"
+            proof = f"Forward::value({self.abi}, {known})"
         else:
-            claim = q.field
-            typ = f"Named::Preserved({pair}, {claim})"
+            typ = f"Named::Preserved({pair}, {q.field})"
             solve = (f"Named::Preserved::mk({path}, same,\n"
                      "            by c_untouched(one), by c_untouched(two))")
-            pre = f",\n        x: Reading, prior: Member({src}, m, {claim}, x)"
-            conclusion = f"Member({src}, {ret}.run.second.out, {claim}, x)"
-            rule, args, prop = "keeps", "prior", "Keeps"
-        proof = f"""namespace {scope} {{
+            result = (f"(x: Reading) → Member({src}, m, {q.field}, x)\n"
+                      f"            → Member({src}, {ret}.run.second.out, {q.field}, x)")
+            source = f"λ _ prior => {known}.source(prior, {ret})"
+            post = f"Forward::Keeps({model}, first({a}), {q.field})"
+            proof = f"Forward::keep({self.abi}, saved({a}), {known})"
+        resolution = f"""namespace {scope} {{
     theorem solve({one.bind}, m: DataModel, src, dst: Text,
         one: interface_of(m, src) = Some({f}::interface),
         two: interface_of(m, dst) = Some({g}::interface),
@@ -90,32 +112,58 @@ class Caller:
         solve({a}, {model}, {file}, Second::Old::Expanded::file,
             {left}, {right}, share({a}, argument(a), Refl()))
     }}
+}}"""
+        return Clause(resolution, result, source, post, proof)
 
+    def question(self, terms, number):
+        key = f"Ask{number}"
+        one, a = self.first, self.first.args
+        prefix = "First::" + one.model.upper()
+        src = f"{prefix}::model, First::Old::Expanded::file, a"
+        scope = self.scope + "::" + key
+        parts = [self.clause(q, f"{key}_{i}") for i, q in enumerate(terms)]
+        # The source terms all refer to the very same run(...).result.
+        result = " ∧\n        ".join(f"({p.result})" for p in parts)
+        source = conjunction([p.source for p in parts], lambda a, b: f"⟨{a}, {b}⟩")
+        answers = "\n\n".join(p.resolution for p in parts)
+        answers += f"""
+
+namespace {scope} {{
     theorem answer({one.bind}, s: Store::Space, m: Store::Pointers::Heap,
         live: Named::Writable({src}, s, {one.root}),
-        init: Named::Initial({src}, m, {fs}){pre}):
-        {conclusion}
+        init: Named::Initial({src}, m, {prefix}::Inferred::fields({a}))):
+        {result}
     {{
-        resolved({a}).source({args}, {ret})
+        {source}
     }}
-}}"""
-        yield proof, scope + "::answer"
+"""
+        if self.images:
+            post = conjunction([p.post for p in parts], lambda a, b: f"Forward::Both({a}, {b})")
+            proof = conjunction([p.proof for p in parts], lambda a, b: f"{a}.both({b})")
+            answers += f"""
+    fn post({one.bind}) → Forward::Property {{ {post} }}
+
+    theorem facts({one.bind}):
+        Forward::Provides({self.abi}, first({a}), second({a}, argument(a)), saved({a}), post({a}))
+    {{
+        {proof}
+    }}
+"""
+        yield answers + "}", scope + "::answer"
         for i in self.images:
             dest = self.scope + f"::Image{i}"
             yield f"""namespace {dest} {{
-    theorem {key}({one.bind}):
-        built({a}).Ensures(Forward::{prop}({model}, first({a}), {claim}))
-    {{
-        built({a}).{rule}({key}::resolved({a}))
+    theorem {key}({one.bind}): built({a}).Ensures({key}::post({a})) {{
+        built({a}).provides({key}::facts({a}))
     }}
 }}""", dest + "::" + key
 
 
 def buffer(line, number, contexts, paired=False):
-    q = Question.parse(line)
+    terms = [Question.parse(text.strip()) for text in line.split("&&")]
     parts, roots = [], []
     for ctx in contexts:
-        for body, name in ctx.question(q, number):
+        for body, name in ctx.question(terms, number):
             parts.append(body)
             roots.append(name)
     require(roots and len(roots) == len(set(roots)), "missing or duplicate claim")

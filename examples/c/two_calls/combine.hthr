@@ -1,0 +1,58 @@
+// Statements about different fields should hold at one return. Prove
+// each from an arbitrary joined execution first. Then combine the facts
+// before using the caller's reachability theorem, once.
+export import self::property;
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Forward {
+    fn Both(p, q: Property) → Property {
+        λ s map m out w => p(s, map, m, out, w) ∧ q(s, map, m, out, w)
+    }
+
+    struct Provides(t: Object::Target, first, second: Named::Invocation, saved: Questions, post: Property) {
+        proof: (left, right: Named::Binary) → (s: Store::Space) → (m: Store::Pointers::Heap)
+            → (map: Object::Transfer::Layout(s)) → (own: Rights) → (v, w: View)
+            → Named::Writable(Call::model(t), first.src, first.args, s, first.id)
+                → Named::Initial(Call::model(t), first.src, first.args, m, first.fields)
+                → (run: Named::Joined(t, first, second, left, right, saved, s, m, map, own, v, w))
+            → post(s, map, m, run.after.source().out, w),
+    }
+
+    theorem Provides::both(
+        { t: Object::Target }, { first, second: Named::Invocation }, { saved: Questions }, { p, q: Property },
+        a: Provides(t, first, second, saved, p),
+        b: Provides(t, first, second, saved, q),
+    ): Provides(t, first, second, saved, Both(p, q)) {
+        Provides::mk(λ left right s m map own v w live init run =>
+            ⟨a.proof(left, right, s, m, map, own, v, w, live, init, run),
+                b.proof(left, right, s, m, map, own, v, w, live, init, run)⟩)
+    }
+
+    theorem value(
+        t: Object::Target, { first, second: Named::Invocation }, { saved: Questions }, { q: Text },
+        { want: Named::Expect },
+        ask: Named::Prediction(Call::model(t), first, second, saved, q, want),
+    ): Provides(t, first, second, saved, Value(Call::model(t), first, q, want)) {
+        Provides::mk(λ _ _ _ m _ _ _ _ _ init run =>
+            ⟨ask.value, ask.meaning(m, init), run.observed(ask)⟩)
+    }
+
+    theorem keep(
+        t: Object::Target, { first, second: Named::Invocation }, saved: Questions, { q: Text },
+        ask: Named::Preserved(Call::model(t), first, second, q),
+    ): Provides(t, first, second, saved, Keeps(Call::model(t), first, q)) {
+        Provides::mk(λ _ _ _ _ _ _ _ _ live _ run _ prior => run.kept(ask, live, prior))
+    }
+
+    theorem Built::provides(
+        { input, file, src, label: Text }, { f: Interface }, { r: Object::TwoCalls::Routine },
+        { text: Object::Fragment }, { entry: ℕ }, { first, second: Named::Invocation }, { left, right: Named::Binary },
+        { saved: Questions }, h: Built(input, file, src, label, f, r, text, entry, first, second, left, right, saved),
+        { post: Property },
+        fact: Provides(r.form.abi(), first, second, saved, post),
+    ): h.Ensures(post) {
+        h.establish(post, λ s m map own _ _ start w done =>
+            fact.proof(left, right, s, m, map, own, done.machine.entry, w,
+                start.live, start.initial, done.machine.joined))
+    }
+}
