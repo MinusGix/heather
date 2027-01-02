@@ -93,15 +93,21 @@ def fragment(detail, body, mode):
     return result
 
 
-def load(path, job, target, std, name, mode, contract, receipt, *, both=False):
-    """Read one GCC expansion. All proposed programs come from the Heather reader."""
-    if mode == "driver" or contract == "copy_find":
-        raise Unsupported("the GCC catalogue reader does not select a driver's external prototypes")
+def selected(path, job, target, std, name, receipt):
+    """Get the target declaration and the exact bytes seen by GCC."""
     expanded = catalogue(path.resolve(), job, target, std, receipt, False, diagnostics=receipt)
     functions = {item["function"]: item for item in receipt.pop("definitions")}
     receipt["selection"] = {"reader": "GCC -aux-info and Heather", "function": name,
                             "main_definitions": len(functions)}
     detail, body = select(receipt, expanded, functions, name, target)
+    return expanded, detail, body
+
+
+def load(path, job, target, std, name, mode, contract, receipt, *, both=False):
+    """Read one GCC expansion. All proposed programs come from the Heather reader."""
+    if mode == "driver" or contract == "copy_find":
+        raise Unsupported("the GCC catalogue reader does not select a driver's external prototypes")
+    expanded, detail, body = selected(path, job, target, std, name, receipt)
     if contract:
         required = proof_mode(contract)
         if mode and mode != required:

@@ -24,23 +24,39 @@ import x86::Thread::View::{ View };
 import x86::Thread::Steps::{ Eventually };
 
 namespace C::Select {
+    // The conclusion exposes the source, object and byte interval.
+    // Instruction boundaries are supplied by the certificate.
+    fn InSystem(
+        t: Object::Target,
+        q: Source::Syntax::Subject,
+        file: List<Byte>,
+        s: Size32Up,
+        order: Order,
+        offset, length: ℕ,
+        features: List<Feature>,
+    ) → Sort {
+        (n: ℕ, cfg: Config(n), own, all: Rights, run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)),
+            calm: Undisturbed(_, Isa::x86Isa, cfg, all, run), time: ℕ, v: View) →
+            Stands(n, cfg, all, run, calm, time, v)
+                → Rights::Within(own, all)
+                → Rights::Sound(own)
+                → CPU::Supports(features, own)
+                → own.Holds(v.rip, file.drop(offset).take(length))
+                → Called(own, v)
+                → Arrives(n, cfg, all, run, calm, Eventually::Keeping(own, v.mem, Returned(t, q, s, order, v)), time)
+    }
+
     theorem Certified::on_machine(
         { t: Object::Target }, { header: List<Source::Text> }, { q: Source::Syntax::Subject }, { file: List<Byte> },
         { s: Size32Up }, { order: Order }, { site: Object::Lift::Site }, { offset: ℕ }, { features: List<Feature> },
         { code: Code },
         cert: Certified(t, header, q, file, s, order, site, offset, features, code),
-        { n: ℕ }, { cfg: Config(n) }, { own, all: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) },
-        { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { time: ℕ }, { v: View },
-        at: Stands(n, cfg, all, run, calm, time, v),
-        sub: Rights::Within(own, all),
-        sound: Rights::Sound(own),
-        cpu: CPU::Supports(features, own),
-        loaded: own.Holds(v.rip, file.drop(offset).take(code.bytes().len())),
-        call: Called(own, v),
-    ): Arrives(n, cfg, all, run, calm, Eventually::Keeping(own, v.mem, Returned(t, q, s, order, v)), time) {
-        let post := Returned(t, q, s, order, v);
-        have ran := cert.returns(sound, cpu, loaded, call);
-        one_thread(cfg, all, run, calm, Eventually::Keeping(own, v.mem, post), time, at.home, v, at.runs, at.ready, at.shows,
-            Eventually::inside(own := own, all := all, sub, Q := post, v := v, ran))
+    ): InSystem(t, q, file, s, order, offset, code.bytes().len(), features) {
+        λ n cfg own all run calm time v at sub sound cpu loaded call => {
+            let post := Returned(t, q, s, order, v);
+            have ran := cert.returns(sound, cpu, loaded, call);
+            one_thread(cfg, all, run, calm, Eventually::Keeping(own, v.mem, post), time, at.home, v, at.runs, at.ready, at.shows,
+                Eventually::inside(own := own, all := all, sub, Q := post, v := v, ran))
+        }
     }
 }
