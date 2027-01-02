@@ -37,12 +37,72 @@ import tempfile
 import time
 import tomllib
 
+MIB = 1 << 20
 GIB = 1 << 30
-RESERVE = 8 * GIB
-UNKNOWN = 4 * GIB  # assumed peak of a binary with no record
 RESULT = re.compile(r"^test result: .* (\d+) failed;", re.M)
 RUNNING = re.compile(r"^\s*Running (unittests )?(\S+) \((.+)\)$", re.M)
 PAGE = os.sysconf("SC_PAGE_SIZE")
+
+
+def cpu_budget():
+    cpus = len(os.sched_getaffinity(0))
+    try:
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()[:2]
+        if quota != "max":
+            q, p = int(quota), int(period)
+            if p > 0:
+                cpus = min(cpus, max(1, (q + p - 1) // p))
+    except (OSError, ValueError):
+        pass
+    return max(1, cpus)
+
+
+def cgroup_memory_limit():
+    try:
+        raw = Path("/sys/fs/cgroup/memory.max").read_text().strip()
+        if raw != "max":
+            return int(raw)
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def total_memory():
+    total = 16 * GIB
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemTotal:"):
+                total = int(line.split()[1]) * 1024
+                break
+    except OSError:
+        pass
+    limit = cgroup_memory_limit()
+    return min(total, limit) if limit is not None else total
+
+
+RESERVE = (
+    int(float(os.environ["HEATHER_TEST_RESERVE_GIB"]) * GIB)
+    if "HEATHER_TEST_RESERVE_GIB" in os.environ
+    else min(8 * GIB, max(2 * GIB, total_memory() // 4))
+)
+UNKNOWN = 512 * MIB  # assumed peak of an ordinary binary with no record
+HEAVY_UNKNOWN = 3 * GIB
+HEAVY_BINARIES = frozenset({
+    "crates/k1-cli/tests/contracts.rs",
+    "crates/k1-cli/tests/elf_corpus.rs",
+    "crates/k1-cli/tests/executables.rs",
+    "crates/k1-cli/tests/executables_with_files.rs",
+    "crates/k1-cli/tests/executables_with_memory.rs",
+    "crates/k1-cli/tests/executables_with_resources.rs",
+    "crates/k1-cli/tests/extern_c.rs",
+    "crates/k1-cli/tests/front_door.rs",
+    "crates/k1-cli/tests/library.rs",
+    "crates/k1-cli/tests/objects.rs",
+    "crates/k1-cli/tests/projects.rs",
+    "crates/k1-cli/tests/race.rs",
+    "crates/k1-modules/tests/read_back.rs",
+    "crates/k1-modules/tests/remembered.rs",
+})
 
 # GitHub runs each part on a machine of its own (.github/workflows/web.yml). A
 # file is in the first part that names it or its crate, and in `rest` if none
@@ -152,9 +212,20 @@ def tree(root, children):
 
 
 def available():
+    avail = None
     for line in Path("/proc/meminfo").read_text().splitlines():
         if line.startswith("MemAvailable:"):
-            return int(line.split()[1]) * 1024
+            avail = int(line.split()[1]) * 1024
+            break
+    limit = cgroup_memory_limit()
+    if limit is not None:
+        try:
+            current = int(Path("/sys/fs/cgroup/memory.current").read_text().strip())
+            cg_avail = max(0, limit - current)
+            avail = cg_avail if avail is None else min(avail, cg_avail)
+        except (OSError, ValueError):
+            pass
+    return 0 if avail is None else avail
 
 
 def fits(job, running):
@@ -197,10 +268,16 @@ def finish(job, status, usage, count):
           f'{job["cpu"]:.1f} s CPU, {job["peak"] / GIB:.1f} GiB)\n', flush=True)
 
 
+def cold_default(name):
+    if name in HEAVY_BINARIES:
+        return (1e12, max(UNKNOWN, HEAVY_UNKNOWN))
+    return (1e9, UNKNOWN)
+
+
 def run(waiting, width, times):
     """Run every job. `times` has the last seconds and peak bytes by name."""
     for job in waiting:
-        seconds, need = times.get(job["name"], (float("inf"), UNKNOWN))
+        seconds, need = times.get(job["name"], cold_default(job["name"]))
         job.update(seconds=seconds, need=need, now=0, peak=0)
     # Longest first, so that no long binary is left to run alone at the end.
     waiting.sort(key=lambda job: -job["seconds"])
@@ -259,7 +336,9 @@ def main():
     args = parser.parse_args()
     if args.build:
         return subprocess.run(["cargo", "test", "--no-run", *build_arguments(args.part)]).returncode
-    width = int(os.environ.get("HEATHER_TEST_JOBS") or max(1, len(os.sched_getaffinity(0)) // 2))
+    cpus = cpu_budget()
+    default_jobs = max(2, min(8, (cpus * 3) // 4)) if cpus >= 3 else max(1, cpus)
+    width = int(os.environ.get("HEATHER_TEST_JOBS") or default_jobs)
     history = Path(os.environ.get("CARGO_TARGET_DIR", "target"), "test-times.json")
     try:
         times = json.loads(history.read_text())

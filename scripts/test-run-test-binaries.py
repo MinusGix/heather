@@ -100,6 +100,15 @@ class Runner(unittest.TestCase):
             with patch.object(runner, "available", return_value=100 * runner.GIB):
                 self.assertEqual(run(dict(a=step, b=step, c=step), width=3)[1], 102)
 
+    def test_cold_heavy_binaries_go_first_and_light_binaries_parallelize(self):
+        with tempfile.TemporaryDirectory() as d:
+            heavy = "crates/k1-cli/tests/objects.rs"
+            step = f"echo $0 >> {d}/order; {PASS}"
+            jobs = {"light": step.replace("$0", "light"), heavy: step.replace("$0", "heavy"), "known": step.replace("$0", "known")}
+            run(jobs, width=1, times={"known": (99, 0)})
+            self.assertEqual(Path(d, "order").read_text().split(), ["heavy", "light", "known"])
+            self.assertGreater(runner.cold_default(heavy)[1], runner.cold_default("light")[1])
+
     def test_samples_include_children_and_reused_pids(self):
         before = dict(runner.process_ids())
         parent = os.getpid()

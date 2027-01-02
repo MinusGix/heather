@@ -21,7 +21,22 @@ BENCH, OUT = ROOT / "bench", ROOT / "target/race"
 RESULTS = BENCH / "results"
 HEATHER = Path(os.environ.get("HEATHER", ROOT / "target/release/heather"))
 CACHE = os.environ.get("HEATHER_CACHE", ROOT / "target/k1-cache")
-JOBS = os.cpu_count() or 1
+def _cpu_jobs():
+    if "HEATHER_RACE_JOBS" in os.environ:
+        return max(1, int(os.environ["HEATHER_RACE_JOBS"]))
+    cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    try:
+        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()[:2]
+        if quota != "max":
+            q, p = int(quota), int(period)
+            if p > 0:
+                cpus = min(cpus, max(1, (q + p - 1) // p))
+    except (OSError, ValueError):
+        pass
+    return max(1, cpus)
+
+
+JOBS = _cpu_jobs()
 C = ["-std=gnu11", "-Wall", "-Wextra", "-Werror", "-fno-pie", "-fcf-protection=none", "-fno-stack-protector", "-fno-asynchronous-unwind-tables"]
 # Where a loop lies in a line of 64 bytes can matter more than what is in it. So each version is timed at these places.
 PLACES = (0, 16, 32, 48)
