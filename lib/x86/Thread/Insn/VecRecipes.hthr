@@ -119,11 +119,14 @@ theorem SimdCompare::recipe_runs(i: SimdCompare): Recipe::Runs(i.run(), i.recipe
     }
 }
 
-theorem SimdShuffle::broadcast_runs(s: VecShape::Shape, dst, r: VReg):
-    Recipe::Runs(SimdShuffle::readBroadcast(s, VecSource::reg(r)).bind(VecOperand::writeLanes(s, dst)),
-        Recipe::mapPart(Span::low(s.lane), r, s, dst, Shuffle::replicate(Shape::bits(s))))
+theorem SimdShuffle::broadcast_runs(s: VecShape::Shape, dst: VReg, src: VecSource):
+    Recipe::Runs(SimdShuffle::readBroadcast(s, src).bind(VecOperand::writeLanes(s, dst)),
+        Recipe::mapPart(Span::low(s.lane), src, s, dst, Shuffle::replicate(Shape::bits(s))))
 {
-    Refl()
+    match src {
+        reg(_) => Refl(),
+        _ => (),
+    }
 }
 
 theorem SimdShuffle::recipe_runs(i: SimdShuffle): Recipe::Runs(i.run(), i.recipe()) {
@@ -155,19 +158,9 @@ theorem SimdShuffle::recipe_runs(i: SimdShuffle): Recipe::Runs(i.run(), i.recipe
         shiftBytes(direction, v, count) => OrMmx::recipe_runs(_, _, _, v.embed()),
         blend(lane, v, control) => Operands::recipe_runs(_, _, _),
         blendv(lane, v) => Refl(),
-        vbroadcast(lane, v) => match v {
-            legacy(dst, src) => match src {
-                reg(r) => SimdShuffle::broadcast_runs(_, dst, r),
-                mem(_) => (),
-            },
-            vex(length, dst, src) => match src {
-                reg(r) => SimdShuffle::broadcast_runs(_, dst, r),
-                mem(_) => (),
-            },
-            evex(length, masking, dst, src) => match src {
-                reg(r) => SimdShuffle::broadcast_runs(_, dst, r),
-                mem(_) => (),
-            },
+        vbroadcast(lane, v) => {
+            let w := Unary::operands(VecMem::source, lane.size(), v);
+            SimdShuffle::broadcast_runs(w.shape, w.dst, w.right)
         },
         _ => (),
     }
@@ -270,13 +263,16 @@ namespace SimdMove {
         }
     }
 
-    theorem duplicate_runs(s: VecShape::Shape, dst, r: VReg, l: Length): Recipe::Runs(
-        readDuplicated(s, VecSource::reg(r), l).bind(VecOperand::writeLanes(s, dst)),
-        Recipe::mapPart(Span::vec(s.length), r, s, dst, Shuffle::duplicate(64, Half::low)),
+    theorem duplicate_runs(s: VecShape::Shape, dst: VReg, src: VecSource, l: Length): Recipe::Runs(
+        readDuplicated(s, src, l).bind(VecOperand::writeLanes(s, dst)),
+        Recipe::mapPart(Span::vec(s.length), src, s, dst, Shuffle::duplicate(64, Half::low)),
     )
     {
-        match l {
-            _ => Refl(),
+        match src {
+            reg(_) => match l {
+                _ => Refl(),
+            },
+            _ => (),
         }
     }
 }
@@ -301,19 +297,10 @@ theorem SimdMove::recipe_runs(i: SimdMove): Recipe::Runs(i.run(), i.recipe()) {
         },
         movHalf(_, half, v) => SimdMove::insert_vector(Size::b64, v, 1 - half.index(), half.index(), λ x => x),
         movHalfStore(_, half, encoding, dst, src) => Refl(),
-        movddup(v) => match v {
-            legacy(dst, src) => match src {
-                reg(r) => SimdMove::duplicate_runs(_, dst, r, _),
-                mem(_) => (),
-            },
-            vex(length, dst, src) => match src {
-                reg(r) => SimdMove::duplicate_runs(_, dst, r, _),
-                mem(_) => (),
-            },
-            evex(length, masking, dst, src) => match src {
-                reg(r) => SimdMove::duplicate_runs(_, dst, r, _),
-                mem(_) => (),
-            },
+        movddup(v) => {
+            let w := Unary::operands(VecMem::source, Size::b64, v);
+            let s := SimdMove::shape(SimdMove::movddup(v));
+            SimdMove::duplicate_runs(s, w.dst, w.right, s.length)
         },
         duplicateHalf(half, v) => Operands::recipe_runs(_, _, _),
         pinsr(lane, v, index) => match v {

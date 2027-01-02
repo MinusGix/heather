@@ -118,14 +118,19 @@ namespace Recipe {
     }
 
     // Read one register region and fill the lanes of a destination.
+    // The memory forms have different access rules.
     fn mapPart(
         w: Span,
-        r: VReg,
+        src: VecSource,
         s: VecShape::Shape,
         dst: VReg,
         f: Bits(w.bits()) → Bits(Shape::bits(s)),
     ) → Option<Described> {
-        part(w, r, λ x => made(widths := [w.bits()], n := Shape::bits(s), λ xs => f(xs.fst), (x, ()), λ y => lanes(s, dst, y))).told()
+        match src {
+            reg(r) =>
+                part(w, r, λ x => made(widths := [w.bits()], n := Shape::bits(s), λ xs => f(xs.fst), (x, ()), λ y => lanes(s, dst, y))).told(),
+            _ => None,
+        }
     }
 
     fn whole(
@@ -344,11 +349,7 @@ namespace SimdShuffle {
             // One element of a register, in every lane.
             vbroadcast(lane, operands) => {
                 let v := Unary::operands(VecMem::source, lane.size(), operands);
-                match v.right {
-                    reg(r) =>
-                        Recipe::mapPart(Span::low(v.shape.lane), r, v.shape, v.dst, Shuffle::replicate(Shape::bits(v.shape))),
-                    _ => None,
-                }
+                Recipe::mapPart(Span::low(v.shape.lane), v.right, v.shape, v.dst, Shuffle::replicate(Shape::bits(v.shape)))
             },
             _ => None,
         }
@@ -470,11 +471,7 @@ namespace SimdMove {
                 Recipe::part(Span::vec(Length::v128), src, λ x => Recipe::made(widths := [128], n := 64, λ x => x.fst.lane(64, half.index()), (x, ()), λ x => Recipe::setGeneral(Size::b64, GprMem::mem(dst), x))).told(),
             movddup(v) => {
                 let w := Unary::operands(VecMem::source, Size::b64, v);
-                match w.right {
-                    reg(r) =>
-                        Recipe::mapPart(Span::vec(s.length), r, s, w.dst, Shuffle::duplicate(64, Half::low)),
-                    _ => None,
-                }
+                Recipe::mapPart(Span::vec(s.length), w.right, s, w.dst, Shuffle::duplicate(64, Half::low))
             },
             duplicateHalf(half, v) =>
                 Operands::recipe(Unary::operands(VecMem::source, Size::b32, v), Shape::noFaultSuppression, λ _ _ _ x => Shuffle::duplicate(32, half, x)),
