@@ -1,0 +1,38 @@
+// Discharge the width test once. Rewriting the same-width
+// transport with nat_eq_opt_refl avoids reducing the entire
+// operand once per bit of a width comparison.
+export import examples::c::expr::number;
+export import examples::c::tactic::found;
+import std::core::option;
+import std::core::comp_eq;
+
+namespace C::Source::Typing {
+    class Agrees<A>(actual, want: A) {
+        eq: actual = want,
+    }
+
+    inst fn identical<A>({ x: A }) → Agrees(x, x) { Agrees::mk(Refl()) }
+
+    class Converted(s: Scope, v: Value(s), w: ℕ, term: Expr(s, w)) {
+        eq: v.at_width(w) = term,
+    }
+
+    inst fn different(
+        { s: Scope },
+        { v: Value(s) },
+        { w: ℕ },
+        inst miss: Agrees(CompEq::nat_eq_opt(v.w, w), None),
+    ) → Converted(s, v, w, Expr::convert(v.w, w, v.term)) {
+        Converted::mk({ rw(Value::at_width, miss.eq); Refl() })
+    }
+
+    inst fn unchanged(
+        { s: Scope },
+        { w: ℕ },
+        { sign: Bool },
+        { x: Expr(s, w) },
+    ) → Converted(s, Value::mk(w, sign, x), w, x) {
+        have same: CompEq::nat_eq_opt(Value::mk(w, sign, x).w, w) = Some(Refl()) := CompEq::nat_eq_opt_refl(w);
+        Converted::mk({ rw(Value::at_width, same); Refl() })
+    }
+}

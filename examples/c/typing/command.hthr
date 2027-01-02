@@ -1,0 +1,118 @@
+// Use one instance per command constructor. The left arm of a
+// sequence is the only source of new names for the right arm.
+// A block exposes none of its declarations after its closing brace.
+export import self::inferred;
+export import examples::c::source::read;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Typing {
+    fn check(d: Bindings, scope: List<Text>, c: Command) → Option<Statement(d.signature())> {
+        c.translate(d.signature(), Names::references(d.names), λ a => a.update_local(d), scope)
+    }
+
+    class Typed(d: Bindings, scope: List<Text>, c: Command, stmt: Statement(d.signature())) {
+        eq: check(d, scope, c) = Some(stmt),
+    }
+
+    inst fn block(
+        { d: Bindings },
+        { scope: List<Text> },
+        { c: Command },
+        { s: Statement(d.signature()) },
+        inst body: Typed(d, scope, c, s),
+    ) → Typed(d, scope, Command::block(c), s) {
+        Typed::mk(body.eq)
+    }
+
+    inst fn seq(
+        { d: Bindings },
+        { scope: List<Text> },
+        { a, b: Command },
+        { x, y: Statement(d.signature()) },
+        inst first: Typed(d, scope, a, x),
+        inst second: Typed(d, a.exposed() ++ scope, b, y),
+    ) → Typed(d, scope, Command::seq(a, b), Statement::seq(x, y)) {
+        Typed::mk({
+            have l := first.eq;
+            have r := second.eq;
+            rw(check, Command::translate) in l;
+            rw(check, Command::translate) in r;
+            rw(check, Command::translate, l, r);
+            Refl()
+        })
+    }
+
+    inst fn ret(
+        { d: Bindings },
+        { scope: List<Text> },
+        { x: Raw },
+        { v: Value(d.signature().scope()) },
+        { y: Expr(d.signature().scope(), d.result) },
+        inst arg: Inferred(d.signature().scope(), d.names.references(scope), x, Part::value(v)),
+        inst conversion: Converted(d.signature().scope(), v, d.result, y),
+    ) → Typed(d, scope, Command::ret(x), Statement::ret(y)) {
+        Typed::mk({
+            have same := conversion.eq;
+            rw(check, Command::translate, arg.eq, -same);
+            Refl()
+        })
+    }
+
+    inst fn loop(
+        { d: Bindings },
+        { scope: List<Text> },
+        { x: Raw },
+        { t: Test(d.signature().scope()) },
+        { a: Command },
+        { y: Statement(d.signature()) },
+        inst condition: Inferred(d.signature().scope(), d.names.references(scope), x, Part::test(t)),
+        inst body: Typed(d, scope, a, y),
+    ) → Typed(d, scope, Command::loop(x, a), Statement::loop(t, y)) {
+        Typed::mk({
+            have work := body.eq;
+            rw(check, Command::translate) in work;
+            rw(check, Command::translate, condition.eq, work);
+            Refl()
+        })
+    }
+
+    inst fn when(
+        { d: Bindings },
+        { scope: List<Text> },
+        { x: Raw },
+        { t: Test(d.signature().scope()) },
+        { a: Command },
+        { y: Statement(d.signature()) },
+        inst condition: Inferred(d.signature().scope(), d.names.references(scope), x, Part::test(t)),
+        inst yes: Typed(d, scope, a, y),
+    ) → Typed(d, scope, Command::when(x, a), Statement::when(t, y)) {
+        Typed::mk({
+            have first := yes.eq;
+            rw(check, Command::translate) in first;
+            rw(check, Command::translate, condition.eq, first);
+            Refl()
+        })
+    }
+
+    inst fn choose(
+        { d: Bindings },
+        { scope: List<Text> },
+        { x: Raw },
+        { t: Test(d.signature().scope()) },
+        { a, b: Command },
+        { y, z: Statement(d.signature()) },
+        inst condition: Inferred(d.signature().scope(), d.names.references(scope), x, Part::test(t)),
+        inst yes: Typed(d, scope, a, y),
+        inst no: Typed(d, scope, b, z),
+    ) → Typed(d, scope, Command::choose(x, a, b), Statement::choose(t, y, z)) {
+        Typed::mk({
+            have first := yes.eq;
+            have second := no.eq;
+            rw(check, Command::translate) in first;
+            rw(check, Command::translate) in second;
+            rw(check, Command::translate, condition.eq, first, second);
+            Refl()
+        })
+    }
+}

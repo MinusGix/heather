@@ -1,6 +1,7 @@
 // Resolve a selector against the actual file and find the typed
 // field in the postcondition, independently of its position.
 export import examples::c::record::member;
+export import self::found;
 import std::core::option;
 import std::data::list::annotate;
 import std::data::list::list;
@@ -16,12 +17,6 @@ namespace C::Tactic::Query {
     }
 
     inst fn here<A>({ xs: List<A> }, { x: A }) → Pick([x, ..xs], x) { Pick::mk(Inl(Refl())) }
-
-    class Found<A>(o: Option<A>, x: A) {
-        eq: o = Some(x),
-    }
-
-    inst fn available<A>({ x: A }) → Found(Some(x), x) { Found::mk(Refl()) }
 
     // Key the result by the interface and spelling. Clients can use
     // one checked proof for every query on the same field.

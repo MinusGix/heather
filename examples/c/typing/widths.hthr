@@ -1,0 +1,42 @@
+// Given the same two parameters, a + b converts a to 64 bits.
+// For a >> b only the return converts the result to 64 bits.
+// A cast before the shift changes the width of the shift itself.
+import examples::c::tactic::statements;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Typing::Widths {
+    fn a → Raw { Raw::variable(b"a") }
+
+    fn b → Raw { Raw::variable(b"b") }
+
+    fn f(x: Raw) → Definition {
+        Definition::mk(64, b"f", [(b"a", Param::word(32)), (b"b", Param::word(64))], [], None, Command::block(Command::ret(x)))
+    }
+
+    fn sig → Signature { Signature::mk([Param::word(32), Param::word(64)], [], 64, []) }
+
+    fn left → Expr(sig.scope(), 32) { Expr::param(32, HList::In::of_get(0)) }
+
+    fn right → Expr(sig.scope(), 64) { Expr::param(64, HList::In::of_get(1)) }
+
+    fn wide → Expr(sig.scope(), 64) { Expr::convert(32, 64, left) }
+
+    fn sum → Statement(sig) { Statement::ret(Expr::binary(64, Op::add, wide, right)) }
+
+    fn early → Statement(sig) { Statement::ret(Expr::shift_right(64, 64, wide, right)) }
+
+    fn late → Statement(sig) { Statement::ret(Expr::convert(32, 64, Expr::shift_right(32, 64, left, right))) }
+
+    theorem plus: f(Raw::binary(b"+", a, b)).statements() = Some(sum) {
+        by c_statements(f(Raw::binary(b"+", a, b)), sum)
+    }
+
+    theorem shift: f(Raw::binary(b">>", a, b)).statements() = Some(late) {
+        by c_statements(f(Raw::binary(b">>", a, b)), late)
+    }
+
+    theorem cast: f(Raw::binary(b">>", Raw::cast(64, a), b)).statements() = Some(early) {
+        by c_statements(f(Raw::binary(b">>", Raw::cast(64, a), b)), early)
+    }
+}

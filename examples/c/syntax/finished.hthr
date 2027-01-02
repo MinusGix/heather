@@ -1,0 +1,27 @@
+// Recover the actual graph from a statement certificate. Proving
+// that the body is closed is separate from emitting its instructions.
+export import self::parsed;
+import std::core::option;
+import std::core::bool;
+
+namespace C::Source::Syntax {
+    theorem certified(
+        b: Bool, make: (b = true) → Body, f: Function,
+        h: b = true,
+        all: (p: b = true) → make(p).graph() = f,
+    ): (if ok: b = true { Some(make(ok)) } else { None }).map(Body::graph) = Some(f) {
+        match b generalizing (make, h, all) {
+            false => impossible_ft(h),
+            true => { rw(-all(Condition::yes(Decide::eq_dec, Refl()))); Refl() },
+        }
+    }
+
+    theorem finished(
+        { d: Definition }, { stmt: Statement(d.signature()) },
+        typed: d.statements() = Some(stmt),
+        closed: stmt.closed() = true,
+    ): d.elaborate().map(Body::graph) = Some(Function::of_body(d.signature(), stmt, closed)) {
+        rw(Definition::elaborate, typed, Option::bind_ret_l);
+        certified(stmt.closed(), λ ok => Body::mk(d.signature(), stmt, ok), _, closed, λ _ => Refl())
+    }
+}

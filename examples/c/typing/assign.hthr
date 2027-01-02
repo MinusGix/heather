@@ -1,0 +1,76 @@
+// Local declarations allocate a slot before the initializer is
+// evaluated. Lookup of a variable in that initializer still sees
+// the old scope. Assignment instead requires a visible destination.
+export import self::command;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Typing {
+    class Stored(d: Bindings, scope: List<Text>, i: Position(d.signature().locals), x: Rhs, s: Statement(d.signature())) {
+        eq: x.store(d, scope, i) = Some(s),
+    }
+
+    inst fn pure(
+        { d: Bindings },
+        { scope: List<Text> },
+        { i: Position(d.signature().locals) },
+        { x: Raw },
+        { v: Value(d.signature().scope()) },
+        { stmt: Statement(d.signature()) },
+        { y: Expr(d.signature().scope(), i.kind) },
+        inst read: Inferred(d.signature().scope(), d.names.references(scope), x, Part::value(v)),
+        inst converted: Converted(d.signature().scope(), v, i.kind, y),
+        inst result: Agrees(Statement::set(i.kind, i.slot, y, s := d.signature()), stmt),
+    ) → Stored(d, scope, i, Rhs::pure(x), stmt) {
+        Stored::mk({ rw(Rhs::store, Raw::resolve, read.eq, -result.eq, -converted.eq); Refl() })
+    }
+
+    inst fn invoke(
+        { d: Bindings },
+        { scope: List<Text> },
+        { i: Position(d.signature().locals) },
+        { id: Text },
+        { args: List<Raw> },
+        { s: Statement(d.signature()) },
+        inst call: Tactic::Query::Found(Rhs::invoke(id, args).store(d, scope, i), s),
+    ) → Stored(d, scope, i, Rhs::invoke(id, args), s) {
+        Stored::mk(call.eq)
+    }
+
+    inst fn declare(
+        { d: Bindings },
+        { scope: List<Text> },
+        { w: ℕ },
+        { id: Text },
+        { x: Rhs },
+        { i: Position(d.signature().locals) },
+        { s: Statement(d.signature()) },
+        inst pos: Tactic::Query::Found(locate(d.names.locals, id), i),
+        inst init: Stored(d, scope, i, x, s),
+    ) → Typed(d, scope, Command::declare(w, id, x), s) {
+        Typed::mk({ rw(check, Command::translate, Command::update_local, pos.eq, Option::bind_ret_l); init.eq })
+    }
+
+    inst fn assign(
+        { d: Bindings },
+        { scope: List<Text> },
+        { id: Text },
+        { x: Rhs },
+        { i: Position(d.signature().locals) },
+        { s: Statement(d.signature()) },
+        inst pos: Tactic::Query::Found(d.names.local(scope, id), i),
+        inst rhs: Stored(d, scope, i, x, s),
+    ) → Typed(d, scope, Command::assign(id, x), s) {
+        Typed::mk({ rw(check, Command::translate, Command::update_local, pos.eq, Option::bind_ret_l); rhs.eq })
+    }
+
+    inst fn increment(
+        { d: Bindings },
+        { scope: List<Text> },
+        { id: Text },
+        { s: Statement(d.signature()) },
+        inst change: Tactic::Query::Found(Command::increment(id).update_local(d, scope), s),
+    ) → Typed(d, scope, Command::increment(id), s) {
+        Typed::mk(change.eq)
+    }
+}

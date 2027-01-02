@@ -37,6 +37,44 @@ namespace C::Source {
 
     fn Value::unsigned_at({ s: Scope }, v: Value(s), w: ℕ) → Bool { ! v.signed && v.w == w }
 
+    // The grammar admits both shifts and ordinary arithmetic.
+    // A shift promotes its operands independently. The other
+    // binary operators on numbers choose one common width.
+    fn shift({ s: Scope }, op: Text, l: Value(s), w, k: ℕ, x: Expr(s, w), y: Expr(s, k)) → Option<Part(s)> {
+        if op == b"<<" {
+            let signed := ! l.unsigned_at(w);
+            Some(Part::value(Value::mk(w, signed, Expr::shift_left(w, k, signed, x, y))))
+        } else if l.unsigned_at(w) {
+            Some(Part::value(Value::mk(w, false, Expr::shift_right(w, k, x, y))))
+        } else {
+            None
+        }
+    }
+
+    fn common({ s: Scope }, op: Text, l, r: Value(s), w: ℕ, x, y: Expr(s, w)) → Option<Part(s)> {
+        if op == b"<" {
+            Some(Part::test(Test::less(w, x, y)))
+        } else if op == b">" {
+            Some(Part::test(Test::greater(w, x, y)))
+        } else if op == b"<=" {
+            Some(Part::test(Test::neg(Test::greater(w, x, y))))
+        } else if op == b">=" {
+            Some(Part::test(Test::neg(Test::less(w, x, y))))
+        } else if op == b"==" {
+            Some(Part::test(Test::equal(w, x, y)))
+        } else if op == b"!=" {
+            Some(Part::test(Test::neg(Test::equal(w, x, y))))
+        } else if op == b"|" {
+            let signed := ! (l.unsigned_at(w) || r.unsigned_at(w));
+            Some(Part::value(Value::mk(w, signed, Expr::binary(w, Op::bor, x, y))))
+        } else if l.unsigned_at(w) || r.unsigned_at(w) {
+            let kind <- operation(op);
+            Some(Part::value(Value::mk(w, false, Expr::binary(w, kind, x, y))))
+        } else {
+            None
+        }
+    }
+
     fn combine({ s: Scope }, op: Text, a, b: Part(s)) → Option<Part(s)> {
         if op == b"&&" || op == b"||" {
             let l <- a.condition();
@@ -48,39 +86,10 @@ namespace C::Source {
             if op == b">>" || op == b"<<" {
                 let w := Nat::max(32, l.w);
                 let k := Nat::max(32, r.w);
-                if op == b"<<" {
-                    let signed := ! l.unsigned_at(w);
-                    Some(Part::value(Value::mk(w, signed, Expr::shift_left(w, k, signed, l.at_width(w), r.at_width(k)))))
-                } else if l.unsigned_at(w) {
-                    Some(Part::value(Value::mk(w, false, Expr::shift_right(w, k, l.at_width(w), r.at_width(k)))))
-                } else {
-                    None
-                }
+                shift(op, l, w, k, l.at_width(w), r.at_width(k))
             } else {
                 let w := Nat::max(32, Nat::max(l.w, r.w));
-                let x := l.at_width(w);
-                let y := r.at_width(w);
-                if op == b"<" {
-                    Some(Part::test(Test::less(w, x, y)))
-                } else if op == b">" {
-                    Some(Part::test(Test::greater(w, x, y)))
-                } else if op == b"<=" {
-                    Some(Part::test(Test::neg(Test::greater(w, x, y))))
-                } else if op == b">=" {
-                    Some(Part::test(Test::neg(Test::less(w, x, y))))
-                } else if op == b"==" {
-                    Some(Part::test(Test::equal(w, x, y)))
-                } else if op == b"!=" {
-                    Some(Part::test(Test::neg(Test::equal(w, x, y))))
-                } else if op == b"|" {
-                    let signed := ! (l.unsigned_at(w) || r.unsigned_at(w));
-                    Some(Part::value(Value::mk(w, signed, Expr::binary(w, Op::bor, x, y))))
-                } else if l.unsigned_at(w) || r.unsigned_at(w) {
-                    let kind <- operation(op);
-                    Some(Part::value(Value::mk(w, false, Expr::binary(w, kind, x, y))))
-                } else {
-                    None
-                }
+                common(op, l, r, w, l.at_width(w), r.at_width(w))
             }
         }
     }

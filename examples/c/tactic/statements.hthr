@@ -1,0 +1,36 @@
+// Supply the front end's proposed statement. Resolve its types
+// using the source names and the scope at each command.
+export import examples::c::typing::assign;
+export import examples::c::syntax::finished;
+import std::core::option;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Source::Typing {
+    fn unique(d: Definition) → Bool {
+        let args := d.params.map(λ p => p.fst);
+        let locals := d.body.slots().map(λ p => p.fst);
+        let callees := d.imports.map(λ f => f.name);
+        distinct(args ++ locals ++ callees) && distinct([d.id, ..callees])
+    }
+}
+
+fn c_typed(
+    b: C::Source::Bindings,
+    c: C::Source::Command,
+    s: C::Statement(b.signature()),
+    inst stmt: C::Source::Typing::Typed(b, [], c, s),
+) → C::Source::Typing::Typed(b, [], c, s) {
+    stmt
+}
+
+theorem c_statements(
+    d: C::Source::Definition, s: C::Statement(d.signature()),
+    distinct: OrSay(C::Source::Typing::unique(d) = true, "duplicate parameter, local or imported name") := by compute,
+    inst body: C::Source::Typing::Typed(d.bindings(), [], d.body, s),
+): d.statements() = Some(s) {
+    have eq: C::Source::Typing::unique(d) = true := distinct;
+    rw(C::Source::Typing::unique) in eq;
+    rw(C::Source::Definition::statements, eq);
+    body.eq
+}

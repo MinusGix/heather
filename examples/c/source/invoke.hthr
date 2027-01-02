@@ -15,27 +15,23 @@ namespace C::Source {
         }
     }
 
-    fn actual(d: Definition, scope: List<Text>, x: Raw, p: Param) → Option<Actual(d.signature(), p)> {
+    fn actual(d: Bindings, scope: List<Text>, x: Raw, p: Param) → Option<Actual(d.signature(), p)> {
         match p {
             word(w) => {
-                let v <- x.resolve(d.names(), scope).bind(Part::word);
+                let v <- x.resolve(d.names, scope).bind(Part::word);
                 Some(v.at_width(w))
             },
             array(w) => match x {
                 variable(id) => {
-                    let a <- locate(d.params, id);
-                    forward(types(d.params), a.kind, a.slot, w)
+                    let a <- locate(d.names.params, id);
+                    forward(types(d.names.params), a.kind, a.slot, w)
                 },
                 _ => None,
             },
         }
     }
 
-    fn inputs(
-        d: Definition,
-        scope: List<Text>,
-        ps: List<Param>,
-    ) → List<Raw> → Option<HList(Actual(d.signature()), ps)> {
+    fn inputs(d: Bindings, scope: List<Text>, ps: List<Param>) → List<Raw> → Option<HList(Actual(d.signature()), ps)> {
         match ps {
             [] => λ args => match args {
                 [] => Some(()),
@@ -54,13 +50,13 @@ namespace C::Source {
 
     fn Rhs::store(
         x: Rhs,
-        d: Definition,
+        d: Bindings,
         scope: List<Text>,
         i: Position(d.signature().locals),
     ) → Option<Statement(d.signature())> {
         match x {
             pure(expr) => {
-                let v <- expr.resolve(d.names(), scope).bind(Part::word);
+                let v <- expr.resolve(d.names, scope).bind(Part::word);
                 Some(Statement::set(i.kind, i.slot, v.at_width(i.kind)))
             },
             invoke(name, args) => {

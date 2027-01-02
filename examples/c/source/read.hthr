@@ -4,18 +4,18 @@
 export import self::invoke;
 
 namespace C::Source {
-    fn Command::update_local(c: Command, d: Definition) → List<Text> → Option<Statement(d.signature())> {
+    fn Command::update_local(c: Command, d: Bindings) → List<Text> → Option<Statement(d.signature())> {
         match c {
             declare(w, id, x) => λ scope => {
-                let i <- locate(d.body.slots(), id);
+                let i <- locate(d.names.locals, id);
                 x.store(d, scope, i)
             },
             assign(id, x) => λ scope => {
-                let i <- d.names().local(scope, id);
+                let i <- d.names.local(scope, id);
                 x.store(d, scope, i)
             },
             increment(id) => λ scope => {
-                let i <- d.names().local(scope, id);
+                let i <- d.names.local(scope, id);
                 let v := Expr::local(i.kind, i.slot, s := d.signature().scope());
                 let next := Expr::binary(i.kind, Op::add, v, Expr::literal(i.kind, 1));
                 Some(Statement::set(i.kind, i.slot, next))
@@ -84,7 +84,7 @@ namespace C::Source {
         let locals := d.body.slots().map(λ p => p.fst);
         let callees := d.imports.map(λ f => f.name);
         if distinct(args ++ locals ++ callees) && distinct([d.id, ..callees]) {
-            d.body.translate(d.signature(), Names::references(d.names()), λ c => c.update_local(d), [])
+            d.body.translate(d.signature(), Names::references(d.names()), λ c => c.update_local(d.bindings()), [])
         } else {
             None
         }

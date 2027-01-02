@@ -56,6 +56,26 @@ namespace C::Source::Syntax::Branches {
 """
 
 
+WIDTHS = """import examples::c::typing::widths;
+import examples::c::tactic::statements;
+import std::core::option;
+
+namespace C::Source::Typing::Widths {
+    theorem widened: f(Raw::binary(b">>",a,b)).statements() = Some(early) {
+        by c_statements(f(Raw::binary(b">>",a,b)),early)
+    }
+
+    theorem narrowed: f(Raw::binary(b">>",Raw::cast(64,a),b)).statements() = Some(late) {
+        by c_statements(f(Raw::binary(b">>",Raw::cast(64,a),b)),late)
+    }
+
+    theorem subtracted: f(Raw::binary(b"-",a,b)).statements() = Some(sum) {
+        by c_statements(f(Raw::binary(b"-",a,b)),sum)
+    }
+}
+"""
+
+
 def exercise(tmp):
     messages = refuses(tmp / "branches.hthr", BRANCHES, ["misplaced", "absent"], marker="c_else")
     if "an inner if would consume this else" not in messages[0] or "type mismatch" not in messages[1]:
@@ -64,4 +84,7 @@ def exercise(tmp):
                       marker="type mismatch")
     if any("type mismatch" not in error for error in altered):
         raise ValueError(altered)
-    return len(messages) + len(altered)
+    widths = refuses(tmp / "widths.hthr", WIDTHS, ["widened", "narrowed", "subtracted"], marker="c_statements")
+    if any("there is no instance" not in error or "Typing::Typed" not in error for error in widths):
+        raise ValueError(widths)
+    return len(messages) + len(altered) + len(widths)

@@ -72,10 +72,6 @@ namespace C::Source {
         }
     }
 
-    fn Definition::signature(d: Definition) → Signature {
-        Signature::mk(types(d.params), types(d.body.slots()), d.result, d.imports)
-    }
-
     struct Names {
         params: List<Text × Param>,
         locals: List<Text × ℕ>,
@@ -84,6 +80,22 @@ namespace C::Source {
     fn Names::scope(d: Names) → Scope { Scope::mk(types(d.params), types(d.locals)) }
 
     fn Definition::names(d: Definition) → Names { Names::mk(d.params, d.body.slots()) }
+
+    // The statement reader only needs the allocated slots, result
+    // width and import signatures. It tracks visible names separately.
+    struct Bindings {
+        names: Names,
+        result: ℕ,
+        imports: List<Prototype>,
+    }
+
+    fn Bindings::signature(b: Bindings) → Signature {
+        Signature::mk(types(b.names.params), types(b.names.locals), b.result, b.imports)
+    }
+
+    fn Definition::bindings(d: Definition) → Bindings { Bindings::mk(d.names(), d.result, d.imports) }
+
+    fn Definition::signature(d: Definition) → Signature { d.bindings().signature() }
 
     fn Names::local(d: Names, scope: List<Text>, id: Text) → Option<Position(d.scope().locals)> {
         if scope.any(λ x => x == id) { locate(d.locals, id) } else { None }

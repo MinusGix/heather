@@ -996,6 +996,44 @@ loop. It makes no claim about array bounds or termination. The
 change the declaration type, swap the arguments of a call and reverse
 the arms of a conditional return.
 
+## Where does the conversion happen?
+
+Give `a` type `uint32_t` and `b` type `uint64_t`. Return a `uint64_t`.
+The [three type proofs](../typing/widths.hthr) check the width of the
+operation as well as the width of each operand.
+
+| Return expression | Operation | Conversion of the left operand or result |
+| --- | --- | --- |
+| `a + b` | 64-bit addition | Widen `a` before adding |
+| `a >> b` | 32-bit shift with a 64-bit count | Widen the result |
+| `(uint64_t)a >> b` | 64-bit shift with a 64-bit count | Widen `a` first |
+
+For a count of 32 the second expression has undefined behavior. The
+third is defined and gives zero. A result type check alone would
+miss the difference. [The negative tests](../syntax_checks.py) try
+to exchange the two shift trees and to prove the sum for subtraction.
+
+```heather
+theorem shift: f(Raw::binary(b">>", a, b)).statements() = Some(late) {
+    by c_statements(f(Raw::binary(b">>", a, b)), late)
+}
+```
+
+[c_statements](statements.hthr) proves the equation with the source
+reader. It checks the names, resolves each [expression](../typing/inferred.hthr)
+in its lexical scope and applies the [conversion rules](../typing/join.hthr)
+at the operators, assignments and returns. The [command rules](../typing/command.hthr)
+pass the names exposed on the left of a sequence to the right.
+The [assignment rules](../typing/assign.hthr) distinguish finding a
+local slot from being allowed to read it in this scope.
+
+For a larger body, give `c_typed` the parameters, local slots in
+declaration order, return width and imports as a `Bindings` value.
+The outer check still matches the supplied bindings to those found in
+the actual definition. This saves the prover from expanding the
+entire function while looking up a local. [The final rule](../syntax/finished.hthr)
+requires a closed statement and recovers its actual emitted graph.
+
 ## When the small kernel spends its budget on a size
 
 Splitting a 128-bit vector into two pointers made a useful test case.

@@ -1,0 +1,90 @@
+// Split a raw expression at its immediate children. The remaining
+// operation still uses the production type and conversion functions.
+// Resolve each name relative to its actual lexical scope.
+export import self::join;
+import std::core::option;
+
+namespace C::Source::Typing {
+    class Inferred(s: Scope, refs: References(s), x: Raw, result: Part(s)) {
+        eq: x.under(refs) = Some(result),
+    }
+
+    inst fn variable(
+        { s: Scope },
+        { refs: References(s) },
+        { id: Text },
+        { v: Value(s) },
+        inst found: Tactic::Query::Found(refs.variable(id), v),
+    ) → Inferred(s, refs, Raw::variable(id), Part::value(v)) {
+        Inferred::mk({ rw(Raw::under, found.eq); Refl() })
+    }
+
+    inst fn number(
+        { s: Scope },
+        { refs: References(s) },
+        { w, n: ℕ },
+        { signed: Bool },
+    ) → Inferred(s, refs, Raw::number(w, signed, n), Part::value(Value::mk(w, signed, Expr::literal(w, BitVec::of_nat(n))))) {
+        Inferred::mk(Refl())
+    }
+
+    inst fn maximum(
+        { s: Scope },
+        { refs: References(s) },
+        { w: ℕ },
+    ) → Inferred(s, refs, Raw::number(w, false, Limit::maximum(w)),
+        Part::value(Value::mk(w, false, Expr::literal(w, BitVec::all_ones))))
+    {
+        Inferred::mk(Limit::value(w, refs))
+    }
+
+    inst fn operation(
+        { s: Scope },
+        { refs: References(s) },
+        { op: Text },
+        { a, b: Raw },
+        { x, y, res: Part(s) },
+        inst left: Inferred(s, refs, a, x),
+        inst right: Inferred(s, refs, b, y),
+        inst combined: Joined(s, op, x, y, res),
+    ) → Inferred(s, refs, Raw::binary(op, a, b), res) {
+        Inferred::mk({ rw(Raw::under, left.eq, right.eq, Option::bind_ret_l, Option::bind_ret_l); combined.eq })
+    }
+
+    inst fn load(
+        { s: Scope },
+        { refs: References(s) },
+        { id: Text },
+        { index: Raw },
+        { i, v: Value(s) },
+        inst at: Inferred(s, refs, index, Part::value(i)),
+        inst found: Tactic::Query::Found(refs.load(id, i), v),
+    ) → Inferred(s, refs, Raw::load(id, index), Part::value(v)) {
+        Inferred::mk({ rw(Raw::under, at.eq, Option::bind_ret_l, Part::word, Option::bind_ret_l, found.eq); Refl() })
+    }
+
+    inst fn cast(
+        { s: Scope },
+        { refs: References(s) },
+        { w: ℕ },
+        { x: Raw },
+        { v: Value(s) },
+        { term: Expr(s, w) },
+        inst arg: Inferred(s, refs, x, Part::value(v)),
+        inst converted: Converted(s, v, w, term),
+    ) → Inferred(s, refs, Raw::cast(w, x), Part::value(Value::mk(w, false, term))) {
+        Inferred::mk({ rw(Raw::under, arg.eq, -converted.eq); Refl() })
+    }
+
+    inst fn count(
+        { s: Scope },
+        { refs: References(s) },
+        { x: Raw },
+        { v: Value(s) },
+        { term: Expr(s, 64) },
+        inst arg: Inferred(s, refs, x, Part::value(v)),
+        inst converted: Converted(s, v, 64, term),
+    ) → Inferred(s, refs, Raw::popcountll(x), Part::value(Value::mk(32, true, Expr::popcountll(term)))) {
+        Inferred::mk({ rw(Raw::under, arg.eq, -converted.eq); Refl() })
+    }
+}

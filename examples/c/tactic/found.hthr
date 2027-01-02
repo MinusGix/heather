@@ -1,0 +1,11 @@
+// Keep a successful lookup as evidence at the site that uses it.
+// This applies to source types as well as machine postconditions.
+import std::core::option;
+
+namespace C::Tactic::Query {
+    class Found<A>(o: Option<A>, x: A) {
+        eq: o = Some(x),
+    }
+
+    inst fn available<A>({ x: A }) → Found(Some(x), x) { Found::mk(Refl()) }
+}

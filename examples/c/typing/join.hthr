@@ -1,0 +1,78 @@
+// Keep the type rules in Source::combine. Check the two
+// converted operands independently before combining them.
+export import self::conversion;
+import std::core::option;
+import std::num::nat;
+import std::text::string;
+
+namespace C::Source::Typing {
+    class Width(n, w: ℕ) {
+        eq: n = w,
+    }
+
+    // Canonicalize the usual promotion widths. The general
+    // case works for any width admitted by the type environment.
+    inst fn exact({ n: ℕ }) → Width(n, n) { Width::mk(Refl()) }
+
+    inst fn int → Width(32, 32) { Width::mk(Refl()) }
+
+    inst fn wide → Width(64, 64) { Width::mk(Refl()) }
+
+    class Joined(s: Scope, op: Text, a, b, result: Part(s)) {
+        eq: combine(op, a, b) = Some(result),
+    }
+
+    inst fn logical(
+        { s: Scope },
+        { op: Text },
+        { x, y: Test(s) },
+        { result: Part(s) },
+        inst combine_tests: Tactic::Query::Found(combine(op, Part::test(x), Part::test(y)), result),
+    ) → Joined(s, op, Part::test(x), Part::test(y), result) {
+        Joined::mk(combine_tests.eq)
+    }
+
+    inst fn ordinary(
+        { s: Scope },
+        { op: Text },
+        { l, r: Value(s) },
+        { w: ℕ },
+        { x, y: Expr(s, w) },
+        { result: Part(s) },
+        inst numeric: Agrees(op == b"&&" || op == b"||", false),
+        inst direct: Agrees(op == b">>" || op == b"<<", false),
+        inst size: Width(Nat::max(32, Nat::max(l.w, r.w)), w),
+        inst left: Converted(s, l, w, x),
+        inst right: Converted(s, r, w, y),
+        inst apply: Tactic::Query::Found(common(op, l, r, w, x, y), result),
+    ) → Joined(s, op, Part::value(l), Part::value(r), result) {
+        Joined::mk({
+            rw(combine, numeric.eq, direct.eq, Part::word, Option::bind_ret_l, Option::bind_ret_l);
+            rw(size.eq, left.eq, right.eq);
+            apply.eq
+        })
+    }
+
+    inst fn shifting(
+        { s: Scope },
+        { op: Text },
+        { l, r: Value(s) },
+        { w, k: ℕ },
+        { x: Expr(s, w) },
+        { y: Expr(s, k) },
+        { result: Part(s) },
+        inst numeric: Agrees(op == b"&&" || op == b"||", false),
+        inst shifts: Agrees(op == b">>" || op == b"<<", true),
+        inst a: Width(Nat::max(32, l.w), w),
+        inst b: Width(Nat::max(32, r.w), k),
+        inst left: Converted(s, l, w, x),
+        inst right: Converted(s, r, k, y),
+        inst apply: Tactic::Query::Found(shift(op, l, w, k, x, y), result),
+    ) → Joined(s, op, Part::value(l), Part::value(r), result) {
+        Joined::mk({
+            rw(combine, numeric.eq, shifts.eq, Part::word, Option::bind_ret_l, Option::bind_ret_l);
+            rw(a.eq, b.eq, left.eq, right.eq);
+            apply.eq
+        })
+    }
+}
