@@ -1,0 +1,34 @@
+// A compact presentation of a file. The literal octets remain
+// recoverable, even when a parser skips a range of padding.
+export import self::word;
+import std::core::bool;
+import std::data::bitvec::nat;
+import std::data::list::list;
+import std::num::nat;
+import std::word;
+
+namespace C::Object::Directory {
+    struct File(xs: List<ℕ>, raw: List<u8>) {
+        bounded: valid(xs) = true,
+        bytes: pack(xs) = raw,
+    }
+
+    theorem unpack(xs: List<ℕ>, ok: valid(xs) = true): pack(xs).map(λ b => b.to_nat()) = xs {
+        match xs generalizing (ok) {
+            [] => Refl(),
+            [x, ..rest] with (ih) => {
+                have ⟨first, more⟩ := Bool::and_true_split(ok);
+                have digit := BitVec::to_nat_of_nat(8, x, le_of_leb(first));
+                have step: [BitVec::of_nat(x, n := 8).to_nat(), ..pack(rest).map(λ b => b.to_nat())] = [x, ..rest] := {
+                    rw(digit, ih(more))
+                };
+                step
+            },
+        }
+    }
+
+    theorem File::recover({ xs: List<ℕ> }, { raw: List<u8> }, h: File(xs, raw)): raw.map(λ b => b.to_nat()) = xs {
+        rw(-h.bytes);
+        unpack(xs, h.bounded)
+    }
+}

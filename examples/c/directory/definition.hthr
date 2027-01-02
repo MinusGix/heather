@@ -1,0 +1,19 @@
+// A file-level claim about a single exported definition. The PE
+// export directory contributes only a start address. The end later
+// comes from the bytes of the decoded body in the same text region.
+export import examples::c::object::fragment;
+import std::core::bool;
+import std::data::list::list;
+import std::word;
+
+namespace C::Object::Library {
+    struct Definition {
+        name: List<u8>,
+        pc: ℕ,
+        length: ℕ,
+    }
+
+    fn Definition::fits(d: Definition, text: Fragment) → Bool {
+        (0 < d.length) && (text.pc <= d.pc) && (d.pc + d.length <= text.pc + text.raw.len())
+    }
+}

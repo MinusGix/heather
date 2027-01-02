@@ -1,0 +1,74 @@
+// A string-table search represents a lookup over every symbol.
+// The name may start inside a longer name or occur at several offsets.
+export import self::exports;
+import examples::c::object::names;
+import examples::c::object::symbol;
+import native::elf::parse;
+import std::core::bool;
+import std::core::condition;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::equal;
+import std::data::list::list;
+import std::data::list::pointwise;
+import std::data::list::window;
+import std::data::list::mem;
+import std::num::nat;
+import std::word;
+
+namespace C::Object::Directory::Elf64 {
+    theorem named_nonempty(
+        value: Option<List<u8>>, name: List<u8>,
+        nonempty: 0 < name.len(),
+        h: value.unwrap_or([]) = name,
+    ): value = Some(name) {
+        match value generalizing (h) {
+            None => {
+                have empty: [] = name := h;
+                rw(-empty) in nonempty;
+                false_elim(below_zero(0, nonempty))
+            },
+            Some(s) => cong_fn(Some, (h: s = name)),
+        }
+    }
+
+    theorem at_position(data, name: List<u8>, i: ℕ, nonempty: 0 < name.len()):
+        ((Bytes::read_cstr(data.drop(i)).unwrap_or([]) == name): Bool) =
+        Object::Names::points(data, name, 0).member(i, Nat::dec_eq)
+    {
+        let value := Bytes::read_cstr(data.drop(i));
+        let offsets := Object::Names::points(data, name, 0);
+        have left := same_lists(value.unwrap_or([]), name);
+        have right := List::member_reflects(offsets, i, Nat::dec_eq);
+        have exact := Object::Names::exact(data, name, 0, i, nonempty);
+        if h: value.unwrap_or([]) = name {
+            have at: i ∈ offsets := exact.mpr(⟨by omega, named_nonempty(value, name, nonempty, h)⟩);
+            Reflects::eq_true(_, left, h).trans(Reflects::eq_true(_, right, at).symm)
+        } else {
+            have bad: ¬i ∈ offsets := λ m => h(Option::unwrap_or_some([], exact.mp(m).right));
+            Reflects::eq_false(_, left, h).trans(Reflects::eq_false(_, right, bad).symm)
+        }
+    }
+
+    theorem Names::position(
+        { file: List<u8> }, { e: Elf::Raw::RawElf }, { table: Elf::Raw::Shdr }, { data: List<u8> },
+        h: Names(file, e, table, data),
+        rows: List<Elf::Raw::Sym>, name: List<u8>, entry: Elf::Raw::Sym, positions: List<ℕ>,
+        nonempty: 0 < name.len(),
+        at: Object::Names::points(data, name, 0) = positions,
+        only: Symbol::single(rows.fold_filter(λ s => positions.member(s.st_name, Nat::dec_eq))) = Some(entry),
+    ): Resolve::symbol(file, e, table, rows, name) = Some(entry) {
+        let by_name: Elf::Raw::Sym → Bool :=
+            λ (s: Elf::Raw::Sym) => Bytes::read_cstr(data.drop(s.st_name)).unwrap_or([]) == name;
+        let by_index := λ (s: Elf::Raw::Sym) => positions.member(s.st_name, Nat::dec_eq);
+        have same: rows.fold_filter(by_name) = rows.fold_filter(by_index) := {
+            rw(List::fold_filter_eq, List::fold_filter_eq);
+            filter_ext(rows, by_name, by_index, λ s => {
+                have eq := at_position(data, name, s.st_name, nonempty);
+                rw(at) in eq;
+                eq
+            })
+        };
+        h.find(rows, name, entry, cong_fn(Symbol::single, same).trans(only))
+    }
+}

@@ -1,0 +1,39 @@
+// A page-aligned segment has matching file and virtual offsets within
+// the page. Supply the page delta to avoid division of a large address.
+import native::elf::parse;
+import std::core::bool;
+import std::data::list::list;
+import std::data::list::mem;
+import std::num::nat;
+import std::num::pow2;
+
+namespace C::Object::Directory::Elf64 {
+    theorem loadable(
+        length: ℕ, p: Elf::Raw::Phdr, exponent, pages: ℕ,
+        load: Nat::eq_bool(p.p_type, Elf::Raw::PT_LOAD) = true, size: Nat::le_bool(p.p_filesz, p.p_memsz) = true,
+        bounds: Nat::le_bool(p.p_offset + p.p_filesz, length) = true,
+        alignment: p.p_align = 2 ^ exponent,
+        at: p.p_vaddr = p.p_offset + pages * p.p_align,
+    ): Elf::Raw::phdr_valid(length, p) = true {
+        have power: p.p_align.is_pow2() = true := { rw(alignment); Nat::is_pow2_pow(exponent) };
+        have pos: 0 < p.p_align := Nat::is_pow2_pos(p.p_align, power);
+        have residue: p.p_vaddr % p.p_align = p.p_offset % p.p_align := {
+            rw(at);
+            add_mul_mod(p.p_offset, p.p_align, pages, pos)
+        };
+        have valid: (Nat::le_bool(p.p_align, 1) || true) = true := match Nat::le_bool(p.p_align, 1) {
+            _ => Refl(),
+        };
+        rw(Elf::Raw::phdr_valid, load, size, bounds, power, residue, same_self);
+        valid
+    }
+
+    theorem prepend(
+        length: ℕ, p: Elf::Raw::Phdr, { rest: List<Elf::Raw::Phdr> },
+        first: Elf::Raw::phdr_valid(length, p) = true,
+        tail: rest.all(Elf::Raw::phdr_valid(length)) = true,
+    ): [p, ..rest].all(Elf::Raw::phdr_valid(length)) = true {
+        rw(List::all, first);
+        tail
+    }
+}

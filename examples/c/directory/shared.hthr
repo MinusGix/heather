@@ -1,0 +1,32 @@
+// Relate .text to the unique executable load segment. Require
+// agreement between both symbol tables on all three functions.
+export import self::definition;
+export import examples::c::directory::exports;
+import native::elf::parse;
+import std::core::option;
+import std::data::list::list;
+import std::word;
+
+namespace C::Object::Library {
+    struct Exported(file: List<u8>, e: Elf::Raw::RawElf, i: ℕ, text: Fragment, d: Definition) {
+        symbol: Elf::Raw::Sym,
+        lookup: Resolve::public_function(file, e, d.name) = Some(symbol),
+        index: symbol.st_shndx = i,
+        start: symbol.st_value = d.pc,
+        size: symbol.st_size = d.length,
+        inside: d.fits(text) = true,
+    }
+
+    struct SharedObject(file: List<u8>, text: Fragment, caller, first, second: Definition) {
+        elf: Elf::Raw::RawElf,
+        parsed: Elf::Raw::parse_elf(file) = Some(elf),
+        index: ℕ,
+        section: Elf::Raw::Shdr,
+        executable: Resolve::section(file, elf, index) = Some(section),
+        address: section.sh_addr = text.pc,
+        code: Resolve::segment(file, elf, section) = Some(text.raw),
+        entry: Exported(file, elf, index, text, caller),
+        call: Exported(file, elf, index, text, first),
+        tail: Exported(file, elf, index, text, second),
+    }
+}

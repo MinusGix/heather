@@ -1,0 +1,79 @@
+// Use each symbol table once for any number of lookups. Lookup still
+// checks uniqueness in the whole table, binding, type and visibility.
+export import self::dynamic;
+export import examples::c::object::resolve;
+import examples::c::object::symbol;
+import native::elf::parse;
+import std::core::bool;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::equal;
+import std::data::list::window;
+import std::data::list::list;
+import std::data::list::mem;
+import std::num::nat;
+import std::tactic::ground;
+import std::word;
+
+namespace C::Object::Directory::Elf64 {
+    // Reuse the string table without substituting a name at one
+    // preferred offset. Duplicates still make the lookup fail.
+    struct Names(file: List<u8>, e: Elf::Raw::RawElf, table: Elf::Raw::Shdr, data: List<u8>) {
+        pool: Elf::Raw::Shdr,
+        linked: e.shdrs.get(table.sh_link) = Some(pool),
+        kind: ((pool.sh_type == Elf::Raw::SHT_STRTAB) && (table.sh_entsize == 24)) = true,
+        parsed: Elf::Raw::RawElf::section_bytes(file, pool) = Some(data),
+    }
+
+    theorem Names::find(
+        { file: List<u8> }, { e: Elf::Raw::RawElf }, { table: Elf::Raw::Shdr }, { data: List<u8> },
+        h: Names(file, e, table, data),
+        rows: List<Elf::Raw::Sym>, name: List<u8>, entry: Elf::Raw::Sym,
+        unique: Symbol::single(rows.fold_filter(λ s => Bytes::read_cstr(data.drop(s.st_name)).unwrap_or([]) == name))
+            = Some(entry),
+    ): Resolve::symbol(file, e, table, rows, name) = Some(entry) {
+        rw(Resolve::symbol, h.linked, Option::bind_ret_l, h.kind, Option::bind_ret_l,
+            h.parsed, Option::bind_ret_l);
+        unique
+    }
+
+    struct Symbols(file: List<u8>, e: Elf::Raw::RawElf, ty: ℕ, table: Elf::Raw::Shdr, rows: List<Elf::Raw::Sym>) {
+        at: Symbol::single(e.shdrs.fold_filter(λ s => s.sh_type == ty)) = Some(table),
+        parsed: Elf::Raw::parse_symtab(file, table) = Some(rows),
+    }
+
+    // st_info has a high binding nibble and a low type nibble.
+    // Prove the division and remainder just once for every
+    // globally bound function with default visibility.
+    theorem global_function(s: Elf::Raw::Sym, info: s.st_info = 18, other: s.st_other = 0, size: 0 < s.st_size):
+        ((s.bind() == Elf::Raw::STB_GLOBAL) && (s.sym_type() == Elf::Raw::STT_FUNC)
+            && (s.st_other == 0) && (0 < s.st_size)) = true
+    {
+        have ⟨hi, lo⟩ := div_mod_unique(n := 18, 16, 1, 2, Refl(), by decide);
+        rw(Elf::Raw::Sym::bind, Elf::Raw::Sym::sym_type, info, hi, lo, other);
+        by ground(size)
+    }
+
+    theorem Symbols::public(
+        { file: List<u8> }, { e: Elf::Raw::RawElf }, { ty: ℕ }, { table: Elf::Raw::Shdr },
+        { rows: List<Elf::Raw::Sym> },
+        h: Symbols(file, e, ty, table, rows),
+        name: List<u8>, entry: Elf::Raw::Sym,
+        found: Resolve::symbol(file, e, table, rows, name) = Some(entry),
+        ok: ((entry.bind() == Elf::Raw::STB_GLOBAL) && (entry.sym_type() == Elf::Raw::STT_FUNC)
+            && (entry.st_other == 0) && (0 < entry.st_size)) = true,
+    ): Resolve::export_name(file, e, ty, name) = Some(entry) {
+        rw(Resolve::export_name, h.at, Option::bind_ret_l, h.parsed, Option::bind_ret_l, found, Option::bind_ret_l, ok);
+        Refl()
+    }
+
+    theorem agreement(
+        { file: List<u8> }, { e: Elf::Raw::RawElf }, { name: List<u8> }, { s, d: Elf::Raw::Sym },
+        regular: Resolve::export_name(file, e, Elf::Raw::SHT_SYMTAB, name) = Some(s),
+        dynamic: Resolve::export_name(file, e, Elf::Raw::SHT_DYNSYM, name) = Some(d),
+        same: ((d.st_shndx == s.st_shndx) && (d.st_size == s.st_size) && (d.st_value == s.st_value)) = true,
+    ): Resolve::public_function(file, e, name) = Some(s) {
+        rw(Resolve::public_function, regular, Option::bind_ret_l, dynamic, Option::bind_ret_l, same);
+        Refl()
+    }
+}

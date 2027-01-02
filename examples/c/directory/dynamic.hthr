@@ -1,0 +1,56 @@
+// The program-header table matters at link time. Reuse the row proofs
+// of the relocatable reader, including the imported validity checks.
+export import self::elf;
+import native::elf::parse;
+import std::core::bool;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::list;
+import std::num::nat;
+import std::tactic::ground;
+import std::word;
+
+namespace C::Object::Directory::Elf64 {
+    fn segments(rs: List<Fields(Elf::Raw::phdr_widths)>) → List<Elf::Raw::Phdr> {
+        Block::rows(Elf::Raw::phdr_widths, rs).map(Elf::Raw::phdr_of_row)
+    }
+
+    theorem program_headers(
+        file: List<u8>, h: Elf::Raw::Header, rs: List<Fields(Elf::Raw::phdr_widths)>, n: ℕ,
+        stride: h.e_phentsize = 56,
+        count: h.e_phnum = Succ(n),
+        room: Nat::le_bool(h.e_phoff + Succ(n) * 56, file.len()) = true,
+        parsed: Elf::Raw::read_strided_rows(Elf::Raw::phdr_widths, 0, Succ(n))(file.drop(h.e_phoff))
+            = Some(Block::rows(Elf::Raw::phdr_widths, rs)),
+        good: segments(rs).all(Elf::Raw::phdr_valid(file.len())) = true,
+    ): Elf::Raw::parse_phdrs(file, h) = Some(segments(rs)) {
+        have pad: 56 - Elf::Raw::PHDR_SIZE = 0 := Refl();
+        have fixed: h = (h with { e_phentsize = 56, e_phnum = Succ(n) }) := { rw(stride.symm, count.symm); Refl() };
+        rw(fixed);
+        by ground(Elf::Raw::parse_phdrs, room, pad, parsed, good, segments, Option::guard, Option::bind)
+    }
+
+    theorem indexed(
+        file: List<u8>, h: Elf::Raw::Header, ph: List<Elf::Raw::Phdr>, sh: List<Elf::Raw::Shdr>,
+        header: Elf::Raw::parse_header(file) = Some(h),
+        programs: Elf::Raw::parse_phdrs(file, h) = Some(ph),
+        sections: Elf::Raw::parse_shdrs(file, h) = Some(sh),
+    ): Elf::Raw::parse_elf(file) = Some(Elf::Raw::RawElf::mk(h, ph, sh)) {
+        rw(Elf::Raw::parse_elf, header, Option::bind_ret_l, programs, Option::bind_ret_l, sections, Option::bind_ret_l)
+    }
+
+    theorem symbol_table(
+        file: List<u8>, t: Elf::Raw::Shdr, n: ℕ, rs: List<Fields(Elf::Raw::sym_widths)>,
+        size: t.sh_size = n * 24,
+        step: t.sh_entsize = 24,
+        kind: (Nat::eq_bool(t.sh_type, Elf::Raw::SHT_SYMTAB) || Nat::eq_bool(t.sh_type, Elf::Raw::SHT_DYNSYM)) = true,
+        room: Nat::le_bool(t.sh_offset + n * 24, file.len()) = true,
+        read: Elf::Raw::read_strided_rows(Elf::Raw::sym_widths, 0, n)(file.drop(t.sh_offset))
+            = Some(Block::rows(Elf::Raw::sym_widths, rs)),
+    ): Elf::Raw::parse_symtab(file, t) = Some(symbols(rs)) {
+        have ⟨count, rem⟩ := div_mod_unique(n := n * 24, 24, n, 0, by omega, by decide);
+        have pad: 24 - Elf::Raw::SYM_SIZE = 0 := Refl();
+        rw(Elf::Raw::parse_symtab, size, step, kind, room, rem, count, pad, read);
+        Refl()
+    }
+}
