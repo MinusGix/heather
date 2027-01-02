@@ -132,7 +132,7 @@ The Windows address comes from `r8`. [GCC and Clang](../decode/README.md#separat
 use different instructions for the decrement. The return contract
 does not use either compiler's choice of instruction or store order.
 
-### Ask whether the counter increased
+## Ask whether the counter increased
 
 The generated contract also updates a status, callback and pointer.
 Suppose only the counter matters to this caller. [A source client](count.inc)
@@ -182,6 +182,82 @@ Both kernels checked the claim at both widths and on all five
 objects. Changing `x + 1` to `x + 2` in the conclusions failed in all
 seven cases. The [source regression](../record_checks.py) also tests
 an incorrect argument, base object, field width and member name.
+
+## Prove that a field survives a call
+
+[`resize`](packet/resize.c) writes `p->length`. Does a caller retain
+the packet's kind and its data pointer? State the request using the
+names in the C declaration. Quote each selector so that the shell
+leaves the arrow alone.
+
+```sh
+python3 examples/c/record_edits.py examples/c/record/packet/resize.c \
+  --keep 'p->data' --keep 'p->kind' --compile all --require-both \
+  --controls --out target/resize
+```
+
+`--keep` implies `--infer`. Omit `--compile all --require-both` to
+check only the source. A preservation claim is conditional. If the
+caller had a typed read of this field on entry, it gets the same read
+on exit. No initial value is assumed for any other untouched field.
+In particular this rule cannot manufacture an initialized pointer.
+
+| Claim | LP64 position | LLP64 position | Result |
+| --- | --- | --- | --- |
+| `p->kind` retains its value | 0 to 3 | 0 to 3 | Proved |
+| `p->data` retains its value | 16 to 23 | 8 to 15 | Proved |
+| `p->length` retains its value | 8 to 15 | 4 to 7 | Rejected because the field is written |
+
+Offsets in this table are inclusive. The proofs check the placements
+from the file. A store of the original value could also leave a field
+unchanged. That case requires reasoning about values. The rule here
+proves disjointness from all writes.
+
+* [`c_untouched`](../tactic/untouched.hthr) resolves the requested
+  field and every destination against the same interface. It checks
+  the field fits in the live record and avoids each written byte.
+  [`Untouched::source`](untouched.hthr) uses the frame carried by
+  [`Named::Done`](certified.hthr). Look for `old_keeps_0` in
+  `contracts.hthr`.
+* [`c_keep_return`](../tactic/keep_return.hthr) takes that same proof,
+  the initial field, a writable source object and a machine return.
+  The final memory representation gives the corresponding word in
+  the returned machine state. [`Named::Keeps`](../tactic/keep_dispatch.hthr)
+  retains the original call and its exact data accesses. Look for
+  `old_keeps_0` in each object namespace of `inferred.hthr`.
+* With a second C file the [revision proof](transfer.hthr) transports
+  the disjointness proof. Both files have to agree on the interface
+  and on the effects of the body. Each `new_keeps_0` uses the same
+  caller premise as `old_keeps_0`.
+
+The automatic rule works within the destination record. In
+[`finish`](finish.c) the names `head` and `tail` might denote the same
+node. `--keep 'tail->next'` would require a separate argument about
+their relationship. [The tests](../record_checks.py) also try this
+without the command-line guard. Heather refuses the proof.
+
+### Keep a callback across an edit
+
+The [original](begin/before.c) and [replacement](begin/after.c)
+both set a status and increment the nested counter. The order differs.
+The caller wants to keep both the handler and its context.
+
+```sh
+python3 examples/c/record_edits.py examples/c/record/begin/before.c \
+  examples/c/record/begin/after.c --keep 'p->notify' --keep 'p->data' \
+  --compile all --require-both --controls --out target/begin
+```
+
+| Check | Objects × sources | Preservation claims at return | Roots | Both kernels | Rejected controls |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `resize` | 5 × 1 | 10 | 96 | 14,833 entries | 80 |
+| `begin` | 10 × 2 | 40 | 234 | 15,369 entries | 168 |
+
+The controls include a false preservation claim for each written
+field on each model. In the second example, the caller has to supply
+the old counter. It needs the prior handler or context only when
+asking to recover its value. No test for a particular pointer value
+is built into either contract.
 
 ## Read the whole source file
 
@@ -1112,6 +1188,13 @@ use [the same tactic as the four-argument setter](#find-the-destination-from-the
 ```heather
 by c_dispatch(old_file, old_links(a), observed.requests(v))
 ```
+
+I also ran [`--infer`](#infer-a-contract-from-one-file) separately on
+each file with its own five objects. Both runs produced exactly these
+two assignments, in opposite orders. The two kernels replayed 82 roots
+for each file, covering 15,026 and 15,041 entries respectively. The
+controls rejected 85 changes per file. The paired run above proposes
+the contract once and proves that it transfers to the other file.
 
 The caller specializes this rule to the declared interface and the
 argument `q`. Its `accesses` component relates the two logical pointer

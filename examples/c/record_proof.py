@@ -177,7 +177,7 @@ def locations(paths, model, info):
              for root, (kind, tag) in info["params"] if kind == "pointer"
              for route, at, ty in fields(info["records"], tag)}
     for i, path in enumerate(paths):
-        require(path in table, f"unknown assignment target {selector(path)}")
+        require(path in table, f"unknown field {selector(path)}")
         at, ty = table[path]
         place = f"({symbol(path[0])}, {member(path[1:], at, ty, model)})"
         yield f"""    inst fn slot{i} → C::Tactic::Query::Located(interface, {selector(path)}, {place}) {{
@@ -243,7 +243,7 @@ def target(header, model, info, paths, *, paired=True):
 }}""", [prefix + k for k in [*roots, "loads", "result"]]
 
 
-def client(before, after, models, *, selectors=False):
+def client(before, after, models, *, selectors=False, queries_for=()):
     require(after is None or before.header == after.header, "expected the same declarations, parameters and function name")
     parts = ["""import examples::c::record::observe;
 import examples::c::tactic::record;
@@ -257,9 +257,9 @@ namespace C::Source::Records::Comparison {""",
     if after is not None:
         parts.append(after.proof("New"))
     paths = ()
-    if selectors:
+    if selectors or queries_for:
         parts.insert(0, "import examples::c::tactic::selector;")
-        paths = tuple(dict.fromkeys(before.paths + (after.paths if after is not None else ())))
+        paths = tuple(dict.fromkeys(before.paths + (after.paths if after is not None else ()) + tuple(queries_for)))
         parts.extend(queries(paths))
     roots = ["C::Source::Records::Schema::ordered", "C::Source::Records::Schema::standard",
              "C::Source::Records::Schema::exact", "C::Source::Records::Schema::same_length",

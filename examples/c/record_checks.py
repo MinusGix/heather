@@ -267,6 +267,46 @@ namespace C::Source::Records::Comparison::LP64 {
     return len(rejected) + len(errors) + 2
 
 
+def preserved(tmp):
+    """Separate a preserved field from an overwritten field and a possible alias."""
+    out = tmp / "keep"
+    out.mkdir()
+    before = read(change(b"head->next=tail;"))
+    after = read(change(b"(head)->next=(tail);"))
+    queries = record_infer.keep_paths(["head->count"])
+    module, base = client(before, after, {"lp64": PROPOSAL}, queries_for=queries)
+    (out / "comparison.hthr").write_text(module)
+    p = record_infer.propose(before, "lp64", PROPOSAL, keep=queries)
+    proposals = {"lp64": p}
+    parts, roots, report = record_infer.proof(proposals, True, [])
+    require(report["lp64"]["preserved"] == ["head->count"], report)
+    require([g.split("::")[-1] for g in roots if "_keeps_" in g] == ["old_keeps_0", "new_keeps_0"], roots)
+    source, wire = out / "contracts.hthr", out / "contracts.k1"
+    source.write_text(parts[source.name])
+    check(source, wire=wire, seconds=900, arena_fuel=3_000_000_000)
+    slice_proof(source, wire, [*base, *roots], allow_partial=False, ref_fuel=250_000_000)
+    rejected = record_infer.protected_controls(out, proposals)
+    alias = """import self::comparison;
+import self::contracts;
+import examples::c::tactic::untouched;
+
+namespace C::Source::Records::Comparison::LP64 {
+    theorem alias(a: Args): Named::Untouched(model, Old::Expanded::file, a, b"head", Inferred::fields(a), b"tail->next") {
+        by c_untouched(old.signature_of(declared))
+    }
+}
+"""
+    refuses(out / "bad_alias.hthr", alias, "alias", "Path::At", marker="c_untouched")
+    invalid = [["head->count", "head->count"], ["head->"], ['head->count"'], ["head.count"], ["head->a..b"]]
+    for names in invalid:
+        try:
+            record_infer.keep_paths(names)
+        except RuntimeError:
+            continue
+        raise RuntimeError(f"accepted malformed selector {names}")
+    return len(rejected) + 1
+
+
 def parameters(tmp):
     """Two record parameters have the same type. Only their names distinguish their roles."""
     code = """import self::nodes;
@@ -465,4 +505,4 @@ def exercise(tmp):
         errors = refuses(tmp / f"{goal}.hthr", code, goal, marker="c_record_body")
         require(f"assignment {position}" in errors[0], errors)
     return (len(cases) + len(invalid) + schedule(tmp) + linkage(tmp) + effects(tmp)
-            + contracts(tmp) + members(tmp) + clients(tmp) + parameters(tmp) + inference(tmp))
+            + contracts(tmp) + members(tmp) + clients(tmp) + parameters(tmp) + inference(tmp) + preserved(tmp))

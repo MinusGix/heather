@@ -66,7 +66,7 @@ def inspect(before, after, selected):
     return results
 
 
-def run(args, *, application=None, claims=None, infer=False):
+def run(args, *, application=None, claims=None, infer=False, keep=()):
     out = args.out
     require(Path.cwd() == ROOT and out.resolve().is_relative_to(ROOT) and not out.exists(),
             "run at the checkout root with a fresh output directory")
@@ -77,8 +77,11 @@ def run(args, *, application=None, claims=None, infer=False):
     before = read(data["before"])
     after = read(data["after"]) if "after" in data else None
     models = inspect(before, after, MODELS if args.model == "both" else [args.model])
-    proposals = {k: record_infer.propose(before, k, m) for k, m in models.items()} if infer else {}
-    proof, roots = client(before, after, models, selectors=infer or claims is not None or application is not None)
+    queries = record_infer.keep_paths(keep)
+    infer = infer or bool(queries)
+    proposals = {k: record_infer.propose(before, k, m, keep=queries) for k, m in models.items()} if infer else {}
+    proof, roots = client(before, after, models, queries_for=queries,
+                          selectors=infer or claims is not None or application is not None)
     out.mkdir()
     source = out / "comparison.hthr"
     source.write_text(proof)
@@ -142,6 +145,8 @@ def run(args, *, application=None, claims=None, infer=False):
         print(f"  {key} under the entry conditions in {out / 'contracts.hthr'}")
         for e in p.entries:
             print(f"    {e.show()}")
+        for field in summary[key]["preserved"]:
+            print(f"    {field} retains its entry value")
     print(f"Checked {before.header.name} on {', '.join(models)}. Full proof in the arena kernel, "
           f"{len(roots)} selected theorems in both kernels. See {out / 'report.json'}.")
 
@@ -154,12 +159,14 @@ def main():
     cli.add_argument("--model", choices=["both", *MODELS], default="both")
     cli.add_argument("--infer", action="store_true",
                      help="propose and prove a named field contract and any compiled calls")
+    cli.add_argument("--keep", metavar="SELECTOR", action="append", default=[],
+                     help="prove that a named field retains its initial value (repeatable, implies --infer)")
     cli.add_argument("--controls", action="store_true", help="also change layouts and any object claims")
     record_build.options(cli)
     record_client.options(cli)
     try:
         args = cli.parse_args()
-        run(args, claims=record_client.read(args), infer=args.infer)
+        run(args, claims=record_client.read(args), infer=args.infer, keep=args.keep)
     except (OSError, RuntimeError, KeyError, ValueError, IndexError, subprocess.SubprocessError) as exc:
         cli.exit(1, f"{exc}\n")
 
