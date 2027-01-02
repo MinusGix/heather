@@ -5,7 +5,9 @@ export import self::returning;
 import std::core::bool;
 import std::data::list::list;
 import std::num;
+import x86::Base::Size;
 import x86::Thread::Calls;
+import x86::Thread::Eager;
 import x86::Thread::Path;
 import x86::Thread::Pieces;
 import x86::Thread::Placed;
@@ -107,7 +109,11 @@ namespace C::Object::Reloc {
         };
         Path::leads(own, p.sound, base, lines, whole, [], Q, 1, e.origin(), [s.line, ..s.rest], w, here, tail, λ us => {
             rw(Path::Leads, s.op, s.end, Path::Step);
-            rw(s.target);
+            // Mirror the push once. Reducing the nested Act::bind
+            // projections here repeats the store for every register.
+            have push := Mirrors::push(Size::b64, e.resume(base)).at(State::of(w));
+            rw(State::view_of) in push;
+            rw(-push, s.target);
             (Rights::writing(w.down(), 8, slot), jump(own, e.relative(base), lines.from(e.delta), land, Q(e.arrive(base, w)), post))
         })
     }
