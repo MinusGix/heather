@@ -1,10 +1,9 @@
 """Generate one proof for each triple of caller and callee builds."""
 
-from check import literal
-
 IMPORTS = """import self::chain;
 import self::caller;
-import examples::c::two_calls::execution;
+import self::images;
+import examples::c::two_calls::installed;
 import examples::c::tactic::placed;
 import examples::c::decode::block;
 import std::data::list::list;
@@ -41,13 +40,11 @@ def routine(name, r):
     }}"""
 
 
-def block(plan, name, image, r, caller, left, right):
+def block(plan, name, library, r, caller, left, right):
     args = plan.first.args
     e = r.entry
     return f"""    namespace {name} {{
-        fn text → Object::Fragment {{
-            Object::Fragment::mk({image["start"]}, {literal(bytes.fromhex(image["text"]))})
-        }}
+        fn text → Object::Fragment {{ {library}::section }}
 
         theorem placed: Object::TwoCalls::Placed({caller}, text, {e}, bin{left}.body(), bin{right}.body()) {{
             by c_placed({caller}_decoded)
@@ -68,24 +65,34 @@ def block(plan, name, image, r, caller, left, right):
         {{
             calls({args}).execute_linked(linked({args}, argument(a), Refl()))
         }}
+        theorem installed({plan.first.bind}):
+            Forward::Installed({library}::object, Outer::Expanded::file, Outer::label,
+                Forward::outer(First::{plan.model.upper()}::interface, Outer::label),
+                {caller}, text, {e}, first({args}), second({args}, argument(a)),
+                bin{left}, bin{right}, saved({args}))
+        {{
+            Forward::Installed::mk(First::decls.signature.name, Second::decls.signature.name,
+                First::{plan.model.upper()}::old.defined_name, Second::{plan.model.upper()}::old.defined_name,
+                {library}::intact, placed, returned({args}))
+        }}
     }}"""
 
 
-def proof(plans, items):
+def proof(plans, items, links):
     sections = [IMPORTS]
     roots = ["c_placed", "c_linked", "C::Source::Records::Forward::Returned::source"]
     for key, plan in plans.items():
         seen = {}
         body = [params(plan)]
-        for model, i, im, r, left, right in items:
+        for model, i, _, r, left, right in items:
             if model != key:
                 continue
             if r not in seen:
                 seen[r] = "caller" + str(len(seen))
                 body.append(routine(seen[r], r))
             name = f"Image{i}"
-            body.append(block(plan, name, im, r, seen[r], left, right))
-            roots.extend(plan.name + "::" + name + "::" + result for result in ("linked", "returned"))
+            body.append(block(plan, name, links[i], r, seen[r], left, right))
+            roots.extend(plan.name + "::" + name + "::" + result for result in ("linked", "returned", "installed"))
         if seen:
             sections.append(f"namespace {plan.name} {{\n" + "\n\n".join(body) + "\n}")
     return "\n\n".join(sections) + "\n", roots

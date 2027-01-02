@@ -127,18 +127,43 @@ displacement, either destination or the first byte of either callee.
 Each case has to fail at its own declaration with the expected reason.
 Two builds of the text-region proof reproduced all 35 library hashes
 and both proof files. After adding the caller parser, the 35 hashes
-remained identical. Both kernels checked 265 named results with 16,114
-entries and zero gaps or axioms. The arena checked all 34,352 entries.
-Reference replay used a limit of 250 million steps per declaration.
+remained identical. They also matched after adding the library readers.
 
-The theorem named `returned` starts with [the caller's own
-signature](interface.hthr) and connects all three C files to the
-machine return. Python [reads the library directory](../record_link.py)
-and compares both object relocations with the linked bytes. The
-formal theorem takes the resulting text, entry and addresses as
-inputs. Heather checks the actual linked slices, the two callee
-objects, the caller decode and the execution. ELF and PE loaders
-remain outside the proof.
+### Start at the library file
+
+The theorem named `installed` takes the complete linked file and all
+three C inputs. It [ties the names](installed.hthr) of the two
+definitions to the parsed files, their PCs to the actual call and
+jump, and their extents to the callee bodies. The outer definition
+uses the caller's parsed name and the decoded routine's size. The
+result includes `placed` and `returned`. The latter starts at the
+[caller signature](interface.hthr) and proves the machine return.
+
+In `images.hthr`, find the value of `driver.libraries[i].directory`
+in the report. [Each directory proof](../directory/README.md#check-the-whole-library)
+reads a single file. Identical libraries share that work. The proof
+named by `driver.libraries[i].installed` in `driver.hthr` checks the
+execution for that particular triple, even when two triples linked
+to identical bytes.
+
+| Check | Linux | Windows |
+| --- | --- | --- |
+| Directory | Executable load segment matches `.text`. Both symbol tables give the same address and size. | The name, ordinal and address tables give an RVA in `.text`. A PE export does not give a size. |
+| Changes away from the instructions | Machine, segment flags, section flags, regular symbol size, dynamic value and spelling | Machine, import directory, section flags, address, ordinal and spelling |
+| Rejected changes | 48 | 48 |
+
+Each [mutation](../record_image_checks.py) includes its original
+passing claim. Both kernels checked 332 named results with 16,954
+entries and zero gaps or axioms, including the directories. The arena
+checked all 35,161 entries. The reference limit was 250 million
+steps per declaration. Checking just the 16 directory proofs and
+their byte round trips took 1,264 entries in both kernels at a limit
+of 40 million.
+
+Python [compares both object relocations](../record_link.py) with the
+linked bytes. Heather checks the two callee objects, caller decode,
+linked bytes and execution. The proof assumes the specified text is
+present in memory. It does not model the ELF or Windows loader.
 
 ### Call the exports
 

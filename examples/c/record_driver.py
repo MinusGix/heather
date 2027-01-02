@@ -11,6 +11,8 @@ from record_layout import name
 import record_caller_proof
 import record_link as link
 import record_link_proof
+import record_images
+import record_image_checks
 import record_driver_checks
 from record_text import declarations
 from spelling import propose
@@ -72,8 +74,16 @@ def build(args, inputs, plans, first, second, generated):
     main.write_text(source)
     generated[main] = source
     if items:
+        image_file = args.out / "images.hthr"
+        source, checked, links = record_images.proof(labels, items, first["objects"] + second["objects"])
+        image_file.write_text(source)
+        generated[image_file] = source
+        roots.extend(checked)
+        for i, im in enumerate(libraries):
+            im["directory"] = links[i] + "::intact"
+            im["installed"] = im["theorem"].removesuffix("returned") + "installed"
         main = args.out / "driver.hthr"
-        source, extra = record_link_proof.proof(plans, items)
+        source, extra = record_link_proof.proof(plans, items, links)
         main.write_text(source)
         generated[main] = source
         roots.extend(extra)
@@ -86,6 +96,7 @@ def controls(out, report, data, plans, items):
     report["rejected_bindings"] = record_driver_checks.bindings(out, plans)
     if items:
         report["rejected"] = record_driver_checks.rejected(out, plans, items)
+        report["rejected_directory"] = record_image_checks.rejected(out, report)
 
 
 def unchanged(path, driver):

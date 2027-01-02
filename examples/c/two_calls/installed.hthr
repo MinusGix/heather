@@ -1,0 +1,50 @@
+// The same entry, section and callee names are used by the parsed
+// source, the linked file and the proof of the return. Only placing
+// these bytes at a permitted load address remains a loader premise.
+export import self::execution;
+export import examples::c::directory::shared;
+export import examples::c::directory::portable;
+import std::core::option;
+import std::data::list::list;
+import std::word;
+
+namespace C::Object::Library {
+    fn Indexed(t: Target, file: List<u8>, text: Fragment, caller, first, second: Definition) → Sort {
+        match t {
+            sysv => SharedObject(file, text, caller, first, second),
+            windows => DynamicLibrary(file, text, caller, first, second),
+        }
+    }
+}
+
+namespace C::Source::Records {
+    fn defined(src: Text) → Option<Text> {
+        let t <- parse(src);
+        Some(t.function.name)
+    }
+
+    theorem Program::defined_name(
+        { src: Text }, { h: Header }, { f: Interface },
+        p: Program(src, h, f),
+    ): defined(src) = Some(h.signature.name) {
+        rw(defined, p.parsed, Option::bind_ret_l);
+        Refl()
+    }
+
+    namespace Forward {
+        struct Installed(file, src, label: Text, f: Interface,
+            r: Object::TwoCalls::Routine, text: Object::Fragment, entry: ℕ,
+            first, second: Named::Invocation, left, right: Named::Binary, saved: Questions) {
+            one: Text,
+            two: Text,
+            begin: defined(first.src) = Some(one),
+            end: defined(second.src) = Some(two),
+            directory: Object::Library::Indexed(r.form.abi(), file, text,
+                Object::Library::Definition::mk(label, entry, r.form.size()),
+                Object::Library::Definition::mk(one, r.first.dest, left.image.length),
+                Object::Library::Definition::mk(two, r.last.dest, right.image.length)),
+            placed: Object::TwoCalls::Placed(r, text, entry, left.body(), right.body()),
+            execute: Executes(src, label, f, r, text, entry, first, second, left, right, saved),
+        }
+    }
+}

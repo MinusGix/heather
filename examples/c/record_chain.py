@@ -123,8 +123,11 @@ def run(args):
         links = details["driver"]["libraries"]
         print(f"Checked the entire caller {details['driver']['function']} and both argument lists.")
         if links:
-            unit = "region" if len(links) == 1 else "regions"
-            print(f"Checked the outer return in {len(links)} linked text {unit}.")
+            count = len({item["directory"] for item in links})
+            if len(links) == 1:
+                print("Checked the linked library through the outer return.")
+            else:
+                print(f"Checked {len(links)} links through the outer return ({count} distinct files).")
     elif left:
         print("The compiled caller must enter the second function and preserve live bytes between calls.")
     print(f"Both kernels checked {len(roots)} named results. See {out / 'report.json'}.")

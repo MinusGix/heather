@@ -111,7 +111,9 @@ both its name and its register between functions.
 | [Caller decode](../../examples/c/decode/README.md#decode-a-whole-caller) | Check register and stack operations, both direct transfers and their destinations. | Forward `call` and sibling `jmp`. |
 | [Loaded code](../../examples/c/tactic/placed.hthr) | Match the caller and both callee slices in one text region. Derive both entry PCs and the resume address at an arbitrary bias. | Requires actual text presence, CPU features and address bounds. |
 | [Outer return](../../examples/c/two_calls/execution.hthr) | The machine returns to the original caller. Project those two executions back to the parsed calls and the final typed C heap. | Normal returns, no exception unwinding. |
-| [Build matrix](../../examples/c/two_calls/README.md#link-the-three-files) | 8 Linux and 27 Windows links gave 16 distinct libraries. 16,114 declarations in both kernels. 210 altered placement claims rejected. | Python reads the linked directory and checks the caller relocations. |
+| [Linked file](../../examples/c/directory/README.md#check-the-whole-library) | Read every octet. Match ELF load segment, `.text` and both symbol tables or follow PE export name, ordinal and address. Reject all 96 changes outside the instructions. | The PE export gives a start. Decoded bytes supply the extent. Loading remains a premise. |
+| [Source names to export addresses](../../examples/c/two_calls/installed.hthr) | Connect the three names to the parsed files and the entry PC, call and jump. | One unique definition per requested name. |
+| [Build matrix](../../examples/c/two_calls/README.md#start-at-the-library-file) | 8 Linux and 27 Windows links gave 16 distinct libraries. Both kernels checked 332 named results with 16,954 entries. 210 altered placement claims rejected. | Python checks the caller object relocations. |
 | [Execution sample](../../examples/c/two_calls/README.md#call-the-exports) | 3,360 returns including unsigned wraparound, null and self pointers and unchanged neighbors. | Linux and Wine. The MSVC ABI target uses Clang. |
 
 ## Coverage
