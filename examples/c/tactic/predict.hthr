@@ -23,6 +23,20 @@ namespace C::Source::Records::Named {
         Meaning::mk(λ _ _ sig _ _ => { rw(Matches, given, sig, Option::bind_ret_l); resolve.eq })
     }
 
+    inst fn argument_offset(
+        { f: Interface },
+        { a: Args },
+        { fs: Fields },
+        { q, name: Text },
+        { up: Bool },
+        { n, w: ℕ },
+        { x: BitVec(8 * w) },
+        inst resolve: Tactic::Query::Found(argument(f, a, name), Init::Input::unsigned(w, x)),
+    ) → Meaning(f, a, fs, q, Expect::offset(name, up, n), shifted(x, up, n)) {
+        Meaning::mk(λ _ _ sig _ _ =>
+            ⟨w, x, { rw(given, sig, Option::bind_ret_l); resolve.eq }, Refl()⟩)
+    }
+
     inst fn constant_value(
         { f: Interface },
         { a: Args },

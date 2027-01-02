@@ -10,6 +10,7 @@ import std::num::nat;
 namespace C::Source::Records::Named {
     inductive Expect {
         input(name: Text),
+        offset(name: Text, up: Bool, amount: ℕ),
         constant(n: ℕ),
         delta(up: Bool, amount: ℕ),
     }
@@ -52,6 +53,8 @@ namespace C::Source::Records::Named {
     ) → Sort {
         match want {
             input(name) => given(model, src, a, name) = Some(value),
+            offset(name, up, n) => ∃ w: ℕ, ∃ x: BitVec(8 * w),
+                given(model, src, a, name) = Some(Init::Input::unsigned(w, x)) ∧ value = shifted(x, up, n),
             constant(n) => numeral(kind(value), n) = Some(value),
             delta(up, n) => ∃ w: ℕ, ∃ x: BitVec(8 * w),
                 Member(model, src, a, m, q, Init::Input::unsigned(w, x)) ∧ value = shifted(x, up, n),

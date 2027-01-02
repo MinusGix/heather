@@ -1,0 +1,73 @@
+// To read through a chain, interpret the question in the caller's
+// vocabulary. Only the selector changes on entry to the second call.
+// The field can come from either the last writes or a retained fact.
+export import self::chain;
+export import self::expect;
+export import self::lookup;
+import std::data::list::list;
+import std::data::list::annotate;
+
+namespace C::Source::Records::Named {
+    struct Alias(model: DataModel, first, second: Invocation, q, r: Text) {
+        shared: Shared(model, first.src, first.args, first.id, second.src, second.args, second.id),
+        pair: Corresponds(model, first.src, first.id, q, second.src, second.id, r),
+    }
+
+    namespace Alias({ model: DataModel }, { first, second: Invocation }, { q, r: Text },
+        h: Alias(model, first, second, q, r)) {
+        theorem back(
+            { m: Store::Pointers::Heap }, { x: Reading },
+            read: Member(model, second.src, second.args, m, r, x),
+        ): Member(model, first.src, first.args, m, q, x) {
+            have k := h.shared;
+            have opposite: Shared(model, second.src, second.args, second.id, first.src, first.args, first.id) :=
+                Shared::mk(k.items, k.tag, k.size, k.fields, k.second, k.first, k.same.symm);
+            opposite.value(Corresponds::mk(h.pair.leaf, h.pair.right, h.pair.left), read)
+        }
+    }
+
+    struct Prediction(model: DataModel, first, second: Invocation, saved: Questions, q: Text, want: Expect) {
+        value: Reading,
+        selector: Text,
+        alias: Alias(model, first, second, q, selector),
+        found: (selector, value) ∈ after(second.fields) ++ saved,
+        meaning: (m: Store::Pointers::Heap) → Initial(model, first.src, first.args, m, first.fields)
+            → Matches(model, first.src, first.args, m, q, want, value),
+    }
+
+    struct Answered(model: DataModel, first: Invocation, m, out: Store::Pointers::Heap, q: Text, want: Expect) {
+        value: Reading,
+        matches: Matches(model, first.src, first.args, m, q, want, value),
+        actual: Member(model, first.src, first.args, out, q, value),
+    }
+
+    theorem Prediction::source(
+        { model: DataModel }, { first, second: Invocation }, { saved: Questions }, { q: Text }, { want: Expect },
+        h: Prediction(model, first, second, saved, q, want),
+        { s: Store::Space }, { m: Store::Pointers::Heap },
+        init: Initial(model, first.src, first.args, m, first.fields),
+        out: Outcome(model, first, second, saved, s, m),
+    ): Answered(model, first, m, out.run.second.out, q, want) {
+        have actual := Each::either(P := Member(model, second.src, second.args, out.run.second.out),
+            out.run.second.fields, out.retained, h.found);
+        Answered::mk(h.value, h.meaning(m, init), h.alias.back(actual))
+    }
+
+    struct Preserved(model: DataModel, first, second: Invocation, q: Text) {
+        selector: Text,
+        alias: Alias(model, first, second, q, selector),
+        left: Untouched(model, first.src, first.args, first.id, first.fields, q),
+        right: Untouched(model, second.src, second.args, second.id, second.fields, selector),
+    }
+
+    theorem Preserved::source(
+        { model: DataModel }, { first, second: Invocation }, { q: Text },
+        h: Preserved(model, first, second, q),
+        { s: Store::Space }, { m: Store::Pointers::Heap }, { saved: Questions }, { x: Reading },
+        prior: Member(model, first.src, first.args, m, q, x),
+        out: Outcome(model, first, second, saved, s, m),
+    ): Member(model, first.src, first.args, out.run.second.out, q, x) {
+        have mid := h.alias.shared.value(h.alias.pair, h.left.source(prior, out.run.first));
+        h.alias.back(h.right.source(mid, out.run.second))
+    }
+}

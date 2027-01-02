@@ -1,0 +1,35 @@
+// A field question can select one entry from either of two lists,
+// independently of the order in which they were proved.
+export import self::projections;
+import std::data::list::annotate;
+import std::data::list::list;
+
+namespace C::Source::Records {
+    theorem Each::lookup(
+        { qs: Questions }, { P: Text → Reading → Sort },
+        claims: Each(qs, P),
+        { entry: Text × Reading },
+        at: entry ∈ qs,
+    ): P(entry.fst, entry.snd) {
+        match qs generalizing (claims, at) {
+            [] => match at {},
+            [q, .._] with (rest) => match at {
+                Inl(same) => { rw(same); claims.left },
+                Inr(later) => rest(claims.right, later),
+            },
+        }
+    }
+
+    theorem Each::either(
+        { left, right: Questions }, { P: Text → Reading → Sort },
+        one: Each(left, P),
+        two: Each(right, P),
+        { entry: Text × Reading },
+        at: entry ∈ left ++ right,
+    ): P(entry.fst, entry.snd) {
+        match mem_append(left, right, entry, at) {
+            Inl(i) => Each::lookup(one, i),
+            Inr(i) => Each::lookup(two, i),
+        }
+    }
+}

@@ -2,25 +2,7 @@
 // the order of generated fields in both source and machine results.
 export import self::member;
 export import examples::c::record::certified;
-import std::data::list::annotate;
-import std::data::list::list;
-
-namespace C::Source::Records {
-    theorem Each::lookup(
-        { qs: Questions }, { P: Text → Reading → Sort },
-        claims: Each(qs, P),
-        { entry: Text × Reading },
-        at: entry ∈ qs,
-    ): P(entry.fst, entry.snd) {
-        match qs generalizing (claims, at) {
-            [] => match at {},
-            [q, .._] with (rest) => match at {
-                Inl(same) => { rw(same); claims.left },
-                Inr(later) => rest(claims.right, later),
-            },
-        }
-    }
-}
+export import examples::c::record::lookup;
 
 theorem c_result(
     { model: C::DataModel }, { src, q: C::Source::Text }, { a: C::Source::Records::Args }, { s: C::Store::Space },

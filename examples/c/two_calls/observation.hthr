@@ -1,0 +1,48 @@
+// Transport the bytes with the typed read. A different root spelling
+// can change neither the address nor the representation of the field.
+export import self::execution;
+export import examples::c::record::prediction;
+import std::core::option;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Named {
+    theorem Alias::observed(
+        { model: DataModel }, { first, second: Invocation }, { q, r: Text },
+        h: Alias(model, first, second, q, r),
+        { m: Store::Pointers::Heap }, { x: Reading }, { s: Store::Space }, { map: Object::Transfer::Layout(s) },
+        { raw: Bytewise },
+        read: Observed(model, second.src, second.args, m, s, map, raw, r, x),
+    ): Observed(model, first.src, first.args, m, s, map, raw, q, x) {
+        have result := h.back(read.source);
+        have a := Option::some_inj(result.selected.symm.trans(h.pair.left));
+        have b := Option::some_inj(read.source.selected.symm.trans(h.pair.right));
+        have bytes := read.bytes;
+        rw(b, -moved(h.shared.same, h.pair.leaf, x), -a) in bytes;
+        Observed::mk(result, bytes)
+    }
+
+    namespace Joined(
+        { t: Object::Target }, { first, second: Invocation }, { left, right: Binary }, { saved: Questions },
+        { s: Store::Space }, { m: Store::Pointers::Heap }, { map: Object::Transfer::Layout(s) },
+        { own: Rights }, { start, finish: View },
+        run: Joined(t, first, second, left, right, saved, s, m, map, own, start, finish)
+    ) {
+        theorem observed({ q: Text }, { want: Expect }, h: Prediction(Call::model(t), first, second, saved, q, want)):
+            Observed(Call::model(t), first.src, first.args, run.after.source().out, s, map, finish.mem, q, h.value)
+        {
+            h.alias.observed(Each::either(P := Observed(Call::model(t), second.src, second.args,
+                run.after.source().out, s, map, finish.mem), run.after.result.returned.fields, run.retained, h.found))
+        }
+
+        theorem kept(
+            { q: Text }, { x: Reading },
+            h: Preserved(Call::model(t), first, second, q),
+            live: Writable(Call::model(t), first.src, first.args, s, first.id),
+            prior: Member(Call::model(t), first.src, first.args, m, q, x),
+        ): Observed(Call::model(t), first.src, first.args, run.after.source().out, s, map, finish.mem, q, x) {
+            have mid := h.alias.shared.value(h.alias.pair, h.left.source(prior, run.before.source()));
+            h.alias.observed(h.right.observed(mid, h.alias.shared.writable(live), run.after.result))
+        }
+    }
+}

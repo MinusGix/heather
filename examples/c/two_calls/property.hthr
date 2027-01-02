@@ -1,0 +1,82 @@
+// A postcondition can use both heaps and the actual memory of the
+// returning thread. Keep the original compiled call in the result.
+// Establish the postcondition on that execution, with no extra run.
+export import self::built;
+export import self::observation;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Forward {
+    fn Property → Sort(1) {
+        (s: Store::Space) → Object::Transfer::Layout(s) → Store::Pointers::Heap → Store::Pointers::Heap → View → Sort
+    }
+
+    struct Established(src, label: Text, f: Interface, r: Object::TwoCalls::Routine, first, second: Named::Invocation,
+        left, right: Named::Binary, saved: Questions, s: Store::Space, m: Store::Pointers::Heap,
+        map: Object::Transfer::Layout(s), own: Rights, v: View, post: Property, w: View) {
+        result: Returned(src, label, f, r, first, second, left, right, saved, s, m, map, own, v, w),
+        holds: post(s, map, m, result.machine.joined.after.source().out, w),
+    }
+
+    namespace Built({ input, file, src, label: Text }, { f: Interface }, { r: Object::TwoCalls::Routine },
+        { text: Object::Fragment }, { entry: ℕ }, { first, second: Named::Invocation },
+        { left, right: Named::Binary }, { saved: Questions },
+        h: Built(input, file, src, label, f, r, text, entry, first, second, left, right, saved)) {
+        fn Ensures(post: Property) → Sort(1) {
+            (s: Store::Space) → (m: Store::Pointers::Heap) → (map: Object::Transfer::Layout(s)) →
+                (own: Rights) → (bias: Linear) → (v: View)
+                → Named::Start(r, text, entry, first, second, left, right, f, s, m, map, own, bias, v)
+                    → Eventually(own, Established(src, label, f, r, first, second, left, right, saved, s, m, map, own, v, post), v)
+        }
+
+        theorem establish(
+            post: Property,
+            why: (s: Store::Space) → (m: Store::Pointers::Heap) → (map: Object::Transfer::Layout(s))
+                → (own: Rights) → (bias: Linear) → (v: View)
+                → Named::Start(r, text, entry, first, second, left, right, f, s, m, map, own, bias, v)
+                    → (w: View) → (done: Returned(src, label, f, r, first, second, left, right, saved, s, m, map, own, v, w))
+                → post(s, map, m, done.machine.joined.after.source().out, w),
+        ): h.Ensures(post) {
+            λ s m map own bias v start =>
+                Eventually::weaken(own := own, v := v,
+                    P := Returned(src, label, f, r, first, second, left, right, saved, s, m, map, own, v),
+                    Q := Established(src, label, f, r, first, second, left, right, saved, s, m, map, own, v, post),
+                    h.run.execute(s, m, map, own, bias, v, start),
+                    λ w done => Established::mk(done, why(s, m, map, own, bias, v, start, w, done)))
+        }
+    }
+
+    fn Value(model: DataModel, first: Named::Invocation, q: Text, want: Named::Expect) → Property {
+        λ s map m out w =>
+            ∃ x: Reading, Named::Matches(model, first.src, first.args, m, q, want, x)
+                ∧ Observed(model, first.src, first.args, out, s, map, w.mem, q, x)
+    }
+
+    fn Keeps(model: DataModel, first: Named::Invocation, q: Text) → Property {
+        λ s map m out w =>
+            (x: Reading) → Member(model, first.src, first.args, m, q, x)
+                → Observed(model, first.src, first.args, out, s, map, w.mem, q, x)
+    }
+
+    namespace Built({ input, file, src, label: Text }, { f: Interface }, { r: Object::TwoCalls::Routine },
+        { text: Object::Fragment }, { entry: ℕ }, { first, second: Named::Invocation },
+        { left, right: Named::Binary }, { saved: Questions },
+        h: Built(input, file, src, label, f, r, text, entry, first, second, left, right, saved)) {
+        theorem answer(
+            { q: Text }, { want: Named::Expect },
+            ask: Named::Prediction(Call::model(r.form.abi()), first, second, saved, q, want),
+        ): h.Ensures(Value(Call::model(r.form.abi()), first, q, want)) {
+            h.establish(_, λ _ m _ _ _ _ start _ done =>
+                ⟨ask.value, ask.meaning(m, start.initial), done.machine.joined.observed(ask)⟩)
+        }
+
+        theorem keeps(
+            { q: Text },
+            ask: Named::Preserved(Call::model(r.form.abi()), first, second, q),
+        ): h.Ensures(Keeps(Call::model(r.form.abi()), first, q)) {
+            h.establish(_, λ _ _ _ _ _ _ start _ done _ prior =>
+                done.machine.joined.kept(ask, start.live, prior))
+        }
+    }
+}

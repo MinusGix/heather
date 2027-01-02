@@ -1,0 +1,34 @@
+// Check the same selector in the two signatures, then look for its
+// final value by name and expected value. The proof of the input can
+// be shared between the source and every linked implementation.
+export import self::predict;
+export import self::shared;
+export import examples::c::record::prediction;
+import std::core::option;
+import std::data::list::list;
+
+theorem c_alias(
+    { model: C::DataModel }, { first, second: C::Source::Records::Named::Invocation }, { q, r: C::Source::Text },
+    { f, g: C::Source::Records::Interface },
+    shared: C::Source::Records::Named::Shared(model, first.src, first.args, first.id,
+        second.src, second.args, second.id),
+    left: C::Source::Records::interface_of(model, first.src) = Some(f),
+    right: C::Source::Records::interface_of(model, second.src) = Some(g),
+    { leaf: C::Source::Init::Member },
+    inst l: C::Tactic::Query::Located(f, q, (first.id, leaf)),
+    inst rgt: C::Tactic::Query::Located(g, r, (second.id, leaf)),
+): C::Source::Records::Named::Alias(model, first, second, q, r) {
+    C::Source::Records::Named::Alias::mk(shared, c_correspond(left, right, left := l, right := rgt))
+}
+
+theorem c_predict_chain(
+    { model: C::DataModel }, { first, second: C::Source::Records::Named::Invocation },
+    { saved: C::Source::Records::Questions }, { q, r: C::Source::Text }, { f: C::Source::Records::Interface },
+    { want: C::Source::Records::Named::Expect }, { value: C::Source::Records::Reading },
+    sig: C::Source::Records::interface_of(model, first.src) = Some(f),
+    pair: C::Source::Records::Named::Alias(model, first, second, q, r),
+    inst expected: C::Source::Records::Named::Meaning(f, first.args, first.fields, q, want, value),
+    inst pick: C::Tactic::Query::Pick(C::Source::Records::Named::after(second.fields) ++ saved, (r, value)),
+): C::Source::Records::Named::Prediction(model, first, second, saved, q, want) {
+    C::Source::Records::Named::Prediction::mk(value, r, pair, pick.at, expected.proof(model, first.src, sig))
+}
