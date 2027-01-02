@@ -399,6 +399,30 @@ theorem Star::from_stuck<A>(R: A → A → Sort, a, b: A, stuck: Stuck<A>(R, a),
     })(run.proof)
 }
 
+// Two terminating runs of a deterministic system also take the same
+// number of steps. In particular it cannot stop early and then idle.
+theorem StarN::stuck_length<A>(R: A → A → Sort, det: Deterministic<A>(R), m: ℕ):
+    (n: ℕ) → (a, b, c: A) → StarN<A>(R, m, a, b) → Stuck<A>(R, b)
+        → StarN<A>(R, n, a, c) → Stuck<A>(R, c) → m = n
+{
+    match m {
+        0 => λ n a b c same stop => match n {
+            0 => λ _ _ => Refl(),
+            _ + 1 => λ run _ =>
+                false_elim(stop(run.witness, j(same, λ s _ => R(s, run.witness), run.proof.left))),
+        },
+        k + 1 with (ih) => λ n a b c left stop => match n {
+            0 => λ same end =>
+                false_elim(end(left.witness, j(same, λ s _ => R(s, left.witness), left.proof.left))),
+            l + 1 => λ right end => {
+                let met := det(a, left.witness, right.witness, left.proof.left, right.proof.left);
+                let rest := StarN::cast<A>(R, l, met.symm, Refl(), right.proof.right);
+                cong_fn(λ (x: ℕ) => Succ(x), ih(l, left.witness, b, c, left.proof.right, stop, rest, end))
+            },
+        },
+    }
+}
+
 // A deterministic system stops in at most one state.
 theorem Star::stuck_determined<A>(
     R: A → A → Sort,
