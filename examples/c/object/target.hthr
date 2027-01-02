@@ -1,0 +1,67 @@
+// Integer and pointer arguments passed in general-purpose registers.
+// A narrower parameter reads only its low bits. Stack arguments and
+// mixed vector classes need separate calling convention rules.
+import std::core::option;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::State::Regs;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View, Gprs::get };
+
+namespace C::Object {
+    inductive Target {
+        sysv,
+        windows,
+    }
+
+    namespace Target(t: Target) {
+        fn first_reg → Gpr {
+            match t {
+                sysv => Gpr::rdi,
+                windows => Gpr::rcx,
+            }
+        }
+
+        fn second_reg → Gpr {
+            match t {
+                sysv => Gpr::rsi,
+                windows => Gpr::rdx,
+            }
+        }
+
+        fn first(v: View) → Bits(64) {
+            match t {
+                sysv => v.gpr.rdi,
+                windows => v.gpr.rcx,
+            }
+        }
+
+        fn second(v: View) → Bits(64) {
+            match t {
+                sysv => v.gpr.rsi,
+                windows => v.gpr.rdx,
+            }
+        }
+
+        fn pointer(v: View) → Linear { t.first(v) }
+
+        fn registers(v: View) → List<Linear> {
+            let g := v.gpr;
+            match t {
+                sysv => [g.rdi, g.rsi, g.rdx, g.rcx, g.r8, g.r9],
+                windows => [g.rcx, g.rdx, g.r8, g.r9],
+            }
+        }
+
+        theorem pair(v: View):
+            v.gpr.get(t.first_reg()) = Some(t.first(v))
+                ∧ v.gpr.get(t.second_reg()) = Some(t.second(v))
+                ∧ (∃ rest: List<Linear>, t.registers(v) = [t.first(v), t.second(v), ..rest])
+        {
+            match t {
+                sysv => ⟨Refl(), Refl(), [v.gpr.rdx, v.gpr.rcx, v.gpr.r8, v.gpr.r9], Refl()⟩,
+                windows => ⟨Refl(), Refl(), [v.gpr.r8, v.gpr.r9], Refl()⟩,
+            }
+        }
+    }
+}

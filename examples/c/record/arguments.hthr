@@ -18,13 +18,7 @@ namespace C::Source::Records::Call {
         }
     }
 
-    fn registers(t: Object::Target, v: View) → List<Linear> {
-        let g := v.gpr;
-        match t {
-            sysv => [g.rdi, g.rsi, g.rdx, g.rcx, g.r8, g.r9],
-            windows => [g.rcx, g.rdx, g.r8, g.r9],
-        }
-    }
+    fn registers(t: Object::Target, v: View) → List<Linear> { t.registers(v) }
 
     fn limit(t: Object::Target) → ℕ {
         match t {

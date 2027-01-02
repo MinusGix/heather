@@ -12,12 +12,7 @@ import x86::State::Regs;
 import std::word;
 
 namespace C::Accessor {
-    fn second(t: Object::Target, v: View) → u64 {
-        match t {
-            sysv => v.gpr.rsi,
-            windows => v.gpr.rdx,
-        }
-    }
+    fn second(t: Object::Target, v: View) → u64 { t.second(v) }
 
     fn load(t: Object::Target) → Code {
         let move := match t {

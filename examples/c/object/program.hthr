@@ -1,6 +1,7 @@
 // Four compilations of the same file at -Os. The address of the first
 // instruction is a parameter. There are no relocations in these text sections.
 export import self::scan;
+export import self::target;
 export import std::num;
 export import x86::Base::Bits;
 export import x86::Base::Size;
@@ -30,21 +31,7 @@ export import x86::Thread::View;
 export import x86::Thread::View::{ View };
 
 namespace C::Object {
-    inductive Target {
-        sysv,
-        windows,
-    }
-
     namespace Target(t: Target) {
-        fn first(v: View) → Bits(64) {
-            match t {
-                sysv => v.gpr.rdi,
-                windows => v.gpr.rcx,
-            }
-        }
-
-        fn pointer(v: View) → Linear { t.first(v) }
-
         fn query(v: View, xs: List<Byte>) → Query {
             match t {
                 sysv => Query::mk(xs, v.gpr.rsi, Act::low(Size::b8, v.gpr.rdx)),

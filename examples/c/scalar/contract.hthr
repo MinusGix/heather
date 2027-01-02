@@ -18,12 +18,7 @@ import x86::Syntax::General;
 namespace C::Object::Scalar {
     fn first(t: Target, v: View) → u32 { Act::low(Size::b32, t.first(v)) }
 
-    fn second(t: Target, v: View) → u32 {
-        Act::low(Size::b32, match t {
-            sysv => v.gpr.rsi,
-            windows => v.gpr.rdx,
-        })
-    }
+    fn second(t: Target, v: View) → u32 { Act::low(Size::b32, t.second(v)) }
 
     struct Returned(t: Target, v: View, value: Source::Scalar::Value, w: View) {
         frame: Frame::Returned(t, v, w),
