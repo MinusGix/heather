@@ -49,6 +49,25 @@ namespace C::Source::Precedence::Examples {
         c_infix(second.close.open, b"<<", term.raise(2)).close.raise(6)
     }
 
+    theorem count_bits: Complete(standard,
+        [b"(", b"uint64_t", b")", b"__builtin_popcountll", b"(", b"xs", b"[", b"i", b"]", b")"],
+        Raw::cast(64, Raw::popcountll(Raw::load(b"xs", Raw::variable(b"i")))))
+    {
+        have ty: TypeName(standard, [b"uint64_t"], 64) := by c_typedef(b"uint64_t", 64);
+        have item := xs.subscript(i.variable.direct(i.paren).raise(9)).direct(xs.paren);
+        have inner: Complete(standard, [b"xs", b"[", b"i", b"]"], Raw::load(b"xs", Raw::variable(b"i"))) :=
+            item.raise(9);
+        ty.convert(inner.builtin, Refl()).raise(9)
+    }
+
+    theorem chain_of_fields: Complete(standard, [b"xs", b"->", b"next", b"->", b"size_t"],
+        Raw::member(b"xs", [b"next", b"size_t"]))
+    {
+        have next: Name([], b"next") := by c_name(b"next");
+        have last: Name([], b"size_t") := by c_name(b"size_t");
+        xs.member(next, last.then_field(Path::end)).direct(xs.paren).raise(9)
+    }
+
     theorem bytes: tokens.whole(b"i < n && xs[i] != c") = Ok(words) {
         by c_tokens([([105], [32]), ([60], [32]), ([110], [32]), ([38, 38], [32]), ([120, 115], []),
             ([91], []), ([105], []), ([93], [32]), ([33, 61], [32]), ([99], [])], b"")

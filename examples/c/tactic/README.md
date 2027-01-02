@@ -874,6 +874,33 @@ including the shared rules and the subtraction example. The
 boundary, the operator level and the bracketing. This proves parsing.
 The validity of the load is a separate obligation.
 
+## Is `(T)-1` subtraction or a cast?
+
+The [two proofs](../expr/ambiguity.hthr) share a byte string and a
+tokenization. They use the same `expression` parser.
+
+| Environment | Parser branch | Result |
+| --- | --- | --- |
+| `T` is an ordinary identifier | `c_group` and `c_infix` | subtract the signed literal `1` from `T` |
+| `T` names a 32-bit unsigned type | `c_typedef` and `minus_one` | unsigned 32-bit maximum |
+
+`interpreted` continues through the real expression elaborator and
+gets four `0xff` bytes, for any surrounding references. The reader
+accepts the specific negative form `(T)-1`. This rule does not give
+it C's general unary minus. See [other examples](../expr/examples.hthr)
+for the cast of a population count and a path through two fields.
+The field names have a separate namespace.
+
+Writing `2 ^ 32 - 1` in the goal produced the numeral `4294967295`
+in the proof file. The width-polymorphic rule had a subtraction there.
+Comparing those by reduction exhausted 250 million reference steps.
+[Limit::maximum](../expr/bounds.hthr) keeps the bound as a function of
+the width on both sides. `Limit::all` proves the bit pattern at every
+width. With that representation the parser proof took 291,318 steps.
+The combined selection including the typed example, the byte search
+and the field path passed both kernels at 40 million per declaration
+(691 entries, no axioms).
+
 ## When the small kernel spends its budget on a size
 
 Splitting a 128-bit vector into two pointers made a useful test case.

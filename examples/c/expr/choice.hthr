@@ -1,0 +1,51 @@
+// Prove the lookahead that distinguishes (name) from (type).
+// The cast parser retries even after it consumed the opening bracket.
+export import self::name;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::Precedence {
+    theorem no_type(
+        { env: Types }, { t: Text }, { more: List<Text> },
+        no: width(env, t) = None,
+    ): word_type(env).Refuses([t, ..more]) {
+        have first: (t == b"unsigned": Bool) = false := match h: (t == b"unsigned": Bool) {
+            false => Refl(),
+            true => { rw(same_lists(t, b"unsigned").left(h)) in no; Option::none_ne_some(no.symm) },
+        };
+        Parser::or_refuses(Parser::bind_refuses(different(first)), Parser::recognize_refuses(
+            λ x later eq => {
+                have same: t = x := cons_inj(eq).fst;
+                rw(same.symm);
+                no
+            }
+        ))
+    }
+
+    theorem no_name(
+        { env: Types }, { t: Text }, { more: List<Text> },
+        no: allowed(env, t) = false,
+    ): name(env).Refuses([t, ..more]) {
+        rw(allowed, Keyword::checked) in no;
+        Parser::one_refuses(λ h => impossible_ft(no.symm.trans(h)))
+    }
+
+    theorem no_cast(
+        { env: Types }, { t: Text }, { more: List<Text> },
+        no: width(env, t) = None,
+    ): grouped(word_type(env)).attempt().Refuses([b"(", t, ..more]) {
+        Parser::retry(Parser::bind_misses(Parser::miss_after(u := [b"("], next := λ _ => word_type(env),
+            Parser::exact_reads, Parser::misses(no_type(no)))))
+    }
+
+    theorem group<A>(
+        { p: Parser<Text, A> }, { words, more: List<Text> }, { x: A },
+        read: p.Reads(words, x, [b")", ..more]),
+    ): grouped(p).Reads([b"(", ..words ++ [b")"]], x, more) {
+        Parser::before_reads(u := [b"(", ..words], v := [b")"],
+            Parser::then_reads(u := [b"("], v := words, Parser::exact_reads, read), Parser::exact_reads)
+    }
+}

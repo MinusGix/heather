@@ -1,0 +1,53 @@
+// Field names have their own namespace. A typedef in scope at
+// the base of p->x->y must not rule out a field with that spelling.
+export import self::name;
+import std::core::bool;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::Precedence {
+    fn field → Parser<Text, Text> { symbol(b"->").then(name([])) }
+
+    struct Path(words, fields: List<Text>) {
+        read: (more: List<Text>) → stop(0, more.get(0)) → field.many().Reads(words, fields, more),
+    }
+
+    theorem Path::end: Path([], []) {
+        Path::mk(λ more stop => {
+            have no: symbol(b"->").Refuses(more) := Parser::exact_refuses(match more {
+                [] => λ h => impossible_ft(h),
+                [c, ..rest] => λ h => { rw(same_lists(c, b"->").left(h)) in stop; impossible_ft(stop) },
+            });
+            Parser::many_none(Parser::bind_refuses(no))
+        })
+    }
+
+    theorem Name::field_read({ t: Text }, id: Name([], t), more: List<Text>): field.Reads([b"->", t], t, more) {
+        Parser::then_reads(u := [b"->"], v := [t], Parser::exact_reads, id.read(more))
+    }
+
+    theorem Name::then_field(
+        { t: Text }, { words, fields: List<Text> },
+        id: Name([], t),
+        rest: Path(words, fields),
+    ): Path([b"->", t, ..words], [t, ..fields]) {
+        Path::mk(λ more stop => Parser::many_one(x := b"->", u := [t], a := t, v := words,
+            id.field_read(_), rest.read(more, stop)))
+    }
+
+    theorem Name::member(
+        { env: Types }, { t, f: Text }, { words, fields: List<Text> },
+        id: Name(env, t),
+        first: Name([], f),
+        rest: Path(words, fields),
+    ): Atom(env, [t, b"->", f, ..words], Raw::member(t, [f, ..fields])) {
+        Atom::mk(λ _ _ more stop =>
+            id.reference_atom(Parser::bind_reads(u := [t], v := [b"->", f, ..words], a := t, id.read(_),
+                Parser::or_first(Parser::or_second(
+                    Parser::bind_refuses(Parser::bind_refuses(Parser::bind_refuses(different(Refl())))),
+                    Parser::bind_reads(u := [b"->", f], v := words, a := f, first.field_read(_),
+                        Parser::last_reads(a := fields, rest.read(more, stop))),
+                )))))
+    }
+}

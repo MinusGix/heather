@@ -1,0 +1,15 @@
+// Keep the mathematical bound symbolic. Only materialize its
+// machine-sized representation, one bit at a time.
+import std::data::bitvec::nat;
+import std::num::nat;
+
+namespace C::Source::Limit {
+    fn maximum(w: ℕ) → ℕ { 2 ^ w - 1 }
+
+    theorem all(w: ℕ): BitVec::of_nat(maximum(w), n := w) = BitVec::all_ones {
+        have one := BitVec::to_nat_all_ones(w);
+        have last: 2 ^ w - 1 = BitVec::all_ones(n := w).to_nat() :=
+            cong_fn(λ n => n - 1, one.symm).trans(add_sub_cancel(_, 1));
+        cong_fn(λ v => BitVec::of_nat(v, n := w), last).trans(BitVec::of_nat_to_nat(_))
+    }
+}

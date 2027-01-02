@@ -1,0 +1,41 @@
+// Cast exactly one atom. In this reader the only negative literal
+// is the separate production (T)-1.
+export import self::type_name;
+export import self::bounds;
+export import self::group;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
+import std::num::nat;
+
+namespace C::Source::Precedence::TypeName({ env: Types }, { words: List<Text> }, { w: ℕ }, ty: TypeName(env, words, w)) {
+    theorem conversion(more: List<Text>):
+        grouped(word_type(env)).attempt().optional().Reads([b"(", ..words ++ [b")"]], Some(w), more)
+    {
+        Parser::or_first(Parser::last_reads(a := w, Parser::attempt_reads(group(ty.read([b")", ..more], Refl())))))
+    }
+
+    theorem convert(
+        { t: Text }, { xs: List<Text> }, { x: Raw },
+        a: Atom(env, [t, ..xs], x),
+        no: (t == b"-": Bool) = false,
+    ): Level(env, 0, [b"(", ..words ++ [b")"]] ++ [t, ..xs], Raw::cast(w, x)) {
+        Level::mk(λ n room more stop => {
+            rw(len_append) in room;
+            have read := a.read(n, by omega, more, stop);
+            Parser::bind_reads(u := [b"(", ..words ++ [b")"]], v := [t, ..xs], a := Some(w),
+                ty.conversion(_), Parser::or_second(Parser::bind_refuses(Parser::bind_refuses(different(no))),
+                    Parser::last_reads(a := x, read)))
+        })
+    }
+
+    theorem minus_one: Level(env, 0, [b"(", ..words ++ [b")"]] ++ [b"-", b"1"],
+        Raw::number(w, false, Limit::maximum(w)))
+    {
+        Level::mk(λ _ _ more _ =>
+            Parser::bind_reads(u := [b"(", ..words ++ [b")"]], v := [b"-", b"1"], a := Some(w),
+                ty.conversion(_), Parser::or_first(Parser::last_reads(a := b"1",
+                    Parser::then_reads(u := [b"-"], v := [b"1"], Parser::exact_reads, Parser::exact_reads)))))
+    }
+}

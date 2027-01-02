@@ -1,6 +1,7 @@
 // Discharge small, local obligations. Each result names the original
 // expression grammar, the exact consumed prefix and its resulting tree.
-export import examples::c::expr::name;
+export import examples::c::expr::cast;
+export import examples::c::expr::member;
 import std::core::result;
 import std::core::option;
 import std::tactic::say;
@@ -13,6 +14,32 @@ theorem c_name(
     builtin: OrSay((t == b"__builtin_popcountll": Bool) = false, "expected an ordinary name") := by compute,
 ): C::Source::Precedence::Name(env, t) {
     C::Source::Precedence::Name::mk(ok, paren, builtin)
+}
+
+theorem c_literal(
+    { env: C::Source::Types }, t: C::Source::Text, x: C::Source::Raw,
+    value: OrSay(C::Source::integer(t) = Some(x), "wrong integer spelling, value, width or sign") := by compute,
+    paren: OrSay((t == b"(": Bool) = false, "expected an integer") := by compute,
+    builtin: OrSay((t == b"__builtin_popcountll": Bool) = false, "expected an integer") := by compute,
+    number: OrSay(C::Source::Precedence::allowed(env, t) = false, "expected an integer") := by compute,
+): C::Source::Precedence::Atom(env, [t], x) {
+    C::Source::Precedence::literal(value, paren, builtin, number)
+}
+
+theorem c_typedef(
+    { env: C::Source::Types }, t: C::Source::Text, w: ℕ,
+    indirect: OrSay((t == b"unsigned": Bool) = false, "use the unsigned type rule") := by compute,
+    found: OrSay(C::Source::width(env, t) = Some(w), "no typedef with this name and width") := by compute,
+): C::Source::Precedence::TypeName(env, [t], w) {
+    C::Source::Precedence::TypeName::alias(indirect, found)
+}
+
+theorem c_group(
+    { env: C::Source::Types }, { t: C::Source::Text }, { xs: List<C::Source::Text> }, { x: C::Source::Raw },
+    p: C::Source::Precedence::Complete(env, [t, ..xs], x),
+    no: OrSay(C::Source::width(env, t) = None, "the expression begins with a type name") := by compute,
+): C::Source::Precedence::Level(env, 0, [b"(", t, ..xs ++ [b")"]], x) {
+    p.parentheses(no)
 }
 
 theorem c_infix(

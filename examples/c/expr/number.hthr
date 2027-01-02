@@ -1,0 +1,15 @@
+// Keep parsing and the typed literal connected even at a width
+// where comparing two large naturals by reduction is impractical.
+export import examples::c::source::types;
+export import self::bounds;
+import std::core::option;
+import std::data::bitvec::core;
+
+namespace C::Source {
+    theorem Limit::value({ s: Scope }, w: ℕ, refs: References(s)):
+        Raw::number(w, false, maximum(w)).under(refs) =
+        Some(Part::value(Value::mk(w, false, Expr::literal(w, BitVec::all_ones))))
+    {
+        cong_fn(λ v => Some(Part::value(Value::mk(w, false, Expr::literal(w, v)))), all(w))
+    }
+}

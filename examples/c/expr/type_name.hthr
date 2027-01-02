@@ -1,0 +1,57 @@
+// Type names at a cast, a declaration and a parameter share a
+// parser. The single word 'unsigned' can extend to 'unsigned char'
+// or 'unsigned int', so it needs a non-extending next token.
+export import self::choice;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace C::Source::Precedence {
+    fn follows(next: Option<Text>) → Bool { avoids([b"char", b"int"], next) }
+
+    struct TypeName(env: Types, words: List<Text>, w: ℕ) {
+        read: (more: List<Text>) → follows(more.get(0)) → word_type(env).Reads(words, w, more),
+    }
+
+    namespace TypeName({ env: Types }) {
+        theorem alias(
+            { t: Text }, { w: ℕ },
+            a: (t == b"unsigned": Bool) = false,
+            b: width(env, t) = Some(w),
+        ): TypeName(env, [t], w) {
+            TypeName::mk(λ _ _ => Parser::or_second(Parser::bind_refuses(different(a)), Parser::recognize_reads(b)))
+        }
+
+        theorem character: TypeName(env, [b"unsigned", b"char"], 8) {
+            TypeName::mk(λ _ _ => Parser::or_first(
+                Parser::then_reads(u := [b"unsigned"], v := [b"char"], Parser::exact_reads,
+                    Parser::or_first(Parser::last_reads(a := b"char", Parser::exact_reads)))
+            ))
+        }
+
+        theorem integer: TypeName(env, [b"unsigned", b"int"], 32) {
+            TypeName::mk(λ _ _ => Parser::or_first(
+                Parser::then_reads(u := [b"unsigned"], v := [b"int"], Parser::exact_reads,
+                    Parser::or_second(Parser::bind_refuses(different(Refl())),
+                        Parser::last_reads(a := Some(b"int"),
+                            Parser::or_first(Parser::last_reads(a := b"int", Parser::exact_reads)))))
+            ))
+        }
+
+        theorem single: TypeName(env, [b"unsigned"], 32) {
+            TypeName::mk(λ more stop => {
+                have a: symbol(b"char").Refuses(more) := Parser::exact_refuses(match more {
+                    [] => λ h => impossible_ft(h),
+                    [c, ..rest] => λ h => { rw(same_lists(c, b"char").left(h)) in stop; impossible_ft(stop) },
+                });
+                have b: symbol(b"int").Refuses(more) := Parser::exact_refuses(match more {
+                    [] => λ h => impossible_ft(h),
+                    [c, ..rest] => λ h => { rw(same_lists(c, b"int").left(h)) in stop; impossible_ft(stop) },
+                });
+                Parser::or_first(Parser::then_reads(u := [b"unsigned"], v := [], Parser::exact_reads,
+                    Parser::or_second(Parser::bind_refuses(a), Parser::last_reads(a := None,
+                        Parser::or_second(Parser::bind_refuses(b), Parser::pure_reads)))))
+            })
+        }
+    }
+}

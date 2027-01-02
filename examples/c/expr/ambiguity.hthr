@@ -1,0 +1,49 @@
+// The *same bytes* yield a subtraction or an unsigned maximum,
+// depending on whether T is an ordinary name or a typedef.
+import examples::c::tactic::expression;
+import examples::c::tactic::tokens;
+import self::number;
+import std::data::bitvec::core;
+import std::core::result;
+import std::num::nat;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Precedence::Ambiguity {
+    fn declared → Types { [(b"T", 32), ..standard] }
+
+    fn source → Text { b"(T)-1" }
+
+    fn words → List<Text> { [b"(", b"T", b")", b"-", b"1"] }
+
+    theorem stream: tokens.whole(source) = Ok(words) {
+        by c_tokens([([40], []), ([84], []), ([41], []), ([45], []), ([49], [])], b"")
+    }
+
+    theorem cast: whole_text(expression(declared), source) = Some(Raw::number(32, false, Limit::maximum(32))) {
+        have ty: TypeName(declared, [b"T"], 32) := by c_typedef(b"T", 32);
+        by c_parsed(stream, c_expression(ty.minus_one.raise(9)))
+    }
+
+    theorem subtract: whole_text(expression(standard), source) =
+        Some(Raw::binary(b"-", Raw::variable(b"T"), Raw::number(32, true, 1)))
+    {
+        have t: Name(standard, b"T") := by c_name(b"T");
+        have a := c_group(t.variable.direct(t.paren).raise(9));
+        have one: Atom(standard, [b"1"], Raw::number(32, true, 1)) := by c_literal(b"1", Raw::number(32, true, 1));
+        have sum := c_infix(a.raise(1).open, b"-", one.direct(Refl()).raise(1));
+        by c_parsed(stream, c_expression(sum.close.raise(7)))
+    }
+
+    fn byte → u8 { 0xff }
+
+    fn word → u32 { byte.concat(byte).concat(byte.concat(byte)) }
+
+    theorem interpreted({ s: Scope }, refs: References(s)):
+        whole_text(expression(declared), source).bind(λ x => x.under(refs)) =
+        Some(Part::value(Value::mk(32, false, Expr::literal(32, word))))
+    {
+        rw(cast);
+        Limit::value(32, refs)
+    }
+}

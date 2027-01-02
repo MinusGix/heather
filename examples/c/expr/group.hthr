@@ -1,0 +1,55 @@
+// Both parentheses and builtin arguments recurse to the lowest
+// precedence. Keep the proof of the inner expression independent
+// of the closing delimiter and of the surrounding parse.
+export import self::choice;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::Precedence {
+    namespace Complete({ env: Types }, { xs: List<Text> }, { x: Raw }, p: Complete(env, xs, x)) {
+        theorem grouped_atom: Atom(env, [b"(", ..xs ++ [b")"]], x) {
+            Atom::mk(λ n room more _ => {
+                rw(List::len, len_append) in room;
+                have inner := p.nested(n, by omega, [b")", ..more], Refl());
+                Parser::or_first(Parser::or_first(Parser::or_first(group(inner))))
+            })
+        }
+
+        theorem builtin: Atom(env, [b"__builtin_popcountll", b"(", ..xs ++ [b")"]], Raw::popcountll(x)) {
+            Atom::mk(λ n room more _ => {
+                rw(List::len, List::len, len_append) in room;
+                have inner := p.nested(n, by omega, [b")", ..more], Refl());
+                Parser::or_first(Parser::or_first(Parser::or_second(
+                    Parser::bind_refuses(Parser::bind_refuses(different(Refl()))),
+                    Parser::last_reads(a := x, Parser::then_reads(u := [b"__builtin_popcountll"],
+                        v := [b"(", ..xs ++ [b")"]], Parser::exact_reads, group(inner))),
+                )))
+            })
+        }
+    }
+
+    theorem Complete::parentheses(
+        { env: Types }, { t: Text }, { xs: List<Text> }, { x: Raw },
+        p: Complete(env, [t, ..xs], x),
+        no: width(env, t) = None,
+    ): Level(env, 0, [b"(", t, ..xs ++ [b")"]], x) {
+        p.grouped_atom.without_cast(λ _ => no_cast(no))
+    }
+
+    theorem literal(
+        { env: Types }, { t: Text }, { x: Raw },
+        value: integer(t) = Some(x),
+        paren: (t == b"(": Bool) = false, builtin: (t == b"__builtin_popcountll": Bool) = false,
+        number: allowed(env, t) = false,
+    ): Atom(env, [t], x) {
+        Atom::mk(λ _ _ _ _ => Parser::or_second(
+            Parser::or_refuses(Parser::or_refuses(
+                Parser::bind_refuses(Parser::bind_refuses(different(paren))),
+                Parser::bind_refuses(Parser::bind_refuses(different(builtin))),
+            ),
+                Parser::bind_refuses(no_name(number))), Parser::recognize_reads(value),
+        ))
+    }
+}
