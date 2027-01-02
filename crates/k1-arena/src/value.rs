@@ -308,6 +308,47 @@ impl Values {
         self.big.push(n);
         Ok(Num::Big(i))
     }
+    pub fn number_slice(&mut self, mut n: &[u64]) -> Result<Num> {
+        while let [rest @ .., 0] = n {
+            n = rest;
+        }
+        match *n {
+            [] => return Ok(ZERO),
+            [w] => return Ok(Num::Small(w)),
+            _ => {}
+        }
+        if n.len() > MAX_WORDS { return Err(Error::Overflow); }
+        if let Some(&i) = self.big_ids.get(n) { return Ok(Num::Big(i)); }
+        self.big_words += n.len();
+        self.room()?;
+        let (i, arc) = (word(self.big.len())?, Arc::<[u64]>::from(n));
+        self.big_ids.insert(arc.clone(), i);
+        self.big.push(arc);
+        Ok(Num::Big(i))
+    }
+    pub(super) fn number_from_vm_heap(&mut self, off: usize) -> Result<Num> {
+        let len = self.vm_rt.heap[off] as usize;
+        let mut n = &self.vm_rt.heap[off + 1..off + 1 + len];
+        while let [rest @ .., 0] = n {
+            n = rest;
+        }
+        match *n {
+            [] => return Ok(ZERO),
+            [w] => return Ok(Num::Small(w)),
+            _ => {}
+        }
+        if n.len() > MAX_WORDS { return Err(Error::Overflow); }
+        if let Some(&i) = self.big_ids.get(n) { return Ok(Num::Big(i)); }
+        let words_len = n.len();
+        if self.vals.len() + self.thunks.len() + self.envs.len() + self.keys.len() + self.big_words + words_len > MAX_CELLS {
+            return Err(Error::Overflow);
+        }
+        self.big_words += words_len;
+        let (i, arc) = (word(self.big.len())?, Arc::<[u64]>::from(n));
+        self.big_ids.insert(arc.clone(), i);
+        self.big.push(arc);
+        Ok(Num::Big(i))
+    }
     pub fn words(&self, n: Num) -> Vec<u64> {
         match n {
             ZERO => vec![],
@@ -343,6 +384,7 @@ impl Values {
     pub fn known(&self, t: T) -> Option<V> { self.thunks[t.0 as usize].val }
     /// Record a value found through an unfolded copy.
     pub fn settle(&mut self, t: T, v: V) { self.thunks[t.0 as usize].val.get_or_insert(v); }
+    pub(super) fn has_closed(&self, e: E, ls: Ls) -> bool { self.closed.contains_key(&(e, ls)) }
     /// Look up an already-evaluated closed term `(e, ls)` in the transaction cache.
     pub(super) fn closed_known(&self, e: E, ls: Ls) -> Option<T> {
         let &t = self.closed.get(&(e, ls))?;

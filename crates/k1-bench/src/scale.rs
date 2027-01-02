@@ -1381,6 +1381,7 @@ fn run_imported_case(
                 library: false,
                 entry: true,
                 refused: vec![],
+                ..Default::default()
             };
             trace::take();
             let srcs = [src];

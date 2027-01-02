@@ -1541,3 +1541,189 @@ fn a_tail_call_keeps_the_index_and_the_recursive_argument() {
         assert_eq!(db.doubts.unwrap().unfinished, 0);
     }
 }
+
+/// Parameterized `StructProj` via `ProjSite`:
+/// - On a constructor hit, extracts the right field, forwards extra arguments, and
+///   never forces type-parameter arguments (checked by fuel consumption on an expensive type family).
+/// - On a stuck open variable under binders, reconstructs the exact `TAG_PAP` with its
+///   captured type parameters via `ProjSite::stuck_chunk`, distinguishing distinct parameter choices.
+#[test]
+fn polymorphic_struct_proj_skips_params_on_hit_and_keeps_them_when_stuck() {
+    let type0 = Sort(L::zero()).expr();
+    let arrow = pi(nat(), nat());
+    // 0..=3: `BoxPair (A B : Sort 0)` eta struct with fields `(fst : A, snd : B)`:
+    // 0 = BoxPair, 1 = mk, 2 = fst, 3 = snd (params = 2).
+    let box_pair = Decl::IndBlock(IndBlock {
+        eta: true,
+        univ_params: 0,
+        params: vec![type0.clone(), type0.clone()],
+        members: vec![IndDecl {
+            indices: vec![],
+            sort: L::zero(),
+            ctors: vec![CtorDecl {
+                fields: vec![FieldDecl::Plain(v(1)), FieldDecl::Plain(v(1))],
+                result_indices: vec![],
+            }],
+        }],
+    });
+    // 4: `slow_nat_ty (n : Nat) : Sort 0 := elim_nat (λ _ => Sort 0) Nat (λ _ ih => ih) n`
+    // Forcing `slow_nat_ty 500` takes >500 unary steps.
+    let slow_nat_ty = def(
+        pi(nat(), type0.clone()),
+        lam(
+            nat(),
+            elim_nat(lam(nat(), type0.clone()), nat(), lam(nat(), lam(type0, v(0))), v(0)),
+        ),
+    );
+    // 5: `sample_pair : BoxPair (Nat -> Nat) (slow_nat_ty 500)`
+    let b_ty_500 = con(4).app(lit(500));
+    let pair_ty_500 = con(0).apps([arrow.clone(), b_ty_500.clone()]);
+    let add3 = lam(nat(), add_expr(v(0), lit(3)));
+    let sample_pair = def(
+        pair_ty_500.clone(),
+        con(1).apps([arrow.clone(), b_ty_500.clone(), add3, lit(99)]),
+    );
+    // 6: `project_hit (p : BoxPair (Nat -> Nat) (slow_nat_ty 500)) (x : Nat) : Nat := BoxPair.fst (Nat -> Nat) (slow_nat_ty 500) p x`
+    let project_hit = def(
+        pi(pair_ty_500, pi(nat(), nat())),
+        lam(
+            con(0).apps([arrow.clone(), b_ty_500.clone()]),
+            lam(nat(), con(2).apps([arrow.clone(), b_ty_500, v(1), v(0)])),
+        ),
+    );
+    // 7: `project_snd (x y : Nat) : Nat := BoxPair.snd Nat Nat (BoxPair.mk Nat Nat x y)`
+    let project_snd = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(nat(), lam(nat(), con(3).apps([nat(), nat(), con(1).apps([nat(), nat(), v(1), v(0)])]))),
+    );
+    let ok1 = theorem(
+        id_eq(nat(), con(6).apps([con(5), lit(7)]), lit(10)),
+        refl(nat(), lit(10)),
+    );
+    let ok2 = theorem(
+        id_eq(nat(), con(7).apps([lit(11), lit(29)]), lit(29)),
+        refl(nat(), lit(29)),
+    );
+    let mut db = check_parity_with_doubts(
+        &[
+            box_pair.clone(),
+            slow_nat_ty.clone(),
+            sample_pair.clone(),
+            project_hit.clone(),
+            project_snd.clone(),
+            ok1.clone(),
+            ok2.clone(),
+        ],
+        true,
+    );
+
+    // Reject swapped field or wrong answer in both kernels.
+    let mut small = Env::default();
+    for d in [&box_pair, &slow_nat_ty, &sample_pair, &project_hit, &project_snd, &ok1, &ok2] {
+        small.add(d, GAS).unwrap();
+    }
+    let bad = theorem(
+        id_eq(nat(), con(7).apps([lit(11), lit(29)]), lit(11)),
+        refl(nat(), lit(11)),
+    );
+    assert_eq!(small.add(&bad, GAS).err(), Some(k1::Error::Mismatch));
+    assert_eq!(insert(&mut db, &bad, GAS).err(), Some(k1::Error::Mismatch));
+
+    // Constructor hit must NOT force `slow_nat_ty 500` (succeeds within 80 fuel ticks)!
+    let mut fuel = k1::Fuel::new(80);
+    assert_eq!(db.agree(0, &[], &con(6).apps([con(5), lit(19)]), &lit(22), &mut fuel), Ok(true));
+
+    // Stuck `ProjSite::stuck_chunk` under binders:
+    // `stuck_proj (n : Nat) (p : BoxPair (Nat -> Nat) (slow_nat_ty n)) (x : Nat) := BoxPair.fst (Nat -> Nat) (slow_nat_ty n) p x`
+    let stuck_proj = def(
+        pi(nat(), pi(con(0).apps([arrow.clone(), con(4).app(v(0))]), pi(nat(), nat()))),
+        lam(
+            nat(),
+            lam(
+                con(0).apps([arrow.clone(), con(4).app(v(0))]),
+                lam(nat(), con(2).apps([arrow.clone(), con(4).app(v(2)), v(1), v(0)])),
+            ),
+        ),
+    );
+    let sp = insert(&mut db, &stuck_proj, GAS).unwrap().start;
+    small.add(&stuck_proj, GAS).unwrap();
+    // Same open term agrees; different parameter/target or extra arg disagrees in both kernels!
+    let p1_ty = con(0).apps([arrow.clone(), nat()]);
+    let p2_ty = con(0).apps([arrow.clone(), arrow.clone()]);
+    let ctx = [p1_ty.clone(), p2_ty.clone(), nat()];
+    let wrap = |x| lam(p1_ty.clone(), lam(p2_ty.clone(), lam(nat(), x)));
+    let open_same_a = con(sp).apps([lit(0), v(2), v(0)]);
+    let open_same_b = con(2).apps([arrow.clone(), nat(), v(2), v(0)]);
+    assert_eq!(small.def_eq(0, &wrap(open_same_a.clone()), &wrap(open_same_b.clone()), GAS), Ok(true));
+    assert_eq!(db.agree(0, &ctx, &open_same_a, &open_same_b, &mut k1::Fuel::new(GAS)), Ok(true));
+    let open_diff_param = con(2).apps([arrow.clone(), arrow, v(1), v(0)]);
+    assert_eq!(small.def_eq(0, &wrap(open_same_a.clone()), &wrap(open_diff_param.clone()), GAS), Ok(false));
+    assert_eq!(db.agree(0, &ctx, &open_same_a, &open_diff_param, &mut k1::Fuel::new(GAS)), Ok(false));
+    let open_diff_extra = con(sp).apps([lit(0), v(2), succ(v(0))]);
+    assert_eq!(small.def_eq(0, &wrap(open_same_a.clone()), &wrap(open_diff_extra.clone()), GAS), Ok(false));
+    assert_eq!(db.agree(0, &ctx, &open_same_a, &open_diff_extra, &mut k1::Fuel::new(GAS)), Ok(false));
+    assert_eq!(db.doubts.unwrap().unfinished, 0);
+}
+
+/// Inline `FastCall` `Op::Pow` (including `0^0 = 1` with unforced base, `0^k = 0`,
+/// and multi-limb bases/results) and `LoadForce` repeated shared-slot writeback.
+#[test]
+fn inline_fastcall_pow_and_loadforce_slot_writeback() {
+    let add_def = def(pi(nat(), pi(nat(), nat())), lam(nat(), lam(nat(), add_expr(v(1), v(0)))));
+    let mul_def = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(nat(), lam(nat(), elim_nat(lam(nat(), nat()), lit(0), lam(nat(), lam(nat(), con(0).apps([v(2), v(0)]))), v(1)))),
+    );
+    let pow_def = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(nat(), lam(nat(), elim_nat(lam(nat(), nat()), lit(1), lam(nat(), lam(nat(), con(1).apps([v(3), v(0)]))), v(0)))),
+    );
+    // 3: `slow_zero (n : Nat) : Nat := elim_nat (λ _ => Nat) 0 (λ _ ih => ih) n`
+    let slow_zero = def(
+        pi(nat(), nat()),
+        lam(nat(), elim_nat(lam(nat(), nat()), lit(0), lam(nat(), lam(nat(), v(0))), v(0))),
+    );
+    // 4: `pow_suite (x e : Nat) : Nat := let p := pow x e; add p (add p p)`
+    // Uses DAG-shared `pow x e` 3 times inside one chunk to exercise `StoreShared` + `LoadForce` writeback!
+    let pow_suite = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(
+            nat(),
+            lam(
+                nat(),
+                {
+                    let p = con(2).apps([v(1), v(0)]);
+                    con(0).apps([p.clone(), con(0).apps([p.clone(), p])])
+                },
+            ),
+        ),
+    );
+    let ok_zero_exp = theorem(
+        id_eq(nat(), con(4).apps([lit(0), lit(0)]), lit(3)),
+        refl(nat(), lit(3)),
+    );
+    let ok_zero_base = theorem(
+        id_eq(nat(), con(4).apps([lit(0), lit(5)]), lit(0)),
+        refl(nat(), lit(0)),
+    );
+    let ok_val = theorem(
+        id_eq(nat(), con(4).apps([lit(3), lit(4)]), lit(243)),
+        refl(nat(), lit(243)),
+    );
+    let mut db = check_parity_with_doubts(&[add_def, mul_def, pow_def, slow_zero, pow_suite, ok_zero_exp, ok_zero_base, ok_val], true);
+    assert!(db.shortcut(2), "pow must use Op::Pow shortcut");
+
+    // Exponent 0 must NOT force an expensive base (`slow_zero 100_000`)!
+    let mut small_budget = k1::Fuel::new(300);
+    assert_eq!(
+        db.agree(0, &[], &con(4).apps([con(3).app(lit(100_000)), lit(0)]), &lit(3), &mut small_budget),
+        Ok(true),
+    );
+    // Multi-limb base & result through inline `FastCall(Op::Pow)`: `(2^64 + 1)^2 = 2^128 + 2^65 + 1`.
+    let base_big = NatBig(vec![1, 1]).expr();
+    let expected_sq = NatBig(vec![1, 2, 1]).expr();
+    assert_eq!(same(&mut db, &con(2).apps([base_big.clone(), lit(2)]), &expected_sq), Ok(true));
+    assert_eq!(same(&mut db, &con(2).apps([base_big, lit(2)]), &NatBig(vec![1, 1, 1]).expr()), Ok(false));
+    assert_eq!(db.doubts.unwrap().unfinished, 0);
+}
+

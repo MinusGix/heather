@@ -265,7 +265,7 @@ fn attach_choice(files: &mut Vec<files::Source>, base_imports: &[String], guards
     };
     let head = format!("{native_imp}{guard_imp}{}", imports.iter().map(|m| format!("import {m};\n")).collect::<String>());
     imports.splice(0..0, [&["native::native"][..], if guards { &["native::guard"] } else { &[] }].concat().iter().map(|name| (*name).to_owned()));
-    files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, entry: false, refused: vec![] });
+    files.push(files::Source { path: QUESTIONS.into(), text: head.clone(), name: QUESTIONS.into(), imports, library: false, entry: false, refused: vec![], ..Default::default() });
     head
 }
 
@@ -422,10 +422,13 @@ impl Questions {
         let own = std::env::current_exe().and_then(fs::metadata).ok()?;
         let since = own.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
         let mut all = format!("{wanted}\0{}\0{since:?}\0{}\0{}\0{:?}\0{:?}", own.len(), self.head, self.rules, self.modules, exports.iter().map(|e| e.name).collect::<Vec<_>>()).into_bytes();
-        for (file, text) in self.files.iter().zip(heather_k1_modules::map(&self.files, |f| digest(f.text.as_bytes()))) {
+        if self.files.iter().any(|f| f.cached_hash.get().is_none()) {
+            let _ = heather_k1_modules::map(&self.files, files::Source::text_hash);
+        }
+        for file in &self.files {
             all.extend(file.name.as_bytes());
             all.push(0);
-            all.extend(text);
+            all.extend(file.text_hash());
         }
         Some(digest(&all))
     }
@@ -435,7 +438,7 @@ impl Questions {
     /// Independent of `--proof`, output paths, and emitted bytes.
     pub(super) fn source_receipt(&self, exports: &[Export<'_>], spec: &str) -> String {
         use std::fmt::Write as _;
-        let mut sources: Vec<(&str, &str)> = self
+        let mut sources: Vec<(&str, &files::Source)> = self
             .files
             .iter()
             .filter(|f| (!f.library || f.entry) && f.name != QUESTIONS && !f.name.starts_with(routines::UNIT_PREFIX))
@@ -445,7 +448,7 @@ impl Questions {
                     .iter()
                     .find(|(m, _)| m == &f.name)
                     .map_or(f.name.as_str(), |(_, stem)| stem.as_str());
-                (label, f.text.as_str())
+                (label, f)
             })
             .collect();
         sources.sort_by_key(|(label, _)| *label);
@@ -455,10 +458,10 @@ impl Questions {
             data.push(0);
         }
         data.push(0);
-        for (label, text) in sources {
+        for (label, file) in sources {
             data.extend(label.as_bytes());
             data.push(0);
-            data.extend(digest(text.as_bytes()));
+            data.extend(file.text_hash());
         }
         let hash = digest(&data);
         let mut out = String::from("heather-source-v1:sha256:");

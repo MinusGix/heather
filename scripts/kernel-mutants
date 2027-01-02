@@ -97,7 +97,7 @@ CHOSEN = [(SAME, *c) for c in [
     # Bytecode VM (`vm.rs`) soundness invariants.
     ("vm", "VM forgets the environment of an open term", "self.enter_ast(expr, env,", "self.enter_ast(expr, self.vm.root(self.vm.env_ls(env)),"),
     ("vm/collect", "VM loses the saved value on a bail", "copy.cell(original);", "*original = VmThunk::BlackHole;"),
-    ("vm", "VM StructProj extracts wrong field", "let idx = p + usize::from(field);", "let idx = p;"),
+    ("vm", "VM StructProj extracts wrong field", "let idx = usize::from(ps.params) + usize::from(ps.field);", "let idx = usize::from(ps.params);"),
     ("vm", "VM counts only half the omitted induction hypotheses", "db_idx.checked_sub(u32::from(self.skipped_ihs))?", "db_idx.checked_sub(u32::from(self.skipped_ihs) / 2)?"),
     ("vm", "VM takes the predecessors in ascending order", "for i in (0..n).rev() {", "for i in 0..n {"),
     ("vm", "VM mistakes the induction hypothesis for the accumulator", "usize::from(s) == k + 1 || usize::from(s) > k + 2", "usize::from(s) > k + 2"),

@@ -364,6 +364,7 @@ impl WorkspaceSnapshot {
                 library: entry.in_library,
                 entry: false,
                 refused: entry.import_errors.clone(),
+                ..Default::default()
             });
             Ok(())
         }

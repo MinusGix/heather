@@ -167,6 +167,12 @@ fn type_key_in_arena(trial: &Elaborated<'_>, arena: &mut k1_arena::Arena, ty: &E
     Some(TypeKey::Nominal(nominal))
 }
 
+fn add_module_prefixes<'a>(path: &'a str, out: &mut HashSet<&'a str>) {
+    for (i, _) in path.match_indices("::") {
+        out.insert(&path[..i]);
+    }
+}
+
 /// Discover reachable base function paths that must remain separate `Native::Code::call` boundaries
 /// for `Native::Resource::Bridge`, read purely from `Client::resource_summary()` and elaborated K1 types.
 pub(super) fn discover_boundaries(
@@ -174,7 +180,12 @@ pub(super) fn discover_boundaries(
     trial: &Elaborated<'_>,
     discovered: &[ReachableCall],
 ) -> HashSet<String> {
-    let summary: ResourceSummary = client.resource_summary();
+    let mut fn_mods = HashSet::default();
+    for c in discovered {
+        fn_mods.insert(c.module.as_str());
+        add_module_prefixes(base_fn_path(&c.path), &mut fn_mods);
+    }
+    let summary: ResourceSummary = client.resource_summary_for(Some(&fn_mods));
     if summary.is_empty() {
         return HashSet::default();
     }
@@ -893,7 +904,14 @@ pub(super) fn check(
     if !questions.has_resources {
         return Ok(());
     }
-    let summary = client.resource_summary();
+    let mut fn_mods = HashSet::default();
+    for c in &code.called {
+        add_module_prefixes(base_fn_path(&c.of), &mut fn_mods);
+    }
+    for f in functions {
+        add_module_prefixes(base_fn_path(&f.path), &mut fn_mods);
+    }
+    let summary = client.resource_summary_for(Some(&fn_mods));
     if summary.is_empty() {
         return Ok(());
     }

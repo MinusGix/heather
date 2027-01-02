@@ -331,7 +331,7 @@ pub(super) fn registered<'a>(order: &[String], done: &'a impl Finished, ids: &Sl
         ids.get(sym).ok_or_else(|| invalid("registry import"))
     })?;
     // Two classes can have one name, so ask for the class and not for the row.
-    let mut links: HashMap<&str, (&Symbol, &DesignationRow)> = HashMap::default();
+    let mut links: HashMap<&str, (Symbol, &DesignationRow)> = HashMap::default();
     for &seg in &segs {
         for row in seg.registry_delta.designations.iter().filter(|r| matches!(Module::linked_operator(r), Some((_, false)))) {
             let class = seg.known_as(&row.class_sym).ok_or_else(|| invalid("unknown designation class"))?;
@@ -357,7 +357,7 @@ impl<'a> Imports<'a> {
         let mut class_decl_mods: HashMap<&'static str, Vec<&'a str>> = HashMap::default();
         for name in order {
             let seg = &done[name.as_str()];
-            deps_of.insert(seg.name.as_str(), &seg.dependencies);
+            deps_of.insert(seg.name.as_str(), seg.dependencies());
             for &(head_name, sym) in &seg.meta.nominal_heads {
                 nominal_heads.insert(head_name);
                 nominal_types.insert(sym);
@@ -400,7 +400,7 @@ impl<'a> Imports<'a> {
                 }
             }
             for row in &seg.registry_delta.designations {
-                let class_mod = seg.known_as(&row.class_sym).map_or("", |class| class.module.as_str());
+                let class_mod = seg.known_as(&row.class_sym).map_or("", Symbol::module_str);
                 designations.push((row.op.as_str(), row.method_sym.as_str(), row.class_sym.as_str(), class_mod));
                 if Module::declares(row) {
                     if row.class_sym == row.method_sym {

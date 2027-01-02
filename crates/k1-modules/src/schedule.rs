@@ -5,13 +5,28 @@
 //! a long chain of imports is not left for the end. The outcome does not
 //! depend on timing: failing modules are reported in the order of
 //! `Build::batches`. Whoever wants only one gets the first of them.
-use super::{editor, failures::Failures, trace, Refusal, Build, Crew, Hash, LayeredModules, LayeredProject, Modules, Project, Segment, build_one, folder::Folders, invalid, receipt::{self, Delta, Offer, OwnSurface, Receipt}, render};
+use super::{editor, failures::Failures, storage, trace, Refusal, Build, Crew, Hash, LayeredModules, LayeredProject, Modules, Project, Segment, Symbol, build_one, folder::Folders, invalid, receipt::{self, Delta, Offer, OwnSurface, Receipt}, render};
 use heather_k1::hash::{HashMap, HashSet};
 use std::{collections::{BTreeMap, BTreeSet}, io::Result, ops::Index, panic,
     sync::{Arc, OnceLock, atomic::{AtomicUsize, Ordering}, mpsc}, thread, time::{Duration, Instant}};
 
-/// How many threads to use at once.
-pub(super) fn width() -> usize { thread::available_parallelism().map_or(2, usize::from).clamp(2, 16) }
+/// How many threads to use at once, respecting cgroup v2 CPU quotas when present.
+pub(super) fn width() -> usize {
+    static WIDTH: OnceLock<usize> = OnceLock::new();
+    *WIDTH.get_or_init(|| {
+        let mut cpus = thread::available_parallelism().map_or(2, usize::from);
+        if let Ok(raw) = std::fs::read_to_string("/sys/fs/cgroup/cpu.max") {
+            let mut parts = raw.split_whitespace();
+            if let (Some(quota), Some(period)) = (parts.next(), parts.next())
+                && let (Ok(q), Ok(p)) = (quota.parse::<usize>(), period.parse::<usize>())
+                && p > 0
+            {
+                cpus = cpus.min(q.div_ceil(p).max(1));
+            }
+        }
+        cpus.clamp(2, 16)
+    })
+}
 
 /// The threads that all calls of [map] have started and that still run.
 static HELPERS: AtomicUsize = AtomicUsize::new(0);
@@ -37,6 +52,14 @@ impl Drop for Helpers {
 /// Calls can nest: each of 16 workers reads ahead for its module. They share the helpers,
 /// since each reserves a large stack, and whoever calls does part of the work.
 pub fn map<'a, T: Sync, R: Send>(items: &'a [T], f: impl Fn(&'a T) -> R + Sync) -> Vec<R> {
+    if items.len() <= 1 {
+        return items.iter().map(f).collect();
+    }
+    let helpers = Helpers::take(width().min(items.len()).saturating_sub(1));
+    if helpers.0 == 0 {
+        drop(helpers);
+        return items.iter().map(f).collect();
+    }
     let next = AtomicUsize::new(0);
     let work = || {
         let mut found = Vec::new();
@@ -45,7 +68,6 @@ pub fn map<'a, T: Sync, R: Send>(items: &'a [T], f: impl Fn(&'a T) -> R + Sync) 
         }
         found
     };
-    let helpers = Helpers::take(width().min(items.len()).saturating_sub(1));
     let mut results: Vec<_> = thread::scope(|scope| {
         let workers: Vec<_> = (0..helpers.0).map(|_| heather_k1::nesting::spawn(scope, work)).collect();
         let mine = work();
@@ -345,10 +367,13 @@ impl<'p> Graph<'p> {
         for dep in &new.dependencies {
             if !old_deps.contains(dep.as_str()) {
                 delta.new_dep_modules.insert(dep.clone());
-                let Some(dep_seg) = done.0.get(dep.as_str()).and_then(OnceLock::get) else {
+                let Some(dep_own) = done.0.get(dep.as_str())
+                    .and_then(OnceLock::get)
+                    .and_then(Segment::own_opt)
+                    .or_else(|| self.prior_own(dep))
+                else {
                     return Some(Arc::new(Delta::unknown()))
                 };
-                let dep_own = &dep_seg.own;
                 if dep_own.helpers_hash != [0; 32]
                     || dep_own.designations_hash != [0; 32]
                     || dep_own.laws_hash != [0; 32]
@@ -429,10 +454,19 @@ impl<'p> Graph<'p> {
         let mut watch_hidden: HashSet<&str> = added_own;
         for (_, decl) in &delta.added_public { watch_hidden.insert(decl.as_str()); }
         if !watch_hidden.is_empty() && !seg.hidden.is_empty() {
-            for sym in seg.imported() {
-                if watch_hidden.contains(sym.name.as_str()) && seg.hidden.contains(sym) {
-                    delta.changed_or_removed.entry(sym.module.to_string()).or_default().insert(sym.name.to_string());
+            let mut hits = Vec::new();
+            {
+                let table = Symbol::read_table();
+                for &w in &watch_hidden {
+                    for &sym in table.named(w) {
+                        if seg.imported_set.contains(&sym) && seg.hidden.contains(&sym) {
+                            hits.push(sym);
+                        }
+                    }
                 }
+            }
+            for sym in hits {
+                delta.changed_or_removed.entry(sym.module.to_string()).or_default().insert(sym.name.to_string());
             }
         }
         let mut watch_unhidden: HashSet<String> = removed_own.into_iter().map(str::to_owned).collect();
@@ -442,11 +476,21 @@ impl<'p> Graph<'p> {
             }
         }
         if !watch_unhidden.is_empty() {
-            for sym in seg.imported() {
-                if watch_unhidden.contains(sym.name.as_str()) && seg.public().contains(sym) {
-                    delta.changed_or_removed.entry(sym.module.to_string()).or_default().insert(sym.name.to_string());
-                    delta.added_public.push((sym.module.to_string(), sym.name.to_string()));
+            let pub_set = seg.public();
+            let mut hits = Vec::new();
+            {
+                let table = Symbol::read_table();
+                for w in &watch_unhidden {
+                    for &sym in table.named(w) {
+                        if seg.imported_set.contains(&sym) && pub_set.contains(&sym) {
+                            hits.push(sym);
+                        }
+                    }
                 }
+            }
+            for sym in hits {
+                delta.changed_or_removed.entry(sym.module.to_string()).or_default().insert(sym.name.to_string());
+                delta.added_public.push((sym.module.to_string(), sym.name.to_string()));
             }
         }
 
@@ -506,78 +550,144 @@ pub(super) fn run<'p>(build: &mut Build, project: &'p Project<'_>,
     let mut failed: BTreeMap<usize, (std::io::Error, Option<editor::Mistakes>)> = BTreeMap::new();
     let (checked, times) = (&mut build.checked, &mut build.times);
     let mut written: Vec<usize> = Vec::new();
-    thread::scope(|scope| {
-        let (send, receive) = mpsc::channel::<(usize, Duration, std::result::Result<Checked, (std::io::Error, Option<editor::Mistakes>)>)>();
-        let mut running = 0;
-        loop {
-            while running < width && let Some((_, i)) = graph.ready.pop_first() {
-                // Only an earlier module could still change what is reported.
-                if !every && failed.keys().next().is_some_and(|first| i > *first) { continue }
-                let (name, send, projects, layered, busy) = (graph.order[i], send.clone(), &projects, &layered, crew.at_work());
-                let crew = &crew;
-                let imports = graph.offers[i].is_none().then(|| graph.offered(i));
-                let text = graph.receipts[i].0;
-                heather_k1::nesting::spawn(scope, move || {
-                    let start = Instant::now();
-                    let job = trace::job("module", || name.to_owned());
-                    let work = panic::AssertUnwindSafe(|| {
-                        let declared = &project.0[name].parse()?.declared;
-                        let folder = folders.of(&project.0[name]);
-                        let (segment, checked, tests_checked) = build_one(crew, name, projects, layered, folder.pack())?;
-                        let receipt = imports.map(|imports| {
-                            let offer = Offer::of(&segment, declared, &imports);
-                            Receipt::new(
-                                text,
-                                receipt::stamp(name, text, &imports),
-                                offer,
-                                declared.clone(),
-                                segment.warnings.clone(),
-                                tests_checked,
-                                segment.own.clone(),
-                                segment.skip.clone(),
-                            )
-                        });
-                        Ok((segment, checked, receipt))
-                    });
-                    let outcome = panic::catch_unwind(work)
-                        .unwrap_or_else(|_| Err(invalid((name, "worker panic"))));
-                    let outcome = outcome.map_err(|e| {
-                        let _phase = trace::phase("find every error");
-                        let storage = e.get_ref().is_some_and(|e| e.downcast_ref::<Refusal>().is_some_and(|r| r.storage));
-                        let found = || editor::every_error(name, projects, layered, project.0[name].entry).ok();
-                        let found = if every && !storage { panic::catch_unwind(panic::AssertUnwindSafe(found)).ok().flatten() } else { None };
-                        (e, found)
-                    });
-                    drop((job, busy));
-                    // The receiver outlives every worker.
-                    let _ = send.send((i, start.elapsed(), outcome));
-                });
-                running += 1;
+    let run_one = |i: usize, name: &'p str, imports: Option<Vec<(&'p str, Offer)>>, text: Hash, case_b_skipped: bool, settled_pin: Option<Box<receipt::SettledPin>>| {
+        let busy = crew.at_work();
+        let start = Instant::now();
+        let job = trace::job("module", || name.to_owned());
+        let work = panic::AssertUnwindSafe(|| {
+            let file = &project.0[name];
+            let folder = folders.of(file);
+            if imports.is_none()
+                && !case_b_skipped
+                && !trace::rechecks(name)
+                && let Some(pin) = settled_pin.as_deref()
+                && let Ok(segment) = storage::open_settled(
+                    folder.pack(),
+                    name,
+                    file.source,
+                    &file.imports,
+                    pin,
+                    &layered,
+                )
+            {
+                return Ok((segment, false, None));
             }
-            if running == 0 { break }
-            let (i, time, outcome) = receive.recv().expect("a worker is running");
-            running -= 1;
-            let (segment, new, receipt) = match outcome {
-                Ok(result) => result,
-                Err(e) => {
-                    failed.insert(i, e);
-                    continue
+            let unit = file.parse()?;
+            let declared = &unit.declared;
+            let need_receipt_meta = imports.is_some() || (cfg!(debug_assertions) && case_b_skipped);
+            let (segment, checked, tests_checked) = build_one(&crew, name, &projects, &layered, folder.pack(), need_receipt_meta)?;
+            let receipt = imports.map(|imports| {
+                let offer = Offer::of(&segment, declared, &imports);
+                Receipt::new(
+                    text,
+                    receipt::stamp(name, text, &imports),
+                    offer,
+                    declared.clone(),
+                    segment.warnings.clone(),
+                    tests_checked,
+                    segment.settled_pin_opt(&unit.filters),
+                    segment.own.clone().expect("built with receipt metadata"),
+                    segment.skip.clone(),
+                )
+            });
+            Ok((segment, checked, receipt))
+        });
+        let outcome = panic::catch_unwind(work)
+            .unwrap_or_else(|_| Err(invalid((name, "worker panic"))));
+        let outcome = outcome.map_err(|e| {
+            let _phase = trace::phase("find every error");
+            let storage = e.get_ref().is_some_and(|e| e.downcast_ref::<Refusal>().is_some_and(|r| r.storage));
+            let found = || editor::every_error(name, &projects, &layered, project.0[name].entry).ok();
+            let found = if every && !storage { panic::catch_unwind(panic::AssertUnwindSafe(found)).ok().flatten() } else { None };
+            (e, found)
+        });
+        drop((job, busy));
+        (i, start.elapsed(), outcome)
+    };
+    if !graph.ready.is_empty() {
+        let caller_is_deep = heather_k1::nesting::limit() > 160;
+        thread::scope(|scope| {
+            type WorkItem<'a> = (usize, &'a str, Option<Vec<(&'a str, Offer)>>, Hash, bool, Option<Box<receipt::SettledPin>>);
+            type DoneOutcome = std::result::Result<Checked, (std::io::Error, Option<editor::Mistakes>)>;
+            let (done_tx, done_rx) = mpsc::channel::<(usize, usize, Duration, DoneOutcome)>();
+            let mut worker_txs: Vec<mpsc::Sender<WorkItem<'p>>> = Vec::new();
+            let mut idle_workers: Vec<usize> = Vec::new();
+            let mut running = 0usize;
+            let run_one_ref = &run_one;
+            loop {
+                let mut next_tasks: Vec<WorkItem<'p>> = Vec::new();
+                while running + next_tasks.len() < width && let Some((_, i)) = graph.ready.pop_first() {
+                    // Only an earlier module could still change what is reported.
+                    if !every && failed.keys().next().is_some_and(|first| i > *first) { continue }
+                    let name = graph.order[i];
+                    let imports = graph.offers[i].is_none().then(|| graph.offered(i));
+                    let text = graph.receipts[i].0;
+                    let case_b = graph.case_b_skipped[i];
+                    let settled_pin = if imports.is_none() && !case_b {
+                        graph.receipts[i].1.as_mut().and_then(|r| r.settled.take())
+                    } else {
+                        None
+                    };
+                    next_tasks.push((i, name, imports, text, case_b, settled_pin));
                 }
-            };
-            if cfg!(debug_assertions) && graph.case_b_skipped[i] {
-                debug_assert!(!new, "Case-B skipped module `{}` unexpectedly rechecked", graph.order[i]);
-                let declared = &project.0[graph.order[i]].parse().unwrap().declared;
-                let expected = Offer::of(&segment, declared, &graph.offered(i));
-                debug_assert_eq!(Some(expected), graph.offers[i], "Case-B skipped module `{}` changed Offer", graph.order[i]);
+                let (i, time, outcome) = if running == 0 && next_tasks.len() == 1 && caller_is_deep {
+                    // Fast path: execute single ready module directly on the already-deep calling thread
+                    // (0 OS thread spawns for `QUESTIONS`, single-file edits, and linear chains).
+                    let (i, name, imports, text, case_b, settled_pin) = next_tasks.pop().unwrap();
+                    run_one_ref(i, name, imports, text, case_b, settled_pin)
+                } else {
+                    for task in next_tasks {
+                        let slot = if let Some(w) = idle_workers.pop() {
+                            w
+                        } else {
+                            let id = worker_txs.len();
+                            let (w_tx, w_rx) = mpsc::channel::<WorkItem<'p>>();
+                            let d_tx = done_tx.clone();
+                            heather_k1::nesting::spawn(scope, move || {
+                                while let Ok((i, name, imports, text, case_b, settled_pin)) = w_rx.recv() {
+                                    let (i, elapsed, outcome) = run_one_ref(i, name, imports, text, case_b, settled_pin);
+                                    if d_tx.send((id, i, elapsed, outcome)).is_err() {
+                                        break;
+                                    }
+                                }
+                            });
+                            worker_txs.push(w_tx);
+                            id
+                        };
+                        worker_txs[slot].send(task).expect("scoped worker is alive");
+                        running += 1;
+                    }
+                    if running == 0 {
+                        break;
+                    }
+                    let (worker_id, i, time, outcome) = done_rx.recv().expect("a worker is running");
+                    running -= 1;
+                    idle_workers.push(worker_id);
+                    (i, time, outcome)
+                };
+                let (segment, new, receipt) = match outcome {
+                    Ok(result) => result,
+                    Err(e) => {
+                        failed.insert(i, e);
+                        continue;
+                    }
+                };
+                if cfg!(debug_assertions) && graph.case_b_skipped[i] {
+                    debug_assert!(!new, "Case-B skipped module `{}` unexpectedly rechecked", graph.order[i]);
+                    let declared = &project.0[graph.order[i]].parse().unwrap().declared;
+                    let expected = Offer::of(&segment, declared, &graph.offered(i));
+                    debug_assert_eq!(Some(expected), graph.offers[i], "Case-B skipped module `{}` changed Offer", graph.order[i]);
+                }
+                if receipt.is_some() { written.push(i); }
+                times.insert(graph.order[i].to_owned(), time);
+                let _ = done.0[graph.order[i]].set(segment);
+                let seg_ref = done.0[graph.order[i]].get().expect("just set");
+                graph.open(i, receipt, seg_ref, &done);
+                if new { checked.insert(graph.order[i].to_owned()); }
             }
-            if receipt.is_some() { written.push(i); }
-            times.insert(graph.order[i].to_owned(), time);
-            let _ = done.0[graph.order[i]].set(segment);
-            let seg_ref = done.0[graph.order[i]].get().expect("just set");
-            graph.open(i, receipt, seg_ref, &done);
-            if new { checked.insert(graph.order[i].to_owned()); }
-        }
-    });
+            drop(worker_txs);
+        });
+    }
     let flush_receipts = |indices: &[usize]| -> Result<()> {
         if indices.is_empty() { return Ok(()) }
         let _phase = trace::phase("write receipts");
