@@ -95,13 +95,12 @@ struct Found {
 
 impl Found {
     fn new(path: &Path, roots: &files::Roots, written: Vec<String>, files: &[files::Source],
-        overlays: &BTreeMap<PathBuf, String>, began: SystemTime) -> Self
-    {
+        overlays: &BTreeMap<PathBuf, String>, began: SystemTime) -> Self {
         let stamps = files.iter().map(|file| {
-            // A disk timestamp says nothing about an unsaved buffer. Read
-            // the file again when the editor closes that buffer.
+            // The stamp on disk says nothing about unsaved text. Read the
+            // file again when the editor closes it.
             if overlays.contains_key(&file.path) { return None }
-            // A file just written can change again within the same tick.
+            // A file as new as the look at it can change once more without a new time.
             stamp(&file.path).filter(|(time, _)| *time + Duration::from_secs(2) < began)
         }).collect();
         Self { path: path.to_owned(), roots: roots.clone(), written, stamps }

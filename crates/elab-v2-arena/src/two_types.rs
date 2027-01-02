@@ -46,7 +46,7 @@ pub(super) enum Factor { Value(E, E), Open(Index) }
 impl Module {
     /// What the values are about that a function takes.
     fn about(&self, id: u32) -> Vec<About> {
-        let modes = self.modes.get(&id).map_or(&[][..], Vec::as_slice);
+        let modes = self.modes_of(id);
         let db = self.db.borrow();
         let mut found = vec![];
         let mut ty = db.decl_type(id).ok();

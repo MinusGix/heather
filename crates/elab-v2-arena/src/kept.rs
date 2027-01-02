@@ -987,14 +987,14 @@ impl Elab<'_, '_> {
 
     /// What is known about a state in scope, or what the entry says that has the
     /// proof for a loop around this place. In words for a message: `now.hi <= len(xs)`.
-    pub(super) fn kept_shown(&mut self, at: usize) -> Option<String> {
-        if self.kept_at.iter().any(|k| k.at == at) { return Some(self.format_local(self.ctx[at].1, at)) }
+    pub(super) fn kept_shown(&mut self, msg: &mut super::print::Message, at: usize) -> Option<String> {
+        if self.kept_at.iter().any(|k| k.at == at) { return Some(self.local_in_message(msg, self.ctx[at].1, at)) }
         self.ctx[at].0?;
         let state = self.a.kept_state_type(self.module, self.ctx[at].1)?;
         let (plain, family, x) = (self.a.shift(state.plain, 1).ok()?, self.a.shift(state.family, 1).ok()?, self.a.put(Var(0)).ok()?);
         let now = self.a.put(Global(state.id + NOW, state.levels)).and_then(|f| self.a.apply(f, &[plain, family, x])).ok()?;
         let claim = self.a.put(App(family, now)).ok()?;
-        Some(self.format_plain(claim, at + 1))
+        Some(self.plain_in_message(msg, claim, at + 1))
     }
 }
 

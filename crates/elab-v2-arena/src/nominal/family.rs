@@ -102,7 +102,7 @@ impl Module {
         if f.co || f.eta { return None }
         let first = f.first + f.members;
         let minors = self.families[&f.first].rec - first;
-        Some(self.modes.get(&id).map_or(0, Vec::len) + f.members as usize + minors as usize + f.indices)
+        Some(self.modes_of(id).len() + f.members as usize + minors as usize + f.indices)
     }
 }
 
@@ -651,7 +651,7 @@ impl Module {
         self.record_params(range.start..range.end - 1, block.univ_params);
         self.recursors.insert(range.end - 1, range.start);
         self.count = range.end as usize;
-        self.register(&name, range.start, modes.into_iter().map(Parameter::unnamed).collect());
+        self.register(&name, range.start, modes.into_iter().map(Parameter::unnamed).collect::<std::sync::Arc<[_]>>());
         if !defaults.is_empty() { self.defaults.insert(range.start, defaults); }
         for (i, field) in block.fields.iter().enumerate() {
             let recursive = matches!(field, FieldDecl::Rec { .. });
@@ -676,6 +676,15 @@ impl Module {
         self.record_params(range.start..end, block.univ_params);
         // Only a record has them, and it stands alone.
         for (i, lends) in lends { self.lends.insert(range.start + 2 + i as u32, lends); }
+        if !self.imported_parent_keys.contains_key(&range.start)
+            && members.iter().any(|m| !m.parents.is_empty())
+        {
+            let cap: Box<[_]> = members
+                .iter()
+                .map(|m| m.parents.iter().map(|k| k.clone().into_boxed_slice()).collect())
+                .collect();
+            self.imported_parent_keys.insert(range.start, CachedParentKeys::from_members(cap));
+        }
         let mut ctor = range.start + size;
         for (i, member) in members.into_iter().enumerate() {
             let Member { name, class, prop, linear, labels, modes, parents, ctors, projections, defaults, field_defaults, operators, hidden, called, prop_fields } = member;
@@ -685,7 +694,7 @@ impl Module {
             for (slot, &mode) in ctor_modes.iter_mut().zip(&modes) {
                 if mode == Mode::Inst { slot.mode = Mode::Inst; }
             }
-            self.register(&name, id, modes.into_iter().map(Parameter::unnamed).collect());
+            self.register(&name, id, modes.into_iter().map(Parameter::unnamed).collect::<std::sync::Arc<[_]>>());
             if !defaults.is_empty() { self.defaults.insert(id, defaults); }
             if !field_defaults.is_empty() { self.defaults.insert(ctor, field_defaults); }
             let first_ctor = ctor;
@@ -1244,7 +1253,7 @@ impl Arena {
     pub(crate) fn major(module: &Module, rec: u32) -> Option<usize> {
         let id = module.recursors.get(&rec)?;
         let family = &module.families[id];
-        let minors = module.modes.get(id).map_or(0, Vec::len) + family.members as usize;
+        let minors = module.modes_of(*id).len() + family.members as usize;
         let ctors = module.families[&family.first].rec - (family.first + family.members);
         (!family.co).then_some(minors + ctors as usize + family.indices)
     }
@@ -1257,7 +1266,7 @@ impl Arena {
         if family.co { return Ok(None) }
         let first_rec = module.families[&family.first].rec;
         let first_ctor = family.first + family.members;
-        let params = module.modes.get(&id).map_or(0, Vec::len);
+        let params = module.modes_of(id).len();
         let minors = params + family.members as usize;
         let prefix = minors + (first_rec - first_ctor) as usize;
         let arity = prefix + family.indices + 1;

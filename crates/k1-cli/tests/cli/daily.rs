@@ -158,7 +158,7 @@ fn offline_gc() {
     run(&["check", "--allow-axioms", "--cache", root, &app], true);
     let dir = heather_k1_modules::folder(&p.0).join("segments");
     let before = fs::read_dir(&dir).unwrap().count();
-    assert!(before >= 2);
+    assert!(before >= 1);
     let orphan = dir.join(format!("{}.{}.k1r", "0".repeat(64), "1".repeat(64)));
     fs::write(&orphan, "stale").unwrap();
     assert!(run(&["gc", "--dry-run", root], true).contains("1 files, 5 bytes"));

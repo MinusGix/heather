@@ -76,8 +76,26 @@ fn pigeons_are_refuted() {
 }
 
 #[test]
+fn searches_share_the_conflict_limit() {
+    let (v, cs) = pigeons(5);
+    let mut left = 10_000;
+    let Answer::Refuted(proof) = solve_within(v, &cs, &mut left).unwrap() else { panic!() };
+    assert!(rup_checks(&cs, &proof));
+    assert!((1..10_000).contains(&left));
+    let spent = 10_000 - left;
+    assert_eq!(solve_within(v, &cs, &mut left), Ok(Answer::Refuted(proof)));
+    assert_eq!(left, 10_000 - 2 * spent);
+    left = 1;
+    assert_eq!(solve_within(v, &cs, &mut left), Err(SatError::Unknown));
+    assert_eq!(left, 0);
+}
+
+#[test]
 fn a_formula_with_the_empty_clause_is_refuted() {
     refuted(1, &[vec![1], vec![]]);
+    let mut left = 10;
+    assert!(matches!(solve_within(1, &[vec![]], &mut left), Ok(Answer::Refuted(_))));
+    assert_eq!(left, 10);
 }
 
 #[test]

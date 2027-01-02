@@ -4,7 +4,7 @@ use heather_k1::hash::HashSet;
 use super::*;
 use std::{cell::{Cell, RefCell}, cmp::Reverse, collections::BinaryHeap};
 
-#[derive(Clone, Copy, Debug, Hash, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Hash, Eq, PartialEq, PartialOrd, Ord)]
 pub(super) enum Head {
     Global(u32),
     Fst(u32),
@@ -19,7 +19,8 @@ type Size = (usize, usize);
 type Entry = (u32, Vec<Mode>, i32, u8);
 #[derive(Clone, Default)]
 struct Branch {
-    edges: HashMap<Head, u32>,
+    /// Sorted by `Head`; `Head::Any` (if present) is always the last element.
+    edges: Vec<(Head, u32)>,
     entries: Vec<usize>,
 }
 #[derive(Clone, Default)]
@@ -40,10 +41,15 @@ impl Trie {
         let mut node = 0;
         for &h in key {
             let next = nodes.len() as u32;
-            node = *nodes[node].edges.entry(h).or_insert(next) as usize;
-            if node == nodes.len() {
-                nodes.push(Branch::default())
-            }
+            let edges = &mut nodes[node].edges;
+            node = match edges.binary_search_by_key(&h, |&(k, _)| k) {
+                Ok(pos) => edges[pos].1 as usize,
+                Err(pos) => {
+                    edges.insert(pos, (h, next));
+                    nodes.push(Branch::default());
+                    next as usize
+                }
+            };
         }
         nodes[node].entries.push(entry_idx);
     }
@@ -105,10 +111,14 @@ impl Trie {
             for i in frontier.drain(..) {
                 let edges = &nodes[i as usize].edges;
                 if h == Head::Any {
-                    next.extend(edges.values().copied())
+                    next.extend(edges.iter().map(|&(_, dst)| dst));
                 } else {
-                    next.extend(edges.get(&h).copied());
-                    next.extend(edges.get(&Head::Any).copied())
+                    if let Ok(pos) = edges.binary_search_by_key(&h, |&(k, _)| k) {
+                        next.push(edges[pos].1);
+                    }
+                    if let Some(&(Head::Any, dst)) = edges.last() {
+                        next.push(dst);
+                    }
                 }
             }
             std::mem::swap(&mut frontier, &mut next);

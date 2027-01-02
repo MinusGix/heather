@@ -10,7 +10,12 @@ pub(super) struct Number { width: u32, word: Local, proof: Local }
 
 /// A bit that says whether a proposition holds.
 #[derive(Clone, Copy)]
-pub(super) struct Judged { pub bit: Local, pub reflects: Local }
+pub(super) struct Judged {
+    pub bit: Local,
+    pub reflects: Local,
+    /// The width and both sides when the proposition itself is a word equality.
+    pub words: Option<[Local; 3]>,
+}
 
 fn bits(n: &[u64]) -> u32 { n.last().map_or(0, |top| n.len() as u32 * 64 - top.leading_zeros()) }
 
@@ -127,9 +132,37 @@ impl Front<'_, '_, '_> {
 
     /// `x` is carried like `y`, which it equals.
     fn equal_to(&mut self, x: Local, y: Local, n: u32, equal: Local) -> Result<Carried> {
+        let y = self.copy(y)?;
+        self.rewrites.insert(x, (y, equal));
         let w = self.word(y, n)?;
         let args = [self.value, self.small(n)?, x, y, self.wire(w.wire)?, equal, w.proof];
         Ok(Carried { wire: w.wire, proof: self.call("BvDecide::same_word", &args)? })
+    }
+
+    /// Did rewriting one or both sides already prove the whole goal?
+    /// Only actual equalities count here. Two terms sharing a wire still
+    /// need the proof that the wire carries each of them.
+    pub(super) fn rewritten_goal(&mut self, [n, x, y]: [Local; 3]) -> Result<Option<Local>> {
+        if x == y {
+            let ty = self.call("BitVec", &[n])?;
+            return Ok(Some(self.el.a.put(N::Refl(ty, x))?));
+        }
+        let [left, right] = [x, y].map(|t| self.rewrites.get(&t).copied());
+        let (z, p, q) = match (left, right) {
+            (Some((z, p)), _) if z == y => return Ok(Some(p)),
+            (_, Some((z, q))) if z == x => {
+                let ty = self.call("BitVec", &[n])?;
+                (x, self.el.a.put(N::Refl(ty, x))?, q)
+            }
+            (Some((a, p)), Some((b, q))) if a == b => (a, p, q),
+            _ => {
+                if self.saw_complement && let Some(width) = self.known_small(n)? && width != 0 {
+                    return self.same_sum(x, y, width)
+                }
+                return Ok(None)
+            }
+        };
+        Ok(Some(self.call("BvDecide::common_result", &[n, x, y, z, p, q])?))
     }
 
     /// The sign bit of a word, read at every position past its end.
@@ -182,22 +215,56 @@ impl Front<'_, '_, '_> {
         self.shared.insert((op, n, a.1.wire, b.1.wire), Shared { inputs: [a, b], output });
     }
 
+    /// Shift once after a bitwise operation on two words shifted the same way.
+    /// The copied terms share nodes, so the two comparisons check the count
+    /// and the shift (including its width). Fixed shifts already cost no gates.
+    fn common_shift(&mut self, width: Local, word: Local, f: Local, a: Local, b: Local) -> Result<Option<(Local, Local)>> {
+        let (N::App(left, k), N::App(right, j)) = (self.el.a.get(a), self.el.a.get(b)) else { return Ok(None) };
+        if k != j { return Ok(None) }
+        let (N::App(shift, x), N::App(other, y)) = (self.el.a.get(left), self.el.a.get(right)) else { return Ok(None) };
+        if shift != other { return Ok(None) }
+        let N::App(head, _) = self.el.a.get(shift) else { return Ok(None) };
+        let N::Global(id, _) = self.el.a.get(head) else { return Ok(None) };
+        let lemma = match self.ops.get(&id) {
+            Some(Op::ShiftLeft) => "BvDecide::zip_left",
+            Some(Op::ShiftRight) => "BvDecide::zip_right",
+            Some(Op::SignedShift) => "BvDecide::zip_signed",
+            _ => return Ok(None),
+        };
+        // With an unreadable count the two shifts may be atoms in hypotheses.
+        if self.known_small(k)?.is_some() || self.numeral(k)?.is_none() { return Ok(None) }
+        let zipped = self.el.a.apply(word, &[x, y])?;
+        let out = self.el.a.apply(shift, &[zipped, k])?;
+        let no = self.bool(false)?;
+        let pad = self.el.a.put(N::Refl(self.bool_type, no))?;
+        let equal = self.call(lemma, &[width, f, pad, x, y, k])?;
+        Ok(Some((out, equal)))
+    }
+
     fn operation(&mut self, op: Option<Op>, x: Local, args: &[Local], n: u32) -> Result<Carried> {
         let v = self.value;
         if n == 0 { return Ok(Carried { wire: self.nothing(), proof: self.call("BvDecide::no_width", &[v, x])? }) }
         let width = self.small(n)?;
+        if let (Some(op @ (Op::Add | Op::Sub)), &[_, a, b]) = (op, args)
+            && let Some((y, equal)) = self.cancel(op, width, a, b)?
+        {
+            return self.equal_to(x, y, n, equal);
+        }
         if matches!(op, Some(Op::Add | Op::Sub | Op::Mul)) && let Some((y, equal)) = self.normal_sum(x, n)? {
             return self.equal_to(x, y, n, equal);
         }
         Ok(match (op, args) {
             (Some(op @ (Op::Band | Op::Bor | Op::Bxor)), &[_, a, b]) => {
-                let (wa, wb) = (self.word(a, n)?, self.word(b, n)?);
                 let (kind, f, word, turn) = match op {
                     Op::Band => (Kind::And, "Bool::and", "BitVec::band", "BvDecide::turn_and"),
                     Op::Bor => (Kind::Or, "Bool::or", "BitVec::bor", "BvDecide::turn_or"),
                     _ => (Kind::Xor, "Bool::xor", "BitVec::bxor", "BvDecide::turn_xor"),
                 };
                 let (f, word, turn) = (self.global(f)?, self.call(word, &[width])?, self.global(turn)?);
+                if let Some((y, equal)) = self.common_shift(width, word, f, a, b)? {
+                    return self.equal_to(x, y, n, equal);
+                }
+                let (wa, wb) = (self.word(a, n)?, self.word(b, n)?);
                 let turn = self.call("BvDecide::turn_zip", &[width, f, turn])?;
                 if let Some(z) = self.known_word(op, n, word, Some(turn), (a, wa), (b, wb))? { return Ok(z) }
                 let z = self.new_word(n, x)?;
@@ -208,6 +275,7 @@ impl Front<'_, '_, '_> {
                 z
             }
             (Some(Op::Complement), &[_, a]) => {
+                self.saw_complement = true;
                 let w = self.word(a, n)?;
                 let args = [v, width, a, self.wire(w.wire)?, w.proof];
                 Carried { wire: self.circuit.wire(Wire::Inverted(w.wire)), proof: self.call("BvDecide::complement_is", &args)? }
@@ -812,7 +880,7 @@ impl Front<'_, '_, '_> {
     /// A proposition as a bit, if it is about words and bits.
     pub(super) fn proposition(&mut self, p: Local) -> Result<Option<Judged>> {
         let (op, p, args) = self.exposed(p)?;
-        let judged = |bit, reflects| Ok(Some(Judged { bit, reflects }));
+        let judged = |bit, reflects| Ok(Some(Judged { bit, reflects, words: None }));
         match (op, &args[..]) {
             (Some(op @ (Op::Both | Op::Either | Op::Agree)), &[a, b]) => {
                 let Some(x) = self.proposition(a)? else { return Ok(None) };
@@ -860,7 +928,10 @@ impl Front<'_, '_, '_> {
                     }
                     (N::Global(id, _), &[n]) if Some(id) == self.el.module.known("BitVec") => {
                         self.width(n)?;
-                        judged(self.call("BitVec::eq_bit", &[n, a, b])?, self.call("BvDecide::equal_words", &[n, a, b])?)
+                        let words = [n, a, b];
+                        let bit = self.call("BitVec::eq_bit", &words)?;
+                        let reflects = self.call("BvDecide::equal_words", &words)?;
+                        Ok(Some(Judged { bit, reflects, words: Some(words) }))
                     }
                     (N::Global(id, _), []) if Some(id) == self.el.module.known("Bool") => match self.known_bit(b)? {
                         Some(true) => judged(a, self.call("BvDecide::true_bit", &[a])?),

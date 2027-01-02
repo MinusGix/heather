@@ -23,7 +23,7 @@ pub(super) enum Start {
 /// The body of a function that is a match, in parts. Most calls are stuck on
 /// what is matched, and the rest of the body can be large.
 pub(super) struct Frame {
-    domains: Vec<Local>,
+    params: usize,
     head: N,
     /// The arguments of the recursor, and which one is matched.
     parts: Vec<Local>,
@@ -86,7 +86,7 @@ impl Ground<'_, '_, '_> {
             for g in self.passing.drain(passing..) { self.first.remove(&g); }
             self.values.clear();
             self.blocked.clear();
-            self.masks.clear();
+            self.forget_masks();
             self.atoms.clear();
         }
         for (x, prev) in self.became_log.drain(became..).rev() {
@@ -155,12 +155,35 @@ impl Ground<'_, '_, '_> {
         Ok(Some(body))
     }
 
+    /// Repeated calls often use the same body with the same few
+    /// arguments. Only the suffix up to its last free variable matters.
+    /// The length still matters when some outer variables move down.
+    fn expanded(&mut self, body: Local, args: &[Local]) -> Result<Local> {
+        let about = self.el.a.about[body.index()];
+        let n = (about.loose as usize).min(args.len());
+        if n == 0 { return Ok(body) }
+        let args = &args[args.len() - n..];
+        if let N::Var(i) = self.el.a.get(body) && (i as usize) < n {
+            return Ok(args[n - 1 - i as usize])
+        }
+        let mut used = [Local::NAT; 6];
+        if n > used.len() { return self.el.a.instantiate(body, args) }
+        for (i, &x) in args.iter().rev().enumerate() {
+            if !about.lacks(i as u32, 1) { used[i] = x }
+        }
+        let key = (body, n as u8, used);
+        if let Some(&x) = self.expanded.get(&key) { return Ok(x) }
+        let x = self.el.a.instantiate(body, args)?;
+        self.expanded.insert(key, x);
+        Ok(x)
+    }
+
     fn applied(&mut self, mut f: Local, mut args: &[Local]) -> Result<Local> {
         while !args.is_empty() {
             let mut n = 0;
             while n < args.len() && let N::Lam(_, body) = self.el.a.get(f) { (f, n) = (body, n + 1) }
             if n == 0 { return self.el.a.apply(f, args) }
-            f = self.el.a.instantiate(f, &args[..n])?;
+            f = self.expanded(f, &args[..n])?;
             args = &args[n..];
         }
         Ok(f)
@@ -169,15 +192,19 @@ impl Ground<'_, '_, '_> {
     fn start(&mut self, id: u32, levels: u32) -> Result<Start> {
         if let Some(f) = self.starts.get(&(id, levels)) { return Ok(f.clone()) }
         let Some(mut body) = self.body(id, levels)? else { return Ok(Start::Inert) };
-        let mut domains = vec![];
-        while let N::Lam(a, b) = self.el.a.get(body) { domains.push(a); body = b }
-        let (head, parts) = self.el.a.head_args(body);
+        let mut params = 0;
+        while let N::Lam(_, b) = self.el.a.get(body) { params += 1; body = b }
+        let (head, mut parts) = self.el.a.head_args(body);
         let start = match head {
             N::Rec(rec, _) => match self.recursion(rec) {
-                Some((at, _)) if at < parts.len() => Start::Match(Rc::new(Frame { domains, head, parts, at })),
+                Some((at, _)) if at < parts.len() => Start::Match(Rc::new(Frame { params, head, parts, at })),
                 _ => Start::Other,
             },
-            N::ElimNat(_, _, _, n) => Start::Match(Rc::new(Frame { domains, head, at: 0, parts: vec![n] })),
+            N::ElimNat(_, _, _, n) => {
+                // Keep the arguments applied to the result of the match.
+                parts.insert(0, n);
+                Start::Match(Rc::new(Frame { params, head, at: 0, parts }))
+            }
             N::Global(next, _) => {
                 let m = &self.el.module;
                 if matches!(m.definitions.get(next as usize), Some(Some(_))) || m.observations.contains_key(&next) { Start::Other } else { Start::Inert }
@@ -191,37 +218,80 @@ impl Ground<'_, '_, '_> {
     }
 
     /// A part of a body, for a call with these arguments.
-    fn part(&mut self, frame: &Frame, part: Local, args: &[Local]) -> Result<Local> { self.el.a.instantiate(part, &args[..frame.domains.len()]) }
+    fn part(&mut self, frame: &Frame, part: Local, args: &[Local]) -> Result<Local> {
+        self.expanded(part, &args[..frame.params])
+    }
+
+    /// Put the call's arguments and the constructor fields into the chosen
+    /// arm together. The arguments after the match are outside the arm.
+    fn arm_value(&mut self, frame: &Frame, args: &[Local], mut body: Local, fields: &[Local]) -> Result<Entered> {
+        let mut n = 0;
+        while n < fields.len() && let N::Lam(_, b) = self.el.a.get(body) {
+            body = b;
+            n += 1;
+        }
+        let mut x = if n == 0 { self.part(frame, body, args)? } else {
+            let mut actual = Vec::with_capacity(frame.params + n);
+            actual.extend_from_slice(&args[..frame.params]);
+            actual.extend_from_slice(&fields[..n]);
+            self.expanded(body, &actual)?
+        };
+        x = self.el.a.apply(x, &fields[n..])?;
+        for &a in &frame.parts[frame.at + 1..] {
+            let a = self.part(frame, a, args)?;
+            x = self.el.a.put(N::App(x, a))?;
+        }
+        self.el.a.apply(x, &args[frame.params..]).map(Entered::Stepped)
+    }
 
     /// One step of a call, or what it waits for, looking at no more of the body
     /// than that takes.
     fn entered(&mut self, id: u32, levels: u32, args: &[Local]) -> Result<Entered> {
         let frame = match self.start(id, levels)? {
-            Start::Match(f) if f.domains.len() <= args.len() => f,
+            Start::Match(f) if f.params <= args.len() => f,
             Start::Inert => return Ok(Entered::Never),
             _ => return Ok(Entered::Unknown),
         };
-        let N::Rec(rec, _) = frame.head else {
-            let on = self.part(&frame, frame.parts[0], args)?;
-            let on = self.value(on)?;
-            return Ok(if matches!(self.el.a.get(on), N::Zero | N::Succ(_) | N::Lit(_) | N::Big(_)) { Entered::Unknown } else { Entered::Stuck(on) });
-        };
         let on = self.part(&frame, frame.parts[frame.at], args)?;
         let on = self.value(on)?;
+        // A match returning a function may discard some arguments to
+        // that function. Otherwise let the usual recursive evaluator
+        // use what is already known about the arguments of the call.
+        if let N::ElimNat(_, base, step, _) = frame.head {
+            if args.len() == frame.params { return Ok(Entered::Unknown) }
+            let less = match self.el.a.get(on) {
+                N::Zero | N::Lit(0) => return self.arm_value(&frame, args, base, &[]),
+                N::Succ(p) => p,
+                node @ (N::Lit(_) | N::Big(_)) => self.el.a.pred(node)?,
+                _ => return Ok(Entered::Stuck(on)),
+            };
+            // When the induction hypothesis can be written as the named
+            // call, neither the motive nor the base case has to be copied.
+            let Some(fold) = self.fold(id, levels, args.len())? else { return Ok(Entered::Unknown) };
+            let Some(ih) = self.recalled(id, levels, &fold, args, less)? else { return Ok(Entered::Unknown) };
+            return self.arm_value(&frame, args, step, &[less, ih])
+        }
+        let N::Rec(rec, _) = frame.head else { unreachable!() };
         let family = self.el.module.recursors[&rec];
         let Some(value) = self.made(family, on)? else { return Ok(Entered::Stuck(on)) };
-        let (N::Global(ctor, _), fields) = self.el.a.head_args(value) else { return Ok(Entered::Unknown) };
+        let (N::Global(ctor, _), mut fields) = self.el.a.head_args(value) else { return Ok(Entered::Unknown) };
         let f = &self.el.module.families[&family];
-        if !f.has_constructor(ctor) || !f.simple_children(ctor).is_empty() { return Ok(Entered::Unknown) }
+        if !f.has_constructor(ctor) { return Ok(Entered::Unknown) }
         // The branches come before the indices and the value.
-        let (params, branch) = (self.el.module.modes.get(&family).map_or(0, Vec::len), f.branch(ctor, frame.at));
-        let branch = self.part(&frame, frame.parts[branch], args)?;
-        let mut x = self.el.a.apply(branch, &fields[params..])?;
-        for &a in &frame.parts[frame.at + 1..] {
-            let a = self.part(&frame, a, args)?;
-            x = self.el.a.put(N::App(x, a))?;
+        let (params, branch) = (self.el.module.modes_of(family).len(), f.branch(ctor, frame.at));
+        let (arity, children) = f.contents((ctor - f.first_ctor()) as usize);
+        if fields.len() != params + arity { return Ok(Entered::Unknown) }
+        if !children.is_empty() {
+            // A plain recursor takes one induction hypothesis per recursive
+            // field, after all the fields and in constructor order.
+            if !f.is_plain() || args.len() == frame.params { return Ok(Entered::Unknown) }
+            let Some(fold) = self.fold(id, levels, args.len())? else { return Ok(Entered::Unknown) };
+            for i in children {
+                let Some(ih) = self.recalled(id, levels, &fold, args, fields[params + i])? else { return Ok(Entered::Unknown) };
+                fields.push(ih);
+            }
         }
-        self.el.a.apply(x, &args[frame.domains.len()..]).map(Entered::Stepped)
+        self.arm_value(&frame, args, frame.parts[branch], &fields[params..])
     }
 
     /// Whether a closed value isn't written with constructors. It can name one
@@ -272,7 +342,7 @@ impl Ground<'_, '_, '_> {
                     return self.el.a.apply(f, &args);
                 }
                 N::Fst(p) | N::Snd(p) => {
-                    let p = self.value(p)?;
+                    let p = if matches!(self.el.a.get(p), N::Pair(..)) { p } else { self.value(p)? };
                     let first = matches!(h, N::Fst(_));
                     if let N::Pair(_, a, b) = self.el.a.get(p) {
                         x = self.el.a.apply(if first { a } else { b }, &args)?;
@@ -291,6 +361,9 @@ impl Ground<'_, '_, '_> {
                 }
                 N::Global(..) if self.is_opaque(x) => return Ok(x),
                 N::Global(id, levels) => {
+                    // A projection or a match may discard nearly the whole
+                    // call. Normalize all arguments only if the call stays.
+                    if let Some(y) = self.selected(id, levels, &args)? { x = y; continue }
                     for a in &mut args { *a = self.value(*a)?; }
                     if let Some(x) = self.packed(id, &args)? { return Ok(x) }
                     self.blocker = None;
@@ -307,6 +380,47 @@ impl Ground<'_, '_, '_> {
             let h = self.el.a.put(h)?;
             return self.el.a.apply(h, &args);
         }
+    }
+
+    /// Take a step that only needs the record or the scrutinee. Leave
+    /// dictionaries, arithmetic and calls kept for rules to `step`.
+    fn selected(&mut self, id: u32, levels: u32, args: &[Local]) -> Result<Option<Local>> {
+        if args.is_empty() || self.kept.contains(&id) { return Ok(None) }
+        if let Some(&(family, _)) = self.el.module.observations.get(&id) {
+            let f = &self.el.module.families[&family];
+            let params = f.params.len();
+            if !f.eta || f.class || args.len() <= params { return Ok(None) }
+            let mut record = args[params];
+            // Follow short chains of constructors and lets without evaluating
+            // the fields. A neutral record still gets the usual full reduction.
+            for _ in 0..16 {
+                self.el.a.tick(self.d)?;
+                let (head, parts) = self.el.a.head_args(record);
+                match head {
+                    N::Global(ctor, _) if ctor == family + 1 => {
+                        let at = params + (id - family - 2) as usize;
+                        let Some(&field) = parts.get(at) else { return Ok(None) };
+                        return self.el.a.apply(field, &args[params + 1..]).map(Some)
+                    }
+                    N::Lam(..) if !parts.is_empty() => record = self.el.a.beta(record)?,
+                    N::Global(g, ls) if !self.kept.contains(&g) && !self.known.contains_key(&g)
+                        && (self.listed.contains(&g) || self.is_small(g)?) => {
+                        let Some(body) = self.body(g, ls)? else { break };
+                        record = self.applied(body, &parts)?;
+                    }
+                    _ => break,
+                }
+            }
+        } else if matches!(self.el.module.definitions.get(id as usize), Some(Some(_)))
+            && self.known.get(&id).is_none_or(|k| matches!(k, Known::And | Known::Or | Known::Not))
+            && let Start::Match(frame) = self.start(id, levels)?
+            && frame.params <= args.len()
+            && matches!(self.el.a.get(frame.parts[frame.at]), N::Var(_))
+            && let Entered::Stepped(y) = self.entered(id, levels, args)?
+        {
+            return Ok(Some(y))
+        }
+        Ok(None)
     }
 
     /// `x`, for a record that is made of the fields of `x`.
@@ -442,7 +556,7 @@ impl Ground<'_, '_, '_> {
 
     /// Whether a match or a stuck call is what is left of `x`.
     fn is_stuck(&mut self, x: Local) -> Result<bool> {
-        if self.blocked.contains_key(&x) { return Ok(true) }
+        if self.blocked.get(&x).is_some() { return Ok(true) }
         Ok(matches!(self.el.a.head_of(x), N::Rec(..) | N::ElimNat(..) | N::J(..)))
     }
 
@@ -768,8 +882,12 @@ impl Ground<'_, '_, '_> {
 
     /// Look at a proposition: unfold names until a connective shows.
     pub(super) fn exposed(&mut self, x: Local) -> Result<Local> {
-        let sealed: Vec<u32> = self.known.iter().filter(|(_, k)| matches!(k, Known::Le | Known::Lt)).map(|(id, _)| *id).collect();
-        let y = self.el.a.expose(self.el.module, x, &|id| sealed.contains(&id), self.d)?;
-        self.copy(y)
+        // Only definitions and the fixed stop set matter here. Branch
+        // equations and the values computed from them play no part.
+        if let Some(&y) = self.exposed.get(&x) { return Ok(y) }
+        let y = self.el.a.expose(self.el.module, x, &|id| matches!(self.known.get(&id), Some(Known::Le | Known::Lt)), self.d)?;
+        let y = self.copy(y)?;
+        self.exposed.insert(x, y);
+        Ok(y)
     }
 }

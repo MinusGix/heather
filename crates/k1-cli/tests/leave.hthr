@@ -156,6 +156,8 @@ fn words(n: u64, stop: u64) → u64 {
 
 theorem words_is: words(10, 5) = 9 { Refl() }
 
+theorem words_stop_at_zero(n: u64): words(n, 0) = 0 { by ground(words, words::loop_eq) }
+
 fn write_all(out: &mut List<Nat>, xs: List<Option<Nat>>) → Option<Nat> {
     let mut n := 0;
     for x in xs {

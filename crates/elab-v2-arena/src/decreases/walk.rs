@@ -178,20 +178,62 @@ pub(super) fn head_beta(t: &KE) -> Result<KE> {
     }
 }
 
-/// Whether any child satisfies `test`, which also gets the binders crossed.
-fn any(t: &KE, mut test: impl FnMut(&KE, usize) -> bool) -> bool {
-    t.map(&mut (), |_, x, d| if test(x, d as usize) { Err(k::Error::Mismatch) } else { Ok(x.clone()) },
-        |_, l| Ok(l.clone())).is_err()
+/// Direct subterms and the binders crossed. Inspecting a node through
+/// `Node::map` would also copy its children, numbers and universe arguments.
+fn children(t: &KE) -> impl Iterator<Item = (&KE, usize)> {
+    match &**t {
+        Var(_) | Const(..) | Sort(_) | Unit(_) | Triv(_) | Empty(_) | SEmpty(_) | Nat | Zero | NatLit(_) | NatBig(_) =>
+            [None; 4],
+        Fst(a) | Snd(a) | Squash(a) | UnsquashEmpty(a) | Succ(a) => [Some((a, 0)), None, None, None],
+        Lam(a, b) | Pi(a, b) | Sigma(a, b) => [Some((a, 0)), Some((b, 1)), None, None],
+        App(a, b) | Refl(a, b) | SRefl(a, b) | MkSquash(a, b) | ElimEmpty(a, b) | ElimSEmpty(a, b) =>
+            [Some((a, 0)), Some((b, 0)), None, None],
+        Pair(a, b, c) | Id(a, b, c) | SEq(a, b, c) | J(a, b, c) | ElimSquash(a, b, c) =>
+            [Some((a, 0)), Some((b, 0)), Some((c, 0)), None],
+        ElimNat(a, b, c, d) => [Some((a, 0)), Some((b, 0)), Some((c, 0)), Some((d, 0))],
+    }.into_iter().flatten()
+}
+
+/// Mark all referenced positions in this telescope, outermost first.
+/// A shared subterm can occur under different numbers of binders.
+fn mark_used(t: &KE, used: &mut [bool]) {
+    if used.is_empty() || t.loose_bvars() == 0 { return }
+    let mut todo = vec![(t, 0usize)];
+    let mut seen = k::hash::HashSet::default();
+    while let Some((x, d)) = todo.pop() {
+        if x.loose_bvars() <= d as u64 { continue }
+        if let Var(i) = **x {
+            let index = i as usize - d;
+            if index < used.len() { used[used.len() - 1 - index] = true; }
+        } else if seen.insert((std::ptr::from_ref(&**x), d)) {
+            todo.extend(children(x).map(|(y, by)| (y, d + by)));
+        }
+    }
 }
 
 /// Whether a variable in this range occurs.
 fn within(t: &KE, low: usize, high: usize) -> bool {
     if low == high || t.loose_bvars() <= low as u64 { return false }
     if let Var(i) = **t { return (low..high).contains(&(i as usize)) }
-    any(t, |x, d| within(x, low + d, high + d))
+    children(t).any(|(x, d)| within(x, low + d, high + d))
 }
 
 fn uses(t: &KE, i: usize) -> bool { within(t, i, i + 1) }
+
+#[test]
+fn shared_arguments_are_counted_at_each_depth() {
+    // The same subterm refers to two different parameters across a
+    // lambda. Include a distant parameter and an index outside the scope.
+    let arg = App(kv(1), kv(64)).expr();
+    let nested = Lam(Nat.expr(), arg.clone()).expr();
+    let term = arg.apps([nested, kv(75)]);
+    let mut used = [false; 66];
+    mark_used(&term, &mut used);
+    for (i, &marked) in used.iter().rev().enumerate() {
+        assert_eq!(marked, matches!(i, 0 | 1 | 63 | 64));
+        assert_eq!(marked, uses(&term, i));
+    }
+}
 
 /// Turn every occurrence of `unit` into a new innermost variable.
 fn abstract_all(t: &KE, unit: &KE) -> Result<KE> {
@@ -306,9 +348,10 @@ impl Walk<'_> {
         loop {
             let len = scope.len();
             let mut used = vec![false; len];
+            mark_used(&ty, &mut used);
+            mark_used(&proof, &mut used);
             for i in (0..len).rev() {
-                used[i] = uses(&ty, len - 1 - i) || uses(&proof, len - 1 - i)
-                    || (i + 1..len).any(|j| used[j] && uses(&scope[j].1, j - 1 - i));
+                if used[i] { mark_used(&scope[i].1, &mut used[..i]); }
             }
             let callbacks: Vec<_> = (0..len).filter(|&i| used[i] && self.is_callback(&scope[i].1)).collect();
             let mut call = None;
@@ -396,10 +439,8 @@ impl Walk<'_> {
         {
             return Ok(Some(k::Fuel::new(GAS).replace(t, &vec![Zero.expr(); depth], 0, 0)?));
         }
-        let mut children = vec![];
-        any(t, |x, d| { children.push((x.clone(), d)); false });
-        for (x, d) in children {
-            if let Some(c) = self.known_call(&x, len, depth + d, callbacks)? { return Ok(Some(c)) }
+        for (x, d) in children(t) {
+            if let Some(c) = self.known_call(x, len, depth + d, callbacks)? { return Ok(Some(c)) }
         }
         Ok(None)
     }
@@ -552,10 +593,8 @@ impl Walk<'_> {
             if root { return Ok(None) }
             if free { return Ok(Some(Unit::Elim(outside(t)?))) }
         }
-        let mut children = vec![];
-        any(t, |x, d| { children.push((x.clone(), d)); false });
-        for (x, d) in children {
-            if let Some(u) = self.unit(&x, len, depth + d, calls, false)? { return Ok(Some(u)) }
+        for (x, d) in children(t) {
+            if let Some(u) = self.unit(x, len, depth + d, calls, false)? { return Ok(Some(u)) }
         }
         Ok(None)
     }
@@ -670,26 +709,29 @@ impl Walk<'_> {
         ctx.truncate(len);
         let tele = tele?;
         let m = tele.doms.len();
-        let mut keep: Vec<usize> = vec![];
+        let mut needed = vec![false; m];
+        mark_used(&tele.ty, &mut needed);
+        for a in &arms { mark_used(&a.right, &mut needed); }
+        let mut keep = vec![];
         for &(i, callback) in tele.values.iter().rev() {
-            if callback { continue }
-            let needed = uses(&tele.ty, m - 1 - i)
-                || arms.iter().any(|a| uses(&a.right, m - 1 - i))
-                || keep.iter().any(|&j| uses(&tele.doms[j], j - 1 - i));
-            if needed { keep.push(i) }
+            if !callback && needed[i] {
+                keep.push(i);
+                mark_used(&tele.doms[i], &mut needed[..i]);
+            }
         }
         keep.reverse();
         // Leave out the other binders. `n` of them are in scope.
         let narrow = |t: &KE, n: usize| -> Result<KE> {
-            let kept = keep.iter().filter(|&&i| i < n).count();
-            let mut rank = 0;
-            let subst: Vec<_> = (0..n).map(|i| if keep.contains(&i) {
-                rank += 1;
-                kv(kept - rank)
-            } else { Zero.expr() }).collect();
-            for i in (0..n).filter(|i| !keep.contains(i)) {
-                ensure(!uses(t, n - 1 - i), "recursive function used outside a call")?;
+            let kept = keep.partition_point(|&i| i < n);
+            if kept == n { return Ok(t.clone()) }
+            let mut used = vec![false; n];
+            mark_used(t, &mut used);
+            let mut subst = vec![Zero.expr(); n];
+            for (rank, &i) in keep[..kept].iter().enumerate() {
+                subst[i] = kv(kept - rank - 1);
+                used[i] = false;
             }
+            ensure(!used.contains(&true), "recursive function used outside a call")?;
             Ok(k::Fuel::new(GAS).replace(t, &subst, kept, 0)?)
         };
         let kept_doms = |t: &Tele| keep.iter().map(|&i| narrow(&t.doms[i], i)).collect::<Result<Vec<_>>>();
@@ -700,7 +742,7 @@ impl Walk<'_> {
             scope.extend(at_doms.iter().cloned());
             Some(sort_of(self.env, self.universes, &scope, &result)?)
         } else { None };
-        let motive = kbind(&at_doms, result, true);
+        let motive = kbind(&at_doms, result.clone(), true);
         let mut minors = vec![];
         for a in &arms {
             let fields = a.fields.iter().enumerate()
@@ -710,23 +752,48 @@ impl Walk<'_> {
         }
 
         // For any value and arguments, the old choice equals the new one.
-        let up = |ts: &[KE]| ts.iter().map(|t| kshift(t, k + m)).collect::<Result<Vec<_>>>();
         let at: Vec<_> = vars(k, m).collect();
-        let old = e.build(self.env, kshift(&e.motive, k + m)?, None, up(&e.minors)?, at.clone(), k + m)?
-            .apps(tele.values.iter().map(|&(i, _)| kv(m - 1 - i)));
-        let new = e.build(self.env, kshift(&motive, k + m)?, level.as_ref(), up(&minors)?, at, k + m)?
-            .apps(keep.iter().map(|&i| kv(m - 1 - i)));
-        let goal = Id(tele.ty.clone(), old, new).expr();
-        let family = kbind(&at_doms, kbind(&tele.doms, goal, false), true);
+        let equality = |old: KE, new: KE, ty: KE| {
+            let old = old.apps(tele.values.iter().map(|&(i, _)| kv(m - 1 - i)));
+            let new = new.apps(keep.iter().map(|&i| kv(m - 1 - i)));
+            Id(ty, old, new).expr()
+        };
+        let recursive = |a: &Arm| a.fields.iter().enumerate().any(|(j, d)| uses(d, j));
+        let family = if e.rec.is_some() && !arms.iter().any(recursive) {
+            // Bind the two partially applied recursors *outside* the
+            // motive's indices and arguments. Each carries all remaining
+            // arms of a chain of matches. Shifting them here would make a
+            // different copy of that suffix at every match.
+            let old = e.build(self.env, e.motive.clone(), None, e.minors.clone(), vec![], 0)?;
+            let new = e.build(self.env, motive.clone(), level.as_ref(), minors.clone(), vec![], 0)?;
+            let old_ty = kbind(&at_doms, family.clone(), false);
+            let new_ty = kbind(&at_doms, result, false);
+            let n = k + m;
+            let goal = equality(kv(n + 1).apps(at.clone()), kv(n).apps(at), self.fuel.shift(&tele.ty, 2, n)?);
+            let doms = at_doms.iter().chain(&tele.doms).enumerate()
+                .map(|(i, t)| self.fuel.shift(t, 2, i)).collect::<k::Result<Vec<_>>>()?;
+            let goal = kbind(&doms[k..], goal, false);
+            let body = kbind(&doms[..k], goal, true);
+            kbind(&[old_ty, kshift(&new_ty, 1)?], body, true).apps([old, new])
+        } else {
+            let up = |ts: &[KE]| ts.iter().map(|t| kshift(t, k + m)).collect::<Result<Vec<_>>>();
+            let old = e.build(self.env, kshift(&e.motive, k + m)?, None, up(&e.minors)?, at.clone(), k + m)?;
+            let new = e.build(self.env, kshift(&motive, k + m)?, level.as_ref(), up(&minors)?, at, k + m)?;
+            let goal = equality(old, new, tele.ty.clone());
+            kbind(&at_doms, kbind(&tele.doms, goal, false), true)
+        };
         let mut proofs = vec![];
         for a in &arms {
             let fields = a.fields.iter().enumerate()
                 .map(|(j, d)| e.filled(&self.fuel.replace(d, std::slice::from_ref(&family), 0, j)?, None, j)).collect::<Result<Vec<_>>>()?;
             // The proof holds for any hypothesis, so also for what it computes.
-            let q = fields.len();
-            let hyps = a.fields.iter().enumerate().map(|(j, d)| if uses(d, j) { self.hypothesis(e, d, j, q) }
-                else { Ok(kv(q - 1 - j)) }).collect::<Result<Vec<_>>>()?;
-            let body = self.fuel.replace(&kbind(&a.tele.doms, a.proof.clone(), true), &hyps, q, 0)?;
+            let mut body = kbind(&a.tele.doms, a.proof.clone(), true);
+            if recursive(a) {
+                let q = fields.len();
+                let hyps = a.fields.iter().enumerate().map(|(j, d)| if uses(d, j) { self.hypothesis(e, d, j, q) }
+                    else { Ok(kv(q - 1 - j)) }).collect::<Result<Vec<_>>>()?;
+                body = self.fuel.replace(&body, &hyps, q, 0)?;
+            }
             proofs.push(kbind(&fields, body, true));
         }
 

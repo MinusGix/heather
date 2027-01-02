@@ -251,7 +251,7 @@ impl Reader<'_, '_, '_> {
         let N::Rec(id, _) = head else { return Ok(false) };
         let family = self.t.el.module.recursors[&id];
         let shape = &self.t.el.module.families[&family];
-        let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+        let params = self.t.el.module.modes_of(family).len();
         let on = params + 1 + shape.constructor_count() + shape.indices;
         if args.get(on) != Some(&value) { return Ok(false) }
         let mut seen = HashMap::default();
@@ -441,7 +441,7 @@ impl Reader<'_, '_, '_> {
             N::Lam(..) => vec![(self.t.put(h)?, 0)],
             N::ElimNat(_, zero, next, n) if !self.t.el.a.depends_on(n, i, self.t.d)? => vec![(zero, 0), (next, 2)],
             N::Rec(id, _) if let Some(&family) = self.t.el.module.recursors.get(&id) => {
-                let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+                let params = self.t.el.module.modes_of(family).len();
                 let shape = &self.t.el.module.families[&family];
                 let (first, ctors) = (params + 1, shape.constructor_count());
                 let count = first + ctors + shape.indices + 1;
@@ -541,7 +541,7 @@ impl Reader<'_, '_, '_> {
     fn applied(&mut self, id: u32, ls: u32, e: &mut Exp, line: &mut Line) -> Result<Option<View>> {
         let have = e.args.len();
         if let Some(family) = self.t.el.module.built_by(id) {
-            let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+            let params = self.t.el.module.modes_of(family).len();
             let args = Self::take(e, have);
             if args.len() < params { let x = self.t.global_id(id)?; return Ok(Some(View::Opaque(x))) }
             let inputs = args[..params].iter().map(|a| self.t.term(a)).collect::<Result<_>>()?;
@@ -690,7 +690,7 @@ impl Reader<'_, '_, '_> {
         }
         if let Some(&(of_struct, _)) = self.t.el.module.observations.get(&id) && self.t.el.module.families[&of_struct].eta {
             // A field of a struct.
-            let params = self.t.el.module.modes.get(&of_struct).map_or(0, Vec::len);
+            let params = self.t.el.module.modes_of(of_struct).len();
             if have > params {
                 let args = Self::take(e, params + 1);
                 if of_struct == self.lanes {
@@ -877,7 +877,7 @@ impl Reader<'_, '_, '_> {
         let mut body = v.f;
         for _ in 0..v.level { let N::Lam(_, b) = self.t.el.a.get(body) else { return Ok(None) }; body = b; }
         let (h, args) = self.t.el.a.head_args(body);
-        let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+        let params = self.t.el.module.modes_of(family).len();
         if !matches!(h, N::Global(c, _) if self.t.el.module.built_by(c) == Some(family)) || args.len() < params { return Ok(None) }
         let mut parts: Vec<_> = args.iter().map(|&x| Src { x, env: None, level: v.level, of: None }).collect();
         let fields = parts.split_off(params);
@@ -960,7 +960,7 @@ impl Reader<'_, '_, '_> {
     fn matched(&mut self, id: u32, ls: u32, e: &mut Exp, line: &mut Line) -> Result<Option<View>> {
         let family = self.t.el.module.recursors[&id];
         let shape = &self.t.el.module.families[&family];
-        let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+        let params = self.t.el.module.modes_of(family).len();
         let (indices, plain, ctors) = (shape.indices, shape.plain_constructors(), shape.constructor_count());
         let head = e.head.clone();
         let have = e.args.len();

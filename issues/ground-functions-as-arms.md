@@ -1,11 +1,11 @@
 ---
 title: ground unfolds a recursive function wrongly when its arms are functions
-status: open
+status: closed
 labels: [ground,tactics]
 area: tactics
 milestone: [none]
 created: 2026-12-24
-updated: 2026-12-24
+updated: 2027-01-01
 ---
 
 A recursive function whose arms are functions is unfolded wrongly by `by ground` when its first argument is a number:
@@ -57,3 +57,22 @@ With `match xs generalizing (x) { Nil => x, Cons(_, _) with (c) => c(x) }` and `
 ## Done when
 
 `by_ground` above holds, the second example and `t` hold, and all three are tests. A proof by `ground` that the kernel refuses should also say that `ground` made it.
+
+## Log
+
+- 2027-01-01: The number, list and slot examples check on Wave A. Another case is an arm that returns a function of two arguments.
+  In [ground/tests.hthr](../lib/std/tactic/ground/tests.hthr), `alternating(2, x, up(1000000))` and
+  `alternating(3, up(1000000), x)` both return `x`. Both proofs exhausted the depth limit at `1ab363b1e600`.
+  They check when the evaluator first steps the match and then applies the arguments to the result. The CLI test
+  `a_recursive_arm_uses_its_own_arguments` also asks for the other argument and expects a refusal.
+- 2027-01-01: Recursing on a list of length two or three instead of on a number gave the same two failures at
+  `1ab363b1e600`. For a plain tree the induction hypotheses follow all the constructor fields, in field order.
+- 2027-01-01: [The regression tests](../lib/std/tactic/ground/tests.hthr) now cover both results of the
+  nested number match (`both_zero`, `only_second_zero`), the missing slot (`never_written`) and the given
+  equation on a list (`given_call`). Both kernels checked these four declarations. The request to name the
+  tactic on a kernel refusal remains open.
+- 2027-01-01: On the diagnostic pass the elaborator now checks the closed statement of a finished
+  `ground` proof before asking the kernel to check its body. A type mismatch in the latter names
+  `ground`. An unfinished goal, an ill-typed statement or a resource limit leaves the original
+  diagnostic alone. The unit test covers a correct proof, a bad goal and a bad proof.
+  All 65 elaborator unit tests and all 35 CLI diagnostic tests passed.

@@ -26,7 +26,6 @@ lines read as they do under cargo. Exit status: 0, 101 when tests failed, or
 """
 
 import argparse
-from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -121,56 +120,27 @@ def commands(scratch, part=None):
     return jobs
 
 
-def live_pids(group=Path("/sys/fs/cgroup")):
-    """Live processes in a container with a single read-only cgroup, if available."""
-    try:
-        if not (os.statvfs(group).f_flag & os.ST_RDONLY):
-            return None
-        # cgroup.procs omits zombies. Only use the list if it includes us
-        # and there is no subgroup in which a child could be running.
-        members = set((group / "cgroup.procs").read_text().split())
-        if str(os.getpid()) not in members:
-            return None
-        if "nr_descendants 0" in (group / "cgroup.stat").read_text().splitlines():
-            return members
-    except OSError:
-        pass
-    return None
-
-
-def processes(dead=None):
-    """Each process's children, and its resident bytes."""
-    children, resident, still_dead = {}, {}, set()
-    # A long build under a PID 1 that doesn't reap children can leave
-    # thousands of defunct processes. Sample just the live ones if we can.
-    # On interruption always take a full snapshot.
-    members = live_pids() if dead is not None else None
-    source = os.scandir("/proc") if members is None else nullcontext(Path("/proc", pid) for pid in members)
-    with source as entries:
+def process_ids():
+    """A PID can be reused. Keep the inode of its /proc entry with it."""
+    with os.scandir("/proc") as entries:
         for entry in entries:
-            if not entry.name.isdigit():
-                continue
-            try:
-                key = (entry.name, entry.inode()) if members is None else None
-                if key is not None and dead is not None and key in dead:
-                    still_dead.add(key)
-                    continue
-                stat = Path(entry, "stat").read_text()
-            except OSError:
-                continue
-            fields = stat[stat.rindex(")") + 2:].split()
-            # An orphan zombie has no children. Remember it only while
-            # the same /proc entry exists.
-            if fields[0] == "Z" and fields[1] == "1":
-                if key is not None:
-                    still_dead.add(key)
-                continue
-            pid = int(entry.name)
-            children.setdefault(int(fields[1]), []).append(pid)
-            resident[pid] = int(fields[21]) * PAGE
-    if dead is not None:
-        dead.clear()
-        dead.update(still_dead)
+            if entry.name.isdigit():
+                yield int(entry.name), entry.inode()
+
+
+def processes(before):
+    """Children and resident bytes, excluding processes older than the run."""
+    children, resident = {}, {}
+    for pid, inode in process_ids():
+        if inode and before.get(pid) == inode:
+            continue
+        try:
+            stat = Path("/proc", str(pid), "stat").read_text()
+        except OSError:
+            continue
+        fields = stat[stat.rindex(")") + 2:].split()
+        children.setdefault(int(fields[1]), []).append(pid)
+        resident[pid] = int(fields[21]) * PAGE
     return children, resident
 
 
@@ -187,43 +157,25 @@ def available():
             return int(line.split()[1]) * 1024
 
 
-def next_job(waiting, running):
-    if not running:
-        return waiting[0]
-    # Compare the candidates with the same sample of available memory.
+def fits(job, running):
     growth = sum(max(0, other["need"] - other["now"]) for other in running)
-    free = available() - growth - RESERVE
-    return next((job for job in waiting if job["need"] <= free), None)
+    return available() - growth - job["need"] >= RESERVE
 
 
-def signal_groups(running, sig):
-    for job in running:
-        try:
-            os.killpg(job["process"].pid, sig)
-        except ProcessLookupError:
-            pass
-
-
-def stop(running):
+def stop(running, before):
     if not running:
         return
-    # Pause each job before taking the snapshot. On a busy machine
-    # scanning /proc can take longer than the commands we need to stop.
-    # Keep the scan to catch descendants that started a session of their own.
-    try:
-        signal_groups(running, signal.SIGSTOP)
-        children, _ = processes()
-        for job in running:
-            for pid in tree(job["process"].pid, children)[1:]:
-                try:
-                    os.kill(pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-    finally:
-        signal_groups(running, signal.SIGKILL)
-        for job in running:
-            job["process"].wait()
-            job["output"].close()
+    # A command may have started children since the last sample.
+    children, _ = processes(before)
+    for job in running:
+        for pid in tree(job["process"].pid, children):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    for job in running:
+        job["process"].wait()
+        job["output"].close()
 
 
 def finish(job, status, usage, count):
@@ -254,12 +206,14 @@ def run(waiting, width, times):
     waiting.sort(key=lambda job: -job["seconds"])
     total = len(waiting)
     running, done = [], []
-    dead = set()
+    # No descendant of a test command exists yet. On long-lived hosts
+    # reading every other process's stat file can dominate each sample.
+    before = dict(process_ids())
     try:
         while waiting or running:
             while waiting and len(running) < width:
                 # A smaller binary may go ahead of one that does not fit yet.
-                job = next_job(waiting, running)
+                job = next((job for job in waiting if not running or fits(job, running)), None)
                 if job is None:
                     break
                 waiting.remove(job)
@@ -267,10 +221,10 @@ def run(waiting, width, times):
                 job["began"] = time.time()
                 job["process"] = subprocess.Popen(
                     job["argv"], cwd=job["cwd"], env=job["env"], stdin=subprocess.DEVNULL,
-                    stdout=job["output"], stderr=subprocess.STDOUT, start_new_session=True)
+                    stdout=job["output"], stderr=subprocess.STDOUT)
                 running.append(job)
             time.sleep(0.1)
-            children, resident = processes(dead)
+            children, resident = processes(before)
             for job in list(running):
                 job["now"] = sum(resident.get(pid, 0) for pid in tree(job["process"].pid, children))
                 job["peak"] = max(job["peak"], job["now"])
@@ -282,7 +236,7 @@ def run(waiting, width, times):
                     finish(job, job["process"].returncode, usage, f"{len(done):{len(str(total))}}/{total}")
     finally:
         # Only an interrupted run still has any.
-        stop(running)
+        stop(running, before)
         for job in running:
             print(f'unfinished: {job["name"]}', flush=True)
         times.update({job["name"]: (round(job["wall"], 1), job["peak"]) for job in done})

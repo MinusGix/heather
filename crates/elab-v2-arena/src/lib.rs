@@ -62,7 +62,8 @@ mod info;
 mod stop;
 pub use stop::Stop;
 pub use hydration::{
-    BlockForm, CachedHeadKeys, CachedParentKeys, Form, Imports, Learned, LeftOut, MEMBER, Slots,
+    BlockForm, CachedCalling, CachedHeadKeys, CachedParentKeys, Form, Imports, Learned, LeftOut,
+    MEMBER, Slots,
 };
 pub use info::{
     GoalAt, InfoItem, InfoKind, TypeAt, global_at, goal_at, local_def_at, local_occurrences,
@@ -179,7 +180,7 @@ struct Elab<'a, 'b> {
     led: Option<Index>,
     /// Call whose final `fits_goal` comparison may stop early to try `led_by_goal`.
     cap_fit: Option<Index>,
-    /// Set when a capped `fits_goal` comparison hit its trial fuel slice.
+    /// A fit or one of its open arguments ran out of its trial fuel.
     fit_starved: bool,
     children: &'b mut Vec<Child>,
     // The matches around this place, one entry for each constructor.
@@ -197,8 +198,8 @@ struct Elab<'a, 'b> {
     measured: Option<decreases::Measured<'a>>,
     // The loops found so far, inner ones before those around them.
     loops: Vec<loops::Found>,
-    // The conditions chosen by, each with the types of its context.
-    choices: Vec<(Box<[E]>, condition::Condition)>,
+    // The conditions chosen by and the facts supplied on leaving each arm.
+    choices: Vec<condition::Choice>,
     // What this function itself lends, by its name.
     own: Option<(SymId, Lends)>,
     // The calls of this statement that lent something, with the depth of the
@@ -429,15 +430,28 @@ impl<'a> Elab<'a, '_> {
         };
         match first {
             Err(_) if starved => {
-                let kept = self.a.allot(500_000);
+                let kept = self.a.allot(250_000);
                 let led = self.led_by_goal((i, t), leaves, d, body);
                 self.a.give_back(kept);
                 match led {
+                    Ok(Ok(x)) => return Ok(x),
+                    Err(e) if e.message != "fuel" || self.a.levels.stop.as_ref().is_some_and(Stop::asked) => return Err(e),
+                    _ => {}
+                }
+                let kept = self.a.allot(250_000);
+                let fwd = self.forward_by_goal((i, t), leaves, d, body);
+                self.a.give_back(kept);
+                match fwd {
                     Ok(Ok(x)) => Ok(x),
                     Err(e) if e.message != "fuel" || self.a.levels.stop.as_ref().is_some_and(Stop::asked) => Err(e),
                     _ => {
+                        // Let this call run to completion. An argument
+                        // postponed on fuel can now be retried in settle.
+                        let prev_cap = self.cap_fit.take();
                         self.leaves = leaves;
-                        self.check_once(i, t, d, body)
+                        let res = self.check_once(i, t, d, body);
+                        self.cap_fit = prev_cap;
+                        res
                     }
                 }
             }
@@ -469,6 +483,19 @@ impl<'a> Elab<'a, '_> {
             el.check_once(i, t, d, body)
         });
         self.led = outer;
+        found
+    }
+
+    /// Check `i` against `t` aiming every nested call at its expected type first,
+    /// as `Module::retry_forward` does for a whole declaration.
+    #[cold]
+    fn forward_by_goal(&mut self, (i, t): (Index, E), leaves: bool, d: usize, body: bool) -> Result<std::result::Result<E, Box<Error>>> {
+        let outer = self.module.forward.replace(true);
+        let found = self.tried(|el| {
+            el.leaves = leaves;
+            el.check_once(i, t, d, body)
+        });
+        self.module.forward.set(outer);
         found
     }
 
@@ -507,6 +534,9 @@ impl<'a> Elab<'a, '_> {
             // arguments and goal to fill those holes before checking its body.
             X::Lambda(ps, _) if !self.a.arguments_need(rest.rest, d)? && self.has_open_domain(ps, t, d)? => self.a.fresh(self.ctx, t)?,
             X::Call(h, args) if args.is_empty() && self.unbound(*h, "Refl") => self.a.fresh(self.ctx, t)?,
+            // Bare `ground` needs the goal in full. A call with arguments
+            // can itself tell us what fills a hole (in particular `at =`).
+            X::By(block) if !self.guessing && self.bare_ground(*block) => self.a.fresh(self.ctx, t)?,
             // Not one that a later argument's type mentions: that would be solved
             // for it. The type of the whole call is compared with the goal.
             _ if self.is_open_literal(i, t, d)? && !self.a.arguments_need(rest.rest, d)? => self.a.fresh(self.ctx, t)?,
@@ -748,6 +778,9 @@ impl<'a> Elab<'a, '_> {
     }
 
     /// [Self::tried], where a failure isn't the last word.
+    /// Limit individual comparisons while the expected type is still open.
+    /// The whole argument keeps its budget. If the type is still unknown,
+    /// `settle` retries a starved comparison with the remaining fuel.
     fn first_tried<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<std::result::Result<T, Box<Error>>> {
         let outer = std::mem::replace(&mut self.again, true);
         let result = self.tried(f);
@@ -863,6 +896,11 @@ impl<'a> Elab<'a, '_> {
     fn close<T>(&mut self, (late, guesses): (usize, usize), result: Result<T>, d: usize) -> Result<T> {
         if self.late.len() == late && (self.waiting || self.guesses.len() == guesses) { return result }
         let result = result.and_then(|x| self.settle((late, guesses), false, d).map(|()| x));
+        if result.is_err() && self.cap_fit.is_some()
+            && self.late[late..].iter().any(|l| l.failed.as_ref().is_some_and(|(e, _)| e.message == "fuel" && !e.resource))
+        {
+            self.fit_starved = true;
+        }
         self.late.truncate(late);
         result
     }
@@ -910,6 +948,16 @@ impl<'a> Elab<'a, '_> {
                     self.late.push(Late { source, ty, hole, depth, proof, failed: Some((e, before)) });
                     continue;
                 }
+                if e.message == "fuel" && !e.resource {
+                    if self.cap_fit.is_some() {
+                        self.fit_starved = true;
+                        return Err(e);
+                    }
+                    ensure(depth == self.ctx.len(), "argument left open under a binder")?;
+                    let value = self.check(source, ty, d + 1)?;
+                    self.equate(hole, value).map_err(|e| e.at(self.ast[source].span))?;
+                    continue;
+                }
                 if self.guessing { return Err(e) }
                 self.guessing = true;
                 let value = self.tried(|el| el.check(source, ty, d + 1));
@@ -952,7 +1000,29 @@ impl<'a> Elab<'a, '_> {
     fn equate_in(&mut self, scope: Vec<E>, x: E, y: E) -> Result<()> {
         self.a.scope = scope;
         let mark = self.a.mark();
+        // An open argument can also produce equations outside fits_goal,
+        // e.g. when filling a function hole with a lambda. Bound the
+        // comparison itself so the remaining arguments can refine its type.
+        let trial = self.again && !self.module.forward.get();
+        // Two open sides are particularly expensive to compare under a
+        // lambda, or across an equality while arguments are still pending.
+        // With a known side, or matching global heads, the same walk can
+        // determine many arguments, so give it the full trial.
+        let limit = if trial && self.a.about[x.index()].holes && self.a.about[y.index()].holes {
+            match (self.a.head_of(x), self.a.head_of(y)) {
+                (Lam(..), _) | (_, Lam(..)) => 20_000,
+                (Id(..), Id(..)) | (SEq(..), SEq(..)) if !self.late.is_empty() => 50_000,
+                _ => 250_000,
+            }
+        } else { 250_000 };
+        let kept = (trial && self.a.levels.fuel > limit * 2).then(|| self.a.allot(limit));
         let mut result = self.a.attempt(self.module, x, y, true);
+        if let Some(kept) = kept {
+            self.a.give_back(kept);
+            if let Err(e) = &mut result && e.message == "fuel" && !self.a.levels.stop.as_ref().is_some_and(Stop::asked) {
+                e.resource = false;
+            }
+        }
         if result.is_ok() { result = self.a.discard_steps(&mark); }
         self.a.expectant = false;
         self.a.scope.clear();

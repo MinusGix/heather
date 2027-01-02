@@ -12,6 +12,7 @@ unsafe extern "C" {
     fn heather_sat_free(p: *mut c_void);
     fn heather_sat_add(p: *mut c_void, lit: c_int);
     fn heather_sat_solve(p: *mut c_void, conflicts: c_int) -> c_int;
+    fn heather_sat_conflicts(p: *mut c_void) -> i64;
     fn heather_sat_val(p: *mut c_void, lit: c_int) -> c_int;
     fn heather_sat_steps_len(p: *mut c_void) -> usize;
     fn heather_sat_steps(p: *mut c_void) -> *const i64;
@@ -39,9 +40,15 @@ impl Session {
         Ok(())
     }
 
-    pub(crate) fn solve(&mut self, conflicts: u32) -> i32 {
-        // SAFETY: `self.0` is live.
-        unsafe { heather_sat_solve(self.0, conflicts.min(i32::MAX as u32) as c_int) }
+    pub(crate) fn solve(&mut self, conflicts: &mut u32) -> i32 {
+        let limit = (*conflicts).min(i32::MAX as u32);
+        // SAFETY: `self.0` is live. Each session solves just once, so
+        // the solver's lifetime conflict count is the cost of this call.
+        let (answer, used) = unsafe {
+            (heather_sat_solve(self.0, limit as c_int), heather_sat_conflicts(self.0))
+        };
+        *conflicts = limit.saturating_sub(u32::try_from(used).unwrap_or(u32::MAX));
+        answer
     }
 
     pub(crate) fn val(&mut self, lit: i32) -> i32 {

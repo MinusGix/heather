@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FILES = [f"crates/k1/src/{f}.rs" for f in "check reduce nominal level expr lib".split()] + \
-        [f"crates/k1-arena/src/{f}.rs" for f in "arena judge value calls check nominal convert fast words nat slots".split()]
+        [f"crates/k1-arena/src/{f}.rs" for f in "arena judge value calls check nominal convert fast words nat slots vm vm/collect".split()]
 # These only count work or keep the time down.
 COST = re.compile(r"\.(tick|charge|enter|leave|spend|truncate)\(")
 CONDITION = re.compile(r"^(\s*(?:\} else )?if )(.*?)( \{)(?=\s*$| return (?:Err|Ok\(false\)))")
@@ -63,8 +63,12 @@ CHOSEN = [(SAME, *c) for c in [
     ("`same_calls` says yes on trial exhaustion", "Err(Error::Fuel | Error::Depth | Error::Overflow) => Ok(false),", "Err(Error::Fuel | Error::Depth | Error::Overflow) => Ok(true),"),
 ]] + [(f"crates/k1-arena/src/{file}.rs", *c) for file, *c in [
     # Projection-aware `unlike` / `project`.
-    ("calls", "`unlike` skips universe levels", "&& p.id == q.id && p.ls == q.ls && p.args.len() == q.args.len()", "&& p.id == q.id && p.args.len() == q.args.len()"),
+    ("calls", "`unlike` skips universe levels", "p.id == q.id && p.ls == q.ls && p.args.len() == q.args.len()", "p.id == q.id && p.args.len() == q.args.len()"),
     ("calls", "`project` takes wrong projection field", "let mut u = *made.get(params + field).ok_or(Error::InvalidBlock)?;", "let mut u = *made.get(params).ok_or(Error::InvalidBlock)?;"),
+    ("calls", "`select` omits induction hypotheses", "if fields.iter().any(|f| matches!(f, FieldDecl::Rec { .. }))", "if false"),
+    ("calls", "`select` takes the next arm", "*call.args.get(minor)", "*call.args.get(minor + 1)"),
+    ("calls", "`select` reverses the constructor fields", "made.args[params..].iter()", "made.args[params..].iter().rev()"),
+    ("calls", "`select` drops arguments after the target", ".chain(&call.args[at + 1..])", ".chain(&call.args[at + 1..at + 1])"),
     # From where on the type of an open term is remembered.
     ("judge", "a type is remembered from one variable too far out", KEY, "self.vm.env_from(n.innermost() + 1).unwrap_or(self.vm.root(0))"),
     ("judge", "a type is remembered from one variable too far in", KEY, "self.vm.env_from(n.innermost().saturating_sub(1))?"),
@@ -89,6 +93,19 @@ CHOSEN = [(SAME, *c) for c in [
     ("arena", "a binder forgets the far variables", BITS, "free |= child.free >> tag.binds(i);"),
     ("arena", "a variable from 64 on takes the bit of a near one", BIT, "1 << (a[0] & 63)"),
     ("arena", "a variable from 64 on has no bit", BIT, "1u64.checked_shl(a[0]).unwrap_or(0)"),
+    ("convert", "export reuses the preceding root", "built.get(&root)", "built.get(&ExprId(root.0.saturating_sub(1)))"),
+    # Bytecode VM (`vm.rs`) soundness invariants.
+    ("vm", "VM forgets the environment of an open term", "self.enter_ast(expr, env,", "self.enter_ast(expr, self.vm.root(self.vm.env_ls(env)),"),
+    ("vm/collect", "VM loses the saved value on a bail", "copy.cell(original);", "*original = VmThunk::BlackHole;"),
+    ("vm", "VM StructProj extracts wrong field", "let idx = p + usize::from(field);", "let idx = p;"),
+    ("vm", "VM counts only half the omitted induction hypotheses", "db_idx.checked_sub(u32::from(self.skipped_ihs))?", "db_idx.checked_sub(u32::from(self.skipped_ihs) / 2)?"),
+    ("vm", "VM takes the predecessors in ascending order", "for i in (0..n).rev() {", "for i in 0..n {"),
+    ("vm", "VM mistakes the induction hypothesis for the accumulator", "usize::from(s) == k + 1 || usize::from(s) > k + 2", "usize::from(s) > k + 2"),
+    ("vm", "VM BranchRec picks first arm without matching ctor", "let matched = s.arms.iter().find(|a| a.ctor_id == made && values_len == p + usize::from(a.field_count));", "let matched = s.arms.first();"),
+    ("vm", "VM gate_memo aliases distinct gates", "Some(GateKey::Closure(family, unit, chunk, ls))", "Some(GateKey::Closure(family, 0, 0, 0))"),
+    ("vm", "VM FastCall Zip ignores uncomputed gate cases", "if (known_mask & mc) == mc {", "if true {"),
+    ("vm", "VM CallDef fast path drops universe levels", "frame = VmFrame { unit: u_idx, pc: code_start, ls, slot_base: slot_base as u32 };", "frame = VmFrame { unit: u_idx, pc: code_start, ls: 0, slot_base: slot_base as u32 };"),
+    ("vm", "VM PairedStep skips forcing residual thunk", "self.vm.vm_rt.push_switch_nat(mode, motive, base, step, x2)?;", "return self.fire_switch_nat(mode, motive, base, step, x2, x2, cur_val, force_target);"),
 ]]
 
 def chosen(file):

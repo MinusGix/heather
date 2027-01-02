@@ -71,6 +71,10 @@ int heather_sat_solve (void *p, int conflicts) {
   return s->solver.solve ();
 }
 
+int64_t heather_sat_conflicts (void *p) {
+  return ((Session *) p)->solver.get_statistic_value ("conflicts");
+}
+
 int heather_sat_val (void *p, int lit) { return ((Session *) p)->solver.val (lit); }
 
 size_t heather_sat_steps_len (void *p) { return ((Session *) p)->collector.steps.size (); }

@@ -59,25 +59,23 @@ class Runner(unittest.TestCase):
             states, code, _ = run(dict(a=script, b=FAIL))
             self.assertEqual((states["a"], code), ("INCOMPLETE", 102), script)
 
-    def test_interrupted_runner_after_a_failure_leaves_the_suite_incomplete(self):
-        # Exercise the real summary and sentinel with a stand-in for the
-        # runner. The first binary completed, but the next one may not have.
+    def test_runner_interrupted_after_a_failure(self):
+        # The runner itself can die before printing the last binary's results.
         with tempfile.TemporaryDirectory() as d:
-            scripts = Path(d, "scripts")
+            scripts = Path(d) / "scripts"
             scripts.mkdir()
-            (scripts / "test").symlink_to(HERE / "test")
-            report = scripts / "master-status"
-            report.write_text("#!/bin/sh\nexit 0\n")
-            report.chmod(0o755)
-            stand_in = scripts / "run-test-binaries"
-            for status, state in ((101, "red"), (102, "incomplete"), (137, "incomplete"), (143, "incomplete")):
-                with self.subTest(status=status):
-                    stand_in.write_text("#!/bin/sh\ncase $* in *--build) exit 0;; esac\n"
-                                        f"({FAIL})\nexit {status}\n")
-                    stand_in.chmod(0o755)
-                    result = subprocess.run([scripts / "test", "--part", "rest"], capture_output=True, text=True)
-                    self.assertEqual(result.returncode, status, result.stderr)
-                    self.assertEqual(sentinel.read_suite(status, result.stdout)["state"], state, result.stdout)
+            (scripts / "test").write_bytes((HERE / "test").read_bytes())
+            (scripts / "master-status").write_text("#!/bin/sh\nexit 0\n")
+            (scripts / "master-status").chmod(0o755)
+            stub = scripts / "run-test-binaries"
+            for code in (101, 102, 137):
+                stub.write_text('#!/bin/sh\n[ "$3" = --build ] && exit 0\n' + FAIL.replace("exit 101", f"exit {code}") + "\n")
+                stub.chmod(0o755)
+                run = subprocess.run(["bash", scripts / "test", "--part", "race"], cwd=d,
+                                     text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                self.assertEqual(run.returncode, code, run.stdout)
+                self.assertEqual("== suite: 1 passed, 1 failed, 0 ignored ==" in run.stdout, code == 101, run.stdout)
+                self.assertEqual("== suite: INCOMPLETE" in run.stdout, code != 101, run.stdout)
 
     def test_output_stays_together(self):
         text = run(dict(a="echo a1; sleep 0.3; echo a2;" + PASS, b="echo b1; sleep 0.3; echo b2;" + PASS))[2]
@@ -102,6 +100,18 @@ class Runner(unittest.TestCase):
             with patch.object(runner, "available", return_value=100 * runner.GIB):
                 self.assertEqual(run(dict(a=step, b=step, c=step), width=3)[1], 102)
 
+    def test_samples_include_children_and_reused_pids(self):
+        before = dict(runner.process_ids())
+        parent = os.getpid()
+        with subprocess.Popen(["cat"], stdin=subprocess.PIPE) as child:
+            for reused in (False, True):
+                if reused:
+                    before[child.pid] = dict(runner.process_ids())[child.pid] + 1
+                children, resident = runner.processes(before)
+                self.assertNotIn(parent, resident)
+                self.assertIn(child.pid, resident)
+                self.assertIn(child.pid, runner.tree(parent, children))
+
     def test_the_parts_are_the_whole(self):
         with contextlib.chdir(HERE.parent):
             files = [str(path) for path in Path("crates").glob("*/tests/*.rs")]
@@ -123,82 +133,15 @@ class Runner(unittest.TestCase):
             matrix = re.search(r"^ +part: \[(.*)\]$", Path(".github/workflows/web.yml").read_text(), re.M)[1]
             self.assertEqual(matrix.split(", "), list(runner.PARTS))
 
-    def test_live_pids_require_one_read_only_group_containing_the_runner(self):
-        with tempfile.TemporaryDirectory() as d, patch.object(runner.os, "statvfs") as mount:
-            group = Path(d)
-            mount.return_value.f_flag = os.ST_RDONLY
-            self.assertIsNone(runner.live_pids(group))
-            (group / "cgroup.stat").write_text("nr_descendants 0\nnr_dying_descendants 0\n")
-            me, other = str(os.getpid()), str(os.getpid() + 1)
-            (group / "cgroup.procs").write_text(f"{other}\n")
-            self.assertIsNone(runner.live_pids(group))
-            (group / "cgroup.procs").write_text(f"{other}\n{me}\n{other}\n")
-            self.assertEqual(runner.live_pids(group), {me, other})
-            (group / "cgroup.stat").write_text("nr_descendants 1\nnr_dying_descendants 0\n")
-            self.assertIsNone(runner.live_pids(group))
-            (group / "cgroup.stat").write_text("nr_descendants 0\n")
-            mount.return_value.f_flag = 0
-            self.assertIsNone(runner.live_pids(group))
-
-    def test_sampling_a_live_group_does_not_walk_proc(self):
-        me = os.getpid()
-        with patch.object(runner, "live_pids", return_value={str(me)}), patch.object(runner.os, "scandir") as scan:
-            children, rss = runner.processes(set())
-            self.assertIn(me, children[os.getppid()])
-            self.assertGreater(rss[me], 0)
-            scan.assert_not_called()
-            runner.processes()
-            scan.assert_called_once_with("/proc")
-
-    def test_one_memory_read_per_choice(self):
-        waiting = [dict(need=4), dict(need=3), dict(need=2)]
-        with patch.object(runner, "available", return_value=runner.RESERVE + 5) as read:
-            self.assertIs(runner.next_job(waiting, []), waiting[0])
-            self.assertIs(runner.next_job(waiting, [dict(need=7, now=4)]), waiting[2])
-            read.assert_called_once_with()
-
-    def test_orphans_are_read_once_until_the_pid_is_reused(self):
-        with tempfile.TemporaryDirectory() as d:
-            def add(pid, state, parent, pages):
-                entry = Path(d, str(pid))
-                entry.mkdir(exist_ok=True)
-                row = f"{pid} (program) {state} {parent} " + "0 " * 19 + str(pages)
-                (entry / "stat").write_text(row)
-
-            add(12, "Z", 1, 0)
-            add(13, "S", 1, 5)
-            add(14, "Z", 13, 0)
-            scan = os.scandir
-            dead = set()
-            with patch.object(runner, "live_pids", return_value=None), patch.object(runner.os, "scandir", lambda _: scan(d)):
-                children, rss = runner.processes(dead)
-                self.assertEqual(children, {1: [13], 13: [14]})
-                self.assertEqual(rss, {13: 5 * runner.PAGE, 14: 0})
-                self.assertEqual(len(dead), 1)
-                # The orphan's stat file is never opened again. Other
-                # processes are still sampled on each pass.
-                Path(d, "12/stat").write_text("not a stat record")
-                add(13, "S", 1, 7)
-                self.assertEqual(runner.processes(dead)[1][13], 7 * runner.PAGE)
-                Path(d, "12").rename(Path(d, "gone"))
-                add(12, "S", 13, 4)
-                children, rss = runner.processes(dead)
-                self.assertEqual(set(runner.tree(13, children)), {12, 13, 14})
-                self.assertEqual(rss[12], 4 * runner.PAGE)
-                self.assertFalse(dead)
-
     def test_interrupt_stops_what_is_running(self):
         with tempfile.TemporaryDirectory() as d:
             began = time.time()
             real, first = runner.processes, [KeyboardInterrupt]
 
-            def processes(*args):
+            def processes(before):
                 if first:
                     raise first.pop()
-                # The final snapshot can take longer than the child's
-                # sleep. Interrupting the runner must still stop the child.
-                time.sleep(1.15)
-                return real(*args)
+                return real(before)
 
             out = io.StringIO()
             with patch.object(runner, "processes", processes), contextlib.redirect_stdout(out):

@@ -58,7 +58,12 @@ pub enum SatError {
 }
 
 /// Decide a formula, giving up after this many conflicts.
-pub fn solve(num_vars: u32, clauses: &[Vec<i32>], conflicts: u32) -> Result<Answer, SatError> {
+pub fn solve(num_vars: u32, clauses: &[Vec<i32>], mut conflicts: u32) -> Result<Answer, SatError> {
+    solve_within(num_vars, clauses, &mut conflicts)
+}
+
+/// Leave any unspent conflicts for a second search.
+fn solve_within(num_vars: u32, clauses: &[Vec<i32>], conflicts: &mut u32) -> Result<Answer, SatError> {
     if num_vars > i32::MAX as u32 {
         return Err(SatError::TooManyVariables(num_vars));
     }
@@ -74,12 +79,12 @@ pub fn solve(num_vars: u32, clauses: &[Vec<i32>], conflicts: u32) -> Result<Answ
 }
 
 #[cfg(target_family = "wasm")]
-fn solve_nonempty(_: u32, _: &[Vec<i32>], _: u32) -> Result<Answer, SatError> {
+fn solve_nonempty(_: u32, _: &[Vec<i32>], _: &mut u32) -> Result<Answer, SatError> {
     Err(SatError::Unavailable)
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn solve_nonempty(num_vars: u32, clauses: &[Vec<i32>], conflicts: u32) -> Result<Answer, SatError> {
+fn solve_nonempty(num_vars: u32, clauses: &[Vec<i32>], conflicts: &mut u32) -> Result<Answer, SatError> {
     let mut s = ffi::Session::new();
     for c in clauses {
         for &l in c {

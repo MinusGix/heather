@@ -2,8 +2,8 @@
 //! when their arguments are, and unfolding a program can cost far more than
 //! comparing what it was given.
 //!
-//! This only finds a quick yes, by congruence. After a "no", or after running
-//! out of the fuel set aside for trying, the caller evaluates both as before.
+//! Step projections and matches on known constructors first. After a failed
+//! or exhausted congruence trial, ordinary evaluation still decides.
 use super::*;
 use value::{Call, Head, T, V};
 
@@ -12,14 +12,6 @@ use value::{Call, Head, T, V};
 const TRIAL: u64 = 1 << 20;
 
 impl Checker<'_> {
-    /// Look for a quick yes, and return `None` if there is one. Otherwise
-    /// return both terms with projection redexes and head definitions stepped.
-    ///
-    /// Reducible `StructProj` redexes (such as class method projections over an
-    /// instance) step first without unfolding the projected field, avoiding
-    /// comparing unrelated struct fields. Same-head argument congruence then runs
-    /// on definitions, closed `Rec`/`Proj`/`ElimNat` spines, and closed
-    /// `StructProj` heads before eta-expansion.
     fn is_def(&self, id: u32) -> bool {
         self.db.prefix.get(id as usize).is_some_and(|e| e.body.is_some())
     }
@@ -33,17 +25,20 @@ impl Checker<'_> {
         )
     }
 
+    /// Return `None` for a quick yes, or the two terms still to compare.
+    /// Select a field or an arm before trying congruence. Comparing unused
+    /// arguments can consume the whole trial even when the result is shared.
     pub(super) fn unlike(&mut self, x: T, y: T, before_eta: bool) -> Result<Option<(T, T)>> {
         if self.alike(x, y)? { return Ok(None); }
         let (mut l, mut r) = (x, y);
         loop {
             let (p, q) = (self.as_head(l)?, self.as_head(r)?);
             let pl = match &p {
-                Some(Head::Const(p)) if self.open.is_none() || !self.written_hole(r)? => self.project(l, p)?,
+                Some(Head::Const(p)) if self.open.is_none() || !self.written_hole(r)? => self.select(l, p)?,
                 _ => None,
             };
             let pr = match &q {
-                Some(Head::Const(q)) if self.open.is_none() || !self.written_hole(l)? => self.project(r, q)?,
+                Some(Head::Const(q)) if self.open.is_none() || !self.written_hole(l)? => self.select(r, q)?,
                 _ => None,
             };
             if pl.is_some() || pr.is_some() {
@@ -65,11 +60,10 @@ impl Checker<'_> {
                     }
                 }
                 (Some(Head::ElimNat(el, xl)), Some(Head::ElimNat(er, xr)))
-                    if self.open.is_none() && xl.len() == xr.len() =>
+                    if self.open.is_none() && xl.len() == xr.len()
+                        && self.try_congruence(l, r, |k| k.same_elim_nat(*el, xl, *er, xr))? =>
                 {
-                    if self.try_congruence(l, r, |k| k.same_elim_nat(*el, xl, *er, xr))? {
-                        return Ok(None);
-                    }
+                    return Ok(None);
                 }
                 _ => {}
             }
@@ -101,6 +95,31 @@ impl Checker<'_> {
             if self.alike(l, r)? { return Ok(None); }
         }
         Ok(Some((l, r)))
+    }
+
+    /// Take one iota step without forcing the result. Leave hole matching
+    /// alone, and let `choose` supply any induction hypotheses as usual.
+    fn select(&mut self, t: T, call: &Call) -> Result<Option<T>> {
+        let (params, at) = match self.db.kinds.get(&call.id) {
+            Some(&Kind::Rec { params, prefix, indices, .. }) if self.open.is_none() =>
+                (params, prefix + indices),
+            Some(Kind::StructProj { .. }) => return self.project(t, call),
+            _ => return Ok(None),
+        };
+        let Some(&target) = call.args.get(at) else { return Ok(None) };
+        let Some(made) = self.as_applied(target)? else { return Ok(None) };
+        let Some(&Kind::Ctor { rec, minor, ref fields }) = self.db.kinds.get(&made.id) else {
+            return Ok(None);
+        };
+        if rec != call.id || made.args.len() != params + fields.len() { return Ok(None); }
+        self.f.charge(fields.len())?;
+        if fields.iter().any(|f| matches!(f, FieldDecl::Rec { .. })) { return Ok(None); }
+        let mut arm = *call.args.get(minor).ok_or(Error::InvalidBlock)?;
+        self.f.charge(call.args.len() - at)?;
+        for &arg in made.args[params..].iter().chain(&call.args[at + 1..]) {
+            arm = self.vm.apply(arm, arg)?;
+        }
+        Ok(Some(arm))
     }
 
     /// Step a saturated `StructProj` whose target unfolds (through `Def`s and

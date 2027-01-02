@@ -847,6 +847,31 @@ theorem smaller_is(a, b: Nat): smaller(a, b) <= a ∧ smaller(a, b) <= b {
 
 theorem smaller_unnamed(a, b: Nat): smaller(a, b) <= a + b { rw(smaller); if _ { by omega } else { by omega } }
 
+// The last test was written under two facts. Its arguments in the
+// innermost goal are the two names supplied by the proof.
+theorem nested_choices(a, b, c: Nat, read: a < b → b < c → Nat):
+    (if ab: a < b {
+        if bc: b < c {
+            if read(ab, bc) = 0 { 1 } else { 2 }
+        } else { 3 }
+    } else { 4 }) <= 4
+{
+    if ab: _ {
+        if bc: _ {
+            if zero: _ {
+                have same: read(ab, bc) = 0 := zero;
+                by omega
+            } else {
+                by omega
+            }
+        } else {
+            by omega
+        }
+    } else {
+        by omega
+    }
+}
+
 // The part of a pair that a test chose.
 fn in_order(a, b: Nat) → Nat × Nat { if a < b { (a, b) } else { (b, a) } }
 

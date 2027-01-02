@@ -17,6 +17,7 @@ import self::thing;
 import std::core::loop;
 import std::core::option_result;
 import std::core::result;
+import std::data::bitvec::ring::{ BitVec::add_zero, BitVec::eq_neg_of_add, BitVec::neg_neg };
 import std::data::list::buffer;
 import std::data::list::copied;
 import std::data::list::list;
@@ -38,6 +39,53 @@ namespace LinuxDisk {
     // What Linux says about an argument that makes no sense, EINVAL. Those below are tested before, and then
     // it isn't asked.
     fn wrong → u64 { BitVec::neg(22) }
+
+    // Classify a register once its negation is known. In particular, a
+    // rejected request always gives the same error and consumes no reply.
+    priv theorem answer_at(word, n: u64, negative: -word = n):
+        Answer::of(word) = if 1 <= n && n <= 4095 {
+            if n = 4 { Answer::interrupted } else { Answer::failed(Error { number: n }) }
+        } else {
+            Answer::did(word)
+        }
+    {
+        rw(Answer::of, negative);
+        Refl()
+    }
+
+    theorem wrong_failed: Answer::of(wrong) = Answer::failed(Error::no_sense) {
+        answer_at(wrong, 22, BitVec::neg_neg(22)).trans(Refl())
+    }
+
+    theorem wrong_insist<F>(
+        P: F → Result<u64, Error> × F → Sort, from: F,
+        ok: P(from, (Err(Error::no_sense), from)),
+    ): Insist(P, from, (Answer::of(wrong), from)) {
+        eq_subst_r(λ a => Insist(P, from, (a, from)), wrong_failed.symm, ok)
+    }
+
+    theorem wrong_less<F>(left: F → ℕ, from: F): Answer::Less(left, from, (Answer::of(wrong), from)) {
+        eq_subst_r(λ a => Answer::Less(left, from, (a, from)), wrong_failed.symm, ())
+    }
+
+    theorem wrong_receive<F>(left: F → ℕ, from: F, page: Text):
+        Received::Less(left, from, (StandardInput::given(Answer::of(wrong), page), from))
+    {
+        eq_subst_r(λ a => Received::Less(left, from, (StandardInput::given(a, page), from)), wrong_failed.symm, ())
+    }
+
+    theorem zero_answer: Answer::of(0) = Answer::did(0) {
+        have negative := BitVec::eq_neg_of_add((0: u64), 0, BitVec::add_zero(0));
+        answer_at(0, 0, negative.symm).trans(Refl())
+    }
+
+    // When there are no more replies the simulated read returns zero.
+    theorem zero_read<F>(
+        left: F → ℕ, from: F, page: Text, after: F,
+        end: Received::Less(left, from, (StandardInput::given(Answer::did(0), page), after)),
+    ): Received::Less(left, from, (StandardInput::given(Answer::of(0), page), after)) {
+        eq_subst_r(λ a => Received::Less(left, from, (StandardInput::given(a, page), after)), zero_answer.symm, end)
+    }
 
     // The name stands in the page, and a zero ends it. Linux looks at no more than 4096 bytes.
     fn open(self: &mut LinuxDisk, page: Text) → u64 {
@@ -174,7 +222,7 @@ namespace StandardDisk {
         match Nat::le_bool(4096, disk.page.len()) {
             true =>
                 Answer::less_inside(thing = λ (disk: StandardDisk) => disk.raw.thing, from = disk, _, _, Thing::asked_less(disk.raw.thing, _)),
-            false => Answer::refused(left, disk, disk),
+            false => LinuxDisk::wrong_less(left, disk),
         }
     }
 
@@ -244,14 +292,28 @@ namespace OpenedFile {
     theorem less(file: OpenedFile): Received::Less(left, file, receive(file)) {
         rw(receive, LinuxDisk::read, LinuxDisk::read_into);
         match Nat::le_bool(3, file.number.to_nat()) {
-            false => Received::refused(left, file, file.page, file),
-            true => {
-                let most: u64 := BitVec::of_nat(file.page.len());
-                let request := Linux::Request::read(file.number, most.to_nat());
-                let got := Thing::ask(file.raw.thing, request);
-                let page := Linux::in_part(file.page, (0: u64).to_nat(), most.to_nat(), got.fst.bytes);
-                let after := file with { raw = file.raw with { thing = got.snd }, page = page };
-                StandardInput::progress(left, file, after, page, got.fst.word, Thing::progress(file.raw.thing, request))
+            false => LinuxDisk::wrong_receive(left, file, file.page),
+            true => match file {
+                OpenedFile::mk(number, LinuxDisk::mk(Thing::mk(answers, asked)), page) => match answers {
+                    [] => LinuxDisk::zero_read(left, _, _, _, end(_, _, _)),
+                    [a, ..rest] => {
+                        let from :=
+                            OpenedFile { raw: LinuxDisk { thing: Thing { answers: [a, ..rest], asked: asked } }, number: number, page: page };
+                        let most: u64 := BitVec::of_nat(page.len());
+                        let after := OpenedFile {
+                            raw: LinuxDisk { thing: Thing { answers: rest, asked: asked ++ [Linux::Request::read(number, most.to_nat())] } },
+                            number: number,
+                            page: Linux::in_part(page, (0: u64).to_nat(), most.to_nat(), a.bytes),
+                        };
+                        have any: ∀ answer: Answer<Text>, Received::Less(left, from, (answer, after)) := λ answer => match answer {
+                            Answer::did([]) => (),
+                            Answer::did([_, .._]) => le_refl(Succ(rest.len())),
+                            Answer::interrupted => le_refl(Succ(rest.len())),
+                            Answer::failed(_) => (),
+                        };
+                        any(StandardInput::given(Answer::of(a.word), after.page))
+                    },
+                },
             },
         }
     }

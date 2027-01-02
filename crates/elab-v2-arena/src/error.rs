@@ -187,7 +187,7 @@ pub(crate) struct Scratch {
 
 // Keep parameter labels in the existing modes allocation for named
 // implicit arguments. Most identifiers fit the same inline key as globals.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct Parameter {
     pub(crate) mode: Mode,
     pub(crate) name: Option<Label>,
@@ -197,9 +197,9 @@ impl Parameter {
         Self { mode, name: Some(Names::inline(name).map_or_else(|| Label::Long(name.into()), Label::Inline)) }
     }
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) enum Label {
-    Inline([u8; 12]),
+    Inline(names::InlineName),
     Long(Box<str>),
 }
 impl Parameter {

@@ -169,6 +169,11 @@ impl Elab<'_, '_> {
     /// A term where `value` has the next variable in its place. If something
     /// in the term only makes sense for the value itself, it stays as it is.
     pub(super) fn with_variable(&mut self, x: E, (value, ty): (E, E), d: usize) -> Result<E> {
+        // Reducing projections and known instances can discard free
+        // variables. Only filling a hole can introduce a missing one.
+        if !self.a.about[x.index()].holes && !self.a.can_contain(x, value, 0) {
+            return self.a.shift(x, 1)
+        }
         let shown = self.showing(x, value, d)?;
         let new = self.a.abstracted(shown, value)?;
         if !self.a.depends_on(new, 0, d)? { return Ok(new) }

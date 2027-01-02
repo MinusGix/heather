@@ -626,7 +626,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
         }
         // A type that a match gives, as `Bool::IsTrue(b)` does, says nothing if none of its arms does.
         if let (N::Rec(id, _), args) = self.t.el.a.head_args(ty) && let Some(&family) = self.t.el.module.recursors.get(&id) {
-            let params = self.t.el.module.modes.get(&family).map_or(0, Vec::len);
+            let params = self.t.el.module.modes_of(family).len();
             let shape = &self.t.el.module.families[&family];
             let inputs: Vec<_> = (0..shape.constructor_count()).map(|k| shape.inputs_of(k)).collect();
             if args.len() != params + 1 + inputs.len() + shape.indices + 1 { return Ok(Some(ty)) }
@@ -715,7 +715,7 @@ impl<'e, 'a, 'b> Reader<'e, 'a, 'b> {
                         args[3]
                     } else {
                         let Some(&(of, _)) = self.t.el.module.observations.get(&id) else { return false };
-                        if args.len() != self.t.el.module.modes.get(&of).map_or(0, Vec::len) + 1 { return false }
+                        if args.len() != self.t.el.module.modes_of(of).len() + 1 { return false }
                         y
                     }
                 }

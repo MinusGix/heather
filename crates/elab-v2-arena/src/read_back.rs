@@ -53,7 +53,7 @@ impl Module {
         a.reset();
         a.levels.assume(self.arity(id));
         let ty = self.statement(id, &mut a)?;
-        let modes = self.modes.get(&id).map_or(&[][..], Vec::as_slice);
+        let modes = self.modes_of(id);
         Ok(print::Printer::new(self, &mut a, None, vec![]).statement(ty, |i| modes.get(i).is_some_and(|p| p.mode == Mode::Inst)))
     }
 

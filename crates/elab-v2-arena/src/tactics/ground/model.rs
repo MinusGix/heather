@@ -14,10 +14,15 @@ pub(super) struct Effort { steps: usize, looks: usize }
 pub(super) const BRIEF: Effort = Effort { steps: 3, looks: 2_000 };
 pub(super) const LONG: Effort = Effort { steps: 40, looks: 20_000 };
 
-enum Term {
+/// Children come before their parents and the last part is the result.
+/// Reading a shared sum once also lets every trial value use the sum once.
+struct Term(Vec<Part>);
+
+#[derive(Clone, Copy)]
+enum Part {
     Number(u128),
     Atom(usize),
-    Two(Known, Box<Term>, Box<Term>),
+    Two(Known, usize, usize),
 }
 
 struct Claim {
@@ -33,29 +38,35 @@ struct Problem {
     numbers: Vec<u128>,
 }
 
+fn calculate(k: Known, a: u128, b: u128) -> Option<u128> {
+    match k {
+        Known::Plus => a.checked_add(b),
+        Known::Times => a.checked_mul(b),
+        Known::Over => a.checked_div(b),
+        Known::Rest => a.checked_rem(b),
+        _ => Some(a.saturating_sub(b)),
+    }
+}
+
 impl Term {
+    fn fold<T>(&self, f: impl Fn(Part, &[T]) -> Option<T>) -> Option<T> {
+        let (&root, rest) = self.0.split_last()?;
+        let mut done = Vec::with_capacity(rest.len());
+        for &part in rest { done.push(f(part, &done)?) }
+        f(root, &done)
+    }
+
     fn value(&self, at: &[u128]) -> Option<u128> {
-        Some(match self {
-            Term::Number(n) => *n,
-            Term::Atom(i) => at[*i],
-            Term::Two(k, a, b) => {
-                let (a, b) = (a.value(at)?, b.value(at)?);
-                match k {
-                    Known::Plus => a.checked_add(b)?,
-                    Known::Times => a.checked_mul(b)?,
-                    Known::Over => a.checked_div(b)?,
-                    Known::Rest => a.checked_rem(b)?,
-                    _ => a.saturating_sub(b),
-                }
-            }
+        self.fold(|part, done| match part {
+            Part::Number(n) => Some(n),
+            Part::Atom(i) => Some(at[i]),
+            Part::Two(k, a, b) => calculate(k, done[a], done[b]),
         })
     }
 
     fn atoms(&self, out: &mut Vec<usize>) {
-        match self {
-            Term::Number(_) => {}
-            Term::Atom(i) => if !out.contains(i) { out.push(*i) },
-            Term::Two(_, a, b) => { a.atoms(out); b.atoms(out) }
+        for &part in &self.0 {
+            if let Part::Atom(i) = part && !out.contains(&i) { out.push(i) }
         }
     }
 }
@@ -70,34 +81,38 @@ const STEEP: u128 = 1 << 60;
 impl Term {
     /// None if it isn't one, or too steep.
     fn line(&self, i: usize, at: &[u128]) -> Option<Line> {
-        let line = match self {
-            Term::Atom(j) if *j == i => Line { times: 1, rest: 0 },
-            Term::Number(_) | Term::Atom(_) => Line { times: 0, rest: self.value(at)? },
-            Term::Two(k, a, b) => match (k, a.line(i, at)?, b.line(i, at)?) {
-                (Known::Plus, a, b) => Line { times: a.times + b.times, rest: a.rest + b.rest },
-                (Known::Times, Line { times: 0, rest: k }, a) | (Known::Times, a, Line { times: 0, rest: k }) =>
-                    Line { times: a.times * k, rest: a.rest * k },
-                (_, Line { times: 0, .. }, Line { times: 0, .. }) => Line { times: 0, rest: self.value(at)? },
-                _ => return None,
-            },
-        };
-        (line.times < STEEP && line.rest < STEEP).then_some(line)
+        self.fold(|part, done: &[Line]| {
+            let line = match part {
+                Part::Atom(j) if j == i => Line { times: 1, rest: 0 },
+                Part::Atom(j) => Line { times: 0, rest: at[j] },
+                Part::Number(n) => Line { times: 0, rest: n },
+                Part::Two(k, a, b) => match (k, done[a], done[b]) {
+                    (Known::Plus, a, b) => Line { times: a.times + b.times, rest: a.rest + b.rest },
+                    (Known::Times, Line { times: 0, rest: k }, a) | (Known::Times, a, Line { times: 0, rest: k }) =>
+                        Line { times: a.times * k, rest: a.rest * k },
+                    (_, Line { times: 0, rest: x }, Line { times: 0, rest: y }) =>
+                        Line { times: 0, rest: calculate(k, x, y)? },
+                    _ => return None,
+                },
+            };
+            (line.times < STEEP && line.rest < STEEP).then_some(line)
+        })
     }
 }
 
 impl Term {
     /// The term with everything worked out but one number. None if that fails.
     fn about(&self, i: usize, at: &[u128]) -> Option<Term> {
-        Some(match self {
-            Term::Atom(j) if *j == i => Term::Atom(i),
-            Term::Two(k, a, b) => {
-                let (a, b) = (a.about(i, at)?, b.about(i, at)?);
-                let known = matches!((&a, &b), (Term::Number(_), Term::Number(_)));
-                let term = Term::Two(*k, Box::new(a), Box::new(b));
-                if known { Term::Number(term.value(at)?) } else { term }
-            }
-            _ => Term::Number(self.value(at)?),
-        })
+        let mut done = Vec::with_capacity(self.0.len());
+        for &part in &self.0 {
+            done.push(match part {
+                Part::Atom(j) if j != i => Part::Number(at[j]),
+                Part::Two(k, a, b) if let (Part::Number(x), Part::Number(y)) = (done[a], done[b]) =>
+                    Part::Number(calculate(k, x, y)?),
+                _ => part,
+            });
+        }
+        Some(Term(done))
     }
 }
 
@@ -249,36 +264,70 @@ impl Ground<'_, '_, '_> {
     }
 
     fn read_term(&mut self, x: Local, p: &mut Problem) -> Result<Option<Term>> {
+        let mut parts = vec![];
+        let root = self.read_part(x, p, &mut parts, &mut HashMap::default())?;
+        Ok(root.map(|_| Term(parts)))
+    }
+
+    fn read_part(&mut self, x: Local, p: &mut Problem, parts: &mut Vec<Part>, done: &mut HashMap<Local, usize>) -> Result<Option<usize>> {
+        if let Some(&i) = done.get(&x) { return Ok(Some(i)) }
         self.el.a.tick(0)?;
-        Ok(Some(match self.el.a.get(x) {
+        let part = match self.el.a.get(x) {
             N::Big(i) => match self.el.a.big_number(i) { &[low, high] if high < 1 << 32 => {
                 let n = u128::from(high) << 64 | u128::from(low);
                 p.numbers.push(n.saturating_sub(1));
-                Term::Number(n)
+                Part::Number(n)
             }, _ => return Ok(None) },
-            N::Zero => Term::Number(0),
+            N::Zero => Part::Number(0),
             N::Lit(n) => {
                 let n: u128 = n.into();
                 p.numbers.extend([n, n + 1, n.saturating_sub(1)]);
-                Term::Number(n)
+                Part::Number(n)
             }
             N::Succ(n) => {
-                let Some(n) = self.read_term(n, p)? else { return Ok(None) };
-                Term::Two(Known::Plus, Box::new(n), Box::new(Term::Number(1)))
+                let Some(n) = self.read_part(n, p, parts, done)? else { return Ok(None) };
+                let one = parts.len();
+                parts.push(Part::Number(1));
+                Part::Two(Known::Plus, n, one)
             }
             _ => {
-                let (h, args) = self.el.a.head_args(x);
-                let kind = if let N::Global(id, _) = h { self.known.get(&id).copied() } else { None };
-                let kind = match kind {
-                    Some(k @ (Known::Plus | Known::Times | Known::Over | Known::Rest | Known::Minus)) => Some(k),
-                    _ => None,
-                };
-                if let (Some(kind), &[a, b]) = (kind, &args[..]) {
-                    let (Some(a), Some(b)) = (self.read_term(a, p)?, self.read_term(b, p)?) else { return Ok(None) };
-                    return Ok(Some(Term::Two(kind, Box::new(a), Box::new(b))))
+                if let Some((kind @ (Known::Plus | Known::Times | Known::Over | Known::Rest | Known::Minus), a, b))
+                    = self.binary_number_call(x)
+                {
+                    let Some(a) = self.read_part(a, p, parts, done)? else { return Ok(None) };
+                    let Some(b) = self.read_part(b, p, parts, done)? else { return Ok(None) };
+                    Part::Two(kind, a, b)
+                } else {
+                    Part::Atom(p.atoms.iter().position(|&y| y == x).unwrap_or_else(|| { p.atoms.push(x); p.atoms.len() - 1 }))
                 }
-                Term::Atom(p.atoms.iter().position(|&y| y == x).unwrap_or_else(|| { p.atoms.push(x); p.atoms.len() - 1 }))
             }
-        }))
+        };
+        let i = parts.len();
+        if matches!(part, Part::Two(..)) { done.insert(x, i); }
+        parts.push(part);
+        Ok(Some(i))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Known::{Over, Plus, Times}, Part::{Atom, Two}, Term};
+
+    #[test]
+    fn changing_one_number_reuses_the_sum_on_both_sides() {
+        // z = x + y. First a line in x, then z * z, which needs trials.
+        let mut term = Term(vec![Atom(0), Atom(1), Two(Plus, 0, 1), Two(Plus, 2, 2)]);
+        let line = term.line(0, &[2, 3]).unwrap();
+        assert_eq!((line.times, line.rest), (2, 6));
+        assert_eq!(term.value(&[2, 3]), Some(10));
+        term.0[3] = Two(Times, 2, 2);
+        assert!(term.line(0, &[2, 3]).is_none());
+        let trial = term.about(0, &[2, 3]).unwrap();
+        assert_eq!(trial.value(&[4, 8]), Some(49));
+        assert_eq!(term.value(&[4, 8]), Some(144));
+        assert_eq!(trial.value(&[u128::MAX, 8]), None);
+        term.0.push(Two(Over, 3, 1));
+        assert_eq!(term.value(&[4, 0]), None);
+        assert_eq!(term.about(1, &[u128::MAX, 1]).unwrap().value(&[0, 1]), None);
     }
 }

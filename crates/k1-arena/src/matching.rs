@@ -45,6 +45,28 @@ impl Arena {
             })).collect::<Result<_>>().map(Some)
         })
     }
+    /// Like [`Arena::matching`], constructing inputs directly as arena IDs and
+    /// reading back noted `(under, left, right)` pairs before scratch rewind.
+    pub fn matching_with<S, R>(
+        &mut self,
+        params: u16,
+        holes: &[usize],
+        fuel: &mut Fuel,
+        state: &mut S,
+        build: impl FnOnce(&mut S, &mut Arena) -> Result<(Vec<E>, E, E)>,
+        read: impl FnOnce(&mut S, &Arena, &[(Vec<E>, E, E)]) -> Result<R>,
+    ) -> Result<Option<R>> {
+        self.transaction_metered(params, fuel, |c| {
+            let (ctx, a, b) = build(state, c.db)?;
+            c.db.validate_ids(&[a, b])?;
+            c.enter_ids(&ctx)?;
+            let holes = holes.iter().map(|&i| c.vm.ctx.get(i).map(|l| l.var).ok_or(Error::Unbound(0))).collect::<Result<_>>()?;
+            c.open = Some(Open { holes, outer: ctx.len(), noted: vec![], apart: false });
+            if !c.same_closed(a, b)? { return Ok(None); }
+            let noted = c.open.take().map_or(vec![], |o| o.noted);
+            read(state, c.db, &noted).map(Some)
+        })
+    }
 }
 
 impl Checker<'_> {

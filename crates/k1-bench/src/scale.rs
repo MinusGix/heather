@@ -510,6 +510,109 @@ pub const SCALE_CASES: &[ScaleCase] = &[
         },
     },
     ScaleCase {
+        name: "ground/postponed match args",
+        bucket: "tactics",
+        unit: "ctor",
+        imports: &["std::word", "std::tactic::ground"],
+        sizes: &[4, 8, 16, 32],
+        expected_max_slope: 1.35,
+        budget_us_per_unit: 300.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            // Like Outline::step_right, only the argument after both proofs
+            // identifies the constructor. Each arm has a large context.
+            let ctors = join(n, ", ", |i| format!("K{i}(w: u64)"));
+            let arms = join(n, ", ", |i| format!("K{i}(_) => Unit"));
+            let fields = join(n, ", ", |i| format!("f{i}: x = x"));
+            let hyps = join(n, ", ", |i| format!("h{i}: x = x"));
+            format!(
+                "inductive Op {{ {ctors} }}\n\
+                 fn valid(o: Op) → Sort {{ match o {{ {arms} }} }}\n\
+                 struct Ctx(x: u64) {{ {fields} }}\n\
+                 theorem use_ok(o: Op, p: valid(o), q: valid(o), e: o = o): Unit {{ () }}\n\
+                 theorem t(x: u64, c: Ctx(x), {hyps}, o: Op, e: o = o): Unit {{\n\
+                 \x20   match o {{ _ => use_ok(_, by ground, by ground, e) }}\n\
+                 }}\n"
+            )
+        },
+    },
+    ScaleCase {
+        name: "ground/wide record projection",
+        bucket: "tactics",
+        unit: "field",
+        imports: &["std::word", "std::tactic::ground", "std::data::list::mem"],
+        sizes: &[4, 8, 16, 32],
+        expected_max_slope: 1.35,
+        budget_us_per_unit: 400.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            // Projecting f0 needs neither the list searches nor the proofs about them.
+            let fields = join(n, ", ", |i| format!("f{i}: Bool"));
+            let rest = join(n - 1, ", ", |i| format!("f{}: xs.any(λ x => x == {i})", i + 1));
+            let claims = join(n - 1, ", ", |i| format!("p{i}: build(xs, b).f{} = false", i + 1));
+            format!(
+                "struct Head {{ {fields} }}\n\
+                 fn build(xs: List<u64>, b: Bool) → Head {{ Head {{ f0: b, {rest} }} }}\n\
+                 struct Ctx(xs: List<u64>, b: Bool) {{ {claims} }}\n\
+                 theorem t(xs: List<u64>, b: Bool, c: Ctx(xs, b), h: b = true): build(xs, b).f0 = true {{\n\
+                 \x20   by ground(h, build, List::any)\n\
+                 }}\n"
+            )
+        },
+    },
+    ScaleCase {
+        name: "ground/rules in wide context",
+        bucket: "tactics",
+        unit: "eq",
+        imports: &["std::word", "std::tactic::ground"],
+        sizes: &[8, 16, 32, 64],
+        expected_max_slope: 1.45,
+        budget_us_per_unit: 400.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            // Only the chain matters. None of the quantified rules fits a link.
+            let vars = join(n, ", ", |i| format!("a{i}"));
+            let hyps = join(n, ", ", |i| format!("h{i}: g({i}) = y({i})"));
+            let links = join(n, ", ", |i| format!("e{i}: a{i} = a{}", i + 1));
+            let given = join(n, ", ", |i| format!("e{i}"));
+            let rules = join(4, ", ", |i| format!("r{i}: ∀ z: Nat, k{i}(z) = z"));
+            format!(
+                "theorem t(f, g, y, k0, k1, k2, k3: Nat → Nat, {rules}, {vars}, a{n}: Nat,\n\
+                 \x20   {hyps}, {links}): f(a0) = f(a{n}) {{ by ground(r0, r1, r2, r3, {given}) }}\n"
+            )
+        },
+    },
+    ScaleCase {
+        name: "ground/reversed equalities",
+        bucket: "tactics",
+        unit: "eq",
+        imports: &["std::tactic::ground"],
+        sizes: &[8, 16, 32, 64, 96],
+        expected_max_slope: 1.45,
+        budget_us_per_unit: 400.0,
+        budget_bytes_per_unit: None,
+        source: |n| {
+            // Each link would rewrite the right side of the one before.
+            let vars = join(n + 1, ", ", |i| format!("a{i}"));
+            let links = join(n, ", ", |i| format!("e{i}: a{} = a{}", n - i, n - i - 1));
+            let given = join(n, ", ", |i| format!("e{i}"));
+            format!(
+                "theorem t<A>(f: A → A, {vars}: A, {links}): f(a0) = f(a{n}) {{ by ground({given}) }}\n"
+            )
+        },
+    },
+    ScaleCase {
+        name: "ground/shared sums",
+        bucket: "tactics",
+        unit: "double",
+        imports: &["std::num::nat", "std::tactic::ground"],
+        sizes: &[2, 4, 8, 12, 16, 24, 32],
+        expected_max_slope: 1.45,
+        budget_us_per_unit: 500.0,
+        budget_bytes_per_unit: None,
+        source: super::shared_sums,
+    },
+    ScaleCase {
         name: "tactics/positivity quotients",
         bucket: "tactics",
         unit: "div",
@@ -557,6 +660,28 @@ pub const SCALE_CASES: &[ScaleCase] = &[
                 "theorem t(x: BitVec({n})): BitVec::neg(x) == BitVec::add(BitVec::complement(x), BitVec::of_nat(1)) {{ by bv_decide }}\n"
             )
         },
+    },
+    ScaleCase {
+        name: "tactics/bv_decide carry out",
+        bucket: "tactics",
+        unit: "bit",
+        imports: &["std::tactic::bv_decide"],
+        sizes: &[8, 16, 32, 64, 128],
+        expected_max_slope: 1.8,
+        budget_us_per_unit: 1000.0,
+        budget_bytes_per_unit: Some(2048.0),
+        source: super::carry_out,
+    },
+    ScaleCase {
+        name: "tactics/bv_decide shared sums",
+        bucket: "tactics",
+        unit: "doubling",
+        imports: &["std::tactic::bv_decide"],
+        sizes: &[2, 4, 8, 12, 16, 24],
+        expected_max_slope: 1.5,
+        budget_us_per_unit: 1000.0,
+        budget_bytes_per_unit: Some(2048.0),
+        source: super::shared_word_sums,
     },
     // --- Bucket C: Elaborator per-decl floor & constant factors ---
     ScaleCase {
@@ -900,24 +1025,11 @@ pub const SCALE_CASES: &[ScaleCase] = &[
         bucket: "elab",
         unit: "var",
         imports: &["std::word", "std::core::loop"],
-        sizes: &[2, 4, 8, 16],
+        sizes: &[2, 4, 8, 16, 32, 64],
         expected_max_slope: 1.8,
         budget_us_per_unit: 2000.0,
         budget_bytes_per_unit: None,
-        source: |n| {
-            let mut s = String::from("fn run(lim: u64) → u64 {\n    let mut i: u64 := 0;\n");
-            for k in 0..n {
-                writeln!(s, "    let mut s{k}: u64 := {k};").unwrap();
-            }
-            writeln!(s, "    while i < lim decreases lim.to_nat() - i.to_nat() {{").unwrap();
-            for k in 0..n {
-                writeln!(s, "        s{k} := s{k} + i;").unwrap();
-            }
-            writeln!(s, "        i := i + 1;\n    }}").unwrap();
-            let ret = join(n, " + ", |k| format!("s{k}"));
-            writeln!(s, "    {ret}\n}}").unwrap();
-            s
-        },
+        source: super::while_state,
     },
     ScaleCase {
         name: "elab/have chain",
@@ -941,7 +1053,7 @@ pub const SCALE_CASES: &[ScaleCase] = &[
         bucket: "elab",
         unit: "arm",
         imports: &["std::word"],
-        sizes: &[2, 4, 8, 16],
+        sizes: &[2, 4, 8, 16, 32, 64],
         expected_max_slope: 1.8,
         budget_us_per_unit: 2000.0,
         budget_bytes_per_unit: None,
@@ -1288,8 +1400,7 @@ fn run_imported_case(
                     let seg_bytes = ext
                         .modules
                         .get(&mod_name)
-                        .and_then(|s| fs::metadata(s.path()).ok())
-                        .map_or(0, |m| m.len() as usize);
+                        .map_or(0, |s| s.disk_bytes() as usize);
                     if work < best_work {
                         best_work = work;
                         best_import = imp;

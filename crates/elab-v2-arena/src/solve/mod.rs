@@ -55,9 +55,16 @@ macro_rules! nodes {
             pub fn kernel_expr(&mut self, x: ExprId, memo: &mut HashMap<ExprId, heather_k1::Expr>, depth: usize) -> Result<heather_k1::Expr> {
                 self.tick(depth)?;
                 if let Some(t) = memo.get(&x) { return Ok(t.clone()) }
+                let alone = self.stands_alone(x);
+                if alone && let Some(t) = self.sent.get(x) {
+                    memo.insert(x, t.clone());
+                    return Ok(t);
+                }
                 let node = self.get(x);
                 for y in node.children() { self.kernel_expr(y, memo, depth + 1)?; }
                 let t = self.kernel_node(node, |y, _| memo[&y].clone())?;
+                let t = self.questions.only(t);
+                if alone && !t.has_univ_params() { self.sent.insert(x, t.clone()); }
                 memo.insert(x, t.clone());
                 Ok(t)
             }
@@ -165,7 +172,7 @@ macro_rules! nodes {
                             Err(_) => return Ok(None),
                         };
                         let t = self.questions.only(t);
-                        if alone { self.sent.insert(cur, t.clone()); }
+                        if alone && !t.has_univ_params() { self.sent.insert(cur, t.clone()); }
                         sent.insert(cur, t);
                     } else {
                         visited += 1;
@@ -326,14 +333,24 @@ pub(crate) struct Awaited {
     pub found: ExprId,
     pub ctx: Vec<(Option<heather_syntax_v2::SymId>, ExprId)>,
 }
+/// Which assignment should make us try an equation again. Instances
+/// also watch both sides, but can remain pending when trying a guess.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WaitFor {
+    Any,
+    Instance,
+    Heads([Option<MetaId>; 2]),
+}
+
 pub(crate) struct Equation {
     /// What it is a part of, for the message if it fails.
     pub(crate) about: Option<std::sync::Arc<Awaited>>,
     /// The kernel compares these sides anyway, so they only matter while they
     /// have holes.
     pub(crate) proof: bool,
-    /// Whether this waits for an instance that hasn't been found yet.
-    pub(crate) instance: bool,
+    /// The assignments in force when the watches were installed.
+    assigned: usize,
+    waiting_for: WaitFor,
     pub(crate) scope: Vec<ExprId>,
     pub(crate) lhs: ExprId,
     pub(crate) rhs: ExprId,
@@ -446,6 +463,9 @@ pub(crate) struct Arena {
     /// binders above it. A value put under a binder is copied, and without
     /// this once for every path to each of its parts.
     pub(crate) moved: Memo<(u64, u64), ExprId>,
+    /// A decrease proved before a chain of guards is usually enough for
+    /// all the remaining calls. Undo these entries with their expressions.
+    pub(crate) decreases: Vec<super::decreases::Decrease>,
     /// The bodies of definitions and the types in signatures, at a list of
     /// universes. They are graphs, and unfolded again and again.
     pub(crate) imported: Memo<(k1_arena::ExprId, u32), ExprId>,
@@ -453,6 +473,8 @@ pub(crate) struct Arena {
     pub(crate) heads: Memo<ExprId, ExprId>,
     /// Closed terms without holes, as the kernel has them.
     pub(crate) sent: Memo<ExprId, heather_k1::Expr>,
+    /// Closed level-constant terms without holes, as flat `QuestionPool` IDs.
+    pub(crate) sent_q: Memo<ExprId, super::ask::QId>,
     pub(crate) questions: super::ask::Questions,
     /// The instances that were tried in this declaration and don't fit, each with
     /// the type and the instances that were in scope.
@@ -502,7 +524,7 @@ pub(crate) struct Mark(
     super::levels::Mark,
     (usize, usize, usize),
     (usize, usize),
-    [usize; 4],
+    [usize; 6],
 );
 
 impl Arena {
@@ -514,7 +536,14 @@ impl Arena {
             self.levels.mark(),
             (self.waiting.len(), self.watches.len(), self.retired.len()),
             (self.renamed.len(), self.links.len()),
-            [self.moved.order.len(), self.imported.order.len(), self.heads.order.len(), self.sent.order.len()],
+            [
+                self.moved.order.len(),
+                self.imported.order.len(),
+                self.heads.order.len(),
+                self.sent.order.len(),
+                self.sent_q.order.len(),
+                self.decreases.len(),
+            ],
         )
     }
     /// Snapshot of arena growth/trail counters for pruning rollback-safe declaration-local caches.
@@ -573,11 +602,13 @@ impl Arena {
         (self.levels.fuel, self.next_ask) = fuel;
         (self.parts, self.normal, self.decided, self.abandoned) = (parts, normal, decided, abandoned);
     }
-    pub(crate) fn forget(&mut self, [moved, imported, heads, sent]: [usize; 4]) {
+    pub(crate) fn forget(&mut self, [moved, imported, heads, sent, sent_q, decreases]: [usize; 6]) {
         self.moved.truncate(moved);
         self.imported.truncate(imported);
         self.heads.truncate(heads);
         self.sent.truncate(sent);
+        self.sent_q.truncate(sent_q);
+        self.decreases.truncate(decreases);
     }
     pub(crate) fn imported(&self, x: k1_arena::ExprId, args: u32) -> Option<ExprId> { self.imported.get((x, args)) }
     pub(crate) fn remember_import(&mut self, x: k1_arena::ExprId, args: u32, y: ExprId) { self.imported.insert((x, args), y); }
@@ -660,7 +691,7 @@ impl Arena {
         self.nodes.capacity() <= 1024 && self.watches.capacity() <= 1024
     }
     pub fn reset(&mut self) {
-        self.rollback(Mark(0, 0, 0, Default::default(), Default::default(), (0, 0), [0; 4]));
+        self.rollback(Mark(0, 0, 0, Default::default(), Default::default(), (0, 0), [0; 6]));
         self.questions.clear();
         self.misfits.clear();
         self.stated = 0;
@@ -716,7 +747,7 @@ impl Arena {
     /// How many equations wait for a hole.
     pub(crate) fn open_count(&self) -> usize { self.waiting.len() - self.retired.len() }
     /// How many equations wait for something other than an unresolved instance.
-    pub(crate) fn open_other(&self) -> usize { self.waiting.iter().filter(|eq| eq.active && !eq.instance).count() }
+    pub(crate) fn open_other(&self) -> usize { self.waiting.iter().filter(|eq| eq.active && eq.waiting_for != WaitFor::Instance).count() }
     /// Whether every universe in a term is known.
     pub(crate) fn knows_levels(&mut self, x: ExprId) -> Result<bool> {
         if self.levels.finish().is_ok() { return Ok(true) }

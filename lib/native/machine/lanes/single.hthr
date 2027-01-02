@@ -244,7 +244,8 @@ namespace Native::Spread {
     theorem upper_half(v: Bits(128)):
         ShuffleOp::apply(BitVec::of_nat(238), v, ShuffleOp::pshufd).lane(64, 0) = v.lane(64, 1)
     {
-        by bv_decide
+        have lane: ∀ y: Bits(128), Down(64, y, v) → y.lane(64, 0) = v.lane(64, 1) := λ y h => h;
+        lane(_, down64(v))
     }
 
     fn half_of_it(upper: Bool) → ℕ { way(upper, 1, 0) }

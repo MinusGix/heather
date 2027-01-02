@@ -6,7 +6,7 @@ use super::{HashMap, loops, print::Itself,
     Lends, Parameter, Result, Scratch, Span, ensure, k, omega, s,
 };
 mod call;
-pub(super) use call::Measured;
+pub(super) use call::{Decrease, Measured};
 mod group;
 pub(super) use group::NO_MEASURE;
 mod order;
@@ -125,6 +125,7 @@ fn wrapper(order: &Order, ret_level_k: KL, doms_k: &[KE],
 
 /// The universe of a type in this context.
 fn sort_of(env: &dyn heather_k1_tactics::KernelEnv, universes: u16, ctx: &[KE], ty: &KE) -> Result<KL> {
+    if matches!(**ty, Nat) { return Ok(KL::zero()) }
     let mut sort = env.infer(universes, &kbind(ctx, ty.clone(), true), GAS)?;
     for _ in ctx {
         let Pi(_, b) = &*sort else { return Err("expected a sort".into()) };
