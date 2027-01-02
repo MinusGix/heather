@@ -1,0 +1,90 @@
+// One subject names the exact bytes and the parser for their
+// storage class. Keep a successful structured read in the
+// conclusion, including for static and static inline functions.
+export import self::parsed;
+export import examples::c::flow::agreement;
+import std::core::result;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Syntax {
+    struct Subject {
+        types: Types,
+        local: Option<Bool>,
+        id: Text,
+        text: Text,
+    }
+
+    namespace Subject(q: Subject) {
+        fn analyze(imports: List<Prototype>) → Option<Body> {
+            let d <- whole_text(reader(q.types, imports, q.local), q.text);
+            if d.id == q.id { d.elaborate() } else { None }
+        }
+
+        fn Reads(f: Function) → Sort {
+            read_as(q.types, f.sig.imports, q.local, q.id, q.text) = Some(f)
+        }
+
+        theorem mapped(imports: List<Prototype>):
+            q.analyze(imports).map(Body::graph) = read_as(q.types, imports, q.local, q.id, q.text)
+        {
+            match q {
+                Subject::mk(env, local, id, text) => match local {
+                    None => Refl(),
+                    Some(hint) => {
+                        rw(analyze, read_as, read_internal, reader);
+                        match whole_text(internal(env, imports, hint), text) {
+                            None => Refl(),
+                            Some(d) => {
+                                match (d.id == id: Bool) {
+                                    true => Refl(),
+                                    false => Refl(),
+                                }
+                            },
+                        }
+                    },
+                },
+            }
+        }
+
+        fn Origin(f: Function) → Sort {
+            ∃ stmt: Statement(f.sig), ∃ closed: stmt.closed() = true,
+                q.analyze(f.sig.imports) = Some(Body::mk(f.sig, stmt, closed)) ∧ stmt.emit(0, stmt.size()) = f.code
+        }
+
+        theorem origin(f: Function, got: q.Reads(f)): q.Origin(f) {
+            have found := q.mapped(f.sig.imports).trans(got);
+            have ⟨b, seen, same⟩ := Option::map_split(q.analyze(f.sig.imports), Body::graph, f, found);
+            have from: q.analyze(b.sig.imports) = Some(b) := {
+                have imports: b.sig.imports = f.sig.imports := cong_fn(λ v => v.sig.imports, same);
+                rw(imports);
+                seen
+            };
+            j(same, λ g _ => q.Origin(g), ⟨b.stmt, b.closed, from, Refl()⟩)
+        }
+
+        fn Only(s: Signature, links: Links(s), args: Args(s), value: BitVec(s.result)) → Sort {
+            ∃ stmt: Statement(s), ∃ closed: stmt.closed() = true,
+                q.analyze(s.imports) = Some(Body::mk(s, stmt, closed))
+                    ∧ ((out: Result<BitVec(s.result), Fault>) → (Flow::Runs(stmt, links, args, out) ↔ out = Ok(value)))
+        }
+
+        theorem leaf(
+            f: Function,
+            got: q.Reads(f),
+            links: Links(f.sig), args: Args(f.sig), value: BitVec(f.sig.result),
+            ran: f.Ends(args, Ok(value)),
+        ): q.Only(f.sig, links, args, value) {
+            have ⟨stmt, closed, seen, same⟩ := q.origin(f, got);
+            let actual := Function::of_body(f.sig, stmt, closed);
+            have here: actual.Linked(links, args, Ok(value)) :=
+                j(same.symm, λ cs _ => Function::mk(f.sig, cs).Linked(links, args, Ok(value)),
+                    Flow::link(f, links, args, Ok(value), ran));
+            let agree := Flow::agrees(stmt, closed, links, args);
+            ⟨stmt, closed, seen, λ out => ⟨
+                λ other => actual.linked_unique(links, args, agree(out).mp(other), here),
+                λ eq => { rw(eq); agree(Ok(value)).mpr(here) },
+            ⟩⟩
+        }
+    }
+}

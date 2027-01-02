@@ -1,0 +1,65 @@
+// Lift a comparison of two unsigned arguments to the exact
+// behavior of the statement tree read from a source file.
+export import examples::c::tactic::choose;
+export import examples::c::syntax::subject;
+import std::core::result;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Select {
+    fn sig(w: ℕ) → Signature { Signature::mk([Param::word(w), Param::word(w)], [], w, []) }
+
+    fn left(w: ℕ) → Expr(sig(w).scope(), w) { Expr::param(w, HList::In::of_get(0)) }
+
+    fn right(w: ℕ) → Expr(sig(w).scope(), w) { Expr::param(w, HList::In::of_get(1)) }
+
+    fn Extremum(q: Source::Syntax::Subject, w: ℕ, order: Order) → Sort {
+        (x, y: BitVec(w)) → q.Only(sig(w), (), (x, y, ()), order.answer(x, y))
+    }
+
+    class Correct(w: ℕ, order: Order, f: Function) {
+        proof: (q: Source::Syntax::Subject) → q.Reads(f) → Extremum(q, w, order),
+    }
+
+    inst fn direct(
+        { w: ℕ },
+        { order: Order },
+        { t: Test(sig(w).scope()) },
+        inst choice: Chooses(sig(w).scope(), w, t, left(w), right(w), order),
+    ) → Correct(w, order, entry(sig(w), t, left(w), right(w))) {
+        Correct::mk(λ q got x y => q.leaf(entry(sig(w), t, left(w), right(w)), got, (), (x, y, ()), order.answer(x, y),
+            c_choose(sig(w), (x, y, ()), t, left(w), right(w), order, x, y, choice := choice)))
+    }
+
+    inst fn reverse(
+        { w: ℕ },
+        { order: Order },
+        { t: Test(sig(w).scope()) },
+        inst choice: Chooses(sig(w).scope(), w, t, right(w), left(w), order),
+    ) → Correct(w, order, entry(sig(w), t, right(w), left(w))) {
+        Correct::mk(λ q got x y => q.leaf(entry(sig(w), t, right(w), left(w)), got, (), (x, y, ()), order.answer(x, y), {
+            rw(order.comm(x, y));
+            c_choose(sig(w), (x, y, ()), t, right(w), left(w), order, y, x, choice := choice)
+        }))
+    }
+
+    fn Equivalent(p, q: Source::Syntax::Subject, w: ℕ) → Sort {
+        (x, y: BitVec(w)) → ∃ v: BitVec(w), p.Only(sig(w), (), (x, y, ()), v) ∧ q.Only(sig(w), (), (x, y, ()), v)
+    }
+
+    theorem agree(
+        { p, q: Source::Syntax::Subject }, { w: ℕ }, { order: Order },
+        a: Extremum(p, w, order),
+        b: Extremum(q, w, order),
+    ): Equivalent(p, q, w) {
+        λ x y => ⟨order.answer(x, y), a(x, y), b(x, y)⟩
+    }
+}
+
+theorem c_extremum(
+    q: C::Source::Syntax::Subject, w: ℕ, order: C::Select::Order, f: C::Function,
+    parsed: q.Reads(f),
+    inst rule: C::Select::Correct(w, order, f),
+): C::Select::Extremum(q, w, order) {
+    rule.proof(q, parsed)
+}

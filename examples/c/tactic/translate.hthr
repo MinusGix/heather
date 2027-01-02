@@ -1,0 +1,41 @@
+// Infer a statement from the checked syntax, independently of
+// any graph supplied by another front end. Keep the equation.
+export import self::statements;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Source::Typing {
+    struct Translation(d: Definition) {
+        stmt: Statement(d.signature()),
+        eq: d.statements() = Some(stmt),
+    }
+}
+
+fn c_translate(
+    d: C::Source::Definition,
+    { s: C::Statement(d.signature()) },
+    distinct: OrSay(C::Source::Typing::unique(d) = true, "duplicate parameter, local or imported name") := by compute,
+    inst body: C::Source::Typing::Typed(d.bindings(), [], d.body, s),
+) → C::Source::Typing::Translation(d) {
+    C::Source::Typing::Translation::mk(s, c_statements(d, s, distinct, body := body))
+}
+
+// When names occur many times, share a proposed table of slots.
+// The application of c_statements still checks it against the body.
+namespace C::Source::Typing {
+    struct InScope(b: Bindings, c: Command) {
+        stmt: Statement(b.signature()),
+        valid: Typed(b, [], c, stmt),
+    }
+}
+
+fn c_in_scope(
+    b: C::Source::Bindings,
+    c: C::Source::Command,
+    { s: C::Statement(b.signature()) },
+    inst stmt: C::Source::Typing::Typed(b, [], c, s),
+) → C::Source::Typing::InScope(b, c) {
+    C::Source::Typing::InScope::mk(s, stmt)
+}

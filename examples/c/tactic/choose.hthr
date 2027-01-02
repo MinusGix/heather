@@ -1,0 +1,74 @@
+// Negating a test swaps the branches. This covers <= and >=
+// using the strict tests already used by the graph reader.
+export import examples::c::select::order;
+import std::core::result;
+import std::core::bool;
+
+namespace C::Select {
+    class Chooses(s: Scope, w: ℕ, t: Test(s), a, b: Expr(s, w), order: Order) {
+        result: (args: s.Values()) → (env: s.Env()) → (x, y: BitVec(w)) →
+            a.eval(args, env) = Ok(x)
+                → b.eval(args, env) = Ok(y)
+                → ∃ bit: Bool, t.eval(args, env) = Ok(bit) ∧ (if bit { x } else { y }) = order.answer(x, y),
+    }
+
+    inst fn smaller(
+        { s: Scope },
+        { w: ℕ },
+        { t: Test(s) },
+        { a, b: Expr(s, w) },
+        inst below: Before(s, w, t, a, b),
+    ) → Chooses(s, w, t, a, b, Order::minimum) {
+        Chooses::mk(λ args env x y left right =>
+            ⟨x.unsigned_lt_bit(y), below.bit(args, env, x, y, left, right), least(x, y)⟩)
+    }
+
+    inst fn larger(
+        { s: Scope },
+        { w: ℕ },
+        { t: Test(s) },
+        { a, b: Expr(s, w) },
+        inst above: Before(s, w, t, b, a),
+    ) → Chooses(s, w, t, a, b, Order::maximum) {
+        Chooses::mk(λ args env x y left right =>
+            ⟨y.unsigned_lt_bit(x), above.bit(args, env, y, x, right, left), most(x, y)⟩)
+    }
+
+    theorem swap<A>(bit: Bool, x, y: A): (if ! bit { x } else { y }) = (if bit { y } else { x }) {
+        match bit {
+            false => Refl(),
+            true => Refl(),
+        }
+    }
+
+    inst fn negate(
+        { s: Scope },
+        { w: ℕ },
+        { t: Test(s) },
+        { a, b: Expr(s, w) },
+        { order: Order },
+        inst prior: Chooses(s, w, t, b, a, order),
+    ) → Chooses(s, w, Test::neg(t), a, b, order) {
+        Chooses::mk(λ args env x y left right => {
+            have ⟨bit, seen, value⟩ := prior.result(args, env, y, x, right, left);
+            have opposite: Test::neg(t).eval(args, env) = Ok(! bit) := {
+                rw(Test::eval, Test::evaluate) in seen;
+                rw(Test::eval, Test::evaluate, seen);
+                Refl()
+            };
+            ⟨! bit, opposite, swap(bit, x, y).trans(value).trans(order.comm(y, x))⟩
+        })
+    }
+}
+
+theorem c_choose(
+    s: C::Signature, args: C::Args(s), t: C::Test(s.scope()), a, b: C::Expr(s.scope(), s.result),
+    order: C::Select::Order, x, y: BitVec(s.result),
+    left: a.eval(args, C::Select::empty(s)) = Ok(x) := by compute,
+    right: b.eval(args, C::Select::empty(s)) = Ok(y) := by compute,
+    inst choice: C::Select::Chooses(s.scope(), s.result, t, a, b, order),
+): C::Select::entry(s, t, a, b).Ends(args, Ok(order.answer(x, y))) {
+    have ⟨bit, seen, same⟩ := choice.result(args, C::Select::empty(s), x, y, left, right);
+    rw(-same);
+    C::Select::pick(s := s, t := t, a := a, b := b, args := args, seen, left, right)
+}

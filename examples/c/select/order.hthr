@@ -1,0 +1,70 @@
+// A strict comparison can implement either extremum. The value
+// for equal words is independent of the branch actually taken.
+export import self::branch;
+import std::core::result;
+import std::data::bitvec::order;
+import std::num::nat;
+
+namespace C::Select {
+    inductive Order {
+        minimum,
+        maximum,
+    }
+
+    fn Order::answer({ w: ℕ }, order: Order, x, y: BitVec(w)) → BitVec(w) {
+        match order {
+            minimum => x.umin(y),
+            maximum => x.umax(y),
+        }
+    }
+
+    theorem Order::comm({ w: ℕ }, order: Order, x, y: BitVec(w)): order.answer(x, y) = order.answer(y, x) {
+        match order {
+            minimum => BitVec::umin_comm(x, y),
+            maximum => BitVec::umax_comm(x, y),
+        }
+    }
+
+    theorem least({ w: ℕ }, x, y: BitVec(w)): (if x.unsigned_lt_bit(y) { x } else { y }) = x.umin(y) {
+        match h: x.unsigned_lt_bit(y) {
+            true =>
+                BitVec::to_nat_inj(min_eq_l(_, _, le_of_lt(le_of_leb(h))).symm.trans(BitVec::to_nat_umin(x, y).symm)),
+            false =>
+                BitVec::to_nat_inj(min_eq_r(_, _, le_of_not_lt(_, _, not_le_of_leb(h))).symm.trans(BitVec::to_nat_umin(x, y).symm)),
+        }
+    }
+
+    theorem most({ w: ℕ }, x, y: BitVec(w)): (if y.unsigned_lt_bit(x) { x } else { y }) = x.umax(y) {
+        match h: y.unsigned_lt_bit(x) {
+            true =>
+                BitVec::to_nat_inj(max_eq_l(_, _, le_of_lt(le_of_leb(h))).symm.trans(BitVec::to_nat_umax(x, y).symm)),
+            false =>
+                BitVec::to_nat_inj(max_eq_r(_, _, le_of_not_lt(_, _, not_le_of_leb(h))).symm.trans(BitVec::to_nat_umax(x, y).symm)),
+        }
+    }
+
+    class Before(s: Scope, w: ℕ, t: Test(s), a, b: Expr(s, w)) {
+        bit: (args: s.Values()) → (env: s.Env()) → (x, y: BitVec(w)) →
+            a.eval(args, env) = Ok(x)
+                → b.eval(args, env) = Ok(y)
+                → t.eval(args, env) = Ok(x.unsigned_lt_bit(y)),
+    }
+
+    inst fn lt({ s: Scope }, { w: ℕ }, { a, b: Expr(s, w) }) → Before(s, w, Test::less(w, a, b), a, b) {
+        Before::mk(λ args env x y left right => {
+            rw(Expr::eval) in left;
+            rw(Expr::eval) in right;
+            rw(Test::eval, Test::evaluate, left, right);
+            Refl()
+        })
+    }
+
+    inst fn gt({ s: Scope }, { w: ℕ }, { a, b: Expr(s, w) }) → Before(s, w, Test::greater(w, b, a), a, b) {
+        Before::mk(λ args env x y left right => {
+            rw(Expr::eval) in left;
+            rw(Expr::eval) in right;
+            rw(Test::eval, Test::evaluate, left, right);
+            Refl()
+        })
+    }
+}

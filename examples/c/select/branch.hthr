@@ -1,0 +1,43 @@
+// One conditional jump and two returns. The test and return
+// expressions can use any parameters. Their evaluation proofs
+// account for any required range and read conditions.
+export import examples::c::machine;
+import std::core::result;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Select {
+    fn entry(s: Signature, t: Test(s.scope()), a, b: Expr(s.scope(), s.result)) → Function {
+        Function::mk(s, [Instruction::branch(t, 1, 2), Instruction::ret(a), Instruction::ret(b)])
+    }
+
+    fn empty(s: Signature) → Locals(s) { HList::tabulate(F := Local, λ w => None, s.locals) }
+
+    theorem branch(
+        { s: Signature }, { t: Test(s.scope()) }, { a, b: Expr(s.scope(), s.result) }, { args: Args(s) },
+        { taken: Bool },
+        test: t.eval(args, empty(s)) = Ok(taken),
+    ): entry(s, t, a, b).Step(args, start(s), State::running(if taken { 1 } else { 2 }, empty(s))) {
+        have h: (match t.eval(args, empty(s)) {
+            Ok(bit) => State::running(if bit { 1 } else { 2 }, empty(s), s := s),
+            Err(e) => State::stopped(Err(e)),
+        }) = State::running(if taken { 1 } else { 2 }, empty(s)) := { rw(test); Refl() };
+        cong_fn(λ st => Some(st), h)
+    }
+
+    theorem pick(
+        { s: Signature }, { t: Test(s.scope()) }, { a, b: Expr(s.scope(), s.result) }, { args: Args(s) },
+        { taken: Bool }, { x, y: BitVec(s.result) },
+        test: t.eval(args, empty(s)) = Ok(taken),
+        left: a.eval(args, empty(s)) = Ok(x),
+        right: b.eval(args, empty(s)) = Ok(y),
+    ): entry(s, t, a, b).Ends(args, Ok(if taken { x } else { y })) {
+        let f := entry(s, t, a, b);
+        have first := f.ran(args, 0).step(State::running(if taken { 1 } else { 2 }, empty(s)),
+            branch(s := s, t := t, a := a, b := b, args := args, test));
+        match taken {
+            true => first.step(State::stopped(Ok(x)), cong_fn(λ v => Some(State::stopped(v, s := s)), left)),
+            false => first.step(State::stopped(Ok(y)), cong_fn(λ v => Some(State::stopped(v, s := s)), right)),
+        }
+    }
+}
