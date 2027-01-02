@@ -34,6 +34,10 @@ list, cursor and incoming alignment.
 
 ## Infer a contract from one file
 
+If you already have an import, [ask a new question](ask.md) such as
+`p->active.count == old + 1` or `keep p->data`. One session can check
+several claims against the same files and objects.
+
 Start with a preprocessed C function in the [supported fragment](#scope).
 For example, [`describe`](packet/before.c) stores its arguments into
 three fields of a packet. Run from the repository root with the
