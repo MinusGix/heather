@@ -32,6 +32,87 @@ the catalog. [Stride](stride.hthr) proves a padding countdown computes
 the same layout as the ordinary remainder calculation for **any** field
 list, cursor and incoming alignment.
 
+## Infer a contract from one file
+
+Start with a preprocessed C function in the [supported fragment](#scope).
+For example, [`describe`](packet/before.c) stores its arguments into
+three fields of a packet. Run from the repository root with the
+[usual tools](../README.md). Use a fresh output directory.
+
+```sh
+python3 examples/c/record_edits.py examples/c/record/packet/before.c \
+  --infer --out target/packet-one
+```
+
+This reads one file and proves its effects for both data models
+and arbitrary arguments and heaps. It creates no replacement claim.
+Open `contracts.hthr` to see the typed values, the preconditions
+and theorems. The report gives a short version under `contracts`.
+The four-byte `kind` and eight-byte pointer have the same widths on
+both models. `length` takes eight bytes on Linux and four on Windows.
+
+To include actual machine code, give the compiler or an existing
+object. The first command builds five objects. The second checks the
+selected function in one of the same objects without recompiling it.
+
+```sh
+python3 examples/c/record_edits.py examples/c/record/packet/before.c \
+  --infer --compile all --require-both --controls --out target/packet-builds
+python3 examples/c/record_edits.py examples/c/record/packet/before.c \
+  --infer --model lp64 --object target/packet-builds/linux-gcc-before.o \
+  --require-both --out target/packet-existing
+```
+
+| File | What to look for |
+| --- | --- |
+| `comparison.hthr` | The input bytes, declarations, proposed layouts and `loads`. In a single-file proof `Old` names the only program. |
+| `contracts.hthr` | [The proposed field values](../record_infer.py) and `Inferred::original`. [`c_named`](../tactic/named.hthr) checks every field against the loaded actions. `old_result` proves success and typed final reads under the stated premises. |
+| `objects.hthr` | Object directory, bytes, instructions, request traces, effects and ABI proofs when an object is supplied. |
+| `inferred.hthr` | [`c_dispatch`](#find-the-destination-from-the-c-signature) applies the contract to each object. `InferredCall::old_call` gives actual data requests and a return proof. |
+| `report.json` | Input hashes and configurations, suggested field values, the names of the selected theorems, both replay results and rejected controls. The `entry` field identifies the final module. |
+
+Python proposes the contract from the first body. Heather checks that
+proposal against the file. A caller can inspect a proposed answer
+before deciding whether it specifies the behavior they want. To check
+an independently written expectation, use a [caller proof](#write-a-contract-with-no-offsets).
+A successful run does not establish that the function satisfies an
+unstated requirement.
+
+The inference step supports distinct scalar fields of one destination
+record. It handles arguments, callback and data pointers, record
+addresses, enum constants, zero and unsigned increments or decrements.
+Only counters require the old value of a field. The caller supplies a
+live writable record. The compiled case also needs the ABI arguments,
+loaded code, matching memory, stack separation and permissions described
+[below](#find-the-destination-from-the-c-signature).
+The general comparison still works independently of inference.
+
+## Infer the effect of a replacement
+
+```sh
+python3 examples/c/record_edits.py examples/c/record/before.c \
+  examples/c/record/after.c --infer --compile all --require-both --controls \
+  --out target/inferred-edit
+```
+
+Now the file proof includes both loads, a [revision](#replace-the-body-of-a-complete-file)
+and a shared contract. `Inferred::edited` transfers the first contract
+to the second file. `InferredCall::new_call` applies it to the same
+object as `old_call`. In the example the inferred prior value is
+`prior1`, the input for the second assignment in the original body.
+The returned count is `prior1 + 1` modulo 2⁶⁴ on LP64 or 2³² on LLP64.
+
+| Experiment | Objects | Applications | Roots | Entries checked by both kernels | Rejected controls |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `describe`, original only | 5 | 5 | 82 | 14,810 | 91 |
+| `activate`, original and edit | 10 | 20 | 186 | 15,311 | 172 |
+
+The tests above include 12 and 16 changes to the inferred contracts.
+They omit one effect, replace one assigned value with an arbitrary
+value of the same type or reverse a counter update. The original C
+input remains fixed. Both selected proofs replayed with zero axioms
+or gaps.
+
 ## Read the whole source file
 
 [before.c](before.c) and [after.c](after.c) contain the two assignments

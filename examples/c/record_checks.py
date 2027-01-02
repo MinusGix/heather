@@ -6,6 +6,7 @@ from field_checks import refuses
 from k1 import check, require
 from rapid import slice_proof
 import record_client
+import record_infer
 from record_proof import PREFIX, client
 from record_text import read
 
@@ -210,6 +211,36 @@ namespace C::Source::Records::Comparison::LP64 {"""]
     return len(claims)
 
 
+def inference(tmp):
+    """Infer one contract from one parsed file without assuming a revision."""
+    out = tmp / "single"
+    out.mkdir()
+    file = read(SOURCE)
+    module, base = client(file, None, {"lp64": PROPOSAL}, selectors=True)
+    require("New::" not in module and "theorem same(" not in module, module)
+    (out / "comparison.hthr").write_text(module)
+    guess = record_infer.propose(file, "lp64", PROPOSAL)
+    proposals = {"lp64": guess}
+    parts, roots, report = record_infer.proof(proposals, False, [])
+    require([f["field"] for f in report["lp64"]["fields"]] == ["head->next", "head->count"], report)
+    require(roots == [PREFIX + "LP64::Inferred::" + g for g in ("original", "old_result")], roots)
+    source = out / "contracts.hthr"
+    source.write_text(parts[source.name])
+    wire = source.with_suffix(".k1")
+    check(source, wire=wire, arena_fuel=3_000_000_000)
+    slice_proof(source, wire, [*base, *roots], allow_partial=False, ref_fuel=250_000_000)
+    rejected = record_infer.controls(out, proposals, False)
+    for body, reason in [(b"head->next=tail; tail->count=n;", "one destination"),
+                         (b"head->count=n; head->count++;", "distinct destination")]:
+        try:
+            record_infer.propose(read(change(body)), "lp64", PROPOSAL)
+        except RuntimeError as exc:
+            require(reason in str(exc), exc)
+        else:
+            raise RuntimeError(f"expected to reject contract inference for {body!r}")
+    return len(rejected) + 2
+
+
 def parameters(tmp):
     """Two record parameters have the same type. Only their names distinguish their roles."""
     code = """import self::nodes;
@@ -408,4 +439,4 @@ def exercise(tmp):
         errors = refuses(tmp / f"{goal}.hthr", code, goal, marker="c_record_body")
         require(f"assignment {position}" in errors[0], errors)
     return (len(cases) + len(invalid) + schedule(tmp) + linkage(tmp) + effects(tmp)
-            + contracts(tmp) + members(tmp) + clients(tmp) + parameters(tmp))
+            + contracts(tmp) + members(tmp) + clients(tmp) + parameters(tmp) + inference(tmp))

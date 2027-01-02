@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prove the effect of reordering field assignments in two complete C files."""
+"""Prove the effect of field updates or a change of assignment order in C files."""
 
 import argparse
 from copy import deepcopy
@@ -14,6 +14,7 @@ from rapid import slice_proof
 from read import TARGETS, invoke, sha256
 import record_build
 import record_client
+import record_infer
 from record_layout import proposal
 import record_object
 from record_proof import MODELS, client, observed, symbol
@@ -54,26 +55,30 @@ def controls(out, models):
 
 
 def inspect(before, after, selected):
-    require(before.header == after.header, "expected the same declarations, parameters and function name")
+    require(after is None or before.header == after.header, "expected the same declarations, parameters and function name")
     results = {}
     for model in selected:
         for target in MODELS[model]:
-            for file in (before, after):
+            for file in ((before, after) if after is not None else (before,)):
                 info = proposal(file, target)
                 require(results.setdefault(model, info) == info,
                         f"Clang's declarations or layouts disagree for {model} at {target}")
     return results
 
 
-def run(args, *, application=None, claims=None):
+def run(args, *, application=None, claims=None, infer=False):
     out = args.out
     require(Path.cwd() == ROOT and out.resolve().is_relative_to(ROOT) and not out.exists(),
             "run at the checkout root with a fresh output directory")
-    files = dict(before=args.before, after=args.after)
+    files = dict(before=args.before)
+    if args.after is not None:
+        files["after"] = args.after
     data = {name: p.read_bytes() for name, p in files.items()}
-    before, after = read(data["before"]), read(data["after"])
+    before = read(data["before"])
+    after = read(data["after"]) if "after" in data else None
     models = inspect(before, after, MODELS if args.model == "both" else [args.model])
-    proof, roots = client(before, after, models, selectors=claims is not None or application is not None)
+    proposals = {k: record_infer.propose(before, k, m) for k, m in models.items()} if infer else {}
+    proof, roots = client(before, after, models, selectors=infer or claims is not None or application is not None)
     out.mkdir()
     source = out / "comparison.hthr"
     source.write_text(proof)
@@ -86,12 +91,21 @@ def run(args, *, application=None, claims=None):
         main.write_text(code)
         generated[main] = code
         roots.extend(paths)
+    inferred = None
+    if infer:
+        modules, extra, summary = record_infer.proof(proposals, after is not None, samples)
+        for name, code in modules.items():
+            main = out / name
+            main.write_text(code)
+            generated[main] = code
+        inferred = main.stem
+        roots.extend(extra)
     if application or claims:
         if application:
             code, extra = application.proof(models, samples)
             modules = {"client.hthr": code}
         else:
-            modules, extra = claims.proof(samples)
+            modules, extra = claims.proof(samples, inferred=inferred)
         for name, code in modules.items():
             path = out / name
             path.write_text(code)
@@ -102,6 +116,8 @@ def run(args, *, application=None, claims=None):
     full = check(main, wire=wire, seconds=900, arena_fuel=3_000_000_000)
     replay = slice_proof(main, wire, roots, allow_partial=False, ref_fuel=250_000_000)
     rejected = controls(out, models) if args.controls else []
+    if infer and args.controls:
+        rejected.extend(record_infer.controls(out, proposals, after is not None))
     if samples and args.controls:
         rejected.extend(record_object.controls(out, samples))
     if application and args.controls:
@@ -117,9 +133,15 @@ def run(args, *, application=None, claims=None):
                   source_sha256=sha256(proof.encode()), wire_sha256=sha256(wire.read_bytes()),
                   entry=main.name, generated={p.name: sha256(t.encode()) for p, t in generated.items()},
                   full=full, replay=replay, rejected=rejected, objects=objects)
+    if infer:
+        report["contracts"] = summary
     if claims:
         report["client"] = claims.report(out, modules, extra)
     save(out / "report.json", report)
+    for key, p in proposals.items():
+        print(f"  {key} under the entry conditions in {out / 'contracts.hthr'}")
+        for e in p.entries:
+            print(f"    {e.show()}")
     print(f"Checked {before.header.name} on {', '.join(models)}. Full proof in the arena kernel, "
           f"{len(roots)} selected theorems in both kernels. See {out / 'report.json'}.")
 
@@ -127,15 +149,17 @@ def run(args, *, application=None, claims=None):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("before", type=Path)
-    cli.add_argument("after", type=Path)
+    cli.add_argument("after", type=Path, nargs="?", help="also prove equivalence to this revision")
     cli.add_argument("--out", required=True, type=Path, help="a fresh directory in the checkout")
     cli.add_argument("--model", choices=["both", *MODELS], default="both")
+    cli.add_argument("--infer", action="store_true",
+                     help="propose and prove a named field contract and any compiled calls")
     cli.add_argument("--controls", action="store_true", help="also change layouts and any object claims")
     record_build.options(cli)
     record_client.options(cli)
     try:
         args = cli.parse_args()
-        run(args, claims=record_client.read(args))
+        run(args, claims=record_client.read(args), infer=args.infer)
     except (OSError, RuntimeError, KeyError, ValueError, IndexError, subprocess.SubprocessError) as exc:
         cli.exit(1, f"{exc}\n")
 

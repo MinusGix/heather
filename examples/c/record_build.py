@@ -1,4 +1,4 @@
-"""Build the two exact inputs or load existing objects for record_edits."""
+"""Build the exact inputs or load existing objects for record_edits."""
 
 import os
 from pathlib import Path
@@ -20,7 +20,7 @@ def options(cli):
     cli.add_argument("--opt", choices=["O1", "O2", "O3", "Os"], default="O2",
                      help="optimization level for --compile")
     cli.add_argument("--require-both", action="store_true",
-                     help="require both kernels to check the two complete certificates for every object")
+                     help="require both kernels to check the complete certificates for every object")
 
 
 def command(build):
@@ -69,7 +69,7 @@ def prepare(args, data, header, models):
     samples, objects = [], []
     for i, (path, origin) in enumerate(jobs(args, data, header, models)):
         source = "new" if origin.get("stdin") == "after" else "old"
-        s = record_object.sample(i, path, header, models, source)
+        s = record_object.sample(i, path, header, models, source, paired="after" in data)
         if origin["build"] in BUILDS:
             target = BUILDS[origin["build"]]
             require(s.model == ("lp64" if target == "linux" else "llp64"), "unexpected output target")

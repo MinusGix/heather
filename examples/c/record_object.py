@@ -57,6 +57,7 @@ class Sample:
     ops: list
     order: list
     arguments: list
+    paired: bool = True
 
     @property
     def original(self):
@@ -83,7 +84,8 @@ class Sample:
             checked.extend("C::Object::" + self.original + "::" + name for name in ["assembled", "decoded"])
             if self.directory:
                 checked.append("C::Object::" + self.original + "::checked")
-                checked.extend(records + name for name in ["old_with", "new_with", "old_file", "new_file"])
+                checked.extend(records + name for name in (["old_with", "new_with", "old_file", "new_file"]
+                                                           if self.paired else ["old_with", "old_file"]))
         if self.directory:
             checked.extend("C::Object::Lift::" + self.label + "::" + name for name in ["index", "named"])
         return checked
@@ -152,6 +154,7 @@ class Sample:
         {prog}_with(Program::rule(Object::{self.original}::lines))
     }}"""
 
+        proofs = "\n\n".join(certify(p) for p in (("old", "new") if self.paired else ("old",)))
         return f"""namespace {PREFIX}{self.model.upper()}::{self.label} {{
     fn observed → Object::Straight::Observations(Object::{self.original}::lines) {{
         Object::Straight::Observations::mk({native}::events, {native}::requests)
@@ -170,9 +173,7 @@ class Sample:
         Call::Machine::mk(fits, {native}::body, {native}::checked(run), agrees)
     }}
 
-{certify("old")}
-
-{certify("new")}
+{proofs}
 }}"""
 
     def negative(self):
@@ -202,16 +203,18 @@ namespace {PREFIX}{self.model.upper()}::{self.label} {{
 }}""", goals
 
 
-def sample(i, path, header, models, source):
+def sample(i, path, header, models, source, *, paired=True):
     row, data = record_x86.function(path, header)
     model = "lp64" if row["abi"] == "sysv" else "llp64"
     require(model in models, f"{path} needs --model {model} or both")
-    return Sample(f"Object{i}", model, row, data, source, *record_x86.proposal(row, models[model]))
+    return Sample(f"Object{i}", model, row, data, source, *record_x86.proposal(row, models[model]), paired=paired)
 
 
 def proof(samples):
     parts = [imports(samples)]
-    roots = ["C::Source::Records::Call::Machine::reuse", "C::Source::Records::Call::Verified::source"]
+    roots = ["C::Source::Records::Call::Verified::source"]
+    if any(s.paired for s in samples):
+        roots.insert(0, "C::Source::Records::Call::Machine::reuse")
     if any(s.readers and s.directory for s in samples):
         roots.extend(["Program::rule", "C::Source::Records::Call::Verified::returns"])
     for s in samples:

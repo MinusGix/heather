@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 import re
 
-from assignments import block
+from assignments import Assignment, assignments
 from k1 import require
 from spelling import Proposal, propose, quote
 
@@ -111,7 +111,11 @@ class File:
     spelling: Proposal
     header: Header
     statements: str
-    paths: tuple[tuple[str, ...], ...]
+    effects: tuple[Assignment, ...]
+
+    @property
+    def paths(self):
+        return tuple(e.path for e in self.effects)
 
     def proof(self, side):
         return f"""    namespace {side} {{
@@ -156,4 +160,4 @@ def read(data):
     params = vec(map(binding, split(unit[3:brace - 1], b",")))
     signature = f"Signature::mk(FunctionSpec::{spec}, {ident(unit[1])}, {params})"
     head = Header(tuple(items), unit[1].decode("ascii"), signature, spec, b" ".join(unit[2:brace]))
-    return File(data, spelling, head, *block(unit[brace + 1:-1]))
+    return File(data, spelling, head, *assignments(unit[brace + 1:-1]))

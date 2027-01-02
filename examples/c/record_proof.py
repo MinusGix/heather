@@ -21,11 +21,20 @@ def value_type(ty):
     return f"Type::{kind}({symbol(arg)})"
 
 
+def width(ty, model):
+    kind, arg = ty
+    if kind == "enumeration":
+        return 4
+    if kind == "unsigned":
+        return dict(uchar=1, ushort=2, uint=4, ulong=8 if model == "lp64" else 4, ullong=8)[arg]
+    require(kind in ("opaque", "callback", "pointer"), "expected a scalar field")
+    return 8
+
+
 def leaf_type(ty, model):
     kind, arg = ty
     if kind == "unsigned":
-        width = dict(uchar=1, ushort=2, uint=4, ulong=8 if model == "lp64" else 4, ullong=8)[arg]
-        return f"Init::Kind::unsigned({width})"
+        return f"Init::Kind::unsigned({width(ty, model)})"
     if kind == "enumeration":
         return f"Init::Kind::tag({symbol(arg)})"
     if kind == "opaque":
@@ -138,9 +147,13 @@ def catalog(header, model, info):
     return "\n\n".join(parts)
 
 
-def selector(path):
+def spelling(path):
     base, *rest = map(name, path)
-    return f'b"{base}->{".".join(rest)}"'
+    return f'{base}->{".".join(rest)}'
+
+
+def selector(path):
+    return f'b"{spelling(path)}"'
 
 
 def queries(paths):
@@ -172,7 +185,7 @@ def locations(paths, model, info):
     }}"""
 
 
-def target(header, model, info, paths):
+def target(header, model, info, paths, *, paired=True):
     checks, roots = [], []
     for i, (tag, rec) in enumerate(info["records"].items()):
         roots.append(f"layout{i}")
@@ -182,7 +195,7 @@ def target(header, model, info, paths):
     }}""")
     checks.extend(locations(paths, model, info))
     checks = "\n\n".join(checks)
-    return f"""namespace {model.upper()} {{
+    common = f"""namespace {model.upper()} {{
     fn model → DataModel {{ DataModel::{model} }}
 
 {catalog(header, model, info)}
@@ -191,7 +204,16 @@ def target(header, model, info, paths):
 
     fn old → Program(Old::Expanded::file, decls, interface) {{
         prepare(interface, Old::statements, Old::parsed, λ w => by c_record_body(w))
-    }}
+    }}"""
+    prefix = PREFIX + model.upper() + "::"
+    if not paired:
+        return common + """
+
+    theorem loads(a: Args): load(model, Old::Expanded::file, a) = Some(old.actions(a)) {
+        old.loaded(declared, a)
+    }
+}""", [prefix + k for k in [*roots, "loads"]]
+    return common + f"""
 
     fn new → Program(New::Expanded::file, decls, interface) {{
         prepare(interface, New::statements, New::parsed, λ w => by c_record_body(w))
@@ -218,11 +240,11 @@ def target(header, model, info, paths):
     {{
         revision.result(a, before, after, s, m)
     }}
-}}""", [PREFIX + model.upper() + "::" + k for k in [*roots, "loads", "result"]]
+}}""", [prefix + k for k in [*roots, "loads", "result"]]
 
 
 def client(before, after, models, *, selectors=False):
-    require(before.header == after.header, "expected the same declarations, parameters and function name")
+    require(after is None or before.header == after.header, "expected the same declarations, parameters and function name")
     parts = ["""import examples::c::record::observe;
 import examples::c::tactic::record;
 import examples::c::tactic::revision;
@@ -231,17 +253,19 @@ import std::core::result;
 import std::data::list::list;
 
 namespace C::Source::Records::Comparison {""",
-             before.header.proof(), before.proof("Old"), after.proof("New")]
+             before.header.proof(), before.proof("Old")]
+    if after is not None:
+        parts.append(after.proof("New"))
     paths = ()
     if selectors:
         parts.insert(0, "import examples::c::tactic::selector;")
-        paths = tuple(dict.fromkeys(before.paths + after.paths))
+        paths = tuple(dict.fromkeys(before.paths + (after.paths if after is not None else ())))
         parts.extend(queries(paths))
     roots = ["C::Source::Records::Schema::ordered", "C::Source::Records::Schema::standard",
              "C::Source::Records::Schema::exact", "C::Source::Records::Schema::same_length",
              "C::Source::Init::Location::matches", "C::Source::Typedef::Kind::bits_eq"]
     for model, info in models.items():
-        section, names = target(before.header, model, info, paths)
+        section, names = target(before.header, model, info, paths, paired=after is not None)
         parts.append(section)
         roots.extend(names)
     require(models, "expected a data model")

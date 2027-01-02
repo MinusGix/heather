@@ -5,6 +5,8 @@ feature tables, compiler comparisons, current coverage and open problems.
 For short proof examples, a [guide to the C tactics](tactic/README.md)
 shows how to follow a pointer through a copy, discharge common memory
 goals, and recheck a whole proof buffer against fixed imports.
+To prove a setter without writing a Heather module, [infer a contract
+from one C file](record/README.md#infer-a-contract-from-one-file).
 To try a source edit, [compare two complete files](record/README.md#compare-two-files).
 Heather reads the declarations, checks Clang's layout measurements and
 proves what happens to the heap under both Linux and Windows data models.

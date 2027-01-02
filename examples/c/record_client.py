@@ -38,10 +38,12 @@ class Client:
     def sections(self, kind):
         return [raw.decode() for (group, _), (_, raw) in self.inputs.items() if kind == group]
 
-    def proof(self, samples):
+    def proof(self, samples, *, inferred=None):
         parts = ["import self::comparison;"]
         if samples:
             parts.append("import self::objects;")
+        if inferred:
+            parts.append(f"import self::{inferred};")
         if self.each:
             parts.append("import examples::c::tactic::fulfill;")
         # Each common client is a real module, so it can have its own

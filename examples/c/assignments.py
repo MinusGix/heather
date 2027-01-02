@@ -2,6 +2,7 @@
 """Check a preprocessed block of field assignments, or libuv's uv__work_submit."""
 
 import argparse
+from dataclasses import dataclass
 from pathlib import Path
 import re
 import subprocess
@@ -14,7 +15,14 @@ from spelling import propose, quote
 PHRASE = "Source::Init::Phrase::"
 
 
-def block(words):
+@dataclass(frozen=True)
+class Assignment:
+    path: tuple[str, ...]
+    # One identifier, the literal zero, or a postfix operator.
+    rhs: str
+
+
+def assignments(words):
     """Suggest grouping and paths. The proof has to consume the original tokens."""
     pos = 0
 
@@ -46,7 +54,7 @@ def block(words):
             expect(b")")
         return item, str(grouped).lower()
 
-    result, paths = [], []
+    result, effects = [], []
     while pos < len(words):
         root, group = atom()
         expect(b"->")
@@ -54,16 +62,17 @@ def block(words):
         rest = []
         while accept(b"."):
             rest.append(name())
-        paths.append(tuple(x.decode('ascii') for x in (root, first, *rest)))
+        path = tuple(x.decode("ascii") for x in (root, first, *rest))
         target = f"{PHRASE}Target::mk({quote(root)}, {group}, {quote(first)}, [{', '.join(map(quote, rest))}])"
         if accept(b"="):
             rhs, parens = atom(True)
             value = f"clear({parens})" if rhs == b"0" else f"set({quote(rhs)}, {parens})"
         else:
-            op = take()
-            require(op in (b"++", b"--"), f"unsupported operation at token {pos}")
-            value = "update(true)" if op == b"++" else "update(false)"
+            rhs = take()
+            require(rhs in (b"++", b"--"), f"unsupported operation at token {pos}")
+            value = "update(true)" if rhs == b"++" else "update(false)"
         expect(b";")
+        effects.append(Assignment(path, rhs.decode("ascii")))
         result.append(f"{PHRASE}Line::mk({target}, {PHRASE}Value::{value})")
     require(result, "expected at least one assignment")
     code = ",\n            ".join(result)
@@ -71,7 +80,12 @@ def block(words):
         [
             {code}
         ]
-    }}""", tuple(paths)
+    }}""", tuple(effects)
+
+
+def block(words):
+    text, effects = assignments(words)
+    return text, tuple(e.path for e in effects)
 
 
 def lines(words):
