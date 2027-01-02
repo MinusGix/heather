@@ -1,0 +1,67 @@
+// The unsigned 32-bit GCC minimum and the 64-bit Clang maximum,
+// plus the opposite tie policies and an extended source register.
+import self::cmov;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::State::Regs;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Asm;
+import x86::Thread::Fetch;
+import x86::Thread::Path;
+import x86::Thread::Placed;
+
+namespace C::Decode::Choice {
+    fn move(c: Cond, w: Size16Up, from: Gpr) → Instr {
+        Instr::move(Move::cmovcc(c, w, Ndd::inPlace(Gpr::rax), RegMem::reg(Reg::low(w.size(), from))))
+    }
+
+    fn least → Code {
+        [
+            AsmLine::mk(b"\x39\xf7", Asm::cmp(Size::b32, Gpr::rdi, Gpr::rsi)),
+            AsmLine::mk(b"\x89\xf0", Asm::mov(Size::b32, Gpr::rax, Gpr::rsi)),
+            AsmLine::mk(b"\x0f\x46\xc7", move(Cond::belowOrEqual, Size16Up::b32, Gpr::rdi)),
+            AsmLine::mk(b"\xc3", Asm::ret),
+        ]
+    }
+
+    fn most → Code {
+        [
+            AsmLine::mk(b"\x48\x89\xc8", Asm::mov(Size::b64, Gpr::rax, Gpr::rcx)),
+            AsmLine::mk(b"\x48\x39\xca", Asm::cmp(Size::b64, Gpr::rdx, Gpr::rcx)),
+            AsmLine::mk(b"\x48\x0f\x47\xc2", move(Cond::above, Size16Up::b64, Gpr::rdx)),
+            AsmLine::mk(b"\xc3", Asm::ret),
+        ]
+    }
+
+    theorem minimum: Code::RightWith([Feature::cmov], least) { by c_decode_block }
+
+    theorem maximum: Code::RightWith([Feature::cmov], most) { by c_decode_block }
+
+    theorem below: AsmLine::RightWith([Feature::cmov],
+        AsmLine::mk(b"\x0f\x42\xc6", move(Cond::below, Size16Up::b32, Gpr::rsi)))
+    {
+        by c_decode_with
+    }
+
+    theorem high: AsmLine::RightWith([Feature::cmov],
+        AsmLine::mk(b"\x49\x0f\x43\xc2", move(Cond::aboveOrEqual, Size16Up::b64, Gpr::r10)))
+    {
+        by c_decode_with
+    }
+
+    theorem overflow: AsmLine::RightWith([Feature::cmov],
+        AsmLine::mk(b"\x41\x0f\x40\xc3", move(Cond::overflow, Size16Up::b32, Gpr::r11)))
+    {
+        by c_decode_with
+    }
+
+    theorem signed_order: AsmLine::RightWith([Feature::cmov],
+        AsmLine::mk(b"\x0f\x4f\xc2", move(Cond::greater, Size16Up::b32, Gpr::rdx)))
+    {
+        by c_decode_with
+    }
+}

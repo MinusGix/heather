@@ -1,0 +1,253 @@
+// Preserve the CPUID guard and check the exact escaped opcode.
+// A register form of CMOVcc never consults a vector alternative.
+export import self::conditional;
+export import self::variants;
+import self::finish;
+import self::prefix;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+import std::num::nat;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Config::Choice;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Decode::DecodeM;
+import x86::Decode::Decoder;
+import x86::Decode::Field::{ Field::condOf };
+import x86::Decode::Head::{ Head, Dialect, Head::empty, Head::escape, Head::opcodeKey };
+import x86::Decode::Line;
+import x86::Decode::Parser;
+import x86::Encode::Field::{ Field::condCode };
+import x86::Proofs::Encode::Feed;
+import x86::Std::List;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Features;
+import x86::Thread::Fetch;
+import x86::Thread::Placed;
+
+namespace C::Decode::Group::Conditional {
+    fn variant → Variant { legacy([When::has(Feature::cmov)]) }
+
+    class Row(op: Byte) {
+        parse: (cpu: CpuModel, apx: Bool, k: Shape, m: Byte) →
+            Head::parse(platform(cpu, apx), Head::maxLength, Head::empty).feed(bytes(op, k, m)) = Some((head(op, k), [m])),
+        valid: (k: Shape) → head(op, k).isUdWithOperand() = false,
+        simple: (cpu: CpuModel, apx: Bool, k: Shape) → ordinary(plain(platform(cpu, apx), head(op, k))),
+        first: (k: Shape) → escaped(head(op, k), op.to_nat()).head_opt() = Some((variant, reader)),
+        off: (d: Dialect, k: Shape) → Decoder::withoutPrefix(plain(d, head(op, k))) = Parser::invalid,
+        other: (d: Dialect, k: Shape) → Decoder::onSomeIntel(plain(d, head(op, k))) = Parser::invalid,
+    }
+
+    fn opcode(c: Cond) → Byte { bv(0x40 + Field::condCode(c), 8) }
+
+    fn prefix(k: Shape) → Head {
+        let f := k.form();
+        Head::empty with { rex = f.rex, w = f.wide, r = f.r, b = f.b }
+    }
+
+    // Finish the common REX and 0F prefix once, before looking at
+    // the opcode. Only 38 and 3A would consume another opcode byte.
+    theorem two_bytes(
+        op: Byte,
+        left: beq(op, bv(0x38, 8)) = false, right: beq(op, bv(0x3A, 8)) = false,
+        cpu: CpuModel, apx: Bool, k: Shape, m: Byte,
+    ): Head::parse(platform(cpu, apx), Head::maxLength, Head::empty).feed(bytes(op, k, m)) = Some((head(op, k), [m])) {
+        have first: Head::parse(platform(cpu, apx), Head::maxLength, Head::empty).feed(bytes(op, k, m)) =
+            prefix(k).escape().feed([op, m]) := match k {
+                _ => Refl(),
+            };
+        rw(first, Head::escape, Parser::feed_bind, Parser::feed_byte, Option::bind_ret_l, left, right);
+        Refl()
+    }
+
+    // No mandatory prefix is present. Neither vendor fallback can
+    // apply, independently of the expensive first test of the key.
+    theorem no_override(s: DecodeState, test: Bool, next: Unit → DecodeM(Instr)):
+        DecodeM::require(test && false).bind(next)(s) = Parser::invalid
+    {
+        match test {
+            _ => Refl(),
+        }
+    }
+
+    theorem without(k: Shape, d: Dialect, op: Byte): Decoder::withoutPrefix(plain(d, head(op, k))) = Parser::invalid {
+        let h := head(op, k);
+        no_override(plain(d, h), beq(h.opcodeKey(), 0x0F01),
+            λ _ => DecodeM::changeHead(λ h => h with { prefix66 = false, rep = Rep::none }).bind(λ _ => Decoder::byLine))
+    }
+
+    theorem other(k: Shape, d: Dialect, op: Byte): Decoder::onSomeIntel(plain(d, head(op, k))) = Parser::invalid {
+        let h := head(op, k);
+        no_override(plain(d, h), beq(h.opcodeKey(), 0x0FAE), λ _ => {
+            <- DecodeM::require((<- Decoder::allHold([When::intel, When::has(Feature::clwb), When::digit(6)])));
+            DecodeM::pure(Instr::cache(CacheInstr::clwb((<- DecodeM::mem))))
+        })
+    }
+
+    theorem defined(n: ℕ, small: n < 0x50): [0x0FB9, 0x0FFF].contains(3840 + n) = false {
+        have x: beq(3840 + n, 0x0FB9) = false := Bool::eq_false_of_not_true(λ yes => {
+            have eq := same_sound(yes);
+            by omega
+        });
+        have y: beq(3840 + n, 0x0FFF) = false := Bool::eq_false_of_not_true(λ yes => {
+            have eq := same_sound(yes);
+            by omega
+        });
+        have stop: (beq(3840 + n, 0x0FB9) || (beq(3840 + n, 0x0FFF) || false)) = false := { rw(x, y); Refl() };
+        stop
+    }
+
+    theorem from_head<A>(s: DecodeState, next: Head → DecodeM(A)): DecodeM::head.bind(next)(s) = next(s.head)(s) {
+        Refl()
+    }
+
+    theorem simple(
+        cpu: CpuModel, apx: Bool, op: Byte, k: Shape,
+        high: 1 < op.to_nat(),
+    ): ordinary(plain(platform(cpu, apx), head(op, k))) {
+        let s := plain(platform(cpu, apx), head(op, k));
+        have different: beq(3840 + op.to_nat(), 0x0F01) = false :=
+            Bool::eq_false_of_not_true(λ same => { have eq := same_sound(same); by omega });
+        have skip: beq(s.head.opcodeKey(), 0x0F01) = false := different;
+        ⟨Refl(), { rw(Decoder::amdChoice, from_head(s), skip); Refl() }⟩
+    }
+
+    // Compute the byte once per condition. Otherwise the table
+    // compares against a fresh conversion on every candidate.
+    theorem number(c: Cond): opcode(c).to_nat() = 0x40 + Field::condCode(c) {
+        match c {
+            _ => Refl(),
+        }
+    }
+
+    theorem first(c: Cond, k: Shape):
+        escaped(head(opcode(c), k), opcode(c).to_nat()).head_opt() = Some((variant, reader))
+    {
+        rw(number(c));
+        match c {
+            _ => Refl(),
+        }
+    }
+
+    theorem row(c: Cond): Row(opcode(c)) {
+        have high: 1 < opcode(c).to_nat() := match c {
+            _ => by decide,
+        };
+        have small: opcode(c).to_nat() < 0x50 := match c {
+            _ => by decide,
+        };
+        Row::mk(
+            match c {
+                _ => two_bytes(_, Refl(), Refl()),
+            },
+            λ k => defined(_, small),
+            λ cpu apx k => simple(cpu, apx, _, k, high),
+            first(c),
+            λ d k => without(k, d, opcode(c)),
+            λ d k => other(k, d, opcode(c)),
+        )
+    }
+
+    inst fn escape_condition({ op: Byte }, inst full: Matches(opcode(Field::condOf(op.field(0, 4))), op)) → Row(op) {
+        have r := row(Field::condOf(op.field(0, 4)));
+        rw(full.same) in r;
+        r
+    }
+
+    theorem right(
+        fs: List<Feature>, op: Byte, k: Shape, m: Byte,
+        row: Row(op), yes: fs.contains(Feature::cmov),
+        ok: allowed(k, m) = true,
+    ): AsmLine::RightWith(fs, AsmLine::mk(bytes(op, k, m), instr(op, k, m))) {
+        AsmLine::RightWith::mk(
+            match k {
+                _ => by decide,
+            },
+            λ cpu apx all => {
+                let d := platform(cpu, apx);
+                let h := head(op, k);
+                let s := plain(d, h);
+                let t := loaded(s, m);
+                let i := instr(op, k, m);
+                have check := feature(s, [m], Feature::cmov, all(Feature::cmov, yes));
+                have done :=
+                    pick(escaped(h, op.to_nat()), variant, reader, s, s, t, [m], [m], i, row.first(k), check, read(cpu, apx, op, k, m, ok), Refl());
+                have tail :=
+                    second_map(s, t, op.to_nat(), [m], i, Refl(), Refl(), done, Refl(), row.off(d, k), row.other(d, k), Refl());
+                accepted(
+                    d,
+                    bytes(op, k, m),
+                    i,
+                    h,
+                    [m],
+                    match k {
+                        _ => by decide,
+                    },
+                    row.parse(cpu, apx, k, m),
+                    after(d, h, [m], i, row.valid(k), row.simple(cpu, apx, k), tail),
+                )
+            },
+        )
+    }
+
+    class Read(fs: List<Feature>, op: Byte, k: Shape, m: Byte, i: Instr) {
+        proof: Supported(fs, AsmLine::mk(bytes(op, k, m), i)),
+    }
+
+    inst fn certify(
+        { fs: List<Feature> },
+        { op: Byte },
+        { k: Shape },
+        { m: Byte },
+        { i: Instr },
+        inst row: Row(op),
+        inst yes: Matches(fs.contains(Feature::cmov), true),
+        inst valid: Matches(allowed(k, m), true),
+        inst eq: Matches(instr(op, k, m), i),
+    ) → Read(fs, op, k, m, i) {
+        have proof := right(fs, op, k, m, row, yes.same, valid.same);
+        rw(eq.same) in proof;
+        Read::mk(Supported::mk(proof))
+    }
+
+    inst fn low32_read(
+        { fs: List<Feature> },
+        { op, m: Byte },
+        { i: Instr },
+        inst r: Read(fs, op, Shape::low32, m, i),
+    ) → Supported(fs, AsmLine::mk([bv(0x0F, 8), op, m], i)) {
+        r.proof
+    }
+
+    inst fn low64_read(
+        { fs: List<Feature> },
+        { op, m: Byte },
+        { i: Instr },
+        inst r: Read(fs, op, Shape::low64, m, i),
+    ) → Supported(fs, AsmLine::mk([bv(0x48, 8), bv(0x0F, 8), op, m], i)) {
+        r.proof
+    }
+
+    inst fn high32_read(
+        { fs: List<Feature> },
+        { op, m: Byte },
+        { i: Instr },
+        inst r: Read(fs, op, Shape::high32, m, i),
+    ) → Supported(fs, AsmLine::mk([bv(0x41, 8), bv(0x0F, 8), op, m], i)) {
+        r.proof
+    }
+
+    inst fn high64_read(
+        { fs: List<Feature> },
+        { op, m: Byte },
+        { i: Instr },
+        inst r: Read(fs, op, Shape::high64, m, i),
+    ) → Supported(fs, AsmLine::mk([bv(0x49, 8), bv(0x0F, 8), op, m], i)) {
+        r.proof
+    }
+}

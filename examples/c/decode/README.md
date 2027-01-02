@@ -303,3 +303,30 @@ of the old formula exhausted the reference check on all three blocks.
 With long division, both kernels checked the 4,085-entry slice at 40
 million steps per declaration. Normalizing a large literal this way
 can still exceed the reference limit.
+
+## Decode conditional moves
+
+[Two four-instruction blocks](choice_tests.hthr) exercise `by c_decode_block`.
+The GCC block compares EDI with ESI, copies ESI to EAX and takes EDI on
+unsigned below **or equal**. The Clang block copies RCX to RAX before
+comparing RDX with RCX and takes RDX on unsigned **above**. Both end in
+RET. These checks establish what the instruction bytes mean. Interpreting
+the flags to prove a result is a separate step.
+
+[Compare](compare.hthr) checks register CMP (`39 /r`).
+[Conditional](conditional.hthr) reads the operands in the opposite
+direction. [CMOV](cmov.hthr) covers all sixteen conditions from `0F 40`
+through `0F 4F` with register operands, either no prefix or `41`, `48` or
+`49`. The platform must advertise `Feature::cmov`. A conditional move
+from memory would need a read even on the path that keeps the old value.
+The tactic refuses that form.
+
+The common proof checks that `0F` selects the second map, rules out
+both vendor fallbacks and checks the winning guarded row in the imported
+decoder. Recomputing the opcode from bits throughout that lookup took
+141,784,340 reference steps for the row theorem alone. Proving the
+conversion once took 658,411 steps, lookup took 5,146,047 and assembly
+of the row proof took 7,211,797. Both kernels replayed the six
+[example proofs](choice_tests.hthr) and their 3,585 entries at the
+usual 40 million steps per declaration. [The rejection tests](../decoder_checks.py)
+include the wrong tie policy, missing feature and register/memory confusion.

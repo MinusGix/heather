@@ -1,0 +1,96 @@
+// CMP and MOV put the destination in the same ModRM field.
+// Reuse the register reader even though only CMP sets flags.
+export import self::block;
+import self::maps;
+import self::register;
+import self::prefix;
+import self::finish;
+import std::core::option;
+import std::data::list::list;
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Config;
+import x86::Decode::DecodeM;
+import x86::Decode::Field;
+import x86::Decode::Head::{ Head, Dialect, Head::regOf, Head::rmOf, Head::empty };
+import x86::Proofs::Encode::Address;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Thread::Asm;
+import x86::Thread::Fetch;
+import x86::Thread::Placed;
+
+namespace C::Decode::Group {
+    fn allowed(k: Shape, m: Byte) → Bool {
+        let h := k.form().head();
+        direct(m) && (blt(Head::rmOf(m) + h.b, 16) && blt(Head::regOf(m) + h.r, 16))
+    }
+
+    fn cmp → DecodeM(Instr) {
+        DecodeM::pure(Instr::arithmetic(Arithmetic::cmp((<- DecodeM::opSizeOrByte), (<- Field::rmOperands(Field::regSource)))))
+    }
+
+    fn compare(k: Shape, m: Byte) → Instr {
+        let f := k.form();
+        Asm::cmp(f.width().size(), Store::target(f, m), Store::src(f, m))
+    }
+
+    theorem compare_row(k: Shape, d: Dialect):
+        search(plain(d, header(0x39, k))) = check(plain(d, header(0x39, k)), cmp)
+    {
+        unconditional(d, header(0x39, k), 0, 0x39, Index::routes(0, 0x39), cmp, Refl(), Refl(),
+            Index::routes_eq(0, 0x39, by decide), Refl())
+    }
+
+    theorem comparison(k: Shape, m: Byte, ok: allowed(k, m) = true):
+        AsmLine::Right(AsmLine::mk(encoded(0x39, k, [m]), compare(k, m)))
+    {
+        have ⟨reg, bounds⟩ := Bool::and_true_split(ok);
+        have ⟨lo, hi⟩ := Bool::and_true_split(bounds);
+        AsmLine::Right::mk(
+            match k {
+                _ => by decide,
+            },
+            λ cpu apx => {
+                let d := platform(cpu, apx);
+                let h := header(0x39, k);
+                let f := k.form();
+                let s := plain(d, h);
+                let t := loaded(s, m);
+                have size: Address::run(DecodeM::opSizeOrByte, s, [m]) = Some(((f.width().size(), s), [m])) := {
+                    match k {
+                        _ => Refl(),
+                    }
+                };
+                have read :=
+                    register_pair(f.width(), s, m, Store::target(f, m), Store::src(f, m), Refl(), reg, lo, Refl(), hi, Refl());
+                have done: Address::run(cmp, s, [m]) = Some(((compare(k, m), t), [])) := {
+                    rw(cmp, step(size), step(read));
+                    Refl()
+                };
+                have tail :=
+                    single(s, t, cmp, [m], compare(k, m), compare_row(k, d), done, Refl(), Refl(), Refl(), Refl(), Refl());
+                accepted(
+                    d,
+                    encoded(0x39, k, [m]),
+                    compare(k, m),
+                    h,
+                    [m],
+                    match k {
+                        _ => by decide,
+                    },
+                    match k {
+                        _ => Refl(),
+                    },
+                    after(d, h, [m], compare(k, m), Refl(), ⟨Refl(), Refl()⟩, tail),
+                )
+            },
+        )
+    }
+
+    inst fn compare_read({ k: Shape }, { m: Byte }) → Operand::Grouped(k, bv(0x39, 8), [m]) {
+        Operand::Grouped::mk(Reads::mk(compare(k, m), allowed(k, m), comparison(k, m)))
+    }
+}

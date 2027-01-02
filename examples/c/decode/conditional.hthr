@@ -1,0 +1,84 @@
+// CMOV reads the ModRM register first. Its second operand must be
+// a register too, even when the condition will turn out to be false.
+export import self::compare;
+import self::register;
+import self::prefix;
+import self::finish;
+import std::core::option;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Config;
+import x86::Decode::DecodeM;
+import x86::Decode::Field;
+import x86::Decode::Head::{ Head, Dialect, Head::regOf, Head::rmOf, Head::empty };
+import x86::Proofs::Encode::Address;
+import x86::State::Regs;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+
+namespace C::Decode::Group::Conditional {
+    fn reader → DecodeM(Instr) {
+        DecodeM::pure(Instr::move(Move::cmovcc((<- Field::cond), (<- DecodeM::opSize), Ndd::inPlace((<- Field::regGpr)), (<- Field::rm))))
+    }
+
+    fn head(op: Byte, k: Shape) → Head { k.form().head() with { map = 1, opcode = op } }
+
+    fn bytes(op: Byte, k: Shape, m: Byte) → List<Byte> {
+        k.emit([bv(0x0F, 8), op, m])
+    }
+
+    fn instr(op: Byte, k: Shape, m: Byte) → Instr {
+        let f := k.form();
+        let w := f.width();
+        Instr::move(Move::cmovcc(Field::condOf(op.field(0, 4)), w, Ndd::inPlace(Store::src(f, m)),
+            RegMem::reg(Reg::low(w.size(), Store::target(f, m)))))
+    }
+
+    theorem destination(
+        s: DecodeState, m: Byte, dst: Gpr,
+        free: s.head.modrm = None,
+        bound: blt(Head::regOf(m) + s.head.r, 16) = true,
+        to: Gpr::ofNumber(Head::regOf(m) + s.head.r) = dst,
+    ): Address::run(Field::regGpr, s, [m]) = Some(((dst, loaded(s, m)), [])) {
+        let t := loaded(s, m);
+        let n := Head::regOf(m) + s.head.r;
+        have num: Address::run(Field::regNumber, s, [m]) = Some(((n, t), [])) := {
+            rw(Field::regNumber, step(load(s, m, [], free)), step(Address::run_head(t, [])));
+            Refl()
+        };
+        rw(Field::regGpr, Field::gpr, step(num), step(Address::run_dialect(t, [])), bound, step(Address::run_pure(t, [], ())), to);
+        Refl()
+    }
+
+    theorem source(
+        w: Size16Up, s: DecodeState, m: Byte, src: Gpr,
+        full: s.head.modrm = Some(m),
+        reg: direct(m) = true,
+        bound: blt(Head::rmOf(m) + s.head.b, 16) = true,
+        from: Gpr::ofNumber(Head::rmOf(m) + s.head.b) = src,
+    ): Address::run(Field::rm(sz = w.size()), s, []) = Some(((RegMem::reg(Reg::low(w.size(), src)), s), [])) {
+        have r := register_target(w, s, m, [], src, full, reg, bound, from);
+        rw(Field::rm, DecodeM::regOrMem, step(cached(s, m, [], full)), reg, step(r));
+        Refl()
+    }
+
+    theorem read(cpu: CpuModel, apx: Bool, op: Byte, k: Shape, m: Byte, ok: allowed(k, m) = true):
+        Address::run(reader, plain(platform(cpu, apx), head(op, k)), [m]) = Some(((instr(op, k, m), loaded(plain(platform(cpu, apx), head(op, k)), m)), []))
+    {
+        have ⟨reg, bounds⟩ := Bool::and_true_split(ok);
+        have ⟨lo, hi⟩ := Bool::and_true_split(bounds);
+        let s := plain(platform(cpu, apx), head(op, k));
+        let f := k.form();
+        have c: Address::run(Field::cond, s, [m]) = Some(((Field::condOf(op.field(0, 4)), s), [m])) := Refl();
+        have size: Address::run(DecodeM::opSize, s, [m]) = Some(((f.width(), s), [m])) := match k {
+            _ => Refl(),
+        };
+        have x := destination(s, m, Store::src(f, m), Refl(), hi, Refl());
+        have y := source(f.width(), loaded(s, m), m, Store::target(f, m), Refl(), reg, lo, Refl());
+        rw(reader, step(c), step(size), step(x), step(y));
+        Refl()
+    }
+}

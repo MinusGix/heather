@@ -11,6 +11,10 @@ def store(base="rdi", offset=0, source="rdi", width=64):
 # Include both false results and valid instructions outside the tactic.
 # For a mode mismatch the other fields match the requested instruction.
 CLAIMS = {
+    "backwards": ("39f7", "Asm::cmp(Size::b32, Gpr::rsi, Gpr::rdi)"),
+    "compare_wide": ("4839ca", "Asm::cmp(Size::b32, Gpr::rdx, Gpr::rcx)"),
+    "compare_memory": ("3937", "Asm::cmp(Size::b32, Gpr::rdi, Gpr::rsi)"),
+    "compare_spare": ("39f700", "Asm::cmp(Size::b32, Gpr::rdi, Gpr::rsi)"),
     "tail_is_call": ("e91e000000", "Asm::call(bv(30, 64))"),
     "call_is_tail": ("e817000000", "Asm::jmp(bv(23, 64))"),
     "next_pc": ("e817000000", "Asm::call(bv(28, 64))"),
@@ -89,7 +93,15 @@ CLAIMS = {
 }
 
 
-VECTOR_CLAIMS = {
+FEATURE_CLAIMS = {
+    "needs_cmov": ("[]", "0f42c6", "Choice::move(Cond::below, Size16Up::b32, Gpr::rsi)"),
+    "signed_test": ("[Feature::cmov]", "0f42c6", "Choice::move(Cond::less, Size16Up::b32, Gpr::rsi)"),
+    "tie_policy": ("[Feature::cmov]", "0f46c7", "Choice::move(Cond::below, Size16Up::b32, Gpr::rdi)"),
+    "direction": ("[Feature::cmov]", "0f47d0", "Choice::move(Cond::above, Size16Up::b32, Gpr::rdx)"),
+    "wide": ("[Feature::cmov]", "480f47c2", "Choice::move(Cond::above, Size16Up::b32, Gpr::rdx)"),
+    "upper": ("[Feature::cmov]", "490f43c2", "Choice::move(Cond::aboveOrEqual, Size16Up::b64, Gpr::rdx)"),
+    "memory": ("[Feature::cmov]", "0f4206", "Choice::move(Cond::below, Size16Up::b32, Gpr::rsi)"),
+    "spare": ("[Feature::cmov]", "0f42c600", "Choice::move(Cond::below, Size16Up::b32, Gpr::rsi)"),
     # The same register/memory bytes already accepted in sse_tests.hthr.
     "needs_sse2": ("[Feature::sse]", "66480f6ec1", "from_int(Xmm::x0, Gpr::rcx)"),
     "needs_unpack": ("[Feature::sse]", "660f6cc0", "Asm::punpck(Half::low, Lane::b64, Xmm::x0, Xmm::x0)"),
@@ -108,9 +120,12 @@ VECTOR_CLAIMS = {
 }
 
 
-def vectors(tmp):
+def feature_checks(tmp):
     text = """import examples::c::decode::sse;
 import examples::c::decode::sse_tests;
+import examples::c::decode::cmov;
+import examples::c::decode::choice_tests;
+import x86::Base::Size;
 import std::data::list::list;
 import x86::Config::Feature;
 import x86::State::Regs;
@@ -123,12 +138,12 @@ import x86::Thread::Vecs;
 
 namespace C::Decode::Vectors::Refuse {
 """
-    for name, (features, data, claim) in VECTOR_CLAIMS.items():
+    for name, (features, data, claim) in FEATURE_CLAIMS.items():
         encoded = "".join(f"\\x{b:02x}" for b in bytes.fromhex(data))
         text += (f'    theorem {name}: AsmLine::RightWith({features}, AsmLine::mk(b"{encoded}", {claim})) '
                  '{ by c_decode_with }\n')
     text += "    theorem missing: Code::RightWith([Feature::sse2], code) { by c_decode_block }\n}\n"
-    errors = refuses(tmp / "bad_vector.hthr", text, [*VECTOR_CLAIMS, "missing"], marker="c_decode_with")
+    errors = refuses(tmp / "bad_feature.hthr", text, [*FEATURE_CLAIMS, "missing"], marker="c_decode_with")
     for error in errors:
         require("there is no instance" in error, error)
     return len(errors)
@@ -137,6 +152,7 @@ namespace C::Decode::Vectors::Refuse {
 def exercise(tmp):
     text = """import examples::c::decode::block;
 import examples::c::decode::change_tests;
+import examples::c::decode::compare;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Syntax::General;
@@ -156,4 +172,4 @@ namespace C::Decode::Refuse {
     errors = refuses(tmp / "bad_decode.hthr", text + "}\n", list(CLAIMS), marker="c_decode")
     for error in errors:
         require("there is no instance" in error, error)
-    return len(errors) + vectors(tmp)
+    return len(errors) + feature_checks(tmp)

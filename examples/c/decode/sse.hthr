@@ -76,10 +76,3 @@ namespace C::Decode {
         }
     }
 }
-
-theorem c_decode_with(
-    { fs: List<Feature> }, { l: AsmLine },
-    inst p: C::Decode::Supported(fs, l),
-): AsmLine::RightWith(fs, l) {
-    p.proof
-}

@@ -45,3 +45,10 @@ namespace C::Decode {
 theorem c_decode_block({ fs: List<Feature> }, { ls: Code }, inst b: C::Decode::Block(fs, ls)): Code::RightWith(fs, ls) {
     b.proof
 }
+
+theorem c_decode_with(
+    { fs: List<Feature> }, { l: AsmLine },
+    inst p: C::Decode::Supported(fs, l),
+): AsmLine::RightWith(fs, l) {
+    p.proof
+}
