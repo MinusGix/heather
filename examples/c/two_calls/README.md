@@ -39,6 +39,44 @@ The proof uses the particular instruction forms in [program.hthr](program.hthr).
 It makes no claim about exception unwinding, a generic calling convention
 or all possible compiler schedules.
 
+## Read the caller too
+
+The source-only command needs three preprocessed files. It checks the
+caller from the first declaration to the closing brace. No machine
+code is necessary. Use the [record setup](../record/README.md#check-the-compiled-files)
+and a new output directory.
+
+```sh
+p=examples/c/record/packet
+python3 examples/c/record_chain.py "$p/before.c" "$p/advance.c" \
+  --caller "$p/deliver.c" --controls --out target/packet-outer
+```
+
+Open `caller.hthr` in the output directory.
+
+| Proof | What it checks |
+| --- | --- |
+| [`c_scan`](../tactic/scan.hthr) | The bytes give exactly this token sequence, including both prototypes. |
+| [`c_route`](../tactic/route.hthr) | The [parser](../record/applications.hthr) reads the shared declarations, two prototypes, the wrapper signature and two calls. The [route](../record/route.hthr) checks both calls against the two definitions. |
+| [`c_calls`](../tactic/calls.hthr) | The outer signature resolves to the first interface under the new name. The two inputs refer to the same typed record. |
+| [`Forward::Run`](../record/forward.hthr) | One input environment and heap suffice. `advance` receives the address of the third formal in the caller. Its input heap is the actual output of `describe`. |
+| [`Returned::source`](execution.hthr) | With a compiled caller, the outer machine return projects to the same source judgment. Both returns share their results with this projection. |
+
+The caller proof is specialized to this calling pattern. The known
+callee signatures make it possible to reject a reordered argument
+list even if the argument types happen to match. The unary function's
+parameter may have a different name. Its only argument is bound by
+`Forward::single`. The proof takes no second environment or pointer
+agreement from the user.
+
+The two-model source run checked 34 named results with 1,925 entries
+in both kernels. The arena checked 7,412 entries. [The rejection
+tests](../record_driver_checks.py) change a prototype, change the
+signature, reorder arguments, redirect the pointer, reverse the
+calls, omit or repeat a call, drop the closing brace or append an
+extra token. Both models also reject a proof that supplies a separate
+argument environment in place of the one derived from the caller.
+
 ## Link the three files
 
 Run from the repository root after the [record setup](../record/README.md#check-the-compiled-files).
@@ -87,20 +125,20 @@ by c_linked(placed, chain(a, b, same), runObject0(a), runObject5(a, b))
 A [negative check](../record_driver_checks.py) changes either
 displacement, either destination or the first byte of either callee.
 Each case has to fail at its own declaration with the expected reason.
-The experiment built all 35 links twice and enabled
-the 210 negative checks on the second run. All 35 library hashes and the full and
-selected proof files agreed between builds. Both kernels checked
-224 named results with 15,988 entries and zero gaps or axioms. The
-arena checked all 34,225 entries. Reference replay used a limit of
-250 million steps per declaration.
+Two builds of the text-region proof reproduced all 35 library hashes
+and both proof files. After adding the caller parser, the 35 hashes
+remained identical. Both kernels checked 265 named results with 16,114
+entries and zero gaps or axioms. The arena checked all 34,352 entries.
+Reference replay used a limit of 250 million steps per declaration.
 
-At this stage Python checks the caller's source tokens, [reads the
-library directory](../record_link.py) and compares both object
-relocations with the linked bytes. The formal theorem takes the
-resulting text, entry and addresses as its inputs. Heather checks both
-callee files and objects, the actual linked slices, the caller decode
-and execution, and the final return. ELF and PE loaders remain outside
-the proof.
+The theorem named `returned` starts with [the caller's own
+signature](interface.hthr) and connects all three C files to the
+machine return. Python [reads the library directory](../record_link.py)
+and compares both object relocations with the linked bytes. The
+formal theorem takes the resulting text, entry and addresses as
+inputs. Heather checks the actual linked slices, the two callee
+objects, the caller decode and the execution. ELF and PE loaders
+remain outside the proof.
 
 ### Call the exports
 

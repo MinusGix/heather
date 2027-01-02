@@ -8,6 +8,7 @@ from k1 import require
 from read import sha256
 from record_build import BUILDS, selected
 from record_layout import name
+import record_caller_proof
 import record_link as link
 import record_link_proof
 import record_driver_checks
@@ -44,7 +45,6 @@ def checked_input(args, first, second, plans):
     data = args.caller.read_bytes()
     labels = names(data, first.file.header, second.file.header, plans)
     keys = selected(args.compile, plans)
-    require(keys, "select --compile all or one or more compilers for --caller")
     for key, p in plans.items():
         require([arg for arg, _ in second.models[key]["params"]] == [p.second.root],
                 "the second function needs one parameter")
@@ -65,18 +65,27 @@ def build(args, inputs, plans, first, second, generated):
         r = link.locate(image, labels, c, one, two)
         items.append((model, i, image, r, one["label"], two["label"]))
         libraries.append(dict(**image, caller=c["build"], first=one["label"], second=two["label"],
-                              model=model, routine=asdict(r), theorem=plans[model].name + f"::Image{i}::linked"))
+                              model=model, routine=asdict(r), theorem=plans[model].name + f"::Image{i}::returned"))
     require({c["build"] for c in callers} == {x["caller"] for x in libraries}, "unlinked caller")
-    main = args.out / "driver.hthr"
-    source, roots = record_link_proof.proof(plans, items)
+    main = args.out / "caller.hthr"
+    source, roots = record_caller_proof.caller(data, labels[0], plans)
     main.write_text(source)
     generated[main] = source
+    if items:
+        main = args.out / "driver.hthr"
+        source, extra = record_link_proof.proof(plans, items)
+        main.write_text(source)
+        generated[main] = source
+        roots.extend(extra)
     report = dict(function=labels[0], sha256=sha256(data), callers=callers, libraries=libraries)
     return main, roots, report, items
 
 
-def controls(out, report, plans, items):
-    report["rejected"] = record_driver_checks.rejected(out, plans, items)
+def controls(out, report, data, plans, items):
+    report["rejected_callers"] = record_driver_checks.caller(out, data, plans)
+    report["rejected_bindings"] = record_driver_checks.bindings(out, plans)
+    if items:
+        report["rejected"] = record_driver_checks.rejected(out, plans, items)
 
 
 def unchanged(path, driver):

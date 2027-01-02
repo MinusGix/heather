@@ -5,7 +5,11 @@ from dataclasses import replace
 from check import literal
 from field_checks import refuses
 from k1 import require
+from record_caller_proof import HEADER as CALLER
 from record_link_proof import routine
+from record_proof import PREFIX, symbol
+from record_text import declarations
+from spelling import propose, quote
 
 HEADER = """import self::chain;
 import examples::c::tactic::placed;
@@ -13,6 +17,78 @@ import examples::c::decode::block;
 import std::data::list::list;
 import x86::Thread::Path;
 import x86::Thread::Placed;"""
+
+
+def mutations(data):
+    """Alter the scanned caller without going through the host pattern filter."""
+    scan = propose(data)
+    raw = [t for t, _ in scan.parts]
+    _, functions = declarations(scan)
+    proto = len(raw) - len(functions) + 1
+    start = len(raw) - raw[::-1].index(b"{")
+    split = raw.index(b";", start) + 1
+    pre, first, second = raw[:start], raw[start:split], raw[split:-1]
+    yield "order", pre + second + first + [b"}"]
+    yield "dropped", pre + first + [b"}"]
+    yield "twice", pre + first + first + [b"}"]
+    yield "extra", raw + [b";"]
+    yield "brace", raw[:-1]
+    yield "prototype", raw[:proto] + [raw[split]] + raw[proto + 1:]
+    yield "signature", raw[:start - 2] + [b",", b"int", b"z"] + raw[start - 2:]
+    flip = first.copy()
+    flip[2], flip[4] = flip[4], flip[2]
+    yield "arguments", pre + flip + second + [b"}"]
+    redirect = second.copy()
+    redirect[2] = first[2]
+    yield "redirect", pre + first + redirect + [b"}"]
+
+
+def caller(out, data, plans):
+    cases = ["import self::caller;", CALLER]
+    names = []
+    p = next(iter(plans.values()))
+    src = symbol(p.first.root)
+    dst = symbol(p.second.root)
+    for case, tokens in mutations(data):
+        raw = b" ".join(tokens)
+        name = "changed_" + case
+        names.append(name)
+        cases.append(f"""namespace {PREFIX}Outer::{case.title()} {{
+    fn Expanded::file → Text {{ {quote(raw)} }}
+
+{propose(raw).declarations("file")}
+
+    theorem {name}: Forward::Route(Expanded::file, label, First::decls, Second::decls, {src}, {dst}) {{
+        by c_route(First::checked, Second::checked, scanned)
+    }}
+}}""")
+    diagnostic = "different declarations, argument lists or call order in the caller"
+    found = refuses(out / "bad_caller.hthr", "\n\n".join(cases) + "\n", names, marker="by c_route")
+    require(all(diagnostic in x for x in found), found)
+    print(f"  rejected {len(names)} altered caller files")
+    return len(names)
+
+
+def bindings(out, plans):
+    tests = ["import self::caller;", CALLER]
+    names = []
+    for m, p in plans.items():
+        name = "unrelated_" + m
+        names.append(name)
+        f, g = f"First::{m.upper()}", f"Second::{m.upper()}"
+        tests.append(f"""namespace {p.name} {{
+    theorem {name}({p.bind}, same: {p.same}):
+        Forward::Calls({f}::model, Outer::Expanded::file, Outer::label,
+            first({p.first.args}), second({p.use}))
+    {{
+        by c_calls(Outer::route, chain({p.use}, same),
+            {f}::old, {g}::old, {f}::declared, {g}::declared)
+    }}
+}}""")
+    found = refuses(out / "bad_bindings.hthr", "\n\n".join(tests) + "\n", names, marker="by c_calls")
+    require(all("use the forwarded argument environment" in x for x in found), found)
+    print(f"  rejected {len(names)} independent argument environments")
+    return len(names)
 
 
 def rejected(out, plans, items):

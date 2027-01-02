@@ -3,6 +3,8 @@
 from check import literal
 
 IMPORTS = """import self::chain;
+import self::caller;
+import examples::c::two_calls::execution;
 import examples::c::tactic::placed;
 import examples::c::decode::block;
 import std::data::list::list;
@@ -57,12 +59,21 @@ def block(plan, name, image, r, caller, left, right):
         {{
             by c_linked(placed, chain({plan.use}, same), run{left}({args}), run{right}({plan.use}))
         }}
+
+        theorem returned({plan.first.bind}):
+            Forward::Executes(Outer::Expanded::file, Outer::label,
+                Forward::outer(First::{plan.model.upper()}::interface, Outer::label),
+                {caller}, text, {e}, first({args}), second({args}, argument(a)),
+                bin{left}, bin{right}, saved({args}))
+        {{
+            calls({args}).execute_linked(linked({args}, argument(a), Refl()))
+        }}
     }}"""
 
 
 def proof(plans, items):
     sections = [IMPORTS]
-    roots = ["c_placed", "c_linked"]
+    roots = ["c_placed", "c_linked", "C::Source::Records::Forward::Returned::source"]
     for key, plan in plans.items():
         seen = {}
         body = [params(plan)]
@@ -74,7 +85,7 @@ def proof(plans, items):
                 body.append(routine(seen[r], r))
             name = f"Image{i}"
             body.append(block(plan, name, im, r, seen[r], left, right))
-            roots.append(plan.name + "::" + name + "::linked")
+            roots.extend(plan.name + "::" + name + "::" + result for result in ("linked", "returned"))
         if seen:
             sections.append(f"namespace {plan.name} {{\n" + "\n\n".join(body) + "\n}")
     return "\n\n".join(sections) + "\n", roots

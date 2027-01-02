@@ -99,7 +99,7 @@ def run(args):
     full = check(main, wire=wire, seconds=1200, arena_fuel=3_000_000_000)
     replay = slice_proof(main, wire, roots, allow_partial=False, ref_fuel=250_000_000)
     if args.controls:
-        record_driver.controls(out, details["driver"], plans, items)
+        record_driver.controls(out, details["driver"], driver[0], plans, items)
     for unit, samples, report in [(first, left, one), (second, right, two)]:
         require(unit.path.read_bytes() == unit.file.data, f"changed {unit.path}")
         record_build.unchanged(samples, report["objects"])
@@ -121,7 +121,10 @@ def run(args):
         print(f"    {len(info['pairs'])} compiled pairs")
     if driver:
         links = details["driver"]["libraries"]
-        print(f"Checked the outer return from {details['driver']['function']} in {len(links)} linked text regions.")
+        print(f"Checked the entire caller {details['driver']['function']} and both argument lists.")
+        if links:
+            unit = "region" if len(links) == 1 else "regions"
+            print(f"Checked the outer return in {len(links)} linked text {unit}.")
     elif left:
         print("The compiled caller must enter the second function and preserve live bytes between calls.")
     print(f"Both kernels checked {len(roots)} named results. See {out / 'report.json'}.")
@@ -134,7 +137,7 @@ def main():
         cli.add_argument(f"--{side}-object", type=Path, action="append", default=[],
                          help=f"existing ELF or COFF object for the {side} function (repeatable)")
     cli.add_argument("--caller", type=Path,
-                     help="compile a forwarding caller and check each linked text region")
+                     help="prove the forwarding caller from its file and, with --compile, check each link")
     cli.add_argument("--controls", action="store_true", help="try changed addresses and bytes with --caller")
     cli.add_argument("--out", required=True, type=Path, help="a fresh directory in this checkout")
     cli.add_argument("--model", choices=["both", *MODELS], default="both")

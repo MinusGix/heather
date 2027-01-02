@@ -13,6 +13,7 @@ functions with no verdict.
 | --- | --- |
 | What can I feed it? | [Inputs and parsing](#inputs-and-parsing) |
 | How does one C field become a machine guarantee? | [Follow a field update through the stack](#follow-a-field-update-through-the-stack) |
+| How far does the caller proof go? | [From three C files to a return](#from-three-c-files-to-a-return) |
 | Can I query an existing proof? | [Ask about a field](../../examples/c/record/ask.md) · [time to check a new question](../../examples/c/record/ask.md#time-to-ask-another-question) |
 | What does it mean? | [Integers and expressions](#integers-and-expressions) · [Statements and execution](#statements-and-execution) · [Objects and memory](#objects-and-memory) |
 | How can I replace one piece? | [Calls and replacement](#calls-and-replacement) |
@@ -94,6 +95,24 @@ For a longer control-flow example, follow the
 [libuv submission edit](../../examples/c/submit/README.md#check-each-replacement-all-the-way-to-return).
 The local paths, linked return proof and assumptions about external
 services have [different coverage](../../examples/c/submit/README.md#replay-the-local-paths-of-each-replacement).
+
+## From three C files to a return
+
+In [`deliver`](../../examples/c/record/packet/deliver.c), `describe`
+writes three fields and `advance` increments one. The first function
+can destroy the register holding the pointer. The argument changes
+both its name and its register between functions.
+
+| Stage | Checked result | Boundary |
+| --- | --- | --- |
+| [Two independent definitions](../../examples/c/record/chain.md) | `c_share` connects the typed record across parameter names. `c_chain` proves which output supplies the next read and which fields survive. | Common declarations, matching field types and a value for every required counter. |
+| [Whole caller](../../examples/c/two_calls/README.md#read-the-caller-too) | `c_route` and `c_calls` read the two prototypes and calls. One input environment supplies both invocations. Both kernels checked 34 source results for two models. | Two external functions, all arguments in order, then the third argument alone. |
+| [Stack and registers](../../examples/c/two_calls/README.md) | Save RDX in RBX on System V, or R8 in RBX or RSI on Windows. Recover the saved word and move the pointer into RDI or RCX. | Three instruction forms. The stack frame must be private and writable. |
+| [Caller decode](../../examples/c/decode/README.md#decode-a-whole-caller) | Check register and stack operations, both direct transfers and their destinations. | Forward `call` and sibling `jmp`. |
+| [Loaded code](../../examples/c/tactic/placed.hthr) | Match the caller and both callee slices in one text region. Derive both entry PCs and the resume address at an arbitrary bias. | Requires actual text presence, CPU features and address bounds. |
+| [Outer return](../../examples/c/two_calls/execution.hthr) | The machine returns to the original caller. Project those two executions back to the parsed calls and the final typed C heap. | Normal returns, no exception unwinding. |
+| [Build matrix](../../examples/c/two_calls/README.md#link-the-three-files) | 8 Linux and 27 Windows links gave 16 distinct libraries. 16,114 declarations in both kernels. 210 altered placement claims rejected. | Python reads the linked directory and checks the caller relocations. |
+| [Execution sample](../../examples/c/two_calls/README.md#call-the-exports) | 3,360 returns including unsigned wraparound, null and self pointers and unchanged neighbors. | Linux and Wine. The MSVC ABI target uses Clang. |
 
 ## Coverage
 
