@@ -1,9 +1,7 @@
 // Derive both byte inclusions from named selectors. Only counters
 // are read. RET's ordinary stack read is part of Straight::Data.
-export import self::named_call;
-export import self::cover_bytes;
+export import self::coverage;
 import std::core::option;
-export import examples::c::record::inspected;
 import std::data::list::list;
 import std::tactic::say;
 import std::text::string;
@@ -17,22 +15,13 @@ theorem c_inspect(
     h: C::Source::Records::Call::Verified(t, src, file, name),
     cert: C::Source::Records::Named::Certified(C::Source::Records::Call::model(t), src, a, id, fs),
     actual: C::Object::Straight::Data(h.machine.code.lines, v, xs),
-    { rs, ws: List<Range> },
-    inst read: C::Source::Records::Named::Ranges(h.interface, id, base, C::Source::Records::Named::counters(fs), rs),
-    inst write: C::Source::Records::Named::Ranges(h.interface, id, base, fs, ws),
-    inst origin: C::Intervals::Origin(base), inst inputs: C::Intervals::Layout(origin.base, rs),
-    inst outputs: C::Intervals::Layout(origin.base, ws),
-    inst r: C::Intervals::Layout(origin.base, C::Object::Straight::reads(xs)),
-    inst w: C::Intervals::Layout(origin.base, C::Object::Straight::writes(xs)),
-    r_ok: OrSay(inputs.gap(r) = None, ("machine reads outside the named counters at offset ", inputs.gap(r).unwrap_or(0))) := by compute,
-    r_full: OrSay(r.gap(inputs) = None, ("machine skips a counter read at offset ", r.gap(inputs).unwrap_or(0))) := by compute,
-    w_ok: OrSay(outputs.gap(w) = None, ("machine writes outside the named fields at offset ", outputs.gap(w).unwrap_or(0))) := by compute,
-    w_full: OrSay(w.gap(outputs) = None, ("machine skips a field write at offset ", w.gap(outputs).unwrap_or(0))) := by compute,
+    inst reads: C::Source::Records::Named::Coverage(h.interface, id, base, C::Source::Records::Named::counters(fs), C::Object::Straight::reads(xs)),
+    inst writes: C::Source::Records::Named::Coverage(h.interface, id, base, fs, C::Object::Straight::writes(xs)),
+    r_ok: OrSay(reads.outside = None, ("machine reads outside the named counters at offset ", reads.outside.unwrap_or(0))) := by compute,
+    r_full: OrSay(reads.missing = None, ("machine skips a counter read at offset ", reads.missing.unwrap_or(0))) := by compute,
+    w_ok: OrSay(writes.outside = None, ("machine writes outside the named fields at offset ", writes.outside.unwrap_or(0))) := by compute,
+    w_full: OrSay(writes.missing = None, ("machine skips a field write at offset ", writes.missing.unwrap_or(0))) := by compute,
 ): C::Source::Records::Named::Inspected(h, a, id, fs, base, v, xs) {
     have sig := h.program.signature_of(h.declared);
-    C::Source::Records::Named::Inspection::mk(cert, actual,
-        C::Source::Records::Named::ExactBytes::mk(rs, C::Source::Records::Named::exact(sig, read.eq),
-            inputs.gives(r, r_ok), r.gives(inputs, r_full)),
-        C::Source::Records::Named::ExactBytes::mk(ws, C::Source::Records::Named::exact(sig, write.eq),
-            outputs.gives(w, w_ok), w.gives(outputs, w_full)))
+    C::Source::Records::Named::Inspection::mk(cert, actual, reads.proof(sig, r_ok, r_full), writes.proof(sig, w_ok, w_full))
 }

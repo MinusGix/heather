@@ -1,0 +1,62 @@
+// Resolve ABI registers from the caller's argument binding.
+// Record the exact data requests at the caller's own object address,
+// then return the C and x86 postconditions for every valid entry.
+export import self::inspected;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Named {
+    struct AtCall(t: Object::Target, src: Text, image: Call::Image, code: x86::Thread::Path::Code,
+        a: Args, id: Text, fs: Fields, v: View, xs: List<Object::Straight::Access>,
+        s: Store::Space, map: Object::Transfer::Layout(s)) {
+        accesses: Inspection(Call::model(t), src, a, id, fs, map.at(a.base(id)), code, v, xs),
+        returns: (own: Rights) → (m: Store::Pointers::Heap)
+            → Ready(t, src, image, map.at(a.base(id)), fs, s, m, map, own, v)
+                → Writable(Call::model(t), src, a, s, id)
+                → Initial(Call::model(t), src, a, m, fs)
+                → Eventually(own, Finished(t, src, a, id, fs, s, m, map, v), v),
+    }
+
+    fn Dispatch(
+        t: Object::Target,
+        src: Text,
+        image: Call::Image,
+        code: x86::Thread::Path::Code,
+        a: Args,
+        id: Text,
+        fs: Fields,
+        v: View,
+        xs: List<Object::Straight::Access>,
+    ) → Sort(1) {
+        (s: Store::Space) → (map: Object::Transfer::Layout(s)) → (f: Interface)
+            → interface_of(Call::model(t), src) = Some(f)
+                → Call::Input::Arguments(map, f, a, t, v)
+                → AtCall(t, src, image, code, a, id, fs, v, xs, s, map)
+    }
+
+    theorem dispatch(
+        { t: Object::Target }, { src, file, name: Text }, h: Call::Verified(t, src, file, name), { a: Args },
+        { id: Text }, { fs: Fields }, { v: View }, { xs: List<Object::Straight::Access> }, { base: Linear },
+        inspect: Inspected(h, a, id, fs, base, v, xs),
+        address: (s: Store::Space) → (map: Object::Transfer::Layout(s)) →
+            Call::Input::Arguments(map, h.interface, a, t, v) → base = map.at(a.base(id)),
+        { rs: List<Range> },
+        located: footprint(Call::model(t), src, id, base, fs) = Some(rs),
+        within: Object::Effect::WithinAreas(rs, v, h.machine.body(v)),
+    ): Dispatch(t, src, h.image(), h.machine.code.lines, a, id, fs, v, xs) {
+        λ s map f sig args => {
+            have same := Option::some_inj(sig.symm.trans(h.program.signature_of(h.declared)));
+            rw(same) in args;
+            have at := address(s, map, args);
+            rw(at) in located;
+            rw(at) in inspect;
+            AtCall::mk(inspect, λ own m start live init =>
+                apply(h, inspect.contract, start, live, init, args, located, within))
+        }
+    }
+}

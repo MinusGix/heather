@@ -1,0 +1,55 @@
+// Pair parameters with the ABI registers in order. Keep the proof
+// that this particular register represents the named object.
+export import examples::c::record::arguments;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::equal;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Call {
+    class Position(id: Text, ps: List<Parameter>, rs: List<Linear>, reg: Linear) {
+        address: (s: Store::Space) → (map: Object::Transfer::Layout(s)) → (a: Args) → (f: Interface)
+            → f.roots().any(λ r => r.id == id) = true
+                → Input::Supplied(map, f, a, ps, rs)
+                → reg = map.at(a.base(id)),
+    }
+
+    inst fn later(
+        { id: Text },
+        { p: Parameter },
+        { ps: List<Parameter> },
+        { r, reg: Linear },
+        { rs: List<Linear> },
+        inst rest: Position(id, ps, rs, reg),
+    ) → Position(id, [p, ..ps], [r, ..rs], reg) {
+        Position::mk(λ s map a f root args => rest.address(s, map, a, f, root, args.right))
+    }
+
+    inst fn here(
+        { id, tag: Text },
+        { ty: Type },
+        { roots: List<Init::Root<Text>> },
+        { ps: List<Parameter> },
+        { r: Linear },
+        { rs: List<Linear> },
+    ) → Position(id, [Parameter::mk(id, ty, Init::Kind::pointer(tag), roots), ..ps], [r, ..rs], r) {
+        Position::mk(λ s map a f root args => {
+            have eq: r = map.encode(f.env(a).value(id)) := args.left;
+            rw(Interface::env, root) in eq;
+            eq
+        })
+    }
+}
+
+theorem c_parameter(
+    { s: C::Store::Space }, { map: C::Object::Transfer::Layout(s) }, { f: C::Source::Records::Interface },
+    { a: C::Source::Records::Args }, { t: C::Object::Target }, { v: View }, { id: C::Source::Text }, { base: Linear },
+    args: C::Source::Records::Call::Input::Arguments(map, f, a, t, v),
+    inst p: C::Source::Records::Call::Position(id, f.params, C::Source::Records::Call::registers(t, v), base),
+    root: OrSay(f.roots().any(λ r => r.id == id) = true, "expected a record pointer parameter") := by compute,
+): base = map.at(a.base(id)) {
+    p.address(s, map, a, f, root, args)
+}

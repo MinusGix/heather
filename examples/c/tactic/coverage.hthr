@@ -1,0 +1,43 @@
+// Prove both directions of byte coverage once for reads and writes.
+// The machine effect also uses the selected ranges for its frame.
+export import self::named_call;
+export import self::cover_bytes;
+export import examples::c::record::inspected;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+
+namespace C::Source::Records::Named {
+    class Coverage(f: Interface, id: Text, base: Linear, fs: Fields, actual: List<Range>) {
+        regions: List<Range>,
+        found: areas(f, id, base, fs) = Some(regions),
+        outside: Option<ℕ>,
+        missing: Option<ℕ>,
+        inside: outside = None → Object::Effect::CoveredBytes(regions, actual),
+        complete: missing = None → Object::Effect::CoveredBytes(actual, regions),
+    }
+
+    inst fn coverage(
+        { f: Interface },
+        { id: Text },
+        { base: Linear },
+        { fs: Fields },
+        { actual, rs: List<Range> },
+        inst table: Ranges(f, id, base, fs, rs),
+        inst origin: Intervals::Origin(base),
+        inst named: Intervals::Layout(origin.base, rs),
+        inst machine: Intervals::Layout(origin.base, actual),
+    ) → Coverage(f, id, base, fs, actual) {
+        Coverage::mk(rs, table.eq, named.gap(machine), machine.gap(named), named.gives(machine), machine.gives(named))
+    }
+
+    theorem Coverage::proof(
+        { f: Interface }, { id: Text }, { base: Linear }, { fs: Fields }, { actual: List<Range> },
+        p: Coverage(f, id, base, fs, actual), { model: DataModel }, { src: Text },
+        sig: interface_of(model, src) = Some(f),
+        first: p.outside = None, second: p.missing = None,
+    ): ExactBytes(model, src, id, base, fs, actual) {
+        ExactBytes::mk(p.regions, exact(sig, p.found), p.inside(first), p.complete(second))
+    }
+}

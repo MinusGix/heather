@@ -210,6 +210,41 @@ namespace C::Source::Records::Comparison::LP64 {"""]
     return len(claims)
 
 
+def parameters(tmp):
+    """Two record parameters have the same type. Only their names distinguish their roles."""
+    code = """import self::nodes;
+import examples::c::tactic::position;
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Comparison::LP64 {
+"""
+
+    def goal(name, target, field, register):
+        return f"""    theorem {name}(s: Store::Space, map: Object::Transfer::Layout(s), a: Args, v: View,
+        args: Call::Input::Arguments(map, interface, a, Object::Target::{target}, v)):
+        v.gpr.{register} = map.at(a.base(b"{field}"))
+    {{
+        by c_parameter(args)
+    }}
+
+"""
+
+    good = [("first", "sysv", "head", "rdi"), ("second", "sysv", "tail", "rsi"),
+            ("windows_first", "windows", "head", "rcx"), ("windows_second", "windows", "tail", "rdx")]
+    path = tmp / "parameters.hthr"
+    path.write_text(code + "".join(goal(*row) for row in good) + "}\n")
+    wire = path.with_suffix(".k1")
+    check(path, wire=wire, arena_fuel=3_000_000_000)
+    slice_proof(path, wire, [PREFIX + "LP64::" + row[0] for row in good], allow_partial=False, ref_fuel=16_000_000)
+    bad = [("swap", "sysv", "head", "rsi"), ("swap_win", "windows", "tail", "rcx"),
+           ("abi", "windows", "head", "rdi"), ("scalar", "sysv", "n", "rdx"),
+           ("missing", "sysv", "other", "rdi")]
+    errors = refuses(tmp / "bad_parameters.hthr", code + "".join(goal(*row) for row in bad) + "}\n",
+                     [row[0] for row in bad], marker="c_parameter")
+    require(all("there is no instance" in e for e in errors), errors)
+    return len(errors)
+
+
 def clients(tmp):
     """Check separately imported claims, including a use of the first in the second."""
     out = tmp / "joined"
@@ -372,4 +407,5 @@ def exercise(tmp):
 """
         errors = refuses(tmp / f"{goal}.hthr", code, goal, marker="c_record_body")
         require(f"assignment {position}" in errors[0], errors)
-    return len(cases) + len(invalid) + schedule(tmp) + linkage(tmp) + effects(tmp) + contracts(tmp) + members(tmp) + clients(tmp)
+    return (len(cases) + len(invalid) + schedule(tmp) + linkage(tmp) + effects(tmp)
+            + contracts(tmp) + members(tmp) + clients(tmp) + parameters(tmp))

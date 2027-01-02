@@ -1,0 +1,37 @@
+// Derive the destination register, the exact read and write sets
+// and the procedure's frame from one named source contract.
+export import self::position;
+export import self::inspect;
+export import examples::c::record::dispatch;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::equal;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+theorem c_dispatch(
+    { t: C::Object::Target }, { src, file, name, id: C::Source::Text }, { a: C::Source::Records::Args },
+    { fs: C::Source::Records::Named::Fields }, { v: View }, { xs: List<C::Object::Straight::Access> },
+    h: C::Source::Records::Call::Verified(t, src, file, name),
+    cert: C::Source::Records::Named::Certified(C::Source::Records::Call::model(t), src, a, id, fs),
+    actual: C::Object::Straight::Data(h.machine.code.lines, v, xs),
+    { base: Linear },
+    inst arg: C::Source::Records::Call::Position(id, h.interface.params, C::Source::Records::Call::registers(t, v), base),
+    inst reads: C::Source::Records::Named::Coverage(h.interface, id, base, C::Source::Records::Named::counters(fs), C::Object::Straight::reads(xs)),
+    inst writes: C::Source::Records::Named::Coverage(h.interface, id, base, fs, C::Object::Straight::writes(xs)),
+    r_ok: OrSay(reads.outside = None, ("machine reads outside the named counters at offset ", reads.outside.unwrap_or(0))) := by compute,
+    r_full: OrSay(reads.missing = None, ("machine skips a counter read at offset ", reads.missing.unwrap_or(0))) := by compute,
+    w_ok: OrSay(writes.outside = None, ("machine writes outside the named fields at offset ", writes.outside.unwrap_or(0))) := by compute,
+    w_full: OrSay(writes.missing = None, ("machine skips a field write at offset ", writes.missing.unwrap_or(0))) := by compute,
+    inst stores: C::Tactic::Access::Block(writes.regions, C::Object::Effect::issue(v.mem, h.machine.body(v))),
+    root: OrSay(h.interface.roots().any(λ r => r.id == id) = true, "expected a record pointer parameter") := by compute,
+    ok: OrSay(stores.ok = true, "a machine effect exceeds the named fields") := by compute,
+): C::Source::Records::Named::Dispatch(t, src, h.image(), h.machine.code.lines, a, id, fs, v, xs) {
+    have seen := c_inspect(h, cert, actual, reads := reads, writes := writes,
+        r_ok := r_ok, r_full := r_full, w_ok := w_ok, w_full := w_full);
+    have loc := C::Source::Records::Named::exact(h.program.signature_of(h.declared), writes.found);
+    C::Source::Records::Named::dispatch(h, seen, λ s map args => c_parameter(args, p := arg, root := root), loc, stores.proof(ok))
+}
