@@ -1,0 +1,81 @@
+// Replace three separate loading hypotheses by the presence of one
+// text region. Both callees can come from other compilers. Their
+// verified object slices have to occur verbatim at the reached addresses.
+export import self::drive;
+export import self::placed;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Named {
+    fn Binary::body(bin: Binary) → List<Byte> {
+        let i := bin.image;
+        i.file.drop(i.start).take(i.length)
+    }
+
+    theorem Binary::here(
+        bin: Binary, e: Object::Reloc::Edge, { text: Object::Fragment }, entry: ℕ,
+        part: text.Part(Object::Fragment::mk(e.dest, bin.body())),
+        goes: entry + e.delta = e.dest,
+        { own: Rights }, { bias: Linear }, { v: View },
+        loaded: text.Present(own, bias),
+        pc: v.rip = bias + bv(entry, 64),
+        features: CPU::Supports(bin.image.features, own),
+    ): AtAddress(bin, own, e.relative(v.rip)) {
+        rw(Object::TwoCalls::destination(e, entry, bias, v, pc, goes));
+        ⟨features, part.held(loaded.held)⟩
+    }
+
+    struct Start(r: Object::TwoCalls::Routine, text: Object::Fragment, entry: ℕ,
+        first, second: Invocation, left, right: Binary, p: Parameters(r.form.abi(), first, second),
+        s: Store::Space, m: Store::Pointers::Heap, map: Object::Transfer::Layout(s),
+        own: Rights, bias: Linear, v: View) {
+        sound: Rights::Sound(own),
+        here: text.Present(own, bias),
+        pc: v.rip = bias + bv(entry, 64),
+        frame: Object::TwoCalls::Frame(r, s, map, own, v),
+        begin: CPU::Supports(left.image.features, own),
+        end: CPU::Supports(right.image.features, own),
+        writes: Permitted(r.form.abi(), first, map, own),
+        updates: Permitted(r.form.abi(), second, map, own),
+        args: Call::Input::Arguments(map, p.left, first.args, r.form.abi(), v),
+        memory: map.RepresentsPointers(m, v.mem),
+        live: Writable(Call::model(r.form.abi()), first.src, first.args, s, first.id),
+        initial: Initial(Call::model(r.form.abi()), first.src, first.args, m, first.fields),
+    }
+
+    fn Linked(
+        r: Object::TwoCalls::Routine,
+        text: Object::Fragment,
+        entry: ℕ,
+        first, second: Invocation,
+        left, right: Binary,
+        saved: Questions,
+        p: Parameters(r.form.abi(), first, second),
+    ) → Sort(1) {
+        (s: Store::Space) → (m: Store::Pointers::Heap) → (map: Object::Transfer::Layout(s)) →
+            (own: Rights) → (bias: Linear) → (v: View)
+            → Start(r, text, entry, first, second, left, right, p, s, m, map, own, bias, v)
+                → Eventually(own, Completed(r, first, second, left, right, saved, s, m, map, own, v), v)
+    }
+
+    theorem Driver::load(
+        { r: Object::TwoCalls::Routine }, { first, second: Invocation }, { left, right: Binary }, { saved: Questions },
+        { p: Parameters(r.form.abi(), first, second) },
+        driver: Driver(r, first, second, left, right, saved, p),
+        { text: Object::Fragment }, { entry: ℕ },
+        layout: Object::TwoCalls::Placed(r, text, entry, left.body(), right.body()),
+    ): Linked(r, text, entry, first, second, left, right, saved, p) {
+        λ s m map own bias v h => {
+            have ready := layout.load(h.sound, h.here, h.pc, h.frame);
+            have begin := left.here(r.first, entry, layout.begin, layout.call, v := v, h.here, h.pc, h.begin);
+            have end := right.here(r.last, entry, layout.end, layout.tail, v := v, h.here, h.pc, h.end);
+            driver(s, m, map, own, v,
+                Setup::mk(ready, begin, end, h.writes, h.updates, h.args, h.memory, h.live, h.initial))
+        }
+    }
+}

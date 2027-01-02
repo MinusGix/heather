@@ -1,0 +1,85 @@
+// All three functions come from one executable text region. Derive
+// the loaded code and the low-address obligations from its placement.
+export import self::setup;
+export import examples::c::object::embedded;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::window;
+import std::num;
+import x86::Thread::Calls;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Placed;
+import x86::Thread::Program;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object {
+    theorem Fragment::Part::below(
+        { whole, piece: Fragment },
+        part: whole.Part(piece),
+        { own: Rights }, { bias: Linear },
+        p: whole.Present(own, bias),
+        n: ℕ,
+        fits: n <= piece.raw.len(),
+    ): (piece.at(bias) + bv(n, 64)).to_nat() < 2^47 {
+        let d := piece.pc - whole.pc;
+        have size := List::slice_some(whole.raw, d, piece.raw.len(), piece.raw, part.bytes).left;
+        rw(-part.address(bias), Linear::plus_plus);
+        p.offset(d + n, by omega)
+    }
+
+    namespace TwoCalls {
+        fn Routine::caller(r: Routine, entry: ℕ) → Fragment {
+            Fragment::mk(entry, r.form.code(r.a, r.b).bytes())
+        }
+
+        struct Placed(r: Routine, text: Fragment, entry: ℕ, left, right: List<Byte>) {
+            decode: Code::RightWith([], r.form.code(r.a, r.b)),
+            caller: text.Part(r.caller(entry)),
+            resume: r.first.next <= r.caller(entry).raw.len(),
+            begin: text.Part(Fragment::mk(r.first.dest, left)),
+            end: text.Part(Fragment::mk(r.last.dest, right)),
+            call: entry + r.first.delta = r.first.dest,
+            tail: entry + r.last.delta = r.last.dest,
+        }
+
+        struct Frame(r: Routine, s: Store::Space, map: Transfer::Layout(s), own: Rights, v: View) {
+            caller: Called(own, v),
+            save: Work::begin(v).Writes(own, r.form.frame().spills(v)),
+            write: own.Writes(r.form.frame().slot(v)),
+            private: Work::Private(v, r.form.frame().spills(v), map),
+            slot: map.Excludes(r.form.frame().slot(v)),
+        }
+
+        theorem destination(
+            e: Reloc::Edge, entry: ℕ, bias: Linear, v: View,
+            pc: v.rip = bias + bv(entry, 64),
+            add: entry + e.delta = e.dest,
+        ): e.relative(v.rip) = bias + bv(e.dest, 64) {
+            rw(Reloc::Edge::relative, pc, Linear::plus_plus, add)
+        }
+
+        theorem Placed::load(
+            { r: Routine }, { text: Fragment }, { entry: ℕ }, { left, right: List<Byte> },
+            layout: Placed(r, text, entry, left, right),
+            { own: Rights }, { bias: Linear }, { v: View },
+            sound: Rights::Sound(own),
+            here: text.Present(own, bias),
+            pc: v.rip = bias + bv(entry, 64),
+            { s: Store::Space }, { map: Transfer::Layout(s) },
+            frame: Frame(r, s, map, own, v),
+        ): Available(r, s, map, own, v) {
+            have held: own.Holds(v.rip, r.form.code(r.a, r.b).bytes()) := { rw(pc); layout.caller.held(here.held) };
+            have program := CPU::basic(own, sound, v.rip, r.form.code(r.a, r.b), layout.decode, held);
+            have room: Returning::At(own, r.first, v.rip, r.form.frame().sp(v)) :=
+                Returning::At::mk(frame.write, { rw(destination(r.first, entry, bias, v, pc, layout.call)); layout.begin.low(here) },
+                    { rw(Reloc::Edge::resume, pc); layout.caller.below(here, r.first.next, layout.resume) });
+            Available::mk(program, frame.caller, frame.save, room,
+                { rw(destination(r.last, entry, bias, v, pc, layout.tail)); layout.end.low(here) },
+                frame.private, frame.slot)
+        }
+    }
+}

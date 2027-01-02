@@ -24,8 +24,17 @@ The first call can clobber the incoming argument register.
 3. [Restore](restore.hthr) uses `c_resident` for registers kept in place and reads the spilled word back. The [tail jump](tail.hthr) preserves the first result in memory. [`c_forward_record`](../tactic/forward_record.hthr) checks the source argument against the first signature and constructs the second function's entire argument list.
 4. [Resume](../record/handoff.hthr) passes the actual first output heap into the second function. Its `ret` returns to the original caller. There is no second return-address push.
 
-The caller theorem is conditional on loaded code at the three addresses,
-the ABI, stack and code permissions, valid inputs and the C memory map.
+### Load the three functions together
+
+[`Driver::load`](library.hthr) turns this into a theorem about one
+executable text region at an arbitrary load bias. A static
+[`Placed`](placed.hthr) proof checks the bytes of the caller and both
+object slices, the decoded instructions, the return offset and both
+destinations. At run time `Start` supplies the presence of that region,
+the entry PC, the ABI, stack and code permissions, CPU features, valid
+inputs and the C memory map. The two callee addresses and the saved
+return address then follow from the placement proof.
+
 The proof uses the particular instruction forms in [program.hthr](program.hthr).
 It makes no claim about exception unwinding, a generic calling convention
 or all possible compiler schedules.
@@ -44,3 +53,6 @@ Both kernels replayed the 13,581-entry dependency closure of `Chain::drive`,
 all 30,757 entries of that aggregate. [Regression tests](../record_chain_checks.py)
 reject seven incorrect register claims and seven broken connections between
 callees.
+
+With the placement lemma and `Driver::load`, both kernels checked
+13,641 entries at the same limit. The arena checked all 30,795 entries.
