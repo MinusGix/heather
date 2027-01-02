@@ -7,7 +7,6 @@ import std::core::option;
 import std::core::result;
 import std::data::list::list;
 import std::data::list::mem;
-import std::tactic::ground;
 
 namespace C::Source::Submit::Enqueue {
     theorem finish(
@@ -29,10 +28,10 @@ namespace C::Source::Submit::Enqueue {
             let last := lines ++ p.post();
             let callbacks := work(p.worker, p.work_arg) ++ done(p.finish, p.done_arg, p.status) ++ once ++ last;
             have part: Init::block.Reads(lines, fields, p.post()) := Init::Phrase::until(xs, body, Refl());
-            have loop: Init::Phrase::allowed(p.owner) := by ground(good, valid, names, List::all);
-            have job_name: Init::Phrase::allowed(p.task) := by ground(good, valid, names, List::all);
-            have key: Init::Phrase::allowed(p.kind) := by ground(good, valid, names, List::all);
-            have yes: p.unique() := by ground(good, valid);
+            have loop: Init::Phrase::allowed(p.owner) := p.argument(good, 0, Refl());
+            have job_name: Init::Phrase::allowed(p.task) := p.argument(good, 1, Refl());
+            have key: Init::Phrase::allowed(p.kind) := p.argument(good, 2, Refl());
+            have yes: p.unique() := Bool::and_true_split(good).right;
             Parser::whole_reads(p := enqueue, word := p.tokens(xs), a := code,
                 Parser::bind_reads(u := [b"void", b"uv__work_submit", b"(", b"uv_loop_t", b"*", p.owner],
                     v := [b",", b"struct", b"uv__work", b"*", p.task, b",", b"enum", b"uv__work_kind", p.kind, ..callbacks],

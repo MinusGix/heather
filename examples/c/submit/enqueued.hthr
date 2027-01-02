@@ -5,7 +5,7 @@ import examples::c::links::declaration;
 import std::core::bool;
 import std::data::list::list;
 import std::data::list::mem;
-import std::tactic::ground;
+import std::core::option;
 
 namespace C::Source::Submit::Enqueue {
     struct Parameters {
@@ -58,17 +58,25 @@ namespace C::Source::Submit::Enqueue {
             ])
         }
 
+        // Project a checked name by position. Normalizing every keyword
+        // comparison in an open proof is prohibitively expensive.
+        theorem argument(good: p.valid(), i: ℕ, { x: Text }, at: p.names().get(i) = Some(x)): Init::Phrase::allowed(x) {
+            have both := Bool::and_true_split(good);
+            have all := Bool::and_true_split(both.left);
+            List::all_iff(xs := p.names(), p := Init::Phrase::allowed).mp(all.left, x, nth_mem(at))
+        }
+
         theorem work_param({ more: List<Text> }, good: p.valid()):
             callback(false).Reads(work(p.worker, p.work_arg), p.worker, more)
         {
-            working(by ground(good, valid, names, List::all), by ground(good, valid, names, List::all))
+            working(p.argument(good, 3, Refl()), p.argument(good, 4, Refl()))
         }
 
         theorem done_param({ more: List<Text> }, good: p.valid()):
             callback(true).Reads(done(p.finish, p.done_arg, p.status), p.finish, more)
         {
-            completed(by ground(good, valid, names, List::all), by ground(good, valid, names, List::all),
-                by ground(good, valid, names, List::all), by ground(good, valid))
+            completed(p.argument(good, 5, Refl()), p.argument(good, 6, Refl()), p.argument(good, 7, Refl()),
+                Bool::not_true_split(Bool::and_true_split(Bool::and_true_split(good).left).right))
         }
     }
 }
