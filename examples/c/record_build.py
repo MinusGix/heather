@@ -28,7 +28,11 @@ def command(build):
         return [os.environ.get("GCC", "gcc")]
     if build == "mingw-gcc":
         return [os.environ.get("MINGW_CC", "x86_64-w64-mingw32-gcc")]
-    return [os.environ.get("CLANG", "clang"), "--target=" + TARGETS[BUILDS[build]]]
+    argv = [os.environ.get("CLANG", "clang"), "--target=" + TARGETS[BUILDS[build]]]
+    if build == "clang-msvc":
+        # The timestamp for link.exe /incremental changes the certified COFF bytes on every build.
+        argv.append("-mno-incremental-linker-compatible")
+    return argv
 
 
 def selected(keys, models):

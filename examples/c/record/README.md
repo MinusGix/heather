@@ -420,8 +420,15 @@ Repeat `--compile` with individual names to select a subset. `all`
 respects `--model`. The [builder](../record_build.py) accepts `GCC`,
 `MINGW_CC`, `CLANG` and `--opt O1`, `O2`, `O3` or `Os`. The lengths above
 are observations. A different compiler can produce a different schedule,
-length or unsupported instruction. To start from existing objects,
-provide one or more paths even if their build history is unknown.
+length or unsupported instruction.
+
+For `clang-msvc`, the builder passes `-mno-incremental-linker-compatible`
+(the effect of `clang-cl /Brepro`). This gives up incremental linking so
+Clang can leave the COFF timestamp zero. The proof includes **every**
+byte of the object. With Clang 22.1.8 on `finish.c` the four timestamp
+bytes were the only difference between the two modes. To check an
+existing build with any timestamp, provide one or more paths even if
+their build history is unknown.
 
 ```sh
 python3 examples/c/record_edits.py examples/c/record/before.c \
