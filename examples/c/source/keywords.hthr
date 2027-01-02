@@ -1,0 +1,31 @@
+// During certificate checking a length mismatch is cheaper to refute
+// than an equality on bytes. The parser still uses the original list.
+export import self::expressions;
+import std::core::bool;
+import std::data::list::list;
+import std::data::list::mem;
+import std::num::nat;
+
+namespace C::Source::Keyword {
+    fn test(x, t: Text) → Bool { Nat::eq_bool(x.len(), t.len()) && x == t }
+
+    theorem guard(a, b: Bool, yes: b = true → a = true): (a && b) = b {
+        match b {
+            false => Bool::and_false_r(a),
+            true => Bool::and_true_of(a, true, yes(Refl()), Refl()),
+        }
+    }
+
+    theorem result(x, t: Text): test(x, t) = (x == t: Bool) {
+        guard(Nat::eq_bool(x.len(), t.len()), (x == t: Bool), λ h => {
+            rw(same_lists(x, t).left(h));
+            same_self(t.len())
+        })
+    }
+
+    fn found(x: Text) → Bool { reserved.any(test(x)) }
+
+    theorem checked(x: Text): found(x) = reserved.any(λ t => x == t) {
+        List::any_ext(reserved, test(x), λ t => x == t, result(x))
+    }
+}

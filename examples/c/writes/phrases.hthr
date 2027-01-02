@@ -1,6 +1,7 @@
 // Prove the small phrases used by the assignment and callback
 // parsers. Every claim specifies the exact unconsumed suffix.
 export import self::handler;
+import examples::c::source::keywords;
 export import examples::c::source::scan;
 import examples::c::strings::header;
 import std::core::bool;
@@ -10,10 +11,11 @@ import std::tactic::ground;
 
 namespace C::Source::Init::Phrase {
     fn allowed(x: Text) → Bool {
-        identifier(x) && width(standard, x).is_none() && ! reserved.any(λ t => x == t)
+        identifier(x) && width(standard, x).is_none() && ! Keyword::found(x)
     }
 
     theorem named({ x: Text }, { more: List<Text> }, ok: allowed(x)): name(standard).Reads([x], x, more) {
+        rw(allowed, Keyword::checked) in ok;
         Parser::one_reads(ok)
     }
 

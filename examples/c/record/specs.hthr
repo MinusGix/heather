@@ -2,6 +2,7 @@
 // The name following a type is a boundary. It must neither extend
 // the list of integers nor introduce another pointer.
 export import self::syntax;
+import examples::c::source::keywords;
 export import examples::c::source::series;
 import std::core::bool;
 import std::core::option;
@@ -11,7 +12,7 @@ import std::tactic::ground;
 
 namespace C::Source::Records::Phrase {
     fn id(x: Text) → Bool {
-        identifier(x) && width([], x).is_none() && ! reserved.any(λ t => x == t)
+        identifier(x) && width([], x).is_none() && ! Keyword::found(x)
     }
 
     fn binder(x: Text) → Bool { id(x) && ! Typedef::specifier(x) && ! (x == b"*") }
@@ -33,6 +34,7 @@ namespace C::Source::Records::Phrase {
     }
 
     theorem identifier_read({ x: Text }, { more: List<Text> }, ok: id(x)): name([]).Reads([x], x, more) {
+        rw(id, Keyword::checked) in ok;
         Parser::one_reads(ok)
     }
 

@@ -70,8 +70,9 @@ parameter may have a different name. Its only argument is bound by
 `Forward::single`. The proof takes no second environment or pointer
 agreement from the user.
 
-The two-model source run checked 34 named results with 1,925 entries
-in both kernels. The arena checked 7,412 entries. [The rejection
+The two-model source run checked 34 named results with 1,977 entries
+in both kernels at 40 million reference steps per declaration. The
+arena checked all 7,460 entries. [The rejection
 tests](../record_driver_checks.py) change a prototype, change the
 signature, reorder arguments, redirect the pointer, reverse the
 calls, omit or repeat a call, drop the closing brace or append an
@@ -82,6 +83,39 @@ record parameter. In the packet example `c_relabel` cuts the reference
 cost of `calls` from 56,435,482 steps on LP64 and 53,843,275 on LLP64
 to 1,109,626 steps on each model. This rule reuses the proof that a
 parameter is a record pointer and that its layout has been resolved.
+
+### Where the reference steps went
+
+These are the same three C files and the same parser judgments.
+The new [scan rule](../tactic/README.md#check-each-byte-as-a-number)
+reuses numerical byte values. [`Keyword::checked`](../source/keywords.hthr)
+proves that discarding words of unequal length gives the same
+reserved-word test. The original grammar and its list of keywords
+are unchanged. The new name rule uses one successful type check of
+the callee. Both the old and new declarations checked without axioms.
+
+| Declaration | Earlier steps | New steps |
+| --- | ---: | ---: |
+| `describe` declarations | 61,619,393 | 24,615,184 |
+| `describe` scan | 116,687,350 | 7,057,972 |
+| `describe` parse | 51,637,620 | 15,462,064 |
+| `advance` declarations | 40,316,645 | 15,279,783 |
+| `advance` scan | 70,155,655 | 3,783,045 |
+| `advance` parse | 11,596,707 | 4,308,838 |
+| `deliver` scan | 179,215,650 | 12,170,451 |
+| `deliver` declarations and call arguments | 79,285,430 | 27,832,408 |
+| `deliver` interface, LP64 | 56,435,482 | 1,109,626 |
+| `deliver` interface, LLP64 | 53,843,275 | 1,109,626 |
+
+The rows count reference checking steps per declaration. The entire
+source selection including the generic lemmas used 383,746,987 steps.
+For the smaller limit, run the following on the output of the
+source-only command. Set `HEATHER` if the CLI is elsewhere.
+
+```sh
+CPU_SECONDS=1200 scripts/capped "${HEATHER:-target/release/heather}" \
+  replay --json --fuel 40000000 target/packet-outer/caller/proof.k1
+```
 
 ## Link the three files
 
