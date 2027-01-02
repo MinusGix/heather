@@ -1,0 +1,27 @@
+export import self::expression;
+export import examples::c::expr::hex;
+import std::core::option;
+import std::text::string;
+import std::tactic::say;
+import std::num::nat;
+import std::data::bitvec::byte;
+
+// k is the index of the highest set bit in the first nonzero digit.
+// The goal supplies the expected value, width and signedness.
+theorem c_hex(
+    { env: C::Source::Types }, { x: u8 }, { t: C::Source::Text }, zeros: List<ℕ>, k: ℕ, { d: ℕ }, { ds: List<ℕ> },
+    { w: ℕ }, { signed: Bool },
+    good: OrSay(((x == b'x' || x == b'X') && t.get(0).is_some() && t.all(BitVec::is_xdigit): Bool) = true, "bad hexadecimal prefix or digit") := by compute,
+    written: OrSay(t.map(C::Source::hex_digit) = zeros ++ [d, ..ds], "wrong digit sequence") := by compute,
+    front: OrSay(C::Numeral::value(16, zeros) = 0, "cannot omit a nonzero digit") := by compute,
+    lo: 2 ^ k <= d := by omega,
+    hi: d < 2 ^ (k + 1) := by omega,
+    valid: ds.all(λ y => Nat::le_bool(Succ(y), 16)) := by compute,
+    result: OrSay(C::Source::Hex::typed(C::Numeral::value(16, [d, ..ds]), k + ds.len() * 4) = Some(C::Source::Raw::number(w, signed, C::Numeral::value(16, [d, ..ds]))), "wrong hexadecimal width or signedness") := by compute,
+    no_name: C::Source::Precedence::allowed(env, [b'0', x, ..t]) = false := by compute,
+):
+    C::Source::Precedence::Atom(env, [[b'0', x, ..t]], C::Source::Raw::number(w, signed, C::Numeral::value(16, [d, ..ds])))
+{
+    C::Source::Precedence::literal(C::Source::Hex::read(x, t, zeros, d, ds, k, good, written, front,
+        C::Source::Hex::Span::mk(lo, hi), valid).trans(result), Refl(), Refl(), no_name)
+}

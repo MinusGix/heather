@@ -1,0 +1,59 @@
+// Test signed and unsigned hexadecimal values on both sides of
+// each width boundary. Leading zeros do not change the choice.
+import self::hex;
+
+namespace C::Source::Precedence {
+    theorem basis:
+        Atom(standard, [b"0xcbf29ce484222325"], Raw::number(64, false, Numeral::value(16, [12, 11, 15, 2, 9, 12, 14, 4, 8, 4, 2, 2, 2, 3, 2, 5])))
+    {
+        by c_hex([], 3)
+    }
+
+    theorem prime:
+        Atom(standard, [b"0x100000001b3"], Raw::number(64, true, Numeral::value(16, [1, 0, 0, 0, 0, 0, 0, 0, 1, 11, 3])))
+    {
+        by c_hex([], 0)
+    }
+
+    theorem padded:
+        Atom(standard, [b"0X000080000000"], Raw::number(32, false, Numeral::value(16, [8, 0, 0, 0, 0, 0, 0, 0])))
+    {
+        by c_hex([0, 0, 0, 0], 3)
+    }
+
+    theorem positive_int:
+        Atom(standard, [b"0x7fffffff"], Raw::number(32, true, Numeral::value(16, [7, 15, 15, 15, 15, 15, 15, 15])))
+    {
+        by c_hex([], 2)
+    }
+
+    theorem unsigned_int:
+        Atom(standard, [b"0xffffffff"], Raw::number(32, false, Numeral::value(16, [15, 15, 15, 15, 15, 15, 15, 15])))
+    {
+        by c_hex([], 3)
+    }
+
+    theorem first_wide:
+        Atom(standard, [b"0x100000000"], Raw::number(64, true, Numeral::value(16, [1, 0, 0, 0, 0, 0, 0, 0, 0])))
+    {
+        by c_hex([], 0)
+    }
+
+    theorem positive_wide:
+        Atom(standard, [b"0x7FFFFFFFFFFFFFFF"], Raw::number(64, true, Numeral::value(16, [7, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15])))
+    {
+        by c_hex([], 2)
+    }
+
+    theorem unsigned_wide:
+        Atom(standard, [b"0x8000000000000000"], Raw::number(64, false, Numeral::value(16, [8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])))
+    {
+        by c_hex([], 3)
+    }
+
+    theorem maximum:
+        Atom(standard, [b"0xffffffffffffffff"], Raw::number(64, false, Numeral::value(16, [15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15])))
+    {
+        by c_hex([], 3)
+    }
+}

@@ -3,7 +3,7 @@
 export import examples::c::syntax::counted;
 export import examples::c::syntax::empty;
 export import self::statement;
-export import self::expression;
+export import self::hex;
 import std::core::option;
 import std::data::list::list;
 import std::tactic::say;

@@ -7,7 +7,7 @@ from rapid import slice_proof
 
 BAD = """import examples::c::expr::examples;
 import examples::c::expr::ambiguity;
-import examples::c::tactic::expression;
+import examples::c::tactic::hex;
 import examples::c::tactic::tokens;
 import std::core::result;
 import std::data::list::list;
@@ -23,6 +23,21 @@ namespace C::Source::Precedence::Examples {
     }
     theorem suffix: Atom(standard, [b"1u"], Raw::number(32, false, 1)) {
         by c_literal(b"1u", Raw::number(32, false, 1))
+    }
+    theorem malformed: Atom(standard, [b"0X1g"], Raw::number(32, true, Numeral::value(16, [1, 6]))) {
+        by c_hex([], 0)
+    }
+    theorem digit: Atom(standard, [b"0xF02"], Raw::number(32, true, Numeral::value(16, [15, 2, 0]))) {
+        by c_hex([], 3)
+    }
+    theorem ignored: Atom(standard, [b"0x1FF"], Raw::number(32, true, Numeral::value(16, [15, 15]))) {
+        by c_hex([1], 3)
+    }
+    theorem top: Atom(standard, [b"0x80000000"], Raw::number(32, true, Numeral::value(16, [8,0,0,0,0,0,0,0]))) {
+        by c_hex([], 3)
+    }
+    theorem wider: Atom(standard, [b"0xFFFFFFFF"], Raw::number(64, true, Numeral::value(16, [15,15,15,15,15,15,15,15]))) {
+        by c_hex([], 3)
     }
     theorem fused: tokens.whole(b"--") = Ok([b"--"]) { by c_tokens([([45, 45], [])], b"") }
     theorem split: tokens.whole(b"!=") = Ok([b"!", b"="]) { by c_tokens([([33], []), ([61], [])], b"") }
@@ -95,10 +110,13 @@ def generated(tmp):
 
 def exercise(tmp):
     names = ("keyword", "shorthand", "absent", "changed", "shadow", "wrong_sign", "suffix",
+             "malformed", "digit", "ignored", "top", "wider",
              "fused", "split", "spelling", "precedence", "regrouped", "moved")
     errors = refuses(tmp / "bad_terms.hthr", BAD, names, marker="c_name")
     hints = (["expected a name"] * 2 + ["no typedef"] * 2 + ["expected a name"]
-             + ["wrong integer spelling"] * 2 + ["check the token boundaries"] * 2
+             + ["wrong integer spelling"] * 2
+             + ["bad hexadecimal", "wrong digit sequence", "cannot omit"] + ["wrong hexadecimal width"] * 2
+             + ["check the token boundaries"] * 2
              + ["different source bytes", "operator at the wrong precedence"] + ["type mismatch"] * 2)
     for msg, hint in zip(errors, hints, strict=True):
         if hint not in msg:

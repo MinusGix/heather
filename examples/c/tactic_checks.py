@@ -1687,6 +1687,7 @@ def exercise(tmp):
                       "import examples::c::threadpool::guards;\n"
                       "import examples::c::source::scan_tests;\n"
                       "import examples::c::tactic::calculate_tests;\n"
+                      "import examples::c::tactic::hex_tests;\n"
                       "import examples::c::tactic::reorder_tests;\n"
                       "import examples::c::tactic::emit_tests;\n"
                       "import examples::c::decode::change_tests;\n"

@@ -1,0 +1,7 @@
+// Literal digits most significant first. A proof can keep the value
+// symbolic even if Peano reduction on the represented number is too costly.
+import std::word;
+
+namespace C::Numeral {
+    fn value(radix: ℕ, digits: List<ℕ>) → ℕ { digits.foldl(λ n d => n * radix + d, 0) }
+}

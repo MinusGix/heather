@@ -1,0 +1,110 @@
+// A leading digit and four more bits per remaining digit determine
+// which of the four integer types an unsuffixed hexadecimal constant uses.
+export import examples::c::source::numeral;
+export import examples::c::source::expressions;
+import std::data::list::list;
+import std::core::bool;
+import std::num::nat;
+import std::tactic::ground;
+
+namespace C::Source::Hex {
+    struct Span(n, k: ℕ) {
+        low: 2 ^ k <= n,
+        high: n < 2 ^ (k + 1),
+    }
+
+    theorem next({ n, k: ℕ }, span: Span(n, k), d: ℕ, digit: d < 16): Span(n * 16 + d, k + 4) {
+        have lo := span.low;
+        have hi := span.high;
+        have four: 2 ^ 4 = 16 := Refl();
+        have high: k + 4 + 1 = k + 1 + 4 := by omega;
+        Span::mk({ rw(pow_add(2, k, 4), four); by omega },
+            { rw(high, pow_add(2, k + 1, 4), four); by omega })
+    }
+
+    theorem scale(
+        ds: List<ℕ>, n, k: ℕ,
+        span: Span(n, k),
+        valid: ds.all(λ d => Nat::le_bool(Succ(d), 16)),
+    ): Span(ds.foldl(λ a d => a * 16 + d, n), k + ds.len() * 4) {
+        match ds generalizing (n, k, span) {
+            [] => {
+                have e: k + ([]: List<ℕ>).len() * 4 = k := { rw(List::len); by omega };
+                rw(e);
+                span
+            },
+            [d, ..rest] with (ih) => {
+                have ⟨first, tail⟩ := Bool::and_true_split(valid);
+                have length: k + [d, ..rest].len() * 4 = k + 4 + rest.len() * 4 := { rw(List::len); by omega };
+                rw(length);
+                ih(n * 16 + d, k + 4, next(span, d, le_of_leb(first)), tail)
+            },
+        }
+    }
+
+    theorem mapped(ds: Text, n: ℕ):
+        ds.foldl(λ a c => a * 16 + hex_digit(c), n) = ds.map(hex_digit).foldl(λ a d => a * 16 + d, n)
+    {
+        match ds generalizing (n) {
+            [] => Refl(),
+            [d, ..rest] with (ih) => ih(n * 16 + hex_digit(d)),
+        }
+    }
+
+    theorem fits({ n, k: ℕ }, span: Span(n, k), w: ℕ): Nat::le_bool(Succ(n), 2 ^ w) = Nat::le_bool(Succ(k), w) {
+        if h: k < w {
+            have small := lt_of_lt_of_le(span.high, pow_le_pow_r(2, k + 1, w, by omega, by omega));
+            leb_true(small).trans(leb_true(h).symm)
+        } else {
+            have large := le_trans(pow_le_pow_r(2, w, k, by omega, by omega), span.low);
+            leb_false((by omega: 2 ^ w < Succ(n))).trans(leb_false((by omega: w < Succ(k))).symm)
+        }
+    }
+
+    fn typed(n, k: ℕ) → Option<Raw> {
+        if Nat::le_bool(Succ(k), 32) { Some(Raw::number(32, Nat::le_bool(Succ(k), 31), n)) } else if Nat::le_bool(Succ(k), 64) { Some(Raw::number(64, Nat::le_bool(Succ(k), 63), n)) } else { None }
+    }
+
+    fn actual(n: ℕ) → Option<Raw> {
+        if Nat::le_bool(Succ(n), 2 ^ 32) { Some(Raw::number(32, Nat::le_bool(Succ(n), 2 ^ 31), n)) } else if Nat::le_bool(Succ(n), 2 ^ 64) { Some(Raw::number(64, Nat::le_bool(Succ(n), 2 ^ 63), n)) } else { None }
+    }
+
+    theorem choose({ n, k: ℕ }, span: Span(n, k)): actual(n) = typed(n, k) {
+        rw(actual, fits(span, 32), fits(span, 31), fits(span, 64), fits(span, 63));
+        Refl()
+    }
+
+    theorem body(
+        x: u8, t: Text,
+        good: ((x == b'x' || x == b'X') && t.get(0).is_some() && t.all(BitVec::is_xdigit): Bool) = true,
+    ): integer([b'0', x, ..t]) = actual(Numeral::value(16, t.map(hex_digit))) {
+        let n := t.foldl(λ a c => a * 16 + hex_digit(c), 0);
+        have begins: integer([b'0', x, ..t]) =
+            (if (x == b'x' || x == b'X') && t.get(0).is_some() && t.all(BitVec::is_xdigit) { actual(n) } else { None }) := Refl();
+        have finish: integer([b'0', x, ..t]) = actual(n) :=
+            begins.trans(cong_fn(λ (b: Bool) => if b { actual(n) } else { None }, good));
+        finish.trans(cong_fn(actual, mapped(t, 0)))
+    }
+
+    theorem read(
+        x: u8, t: Text, zeros: List<ℕ>, d: ℕ, ds: List<ℕ>, k: ℕ,
+        good: ((x == b'x' || x == b'X') && t.get(0).is_some() && t.all(BitVec::is_xdigit): Bool) = true,
+        written: t.map(hex_digit) = zeros ++ [d, ..ds],
+        front: Numeral::value(16, zeros) = 0,
+        leading: Span(d, k),
+        valid: ds.all(λ y => Nat::le_bool(Succ(y), 16)),
+    ): integer([b'0', x, ..t]) = typed(Numeral::value(16, [d, ..ds]), k + ds.len() * 4) {
+        let f := λ (n, y: ℕ) => n * 16 + y;
+        have same: Numeral::value(16, t.map(hex_digit)) = Numeral::value(16, [d, ..ds]) := {
+            rw(written);
+            foldl_append(zeros, [d, ..ds], f, 0).trans(cong_fn(λ n => [d, ..ds].foldl(f, n), front))
+        };
+        have span: Span(Numeral::value(16, [d, ..ds]), k + ds.len() * 4) := {
+            have begin: f(0, d) = d := by omega;
+            have eq: Numeral::value(16, [d, ..ds]) = ds.foldl(f, d) := cong_fn(λ n => ds.foldl(f, n), begin);
+            rw(eq);
+            scale(ds, d, k, leading, valid)
+        };
+        body(x, t, good).trans(cong_fn(actual, same)).trans(choose(span))
+    }
+}
