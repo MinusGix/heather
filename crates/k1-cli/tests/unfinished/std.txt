@@ -49,13 +49,8 @@ std::data::bitvec::width::WordMode::sample_ops
 std::data::lanes::Bytes::copy_sum_by_same
 std::data::lanes::Bytes::copy_until::loop_eq
 std::data::lanes::Bytes::copy_until_by_same
-std::data::lanes::Words::dot_by_same
 std::data::lanes::first::Loop::search_in_lanes
 std::data::lanes::rounds::Lanes::rounds_while::loop_eq
-std::data::lanes::word::Loop::both_in_lanes
-std::data::lanes::word::Loop::count_in_lanes
-std::data::lanes::word::Loop::each_in_groups
-std::data::lanes::word::Loop::each_in_lanes
 std::data::map::route::path_of_a_million
 std::data::tree::balanced::Tree::joined_turn_left
 std::data::tree::balanced::Tree::joined_turn_right

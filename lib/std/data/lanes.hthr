@@ -126,13 +126,13 @@ fn Words::dot(m: ℕ, xs, ys: List<u32>, p: m <= xs.len(), q: m <= ys.len()) →
 }
 
 fn Words::dot_by(n, m: ℕ, xs, ys: List<u32>, p: m <= xs.len(), q: m <= ys.len()) → u64 {
-    0 + Lanes::fold(n, m, BitVec::word_add(64), 0, λ i h => xs[i].resize(64) * ys[i].resize(64), λ i there => Lanes::both(λ x y => x.resize(64) * y.resize(64), Lanes::load(xs, i, n, by omega), Lanes::load(ys, i, n, by omega)))
+    0 + Lanes::fold_lists(n, m, BitVec::word_add(64), 0, λ x y => x.resize(64) * y.resize(64), xs, ys, p, q)
 }
 
 theorem Words::dot_by_same(n, m: ℕ, xs, ys: List<u32>, p: m <= xs.len(), q: m <= ys.len()):
     Words::dot_by(n, m, xs, ys, p, q) = Words::dot(m, xs, ys, p, q)
 {
-    Lanes::fold_same(n, m, BitVec::word_add(64), Gives::both(λ x y => x.resize(64) * y.resize(64), Gives::load(n, m, xs), Gives::load(n, m, ys)), 0)
+    Lanes::fold_lists_same(n, m, BitVec::word_add(64), λ x y => x.resize(64) * y.resize(64), xs, ys, p, q, 0)
 }
 
 // Bytes into 64 bits. With `n` totals of 64 bits a round takes `n * 8` bytes, and eight neighbours

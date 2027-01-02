@@ -20,6 +20,23 @@ import self::rounds;
 import self::write;
 
 namespace Lanes {
+    // A round reads n inputs, then combines them into t partial results.
+    // With t = n no regrouping is needed. At the tail, value reads one input.
+    fn gathered_by<A>(
+        n, m, t: ℕ,
+        some: 0 < n,
+        fits: m < 2 ^ 64,
+        op: A → A → A,
+        unit: A,
+        gather: Lanes<A, n> → Lanes<A, t>,
+        value: (i: ℕ) → i < m → A,
+        block: (i: ℕ) → i + n <= m → Lanes<A, n>,
+        start: A,
+    ) → A {
+        rounds(n, m, some, fits, λ i there totals => both(op, totals, gather(block(i, there))),
+            λ totals => op(start, together(op, unit, totals)), λ i total h => op(total, value(i, h)), all(t, unit))
+    }
+
     // Going over the numbers below `m`, with `n` totals side by side.
     fn count_by<A>(
         n, m: ℕ,
@@ -30,7 +47,8 @@ namespace Lanes {
         value: (i: ℕ) → i < m → A,
         start: A,
     ) → A {
-        rounds(n, m, some, fits, λ i there totals => both(op, totals, of(n, λ j less => value(i + j, in_block(there, less)))), λ totals => op(start, together(op, unit, totals)), λ i total h => op(total, value(i, h)), all(n, unit))
+        gathered_by(n, m, n, some, fits, op, unit, λ x => x, value,
+            λ i there => of(n, λ j less => value(i + j, in_block(there, less))), start)
     }
 
     // Going over a list. `f` is what is added for an item.
@@ -44,7 +62,8 @@ namespace Lanes {
         start: B,
         fits: xs.len() < 2 ^ 64,
     ) → B {
-        rounds(n, xs.len(), some, fits, λ i there totals => both(op, totals, each(f, load(xs, i, n, there))), λ totals => op(start, together(op, unit, totals)), λ i total h => op(total, f(at(xs, i, h))), all(n, unit))
+        gathered_by(n, xs.len(), n, some, fits, op, unit, λ x => x, λ i h => f(at(xs, i, h)),
+            λ i there => each(f, load(xs, i, n, there)), start)
     }
 
     // Going over two lists in step, up to place `m`. `f` is what is added for two items.
@@ -61,7 +80,9 @@ namespace Lanes {
         q: m <= ys.len(),
         fits: m < 2 ^ 64,
     ) → C {
-        rounds(n, m, some, fits, λ i there totals => both(op, totals, both(f, load(xs, i, n, le_trans(there, p)), load(ys, i, n, le_trans(there, q)))), λ totals => op(start, together(op, unit, totals)), λ i total h => op(total, f(at(xs, i, lt_of_lt_of_le(h, p)), at(ys, i, lt_of_lt_of_le(h, q)))), all(n, unit))
+        gathered_by(n, m, n, some, fits, op, unit, λ x => x,
+            λ i h => f(at(xs, i, lt_of_lt_of_le(h, p)), at(ys, i, lt_of_lt_of_le(h, q))),
+            λ i there => both(f, load(xs, i, n, le_trans(there, p)), load(ys, i, n, le_trans(there, q))), start)
     }
 
     // The same with `n` totals of `g` neighbours each.
@@ -75,20 +96,34 @@ namespace Lanes {
         start: B,
         fits: xs.len() < 2 ^ 64,
     ) → B {
-        rounds(n * g, xs.len(), some, fits, λ i there totals => both(op, totals, neighbours(n, g, op, unit, each(f, load(xs, i, n * g, there)))), λ totals => op(start, together(op, unit, totals)), λ i total h => op(total, f(at(xs, i, h))), all(n, unit))
+        gathered_by(n * g, xs.len(), n, some, fits, op, unit, neighbours(n, g, op, unit),
+            λ i h => f(at(xs, i, h)), λ i there => each(f, load(xs, i, n * g, there)), start)
     }
 }
 
 // `op` is how the loop collects, and `value` or `f` what it adds. Heather finds both by looking at the loop,
 // and then the laws of `op`, if somebody has stated them.
 namespace Loop {
+    theorem in_blocks<A: Exact>(
+        { n, m, t: ℕ }, some: 0 < n, fits: m < 2 ^ 64, { op: A → A → A }, inst laws: CommMonoid<A>(op),
+        gather: Lanes<A, n> → Lanes<A, t>,
+        keeps: ∀ x: Lanes<A, n>, laws.total(gather(x).items) = laws.total(x.items),
+        { value: (i: ℕ) → i < m → A }, { block: (i: ℕ) → i + n <= m → Lanes<A, n> },
+        gives: Gives(n, m, value, block),
+        s: A,
+    ): Loop::count(m, λ i total h => op(total, value(i, h))).run((0, s)) =
+        Lanes::gathered_by(n, m, t, some, fits, op, laws.unit, gather, value, block, s)
+    {
+        count_widened(some, fits, Widened::gathered(laws, gather, keeps, gives, s))
+    }
+
     theorem count_in_lanes<A: Exact>(
         n, m: ℕ, some: 0 < n, { op: A → A → A }, inst laws: CommMonoid<A>(op), { value: (i: ℕ) → i < m → A }, start: A,
         fits: m < 2 ^ 64,
     ):
         Loop::count(m, λ i total h => op(total, value(i, h))).run((0, start)) = Lanes::count_by(n, m, some, fits, op, laws.unit, value, start)
     {
-        count_widened(some, fits, Widened::add(Gives::of(n, m, value), start))
+        in_blocks(some, fits, λ x => x, λ _ => Refl(), Gives::of(n, m, value), start)
     }
 
     theorem each_in_lanes<A, B: Exact>(
@@ -97,7 +132,9 @@ namespace Loop {
     ):
         Loop::each(λ x total => op(total, f(x))).run((xs, start)) = Lanes::each_by(n, some, op, laws.unit, f, xs, start, fits)
     {
-        each_widened(some, xs, fits, Widened::add(Gives::each(f, Gives::load(n, xs.len(), xs)), start))
+        each_is_count(λ x total => op(total, f(x)), xs, start).trans(
+            in_blocks(some, fits, λ x => x, λ _ => Refl(), Gives::each(f, Gives::load(n, xs.len(), xs)), start)
+        )
     }
 
     // `here` and `there` are the loop's own proofs that the place is in both lists.
@@ -108,11 +145,7 @@ namespace Loop {
     ):
         Loop::count(m, λ i total h => op(total, f(at(xs, i, here(i, h)), at(ys, i, there(i, h))))).run((0, start)) = Lanes::both_by(n, m, some, op, laws.unit, f, xs, ys, start, p, q, fits)
     {
-        let xs_ :=
-            Gives::load(n, m, xs, one := λ i h => lt_of_lt_of_le(h, p), many := λ i there => le_trans(there, p));
-        let ys_ :=
-            Gives::load(n, m, ys, one := λ i h => lt_of_lt_of_le(h, q), many := λ i there => le_trans(there, q));
-        count_same(_, _, Refl(), Refl(), λ i total h => cong_args(λ g g' => op(total, f(at(xs, i, g), at(ys, i, g'))), le_unique(_, _, _, _), le_unique(_, _, _, _)), start).trans(count_widened(some, fits, Widened::add(Gives::both(f, xs_, ys_), start)))
+        in_blocks(some, fits, λ x => x, λ _ => Refl(), Gives::both(f, Gives::read(n, m, xs, p), Gives::read(n, m, ys, q)), start)
     }
 
     theorem each_in_groups<A, B: Exact>(
@@ -121,7 +154,11 @@ namespace Loop {
     ):
         Loop::each(λ x total => op(total, f(x))).run((xs, start)) = Lanes::each_groups_by(n, g, some, op, laws.unit, f, xs, start, fits)
     {
-        each_widened(some, xs, fits, Widened::groups(Gives::each(f, Gives::load(n * g, xs.len(), xs)), start))
+        each_is_count(λ x total => op(total, f(x)), xs, start).trans(
+            in_blocks(some, fits, Lanes::neighbours(n, g, op, laws.unit),
+                λ x => B.eq_of_same(CommMonoid::of_groups(laws, g, n, x.items, x.full)),
+                Gives::each(f, Gives::load(n * g, xs.len(), xs)), start)
+        )
     }
 }
 

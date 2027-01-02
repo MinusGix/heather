@@ -246,6 +246,30 @@ namespace Lanes {
         fold_same(n, xs.len(), op, Gives::each(f, Gives::load(n, xs.len(), xs)), start).trans(Loop::each_is_count(λ x total => total ⋄ f(x), xs, start).symm)
     }
 
+    // Two arrays, up to a bound shared by the two reads.
+    fn fold_lists<A, B, C>(
+        n, m: ℕ,
+        op: C → C → C,
+        unit: C,
+        f: A → B → C,
+        xs: List<A>,
+        ys: List<B>,
+        p: m <= xs.len(),
+        q: m <= ys.len(),
+    ) → C {
+        fold(n, m, op, unit, λ i h => f(at(xs, i, lt_of_lt_of_le(h, p)), at(ys, i, lt_of_lt_of_le(h, q))),
+            λ i there => both(f, load(xs, i, n, le_trans(there, p)), load(ys, i, n, le_trans(there, q))))
+    }
+
+    theorem fold_lists_same<A, B, C: Exact>(
+        n, m: ℕ, op as ⋄: C → C → C, inst laws: CommMonoid<C>(op), f: A → B → C, xs: List<A>, ys: List<B>,
+        p: m <= xs.len(), q: m <= ys.len(), start: C, { here: ∀ i < m, i < xs.len() }, { there: ∀ i < m, i < ys.len() },
+    ): start ⋄ fold_lists(n, m, op, laws.unit, f, xs, ys, p, q) =
+        Loop::count(m, λ i total h => total ⋄ f(at(xs, i, here(i, h)), at(ys, i, there(i, h)))).run((0, start))
+    {
+        fold_same(n, m, op, Gives::both(f, Gives::read(n, m, xs, p), Gives::read(n, m, ys, q)), start)
+    }
+
     fn fold_list_groups<A, B>(n, g: ℕ, op: B → B → B, unit: B, f: A → B, xs: List<A>) → B {
         fold_groups(n, g, xs.len(), op, unit, λ i h => f(at(xs, i, h)), λ i there => each(f, load(xs, i, n * g, there)))
     }
