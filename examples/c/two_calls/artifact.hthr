@@ -1,0 +1,77 @@
+// Package the particular bytes and calling convention behind the same
+// source interface. A client can quantify over verified builds without
+// equating their machine frames, code, registers or load addresses.
+export import self::replace;
+import std::core::option;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Forward {
+    struct Artifact(model: DataModel, src, label: Text, first, second: Named::Invocation) {
+        input: Text,
+        file: Text,
+        signature: Interface,
+        routine: Object::TwoCalls::Routine,
+        text: Object::Fragment,
+        entry: ℕ,
+        left: Named::Binary,
+        right: Named::Binary,
+        saved: Questions,
+        built: Built(input, file, src, label, signature, routine, text, entry, first, second, left, right, saved),
+        layout: Call::model(routine.form.abi()) = model,
+    }
+
+    fn Built::artifact(
+        { input, file, src, label: Text },
+        { f: Interface },
+        { r: Object::TwoCalls::Routine },
+        { text: Object::Fragment },
+        { entry: ℕ },
+        { first, second: Named::Invocation },
+        { left, right: Named::Binary },
+        { saved: Questions },
+        h: Built(input, file, src, label, f, r, text, entry, first, second, left, right, saved),
+    ) → Artifact(Call::model(r.form.abi()), src, label, first, second) {
+        Artifact::mk(input, file, f, r, text, entry, left, right, saved, h, Refl())
+    }
+
+    struct Entry(model: DataModel, src, label: Text, first, second: Named::Invocation,
+        image: Artifact(model, src, label, first, second), s: Store::Space, m: Store::Pointers::Heap) {
+        map: Object::Transfer::Layout(s),
+        own: Rights,
+        bias: Linear,
+        initial: View,
+        ready: Named::Start(image.routine, image.text, image.entry, first, second, image.left, image.right,
+            image.signature, s, m, map, own, bias, initial),
+    }
+
+    struct Exit(model: DataModel, src, label: Text, first, second: Named::Invocation,
+        image: Artifact(model, src, label, first, second), s: Store::Space, m: Store::Pointers::Heap,
+        call: Entry(model, src, label, first, second, image, s, m), w: View) {
+        result: Returned(src, label, image.signature, image.routine, first, second, image.left, image.right,
+            image.saved, s, m, call.map, call.own, call.initial, w),
+        success: execute(model, first, second, s, m) = Some(result.machine.joined.after.source().out),
+    }
+
+    theorem Entry::returns(
+        { model: DataModel }, { src, label: Text }, { first, second: Named::Invocation },
+        { image: Artifact(model, src, label, first, second) }, { s: Store::Space }, { m: Store::Pointers::Heap },
+        call: Entry(model, src, label, first, second, image, s, m),
+    ): Eventually(call.own, Exit(model, src, label, first, second, image, s, m, call), call.initial) {
+        Eventually::weaken(own := call.own, v := call.initial,
+            P := Returned(src, label, image.signature, image.routine, first, second, image.left, image.right,
+                image.saved, s, m, call.map, call.own, call.initial),
+            Q := Exit(model, src, label, first, second, image, s, m, call),
+            image.built.run.execute(s, m, call.map, call.own, call.bias, call.initial, call.ready),
+            λ _ done => Exit::mk(done, {
+                have at: (d: DataModel) → Call::model(image.routine.form.abi()) = d
+                    → execute(d, first, second, s, m) = Some(done.machine.joined.after.source().out) :=
+                    λ d eq => {
+                        rw(-eq, execute, done.machine.joined.before.source().success, Option::bind_ret_l);
+                        done.machine.joined.after.source().success
+                    };
+                at(model, image.layout)
+            }))
+    }
+}

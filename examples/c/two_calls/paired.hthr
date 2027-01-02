@@ -1,0 +1,74 @@
+// Compare two independently loaded libraries. The second proof cannot
+// reuse the first library's registers or bytes. Only the abstract C
+// inputs, caller text, memory layout rules and allocation space match.
+export import self::artifact;
+import std::core::option;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Forward {
+    struct Edits(model: DataModel, first, second, left, right: Named::Invocation) {
+        one: Revision(model, first.src, left.src),
+        two: Revision(model, second.src, right.src),
+        initial: first.args = left.args,
+        forwarded: second.args = right.args,
+    }
+
+    theorem Edits::same(
+        { model: DataModel }, { first, second, left, right: Named::Invocation },
+        edits: Edits(model, first, second, left, right),
+        s: Store::Space, { m, n: Store::Pointers::Heap },
+        equal: Store::Pointers::Equal(m, n),
+    ): Store::Writes::SameOutcome(execute(model, first, second, s, m), execute(model, left, right, s, n)) {
+        rw(execute, -edits.initial, -edits.forwarded);
+        edits.one.step(first.args, s, equal).bind(
+            λ u => run(model, second.src, second.args, [], [], s, u),
+            λ u => run(model, right.src, second.args, [], [], s, u),
+            λ _ _ e => edits.two.step(second.args, s, e),
+        )
+    }
+
+    namespace Entry({ model: DataModel }, { src, label: Text }, { first, second: Named::Invocation },
+        { image: Artifact(model, src, label, first, second) }, { s: Store::Space }, { m: Store::Pointers::Heap },
+        call: Entry(model, src, label, first, second, image, s, m)) {
+        fn At(w: View) → Sort { Exit(model, src, label, first, second, image, s, m, call, w) }
+    }
+
+    struct Pair({ model: DataModel }, { src, label: Text },
+        { first, second, left, right: Named::Invocation },
+        { x: Artifact(model, src, label, first, second) },
+        { y: Artifact(model, src, label, left, right) },
+        { s: Store::Space }, { m, n: Store::Pointers::Heap },
+        a: Entry(model, src, label, first, second, x, s, m),
+        b: Entry(model, src, label, left, right, y, s, n)) {
+        original: Eventually(a.own, λ v => a.At(v), a.initial),
+        revised: Eventually(b.own, λ w => b.At(w), b.initial),
+        all: (v, w: View) → (l: a.At(v)) → (r: b.At(w))
+            → Store::Pointers::Equal(l.result.machine.joined.after.source().out, r.result.machine.joined.after.source().out),
+    }
+
+    fn Comparable(
+        { model: DataModel },
+        { src, label: Text },
+        { first, second, left, right: Named::Invocation },
+        x: Artifact(model, src, label, first, second),
+        y: Artifact(model, src, label, left, right),
+    ) → Sort(1) {
+        (s: Store::Space) → (m, n: Store::Pointers::Heap) → Store::Pointers::Equal(m, n)
+            → (a: Entry(model, src, label, first, second, x, s, m))
+            → (b: Entry(model, src, label, left, right, y, s, n))
+            → Pair(model, src, label, first, second, left, right, x, y, s, m, n, a, b)
+    }
+
+    theorem Edits::pair(
+        { model: DataModel }, { src, label: Text }, { first, second, left, right: Named::Invocation },
+        edits: Edits(model, first, second, left, right),
+        x: Artifact(model, src, label, first, second), y: Artifact(model, src, label, left, right),
+    ): Comparable(x, y) {
+        λ s m n equal a b => {
+            have same := edits.same(s, equal);
+            Pair::mk(a.returns, b.returns, λ _ _ l r => same.cells(_, _, l.success, r.success))
+        }
+    }
+}
