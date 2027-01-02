@@ -91,7 +91,8 @@ def verification(key, detail, definition):
     theorem changed(xs: List<u{w}>, n, i: u64, acc: u{r}, x: u{w}, inst here: Tactic::Query::Found(xs.get(i.to_nat()), x)):
         Contract::Folds::Update(Imported::{name}.code, combine, xs, n, i, acc, x)
     {{
-        c_assign(Imported::{name}, (xs, n, ()), (Some(acc), Some(i), ()), 3)
+        c_assign_as(Imported::{name}, (xs, n, ()), (Some(acc), Some(i), ()), 3,
+            combine(acc, x), {{ rw(combine); by ring }})
     }}
 
     theorem verified: {statement} {{
@@ -99,7 +100,7 @@ def verification(key, detail, definition):
             λ xs n i acc x h => changed(xs, n, i, acc, x, here := h),
             λ _ _ => Refl(), λ _ _ _ _ => Refl(), λ _ _ _ _ => Refl(), λ _ _ _ => Refl())
     }}"""]
-    imports = "import examples::c::contract::folding;"
+    imports = "import examples::c::contract::folding;\nimport std::data::bitvec::ring;"
     if key == "fnv1a":
         # Also check the original Heather benchmark. The proof with its
         # large Nat literals is outside the reference-kernel selection.

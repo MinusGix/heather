@@ -1162,6 +1162,24 @@ try a missing local, a shift by the full width, the wrong operand or
 index, a test where an assignment was expected and a sum in place of
 the product.
 
+### Recognize an equivalent calculation
+
+To ask for a different expression, use `c_assign_as`. It first proves the
+right-hand side with the same symbolic evaluator as `c_assign`. The last
+argument proves equality with the expression you want. For example, in
+the [score proof](../fold_proof.py), `combine` may say `32 * acc + (x + acc)`
+even though the [C source](../syntax/score.c) says `value * 33 + bytes[j]`.
+
+```heather
+c_assign_as(Imported::score, (xs, n, ()), (Some(acc), Some(i), ()), 3,
+    combine(acc, x), { rw(combine); by ring })
+```
+
+The proof uses the ring of 32-bit words after zero-extending the byte.
+The proposed formula cannot supply a missing array read or justify an
+out-of-range shift. The [command-line example](../README.md#prove-a-fold-over-an-array)
+checks the rest of the loop too.
+
 ## When the small kernel spends its budget on a size
 
 Splitting a 128-bit vector into two pointers made a useful test case.

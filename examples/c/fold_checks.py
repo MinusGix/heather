@@ -56,7 +56,8 @@ def exercise(tmp, cross):
         c = info["contract"]
         require((c["element_bits"], c["accumulator_bits"]) == (32, bits), c)
     refused(tmp / "seed", unit, ("--fold", "8", SCORE[2]), "Refl()")
-    refused(tmp / "formula", unit, ("--fold", "7", "(acc + x) * 33"), "Calculation::Evaluates")
+    loaded(tmp / "rearranged", unit, "score", "fold", "--fold", "7", "32 * acc + (x + acc)")
+    refused(tmp / "formula", unit, ("--fold", "7", "(acc + x) * 33"), "ring failed")
     for name, before, after in [
         ("test", "j < count", "j <= count"),
         ("stride", "j++", "j += 2"),

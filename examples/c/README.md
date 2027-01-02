@@ -363,10 +363,13 @@ The proof checks two initializations, the unsigned `i < n` guard, one
 [accumulator update](tactic/README.md#prove-an-accumulator-update), the
 increment by one and the final return. A [common loop proof](reduce.hthr)
 accounts for every read and for the index fitting even on the last increment.
-Try `--fold 7 '(acc + x) * 33'` in a fresh directory. The proposed
-calculation fails at the update. [Other controls](fold_checks.py) change
-the seed, guard, stride and return. A different loop shape or even a
-mathematically equivalent formula can require a separate proof.
+Try `--fold 7 '32 * acc + (x + acc)'` in a fresh directory. The
+[assignment rule](tactic/calculate.hthr) finds the expression in the
+actual instruction and the ring tactic proves the new formula gives
+the same 32-bit result even on overflow. Change it to `--fold 7 '(acc + x) * 33'`
+and the update fails. The difference is `-32 * x`. [Other controls](fold_checks.py)
+change the seed, guard, stride and return. A different loop shape or a
+bitwise identity can require a separate proof.
 
 For `--both --prove-as fnv1a` the selected result in both kernels is the
 same byte recurrence as above. There is also a separate theorem relating it

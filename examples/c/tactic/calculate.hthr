@@ -177,3 +177,15 @@ theorem c_assign(
 ): f.Step(args, C::State::running(pc, env), C::State::running(next, HList::set(F := C::Local, p, env, Some(x)))) {
     C::Function::set_step(f := f, pc, next, p, value.eq, found.eq)
 }
+
+// First find the expression on the right of this assignment and evaluate
+// it with the available reads. A separate proof can then change its form.
+theorem c_assign_as(
+    f: C::Function, args: C::Args(f.sig), env: C::Locals(f.sig), pc: ℕ, { w, next: ℕ },
+    { p: HList::In(f.sig.locals, w) }, { e: C::Expr(f.sig.scope(), w) }, { x: BitVec(w) }, y: BitVec(w),
+    inst found: C::Tactic::Query::Found(f.code.get(pc), C::Instruction::set(w, p, e, next)),
+    inst value: C::Calculation::Evaluates(f.sig.scope(), args, env, w, e, x),
+    same: x = y,
+): f.Step(args, C::State::running(pc, env), C::State::running(next, HList::set(F := C::Local, p, env, Some(y)))) {
+    C::Function::set_step(f := f, pc, next, p, value.eq.trans(cong_fn(λ t => Ok(t), same)), found.eq)
+}
