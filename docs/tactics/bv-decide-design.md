@@ -235,7 +235,19 @@ branches of the map and checks that the kernel rejects the resulting proof.
 
 - **Sums.** `sum.hthr` compares sums by their coefficients. The reader rewrites each
   one with its parts in the order they were first seen. Moving terms around, `x - y + y`
-  and `x + 4 + 4` then need no solver.
+  and `x + 4 + 4` then need no solver. Part numbers belong to a single comparison.
+  Within that comparison the reader remembers the coefficients of a sum on its
+  second use. This keeps doubling a shared expression cheap without copying
+  every prefix of a long sum.
+- **Complements.** In an equality of sums, complementing a sum negates each
+  coefficient and complements the constant, since `~x = -x - 1`. Both sides
+  use the same list of parts, even those that cancel. The library proves the
+  calculation in `weighs_complement`. If it does not settle the equality,
+  the solver can still invert wires without any new gates.
+- **Cancellation.** The reader first tries the library proofs of
+  `~x + 1 = -x`, `1 + ~x = -x` and `x - x = 0`. This matters even when
+  the coefficient comparison could prove the same result. The small kernel
+  can check the application of the theorem without computing a whole word.
 - **Sharing.** If two operations read the same wires, `share.hthr` gives the second one
   the first one's output. The order of the inputs doesn't matter for `+`, `&`, `|` and
   `^`.

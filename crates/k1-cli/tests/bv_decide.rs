@@ -69,6 +69,52 @@ theorem carries(x: BitVec(256)): BitVec::neg(x) == BitVec::add(BitVec::complemen
 }
 
 #[test]
+fn complementary_words_can_cancel_in_a_sum() {
+    let source = format!("{WORDS}{}", "
+theorem difference(x, y: BitVec(63)): x.sub(y.complement()) == x.add(y).add(BitVec::of_nat(1)) { by bv_decide }
+theorem cancel(x, y: BitVec(65)): x.add(y).complement().add(y) == x.complement() { by bv_decide }
+theorem multiply(x: BitVec(8)): BitVec::mul(BitVec::of_nat(3), x.complement()) == BitVec::neg(BitVec::mul(BitVec::of_nat(3), x)).sub(BitVec::of_nat(3)) { by bv_decide }
+theorem wrap(x: BitVec(1)): x.add(x.complement()) == BitVec::of_nat(1) { by bv_decide }
+theorem from_given(x, y: BitVec(4), h: y == x.complement()): y.add(x) == BitVec::neg(BitVec::of_nat(1)) { by bv_decide }
+theorem reverse(x: BitVec(64)): BitVec::add(BitVec::of_nat(1), x.complement()) == x.neg() { by bv_decide }
+theorem under(x, y: BitVec(64)): x.complement().add(BitVec::of_nat(1)).bxor(y) == y.bxor(x.neg()) { by bv_decide }
+theorem sub(x, y: BitVec(8)): x.add(y).sub(x.add(y)) == BitVec::zero { by bv_decide }
+theorem empty_word(x: BitVec(0)): x.complement().add(BitVec::of_nat(1)) == x.neg() { by bv_decide }
+");
+    let (ok, report) = check("complements", &[source]).remove(0);
+    assert!(ok, "{report}");
+    let example = "bv_decide: the goal can be false, for example with";
+    refused("complements-wrong", &[
+        ("theorem off(x: BitVec(8)): x.complement().add(BitVec::of_nat(2)) == BitVec::neg(x)", &[example]),
+        ("theorem other_term(x, y: BitVec(8)): x.sub(y) == BitVec::zero", &[example]),
+        ("theorem other(x, y: BitVec(8)): x.add(y.complement()) == BitVec::neg(BitVec::of_nat(1))", &[example]),
+    ]);
+}
+
+#[test]
+fn shared_sums_keep_their_coefficients_and_their_variables() {
+    let prefix = format!("{WORDS}
+        fn twice(x: BitVec(32)) → BitVec(32) {{ x.add(x) }}
+        fn triple(x: BitVec(8)) → BitVec(8) {{ x.add(x).add(x) }}
+        fn rep(x: BitVec(8)) → BitVec(8) {{ triple(triple(triple(x))) }}
+    ");
+    let deep = format!("{}x{}", "twice(".repeat(24), ")".repeat(24));
+    let sources = [
+        format!("{prefix}
+            theorem many(x: BitVec(32)): {deep} == BitVec::mul(BitVec::of_nat(16777216), x) {{ by bv_decide }}
+            theorem both(x, y: BitVec(8)): rep(x.add(y)) == rep(y).add(rep(x)) {{ by bv_decide }}
+            theorem cancel(x: BitVec(8)): rep(x).add(rep(x.complement())) == BitVec::of_nat(229) {{ by bv_decide }}"),
+        format!("{prefix}theorem wrong(x, y: BitVec(8)): rep(x.add(y)) == rep(y).add(rep(y)) {{ by bv_decide }}"),
+        format!("{prefix}theorem off(x: BitVec(8)): rep(x).add(rep(x.complement())) == BitVec::of_nat(228) {{ by bv_decide }}"),
+    ];
+    let results = check("shared_words", &sources);
+    assert!(results[0].0, "{}", results[0].1);
+    for (ok, report) in &results[1..] {
+        assert!(!ok && report.contains("bv_decide: the goal can be false"), "{report}");
+    }
+}
+
+#[test]
 fn bitwise_operations_commute_with_a_common_shift() {
     let source = format!("{WORDS}{}", "
 theorem left(x, y, k: BitVec(64)): BitVec::shift_left(BitVec::bxor(x, y), BitVec::to_nat(k)) == BitVec::bxor(BitVec::shift_left(x, BitVec::to_nat(k)), BitVec::shift_left(y, BitVec::to_nat(k))) { by bv_decide }

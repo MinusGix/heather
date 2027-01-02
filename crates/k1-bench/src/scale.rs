@@ -661,6 +661,28 @@ pub const SCALE_CASES: &[ScaleCase] = &[
             )
         },
     },
+    ScaleCase {
+        name: "tactics/bv_decide carry out",
+        bucket: "tactics",
+        unit: "bit",
+        imports: &["std::tactic::bv_decide"],
+        sizes: &[8, 16, 32, 64, 128],
+        expected_max_slope: 1.8,
+        budget_us_per_unit: 1000.0,
+        budget_bytes_per_unit: Some(2048.0),
+        source: super::carry_out,
+    },
+    ScaleCase {
+        name: "tactics/bv_decide shared sums",
+        bucket: "tactics",
+        unit: "doubling",
+        imports: &["std::tactic::bv_decide"],
+        sizes: &[2, 4, 8, 12, 16, 24],
+        expected_max_slope: 1.5,
+        budget_us_per_unit: 1000.0,
+        budget_bytes_per_unit: Some(2048.0),
+        source: super::shared_word_sums,
+    },
     // --- Bucket C: Elaborator per-decl floor & constant factors ---
     ScaleCase {
         name: "elab/plain defs",

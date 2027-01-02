@@ -155,7 +155,12 @@ impl Front<'_, '_, '_> {
                 (x, self.el.a.put(N::Refl(ty, x))?, q)
             }
             (Some((a, p)), Some((b, q))) if a == b => (a, p, q),
-            _ => return Ok(None),
+            _ => {
+                if self.saw_complement && let Some(width) = self.known_small(n)? && width != 0 {
+                    return self.same_sum(x, y, width)
+                }
+                return Ok(None)
+            }
         };
         Ok(Some(self.call("BvDecide::common_result", &[n, x, y, z, p, q])?))
     }
@@ -240,6 +245,11 @@ impl Front<'_, '_, '_> {
         let v = self.value;
         if n == 0 { return Ok(Carried { wire: self.nothing(), proof: self.call("BvDecide::no_width", &[v, x])? }) }
         let width = self.small(n)?;
+        if let (Some(op @ (Op::Add | Op::Sub)), &[_, a, b]) = (op, args)
+            && let Some((y, equal)) = self.cancel(op, width, a, b)?
+        {
+            return self.equal_to(x, y, n, equal);
+        }
         if matches!(op, Some(Op::Add | Op::Sub | Op::Mul)) && let Some((y, equal)) = self.normal_sum(x, n)? {
             return self.equal_to(x, y, n, equal);
         }
@@ -265,6 +275,7 @@ impl Front<'_, '_, '_> {
                 z
             }
             (Some(Op::Complement), &[_, a]) => {
+                self.saw_complement = true;
                 let w = self.word(a, n)?;
                 let args = [v, width, a, self.wire(w.wire)?, w.proof];
                 Carried { wire: self.circuit.wire(Wire::Inverted(w.wire)), proof: self.call("BvDecide::complement_is", &args)? }

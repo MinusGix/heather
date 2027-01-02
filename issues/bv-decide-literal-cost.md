@@ -78,6 +78,14 @@ The two 64-bit versions of `x >> k <= x` took 1,843,429 steps for an arbitrary w
 
 Run the check above with `--profile` and change the width as needed. For the shift use `theorem shift(x, k: BitVec(64)): BitVec::unsigned_le(BitVec::shift_right(x, BitVec::to_nat(k)), x) { by bv_decide }` and optionally add `h: BitVec::unsigned_lt(k, BitVec::of_nat(64))`. The damage test in `crates/k1-corpus/tests/bv_certificates.rs` checks both kinds of reference.
 
+### Complementing a word
+
+The last column in the carry table still uses a SAT proof. The new reader can apply a [theorem about complements](../lib/std/tactic/bv/sum.hthr) instead. In a separate run of `neg(x) == complement(x) + 1`, the fast kernel used 179 steps for one bit and 180 at 7, 16, 32, 64, 96, 128, 192 and 256 bits. The small kernel took 409 steps in each case. The reverse order with `1` first also has a direct proof. Changing the added constant to 2 at width 8 produced a counterexample.
+
+The [growth tests](../crates/k1-bench/src/lib.rs) keep the original carry goal and add a second one that still needs a circuit. For two words `x` and `y`, the carry out of `x + y` equals the borrow out of `(x + y) - x`. The latter compares the truncated sum with `x`.
+
+With the same small-kernel budget as in the table above, 5 of the 10 further examples passed. Subtracting a word from itself took 105 steps, subtracting a sum from itself took 194, adding 1 on the left took 158, the one-bit wrap took 5,441 and the empty word took 15,021. The other five still hit the limit. All ten passed normal checking.
+
 ### Sharing a shift
 
 The [CLI tests](../crates/k1-cli/tests/bv_decide.rs) used to expect `(x ^ y) << k == (x << k) ^ (y << k)` to run out of steps for three 64-bit words. A second search reduced the number of propagation hints from 330,654 to 195,916, still too many. Moving the common shift outside the bitwise operation took the proof down to 5,605 kernel steps. This also works for AND and OR, including signed right shifts. In the width sweep all nine combinations checked at 1, 7, 8, 32, 64, 128 and 256 bits with an 8-bit count.

@@ -19,6 +19,7 @@ namespace BvDecide {
         Minus(a, b: Sum(n)),
         Times(c: BitVec(n), a: Sum(n)),
         TimesFixed(a: Sum(n), c: BitVec(n)),
+        Complemented(a: Sum(n)),
     }
 
     inductive Parts(n: ℕ) {
@@ -44,6 +45,7 @@ namespace BvDecide {
             Minus(_, _) with (a, b) => a.sub(b),
             Times(c, _) with (a) => c.mul(a),
             TimesFixed(_, c) with (a) => a.mul(c),
+            Complemented(_) with (a) => a.complement(),
         }
     }
 
@@ -58,6 +60,7 @@ namespace BvDecide {
             Minus(_, _) with (a, b) => λ (i: ℕ) => a(i).add(minus_one(n).mul(b(i))),
             Times(c, _) with (a) => λ (i: ℕ) => c.mul(a(i)),
             TimesFixed(_, c) with (a) => λ (i: ℕ) => c.mul(a(i)),
+            Complemented(_) with (a) => λ (i: ℕ) => minus_one(n).mul(a(i)),
         }
     }
 
@@ -69,6 +72,7 @@ namespace BvDecide {
             Minus(_, _) with (a, b) => a.add(minus_one(n).mul(b)),
             Times(c, _) with (a) => c.mul(a),
             TimesFixed(_, c) with (a) => c.mul(a),
+            Complemented(_) with (a) => a.complement(),
         }
     }
 
@@ -158,6 +162,47 @@ namespace BvDecide {
         BitVec::sub_eq_add_neg(x, y).trans(cong_fn(λ (v: BitVec(n)) => x.add(v), negated(n, y)))
     }
 
+    // Incrementing a complement gives the additive inverse, at every
+    // width. Cancel the word once, without evaluating its bits.
+    theorem complement_add_one(n: ℕ, x: BitVec(n)): x.complement().add(BitVec::of_nat(1)) = x.neg() {
+        let one: BitVec(n) := BitVec::of_nat(1);
+        let y := x.complement();
+        have to_zero: y.add(one).add(x) = BitVec::of_nat(0) :=
+            BitVec::add_assoc(y, one, x)
+            .trans(cong_fn(λ (v: BitVec(n)) => y.add(v), BitVec::add_comm(one, x)))
+            .trans(cong_fn(λ (v: BitVec(n)) => v.add(x.add(one)), BitVec::complement_eq_neg(x)))
+            .trans(BitVec::neg_add(x.add(one)));
+        BitVec::eq_neg_of_add(y.add(one), x, to_zero)
+    }
+
+    theorem one_add_complement(n: ℕ, x: BitVec(n)): BitVec::add(BitVec::of_nat(1), x.complement()) = x.neg() {
+        BitVec::add_comm(BitVec::of_nat(1), x.complement()).trans(complement_add_one(n, x))
+    }
+
+    theorem sub_self(n: ℕ, x: BitVec(n)): x.sub(x) = BitVec::zero {
+        BitVec::sub_eq_add_neg(x, x).trans(BitVec::add_neg(x)).trans(BitVec::of_nat_zero(n))
+    }
+
+    // The complement of c + v is the complement of c minus v.
+    theorem weighs_complement(
+        n: ℕ, ws: Parts(n), x, c: BitVec(n), f: ℕ → BitVec(n),
+        h: Weighs(n, ws, x, c, f),
+    ): Weighs(n, ws, x.complement(), c.complement(), λ (i: ℕ) => minus_one(n).mul(f(i))) {
+        let one: BitVec(n) := BitVec::of_nat(1);
+        let v := weighed(n, ws, f);
+        have order: x.add(one) = c.add(one).add(v) :=
+            cong_fn(λ (t: BitVec(n)) => t.add(one), h)
+            .trans(BitVec::add_assoc(c, v, one))
+            .trans(cong_fn(λ (t: BitVec(n)) => c.add(t), BitVec::add_comm(v, one)))
+            .trans(BitVec::add_assoc(c, one, v).symm);
+        have first := BitVec::complement_eq_neg(c).trans(negated(n, c.add(one)));
+        BitVec::complement_eq_neg(x)
+            .trans(negated(n, x.add(one)))
+            .trans(cong_fn(λ (t: BitVec(n)) => minus_one(n).mul(t), order))
+            .trans(BitVec::mul_add_distr(minus_one(n), c.add(one), v))
+            .trans(same_plus(n, _, _, _, _, first.symm, weighed_scale(n, minus_one(n), ws, f).symm))
+    }
+
     theorem sum_weighs(n: ℕ, ws: Parts(n), s: Sum(n)):
         Weighs(n, ws, evaluated(n, ws, s), fixed_part(n, s), coefficient(n, s))
     {
@@ -173,6 +218,8 @@ namespace BvDecide {
             Times(c, a) with (p) => weighs_times(n, ws, c, evaluated(n, ws, a), fixed_part(n, a), coefficient(n, a), p),
             TimesFixed(a, c) with (p) =>
                 BitVec::mul_comm(evaluated(n, ws, a), c).trans(weighs_times(n, ws, c, evaluated(n, ws, a), fixed_part(n, a), coefficient(n, a), p)),
+            Complemented(a) with (p) =>
+                weighs_complement(n, ws, evaluated(n, ws, a), fixed_part(n, a), coefficient(n, a), p),
         }
     }
 

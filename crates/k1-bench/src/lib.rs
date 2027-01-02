@@ -24,6 +24,19 @@ fn shared_sums(n: usize) -> String {
     )
 }
 
+// A carry that still needs a circuit even when the solver recognizes
+// the arithmetic identity for complementing a word.
+fn carry_out(n: usize) -> String {
+    format!("theorem t(x, y: BitVec({n})): x.carry_out(y, false) == x.add(y).borrow_out(x, false) {{ by bv_decide }}")
+}
+
+fn shared_word_sums(n: usize) -> String {
+    let factor = 1u32.checked_shl(n as u32).unwrap_or(0);
+    format!("fn twice(x: BitVec(32)) → BitVec(32) {{ BitVec::add(x, x) }}\n\
+             theorem t(x: BitVec(32)): {}x{} == BitVec::mul(BitVec::of_nat({factor}), x) {{ by bv_decide }}",
+        "twice(".repeat(n), ")".repeat(n))
+}
+
 // Each assignment adds a field to the state carried through the loop.
 fn while_state(n: usize) -> String {
     let mut s = String::from("fn run(lim: u64) → u64 {\n    let mut i: u64 := 0;\n");
@@ -135,9 +148,12 @@ theorem past(x: [ℕ; 4], i: ℕ, low: i < 4): {0}(next(x))[i] = {0}(x[i] + 1) {
         join(n, " ", |i| format!("let a{2} = match BitVec::unsigned_lt_bit(a{1}, a{0}) {{ true => BitVec::add(a{0}, a{1}), false => a{0} }};", i, i + 1, i + 2)), n + 1)) },
     Case { import: "std/tactic/bv_decide.hthr", ..case("bv_decide", 4, |n|
         format!("theorem t(x, y: BitVec({n})): BitVec::add(x, y) == BitVec::add(y, x) {{ by bv_decide }}")) },
-    // Each bit of the result depends on all bits below it.
+    // The arithmetic proof of two's complement can be independent of width.
     Case { import: "std/tactic/bv_decide.hthr", ..case("bv_decide, carries", 32, |n|
         format!("theorem t(x: BitVec({n})): BitVec::neg(x) == BitVec::add(BitVec::complement(x), BitVec::of_nat(1)) {{ by bv_decide }}")) },
+    Case { import: "std/tactic/bv_decide.hthr", ..case("bv_decide, carry out", 32, carry_out) },
+    // The source and proof each add one application per doubling.
+    Case { import: "std/tactic/bv_decide.hthr", ..case("bv_decide, shared sums", 3, shared_word_sums) },
     case("evaluated recursion", 100, |n| format!("fn twice(n: Nat) → Nat {{ match n {{ Zero => 0, Succ(m) => Succ(Succ(twice(m))) }} }}\ntheorem t: twice({n}) == {} {{ Refl() }}", 2 * n)),
     // Each number is one more than the one before, and two comparisons read it.
     Case { import: "std/data/list/list.hthr", ..case("numbers of a range", 50, |n| format!("fn from(x, n: Nat) → List<Nat> {{ match n generalizing (x) {{ Zero => Nil, Succ(m) => Cons(x, from(Succ(x), m)) }} }}
