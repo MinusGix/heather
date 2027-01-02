@@ -27,6 +27,16 @@ CLAIMS = {
     "spare": ("48893f00", store()),
     "sib": ("48893c", store("rsp")),
     "relative": ("48893d", store("rbp")),
+    "reg_backwards": ("4889d3", "Asm::mov(Size::b64, Gpr::rdx, Gpr::rbx)"),
+    "reg_width": ("4889d3", "Asm::mov(Size::b32, Gpr::rbx, Gpr::rdx)"),
+    "reg_extension": ("4c89c3", "Asm::mov(Size::b64, Gpr::rbx, Gpr::rax)"),
+    "reg_extra": ("4c89c300", "Asm::mov(Size::b64, Gpr::rbx, Gpr::r8)"),
+    "reg_spill": ("488913", "Asm::mov(Size::b64, Gpr::rbx, Gpr::rdx)"),
+    "reg_sign": ("83c480", "Asm::aluImm(AluOp::add, Size::b32, Gpr::rsp, 128)"),
+    "reg_digit": ("4883ec20", "Asm::aluImm(AluOp::add, Size::b64, Gpr::rsp, 32)"),
+    "reg_reserve": ("4883ec20", "Asm::aluImm(AluOp::sub, Size::b64, Gpr::rsp, 40)"),
+    "reg_update_high": ("4983e908", "Asm::aluImm(AluOp::sub, Size::b64, Gpr::rcx, 8)"),
+    "reg_operand": ("48832c2420", "Asm::aluImm(AluOp::sub, Size::b64, Gpr::rsp, 32)"),
     "register": ("4889ff", store()),
     "zero_extended": ("48897ff8", store(offset=248)),
     "changed_base": ("48893f", store("rcx")),
@@ -127,8 +137,6 @@ namespace C::Decode::Vectors::Refuse {
 def exercise(tmp):
     text = """import examples::c::decode::block;
 import examples::c::decode::change_tests;
-import examples::c::decode::relative;
-import examples::c::decode::stack;
 import x86::Syntax::Instr;
 import x86::Syntax::Operand;
 import x86::Syntax::General;

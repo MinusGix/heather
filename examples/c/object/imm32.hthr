@@ -1,0 +1,22 @@
+// Literal arithmetic for four little-endian bytes. Expose the list
+// spine even when the argument is symbolic so instruction lengths
+// reduce without knowing the displacement.
+import std::data::list::list;
+import std::num::nat;
+
+namespace C::Object::Imm32 {
+    fn low(n: ℕ) → ℕ { Nat::DivMod::rem(Nat::ldiv(n, 256)) }
+
+    fn high(n, d: ℕ) → ℕ { Nat::DivMod::quot(Nat::ldiv(n, d)) }
+
+    fn bytes(n: ℕ) → List<ℕ> {
+        [low(n), low(high(n, 256)), low(high(n, 65536)), low(high(n, 16777216))]
+    }
+
+    theorem little(n: ℕ): bytes(n) = [n % 256, (n / 256) % 256, (n / 65536) % 256, (n / 16777216) % 256] {
+        rw(bytes, low, high, ldiv_div(n, 256, by decide), ldiv_div(n, 65536, by decide),
+            ldiv_div(n, 16777216, by decide), ldiv_mod(n, 256, by decide),
+            ldiv_mod(n / 256, 256, by decide), ldiv_mod(n / 65536, 256, by decide),
+            ldiv_mod(n / 16777216, 256, by decide))
+    }
+}

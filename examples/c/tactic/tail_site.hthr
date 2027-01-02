@@ -1,0 +1,37 @@
+// Find a direct sibling transfer at an instruction boundary. The same
+// displacement rules apply to CALL and JMP, but the opcodes differ.
+export import self::site;
+export import examples::c::two_calls::jump;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+
+namespace C::Object::Reloc {
+    theorem at_tail(
+        lines: Code, e: Edge, code: Code, d: Bits(64),
+        tail: lines.from(e.origin()) = code,
+        h: start_at(e, code) = Some((Flow::to(d), e.next)),
+        target: Path::target(e.next, d) = e.delta,
+    ): TailSite(lines, e) {
+        match code {
+            [] => Option::none_ne_some(h),
+            [l, ..rest] => {
+                have eq := Option::some_inj(h);
+                TailSite::mk(l, rest, d, tail, cong_fn(λ (p: Flow × ℕ) => p.fst, eq),
+                    cong_fn(λ (p: Flow × ℕ) => p.snd, eq), target)
+            },
+        }
+    }
+}
+
+theorem c_tail_site(
+    { lines: Code }, { e: C::Object::Reloc::Edge }, d: Bits(64),
+    target: Path::target(e.next, d) = e.delta,
+    at: OrSay(C::Object::Reloc::start_at(e, lines.from(e.origin())) = Some((Flow::to(d), e.next)),
+        "wrong tail jump or displacement") := by compute,
+): C::Object::Reloc::TailSite(lines, e) {
+    C::Object::Reloc::at_tail(lines, e, _, d, Refl(), at, target)
+}

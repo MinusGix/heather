@@ -275,3 +275,31 @@ leaves the entire remaining list intact. [The next proof](literal.hthr)
 must consume exactly that list. In a run of [all 21 examples](change_tests.hthr)
 including both blocks, both kernels checked 3,929 entries. Reference replay
 took 7.28 seconds with a limit of 40 million steps per declaration.
+
+## Decode a whole caller
+
+The [two-call tests](../two_calls/decode_tests.hthr) check the following
+blocks with `by c_decode_block`. Each displacement occupies four bytes.
+The next instruction address is the base for each transfer.
+
+| Form | Save and restore | Stack adjustment | `call` | `jmp` |
+| --- | --- | --- | --- | --- |
+| System V | `53` and `5b` | none | 9 + 23 = 32 | 18 + 30 = 48 |
+| Windows using RBX | `53` and `5b` | −32 and +32 | 13 + 19 = 32 | 26 + 22 = 48 |
+| Windows using RSI | `56` and `5e` | −32 and +32 | 13 + 19 = 32 | 26 + 22 = 48 |
+
+[Register mode](register.hthr) of `89` moves the pointer into a saved
+register and back into an argument register. [Register mode of
+`83`](arith.hthr) consumes a signed immediate. The same byte identifying
+RSP would require another byte in memory mode. Separate [call](../tactic/site.hthr)
+and [tail jump](../tactic/tail_site.hthr) proofs use the decoded instruction
+boundaries, operation and destination. Swapping MOV operands, treating
+a memory store as a register move and using a call site as a jump all fail.
+
+The [four-byte encoder](../object/imm32.hthr) keeps the length visible
+for symbolic offsets. Its proof reduces long division to the ordinary
+quotient and remainder formula for every natural number. Direct reduction
+of the old formula exhausted the reference check on all three blocks.
+With long division, both kernels checked the 4,085-entry slice at 40
+million steps per declaration. Normalizing a large literal this way
+can still exceed the reference limit.

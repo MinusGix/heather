@@ -1,6 +1,8 @@
 // Preserve the feature hypothesis on every line, including ordinary
 // instructions in a block containing a specialized instruction.
 export import self::changes;
+export import self::relative;
+export import self::stack;
 import std::data::list::list;
 import x86::Base::Bits;
 import x86::Config::Feature;

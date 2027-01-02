@@ -1,6 +1,6 @@
 // The byte list fixes the length, prefix, displacement and immediate.
 // Test the ModRM fields before accepting the proposed instruction.
-export import self::update;
+export import self::arith;
 import std::core::bool;
 import std::data::list::list;
 import std::num;
@@ -114,9 +114,13 @@ namespace C::Decode::Group::Operand {
     }
 
     inst fn adjust_by_read({ k: Shape }, { m, b: Byte }) → Grouped(k, bv(0x83, 8), [m, b]) {
-        Grouped::mk(adjust_by(bare(k, m, [b]), 0, no_byte(k, m, [b]), b, Refl(), match k {
-            _ => by decide,
-        }))
+        if direct(m) {
+            Grouped::mk(direct_update(k, m, b))
+        } else {
+            Grouped::mk(adjust_by(bare(k, m, [b]), 0, no_byte(k, m, [b]), b, Refl(), match k {
+                _ => by decide,
+            }))
+        }
     }
 
     inst fn adjust_by_read_at({ k: Shape }, { m, off, b: Byte }) → Grouped(k, bv(0x83, 8), [m, off, b]) {

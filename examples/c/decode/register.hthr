@@ -1,0 +1,60 @@
+// When ModRM selects a register, both MOV and arithmetic read it
+// from the low field extended by REX.B. The register form must not
+// consume an address or a displacement.
+export import self::operands;
+import std::core::option;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Decode::DecodeM;
+import x86::Decode::Field;
+import x86::Decode::Head::{ Head, Head::regOf, Head::rmOf };
+import x86::Proofs::Encode::Address;
+import x86::State::Regs;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::Operand;
+
+namespace C::Decode {
+    theorem register_number(
+        s: DecodeState, m: Byte, bs: List<Byte>,
+        full: s.head.modrm = Some(m),
+        reg: direct(m) = true,
+    ): Address::run(Field::registerOnly(Field::rmNumber), s, bs) = Some(((Head::rmOf(m) + s.head.b, s), bs)) {
+        rw(Field::registerOnly, step(cached(s, m, bs, full)), reg,
+            step(Address::run_pure(s, bs, ())), Field::rmNumber,
+            step(Address::run_modrm(s, bs, m, full)), step(Address::run_head(s, bs)));
+        Refl()
+    }
+
+    theorem register_target(
+        w: Size16Up, s: DecodeState, m: Byte, bs: List<Byte>, dst: Gpr,
+        full: s.head.modrm = Some(m),
+        reg: direct(m) = true,
+        bound: blt(Head::rmOf(m) + s.head.b, 16) = true,
+        to: Gpr::ofNumber(Head::rmOf(m) + s.head.b) = dst,
+    ): Address::run(Field::rmReg(sz = w.size()), s, bs) = Some(((Reg::low(w.size(), dst), s), bs)) {
+        have valid := register_number(s, m, bs, full, reg);
+        have read := gpr(s, bs, Field::registerOnly(Field::rmNumber), _, valid, bound);
+        match w {
+            _ => { rw(Field::rmReg, Field::register, step(read), to); Refl() },
+        }
+    }
+
+    theorem register_pair(
+        w: Size16Up, s: DecodeState, m: Byte, dst, src: Gpr,
+        fresh: s.head.modrm = None,
+        reg: direct(m) = true,
+        bound: blt(Head::rmOf(m) + s.head.b, 16) = true,
+        to: Gpr::ofNumber(Head::rmOf(m) + s.head.b) = dst,
+        valid: blt(Head::regOf(m) + s.head.r, 16) = true,
+        from: Gpr::ofNumber(Head::regOf(m) + s.head.r) = src,
+    ): Address::run(Field::rmOperands(sz = w.size(), Field::regSource), s, [m]) =
+        Some(((TwoOperands::reg(Reg::low(w.size(), dst), RegMemImm::reg(Reg::low(w.size(), src))), loaded(s, m)), []))
+    {
+        have lhs := register_target(w, loaded(s, m), m, [], dst, Refl(), reg, bound, to);
+        have rhs := source(w, loaded(s, m), m, [], src, Refl(), valid, from);
+        rw(Field::rmOperands, step(initial(s, m, [], fresh)), reg, step(lhs), step(rhs));
+        Refl()
+    }
+}

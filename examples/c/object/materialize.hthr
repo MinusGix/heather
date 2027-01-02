@@ -2,6 +2,7 @@
 // Neither writes memory or flags. Only the load through the slot
 // requires eight readable bytes with the resolved pointer in them.
 export import self::embedded;
+import self::imm32;
 import std::word;
 import x86::Thread::Fetch;
 import x86::Syntax::General;
@@ -23,8 +24,7 @@ namespace C::Object::Materialize {
         } else {
             Instr::move(Move::lea(Size16Up::b64, Gpr::rdx, src))
         };
-        [asm([0x48, if load { 0x8b } else { 0x8d }, 0x15,
-            d % 256, (d / 256) % 256, (d / 65536) % 256, (d / 16777216) % 256], op)]
+        [asm([0x48, if load { 0x8b } else { 0x8d }, 0x15, ..Imm32::bytes(d)], op)]
     }
 
     fn after(v: View, answer: Linear) → View {

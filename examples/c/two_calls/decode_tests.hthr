@@ -1,0 +1,22 @@
+// These caller bytes use the register mode of 89 and 83. The
+// displacements reach functions 32 and 48 bytes from the start.
+import self::program;
+import examples::c::tactic::tail_site;
+import examples::c::decode::block;
+import std::data::list::list;
+import x86::Thread::Path;
+import x86::Thread::Placed;
+
+namespace C::Object::TwoCalls::Test {
+    theorem linux: Code::RightWith([], Form::sysv.code(23, 30)) { by c_decode_block }
+
+    theorem windows: Code::RightWith([], Form::win_bx.code(19, 22)) { by c_decode_block }
+
+    theorem alternate: Code::RightWith([], Form::win_si.code(19, 22)) { by c_decode_block }
+
+    theorem tail(dest, symbol, index: ℕ):
+        Reloc::TailSite(Form::win_si.code(19, 22), Reloc::Edge::mk(26, 48, dest, symbol, index))
+    {
+        by c_tail_site(bv(22, 64), by c_forward)
+    }
+}

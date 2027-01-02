@@ -1475,6 +1475,7 @@ namespace C::Tactic::Refuse {
 ROUTES = """import examples::c::tactic::via_tests;
 import examples::c::tactic::via;
 import examples::c::tactic::site;
+import examples::c::tactic::tail_site;
 import std::data::list::list;
 import x86::Thread::Asm;
 import x86::Thread::Calls;
@@ -1505,6 +1506,21 @@ namespace C::Object::Routes {
     }
     theorem destination: Reloc::Site(code, Reloc::Edge::mk(5, 10, 10, 0, 0)) {
         by c_site(bv(4, 64), by c_forward)
+    }
+    fn tail → Code {
+        [AsmLine::mk(b"\\xe9\\x04\\x00\\x00\\x00", Asm::jmp(bv(4, 64)))]
+    }
+    theorem call_as_tail: Reloc::TailSite(code, Reloc::Edge::mk(5, 9, 9, 0, 0)) {
+        by c_tail_site(bv(4, 64), by c_forward)
+    }
+    theorem wrong_end: Reloc::TailSite(tail, Reloc::Edge::mk(6, 10, 10, 0, 0)) {
+        by c_tail_site(bv(4, 64), by c_forward)
+    }
+    theorem tail_delta: Reloc::TailSite(tail, Reloc::Edge::mk(5, 10, 10, 0, 0)) {
+        by c_tail_site(bv(5, 64), by c_forward)
+    }
+    theorem tail_target: Reloc::TailSite(tail, Reloc::Edge::mk(5, 10, 10, 0, 0)) {
+        by c_tail_site(bv(4, 64), by c_forward)
     }
 }
 """
@@ -1887,7 +1903,7 @@ def exercise(tmp):
     routes = re.findall(r"theorem (\w+)[(:]", ROUTES)
     errors = refuses(tmp / "bad_routes.hthr", ROUTES, routes, "lands(v.rip + bv(9, 64))", marker="c_site")
     hints = (["wrong forward destination", "type mismatch"] + ["wrong call site or displacement"] * 3
-             + ["wrong forward destination"])
+             + ["wrong forward destination"] + ["wrong tail jump or displacement"] * 3 + ["wrong forward destination"])
     for msg, hint in zip(errors, hints, strict=True):
         if hint not in msg:
             raise ValueError(msg)

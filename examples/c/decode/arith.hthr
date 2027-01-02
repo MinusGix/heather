@@ -1,0 +1,102 @@
+// Group 83 with ModRM mode 3. The decoder caches the mode byte
+// while selecting an operation. The remaining byte is the signed
+// immediate even for RSP, where memory mode would require a SIB.
+export import self::update;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Prelude;
+import x86::Base::Size;
+import x86::Config::Config;
+import x86::Decode::DecodeM;
+import x86::Decode::Field;
+import x86::Decode::Head;
+import x86::Proofs::Encode::Address;
+import x86::State::Regs;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Fetch;
+import x86::Thread::Placed;
+
+namespace C::Decode::Group {
+    fn argument(sz: Size, dst: Gpr, b: Byte) → RmwOperands(sz) {
+        RmwOperands::reg(Reg::low(sz, dst), RegMemImm::imm(small(sz, b)))
+    }
+
+    theorem pair_at_register(
+        w: Size16Up, s: DecodeState, m, b: Byte, dst: Gpr,
+        full: s.head.modrm = Some(m),
+        mode: direct(m) = true,
+        bound: blt(Head::rmOf(m) + s.head.b, 16) = true,
+        to: Gpr::ofNumber(Head::rmOf(m) + s.head.b) = dst,
+    ): Address::run(Field::rmwOperands(sz = w.size(), Field::byteImm), s, [b]) =
+        Some(((argument(w.size(), dst, b), s), []))
+    {
+        have lhs := register_target(w, s, m, [b], dst, full, mode, bound, to);
+        have both: Address::run(Field::rmOperands(sz = w.size(), Field::byteImm), s, [b]) =
+            Some(((TwoOperands::reg(Reg::low(w.size(), dst), RegMemImm::imm(small(w.size(), b))), s), [])) := {
+                rw(Field::rmOperands, step(cached(s, m, [b], full)), mode, step(lhs), step(byte(s, w.size(), b)));
+                Refl()
+            };
+        rw(Field::rmwOperands, step(both));
+        Refl()
+    }
+
+    fn adjust_register(
+        k: Shape,
+        m, b: Byte,
+        op: AluOp,
+        n: ℕ,
+        route: slot(n, 0, members(0x83), alu(op)),
+    ) → Reads(encoded(0x83, k, [m, b])) {
+        let sz := width(k).size();
+        let dst := Store::target(k.form(), m);
+        let i := Instr::arithmetic(Arithmetic::alu(op, sz, Ndd::inPlace(argument(sz, dst, b)), FlagEffect::set));
+        let ok := direct(m) && (Nat::eq_bool(Head::regOf(m), n) && blt(Head::rmOf(m) + header(0x83, k).b, 16));
+        Reads::mk(i, ok, λ h => {
+            have ⟨mode, rest⟩ := Bool::and_true_split(h);
+            have ⟨digit, valid⟩ := Bool::and_true_split(rest);
+            AsmLine::Right::mk(positive(0x83, k, [m, b]), λ cpu apx => {
+                let s := begin(cpu, apx, 0x83, k, m);
+                have xy := pair_at_register(width(k), s, m, b, dst, Refl(), mode, valid, Refl());
+                have done: Address::run(alu(op), s, [b]) = Some(((i, s), [])) := {
+                    rw(alu, step(size(cpu, apx, 0x83, k, m, [b])), step(xy));
+                    Refl()
+                };
+                accepts(
+                    0x83,
+                    k,
+                    cpu,
+                    apx,
+                    m,
+                    [b],
+                    i,
+                    n,
+                    alu(op),
+                    s,
+                    prefix_83,
+                    route,
+                    same_sound(digit),
+                    match k {
+                        _ => by decide,
+                    },
+                    done,
+                    Refl(),
+                    Refl(),
+                )
+            })
+        })
+    }
+
+    fn direct_update(k: Shape, m, b: Byte) → Reads(encoded(0x83, k, [m, b])) {
+        if Nat::eq_bool(Head::regOf(m), 0) {
+            adjust_register(k, m, b, AluOp::add, 0, add)
+        } else {
+            adjust_register(k, m, b, AluOp::sub, 5, sub)
+        }
+    }
+}

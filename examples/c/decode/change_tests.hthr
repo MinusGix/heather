@@ -154,4 +154,30 @@ namespace C::Decode::Changes {
     theorem adjust_high: AsmLine::Right(AsmLine::mk(b"\x49\x83\x01\x01", add(AluOp::add, Size::b64, Gpr::r9, 0, 1))) {
         by c_decode
     }
+
+    theorem reg_pair: AsmLine::Right(AsmLine::mk(b"\x45\x89\xc8", Asm::mov(Size::b32, Gpr::r8, Gpr::r9))) {
+        by c_decode
+    }
+
+    theorem reg_only: AsmLine::Right(AsmLine::mk(b"\x89\xd1", Asm::mov(Size::b32, Gpr::rcx, Gpr::rdx))) {
+        by c_decode
+    }
+
+    theorem reg_plus: AsmLine::Right(AsmLine::mk(b"\x41\x83\xc1\x07", Asm::aluImm(AluOp::add, Size::b32, Gpr::r9, 7))) {
+        by c_decode
+    }
+
+    theorem reg_minus:
+        AsmLine::Right(AsmLine::mk(b"\x49\x83\xe9\x08", Asm::aluImm(AluOp::sub, Size::b64, Gpr::r9, 8)))
+    {
+        by c_decode
+    }
+
+    theorem reg_signed:
+        AsmLine::Right(AsmLine::mk(b"\x83\xc4\x80", Instr::arithmetic(Arithmetic::alu(AluOp::add, Size::b32,
+            Ndd::inPlace(RmwOperands::reg(Reg::low(Size::b32, Gpr::rsp), RegMemImm::imm(bv(128, 32).neg()))), FlagEffect::set))))
+    {
+        rw(-Immediate::minus(32, b"\x80", 128));
+        by c_decode
+    }
 }

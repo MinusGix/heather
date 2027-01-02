@@ -1,8 +1,8 @@
-// Decode MOV from a register to a memory destination in long mode.
-// The source register and the base need not be the same.
+// Decode MOV from a register to a memory or register destination.
+// The same table row and prefix checks cover both forms.
 export import self::rex;
 export import self::finish;
-export import self::operands;
+export import self::register;
 import std::core::option;
 import std::data::list::list;
 import x86::Base::Bits;
@@ -50,17 +50,19 @@ namespace C::Decode::Store {
     }
 
     theorem statement(
-        { rex: Option<Byte> }, f: Form, cpu: CpuModel, apx: Bool, m: Byte, bs: List<Byte>, a: Address, r: Gpr,
-        t: DecodeState, enc: Encoding(rex),
+        { rex: Option<Byte> }, f: Form, cpu: CpuModel, apx: Bool, m: Byte, bs: List<Byte>,
+        operands: TwoOperands(f.width().size()), t: DecodeState, enc: Encoding(rex),
         form: enc.form = f,
         store: Address::run(Field::rmOperands(sz = f.width().size(), Field::regSource), plain(platform(cpu, apx), f.head()), [m, ..bs]) =
-            Some(((TwoOperands::mem(a, RegImm::reg(Reg::low(f.width().size(), r))), t), [])),
+            Some(((operands, t), [])),
         clear: t.unused = [], len: t.head.isLongScalar() = false,
         size: bytes(rex, m, bs).length() <= Head::maxLength,
-    ): Encodable::decodeBytes(platform(cpu, apx), bytes(rex, m, bs)) = Some(Asm::store(f.width().size(), a, r)) {
+    ):
+        Encodable::decodeBytes(platform(cpu, apx), bytes(rex, m, bs)) = Some(Instr::move(Move::mov(f.width().size(), operands)))
+    {
         let d := platform(cpu, apx);
         let s := plain(d, f.head());
-        let i := Asm::store(f.width().size(), a, r);
+        let i := Instr::move(Move::mov(f.width().size(), operands));
         have done: Address::run(reader, s, [m, ..bs]) = Some(((i, t), [])) := {
             rw(reader, step(operand_size(cpu, apx, f, [m, ..bs])), step(store));
             Refl()
@@ -101,7 +103,34 @@ namespace C::Decode::Store {
                     simple, reg, present, delta(d));
                 have rhs := source(f.width(), t, m, [], src, Refl(), bound, from);
                 have store := destination(f.width(), s, t, m, bs, [], addr(base, disp), src, Refl(), mem, read, rhs);
-                statement(f, cpu, apx, m, bs, addr(base, disp), src, t, enc, form, store, Refl(), Refl(), size)
+                statement(f, cpu, apx, m, bs, TwoOperands::mem(addr(base, disp), RegImm::reg(Reg::low(f.width().size(), src))),
+                    t, enc, form, store, Refl(), Refl(), size)
+            },
+        )
+    }
+
+    theorem between(
+        { rex: Option<Byte> }, f: Form, enc: Encoding(rex),
+        form: enc.form = f,
+        m: Byte, dst, src: Gpr,
+        reg: direct(m) = true,
+        low: blt(Head::rmOf(m) + f.head().b, 16) = true,
+        to: Gpr::ofNumber(Head::rmOf(m) + f.head().b) = dst,
+        bound: blt(Head::regOf(m) + f.head().r, 16) = true,
+        from: Gpr::ofNumber(Head::regOf(m) + f.head().r) = src,
+    ): AsmLine::Right(AsmLine::mk(bytes(rex, m, []), Asm::mov(f.width().size(), dst, src))) {
+        let sz := f.width().size();
+        let operands := TwoOperands::reg(Reg::low(sz, dst), RegMemImm::reg(Reg::low(sz, src)));
+        AsmLine::Right::mk(
+            match rex {
+                _ => by decide,
+            },
+            λ cpu apx => {
+                let s := plain(platform(cpu, apx), f.head());
+                have got := register_pair(f.width(), s, m, dst, src, Refl(), reg, low, to, bound, from);
+                statement(f, cpu, apx, m, [], operands, loaded(s, m), enc, form, got, Refl(), Refl(), match rex {
+                    _ => by decide,
+                })
             },
         )
     }

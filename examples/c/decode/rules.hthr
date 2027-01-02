@@ -137,8 +137,33 @@ namespace C::Decode {
             })
         }
 
+        fn choose(
+            { rex: Option<Byte> },
+            { m: Byte },
+            { bs: List<Byte> },
+            enc: Encoding(rex),
+            x: Distance(m, bs),
+        ) → Reads(bytes(rex, m, bs)) {
+            match bs generalizing (x) {
+                [] => if direct(m) {
+                    let f := enc.form;
+                    let i := Asm::mov(f.width().size(), target(f, m), src(f, m));
+                    let ok :=
+                        direct(m) && (blt(Head::rmOf(m) + f.head().b, 16) && blt(Head::regOf(m) + f.head().r, 16));
+                    Reads::mk(i, ok, λ h => {
+                        have ⟨is_reg, bounds⟩ := Bool::and_true_split(h);
+                        have ⟨low, high⟩ := Bool::and_true_split(bounds);
+                        between(f, enc, Refl(), m, target(f, m), src(f, m), is_reg, low, Refl(), high, Refl())
+                    })
+                } else {
+                    make(enc, x)
+                },
+                [_, .._] => make(enc, x),
+            }
+        }
+
         inst fn unprefixed({ m: Byte }, { bs: List<Byte> }, inst x: Distance(m, bs)) → Reads([bv(0x89, 8), m, ..bs]) {
-            make(legacy, x)
+            choose(legacy, x)
         }
 
         inst fn prefixed(
@@ -147,7 +172,7 @@ namespace C::Decode {
             inst p: Encoding(Some(r)),
             inst x: Distance(m, bs),
         ) → Reads([r, bv(0x89, 8), m, ..bs]) {
-            make(p, x)
+            choose(p, x)
         }
     }
 }
