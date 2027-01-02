@@ -1,0 +1,112 @@
+// Search the first postcondition for the exact typed input needed by
+// the second call. Match the declared path, not just a value or width.
+export import self::shared;
+export import self::source_result;
+export import examples::c::record::sequence;
+import std::core::option;
+import std::data::list::annotate;
+import std::data::list::list;
+
+namespace C::Source::Records::Named {
+    class Supplies(f: Interface, id: Text, qs: Questions, leaf: Init::Member, x: Reading) {
+        q: Text,
+        left: f.select(q) = Some((id, leaf)),
+        found: (q, x) ∈ qs,
+    }
+
+    inst fn skip(
+        { f: Interface },
+        { id: Text },
+        { qs: Questions },
+        { leaf: Init::Member },
+        { x: Reading },
+        { e: Text × Reading },
+        inst h: Supplies(f, id, qs, leaf, x),
+    ) → Supplies(f, id, [e, ..qs], leaf, x) {
+        Supplies::mk(h.q, h.left, Inr(h.found))
+    }
+
+    inst fn supply(
+        { f: Interface },
+        { id, q: Text },
+        { qs: Questions },
+        { leaf: Init::Member },
+        { x: Reading },
+        inst loc: Tactic::Query::Located(f, q, (id, leaf)),
+    ) → Supplies(f, id, [(q, x), ..qs], leaf, x) {
+        Supplies::mk(q, loc.eq, Inl(Refl()))
+    }
+
+    theorem Supplies::read(
+        { f: Interface }, { id: Text }, { qs: Questions }, { leaf: Init::Member }, { x: Reading },
+        h: Supplies(f, id, qs, leaf, x),
+        { model: DataModel }, { src, dst, other, r: Text }, { a, b: Args }, { g: Interface },
+        link: Shared(model, src, a, id, dst, b, other),
+        first: interface_of(model, src) = Some(f),
+        second: interface_of(model, dst) = Some(g),
+        at: g.select(r) = Some((other, leaf)),
+        { m: Store::Pointers::Heap },
+        facts: Each(qs, Member(model, src, a, m)),
+    ): Member(model, dst, b, m, r, x) {
+        have pair := Corresponds::mk(leaf, selected(first, h.left), selected(second, at));
+        link.value(pair, Each::lookup(P := Member(model, src, a, m), facts, h.found))
+    }
+
+    class Transfer(f: Interface, id: Text, qs: Questions, g: Interface, other: Text, rs: Questions) {
+        proof: (model: DataModel) → (src, dst: Text) → (a, b: Args) →
+            Shared(model, src, a, id, dst, b, other)
+                → interface_of(model, src) = Some(f)
+                → interface_of(model, dst) = Some(g)
+                → (m: Store::Pointers::Heap) →
+            Each(qs, Member(model, src, a, m)) → Each(rs, Member(model, dst, b, m)),
+    }
+
+    inst fn no_inputs(
+        { f, g: Interface },
+        { id, other: Text },
+        { qs: Questions },
+    ) → Transfer(f, id, qs, g, other, []) {
+        Transfer::mk(λ _ _ _ _ _ _ _ _ _ _ => Triv)
+    }
+
+    inst fn next_input(
+        { f, g: Interface },
+        { id, other: Text },
+        { qs, rs: Questions },
+        { r: Text },
+        { x: Reading },
+        { leaf: Init::Member },
+        inst loc: Tactic::Query::Located(g, r, (other, leaf)),
+        inst get: Supplies(f, id, qs, leaf, x),
+        inst rest: Transfer(f, id, qs, g, other, rs),
+    ) → Transfer(f, id, qs, g, other, [(r, x), ..rs]) {
+        Transfer::mk(λ model src dst a b link first second m facts =>
+            ⟨get.read(link, first, second, loc.eq, facts), rest.proof(model, src, dst, a, b, link, first, second, m, facts)⟩)
+    }
+}
+
+theorem c_follow(
+    { model: C::DataModel }, { src, dst, id, other: C::Source::Text }, { a, b: C::Source::Records::Args },
+    { fs, gs: C::Source::Records::Named::Fields }, { f, g: C::Source::Records::Interface },
+    link: C::Source::Records::Named::Shared(model, src, a, id, dst, b, other),
+    first: C::Source::Records::interface_of(model, src) = Some(f),
+    second: C::Source::Records::interface_of(model, dst) = Some(g),
+    inst plan: C::Source::Records::Named::Transfer(f, id, C::Source::Records::Named::after(fs), g, other,
+        C::Source::Records::Named::before(gs)),
+): C::Source::Records::Named::Follows(model, src, a, id, fs, dst, b, other, gs) {
+    C::Source::Records::Named::Follows::mk(link, plan.proof(model, src, dst, a, b, link, first, second))
+}
+
+theorem c_carries(
+    { model: C::DataModel }, { src, dst, id, other, r: C::Source::Text }, { a, b: C::Source::Records::Args },
+    { fs: C::Source::Records::Named::Fields }, { f, g: C::Source::Records::Interface },
+    { x: C::Source::Records::Reading },
+    link: C::Source::Records::Named::Shared(model, src, a, id, dst, b, other),
+    first: C::Source::Records::interface_of(model, src) = Some(f),
+    second: C::Source::Records::interface_of(model, dst) = Some(g),
+    { leaf: C::Source::Init::Member },
+    inst loc: C::Tactic::Query::Located(g, r, (other, leaf)),
+    inst get: C::Source::Records::Named::Supplies(f, id, C::Source::Records::Named::after(fs), leaf, x),
+): C::Source::Records::Named::Carries(model, src, a, fs, dst, b, r, x) {
+    C::Source::Records::Named::Carries::mk(λ _ facts => get.read(link, first, second, loc.eq, facts))
+}

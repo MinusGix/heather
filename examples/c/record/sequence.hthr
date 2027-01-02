@@ -1,0 +1,51 @@
+// A sequence has one initial heap. Each execution uses the exact output
+// of its predecessor and may have an independent argument environment.
+export import self::shared;
+export import self::untouched;
+import std::data::list::list;
+
+namespace C::Source::Records::Named {
+    struct Follows(model: DataModel, src: Text, a: Args, id: Text, fs: Fields,
+        dst: Text, b: Args, other: Text, gs: Fields) {
+        shared: Shared(model, src, a, id, dst, b, other),
+        inputs: (m: Store::Pointers::Heap) → Final(model, src, a, m, fs) → Initial(model, dst, b, m, gs),
+    }
+
+    struct Carries(model: DataModel, src: Text, a: Args, fs: Fields, dst: Text, b: Args, r: Text, x: Reading) {
+        value: (m: Store::Pointers::Heap) → Final(model, src, a, m, fs) → Member(model, dst, b, m, r, x),
+    }
+
+    struct Sequence(model: DataModel, src: Text, a: Args, fs: Fields, dst: Text, b: Args, gs: Fields,
+        s: Store::Space, m: Store::Pointers::Heap) {
+        first: Done(model, src, a, s, m, fs),
+        second: Done(model, dst, b, s, first.out, gs),
+    }
+
+    namespace Follows({ model: DataModel }, { src, dst, id, other: Text }, { a, b: Args }, { fs, gs: Fields },
+        next: Follows(model, src, a, id, fs, dst, b, other, gs)) {
+        theorem resume(
+            { s: Store::Space }, { m: Store::Pointers::Heap }, first: Done(model, src, a, s, m, fs),
+            live: Writable(model, src, a, s, id), cert: Certified(model, dst, b, other, gs),
+        ): Done(model, dst, b, s, first.out, gs) {
+            cert.execute(next.shared.writable(live), next.inputs(first.out, first.fields))
+        }
+
+        theorem execute(
+            first: Certified(model, src, a, id, fs), second: Certified(model, dst, b, other, gs),
+            { s: Store::Space }, { m: Store::Pointers::Heap },
+            live: Writable(model, src, a, s, id), init: Initial(model, src, a, m, fs),
+        ): Sequence(model, src, a, fs, dst, b, gs, s, m) {
+            have result := first.execute(live, init);
+            Sequence::mk(result, next.resume(result, live, second))
+        }
+    }
+
+    theorem Sequence::inherits(
+        { model: DataModel }, { src, dst, other, r: Text }, { a, b: Args }, { fs, gs: Fields }, { s: Store::Space },
+        { m: Store::Pointers::Heap }, { x: Reading }, seq: Sequence(model, src, a, fs, dst, b, gs, s, m),
+        prior: Carries(model, src, a, fs, dst, b, r, x),
+        gap: Untouched(model, dst, b, other, gs, r),
+    ): Member(model, dst, b, seq.second.out, r, x) {
+        gap.source(prior.value(seq.first.out, seq.first.fields), seq.second)
+    }
+}

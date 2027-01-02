@@ -1,0 +1,42 @@
+// Check two declarations and one shared address. Neither the parameter
+// names nor the registers need to agree across calls.
+export import self::member;
+export import examples::c::record::shared;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_share(
+    { model: C::DataModel }, { src, id, dst, other: C::Source::Text }, { a, b: C::Source::Records::Args },
+    { h, k: C::Source::Records::Header }, { f, g: C::Source::Records::Interface },
+    first: C::Source::Records::Program(src, h, f),
+    one: h.resolve(model) = Some(f),
+    second: C::Source::Records::Program(dst, k, g),
+    two: k.resolve(model) = Some(g),
+    same: a.base(id) = b.base(other),
+    { tag: C::Source::Text }, { size: ℕ }, { members: List<C::Source::Init::Member> },
+    inst ptr: C::Tactic::Query::Found(f.pointee(id), tag),
+    inst also: C::Tactic::Query::Found(g.pointee(other), tag),
+    inst left: C::Tactic::Query::Found(f.root(id), C::Source::Init::Root::mk(id, id, size, members)),
+    inst right: C::Tactic::Query::Found(g.root(other), C::Source::Init::Root::mk(other, other, size, members)),
+    common: OrSay(k.items = h.items, "these parameter types come from different declarations") := by compute,
+): C::Source::Records::Named::Shared(model, src, a, id, dst, b, other) {
+    have u := C::Source::Records::Named::record_at(id := id, first, one, ptr.eq, left.eq);
+    have v := C::Source::Records::Named::record_at(id := other, second, two, also.eq, right.eq);
+    have agree: k.items = h.items := common;
+    rw(agree) in v;
+    C::Source::Records::Named::Shared::mk(h.items, tag, size, members, u, v, same)
+}
+
+theorem c_correspond(
+    { model: C::DataModel }, { src, id, q, dst, other, r: C::Source::Text }, { f, g: C::Source::Records::Interface },
+    first: C::Source::Records::interface_of(model, src) = Some(f),
+    second: C::Source::Records::interface_of(model, dst) = Some(g),
+    { leaf: C::Source::Init::Member },
+    inst left: C::Tactic::Query::Located(f, q, (id, leaf)),
+    inst right: C::Tactic::Query::Located(g, r, (other, leaf)),
+): C::Source::Records::Named::Corresponds(model, src, id, q, dst, other, r) {
+    C::Source::Records::Named::Corresponds::mk(leaf, C::Source::Records::selected(first, left.eq),
+        C::Source::Records::selected(second, right.eq))
+}

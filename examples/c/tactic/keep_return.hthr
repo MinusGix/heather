@@ -2,28 +2,10 @@
 // update list. Its value determines the word in the returned memory.
 export import self::untouched;
 export import self::read_result;
-import std::core::option;
+export import examples::c::record::retained;
 import x86::Thread::Pieces;
 import x86::Thread::Steps::{ Eventually };
 import x86::Thread::View::{ View };
-
-namespace C::Source::Records::Named {
-    theorem Untouched::observed(
-        { t: Object::Target }, { src, id, q: Text }, { a: Args }, { fs: Fields },
-        gap: Untouched(Call::model(t), src, a, id, fs, q),
-        { s: Store::Space }, { m: Store::Pointers::Heap }, { x: Reading },
-        prior: Member(Call::model(t), src, a, m, q, x),
-        live: Writable(Call::model(t), src, a, s, id),
-        { map: Object::Transfer::Layout(s) }, { v, u: View }, h: Finished(t, src, a, id, fs, s, m, map, v, u),
-    ): Observed(Call::model(t), src, a, h.returned.call.source.out, s, map, u.mem, q, x) {
-        have frame := h.returned.resolved.frame(h.returned.call.source);
-        have final := gap.read(prior, frame);
-        have located := Option::some_inj(final.selected.symm.trans(gap.found));
-        have grant := gap.valid(s, live);
-        rw(-located, final.typed, -width(a, final.place, x), -destination(a, final.place, x)) in grant;
-        Observed::mk(final, map.value(h.returned.call.memory, field(a, final.place, x), grant, final.value))
-    }
-}
 
 theorem c_keep_return(
     { t: C::Object::Target }, { src, id, q: C::Source::Text }, { a: C::Source::Records::Args },

@@ -1,0 +1,92 @@
+// Transfer permissions and typed reads between separate C functions.
+// A common declaration list and struct tag are a sufficient compatibility
+// check for this fragment. Names and argument positions may change.
+export import self::certified;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::equal;
+
+namespace C::Source::Records {
+    fn Interface::pointee(f: Interface, id: Text) → Option<Text> {
+        let p <- Init::unique(f.params, λ e => e.name == id);
+        match p.ty {
+            pointer(tag) => Some(tag),
+            _ => None,
+        }
+    }
+
+    namespace Named {
+        struct RecordAt(model: DataModel, src, id: Text, items: List<Item>, tag: Text, size: ℕ, fields: List<Init::Member>) {
+            translation: Translation,
+            parsed: parse(src) = Some(translation),
+            declarations: translation.declarations = items,
+            interface: Interface,
+            resolved: interface_of(model, src) = Some(interface),
+            target: interface.pointee(id) = Some(tag),
+            root: object(model, src, id) = Some(Init::Root::mk(id, id, size, fields)),
+        }
+
+        theorem record_at(
+            { model: DataModel }, { src, id, tag: Text }, { n: ℕ }, { members: List<Init::Member> }, { h: Header },
+            { f: Interface },
+            p: Program(src, h, f),
+            ok: h.resolve(model) = Some(f),
+            tag_of: f.pointee(id) = Some(tag),
+            layout: f.root(id) = Some(Init::Root::mk(id, id, n, members)),
+        ): RecordAt(model, src, id, h.items, tag, n, members) {
+            have sig := p.signature_of(ok);
+            RecordAt::mk(h.define(p.body), p.parsed, Refl(), f, sig, tag_of, identifies(sig, layout))
+        }
+
+        struct Shared(model: DataModel, src: Text, a: Args, id: Text, dst: Text, b: Args, other: Text) {
+            items: List<Item>,
+            tag: Text,
+            size: ℕ,
+            fields: List<Init::Member>,
+            first: RecordAt(model, src, id, items, tag, size, fields),
+            second: RecordAt(model, dst, other, items, tag, size, fields),
+            same: a.base(id) = b.base(other),
+        }
+
+        struct Corresponds(model: DataModel, src, id, q, dst, other, r: Text) {
+            leaf: Init::Member,
+            left: locate(model, src, q) = Some((id, leaf)),
+            right: locate(model, dst, r) = Some((other, leaf)),
+        }
+
+        theorem moved(
+            { a, b: Args }, { id, other: Text },
+            same: a.base(id) = b.base(other),
+            leaf: Init::Member, x: Reading,
+        ): field(a, (id, leaf), x) = field(b, (other, leaf), x) {
+            match x {
+                _ => { rw(field, same); Refl() },
+            }
+        }
+
+        namespace Shared({ model: DataModel }, { src, id, dst, other: Text }, { a, b: Args },
+            link: Shared(model, src, a, id, dst, b, other)) {
+            theorem writable(
+                { s: Store::Space },
+                live: Writable(model, src, a, s, id),
+            ): Writable(model, dst, b, s, other) {
+                have region: Store::Region(s, a.base(id), link.size, true) := live.at(link.first.root);
+                rw(link.same) in region;
+                Writable::mk(Init::Root::mk(other, other, link.size, link.fields), link.second.root, region)
+            }
+
+            theorem value(
+                { q, r: Text }, { x: Reading }, { m: Store::Pointers::Heap },
+                pair: Corresponds(model, src, id, q, dst, other, r),
+                old: Member(model, src, a, m, q, x),
+            ): Member(model, dst, b, m, r, x) {
+                have place := Option::some_inj(old.selected.symm.trans(pair.left));
+                have typed := old.typed;
+                have actual := old.value;
+                rw(place) in typed;
+                rw(place, moved(link.same, pair.leaf, x)) in actual;
+                Member::mk((other, pair.leaf), pair.right, typed, actual)
+            }
+        }
+    }
+}

@@ -1,0 +1,87 @@
+// The intervening caller code must reach the next entry and preserve
+// the live allocation bytes. It may change stack and registers.
+export import self::stage;
+export import self::retained;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Named {
+    struct Reentered(t: Object::Target, task: Invocation, bin: Binary,
+        s: Store::Space, map: Object::Transfer::Layout(s), own: Rights, returned, entry: View) {
+        ready: Entry(t, task, bin, s, map, own, entry),
+        preserved: (p: Store::Address) → Object::Transfer::Live(s, p) → entry.mem(map.at(p)) = returned.mem(map.at(p)),
+    }
+
+    theorem Reentered::memory(
+        { t: Object::Target }, { task: Invocation }, { bin: Binary }, { s: Store::Space },
+        { map: Object::Transfer::Layout(s) }, { own: Rights }, { u, w: View },
+        r: Reentered(t, task, bin, s, map, own, u, w),
+        { m: Store::Pointers::Heap },
+        old: map.RepresentsPointers(m, u.mem),
+    ): map.RepresentsPointers(m, w.mem) {
+        λ p live x stored => r.preserved(p, live).trans(old(p, live, x, stored))
+    }
+
+    struct Joined(t: Object::Target, first, second: Invocation, left, right: Binary, saved: Questions,
+        s: Store::Space, m: Store::Pointers::Heap, map: Object::Transfer::Layout(s), own: Rights, start, finish: View) {
+        returned: View,
+        entry: View,
+        before: Ran(t, first, left, s, m, map, start, returned),
+        between: Reentered(t, second, right, s, map, own, returned, entry),
+        after: Ran(t, second, right, s, before.source().out, map, entry, finish),
+        retained: Each(saved, Observed(Call::model(t), second.src, second.args, after.source().out, s, map, finish.mem)),
+    }
+
+    theorem Joined::source(
+        { t: Object::Target }, { first, second: Invocation }, { left, right: Binary }, { saved: Questions },
+        { s: Store::Space }, { m: Store::Pointers::Heap }, { map: Object::Transfer::Layout(s) }, { own: Rights },
+        { v, w: View },
+        h: Joined(t, first, second, left, right, saved, s, m, map, own, v, w),
+    ): Outcome(Call::model(t), first, second, saved, s, m) {
+        Outcome::mk(Sequence::mk(h.before.source(), h.after.source()),
+            Each::map(P := Observed(Call::model(t), second.src, second.args, h.after.source().out, s, map, w.mem),
+                h.retained, λ _ _ read => read.source))
+    }
+
+    fn Together(t: Object::Target, first, second: Invocation, left, right: Binary, saved: Questions) → Sort(1) {
+        (s: Store::Space) → (m: Store::Pointers::Heap) → (map: Object::Transfer::Layout(s)) →
+            (own: Rights) → (v: View) → Entry(t, first, left, s, map, own, v)
+                → map.RepresentsPointers(m, v.mem)
+                → Writable(Call::model(t), first.src, first.args, s, first.id)
+                → Initial(Call::model(t), first.src, first.args, m, first.fields)
+                → ((u: View) → Ran(t, first, left, s, m, map, v, u)
+                    → Eventually(own, Reentered(t, second, right, s, map, own, u), u))
+                → Eventually(own, Joined(t, first, second, left, right, saved, s, m, map, own, v), v)
+    }
+
+    theorem Chain::join(
+        { t: Object::Target }, { first, second: Invocation }, { left, right: Binary }, { saved: Questions },
+        chain: Chain(Call::model(t), first, second, saved),
+        begin: Runs(t, first, left),
+        end: Runs(t, second, right),
+    ): Together(t, first, second, left, right, saved) {
+        λ s m map own v entry memory live init bridge => {
+            let goal := Joined(t, first, second, left, right, saved, s, m, map, own, v);
+            have grant := chain.follows.shared.writable(live);
+            Eventually::then(own := own, v := v, P := Ran(t, first, left, s, m, map, v), Q := goal,
+                entry.execute(begin, memory, live, init), λ u before => {
+                    have known := chain.follows.inputs(before.source().out, before.source().fields);
+                    Eventually::then(own := own, v := u, P := Reentered(t, second, right, s, map, own, u), Q := goal,
+                        bridge(u, before), λ w between => {
+                            have ready := between.memory(before.memory);
+                            have back := between.ready.execute(end, ready, grant, known);
+                            Eventually::weaken(own := own, v := w,
+                                P := Ran(t, second, right, s, before.source().out, map, w), Q := goal, back,
+                                λ _ after => Joined::mk(u, w, before, between, after,
+                                    Each::map(P := Inherited(Call::model(t), first, second), chain.survives,
+                                        λ _ _ h => h.unchanged.observed(
+                                            h.supplied.value(before.source().out, before.source().fields), grant, after.result,
+                                        ))))
+                        })
+                })
+        }
+    }
+}

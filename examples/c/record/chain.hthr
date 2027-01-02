@@ -1,0 +1,44 @@
+// The second function can overwrite part of the first result.
+// Save typed reads of the remaining fields together with both calls.
+export import self::sequence;
+import std::data::list::list;
+
+namespace C::Source::Records::Named {
+    struct Invocation {
+        src: Text,
+        args: Args,
+        id: Text,
+        fields: Fields,
+    }
+
+    struct Inherited(model: DataModel, first, second: Invocation, q: Text, x: Reading) {
+        supplied: Carries(model, first.src, first.args, first.fields, second.src, second.args, q, x),
+        unchanged: Untouched(model, second.src, second.args, second.id, second.fields, q),
+    }
+
+    struct Chain(model: DataModel, first, second: Invocation, saved: Questions) {
+        follows: Follows(model, first.src, first.args, first.id, first.fields,
+            second.src, second.args, second.id, second.fields),
+        survives: Each(saved, Inherited(model, first, second)),
+    }
+
+    struct Outcome(model: DataModel, first, second: Invocation, saved: Questions,
+        s: Store::Space, m: Store::Pointers::Heap) {
+        run: Sequence(model, first.src, first.args, first.fields, second.src, second.args, second.fields, s, m),
+        retained: Each(saved, Member(model, second.src, second.args, run.second.out)),
+    }
+
+    theorem Chain::execute(
+        { model: DataModel }, { first, second: Invocation }, { saved: Questions },
+        h: Chain(model, first, second, saved),
+        left: Certified(model, first.src, first.args, first.id, first.fields),
+        right: Certified(model, second.src, second.args, second.id, second.fields),
+        { s: Store::Space }, { m: Store::Pointers::Heap },
+        live: Writable(model, first.src, first.args, s, first.id),
+        init: Initial(model, first.src, first.args, m, first.fields),
+    ): Outcome(model, first, second, saved, s, m) {
+        have run := h.follows.execute(left, right, live, init);
+        Outcome::mk(run, Each::map(P := Inherited(model, first, second), h.survives,
+            λ _ _ entry => run.inherits(entry.supplied, entry.unchanged)))
+    }
+}

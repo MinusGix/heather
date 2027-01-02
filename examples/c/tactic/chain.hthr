@@ -1,0 +1,69 @@
+// Derive the second call's counter inputs and all requested survivors
+// at once. The proof for each survivor reuses the single-call tactic.
+export import self::follow;
+export import self::untouched;
+export import examples::c::record::chain;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Source::Records::Named {
+    class Retain(left, right: Invocation, f, g: Interface, saved: Questions) {
+        ok: Bool,
+        proof: (model: DataModel) → Shared(model, left.src, left.args, left.id, right.src, right.args, right.id)
+            → interface_of(model, left.src) = Some(f)
+            → interface_of(model, right.src) = Some(g)
+            → ok = true
+            → Each(saved, Inherited(model, left, right)),
+    }
+
+    inst fn nothing({ left, right: Invocation }, { f, g: Interface }) → Retain(left, right, f, g, []) {
+        Retain::mk(true, λ _ _ _ _ _ => Triv)
+    }
+
+    inst fn retain(
+        { left, right: Invocation },
+        { f, g: Interface },
+        { saved: Questions },
+        { q: Text },
+        { x: Reading },
+        { root: Init::Root<Text> },
+        { leaf: Init::Member },
+        { xs: Changes },
+        inst obj: Tactic::Query::Found(g.root(right.id), root),
+        inst loc: Tactic::Query::Located(g, q, (right.id, leaf)),
+        inst get: Supplies(f, left.id, after(left.fields), leaf, x),
+        inst pos: Store::Path::At(right.args.base(root.base), address(right.args, (right.id, leaf))),
+        inst plan: Plan(g, right.args, right.fields, xs),
+        inst clear: Store::Writes::ClearOf(address(right.args, (right.id, leaf)), leaf.kind.width(), outputs(xs)),
+        inst rest: Retain(left, right, f, g, saved),
+    ) → Retain(left, right, f, g, [(q, x), ..saved]) {
+        Retain::mk(pos.covered(root.size, leaf.kind.width(), true, true) && (clear.ok && rest.ok),
+            λ model link first second h => {
+                have ⟨room, extra⟩ := Bool::and_true_split(h);
+                have ⟨free, later⟩ := Bool::and_true_split(extra);
+                have prior: Carries(model, left.src, left.args, left.fields, right.src, right.args, q, x) :=
+                    c_carries(link, first, second, loc := loc, get := get);
+                have gap: Untouched(model, right.src, right.args, right.id, right.fields, q) :=
+                    c_untouched(second, obj := obj, query := loc, pos := pos, plan := plan,
+                        clear := clear, room := room, free := free);
+                ⟨Inherited::mk(prior, gap), rest.proof(model, link, first, second, later)⟩
+            })
+    }
+}
+
+theorem c_chain(
+    { model: C::DataModel }, { left, right: C::Source::Records::Named::Invocation },
+    { f, g: C::Source::Records::Interface }, { saved: C::Source::Records::Questions },
+    link: C::Source::Records::Named::Shared(model, left.src, left.args, left.id, right.src, right.args, right.id),
+    first: C::Source::Records::interface_of(model, left.src) = Some(f),
+    second: C::Source::Records::interface_of(model, right.src) = Some(g),
+    inst inputs: C::Source::Records::Named::Transfer(f, left.id, C::Source::Records::Named::after(left.fields),
+        g, right.id, C::Source::Records::Named::before(right.fields)),
+    inst keep: C::Source::Records::Named::Retain(left, right, f, g, saved),
+    ok: OrSay(keep.ok = true, "the second function can change a requested field") := by compute,
+): C::Source::Records::Named::Chain(model, left, right, saved) {
+    C::Source::Records::Named::Chain::mk(c_follow(link, first, second, plan := inputs), keep.proof(model, link, first, second, ok))
+}

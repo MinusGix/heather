@@ -1,0 +1,78 @@
+// What a caller must supply for one entry. Memory representation is
+// separate so it can come from the preceding machine return.
+export import self::chain;
+export import self::dispatch;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Named {
+    struct Binary {
+        image: Call::Image,
+        code: x86::Thread::Path::Code,
+        events: View → List<Object::Straight::Access>,
+    }
+
+    fn Runs(t: Object::Target, task: Invocation, bin: Binary) → Sort(1) {
+        (v: View) → Dispatch(t, task.src, bin.image, bin.code, task.args, task.id, task.fields, v, bin.events(v))
+    }
+
+    struct Entry(t: Object::Target, task: Invocation, bin: Binary,
+        s: Store::Space, map: Object::Transfer::Layout(s), own: Rights, v: View) {
+        sound: Rights::Sound(own),
+        loaded: bin.image.Loaded(own, v),
+        call: Called(own, v),
+        writes: OnFields(Call::model(t), task.src, map.at(task.args.base(task.id)), task.fields,
+            λ i => own.writes(i) = true),
+        stack: OnFields(Call::model(t), task.src, map.at(task.args.base(task.id)), task.fields,
+            λ i => v.top().Has(i) → Empty),
+        interface: Interface,
+        declared: interface_of(Call::model(t), task.src) = Some(interface),
+        arguments: Call::Input::Arguments(map, interface, task.args, t, v),
+    }
+
+    struct Ran(t: Object::Target, task: Invocation, bin: Binary,
+        s: Store::Space, m: Store::Pointers::Heap, map: Object::Transfer::Layout(s), v, u: View) {
+        inspected: Inspection(Call::model(t), task.src, task.args, task.id, task.fields,
+            map.at(task.args.base(task.id)), bin.code, v, bin.events(v)),
+        result: Finished(t, task.src, task.args, task.id, task.fields, s, m, map, v, u),
+    }
+
+    namespace Ran({ t: Object::Target }, { task: Invocation }, { bin: Binary },
+        { s: Store::Space }, { m: Store::Pointers::Heap }, { map: Object::Transfer::Layout(s) },
+        { v, u: View }, h: Ran(t, task, bin, s, m, map, v, u)) {
+        fn source → Done(Call::model(t), task.src, task.args, s, m, task.fields) {
+            let r := h.result.returned;
+            Done::mk(r.call.source.out, r.call.source.success, r.resolved.projects.read(r.call.source),
+                r.resolved.frame(r.call.source))
+        }
+
+        theorem memory: map.RepresentsPointers(h.source().out, u.mem) {
+            h.result.returned.call.memory
+        }
+    }
+
+    theorem Entry::execute(
+        { t: Object::Target }, { task: Invocation }, { bin: Binary }, { s: Store::Space },
+        { map: Object::Transfer::Layout(s) }, { own: Rights }, { v: View },
+        entry: Entry(t, task, bin, s, map, own, v),
+        run: Runs(t, task, bin),
+        { m: Store::Pointers::Heap },
+        memory: map.RepresentsPointers(m, v.mem),
+        live: Writable(Call::model(t), task.src, task.args, s, task.id),
+        init: Initial(Call::model(t), task.src, task.args, m, task.fields),
+    ): Eventually(own, Ran(t, task, bin, s, m, map, v), v) {
+        have at := run(v, s, map, entry.interface, entry.declared, entry.arguments);
+        have back := at.returns(own, m, Ready::mk(entry.sound, entry.loaded, entry.call,
+            entry.writes, entry.stack, memory), live, init);
+        Eventually::weaken(own := own, v := v,
+            P := Finished(t, task.src, task.args, task.id, task.fields, s, m, map, v),
+            Q := Ran(t, task, bin, s, m, map, v),
+            back, λ _ done => Ran::mk(at.accesses, done))
+    }
+}
