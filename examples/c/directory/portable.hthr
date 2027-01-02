@@ -1,0 +1,103 @@
+// Linked PE32+ files with three file-backed sections. Check the
+// exception directory's extent, without interpreting unwind records.
+// No entry point, imports, base relocations or TLS callbacks.
+export import examples::c::identity::exports;
+export import self::definition;
+import examples::c::object::symbol;
+import examples::c::object::octets;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::equal;
+import std::data::list::list;
+import std::data::list::mem;
+import std::data::list::window;
+import std::num::nat;
+import std::word;
+
+namespace C::Dll {
+    struct Layout {
+        pe: ℕ,
+        stamp: ℕ,
+        header_blocks: ℕ,
+        pages: ℕ,
+        exceptions: Section,
+    }
+
+    namespace Layout(l: Layout) {
+        fn opt → ℕ { l.pe + 24 }
+
+        fn table → ℕ { l.opt() + 240 }
+
+        fn prefix → ℕ { l.header_blocks * 512 }
+
+        fn limit → ℕ { l.pages * 4096 }
+    }
+
+    struct Headers(file: List<u8>, l: Layout) {
+        dos: number(file, 0, 2) = Some(0x5a4d),
+        offset: number(file, 60, 4) = Some(l.pe),
+        room: ((64 <= l.pe) && (l.table() + 120 <= l.prefix())) = true,
+        coff: Bytes::read_row([4, 2, 2, 4, 4, 4, 2, 2])(file.drop(l.pe)) =
+            Some(((0x4550, 0x8664, 3, l.stamp, 0, 0, 240, 0x2022, ()), file.drop(l.opt()))),
+        magic: number(file, l.opt(), 2) = Some(0x20b),
+        entry: number(file, l.opt() + 16, 4) = Some(0),
+        page: number(file, l.opt() + 32, 4) = Some(4096),
+        block: number(file, l.opt() + 36, 4) = Some(512),
+        limit: number(file, l.opt() + 56, 4) = Some(l.limit()),
+        prefix: number(file, l.opt() + 60, 4) = Some(l.prefix()),
+    }
+
+    struct Directories(file: List<u8>, l: Layout, im: Image) {
+        count: number(file, l.opt() + 108, 4) = Some(16),
+        exports: number(file, l.opt() + 112, 4) = Some(im.dir),
+        length: number(file, l.opt() + 116, 4) = Some(im.length),
+        before: file.slice(l.opt() + 120, 16) = Some(List::replicate(16, 0)),
+        exception: number(file, l.opt() + 136, 4) = Some(l.exceptions.rva),
+        size: number(file, l.opt() + 140, 4) = Some(l.exceptions.size),
+        after: file.slice(l.opt() + 144, 96) = Some(List::replicate(96, 0)),
+    }
+
+    // The values are written low byte first to agree directly with
+    // the row reader. The flags are 0x60000020 and 0x40000040.
+    fn data_label → ℕ { Object::Octets::little([46, 114, 100, 97, 116, 97, 0, 0]) }
+
+    fn exception_label → ℕ { Object::Octets::little([46, 112, 100, 97, 116, 97, 0, 0]) }
+
+    fn executable → ℕ { Object::Octets::little([32, 0, 0, 96]) }
+
+    fn readonly → ℕ { Object::Octets::little([64, 0, 0, 64]) }
+
+    struct Sections(file: List<u8>, l: Layout, im: Image) {
+        text: Section::read(file, l.table(), Object::Coff::text_label, executable) = Some(im.text),
+        data: Section::read(file, l.table() + 40, data_label, readonly) = Some(im.data),
+        exceptions: Section::read(file, l.table() + 80, exception_label, readonly) = Some(l.exceptions),
+        virtual: ((l.prefix() <= im.text.rva) && (im.text.rva + im.text.raw <= im.data.rva)
+                && (im.data.rva + im.data.raw <= l.exceptions.rva)
+            && (l.exceptions.rva + l.exceptions.raw <= l.limit())) = true,
+        disk: ((l.prefix() <= im.text.offset) && (im.text.offset + im.text.raw <= im.data.offset)
+            && (im.data.offset + im.data.raw <= l.exceptions.offset)) = true,
+        directory: ((40 <= im.length) && im.data.contains(im.dir, im.length)) = true,
+    }
+}
+
+namespace C::Object::Library {
+    struct NamedExport(rows: List<Dll::Export>, text: Fragment, d: Definition) {
+        lookup: Symbol::single(rows.fold_filter(λ x => x.name == d.name)) = Some(Dll::Export::mk(d.name, d.pc)),
+        inside: d.fits(text) = true,
+    }
+
+    struct DynamicLibrary(file: List<u8>, text: Fragment, caller, first, second: Definition) {
+        layout: Dll::Layout,
+        image: Dll::Image,
+        headers: Dll::Headers(file, layout),
+        directories: Dll::Directories(file, layout, image),
+        sections: Dll::Sections(file, layout, image),
+        address: image.text.rva = text.pc,
+        code: image.text.view(file, text.pc, image.text.size) = Some(text.raw),
+        rows: List<Dll::Export>,
+        names: image.exports(file) = Some(rows),
+        entry: NamedExport(rows, text, caller),
+        call: NamedExport(rows, text, first),
+        tail: NamedExport(rows, text, second),
+    }
+}

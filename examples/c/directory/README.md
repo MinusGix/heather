@@ -83,3 +83,32 @@ error fails the experiment.
 The tests use the direct readers against the changed files. They
 would catch an omitted check even if the generator normally declines
 to propose a proof for the altered object.
+
+## Check the whole library
+
+The [three-file example](../two_calls/README.md#link-the-three-files)
+also supplies the final shared library. In `images.hthr`, open
+`C::Object::Images::Image0`. Each different file appears once.
+`recover` [proves](file.hthr) that converting back to natural numbers
+recovers every octet, including bytes the parser never examines.
+`intact` connects that file to three definitions and a text region.
+
+| Question | ELF64 | PE32+ |
+| --- | --- | --- |
+| What file is it? | [Parse the header and both header tables](dynamic.hthr). Require a shared object or PIE for x86-64. The page [alignment proof](segment.hthr) uses the file-to-virtual difference in pages. | [Read the DOS pointer, AMD64 header and optional header fields](portable.hthr). Require a DLL with no entry point. |
+| Which bytes can execute? | [Match](../object/resolve.hthr) the selected `.text` to the sole executable load segment in address, offset, file and memory sizes. Require RX and no REL, RELA or RELR section. | [Read](section.hthr) `.text`, `.rdata` and `.pdata`. Check flags, bounds, file and page alignment and nonoverlap. Only exports and the exception directory may be present. |
+| How do names become addresses? | [Look up](exports.hthr) a unique global function with default visibility in **each** of the regular and dynamic tables. The [offset search](offsets.hthr) includes suffixes inside strings. Both rows must agree on section, start and nonzero size. | [Follow](../identity/exports.hthr) each name pointer to its zero-based ordinal index, then to an address table entry. Check each requested name occurs once and every target is inside text. |
+| Where does a function end? | Check its [symbol extent](shared.hthr) against the caller form or the corresponding callee body. | The export gives a start. Require space for the [decoded extent](../two_calls/placed.hthr) at that start. The export supplies no size. |
+
+The [ELF](../record_elf.py) and [PE](../record_pe.py) generators
+propose values. Each [test](../record_image_checks.py) repeats a
+successful judgment after changing a byte outside `.text`. For example,
+changing a PE ordinal leaves the code and the ordered list of names
+intact but can redirect the call. On ELF, changing just the dynamic
+symbol value leaves the ordinary symbol table intact.
+
+These checks concern the directories the proof uses. They do not
+validate all file contents or show that a loader or a dynamic symbol
+resolver follows the checked tables. The execution theorem assumes
+the specified bytes are present at a common bias. Windows unwind
+records are located but their effects are outside the model.

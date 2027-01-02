@@ -51,6 +51,13 @@ class Elf:
 import native::elf::parse;
 """
 
+    @classmethod
+    def inspect(cls, data):
+        typ, machine, _, *rest = struct.unpack_from("<HHIQQQIHHHHHH", data, 16)
+        hdr = [data[7], data[8], typ, machine, *rest]
+        sections, _, _ = object_tables.elf_headers(data)
+        return cls(data, hdr, sections, object_tables.elf(data))
+
     def block(self, name, kind, widths, start, count):
         end = start + count * sum(widths)
         ws = f"Elf::Raw::{kind}_widths"
@@ -225,12 +232,9 @@ def for_object(row, data):
     if "relocation" in row or row["extent"] == "NODUPLICATES contribution":
         return None
     if row["target"] == "linux":
-        typ, machine, _, *rest = struct.unpack_from("<HHIQQQIHHHHHH", data, 16)
-        hdr = [data[7], data[8], typ, machine, *rest]
-        sections, _, _ = object_tables.elf_headers(data)
-        tables = object_tables.elf(data)
-        if hdr[10] == 0 and hdr[11] == 64 and sections and tables[-2:] == (0, 0):
-            return Elf(data, hdr, sections, tables)
+        elf = Elf.inspect(data)
+        if elf.header[10] == 0 and elf.header[11] == 64 and elf.sections and elf.tables[-2:] == (0, 0):
+            return elf
     else:
         return Coff(data, object_tables.coff(data))
     return None

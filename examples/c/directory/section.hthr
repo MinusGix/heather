@@ -1,0 +1,41 @@
+// Discharge a section read from the declared widths and the
+// corresponding bytes at its exact directory position.
+export import self::portable;
+export import self::row;
+import std::core::bool;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::window;
+import std::num::nat;
+import std::word;
+
+namespace C::Object::Directory {
+    theorem read_at(
+        file: List<u8>, pos: ℕ, ws: List<ℕ>, r: Fields(ws), rest: List<u8>,
+        ok: ready(ws, r) = true,
+        match_bytes: file.drop(pos) = payload(ws, r) ++ rest,
+    ): Bytes::read_row(ws)(file.drop(pos)) = Some((row(ws, r), rest)) {
+        rw(match_bytes);
+        checked(ws)(r, rest, ok)
+    }
+
+    theorem section(
+        file: List<u8>, pos, label, flags: ℕ, s: Dll::Section, rest: List<u8>, pages, blocks, length: ℕ,
+        parsed: Bytes::read_row(Dll::Section::fields)(file.drop(pos)) =
+            Some(((label, s.size, s.rva, s.raw, s.offset, 0, 0, 0, 0, flags, ()), rest)),
+        size: ((0 < s.size) && (s.size <= s.raw)) = true,
+        limit: Nat::le_bool(s.offset + s.raw, file.len()) = true,
+        v: pages * 4096 = s.rva,
+        p: blocks * 512 = s.offset,
+        n: length * 512 = s.raw,
+    ): Dll::Section::read(file, pos, label, flags) = Some(s) {
+        have page := div_mod_unique(n := s.rva, 4096, pages, 0, plus_zero_right(_).trans(v), by decide).right;
+        have start := div_mod_unique(n := s.offset, 512, blocks, 0, plus_zero_right(_).trans(p), by decide).right;
+        have len := div_mod_unique(n := s.raw, 512, length, 0, plus_zero_right(_).trans(n), by decide).right;
+        have ⟨positive, room⟩ := Bool::and_true_split(size);
+        rw(Dll::Section::read, parsed, Option::bind_ret_l, same_self(label), same_self(flags), positive, room,
+            page, start, len, limit);
+        Refl()
+    }
+}
