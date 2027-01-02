@@ -28,6 +28,7 @@ def script(name):
 
 runner = script("run-test-binaries")
 sentinel = script("sentinel")
+race = script("race")
 
 PASS = "echo 'test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s'"
 FAIL = "echo 'test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s'; exit 101"
@@ -102,21 +103,43 @@ class Runner(unittest.TestCase):
 
     def test_cold_heavy_binaries_go_first_and_light_binaries_parallelize(self):
         with tempfile.TemporaryDirectory() as d:
-            heavy = "crates/k1-cli/tests/objects.rs"
+            very_heavy = "crates/k1-cli/tests/objects.rs"
+            heavy = "crates/k1-cli/tests/contracts.rs"
             long_light = "crates/syntax-v2/tests/format_source.rs"
-            very_heavy = "crates/k1-corpus/tests/k1_in_k1.rs"
+            self.assertEqual(runner.VERY_HEAVY_BINARIES, frozenset({
+                "crates/k1-cli/tests/executables_with_memory.rs",
+                "crates/k1-cli/tests/executables_with_resources.rs",
+                "crates/k1-cli/tests/objects.rs",
+                "crates/k1-cli/tests/projects.rs",
+                "crates/k1-corpus/tests/k1_in_k1.rs",
+            }))
             step = f"echo $0 >> {d}/order; {PASS}"
             jobs = {
                 "light": step.replace("$0", "light"),
                 long_light: step.replace("$0", "long_light"),
                 heavy: step.replace("$0", "heavy"),
+                very_heavy: step.replace("$0", "very_heavy"),
                 "known": step.replace("$0", "known"),
             }
             run(jobs, width=1, times={"known": (99, 0)})
-            self.assertEqual(Path(d, "order").read_text().split(), ["heavy", "long_light", "light", "known"])
-            self.assertGreater(runner.cold_default(very_heavy)[1], runner.cold_default(heavy)[1])
-            self.assertGreater(runner.cold_default(heavy)[1], runner.cold_default("light")[1])
-            self.assertEqual(runner.cold_default(long_light)[1], runner.cold_default("light")[1])
+            self.assertEqual(
+                Path(d, "order").read_text().split(),
+                ["very_heavy", "heavy", "long_light", "light", "known"],
+            )
+            self.assertEqual(runner.cold_default(very_heavy), (2e12, int(5.5 * runner.GIB)))
+            self.assertEqual(runner.cold_default(heavy), (1e12, 4 * runner.GIB))
+            self.assertEqual(runner.cold_default(long_light), (1e11, runner.UNKNOWN))
+            self.assertEqual(runner.cold_default("light"), (1e9, runner.UNKNOWN))
+            with patch.object(runner, "RESERVE", 4 * runner.GIB), patch.object(runner, "available", return_value=14 * runner.GIB):
+                vh = dict(need=runner.cold_default(very_heavy)[1], now=0)
+                hv = dict(need=runner.cold_default(heavy)[1], now=0)
+                lt = dict(need=runner.cold_default("light")[1], now=0)
+                self.assertFalse(runner.fits(vh, [vh]))
+                self.assertTrue(runner.fits(hv, [vh]))
+                self.assertFalse(runner.fits(hv, [vh, hv]))
+                self.assertTrue(runner.fits(lt, [vh, hv]))
+                self.assertTrue(runner.fits(hv, [hv]))
+                self.assertFalse(runner.fits(hv, [hv, hv]))
 
     def test_samples_include_children_and_reused_pids(self):
         before = dict(runner.process_ids())
@@ -168,6 +191,74 @@ class Runner(unittest.TestCase):
             self.assertIn("unfinished: a", out.getvalue())
             time.sleep(max(0, 1.2 - (time.time() - began)))
             self.assertFalse(Path(d, "survived").exists())
+
+    def test_heather_race_jobs_injection(self):
+        probe = f'echo "race_jobs=$HEATHER_RACE_JOBS"; {PASS}'
+        unset = job("unset", probe)
+        unset["env"].pop("HEATHER_RACE_JOBS", None)
+        empty = job("empty", probe)
+        empty["env"]["HEATHER_RACE_JOBS"] = "  "
+        preset = job("preset", probe)
+        preset["env"]["HEATHER_RACE_JOBS"] = "7"
+        out = io.StringIO()
+        with patch.object(runner, "cpu_budget", return_value=8), contextlib.redirect_stdout(out):
+            done = runner.run([unset, empty, preset], 2, {})
+        by_name = {j["name"]: j["env"]["HEATHER_RACE_JOBS"] for j in done}
+        self.assertEqual(by_name, dict(unset="4", empty="4", preset="7"))
+        self.assertEqual(out.getvalue().count("race_jobs=4"), 2)
+        self.assertIn("race_jobs=7", out.getvalue())
+        low = job("low", probe)
+        low["env"].pop("HEATHER_RACE_JOBS", None)
+        with patch.object(runner, "cpu_budget", return_value=2), contextlib.redirect_stdout(io.StringIO()):
+            done_low = runner.run([low], 4, {})
+        self.assertEqual(done_low[0]["env"]["HEATHER_RACE_JOBS"], "1")
+        with patch.object(race, "_cgroup_dirs", return_value=[]), patch("os.sched_getaffinity", return_value=range(6)):
+            with patch.dict(os.environ, {"HEATHER_RACE_JOBS": ""}):
+                self.assertEqual(race._cpu_jobs(), 6)
+            with patch.dict(os.environ, {"HEATHER_RACE_JOBS": "   "}):
+                self.assertEqual(race._cpu_jobs(), 6)
+            with patch.dict(os.environ, {"HEATHER_RACE_JOBS": "3"}):
+                self.assertEqual(race._cpu_jobs(), 3)
+            with patch.dict(os.environ, {"HEATHER_RACE_JOBS": "0"}):
+                self.assertEqual(race._cpu_jobs(), 1)
+
+    def test_nested_cgroup_v2_dir_and_headroom(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / "cgroup"
+            leaf = root / "slice" / "leaf"
+            leaf.mkdir(parents=True)
+            proc = Path(d) / "proc_cgroup"
+            for mod in (runner, race):
+                proc.write_text("11:hugetlb:/\n0::/slice/leaf\n")
+                self.assertEqual(mod.cgroup_v2_dir(proc, root), leaf)
+                proc.write_text("0::/slice/leaf/missing/child\n")
+                self.assertEqual(mod.cgroup_v2_dir(proc, root), leaf)
+                proc.write_text("0::/absent/subpath\n")
+                self.assertEqual(mod.cgroup_v2_dir(proc, root), root)
+                proc.write_text("0::/\n")
+                self.assertEqual(mod.cgroup_v2_dir(proc, root), root)
+            proc.write_text("0::/slice/leaf\n")
+            (root / "slice" / "cpu.max").write_text("300000 100000\n")
+            (leaf / "cpu.max").write_text("max 100000\n")
+            (root / "slice" / "memory.max").write_text(f"{2 * runner.GIB}\n")
+            (root / "slice" / "memory.current").write_text(f"{int(1.5 * runner.GIB)}\n")
+            (leaf / "memory.max").write_text("max\n")
+            with (
+                patch.object(runner, "PROC_CGROUP", proc),
+                patch.object(runner, "CGROUP_ROOT", root),
+                patch.object(race, "PROC_CGROUP", proc),
+                patch.object(race, "CGROUP_ROOT", root),
+                patch("os.sched_getaffinity", return_value=range(16)),
+                patch.dict(os.environ, {"HEATHER_RACE_JOBS": ""}),
+            ):
+                self.assertEqual(runner.cpu_budget(), 3)
+                self.assertEqual(race._cpu_jobs(), 3)
+                self.assertEqual(runner.cgroup_memory_limit(), 2 * runner.GIB)
+                self.assertEqual(runner.available(), int(0.5 * runner.GIB))
+                (root / "slice" / "memory.stat").write_text(
+                    f"inactive_file {runner.GIB}\nactive_file 0\nfile_dirty 0\nfile_writeback 0\nfile_mapped 0\nslab_reclaimable 0\n"
+                )
+                self.assertEqual(runner.available(), int(1.5 * runner.GIB))
 
 
 if __name__ == "__main__":

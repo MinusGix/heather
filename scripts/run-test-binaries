@@ -44,27 +44,61 @@ RUNNING = re.compile(r"^\s*Running (unittests )?(\S+) \((.+)\)$", re.M)
 PAGE = os.sysconf("SC_PAGE_SIZE")
 
 
+PROC_CGROUP = Path("/proc/self/cgroup")
+CGROUP_ROOT = Path("/sys/fs/cgroup")
+
+
+def cgroup_v2_dir(proc_cgroup=None, cgroup_root=None):
+    proc = PROC_CGROUP if proc_cgroup is None else Path(proc_cgroup)
+    root = CGROUP_ROOT if cgroup_root is None else Path(cgroup_root)
+    try:
+        for line in proc.read_text().splitlines():
+            if line.startswith("0::"):
+                parts = [p for p in line[3:].strip().split("/") if p and p not in (".", "..")]
+                candidate = root.joinpath(*parts)
+                while candidate != root and not candidate.is_dir():
+                    candidate = candidate.parent
+                return candidate
+    except OSError:
+        pass
+    return root
+
+
+def _cgroup_dirs():
+    cg = cgroup_v2_dir()
+    dirs = [cg]
+    if CGROUP_ROOT in cg.parents:
+        while cg != CGROUP_ROOT:
+            cg = cg.parent
+            dirs.append(cg)
+    return dirs
+
+
 def cpu_budget():
     cpus = len(os.sched_getaffinity(0))
-    try:
-        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()[:2]
-        if quota != "max":
-            q, p = int(quota), int(period)
-            if p > 0:
-                cpus = min(cpus, max(1, (q + p - 1) // p))
-    except (OSError, ValueError):
-        pass
+    for cg in _cgroup_dirs():
+        try:
+            quota, period = (cg / "cpu.max").read_text().split()[:2]
+            if quota != "max":
+                q, p = int(quota), int(period)
+                if p > 0:
+                    cpus = min(cpus, max(1, (q + p - 1) // p))
+        except (OSError, ValueError):
+            pass
     return max(1, cpus)
 
 
 def cgroup_memory_limit():
-    try:
-        raw = Path("/sys/fs/cgroup/memory.max").read_text().strip()
-        if raw != "max":
-            return int(raw)
-    except (OSError, ValueError):
-        pass
-    return None
+    limit = None
+    for cg in _cgroup_dirs():
+        try:
+            raw = (cg / "memory.max").read_text().strip()
+            if raw != "max":
+                val = int(raw)
+                limit = val if limit is None else min(limit, val)
+        except (OSError, ValueError):
+            pass
+    return limit
 
 
 def total_memory():
@@ -86,8 +120,12 @@ RESERVE = (
     else min(8 * GIB, max(2 * GIB, total_memory() // 4))
 )
 UNKNOWN = 512 * MIB  # assumed peak of an ordinary binary with no record
-HEAVY_UNKNOWN = 3 * GIB
+HEAVY_UNKNOWN = 4 * GIB
 VERY_HEAVY_BINARIES = frozenset({
+    "crates/k1-cli/tests/executables_with_memory.rs",
+    "crates/k1-cli/tests/executables_with_resources.rs",
+    "crates/k1-cli/tests/objects.rs",
+    "crates/k1-cli/tests/projects.rs",
     "crates/k1-corpus/tests/k1_in_k1.rs",
 })
 HEAVY_BINARIES = VERY_HEAVY_BINARIES | frozenset({
@@ -95,13 +133,9 @@ HEAVY_BINARIES = VERY_HEAVY_BINARIES | frozenset({
     "crates/k1-cli/tests/elf_corpus.rs",
     "crates/k1-cli/tests/executables.rs",
     "crates/k1-cli/tests/executables_with_files.rs",
-    "crates/k1-cli/tests/executables_with_memory.rs",
-    "crates/k1-cli/tests/executables_with_resources.rs",
     "crates/k1-cli/tests/extern_c.rs",
     "crates/k1-cli/tests/front_door.rs",
     "crates/k1-cli/tests/library.rs",
-    "crates/k1-cli/tests/objects.rs",
-    "crates/k1-cli/tests/projects.rs",
     "crates/k1-cli/tests/race.rs",
     "crates/k1-modules/tests/read_back.rs",
     "crates/k1-modules/tests/remembered.rs",
@@ -224,20 +258,43 @@ def tree(root, children):
     return found
 
 
+def _cgroup_memory_headroom(cg):
+    try:
+        raw = (cg / "memory.max").read_text().strip()
+        if raw == "max":
+            return None
+        limit = int(raw)
+        current = int((cg / "memory.current").read_text().strip())
+    except (OSError, ValueError):
+        return None
+    reclaimable = 0
+    try:
+        stat = {}
+        for line in (cg / "memory.stat").read_text().splitlines():
+            parts = line.split()
+            if len(parts) == 2:
+                stat[parts[0]] = int(parts[1])
+        file_cache = stat.get("inactive_file", 0) + stat.get("active_file", 0)
+        pinned = stat.get("file_dirty", 0) + stat.get("file_writeback", 0) + stat.get("file_mapped", 0)
+        reclaimable = max(0, file_cache - pinned) + stat.get("slab_reclaimable", 0)
+    except (OSError, ValueError):
+        pass
+    return max(0, limit - max(0, current - reclaimable))
+
+
 def available():
     avail = None
-    for line in Path("/proc/meminfo").read_text().splitlines():
-        if line.startswith("MemAvailable:"):
-            avail = int(line.split()[1]) * 1024
-            break
-    limit = cgroup_memory_limit()
-    if limit is not None:
-        try:
-            current = int(Path("/sys/fs/cgroup/memory.current").read_text().strip())
-            cg_avail = max(0, limit - current)
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                avail = int(line.split()[1]) * 1024
+                break
+    except OSError:
+        pass
+    for cg in _cgroup_dirs():
+        cg_avail = _cgroup_memory_headroom(cg)
+        if cg_avail is not None:
             avail = cg_avail if avail is None else min(avail, cg_avail)
-        except (OSError, ValueError):
-            pass
     return 0 if avail is None else avail
 
 
@@ -283,7 +340,7 @@ def finish(job, status, usage, count):
 
 def cold_default(name):
     if name in VERY_HEAVY_BINARIES:
-        return (1e12, max(UNKNOWN, 6 * GIB))
+        return (2e12, max(UNKNOWN, int(5.5 * GIB)))
     if name in HEAVY_BINARIES:
         return (1e12, max(UNKNOWN, HEAVY_UNKNOWN))
     if name in LONG_LIGHT_BINARIES:
@@ -291,11 +348,15 @@ def cold_default(name):
     return (1e9, UNKNOWN)
 
 
-def run(waiting, width, times):
+def run(waiting, width, times, cpus=None):
     """Run every job. `times` has the last seconds and peak bytes by name."""
+    race_jobs = str(max(1, (cpu_budget() if cpus is None else cpus) // max(1, width)))
     for job in waiting:
         seconds, need = times.get(job["name"], cold_default(job["name"]))
-        job.update(seconds=seconds, need=need, now=0, peak=0)
+        env = dict(job["env"])
+        if not env.get("HEATHER_RACE_JOBS", "").strip():
+            env["HEATHER_RACE_JOBS"] = race_jobs
+        job.update(seconds=seconds, need=need, now=0, peak=0, env=env)
     # Longest first, so that no long binary is left to run alone at the end.
     waiting.sort(key=lambda job: -job["seconds"])
     total = len(waiting)
@@ -367,7 +428,7 @@ def main():
         jobs = commands(Path(scratch), args.part)
     print(f"{len(jobs)} test commands, at most {width} at once", flush=True)
     try:
-        done = run(jobs, width, times)
+        done = run(jobs, width, times, cpus)
     finally:
         history.write_text(json.dumps(times, indent=1, sort_keys=True) + "\n")
     print(f'test binaries: {sum(job["cpu"] for job in done):.0f} s CPU', flush=True)

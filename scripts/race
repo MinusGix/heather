@@ -21,18 +21,50 @@ BENCH, OUT = ROOT / "bench", ROOT / "target/race"
 RESULTS = BENCH / "results"
 HEATHER = Path(os.environ.get("HEATHER", ROOT / "target/release/heather"))
 CACHE = os.environ.get("HEATHER_CACHE", ROOT / "target/k1-cache")
-def _cpu_jobs():
-    if "HEATHER_RACE_JOBS" in os.environ:
-        return max(1, int(os.environ["HEATHER_RACE_JOBS"]))
-    cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+PROC_CGROUP = Path("/proc/self/cgroup")
+CGROUP_ROOT = Path("/sys/fs/cgroup")
+
+
+def cgroup_v2_dir(proc_cgroup=None, cgroup_root=None):
+    proc = PROC_CGROUP if proc_cgroup is None else Path(proc_cgroup)
+    root = CGROUP_ROOT if cgroup_root is None else Path(cgroup_root)
     try:
-        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()[:2]
-        if quota != "max":
-            q, p = int(quota), int(period)
-            if p > 0:
-                cpus = min(cpus, max(1, (q + p - 1) // p))
-    except (OSError, ValueError):
+        for line in proc.read_text().splitlines():
+            if line.startswith("0::"):
+                parts = [p for p in line[3:].strip().split("/") if p and p not in (".", "..")]
+                candidate = root.joinpath(*parts)
+                while candidate != root and not candidate.is_dir():
+                    candidate = candidate.parent
+                return candidate
+    except OSError:
         pass
+    return root
+
+
+def _cgroup_dirs():
+    cg = cgroup_v2_dir()
+    dirs = [cg]
+    if CGROUP_ROOT in cg.parents:
+        while cg != CGROUP_ROOT:
+            cg = cg.parent
+            dirs.append(cg)
+    return dirs
+
+
+def _cpu_jobs():
+    raw = os.environ.get("HEATHER_RACE_JOBS", "").strip()
+    if raw:
+        return max(1, int(raw))
+    cpus = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    for cg in _cgroup_dirs():
+        try:
+            quota, period = (cg / "cpu.max").read_text().split()[:2]
+            if quota != "max":
+                q, p = int(quota), int(period)
+                if p > 0:
+                    cpus = min(cpus, max(1, (q + p - 1) // p))
+        except (OSError, ValueError):
+            pass
     return max(1, cpus)
 
 
