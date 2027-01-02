@@ -90,6 +90,30 @@ kernel and 80 ms in the arena kernel in one local run (3,475 reachable
 slots, 16 million steps available per declaration). These times exclude
 elaboration, slicing and execution of the instructions.
 
+## Decode a spill and a direct transfer
+
+[Scalar selection](indexed.hthr) separates finding the reader from running
+it. The selection checks the prefix parse with an arbitrary suffix, the
+row against the imported table, the vendor alternatives and the unused
+fields. The operand proof must consume the exact suffix on any CPU in
+long mode.
+
+* [Stack](stack.hthr) covers the 16 unprefixed register forms of PUSH
+  and POP. The low three bits select the register. REX and operand-size
+  overrides are outside this rule.
+* [Relative](relative.hthr) covers E8 and E9. The four bytes specify a
+  signed displacement from the next instruction. The proof reuses the
+  branch-width rule from RET and the signed reader for memory addresses.
+  The separate [site check](../tactic/site.hthr) establishes the target.
+
+[Examples](control_tests.hthr) include a call by −256. Rewriting the
+negative immediate with `Immediate::minus` before `by c_decode` avoids
+evaluating its unsigned 64-bit representative. The reference kernel
+checked all 16 stack instances and five examples in a 3,726-entry
+closure at 40 million steps per declaration. The accompanying
+[checks](../decoder_checks.py) include the opposite operation, wrong
+register, wrong endianness, zero extension and surplus bytes.
+
 ## Decode an argument store
 
 [The prefix proof](rex.hthr) reads the header for each allowed

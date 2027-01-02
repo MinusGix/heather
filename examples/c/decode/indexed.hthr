@@ -1,0 +1,89 @@
+// Read an unprefixed scalar opcode. Keep the original table and all
+// the decoder's acceptance checks. Parameterize only the operand proof.
+export import self::maps;
+export import self::finish;
+import std::core::option;
+import std::data::list::list;
+import std::num;
+import x86::Base::Bits;
+import x86::Config::Config;
+import x86::Config::Choice;
+import x86::Decode::DecodeM;
+import x86::Decode::Decoder;
+import x86::Decode::Head::{ Head, Dialect, Head::empty };
+import x86::Decode::Parser;
+import x86::Proofs::Encode::Feed;
+import x86::Proofs::Encode::Address;
+import x86::Syntax::Instr;
+import x86::Thread::Fetch;
+import x86::Thread::Placed;
+
+namespace C::Decode::Scalar {
+    fn head(op: ℕ) → Head { Head::empty with { opcode = bv(op, 8) } }
+
+    struct Selected(op: ℕ, m: DecodeM(Instr)) {
+        low: op < 256,
+        key: head(op).opcode.to_nat() = op,
+        split: (cpu: CpuModel) → (apx: Bool) → (bs: List<Byte>) →
+            Head::parse(platform(cpu, apx), Head::maxLength, Head::empty).feed([bv(op, 8), ..bs]) = Some((head(op), bs)),
+        used: head(op).isUdWithOperand() = false,
+        simple: (cpu: CpuModel) → (apx: Bool) → ordinary(start(platform(cpu, apx), head(op))),
+        first: options(head(op), Index::routes(0, op)) = main(m),
+        off: (cpu: CpuModel) → (apx: Bool) → Decoder::withoutPrefix(plain(platform(cpu, apx), head(op))) = Parser::invalid,
+        other: (cpu: CpuModel) → (apx: Bool) → Decoder::onSomeIntel(plain(platform(cpu, apx), head(op))) = Parser::invalid,
+    }
+
+    theorem Selected::read(
+        { op: ℕ }, { m: DecodeM(Instr) },
+        selected: Selected(op, m),
+        bs: List<Byte>, i: Instr,
+        length: [bv(op, 8), ..bs].length() <= Head::maxLength,
+        run: (cpu: CpuModel) → (apx: Bool) →
+            Address::run(m, plain(platform(cpu, apx), head(op)), bs) =
+            Some(((i, plain(platform(cpu, apx), head(op))), [])),
+    ): AsmLine::Right(AsmLine::mk([bv(op, 8), ..bs], i)) {
+        AsmLine::Right::mk(by decide, λ cpu apx => {
+            let d := platform(cpu, apx);
+            let h := head(op);
+            let s := plain(d, h);
+            have chosen := unconditional(d, h, 0, op, Index::routes(0, op), m,
+                Refl(), selected.key, Index::routes_eq(0, op, selected.low), selected.first);
+            have done := single(s, s, m, bs, i, chosen, run(cpu, apx), Refl(), Refl(),
+                selected.off(cpu, apx), selected.other(cpu, apx), Refl());
+            accepted(d, _, i, h, bs, length, selected.split(cpu, apx, bs),
+                after(d, h, bs, i, selected.used, selected.simple(cpu, apx), done))
+        })
+    }
+}
+
+// Check all shared obligations at a concrete opcode. Compare the
+// complete reader functions so the result applies to any suffix.
+namespace C::Decode::Scalar {
+    theorem specialize<A>(
+        { f, g: CpuModel → Bool → A },
+        eq: f = g,
+        cpu: CpuModel, apx: Bool,
+    ): f(cpu, apx) = g(cpu, apx) {
+        cong_fn(λ (h: CpuModel → Bool → A) => h(cpu, apx), eq)
+    }
+
+    theorem select(
+        { op: ℕ }, { m: DecodeM(Instr) },
+        low: op < 256, key: head(op).opcode.to_nat() = op := by compute,
+        split: (λ (cpu: CpuModel) (apx: Bool) (bs: List<Byte>) =>
+            Head::parse(platform(cpu, apx), Head::maxLength, Head::empty).feed([bv(op, 8), ..bs]))
+            = (λ _ _ bs => Some((head(op), bs))) := by compute,
+        used: head(op).isUdWithOperand() = false := by compute,
+        high: (λ (cpu: CpuModel) (apx: Bool) => Decoder::checkHighRegister(start(platform(cpu, apx), head(op))))
+            = (λ cpu apx => Parser::ret(((), start(platform(cpu, apx), head(op))))) := by compute,
+        mode: (λ (cpu: CpuModel) (apx: Bool) => Decoder::amdChoice(start(platform(cpu, apx), head(op))))
+            = (λ cpu apx => Parser::ret((Choice::systemPrefixIgnored, start(platform(cpu, apx), head(op))))) := by compute,
+        first: options(head(op), Index::routes(0, op)) = main(m) := by compute,
+        off: (λ (cpu: CpuModel) (apx: Bool) => Decoder::withoutPrefix(plain(platform(cpu, apx), head(op)))) = (λ _ _ => Parser::invalid) := by compute,
+        other: (λ (cpu: CpuModel) (apx: Bool) => Decoder::onSomeIntel(plain(platform(cpu, apx), head(op)))) = (λ _ _ => Parser::invalid) := by compute,
+    ): Selected(op, m) {
+        Selected::mk(low, key, λ cpu apx bs => cong_fn(λ (f: List<Byte> → Option<Head × List<Byte>>) => f(bs), specialize(split, cpu, apx)), used,
+            λ cpu apx => ⟨specialize(high, cpu, apx), specialize(mode, cpu, apx)⟩, first,
+            λ cpu apx => specialize(off, cpu, apx), λ cpu apx => specialize(other, cpu, apx))
+    }
+}

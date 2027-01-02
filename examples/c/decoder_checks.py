@@ -11,6 +11,16 @@ def store(base="rdi", offset=0, source="rdi", width=64):
 # Include both false results and valid instructions outside the tactic.
 # For a mode mismatch the other fields match the requested instruction.
 CLAIMS = {
+    "tail_is_call": ("e91e000000", "Asm::call(bv(30, 64))"),
+    "call_is_tail": ("e817000000", "Asm::jmp(bv(23, 64))"),
+    "next_pc": ("e817000000", "Asm::call(bv(28, 64))"),
+    "short_call": ("e8170000", "Asm::call(bv(23, 64))"),
+    "extra_jump": ("e91e00000000", "Asm::jmp(bv(30, 64))"),
+    "unsigned_delta": ("e800ffffff", "Asm::call(bv(0xffffff00, 64))"),
+    "save_wrong": ("53", "Instr::stack(Scalar::push(Size16Up::b64, Reg::low(Size::b64, Gpr::rsi)))"),
+    "restore_wrong": ("5e", "Instr::stack(Scalar::pop(Size16Up::b64, Reg::low(Size::b64, Gpr::rbx)))"),
+    "save_is_pop": ("53", "Instr::stack(Scalar::pop(Size16Up::b64, Reg::low(Size::b64, Gpr::rbx)))"),
+    "override": ("6653", "Instr::stack(Scalar::push(Size16Up::b64, Reg::low(Size::b64, Gpr::rbx)))"),
     "wrong_byte": ("c2", "Asm::ret"),
     "extra_byte": ("c390", "Asm::ret"),
     "truncated": ("48897f", store()),
@@ -117,6 +127,10 @@ namespace C::Decode::Vectors::Refuse {
 def exercise(tmp):
     text = """import examples::c::decode::block;
 import examples::c::decode::change_tests;
+import examples::c::decode::relative;
+import examples::c::decode::stack;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
 import x86::Syntax::General;
 import x86::Base::Bits;
 import x86::Base::Size;

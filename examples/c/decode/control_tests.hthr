@@ -1,0 +1,37 @@
+// Check the operation, register, byte order and displacement sign.
+import self::relative;
+import self::stack;
+import self::magnitude;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::State::Regs;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Asm;
+import x86::Thread::Fetch;
+import x86::Thread::Placed;
+
+namespace C::Decode::Control {
+    theorem invoke: AsmLine::Right(AsmLine::mk(b"\xe8\x17\x00\x00\x00", Asm::call(bv(23, 64)))) { by c_decode }
+
+    theorem jump: AsmLine::Right(AsmLine::mk(b"\xe9\x1e\x00\x00\x00", Asm::jmp(bv(30, 64)))) { by c_decode }
+
+    theorem earlier: AsmLine::Right(AsmLine::mk(b"\xe8\x00\xff\xff\xff", Asm::call(bv(256, 64).neg()))) {
+        rw(-Immediate::minus(64, b"\x00\xff\xff\xff", 256));
+        by c_decode
+    }
+
+    theorem save:
+        AsmLine::Right(AsmLine::mk(b"\x53", Instr::stack(Scalar::push(Size16Up::b64, Reg::low(Size::b64, Gpr::rbx)))))
+    {
+        by c_decode
+    }
+
+    theorem restore:
+        AsmLine::Right(AsmLine::mk(b"\x5e", Instr::stack(Scalar::pop(Size16Up::b64, Reg::low(Size::b64, Gpr::rsi)))))
+    {
+        by c_decode
+    }
+}

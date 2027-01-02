@@ -1,0 +1,76 @@
+// E8 and E9 read a signed four-byte PC-relative displacement.
+// Reuse the proof of branch width and the memory displacement reader.
+export import self::indexed;
+export import self::rules;
+import self::magnitude;
+import std::core::option;
+import std::data::bitvec::resize;
+import std::data::list::list;
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Config;
+import x86::Decode::DecodeM;
+import x86::Decode::Field;
+import x86::Decode::Parser;
+import x86::Proofs::Encode::Address;
+import x86::Proofs::Encode::Feed;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Thread::Fetch;
+import x86::Thread::Placed;
+
+namespace C::Decode::Scalar {
+    fn Action → Sort { Size16Up → Bits(64) → Branch }
+
+    fn branch(k: Action) → DecodeM(Instr) {
+        let sz <- DecodeM::branchOpSize;
+        DecodeM::pure(Instr::branch(k(sz, (<- Field::signedFor(sz.size())))))
+    }
+
+    theorem near_call: Selected(0xE8, branch(Branch::call)) {
+        by select(by decide)
+    }
+
+    theorem near_jump: Selected(0xE9, branch(Branch::jmp)) {
+        by select(by decide)
+    }
+
+    theorem relative(s: DecodeState, bs: List<Byte>, count: bs.length() = 4):
+        Address::run(Field::signedFor(Size::b64), s, bs) = Some(((Immediate::literal(64, bs), s), []))
+    {
+        have eq: Bits::sext(64, Bits::ofBytes(32, bs)) = Immediate::literal(64, bs) :=
+            BitVec::resize_self(64, Bits::sext(64, Bits::ofBytes(32, bs))).symm.trans(Immediate::word(Size::b64, bs, count));
+        have bytes := signed_word(bs, [], count);
+        rw(append_nil, eq) in bytes;
+        rw(Field::signedFor, Address::run_parse, bytes);
+        Refl()
+    }
+
+    fn direct_branch(
+        { op: ℕ },
+        { k: Action },
+        route: Selected(op, branch(k)),
+        a, b, c, d: Byte,
+    ) → Reads([bv(op, 8), a, b, c, d]) {
+        let bs := [a, b, c, d];
+        let i := Instr::branch(k(Size16Up::b64, Immediate::literal(64, bs)));
+        Reads::mk(i, true, λ _ => route.read(bs, i, by decide, λ cpu apx => {
+            let s := plain(platform(cpu, apx), head(op));
+            have wide: Address::run(DecodeM::branchOpSize, s, bs) = Some(((Size16Up::b64, s), bs)) := {
+                rw(Address::run, Return::width(s, Refl(), Refl()));
+                Refl()
+            };
+            rw(branch, step(wide), step(relative(s, bs, Refl())));
+            Refl()
+        }))
+    }
+
+    inst fn call({ a, b, c, d: Byte }) → Reads([bv(0xE8, 8), a, b, c, d]) {
+        direct_branch(near_call, a, b, c, d)
+    }
+
+    inst fn jump({ a, b, c, d: Byte }) → Reads([bv(0xE9, 8), a, b, c, d]) {
+        direct_branch(near_jump, a, b, c, d)
+    }
+}

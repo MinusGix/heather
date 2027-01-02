@@ -1,0 +1,98 @@
+// PUSH and POP with the register in the low three opcode bits.
+// Select the imported row separately from decoding its register.
+export import self::indexed;
+export import self::rules;
+import std::core::option;
+import std::data::list::list;
+import std::num;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Config;
+import x86::Decode::DecodeM;
+import x86::Decode::Field;
+import x86::Decode::Head::{ Head, Dialect };
+import x86::Proofs::Encode::Address;
+import x86::State::Regs;
+import x86::Std::Nat;
+import x86::Syntax::General;
+import x86::Syntax::Instr;
+import x86::Syntax::Operand;
+import x86::Thread::Fetch;
+import x86::Thread::Placed;
+
+namespace C::Decode::Scalar {
+    fn StackOp → Sort { (sz: Size16Up) → Reg(sz.size()) → StackInstr }
+
+    fn push(sz: Size16Up, r: Reg(sz.size())) → StackInstr {
+        StackInstr::push(sz, RegMemImm::reg(r))
+    }
+
+    fn pop(sz: Size16Up, r: Reg(sz.size())) → StackInstr {
+        StackInstr::pop(sz, RegMem::reg(r))
+    }
+
+    fn stack(k: StackOp) → DecodeM(Instr) {
+        DecodeM::pure(Instr::stack(k((<- DecodeM::stackOpSize), (<- Field::opcodeReg))))
+    }
+
+    fn index(op: ℕ) → ℕ { head(op).opcode.field(0, 3) + head(op).b }
+
+    theorem inline_register(
+        op: ℕ, d: Dialect,
+        bound: blt(index(op), 16) = true,
+    ): Address::run(Field::opcodeReg(sz = Size::b64), plain(d, head(op)), []) =
+        Some(((Reg::low(Size::b64, Gpr::ofNumber(index(op))), plain(d, head(op))), []))
+    {
+        let s := plain(d, head(op));
+        have bits: Address::run(Field::opcodeNumber, s, []) = Some(((index(op), s), [])) := {
+            rw(Field::opcodeNumber, step(Address::run_head(s, [])), step(Address::run_head(s, [])));
+            Refl()
+        };
+        have read := gpr(s, [], Field::opcodeNumber, _, bits, bound);
+        rw(Field::opcodeReg, Field::register, step(read));
+        Refl()
+    }
+
+    fn reg_stack(op: ℕ, k: StackOp, route: Selected(op, stack(k))) → Reads([bv(op, 8)]) {
+        let i := Instr::stack(k(Size16Up::b64, Reg::low(Size::b64, Gpr::ofNumber(index(op)))));
+        Reads::mk(i, blt(index(op), 16), λ ok => route.read([], i, by decide, λ cpu apx => {
+            let d := platform(cpu, apx);
+            let s := plain(d, head(op));
+            have wide: Address::run(DecodeM::stackOpSize, s, []) = Some(((Size16Up::b64, s), [])) := Refl();
+            rw(stack, step(wide), step(inline_register(op, d, ok)));
+            Refl()
+        }))
+    }
+
+    inst fn push_rax → Reads(b"\x50") { reg_stack(0x50, push, by select(by decide)) }
+
+    inst fn push_rcx → Reads(b"\x51") { reg_stack(0x51, push, by select(by decide)) }
+
+    inst fn push_rdx → Reads(b"\x52") { reg_stack(0x52, push, by select(by decide)) }
+
+    inst fn push_rbx → Reads(b"\x53") { reg_stack(0x53, push, by select(by decide)) }
+
+    inst fn push_rsp → Reads(b"\x54") { reg_stack(0x54, push, by select(by decide)) }
+
+    inst fn push_rbp → Reads(b"\x55") { reg_stack(0x55, push, by select(by decide)) }
+
+    inst fn push_rsi → Reads(b"\x56") { reg_stack(0x56, push, by select(by decide)) }
+
+    inst fn push_rdi → Reads(b"\x57") { reg_stack(0x57, push, by select(by decide)) }
+
+    inst fn pop_rax → Reads(b"\x58") { reg_stack(0x58, pop, by select(by decide)) }
+
+    inst fn pop_rcx → Reads(b"\x59") { reg_stack(0x59, pop, by select(by decide)) }
+
+    inst fn pop_rdx → Reads(b"\x5a") { reg_stack(0x5a, pop, by select(by decide)) }
+
+    inst fn pop_rbx → Reads(b"\x5b") { reg_stack(0x5b, pop, by select(by decide)) }
+
+    inst fn pop_rsp → Reads(b"\x5c") { reg_stack(0x5c, pop, by select(by decide)) }
+
+    inst fn pop_rbp → Reads(b"\x5d") { reg_stack(0x5d, pop, by select(by decide)) }
+
+    inst fn pop_rsi → Reads(b"\x5e") { reg_stack(0x5e, pop, by select(by decide)) }
+
+    inst fn pop_rdi → Reads(b"\x5f") { reg_stack(0x5f, pop, by select(by decide)) }
+}
