@@ -1,0 +1,78 @@
+// An indexed loop in C can implement a fold over a list, even when its
+// accumulator wraps. No non-overflow premise on the sum is needed.
+export import self::machine;
+import std::core::result;
+import std::core::loop;
+import std::data::list::list;
+import std::num::nat;
+
+namespace C {
+    // Transfer an invariant on a word index and an accumulator to the result
+    // of a Heather loop. Only the index has to fit.
+    theorem fold<A, B>(
+        xs: List<A>, n: u64,
+        count: n.to_nat() = xs.len(),
+        { body: A → B → B }, l: Loop<List<A> × B, B>,
+        same: l = Loop::each(body),
+        I: u64 → B → Sort, init: B,
+        begin: I(0, init),
+        each: ∀ i: u64, ∀ x: A, ∀ total: B, i < n → xs.get(i.to_nat()) = Some(x) → I(i, total) → I(i + 1, body(x, total)),
+    ): I(n, l.run((xs, init))) {
+        let Seen := λ (rest: List<A>) (total: B) =>
+            ∃ i: u64, i.to_nat() + rest.len() = n.to_nat() ∧ xs.drop(i.to_nat()) = rest ∧ I(i, total);
+        have end: Seen([], l.run((xs, init))) := Loop::each_rule(
+            l,
+            same,
+            Seen,
+            λ x rest total before => {
+                have ⟨i, length, remaining, kept⟩ := before;
+                have low: i < n := by omega;
+                have here: xs.get(i.to_nat()) = Some(x) := by rw(nth_drop, remaining);
+                have next: (i + 1).to_nat() = 1 + i.to_nat() := by omega;
+                ⟨i + 1, by omega, { rw(next, drop_succ, remaining); drop_zero(rest) }, each(i, x, total, low, here, kept)⟩
+            },
+            xs,
+            init,
+            ⟨0, by omega, drop_zero(xs), begin⟩,
+        );
+        have ⟨i, length, _, kept⟩ := end;
+        have all: i = n := BitVec::to_nat_inj(by omega);
+        rw(all) in kept;
+        kept
+    }
+
+    // One proof for the common six-instruction shape. The four equations
+    // check the actual entry, test, increment and return of each graph.
+    // The remaining step, updating the accumulator, is specific to its body.
+    theorem reduce<A>(
+        f: Function, args: Args(f.sig), env: u64 → BitVec(f.sig.result) → Locals(f.sig), xs: List<A>, n: u64,
+        count: n.to_nat() = xs.len(),
+        init: BitVec(f.sig.result), { body: A → BitVec(f.sig.result) → BitVec(f.sig.result) },
+        l: Loop<List<A> × BitVec(f.sig.result), BitVec(f.sig.result)>,
+        same: l = Loop::each(body),
+        entered: f.run(args, 2) = State::running(2, env(0, init)),
+        test: ∀ i: u64, ∀ t: BitVec(f.sig.result), f.Step(args, State::running(2, env(i, t)), State::running(if i.unsigned_lt_bit(n) { 3 } else { 5 }, env(i, t))),
+        advance: ∀ i: u64, ∀ t: BitVec(f.sig.result), f.Step(args, State::running(4, env(i, t)), State::running(2, env(i + 1, t))),
+        ret: ∀ t: BitVec(f.sig.result), f.Step(args, State::running(5, env(n, t)), State::stopped(Ok(t))),
+        update: ∀ i: u64, ∀ x: A, ∀ t: BitVec(f.sig.result), xs.get(i.to_nat()) = Some(x)
+            → f.Step(args, State::running(3, env(i, t)), State::running(4, env(i, body(x, t)))),
+    ): f.Ends(args, Ok(l.run((xs, init)))) {
+        have start := f.ran(args, 2);
+        rw(entered) in start;
+        let total := l.run((xs, init));
+        have finished: f.Reaches(args, State::running(2, env(n, total))) := fold(
+            xs, n, count, l, same,
+            λ i t => f.Reaches(args, State::running(2, env(i, t))), init, start,
+            λ i x t low here before => {
+                have branch := test(i, t);
+                have go: i.unsigned_lt_bit(n) = true := leb_true(low);
+                rw(go) in branch;
+                before.step(_, branch).step(_, update(i, x, t, here)).step(_, advance(i, body(x, t)))
+            },
+        );
+        have leave := test(n, total);
+        have stop: n.unsigned_lt_bit(n) = false := leb_false(by omega);
+        rw(stop) in leave;
+        finished.step(_, leave).step(_, ret(total))
+    }
+}
