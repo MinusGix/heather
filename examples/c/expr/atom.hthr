@@ -1,0 +1,69 @@
+// Separate an atom from the optional cast. A name can be followed
+// by an array index or a field selection. Test for both before
+// concluding that the reference ended at the name.
+export import self::chain;
+export import examples::c::source::keywords;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
+import std::text::string;
+
+namespace C::Source::Precedence {
+    fn atom(env: Types, p: Parser<Text, Raw>) → Parser<Text, Raw> {
+        let builtin := symbol(b"__builtin_popcountll").then(grouped(p)).map(Raw::popcountll);
+        grouped(p).or(builtin).or(reference(env, p)).or(Parser::recognize(integer, "an integer"))
+    }
+
+    struct Atom(env: Types, words: List<Text>, x: Raw) {
+        read: (n: ℕ) → words.len() <= n → (more: List<Text>) → stop(0, more.get(0))
+            → atom(env, inside(env, n)).Reads(words, x, more),
+    }
+
+    theorem Atom::without_cast(
+        { env: Types }, { words: List<Text> }, { x: Raw },
+        a: Atom(env, words, x),
+        no: (more: List<Text>) → grouped(word_type(env)).attempt().Refuses(words ++ more),
+    ): Level(env, 0, words, x) {
+        Level::mk(λ n room more stop =>
+            Parser::bind_reads(u := [], v := words, a := None,
+                Parser::or_second(Parser::bind_refuses(no(more)), Parser::pure_reads), a.read(n, room, more, stop)))
+    }
+
+    theorem Atom::direct(
+        { env: Types }, { t: Text }, { words: List<Text> }, { x: Raw },
+        a: Atom(env, [t, ..words], x),
+        no: (t == b"(": Bool) = false,
+    ): Level(env, 0, [t, ..words], x) {
+        a.without_cast(λ more => Parser::retry(Parser::misses(
+            Parser::bind_refuses(Parser::bind_refuses(Parser::exact_refuses(λ h => impossible_ft(no.symm.trans(h)))))
+        )))
+    }
+
+    theorem last(
+        { env: Types }, { p: Parser<Text, Raw> }, { t: Text }, { more: List<Text> },
+        id: name(env).Reads([t], t, more),
+        no: stop(0, more.get(0)),
+    ): reference(env, p).Reads([t], Raw::variable(t), more) {
+        have a: symbol(b"[").Refuses(more) := Parser::exact_refuses(match more {
+            [] => λ h => impossible_ft(h),
+            [c, ..rest] => λ h => {
+                have same: c = b"[" := same_lists(c, b"[").left(h);
+                rw(same) in no;
+                impossible_ft(no)
+            },
+        });
+        have b: symbol(b"->").Refuses(more) := Parser::exact_refuses(match more {
+            [] => λ h => impossible_ft(h),
+            [c, ..rest] => λ h => {
+                have same: c = b"->" := same_lists(c, b"->").left(h);
+                rw(same) in no;
+                impossible_ft(no)
+            },
+        });
+        Parser::bind_reads(u := [t], v := [], a := t, id,
+            Parser::or_second(Parser::or_refuses(Parser::bind_refuses(Parser::bind_refuses(Parser::bind_refuses(a))),
+                Parser::bind_refuses(Parser::bind_refuses(b))), Parser::pure_reads))
+    }
+}

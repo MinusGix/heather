@@ -1,0 +1,92 @@
+// The expression grammar uses Source::token directly. In particular
+// "--" is two minus tokens here, whereas ByteText::one consumes both.
+// Reuse the checked lookahead, byte bounds and whitespace lemmas.
+export import self::code_scan;
+import std::core::bool;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Plain {
+    fn accepts(word, more: ByteText::Codes::Word) → Bool {
+        match word {
+            [] => false,
+            [x, ..xs] => ! ByteText::Codes::space(x) && ByteText::Codes::ends(x, xs, more),
+        }
+    }
+
+    fn test(p: ByteText::Codes::Pieces) → Bool {
+        match p {
+            [] => true,
+            [(word, after), ..xs] with (rest) =>
+                (accepts(word, after ++ ByteText::Codes::join(xs))
+                    && ByteText::Codes::clean(after, ByteText::Codes::join(xs))) && rest,
+        }
+    }
+
+    fn unit → Parser<u8, Text> { token.before(ByteText::gap) }
+
+    theorem step(
+        c: u8, xs, after, more: Text, ws: List<Text>,
+        ok: accepts(ByteText::Codes::numbers([c, ..xs]), ByteText::Codes::numbers(after ++ more)),
+        spaces: ByteText::Codes::clean(ByteText::Codes::numbers(after), ByteText::Codes::numbers(more)),
+        tail: unit.many().Reads(more, ws, []),
+    ): unit.many().Reads(([c, ..xs] ++ after) ++ more, [[c, ..xs], ..ws], []) {
+        have ⟨a, b⟩ := Bool::and_true_split(ok);
+        have start: (! c.is_space(): Bool) := cong_fn(Bool::not, ByteText::Codes::is_space(c)).trans(a);
+        have end := ByteText::Codes::boundary(c, xs, after ++ more).trans(b);
+        have white := ByteText::Codes::gap(after, more).trans(spaces);
+        have head := Parser::before_reads(ByteText::ordinary(c, xs, after ++ more, start, end),
+            ByteText::whitespace(after, more, white));
+        Parser::many_one(x := c, u := xs ++ after, v := more, a := [c, ..xs], { rw(append_nil); head }, tail)
+    }
+
+    theorem empty: token.Refuses([]) {
+        Parser::bind_refuses(Parser::one_refuses(λ h => impossible_ft(h)))
+    }
+
+    theorem items(p: ByteText::Codes::Pieces, ok: ByteText::Codes::bounded(p), good: test(p)):
+        unit.many().Reads(ByteText::Spelling::bytes(ByteText::Codes::spelling(p)),
+            ByteText::Spelling::words(ByteText::Codes::spelling(p)), [])
+    {
+        match p {
+            [] => Parser::many_none(Parser::bind_refuses(empty)),
+            [(word, after), ..xs] => {
+                have ⟨first, rest⟩ := Bool::and_true_split(ok);
+                have ⟨a, b⟩ := Bool::and_true_split(first);
+                have ⟨head, next⟩ := Bool::and_true_split(good);
+                have ⟨tok, ws⟩ := Bool::and_true_split(head);
+                let more := ByteText::Spelling::bytes(ByteText::Codes::spelling(xs));
+                let gap := ByteText::Codes::bytes(after);
+                have suffix: ByteText::Codes::numbers(more) = ByteText::Codes::join(xs) :=
+                    ByteText::Codes::joined(xs, rest);
+                have space: ByteText::Codes::numbers(gap) = after := ByteText::Codes::roundtrip(after, b);
+                have white: ByteText::Codes::clean(ByteText::Codes::numbers(gap), ByteText::Codes::numbers(more)) := {
+                    rw(space, suffix);
+                    ws
+                };
+                have word_ok: accepts(ByteText::Codes::numbers(ByteText::Codes::bytes(word)), ByteText::Codes::numbers(gap ++ more)) := {
+                    rw(ByteText::Codes::roundtrip(word, a), ByteText::Codes::append, space, suffix);
+                    tok
+                };
+                have tail := items(xs, rest, next);
+                match word {
+                    [] => impossible_ft(tok),
+                    [c, ..letters] =>
+                        step(BitVec::of_nat(c), ByteText::Codes::bytes(letters), gap, more, _, word_ok, white, tail),
+                }
+            },
+        }
+    }
+
+    theorem scan(
+        { text: Text }, { result: List<Text> }, p: ByteText::Codes::Pieces, leading: Text,
+        exact: leading ++ ByteText::Spelling::bytes(ByteText::Codes::spelling(p)) = text,
+        same: ByteText::Spelling::words(ByteText::Codes::spelling(p)) = result,
+        spaces: ByteText::clean(leading, ByteText::Spelling::bytes(ByteText::Codes::spelling(p))),
+        ok: ByteText::Codes::bounded(p), valid: test(p),
+    ): tokens.whole(text) = Ok(result) {
+        rw(-exact, -same);
+        Parser::whole_reads(Parser::then_reads(u := leading, v := ByteText::Spelling::bytes(ByteText::Codes::spelling(p)),
+            a := leading, { rw(append_nil); ByteText::whitespace(leading, _, spaces) }, items(p, ok, valid)))
+    }
+}

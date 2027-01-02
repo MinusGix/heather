@@ -1,0 +1,93 @@
+// Keep the unconsumed operator list abstract until an entire level
+// is closed. Appending another term then uses the actual left fold in
+// Source::chain, including for subtraction and shifts.
+export import self::level;
+import std::core::option;
+import std::core::bool;
+import std::data::list::mem;
+import std::data::list::list;
+import std::num::nat;
+import std::tactic::ground;
+import std::text::string;
+
+namespace C::Source::Precedence {
+    fn pair(p: Parser<Text, Raw>, d: ℕ) → Parser<Text, Text × Raw> {
+        let op <- Parser::one_of(takes(ops(d)), "an operator");
+        let y <- p;
+        Parser::pure((op, y))
+    }
+
+    fn apply(x: Raw, rest: List<Text × Raw>) → Raw {
+        rest.foldl(λ a b => Raw::binary(b.fst, a, b.snd), x)
+    }
+
+    struct Prefix(env: Types, d: ℕ, words: List<Text>, x: Raw) {
+        extend: (n: ℕ) → words.len() <= n → (tail, more: List<Text>) → (rest: List<Text × Raw>)
+            → stop(d, (tail ++ more).get(0))
+                → pair(stage(env, d, inside(env, n)), d).many().Reads(tail, rest, more)
+                → stage(env, Succ(d), inside(env, n)).Reads(words ++ tail, apply(x, rest), more),
+    }
+
+    theorem Level::open(
+        { env: Types }, { d: ℕ }, { words: List<Text> }, { x: Raw },
+        left: Level(env, d, words, x),
+    ): Prefix(env, d, words, x) {
+        Prefix::mk(λ n room tail more rest ok next =>
+            Parser::bind_reads(u := words, v := tail, a := x, left.read(n, room, tail ++ more, ok),
+                Parser::last_reads(a := rest, next)))
+    }
+
+    theorem end_pairs(
+        p: Parser<Text, Raw>, d: ℕ, more: List<Text>,
+        ok: avoids(ops(d), more.get(0)),
+    ): pair(p, d).many().Reads([], [], more) {
+        have end: ¬more.starts(takes(ops(d))) := match more {
+            [] => λ h => impossible_ft(h),
+            [t, ..xs] => by ground(ok, avoids, List::starts),
+        };
+        Parser::many_none(Parser::bind_refuses(Parser::one_refuses(end)))
+    }
+
+    theorem Prefix::close(
+        { env: Types }, { d: ℕ }, { words: List<Text> }, { x: Raw },
+        p: Prefix(env, d, words, x),
+    ): Level(env, Succ(d), words, x) {
+        Level::mk(λ n room more end => {
+            have ⟨a, b⟩ := Bool::and_true_split(end);
+            have h := p.extend(n, room, [], more, [], a, end_pairs(_, d, more, b));
+            rw(append_nil) in h;
+            h
+        })
+    }
+
+    theorem Prefix::add(
+        { env: Types }, { d: ℕ }, { xs, ys: List<Text> }, { x, y: Raw },
+        left: Prefix(env, d, xs, x),
+        op: Text,
+        right: Level(env, d, ys, y),
+        belongs: takes(ops(d), op),
+        lower: stop(d, Some(op)),
+    ): Prefix(env, d, xs ++ [op, ..ys], Raw::binary(op, x, y)) {
+        Prefix::mk(λ n room tail more rest ok next => {
+            rw(len_append, List::len) in room;
+            let p := stage(env, d, inside(env, n));
+            have one: pair(p, d).Reads([op, ..ys], (op, y), tail ++ more) :=
+                Parser::bind_reads(u := [op], v := ys, a := op, Parser::one_reads(belongs),
+                    Parser::last_reads(a := y, right.read(n, by omega, tail ++ more, ok)));
+            have all := Parser::many_one(one, next);
+            rw(append_assoc);
+            left.extend(n, by omega, [op, ..ys] ++ tail, more, [(op, y), ..rest], lower, all)
+        })
+    }
+
+    theorem Level::raise(
+        { env: Types }, { d: ℕ }, { words: List<Text> }, { x: Raw },
+        p: Level(env, d, words, x),
+        count: ℕ,
+    ): Level(env, count + d, words, x) {
+        match count {
+            0 => p,
+            _ + 1 with (ih) => ih.open.close,
+        }
+    }
+}

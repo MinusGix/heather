@@ -1,0 +1,35 @@
+// Discharge small, local obligations. Each result names the original
+// expression grammar, the exact consumed prefix and its resulting tree.
+export import examples::c::expr::name;
+import std::core::result;
+import std::core::option;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_name(
+    { env: C::Source::Types }, t: C::Source::Text,
+    ok: OrSay(C::Source::Precedence::allowed(env, t) = true, "expected a name in this typedef environment") := by compute,
+    paren: OrSay((t == b"(": Bool) = false, "a parenthesis cannot be a name") := by compute,
+    builtin: OrSay((t == b"__builtin_popcountll": Bool) = false, "expected an ordinary name") := by compute,
+): C::Source::Precedence::Name(env, t) {
+    C::Source::Precedence::Name::mk(ok, paren, builtin)
+}
+
+theorem c_infix(
+    { env: C::Source::Types }, { d: ℕ }, { xs, ys: List<C::Source::Text> }, { x, y: C::Source::Raw },
+    left: C::Source::Precedence::Prefix(env, d, xs, x),
+    op: C::Source::Text,
+    right: C::Source::Precedence::Level(env, d, ys, y),
+    belongs: OrSay(C::Source::Precedence::takes(C::Source::Precedence::ops(d), op) = true,
+        "operator at the wrong precedence") := by compute,
+    lower: OrSay(C::Source::Precedence::stop(d, Some(op)) = true, "operator taken by a tighter level") := by compute,
+): C::Source::Precedence::Prefix(env, d, xs ++ [op, ..ys], C::Source::Raw::binary(op, x, y)) {
+    left.add(op, right, belongs, lower)
+}
+
+theorem c_expression(
+    { env: C::Source::Types }, { xs: List<C::Source::Text> }, { x: C::Source::Raw },
+    p: C::Source::Precedence::Complete(env, xs, x),
+): C::Source::expression(env).whole(xs) = Ok(x) {
+    Parser::whole_reads(p.prefix([], Refl()))
+}

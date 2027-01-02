@@ -843,6 +843,37 @@ keeps the two linked displacements intact.
 23 bytes still leaves its last byte uncovered. The [job proof](../job/README.md)
 uses this rule twice, once for each pointer in a packed store.
 
+## Read the condition of a loop
+
+The [byte search](../expr/examples.hthr) uses `i < n && xs[i] != c`.
+The grammar has to read `xs[i]` as one operand, bind `!=` tighter than
+`&&`, and leave the guard on the left. Getting any of these wrong
+would change what a later proof of bounds or evaluation order means.
+
+* `c_tokens` rechecks each byte in a proposed tokenization against
+  [Source::tokens](../source/token.hthr), including every gap. This
+  reader takes `--` as two tokens. The record reader's `c_scan_codes`
+  checks one token there. Their byte and boundary proofs are shared.
+* `c_name` checks the keyword list and the current typedefs once per name.
+  `c_infix` proves a step of the parser's left fold at a specified level.
+  The rule checks which operators belong there and that a tighter level
+  has stopped. For `n - i - c << n`, extend the same prefix twice for
+  subtraction, close it, then begin the shift.
+* `c_expression` yields the original reader's exact result. `c_parsed`
+  joins that to the scan. The [prefix rules](../expr/level.hthr) also
+  work before a delimiter in a longer input. Their recursion bound
+  depends only on the tokens consumed.
+
+With 40 million steps per declaration, direct `Refl()` for
+`expression(standard).whole(words) = Ok(predicate)` ran out in the
+reference kernel. The same claim took 1,945,168 steps with the rule.
+Each of the four name proofs cost 1.24–1.58 million, the scan 602,267
+and the final join 2,176. Both kernels replayed all 571 selected entries
+including the shared rules and the subtraction example. The
+[rejection checks](../expression_checks.py) change a token, a token
+boundary, the operator level and the bracketing. This proves parsing.
+The validity of the load is a separate obligation.
+
 ## When the small kernel spends its budget on a size
 
 Splitting a 128-bit vector into two pointers made a useful test case.

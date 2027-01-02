@@ -1,0 +1,36 @@
+// A proof for a prefix can use the size of that prefix as its
+// recursion budget. In particular the proof need not know the length
+// of the rest of a translation unit.
+export import examples::c::source::recognize;
+import std::core::result;
+import std::data::list::list;
+import std::num::nat;
+
+namespace Parser<T> {
+    theorem recursive_reads<A>(
+        { body: Parser<T, A> → Parser<T, A> }, { word, more: List<T> }, { a: A },
+        step: (n: ℕ) → word.len() <= n → body(nested(body, n)).Reads(word, a, more),
+    ): recursive(body).Reads(word, a, more) {
+        λ text begin here => {
+            have room: word.len() <= begin.rest.len() := { rw(here, len_append); le_add_l(_, _) };
+            have ⟨s, read, value, end⟩ := step(_, room, text, begin, here);
+            have run: nested(body, begin.rest.len() + 1).run(begin) = Ok(s) := {
+                have more: begin.rest.len() + 1 = Succ(begin.rest.len()) := by omega;
+                rw(more);
+                read
+            };
+            ⟨s, run, value, end⟩
+        }
+    }
+
+    theorem nested_reads<A>(
+        { body: Parser<T, A> → Parser<T, A> }, { word, more: List<T> }, { a: A }, n: ℕ,
+        room: word.len() < n,
+        step: (k: ℕ) → word.len() <= k → body(nested(body, k)).Reads(word, a, more),
+    ): nested(body, n).Reads(word, a, more) {
+        match n {
+            0 => match (by omega: Empty) {},
+            k + 1 => step(k, by omega),
+        }
+    }
+}

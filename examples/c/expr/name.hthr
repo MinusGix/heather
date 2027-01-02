@@ -1,0 +1,62 @@
+// References use the actual typedef environment. A spelling admitted
+// as a name here cannot be parsed as a cast type at the same site.
+export import self::atom;
+import std::core::bool;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::Precedence {
+    fn allowed(env: Types, t: Text) → Bool { identifier(t) && width(env, t).is_none() && ! Keyword::found(t) }
+
+    struct Name(env: Types, t: Text) {
+        ok: allowed(env, t),
+        paren: (t == b"(": Bool) = false,
+        builtin: (t == b"__builtin_popcountll": Bool) = false,
+    }
+
+    theorem different(
+        { t, x: Text }, { more: List<Text> },
+        no: (t == x: Bool) = false,
+    ): symbol(x).Refuses([t, ..more]) {
+        Parser::exact_refuses(λ h => impossible_ft(no.symm.trans(h)))
+    }
+
+    namespace Name({ env: Types }, { t: Text }, id: Name(env, t)) {
+        theorem read(more: List<Text>): name(env).Reads([t], t, more) {
+            have ok := id.ok;
+            rw(allowed, Keyword::checked) in ok;
+            Parser::one_reads(ok)
+        }
+
+        theorem reference_atom(
+            { rest: List<Text> }, { sub: Parser<Text, Raw> }, { x: Raw }, { more: List<Text> },
+            h: reference(env, sub).Reads([t, ..rest], x, more),
+        ): atom(env, sub).Reads([t, ..rest], x, more) {
+            Parser::or_first(Parser::or_second(Parser::or_refuses(
+                Parser::bind_refuses(Parser::bind_refuses(different(id.paren))),
+                Parser::bind_refuses(Parser::bind_refuses(different(id.builtin))),
+            ), h))
+        }
+
+        theorem variable: Atom(env, [t], Raw::variable(t)) {
+            Atom::mk(λ n _ more end => id.reference_atom(last(id.read(more), end)))
+        }
+
+        theorem subscript(
+            { index: List<Text> }, { i: Raw },
+            term: Complete(env, index, i),
+        ): Atom(env, [t, b"[", ..index ++ [b"]"]], Raw::load(t, i)) {
+            Atom::mk(λ n room more _ => {
+                have enough: index.len() < n := { rw(List::len, List::len, len_append) in room; by omega };
+                have inner := term.nested(n, enough, [b"]", ..more], Refl());
+                id.reference_atom(Parser::bind_reads(u := [t], v := [b"[", ..index ++ [b"]"]], a := t, id.read(_),
+                    Parser::or_first(Parser::or_first(Parser::last_reads(a := i,
+                        Parser::before_reads(u := [b"["] ++ index, v := [b"]"],
+                            Parser::then_reads(u := [b"["], v := index, Parser::exact_reads, inner),
+                            Parser::exact_reads))))))
+            })
+        }
+    }
+}

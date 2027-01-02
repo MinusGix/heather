@@ -1,0 +1,60 @@
+// The actual condition from the byte search, through the original
+// reader. The tree records the order needed for a bounds guard.
+import examples::c::tactic::expression;
+import examples::c::tactic::tokens;
+import std::core::result;
+import std::core::option;
+import std::data::list::list;
+
+namespace C::Source::Precedence::Examples {
+    theorem i: Name(standard, b"i") { by c_name(b"i") }
+
+    theorem n: Name(standard, b"n") { by c_name(b"n") }
+
+    theorem xs: Name(standard, b"xs") { by c_name(b"xs") }
+
+    theorem c: Name(standard, b"c") { by c_name(b"c") }
+
+    theorem simple: expression(standard).whole([b"n"]) = Ok(Raw::variable(b"n")) {
+        have q: Complete(standard, [b"n"], Raw::variable(b"n")) := n.variable.direct(n.paren).raise(9);
+        by c_expression(q)
+    }
+
+    fn words → List<Text> { [b"i", b"<", b"n", b"&&", b"xs", b"[", b"i", b"]", b"!=", b"c"] }
+
+    fn predicate → Raw {
+        Raw::binary(b"&&", Raw::binary(b"<", Raw::variable(b"i"), Raw::variable(b"n")),
+            Raw::binary(b"!=", Raw::load(b"xs", Raw::variable(b"i")), Raw::variable(b"c")))
+    }
+
+    theorem condition: expression(standard).whole(words) = Ok(predicate) {
+        have index := i.variable.direct(i.paren);
+        have left := c_infix(index.raise(3).open, b"<", n.variable.direct(n.paren).raise(3));
+        have item := xs.subscript(index.raise(9)).direct(xs.paren);
+        have right := c_infix(item.raise(4).open, b"!=", c.variable.direct(c.paren).raise(4));
+        have both := c_infix(left.close.raise(3).open, b"&&", right.close.raise(2));
+        by c_expression(both.close.raise(1))
+    }
+
+    fn difference → Raw {
+        Raw::binary(b"-", Raw::binary(b"-", Raw::variable(b"n"), Raw::variable(b"i")), Raw::variable(b"c"))
+    }
+
+    theorem chain: Complete(standard, [b"n", b"-", b"i", b"-", b"c", b"<<", b"n"],
+        Raw::binary(b"<<", difference, Raw::variable(b"n")))
+    {
+        have term := n.variable.direct(n.paren);
+        have first := c_infix(term.raise(1).open, b"-", i.variable.direct(i.paren).raise(1));
+        have second := c_infix(first, b"-", c.variable.direct(c.paren).raise(1));
+        c_infix(second.close.open, b"<<", term.raise(2)).close.raise(6)
+    }
+
+    theorem bytes: tokens.whole(b"i < n && xs[i] != c") = Ok(words) {
+        by c_tokens([([105], [32]), ([60], [32]), ([110], [32]), ([38, 38], [32]), ([120, 115], []),
+            ([91], []), ([105], []), ([93], [32]), ([33, 61], [32]), ([99], [])], b"")
+    }
+
+    theorem guard: whole_text(expression(standard), b"i < n && xs[i] != c") = Some(predicate) {
+        by c_parsed(bytes, condition)
+    }
+}

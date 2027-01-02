@@ -1,0 +1,102 @@
+// Describe the levels of Source::expression from tightest to loosest.
+// 'parser' below checks the entire order against the original parser.
+// A proof is reusable in front of any suffix whose first token cannot
+// continue the expression at that level.
+export import self::nesting;
+export import examples::c::source::expressions;
+import std::core::option;
+import std::core::bool;
+import std::data::list::mem;
+import std::data::list::list;
+
+namespace C::Source::Precedence {
+    fn ops(n: ℕ) → List<Text> {
+        match n {
+            0 => [b"*", b"/"],
+            1 => [b"+", b"-"],
+            2 => [b">>", b"<<"],
+            3 => [b"<", b">", b"<=", b">="],
+            4 => [b"==", b"!="],
+            5 => [b"^"],
+            6 => [b"|"],
+            7 => [b"&&"],
+            8 => [b"||"],
+            _ => [],
+        }
+    }
+
+    fn top → ℕ { 9 }
+
+    // Keep the combinator abstract when comparing the two descriptions
+    // of the precedence order. Reducing chain here opens all the parsers
+    // underneath it, many times over.
+    fn levels<A>(first: A → A, next: A → List<Text> → A, depth: ℕ, sub: A) → A {
+        match depth {
+            0 => first(sub),
+            n + 1 with (p) => next(p, ops(n)),
+        }
+    }
+
+    theorem order<A>(first: A → A, next: A → List<Text> → A):
+        (λ (p: A) => {
+            let mul := next(first(p), [b"*", b"/"]);
+            let add := next(mul, [b"+", b"-"]);
+            let shift := next(add, [b">>", b"<<"]);
+            let rel := next(shift, [b"<", b">", b"<=", b">="]);
+            let eq := next(rel, [b"==", b"!="]);
+            let xor := next(eq, [b"^"]);
+            let bor := next(xor, [b"|"]);
+            let both := next(bor, [b"&&"]);
+            next(both, [b"||"])
+        }) = levels(first, next, top)
+    {
+        Refl()
+    }
+
+    fn stage(env: Types, d: ℕ) → Parser<Text, Raw> → Parser<Text, Raw> { levels(unary(env), chain, d) }
+
+    theorem parser(env: Types): expression(env) = Parser::recursive(stage(env, top)) {
+        cong_fn(λ f => Parser::recursive(f), order(unary(env), chain))
+    }
+
+    fn takes(xs: List<Text>, t: Text) → Bool { xs.any(λ x => x == t) }
+
+    fn avoids(xs: List<Text>, next: Option<Text>) → Bool {
+        match next {
+            None => true,
+            Some(t) => ! takes(xs, t),
+        }
+    }
+
+    fn stop(depth: ℕ, next: Option<Text>) → Bool {
+        match depth {
+            0 => avoids([b"[", b"->"], next),
+            n + 1 with (rest) => rest && avoids(ops(n), next),
+        }
+    }
+
+    fn inside(env: Types, n: ℕ) → Parser<Text, Raw> { Parser::nested(stage(env, top), n) }
+
+    struct Level(env: Types, depth: ℕ, words: List<Text>, x: Raw) {
+        read: (n: ℕ) → words.len() <= n → (more: List<Text>) → stop(depth, more.get(0))
+            → stage(env, depth, Parser::nested(stage(env, top), n)).Reads(words, x, more),
+    }
+
+    fn Complete(env: Types, words: List<Text>, x: Raw) → Sort { Level(env, top, words, x) }
+
+    namespace Complete({ env: Types }, { words: List<Text> }, { x: Raw }, p: Complete(env, words, x)) {
+        theorem prefix(more: List<Text>, end: stop(top, more.get(0))): expression(env).Reads(words, x, more) {
+            rw(parser);
+            Parser::recursive_reads(body := stage(env, top), λ n room => p.read(n, room, more, end))
+        }
+
+        theorem nested(
+            n: ℕ,
+            room: words.len() < n,
+            more: List<Text>,
+            end: stop(top, more.get(0)),
+        ): inside(env, n).Reads(words, x, more) {
+            Parser::nested_reads(body := stage(env, top), n, room, λ k enough => p.read(k, enough, more, end))
+        }
+    }
+}
