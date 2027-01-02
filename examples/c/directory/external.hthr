@@ -1,0 +1,50 @@
+// Use the already checked COFF section and symbol rows. A reference
+// must name a primary record, never one of its auxiliary rows.
+export import self::search;
+export import examples::c::object::reference;
+import examples::c::dispatch::coff;
+import std::core::bool;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::window;
+import std::num::nat;
+import std::tactic::ground;
+import std::word;
+
+namespace C::Object::Directory::Win64 {
+    theorem relocatable(
+        file: List<u8>, i, n: ℕ, t: Tables,
+        checked: Tables::read(Target::windows, file, i) = Some(t),
+    ): Reloc::directory(Target::windows, file, i, n) = Some(t) {
+        rw(Tables::read, Tables::coff) in checked;
+        rw(Reloc::directory);
+        match h: Tables::coff_section(file, i) generalizing (checked) {
+            None => by ground(checked),
+            Some(x) => {
+                rw(Option::bind_ret_l) in checked;
+                match same: Nat::eq_bool(x.snd, Coff::text_label) generalizing (checked) {
+                    false => by ground(checked),
+                    true => checked,
+                }
+            },
+        }
+    }
+
+    theorem undefined(
+        file: List<u8>, r: Reloc::Interval, t: Tables, index: ℕ, key, strings: List<u8>,
+        rows: List<Fields(Coff::symbol)>, first, second: List<ℕ>, kind: ℕ,
+        located: Reloc::directory(Target::windows, file, r.section, r.label.len()) = Some(t),
+        parsed: Bytes::read_rows(Coff::symbol, t.count)(file.drop(t.syms)) = Some(Block::rows(Coff::symbol, rows)),
+        pool: file.slice(t.names, t.limit) = Some(strings),
+        target: Rel32::primary(Block::rows(Coff::symbol, rows), index, 0) =
+            Some((Octets::little(first), Octets::little(second), 0, 0, kind, 2, 0, ())),
+        ok: ((kind == 0) || (kind == 0x20)) = true, a: (Nat::eq_bool(first.len(), 4) && valid(first)) = true,
+        b: (Nat::eq_bool(second.len(), 4) && valid(second)) = true,
+        label: name(first, second, strings) = Some(key),
+    ): Reloc::undefined(Target::windows, file, r, index) = Some(key) {
+        rw(Reloc::undefined, located, Option::bind_ret_l, parsed, Option::bind_ret_l, pool,
+            Option::bind_ret_l, target, Option::bind_ret_l, ok);
+        symbol(first, second, strings, a, b).trans(label)
+    }
+}

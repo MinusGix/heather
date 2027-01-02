@@ -1,0 +1,50 @@
+// Reuse the same parsed file, symbol table and section index for
+// every ELF relocation that names an undefined external.
+export import self::position;
+export import examples::c::object::reference;
+import examples::c::object::symbol;
+import native::elf::parse;
+import std::core::bool;
+import std::core::option;
+import std::data::bytes;
+import std::data::list::list;
+import std::data::list::mem;
+import std::data::list::window;
+import std::num::nat;
+import std::word;
+import x86::Base::Bits;
+
+namespace C::Object::Directory::Elf64 {
+    theorem undefined(
+        file: List<u8>, r: Reloc::Interval, index: ℕ, key: List<u8>, e: Elf::Raw::RawElf, t: Elf::Raw::Shdr,
+        rows: List<Elf::Raw::Sym>, s: Elf::Raw::Sym, ty: ℕ,
+        parsed: Elf::Raw::parse_elf(file) = Some(e),
+        table: Symbol::single(e.shdrs.fold_filter(λ h => h.sh_type == Elf::Raw::SHT_SYMTAB)) = Some(t),
+        symbols: Elf::Raw::parse_symtab(file, t) = Some(rows),
+        row: rows.get(index) = Some(s),
+        external: s.st_shndx = Elf::Raw::SHN_UNDEF,
+        info: 16 + ty = s.st_info,
+        fits: ty < 16,
+        label: e.sym_name(file, t, s) = Some(key),
+    ): Reloc::undefined(Target::sysv, file, r, index) = Some(key) {
+        have hi := div_mod_unique(n := s.st_info, 16, 1, ty,
+            { rw(mul_left_one); info }, fits).left;
+        rw(Reloc::undefined, Materialize::imported, parsed, Option::bind_ret_l, table, Option::bind_ret_l,
+            symbols, Option::bind_ret_l, row, Option::bind_ret_l, external, Elf::Raw::Sym::bind, hi);
+        label
+    }
+
+    theorem records(
+        t: Tables, file: List<u8>, start, len: ℕ, rows: List<Bytes::Row(Elf::Raw::rela_widths)>,
+        fields: List<Reloc::Field>,
+        room: Nat::le_bool(start + len, t.size) = true,
+        parsed: Bytes::read_rows(Elf::Raw::rela_widths, t.changes)(file.drop(t.rel)) = Some(rows),
+        safe: rows.map(Elf::Raw::rela_of_row).all(Reloc::valid(t, start, len)) = true,
+        actual: rows.map(Elf::Raw::rela_of_row).fold_filter(λ r => Reloc::overlap(start, len, r.r_offset)).map(
+            λ r => Reloc::Field::mk(r.r_offset, r.r_sym, Reloc::use_of(r.r_type), Some(bv(r.r_addend, 64)))
+        ) = fields,
+    ): Reloc::fields(Target::sysv, t, file, start, len, []) = Some(fields) {
+        rw(Reloc::fields, room, Option::bind_ret_l, parsed, Option::bind_ret_l, safe);
+        cong_fn(Some, actual)
+    }
+}

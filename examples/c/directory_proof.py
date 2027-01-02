@@ -71,7 +71,28 @@ import native::elf::parse;
             Refl(), Refl(), Refl())
     }}"""
 
+    def table(self, kind):
+        return object_tables.single(row for row in self.sections if row[1] == kind)
+
+    def symbol(self, index):
+        offset, count = self.tables[4:6]
+        require(0 <= index < count, "symbol index outside the table")
+        return struct.unpack_from("<IBBHQQ", self.data, offset + 24 * index)
+
+    def relocations(self):
+        i = self.tables[0]
+        rela = object_tables.single(s for s in self.sections if s[1] == 4 and s[7] == i)
+        r = f"Elf::Raw::Shdr::mk({csv(rela)})"
+        t = f"Elf::Raw::Shdr::mk({csv(self.table(2))})"
+        return (f"[{r}], tables.rel, tables.changes,\n"
+                f"            Directory::Elf64::one(parsed, {r}, {t}, tables.changes, Refl(), Refl(), Refl()),\n"
+                "            ")
+
     def declarations(self):
+        proof = "text"
+        extra = ""
+        if self.tables[-1]:
+            proof, extra = "with_patches", self.relocations()
         i, _, _, _, syms, n, strings, size, _, _ = self.tables
         start, count, labels = self.header[6], len(self.sections), self.header[13]
         slot = object_tables.single(i for i, r in enumerate(self.sections) if r[1] == 2)
@@ -109,9 +130,9 @@ import native::elf::parse;
     fn tables → Object::Tables {{ Object::Tables::mk({csv(self.tables)}) }}
 
     theorem table_ok: Tables::elf_directory(parsed, tables.index, 6) = Some(tables) {{
-        Directory::Elf64::text(parsed, tables.index,
+        Directory::Elf64::{proof}(parsed, tables.index,
             {picked},
-            tables.count, Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl())
+            tables.count, {extra}Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl(), Refl())
     }}
 
     theorem index: Object::Tables::read(abi, object, tables.index) = Some(tables) {{
@@ -126,11 +147,16 @@ import native::elf::parse;
         pos, size = self.tables[6:8]
         pool = self.data[pos:pos + size]
         key = row["name"].encode("ascii") + b"\0"
-        offsets = csv(j for j in range(len(pool)) if pool.startswith(key, j))
+        found = [j for j in range(len(pool)) if pool.startswith(key, j)]
+        offsets = csv(found)
+        sym = object_tables.single(s for i in range(self.tables[5]) if (s := self.symbol(i))[0] in found)
         return f"""
         Directory::Elf64::position(object, name, tables, Binding::{row["binding"]}, {start}, {at},
             bytes.len(), {exact}, strings, Directory::Elf64::symbols(symbols), [{offsets}],
-            Refl(), Refl(), table_read, Refl(), Refl())
+            Refl(), Refl(), table_read, Refl(),
+            Directory::Elf64::function(tables, Directory::Elf64::symbols(symbols), [{offsets}],
+                Binding::{row["binding"]}, {start}, {at}, bytes.len(), {exact},
+                Elf::Raw::Sym::mk({csv(sym)}), Refl(), Refl(), Refl()))
     """
 
 

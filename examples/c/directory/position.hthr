@@ -22,6 +22,26 @@ namespace C::Object::Directory::Elf64 {
         index_ok
     }
 
+    // Interpret the actual linkage and symbol type without repeatedly
+    // dividing a concrete byte. Works for both local and external symbols.
+    theorem function(
+        d: Tables, symbols: List<Elf::Raw::Sym>, positions: List<ℕ>, binding: Binding, start, at, n: ℕ, exact: Bool,
+        s: Elf::Raw::Sym,
+        selected: Symbol::single(symbols.fold_filter(λ x => positions.any(λ i => i == x.st_name))) = Some(s),
+        info: binding.elf() * 16 + 2 = s.st_info,
+        inside: ((s.st_shndx == d.index) && (s.st_value == start) && (at + n <= start + s.st_size)
+            && (! exact || ((start == at) && (n == s.st_size))) && (start + s.st_size <= d.size)) = true,
+    ): d.elf_interval(symbols, positions, binding, start, at, n, exact) = Some(true) {
+        have ⟨hi, lo⟩ := div_mod_unique(n := s.st_info, 16, binding.elf(), 2, info, by decide);
+        have ⟨a, e⟩ := Bool::and_true_split(inside);
+        have ⟨b, c⟩ := Bool::and_true_split(a);
+        have ⟨p, q⟩ := Bool::and_true_split(b);
+        have ⟨index, begin⟩ := Bool::and_true_split(p);
+        rw(Tables::elf_interval, selected, Option::bind_ret_l, Elf::Raw::Sym::bind, Elf::Raw::Sym::sym_type,
+            hi, lo, same_self(binding.elf()), index, begin, q, c, e);
+        Refl()
+    }
+
     theorem position(
         file, name: List<u8>, d: Tables, binding: Binding, start, at, n: ℕ, exact: Bool, strings: List<u8>,
         symbols: List<Elf::Raw::Sym>, positions: List<ℕ>,
@@ -34,6 +54,65 @@ namespace C::Object::Directory::Elf64 {
         rw(table) in symtab;
         rw(Tables::interval, room, Option::bind_ret_l, pool, Option::bind_ret_l, symtab, Option::bind_ret_l, at_name);
         fits
+    }
+
+    // Both the leaf importer and a caller with unresolved symbols
+    // use the same directory. The caller can also have one RELA table.
+    fn edits(e: Elf::Raw::RawElf, rs: List<Elf::Raw::Shdr>) → Option<ℕ × ℕ> {
+        match rs {
+            [] => Some((0, 0)),
+            [r] => {
+                let linked <- e.shdrs.get(r.sh_link);
+                <- Option::guard((linked.sh_type == Elf::Raw::SHT_SYMTAB)
+                    && (r.sh_type == Elf::Raw::SHT_RELA) && (r.sh_entsize == 24) && (r.sh_size % 24 == 0));
+                Some((r.sh_offset, r.sh_size / 24))
+            },
+            _ => None,
+        }
+    }
+
+    theorem one(
+        e: Elf::Raw::RawElf, r, tab: Elf::Raw::Shdr, n: ℕ,
+        link: e.shdrs.get(r.sh_link) = Some(tab),
+        kind: ((tab.sh_type == Elf::Raw::SHT_SYMTAB) && (r.sh_type == Elf::Raw::SHT_RELA)
+            && (r.sh_entsize == 24)) = true,
+        size: r.sh_size = n * 24,
+    ): edits(e, [r]) = Some((r.sh_offset, n)) {
+        have ⟨len, rem⟩ := div_mod_unique(n := r.sh_size, 24, n, 0, by omega, by decide);
+        rw(edits, link, Option::bind_ret_l, kind, rem, len);
+        Refl()
+    }
+
+    theorem with_patches(
+        e: Elf::Raw::RawElf, i: ℕ, code, labels, tab, names: Elf::Raw::Shdr, count: ℕ, patches: List<Elf::Raw::Shdr>,
+        start, rows: ℕ,
+        correct: edits(e, patches) = Some((start, rows)),
+        kind: (e.is_relocatable() && (e.header.e_machine == Elf::Raw::EM_X86_64)) = true,
+        get_code: e.shdrs.get(i) = Some(code),
+        get_labels: e.shdrs.get(e.header.e_shstrndx) = Some(labels),
+        labels_ok: ((0 < e.header.e_shstrndx) && (labels.sh_type == Elf::Raw::SHT_STRTAB)
+            && (code.sh_name + 6 <= labels.sh_size)) = true,
+        code_ok: ((0 < i) && (code.sh_type == Elf::Raw::SHT_PROGBITS)
+            && (code.sh_flags == 6) && (code.sh_addr == 0)) = true,
+        unique: Symbol::single(e.shdrs.fold_filter(λ s => s.sh_type == Elf::Raw::SHT_SYMTAB)) = Some(tab),
+        get_names: e.shdrs.get(tab.sh_link) = Some(names),
+        layout: ((names.sh_type == Elf::Raw::SHT_STRTAB) && (tab.sh_entsize == 24)) = true,
+        size: tab.sh_size = count * 24,
+        found: e.shdrs.fold_filter(λ s => ((s.sh_type == 9) || (s.sh_type == Elf::Raw::SHT_RELA))
+            && (s.sh_info == i)) = patches,
+    ): Tables::elf_directory(e, i, 6) = Some(Tables::mk(i, labels.sh_offset + code.sh_name, code.sh_offset,
+        code.sh_size, tab.sh_offset, count, names.sh_offset, names.sh_size, start, rows))
+    {
+        have ⟨length, rem⟩ := div_mod_unique(n := tab.sh_size, 24, count, 0, by omega, by decide);
+        rw(Tables::elf_directory, kind, Option::bind_ret_l, get_code, Option::bind_ret_l,
+            get_labels, Option::bind_ret_l, labels_ok, Option::bind_ret_l, code_ok, Option::bind_ret_l,
+            unique, Option::bind_ret_l, get_names, Option::bind_ret_l, layout, rem, Option::bind_ret_l, found, length);
+        have result: edits(e, patches).bind(λ pair =>
+            Some(Tables::mk(i, labels.sh_offset + code.sh_name, code.sh_offset, code.sh_size, tab.sh_offset, count,
+                names.sh_offset, names.sh_size, pair.fst, pair.snd))) =
+            Some(Tables::mk(i, labels.sh_offset + code.sh_name, code.sh_offset, code.sh_size, tab.sh_offset, count,
+                names.sh_offset, names.sh_size, start, rows)) := { rw(correct); Refl() };
+        result
     }
 
     theorem text(
@@ -54,10 +133,7 @@ namespace C::Object::Directory::Elf64 {
     ): Tables::elf_directory(e, i, 6) = Some(Tables::mk(i, labels.sh_offset + code.sh_name, code.sh_offset,
         code.sh_size, tab.sh_offset, count, names.sh_offset, names.sh_size, 0, 0))
     {
-        have ⟨length, rem⟩ := div_mod_unique(n := tab.sh_size, 24, count, 0, by omega, by decide);
-        rw(Tables::elf_directory, kind, Option::bind_ret_l, get_code, Option::bind_ret_l,
-            get_labels, Option::bind_ret_l, labels_ok, Option::bind_ret_l, code_ok, Option::bind_ret_l,
-            unique, Option::bind_ret_l, get_names, Option::bind_ret_l, layout, rem, Option::bind_ret_l, clear, length);
-        Refl()
+        with_patches(e, i, code, labels, tab, names, count, [], 0, 0, Refl(),
+            kind, get_code, get_labels, labels_ok, code_ok, unique, get_names, layout, size, clear)
     }
 }
