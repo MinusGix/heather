@@ -1,0 +1,43 @@
+// The original find_byte has a short-circuit guard. An empty
+// array supplies no read evidence, even for its first byte.
+export import self::condition;
+export import examples::c::loaded;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Calculation::Guards {
+    theorem empty(c: u8): Imported::find_byte.Ends(([], 0, c, ()), Ok(0)) {
+        let f := Imported::find_byte;
+        let args: Args(f.sig) := ([], 0, c, ());
+        f.ran(args, 0).step(State::running(1, (Some(0), ())), c_assign(f, args, (None, ()), 0))
+            .step(_, by c_branch(f, args, (Some(0), ()), 1))
+            .step(State::stopped(Ok(0)), c_ret(f, args, (Some(0), ()), 3))
+    }
+
+    theorem next(
+        xs: List<u8>, n, i: u64, x, c: u8,
+        inst at: Tactic::Query::Found(xs.get(i.to_nat()), x),
+    ): Imported::find_byte.Step((xs, n, c, ()), State::running(1, (Some(i), ())),
+        State::running(if Bool::and(i.unsigned_lt_bit(n), ! x.resize(32).eq_bit(c.resize(32))) { 2 } else { 3 }, (Some(i), ())))
+    {
+        c_branch(Imported::find_byte, (xs, n, c, ()), (Some(i), ()), 1)
+    }
+
+    fn s → Scope { Scope::mk([Param::array(32)], []) }
+
+    fn zero → Expr(s, 32) { Expr::literal(32, 0) }
+
+    fn always → Test(s) { Test::equal(32, zero, zero) }
+
+    fn read → Test(s) { Test::greater(32, Expr::load(32, 32, HList::In::of_get(0), zero), zero) }
+
+    theorem outside: read.eval(([], ()), ()) = Err(Fault::outside(0, 0)) { Refl() }
+
+    theorem skip: Test::either(always, read).eval(([], ()), ()) = Ok(true) {
+        c_condition(([], ()), (), Test::either(always, read))
+    }
+
+    theorem take: Test::either(Test::neg(always), read).eval(([], ()), ()) = Err(Fault::outside(0, 0)) { Refl() }
+}

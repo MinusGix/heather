@@ -47,10 +47,40 @@ namespace C::Calculation::Tests {
 """
 
 
+GUARDS = """import examples::c::tactic::condition_tests;
+import std::core::result;
+
+namespace C::Calculation::Guards {
+    theorem eager: Test::either(Test::neg(always), read).eval(([], ()), ()) = Ok(true) {
+        c_condition(([], ()), (), Test::either(Test::neg(always), read))
+    }
+
+    theorem reversed: Test::both(read, Test::neg(always)).eval(([], ()), ()) = Ok(false) {
+        c_condition(([], ()), (), Test::both(read, Test::neg(always)))
+    }
+
+    theorem unbounded(c: u8): Imported::find_byte.Step(([], 1, c, ()), State::running(1, (Some(0), ())),
+        State::running(3, (Some(0), ()))) {
+        by c_branch(Imported::find_byte, ([], 1, c, ()), (Some(0), ()), 1, bit := false)
+    }
+
+    theorem unreadable(c: u8): Imported::find_byte.Step(([], 0, c, ()), State::running(3, (None, ())),
+        State::stopped(Ok(0))) {
+        by c_ret(Imported::find_byte, ([], 0, c, ()), (None, ()), 3)
+    }
+}
+"""
+
+
 def exercise(tmp):
     bad = ["over", "uninitialized", "other", "next", "branch", "sum"]
     messages = refuses(tmp / "calculation.hthr", MISSING, bad, marker="c_assign")
     for name, message in zip(bad, messages, strict=True):
         expected = "Tactic::Query::Found" if name == "branch" else "Calculation::Evaluates"
         require(message.startswith(f"there is no instance of `C::{expected}"), message)
-    return len(bad)
+    guards = ["eager", "reversed", "unbounded", "unreadable"]
+    messages = refuses(tmp / "conditions.hthr", GUARDS, guards, marker="c_condition")
+    for name, message in zip(guards, messages, strict=True):
+        expected = "Evaluates" if name == "unreadable" else "Condition"
+        require(message.startswith(f"there is no instance of `C::Calculation::{expected}"), message)
+    return len(bad) + len(guards)

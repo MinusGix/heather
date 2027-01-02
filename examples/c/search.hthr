@@ -20,9 +20,7 @@ namespace C::Search {
             First::test(xs, n, c, i, inside, xs[i], byte)
         } else {
             have high: i.unsigned_lt_bit(n) = false := Decide::bit_of_not(Nat::le_decide, inside);
-            have limit := First::limits(xs, n, c, i);
-            rw(high) in limit;
-            Function::branch_step(f := Imported::find_byte, 1, 2, 3, Test::short(First::different, limit))
+            First::stop(xs, n, c, i, high := ⟨high⟩)
         }
     }
 

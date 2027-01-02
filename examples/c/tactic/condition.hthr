@@ -1,0 +1,173 @@
+// Prove the condition actually evaluated at a branch. When the first
+// operand decides && or ||, the second may even be an invalid read.
+export import self::fetch;
+export import examples::c::first::tests;
+import std::core::bool;
+import std::num::nat;
+import std::core::option;
+import std::core::result;
+import std::tactic::ground;
+
+namespace C::Calculation {
+    class Condition(s: Scope, args: s.Values(), env: s.Env(), t: Test(s), bit: Bool) {
+        eq: t.eval(args, env) = Ok(bit),
+    }
+
+    inst fn below(
+        { s: Scope },
+        { args: s.Values() },
+        { env: s.Env() },
+        { w: ℕ },
+        { a, b: Expr(s, w) },
+        { x, y: BitVec(w) },
+        inst left: Evaluates(s, args, env, w, a, x),
+        inst right: Evaluates(s, args, env, w, b, y),
+    ) → Condition(s, args, env, Test::less(w, a, b), x.unsigned_lt_bit(y)) {
+        Condition::mk(Test::compared(left.eq, right.eq))
+    }
+
+    inst fn above(
+        { s: Scope },
+        { args: s.Values() },
+        { env: s.Env() },
+        { w: ℕ },
+        { a, b: Expr(s, w) },
+        { x, y: BitVec(w) },
+        inst left: Evaluates(s, args, env, w, a, x),
+        inst right: Evaluates(s, args, env, w, b, y),
+    ) → Condition(s, args, env, Test::greater(w, a, b), y.unsigned_lt_bit(x)) {
+        Condition::mk(by ground(Test::eval, Test::evaluate, Expr::eval, left.eq, right.eq))
+    }
+
+    inst fn equal(
+        { s: Scope },
+        { args: s.Values() },
+        { env: s.Env() },
+        { w: ℕ },
+        { a, b: Expr(s, w) },
+        { x, y: BitVec(w) },
+        inst left: Evaluates(s, args, env, w, a, x),
+        inst right: Evaluates(s, args, env, w, b, y),
+    ) → Condition(s, args, env, Test::equal(w, a, b), x.eq_bit(y)) {
+        Condition::mk(Test::matched(left.eq, right.eq))
+    }
+
+    // Unsigned promotions of both operands preserve equality.
+    inst fn promoted(
+        { s: Scope },
+        { args: s.Values() },
+        { env: s.Env() },
+        { w, k: ℕ },
+        { a, b: Expr(s, k) },
+        { x, y: BitVec(k) },
+        inst fits: Yes(Nat::le_bool(k, w)),
+        inst left: Evaluates(s, args, env, k, a, x),
+        inst right: Evaluates(s, args, env, k, b, y),
+    ) → Condition(s, args, env, Test::equal(w, Expr::convert(k, w, a), Expr::convert(k, w, b)), x.eq_bit(y)) {
+        Condition::mk({
+            have test := Test::matched(Expr::converted(left.eq, w), Expr::converted(right.eq, w));
+            rw(BitVec::resize_eq_bit(k, w, le_of_leb(fits.eq), x, y)) in test;
+            test
+        })
+    }
+
+    inst fn opposite(
+        { s: Scope },
+        { args: s.Values() },
+        { env: s.Env() },
+        { a: Test(s) },
+        { p: Bool },
+        inst left: Condition(s, args, env, a, p),
+    ) → Condition(s, args, env, Test::neg(a), ! p) {
+        Condition::mk(Test::flipped(left.eq))
+    }
+
+    inst fn either(
+        { s: Scope },
+        { args: s.Values() },
+        { env: s.Env() },
+        { a, b: Test(s) },
+        { p, q: Bool },
+        inst left: Condition(s, args, env, a, p),
+        inst right: Condition(s, args, env, b, q),
+    ) → Condition(s, args, env, Test::either(a, b), Bool::or(p, q)) {
+        Condition::mk({
+            match p {
+                true => by ground(Test::eval, Test::evaluate, left.eq, right.eq),
+                false => by ground(Test::eval, Test::evaluate, left.eq, right.eq),
+            }
+        })
+    }
+
+    class Fixed(p, b: Bool) {
+        eq: p = b,
+    }
+
+    inst fn fixed({ p: Bool }) → Fixed(p, p) { Fixed::mk(Refl()) }
+
+    inst fn skip_or(
+        { s: Scope },
+        { args: s.Values() },
+        { env: s.Env() },
+        { a, b: Test(s) },
+        { p: Bool },
+        inst left: Condition(s, args, env, a, p),
+        inst known: Fixed(p, true),
+    ) → Condition(s, args, env, Test::either(a, b), true) {
+        Condition::mk(by ground(Test::eval, Test::evaluate, left.eq, known.eq))
+    }
+
+    inst fn both(
+        { s: Scope },
+        { args: s.Values() },
+        { env: s.Env() },
+        { a, b: Test(s) },
+        { p, q: Bool },
+        inst left: Condition(s, args, env, a, p),
+        inst right: Condition(s, args, env, b, q),
+    ) → Condition(s, args, env, Test::both(a, b), Bool::and(p, q)) {
+        Condition::mk({
+            match p {
+                true => by ground(Test::eval, Test::evaluate, left.eq, right.eq),
+                false => by ground(Test::eval, Test::evaluate, left.eq, right.eq),
+            }
+        })
+    }
+
+    inst fn skip_and(
+        { s: Scope },
+        { args: s.Values() },
+        { env: s.Env() },
+        { a, b: Test(s) },
+        { p: Bool },
+        inst left: Condition(s, args, env, a, p),
+        inst known: Fixed(p, false),
+    ) → Condition(s, args, env, Test::both(a, b), false) {
+        Condition::mk(by ground(Test::eval, Test::evaluate, left.eq, known.eq))
+    }
+}
+
+theorem c_condition(
+    { s: C::Scope }, args: s.Values(), env: s.Env(), t: C::Test(s), { bit: Bool },
+    inst test: C::Calculation::Condition(s, args, env, t, bit),
+): t.eval(args, env) = Ok(bit) {
+    test.eq
+}
+
+theorem c_branch(
+    f: C::Function, args: C::Args(f.sig), env: C::Locals(f.sig), pc: ℕ, { yes, no: ℕ }, { t: C::Test(f.sig.scope()) },
+    { bit: Bool },
+    inst found: C::Tactic::Query::Found(f.code.get(pc), C::Instruction::branch(t, yes, no)),
+    inst test: C::Calculation::Condition(f.sig.scope(), args, env, t, bit),
+): f.Step(args, C::State::running(pc, env), C::State::running(if bit { yes } else { no }, env)) {
+    C::Function::branch_step(f := f, pc, yes, no, test.eq, found.eq)
+}
+
+theorem c_ret(
+    f: C::Function, args: C::Args(f.sig), env: C::Locals(f.sig), pc: ℕ, { e: C::Expr(f.sig.scope(), f.sig.result) },
+    { x: BitVec(f.sig.result) },
+    inst found: C::Tactic::Query::Found(f.code.get(pc), C::Instruction::ret(e)),
+    inst value: C::Calculation::Evaluates(f.sig.scope(), args, env, f.sig.result, e, x),
+): f.Step(args, C::State::running(pc, env), C::State::stopped(Ok(x))) {
+    by ground(C::Function::Step, C::Function::next, found.eq, value.eq)
+}

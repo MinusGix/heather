@@ -32,6 +32,8 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | --- | --- | --- |
 | Calculate a typed expression | `c_calculate(args, env, e)` | [High bit](calculate_tests.hthr) checks the shift count against both its type and the width of the left operand. |
 | Advance through a local assignment | `c_assign(f, args, env, pc)` | [Two reads](#prove-an-accumulator-update) can use the same fact. A different array or index needs its own evidence. |
+| Evaluate a guard | `c_condition(args, env, t)` | A [short circuit](#take-a-branch-without-an-array-read) can skip an invalid read. |
+| Take a branch or return | `c_branch(f, args, env, pc)` and `c_ret(f, args, env, pc)` | [The empty search](condition_tests.hthr) proves three steps using the same arguments. |
 | A field or nested field is live and in bounds | `by c_region(g)` | [Read and write](objects.hthr) from a containing grant `g`. Cannot upgrade a read grant to write. |
 | The allocation map gives the live block and its size | `by c_block(size, live)` | [Examples](block_tests.hthr) check the u64 bound, offset, extent and write flag. [Worker request](../threadpool/README.md#construct-a-request-from-its-initial-bytes) avoids expanding the concrete size in the reference kernel. |
 | Check decimal byte codes | `by c_scan_codes(pieces, leading)` | [Use each byte as a number](#check-each-byte-as-a-number) while checking the same parser and exact file bytes. |
@@ -1238,3 +1240,32 @@ The two examples replayed 3,719 entries in both kernels at 40 million
 steps per declaration. [Eleven negative tests](../pick_checks.py)
 include reversed comparison operands, a signed comparison, a copy to
 the wrong register, entry under the other ABI and a missing RET.
+
+## Take a branch without an array read
+
+The [search loop](../loaded.hthr) tests `i < n && xs[i] != c`.
+Given a proof that the bound test is false, prove the exit step
+without supplying an element at index `i`. This works for arbitrary
+arrays, including an empty array at index zero.
+
+```hthr
+theorem stop(xs: List<u8>, n: u64, c: u8, i: u64,
+    inst high: Calculation::Fixed(i.unsigned_lt_bit(n), false),
+): Imported::find_byte.Step(args(xs, n, c), pc(1, i), pc(3, i)) {
+    by c_branch(Imported::find_byte, args(xs, n, c), locals(i), 1, bit := false)
+}
+```
+
+[The instruction rule](condition.hthr) looks up the branch and both
+destinations in the function. The `bit` argument specifies the path to
+prove. Omit it to get a symbolic destination. The [expression rule](fetch.hthr)
+requires evidence for each read that actually occurs. It also proves that
+comparing two bytes after widening them to 32 bits gives the same answer
+as comparing the bytes directly. This requires the width inequality.
+
+See [the whole search proof](../search.hthr) and [both sides of a
+short circuit](condition_tests.hthr). The latter proves that an expression
+which faults alone is harmless when skipped by `||`. Putting the fault
+first, or making the left operand false, requires the read again.
+[Negative tests](../calculation_checks.py) also try a nonempty bound
+on an empty array and a return from an uninitialized slot.

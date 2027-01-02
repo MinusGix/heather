@@ -61,7 +61,8 @@ namespace C::First {
         ): (Match(xs, c, i) ∧ reports(xs, n, c, Ok(i))) ∨ (¬Match(xs, c, i) ∧ head(xs, n, c, i + 1)) {
             have reached := below_bound(xs, n, c, i, low, at);
             have here: xs.get(i.to_nat()) = Some(xs[i]) := at_nth(xs, i.to_nat(), by omega);
-            have branch := Function::branch_step(f := Imported::wrong_exit, 2, 3, 4, bytes(xs, n, c, i, xs[i], here));
+            have branch :=
+                Function::branch_step(f := Imported::wrong_exit, 2, 3, 4, bytes(xs, n, c, i, xs[i], here := ⟨here⟩));
             if yes: xs[i] = c {
                 have same: xs[i].eq_bit(c) = true := Decide::bit_of(BitVec::eq_decide, yes);
                 rw(same) in branch;
