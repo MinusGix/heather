@@ -1,0 +1,32 @@
+// Select a typed postcondition by name and value. A caller can ignore
+// the order of generated fields in both source and machine results.
+export import self::member;
+export import examples::c::record::certified;
+import std::data::list::annotate;
+import std::data::list::list;
+
+namespace C::Source::Records {
+    theorem Each::lookup(
+        { qs: Questions }, { P: Text → Reading → Sort },
+        claims: Each(qs, P),
+        { entry: Text × Reading },
+        at: entry ∈ qs,
+    ): P(entry.fst, entry.snd) {
+        match qs generalizing (claims, at) {
+            [] => match at {},
+            [q, .._] with (rest) => match at {
+                Inl(same) => { rw(same); claims.left },
+                Inr(later) => rest(claims.right, later),
+            },
+        }
+    }
+}
+
+theorem c_result(
+    { model: C::DataModel }, { src, q: C::Source::Text }, { a: C::Source::Records::Args }, { s: C::Store::Space },
+    { m: C::Store::Pointers::Heap }, { fs: C::Source::Records::Named::Fields }, { x: C::Source::Records::Reading },
+    h: C::Source::Records::Named::Done(model, src, a, s, m, fs),
+    inst pick: C::Tactic::Query::Pick(C::Source::Records::Named::after(fs), (q, x)),
+): C::Source::Records::Member(model, src, a, h.out, q, x) {
+    C::Source::Records::Each::lookup(P := C::Source::Records::Member(model, src, a, h.out), h.fields, pick.at)
+}

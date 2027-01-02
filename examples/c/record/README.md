@@ -113,6 +113,57 @@ value of the same type or reverse a counter update. The original C
 input remains fixed. Both selected proofs replayed with zero axioms
 or gaps.
 
+### Ask whether the counter increased
+
+The generated contract also updates a status, callback and pointer.
+Suppose only the counter matters to this caller. [A source client](count.inc)
+asks for the typed value `x + 1` in the output of `old_result`.
+
+```heather
+by c_result(Inferred::old_result(a, x, s, m, live, ⟨known, Triv⟩))
+```
+
+[`c_result`](../tactic/source_result.hthr) finds the matching selector
+and typed value in the final reads. `known` supplies the old counter.
+There is no need to count how many assignments come before it. The
+following command tests both widths with no machine objects.
+
+```sh
+python3 examples/c/record_edits.py examples/c/record/before.c --infer \
+  --client examples/c/record/count.inc --out target/count-source \
+  --prove C::Source::Records::Comparison::LP64::count \
+  --prove C::Source::Records::Comparison::LLP64::count
+```
+
+For [the compiled case](count_call.inc), supply the declared arguments
+and call conditions. The whole proof body is
+
+```heather
+have call := InferredCall::old_call(a, x, v, s, map, interface, old.signature_of(declared), args);
+by c_read_return(call.returns(own, m, start, live, ⟨known, Triv⟩))
+```
+
+[`c_read_return`](../tactic/read_result.hthr) keeps the full return
+guarantee. Its `observed` component contains both a typed source read
+and the same word in the returned machine memory. Use `c_observed(h)`
+directly when you already have the final state and a proof `h` of
+`Named::Finished`.
+
+```sh
+python3 examples/c/record_edits.py examples/c/record/before.c --infer \
+  --compile all --require-both --out target/count-call \
+  --client examples/c/record/count.inc \
+  --client examples/c/record/count_imports.inc \
+  --prove C::Source::Records::Comparison::LP64::count \
+  --prove C::Source::Records::Comparison::LLP64::count \
+  --each-object examples/c/record/count_call.inc --prove-each count_at_return
+```
+
+Both kernels checked the claim at both widths and on all five
+objects. Changing `x + 1` to `x + 2` in the conclusions failed in all
+seven cases. The [source regression](../record_checks.py) also tests
+an incorrect argument, base object, field width and member name.
+
 ## Read the whole source file
 
 [before.c](before.c) and [after.c](after.c) contain the two assignments

@@ -1,0 +1,44 @@
+// Keep the full return proof and project one application-specific
+// result into the returned heap and the machine memory.
+export import self::source_result;
+export import examples::c::record::ready;
+import x86::Thread::Pieces;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+theorem c_observed(
+    { t: C::Object::Target }, { src, id, q: C::Source::Text }, { a: C::Source::Records::Args },
+    { fs: C::Source::Records::Named::Fields }, { x: C::Source::Records::Reading }, { s: C::Store::Space },
+    { m: C::Store::Pointers::Heap }, { map: C::Object::Transfer::Layout(s) }, { v, u: View },
+    h: C::Source::Records::Named::Finished(t, src, a, id, fs, s, m, map, v, u),
+    inst pick: C::Tactic::Query::Pick(C::Source::Records::Named::after(fs), (q, x)),
+):
+    C::Source::Records::Observed(C::Source::Records::Call::model(t), src, a, h.returned.call.source.out, s, map, u.mem, q, x)
+{
+    C::Source::Records::Each::lookup(
+        P := C::Source::Records::Observed(C::Source::Records::Call::model(t), src, a, h.returned.call.source.out, s, map, u.mem),
+        h.returned.fields, pick.at,
+    )
+}
+
+namespace C::Source::Records::Named {
+    struct ReadBack(t: Object::Target, src: Text, a: Args, id: Text, fs: Fields,
+        s: Store::Space, m: Store::Pointers::Heap, map: Object::Transfer::Layout(s), v: View,
+        query: Text, x: Reading, u: View) {
+        finished: Finished(t, src, a, id, fs, s, m, map, v, u),
+        observed: Observed(Call::model(t), src, a, finished.returned.call.source.out, s, map, u.mem, query, x),
+    }
+}
+
+theorem c_read_return(
+    { t: C::Object::Target }, { src, id, q: C::Source::Text }, { a: C::Source::Records::Args },
+    { fs: C::Source::Records::Named::Fields }, { x: C::Source::Records::Reading }, { s: C::Store::Space },
+    { m: C::Store::Pointers::Heap }, { map: C::Object::Transfer::Layout(s) }, { v: View }, { own: Rights },
+    back: Eventually(own, C::Source::Records::Named::Finished(t, src, a, id, fs, s, m, map, v), v),
+    inst pick: C::Tactic::Query::Pick(C::Source::Records::Named::after(fs), (q, x)),
+): Eventually(own, C::Source::Records::Named::ReadBack(t, src, a, id, fs, s, m, map, v, q, x), v) {
+    Eventually::weaken(own := own, v := v,
+        P := C::Source::Records::Named::Finished(t, src, a, id, fs, s, m, map, v),
+        Q := C::Source::Records::Named::ReadBack(t, src, a, id, fs, s, m, map, v, q, x), back,
+        λ _ h => C::Source::Records::Named::ReadBack::mk(h, c_observed(h, pick := pick)))
+}

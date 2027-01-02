@@ -224,12 +224,38 @@ def inference(tmp):
     parts, roots, report = record_infer.proof(proposals, False, [])
     require([f["field"] for f in report["lp64"]["fields"]] == ["head->next", "head->count"], report)
     require(roots == [PREFIX + "LP64::Inferred::" + g for g in ("original", "old_result")], roots)
-    source = out / "contracts.hthr"
-    source.write_text(parts[source.name])
+    (out / "contracts.hthr").write_text(parts["contracts.hthr"])
+    header = """import self::comparison;
+import self::contracts;
+import examples::c::tactic::source_result;
+import std::core::option;
+import std::data::bitvec::resize;
+
+namespace C::Source::Records::Comparison::LP64 {
+"""
+    lookup = """    theorem copied_count(a: Args, s: Store::Space, m: Store::Pointers::Heap,
+        live: Named::Writable(model, Old::Expanded::file, a, s, b"head")):
+        Member(model, Old::Expanded::file, a, Inferred::old_result(a, s, m, live, Triv).out,
+            b"head->count", Init::Input::unsigned(4, a.words(b"n").resize(32)))
+    {
+        by c_result(Inferred::old_result(a, s, m, live, Triv))
+    }
+"""
+    source = out / "use.hthr"
+    source.write_text(header + lookup + "}\n")
     wire = source.with_suffix(".k1")
     check(source, wire=wire, arena_fuel=3_000_000_000)
+    roots.append(PREFIX + "LP64::copied_count")
     slice_proof(source, wire, [*base, *roots], allow_partial=False, ref_fuel=250_000_000)
     rejected = record_infer.controls(out, proposals, False)
+    wrong = {"wrong_input": ('b"n"', 'b"other"'), "wrong_record": ("head->", "tail->"),
+             "wrong_width": ("unsigned(4,", "unsigned(8,"), "wrong_member": ("head->count", "head->next")}
+    bad = ""
+    for key, (old, new) in wrong.items():
+        variant = lookup.replace("copied_count", key).replace(old, new)
+        bad += variant.replace("resize(32)", "resize(64)") if key == "wrong_width" else variant
+    errors = refuses(out / "wrong_read.hthr", header + bad + "}\n", list(wrong), marker="c_result")
+    require(all("there is no instance" in e for e in errors), errors)
     for body, reason in [(b"head->next=tail; tail->count=n;", "one destination"),
                          (b"head->count=n; head->count++;", "distinct destination")]:
         try:
@@ -238,7 +264,7 @@ def inference(tmp):
             require(reason in str(exc), exc)
         else:
             raise RuntimeError(f"expected to reject contract inference for {body!r}")
-    return len(rejected) + 2
+    return len(rejected) + len(errors) + 2
 
 
 def parameters(tmp):
