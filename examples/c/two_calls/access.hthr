@@ -1,0 +1,65 @@
+// Lift a live allocation separation argument to each call's exact
+// machine footprint. Only the touched field bytes require write access.
+export import examples::c::record::mapped;
+export import examples::c::record::handoff;
+export import examples::c::writes::stack;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Pieces;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Named {
+    fn AtAddress(bin: Binary, own: Rights, pc: Linear) → Sort {
+        let i := bin.image;
+        CPU::Supports(i.features, own) ∧ own.Holds(pc, i.file.drop(i.start).take(i.length))
+    }
+
+    fn Permitted(
+        t: Object::Target,
+        task: Invocation,
+        { s: Store::Space },
+        map: Object::Transfer::Layout(s),
+        own: Rights,
+    ) → Sort {
+        OnFields(Call::model(t), task.src, map.at(task.args.base(task.id)), task.fields, λ i => own.writes(i) = true)
+    }
+
+    theorem Entry::make(
+        { t: Object::Target }, { task: Invocation }, { bin: Binary },
+        run: Runs(t, task, bin),
+        { s: Store::Space }, { map: Object::Transfer::Layout(s) }, { own: Rights }, { v: View },
+        sound: Rights::Sound(own),
+        { pc: Linear },
+        code: AtAddress(bin, own, pc),
+        at: v.rip = pc,
+        caller: Called(own, v),
+        writes: Permitted(t, task, map, own),
+        free: map.Excludes(v.top()),
+        live: Writable(Call::model(t), task.src, task.args, s, task.id),
+        { f: Interface },
+        sig: interface_of(Call::model(t), task.src) = Some(f),
+        args: Call::Input::Arguments(map, f, task.args, t, v),
+    ): Entry(t, task, bin, s, map, own, v) {
+        have checked := run(v, s, map, f, sig, args).accesses;
+        Entry::mk(sound, { rw(Call::Image::Loaded, at); code }, caller, writes,
+            checked.contract.mapped(live, map := map, checked.writes.offsets, λ i => v.top().Has(i) → Empty, free),
+            f, sig, args)
+    }
+
+    theorem Ran::home(
+        { t: Object::Target }, { task: Invocation }, { bin: Binary }, { s: Store::Space }, { m: Store::Pointers::Heap },
+        { map: Object::Transfer::Layout(s) }, { v, u: View },
+        h: Ran(t, task, bin, s, m, map, v, u),
+        live: Writable(Call::model(t), task.src, task.args, s, task.id),
+        { own: Rights }, { start: View }, { xs: List<Linear> },
+        frames: Object::Work::Frames(own, start, xs, s, map, m, v.mem),
+    ): Object::Work::Home(own, start, xs, u.mem) {
+        frames.home.after(λ r saved =>
+            h.result.keeps(h.inspected.contract.mapped(live, map := map, h.result.exact,
+                λ i => r.Has(i) → Empty, frames.private(r, saved))))
+    }
+}

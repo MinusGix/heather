@@ -1,0 +1,49 @@
+// The caller passes its incoming arguments unchanged to the first
+// service and the third argument alone to the second. The two formal
+// parameter names can be different.
+export import self::tail;
+export import self::access;
+export import examples::c::tactic::forward_record;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Object {
+    fn Target::third(t: Target, v: View) → Linear {
+        match t {
+            sysv => v.gpr.rdx,
+            windows => v.gpr.r8,
+        }
+    }
+
+    theorem TwoCalls::Form::third(k: TwoCalls::Form, v: View): k.argument(v) = k.abi().third(v) {
+        match k {
+            _ => Refl(),
+        }
+    }
+}
+
+namespace C::Source::Records::Named {
+    struct Parameters(t: Object::Target, first, second: Invocation) {
+        left: Interface,
+        right: Interface,
+        one: interface_of(Call::model(t), first.src) = Some(left),
+        two: interface_of(Call::model(t), second.src) = Some(right),
+        pass: (s: Store::Space) → (map: Object::Transfer::Layout(s)) → (v, u: View)
+            → Call::Input::Arguments(map, left, first.args, t, v)
+                → first.args.base(first.id) = second.args.base(second.id)
+                → t.first(u) = t.third(v)
+                → Call::Input::Arguments(map, right, second.args, t, u),
+    }
+
+    theorem Parameters::supply(
+        { t: Object::Target }, { first, second: Invocation }, p: Parameters(t, first, second), { s: Store::Space },
+        { map: Object::Transfer::Layout(s) }, { v, u: View },
+        args: Call::Input::Arguments(map, p.left, first.args, t, v),
+        kept: Call::registers(t, u) = Call::registers(t, v),
+    ): Call::Input::Arguments(map, p.left, first.args, t, u) {
+        rw(Call::Input::Arguments, kept);
+        args
+    }
+}

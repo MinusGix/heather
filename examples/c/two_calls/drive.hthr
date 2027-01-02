@@ -1,0 +1,69 @@
+// A direct call and a tail call in one execution. Use the first
+// return to continue the caller, then let the second return implement
+// the caller's own return. No continuation is assumed from the user.
+export import self::setup;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Pieces;
+import x86::Thread::Rules;
+import x86::Thread::Steps::{ Eventually };
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Named {
+    struct Completed(r: Object::TwoCalls::Routine, first, second: Invocation, left, right: Binary,
+        saved: Questions, s: Store::Space, m: Store::Pointers::Heap, map: Object::Transfer::Layout(s),
+        own: Rights, v, w: View) {
+        entry: View,
+        entered: Object::TwoCalls::Entered(r.form, r.first, v, entry),
+        joined: Joined(r.form.abi(), first, second, left, right, saved, s, m, map, own, entry, w),
+        ret: HasReturned(v, w),
+        extra: Object::Work::extra(r.form.abi(), w) = Object::Work::extra(r.form.abi(), v),
+    }
+
+    fn Driver(
+        r: Object::TwoCalls::Routine,
+        first, second: Invocation,
+        left, right: Binary,
+        saved: Questions,
+        p: Parameters(r.form.abi(), first, second),
+    ) → Sort(1) {
+        (s: Store::Space) → (m: Store::Pointers::Heap) → (map: Object::Transfer::Layout(s)) →
+            (own: Rights) → (v: View) → Setup(r, first, second, left, right, p, s, m, map, own, v)
+                → Eventually(own, Completed(r, first, second, left, right, saved, s, m, map, own, v), v)
+    }
+
+    theorem Chain::drive(
+        { r: Object::TwoCalls::Routine }, { first, second: Invocation }, { left, right: Binary }, { saved: Questions },
+        chain: Chain(Call::model(r.form.abi()), first, second, saved),
+        p: Parameters(r.form.abi(), first, second),
+        begin: Runs(r.form.abi(), first, left),
+        end: Runs(r.form.abi(), second, right),
+    ): Driver(r, first, second, left, right, saved, p) {
+        λ s m map own v h => {
+            let k := r.form;
+            let goal := Completed(r, first, second, left, right, saved, s, m, map, own, v);
+            have start := r.enter(v, h.ready.program, h.ready.caller.up, h.ready.save, h.ready.room);
+            Eventually::then(own := own, v := v, P := Object::TwoCalls::Entered(k, r.first, v), Q := goal,
+                start, λ u entered => {
+                    have frames := h.ready.nested(h.memory, entered);
+                    have first_call := h.start(begin, entered).execute(begin, frames.rep, h.live, h.initial);
+                    Eventually::then(own := own, v := u, P := Ran(k.abi(), first, left, s, m, map, u), Q := goal,
+                        first_call, λ z before => {
+                            have ret := before.result.returned.call;
+                            have resume := c_callee(f := k.frame(), fields := k.held, entered.at,
+                                entered.stable, entered.held, ret.ret, ret.extra);
+                            have run :=
+                                r.forward(v, z, h.ready.program, h.ready.lands, resume, before.home(h.live, frames));
+                            Eventually::then(own := own, v := z, P := Object::TwoCalls::Forwarded(r, v, z), Q := goal,
+                                run, λ _ at =>
+                                chain.resume(end, h.live, before, h.next(chain, end, at), Q := goal,
+                                    λ w after joined => {
+                                        have last := after.result.returned.call;
+                                        Eventually::now(w, Completed::mk(u, entered, joined,
+                                            at.outer.back(last.ret), last.extra.trans(at.outer.extra)))
+                                    }))
+                        })
+                })
+        }
+    }
+}

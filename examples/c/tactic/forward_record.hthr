@@ -1,0 +1,49 @@
+// Pass one record parameter to a unary function. Check its position in
+// both signatures. A register equation alone does not identify an object.
+export import self::position;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::equal;
+import std::tactic::say;
+import std::text::string;
+import x86::Thread::Pieces;
+import x86::Thread::View::{ View };
+
+namespace C::Source::Records::Call {
+    class Single(id: Text, ps: List<Parameter>) {
+        arguments: (s: Store::Space) → (map: Object::Transfer::Layout(s)) → (a: Args) → (f: Interface)
+            → f.roots().any(λ r => r.id == id) = true
+                → (t: Object::Target) → (v: View)
+            → t.first(v) = map.at(a.base(id))
+                → Input::Supplied(map, f, a, ps, registers(t, v)),
+    }
+
+    inst fn single(
+        { id, tag: Text },
+        { ty: Type },
+        { roots: List<Init::Root<Text>> },
+    ) → Single(id, [Parameter::mk(id, ty, Init::Kind::pointer(tag), roots)]) {
+        Single::mk(λ s map a f root t v eq => {
+            have at: t.first(v) = map.encode(f.env(a).value(id)) := { rw(Interface::env, root); eq };
+            match t {
+                _ => ⟨at, Triv⟩,
+            }
+        })
+    }
+}
+
+theorem c_forward_record(
+    { s: C::Store::Space }, { map: C::Object::Transfer::Layout(s) }, { f, g: C::Source::Records::Interface },
+    { a, b: C::Source::Records::Args }, { t: C::Object::Target }, { v, u: View }, { id, other: C::Source::Text },
+    { reg: Linear },
+    args: C::Source::Records::Call::Input::Arguments(map, f, a, t, v),
+    same: a.base(id) = b.base(other),
+    moved: t.first(u) = reg,
+    inst p: C::Source::Records::Call::Position(id, f.params, C::Source::Records::Call::registers(t, v), reg),
+    inst q: C::Source::Records::Call::Single(other, g.params),
+    source: OrSay(f.roots().any(λ r => r.id == id) = true, "source argument is not a record pointer") := by compute,
+    dest: OrSay(g.roots().any(λ r => r.id == other) = true, "destination is not a record pointer") := by compute,
+): C::Source::Records::Call::Input::Arguments(map, g, b, t, u) {
+    q.arguments(s, map, b, g, dest, t, u,
+        moved.trans(p.address(s, map, a, f, source, args)).trans(cong_fn(map.at, same)))
+}

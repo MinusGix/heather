@@ -1,0 +1,83 @@
+// Obligations at the outer call. The only initial memory relation
+// is on entry to the caller. No code or heap is supplied for the
+// moment between the two returns.
+export import self::parameters;
+import std::core::option;
+import std::data::list::list;
+import x86::Thread::Calls;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Program;
+import x86::Thread::Ranges;
+import x86::Thread::View::{ View };
+
+namespace C::Object::TwoCalls {
+    struct Available(r: Routine, s: Store::Space, map: Transfer::Layout(s), own: Rights, v: View) {
+        program: Program(own, v.rip, r.form.code(r.a, r.b)),
+        caller: Called(own, v),
+        save: Work::begin(v).Writes(own, r.form.frame().spills(v)),
+        room: Returning::At(own, r.first, v.rip, r.form.frame().sp(v)),
+        lands: r.last.relative(v.rip).to_nat() < 2^47,
+        private: Work::Private(v, r.form.frame().spills(v), map),
+        slot: map.Excludes(r.form.frame().slot(v)),
+    }
+
+    theorem Available::nested(
+        { r: Routine }, { s: Store::Space }, { map: Transfer::Layout(s) }, { own: Rights }, { v: View },
+        h: Available(r, s, map, own, v),
+        { m: Store::Pointers::Heap },
+        memory: map.RepresentsPointers(m, v.mem),
+        { u: View },
+        entered: Entered(r.form, r.first, v, u),
+    ): Work::Frames(own, v, r.form.frame().spills(v), s, map, m, u.mem) {
+        have frame := Work::Frames::start(h.caller, h.save, memory, h.private);
+        r.form.layout(v).fits.nested(frame, h.slot, entered.at)
+    }
+}
+
+namespace C::Source::Records::Named {
+    struct Setup(r: Object::TwoCalls::Routine, first, second: Invocation, left, right: Binary,
+        p: Parameters(r.form.abi(), first, second), s: Store::Space, m: Store::Pointers::Heap,
+        map: Object::Transfer::Layout(s), own: Rights, v: View) {
+        ready: Object::TwoCalls::Available(r, s, map, own, v),
+        begin: AtAddress(left, own, r.first.relative(v.rip)),
+        end: AtAddress(right, own, r.last.relative(v.rip)),
+        writes: Permitted(r.form.abi(), first, map, own),
+        updates: Permitted(r.form.abi(), second, map, own),
+        args: Call::Input::Arguments(map, p.left, first.args, r.form.abi(), v),
+        memory: map.RepresentsPointers(m, v.mem),
+        live: Writable(Call::model(r.form.abi()), first.src, first.args, s, first.id),
+        initial: Initial(Call::model(r.form.abi()), first.src, first.args, m, first.fields),
+    }
+
+    namespace Setup({ r: Object::TwoCalls::Routine }, { first, second: Invocation }, { left, right: Binary },
+        { p: Parameters(r.form.abi(), first, second) }, { s: Store::Space }, { m: Store::Pointers::Heap },
+        { map: Object::Transfer::Layout(s) }, { own: Rights }, { v: View },
+        h: Setup(r, first, second, left, right, p, s, m, map, own, v)) {
+        theorem start(
+            run: Runs(r.form.abi(), first, left),
+            { u: View },
+            entered: Object::TwoCalls::Entered(r.form, r.first, v, u),
+        ): Entry(r.form.abi(), first, left, s, map, own, u) {
+            Entry::make(run, h.ready.program.sound, h.begin, entered.at.pc, entered.at.called(h.ready.room),
+                h.writes, { rw(View::top, entered.at.stack); h.ready.slot }, h.live, p.one,
+                p.supply(h.args, entered.args))
+        }
+
+        theorem next(
+            { saved: Questions },
+            chain: Chain(Call::model(r.form.abi()), first, second, saved), run: Runs(r.form.abi(), second, right),
+            { z, w: View },
+            at: Object::TwoCalls::Forwarded(r, v, z, w),
+        ): Reentered(r.form.abi(), second, right, s, map, own, z, w) {
+            have shared := chain.follows.shared;
+            have args := p.pass(s, map, v, w, h.args, shared.same, at.argument.trans(r.form.third(v)));
+            have clear: map.Excludes(w.top()) := {
+                rw(View::top, at.outer.stack);
+                h.ready.private(v.top(), Inl(Refl()))
+            };
+            Reentered::mk(Entry::make(run, h.ready.program.sound, h.end, at.pc, at.outer.called(h.ready.caller),
+                h.updates, clear, shared.writable(h.live), p.two, args), λ _ _ => { rw(at.memory); Refl() })
+        }
+    }
+}

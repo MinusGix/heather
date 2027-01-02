@@ -27,6 +27,53 @@ def declarations(out, raw, model, name):
     check(path)
 
 
+FORWARD = """import examples::c::tactic::forward_record;
+import examples::c::tactic::resident;
+import x86::Thread::View::{ View };
+"""
+
+SPACE = "C::Source::Records::Comparison::Chain::Registers"
+
+
+def passing(name, abi, src, reg, *, target="Second", dest="p"):
+    return f"""    theorem {name}(s: Store::Space, map: Object::Transfer::Layout(s), a, b: Args, v, u: View,
+        args: Call::Input::Arguments(map, First::LP64::interface, a, Object::Target::{abi}, v),
+        same: a.base(b"{src}") = b.base(b"{dest}"),
+        moved: Object::Target::{abi}.first(u) = v.gpr.{reg}):
+        Call::Input::Arguments(map, {target}::LP64::interface, b, Object::Target::{abi}, u)
+    {{
+        by c_forward_record(args, same, moved)
+    }}"""
+
+
+def resident(name, x, y):
+    return f"""    theorem {name}(v: View, a, b, c, d, x, y: Linear,
+        kept: Object::Work::Resident::mk([a, b], [], v.kept) = Object::Work::Resident::mk([c, d], [], v.kept)):
+        {x} = {y}
+    {{
+        by c_resident(kept)
+    }}"""
+
+
+def forwarding(good):
+    if good:
+        tests = [
+            passing("head", "sysv", "head", "rdi"), passing("tail", "sysv", "tail", "rsi"),
+            passing("win", "windows", "tail", "rdx"), resident("saved", "b", "d"),
+        ]
+    else:
+        tests = [
+            passing("neighbor", "sysv", "head", "rsi"),
+            passing("other_abi", "sysv", "tail", "rdx"),
+            passing("integer", "sysv", "n", "rdx"),
+            passing("wrong_pointer", "windows", "tail", "rdx", dest="q"),
+            passing("extra_args", "sysv", "head", "rdi", target="First", dest="head"),
+            resident("wrong_slot", "b", "c"), resident("absent", "x", "y"),
+        ]
+    return "\n\n".join([f"namespace {SPACE} {{", *tests, "}\n"]), [
+        item.split("(")[0].split()[-1] for item in tests]
+
+
 def exercise(tmp, source, proposal):
     out = tmp / "two_calls"
     out.mkdir()
@@ -44,10 +91,17 @@ def exercise(tmp, source, proposal):
     require(report["lp64"]["saved"] == ["p->next"] and report["lp64"]["supplied"] == [
         dict(previous="head->count", input="p->count", bytes=4)], report)
     path = out / "chain.hthr"
-    path.write_text(code)
+    valid, names = forwarding(True)
+    path.write_text(FORWARD + code + "\n" + valid)
+    goals = [*goals, *(SPACE + "::" + name for name in names)]
     wire = path.with_suffix(".k1")
-    check(path, wire=wire)
+    check(path, wire=wire, arena_fuel=3_000_000_000)
     slice_proof(path, wire, list(dict.fromkeys(roots + extra + goals)), False, ref_fuel=250_000_000)
+
+    wrong_args, names = forwarding(False)
+    errors = refuses(out / "registers.hthr", FORWARD + SOURCE + "\n" + wrong_args, names, marker="c_forward_record")
+    require(all("there is no instance" in error for error in errors), errors)
+    print(f"  rejected {len(names)} incorrect register claims")
 
     # Same complete field layout and tag, a different declaration list.
     more = dict(info, aliases={**info["aliases"], "extra_t": ("unsigned", "uint")})
@@ -99,4 +153,4 @@ def exercise(tmp, source, proposal):
                      "different declarations", "can change a requested field", marker="c_chain")
     require(all("no instance" in error for error in errors[2:6]), errors)
     print(f"  rejected {len(cases)} incorrect links between calls")
-    return len(cases)
+    return len(cases) + len(names)
