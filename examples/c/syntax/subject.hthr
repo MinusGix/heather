@@ -89,22 +89,41 @@ namespace C::Source::Syntax {
                     ∧ ((out: Result<BitVec(s.result), Fault>) → (Flow::Runs(stmt, links, args, out) ↔ out = Ok(value)))
         }
 
+        theorem linked(
+            f: Function,
+            got: q.Reads(f),
+            links: Links(f.sig), args: Args(f.sig), value: BitVec(f.sig.result),
+            ran: f.Linked(links, args, Ok(value)),
+        ): q.Only(f.sig, links, args, value) {
+            have ⟨stmt, closed, seen, same⟩ := q.origin(f, got);
+            let actual := Function::of_body(f.sig, stmt, closed);
+            have here: actual.Linked(links, args, Ok(value)) :=
+                j(same.symm, λ cs _ => Function::mk(f.sig, cs).Linked(links, args, Ok(value)),
+                    ran);
+            let agree := Flow::agrees(stmt, closed, links, args);
+            ⟨stmt, closed, seen, λ out => ⟨
+                λ other => actual.linked_unique(links, args, agree(out).mp(other), here),
+                λ eq => { rw(eq); agree(Ok(value)).mpr(here) },
+            ⟩⟩
+        }
+
         theorem leaf(
             f: Function,
             got: q.Reads(f),
             links: Links(f.sig), args: Args(f.sig), value: BitVec(f.sig.result),
             ran: f.Ends(args, Ok(value)),
         ): q.Only(f.sig, links, args, value) {
-            have ⟨stmt, closed, seen, same⟩ := q.origin(f, got);
-            let actual := Function::of_body(f.sig, stmt, closed);
-            have here: actual.Linked(links, args, Ok(value)) :=
-                j(same.symm, λ cs _ => Function::mk(f.sig, cs).Linked(links, args, Ok(value)),
-                    Flow::link(f, links, args, Ok(value), ran));
-            let agree := Flow::agrees(stmt, closed, links, args);
-            ⟨stmt, closed, seen, λ out => ⟨
-                λ other => actual.linked_unique(links, args, agree(out).mp(other), here),
-                λ eq => { rw(eq); agree(Ok(value)).mpr(here) },
-            ⟩⟩
+            q.linked(f, got, links, args, value, Flow::link(f, links, args, Ok(value), ran))
+        }
+
+        theorem from_body(
+            { s: Signature }, stmt: Statement(s), closed: stmt.closed() = true,
+            got: q.Reads(Function::of_body(s, stmt, closed)),
+            links: Links(s), args: Args(s), value: BitVec(s.result),
+            ran: Flow::Runs(stmt, links, args, Ok(value)),
+        ): q.Only(s, links, args, value) {
+            q.linked(Function::of_body(s, stmt, closed), got, links, args, value,
+                Flow::agrees(stmt, closed, links, args, Ok(value)).mp(ran))
         }
     }
 }

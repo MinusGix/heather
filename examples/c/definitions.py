@@ -23,7 +23,7 @@ import std::data::list::list;
 TYPING = """import examples::c::tactic::translate;
 import examples::c::syntax::subject;
 """
-EXTREMUM = "import examples::c::select::extremum;\n"
+EXTREMUM = "import examples::c::select::answer;\n"
 MODES = {b"default": "external", b"hidden": "hidden", b"internal": "internal", b"protected": "protected"}
 
 
@@ -208,7 +208,7 @@ def typed_body(d, text, *, imports="[]", graph=None, order=None):
         require(order in ORDERS, "unknown order")
         body += f"""
     theorem correct: Select::Extremum(subject, {d.width}, Select::Order::{order}) {{
-        by c_extremum(subject, {d.width}, Select::Order::{order}, {graph}, loaded)
+        by c_extremum_paths(subject, {d.width}, Select::Order::{order}, computed.stmt, closed, loaded)
     }}
 """
     return body

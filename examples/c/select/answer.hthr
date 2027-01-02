@@ -1,0 +1,129 @@
+// Recognize an extremum in the result of following the paths.
+// A guard may settle the answer before either comparison is made.
+export import self::bound;
+export import self::extremum;
+export import examples::c::tactic::paths;
+import std::core::bool;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Select {
+    class Takes(w: ℕ, order: Order, x, y: BitVec(w), p: Bool) {
+        eq: Flow::choose(p, x, y) = order.answer(x, y),
+    }
+
+    inst fn take_low({ w: ℕ }, { x, y: BitVec(w) }) → Takes(w, Order::minimum, x, y, x.unsigned_lt_bit(y)) {
+        Takes::mk(least(x, y))
+    }
+
+    inst fn take_high({ w: ℕ }, { x, y: BitVec(w) }) → Takes(w, Order::maximum, x, y, y.unsigned_lt_bit(x)) {
+        Takes::mk(most(x, y))
+    }
+
+    inst fn inverted(
+        { w: ℕ },
+        { order: Order },
+        { x, y: BitVec(w) },
+        { p: Bool },
+        inst prior: Takes(w, order, y, x, p),
+    ) → Takes(w, order, x, y, ! p) {
+        Takes::mk(swap(p, x, y).trans(prior.eq).trans(order.comm(y, x)))
+    }
+
+    class Decisive(w: ℕ, order: Order, x, y: BitVec(w), p: Bool, z: BitVec(w)) {
+        proof: p = true → z = order.answer(x, y),
+    }
+
+    inst fn first(
+        { w: ℕ },
+        { order: Order },
+        { x, y: BitVec(w) },
+    ) → Decisive(w, order, x, y, x.eq_bit(order.bound(w)), order.bound(w)) {
+        Decisive::mk(order.first(x, y))
+    }
+
+    inst fn last(
+        { w: ℕ },
+        { order: Order },
+        { x, y: BitVec(w) },
+    ) → Decisive(w, order, x, y, y.eq_bit(order.bound(w)), order.bound(w)) {
+        Decisive::mk(order.last(x, y))
+    }
+
+    inst fn either(
+        { w: ℕ },
+        { order: Order },
+        { x, y, z: BitVec(w) },
+        { p, q: Bool },
+        inst a: Decisive(w, order, x, y, p, z),
+        inst b: Decisive(w, order, x, y, q, z),
+    ) → Decisive(w, order, x, y, Bool::or(p, q), z) {
+        Decisive::mk(λ hit => match p {
+            true => a.proof(Refl()),
+            false => b.proof(hit),
+        })
+    }
+
+    class Answer(w: ℕ, order: Order, x, y, result: BitVec(w)) {
+        eq: result = order.answer(x, y),
+    }
+
+    inst fn pick_first(
+        { w: ℕ },
+        { order: Order },
+        { x, y: BitVec(w) },
+        { p: Bool },
+        inst rule: Takes(w, order, x, y, p),
+    ) → Answer(w, order, x, y, Flow::choose(p, x, y)) {
+        Answer::mk(rule.eq)
+    }
+
+    inst fn pick_second(
+        { w: ℕ },
+        { order: Order },
+        { x, y: BitVec(w) },
+        { p: Bool },
+        inst rule: Takes(w, order, y, x, p),
+    ) → Answer(w, order, x, y, Flow::choose(p, y, x)) {
+        Answer::mk(rule.eq.trans(order.comm(y, x)))
+    }
+
+    inst fn early(
+        { w: ℕ },
+        { order: Order },
+        { x, y, z, other: BitVec(w) },
+        { p: Bool },
+        inst rule: Decisive(w, order, x, y, p, z),
+        inst later: Answer(w, order, x, y, other),
+    ) → Answer(w, order, x, y, Flow::choose(p, z, other)) {
+        Answer::mk(match p {
+            true => rule.proof(Refl()),
+            false => later.eq,
+        })
+    }
+
+    class Returns(w: ℕ, order: Order, stmt: Statement(sig(w)), x, y: BitVec(w)) {
+        proof: Flow::Runs(stmt, (), (x, y, ()), Ok(order.answer(x, y))),
+    }
+
+    inst fn paths(
+        { w: ℕ },
+        { order: Order },
+        { stmt: Statement(sig(w)) },
+        { x, y, v: BitVec(w) },
+        { rest: List<Flow::Cursor(sig(w))> },
+        inst run: Flow::Paths(sig(w), (x, y, ()), (), Flow::focus(stmt, []), v, rest),
+        inst value: Answer(w, order, x, y, v),
+    ) → Returns(w, order, stmt, x, y) {
+        Returns::mk({ rw(-value.eq); run.start(()) })
+    }
+}
+
+theorem c_extremum_paths(
+    q: C::Source::Syntax::Subject, w: ℕ, order: C::Select::Order, stmt: C::Statement(C::Select::sig(w)),
+    closed: stmt.closed() = true,
+    parsed: q.Reads(C::Function::of_body(C::Select::sig(w), stmt, closed)),
+    inst all: (x, y: BitVec(w)) → C::Select::Returns(w, order, stmt, x, y),
+): C::Select::Extremum(q, w, order) {
+    λ x y => q.from_body(stmt, closed, parsed, (), (x, y, ()), order.answer(x, y), all(x, y).proof)
+}

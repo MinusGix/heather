@@ -28,6 +28,10 @@ def exercise(tmp):
     pair_result = pair_result.removeprefix(IMPORTS + TYPING + EXTREMUM)
     pieces, roots = [TYPING + EXTREMUM + pair, pair_result], [f"{PREFIX}::Change::elaboration"]
     roots.append(f"{PREFIX}::{root}")
+    guarded = b"uint32_t less(uint32_t a,uint32_t b){if(a==0 || b==0)return 0;return a<b?a:b;}"
+    brief, _, root = semantic([guarded, minimum], [], "minimum", prefix="Guarded")
+    pieces.append(brief.removeprefix(IMPORTS + TYPING + EXTREMUM))
+    roots.append(f"{PREFIX}::{root}")
     for i, data in enumerate((
             b"size_t larger(size_t a,size_t b) { return a <= b ? b : a; }",
             b"static inline unsigned f(unsigned a,unsigned b) { if (a>b) {return a;} else {return b;} }",
@@ -75,8 +79,11 @@ def exercise(tmp):
         (swapped.replace(b">=", b"<="), "minimum"),
         (minimum.replace(b"return b", b"return a"), "minimum"),
         (minimum.replace(b"a < b", b"(a >> 1) < b"), "minimum"),
+        (guarded.replace(b"return 0", b"return 1"), "minimum"),
+        (guarded.replace(b"a==0", b"a==1"), "minimum"),
+        (guarded.replace(b"b==0", b"b!=0"), "minimum"),
     ]
     for i, (data, order) in enumerate(wrong):
         bad, _, _ = semantic([data], [], order)
-        refuses(tmp / f"wrong{i}.hthr", bad, "correct", "C::Select::Correct", marker="c_extremum")
+        refuses(tmp / f"wrong{i}.hthr", bad, "correct", "C::Select::Returns", marker="c_extremum_paths")
     return len(changes) + len(wrong)

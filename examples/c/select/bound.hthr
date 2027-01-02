@@ -1,0 +1,44 @@
+// An unsigned minimum is already determined if either argument
+// is zero. Dually all ones determines a maximum. These laws are
+// independent of the syntax and the machine's branch strategy.
+export import self::order;
+import std::core::bool;
+import std::data::bitvec::order;
+import std::num::nat;
+
+namespace C::Select {
+    fn Order::bound(order: Order, w: ℕ) → BitVec(w) {
+        match order {
+            minimum => BitVec::of_nat(0),
+            maximum => BitVec::all_ones,
+        }
+    }
+
+    theorem Order::absorbs({ w: ℕ }, order: Order, x: BitVec(w)): order.answer(order.bound(w), x) = order.bound(w) {
+        match order {
+            minimum => {
+                have zero: BitVec::of_nat(0, n := w).to_nat() = 0 := by rw(BitVec::of_nat_zero, BitVec::to_nat_zero);
+                BitVec::to_nat_inj({ rw(answer, bound, BitVec::to_nat_umin, zero); by omega })
+            },
+            maximum => {
+                have fits := BitVec::to_nat_le_all_ones(x);
+                BitVec::to_nat_inj({ rw(answer, bound, BitVec::to_nat_umax); by omega })
+            },
+        }
+    }
+
+    theorem Order::first(
+        { w: ℕ }, order: Order, x, y: BitVec(w),
+        hit: x.eq_bit(order.bound(w)) = true,
+    ): order.bound(w) = order.answer(x, y) {
+        rw(BitVec::eq_of_eq_bit(w, x, order.bound(w), hit));
+        order.absorbs(y).symm
+    }
+
+    theorem Order::last(
+        { w: ℕ }, order: Order, x, y: BitVec(w),
+        hit: y.eq_bit(order.bound(w)) = true,
+    ): order.bound(w) = order.answer(x, y) {
+        order.first(y, x, hit).trans(order.comm(y, x))
+    }
+}

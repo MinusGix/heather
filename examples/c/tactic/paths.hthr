@@ -1,0 +1,191 @@
+// Follow a structured statement and its continuation until a return.
+// The certificate records every intermediate cursor, including the
+// actual local values after an assignment and the arm taken at an if.
+export import self::condition;
+export import examples::c::flow::structured;
+import std::core::bool;
+import std::core::option;
+import std::core::result;
+import std::core::relation::core;
+import std::core::relation::transition;
+import std::data::list::list;
+import std::num::nat;
+
+namespace C::Flow {
+    fn visit<A>(step: A → A → Sort, here, before, after: A) → Sort {
+        before = here ∧ step(before, after)
+    }
+
+    theorem counted<A>(
+        step: A → A → Sort, trace: List<A>, before, after: A,
+        ran: ExecuteSteps(visit(step), trace, before, after),
+    ): StarN(step, trace.len(), before, after) {
+        match trace generalizing (before, ran) {
+            [] => ran,
+            [_, .._] with (ih) => {
+                have ⟨next, first, rest⟩ := ran;
+                ⟨next, first.right, ih(next, rest)⟩
+            },
+        }
+    }
+
+    class Paths(
+        s: Signature, args: Args(s), env: Locals(s), action: Focus(s), out: BitVec(s.result), rest: List<Cursor(s)>,
+    ) {
+        finish: (links: Links(s)) → ExecuteSteps(visit(Step(s := s, links, args)), rest,
+            execute(action, args, env), Cursor::stopped(Ok(out))),
+    }
+
+    theorem Paths::steps(
+        { s: Signature }, { args: Args(s) }, { env: Locals(s) }, { a: Statement(s) }, { tail: Tail(s) },
+        { x: BitVec(s.result) }, { rest: List<Cursor(s)> },
+        run: Paths(s, args, env, focus(a, tail), x, rest),
+        links: Links(s),
+    ): ExecuteSteps(visit(Step(s := s, links, args)), [Cursor::ready([a, ..tail], env), ..rest],
+        Cursor::ready([a, ..tail], env), Cursor::stopped(Ok(x)))
+    {
+        ⟨execute(focus(a, tail), args, env), ⟨Refl(), Refl()⟩, run.finish(links)⟩
+    }
+
+    theorem Paths::start(
+        { s: Signature }, { args: Args(s) }, { env: Locals(s) }, { a: Statement(s) }, { tail: Tail(s) },
+        { x: BitVec(s.result) }, { rest: List<Cursor(s)> },
+        run: Paths(s, args, env, focus(a, tail), x, rest),
+        links: Links(s),
+    ): Star(Step(s := s, links, args), Cursor::ready([a, ..tail], env), Cursor::stopped(Ok(x))) {
+        let route := [Cursor::ready([a, ..tail], env), ..rest];
+        ⟨route.len(), counted(Step(s := s, links, args), route, _, _, run.steps(links))⟩
+    }
+
+    inst fn done(
+        { s: Signature },
+        { args: Args(s) },
+        { env: Locals(s) },
+        { e: Expr(s.scope(), s.result) },
+        { x: BitVec(s.result) },
+        inst value: Calculation::Evaluates(s.scope(), args, env, s.result, e, x),
+    ) → Paths(s, args, env, Focus::ret(e), x, []) {
+        Paths::mk(λ links => { rw(execute, value.eq); Refl() })
+    }
+
+    inst fn assigned(
+        { s: Signature },
+        { args: Args(s) },
+        { env: Locals(s) },
+        { w: ℕ },
+        { p: HList::In(s.locals, w) },
+        { e: Expr(s.scope(), w) },
+        { v: BitVec(w) },
+        { a: Statement(s) },
+        { tail: Tail(s) },
+        { x: BitVec(s.result) },
+        { rest: List<Cursor(s)> },
+        inst value: Calculation::Evaluates(s.scope(), args, env, w, e, v),
+        inst later: Paths(s, args, HList::set(F := Local, p, env, Some(v)), focus(a, tail), x, rest),
+    ) → Paths(s, args, env, Focus::set(w, p, e, [a, ..tail]), x,
+        [Cursor::ready([a, ..tail], HList::set(F := Local, p, env, Some(v))), ..rest])
+    {
+        Paths::mk(λ links => { rw(execute, value.eq); later.steps(links) })
+    }
+
+    fn choose<A>(p: Bool, x, y: A) → A { if p { x } else { y } }
+
+    inst fn split(
+        { s: Signature },
+        { args: Args(s) },
+        { env: Locals(s) },
+        { t: Test(s.scope()) },
+        { p: Bool },
+        { a, b: Statement(s) },
+        { first, second: Tail(s) },
+        { x, y: BitVec(s.result) },
+        { yes, no: List<Cursor(s)> },
+        inst test: Calculation::Condition(s.scope(), args, env, t, p),
+        inst left: Paths(s, args, env, focus(a, first), x, yes),
+        inst right: Paths(s, args, env, focus(b, second), y, no),
+    ) → Paths(s, args, env, Focus::branch(t, [a, ..first], [b, ..second]), choose(p, x, y),
+        choose(p, [Cursor::ready([a, ..first], env), ..yes], [Cursor::ready([b, ..second], env), ..no]))
+    {
+        Paths::mk(λ links => {
+            rw(execute, test.eq);
+            match p {
+                true => left.steps(links),
+                false => right.steps(links),
+            }
+        })
+    }
+
+    // A conditional trace may depend on the arguments. Each cursor
+    // records the statement still to run and all initialized locals.
+    struct Execution(s: Signature, stmt: Statement(s), args: Args(s)) {
+        value: BitVec(s.result),
+        trace: List<Cursor(s)>,
+        checked: (links: Links(s)) → ExecuteSteps(visit(Step(s := s, links, args)), trace,
+            initial(stmt), Cursor::stopped(Ok(value))),
+    }
+
+    theorem Execution::duration(
+        { s: Signature }, { stmt: Statement(s) }, { args: Args(s) }, e: Execution(s, stmt, args), links: Links(s),
+    ): StarN(Step(s := s, links, args), e.trace.len(), initial(stmt), Cursor::stopped(Ok(e.value))) {
+        counted(Step(s := s, links, args), e.trace, _, _, e.checked(links))
+    }
+
+    // Move the already executed steps into both arms of a symbolic
+    // branch. Each leaf now reports its full length from entry.
+    class Count<A>(xs: List<A>, prior, total: ℕ) {
+        eq: prior + xs.len() = total,
+    }
+
+    inst fn stop<A>({ n: ℕ }) → Count<A>([], n, n) { Count::mk(by omega) }
+
+    inst fn one_more<A>(
+        { x: A },
+        { xs: List<A> },
+        { prior, n: ℕ },
+        inst rest: Count(xs, Succ(prior), n),
+    ) → Count([x, ..xs], prior, n) {
+        Count::mk({ rw(-rest.eq, List::len); by omega })
+    }
+
+    inst fn alternatives<A>(
+        { p: Bool },
+        { xs, ys: List<A> },
+        { prior, n, m: ℕ },
+        inst left: Count(xs, prior, n),
+        inst right: Count(ys, prior, m),
+    ) → Count(choose(p, xs, ys), prior, choose(p, n, m)) {
+        Count::mk(match p {
+            true => left.eq,
+            false => right.eq,
+        })
+    }
+
+    theorem Execution::cost(
+        { s: Signature }, { stmt: Statement(s) }, { args: Args(s) }, e: Execution(s, stmt, args), links: Links(s),
+        { n: ℕ },
+        inst counted: Count(e.trace, 0, n),
+    ): StarN(Step(s := s, links, args), n, initial(stmt), Cursor::stopped(Ok(e.value))) {
+        have length := counted.eq;
+        rw(-length, add_left_zero);
+        e.duration(links)
+    }
+}
+
+fn c_execute(
+    { s: C::Signature },
+    stmt: C::Statement(s),
+    args: C::Args(s),
+    { out: BitVec(s.result) },
+    { rest: List<C::Flow::Cursor(s)> },
+    inst run: C::Flow::Paths(s, args, HList::tabulate(F := C::Local, λ w => None, s.locals), C::Flow::focus(stmt, []), out, rest),
+) → C::Flow::Execution(s, stmt, args) {
+    C::Flow::Execution::mk(out, [C::Flow::initial(stmt), ..rest], run.steps)
+}
+
+theorem c_paths(
+    { s: C::Signature }, stmt: C::Statement(s), links: C::Links(s), args: C::Args(s), { out: BitVec(s.result) },
+    { rest: List<C::Flow::Cursor(s)> },
+    inst run: C::Flow::Paths(s, args, HList::tabulate(F := C::Local, λ w => None, s.locals), C::Flow::focus(stmt, []), out, rest),
+): C::Flow::Runs(stmt, links, args, Ok(out)) {
+    run.start(links)
+}
