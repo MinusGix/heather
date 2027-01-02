@@ -2,8 +2,8 @@
 // and writes there. This file is ours.
 import std::core::bool::{ impossible_ft, impossible_tf };
 import std::core::loop::{ chain, flip };
+import std::data::bitvec::bits;
 import std::num;
-import std::tactic::bv_decide;
 import x86::Base::Address;
 import x86::Base::Bits;
 import x86::Base::Prelude;
@@ -56,9 +56,15 @@ record Walked(cpu: CpuModel, r: Paging, t: Tables, e: MemEvent, tlb: Tlb) {
 }
 
 namespace PageEntry {
-    theorem accessed_agrees(e: PageEntry): Agree(e.setAccessed(), e) { Agree(flagged = by bv_decide) }
+    // Comparing entries sets both flags. A prior update only
+    // contributes bits already in that mask.
+    theorem accessed_agrees(e: PageEntry): Agree(e.setAccessed(), e) {
+        Agree(flagged = BitVec::bor_assoc(64, e, bv(0x20, 64), bv(0x60, 64)))
+    }
 
-    theorem dirty_agrees(e: PageEntry): Agree(e.setDirty(), e) { Agree(flagged = by bv_decide) }
+    theorem dirty_agrees(e: PageEntry): Agree(e.setDirty(), e) {
+        Agree(flagged = BitVec::bor_assoc(64, e, bv(0x60, 64), bv(0x60, 64)))
+    }
 }
 
 namespace Cached {

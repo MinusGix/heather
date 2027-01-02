@@ -89,8 +89,5 @@ theorem value_of_bytes(n: ℕ, x: Bits(8 * n)): Bits::ofBytes(8 * n, List::map(L
 
 // The eight bytes of a word make it up again.
 theorem word_of_bytes(x: Bits(64)): Bits::ofBytes(64, bytesOf(x)) = x {
-    let v := x.to_nat();
-    have value: digits(v, 8) = v := digits_value(v, 8).trans(mod_of_lt(v, 256 ^ 8, BitVec::to_nat_lt_pow(x)));
-    have made: digits(v / 1, 8) = v := same_image(λ v => digits(v, 8), div_one(v)).trans(value);
-    same_image(λ v => Bits::ofNat(64, v), some_bytes(x, 0, 8, le_refl(64)).trans(made)).trans(BitVec::of_nat_to_nat(x))
+    value_of_bytes(8, x)
 }
