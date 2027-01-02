@@ -1,6 +1,7 @@
 // Integer and pointer arguments passed in general-purpose registers.
 // A narrower parameter reads only its low bits. Stack arguments and
 // mixed vector classes need separate calling convention rules.
+import examples::c::source::model;
 import std::core::option;
 import std::data::list::list;
 import x86::Base::Bits;
@@ -15,6 +16,13 @@ namespace C::Object {
     }
 
     namespace Target(t: Target) {
+        fn model → DataModel {
+            match t {
+                sysv => DataModel::lp64,
+                windows => DataModel::llp64,
+            }
+        }
+
         fn first_reg → Gpr {
             match t {
                 sysv => Gpr::rdi,

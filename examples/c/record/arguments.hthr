@@ -11,12 +11,7 @@ import x86::Thread::Pieces;
 import x86::Thread::View::{ View };
 
 namespace C::Source::Records::Call {
-    fn model(t: Object::Target) → DataModel {
-        match t {
-            sysv => DataModel::lp64,
-            windows => DataModel::llp64,
-        }
-    }
+    fn model(t: Object::Target) → DataModel { t.model() }
 
     fn registers(t: Object::Target, v: View) → List<Linear> { t.registers(v) }
 

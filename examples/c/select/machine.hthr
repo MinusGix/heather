@@ -1,0 +1,46 @@
+// Specialize the thread theorem to execution in the system model.
+// The run, fetch permissions and environmental assumptions stay explicit.
+export import self::call;
+import std::data::list::list;
+import x86::Base::Bits;
+import x86::Base::Lts;
+import x86::Base::Size;
+import x86::Config::Config;
+import x86::Config::Feature;
+import x86::Isa;
+import x86::Machine::Machine;
+import x86::Machine::Processor;
+import x86::Thread::Assumptions;
+import x86::Thread::Calls;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Inside;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::Theorem;
+import x86::Thread::Theorem::{ Arrives };
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Select {
+    theorem Certified::on_machine(
+        { t: Object::Target }, { header: List<Source::Text> }, { q: Source::Syntax::Subject }, { file: List<Byte> },
+        { s: Size32Up }, { order: Order }, { site: Object::Lift::Site }, { offset: ℕ }, { features: List<Feature> },
+        { code: Code },
+        cert: Certified(t, header, q, file, s, order, site, offset, features, code),
+        { n: ℕ }, { cfg: Config(n) }, { own, all: Rights }, { run: Lts::Run<_, _>(Step::machine(Isa::x86Isa, cfg)) },
+        { calm: Undisturbed(_, Isa::x86Isa, cfg, all, run) }, { time: ℕ }, { v: View },
+        at: Stands(n, cfg, all, run, calm, time, v),
+        sub: Rights::Within(own, all),
+        sound: Rights::Sound(own),
+        cpu: CPU::Supports(features, own),
+        loaded: own.Holds(v.rip, file.drop(offset).take(code.bytes().len())),
+        call: Called(own, v),
+    ): Arrives(n, cfg, all, run, calm, Eventually::Keeping(own, v.mem, Returned(t, q, s, order, v)), time) {
+        let post := Returned(t, q, s, order, v);
+        have ran := cert.returns(sound, cpu, loaded, call);
+        one_thread(cfg, all, run, calm, Eventually::Keeping(own, v.mem, post), time, at.home, v, at.runs, at.ready, at.shows,
+            Eventually::inside(own := own, all := all, sub, Q := post, v := v, ran))
+    }
+}

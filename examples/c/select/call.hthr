@@ -1,0 +1,72 @@
+// Return the value of the very statement tree read from the
+// definition. Tie linkage, data model and name to the object file.
+export import self::effect;
+export import self::extremum;
+export import examples::c::object::lift;
+export import examples::c::source::typedef;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::window;
+import x86::Base::Bits;
+import x86::Base::Size;
+import x86::Config::Feature;
+import x86::Thread::Act;
+import x86::Thread::Calls;
+import x86::Thread::Fetch;
+import x86::Thread::Image;
+import x86::Thread::Path;
+import x86::Thread::Pieces;
+import x86::Thread::Shows;
+import x86::Thread::View::{ View };
+import x86::Thread::Steps::{ Eventually };
+
+namespace C::Select {
+    fn binding(q: Source::Syntax::Subject) → Object::Binding {
+        match q.local {
+            None => Object::Binding::external,
+            Some(_) => Object::Binding::local,
+        }
+    }
+
+    fn ReadsTypes(t: Object::Target, header: List<Source::Text>, q: Source::Syntax::Subject) → Sort {
+        ∃ h: Source::Typedef::Header(t.model(), header), q.types = h.types()
+    }
+
+    struct Certified(t: Object::Target, header: List<Source::Text>, q: Source::Syntax::Subject,
+        file: List<Byte>, s: Size32Up, order: Order, site: Object::Lift::Site, at: ℕ,
+        features: List<Feature>, code: Code) {
+        types: ReadsTypes(t, header, q),
+        source: Extremum(q, s.bits(), order),
+        entry: site.Entry(binding(q)),
+        object: Object::Lift::Checked(t, file, q.id, site, at, features, code),
+        steps: Executes(t, s, order, code),
+    }
+
+    struct Returned(t: Object::Target, q: Source::Syntax::Subject, s: Size32Up, order: Order, v, w: View) {
+        machine: Object::Straight::ScalarReturn(v, written(s, result(t, s, order, v)), w),
+        source: q.Only(sig(s.bits()), (),
+            (Act::low(s.size(), t.first(v)), Act::low(s.size(), t.second(v)), ()),
+            Act::low(s.size(), w.gpr.rax)),
+    }
+
+    namespace Certified({ t: Object::Target }, { header: List<Source::Text> }, { q: Source::Syntax::Subject },
+        { file: List<Byte> }, { s: Size32Up }, { order: Order }, { site: Object::Lift::Site }, { at: ℕ },
+        { features: List<Feature> }, { code: Code },
+        cert: Certified(t, header, q, file, s, order, site, at, features, code)) {
+        theorem returns(
+            { own: Rights }, { v: View },
+            sound: Rights::Sound(own), supports: CPU::Supports(features, own),
+            loaded: own.Holds(v.rip, file.drop(at).take(code.bytes().len())),
+            called: Called(own, v),
+        ): Eventually(own, Returned(t, q, s, order, v), v) {
+            have placed := cert.object.program(sound, supports, loaded);
+            have ran := cert.steps(own, v, called).executes(placed);
+            Eventually::weaken(own := own, v := v,
+                P := Object::Straight::ScalarReturn(v, written(s, result(t, s, order, v))),
+                Q := Returned(t, q, s, order, v), ran, λ w h => Returned::mk(h, {
+                    rw(h.result, read_back);
+                    cert.source(_, _)
+                }))
+        }
+    }
+}
