@@ -846,6 +846,79 @@ fn vm_deep_list_readback_no_depth_error() {
     assert!(db.doubts.as_ref().unwrap().vm_checks > 0);
 }
 
+/// `evaluate_with` must quote a VM-forced 4096-element list (such as a Linux
+/// path page carried alongside a result in a pair) without hitting `Error::Depth`.
+#[test]
+fn evaluate_with_deep_list_in_pair_no_depth_error() {
+    // 0: NatList, 1: nil, 2: cons, 3: rec
+    let list_decl = block(
+        false,
+        vec![],
+        vec![
+            (vec![], vec![]),
+            (
+                vec![
+                    FieldDecl::Plain(nat()),
+                    FieldDecl::Rec { member: 0, tele: vec![], indices: vec![] },
+                ],
+                vec![],
+            ),
+        ],
+    );
+    let replicate = def(
+        pi(nat(), pi(nat(), con(0))),
+        lam(
+            nat(),
+            lam(
+                nat(),
+                elim_nat(
+                    lam(nat(), con(0)),
+                    con(1),
+                    lam(nat(), lam(con(0), con(2).apps([v(2), v(0)]))),
+                    v(1),
+                ),
+            ),
+        ),
+    );
+    let length = def(
+        pi(con(0), nat()),
+        lam(
+            con(0),
+            Const(3, vec![L::zero()]).expr().apps([
+                lam(con(0), nat()),
+                lit(0),
+                lam(nat(), lam(con(0), lam(nat(), succ(v(0))))),
+                v(0),
+            ]),
+        ),
+    );
+    let mut db = check_parity_with_doubts(&[list_decl, replicate, length], false);
+    let sigma = Sigma(nat(), con(0)).expr();
+    let page = con(4).apps([lit(4096), lit(0)]);
+    let expr = lam(
+        con(0),
+        elim_nat(
+            lam(nat(), sigma.clone()),
+            Pair(sigma.clone(), lit(0), v(0)).expr(),
+            lam(nat(), lam(sigma.clone(), Pair(sigma.clone(), succ(v(1)), v(2)).expr())),
+            con(5).app(v(0)),
+        ),
+    )
+    .app(page);
+    let mut fuel = k1::Fuel::new(10 * GAS);
+    let head = db
+        .evaluate_with(
+            0,
+            &mut fuel,
+            &mut (),
+            |(), db| Ok((vec![], db.import(&expr)?)),
+            |(), db, e| db.export(e),
+        )
+        .expect("evaluate_with should quote a 4096-element list without Error::Depth");
+    let Pair(_, fst, _) = &*head else { panic!("expected pair, got {head:?}") };
+    assert_eq!(same(&mut db, fst, &lit(4096)), Ok(true));
+}
+
 /// The two recursive arguments are separated by an ordinary field. Their
 /// hypotheses share a prefix but must still read different children. Both
 /// hypotheses escape unevaluated in the constructor returned by mirror.

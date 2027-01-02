@@ -51,6 +51,24 @@ pub(super) enum Src {
     Node(Tag, [T; 4]),
     Done,
 }
+
+enum QuoteTask {
+    Thunk(T),
+    Val(V),
+    Sub(E, N, u32),
+    Finish(QuoteFinish),
+}
+
+enum QuoteFinish {
+    MemoThunk(T),
+    MemoSub(E, N, u32),
+    Node(Tag),
+    App(usize),
+    Bind(Tag),
+    Plus(Num),
+    Shift(u32),
+    SubNode(Tag, [u32; 4]),
+}
 #[derive(Clone, Copy, Debug)]
 struct Thunk {
     src: Src,
@@ -1530,112 +1548,187 @@ impl Checker<'_> {
 
     /// Write a value back as a term in the current context, without
     /// evaluating anything inside it.
-    pub(super) fn quote(&mut self, v: V) -> Result<E> { self.quote_value(v, &mut HashMap::default()) }
-    pub(super) fn quote_delayed(&mut self, t: T) -> Result<E> { self.quote_thunk(t, &mut HashMap::default()) }
+    pub(super) fn quote(&mut self, v: V) -> Result<E> { self.quote_root(QuoteTask::Val(v)) }
+    pub(super) fn quote_delayed(&mut self, t: T) -> Result<E> { self.quote_root(QuoteTask::Thunk(t)) }
 
-    fn quote_thunk(&mut self, t: T, memo: &mut HashMap<T, E>) -> Result<E> {
-        if let Some(&e) = memo.get(&t) { return Ok(e); }
-        self.f.enter()?;
-        self.f.tick()?;
-        let Thunk { src, val, .. } = self.vm.thunks[t.0 as usize];
-        let e = match src {
-            Src::Term(e, env) => self.substitute(e, env, 0, memo, &mut HashMap::default())?,
-            Src::Node(tag, xs) => self.quote_node(tag, xs, memo)?,
-            Src::Done => self.quote_value(val.ok_or(Error::InvalidBlock)?, memo)?,
-        };
-        self.f.leave();
-        memo.insert(t, e);
-        Ok(e)
-    }
-    fn quote_node(&mut self, tag: Tag, xs: [T; 4], memo: &mut HashMap<T, E>) -> Result<E> {
-        let mut out = [E(0); 4];
-        for (y, &x) in out.iter_mut().zip(&xs[..tag.arity()]) {
-            *y = self.quote_thunk(x, memo)?;
-        }
-        self.db.make(tag, &out[..tag.arity()])
-    }
-    fn quote_value(&mut self, v: V, memo: &mut HashMap<T, E>) -> Result<E> {
-        self.f.tick()?;
-        match self.vm.val(v) {
-            Val::Var(v) => {
-                // Only context variables may leave the evaluator.
-                let i = self.vm.ctx.binary_search_by_key(&v, |l| l.var).map_err(|_| Error::Unbound(v))?;
-                self.db.var(word(self.vm.ctx.len() - 1 - i)?)
-            }
-            Val::Const(id, ls) => {
-                let args = self.vm.lists[ls as usize].clone();
-                self.db.push(Const, [id, 0, 0, 0], &args)
-            }
-            Val::App { .. } => {
-                let (head, xs) = self.vm.spine(v);
-                let mut e = self.quote_value(head, memo)?;
-                for x in xs {
-                    let x = self.quote_thunk(x, memo)?;
-                    e = self.db.make(App, &[e, x])?;
+    /// Iterative readback so deep values (such as 4096-byte pages built by the
+    /// bytecode VM as `Src::Done` chains) neither overflow the Rust stack nor
+    /// trip `Fuel::enter`. Still charges `self.f.tick()` per node and bounds
+    /// the worklist by `MAX_FRAMES`.
+    fn quote_root(&mut self, root: QuoteTask) -> Result<E> {
+        let mut memo: HashMap<T, E> = HashMap::default();
+        let mut done: HashMap<(E, N, u32), E> = HashMap::default();
+        let mut tasks = vec![root];
+        let mut out: Vec<E> = Vec::new();
+        while let Some(task) = tasks.pop() {
+            if tasks.len() > MAX_FRAMES { return Err(Error::Depth); }
+            match task {
+                QuoteTask::Thunk(t) => {
+                    if let Some(&e) = memo.get(&t) {
+                        out.push(e);
+                        continue;
+                    }
+                    self.f.tick()?;
+                    tasks.push(QuoteTask::Finish(QuoteFinish::MemoThunk(t)));
+                    let Thunk { src, val, .. } = self.vm.thunks[t.0 as usize];
+                    match src {
+                        Src::Term(e, env) => tasks.push(QuoteTask::Sub(e, env, 0)),
+                        Src::Node(tag, xs) => {
+                            tasks.push(QuoteTask::Finish(QuoteFinish::Node(tag)));
+                            for &x in xs[..tag.arity()].iter().rev() {
+                                tasks.push(QuoteTask::Thunk(x));
+                            }
+                        }
+                        Src::Done => tasks.push(QuoteTask::Val(val.ok_or(Error::InvalidBlock)?)),
+                    }
                 }
-                Ok(e)
-            }
-            Val::Bind { tag, dom, body, env } => {
-                let dom = self.quote_thunk(dom, memo)?;
-                let body = self.substitute(body, env, 1, memo, &mut HashMap::default())?;
-                self.db.make(tag, &[dom, body])
-            }
-            Val::Atom(Nat | Zero, _) => {
-                let Val::Atom(tag, _) = self.vm.val(v) else { unreachable!() };
-                self.db.make(tag, &[])
-            }
-            Val::Atom(tag, l) => self.db.at_level(tag, l),
-            Val::Lit(n) => self.db.number(&self.vm.words(n)),
-            // Show one successor, and keep the rest as a sum.
-            Val::Plus(n, x) => {
-                let x = self.quote_thunk(x, memo)?;
-                let n = self.minus(n, ONE)?;
-                let x = if n == ZERO { x } else {
-                    let n = self.db.number(&self.vm.words(n))?;
-                    self.db.sum(n, x)?
-                };
-                self.db.make(Succ, &[x])
-            }
-            Val::Node(tag, xs) => self.quote_node(tag, xs, memo),
-            Val::Word(w) => self.quote_word(w),
-        }
-    }
-    /// Replace the variables of `e` at or above `cut` by their entries.
-    fn substitute(
-        &mut self, e: E, env: N, cut: u32, memo: &mut HashMap<T, E>, done: &mut HashMap<(E, u32), E>,
-    ) -> Result<E> {
-        let ls = self.vm.envs[env.0 as usize].ls;
-        let mut n = self.db.node(e);
-        if ls == 0 && (n.loose_bvars <= cut || env == self.vm.env()) { return Ok(e); }
-        if let Some(&r) = done.get(&(e, cut)) { return Ok(r); }
-        self.f.enter()?;
-        self.f.tick()?;
-        let r = match n.tag {
-            Var if n.operands[0] < cut => e,
-            Var => {
-                let t = self.entry(env, n.operands[0] - cut)?;
-                let x = self.quote_thunk(t, memo)?;
-                self.db.shift_metered(x, cut, 0, &mut self.f)?
-            }
-            Const => {
-                let args = self.db.arguments(n).to_vec();
-                let args = args.into_iter().map(|l| self.level_in(l, ls)).collect::<Result<Vec<_>>>()?;
-                self.db.push(Const, [n.operands[0], 0, 0, 0], &args)?
-            }
-            Sort | Unit | Triv | Empty | SEmpty => {
-                let l = self.level_in(n.operands[0], ls)?;
-                self.db.at_level(n.tag, LevelId(l))?
-            }
-            tag => {
-                for (i, x) in n.operands[..tag.arity()].iter_mut().enumerate() {
-                    *x = self.substitute(E(*x), env, cut + tag.binds(i), memo, done)?.0;
+                QuoteTask::Val(v) => {
+                    self.f.tick()?;
+                    match self.vm.val(v) {
+                        Val::Var(v) => {
+                            // Only context variables may leave the evaluator.
+                            let i = self.vm.ctx.binary_search_by_key(&v, |l| l.var).map_err(|_| Error::Unbound(v))?;
+                            out.push(self.db.var(word(self.vm.ctx.len() - 1 - i)?)?);
+                        }
+                        Val::Const(id, ls) => {
+                            let args = self.vm.lists[ls as usize].clone();
+                            out.push(self.db.push(Const, [id, 0, 0, 0], &args)?);
+                        }
+                        Val::App { .. } => {
+                            let (head, xs) = self.vm.spine(v);
+                            tasks.push(QuoteTask::Finish(QuoteFinish::App(xs.len())));
+                            for x in xs.into_iter().rev() {
+                                tasks.push(QuoteTask::Thunk(x));
+                            }
+                            tasks.push(QuoteTask::Val(head));
+                        }
+                        Val::Bind { tag, dom, body, env } => {
+                            tasks.push(QuoteTask::Finish(QuoteFinish::Bind(tag)));
+                            tasks.push(QuoteTask::Sub(body, env, 1));
+                            tasks.push(QuoteTask::Thunk(dom));
+                        }
+                        Val::Atom(Nat | Zero, _) => {
+                            let Val::Atom(tag, _) = self.vm.val(v) else { unreachable!() };
+                            out.push(self.db.make(tag, &[])?);
+                        }
+                        Val::Atom(tag, l) => out.push(self.db.at_level(tag, l)?),
+                        Val::Lit(n) => out.push(self.db.number(&self.vm.words(n))?),
+                        // Show one successor, and keep the rest as a sum.
+                        Val::Plus(n, x) => {
+                            tasks.push(QuoteTask::Finish(QuoteFinish::Plus(n)));
+                            tasks.push(QuoteTask::Thunk(x));
+                        }
+                        Val::Node(tag, xs) => {
+                            tasks.push(QuoteTask::Finish(QuoteFinish::Node(tag)));
+                            for &x in xs[..tag.arity()].iter().rev() {
+                                tasks.push(QuoteTask::Thunk(x));
+                            }
+                        }
+                        Val::Word(w) => out.push(self.quote_word(w)?),
+                    }
                 }
-                self.db.push(tag, n.operands, &[])?
+                QuoteTask::Sub(e, env, cut) => {
+                    let ls = self.vm.envs[env.0 as usize].ls;
+                    let n = self.db.node(e);
+                    if ls == 0 && (n.loose_bvars <= cut || env == self.vm.env()) {
+                        out.push(e);
+                        continue;
+                    }
+                    if let Some(&r) = done.get(&(e, env, cut)) {
+                        out.push(r);
+                        continue;
+                    }
+                    self.f.tick()?;
+                    match n.tag {
+                        Var if n.operands[0] < cut => {
+                            done.insert((e, env, cut), e);
+                            out.push(e);
+                        }
+                        Var => {
+                            let t = self.entry(env, n.operands[0] - cut)?;
+                            tasks.push(QuoteTask::Finish(QuoteFinish::MemoSub(e, env, cut)));
+                            tasks.push(QuoteTask::Finish(QuoteFinish::Shift(cut)));
+                            tasks.push(QuoteTask::Thunk(t));
+                        }
+                        Const => {
+                            let args = self.db.arguments(n).to_vec();
+                            let args = args.into_iter().map(|l| self.level_in(l, ls)).collect::<Result<Vec<_>>>()?;
+                            let r = self.db.push(Const, [n.operands[0], 0, 0, 0], &args)?;
+                            done.insert((e, env, cut), r);
+                            out.push(r);
+                        }
+                        Sort | Unit | Triv | Empty | SEmpty => {
+                            let l = self.level_in(n.operands[0], ls)?;
+                            let r = self.db.at_level(n.tag, LevelId(l))?;
+                            done.insert((e, env, cut), r);
+                            out.push(r);
+                        }
+                        tag => {
+                            tasks.push(QuoteTask::Finish(QuoteFinish::MemoSub(e, env, cut)));
+                            tasks.push(QuoteTask::Finish(QuoteFinish::SubNode(tag, n.operands)));
+                            for (i, &x) in n.operands[..tag.arity()].iter().enumerate().rev() {
+                                tasks.push(QuoteTask::Sub(E(x), env, cut + tag.binds(i)));
+                            }
+                        }
+                    }
+                }
+                QuoteTask::Finish(fin) => match fin {
+                    QuoteFinish::MemoThunk(t) => {
+                        let e = *out.last().ok_or(Error::InvalidBlock)?;
+                        memo.insert(t, e);
+                    }
+                    QuoteFinish::MemoSub(e, env, cut) => {
+                        let r = *out.last().ok_or(Error::InvalidBlock)?;
+                        done.insert((e, env, cut), r);
+                    }
+                    QuoteFinish::Node(tag) => {
+                        let arity = tag.arity();
+                        let start = out.len() - arity;
+                        let e = self.db.make(tag, &out[start..])?;
+                        out.truncate(start);
+                        out.push(e);
+                    }
+                    QuoteFinish::App(argc) => {
+                        let start = out.len() - argc;
+                        let mut e = out[start - 1];
+                        for &x in &out[start..] {
+                            e = self.db.make(App, &[e, x])?;
+                        }
+                        out.truncate(start - 1);
+                        out.push(e);
+                    }
+                    QuoteFinish::Bind(tag) => {
+                        let body = out.pop().ok_or(Error::InvalidBlock)?;
+                        let dom = out.pop().ok_or(Error::InvalidBlock)?;
+                        out.push(self.db.make(tag, &[dom, body])?);
+                    }
+                    QuoteFinish::Plus(n) => {
+                        let x = out.pop().ok_or(Error::InvalidBlock)?;
+                        let n = self.minus(n, ONE)?;
+                        let x = if n == ZERO { x } else {
+                            let n = self.db.number(&self.vm.words(n))?;
+                            self.db.sum(n, x)?
+                        };
+                        out.push(self.db.make(Succ, &[x])?);
+                    }
+                    QuoteFinish::Shift(cut) => {
+                        let x = out.pop().ok_or(Error::InvalidBlock)?;
+                        out.push(self.db.shift_metered(x, cut, 0, &mut self.f)?);
+                    }
+                    QuoteFinish::SubNode(tag, mut ops) => {
+                        let arity = tag.arity();
+                        let start = out.len() - arity;
+                        for (dst, &src) in ops[..arity].iter_mut().zip(&out[start..]) {
+                            *dst = src.0;
+                        }
+                        out.truncate(start);
+                        out.push(self.db.push(tag, ops, &[])?);
+                    }
+                },
             }
-        };
-        self.f.leave();
-        done.insert((e, cut), r);
-        Ok(r)
+        }
+        debug_assert_eq!(out.len(), 1);
+        out.pop().ok_or(Error::InvalidBlock)
     }
 
     /// Enter a binder whose domain is a term in the current context.
