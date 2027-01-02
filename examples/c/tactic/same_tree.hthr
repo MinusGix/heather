@@ -1,0 +1,34 @@
+// The proposed edit may change the tokens. Check that *both*
+// inputs parse and keep the same operator tree, types and names.
+export import self::expression;
+export import examples::c::source::types;
+import std::core::option;
+import std::tactic::say;
+import std::text::string;
+
+namespace C::Source::Precedence {
+    struct Same(env: Types, first, second: Text, tree: Raw) {
+        original: whole_text(expression(env), first) = Some(tree),
+        edited: whole_text(expression(env), second) = Some(tree),
+    }
+
+    theorem Same::under(
+        { env: Types }, { first, second: Text }, { tree: Raw },
+        p: Same(env, first, second, tree),
+        { s: Scope }, refs: References(s),
+    ): whole_text(expression(env), first).bind(λ x => x.under(refs))
+        = whole_text(expression(env), second).bind(λ x => x.under(refs))
+    {
+        rw(p.original, p.edited);
+        Refl()
+    }
+}
+
+theorem c_same_tree(
+    { env: C::Source::Types }, { first, second: C::Source::Text }, { a, b: C::Source::Raw },
+    left: C::Source::whole_text(C::Source::expression(env), first) = Some(a),
+    right: C::Source::whole_text(C::Source::expression(env), second) = Some(b),
+    same: OrSay((b = a), "the expression trees differ") := by compute,
+): C::Source::Precedence::Same(env, first, second, a) {
+    C::Source::Precedence::Same::mk(left, right.trans(cong_fn(λ v => Some(v), same)))
+}

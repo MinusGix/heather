@@ -845,6 +845,42 @@ uses this rule twice, once for each pointer in a packed store.
 
 ## Read the condition of a loop
 
+To try one expression, run this from the checkout root after building
+Heather and the `proof_slice` example. Give the driver a preprocessed
+expression without a trailing semicolon. It writes the proposed tree,
+the checkable Heather file, the wire files and a receipt under `--out`.
+
+```sh
+cargo build --release -p heather-k1-cli
+cargo build --release -p heather-k1-modules --example proof_slice
+printf '%s\n' 'i < n && xs[i] != c' > target/guard.inc
+printf '%s\n' '(i<n) && (xs[i] != c)' > target/grouped.inc
+python3 examples/c/expressions.py target/guard.inc --out target/guard-parse
+python3 examples/c/expressions.py target/guard.inc \
+  --same-tree target/grouped.inc --out target/guard-edit
+```
+
+The [driver](../expressions.py) proposes a tree and a proof of each
+subexpression. The proof checks the original reader on the exact input.
+With `--same-tree`, [the edit rule](same_tree.hthr) requires two
+successful parses to the same tree. It also gives equal elaboration
+results under **any** common name, member and array resolution.
+Those results can both be failure. This is a sufficient check for a
+parenthesis edit. It refuses changes that require arithmetic reasoning,
+including `i + n` to `n + i`, and catches reassociation of subtraction.
+
+The input language is [the expression grammar](../source/expressions.hthr).
+It covers subscripts, member paths through `->`, the listed binary
+operators, integer literals, an optional unsigned cast, parentheses
+and `__builtin_popcountll`. It has no general function calls, side
+effects, logical negation, signed casts or literal suffixes. This
+reader's `standard` assumes 64-bit `size_t` and `z_size_t`. Pass extra
+unsigned typedefs explicitly, e.g. `--typedef uLong=32` for the
+Windows zlib wrapper. The checker validates the spelling, but the
+choice of width is an input assumption. Check it against the header.
+The driver requires both kernels to finish. Large literals can still
+exhaust the reference budget.
+
 The [byte search](../expr/examples.hthr) uses `i < n && xs[i] != c`.
 The grammar has to read `xs[i]` as one operand, bind `!=` tighter than
 `&&`, and leave the guard on the left. Getting any of these wrong

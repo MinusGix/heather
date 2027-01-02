@@ -1,6 +1,9 @@
 """Rejections for the preprocessed expression reader."""
 
+from expressions import IMPORTS, PREFIX, certificate, certificate_pair
 from field_checks import refuses
+from k1 import check
+from rapid import slice_proof
 
 BAD = """import examples::c::expr::examples;
 import examples::c::expr::ambiguity;
@@ -48,6 +51,48 @@ namespace C::Source::Precedence::Examples {
 """
 
 
+def generated(tmp):
+    # Ordinary source bytes. The tests include a typedef-sensitive expression
+    # and the exact arithmetic of compressBound_z with a line break.
+    samples = [
+        (b"n - i - c << n", []),
+        (b"(T)-1", []),
+        (b"(T)-1", [(b"T", 32)]),
+        (b"(uint64_t)__builtin_popcountll(xs[i])", []),
+        (b"(uint64_t)xs[i]*ys[i]", []),
+        (b"xs->next->size_t", []),
+        (b"((lo) + (hi - lo) / 2)", []),
+        (b"sourceLen + (sourceLen >> 12) + (sourceLen >> 14) +\n    (sourceLen >> 25) + 13", []),
+        (b"(uLong)bound != bound", [(b"uLong", 32)]),
+        (b"(unsigned int)(n / 3) | (unsigned char)i ^ 0xff", []),
+        (b"(unsigned)(i + 2)", []),
+    ]
+    main, _ = certificate_pair(b"i < n && xs[i] != c", b"(i<n) && (xs[i] != c)\n")
+    roots = [f"{PREFIX}::Change::elaboration"]
+    pieces = [main]
+    for i, (data, extra) in enumerate(samples):
+        label = f"Example{i}"
+        pieces.append(certificate(data, extra, label)[0].removeprefix(IMPORTS))
+        roots.append(f"{PREFIX}::{label}::parsed")
+    path = tmp / "expressions.hthr"
+    path.write_text("\n".join(pieces))
+    wire = path.with_suffix(".k1")
+    check(path, wire=wire, seconds=300, arena_fuel=3_000_000_000)
+    slice_proof(path, wire, roots, allow_partial=False, ref_fuel=40_000_000)
+    bad, _ = certificate_pair(b"n - i - c", b"n - (i - c)")
+    refuses(tmp / "regroup.hthr", bad, "same", "the expression trees differ", marker="c_same_tree")
+    reserved, _ = certificate(b"(while)-1", [(b"while", 32)])
+    refuses(tmp / "reserved.hthr", reserved, "alias0", "expected a name", marker="c_name")
+    for data in [b"", b"i;", b"(i", b"x[i", b"x i", b"p->", b"x+-1", b"a?b:c", b"0x", b"077",
+                 b"1u", b"x--", b"(size_t)-2", b"f()", b"x /* open", b"0x10000000000000000"]:
+        try:
+            certificate(data)
+        except (ValueError, RuntimeError):
+            continue
+        raise ValueError(f"unexpected proposal for {data!r}")
+    return 2
+
+
 def exercise(tmp):
     names = ("keyword", "shorthand", "absent", "changed", "shadow", "wrong_sign", "suffix",
              "fused", "split", "spelling", "precedence", "regrouped", "moved")
@@ -58,4 +103,4 @@ def exercise(tmp):
     for msg, hint in zip(errors, hints, strict=True):
         if hint not in msg:
             raise ValueError(msg)
-    return len(names)
+    return len(names) + generated(tmp)

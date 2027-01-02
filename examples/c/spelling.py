@@ -26,13 +26,17 @@ class Proposal:
         """Use plain integers for repeated byte comparisons during replay."""
         return (f"({list(word)}, {list(after)})" for word, after in self.parts)
 
-    def declarations(self, name, *, codes=False):
+    def declarations(self, name, *, codes=False, plain=False):
         """Generate inside a C namespace, alongside Expanded::<name>."""
         require(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name), "invalid source label")
+        codes = codes or plain
         values = self.codes() if codes else (f"({quote(w)}, {quote(after)})" for w, after in self.parts)
         parts = ",\n            ".join(values)
         kind = "Source::ByteText::Codes::Pieces" if codes else "List<Source::Text × Source::Text>"
         tactic = "c_scan_codes" if codes else "c_scan"
+        reader = "Source::ByteText::stream"
+        if plain:
+            tactic, reader = "c_tokens", "Source::tokens"
         words = ", ".join(quote(w) for w, _ in self.parts)
         return f"""    fn pieces → {kind} {{
         [
@@ -42,7 +46,7 @@ class Proposal:
 
     fn tokens → List<Source::Text> {{ [{words}] }}
 
-    theorem scanned: Source::ByteText::stream.whole(Expanded::{name}) = Ok(tokens) {{
+    theorem scanned: {reader}.whole(Expanded::{name}) = Ok(tokens) {{
         by {tactic}(pieces, {quote(self.leading)})
     }}"""
 
