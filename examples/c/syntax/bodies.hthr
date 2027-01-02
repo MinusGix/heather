@@ -1,0 +1,63 @@
+// The for loop step ends at a parenthesis. The same update
+// grammar consumes a statement only with an extra semicolon.
+import self::branches;
+import examples::c::tactic::update;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Syntax::Branches {
+    theorem j: Precedence::Name(standard, b"j") { by c_name(b"j") }
+
+    theorem out: Precedence::Name(standard, b"out") { by c_name(b"out") }
+
+    theorem start: Precedence::Name(standard, b"start") { by c_name(b"start") }
+
+    theorem fold: Precedence::Name(standard, b"fold") { by c_name(b"fold") }
+
+    theorem size: Precedence::TypeName(standard, [b"size_t"], 64) { by c_typedef(b"size_t", 64) }
+
+    theorem left: Precedence::Complete(standard, [b"i"], index) { i.variable.direct(i.paren).raise(9) }
+
+    theorem right: Precedence::Complete(standard, [b"n"], limit) { n.variable.direct(n.paren).raise(9) }
+
+    fn init → Command {
+        Command::seq(Command::declare(64, b"i", Rhs::invoke(b"start", [])),
+            Command::declare(64, b"j", Rhs::pure(limit)))
+    }
+
+    theorem setup:
+        Declaration(standard, [b"size_t", b"i", b"=", b"start", b"(", b")", b",", b"j", b"=", b"n", b";"], init)
+    {
+        by c_declare(size, Argument::binding(64, i, Right::invoke(start, Arguments::empty)),
+            Argument::binding(64, j, c_rhs(right)).next(Further::semi))
+    }
+
+    theorem count: command(standard).whole([
+        b"for", b"(", b"size_t", b"i", b"=", b"start", b"(", b")", b",", b"j", b"=", b"n", b";",
+        b"i", b"<", b"n", b";", b"i", b"++", b")", b"out", b"[", b"i", b"]", b"=", b"j", b";",
+    ]) = Ok(Command::block(Command::seq(init, Command::loop(outer,
+        Command::seq(Command::store(b"out", index, Raw::variable(b"j")), Command::increment(b"i"))))))
+    {
+        have write := Update::store(out, left, j.variable.direct(j.paren).raise(9));
+        by c_statement(Stmt::counted(setup, first, Update::increment(i), c_update(write)))
+    }
+
+    theorem call: command(standard).whole([b"n", b"=", b"fold", b"(", b"i", b",", b"n", b")", b";"]) =
+        Ok(Command::assign(b"n", Rhs::invoke(b"fold", [index, limit])))
+    {
+        have args := Argument::expression(left).first(Argument::expression(right).next(Further::end));
+        by c_statement(c_update(Update::set(n, Right::invoke(fold, args))))
+    }
+
+    theorem skip: command(standard).whole([b"while", b"(", b"i", b"<", b"n", b")", b"i", b"+=", b"k", b";"]) =
+        Ok(Command::loop(outer, Command::assign(b"i", Rhs::pure(Raw::binary(b"+", index, Raw::variable(b"k"))))))
+    {
+        by c_statement(Stmt::loop(first, c_update(Update::add(i, k.variable.direct(k.paren).raise(9)))))
+    }
+
+    theorem lesser: command(standard).whole([b"return", b"i", b"<", b"n", b"?", b"i", b":", b"n", b";"]) =
+        Ok(Command::choose(outer, Command::ret(index), Command::ret(limit)))
+    {
+        by c_statement(Stmt::conditional(first, left, right))
+    }
+}

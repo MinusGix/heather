@@ -1,0 +1,74 @@
+// To accept the empty argument list we must show the first
+// expression parser actually refuses ')' without consuming it.
+export import self::arguments;
+import std::core::option;
+import std::data::list::list;
+import std::core::result;
+import std::tactic::ground;
+
+namespace Parser<T> {
+    theorem recursive_refuses<A>(
+        { body: Parser<T, A> → Parser<T, A> }, { more: List<T> },
+        step: (p: Parser<T, A>) → body(p).Refuses(more),
+    ): recursive(body).Refuses(more) {
+        λ text begin here => {
+            have count: begin.rest.len() + 1 = Succ(begin.rest.len()) := by omega;
+            rw(recursive, count);
+            step(nested(body, begin.rest.len()), text, begin, here)
+        }
+    }
+
+    theorem refuse_after_empty<A, B>(
+        { p: Parser<T, A> }, { next: A → Parser<T, B> }, { a: A }, { more: List<T> },
+        first: p.Reads([], a, more),
+        second: next(a).Refuses(more),
+    ): p.bind(next).Refuses(more) {
+        λ text begin here => {
+            have ⟨s, run, value, rest⟩ := first(text, begin, here);
+            have ⟨e, failed, retry⟩ := second(text, s.end, rest);
+            have start := begin.all;
+            have finish := s.end.all;
+            have equal: begin.rest.len() = s.end.rest.len() := { rw(here, rest); Refl() };
+            have same: begin.offset = s.end.offset := by omega;
+            rw(bind, run, Reply::then, value, failed);
+            ⟨_, Refl(), by ground(same, retry, from)⟩
+        }
+    }
+}
+
+namespace C::Source::Precedence {
+    theorem shut_atom(env: Types, p: Parser<Text, Raw>, more: List<Text>): atom(env, p).Refuses([b")", ..more]) {
+        have literal: Parser::recognize(integer, "an integer").Refuses([b")", ..more]) :=
+            Parser::recognize_refuses(λ t later eq => { rw(cons_inj(eq).fst.symm); Refl() });
+        Parser::or_refuses(Parser::or_refuses(Parser::or_refuses(
+            Parser::bind_refuses(Parser::bind_refuses(different(Refl()))),
+            Parser::bind_refuses(Parser::bind_refuses(different(Refl()))),
+        ),
+            Parser::bind_refuses(no_name(Refl()))), literal)
+    }
+
+    theorem shut(env: Types, p: Parser<Text, Raw>, more: List<Text>, d: ℕ): stage(env, d, p).Refuses([b")", ..more]) {
+        match d {
+            0 => {
+                have no: grouped(word_type(env)).attempt().Refuses([b")", ..more]) :=
+                    Parser::retry(Parser::misses(Parser::bind_refuses(Parser::bind_refuses(different(Refl())))));
+                Parser::refuse_after_empty(a := None,
+                    Parser::or_second(Parser::bind_refuses(no), Parser::pure_reads), shut_atom(env, p, more))
+            },
+            k + 1 with (ih) => Parser::bind_refuses(ih),
+        }
+    }
+
+    theorem no_argument(env: Types, more: List<Text>): expression(env).Refuses([b")", ..more]) {
+        rw(parser);
+        Parser::recursive_refuses(body := stage(env, top), λ p => shut(env, p, more, top))
+    }
+}
+
+namespace C::Source::Syntax {
+    theorem Arguments::empty({ env: Types }): Arguments(expression(env), [], []) {
+        Arguments::mk(λ more => Parser::or_second(
+            Parser::bind_refuses(Precedence::no_argument(env, more)), Parser::pure_reads,
+        ))
+    }
+}

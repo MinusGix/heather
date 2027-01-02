@@ -1,0 +1,70 @@
+// Calls, parameter lists and declarations share the same proof
+// of comma separation. The final token belongs to the caller.
+export import examples::c::expr::choice;
+export import examples::c::source::grammar;
+import std::core::option;
+import std::core::bool;
+import std::data::list::list;
+
+namespace C::Source::Syntax {
+    fn separator(next: Option<Text>) → Bool {
+        match next {
+            None => false,
+            Some(t) => Precedence::stop(Precedence::top, Some(t)) && ! (t == b"("),
+        }
+    }
+
+    struct Argument<A>(p: Parser<Text, A>, words: List<Text>, value: A) {
+        read: (more: List<Text>) → separator(more.get(0)) → p.Reads(words, value, more),
+    }
+
+    struct Further<A>(p: Parser<Text, A>, close: Text, words: List<Text>, values: List<A>) {
+        head: (more: List<Text>) → separator((words ++ [close, ..more]).get(0)),
+        read: (more: List<Text>) → symbol(b",").then(p).many().Reads(words, values, [close, ..more]),
+    }
+
+    struct Arguments<A>(p: Parser<Text, A>, words: List<Text>, values: List<A>) {
+        read: (more: List<Text>) → p.separated(symbol(b",")).Reads(words, values, [b")", ..more]),
+    }
+
+    theorem Argument::expression(
+        { env: Types }, { words: List<Text> }, { x: Raw },
+        p: Precedence::Complete(env, words, x),
+    ): Argument(Source::expression(env), words, x) {
+        Argument::mk(λ more end => p.prefix(more, match more {
+            [] => impossible_ft(end),
+            [t, ..xs] => Bool::and_true_split(end).left,
+        }))
+    }
+
+    theorem Further::stop<A>(
+        { p: Parser<Text, A> }, { close: Text },
+        end: separator(Some(close)), no: (close == b",": Bool) = false,
+    ): Further(p, close, [], []) {
+        Further::mk(λ _ => end, λ _ => Parser::many_none(Parser::bind_refuses(Precedence::different(no))))
+    }
+
+    theorem Further::end<A>({ p: Parser<Text, A> }): Further(p, b")", [], []) { Further::stop(Refl(), Refl()) }
+
+    theorem Further::semi<A>({ p: Parser<Text, A> }): Further(p, b";", [], []) { Further::stop(Refl(), Refl()) }
+
+    theorem Argument::next<A>(
+        { close: Text }, { p: Parser<Text, A> }, { xs, ys: List<Text> }, { x: A }, { rest: List<A> },
+        a: Argument(p, xs, x),
+        b: Further(p, close, ys, rest),
+    ): Further(p, close, [b",", ..xs ++ ys], [x, ..rest]) {
+        Further::mk(λ _ => Refl(), λ more =>
+            Parser::many_one(x := b",", u := xs, v := ys, a := x,
+                Parser::then_reads(u := [b","], v := xs, Parser::exact_reads, a.read(_, b.head(more))),
+                b.read(more)))
+    }
+
+    theorem Argument::first<A>(
+        { p: Parser<Text, A> }, { xs, ys: List<Text> }, { x: A }, { rest: List<A> },
+        a: Argument(p, xs, x),
+        b: Further(p, b")", ys, rest),
+    ): Arguments(p, xs ++ ys, [x, ..rest]) {
+        Arguments::mk(λ more => Parser::or_first(Parser::bind_reads(u := xs, v := ys, a := x,
+            a.read(_, b.head(more)), Parser::last_reads(a := rest, b.read(more)))))
+    }
+}

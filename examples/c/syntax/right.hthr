@@ -1,0 +1,61 @@
+// On a right hand side try a complete call first. A name by
+// itself consumes one token before the missing '(' causes a retry.
+export import self::arguments;
+import std::core::option;
+import std::core::bool;
+import std::data::list::list;
+
+namespace C::Source::Syntax {
+    struct Right(env: Types, words: List<Text>, x: Rhs) {
+        read: (t: Text) → Precedence::stop(Precedence::top, Some(t)) → (t == b"(": Bool) = false → (more: List<Text>)
+            → rhs(env).Reads(words, x, [t, ..more]),
+    }
+
+    fn call_start(env: Types, first: Text, rest: List<Text>) → Bool {
+        rest.starts(λ t => t == b"(") && Precedence::allowed(env, first)
+    }
+
+    theorem not_call(
+        { env: Types }, { first, t: Text }, { rest, more: List<Text> },
+        no: call_start(env, first, rest) = false,
+        term: (t == b"(": Bool) = false,
+    ): name(env).before(symbol(b"(")).Misses([first, ..rest ++ [t, ..more]]) {
+        match h: Precedence::allowed(env, first) {
+            false => Parser::misses(Parser::bind_refuses(Precedence::no_name(h))),
+            true => {
+                have left: name(env).Reads([first], first, rest ++ [t, ..more]) := {
+                    rw(Precedence::allowed, Keyword::checked) in h;
+                    Parser::one_reads(h)
+                };
+                have off: rest.starts(λ u => u == b"(") = false := { rw(call_start, h, Bool::and_true_r) in no; no };
+                have skip: symbol(b"(").Refuses(rest ++ [t, ..more]) := match rest {
+                    [] => Precedence::different(term),
+                    [c, ..xs] => Precedence::different(off),
+                };
+                Parser::miss_after(u := [first], a := first, left, Parser::misses(Parser::bind_refuses(skip)))
+            },
+        }
+    }
+
+    theorem Right::pure(
+        { env: Types }, { t: Text }, { xs: List<Text> }, { x: Raw },
+        p: Precedence::Complete(env, [t, ..xs], x),
+        no: call_start(env, t, xs) = false,
+    ): Right(env, [t, ..xs], Rhs::pure(x)) {
+        Right::mk(λ term end last more =>
+            Parser::or_second(Parser::retry(Parser::bind_misses(not_call(no, last))),
+                Parser::last_reads(a := x, p.prefix([term, ..more], end))))
+    }
+
+    theorem Right::invoke(
+        { env: Types }, { t: Text }, { xs: List<Text> }, { args: List<Raw> },
+        id: Precedence::Name(env, t),
+        list: Arguments(expression(env), xs, args),
+    ): Right(env, [t, b"(", ..xs ++ [b")"]], Rhs::invoke(t, args)) {
+        Right::mk(λ term _ _ more =>
+            Parser::or_first(Parser::attempt_reads(Parser::bind_reads(u := [t, b"("], v := xs ++ [b")"], a := t,
+                Parser::before_reads(u := [t], v := [b"("], id.read(_), Parser::exact_reads),
+                Parser::last_reads(a := args, Parser::before_reads(u := xs, v := [b")"],
+                    list.read([term, ..more]), Parser::exact_reads))))))
+    }
+}

@@ -1,0 +1,113 @@
+// An update stops at the end of a statement or before the closing
+// parenthesis of a for loop. Its value need not be a plain expression.
+export import self::right;
+export import self::choice;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::mem;
+
+namespace C::Source::Syntax {
+    struct Update(env: Types, words: List<Text>, c: Command) {
+        read: (t: Text) → Precedence::stop(Precedence::top, Some(t)) → (t == b"(": Bool) = false → (more: List<Text>)
+            → update(env).Reads(words, c, [t, ..more]),
+    }
+
+    fn write(env: Types, t: Text) → Parser<Text, Command> {
+        let i <- symbol(b"[").then(expression(env)).before(symbol(b"]"));
+        let x <- symbol(b"=").then(expression(env));
+        Parser::pure(Command::store(t, i, x))
+    }
+
+    fn inc(t: Text) → Parser<Text, Command> { symbol(b"++").map(λ _ => Command::increment(t)) }
+
+    fn plus(env: Types, t: Text) → Parser<Text, Command> {
+        symbol(b"+=").then(expression(env)).map(λ x =>
+            Command::assign(t, Rhs::pure(Raw::binary(b"+", Raw::variable(t), x))))
+    }
+
+    fn action(env: Types, t: Text) → Parser<Text, Command> {
+        let set := symbol(b"=").then(rhs(env)).map(Command::assign(t));
+        write(env, t).or(inc(t)).or(plus(env, t)).or(set)
+    }
+
+    theorem after_name(
+        { env: Types }, { t: Text }, { xs, more: List<Text> }, { c: Command },
+        id: Precedence::Name(env, t),
+        rest: action(env, t).Reads(xs, c, more),
+    ): update(env).Reads([t, ..xs], c, more) {
+        Parser::bind_reads(u := [t], v := xs, a := t, id.read(_), rest)
+    }
+
+    theorem not_write(
+        { env: Types }, { t, op: Text }, { xs: List<Text> },
+        no: (op == b"[": Bool) = false,
+    ): write(env, t).Refuses([op, ..xs]) {
+        Parser::bind_refuses(Parser::bind_refuses(Parser::bind_refuses(Precedence::different(no))))
+    }
+
+    namespace Update({ env: Types }, { t: Text }, id: Precedence::Name(env, t)) {
+        theorem increment: Update(env, [t, b"++"], Command::increment(t)) {
+            Update::mk(λ _ _ _ _ =>
+                after_name(xs := [b"++"], id,
+                    Parser::or_first(Parser::or_first(Parser::or_second(
+                        not_write(Refl()),
+                        Parser::last_reads(a := b"++", Parser::exact_reads),
+                    )))))
+        }
+
+        theorem add({ xs: List<Text> }, { x: Raw }, p: Precedence::Complete(env, xs, x)):
+            Update(env, [t, b"+=", ..xs], Command::assign(t, Rhs::pure(Raw::binary(b"+", Raw::variable(t), x))))
+        {
+            Update::mk(λ term end _ more =>
+                after_name(xs := [b"+=", ..xs], id,
+                    Parser::or_first(Parser::or_second(Parser::or_refuses(
+                        not_write(Refl()),
+                        Parser::bind_refuses(Precedence::different(Refl())),
+                    ),
+                        Parser::last_reads(a := x, Parser::then_reads(u := [b"+="], v := xs,
+                            Parser::exact_reads, p.prefix([term, ..more], end)))))))
+        }
+
+        theorem set(
+            { xs: List<Text> }, { x: Rhs },
+            p: Right(env, xs, x),
+        ): Update(env, [t, b"=", ..xs], Command::assign(t, x)) {
+            Update::mk(λ term end last more =>
+                after_name(xs := [b"=", ..xs], id,
+                    Parser::or_second(Parser::or_refuses(Parser::or_refuses(
+                        not_write(Refl()),
+                        Parser::bind_refuses(Precedence::different(Refl())),
+                    ),
+                        Parser::bind_refuses(Parser::bind_refuses(Precedence::different(Refl())))),
+                        Parser::last_reads(a := x, Parser::then_reads(u := [b"="], v := xs,
+                            Parser::exact_reads, p.read(term, end, last, more))))))
+        }
+
+        theorem store(
+            { xs, ys: List<Text> }, { i, x: Raw },
+            index: Precedence::Complete(env, xs, i),
+            value: Precedence::Complete(env, ys, x),
+        ): Update(env, [t, b"[", ..(xs ++ [b"]"]) ++ [b"=", ..ys]], Command::store(t, i, x)) {
+            Update::mk(λ term end _ more =>
+                after_name(xs := [b"[", ..xs ++ [b"]"]] ++ [b"=", ..ys], id,
+                    Parser::or_first(Parser::or_first(Parser::or_first(
+                        Parser::bind_reads(u := [b"[", ..xs ++ [b"]"]], v := [b"=", ..ys], a := i,
+                            Parser::before_reads(u := [b"[", ..xs], v := [b"]"],
+                                Parser::then_reads(u := [b"["], v := xs, Parser::exact_reads,
+                                    index.prefix(_, Refl())), Parser::exact_reads),
+                            Parser::last_reads(a := x, Parser::then_reads(u := [b"="], v := ys,
+                                Parser::exact_reads, value.prefix([term, ..more], end))))
+                    )))))
+        }
+    }
+
+    theorem Update::statement(
+        { env: Types }, { t: Text }, { xs: List<Text> }, { c: Command },
+        p: Update(env, [t, ..xs], c),
+        no: special(t) = false,
+    ): Stmt(env, [t, ..xs] ++ [b";"], c, false) {
+        Stmt::mk(λ _ _ more _ =>
+            Parser::or_second(Select::ordinary(no), Parser::before_reads(u := [t, ..xs], v := [b";"],
+                p.read(b";", Refl(), Refl(), more), Parser::exact_reads)))
+    }
+}

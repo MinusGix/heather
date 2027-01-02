@@ -960,6 +960,42 @@ line with the outer `if` gives `an inner if would consume this else`.
 the semicolon of a return. These examples establish syntax before any
 facts about values or reachable states are used.
 
+## Read a loop with two initializers
+
+In [the loop example](../syntax/bodies.hthr), the two initializers
+have the same type. One calls a function and the other reads a name.
+
+```c
+for (size_t i = start(), j = n; i < n; i++) out[i] = j;
+```
+
+[c_declare](update.hthr) checks the type once. The [comma rule](../syntax/arguments.hthr)
+works for both `i = start(), j = n` and `fold(i, n)`. It leaves the
+terminator to the surrounding parser. Even `start()` requires a proof
+that the [expression parser refuses the closing parenthesis](../syntax/empty.hthr)
+without consuming it.
+
+`c_rhs` uses a completed expression on a right hand side. For a
+name such as `n` the call parser consumes the name, fails to find
+`(` and [retries](../syntax/right.hthr) from the original position.
+For the call use `Right::invoke` with the argument list instead.
+
+The last two lines of the proof use the names and the test `first`
+defined for the branch examples.
+
+```heather
+have write := Update::store(out, left, j.variable.direct(j.paren).raise(9));
+by c_statement(Stmt::counted(setup, first, Update::increment(i), c_update(write)))
+```
+
+`c_update` adds the semicolon to the store. The step `i++` ends at
+`)`. [Stmt::counted](../syntax/counted.hthr) checks that the parser
+places the step after the store and scopes the declaration over the
+loop. It makes no claim about array bounds or termination. The
+[negative checks](../syntax_checks.py) add a semicolon to the step,
+change the declaration type, swap the arguments of a call and reverse
+the arms of a conditional return.
+
 ## When the small kernel spends its budget on a size
 
 Splitting a 128-bit vector into two pointers made a useful test case.

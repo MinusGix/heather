@@ -1,0 +1,37 @@
+// Build assignment and declaration proofs from the expression,
+// name and type proofs. Check which parser takes precedence.
+export import examples::c::syntax::counted;
+export import examples::c::syntax::empty;
+export import self::statement;
+export import self::expression;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_rhs(
+    { env: C::Source::Types }, { t: C::Source::Text }, { xs: List<C::Source::Text> }, { x: C::Source::Raw },
+    p: C::Source::Precedence::Complete(env, [t, ..xs], x),
+    no: OrSay(C::Source::Syntax::call_start(env, t, xs) = false, "a call takes precedence at this name") := by compute,
+): C::Source::Syntax::Right(env, [t, ..xs], C::Source::Rhs::pure(x)) {
+    C::Source::Syntax::Right::pure(p, no)
+}
+
+theorem c_update(
+    { env: C::Source::Types }, { t: C::Source::Text }, { xs: List<C::Source::Text> }, { c: C::Source::Command },
+    p: C::Source::Syntax::Update(env, [t, ..xs], c),
+    no: OrSay(C::Source::Syntax::special(t) = false, "expected a name at the start of the update") := by compute,
+): C::Source::Syntax::Stmt(env, [t, ..xs] ++ [b";"], c, false) {
+    p.statement(no)
+}
+
+theorem c_declare(
+    { env: C::Source::Types }, { w: ℕ }, { ts, xs, ys: List<C::Source::Text> }, { t: C::Source::Text },
+    { x: C::Source::Command }, { rest: List<C::Source::Command> },
+    ty: C::Source::Precedence::TypeName(env, ts, w),
+    first: C::Source::Syntax::Argument(C::Source::Syntax::initializer(env, w), [t, ..xs], x),
+    tail: C::Source::Syntax::Further(C::Source::Syntax::initializer(env, w), b";", ys, rest),
+    non: OrSay(C::Source::Precedence::follows(Some(t)) = true, "the next word could extend the type") := by compute,
+): C::Source::Syntax::Declaration(env, ts ++ [t, ..xs ++ (ys ++ [b";"])], rest.foldl(C::Source::Command::seq, x)) {
+    C::Source::Syntax::Declaration::typed(ty, first, tail, non)
+}

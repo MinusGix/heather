@@ -1,0 +1,37 @@
+// For loops use the declaration parser up to its semicolon and
+// the update parser up to the closing parenthesis. The expansion
+// binds the name in a block containing the entire loop.
+export import self::declaration;
+export import self::control;
+import std::core::option;
+import std::data::list::list;
+import std::data::list::mem;
+import std::tactic::ground;
+
+namespace C::Source::Syntax {
+    theorem Stmt::counted(
+        { env: Types }, { ds, guard, step, body: List<Text> }, { x: Raw }, { init, inc, action: Command },
+        { pending: Bool },
+        d: Declaration(env, ds, init),
+        cond: Precedence::Complete(env, guard, x),
+        change: Update(env, step, inc),
+        work: Stmt(env, body, action, pending),
+    ): Stmt(env, [b"for", b"(", ..ds] ++ ((guard ++ [b";"]) ++ ((step ++ [b")"]) ++ body)),
+        Command::block(Command::seq(init, Command::loop(x, Command::seq(action, inc)))), pending)
+    {
+        Stmt::mk(λ n room more end => {
+            rw(len_append, len_append, len_append, List::len) in room;
+            have a := work.nested(n, by omega, more, end);
+            Select::counted(Parser::bind_reads(u := [b"for", b"(", ..ds], v := (guard ++ [b";"]) ++ ((step ++ [b")"]) ++ body), a := init,
+                Parser::then_reads(u := [b"for", b"("], v := ds,
+                    Parser::then_reads(u := [b"for"], v := [b"("], Parser::exact_reads, Parser::exact_reads),
+                    d.read(_)),
+                Parser::bind_reads(u := guard ++ [b";"], v := (step ++ [b")"]) ++ body, a := x,
+                    Parser::before_reads(u := guard, v := [b";"], cond.prefix(_, Refl()), Parser::exact_reads),
+                    Parser::bind_reads(u := step ++ [b")"], v := body, a := inc,
+                        Parser::before_reads(u := step, v := [b")"],
+                            change.read(b")", Refl(), Refl(), _), Parser::exact_reads),
+                        Parser::last_reads(a := action, a)))))
+        })
+    }
+}

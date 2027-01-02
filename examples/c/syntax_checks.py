@@ -23,8 +23,45 @@ namespace C::Source::Syntax::Branches {
 """
 
 
+LOOPS = """import examples::c::syntax::branches;
+import examples::c::syntax::bodies;
+import examples::c::tactic::update;
+import std::core::result;
+import std::data::list::list;
+
+namespace C::Source::Syntax::Branches {
+    theorem swapped: command(standard).whole([b"n",b"=",b"fold",b"(",b"n",b",",b"i",b")",b";"]) =
+        Ok(Command::assign(b"n",Rhs::invoke(b"fold",[index,limit]))) {
+        call
+    }
+
+    theorem width_changed: Declaration(standard,
+        [b"unsigned",b"i",b"=",b"start",b"(",b")",b",",b"j",b"=",b"n",b";"], init) {
+        setup
+    }
+
+    theorem reversed: command(standard).whole([b"return",b"i",b"<",b"n",b"?",b"i",b":",b"n",b";"]) =
+        Ok(Command::choose(outer,Command::ret(limit),Command::ret(index))) {
+        lesser
+    }
+
+    theorem extra: command(standard).whole([
+        b"for",b"(",b"size_t",b"i",b"=",b"start",b"(",b")",b",",b"j",b"=",b"n",b";",
+        b"i",b"<",b"n",b";",b"i",b"++",b";",b")",b"out",b"[",b"i",b"]",b"=",b"j",b";"
+    ]) = Ok(Command::block(Command::seq(init,Command::loop(outer,
+        Command::seq(Command::store(b"out",index,Raw::variable(b"j")),Command::increment(b"i")))))) {
+        count
+    }
+}
+"""
+
+
 def exercise(tmp):
     messages = refuses(tmp / "branches.hthr", BRANCHES, ["misplaced", "absent"], marker="c_else")
     if "an inner if would consume this else" not in messages[0] or "type mismatch" not in messages[1]:
         raise ValueError(messages)
-    return len(messages)
+    altered = refuses(tmp / "loops.hthr", LOOPS, ["swapped", "width_changed", "reversed", "extra"],
+                      marker="type mismatch")
+    if any("type mismatch" not in error for error in altered):
+        raise ValueError(altered)
+    return len(messages) + len(altered)

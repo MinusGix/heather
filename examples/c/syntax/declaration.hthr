@@ -1,0 +1,67 @@
+// A declaration binds its first name before reading a possibly
+// empty tail of further initializers. The type applies to all of
+// them. The fold order is the one used by the source grammar.
+export import self::update;
+export import self::block;
+export import examples::c::expr::type_name;
+import std::core::option;
+import std::core::bool;
+import std::data::list::list;
+import std::data::list::mem;
+
+namespace C::Source::Syntax {
+    fn initializer(env: Types, w: ℕ) → Parser<Text, Command> {
+        let id <- name(env).before(symbol(b"="));
+        let value <- rhs(env);
+        Parser::pure(Command::declare(w, id, value))
+    }
+
+    theorem Argument::binding(
+        { env: Types }, { t: Text }, { xs: List<Text> }, { x: Rhs }, w: ℕ,
+        id: Precedence::Name(env, t),
+        value: Right(env, xs, x),
+    ): Argument(initializer(env, w), [t, b"=", ..xs], Command::declare(w, t, x)) {
+        Argument::mk(λ more end => {
+            have a: rhs(env).Reads(xs, x, more) := match more {
+                [] => impossible_ft(end),
+                [c, ..rest] => {
+                    have ⟨stop, no⟩ := Bool::and_true_split(end);
+                    value.read(c, stop, Bool::not_true_split(no), rest)
+                },
+            };
+            Parser::bind_reads(u := [t, b"="], v := xs, a := t,
+                Parser::before_reads(u := [t], v := [b"="], id.read(_), Parser::exact_reads),
+                Parser::last_reads(a := x, a))
+        })
+    }
+
+    struct Declaration(env: Types, words: List<Text>, c: Command) {
+        read: (more: List<Text>) → declaration(env).Reads(words, c, more),
+    }
+
+    theorem Declaration::typed(
+        { env: Types }, { w: ℕ }, { ts, xs, ys: List<Text> }, { t: Text }, { x: Command }, { rest: List<Command> },
+        ty: Precedence::TypeName(env, ts, w),
+        first: Argument(initializer(env, w), [t, ..xs], x),
+        tail: Further(initializer(env, w), b";", ys, rest),
+        non: Precedence::follows(Some(t)),
+    ): Declaration(env, ts ++ [t, ..xs ++ (ys ++ [b";"])], rest.foldl(Command::seq, x)) {
+        Declaration::mk(λ more => {
+            have a: initializer(env, w).Reads([t, ..xs], x, (ys ++ [b";"]) ++ more) := {
+                rw(append_assoc);
+                first.read(_, tail.head(more))
+            };
+            Parser::bind_reads(u := ts, v := [t, ..xs ++ (ys ++ [b";"])], a := w,
+                ty.read(_, non), Parser::bind_reads(u := [t, ..xs], v := ys ++ [b";"], a := x,
+                    a, Parser::last_reads(a := rest, Parser::before_reads(u := ys, v := [b";"],
+                        tail.read(more), Parser::exact_reads))))
+        })
+    }
+
+    theorem Declaration::item(
+        { env: Types }, { words: List<Text> }, { c: Command },
+        d: Declaration(env, words, c),
+    ): Item(env, words, c) {
+        Item::mk(λ _ _ _ _ more _ => Parser::or_first(d.read(more)))
+    }
+}
