@@ -1,9 +1,8 @@
 // Two read-only arguments may be equal. Conversions take place before
 // multiplication and both the product and the sum have width 64.
-import self::machine;
+import self::tactic::fetch;
 import self::loaded;
 import bench::programs::dot_in_lanes::dot_in_lanes;
-import std::tactic::ground;
 
 namespace C::Dot {
     fn at_pc(pc: ℕ, i, total: u64) → State(Imported::dot.sig) {
@@ -12,10 +11,10 @@ namespace C::Dot {
 
     theorem accumulate(
         xs, ys: List<u32>, n, i, t: u64, x, y: u32,
-        a: xs.get(i.to_nat()) = Some(x),
-        b: ys.get(i.to_nat()) = Some(y),
+        inst a: Tactic::Query::Found(xs.get(i.to_nat()), x),
+        inst b: Tactic::Query::Found(ys.get(i.to_nat()), y),
     ): Imported::dot.Step((xs, ys, n, ()), at_pc(3, i, t), at_pc(4, i, t + x.resize(64) * y.resize(64))) {
-        by ground(Function::Step, Function::next, at_pc, Imported::dot, Expr::eval, Expr::evaluate, Scope::fixed, a, b)
+        c_assign(Imported::dot, (xs, ys, n, ()), (Some(t), Some(i), ()), 3)
     }
 
     theorem guard(xs, ys: List<u32>, n, i, t: u64):
@@ -42,7 +41,8 @@ namespace C::Dot {
                 rw(go) in enter;
                 have x: xs.get(k.to_nat()) = Some(xs[i]) := { rw(index); at_nth(xs, i, by omega) };
                 have y: ys.get(k.to_nat()) = Some(ys[i]) := { rw(index); at_nth(ys, i, by omega) };
-                have add := accumulate(xs, ys, n, k, t, xs[i], ys[i], x, y);
+                have add :=
+                    accumulate(xs, ys, n, k, t, xs[i], ys[i], a := Tactic::Query::Found::mk(x), b := Tactic::Query::Found::mk(y));
                 have inc := before.step(_, enter).step(_, add);
                 have next: BitVec::of_nat(Succ(i), n := 64) = k + 1 := BitVec::to_nat_inj(by omega);
                 rw(next);

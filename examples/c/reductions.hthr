@@ -1,6 +1,6 @@
 // An indexed loop in C can implement a fold over a list, even when its
 // accumulator wraps. No non-overflow premise on the sum is needed.
-import self::machine;
+import self::tactic::fetch;
 import self::loaded;
 import bench::programs::checksum::checksum;
 import bench::programs::count_bits::count_bits;
@@ -122,6 +122,16 @@ namespace C {
         BitVec::to_nat_inj(BitVec::resize_to_nat(32, 64, by omega, population(x)).trans(value).trans(BitVec::popcount_to_nat(x).symm))
     }
 
+    theorem count_step(
+        xs: List<u64>, n, i, x, t: u64,
+        inst here: Tactic::Query::Found(xs.get(i.to_nat()), x),
+    ): Imported::count_bits.Step((xs, n, ()), State::running(3, (Some(t), Some(i), ())),
+        State::running(4, (Some(t + x.popcount()), Some(i), ())))
+    {
+        rw(-widened_count(x));
+        c_assign(Imported::count_bits, (xs, n, ()), (Some(t), Some(i), ()), 3)
+    }
+
     theorem counted(xs: List<u64>, n: u64, count: n.to_nat() = xs.len()):
         Imported::count_bits.Ends((xs, n, ()), Ok(count_bits(xs)))
     {
@@ -129,25 +139,17 @@ namespace C {
             Imported::count_bits, (xs, n, ()), λ i t => (Some(t), Some(i), ()),
             xs, n, count, 0, count_bits::loop, Refl(),
             Refl(), λ _ _ => Refl(), λ _ _ => Refl(), λ _ => Refl(),
-            λ i x t here => by ground(Function::Step, Function::next, Imported::count_bits,
-                Expr::eval, Expr::evaluate, Scope::fixed, here, widened_count(x)),
+            λ i x t here => count_step(xs, n, i, x, t, here := Tactic::Query::Found::mk(here)),
         )
     }
 
-    theorem mix_step(xs: List<u8>, n, i: u64, x: u8, t: u64, here: xs.get(i.to_nat()) = Some(x)):
-        Imported::fnv1a.Step((xs, n, ()), State::running(3, (Some(t), Some(i), ())),
-            State::running(4, (Some(mix(t, x)), Some(i), ())))
+    theorem mix_step(
+        xs: List<u8>, n, i: u64, x: u8, t: u64,
+        inst here: Tactic::Query::Found(xs.get(i.to_nat()), x),
+    ): Imported::fnv1a.Step((xs, n, ()), State::running(3, (Some(t), Some(i), ())),
+        State::running(4, (Some(mix(t, x)), Some(i), ())))
     {
-        let f := Imported::fnv1a;
-        let args: Args(f.sig) := (xs, n, ());
-        let env: Locals(f.sig) := (Some(t), Some(i), ());
-        have index: Expr::local(64, HList::In::of_get(1), s := f.sig.scope()).eval(args, env) = Ok(i) := Refl();
-        have byte := Expr::loaded(HList::In::of_get(0), index, here, w := 8);
-        have local: Expr::local(64, HList::In::of_get(0), s := f.sig.scope()).eval(args, env) = Ok(t) := Refl();
-        have prime: Expr::literal(64, 0x100000001b3, s := f.sig.scope()).eval(args, env) = Ok(0x100000001b3) := Refl();
-        have xor := Expr::operation(Op::xor, local, Expr::converted(byte, 64), t ⊕ x.resize(64));
-        have product := Expr::operation(Op::mul, xor, prime, mix(t, x));
-        Function::set_step(f := f, 3, 4, HList::In::here(64, [64]), product)
+        c_assign(Imported::fnv1a, (xs, n, ()), (Some(t), Some(i), ()), 3)
     }
 
     theorem mixed(
@@ -158,7 +160,7 @@ namespace C {
             Imported::fnv1a, (xs, n, ()), λ i t => (Some(t), Some(i), ()),
             xs, n, count, 0xcbf29ce484222325, fnv1a::loop, Refl(),
             Refl(), λ _ _ => Refl(), λ _ _ => Refl(), λ _ => Refl(),
-            mix_step(xs, n),
+            λ i x t here => mix_step(xs, n, i, x, t, here := Tactic::Query::Found::mk(here)),
         )
     }
 }

@@ -30,6 +30,8 @@ supply a missing fact explicitly. No generated assertion is trusted.
 
 | Goal | Proof | Worked examples and boundary |
 | --- | --- | --- |
+| Calculate a typed expression | `c_calculate(args, env, e)` | [High bit](calculate_tests.hthr) checks the shift count against both its type and the width of the left operand. |
+| Advance through a local assignment | `c_assign(f, args, env, pc)` | [Two reads](#prove-an-accumulator-update) can use the same fact. A different array or index needs its own evidence. |
 | A field or nested field is live and in bounds | `by c_region(g)` | [Read and write](objects.hthr) from a containing grant `g`. Cannot upgrade a read grant to write. |
 | The allocation map gives the live block and its size | `by c_block(size, live)` | [Examples](block_tests.hthr) check the u64 bound, offset, extent and write flag. [Worker request](../threadpool/README.md#construct-a-request-from-its-initial-bytes) avoids expanding the concrete size in the reference kernel. |
 | Check decimal byte codes | `by c_scan_codes(pieces, leading)` | [Use each byte as a number](#check-each-byte-as-a-number) while checking the same parser and exact file bytes. |
@@ -1112,6 +1114,53 @@ The outer check still matches the supplied bindings to those found in
 the actual definition. This saves the prover from expanding the
 entire function while looking up a local. [The final rule](../syntax/finished.hthr)
 requires a closed statement and recovers its actual emitted graph.
+
+## Prove an accumulator update
+
+[The C dot product](../../../bench/programs/dot/dot.c) adds a product to
+`total`. A useful test is passing the same array twice. At index `i` we
+already know `xs[i] = x`. [One lookup fact](calculate_tests.hthr)
+supplies both reads, including when the accumulator wraps.
+
+```hthr
+theorem square(xs: List<u32>, n, i, t: u64, x: u32, inst here: Tactic::Query::Found(xs.get(i.to_nat()), x)):
+    Imported::dot.Step((xs, xs, n, ()), State::running(3, (Some(t), Some(i), ())),
+        State::running(4, (Some(t + x.resize(64) * x.resize(64)), Some(i), ())))
+{
+    c_assign(Imported::dot, (xs, xs, n, ()), (Some(t), Some(i), ()), 3)
+}
+```
+
+[The assignment rule](calculate.hthr) looks up the instruction in
+`f.code`. It gets the destination, expression and next program counter
+from that instruction. The [read rule](fetch.hthr) needs a successful
+lookup in the corresponding input list at the evaluated index. These
+read-only arrays may coincide. In the [whole loop](../dot.hthr) the
+induction step uses bounds in each list. The explicit cast on `xs[i]`
+also makes C widen `ys[i]` **before** multiplication.
+
+To go back to the definition and its typedefs, run the following command
+after [building the tools](../README.md#replay-the-imported-function-in-both-kernels).
+
+```sh
+python3 examples/c/read.py bench/programs/dot/dot.c dot \
+    --prove-as dot --both --load target/dot
+```
+
+This checks a [source result](../contract/folds.hthr) for every pair
+of lists at least `n` words long. The result equals the Heather loop
+that processes several products together. The C graph uses lists of
+words as inputs. A separate machine proof must still establish how
+those words are read from byte addresses.
+
+In one run the five [accumulator contracts](../contract/folds.hthr)
+with their shared dependencies took 1,339 entries. Both kernels finished
+at 40 million steps per entry with zero axioms. [The shared library
+rule](../../../lib/std/data/lanes/word.hthr) takes 39,282 reference steps
+and the two-array case takes another 85,109. [Negative tests](../calculation_checks.py)
+try a missing local, a shift by the full width, the wrong operand or
+index, a test where an assignment was expected and a sum in place of
+the product.
 
 ## When the small kernel spends its budget on a size
 

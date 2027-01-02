@@ -33,10 +33,21 @@ namespace C::Calculation {
         })
     }
 
-    // A common count is at most the width of its own type. Avoid
-    // w reductions of shr in this case. Larger literals still use fits.
-    inst fn short({ w, n: ℕ }, inst small: Yes(Nat::le_bool(n, w))) → Fits(w, n) {
-        Fits::mk(lt_of_le_lt(le_of_leb(small.eq), lt_two_pow(w)))
+    // Most constants in bounds and shifts are less than twice the
+    // word width. Check them without w divisions of the literal.
+    theorem twice(w: ℕ): w + w <= 2 ^ w {
+        match w {
+            0 => by omega,
+            k + 1 => {
+                have next := lt_two_pow(k);
+                rw(pow_two_succ_add(k));
+                by omega
+            },
+        }
+    }
+
+    inst fn short({ w, n: ℕ }, inst small: Yes(Nat::le_bool(Succ(n), w + w))) → Fits(w, n) {
+        Fits::mk(lt_of_lt_of_le(le_of_leb(small.eq), twice(w)))
     }
 
     class Applied(w: ℕ, op: Op, x, y, z: BitVec(w)) {

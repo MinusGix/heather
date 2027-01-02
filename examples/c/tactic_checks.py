@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 import assignment_checks
+import calculation_checks
 import decoder_checks
 import definition_checks
 import expression_checks
@@ -1685,6 +1686,7 @@ def exercise(tmp):
                       "import examples::c::threadpool::broken;\n"
                       "import examples::c::threadpool::guards;\n"
                       "import examples::c::source::scan_tests;\n"
+                      "import examples::c::tactic::calculate_tests;\n"
                       "import examples::c::tactic::reorder_tests;\n"
                       "import examples::c::tactic::emit_tests;\n"
                       "import examples::c::decode::change_tests;\n"
@@ -1949,6 +1951,7 @@ def exercise(tmp):
     count += len(flags)
     count += expression_checks.exercise(tmp) + syntax_checks.exercise(tmp) + definition_checks.exercise(tmp)
     count += shifted_pops(tmp) + interval_errors(tmp) + decoder_checks.exercise(tmp)
+    count += calculation_checks.exercise(tmp)
     print(f"Rejected {count} false or unsupported proofs", flush=True)
 
 

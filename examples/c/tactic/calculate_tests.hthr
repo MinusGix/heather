@@ -1,0 +1,35 @@
+// The same read fact can serve both operands. No distinctness of
+// input arrays is needed. The graph was produced from dot.c.
+export import self::fetch;
+export import examples::c::loaded;
+import examples::c::saturation;
+import std::core::result;
+
+namespace C::Calculation::Tests {
+    theorem square(xs: List<u32>, n, i, t: u64, x: u32, inst here: Tactic::Query::Found(xs.get(i.to_nat()), x)):
+        Imported::dot.Step((xs, xs, n, ()), State::running(3, (Some(t), Some(i), ())),
+            State::running(4, (Some(t + x.resize(64) * x.resize(64)), Some(i), ())))
+    {
+        c_assign(Imported::dot, (xs, xs, n, ()), (Some(t), Some(i), ()), 3)
+    }
+
+    fn scope → Scope { Scope::mk([Param::word(64)], [64]) }
+
+    fn expression(k: u32) → Expr(scope, 64) {
+        let a: Expr(scope, 64) := Expr::param(64, HList::In::of_get(0));
+        let b: Expr(scope, 64) := Expr::local(64, HList::In::of_get(0));
+        Expr::binary(64, Op::bor, Expr::binary(64, Op::sub, a, b),
+            Expr::shift_right(64, 32, b, Expr::literal(32, k)))
+    }
+
+    theorem high_bit(x, y: u64): expression(63).eval((x, ()), (Some(y), ())) = Ok((x - y).bor(y >> 63)) {
+        c_calculate((x, ()), (Some(y), ()), expression(63))
+    }
+
+    theorem two_checks({ w: ℕ }, x, y: BitVec(w)):
+        let last := BitVec::all_ones(n := w);
+        (if last - x < y { last } else { x + y }) = (if x + y < x { last } else { x + y })
+    {
+        Saturation::before(x, y).trans(Saturation::after(x, y).symm)
+    }
+}

@@ -1,0 +1,36 @@
+// A read needs evidence about the same list at the calculated index.
+// The caller can supply a fact about an input array or use a literal list.
+export import self::calculate;
+export import self::found;
+import std::core::result;
+import std::core::option;
+import std::data::list::list;
+import std::tactic::ground;
+
+namespace C::Calculation {
+    inst fn load(
+        { s: Scope },
+        { args: s.Values() },
+        { env: s.Env() },
+        { w, k: ℕ },
+        { p: HList::In(s.params, Param::array(w)) },
+        { e: Expr(s, k) },
+        { i: BitVec(k) },
+        { x: BitVec(w) },
+        inst index: Evaluates(s, args, env, k, e, i),
+        inst here: Tactic::Query::Found(HList::get(F := Param::Value, p, args).get(i.to_nat()), x),
+    ) → Evaluates(s, args, env, w, Expr::load(w, k, p, e), x) {
+        Evaluates::mk(Expr::loaded(p, index.eq, here.eq))
+    }
+
+    inst fn population_count(
+        { s: Scope },
+        { args: s.Values() },
+        { env: s.Env() },
+        { e: Expr(s, 64) },
+        { x: u64 },
+        inst word: Evaluates(s, args, env, 64, e, x),
+    ) → Evaluates(s, args, env, 32, Expr::popcountll(e), population(x)) {
+        Evaluates::mk(by ground(Expr::eval, Expr::evaluate, word.eq))
+    }
+}
