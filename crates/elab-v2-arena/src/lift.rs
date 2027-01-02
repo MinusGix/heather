@@ -1052,6 +1052,11 @@ impl Lifter {
         }
         if walk_on_skip {
             self.walk(module, db, arg)
+        } else if self.max_ctx.is_some() && !irrelevant_site {
+            // A proof mentioning the packed state stays in place. Its
+            // squashed arguments must still match copies of this term
+            // visited under a dependent argument or inside a type.
+            self.walk_type(module, db, arg)
         } else {
             Ok(arg)
         }
