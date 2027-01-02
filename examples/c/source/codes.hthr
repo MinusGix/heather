@@ -1,0 +1,67 @@
+// The reference checker evaluates comparisons on bytes through to_nat.
+// Keep the numerical values for repeated tests. The spelling certificate
+// will still point at the exact List<u8> used by the source parser.
+export import self::scan;
+import std::core::bool;
+import std::data::list::mem;
+import std::data::list::list;
+
+namespace C::Source::ByteText::Codes {
+    fn Word → Sort { List<ℕ> }
+
+    fn numbers(xs: Text) → Word { xs.map(λ x => x.to_nat()) }
+
+    fn bytes(xs: Word) → Text { xs.map(λ n => BitVec::of_nat(n)) }
+
+    fn fits(xs: Word) → Bool { xs.all(λ n => Nat::le_bool(Succ(n), 256)) }
+
+    theorem roundtrip(xs: Word, ok: fits(xs)): numbers(bytes(xs)) = xs {
+        match xs {
+            [] => Refl(),
+            [x, ..xs] => {
+                have ⟨a, b⟩ := Bool::and_true_split(ok);
+                cong_args(λ n w => [n, ..w], BitVec::byte_value(x, le_of_leb(a)), roundtrip(xs, b))
+            },
+        }
+    }
+
+    theorem append(xs, ys: Text): numbers(xs ++ ys) = numbers(xs) ++ numbers(ys) {
+        map_append(xs, ys, λ b => b.to_nat())
+    }
+
+    theorem same(xs, ys: Text): (xs == ys: Bool) = (numbers(xs) == numbers(ys): Bool) {
+        match xs generalizing (ys) {
+            [] => match ys {
+                [] => Refl(),
+                [_, .._] => Refl(),
+            },
+            [x, ..xs] with (ih) => match ys {
+                [] => Refl(),
+                [y, ..ys] => Bool::and_cong(Refl(), ih(ys)),
+            },
+        }
+    }
+
+    fn space(x: ℕ) → Bool {
+        Nat::eq_bool(x, 32) || (! Nat::le_bool(Succ(x), 9) && ! Nat::le_bool(14, x))
+    }
+
+    theorem is_space(x: u8): x.is_space() = space(x.to_nat()) { Refl() }
+
+    fn range(x, l, h: ℕ) → Bool { ! Nat::le_bool(Succ(x), l) && ! Nat::le_bool(Succ(h), x) }
+
+    fn name(x: ℕ) → Bool { (range(x, 65, 90) || range(x, 97, 122)) || Nat::eq_bool(x, 95) }
+
+    fn tail(x: ℕ) → Bool { name(x) || range(x, 48, 57) }
+
+    theorem start(x: u8): starts_name(x) = name(x.to_nat()) { Refl() }
+
+    theorem part(x: u8): continues(x) = tail(x.to_nat()) { Refl() }
+
+    theorem parts(xs: Text): xs.all(continues) = numbers(xs).all(tail) {
+        match xs {
+            [] => Refl(),
+            [x, .._] with (ih) => Bool::and_cong(part(x), ih),
+        }
+    }
+}

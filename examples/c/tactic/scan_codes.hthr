@@ -1,0 +1,24 @@
+// Check a list of decimal byte codes. The parser and the goal are
+// unchanged. Keep a spelling as bytes for c_scan or use c_scan_codes
+// to avoid converting each byte to a number at every comparison.
+export import examples::c::source::code_scan;
+import std::core::result;
+import std::data::list::list;
+import std::tactic::say;
+import std::text::string;
+
+theorem c_scan_codes(
+    { text: C::Source::Text }, { words: List<C::Source::Text> }, pieces: C::Source::ByteText::Codes::Pieces,
+    initial: C::Source::Text,
+    small: OrSay(C::Source::ByteText::Codes::bounded(pieces) = true, "expected byte codes from 0 to 255") := by compute,
+    exact: OrSay(initial ++ C::Source::ByteText::Spelling::bytes(C::Source::ByteText::Codes::spelling(pieces)) = text,
+        "different source bytes") := by compute,
+    same: OrSay(C::Source::ByteText::Spelling::words(C::Source::ByteText::Codes::spelling(pieces)) = words,
+        "different token list") := by compute,
+    spaces: OrSay(C::Source::ByteText::clean(initial,
+        C::Source::ByteText::Spelling::bytes(C::Source::ByteText::Codes::spelling(pieces))) = true,
+        "not plain leading whitespace") := by compute,
+    ok: OrSay(C::Source::ByteText::Codes::test(pieces) = true, "check the token boundaries and gaps") := by compute,
+): C::Source::ByteText::stream.whole(text) = Ok(words) {
+    C::Source::ByteText::Codes::scan(pieces, initial, exact, same, spaces, small, ok)
+}

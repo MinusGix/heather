@@ -57,7 +57,7 @@ def caller(out, data, plans):
         cases.append(f"""namespace {PREFIX}Outer::{case.title()} {{
     fn Expanded::file → Text {{ {quote(raw)} }}
 
-{propose(raw).declarations("file")}
+{propose(raw).declarations("file", codes=True)}
 
     theorem {name}: Forward::Route(Expanded::file, label, First::decls, Second::decls, {src}, {dst}) {{
         by c_route(First::checked, Second::checked, scanned)

@@ -121,7 +121,7 @@ class File:
         return f"""    namespace {side} {{
         fn Expanded::file → Text {{ {quote(self.data)} }}
 
-{self.spelling.declarations("file")}
+{self.spelling.declarations("file", codes=True)}
 
 {self.statements}
 

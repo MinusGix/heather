@@ -3,6 +3,7 @@
 from k1 import require
 from record_layout import name
 from record_text import vec
+from spelling import propose
 
 PREFIX = "C::Source::Records::Comparison::"
 MODELS = {"lp64": ("linux",), "llp64": ("mingw", "windows")}
@@ -161,13 +162,10 @@ def queries(paths):
     for i, path in enumerate(paths):
         base, first, *rest = map(symbol, path)
         target = f"Init::Phrase::Target::mk({base}, false, {first}, {vec(rest)})"
-        words = [base, 'b"->"', first]
-        for part in rest:
-            words.extend(['b"."', part])
-        pieces = vec(f'({part}, b"")' for part in words)
+        pieces = vec(propose(spelling(path).encode("ascii")).codes())
         dst = f"Init::Selector::mk({base}, {vec([first, *rest])})"
         yield f"""    theorem query{i}: ByteText::read(Init::selector, {selector(path)}) = Some({dst}) {{
-        by c_selector({target}, by c_scan({pieces}, b""))
+        by c_selector({target}, by c_scan_codes({pieces}, b""))
     }}"""
 
 
@@ -247,6 +245,7 @@ def client(before, after, models, *, selectors=False, queries_for=(), namespace=
     require(after is None or before.header == after.header, "expected the same declarations, parameters and function name")
     parts = [f"""import examples::c::record::observe;
 import examples::c::tactic::record;
+import examples::c::tactic::scan_codes;
 import examples::c::tactic::revision;
 import std::core::option;
 import std::core::result;

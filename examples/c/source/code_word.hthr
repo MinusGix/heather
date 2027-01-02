@@ -1,0 +1,92 @@
+// Use code points just for checking the proposal. In particular the
+// exact same adjacent punctuation must form a single token.
+export import self::code_look;
+import std::core::bool;
+import std::data::list::mem;
+import std::data::list::list;
+
+namespace C::Source::ByteText::Codes {
+    fn paired(c, d: ℕ) → Bool {
+        (c == 43 && (d == 43 || d == 61))
+                    || (c == 45 && d == 62)
+                || ((c == 33 || c == 61 || c == 62 || c == 60) && d == 61)
+            || ((c == 38 || c == 124 || c == 62 || c == 60) && c == d)
+    }
+
+    theorem punct(c, d: u8): pair(c, d) = paired(c.to_nat(), d.to_nat()) { Refl() }
+
+    fn ends(c: ℕ, xs, more: Word) → Bool {
+        if tail(c) {
+            xs.all(tail) && ! more.starts(tail)
+        } else {
+            match xs {
+                [] => ! more.starts(paired(c)),
+                [d] => paired(c, d),
+                _ => false,
+            }
+        }
+    }
+
+    theorem boundary(c: u8, xs, more: Text): ByteText::ends(c, xs, more) =
+        ends(c.to_nat(), numbers(xs), numbers(more))
+    {
+        rw(ByteText::ends, ends, part);
+        if h: tail(c.to_nat()) {
+            Bool::and_cong(parts(xs), cong_fn(Bool::not, starts(more, tail)))
+        } else {
+            match xs {
+                [] => cong_fn(Bool::not, starts(more, paired(c.to_nat()))),
+                [d] => punct(c, d),
+                [_, _, .._] => Refl(),
+            }
+        }
+    }
+
+    fn valid(word, more: Word) → Bool {
+        if word == [45, 45] {
+            true
+        } else if word == [39, 92, 48, 39] {
+            true
+        } else {
+            match word {
+                [] => false,
+                [c, ..xs] => plain(word ++ more) && ! space(c) && ends(c, xs, more),
+            }
+        }
+    }
+
+    theorem unpack(xs: Text): bytes(numbers(xs)) = xs {
+        match xs {
+            [] => Refl(),
+            [x, .._] with (ih) => cong_args(λ n w => [n, ..w], BitVec::of_nat_to_nat(x), ih),
+        }
+    }
+
+    theorem injective(xs, ys: Text, eq: numbers(xs) = numbers(ys)): xs = ys {
+        unpack(xs).symm.trans(cong_fn(bytes, eq).trans(unpack(ys)))
+    }
+
+    theorem lexeme(word, more: Text): ByteText::valid(word, more) = valid(numbers(word), numbers(more)) {
+        rw(ByteText::valid, valid);
+        if h: word == b"--" {
+            rw(h);
+            Refl()
+        } else if k: word == nul {
+            rw(k);
+            Refl()
+        } else if t: numbers(word) == [45, 45] {
+            match h(injective(word, b"--", t)) {}
+        } else if v: numbers(word) == [39, 92, 48, 39] {
+            match k(injective(word, nul, v)) {}
+        } else {
+            match word {
+                [] => Refl(),
+                [c, ..xs] => {
+                    have p := usual([c, ..xs] ++ more);
+                    rw(append) in p;
+                    Bool::and_cong(Bool::and_cong(p, cong_fn(Bool::not, is_space(c))), boundary(c, xs, more))
+                },
+            }
+        }
+    }
+}

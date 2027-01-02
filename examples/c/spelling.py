@@ -1,4 +1,4 @@
-"""Propose boundaries for ByteText.stream. Every byte is checked again by c_scan."""
+"""Propose boundaries for ByteText.stream. Both scan tactics recheck every byte."""
 
 from dataclasses import dataclass
 import json
@@ -22,12 +22,19 @@ class Proposal:
     leading: bytes
     parts: tuple[tuple[bytes, bytes], ...]
 
-    def declarations(self, name):
+    def codes(self):
+        """Use plain integers for repeated byte comparisons during replay."""
+        return (f"({list(word)}, {list(after)})" for word, after in self.parts)
+
+    def declarations(self, name, *, codes=False):
         """Generate inside a C namespace, alongside Expanded::<name>."""
         require(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name), "invalid source label")
-        parts = ",\n            ".join(f"({quote(w)}, {quote(after)})" for w, after in self.parts)
+        values = self.codes() if codes else (f"({quote(w)}, {quote(after)})" for w, after in self.parts)
+        parts = ",\n            ".join(values)
+        kind = "Source::ByteText::Codes::Pieces" if codes else "List<Source::Text × Source::Text>"
+        tactic = "c_scan_codes" if codes else "c_scan"
         words = ", ".join(quote(w) for w, _ in self.parts)
-        return f"""    fn pieces → List<Source::Text × Source::Text> {{
+        return f"""    fn pieces → {kind} {{
         [
             {parts}
         ]
@@ -36,7 +43,7 @@ class Proposal:
     fn tokens → List<Source::Text> {{ [{words}] }}
 
     theorem scanned: Source::ByteText::stream.whole(Expanded::{name}) = Ok(tokens) {{
-        by c_scan(pieces, {quote(self.leading)})
+        by {tactic}(pieces, {quote(self.leading)})
     }}"""
 
     def clear(self):

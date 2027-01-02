@@ -16,6 +16,7 @@ from record_text import read
 
 def header(compiled):
     code = """import examples::c::tactic::record;
+import examples::c::tactic::scan_codes;
 import examples::c::tactic::revision;
 import examples::c::tactic::calls;
 import examples::c::tactic::chain;

@@ -7,6 +7,7 @@ HEADER = """import self::first::comparison;
 import self::second::comparison;
 import self::chain;
 import examples::c::tactic::calls;
+import examples::c::tactic::scan_codes;
 import std::core::option;
 import std::core::result;
 import std::data::list::list;"""
@@ -48,7 +49,7 @@ def caller(data, name, plans):
 namespace {prefix} {{
     fn Expanded::file → Text {{ {quote(data)} }}
 
-{propose(data).declarations("file")}
+{propose(data).declarations("file", codes=True)}
 
     fn label → Text {{ {symbol(name)} }}
 

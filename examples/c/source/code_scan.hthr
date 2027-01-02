@@ -1,0 +1,72 @@
+// A proposal gives the octets as natural numbers. Check the bounds
+// separately, once per byte. No equality on finite words can hide a
+// code over 255.
+export import self::code_word;
+import std::core::bool;
+import std::core::result;
+import std::data::list::mem;
+import std::data::list::list;
+
+namespace C::Source::ByteText::Codes {
+    fn Pieces → Sort { List<Word × Word> }
+
+    fn spelling(p: Pieces) → List<Text × Text> { p.map(λ v => (bytes(v.fst), bytes(v.snd))) }
+
+    fn bounded(p: Pieces) → Bool { p.all(λ v => fits(v.fst) && fits(v.snd)) }
+
+    fn join(p: Pieces) → Word {
+        match p {
+            [] => [],
+            [(word, after), .._] with (rest) => (word ++ after) ++ rest,
+        }
+    }
+
+    fn test(p: Pieces) → Bool {
+        match p {
+            [] => true,
+            [(word, after), ..xs] with (rest) =>
+                (valid(word, after ++ join(xs)) && clean(after, join(xs))) && rest,
+        }
+    }
+
+    theorem joined(p: Pieces, ok: bounded(p)): numbers(Spelling::bytes(spelling(p))) = join(p) {
+        match p {
+            [] => Refl(),
+            [(word, after), ..xs] => {
+                have ⟨first, tail⟩ := Bool::and_true_split(ok);
+                have ⟨a, b⟩ := Bool::and_true_split(first);
+                have head := append(bytes(word), bytes(after));
+                rw(roundtrip(word, a), roundtrip(after, b)) in head;
+                append(bytes(word) ++ bytes(after), Spelling::bytes(spelling(xs))).trans(
+                    cong_args(λ x y => x ++ y, head, joined(xs, tail))
+                )
+            },
+        }
+    }
+
+    theorem tests(p: Pieces, ok: bounded(p)): Spelling::test(spelling(p)) = test(p) {
+        match p {
+            [] => Refl(),
+            [(word, after), ..xs] => {
+                have ⟨first, tail⟩ := Bool::and_true_split(ok);
+                have ⟨a, b⟩ := Bool::and_true_split(first);
+                have more := joined(xs, tail);
+                have left := lexeme(bytes(word), bytes(after) ++ Spelling::bytes(spelling(xs)));
+                rw(append, more, roundtrip(word, a), roundtrip(after, b)) in left;
+                have right := gap(bytes(after), Spelling::bytes(spelling(xs)));
+                rw(more, roundtrip(after, b)) in right;
+                Bool::and_cong(Bool::and_cong(left, right), tests(xs, tail))
+            },
+        }
+    }
+
+    theorem scan(
+        { text: Text }, { result: List<Text> }, p: Pieces, leading: Text,
+        exact: leading ++ Spelling::bytes(spelling(p)) = text,
+        same: Spelling::words(spelling(p)) = result,
+        spaces: ByteText::clean(leading, Spelling::bytes(spelling(p))),
+        ok: bounded(p), valid: test(p),
+    ): stream.whole(text) = Ok(result) {
+        ByteText::scan(spelling(p), leading, exact, same, spaces, tests(p, ok).trans(valid))
+    }
+}

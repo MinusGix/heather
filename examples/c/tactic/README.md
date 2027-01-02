@@ -32,6 +32,7 @@ supply a missing fact explicitly. No generated assertion is trusted.
 | --- | --- | --- |
 | A field or nested field is live and in bounds | `by c_region(g)` | [Read and write](objects.hthr) from a containing grant `g`. Cannot upgrade a read grant to write. |
 | The allocation map gives the live block and its size | `by c_block(size, live)` | [Examples](block_tests.hthr) check the u64 bound, offset, extent and write flag. [Worker request](../threadpool/README.md#construct-a-request-from-its-initial-bytes) avoids expanding the concrete size in the reference kernel. |
+| Check decimal byte codes | `by c_scan_codes(pieces, leading)` | [Use each byte as a number](#check-each-byte-as-a-number) while checking the same parser and exact file bytes. |
 | Check token boundaries and gaps | `by c_scan(pieces, leading)` | [Scanner examples](../source/scan_tests.hthr) check a proposed split against the ordinary reader and the exact input. |
 | Parse a complete field-clearing callback | `by c_clear_handler(b"p", b"s", b"size", tokens)` | [Reset](../writes/README.md#reuse-a-parse-when-editing-a-proof) resolves a typed write with one token theorem. |
 | Parse and prove a straight-line block from C text | `by c_init(by c_writes(g), ⟨by c_reload(old), Triv⟩)` | [Four statements](../writes/README.md) use a typed field table. Each unsigned update needs the old value where the read occurs. |
@@ -649,6 +650,40 @@ On Windows, `c_tail` checks the instruction that reads an import slot.
 The destination depends on what the loader put in memory. To continue
 past either kind of transfer, supply a contract for that actual provider.
 The code can reach the provider even when the provider never returns.
+
+### Check each byte as a number
+
+A proposal for [`c_scan_codes`](scan_codes.hthr) consists of one
+pair per token. The first list gives the byte values. The second
+gives the following whitespace. The final argument supplies the
+leading whitespace.
+
+```text
+theorem field: stream.whole(b" p->x;\n") = Ok([b"p", b"->", b"x", b";"]) {
+    by c_scan_codes([([112], []), ([45, 62], []), ([120], []), ([59], [10])], b" ")
+}
+```
+
+The parser still takes a list of bytes. Its predicates convert
+`u8` to natural numbers repeatedly. A boundary check can ask whether
+the same byte is a letter, a digit, punctuation and whitespace.
+[`Codes::roundtrip`](../source/codes.hthr) justifies keeping the
+numbers for all these tests. [Lookahead](../source/code_look.hthr)
+covers newlines and `#`. [Token checks](../source/code_word.hthr)
+cover the two special cases `--` and `'\0'` as well as ordinary
+tokens. [`Codes::tests`](../source/code_scan.hthr) proves equality to
+the previous checker for every bounded proposal. An out-of-range
+value like 353 cannot be used to spell `a` (97).
+
+On the [packet caller](../record/packet/deliver.c) the reference
+kernel used 179,215,650 steps for the old `scanned` declaration.
+In a separate measurement the boundary and gap test alone used
+172,149,574. With the same source bytes and tokens, the numeric
+test took 4,898,231 and the bounds check took 960,211. The generated
+caller proof with `c_scan_codes` took **12,170,451** steps for the
+whole `scanned` declaration. Counts are per declaration and exclude
+the one-time proofs of the generic rules. The reference limit for the
+generic rules and five scanner examples was 40,000,000 per declaration.
 
 ## Check the tactics
 

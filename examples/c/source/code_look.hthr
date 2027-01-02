@@ -1,0 +1,56 @@
+// Transport both lookaheads and the whole whitespace check through
+// numbers. There is no fixed token or line length in these lemmas.
+export import self::codes;
+import std::core::bool;
+import std::data::list::mem;
+import std::data::list::list;
+
+namespace C::Source::ByteText::Codes {
+    theorem starts(xs: Text, p: ℕ → Bool): xs.starts(λ x => p(x.to_nat())) = numbers(xs).starts(p) {
+        match xs {
+            [] => Refl(),
+            [_, .._] => Refl(),
+        }
+    }
+
+    fn two(a, b: ℕ, more: Word) → Bool {
+        match more {
+            [] => false,
+            [x, ..xs] => Nat::eq_bool(x, a) && xs.starts(λ y => Nat::eq_bool(y, b)),
+        }
+    }
+
+    theorem look(a, b: u8, more: Text): Look::two(a, b, more) = two(a.to_nat(), b.to_nat(), numbers(more)) {
+        match more {
+            [] => Refl(),
+            [x, ..xs] => Bool::and_cong(Refl(), starts(xs, λ y => Nat::eq_bool(y, b.to_nat()))),
+        }
+    }
+
+    fn plain(more: Word) → Bool { ! more.starts(λ x => Nat::eq_bool(x, 39)) && ! two(45, 45, more) }
+
+    theorem usual(more: Text): Look::plain(more) = plain(numbers(more)) {
+        Bool::and_cong(cong_fn(Bool::not, starts(more, λ x => Nat::eq_bool(x, 39))),
+            cong_fn(Bool::not, look(45, 45, more)))
+    }
+
+    fn clean(ws, more: Word) → Bool {
+        match ws {
+            [] => ! two(10, 35, more) && ! more.starts(space),
+            [x, ..xs] => space(x) && ! two(10, 35, [x, ..xs ++ more]) && clean(xs, more),
+        }
+    }
+
+    theorem gap(ws, more: Text): ByteText::clean(ws, more) = clean(numbers(ws), numbers(more)) {
+        match ws {
+            [] => Bool::and_cong(cong_fn(Bool::not, look(10, 35, more)), cong_fn(Bool::not, starts(more, space))),
+            [x, ..xs] with (ih) => {
+                have eq: Look::two(10, 35, [x, ..xs ++ more]) = two(10, 35, [x.to_nat(), ..numbers(xs) ++ numbers(more)]) := {
+                    rw(-append);
+                    look(10, 35, [x, ..xs ++ more])
+                };
+                Bool::and_cong(Bool::and_cong(is_space(x), cong_fn(Bool::not, eq)), ih)
+            },
+        }
+    }
+}

@@ -1299,6 +1299,7 @@ namespace C::Object::Effect::Refuse {
 """
 
 SCANS = r"""import examples::c::tactic::scan;
+import examples::c::tactic::scan_codes;
 import std::core::result;
 import std::data::list::list;
 
@@ -1332,6 +1333,27 @@ namespace C::Source::ByteText::Bad {
     }
     theorem spelling: stream.whole(b"x") = Ok([b"y"]) {
         by c_scan([(b"x",b"")], [])
+    }
+    theorem long_letter: stream.whole(b"a") = Ok([b"a"]) {
+        by c_scan_codes([([353],[])], [])
+    }
+    theorem long_space: stream.whole(b"a ") = Ok([b"a"]) {
+        by c_scan_codes([([97],[288])], [])
+    }
+    theorem wide_token: stream.whole(b"ab") = Ok([b"a",b"b"]) {
+        by c_scan_codes([([97],[]),([98],[])], [])
+    }
+    theorem wide_arrow: stream.whole(b"->") = Ok([b"-",b">"]) {
+        by c_scan_codes([([45],[]),([62],[])], [])
+    }
+    theorem hidden: stream.whole(b"x\n#") = Ok([b"x",b"#"]) {
+        by c_scan_codes([([120],[10]),([35],[])], [])
+    }
+    theorem bytes: stream.whole(b"x") = Ok([b"y"]) {
+        by c_scan_codes([([121],[])], [])
+    }
+    theorem tokens: stream.whole(b"x") = Ok([b"y"]) {
+        by c_scan_codes([([120],[])], [])
     }
 }
 """
@@ -1440,7 +1462,8 @@ namespace C::Source::Init::Test {
 def spellings():
     # Feed generated proposals back through Heather, including every
     # two-byte operator, an escaped character literal and trailing gaps.
-    pieces = ["import examples::c::tactic::scan;\nimport std::core::result;\n"
+    pieces = ["import examples::c::tactic::scan;\nimport examples::c::tactic::scan_codes;\n"
+              "import std::core::result;\n"
               "import std::data::list::list;\n"]
     for i, text in enumerate((b" \t\n", b"--i->m++; x - -n\r\n", b"p[1]\t= '\\0';",
                               b"++ += -- -> != <= >= == && || << >>", b"a-->b+=_7")):
@@ -1448,6 +1471,10 @@ def spellings():
         pieces.append(f"""namespace C::Scan{i} {{
     namespace Expanded {{ fn src → Source::Text {{ {spelling.quote(text)} }} }}
 {hint.declarations('src')}
+}}
+namespace C::Codes{i} {{
+    namespace Expanded {{ fn src → Source::Text {{ {spelling.quote(text)} }} }}
+{hint.declarations('src', codes=True)}
 }}
 """)
     for data in (b"x\n# 2 \"f.c\"\n", b"'\x00'", b"'\x01'", b"'X'", b"\xff"):
@@ -1864,6 +1891,8 @@ def exercise(tmp):
     errors = refuses(tmp / "bad_scans.hthr", SCANS, scans, marker="c_scan")
     hints = ["check the token boundaries and gaps"] * 7 + [
         "not plain leading whitespace", "different source bytes", "different token list"]
+    hints += ["expected byte codes from 0 to 255"] * 2 + ["check the token boundaries and gaps"] * 3
+    hints += ["different source bytes", "different token list"]
     for msg, hint in zip(errors, hints, strict=True):
         if hint not in msg:
             raise ValueError(msg)
