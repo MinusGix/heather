@@ -6,7 +6,7 @@ from pathlib import Path
 
 from k1 import require
 from read import sha256
-from record_build import BUILDS, selected
+from record_build import selected
 from record_layout import name
 import record_caller_proof
 import record_link as link
@@ -58,20 +58,26 @@ def checked_input(args, first, second, plans):
 def build(args, inputs, plans, first, second, generated):
     data, labels, keys = inputs
     callers = [link.compile_caller(data, key, args.out, args.opt) for key in keys]
+    callers.extend(link.existing(path, i, plans) for i, path in enumerate(args.caller_object))
+    triples = [(c, one, two) for c, one, two in product(callers, first["objects"], second["objects"])
+               if c["model"] == one["model"] == two["model"]]
+    if args.library:
+        require(len(triples) == 1, "--library needs exactly one compatible caller and pair of callees")
+    require({c["build"] for c in callers} == {c["build"] for c, _, _ in triples},
+            "each caller object needs two matching callee objects")
     items, libraries, inputs_used = [], [], []
-    for c, one, two in product(callers, first["objects"], second["objects"]):
-        linux = BUILDS[c["build"]] == "linux"
-        model = "lp64" if linux else "llp64"
-        if one["model"] != model or two["model"] != model:
-            continue
-        i = len(items)
-        image = link.library(args.out, f"link{i}", linux, labels, (c, one, two))
+    for i, (c, one, two) in enumerate(triples):
+        model = c["model"]
+        linux = model == "lp64"
+        if args.library:
+            image = link.observe(args.library.resolve(strict=True), linux, labels)
+        else:
+            image = link.library(args.out, f"link{i}", linux, labels, (c, one, two))
         r = link.locate(image, labels, c, one, two)
         inputs_used.append(c)
         items.append((model, i, image, r, one["label"], two["label"]))
         libraries.append(dict(**image, caller=c["build"], first=one["label"], second=two["label"],
                               model=model, routine=asdict(r), theorem=plans[model].name + f"::Image{i}::returned"))
-    require({c["build"] for c in callers} == {x["caller"] for x in libraries}, "unlinked caller")
     main = args.out / "caller.hthr"
     source, roots = record_caller_proof.caller(data, labels[0], plans)
     main.write_text(source)

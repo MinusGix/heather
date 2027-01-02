@@ -56,7 +56,21 @@ def compile_caller(data, key, out, opt):
     args = [*command(key), "-std=c17", "-pedantic-errors", "-" + opt, "-c", "-x", "c", "-", "-o", str(path)]
     invoke(args, data)
     return dict(path=str(path), sha256=sha256(path.read_bytes()), build=key, command=args,
+                model="lp64" if BUILDS[key] == "linux" else "llp64",
                 compiler=invoke([args[0], "--version"]).decode().splitlines()[0])
+
+
+def existing(path, i, models):
+    path = path.resolve(strict=True)
+    data = path.read_bytes()
+    if data.startswith(b"\x7fELF"):
+        require(struct.unpack_from("<HH", data, 16) == (1, 62), "expected a relocatable x86-64 ELF caller")
+        model = "lp64"
+    else:
+        require(data.startswith(b"\x64\x86"), "expected a relocatable x86-64 ELF or COFF caller")
+        model = "llp64"
+    require(model in models, f"{path} needs --model {model} or both")
+    return dict(path=str(path), sha256=sha256(data), build=f"existing{i}", model=model)
 
 
 def library(out, name, linux, names, objects):
@@ -106,7 +120,7 @@ class Caller:
 
 
 def locate(image, names, caller, one, two):
-    linux = BUILDS[caller["build"]] == "linux"
+    linux = caller["model"] == "lp64"
     source = Path(caller["path"]).read_bytes()
     table = (tables.elf if linux else tables.coff)(source)
     symbols = (relocate.elf_symbols if linux else relocate.coff_symbols)(source)

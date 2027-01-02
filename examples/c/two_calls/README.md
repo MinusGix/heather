@@ -214,7 +214,45 @@ object. The arena checked all 35,487 entries. Both had zero axioms
 and zero unfinished declarations. All 35 library hashes matched
 the earlier run.
 
-### Call the exports
+## Check a saved build
+
+Supply three object files and a library to skip compilation and linking.
+For example, after the [full build](#link-the-three-files), check the
+Linux GCC caller with two Clang functions.
+
+```sh
+python3 examples/c/record_chain.py "$p/before.c" "$p/advance.c" \
+  --caller "$p/deliver.c" --model lp64 \
+  --caller-object "$out/linux-gcc.o" \
+  --first-object "$out/first/linux-clang-before.o" \
+  --second-object "$out/second/linux-clang-before.o" \
+  --library "$out/link3/driver.so" --out target/packet-reopened
+```
+
+Use `--model llp64` for Windows. In the same run, `link27/driver.dll`
+uses `clang-msvc.o`, `first/mingw-gcc-before.o` and
+`second/mingw-clang-before.o`. See `driver.libraries` and the object
+labels in `report.json` for the pairing in your run. Clang still
+checks source layouts, and the importer still uses objdump. No code
+from the library runs during the proof. The output records hashes for
+all seven files. The command rechecks the contents before writing the
+receipt.
+
+With both linkers unavailable, both kernels checked 67 named results
+per example in 16,061 Linux and 15,967 Windows entries. The image
+hashes, decoded caller forms and both destinations matched the builds.
+A library needs exactly one compatible triple. Omit `--library` to
+link new combinations of the supplied objects.
+
+What if the object is different? The two Linux compilers emitted the
+same instructions for `deliver` with equivalent fixups. Substituting
+the Clang caller for the GCC caller still gave a checked proof for
+`link3`. On Windows the other caller saves a different register.
+Pairing the MinGW GCC caller with `link27` failed after relocation.
+These checks establish compatibility with the selected code. They
+cannot identify the producer of a byte sequence.
+
+## Call the exports
 
 Use the [packet test](../record/packet/observe.c) with these freshly
 built libraries. On a Linux host, run the Windows half with Wine.

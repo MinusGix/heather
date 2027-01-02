@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 import subprocess
+import struct
 
 from k1 import ROOT, check, require
 from lift_libuv import save
@@ -77,7 +78,8 @@ def run(args):
     require(Path.cwd() == ROOT and out.resolve().is_relative_to(ROOT) and not out.exists(),
             "run at the checkout root with a fresh output directory")
     keys = MODELS if args.model == "both" else [args.model]
-    require(not args.controls or args.caller, "--controls needs --caller")
+    require(not (args.caller_object or args.library or args.controls) or args.caller,
+            "--caller-object, --library and --controls need --caller")
     first, second = (Unit.load(p, keys) for p in (args.first, args.second))
     plans = plan(first, second)
     driver = record_driver.checked_input(args, first, second, plans) if args.caller else None
@@ -141,13 +143,17 @@ def main():
                          help=f"existing ELF or COFF object for the {side} function (repeatable)")
     cli.add_argument("--caller", type=Path,
                      help="prove the forwarding caller from its file and, with --compile, check each link")
+    cli.add_argument("--caller-object", type=Path, action="append", default=[],
+                     help="existing ELF or COFF caller object (repeatable)")
+    cli.add_argument("--library", type=Path,
+                     help="check this existing shared library against one triple of objects without linking")
     cli.add_argument("--controls", action="store_true", help="try changed addresses and bytes with --caller")
     cli.add_argument("--out", required=True, type=Path, help="a fresh directory in this checkout")
     cli.add_argument("--model", choices=["both", *MODELS], default="both")
     record_build.compiler_options(cli)
     try:
         run(cli.parse_args())
-    except (OSError, RuntimeError, KeyError, ValueError, IndexError, subprocess.SubprocessError) as exc:
+    except (OSError, RuntimeError, KeyError, ValueError, IndexError, struct.error, subprocess.SubprocessError) as exc:
         cli.exit(1, f"{exc}\n")
 
 
