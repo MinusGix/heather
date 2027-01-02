@@ -143,6 +143,7 @@ pub(in crate::arena) struct CompiledUnit {
     level_lists: Box<[Box<[u32]>]>,
     branch_sites: Box<[BranchRecSite]>,
     proj_sites: Box<[ProjSite]>,
+    proj_stuck_args: Box<[StuckProjArg]>,
     switch_sites: Box<[SwitchRecSite]>,
     fast_sites: Box<[FastSite]>,
     lazy_specs: Box<[LazySpec]>,
@@ -166,11 +167,26 @@ struct FastSite {
 
 #[derive(Clone, Copy, Debug)]
 struct ProjSite {
+    id: u32,
     ctor: u32,
+    lvl: u16,
     params: u16,
     field: u16,
     extra_argc: u16,
-    stuck_chunk: u16,
+    stuck_args: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StuckProjArg {
+    Slot(u16),
+    Closed(E),
+    Lazy(u16),
+}
+
+struct DivModPack {
+    ctor_id: u32,
+    ls: Ls,
+    prefix: Box<[VmVal]>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -505,6 +521,8 @@ pub(super) struct VmRuntime {
     big_nat_intern: HashMap<Box<[u64]>, VmVal>,
     /// Memo table for multi-limb `Nat::divmod` results (`(a.0, b.0) -> (q, r)`).
     divmod_memo: HashMap<(u64, u64), (VmVal, VmVal)>,
+    /// Cached constructor packing `(ctor_id, ls, prefix)` for `Op::DivMod` definitions.
+    divmod_pack: HashMap<u32, Option<DivModPack>>,
     /// Memo table for expensive `Def` calls (`>= 16` fuel ticks), 2-generational so it never freezes.
     call_memo: HashMap<CallKey, VmVal>,
     call_memo_prev: HashMap<CallKey, VmVal>,
@@ -580,6 +598,7 @@ impl VmRuntime {
         if self.conts.capacity() > (1 << 18) { self.conts.shrink_to(1 << 14); }
         if self.cont_args.capacity() > (1 << 20) { self.cont_args.shrink_to(1 << 14); }
         if self.stack.capacity() > (1 << 16) { self.stack.shrink_to(1 << 12); }
+        if self.pack_bits.capacity() > (1 << 12) { self.pack_bits.shrink_to(1 << 10); }
     }
 
     /// Fully reset persistent heap/thunks/maps (used on hard error or when
@@ -735,21 +754,37 @@ impl VmRuntime {
     }
 
     #[inline]
-    fn make_nat_u64(&mut self, n: u64) -> VmResult<VmVal> {
+    fn alloc_nat_u64(heap: &mut Vec<u64>, n: u64) -> VmResult<VmVal> {
         if n <= PAYLOAD_MASK {
             Ok(VmVal::nat_small(n))
         } else {
-            let off = self.alloc_heap(&[1, n])?;
+            let off = heap.len();
+            if off + 2 > MAX_VM_HEAP { return Err(VmErr::Hard(Error::Overflow)); }
+            heap.extend_from_slice(&[1, n]);
+            let off = u32::try_from(off).map_err(|_| VmErr::Hard(Error::Overflow))?;
             Ok(VmVal::new(TAG_NAT_BIG, u64::from(off)))
         }
     }
 
     #[inline]
-    fn make_nat_u128(&mut self, n: u128) -> VmResult<VmVal> {
+    fn alloc_nat_u128(heap: &mut Vec<u64>, n: u128) -> VmResult<VmVal> {
         let hi = (n >> 64) as u64;
-        if hi == 0 { return self.make_nat_u64(n as u64) }
-        let off = self.alloc_heap(&[2, n as u64, hi])?;
+        if hi == 0 { return Self::alloc_nat_u64(heap, n as u64) }
+        let off = heap.len();
+        if off + 3 > MAX_VM_HEAP { return Err(VmErr::Hard(Error::Overflow)); }
+        heap.extend_from_slice(&[2, n as u64, hi]);
+        let off = u32::try_from(off).map_err(|_| VmErr::Hard(Error::Overflow))?;
         Ok(VmVal::new(TAG_NAT_BIG, u64::from(off)))
+    }
+
+    #[inline]
+    fn make_nat_u64(&mut self, n: u64) -> VmResult<VmVal> {
+        Self::alloc_nat_u64(&mut self.heap, n)
+    }
+
+    #[inline]
+    fn make_nat_u128(&mut self, n: u128) -> VmResult<VmVal> {
+        Self::alloc_nat_u128(&mut self.heap, n)
     }
 
     fn make_nat_limbs(&mut self, limbs: &[u64]) -> VmResult<VmVal> {
@@ -757,28 +792,42 @@ impl VmRuntime {
     }
 
     fn make_nat_digits(&mut self, digits: Digits<'_>) -> VmResult<VmVal> {
-        let limbs = digits.get(&self.heap);
+        Self::intern_nat_digits(&mut self.heap, &mut self.big_nat_intern, digits)
+    }
+
+    fn intern_nat_digits(
+        heap: &mut Vec<u64>,
+        big_nat_intern: &mut HashMap<Box<[u64]>, VmVal>,
+        digits: Digits<'_>,
+    ) -> VmResult<VmVal> {
+        let limbs = digits.get(heap);
         let mut len = limbs.len();
         while len > 0 && limbs[len - 1] == 0 { len -= 1; }
         match len {
             0 => return Ok(VmVal::nat_small(0)),
-            1 => return self.make_nat_u64(limbs[0]),
-            2 => return self.make_nat_u128(u128::from(limbs[0]) | (u128::from(limbs[1]) << 64)),
+            1 => {
+                let w0 = limbs[0];
+                return Self::alloc_nat_u64(heap, w0);
+            }
+            2 => {
+                let pair = u128::from(limbs[0]) | (u128::from(limbs[1]) << 64);
+                return Self::alloc_nat_u128(heap, pair);
+            }
             _ => {}
         }
         if len > (1 << 14) { return Err(VmErr::Hard(Error::Overflow)); }
-        if let Some(&v) = self.big_nat_intern.get(&limbs[..len]) { return Ok(v) }
-        let off = self.heap.len();
+        if let Some(&v) = big_nat_intern.get(&limbs[..len]) { return Ok(v) }
+        let off = heap.len();
         if off + 1 + len > MAX_VM_HEAP { return Err(VmErr::Hard(Error::Overflow)); }
-        self.heap.push(len as u64);
+        heap.push(len as u64);
         match digits {
-            Digits::Stored(i) => self.heap.extend_from_within(i + 1..i + 1 + len),
-            Digits::Slice(xs) => self.heap.extend_from_slice(&xs[..len]),
+            Digits::Stored(i) => heap.extend_from_within(i + 1..i + 1 + len),
+            Digits::Slice(xs) => heap.extend_from_slice(&xs[..len]),
             Digits::One(_) => unreachable!(),
         }
         let v = VmVal::new(TAG_NAT_BIG, off as u64);
-        if self.big_nat_intern.len() < MAX_BIG_NAT_INTERN {
-            self.big_nat_intern.insert(Box::from(&self.heap[off + 1..]), v);
+        if big_nat_intern.len() < MAX_BIG_NAT_INTERN {
+            big_nat_intern.insert(Box::from(&heap[off + 1..]), v);
         }
         Ok(v)
     }
@@ -1367,6 +1416,7 @@ struct Compiler<'a> {
     level_list_map: HashMap<Box<[u32]>, u16>,
     branch_sites: Vec<BranchRecSite>,
     proj_sites: Vec<ProjSite>,
+    proj_stuck_args: Vec<StuckProjArg>,
     switch_sites: Vec<SwitchRecSite>,
     fast_sites: Vec<FastSite>,
     lazy_specs: Vec<LazySpec>,
@@ -1420,6 +1470,7 @@ impl<'a> Compiler<'a> {
             level_list_map,
             branch_sites: Vec::new(),
             proj_sites: Vec::new(),
+            proj_stuck_args: Vec::new(),
             switch_sites: Vec::new(),
             fast_sites: Vec::new(),
             lazy_specs: Vec::new(),
@@ -1434,6 +1485,7 @@ impl<'a> Compiler<'a> {
             level_lists: self.level_lists.into_boxed_slice(),
             branch_sites: self.branch_sites.into_boxed_slice(),
             proj_sites: self.proj_sites.into_boxed_slice(),
+            proj_stuck_args: self.proj_stuck_args.into_boxed_slice(),
             switch_sites: self.switch_sites.into_boxed_slice(),
             fast_sites: self.fast_sites.into_boxed_slice(),
             lazy_specs: self.lazy_specs.into_boxed_slice(),
@@ -1495,6 +1547,14 @@ impl<'a> Compiler<'a> {
                 cap_db.push(u16::try_from(db_i).map_err(|_| VmErr::Bail)?);
             }
         }
+        if let Some(last) = self.lazy_specs.last()
+            && last.expr == expr
+            && last.orig_loose == orig_loose
+            && last.cap_from_parent.as_ref() == cap_from_parent.as_slice()
+            && last.cap_db.as_ref() == cap_db.as_slice()
+        {
+            return Ok((self.lazy_specs.len() - 1) as u16);
+        }
         let spec_idx = u16::try_from(self.lazy_specs.len()).map_err(|_| VmErr::Bail)?;
         self.lazy_specs.push(LazySpec {
             expr,
@@ -1503,6 +1563,22 @@ impl<'a> Compiler<'a> {
             orig_loose,
         });
         Ok(spec_idx)
+    }
+
+    fn compile_stuck_proj_arg(&mut self, expr: E, scope: &ChunkScope) -> VmResult<StuckProjArg> {
+        if let Some(&slot) = scope.shared_slots.get(&expr) {
+            return Ok(StuckProjArg::Slot(slot));
+        }
+        let n = self.db.node(expr);
+        if n.tag == Var {
+            let slot = scope.resolve_var(n.operands[0]).ok_or(VmErr::Bail)?;
+            return Ok(StuckProjArg::Slot(slot));
+        }
+        if n.loose_bvars == 0 {
+            return Ok(StuckProjArg::Closed(expr));
+        }
+        let spec = self.compile_lazy_spec(expr, scope)?;
+        Ok(StuckProjArg::Lazy(spec))
     }
 
     /// Collect exact free de Bruijn variables `>= base_depth` mentioned in `root`
@@ -2380,6 +2456,7 @@ impl<'a> Compiler<'a> {
                 op,
                 VmOp::SwitchNat { mode: NatMode::General, .. }
                     | VmOp::SwitchRec { .. }
+                    | VmOp::StructProj { .. }
                     | VmOp::MakeClosure(_)
             )) {
                 MEMO_LOOP
@@ -2990,15 +3067,31 @@ impl<'a> Compiler<'a> {
         }
         match self.db.kinds.get(&id) {
             Some(&Kind::StructProj { ctor, params, field }) if args.len() > params => {
-                let stuck_chunk = self.compile_stuck_rec(id, lvl, &args[..params], scope)?;
+                let stuck_args = if params == 0 {
+                    0
+                } else {
+                    let mut tmp = Vec::with_capacity(params);
+                    for &a in &args[..params] {
+                        tmp.push(self.compile_stuck_proj_arg(a, scope)?);
+                    }
+                    if self.proj_stuck_args.ends_with(&tmp) {
+                        (self.proj_stuck_args.len() - params) as u32
+                    } else {
+                        let start = u32::try_from(self.proj_stuck_args.len()).map_err(|_| VmErr::Bail)?;
+                        self.proj_stuck_args.extend_from_slice(&tmp);
+                        start
+                    }
+                };
                 let extra_argc = u16::try_from(args.len() - (params + 1)).map_err(|_| VmErr::Bail)?;
                 let site_idx = u16::try_from(self.proj_sites.len()).map_err(|_| VmErr::Bail)?;
                 self.proj_sites.push(ProjSite {
+                    id,
                     ctor,
+                    lvl,
                     params: u16::try_from(params).map_err(|_| VmErr::Bail)?,
                     field: u16::try_from(field).map_err(|_| VmErr::Bail)?,
                     extra_argc,
-                    stuck_chunk,
+                    stuck_args,
                 });
                 self.emit_strict(args[params], scope, out, false)?;
                 for &a in &args[params + 1..] { self.emit_lazy(a, scope, out)?; }
@@ -4001,14 +4094,8 @@ impl Checker<'_> {
             let Some(mut frame) = active_frame.take() else {
                 return Err(VmErr::Hard(Error::InvalidBlock));
             };
-            let mut cur_unit_idx = frame.unit;
-            let mut cur_unit = self.vm.vm_rt.units[cur_unit_idx as usize].clone();
             loop {
-                if frame.unit != cur_unit_idx {
-                    cur_unit_idx = frame.unit;
-                    cur_unit = self.vm.vm_rt.units[cur_unit_idx as usize].clone();
-                }
-                let op = cur_unit.code[frame.pc as usize];
+                let op = self.vm.vm_rt.units[frame.unit as usize].code[frame.pc as usize];
                 frame.pc += 1;
                 match op {
                     VmOp::LoadSlot(s) => {
@@ -4045,14 +4132,15 @@ impl Checker<'_> {
                         self.vm.vm_rt.stack.push(VmVal::nat_small(u64::from(n)));
                     }
                     VmOp::PushNatConst(idx) => {
-                        let v = match &cur_unit.nat_consts[idx as usize] {
-                            NatConst::Small(n) => self.vm.vm_rt.make_nat_u64(*n)?,
+                        let rt = &mut self.vm.vm_rt;
+                        let v = match &rt.units[frame.unit as usize].nat_consts[idx as usize] {
+                            NatConst::Small(n) => VmRuntime::alloc_nat_u64(&mut rt.heap, *n)?,
                             NatConst::Big(limbs) => {
                                 self.f.charge(limbs.len() * 2)?;
-                                self.vm.vm_rt.make_nat_limbs(limbs)?
+                                VmRuntime::intern_nat_digits(&mut rt.heap, &mut rt.big_nat_intern, Digits::Slice(limbs))?
                             }
                         };
-                        self.vm.vm_rt.stack.push(v);
+                        rt.stack.push(v);
                     }
                     VmOp::PushAtom(tag, l) => {
                         let l = if matches!(tag, Nat | Zero) { 0 } else { self.level_in(l, frame.ls)? };
@@ -4067,7 +4155,7 @@ impl Checker<'_> {
                     }
                     VmOp::MakeThunk(sub) => {
                         let caps_off = self.copy_chunk_caps(&frame, sub)?;
-                        let cap_len = cur_unit.chunks[sub as usize].cap_count;
+                        let cap_len = self.vm.vm_rt.units[frame.unit as usize].chunks[sub as usize].cap_count;
                         let th = self.vm.vm_rt.alloc_thunk(VmThunk::Chunk {
                             unit: frame.unit,
                             chunk: sub,
@@ -4079,7 +4167,7 @@ impl Checker<'_> {
                     }
                     VmOp::MakeLazyAst(spec) => {
                         let rt = &mut self.vm.vm_rt;
-                        let cap_from = &cur_unit.lazy_specs[spec as usize].cap_from_parent;
+                        let cap_from = &rt.units[frame.unit as usize].lazy_specs[spec as usize].cap_from_parent;
                         let off = rt.heap.len();
                         if off + cap_from.len() > MAX_VM_HEAP { return Err(VmErr::Hard(Error::Overflow)); }
                         let base = frame.slot_base as usize;
@@ -4096,7 +4184,7 @@ impl Checker<'_> {
                     }
                     VmOp::MakeClosure(sub) => {
                         let rt = &mut self.vm.vm_rt;
-                        let cap_from = &cur_unit.chunks[sub as usize].cap_from_parent;
+                        let cap_from = &rt.units[frame.unit as usize].chunks[sub as usize].cap_from_parent;
                         let base = frame.slot_base as usize;
                         let closure = VmVal::begin_closure(&mut rt.heap, frame.unit, sub, frame.ls, 0, cap_from.len())?;
                         for &s in cap_from.iter() {
@@ -4107,7 +4195,7 @@ impl Checker<'_> {
                     VmOp::MakeBind(tag, sub) => {
                         let rt = &mut self.vm.vm_rt;
                         let dom = rt.stack.pop().ok_or(VmErr::Hard(Error::InvalidBlock))?;
-                        let cap_from = &cur_unit.chunks[sub as usize].cap_from_parent;
+                        let cap_from = &rt.units[frame.unit as usize].chunks[sub as usize].cap_from_parent;
                         let base = frame.slot_base as usize;
                         let off = rt.heap.len();
                         if off + 4 + cap_from.len() > MAX_VM_HEAP { return Err(VmErr::Hard(Error::Overflow)); }
@@ -4249,7 +4337,7 @@ impl Checker<'_> {
                     }
                     VmOp::FastCall { site, tail } => {
                         self.f.tick()?;
-                        let fs = cur_unit.fast_sites[site as usize];
+                        let fs = self.vm.vm_rt.units[frame.unit as usize].fast_sites[site as usize];
                         let need = fs.op.arity();
                         if self.count.is_none() && usize::from(fs.argc) == need {
                             let rt = &mut self.vm.vm_rt;
@@ -4278,6 +4366,16 @@ impl Checker<'_> {
                                             rt.stack.push(res);
                                             continue;
                                         }
+                                    }
+                                }
+                                Op::DivMod => {
+                                    let a0 = rt.unwrap_done(rt.stack[base]);
+                                    let a1 = rt.unwrap_done(rt.stack[base + 1]);
+                                    if let (Some(x), Some(y)) = (rt.nat_as_u64(a0), rt.nat_as_u64(a1))
+                                        && y != 0
+                                        && self.try_inline_divmod(fs.id, base, x, y)?
+                                    {
+                                        continue;
                                     }
                                 }
                                 Op::Word(family, word_op) => {
@@ -4547,7 +4645,7 @@ impl Checker<'_> {
                         break;
                     }
                     VmOp::StructProj { site, tail } => {
-                        let ps = cur_unit.proj_sites[site as usize];
+                        let ps = self.vm.vm_rt.units[frame.unit as usize].proj_sites[site as usize];
                         let extra_argc = usize::from(ps.extra_argc);
                         self.f.charge(1 + extra_argc)?;
                         let rt = &mut self.vm.vm_rt;
@@ -4585,83 +4683,48 @@ impl Checker<'_> {
                         if target.is_lazy() {
                             return Err(VmErr::Bail);
                         }
-                        // Cold stuck path: enter `ps.stuck_chunk` passing `target` as slot `cap_count`.
-                        let stuck_chunk = ps.stuck_chunk;
-                        let need_conts = extra_argc + usize::from(!tail);
-                        if rt.conts.len() + need_conts > MAX_VM_CONTS {
-                            return Err(VmErr::Hard(Error::Depth));
-                        }
-                        let ch = &cur_unit.chunks[stuck_chunk as usize];
-                        let cap_count = ch.cap_from_parent.len();
-                        let shared_count = usize::from(ch.shared_count);
-                        let total_slots = cap_count + 1 + shared_count;
-                        let code_start = ch.code_start;
-                        let old_base = frame.slot_base as usize;
-                        let new_slot_base = if tail { old_base } else { rt.slots.len() };
-                        if new_slot_base + total_slots > MAX_VM_FRAMES * 4 {
-                            return Err(VmErr::Hard(Error::Depth));
-                        }
-                        if !tail {
-                            rt.conts.push(VmCont::ReturnFrame(frame));
-                        }
-                        for i in (extra_base..rt.stack.len()).rev() {
-                            rt.conts.push(VmCont::ApplyArg(rt.stack[i]));
-                        }
-                        rt.stack.truncate(extra_base - 1);
-                        if tail {
-                            rt.scratch_caps.clear();
-                            for &cs in ch.cap_from_parent.iter() {
-                                rt.scratch_caps.push(rt.slots[old_base + usize::from(cs)]);
-                            }
-                            rt.slots.truncate(old_base);
-                            rt.slots.extend_from_slice(&rt.scratch_caps);
-                        } else {
-                            for &cs in ch.cap_from_parent.iter() {
-                                let v = rt.slots[old_base + usize::from(cs)];
-                                rt.slots.push(v);
-                            }
-                        }
-                        rt.slots.push(target);
-                        for _ in 0..shared_count {
-                            rt.slots.push(VmVal(0));
-                        }
-                        frame = VmFrame { unit: frame.unit, pc: code_start, ls: frame.ls, slot_base: new_slot_base as u32 };
+                        let pap = self.build_stuck_proj(&frame, ps, target, extra_base)?;
+                        self.vm.vm_rt.stack.push(pap);
                         continue;
                     }
                     VmOp::BranchRec { site, tail } => {
                         self.f.tick()?;
-                        let s = &cur_unit.branch_sites[site as usize];
-                        let extra_argc = usize::from(s.extra_argc);
+                        let extra_argc = usize::from(self.vm.vm_rt.units[frame.unit as usize].branch_sites[site as usize].extra_argc);
                         let extra_base = self.vm.vm_rt.stack.len() - extra_argc;
                         let mut target = self.vm.vm_rt.unwrap_done(self.vm.vm_rt.stack[extra_base - 1]);
                         // Packed words are recursive constructors too.
                         if matches!(target.tag(), TAG_WORD_INLINE | TAG_WORD64 | TAG_WORD_BIG) {
                             target = self.open_vm_word(target)?;
                         }
-                        let rt = &mut self.vm.vm_rt;
                         let (made, values_off, values_len) = match target.tag() {
                             TAG_NULLARY => (target.payload() as u32, 0usize, 0usize),
                             TAG_CTOR => {
                                 let off = target.payload() as usize;
-                                let w0 = rt.heap[off];
+                                let w0 = self.vm.vm_rt.heap[off];
                                 (w0 as u32, off + 2, (w0 >> 32) as usize)
                             }
                             _ => (u32::MAX, 0, 0),
                         };
-                        let p = usize::from(s.params);
-                        let matched = s.arms.iter().find(|a| a.ctor_id == made && values_len == p + usize::from(a.field_count));
-                        if let Some(arm) = matched {
-                            let charge_n = usize::from(s.prefix) + usize::from(s.indices) + 1 + values_len + extra_argc;
-                            let arm_chunk = arm.chunk;
-                            let field_count = usize::from(arm.field_count);
-                            let absorbed = usize::from(arm.absorbed);
+                        let (p, arm_info, stuck_chunk) = {
+                            let s = &self.vm.vm_rt.units[frame.unit as usize].branch_sites[site as usize];
+                            let p = usize::from(s.params);
+                            let matched = s.arms.iter().find(|a| a.ctor_id == made && values_len == p + usize::from(a.field_count));
+                            let arm_info = matched.map(|arm| (
+                                usize::from(s.prefix) + usize::from(s.indices) + 1 + values_len + extra_argc,
+                                arm.chunk,
+                                usize::from(arm.field_count),
+                                usize::from(arm.absorbed),
+                            ));
+                            (p, arm_info, s.stuck_chunk)
+                        };
+                        if let Some((charge_n, arm_chunk, field_count, absorbed)) = arm_info {
                             self.f.charge(charge_n)?;
                             let rt = &mut self.vm.vm_rt;
                             let need_conts = extra_argc + (field_count - absorbed) + usize::from(!tail);
                             if rt.conts.len() + need_conts > MAX_VM_CONTS {
                                 return Err(VmErr::Hard(Error::Depth));
                             }
-                            let ch = &cur_unit.chunks[arm_chunk as usize];
+                            let ch = &rt.units[frame.unit as usize].chunks[arm_chunk as usize];
                             let cap_count = ch.cap_from_parent.len();
                             let shared_count = usize::from(ch.shared_count);
                             let total_slots = cap_count + absorbed + shared_count;
@@ -4704,7 +4767,6 @@ impl Checker<'_> {
                             continue;
                         }
                         // Cold stuck path: enter `stuck_chunk` passing `target` as slot `cap_count`.
-                        let stuck_chunk = s.stuck_chunk;
                         if extra_argc > 0 {
                             self.f.charge(extra_argc)?;
                         }
@@ -4713,7 +4775,7 @@ impl Checker<'_> {
                         if rt.conts.len() + need_conts > MAX_VM_CONTS {
                             return Err(VmErr::Hard(Error::Depth));
                         }
-                        let ch = &cur_unit.chunks[stuck_chunk as usize];
+                        let ch = &rt.units[frame.unit as usize].chunks[stuck_chunk as usize];
                         let cap_count = ch.cap_from_parent.len();
                         let shared_count = usize::from(ch.shared_count);
                         let total_slots = cap_count + 1 + shared_count;
@@ -4751,7 +4813,8 @@ impl Checker<'_> {
                         continue;
                     }
                     VmOp::SwitchRec { site, tail } => {
-                        let SwitchRecSite { id, lvl, params, prefix, indices, argc } = cur_unit.switch_sites[site as usize];
+                        let SwitchRecSite { id, lvl, params, prefix, indices, argc } =
+                            self.vm.vm_rt.units[frame.unit as usize].switch_sites[site as usize];
                         let extra = usize::from(argc).saturating_sub(usize::from(prefix) + usize::from(indices) + 1);
                         self.f.charge(1 + extra)?;
                         let ls = if lvl == 0 { 0 } else { self.resolve_unit_levels(frame.unit, lvl, frame.ls)? };
@@ -4893,6 +4956,122 @@ impl Checker<'_> {
                     }
                 }
             }
+        }
+    }
+
+    #[inline]
+    fn try_inline_divmod(&mut self, id: u32, base: usize, x: u64, y: u64) -> VmResult<bool> {
+        if !self.vm.vm_rt.divmod_pack.contains_key(&id) {
+            let Parts::Pair(pack, _) = self.parts(id, Op::DivMod)? else {
+                return Err(VmErr::Hard(Error::InvalidBlock));
+            };
+            let (head, args) = self.vm.spine(pack);
+            let entry = match self.vm.val(head) {
+                Val::Const(ctor_id, ls) if matches!(self.db.kinds.get(&ctor_id), Some(Kind::Ctor { .. })) => {
+                    let prefix: Box<[VmVal]> = args.into_iter().map(VmVal::nbe).collect();
+                    Some(DivModPack { ctor_id, ls, prefix })
+                }
+                _ => None,
+            };
+            self.vm.vm_rt.divmod_pack.insert(id, entry);
+        }
+        let rt = &mut self.vm.vm_rt;
+        let Some(Some(pack)) = rt.divmod_pack.get(&id) else {
+            return Ok(false);
+        };
+        let (ctor_id, ls, pref_len) = (pack.ctor_id, pack.ls, pack.prefix.len());
+        self.f.tick()?;
+        let q = rt.make_nat_u64(x / y)?;
+        let r = rt.make_nat_u64(x % y)?;
+        let argc = pref_len + 2;
+        let off = rt.heap.len();
+        if off + 2 + argc > MAX_VM_HEAP {
+            return Err(VmErr::Hard(Error::Overflow));
+        }
+        rt.heap.push(u64::from(ctor_id) | ((argc as u64) << 32));
+        rt.heap.push(u64::from(ls));
+        if pref_len > 0 {
+            let Some(Some(pack)) = rt.divmod_pack.get(&id) else { unreachable!() };
+            for &p in &pack.prefix {
+                rt.heap.push(p.0);
+            }
+        }
+        rt.heap.push(q.0);
+        rt.heap.push(r.0);
+        rt.stack.truncate(base);
+        rt.stack.push(VmVal::new(TAG_CTOR, off as u64));
+        Ok(true)
+    }
+
+    #[cold]
+    fn build_stuck_proj(
+        &mut self,
+        frame: &VmFrame,
+        ps: ProjSite,
+        target: VmVal,
+        extra_base: usize,
+    ) -> VmResult<VmVal> {
+        let ls = if ps.lvl == 0 { 0 } else { self.resolve_unit_levels(frame.unit, ps.lvl, frame.ls)? };
+        let mut pap_args = std::mem::take(&mut self.vm.vm_rt.scratch_args);
+        pap_args.clear();
+        let res = (|| -> VmResult<VmVal> {
+            for i in 0..usize::from(ps.params) {
+                let spec = self.vm.vm_rt.units[frame.unit as usize].proj_stuck_args[ps.stuck_args as usize + i];
+                let v = match spec {
+                    StuckProjArg::Slot(s) => self.vm.vm_rt.slots[frame.slot_base as usize + usize::from(s)],
+                    StuckProjArg::Closed(e) => self.closed_stuck_arg(e, frame.ls)?,
+                    StuckProjArg::Lazy(sp) => {
+                        let rt = &mut self.vm.vm_rt;
+                        let cap_from = &rt.units[frame.unit as usize].lazy_specs[sp as usize].cap_from_parent;
+                        let off = rt.heap.len();
+                        if off + cap_from.len() > MAX_VM_HEAP {
+                            return Err(VmErr::Hard(Error::Overflow));
+                        }
+                        let base = frame.slot_base as usize;
+                        for &s in cap_from.iter() {
+                            rt.heap.push(rt.slots[base + usize::from(s)].0);
+                        }
+                        rt.alloc_thunk(VmThunk::LazyAst {
+                            unit: frame.unit,
+                            spec: sp,
+                            ls: frame.ls,
+                            cap_off: off as u32,
+                        })?
+                    }
+                };
+                pap_args.push(v);
+            }
+            pap_args.push(target);
+            let rt = &mut self.vm.vm_rt;
+            pap_args.extend_from_slice(&rt.stack[extra_base..]);
+            rt.stack.truncate(extra_base - 1);
+            rt.make_app_obj(TAG_PAP, ps.id, ls, &pap_args)
+        })();
+        self.vm.vm_rt.scratch_args = pap_args;
+        res
+    }
+
+    fn closed_stuck_arg(&mut self, e: E, ls: Ls) -> VmResult<VmVal> {
+        let n = self.db.node(e);
+        match n.tag {
+            Zero => Ok(VmVal::atom(Zero, 0)),
+            Nat => Ok(VmVal::atom(Nat, 0)),
+            NatLit => self.vm.vm_rt.make_nat_u64(wide(n.operands[0], n.operands[1])),
+            NatBig => {
+                let limbs = self.db.words(n);
+                self.f.charge(limbs.len() * 2)?;
+                self.vm.vm_rt.make_nat_limbs(&limbs)
+            }
+            Sort | Unit | Triv | Empty | SEmpty => {
+                let l = self.level_in(n.operands[0], ls)?;
+                Ok(VmVal::atom(n.tag, l))
+            }
+            Const if self.db.arguments(n).is_empty()
+                && self.db.prefix.get(n.operands[0] as usize).is_some_and(|en| en.body.is_none()) =>
+            {
+                Ok(VmVal::nullary(n.operands[0]))
+            }
+            _ => self.vm_ast_thunk(e, ls),
         }
     }
 
@@ -5873,7 +6052,7 @@ impl Checker<'_> {
         ) { return Ok(None) }
 
         let (unit, ix, ls, applied, env) = step.closure(&rt.heap);
-        let code = rt.units[unit as usize].clone();
+        let code = &rt.units[unit as usize];
         let c = &code.chunks[ix as usize];
         if applied != 0 || c.arity != 3 { return Ok(None) }
         let [VmOp::LoadForce(ih), VmOp::MakeThunk(chunk), VmOp::Apply { argc: 1, tail: true }, VmOp::Return] =
@@ -5905,7 +6084,10 @@ impl Checker<'_> {
                 };
                 rt.heap.push(word);
             }
-            acc = rt.alloc_thunk(VmThunk::Chunk { unit, chunk, cap_len, ls, cap_off })?;
+            let idx = rt.thunks.len();
+            if idx >= MAX_VM_THUNKS { return Err(VmErr::Hard(Error::Overflow)); }
+            rt.thunks.push(VmThunk::Chunk { unit, chunk, cap_len, ls, cap_off });
+            acc = VmVal::thunk(idx as u32);
         }
         if n >= 64 {
             self.db.unary_nat_steps += n - 63;

@@ -1727,3 +1727,371 @@ fn inline_fastcall_pow_and_loadforce_slot_writeback() {
     assert_eq!(db.doubts.unwrap().unfinished, 0);
 }
 
+/// Inline `FastCall` `Op::DivMod` for `u64` (`b != 0`, `a == 0`, `u64::MAX`), fallback on
+/// `b == 0`, lazy divisor on `a == 0`, multi-limb `NatBig`, and parameterized pair constructors.
+#[test]
+fn inline_fastcall_divmod_and_zero_divisor_parity() {
+    // 0..=3: Bit (0 = Bit, 1 = no, 2 = yes, 3 = Bit::rec)
+    let bit_decl = bits();
+    // 4..=7: DM eta struct (4 = DM, 5 = mk, 6 = quot, 7 = rem)
+    let dm_decl = block(true, vec![], vec![(vec![FieldDecl::Plain(nat()), FieldDecl::Plain(nat())], vec![])]);
+    // 8: `le_bool (a b : Nat) : Bit`
+    let le_step = lam(
+        nat(),
+        lam(
+            pi(nat(), con(0)),
+            lam(
+                nat(),
+                elim_nat(
+                    lam(nat(), con(0)),
+                    con(1),
+                    lam(nat(), lam(con(0), v(3).app(v(1)))),
+                    v(0),
+                ),
+            ),
+        ),
+    );
+    let le_bool = def(
+        pi(nat(), pi(nat(), con(0))),
+        lam(
+            nat(),
+            lam(
+                nat(),
+                elim_nat(lam(nat(), pi(nat(), con(0))), lam(nat(), con(2)), le_step, v(1)).app(v(0)),
+            ),
+        ),
+    );
+    // 9: `divmod_step (p : Nat) (s : DM) : DM`
+    let divmod_step = def(
+        pi(nat(), pi(con(4), con(4))),
+        lam(
+            nat(),
+            lam(
+                con(4),
+                Const(3, vec![L::zero()]).expr().apps([
+                    lam(con(0), con(4)),
+                    con(5).apps([con(6).app(v(0)), succ(con(7).app(v(0)))]),
+                    con(5).apps([succ(con(6).app(v(0))), lit(0)]),
+                    con(8).apps([v(1), con(7).app(v(0))]),
+                ]),
+            ),
+        ),
+    );
+    // 10: `divmod (n d : Nat) : DM`
+    let divmod_def = def(
+        pi(nat(), pi(nat(), con(4))),
+        lam(
+            nat(),
+            lam(
+                nat(),
+                elim_nat(
+                    lam(nat(), con(4)),
+                    con(5).apps([lit(0), lit(0)]),
+                    lam(
+                        nat(),
+                        lam(
+                            con(4),
+                            elim_nat(
+                                lam(nat(), con(4)),
+                                con(5).apps([lit(0), succ(v(1))]),
+                                lam(nat(), lam(con(4), con(9).apps([v(1), v(2)]))),
+                                v(2),
+                            ),
+                        ),
+                    ),
+                    v(1),
+                ),
+            ),
+        ),
+    );
+    // 11: `div_fn (n d : Nat) : Nat := DM::quot (divmod n d)`
+    let div_fn = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(nat(), lam(nat(), con(6).app(con(10).apps([v(1), v(0)])))),
+    );
+    // 12: `mod_fn (n d : Nat) : Nat := DM::rem (divmod n d)`
+    let mod_fn = def(
+        pi(nat(), pi(nat(), nat())),
+        lam(nat(), lam(nat(), con(7).app(con(10).apps([v(1), v(0)])))),
+    );
+    // 13: `expensive (n : Nat) : Nat` (`2^n` steps if forced)
+    let expensive = def(
+        pi(nat(), nat()),
+        lam(nat(), elim_nat(lam(nat(), nat()), lit(1), lam(nat(), lam(nat(), add_expr(v(0), v(0)))), v(0))),
+    );
+
+    let mk_dm = |q, r| con(5).apps([lit(q), lit(r)]);
+    // Small-kernel parity uses modest `n` (since `crates/k1`'s unshared tree reducer expands `divmod_step` `O(2^n)`),
+    // while `db` (`Arena::doubts` comparing VM vs NbE) also exercises larger `u64` and `NatBig` inputs below.
+    let t_quot = theorem(id_eq(nat(), con(11).apps([lit(11), lit(3)]), lit(3)), refl(nat(), lit(3)));
+    let t_rem = theorem(id_eq(nat(), con(12).apps([lit(11), lit(3)]), lit(2)), refl(nat(), lit(2)));
+    let t_zero_num = theorem(id_eq(con(4), con(10).apps([lit(0), lit(7)]), mk_dm(0, 0)), refl(con(4), mk_dm(0, 0)));
+    let t_zero_div = theorem(id_eq(con(4), con(10).apps([lit(7), lit(0)]), mk_dm(0, 7)), refl(con(4), mk_dm(0, 7)));
+    let t_both_zero = theorem(id_eq(con(4), con(10).apps([lit(0), lit(0)]), mk_dm(0, 0)), refl(con(4), mk_dm(0, 0)));
+    let t_lazy_div = theorem(
+        id_eq(con(4), con(10).apps([lit(0), con(13).app(lit(1000))]), mk_dm(0, 0)),
+        refl(con(4), mk_dm(0, 0)),
+    );
+
+    let decls = [
+        bit_decl, dm_decl, le_bool, divmod_step, divmod_def, div_fn, mod_fn, expensive,
+        t_quot, t_rem, t_zero_num, t_zero_div, t_both_zero, t_lazy_div,
+    ];
+    let mut db = check_parity_with_doubts(&decls, true);
+    assert!(db.shortcut(10), "divmod must be recognized as Op::DivMod");
+
+    let mut small = Env::default();
+    for d in &decls {
+        small.add(d, GAS).unwrap();
+    }
+    for bad in [
+        theorem(id_eq(nat(), con(11).apps([lit(11), lit(3)]), lit(2)), refl(nat(), lit(2))),
+        theorem(id_eq(nat(), con(12).apps([lit(11), lit(3)]), lit(3)), refl(nat(), lit(3))),
+        theorem(id_eq(con(4), con(10).apps([lit(7), lit(0)]), mk_dm(0, 6)), refl(con(4), mk_dm(0, 6))),
+    ] {
+        assert_eq!(small.add(&bad, GAS).err(), Some(k1::Error::Mismatch));
+        assert_eq!(insert(&mut db, &bad, GAS).err(), Some(k1::Error::Mismatch));
+    }
+
+    // Larger `u64` and `u64` above 60-bit `TAG_NAT_SMALL` (1-limb `TAG_NAT_BIG` `u64::MAX`) through inline `Op::DivMod`.
+    assert_eq!(same(&mut db, &con(11).apps([lit(47), lit(7)]), &lit(6)), Ok(true));
+    assert_eq!(same(&mut db, &con(12).apps([lit(47), lit(7)]), &lit(5)), Ok(true));
+    let q_max = u64::MAX / 19;
+    let r_max = u64::MAX % 19;
+    assert_eq!(same(&mut db, &con(11).apps([lit(u64::MAX), lit(19)]), &lit(q_max)), Ok(true));
+    assert_eq!(same(&mut db, &con(12).apps([lit(u64::MAX), lit(19)]), &lit(r_max)), Ok(true));
+    assert_eq!(same(&mut db, &con(12).apps([lit(u64::MAX), lit(19)]), &lit(r_max + 1)), Ok(false));
+
+    // Multi-limb `NatBig` (`3 * 2^64 + 5` divided by `2^64` => q = 3, r = 5).
+    let big_a = NatBig(vec![5, 3]).expr();
+    let big_b = NatBig(vec![0, 1]).expr();
+    assert_eq!(same(&mut db, &con(10).apps([big_a, big_b]), &mk_dm(3, 5)), Ok(true));
+
+    // Parameterized pair constructor `BoxPair Nat Nat` (`pref_len == 2` in `try_inline_divmod`).
+    let type0 = Sort(L::zero()).expr();
+    let box_pair = Decl::IndBlock(IndBlock {
+        eta: true,
+        univ_params: 0,
+        params: vec![type0.clone(), type0],
+        members: vec![IndDecl {
+            indices: vec![],
+            sort: L::zero(),
+            ctors: vec![CtorDecl {
+                fields: vec![FieldDecl::Plain(v(1)), FieldDecl::Plain(v(1))],
+                result_indices: vec![],
+            }],
+        }],
+    });
+    let bp = insert(&mut db, &box_pair, GAS).unwrap().start;
+    small.add(&box_pair, GAS).unwrap();
+    let bp_ty = con(bp).apps([nat(), nat()]);
+    let bp_mk = |q, r| con(bp + 1).apps([nat(), nat(), q, r]);
+    let bp_quot = |s| con(bp + 2).apps([nat(), nat(), s]);
+    let bp_rem = |s| con(bp + 3).apps([nat(), nat(), s]);
+    let bp_step_decl = def(
+        pi(nat(), pi(bp_ty.clone(), bp_ty.clone())),
+        lam(
+            nat(),
+            lam(
+                bp_ty.clone(),
+                Const(3, vec![L::zero()]).expr().apps([
+                    lam(con(0), bp_ty.clone()),
+                    bp_mk(bp_quot(v(0)), succ(bp_rem(v(0)))),
+                    bp_mk(succ(bp_quot(v(0))), lit(0)),
+                    con(8).apps([v(1), bp_rem(v(0))]),
+                ]),
+            ),
+        ),
+    );
+    let bp_step = insert(&mut db, &bp_step_decl, GAS).unwrap().start;
+    small.add(&bp_step_decl, GAS).unwrap();
+    let bp_divmod_decl = def(
+        pi(nat(), pi(nat(), bp_ty.clone())),
+        lam(
+            nat(),
+            lam(
+                nat(),
+                elim_nat(
+                    lam(nat(), bp_ty.clone()),
+                    bp_mk(lit(0), lit(0)),
+                    lam(
+                        nat(),
+                        lam(
+                            bp_ty.clone(),
+                            elim_nat(
+                                lam(nat(), bp_ty.clone()),
+                                bp_mk(lit(0), succ(v(1))),
+                                lam(nat(), lam(bp_ty.clone(), con(bp_step).apps([v(1), v(2)]))),
+                                v(2),
+                            ),
+                        ),
+                    ),
+                    v(1),
+                ),
+            ),
+        ),
+    );
+    let bp_divmod = insert(&mut db, &bp_divmod_decl, GAS).unwrap().start;
+    small.add(&bp_divmod_decl, GAS).unwrap();
+    assert!(db.shortcut(bp_divmod), "parameterized divmod must get Op::DivMod shortcut");
+    let bp_caller_decl = def(
+        pi(nat(), pi(nat(), bp_ty.clone())),
+        lam(nat(), lam(nat(), con(bp_divmod).apps([v(1), v(0)]))),
+    );
+    let bp_caller = insert(&mut db, &bp_caller_decl, GAS).unwrap().start;
+    small.add(&bp_caller_decl, GAS).unwrap();
+    let bp_thm = theorem(
+        id_eq(bp_ty.clone(), con(bp_caller).apps([lit(9), lit(4)]), bp_mk(lit(2), lit(1))),
+        refl(bp_ty.clone(), bp_mk(lit(2), lit(1))),
+    );
+    assert_eq!(small.add(&bp_thm, GAS).err(), None);
+    assert_eq!(insert(&mut db, &bp_thm, GAS).err(), None);
+    assert_eq!(same(&mut db, &con(bp_caller).apps([lit(53), lit(8)]), &bp_mk(lit(6), lit(5))), Ok(true));
+    assert_eq!(db.doubts.unwrap().unfinished, 0);
+}
+
+/// Cross-unit calls, `MEMO_LOOP` `StructProj` functions, deduplicated `StuckProjArg`
+/// slices (`Slot`, `Closed`, and `Lazy` parameters), and universe-polymorphic hit/stuck `StructProj`.
+#[test]
+fn cross_unit_calls_and_memo_struct_proj_hit_and_stuck() {
+    let u0 = L::param(0);
+    // 0..=3: `Triple.{u} (A : Sort u) (B : Sort u) (tag : Nat)` eta struct with `(fst : A, snd : B)`.
+    let triple = Decl::IndBlock(IndBlock {
+        eta: true,
+        univ_params: 1,
+        params: vec![Sort(u0.clone()).expr(), Sort(u0.clone()).expr(), nat()],
+        members: vec![IndDecl {
+            indices: vec![],
+            sort: u0.clone(),
+            ctors: vec![CtorDecl {
+                fields: vec![FieldDecl::Plain(v(2)), FieldDecl::Plain(v(2))],
+                result_indices: vec![],
+            }],
+        }],
+    });
+    let arrow = pi(nat(), nat());
+    let triple0 = |tag| Const(0, vec![L::zero()]).expr().apps([nat(), arrow.clone(), tag]);
+    // 4: `step_a (x : Nat) : Nat := x + 3`
+    let step_a = def(pi(nat(), nat()), lam(nat(), add_expr(v(0), lit(3))));
+    // 5: `wrap_b (n : Nat) : Triple.{0} Nat (Nat -> Nat) 0`
+    let wrap_b = def(
+        pi(nat(), triple0(lit(0))),
+        lam(
+            nat(),
+            Const(1, vec![L::zero()]).expr().apps([
+                nat(),
+                arrow.clone(),
+                lit(0),
+                con(4).app(v(0)),
+                lam(nat(), con(4).app(add_expr(v(0), v(1)))),
+            ]),
+        ),
+    );
+    // 6: `proj_c (t : Triple.{0} Nat (Nat -> Nat) 0) (x : Nat) : Nat`
+    // Projects both `fst` and `snd` (sharing deduplicated `proj_stuck_args` and classifying as `MEMO_LOOP`).
+    let proj_c = def(
+        pi(triple0(lit(0)), pi(nat(), nat())),
+        lam(
+            triple0(lit(0)),
+            lam(
+                nat(),
+                add_expr(
+                    Const(2, vec![L::zero()]).expr().apps([nat(), arrow.clone(), lit(0), v(1)]),
+                    Const(3, vec![L::zero()]).expr().apps([nat(), arrow.clone(), lit(0), v(1), v(0)]),
+                ),
+            ),
+        ),
+    );
+    // 7: `loop_d (k : Nat) : Nat` switching across units `loop_d -> proj_c -> wrap_b -> step_a`.
+    let loop_d = def(
+        pi(nat(), nat()),
+        lam(
+            nat(),
+            elim_nat(
+                lam(nat(), nat()),
+                lit(0),
+                lam(nat(), lam(nat(), con(6).apps([con(5).app(lit(4)), v(0)]))),
+                v(0),
+            ),
+        ),
+    );
+    // 8: `poly_proj.{u} (A : Sort u) (n : Nat) (t : Triple.{u} A (Unit.{u} -> Nat) (n + 1)) (x : Unit.{u}) : Nat`
+    // Exercises all three `StuckProjArg` variants (`Slot` for `A`, `Closed` for `Unit.{u} -> Nat`, `Lazy` for `n + 1`).
+    let unit_u = Unit(u0.clone()).expr();
+    let unit_to_nat_u = pi(unit_u.clone(), nat());
+    let poly_t_dom = Const(0, vec![u0.clone()]).expr().apps([v(1), unit_to_nat_u.clone(), add_expr(v(0), lit(1))]);
+    let poly_proj = Decl::Def {
+        univ_params: 1,
+        ty: pi(Sort(u0.clone()).expr(), pi(nat(), pi(poly_t_dom.clone(), pi(unit_u.clone(), nat())))),
+        body: lam(
+            Sort(u0.clone()).expr(),
+            lam(
+                nat(),
+                lam(
+                    poly_t_dom,
+                    lam(
+                        unit_u,
+                        Const(3, vec![u0]).expr().apps([
+                            v(3),
+                            unit_to_nat_u,
+                            add_expr(v(2), lit(1)),
+                            v(1),
+                            v(0),
+                        ]),
+                    ),
+                ),
+            ),
+        ),
+        reducible: true,
+    };
+
+    let t_loop10 = theorem(id_eq(nat(), con(7).app(lit(10)), lit(140)), refl(nat(), lit(140)));
+    let l1 = L::constant(1);
+    let unit1 = Unit(l1.clone()).expr();
+    let triv1 = Triv(l1.clone()).expr();
+    let unit_to_nat1 = pi(unit1.clone(), nat());
+    let sample_t1 = Const(1, vec![l1.clone()]).expr().apps([
+        Sort(L::zero()).expr(),
+        unit_to_nat1.clone(),
+        lit(6),
+        nat(),
+        lam(unit1.clone(), lit(42)),
+    ]);
+    let t_poly_hit = theorem(
+        id_eq(
+            nat(),
+            Const(8, vec![l1.clone()]).expr().apps([Sort(L::zero()).expr(), lit(5), sample_t1, triv1]),
+            lit(42),
+        ),
+        refl(nat(), lit(42)),
+    );
+
+    let decls = [triple, step_a, wrap_b, proj_c, loop_d, poly_proj, t_loop10, t_poly_hit];
+    let mut db = check_parity_with_doubts(&decls, true);
+    let mut small = Env::default();
+    for d in &decls {
+        small.add(d, GAS).unwrap();
+    }
+
+    // Exceed `UNIT_MEMO_LOOP_LIMIT` (32) across cross-unit switches (`40 * 14 = 560`).
+    assert_eq!(same(&mut db, &con(7).app(lit(40)), &lit(560)), Ok(true));
+    assert_eq!(same(&mut db, &con(7).app(lit(40)), &lit(559)), Ok(false));
+
+    // Stuck `poly_proj.{1}` under binders: agrees with direct `Triple::snd.{1}` at matching tag `6`,
+    // and disagrees when `A` or `n` (`Lazy` parameter) or `x` (`extra_argc`) changes.
+    let t1_ty_6 = Const(0, vec![l1.clone()]).expr().apps([Sort(L::zero()).expr(), unit_to_nat1.clone(), lit(6)]);
+    let t1_ty_5 = Const(0, vec![l1.clone()]).expr().apps([Sort(L::zero()).expr(), unit_to_nat1.clone(), lit(5)]);
+    let ctx = [t1_ty_6.clone(), t1_ty_5.clone(), unit1.clone()];
+    let wrap = |x| lam(t1_ty_6.clone(), lam(t1_ty_5.clone(), lam(unit1.clone(), x)));
+    let stuck_lhs = Const(8, vec![l1.clone()]).expr().apps([Sort(L::zero()).expr(), lit(5), v(2), v(0)]);
+    let stuck_rhs = Const(3, vec![l1.clone()]).expr().apps([Sort(L::zero()).expr(), unit_to_nat1, lit(6), v(2), v(0)]);
+    assert_eq!(small.def_eq(0, &wrap(stuck_lhs.clone()), &wrap(stuck_rhs.clone()), GAS), Ok(true));
+    assert_eq!(db.agree(0, &ctx, &stuck_lhs, &stuck_rhs, &mut k1::Fuel::new(GAS)), Ok(true));
+
+    let stuck_diff_n = Const(8, vec![l1]).expr().apps([Sort(L::zero()).expr(), lit(4), v(1), v(0)]);
+    assert_eq!(small.def_eq(0, &wrap(stuck_lhs.clone()), &wrap(stuck_diff_n.clone()), GAS), Ok(false));
+    assert_eq!(db.agree(0, &ctx, &stuck_lhs, &stuck_diff_n, &mut k1::Fuel::new(GAS)), Ok(false));
+    assert_eq!(db.doubts.unwrap().unfinished, 0);
+}
+
+
