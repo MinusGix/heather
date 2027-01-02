@@ -58,6 +58,7 @@ class Sample:
     order: list
     arguments: list
     paired: bool = True
+    namespace: str = PREFIX
 
     @property
     def original(self):
@@ -77,7 +78,7 @@ class Sample:
 
     @property
     def roots(self):
-        records = PREFIX + self.model.upper() + "::" + self.label + "::"
+        records = self.namespace + self.model.upper() + "::" + self.label + "::"
         paths = ["requests", "report", "placed" if self.vector else "path"]
         checked = [records + "agrees", records + "fits", *(f"C::Object::Effect::{self.label}::{p}" for p in paths)]
         if self.readers:
@@ -155,7 +156,7 @@ class Sample:
     }}"""
 
         proofs = "\n\n".join(certify(p) for p in (("old", "new") if self.paired else ("old",)))
-        return f"""namespace {PREFIX}{self.model.upper()}::{self.label} {{
+        return f"""namespace {self.namespace}{self.model.upper()}::{self.label} {{
     fn observed → Object::Straight::Observations(Object::{self.original}::lines) {{
         Object::Straight::Observations::mk({native}::events, {native}::requests)
     }}
@@ -198,16 +199,17 @@ class Sample:
 
 {self.claim(goals[1], "displaced")}
 }}
-namespace {PREFIX}{self.model.upper()}::{self.label} {{
+namespace {self.namespace}{self.model.upper()}::{self.label} {{
 {self.match(goals[2], bad)}
 }}""", goals
 
 
-def sample(i, path, header, models, source, *, paired=True):
+def sample(i, path, header, models, source, *, paired=True, namespace=PREFIX):
     row, data = record_x86.function(path, header)
     model = "lp64" if row["abi"] == "sysv" else "llp64"
     require(model in models, f"{path} needs --model {model} or both")
-    return Sample(f"Object{i}", model, row, data, source, *record_x86.proposal(row, models[model]), paired=paired)
+    return Sample(f"Object{i}", model, row, data, source, *record_x86.proposal(row, models[model]),
+                  paired=paired, namespace=namespace)
 
 
 def proof(samples):

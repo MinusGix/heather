@@ -7,18 +7,23 @@ from k1 import require
 from read import TARGETS, invoke, sha256
 import record_access
 import record_object
+from record_proof import PREFIX
 
 BUILDS = {"linux-gcc": "linux", "linux-clang": "linux", "mingw-gcc": "mingw",
           "mingw-clang": "mingw", "clang-msvc": "windows"}
 
 
-def options(cli):
+def compiler_options(cli):
     cli.add_argument("--compile", action="append", choices=["all", *BUILDS], default=[],
                      help="compile both inputs with a toolchain (repeatable, all respects --model)")
-    cli.add_argument("--object", action="append", type=Path, default=[],
-                     help="check an existing ELF or COFF object against both inputs (repeatable)")
     cli.add_argument("--opt", choices=["O1", "O2", "O3", "Os"], default="O2",
                      help="optimization level for --compile")
+
+
+def options(cli):
+    compiler_options(cli)
+    cli.add_argument("--object", action="append", type=Path, default=[],
+                     help="check an existing ELF or COFF object against both inputs (repeatable)")
     cli.add_argument("--require-both", action="store_true",
                      help="require both kernels to check the complete certificates for every object")
 
@@ -68,12 +73,12 @@ def jobs(args, data, header, models):
         yield path, dict(build="existing")
 
 
-def prepare(args, data, header, models):
+def prepare(args, data, header, models, *, namespace=PREFIX, start=0):
     require(not args.require_both or args.compile or args.object, "--require-both needs --compile or --object")
     samples, objects = [], []
-    for i, (path, origin) in enumerate(jobs(args, data, header, models)):
+    for i, (path, origin) in enumerate(jobs(args, data, header, models), start):
         source = "new" if origin.get("stdin") == "after" else "old"
-        s = record_object.sample(i, path, header, models, source, paired="after" in data)
+        s = record_object.sample(i, path, header, models, source, paired="after" in data, namespace=namespace)
         if origin["build"] in BUILDS:
             target = BUILDS[origin["build"]]
             require(s.model == ("lp64" if target == "linux" else "llp64"), "unexpected output target")

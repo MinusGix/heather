@@ -92,11 +92,11 @@ class Proposal:
     def args(self):
         return ", ".join(["a", *(e.initial for e in self.entries if e.initial)])
 
-    def source(self, paired):
+    def source(self, paired, namespace=PREFIX):
         facts = ",\n            ".join(e.term() for e in self.entries)
         root = symbol(self.root)
         loaded = "loads(a).left" if paired else "loads(a)"
-        text = f"""namespace {PREFIX}{self.model.upper()}::Inferred {{
+        text = f"""namespace {namespace}{self.model.upper()}::Inferred {{
     fn fields({self.bind}) → Named::Fields {{
         [
             {facts}
@@ -150,7 +150,7 @@ class Proposal:
         {version}_gap_{i}({self.args}).source(prior, {version}_result({self.args}, s, m, live, init))
     }}"""
                 goals.append(f"{version}_keeps_{i}")
-        return text + "\n}", [PREFIX + self.model.upper() + "::Inferred::" + g for g in goals]
+        return text + "\n}", [namespace + self.model.upper() + "::Inferred::" + g for g in goals]
 
     def calls(self, sample):
         text = f"""namespace {scope(sample)}::InferredCall {{
@@ -225,7 +225,7 @@ def propose(source, model, info, *, keep=()):
     return Proposal(model, root, tuple(entries), keep)
 
 
-def proof(proposals, paired, samples):
+def proof(proposals, paired, samples, *, namespace=PREFIX):
     """Each model gets a readable source contract. Reuse it for every object."""
     sources = ["""import self::comparison;
 import examples::c::record::transfer;
@@ -238,7 +238,7 @@ import std::data::list::list;"""]
         sources.append("import examples::c::tactic::untouched;")
     roots, summary = [], {}
     for key, p in proposals.items():
-        source, names = p.source(paired)
+        source, names = p.source(paired, namespace)
         sources.append(source)
         roots.extend(names)
         summary[key] = dict(root=p.root, fields=[e.report() for e in p.entries],

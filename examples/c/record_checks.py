@@ -5,6 +5,7 @@ import argparse
 from field_checks import refuses
 from k1 import check, require
 from rapid import slice_proof
+import record_chain_checks
 import record_client
 import record_infer
 import record_questions
@@ -542,4 +543,5 @@ def exercise(tmp):
         errors = refuses(tmp / f"{goal}.hthr", code, goal, marker="c_record_body")
         require(f"assignment {position}" in errors[0], errors)
     return (len(cases) + len(invalid) + schedule(tmp) + linkage(tmp) + effects(tmp)
-            + contracts(tmp) + members(tmp) + clients(tmp) + parameters(tmp) + inference(tmp) + preserved(tmp) + questions(tmp))
+            + contracts(tmp) + members(tmp) + clients(tmp) + parameters(tmp) + inference(tmp) + preserved(tmp) + questions(tmp)
+            + record_chain_checks.exercise(tmp, SOURCE, PROPOSAL))

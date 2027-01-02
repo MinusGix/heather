@@ -38,6 +38,10 @@ If you already have an import, [ask a new question](ask.md) such as
 `p->active.count == old + 1` or `keep p->data`. One session can check
 several claims against the same files and objects.
 
+To [pass the result to a second C function](chain.md), use
+`record_chain.py`. It checks the shared record, the values read by
+the next function and which earlier writes survive its return.
+
 Start with a preprocessed C function in the [supported fragment](#scope).
 For example, [`describe`](packet/before.c) stores its arguments into
 three fields of a packet. Run from the repository root with the

@@ -185,7 +185,7 @@ def locations(paths, model, info):
     }}"""
 
 
-def target(header, model, info, paths, *, paired=True):
+def target(header, model, info, paths, *, paired=True, namespace=PREFIX):
     checks, roots = [], []
     for i, (tag, rec) in enumerate(info["records"].items()):
         roots.append(f"layout{i}")
@@ -205,7 +205,7 @@ def target(header, model, info, paths, *, paired=True):
     fn old → Program(Old::Expanded::file, decls, interface) {{
         prepare(interface, Old::statements, Old::parsed, λ w => by c_record_body(w))
     }}"""
-    prefix = PREFIX + model.upper() + "::"
+    prefix = namespace + model.upper() + "::"
     if not paired:
         return common + """
 
@@ -243,16 +243,16 @@ def target(header, model, info, paths, *, paired=True):
 }}""", [prefix + k for k in [*roots, "loads", "result"]]
 
 
-def client(before, after, models, *, selectors=False, queries_for=()):
+def client(before, after, models, *, selectors=False, queries_for=(), namespace=PREFIX):
     require(after is None or before.header == after.header, "expected the same declarations, parameters and function name")
-    parts = ["""import examples::c::record::observe;
+    parts = [f"""import examples::c::record::observe;
 import examples::c::tactic::record;
 import examples::c::tactic::revision;
 import std::core::option;
 import std::core::result;
 import std::data::list::list;
 
-namespace C::Source::Records::Comparison {""",
+namespace {namespace.removesuffix("::")} {{""",
              before.header.proof(), before.proof("Old")]
     if after is not None:
         parts.append(after.proof("New"))
@@ -265,7 +265,7 @@ namespace C::Source::Records::Comparison {""",
              "C::Source::Records::Schema::exact", "C::Source::Records::Schema::same_length",
              "C::Source::Init::Location::matches", "C::Source::Typedef::Kind::bits_eq"]
     for model, info in models.items():
-        section, names = target(before.header, model, info, paths, paired=after is not None)
+        section, names = target(before.header, model, info, paths, paired=after is not None, namespace=namespace)
         parts.append(section)
         roots.extend(names)
     require(models, "expected a data model")

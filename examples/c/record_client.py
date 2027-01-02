@@ -6,7 +6,6 @@ from pathlib import Path
 
 from k1 import ROOT, require
 from read import sha256
-from record_proof import PREFIX
 
 
 def options(cli):
@@ -26,7 +25,7 @@ def image(sample, skip=0):
 
 
 def scope(sample):
-    return PREFIX + sample.model.upper() + "::" + sample.label
+    return sample.namespace + sample.model.upper() + "::" + sample.label
 
 
 @dataclass
