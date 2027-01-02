@@ -12,7 +12,7 @@ from expressions import PREFIX, run, typedef
 from k1 import require
 from read import source_text
 from spelling import quote
-from statements import Node, Statements, separated
+from statements import Assignment, Node, Statements, separated
 
 
 IMPORTS = """import examples::c::tactic::definition;
@@ -28,6 +28,13 @@ MODES = {b"default": "external", b"hidden": "hidden", b"internal": "internal", b
 
 
 @dataclass(frozen=True)
+class Argument:
+    name: bytes
+    kind: str
+    width: int
+
+
+@dataclass(frozen=True)
 class Definition:
     link: str
     width: int
@@ -37,8 +44,13 @@ class Definition:
     body: str
     storage: str
     routine: str
-    slots: str
-    arguments: tuple[tuple[str, int], ...]
+    locals: tuple[tuple[bytes, int], ...]
+    arguments: tuple[Argument, ...]
+    assignments: tuple[Assignment, ...]
+
+    @property
+    def slots(self):
+        return "[" + ", ".join(f"({quote(t)}, {w})" for t, w in self.locals) + "]"
 
     def certificate(self, text):
         return (f"Syntax::Parsed(types, {self.link}, {text}, {self.width}, {quote(self.name)}, "
@@ -86,7 +98,7 @@ class Function(Statements):
                 self.expect(b"*")
             t, name = self.name()
             kind, proof = ("array", "Syntax::Argument::array") if ptr else ("word", "c_value_param")
-            arguments.append((kind, width))
+            arguments.append(Argument(t, kind, width))
             items.append(Node(f"({quote(t)}, Param::{kind}({width}))", f"{proof}({ty}, {name})"))
             if not self.accept(b","):
                 break
@@ -111,8 +123,8 @@ class Function(Statements):
         body = f"Command::block({block.tree})"
         goal = f"Syntax::Routine(types, {self.span(start)}, {width}, {quote(word)}, {params}, {vis}, {body})"
         proof = self.fact("routine", goal, f"Syntax::Routine::check({ty}, {name}, {attr}, {ps}, {block.proof})")
-        slots = "[" + ", ".join(f"({quote(t)}, {w})" for t, w in self.slots) + "]"
-        return Definition(link, width, word, params, vis, body, storage, proof, slots, arguments)
+        return Definition(link, width, word, params, vis, body, storage, proof,
+                          tuple(self.slots), arguments, tuple(self.assignments))
 
 
 def component(r, d, label, text, env, *, expanded="", tail=""):

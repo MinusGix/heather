@@ -341,6 +341,26 @@ For [`score.c`](syntax/score.c), say how each byte should affect the running
 score. You can change the names of the C variables. In the claim `acc` always
 means the previous score and `x` means the next element.
 
+To discover the recurrence, give the reader the file and function.
+
+```sh
+python3 examples/c/read.py examples/c/syntax/score.c score \
+  --load target/auto-score --infer-fold
+python3 examples/c/fold_ask.py target/auto-score --out target/auto-answers \
+  --ask '7, 32 * acc + (x + acc)'
+```
+
+The [proposal](fold_proof.py) uses the integer initializer and one scalar
+assignment to the accumulator. It recognizes `array[index]` and `+=`.
+Heather checks the proposed formula against the typed instruction and
+checks the **whole loop**. For example, changing `j++` to `j += 2` leaves
+the proposal alone, but the proof fails. The [tests](fold_checks.py)
+compare the generated module, its complete export and the selected proof
+byte for byte with the explicit request below, for Clang targeting Linux
+and Windows and for GCC and MinGW without Clang.
+
+To check your own intended behavior, supply the recurrence explicitly.
+
 ```sh
 python3 examples/c/read.py examples/c/syntax/score.c score \
   --load target/read-score --fold 7 'acc * 33 + x'
@@ -350,7 +370,7 @@ python3 examples/c/read.py bench/programs/fnv1a/fnv1a.c fnv1a \
   --load target/read-mix --fold 0xcbf29ce484222325 '(acc ^ x) * 0x100000001b3'
 ```
 
-`--fold` requests both kernels automatically. For every list `xs` whose length
+Both fold options request both kernels automatically. For every list `xs` whose length
 equals the 64-bit count, [`Contract::Folds`](contract/folding.hthr) proves the
 only result of the selected C function is `xs.foldl(combine, initial)`.
 That includes zero iterations. The first example uses 32-bit arithmetic,

@@ -18,7 +18,7 @@ from read import sha256
 def loaded(dest, unit, name, claim, *flags):
     args = [sys.executable, HERE / "read.py", unit, name, "--load", dest, "--both", *flags]
     if claim == "fold":
-        args.remove("--both")  # The --fold command requests both checkers itself.
+        args.remove("--both")  # Both fold commands request both checkers themselves.
     elif claim:
         args.extend(["--prove-as", claim])
     gcc = "--gcc-info" in flags

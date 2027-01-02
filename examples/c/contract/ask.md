@@ -11,7 +11,7 @@ From the repository root with Clang installed, build the checker and
 cargo build --release -p heather-k1-cli --bin heather
 cargo build --release -p heather-k1-modules --example proof_edit --example proof_slice
 python3 examples/c/read.py examples/c/syntax/score.c score \
-  --load target/my-score --fold 7 'acc * 33 + x'
+  --load target/my-score --infer-fold
 python3 examples/c/fold_ask.py target/my-score --out target/my-answers \
   --ask '7, (acc + x) * 33' --ask '7, 32 * acc + (x + acc)'
 ```

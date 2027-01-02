@@ -15,6 +15,14 @@ class Node:
     pending: bool = False  # an unmatched if can still take an else
 
 
+@dataclass(frozen=True)
+class Assignment:
+    """Tokens of a scalar initializer or assignment, for proposing postconditions."""
+    name: bytes
+    operator: bytes
+    rhs: tuple[bytes, ...]
+
+
 def seq(items):
     tree = items[0].tree
     for item in items[1:]:
@@ -34,6 +42,13 @@ class Statements(Reader):
     def __init__(self, data, typedefs=()):
         super().__init__(data, typedefs)
         self.slots = []
+        self.assignments = []
+
+    def assigned(self, word, operator):
+        first = self.pos
+        x = self.complete() if operator == b"+=" else self.rhs()
+        self.assignments.append(Assignment(word, operator, tuple(self.words[first:self.pos])))
+        return x
 
     def rhs(self):
         if (self.peek(1) != b"(" or self.peek() == BUILTIN
@@ -63,7 +78,7 @@ class Statements(Reader):
         while True:
             word, name = self.name()
             self.expect(b"=")
-            x = self.rhs()
+            x = self.assigned(word, b"=")
             self.slots.append((word, width))
             items.append(Node(f"Command::declare({width}, {quote(word)}, {x.tree})",
                               f"Syntax::Argument::binding({width}, {name}, {x.proof})"))
@@ -89,11 +104,11 @@ class Statements(Reader):
         if self.accept(b"++"):
             return Node(f"Command::increment({t})", f"Syntax::Update::increment({name})")
         if self.accept(b"+="):
-            x = self.complete()
+            x = self.assigned(word, b"+=")
             value = f'Raw::binary(b"+", Raw::variable({t}), {x.tree})'
             return Node(f"Command::assign({t}, Rhs::pure({value}))", f"Syntax::Update::add({name}, {x.proof})")
         self.expect(b"=")
-        value = self.rhs()
+        value = self.assigned(word, b"=")
         return Node(f"Command::assign({t}, {value.tree})", f"Syntax::Update::set({name}, {value.proof})")
 
     def returning(self):

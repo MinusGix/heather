@@ -3,7 +3,7 @@
 import re
 
 from compile_commands import Unsupported
-from contracts import Fold, subject
+from contracts import Fold, INFER_FOLD, subject
 from read import numeral
 
 NUMBER = r"0[xX][a-fA-F0-9]+|0|[1-9][0-9]*"
@@ -84,15 +84,49 @@ def expression(text, element, width):
     return render(parse_step(text, width), element, width)
 
 
+def infer(definition):
+    """Suggest a recurrence from the parsed writes. The same proof checks it as a user's."""
+    if len(definition.locals) != 2:
+        raise Unsupported("expected a single accumulator and index")
+    acc, index = (local[0] for local in definition.locals)
+    writes = [item for item in definition.assignments if item.name == acc]
+    if len(writes) != 2 or len(writes[0].rhs) != 1 or not writes[0].rhs[0][:1].isdigit():
+        raise Unsupported("expected an integer initializer and one assignment to the accumulator")
+    load = (definition.arguments[0].name, b"[", index, b"]")
+    tokens = writes[1].rhs
+    step = []
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if tokens[i:i + len(load)] == load:
+            step.append("x")
+            i += len(load)
+            continue
+        if t == acc:
+            step.append("acc")
+        elif t[:1].isdigit() or t in (b"(", b")", b"+", b"-", b"*", b"^", b"|"):
+            step.append(t.decode("ascii"))
+        else:
+            raise Unsupported(f"cannot infer a fold over this operand {t!r}")
+        i += 1
+    update = " ".join(step).replace("( ", "(").replace(" )", ")")
+    if writes[1].operator == b"+=":
+        update = "acc + " + (update if len(step) == 1 else f"({update})")
+    return Fold(writes[0].rhs[0].decode("ascii"), update)
+
+
 def verification(key, detail, definition):
     name = detail["function"]
     args, r = definition.arguments, definition.width
-    if len(args) != 2 or args[0][0] != "array" or args[1] != ("word", 64) or args[0][1] > r:
+    if (len(args) != 2 or args[0].kind != "array" or args[0].width > r
+            or args[1].kind != "word" or args[1].width != 64):
         raise Unsupported("a fold needs a read-only array no wider than the result and a 64-bit length")
-    w = args[0][1]
+    w = args[0].width
     if key == "fnv1a" and (w, r) != (8, 64):
         raise Unsupported("FNV-1a here is the 64-bit hash of an array of bytes")
     fold = FNV1A if key == "fnv1a" else key
+    if key == INFER_FOLD:
+        fold = infer(definition)
     seed = literal(fold.seed.strip(), r)
     step = expression(fold.step, w, r)
     inputs = f"Subject::{name}, {w}, {r}, initial, combine"
@@ -102,6 +136,8 @@ def verification(key, detail, definition):
         "seed": fold.seed, "step": fold.step, "element_bits": w, "accumulator_bits": r,
         "rule": "examples/c/contract/folding.hthr", "theorem": "C::Candidate::verified",
     }
+    if key == INFER_FOLD:
+        detail["contract"]["inferred"] = True
     declarations = [subject(detail), f"""    fn initial → u{r} {{ {seed} }}
     fn combine(acc: u{r}, x: u{w}) → u{r} {{ {step} }}
 

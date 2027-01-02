@@ -51,10 +51,17 @@ def exercise(tmp, cross):
         require((c["element_bits"], c["accumulator_bits"]) == (8, 32), c)
         if "--gcc-info" in flags:
             require("gcc_info" in info and "clang_version" not in info, info)
+        auto = loaded(tmp / f"auto{i}", unit, "score", "fold", "--infer-fold", *flags)
+        require(auto["contract"] == dict(c, inferred=True), auto["contract"])
+        for p in ["loaded.hthr", "loaded.k1", "loaded/proof.k1"]:
+            require((tmp / f"score{i}" / p).read_bytes() == (tmp / f"auto{i}" / p).read_bytes(), p)
     for name, bits in [("checksum", 32), ("sum", 64)]:
-        info = loaded(tmp / f"{name}-fold", source(name), name, "fold", "--fold", "0", "acc + x")
+        info = loaded(tmp / f"{name}-fold", source(name), name, "fold", "--infer-fold")
         c = info["contract"]
         require((c["element_bits"], c["accumulator_bits"]) == (32, bits), c)
+        require((c["seed"], c["step"]) == ("0", "acc + x"), c)
+    info = loaded(tmp / "fnv1a-fold", source("fnv1a"), "fnv1a", "fold", "--infer-fold")
+    require(info["contract"]["step"] == "(acc ^ x) * 0x100000001b3", info["contract"])
     refused(tmp / "seed", unit, ("--fold", "8", SCORE[2]), "Refl()")
     loaded(tmp / "rearranged", unit, "score", "fold", "--fold", "7", "32 * acc + (x + acc)")
     refused(tmp / "formula", unit, ("--fold", "7", "(acc + x) * 33"), "ring failed")
@@ -67,5 +74,5 @@ def exercise(tmp, cross):
         src = unit.read_text()
         require(src.count(before) == 1, before)
         changed.write_text(src.replace(before, after))
-        refused(tmp / name, changed, SCORE, "Refl()")
+        refused(tmp / name, changed, ("--infer-fold",), "Refl()")
     print("Refused a changed seed, calculation, loop guard, stride and return value.")
