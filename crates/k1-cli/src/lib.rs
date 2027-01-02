@@ -40,10 +40,17 @@ struct Workspace {
 impl Workspace {
     /// `--cache` keeps everything in one folder.
     fn new(cache: Option<&Path>, project: Option<PathBuf>) -> Result<Self, String> {
-        if let Some(dir) = cache { return Ok(Self { own: dir.into(), library: dir.into(), _scratch: None }) }
-        let scratch = project.is_none().then(build::Scratch::new).transpose()?;
-        let own = project.unwrap_or_else(|| scratch.as_ref().unwrap().0.clone());
-        Ok(Self { library: library::cache().unwrap_or_else(|| own.clone()), own, _scratch: scratch })
+        let ws = if let Some(dir) = cache {
+            Self { own: dir.into(), library: dir.into(), _scratch: None }
+        } else {
+            let scratch = project.is_none().then(build::Scratch::new).transpose()?;
+            let own = project.unwrap_or_else(|| scratch.as_ref().unwrap().0.clone());
+            Self { library: library::cache().unwrap_or_else(|| own.clone()), own, _scratch: scratch }
+        };
+        if ws._scratch.as_ref().is_none_or(|s| s.0 != ws.library) {
+            files::set_stat_cache_dir(&heather_k1_modules::folder(&ws.library));
+        }
+        Ok(ws)
     }
 
     fn caches(&self) -> Caches<'_> { Caches { own: &self.own, library: &self.library } }

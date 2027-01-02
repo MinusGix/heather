@@ -255,18 +255,58 @@ pub(crate) fn there(source: &str) -> bool {
     !ast.errors.is_empty() || function(&ast, "main").is_some()
 }
 
+/// Reuse a pre-started entry search across the `Questions::new` call inside `f`.
+pub(in crate::build) fn with_search<T>(
+    roots: &files::Roots,
+    entries: &[&Path],
+    search: files::Search,
+    f: impl FnOnce() -> T,
+) -> T {
+    with_prepared_search(roots, entries, search, f)
+}
+
 /// Compile `main` with all that it calls, and have the kernel check the proof about it.
 pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>, keep_proof: bool, options: Options) -> Result<Program, String> {
+    make_in(workspace, roots, main, keep_proof, options, files::Search::start(&[main.entry.as_path()], roots.clone()).ok())
+}
+
+/// Like [`make`], reusing the caller's already-discovered entry search.
+pub(in crate::build) fn make_with_search(
+    workspace: &Workspace,
+    roots: &files::Roots,
+    main: &Export<'_>,
+    keep_proof: bool,
+    options: Options,
+    search: files::Search,
+) -> Result<Program, String> {
+    make_in(workspace, roots, main, keep_proof, options, Some(search))
+}
+
+fn make_in(
+    workspace: &Workspace,
+    roots: &files::Roots,
+    main: &Export<'_>,
+    keep_proof: bool,
+    options: Options,
+    search: Option<files::Search>,
+) -> Result<Program, String> {
     let exports = std::slice::from_ref(main);
     // A `main` that isn't lent the memory doesn't wait for the proofs about it.
-    let source = std::fs::read_to_string(&main.entry).unwrap_or_default();
-    let blocks = with_memory::has_blocks(roots, main);
+    let fallback;
+    let source = match search.as_ref().and_then(|s| s.files().iter().find(|f| f.entry)) {
+        Some(entry) => entry.text.as_str(),
+        None => {
+            fallback = std::fs::read_to_string(&main.entry).unwrap_or_default();
+            fallback.as_str()
+        }
+    };
+    let blocks = search.as_ref().is_some_and(|s| with_memory::has_blocks(s.files()));
     // A helper or comment mentioning SplitDisk must not switch the whole
     // program to NativeOn. Use the same parameter test as main_shape.
     let split = source.contains("SplitDisk") && {
-        let ast = parse_file(&source);
+        let ast = parse_file(source);
         function(&ast, main.name).is_some_and(|id| {
-            let (_, params) = source_of(&source, &ast, id);
+            let (_, params) = source_of(source, &ast, id);
             params.iter().any(|(_, param)| Lent::of(param, &params) == Some(Lent::SplitDisk))
         })
     };
@@ -280,7 +320,9 @@ pub(crate) fn make(workspace: &Workspace, roots: &files::Roots, main: &Export<'_
         .chain(options.note.then_some(NOTE))
         .collect();
     let wanted = format!("program {keep_proof} {:?} {} {} {}", options.stack, options.pie, options.note, options.want_contract);
-    let [file, contract, proof] = once(workspace, exports, &wanted, |choice| Questions::new(roots, exports, &[], keep_proof, &modules, None, choice, false),
+    let search = RefCell::new(search);
+    let [file, contract, proof] = once(workspace, exports, &wanted,
+        |choice| Questions::new_with_search(roots, exports, &[], keep_proof, &modules, None, choice, false, search.borrow_mut().take()),
         |questions| anew(workspace, main, questions, blocks, options).map(|made| [made.file, made.contract.into(), made.proof.into()]))?;
     let odd = |_| "what the cache has of this program isn't text".to_owned();
     Ok(Program { file, contract: String::from_utf8(contract).map_err(odd)?, proof: String::from_utf8(proof).map_err(odd)? })

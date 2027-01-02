@@ -13,8 +13,7 @@ pub(super) const MEMORY: [&[&str]; 3] = [&["native", "room_vec"], &["native", "o
 const BLOCK: &str = "std::memory::slots";
 
 /// Whether the files of a program have blocks. If they do, the program can still do without.
-pub(super) fn has_blocks(roots: &files::Roots, main: &Export<'_>) -> bool {
-    let Ok(files) = files::discover_all(&[main.entry.as_path()], roots.clone()) else { return false };
+pub(super) fn has_blocks(files: &[files::Source]) -> bool {
     files.iter().any(|f| f.name == BLOCK)
 }
 

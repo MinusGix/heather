@@ -301,6 +301,60 @@ fn check_axioms(files: &[files::Source], build: &heather_k1_modules::Build, allo
     Ok(())
 }
 
+struct PreparedSearch {
+    roots: files::Roots,
+    entries: Vec<PathBuf>,
+    search: files::Search,
+}
+
+thread_local! {
+    static PREPARED_SEARCH: RefCell<Option<PreparedSearch>> = const { RefCell::new(None) };
+}
+
+struct PreparedSearchGuard;
+
+impl Drop for PreparedSearchGuard {
+    fn drop(&mut self) {
+        PREPARED_SEARCH.with(|slot| {
+            slot.borrow_mut().take();
+        });
+    }
+}
+
+/// Seed [`Questions::new`] with an already-started entry search for the duration of `f`.
+pub(super) fn with_prepared_search<T>(
+    roots: &files::Roots,
+    entries: &[&Path],
+    search: files::Search,
+    f: impl FnOnce() -> T,
+) -> T {
+    let prepared = PreparedSearch {
+        roots: roots.clone(),
+        entries: entries.iter().map(|p| (*p).to_owned()).collect(),
+        search,
+    };
+    PREPARED_SEARCH.with(|slot| {
+        *slot.borrow_mut() = Some(prepared);
+    });
+    let _guard = PreparedSearchGuard;
+    f()
+}
+
+fn take_prepared_search(roots: &files::Roots, entries: &[&Path]) -> Option<files::Search> {
+    PREPARED_SEARCH.with(|slot| {
+        let matches = slot.borrow().as_ref().is_some_and(|p| {
+            p.roots == *roots
+                && p.entries.len() == entries.len()
+                && p.entries.iter().zip(entries).all(|(a, b)| a.as_path() == *b)
+        });
+        if matches {
+            slot.borrow_mut().take().map(|p| p.search)
+        } else {
+            None
+        }
+    })
+}
+
 impl Questions {
     pub(super) fn is_extern_path(&self, path: &str) -> bool {
         self.externs.iter().any(|e| e.path == path)
@@ -308,6 +362,11 @@ impl Questions {
 
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(roots: &files::Roots, exports: &[Export<'_>], extern_specs: &[ExternSpec<'_>], keep_proof: bool, more: &[&[&str]], without: Option<&str>, choice: &Choice, allow_extern_c: bool) -> Result<Self, String> {
+        Self::new_with_search(roots, exports, extern_specs, keep_proof, more, without, choice, allow_extern_c, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new_with_search(roots: &files::Roots, exports: &[Export<'_>], extern_specs: &[ExternSpec<'_>], keep_proof: bool, more: &[&[&str]], without: Option<&str>, choice: &Choice, allow_extern_c: bool, search: Option<files::Search>) -> Result<Self, String> {
         let mut more_list: Vec<&[&str]> = more.to_vec();
         let locate_mod = |module: &[&str]| roots.locate(module).ok_or_else(|| format!("there is no module `{}`{}", module.join("::"), roots.no_module(module)));
         let modules: Vec<PathBuf> = LIBRARY.iter().chain(&more_list).map(|m| locate_mod(m)).collect::<Result<_, _>>()?;
@@ -315,12 +374,28 @@ impl Questions {
         entries.sort();
         entries.dedup();
         let own = entries.len();
-        entries.extend(modules.iter().map(PathBuf::as_path));
-        let mut search = files::Search::start(&entries, roots.clone())?;
-        if allow_extern_c && !more_list.contains(&COMPOSE) && !discover_extern_cs(search.files()).is_empty() {
-            search = search.with_entry(&locate_mod(COMPOSE)?)?;
-            more_list.push(COMPOSE);
-        }
+        let mut search = match search.or_else(|| take_prepared_search(roots, &entries)) {
+            Some(mut search) => {
+                for module in &modules {
+                    search = search.with_entry(module)?;
+                }
+                search
+            }
+            None => {
+                entries.extend(modules.iter().map(PathBuf::as_path));
+                files::Search::start(&entries, roots.clone())?
+            }
+        };
+        let early_extern_cs = if allow_extern_c && !more_list.contains(&COMPOSE) {
+            let decls = discover_extern_cs(search.files());
+            if !decls.is_empty() {
+                search = search.with_entry(&locate_mod(COMPOSE)?)?;
+                more_list.push(COMPOSE);
+            }
+            Some(decls)
+        } else {
+            None
+        };
         let has_resources = resources::has_resources_hint(search.files());
         if has_resources && !more_list.contains(&RESOURCE) {
             search = search.with_entry(&locate_mod(RESOURCE)?)?;
@@ -330,7 +405,7 @@ impl Questions {
         // The proof imports these, so each needs a name that can be written. A file
         // outside the import root has none, and nothing else imports it.
         let (mut own_names, mut unnamed) = (Vec::new(), Vec::new());
-        for entry in &entries[..own] {
+        for &entry in &entries[..own] {
             let path = entry.canonicalize().map_err(|e| format!("{}: {e}", entry.display()))?;
             let at = files.iter().position(|f| f.path == path).ok_or("expected entry file")?;
             if !importable(&files[at].name) {
@@ -340,16 +415,23 @@ impl Questions {
                 unnamed.push((name.clone(), path.file_stem().unwrap_or_default().to_string_lossy().into_owned()));
                 files[at].name = name;
             }
-            own_names.push((path, files[at].name.clone()));
+            own_names.push((entry, files[at].name.clone()));
         }
-        let module = |entry: &Path| -> Result<String, String> {
-            let path = entry.canonicalize().map_err(|e| format!("{}: {e}", entry.display()))?;
-            Ok(own_names.iter().find(|f| f.0 == path).ok_or("expected entry file")?.1.clone())
-        };
-        let modules = exports.iter().map(|e| module(&e.entry)).collect::<Result<Vec<_>, _>>()?;
+        let modules = exports
+            .iter()
+            .map(|e| -> Result<String, String> {
+                Ok(own_names.iter().find(|f| f.0 == e.entry.as_path()).ok_or("expected entry file")?.1.clone())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let exports_full: Vec<String> = modules.iter().zip(exports).map(|(module, e)| format!("{module}::{}", e.name)).collect();
         let externs = resolve_externs(&files, &exports_full, extern_specs)?;
-        let extern_c_decls = discover_extern_cs(&files);
+        let extern_c_decls = if !allow_extern_c {
+            Vec::new()
+        } else if let Some(decls) = early_extern_cs.filter(|d| d.is_empty() || unnamed.is_empty()) {
+            decls
+        } else {
+            discover_extern_cs(&files)
+        };
         let compiler: Vec<_> = LIBRARY.iter().chain(&more_list).map(|m| m.join("::")).collect();
         let mut base_imports = compiler.clone();
         for (_, name) in own_names { if !base_imports.contains(&name) { base_imports.push(name) } }

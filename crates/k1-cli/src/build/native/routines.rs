@@ -739,7 +739,7 @@ impl Memory {
             q.rules.hash(h);
             externs_key.hash(h);
             extern_cs_key.hash(h);
-            for file in Functions::compiler(q) { file.text.hash(h) }
+            for file in Functions::compiler(q) { file.text_hash().hash(h) }
             for from in q.exports.iter().filter_map(|path| all.at(path)) {
                 for at in std::iter::once(from).chain(all.reached(from, &[]).into_iter().map(|f| f.0)) { (&all.0[at].path, &all.0[at].source).hash(h) }
             }
@@ -827,11 +827,15 @@ impl<'a> Names<'a> {
 impl Functions {
     /// The files that the compiler is made of.
     fn compiler(q: &Questions) -> Vec<&files::Source> {
+        let mut by_name: HashMap<&str, &files::Source> = HashMap::default();
+        for f in &q.files {
+            by_name.entry(f.name.as_str()).or_insert(f);
+        }
         let mut seen: HashSet<&str> = HashSet::default();
         let mut open: Vec<&str> = q.compiler.iter().map(String::as_str).collect();
         while let Some(name) = open.pop() {
             if !seen.insert(name) { continue }
-            if let Some(file) = q.files.iter().find(|f| f.name == name) { open.extend(file.imports.iter().map(String::as_str)) }
+            if let Some(&file) = by_name.get(name) { open.extend(file.imports.iter().map(String::as_str)) }
         }
         q.files.iter().filter(|f| seen.contains(f.name.as_str())).collect()
     }

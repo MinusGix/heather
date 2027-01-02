@@ -283,8 +283,9 @@ struct ProgramOutput<'a> {
 
 fn build_program(workspace: &Workspace, roots: &files::Roots, main: &Export<'_>, out: &ProgramOutput<'_>) -> Result<(), String> {
     let written: Vec<_> = [Some(out.out), out.contract, out.proof].into_iter().flatten().collect();
-    check_targets(&written, &files::discover_all(&[main.entry.as_path()], roots.clone())?)?;
-    let made = native::program::make(workspace, roots, main, out.proof.is_some(), out.options)?;
+    let search = files::Search::start(&[main.entry.as_path()], roots.clone())?;
+    check_targets(&written, search.files())?;
+    let made = native::program::make_with_search(workspace, roots, main, out.proof.is_some(), out.options, search)?;
     let program = Stage::write(out.out, &made.file)?;
     #[cfg(unix)]
     fs::set_permissions(program.file(), std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(|e| format!("{}: {e}", out.out))?;
@@ -317,10 +318,11 @@ enum Reporting<'a> { Nothing, Short, One(&'a str), Json }
 
 fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], out: &Output<'_>) -> Result<(), String> {
     let mut entries: Vec<_> = exports.iter().map(|export| export.entry.as_path()).collect();
+    entries.sort();
     entries.dedup();
-    let files = files::discover_all(&entries, roots.clone())?;
+    let search = files::Search::start(&entries, roots.clone())?;
     let written: Vec<_> = [out.obj, out.header, out.rust, out.contract, out.archive, out.proof].into_iter().flatten().collect();
-    check_targets(&written, &files)?;
+    check_targets(&written, search.files())?;
     let mut names = Vec::new();
     for Export { name, refuse, .. } in exports {
         let short = native::short(name);
@@ -328,15 +330,17 @@ fn build(workspace: &Workspace, roots: &files::Roots, exports: &[Export<'_>], ou
         if let Some(why) = native::bad_name(short) { return Err(refuse(&format!("cannot compile {name}: {why}"))) }
         names.push(short)
     }
-    let made = native::build(workspace, roots, exports, native::Wishes {
-        keep_proof: out.proof.is_some(),
-        want_rust: out.rust.is_some(),
-        want_contract: out.contract.is_some(),
-        want_note: out.note,
-        archive_member: out.archive_member,
-        externs: out.externs,
-        report: out.report != Reporting::Nothing,
-        without: out.without,
+    let made = native::program::with_search(roots, &entries, search, || {
+        native::build(workspace, roots, exports, native::Wishes {
+            keep_proof: out.proof.is_some(),
+            want_rust: out.rust.is_some(),
+            want_contract: out.contract.is_some(),
+            want_note: out.note,
+            archive_member: out.archive_member,
+            externs: out.externs,
+            report: out.report != Reporting::Nothing,
+            without: out.without,
+        })
     })?;
     let mut staged = Vec::new();
     if let Some(obj) = out.obj { staged.push(Stage::write(obj, &made.object)?) }
